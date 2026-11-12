@@ -84,26 +84,30 @@ export async function saveMcpSignInLifetimeAction(input: {
   }
 
   const hours = days === null ? null : days * 24;
-  await prisma.organization.update({
-    where: { id: org.id },
-    data: { mcpOAuthTokenTtlHours: hours },
-  });
   try {
-    await prisma.auditLog.create({
-      data: {
-        actorType: "HUMAN",
-        actorId: actor.actorId,
-        action: "MCP_SIGN_IN_LIFETIME_SET",
-        entityType: "organization",
-        entityId: org.id,
-        diff: { from: org.mcpOAuthTokenTtlHours, to: hours },
-      },
+    // The setting and its audit row commit together, or not at all.
+    await prisma.$transaction(async (tx) => {
+      await tx.organization.update({
+        where: { id: org.id },
+        data: { mcpOAuthTokenTtlHours: hours },
+      });
+      await tx.auditLog.create({
+        data: {
+          actorType: "HUMAN",
+          actorId: actor.actorId,
+          action: "MCP_SIGN_IN_LIFETIME_SET",
+          entityType: "organization",
+          entityId: org.id,
+          diff: { from: org.mcpOAuthTokenTtlHours, to: hours },
+        },
+      });
     });
   } catch (error) {
-    logError("MCP sign-in lifetime audit-log write failed", error, {
+    logError("MCP sign-in lifetime save failed", error, {
       scope: "mcp-access",
       actorId: actor.actorId,
     });
+    return { success: false, error: "Couldn't save the setting. Nothing changed; try again." };
   }
   revalidatePath(MCP_ACCESS_PATH);
   return {

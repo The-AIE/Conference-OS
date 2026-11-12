@@ -38,6 +38,10 @@ vi.mock("@/lib/db", () => ({
     auditLog: {
       create: mocks.auditLogCreate,
     },
+    // #24: the site lifetime setting is read at mint time; unset here.
+    organization: {
+      findFirst: async () => null,
+    },
   },
 }));
 

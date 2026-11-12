@@ -24,6 +24,8 @@ vi.mock("@/lib/db", () => ({
     event: { findMany: mocks.eventFindMany },
     eventMember: { findMany: mocks.memberFindMany },
     apiKey: { findMany: mocks.apiKeyFindMany },
+    // #24: the MCP access page reads the site lifetime setting; unset here.
+    organization: { findFirst: async () => null },
   },
 }));
 vi.mock("@/lib/mcp-admin-users", () => ({

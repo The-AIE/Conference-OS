@@ -22,12 +22,12 @@ export { MCP_OAUTH_KEY_NAME_PREFIX };
 /** Most recent sign-ins shown; older rows are not interesting to an organizer. */
 export const MCP_OAUTH_CONNECTION_LIMIT = 25;
 
-/**
- * Every still-valid sign-in is listed (up to this cap) so an admin can revoke
- * it, even when it is older than the recent window above. Sign-ins last up to
- * a year (#24), so this is the list that matters.
+/*
+ * Every still-valid sign-in is listed, with no cap, so each one can be
+ * revoked from the page even when it is older than the recent window above.
+ * Sign-ins last up to a year (#24) and there is one per connected app, so
+ * this list stays small.
  */
-export const MCP_OAUTH_ACTIVE_CONNECTION_LIMIT = 200;
 
 /** A valid sign-in with no use for this long is flagged as unused (#24). */
 export const MCP_OAUTH_UNUSED_AFTER_MS = 30 * 24 * 60 * 60 * 1000;
@@ -95,7 +95,6 @@ export async function listMcpOAuthConnections(
         OR: [{ expiresAt: null }, { expiresAt: { gt: new Date(now) } }],
       },
       orderBy: { createdAt: "desc" },
-      take: MCP_OAUTH_ACTIVE_CONNECTION_LIMIT,
       select: CONNECTION_SELECT,
     }),
     prisma.apiKey.findMany({

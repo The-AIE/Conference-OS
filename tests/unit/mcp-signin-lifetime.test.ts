@@ -110,12 +110,18 @@ describe("effective sign-in lifetime", () => {
     expect(ttl).toEqual({ ms: 7 * 24 * H, source: "setting", settingHours: 168 });
   });
 
-  it("falls through to the environment when the settings read fails", async () => {
-    mocks.orgFindFirst.mockRejectedValue(new Error("db down"));
+  it("uses the environment when the setting is confirmed absent", async () => {
+    mocks.orgFindFirst.mockResolvedValue({ mcpOAuthTokenTtlHours: null });
     vi.stubEnv("MCP_OAUTH_ACCESS_TOKEN_TTL_HOURS", "12");
     const ttl = await currentMcpOAuthAccessTokenTtl();
     expect(ttl.ms).toBe(12 * H);
     expect(ttl.source).toBe("environment");
+  });
+
+  it("refuses to guess a lifetime when the setting cannot be read", async () => {
+    mocks.orgFindFirst.mockRejectedValue(new Error("db down"));
+    vi.stubEnv("MCP_OAUTH_ACCESS_TOKEN_TTL_HOURS", "12");
+    await expect(currentMcpOAuthAccessTokenTtl()).rejects.toThrow("db down");
   });
 });
 
@@ -324,6 +330,14 @@ describe("MCP access page actions", () => {
       action: "MCP_SIGN_IN_LIFETIME_SET",
       diff: { from: null, to: 2160 },
     });
+  });
+
+  it("reports a failure and keeps nothing when the audit write fails", async () => {
+    signedInAdmin();
+    mocks.orgFindFirst.mockResolvedValue({ id: "org_1", mcpOAuthTokenTtlHours: null });
+    mocks.auditLogCreate.mockRejectedValue(new Error("audit down"));
+    const result = await saveMcpSignInLifetimeAction({ days: 7 });
+    expect(result.success).toBe(false);
   });
 
   it("clears the setting back to the default", async () => {

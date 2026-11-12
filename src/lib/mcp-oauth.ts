@@ -722,22 +722,18 @@ export async function exchangeAuthorizationCode(
 /**
  * The connector sign-in lifetime new tokens get, and where it came from
  * (#24): the site setting, then MCP_OAUTH_ACCESS_TOKEN_TTL_HOURS, then the
- * default. A failed settings read falls through to the environment.
+ * default. A failed settings read throws: minting then fails with a
+ * retryable server_error rather than silently exceeding a shorter setting.
  */
 export async function currentMcpOAuthAccessTokenTtl(): Promise<{
   ms: number;
   source: AccessTokenTtlSource;
   settingHours: number | null;
 }> {
-  let settingHours: number | null = null;
-  try {
-    const org = await prisma.organization.findFirst({
-      select: { mcpOAuthTokenTtlHours: true },
-    });
-    settingHours = org?.mcpOAuthTokenTtlHours ?? null;
-  } catch {
-    settingHours = null;
-  }
+  const org = await prisma.organization.findFirst({
+    select: { mcpOAuthTokenTtlHours: true },
+  });
+  const settingHours = org?.mcpOAuthTokenTtlHours ?? null;
   const effective = effectiveAccessTokenTtl(
     settingHours,
     process.env[MCP_OAUTH_ACCESS_TOKEN_TTL_ENV]
