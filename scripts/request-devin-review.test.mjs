@@ -161,3 +161,21 @@ test("the CLI writes a workflow command and never rejects", async () => {
   assert.equal(lines.length, 1);
   assert.match(lines[0], /^::warning::.*skipping Devin Review\./);
 });
+
+test("the workflow requests automatic reviews only for same-repository pull requests", async () => {
+  const { readFileSync } = await import("node:fs");
+  const workflow = readFileSync(
+    new URL("../.github/workflows/devin-review.yml", import.meta.url),
+    "utf8"
+  );
+  const job = workflow.slice(workflow.indexOf("request-review:"));
+  const condition = job.match(/^\s+if: >-\n((?:\s{6}.+\n)+)/m);
+  assert.ok(condition, "request-review job has a folded if: condition");
+  const text = condition[1].replace(/\s+/g, " ").trim();
+  assert.equal(
+    text,
+    "github.event_name == 'workflow_dispatch' || (github.event.pull_request.draft == false && github.event.pull_request.head.repo.full_name == github.repository)"
+  );
+  assert.match(workflow, /^\s+DEVIN_API_KEY: \$\{\{ secrets\.DEVIN_API_KEY \}\}$/m);
+  assert.doesNotMatch(workflow, /pull_request\.head\.(sha|ref)/);
+});
