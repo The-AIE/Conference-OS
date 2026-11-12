@@ -12,7 +12,7 @@ record shapes to paste once Resend issues them.
 `Conference OS <noreply@conferenceos.app>`, used only when nothing else is
 configured. Set `RESEND_FROM_EMAIL` to an address on a domain you have verified
 in Resend. Organizer broadcasts and their test sends resolve From with
-`resolveBroadcastFrom` (`src/lib/broadcast-from.ts`): the event's Resend
+`resolveBroadcastFrom` (`src/lib/resend.ts`): the event's Resend
 integration **From email** / **From name**, then `RESEND_FROM_EMAIL`, then the
 code default, with the event name as the display name.  
 **Related risk:** #99 (custom domain / DNS plan). Prefer a dedicated sending

@@ -70,11 +70,9 @@ vi.mock('@/lib/db', () => ({
   },
 }));
 
-vi.mock('@/lib/resend', () => ({
+vi.mock('@/lib/resend', async (importOriginal) => ({
+  ...(await importOriginal()),
   sendEmail: mocks.sendEmail,
-  resolveDefaultFrom: () =>
-    process.env.RESEND_FROM_EMAIL?.trim() ||
-    'Conference OS <noreply@conferenceos.app>',
 }));
 
 vi.mock('@/lib/twilio', () => ({
