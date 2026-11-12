@@ -13,8 +13,11 @@
  * the featured event beside it when the two differ.
  *
  * It hides itself when there is nothing to add: no upcoming event, on the
- * featured event's own page, or when the nearest event is the one the HERO
- * section already leads with.
+ * featured event's own page, or when the nearest event is the featured event
+ * and a hero section (HERO or HOME_HERO) already leads with it. That last rule
+ * is also how the spotlight retires: once the near-term event ends, the query
+ * falls through to the flagship, and the section steps aside until another
+ * event is closer.
  */
 
 import { format } from 'date-fns';
@@ -295,11 +298,13 @@ export function renderNextUp(
   const event = readNextUpEvent(ctx);
   if (!event || event.end.getTime() < now.getTime()) return null;
 
-  // The HERO section leads with ctx.featured. Repeating it one section later
-  // is the duplication this section exists to remove.
+  // Both hero sections lead with ctx.featured (HOME_HERO through its next-event
+  // strip). Repeating it one section later is the duplication this section
+  // exists to remove.
   if (
     ctx.featured?.slug === event.slug &&
-    ctx.plannedSectionTypes.has('HERO')
+    (ctx.plannedSectionTypes.has('HERO') ||
+      ctx.plannedSectionTypes.has('HOME_HERO'))
   ) {
     return null;
   }

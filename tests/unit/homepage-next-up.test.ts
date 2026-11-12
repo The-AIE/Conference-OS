@@ -204,10 +204,39 @@ describe("renderNextUp", () => {
         }),
       ),
     ).toBe("");
-    // Without a HERO section there is no duplicate, so it still renders alone.
-    const alone = html(ctx({ featured: sameEvent }));
+    // Without a hero section there is no duplicate, so it still renders alone.
+    const alone = html(
+      ctx({ featured: sameEvent, plannedSectionTypes: new Set(["NEXT_UP"]) }),
+    );
     expect(alone).toContain('id="next-up"');
     expect(alone).not.toContain("next-up-flagship");
+  });
+
+  it("steps aside once the near-term event has passed and only the featured event is left", () => {
+    // After the lunch ends the loader returns the flagship, which HOME_HERO
+    // already shows in its next-event strip.
+    const flagshipPacket = {
+      ...LUNCH,
+      slug: FLAGSHIP.slug,
+      name: FLAGSHIP.name,
+      startDate: FLAGSHIP.startDate.toISOString(),
+      endDate: FLAGSHIP.endDate.toISOString(),
+    };
+    const afterLunch = new Date("2026-11-19T12:00:00.000Z");
+    expect(
+      html(ctx({ sectionData: { nextUpEvent: flagshipPacket } }), {}, afterLunch),
+    ).toBe("");
+    // A different upcoming event brings it back.
+    const workshop = {
+      ...LUNCH,
+      slug: "december-workshop",
+      name: "December Workshop",
+      startDate: "2026-12-09T15:00:00.000Z",
+      endDate: "2026-12-09T20:00:00.000Z",
+    };
+    expect(
+      html(ctx({ sectionData: { nextUpEvent: workshop } }), {}, afterLunch),
+    ).toContain("December Workshop");
   });
 
   it("renders nothing with no event, an unusable packet, an ended event, or on the featured event page", () => {
