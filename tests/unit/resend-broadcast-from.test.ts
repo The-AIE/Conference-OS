@@ -90,6 +90,10 @@ describe('resolveBroadcastFrom', () => {
       'a..b@example.org',
       '.a@example.org',
       '@example.org',
+      'sender[bad]@example.org',
+      'sender(note)@example.org',
+      'sénder@example.org',
+      'a b@example.org',
     ]) {
       expect(resolveBroadcastFrom('Example Conf', { fromEmail })).toBe(
         '"Example Conf" <events@example.org>'
@@ -101,6 +105,7 @@ describe('resolveBroadcastFrom', () => {
     for (const fromEmail of [
       'events@mail.example.org',
       'first.last+tag@sub.example-site.co.uk',
+      "o'brien_events-2027@example.org",
     ]) {
       expect(resolveBroadcastFrom('Example Conf', { fromEmail })).toBe(
         `"Example Conf" <${fromEmail}>`
