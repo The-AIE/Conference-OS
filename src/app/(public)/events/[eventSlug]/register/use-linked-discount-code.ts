@@ -14,11 +14,33 @@
  *   result is ignored.
  * - A failed validation reports through `onError`, and nothing is applied,
  *   so registration continues at full price.
+ * - A check that hangs gives up after `CODE_CHECK_TIMEOUT_MS`, so the form
+ *   never waits forever.
  */
 
 import { useCallback, useEffect, useRef, useState } from 'react';
 
 export type LinkedCodeResult<T> = { data?: T; error?: string };
+
+/** How long a discount-code check may take before the form stops waiting. */
+export const CODE_CHECK_TIMEOUT_MS = 15_000;
+
+/** Rejects if `promise` has not settled within `ms`; a late result is dropped. */
+export function withTimeout<T>(promise: Promise<T>, ms: number): Promise<T> {
+  return new Promise<T>((resolve, reject) => {
+    const timer = setTimeout(() => reject(new Error('timed out')), ms);
+    promise.then(
+      (value) => {
+        clearTimeout(timer);
+        resolve(value);
+      },
+      (error: unknown) => {
+        clearTimeout(timer);
+        reject(error instanceof Error ? error : new Error(String(error)));
+      }
+    );
+  });
+}
 
 export function useLinkedDiscountCode<T>({
   linkCode,
@@ -44,8 +66,7 @@ export function useLinkedDiscountCode<T>({
   useEffect(() => {
     if (!linkCode || started.current) return;
     started.current = true;
-    handlers.current
-      .validate(linkCode)
+    withTimeout(handlers.current.validate(linkCode), CODE_CHECK_TIMEOUT_MS)
       .then((result) => {
         if (!ownsField.current) return;
         if (result.error) {

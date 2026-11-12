@@ -5,7 +5,11 @@
 
 import { act, renderHook, waitFor } from '@testing-library/react';
 import { describe, expect, it, vi } from 'vitest';
-import { useLinkedDiscountCode } from '../../src/app/(public)/events/[eventSlug]/register/use-linked-discount-code';
+import {
+  CODE_CHECK_TIMEOUT_MS,
+  useLinkedDiscountCode,
+  withTimeout,
+} from '../../src/app/(public)/events/[eventSlug]/register/use-linked-discount-code';
 
 type Code = { id: string; discountPercent: number };
 
@@ -153,5 +157,53 @@ describe('useLinkedDiscountCode (#27 ?code= on /register)', () => {
     expect(onError).toHaveBeenCalledWith(
       "We couldn't check the discount code in your link. Apply it below."
     );
+  });
+
+  it('a link check that hangs gives up, says so, and frees the form', async () => {
+    vi.useFakeTimers();
+    try {
+      const onError = vi.fn();
+      const onApplied = vi.fn();
+      const { result } = renderHook(() =>
+        useLinkedDiscountCode<Code>({
+          linkCode: 'CED25',
+          validate: () => new Promise(() => undefined),
+          onApplied,
+          onError,
+        })
+      );
+      expect(result.current.pending).toBe(true);
+      await act(async () => {
+        await vi.advanceTimersByTimeAsync(CODE_CHECK_TIMEOUT_MS);
+      });
+      expect(result.current.pending).toBe(false);
+      expect(onApplied).not.toHaveBeenCalled();
+      expect(onError).toHaveBeenCalledWith(
+        "We couldn't check the discount code in your link. Apply it below."
+      );
+    } finally {
+      vi.useRealTimers();
+    }
+  });
+});
+
+describe('withTimeout (code checks never hold the form forever)', () => {
+  it('passes a result through and keeps a rejection', async () => {
+    await expect(withTimeout(Promise.resolve(7), 1000)).resolves.toBe(7);
+    await expect(withTimeout(Promise.reject(new Error('offline')), 1000)).rejects.toThrow('offline');
+  });
+
+  it('rejects once the time is up, and a later result changes nothing', async () => {
+    vi.useFakeTimers();
+    try {
+      const late = deferred<number>();
+      const raced = withTimeout(late.promise, 500);
+      const settled = expect(raced).rejects.toThrow('timed out');
+      await vi.advanceTimersByTimeAsync(500);
+      await settled;
+      late.resolve(1);
+    } finally {
+      vi.useRealTimers();
+    }
   });
 });
