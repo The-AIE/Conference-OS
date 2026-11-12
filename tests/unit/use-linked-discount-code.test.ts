@@ -84,6 +84,31 @@ describe('useLinkedDiscountCode (#27 ?code= on /register)', () => {
     expect(result.current.pending).toBe(false);
   });
 
+  it('ignores a slow link error once the person takes over the field', async () => {
+    const pendingResult = deferred<{ data?: Code; error?: string }>();
+    const onApplied = vi.fn();
+    const onError = vi.fn();
+
+    const { result } = renderHook(() =>
+      useLinkedDiscountCode<Code>({
+        linkCode: 'CED25',
+        validate: () => pendingResult.promise,
+        onApplied,
+        onError,
+      })
+    );
+
+    act(() => result.current.release());
+    await act(async () => {
+      pendingResult.resolve({ error: 'Discount code not found' });
+    });
+
+    // The person's own code (or full price) stands; no stale error appears.
+    expect(onError).not.toHaveBeenCalled();
+    expect(onApplied).not.toHaveBeenCalled();
+    expect(result.current.pending).toBe(false);
+  });
+
   it('does nothing without a link code', () => {
     const validate = vi.fn();
     const { result } = renderHook(() =>

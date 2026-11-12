@@ -16,14 +16,17 @@ import {
 import { COMP_ALLOTMENT_OVERRIDE_KEY } from '../../src/lib/sponsor-comp-tickets';
 
 describe('suggestPartnerDiscountCode (#27)', () => {
-  it.each([
-    ['CED', 'CED25'],
-    ['The Loading Dock', 'LOADINGDOCK25'],
-    ['Carolina Women+ in Tech', 'CAROLINAWOMENINTECH25'],
-    ['RIoT', 'RIOT25'],
-    ['  Café Société  ', 'CAFESOCIETE25'],
-  ])('%s → %s', (name, code) => {
-    expect(suggestPartnerDiscountCode(name)).toBe(code);
+  it('builds ORGNAME25 from partner names', () => {
+    const cases: Array<[string, string]> = [
+      ['CED', 'CED25'],
+      ['The Loading Dock', 'LOADINGDOCK25'],
+      ['Carolina Women+ in Tech', 'CAROLINAWOMENINTECH25'],
+      ['RIoT', 'RIOT25'],
+      ['  Café Société  ', 'CAFESOCIETE25'],
+    ];
+    for (const [name, code] of cases) {
+      expect(suggestPartnerDiscountCode(name)).toBe(code);
+    }
   });
 
   it('uses the given percent and caps the name part at 40 characters', () => {
