@@ -58,7 +58,7 @@ async function revalidateFor({ scope, eventSlug }: RevalidateTarget) {
     // existing 60s HTTP cache is the accepted staleness window, unchanged
     // by #832. The footer IS an ISR page (`export const revalidate = 60`
     // in page.tsx); force it fresh immediately after an edit.
-    // #2282: the All Things AI site footer is also rendered by the public
+    // #2282: the site-wide footer is also rendered by the public
     // layout and by every event layout, so both layouts refresh.
     revalidateSiteFooterPaths();
     return;
@@ -233,7 +233,7 @@ async function createNew(
   if (input.placement === 'PARENT_BAR' && input.scope !== 'SITE') {
     return { ok: false, error: 'Parent site bar links are site-wide only.' };
   }
-  // #2282: FOOTER is valid for SITE (All Things AI columns) and EVENT
+  // #2282: FOOTER is valid for SITE (site-wide columns) and EVENT
   // (per-event columns). Depth stays one group level, enforced below.
   const eventId = input.scope === 'EVENT' ? input.eventId ?? null : null;
   const eventSlug = await resolveEventSlug(tx, input.scope, eventId);
@@ -919,7 +919,7 @@ export async function materializeEventFooterNav(input: {
 }
 
 /**
- * #2282: first save of the All Things AI site footer columns. Same
+ * #2282: first save of the site-wide footer columns. Same
  * full-list contract as `materializeEventFooterNav`, with no event id.
  * Refuses when any SITE FOOTER rows already exist.
  */
@@ -941,7 +941,7 @@ export async function materializeSiteFooterNav(input: {
 }
 
 /**
- * #2283: replace-all save of the All Things AI site footer. Cookie admins
+ * #2283: replace-all save of the site-wide footer. Cookie admins
  * call this; MCP calls `commitSiteFooterReplacement` directly after its
  * own API-key check. Neither path has a second href validator.
  */

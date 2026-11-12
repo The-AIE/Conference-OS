@@ -780,7 +780,7 @@ const REGISTRY: ToolDescriptor[] = [
     ),
   },
 
-  // ── All Things AI site footer (#2283) — site-wide, cos_admin only ──
+  // ── Site-wide footer (#2283) — cos_admin only ──
   ...MCP_SITE_FOOTER_TOOLS.map((t) => ({
     tier: t.tier,
     write: t.write,

@@ -12,7 +12,7 @@
  * dependency; no new package).
  *
  * `scope="EVENT"` edits one event (requires `eventId`). `scope="SITE"`
- * edits the All Things AI site footer and takes no event id.
+ * edits the site-wide footer and takes no event id.
  *
  * Empty DB state is seeded by the page with synthetic `seed:…` ids
  * (Default badge). The first mutation materializes the full working set
@@ -63,7 +63,7 @@ import {
 } from '@/lib/nav-items';
 
 export interface EventFooterEditorProps {
-  /** SITE = All Things AI site footer (#2282). EVENT = one event's columns. */
+  /** SITE = the site-wide footer (#2282). EVENT = one event's columns. */
   scope?: 'SITE' | 'EVENT';
   /** Required when scope is EVENT. */
   eventId?: string;
@@ -729,7 +729,7 @@ export function EventFooterEditor({
                       draft.external
                         ? 'https://example.com'
                         : scope === 'SITE'
-                          ? '/ or https://allthingsai.org/…'
+                          ? '/ or https://example.org/…'
                           : `/events/${eventSlug ?? ''}/schedule`
                     }
                     onChange={(e) =>
