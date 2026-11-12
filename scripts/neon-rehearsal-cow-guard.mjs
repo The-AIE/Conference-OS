@@ -25,6 +25,19 @@ import { isMainModule } from "./lib/is-main.mjs";
 
 export const TRUSTED_REPOSITORY = "The-AIE/conference-os";
 
+/**
+ * GitHub owner and repository names are case-insensitive: two repositories
+ * cannot differ only by case, and github.repository reports whatever casing
+ * the repository has today (The-AIE/Conference-OS after publication). Compare
+ * the owner/repo identity case-insensitively; workflow file paths stay exact.
+ *
+ * @param {string} value
+ * @returns {boolean}
+ */
+function isTrustedRepository(value) {
+  return String(value).toLowerCase() === TRUSTED_REPOSITORY.toLowerCase();
+}
+
 export const TRUSTED_CALLER_PATH =
   "The-AIE/conference-os/.github/workflows/neon-schema-rehearsal.yml";
 
@@ -156,14 +169,21 @@ export function assertTrustedCaller(ctx) {
       `refusing caller event '${eventName}'; only ${TRUSTED_EVENT_NAME} is the trusted control-plane (not pull_request / push / workflow_dispatch)`
     );
   }
-  if (repository !== TRUSTED_REPOSITORY) {
+  if (!isTrustedRepository(repository)) {
     throw new Error(
       `refusing repository '${repository}'; expected ${TRUSTED_REPOSITORY}`
     );
   }
 
   const parsed = assertTrustedWorkflowPath(workflowRef);
-  if (parsed.path !== TRUSTED_CALLER_PATH) {
+  const callerRepository = parsed.path.slice(
+    0,
+    parsed.path.length - parsed.filePath.length - 1
+  );
+  if (
+    !isTrustedRepository(callerRepository) ||
+    parsed.filePath !== TRUSTED_CALLER_FILE_PATH
+  ) {
     throw new Error(
       `refusing caller workflow '${parsed.path}'; trusted control-plane is ${TRUSTED_CALLER_PATH}`
     );
