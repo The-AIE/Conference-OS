@@ -46,7 +46,6 @@ import {
   formatSmsMessage,
   MAX_BROADCAST_RECIPIENTS,
   MESSAGEABLE_VOLUNTEER_STATUSES,
-  safeEmailFromName,
   summarizeDeliveryOutcomes,
   type DeliveryOutcome,
 } from '@/lib/broadcasts';
@@ -65,6 +64,7 @@ import { parseStoredIntegrationConfig } from '@/lib/integrations/config-fields';
 import { notifySlackAnnouncement } from '@/lib/integrations/slack-notifications';
 import { sendEmail } from '@/lib/resend';
 import { resolveReplyToFromIntegration } from '@/lib/reply-to';
+import { resolveBroadcastFrom } from '@/lib/broadcast-from';
 import {
   normalizeTicketRoleKind,
   type TicketRoleKind,
@@ -410,30 +410,12 @@ export async function loadBroadcastDeliveryContext(
     );
   }
 
-  const fromName = safeEmailFromName(broadcast.event.name) || 'Conference OS';
   const smsText = formatSmsMessage(
     broadcast.event.name,
     broadcast.smsBody || content.text
   );
 
-  let resendConfig: Record<string, string> = {};
-  try {
-    const resendIntegration = await prisma.eventIntegration.findUnique({
-      where: {
-        eventId_integrationId: {
-          eventId: broadcast.event.id,
-          integrationId: 'resend',
-        },
-      },
-      select: { config: true },
-    });
-    resendConfig = parseStoredIntegrationConfig(
-      resendIntegration?.config,
-      'resend'
-    );
-  } catch {
-    resendConfig = {};
-  }
+  const resendConfig = await loadEventResendConfig(broadcast.event.id);
 
   return {
     ok: true,
@@ -446,11 +428,31 @@ export async function loadBroadcastDeliveryContext(
       subject: broadcast.subject ?? '',
       html: content.html,
       text: content.text,
-      from: `"${fromName}" <noreply@conferenceos.app>`,
+      from: resolveBroadcastFrom(broadcast.event.name, resendConfig),
       smsText,
       resendConfig,
     },
   };
+}
+
+/**
+ * The event's stored Resend integration config (From, Reply-To routing).
+ * Never throws: a missing or unreadable config is an empty map.
+ */
+export async function loadEventResendConfig(
+  eventId: string
+): Promise<Record<string, string>> {
+  try {
+    const resendIntegration = await prisma.eventIntegration.findUnique({
+      where: {
+        eventId_integrationId: { eventId, integrationId: 'resend' },
+      },
+      select: { config: true },
+    });
+    return parseStoredIntegrationConfig(resendIntegration?.config, 'resend');
+  } catch {
+    return {};
+  }
 }
 
 function normalizeLookupEmail(value: string | null | undefined): string {
