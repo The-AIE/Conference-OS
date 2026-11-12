@@ -1,7 +1,7 @@
 # Clerk authz CI lane (real sessions)
 
-Issue: [#690](https://github.com/The-AIE/conference-os/issues/690)  
-Related matrix: [#588](https://github.com/The-AIE/conference-os/issues/588) / `tests/e2e/authz-route-guard-matrix.spec.ts`
+Issue: #690  
+Related matrix: #588 / `tests/e2e/authz-route-guard-matrix.spec.ts`
 
 ## Why this exists
 

@@ -9,8 +9,8 @@ Do not guess it.
 not change Vercel Production environment variables, and do not edit DNS. Verify
 by observation (`dig`, `curl`, `npm run bootstrap -- --prod`) instead.
 
-Related: [#99](https://github.com/The-AIE/conference-os/issues/99) ·
-[#97](https://github.com/The-AIE/conference-os/issues/97) ·
+Related: #99 ·
+#97 ·
 [`production-setup.md`](./production-setup.md) ·
 [`issue-120-clerk-production-keys.md`](./issue-120-clerk-production-keys.md)
 
@@ -55,7 +55,7 @@ install's own names. A failed lookup is unverified.
 A `demo.` label reads as "not the real thing" to both people and search
 engines. That can be acceptable while the hostname is only a showcase.
 Per-event custom domains are scaffolded
-([#3](https://github.com/The-AIE/conference-os/issues/3),
+(#3,
 `src/lib/custom-domain-core.ts`). If paying customers are pointed at a
 showcase label directly, revisit it. SEO authority accrued on that label
 does not transfer for free.
@@ -179,14 +179,14 @@ anything does, enumerate it first.
 The domain gates three other launch blockers, because each is bound to the host:
 
 1. **This runbook** — domain + `NEXT_PUBLIC_APP_URL` + sending domain.
-2. **Clerk** ([#1348](https://github.com/The-AIE/conference-os/issues/1348)) —
+2. **Clerk** (#1348) —
    the Production instance needs `clerk.` / `accounts.` CNAMEs on the app host.
    See [`issue-120-clerk-production-keys.md`](./issue-120-clerk-production-keys.md).
-3. **Stripe** ([#92](https://github.com/The-AIE/conference-os/issues/92)) —
+3. **Stripe** (#92) —
    the webhook endpoint is `https://<app-public-origin>/api/webhooks/stripe`;
    its signing secret is host-specific. An origin you have not read from the
    project is not the webhook URL.
-4. **Warm-up** ([#97](https://github.com/The-AIE/conference-os/issues/97)) —
+4. **Warm-up** (#97) —
    only after all three records verify.
 
 Doing 2–4 before 1 means redoing them.

@@ -1,6 +1,6 @@
 {
   "_comment": {
-    "repository-url": "https://github.com/The-AIE/conference-os is private until The-AIE/conference-os#2238. The Deploy Button clones that URL; this slice does not publish the repo.",
+    "repository-url": "The Deploy Button clones https://github.com/The-AIE/conference-os (GitHub repository names are case-insensitive). The repository must be public for the clone to work for visitors.",
     "stores": "productSlug neon is the Neon Marketplace product at https://vercel.com/marketplace/neon/neon (install command vc i neon/neon, read 2026-11-01). Vercel documents stores as a JSON array whose integration item requires type, integrationSlug, and productSlug: https://vercel.com/docs/deploy-button/source",
     "integration-ids": "Clerk and Resend oac_ ids are issued in the Vercel Integrations Console (https://vercel.com/docs/deploy-button/integrations). They are not on the public Marketplace pages. The array is empty on purpose. Do not invent an id.",
     "demo-image": "Omitted. public/ has brand marks and event logos, not a product screenshot suitable for the Deploy Button demo card."

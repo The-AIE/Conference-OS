@@ -25,6 +25,15 @@ Docs decay here in days, not months — this repo took ~1,000 commits in its fir
 eleven days. Treat any undated claim older than the code it describes as
 suspect.
 
+## Issue numbers in this tree
+
+ConferenceOS was developed in a private tracker before this repository was
+published. Issue and pull request numbers written in docs, code comments,
+commit messages, and test names before November 12, 2026 (for example
+"issue #89" or "#1348") refer to that pre-publication tracker. They are
+historical provenance, not links: the same numbers in this repository's
+tracker are unrelated items. New references point at this repository.
+
 ## Where to go
 
 ### If you are a person setting this up
@@ -55,7 +64,8 @@ suspect.
 
 ### Planning
 `docs/BACKLOG.md` and GitHub issues are the live plan. `docs/STATUS.md` is
-generated. `docs/MILESTONES.md` is the phase view. Triage open issues by
+generated. `docs/MILESTONES.md` is the historical phase view from the
+pre-publication tracker. Triage open issues by
 **decision** (build / park / decline / needs-decision), not only by
 implementation: [`runbooks/backlog-triage.md`](./runbooks/backlog-triage.md)
 (#777).
@@ -76,7 +86,7 @@ against code; if you find prose disagreeing with a row here, the prose is wrong.
 |---|---|---|
 | How does schema reach a deployed environment? | `prisma migrate deploy`, from committed `prisma/migrations/` | `scripts/build.mjs` |
 | Is `prisma db push` ever correct here? | **No.** Never reintroduce it | `scripts/build.mjs` (comment above the apply call) |
-| Is issue #89 open? | Closed 2026-07-22; prod `_prisma_migrations` reconciled | `gh issue view 89` |
+| How do deployments apply schema changes? | `prisma migrate deploy` of the committed history. The push-based path was retired before publication (pre-publication #89) | `scripts/build.mjs` |
 | Which database? | Neon Postgres, pooled, `sslmode=require`. Not Supabase | `.env.example` |
 | What port does `npm run dev` use? | **3111** | `package.json` |
 | What is the admin route prefix? | `/organizer`. `/admin` 308-redirects | `next.config.ts` |
@@ -84,7 +94,7 @@ against code; if you find prose disagreeing with a row here, the prose is wrong.
 | Does `API_SECRET_KEY` exist? | **No.** It appears in zero source files | `grep` |
 | What breaks production if unset? | `SECRETS_ENCRYPTION_KEY` — hard-throws at boot | `src/lib/secrets-encryption-key-guard.ts` |
 | Is the MCP surface read-only? | **No.** Write tools are live; the key's `mcpRole` bounds it | `src/lib/mcp-server.ts`, [`MCP-RBAC.md`](./MCP-RBAC.md) |
-| Is PII encrypted at rest? | **No.** Only OAuth tokens and webhook URLs. #95 open | [`runbooks/field-encryption.md`](./runbooks/field-encryption.md) |
+| Is PII encrypted at rest? | **Selected fields only:** integration tokens, sponsor contract URLs, lead-capture contacts, and sensitive registration answers. Core attendee names and emails are not encrypted at rest | `src/lib/field-encryption.ts`, `src/lib/registration-answer-encryption.ts`, [`runbooks/field-encryption.md`](./runbooks/field-encryption.md) |
 | Does `npm audit` block on high? | No — **critical only**, by dated owner decision | `scripts/audit-check.mjs` |
 | How is scheduled work run? | Inngest. `vercel.json` has no `crons` key | `src/app/api/inngest/route.ts` |
 | Where is the developer API contract? | `docs/api/` + `src/lib/api-surface.ts` + `GET /api/docs?manifest=openapi` | issue #724 |

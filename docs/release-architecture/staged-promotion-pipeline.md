@@ -1,7 +1,7 @@
 # Staged promotion pipeline
 
-**Issue:** [#462](https://github.com/The-AIE/conference-os/issues/462)  
-**Epic:** [#293](https://github.com/The-AIE/conference-os/issues/293)  
+**Issue:** #462  
+**Epic:** #293  
 **Depends on:** [Migration safety checklist](./migration-safety-checklist.md) (#460) for any schema-touching promote  
 **Extends:** [RELEASING.md](../RELEASING.md), [ADR-001](../adr/001-core-as-versioned-dependency.md)  
 **Does not replace:** security gate, #89 build guards, or automatic upgrades (forbidden)

@@ -1,76 +1,59 @@
 # Risk register
 
-Known blind spots, risks, and usability gaps for ConferenceOS, each mapped to a tracking issue. Compiled 2026-07-18 from the QA report, the backlog, the live infra config, and observed dev-workflow behavior. Filter issues by the `risk` and `blocks-launch` labels.
+Known risks for anyone running or changing ConferenceOS, what controls exist
+in the code, and what is still the operator's job. Reviewed 2026-11-12 against
+the code in this tree. When this file and the code disagree, the code wins (see
+[`README.md`](./README.md)).
 
-**`blocks-launch` policy** (money-taking / real-registration gates only; review
-membership when the launch milestone moves; do not use for process work):
-`docs/runbooks/backlog-triage.md`.
+An earlier version of this register tracked one deployment's launch blockers in
+the pre-publication tracker. Those items were closed before publication, and
+their issue numbers do not refer to this repository's tracker
+([Issue numbers in this tree](./README.md#issue-numbers-in-this-tree)).
 
-Issue #88 isolated Preview and Development from Production. Schema changes reach
-Production through the guarded Vercel build. Production's `_prisma_migrations`
-was reconciled on 2026-07-22 (issue #89) via a verified `migrate resolve
---applied` walk, and the build cutover to `migrate deploy` — which gives real
-history + rollback — **shipped**. The old push-based apply path is no longer
-used. Issue #89 is closed;
-`scripts/build.mjs` now applies committed migrations with `migrate deploy` and
-`db push` must never be reintroduced. Treat `blocks-launch` items as gates for
-taking real registrations/payments.
+## Operator responsibilities
 
-## Blocks a real (money-taking) launch
+The code ships the guards below, but each one depends on configuration or a
+drill that only the person running a deployment can do.
 
-| Risk | Issue |
+| Risk | What the code does | What you must do | Read |
+|---|---|---|---|
+| Data loss | Nothing on its own. The database is yours. | Turn on point-in-time recovery with your Postgres provider and rehearse a restore before you take real registrations. | [`runbooks/neon-pitr-restore.md`](./runbooks/neon-pitr-restore.md) |
+| Taking money | Stripe is off until `STRIPE_SECRET_KEY` is set (`src/lib/stripe.ts`). The webhook verifies signatures (`src/app/api/webhooks/stripe/route.ts`). | Set live keys and the webhook secret, then run the live cutover checklist, including checkout terms and tax settings for your jurisdiction. | [`runbooks/stripe-live-cutover.md`](./runbooks/stripe-live-cutover.md), [`runbooks/stripe-payments.md`](./runbooks/stripe-payments.md) |
+| Email landing in spam | Sends go through Resend when configured. | Set up SPF, DKIM, and DMARC on your sending domain and warm it up before a large send. | [`runbooks/email-deliverability.md`](./runbooks/email-deliverability.md), [`runbooks/domain-and-email.md`](./runbooks/domain-and-email.md) |
+| Silent production errors | Sentry hooks are present and env-gated (`sentry.*.config.ts`, `instrumentation.ts`). | Set the Sentry variables and route alerts to someone who will see them during event week. | [`runbooks/error-tracking.md`](./runbooks/error-tracking.md), [`runbooks/uptime-status.md`](./runbooks/uptime-status.md) |
+| Spam and spend abuse on public forms | A shared limiter covers public API mutations and spend-bearing routes (AI, email, SMS). Production uses the durable database backend and refuses the in-memory one unless a break-glass variable is set (`src/lib/rate-limit.ts`). Not every public server action uses it: session sign-up on the schedule page relies on bot checks only (#35). | Leave the production backend on `db`. Review limits before a large launch. | [`runbooks/rate-limiting.md`](./runbooks/rate-limiting.md) |
+| Secrets and sensitive fields at rest | Integration secrets and selected fields (integration tokens, sponsor contract URLs, lead-capture contacts, sensitive registration answers) are encrypted with `SECRETS_ENCRYPTION_KEY` (`src/lib/secrets-encryption.ts`, `src/lib/field-encryption.ts`). Core attendee names and emails are not encrypted at rest. | Generate a strong key, store it outside the repository, and plan for rotation. Losing it makes encrypted fields unreadable. | [`runbooks/field-encryption.md`](./runbooks/field-encryption.md) |
+| Organizer access | Protected routes fail closed to `/setup-required` until Clerk is configured. | Use Clerk production keys in production and review who holds organizer and admin roles. | [`../GETTING_STARTED.md`](../GETTING_STARTED.md), [`user/self-hosting.md`](./user/self-hosting.md#authentication-and-roles) |
+| Agents changing event data | MCP write tools are live. A key's `mcpRole` bounds what it can do, and some writes (for example CFP status) email people. | Treat MCP key issuance as a privileged action. Issue the narrowest role that does the job and revoke keys you no longer use. | [`MCP-RBAC.md`](./MCP-RBAC.md), [`runbooks/mcp-monitoring.md`](./runbooks/mcp-monitoring.md) |
+| Destructive scripts against production | The seed and other destructive scripts refuse protected production database hosts. | Register your production database host as protected before anyone runs a seed or reset against your environment. Never point a local `.env` at production. | [`user/self-hosting.md`](./user/self-hosting.md#database-and-schema-safety) |
+| Event-morning traffic spike | A k6 scenario and thresholds ship in `tests/load/`. | Run the load test against a non-production copy sized like your event. | [`runbooks/load-test.md`](./runbooks/load-test.md) |
+| Losing connectivity at check-in | Offline check-in is supported. | Rehearse the offline flow on the devices you will use at the door. | [`runbooks/offline-check-in.md`](./runbooks/offline-check-in.md) |
+| Recovering without the original operator | Nothing on its own. | Keep a break-glass path: a second admin on each provider and an encrypted export of what you need to recover. | [`runbooks/break-glass.md`](./runbooks/break-glass.md) |
+
+## Known gaps in the project
+
+| Gap | Status |
 |---|---|
-| Legacy Production Neon Marketplace resource (`neon-aquamarine-mountain`) still allows all environment connections; current project aliases are Production-only, but an Owner must lock the resource and rotate credentials — runbook `docs/runbooks/issue-229-neon-marketplace-restrict-and-rotate.md` | #229 |
-| No tested backups/restore (Neon PITR + drill) | #90 |
-| Stripe is a placeholder key + webhook secret unset — can't take real payments | #92 |
-| Checkout compliance: clickwrap Terms of Sale, consent logging, FTC all-in pricing, Stripe Tax | #20 (existing) |
+| Accessibility | Automated WCAG 2.1 AA contracts and targeted fixes are in place. A manual screen-reader pass has not been completed, so this is not a conformance claim. See [`runbooks/wcag-screen-reader-checklist.md`](./runbooks/wcag-screen-reader-checklist.md). |
+| MCP coverage | Partial. Check-in, ticketing, broadcast send, report exports, and most sponsor changes are not on MCP yet. A key's `tools/list` response is the authoritative list. See [`user/using-agents.md`](./user/using-agents.md). |
+| Prompt injection | Free text that reaches an LLM is meant to go through `src/lib/input-security.ts`. That reduces the risk; it does not remove it, and not every path is covered yet: session tags reach the admin image-suggestion prompt unsanitized (#36). Review agent and AI features with that in mind. |
+| Upgrades for self-hosters | Schema changes are additive-only and replayed with `prisma migrate deploy`, but there is no packaged release channel yet. Read [`user/self-hosting.md`](./user/self-hosting.md#upgrade-discipline) before pulling a new version into production. |
 
-## Resolved controls
+## How changes are protected
 
-| Control | Issue |
-|---|---|
-| Preview and Development now use the separate `the nonproduction resource named in the committed install map` Neon resource; legacy Production aliases and all unsafe/unverified predecessor credentials are removed from both scopes, while Production's canonical database and data were not changed | #88 |
+- **Schema.** Additive-only changes, committed migrations, and a build guard
+  that refuses non-additive drift (`scripts/build.mjs`,
+  `scripts/schema-diff-guard.mjs`). Deployments apply committed migrations
+  with `prisma migrate deploy`; never reintroduce a push-based apply path.
+- **Required checks.** `quality`, `build-e2e-required`, `DCO`, and
+  `review-evidence` must pass on the exact head before a merge.
+- **Secrets.** A gitleaks scan of the full history runs in
+  `.github/workflows/security-gate.yml`.
+- **Fork pull requests.** Workflows that hold secrets refuse fork heads or never
+  execute fork code, and the routine merge bot never merges a fork's pull
+  request unattended (`scripts/merge-on-green.test.mjs`).
 
-## High — data integrity, security, deliverability, reliability
+## Reporting a security problem
 
-| Risk | Issue |
-|---|---|
-| CI is red repo-wide (tmp CVE via @lhci/cli) → green CI is meaningless; real failures hide | #91 |
-| `/admin` fail-closed unverified with current Clerk test keys | #93 |
-| No rate limiting on public POST endpoints (spam + Twilio/Anthropic spend abuse) | #94 |
-| Prod error tracking/alerting unset (Sentry) + no event-week on-call | #96 |
-| Email deliverability (SPF/DKIM/DMARC + warm-up) — first big blast lands in spam | #97 |
-| Ticket inventory integrity: `sold` counter, last-spot race, no PENDING cleanup → overselling | #98 |
-| Day-of reliability unproven: no load test of the 9am spike; no status page | #100 |
-| Register + CFP pages 404 on first load (cold-start) | #86, #87 (existing) |
-| Input security incl. prompt injection across AI/MCP surfaces | #57 (existing) |
-
-## Medium — compliance, product, technical debt
-
-| Risk | Issue |
-|---|---|
-| Sensitive PII not encrypted at rest (dietary, tokens, contracts) | #95 |
-| No custom domain / DNS plan (on .vercel.app) — SEO, deliverability, trust | #99 |
-| MCP write-tools are **live** (#102 closed). A key with a writing `mcpRole` can mutate event data and `set_cfp_status` emails speakers — key issuance is now a privileged action | #102 |
-| WCAG 2.1 AA automated contracts + targeted fixes landed; **manual screen-reader pass still open** (see `docs/runbooks/wcag-screen-reader-checklist.md`) — not certification | #103 |
-| Attendee post-registration dead-end (no guided next steps) | #53 (existing) |
-| No end-user docs / in-app help; `/api/docs` 404s | #44, #45 (existing) |
-
-## Process — how the work is built
-
-| Risk | Issue |
-|---|---|
-| Concurrency protocol adoption inconsistent — caused a schema clobber + cross-branch build break this week | #104 |
-| Long-lived branches can stale `main`; controlled by the live weekday merge-cadence report, exact-head gates, WIP brake, and branch-cleanup runbook | #105 |
-| Deprecated duplicate Vercel project + orphaned Neon DB still exist (git already disconnected; project id is not stored here) | #101 |
-
-## The meta-risk
-
-Most of these are *known* (they live in `BACKLOG.md` and the QA report). The gap
-isn't awareness — it is maintaining an owned, prioritized register separating
-"blocks launch" from "later." Environment isolation under #88 removed one
-failure mode, while the guarded build and exact schema review remain the brake
-on changes touching `prisma/schema.prisma`. #89 reconciled Production migration
-history on 2026-07-22 and its `migrate deploy` cutover has merged, so schema
-changes now ship with real migration history and rollback; the previous
-push-based apply path is no longer used.
+Report vulnerabilities privately as described in
+[`../SECURITY.md`](../SECURITY.md), not in a public issue.
