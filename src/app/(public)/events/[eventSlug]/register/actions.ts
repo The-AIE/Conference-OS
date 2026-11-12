@@ -41,6 +41,7 @@ import { captureCommunityOptInAfterRegistration } from '@/lib/community-opt-in';
 import { generateAccessToken } from '@/lib/access-token';
 import { onRegistrationConfirmedForWebinarSync } from '@/lib/esp/webinar-registrant-dispatch';
 import { assertPublicActionRateLimit } from '@/lib/rate-limit';
+import { settleWithin } from '@/lib/settle-within';
 import { nativePaidCheckoutBlockedReason } from '@/lib/external-ticket';
 import { ACTIVITY_EVENT_NAMES } from '@/lib/activity-write';
 import { recordActivity } from '@/lib/activity-write-server';
@@ -222,7 +223,22 @@ function discountedPrice(
   return applyDiscountCents(price, discount);
 }
 
+/**
+ * #27: a code check answers within this server-side deadline (below the
+ * form's own 15s wait). Server Actions run one at a time in the browser, so a
+ * check that never answered would hold registration behind it.
+ */
+const VALIDATE_DISCOUNT_DEADLINE_MS = 8_000;
+
 export async function validateDiscountCode(
+  input: ValidateDiscountCodeInput
+): Promise<{ data?: DiscountCode; error?: string }> {
+  return settleWithin(checkDiscountCode(input), VALIDATE_DISCOUNT_DEADLINE_MS, {
+    error: "We couldn't check that code. Try again, or register without it.",
+  });
+}
+
+async function checkDiscountCode(
   input: ValidateDiscountCodeInput
 ): Promise<{ data?: DiscountCode; error?: string }> {
   const rl = await assertPublicActionRateLimit(
