@@ -54,8 +54,7 @@ export function assertNotProductionDatabase(
       '\n🛑 Refusing to seed: DATABASE_URL points at the production Neon host ' +
         `(${host}).\n` +
         '   This script deletes all rows in every table it touches. Point\n' +
-        '   DATABASE_URL at a dev/staging branch instead (list its Neon endpoint\n' +
-        '   in NONPRODUCTION_DATABASE_HOSTS to mark it safe), or set SEED_FORCE=1\n' +
+        '   DATABASE_URL at a dev/staging branch instead, or set SEED_FORCE=1\n' +
         '   to override (only ever do this deliberately, never as a habit).\n'
     );
     exitFn(1);
