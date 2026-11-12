@@ -252,6 +252,7 @@ export default async function SponsorshipDetailPage({
     ? {
         code: linkedCode.code,
         label: linkedCode.label,
+        live: linkedCode.live,
         partnerPagePath: publicPartnerPath(es.event.slug, es.sponsor.companyName),
       }
     : null;

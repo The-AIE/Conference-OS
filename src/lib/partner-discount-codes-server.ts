@@ -39,10 +39,9 @@ export type CreatePartnerCodeResult =
   | { status: 'created' | 'existing'; code: string }
   | { status: 'error'; error: string };
 
-function isUniqueViolation(error: unknown): boolean {
+function isPrismaCode(error: unknown, code: 'P2002' | 'P2034'): boolean {
   return (
-    error instanceof Prisma.PrismaClientKnownRequestError &&
-    error.code === 'P2002'
+    error instanceof Prisma.PrismaClientKnownRequestError && error.code === code
   );
 }
 
@@ -155,47 +154,70 @@ export async function createPartnerDiscountCode(input: {
     return { status: 'error', error: `${code} is already in use. Pick another code.` };
   }
 
+  // Serializable, and the link is re-checked inside: two organizers creating a
+  // code for the same partner at once can't both succeed and orphan one code.
+  let outcome: CreatePartnerCodeResult = { status: 'created', code };
   try {
-    await prisma.$transaction(async (tx) => {
-      const created = await tx.discountCode.create({
-        data: { eventId: input.eventId, code, discountPercent: percent },
-      });
-      const fresh = await tx.eventSponsor.findUniqueOrThrow({
-        where: { id: es.id },
-        select: { customBenefits: true },
-      });
-      const next = mergePartnerDiscountCodeId(fresh.customBenefits, created.id);
-      await tx.eventSponsor.update({
-        where: { id: es.id },
-        data: {
-          customBenefits:
-            next === null ? Prisma.DbNull : (next as Prisma.InputJsonValue),
-        },
-      });
-      await tx.auditLog.create({
-        data: {
-          actorType: 'HUMAN',
-          actorId: input.actorId,
-          action: 'discount_code.create',
-          entityType: 'DiscountCode',
-          entityId: created.id,
-          diff: {
-            eventId: input.eventId,
-            code,
-            discountPercent: percent,
-            partnerEventSponsorId: es.id,
+    await prisma.$transaction(
+      async (tx) => {
+        const fresh = await tx.eventSponsor.findUniqueOrThrow({
+          where: { id: es.id },
+          select: { customBenefits: true },
+        });
+        const raceId = readPartnerDiscountCodeId(fresh.customBenefits);
+        if (raceId && raceId !== linkedId) {
+          const raced = await tx.discountCode.findFirst({
+            where: { id: raceId, eventId: input.eventId },
+            select: { code: true },
+          });
+          if (raced) {
+            outcome = { status: 'existing', code: raced.code };
+            return;
+          }
+        }
+        const created = await tx.discountCode.create({
+          data: { eventId: input.eventId, code, discountPercent: percent },
+        });
+        const next = mergePartnerDiscountCodeId(fresh.customBenefits, created.id);
+        await tx.eventSponsor.update({
+          where: { id: es.id },
+          data: {
+            customBenefits:
+              next === null ? Prisma.DbNull : (next as Prisma.InputJsonValue),
           },
-        },
-      });
-    });
+        });
+        await tx.auditLog.create({
+          data: {
+            actorType: 'HUMAN',
+            actorId: input.actorId,
+            action: 'discount_code.create',
+            entityType: 'DiscountCode',
+            entityId: created.id,
+            diff: {
+              eventId: input.eventId,
+              code,
+              discountPercent: percent,
+              partnerEventSponsorId: es.id,
+            },
+          },
+        });
+      },
+      { isolationLevel: 'Serializable' }
+    );
   } catch (error) {
-    if (isUniqueViolation(error)) {
+    if (isPrismaCode(error, 'P2002')) {
       return { status: 'error', error: `${code} is already in use. Pick another code.` };
+    }
+    if (isPrismaCode(error, 'P2034')) {
+      return {
+        status: 'error',
+        error: 'Someone else just changed this partner. Refresh and try again.',
+      };
     }
     log.error('createPartnerDiscountCode failed:', error);
     return { status: 'error', error: 'Could not create the code. Try again.' };
   }
-  return { status: 'created', code };
+  return outcome;
 }
 
 /** Create codes for every listed partner that lacks one. One line per partner. */

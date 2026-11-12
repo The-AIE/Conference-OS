@@ -82,7 +82,9 @@ describe('normalizeDiscountCodeParam (?code= on /register)', () => {
 describe('partnerDiscountLabel and isPartnerDiscountCodeLive', () => {
   it('labels percent and amount codes', () => {
     expect(partnerDiscountLabel({ discountPercent: 25, discountAmount: null })).toBe('25% off');
-    expect(partnerDiscountLabel({ discountPercent: null, discountAmount: 5000 })).toBe('$50 off');
+    expect(partnerDiscountLabel({ discountPercent: null, discountAmount: 5000 })).toBe('$50.00 off');
+    // Cents are shown as charged, never rounded down.
+    expect(partnerDiscountLabel({ discountPercent: null, discountAmount: 199 })).toBe('$1.99 off');
     expect(partnerDiscountLabel({ discountPercent: 0, discountAmount: null })).toBeNull();
   });
 

@@ -11,6 +11,8 @@
  * pointing at a `DiscountCode` id on the same event.
  */
 
+import { formatCentsUsd } from '@/lib/ticket-price';
+
 /** Key stored inside EventSponsor.customBenefits. */
 export const PARTNER_DISCOUNT_CODE_KEY = 'partnerDiscountCodeId' as const;
 
@@ -95,12 +97,16 @@ export function partnerDiscountLabel(code: {
     return `${code.discountPercent}% off`;
   }
   if (code.discountAmount && code.discountAmount > 0) {
-    return `$${Math.floor(code.discountAmount / 100)} off`;
+    return `${formatCentsUsd(code.discountAmount)} off`;
   }
   return null;
 }
 
-/** True when a code can still be used: not expired and under its use limit. */
+/**
+ * True when a code can still be used: not expired and under its use limit.
+ * `maxUses` is truthy-checked on purpose so 0 means "no limit", exactly as
+ * validateDiscountCode and checkout treat it.
+ */
 export function isPartnerDiscountCodeLive(
   code: { expiresAt: Date | null; maxUses: number | null },
   usedCount: number,

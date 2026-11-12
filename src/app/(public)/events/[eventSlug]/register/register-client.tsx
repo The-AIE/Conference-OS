@@ -195,7 +195,9 @@ export default function RegisterClient({
         if (result.error) {
           setError(`The discount code in your link didn't work: ${result.error}`);
         } else if (result.data) {
-          setAppliedDiscount(result.data);
+          const linked = result.data;
+          // A code the person applied by hand before this resolved wins.
+          setAppliedDiscount((current) => current ?? linked);
         }
       }
     );

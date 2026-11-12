@@ -127,6 +127,30 @@ describe('createPartnerDiscountCode (#27)', () => {
     expect(store.codes.size).toBe(1);
   });
 
+  it('returns the code another organizer just linked instead of orphaning a second one', async () => {
+    addPartner('es_ced', 'CED');
+    // The pre-check sees no link; by the time the serializable transaction
+    // re-reads the row, someone else has linked CEDRTP25.
+    const { prisma } = await import('@/lib/db');
+    const findFirst = prisma.eventSponsor.findFirst as unknown as ReturnType<typeof vi.fn>;
+    findFirst.mockResolvedValueOnce({
+      ...store.eventSponsors.get('es_ced')!,
+      customBenefits: null,
+    });
+    store.codes.set('dc_raced', { id: 'dc_raced', eventId: 'event_1', code: 'CEDRTP25' });
+    store.eventSponsors.get('es_ced')!.customBenefits = { [PARTNER_DISCOUNT_CODE_KEY]: 'dc_raced' };
+
+    const result = await createPartnerDiscountCode({
+      eventId: 'event_1',
+      eventSponsorId: 'es_ced',
+      actorId: 'a',
+    });
+
+    expect(result).toEqual({ status: 'existing', code: 'CEDRTP25' });
+    expect(store.codes.size).toBe(1);
+    expect(store.audits).toHaveLength(0);
+  });
+
   it('refuses a name that is already taken and links nothing', async () => {
     addPartner('es_ced', 'CED');
     store.codes.set('dc_taken', { id: 'dc_taken', eventId: 'event_other', code: 'CED25' });
