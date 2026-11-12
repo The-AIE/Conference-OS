@@ -84,13 +84,20 @@ export async function saveMcpSignInLifetimeAction(input: {
   }
 
   const hours = days === null ? null : days * 24;
+  let conflict = false;
   try {
-    // The setting and its audit row commit together, or not at all.
+    // The setting and its audit row commit together, or not at all. The
+    // update only applies if the value is still the one read above, so the
+    // audit's "from" is always the value this save replaced.
     await prisma.$transaction(async (tx) => {
-      await tx.organization.update({
-        where: { id: org.id },
+      const { count } = await tx.organization.updateMany({
+        where: { id: org.id, mcpOAuthTokenTtlHours: org.mcpOAuthTokenTtlHours },
         data: { mcpOAuthTokenTtlHours: hours },
       });
+      if (count === 0) {
+        conflict = true;
+        throw new Error("mcp sign-in lifetime changed concurrently");
+      }
       await tx.auditLog.create({
         data: {
           actorType: "HUMAN",
@@ -103,6 +110,12 @@ export async function saveMcpSignInLifetimeAction(input: {
       });
     });
   } catch (error) {
+    if (conflict) {
+      return {
+        success: false,
+        error: "Someone else changed this setting just now. Reload the page and try again.",
+      };
+    }
     logError("MCP sign-in lifetime save failed", error, {
       scope: "mcp-access",
       actorId: actor.actorId,

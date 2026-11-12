@@ -19,6 +19,15 @@ const mocks = vi.hoisted(() => ({
 }));
 
 vi.mock("@/lib/authz", () => ({ requireAuthorized: mocks.requireAuthorized }));
+
+// #24: the MCP access page falls back to MCP_OAUTH_ACCESS_TOKEN_TTL_HOURS when
+// the site setting is unset; pin it blank so the 365-day default is what shows.
+beforeEach(() => {
+  vi.stubEnv("MCP_OAUTH_ACCESS_TOKEN_TTL_HOURS", "");
+});
+afterEach(() => {
+  vi.unstubAllEnvs();
+});
 vi.mock("@/lib/db", () => ({
   prisma: {
     event: { findMany: mocks.eventFindMany },

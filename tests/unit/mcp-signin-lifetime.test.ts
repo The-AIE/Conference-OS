@@ -20,6 +20,7 @@ const mocks = vi.hoisted(() => ({
   revalidatePath: vi.fn(),
   orgFindFirst: vi.fn(),
   orgUpdate: vi.fn(),
+  orgUpdateMany: vi.fn(),
   apiKeyUpdateMany: vi.fn(),
   auditLogCreate: vi.fn(),
 }));
@@ -38,7 +39,11 @@ vi.mock("next/cache", () => ({ revalidatePath: mocks.revalidatePath }));
 vi.mock("@/lib/logger", () => ({ logError: vi.fn() }));
 vi.mock("@/lib/db", () => {
   const prisma: Record<string, unknown> = {
-    organization: { findFirst: mocks.orgFindFirst, update: mocks.orgUpdate },
+    organization: {
+      findFirst: mocks.orgFindFirst,
+      update: mocks.orgUpdate,
+      updateMany: mocks.orgUpdateMany,
+    },
     apiKey: { updateMany: mocks.apiKeyUpdateMany },
     auditLog: { create: mocks.auditLogCreate },
   };
@@ -306,6 +311,7 @@ describe("MCP access page actions", () => {
   function signedInAdmin() {
     mocks.requireAdminApi.mockResolvedValue(null);
     mocks.getCurrentUser.mockResolvedValue({ id: "admin_1" });
+    mocks.orgUpdateMany.mockResolvedValue({ count: 1 });
   }
 
   it("refuses non-admins before touching the database", async () => {
@@ -313,7 +319,7 @@ describe("MCP access page actions", () => {
     expect(await saveMcpSignInLifetimeAction({ days: 30 })).toEqual({ success: false, error: "Forbidden" });
     expect(await revokeMcpConnectionAction({ id: "key_1" })).toEqual({ success: false, error: "Forbidden" });
     expect(await signOutMcpEverywhereAction({ userId: "user_1" })).toEqual({ success: false, error: "Forbidden" });
-    expect(mocks.orgUpdate).not.toHaveBeenCalled();
+    expect(mocks.orgUpdateMany).not.toHaveBeenCalled();
     expect(mocks.apiKeyUpdateMany).not.toHaveBeenCalled();
   });
 
@@ -322,8 +328,8 @@ describe("MCP access page actions", () => {
     mocks.orgFindFirst.mockResolvedValue({ id: "org_1", mcpOAuthTokenTtlHours: null });
     const result = await saveMcpSignInLifetimeAction({ days: 90 });
     expect(result.success).toBe(true);
-    expect(mocks.orgUpdate).toHaveBeenCalledWith({
-      where: { id: "org_1" },
+    expect(mocks.orgUpdateMany).toHaveBeenCalledWith({
+      where: { id: "org_1", mcpOAuthTokenTtlHours: null },
       data: { mcpOAuthTokenTtlHours: 90 * 24 },
     });
     expect(mocks.auditLogCreate.mock.calls[0][0].data).toMatchObject({
@@ -340,18 +346,30 @@ describe("MCP access page actions", () => {
     expect(result.success).toBe(false);
   });
 
+  it("refuses a save that lost a race, so the audit never records a stale previous value", async () => {
+    signedInAdmin();
+    mocks.orgFindFirst.mockResolvedValue({ id: "org_1", mcpOAuthTokenTtlHours: null });
+    mocks.orgUpdateMany.mockResolvedValue({ count: 0 });
+    const result = await saveMcpSignInLifetimeAction({ days: 30 });
+    expect(result).toMatchObject({ success: false });
+    expect(mocks.auditLogCreate).not.toHaveBeenCalled();
+  });
+
   it("clears the setting back to the default", async () => {
     signedInAdmin();
     mocks.orgFindFirst.mockResolvedValue({ id: "org_1", mcpOAuthTokenTtlHours: 48 });
     await saveMcpSignInLifetimeAction({ days: null });
-    expect(mocks.orgUpdate.mock.calls[0][0].data).toEqual({ mcpOAuthTokenTtlHours: null });
+    expect(mocks.orgUpdateMany.mock.calls[0][0]).toEqual({
+      where: { id: "org_1", mcpOAuthTokenTtlHours: 48 },
+      data: { mcpOAuthTokenTtlHours: null },
+    });
   });
 
   it("refuses when the signed-in admin cannot be identified for the audit", async () => {
     mocks.requireAdminApi.mockResolvedValue(null);
     mocks.getCurrentUser.mockResolvedValue(null);
     expect(await saveMcpSignInLifetimeAction({ days: 30 })).toEqual({ success: false, error: "Forbidden" });
-    expect(mocks.orgUpdate).not.toHaveBeenCalled();
+    expect(mocks.orgUpdateMany).not.toHaveBeenCalled();
   });
 
   it("treats a missing days value as an error, not a reset", async () => {
@@ -359,7 +377,7 @@ describe("MCP access page actions", () => {
     mocks.orgFindFirst.mockResolvedValue({ id: "org_1", mcpOAuthTokenTtlHours: 24 });
     const result = await saveMcpSignInLifetimeAction({} as { days: number | null });
     expect(result.success).toBe(false);
-    expect(mocks.orgUpdate).not.toHaveBeenCalled();
+    expect(mocks.orgUpdateMany).not.toHaveBeenCalled();
   });
 
   it("rejects lifetimes outside 1-365 whole days", async () => {
@@ -368,7 +386,7 @@ describe("MCP access page actions", () => {
       const result = await saveMcpSignInLifetimeAction({ days });
       expect(result.success).toBe(false);
     }
-    expect(mocks.orgUpdate).not.toHaveBeenCalled();
+    expect(mocks.orgUpdateMany).not.toHaveBeenCalled();
   });
 
   it("revokes and signs out with the signed-in admin as actor", async () => {
