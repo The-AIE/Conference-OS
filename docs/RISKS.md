@@ -36,7 +36,7 @@ drill that only the person running a deployment can do.
 |---|---|
 | Accessibility | Automated WCAG 2.1 AA contracts and targeted fixes are in place. A manual screen-reader pass has not been completed, so this is not a conformance claim. See [`runbooks/wcag-screen-reader-checklist.md`](./runbooks/wcag-screen-reader-checklist.md). |
 | MCP coverage | Partial. Check-in, ticketing, broadcast send, report exports, and most sponsor changes are not on MCP yet. A key's `tools/list` response is the authoritative list. See [`user/using-agents.md`](./user/using-agents.md). |
-| Prompt injection | Free text that reaches an LLM is meant to go through `src/lib/input-security.ts`. That reduces the risk; it does not remove it, and not every path is covered yet: session tags reach the admin image-suggestion prompt unsanitized (#36). Review agent and AI features with that in mind. |
+| Prompt injection | Free text that reaches an LLM goes through `src/lib/input-security.ts` (sanitize, clamp, and injection check; session tags joined it in #38). That reduces the risk; it does not remove it. Review agent and AI features with that in mind. |
 | Upgrades for self-hosters | Schema changes are additive-only and replayed with `prisma migrate deploy`, but there is no packaged release channel yet. Read [`user/self-hosting.md`](./user/self-hosting.md#upgrade-discipline) before pulling a new version into production. |
 
 ## How changes are protected
