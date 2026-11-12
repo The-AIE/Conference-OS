@@ -30,13 +30,17 @@ export default function HomepageAddSectionForm({ types }: { types: readonly stri
 
   function onSubmit(event: FormEvent<HTMLFormElement>) {
     event.preventDefault();
+    setIsError(false);
+    setMessage(null);
     startTransition(async () => {
       let result: Awaited<ReturnType<typeof addHomepageSection>>;
       try {
         result = await addHomepageSection({ key: key.trim(), type });
       } catch {
         setIsError(true);
-        setMessage("Couldn't reach the server, so nothing was added. Try again.");
+        setMessage(
+          "Couldn't confirm whether the section was added. Check the list below, or retry with the same key: a duplicate key changes nothing.",
+        );
         return;
       }
       if (!result.ok) {
@@ -79,7 +83,10 @@ export default function HomepageAddSectionForm({ types }: { types: readonly stri
             type="text"
             required
             value={key}
-            onChange={(event) => setKey(event.target.value)}
+            onChange={(event) => {
+              setKey(event.target.value);
+              if (isError) setMessage(null);
+            }}
             disabled={isPending}
             aria-describedby={keyHintId}
             autoComplete="off"
@@ -99,7 +106,10 @@ export default function HomepageAddSectionForm({ types }: { types: readonly stri
             id={typeId}
             name="type"
             value={type}
-            onChange={(event) => setType(event.target.value)}
+            onChange={(event) => {
+              setType(event.target.value);
+              if (isError) setMessage(null);
+            }}
             disabled={isPending}
             className="min-h-11 rounded-md border border-gray-600 bg-gray-950 px-3 py-2 text-sm text-white focus-visible:outline focus-visible:outline-2 focus-visible:outline-offset-2 focus-visible:outline-blue-400"
           >

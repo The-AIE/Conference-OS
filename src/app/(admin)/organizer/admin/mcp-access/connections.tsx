@@ -68,8 +68,9 @@ export function McpConnections({
         A Claude or ChatGPT app signs in once and stays signed in for this long.
         Access is still checked on every call: turning off someone&apos;s MCP
         access in Users &amp; roles, or revoking a sign-in below, stops it within
-        a minute. A longer lifetime means a lost token stays usable longer, so
-        revoke sign-ins you don&apos;t recognize.
+        a minute. Turning off MCP access works for every sign-in a person has,
+        including any not listed here. A longer lifetime means a lost token
+        stays usable longer, so revoke sign-ins you don&apos;t recognize.
       </p>
       <SignInLifetimeForm settingDays={settingDays} />
 

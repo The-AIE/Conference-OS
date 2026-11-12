@@ -141,67 +141,72 @@ export async function listMcpOAuthConnections(
   }));
 }
 
-async function auditRevoke(
+type RevokeTx = Pick<typeof prisma, "apiKey" | "auditLog">;
+
+function auditRevoke(
+  tx: RevokeTx,
   actorId: string,
   action: string,
   entityType: string,
   entityId: string,
   diff: Record<string, string | number>
-): Promise<void> {
-  try {
-    await prisma.auditLog.create({
-      data: {
-        actorType: "HUMAN" satisfies ActorType,
-        actorId,
-        action,
-        entityType,
-        entityId,
-        diff: { ...diff, source: "mcp_oauth" },
-      },
-    });
-  } catch {
-    // The revocation already happened; a lost audit row must not undo it.
-  }
+) {
+  return tx.auditLog.create({
+    data: {
+      actorType: "HUMAN" satisfies ActorType,
+      actorId,
+      action,
+      entityType,
+      entityId,
+      diff: { ...diff, source: "mcp_oauth" },
+    },
+  });
 }
 
 /**
  * Revoke one connector sign-in. Only keys the OAuth endpoint minted match, so
- * this cannot be pointed at an ordinary machine API key. Returns whether a
- * still-active sign-in was revoked.
+ * this cannot be pointed at an ordinary machine API key. The revocation and
+ * its audit row commit together. Returns whether a still-active sign-in was
+ * revoked.
  */
 export async function revokeMcpOAuthConnection(
   id: string,
   actorId: string
 ): Promise<boolean> {
-  const { count } = await prisma.apiKey.updateMany({
-    where: { id, isActive: true, name: { startsWith: MCP_OAUTH_KEY_NAME_PREFIX } },
-    data: { isActive: false },
+  return prisma.$transaction(async (tx) => {
+    const { count } = await tx.apiKey.updateMany({
+      where: { id, isActive: true, name: { startsWith: MCP_OAUTH_KEY_NAME_PREFIX } },
+      data: { isActive: false },
+    });
+    if (count > 0) await auditRevoke(tx, actorId, "REVOKE_API_KEY", "api_key", id, {});
+    return count > 0;
   });
-  if (count > 0) await auditRevoke(actorId, "REVOKE_API_KEY", "api_key", id, {});
-  return count > 0;
 }
 
 /**
  * Sign one person out of MCP everywhere: revoke every active connector
- * sign-in they hold. Machine API keys they created are left alone. Returns
- * how many sign-ins were revoked.
+ * sign-in they hold. Machine API keys they created are left alone. The
+ * revocation and its audit row commit together. Returns how many sign-ins
+ * were revoked.
  */
 export async function revokeMcpOAuthConnectionsForPerson(
   clerkUserId: string,
   actorId: string
 ): Promise<number> {
-  const { count } = await prisma.apiKey.updateMany({
-    where: {
-      createdBy: clerkUserId,
-      isActive: true,
-      name: { startsWith: MCP_OAUTH_KEY_NAME_PREFIX },
-    },
-    data: { isActive: false },
-  });
-  if (count > 0) {
-    await auditRevoke(actorId, "MCP_SIGN_OUT_EVERYWHERE", "clerk_user", clerkUserId, {
-      revoked: count,
+  return prisma.$transaction(async (tx) => {
+    const { count } = await tx.apiKey.updateMany({
+      where: {
+        createdBy: clerkUserId,
+        isActive: true,
+        name: { startsWith: MCP_OAUTH_KEY_NAME_PREFIX },
+      },
+      data: { isActive: false },
     });
-  }
-  return count;
+    if (count > 0) {
+      await auditRevoke(tx, actorId, "MCP_SIGN_OUT_EVERYWHERE", "clerk_user", clerkUserId, {
+        revoked: count,
+      });
+    }
+    return count;
+  });
 }

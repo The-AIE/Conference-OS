@@ -36,13 +36,15 @@ vi.mock("@/lib/auth", () => ({
 }));
 vi.mock("next/cache", () => ({ revalidatePath: mocks.revalidatePath }));
 vi.mock("@/lib/logger", () => ({ logError: vi.fn() }));
-vi.mock("@/lib/db", () => ({
-  prisma: {
+vi.mock("@/lib/db", () => {
+  const prisma: Record<string, unknown> = {
     organization: { findFirst: mocks.orgFindFirst, update: mocks.orgUpdate },
     apiKey: { updateMany: mocks.apiKeyUpdateMany },
     auditLog: { create: mocks.auditLogCreate },
-  },
-}));
+  };
+  prisma.$transaction = (fn: (tx: unknown) => unknown) => fn(prisma);
+  return { prisma };
+});
 
 import {
   MCP_OAUTH_ACCESS_TOKEN_TTL_MS,
@@ -248,6 +250,12 @@ describe("revoking sign-ins", () => {
     });
   });
 
+  it("fails the revocation when its audit row cannot be written", async () => {
+    mocks.apiKeyUpdateMany.mockResolvedValue({ count: 1 });
+    mocks.auditLogCreate.mockRejectedValue(new Error("audit down"));
+    await expect(revokeMcpOAuthConnection("key_1", "admin_1")).rejects.toThrow("audit down");
+  });
+
   it("does not audit when nothing matched", async () => {
     mocks.apiKeyUpdateMany.mockResolvedValue({ count: 0 });
     expect(await revokeMcpOAuthConnection("key_machine", "admin_1")).toBe(false);
@@ -267,6 +275,16 @@ describe("revoking sign-ins", () => {
       entityId: "user_1",
       diff: { revoked: 3, source: "mcp_oauth" },
     });
+  });
+
+  it("reserves the connector name prefix so a machine key cannot pose as a sign-in", async () => {
+    const { mintApiKey } = await import("@/lib/api-keys");
+    const result = await mintApiKey({
+      name: `${MCP_OAUTH_KEY_NAME_PREFIX}handmade`,
+      mcpRole: "cos_admin",
+    } as Parameters<typeof mintApiKey>[0]);
+    expect(result.ok).toBe(false);
+    expect(mocks.apiKeyUpdateMany).not.toHaveBeenCalled();
   });
 
   it("flags active sign-ins unused for 30 days", () => {

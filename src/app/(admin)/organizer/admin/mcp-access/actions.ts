@@ -105,7 +105,7 @@ export async function saveMcpSignInLifetimeAction(input: {
     success: true,
     message:
       days === null
-        ? "Reset to the default. New sign-ins use it; existing ones keep their expiry."
+        ? "Setting cleared. New sign-ins use MCP_OAUTH_ACCESS_TOKEN_TTL_HOURS if it is set, otherwise 365 days. Existing ones keep their expiry."
         : `New sign-ins now last ${plural(days, "day")}. Existing ones keep their expiry.`,
   };
 }

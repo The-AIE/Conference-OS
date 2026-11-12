@@ -55,7 +55,14 @@ export function SignInLifetimeForm({
 
   const save = (days: number | null) =>
     startTransition(async () => {
-      setResult(await saveMcpSignInLifetimeAction({ days }));
+      try {
+        setResult(await saveMcpSignInLifetimeAction({ days }));
+      } catch {
+        setResult({
+          success: false,
+          error: "Couldn't confirm the save. Reload the page to see the current setting.",
+        });
+      }
     });
 
   return (
@@ -100,7 +107,7 @@ export function SignInLifetimeForm({
               save(null);
             }}
           >
-            Use default
+            Clear setting
           </button>
         )}
       </div>
@@ -140,7 +147,14 @@ function ConfirmedAction({
         onCancel={() => setOpen(false)}
         onConfirm={() =>
           startTransition(async () => {
-            setResult(await run());
+            try {
+              setResult(await run());
+            } catch {
+              setResult({
+                success: false,
+                error: "Couldn't confirm the result. Reload the page to check whether it went through.",
+              });
+            }
             setOpen(false);
           })
         }

@@ -60,7 +60,9 @@ refused.
   re-checks the person (see "Connector sign-in lifetime and revocation"), so
   removing someone's admin role drops `homepage:write` within about a minute.
 - **API keys:** `homepage:write` is not in any default scope bundle. A
-  `cos_admin` key can mint a system-wide `event_admin` key with it explicitly.
+  `cos_admin` key already passes the org-wide check without it. `mintApiKey`
+  refuses a system-wide `event_admin` key, so an API key cannot take the
+  site-admin path.
 
 ### Connector sign-in lifetime and revocation (#24)
 
