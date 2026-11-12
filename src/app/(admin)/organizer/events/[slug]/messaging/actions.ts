@@ -47,8 +47,7 @@ import {
   MODERATION_REJECTION_MESSAGE,
   detectDisallowedContent,
 } from '@/lib/moderation';
-import { resolveBroadcastFrom } from '@/lib/broadcast-from';
-import { sendEmail } from '@/lib/resend';
+import { resolveBroadcastFrom, sendEmail } from '@/lib/resend';
 import { isTwilioConfigured, normalizePhone } from '@/lib/twilio';
 import {
   BROADCAST_COMM_CATEGORY,

@@ -4,7 +4,7 @@
  */
 
 import { afterEach, beforeEach, describe, expect, it } from 'vitest';
-import { resolveBroadcastFrom } from '@/lib/broadcast-from';
+import { resolveBroadcastFrom } from '@/lib/resend';
 
 const originalFromEmail = process.env.RESEND_FROM_EMAIL;
 
@@ -82,9 +82,28 @@ describe('resolveBroadcastFrom', () => {
       'a@example.com, b@example.com',
       'a@example.com>\r\nBcc: x@example.com',
       'Name <a@example.com>',
+      'sender@example..org',
+      'sender@.example.org',
+      'sender@example.org.',
+      'sender@-example.org',
+      'sender@example',
+      'a..b@example.org',
+      '.a@example.org',
+      '@example.org',
     ]) {
       expect(resolveBroadcastFrom('Example Conf', { fromEmail })).toBe(
         '"Example Conf" <events@example.org>'
+      );
+    }
+  });
+
+  it('accepts ordinary subdomain and plus-tagged addresses', () => {
+    for (const fromEmail of [
+      'events@mail.example.org',
+      'first.last+tag@sub.example-site.co.uk',
+    ]) {
+      expect(resolveBroadcastFrom('Example Conf', { fromEmail })).toBe(
+        `"Example Conf" <${fromEmail}>`
       );
     }
   });

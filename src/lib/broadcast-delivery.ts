@@ -62,9 +62,8 @@ import {
 import { notifyDiscordAnnouncement } from '@/lib/integrations/discord-notifications';
 import { parseStoredIntegrationConfig } from '@/lib/integrations/config-fields';
 import { notifySlackAnnouncement } from '@/lib/integrations/slack-notifications';
-import { sendEmail } from '@/lib/resend';
+import { resolveBroadcastFrom, sendEmail } from '@/lib/resend';
 import { resolveReplyToFromIntegration } from '@/lib/reply-to';
-import { resolveBroadcastFrom } from '@/lib/broadcast-from';
 import {
   normalizeTicketRoleKind,
   type TicketRoleKind,
