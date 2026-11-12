@@ -131,7 +131,7 @@ export const MCP_SITE_ANNOUNCEMENT_TOOLS: readonly McpSiteAnnouncementTool[] = [
       properties: {
         eventId: SITE_WIDE_EVENT_ID,
         enabled: { type: "boolean", description: "Show the strip. Defaults to off until set." },
-        headline: { type: ["string", "null"], description: "Bold lead-in, up to 80 characters, e.g. \"All Things AI 2027\"." },
+        headline: { type: ["string", "null"], description: "Bold lead-in, up to 80 characters, e.g. \"Example Conf 2027\"." },
         message: { type: ["string", "null"], description: "Main sentence, up to 200 characters." },
         detail: { type: ["string", "null"], description: "Trailing fact that stays together, up to 80 characters, e.g. a date and place." },
         linkLabel: { type: ["string", "null"], description: "Call-to-action text, up to 40 characters. Needs linkHref." },

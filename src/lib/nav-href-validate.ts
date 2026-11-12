@@ -308,7 +308,7 @@ export function validateMailtoHref(hrefInput: string): HrefValidationResult {
  * Single entry point the editor and server actions both call before saving.
  *
  * `external` means "open in a new tab", not "absolute URL". Same-tab https
- * and mailto links (the All Things AI footer, #2282) are valid with
+ * and mailto links (the site-wide footer, #2282) are valid with
  * `external: false`. New-tab links use `external: true` and must still be
  * https or mailto. `http://` is rejected either way.
  */
