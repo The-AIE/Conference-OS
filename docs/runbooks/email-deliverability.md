@@ -9,8 +9,12 @@ record shapes to paste once Resend issues them.
 **ESP in Conference OS:** [Resend](https://resend.com) (`RESEND_API_KEY`,
 `src/lib/resend.ts`).  
 **Default From identity in code today:**
-`Conference OS <noreply@conferenceos.app>` (also hard-coded for broadcasts in
-`src/app/(admin)/organizer/events/[slug]/messaging/actions.ts`).  
+`Conference OS <noreply@conferenceos.app>`, used only when nothing else is
+configured. Set `RESEND_FROM_EMAIL` to an address on a domain you have verified
+in Resend. Organizer broadcasts and their test sends resolve From with
+`resolveBroadcastFrom` (`src/lib/resend.ts`): the event's Resend
+integration **From email** / **From name**, then `RESEND_FROM_EMAIL`, then the
+code default, with the event name as the display name.  
 **Related risk:** #99 (custom domain / DNS plan). Prefer a dedicated sending
 subdomain if the product domain will differ later (see §2).
 
@@ -273,6 +277,6 @@ Never “test” a new domain with a full attendee dump.
 - Storing Resend message IDs on every comm row for perfect 1:1 status mapping
   (optional schema later; webhook currently matches by recipient email).
 - BIMI / branded indicators (after DMARC `quarantine`/`reject` is stable).
-- Switching the hard-coded `noreply@conferenceos.app` From to a pure env/config
-  default for multi-tenant installs (config fields exist; broadcast path still
-  defaults to conferenceos.app).
+- Choosing the From address per broadcast in the Group Messaging composer,
+  limited to verified senders (#19). Broadcasts already follow the event Resend
+  integration and `RESEND_FROM_EMAIL` (#18).

@@ -70,7 +70,8 @@ vi.mock('@/lib/db', () => ({
   },
 }));
 
-vi.mock('@/lib/resend', () => ({
+vi.mock('@/lib/resend', async (importOriginal) => ({
+  ...(await importOriginal()),
   sendEmail: mocks.sendEmail,
 }));
 
@@ -160,6 +161,40 @@ describe('messaging test delivery', () => {
     const providerInput = mocks.sendEmail.mock.calls[0]?.[0];
     expect(providerInput.html).toContain('<p>Hello <strong>team</strong></p>');
     expect(providerInput.html).not.toMatch(/onclick|script/iu);
+  });
+
+  it('sends the test from the same From a real broadcast would use', async () => {
+    const originalFromEmail = process.env.RESEND_FROM_EMAIL;
+    process.env.RESEND_FROM_EMAIL = 'Example Org <events@example.org>';
+    try {
+      await sendTestBroadcast({
+        eventId: 'event_1',
+        slug: 'example-conf',
+        subject: 'Doors open',
+        body: 'Hello',
+        bodyFormat: 'plain',
+      });
+      const defaultFrom = mocks.sendEmail.mock.calls[0]?.[0].from;
+      expect(defaultFrom).toMatch(/^".+" <events@example\.org>$/u);
+
+      mocks.sendEmail.mockClear();
+      mocks.eventIntegrationFindUnique.mockResolvedValue({
+        config: { fromEmail: 'hello@example.com', fromName: 'Conf Team' },
+      });
+      await sendTestBroadcast({
+        eventId: 'event_1',
+        slug: 'example-conf',
+        subject: 'Doors open',
+        body: 'Hello',
+        bodyFormat: 'plain',
+      });
+      expect(mocks.sendEmail.mock.calls[0]?.[0].from).toBe(
+        '"Conf Team" <hello@example.com>'
+      );
+    } finally {
+      if (originalFromEmail === undefined) delete process.env.RESEND_FROM_EMAIL;
+      else process.env.RESEND_FROM_EMAIL = originalFromEmail;
+    }
   });
 
   it('fails closed when the signed-in account has no email address', async () => {

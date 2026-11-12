@@ -3,6 +3,7 @@
  * SPDX-License-Identifier: AGPL-3.0-or-later
  */
 import { Resend } from 'resend';
+import { safeEmailFromName } from '@/lib/broadcasts';
 import { ERROR_CODES } from '@/lib/errors';
 import { createLogger } from '@/lib/logger';
 import { waitForResendSendSlot } from '@/lib/resend-rate-limit';
@@ -19,6 +20,72 @@ export function resolveDefaultFrom(): string {
     process.env.RESEND_FROM_EMAIL?.trim() ||
     'Conference OS <noreply@conferenceos.app>'
   );
+}
+
+/**
+ * One mailbox, no header-breaking characters. Deliberately strict: an unquoted
+ * RFC 5322 dot-atom local part (allowlisted `atext`, no empty or doubled
+ * dots) of at most 64 octets (RFC 5321 §4.5.3.1.1), ASCII hostname labels
+ * (use punycode for IDN), and a dotted domain.
+ */
+const MAX_LOCAL_PART_LENGTH = 64;
+const LOCAL_PART_PATTERN =
+  /^[A-Za-z0-9!#$%&'*+/=?^_`{|}~-]+(?:\.[A-Za-z0-9!#$%&'*+/=?^_`{|}~-]+)*$/;
+const DOMAIN_PATTERN =
+  /^(?:[A-Za-z0-9](?:[A-Za-z0-9-]{0,61}[A-Za-z0-9])?\.)+[A-Za-z][A-Za-z0-9-]*[A-Za-z0-9]$/;
+
+function cleanAddress(value: unknown): string | undefined {
+  if (typeof value !== 'string') return undefined;
+  const trimmed = value.trim();
+  if (!trimmed || trimmed.length > 320) return undefined;
+  const at = trimmed.lastIndexOf('@');
+  if (at <= 0) return undefined;
+  const local = trimmed.slice(0, at);
+  const domain = trimmed.slice(at + 1);
+  return local.length <= MAX_LOCAL_PART_LENGTH &&
+    LOCAL_PART_PATTERN.test(local) &&
+    DOMAIN_PATTERN.test(domain)
+    ? trimmed
+    : undefined;
+}
+
+/** Split `Name <addr>` or a bare address into its parts. */
+function parseFrom(value: string): { name?: string; address?: string } {
+  const trimmed = value.trim();
+  const angled = /^(.*)<([^<>]*)>\s*$/.exec(trimmed);
+  if (!angled) return { address: cleanAddress(trimmed) };
+  const name = safeEmailFromName(angled[1] ?? '');
+  return { name: name || undefined, address: cleanAddress(angled[2]) };
+}
+
+/**
+ * From header for organizer broadcasts and their test sends.
+ *
+ * Address: the event's Resend integration `fromEmail`, else the address in the
+ * deployment default (`RESEND_FROM_EMAIL`, else the code default).
+ * Display name: the integration `fromName`, else the event name, else the
+ * deployment default's own name.
+ *
+ * An unusable integration address falls through to the deployment default, and
+ * an unusable deployment default is returned unchanged so the provider reports
+ * the misconfiguration instead of this function inventing a sender.
+ */
+export function resolveBroadcastFrom(
+  eventName: string | null | undefined,
+  resendConfig?: Record<string, string> | null
+): string {
+  const fallback = resolveDefaultFrom();
+  const parsedFallback = parseFrom(fallback);
+
+  const address = cleanAddress(resendConfig?.fromEmail) ?? parsedFallback.address;
+  if (!address) return fallback;
+
+  const name =
+    safeEmailFromName(resendConfig?.fromName ?? '') ||
+    safeEmailFromName(eventName ?? '') ||
+    parsedFallback.name;
+
+  return name ? `"${name}" <${address}>` : address;
 }
 
 export async function sendEmail({

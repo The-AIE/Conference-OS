@@ -19,7 +19,6 @@ import {
   dedupeRecipientsByEmail,
   formatSmsMessage,
   parseAudienceSelector,
-  safeEmailFromName,
   validateAudienceOwnership,
   type AudienceSelector,
   type BroadcastChannel,
@@ -29,6 +28,7 @@ import {
   BROADCAST_SEND_REQUESTED,
   broadcastSendEventId,
   failSendingBroadcastWithoutRecipients,
+  loadEventResendConfig,
   persistBroadcastWithRecipients,
 } from '@/lib/broadcast-delivery';
 import { prisma } from '@/lib/db';
@@ -47,7 +47,7 @@ import {
   MODERATION_REJECTION_MESSAGE,
   detectDisallowedContent,
 } from '@/lib/moderation';
-import { sendEmail } from '@/lib/resend';
+import { resolveBroadcastFrom, sendEmail } from '@/lib/resend';
 import { isTwilioConfigured, normalizePhone } from '@/lib/twilio';
 import {
   BROADCAST_COMM_CATEGORY,
@@ -736,13 +736,13 @@ export async function sendTestBroadcast(
   });
   if (!event) return { success: false, error: 'Event not found' };
 
-  const fromName = safeEmailFromName(event.name) || 'Conference OS';
+  const resendConfig = await loadEventResendConfig(input.eventId);
   const result = await sendEmail({
     to: destination,
     subject: `[Test] ${subject}`.slice(0, 200),
     html: content.html,
     text: content.text,
-    from: `"${fromName}" <noreply@conferenceos.app>`,
+    from: resolveBroadcastFrom(event.name, resendConfig),
   });
   return result.success
     ? { success: true }

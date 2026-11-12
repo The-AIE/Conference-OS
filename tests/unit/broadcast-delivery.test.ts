@@ -3,7 +3,7 @@
  * SPDX-License-Identifier: AGPL-3.0-or-later
  */
 
-import { beforeEach, describe, expect, it, vi } from 'vitest';
+import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
 
 const mocks = vi.hoisted(() => ({
   broadcastFindUnique: vi.fn(),
@@ -64,7 +64,8 @@ vi.mock('@/lib/db', () => ({
   },
 }));
 
-vi.mock('@/lib/resend', () => ({
+vi.mock('@/lib/resend', async (importOriginal) => ({
+  ...(await importOriginal()),
   sendEmail: mocks.sendEmail,
 }));
 
@@ -114,7 +115,7 @@ const context: BroadcastDeliveryContext = {
   subject: 'Event update',
   html: '<div>Hello</div>',
   text: 'Hello',
-  from: '"Example Conf" <noreply@conferenceos.app>',
+  from: '"Example Conf" <events@example.org>',
   smsText: 'Example Conf: Hello\nReply STOP to unsubscribe.',
   resendConfig: {
     replyTo: 'support@example.com',
@@ -202,6 +203,71 @@ describe('loadBroadcastDeliveryContext', () => {
     expect(loaded.context.text).toContain('Doors open');
     expect(loaded.context.text).toContain('Hello Ada');
     expect(loaded.context.html).toContain('<h2>Doors open</h2>');
+  });
+
+  describe('From address', () => {
+    const originalFromEmail = process.env.RESEND_FROM_EMAIL;
+    const sendingBroadcast = {
+      id: 'broadcast_1',
+      status: 'SENDING',
+      channel: 'EMAIL',
+      subject: 'Event update',
+      body: 'Hello',
+      smsBody: null,
+      audienceLabel: 'All classes (1)',
+      eventId: 'event_1',
+      event: { id: 'event_1', name: 'Example Conf', slug: 'example-conf' },
+    };
+
+    afterEach(() => {
+      if (originalFromEmail === undefined) delete process.env.RESEND_FROM_EMAIL;
+      else process.env.RESEND_FROM_EMAIL = originalFromEmail;
+    });
+
+    it('sends from the RESEND_FROM_EMAIL address, not a hard-coded domain', async () => {
+      process.env.RESEND_FROM_EMAIL = 'Example Org <events@example.org>';
+      mocks.broadcastFindUnique.mockResolvedValue(sendingBroadcast);
+      mocks.eventIntegrationFindUnique.mockResolvedValue(null);
+
+      const loaded = await loadBroadcastDeliveryContext('broadcast_1');
+      expect(loaded.ok).toBe(true);
+      if (!loaded.ok) return;
+      expect(loaded.context.from).toBe('"Example Conf" <events@example.org>');
+    });
+
+    it('prefers the event Resend integration From', async () => {
+      process.env.RESEND_FROM_EMAIL = 'Example Org <events@example.org>';
+      mocks.broadcastFindUnique.mockResolvedValue(sendingBroadcast);
+      mocks.eventIntegrationFindUnique.mockResolvedValue({
+        config: { fromEmail: 'hello@example.com', fromName: 'Conf Team' },
+      });
+
+      const loaded = await loadBroadcastDeliveryContext('broadcast_1');
+      expect(loaded.ok).toBe(true);
+      if (!loaded.ok) return;
+      expect(loaded.context.from).toBe('"Conf Team" <hello@example.com>');
+      expect(mocks.eventIntegrationFindUnique).toHaveBeenCalledWith(
+        expect.objectContaining({
+          where: {
+            eventId_integrationId: {
+              eventId: 'event_1',
+              integrationId: 'resend',
+            },
+          },
+        })
+      );
+    });
+
+    it('falls back to the default when the integration lookup fails', async () => {
+      process.env.RESEND_FROM_EMAIL = 'events@example.org';
+      mocks.broadcastFindUnique.mockResolvedValue(sendingBroadcast);
+      mocks.eventIntegrationFindUnique.mockRejectedValue(new Error('db down'));
+
+      const loaded = await loadBroadcastDeliveryContext('broadcast_1');
+      expect(loaded.ok).toBe(true);
+      if (!loaded.ok) return;
+      expect(loaded.context.from).toBe('"Example Conf" <events@example.org>');
+    });
   });
 });
 
