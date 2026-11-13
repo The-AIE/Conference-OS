@@ -20,7 +20,11 @@ import {
   markVoiceSystemInstructions,
   type VoiceViolation,
 } from '@/lib/content-voice';
-import { normalizeSafeText } from '@/lib/input-security';
+import {
+  detectPromptInjection,
+  normalizeSafeText,
+  sanitizeFreeText,
+} from '@/lib/input-security';
 
 const RECAP_SUMMARY_MAX = 2_000;
 const NEWSLETTER_SUMMARY_MAX = 4_000;
@@ -59,6 +63,17 @@ export type SessionRecapExportRow = {
 };
 
 /**
+ * Sanitize third-party text bound for the recap prompt. Returns an empty
+ * string when there is nothing to send or the prompt-injection check flags it.
+ */
+function screenUntrustedText(value: string | null | undefined): string {
+  if (typeof value !== 'string') return '';
+  const cleaned = sanitizeFreeText(value);
+  if (!cleaned) return '';
+  return detectPromptInjection(cleaned).flagged ? '' : cleaned;
+}
+
+/**
  * Build the user prompt for one session. Keeps instructions explicit so
  * the model returns structured JSON with both required fields.
  */
@@ -77,14 +92,18 @@ export function buildSessionRecapUserPrompt(source: SessionRecapSource): string 
           .slice(0, 5)
           .map((r) => {
             const flag = r.isHighlighted ? ' [highlight]' : '';
-            const comment = r.comment?.trim() ? `: "${r.comment.trim()}"` : '';
+            // Attendee-written text: drop it (keep the rating) if it trips the
+            // injection check, so it never reaches the model.
+            const safeComment = screenUntrustedText(r.comment);
+            const comment = safeComment ? `: "${safeComment}"` : '';
             return `- ${r.rating}/5${flag}${comment}`;
           })
           .join('\n')
       : '(none)';
 
-  const transcript = source.transcriptExcerpt?.trim()
-    ? clamp(source.transcriptExcerpt.trim(), TRANSCRIPT_EXCERPT_MAX)
+  const screenedTranscript = screenUntrustedText(source.transcriptExcerpt);
+  const transcript = screenedTranscript
+    ? clamp(screenedTranscript, TRANSCRIPT_EXCERPT_MAX)
     : '';
 
   return `Event: ${source.eventName}

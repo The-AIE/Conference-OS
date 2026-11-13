@@ -14,6 +14,7 @@ import { errorResponse, errorResponseFromUnknown } from "@/lib/errors";
 import { requiredTruthy } from "@/lib/schemas";
 import {
   screenUserInput,
+  screenHistoryForReplay,
   screenAgentOutput,
   safeRefusal,
   MAX_INPUT_CHARS,
@@ -354,11 +355,15 @@ export async function POST(request: NextRequest) {
       faqItems: event.faqItems,
     });
 
+    // Refused attempts are stored raw for organizer review, so stored history
+    // is re-screened before it is replayed to the model.
     const messages = [
-      ...existingMessages.map((msg) => ({
-        role: msg.role.toLowerCase() as "user" | "assistant",
-        content: msg.content,
-      })),
+      ...screenHistoryForReplay(
+        existingMessages.map((msg) => ({
+          role: msg.role.toLowerCase() as "user" | "assistant",
+          content: msg.content,
+        }))
+      ),
       { role: "user" as const, content: safeMessage },
     ];
 
