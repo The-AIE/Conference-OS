@@ -97,8 +97,8 @@ npm run db:stamp-disposable -- --remove  # take the stamp off
   stamped with (a Neon pooler host and its direct host are different hosts).
 - Stamping refuses a host listed in `PROTECTED_DATABASE_HOSTS`, a known
   production host, an ambiguous connection string, `VERCEL_ENV=production`, or
-  a database that already holds registrations, ticket orders, virtual
-  registrations, or CRM contacts. Stamp before you seed, not after.
+  a database that already holds events, registrations, ticket orders,
+  virtual registrations, or CRM contacts. Stamp before you seed, not after.
 - `PROTECTED_DATABASE_HOSTS` only ever adds protection. Nothing in the
   environment can mark a database disposable.
 - Never stamp a database you will run production on. A stamp lets the seed

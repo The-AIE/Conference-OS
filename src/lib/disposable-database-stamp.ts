@@ -23,6 +23,7 @@
  * database (restore, Neon branch) names the old target and does not match.
  */
 
+import { parse as parsePgConnectionString } from "pg-connection-string";
 import {
   extractDatabaseConnectionTargets,
   isProductionDatabaseHost,
@@ -52,9 +53,12 @@ export interface DisposableStampClient {
  * be stamped or matched: known production, protected, ambiguous,
  * unparseable, absent, or carrying a numeric `hostaddr` override.
  *
- * The target is the driver host (query `host=` wins, as in
- * pg-connection-string) plus any Neon `options=endpoint=` selectors,
- * normalized and sorted.
+ * The target is `host:port/database` as the driver resolves them (query
+ * `host=` and `port=` win, as in pg-connection-string; a missing database
+ * falls back to the user name, as in pg), plus any Neon
+ * `options=endpoint=` / `project=` selectors, normalized and sorted. The
+ * database name is part of it so a dump restored into another database on
+ * the same server does not carry a matching stamp.
  */
 export function disposableStampTarget(
   databaseUrl: string | undefined,
@@ -73,6 +77,19 @@ export function disposableStampTarget(
   );
   if (!host) return null;
 
+  let port = "5432";
+  let database = "";
+  try {
+    const parsed = parsePgConnectionString(String(databaseUrl));
+    const rawPort = String(parsed.port ?? "").trim();
+    if (rawPort) port = rawPort;
+    database = String(parsed.database ?? "").trim() || String(parsed.user ?? "").trim();
+  } catch {
+    return null;
+  }
+  if (!/^\d{1,5}$/.test(port) || !database) return null;
+  const base = `${host}:${port}/${database}`;
+
   const endpoints = new Set<string>();
   for (const raw of targets.neonEndpoints) {
     const trimmed = String(raw ?? "").trim();
@@ -81,8 +98,8 @@ export function disposableStampTarget(
     if (normalized === null) return null;
     endpoints.add(normalized);
   }
-  if (endpoints.size === 0) return host;
-  return `${host}|${[...endpoints].sort().join(",")}`;
+  if (endpoints.size === 0) return base;
+  return `${base}|${[...endpoints].sort().join(",")}`;
 }
 
 /**

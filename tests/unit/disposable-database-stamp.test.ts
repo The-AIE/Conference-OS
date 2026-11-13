@@ -57,11 +57,23 @@ afterEach(() => {
 });
 
 describe("disposableStampTarget", () => {
-  it("binds to the driver host", () => {
+  it("binds to the driver host, port, and database", () => {
     expect(disposableStampTarget(DEV_URL)).toBe(
-      "ep-quiet-river-a1b2c3d4-pooler.us-east-2.aws.neon.tech",
+      "ep-quiet-river-a1b2c3d4-pooler.us-east-2.aws.neon.tech:5432/neondb",
     );
-    expect(disposableStampTarget("postgresql://postgres@localhost:5432/cos")).toBe("localhost");
+    expect(disposableStampTarget("postgresql://postgres@localhost:5433/cos")).toBe(
+      "localhost:5433/cos",
+    );
+    // pg falls back to the user name when the URL names no database
+    expect(disposableStampTarget("postgresql://postgres@localhost")).toBe(
+      "localhost:5432/postgres",
+    );
+  });
+
+  it("treats another database on the same server as a different target", () => {
+    expect(disposableStampTarget("postgresql://u@db.example:5432/conferenceos_dev")).not.toBe(
+      disposableStampTarget("postgresql://u@db.example:5432/conferenceos"),
+    );
   });
 
   it("treats pooler and direct hosts as different targets", () => {
@@ -72,14 +84,14 @@ describe("disposableStampTarget", () => {
     const url =
       "postgresql://u:p@/neondb?host=ep-quiet-river-a1b2c3d4-pooler.us-east-2.aws.neon.tech";
     expect(disposableStampTarget(url)).toBe(
-      "ep-quiet-river-a1b2c3d4-pooler.us-east-2.aws.neon.tech",
+      "ep-quiet-river-a1b2c3d4-pooler.us-east-2.aws.neon.tech:5432/neondb",
     );
   });
 
   it("includes a Neon endpoint selector in the target", () => {
     const url = `${DEV_URL}&options=endpoint%3Dep-quiet-river-a1b2c3d4`;
     expect(disposableStampTarget(url)).toBe(
-      "ep-quiet-river-a1b2c3d4-pooler.us-east-2.aws.neon.tech|ep-quiet-river-a1b2c3d4",
+      "ep-quiet-river-a1b2c3d4-pooler.us-east-2.aws.neon.tech:5432/neondb|ep-quiet-river-a1b2c3d4",
     );
   });
 
@@ -217,7 +229,7 @@ type FakeDb = StampCommandClient & {
   rows: { id: string; target: string; stampedBy: string | null; createdAt: Date }[];
 };
 
-function fakeDb(counts: Partial<Record<"registration" | "ticketOrder" | "virtualRegistration" | "crmContact", number>> = {}): FakeDb {
+function fakeDb(counts: Partial<Record<"event" | "registration" | "ticketOrder" | "virtualRegistration" | "crmContact", number>> = {}): FakeDb {
   const db = {
     rows: [] as FakeDb["rows"],
     disposableDatabaseStamp: {
@@ -243,6 +255,7 @@ function fakeDb(counts: Partial<Record<"registration" | "ticketOrder" | "virtual
         return { count: before - db.rows.length };
       },
     },
+    event: { count: async () => counts.event ?? 0 },
     registration: { count: async () => counts.registration ?? 0 },
     ticketOrder: { count: async () => counts.ticketOrder ?? 0 },
     virtualRegistration: { count: async () => counts.virtualRegistration ?? 0 },
@@ -279,6 +292,14 @@ describe("db:stamp-disposable command", () => {
     expect(code).toBe(1);
     expect(db.rows).toHaveLength(0);
     expect(err.join("\n")).toMatch(/3 registrations, 12 CRM contacts/);
+  });
+
+  it("refuses a database that already has events, even before registration opens", async () => {
+    const db = fakeDb({ event: 1 });
+    const { err, io: sink } = io();
+    expect(await runStampCommand([], { DATABASE_URL: DEV_URL }, db, sink)).toBe(1);
+    expect(db.rows).toHaveLength(0);
+    expect(err.join("\n")).toMatch(/1 events/);
   });
 
   it("refuses a known production host", async () => {

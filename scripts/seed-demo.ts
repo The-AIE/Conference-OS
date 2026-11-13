@@ -99,8 +99,8 @@ export function assertNotProductionDatabase(
       host = "(unparseable)";
     }
     console.error(
-      "\n🛑 Refusing to seed: DATABASE_URL points at the production Neon host " +
-        `(${host}).\n` +
+      "\n🛑 Refusing to seed: DATABASE_URL is a production host or a host this\n" +
+        `   script cannot prove is disposable (${host}).\n` +
         "   This script deletes demo-event children. Point DATABASE_URL at a\n" +
         "   dev/staging branch instead, or set SEED_FORCE=1 to override (only\n" +
         "   ever do this deliberately, never as a habit).\n" +

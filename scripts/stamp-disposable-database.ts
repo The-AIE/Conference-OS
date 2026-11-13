@@ -16,8 +16,9 @@
  * - DATABASE_URL is a known production host (the protected set, including
  *   PROTECTED_DATABASE_HOSTS) or is ambiguous (authority/driver
  *   disagreement, parse error, hostaddr override);
- * - the database already holds registrations, ticket orders, virtual
- *   registrations, or CRM contacts.
+ * - the database already holds events, registrations, ticket orders,
+ *   virtual registrations, or CRM contacts. A freshly migrated database
+ *   has none.
  *
  * Stamp a database while it is new and empty. Never stamp a database you
  * will run production on: a stamp lets the seed delete everything in it.
@@ -44,6 +45,7 @@ export interface StampCommandClient extends DisposableStampClient {
     }): Promise<unknown>;
     deleteMany(args: { where: { id: string } }): Promise<{ count: number }>;
   };
+  event: CountDelegate;
   registration: CountDelegate;
   ticketOrder: CountDelegate;
   virtualRegistration: CountDelegate;
@@ -61,6 +63,7 @@ export type StampCommandIo = {
  * count too: stamp before seeding, not after.
  */
 export const DATA_TABLES = [
+  ["events", "event"],
   ["registrations", "registration"],
   ["ticket orders", "ticketOrder"],
   ["virtual registrations", "virtualRegistration"],
