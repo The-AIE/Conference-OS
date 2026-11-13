@@ -811,7 +811,11 @@ describe("CLI main() — named event, production guard, partitioned dry run", ()
       event: [{ id: "evt_prod2", slug: "clean-prod-2", name: "Clean", seedBatch: BATCH_A }],
     });
     const code = await main({
-      db: withStamp(client, "ep-noisy-wildflower-amb4t05z-pooler.us-east-1.aws.neon.tech"),
+      db: withStamp(
+        client,
+        // the target PROD_URL would have if production were not excluded
+        JSON.stringify(["ep-noisy-wildflower-amb4t05z-pooler.us-east-1.aws.neon.tech", 5432, "neondb", []])
+      ),
       argv: ["--apply", "--event", "clean-prod-2"],
       env: { DATABASE_URL: PROD_URL },
       schemaText: LIVE_SCHEMA,

@@ -38,6 +38,21 @@ const PROD_URL =
 const SELF_HOSTED_PROD_URL =
   "postgresql://u:p@db.acme-events.example:5432/conferenceos?sslmode=require";
 
+/** The JSON target tuple disposableStampTarget produces. */
+function target(host: string, port: number, database: string, selectors: string[] = []): string {
+  return JSON.stringify([host, port, database, selectors]);
+}
+
+/**
+ * What PROD_URL's target would be if production were not excluded, so a
+ * test that still refuses it proves the production check, not a mismatch.
+ */
+const PROD_LITERAL_TARGET = target(
+  "ep-noisy-wildflower-amb4t05z-pooler.us-east-2.aws.neon.tech",
+  5432,
+  "neondb",
+);
+
 function stampClient(target: string | null): DisposableStampClient & { reads: number } {
   const client = {
     reads: 0,
@@ -58,16 +73,47 @@ afterEach(() => {
 
 describe("disposableStampTarget", () => {
   it("binds to the driver host, port, and database", () => {
-    expect(disposableStampTarget(DEV_URL)).toBe(
-      "ep-quiet-river-a1b2c3d4-pooler.us-east-2.aws.neon.tech:5432/neondb",
+    expect(disposableStampTarget(DEV_URL, {})).toBe(
+      target("ep-quiet-river-a1b2c3d4-pooler.us-east-2.aws.neon.tech", 5432, "neondb"),
     );
-    expect(disposableStampTarget("postgresql://postgres@localhost:5433/cos")).toBe(
-      "localhost:5433/cos",
+    expect(disposableStampTarget("postgresql://postgres@localhost:5433/cos", {})).toBe(
+      target("localhost", 5433, "cos"),
     );
-    // pg falls back to the user name when the URL names no database
-    expect(disposableStampTarget("postgresql://postgres@localhost")).toBe(
-      "localhost:5432/postgres",
+  });
+
+  it("refuses a URL that names no database (pg would fall back to PGDATABASE or the user)", () => {
+    expect(disposableStampTarget("postgresql://postgres@localhost", {})).toBeNull();
+    expect(disposableStampTarget("postgresql://postgres@localhost:5432/", {})).toBeNull();
+  });
+
+  it("uses PGPORT when the URL has no port, as pg does", () => {
+    const url = "postgresql://u@db.example/app";
+    expect(disposableStampTarget(url, {})).toBe(target("db.example", 5432, "app"));
+    expect(disposableStampTarget(url, { PGPORT: "5433" })).toBe(target("db.example", 5433, "app"));
+    // an explicit port in the URL wins over PGPORT
+    expect(disposableStampTarget("postgresql://u@db.example:6000/app", { PGPORT: "5433" })).toBe(
+      target("db.example", 6000, "app"),
     );
+  });
+
+  it("keeps database names exact, including spaces", () => {
+    expect(disposableStampTarget("postgresql://u@db.example/%20dev%20", {})).not.toBe(
+      disposableStampTarget("postgresql://u@db.example/dev", {}),
+    );
+  });
+
+  it("cannot be forged by a database name that looks like a selector", () => {
+    const forged = disposableStampTarget(
+      "postgresql://u@ep-quiet-river-a1b2c3d4-pooler.us-east-2.aws.neon.tech/neondb%7Cep-quiet-river-a1b2c3d4",
+      {},
+    );
+    const real = disposableStampTarget(
+      "postgresql://u@ep-quiet-river-a1b2c3d4-pooler.us-east-2.aws.neon.tech/neondb?options=endpoint%3Dep-quiet-river-a1b2c3d4",
+      {},
+    );
+    expect(forged).not.toBeNull();
+    expect(real).not.toBeNull();
+    expect(forged).not.toBe(real);
   });
 
   it("treats another database on the same server as a different target", () => {
@@ -83,15 +129,17 @@ describe("disposableStampTarget", () => {
   it("uses the query host the driver connects to, not the URL authority", () => {
     const url =
       "postgresql://u:p@/neondb?host=ep-quiet-river-a1b2c3d4-pooler.us-east-2.aws.neon.tech";
-    expect(disposableStampTarget(url)).toBe(
-      "ep-quiet-river-a1b2c3d4-pooler.us-east-2.aws.neon.tech:5432/neondb",
+    expect(disposableStampTarget(url, {})).toBe(
+      target("ep-quiet-river-a1b2c3d4-pooler.us-east-2.aws.neon.tech", 5432, "neondb"),
     );
   });
 
   it("includes a Neon endpoint selector in the target", () => {
     const url = `${DEV_URL}&options=endpoint%3Dep-quiet-river-a1b2c3d4`;
-    expect(disposableStampTarget(url)).toBe(
-      "ep-quiet-river-a1b2c3d4-pooler.us-east-2.aws.neon.tech:5432/neondb|ep-quiet-river-a1b2c3d4",
+    expect(disposableStampTarget(url, {})).toBe(
+      target("ep-quiet-river-a1b2c3d4-pooler.us-east-2.aws.neon.tech", 5432, "neondb", [
+        "ep-quiet-river-a1b2c3d4",
+      ]),
     );
   });
 
@@ -146,7 +194,7 @@ describe("isStampedDisposableDatabase", () => {
   });
 
   it("never opens a known production host, and does not even read the stamp", async () => {
-    const client = stampClient("ep-noisy-wildflower-amb4t05z-pooler.us-east-2.aws.neon.tech");
+    const client = stampClient(PROD_LITERAL_TARGET);
     expect(await isStampedDisposableDatabase(PROD_URL, client)).toBe(false);
     expect(client.reads).toBe(0);
   });
@@ -207,7 +255,7 @@ describe("prisma/seed.ts assertSeedTargetAllowed", () => {
     vi.spyOn(console, "error").mockImplementation(() => {});
     const exitFn = vi.fn();
     await assertSeedTargetAllowed(
-      stampClient("ep-noisy-wildflower-amb4t05z-pooler.us-east-2.aws.neon.tech"),
+      stampClient(PROD_LITERAL_TARGET),
       PROD_URL,
       undefined,
       exitFn,

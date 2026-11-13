@@ -51,17 +51,22 @@ export interface DisposableStampClient {
 /**
  * The connection target a stamp binds to, or null when this URL may never
  * be stamped or matched: known production, protected, ambiguous,
- * unparseable, absent, or carrying a numeric `hostaddr` override.
+ * unparseable, absent, carrying a numeric `hostaddr` override, or naming
+ * no database.
  *
- * The target is `host:port/database` as the driver resolves them (query
- * `host=` and `port=` win, as in pg-connection-string; a missing database
- * falls back to the user name, as in pg), plus any Neon
- * `options=endpoint=` / `project=` selectors, normalized and sorted. The
- * database name is part of it so a dump restored into another database on
- * the same server does not carry a matching stamp.
+ * The target is the JSON tuple `[host, port, database, selectors]` as the
+ * driver resolves them: query `host=` and `port=` win, as in
+ * pg-connection-string; a missing port falls back to `PGPORT` and then
+ * 5432, as in pg; the database name is kept exactly as decoded (spaces and
+ * all); Neon `options=endpoint=` / `project=` selectors are normalized and
+ * sorted. JSON keeps the components apart, so no database name can forge a
+ * selector. The URL must name its database: `pg` would otherwise fall back
+ * to `PGDATABASE` or the user name, and a target that depends on the
+ * environment could match a different database.
  */
 export function disposableStampTarget(
   databaseUrl: string | undefined,
+  env: Record<string, string | undefined> = process.env,
 ): string | null {
   if (!databaseUrl || !String(databaseUrl).trim()) return null;
   if (isProductionDatabaseHost(databaseUrl, { requireProvenSafe: false })) {
@@ -77,29 +82,29 @@ export function disposableStampTarget(
   );
   if (!host) return null;
 
-  let port = "5432";
-  let database = "";
+  let port: string;
+  let database: string;
   try {
     const parsed = parsePgConnectionString(String(databaseUrl));
-    const rawPort = String(parsed.port ?? "").trim();
-    if (rawPort) port = rawPort;
-    database = String(parsed.database ?? "").trim() || String(parsed.user ?? "").trim();
+    port =
+      String(parsed.port ?? "").trim() ||
+      String(env.PGPORT ?? "").trim() ||
+      "5432";
+    database = parsed.database == null ? "" : String(parsed.database);
   } catch {
     return null;
   }
-  if (!/^\d{1,5}$/.test(port) || !database) return null;
-  const base = `${host}:${port}/${database}`;
+  if (!/^\d{1,5}$/.test(port) || database === "") return null;
 
-  const endpoints = new Set<string>();
+  const selectors = new Set<string>();
   for (const raw of targets.neonEndpoints) {
     const trimmed = String(raw ?? "").trim();
     if (!trimmed) continue;
     const normalized = normalizeDatabaseHost(trimmed);
     if (normalized === null) return null;
-    endpoints.add(normalized);
+    selectors.add(normalized);
   }
-  if (endpoints.size === 0) return base;
-  return `${base}|${[...endpoints].sort().join(",")}`;
+  return JSON.stringify([host, Number(port), database, [...selectors].sort()]);
 }
 
 /**

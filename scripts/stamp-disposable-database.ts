@@ -96,7 +96,7 @@ export async function runStampCommand(
     return 1;
   }
 
-  const target = disposableStampTarget(databaseUrl);
+  const target = disposableStampTarget(databaseUrl, env);
   const stamp = await readDisposableStamp(client);
 
   if (status) {
@@ -120,7 +120,12 @@ export async function runStampCommand(
     const { count } = await client.disposableDatabaseStamp.deleteMany({
       where: { id: DISPOSABLE_STAMP_ID },
     });
-    io.log(count > 0 ? "Stamp removed. Seed and purge scripts now refuse this database." : "No stamp to remove.");
+    io.log(
+      count > 0
+        ? "Stamp removed. A stamp no longer allows seed or purge scripts here; " +
+            "localhost and SEED_FORCE=1 still do."
+        : "No stamp to remove.",
+    );
     return 0;
   }
 
@@ -132,7 +137,7 @@ export async function runStampCommand(
   if (target === null) {
     io.error(
       "Refusing to stamp: DATABASE_URL is a known production host, is listed in PROTECTED_DATABASE_HOSTS, " +
-        "or is ambiguous (conflicting hosts, a hostaddr override, or a URL that does not parse).",
+        "names no database, or is ambiguous (conflicting hosts, a hostaddr override, or a URL that does not parse).",
     );
     return 1;
   }
