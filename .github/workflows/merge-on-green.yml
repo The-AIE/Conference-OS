@@ -1,6 +1,10 @@
 name: Merge routine PRs on green
 
-# An automated merge captain for routine work only. It merges nothing that a
+# An automated merge captain for routine work only. It merges only pull
+# requests opened by the owner or the owner's agent apps that link an issue the
+# owner opened (scripts/merge-on-green.mjs authorGate and ownerIssueGate); every
+# other pull request, including Dependabot's, is merged by a person.
+# It merges nothing that a
 # human captain would not have merged by hand: the pull request must be
 # classified `routine` (never `owner-gate-*`), every required check must be
 # green, and the `review-evidence` status must have passed at the exact current
