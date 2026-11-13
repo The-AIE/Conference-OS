@@ -5474,3 +5474,16 @@ enum DatePrecision {
   DAY
   MONTH
 }
+
+/// Marks this database as disposable so seed and purge scripts may wipe it
+/// (#45). Written only by `npm run db:stamp-disposable`, which refuses a known
+/// production host or a database that already holds attendee or order data.
+/// `target` records the connection target (driver host plus any Neon endpoint
+/// selector) at stamping time; a stamp that travels to another database by
+/// restore or branching no longer matches and does not count. Singleton row.
+model DisposableDatabaseStamp {
+  id        String   @id @default("stamp")
+  target    String
+  stampedBy String?
+  createdAt DateTime @default(now())
+}

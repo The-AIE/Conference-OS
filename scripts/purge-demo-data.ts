@@ -41,6 +41,11 @@
  */
 
 import { createPrismaClient } from "@/lib/prisma-factory";
+import {
+  DISPOSABLE_STAMP_HINT,
+  overriddenByDisposableStamp,
+  type DisposableStampClient,
+} from "@/lib/disposable-database-stamp";
 import { isProductionDatabaseHost } from "./database-env-guard.mjs";
 
 // Built lazily, matching seed-expenses.ts / seed-prospectus.ts. This module
@@ -86,12 +91,23 @@ async function main() {
   // Only the destructive path is gated. A dry run is read-only, and being able
   // to inspect production — "what demo data is sitting on the live site?" — is
   // precisely when this tool is most useful.
-  if (apply && isForbiddenProductionHost(databaseUrl, process.env.SEED_FORCE)) {
+  // #45: a database stamped disposable through this same connection target
+  // may be purged; a stamp never unlocks a known production host.
+  if (
+    apply &&
+    isForbiddenProductionHost(databaseUrl, process.env.SEED_FORCE) &&
+    !(await overriddenByDisposableStamp(
+      databaseUrl,
+      () => db() as unknown as DisposableStampClient,
+      console.log
+    ))
+  ) {
     console.error(
       "  REFUSED: --apply against a production host.\n" +
         "  Re-run without --apply to inspect it safely, point DATABASE_URL at a\n" +
         "  dev/staging branch, or set SEED_FORCE=1 to override (only when you\n" +
-        "  genuinely intend to purge demo data from production).\n"
+        "  genuinely intend to purge demo data from production).\n" +
+        `  ${DISPOSABLE_STAMP_HINT}\n`
     );
     process.exitCode = 1;
     return;

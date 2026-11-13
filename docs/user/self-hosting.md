@@ -31,6 +31,8 @@ real payments.
 5. Run `npx prisma generate`.
 6. Apply committed migrations using the repository's approved local procedure.
 7. Optionally run `npm run seed:demo` only against the isolated local database.
+   If that database is not on `localhost`, stamp it first while it is still
+   empty (see [Seeding a database you control](#seeding-a-database-you-control)).
 8. Run `npm run dev` and open `http://localhost:3111`.
 
 Demo Mode can be opened with `/?demo=1` when the database contains a demo-mode
@@ -73,6 +75,36 @@ Also test these stories against the intended deployment and database:
   reintroduce `prisma db push`.
 - Schema, data migration, branch promotion, and production apply are separate
   owner-controlled decisions even when code review and CI are green.
+
+### Seeding a database you control
+
+`npm run seed`, `npm run seed:demo`, and the purge scripts delete data, so they
+refuse any database they cannot prove is disposable. `localhost` counts. Any
+other database counts only after you stamp it:
+
+```bash
+# DATABASE_URL points at a new, empty database you own
+npx prisma migrate deploy
+npm run db:stamp-disposable              # refuses if the database already has data
+npm run seed                             # now allowed for this database
+npm run db:stamp-disposable -- --status  # check
+npm run db:stamp-disposable -- --remove  # take the stamp off
+```
+
+- The stamp is a row in the database itself, bound to the host you stamped it
+  through. A copy of the database (a restore or a Neon branch) has a different
+  host, so the copied stamp does not count. Seed with the same host form you
+  stamped with (a Neon pooler host and its direct host are different hosts).
+- Stamping refuses a host listed in `PROTECTED_DATABASE_HOSTS`, a known
+  production host, an ambiguous connection string, `VERCEL_ENV=production`, or
+  a database that already holds events, registrations, ticket orders,
+  virtual registrations, or CRM contacts. Stamp before you seed, not after.
+- `PROTECTED_DATABASE_HOSTS` only ever adds protection. Nothing in the
+  environment can mark a database disposable.
+- Never stamp a database you will run production on. A stamp lets the seed
+  delete everything in it.
+- `SEED_FORCE=1` still overrides every check for one run. Use it only when you
+  are certain the target is disposable.
 
 ## Authentication and roles
 

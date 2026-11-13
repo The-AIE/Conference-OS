@@ -25,11 +25,14 @@
 
 import type { PrismaClient } from "@prisma/client";
 import { createPrismaClient } from "@/lib/prisma-factory";
-import { makeSeedBatch } from "./seed-batch";
 import {
-  DEFAULT_PROTECTED_DATABASE_HOSTS,
-  matchesProtectedDatabaseHost,
-} from "../src/lib/protected-database-hosts";
+  DISPOSABLE_STAMP_HINT,
+  overriddenByDisposableStamp,
+  type DisposableStampClient,
+} from "@/lib/disposable-database-stamp";
+import { makeSeedBatch } from "./seed-batch";
+import { DEFAULT_PROTECTED_DATABASE_HOSTS } from "../src/lib/protected-database-hosts";
+import { isProductionDatabaseHost } from "./database-env-guard.mjs";
 import { assertSeedSpeakerCompanyAllowed } from "../src/lib/seed-fixture-guards";
 import { isMainModule } from "./lib/is-main.mjs";
 
@@ -38,18 +41,19 @@ import { isMainModule } from "./lib/is-main.mjs";
 export const PRODUCTION_HOST_MARKER: string =
   DEFAULT_PROTECTED_DATABASE_HOSTS[0];
 
+/**
+ * True when DATABASE_URL is not proven disposable and SEED_FORCE is not
+ * exactly "1". Uses the same strict, driver-accurate guard as
+ * scripts/seed-demo.ts (#45): unknown, ambiguous, or unparseable hosts are
+ * refused, not just the protected list. Previously this matched only the
+ * protected list on the URL authority, so any unlisted host (and any URL
+ * `new URL()` could not parse) was allowed.
+ */
 export function isForbiddenProductionHost(
   databaseUrl: string | undefined,
   seedForce: string | undefined
 ): boolean {
-  if (!databaseUrl) return false;
-  let host = "";
-  try {
-    host = new URL(databaseUrl).hostname;
-  } catch {
-    return false;
-  }
-  return matchesProtectedDatabaseHost(host) && seedForce !== "1";
+  return isProductionDatabaseHost(databaseUrl) && seedForce !== "1";
 }
 
 export function assertNotProductionDatabase(
@@ -65,14 +69,31 @@ export function assertNotProductionDatabase(
       host = "(unparseable)";
     }
     console.error(
-      "\n🛑 Refusing to seed: DATABASE_URL points at the production Neon host " +
-        `(${host}).\n` +
+      "\n🛑 Refusing to seed: DATABASE_URL is a production host or a host this\n" +
+        `   script cannot prove is disposable (${host}).\n` +
         "   This script deletes demo-event children. Point DATABASE_URL at a\n" +
         "   dev/staging branch instead, or set SEED_FORCE=1 to override (only\n" +
-        "   ever do this deliberately, never as a habit).\n"
+        "   ever do this deliberately, never as a habit).\n" +
+        `   ${DISPOSABLE_STAMP_HINT}\n`
     );
     exitFn(1);
   }
+}
+
+/**
+ * The guard main() runs (#45): the strict host guard, except that a
+ * database stamped disposable through this same connection target may be
+ * seeded. A stamp never unlocks a known production host.
+ */
+export async function assertSeedTargetAllowed(
+  client: DisposableStampClient | (() => DisposableStampClient),
+  databaseUrl: string | undefined = process.env.DATABASE_URL,
+  seedForce: string | undefined = process.env.SEED_FORCE,
+  exitFn: (code: number) => void = (code) => process.exit(code)
+): Promise<void> {
+  if (!isForbiddenProductionHost(databaseUrl, seedForce)) return;
+  if (await overriddenByDisposableStamp(databaseUrl, client, console.log)) return;
+  assertNotProductionDatabase(databaseUrl, seedForce, exitFn);
 }
 
 // ─── Constants / fixture catalog (exported for unit tests) ─────
@@ -388,8 +409,6 @@ export async function seedDemoVirtualReplays(prisma: PrismaClient): Promise<{
 // ─── CLI entry ─────────────────────────────────────────────
 
 async function main() {
-  assertNotProductionDatabase();
-
   if (!process.env.DATABASE_URL) {
     console.error(
       "🛑 DATABASE_URL is not set. Export it explicitly before running this seeder."
@@ -398,6 +417,7 @@ async function main() {
   }
 
   const prisma = createPrismaClient();
+  await assertSeedTargetAllowed(prisma as unknown as DisposableStampClient);
   try {
     await seedDemoVirtualReplays(prisma);
   } finally {

@@ -156,7 +156,9 @@ postgresql://user:password@ep-xxx-pooler.us-east-1.aws.neon.tech/neondb?sslmode=
 Any Postgres 15+ instance will work for local development, but Preview,
 Development, and Production all run on Neon, and the operational runbooks assume
 it. Never point a local `.env` at the Production database: `npm run seed`
-**deletes data** in every table it touches.
+**deletes data** in every table it touches. The seed runs against `localhost`
+or a database you have stamped as disposable with `npm run db:stamp-disposable`;
+see [Seeding a database you control](docs/user/self-hosting.md#seeding-a-database-you-control).
 
 ## 3. Environment Variables
 
