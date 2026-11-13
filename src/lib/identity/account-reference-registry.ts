@@ -185,6 +185,7 @@ export const ACCOUNT_REFERENCE_REGISTRY: readonly AccountReferenceEntry[] = [
   row("PartnerOnboardingInvite", "clerkUserId", "credential", "Clerk user who redeemed the partner invite. authorizePartnerLogoUpload treats a REDEEMED invite with this id as an upload grant, and the onboarding index opens the wizard from it. Moving it transfers that access. Planner blocks."),
   row("PartnerOnboardingInvite", "issuedByUserId", "move", "Clerk user of the organizer who issued the partner invite."),
   row("RateLimitBucket", "id", "not-a-clerk-id", "Ephemeral rate-limit key, not a user row. The newsletter karma limiter embeds a Clerk id in the subject (`clerkUserId:sourceIp`), and that subject is stored in this id. It must not be transferred."),
+  row("DisposableDatabaseStamp", "stampedBy", "not-a-clerk-id", "Operating-system user name of whoever ran `npm run db:stamp-disposable` (#45), not a Clerk user id. Audit text only."),
 ];
 
 function noIdentity(reason: string): JsonFieldClassification {

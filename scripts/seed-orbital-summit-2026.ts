@@ -49,6 +49,11 @@
 import type { PrismaClient, RoomType, SessionType } from "@prisma/client";
 import { createPrismaClient } from "@/lib/prisma-factory";
 import {
+  DISPOSABLE_STAMP_HINT,
+  overriddenByDisposableStamp,
+  type DisposableStampClient,
+} from "@/lib/disposable-database-stamp";
+import {
   assertSeedSpeakerCompanyAllowed,
   assertSeedTicketTypeAllowed,
 } from "../src/lib/seed-fixture-guards";
@@ -96,7 +101,8 @@ export function assertNotProductionDatabase(
         `(${host}).\n` +
         "   This script deletes Orbital Summit event children. Point DATABASE_URL\n" +
         "   at a dev/staging branch instead, or set SEED_FORCE=1 to override (only\n" +
-        "   ever do this deliberately, never as a habit).\n"
+        "   ever do this deliberately, never as a habit).\n" +
+        `   ${DISPOSABLE_STAMP_HINT}\n`
     );
     exitFn(1);
   }
@@ -1520,8 +1526,6 @@ async function clearEventChildren(
 // ─── Main ──────────────────────────────────────────────────
 
 async function main() {
-  assertNotProductionDatabase();
-
   if (!process.env.DATABASE_URL) {
     console.error(
       "🛑 DATABASE_URL is not set. Export it explicitly before running this seeder."
@@ -1530,6 +1534,20 @@ async function main() {
   }
 
   const prisma = createPrismaClient();
+  // #45: a database stamped disposable through this same connection
+  // target may be seeded; a stamp never unlocks a known production host.
+  if (
+    !(
+      isForbiddenProductionHost(process.env.DATABASE_URL, process.env.SEED_FORCE) &&
+      (await overriddenByDisposableStamp(
+        process.env.DATABASE_URL,
+        prisma as unknown as DisposableStampClient,
+        console.log
+      ))
+    )
+  ) {
+    assertNotProductionDatabase();
+  }
 
   try {
     // ── HARD SAFETY: only ever operate on slug orbital-summit-2026 ──

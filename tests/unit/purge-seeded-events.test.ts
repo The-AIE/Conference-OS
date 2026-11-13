@@ -16,6 +16,7 @@
 import { readFileSync } from "node:fs";
 import path from "node:path";
 import { afterEach, describe, expect, it, vi } from "vitest";
+import { disposableStampTarget } from "@/lib/disposable-database-stamp";
 
 vi.mock("@/lib/prisma-factory", () => ({
   createPrismaClient: vi.fn(() => {
@@ -82,6 +83,21 @@ const PROD_URL =
   "postgresql://user:pass@ep-noisy-wildflower-amb4t05z-pooler.us-east-1.aws.neon.tech/neondb?sslmode=require";
 const NONPROD_URL =
   "postgresql://user:pass@ep-little-sound-avxpucoh-pooler.c-11.us-east-1.aws.neon.tech/neondb?sslmode=require";
+// #45: an operator's own dev branch, on no list; only a stamp opens it.
+const UNLISTED_DEV_URL =
+  "postgresql://user:pass@ep-quiet-river-a1b2c3d4-pooler.us-east-1.aws.neon.tech/neondb?sslmode=require";
+
+/** Wrap a mock client so it carries a DisposableDatabaseStamp row. */
+function withStamp(client: PurgeClient, target: string | null): PurgeClient {
+  return new Proxy(client, {
+    get(t, prop) {
+      if (prop === "disposableDatabaseStamp") {
+        return { findUnique: async () => (target === null ? null : { target }) };
+      }
+      return Reflect.get(t, prop);
+    },
+  });
+}
 
 type Row = Record<string, unknown>;
 type Store = Record<string, Row[]>;
@@ -752,6 +768,59 @@ describe("CLI main() — named event, production guard, partitioned dry run", ()
     expect(code).toBe(0);
     expect(deleteManyCalls).toHaveLength(1);
     expect(store.event).toHaveLength(0);
+  });
+
+  it("#45 --apply refuses an unlisted dev host that has no disposable stamp", async () => {
+    const { client, deleteManyCalls, store } = createMockDb({
+      event: [{ id: "evt_dev", slug: "clean-dev", name: "Clean", seedBatch: BATCH_A }],
+    });
+    const errors: string[] = [];
+    const code = await main({
+      db: client,
+      argv: ["--apply", "--event", "clean-dev"],
+      env: { DATABASE_URL: UNLISTED_DEV_URL },
+      schemaText: LIVE_SCHEMA,
+      log: () => {},
+      error: (l) => errors.push(l),
+    });
+    expect(code).toBe(1);
+    expect(errors.join("\n")).toMatch(/db:stamp-disposable/);
+    expect(deleteManyCalls).toHaveLength(0);
+    expect(store.event).toHaveLength(1);
+  });
+
+  it("#45 --apply purges an unlisted dev host stamped disposable through the same target", async () => {
+    const { client, deleteManyCalls, store } = createMockDb({
+      event: [{ id: "evt_dev2", slug: "clean-dev-2", name: "Clean", seedBatch: BATCH_A }],
+    });
+    const code = await main({
+      db: withStamp(client, disposableStampTarget(UNLISTED_DEV_URL)),
+      argv: ["--apply", "--event", "clean-dev-2"],
+      env: { DATABASE_URL: UNLISTED_DEV_URL },
+      schemaText: LIVE_SCHEMA,
+      log: () => {},
+      error: () => {},
+    });
+    expect(code).toBe(0);
+    expect(deleteManyCalls).toHaveLength(1);
+    expect(store.event).toHaveLength(0);
+  });
+
+  it("#45 --apply still refuses production when a stamp row is present", async () => {
+    const { client, deleteManyCalls, store } = createMockDb({
+      event: [{ id: "evt_prod2", slug: "clean-prod-2", name: "Clean", seedBatch: BATCH_A }],
+    });
+    const code = await main({
+      db: withStamp(client, "ep-noisy-wildflower-amb4t05z-pooler.us-east-1.aws.neon.tech"),
+      argv: ["--apply", "--event", "clean-prod-2"],
+      env: { DATABASE_URL: PROD_URL },
+      schemaText: LIVE_SCHEMA,
+      log: () => {},
+      error: () => {},
+    });
+    expect(code).toBe(1);
+    expect(deleteManyCalls).toHaveLength(0);
+    expect(store.event).toHaveLength(1);
   });
 
   it("dry run prints the full partitioned set (purgeable AND blocked) and deletes nothing", async () => {

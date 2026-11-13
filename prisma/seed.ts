@@ -15,6 +15,11 @@ import {
 import path from 'path';
 import { createPrismaClient } from "@/lib/prisma-factory";
 import { makeSeedBatch } from '../scripts/seed-batch';
+import {
+  DISPOSABLE_STAMP_HINT,
+  overriddenByDisposableStamp,
+  type DisposableStampClient,
+} from '@/lib/disposable-database-stamp';
 
 // ─── SEED GUARD (BACKLOG B-5, NEXT.md 1.3, #1481) ──────────────
 // This script is destructive (see the deleteMany() calls in main() below —
@@ -55,10 +60,27 @@ export function assertNotProductionDatabase(
         `(${host}).\n` +
         '   This script deletes all rows in every table it touches. Point\n' +
         '   DATABASE_URL at a dev/staging branch instead, or set SEED_FORCE=1\n' +
-        '   to override (only ever do this deliberately, never as a habit).\n'
+        '   to override (only ever do this deliberately, never as a habit).\n' +
+        `   ${DISPOSABLE_STAMP_HINT}\n`
     );
     exitFn(1);
   }
+}
+
+/**
+ * The guard main() runs: the strict host guard above, except that a
+ * database stamped disposable through this same connection target (#45)
+ * may be seeded. A stamp never unlocks a known production host.
+ */
+export async function assertSeedTargetAllowed(
+  client: DisposableStampClient,
+  databaseUrl: string | undefined = process.env.DATABASE_URL,
+  seedForce: string | undefined = process.env.SEED_FORCE,
+  exitFn: (code: number) => void = (code) => process.exit(code)
+): Promise<void> {
+  if (!isForbiddenProductionHost(databaseUrl, seedForce)) return;
+  if (await overriddenByDisposableStamp(databaseUrl, client, console.log)) return;
+  assertNotProductionDatabase(databaseUrl, seedForce, exitFn);
 }
 
 /**
@@ -1319,8 +1341,8 @@ async function seedDatabase(prisma: PrismaClient) {
 }
 
 async function main() {
-  assertNotProductionDatabase();
   const prisma = createPrismaClient();
+  await assertSeedTargetAllowed(prisma as unknown as DisposableStampClient);
   try {
     await seedDatabase(prisma);
   } finally {

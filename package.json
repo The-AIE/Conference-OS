@@ -21,6 +21,7 @@
     "lint:fix": "eslint . --fix",
     "seed": "tsx prisma/seed.ts",
     "seed:demo": "tsx scripts/seed-demo.ts",
+    "db:stamp-disposable": "tsx scripts/stamp-disposable-database.ts",
     "seed:orbital-summit-2026": "tsx scripts/seed-orbital-summit-2026.ts",
     "bootstrap": "tsx scripts/bootstrap.ts",
     "neon:pitr-status": "node scripts/neon-pitr-status.mjs",

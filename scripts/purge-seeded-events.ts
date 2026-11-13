@@ -77,6 +77,11 @@ import path from "node:path";
 import { Prisma } from "@prisma/client";
 import { createPrismaClient } from "@/lib/prisma-factory";
 import {
+  DISPOSABLE_STAMP_HINT,
+  overriddenByDisposableStamp,
+  type DisposableStampClient,
+} from "@/lib/disposable-database-stamp";
+import {
   isSeededProvenance,
   SEEDED_BATCH_WHERE,
   SEEDED_ROW_MODELS,
@@ -763,12 +768,23 @@ export async function main(deps: MainDeps = {}): Promise<number> {
   log("  (cross-batch does not block). Each Event is independent.");
   log("");
 
-  if (args.apply && isForbiddenProductionHost(databaseUrl, env.SEED_FORCE)) {
+  // #45: a database stamped disposable through this same connection target
+  // may be purged; a stamp never unlocks a known production host.
+  if (
+    args.apply &&
+    isForbiddenProductionHost(databaseUrl, env.SEED_FORCE) &&
+    !(await overriddenByDisposableStamp(
+      databaseUrl,
+      () => (deps.db ?? db()) as unknown as DisposableStampClient,
+      log
+    ))
+  ) {
     error(
       "  REFUSED: --apply against a production host.\n" +
         "  Re-run without --apply to inspect it safely, point DATABASE_URL at a\n" +
         "  dev/staging branch, or set SEED_FORCE=1 to override (only when you\n" +
-        "  genuinely intend to purge seeded events from production).\n"
+        "  genuinely intend to purge seeded events from production).\n" +
+        `  ${DISPOSABLE_STAMP_HINT}\n`
     );
     return 1;
   }
