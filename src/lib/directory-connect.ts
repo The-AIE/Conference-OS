@@ -232,6 +232,13 @@ export async function resolveDirectoryConnectToken(
     rawToken: string;
     viewerRegistrationId?: string | null;
     viewerAreMutual?: boolean;
+    /**
+     * When false, skip profile lookup and card projection. Token validity
+     * and owner availability still run. Defaults to true so existing
+     * callers keep today's card. Anonymous and unregistered viewers pass
+     * false so no profile-derived card is resolved.
+     */
+    projectCard?: boolean;
   }
 ): Promise<ResolveConnectTokenResult> {
   if (!isDirectoryConnectTokenShape(args.rawToken)) {
@@ -263,23 +270,27 @@ export async function resolveDirectoryConnectToken(
     };
   }
 
+  const projectCard = args.projectCard !== false;
+
   const registration = await db.registration.findFirst({
     where: {
       id: tokenRow.registrationId,
       eventId: args.eventId,
       status: 'CONFIRMED',
     },
-    select: {
-      id: true,
-      eventId: true,
-      firstName: true,
-      lastName: true,
-      organization: true,
-      jobTitle: true,
-      avatarUrl: true,
-      xHandle: true,
-      linkedinUrl: true,
-    },
+    select: projectCard
+      ? {
+          id: true,
+          eventId: true,
+          firstName: true,
+          lastName: true,
+          organization: true,
+          jobTitle: true,
+          avatarUrl: true,
+          xHandle: true,
+          linkedinUrl: true,
+        }
+      : { id: true, eventId: true },
   });
 
   if (!registration) {
@@ -287,6 +298,16 @@ export async function resolveDirectoryConnectToken(
       ok: false,
       error: 'This attendee is not available.',
       code: 'owner_unavailable',
+    };
+  }
+
+  if (!projectCard) {
+    return {
+      ok: true,
+      eventId: args.eventId,
+      ownerRegistrationId: registration.id,
+      card: null,
+      profileVisible: false,
     };
   }
 
