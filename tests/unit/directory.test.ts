@@ -5,7 +5,7 @@
 
 import { describe, expect, it, vi } from 'vitest';
 import {
-  browsePublicDirectory,
+  browseDirectory,
   cardMatchesDirectoryQuery,
   filterDirectoryCards,
   normalizeDirectoryQuery,
@@ -175,7 +175,7 @@ describe('sanitizeCardForClient', () => {
   });
 });
 
-describe('browsePublicDirectory', () => {
+describe('browseDirectory', () => {
   it('lists only visible projected cards and filters server-side', async () => {
     const findMany = vi.fn(async () => [
       {
@@ -231,7 +231,8 @@ describe('browsePublicDirectory', () => {
       registration: { findFirst: vi.fn() },
     };
 
-    const all = await browsePublicDirectory('evt_1', db, { q: '' });
+    const viewer = { subjectId: 'user_viewer' };
+    const all = await browseDirectory('evt_1', db, { q: '', viewer });
     expect(all.totalVisible).toBe(2);
     expect(all.cards).toHaveLength(2);
     expect(all.cards.map((c) => c.displayName)).toEqual([
@@ -239,11 +240,42 @@ describe('browsePublicDirectory', () => {
       'Grace Hopper',
     ]);
 
-    const navy = await browsePublicDirectory('evt_1', db, { q: 'navy' });
+    const navy = await browseDirectory('evt_1', db, { q: 'navy', viewer });
     expect(navy.totalVisible).toBe(2);
     expect(navy.cards).toHaveLength(1);
     expect(navy.cards[0].displayName).toBe('Grace Hopper');
     expect(JSON.stringify(navy.cards)).not.toMatch(/email|phone/i);
+    expect(findMany).toHaveBeenCalled();
+  });
+
+  it('returns no cards and totalVisible 0 without a viewer subject', async () => {
+    const findMany = vi.fn(async () => [
+      {
+        ...makeProfile({ visible: true, registrationId: 'reg_1' }),
+        registration: { ...registration, id: 'reg_1' },
+      },
+    ]);
+    const db: DirectoryProfileDb = {
+      directoryProfile: {
+        findUnique: vi.fn(),
+        findMany,
+        upsert: vi.fn(),
+      },
+      registration: { findFirst: vi.fn() },
+    };
+
+    const emptyViewer = await browseDirectory('evt_1', db, {
+      q: '',
+      viewer: null,
+    });
+    expect(emptyViewer).toEqual({ cards: [], totalVisible: 0, query: '' });
+
+    const blankSubject = await browseDirectory('evt_1', db, {
+      q: 'navy',
+      viewer: { subjectId: '' },
+    });
+    expect(blankSubject).toEqual({ cards: [], totalVisible: 0, query: 'navy' });
+    expect(findMany).not.toHaveBeenCalled();
   });
 });
 
