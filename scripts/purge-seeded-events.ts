@@ -45,6 +45,21 @@
  * from Event — it is not inventoried. EventSponsor (the per-event join)
  * is the cascade descendant, has no seedBatch, and its existence blocks.
  *
+ * Volunteer evidence is outside that closure. VolunteerProgram,
+ * VolunteerProfile, VolunteerWaiverVersion, and VolunteerWaiverAcceptance
+ * each reference Event with onDelete: Restrict. Inventory counts those four
+ * event-scoped rows separately. Any existing row blocks that event, including
+ * when every cascade descendant is seeded. Zero rows do not block. The cascade
+ * parsers still follow only onDelete: Cascade, so a Restrict row is never a
+ * deletable descendant. VolunteerBenefitGrant has no Event foreign key; the
+ * profile it requires already blocks, so grants are not queried on their own.
+ *
+ * A delete that still hits a foreign key (Prisma P2003) aborts the PostgreSQL
+ * transaction. That error is classified only after rollback, on the outer
+ * client. The event stays, later events in the batch still run, and there is
+ * no second delete. The reported reason is a fixed sentence: the driver
+ * message, constraint name, and field values are not copied into it.
+ *
  * Safety posture:
  *
  *   1. DRY RUN BY DEFAULT. Without `--apply` nothing is deleted.
@@ -191,7 +206,10 @@ export type EventDelegate = {
 
 export type PurgeClient = {
   event: EventDelegate;
-  $transaction: <T>(fn: (tx: PurgeClient) => Promise<T>) => Promise<T>;
+  $transaction: <T>(
+    fn: (tx: PurgeClient) => Promise<T>,
+    options?: { timeout?: number; maxWait?: number }
+  ) => Promise<T>;
   $queryRaw: (
     strings: TemplateStringsArray,
     ...values: unknown[]
@@ -510,8 +528,63 @@ function failClosedBlock(model: string, detail: string): InventoryBlock {
 }
 
 /**
- * Inventory every Event-scoped cascade descendant. Does not delete.
- * Caller supplies a client that may be a transaction client.
+ * Direct Event Restrict delegates. Not derived from the cascade walker:
+ * that walker must keep ignoring Restrict.
+ */
+const VOLUNTEER_EVENT_RESTRICT_MODELS = [
+  "VolunteerProgram",
+  "VolunteerProfile",
+  "VolunteerWaiverVersion",
+  "VolunteerWaiverAcceptance",
+] as const;
+
+function isPrismaForeignKeyViolation(err: unknown): boolean {
+  if (typeof err !== "object" || err === null) return false;
+  return (err as { code?: unknown }).code === "P2003";
+}
+
+/**
+ * Event-scoped existence check for volunteer evidence. A non-zero count
+ * blocks even when the row carries some other seed stamp. A missing
+ * delegate or a failed count fails closed. Grants are omitted: every grant
+ * requires a VolunteerProfile, and that profile is one of the four.
+ */
+async function inventoryVolunteerRestrictRows(
+  client: PurgeClient,
+  eventId: string
+): Promise<InventoryBlock[]> {
+  const checks = VOLUNTEER_EVENT_RESTRICT_MODELS.map(async (model) => {
+    const delegate = getDelegate(client, model);
+    if (!delegate) {
+      return failClosedBlock(
+        model,
+        `Prisma delegate missing for ${prismaDelegateName(model)}`
+      );
+    }
+    try {
+      const count = await delegate.count({ where: { eventId } });
+      if (count === 0) return null;
+      return {
+        model,
+        reason: `${count} restricted volunteer row(s) block purge (onDelete: Restrict on Event)`,
+        count,
+      } satisfies InventoryBlock;
+    } catch (err) {
+      const detail = err instanceof Error ? err.message : "unknown error";
+      return failClosedBlock(model, detail);
+    }
+  });
+  const blocks: InventoryBlock[] = [];
+  for (const result of await Promise.all(checks)) {
+    if (result) blocks.push(result);
+  }
+  return blocks;
+}
+
+/**
+ * Inventory every Event-scoped cascade descendant, then count the four
+ * direct volunteer Restrict models. Does not delete. Caller supplies a
+ * client that may be a transaction client. Restrict stays out of `closure`.
  */
 export async function inventoryEventDescendants(
   client: PurgeClient,
@@ -563,8 +636,35 @@ export async function inventoryEventDescendants(
   for (const result of await Promise.all(checks)) {
     if (result) blocks.push(result);
   }
+  blocks.push(...(await inventoryVolunteerRestrictRows(client, eventId)));
   blocks.sort((a, b) => a.model.localeCompare(b.model));
   return blocks;
+}
+
+/**
+ * After a P2003 rollback, re-read on the outer client. This must not run on
+ * the aborted transaction and must not delete. An empty or failed re-read
+ * still blocks, with a reason that does not include driver text.
+ */
+async function blocksAfterForeignKeyRollback(
+  client: PurgeClient,
+  eventId: string,
+  closure: CascadeClosure
+): Promise<InventoryBlock[]> {
+  try {
+    const blocks = await inventoryEventDescendants(client, eventId, closure);
+    if (blocks.length > 0) return blocks;
+  } catch {
+    // The delete already rolled back. A failed follow-up read stays fail closed.
+  }
+  return [
+    {
+      model: "Event",
+      reason:
+        "foreign-key restriction blocked delete (Prisma P2003); event left intact",
+      count: 1,
+    },
+  ];
 }
 
 export async function findCandidateEvents(
@@ -641,55 +741,75 @@ async function lockEventRow(tx: PurgeClient, eventId: string): Promise<boolean> 
 /**
  * Apply one Event purge: lock, re-inventory inside the same transaction,
  * deleteMany only if still clear. Re-asserts `seedBatch: { not: null }`.
+ * P2003 is handled after the transaction rolls back, not inside it.
  */
 export async function applySeededEventPurge(
   client: PurgeClient,
   event: SeededEventCandidate,
   closure: CascadeClosure
 ): Promise<ApplyEventResult> {
-  return client.$transaction(async (tx) => {
-    const locked = await lockEventRow(tx, event.id);
-    if (!locked) {
-      return {
-        event,
-        deleted: false,
-        count: 0,
-        blocks: [
-          {
-            model: "Event",
-            reason: "row vanished under lock",
+  try {
+    return await client.$transaction(
+      async (tx) => {
+        const locked = await lockEventRow(tx, event.id);
+        if (!locked) {
+          return {
+            event,
+            deleted: false,
             count: 0,
-          },
-        ],
-      };
-    }
-    const current = await tx.event.findUnique({
-      where: { id: event.id },
-      select: { id: true, slug: true, name: true, seedBatch: true },
-    });
-    if (!current || !isSeededProvenance(current.seedBatch)) {
-      return {
-        event,
-        deleted: false,
-        count: 0,
-        blocks: [
-          {
-            model: "Event",
-            reason: "seedBatch is null (unmarked — provenance unknown)",
-            count: 1,
-          },
-        ],
-      };
-    }
-    const blocks = await inventoryEventDescendants(tx, event.id, closure);
-    if (blocks.length > 0) {
-      return { event, deleted: false, count: 0, blocks };
-    }
-    const result = await tx.event.deleteMany({
-      where: { id: event.id, seedBatch: { not: null } },
-    });
-    return { event, deleted: result.count > 0, count: result.count, blocks: [] };
-  });
+            blocks: [
+              {
+                model: "Event",
+                reason: "row vanished under lock",
+                count: 0,
+              },
+            ],
+          };
+        }
+        const current = await tx.event.findUnique({
+          where: { id: event.id },
+          select: { id: true, slug: true, name: true, seedBatch: true },
+        });
+        if (!current || !isSeededProvenance(current.seedBatch)) {
+          return {
+            event,
+            deleted: false,
+            count: 0,
+            blocks: [
+              {
+                model: "Event",
+                reason: "seedBatch is null (unmarked — provenance unknown)",
+                count: 1,
+              },
+            ],
+          };
+        }
+        const blocks = await inventoryEventDescendants(tx, event.id, closure);
+        if (blocks.length > 0) {
+          return { event, deleted: false, count: 0, blocks };
+        }
+        const result = await tx.event.deleteMany({
+          where: { id: event.id, seedBatch: { not: null } },
+        });
+        return {
+          event,
+          deleted: result.count > 0,
+          count: result.count,
+          blocks: [],
+        };
+      },
+      { timeout: 30_000, maxWait: 10_000 }
+    );
+  } catch (err) {
+    // PostgreSQL has aborted the transaction. Do not query on `tx`.
+    if (!isPrismaForeignKeyViolation(err)) throw err;
+    return {
+      event,
+      deleted: false,
+      count: 0,
+      blocks: await blocksAfterForeignKeyRollback(client, event.id, closure),
+    };
+  }
 }
 
 export function formatPartitionedReport(
