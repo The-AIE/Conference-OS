@@ -124,6 +124,10 @@ export const ACCOUNT_REFERENCE_REGISTRY: readonly AccountReferenceEntry[] = [
   row("Broadcast", "createdBy", "move", "Organizer attribution. messaging/actions.ts may store an email or a Clerk id (user.email or user.id). Planner rewrites only the retired Clerk id."),
   row("RevenueTarget", "updatedBy", "move", "Schema comment: Clerk user id of the organizer who updated the target."),
   row("VolunteerSignup", "clerkUserId", "move", "Clerk user on the signup. De-dupe is by email, not by this column, so it is not a domain collision."),
+  row("VolunteerProfile", "statusUpdatedById", "move", "Organizer Clerk id recorded when a volunteer profile status changes. The column name ends in ById, which the name detector does not treat as a Clerk id, so it is registered by hand. Operational attribution follows the kept account."),
+  row("VolunteerWaiverVersion", "createdById", "immutable", "Organizer Clerk id on an append-only waiver text version. Later services insert a new version instead of editing text. Account merge must not rewrite who wrote the version."),
+  row("VolunteerWaiverVersion", "approvedById", "immutable", "Organizer Clerk id that approved a waiver text version. Approval attribution on the version row is not rewritten by account merge."),
+  row("VolunteerBenefitGrant", "fulfilledById", "move", "Organizer Clerk id that marked a configured volunteer benefit fulfilled. Fulfillment does not issue a ticket. Attribution follows the kept account."),
   row("SessionSignup", "clerkUserId", "domain-collision", "One active reservation per user per session (schedule/actions.ts findFirst on SIGNED_UP/WAITLISTED). No @@unique on the Clerk id."),
   row("CfpReviewer", "clerkUserId", "credential", "Links a CFP reviewer assignment to a Clerk user. An assignment that is not REMOVED grants review access and must not transfer; planner blocks."),
   row("CfpReviewer", "invitedByClerkId", "move", "Clerk user who sent the reviewer invite. Attribution, not the access grant."),
@@ -247,6 +251,8 @@ export const JSON_FIELD_CLASSIFICATION: Readonly<
   "EventJustificationConfig.valueBullets": noIdentity("Justification bullets shown to the organizer."),
   "IdempotencyClaim.result": noIdentity("Replay snapshot of an operation result. Not a live identity reference; rewriting it would change the replayed response."),
   "HomepageSection.config": noIdentity("Block content for the public homepage renderer. No Clerk user id."),
+  "VolunteerProgram.interests": noIdentity("Configured volunteer interest options {id, label, enabled}. Option ids are not Clerk user ids."),
+  "VolunteerProgram.benefits": noIdentity("Configured volunteer benefit options {id, label, conditions, enabled}. Benefit keys are not Clerk user ids."),
 };
 
 export type ParsedPrismaField = {
