@@ -298,6 +298,12 @@ model Event {
   pressKitBoilerplate    String?
   /// #793: organizer-uploaded press-kit files (press releases, fact sheet, imagery).
   mediaResourceFiles     MediaResourceFile[]
+  /// Volunteer interest program. Restrict so deleting an event cannot
+  /// cascade through profiles or waiver evidence.
+  volunteerProgram           VolunteerProgram?
+  volunteerProfiles          VolunteerProfile[]
+  volunteerWaiverVersions    VolunteerWaiverVersion[]
+  volunteerWaiverAcceptances VolunteerWaiverAcceptance[]
 }
 
 /// Site-wide identity for a single ConferenceOS deployment.
@@ -2260,6 +2266,142 @@ enum VolunteerSignupStatus {
   SIGNED_UP
   CONFIRMED
   CANCELLED
+}
+
+// Volunteer interest program. Additive tables only. Existing
+// VolunteerNeed / VolunteerSignup columns are unchanged. Restrict on Event
+// keeps profiles and waiver evidence if an event row is removed. Waiver text
+// is append-only in the application service; there is no database trigger
+// and this schema does not claim database-level immutability.
+
+/// Event-scoped program configuration. Disabled until an organizer enables
+/// it. The migration inserts no rows.
+model VolunteerProgram {
+  id                     String                  @id @default(cuid())
+  eventId                String                  @unique
+  event                  Event                   @relation(fields: [eventId], references: [id], onDelete: Restrict)
+  enabled                Boolean                 @default(false)
+  signupOpen             Boolean                 @default(true)
+  deadline               DateTime?
+  intro                  String                  @default("")
+  eligibility            String                  @default("")
+  /// Configured options {id, label, enabled}. A later service bounds the array.
+  interests              Json                    @default("[]")
+  /// Configured options {id, label, conditions, enabled}.
+  benefits               Json                    @default("[]")
+  waiverRequired         Boolean                 @default(false)
+  /// Nullable pointer at the waiver version the program currently requires.
+  /// Not unique: one version can be referenced without a second unique index.
+  /// The same-event relation reuses these columns so the pointer cannot name
+  /// a waiver version from another event. The single-column relation stays.
+  currentWaiverVersionId String?
+  currentWaiverVersion   VolunteerWaiverVersion? @relation("VolunteerProgramCurrentWaiver", fields: [currentWaiverVersionId], references: [id], onDelete: Restrict)
+  currentWaiverVersionSameEvent VolunteerWaiverVersion? @relation("VolunteerProgramCurrentWaiverSameEvent", fields: [currentWaiverVersionId, eventId], references: [id, eventId], onDelete: Restrict)
+  createdAt              DateTime                @default(now())
+  updatedAt              DateTime                @updatedAt
+}
+
+/// One profile per event and normalized email. Trim/lowercase happens in a
+/// later service; the database only enforces the unique pair.
+model VolunteerProfile {
+  id                String                 @id @default(cuid())
+  eventId           String
+  event             Event                  @relation(fields: [eventId], references: [id], onDelete: Restrict)
+  emailNormalized   String
+  email             String
+  name              String
+  phone             String?
+  interests         String[]               @default([])
+  availability      String                 @default("")
+  skills            String                 @default("")
+  otherHelp         String                 @default("")
+  internalNotes     String                 @default("")
+  status            VolunteerProfileStatus @default(INTERESTED)
+  statusUpdatedAt   DateTime?
+  statusUpdatedById String?
+  createdAt         DateTime               @default(now())
+  updatedAt         DateTime               @updatedAt
+  waiverAcceptances VolunteerWaiverAcceptance[] @relation("VolunteerWaiverAcceptanceProfile")
+  waiverAcceptancesSameEvent VolunteerWaiverAcceptance[] @relation("VolunteerWaiverAcceptanceProfileSameEvent")
+  benefitGrants     VolunteerBenefitGrant[]
+
+  @@unique([eventId, emailNormalized])
+  @@unique([id, eventId])
+  @@index([eventId, status])
+}
+
+enum VolunteerProfileStatus {
+  INTERESTED
+  CONTACTED
+  APPROVED
+  DECLINED
+  WITHDRAWN
+}
+
+/// Inserted waiver wording for one event. A later service inserts a new
+/// version to change text and does not update or delete an existing row.
+model VolunteerWaiverVersion {
+  id                 String                      @id @default(cuid())
+  eventId            String
+  event              Event                       @relation(fields: [eventId], references: [id], onDelete: Restrict)
+  version            Int
+  text               String
+  textSha256         String
+  createdById        String
+  createdAt          DateTime                    @default(now())
+  approvedAt         DateTime?
+  approvedById       String?
+  acceptances        VolunteerWaiverAcceptance[] @relation("VolunteerWaiverAcceptanceVersion")
+  acceptancesSameEvent VolunteerWaiverAcceptance[] @relation("VolunteerWaiverAcceptanceVersionSameEvent")
+  currentForPrograms VolunteerProgram[] @relation("VolunteerProgramCurrentWaiver")
+  currentForProgramsSameEvent VolunteerProgram[] @relation("VolunteerProgramCurrentWaiverSameEvent")
+
+  @@unique([eventId, version])
+  @@unique([id, eventId])
+}
+
+/// Exact text the person accepted, copied from the server row. Event,
+/// profile, and version deletes are Restrict so evidence is not cascaded away.
+model VolunteerWaiverAcceptance {
+  id              String                 @id @default(cuid())
+  eventId         String
+  event           Event                  @relation(fields: [eventId], references: [id], onDelete: Restrict)
+  profileId       String
+  profile         VolunteerProfile       @relation("VolunteerWaiverAcceptanceProfile", fields: [profileId], references: [id], onDelete: Restrict)
+  profileSameEvent VolunteerProfile      @relation("VolunteerWaiverAcceptanceProfileSameEvent", fields: [profileId, eventId], references: [id, eventId], onDelete: Restrict)
+  waiverVersionId String
+  waiverVersion   VolunteerWaiverVersion @relation("VolunteerWaiverAcceptanceVersion", fields: [waiverVersionId], references: [id], onDelete: Restrict)
+  waiverVersionSameEvent VolunteerWaiverVersion @relation("VolunteerWaiverAcceptanceVersionSameEvent", fields: [waiverVersionId, eventId], references: [id, eventId], onDelete: Restrict)
+  textSnapshot    String
+  textSha256      String
+  typedName       String
+  acceptedAt      DateTime               @default(now())
+
+  @@unique([profileId, waiverVersionId])
+  @@index([eventId])
+}
+
+/// Manual record that a configured benefit is pending or fulfilled.
+/// Fulfillment does not write registrations or tickets.
+model VolunteerBenefitGrant {
+  id                 String                      @id @default(cuid())
+  profileId          String
+  profile            VolunteerProfile            @relation(fields: [profileId], references: [id], onDelete: Restrict)
+  benefitKey         String
+  labelSnapshot      String
+  conditionsSnapshot String
+  status             VolunteerBenefitGrantStatus @default(PENDING)
+  fulfilledAt        DateTime?
+  fulfilledById      String?
+  createdAt          DateTime                    @default(now())
+  updatedAt          DateTime                    @updatedAt
+
+  @@unique([profileId, benefitKey])
+}
+
+enum VolunteerBenefitGrantStatus {
+  PENDING
+  FULFILLED
 }
 
 // Venue-level reusable expo booth layout (#276). Define the floor plan +
