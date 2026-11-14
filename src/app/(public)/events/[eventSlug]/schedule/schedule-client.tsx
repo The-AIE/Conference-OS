@@ -7,6 +7,7 @@
 import { useCallback, useMemo, useState } from 'react';
 import Link from 'next/link';
 import { ArrowDown, ArrowUp, ArrowUpDown, LayoutGrid, List, Video } from 'lucide-react';
+import { SignedInOnly } from '@/components/clerk-provider-wrapper';
 import { allTimesInZoneLabel, tzDate, tzTime, tzTimeWithZone } from '@/lib/format-time';
 import {
   nextScheduleTableSort,
@@ -545,16 +546,18 @@ export default function ScheduleClient({
                 {allTimesInZoneLabel(timezone, sessions[0].startTime)}
               </p>
             )}
-            {directoryEnabled && (
-              <p className="mt-3 text-sm">
-                <Link
-                  href={`/events/${eventSlug}/directory`}
-                  className="font-medium text-nebula-700 underline-offset-2 hover:underline focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-nebula-500"
-                >
-                  Browse attendee directory
-                </Link>
-              </p>
-            )}
+            {directoryEnabled ? (
+              <SignedInOnly>
+                <p className="mt-3 text-sm">
+                  <Link
+                    href={`/events/${eventSlug}/directory`}
+                    className="font-medium text-nebula-700 underline-offset-2 hover:underline focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-nebula-500"
+                  >
+                    Browse attendee directory
+                  </Link>
+                </p>
+              </SignedInOnly>
+            ) : null}
           </div>
 
           {!isBroadside ? (
