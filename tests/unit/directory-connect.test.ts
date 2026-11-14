@@ -303,6 +303,51 @@ describe('resolveDirectoryConnectToken', () => {
       })
     );
   });
+
+  it('skips card projection when projectCard is false', async () => {
+    const token = issueDirectoryConnectToken();
+    const findUnique = vi.fn(async () => makeProfile());
+    const findRegistration = vi.fn(async () => ({
+      id: 'reg_owner',
+      eventId: 'evt_1',
+      firstName: 'Ada',
+      lastName: 'Lovelace',
+      organization: 'Analytical',
+      jobTitle: 'Mathematician',
+      avatarUrl: null,
+    }));
+    const db: DirectoryConnectDb = {
+      directoryConnectToken: {
+        findFirst: vi.fn(async () =>
+          makeToken({ token, registrationId: 'reg_owner' })
+        ),
+        create: vi.fn(),
+        updateMany: vi.fn(async () => ({ count: 0 })),
+      },
+      directoryConnection: {
+        findUnique: vi.fn(async () => null),
+        findFirst: vi.fn(async () => null),
+        create: vi.fn(),
+      },
+      directoryProfile: { findUnique },
+      registration: { findFirst: findRegistration },
+    };
+
+    const result = await resolveDirectoryConnectToken(db, {
+      eventId: 'evt_1',
+      rawToken: token,
+      projectCard: false,
+    });
+    expect(result.ok).toBe(true);
+    if (!result.ok) return;
+    expect(result.card).toBeNull();
+    expect(result.profileVisible).toBe(false);
+    expect(result.ownerRegistrationId).toBe('reg_owner');
+    expect(findUnique).not.toHaveBeenCalled();
+    expect(JSON.stringify(result)).not.toContain('Ada Lovelace');
+    expect(JSON.stringify(result)).not.toContain('Analytical');
+    expect(JSON.stringify(result)).not.toContain('Builder.');
+  });
 });
 
 describe('DirectoryConnection mutual', () => {

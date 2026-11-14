@@ -56,6 +56,27 @@ export function ClerkProviderWrapper({
   );
 }
 
+/**
+ * Render children only for a loaded signed-in Clerk session. Unconfigured
+ * identity, loading, and signed-out visitors get nothing. useUser stays
+ * inside this allowlisted module so public pages can hide a link without
+ * importing @clerk/nextjs themselves.
+ */
+export function SignedInOnly({ children }: { children: ReactNode }) {
+  if (!isClerkConfigured) {
+    return null;
+  }
+  return <SignedInGate>{children}</SignedInGate>;
+}
+
+function SignedInGate({ children }: { children: ReactNode }) {
+  const { isLoaded, isSignedIn } = useUser();
+  if (!isLoaded || !isSignedIn) {
+    return null;
+  }
+  return <>{children}</>;
+}
+
 /** Role-aware UserButton shared by admin and public event layouts (#307). */
 export function ConditionalUserButton({
   signInClassName,
