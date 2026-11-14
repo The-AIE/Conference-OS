@@ -98,21 +98,35 @@ export function filterDirectoryCards(
 }
 
 /**
- * Server-side browse: load visible profiles, project fields, then filter
- * by query on projected values only.
+ * Signed-in viewer required to browse. A missing subject must never
+ * return cards (cannot-evaluate is not a listing).
  */
-export async function browsePublicDirectory(
+export type DirectoryBrowseViewer = {
+  subjectId: string;
+};
+
+/**
+ * Server-side browse: load visible profiles, project fields, then filter
+ * by query on projected values only. Requires a signed-in viewer subject;
+ * without one this returns no cards (defense in depth).
+ */
+export async function browseDirectory(
   eventId: string,
   db: DirectoryProfileDb,
   options: DirectoryBrowseQuery & {
+    viewer: DirectoryBrowseViewer | null;
     viewerMutualRegistrationIds?: Set<string>;
-  } = {}
+  }
 ): Promise<DirectoryBrowseResult> {
   const query = normalizeDirectoryQuery(options.q);
   const take = Math.min(
     Math.max(options.take ?? DEFAULT_TAKE, 1),
     MAX_TAKE
   );
+
+  if (!options.viewer?.subjectId) {
+    return { cards: [], totalVisible: 0, query };
+  }
 
   const cards = await listPublicDirectoryCards(eventId, db, {
     take,
