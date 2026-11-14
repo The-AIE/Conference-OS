@@ -155,7 +155,12 @@ export default function VolunteerInterestForm({
       </p>
 
       {error ? (
-        <div ref={errorRef} tabIndex={-1} className="mt-4 outline-none">
+        <div
+          ref={errorRef}
+          tabIndex={-1}
+          // Shared ErrorBanner stays text-red-300. This wrapper overrides only this form.
+          className="mt-4 outline-none [&_[role=alert]]:text-red-800 dark:[&_[role=alert]]:text-red-200"
+        >
           <ErrorBanner error={error} />
         </div>
       ) : null}
