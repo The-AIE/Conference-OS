@@ -177,9 +177,39 @@ a sponsorship does not create blanket marketing permission.
 
 ## Volunteers and check-in staff
 
-Publish volunteer needs with clear eligibility, benefits, capacity, dates,
-times, and locations. Review signups, assignments, and event-member access
-before event day.
+The Volunteers screen has three sections: Published needs, Interest roster,
+and Program settings.
+
+Published needs are shift signups. Give each need a capacity, time, and
+location before you publish it. Those signups are separate from general
+interest. Review them before event day.
+
+Program settings control the general interest form. You can leave it off,
+save an empty interest list, or open applications with no published needs.
+Set the deadline in the event timezone. The public page shows only benefits
+you enable, with the conditions you wrote. Applying does not assign a role
+or issue a pass. Fulfill a benefit yourself from the profile. A pass, when
+you offer one, is issued by an organizer, not by the form or by granting
+the benefit.
+
+Interest ids are created once. Change the label freely. Disable a row that
+someone has already used instead of deleting it. Load suggestions only when
+you want them, and only into fields that are still empty.
+
+Waiver collection stays off until you save wording, attest that you are
+authorized to approve that supplied wording, and select the approved version
+as current. The attestation records that approval. It is not a legal
+conclusion. Saving a later draft does not change the approved current text.
+Acceptance rows on a profile are read-only. The roster's acceptance records
+are authoritative: submitting the public form again with the same email does
+not attach a later waiver and does not let the person edit the profile.
+
+The interest roster can be filtered and exported. The export is the file the
+server builds for the current filters. It omits internal notes and waiver
+text. A result over 10,000 rows is refused rather than cut short. Disabling
+the program keeps the roster, profiles, and export. It does not delete
+acceptance history. A saved program also blocks deleting the event. Do not
+delete profiles or waiver evidence to remove an event.
 
 Give onsite staff the narrow `checkin` role when they need only `/checkin`.
 Test QR scanning and manual lookup, document exception handling, and keep an

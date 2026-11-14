@@ -16,8 +16,15 @@ import { fireEvent, waitFor } from '@testing-library/react';
 import { beforeEach, describe, expect, it, vi } from 'vitest';
 import type { Event } from '@prisma/client';
 import { render, screen, within } from '../helpers/component-render';
+import { toast } from 'sonner';
 
-const deleteEvent = vi.hoisted(() => vi.fn(async () => undefined));
+const deleteEvent = vi.hoisted(() =>
+  vi.fn(
+    async (): Promise<
+      { ok: true } | { ok: false; code: 'volunteer_records'; message: string }
+    > => ({ ok: true }),
+  ),
+);
 const push = vi.hoisted(() => vi.fn());
 
 vi.mock('next/navigation', () => ({
@@ -70,8 +77,10 @@ async function openSecondaryDialog() {
 describe('DangerZoneSection secondary delete confirmation (#1751)', () => {
   beforeEach(() => {
     deleteEvent.mockReset();
-    deleteEvent.mockResolvedValue(undefined);
+    deleteEvent.mockResolvedValue({ ok: true });
     push.mockReset();
+    vi.mocked(toast.success).mockReset();
+    vi.mocked(toast.error).mockReset();
   });
 
   it('opens a dialog after a valid retype and does not call deleteEvent', async () => {
@@ -102,6 +111,10 @@ describe('DangerZoneSection secondary delete confirmation (#1751)', () => {
     });
     expect(deleteEvent).toHaveBeenCalledWith('evt_orbital');
     expect(screen.queryByRole('dialog')).toBeNull();
+    await waitFor(() => {
+      expect(push).toHaveBeenCalledWith('/organizer/events');
+    });
+    expect(toast.success).toHaveBeenCalledWith('Event deleted successfully');
   });
 
   it('does not call deleteEvent on cancel and keeps the retyped name valid', async () => {
@@ -150,5 +163,111 @@ describe('DangerZoneSection secondary delete confirmation (#1751)', () => {
       /Type the event name/
     ) as HTMLInputElement;
     expect(retypeInput.value).toBe(EVENT_NAME);
+  });
+
+  it('shows a volunteer-record refusal in place and does not navigate', async () => {
+    deleteEvent.mockResolvedValue({
+      ok: false,
+      code: 'volunteer_records',
+      message:
+        'This event cannot be deleted because volunteer program records are preserved.',
+    });
+    render(createElement(DangerZoneSection, { event: eventFixture() }));
+    await openSecondaryDialog();
+
+    fireEvent.click(
+      screen.getByRole('button', { name: 'Yes, delete this event forever' })
+    );
+
+    const alert = await screen.findByRole('alert');
+    expect(alert.textContent).toMatch(/volunteer program records are preserved/i);
+    expect(push).not.toHaveBeenCalled();
+    expect(toast.success).not.toHaveBeenCalled();
+    expect(
+      screen.getByRole('button', { name: 'Permanently Delete Event' })
+    ).toBeTruthy();
+    const retypeInput = screen.getByPlaceholderText(
+      /Type the event name/
+    ) as HTMLInputElement;
+    expect(retypeInput.value).toBe(EVENT_NAME);
+  });
+
+  it('drops a volunteer-record refusal when the name changes or cancel closes the prompt', async () => {
+    deleteEvent
+      .mockResolvedValueOnce({
+        ok: false,
+        code: 'volunteer_records',
+        message: 'FIRST_REFUSAL_SENTINEL',
+      })
+      .mockResolvedValueOnce({
+        ok: false,
+        code: 'volunteer_records',
+        message: 'SECOND_REFUSAL_SENTINEL',
+      });
+    render(createElement(DangerZoneSection, { event: eventFixture() }));
+    await openSecondaryDialog();
+
+    fireEvent.click(
+      screen.getByRole('button', { name: 'Yes, delete this event forever' }),
+    );
+
+    expect((await screen.findByRole('alert')).textContent).toContain(
+      'FIRST_REFUSAL_SENTINEL',
+    );
+    const input = screen.getByPlaceholderText(
+      /Type the event name/,
+    ) as HTMLInputElement;
+    fireEvent.change(input, { target: { value: `${EVENT_NAME}x` } });
+    expect(screen.queryByRole('alert')).toBeNull();
+    expect(screen.queryByText('FIRST_REFUSAL_SENTINEL')).toBeNull();
+    expect(input.value).toBe(`${EVENT_NAME}x`);
+
+    fireEvent.change(input, { target: { value: EVENT_NAME } });
+    expect(screen.queryByText('FIRST_REFUSAL_SENTINEL')).toBeNull();
+    fireEvent.click(
+      screen.getByRole('button', { name: 'Permanently Delete Event' }),
+    );
+    await waitFor(() => {
+      expect(screen.getByRole('dialog')).toBeTruthy();
+    });
+    fireEvent.click(
+      screen.getByRole('button', { name: 'Yes, delete this event forever' }),
+    );
+
+    expect((await screen.findByRole('alert')).textContent).toContain(
+      'SECOND_REFUSAL_SENTINEL',
+    );
+    expect(screen.queryByText('FIRST_REFUSAL_SENTINEL')).toBeNull();
+    expect(deleteEvent).toHaveBeenCalledTimes(2);
+    expect(push).not.toHaveBeenCalled();
+
+    fireEvent.click(screen.getByRole('button', { name: 'Cancel' }));
+    expect(screen.queryByText('SECOND_REFUSAL_SENTINEL')).toBeNull();
+    expect(screen.queryByPlaceholderText(/Type the event name/)).toBeNull();
+
+    fireEvent.click(screen.getByRole('button', { name: 'Delete Event' }));
+    expect(screen.queryByRole('alert')).toBeNull();
+    expect(screen.queryByText('FIRST_REFUSAL_SENTINEL')).toBeNull();
+    expect(screen.queryByText('SECOND_REFUSAL_SENTINEL')).toBeNull();
+    expect(
+      (screen.getByPlaceholderText(/Type the event name/) as HTMLInputElement).value,
+    ).toBe('');
+    expect(deleteEvent).toHaveBeenCalledTimes(2);
+  });
+
+  it('does not navigate when deletion fails unexpectedly', async () => {
+    deleteEvent.mockRejectedValue(new Error('database unavailable'));
+    render(createElement(DangerZoneSection, { event: eventFixture() }));
+    await openSecondaryDialog();
+
+    fireEvent.click(
+      screen.getByRole('button', { name: 'Yes, delete this event forever' })
+    );
+
+    await waitFor(() => {
+      expect(toast.error).toHaveBeenCalledWith('Failed to delete event');
+    });
+    expect(push).not.toHaveBeenCalled();
+    expect(toast.success).not.toHaveBeenCalled();
   });
 });
