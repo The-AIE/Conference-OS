@@ -34,6 +34,8 @@ export type EraseActionResult =
       alreadyErased: boolean;
       anonymizedEmail: string;
       registrationsUpdated: number;
+      volunteerProfilesUpdated: number;
+      volunteerBenefitGrantsUpdated: number;
     }
   | { success: false; error: string };
 
@@ -106,6 +108,8 @@ export async function eraseDataSubjectAction(
       alreadyErased: result.alreadyErased,
       anonymizedEmail: result.anonymizedEmail,
       registrationsUpdated: result.registrationsUpdated,
+      volunteerProfilesUpdated: result.volunteerProfilesUpdated,
+      volunteerBenefitGrantsUpdated: result.volunteerBenefitGrantsUpdated,
     };
   } catch (err) {
     return {

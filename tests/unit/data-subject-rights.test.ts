@@ -30,15 +30,20 @@ import {
   filterExportRowsToSubject,
   isAnonymizedEmail,
   isRegistrationErased,
+  isVolunteerProfileErased,
   normalizeSubjectEmail,
   REDACTED_NAME,
+  REDACTED_VOLUNTEER_GRANT_TEXT,
   registrationErasureUpdate,
   subjectEmailLookupValues,
+  VOLUNTEER_WAIVER_ERASURE_MANUAL_REVIEW_ERROR,
+  volunteerErasedAlias,
   type DataSubjectDb,
   type DataSubjectTransactionalDb,
   ERASE_DATA_SUBJECT_TX_TIMEOUT_MS,
   ERASE_DATA_SUBJECT_TX_MAX_WAIT_MS,
 } from '../../src/lib/data-subject-rights';
+import { Prisma } from '@prisma/client';
 import {
   DSAR_STALE_PROCESSING_MS,
   flagStaleProcessingDataSubjectRequests,
@@ -246,6 +251,9 @@ function createMockDb(seed: {
   seats?: Array<Record<string, unknown>>;
   cfps?: Array<Record<string, unknown>>;
   comms?: Array<Record<string, unknown>>;
+  volunteerProfiles?: Array<Record<string, unknown>>;
+  volunteerBenefitGrants?: Array<Record<string, unknown>>;
+  volunteerWaiverAcceptances?: Array<Record<string, unknown>>;
 }) {
   let registrations = [...(seed.registrations ?? [])];
   const scholarships = [...(seed.scholarships ?? [])];
@@ -254,6 +262,18 @@ function createMockDb(seed: {
   const seats = [...(seed.seats ?? [])];
   const cfps = [...(seed.cfps ?? [])];
   const comms = [...(seed.comms ?? [])];
+  const volunteerProfiles: Array<Record<string, unknown>> = (
+    seed.volunteerProfiles ?? []
+  ).map((row) => ({
+    ...row,
+    interests: Array.isArray(row.interests) ? [...row.interests] : [],
+  }));
+  const volunteerGrants = (seed.volunteerBenefitGrants ?? []).map((row) => ({
+    ...row,
+  }));
+  const volunteerAcceptances = (seed.volunteerWaiverAcceptances ?? []).map(
+    (row) => ({ ...row })
+  );
 
   const requests: Array<Record<string, unknown>> = [];
   const audits: Array<Record<string, unknown>> = [];
@@ -278,6 +298,7 @@ function createMockDb(seed: {
         const c = clause as Record<string, unknown>;
         for (const key of [
           'email',
+          'emailNormalized',
           'purchaserEmail',
           'billingEmail',
           'inviteEmail',
@@ -303,6 +324,9 @@ function createMockDb(seed: {
     seats: typeof seats;
     cfps: typeof cfps;
     comms: typeof comms;
+    volunteerProfiles: typeof volunteerProfiles;
+    volunteerGrants: typeof volunteerGrants;
+    volunteerAcceptances: typeof volunteerAcceptances;
     requests: typeof requests;
     audits: typeof audits;
   };
@@ -326,6 +350,54 @@ function createMockDb(seed: {
       (seat) =>
         matchesEmailInsensitive(seat.inviteEmail as string, emails) ||
         (typeof seat.registrationId === 'string' && regIds.has(seat.registrationId))
+    );
+  };
+  const emailClauseValues = (
+    where: unknown,
+    operator: 'equals' | 'startsWith'
+  ): string[] => {
+    if (!where || typeof where !== 'object') return [];
+    const clauses = (where as { OR?: unknown }).OR;
+    if (!Array.isArray(clauses)) return [];
+    const values: string[] = [];
+    for (const clause of clauses) {
+      if (!clause || typeof clause !== 'object') continue;
+      const record = clause as Record<string, unknown>;
+      for (const key of ['email', 'emailNormalized']) {
+        const field = record[key];
+        if (field && typeof field === 'object' && operator in field) {
+          values.push(String((field as Record<string, unknown>)[operator]));
+        }
+      }
+    }
+    return values;
+  };
+  const filterVolunteerProfiles = (rows: Row[], where: unknown) => {
+    const equals = emailClauseValues(where, 'equals');
+    const prefixes = emailClauseValues(where, 'startsWith');
+    if (equals.length === 0 && prefixes.length === 0) return [];
+    return rows.filter((row) => {
+      const fields = [row.email, row.emailNormalized];
+      return fields.some((value) => {
+        if (typeof value !== 'string') return false;
+        const lower = value.toLowerCase();
+        if (equals.some((candidate) => candidate.toLowerCase() === lower)) return true;
+        return prefixes.some((prefix) => lower.startsWith(prefix.toLowerCase()));
+      });
+    });
+  };
+  const profileIdsIn = (where: unknown): string[] | null => {
+    if (!where || typeof where !== 'object') return null;
+    const field = (where as Row).profileId;
+    if (!field || typeof field !== 'object') return null;
+    const ids = (field as { in?: unknown }).in;
+    return Array.isArray(ids) ? ids.map((id) => String(id)) : null;
+  };
+  const filterByProfileId = (rows: Row[], where: unknown) => {
+    const ids = profileIdsIn(where);
+    if (!ids) return [];
+    return rows.filter(
+      (row) => typeof row.profileId === 'string' && ids.includes(row.profileId)
     );
   };
 
@@ -486,6 +558,29 @@ function createMockDb(seed: {
       findMany: vi.fn(async () => comms),
       update: vi.fn(async () => ({})),
     },
+    volunteerProfile: {
+      findMany: vi.fn(async ({ where }: { where?: unknown } = {}) =>
+        filterVolunteerProfiles(volunteerProfiles, where)
+      ),
+      update: vi.fn(
+        async ({ where, data }: { where: { id: string }; data: Row }) =>
+          updateById(volunteerProfiles, where.id, data)
+      ),
+    },
+    volunteerBenefitGrant: {
+      findMany: vi.fn(async ({ where }: { where?: unknown } = {}) =>
+        filterByProfileId(volunteerGrants, where)
+      ),
+      update: vi.fn(
+        async ({ where, data }: { where: { id: string }; data: Row }) =>
+          updateById(volunteerGrants, where.id, data)
+      ),
+    },
+    volunteerWaiverAcceptance: {
+      findMany: vi.fn(async ({ where }: { where?: unknown } = {}) =>
+        filterByProfileId(volunteerAcceptances, where)
+      ),
+    },
     dataSubjectRequest: {
       create: vi.fn(async ({ data }: { data: Record<string, unknown> }) => {
         requestSeq += 1;
@@ -546,6 +641,12 @@ function createMockDb(seed: {
           seats: seats.map((r) => ({ ...r })),
           cfps: cfps.map((r) => ({ ...r })),
           comms: comms.map((r) => ({ ...r })),
+          volunteerProfiles: volunteerProfiles.map((r) => ({
+            ...r,
+            interests: Array.isArray(r.interests) ? [...r.interests] : [],
+          })),
+          volunteerGrants: volunteerGrants.map((r) => ({ ...r })),
+          volunteerAcceptances: volunteerAcceptances.map((r) => ({ ...r })),
           requests: requests.map((r) => ({ ...r })),
           audits: audits.map((r) => ({ ...r })),
         };
@@ -608,6 +709,26 @@ function createMockDb(seed: {
             findMany: db.speakerComm.findMany,
             update: wrapUpdate('speakerComm.update', t.comms),
           },
+          volunteerProfile: {
+            findMany: vi.fn(async ({ where }: { where?: unknown } = {}) =>
+              filterVolunteerProfiles(t.volunteerProfiles, where)
+            ),
+            update: wrapUpdate('volunteerProfile.update', t.volunteerProfiles),
+          },
+          volunteerBenefitGrant: {
+            findMany: vi.fn(async ({ where }: { where?: unknown } = {}) =>
+              filterByProfileId(t.volunteerGrants, where)
+            ),
+            update: wrapUpdate(
+              'volunteerBenefitGrant.update',
+              t.volunteerGrants
+            ),
+          },
+          volunteerWaiverAcceptance: {
+            findMany: vi.fn(async ({ where }: { where?: unknown } = {}) =>
+              filterByProfileId(t.volunteerAcceptances, where)
+            ),
+          },
           dataSubjectRequest: {
             create: db.dataSubjectRequest.create,
             update: wrapUpdate('dataSubjectRequest.update', t.requests),
@@ -631,6 +752,9 @@ function createMockDb(seed: {
         commit(seats, t.seats);
         commit(cfps, t.cfps);
         commit(comms, t.comms);
+        commit(volunteerProfiles, t.volunteerProfiles);
+        commit(volunteerGrants, t.volunteerGrants);
+        commit(volunteerAcceptances, t.volunteerAcceptances);
         commit(requests, t.requests);
         commit(audits, t.audits);
         return result;
@@ -648,6 +772,9 @@ function createMockDb(seed: {
       scholarships,
       orders,
       seats,
+      volunteerProfiles,
+      volunteerGrants,
+      volunteerAcceptances,
     },
   };
 
@@ -663,6 +790,9 @@ function createMockDb(seed: {
         scholarships: Array<Record<string, unknown>>;
         orders: Array<Record<string, unknown>>;
         seats: Array<Record<string, unknown>>;
+        volunteerProfiles: Array<Record<string, unknown>>;
+        volunteerGrants: Array<Record<string, unknown>>;
+        volunteerAcceptances: Array<Record<string, unknown>>;
       };
       _lastTx: Record<string, Record<string, TxSpy>> | null;
       _throwNext: (
@@ -702,6 +832,14 @@ describe('data-subject pure helpers', () => {
     expect(a).not.toBe(other);
     expect(isAnonymizedEmail(a)).toBe(true);
     expect(isAnonymizedEmail('ada@example.com')).toBe(false);
+    const firstProfile = volunteerErasedAlias('ada@example.com', 'vp_subject');
+    const secondProfile = volunteerErasedAlias('  ADA@example.com ', 'vp_other');
+    expect(firstProfile).toBe(volunteerErasedAlias('ada@example.com', 'vp_subject'));
+    expect(firstProfile).not.toBe(secondProfile);
+    expect(firstProfile).not.toBe(a);
+    expect(firstProfile).toMatch(
+      /^erased\+b5fc85e55755\.[0-9a-f]{16}@erased\.invalid$/
+    );
   });
 
   it('builds registration erasure payload clearing verify tokens', () => {
@@ -997,6 +1135,7 @@ describe('eraseDataSubject', () => {
 
     expect(result.status).toBe('COMPLETED');
     expect(txOptions).toEqual({
+      isolationLevel: 'Serializable',
       timeout: ERASE_DATA_SUBJECT_TX_TIMEOUT_MS,
       maxWait: ERASE_DATA_SUBJECT_TX_MAX_WAIT_MS,
     });
@@ -1279,6 +1418,656 @@ describe('eraseDataSubject crash-resume (#1725)', () => {
     const reg = db._state.registrations.find((r) => r.id === 'reg_subject')!;
     expect(isRegistrationErased(piiSnapshot(reg))).toBe(true);
     expect(reg.email).toBe(erasedEmail);
+  });
+});
+
+function makeVolunteerProfile(overrides: Record<string, unknown> = {}) {
+  return {
+    id: 'vp_subject',
+    eventId: 'evt_1',
+    emailNormalized: 'ada@example.com',
+    email: 'ada@example.com',
+    name: 'Ada Lovelace',
+    phone: '+15551212',
+    interests: ['check-in', 'other'],
+    availability: 'Mornings',
+    skills: 'Desks',
+    otherHelp: 'Anywhere useful',
+    internalNotes: 'Called Tuesday',
+    status: 'APPROVED',
+    statusUpdatedAt: new Date('2026-06-01T00:00:00.000Z'),
+    statusUpdatedById: 'organizer_9',
+    createdAt: new Date('2026-05-01T00:00:00.000Z'),
+    updatedAt: new Date('2026-06-01T00:00:00.000Z'),
+    ...overrides,
+  };
+}
+
+function makeVolunteerGrant(overrides: Record<string, unknown> = {}) {
+  return {
+    id: 'grant_subject',
+    profileId: 'vp_subject',
+    benefitKey: 'shirt',
+    labelSnapshot: 'Volunteer shirt for Ada Lovelace',
+    conditionsSnapshot: 'Deliver to Ada at the desk',
+    status: 'FULFILLED',
+    fulfilledAt: new Date('2026-06-02T00:00:00.000Z'),
+    fulfilledById: 'organizer_9',
+    createdAt: new Date('2026-05-02T00:00:00.000Z'),
+    updatedAt: new Date('2026-06-02T00:00:00.000Z'),
+    ...overrides,
+  };
+}
+
+function makeWaiverAcceptance(overrides: Record<string, unknown> = {}) {
+  return {
+    id: 'acc_subject',
+    eventId: 'evt_1',
+    profileId: 'vp_subject',
+    waiverVersionId: 'wv_1',
+    textSnapshot: 'I agree to the volunteer waiver snapshot.',
+    textSha256: 'abc123snapshot',
+    typedName: 'Ada Lovelace',
+    acceptedAt: new Date('2026-05-03T12:00:00.000Z'),
+    waiverVersion: {
+      id: 'wv_1',
+      eventId: 'evt_1',
+      version: 2,
+      text: 'CATALOG WAIVER TEXT MUST NOT EXPORT',
+    },
+    ...overrides,
+  };
+}
+
+const REGISTRATION_CSV_HEADER = [
+  'registrationId',
+  'eventSlug',
+  'eventName',
+  'firstName',
+  'lastName',
+  'email',
+  'phone',
+  'organization',
+  'jobTitle',
+  'status',
+  'clerkUserId',
+  'createdAt',
+].join(',');
+
+describe('volunteer data-subject coverage', () => {
+  it('exports a volunteer-only subject and keeps the registration CSV contract', async () => {
+    const db = createMockDb({
+      volunteerProfiles: [
+        makeVolunteerProfile(),
+        makeVolunteerProfile({
+          id: 'vp_other_event',
+          eventId: 'evt_2',
+          email: 'ADA@example.com',
+          emailNormalized: 'ada@example.com',
+        }),
+        makeVolunteerProfile({
+          id: 'vp_other',
+          eventId: 'evt_9',
+          email: 'grace@example.com',
+          emailNormalized: 'grace@example.com',
+          name: 'Grace Hopper',
+          phone: '+15559999',
+          statusUpdatedById: 'user_subject',
+          internalNotes: 'not the subject',
+        }),
+      ],
+      volunteerBenefitGrants: [
+        makeVolunteerGrant(),
+        makeVolunteerGrant({
+          id: 'grant_other',
+          profileId: 'vp_other',
+          benefitKey: 'meal',
+          labelSnapshot: 'Grace only shirt',
+          conditionsSnapshot: 'Grace only conditions',
+          fulfilledById: 'user_subject',
+        }),
+      ],
+      volunteerWaiverAcceptances: [
+        makeWaiverAcceptance(),
+        makeWaiverAcceptance({
+          id: 'acc_unrelated_version',
+          profileId: 'vp_other',
+          eventId: 'evt_9',
+          textSnapshot: 'Grace acceptance snapshot',
+          typedName: 'Grace Hopper',
+          waiverVersion: {
+            id: 'wv_other',
+            eventId: 'evt_other',
+            version: 9,
+            text: 'UNRELATED WAIVER VERSION TEXT',
+          },
+        }),
+      ],
+    });
+
+    const result = await exportDataSubject(db, {
+      subjectEmail: '  Ada@Example.COM ',
+      requestedByClerkId: 'admin_1',
+      eventId: 'evt_label_only',
+    });
+
+    expect(result.alreadyEmpty).toBe(false);
+    expect(result.csv).toBe(REGISTRATION_CSV_HEADER);
+    expect(result.csv).not.toContain('Ada');
+    const bundle = result.bundle;
+    const profiles = bundle.volunteerProfiles as Array<{
+      id: string;
+      eventId: string;
+      name: string;
+      email: string;
+    }>;
+    expect(profiles.map((profile) => profile.id).sort()).toEqual([
+      'vp_other_event',
+      'vp_subject',
+    ]);
+    expect(profiles.some((profile) => profile.eventId === 'evt_2')).toBe(true);
+    expect(JSON.stringify(bundle.volunteerBenefitGrants)).toContain(
+      'Volunteer shirt for Ada Lovelace'
+    );
+    expect(JSON.stringify(bundle.volunteerBenefitGrants)).not.toContain(
+      'Grace only shirt'
+    );
+    const acceptances = bundle.volunteerWaiverAcceptances as Array<{
+      typedName: string;
+      textSnapshot: string;
+      textSha256: string;
+      version: number | null;
+      acceptedAt: string | Date;
+    }>;
+    expect(acceptances).toHaveLength(1);
+    expect(acceptances[0]).toMatchObject({
+      typedName: 'Ada Lovelace',
+      textSnapshot: 'I agree to the volunteer waiver snapshot.',
+      textSha256: 'abc123snapshot',
+      version: 2,
+    });
+    expect(result.json).toContain('I agree to the volunteer waiver snapshot.');
+    expect(result.json).not.toContain('CATALOG WAIVER TEXT MUST NOT EXPORT');
+    expect(result.json).not.toContain('UNRELATED WAIVER VERSION TEXT');
+    expect(result.json).not.toContain('Grace Hopper');
+    expect(result.json).not.toContain('Grace acceptance snapshot');
+    const query = JSON.stringify(
+      (db.volunteerProfile.findMany as unknown as { mock: { calls: unknown[][] } })
+        .mock.calls[0]?.[0]
+    );
+    expect(query).toContain('emailNormalized');
+    expect(query).toContain('startsWith');
+    expect(query).not.toContain('contains');
+    expect(query).not.toContain('statusUpdatedById');
+    expect(query).not.toContain('fulfilledById');
+    expect(db._state.requests[0]?.eventId).toBe('evt_label_only');
+    expect(db._state.requests[0]?.status).toBe('COMPLETED');
+    const diff = db._state.audits[0]?.diff as {
+      volunteerProfileCount: number;
+      volunteerWaiverAcceptanceCount: number;
+    };
+    expect(diff.volunteerProfileCount).toBe(2);
+    expect(diff.volunteerWaiverAcceptanceCount).toBe(1);
+  });
+
+  it('exports a profile stored under the deterministic anonymized email', async () => {
+    const erased = anonymizeEmail('ada@example.com');
+    const db = createMockDb({
+      volunteerProfiles: [
+        makeVolunteerProfile({
+          email: `Erased+${erased.slice('erased+'.length)}`,
+          emailNormalized: erased.toUpperCase(),
+          name: REDACTED_NAME,
+          phone: null,
+          interests: [],
+          availability: '',
+          skills: '',
+          otherHelp: '',
+          internalNotes: '',
+          status: 'WITHDRAWN',
+          statusUpdatedAt: null,
+          statusUpdatedById: null,
+        }),
+      ],
+    });
+
+    const result = await exportDataSubject(db, {
+      subjectEmail: 'ada@example.com',
+      requestedByClerkId: 'admin_1',
+    });
+
+    expect(result.alreadyEmpty).toBe(false);
+    expect(result.bundle.volunteerProfiles).toHaveLength(1);
+    expect(result.bundle.registrations).toHaveLength(0);
+  });
+
+  it('anonymizes a volunteer-only profile and is idempotent', async () => {
+    const db = createMockDb({
+      volunteerProfiles: [
+        makeVolunteerProfile({
+          email: 'ADA@example.com',
+          emailNormalized: 'Ada@Example.COM',
+        }),
+        makeVolunteerProfile({
+          id: 'vp_other',
+          eventId: 'evt_9',
+          email: 'grace@example.com',
+          emailNormalized: 'grace@example.com',
+          name: 'Grace Hopper',
+          phone: '+15559999',
+          interests: ['usher'],
+          internalNotes: 'keep grace',
+          status: 'CONTACTED',
+          statusUpdatedById: 'organizer_9',
+        }),
+      ],
+      volunteerBenefitGrants: [makeVolunteerGrant()],
+    });
+
+    const first = await eraseDataSubject(db, ERASE_INPUT);
+    const erasedEmail = volunteerErasedAlias('ada@example.com', 'vp_subject');
+    expect(first.status).toBe('COMPLETED');
+    expect(first.alreadyErased).toBe(false);
+    expect(first.registrationsUpdated).toBe(0);
+    expect(first.volunteerProfilesUpdated).toBe(1);
+    expect(first.volunteerBenefitGrantsUpdated).toBe(1);
+    expect(first.anonymizedEmail).toBe(anonymizeEmail('ada@example.com'));
+
+    const profile = db._state.volunteerProfiles.find((row) => row.id === 'vp_subject')!;
+    expect(isVolunteerProfileErased({
+      name: String(profile.name),
+      email: String(profile.email),
+      emailNormalized: String(profile.emailNormalized),
+      phone: (profile.phone as string | null) ?? null,
+      interests: profile.interests as string[],
+      availability: String(profile.availability),
+      skills: String(profile.skills),
+      otherHelp: String(profile.otherHelp),
+      internalNotes: String(profile.internalNotes),
+      status: String(profile.status),
+      statusUpdatedAt: (profile.statusUpdatedAt as Date | null) ?? null,
+      statusUpdatedById: (profile.statusUpdatedById as string | null) ?? null,
+    })).toBe(true);
+    expect(profile.email).toBe(erasedEmail);
+    expect(profile.emailNormalized).toBe(erasedEmail);
+    expect(profile.id).toBe('vp_subject');
+    expect(profile.eventId).toBe('evt_1');
+    const grant = db._state.volunteerGrants[0]!;
+    expect(grant.benefitKey).toBe('shirt');
+    expect(grant.status).toBe('FULFILLED');
+    expect(grant.fulfilledAt).toEqual(new Date('2026-06-02T00:00:00.000Z'));
+    expect(grant.fulfilledById).toBe('organizer_9');
+    expect(grant.labelSnapshot).toBe(REDACTED_VOLUNTEER_GRANT_TEXT);
+    expect(grant.conditionsSnapshot).toBe(REDACTED_VOLUNTEER_GRANT_TEXT);
+    expect(grant.profileId).toBe('vp_subject');
+    const other = db._state.volunteerProfiles.find((row) => row.id === 'vp_other')!;
+    expect(other.name).toBe('Grace Hopper');
+    expect(other.email).toBe('grace@example.com');
+    expect(other.internalNotes).toBe('keep grace');
+    expect(other.status).toBe('CONTACTED');
+    expect(String(db._state.requests[0]?.notes)).not.toMatch(/no matching records/i);
+    const erasureAudit = db._state.audits.find((row) => row.action === 'data_subject.erasure');
+    expect((erasureAudit?.diff as { volunteerProfilesUpdated: number }).volunteerProfilesUpdated).toBe(1);
+
+    const second = await eraseDataSubject(db, ERASE_INPUT);
+    expect(second.alreadyErased).toBe(true);
+    expect(second.volunteerProfilesUpdated).toBe(0);
+    expect(second.volunteerBenefitGrantsUpdated).toBe(0);
+    const again = db._state.volunteerProfiles.find((row) => row.id === 'vp_subject')!;
+    expect(again.email).toBe(erasedEmail);
+    expect(again.emailNormalized).toBe(erasedEmail);
+    expect(db._state.volunteerGrants[0]?.labelSnapshot).toBe(REDACTED_VOLUNTEER_GRANT_TEXT);
+    expect(String(db._state.requests[1]?.notes)).toMatch(/already anonymized/i);
+  });
+
+  it('still erases a live volunteer profile when the registration is already erased', async () => {
+    const erasedEmail = anonymizeEmail('ada@example.com');
+    const db = createMockDb({
+      registrations: [
+        makeReg({
+          firstName: REDACTED_NAME,
+          lastName: REDACTED_NAME,
+          email: erasedEmail,
+          phone: null,
+          emailVerifyTokenHash: null,
+          phoneVerifyCodeHash: null,
+          transferTokenHash: null,
+        }),
+      ],
+      volunteerProfiles: [makeVolunteerProfile()],
+      volunteerBenefitGrants: [makeVolunteerGrant()],
+    });
+
+    const result = await eraseDataSubject(db, ERASE_INPUT);
+    expect(result.alreadyErased).toBe(false);
+    expect(result.registrationsUpdated).toBe(0);
+    expect(result.volunteerProfilesUpdated).toBe(1);
+    expect(result.volunteerBenefitGrantsUpdated).toBe(1);
+    const reg = db._state.registrations.find((row) => row.id === 'reg_subject')!;
+    expect(reg.email).toBe(erasedEmail);
+    expect(reg.firstName).toBe(REDACTED_NAME);
+    const profile = db._state.volunteerProfiles[0]!;
+    expect(profile.email).toBe(volunteerErasedAlias('ada@example.com', 'vp_subject'));
+    expect(profile.emailNormalized).toBe(volunteerErasedAlias('ada@example.com', 'vp_subject'));
+    expect(profile.name).toBe(REDACTED_NAME);
+    expect(profile.status).toBe('WITHDRAWN');
+    expect(String(db._state.requests[0]?.notes)).not.toMatch(/no matching records|already anonymized/i);
+  });
+
+  it('refuses erasure before any write when a waiver acceptance exists', async () => {
+    const db = createMockDb({
+      registrations: [makeReg()],
+      volunteerProfiles: [makeVolunteerProfile()],
+      volunteerBenefitGrants: [makeVolunteerGrant()],
+      volunteerWaiverAcceptances: [makeWaiverAcceptance()],
+    });
+
+    await expect(eraseDataSubject(db, ERASE_INPUT)).rejects.toThrow(
+      VOLUNTEER_WAIVER_ERASURE_MANUAL_REVIEW_ERROR
+    );
+
+    expect(db._state.registrations[0]?.email).toBe('ada@example.com');
+    expect(db._state.registrations[0]?.firstName).toBe('Ada');
+    const profile = db._state.volunteerProfiles[0]!;
+    expect(profile.name).toBe('Ada Lovelace');
+    expect(profile.email).toBe('ada@example.com');
+    expect(profile.internalNotes).toBe('Called Tuesday');
+    expect(profile.status).toBe('APPROVED');
+    expect(db._state.volunteerGrants[0]?.labelSnapshot).toBe(
+      'Volunteer shirt for Ada Lovelace'
+    );
+    const acceptance = db._state.volunteerAcceptances[0]!;
+    expect(acceptance.typedName).toBe('Ada Lovelace');
+    expect(acceptance.textSnapshot).toBe('I agree to the volunteer waiver snapshot.');
+    expect(acceptance.textSha256).toBe('abc123snapshot');
+    expect((acceptance.waiverVersion as { version: number }).version).toBe(2);
+    expect(db._state.requests[0]?.status).toBe('FAILED');
+    expect(db._state.requests[0]?.notes).toBe(VOLUNTEER_WAIVER_ERASURE_MANUAL_REVIEW_ERROR);
+    expect(db._state.audits).toHaveLength(0);
+    expect(db._lastTx?.registration.update.mock.calls).toHaveLength(0);
+    expect(db._lastTx?.volunteerProfile.update.mock.calls).toHaveLength(0);
+    expect(db._lastTx?.volunteerBenefitGrant.update.mock.calls).toHaveLength(0);
+
+    const exported = await exportDataSubject(db, {
+      subjectEmail: 'ada@example.com',
+      requestedByClerkId: 'admin_1',
+    });
+    expect(exported.alreadyEmpty).toBe(false);
+    expect(JSON.stringify(exported.bundle.volunteerWaiverAcceptances)).toContain(
+      'I agree to the volunteer waiver snapshot.'
+    );
+    expect(exported.bundle.registrations).toHaveLength(1);
+  });
+
+  it('rolls back registration and volunteer writes when a volunteer update throws', async () => {
+    const db = createMockDb({
+      registrations: [makeReg()],
+      volunteerProfiles: [makeVolunteerProfile()],
+      volunteerBenefitGrants: [makeVolunteerGrant()],
+    });
+    let registrationRedactedInTx = false;
+    let profileStillLiveInTx = false;
+    db._throwNext(
+      'volunteerProfile.update',
+      new Error('volunteer update boom'),
+      (txTables) => {
+        const reg = txTables.registrations.find((row) => row.id === 'reg_subject');
+        registrationRedactedInTx = reg?.email !== 'ada@example.com';
+        const profile = txTables.volunteerProfiles.find((row) => row.id === 'vp_subject');
+        profileStillLiveInTx = profile?.name === 'Ada Lovelace';
+      }
+    );
+
+    await expect(eraseDataSubject(db, ERASE_INPUT)).rejects.toThrow(
+      'volunteer update boom'
+    );
+
+    expect(registrationRedactedInTx).toBe(true);
+    expect(profileStillLiveInTx).toBe(true);
+    expect(db._state.registrations[0]?.email).toBe('ada@example.com');
+    expect(db._state.registrations[0]?.firstName).toBe('Ada');
+    expect(db._state.volunteerProfiles[0]?.email).toBe('ada@example.com');
+    expect(db._state.volunteerProfiles[0]?.name).toBe('Ada Lovelace');
+    expect(db._state.volunteerGrants[0]?.labelSnapshot).toBe(
+      'Volunteer shirt for Ada Lovelace'
+    );
+    expect(db._state.requests[0]?.status).toBe('FAILED');
+    expect(db._state.audits).toHaveLength(0);
+  });
+
+  it('retries a serialization conflict once and anonymizes the profile one time', async () => {
+    const db = createMockDb({
+      volunteerProfiles: [makeVolunteerProfile()],
+    });
+    db._throwNext(
+      'volunteerProfile.update',
+      new Prisma.PrismaClientKnownRequestError('write conflict', {
+        code: 'P2034',
+        clientVersion: 'test',
+      })
+    );
+
+    const result = await eraseDataSubject(db, ERASE_INPUT);
+    expect(result.status).toBe('COMPLETED');
+    expect(result.alreadyErased).toBe(false);
+    expect(result.volunteerProfilesUpdated).toBe(1);
+    expect(db._state.volunteerProfiles[0]?.email).toBe(
+      volunteerErasedAlias('ada@example.com', 'vp_subject')
+    );
+    expect(db._state.volunteerProfiles[0]?.name).toBe(REDACTED_NAME);
+    expect(vi.mocked(db.$transaction).mock.calls).toHaveLength(2);
+    expect(vi.mocked(db.dataSubjectRequest.create).mock.calls).toHaveLength(1);
+    expect(db._state.requests.filter((row) => row.status === 'COMPLETED')).toHaveLength(1);
+    expect(db._state.requests.some((row) => row.status === 'FAILED')).toBe(false);
+    expect(db._state.audits).toHaveLength(1);
+  });
+
+  it('fails the request when serialization conflicts are exhausted', async () => {
+    const db = createMockDb({
+      volunteerProfiles: [makeVolunteerProfile()],
+    });
+    const conflict = new Prisma.PrismaClientKnownRequestError('write conflict', {
+      code: 'P2034',
+      clientVersion: 'test',
+    });
+    const inner = vi.mocked(db.$transaction).getMockImplementation()!;
+    vi.mocked(db.$transaction).mockImplementation(async () => {
+      throw conflict;
+    });
+
+    await expect(eraseDataSubject(db, ERASE_INPUT)).rejects.toBe(conflict);
+    expect(vi.mocked(db.$transaction).mock.calls).toHaveLength(3);
+    expect(db._state.volunteerProfiles[0]?.name).toBe('Ada Lovelace');
+    expect(db._state.requests[0]?.status).toBe('FAILED');
+    expect(String(db._state.requests[0]?.notes)).toMatch(/write conflict/);
+    expect(db._state.audits).toHaveLength(0);
+    void inner;
+  });
+
+  it('gives each same-event profile its own alias and erases both', async () => {
+    const db = createMockDb({
+      volunteerProfiles: [
+        makeVolunteerProfile({ id: 'vp_first', eventId: 'evt_1' }),
+        makeVolunteerProfile({ id: 'vp_second', eventId: 'evt_1' }),
+      ],
+    });
+
+    const first = await eraseDataSubject(db, ERASE_INPUT);
+    expect(first.volunteerProfilesUpdated).toBe(2);
+    const firstAlias = volunteerErasedAlias('ada@example.com', 'vp_first');
+    const secondAlias = volunteerErasedAlias('ada@example.com', 'vp_second');
+    expect(firstAlias).not.toBe(secondAlias);
+    expect(firstAlias).not.toBe(anonymizeEmail('ada@example.com'));
+    const stored = db._state.volunteerProfiles.map((row) => String(row.email)).sort();
+    expect(stored).toEqual([firstAlias, secondAlias].sort());
+
+    const repeat = await eraseDataSubject(db, ERASE_INPUT);
+    expect(repeat.alreadyErased).toBe(true);
+    expect(repeat.volunteerProfilesUpdated).toBe(0);
+    expect(db._state.volunteerProfiles.map((row) => String(row.email)).sort()).toEqual(stored);
+  });
+
+  it('finds derived and legacy aliases for the original email only', async () => {
+    const legacy = anonymizeEmail('ada@example.com');
+    const hash = legacy.slice('erased+'.length, legacy.indexOf('@'));
+    const derived = volunteerErasedAlias('ada@example.com', 'vp_derived');
+    const suffix = derived.split('.')[1]?.split('@')[0] ?? '';
+    const db = createMockDb({
+      volunteerProfiles: [
+        makeVolunteerProfile({ id: 'vp_live' }),
+        makeVolunteerProfile({
+          id: 'vp_derived',
+          eventId: 'evt_2',
+          email: derived.toUpperCase(),
+          emailNormalized: derived,
+          name: REDACTED_NAME,
+          phone: null,
+          interests: [],
+          availability: '',
+          skills: '',
+          otherHelp: '',
+          internalNotes: '',
+          status: 'WITHDRAWN',
+          statusUpdatedAt: null,
+          statusUpdatedById: null,
+        }),
+        makeVolunteerProfile({
+          id: 'vp_legacy',
+          eventId: 'evt_3',
+          email: `Erased+${legacy.slice('erased+'.length)}`,
+          emailNormalized: legacy.toUpperCase(),
+          name: REDACTED_NAME,
+          phone: null,
+          interests: [],
+          availability: '',
+          skills: '',
+          otherHelp: '',
+          internalNotes: '',
+          status: 'WITHDRAWN',
+          statusUpdatedAt: null,
+          statusUpdatedById: null,
+        }),
+        makeVolunteerProfile({
+          id: 'vp_bad_suffix',
+          eventId: 'evt_4',
+          email: `erased+${hash}.zzzzzzzzzzzzzzzz@erased.invalid`,
+          emailNormalized: `erased+${hash}.zzzzzzzzzzzzzzzz@erased.invalid`,
+          name: 'Bad Suffix',
+        }),
+        makeVolunteerProfile({
+          id: 'vp_wrong_domain',
+          eventId: 'evt_5',
+          email: `erased+${hash}.${suffix}@example.com`,
+          emailNormalized: `erased+${hash}.${suffix}@example.com`,
+          name: 'Wrong Domain',
+        }),
+        makeVolunteerProfile({
+          id: 'vp_substring',
+          eventId: 'evt_6',
+          email: `not-erased+${hash}.${suffix}@example.com`,
+          emailNormalized: `not-erased+${hash}.${suffix}@example.com`,
+          name: 'Substring Only',
+        }),
+        makeVolunteerProfile({
+          id: 'vp_longer',
+          eventId: 'evt_7',
+          email: `erased+${hash}ff@erased.invalid`,
+          emailNormalized: `erased+${hash}ff@erased.invalid`,
+          name: 'Longer Hash',
+        }),
+        makeVolunteerProfile({
+          id: 'vp_other_subject',
+          eventId: 'evt_8',
+          email: volunteerErasedAlias('grace@example.com', 'vp_other_subject'),
+          emailNormalized: volunteerErasedAlias('grace@example.com', 'vp_other_subject'),
+          name: 'Grace Alias',
+        }),
+      ],
+    });
+
+    const exported = await exportDataSubject(db, {
+      subjectEmail: 'ada@example.com',
+      requestedByClerkId: 'admin_1',
+    });
+    const ids = (exported.bundle.volunteerProfiles as Array<{ id: string }>).map(
+      (row) => row.id
+    );
+    expect(ids.sort()).toEqual(['vp_derived', 'vp_legacy', 'vp_live']);
+    expect(JSON.stringify(exported.bundle)).not.toContain('Bad Suffix');
+    expect(JSON.stringify(exported.bundle)).not.toContain('Wrong Domain');
+    expect(JSON.stringify(exported.bundle)).not.toContain('Substring Only');
+    expect(JSON.stringify(exported.bundle)).not.toContain('Longer Hash');
+    expect(JSON.stringify(exported.bundle)).not.toContain('Grace Alias');
+  });
+
+  it('keeps an already-anonymized alias exact and does not rehash it', async () => {
+    const derived = volunteerErasedAlias('ada@example.com', 'vp_derived');
+    const sibling = volunteerErasedAlias('ada@example.com', 'vp_sibling');
+    const legacy = anonymizeEmail('ada@example.com');
+    const db = createMockDb({
+      volunteerProfiles: [
+        makeVolunteerProfile({
+          id: 'vp_derived',
+          email: derived,
+          emailNormalized: derived,
+          name: REDACTED_NAME,
+          phone: null,
+          interests: [],
+          availability: '',
+          skills: '',
+          otherHelp: '',
+          internalNotes: '',
+          status: 'WITHDRAWN',
+          statusUpdatedAt: null,
+          statusUpdatedById: null,
+        }),
+        makeVolunteerProfile({
+          id: 'vp_sibling',
+          eventId: 'evt_2',
+          email: sibling,
+          emailNormalized: sibling,
+          name: 'Still Live Sibling',
+        }),
+        makeVolunteerProfile({
+          id: 'vp_legacy',
+          eventId: 'evt_3',
+          email: legacy,
+          emailNormalized: legacy,
+          name: 'Legacy PII',
+          phone: '555',
+          internalNotes: 'old note',
+        }),
+      ],
+    });
+
+    const exported = await exportDataSubject(db, {
+      subjectEmail: derived,
+      requestedByClerkId: 'admin_1',
+    });
+    expect(
+      (exported.bundle.volunteerProfiles as Array<{ id: string }>).map((row) => row.id)
+    ).toEqual(['vp_derived']);
+    const query = JSON.stringify(
+      (db.volunteerProfile.findMany as unknown as { mock: { calls: unknown[][] } }).mock
+        .calls[0]?.[0]
+    );
+    expect(query).not.toContain(anonymizeEmail(derived));
+    expect(query).not.toContain('startsWith');
+
+    const erased = await eraseDataSubject(db, {
+      ...ERASE_INPUT,
+      subjectEmail: legacy,
+    });
+    expect(erased.volunteerProfilesUpdated).toBe(1);
+    const legacyRow = db._state.volunteerProfiles.find((row) => row.id === 'vp_legacy')!;
+    expect(legacyRow.email).toBe(legacy);
+    expect(legacyRow.emailNormalized).toBe(legacy);
+    expect(legacyRow.name).toBe(REDACTED_NAME);
+    expect(legacyRow.internalNotes).toBe('');
+    expect(legacyRow.email).not.toBe(volunteerErasedAlias(legacy, 'vp_legacy'));
+    const siblingRow = db._state.volunteerProfiles.find((row) => row.id === 'vp_sibling')!;
+    expect(siblingRow.name).toBe('Still Live Sibling');
+    expect(siblingRow.email).toBe(sibling);
   });
 });
 

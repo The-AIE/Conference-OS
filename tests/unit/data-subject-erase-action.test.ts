@@ -1,0 +1,89 @@
+/**
+ * Copyright (c) 2026 Mark R. Hinkle
+ * SPDX-License-Identifier: AGPL-3.0-or-later
+ */
+
+import { beforeEach, describe, expect, it, vi } from 'vitest';
+
+const mocks = vi.hoisted(() => ({
+  requireAdmin: vi.fn(),
+  eraseDataSubject: vi.fn(),
+  revalidatePath: vi.fn(),
+}));
+
+vi.mock('@/lib/auth', () => ({ requireAdmin: mocks.requireAdmin }));
+vi.mock('@/lib/db', () => ({ prisma: { marker: 'db' } }));
+vi.mock('next/cache', () => ({ revalidatePath: mocks.revalidatePath }));
+vi.mock('@/lib/data-subject-rights', async () => {
+  const actual = await vi.importActual('@/lib/data-subject-rights');
+  return {
+    ...(actual as Record<string, unknown>),
+    eraseDataSubject: mocks.eraseDataSubject,
+  };
+});
+
+import { eraseDataSubjectAction } from '@/app/(admin)/organizer/compliance/data-requests/actions';
+import { erasureSuccessToast } from '@/app/(admin)/organizer/compliance/data-requests/erasure-toast';
+
+describe('erase data-subject action counters', () => {
+  beforeEach(() => {
+    vi.clearAllMocks();
+    mocks.requireAdmin.mockResolvedValue('admin_1');
+  });
+
+  it('forwards volunteer erasure counts and keeps the confirmation gate', async () => {
+    mocks.eraseDataSubject.mockResolvedValue({
+      requestId: 'req_1',
+      status: 'COMPLETED',
+      alreadyErased: false,
+      anonymizedEmail: 'erased+abc@erased.invalid',
+      registrationsUpdated: 0,
+      scholarshipApplicationsUpdated: 0,
+      virtualRegistrationsUpdated: 0,
+      ticketOrdersUpdated: 0,
+      groupSeatsUpdated: 0,
+      cfpSubmissionsUpdated: 0,
+      speakerCommsUpdated: 0,
+      volunteerProfilesUpdated: 2,
+      volunteerBenefitGrantsUpdated: 1,
+    });
+
+    const refused = await eraseDataSubjectAction('ada@example.com', 'nope');
+    expect(refused).toEqual({
+      success: false,
+      error: 'Type "ERASE ada@example.com" exactly to confirm irreversible erasure.',
+    });
+    expect(mocks.eraseDataSubject).not.toHaveBeenCalled();
+
+    const result = await eraseDataSubjectAction(' Ada@Example.com ', 'ERASE ada@example.com');
+    expect(mocks.requireAdmin).toHaveBeenCalled();
+    expect(mocks.eraseDataSubject).toHaveBeenCalledWith(
+      { marker: 'db' },
+      {
+        subjectEmail: 'ada@example.com',
+        requestedByClerkId: 'admin_1',
+        confirm: true,
+      }
+    );
+    expect(result).toMatchObject({
+      success: true,
+      registrationsUpdated: 0,
+      volunteerProfilesUpdated: 2,
+      volunteerBenefitGrantsUpdated: 1,
+    });
+    if (!result.success) throw new Error('expected success');
+    expect(erasureSuccessToast(result)).toBe(
+      'Erasure completed. 0 registration(s), 2 volunteer profile(s), 1 volunteer benefit grant(s) anonymized.'
+    );
+    expect(erasureSuccessToast({ ...result, alreadyErased: true })).toBe(
+      'Erasure completed (already anonymized or no records — idempotent).'
+    );
+  });
+
+  it('returns the admin failure without writing', async () => {
+    mocks.requireAdmin.mockRejectedValue(new Error('Unauthorized'));
+    const result = await eraseDataSubjectAction('ada@example.com', 'ERASE ada@example.com');
+    expect(result).toEqual({ success: false, error: 'Unauthorized' });
+    expect(mocks.eraseDataSubject).not.toHaveBeenCalled();
+  });
+});

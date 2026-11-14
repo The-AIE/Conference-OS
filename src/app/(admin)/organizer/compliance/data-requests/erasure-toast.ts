@@ -1,0 +1,17 @@
+/**
+ * Copyright (c) 2026 Mark R. Hinkle
+ * SPDX-License-Identifier: AGPL-3.0-or-later
+ */
+
+/** Success toast copy. Volunteer counters stay visible when registrations are zero. */
+export function erasureSuccessToast(result: {
+  alreadyErased: boolean;
+  registrationsUpdated: number;
+  volunteerProfilesUpdated: number;
+  volunteerBenefitGrantsUpdated: number;
+}): string {
+  if (result.alreadyErased) {
+    return 'Erasure completed (already anonymized or no records — idempotent).';
+  }
+  return `Erasure completed. ${result.registrationsUpdated} registration(s), ${result.volunteerProfilesUpdated} volunteer profile(s), ${result.volunteerBenefitGrantsUpdated} volunteer benefit grant(s) anonymized.`;
+}

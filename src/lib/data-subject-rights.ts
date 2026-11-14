@@ -12,11 +12,30 @@
  */
 
 import { createHash } from 'node:crypto';
-import type { Prisma, PrismaClient } from '@prisma/client';
+import { Prisma, type PrismaClient } from '@prisma/client';
 import { openRegistrationAnswerValue } from '@/lib/registration-answer-encryption';
 
 export const REDACTED_NAME = 'Redacted';
+/** PII-free replacement for volunteer benefit free-text snapshots. */
+export const REDACTED_VOLUNTEER_GRANT_TEXT = '[redacted]';
+/**
+ * Fixed refusal when any matched volunteer profile has waiver evidence.
+ * This blocks a false COMPLETED erasure. It does not set a retention period.
+ */
+export const VOLUNTEER_WAIVER_ERASURE_MANUAL_REVIEW_ERROR =
+  'Volunteer waiver acceptance requires manual review before erasure';
 const ERASED_EMAIL_DOMAIN = 'erased.invalid';
+/** Same attempt budget as `withSerializableRetry` (one try plus two retries). */
+const ERASE_SERIALIZABLE_ATTEMPTS = 3;
+
+export class VolunteerWaiverErasureManualReviewError extends Error {
+  readonly code = 'VOLUNTEER_WAIVER_ERASURE_MANUAL_REVIEW' as const;
+
+  constructor() {
+    super(VOLUNTEER_WAIVER_ERASURE_MANUAL_REVIEW_ERROR);
+    this.name = 'VolunteerWaiverErasureManualReviewError';
+  }
+}
 
 export type DataSubjectRequestType = 'EXPORT' | 'ERASURE';
 export type DataSubjectRequestStatus =
@@ -42,6 +61,9 @@ export type DataSubjectDb = Pick<
   | 'groupSeat'
   | 'cfpSubmission'
   | 'speakerComm'
+  | 'volunteerProfile'
+  | 'volunteerBenefitGrant'
+  | 'volunteerWaiverAcceptance'
   | 'dataSubjectRequest'
   | 'auditLog'
 >;
@@ -145,6 +167,357 @@ export function subjectEmailLookupValues(subjectEmail: string): string[] {
   return email === erased ? [email] : [email, erased];
 }
 
+export type VolunteerProfilePiiSnapshot = {
+  name: string;
+  email: string;
+  emailNormalized: string;
+  phone: string | null;
+  interests: readonly string[];
+  availability: string;
+  skills: string;
+  otherHelp: string;
+  internalNotes: string;
+  status: string;
+  statusUpdatedAt: Date | null;
+  statusUpdatedById: string | null;
+};
+
+/** True when a volunteer profile already matches the in-place erasure shape. */
+export function isVolunteerProfileErased(
+  profile: VolunteerProfilePiiSnapshot
+): boolean {
+  const email = normalizeSubjectEmail(profile.email);
+  return (
+    profile.name === REDACTED_NAME &&
+    isAnonymizedEmail(email) &&
+    normalizeSubjectEmail(profile.emailNormalized) === email &&
+    profile.phone == null &&
+    profile.interests.length === 0 &&
+    profile.availability === '' &&
+    profile.skills === '' &&
+    profile.otherHelp === '' &&
+    profile.internalNotes === '' &&
+    profile.status === 'WITHDRAWN' &&
+    profile.statusUpdatedAt == null &&
+    profile.statusUpdatedById == null
+  );
+}
+
+export function isVolunteerGrantTextRedacted(grant: {
+  labelSnapshot: string;
+  conditionsSnapshot: string;
+}): boolean {
+  return (
+    grant.labelSnapshot === REDACTED_VOLUNTEER_GRANT_TEXT &&
+    grant.conditionsSnapshot === REDACTED_VOLUNTEER_GRANT_TEXT
+  );
+}
+
+const VOLUNTEER_ALIAS_SUFFIX_LENGTH = 16;
+const LEGACY_ERASED_ALIAS = /^erased\+([0-9a-f]{12})@erased\.invalid$/;
+const DERIVED_ERASED_ALIAS =
+  /^erased\+([0-9a-f]{12})\.([0-9a-f]{16})@erased\.invalid$/;
+
+/**
+ * The 12-hex subject prefix embedded in `anonymizeEmail`. Reading it back
+ * from that function keeps the volunteer alias on the same digest.
+ */
+function subjectErasureHash(email: string): string {
+  const canonical = anonymizeEmail(email);
+  const match = LEGACY_ERASED_ALIAS.exec(canonical);
+  if (!match?.[1]) {
+    throw new Error('anonymizeEmail did not return the canonical erased mailbox');
+  }
+  return match[1];
+}
+
+function parseErasedAlias(
+  email: string
+): { kind: 'legacy' | 'derived'; hash: string } | null {
+  const normalized = normalizeSubjectEmail(email);
+  const derived = DERIVED_ERASED_ALIAS.exec(normalized);
+  if (derived?.[1]) return { kind: 'derived', hash: derived[1] };
+  const legacy = LEGACY_ERASED_ALIAS.exec(normalized);
+  if (legacy?.[1]) return { kind: 'legacy', hash: legacy[1] };
+  return null;
+}
+
+/**
+ * Volunteer-only erased mailbox. The subject prefix matches the canonical
+ * `anonymizeEmail` digest; the suffix is a hash of this profile id so two
+ * profiles for one person at one event do not share `(eventId, emailNormalized)`.
+ * `anonymizeEmail` itself is unchanged.
+ */
+export function volunteerErasedAlias(subjectEmail: string, profileId: string): string {
+  const hash = subjectErasureHash(subjectEmail);
+  const suffix = createHash('sha256')
+    .update(`volunteer-profile:${profileId}`)
+    .digest('hex')
+    .slice(0, VOLUNTEER_ALIAS_SUFFIX_LENGTH);
+  return `erased+${hash}.${suffix}@${ERASED_EMAIL_DOMAIN}`;
+}
+
+type VolunteerLookup =
+  | { kind: 'exact'; email: string }
+  | { kind: 'subject'; email: string; legacy: string; hash: string; prefix: string };
+
+/**
+ * Original-email lookup expands to the legacy canonical alias and to
+ * derived aliases with that exact subject hash. An already-anonymized
+ * request stays on that exact mailbox: it is not hashed again, and it does
+ * not expand to other aliases.
+ */
+function volunteerLookup(subjectEmail: string): VolunteerLookup {
+  const email = normalizeSubjectEmail(subjectEmail);
+  if (parseErasedAlias(email) || isAnonymizedEmail(email)) {
+    return { kind: 'exact', email };
+  }
+  const hash = subjectErasureHash(email);
+  return {
+    kind: 'subject',
+    email,
+    legacy: anonymizeEmail(email),
+    hash,
+    prefix: `erased+${hash}.`,
+  };
+}
+
+function volunteerFieldMatches(
+  value: string | null | undefined,
+  lookup: VolunteerLookup
+): boolean {
+  if (!value) return false;
+  const email = normalizeSubjectEmail(value);
+  if (lookup.kind === 'exact') return email === lookup.email;
+  if (email === lookup.email || email === lookup.legacy) return true;
+  const parsed = parseErasedAlias(email);
+  return parsed?.kind === 'derived' && parsed.hash === lookup.hash;
+}
+
+function volunteerProfileWhere(lookup: VolunteerLookup): Prisma.VolunteerProfileWhereInput {
+  if (lookup.kind === 'exact') {
+    return {
+      OR: [
+        { emailNormalized: { equals: lookup.email, mode: 'insensitive' } },
+        { email: { equals: lookup.email, mode: 'insensitive' } },
+      ],
+    };
+  }
+  const exact = [lookup.email, lookup.legacy];
+  return {
+    OR: [
+      ...exact.flatMap((email) => [
+        { emailNormalized: { equals: email, mode: 'insensitive' as const } },
+        { email: { equals: email, mode: 'insensitive' as const } },
+      ]),
+      {
+        emailNormalized: { startsWith: lookup.prefix, mode: 'insensitive' as const },
+      },
+      { email: { startsWith: lookup.prefix, mode: 'insensitive' as const } },
+    ],
+  };
+}
+
+/**
+ * Both email columns become one deterministic erased mailbox. A live row
+ * gets a per-profile alias. A row that is already anonymized keeps that
+ * mailbox, lowercased, including a legacy canonical alias.
+ */
+export function volunteerProfileErasureUpdate(
+  subjectEmail: string,
+  profile: { id: string; email: string }
+): Prisma.VolunteerProfileUpdateInput {
+  const email = isAnonymizedEmail(profile.email)
+    ? normalizeSubjectEmail(profile.email)
+    : volunteerErasedAlias(subjectEmail, profile.id);
+  return {
+    name: REDACTED_NAME,
+    email,
+    emailNormalized: email,
+    phone: null,
+    interests: [],
+    availability: '',
+    skills: '',
+    otherHelp: '',
+    internalNotes: '',
+    status: 'WITHDRAWN',
+    statusUpdatedAt: null,
+    statusUpdatedById: null,
+  };
+}
+
+type VolunteerProfileRow = VolunteerProfilePiiSnapshot & {
+  id: string;
+  eventId: string;
+  createdAt: Date;
+  updatedAt: Date;
+};
+
+type VolunteerGrantRow = {
+  id: string;
+  profileId: string;
+  benefitKey: string;
+  labelSnapshot: string;
+  conditionsSnapshot: string;
+  status: string;
+  fulfilledAt: Date | null;
+  fulfilledById: string | null;
+  createdAt: Date;
+  updatedAt: Date;
+};
+
+type VolunteerAcceptanceRow = {
+  id: string;
+  eventId: string;
+  profileId: string;
+  waiverVersionId: string;
+  textSnapshot: string;
+  textSha256: string;
+  typedName: string;
+  acceptedAt: Date;
+  waiverVersion?: {
+    id: string;
+    eventId: string;
+    version: number;
+  } | null;
+};
+
+/**
+ * Volunteer profiles for this subject. An original email matches that
+ * mailbox, the legacy canonical alias, and derived aliases whose full
+ * subject hash and suffix shape match. An already-anonymized request
+ * matches that exact mailbox only. Organizer actor ids are never subject
+ * identities. `eventId` on the request is a label only; it does not narrow
+ * this query.
+ */
+async function findSubjectVolunteerProfiles(
+  db: DataSubjectDb,
+  subjectEmail: string
+): Promise<VolunteerProfileRow[]> {
+  const lookup = volunteerLookup(subjectEmail);
+  const rows = await db.volunteerProfile.findMany({
+    where: volunteerProfileWhere(lookup),
+  });
+  return rows.filter(
+    (row) =>
+      volunteerFieldMatches(row.emailNormalized, lookup) ||
+      volunteerFieldMatches(row.email, lookup)
+  );
+}
+
+async function findSubjectVolunteerEvidence(
+  db: DataSubjectDb,
+  profiles: readonly VolunteerProfileRow[]
+): Promise<{
+  grants: VolunteerGrantRow[];
+  acceptances: VolunteerAcceptanceRow[];
+}> {
+  if (profiles.length === 0) {
+    return { grants: [], acceptances: [] };
+  }
+  const profileIds = profiles.map((profile) => profile.id);
+  const eventByProfile = new Map(
+    profiles.map((profile) => [profile.id, profile.eventId])
+  );
+  const [grants, acceptances] = await Promise.all([
+    db.volunteerBenefitGrant.findMany({
+      where: { profileId: { in: profileIds } },
+    }),
+    db.volunteerWaiverAcceptance.findMany({
+      where: { profileId: { in: profileIds } },
+      include: {
+        waiverVersion: {
+          select: { id: true, eventId: true, version: true },
+        },
+      },
+    }),
+  ]);
+  const idSet = new Set(profileIds);
+  return {
+    grants: grants.filter((grant) => idSet.has(grant.profileId)),
+    acceptances: acceptances.filter((acceptance) => {
+      const profileEventId = eventByProfile.get(acceptance.profileId);
+      return (
+        idSet.has(acceptance.profileId) &&
+        profileEventId != null &&
+        acceptance.eventId === profileEventId
+      );
+    }),
+  };
+}
+
+function serializeVolunteerProfile(profile: VolunteerProfileRow) {
+  return {
+    id: profile.id,
+    eventId: profile.eventId,
+    email: profile.email,
+    emailNormalized: profile.emailNormalized,
+    name: profile.name,
+    phone: profile.phone,
+    interests: profile.interests,
+    availability: profile.availability,
+    skills: profile.skills,
+    otherHelp: profile.otherHelp,
+    internalNotes: profile.internalNotes,
+    status: profile.status,
+    statusUpdatedAt: profile.statusUpdatedAt,
+    statusUpdatedById: profile.statusUpdatedById,
+    createdAt: profile.createdAt,
+    updatedAt: profile.updatedAt,
+  };
+}
+
+function serializeVolunteerGrant(grant: VolunteerGrantRow) {
+  return {
+    id: grant.id,
+    profileId: grant.profileId,
+    benefitKey: grant.benefitKey,
+    labelSnapshot: grant.labelSnapshot,
+    conditionsSnapshot: grant.conditionsSnapshot,
+    status: grant.status,
+    fulfilledAt: grant.fulfilledAt,
+    fulfilledById: grant.fulfilledById,
+    createdAt: grant.createdAt,
+    updatedAt: grant.updatedAt,
+  };
+}
+
+/**
+ * Subject-owned acceptance fields only. Waiver-version catalog text is not
+ * copied, and a version from another event contributes no version number.
+ */
+function serializeVolunteerAcceptance(
+  acceptance: VolunteerAcceptanceRow,
+  profileEventId: string | undefined
+) {
+  const versionRow = acceptance.waiverVersion;
+  const version =
+    versionRow &&
+    profileEventId != null &&
+    acceptance.eventId === profileEventId &&
+    versionRow.eventId === acceptance.eventId
+      ? versionRow.version
+      : null;
+  return {
+    id: acceptance.id,
+    eventId: acceptance.eventId,
+    profileId: acceptance.profileId,
+    waiverVersionId: acceptance.waiverVersionId,
+    version,
+    textSnapshot: acceptance.textSnapshot,
+    textSha256: acceptance.textSha256,
+    typedName: acceptance.typedName,
+    acceptedAt: acceptance.acceptedAt,
+  };
+}
+
+function isSerializationConflict(error: unknown): boolean {
+  return (
+    error instanceof Prisma.PrismaClientKnownRequestError &&
+    error.code === 'P2034'
+  );
+}
+
 /**
  * Filter export rows so only the subject appears. Used by pure tests and as a
  * defense-in-depth check before serializing an export artifact.
@@ -177,6 +550,9 @@ export type DataSubjectExportBundle = {
   groupSeats: unknown[];
   cfpSubmissions: unknown[];
   speakerComms: unknown[];
+  volunteerProfiles: unknown[];
+  volunteerBenefitGrants: unknown[];
+  volunteerWaiverAcceptances: unknown[];
 };
 
 export type ExportDataSubjectResult = {
@@ -199,6 +575,8 @@ export type EraseDataSubjectResult = {
   groupSeatsUpdated: number;
   cfpSubmissionsUpdated: number;
   speakerCommsUpdated: number;
+  volunteerProfilesUpdated: number;
+  volunteerBenefitGrantsUpdated: number;
   anonymizedEmail: string;
 };
 
@@ -400,6 +778,7 @@ export async function exportDataSubject(
       groupSeats,
       cfpSubmissions,
       speakerComms,
+      volunteerProfiles,
     ] = await Promise.all([
       db.scholarshipApplication.findMany({
         where: { OR: emailOr },
@@ -465,7 +844,21 @@ export async function exportDataSubject(
           })),
         },
       }),
+      findSubjectVolunteerProfiles(db, subjectEmail),
     ]);
+    const { grants: volunteerGrants, acceptances: volunteerAcceptances } =
+      await findSubjectVolunteerEvidence(db, volunteerProfiles);
+    const eventByProfile = new Map(
+      volunteerProfiles.map((profile) => [profile.id, profile.eventId])
+    );
+    const scopedVolunteerProfiles = volunteerProfiles.map(serializeVolunteerProfile);
+    const scopedVolunteerGrants = volunteerGrants.map(serializeVolunteerGrant);
+    const scopedVolunteerAcceptances = volunteerAcceptances.map((acceptance) =>
+      serializeVolunteerAcceptance(
+        acceptance,
+        eventByProfile.get(acceptance.profileId)
+      )
+    );
 
     // Defense in depth: drop any row that does not match subject email or clerk id.
     const scopedCfp = filterExportRowsToSubject(
@@ -492,6 +885,9 @@ export async function exportDataSubject(
       groupSeats,
       cfpSubmissions: scopedCfp,
       speakerComms,
+      volunteerProfiles: scopedVolunteerProfiles,
+      volunteerBenefitGrants: scopedVolunteerGrants,
+      volunteerWaiverAcceptances: scopedVolunteerAcceptances,
     };
 
     const json = JSON.stringify(bundle, null, 2);
@@ -503,7 +899,7 @@ export async function exportDataSubject(
       data: {
         status: 'COMPLETED',
         completedAt,
-        notes: `Export completed: ${scopedRegs.length} registration(s), ${scholarshipApplications.length} scholarship app(s), ${virtualRegistrations.length} virtual reg(s), ${ticketOrders.length} order(s), ${cfpSubmissions.length} CFP submission(s).`,
+        notes: `Export completed: ${scopedRegs.length} registration(s), ${scholarshipApplications.length} scholarship app(s), ${virtualRegistrations.length} virtual reg(s), ${ticketOrders.length} order(s), ${cfpSubmissions.length} CFP submission(s), ${scopedVolunteerProfiles.length} volunteer profile(s), ${scopedVolunteerGrants.length} volunteer benefit grant(s), ${scopedVolunteerAcceptances.length} volunteer waiver acceptance(s).`,
         resultUrl: null,
       },
     });
@@ -523,6 +919,10 @@ export async function exportDataSubject(
           virtualRegistrationCount: virtualRegistrations.length,
           ticketOrderCount: ticketOrders.length,
           cfpSubmissionCount: scopedCfp.length,
+          volunteerProfileCount: scopedVolunteerProfiles.length,
+          volunteerProfileIds: scopedVolunteerProfiles.map((profile) => profile.id),
+          volunteerBenefitGrantCount: scopedVolunteerGrants.length,
+          volunteerWaiverAcceptanceCount: scopedVolunteerAcceptances.length,
         },
       },
     });
@@ -535,7 +935,10 @@ export async function exportDataSubject(
         scholarshipApplications.length === 0 &&
         virtualRegistrations.length === 0 &&
         ticketOrders.length === 0 &&
-        scopedCfp.length === 0,
+        scopedCfp.length === 0 &&
+        scopedVolunteerProfiles.length === 0 &&
+        scopedVolunteerGrants.length === 0 &&
+        scopedVolunteerAcceptances.length === 0,
       bundle,
       json,
       csv,
@@ -595,7 +998,23 @@ export async function eraseDataSubject(
     // leaves a watchdog-visible request. Erasure writes, the COMPLETED
     // receipt, and the audit trail commit together on `tx`; the catch-path
     // FAILED write stays on `db` so it can run after a rollback.
-    return await db.$transaction(
+    //
+    // Serializable gives one valid serial order. It does not abort every
+    // insert this predicate missed unless that insert forms a dependency
+    // cycle. An overlapping new application can serialize after this
+    // erasure and stay a newly submitted profile. `submitVolunteerApplication`
+    // writes a waiver acceptance only together with a new profile; a
+    // duplicate email returns before any write, so evidence is not
+    // retrofitted onto an existing profile. An acceptance this transaction
+    // does see throws manual review before any subject write, the
+    // transaction rolls back, and the outer request is marked FAILED.
+    // P2034 is retried a bounded number of times. This does not take a
+    // shared lock or change the application writer.
+    // `withSerializableRetry` itself is bound to the global client, so the
+    // attempt loop stays here on the injected `db`.
+    for (let attempt = 1; attempt <= ERASE_SERIALIZABLE_ATTEMPTS; attempt++) {
+      try {
+        return await db.$transaction(
       async (tx) => {
         const { registrations } = await findSubjectRegistrations(tx, subjectEmail);
         const emails = subjectEmailLookupValues(subjectEmail);
@@ -609,6 +1028,16 @@ export async function eraseDataSubject(
         const allMatchedAlreadyErased =
           registrations.length > 0 && liveRegs.length === 0;
 
+        const volunteerProfiles = await findSubjectVolunteerProfiles(
+          tx,
+          subjectEmail
+        );
+        const { grants: volunteerGrants, acceptances: volunteerAcceptances } =
+          await findSubjectVolunteerEvidence(tx, volunteerProfiles);
+        if (volunteerAcceptances.length > 0) {
+          throw new VolunteerWaiverErasureManualReviewError();
+        }
+
         let registrationsUpdated = 0;
         let scholarshipApplicationsUpdated = 0;
         let virtualRegistrationsUpdated = 0;
@@ -616,6 +1045,8 @@ export async function eraseDataSubject(
         let groupSeatsUpdated = 0;
         let cfpSubmissionsUpdated = 0;
         let speakerCommsUpdated = 0;
+        let volunteerProfilesUpdated = 0;
+        let volunteerBenefitGrantsUpdated = 0;
 
         if (liveRegs.length > 0 || !allMatchedAlreadyErased) {
           // Anonymize each live registration using its own current email.
@@ -848,22 +1279,44 @@ export async function eraseDataSubject(
           }
         }
 
-        const alreadyErasedFinal =
-          allMatchedAlreadyErased ||
-          (registrationsUpdated === 0 &&
-            scholarshipApplicationsUpdated === 0 &&
-            virtualRegistrationsUpdated === 0 &&
-            ticketOrdersUpdated === 0 &&
-            groupSeatsUpdated === 0 &&
-            cfpSubmissionsUpdated === 0 &&
-            speakerCommsUpdated === 0 &&
-            (allMatchedAlreadyErased ||
-              isAnonymizedEmail(subjectEmail) ||
-              registrations.some((r) => isRegistrationErased(r))));
+        // Independent of the registration-centric skip above. An already
+        // erased registration must not leave a live volunteer profile in place.
+        for (const profile of volunteerProfiles) {
+          const profileGrants = volunteerGrants.filter(
+            (grant) => grant.profileId === profile.id
+          );
+          if (!isVolunteerProfileErased(profile)) {
+            await tx.volunteerProfile.update({
+              where: { id: profile.id },
+              data: volunteerProfileErasureUpdate(subjectEmail, {
+                id: profile.id,
+                email: profile.email,
+              }),
+            });
+            volunteerProfilesUpdated += 1;
+          }
+          for (const grant of profileGrants) {
+            if (isVolunteerGrantTextRedacted(grant)) continue;
+            await tx.volunteerBenefitGrant.update({
+              where: { id: grant.id },
+              data: {
+                labelSnapshot: REDACTED_VOLUNTEER_GRANT_TEXT,
+                conditionsSnapshot: REDACTED_VOLUNTEER_GRANT_TEXT,
+              },
+            });
+            volunteerBenefitGrantsUpdated += 1;
+          }
+        }
 
-        // Clarify: if we found nothing at all, still COMPLETED (no-op success).
-        const noopSuccess =
-          registrations.length === 0 &&
+        const volunteerWrites =
+          volunteerProfilesUpdated + volunteerBenefitGrantsUpdated;
+        const volunteersAbsent = volunteerProfiles.length === 0;
+        const volunteersAlreadyErased =
+          !volunteersAbsent &&
+          volunteerWrites === 0 &&
+          volunteerProfiles.every((profile) => isVolunteerProfileErased(profile)) &&
+          volunteerGrants.every((grant) => isVolunteerGrantTextRedacted(grant));
+        const registrationSideQuiet =
           registrationsUpdated === 0 &&
           scholarshipApplicationsUpdated === 0 &&
           virtualRegistrationsUpdated === 0 &&
@@ -871,6 +1324,23 @@ export async function eraseDataSubject(
           groupSeatsUpdated === 0 &&
           cfpSubmissionsUpdated === 0 &&
           speakerCommsUpdated === 0;
+
+        // Nothing matched at all is still a COMPLETED no-op. Already-erased
+        // volunteer profiles count on their own, not only through registrations.
+        const noopSuccess =
+          registrations.length === 0 &&
+          volunteersAbsent &&
+          registrationSideQuiet &&
+          volunteerWrites === 0;
+        const alreadyErased =
+          noopSuccess ||
+          (volunteerWrites === 0 &&
+            registrationSideQuiet &&
+            (volunteersAbsent || volunteersAlreadyErased) &&
+            (allMatchedAlreadyErased ||
+              volunteersAlreadyErased ||
+              isAnonymizedEmail(subjectEmail) ||
+              registrations.some((r) => isRegistrationErased(r))));
 
         const completedAt = new Date();
         await tx.dataSubjectRequest.update({
@@ -880,9 +1350,9 @@ export async function eraseDataSubject(
             completedAt,
             notes: noopSuccess
               ? 'Erasure completed (no matching records; no-op).'
-              : alreadyErasedFinal || allMatchedAlreadyErased
+              : alreadyErased
                 ? 'Erasure completed (already anonymized; idempotent no-op).'
-                : `Erasure completed: anonymized ${registrationsUpdated} registration(s), ${scholarshipApplicationsUpdated} scholarship app(s), ${virtualRegistrationsUpdated} virtual reg(s), ${ticketOrdersUpdated} order(s), ${cfpSubmissionsUpdated} CFP submission(s).`,
+                : `Erasure completed: anonymized ${registrationsUpdated} registration(s), ${scholarshipApplicationsUpdated} scholarship app(s), ${virtualRegistrationsUpdated} virtual reg(s), ${ticketOrdersUpdated} order(s), ${cfpSubmissionsUpdated} CFP submission(s), ${volunteerProfilesUpdated} volunteer profile(s), ${volunteerBenefitGrantsUpdated} volunteer benefit grant(s).`,
           },
         });
 
@@ -896,7 +1366,7 @@ export async function eraseDataSubject(
             diff: {
               subjectEmail,
               anonymizedEmail,
-              alreadyErased: alreadyErasedFinal || allMatchedAlreadyErased || noopSuccess,
+              alreadyErased,
               registrationsUpdated,
               registrationIds: registrations.map((r) => r.id),
               scholarshipApplicationsUpdated,
@@ -905,6 +1375,9 @@ export async function eraseDataSubject(
               groupSeatsUpdated,
               cfpSubmissionsUpdated,
               speakerCommsUpdated,
+              volunteerProfilesUpdated,
+              volunteerProfileIds: volunteerProfiles.map((profile) => profile.id),
+              volunteerBenefitGrantsUpdated,
             },
           },
         });
@@ -912,8 +1385,7 @@ export async function eraseDataSubject(
         return {
           requestId: request.id,
           status: 'COMPLETED',
-          alreadyErased:
-            alreadyErasedFinal || allMatchedAlreadyErased || noopSuccess,
+          alreadyErased,
           registrationsUpdated,
           scholarshipApplicationsUpdated,
           virtualRegistrationsUpdated,
@@ -921,14 +1393,24 @@ export async function eraseDataSubject(
           groupSeatsUpdated,
           cfpSubmissionsUpdated,
           speakerCommsUpdated,
+          volunteerProfilesUpdated,
+          volunteerBenefitGrantsUpdated,
           anonymizedEmail,
         };
       },
       {
+        isolationLevel: Prisma.TransactionIsolationLevel.Serializable,
         timeout: ERASE_DATA_SUBJECT_TX_TIMEOUT_MS,
         maxWait: ERASE_DATA_SUBJECT_TX_MAX_WAIT_MS,
       }
-    );
+        );
+      } catch (error) {
+        if (!isSerializationConflict(error) || attempt === ERASE_SERIALIZABLE_ATTEMPTS) {
+          throw error;
+        }
+      }
+    }
+    throw new Error('Erasure serialization conflict');
   } catch (err) {
     await db.dataSubjectRequest.update({
       where: { id: request.id },
