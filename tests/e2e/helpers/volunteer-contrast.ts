@@ -341,6 +341,8 @@ export function expectColorContrastClean(evidence: ContrastEvidence): void {
   );
   expect(evidence.axeVersion, detail).toBe(VOLUNTEER_AXE_VERSION);
   expect(evidence.serious, detail).toEqual([]);
+  expect(incompleteNodes(evidence.scan), detail).toBe(0);
+  expect(evidence.incompleteNodes, detail).toBe(0);
   expect(evidence.checkedNodes, detail).toBeGreaterThan(0);
 }
 

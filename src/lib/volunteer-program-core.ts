@@ -351,11 +351,37 @@ function rejectDuplicateIds(
   }
 }
 
+const UTC_INSTANT =
+  /^(\d{4})-(\d{2})-(\d{2})T\d{2}:\d{2}:\d{2}(?:\.\d{1,3})?(?:Z|[+-]\d{2}:\d{2})$/;
+
+const MONTH_LENGTHS = [0, 31, 28, 31, 30, 31, 30, 31, 31, 30, 31, 30, 31];
+
+/** Gregorian leap day. Century years are leap years only when divisible by 400. */
+function isGregorianLeapYear(year: number): boolean {
+  if (year % 400 === 0) return true;
+  if (year % 100 === 0) return false;
+  return year % 4 === 0;
+}
+
+/**
+ * The typed year-month-day, before any offset is applied. `Date` overflows
+ * an impossible day (2027-02-29 becomes March 1), so the calendar check
+ * cannot use the parsed instant.
+ */
+function isRealCalendarDate(year: number, month: number, day: number): boolean {
+  if (month < 1 || month > 12) return false;
+  const length = month === 2 && isGregorianLeapYear(year) ? 29 : MONTH_LENGTHS[month];
+  return day >= 1 && day <= length;
+}
+
 function parseUtcInstant(value: string): Date | null {
   const trimmed = value.trim();
-  if (!/^(?:\d{4}-\d{2}-\d{2}T\d{2}:\d{2}:\d{2}(?:\.\d{1,3})?(?:Z|[+-]\d{2}:\d{2}))$/.test(trimmed)) {
-    return null;
-  }
+  const match = UTC_INSTANT.exec(trimmed);
+  if (!match) return null;
+  const year = Number(match[1]);
+  const month = Number(match[2]);
+  const day = Number(match[3]);
+  if (!isRealCalendarDate(year, month, day)) return null;
   const date = new Date(trimmed);
   if (Number.isNaN(date.getTime())) return null;
   return date;

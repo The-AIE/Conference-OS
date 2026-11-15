@@ -57,8 +57,10 @@
  * A delete that still hits a foreign key (Prisma P2003) aborts the PostgreSQL
  * transaction. That error is classified only after rollback, on the outer
  * client. The event stays, later events in the batch still run, and there is
- * no second delete. The reported reason is a fixed sentence: the driver
- * message, constraint name, and field values are not copied into it.
+ * no second delete. The reported reason does not include the driver message,
+ * constraint name, or field values. A follow-up count that succeeds keeps its
+ * model, count, and diagnostic reason. A follow-up read that fails keeps the
+ * model and count and replaces the reason with one stable sentence.
  *
  * Safety posture:
  *
@@ -641,10 +643,19 @@ export async function inventoryEventDescendants(
   return blocks;
 }
 
+const POST_ROLLBACK_READ_FAILURE =
+  "foreign-key restriction blocked delete (Prisma P2003); follow-up read failed and the event was left intact";
+
+function isFailedReadBlock(block: InventoryBlock): boolean {
+  return block.reason.startsWith("query failed (fail closed):");
+}
+
 /**
  * After a P2003 rollback, re-read on the outer client. This must not run on
- * the aborted transaction and must not delete. An empty or failed re-read
- * still blocks, with a reason that does not include driver text.
+ * the aborted transaction and must not delete. An empty re-read, or a re-read
+ * that throws, still blocks with the fixed fallback. A read that fails inside
+ * the inventory keeps its model and count, but the driver text is replaced.
+ * A count that succeeds keeps its model, count, and diagnostic reason.
  */
 async function blocksAfterForeignKeyRollback(
   client: PurgeClient,
@@ -653,7 +664,12 @@ async function blocksAfterForeignKeyRollback(
 ): Promise<InventoryBlock[]> {
   try {
     const blocks = await inventoryEventDescendants(client, eventId, closure);
-    if (blocks.length > 0) return blocks;
+    const sanitized = blocks.map((block) =>
+      isFailedReadBlock(block)
+        ? { model: block.model, count: block.count, reason: POST_ROLLBACK_READ_FAILURE }
+        : block
+    );
+    if (sanitized.length > 0) return sanitized;
   } catch {
     // The delete already rolled back. A failed follow-up read stays fail closed.
   }
