@@ -78,9 +78,6 @@ export const NEON_API_KEY_WORKFLOW_ALLOWLIST = Object.freeze([
   // code, so it does not share the pull_request_target callee's threat
   // model and does not need to go through it.
   "neon-rehearsal-baseline-sync.yml",
-  // workflow_dispatch-only ATA homepage apply; never checks out or executes
-  // PR code. Sibling of production-migrate.yml, ATA-only by constant.
-  "production-apply-homepage-ata.yml",
 ]);
 
 /** Workflows that may call the rehearsal callee. */

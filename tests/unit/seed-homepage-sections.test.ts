@@ -12,9 +12,7 @@ import {
   DISPOSABLE_STAMP_HINT,
   disposableStampTarget,
 } from '@/lib/disposable-database-stamp';
-import * as disposableStamp from '@/lib/disposable-database-stamp';
 import { parseHomepageSectionConfig } from '@/lib/homepage-config-schema';
-import { loadInstallProductionNeonTarget } from '../../scripts/apply-production-migrations.mjs';
 import {
   isProductionDatabaseHost,
   PRODUCTION_DATABASE_HOST_MARKER,
@@ -23,9 +21,7 @@ import {
   MAX_HOMEPAGE_SECTION_KEY_LENGTH,
   MAX_HOMEPAGE_MANIFEST_BYTES,
   MIN_HOMEPAGE_SECTION_KEY_LENGTH,
-  __testOnlyRunProductionApplyWithDependencies,
   run,
-  runProductionApply,
   type HomepageSeedDatabase,
   type HomepageSeedReceipt,
   type HomepageSeedRunOptions,
@@ -1204,104 +1200,5 @@ describe('seed-homepage-sections disposable stamp (#293)', () => {
     expect(result.factory).not.toHaveBeenCalled();
     expect(result.stamp.reads).toBe(0);
     expect(result.calls.disconnects).toBe(0);
-  });
-
-  it('keeps production apply off the stamp, including a fake apply that writes', async () => {
-    const source = readFileSync(
-      path.resolve(__dirname, '../../scripts/seed-homepage-sections.ts'),
-      'utf8',
-    );
-    const start = source.indexOf('export async function runProductionApply(');
-    const end = source.indexOf('if (isMainModule(import.meta.url))');
-    const productionSource = source.slice(start, end);
-    expect(productionSource).toContain('async function runProductionApplyWithDependencies(');
-    expect(productionSource).not.toContain('overriddenByDisposableStamp');
-    expect(productionSource).not.toContain('DISPOSABLE_STAMP');
-    expect(productionSource).not.toContain('disposableDatabaseStamp');
-    expect(productionSource).not.toContain('disposableStampTarget');
-
-    const stampSpy = vi.spyOn(disposableStamp, 'overriddenByDisposableStamp');
-    const bytes = encodeManifest([HERO]);
-    const digest = createHash('sha256').update(bytes).digest('hex');
-    const ata = loadInstallProductionNeonTarget('conference-os-ata') as {
-      endpointFingerprint: string;
-      databaseName: string;
-    };
-    const ataUrl = `postgresql://u:p@${ata.endpointFingerprint}.us-east-1.aws.neon.tech/${ata.databaseName}?sslmode=require`;
-    const harness = createHarness({
-      organizations: [{ id: 'org-ata', name: 'All Things AI' }],
-    });
-    const stamp = { reads: 0 };
-    const database = Object.assign(harness.database, {
-      disposableDatabaseStamp: {
-        async findUnique() {
-          stamp.reads += 1;
-          return {
-            target: disposableStampTarget(STAMP_DEV_URL),
-            stampedBy: 'test',
-            createdAt: new Date(0),
-          };
-        },
-      },
-    });
-    const createDatabase = vi.fn(() => database);
-    const resolver = vi.fn(async () => ataUrl);
-    const injectedErrors: string[] = [];
-    const injected = await __testOnlyRunProductionApplyWithDependencies({
-      argv: [`--manifest-sha256=${digest}`, '--apply'],
-      env: {
-        DATABASE_URL: STAMP_DEV_URL,
-      },
-      manifestBytes: bytes,
-      createDatabase,
-      resolveProductionDatabaseUrl: resolver,
-      writeReceipt: () => undefined,
-      writeFallbackReceipt: () => {
-        throw new Error('unexpected fallback receipt');
-      },
-      writeError: (text) => {
-        injectedErrors.push(text);
-      },
-    });
-
-    expect(injected).toBe(0);
-    expect(injectedErrors).toEqual([]);
-    expect(resolver).toHaveBeenCalledTimes(1);
-    expect(createDatabase).toHaveBeenCalledTimes(1);
-    expect(createDatabase).toHaveBeenCalledWith(ataUrl);
-    expect(createDatabase).not.toHaveBeenCalledWith(STAMP_DEV_URL);
-    expect(harness.calls.creates).toHaveLength(1);
-    expect(harness.calls.creates[0]?.organizationId).toBe('org-ata');
-    expect(stamp.reads).toBe(0);
-    expect(harness.calls.disconnects).toBe(1);
-    expect(stampSpy).not.toHaveBeenCalled();
-
-    const realManifest = readFileSync(
-      path.resolve(process.cwd(), 'config/homepage/all-things-ai.json'),
-    );
-    const realDigest = createHash('sha256').update(realManifest).digest('hex');
-    const publicErrors: string[] = [];
-    const publicOutput: string[] = [];
-    const publicCode = await runProductionApply({
-      argv: [`--manifest-sha256=${realDigest}`],
-      env: {},
-      writeReceipt: (json) => {
-        publicOutput.push(json);
-      },
-      writeFallbackReceipt: () => {
-        throw new Error('unexpected fallback receipt');
-      },
-      writeError: (text) => {
-        publicErrors.push(text);
-      },
-    });
-    const publicReceipt = JSON.parse(publicOutput[0] ?? '{}') as HomepageSeedReceipt;
-    expect(publicCode).toBe(1);
-    expect(publicReceipt.state).toBe('refused');
-    expect(publicReceipt.target).toBe('production');
-    expect(publicErrors.join('\n')).toMatch(/NEON_API_KEY|DATABASE_URL/);
-    expect(publicErrors.join('\n')).not.toContain('real Prisma');
-    expect(stampSpy).not.toHaveBeenCalled();
-    expect(stamp.reads).toBe(0);
   });
 });
