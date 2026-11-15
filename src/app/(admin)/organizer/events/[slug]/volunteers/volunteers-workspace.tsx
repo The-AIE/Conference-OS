@@ -86,7 +86,7 @@ export default function VolunteersWorkspace({
     : 'empty';
 
   return (
-    <div className="space-y-6">
+    <div className="space-y-6 dark text-foreground [color-scheme:dark]">
       <div>
         <h1 className="text-2xl font-bold text-slate-900 dark:text-white">Volunteers</h1>
         <p className="mt-1 text-sm text-slate-600 dark:text-slate-400">
