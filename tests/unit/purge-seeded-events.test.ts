@@ -149,6 +149,10 @@ function createMockDb(
     throwAfterDelete?: boolean;
     omitDelegates?: readonly string[];
     countErrors?: Record<string, Error>;
+    /** Count failures applied only on the outer client, not inside $transaction. */
+    outerCountErrors?: Record<string, Error>;
+    /** Count results applied only on the outer client, not inside $transaction. */
+    outerCountResults?: Record<string, number>;
     deleteErrorForIds?: Record<string, unknown>;
   } = {}
 ): { client: PurgeClient; store: Store; locks: unknown[][]; deleteManyCalls: unknown[] } {
@@ -232,6 +236,13 @@ function createMockDb(
           },
           count: async (args: unknown) => {
             ensureOpen();
+            if (!txState) {
+              const outerError = options.outerCountErrors?.[table];
+              if (outerError) throw outerError;
+              if (options.outerCountResults && table in options.outerCountResults) {
+                return options.outerCountResults[table];
+              }
+            }
             const injected = options.countErrors?.[table];
             if (injected) throw injected;
             const where = (args as { where?: Row }).where ?? {};
@@ -977,6 +988,53 @@ describe("volunteer Restrict rows", () => {
     expect(text).toMatch(/Blocked 1 event/);
     expect(text).not.toContain(volunteerEmail);
     expect(text).not.toContain("VolunteerProfile_eventId_fkey");
+    expect(store.event.map((row) => row.id)).toEqual(["evt_late"]);
+  });
+
+  it("a P2003 followed by an outer count failure keeps a stable reason and the event", async () => {
+    const driverText = "pg-driver-detail VolunteerProfile_eventId_fkey";
+    const fk = new Prisma.PrismaClientKnownRequestError(
+      `Foreign key constraint failed: ${driverText}`,
+      {
+        code: "P2003",
+        clientVersion: "7.10.1",
+        meta: { constraint: driverText },
+      }
+    );
+    const { client, store } = createMockDb(
+      {
+        event: [
+          seededEvent("evt_late", "1-late"),
+          seededEvent("evt_next", "2-clean"),
+        ],
+      },
+      {
+        deleteErrorForIds: { evt_late: fk },
+        outerCountErrors: { volunteerProfile: new Error(driverText) },
+        outerCountResults: { track: 2 },
+      }
+    );
+    const logs: string[] = [];
+    const code = await main({
+      db: client,
+      argv: ["--apply"],
+      env: { DATABASE_URL: NONPROD_URL },
+      schemaText: LIVE_SCHEMA,
+      log: (line) => logs.push(line),
+      error: () => {},
+    });
+    const text = logs.join("\n");
+    expect(code).toBe(1);
+    expect(text).toContain(
+      "Track: 2 row(s) exist (no seedBatch column; existence blocks)"
+    );
+    expect(text).toContain(
+      "VolunteerProfile: foreign-key restriction blocked delete (Prisma P2003); follow-up read failed and the event was left intact"
+    );
+    expect(text).not.toContain(driverText);
+    expect(text).not.toContain("query failed (fail closed)");
+    expect(text).toMatch(/\[deleted\]/);
+    expect(text).toMatch(/Blocked 1 event/);
     expect(store.event.map((row) => row.id)).toEqual(["evt_late"]);
   });
 

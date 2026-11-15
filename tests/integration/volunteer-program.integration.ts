@@ -21,11 +21,19 @@
  *
  * Synthetic rows and the FAIL_EVIDENCE trigger are removed from
  * volunteer_service_proof only. This file never reads .env.
+ *
+ * A child that reaches past the URL guard exits with a sentinel status
+ * before any database import. That sentinel is not a refusal. The parent
+ * rejects it. The check that this is not vacuous uses synthetic output and
+ * a temporary copy whose guard call and proof entry point are removed, so
+ * the copy can only take the sentinel path. The live file always keeps
+ * the guard.
  */
 
 import { spawnSync } from "node:child_process";
 import { createHash, randomUUID } from "node:crypto";
-import { existsSync } from "node:fs";
+import { existsSync, mkdtempSync, readFileSync, rmSync, writeFileSync } from "node:fs";
+import { tmpdir } from "node:os";
 import path from "node:path";
 import { strict as assert } from "node:assert";
 
@@ -61,9 +69,19 @@ function proofTargetError(raw: string | undefined): string | null {
   return null;
 }
 
+const REFUSAL_MARKER = "volunteer-program proof refused:";
+const SENTINEL_MARKER = "volunteer-program proof sentinel:";
+const SENTINEL_STATUS = 86;
+
 function refuse(message: string): never {
-  console.error(`volunteer-program proof refused: ${message}`);
+  console.error(`${REFUSAL_MARKER} ${message}`);
   process.exit(1);
+}
+
+/** Distinct from refuse(). Must run before any database import or connection. */
+function sentinelExit(): never {
+  console.error(`${SENTINEL_MARKER} child reached past the URL guard`);
+  process.exit(SENTINEL_STATUS);
 }
 
 function assertProofTarget(): void {
@@ -72,6 +90,27 @@ function assertProofTarget(): void {
 }
 
 assertProofTarget();
+
+if (process.env.VOLUNTEER_PROOF_CHILD === "1") {
+  sentinelExit();
+}
+
+function classifyChildProof(
+  status: number | null,
+  output: string,
+): "refused" | "sentinel" | "other" {
+  if (output.includes(SENTINEL_MARKER) || status === SENTINEL_STATUS) return "sentinel";
+  if (
+    typeof status === "number" &&
+    status !== 0 &&
+    output.includes(REFUSAL_MARKER) &&
+    !output.includes("proof client imported") &&
+    !output.includes("volunteer-program proof: ok")
+  ) {
+    return "refused";
+  }
+  return "other";
+}
 
 type Failure = { ok: false; code: string; message: string; waiver?: { version: number; text: string } };
 type Success<T> = { ok: true; value: T };
@@ -108,12 +147,67 @@ function assertChildRefuses(databaseUrl: string | undefined, label: string): voi
     ],
     { cwd: root, env, encoding: "utf8", timeout: 30_000 },
   );
-  assert.notEqual(result.status, 0, `${label} should refuse`);
   const output = `${result.stdout ?? ""}\n${result.stderr ?? ""}`;
-  assert.match(output, /volunteer-program proof refused:/, output);
-  assert.doesNotMatch(output, /proof client imported/);
-  assert.doesNotMatch(output, /volunteer-program proof: ok/);
+  const kind = classifyChildProof(result.status, output);
+  assert.equal(kind, "refused", `${label} classified as ${kind}\n${output}`);
   console.log(`proof refusal: ${label} exit ${result.status}`);
+}
+
+function assertSentinelCopyIsRejected(): void {
+  assert.equal(
+    classifyChildProof(SENTINEL_STATUS, `${SENTINEL_MARKER} child reached past the URL guard\n`),
+    "sentinel",
+  );
+  assert.equal(
+    classifyChildProof(1, `${REFUSAL_MARKER} DATABASE_URL is missing.\n`),
+    "refused",
+  );
+  assert.equal(
+    classifyChildProof(
+      1,
+      `${REFUSAL_MARKER} child passed the URL guard.\n${SENTINEL_MARKER} child reached past the URL guard\n`,
+    ),
+    "sentinel",
+  );
+
+  const root = repoRoot();
+  const sourcePath = path.join(root, "tests/integration/volunteer-program.integration.ts");
+  const source = readFileSync(sourcePath, "utf8");
+  const guardCall = "\n" + "assert" + "ProofTarget();\n";
+  // Split so this source does not itself contain the invocation text.
+  const mainCall = "main()." + "then(";
+  assert.equal(source.split(guardCall).length - 1, 1);
+  assert.equal(source.split(mainCall).length - 1, 1);
+  const withoutGuard = source.replace(guardCall, "\n");
+  const mainStart = withoutGuard.indexOf(mainCall);
+  assert.ok(mainStart > 0);
+  const stripped = `${withoutGuard.slice(0, mainStart)}console.error("volunteer-program proof copy fell through");\nprocess.exit(2);\n`;
+  const guardInvocation = "assert" + "ProofTarget();";
+  const sentinelInvocation = "sentinel" + "Exit();";
+  assert.equal(stripped.includes(guardInvocation), false);
+  assert.equal(stripped.includes(sentinelInvocation), true);
+  assert.equal(stripped.includes(mainCall), false);
+  assert.equal(stripped.includes(SENTINEL_MARKER), true);
+  const dir = mkdtempSync(path.join(tmpdir(), "volunteer-proof-sentinel-"));
+  const copyPath = path.join(dir, "sentinel-only-copy.ts");
+  writeFileSync(copyPath, stripped);
+  try {
+    const env: NodeJS.ProcessEnv = { ...process.env, VOLUNTEER_PROOF_CHILD: "1" };
+    delete env.DATABASE_URL;
+    const result = spawnSync(
+      process.execPath,
+      ["--conditions=react-server", "--import", "tsx", copyPath],
+      { cwd: root, env, encoding: "utf8", timeout: 30_000 },
+    );
+    const output = `${result.stdout ?? ""}\n${result.stderr ?? ""}`;
+    assert.equal(classifyChildProof(result.status, output), "sentinel", output);
+    assert.notEqual(classifyChildProof(result.status, output), "refused");
+    assert.doesNotMatch(output, /proof client imported/);
+    assert.doesNotMatch(output, /volunteer-program proof: ok/);
+  } finally {
+    rmSync(dir, { recursive: true, force: true });
+  }
+  console.log("proof sentinel: parent rejects the sentinel path");
 }
 
 const TRIGGER_NAME = "volunteer_service_proof_fail_acceptance";
@@ -158,9 +252,7 @@ EXECUTE FUNCTION ${FUNCTION_NAME}()
 `;
 
 async function main(): Promise<void> {
-  if (process.env.VOLUNTEER_PROOF_CHILD === "1") {
-    refuse("child passed the URL guard.");
-  }
+  assertSentinelCopyIsRejected();
   for (const [url, label] of [
     [undefined, "missing URL"],
     ["postgresql://volunteer_dev@8.8.8.8:56327/volunteer_service_proof", "non-loopback host"],
