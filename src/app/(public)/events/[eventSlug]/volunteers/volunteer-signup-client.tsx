@@ -4,16 +4,17 @@
  * SPDX-License-Identifier: AGPL-3.0-or-later
  */
 
-import { useState, useTransition } from 'react';
+import { useLayoutEffect, useRef, useState, useTransition, type FormEvent } from 'react';
 import { useRouter } from 'next/navigation';
-import {
-  formatSlotSummary,
-  isNeedFull,
-} from '@/lib/volunteers-core';
 import {
   allTimesInZoneLabel,
   tzDateTimeWithZone,
 } from '@/lib/format-time';
+import { buildRecordingPhotoReleaseText } from '@/lib/recording-release-consent';
+import {
+  formatSlotSummary,
+  isNeedFull,
+} from '@/lib/volunteers-core';
 import { submitVolunteerSignup } from './actions';
 
 export interface PublicNeed {
@@ -37,34 +38,42 @@ export default function VolunteerSignupClient({
   eventName,
   timezone,
   needs,
-  eligibilityNote,
-  deadlineLabel,
-  perks,
 }: {
   eventSlug: string;
   eventName: string;
   timezone: string;
   needs: PublicNeed[];
-  eligibilityNote?: string | null;
-  deadlineLabel?: string | null;
-  perks?: string[];
 }) {
   const router = useRouter();
+  const errorRef = useRef<HTMLDivElement>(null);
   const [isPending, startTransition] = useTransition();
   const [error, setError] = useState<string | null>(null);
+  const [errorFocus, setErrorFocus] = useState(0);
   const [success, setSuccess] = useState<string | null>(null);
   const [needId, setNeedId] = useState(needs[0]?.id ?? '');
   const [name, setName] = useState('');
   const [email, setEmail] = useState('');
   const [phone, setPhone] = useState('');
   const [notes, setNotes] = useState('');
+  const [recordingRelease, setRecordingRelease] = useState(false);
+  const releaseText = buildRecordingPhotoReleaseText(
+    eventName,
+    'volunteer_signup',
+  );
+
+  // Focus after commit. A microtask beside setState ran before this node
+  // existed, and the same message must move focus again.
+  useLayoutEffect(() => {
+    if (!error || errorFocus === 0) return;
+    errorRef.current?.focus();
+  }, [error, errorFocus]);
 
   const selected = needs.find((n) => n.id === needId) ?? null;
   const selectedFull = selected
     ? isNeedFull(selected.activeCount, selected.slotsNeeded)
     : true;
 
-  const onSubmit = (e: React.FormEvent) => {
+  const onSubmit = (e: FormEvent<HTMLFormElement>) => {
     e.preventDefault();
     setError(null);
     setSuccess(null);
@@ -75,9 +84,11 @@ export default function VolunteerSignupClient({
         email,
         phone: phone || null,
         notes: notes || null,
+        recordingRelease,
       });
       if (!result.success) {
         setError(result.error || 'Sign-up failed');
+        setErrorFocus((current) => current + 1);
         return;
       }
       setSuccess(
@@ -89,273 +100,259 @@ export default function VolunteerSignupClient({
       setEmail('');
       setPhone('');
       setNotes('');
+      setRecordingRelease(false);
       router.refresh();
     });
   };
 
-  return (
-    <div className="min-h-screen bg-gradient-to-b from-slate-50 to-white dark:from-slate-950 dark:to-slate-900">
-      <div className="mx-auto max-w-3xl px-4 py-12 sm:px-6 lg:px-8">
-        <header className="mb-10 text-center">
-          <h1 className="text-3xl sm:text-4xl font-bold text-slate-900 dark:text-white">
-            Volunteer at {eventName}
-          </h1>
-          <p className="mt-3 text-slate-600 dark:text-slate-300">
-            Pick a role below and sign up. Organizers will follow up with
-            details.
-          </p>
-          {needs.some((need) => need.startTime) && (
-            <p className="mt-2 text-sm text-slate-500 dark:text-slate-400">
-              {allTimesInZoneLabel(
-                timezone,
-                needs.find((need) => need.startTime)?.startTime
-              )}
-            </p>
-          )}
-        </header>
+  if (needs.length === 0) return null;
 
-        {(eligibilityNote || (perks && perks.length > 0)) && (
-          <section
-            className="mb-10 grid gap-6 sm:grid-cols-2"
-            aria-label="Volunteer program details"
-          >
-            {eligibilityNote && (
-              <div className="rounded-lg border border-slate-200 dark:border-slate-700 bg-white dark:bg-slate-800 p-5">
-                <h2 className="text-sm font-semibold uppercase tracking-wide text-slate-500 dark:text-slate-400">
-                  Eligibility
-                </h2>
-                <p className="mt-2 text-sm text-slate-700 dark:text-slate-300">
-                  {eligibilityNote}
+  return (
+    <section aria-labelledby="volunteer-needs-heading">
+      <h2
+        id="volunteer-needs-heading"
+        className="text-xl font-semibold text-slate-900 dark:text-white"
+      >
+        Sign up for a specific need
+      </h2>
+      <p className="mt-2 text-sm text-slate-600 dark:text-slate-300">
+        A published need is separate from general interest. Signing up for a
+        need does not submit a general-interest application.
+      </p>
+      {needs.some((need) => need.startTime) && (
+        <p className="mt-2 text-sm text-slate-500 dark:text-slate-400">
+          {allTimesInZoneLabel(
+            timezone,
+            needs.find((need) => need.startTime)?.startTime
+          )}
+        </p>
+      )}
+
+      <div className="mt-4 space-y-4" aria-label="Open volunteer needs">
+        {needs.map((need) => {
+          const full = isNeedFull(need.activeCount, need.slotsNeeded);
+          return (
+            <article
+              key={need.id}
+              className={`rounded-lg border p-5 ${
+                full
+                  ? 'border-slate-200 bg-slate-50 opacity-80 dark:border-slate-700 dark:bg-slate-900/50'
+                  : 'border-slate-200 bg-white dark:border-slate-700 dark:bg-slate-800'
+              }`}
+            >
+              <div className="flex flex-wrap items-start justify-between gap-2">
+                <h3 className="text-lg font-semibold text-slate-900 dark:text-white">
+                  {need.title}
+                </h3>
+                <span className="text-sm tabular-nums text-slate-600 dark:text-slate-400">
+                  {formatSlotSummary(need.activeCount, need.slotsNeeded)}
+                  {full ? ' · Full' : ''}
+                </span>
+              </div>
+              {need.description && (
+                <p className="mt-2 whitespace-pre-wrap text-sm text-slate-600 dark:text-slate-300">
+                  {need.description}
                 </p>
-                {deadlineLabel && (
-                  <p className="mt-3 text-sm text-slate-700 dark:text-slate-300">
-                    <span className="font-medium text-slate-900 dark:text-white">
-                      Sign-up deadline:
-                    </span>{' '}
-                    {deadlineLabel}
-                  </p>
+              )}
+              <div className="mt-2 flex flex-wrap gap-3 text-xs text-slate-500 dark:text-slate-400">
+                {need.location && <span>{need.location}</span>}
+                {need.startTime ? (
+                  <span>
+                    {tzDateTimeWithZone(need.startTime, timezone)}
+                    {need.endTime
+                      ? ` – ${tzDateTimeWithZone(need.endTime, timezone)}`
+                      : ''}
+                  </span>
+                ) : (
+                  need.shiftLabel && <span>{need.shiftLabel}</span>
                 )}
               </div>
-            )}
-            {perks && perks.length > 0 && (
-              <div className="rounded-lg border border-nebula-200 dark:border-blue-900 bg-nebula-50 dark:bg-blue-900/20 p-5">
-                <h2 className="text-sm font-semibold uppercase tracking-wide text-slate-500 dark:text-slate-400">
-                  What you get
-                </h2>
-                <ul className="mt-2 space-y-2 text-sm text-slate-700 dark:text-slate-300">
-                  {perks.map((perk) => (
-                    <li key={perk} className="flex items-start gap-2">
-                      <span className="mt-0.5 text-nebula-600 dark:text-blue-400" aria-hidden>
-                        ✓
-                      </span>
-                      <span>{perk}</span>
-                    </li>
-                  ))}
-                </ul>
-              </div>
-            )}
-          </section>
+            </article>
+          );
+        })}
+      </div>
+
+      <section
+        className="mt-6 rounded-lg border border-slate-200 bg-white p-6 shadow-sm dark:border-slate-700 dark:bg-slate-800"
+        aria-labelledby="volunteer-signup-heading"
+      >
+        <h3
+          id="volunteer-signup-heading"
+          className="mb-4 text-xl font-semibold text-slate-900 dark:text-white"
+        >
+          Sign up
+        </h3>
+
+        {error && (
+          <div
+            ref={errorRef}
+            tabIndex={-1}
+            role="alert"
+            className="mb-4 rounded-md border border-red-300 bg-red-50 px-4 py-3 text-sm text-red-800 outline-none dark:border-red-800 dark:bg-red-950/40 dark:text-red-200"
+          >
+            {error}
+          </div>
+        )}
+        {success && (
+          <div
+            role="status"
+            className="mb-4 rounded-md border border-green-300 bg-green-50 px-4 py-3 text-sm text-green-800 dark:border-green-800 dark:bg-green-950/40 dark:text-green-200"
+          >
+            {success}
+          </div>
         )}
 
-        <section className="mb-10 space-y-4" aria-label="Open volunteer needs">
-          {needs.map((need) => {
-            const full = isNeedFull(need.activeCount, need.slotsNeeded);
-            return (
-              <article
-                key={need.id}
-                className={`rounded-lg border p-5 ${
-                  full
-                    ? 'border-slate-200 dark:border-slate-700 bg-slate-50 dark:bg-slate-900/50 opacity-80'
-                    : 'border-slate-200 dark:border-slate-700 bg-white dark:bg-slate-800'
-                }`}
-              >
-                <div className="flex flex-wrap items-start justify-between gap-2">
-                  <h2 className="text-lg font-semibold text-slate-900 dark:text-white">
+        <form onSubmit={onSubmit} method="post" className="space-y-4">
+          <div>
+            <label
+              htmlFor="volunteer-need"
+              className="block text-sm font-medium text-slate-700 dark:text-slate-300"
+            >
+              Volunteer need{' '}
+              <span className="text-red-600" aria-hidden="true">
+                *
+              </span>
+            </label>
+            <select
+              id="volunteer-need"
+              name="needId"
+              required
+              aria-required="true"
+              value={needId}
+              onChange={(e) => setNeedId(e.target.value)}
+              className={fieldClass}
+            >
+              {needs.map((need) => {
+                const full = isNeedFull(need.activeCount, need.slotsNeeded);
+                return (
+                  <option key={need.id} value={need.id} disabled={full}>
                     {need.title}
-                  </h2>
-                  <span className="text-sm tabular-nums text-slate-600 dark:text-slate-400">
-                    {formatSlotSummary(need.activeCount, need.slotsNeeded)}
-                    {full ? ' · Full' : ''}
-                  </span>
-                </div>
-                {need.description && (
-                  <p className="mt-2 text-sm text-slate-600 dark:text-slate-300 whitespace-pre-wrap">
-                    {need.description}
-                  </p>
-                )}
-                <div className="mt-2 flex flex-wrap gap-3 text-xs text-slate-500 dark:text-slate-400">
-                  {need.location && <span>{need.location}</span>}
-                  {need.startTime ? (
-                    <span>
-                      {tzDateTimeWithZone(need.startTime, timezone)}
-                      {need.endTime
-                        ? ` – ${tzDateTimeWithZone(need.endTime, timezone)}`
-                        : ''}
-                    </span>
-                  ) : (
-                    need.shiftLabel && <span>{need.shiftLabel}</span>
-                  )}
-                </div>
-              </article>
-            );
-          })}
-        </section>
+                    {full ? ' (full)' : ''}
+                  </option>
+                );
+              })}
+            </select>
+          </div>
 
-        <section
-          className="rounded-lg border border-slate-200 dark:border-slate-700 bg-white dark:bg-slate-800 p-6 shadow-sm"
-          aria-labelledby="volunteer-signup-heading"
-        >
-          <h2
-            id="volunteer-signup-heading"
-            className="text-xl font-semibold text-slate-900 dark:text-white mb-4"
+          <div>
+            <label
+              htmlFor="volunteer-name"
+              className="block text-sm font-medium text-slate-700 dark:text-slate-300"
+            >
+              Name{' '}
+              <span className="text-red-600" aria-hidden="true">
+                *
+              </span>
+            </label>
+            <input
+              id="volunteer-name"
+              name="name"
+              required
+              aria-required="true"
+              value={name}
+              onChange={(e) => setName(e.target.value)}
+              className={fieldClass}
+              autoComplete="name"
+              maxLength={200}
+            />
+          </div>
+
+          <div>
+            <label
+              htmlFor="volunteer-email"
+              className="block text-sm font-medium text-slate-700 dark:text-slate-300"
+            >
+              Email{' '}
+              <span className="text-red-600" aria-hidden="true">
+                *
+              </span>
+            </label>
+            <input
+              id="volunteer-email"
+              name="email"
+              required
+              aria-required="true"
+              type="email"
+              value={email}
+              onChange={(e) => setEmail(e.target.value)}
+              className={fieldClass}
+              autoComplete="email"
+              maxLength={320}
+            />
+          </div>
+
+          <div>
+            <label
+              htmlFor="volunteer-phone"
+              className="block text-sm font-medium text-slate-700 dark:text-slate-300"
+            >
+              Phone
+            </label>
+            <input
+              id="volunteer-phone"
+              name="phone"
+              type="tel"
+              value={phone}
+              onChange={(e) => setPhone(e.target.value)}
+              className={fieldClass}
+              autoComplete="tel"
+              maxLength={40}
+            />
+          </div>
+
+          <div>
+            <label
+              htmlFor="volunteer-notes"
+              className="block text-sm font-medium text-slate-700 dark:text-slate-300"
+            >
+              Notes
+            </label>
+            <textarea
+              id="volunteer-notes"
+              name="notes"
+              value={notes}
+              onChange={(e) => setNotes(e.target.value)}
+              rows={3}
+              className={fieldClass}
+              maxLength={2000}
+              placeholder="Availability, experience, or questions"
+            />
+          </div>
+
+          <fieldset className="rounded-md border border-slate-200 p-4 dark:border-slate-600">
+            <legend className="px-1 text-sm font-medium text-slate-700 dark:text-slate-300">
+              Recording &amp; photo release{' '}
+              <span className="text-red-600" aria-hidden="true">
+                *
+              </span>
+            </legend>
+            <label
+              htmlFor="volunteer-recording-release"
+              className="flex items-start gap-3 text-sm text-slate-700 dark:text-slate-300"
+            >
+              <input
+                id="volunteer-recording-release"
+                name="recordingRelease"
+                type="checkbox"
+                required
+                aria-required="true"
+                checked={recordingRelease}
+                onChange={(e) => setRecordingRelease(e.target.checked)}
+                className="mt-0.5 h-5 w-5"
+              />
+              <span>{releaseText}</span>
+            </label>
+          </fieldset>
+
+          <button
+            type="submit"
+            disabled={isPending || selectedFull || !needId || !recordingRelease}
+            className="inline-flex min-h-11 w-full items-center justify-center rounded-md bg-nebula-600 px-6 py-2.5 text-sm font-semibold text-white hover:bg-nebula-700 disabled:cursor-not-allowed disabled:opacity-50 sm:w-auto"
           >
-            Sign up
-          </h2>
-
-          {error && (
-            <div
-              role="alert"
-              className="mb-4 rounded-md border border-red-300 dark:border-red-800 bg-red-50 dark:bg-red-950/40 px-4 py-3 text-sm text-red-800 dark:text-red-200"
-            >
-              {error}
-            </div>
-          )}
-          {success && (
-            <div
-              role="status"
-              className="mb-4 rounded-md border border-green-300 dark:border-green-800 bg-green-50 dark:bg-green-950/40 px-4 py-3 text-sm text-green-800 dark:text-green-200"
-            >
-              {success}
-            </div>
-          )}
-
-          <form onSubmit={onSubmit} method="post" className="space-y-4">
-            <div>
-              <label
-                htmlFor="volunteer-need"
-                className="block text-sm font-medium text-slate-700 dark:text-slate-300"
-              >
-                Volunteer need{' '}
-                <span className="text-red-600" aria-hidden="true">
-                  *
-                </span>
-              </label>
-              <select
-                id="volunteer-need"
-                name="needId"
-                required
-                aria-required="true"
-                value={needId}
-                onChange={(e) => setNeedId(e.target.value)}
-                className={fieldClass}
-              >
-                {needs.map((need) => {
-                  const full = isNeedFull(need.activeCount, need.slotsNeeded);
-                  return (
-                    <option key={need.id} value={need.id} disabled={full}>
-                      {need.title}
-                      {full ? ' (full)' : ''}
-                    </option>
-                  );
-                })}
-              </select>
-            </div>
-
-            <div>
-              <label
-                htmlFor="volunteer-name"
-                className="block text-sm font-medium text-slate-700 dark:text-slate-300"
-              >
-                Name{' '}
-                <span className="text-red-600" aria-hidden="true">
-                  *
-                </span>
-              </label>
-              <input
-                id="volunteer-name"
-                name="name"
-                required
-                aria-required="true"
-                value={name}
-                onChange={(e) => setName(e.target.value)}
-                className={fieldClass}
-                autoComplete="name"
-                maxLength={200}
-              />
-            </div>
-
-            <div>
-              <label
-                htmlFor="volunteer-email"
-                className="block text-sm font-medium text-slate-700 dark:text-slate-300"
-              >
-                Email{' '}
-                <span className="text-red-600" aria-hidden="true">
-                  *
-                </span>
-              </label>
-              <input
-                id="volunteer-email"
-                name="email"
-                required
-                aria-required="true"
-                type="email"
-                value={email}
-                onChange={(e) => setEmail(e.target.value)}
-                className={fieldClass}
-                autoComplete="email"
-                maxLength={320}
-              />
-            </div>
-
-            <div>
-              <label
-                htmlFor="volunteer-phone"
-                className="block text-sm font-medium text-slate-700 dark:text-slate-300"
-              >
-                Phone
-              </label>
-              <input
-                id="volunteer-phone"
-                name="phone"
-                type="tel"
-                value={phone}
-                onChange={(e) => setPhone(e.target.value)}
-                className={fieldClass}
-                autoComplete="tel"
-                maxLength={40}
-              />
-            </div>
-
-            <div>
-              <label
-                htmlFor="volunteer-notes"
-                className="block text-sm font-medium text-slate-700 dark:text-slate-300"
-              >
-                Notes
-              </label>
-              <textarea
-                id="volunteer-notes"
-                name="notes"
-                value={notes}
-                onChange={(e) => setNotes(e.target.value)}
-                rows={3}
-                className={fieldClass}
-                maxLength={2000}
-                placeholder="Availability, experience, or questions"
-              />
-            </div>
-
-            <button
-              type="submit"
-              disabled={isPending || selectedFull || !needId}
-              className="w-full sm:w-auto rounded-md bg-nebula-600 hover:bg-nebula-700 px-6 py-2.5 text-sm font-semibold text-white disabled:opacity-50 disabled:cursor-not-allowed"
-            >
-              {isPending ? 'Submitting…' : 'Sign up to volunteer'}
-            </button>
-          </form>
-        </section>
-      </div>
-    </div>
+            {isPending ? 'Submitting…' : 'Sign up to volunteer'}
+          </button>
+        </form>
+      </section>
+    </section>
   );
 }
