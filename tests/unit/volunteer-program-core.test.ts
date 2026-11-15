@@ -187,6 +187,57 @@ describe("volunteer program configuration bounds", () => {
     ).toBe(false);
   });
 
+  it("rejects an impossible calendar day and keeps a real leap day with an offset", () => {
+    for (const deadline of [
+      "2027-02-29T00:00:00.000Z",
+      "1900-02-29T00:00:00.000Z",
+      "2100-02-29T12:00:00.000Z",
+      "2027-02-29T23:30:00-05:00",
+      "2024-04-31T00:00:00.000Z",
+      "2024-02-00T00:00:00.000Z",
+      "2024-13-01T00:00:00.000Z",
+      "   ",
+    ]) {
+      expect(parseVolunteerProgramConfig(configInput({ deadline }))).toMatchObject({
+        ok: false,
+        code: "invalid_request",
+      });
+    }
+
+    const crossedBackward = parseVolunteerProgramConfig(
+      configInput({ deadline: "2024-02-29T00:30:00.5+05:00" }),
+    );
+    expect(crossedBackward.ok).toBe(true);
+    if (!crossedBackward.ok) return;
+    expect(crossedBackward.value.deadline?.toISOString()).toBe("2024-02-28T19:30:00.500Z");
+
+    const crossedForward = parseVolunteerProgramConfig(
+      configInput({ deadline: "2000-02-29T23:30:00-05:00" }),
+    );
+    expect(crossedForward.ok).toBe(true);
+    if (!crossedForward.ok) return;
+    expect(crossedForward.value.deadline?.toISOString()).toBe("2000-03-01T04:30:00.000Z");
+
+    const wholeSeconds = parseVolunteerProgramConfig(
+      configInput({ deadline: "2024-02-29T00:00:00Z" }),
+    );
+    expect(wholeSeconds.ok).toBe(true);
+    if (!wholeSeconds.ok) return;
+    expect(wholeSeconds.value.deadline?.toISOString()).toBe("2024-02-29T00:00:00.000Z");
+
+    const padded = parseVolunteerProgramConfig(
+      configInput({ deadline: "  2024-02-29T00:00:00.000+00:00  " }),
+    );
+    expect(padded.ok).toBe(true);
+    if (!padded.ok) return;
+    expect(padded.value.deadline?.toISOString()).toBe("2024-02-29T00:00:00.000Z");
+
+    const open = parseVolunteerProgramConfig(configInput({ deadline: null }));
+    expect(open.ok).toBe(true);
+    if (!open.ok) return;
+    expect(open.value.deadline).toBeNull();
+  });
+
   it("requires one enabled interest only when the interest form is opening", () => {
     const closed = parseVolunteerProgramConfig(
       configInput({
