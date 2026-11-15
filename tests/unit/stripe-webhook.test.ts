@@ -143,12 +143,51 @@ function matchesWhere(row: MemoryRow, where: unknown): boolean {
   return true;
 }
 
+// Registration → groupSeat → the live stored order. Nested object identity
+// would not see an order status written earlier in the same transaction.
+function matchesGroupSeatRelation(
+  actualSeat: unknown,
+  expectedSeat: unknown,
+  liveOrders: MemoryRow[] | null,
+): boolean {
+  if (expectedSeat === null) return actualSeat == null;
+  if (!isPlainObject(expectedSeat)) return false;
+  if (!isPlainObject(actualSeat)) return false;
+
+  const { groupOrder: expectedOrder, ...seatScalars } = expectedSeat;
+  if (!matchesWhere(actualSeat, seatScalars)) return false;
+  if (expectedOrder === undefined) return true;
+  if (!isPlainObject(expectedOrder)) return false;
+
+  const orderId = actualSeat.groupOrderId;
+  if (typeof orderId !== 'string' || liveOrders == null) return false;
+  const liveOrder = liveOrders.find((order) => order.id === orderId);
+  if (!liveOrder) return false;
+  return matchesWhere(liveOrder, expectedOrder);
+}
+
+function matchesRegistrationWhere(
+  row: MemoryRow,
+  where: unknown,
+  liveOrders: MemoryRow[] | null,
+): boolean {
+  if (!isPlainObject(where) || !Object.hasOwn(where, 'groupSeat')) {
+    return matchesWhere(row, where);
+  }
+  const { groupSeat: expectedSeat, ...rest } = where;
+  if (!matchesWhere(row, rest)) return false;
+  return matchesGroupSeatRelation(row.groupSeat, expectedSeat, liveOrders);
+}
+
 function createInventoryMemory(seed: {
   registrations: MemoryRow[];
   groupOrders?: MemoryRow[];
 }) {
   const registrations = seed.registrations.map((row) => ({ ...row }));
   const groupOrders = seed.groupOrders?.map((row) => ({ ...row }));
+  const liveOrders = groupOrders ?? null;
+  const registrationUpdateManyCalls: { where: unknown; data: MemoryRow }[] = [];
+  const groupOrderUpdateManyCalls: { where: unknown; data: MemoryRow }[] = [];
   const isolationLevels: string[] = [];
   let serialChain = Promise.resolve();
 
@@ -178,6 +217,7 @@ function createInventoryMemory(seed: {
         return { ...row };
       },
       updateMany: async ({ where, data }: { where: unknown; data: MemoryRow }) => {
+        groupOrderUpdateManyCalls.push({ where, data: { ...data } });
         let count = 0;
         for (const row of groupOrders) {
           if (matchesWhere(row, where)) {
@@ -213,9 +253,10 @@ function createInventoryMemory(seed: {
           return { ...row };
         },
         updateMany: async ({ where, data }: { where: unknown; data: MemoryRow }) => {
+          registrationUpdateManyCalls.push({ where, data: { ...data } });
           let count = 0;
           for (const row of registrations) {
-            if (matchesWhere(row, where)) {
+            if (matchesRegistrationWhere(row, where, liveOrders)) {
               Object.assign(row, data);
               count += 1;
             }
@@ -264,7 +305,14 @@ function createInventoryMemory(seed: {
     return operation(liveClient(snapshot));
   }
 
-  return { registrations, groupOrders: groupOrders ?? null, transaction, isolationLevels };
+  return {
+    registrations,
+    groupOrders: liveOrders,
+    registrationUpdateManyCalls,
+    groupOrderUpdateManyCalls,
+    transaction,
+    isolationLevels,
+  };
 }
 
 beforeEach(() => {
@@ -747,6 +795,526 @@ describe('Stripe inventory webhook', () => {
     expect(mem.registrations[0]?.paidAmountCents).toBe(12000);
     expect(mem.registrations[0]?.stripePaymentId).toBe('pi_test_1');
     expect(mem.registrations[0]?.inventoryExpiresAt).toBeNull();
+  });
+});
+
+function expiredGroupSession(input: {
+  sessionId: string;
+  groupOrderId?: string;
+  registrationId?: string;
+}) {
+  const metadata: Record<string, string> = {};
+  if (input.groupOrderId !== undefined) metadata.groupOrderId = input.groupOrderId;
+  if (input.registrationId !== undefined) {
+    metadata.registrationId = input.registrationId;
+  }
+  return {
+    id: `evt_${input.sessionId}`,
+    type: 'checkout.session.expired',
+    data: {
+      object: {
+        id: input.sessionId,
+        metadata,
+      },
+    },
+  };
+}
+
+function heldGroupRegistration(
+  id: string,
+  groupOrderId: string,
+  status = 'PENDING',
+): MemoryRow {
+  return {
+    id,
+    status,
+    groupSeat: { groupOrderId },
+  };
+}
+
+function storedGroupOrder(overrides: MemoryRow = {}): MemoryRow {
+  return {
+    id: 'group-order-1',
+    status: 'PENDING',
+    paymentStatus: 'PENDING',
+    stripeCheckoutSessionId: 'cs_current',
+    ...overrides,
+  };
+}
+
+function groupSeatExpiryWhere(groupOrderId: string, sessionId: string) {
+  return {
+    status: 'PENDING',
+    groupSeat: {
+      groupOrderId,
+      groupOrder: {
+        status: 'PENDING',
+        OR: [
+          { stripeCheckoutSessionId: sessionId },
+          { stripeCheckoutSessionId: null },
+        ],
+      },
+    },
+  };
+}
+
+function groupOrderExpiryWhere(groupOrderId: string, sessionId: string) {
+  return {
+    id: groupOrderId,
+    status: 'PENDING',
+    OR: [
+      { stripeCheckoutSessionId: sessionId },
+      { stripeCheckoutSessionId: null },
+    ],
+  };
+}
+
+function installGroupExpiryMemory(seed: {
+  registrations: MemoryRow[];
+  groupOrders: MemoryRow[];
+}) {
+  const mem = createInventoryMemory(seed);
+  mocks.transaction.mockImplementation(mem.transaction);
+  return mem;
+}
+
+describe('group checkout.session.expired session guard (#2512)', () => {
+  it('leaves seats and the order unchanged when a stale group session expires', async () => {
+    const mem = installGroupExpiryMemory({
+      registrations: [
+        heldGroupRegistration('seat-pending-1', 'group-order-1'),
+        heldGroupRegistration('seat-pending-2', 'group-order-1'),
+      ],
+      groupOrders: [storedGroupOrder({ stripeCheckoutSessionId: 'cs_current' })],
+    });
+    mocks.constructEvent.mockReturnValue(
+      expiredGroupSession({
+        sessionId: 'cs_stale',
+        groupOrderId: 'group-order-1',
+      }),
+    );
+
+    const response = await POST(webhookRequest());
+
+    expect(response.status).toBe(200);
+    expect(
+      mem.registrations.map((row) => row.status),
+      'stale expiry must leave every seat PENDING',
+    ).toEqual(['PENDING', 'PENDING']);
+    expect(mem.groupOrders?.[0], 'stale expiry must leave the order PENDING').toMatchObject({
+      status: 'PENDING',
+      paymentStatus: 'PENDING',
+      stripeCheckoutSessionId: 'cs_current',
+    });
+    expect(mem.registrationUpdateManyCalls).toEqual([
+      {
+        where: groupSeatExpiryWhere('group-order-1', 'cs_stale'),
+        data: { status: 'CANCELLED' },
+      },
+    ]);
+    expect(mem.groupOrderUpdateManyCalls).toEqual([
+      {
+        where: groupOrderExpiryWhere('group-order-1', 'cs_stale'),
+        data: { status: 'EXPIRED', paymentStatus: 'EXPIRED' },
+      },
+    ]);
+    expect(mem.isolationLevels).toEqual(['Serializable']);
+    expect(mocks.registrationUpdateMany).not.toHaveBeenCalled();
+  });
+
+  it('cancels eligible pending seats and expires the order for the current session', async () => {
+    const mem = installGroupExpiryMemory({
+      registrations: [
+        heldGroupRegistration('seat-pending-1', 'group-order-1'),
+        heldGroupRegistration('seat-pending-2', 'group-order-1'),
+        heldGroupRegistration('seat-confirmed', 'group-order-1', 'CONFIRMED'),
+        heldGroupRegistration('seat-other-order', 'group-order-2'),
+        { id: 'seat-without-relation', status: 'PENDING' },
+      ],
+      groupOrders: [
+        storedGroupOrder({ stripeCheckoutSessionId: 'cs_current' }),
+        storedGroupOrder({
+          id: 'group-order-2',
+          stripeCheckoutSessionId: 'cs_other',
+        }),
+      ],
+    });
+    mocks.constructEvent.mockReturnValue(
+      expiredGroupSession({
+        sessionId: 'cs_current',
+        groupOrderId: 'group-order-1',
+      }),
+    );
+
+    const response = await POST(webhookRequest());
+
+    expect(response.status).toBe(200);
+    expect(mem.registrations.map((row) => [row.id, row.status])).toEqual([
+      ['seat-pending-1', 'CANCELLED'],
+      ['seat-pending-2', 'CANCELLED'],
+      ['seat-confirmed', 'CONFIRMED'],
+      ['seat-other-order', 'PENDING'],
+      ['seat-without-relation', 'PENDING'],
+    ]);
+    expect(mem.groupOrders?.[0]).toMatchObject({
+      status: 'EXPIRED',
+      paymentStatus: 'EXPIRED',
+      stripeCheckoutSessionId: 'cs_current',
+    });
+    expect(mem.groupOrders?.[1]).toMatchObject({
+      id: 'group-order-2',
+      status: 'PENDING',
+      paymentStatus: 'PENDING',
+      stripeCheckoutSessionId: 'cs_other',
+    });
+    expect(mem.registrationUpdateManyCalls[0]?.where).toEqual(
+      groupSeatExpiryWhere('group-order-1', 'cs_current'),
+    );
+    expect(mem.groupOrderUpdateManyCalls[0]?.where).toEqual(
+      groupOrderExpiryWhere('group-order-1', 'cs_current'),
+    );
+    expect(mem.isolationLevels).toEqual(['Serializable']);
+  });
+
+  it('cancels pending seats when the stored checkout session is database null', async () => {
+    const mem = installGroupExpiryMemory({
+      registrations: [
+        heldGroupRegistration('seat-pending-1', 'group-order-1'),
+        heldGroupRegistration('seat-other-order', 'group-order-2'),
+      ],
+      groupOrders: [
+        storedGroupOrder({ stripeCheckoutSessionId: null }),
+        storedGroupOrder({
+          id: 'group-order-2',
+          stripeCheckoutSessionId: 'cs_other',
+        }),
+      ],
+    });
+    mocks.constructEvent.mockReturnValue(
+      expiredGroupSession({
+        sessionId: 'cs_any',
+        groupOrderId: 'group-order-1',
+      }),
+    );
+
+    const response = await POST(webhookRequest());
+
+    expect(response.status).toBe(200);
+    expect(mem.registrations.map((row) => row.status)).toEqual([
+      'CANCELLED',
+      'PENDING',
+    ]);
+    expect(mem.groupOrders?.[0]).toMatchObject({
+      status: 'EXPIRED',
+      paymentStatus: 'EXPIRED',
+      stripeCheckoutSessionId: null,
+    });
+    expect(mem.groupOrders?.[1]).toMatchObject({
+      status: 'PENDING',
+      paymentStatus: 'PENDING',
+      stripeCheckoutSessionId: 'cs_other',
+    });
+    expect(mem.registrationUpdateManyCalls[0]?.where).toEqual(
+      groupSeatExpiryWhere('group-order-1', 'cs_any'),
+    );
+    expect(mem.groupOrderUpdateManyCalls[0]?.where).toEqual(
+      groupOrderExpiryWhere('group-order-1', 'cs_any'),
+    );
+  });
+
+  it('does not treat an empty stored session id as database null', async () => {
+    const mem = installGroupExpiryMemory({
+      registrations: [heldGroupRegistration('seat-pending-1', 'group-order-1')],
+      groupOrders: [storedGroupOrder({ stripeCheckoutSessionId: '' })],
+    });
+    mocks.constructEvent.mockReturnValue(
+      expiredGroupSession({
+        sessionId: 'cs_any',
+        groupOrderId: 'group-order-1',
+      }),
+    );
+
+    const response = await POST(webhookRequest());
+
+    expect(response.status).toBe(200);
+    expect(
+      mem.registrations[0]?.status,
+      'empty session id is not database NULL',
+    ).toBe('PENDING');
+    expect(mem.groupOrders?.[0]).toMatchObject({
+      status: 'PENDING',
+      paymentStatus: 'PENDING',
+      stripeCheckoutSessionId: '',
+    });
+  });
+
+  it('does not treat a missing stored session id as database null', async () => {
+    const order = storedGroupOrder();
+    delete order.stripeCheckoutSessionId;
+    const mem = installGroupExpiryMemory({
+      registrations: [heldGroupRegistration('seat-pending-1', 'group-order-1')],
+      groupOrders: [order],
+    });
+    mocks.constructEvent.mockReturnValue(
+      expiredGroupSession({
+        sessionId: 'cs_any',
+        groupOrderId: 'group-order-1',
+      }),
+    );
+
+    const response = await POST(webhookRequest());
+
+    expect(response.status).toBe(200);
+    expect(
+      mem.registrations[0]?.status,
+      'omitted session id is not database NULL',
+    ).toBe('PENDING');
+    expect(mem.groupOrders?.[0]?.status).toBe('PENDING');
+    expect(mem.groupOrders?.[0]?.paymentStatus).toBe('PENDING');
+    expect(mem.groupOrders?.[0]).not.toHaveProperty('stripeCheckoutSessionId');
+  });
+
+  it('is idempotent when the same eligible expiry is delivered twice', async () => {
+    const mem = installGroupExpiryMemory({
+      registrations: [heldGroupRegistration('seat-pending-1', 'group-order-1')],
+      groupOrders: [storedGroupOrder({ stripeCheckoutSessionId: 'cs_current' })],
+    });
+    mocks.constructEvent.mockReturnValue(
+      expiredGroupSession({
+        sessionId: 'cs_current',
+        groupOrderId: 'group-order-1',
+      }),
+    );
+
+    const first = await POST(webhookRequest());
+    const second = await POST(webhookRequest());
+
+    expect(first.status).toBe(200);
+    expect(second.status).toBe(200);
+    expect(mem.registrations[0]?.status).toBe('CANCELLED');
+    expect(mem.groupOrders?.[0]).toMatchObject({
+      status: 'EXPIRED',
+      paymentStatus: 'EXPIRED',
+      stripeCheckoutSessionId: 'cs_current',
+    });
+    expect(mem.registrationUpdateManyCalls).toHaveLength(2);
+    expect(mem.groupOrderUpdateManyCalls).toHaveLength(2);
+    expect(mem.registrationUpdateManyCalls[1]?.where).toEqual(
+      groupSeatExpiryWhere('group-order-1', 'cs_current'),
+    );
+    expect(mem.groupOrderUpdateManyCalls[1]?.where).toEqual(
+      groupOrderExpiryWhere('group-order-1', 'cs_current'),
+    );
+  });
+
+  it('is idempotent when database-null expiry deliveries are reordered concurrently', async () => {
+    const mem = installGroupExpiryMemory({
+      registrations: [
+        heldGroupRegistration('seat-pending-1', 'group-order-1'),
+        heldGroupRegistration('seat-pending-2', 'group-order-1'),
+      ],
+      groupOrders: [storedGroupOrder({ stripeCheckoutSessionId: null })],
+    });
+    mocks.constructEvent.mockReturnValue(
+      expiredGroupSession({
+        sessionId: 'cs_redelivery',
+        groupOrderId: 'group-order-1',
+      }),
+    );
+
+    const [first, second] = await Promise.all([
+      POST(webhookRequest()),
+      POST(webhookRequest()),
+    ]);
+
+    expect([first.status, second.status]).toEqual([200, 200]);
+    expect(mem.registrations.map((row) => row.status)).toEqual([
+      'CANCELLED',
+      'CANCELLED',
+    ]);
+    expect(mem.groupOrders?.[0]).toMatchObject({
+      status: 'EXPIRED',
+      paymentStatus: 'EXPIRED',
+      stripeCheckoutSessionId: null,
+    });
+    expect(mem.registrationUpdateManyCalls).toHaveLength(2);
+    expect(mem.groupOrderUpdateManyCalls).toHaveLength(2);
+    expect(mem.isolationLevels).toEqual(['Serializable', 'Serializable']);
+  });
+
+  it('returns 200 without changes when the group order is ACTIVE', async () => {
+    const mem = installGroupExpiryMemory({
+      registrations: [heldGroupRegistration('seat-pending-1', 'group-order-1')],
+      groupOrders: [
+        storedGroupOrder({
+          status: 'ACTIVE',
+          paymentStatus: 'PAID',
+          stripeCheckoutSessionId: 'cs_current',
+        }),
+      ],
+    });
+    mocks.constructEvent.mockReturnValue(
+      expiredGroupSession({
+        sessionId: 'cs_current',
+        groupOrderId: 'group-order-1',
+      }),
+    );
+
+    const response = await POST(webhookRequest());
+
+    expect(response.status).toBe(200);
+    expect(mem.registrations[0]?.status).toBe('PENDING');
+    expect(mem.groupOrders?.[0]).toMatchObject({
+      status: 'ACTIVE',
+      paymentStatus: 'PAID',
+      stripeCheckoutSessionId: 'cs_current',
+    });
+  });
+
+  it('returns 200 without changes when the group order is EXPIRED', async () => {
+    const mem = installGroupExpiryMemory({
+      registrations: [heldGroupRegistration('seat-pending-1', 'group-order-1')],
+      groupOrders: [
+        storedGroupOrder({
+          status: 'EXPIRED',
+          paymentStatus: 'EXPIRED',
+          stripeCheckoutSessionId: 'cs_current',
+        }),
+      ],
+    });
+    mocks.constructEvent.mockReturnValue(
+      expiredGroupSession({
+        sessionId: 'cs_current',
+        groupOrderId: 'group-order-1',
+      }),
+    );
+
+    const response = await POST(webhookRequest());
+
+    expect(response.status).toBe(200);
+    expect(mem.registrations[0]?.status).toBe('PENDING');
+    expect(mem.groupOrders?.[0]).toMatchObject({
+      status: 'EXPIRED',
+      paymentStatus: 'EXPIRED',
+      stripeCheckoutSessionId: 'cs_current',
+    });
+  });
+
+  it('returns 200 without changes when the group order is CANCELLED', async () => {
+    const mem = installGroupExpiryMemory({
+      registrations: [heldGroupRegistration('seat-pending-1', 'group-order-1')],
+      groupOrders: [
+        storedGroupOrder({
+          status: 'CANCELLED',
+          paymentStatus: 'CANCELLED',
+          stripeCheckoutSessionId: 'cs_current',
+        }),
+      ],
+    });
+    mocks.constructEvent.mockReturnValue(
+      expiredGroupSession({
+        sessionId: 'cs_current',
+        groupOrderId: 'group-order-1',
+      }),
+    );
+
+    const response = await POST(webhookRequest());
+
+    expect(response.status).toBe(200);
+    expect(mem.registrations[0]?.status).toBe('PENDING');
+    expect(mem.groupOrders?.[0]).toMatchObject({
+      status: 'CANCELLED',
+      paymentStatus: 'CANCELLED',
+      stripeCheckoutSessionId: 'cs_current',
+    });
+  });
+
+  it('returns 200 without seat changes when the group order is absent', async () => {
+    const mem = installGroupExpiryMemory({
+      registrations: [
+        heldGroupRegistration('seat-pending-1', 'group-order-missing'),
+      ],
+      groupOrders: [],
+    });
+    mocks.constructEvent.mockReturnValue(
+      expiredGroupSession({
+        sessionId: 'cs_any',
+        groupOrderId: 'group-order-missing',
+      }),
+    );
+
+    const response = await POST(webhookRequest());
+
+    expect(response.status).toBe(200);
+    expect(mem.registrations[0]?.status).toBe('PENDING');
+    expect(mem.groupOrders).toEqual([]);
+    expect(mem.registrationUpdateManyCalls).toHaveLength(1);
+    expect(mem.groupOrderUpdateManyCalls).toHaveLength(1);
+  });
+
+  it('takes the group branch when metadata has both group and registration ids', async () => {
+    const mem = installGroupExpiryMemory({
+      registrations: [heldGroupRegistration('seat-pending-1', 'group-order-1')],
+      groupOrders: [storedGroupOrder({ stripeCheckoutSessionId: 'cs_current' })],
+    });
+    mocks.constructEvent.mockReturnValue(
+      expiredGroupSession({
+        sessionId: 'cs_current',
+        groupOrderId: 'group-order-1',
+        registrationId: 'registration-single',
+      }),
+    );
+
+    const response = await POST(webhookRequest());
+
+    expect(response.status).toBe(200);
+    expect(mem.registrations[0]?.status).toBe('CANCELLED');
+    expect(mem.groupOrders?.[0]).toMatchObject({
+      status: 'EXPIRED',
+      paymentStatus: 'EXPIRED',
+    });
+    expect(mocks.registrationUpdateMany).not.toHaveBeenCalled();
+    expect(mem.registrationUpdateManyCalls[0]?.where).toEqual(
+      groupSeatExpiryWhere('group-order-1', 'cs_current'),
+    );
+  });
+
+  it('follows the single-registration path when groupOrderId is absent', async () => {
+    const mem = installGroupExpiryMemory({
+      registrations: [heldGroupRegistration('seat-pending-1', 'group-order-1')],
+      groupOrders: [storedGroupOrder()],
+    });
+    mocks.constructEvent.mockReturnValue(
+      expiredGroupSession({
+        sessionId: 'cs_expired',
+        registrationId: 'registration-1',
+      }),
+    );
+    mocks.registrationUpdateMany.mockResolvedValue({ count: 1 });
+
+    const response = await POST(webhookRequest());
+
+    expect(response.status).toBe(200);
+    expect(mem.registrations[0]?.status).toBe('PENDING');
+    expect(mem.groupOrders?.[0]).toMatchObject({
+      status: 'PENDING',
+      paymentStatus: 'PENDING',
+      stripeCheckoutSessionId: 'cs_current',
+    });
+    expect(mem.registrationUpdateManyCalls).toEqual([]);
+    expect(mem.groupOrderUpdateManyCalls).toEqual([]);
+    expect(mocks.transaction).not.toHaveBeenCalled();
+    expect(mocks.registrationUpdateMany).toHaveBeenCalledWith({
+      where: {
+        id: 'registration-1',
+        status: 'PENDING',
+        OR: [
+          { stripeCheckoutSessionId: 'cs_expired' },
+          { stripeCheckoutSessionId: null },
+        ],
+      },
+      data: { status: 'CANCELLED' },
+    });
   });
 });
 

@@ -1178,8 +1178,34 @@ export async function POST(request: NextRequest) {
       const groupOrderId = session.metadata?.groupOrderId;
       if (groupOrderId) {
         await runInventoryTransaction(async (tx) => {
-          await tx.registration.updateMany({ where: { groupSeat: { groupOrderId }, status: 'PENDING' }, data: { status: 'CANCELLED' } });
-          await tx.groupOrder.updateMany({ where: { id: groupOrderId, status: 'PENDING' }, data: { status: 'EXPIRED', paymentStatus: 'EXPIRED' } });
+          // Seats first: the seat predicate reads the pre-expiry order.
+          await tx.registration.updateMany({
+            where: {
+              status: 'PENDING',
+              groupSeat: {
+                groupOrderId,
+                groupOrder: {
+                  status: 'PENDING',
+                  OR: [
+                    { stripeCheckoutSessionId: session.id },
+                    { stripeCheckoutSessionId: null },
+                  ],
+                },
+              },
+            },
+            data: { status: 'CANCELLED' },
+          });
+          await tx.groupOrder.updateMany({
+            where: {
+              id: groupOrderId,
+              status: 'PENDING',
+              OR: [
+                { stripeCheckoutSessionId: session.id },
+                { stripeCheckoutSessionId: null },
+              ],
+            },
+            data: { status: 'EXPIRED', paymentStatus: 'EXPIRED' },
+          });
         });
         return NextResponse.json({ received: true });
       }
