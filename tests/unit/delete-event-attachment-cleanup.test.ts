@@ -28,6 +28,7 @@
  * 3. `deleteUploadThingFiles` is called with exactly the collected keys.
  */
 
+import { Prisma } from '@prisma/client';
 import { beforeEach, describe, expect, it, vi } from 'vitest';
 
 const mocks = vi.hoisted(() => ({
@@ -36,6 +37,12 @@ const mocks = vi.hoisted(() => ({
   eventDelete: vi.fn(),
   deleteUploadThingFiles: vi.fn(),
   revalidatePath: vi.fn(),
+  revalidateTag: vi.fn(),
+  programFindUnique: vi.fn(),
+  profileFindFirst: vi.fn(),
+  versionFindFirst: vi.fn(),
+  acceptanceFindFirst: vi.fn(),
+  grantFindFirst: vi.fn(),
   // Captures every `prisma.$transaction(fn, options)` call's `options` so
   // tests can assert what `withSerializableRetry` (real, unmocked) actually
   // threads through to Prisma (round 10 review, HIGH finding: the timeout).
@@ -45,6 +52,11 @@ const mocks = vi.hoisted(() => ({
 const mockTx = {
   projectTaskAttachment: { findMany: mocks.attachmentFindMany },
   event: { delete: mocks.eventDelete },
+  volunteerProgram: { findUnique: mocks.programFindUnique },
+  volunteerProfile: { findFirst: mocks.profileFindFirst },
+  volunteerWaiverVersion: { findFirst: mocks.versionFindFirst },
+  volunteerWaiverAcceptance: { findFirst: mocks.acceptanceFindFirst },
+  volunteerBenefitGrant: { findFirst: mocks.grantFindFirst },
 };
 
 vi.mock('@/lib/auth', () => ({
@@ -70,14 +82,28 @@ vi.mock('@/lib/uploadthing-cleanup', () => ({
 
 vi.mock('next/cache', () => ({
   revalidatePath: mocks.revalidatePath,
+  revalidateTag: mocks.revalidateTag,
 }));
 
 import { deleteEvent } from '../../src/app/(admin)/organizer/events/[slug]/settings/actions';
+
+function foreignKeyError(fieldName: string) {
+  return new Prisma.PrismaClientKnownRequestError('Foreign key constraint failed', {
+    code: 'P2003',
+    clientVersion: 'test',
+    meta: { field_name: fieldName },
+  });
+}
 
 beforeEach(() => {
   vi.clearAllMocks();
   mocks.requireAdmin.mockResolvedValue('admin_1');
   mocks.eventDelete.mockResolvedValue({});
+  mocks.programFindUnique.mockResolvedValue(null);
+  mocks.profileFindFirst.mockResolvedValue(null);
+  mocks.versionFindFirst.mockResolvedValue(null);
+  mocks.acceptanceFindFirst.mockResolvedValue(null);
+  mocks.grantFindFirst.mockResolvedValue(null);
   mocks.deleteUploadThingFiles.mockResolvedValue({
     attempted: 0,
     deleted: true,
@@ -93,7 +119,7 @@ describe('deleteEvent attachment cleanup (#972 round 5 review, MEDIUM finding â€
       { fileKey: null }, // legacy row predating the fileKey column
     ]);
 
-    await deleteEvent('event_1');
+    await expect(deleteEvent('event_1')).resolves.toEqual({ ok: true });
 
     // 1. Attachments were collected via a JOIN scoped to this event's tasks.
     expect(mocks.attachmentFindMany).toHaveBeenCalledWith({
@@ -120,17 +146,18 @@ describe('deleteEvent attachment cleanup (#972 round 5 review, MEDIUM finding â€
   it('an event with no attachments still deletes cleanly with an empty cleanup call', async () => {
     mocks.attachmentFindMany.mockResolvedValue([]);
 
-    await deleteEvent('event_2');
+    await expect(deleteEvent('event_2')).resolves.toEqual({ ok: true });
 
     expect(mocks.eventDelete).toHaveBeenCalledWith({ where: { id: 'event_2' } });
     expect(mocks.deleteUploadThingFiles).toHaveBeenCalledWith([]);
+    expect(mocks.revalidatePath).toHaveBeenCalledWith('/organizer/events');
   });
 
   it('a cleanup failure never blocks or masks the already-committed event delete', async () => {
     mocks.attachmentFindMany.mockResolvedValue([{ fileKey: 'ut_key_1' }]);
     mocks.deleteUploadThingFiles.mockRejectedValue(new Error('provider unreachable'));
 
-    await expect(deleteEvent('event_3')).resolves.toBeUndefined();
+    await expect(deleteEvent('event_3')).resolves.toEqual({ ok: true });
 
     expect(mocks.eventDelete).toHaveBeenCalledWith({ where: { id: 'event_3' } });
   });
@@ -158,7 +185,7 @@ describe('deleteEvent attachment cleanup (#972 round 5 review, MEDIUM finding â€
   it('threads an explicit, generous transaction timeout through to prisma.$transaction', async () => {
     mocks.attachmentFindMany.mockResolvedValue([]);
 
-    await deleteEvent('event_4');
+    await expect(deleteEvent('event_4')).resolves.toEqual({ ok: true });
 
     expect(mocks.transactionOptions).toHaveBeenCalledTimes(1);
     const options = mocks.transactionOptions.mock.calls[0][0] as {
@@ -170,5 +197,77 @@ describe('deleteEvent attachment cleanup (#972 round 5 review, MEDIUM finding â€
     // but bounded ceiling for a "large but not absurd" event's full cascade
     // (see the code comment on this call site for the full reasoning).
     expect(options.timeout).toBe(30_000);
+  });
+
+  it('refuses deletion when only a saved volunteer program exists and does not clean up', async () => {
+    mocks.attachmentFindMany.mockResolvedValue([{ fileKey: 'ut_keep' }]);
+    mocks.programFindUnique.mockResolvedValue({ id: 'program_1' });
+
+    await expect(deleteEvent('event_program')).resolves.toEqual({
+      ok: false,
+      code: 'volunteer_records',
+      message: expect.stringMatching(/volunteer program records are preserved/i),
+    });
+
+    expect(mocks.eventDelete).not.toHaveBeenCalled();
+    expect(mocks.deleteUploadThingFiles).not.toHaveBeenCalled();
+    expect(mocks.revalidatePath).not.toHaveBeenCalled();
+    expect(mocks.revalidateTag).not.toHaveBeenCalled();
+  });
+
+  it.each([
+    ['profile', 'profileFindFirst'],
+    ['version', 'versionFindFirst'],
+    ['acceptance', 'acceptanceFindFirst'],
+    ['grant', 'grantFindFirst'],
+  ] as const)(
+    'refuses deletion when a volunteer %s row exists',
+    async (_label, mockName) => {
+      mocks[mockName].mockResolvedValue({ id: 'row_1' });
+
+      const result = await deleteEvent('event_rows');
+
+      expect(result.ok).toBe(false);
+      expect(mocks.eventDelete).not.toHaveBeenCalled();
+      expect(mocks.deleteUploadThingFiles).not.toHaveBeenCalled();
+      expect(mocks.revalidatePath).not.toHaveBeenCalled();
+    },
+  );
+
+  it('treats a volunteer foreign-key race as a refusal and skips provider cleanup', async () => {
+    mocks.attachmentFindMany.mockResolvedValue([{ fileKey: 'ut_race' }]);
+    mocks.eventDelete.mockRejectedValue(
+      foreignKeyError('VolunteerProfile_eventId_fkey (index)'),
+    );
+
+    await expect(deleteEvent('event_race')).resolves.toMatchObject({
+      ok: false,
+      code: 'volunteer_records',
+    });
+
+    expect(mocks.deleteUploadThingFiles).not.toHaveBeenCalled();
+    expect(mocks.revalidatePath).not.toHaveBeenCalled();
+    expect(mocks.revalidateTag).not.toHaveBeenCalled();
+  });
+
+  it('does not describe an unrelated foreign-key failure as a volunteer refusal', async () => {
+    mocks.attachmentFindMany.mockResolvedValue([{ fileKey: 'ut_other' }]);
+    mocks.eventDelete.mockRejectedValue(
+      foreignKeyError('Registration_eventId_fkey (index)'),
+    );
+    const errorSpy = vi.spyOn(console, 'error').mockImplementation(() => undefined);
+
+    await expect(deleteEvent('event_other_fk')).rejects.toThrow(
+      'Failed to delete event.',
+    );
+
+    expect(mocks.deleteUploadThingFiles).not.toHaveBeenCalled();
+    expect(mocks.revalidatePath).not.toHaveBeenCalled();
+    expect(mocks.revalidateTag).not.toHaveBeenCalled();
+    expect(errorSpy.mock.calls.join('\n')).toMatch(/unrelated foreign key/i);
+    expect(errorSpy.mock.calls.join('\n')).not.toMatch(
+      /volunteer program records are preserved/i,
+    );
+    errorSpy.mockRestore();
   });
 });

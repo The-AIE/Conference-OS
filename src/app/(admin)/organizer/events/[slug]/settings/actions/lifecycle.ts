@@ -4,6 +4,7 @@
  * Copyright (c) 2026 Mark R. Hinkle
  * SPDX-License-Identifier: AGPL-3.0-or-later
  */
+import { Prisma, type EventVisibility } from "@prisma/client";
 import { requireAdmin } from "@/lib/auth";
 import { prisma } from "@/lib/db";
 import { stripe } from "@/lib/stripe";
@@ -11,11 +12,90 @@ import { createLogger } from "@/lib/logger";
 import { withSerializableRetry } from "@/lib/prisma-retry";
 import { deleteUploadThingFiles } from "@/lib/uploadthing-cleanup";
 import { revalidatePath } from "next/cache";
-import type { EventVisibility } from "@prisma/client";
 import { hashEventAccessPassword } from "@/lib/event-access";
 import { invalidatePublicTicketRemainingCounts } from '@/lib/public-ticket-remaining-cache';
 
-export async function deleteEvent(eventId: string) {
+const log = createLogger('event-settings-actions');
+
+/**
+ * Volunteer program, profile, waiver, and grant rows use onDelete: Restrict.
+ * A saved config alone is enough. Disabling the program does not lift this.
+ */
+const VOLUNTEER_RECORDS_BLOCK_DELETE =
+  'This event cannot be deleted because volunteer program records are preserved. A saved program, profile, waiver version, acceptance, or benefit grant stays with the event. Disabling applications does not remove those records.';
+
+const VOLUNTEER_FK_MARKERS = [
+  'VolunteerProgram',
+  'VolunteerProfile',
+  'VolunteerWaiverVersion',
+  'VolunteerWaiverAcceptance',
+  'VolunteerBenefitGrant',
+] as const;
+
+export type DeleteEventResult =
+  | { ok: true }
+  | { ok: false; code: 'volunteer_records'; message: string };
+
+/** Thrown inside the delete transaction so Prisma rolls the transaction back. */
+class VolunteerRecordsPreventDeletion extends Error {
+  readonly code = 'volunteer_records' as const;
+
+  constructor() {
+    super(VOLUNTEER_RECORDS_BLOCK_DELETE);
+    this.name = 'VolunteerRecordsPreventDeletion';
+  }
+}
+
+function foreignKeyText(error: unknown): string | null {
+  if (!(error instanceof Prisma.PrismaClientKnownRequestError)) return null;
+  if (error.code !== 'P2003') return null;
+  const chunks: string[] = [error.message];
+  const meta = error.meta;
+  if (meta && typeof meta === 'object') {
+    for (const value of Object.values(meta)) {
+      if (typeof value === 'string') chunks.push(value);
+      else if (Array.isArray(value)) chunks.push(value.map((part) => String(part)).join(' '));
+    }
+  }
+  return chunks.join(' ');
+}
+
+function isVolunteerForeignKeyViolation(error: unknown): boolean {
+  const text = foreignKeyText(error);
+  if (text === null) return false;
+  return VOLUNTEER_FK_MARKERS.some((marker) => text.includes(marker));
+}
+
+async function eventHasPreservedVolunteerRecords(
+  tx: Prisma.TransactionClient,
+  eventId: string,
+): Promise<boolean> {
+  const [program, profile, version, acceptance, grant] = await Promise.all([
+    tx.volunteerProgram.findUnique({
+      where: { eventId },
+      select: { id: true },
+    }),
+    tx.volunteerProfile.findFirst({
+      where: { eventId },
+      select: { id: true },
+    }),
+    tx.volunteerWaiverVersion.findFirst({
+      where: { eventId },
+      select: { id: true },
+    }),
+    tx.volunteerWaiverAcceptance.findFirst({
+      where: { eventId },
+      select: { id: true },
+    }),
+    tx.volunteerBenefitGrant.findFirst({
+      where: { profile: { eventId } },
+      select: { id: true },
+    }),
+  ]);
+  return Boolean(program || profile || version || acceptance || grant);
+}
+
+export async function deleteEvent(eventId: string): Promise<DeleteEventResult> {
   await requireAdmin();
 
   // Collect every attachment's fileKey across every task under every
@@ -57,25 +137,64 @@ export async function deleteEvent(eventId: string) {
   // cascade-delete row count, not waiting for a pool connection, so widening
   // that knob would not help and would only delay surfacing a real pool-
   // exhaustion problem.
-  const fileKeys = await withSerializableRetry(
-    async (tx) => {
-      const attachments = await tx.projectTaskAttachment.findMany({
-        where: { task: { eventId } },
-        select: { fileKey: true },
-      });
-      await tx.event.delete({ where: { id: eventId } });
-      return attachments.map((a) => a.fileKey);
-    },
-    { timeout: 30_000 }
-  );
+  //
+  // Volunteer program rows Restrict event deletion, including a saved
+  // config with no applicants. Detect them in this same transaction. A
+  // concurrent insert still fails the foreign key; that path rolls back and
+  // must not clean provider files or invalidate caches. An unrelated foreign
+  // key is a generic failure, not a volunteer-specific claim.
+  let fileKeys: Array<string | null>;
+  try {
+    fileKeys = await withSerializableRetry(
+      async (tx) => {
+        if (await eventHasPreservedVolunteerRecords(tx, eventId)) {
+          throw new VolunteerRecordsPreventDeletion();
+        }
+        const attachments = await tx.projectTaskAttachment.findMany({
+          where: { task: { eventId } },
+          select: { fileKey: true },
+        });
+        try {
+          await tx.event.delete({ where: { id: eventId } });
+        } catch (error) {
+          if (isVolunteerForeignKeyViolation(error)) {
+            throw new VolunteerRecordsPreventDeletion();
+          }
+          if (foreignKeyText(error) !== null) {
+            log.error(
+              'deleteEvent rolled back on an unrelated foreign key',
+              error,
+              { eventId },
+            );
+            throw new Error('Failed to delete event.');
+          }
+          throw error;
+        }
+        return attachments.map((a) => a.fileKey);
+      },
+      { timeout: 30_000 },
+    );
+  } catch (error) {
+    if (error instanceof VolunteerRecordsPreventDeletion) {
+      return {
+        ok: false,
+        code: 'volunteer_records',
+        message: VOLUNTEER_RECORDS_BLOCK_DELETE,
+      };
+    }
+    throw error;
+  }
 
   // Attachment rows were cascade-deleted with the event; delete the
   // provider copies too. Best-effort with logged failure (never blocks the
   // event delete, which has already committed) — see uploadthing-cleanup.ts.
+  // Reached only after the transaction commits. A refused delete returns
+  // above and must not remove provider files.
   await deleteUploadThingFiles(fileKeys).catch(() => undefined);
 
   invalidatePublicTicketRemainingCounts();
   revalidatePath('/organizer/events');
+  return { ok: true };
 }
 
 async function sweepOpenDemoCheckoutSessions(eventId: string) {
