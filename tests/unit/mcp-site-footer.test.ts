@@ -158,14 +158,14 @@ function column(label: string, links: Array<Record<string, unknown>>) {
 
 const VALID_COLUMNS = [
   column('Conference', [
-    { label: 'Meetups', href: 'https://allthingsai.org/meetups', external: false },
+    { label: 'Meetups', href: 'https://example.org/meetups', external: false },
     { label: 'About', href: '/about', visible: false },
   ]),
   column('Connect', [
-    { label: 'Email', href: 'mailto:info@allthingsai.org' },
+    { label: 'Email', href: 'mailto:info@example.org' },
     {
       label: 'LinkedIn',
-      href: 'https://www.linkedin.com/company/all-things-ai-live/',
+      href: 'https://www.linkedin.com/company/example-conf/',
       external: true,
     },
   ]),
@@ -437,7 +437,7 @@ describe('update_site_footer (#2283)', () => {
     expect(result.columns[0]?.links.map((link) => link.label)).toEqual(['Meetups', 'About']);
     expect(result.columns[0]?.links[0]).toEqual(
       expect.objectContaining({
-        href: 'https://allthingsai.org/meetups',
+        href: 'https://example.org/meetups',
         external: false,
         visible: true,
       })

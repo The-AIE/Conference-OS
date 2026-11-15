@@ -56,9 +56,9 @@ describe('saveSiteAnnouncement', () => {
     const result = await saveSiteAnnouncement({
       ...EMPTY_SITE_ANNOUNCEMENT,
       enabled: true,
-      headline: 'All Things AI 2027',
+      headline: 'Example Conf 2027',
     });
-    expect(result).toMatchObject({ ok: true, announcement: { enabled: true, headline: 'All Things AI 2027' } });
+    expect(result).toMatchObject({ ok: true, announcement: { enabled: true, headline: 'Example Conf 2027' } });
     expect(mocks.upsert).toHaveBeenCalledOnce();
     expect(mocks.auditCreate).toHaveBeenCalledWith({
       data: expect.objectContaining({ actorType: 'HUMAN', actorId: 'user_1', action: 'UPDATE_SITE_ANNOUNCEMENT' }),

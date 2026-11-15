@@ -190,7 +190,7 @@ describe('getSiteFooterOverride null-vs-rows contract (#2282)', () => {
       {
         id: 'later',
         label: '2026 Conference',
-        href: '/events/all-things-ai-2026',
+        href: '/events/example-conf-2026',
         visible: true,
         external: false,
         order: 1,
@@ -198,8 +198,8 @@ describe('getSiteFooterOverride null-vs-rows contract (#2282)', () => {
       },
       {
         id: 'sooner',
-        label: 'All Things AI 2027',
-        href: 'https://allthingsai.org/conference',
+        label: 'Example Conf 2027',
+        href: 'https://example.org/conference',
         visible: true,
         external: false,
         order: 0,
@@ -208,7 +208,7 @@ describe('getSiteFooterOverride null-vs-rows contract (#2282)', () => {
       {
         id: 'meetups',
         label: 'Meetups',
-        href: 'https://allthingsai.org/meetups',
+        href: 'https://example.org/meetups',
         visible: true,
         external: false,
         order: 0,
@@ -220,14 +220,14 @@ describe('getSiteFooterOverride null-vs-rows contract (#2282)', () => {
       {
         label: 'Conference',
         children: [
-          { href: 'https://allthingsai.org/conference', label: 'All Things AI 2027' },
-          { href: '/events/all-things-ai-2026', label: '2026 Conference' },
+          { href: 'https://example.org/conference', label: 'Example Conf 2027' },
+          { href: '/events/example-conf-2026', label: '2026 Conference' },
         ],
       },
       {
         label: 'Community',
         children: [
-          { href: 'https://allthingsai.org/meetups', label: 'Meetups' },
+          { href: 'https://example.org/meetups', label: 'Meetups' },
         ],
       },
     ]);
@@ -241,7 +241,7 @@ describe('getSiteFooterOverride null-vs-rows contract (#2282)', () => {
       {
         id: 'privacy',
         label: 'Privacy Policy',
-        href: 'https://allthingsai.org/privacy-policy',
+        href: 'https://example.org/privacy-policy',
         visible: true,
         external: false,
         order: 1,
@@ -250,7 +250,7 @@ describe('getSiteFooterOverride null-vs-rows contract (#2282)', () => {
       {
         id: 'conduct',
         label: 'Code of Conduct',
-        href: 'https://allthingsai.org/code-of-conduct',
+        href: 'https://example.org/code-of-conduct',
         visible: true,
         external: false,
         order: 0,
@@ -258,8 +258,8 @@ describe('getSiteFooterOverride null-vs-rows contract (#2282)', () => {
       },
     ]);
     await expect(getSiteFooterLegalOverride()).resolves.toEqual([
-      { href: 'https://allthingsai.org/code-of-conduct', label: 'Code of Conduct' },
-      { href: 'https://allthingsai.org/privacy-policy', label: 'Privacy Policy' },
+      { href: 'https://example.org/code-of-conduct', label: 'Code of Conduct' },
+      { href: 'https://example.org/privacy-policy', label: 'Privacy Policy' },
     ]);
   });
 });
