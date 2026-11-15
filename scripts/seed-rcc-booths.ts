@@ -75,6 +75,11 @@ import path from 'node:path';
 import { fileURLToPath } from 'node:url';
 import { Prisma } from '@prisma/client';
 import { createPrismaClient } from '@/lib/prisma-factory';
+import {
+  DISPOSABLE_STAMP_HINT,
+  overriddenByDisposableStamp,
+  type DisposableStampClient,
+} from '@/lib/disposable-database-stamp';
 import { isProductionDatabaseHost } from './database-env-guard.mjs';
 import { makeSeedBatch } from './seed-batch';
 import { isMainModule } from './lib/is-main.mjs';
@@ -121,7 +126,7 @@ function jsonWrite(value: unknown): Prisma.InputJsonValue | typeof Prisma.JsonNu
   return value as Prisma.InputJsonValue;
 }
 
-function parseArgs(argv: string[]) {
+function parseArgs(argv: readonly string[]) {
   const apply = argv.includes('--apply');
   const iKnowThisIsProduction = argv.includes('--i-know-this-is-production');
   const eventSlug = eventSlugFromArgv(argv);
@@ -130,54 +135,95 @@ function parseArgs(argv: string[]) {
   return { apply, iKnowThisIsProduction, eventSlug, venueName };
 }
 
-async function main() {
-  const { apply, iKnowThisIsProduction, eventSlug, venueName } = parseArgs(process.argv.slice(2));
+type RccPrisma = ReturnType<typeof createPrismaClient>;
 
+/** Injected inputs for unit tests. Defaults preserve the CLI. */
+export type RunSeedRccBoothsOptions = {
+  argv?: readonly string[];
+  env?: Record<string, string | undefined>;
+  createPrisma?: () => RccPrisma;
+  log?: (message: string) => void;
+  error?: (message: string) => void;
+};
+
+/**
+ * Seed RCC booth inventory for one event.
+ *
+ * Returns the process exit code. The CLI assigns a non-zero code to
+ * `process.exitCode`. A client is constructed only once this run needs one,
+ * and any client created is disconnected on the way out.
+ */
+export async function runSeedRccBooths(
+  options: RunSeedRccBoothsOptions = {},
+): Promise<number> {
+  const argv = options.argv ?? process.argv.slice(2);
+  const env = options.env ?? process.env;
+  const log = options.log ?? ((message: string) => console.log(message));
+  const error = options.error ?? ((message: string) => console.error(message));
+  const { apply, iKnowThisIsProduction, eventSlug, venueName } = parseArgs(argv);
+  const databaseUrl = env.DATABASE_URL;
+  const createPrisma = options.createPrisma ?? (() => createPrismaClient(databaseUrl));
+  let client: RccPrisma | null = null;
+  let exitCode = 0;
+
+  try {
   let host = '';
   try {
-    host = new URL(process.env.DATABASE_URL || '').hostname;
+    host = new URL(databaseUrl || '').hostname;
   } catch {
     // let Prisma surface the connection error below
   }
   const seedBatch = makeSeedBatch('seed-rcc-booths');
-  console.log(`Target DB host: ${host || '(unknown — check DATABASE_URL)'}`);
-  console.log(`Target event:   ${eventSlug}`);
-  console.log(`Target venue:   ${venueName}`);
-  console.log(apply ? 'Mode: APPLY (writes enabled)' : 'Mode: DRY RUN (no writes — pass --apply to write)');
-  console.log(
+  log(`Target DB host: ${host || '(unknown — check DATABASE_URL)'}`);
+  log(`Target event:   ${eventSlug}`);
+  log(`Target venue:   ${venueName}`);
+  log(apply ? 'Mode: APPLY (writes enabled)' : 'Mode: DRY RUN (no writes — pass --apply to write)');
+  log(
     `seedBatch: ${seedBatch} (this script does not stamp Event/Session/SessionSpeaker/TicketType/Sponsor/FaqItem)`
   );
-  console.log('');
+  log('');
 
-  if (apply && isProductionDatabaseHost(process.env.DATABASE_URL) && !iKnowThisIsProduction) {
-    console.error(
-      `🛑 DATABASE_URL resolves to the protected production host (${host}). Refusing to --apply ` +
-        'without --i-know-this-is-production. This is intentional — see the PR for #287: pulling ' +
-        'production credentials into a shared local env is avoided by default; pass this flag only ' +
-        'when you deliberately sourced a real production DATABASE_URL for this one run.'
+  if (apply && isProductionDatabaseHost(databaseUrl) && !iKnowThisIsProduction) {
+    // The helper calls this factory only after the target is eligible.
+    // A protected, malformed, ambiguous, null-target, or hostaddr URL
+    // returns before the factory, and the helper does not disconnect.
+    const allowed = await overriddenByDisposableStamp(
+      databaseUrl,
+      () => {
+        if (!client) client = createPrisma();
+        return client as unknown as DisposableStampClient;
+      },
+      log,
     );
-    process.exitCode = 1;
-    return;
+    if (!allowed) {
+      error(
+        `🛑 DATABASE_URL resolves to the protected production host (${host}). Refusing to --apply ` +
+          'without --i-know-this-is-production. This is intentional — see the PR for #287: pulling ' +
+          'production credentials into a shared local env is avoided by default; pass this flag only ' +
+          'when you deliberately sourced a real production DATABASE_URL for this one run.\n' +
+          DISPOSABLE_STAMP_HINT,
+      );
+      return 1;
+    }
   }
 
   const csvText = fs.readFileSync(CSV_PATH, 'utf-8');
   const { rows, malformed } = parseRccBoothCsv(csvText);
 
   if (malformed.length > 0) {
-    console.error(`🛑 ${malformed.length} malformed row(s) in ${CSV_PATH}:`);
+    error(`🛑 ${malformed.length} malformed row(s) in ${CSV_PATH}:`);
     for (const m of malformed) {
-      console.error(`   line ${m.lineNumber}: ${m.reason}`);
+      error(`   line ${m.lineNumber}: ${m.reason}`);
     }
-    console.error('Aborting — fix the CSV before seeding.');
-    process.exitCode = 1;
-    return;
+    error('Aborting — fix the CSV before seeding.');
+    return 1;
   }
 
   const active = activeRccBoothRows(rows);
   const retired = retiredRccBoothRows(rows);
-  console.log(`Parsed ${rows.length} booths from CSV: ${active.length} active, ${retired.length} retired.`);
+  log(`Parsed ${rows.length} booths from CSV: ${active.length} active, ${retired.length} retired.`);
   if (retired.length > 0) {
-    console.log(
+    log(
       `  Retired (VenueBooth.archived + BoothSpace RETIRED): ${retired.map((r) => r.boothNumber).join(', ')}`
     );
   }
@@ -185,49 +231,44 @@ async function main() {
   const byFloor = groupRccBoothsByFloor(rows);
   for (const floor of byFloor.keys()) {
     if (!FLOOR_LAYOUTS[floor]) {
-      console.error(`🛑 No known layout mapping for floor ${floor}. Aborting.`);
-      process.exitCode = 1;
-      return;
+      error(`🛑 No known layout mapping for floor ${floor}. Aborting.`);
+      return 1;
     }
   }
 
-  const prisma = createPrismaClient();
-  try {
+  if (!client) client = createPrisma();
+  const prisma = client;
     const event = await prisma.event.findUnique({
       where: { slug: eventSlug },
       select: { id: true, name: true, venueId: true },
     });
     if (!event) {
-      console.error(`🛑 Event "${eventSlug}" not found. Aborting.`);
-      process.exitCode = 1;
-      return;
+      error(`🛑 Event "${eventSlug}" not found. Aborting.`);
+      return 1;
     }
     if (!event.venueId) {
-      console.error(
+      error(
         `🛑 Event "${eventSlug}" has no venue assigned. Assign a venue named "${venueName}" ` +
           'before seeding booths.'
       );
-      process.exitCode = 1;
-      return;
+      return 1;
     }
 
     const venue = await prisma.venue.findUnique({ where: { id: event.venueId } });
     if (!venue) {
-      console.error(`🛑 Venue ${event.venueId} not found. Aborting.`);
-      process.exitCode = 1;
-      return;
+      error(`🛑 Venue ${event.venueId} not found. Aborting.`);
+      return 1;
     }
     if (venue.name.trim().toLowerCase() !== venueName.trim().toLowerCase()) {
-      console.error(
+      error(
         `🛑 Event "${eventSlug}"'s venue is "${venue.name}", not "${venueName}". Refusing to seed RCC ` +
           'booth data onto an unrelated venue. Pass --venue-name=<actual name> only if you deliberately ' +
           'want that (e.g. testing against a differently-named venue row).'
       );
-      process.exitCode = 1;
-      return;
+      return 1;
     }
-    console.log(`Event: ${event.name} (${event.id}) — venue: ${venue.name} (${venue.id})`);
-    console.log('');
+    log(`Event: ${event.name} (${event.id}) — venue: ${venue.name} (${venue.id})`);
+    log('');
 
     let layoutsCreated = 0;
     let layoutsReused = 0;
@@ -243,7 +284,7 @@ async function main() {
       const layoutSpec = FLOOR_LAYOUTS[floor]!;
       const activeOnFloor = floorRows.filter((r) => r.status === 'active').length;
       const retiredOnFloor = floorRows.length - activeOnFloor;
-      console.log(
+      log(
         `Floor ${floor} -> layout "${layoutSpec.name}" (${activeOnFloor} active, ${retiredOnFloor} retired)`
       );
 
@@ -252,7 +293,7 @@ async function main() {
       });
       if (layout) {
         layoutsReused += 1;
-        console.log(`  Layout "${layout.name}" already exists (${layout.id}) — reusing, not overwriting.`);
+        log(`  Layout "${layout.name}" already exists (${layout.id}) — reusing, not overwriting.`);
 
         // Fail loudly rather than silently mixing real RCC inventory with
         // an unrelated seed's placeholder booths on the same layout name
@@ -266,14 +307,13 @@ async function main() {
           .map((b) => b.boothNumber)
           .filter((n) => !csvBoothNumbers.has(n));
         if (foreign.length > 0) {
-          console.error(
+          error(
             `🛑 Layout "${layout.name}" (${layout.id}) already has ${foreign.length} venue booth(s) ` +
               `not in this CSV: ${foreign.slice(0, 10).join(', ')}${foreign.length > 10 ? ', …' : ''}. ` +
               'Refusing to mix real RCC inventory with unrelated/placeholder booths on the same layout ' +
               '— resolve the collision manually (e.g. remove the placeholder rows) before re-running.'
           );
-          process.exitCode = 1;
-          return;
+          return 1;
         }
       } else {
         layoutsCreated += 1;
@@ -286,9 +326,9 @@ async function main() {
               displayOrder: floor,
             },
           });
-          console.log(`  Created layout "${layout.name}" (${layout.id}).`);
+          log(`  Created layout "${layout.name}" (${layout.id}).`);
         } else {
-          console.log(`  Would create layout "${layoutSpec.name}" (floorPlanUrl: ${layoutSpec.floorPlanUrl}).`);
+          log(`  Would create layout "${layoutSpec.name}" (floorPlanUrl: ${layoutSpec.floorPlanUrl}).`);
         }
       }
 
@@ -323,7 +363,7 @@ async function main() {
               },
             });
           } else {
-            console.log(
+            log(
               `    Would create VenueBooth #${row.boothNumber} (displayOrder ${displayOrder}` +
                 `${desired.archived ? ', archived' : ''}).`
             );
@@ -341,7 +381,7 @@ async function main() {
               },
             });
           } else {
-            console.log(
+            log(
               `    Would update VenueBooth #${row.boothNumber}` +
                 `${desired.archived ? ' (archived)' : ''}.`
             );
@@ -380,7 +420,7 @@ async function main() {
               },
             });
           } else if (!apply) {
-            console.log(
+            log(
               `    Would create BoothSpace #${row.boothNumber} on ${eventSlug}` +
                 ` (${desired.boothSpaceStatus}).`
             );
@@ -401,12 +441,12 @@ async function main() {
             boothSpacesUpdated += retirement.updated;
             for (const conflict of retirement.conflicts) {
               boothSpaceConflicts.push(conflict);
-              console.error(
+              error(
                 `    🛑 CONFLICT: BoothSpace #${conflict.boothNumber} left unchanged — ${conflict.reason}`
               );
             }
             if (retirement.exitCode) {
-              process.exitCode = retirement.exitCode;
+              exitCode = retirement.exitCode;
             }
           } else if (apply && existingBoothSpace) {
             boothSpacesUpdated += 1;
@@ -422,7 +462,7 @@ async function main() {
           } else {
             boothSpacesUpdated += 1;
             if (!apply) {
-              console.log(
+              log(
                 `    Would update BoothSpace #${row.boothNumber}` +
                   `${spaceDecision.status ? ` → ${spaceDecision.status}` : ''}.`
               );
@@ -433,7 +473,7 @@ async function main() {
             boothNumber: row.boothNumber,
             reason: spaceDecision.reason,
           });
-          console.error(
+          error(
             `    🛑 CONFLICT: BoothSpace #${row.boothNumber} left unchanged — ${spaceDecision.reason}`
           );
         } else {
@@ -442,14 +482,14 @@ async function main() {
       }
     }
 
-    console.log('');
-    console.log('Summary:');
-    console.log(`  VenueBoothLayout: ${layoutsCreated} ${apply ? 'created' : 'to create'}, ${layoutsReused} reused`);
-    console.log(
+    log('');
+    log('Summary:');
+    log(`  VenueBoothLayout: ${layoutsCreated} ${apply ? 'created' : 'to create'}, ${layoutsReused} reused`);
+    log(
       `  VenueBooth:       ${venueBoothsCreated} ${apply ? 'created' : 'to create'}, ` +
         `${venueBoothsUpdated} ${apply ? 'updated' : 'to update'}, ${venueBoothsReused} reused`
     );
-    console.log(
+    log(
       `  BoothSpace:       ${boothSpacesCreated} ${apply ? 'created' : 'to create'}, ` +
         `${boothSpacesUpdated} ${apply ? 'updated' : 'to update'}, ${boothSpacesReused} reused` +
         (boothSpaceConflicts.length > 0
@@ -457,33 +497,38 @@ async function main() {
           : '')
     );
     if (boothSpaceConflicts.length > 0) {
-      console.error('');
-      console.error(
+      error('');
+      error(
         `🛑 ${boothSpaceConflicts.length} BoothSpace row(s) were not changed because they are ` +
           'HELD/ASSIGNED or still linked to a sponsor. Resolve those assignments manually, then re-run:'
       );
       for (const conflict of boothSpaceConflicts) {
-        console.error(`   #${conflict.boothNumber}: ${conflict.reason}`);
+        error(`   #${conflict.boothNumber}: ${conflict.reason}`);
       }
       if (apply) {
-        process.exitCode = 1;
+        exitCode = 1;
       }
     }
     if (!apply) {
-      console.log('\nDry run only — re-run with --apply to write.');
+      log('\nDry run only — re-run with --apply to write.');
     } else if (boothSpaceConflicts.length === 0) {
-      console.log('\n✅ Done.');
+      log('\n✅ Done.');
     } else {
-      console.error('\nApplied non-conflicted rows; conflicted rows were left unchanged.');
+      error('\nApplied non-conflicted rows; conflicted rows were left unchanged.');
     }
+    return exitCode;
   } finally {
-    await prisma.$disconnect();
+    if (client) await client.$disconnect();
   }
 }
 
 if (isMainModule(import.meta.url)) {
-  main().catch((err) => {
-    console.error('❌ Seed failed:', err instanceof Error ? err.message : err);
-    process.exitCode = 1;
-  });
+  runSeedRccBooths()
+    .then((code) => {
+      if (code !== 0) process.exitCode = code;
+    })
+    .catch((err) => {
+      console.error('❌ Seed failed:', err instanceof Error ? err.message : err);
+      process.exitCode = 1;
+    });
 }

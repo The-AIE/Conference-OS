@@ -10,7 +10,8 @@
  *   npx tsx scripts/seed-homepage-sections.ts <orgSlug> <order.json>
  *   npx tsx scripts/seed-homepage-sections.ts <orgSlug> <order.json> --apply
  *
- * Both modes require a proven nonproduction DATABASE_URL. `--apply` is the
+ * Both modes require a proven nonproduction DATABASE_URL, or a matching
+ * disposable stamp on a target the helper accepts. `--apply` is the
  * only mutation switch; force/bypass flags never authorize Production.
  */
 
@@ -32,6 +33,11 @@ import {
   isHomepageSectionType,
   type HomepageSectionType,
 } from '@/lib/homepage-section-types';
+import {
+  DISPOSABLE_STAMP_HINT,
+  overriddenByDisposableStamp,
+  type DisposableStampClient,
+} from '@/lib/disposable-database-stamp';
 import { createPrismaClient } from '@/lib/prisma-factory';
 import { slugify } from '@/lib/slug';
 import { HOMEPAGE_ADMIN_MAX_ROWS } from '@/app/(admin)/organizer/organization/homepage/homepage-order-core';
@@ -130,6 +136,10 @@ export interface HomepageSeedRunOptions {
   createDatabase?: (databaseUrl: string) => HomepageSeedDatabase;
   writeReceipt?: (json: string) => void | Promise<void>;
   writeFallbackReceipt?: (json: string) => void | Promise<void>;
+  /** Receives the stamp helper's existing proceeding line. */
+  log?: (line: string) => void;
+  /** Receives database-target refusals, including DISPOSABLE_STAMP_HINT. */
+  error?: (line: string) => void;
   registry?: {
     getSchema: ConfigSchemaLookup;
     parseConfig: ConfigParser;
@@ -203,7 +213,9 @@ function usage(): string {
     'Usage:',
     '  npx tsx scripts/seed-homepage-sections.ts <orgSlug> <order.json> [--apply]',
     '',
-    'Default: dry-run. Both modes require a proven nonproduction DATABASE_URL.',
+    'Default: dry-run. Both modes require a proven nonproduction DATABASE_URL,',
+    'or a matching disposable stamp on an eligible dev target.',
+    'Force flags never authorize a protected or production host.',
   ].join('\n');
 }
 
@@ -749,6 +761,24 @@ export async function run(options: HomepageSeedRunOptions = {}): Promise<number>
   const writeReceipt = options.writeReceipt ?? defaultWriteReceipt;
   const writeFallbackReceipt =
     options.writeFallbackReceipt ?? defaultWriteFallbackReceipt;
+  const reportLine = options.log ?? ((line: string) => {
+    console.log(line);
+  });
+  const reportError = options.error ?? ((line: string) => {
+    console.error(line);
+  });
+  let database: HomepageSeedDatabase | undefined;
+  let disconnected = false;
+  const disconnectDatabase = async (): Promise<boolean> => {
+    if (!database || disconnected) return false;
+    disconnected = true;
+    try {
+      await database.$disconnect();
+      return false;
+    } catch {
+      return true;
+    }
+  };
   let bytes = options.manifestBytes ?? new Uint8Array();
   let digest = manifestSha256(bytes);
   let applyRequested = argv.includes('--apply');
@@ -766,14 +796,27 @@ export async function run(options: HomepageSeedRunOptions = {}): Promise<number>
     const rows = parseManifest(bytes, registry);
 
     const databaseUrl = env.DATABASE_URL;
-    if (!databaseUrl?.trim() || isProductionDatabaseHost(databaseUrl)) {
-      throw new Refusal('database-target');
-    }
-
     const createDatabase =
       options.createDatabase ??
       ((url: string) => createPrismaClient(url) as unknown as HomepageSeedDatabase);
-    const database = createDatabase(databaseUrl);
+    if (!databaseUrl?.trim() || isProductionDatabaseHost(databaseUrl)) {
+      // The helper calls this factory only after the target is eligible.
+      // A protected, malformed, ambiguous, null-target, or hostaddr URL
+      // returns before the factory, and the helper does not disconnect.
+      const allowed = await overriddenByDisposableStamp(
+        databaseUrl,
+        () => {
+          if (!database) database = createDatabase(databaseUrl ?? '');
+          return database as unknown as DisposableStampClient;
+        },
+        reportLine,
+      );
+      if (!allowed) {
+        reportError(`database-target\n${DISPOSABLE_STAMP_HINT}`);
+        throw new Refusal('database-target');
+      }
+    }
+    if (!database) database = createDatabase(databaseUrl as string);
     let organization: OrganizationRow;
     let mutationPerformed = false;
     try {
@@ -808,21 +851,21 @@ export async function run(options: HomepageSeedRunOptions = {}): Promise<number>
       );
       exitCode = 1;
     } finally {
-      try {
-        await database.$disconnect();
-      } catch {
+      if (await disconnectDatabase()) {
         receipt = receiptFor(digest, applyRequested, mutationPerformed, 'failed', plan);
         exitCode = 1;
       }
     }
   } catch (error) {
+    const disconnectFailed = await disconnectDatabase();
     receipt = receiptFor(
       digest,
       applyRequested,
       false,
-      error instanceof Refusal ? 'refused' : 'failed',
+      disconnectFailed || !(error instanceof Refusal) ? 'failed' : 'refused',
       plan,
     );
+    exitCode = 1;
   }
 
   const emitted = await emitReceipt(receipt!, writeReceipt, writeFallbackReceipt);
