@@ -14,6 +14,7 @@ const mocks = vi.hoisted(() => ({
   registrationUpdateMany: vi.fn(),
   groupOrderFindUnique: vi.fn(),
   groupOrderUpdate: vi.fn(),
+  groupOrderUpdateMany: vi.fn(),
   refundsCreate: vi.fn(),
   refundsRetrieve: vi.fn(),
   notifySlackRegistrationConfirmed: vi.fn(),
@@ -131,9 +132,52 @@ function matchesWhere(row: MemoryRow, where: unknown): boolean {
   return true;
 }
 
-function createInventoryMemory(seed: { registrations: MemoryRow[] }) {
+function createInventoryMemory(seed: {
+  registrations: MemoryRow[];
+  groupOrders?: MemoryRow[];
+}) {
   const registrations = seed.registrations.map((row) => ({ ...row }));
+  const groupOrders = seed.groupOrders?.map((row) => ({ ...row }));
+  const isolationLevels: string[] = [];
   let serialChain = Promise.resolve();
+
+  function groupOrderClient() {
+    if (!groupOrders) {
+      return {
+        findUnique: mocks.groupOrderFindUnique,
+        update: mocks.groupOrderUpdate,
+        updateMany: mocks.groupOrderUpdateMany,
+      };
+    }
+    return {
+      findUnique: async ({ where }: { where: { id: string } }) => {
+        const row = groupOrders.find((item) => item.id === where.id);
+        return row ? { ...row } : null;
+      },
+      update: async ({
+        where,
+        data,
+      }: {
+        where: { id: string };
+        data: MemoryRow;
+      }) => {
+        const row = groupOrders.find((item) => item.id === where.id);
+        if (!row) throw new Error(`group order ${where.id} not found`);
+        Object.assign(row, data);
+        return { ...row };
+      },
+      updateMany: async ({ where, data }: { where: unknown; data: MemoryRow }) => {
+        let count = 0;
+        for (const row of groupOrders) {
+          if (matchesWhere(row, where)) {
+            Object.assign(row, data);
+            count += 1;
+          }
+        }
+        return { count };
+      },
+    };
+  }
 
   function liveClient(countSource?: MemoryRow[]) {
     const sourceForCount = countSource ?? registrations;
@@ -168,10 +212,7 @@ function createInventoryMemory(seed: { registrations: MemoryRow[] }) {
           return { count };
         },
       },
-      groupOrder: {
-        findUnique: mocks.groupOrderFindUnique,
-        update: mocks.groupOrderUpdate,
-      },
+      groupOrder: groupOrderClient(),
       pendingRefund: {
         findUnique: mocks.pendingRefundFindUnique,
         updateMany: mocks.pendingRefundUpdateMany,
@@ -189,6 +230,7 @@ function createInventoryMemory(seed: { registrations: MemoryRow[] }) {
     operation: (tx: ReturnType<typeof liveClient>) => Promise<unknown>,
     options?: { isolationLevel?: string }
   ) {
+    isolationLevels.push(String(options?.isolationLevel ?? ''));
     if (options?.isolationLevel === 'Serializable') {
       let release = () => {};
       const gate = new Promise<void>((resolve) => {
@@ -211,7 +253,7 @@ function createInventoryMemory(seed: { registrations: MemoryRow[] }) {
     return operation(liveClient(snapshot));
   }
 
-  return { registrations, transaction };
+  return { registrations, groupOrders: groupOrders ?? null, transaction, isolationLevels };
 }
 
 beforeEach(() => {
@@ -223,6 +265,10 @@ beforeEach(() => {
   // tests that assert pending/failed outcomes override this per case. Stripe's
   // Refund carries a lifecycle `status` the handler must read (Codex #1583).
   mocks.refundsCreate.mockResolvedValue({ id: 're_test_1', status: 'succeeded' });
+  // First payment on an already-terminal row claims identity with updateMany.
+  // A missing count throws before the legacy refund key is chosen.
+  mocks.registrationUpdateMany.mockResolvedValue({ count: 1 });
+  mocks.groupOrderUpdateMany.mockResolvedValue({ count: 1 });
   // #1584 round-2: closeOutIfAlreadyResolved re-checks a 'pending' outcome
   // immediately. Default to "still pending, nothing changed" so existing
   // tests reflect realistic no-op behavior; the dedicated race tests below
@@ -289,6 +335,7 @@ beforeEach(() => {
         groupOrder: {
           findUnique: mocks.groupOrderFindUnique,
           update: mocks.groupOrderUpdate,
+          updateMany: mocks.groupOrderUpdateMany,
         },
         pendingRefund: {
           findUnique: mocks.pendingRefundFindUnique,
@@ -597,24 +644,19 @@ describe('Stripe inventory webhook', () => {
       ...pendingRegistration(),
       status: 'CANCELLED',
     });
-    mocks.registrationUpdate.mockResolvedValue({
-      id: 'registration-1',
-      eventId: 'event-1',
-      status: 'CANCELLED',
-      stripePaymentId: 'pi_test_1',
-      paidAmountCents: 12000,
-    });
+    mocks.registrationUpdateMany.mockResolvedValue({ count: 1 });
 
     const response = await POST(webhookRequest());
 
     expect(response.status).toBe(200);
-    expect(mocks.registrationUpdate).toHaveBeenCalledWith({
-      where: { id: 'registration-1' },
+    expect(mocks.registrationUpdateMany).toHaveBeenCalledWith({
+      where: { id: 'registration-1', stripePaymentId: null },
       data: {
         stripePaymentId: 'pi_test_1',
         paidAmountCents: 12000,
       },
     });
+    expect(mocks.registrationUpdate).not.toHaveBeenCalled();
   });
 
   it('does not oversell when a paid webhook arrives after inventory was reassigned', async () => {
@@ -777,24 +819,19 @@ describe('Stripe webhook demoMode backstop (#1464)', () => {
         event: { totalCapacity: 1, demoMode: true },
       })
     );
-    mocks.registrationUpdate.mockResolvedValue({
-      id: 'registration-1',
-      eventId: 'event-1',
-      status: 'CANCELLED',
-      stripePaymentId: 'pi_test_1',
-      paidAmountCents: 12000,
-    });
+    mocks.registrationUpdateMany.mockResolvedValue({ count: 1 });
 
     const response = await POST(webhookRequest());
 
     expect(response.status).toBe(200);
-    expect(mocks.registrationUpdate).toHaveBeenCalledWith({
-      where: { id: 'registration-1' },
+    expect(mocks.registrationUpdateMany).toHaveBeenCalledWith({
+      where: { id: 'registration-1', stripePaymentId: null },
       data: {
         stripePaymentId: 'pi_test_1',
         paidAmountCents: 12000,
       },
     });
+    expect(mocks.registrationUpdate).not.toHaveBeenCalled();
     expect(mocks.recordActivity).toHaveBeenCalledWith(
       expect.objectContaining({
         name: 'registration.captured_payment_rejected',
@@ -817,24 +854,19 @@ describe('Stripe webhook demoMode backstop (#1464)', () => {
         event: { totalCapacity: 1, demoMode: false },
       })
     );
-    mocks.registrationUpdate.mockResolvedValue({
-      id: 'registration-1',
-      eventId: 'event-1',
-      status: 'CANCELLED',
-      stripePaymentId: 'pi_test_1',
-      paidAmountCents: 12000,
-    });
+    mocks.registrationUpdateMany.mockResolvedValue({ count: 1 });
 
     const response = await POST(webhookRequest());
 
     expect(response.status).toBe(200);
-    expect(mocks.registrationUpdate).toHaveBeenCalledWith({
-      where: { id: 'registration-1' },
+    expect(mocks.registrationUpdateMany).toHaveBeenCalledWith({
+      where: { id: 'registration-1', stripePaymentId: null },
       data: {
         stripePaymentId: 'pi_test_1',
         paidAmountCents: 12000,
       },
     });
+    expect(mocks.registrationUpdate).not.toHaveBeenCalled();
   });
 
   it('reports a non-demo CANCELLED registration under a cause-neutral activity name, not falsely as demo_mode (round-3 review regression)', async () => {
@@ -848,13 +880,7 @@ describe('Stripe webhook demoMode backstop (#1464)', () => {
         event: { totalCapacity: 1, demoMode: false },
       })
     );
-    mocks.registrationUpdate.mockResolvedValue({
-      id: 'registration-1',
-      eventId: 'event-1',
-      status: 'CANCELLED',
-      stripePaymentId: 'pi_test_1',
-      paidAmountCents: 12000,
-    });
+    mocks.registrationUpdateMany.mockResolvedValue({ count: 1 });
 
     const response = await POST(webhookRequest());
 
@@ -1264,21 +1290,16 @@ describe('Stripe webhook demoMode backstop (#1464)', () => {
         event: { totalCapacity: 10, demoMode: false },
       })
     );
-    mocks.groupOrderUpdate.mockResolvedValue({
-      id: 'group-order-1',
-      eventId: 'event-1',
-      quantity: 2,
-      status: 'CANCELLED',
-      stripePaymentId: 'pi_group_1',
-    });
+    mocks.groupOrderUpdateMany.mockResolvedValue({ count: 1 });
 
     const response = await POST(webhookRequest());
 
     expect(response.status).toBe(200);
-    expect(mocks.groupOrderUpdate).toHaveBeenCalledWith({
-      where: { id: 'group-order-1' },
+    expect(mocks.groupOrderUpdateMany).toHaveBeenCalledWith({
+      where: { id: 'group-order-1', stripePaymentId: null },
       data: { stripePaymentId: 'pi_group_1' },
     });
+    expect(mocks.groupOrderUpdate).not.toHaveBeenCalled();
     expect(mocks.refundsCreate).toHaveBeenCalledWith(
       { payment_intent: 'pi_group_1' },
       { idempotencyKey: 'conference-os-refund-group-order-group-order-1' }
@@ -1346,5 +1367,935 @@ describe('Stripe webhook signature rejection (#1329)', () => {
     // never attempt to construct/verify the event.
     expect(mocks.constructEvent).not.toHaveBeenCalled();
     expect(mocks.registrationUpdate).not.toHaveBeenCalled();
+  });
+});
+
+/**
+ * Terminal-row payment identity (#2510).
+ *
+ * The no-PaymentIntent contract, read from confirmPaidRegistration /
+ * confirmPaidGroupOrder (not from refundCapturedPayment's unreachable
+ * fallback): a checkout.session.completed event with no PaymentIntent throws
+ * before runInventoryTransaction. Registrations return HTTP 500 ERR_API_004
+ * ("Failed to update registration") from the confirm catch. Group orders hit
+ * the route's outer catch and return HTTP 500 ERR_API_004 ("Internal server
+ * error"). Neither path updates a row, records activity, or calls
+ * refunds.create.
+ *
+ * A same-PaymentIntent retry whose session amount differs keeps both stored
+ * registration fields and the legacy keys. The differing amount is not written
+ * and is not a separate rejection. The CONFIRMED path is what rejects a
+ * different amount. Warn, error, and activity fields still describe the current
+ * session's validated amount.
+ *
+ * Concurrency uses a barrier inside the conditional identity updateMany.
+ * runInventoryTransactionWithClient passes
+ * Prisma.TransactionIsolationLevel.Serializable (inventory-core.ts, the
+ * $transaction options at the Serializable call). The fixture also requires
+ * exactly one updateMany whose predicate is stripePaymentId: null to win.
+ */
+const LEGACY_REGISTRATION_REFUND_KEY = 'conference-os-refund-registration-registration-1';
+const LEGACY_GROUP_REFUND_KEY = 'conference-os-refund-group-order-group-order-1';
+const LEGACY_REGISTRATION_ACTIVITY_KEY = 'registration.captured_payment_rejected:registration-1';
+const LEGACY_GROUP_ACTIVITY_KEY = 'registration.captured_payment_rejected:group:group-order-1';
+
+function registrationCompleted(paymentIntent: string, amountCents: number, sessionId: string) {
+  return {
+    type: 'checkout.session.completed',
+    data: {
+      object: {
+        id: sessionId,
+        payment_status: 'paid',
+        amount_total: amountCents,
+        payment_intent: paymentIntent,
+        metadata: { registrationId: 'registration-1', eventId: 'event-1' },
+      },
+    },
+  };
+}
+
+function groupCompleted(paymentIntent: string, amountCents: number, sessionId: string) {
+  return {
+    type: 'checkout.session.completed',
+    data: {
+      object: {
+        id: sessionId,
+        payment_status: 'paid',
+        amount_total: amountCents,
+        payment_intent: paymentIntent,
+        metadata: { groupOrderId: 'group-order-1', eventId: 'event-1' },
+      },
+    },
+  };
+}
+
+function cancelledRegistrationRow() {
+  return pendingRegistration({
+    status: 'CANCELLED',
+    stripePaymentId: null,
+    paidAmountCents: null,
+    event: { totalCapacity: 1, demoMode: false },
+  });
+}
+
+function terminalGroupOrder(status: 'CANCELLED' | 'EXPIRED') {
+  return pendingGroupOrder({
+    status,
+    stripePaymentId: null,
+    amountCents: 24000,
+    unitPriceCents: 12000,
+    event: { totalCapacity: 10, demoMode: false },
+  });
+}
+
+function refundCalls() {
+  return mocks.refundsCreate.mock.calls.map((call) => {
+    const params = call[0] as { payment_intent?: string };
+    const options = call[1] as { idempotencyKey?: string };
+    return {
+      paymentIntent: params.payment_intent ?? null,
+      idempotencyKey: options.idempotencyKey ?? null,
+    };
+  });
+}
+
+function rejectedActivities() {
+  return mocks.recordActivity.mock.calls
+    .map((call) => call[0] as { name?: string; idempotencyKey?: string; fields?: MemoryRow })
+    .filter((row) => row.name === 'registration.captured_payment_rejected');
+}
+
+function captureRejectedWarns() {
+  const spy = vi.spyOn(console, 'warn').mockImplementation(() => undefined);
+  return {
+    contexts(): MemoryRow[] {
+      const contexts: MemoryRow[] = [];
+      for (const args of spy.mock.calls) {
+        if (typeof args[0] !== 'string') continue;
+        try {
+          const entry = JSON.parse(args[0]) as { message?: string; context?: MemoryRow };
+          if (entry.message?.includes('Captured payment not confirmed') && entry.context) {
+            contexts.push(entry.context);
+          }
+        } catch {
+          // Not a structured log line.
+        }
+      }
+      return contexts;
+    },
+    restore() {
+      spy.mockRestore();
+    },
+  };
+}
+
+function captureRejectedErrors() {
+  const spy = vi.spyOn(console, 'error').mockImplementation(() => undefined);
+  return {
+    entries(): Array<{ message?: string; code?: string; context?: MemoryRow }> {
+      const entries: Array<{ message?: string; code?: string; context?: MemoryRow }> = [];
+      for (const args of spy.mock.calls) {
+        if (typeof args[0] !== 'string') continue;
+        try {
+          const entry = JSON.parse(args[0]) as {
+            message?: string;
+            code?: string;
+            context?: MemoryRow;
+          };
+          if (
+            entry.message?.includes('Captured payment not confirmed') &&
+            entry.message.includes('REFUND FAILED')
+          ) {
+            entries.push(entry);
+          }
+        } catch {
+          // Not a structured log line.
+        }
+      }
+      return entries;
+    },
+    restore() {
+      spy.mockRestore();
+    },
+  };
+}
+
+function restoreSucceededRefund() {
+  mocks.refundsCreate.mockReset();
+  mocks.refundsCreate.mockResolvedValue({ id: 're_test_1', status: 'succeeded' });
+}
+
+type IdentityClaim = { model: 'registration' | 'groupOrder'; count: number; paymentIntent: string };
+
+function createContendedIdentityMemory(seed: { registrations?: MemoryRow[]; groupOrders?: MemoryRow[] }) {
+  const registrations = (seed.registrations ?? []).map((row) => ({ ...row }));
+  const groupOrders = (seed.groupOrders ?? []).map((row) => ({ ...row }));
+  const identityClaims: IdentityClaim[] = [];
+  const isolationLevels: string[] = [];
+  let waiting = 0;
+  let releaseBarrier = () => {};
+  let barrierPromise: Promise<void> | null = null;
+  let casTail: Promise<void> = Promise.resolve();
+
+  function armBarrier(): Promise<void> {
+    if (!barrierPromise) {
+      barrierPromise = new Promise<void>((resolve, reject) => {
+        const timer = setTimeout(() => {
+          reject(new Error('identity-write barrier was not reached by both deliveries'));
+        }, 1000);
+        releaseBarrier = () => {
+          clearTimeout(timer);
+          resolve();
+        };
+      });
+    }
+    return barrierPromise;
+  }
+
+  async function claim(
+    model: IdentityClaim['model'],
+    rows: MemoryRow[],
+    where: unknown,
+    data: MemoryRow
+  ) {
+    const paymentIntent = String(data.stripePaymentId);
+    waiting += 1;
+    const gate = armBarrier();
+    if (waiting >= 2) releaseBarrier();
+    await gate;
+    let release = () => {};
+    const previous = casTail;
+    casTail = new Promise<void>((resolve) => {
+      release = resolve;
+    });
+    await previous;
+    try {
+      let count = 0;
+      for (const row of rows) {
+        if (matchesWhere(row, where)) {
+          Object.assign(row, data);
+          count += 1;
+        }
+      }
+      identityClaims.push({ model, count, paymentIntent });
+      return { count };
+    } finally {
+      release();
+    }
+  }
+
+  function isIdentityClaim(where: unknown, data: unknown): data is MemoryRow {
+    return (
+      isPlainObject(where) &&
+      where.stripePaymentId === null &&
+      isPlainObject(data) &&
+      typeof data.stripePaymentId === 'string'
+    );
+  }
+
+  async function updateManyRows(rows: MemoryRow[], where: unknown, data: MemoryRow) {
+    let count = 0;
+    for (const row of rows) {
+      if (matchesWhere(row, where)) {
+        Object.assign(row, data);
+        count += 1;
+      }
+    }
+    return { count };
+  }
+
+  function liveClient() {
+    return {
+      registration: {
+        findUnique: async ({ where }: { where: { id: string } }) => {
+          const row = registrations.find((item) => item.id === where.id);
+          return row ? { ...row } : null;
+        },
+        count: async () => 0,
+        update: async ({ where, data }: { where: { id: string }; data: MemoryRow }) => {
+          const row = registrations.find((item) => item.id === where.id);
+          if (!row) throw new Error(`registration ${where.id} not found`);
+          Object.assign(row, data);
+          return { ...row };
+        },
+        updateMany: async ({ where, data }: { where: unknown; data: MemoryRow }) => {
+          if (isIdentityClaim(where, data)) return claim('registration', registrations, where, data);
+          return updateManyRows(registrations, where, data);
+        },
+      },
+      groupOrder: {
+        findUnique: async ({ where }: { where: { id: string } }) => {
+          const row = groupOrders.find((item) => item.id === where.id);
+          return row ? { ...row } : null;
+        },
+        update: async ({ where, data }: { where: { id: string }; data: MemoryRow }) => {
+          const row = groupOrders.find((item) => item.id === where.id);
+          if (!row) throw new Error(`group order ${where.id} not found`);
+          Object.assign(row, data);
+          return { ...row };
+        },
+        updateMany: async ({ where, data }: { where: unknown; data: MemoryRow }) => {
+          if (isIdentityClaim(where, data)) return claim('groupOrder', groupOrders, where, data);
+          return updateManyRows(groupOrders, where, data);
+        },
+      },
+      pendingRefund: {
+        findUnique: mocks.pendingRefundFindUnique,
+        updateMany: mocks.pendingRefundUpdateMany,
+      },
+      domainEvent: {
+        findUnique: mocks.domainEventFindUnique,
+        update: mocks.domainEventUpdate,
+        createMany: mocks.domainEventCreateMany,
+        create: mocks.domainEventCreate,
+      },
+    };
+  }
+
+  return {
+    registrations,
+    groupOrders,
+    identityClaims,
+    isolationLevels,
+    transaction: async (
+      operation: (tx: ReturnType<typeof liveClient>) => Promise<unknown>,
+      options?: { isolationLevel?: string }
+    ) => {
+      isolationLevels.push(String(options?.isolationLevel ?? ''));
+      return operation(liveClient());
+    },
+  };
+}
+
+describe('Stripe webhook preserves a rejected payment identity', () => {
+  it('preserves the first stored registration PaymentIntent and amount for either later distinct payment', async () => {
+    const orders = [
+      ['pi_first', 'pi_second'],
+      ['pi_second', 'pi_first'],
+    ] as const;
+    for (const [firstPi, secondPi] of orders) {
+      mocks.constructEvent.mockReset();
+      const mem = createInventoryMemory({ registrations: [cancelledRegistrationRow()] });
+      mocks.transaction.mockImplementation(mem.transaction);
+      mocks.constructEvent.mockReturnValueOnce(registrationCompleted(firstPi, 12000, 'cs_first'));
+      const first = await POST(webhookRequest());
+      mocks.constructEvent.mockReturnValueOnce(registrationCompleted(secondPi, 15000, 'cs_second'));
+      const second = await POST(webhookRequest());
+
+      expect(first.status, firstPi).toBe(200);
+      expect(second.status, secondPi).toBe(200);
+      expect(mem.registrations[0], `${firstPi} then ${secondPi}`).toMatchObject({
+        status: 'CANCELLED',
+        stripePaymentId: firstPi,
+        paidAmountCents: 12000,
+      });
+      expect(mem.isolationLevels).toEqual(['Serializable', 'Serializable']);
+    }
+  });
+
+  it('preserves the first stored group-order PaymentIntent for CANCELLED and EXPIRED orders and adds no amount field', async () => {
+    for (const status of ['CANCELLED', 'EXPIRED'] as const) {
+      for (const [firstPi, secondPi] of [
+        ['pi_group_first', 'pi_group_second'],
+        ['pi_group_second', 'pi_group_first'],
+      ] as const) {
+        mocks.constructEvent.mockReset();
+        const mem = createInventoryMemory({
+          registrations: [],
+          groupOrders: [terminalGroupOrder(status)],
+        });
+        mocks.transaction.mockImplementation(mem.transaction);
+        mocks.constructEvent.mockReturnValueOnce(groupCompleted(firstPi, 24000, 'cs_group_first'));
+        const first = await POST(webhookRequest());
+        mocks.constructEvent.mockReturnValueOnce(groupCompleted(secondPi, 18000, 'cs_group_second'));
+        const second = await POST(webhookRequest());
+        const stored = mem.groupOrders?.[0];
+
+        expect(first.status).toBe(200);
+        expect(second.status).toBe(200);
+        expect(stored).toMatchObject({
+          status,
+          stripePaymentId: firstPi,
+          amountCents: 24000,
+          unitPriceCents: 12000,
+        });
+        expect(stored).not.toHaveProperty('paidAmountCents');
+        expect(mem.isolationLevels).toEqual(['Serializable', 'Serializable']);
+      }
+    }
+  });
+
+  it('refunds a distinct registration PaymentIntent under the suffixed key and records that session payment', async () => {
+    const warns = captureRejectedWarns();
+    try {
+      const mem = createInventoryMemory({ registrations: [cancelledRegistrationRow()] });
+      mocks.transaction.mockImplementation(mem.transaction);
+      mocks.constructEvent.mockReturnValueOnce(registrationCompleted('pi_first', 12000, 'cs_first'));
+      await POST(webhookRequest());
+      mocks.constructEvent.mockReturnValueOnce(registrationCompleted('pi_second', 15000, 'cs_second'));
+      const second = await POST(webhookRequest());
+
+      expect(second.status).toBe(200);
+      expect(refundCalls()).toEqual([
+        { paymentIntent: 'pi_first', idempotencyKey: LEGACY_REGISTRATION_REFUND_KEY },
+        {
+          paymentIntent: 'pi_second',
+          idempotencyKey: 'conference-os-refund-registration-registration-1-pi_second',
+        },
+      ]);
+      expect(rejectedActivities().map((row) => row.idempotencyKey)).toEqual([
+        LEGACY_REGISTRATION_ACTIVITY_KEY,
+        'registration.captured_payment_rejected:registration-1:pi_second',
+      ]);
+      expect(rejectedActivities()[0]?.fields).toMatchObject({
+        stripePaymentId: 'pi_first',
+        paidAmountCents: 12000,
+        sessionId: 'cs_first',
+      });
+      expect(rejectedActivities()[1]?.fields).toMatchObject({
+        stripePaymentId: 'pi_second',
+        paidAmountCents: 15000,
+        sessionId: 'cs_second',
+        reason: 'already_cancelled',
+        refundStatus: 'succeeded',
+      });
+      expect(warns.contexts()[0]).toMatchObject({
+        stripePaymentId: 'pi_first',
+        paidAmountCents: 12000,
+        sessionId: 'cs_first',
+      });
+      expect(warns.contexts()[1]).toMatchObject({
+        stripePaymentId: 'pi_second',
+        paidAmountCents: 15000,
+        sessionId: 'cs_second',
+        registrationId: 'registration-1',
+      });
+      expect(mem.registrations[0]?.stripePaymentId).toBe('pi_first');
+    } finally {
+      warns.restore();
+    }
+  });
+
+  it('refunds a distinct group-order PaymentIntent under the suffixed key and records that session payment', async () => {
+    const warns = captureRejectedWarns();
+    try {
+      const mem = createInventoryMemory({
+        registrations: [],
+        groupOrders: [terminalGroupOrder('CANCELLED')],
+      });
+      mocks.transaction.mockImplementation(mem.transaction);
+      mocks.constructEvent.mockReturnValueOnce(groupCompleted('pi_group_first', 24000, 'cs_group_first'));
+      await POST(webhookRequest());
+      mocks.constructEvent.mockReturnValueOnce(groupCompleted('pi_group_second', 18000, 'cs_group_second'));
+      const second = await POST(webhookRequest());
+
+      expect(second.status).toBe(200);
+      expect(refundCalls()).toEqual([
+        { paymentIntent: 'pi_group_first', idempotencyKey: LEGACY_GROUP_REFUND_KEY },
+        {
+          paymentIntent: 'pi_group_second',
+          idempotencyKey: 'conference-os-refund-group-order-group-order-1-pi_group_second',
+        },
+      ]);
+      expect(rejectedActivities().map((row) => row.idempotencyKey)).toEqual([
+        LEGACY_GROUP_ACTIVITY_KEY,
+        'registration.captured_payment_rejected:group:group-order-1:pi_group_second',
+      ]);
+      expect(rejectedActivities()[1]?.fields).toMatchObject({
+        stripePaymentId: 'pi_group_second',
+        reason: 'already_cancelled',
+        groupOrderId: 'group-order-1',
+      });
+      expect(rejectedActivities()[1]?.fields).not.toHaveProperty('paidAmountCents');
+      expect(warns.contexts().map((context) => context.stripePaymentId)).toEqual([
+        'pi_group_first',
+        'pi_group_second',
+      ]);
+      const storedGroup = mem.groupOrders;
+      if (!storedGroup) throw new Error('group orders were not seeded');
+      expect(storedGroup[0]).not.toHaveProperty('paidAmountCents');
+      expect(storedGroup[0]?.stripePaymentId).toBe('pi_group_first');
+    } finally {
+      warns.restore();
+    }
+  });
+
+  it('logs an error for a distinct registration refund failure and names that session payment and amount', async () => {
+    const warns = captureRejectedWarns();
+    const errors = captureRejectedErrors();
+    mocks.refundsCreate
+      .mockResolvedValueOnce({ id: 're_reg_first', status: 'succeeded' })
+      .mockResolvedValueOnce({
+        id: 're_reg_second',
+        status: 'failed',
+        failure_reason: 'insufficient_funds',
+      });
+    try {
+      const mem = createInventoryMemory({ registrations: [cancelledRegistrationRow()] });
+      mocks.transaction.mockImplementation(mem.transaction);
+      mocks.constructEvent.mockReturnValueOnce(registrationCompleted('pi_first', 12000, 'cs_first'));
+      const first = await POST(webhookRequest());
+      mocks.constructEvent.mockReturnValueOnce(registrationCompleted('pi_second', 15000, 'cs_second'));
+      const second = await POST(webhookRequest());
+
+      expect(first.status).toBe(200);
+      expect(second.status).toBe(200);
+      expect(mem.registrations[0]).toMatchObject({
+        status: 'CANCELLED',
+        stripePaymentId: 'pi_first',
+        paidAmountCents: 12000,
+      });
+      expect(refundCalls()).toEqual([
+        { paymentIntent: 'pi_first', idempotencyKey: LEGACY_REGISTRATION_REFUND_KEY },
+        {
+          paymentIntent: 'pi_second',
+          idempotencyKey: 'conference-os-refund-registration-registration-1-pi_second',
+        },
+      ]);
+      expect(rejectedActivities().map((row) => row.idempotencyKey)).toEqual([
+        LEGACY_REGISTRATION_ACTIVITY_KEY,
+        'registration.captured_payment_rejected:registration-1:pi_second',
+      ]);
+      expect(rejectedActivities()[1]?.fields).toMatchObject({
+        stripePaymentId: 'pi_second',
+        paidAmountCents: 15000,
+        sessionId: 'cs_second',
+        refundStatus: 'failed',
+        code: 'ERR_PAY_LOG_CAPTURED_PAYMENT_REFUND_FAILED',
+        registrationId: 'registration-1',
+      });
+      expect(warns.contexts()).toHaveLength(1);
+      expect(warns.contexts()[0]).toMatchObject({
+        stripePaymentId: 'pi_first',
+        paidAmountCents: 12000,
+        refundStatus: 'succeeded',
+      });
+      const logged = errors.entries();
+      expect(logged).toHaveLength(1);
+      expect(logged[0]?.code).toBe('ERR_PAY_LOG_CAPTURED_PAYMENT_REFUND_FAILED');
+      expect(logged[0]?.message).toContain('REFUND FAILED');
+      expect(logged[0]?.context).toMatchObject({
+        stripePaymentId: 'pi_second',
+        paidAmountCents: 15000,
+        sessionId: 'cs_second',
+        refundStatus: 'failed',
+        registrationId: 'registration-1',
+        reason: 'already_cancelled',
+      });
+      expect(mocks.pendingRefundUpsert).toHaveBeenCalledTimes(1);
+      expect(mocks.pendingRefundUpsert).toHaveBeenCalledWith(
+        expect.objectContaining({
+          where: { stripeRefundId: 're_reg_second' },
+          create: expect.objectContaining({
+            stripeRefundId: 're_reg_second',
+            paymentIntentId: 'pi_second',
+            subjectKind: 'REGISTRATION',
+            subjectId: 'registration-1',
+            status: 'FAILED',
+            lastError: 'insufficient_funds',
+          }),
+        })
+      );
+    } finally {
+      warns.restore();
+      errors.restore();
+      restoreSucceededRefund();
+    }
+  });
+
+  it('logs an error for a distinct group-order refund failure and names that session payment', async () => {
+    const warns = captureRejectedWarns();
+    const errors = captureRejectedErrors();
+    mocks.refundsCreate
+      .mockResolvedValueOnce({ id: 're_group_first', status: 'succeeded' })
+      .mockResolvedValueOnce({
+        id: 're_group_second',
+        status: 'failed',
+        failure_reason: 'insufficient_funds',
+      });
+    try {
+      const mem = createInventoryMemory({
+        registrations: [],
+        groupOrders: [terminalGroupOrder('CANCELLED')],
+      });
+      mocks.transaction.mockImplementation(mem.transaction);
+      mocks.constructEvent.mockReturnValueOnce(groupCompleted('pi_group_first', 24000, 'cs_group_first'));
+      const first = await POST(webhookRequest());
+      mocks.constructEvent.mockReturnValueOnce(groupCompleted('pi_group_second', 18000, 'cs_group_second'));
+      const second = await POST(webhookRequest());
+      const stored = mem.groupOrders?.[0];
+
+      expect(first.status).toBe(200);
+      expect(second.status).toBe(200);
+      expect(stored).toMatchObject({
+        status: 'CANCELLED',
+        stripePaymentId: 'pi_group_first',
+        amountCents: 24000,
+      });
+      expect(stored).not.toHaveProperty('paidAmountCents');
+      expect(refundCalls()).toEqual([
+        { paymentIntent: 'pi_group_first', idempotencyKey: LEGACY_GROUP_REFUND_KEY },
+        {
+          paymentIntent: 'pi_group_second',
+          idempotencyKey: 'conference-os-refund-group-order-group-order-1-pi_group_second',
+        },
+      ]);
+      expect(rejectedActivities().map((row) => row.idempotencyKey)).toEqual([
+        LEGACY_GROUP_ACTIVITY_KEY,
+        'registration.captured_payment_rejected:group:group-order-1:pi_group_second',
+      ]);
+      expect(rejectedActivities()[1]?.fields).toMatchObject({
+        stripePaymentId: 'pi_group_second',
+        refundStatus: 'failed',
+        code: 'ERR_PAY_LOG_CAPTURED_PAYMENT_REFUND_FAILED',
+        groupOrderId: 'group-order-1',
+        sessionId: 'cs_group_second',
+      });
+      expect(rejectedActivities()[1]?.fields).not.toHaveProperty('paidAmountCents');
+      expect(warns.contexts()).toHaveLength(1);
+      expect(warns.contexts()[0]?.stripePaymentId).toBe('pi_group_first');
+      const logged = errors.entries();
+      expect(logged).toHaveLength(1);
+      expect(logged[0]?.code).toBe('ERR_PAY_LOG_CAPTURED_PAYMENT_REFUND_FAILED');
+      expect(logged[0]?.message).toContain('REFUND FAILED');
+      expect(logged[0]?.context).toMatchObject({
+        stripePaymentId: 'pi_group_second',
+        refundStatus: 'failed',
+        groupOrderId: 'group-order-1',
+        sessionId: 'cs_group_second',
+        reason: 'already_cancelled',
+      });
+      expect(logged[0]?.context).not.toHaveProperty('paidAmountCents');
+      expect(mocks.pendingRefundUpsert).toHaveBeenCalledTimes(1);
+      expect(mocks.pendingRefundUpsert).toHaveBeenCalledWith(
+        expect.objectContaining({
+          where: { stripeRefundId: 're_group_second' },
+          create: expect.objectContaining({
+            stripeRefundId: 're_group_second',
+            paymentIntentId: 'pi_group_second',
+            subjectKind: 'GROUP_ORDER',
+            subjectId: 'group-order-1',
+            status: 'FAILED',
+            lastError: 'insufficient_funds',
+          }),
+        })
+      );
+    } finally {
+      warns.restore();
+      errors.restore();
+      restoreSucceededRefund();
+    }
+  });
+
+  it('keeps legacy registration refund and activity keys when the same PaymentIntent retries with a different amount', async () => {
+    const warns = captureRejectedWarns();
+    try {
+      const mem = createInventoryMemory({ registrations: [cancelledRegistrationRow()] });
+      mocks.transaction.mockImplementation(mem.transaction);
+      mocks.constructEvent.mockReturnValueOnce(registrationCompleted('pi_same', 12000, 'cs_same_1'));
+      await POST(webhookRequest());
+      mocks.constructEvent.mockReturnValueOnce(registrationCompleted('pi_same', 9900, 'cs_same_2'));
+      const retry = await POST(webhookRequest());
+
+      expect(retry.status).toBe(200);
+      expect(mem.registrations[0]).toMatchObject({
+        stripePaymentId: 'pi_same',
+        paidAmountCents: 12000,
+        status: 'CANCELLED',
+      });
+      expect(refundCalls()).toEqual([
+        { paymentIntent: 'pi_same', idempotencyKey: LEGACY_REGISTRATION_REFUND_KEY },
+        { paymentIntent: 'pi_same', idempotencyKey: LEGACY_REGISTRATION_REFUND_KEY },
+      ]);
+      expect(rejectedActivities().map((row) => row.idempotencyKey)).toEqual([
+        LEGACY_REGISTRATION_ACTIVITY_KEY,
+        LEGACY_REGISTRATION_ACTIVITY_KEY,
+      ]);
+      expect(warns.contexts()[0]).toMatchObject({
+        stripePaymentId: 'pi_same',
+        paidAmountCents: 12000,
+        sessionId: 'cs_same_1',
+      });
+      expect(warns.contexts()[1]).toMatchObject({
+        stripePaymentId: 'pi_same',
+        paidAmountCents: 9900,
+        sessionId: 'cs_same_2',
+      });
+      expect(rejectedActivities()[0]?.fields).toMatchObject({
+        paidAmountCents: 12000,
+        sessionId: 'cs_same_1',
+      });
+      expect(rejectedActivities()[1]?.fields).toMatchObject({
+        stripePaymentId: 'pi_same',
+        paidAmountCents: 9900,
+        sessionId: 'cs_same_2',
+      });
+    } finally {
+      warns.restore();
+    }
+  });
+
+  it('keeps the legacy group-order refund and activity keys when the same PaymentIntent is retried', async () => {
+    const mem = createInventoryMemory({
+      registrations: [],
+      groupOrders: [terminalGroupOrder('EXPIRED')],
+    });
+    mocks.transaction.mockImplementation(mem.transaction);
+    mocks.constructEvent.mockReturnValueOnce(groupCompleted('pi_group_same', 24000, 'cs_group_same_1'));
+    await POST(webhookRequest());
+    mocks.constructEvent.mockReturnValueOnce(groupCompleted('pi_group_same', 18000, 'cs_group_same_2'));
+    const retry = await POST(webhookRequest());
+
+    expect(retry.status).toBe(200);
+    const storedGroup = mem.groupOrders;
+    if (!storedGroup) throw new Error('group orders were not seeded');
+    expect(storedGroup[0]).toMatchObject({
+      status: 'EXPIRED',
+      stripePaymentId: 'pi_group_same',
+      amountCents: 24000,
+    });
+    expect(storedGroup[0]).not.toHaveProperty('paidAmountCents');
+    expect(refundCalls()).toEqual([
+      { paymentIntent: 'pi_group_same', idempotencyKey: LEGACY_GROUP_REFUND_KEY },
+      { paymentIntent: 'pi_group_same', idempotencyKey: LEGACY_GROUP_REFUND_KEY },
+    ]);
+    expect(rejectedActivities().map((row) => row.idempotencyKey)).toEqual([
+      LEGACY_GROUP_ACTIVITY_KEY,
+      LEGACY_GROUP_ACTIVITY_KEY,
+    ]);
+  });
+
+  it('stores one registration PaymentIntent when two distinct payments overlap, and refunds each under its own key', async () => {
+    const warns = captureRejectedWarns();
+    try {
+      const mem = createContendedIdentityMemory({ registrations: [cancelledRegistrationRow()] });
+      mocks.transaction.mockImplementation(mem.transaction);
+      const events = [
+        registrationCompleted('pi_first', 12000, 'cs_first'),
+        registrationCompleted('pi_second', 15000, 'cs_second'),
+      ];
+      let cursor = 0;
+      mocks.constructEvent.mockImplementation(() => {
+        const event = events[cursor];
+        cursor += 1;
+        if (!event) throw new Error('no queued registration event');
+        return event;
+      });
+
+      const [left, right] = await Promise.all([POST(webhookRequest()), POST(webhookRequest())]);
+
+      expect(left.status).toBe(200);
+      expect(right.status).toBe(200);
+      expect(mem.isolationLevels).toEqual(['Serializable', 'Serializable']);
+      expect(mem.identityClaims).toHaveLength(2);
+      const wins = mem.identityClaims.filter((claim) => claim.count === 1);
+      const losses = mem.identityClaims.filter((claim) => claim.count === 0);
+      expect(wins).toHaveLength(1);
+      expect(losses).toHaveLength(1);
+      const winner = wins[0]?.paymentIntent;
+      const loser = losses[0]?.paymentIntent;
+      expect(winner).toBeDefined();
+      expect(loser).toBeDefined();
+      expect(new Set([winner, loser])).toEqual(new Set(['pi_first', 'pi_second']));
+      expect(mem.registrations[0]).toMatchObject({
+        status: 'CANCELLED',
+        stripePaymentId: winner,
+        paidAmountCents: winner === 'pi_first' ? 12000 : 15000,
+      });
+      expect(refundCalls()).toEqual(
+        expect.arrayContaining([
+          { paymentIntent: winner, idempotencyKey: LEGACY_REGISTRATION_REFUND_KEY },
+          {
+            paymentIntent: loser,
+            idempotencyKey: `conference-os-refund-registration-registration-1-${loser}`,
+          },
+        ])
+      );
+      expect(refundCalls()).toHaveLength(2);
+      expect(rejectedActivities()).toEqual(
+        expect.arrayContaining([
+          expect.objectContaining({
+            idempotencyKey: LEGACY_REGISTRATION_ACTIVITY_KEY,
+            fields: expect.objectContaining({ stripePaymentId: winner }),
+          }),
+          expect.objectContaining({
+            idempotencyKey: `registration.captured_payment_rejected:registration-1:${loser}`,
+            fields: expect.objectContaining({ stripePaymentId: loser }),
+          }),
+        ])
+      );
+      expect(warns.contexts().map((context) => context.stripePaymentId).sort()).toEqual(
+        [winner, loser].sort()
+      );
+    } finally {
+      warns.restore();
+    }
+  });
+
+  it('stores one group-order PaymentIntent when two distinct payments overlap, and refunds each under its own key', async () => {
+    const warns = captureRejectedWarns();
+    try {
+      const mem = createContendedIdentityMemory({ groupOrders: [terminalGroupOrder('CANCELLED')] });
+      mocks.transaction.mockImplementation(mem.transaction);
+      const events = [
+        groupCompleted('pi_group_first', 24000, 'cs_group_first'),
+        groupCompleted('pi_group_second', 18000, 'cs_group_second'),
+      ];
+      let cursor = 0;
+      mocks.constructEvent.mockImplementation(() => {
+        const event = events[cursor];
+        cursor += 1;
+        if (!event) throw new Error('no queued group event');
+        return event;
+      });
+
+      const [left, right] = await Promise.all([POST(webhookRequest()), POST(webhookRequest())]);
+
+      expect(left.status).toBe(200);
+      expect(right.status).toBe(200);
+      expect(mem.isolationLevels).toEqual(['Serializable', 'Serializable']);
+      const registrationClaims = mem.identityClaims.filter((claim) => claim.model === 'registration');
+      const groupClaims = mem.identityClaims.filter((claim) => claim.model === 'groupOrder');
+      expect(registrationClaims).toHaveLength(0);
+      expect(groupClaims).toHaveLength(2);
+      const wins = groupClaims.filter((claim) => claim.count === 1);
+      const losses = groupClaims.filter((claim) => claim.count === 0);
+      expect(wins).toHaveLength(1);
+      expect(losses).toHaveLength(1);
+      const winner = wins[0]?.paymentIntent;
+      const loser = losses[0]?.paymentIntent;
+      expect(new Set([winner, loser])).toEqual(new Set(['pi_group_first', 'pi_group_second']));
+      expect(mem.groupOrders[0]).toMatchObject({
+        status: 'CANCELLED',
+        stripePaymentId: winner,
+        amountCents: 24000,
+      });
+      expect(mem.groupOrders[0]).not.toHaveProperty('paidAmountCents');
+      expect(refundCalls()).toHaveLength(2);
+      expect(refundCalls()).toEqual(
+        expect.arrayContaining([
+          { paymentIntent: winner, idempotencyKey: LEGACY_GROUP_REFUND_KEY },
+          {
+            paymentIntent: loser,
+            idempotencyKey: `conference-os-refund-group-order-group-order-1-${loser}`,
+          },
+        ])
+      );
+      expect(warns.contexts().map((context) => context.stripePaymentId).sort()).toEqual(
+        [winner, loser].sort()
+      );
+    } finally {
+      warns.restore();
+    }
+  });
+
+  it('does not update, record activity, or refund when a registration session has no PaymentIntent', async () => {
+    mocks.constructEvent.mockReturnValue({
+      type: 'checkout.session.completed',
+      data: {
+        object: {
+          id: 'cs_no_pi',
+          payment_status: 'paid',
+          amount_total: 12000,
+          payment_intent: null,
+          metadata: { registrationId: 'registration-1', eventId: 'event-1' },
+        },
+      },
+    });
+    mocks.registrationFindUnique.mockResolvedValue(cancelledRegistrationRow());
+
+    const response = await POST(webhookRequest());
+
+    expect(response.status).toBe(500);
+    await expect(response.json()).resolves.toMatchObject({
+      code: 'ERR_API_004',
+      error: 'Failed to update registration',
+    });
+    expect(mocks.transaction).not.toHaveBeenCalled();
+    expect(mocks.registrationFindUnique).not.toHaveBeenCalled();
+    expect(mocks.registrationUpdate).not.toHaveBeenCalled();
+    expect(mocks.registrationUpdateMany).not.toHaveBeenCalled();
+    expect(mocks.recordActivity).not.toHaveBeenCalled();
+    expect(mocks.refundsCreate).not.toHaveBeenCalled();
+  });
+
+  it('does not update, record activity, or refund when a group session has no PaymentIntent', async () => {
+    mocks.constructEvent.mockReturnValue({
+      type: 'checkout.session.completed',
+      data: {
+        object: {
+          id: 'cs_group_no_pi',
+          payment_status: 'paid',
+          amount_total: 24000,
+          payment_intent: null,
+          metadata: { groupOrderId: 'group-order-1', eventId: 'event-1' },
+        },
+      },
+    });
+
+    const response = await POST(webhookRequest());
+
+    expect(response.status).toBe(500);
+    await expect(response.json()).resolves.toMatchObject({
+      code: 'ERR_API_004',
+      error: 'Internal server error',
+    });
+    expect(mocks.transaction).not.toHaveBeenCalled();
+    expect(mocks.groupOrderFindUnique).not.toHaveBeenCalled();
+    expect(mocks.groupOrderUpdate).not.toHaveBeenCalled();
+    expect(mocks.groupOrderUpdateMany).not.toHaveBeenCalled();
+    expect(mocks.recordActivity).not.toHaveBeenCalled();
+    expect(mocks.refundsCreate).not.toHaveBeenCalled();
+  });
+
+  it('still rejects a CONFIRMED registration paid by a different PaymentIntent', async () => {
+    const mem = createInventoryMemory({
+      registrations: [
+        pendingRegistration({
+          status: 'CONFIRMED',
+          stripePaymentId: 'pi_original',
+          paidAmountCents: 12000,
+        }),
+      ],
+    });
+    mocks.transaction.mockImplementation(mem.transaction);
+    mocks.constructEvent.mockReturnValue(registrationCompleted('pi_other', 12000, 'cs_other'));
+
+    const response = await POST(webhookRequest());
+
+    expect(response.status).toBe(500);
+    await expect(response.json()).resolves.toMatchObject({ code: 'ERR_API_004' });
+    expect(mem.registrations[0]).toMatchObject({
+      status: 'CONFIRMED',
+      stripePaymentId: 'pi_original',
+      paidAmountCents: 12000,
+    });
+    expect(mocks.refundsCreate).not.toHaveBeenCalled();
+    expect(mocks.recordActivity).not.toHaveBeenCalled();
+  });
+
+  it('still rejects a CONFIRMED registration replayed with a different amount', async () => {
+    const mem = createInventoryMemory({
+      registrations: [
+        pendingRegistration({
+          status: 'CONFIRMED',
+          stripePaymentId: 'pi_test_1',
+          paidAmountCents: 12000,
+        }),
+      ],
+    });
+    mocks.transaction.mockImplementation(mem.transaction);
+    mocks.constructEvent.mockReturnValue(registrationCompleted('pi_test_1', 5000, 'cs_amount'));
+
+    const response = await POST(webhookRequest());
+
+    expect(response.status).toBe(500);
+    await expect(response.json()).resolves.toMatchObject({ code: 'ERR_API_004' });
+    expect(mem.registrations[0]).toMatchObject({
+      status: 'CONFIRMED',
+      stripePaymentId: 'pi_test_1',
+      paidAmountCents: 12000,
+    });
+    expect(mocks.refundsCreate).not.toHaveBeenCalled();
   });
 });
