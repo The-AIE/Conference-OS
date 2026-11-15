@@ -92,17 +92,17 @@ describe('site announcement MCP tools', () => {
       {
         eventId: '',
         enabled: true,
-        headline: 'All Things AI 2027',
+        headline: 'Example Conf 2027',
         message: 'Keep up to date with all the updates',
-        detail: 'April 18–20, 2027, Raleigh, NC',
+        detail: 'April 18–20, 2027, Example City, NC',
         linkLabel: 'Get 2027 updates',
-        linkHref: '/events/all-things-ai-2027',
+        linkHref: '/events/example-conf-2027',
         preset: 'ORANGE',
       },
       cosAdmin,
       null
     );
-    expect(saved).toMatchObject({ enabled: true, headline: 'All Things AI 2027', preset: 'ORANGE', align: 'CENTER' });
+    expect(saved).toMatchObject({ enabled: true, headline: 'Example Conf 2027', preset: 'ORANGE', align: 'CENTER' });
     expect(store.audits).toHaveLength(1);
     expect(store.audits[0]).toMatchObject({ action: 'MCP_UPDATE_SITE_ANNOUNCEMENT', entityType: 'site_announcement' });
     expect(store.revalidateTag).toHaveBeenCalledWith('site-announcement', { expire: 0 });
@@ -123,7 +123,7 @@ describe('site announcement MCP tools', () => {
         null
       )
     ).rejects.toThrow(/contrast/);
-    await expect(updateSiteAnnouncementTool({ linkHref: '/events/all-things-ai-2027' }, cosAdmin, null)).rejects.toThrow(/together/);
+    await expect(updateSiteAnnouncementTool({ linkHref: '/events/example-conf-2027' }, cosAdmin, null)).rejects.toThrow(/together/);
     expect(store.row).toBeNull();
     expect(store.audits).toHaveLength(0);
     expect(store.revalidateTag).not.toHaveBeenCalled();

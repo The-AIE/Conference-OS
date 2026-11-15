@@ -45,9 +45,9 @@ describe('site announcement validation', () => {
   });
 
   it('accepts a local path and an https link, and uppercases hex colors', () => {
-    expect(parseSiteAnnouncementPatch({ linkHref: '/events/all-things-ai-2027' })).toEqual({
+    expect(parseSiteAnnouncementPatch({ linkHref: '/events/example-conf-2027' })).toEqual({
       ok: true,
-      value: { linkHref: '/events/all-things-ai-2027' },
+      value: { linkHref: '/events/example-conf-2027' },
     });
     expect(parseSiteAnnouncementPatch({ linkHref: 'https://example.com/x' }).ok).toBe(true);
     expect(parseSiteAnnouncementPatch({ textColor: '#0f172a' })).toEqual({ ok: true, value: { textColor: '#0F172A' } });
