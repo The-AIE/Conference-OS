@@ -68,8 +68,8 @@ function submission() {
     jobTitle: "Mathematician",
     event: {
       id: "evt_1",
-      slug: "ata-2027",
-      name: "All Things AI 2027",
+      slug: "example-conf-2027",
+      name: "Example Conf 2027",
       startDate: START,
       timezone: "America/New_York",
       espProvider: "BEEHIIV",
@@ -155,7 +155,7 @@ describe("subscribeCfpSubmitterToEsp", () => {
       lastName: "Lovelace",
       organization: "Analytical Engines",
       jobTitle: "Mathematician",
-      eventSlug: "ata-2027",
+      eventSlug: "example-conf-2027",
       tags: [DEFAULT_TAG],
     });
     expect(mocks.applyTag).not.toHaveBeenCalled();
@@ -334,7 +334,7 @@ describe("subscribeCfpSubmitterToEsp", () => {
     expect(mocks.logError).toHaveBeenCalledWith(
       "Failed to subscribe CFP submitter to ESP",
       "Error",
-      { eventSlug: "ata-2027", submissionId: "sub_1" },
+      { eventSlug: "example-conf-2027", submissionId: "sub_1" },
     );
   });
 });

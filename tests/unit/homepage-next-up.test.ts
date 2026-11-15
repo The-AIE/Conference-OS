@@ -43,15 +43,15 @@ const LUNCH = {
 
 const FLAGSHIP = {
   eventType: "CONFERENCE",
-  name: "All Things AI 2027",
+  name: "Example Conf 2027",
   description: null,
   startDate: new Date("2027-04-18T13:00:00.000Z"),
   endDate: new Date("2027-04-20T21:00:00.000Z"),
   timezone: "America/New_York",
-  slug: "ata-2027",
+  slug: "example-conf-2027",
   scheduleStatus: null,
   status: "PUBLISHED",
-  venue: { name: "Convention Center", city: "Raleigh", state: "NC" },
+  venue: { name: "Convention Center", city: "Example City", state: "NC" },
 };
 
 function ctx(overrides: Partial<HomeRenderContext> = {}): HomeRenderContext {
@@ -171,8 +171,8 @@ describe("renderNextUp", () => {
   it("puts the featured event beside it when the two differ", () => {
     const out = html(ctx());
     expect(out).toContain('data-testid="next-up-flagship"');
-    expect(out).toContain('href="/events/ata-2027"');
-    expect(out).toContain("All Things AI 2027");
+    expect(out).toContain('href="/events/example-conf-2027"');
+    expect(out).toContain("Example Conf 2027");
   });
 
   it("drops the companion card and the countdown when config hides them", () => {
@@ -333,8 +333,8 @@ describe("nextUpDateRange", () => {
 describe("homeHeroShowsFeaturedEvent", () => {
   it("counts only a renderable hero that keeps its next-event strip", async () => {
     const { homeHeroShowsFeaturedEvent } = await import("@/components/homepage/home-hero-config");
-    expect(homeHeroShowsFeaturedEvent({ headline: "All Things AI" })).toBe(true);
-    expect(homeHeroShowsFeaturedEvent({ headline: "All Things AI", showNextEvent: false })).toBe(false);
+    expect(homeHeroShowsFeaturedEvent({ headline: "Example Conf" })).toBe(true);
+    expect(homeHeroShowsFeaturedEvent({ headline: "Example Conf", showNextEvent: false })).toBe(false);
     expect(homeHeroShowsFeaturedEvent({ showNextEvent: true })).toBe(false);
   });
 });
