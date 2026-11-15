@@ -22,6 +22,9 @@ const mocks = vi.hoisted(() => ({
   notifyDiscordRegistrationConfirmed: vi.fn(),
   retryFailedDiscordRegistrationConfirmation: vi.fn(),
   recordActivity: vi.fn(),
+  // Per-test script for the route's imported recordActivity. Empty means the
+  // real durable writer. 'reject' and 'throw' return before any DomainEvent insert.
+  activityOutcomes: [] as ('real' | 'reject' | 'throw')[],
   pendingRefundUpsert: vi.fn(),
   pendingRefundFindUnique: vi.fn(),
   pendingRefundUpdateMany: vi.fn(),
@@ -84,12 +87,20 @@ vi.mock('@/lib/activity-write-server', async (importOriginal) => {
       db?: Parameters<(typeof actual)['recordActivity']>[1]
     ) => {
       mocks.recordActivity(input);
+      const outcome = mocks.activityOutcomes.shift();
+      if (outcome === 'reject') {
+        return { ok: false, error: 'synthetic failure' };
+      }
+      if (outcome === 'throw') {
+        throw new Error('synthetic failure');
+      }
       return actual.recordActivity(input, db);
     },
   };
 });
 
 import { POST } from '@/app/api/webhooks/stripe/route';
+import { activityRowId, capturedPaymentRejectedSummary } from '@/lib/activity-write';
 
 const originalWebhookSecret = process.env.STRIPE_WEBHOOK_SECRET;
 
@@ -260,6 +271,7 @@ beforeEach(() => {
   vi.clearAllMocks();
   durableActivities.length = 0;
   pendingRefundRows.length = 0;
+  mocks.activityOutcomes.length = 0;
   process.env.STRIPE_WEBHOOK_SECRET = 'whsec_inventory';
   // Default: refunds succeed. #1569 reject paths refund the captured payment;
   // tests that assert pending/failed outcomes override this per case. Stripe's
@@ -2297,5 +2309,378 @@ describe('Stripe webhook preserves a rejected payment identity', () => {
       paidAmountCents: 12000,
     });
     expect(mocks.refundsCreate).not.toHaveBeenCalled();
+  });
+});
+
+const REJECTED_ACTIVITY_NAME = 'registration.captured_payment_rejected';
+const ACTIVITY_NOT_WRITTEN = 'Rejected captured payment activity was not written';
+const SYNTHETIC_ACTIVITY_FAILURE = 'synthetic failure';
+
+type ActivityLogEntry = {
+  message?: string;
+  code?: string;
+  context?: MemoryRow;
+  err?: { message?: string };
+};
+
+function captureErrorLogs() {
+  const spy = vi.spyOn(console, 'error').mockImplementation(() => undefined);
+  return {
+    entries(): ActivityLogEntry[] {
+      const entries: ActivityLogEntry[] = [];
+      for (const args of spy.mock.calls) {
+        if (typeof args[0] !== 'string') continue;
+        try {
+          entries.push(JSON.parse(args[0]) as ActivityLogEntry);
+        } catch {
+          // Not a structured log line.
+        }
+      }
+      return entries;
+    },
+    restore() {
+      spy.mockRestore();
+    },
+  };
+}
+
+function rejectedDurableRows() {
+  return durableActivities.filter((row) => row.name === REJECTED_ACTIVITY_NAME);
+}
+
+function expectOneNormalizedActivity(key: string, subject: { kind: string; id: string }) {
+  const rows = rejectedDurableRows();
+  expect(rows).toHaveLength(1);
+  const row = rows[0];
+  expect(row?.eventId).toBe('event-1');
+  expect(row?.actorType).toBe('SYSTEM');
+  expect(row?.id).toBe(activityRowId('event-1', REJECTED_ACTIVITY_NAME, key));
+  const payload = row?.payload as MemoryRow;
+  expect(payload.idempotencyKey).toBe(key);
+  expect(payload.subjectKind).toBe(subject.kind);
+  expect(payload.subjectId).toBe(subject.id);
+  expect(payload.refundStatus).toBe('succeeded');
+  expect(payload.summary).toBe(
+    capturedPaymentRejectedSummary(
+      subject.kind === 'registration' ? 'registration' : 'group order',
+      'succeeded'
+    )
+  );
+  return payload;
+}
+
+async function expectRetryableActivityFailure(response: Response) {
+  expect(response.status).toBe(500);
+  const body = (await response.json()) as MemoryRow;
+  expect(body).toEqual({
+    error: 'Internal server error',
+    code: 'ERR_API_004',
+  });
+  const serialized = JSON.stringify(body);
+  expect(serialized).not.toContain(SYNTHETIC_ACTIVITY_FAILURE);
+  expect(serialized).not.toContain('Failed to update registration');
+  expect(serialized).not.toContain('Webhook handler error');
+  return body;
+}
+
+function expectActivityFailureLog(
+  entries: ActivityLogEntry[],
+  subject: { registrationId?: string; groupOrderId?: string },
+  outcome: 'reject' | 'throw'
+) {
+  const activityLogs = entries.filter((entry) => entry.message === ACTIVITY_NOT_WRITTEN);
+  expect(activityLogs).toHaveLength(1);
+  expect(activityLogs[0]?.code).toBe('ERR_API_004');
+  expect(activityLogs[0]?.context).toMatchObject(subject);
+  expect(entries.some((entry) => entry.message === 'Webhook handler error')).toBe(false);
+  expect(entries.some((entry) => entry.message === 'Failed to update registration')).toBe(false);
+  if (outcome === 'throw') {
+    expect(activityLogs[0]?.err?.message).toBe(SYNTHETIC_ACTIVITY_FAILURE);
+  }
+  const activitySerialized = JSON.stringify(activityLogs[0]?.context ?? {});
+  expect(activitySerialized).not.toContain(SYNTHETIC_ACTIVITY_FAILURE);
+}
+
+describe('rejected capture activity write failures retry', () => {
+  it('stores one normalized registration activity and acks when the durable write succeeds', async () => {
+    mocks.activityOutcomes.push('real');
+    const mem = createInventoryMemory({ registrations: [cancelledRegistrationRow()] });
+    mocks.transaction.mockImplementation(mem.transaction);
+    const event = registrationCompleted('pi_ok', 12000, 'cs_ok');
+    mocks.constructEvent.mockReturnValue(event);
+
+    const response = await POST(webhookRequest());
+
+    expect(response.status).toBe(200);
+    await expect(response.json()).resolves.toEqual({ received: true });
+    expect(mocks.activityOutcomes).toEqual([]);
+    const payload = expectOneNormalizedActivity(LEGACY_REGISTRATION_ACTIVITY_KEY, {
+      kind: 'registration',
+      id: 'registration-1',
+    });
+    expect(payload).toMatchObject({
+      registrationId: 'registration-1',
+      stripePaymentId: 'pi_ok',
+      paidAmountCents: 12000,
+      sessionId: 'cs_ok',
+      reason: 'already_cancelled',
+      code: 'ERR_PAY_LOG_CAPTURED_PAYMENT_REJECTED',
+    });
+    expect(mem.registrations[0]).toMatchObject({
+      status: 'CANCELLED',
+      stripePaymentId: 'pi_ok',
+      paidAmountCents: 12000,
+    });
+    expect(refundCalls()).toEqual([
+      { paymentIntent: 'pi_ok', idempotencyKey: LEGACY_REGISTRATION_REFUND_KEY },
+    ]);
+    expect(pendingRefundRows).toHaveLength(0);
+  });
+
+  it('stores one normalized group-order activity and acks when the durable write succeeds', async () => {
+    mocks.activityOutcomes.push('real');
+    const mem = createInventoryMemory({
+      registrations: [],
+      groupOrders: [terminalGroupOrder('CANCELLED')],
+    });
+    mocks.transaction.mockImplementation(mem.transaction);
+    mocks.constructEvent.mockReturnValue(groupCompleted('pi_group_ok', 24000, 'cs_group_ok'));
+
+    const response = await POST(webhookRequest());
+
+    expect(response.status).toBe(200);
+    await expect(response.json()).resolves.toEqual({ received: true });
+    const payload = expectOneNormalizedActivity(LEGACY_GROUP_ACTIVITY_KEY, {
+      kind: 'group_order',
+      id: 'group-order-1',
+    });
+    expect(payload).toMatchObject({
+      groupOrderId: 'group-order-1',
+      stripePaymentId: 'pi_group_ok',
+      sessionId: 'cs_group_ok',
+      reason: 'already_cancelled',
+      code: 'ERR_PAY_LOG_CAPTURED_PAYMENT_REJECTED',
+    });
+    expect(payload).not.toHaveProperty('paidAmountCents');
+    expect(mem.groupOrders?.[0]).toMatchObject({
+      status: 'CANCELLED',
+      stripePaymentId: 'pi_group_ok',
+      amountCents: 24000,
+    });
+    expect(mem.groupOrders?.[0]).not.toHaveProperty('paidAmountCents');
+    expect(refundCalls()).toEqual([
+      { paymentIntent: 'pi_group_ok', idempotencyKey: LEGACY_GROUP_REFUND_KEY },
+    ]);
+    expect(pendingRefundRows).toHaveLength(0);
+  });
+
+  it('returns ERR_API_004 when the registration activity write returns ok false', async () => {
+    mocks.activityOutcomes.push('reject');
+    const mem = createInventoryMemory({ registrations: [cancelledRegistrationRow()] });
+    mocks.transaction.mockImplementation(mem.transaction);
+    const event = registrationCompleted('pi_fail', 12000, 'cs_fail');
+    mocks.constructEvent.mockReturnValue(event);
+    const logs = captureErrorLogs();
+    try {
+      const response = await POST(webhookRequest());
+
+      await expectRetryableActivityFailure(response);
+      expectActivityFailureLog(logs.entries(), { registrationId: 'registration-1' }, 'reject');
+      expect(durableActivities).toHaveLength(0);
+      expect(mocks.domainEventCreate).not.toHaveBeenCalled();
+      expect(refundCalls()).toEqual([
+        { paymentIntent: 'pi_fail', idempotencyKey: LEGACY_REGISTRATION_REFUND_KEY },
+      ]);
+      expect(pendingRefundRows).toHaveLength(0);
+      expect(mem.registrations[0]).toMatchObject({
+        status: 'CANCELLED',
+        stripePaymentId: 'pi_fail',
+        paidAmountCents: 12000,
+      });
+      expect(mocks.constructEvent.mock.results[0]?.value).toBe(event);
+    } finally {
+      logs.restore();
+    }
+  });
+
+  it('returns ERR_API_004 when the registration activity write throws', async () => {
+    mocks.activityOutcomes.push('throw');
+    const mem = createInventoryMemory({ registrations: [cancelledRegistrationRow()] });
+    mocks.transaction.mockImplementation(mem.transaction);
+    mocks.constructEvent.mockReturnValue(registrationCompleted('pi_throw', 12000, 'cs_throw'));
+    const logs = captureErrorLogs();
+    try {
+      const response = await POST(webhookRequest());
+
+      await expectRetryableActivityFailure(response);
+      expectActivityFailureLog(logs.entries(), { registrationId: 'registration-1' }, 'throw');
+      expect(durableActivities).toHaveLength(0);
+      expect(mocks.domainEventCreate).not.toHaveBeenCalled();
+      expect(refundCalls()).toEqual([
+        { paymentIntent: 'pi_throw', idempotencyKey: LEGACY_REGISTRATION_REFUND_KEY },
+      ]);
+      expect(mem.registrations[0]?.status).toBe('CANCELLED');
+    } finally {
+      logs.restore();
+    }
+  });
+
+  it('returns ERR_API_004 when the group-order activity write returns ok false', async () => {
+    mocks.activityOutcomes.push('reject');
+    const mem = createInventoryMemory({
+      registrations: [],
+      groupOrders: [terminalGroupOrder('CANCELLED')],
+    });
+    mocks.transaction.mockImplementation(mem.transaction);
+    mocks.constructEvent.mockReturnValue(groupCompleted('pi_group_fail', 24000, 'cs_group_fail'));
+    const logs = captureErrorLogs();
+    try {
+      const response = await POST(webhookRequest());
+
+      await expectRetryableActivityFailure(response);
+      expectActivityFailureLog(logs.entries(), { groupOrderId: 'group-order-1' }, 'reject');
+      expect(durableActivities).toHaveLength(0);
+      expect(mocks.domainEventCreate).not.toHaveBeenCalled();
+      expect(refundCalls()).toEqual([
+        { paymentIntent: 'pi_group_fail', idempotencyKey: LEGACY_GROUP_REFUND_KEY },
+      ]);
+      expect(pendingRefundRows).toHaveLength(0);
+      expect(mem.groupOrders?.[0]).toMatchObject({
+        status: 'CANCELLED',
+        stripePaymentId: 'pi_group_fail',
+        amountCents: 24000,
+      });
+      expect(mem.groupOrders?.[0]).not.toHaveProperty('paidAmountCents');
+    } finally {
+      logs.restore();
+    }
+  });
+
+  it('returns ERR_API_004 when the group-order activity write throws', async () => {
+    mocks.activityOutcomes.push('throw');
+    const mem = createInventoryMemory({
+      registrations: [],
+      groupOrders: [terminalGroupOrder('CANCELLED')],
+    });
+    mocks.transaction.mockImplementation(mem.transaction);
+    mocks.constructEvent.mockReturnValue(groupCompleted('pi_group_throw', 24000, 'cs_group_throw'));
+    const logs = captureErrorLogs();
+    try {
+      const response = await POST(webhookRequest());
+
+      await expectRetryableActivityFailure(response);
+      expectActivityFailureLog(logs.entries(), { groupOrderId: 'group-order-1' }, 'throw');
+      expect(durableActivities).toHaveLength(0);
+      expect(mocks.domainEventCreate).not.toHaveBeenCalled();
+      expect(refundCalls()).toEqual([
+        { paymentIntent: 'pi_group_throw', idempotencyKey: LEGACY_GROUP_REFUND_KEY },
+      ]);
+      expect(mem.groupOrders?.[0]?.status).toBe('CANCELLED');
+    } finally {
+      logs.restore();
+    }
+  });
+
+  it('replays the same registration event after a failed activity write into one normalized row', async () => {
+    mocks.activityOutcomes.push('reject');
+    const mem = createInventoryMemory({ registrations: [cancelledRegistrationRow()] });
+    mocks.transaction.mockImplementation(mem.transaction);
+    const event = registrationCompleted('pi_replay', 12000, 'cs_replay');
+    mocks.constructEvent.mockReturnValue(event);
+    const logs = captureErrorLogs();
+    try {
+      const first = await POST(webhookRequest());
+      await expectRetryableActivityFailure(first);
+      expect(durableActivities).toHaveLength(0);
+      expect(mocks.domainEventCreate).not.toHaveBeenCalled();
+      expect(mem.registrations[0]).toMatchObject({
+        status: 'CANCELLED',
+        stripePaymentId: 'pi_replay',
+        paidAmountCents: 12000,
+      });
+
+      const second = await POST(webhookRequest());
+      expect(second.status).toBe(200);
+      await expect(second.json()).resolves.toEqual({ received: true });
+      expect(mocks.constructEvent.mock.calls).toHaveLength(2);
+      expect(mocks.constructEvent.mock.results[0]?.value).toBe(event);
+      expect(mocks.constructEvent.mock.results[1]?.value).toBe(event);
+      expect(refundCalls()).toEqual([
+        { paymentIntent: 'pi_replay', idempotencyKey: LEGACY_REGISTRATION_REFUND_KEY },
+        { paymentIntent: 'pi_replay', idempotencyKey: LEGACY_REGISTRATION_REFUND_KEY },
+      ]);
+      expect(pendingRefundRows.length).toBeLessThanOrEqual(1);
+      expect(new Set(pendingRefundRows.map((row) => row.stripeRefundId)).size).toBeLessThanOrEqual(1);
+      const payload = expectOneNormalizedActivity(LEGACY_REGISTRATION_ACTIVITY_KEY, {
+        kind: 'registration',
+        id: 'registration-1',
+      });
+      expect(payload).toMatchObject({
+        registrationId: 'registration-1',
+        stripePaymentId: 'pi_replay',
+        paidAmountCents: 12000,
+        sessionId: 'cs_replay',
+        reason: 'already_cancelled',
+      });
+      expect(mem.registrations[0]?.status).toBe('CANCELLED');
+      expect(mocks.notifySlackRegistrationConfirmed).not.toHaveBeenCalled();
+      expect(mocks.recordActivity).toHaveBeenCalledTimes(2);
+      expectActivityFailureLog(logs.entries(), { registrationId: 'registration-1' }, 'reject');
+    } finally {
+      logs.restore();
+    }
+  });
+
+  it('replays the same group-order event after a failed activity write into one normalized row', async () => {
+    mocks.activityOutcomes.push('reject');
+    const mem = createInventoryMemory({
+      registrations: [],
+      groupOrders: [terminalGroupOrder('CANCELLED')],
+    });
+    mocks.transaction.mockImplementation(mem.transaction);
+    const event = groupCompleted('pi_group_replay', 24000, 'cs_group_replay');
+    mocks.constructEvent.mockReturnValue(event);
+    const logs = captureErrorLogs();
+    try {
+      const first = await POST(webhookRequest());
+      await expectRetryableActivityFailure(first);
+      expect(durableActivities).toHaveLength(0);
+      expect(mocks.domainEventCreate).not.toHaveBeenCalled();
+      expect(mem.groupOrders?.[0]).toMatchObject({
+        status: 'CANCELLED',
+        stripePaymentId: 'pi_group_replay',
+        amountCents: 24000,
+      });
+
+      const second = await POST(webhookRequest());
+      expect(second.status).toBe(200);
+      await expect(second.json()).resolves.toEqual({ received: true });
+      expect(mocks.constructEvent.mock.results[0]?.value).toBe(event);
+      expect(mocks.constructEvent.mock.results[1]?.value).toBe(event);
+      expect(refundCalls()).toEqual([
+        { paymentIntent: 'pi_group_replay', idempotencyKey: LEGACY_GROUP_REFUND_KEY },
+        { paymentIntent: 'pi_group_replay', idempotencyKey: LEGACY_GROUP_REFUND_KEY },
+      ]);
+      expect(pendingRefundRows.length).toBeLessThanOrEqual(1);
+      expect(new Set(pendingRefundRows.map((row) => row.stripeRefundId)).size).toBeLessThanOrEqual(1);
+      const payload = expectOneNormalizedActivity(LEGACY_GROUP_ACTIVITY_KEY, {
+        kind: 'group_order',
+        id: 'group-order-1',
+      });
+      expect(payload).toMatchObject({
+        groupOrderId: 'group-order-1',
+        stripePaymentId: 'pi_group_replay',
+        sessionId: 'cs_group_replay',
+        reason: 'already_cancelled',
+      });
+      expect(payload).not.toHaveProperty('paidAmountCents');
+      expect(mem.groupOrders?.[0]?.status).toBe('CANCELLED');
+      expect(mem.groupOrders?.[0]).not.toHaveProperty('paidAmountCents');
+      expect(mocks.notifySlackRegistrationConfirmed).not.toHaveBeenCalled();
+      expect(mocks.recordActivity).toHaveBeenCalledTimes(2);
+      expectActivityFailureLog(logs.entries(), { groupOrderId: 'group-order-1' }, 'reject');
+    } finally {
+      logs.restore();
+    }
   });
 });

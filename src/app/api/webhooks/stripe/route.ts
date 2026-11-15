@@ -822,19 +822,36 @@ export async function POST(request: NextRequest) {
               capturedPaymentRejectedFields
             );
           }
-          await recordActivity({
-            eventId: confirmation.order.eventId,
-            name: ACTIVITY_EVENT_NAMES.registrationCapturedPaymentRejected,
-            summary: capturedPaymentRejectedSummary('group order', refundStatus),
-            subject: { kind: 'group_order', id: confirmation.order.id },
-            actorType: 'SYSTEM',
-            idempotencyKey:
-              rejectedPayment?.activityIdempotencyKey ??
-              `${ACTIVITY_EVENT_NAMES.registrationCapturedPaymentRejected}:group:${confirmation.order.id}`,
-            fields: capturedPaymentRejectedFields,
-          });
-          // Ack (200); the reject is committed and the refund outcome durably
-          // recorded — see the single-path rationale above (no non-2xx loop).
+          let rejectedActivity: { ok: boolean } | undefined;
+          let activityError: unknown;
+          try {
+            rejectedActivity = await recordActivity({
+              eventId: confirmation.order.eventId,
+              name: ACTIVITY_EVENT_NAMES.registrationCapturedPaymentRejected,
+              summary: capturedPaymentRejectedSummary('group order', refundStatus),
+              subject: { kind: 'group_order', id: confirmation.order.id },
+              actorType: 'SYSTEM',
+              idempotencyKey:
+                rejectedPayment?.activityIdempotencyKey ??
+                `${ACTIVITY_EVENT_NAMES.registrationCapturedPaymentRejected}:group:${confirmation.order.id}`,
+              fields: capturedPaymentRejectedFields,
+            });
+          } catch (error) {
+            activityError = error;
+          }
+          if (!rejectedActivity?.ok) {
+            log.error(
+              'Rejected captured payment activity was not written',
+              activityError,
+              {
+                code: 'ERR_API_004',
+                groupOrderId: confirmation.order.id,
+              }
+            );
+            return errorResponse('ERR_API_004');
+          }
+          // Ack 200 only after the activity row exists. The refund idempotency
+          // key stays stable, so a later redelivery does not create a second refund.
           return NextResponse.json({ received: true });
         }
         if (confirmation.newlyConfirmed) {
@@ -942,33 +959,47 @@ export async function POST(request: NextRequest) {
           // Always record a durable audit row reflecting the TRUE refund status,
           // so a pending or failed refund is visible in ConferenceOS (not only in
           // Stripe's UI). The row's status is honest — never a false "refunded".
-          await recordActivity({
-            eventId: confirmation.registration.eventId,
-            name: ACTIVITY_EVENT_NAMES.registrationCapturedPaymentRejected,
-            summary: capturedPaymentRejectedSummary(
-              'registration',
-              refundStatus
-            ),
-            subject: {
-              kind: 'registration',
-              id: confirmation.registration.id,
-            },
-            actorType: 'SYSTEM',
-            idempotencyKey:
-              rejectedPayment?.activityIdempotencyKey ??
-              `${ACTIVITY_EVENT_NAMES.registrationCapturedPaymentRejected}:${confirmation.registration.id}`,
-            fields: capturedPaymentRejectedFields,
-          });
+          let rejectedActivity: { ok: boolean } | undefined;
+          let activityError: unknown;
+          try {
+            rejectedActivity = await recordActivity({
+              eventId: confirmation.registration.eventId,
+              name: ACTIVITY_EVENT_NAMES.registrationCapturedPaymentRejected,
+              summary: capturedPaymentRejectedSummary(
+                'registration',
+                refundStatus
+              ),
+              subject: {
+                kind: 'registration',
+                id: confirmation.registration.id,
+              },
+              actorType: 'SYSTEM',
+              idempotencyKey:
+                rejectedPayment?.activityIdempotencyKey ??
+                `${ACTIVITY_EVENT_NAMES.registrationCapturedPaymentRejected}:${confirmation.registration.id}`,
+              fields: capturedPaymentRejectedFields,
+            });
+          } catch (error) {
+            activityError = error;
+          }
+          if (!rejectedActivity?.ok) {
+            log.error(
+              'Rejected captured payment activity was not written',
+              activityError,
+              {
+                code: 'ERR_API_004',
+                registrationId: confirmation.registration.id,
+              }
+            );
+            return errorResponse('ERR_API_004');
+          }
           observeAllInPricingAndTaxSnapshot(session, {
             kind: 'registration',
             id: confirmation.registration.id,
           });
-          // Ack (200) rather than loop on non-2xx: the DB reject is committed and
-          // the refund outcome is durably recorded. Returning non-2xx would make
-          // Stripe redeliver against the SAME idempotency key, which can replay a
-          // cached refund failure instead of retrying it (Codex #1583). A failed
-          // refund is surfaced by the loud error + reconciliation activity row,
-          // and settled by the follow-up refund.updated reconciliation handler.
+          // Ack 200 only after the activity row exists, including a failed refund
+          // that was recorded. A missing row returns 500 so Stripe redelivers
+          // against the same refund idempotency key (Codex #1583).
           return NextResponse.json({ received: true });
         }
 
