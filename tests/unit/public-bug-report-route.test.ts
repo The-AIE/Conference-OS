@@ -65,10 +65,10 @@ function validBody(overrides: Record<string, unknown> = {}) {
     severity: 'HIGH',
     reporterName: 'Ada',
     reporterEmail: 'Ada@Example.com',
-    pageUrl: 'https://events.allthingsai.org/events/demo',
+    pageUrl: 'https://events.example.org/events/demo',
     pageContext: {
       pathname: '/events/demo',
-      pageUrl: 'https://events.allthingsai.org/events/demo',
+      pageUrl: 'https://events.example.org/events/demo',
       viewport: { width: 390, height: 844 },
       userAgent: 'TestBrowser',
       capturedAt: '2026-10-16T12:00:00.000Z',
@@ -111,7 +111,7 @@ describe('POST /api/public/bug-reports (#2341)', () => {
           eventId: 'event_spoofed',
           pageContext: {
             pathname: '/events/demo',
-            pageUrl: 'https://events.allthingsai.org/events/demo',
+            pageUrl: 'https://events.example.org/events/demo',
             viewport: { width: 390, height: 844 },
             userAgent: 'TestBrowser',
             capturedAt: '2026-10-16T12:00:00.000Z',
@@ -143,7 +143,7 @@ describe('POST /api/public/bug-reports (#2341)', () => {
     expect(data.pageContext.qaPageKey).toBeUndefined();
     expect(data.pageContext.errorCode).toBeUndefined();
     expect(data.pageContext.source).toBeUndefined();
-    expect(data.pageUrl).toBe('https://events.allthingsai.org/events/demo');
+    expect(data.pageUrl).toBe('https://events.example.org/events/demo');
     expect(mocks.assertNotBot).toHaveBeenCalledWith({ failClosedOnError: true });
     expect(mocks.assertNotBot.mock.invocationCallOrder[0]).toBeLessThan(
       mocks.bugReportCreate.mock.invocationCallOrder[0],
@@ -517,7 +517,7 @@ describe('POST /api/public/bug-reports (#2341)', () => {
     expect(data.severity).toBe('MEDIUM');
     expect(data.reporterName).toBe('Ada');
     expect(data.reporterEmail).toBe('Ada@example.com');
-    expect(data.pageUrl).toBe('https://events.allthingsai.org/events/demo');
+    expect(data.pageUrl).toBe('https://events.example.org/events/demo');
   });
 
   async function expectHoneypotCamouflage(override: Record<string, unknown>) {
@@ -593,19 +593,19 @@ describe('POST /api/public/bug-reports (#2341)', () => {
   it.each([
     [
       'query only',
-      'https://events.allthingsai.org/events/demo?token=query-only-token',
+      'https://events.example.org/events/demo?token=query-only-token',
       '/events/demo?token=query-only-token',
       'query-only-token',
     ],
     [
       'fragment only',
-      'https://events.allthingsai.org/events/demo#fragment-only-token',
+      'https://events.example.org/events/demo#fragment-only-token',
       '/events/demo#fragment-only-token',
       'fragment-only-token',
     ],
     [
       'query and fragment',
-      'https://events.allthingsai.org/events/demo?token=combined-query-token#combined-fragment-token',
+      'https://events.example.org/events/demo?token=combined-query-token#combined-fragment-token',
       '/events/demo?token=combined-query-token#combined-fragment-token',
       'combined-query-token',
     ],
@@ -690,7 +690,7 @@ describe('POST /api/public/bug-reports (#2341)', () => {
       makeRequest(
         validBody({
           pageUrl:
-            'https://user:crafted-secret@events.allthingsai.org/events/demo?token=crafted-query',
+            'https://user:crafted-secret@events.example.org/events/demo?token=crafted-query',
         }),
       ),
     );
