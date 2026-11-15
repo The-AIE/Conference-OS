@@ -8,10 +8,8 @@ import { useMemo, useState, useTransition } from 'react';
 import { useRouter } from 'next/navigation';
 import { format } from 'date-fns';
 import { toast } from 'sonner';
-import {
-  eraseDataSubjectAction,
-  exportDataSubjectAction,
-} from './actions';
+import { eraseDataSubjectAction, exportDataSubjectAction } from './actions';
+import { erasureSuccessToast } from './erasure-toast';
 
 export type DataSubjectRequestRow = {
   id: string;
@@ -113,11 +111,7 @@ export function DataRequestsClient({ requests }: Props) {
       }
       setConfirmOpen(false);
       setConfirmPhrase('');
-      toast.success(
-        result.alreadyErased
-          ? 'Erasure completed (already anonymized or no records — idempotent).'
-          : `Erasure completed. ${result.registrationsUpdated} registration(s) anonymized.`
-      );
+      toast.success(erasureSuccessToast(result));
       router.refresh();
     });
   };
