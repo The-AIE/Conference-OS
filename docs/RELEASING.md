@@ -44,6 +44,16 @@ promote, hotfix, freeze, and rollback — **but must not rotate `NEON_API_KEY`**
 > Treat a change to that setting as release-infrastructure work requiring its
 > own issue, review, and corresponding runbook update.
 
+## Release source after public launch
+
+From public launch onward, the owner cuts releases from this repository: tags are created on public `main`, and `.github/workflows/release.yml` (which runs on `v*` tag pushes) publishes them.
+
+Downstream deployments pin to a release tag of this repository.
+
+The earlier private release branch is frozen read-only once this repository is the release source.
+
+Tags and downstream-setting changes are made by the repository owner; no contributor PR creates a tag.
+
 ## Versioning
 
 Semver. `0.x` through beta, **`1.0` at GA** (after the launch-blockers — prod
@@ -54,6 +64,8 @@ Clerk keys #120, domain #99, deliverability #97, backups #90, EULA #107, GDPR
 - Minor bump per milestone (`0.2` Venus, …); patch bump per hotfix.
 
 ## Cut a release (normal path)
+
+Until this repository becomes the release source (see Release source after public launch), these steps describe the current production pin.
 
 1. Pick a reviewed, green `main` commit (`SHA`) whose exact integration Preview
    is READY and whose affected journeys have been exercised.
