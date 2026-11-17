@@ -52,7 +52,9 @@ Downstream deployments pin to a release tag of this repository.
 
 The earlier private release branch is frozen read-only once this repository is the release source.
 
-Production currently deploys from the `release` branch of the Vercel project named in `docs/DEPLOYMENT.md`, and `release.yml` publishes a GitHub Release but does not deploy it. Before the earlier release branch is frozen, the owner changes that Vercel project's Production Branch / Git connection to this repository's release source; the owner chooses and records it in `docs/DEPLOYMENT.md`. Until then, production does not advance from this repository. That change is an owner action in Vercel, not performed or enforced by this repository.
+Production currently deploys from the `release` branch of the Vercel project named in `docs/DEPLOYMENT.md`, and `release.yml` publishes a GitHub Release but does not deploy it. Before the earlier release branch is frozen, the owner changes that Vercel project's Production Branch / Git connection to this repository's release source; the owner chooses and records it in `docs/DEPLOYMENT.md`. Until then, production does not advance from this repository. That change is an owner action in Vercel, not performed or enforced by this repository. The owner checklist is tracked in https://github.com/The-AIE/Conference-OS/issues/325.
+
+The migration apply source is separate from the Vercel setting. `controlledApplyBranch` for `conference-os-vercel` in `config/install-database-map.json` names `release` and selects the payload branch for `production-migrate`. Before the earlier release branch is frozen, the owner decides whether that value changes and records the decision in `docs/DEPLOYMENT.md`.
 
 Tags and downstream-setting changes are made by the repository owner; no contributor PR creates a tag.
 
