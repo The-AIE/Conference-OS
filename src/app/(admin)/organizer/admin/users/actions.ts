@@ -534,12 +534,14 @@ export async function deletePersonAccessAction(input: {
   let mcpCleared = false;
   const stopped = (what: string, error: string): UsersAndRolesResult => {
     if (done.length > 0 || mcpCleared) afterWrite(touchedPaths);
+    // A precautionary MCP clear (no read showed it on) still belongs in the
+    // list: it may have removed a late grant. Don't call it a revocation.
+    const completed =
+      mcpCleared && !mcpWasOn ? [...done, "MCP access (cleared)"] : done;
     const already =
-      done.length > 0
-        ? ` Already removed: ${done.join(", ")}.`
-        : mcpCleared
-          ? " Their MCP access is off; nothing else was changed."
-          : " Nothing was changed.";
+      completed.length > 0
+        ? ` Already removed: ${completed.join(", ")}.`
+        : " Nothing was changed.";
     return failure(`Couldn't remove ${what} for ${who}: ${error}${already} Try again.`);
   };
 

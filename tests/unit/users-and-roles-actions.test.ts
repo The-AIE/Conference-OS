@@ -727,10 +727,31 @@ describe("delete a person from Users & roles", () => {
     });
 
     expect(result.success).toBe(false);
-    expect(result.success === false && result.error).toMatch(/MCP access is off/);
+    expect(result.success === false && result.error).toMatch(/Already removed: MCP access \(cleared\)/);
     expect(result.success === false && result.error).not.toMatch(/Nothing was changed/);
     expect(mocks.invalidateSiteAccessCache).toHaveBeenCalled();
     expect(auditActions()).toEqual(["MCP_ADMIN_DISABLED"]);
+  });
+
+  it("lists a precautionary MCP clear alongside other completed removals when a later step fails", async () => {
+    mocks.getAccessAccount.mockResolvedValue({ ...BOB, role: "admin", mcpAdmin: false });
+    mocks.setUserSiteAdmin.mockResolvedValue({
+      ok: true,
+      account: { ...BOB, role: null, mcpAdmin: false },
+      previousRole: "admin",
+    });
+    mocks.memberUpdateMany.mockRejectedValue(new Error("db down"));
+
+    const result = await actions.deletePersonAccessAction({
+      userId: "user_bob",
+      memberships: [{ eventId: "evt_example_conf", email: "bob@example.com" }],
+      confirmed: true,
+    });
+
+    expect(result.success).toBe(false);
+    expect(result.success === false && result.error).toMatch(
+      /Already removed: site admin, MCP access \(cleared\)\./
+    );
   });
 
   it("deletes an invitation that never became an account (typo'd email)", async () => {
