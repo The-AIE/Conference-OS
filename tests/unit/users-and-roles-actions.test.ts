@@ -676,6 +676,41 @@ describe("delete a person from Users & roles", () => {
     expect(mocks.revalidatePath).toHaveBeenCalledWith("/organizer/admin/users");
   });
 
+  it("still turns MCP off when it was granted while the admin count scan ran", async () => {
+    // Pre-read: admin, MCP off. The site-admin write returns the newer state,
+    // in which another admin has since switched MCP on.
+    mocks.getAccessAccount.mockResolvedValue({ ...BOB, role: "admin", mcpAdmin: false });
+    mocks.setUserSiteAdmin.mockResolvedValue({
+      ok: true,
+      account: { ...BOB, role: null, mcpAdmin: true },
+      previousRole: "admin",
+    });
+
+    const result = await actions.deletePersonAccessAction({
+      userId: "user_bob",
+      confirmed: true,
+    });
+
+    expect(result).toMatchObject({ success: true });
+    expect(result.success && result.message).toMatch(/MCP access/);
+    expect(mocks.setUserMcpAdmin).toHaveBeenCalledWith("user_bob", false);
+    expect(auditActions()).toEqual(["SITE_ADMIN_REVOKED", "MCP_ADMIN_DISABLED"]);
+  });
+
+  it("clears MCP for any account even when no read showed it on, without a misleading audit entry", async () => {
+    mocks.getAccessAccount.mockResolvedValue({ ...BOB, role: null, mcpAdmin: false });
+
+    const result = await actions.deletePersonAccessAction({
+      userId: "user_bob",
+      memberships: [{ eventId: "evt_example_conf", email: "bob@example.com" }],
+      confirmed: true,
+    });
+
+    expect(result).toMatchObject({ success: true });
+    expect(mocks.setUserMcpAdmin).toHaveBeenCalledWith("user_bob", false);
+    expect(auditActions()).toEqual(["EVENT_MEMBER_REMOVED"]);
+  });
+
   it("deletes an invitation that never became an account (typo'd email)", async () => {
     const result = await actions.deletePersonAccessAction({
       userId: null,

@@ -535,6 +535,10 @@ export async function deletePersonAccessAction(input: {
     return failure(`Couldn't remove ${what} for ${who}: ${error}${already} Try again.`);
   };
 
+  // MCP state can change while the admin-count scan runs, so the newest
+  // account state we hold wins, and MCP is turned off unconditionally below.
+  let mcpWasOn = account?.mcpAdmin === true;
+
   if (account && revokeSiteAdmin) {
     const result = await setUserSiteAdmin(account.id, false);
     if (!result.ok) return stopped("site admin", result.error);
@@ -545,17 +549,22 @@ export async function deletePersonAccessAction(input: {
       source: "delete-person",
     });
     done.push("site admin");
+    mcpWasOn = mcpWasOn || result.account.mcpAdmin;
   }
 
-  if (account?.mcpAdmin) {
+  if (account) {
+    // Idempotent: clearing an absent flag is a no-op, so a grant that landed
+    // after our last read is still removed rather than silently left on.
     const result = await setUserMcpAdmin(account.id, false);
     if (!result.ok) return stopped("MCP access", result.error);
-    await writeAudit(actor, "MCP_ADMIN_DISABLED", "clerk_user", account.id, {
-      mcpAdmin: false,
-      targetEmail: result.account.email,
-      source: "delete-person",
-    });
-    done.push("MCP access");
+    if (mcpWasOn) {
+      await writeAudit(actor, "MCP_ADMIN_DISABLED", "clerk_user", account.id, {
+        mcpAdmin: false,
+        targetEmail: result.account.email,
+        source: "delete-person",
+      });
+      done.push("MCP access");
+    }
   }
 
   let removedRoles = 0;
@@ -602,7 +611,7 @@ export async function deletePersonAccessAction(input: {
   afterWrite(touchedPaths);
   const parts: string[] = [];
   if (revokeSiteAdmin) parts.push("site admin");
-  if (account?.mcpAdmin) parts.push("MCP access");
+  if (mcpWasOn) parts.push("MCP access");
   if (removedRoles > 0) parts.push(pluralize(removedRoles, "event role", "event roles"));
   return {
     success: true,
