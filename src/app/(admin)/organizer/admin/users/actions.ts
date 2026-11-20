@@ -529,9 +529,17 @@ export async function deletePersonAccessAction(input: {
   const who = accountLabel(account, memberships[0]?.email ?? userId ?? "this person");
   const done: string[] = [];
   const touchedPaths: string[] = [];
+  // True once MCP has been cleared, even when no read showed it on: that
+  // write can still have removed a grant, so it counts as a change.
+  let mcpCleared = false;
   const stopped = (what: string, error: string): UsersAndRolesResult => {
-    if (done.length > 0) afterWrite(touchedPaths);
-    const already = done.length > 0 ? ` Already removed: ${done.join(", ")}.` : " Nothing was changed.";
+    if (done.length > 0 || mcpCleared) afterWrite(touchedPaths);
+    const already =
+      done.length > 0
+        ? ` Already removed: ${done.join(", ")}.`
+        : mcpCleared
+          ? " Their MCP access is off; nothing else was changed."
+          : " Nothing was changed.";
     return failure(`Couldn't remove ${what} for ${who}: ${error}${already} Try again.`);
   };
 
@@ -557,6 +565,7 @@ export async function deletePersonAccessAction(input: {
     // after our last read is still removed rather than silently left on.
     const result = await setUserMcpAdmin(account.id, false);
     if (!result.ok) return stopped("MCP access", result.error);
+    mcpCleared = true;
     if (mcpWasOn) {
       await writeAudit(actor, "MCP_ADMIN_DISABLED", "clerk_user", account.id, {
         mcpAdmin: false,

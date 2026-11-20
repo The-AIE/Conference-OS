@@ -711,6 +711,23 @@ describe("delete a person from Users & roles", () => {
     expect(auditActions()).toEqual(["EVENT_MEMBER_REMOVED"]);
   });
 
+  it("after a silent MCP clear, a later failure still refreshes caches and doesn't claim nothing changed", async () => {
+    mocks.getAccessAccount.mockResolvedValue({ ...BOB, role: null, mcpAdmin: false });
+    mocks.memberUpdateMany.mockRejectedValue(new Error("db down"));
+
+    const result = await actions.deletePersonAccessAction({
+      userId: "user_bob",
+      memberships: [{ eventId: "evt_example_conf", email: "bob@example.com" }],
+      confirmed: true,
+    });
+
+    expect(result.success).toBe(false);
+    expect(result.success === false && result.error).toMatch(/MCP access is off/);
+    expect(result.success === false && result.error).not.toMatch(/Nothing was changed/);
+    expect(mocks.invalidateSiteAccessCache).toHaveBeenCalled();
+    expect(auditActions()).toEqual([]);
+  });
+
   it("deletes an invitation that never became an account (typo'd email)", async () => {
     const result = await actions.deletePersonAccessAction({
       userId: null,
