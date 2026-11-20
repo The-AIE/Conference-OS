@@ -27,6 +27,8 @@ const mocks = vi.hoisted(() => ({
   registrationFindFirst: vi.fn(),
   attendeeConsentFindMany: vi.fn(),
   auditLogCreate: vi.fn(),
+  auditLogFindFirst: vi.fn(),
+  transactionOptions: vi.fn(),
 }));
 
 vi.mock("@/lib/db", () => ({
@@ -54,14 +56,18 @@ vi.mock("@/lib/db", () => ({
     },
     auditLog: {
       create: mocks.auditLogCreate,
+      findFirst: mocks.auditLogFindFirst,
     },
     // Interactive transaction: the callback runs against the same mocks; a
     // throw inside it rejects the whole call, as a rolled-back tx would.
-    $transaction: async (fn: (tx: unknown) => Promise<unknown>) =>
-      fn({
+    $transaction: async (fn: (tx: unknown) => Promise<unknown>, options?: unknown) => {
+      mocks.transactionOptions(options);
+      return fn({
         lead: { create: mocks.leadCreate },
         auditLog: { create: mocks.auditLogCreate },
-      }),
+        attendeeConsent: { findMany: mocks.attendeeConsentFindMany },
+      });
+    },
   },
 }));
 
@@ -77,6 +83,7 @@ import {
   captureBoothLead,
   issueBoothStaffToken,
   revokeBoothStaffToken,
+  BADGE_CAPTURE_RETRY,
   BADGE_CONSENT_REQUIRED,
   BADGE_NOT_RECOGNIZED,
   BADGE_REPLAY_CONFLICT,
@@ -870,45 +877,101 @@ describe("captureBoothLead — badge scan (QR is an opaque pointer)", () => {
     await expect(scan()).rejects.toThrow("audit store down");
   });
 
-  it("refuses a replayed idempotency key that now carries a different attendee's badge", async () => {
-    primeAuthorizedToken();
-    mocks.registrationFindFirst.mockResolvedValue(REGISTRATION);
-    mocks.attendeeConsentFindMany.mockResolvedValue([ACTIVE_CONSENT]);
+  function primeReplayOf(lead: Record<string, unknown>) {
     mocks.leadCreate.mockRejectedValue(Object.assign(new Error("dup"), { code: "P2002" }));
     mocks.leadFindUnique.mockResolvedValue({
-      id: "lead_earlier",
       eventSponsorId: "sponsor_1",
       source: "BOOTH_SCAN",
       capturedAt: PAST,
-      firstName: "Grace",
-      lastName: "Hopper",
-      email: "grace@example.com",
       companyName: null,
       jobTitle: null,
+      ...lead,
     });
+  }
+
+  it("refuses a badge replay from a different registration, even one sharing the same email", async () => {
+    primeAuthorizedToken();
+    mocks.registrationFindFirst.mockResolvedValue(REGISTRATION);
+    mocks.attendeeConsentFindMany.mockResolvedValue([ACTIVE_CONSENT]);
+    primeReplayOf({ id: "lead_earlier", firstName: "Ada", lastName: "Twin", email: "ada@example.com" });
+    mocks.auditLogFindFirst.mockResolvedValue({ entityId: "reg_other_same_email" });
 
     const result = await scan();
 
     expect(result).toEqual({ ok: false, status: 400, error: BADGE_REPLAY_CONFLICT });
-    expect(JSON.stringify(result)).not.toMatch(/Grace|Hopper/);
+    expect(mocks.auditLogFindFirst).toHaveBeenCalledWith({
+      where: {
+        action: "sponsor_attendee.booth_scan_disclose",
+        entityType: "Registration",
+        diff: { path: ["leadId"], equals: "lead_earlier" },
+      },
+      select: { entityId: true },
+    });
+  });
+
+  it("refuses a manual-entry request that reuses a badge capture's key", async () => {
+    primeAuthorizedToken();
+    primeReplayOf({ id: "lead_badge", firstName: "Ada", lastName: "Lovelace", email: "ada@example.com" });
+    mocks.auditLogFindFirst.mockResolvedValue({ entityId: "reg_1" });
+
+    const result = await captureBoothLead({
+      rawToken: RAW_TOKEN,
+      deviceFingerprint: DEVICE_A,
+      idempotencyKey: IDEMPOTENCY_KEY,
+      contact: {},
+      now: NOW,
+    });
+
+    expect(result).toEqual({ ok: false, status: 400, error: BADGE_REPLAY_CONFLICT });
+    expect(JSON.stringify(result)).not.toMatch(/Ada|Lovelace/);
+  });
+
+  it("refuses a badge request that reuses a manual capture's key", async () => {
+    primeAuthorizedToken();
+    mocks.registrationFindFirst.mockResolvedValue(REGISTRATION);
+    mocks.attendeeConsentFindMany.mockResolvedValue([ACTIVE_CONSENT]);
+    primeReplayOf({ id: "lead_manual", firstName: "Typed", lastName: "In", email: "typed@example.com" });
+    mocks.auditLogFindFirst.mockResolvedValue(null);
+
+    const result = await scan();
+
+    expect(result).toEqual({ ok: false, status: 400, error: BADGE_REPLAY_CONFLICT });
+  });
+
+  it("blocks disclosure when consent is withdrawn between the first check and the write", async () => {
+    primeAuthorizedToken();
+    mocks.registrationFindFirst.mockResolvedValue(REGISTRATION);
+    mocks.attendeeConsentFindMany
+      .mockResolvedValueOnce([ACTIVE_CONSENT])
+      .mockResolvedValueOnce([{ ...ACTIVE_CONSENT, withdrawnAt: NOW }]);
+
+    const result = await scan();
+
+    expect(result).toEqual({ ok: false, consentRequired: true, error: BADGE_CONSENT_REQUIRED });
+    expect(mocks.leadCreate).not.toHaveBeenCalled();
+    expect(mocks.auditLogCreate).not.toHaveBeenCalled();
+    expect(mocks.transactionOptions).toHaveBeenCalledWith(
+      expect.objectContaining({ isolationLevel: "Serializable" })
+    );
+  });
+
+  it("asks for a rescan when the write collides with a concurrent consent change", async () => {
+    primeAuthorizedToken();
+    mocks.registrationFindFirst.mockResolvedValue(REGISTRATION);
+    mocks.attendeeConsentFindMany.mockResolvedValue([ACTIVE_CONSENT]);
+    mocks.leadCreate.mockRejectedValue(Object.assign(new Error("serialize"), { code: "P2034" }));
+
+    const result = await scan();
+
+    expect(result).toEqual({ ok: false, status: 400, error: BADGE_CAPTURE_RETRY });
   });
 
   it("replays the same attendee's badge capture after re-checking their consent", async () => {
     primeAuthorizedToken();
     mocks.registrationFindFirst.mockResolvedValue(REGISTRATION);
     mocks.attendeeConsentFindMany.mockResolvedValue([ACTIVE_CONSENT]);
-    mocks.leadCreate.mockRejectedValue(Object.assign(new Error("dup"), { code: "P2002" }));
-    mocks.leadFindUnique.mockResolvedValue({
-      id: "lead_badge",
-      eventSponsorId: "sponsor_1",
-      source: "BOOTH_SCAN",
-      capturedAt: PAST,
-      firstName: "Ada",
-      lastName: "Lovelace",
-      email: "ada@example.com",
-      companyName: null,
-      jobTitle: null,
-    });
+    primeReplayOf({ id: "lead_badge", firstName: "Ada", lastName: "Lovelace", email: "ada@example.com" });
+    mocks.auditLogFindFirst.mockResolvedValue({ entityId: "reg_1" });
 
     const result = await scan();
 
