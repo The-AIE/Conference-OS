@@ -191,6 +191,15 @@ describe("Users & roles actions are admin-gated", () => {
           confirmed: true,
         }),
     ],
+    [
+      "deletePersonAccessAction",
+      () =>
+        actions.deletePersonAccessAction({
+          userId: "user_bob",
+          memberships: [{ eventId: "evt_example_conf", email: "bob@example.com" }],
+          confirmed: true,
+        }),
+    ],
     ["refreshAccessDirectoryAction", () => actions.refreshAccessDirectoryAction()],
   ];
 
@@ -568,5 +577,138 @@ describe("literal email matching", () => {
       const source = await readFile(file, "utf8");
       expect(source, file).not.toMatch(/mode:\s*["']insensitive["']/);
     }
+  });
+});
+
+describe("delete a person from Users & roles", () => {
+  const BOB_ADMIN_MCP = { ...BOB, role: "admin", mcpAdmin: true };
+
+  it("requires the confirm step before reading or writing anything", async () => {
+    const result = await actions.deletePersonAccessAction({ userId: "user_bob" });
+    expect(result).toEqual({ success: false, error: "Confirm this change first." });
+    expect(sideEffectCalls()).toEqual(["getCurrentUser"]);
+  });
+
+  it("rejects malformed input without touching anything", async () => {
+    const inputs = [
+      { confirmed: true },
+      { userId: "bad id!", confirmed: true },
+      { memberships: [{ eventId: "", email: "ada@example.com" }], confirmed: true },
+      { memberships: "evt_example_conf", confirmed: true },
+    ];
+    for (const input of inputs) {
+      const result = await actions.deletePersonAccessAction(
+        input as Parameters<typeof actions.deletePersonAccessAction>[0]
+      );
+      expect(result, JSON.stringify(input)).toEqual({
+        success: false,
+        error: "Choose a person first.",
+      });
+    }
+    expect(sideEffectCalls()).toEqual(["getCurrentUser"]);
+  });
+
+  it("refuses to delete your own access", async () => {
+    const result = await actions.deletePersonAccessAction({
+      userId: "user_admin",
+      confirmed: true,
+    });
+    expect(result.success === false && result.error).toMatch(/your own access/);
+    expect(mocks.getAccessAccount).not.toHaveBeenCalled();
+    expect(mocks.setUserSiteAdmin).not.toHaveBeenCalled();
+    expect(mocks.memberUpdateMany).not.toHaveBeenCalled();
+  });
+
+  it("refuses to delete the last site admin and changes nothing", async () => {
+    mocks.getAccessAccount.mockResolvedValue(BOB_ADMIN_MCP);
+    mocks.scanSiteAccessAccounts.mockResolvedValue({
+      status: "complete",
+      accounts: [BOB],
+      accountsScanned: 3660,
+      pagesRead: 8,
+    });
+
+    const result = await actions.deletePersonAccessAction({
+      userId: "user_bob",
+      memberships: [{ eventId: "evt_example_conf", email: "bob@example.com" }],
+      confirmed: true,
+    });
+
+    expect(result.success === false && result.error).toMatch(/last site admin/);
+    expect(mocks.setUserSiteAdmin).not.toHaveBeenCalled();
+    expect(mocks.setUserMcpAdmin).not.toHaveBeenCalled();
+    expect(mocks.memberUpdateMany).not.toHaveBeenCalled();
+    expect(mocks.auditCreate).not.toHaveBeenCalled();
+  });
+
+  it("removes site admin, MCP access, and every event role, re-reading the account first", async () => {
+    mocks.getAccessAccount.mockResolvedValue(BOB_ADMIN_MCP);
+
+    const result = await actions.deletePersonAccessAction({
+      userId: "user_bob",
+      memberships: [
+        { eventId: "evt_example_conf", email: "bob@example.com" },
+        { eventId: "evt_example_conf", email: "BOB@example.com " },
+      ],
+      confirmed: true,
+    });
+
+    expect(result).toMatchObject({ success: true });
+    expect(result.success && result.message).toMatch(/sign-in account was not deleted/);
+    expect(mocks.getAccessAccount).toHaveBeenCalledWith("user_bob");
+    expect(mocks.setUserSiteAdmin).toHaveBeenCalledWith("user_bob", false);
+    expect(mocks.setUserMcpAdmin).toHaveBeenCalledWith("user_bob", false);
+    // The duplicate (same event, same address) collapses to one removal.
+    expect(mocks.memberUpdateMany).toHaveBeenCalledTimes(1);
+    expect(mocks.memberUpdateMany).toHaveBeenCalledWith({
+      where: { eventId: "evt_example_conf", email: "bob@example.com", status: "ACTIVE" },
+      data: { status: "REMOVED" },
+    });
+    expect(auditActions()).toEqual([
+      "SITE_ADMIN_REVOKED",
+      "MCP_ADMIN_DISABLED",
+      "EVENT_MEMBER_REMOVED",
+    ]);
+    for (const [arg] of mocks.auditCreate.mock.calls) {
+      expect(arg.data.diff).toMatchObject({ source: "delete-person" });
+    }
+    expect(mocks.invalidateSiteAccessCache).toHaveBeenCalled();
+    expect(mocks.revalidatePath).toHaveBeenCalledWith("/organizer/admin/users");
+  });
+
+  it("deletes an invitation that never became an account (typo'd email)", async () => {
+    const result = await actions.deletePersonAccessAction({
+      userId: null,
+      memberships: [{ eventId: "evt_example_conf", email: "jennifer@example.or" }],
+      confirmed: true,
+    });
+
+    expect(result).toMatchObject({ success: true });
+    expect(mocks.getAccessAccount).not.toHaveBeenCalled();
+    expect(mocks.setUserSiteAdmin).not.toHaveBeenCalled();
+    expect(mocks.setUserMcpAdmin).not.toHaveBeenCalled();
+    expect(mocks.memberUpdateMany).toHaveBeenCalledWith({
+      where: { eventId: "evt_example_conf", email: "jennifer@example.or", status: "ACTIVE" },
+      data: { status: "REMOVED" },
+    });
+    expect(auditActions()).toEqual(["EVENT_MEMBER_REMOVED"]);
+  });
+
+  it("stops at the first failure and says what was already removed", async () => {
+    mocks.getAccessAccount.mockResolvedValue(BOB_ADMIN_MCP);
+    mocks.setUserMcpAdmin.mockResolvedValue({ ok: false, error: "Clerk is down." });
+
+    const result = await actions.deletePersonAccessAction({
+      userId: "user_bob",
+      memberships: [{ eventId: "evt_example_conf", email: "bob@example.com" }],
+      confirmed: true,
+    });
+
+    expect(result.success).toBe(false);
+    expect(result.success === false && result.error).toMatch(/MCP access/);
+    expect(result.success === false && result.error).toMatch(/Already removed: site admin/);
+    expect(mocks.memberUpdateMany).not.toHaveBeenCalled();
+    expect(auditActions()).toEqual(["SITE_ADMIN_REVOKED"]);
+    expect(mocks.invalidateSiteAccessCache).toHaveBeenCalled();
   });
 });

@@ -145,6 +145,43 @@ async function grantSiteAdmin(
   };
 }
 
+/**
+ * Every check that must pass before site admin is revoked from `userId`:
+ * not your own account, and not the last remaining site admin, counted from
+ * a fresh, complete scan (never the display cache). Null means go ahead.
+ */
+async function siteAdminRevocationGuardError(
+  actor: SiteAdminActor,
+  userId: string
+): Promise<string | null> {
+  const selfError = selfSiteAdminRevocationError(actor.actorId, userId);
+  if (selfError) return selfError;
+
+  let adminIds: string[];
+  try {
+    const scanStartedAt = Date.now();
+    const scan = await scanSiteAccessAccounts();
+    if (scan.status !== "complete") {
+      return "The account scan couldn't confirm it read every account, so the remaining site admins can't be counted. Nothing was changed.";
+    }
+    // Same bound as the display snapshot: admins read early in a slow scan
+    // may have changed before it finished, so the count can't be trusted.
+    if (Date.now() - scanStartedAt > SITE_ACCESS_SNAPSHOT_MAX_AGE_MS) {
+      return "The account scan took longer than 5 minutes, so site admin access may have changed while it ran and the remaining site admins can't be counted. Nothing was changed. Try again.";
+    }
+    adminIds = scan.accounts
+      .filter((account) => account.role === SITE_ADMIN_ROLE)
+      .map((account) => account.id);
+  } catch (error) {
+    logError("Users & roles admin count failed", error, {
+      scope: "users-and-roles",
+    });
+    return "Couldn't count the remaining site admins, so nothing was changed. Try again.";
+  }
+
+  return lastSiteAdminRevocationError(userId, adminIds);
+}
+
 /** Look up any account by email or name (read-only). */
 export async function searchAccessAction(query: string): Promise<SearchAccessResult> {
   const actor = await authorizeSiteAdmin();
@@ -272,39 +309,8 @@ export async function setSiteAdminAction(input: {
     return grantSiteAdmin(actor, userId, "row");
   }
 
-  const selfError = selfSiteAdminRevocationError(actor.actorId, userId);
-  if (selfError) return failure(selfError);
-
-  let adminIds: string[];
-  try {
-    const scanStartedAt = Date.now();
-    const scan = await scanSiteAccessAccounts();
-    if (scan.status !== "complete") {
-      return failure(
-        "The account scan couldn't confirm it read every account, so the remaining site admins can't be counted. Nothing was changed."
-      );
-    }
-    // Same bound as the display snapshot: admins read early in a slow scan
-    // may have changed before it finished, so the count can't be trusted.
-    if (Date.now() - scanStartedAt > SITE_ACCESS_SNAPSHOT_MAX_AGE_MS) {
-      return failure(
-        "The account scan took longer than 5 minutes, so site admin access may have changed while it ran and the remaining site admins can't be counted. Nothing was changed. Try again."
-      );
-    }
-    adminIds = scan.accounts
-      .filter((account) => account.role === SITE_ADMIN_ROLE)
-      .map((account) => account.id);
-  } catch (error) {
-    logError("Users & roles admin count failed", error, {
-      scope: "users-and-roles",
-    });
-    return failure(
-      "Couldn't count the remaining site admins, so nothing was changed. Try again."
-    );
-  }
-
-  const lastAdminError = lastSiteAdminRevocationError(userId, adminIds);
-  if (lastAdminError) return failure(lastAdminError);
+  const guardError = await siteAdminRevocationGuardError(actor, userId);
+  if (guardError) return failure(guardError);
 
   const result = await setUserSiteAdmin(userId, false);
   if (!result.ok) return failure(result.error);
@@ -436,6 +442,172 @@ export async function removeEventMembershipAction(input: {
     });
     return failure("Couldn't remove them. Try again.");
   }
+}
+
+/** Cap on memberships one delete may touch; far above any real person's count. */
+const DELETE_MEMBERSHIP_LIMIT = 200;
+
+type DeleteMembershipInput = { eventId: string; email: string };
+
+function parseDeleteMemberships(value: unknown): DeleteMembershipInput[] | null {
+  if (value === undefined) return [];
+  if (!Array.isArray(value) || value.length > DELETE_MEMBERSHIP_LIMIT) return null;
+  const seen = new Set<string>();
+  const parsed: DeleteMembershipInput[] = [];
+  for (const item of value) {
+    const eventId = (item as { eventId?: unknown } | null)?.eventId;
+    const email = (item as { email?: unknown } | null)?.email;
+    if (typeof eventId !== "string" || eventId.length === 0 || eventId.length > 128) {
+      return null;
+    }
+    if (typeof email !== "string" || email.trim().length === 0 || email.length > 320) {
+      return null;
+    }
+    const key = `${eventId}\u0000${email.trim().toLowerCase()}`;
+    if (seen.has(key)) continue;
+    seen.add(key);
+    parsed.push({ eventId, email });
+  }
+  return parsed;
+}
+
+function pluralize(count: number, one: string, many: string): string {
+  return `${count} ${count === 1 ? one : many}`;
+}
+
+/**
+ * Delete a person from Users & roles: revoke site admin, turn off MCP access,
+ * and soft-remove every event membership on their row, in that order.
+ *
+ * Their sign-in account, registrations, and history are untouched; this only
+ * takes away management access, and each piece can be added back later.
+ * Site admin and MCP state are re-read from the identity provider, never
+ * taken from the client. Every guard (your own account, the last site admin)
+ * runs before the first write, so a refusal changes nothing. A failure part
+ * way through stops there and reports exactly what was already removed.
+ */
+export async function deletePersonAccessAction(input: {
+  userId?: string | null;
+  memberships?: DeleteMembershipInput[];
+  confirmed?: boolean;
+}): Promise<UsersAndRolesResult> {
+  const actor = await authorizeSiteAdmin();
+  if (!actor) return forbidden();
+  if (input?.confirmed !== true) return failure("Confirm this change first.");
+
+  const rawUserId = input.userId ?? null;
+  if (rawUserId !== null && (typeof rawUserId !== "string" || !USER_ID_SHAPE.test(rawUserId))) {
+    return failure("Choose a person first.");
+  }
+  const userId = rawUserId;
+  const memberships = parseDeleteMemberships(input.memberships);
+  if (!memberships) return failure("Choose a person first.");
+  if (!userId && memberships.length === 0) return failure("Choose a person first.");
+
+  if (userId && actor.actorId === userId) {
+    return failure("You can't delete your own access. Ask another site admin to do it.");
+  }
+
+  let account: AccessAccount | null = null;
+  if (userId) {
+    try {
+      account = await getAccessAccount(userId);
+    } catch (error) {
+      logError("Users & roles delete account read failed", error, {
+        scope: "users-and-roles",
+      });
+      return failure("Couldn't read that account, so nothing was changed. Try again.");
+    }
+  }
+
+  const revokeSiteAdmin = account?.role === SITE_ADMIN_ROLE;
+  if (account && revokeSiteAdmin) {
+    const guardError = await siteAdminRevocationGuardError(actor, account.id);
+    if (guardError) return failure(guardError);
+  }
+
+  const who = accountLabel(account, memberships[0]?.email ?? userId ?? "this person");
+  const done: string[] = [];
+  const touchedPaths: string[] = [];
+  const stopped = (what: string, error: string): UsersAndRolesResult => {
+    if (done.length > 0) afterWrite(touchedPaths);
+    const already = done.length > 0 ? ` Already removed: ${done.join(", ")}.` : " Nothing was changed.";
+    return failure(`Couldn't remove ${what} for ${who}: ${error}${already} Try again.`);
+  };
+
+  if (account && revokeSiteAdmin) {
+    const result = await setUserSiteAdmin(account.id, false);
+    if (!result.ok) return stopped("site admin", result.error);
+    await writeAudit(actor, "SITE_ADMIN_REVOKED", "clerk_user", account.id, {
+      role: null,
+      previousRole: result.previousRole,
+      targetEmail: result.account.email,
+      source: "delete-person",
+    });
+    done.push("site admin");
+  }
+
+  if (account?.mcpAdmin) {
+    const result = await setUserMcpAdmin(account.id, false);
+    if (!result.ok) return stopped("MCP access", result.error);
+    await writeAudit(actor, "MCP_ADMIN_DISABLED", "clerk_user", account.id, {
+      mcpAdmin: false,
+      targetEmail: result.account.email,
+      source: "delete-person",
+    });
+    done.push("MCP access");
+  }
+
+  let removedRoles = 0;
+  for (const membership of memberships) {
+    let result: Awaited<ReturnType<typeof removeEventTeamMember>>;
+    try {
+      result = await removeEventTeamMember({
+        eventId: membership.eventId,
+        email: membership.email,
+        actorId: actor.actorId ?? "unknown",
+      });
+    } catch (error) {
+      logError("Users & roles delete membership failed", error, {
+        scope: "users-and-roles",
+      });
+      return stopped("an event role", "the database write failed.");
+    }
+    if (!result.ok) return stopped("an event role", result.error);
+    touchedPaths.push(`/organizer/events/${result.event.slug}/projects/team`);
+    if (!result.removed) continue;
+    await writeAudit(
+      actor,
+      "EVENT_MEMBER_REMOVED",
+      "event_member",
+      result.memberId ?? `${result.event.id}:${membership.email}`,
+      {
+        eventId: result.event.id,
+        eventName: result.event.name,
+        email: membership.email,
+        previousRole: result.previousRole,
+        removed: true,
+        source: "delete-person",
+      }
+    );
+    removedRoles += 1;
+    done.push(`${result.event.name} role`);
+  }
+
+  if (done.length === 0) {
+    afterWrite(touchedPaths);
+    return { success: true, message: `${who} had no access left to remove.` };
+  }
+
+  afterWrite(touchedPaths);
+  const parts: string[] = [];
+  if (revokeSiteAdmin) parts.push("site admin");
+  if (account?.mcpAdmin) parts.push("MCP access");
+  if (removedRoles > 0) parts.push(pluralize(removedRoles, "event role", "event roles"));
+  return {
+    success: true,
+    message: `Deleted ${who} from Users & roles (removed ${parts.join(", ")}). Their sign-in account was not deleted.`,
+  };
 }
 
 /** Drop the cached account scan so the next render reads Clerk again. */

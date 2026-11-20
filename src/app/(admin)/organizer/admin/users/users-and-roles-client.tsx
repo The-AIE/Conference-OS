@@ -10,12 +10,14 @@ import type { FormEvent } from "react";
 import { useRouter } from "next/navigation";
 import {
   ACCESS_EVENT_ROLE_LABELS,
+  hasAnyAccess,
   type AccessMembership,
   type AccessPersonRow,
 } from "@/lib/access-directory";
 import {
   addOrganizerAction,
   changeEventRoleAction,
+  deletePersonAccessAction,
   refreshAccessDirectoryAction,
   removeEventMembershipAction,
   searchAccessAction,
@@ -26,6 +28,7 @@ import {
 import {
   BUTTON_BASE,
   ConfirmPanel,
+  DANGER_BUTTON,
   FIELD,
   MembershipEditor,
   PRIMARY_BUTTON,
@@ -41,6 +44,7 @@ type TableScope = "directory" | "search";
 type PendingConfirm =
   | { scope: TableScope; kind: "grant-site-admin"; row: AccessPersonRow }
   | { scope: TableScope; kind: "revoke-site-admin"; row: AccessPersonRow }
+  | { scope: TableScope; kind: "delete-person"; row: AccessPersonRow }
   | {
       scope: TableScope;
       kind: "remove-membership";
@@ -174,6 +178,45 @@ export function UsersAndRolesClient({
         </ConfirmPanel>
       );
     }
+    if (confirm.kind === "delete-person") {
+      const { row } = confirm;
+      const key = `delete:${row.key}`;
+      const losing: string[] = [];
+      if (row.siteAdmin) losing.push("site admin");
+      if (row.mcpAdmin) losing.push("MCP access");
+      if (row.memberships.length > 0) {
+        losing.push(
+          `${row.memberships.length} event ${row.memberships.length === 1 ? "role" : "roles"} (${row.memberships
+            .map((membership) => membership.eventName)
+            .join(", ")})`
+        );
+      }
+      return (
+        <ConfirmPanel
+          title={`Delete ${who} from Users & roles?`}
+          confirmLabel="Delete access"
+          tone="danger"
+          busy={busyKey === key}
+          onCancel={cancel}
+          onConfirm={() =>
+            void runWrite(key, () =>
+              deletePersonAccessAction({
+                userId: row.userId,
+                memberships: row.memberships.map((membership) => ({
+                  eventId: membership.eventId,
+                  email: membership.email,
+                })),
+                confirmed: true,
+              })
+            )
+          }
+        >
+          They lose {losing.length > 0 ? losing.join(", ") : "all management access"}.
+          Their sign-in account, registrations, and history stay, and you can add
+          access back later.
+        </ConfirmPanel>
+      );
+    }
     const { membership } = confirm;
     return (
       <ConfirmPanel
@@ -249,6 +292,7 @@ export function UsersAndRolesClient({
     const confirm =
       pending && pending.scope === scope && pending.row.key === row.key ? pending : null;
     const canEditAccount = row.hasAccount && Boolean(row.userId);
+    const canDelete = !isSelf && hasAnyAccess(row);
     const openSiteConfirm = (kind: "grant-site-admin" | "revoke-site-admin") => {
       setEditingKey(null);
       setPending({ scope, kind, row });
@@ -272,6 +316,20 @@ export function UsersAndRolesClient({
             ) : null}
             {row.accountMissing ? (
               <div className="mt-1 text-xs text-amber-300">Account not found</div>
+            ) : null}
+            {canDelete ? (
+              <button
+                type="button"
+                disabled={busy}
+                onClick={() => {
+                  setEditingKey(null);
+                  setPending({ scope, kind: "delete-person", row });
+                }}
+                aria-label={`Delete ${who} from Users & roles`}
+                className={`mt-2 ${DANGER_BUTTON}`}
+              >
+                Delete
+              </button>
             ) : null}
           </th>
           <td className="px-4 py-3">
