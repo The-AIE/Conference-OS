@@ -272,9 +272,18 @@ export function isBadgeCodeShape(value: unknown): value is string {
 /** Registration statuses whose badge can be scanned at a booth. */
 const SCANNABLE_REGISTRATION_STATUSES = ["CONFIRMED", "CHECKED_IN"] as const;
 
-export const BADGE_NOT_RECOGNIZED = "Badge not recognized for this event.";
+/** Malformed input only; an unknown but well-formed code gets BADGE_CONSENT_REQUIRED. */
+export const BADGE_NOT_RECOGNIZED = "Invalid badge code.";
+/**
+ * Same response whether the code matches no eligible registration or the
+ * attendee hasn't opted in, so a booth can't tell which (or that a code
+ * exists at all).
+ */
 export const BADGE_CONSENT_REQUIRED =
-  "Not saved: this attendee hasn't opted in to share their details with sponsors. They can turn on sponsor sharing in their event profile.";
+  "Not saved: there are no details this attendee has agreed to share with sponsors. Attendees choose whether to share in their event profile.";
+
+export const BADGE_REPLAY_CONFLICT =
+  "That idempotency key was already used for a different capture.";
 
 export type CaptureLeadInput = {
   rawToken: string;
@@ -459,9 +468,12 @@ export async function captureBoothLead(
     return { ok: false, status: 400, error: "Invalid idempotency key." };
   }
 
+  // A supplied badge code is always a badge scan: an empty or malformed one
+  // is rejected, never silently treated as manual entry.
+  const badgeProvided = input.badgeCode !== undefined && input.badgeCode !== null;
   const badgeCode =
-    typeof input.badgeCode === "string" ? input.badgeCode.trim() : null;
-  if (badgeCode !== null && badgeCode !== "") {
+    typeof input.badgeCode === "string" ? input.badgeCode.trim() : "";
+  if (badgeProvided) {
     if (!isBadgeCodeShape(badgeCode)) {
       return { ok: false, status: 400, error: BADGE_NOT_RECOGNIZED };
     }
@@ -473,7 +485,7 @@ export async function captureBoothLead(
       };
     }
   }
-  const isBadgeScan = Boolean(badgeCode);
+  const isBadgeScan = badgeProvided;
 
   // Finding 1: untrusted capture input must never take the ciphertext path.
   // Reject submitted contact fields that look like enc:v1: before any decrypt.
@@ -545,6 +557,7 @@ export async function captureBoothLead(
   let contactInput: LeadContactInput = input.contact ?? {};
   let badgeRegistrationId: string | null = null;
   let badgeEventId: string | null = null;
+  let badgeRegistrationEmail: string | null = null;
   if (isBadgeScan) {
     // The QR is only a pointer. Resolve it here, inside this sponsor's event,
     // and release contact details only under active sponsor-sharing consent.
@@ -572,7 +585,11 @@ export async function captureBoothLead(
       },
     });
     if (!registration) {
-      return { ok: false, status: 400, error: BADGE_NOT_RECOGNIZED };
+      log.info("booth_badge_scan_no_disclosure", {
+        tokenId: token.id,
+        reason: "unresolved",
+      });
+      return { ok: false, consentRequired: true, error: BADGE_CONSENT_REQUIRED };
     }
     const consent = await getSponsorConsentStatus(prisma, {
       eventId: sponsor.eventId,
@@ -580,13 +597,14 @@ export async function captureBoothLead(
       clerkUserId: registration.clerkUserId,
     });
     if (!consent.active) {
-      log.info("booth_badge_scan_consent_required", {
+      log.info("booth_badge_scan_no_disclosure", {
         tokenId: token.id,
-        consentStatus: consent.status,
+        reason: `consent_${consent.status}`,
       });
       return { ok: false, consentRequired: true, error: BADGE_CONSENT_REQUIRED };
     }
     badgeRegistrationId = registration.id;
+    badgeRegistrationEmail = registration.email.trim().toLowerCase();
     badgeEventId = sponsor.eventId;
     contactInput = {
       firstName: registration.firstName,
@@ -619,16 +637,32 @@ export async function captureBoothLead(
   };
 
   try {
-    const lead = await prisma.lead.create({ data });
-    if (badgeRegistrationId) {
-      await auditBadgeScanDisclosure({
-        tokenId: token.id,
-        eventId: badgeEventId,
-        eventSponsorId,
-        registrationId: badgeRegistrationId,
-        leadId: lead.id,
-      });
-    }
+    // A badge-scan disclosure and its audit commit together: if the audit
+    // can't be written, the lead isn't either and nothing is returned. A
+    // later replay therefore always finds a lead that was audited.
+    const registrationId = badgeRegistrationId;
+    const lead = registrationId
+      ? await prisma.$transaction(async (tx) => {
+          const created = await tx.lead.create({ data });
+          // No personal data in the diff: identifiers and the legal basis only.
+          await tx.auditLog.create({
+            data: {
+              actorType: "API_KEY",
+              actorId: `booth_token:${token.id}`,
+              action: "sponsor_attendee.booth_scan_disclose",
+              entityType: "Registration",
+              entityId: registrationId,
+              diff: {
+                eventId: badgeEventId,
+                eventSponsorId,
+                leadId: created.id,
+                basis: "sponsor_data_sharing_consent",
+              },
+            },
+          });
+          return created;
+        })
+      : await prisma.lead.create({ data });
     return { ok: true, lead: leadPublicFields(lead, eventSponsorId), created: true };
   } catch (error) {
     if (!isUniqueViolation(error)) throw error;
@@ -653,42 +687,17 @@ export async function captureBoothLead(
         error: "Lead replay conflict; retry the capture.",
       };
     }
-    return { ok: true, lead: leadPublicFields(existing, eventSponsorId), created: false };
+    const replayed = leadPublicFields(existing, eventSponsorId);
+    // A badge replay must be the same attendee as the original capture
+    // (whose current consent was just re-checked above). A reused key with
+    // a different badge must not hand back the earlier attendee's details.
+    if (
+      isBadgeScan &&
+      (replayed.email ?? "").trim().toLowerCase() !== badgeRegistrationEmail
+    ) {
+      return { ok: false, status: 400, error: BADGE_REPLAY_CONFLICT };
+    }
+    return { ok: true, lead: replayed, created: false };
   }
 }
 
-/**
- * Record that a badge scan released an attendee's contact details to a
- * sponsor, under their sponsor-sharing consent. No personal data in the diff.
- * A failed audit write is logged and does not undo the lead.
- */
-async function auditBadgeScanDisclosure(input: {
-  tokenId: string;
-  eventId: string | null;
-  eventSponsorId: string;
-  registrationId: string;
-  leadId: string;
-}): Promise<void> {
-  try {
-    await prisma.auditLog.create({
-      data: {
-        actorType: "API_KEY",
-        actorId: `booth_token:${input.tokenId}`,
-        action: "sponsor_attendee.booth_scan_disclose",
-        entityType: "Registration",
-        entityId: input.registrationId,
-        diff: {
-          eventId: input.eventId,
-          eventSponsorId: input.eventSponsorId,
-          leadId: input.leadId,
-          basis: "sponsor_data_sharing_consent",
-        },
-      },
-    });
-  } catch (error) {
-    log.error("booth_badge_scan_audit_failed", {
-      tokenId: input.tokenId,
-      error: error instanceof Error ? error.message : String(error),
-    });
-  }
-}

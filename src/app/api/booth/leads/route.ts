@@ -51,8 +51,11 @@ const boothLeadBodySchema = z
     deviceFingerprint: z.unknown().optional(),
     idempotencyKey: z.unknown().optional(),
     capturedAt: z.unknown().optional(),
-    /** Opaque code from the attendee's badge QR (no personal data in it). */
-    badgeCode: z.unknown().optional(),
+    /**
+     * Opaque code from the attendee's badge QR (no personal data in it).
+     * Omit for manual entry; if sent it must be a nonempty string.
+     */
+    badgeCode: z.string().trim().min(1).max(128).optional(),
     firstName: z.unknown().optional(),
     lastName: z.unknown().optional(),
     email: z.unknown().optional(),
@@ -162,7 +165,7 @@ export async function POST(request: NextRequest) {
     deviceFingerprint,
     idempotencyKey,
     capturedAt,
-    badgeCode: typeof record.badgeCode === "string" ? record.badgeCode : null,
+    badgeCode: record.badgeCode ?? null,
     contact: {
       firstName:
         typeof record.firstName === "string" ? record.firstName : null,

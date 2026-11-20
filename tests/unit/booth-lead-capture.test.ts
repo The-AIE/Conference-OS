@@ -55,6 +55,13 @@ vi.mock("@/lib/db", () => ({
     auditLog: {
       create: mocks.auditLogCreate,
     },
+    // Interactive transaction: the callback runs against the same mocks; a
+    // throw inside it rejects the whole call, as a rolled-back tx would.
+    $transaction: async (fn: (tx: unknown) => Promise<unknown>) =>
+      fn({
+        lead: { create: mocks.leadCreate },
+        auditLog: { create: mocks.auditLogCreate },
+      }),
   },
 }));
 
@@ -72,6 +79,7 @@ import {
   revokeBoothStaffToken,
   BADGE_CONSENT_REQUIRED,
   BADGE_NOT_RECOGNIZED,
+  BADGE_REPLAY_CONFLICT,
   BOOTH_AUTH_FAILURE,
 } from "@/lib/booth-lead-capture";
 
@@ -726,7 +734,12 @@ describe("captureBoothLead — badge scan (QR is an opaque pointer)", () => {
 
     const result = await scan();
 
-    expect(result).toEqual({ ok: false, status: 400, error: BADGE_NOT_RECOGNIZED });
+    // Unknown code: same answer as an attendee who hasn't opted in.
+    expect(result).toEqual({
+      ok: false,
+      consentRequired: true,
+      error: BADGE_CONSENT_REQUIRED,
+    });
     expect(mocks.eventSponsorFindFirst).toHaveBeenCalledWith({
       where: { id: "sponsor_1" },
       select: { eventId: true },
@@ -822,6 +835,93 @@ describe("captureBoothLead — badge scan (QR is an opaque pointer)", () => {
     });
     const auditDiff = mocks.auditLogCreate.mock.calls[0][0].data.diff;
     expect(JSON.stringify(auditDiff)).not.toMatch(/Ada|Lovelace|example\.com/i);
+  });
+
+  it("gives an unknown code and a non-consenting attendee the identical response", async () => {
+    primeAuthorizedToken();
+    mocks.registrationFindFirst.mockResolvedValueOnce(null);
+    const unknown = await scan();
+
+    primeAuthorizedToken();
+    mocks.registrationFindFirst.mockResolvedValueOnce(REGISTRATION);
+    mocks.attendeeConsentFindMany.mockResolvedValueOnce([]);
+    const notOptedIn = await scan();
+
+    expect(unknown).toEqual(notOptedIn);
+  });
+
+  it("returns nothing when the disclosure audit can't be written (lead and audit commit together)", async () => {
+    primeAuthorizedToken();
+    mocks.registrationFindFirst.mockResolvedValue(REGISTRATION);
+    mocks.attendeeConsentFindMany.mockResolvedValue([ACTIVE_CONSENT]);
+    mocks.leadCreate.mockResolvedValue({
+      id: "lead_badge",
+      eventSponsorId: "sponsor_1",
+      source: "BOOTH_SCAN",
+      capturedAt: NOW,
+      firstName: "Ada",
+      lastName: "Lovelace",
+      email: "ada@example.com",
+      companyName: null,
+      jobTitle: null,
+    });
+    mocks.auditLogCreate.mockRejectedValue(new Error("audit store down"));
+
+    await expect(scan()).rejects.toThrow("audit store down");
+  });
+
+  it("refuses a replayed idempotency key that now carries a different attendee's badge", async () => {
+    primeAuthorizedToken();
+    mocks.registrationFindFirst.mockResolvedValue(REGISTRATION);
+    mocks.attendeeConsentFindMany.mockResolvedValue([ACTIVE_CONSENT]);
+    mocks.leadCreate.mockRejectedValue(Object.assign(new Error("dup"), { code: "P2002" }));
+    mocks.leadFindUnique.mockResolvedValue({
+      id: "lead_earlier",
+      eventSponsorId: "sponsor_1",
+      source: "BOOTH_SCAN",
+      capturedAt: PAST,
+      firstName: "Grace",
+      lastName: "Hopper",
+      email: "grace@example.com",
+      companyName: null,
+      jobTitle: null,
+    });
+
+    const result = await scan();
+
+    expect(result).toEqual({ ok: false, status: 400, error: BADGE_REPLAY_CONFLICT });
+    expect(JSON.stringify(result)).not.toMatch(/Grace|Hopper/);
+  });
+
+  it("replays the same attendee's badge capture after re-checking their consent", async () => {
+    primeAuthorizedToken();
+    mocks.registrationFindFirst.mockResolvedValue(REGISTRATION);
+    mocks.attendeeConsentFindMany.mockResolvedValue([ACTIVE_CONSENT]);
+    mocks.leadCreate.mockRejectedValue(Object.assign(new Error("dup"), { code: "P2002" }));
+    mocks.leadFindUnique.mockResolvedValue({
+      id: "lead_badge",
+      eventSponsorId: "sponsor_1",
+      source: "BOOTH_SCAN",
+      capturedAt: PAST,
+      firstName: "Ada",
+      lastName: "Lovelace",
+      email: "ada@example.com",
+      companyName: null,
+      jobTitle: null,
+    });
+
+    const result = await scan();
+
+    expect(result).toMatchObject({ ok: true, created: false, lead: { id: "lead_badge" } });
+    expect(mocks.attendeeConsentFindMany).toHaveBeenCalled();
+  });
+
+  it("treats a supplied but empty badge code as invalid, never as manual entry", async () => {
+    const result = await scan({ badgeCode: "   " });
+
+    expect(result).toEqual({ ok: false, status: 400, error: BADGE_NOT_RECOGNIZED });
+    expect(mocks.boothStaffTokenFindUnique).not.toHaveBeenCalled();
+    expect(mocks.leadCreate).not.toHaveBeenCalled();
   });
 
   it("refuses a request that sends both a badge code and contact fields", async () => {
