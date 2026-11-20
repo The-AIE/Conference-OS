@@ -566,14 +566,16 @@ export async function deletePersonAccessAction(input: {
     const result = await setUserMcpAdmin(account.id, false);
     if (!result.ok) return stopped("MCP access", result.error);
     mcpCleared = true;
-    if (mcpWasOn) {
-      await writeAudit(actor, "MCP_ADMIN_DISABLED", "clerk_user", account.id, {
-        mcpAdmin: false,
-        targetEmail: result.account.email,
-        source: "delete-person",
-      });
-      done.push("MCP access");
-    }
+    // Every write is audited (docs/MCP-RBAC.md). previouslyKnownOn says
+    // whether any read showed MCP on, so an already-off account's entry
+    // reads as a precautionary clear rather than a revocation.
+    await writeAudit(actor, "MCP_ADMIN_DISABLED", "clerk_user", account.id, {
+      mcpAdmin: false,
+      previouslyKnownOn: mcpWasOn,
+      targetEmail: result.account.email,
+      source: "delete-person",
+    });
+    if (mcpWasOn) done.push("MCP access");
   }
 
   let removedRoles = 0;

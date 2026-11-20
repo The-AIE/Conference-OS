@@ -697,7 +697,7 @@ describe("delete a person from Users & roles", () => {
     expect(auditActions()).toEqual(["SITE_ADMIN_REVOKED", "MCP_ADMIN_DISABLED"]);
   });
 
-  it("clears MCP for any account even when no read showed it on, without a misleading audit entry", async () => {
+  it("clears MCP for any account and audits the write, marked as not previously known on", async () => {
     mocks.getAccessAccount.mockResolvedValue({ ...BOB, role: null, mcpAdmin: false });
 
     const result = await actions.deletePersonAccessAction({
@@ -707,8 +707,13 @@ describe("delete a person from Users & roles", () => {
     });
 
     expect(result).toMatchObject({ success: true });
+    expect(result.success && result.message).not.toMatch(/MCP access/);
     expect(mocks.setUserMcpAdmin).toHaveBeenCalledWith("user_bob", false);
-    expect(auditActions()).toEqual(["EVENT_MEMBER_REMOVED"]);
+    expect(auditActions()).toEqual(["MCP_ADMIN_DISABLED", "EVENT_MEMBER_REMOVED"]);
+    expect(mocks.auditCreate.mock.calls[0][0].data.diff).toMatchObject({
+      mcpAdmin: false,
+      previouslyKnownOn: false,
+    });
   });
 
   it("after a silent MCP clear, a later failure still refreshes caches and doesn't claim nothing changed", async () => {
@@ -725,7 +730,7 @@ describe("delete a person from Users & roles", () => {
     expect(result.success === false && result.error).toMatch(/MCP access is off/);
     expect(result.success === false && result.error).not.toMatch(/Nothing was changed/);
     expect(mocks.invalidateSiteAccessCache).toHaveBeenCalled();
-    expect(auditActions()).toEqual([]);
+    expect(auditActions()).toEqual(["MCP_ADMIN_DISABLED"]);
   });
 
   it("deletes an invitation that never became an account (typo'd email)", async () => {
