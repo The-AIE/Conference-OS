@@ -30,6 +30,7 @@ import {
   sealLeadContactFields,
   withOpenedLeadContactFields,
 } from "@/lib/lead-contact-encryption";
+import { getSponsorConsentStatus } from "@/lib/sponsor-consent";
 
 const log = createLogger("booth-lead-capture");
 
@@ -258,11 +259,39 @@ export const BOOTH_AUTH_FAILURE = {
   error: "Invalid or unauthorized booth token.",
 } as const;
 
+/**
+ * A badge QR carries only the registration's opaque `qrCode`; it never holds
+ * a name or email. Shapes in use: cuid, `transfer_<nanoid>`, `eb:<barcode>`.
+ */
+const BADGE_CODE_SHAPE = /^[A-Za-z0-9_:-]{8,128}$/;
+
+export function isBadgeCodeShape(value: unknown): value is string {
+  return typeof value === "string" && BADGE_CODE_SHAPE.test(value);
+}
+
+/** Registration statuses whose badge can be scanned at a booth. */
+const SCANNABLE_REGISTRATION_STATUSES = ["CONFIRMED", "CHECKED_IN"] as const;
+
+export const BADGE_NOT_RECOGNIZED = "Badge not recognized for this event.";
+export const BADGE_CONSENT_REQUIRED =
+  "Not saved: this attendee hasn't opted in to share their details with sponsors. They can turn on sponsor sharing in their event profile.";
+
 export type CaptureLeadInput = {
   rawToken: string;
   deviceFingerprint: string;
   idempotencyKey: string;
-  contact: LeadContactInput;
+  /**
+   * Manual entry: contact details the booth staff typed in with the
+   * attendee's verbal consent. Mutually exclusive with `badgeCode`.
+   */
+  contact?: LeadContactInput;
+  /**
+   * Badge scan: the opaque code read from the attendee's badge QR. The
+   * server resolves it to a registration and releases contact details only
+   * when the attendee has active sponsor data-sharing consent. The badge
+   * itself never carries personal data. Mutually exclusive with `contact`.
+   */
+  badgeCode?: string | null;
   /** Optional client-reported capture time (e.g. offline queue). */
   capturedAt?: Date | null;
   now?: Date;
@@ -285,7 +314,26 @@ export type CaptureLeadResult =
       /** False when offline replay returned the existing row. */
       created: boolean;
     }
-  | { ok: false; status: 400 | 401; error: string };
+  | {
+      /**
+       * Badge scan of an attendee without active sponsor-sharing consent:
+       * no lead is captured and no personal data is returned. Not an error
+       * for the device (the route answers 200), so an offline queue won't
+       * retry it.
+       */
+      ok: false;
+      consentRequired: true;
+      error: string;
+      status?: undefined;
+    }
+  | { ok: false; status: 400 | 401; error: string; consentRequired?: undefined };
+
+function hasAnyContactField(contact: LeadContactInput | undefined): boolean {
+  if (!contact) return false;
+  return Object.values(contact).some(
+    (value) => typeof value === "string" && value.trim().length > 0
+  );
+}
 
 export type LeadPublicFields = {
   id: string;
@@ -411,9 +459,25 @@ export async function captureBoothLead(
     return { ok: false, status: 400, error: "Invalid idempotency key." };
   }
 
+  const badgeCode =
+    typeof input.badgeCode === "string" ? input.badgeCode.trim() : null;
+  if (badgeCode !== null && badgeCode !== "") {
+    if (!isBadgeCodeShape(badgeCode)) {
+      return { ok: false, status: 400, error: BADGE_NOT_RECOGNIZED };
+    }
+    if (hasAnyContactField(input.contact)) {
+      return {
+        ok: false,
+        status: 400,
+        error: "Send either a badge code or contact fields, not both.",
+      };
+    }
+  }
+  const isBadgeScan = Boolean(badgeCode);
+
   // Finding 1: untrusted capture input must never take the ciphertext path.
   // Reject submitted contact fields that look like enc:v1: before any decrypt.
-  if (leadContactContainsCiphertextInput(input.contact)) {
+  if (input.contact && leadContactContainsCiphertextInput(input.contact)) {
     return { ok: false, status: 400, error: "Invalid contact field." };
   }
 
@@ -478,8 +542,63 @@ export async function captureBoothLead(
     return { ok: false, status: 400, error: "Invalid contact field." };
   }
 
+  let contactInput: LeadContactInput = input.contact ?? {};
+  let badgeRegistrationId: string | null = null;
+  let badgeEventId: string | null = null;
+  if (isBadgeScan) {
+    // The QR is only a pointer. Resolve it here, inside this sponsor's event,
+    // and release contact details only under active sponsor-sharing consent.
+    const sponsor = await prisma.eventSponsor.findFirst({
+      where: { id: eventSponsorId },
+      select: { eventId: true },
+    });
+    if (!sponsor?.eventId) {
+      return { ok: false, status: 400, error: BADGE_NOT_RECOGNIZED };
+    }
+    const registration = await prisma.registration.findFirst({
+      where: {
+        eventId: sponsor.eventId,
+        qrCode: badgeCode as string,
+        status: { in: [...SCANNABLE_REGISTRATION_STATUSES] },
+      },
+      select: {
+        id: true,
+        clerkUserId: true,
+        firstName: true,
+        lastName: true,
+        email: true,
+        organization: true,
+        jobTitle: true,
+      },
+    });
+    if (!registration) {
+      return { ok: false, status: 400, error: BADGE_NOT_RECOGNIZED };
+    }
+    const consent = await getSponsorConsentStatus(prisma, {
+      eventId: sponsor.eventId,
+      attendeeEmail: registration.email,
+      clerkUserId: registration.clerkUserId,
+    });
+    if (!consent.active) {
+      log.info("booth_badge_scan_consent_required", {
+        tokenId: token.id,
+        consentStatus: consent.status,
+      });
+      return { ok: false, consentRequired: true, error: BADGE_CONSENT_REQUIRED };
+    }
+    badgeRegistrationId = registration.id;
+    badgeEventId = sponsor.eventId;
+    contactInput = {
+      firstName: registration.firstName,
+      lastName: registration.lastName,
+      email: registration.email,
+      companyName: registration.organization,
+      jobTitle: registration.jobTitle,
+    };
+  }
+
   // Normalize BEFORE seal so decrypted values stay the CRM-matching form.
-  const contact = normalizeLeadContact(input.contact);
+  const contact = normalizeLeadContact(contactInput);
   const sealed = sealLeadContactFields(contact, eventSponsorId);
   const capturedAt =
     input.capturedAt instanceof Date && !Number.isNaN(input.capturedAt.getTime())
@@ -501,6 +620,15 @@ export async function captureBoothLead(
 
   try {
     const lead = await prisma.lead.create({ data });
+    if (badgeRegistrationId) {
+      await auditBadgeScanDisclosure({
+        tokenId: token.id,
+        eventId: badgeEventId,
+        eventSponsorId,
+        registrationId: badgeRegistrationId,
+        leadId: lead.id,
+      });
+    }
     return { ok: true, lead: leadPublicFields(lead, eventSponsorId), created: true };
   } catch (error) {
     if (!isUniqueViolation(error)) throw error;
@@ -526,5 +654,41 @@ export async function captureBoothLead(
       };
     }
     return { ok: true, lead: leadPublicFields(existing, eventSponsorId), created: false };
+  }
+}
+
+/**
+ * Record that a badge scan released an attendee's contact details to a
+ * sponsor, under their sponsor-sharing consent. No personal data in the diff.
+ * A failed audit write is logged and does not undo the lead.
+ */
+async function auditBadgeScanDisclosure(input: {
+  tokenId: string;
+  eventId: string | null;
+  eventSponsorId: string;
+  registrationId: string;
+  leadId: string;
+}): Promise<void> {
+  try {
+    await prisma.auditLog.create({
+      data: {
+        actorType: "API_KEY",
+        actorId: `booth_token:${input.tokenId}`,
+        action: "sponsor_attendee.booth_scan_disclose",
+        entityType: "Registration",
+        entityId: input.registrationId,
+        diff: {
+          eventId: input.eventId,
+          eventSponsorId: input.eventSponsorId,
+          leadId: input.leadId,
+          basis: "sponsor_data_sharing_consent",
+        },
+      },
+    });
+  } catch (error) {
+    log.error("booth_badge_scan_audit_failed", {
+      tokenId: input.tokenId,
+      error: error instanceof Error ? error.message : String(error),
+    });
   }
 }

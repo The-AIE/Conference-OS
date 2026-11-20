@@ -9,6 +9,14 @@
  * Auth: Bearer raw token (or X-Booth-Staff-Token) + X-Device-Fingerprint.
  * Rate limit: per token id (not IP — conference NAT), 30/min.
  * Never logs the raw token.
+ *
+ * Two capture modes:
+ * - Badge scan: send `badgeCode`, the opaque value read from the attendee's
+ *   badge QR. The QR is only a pointer; the server resolves it within the
+ *   sponsor's event and returns contact details only when the attendee has
+ *   active sponsor data-sharing consent. Without consent nothing is stored
+ *   and the response carries `consentRequired: true` and no attendee data.
+ * - Manual entry: send the contact fields the booth staff typed in.
  */
 
 import type { NextRequest } from "next/server";
@@ -16,6 +24,7 @@ import { NextResponse } from "next/server";
 import { z } from "zod";
 import { isNextControlFlowError, parseBody } from "@/lib/api-validation";
 import {
+  BADGE_CONSENT_REQUIRED,
   BOOTH_AUTH_FAILURE,
   captureBoothLead,
 } from "@/lib/booth-lead-capture";
@@ -42,6 +51,8 @@ const boothLeadBodySchema = z
     deviceFingerprint: z.unknown().optional(),
     idempotencyKey: z.unknown().optional(),
     capturedAt: z.unknown().optional(),
+    /** Opaque code from the attendee's badge QR (no personal data in it). */
+    badgeCode: z.unknown().optional(),
     firstName: z.unknown().optional(),
     lastName: z.unknown().optional(),
     email: z.unknown().optional(),
@@ -151,6 +162,7 @@ export async function POST(request: NextRequest) {
     deviceFingerprint,
     idempotencyKey,
     capturedAt,
+    badgeCode: typeof record.badgeCode === "string" ? record.badgeCode : null,
     contact: {
       firstName:
         typeof record.firstName === "string" ? record.firstName : null,
@@ -161,6 +173,21 @@ export async function POST(request: NextRequest) {
       jobTitle: typeof record.jobTitle === "string" ? record.jobTitle : null,
     },
   });
+
+    if (!result.ok && result.consentRequired) {
+      // Badge scan without sponsor-sharing consent: nothing stored, nothing
+      // about the attendee returned. 200 so an offline queue doesn't retry.
+      return NextResponse.json(
+        {
+          success: true,
+          created: false,
+          lead: null,
+          consentRequired: true,
+          message: BADGE_CONSENT_REQUIRED,
+        },
+        { status: 200 }
+      );
+    }
 
     if (!result.ok) {
       return errorResponse(

@@ -24,6 +24,9 @@ const mocks = vi.hoisted(() => ({
   boothStaffTokenFindMany: vi.fn(),
   leadCreate: vi.fn(),
   leadFindUnique: vi.fn(),
+  registrationFindFirst: vi.fn(),
+  attendeeConsentFindMany: vi.fn(),
+  auditLogCreate: vi.fn(),
 }));
 
 vi.mock("@/lib/db", () => ({
@@ -43,6 +46,15 @@ vi.mock("@/lib/db", () => ({
       create: mocks.leadCreate,
       findUnique: mocks.leadFindUnique,
     },
+    registration: {
+      findFirst: mocks.registrationFindFirst,
+    },
+    attendeeConsent: {
+      findMany: mocks.attendeeConsentFindMany,
+    },
+    auditLog: {
+      create: mocks.auditLogCreate,
+    },
   },
 }));
 
@@ -58,6 +70,8 @@ import {
   captureBoothLead,
   issueBoothStaffToken,
   revokeBoothStaffToken,
+  BADGE_CONSENT_REQUIRED,
+  BADGE_NOT_RECOGNIZED,
   BOOTH_AUTH_FAILURE,
 } from "@/lib/booth-lead-capture";
 
@@ -666,5 +680,175 @@ describe("captureBoothLead — input validation", () => {
     expect(JSON.stringify(result)).not.toContain(leaked);
     expect(mocks.leadCreate).not.toHaveBeenCalled();
     expect(mocks.boothStaffTokenFindUnique).not.toHaveBeenCalled();
+  });
+});
+
+describe("captureBoothLead — badge scan (QR is an opaque pointer)", () => {
+  const BADGE_CODE = "cmrppqzc0001abcd1234efgh";
+  const REGISTRATION = {
+    id: "reg_1",
+    clerkUserId: "user_attendee",
+    firstName: "Ada",
+    lastName: "Lovelace",
+    email: "Ada@Example.com",
+    organization: "Analytical Engines",
+    jobTitle: "Programmer",
+  };
+  const ACTIVE_CONSENT = {
+    id: "consent_1",
+    purpose: "sponsor_data_sharing",
+    granted: true,
+    withdrawnAt: null,
+    grantedAt: PAST,
+    createdAt: PAST,
+  };
+
+  function primeAuthorizedToken() {
+    mocks.boothStaffTokenFindUnique.mockResolvedValue(baseTokenRow());
+    mocks.boothStaffTokenUpdateMany.mockResolvedValue({ count: 1 });
+    mocks.eventSponsorFindFirst.mockResolvedValue({ eventId: "event_1" });
+  }
+
+  function scan(overrides: Partial<Parameters<typeof captureBoothLead>[0]> = {}) {
+    return captureBoothLead({
+      rawToken: RAW_TOKEN,
+      deviceFingerprint: DEVICE_A,
+      idempotencyKey: IDEMPOTENCY_KEY,
+      badgeCode: BADGE_CODE,
+      now: NOW,
+      ...overrides,
+    });
+  }
+
+  it("resolves the code only inside the scanning sponsor's event, for scannable registrations", async () => {
+    primeAuthorizedToken();
+    mocks.registrationFindFirst.mockResolvedValue(null);
+
+    const result = await scan();
+
+    expect(result).toEqual({ ok: false, status: 400, error: BADGE_NOT_RECOGNIZED });
+    expect(mocks.eventSponsorFindFirst).toHaveBeenCalledWith({
+      where: { id: "sponsor_1" },
+      select: { eventId: true },
+    });
+    expect(mocks.registrationFindFirst).toHaveBeenCalledWith(
+      expect.objectContaining({
+        where: {
+          eventId: "event_1",
+          qrCode: BADGE_CODE,
+          status: { in: ["CONFIRMED", "CHECKED_IN"] },
+        },
+      })
+    );
+    expect(mocks.leadCreate).not.toHaveBeenCalled();
+  });
+
+  it("stores nothing and returns no attendee data when the attendee has not opted in", async () => {
+    primeAuthorizedToken();
+    mocks.registrationFindFirst.mockResolvedValue(REGISTRATION);
+    mocks.attendeeConsentFindMany.mockResolvedValue([]);
+
+    const result = await scan();
+
+    expect(result).toEqual({
+      ok: false,
+      consentRequired: true,
+      error: BADGE_CONSENT_REQUIRED,
+    });
+    expect(JSON.stringify(result)).not.toMatch(/Ada|Lovelace|example\.com/i);
+    expect(mocks.leadCreate).not.toHaveBeenCalled();
+    expect(mocks.auditLogCreate).not.toHaveBeenCalled();
+  });
+
+  it("treats withdrawn consent the same as never consenting", async () => {
+    primeAuthorizedToken();
+    mocks.registrationFindFirst.mockResolvedValue(REGISTRATION);
+    mocks.attendeeConsentFindMany.mockResolvedValue([
+      { ...ACTIVE_CONSENT, withdrawnAt: NOW },
+    ]);
+
+    const result = await scan();
+
+    expect(result).toMatchObject({ ok: false, consentRequired: true });
+    expect(mocks.leadCreate).not.toHaveBeenCalled();
+  });
+
+  it("with active consent, fills the lead from the registration on the server and audits the disclosure", async () => {
+    primeAuthorizedToken();
+    mocks.registrationFindFirst.mockResolvedValue(REGISTRATION);
+    mocks.attendeeConsentFindMany.mockResolvedValue([ACTIVE_CONSENT]);
+    mocks.leadCreate.mockImplementation(async ({ data }) => ({
+      id: "lead_badge",
+      eventSponsorId: "sponsor_1",
+      source: data.source,
+      capturedAt: NOW,
+      firstName: data.firstName,
+      lastName: data.lastName,
+      email: data.email,
+      companyName: data.companyName,
+      jobTitle: data.jobTitle,
+    }));
+    mocks.auditLogCreate.mockResolvedValue({ id: "audit_1" });
+
+    const result = await scan();
+
+    expect(result).toMatchObject({
+      ok: true,
+      created: true,
+      lead: {
+        id: "lead_badge",
+        firstName: "Ada",
+        lastName: "Lovelace",
+        email: "ada@example.com",
+        companyName: "Analytical Engines",
+        jobTitle: "Programmer",
+      },
+    });
+    expect(mocks.attendeeConsentFindMany).toHaveBeenCalledWith(
+      expect.objectContaining({
+        where: expect.objectContaining({
+          eventId: "event_1",
+          purpose: "sponsor_data_sharing",
+        }),
+      })
+    );
+    expect(mocks.auditLogCreate).toHaveBeenCalledWith({
+      data: expect.objectContaining({
+        action: "sponsor_attendee.booth_scan_disclose",
+        entityType: "Registration",
+        entityId: "reg_1",
+        actorId: "booth_token:tok_1",
+      }),
+    });
+    const auditDiff = mocks.auditLogCreate.mock.calls[0][0].data.diff;
+    expect(JSON.stringify(auditDiff)).not.toMatch(/Ada|Lovelace|example\.com/i);
+  });
+
+  it("refuses a request that sends both a badge code and contact fields", async () => {
+    const result = await scan({ contact: { email: "someone@example.com" } });
+
+    expect(result).toEqual({
+      ok: false,
+      status: 400,
+      error: "Send either a badge code or contact fields, not both.",
+    });
+    expect(mocks.boothStaffTokenFindUnique).not.toHaveBeenCalled();
+  });
+
+  it("rejects a malformed badge code before touching the database", async () => {
+    const result = await scan({ badgeCode: "BEGIN:VCARD\nFN:Ada Lovelace" });
+
+    expect(result).toEqual({ ok: false, status: 400, error: BADGE_NOT_RECOGNIZED });
+    expect(mocks.boothStaffTokenFindUnique).not.toHaveBeenCalled();
+    expect(mocks.registrationFindFirst).not.toHaveBeenCalled();
+  });
+
+  it("still requires a valid booth token before resolving any badge", async () => {
+    mocks.boothStaffTokenFindUnique.mockResolvedValue(null);
+
+    const result = await scan();
+
+    expect(result).toEqual({ ok: false, status: 401, error: BOOTH_AUTH_FAILURE.error });
+    expect(mocks.registrationFindFirst).not.toHaveBeenCalled();
   });
 });
