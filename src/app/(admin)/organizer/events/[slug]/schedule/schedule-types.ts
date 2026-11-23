@@ -11,6 +11,10 @@ import type {
   TalkFormat,
   Track,
 } from '@prisma/client';
+import type { CoSpeakerInput } from '@/lib/session-speakers';
+
+/** Lineup edits the session modal sends with a save (panels, co-presenters). */
+export type CoSpeakersPayload = { coSpeakers?: CoSpeakerInput[] };
 
 export type WorkshopMaterialSummary = {
   id: string;
@@ -39,8 +43,19 @@ export type ScheduleSession = Omit<
   speakerClerkUserId?: string | null;
   track: Track | null;
   room: Room | null;
+  /**
+   * Ordered lineup when the session has more than one speaker (panels and
+   * co-presented talks). Fields past id and name are optional so callers that
+   * only list names keep type-checking.
+   */
   speakers?: Array<
-    Pick<SessionSpeaker, 'id' | 'name'> & { seedBatch?: string | null }
+    Pick<SessionSpeaker, 'id' | 'name'> &
+      Partial<
+        Pick<
+          SessionSpeaker,
+          'title' | 'company' | 'imageUrl' | 'linkedinUrl' | 'bio' | 'displayOrder'
+        >
+      > & { seedBatch?: string | null }
   >;
   workshopMaterials?: WorkshopMaterialSummary[];
 };
