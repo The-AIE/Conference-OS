@@ -96,7 +96,7 @@ describe('normalizeCoSpeakers', () => {
     expect(() => normalizeCoSpeakers(input)).toThrow(expected);
   });
 
-  it(`caps a lineup at ${MAX_CO_SPEAKERS} co-speakers`, () => {
+  it('caps a lineup at MAX_CO_SPEAKERS co-speakers', () => {
     const many = Array.from({ length: MAX_CO_SPEAKERS + 1 }, (_, i) => ({ name: `Person ${i}` }));
     expect(() => normalizeCoSpeakers(many)).toThrow(/at most/);
     expect(normalizeCoSpeakers(many.slice(0, MAX_CO_SPEAKERS))).toHaveLength(MAX_CO_SPEAKERS);
