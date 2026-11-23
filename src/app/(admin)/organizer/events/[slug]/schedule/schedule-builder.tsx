@@ -34,7 +34,7 @@ import {
   SessionSignupsPanel,
   type OrganizerSessionSignupSummary,
 } from './components/session-signups-panel';
-import type { AcceptedTalk, ScheduleSession } from './schedule-types';
+import type { AcceptedTalk, CoSpeakersPayload, ScheduleSession } from './schedule-types';
 import { modalWorkshopMaterials } from './workshop-materials-state';
 import {
   resizeEndTime,
@@ -183,7 +183,7 @@ export default function ScheduleBuilder({
   );
 
   // Handle session operations
-  const handleCreateSession = async (data: Omit<Session, 'id' | 'eventId' | 'createdAt' | 'isFeatured' | 'featuredOrder' | 'seedBatch' | 'speakerClerkUserId'>) => {
+  const handleCreateSession = async (data: Omit<Session, 'id' | 'eventId' | 'createdAt' | 'isFeatured' | 'featuredOrder' | 'seedBatch' | 'speakerClerkUserId'> & CoSpeakersPayload) => {
     try {
       const newSession = await createSession(event.id, data);
       setSessions((current) => [
@@ -213,7 +213,8 @@ export default function ScheduleBuilder({
 
   const handleUpdateSession = async (
     sessionId: string,
-    data: Partial<Omit<Session, 'id' | 'eventId' | 'createdAt' | 'seedBatch' | 'speakerClerkUserId'>>
+    data: Partial<Omit<Session, 'id' | 'eventId' | 'createdAt' | 'seedBatch' | 'speakerClerkUserId'>> &
+      CoSpeakersPayload
   ) => {
     try {
       const updated = await updateSession(event.id, sessionId, data);

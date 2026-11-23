@@ -6,6 +6,7 @@ export const dynamic = 'force-dynamic';
 
 import { requireAdminOrDemoEvent } from '@/lib/auth';
 import { prisma } from '@/lib/db';
+import { ORGANIZER_SESSION_SPEAKER_SELECT } from '@/lib/session-speakers';
 import { loadScheduleTrackPopularity } from '@/lib/schedule-track-popularity';
 import { notFound } from 'next/navigation';
 import {
@@ -36,7 +37,7 @@ export default async function SchedulePage({ params }: SchedulePageProps) {
               room: true,
               track: true,
               speakers: {
-                select: { id: true, name: true, seedBatch: true },
+                select: ORGANIZER_SESSION_SPEAKER_SELECT,
                 orderBy: [{ displayOrder: 'asc' }, { id: 'asc' }],
               },
               workshopMaterials: {
@@ -66,7 +67,7 @@ export default async function SchedulePage({ params }: SchedulePageProps) {
           room: true,
           track: true,
           speakers: {
-            select: { id: true, name: true, seedBatch: true },
+            select: ORGANIZER_SESSION_SPEAKER_SELECT,
             orderBy: [{ displayOrder: 'asc' }, { id: 'asc' }],
           },
           workshopMaterials: {

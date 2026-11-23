@@ -14,7 +14,17 @@ import {
 import SessionImagePicker from './session-image-picker';
 import WorkshopMaterialsEditor from './workshop-materials-editor';
 import SpeakerAccountLinkField from './speaker-account-link-field';
-import type { ScheduleSession, WorkshopMaterialSummary } from '../schedule-types';
+import CoSpeakersEditor, {
+  coSpeakersFromDrafts,
+  draftsFromSessionSpeakers,
+  primaryIsLineupLabel,
+  type CoSpeakerDraft,
+} from './co-speakers-editor';
+import type {
+  CoSpeakersPayload,
+  ScheduleSession,
+  WorkshopMaterialSummary,
+} from '../schedule-types';
 import { seededBadgeLabel } from '@/lib/seed-provenance';
 import { MAX_SPEAKER_BLURB_LENGTH } from '@/lib/speaker-blurb';
 
@@ -31,8 +41,8 @@ interface SessionModalProps {
   tracks: Track[];
   rooms: Room[];
   onClose: () => void;
-  onCreate: (data: Omit<Session, 'id' | 'eventId' | 'createdAt' | 'isFeatured' | 'featuredOrder' | 'seedBatch' | 'speakerClerkUserId'>) => Promise<void>;
-  onUpdate: (sessionId: string, data: Partial<Omit<Session, 'id' | 'eventId' | 'createdAt' | 'seedBatch' | 'speakerClerkUserId'>>) => Promise<void>;
+  onCreate: (data: Omit<Session, 'id' | 'eventId' | 'createdAt' | 'isFeatured' | 'featuredOrder' | 'seedBatch' | 'speakerClerkUserId'> & CoSpeakersPayload) => Promise<void>;
+  onUpdate: (sessionId: string, data: Partial<Omit<Session, 'id' | 'eventId' | 'createdAt' | 'seedBatch' | 'speakerClerkUserId'>> & CoSpeakersPayload) => Promise<void>;
   /** Only offered in edit mode — opens the parent's confirm dialog. */
   onDelete?: (session: SessionWithRelations) => void;
   /**
@@ -85,6 +95,8 @@ export default function SessionModal({
   onSpeakerAccountLinkChange,
 }: SessionModalProps) {
   const [isLoading, setIsLoading] = useState(false);
+  /** Panelists / co-presenters after the primary speaker, in lineup order. */
+  const [coSpeakers, setCoSpeakers] = useState<CoSpeakerDraft[]>([]);
   const [formData, setFormData] = useState({
     title: '',
     description: '',
@@ -163,7 +175,9 @@ export default function SessionModal({
               : '',
         onePerTimeslot: sessionEnforcesOnePerTimeslot(session.tags),
       });
+      setCoSpeakers(draftsFromSessionSpeakers(session.speakers, session.speakerName));
     } else {
+      setCoSpeakers([]);
       setFormData({
         title: '',
         description: '',
@@ -298,6 +312,7 @@ export default function SessionModal({
         capacityOverride,
         signupsEnabled,
         tags,
+        coSpeakers: coSpeakersFromDrafts(coSpeakers),
       };
 
       if (mode === 'create') {
@@ -390,21 +405,12 @@ export default function SessionModal({
 
           {/* Speaker Info */}
           <div className="border-t border-gray-700 pt-6">
-            <h3 className="text-lg font-semibold text-white mb-4">Speaker Information</h3>
-            {mode === 'edit' && session?.speakers && session.speakers.length > 0 ? (
-              <ul className="mb-4 space-y-1 text-sm text-gray-300">
-                {session.speakers.map((speaker) => (
-                  <li key={speaker.id}>
-                    {speaker.name}
-                    {seededBadgeLabel(speaker.seedBatch) ? (
-                      <span className="ml-2 rounded bg-amber-900/60 px-2 py-0.5 text-xs text-amber-300">
-                        Seeded
-                      </span>
-                    ) : null}
-                  </li>
-                ))}
-              </ul>
-            ) : null}
+            <h3 className="text-lg font-semibold text-white mb-1">Speaker Information</h3>
+            <p className="text-xs text-gray-400 mb-4">
+              {formData.sessionType === 'PANEL'
+                ? 'Primary speaker (usually the moderator). Add panelists below.'
+                : 'Primary speaker. For a co-presented talk, add co-speakers below.'}
+            </p>
             {mode === 'edit' && session ? (
               <SpeakerAccountLinkField
                 sessionId={session.id}
@@ -545,6 +551,16 @@ export default function SessionModal({
                 />
               </div>
             </div>
+
+            <CoSpeakersEditor
+              value={coSpeakers}
+              onChange={setCoSpeakers}
+              sessionType={formData.sessionType}
+              primaryIsLabel={
+                mode === 'edit' &&
+                primaryIsLineupLabel(session?.speakers, session?.speakerName)
+              }
+            />
           </div>
 
           {/* Time & Location */}
