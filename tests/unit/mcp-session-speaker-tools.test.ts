@@ -159,10 +159,11 @@ const db = vi.hoisted(() => {
   };
   root.$transaction = async (cb) => {
     const releases: Array<() => void> = [];
-    const snapshot = structuredClone({ speakers: state.speakers, audits: state.audits });
+    const snapshot = structuredClone({ sessions: state.sessions, speakers: state.speakers, audits: state.audits });
     try {
       return await cb(makeClient(releases));
     } catch (error) {
+      state.sessions = snapshot.sessions;
       state.speakers = snapshot.speakers;
       state.audits = snapshot.audits;
       throw error;
@@ -553,6 +554,20 @@ describe('primary edits through update_speaker and update_session keep the lineu
     await updateSpeaker({ sessionId: 'sess_1', speakerName: 'Jordan Chen' }, ctxA);
     expect(state.speakers.find((r) => r.id === 'r_ada')).toMatchObject({ name: 'Jordan Chen', clerkUserId: null });
     expect(state.sessions[0]!.speakerClerkUserId).toBeNull();
+  });
+
+  it('refuses to rename the primary to someone already on the lineup, rolling back the session write', async () => {
+    await expect(updateSpeaker({ sessionId: 'sess_1', speakerName: 'grace  HOPPER' }, ctxA)).rejects.toThrow(
+      /^conflict: .*already on this session's lineup/,
+    );
+    expect(state.sessions[0]).toMatchObject({ speakerName: 'Ada Lovelace', speakerClerkUserId: 'user_ada' });
+    expect(state.speakers.map((r) => r.name)).toEqual(['Ada Lovelace', 'Grace Hopper']);
+  });
+
+  it('keeps the link on a field-only edit when the flat name differs from the row only by a middle initial', async () => {
+    state.sessions[0]!.speakerName = 'Ada M. Lovelace';
+    await updateSpeaker({ sessionId: 'sess_1', speakerTitle: 'Host' }, ctxA);
+    expect(state.speakers.find((r) => r.id === 'r_ada')).toMatchObject({ title: 'Host', clerkUserId: 'user_ada' });
   });
 
   it('update_session with speaker fields syncs too; a flat-only session gets no rows', async () => {

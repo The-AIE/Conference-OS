@@ -222,8 +222,15 @@ export function primaryRowUpdateData(
   primaryName: string,
   primary: Pick<PrimarySpeaker, "title" | "company" | "photo" | "linkedin" | "bio">,
   previousFields: PreviousPrimaryFields,
+  /**
+   * Whether the row and the primary are the same person. Defaults to the
+   * strict name key; server callers pass the looser account-link match
+   * (one middle initial ignored), which this client-safe module can't import.
+   */
+  samePersonOverride?: boolean,
 ): Omit<RowFields, "displayOrder"> & { clerkUserId?: null } {
   const samePerson =
+    samePersonOverride ??
     strictSpeakerNameKey(row.name) === strictSpeakerNameKey(primaryName);
   const field = (
     next: string | null,

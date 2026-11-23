@@ -436,6 +436,18 @@ export async function syncPrimarySpeakerRow(
   });
   const row = findPersonRow(rows, before?.speakerName) ?? findPersonRow(rows, primaryName);
   if (!row) return;
+  const primaryKey = normalizeSpeakerPersonName(primaryName);
+  const clash = rows.find(
+    (other) => other.id !== row.id && normalizeSpeakerPersonName(other.name) === primaryKey,
+  );
+  if (clash) {
+    // Renaming the primary's row would list this person twice; the throw
+    // rolls back the Session write in the same transaction.
+    throw new SessionSpeakerServiceError(
+      "conflict",
+      `${clash.name} is already on this session's lineup. Remove that row before making them the primary speaker.`,
+    );
+  }
   const previous = before ?? session;
   await tx.sessionSpeaker.updateMany({
     where: { id: row.id, sessionId },
@@ -456,6 +468,7 @@ export async function syncPrimarySpeakerRow(
         linkedin: previous.speakerLinkedin,
         bio: previous.speakerBio,
       },
+      normalizeSpeakerPersonName(row.name) === primaryKey,
     ),
   });
 }
