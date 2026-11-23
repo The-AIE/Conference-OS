@@ -210,14 +210,26 @@ export function coSpeakerRows<T extends { id: string; name: string; displayOrder
     .filter((row) => row.id !== primary?.id);
 }
 
+/** Session.speaker* profile fields before this save. */
+export type PreviousPrimaryFields = Pick<
+  PrimarySpeaker,
+  "title" | "company" | "photo" | "linkedin" | "bio"
+>;
+
 /**
  * Pure diff from the saved rows to the lineup [primary, ...coSpeakers].
  *
  * `previousPrimaryName` is Session.speakerName before this save. The primary
  * row is the one matching it, so renaming the primary updates that row in
- * place. When rows exist and none matched a named previous primary, the rows
- * already define the lineup on their own (an import that stored a combined
- * label such as "Ada & Grace" on the session) and no primary row is added.
+ * place. When rows exist, none matched a named previous primary, and the name
+ * is unchanged, the rows already define the lineup on their own (an import
+ * that stored a combined label such as "Ada & Grace" on the session) and no
+ * primary row is added. Replacing that label with someone new adds them.
+ *
+ * `previousFields` are the flat profile fields before this save (omitted:
+ * unchanged). For the same primary person, a flat field the organizer cleared
+ * clears the row; a field that was already blank keeps the row's own value,
+ * which an import may have supplied.
  *
  * Throws SessionSpeakerInputError when a co-speaker repeats the primary.
  */
@@ -226,6 +238,7 @@ export function planSessionSpeakerRows(
   primary: PrimarySpeaker,
   coSpeakers: readonly CoSpeaker[],
   previousPrimaryName: string | null,
+  previousFields: PreviousPrimaryFields = primary,
 ): SpeakerRowPlan {
   const primaryName = text(primary.name);
   const primaryKey = strictSpeakerNameKey(primaryName);
@@ -247,25 +260,31 @@ export function planSessionSpeakerRows(
   const primaryRow =
     findPrimarySpeakerRow(existing, previousPrimaryName) ??
     findPrimarySpeakerRow(existing, primaryName);
+  const previousKey = strictSpeakerNameKey(previousPrimaryName);
   const rowsDefineLineup =
-    existing.length > 0 && !primaryRow && Boolean(text(previousPrimaryName));
+    existing.length > 0 && !primaryRow && Boolean(previousKey) && previousKey === primaryKey;
 
   if (primaryName) {
     if (primaryRow) {
       keep.add(primaryRow.id);
       // The organizer edits the primary on the flat fields, and public pages
-      // render the row, so the row follows them. For the same person an empty
-      // flat field keeps the row's value rather than erasing details an
-      // import supplied; a different person gets only the flat fields.
+      // render the row, so the row follows them. For the same person a flat
+      // field that was already blank keeps the row's value rather than erasing
+      // details an import supplied, while one the organizer just cleared
+      // clears the row too. A different person gets only the flat fields.
       const samePerson = strictSpeakerNameKey(primaryRow.name) === primaryKey;
-      const fallback = <T,>(value: T | null) => (samePerson ? value : null);
+      const field = (
+        next: string | null,
+        before: string | null,
+        rowValue: string | null,
+      ) => text(next) ?? (samePerson && !text(before) ? rowValue : null);
       const fields: RowFields = {
         name: primaryName,
-        title: text(primary.title) ?? fallback(primaryRow.title),
-        company: text(primary.company) ?? fallback(primaryRow.company),
-        imageUrl: text(primary.photo) ?? fallback(primaryRow.imageUrl),
-        linkedinUrl: text(primary.linkedin) ?? fallback(primaryRow.linkedinUrl),
-        bio: text(primary.bio) ?? fallback(primaryRow.bio),
+        title: field(primary.title, previousFields.title, primaryRow.title),
+        company: field(primary.company, previousFields.company, primaryRow.company),
+        imageUrl: field(primary.photo, previousFields.photo, primaryRow.imageUrl),
+        linkedinUrl: field(primary.linkedin, previousFields.linkedin, primaryRow.linkedinUrl),
+        bio: field(primary.bio, previousFields.bio, primaryRow.bio),
         displayOrder: 0,
       };
       plan.updates.push({
@@ -331,17 +350,37 @@ const EXISTING_ROW_SELECT = {
   clerkUserId: true,
 } as const;
 
+/** Session.speaker* as read in the save's transaction before the write. */
+export type SessionPrimaryBefore = {
+  speakerName: string | null;
+  speakerTitle: string | null;
+  speakerCompany: string | null;
+  speakerPhoto: string | null;
+  speakerLinkedin: string | null;
+  speakerBio: string | null;
+};
+
+/** Select for SessionPrimaryBefore. */
+export const SESSION_PRIMARY_BEFORE_SELECT = {
+  speakerName: true,
+  speakerTitle: true,
+  speakerCompany: true,
+  speakerPhoto: true,
+  speakerLinkedin: true,
+  speakerBio: true,
+} as const;
+
 /**
  * Apply the lineup inside the caller's transaction, after the Session write.
  * Reads the primary as just written, so a rename (and any link it cleared) is
- * already reflected. `previousPrimaryName` is Session.speakerName read in the
- * same transaction before that write (null for a new session).
+ * already reflected. `before` is the primary read in the same transaction
+ * before that write (null for a new session).
  */
 export async function syncSessionSpeakerRows(
   tx: Prisma.TransactionClient,
   sessionId: string,
   coSpeakers: readonly CoSpeaker[],
-  previousPrimaryName: string | null,
+  before: SessionPrimaryBefore | null,
 ): Promise<void> {
   const session = await tx.session.findUnique({
     where: { id: sessionId },
@@ -376,7 +415,16 @@ export async function syncSessionSpeakerRows(
       clerkUserId: session.speakerClerkUserId ?? null,
     },
     coSpeakers,
-    previousPrimaryName,
+    before?.speakerName ?? null,
+    before
+      ? {
+          title: before.speakerTitle,
+          company: before.speakerCompany,
+          photo: before.speakerPhoto,
+          linkedin: before.speakerLinkedin,
+          bio: before.speakerBio,
+        }
+      : undefined,
   );
 
   if (plan.deleteIds.length > 0) {

@@ -338,6 +338,32 @@ describe('organizer panel lineup actions', () => {
     expect(state.sessions[0]!.speakerClerkUserId).toBeNull();
   });
 
+  it("a modal save that clears the primary's photo clears it on the lineup row", async () => {
+    seedSession();
+    state.speakers.push(
+      {
+        id: 'r_ada', sessionId: 'sess_panel', name: 'Ada Lovelace', title: 'Moderator', company: null,
+        imageUrl: 'https://cdn.example.com/ada.jpg', linkedinUrl: null, bio: null, displayOrder: 0,
+        clerkUserId: 'user_ada', seedBatch: null,
+      },
+      {
+        id: 'r_grace', sessionId: 'sess_panel', name: 'Grace Hopper', title: null, company: null,
+        imageUrl: null, linkedinUrl: null, bio: null, displayOrder: 1, clerkUserId: null, seedBatch: null,
+      },
+    );
+
+    await updateSession('evt_1', 'sess_panel', {
+      speakerName: 'Ada Lovelace',
+      speakerPhoto: null,
+      coSpeakers: [{ id: 'r_grace', name: 'Grace Hopper' }],
+    });
+
+    expect(speakersFor('sess_panel').map((r) => [r.id, r.imageUrl, r.clerkUserId])).toEqual([
+      ['r_ada', null, 'user_ada'],
+      ['r_grace', null, null],
+    ]);
+  });
+
   it('an empty lineup removes every panelist and keeps the primary row', async () => {
     seedSession();
     state.speakers.push(

@@ -255,6 +255,35 @@ describe('planSessionSpeakerRows', () => {
     ]);
   });
 
+  it("clearing the primary's photo and title clears its row instead of restoring them", () => {
+    const plan = planSessionSpeakerRows(
+      [
+        row({
+          id: 'r_ada',
+          name: 'Ada Lovelace',
+          imageUrl: 'https://cdn.example.com/ada.jpg',
+          title: 'Moderator',
+          company: 'Row Co',
+        }),
+        row({ id: 'r_grace', name: 'Grace Hopper', displayOrder: 1 }),
+      ],
+      primary({ photo: null, title: null, company: null }),
+      [co('Grace Hopper', { id: 'r_grace' })],
+      'Ada Lovelace',
+      // Before the save the flat photo and title were set; company was blank.
+      { photo: 'https://cdn.example.com/ada.jpg', title: 'Moderator', company: null, linkedin: null, bio: 'Ada bio' },
+    );
+    expect(plan.updates[0]).toEqual({
+      id: 'r_ada',
+      data: expect.objectContaining({
+        imageUrl: null,
+        title: null,
+        // Never shown in the flat fields, so the imported value stays.
+        company: 'Row Co',
+      }),
+    });
+  });
+
   it('removing every panelist leaves only the primary row', () => {
     const plan = planSessionSpeakerRows(
       [row({ id: 'r_ada', name: 'Ada Lovelace' }), row({ id: 'r_grace', name: 'Grace Hopper', displayOrder: 1 })],
@@ -280,6 +309,27 @@ describe('planSessionSpeakerRows', () => {
     );
     expect(plan.creates).toEqual([]);
     expect(plan.deleteIds).toEqual([]);
+    expect(plan.updates.map((u) => [u.id, u.data.displayOrder])).toEqual([
+      ['r_achin', 1],
+      ['r_divya', 2],
+    ]);
+  });
+
+  it('replacing a combined label with someone new adds them as the primary row', () => {
+    const existing = [
+      row({ id: 'r_achin', name: 'Achin Gupta', displayOrder: 0 }),
+      row({ id: 'r_divya', name: 'Divya Mahajan', displayOrder: 1 }),
+    ];
+    const plan = planSessionSpeakerRows(
+      existing,
+      primary({ name: 'Jordan Chen', clerkUserId: null }),
+      [co('Achin Gupta', { id: 'r_achin' }), co('Divya Mahajan', { id: 'r_divya' })],
+      'Achin Gupta & Divya Mahajan',
+    );
+    expect(plan.deleteIds).toEqual([]);
+    expect(plan.creates).toEqual([
+      expect.objectContaining({ name: 'Jordan Chen', displayOrder: 0 }),
+    ]);
     expect(plan.updates.map((u) => [u.id, u.data.displayOrder])).toEqual([
       ['r_achin', 1],
       ['r_divya', 2],

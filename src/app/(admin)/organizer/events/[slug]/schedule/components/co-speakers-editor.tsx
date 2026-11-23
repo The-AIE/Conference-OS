@@ -165,7 +165,8 @@ export default function CoSpeakersEditor({
           The primary speaker name doesn&apos;t match anyone listed below, so it&apos;s treated
           as a label and the public pages show only these {heading.toLowerCase()}. To make
           one of them the primary speaker, enter their name above exactly as listed and
-          remove them from this list.
+          remove them from this list. Any other name you enter is added as a new primary
+          speaker.
         </p>
       ) : null}
 

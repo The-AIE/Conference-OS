@@ -35,6 +35,7 @@ import {
 import {
   normalizeCoSpeakers,
   ORGANIZER_SESSION_SPEAKER_SELECT,
+  SESSION_PRIMARY_BEFORE_SELECT,
   syncSessionSpeakerRows,
   type CoSpeakerInput,
 } from '@/lib/session-speakers';
@@ -555,11 +556,12 @@ export async function updateSession(
     clearLink: { speakerClerkUserId?: null }
   ) => {
     // Read under the lock, before the write: the planner finds the primary's
-    // row by the name it had, so a rename updates that row in place.
+    // row by the name it had, so a rename updates that row in place, and tells
+    // a field the organizer cleared from one that was already blank.
     const before = coSpeakers
       ? await tx.session.findFirst({
           where: { id: parsedSessionId, eventId: parsedEventId },
-          select: { speakerName: true },
+          select: SESSION_PRIMARY_BEFORE_SELECT,
         })
       : null;
     const updated = await tx.session.updateMany({
@@ -570,12 +572,7 @@ export async function updateSession(
       throw new Error('Session not found for this event.');
     }
     if (coSpeakers) {
-      await syncSessionSpeakerRows(
-        tx,
-        parsedSessionId,
-        coSpeakers,
-        before?.speakerName ?? null
-      );
+      await syncSessionSpeakerRows(tx, parsedSessionId, coSpeakers, before);
     }
   };
 
