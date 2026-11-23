@@ -8,12 +8,17 @@ import { prisma } from "@/lib/db";
 import {
   lockSessionForSpeakerLinkSql,
   normalizeSpeakerPersonName,
+  writeSessionWithSpeakerLinkGuard,
+  type SpeakerLinkClear,
 } from "@/lib/speaker-account-link";
 import {
   findPrimarySpeakerRow,
   normalizeCoSpeakers,
+  primaryRowUpdateData,
+  SESSION_PRIMARY_BEFORE_SELECT,
   SessionSpeakerInputError,
   type CoSpeaker,
+  type SessionPrimaryBefore,
 } from "@/lib/session-speakers";
 
 /**
@@ -34,6 +39,9 @@ import {
  *
  * Neither function links or unlinks accounts: create never sets a link on the
  * person it adds, and delete refuses a linked row.
+ *
+ * People are matched the way speaker-account linking matches them
+ * (normalizeSpeakerPersonName: case, spacing, and one middle initial ignored).
  */
 
 export type SessionSpeakerErrorCode =
@@ -102,6 +110,25 @@ export type AuditWriter = (
 ) => Promise<void>;
 
 type PersonFields = Omit<CoSpeaker, "id">;
+
+/**
+ * The row for this person: an exact strict-key match first, then the
+ * normalizeSpeakerPersonName match create_speaker deduplicates by.
+ */
+function findPersonRow<T extends { name: string; displayOrder: number }>(
+  rows: readonly T[],
+  personName: string | null | undefined,
+): T | null {
+  const strict = findPrimarySpeakerRow(rows, personName);
+  if (strict) return strict;
+  const key = normalizeSpeakerPersonName(personName);
+  if (!key) return null;
+  return (
+    [...rows]
+      .sort((a, b) => a.displayOrder - b.displayOrder)
+      .find((row) => normalizeSpeakerPersonName(row.name) === key) ?? null
+  );
+}
 
 function toPerson(raw: Record<string, unknown>): PersonFields {
   try {
@@ -280,9 +307,9 @@ export async function createSessionSpeaker(input: {
         sessionId,
         ...person,
         displayOrder: primaryRow ? 1 : maxOrder + 1,
-        // The primary's own first row keeps the session's link for them.
-        clerkUserId:
-          rows.length === 0 && primaryIsThisPerson ? (session.speakerClerkUserId ?? null) : null,
+        // The person added is never linked here, even when they are the
+        // primary; their next /profile visit links the row to their account.
+        clerkUserId: null,
       };
 
       if (dryRun) {
@@ -366,7 +393,7 @@ export async function deleteSessionSpeaker(input: {
           "This speaker is linked to an account. Unlink the account in the session editor first.",
         );
       }
-      const primary = findPrimarySpeakerRow(rows, session?.speakerName);
+      const primary = findPersonRow(rows, session?.speakerName);
       if (primary?.id === row.id && rows.length > 1) {
         throw new SessionSpeakerServiceError(
           "conflict",
@@ -382,4 +409,87 @@ export async function deleteSessionSpeaker(input: {
   } catch (error) {
     wrapInternal(error);
   }
+}
+
+/**
+ * After a write that changed the flat primary fields (MCP update_speaker or
+ * update_session), bring the primary's lineup row in step, because public
+ * pages render the rows once a session has any. Co-speaker rows and the
+ * display order are left alone. No row for the primary (a flat-only session,
+ * or a combined-label import) means nothing to sync.
+ */
+export async function syncPrimarySpeakerRow(
+  tx: Prisma.TransactionClient,
+  sessionId: string,
+  before: SessionPrimaryBefore | null,
+): Promise<void> {
+  const session = await tx.session.findUnique({
+    where: { id: sessionId },
+    select: SESSION_PRIMARY_BEFORE_SELECT,
+  });
+  const primaryName = session?.speakerName?.trim();
+  if (!session || !primaryName) return;
+  const rows = await tx.sessionSpeaker.findMany({
+    where: { sessionId },
+    select: ROW_SELECT,
+    orderBy: [{ displayOrder: "asc" }, { id: "asc" }],
+  });
+  const row = findPersonRow(rows, before?.speakerName) ?? findPersonRow(rows, primaryName);
+  if (!row) return;
+  const previous = before ?? session;
+  await tx.sessionSpeaker.updateMany({
+    where: { id: row.id, sessionId },
+    data: primaryRowUpdateData(
+      row,
+      primaryName,
+      {
+        title: session.speakerTitle,
+        company: session.speakerCompany,
+        photo: session.speakerPhoto,
+        linkedin: session.speakerLinkedin,
+        bio: session.speakerBio,
+      },
+      {
+        title: previous.speakerTitle,
+        company: previous.speakerCompany,
+        photo: previous.speakerPhoto,
+        linkedin: previous.speakerLinkedin,
+        bio: previous.speakerBio,
+      },
+    ),
+  });
+}
+
+/**
+ * writeSessionWithSpeakerLinkGuard for a write that may change the flat
+ * primary-speaker fields. When it does, the write and the primary-row sync
+ * run in one transaction under the Session lock (taken here when the guard
+ * would not take it, i.e. no name is written). Otherwise this is exactly the
+ * guard, so other session writes keep their existing behavior.
+ */
+export async function writeSessionPrimaryWithLineupSync<T>(
+  sessionId: string,
+  nextSpeakerName: string | null | undefined,
+  touchesSpeakerFields: boolean,
+  write: (tx: Prisma.TransactionClient, clear: SpeakerLinkClear) => Promise<T>,
+): Promise<T> {
+  if (!touchesSpeakerFields) {
+    return writeSessionWithSpeakerLinkGuard(sessionId, nextSpeakerName, write);
+  }
+  const writeAndSync = async (tx: Prisma.TransactionClient, clear: SpeakerLinkClear) => {
+    const before = await tx.session.findUnique({
+      where: { id: sessionId },
+      select: SESSION_PRIMARY_BEFORE_SELECT,
+    });
+    const result = await write(tx, clear);
+    await syncPrimarySpeakerRow(tx, sessionId, before);
+    return result;
+  };
+  if (nextSpeakerName !== undefined) {
+    return writeSessionWithSpeakerLinkGuard(sessionId, nextSpeakerName, writeAndSync);
+  }
+  return prisma.$transaction(async (tx) => {
+    await tx.$queryRaw(lockSessionForSpeakerLinkSql(sessionId));
+    return writeAndSync(tx, {});
+  });
 }

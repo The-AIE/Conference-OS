@@ -15,6 +15,12 @@ type SessionRow = {
   speakerLinkedin: string | null;
   speakerBio: string | null;
   speakerClerkUserId: string | null;
+  startTime?: Date;
+  endTime?: Date;
+  roomId?: string | null;
+  title?: string;
+  sessionType?: string;
+  capacityOverride?: number | null;
 };
 type SpeakerRow = {
   id: string;
@@ -68,6 +74,12 @@ const db = vi.hoisted(() => {
         const found = state.sessions.find((s) => s.id === where.id);
         return found ? pick(found, select) : null;
       },
+      update: async ({ where, data, select }: { where: { id: string }; data: Partial<SessionRow>; select?: Record<string, unknown> }) => {
+        await yieldTurn();
+        const found = state.sessions.find((s) => s.id === where.id)!;
+        Object.assign(found, data);
+        return pick(found, select);
+      },
     },
     cfpSubmission: {
       findUnique: async ({ where, select }: { where: { id: string }; select?: Record<string, unknown> }) => {
@@ -102,6 +114,17 @@ const db = vi.hoisted(() => {
         state.speakers = state.speakers.filter((r) => r.id !== where.id);
         return {};
       },
+      updateMany: async ({ where, data }: { where: { id?: string; sessionId: string; clerkUserId?: string }; data: Partial<SpeakerRow> }) => {
+        await yieldTurn();
+        const matched = state.speakers.filter(
+          (r) =>
+            r.sessionId === where.sessionId &&
+            (where.id === undefined || r.id === where.id) &&
+            (where.clerkUserId === undefined || r.clerkUserId === where.clerkUserId),
+        );
+        for (const row of matched) Object.assign(row, data);
+        return { count: matched.length };
+      },
     },
     auditLog: {
       create: async ({ data }: { data: { action: string; entityType: string; entityId: string; diff: Record<string, unknown> } }) => {
@@ -110,16 +133,25 @@ const db = vi.hoisted(() => {
         return {};
       },
     },
-    $queryRaw: async (sql: { values?: unknown[] }) => {
-      // SELECT ... FOR UPDATE: hold a per-session lock until the transaction ends.
+    $queryRaw: async (sql: { strings?: readonly string[]; values?: unknown[] }) => {
+      // Only a SELECT ... FROM "Session" ... FOR UPDATE on a session id takes
+      // the per-session lock (held until the transaction ends). Anything else
+      // locks nothing, so a service that dropped FOR UPDATE fails the
+      // concurrency test instead of passing on the mock's generosity.
+      const text = (sql.strings ?? []).join('?');
       const id = String(sql.values?.[0]);
+      if (!/FROM "Session"[\s\S]*FOR UPDATE/.test(text) || !state.sessions.some((s) => s.id === id)) {
+        return [];
+      }
       const previous = state.locks.get(id) ?? Promise.resolve();
       let release!: () => void;
       const mine = new Promise<void>((resolve) => (release = resolve));
       state.locks.set(id, previous.then(() => mine));
       await previous;
       releases?.push(release);
-      return [{ id }];
+      // The guard reads the locked row's name and link (lockSessionForSpeakerLinkSql).
+      const locked = state.sessions.find((s) => s.id === id)!;
+      return [{ id, speakerName: locked.speakerName, speakerClerkUserId: locked.speakerClerkUserId }];
     },
   });
   const root = makeClient(null) as ReturnType<typeof makeClient> & {
@@ -143,12 +175,19 @@ const db = vi.hoisted(() => {
 
 vi.mock('@/lib/db', () => ({ prisma: db }));
 vi.mock('@/lib/auth', () => ({ getCurrentUser: vi.fn(), requireAdmin: vi.fn() }));
+// update_session's room/time placement check talks to the database; these tests cover speaker sync.
+vi.mock('@/lib/schedule-service', async () => {
+  // eslint-disable-next-line @typescript-eslint/consistent-type-imports -- import() type in test mock
+  const actual = await vi.importActual<typeof import('@/lib/schedule-service')>('@/lib/schedule-service');
+  return { ...actual, assertSessionRoomPlacement: vi.fn().mockResolvedValue([]), validateSessionRelations: vi.fn() };
+});
 
 import {
   createSpeakerTool,
   unlinkSpeakerFromSessionTool,
 } from '@/lib/mcp-tools/session-speaker-tools';
 import { MCP_TOOLS, toolsForRole } from '@/lib/mcp-tools/registry';
+import { updateSpeaker, updateSession as mcpUpdateSession } from '@/lib/mcp-tools/handlers';
 import { authorizeToolCall, type McpAuthContext } from '@/lib/mcp-acl';
 
 const ctxA: McpAuthContext = { keyId: 'key_a', eventId: 'evt_a', scopes: ['mcp'], role: 'speaker_admin' };
@@ -163,6 +202,12 @@ function session(overrides: Partial<SessionRow> & { id: string }): SessionRow {
     speakerLinkedin: null,
     speakerBio: null,
     speakerClerkUserId: null,
+    startTime: new Date('2027-04-08T14:00:00Z'),
+    endTime: new Date('2027-04-08T15:00:00Z'),
+    roomId: null,
+    title: 'Session',
+    sessionType: 'PANEL',
+    capacityOverride: null,
     ...overrides,
   };
 }
@@ -270,12 +315,14 @@ describe('AC1 create_speaker adds one person to a session', () => {
     });
   });
 
-  it('creates a single row when the first person added is the primary', async () => {
-    state.sessions.push(session({ id: 'sess_1', speakerName: 'Grace Hopper', speakerClerkUserId: 'user_grace' }));
+  it('creates a single, unlinked row when the first person added is the linked primary', async () => {
+    state.sessions.push(session({ id: 'sess_1', speakerName: 'Grace M. Hopper', speakerClerkUserId: 'user_grace' }));
     state.submissions.push(submission({ id: 'cfp_1' }));
     const result = await create({ sessionId: 'sess_1', cfpSubmissionId: 'cfp_1' });
-    expect(result).toMatchObject({ primaryCreated: false, displayOrder: 0 });
-    expect(rowsFor('sess_1')).toEqual([['Grace Hopper', 0, 'user_grace']]);
+    expect(result).toMatchObject({ primaryCreated: false, displayOrder: 0, clerkUserId: null });
+    // The person added is never linked here; their next /profile visit links it.
+    expect(rowsFor('sess_1')).toEqual([['Grace Hopper', 0, null]]);
+    expect(state.sessions[0]!.speakerClerkUserId).toBe('user_grace');
   });
 
   it('also accepts a CONFIRMED submission and one already attached to this session', async () => {
@@ -345,6 +392,12 @@ describe('AC3 unlink_speaker_from_session removes one row', () => {
 
   it('refuses a row linked to an account, so account links never change', async () => {
     await expect(unlink({ sessionSpeakerId: 'r_linked' })).rejects.toThrow(/^conflict: .*linked to an account/);
+    expect(state.speakers).toHaveLength(3);
+  });
+
+  it("matches the primary the way create does, so a middle-initial primary's row is still refused", async () => {
+    state.sessions[0]!.speakerName = 'Ada M. Lovelace';
+    await expect(unlink({ sessionSpeakerId: 'r_ada' })).rejects.toThrow(/^conflict: .*primary speaker/);
     expect(state.speakers).toHaveLength(3);
   });
 
@@ -469,5 +522,43 @@ describe('AC8 existing tools are unchanged', () => {
     const result = await create({ sessionId: 'sess_1', name: 'Grace Hopper' });
     expect(result).toMatchObject({ clerkUserId: null });
     expect(state.sessions[0]!.speakerClerkUserId).toBe('user_ada');
+  });
+});
+
+describe('primary edits through update_speaker and update_session keep the lineup in step', () => {
+  beforeEach(() => {
+    state.sessions.push(
+      session({ id: 'sess_1', speakerName: 'Ada Lovelace', speakerTitle: 'Moderator', speakerClerkUserId: 'user_ada' }),
+      session({ id: 'sess_flat', speakerName: 'Solo Speaker' }),
+    );
+    state.speakers.push(
+      speaker({ id: 'r_ada', sessionId: 'sess_1', name: 'Ada Lovelace', title: 'Moderator', clerkUserId: 'user_ada' }),
+      speaker({ id: 'r_grace', sessionId: 'sess_1', name: 'Grace Hopper', displayOrder: 1, title: 'Rear Admiral' }),
+    );
+  });
+
+  it('a field-only update_speaker updates the primary row under the lock and leaves panelists alone', async () => {
+    await updateSpeaker({ sessionId: 'sess_1', speakerTitle: 'Host', speakerCompany: 'Analytical Engines' }, ctxA);
+    expect(state.speakers.find((r) => r.id === 'r_ada')).toMatchObject({
+      name: 'Ada Lovelace',
+      title: 'Host',
+      company: 'Analytical Engines',
+      displayOrder: 0,
+      clerkUserId: 'user_ada',
+    });
+    expect(state.speakers.find((r) => r.id === 'r_grace')).toMatchObject({ title: 'Rear Admiral', displayOrder: 1 });
+  });
+
+  it('renaming the primary through update_speaker renames its row and drops the old link', async () => {
+    await updateSpeaker({ sessionId: 'sess_1', speakerName: 'Jordan Chen' }, ctxA);
+    expect(state.speakers.find((r) => r.id === 'r_ada')).toMatchObject({ name: 'Jordan Chen', clerkUserId: null });
+    expect(state.sessions[0]!.speakerClerkUserId).toBeNull();
+  });
+
+  it('update_session with speaker fields syncs too; a flat-only session gets no rows', async () => {
+    await mcpUpdateSession({ sessionId: 'sess_1', speakerBio: 'Ada bio' }, ctxA);
+    expect(state.speakers.find((r) => r.id === 'r_ada')).toMatchObject({ bio: 'Ada bio' });
+    await updateSpeaker({ sessionId: 'sess_flat', speakerTitle: 'CTO' }, ctxA);
+    expect(state.speakers.filter((r) => r.sessionId === 'sess_flat')).toEqual([]);
   });
 });
