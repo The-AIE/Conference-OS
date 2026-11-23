@@ -298,7 +298,9 @@ export async function createSessionSpeaker(input: {
         ...person,
         displayOrder: primaryRow ? 1 : maxOrder + 1,
         // The person added is never linked here, even when they are the
-        // primary; their next /profile visit links the row to their account.
+        // primary. A later /profile visit links the row only through the
+        // usual checks (an accepted proposal tied to this session whose
+        // account, email and name match).
         clerkUserId: null,
       };
 
