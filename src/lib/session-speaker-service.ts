@@ -289,17 +289,7 @@ export async function createSessionSpeaker(input: {
         primaryName !== null && normalizeSpeakerPersonName(primaryName) === personKey;
       const primaryRow: Omit<SessionSpeakerRow, "id"> | null =
         rows.length === 0 && primaryName && !primaryIsThisPerson
-          ? {
-              sessionId,
-              name: primaryName,
-              title: session.speakerTitle?.trim() || null,
-              company: session.speakerCompany?.trim() || null,
-              imageUrl: session.speakerPhoto?.trim() || null,
-              linkedinUrl: session.speakerLinkedin?.trim() || null,
-              bio: session.speakerBio?.trim() || null,
-              displayOrder: 0,
-              clerkUserId: session.speakerClerkUserId ?? null,
-            }
+          ? primaryRowFromSession(sessionId, primaryName, session, 0)
           : null;
 
       const maxOrder = rows.reduce((max, row) => Math.max(max, row.displayOrder), -1);
@@ -411,13 +401,45 @@ export async function deleteSessionSpeaker(input: {
   }
 }
 
+type FlatPrimary = {
+  speakerTitle: string | null;
+  speakerCompany: string | null;
+  speakerPhoto: string | null;
+  speakerLinkedin: string | null;
+  speakerBio: string | null;
+  speakerClerkUserId: string | null;
+};
+
+/** A lineup row for the flat primary speaker, carrying the Session's link. */
+function primaryRowFromSession(
+  sessionId: string,
+  primaryName: string,
+  session: FlatPrimary,
+  displayOrder: number,
+): Omit<SessionSpeakerRow, "id"> {
+  return {
+    sessionId,
+    name: primaryName,
+    title: session.speakerTitle?.trim() || null,
+    company: session.speakerCompany?.trim() || null,
+    imageUrl: session.speakerPhoto?.trim() || null,
+    linkedinUrl: session.speakerLinkedin?.trim() || null,
+    bio: session.speakerBio?.trim() || null,
+    displayOrder,
+    clerkUserId: session.speakerClerkUserId ?? null,
+  };
+}
+
 /**
  * After a write that changed the flat primary fields (MCP update_speaker or
  * update_session), bring the primary's lineup row in step, because public
  * pages render the rows once a session has any. Co-speaker rows and the
  * display order are left alone. A cleared primary name removes the previous
- * primary's row. No row for the primary (a flat-only session, or a
- * combined-label import) means nothing to sync.
+ * primary's row. A lineup whose primary changed to someone with no row (set
+ * again after being cleared, or renamed from a label) gets the primary added
+ * first, as the organizer editor does. A flat-only session stays flat, and an
+ * unchanged name with no row is a combined-label import whose rows already
+ * are the lineup.
  */
 export async function syncPrimarySpeakerRow(
   tx: Prisma.TransactionClient,
@@ -426,7 +448,7 @@ export async function syncPrimarySpeakerRow(
 ): Promise<void> {
   const session = await tx.session.findUnique({
     where: { id: sessionId },
-    select: SESSION_PRIMARY_BEFORE_SELECT,
+    select: { ...SESSION_PRIMARY_BEFORE_SELECT, speakerClerkUserId: true },
   });
   if (!session) return;
   const rows = await tx.sessionSpeaker.findMany({
@@ -446,8 +468,18 @@ export async function syncPrimarySpeakerRow(
     return;
   }
   const row = findPersonRow(rows, before?.speakerName) ?? findPersonRow(rows, primaryName);
-  if (!row) return;
   const primaryKey = normalizeSpeakerPersonName(primaryName);
+  if (!row) {
+    const samePrimary = normalizeSpeakerPersonName(before?.speakerName ?? "") === primaryKey;
+    if (rows.length > 0 && !samePrimary) {
+      const firstOrder = Math.min(...rows.map((other) => other.displayOrder));
+      await tx.sessionSpeaker.create({
+        data: primaryRowFromSession(sessionId, primaryName, session, Math.min(0, firstOrder - 1)),
+        select: { id: true },
+      });
+    }
+    return;
+  }
   const clash = rows.find(
     (other) => other.id !== row.id && normalizeSpeakerPersonName(other.name) === primaryKey,
   );

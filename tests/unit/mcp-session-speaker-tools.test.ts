@@ -584,6 +584,32 @@ describe('primary edits through update_speaker and update_session keep the lineu
     expect(state.speakers.map((r) => r.id)).toEqual(['r_grace']);
   });
 
+  it('setting the primary again after clearing it puts them back at the top of the lineup', async () => {
+    await updateSpeaker({ sessionId: 'sess_1', speakerName: '' }, ctxA);
+    await updateSpeaker({ sessionId: 'sess_1', speakerName: 'Ada Lovelace', speakerTitle: 'Host' }, ctxA);
+    const lineup = state.speakers
+      .filter((r) => r.sessionId === 'sess_1')
+      .sort((a, b) => a.displayOrder - b.displayOrder)
+      .map((r) => [r.name, r.title]);
+    expect(lineup).toEqual([
+      ['Ada Lovelace', 'Host'],
+      ['Grace Hopper', 'Rear Admiral'],
+    ]);
+    await updateSpeaker({ sessionId: 'sess_flat', speakerName: '' }, ctxA);
+    await updateSpeaker({ sessionId: 'sess_flat', speakerName: 'Solo Speaker' }, ctxA);
+    expect(state.speakers.filter((r) => r.sessionId === 'sess_flat')).toEqual([]);
+  });
+
+  it('leaves a combined-label lineup alone when the label itself is unchanged', async () => {
+    state.sessions.push(session({ id: 'sess_label', speakerName: 'Ada Lovelace & Grace Hopper' }));
+    state.speakers.push(
+      speaker({ id: 'r_l_ada', sessionId: 'sess_label', name: 'Ada Lovelace', displayOrder: 0 }),
+      speaker({ id: 'r_l_grace', sessionId: 'sess_label', name: 'Grace Hopper', displayOrder: 1 }),
+    );
+    await updateSpeaker({ sessionId: 'sess_label', speakerTitle: 'Panel' }, ctxA);
+    expect(state.speakers.filter((r) => r.sessionId === 'sess_label').map((r) => r.id)).toEqual(['r_l_ada', 'r_l_grace']);
+  });
+
   it('update_session with speaker fields syncs too; a flat-only session gets no rows', async () => {
     await mcpUpdateSession({ sessionId: 'sess_1', speakerBio: 'Ada bio' }, ctxA);
     expect(state.speakers.find((r) => r.id === 'r_ada')).toMatchObject({ bio: 'Ada bio' });

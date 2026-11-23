@@ -160,7 +160,9 @@ remain. Once a session has lineup rows, public pages render those rows, so
 (name, title, company, photo, LinkedIn, bio) in the same locked transaction;
 renaming the primary to someone else clears that row's account link, renaming
 them to someone already on the lineup is refused (`conflict`), and clearing the
-primary's name removes their row. Both
+primary's name removes their row. Setting a primary on a lineup that has no
+row for them (after a clear, or a rename from a combined label) adds their row
+first; a flat-only session stays flat. Both
 lineup tools take `dryRun`, run under the same Session lock as account linking,
 write one AuditLog row in the same transaction (`MCP_CREATE_SESSION_SPEAKER`,
 `MCP_DELETE_SESSION_SPEAKER`), and start their errors with `not_found`,
