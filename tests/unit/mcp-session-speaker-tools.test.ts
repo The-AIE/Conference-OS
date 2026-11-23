@@ -114,6 +114,12 @@ const db = vi.hoisted(() => {
         state.speakers = state.speakers.filter((r) => r.id !== where.id);
         return {};
       },
+      deleteMany: async ({ where }: { where: { id: string; sessionId: string } }) => {
+        await yieldTurn();
+        const before = state.speakers.length;
+        state.speakers = state.speakers.filter((r) => !(r.id === where.id && r.sessionId === where.sessionId));
+        return { count: before - state.speakers.length };
+      },
       updateMany: async ({ where, data }: { where: { id?: string; sessionId: string; clerkUserId?: string }; data: Partial<SpeakerRow> }) => {
         await yieldTurn();
         const matched = state.speakers.filter(
@@ -568,6 +574,14 @@ describe('primary edits through update_speaker and update_session keep the lineu
     state.sessions[0]!.speakerName = 'Ada M. Lovelace';
     await updateSpeaker({ sessionId: 'sess_1', speakerTitle: 'Host' }, ctxA);
     expect(state.speakers.find((r) => r.id === 'r_ada')).toMatchObject({ title: 'Host', clerkUserId: 'user_ada' });
+  });
+
+  it("clearing the primary's name takes their row off the lineup and keeps the panelists", async () => {
+    await updateSpeaker({ sessionId: 'sess_1', speakerName: '' }, ctxA);
+    expect(state.speakers.map((r) => r.id)).toEqual(['r_grace']);
+    expect(state.sessions[0]).toMatchObject({ speakerName: '', speakerClerkUserId: null });
+    await updateSpeaker({ sessionId: 'sess_flat', speakerName: '' }, ctxA);
+    expect(state.speakers.map((r) => r.id)).toEqual(['r_grace']);
   });
 
   it('update_session with speaker fields syncs too; a flat-only session gets no rows', async () => {

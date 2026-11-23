@@ -415,8 +415,9 @@ export async function deleteSessionSpeaker(input: {
  * After a write that changed the flat primary fields (MCP update_speaker or
  * update_session), bring the primary's lineup row in step, because public
  * pages render the rows once a session has any. Co-speaker rows and the
- * display order are left alone. No row for the primary (a flat-only session,
- * or a combined-label import) means nothing to sync.
+ * display order are left alone. A cleared primary name removes the previous
+ * primary's row. No row for the primary (a flat-only session, or a
+ * combined-label import) means nothing to sync.
  */
 export async function syncPrimarySpeakerRow(
   tx: Prisma.TransactionClient,
@@ -427,13 +428,23 @@ export async function syncPrimarySpeakerRow(
     where: { id: sessionId },
     select: SESSION_PRIMARY_BEFORE_SELECT,
   });
-  const primaryName = session?.speakerName?.trim();
-  if (!session || !primaryName) return;
+  if (!session) return;
   const rows = await tx.sessionSpeaker.findMany({
     where: { sessionId },
     select: ROW_SELECT,
     orderBy: [{ displayOrder: "asc" }, { id: "asc" }],
   });
+  const primaryName = session.speakerName?.trim();
+  if (!primaryName) {
+    // The primary was cleared: take the previous primary's row off the
+    // lineup, as the organizer editor does, so public pages stop showing
+    // them. Other rows stay. The link guard has already unlinked them.
+    const previousRow = findPersonRow(rows, before?.speakerName);
+    if (previousRow) {
+      await tx.sessionSpeaker.deleteMany({ where: { id: previousRow.id, sessionId } });
+    }
+    return;
+  }
   const row = findPersonRow(rows, before?.speakerName) ?? findPersonRow(rows, primaryName);
   if (!row) return;
   const primaryKey = normalizeSpeakerPersonName(primaryName);
