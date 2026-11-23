@@ -29,6 +29,7 @@ parallel scoring system only in chat.
 1. Call `tools/list`.
 2. **Reads:** need `list_cfp_submissions` (speaker_admin or higher). Optionally
    `list_sessions` / `list_speakers` for prior-year / program context.
+   `create_speaker` (speaker_admin) is optional, for step 9.
 3. **Writes:** need `set_cfp_status` to apply decisions. If the write tool is
    missing, complete scoring and hand the batch to a human — **never claim
    statuses were written**.
@@ -66,7 +67,17 @@ any write.
    submissionId, status, and notify as agreed. Process one at a time; report
    each result. On failure, stop and report; do not silently continue as if
    all succeeded.
-9. **Summarize.** Counts by status, emails expected, remaining open items.
+9. **Put accepted speakers on sessions (optional).** Only when the organizer
+   names the session for each accepted submission, and only if `tools/list`
+   offers `create_speaker`. Call it with `sessionId`, `cfpSubmissionId`, and
+   `dryRun: true` first; show the `wouldCreate` rows (and any
+   `wouldCreatePrimary` row) and wait for an explicit confirm before the real
+   call. `created: false` means the person is already on that session. Remove
+   a mistaken row with `unlink_speaker_from_session`; it refuses rows linked
+   to an account and the session's primary speaker, which the organizer
+   changes in the session editor.
+10. **Summarize.** Counts by status, emails expected, sessions updated,
+   remaining open items.
 
 ## Judgment calls
 

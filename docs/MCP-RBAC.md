@@ -112,7 +112,7 @@ Roles are cumulative — each higher tier can do everything the tier below it ca
 | Role | `mcpRole` value | Can do |
 |---|---|---|
 | Read-only | *(none / null)* | Read event, schedule, speakers, venue, sponsors, FAQ, registration status. API-key default. |
-| **Speaker Administrator** | `speaker_admin` | All reads, plus **change and update speakers**: `update_speaker`, and manage the CFP pipeline (`list_cfp_submissions`, `set_cfp_status`). |
+| **Speaker Administrator** | `speaker_admin` | All reads, plus **change and update speakers**: `update_speaker`, add or remove a speaker on a session's lineup (`create_speaker`, `unlink_speaker_from_session`), and manage the CFP pipeline (`list_cfp_submissions`, `set_cfp_status`). |
 | **Event Administrator** | `event_admin` | Everything a Speaker Admin can do, plus **update anything in an event**: `update_event`, `create_session`, `update_session`, `update_track`, `upsert_faq`, `update_event_page_config`, `update_event_travel_content`. **Also the role for Clerk `mcpAdmin` humans.** |
 | **Conference OS Administrator** | `cos_admin` | Everything, across **every** event, plus system operations: `list_all_events`, `create_event`, `create_api_key`, `install_status`, `promote_install`, `update_organization_homepage` (site-wide homepage hero/sizzle fields, featured event, curated Past Speakers — the Organization is a per-deployment singleton, so this is never an event-tier tool), `add_homepage_section`, `set_homepage_order` and `update_homepage_section_config` (the same singleton's HomepageSection creation, order, visibility, and per-type config through guarded transactions; additions are hidden, config-less and idempotent by key/type, and require an already-adopted homepage). **API keys only.** |
 
@@ -143,7 +143,22 @@ connection expires), `get_event_info`, `list_sessions`,
 `list_tracks`.
 
 **Speaker Admin:** `update_speaker` (by `sessionId`), `list_cfp_submissions`,
-`set_cfp_status`.
+`set_cfp_status`, `create_speaker` and `unlink_speaker_from_session`.
+
+`create_speaker` adds one person to a session's lineup (`SessionSpeaker`), from
+an accepted or confirmed CFP submission (`cfpSubmissionId`) or from explicit
+fields (`name` required), never both. A person already on the session (names
+compared ignoring case, spacing, and one middle initial) is returned unchanged
+with `created: false`. When a session gets its first row and its primary
+speaker is someone else, the primary's row is added first, carrying the
+primary's existing account link, so public pages keep showing them. The tool
+never links an account to the person it adds. `unlink_speaker_from_session`
+removes one row by `sessionSpeakerId`; an absent row returns `deleted: false`,
+and it refuses a row linked to an account and the primary's row while others
+remain. Both take `dryRun`, run under the same Session lock as account linking,
+write one AuditLog row in the same transaction (`MCP_CREATE_SESSION_SPEAKER`,
+`MCP_DELETE_SESSION_SPEAKER`), and start their errors with `not_found`,
+`invalid_input`, `conflict`, or `internal_error`.
 
 **Event Admin:** `update_event`, `create_session`, `update_session`,
 `update_track` (by `trackId`: icon token, marketing description, order, and

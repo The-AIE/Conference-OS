@@ -1,0 +1,473 @@
+/**
+ * Copyright (c) 2026 Mark R. Hinkle
+ * SPDX-License-Identifier: AGPL-3.0-or-later
+ */
+
+import { beforeEach, describe, expect, it, vi } from 'vitest';
+
+type SessionRow = {
+  id: string;
+  eventId: string;
+  speakerName: string | null;
+  speakerTitle: string | null;
+  speakerCompany: string | null;
+  speakerPhoto: string | null;
+  speakerLinkedin: string | null;
+  speakerBio: string | null;
+  speakerClerkUserId: string | null;
+};
+type SpeakerRow = {
+  id: string;
+  sessionId: string;
+  name: string;
+  title: string | null;
+  company: string | null;
+  imageUrl: string | null;
+  linkedinUrl: string | null;
+  bio: string | null;
+  displayOrder: number;
+  clerkUserId: string | null;
+};
+type Submission = {
+  id: string;
+  eventId: string;
+  sessionId: string | null;
+  status: string;
+  firstName: string;
+  lastName: string;
+  jobTitle: string | null;
+  organization: string | null;
+  bio: string;
+  photoUrl: string | null;
+  linkedinUrl: string | null;
+};
+
+const state = vi.hoisted(() => ({
+  sessions: [] as SessionRow[],
+  speakers: [] as SpeakerRow[],
+  submissions: [] as Submission[],
+  audits: [] as Array<{ action: string; entityType: string; entityId: string; diff: Record<string, unknown> }>,
+  nextId: 0,
+  failAudit: false,
+  locks: new Map<string, Promise<void>>(),
+}));
+
+/** Let other in-flight calls run, so missing locks show up as races. */
+const yieldTurn = () => new Promise<void>((resolve) => setImmediate(resolve));
+
+function pick<T extends Record<string, unknown>>(row: T, select?: Record<string, unknown>) {
+  if (!select) return { ...row };
+  return Object.fromEntries(Object.keys(select).map((key) => [key, row[key]]));
+}
+
+const db = vi.hoisted(() => {
+  const makeClient = (releases: Array<() => void> | null) => ({
+    session: {
+      findUnique: async ({ where, select }: { where: { id: string }; select?: Record<string, unknown> }) => {
+        await yieldTurn();
+        const found = state.sessions.find((s) => s.id === where.id);
+        return found ? pick(found, select) : null;
+      },
+    },
+    cfpSubmission: {
+      findUnique: async ({ where, select }: { where: { id: string }; select?: Record<string, unknown> }) => {
+        await yieldTurn();
+        const found = state.submissions.find((s) => s.id === where.id);
+        return found ? pick(found, select) : null;
+      },
+    },
+    sessionSpeaker: {
+      findUnique: async ({ where }: { where: { id: string } }) => {
+        await yieldTurn();
+        const row = state.speakers.find((r) => r.id === where.id);
+        if (!row) return null;
+        const session = state.sessions.find((s) => s.id === row.sessionId)!;
+        return { sessionId: row.sessionId, session: { eventId: session.eventId } };
+      },
+      findMany: async ({ where }: { where: { sessionId: string } }) => {
+        await yieldTurn();
+        return state.speakers
+          .filter((r) => r.sessionId === where.sessionId)
+          .sort((a, b) => a.displayOrder - b.displayOrder || a.id.localeCompare(b.id))
+          .map((r) => ({ ...r }));
+      },
+      create: async ({ data }: { data: Omit<SpeakerRow, 'id'> }) => {
+        await yieldTurn();
+        const row = { id: `spk_${++state.nextId}`, ...data } as SpeakerRow;
+        state.speakers.push(row);
+        return { ...row };
+      },
+      delete: async ({ where }: { where: { id: string } }) => {
+        await yieldTurn();
+        state.speakers = state.speakers.filter((r) => r.id !== where.id);
+        return {};
+      },
+    },
+    auditLog: {
+      create: async ({ data }: { data: { action: string; entityType: string; entityId: string; diff: Record<string, unknown> } }) => {
+        if (state.failAudit) throw new Error('audit insert failed: connection reset');
+        state.audits.push({ action: data.action, entityType: data.entityType, entityId: data.entityId, diff: data.diff });
+        return {};
+      },
+    },
+    $queryRaw: async (sql: { values?: unknown[] }) => {
+      // SELECT ... FOR UPDATE: hold a per-session lock until the transaction ends.
+      const id = String(sql.values?.[0]);
+      const previous = state.locks.get(id) ?? Promise.resolve();
+      let release!: () => void;
+      const mine = new Promise<void>((resolve) => (release = resolve));
+      state.locks.set(id, previous.then(() => mine));
+      await previous;
+      releases?.push(release);
+      return [{ id }];
+    },
+  });
+  const root = makeClient(null) as ReturnType<typeof makeClient> & {
+    $transaction: (cb: (tx: unknown) => Promise<unknown>) => Promise<unknown>;
+  };
+  root.$transaction = async (cb) => {
+    const releases: Array<() => void> = [];
+    const snapshot = structuredClone({ speakers: state.speakers, audits: state.audits });
+    try {
+      return await cb(makeClient(releases));
+    } catch (error) {
+      state.speakers = snapshot.speakers;
+      state.audits = snapshot.audits;
+      throw error;
+    } finally {
+      for (const release of releases) release();
+    }
+  };
+  return root;
+});
+
+vi.mock('@/lib/db', () => ({ prisma: db }));
+vi.mock('@/lib/auth', () => ({ getCurrentUser: vi.fn(), requireAdmin: vi.fn() }));
+
+import {
+  createSpeakerTool,
+  unlinkSpeakerFromSessionTool,
+} from '@/lib/mcp-tools/session-speaker-tools';
+import { MCP_TOOLS, toolsForRole } from '@/lib/mcp-tools/registry';
+import { authorizeToolCall, type McpAuthContext } from '@/lib/mcp-acl';
+
+const ctxA: McpAuthContext = { keyId: 'key_a', eventId: 'evt_a', scopes: ['mcp'], role: 'speaker_admin' };
+
+function session(overrides: Partial<SessionRow> & { id: string }): SessionRow {
+  return {
+    eventId: 'evt_a',
+    speakerName: null,
+    speakerTitle: null,
+    speakerCompany: null,
+    speakerPhoto: null,
+    speakerLinkedin: null,
+    speakerBio: null,
+    speakerClerkUserId: null,
+    ...overrides,
+  };
+}
+
+function speaker(overrides: Partial<SpeakerRow> & { id: string; sessionId: string; name: string }): SpeakerRow {
+  return {
+    title: null,
+    company: null,
+    imageUrl: null,
+    linkedinUrl: null,
+    bio: null,
+    displayOrder: 0,
+    clerkUserId: null,
+    ...overrides,
+  };
+}
+
+function submission(overrides: Partial<Submission> & { id: string }): Submission {
+  return {
+    eventId: 'evt_a',
+    sessionId: null,
+    status: 'ACCEPTED',
+    firstName: 'Grace',
+    lastName: 'Hopper',
+    jobTitle: 'Rear Admiral',
+    organization: 'US Navy',
+    bio: 'Grace bio',
+    photoUrl: 'https://cdn.example.com/grace.jpg',
+    linkedinUrl: 'https://www.linkedin.com/in/grace',
+    ...overrides,
+  };
+}
+
+const create = (params: Record<string, unknown>, ctx: McpAuthContext = ctxA, eventId: string | null = 'evt_a') =>
+  createSpeakerTool(params, ctx, eventId);
+const unlink = (params: Record<string, unknown>, ctx: McpAuthContext = ctxA, eventId: string | null = 'evt_a') =>
+  unlinkSpeakerFromSessionTool(params, ctx, eventId);
+
+function rowsFor(sessionId: string) {
+  return state.speakers
+    .filter((r) => r.sessionId === sessionId)
+    .sort((a, b) => a.displayOrder - b.displayOrder)
+    .map((r) => [r.name, r.displayOrder, r.clerkUserId]);
+}
+
+beforeEach(() => {
+  state.sessions = [];
+  state.speakers = [];
+  state.submissions = [];
+  state.audits = [];
+  state.nextId = 0;
+  state.failAudit = false;
+  state.locks = new Map();
+});
+
+describe('AC1 create_speaker adds one person to a session', () => {
+  it('copies an accepted CFP submission onto the session without changing the submission', async () => {
+    state.sessions.push(session({ id: 'sess_1' }));
+    state.submissions.push(submission({ id: 'cfp_1' }));
+    const result = await create({ sessionId: 'sess_1', cfpSubmissionId: 'cfp_1' });
+    expect(result).toMatchObject({
+      created: true,
+      sessionId: 'sess_1',
+      name: 'Grace Hopper',
+      title: 'Rear Admiral',
+      company: 'US Navy',
+      imageUrl: 'https://cdn.example.com/grace.jpg',
+      linkedinUrl: 'https://www.linkedin.com/in/grace',
+      bio: 'Grace bio',
+      displayOrder: 0,
+      clerkUserId: null,
+    });
+    expect(state.submissions[0]!.sessionId).toBeNull();
+  });
+
+  it('accepts explicit fields and appends after the last row', async () => {
+    state.sessions.push(session({ id: 'sess_1', speakerName: 'Ada Lovelace' }));
+    state.speakers.push(
+      speaker({ id: 'r_ada', sessionId: 'sess_1', name: 'Ada Lovelace', displayOrder: 0 }),
+      speaker({ id: 'r_linus', sessionId: 'sess_1', name: 'Linus Torvalds', displayOrder: 4 }),
+    );
+    const result = await create({ sessionId: 'sess_1', name: '  Margaret   Hamilton ', company: 'MIT' });
+    expect(result).toMatchObject({ name: 'Margaret Hamilton', company: 'MIT', displayOrder: 5, clerkUserId: null });
+  });
+
+  it('starts a lineup with the primary first, keeping the primary’s account link, when the first row is someone else', async () => {
+    state.sessions.push(
+      session({
+        id: 'sess_1',
+        speakerName: 'Ada Lovelace',
+        speakerTitle: 'Moderator',
+        speakerPhoto: 'https://cdn.example.com/ada.jpg',
+        speakerClerkUserId: 'user_ada',
+      }),
+    );
+    const result = await create({ sessionId: 'sess_1', name: 'Grace Hopper' });
+    expect(result).toMatchObject({ name: 'Grace Hopper', displayOrder: 1, clerkUserId: null, primaryCreated: true });
+    expect(rowsFor('sess_1')).toEqual([
+      ['Ada Lovelace', 0, 'user_ada'],
+      ['Grace Hopper', 1, null],
+    ]);
+    expect(state.speakers.find((r) => r.name === 'Ada Lovelace')).toMatchObject({
+      title: 'Moderator',
+      imageUrl: 'https://cdn.example.com/ada.jpg',
+    });
+  });
+
+  it('creates a single row when the first person added is the primary', async () => {
+    state.sessions.push(session({ id: 'sess_1', speakerName: 'Grace Hopper', speakerClerkUserId: 'user_grace' }));
+    state.submissions.push(submission({ id: 'cfp_1' }));
+    const result = await create({ sessionId: 'sess_1', cfpSubmissionId: 'cfp_1' });
+    expect(result).toMatchObject({ primaryCreated: false, displayOrder: 0 });
+    expect(rowsFor('sess_1')).toEqual([['Grace Hopper', 0, 'user_grace']]);
+  });
+
+  it('also accepts a CONFIRMED submission and one already attached to this session', async () => {
+    state.sessions.push(session({ id: 'sess_1' }));
+    state.submissions.push(submission({ id: 'cfp_1', status: 'CONFIRMED', sessionId: 'sess_1' }));
+    await expect(create({ sessionId: 'sess_1', cfpSubmissionId: 'cfp_1' })).resolves.toMatchObject({ created: true });
+  });
+});
+
+describe('AC2 the same person is never added twice', () => {
+  it('returns the existing row unchanged for a matching name, with no write and no audit', async () => {
+    state.sessions.push(session({ id: 'sess_1' }));
+    state.speakers.push(speaker({ id: 'r_mark', sessionId: 'sess_1', name: 'Mark R. Hinkle', title: 'Host' }));
+    const result = await create({ sessionId: 'sess_1', name: 'mark  hinkle', title: 'Different' });
+    expect(result).toMatchObject({ id: 'r_mark', created: false, title: 'Host' });
+    expect(state.speakers).toHaveLength(1);
+    expect(state.audits).toHaveLength(0);
+  });
+
+  it('serializes concurrent creates: duplicates make one row and different people get distinct orders', async () => {
+    state.sessions.push(session({ id: 'sess_1' }));
+    await Promise.all([
+      create({ sessionId: 'sess_1', name: 'Grace Hopper' }),
+      create({ sessionId: 'sess_1', name: 'Grace Hopper' }),
+      create({ sessionId: 'sess_1', name: 'Linus Torvalds' }),
+      create({ sessionId: 'sess_1', name: 'grace hopper' }),
+    ]);
+    const rows = rowsFor('sess_1');
+    expect(rows.map((r) => r[0]).sort()).toEqual(['Grace Hopper', 'Linus Torvalds']);
+    expect(new Set(rows.map((r) => r[1])).size).toBe(2);
+    expect(state.audits).toHaveLength(2);
+  });
+});
+
+describe('AC3 unlink_speaker_from_session removes one row', () => {
+  beforeEach(() => {
+    state.sessions.push(session({ id: 'sess_1', speakerName: 'Ada Lovelace' }));
+    state.speakers.push(
+      speaker({ id: 'r_ada', sessionId: 'sess_1', name: 'Ada Lovelace', displayOrder: 0 }),
+      speaker({ id: 'r_grace', sessionId: 'sess_1', name: 'Grace Hopper', displayOrder: 1 }),
+      speaker({ id: 'r_linked', sessionId: 'sess_1', name: 'Linus Torvalds', displayOrder: 2, clerkUserId: 'user_linus' }),
+    );
+  });
+
+  it('deletes a panelist row and audits the deleted fields', async () => {
+    await expect(unlink({ sessionSpeakerId: 'r_grace' })).resolves.toEqual({
+      dryRun: false,
+      deleted: true,
+      sessionSpeakerId: 'r_grace',
+    });
+    expect(state.speakers.map((r) => r.id)).toEqual(['r_ada', 'r_linked']);
+    expect(state.audits).toEqual([
+      expect.objectContaining({
+        action: 'MCP_DELETE_SESSION_SPEAKER',
+        entityType: 'session_speaker',
+        entityId: 'r_grace',
+        diff: expect.objectContaining({ deleted: expect.objectContaining({ name: 'Grace Hopper' }) }),
+      }),
+    ]);
+  });
+
+  it('returns deleted: false for an already-absent row, with no write and no audit', async () => {
+    await expect(unlink({ sessionSpeakerId: 'r_gone' })).resolves.toMatchObject({ deleted: false, sessionSpeakerId: 'r_gone' });
+    expect(state.speakers).toHaveLength(3);
+    expect(state.audits).toHaveLength(0);
+  });
+
+  it('refuses a row linked to an account, so account links never change', async () => {
+    await expect(unlink({ sessionSpeakerId: 'r_linked' })).rejects.toThrow(/^conflict: .*linked to an account/);
+    expect(state.speakers).toHaveLength(3);
+  });
+
+  it("refuses the primary's row while others remain, and allows it once it stands alone", async () => {
+    await expect(unlink({ sessionSpeakerId: 'r_ada' })).rejects.toThrow(/^conflict: .*primary speaker/);
+    state.speakers = state.speakers.filter((r) => r.id === 'r_ada');
+    await expect(unlink({ sessionSpeakerId: 'r_ada' })).resolves.toMatchObject({ deleted: true });
+  });
+});
+
+describe('AC4 both tools are speaker tier', () => {
+  it('is listed for speaker admins and above and refused below', () => {
+    for (const name of ['create_speaker', 'unlink_speaker_from_session']) {
+      expect(toolsForRole('speaker_admin').map((t) => t.name)).toContain(name);
+      expect(toolsForRole('event_admin').map((t) => t.name)).toContain(name);
+      expect(toolsForRole(null).map((t) => t.name)).not.toContain(name);
+      expect(MCP_TOOLS.find((t) => t.name === name)?.acl.minRole).toBe('speaker_admin');
+    }
+    const readOnly: McpAuthContext = { ...ctxA, role: null };
+    expect(authorizeToolCall('speaker', readOnly, 'evt_a')).toMatchObject({ ok: false, code: -32003 });
+  });
+});
+
+describe('AC5 invalid input writes nothing and returns a stable code', () => {
+  beforeEach(() => {
+    state.sessions.push(session({ id: 'sess_1' }), session({ id: 'sess_2' }));
+    state.submissions.push(
+      submission({ id: 'cfp_declined', status: 'DECLINED' }),
+      submission({ id: 'cfp_elsewhere', sessionId: 'sess_2' }),
+    );
+  });
+
+  it.each([
+    ['an empty name', { sessionId: 'sess_1', name: '   ' }, /^invalid_input: /],
+    ['both sources', { sessionId: 'sess_1', cfpSubmissionId: 'cfp_declined', name: 'Grace' }, /^invalid_input: .*not both/],
+    ['neither source', { sessionId: 'sess_1' }, /^invalid_input: .*cfpSubmissionId or a name/],
+    ['a non-accepted submission', { sessionId: 'sess_1', cfpSubmissionId: 'cfp_declined' }, /^invalid_input: .*DECLINED/],
+    ['a submission attached elsewhere', { sessionId: 'sess_1', cfpSubmissionId: 'cfp_elsewhere' }, /^conflict: /],
+    ['an unknown session', { sessionId: 'sess_nope', name: 'Grace' }, /^not_found: /],
+    ['an unknown submission', { sessionId: 'sess_1', cfpSubmissionId: 'cfp_nope' }, /^not_found: /],
+    ['an unsafe photo URL', { sessionId: 'sess_1', name: 'Grace', imageUrl: 'javascript:alert(1)' }, /^invalid_input: /],
+    ['a non-boolean dryRun', { sessionId: 'sess_1', name: 'Grace', dryRun: 'yes' }, /^invalid_input: /],
+  ])('refuses %s', async (_label, params, expected) => {
+    await expect(create(params)).rejects.toThrow(expected);
+    expect(state.speakers).toEqual([]);
+    expect(state.audits).toEqual([]);
+  });
+});
+
+describe('AC6 dryRun and audit', () => {
+  it('dryRun validates and reports the rows it would create, writing nothing', async () => {
+    state.sessions.push(session({ id: 'sess_1', speakerName: 'Ada Lovelace' }));
+    const result = await create({ sessionId: 'sess_1', name: 'Grace Hopper', dryRun: true });
+    expect(result).toMatchObject({
+      dryRun: true,
+      wouldCreate: { name: 'Grace Hopper', displayOrder: 1, clerkUserId: null },
+      wouldCreatePrimary: { name: 'Ada Lovelace', displayOrder: 0 },
+    });
+    expect(state.speakers).toEqual([]);
+    expect(state.audits).toEqual([]);
+  });
+
+  it('dryRun on unlink reports the row and deletes nothing', async () => {
+    state.sessions.push(session({ id: 'sess_1' }));
+    state.speakers.push(speaker({ id: 'r_grace', sessionId: 'sess_1', name: 'Grace Hopper' }));
+    await expect(unlink({ sessionSpeakerId: 'r_grace', dryRun: true })).resolves.toMatchObject({
+      dryRun: true,
+      wouldDelete: { id: 'r_grace', name: 'Grace Hopper' },
+    });
+    expect(state.speakers).toHaveLength(1);
+    expect(state.audits).toEqual([]);
+  });
+
+  it('a successful create writes exactly one audit row in the same transaction', async () => {
+    state.sessions.push(session({ id: 'sess_1' }));
+    const result = (await create({ sessionId: 'sess_1', name: 'Grace Hopper' })) as { id: string };
+    expect(state.audits).toEqual([
+      expect.objectContaining({ action: 'MCP_CREATE_SESSION_SPEAKER', entityType: 'session_speaker', entityId: result.id }),
+    ]);
+  });
+
+  it('an audit failure rolls the row back and returns internal_error without the raw error', async () => {
+    state.sessions.push(session({ id: 'sess_1', speakerName: 'Ada Lovelace' }));
+    state.failAudit = true;
+    const failure = create({ sessionId: 'sess_1', name: 'Grace Hopper' });
+    await expect(failure).rejects.toThrow(/^internal_error: /);
+    await expect(failure).rejects.not.toThrow(/connection reset/);
+    expect(state.speakers).toEqual([]);
+  });
+});
+
+describe('AC7 an event-scoped key cannot reach another event', () => {
+  beforeEach(() => {
+    state.sessions.push(session({ id: 'sess_a' }), session({ id: 'sess_b', eventId: 'evt_b' }));
+    state.submissions.push(submission({ id: 'cfp_b', eventId: 'evt_b' }));
+    state.speakers.push(speaker({ id: 'r_b', sessionId: 'sess_b', name: 'Grace Hopper' }));
+  });
+
+  it("reports another event's session, submission, and speaker row as not_found", async () => {
+    await expect(create({ sessionId: 'sess_b', name: 'Linus' })).rejects.toThrow(/^not_found: /);
+    await expect(create({ sessionId: 'sess_a', cfpSubmissionId: 'cfp_b' })).rejects.toThrow(/^not_found: /);
+    await expect(unlink({ sessionSpeakerId: 'r_b' })).rejects.toThrow(/^not_found: /);
+    expect(state.speakers.map((r) => r.id)).toEqual(['r_b']);
+  });
+
+  it('refuses a different eventId before the handler runs', () => {
+    expect(authorizeToolCall('speaker', ctxA, 'evt_b')).toMatchObject({ ok: false });
+  });
+});
+
+describe('AC8 existing tools are unchanged', () => {
+  it('keeps update_speaker and the CFP tools registered at the speaker tier', () => {
+    const speakerTools = toolsForRole('speaker_admin').map((t) => t.name);
+    expect(speakerTools).toEqual(
+      expect.arrayContaining(['update_speaker', 'list_cfp_submissions', 'set_cfp_status']),
+    );
+  });
+
+  it('never links an account to the person it adds', async () => {
+    state.sessions.push(session({ id: 'sess_1', speakerName: 'Ada Lovelace', speakerClerkUserId: 'user_ada' }));
+    state.speakers.push(speaker({ id: 'r_ada', sessionId: 'sess_1', name: 'Ada Lovelace', clerkUserId: 'user_ada' }));
+    const result = await create({ sessionId: 'sess_1', name: 'Grace Hopper' });
+    expect(result).toMatchObject({ clerkUserId: null });
+    expect(state.sessions[0]!.speakerClerkUserId).toBe('user_ada');
+  });
+});
