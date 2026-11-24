@@ -24,6 +24,7 @@ const TREES = [
   'src/app/(admin)/organizer/events/[slug]/ce-readiness',
   'src/app/(admin)/organizer/events/[slug]/attendance',
   'src/app/(admin)/organizer/events/[slug]/invites',
+  'src/app/(admin)/organizer/events/[slug]/expenses',
 ];
 
 /**
@@ -295,7 +296,7 @@ describe('authz part 3 guard position (#367)', () => {
 
   test('every use-server export is guarded with its own ref before its first await', () => {
     const files = serverActionFiles();
-    expect(files.length).toBeGreaterThanOrEqual(7);
+    expect(files.length).toBeGreaterThanOrEqual(8);
     for (const rel of files) {
       assertGuarded(read(rel));
     }
@@ -393,6 +394,29 @@ describe('authz part 3 guard position (#367)', () => {
     expect(violations.join('\n')).toMatch(/syncVirtualEvidenceAction/);
     expect(violations.some((item) => item.startsWith('resolveExceptionAction'))).toBe(false);
     expect(violations.some((item) => item.startsWith('runDetectorsAction'))).toBe(false);
+  });
+
+  test('dropping the guard from createExpenseItemAction names that export', () => {
+    const rel = 'src/app/(admin)/organizer/events/[slug]/expenses/actions.ts';
+    const source = read(rel);
+    assertGuarded(source);
+    const mutated = replaceExport(source, 'createExpenseItemAction', (body) =>
+      body.replace(
+        /await requireEventPermission\('event:manage', \{ eventSlug: slug \}\);\n/,
+        '',
+      ),
+    );
+    expect(mutated).toMatch(/export async function createExpenseItemAction/);
+    expect(braceDelta(mutated)).toBe(braceDelta(source));
+    expect(() => assertEveryExportGuarded(mutated, [SLUG_GUARD])).toThrow(
+      /createExpenseItemAction/,
+    );
+    const violations = guardViolations(mutated);
+    expect(violations.join('\n')).toMatch(/createExpenseItemAction/);
+    expect(violations.some((item) => item.startsWith('deleteExpenseCategoryAction'))).toBe(
+      false,
+    );
+    expect(violations.some((item) => item.startsWith('updateExpenseItemAction'))).toBe(false);
   });
 
   test('dropping the guard from addInviteeAction names that export', () => {

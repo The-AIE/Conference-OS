@@ -5,7 +5,7 @@
  */
 
 import { createLogger } from "@/lib/logger";
-import { requireAdmin } from '@/lib/auth';
+import { requireEventPermission } from '@/lib/event-permission';
 import { prisma } from '@/lib/db';
 import { revalidatePath } from 'next/cache';
 import * as expenses from '@/lib/services/expenses';
@@ -90,7 +90,7 @@ export async function createExpenseCategoryAction(
   input: ExpenseCategoryFormInput
 ): Promise<ActionResult> {
   try {
-    await requireAdmin();
+    await requireEventPermission('event:manage', { eventSlug: slug });
     const event = await resolveEventBySlug(slug);
     if (!event || event.id !== eventId) {
       return { success: false, error: 'Event not found' };
@@ -109,7 +109,7 @@ export async function updateExpenseCategoryAction(
   input: Partial<ExpenseCategoryFormInput>
 ): Promise<ActionResult> {
   try {
-    await requireAdmin();
+    await requireEventPermission('event:manage', { eventSlug: slug });
     const event = await resolveEventBySlug(slug);
     if (!event) return { success: false, error: 'Event not found' };
     if (!(await assertCategoryInEvent(categoryId, event.id))) {
@@ -128,7 +128,7 @@ export async function deleteExpenseCategoryAction(
   categoryId: string
 ): Promise<ActionResult> {
   try {
-    await requireAdmin();
+    await requireEventPermission('event:manage', { eventSlug: slug });
     const event = await resolveEventBySlug(slug);
     if (!event) return { success: false, error: 'Event not found' };
     if (!(await assertCategoryInEvent(categoryId, event.id))) {
@@ -162,7 +162,7 @@ export async function createExpenseItemAction(
   input: ExpenseItemFormInput
 ): Promise<ActionResult> {
   try {
-    await requireAdmin();
+    await requireEventPermission('event:manage', { eventSlug: slug });
     const event = await resolveEventBySlug(slug);
     if (!event) return { success: false, error: 'Event not found' };
     if (!(await assertCategoryInEvent(categoryId, event.id))) {
@@ -193,7 +193,7 @@ export async function updateExpenseItemAction(
   input: Partial<ExpenseItemFormInput>
 ): Promise<ActionResult> {
   try {
-    await requireAdmin();
+    await requireEventPermission('event:manage', { eventSlug: slug });
     const event = await resolveEventBySlug(slug);
     if (!event) return { success: false, error: 'Event not found' };
 
@@ -225,7 +225,7 @@ export async function deleteExpenseItemAction(
   itemId: string
 ): Promise<ActionResult> {
   try {
-    await requireAdmin();
+    await requireEventPermission('event:manage', { eventSlug: slug });
     const event = await resolveEventBySlug(slug);
     if (!event) return { success: false, error: 'Event not found' };
     const item = await resolveItemEvent(itemId, event.id);
