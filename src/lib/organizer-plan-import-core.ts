@@ -241,9 +241,10 @@ function parseMonthToken(token: string): number | null {
 
 /**
  * Map a gate string ("15 September", "Oct 2026", "Before CFP") to a due
- * offset against `eventStart`. Named dates resolve to absolute 2026/2027 days
- * (see the module comment). ISO gates use the date written. Fixed offsets:
- * CFP gates -120, ticket gates -180, `post-event` +30, anything unrecognized
+ * offset against `eventStart`. The plan's hard-coded gates, and month names
+ * without a year, resolve to absolute 2026/2027 days (see the module comment);
+ * a gate with an explicit year ("May 2029") keeps that year. ISO gates use the
+ * date written. Fixed offsets: CFP gates -120, ticket gates -180, `post-event` +30, anything unrecognized
  * -90 so it stays on the runway instead of collapsing onto event day.
  */
 export function dueOffsetFromGate(
