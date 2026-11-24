@@ -19,6 +19,7 @@ const mocks = vi.hoisted(() => ({
   update: vi.fn(),
   checkDemoEventBySlug: vi.fn(),
   assertNotBot: vi.fn(),
+  acceptsSaveTheDateSignups: vi.fn(),
 }));
 
 vi.mock('@/lib/db', () => ({
@@ -35,6 +36,17 @@ vi.mock('@/lib/demo-mode-guard', () => ({
 }));
 
 vi.mock('@/lib/bot-protection', () => ({ assertNotBot: mocks.assertNotBot }));
+
+// Pass-through spy on the shared rule, so a test can prove the route asks the
+// helper rather than keeping its own status list (#288).
+vi.mock('@/lib/save-the-date-availability', async (importOriginal) => {
+  const actual =
+    await importOriginal<typeof import('@/lib/save-the-date-availability')>();
+  mocks.acceptsSaveTheDateSignups.mockImplementation(
+    actual.acceptsSaveTheDateSignups
+  );
+  return { ...actual, acceptsSaveTheDateSignups: mocks.acceptsSaveTheDateSignups };
+});
 
 import { POST } from '../../src/app/api/events/[eventSlug]/notify/route';
 
@@ -125,6 +137,29 @@ describe('POST /api/events/[eventSlug]/notify (#26, #500)', () => {
     expect(res.status).toBe(409);
     expect(json.error).toMatch(/not accepting save-the-date signups/i);
     expect(mocks.update).not.toHaveBeenCalled();
+    expect(mocks.acceptsSaveTheDateSignups).toHaveBeenCalledWith('DRAFT');
+  });
+
+  it('follows the shared helper for save-the-date, not its own status list', async () => {
+    mocks.findUnique.mockResolvedValue({
+      id: 'evt_1',
+      earlyAccessEmails: [],
+      status: 'DRAFT',
+      cfpOpen: false,
+    });
+    mocks.update.mockResolvedValue({});
+    // If the helper said yes for DRAFT, the route must accept: an inline
+    // COMING_SOON/PUBLISHED check in the route would still reject here.
+    mocks.acceptsSaveTheDateSignups.mockReturnValueOnce(true);
+
+    const res = await POST(
+      makeRequest({ email: 'ada@example.com', kind: 'save_the_date' }),
+      { params: Promise.resolve({ eventSlug: 'example-conf-2027' }) }
+    );
+
+    expect(res.status).toBe(200);
+    expect(mocks.acceptsSaveTheDateSignups).toHaveBeenCalledWith('DRAFT');
+    expect(mocks.update).toHaveBeenCalledOnce();
   });
 
   it.each(['CANCELLED', 'COMPLETED'] as const)(
