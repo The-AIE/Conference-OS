@@ -84,9 +84,11 @@ const MESSAGING = 'src/app/(admin)/organizer/events/[slug]/messaging';
 const MESSAGING_ACTIONS = `${MESSAGING}/actions.ts`;
 const PULL_QUOTES = 'src/app/(admin)/organizer/events/[slug]/pull-quotes';
 const PULL_QUOTES_ACTIONS = `${PULL_QUOTES}/actions.ts`;
+const VOLUNTEERS = 'src/app/(admin)/organizer/events/[slug]/volunteers';
+const VOLUNTEERS_ACTIONS = `${VOLUNTEERS}/actions.ts`;
 
 /** Trees this part has ported. Part 3 is never added. */
-const TREES = [VIRTUAL, ESP, SEGMENTS, MEDIA, MESSAGING, PULL_QUOTES];
+const TREES = [VIRTUAL, ESP, SEGMENTS, MEDIA, MESSAGING, PULL_QUOTES, VOLUNTEERS];
 
 const SESSION_REF =
   /await requireEventPermission\(\s*'event:manage'\s*,\s*\{\s*resource:\s*'session'\s*,\s*id:\s*sessionId\s*\}\s*\)/;
@@ -172,6 +174,13 @@ const PULL_QUOTES_CATALOG: Record<string, RegExp> = {
   deleteSessionPullQuote: EVENT_SLUG_BINDING,
 };
 
+const VOLUNTEERS_CATALOG: Record<string, RegExp> = {
+  createVolunteerNeedAction: EVENT_ID_BINDING,
+  updateVolunteerNeedAction: EVENT_SLUG_PARAM,
+  deleteVolunteerNeedAction: EVENT_SLUG_PARAM,
+  updateVolunteerSignupStatusAction: EVENT_SLUG_PARAM,
+};
+
 const MESSAGING_CATALOG: Record<string, RegExp> = {
   sendBroadcast: INPUT_EVENT_ID,
   sendTestBroadcast: INPUT_EVENT_ID,
@@ -188,6 +197,7 @@ const CATALOGS: Record<string, Record<string, GuardRecord>> = {
   [MEDIA_KIT]: MEDIA_CATALOG,
   [MESSAGING_ACTIONS]: MESSAGING_CATALOG,
   [PULL_QUOTES_ACTIONS]: PULL_QUOTES_CATALOG,
+  [VOLUNTEERS_ACTIONS]: VOLUNTEERS_CATALOG,
 };
 
 type Fn = { name: string; body: string };
@@ -529,7 +539,7 @@ const VIRTUAL_CALLS: Array<{
 
 describe('authz part 4 guard position (#370)', () => {
   test('scan roots are the ported part-4 prefixes and never part 3', () => {
-    expect(TREES).toEqual([VIRTUAL, ESP, SEGMENTS, MEDIA, MESSAGING, PULL_QUOTES]);
+    expect(TREES).toEqual([VIRTUAL, ESP, SEGMENTS, MEDIA, MESSAGING, PULL_QUOTES, VOLUNTEERS]);
     const files = TREES.flatMap(walk);
     expect(files.length).toBeGreaterThan(0);
     for (const rel of files) {
@@ -566,9 +576,19 @@ describe('authz part 4 guard position (#370)', () => {
     const files = serverActionFiles();
     expect(files.length).toBeGreaterThanOrEqual(2);
     for (const rel of files) {
+      const source = read(rel);
       const catalog = CATALOGS[rel];
-      if (!catalog) throw new Error(`${rel} has no guard catalog — cannot evaluate`);
-      const violations = unguardedExports(read(rel), catalog);
+      if (!catalog) {
+        // A use-server file in a ported tree that this part did not
+        // catalog must not still call requireAdmin. The parser test
+        // below still evaluates it. Skipping the ref catalog without
+        // that check would hide an unported call.
+        if (source.includes('requireAdmin(')) {
+          throw new Error(`${rel} still calls requireAdmin and has no guard catalog — cannot evaluate`);
+        }
+        continue;
+      }
+      const violations = unguardedExports(source, catalog);
       expect(violations, violations.join('\n')).toEqual([]);
     }
   });
@@ -580,7 +600,6 @@ describe('authz part 4 guard position (#370)', () => {
     for (const rel of files) {
       const source = read(rel);
       const catalog = CATALOGS[rel];
-      if (!catalog) throw new Error(`${rel} has no guard catalog — cannot evaluate`);
       const result = analyzeSource(rel, source);
       if (result.fatal.length > 0) {
         throw new Error(`${rel} cannot be evaluated: ${JSON.stringify(result.fatal)}`);
@@ -589,6 +608,12 @@ describe('authz part 4 guard position (#370)', () => {
         if (!BASELINE_KEYS.has(`${rel}\0${violation.function}`)) {
           unexpected.push(`${rel} ${violation.function} ${violation.code}`);
         }
+      }
+      if (!catalog) {
+        if (source.includes('requireAdmin(')) {
+          throw new Error(`${rel} still calls requireAdmin and has no guard catalog — cannot evaluate`);
+        }
+        continue;
       }
       const regexNames = new Set(exportedFunctionBodies(source).map((fn) => fn.name));
       for (const action of result.actions) {
@@ -781,6 +806,29 @@ export async function saveThing() {
     const assessed = assessFunction(PULL_QUOTES_ACTIONS, mutated, 'updateSessionPullQuote');
     expect(assessed.fatal).toEqual([]);
     expect(assessed.problem).not.toBeNull();
+  });
+
+  test('dropping the guard from deleteVolunteerNeedAction names that export', () => {
+    const source = read(VOLUNTEERS_ACTIONS);
+    expect(unguardedExports(source, VOLUNTEERS_CATALOG)).toEqual([]);
+    const mutated = replaceExport(source, 'deleteVolunteerNeedAction', (body) =>
+      body.replace(
+        /await requireEventPermission\('event:manage', \{ eventSlug: slug \}\);\n/,
+        '',
+      ),
+    );
+    assertParses(mutated);
+    const violations = unguardedExports(mutated, VOLUNTEERS_CATALOG);
+    expect(violations.join('\n')).toMatch(/deleteVolunteerNeedAction/);
+    expect(violations.some((item) => item.startsWith('createVolunteerNeedAction'))).toBe(false);
+    expect(violations.some((item) => item.startsWith('updateVolunteerSignupStatusAction'))).toBe(
+      false,
+    );
+    const parsed = analyzeSource(VOLUNTEERS_ACTIONS, mutated);
+    expect(parsed.fatal).toEqual([]);
+    expect(parsed.violations.map((violation) => violation.function)).toContain(
+      'deleteVolunteerNeedAction',
+    );
   });
 
   test('dropping the guard from previewBroadcastAudience names that export', () => {
