@@ -111,6 +111,8 @@ const RECAP = 'src/app/(admin)/organizer/events/[slug]/recap';
 const RECAP_ACTIONS = `${RECAP}/actions.ts`;
 const MODERATION = 'src/app/(admin)/organizer/events/[slug]/moderation';
 const MODERATION_ACTIONS = `${MODERATION}/actions.ts`;
+const MEDIA_PARTNERS = 'src/app/(admin)/organizer/events/[slug]/media-partners';
+const MEDIA_PARTNERS_PAGE = `${MEDIA_PARTNERS}/page.tsx`;
 
 /** Trees this part has ported. Part 3 is never added. */
 const TREES = [
@@ -133,6 +135,7 @@ const TREES = [
   REVENUE,
   RECAP,
   MODERATION,
+  MEDIA_PARTNERS,
 ];
 
 const SESSION_REF =
@@ -657,6 +660,7 @@ describe('authz part 4 guard position (#370)', () => {
       REVENUE,
       RECAP,
       MODERATION,
+      MEDIA_PARTNERS,
     ]);
     const files = TREES.flatMap(walk);
     expect(files.length).toBeGreaterThan(0);
@@ -1065,6 +1069,39 @@ function recapHelper(source: string): string {
   if (next < 0) throw new Error('loadOwnedEvent end missing — cannot evaluate');
   return source.slice(start, next);
 }
+
+  test('MediaPartnersPage guards with the slug already read from params', () => {
+    const source = read(MEDIA_PARTNERS_PAGE);
+    const fn = exportedFunctionBodies(source).find((item) => item.name === 'MediaPartnersPage');
+    if (!fn) throw new Error('MediaPartnersPage missing — cannot evaluate');
+    assertParses(source, ts.ScriptKind.TSX);
+    const guardAt = fn.body.search(EVENT_SLUG_PARAM);
+    expect(guardAt).toBeGreaterThan(0);
+    expect(fn.body.slice(0, guardAt)).not.toMatch(
+      /\bprisma\b|\bfetch\s*\(|await searchParams|ensureMediaPartnerTiers\s*\(/,
+    );
+    const first = firstAwaitStatement(functionBody(fn.body));
+    expect(first).toMatch(/await params/);
+    const second = firstAwaitStatement(fn.body.slice(fn.body.indexOf(first) + first.length));
+    expect(second).toMatch(EVENT_SLUG_PARAM);
+  });
+
+  test('dropping the guard from MediaPartnersPage names that page', () => {
+    const source = read(MEDIA_PARTNERS_PAGE);
+    const mutated = source.replace(
+      /await requireEventPermission\('event:manage', \{ eventSlug: slug \}\);\n/,
+      '',
+    );
+    expect(mutated).not.toBe(source);
+    assertParses(mutated, ts.ScriptKind.TSX);
+    const fn = exportedFunctionBodies(mutated).find((item) => item.name === 'MediaPartnersPage');
+    if (!fn) throw new Error('MediaPartnersPage missing — cannot evaluate');
+    const first = firstAwaitStatement(functionBody(fn.body));
+    const second = firstAwaitStatement(fn.body.slice(fn.body.indexOf(first) + first.length));
+    expect(second).not.toMatch(EVENT_SLUG_PARAM);
+    expect(`MediaPartnersPage: second await is ${second.trim()}`).toMatch(/MediaPartnersPage/);
+    expect(second).toMatch(/await searchParams/);
+  });
 
   test('dropping the guard from resolvePeerMessageReportAction names that export', () => {
     const source = read(MODERATION_ACTIONS);
