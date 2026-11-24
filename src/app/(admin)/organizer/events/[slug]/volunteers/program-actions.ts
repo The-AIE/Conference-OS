@@ -202,6 +202,8 @@ export async function createVolunteerWaiverDraftAction(
   eventId: string,
   input: unknown,
 ) {
+  const access = await requireEventMemberAction(eventId, 'event:manage');
+  if (!access?.clerkUserId) return forbidden();
   return writeProgram(eventId, (actor) =>
     createVolunteerWaiverDraft(eventId, input, actor),
   );
@@ -211,6 +213,8 @@ export async function approveVolunteerWaiverVersionAction(
   eventId: string,
   versionId: string,
 ) {
+  const access = await requireEventMemberAction(eventId, 'event:manage');
+  if (!access?.clerkUserId) return forbidden();
   return writeProgram(eventId, (actor) =>
     approveVolunteerWaiverVersion(eventId, versionId, actor),
   );
@@ -231,6 +235,8 @@ export async function listVolunteerRosterAction(
   eventId: string,
   query: unknown,
 ) {
+  const access = await requireEventMemberAction(eventId, 'event:manage');
+  if (!access?.clerkUserId) return forbidden();
   return readProgram(eventId, (actor) =>
     listVolunteerRoster(eventId, query, actor),
   );
@@ -240,6 +246,8 @@ export async function getOrganizerVolunteerProfileAction(
   eventId: string,
   profileId: string,
 ) {
+  const access = await requireEventMemberAction(eventId, 'event:manage');
+  if (!access?.clerkUserId) return forbidden();
   return readProgram(eventId, (actor) =>
     getOrganizerVolunteerProfile(eventId, profileId, actor),
   );
@@ -250,6 +258,8 @@ export async function updateOrganizerVolunteerProfileAction(
   profileId: string,
   input: unknown,
 ) {
+  const access = await requireEventMemberAction(eventId, 'event:manage');
+  if (!access?.clerkUserId) return forbidden();
   return writeProgram(eventId, (actor) =>
     updateOrganizerVolunteerProfile(eventId, profileId, input, actor),
   );
@@ -260,6 +270,8 @@ export async function setVolunteerProfileStatusAction(
   profileId: string,
   status: unknown,
 ) {
+  const access = await requireEventMemberAction(eventId, 'event:manage');
+  if (!access?.clerkUserId) return forbidden();
   return writeProgram(eventId, (actor) =>
     setVolunteerProfileStatus(eventId, profileId, status, actor),
   );
@@ -270,6 +282,8 @@ export async function grantVolunteerBenefitAction(
   profileId: string,
   benefitKey: unknown,
 ) {
+  const access = await requireEventMemberAction(eventId, 'event:manage');
+  if (!access?.clerkUserId) return forbidden();
   return writeProgram(eventId, (actor) =>
     grantVolunteerBenefit(eventId, profileId, benefitKey, actor),
   );
@@ -281,8 +295,16 @@ export async function setVolunteerBenefitStatusAction(
   benefitKey: unknown,
   status: unknown,
 ) {
+  const access = await requireEventMemberAction(eventId, 'event:manage');
+  if (!access?.clerkUserId) return forbidden();
   return writeProgram(eventId, (actor) =>
-    setVolunteerBenefitStatus(eventId, profileId, benefitKey, status, actor),
+    setVolunteerBenefitStatus(
+      eventId,
+      profileId,
+      benefitKey,
+      status,
+      actor,
+    ),
   );
 }
 
@@ -290,6 +312,8 @@ export async function exportVolunteerRosterAction(
   eventId: string,
   query: unknown,
 ) {
+  const access = await requireEventMemberAction(eventId, 'event:manage');
+  if (!access?.clerkUserId) return forbidden();
   return readProgram(eventId, (actor) =>
     exportVolunteerRoster(eventId, query, actor),
   );

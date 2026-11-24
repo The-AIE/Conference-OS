@@ -211,31 +211,7 @@
     },
     {
       "file": "src/app/(admin)/organizer/events/[slug]/volunteers/program-actions.ts",
-      "function": "approveVolunteerWaiverVersionAction"
-    },
-    {
-      "file": "src/app/(admin)/organizer/events/[slug]/volunteers/program-actions.ts",
-      "function": "createVolunteerWaiverDraftAction"
-    },
-    {
-      "file": "src/app/(admin)/organizer/events/[slug]/volunteers/program-actions.ts",
-      "function": "exportVolunteerRosterAction"
-    },
-    {
-      "file": "src/app/(admin)/organizer/events/[slug]/volunteers/program-actions.ts",
-      "function": "getOrganizerVolunteerProfileAction"
-    },
-    {
-      "file": "src/app/(admin)/organizer/events/[slug]/volunteers/program-actions.ts",
       "function": "getOrganizerVolunteerProgramAction"
-    },
-    {
-      "file": "src/app/(admin)/organizer/events/[slug]/volunteers/program-actions.ts",
-      "function": "grantVolunteerBenefitAction"
-    },
-    {
-      "file": "src/app/(admin)/organizer/events/[slug]/volunteers/program-actions.ts",
-      "function": "listVolunteerRosterAction"
     },
     {
       "file": "src/app/(admin)/organizer/events/[slug]/volunteers/program-actions.ts",
@@ -244,18 +220,6 @@
     {
       "file": "src/app/(admin)/organizer/events/[slug]/volunteers/program-actions.ts",
       "function": "selectCurrentVolunteerWaiverVersionAction"
-    },
-    {
-      "file": "src/app/(admin)/organizer/events/[slug]/volunteers/program-actions.ts",
-      "function": "setVolunteerBenefitStatusAction"
-    },
-    {
-      "file": "src/app/(admin)/organizer/events/[slug]/volunteers/program-actions.ts",
-      "function": "setVolunteerProfileStatusAction"
-    },
-    {
-      "file": "src/app/(admin)/organizer/events/[slug]/volunteers/program-actions.ts",
-      "function": "updateOrganizerVolunteerProfileAction"
     },
     {
       "file": "src/app/(public)/events/[eventSlug]/access/actions.ts",
