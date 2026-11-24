@@ -78,12 +78,13 @@ const ORG = 'src/app/(admin)/organizer/organization';
 const COMPLIANCE = 'src/app/(admin)/organizer/compliance';
 const LEGAL = 'src/app/(admin)/organizer/legal';
 const SUPPORT = 'src/app/(admin)/organizer/support';
+const SEARCH = 'src/app/(admin)/organizer/search';
 
 /**
  * Site-wide trees this PR ports. `events/[slug]` is part 4 and is absent.
  * Grows one tree at a time.
  */
-const TREES = [ADMIN, VENUES, REVIEWS, BUGS, ORG, COMPLIANCE, LEGAL, SUPPORT];
+const TREES = [ADMIN, VENUES, REVIEWS, BUGS, ORG, COMPLIANCE, LEGAL, SUPPORT, SEARCH];
 
 /**
  * Files whose `requireAdmin()` calls this PR replaced. Every exported
@@ -118,6 +119,7 @@ const PORTED_FILES = [
   `${LEGAL}/actions.ts`,
   `${LEGAL}/page.tsx`,
   `${SUPPORT}/sponsors/actions.ts`,
+  `${SEARCH}/page.tsx`,
 ];
 
 /**
@@ -131,6 +133,7 @@ const ORG_ACTIONS = `${ORG}/actions.ts`;
 const COMPLIANCE_ACTIONS = `${COMPLIANCE}/data-requests/actions.ts`;
 const LEGAL_ACTIONS = `${LEGAL}/actions.ts`;
 const SUPPORT_ACTIONS = `${SUPPORT}/sponsors/actions.ts`;
+const SEARCH_PAGE = `${SEARCH}/page.tsx`;
 
 /**
  * Exports that never called `requireAdmin()`. The checker does not follow
@@ -332,7 +335,17 @@ function serverActionFiles(): string[] {
 
 describe('authz part 5 guard position (#375)', () => {
   test('scan roots are the site-wide trees and never events/[slug]', () => {
-    expect(TREES).toEqual([ADMIN, VENUES, REVIEWS, BUGS, ORG, COMPLIANCE, LEGAL, SUPPORT]);
+    expect(TREES).toEqual([
+      ADMIN,
+      VENUES,
+      REVIEWS,
+      BUGS,
+      ORG,
+      COMPLIANCE,
+      LEGAL,
+      SUPPORT,
+      SEARCH,
+    ]);
     const files = treeFiles();
     expect(files.length).toBeGreaterThan(0);
     for (const rel of files) {
@@ -664,5 +677,21 @@ export async function saveThing() {
     const result = analyzeSource(SUPPORT_ACTIONS, mutated);
     expect(result.fatal).toEqual([]);
     expect(result.violations.map((item) => item.function)).toEqual(['assignUnroutedInboundAction']);
+  });
+
+  test('dropping the guard from OrganizerSearchIndexPage names that export', () => {
+    const source = read(SEARCH_PAGE);
+    expect(unguardedExports(source, SEARCH_PAGE)).toEqual([]);
+    const mutated = replaceExport(source, 'OrganizerSearchIndexPage', (body) =>
+      body.replace(/await requireSiteAdmin\(\);\n/, ''),
+    );
+    assertParses(mutated, ts.ScriptKind.TSX);
+    const violations = unguardedExports(mutated, SEARCH_PAGE);
+    expect(violations.join('\n')).toMatch(/OrganizerSearchIndexPage/);
+    const result = analyzeSource(SEARCH_PAGE, mutated);
+    expect(result.fatal).toEqual([]);
+    // Pages are not 'use server' modules, so the action checker does not
+    // see them. The export catalog above is what names this function.
+    expect(result.actions).toEqual([]);
   });
 });
