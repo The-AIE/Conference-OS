@@ -269,8 +269,15 @@ The unlisted social kit page and its images leave upstream in this release.
 Removed paths:
 
 - `src/app/(public)/keystone-social-kit/page.tsx`
-- `public/events/keystone-ai-kickoff-lunch-and-learn/**` (including `hero-bg.jpg` and `social/`)
-- `public/events/keystone-ai-leadership-summit-2027/**`
+- `public/events/keystone-ai-kickoff-lunch-and-learn/hero-bg.jpg`
+- `public/events/keystone-ai-kickoff-lunch-and-learn/social/lunch-learn-landscape-1200x630.jpg`
+- `public/events/keystone-ai-kickoff-lunch-and-learn/social/lunch-learn-portrait-1080x1350.jpg`
+- `public/events/keystone-ai-kickoff-lunch-and-learn/social/lunch-learn-square-1080x1080.jpg`
+- `public/events/keystone-ai-kickoff-lunch-and-learn/social/lunch-learn-story-1080x1920.jpg`
+- `public/events/keystone-ai-leadership-summit-2027/social/summit-landscape-1200x630.jpg`
+- `public/events/keystone-ai-leadership-summit-2027/social/summit-portrait-1080x1350.jpg`
+- `public/events/keystone-ai-leadership-summit-2027/social/summit-square-1080x1080.jpg`
+- `public/events/keystone-ai-leadership-summit-2027/social/summit-story-1080x1920.jpg`
 
 If the downstream deployment still needs the page or any of these files, host
 them in the downstream repository first. The upstream deletion neither
