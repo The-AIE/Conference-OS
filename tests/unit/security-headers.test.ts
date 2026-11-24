@@ -53,7 +53,8 @@ const CSP_ENV_VARS = [
  * #289 baseline: the CSP emitted at aceb09b4 (unchanged through 9a6ac67a)
  * with nonce `fixedBaselineNonce` and every CSP_ENV_VARS entry set to "".
  * Captured once from that commit's output and checked in as a literal; do
- * not regenerate it from the current code.
+ * not regenerate it from the current code. A later intentional CSP change
+ * updates this literal in the same PR.
  */
 const BASELINE_CSP_BEFORE_289: ReadonlyArray<readonly [string, readonly string[]]> = [
   ["default-src", ["'self'"]],
@@ -166,9 +167,10 @@ describe("security headers", () => {
     );
     expect(imgSrc).not.toContain("upload.wikimedia.org");
     expect(imgSrc).not.toContain("d2xsxph8kpxj0f.cloudfront.net");
-    // #289: no deployment-specific image host is hard-coded; a downstream
-    // deployment adds its own hosts through IMAGE_REMOTE_HOSTS.
-    expect(imgSrc.split(/\s+/)).not.toContain(LEGACY_IMAGE_HOST_SOURCE);
+    // #289 absence of any "allthingsai" host is not asserted here. This test
+    // reads ambient IMAGE_REMOTE_HOSTS, and Clerk, UploadThing, and Sentry
+    // hosts are fixed at module load, so a stub after this import cannot
+    // clear them. The stubbed check is "hard-codes no allthingsai host".
     expect(csp).toMatch(/img-src[^;]+api\.dicebear\.com/);
     const mediaSrc = directive(csp, "media-src");
     expect(mediaSrc).toContain("'self'");
@@ -738,6 +740,14 @@ describe("CSP img-src without a hard-coded deployment host (#289)", () => {
     const mod = await import("@/lib/security-headers");
     return { csp: mod.buildContentSecurityPolicy({ nonce }), mod };
   }
+
+  it("hard-codes no allthingsai host in any directive when CSP env is empty", async () => {
+    // freshCsp stubs all six CSP variables to "", resets the module graph,
+    // and dynamic-imports the builder. A vi.stubEnv after the static import
+    // does not affect hosts computed at module load.
+    const { csp } = await freshCsp({}, "noLegacyHostNonce");
+    expect(csp).not.toMatch(/allthingsai/i);
+  });
 
   it("removes exactly the legacy host from the baseline and changes nothing else", async () => {
     const { csp } = await freshCsp({}, "fixedBaselineNonce");
