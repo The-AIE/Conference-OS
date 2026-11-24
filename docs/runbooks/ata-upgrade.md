@@ -220,3 +220,19 @@ sitting in a nonprod environment. Do not run
 `scripts/purge-ata-from-nonprod.ts` against anything that isn't confirmed
 nonprod first; it has its own production-host refusal but double-check by
 hand anyway, per the safety boundaries above.
+
+## 6. Upgrade notes: generic replacements for removed special cases
+
+Each subsection below describes one upstream change that replaced a
+slug- or host-specific branch with a generic rule. Read the relevant notes
+before upgrading past the release that contains them.
+
+### Legacy image host in CSP `img-src` (#289)
+
+Upstream no longer hard-codes `https://allthingsai-org.vercel.app` in the
+Content-Security-Policy `img-src` directive. **Before upgrading past this
+change**, add `allthingsai-org.vercel.app` to this deployment's
+`IMAGE_REMOTE_HOSTS` environment variable (comma-separated hostnames, no
+scheme) in Vercel for Production and Preview. Otherwise the legacy sponsor
+logos and past-event images served from that host stop rendering. The same
+variable also feeds `next.config.ts` `images.remotePatterns`.
