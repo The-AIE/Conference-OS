@@ -243,10 +243,6 @@
     },
     {
       "file": "src/app/(public)/events/[eventSlug]/media-partners/actions.ts",
-      "function": "getMediaPartnerTiersForApply"
-    },
-    {
-      "file": "src/app/(public)/events/[eventSlug]/media-partners/actions.ts",
       "function": "submitMediaPartnerApplication"
     },
     {
