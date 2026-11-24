@@ -70,5 +70,14 @@ describe('public tracks index coming-soon state', () => {
       eventSlug: 'neutral-conf',
       status: 'DRAFT',
     });
+    // The tracks index loads the event with `include` and no top-level
+    // `select`, so `status` is returned. If it ever narrows to a `select`, it
+    // must name `status`, or the link silently disappears.
+    const query = mocks.eventFindUnique.mock.calls[0][0];
+    if ('select' in query) {
+      expect(query.select).toMatchObject({ status: true });
+    } else {
+      expect(query).toHaveProperty('include');
+    }
   });
 });

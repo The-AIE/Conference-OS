@@ -45,6 +45,15 @@ describe('public schedule page gate', () => {
       eventSlug: 'test-event',
       status: 'PUBLISHED',
     });
+    // #288: the page loads the event with `include` and no top-level `select`,
+    // so every scalar column, including the lifecycle `status`, is returned.
+    // If this query ever narrows to a `select`, it must name `status`.
+    const query = mocks.eventFindUnique.mock.calls[0][0];
+    if ('select' in query) {
+      expect(query.select).toMatchObject({ status: true });
+    } else {
+      expect(query).toHaveProperty('include');
+    }
   });
 
   it.each([null, 'PUBLISHED'] as const)('renders the schedule for %s state', async (status) => {
