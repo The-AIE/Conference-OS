@@ -43,8 +43,10 @@ import {
 import { SITE_ACCESS_SNAPSHOT_MAX_AGE_MS } from "@/lib/access-directory-snapshot";
 import {
   invalidateSiteAccessCache,
+  listActiveAccessMemberships,
   searchAccessDirectory,
 } from "@/lib/access-directory-server";
+import { normalizeEmailAddress } from "@/lib/identity/verified-emails";
 import {
   addEventTeamMember,
   changeEventTeamMemberRole,
@@ -463,12 +465,53 @@ function parseDeleteMemberships(value: unknown): DeleteMembershipInput[] | null 
     if (typeof email !== "string" || email.trim().length === 0 || email.length > 320) {
       return null;
     }
-    const key = `${eventId}\u0000${email.trim().toLowerCase()}`;
+    const key = deleteMembershipKey({ eventId, email });
     if (seen.has(key)) continue;
     seen.add(key);
     parsed.push({ eventId, email });
   }
   return parsed;
+}
+
+function deleteMembershipKey(membership: DeleteMembershipInput): string {
+  return `${membership.eventId}\u0000${membership.email.trim().toLowerCase()}`;
+}
+
+/**
+ * The event roles to remove, read from the database rather than trusted from
+ * the page: the submitted row plus every ACTIVE membership that belongs to
+ * this person now, so a role granted after the page loaded is removed too.
+ * A membership belongs to them when it carries their user id, or when it is an
+ * invitation (no user id yet) addressed to one of their emails.
+ */
+async function currentDeleteMemberships(
+  userId: string | null,
+  account: AccessAccount | null,
+  submitted: DeleteMembershipInput[]
+): Promise<DeleteMembershipInput[]> {
+  const emails = new Set<string>();
+  for (const membership of submitted) {
+    const email = normalizeEmailAddress(membership.email);
+    if (email) emails.add(email);
+  }
+  const verified = normalizeEmailAddress(account?.verifiedPrimaryEmail ?? null);
+  if (verified) emails.add(verified);
+
+  const targets = [...submitted];
+  const seen = new Set(targets.map(deleteMembershipKey));
+  for (const membership of await listActiveAccessMemberships()) {
+    const email = normalizeEmailAddress(membership.email);
+    const theirs =
+      (userId !== null && membership.userId === userId) ||
+      (membership.userId === null && email !== null && emails.has(email));
+    if (!theirs) continue;
+    const target = { eventId: membership.eventId, email: membership.email };
+    const key = deleteMembershipKey(target);
+    if (seen.has(key)) continue;
+    seen.add(key);
+    targets.push(target);
+  }
+  return targets;
 }
 
 function pluralize(count: number, one: string, many: string): string {
@@ -526,6 +569,16 @@ export async function deletePersonAccessAction(input: {
     if (guardError) return failure(guardError);
   }
 
+  let targets: DeleteMembershipInput[];
+  try {
+    targets = await currentDeleteMemberships(userId, account, memberships);
+  } catch (error) {
+    logError("Users & roles delete membership read failed", error, {
+      scope: "users-and-roles",
+    });
+    return failure("Couldn't read their event roles, so nothing was changed. Try again.");
+  }
+
   const who = accountLabel(account, memberships[0]?.email ?? userId ?? "this person");
   const done: string[] = [];
   const touchedPaths: string[] = [];
@@ -578,10 +631,16 @@ export async function deletePersonAccessAction(input: {
       source: "delete-person",
     });
     if (mcpWasOn) done.push("MCP access");
+    // The MCP write returns the account's current metadata. A site-admin
+    // grant that landed after our read shows here; stop rather than report
+    // a deletion that left them a site admin.
+    if (result.account.role === SITE_ADMIN_ROLE) {
+      return stopped("site admin", "another admin made them a site admin during this deletion.");
+    }
   }
 
   let removedRoles = 0;
-  for (const membership of memberships) {
+  for (const membership of targets) {
     let result: Awaited<ReturnType<typeof removeEventTeamMember>>;
     try {
       result = await removeEventTeamMember({

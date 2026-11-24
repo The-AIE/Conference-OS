@@ -83,8 +83,9 @@ email, search for the person and use **Make admin** on the right row.
   The change takes effect immediately and does not affect normal sign-in.
 - **Delete someone from Users & roles.** Choose **Delete** under their name and
   confirm. This removes everything on their row in one step: site admin, MCP
-  access, and every event role. It is the quickest way to clear an invitation
-  sent to a mistyped email. Their sign-in account, registrations, and history
+  access, and every event role. Event roles are checked again when you
+  confirm, so a role someone added after the page loaded is removed too. It is
+  the quickest way to clear an invitation sent to a mistyped email. Their sign-in account, registrations, and history
   are not deleted, and you can add access back later. The same rules as
   **Revoke** apply: you cannot delete yourself or the last remaining site
   admin. If one part fails, nothing after it is changed and the message says
