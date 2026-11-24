@@ -227,9 +227,13 @@ test("no after files cannot match", () => {
   assert.throws(() => compareDeclarations(FOO, []), /no after files/);
 });
 
+// The commit the split (#368 / PR #372) was cut from. Pinned: after the split
+// merged, a later merge-base no longer has src/lib/data-subject-rights.ts.
+const SPLIT_BASE_SHA = "9b00d21f8ccb1622334d1146b2f8059b45c7f120";
+
 test("the lane tree matches the base-sha file", () => {
   const repo = path.resolve(path.dirname(fileURLToPath(import.meta.url)), "..");
-  const before = readBeforeFromGit(repo);
+  const before = readBeforeFromGit(repo, undefined, SPLIT_BASE_SHA);
   const after = readAfterDirectory(path.join(repo, "src/lib/data-subject-rights"));
   const result = compareDeclarations(before.text, after);
   assert.equal(result.ok, true, formatReport(result, before.sha));

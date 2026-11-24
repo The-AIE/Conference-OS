@@ -416,10 +416,15 @@ export function runGit(repoDir, args) {
  * @param {(repoDir: string, args: string[]) => { code: number, stdout: string, stderr: string, error?: string }} [runner]
  * @returns {{ sha: string, text: string }}
  */
-export function readBeforeFromGit(repoDir, runner = runGit) {
-  const base = runner(repoDir, ["merge-base", "HEAD", "origin/main"]);
-  assertGitOk(base, "git merge-base HEAD origin/main");
-  const sha = base.stdout.trim();
+export function readBeforeFromGit(repoDir, runner = runGit, pinnedSha = undefined) {
+  // pinnedSha: after the split merged, a later merge-base no longer has the
+  // file, so the committed test pins the commit the split was cut from.
+  let sha = pinnedSha;
+  if (sha === undefined) {
+    const base = runner(repoDir, ["merge-base", "HEAD", "origin/main"]);
+    assertGitOk(base, "git merge-base HEAD origin/main");
+    sha = base.stdout.trim();
+  }
   if (!/^[0-9a-f]{40}$/.test(sha)) {
     throw new Error(`merge-base did not return a full sha: ${JSON.stringify(sha)}`);
   }
