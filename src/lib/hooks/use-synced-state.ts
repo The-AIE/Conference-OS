@@ -30,7 +30,8 @@ export function useResettableState<T>(
   if (!sameDeps(seenDeps, deps)) {
     const next = compute();
     setSeenDeps(deps);
-    setState(next);
+    // Wrapped so a function-valued T is stored, not called as an updater.
+    setState(() => next);
     return [next, setState];
   }
   return [state, setState];

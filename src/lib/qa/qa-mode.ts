@@ -117,6 +117,18 @@ function notifyQaModeListeners(): void {
   for (const listener of qaModeListeners) listener();
 }
 
+let qaModeActivatedInPage = false;
+
+/**
+ * Client-side: true once setQaModeClient ran in this page, until
+ * clearQaModeClient. Covers a browser that drops the cookie (a Secure cookie
+ * on a plain-http host other than localhost, or cookies blocked), so `?qa=1`
+ * still opens the panel there, as it did before the mode moved to the cookie.
+ */
+export function isQaModeActivatedClient(): boolean {
+  return qaModeActivatedInPage;
+}
+
 /** Client-side: set the QA mode cookie (`name` defaults to QA_MODE_COOKIE). */
 export function setQaModeClient(name: string = QA_MODE_COOKIE): void {
   if (typeof document === 'undefined') return;
@@ -124,6 +136,7 @@ export function setQaModeClient(name: string = QA_MODE_COOKIE): void {
     secure: shouldSecureQaModeCookie(),
     name,
   });
+  qaModeActivatedInPage = true;
   notifyQaModeListeners();
 }
 
@@ -134,6 +147,7 @@ export function clearQaModeClient(name: string = QA_MODE_COOKIE): void {
     secure: shouldSecureQaModeCookie(),
     name,
   });
+  qaModeActivatedInPage = false;
   notifyQaModeListeners();
 }
 

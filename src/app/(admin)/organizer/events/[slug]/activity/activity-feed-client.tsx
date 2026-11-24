@@ -81,7 +81,6 @@ export function ActivityFeedClient({
 
   const [hidden, setHidden] = useSyncedState<ActivityCategory[]>(initialHidden);
 
-
   // Per-organizer persistence: on first mount, if the URL has no hide= param,
   // restore localStorage and replace the URL so the server query matches.
   useEffect(() => {

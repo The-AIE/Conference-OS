@@ -47,7 +47,6 @@ export default function WorkshopMaterialsEditor({
   const [editingId, setEditingId] = useState<string | null>(null);
   const [busy, setBusy] = useState(false);
 
-
   const sorted = [...items].sort(
     (a, b) => a.displayOrder - b.displayOrder || a.id.localeCompare(b.id)
   );

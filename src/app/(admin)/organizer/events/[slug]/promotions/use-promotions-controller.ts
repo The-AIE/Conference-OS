@@ -38,25 +38,34 @@ import type {
   AssetSetRow,
   CampaignStatus,
   GeneratedAssetPackage,
+  GoogleAdsCampaignRow,
+  LinkedInCampaignRow,
+  MetaCampaignRow,
   PromotionsClientProps,
   ScheduleRow,
   TargetingRow,
 } from "./promotions-client-types";
+
+// Stable defaults for omitted campaign props: useSyncedState resets on a new
+// array identity, so a fresh `[]` per render would reset on every render.
+const NO_LINKEDIN_CAMPAIGNS: LinkedInCampaignRow[] = [];
+const NO_META_CAMPAIGNS: MetaCampaignRow[] = [];
+const NO_GOOGLE_ADS_CAMPAIGNS: GoogleAdsCampaignRow[] = [];
 
 export function usePromotionsController({
   event,
   adsToggles: initialAdsToggles,
   assetSets: initialSets,
   linkedInState: initialLinkedInState,
-  linkedInCampaigns: initialCampaigns = [],
+  linkedInCampaigns: initialCampaigns = NO_LINKEDIN_CAMPAIGNS,
   linkedInFlash,
   linkedInMessage,
   metaState: initialMetaState,
-  metaCampaigns: initialMetaCampaigns = [],
+  metaCampaigns: initialMetaCampaigns = NO_META_CAMPAIGNS,
   metaFlash,
   metaMessage,
   googleAdsState: initialGoogleAdsState = null,
-  googleAdsCampaigns: initialGoogleCampaigns = [],
+  googleAdsCampaigns: initialGoogleCampaigns = NO_GOOGLE_ADS_CAMPAIGNS,
   googleAdsFlash,
   googleAdsMessage,
   attribution: initialAttribution,

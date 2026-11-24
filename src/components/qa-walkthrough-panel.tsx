@@ -68,6 +68,7 @@ import {
   clearQaModeClient,
   ensureQaProgress,
   exportQaProgressJson,
+  isQaModeActivatedClient,
   isQaModeCookieActive,
   isQaModeQueryParamAllowed,
   qaProgressSummary,
@@ -228,10 +229,13 @@ function QaWalkthroughPanelInner({
   const [hash, setHash] = useState('');
   // Mode follows the QA cookie, read on every render (so a cookie set by the
   // admin hub's server action shows after navigation) and on writes through
-  // setQaModeClient / clearQaModeClient. Off on the server and in hydration.
+  // setQaModeClient / clearQaModeClient, which also hold it on in memory when
+  // the browser drops the cookie. Off on the server and in hydration.
   const modeActive = useSyncExternalStore(
     subscribeQaModeClient,
-    () => isQaModeCookieActive(readCookie(cookieName) ?? undefined),
+    () =>
+      isQaModeActivatedClient() ||
+      isQaModeCookieActive(readCookie(cookieName) ?? undefined),
     () => false,
   );
   const [open, setOpen] = useState(false);

@@ -9,7 +9,7 @@ import { useState } from 'react';
 import { ChevronLeft, Save } from 'lucide-react';
 import { scoreCfpSubmission } from '@/app/(public)/events/[eventSlug]/cfp/actions';
 import Link from 'next/link';
-import { useSyncedState } from '@/lib/hooks/use-synced-state';
+import { useResettableState, useSyncedState } from '@/lib/hooks/use-synced-state';
 
 export interface CfpReviewScore {
   id: string;
@@ -90,16 +90,18 @@ export function useReviewForm(
   items: readonly (CfpSubmissionForReview | undefined)[],
   index: number
 ) {
-  const [hydratedFor, setHydratedFor] = useState({ items, index });
-  const [scores, setScores] = useState(() => hydrateReviewForm(items[index]).scores);
-  const [notes, setNotes] = useState(() => hydrateReviewForm(items[index]).notes);
-  if (hydratedFor.items !== items || hydratedFor.index !== index) {
-    const hydrated = hydrateReviewForm(items[index]);
-    setHydratedFor({ items, index });
-    setScores(hydrated.scores);
-    setNotes(hydrated.notes);
-  }
-  return { scores, setScores, notes, setNotes };
+  const [form, setForm] = useResettableState(() => {
+    const { scores, notes } = hydrateReviewForm(items[index]);
+    return { scores, notes };
+  }, [items, index]);
+  type Scores = typeof form.scores;
+  const setScores = (next: Scores | ((prev: Scores) => Scores)) =>
+    setForm((prev) => ({
+      ...prev,
+      scores: typeof next === 'function' ? next(prev.scores) : next,
+    }));
+  const setNotes = (notes: string) => setForm((prev) => ({ ...prev, notes }));
+  return { scores: form.scores, setScores, notes: form.notes, setNotes };
 }
 
 export function ReviewQueueContent({ slug, submissions }: ReviewContentProps) {
@@ -111,7 +113,6 @@ export function ReviewQueueContent({ slug, submissions }: ReviewContentProps) {
     type: 'success' | 'error';
     message: string;
   } | null>(null);
-
 
   const currentSubmission = localSubmissions[currentIndex];
   const totalSubmissions = localSubmissions.length;
@@ -171,7 +172,7 @@ export function ReviewQueueContent({ slug, submissions }: ReviewContentProps) {
             : 'Score saved successfully!',
         });
 
-        // Move to next submission (hydration effect loads its scores).
+        // Move to next submission (useReviewForm re-hydrates its scores).
         if (currentIndex < totalSubmissions - 1) {
           setTimeout(() => {
             setCurrentIndex((idx) => Math.min(idx + 1, totalSubmissions - 1));

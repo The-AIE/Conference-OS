@@ -958,7 +958,7 @@ export default function ScheduleBuilder({
         onDelete={requestSessionDeletion}
         // #2001 round 3: the link status reads the session list, and a Link or
         // Unlink updates only that list. Replacing `sessionModal.session` here
-        // would re-run the modal's init effect and discard unsaved edits.
+        // would re-seed the modal's form (useResettableState) and discard unsaved edits.
         speakerClerkUserId={modalSpeakerAccountId(sessions, sessionModal.session)}
         onSpeakerAccountLinkChange={(sessionId, clerkUserId) => {
           setSessions((prev) =>

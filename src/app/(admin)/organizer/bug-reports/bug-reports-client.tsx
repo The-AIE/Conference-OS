@@ -159,7 +159,6 @@ export function BugReportsClient({
   const [localRows, setLocalRows] = useSyncedState(rows);
   const totalPages = Math.max(1, Math.ceil(total / pageSize));
 
-
   // Status, source, and type are filtered/paginated on the server (#1073
   // review + #292 type dimension): rows already reflect current filters.
   const filtered = localRows;

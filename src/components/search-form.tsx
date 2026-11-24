@@ -97,7 +97,6 @@ export function SearchForm({
     [action, router]
   );
 
-
   useEffect(() => {
     if (!enableShortcut) return;
     const onKey = (event: KeyboardEvent) => {

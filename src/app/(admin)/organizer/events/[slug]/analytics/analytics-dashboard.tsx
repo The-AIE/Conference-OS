@@ -6,6 +6,7 @@
 
 import { captureClientError } from "@/lib/client-errors";
 import { useEffect, useState } from 'react';
+import { useResettableState } from '@/lib/hooks/use-synced-state';
 import Link from 'next/link';
 import type { Event } from '@prisma/client';
 import {
@@ -191,8 +192,8 @@ export default function AnalyticsDashboard({
     initialAnalytics ?? null
   );
   // Read-only (demo) renders the server-fetched data and never loads; the
-  // editable view loads on mount and on Retry.
-  const [isLoading, setIsLoading] = useState(!readOnly);
+  // editable view loads on mount, when the event changes, and on Retry.
+  const [isLoading, setIsLoading] = useResettableState(() => !readOnly, [event.id, readOnly]);
   const [loadError, setLoadError] = useState<string | null>(null);
   const [reloadKey, setReloadKey] = useState(0);
 
@@ -233,7 +234,7 @@ export default function AnalyticsDashboard({
       cancelled = true;
       clearInterval(interval);
     };
-  }, [event.id, reloadKey, readOnly]);
+  }, [event.id, reloadKey, readOnly, setIsLoading]);
 
   if (isLoading) {
     return (

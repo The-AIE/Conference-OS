@@ -59,7 +59,6 @@ export function ReviewerQueueClient({ queues }: ReviewerQueueClientProps) {
     message: string;
   } | null>(null);
 
-
   const current = items[currentIndex];
   const total = items.length;
   const reviewedCount = items.filter(

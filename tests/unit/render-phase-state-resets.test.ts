@@ -22,6 +22,7 @@ import {
 import {
   QA_MODE_COOKIE,
   clearQaModeClient,
+  isQaModeActivatedClient,
   isQaModeCookieActive,
   readCookie,
   setQaModeClient,
@@ -57,6 +58,21 @@ describe('useSyncedState', () => {
 
     rerender({ rows: shared, key: 'session-b' });
     expect(result.current[0]).toBe(shared);
+  });
+});
+
+describe('function-valued state', () => {
+  it('stores a function source as a value instead of calling it as an updater', () => {
+    const first = () => 'first';
+    const second = () => 'second';
+    const { result, rerender } = renderHook(({ fn }) => useSyncedState(fn), {
+      initialProps: { fn: first },
+    });
+    expect(result.current[0]).toBe(first);
+    rerender({ fn: second });
+    expect(result.current[0]).toBe(second);
+    rerender({ fn: second });
+    expect(result.current[0]).toBe(second);
   });
 });
 
@@ -139,5 +155,24 @@ describe('QA mode cookie store', () => {
     expect(isQaModeCookieActive(readCookie('custom-qa'))).toBe(false);
     expect(listener).toHaveBeenCalledTimes(2);
     unsubscribe();
+  });
+
+  it('stays on in memory when the browser drops the cookie, until cleared', () => {
+    const descriptor = Object.getOwnPropertyDescriptor(Document.prototype, 'cookie')!;
+    Object.defineProperty(document, 'cookie', {
+      configurable: true,
+      get: () => '',
+      set: () => {},
+    });
+    try {
+      setQaModeClient();
+      expect(readCookie(QA_MODE_COOKIE)).toBeNull();
+      expect(isQaModeActivatedClient()).toBe(true);
+      clearQaModeClient();
+      expect(isQaModeActivatedClient()).toBe(false);
+    } finally {
+      Object.defineProperty(document, 'cookie', descriptor);
+      delete (document as unknown as Record<string, unknown>).cookie;
+    }
   });
 });
