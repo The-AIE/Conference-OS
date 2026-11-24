@@ -5,7 +5,7 @@
  * SPDX-License-Identifier: AGPL-3.0-or-later
  */
 
-import { Fragment, useState, useTransition } from "react";
+import { Fragment, useRef, useState, useTransition } from "react";
 import type { FormEvent } from "react";
 import { useRouter } from "next/navigation";
 import {
@@ -88,32 +88,38 @@ export function UsersAndRolesClient({
 
   const busy = busyKey !== null;
 
-  /** True when the results now reflect the server. */
-  async function runSearch(value: string): Promise<boolean> {
+  // The search on screen, and a counter so a slow search can't undo a newer one or a clear.
+  const activeSearch = useRef<string | null>(null);
+  const searchGeneration = useRef(0);
+
+  /** "ok" when the results now reflect the server; "stale" if superseded. */
+  async function runSearch(value: string): Promise<"ok" | "failed" | "stale"> {
+    const generation = ++searchGeneration.current;
     setSearching(true);
     try {
       const result = await searchAccessAction(value);
+      if (generation !== searchGeneration.current) return "stale";
       if (!result.success) {
         setError(result.error);
-        return false;
+        return "failed";
       }
       setResults(result.rows);
       setSearchedFor(value.trim());
-      return true;
+      activeSearch.current = value.trim();
+      return "ok";
     } catch {
+      if (generation !== searchGeneration.current) return "stale";
       setError("Search failed. Try again.");
-      return false;
+      return "failed";
     } finally {
-      setSearching(false);
+      if (generation === searchGeneration.current) setSearching(false);
     }
   }
 
-  /**
-   * Re-run the current search after a write. If that fails, drop the old
-   * results rather than show access the write already changed.
-   */
+  /** Re-run the search on screen now; if that fails, drop the stale results. */
   async function refreshSearch(): Promise<void> {
-    if (searchedFor && !(await runSearch(searchedFor))) setResults(null);
+    const current = activeSearch.current;
+    if (current && (await runSearch(current)) === "failed") setResults(null);
   }
 
   async function runWrite(
@@ -148,6 +154,13 @@ export function UsersAndRolesClient({
       return true;
     } catch {
       setError("Something went wrong, so nothing may have changed. Reload and try again.");
+      // A delete can commit and still lose its response; show what's there now.
+      if (options.refreshOnFailure) {
+        setPending(null);
+        await refreshSearch();
+        setError("Something went wrong, so some access may have been removed. Check the row and try again.");
+        startRefresh(() => router.refresh());
+      }
       return false;
     } finally {
       setBusyKey(null);
@@ -162,6 +175,9 @@ export function UsersAndRolesClient({
   };
 
   const clearSearch = () => {
+    searchGeneration.current += 1;
+    activeSearch.current = null;
+    setSearching(false);
     setResults(null);
     setSearchedFor(null);
     setQuery("");

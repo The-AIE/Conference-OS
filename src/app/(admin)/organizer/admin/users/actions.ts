@@ -379,21 +379,23 @@ export async function setMcpAccessAction(input: {
   const result = await setUserMcpAdmin(userId, input.enabled);
   if (!result.ok) return failure(result.error);
   const who = accountLabel(result.account, userId);
-  // Turning off a flag that was already off: don't audit or report a change
-  // (stale row, double click, another admin got there first). The flag was
-  // still cleared, so drop cached connector access as for any change.
-  if (!input.enabled && result.previousMcpAdmin === false) {
-    afterWrite();
-    return { success: true, message: `MCP access was already off for ${who}.` };
-  }
+  // Every turn-off writes the clear (revoking any grant after the read), so
+  // every one is audited with what the read showed; the message reports that.
   await writeAudit(
     actor,
     input.enabled ? "MCP_ADMIN_ENABLED" : "MCP_ADMIN_DISABLED",
     "clerk_user",
     userId,
-    { mcpAdmin: input.enabled, targetEmail: result.account.email }
+    {
+      mcpAdmin: input.enabled,
+      targetEmail: result.account.email,
+      ...(input.enabled ? {} : { previousMcpAdmin: result.previousMcpAdmin === true }),
+    }
   );
   afterWrite();
+  if (!input.enabled && result.previousMcpAdmin === false) {
+    return { success: true, message: `MCP access was already off for ${who}.` };
+  }
   return {
     success: true,
     message: input.enabled
@@ -686,18 +688,18 @@ export async function deletePersonAccessAction(input: {
 
   let mcpRevoked = false;
   if (account) {
-    // setUserMcpAdmin reports whether the flag was on before its write, so
-    // the audit and the report cover real changes only.
     const result = await setUserMcpAdmin(account.id, false);
     if (!result.ok) return stopped("MCP access", result.error);
+    // Always written, so always audited; reported only if it read as on.
+    await writeAudit(actor, "MCP_ADMIN_DISABLED", "clerk_user", account.id, {
+      mcpAdmin: false,
+      previousMcpAdmin: result.previousMcpAdmin === true,
+      targetEmail: result.account.email,
+      source: "delete-person",
+    });
     if (result.previousMcpAdmin) {
       mcpRevoked = true;
       done.push("MCP access");
-      await writeAudit(actor, "MCP_ADMIN_DISABLED", "clerk_user", account.id, {
-        mcpAdmin: false,
-        targetEmail: result.account.email,
-        source: "delete-person",
-      });
     }
     // The MCP call returns the account's current metadata. A site-admin grant
     // that landed after our read shows here; stop rather than report a
@@ -735,11 +737,15 @@ export async function deletePersonAccessAction(input: {
       logError("Users & roles delete membership failed", error, {
         scope: "users-and-roles",
       });
-      // removeEventTeamMember returns normally once its removal commits, so a
-      // throw means this request can't confirm one. Count and audit nothing.
+      // removeEventTeamMember returns once its removal commits, so a throw
+      // leaves this unknown: count and audit nothing, but refresh the views.
+      touchedPaths.push(teamPath(membership.eventSlug));
+      afterWrite(touchedPaths);
       return stopped(
         `the ${membership.eventName} role`,
-        "the database write failed or couldn't be confirmed. Check the event's Team page."
+        "the database write failed",
+        done,
+        " Whether that role was removed is unknown; check the event's Team page."
       );
     }
     if (!result.ok) {

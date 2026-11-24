@@ -96,8 +96,9 @@ email, search for the person and use **Make admin** on the right row.
   registrations, and history are not deleted, and you can add access back
   later. The same rules as **Revoke** apply: you cannot delete yourself or the
   last remaining site admin. If one part fails, nothing after it is changed,
-  the message says what was already removed, and the table updates to show
-  what is left.
+  the message says what was already removed (or that a role's removal
+  couldn't be confirmed, so check the event's Team page), and the table
+  updates to show what is left.
 
 ## If the page shows a warning
 

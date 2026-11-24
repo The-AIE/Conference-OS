@@ -169,4 +169,54 @@ describe("Users & roles delete", () => {
       confirmed: true,
     });
   });
+
+  function renderAndOpenDelete() {
+    render(
+      createElement(UsersAndRolesClient, {
+        currentUserId: "user_admin",
+        rows: [],
+        events: [],
+        accountsScanned: 10,
+      })
+    );
+    fireEvent.change(screen.getByLabelText("Search by email or name"), {
+      target: { value: "pat" },
+    });
+    fireEvent.click(screen.getByRole("button", { name: "Find" }));
+  }
+
+  it("refreshes after a delete whose response was lost, since it may have removed access", async () => {
+    mocks.searchAccessAction
+      .mockResolvedValueOnce({ success: true, rows: [pat()] })
+      .mockResolvedValueOnce({ success: true, rows: [pat({ siteAdmin: false, siteRole: null })] });
+    mocks.deletePersonAccessAction.mockRejectedValue(new Error("network"));
+
+    renderAndOpenDelete();
+    fireEvent.click(await screen.findByRole("button", { name: "Delete Pat Example from Users & roles" }));
+    fireEvent.click(screen.getByRole("button", { name: "Delete access" }));
+
+    await waitFor(() => expect(mocks.searchAccessAction).toHaveBeenCalledTimes(2));
+    expect(await screen.findByText(/some access may have been removed/)).toBeTruthy();
+    expect(screen.queryByRole("button", { name: "Delete access" })).toBeNull();
+    expect(mocks.refresh).toHaveBeenCalled();
+  });
+
+  it("doesn't bring back results the operator cleared while a delete was running", async () => {
+    mocks.searchAccessAction.mockResolvedValue({ success: true, rows: [pat()] });
+    let finishDelete!: (value: unknown) => void;
+    mocks.deletePersonAccessAction.mockReturnValue(new Promise((resolve) => (finishDelete = resolve)));
+
+    renderAndOpenDelete();
+    fireEvent.click(await screen.findByRole("button", { name: "Delete Pat Example from Users & roles" }));
+    fireEvent.click(screen.getByRole("button", { name: "Delete access" }));
+    await waitFor(() => expect(mocks.deletePersonAccessAction).toHaveBeenCalledTimes(1));
+
+    fireEvent.click(screen.getByRole("button", { name: "Clear search" }));
+    finishDelete({ success: true, message: "Deleted Pat Example from Users & roles." });
+
+    expect(await screen.findByText(/Deleted Pat Example/)).toBeTruthy();
+    // No refresh search for the cleared query, and no rows back on screen.
+    expect(mocks.searchAccessAction).toHaveBeenCalledTimes(1);
+    expect(screen.queryByRole("button", { name: "Delete Pat Example from Users & roles" })).toBeNull();
+  });
 });

@@ -32,6 +32,8 @@ const TEAM_EMAIL_SHAPE = /^[^\s@]+@[^\s@]+\.[^\s@]+$/;
 
 /** Returned when the event no longer exists (deleting an event removes its team rows). */
 export const EVENT_NOT_FOUND = "Event not found";
+/** A guarded removal changed nothing, yet the row still looks removable. */
+export const REMOVAL_UNCONFIRMED = "Couldn't confirm the removal. Check the event's Team page.";
 
 export type EventTeamFailure = { ok: false; error: string };
 
@@ -172,6 +174,30 @@ export async function removeEventTeamMember(params: {
         })
       : { count: 0 };
     removed = result.count > 0;
+    if (existing && !removed && ownerCheck) {
+      // The guarded write changed nothing. Re-read to say why: linked to
+      // someone else since the read (left in place), or already gone. Still
+      // active under the expected owner can't be explained, so report it
+      // as unconfirmed rather than as gone.
+      const after = await prisma.eventMember.findFirst({
+        where: { id: existing.id, eventId: event.id },
+        select: { status: true, userId: true },
+      });
+      if (after?.status === "ACTIVE") {
+        if (after.userId !== params.expectedUserId) {
+          return {
+            ok: true,
+            removed: false,
+            ownerChanged: true,
+            memberId: existing.id,
+            email: email.trim(),
+            previousRole: existing.role,
+            event,
+          };
+        }
+        return { ok: false, error: REMOVAL_UNCONFIRMED };
+      }
+    }
   } else {
     const normalized = normalizeEmailAddress(email);
     // Literal equality on the normalized address, never Prisma's ILIKE-backed
