@@ -275,6 +275,35 @@ test("an un-awaited prisma call before the guard fails", () => {
   assert.equal(result.violations[0].code, "data-call-before-guard");
 });
 
+test("a const inside a later branch does not shadow the guard", () => {
+  const result = run(source(`
+    export async function saveThing(cond) {
+      await requireAdmin();
+      if (cond) {
+        const requireAdmin = async () => "nope";
+        await requireAdmin();
+      }
+      await prisma.user.delete({ where: { id: "1" } });
+    }
+  `));
+  assert.deepEqual(result.fatal, []);
+  assert.deepEqual(result.violations, []);
+});
+
+test("a const in an earlier branch does not shadow the later guard", () => {
+  const result = run(source(`
+    export async function saveThing(cond) {
+      if (cond) {
+        const requireAdmin = async () => "nope";
+      }
+      await requireAdmin();
+      await prisma.user.delete({ where: { id: "1" } });
+    }
+  `));
+  assert.deepEqual(result.fatal, []);
+  assert.deepEqual(result.violations, []);
+});
+
 test("a same-named local is not the guard", () => {
   const result = run(source(`
     export async function saveThing() {

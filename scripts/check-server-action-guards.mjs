@@ -27,7 +27,9 @@
  * that are not authorization (getCurrentUser, requireAdminApi, URL
  * parsers) are not guards. A name that merely matches is not enough: the
  * callee must resolve to that file through an import, or be the listed
- * function in that file. A local binding with the same name is a failure.
+ * function in that file. A local binding with the same name is a failure
+ * only when that binding's scope contains the call. A const inside a
+ * later if does not hide an earlier straight-line guard.
  *
  * A listed wrapper counts only when its own body passes this same rule.
  * requireOrganizerEventAccess is the wrapper. gatedEvent is not listed:
@@ -361,7 +363,42 @@ function bindsName(node, name) {
   return false;
 }
 
-function functionShadows(fn, name) {
+function positionInside(scope, target) {
+  if (!scope || !target) return false;
+  const sourceFile = target.getSourceFile();
+  const start = scope.getStart(sourceFile, false);
+  const end = scope.getEnd();
+  const position = target.getStart(sourceFile, false);
+  return position >= start && position < end;
+}
+
+function bindingScope(declaration, fn) {
+  const list = declaration.parent;
+  if (!ts.isVariableDeclarationList(list)) {
+    return ts.isCatchClause(declaration.parent) ? declaration.parent : fn.body;
+  }
+  const blockScoped = (list.flags & ts.NodeFlags.BlockScoped) !== 0;
+  if (!blockScoped) return fn.body;
+  let current = list.parent;
+  while (current && current !== fn) {
+    if (
+      ts.isBlock(current) ||
+      ts.isCaseClause(current) ||
+      ts.isDefaultClause(current) ||
+      ts.isCatchClause(current) ||
+      ts.isModuleBlock(current) ||
+      ts.isForStatement(current) ||
+      ts.isForInStatement(current) ||
+      ts.isForOfStatement(current)
+    ) {
+      return current;
+    }
+    current = current.parent;
+  }
+  return fn.body;
+}
+
+function functionShadows(fn, name, atNode) {
   if (!fn.body) return false;
   if (ts.isFunctionDeclaration(fn) && fn.name?.text === name) return true;
   if (ts.isFunctionExpression(fn) && fn.name?.text === name) return true;
@@ -371,13 +408,20 @@ function functionShadows(fn, name) {
   let found = false;
   function visit(node) {
     if (found || node === undefined) return;
-    if (node !== fn && isFunctionLike(node)) return;
-    if (ts.isVariableDeclaration(node) && bindsName(node.name, name)) found = true;
+    if (node !== fn && isFunctionLike(node)) {
+      if (
+        ts.isFunctionDeclaration(node) &&
+        node.name?.text === name &&
+        positionInside(node.parent, atNode)
+      ) {
+        found = true;
+      }
+      return;
+    }
     if (
-      ts.isFunctionDeclaration(node) &&
-      node !== fn &&
-      node.name &&
-      node.name.text === name
+      ts.isVariableDeclaration(node) &&
+      bindsName(node.name, name) &&
+      positionInside(bindingScope(node, fn), atNode)
     ) {
       found = true;
     }
@@ -455,8 +499,8 @@ function makeContext(sourceFile, file, wrapperStatus) {
   };
 }
 
-function resolveName(name, fn, ctx) {
-  if (functionShadows(fn, name)) return { kind: "shadow", name };
+function resolveName(name, fn, ctx, atNode) {
+  if (functionShadows(fn, name, atNode)) return { kind: "shadow", name };
   if (ctx.locals.has(name) && ctx.named.has(name)) return { kind: "shadow", name };
   const imported = ctx.named.get(name);
   if (imported) return { kind: "import", ...imported };
@@ -487,14 +531,14 @@ function classifyCall(callNode, fn, ctx) {
   const callee = unwrapExpr(callNode.expression);
   let resolved;
   if (ts.isIdentifier(callee)) {
-    resolved = resolveName(callee.text, fn, ctx);
+    resolved = resolveName(callee.text, fn, ctx, callNode);
   } else if (
     ts.isPropertyAccessExpression(callee) &&
     ts.isIdentifier(callee.expression) &&
     ts.isIdentifier(callee.name)
   ) {
     const specifier = ctx.namespaces.get(callee.expression.text);
-    if (!specifier || functionShadows(fn, callee.expression.text)) {
+    if (!specifier || functionShadows(fn, callee.expression.text, callNode)) {
       return { kind: "other", text: callee.name.text };
     }
     resolved = {
