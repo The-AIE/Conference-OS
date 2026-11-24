@@ -1,0 +1,741 @@
+#!/usr/bin/env node
+/**
+ * Copyright (c) 2026 Mark R. Hinkle
+ * SPDX-License-Identifier: AGPL-3.0-or-later
+ */
+
+/**
+ * Front-door doc checker.
+ *
+ * Fails closed. A doc that cannot be read, a package.json that cannot be
+ * parsed, a glob that cannot be evaluated, or a path that escapes the
+ * repository is a violation. None of those is reported as a pass.
+ *
+ * Checks README.md, ARCHITECTURE.md, and CONTRIBUTING.md:
+ * - a relative link whose target is missing
+ * - a backticked repo path that does not exist
+ * - an `npm run <key>` whose key is not a script
+ * - zero quickstart commands in README.md
+ *
+ * Known limits (each one has a test that locks the behavior):
+ * - Fenced code is not scanned for Markdown links. A fence is not a link.
+ *   The same broken target outside a fence is a violation.
+ * - A fence that is still open at end of file is `unclosed-fence`. The tail
+ *   was not scanned, so the run fails instead of treating that tail as clean.
+ * - A `#anchor` on another file is not checked. The file portion is.
+ * - A site-absolute link (`/organizer`) is not a repository file.
+ * - A backticked token is a repo path only when it is location-shaped:
+ *   it contains `/` and its first segment is a top-level entry (or it
+ *   starts with `./`, `../`, or `@/`), it starts with `.`, it is an
+ *   exact top-level name, it ends with `.md` or `.json`, or it has at
+ *   least two dots and a source extension (`vitest.config.ts`).
+ *   `page.tsx`, `tools/list`, env keys, and symbols are not repo paths.
+ * - `npm test` without `run` is not compared to package.json scripts.
+ * - `npm run` whose key is not on the same line is `malformed-npm-run`,
+ *   not a skip.
+ */
+
+import {
+  globSync,
+  readFileSync,
+  readdirSync,
+  realpathSync,
+  statSync,
+} from 'node:fs';
+import { isAbsolute, join, relative, resolve, dirname } from 'node:path';
+import { fileURLToPath, pathToFileURL } from 'node:url';
+
+export const FRONT_DOOR_FILES = ['README.md', 'ARCHITECTURE.md', 'CONTRIBUTING.md'];
+
+export const README_LINE_LIMIT = 200;
+
+const ALIAS_EXTENSIONS = ['.ts', '.tsx', '.mjs', '.js', '.mts'];
+
+export function lineCount(text) {
+  if (text.length === 0) return 0;
+  const parts = text.split('\n');
+  return text.endsWith('\n') ? parts.length - 1 : parts.length;
+}
+
+export function lineAt(text, index) {
+  let line = 1;
+  for (let i = 0; i < index && i < text.length; i += 1) {
+    if (text[i] === '\n') line += 1;
+  }
+  return line;
+}
+
+export function countQuickstartCommands(text) {
+  const patterns = [
+    /\bnpm[ \t]+ci\b/g,
+    /\bnpm[ \t]+run[ \t]+\S+/g,
+    /\bcp[ \t]+\.env\.example[ \t]+\.env\b/g,
+    /\bnpx[ \t]+prisma[ \t]+generate\b/g,
+    /\bnpx[ \t]+prisma[ \t]+migrate[ \t]+deploy\b/g,
+    /\bnode[ \t]+(?:--test[ \t]+)?scripts\/\S+/g,
+  ];
+  let count = 0;
+  for (const pattern of patterns) {
+    const found = text.match(pattern);
+    if (found) count += found.length;
+  }
+  return count;
+}
+
+function violation(code, file, line, detail) {
+  return { code, file, line, detail };
+}
+
+function loadScripts(root, violations) {
+  let text;
+  try {
+    text = readFileSync(join(root, 'package.json'), 'utf8');
+  } catch (error) {
+    violations.push(
+      violation(
+        'unreadable-package-json',
+        'package.json',
+        1,
+        `cannot read package.json: ${error.code || error.message}`
+      )
+    );
+    return null;
+  }
+  let parsed;
+  try {
+    parsed = JSON.parse(text);
+  } catch (error) {
+    violations.push(
+      violation(
+        'unreadable-package-json',
+        'package.json',
+        1,
+        `cannot parse package.json: ${error.message}`
+      )
+    );
+    return null;
+  }
+  if (
+    !parsed ||
+    typeof parsed.scripts !== 'object' ||
+    parsed.scripts === null ||
+    Array.isArray(parsed.scripts)
+  ) {
+    violations.push(
+      violation(
+        'unreadable-package-json',
+        'package.json',
+        1,
+        'package.json scripts is missing or not an object'
+      )
+    );
+    return null;
+  }
+  return parsed.scripts;
+}
+
+function topLevelNames(root) {
+  try {
+    return new Set(readdirSync(root));
+  } catch (error) {
+    return { error };
+  }
+}
+
+function insideRoot(root, abs) {
+  const rootAbs = resolve(root);
+  const rel = relative(rootAbs, abs);
+  if (rel === '') return true;
+  if (rel.startsWith('..') || isAbsolute(rel)) return false;
+  return true;
+}
+
+function locateExact(root, relPosix) {
+  const segments = relPosix.split('/').filter((segment) => segment !== '' && segment !== '.');
+  if (segments.length === 0) return { ok: false, code: 'missing-target', detail: relPosix };
+  if (segments.includes('..')) return { ok: false, code: 'path-escapes-repo', detail: relPosix };
+  let current = resolve(root);
+  for (const segment of segments) {
+    let names;
+    try {
+      names = readdirSync(current);
+    } catch (error) {
+      return {
+        ok: false,
+        code: 'cannot-resolve',
+        detail: `cannot list ${current}: ${error.code || error.message}`,
+      };
+    }
+    if (!names.includes(segment)) return { ok: false, code: 'missing-target', detail: relPosix };
+    current = join(current, segment);
+  }
+  try {
+    statSync(current);
+  } catch {
+    return { ok: false, code: 'missing-target', detail: relPosix };
+  }
+  try {
+    const realRoot = realpathSync(resolve(root));
+    const realTarget = realpathSync(current);
+    if (!insideRoot(realRoot, realTarget)) {
+      return { ok: false, code: 'path-escapes-repo', detail: relPosix };
+    }
+  } catch (error) {
+    return {
+      ok: false,
+      code: 'cannot-resolve',
+      detail: `cannot resolve ${relPosix}: ${error.code || error.message}`,
+    };
+  }
+  return { ok: true };
+}
+
+function existsExact(root, relPosix) {
+  return locateExact(root, relPosix).ok;
+}
+
+function resolveRepoPath(root, fromDir, relPath) {
+  const abs = resolve(fromDir, relPath);
+  if (!insideRoot(root, abs)) {
+    return { ok: false, code: 'path-escapes-repo', detail: relPath };
+  }
+  const rel = relative(resolve(root), abs).split('\\').join('/');
+  return locateExact(root, rel);
+}
+
+function unclosedFenceLine(text) {
+  const lines = text.split('\n');
+  let fence = null;
+  let openedAt = 0;
+  for (let i = 0; i < lines.length; i += 1) {
+    const line = lines[i];
+    if (fence) {
+      if (line.startsWith(fence)) fence = null;
+      continue;
+    }
+    const open = /^(```+|~~~+)/.exec(line);
+    if (open) {
+      fence = open[1];
+      openedAt = i + 1;
+    }
+  }
+  return fence ? openedAt : 0;
+}
+
+function maskFencesAndInlineCode(text) {
+  const lines = text.split('\n');
+  let fence = null;
+  const masked = lines.map((line) => {
+    if (fence) {
+      if (line.startsWith(fence)) fence = null;
+      return ' '.repeat(line.length);
+    }
+    const open = /^(```+|~~~+)/.exec(line);
+    if (open) {
+      fence = open[1];
+      return ' '.repeat(line.length);
+    }
+    return maskInlineCode(line);
+  });
+  return masked.join('\n');
+}
+
+function maskInlineCode(line) {
+  let out = '';
+  let index = 0;
+  while (index < line.length) {
+    if (line[index] !== '`') {
+      out += line[index];
+      index += 1;
+      continue;
+    }
+    let ticks = 0;
+    while (line[index + ticks] === '`') ticks += 1;
+    const marker = '`'.repeat(ticks);
+    const close = line.indexOf(marker, index + ticks);
+    if (close === -1) {
+      out += line.slice(index);
+      break;
+    }
+    out += ' '.repeat(close + ticks - index);
+    index = close + ticks;
+  }
+  return out;
+}
+
+export function githubSlug(raw) {
+  const text = raw
+    .trim()
+    .toLowerCase()
+    .replace(/`+/g, '')
+    .replace(/[^\p{Letter}\p{Number}\s-]/gu, '')
+    .replace(/\s+/g, '-')
+    .replace(/-+/g, '-')
+    .replace(/^-|-$/g, '');
+  return text;
+}
+
+function headingSlugs(text) {
+  const lines = text.split('\n');
+  const slugs = new Set();
+  const seen = new Map();
+  let fence = null;
+  for (const line of lines) {
+    if (fence) {
+      if (line.startsWith(fence)) fence = null;
+      continue;
+    }
+    const open = /^(```+|~~~+)/.exec(line);
+    if (open) {
+      fence = open[1];
+      continue;
+    }
+    const heading = /^(#{1,6})\s+(.+?)\s*#*\s*$/.exec(line);
+    if (!heading) continue;
+    const base = githubSlug(heading[2]);
+    if (!base) continue;
+    const n = seen.get(base) || 0;
+    seen.set(base, n + 1);
+    slugs.add(n === 0 ? base : `${base}-${n}`);
+  }
+  return slugs;
+}
+
+function classifyUrl(raw) {
+  let url = raw.trim();
+  if (url.startsWith('<') && url.endsWith('>')) url = url.slice(1, -1).trim();
+  if (url === '') return { kind: 'broken', detail: 'empty link target' };
+  let decoded;
+  try {
+    decoded = decodeURIComponent(url);
+  } catch (error) {
+    return { kind: 'broken', detail: `undecodable link target: ${error.message}` };
+  }
+  if (/^[a-z][a-z0-9+.-]*:/i.test(decoded) || decoded.startsWith('//')) {
+    return { kind: 'external' };
+  }
+  if (decoded.startsWith('/')) return { kind: 'site' };
+  if (decoded.startsWith('#')) return { kind: 'anchor', anchor: decoded.slice(1) };
+  const hash = decoded.indexOf('#');
+  const query = decoded.indexOf('?');
+  let cut = decoded.length;
+  if (hash >= 0) cut = Math.min(cut, hash);
+  if (query >= 0) cut = Math.min(cut, query);
+  const filePart = decoded.slice(0, cut);
+  if (filePart === '') return { kind: 'anchor', anchor: decoded.slice(hash + 1) };
+  return { kind: 'file', file: filePart };
+}
+
+function checkLinks(root, file, text) {
+  const violations = [];
+  const masked = maskFencesAndInlineCode(text);
+  const slugs = headingSlugs(text);
+  const fromDir = join(root, dirname(file));
+  const targets = [];
+
+  const inline = /(!?\[[^\]]*])\((<[^>]*>|[^)\s]*)(?:\s+(?:"[^"]*"|'[^']*'))?\)/g;
+  let match;
+  while ((match = inline.exec(masked))) {
+    targets.push({ url: match[2], index: match.index });
+  }
+
+  const reference = /^\[([^\]]+)]:[ \t]*(\S+)/gm;
+  while ((match = reference.exec(masked))) {
+    targets.push({ url: match[2], index: match.index });
+  }
+
+  const autolink = /<([^>\s]+)>/g;
+  while ((match = autolink.exec(masked))) {
+    const candidate = match[1];
+    if (/^[a-z][a-z0-9+.-]*:/i.test(candidate)) continue;
+    if (
+      candidate.startsWith('./') ||
+      candidate.startsWith('../') ||
+      candidate.startsWith('#') ||
+      candidate.includes('/')
+    ) {
+      targets.push({ url: candidate, index: match.index });
+    }
+  }
+
+  const htmlAttr = /\b(?:href|src)\s*=\s*(?:"([^"]+)"|'([^']+)')/g;
+  while ((match = htmlAttr.exec(masked))) {
+    targets.push({ url: match[1] || match[2], index: match.index });
+  }
+
+  for (const target of targets) {
+    const line = lineAt(text, target.index);
+    const classified = classifyUrl(target.url);
+    if (classified.kind === 'external' || classified.kind === 'site') continue;
+    if (classified.kind === 'broken') {
+      violations.push(violation('broken-relative-link', file, line, classified.detail));
+      continue;
+    }
+    if (classified.kind === 'anchor') {
+      const slug = githubSlug(classified.anchor);
+      if (!slug || !slugs.has(slug)) {
+        violations.push(
+          violation(
+            'broken-relative-link',
+            file,
+            line,
+            `missing heading #${classified.anchor}`
+          )
+        );
+      }
+      continue;
+    }
+    const resolved = resolveRepoPath(root, fromDir, classified.file);
+    if (!resolved.ok) {
+      const code = resolved.code === 'missing-target' ? 'broken-relative-link' : resolved.code;
+      violations.push(
+        violation(code, file, line, `${classified.file} (${resolved.detail})`)
+      );
+    }
+  }
+  return violations;
+}
+
+/**
+ * A backticked token is a repository path only when it names a location.
+ * Returns null when the token is not a path.
+ */
+export function repoPathFromToken(token, topLevel) {
+  const raw = token.trim();
+  if (
+    raw === '' ||
+    /\s/.test(raw) ||
+    raw.includes('=') ||
+    raw.includes('://') ||
+    raw.includes('$') ||
+    raw.includes('|')
+  ) {
+    return null;
+  }
+  let body = raw.replace(/:\d+(?::\d+)?$/, '');
+  if (body.endsWith('/')) body = body.slice(0, -1);
+  if (body === '') return null;
+  if (body.startsWith('@/')) return { kind: 'alias', spec: body };
+  if (body.startsWith('./') || body.startsWith('../')) return { kind: 'path', path: body };
+  if (body.includes('/')) {
+    const first = body.split('/')[0];
+    if (topLevel.has(first)) return { kind: 'path', path: body };
+    // `tools/list` has no extension and is not a file. A token that names
+    // an extension under a directory that is not in the repo is a missing
+    // path, not a symbol (`scritps/foo.ts`).
+    const base = body.split('/').pop();
+    const extension = base.includes('.') ? base.split('.').pop() : '';
+    const known = new Set([
+      'ts', 'tsx', 'mjs', 'js', 'jsx', 'cjs', 'json', 'md', 'yml', 'yaml',
+      'prisma', 'sh', 'css', 'txt', 'svg', 'jpg', 'png', 'webp',
+    ]);
+    if (known.has(extension)) return { kind: 'path', path: body };
+    return null;
+  }
+  if (body.startsWith('.')) {
+    // Local-only env files are created by the operator and are not in git.
+    // Any other dotfile token is a repo path and must exist (.env.example,
+    // .github, .githooks). A typo of those names fails.
+    const localOnly = new Set([
+      '.env',
+      '.env.local',
+      '.env.development',
+      '.env.production',
+      '.env.test',
+    ]);
+    if (localOnly.has(body)) return null;
+    return { kind: 'path', path: body };
+  }
+  if (/\.(?:md|json)$/i.test(body)) return { kind: 'path', path: body };
+  if (/^[A-Za-z0-9_-]+(?:\.[A-Za-z0-9_-]+)+\.(?:ts|tsx|mjs|js|yml|yaml)$/.test(body)) {
+    return { kind: 'path', path: body };
+  }
+  if (topLevel.has(body)) return { kind: 'path', path: body };
+  return null;
+}
+
+function inlineCodeSpans(text) {
+  const spans = [];
+  const lines = text.split('\n');
+  let offset = 0;
+  let fence = null;
+  for (let lineIndex = 0; lineIndex < lines.length; lineIndex += 1) {
+    const line = lines[lineIndex];
+    const newline = lineIndex === lines.length - 1 ? 0 : 1;
+    if (fence) {
+      if (line.startsWith(fence)) fence = null;
+      offset += line.length + newline;
+      continue;
+    }
+    const open = /^(```+|~~~+)/.exec(line);
+    if (open) {
+      fence = open[1];
+      offset += line.length + newline;
+      continue;
+    }
+    let index = 0;
+    while (index < line.length) {
+      if (line[index] !== '`') {
+        index += 1;
+        continue;
+      }
+      let ticks = 0;
+      while (line[index + ticks] === '`') ticks += 1;
+      const marker = '`'.repeat(ticks);
+      const close = line.indexOf(marker, index + ticks);
+      if (close === -1) break;
+      spans.push({
+        content: line.slice(index + ticks, close),
+        index: offset + index,
+      });
+      index = close + ticks;
+    }
+    offset += line.length + newline;
+  }
+  return spans;
+}
+
+function aliasCandidates(spec) {
+  const rest = spec.slice(2);
+  const candidates = [`src/${rest}`];
+  for (const ext of ALIAS_EXTENSIONS) candidates.push(`src/${rest}${ext}`);
+  for (const ext of ALIAS_EXTENSIONS) candidates.push(`src/${rest}/index${ext}`);
+  return candidates;
+}
+
+function globInside(root, pattern) {
+  if (pattern.includes('..')) {
+    return { ok: false, code: 'path-escapes-repo', detail: pattern };
+  }
+  let matches;
+  try {
+    const result = globSync(pattern, { cwd: root });
+    if (result == null) {
+      return { ok: false, code: 'cannot-resolve', detail: `glob returned nothing for ${pattern}` };
+    }
+    matches = Array.from(result);
+  } catch (error) {
+    return {
+      ok: false,
+      code: 'cannot-resolve',
+      detail: `glob failed for ${pattern}: ${error.message}`,
+    };
+  }
+  const inside = matches.filter((match) => {
+    const abs = resolve(root, match);
+    return insideRoot(root, abs) && existsExact(root, match.split('\\').join('/'));
+  });
+  if (inside.length === 0) {
+    return { ok: false, code: 'missing-target', detail: pattern };
+  }
+  return { ok: true };
+}
+
+function checkRepoPaths(root, file, text, topLevel) {
+  const violations = [];
+  if (topLevel.error) {
+    violations.push(
+      violation(
+        'cannot-resolve',
+        file,
+        1,
+        `cannot list ${root}: ${topLevel.error.code || topLevel.error.message}`
+      )
+    );
+    return violations;
+  }
+  const fromDir = join(root, dirname(file));
+  for (const span of inlineCodeSpans(text)) {
+    const classified = repoPathFromToken(span.content, topLevel);
+    if (!classified) continue;
+    const line = lineAt(text, span.index);
+    if (classified.kind === 'alias') {
+      const candidates = aliasCandidates(classified.spec);
+      const found = candidates.some((candidate) => {
+        if (candidate.includes('*') || candidate.includes('?')) return false;
+        return existsExact(root, candidate);
+      });
+      if (!found) {
+        violations.push(
+          violation(
+            'missing-repo-path',
+            file,
+            line,
+            `${classified.spec} did not resolve under src/`
+          )
+        );
+      }
+      continue;
+    }
+    const path = classified.path;
+    if (path.includes('*') || path.includes('?')) {
+      const globbed = globInside(root, path.replace(/^\.\//, ''));
+      if (!globbed.ok) {
+        const code = globbed.code === 'missing-target' ? 'missing-repo-path' : globbed.code;
+        violations.push(violation(code, file, line, globbed.detail));
+      }
+      continue;
+    }
+    const resolved = resolveRepoPath(root, path.startsWith('.') ? fromDir : root, path);
+    if (!resolved.ok) {
+      const code = resolved.code === 'missing-target' ? 'missing-repo-path' : resolved.code;
+      violations.push(violation(code, file, line, `${path} (${resolved.detail})`));
+    }
+  }
+  return violations;
+}
+
+function checkNpmRun(file, text, scripts) {
+  const violations = [];
+  const re = /npm[ \t]+run\b/g;
+  let match;
+  while ((match = re.exec(text))) {
+    const line = lineAt(text, match.index);
+    const rest = text.slice(match.index + match[0].length);
+    const sameLine = rest.split('\n')[0];
+    const trimmed = sameLine.trim();
+    if (trimmed === '' || trimmed.startsWith('\\')) {
+      violations.push(
+        violation('malformed-npm-run', file, line, 'npm run has no script key on the same line')
+      );
+      continue;
+    }
+    const keyMatch = /^(?:"([^"]+)"|'([^']+)'|([^\s;&|`'",.)]+))/.exec(trimmed);
+    if (!keyMatch) {
+      violations.push(
+        violation('malformed-npm-run', file, line, 'npm run key could not be read')
+      );
+      continue;
+    }
+    const key = keyMatch[1] || keyMatch[2] || keyMatch[3];
+    if (scripts == null) continue;
+    if (!Object.prototype.hasOwnProperty.call(scripts, key)) {
+      violations.push(
+        violation('unknown-npm-script', file, line, `npm run ${key} is not in package.json scripts`)
+      );
+    }
+  }
+  return violations;
+}
+
+function stripCommandTail(token) {
+  return token.replace(/[),;:]+$/g, '');
+}
+
+function checkNodeScripts(root, file, text) {
+  const violations = [];
+  const re = /\bnode[ \t]+(?:--test[ \t]+)?scripts\/([^\s"'`]+)/g;
+  let match;
+  while ((match = re.exec(text))) {
+    const token = stripCommandTail(match[1]);
+    const line = lineAt(text, match.index);
+    const rel = `scripts/${token}`;
+    if (rel.includes('..')) {
+      violations.push(violation('path-escapes-repo', file, line, rel));
+      continue;
+    }
+    if (token.includes('*') || token.includes('?')) {
+      const globbed = globInside(root, rel);
+      if (!globbed.ok) {
+        const code = globbed.code === 'missing-target' ? 'missing-script-file' : globbed.code;
+        violations.push(violation(code, file, line, globbed.detail));
+      }
+      continue;
+    }
+    if (!existsExact(root, rel)) {
+      violations.push(
+        violation('missing-script-file', file, line, `${rel} does not exist`)
+      );
+    }
+  }
+  const copies = /\bcp[ \t]+\.env\.example[ \t]+\.env\b/g;
+  if (copies.test(text) && !existsExact(root, '.env.example')) {
+    violations.push(
+      violation('missing-quickstart-source', file, 1, '.env.example does not exist')
+    );
+  }
+  return violations;
+}
+
+export function checkFrontDoorDocs(root) {
+  const violations = [];
+  const docs = new Map();
+  for (const name of FRONT_DOOR_FILES) {
+    try {
+      docs.set(name, readFileSync(join(root, name), 'utf8'));
+    } catch (error) {
+      violations.push(
+        violation('missing-doc', name, 1, `cannot read ${name}: ${error.code || error.message}`)
+      );
+    }
+  }
+
+  const scripts = loadScripts(root, violations);
+  const readme = docs.get('README.md');
+  if (readme != null) {
+    const lines = lineCount(readme);
+    if (lines > README_LINE_LIMIT) {
+      violations.push(
+        violation(
+          'readme-too-long',
+          'README.md',
+          lines,
+          `README.md is ${lines} lines; limit is ${README_LINE_LIMIT}`
+        )
+      );
+    }
+    if (countQuickstartCommands(readme) === 0) {
+      violations.push(
+        violation(
+          'no-quickstart-command',
+          'README.md',
+          1,
+          'README.md has no quickstart command (npm ci, npm run <key>, cp .env.example .env, npx prisma generate, npx prisma migrate deploy, node scripts/<file>)'
+        )
+      );
+    }
+  }
+
+  const listed = topLevelNames(root);
+  for (const [name, text] of docs) {
+    const openFence = unclosedFenceLine(text);
+    if (openFence !== 0) {
+      violations.push(
+        violation(
+          'unclosed-fence',
+          name,
+          openFence,
+          'a code fence is still open at end of file; links and paths after it were not evaluated'
+        )
+      );
+    }
+    violations.push(...checkNpmRun(name, text, scripts));
+    violations.push(...checkNodeScripts(root, name, text));
+    violations.push(...checkLinks(root, name, text));
+    violations.push(...checkRepoPaths(root, name, text, listed));
+  }
+
+  return { ok: violations.length === 0, violations };
+}
+
+function isDirectRun() {
+  const entry = process.argv[1];
+  if (!entry) return false;
+  return import.meta.url === pathToFileURL(entry).href;
+}
+
+function main() {
+  const root = resolve(dirname(fileURLToPath(import.meta.url)), '..');
+  const result = checkFrontDoorDocs(root);
+  if (result.ok) {
+    console.log('[front-door] OK');
+    return;
+  }
+  console.error(`[front-door] ${result.violations.length} violation(s):`);
+  for (const item of result.violations) {
+    console.error(`  ${item.file}:${item.line}  [${item.code}]  ${item.detail}`);
+  }
+  process.exit(1);
+}
+
+if (isDirectRun()) main();
