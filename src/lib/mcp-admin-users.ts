@@ -323,18 +323,22 @@ export async function setUserMcpAdmin(
   try {
     const clerk = clerkClient();
     // Read first, as setUserSiteAdmin does, so callers audit and report only
-    // a real change; turning off a flag that is already off writes nothing.
+    // a real change (previousMcpAdmin).
     const before = toAccessAccount(await clerk.users.getUser(userId));
     const previousMcpAdmin = before.mcpAdmin === true;
-    if (!enabled && !previousMcpAdmin) {
-      return { ok: true, account: before, previousRole: before.role, previousMcpAdmin };
-    }
+    // Always write, even when the read showed the flag already off: a grant
+    // that lands after that read must not survive a reported turn-off.
     // Merge-only update: set true, or null to remove (Clerk treats null as delete).
     // Other publicMetadata keys (role, etc.) are preserved.
     const updated = await clerk.users.updateUserMetadata(userId, {
       publicMetadata: enabled ? { mcpAdmin: true } : { mcpAdmin: null },
     });
     const account = toAccessAccount(updated);
+    // The write's own result is the state now; a turn-off that doesn't show
+    // as off is not reported as done.
+    if (!enabled && account.mcpAdmin === true) {
+      return { ok: false, error: ACCOUNT_WRITE_FAILED };
+    }
     return { ok: true, account, previousRole: account.role, previousMcpAdmin };
   } catch (err) {
     logError("Clerk MCP access update failed", err, { scope: "mcp-admin-users" });

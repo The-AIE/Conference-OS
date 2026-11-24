@@ -663,6 +663,12 @@ describe("removing one event role", () => {
     });
 
     expect(result).toMatchObject({ success: true });
+    // The lookup is scoped to the event as well as the id.
+    expect(mocks.memberFindFirst).toHaveBeenCalledWith(
+      expect.objectContaining({
+        where: { id: "mem_bobs", eventId: "evt_example_conf", status: "ACTIVE" },
+      })
+    );
     expect(mocks.memberUpdateMany).toHaveBeenCalledWith({
       where: { id: "mem_bobs", status: "ACTIVE" },
       data: { status: "REMOVED" },
@@ -705,7 +711,10 @@ describe("MCP access and audit durability", () => {
     expect(result).toMatchObject({ success: true });
     expect(result.success && result.message).toMatch(/already off/);
     expect(mocks.auditCreate).not.toHaveBeenCalled();
-    expect(mocks.invalidateSiteAccessCache).not.toHaveBeenCalled();
+    // The flag was still cleared, so afterWrite drops the cached access
+    // (directory and connector) as for any change (CodeRabbit r4681800809);
+    // earlier this path skipped it.
+    expect(mocks.invalidateSiteAccessCache).toHaveBeenCalled();
   });
 
   it("logs a failed audit write instead of dropping it silently", async () => {
@@ -755,9 +764,18 @@ describe("delete a person from Users & roles", () => {
 
   beforeEach(() => {
     // Delete removes by row id: the row lookup answers for the id it's given.
-    mocks.memberFindFirst.mockImplementation(async ({ where }: { where: { id?: string } }) =>
-      where.id ? { id: where.id, role: "ADMIN" } : { id: "mem_1", role: "REVIEWER" }
-    );
+    // The row lookup answers for the id it's given, with the stored email
+    // and link the seeded memberships have.
+    mocks.memberFindFirst.mockImplementation(async ({ where }: { where: { id?: string } }) => {
+      if (!where.id) return { id: "mem_1", role: "REVIEWER" };
+      const seeded = ((await mocks.listActiveAccessMemberships()) ?? []) as Array<{
+        memberId: string;
+        email: string;
+        userId: string | null;
+      }>;
+      const row = seeded.find((membership) => membership.memberId === where.id);
+      return { id: where.id, role: "ADMIN", email: row?.email ?? null, userId: row ? row.userId : null };
+    });
   });
 
   it("requires the confirm step before reading or writing anything", async () => {
@@ -837,8 +855,9 @@ describe("delete a person from Users & roles", () => {
     expect(mocks.setUserMcpAdmin).toHaveBeenCalledWith("user_bob", false);
     // Removed once, by the current database row's id.
     expect(mocks.memberUpdateMany).toHaveBeenCalledTimes(1);
+    // The write repeats the owner check, so a row re-linked since the read stays.
     expect(mocks.memberUpdateMany).toHaveBeenCalledWith({
-      where: { id: BOB_ROLE.memberId, status: "ACTIVE" },
+      where: { id: BOB_ROLE.memberId, status: "ACTIVE", userId: "user_bob" },
       data: { status: "REMOVED" },
     });
     expect(auditActions()).toEqual([
@@ -1150,7 +1169,7 @@ describe("delete a person from Users & roles", () => {
     mocks.listActiveAccessMemberships.mockResolvedValue([a, b, c]);
     // B was removed by someone else between the read and this write.
     mocks.memberFindFirst.mockImplementation(async ({ where }: { where: { id?: string } }) =>
-      where.id === b.memberId ? null : { id: where.id, role: "ADMIN", email: "bob@example.com" }
+      where.id === b.memberId ? null : { id: where.id, role: "ADMIN", email: "bob@example.com", userId: "user_bob" }
     );
 
     const result = await actions.deletePersonAccessAction({ userId: "user_bob", confirmed: true });
@@ -1182,7 +1201,7 @@ describe("delete a person from Users & roles", () => {
     expect(failed.success === false && failed.error).toMatch(/Clerk is not configured\. Nothing was changed\. Try again\./);
   });
 
-  it("records a role whose removal committed before an error and carries on with the rest", async () => {
+  it("counts and audits a removal that committed even when its activity write fails", async () => {
     mocks.getAccessAccount.mockResolvedValue({ ...BOB, role: null, mcpAdmin: false });
     mocks.eventFindUnique.mockImplementation(async ({ where }: { where: { id: string } }) => ({
       id: where.id,
@@ -1194,20 +1213,88 @@ describe("delete a person from Users & roles", () => {
     mocks.listActiveAccessMemberships.mockResolvedValue([first, second]);
     mocks.memberUpdateMany.mockResolvedValue({ count: 1 });
     // The first role's activity write fails after its soft-remove committed.
+    // removeEventTeamMember still reports the committed removal, so nothing
+    // has to infer it from the row's status (which can't tell who removed it).
     mocks.recordActivity.mockRejectedValueOnce(new Error("activity store down"));
-    mocks.memberFindUnique.mockResolvedValue({ status: "REMOVED" });
 
     const result = await actions.deletePersonAccessAction({ userId: "user_bob", confirmed: true });
 
     expect(result).toMatchObject({ success: true });
     expect(result.success && result.message).toMatch(/2 event roles/);
-    expect(mocks.memberFindUnique).toHaveBeenCalledWith({
-      where: { id: first.memberId },
-      select: { status: true },
-    });
+    expect(mocks.memberFindUnique).not.toHaveBeenCalled();
     expect(mocks.memberUpdateMany).toHaveBeenCalledTimes(2);
     expect(auditActions()).toEqual(["EVENT_MEMBER_REMOVED", "EVENT_MEMBER_REMOVED"]);
     expect(mocks.revalidatePath).toHaveBeenCalledWith("/organizer/events/evt_a/projects/team");
+  });
+
+  it("stops without counting or auditing a removal it can't confirm, even if the row now reads as removed", async () => {
+    mocks.getAccessAccount.mockResolvedValue({ ...BOB, role: null, mcpAdmin: false });
+    mocks.eventFindUnique.mockImplementation(async ({ where }: { where: { id: string } }) => ({
+      id: where.id,
+      name: `Event ${where.id}`,
+      slug: where.id,
+    }));
+    const first = activeMembership("evt_a", "bob@example.com", "user_bob");
+    const second = activeMembership("evt_b", "bob@example.com", "user_bob");
+    mocks.listActiveAccessMemberships.mockResolvedValue([first, second]);
+    // The write throws; another admin's removal makes the row read REMOVED.
+    mocks.memberUpdateMany.mockRejectedValueOnce(new Error("connection reset"));
+    mocks.memberFindUnique.mockResolvedValue({ status: "REMOVED" });
+
+    const result = await actions.deletePersonAccessAction({ userId: "user_bob", confirmed: true });
+
+    expect(result.success).toBe(false);
+    expect(!result.success && result.error).toMatch(/couldn't be confirmed/);
+    expect(!result.success && result.error).not.toMatch(/connection reset/);
+    expect(auditActions()).toEqual([]);
+    expect(mocks.memberUpdateMany).toHaveBeenCalledTimes(1);
+  });
+
+  it("leaves an invitation role in place when it was linked to an account after the read", async () => {
+    mocks.eventFindUnique.mockImplementation(async ({ where }: { where: { id: string } }) => ({
+      id: where.id,
+      name: `Event ${where.id}`,
+      slug: where.id,
+    }));
+    const invite = activeMembership("evt_a", "jennifer@example.org", null);
+    mocks.listActiveAccessMemberships.mockResolvedValue([invite]);
+    // The invitee signed in between the read and the removal.
+    mocks.memberFindFirst.mockImplementation(async ({ where }: { where: { id?: string } }) => ({
+      id: where.id,
+      role: "ADMIN",
+      email: "jennifer@example.org",
+      userId: "user_jennifer",
+    }));
+
+    const result = await actions.deletePersonAccessAction({
+      userId: null,
+      emails: ["jennifer@example.org"],
+      confirmed: true,
+    });
+
+    expect(result).toMatchObject({ success: true });
+    expect(removedIds()).toEqual([]);
+    expect(auditActions()).toEqual([]);
+    expect(result.success && result.message).toMatch(
+      /Left in place: the Event evt_a role addressed to jennifer@example\.org, which is linked to another account/
+    );
+  });
+
+  it("accepts an invitation row whose many case variants collapse to one address", async () => {
+    const invite = activeMembership("evt_a", "jo@example.org", null);
+    mocks.listActiveAccessMemberships.mockResolvedValue([invite]);
+    const variants = Array.from({ length: 60 }, (_, i) =>
+      [..."jo@example.org"].map((c, j) => ((i >> j) & 1 ? c.toUpperCase() : c)).join("")
+    );
+
+    const result = await actions.deletePersonAccessAction({ userId: null, emails: variants, confirmed: true });
+
+    expect(result).toMatchObject({ success: true });
+    expect(removedIds()).toEqual([invite.memberId]);
+    // Still bounded: more than 50 distinct addresses is refused.
+    const many = Array.from({ length: 51 }, (_, i) => `person${i}@example.org`);
+    const refused = await actions.deletePersonAccessAction({ userId: null, emails: many, confirmed: true });
+    expect(refused.success).toBe(false);
   });
 
   it("doesn't audit or report a site-admin revocation another admin already made", async () => {
@@ -1239,6 +1326,24 @@ describe("delete a person from Users & roles", () => {
     expect(result.success).toBe(false);
     expect(result.success === false && result.error).toMatch(/Couldn't remove site admin/);
     expect(result.success === false && result.error).toMatch(/Already removed: MCP access\./);
+  });
+
+  it("says site admin was removed then restored, never 'Nothing was changed', when MCP was already off", async () => {
+    mocks.getAccessAccount.mockResolvedValue({ ...BOB, role: "admin", mcpAdmin: false });
+    mocks.setUserMcpAdmin.mockResolvedValue({
+      ok: true,
+      account: { ...BOB, role: "admin", mcpAdmin: false },
+      previousRole: "admin",
+      previousMcpAdmin: false,
+    });
+
+    const result = await actions.deletePersonAccessAction({ userId: "user_bob", confirmed: true });
+
+    expect(result.success).toBe(false);
+    const error = result.success === false ? result.error : "";
+    expect(error).toMatch(/Site admin was removed, then another admin restored it\./);
+    expect(error).not.toMatch(/Nothing was changed/);
+    expect(auditActions()).toEqual(["SITE_ADMIN_REVOKED"]);
   });
 
   it("ignores emails sent with an account, so a long or odd list can't block it", async () => {

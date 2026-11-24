@@ -10,6 +10,7 @@ import type { FormEvent } from "react";
 import { useRouter } from "next/navigation";
 import {
   ACCESS_EVENT_ROLE_LABELS,
+  accessEmailKey,
   hasAnyAccess,
   type AccessMembership,
   type AccessPersonRow,
@@ -87,21 +88,32 @@ export function UsersAndRolesClient({
 
   const busy = busyKey !== null;
 
-  async function runSearch(value: string): Promise<void> {
+  /** True when the results now reflect the server. */
+  async function runSearch(value: string): Promise<boolean> {
     setSearching(true);
     try {
       const result = await searchAccessAction(value);
       if (!result.success) {
         setError(result.error);
-        return;
+        return false;
       }
       setResults(result.rows);
       setSearchedFor(value.trim());
+      return true;
     } catch {
       setError("Search failed. Try again.");
+      return false;
     } finally {
       setSearching(false);
     }
+  }
+
+  /**
+   * Re-run the current search after a write. If that fails, drop the old
+   * results rather than show access the write already changed.
+   */
+  async function refreshSearch(): Promise<void> {
+    if (searchedFor && !(await runSearch(searchedFor))) setResults(null);
   }
 
   async function runWrite(
@@ -122,7 +134,7 @@ export function UsersAndRolesClient({
         // if that refresh search fails.
         if (options.refreshOnFailure) {
           setPending(null);
-          if (searchedFor) await runSearch(searchedFor);
+          await refreshSearch();
           setError(result.error);
           startRefresh(() => router.refresh());
         }
@@ -131,7 +143,7 @@ export function UsersAndRolesClient({
       setMessage(result.message);
       setPending(null);
       setEditingKey(null);
-      if (searchedFor) await runSearch(searchedFor);
+      await refreshSearch();
       startRefresh(() => router.refresh());
       return true;
     } catch {
@@ -217,9 +229,11 @@ export function UsersAndRolesClient({
                   userId: row.userId,
                   // Only an invitation-only row is identified by its emails;
                   // an account's roles are read on the server.
+                  // The keys the row is grouped by, so case variants of
+                  // one address are sent once.
                   emails: row.userId
                     ? undefined
-                    : [...new Set(row.memberships.map((membership) => membership.email))],
+                    : [...new Set(row.memberships.map((membership) => accessEmailKey(membership.email)))],
                   confirmed: true,
                 }),
               { refreshOnFailure: true }

@@ -18,6 +18,7 @@
 
 import { prisma } from "@/lib/db";
 import { recordActivity } from "@/lib/activity-write-server";
+import { logError } from "@/lib/logger";
 import { ACTIVITY_EVENT_NAMES } from "@/lib/activity-write";
 import { EVENT_MEMBER_ROLES, isEventMemberRole } from "@/lib/authz";
 import {
@@ -111,10 +112,18 @@ export async function removeEventTeamMember(params: {
   email: string;
   actorId: string;
   memberId?: string;
+  /**
+   * With memberId: the account the row must still be linked to (null for an
+   * unlinked invitation). A row linked to someone else since the caller read
+   * it is left in place and reported as `ownerChanged`.
+   */
+  expectedUserId?: string | null;
 }): Promise<
   | {
       ok: true;
       removed: boolean;
+      /** The row is now linked to a different account; nothing was removed. */
+      ownerChanged?: true;
       memberId: string | null;
       /** The removed row's stored email when found, else the email given. */
       email: string;
@@ -132,15 +141,33 @@ export async function removeEventTeamMember(params: {
   if (params.memberId) {
     const row = await prisma.eventMember.findFirst({
       where: { id: params.memberId, eventId: event.id, status: "ACTIVE" },
-      select: { id: true, role: true, email: true },
+      select: { id: true, role: true, email: true, userId: true },
     });
     // The row is chosen by id, so record and report its own address, never
     // whatever email the caller sent with the id.
     if (row?.email) email = row.email;
+    const ownerCheck = params.expectedUserId !== undefined;
+    if (row && ownerCheck && row.userId !== params.expectedUserId) {
+      return {
+        ok: true,
+        removed: false,
+        ownerChanged: true,
+        memberId: row.id,
+        email: email.trim(),
+        previousRole: row.role,
+        event,
+      };
+    }
     existing = row ? { id: row.id, role: row.role } : null;
     const result = existing
       ? await prisma.eventMember.updateMany({
-          where: { id: existing.id, status: "ACTIVE" },
+          // The owner check repeats in the write, so a link that lands
+          // between the read and the write still leaves the row alone.
+          where: {
+            id: existing.id,
+            status: "ACTIVE",
+            ...(ownerCheck ? { userId: params.expectedUserId } : {}),
+          },
           data: { status: "REMOVED" },
         })
       : { count: 0 };
@@ -159,14 +186,20 @@ export async function removeEventTeamMember(params: {
   }
 
   if (removed) {
-    await recordActivity({
-      eventId: event.id,
-      name: ACTIVITY_EVENT_NAMES.projectTeamMemberRemoved,
-      summary: `${email.trim()} removed from the team`,
-      fields: { email: email.trim() },
-      actorType: "HUMAN",
-      actorId: params.actorId,
-    });
+    // The removal has committed. An activity-log failure must not hide that
+    // from the caller, which audits and counts only removals it committed.
+    try {
+      await recordActivity({
+        eventId: event.id,
+        name: ACTIVITY_EVENT_NAMES.projectTeamMemberRemoved,
+        summary: `${email.trim()} removed from the team`,
+        fields: { email: email.trim() },
+        actorType: "HUMAN",
+        actorId: params.actorId,
+      });
+    } catch (error) {
+      logError("Team member removal activity write failed", error, { scope: "event-team" });
+    }
   }
 
   return {
