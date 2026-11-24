@@ -79,12 +79,13 @@ const COMPLIANCE = 'src/app/(admin)/organizer/compliance';
 const LEGAL = 'src/app/(admin)/organizer/legal';
 const SUPPORT = 'src/app/(admin)/organizer/support';
 const SEARCH = 'src/app/(admin)/organizer/search';
+const HEALTH = 'src/app/(admin)/organizer/health';
 
 /**
  * Site-wide trees this PR ports. `events/[slug]` is part 4 and is absent.
  * Grows one tree at a time.
  */
-const TREES = [ADMIN, VENUES, REVIEWS, BUGS, ORG, COMPLIANCE, LEGAL, SUPPORT, SEARCH];
+const TREES = [ADMIN, VENUES, REVIEWS, BUGS, ORG, COMPLIANCE, LEGAL, SUPPORT, SEARCH, HEALTH];
 
 /**
  * Files whose `requireAdmin()` calls this PR replaced. Every exported
@@ -120,6 +121,7 @@ const PORTED_FILES = [
   `${LEGAL}/page.tsx`,
   `${SUPPORT}/sponsors/actions.ts`,
   `${SEARCH}/page.tsx`,
+  `${HEALTH}/page.tsx`,
 ];
 
 /**
@@ -134,6 +136,7 @@ const COMPLIANCE_ACTIONS = `${COMPLIANCE}/data-requests/actions.ts`;
 const LEGAL_ACTIONS = `${LEGAL}/actions.ts`;
 const SUPPORT_ACTIONS = `${SUPPORT}/sponsors/actions.ts`;
 const SEARCH_PAGE = `${SEARCH}/page.tsx`;
+const HEALTH_PAGE = `${HEALTH}/page.tsx`;
 
 /**
  * Exports that never called `requireAdmin()`. The checker does not follow
@@ -345,6 +348,7 @@ describe('authz part 5 guard position (#375)', () => {
       LEGAL,
       SUPPORT,
       SEARCH,
+      HEALTH,
     ]);
     const files = treeFiles();
     expect(files.length).toBeGreaterThan(0);
@@ -692,6 +696,20 @@ export async function saveThing() {
     expect(result.fatal).toEqual([]);
     // Pages are not 'use server' modules, so the action checker does not
     // see them. The export catalog above is what names this function.
+    expect(result.actions).toEqual([]);
+  });
+
+  test('dropping the guard from OrganizerHealthPage names that export', () => {
+    const source = read(HEALTH_PAGE);
+    expect(unguardedExports(source, HEALTH_PAGE)).toEqual([]);
+    const mutated = replaceExport(source, 'OrganizerHealthPage', (body) =>
+      body.replace(/await requireSiteAdmin\(\);\n/, ''),
+    );
+    assertParses(mutated, ts.ScriptKind.TSX);
+    const violations = unguardedExports(mutated, HEALTH_PAGE);
+    expect(violations.join('\n')).toMatch(/OrganizerHealthPage/);
+    const result = analyzeSource(HEALTH_PAGE, mutated);
+    expect(result.fatal).toEqual([]);
     expect(result.actions).toEqual([]);
   });
 });
