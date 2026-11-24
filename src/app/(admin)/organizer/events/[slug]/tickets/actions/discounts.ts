@@ -5,7 +5,7 @@
  * SPDX-License-Identifier: AGPL-3.0-or-later
  */
 import { prisma } from "@/lib/db";
-import { requireAdmin } from "@/lib/auth";
+import { requireEventPermission, requireSiteAdmin } from "@/lib/event-permission";
 import { log, revalidateEventTickets } from "./_shared";
 
 interface CreateDiscountCodeInput {
@@ -19,7 +19,7 @@ interface CreateDiscountCodeInput {
 
 export async function createDiscountCode(input: CreateDiscountCodeInput) {
   try {
-    const actorId = await requireAdmin();
+    const actorId = await requireEventPermission('event:manage', { eventId: input.eventId });
 
     if (!input.code || input.code.trim().length === 0) {
       return { error: 'Discount code is required' };
@@ -98,7 +98,7 @@ export async function createDiscountCode(input: CreateDiscountCodeInput) {
 
 export async function deleteDiscountCode(discountCodeId: string) {
   try {
-    const actorId = await requireAdmin();
+    const actorId = await requireSiteAdmin();
 
     const discountCode = await prisma.discountCode.findUnique({
       where: { id: discountCodeId },
