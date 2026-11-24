@@ -5,7 +5,7 @@
  */
 
 import { createLogger } from "@/lib/logger";
-import { requireAdmin } from '@/lib/auth';
+import { requireEventPermission } from '@/lib/event-permission';
 import { prisma } from '@/lib/db';
 import type { EventFormat, EventStatus, EventType } from '@prisma/client';
 import {
@@ -38,8 +38,9 @@ const EVENT_FORMATS: EventFormat[] = ['IN_PERSON', 'VIRTUAL', 'HYBRID'];
 
 export async function createEvent(input: CreateEventInput): Promise<CreateEventResult> {
   try {
-    // Verify admin access
-    await requireAdmin();
+    // The slug is already on the input. The event does not exist yet, so
+    // there is no event id to pass.
+    await requireEventPermission('event:manage', { eventSlug: input.slug });
 
     // Validate input
     if (!input.name || !input.slug) {

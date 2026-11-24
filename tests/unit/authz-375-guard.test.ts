@@ -80,12 +80,26 @@ const LEGAL = 'src/app/(admin)/organizer/legal';
 const SUPPORT = 'src/app/(admin)/organizer/support';
 const SEARCH = 'src/app/(admin)/organizer/search';
 const HEALTH = 'src/app/(admin)/organizer/health';
+const EVENTS_NEW = 'src/app/(admin)/organizer/events/new';
 
 /**
- * Site-wide trees this PR ports. `events/[slug]` is part 4 and is absent.
- * Grows one tree at a time.
+ * Site-wide trees this PR ports. `events/[slug]` is part 4 (#374, unmerged
+ * on this base) and is absent. `events/new` is the only events path this
+ * PR ports; the parent `events/` directory still contains `[slug]`.
  */
-const TREES = [ADMIN, VENUES, REVIEWS, BUGS, ORG, COMPLIANCE, LEGAL, SUPPORT, SEARCH, HEALTH];
+const TREES = [
+  ADMIN,
+  VENUES,
+  REVIEWS,
+  BUGS,
+  ORG,
+  COMPLIANCE,
+  LEGAL,
+  SUPPORT,
+  SEARCH,
+  HEALTH,
+  EVENTS_NEW,
+];
 
 /**
  * Files whose `requireAdmin()` calls this PR replaced. Every exported
@@ -122,6 +136,7 @@ const PORTED_FILES = [
   `${SUPPORT}/sponsors/actions.ts`,
   `${SEARCH}/page.tsx`,
   `${HEALTH}/page.tsx`,
+  `${EVENTS_NEW}/actions.ts`,
 ];
 
 /**
@@ -137,6 +152,7 @@ const LEGAL_ACTIONS = `${LEGAL}/actions.ts`;
 const SUPPORT_ACTIONS = `${SUPPORT}/sponsors/actions.ts`;
 const SEARCH_PAGE = `${SEARCH}/page.tsx`;
 const HEALTH_PAGE = `${HEALTH}/page.tsx`;
+const EVENTS_NEW_ACTIONS = `${EVENTS_NEW}/actions.ts`;
 
 /**
  * Exports that never called `requireAdmin()`. The checker does not follow
@@ -182,6 +198,11 @@ const GUARD_OVERRIDES: Record<string, Record<string, GuardRecord>> = {
   [SUPPORT_ACTIONS]: {
     assignUnroutedInboundAction: refGuard(
       String.raw`await requireEventPermission\(\s*'event:manage'\s*,\s*\{\s*eventId:\s*destinationEventId\s*\}\s*\)`,
+    ),
+  },
+  [EVENTS_NEW_ACTIONS]: {
+    createEvent: refGuard(
+      String.raw`await requireEventPermission\(\s*'event:manage'\s*,\s*\{\s*eventSlug:\s*input\.slug\s*\}\s*\)`,
     ),
   },
 };
@@ -349,6 +370,7 @@ describe('authz part 5 guard position (#375)', () => {
       SUPPORT,
       SEARCH,
       HEALTH,
+      EVENTS_NEW,
     ]);
     const files = treeFiles();
     expect(files.length).toBeGreaterThan(0);
@@ -711,5 +733,22 @@ export async function saveThing() {
     const result = analyzeSource(HEALTH_PAGE, mutated);
     expect(result.fatal).toEqual([]);
     expect(result.actions).toEqual([]);
+  });
+
+  test('dropping the guard from createEvent names that export', () => {
+    const source = read(EVENTS_NEW_ACTIONS);
+    expect(unguardedExports(source, EVENTS_NEW_ACTIONS)).toEqual([]);
+    const mutated = replaceExport(source, 'createEvent', (body) =>
+      body.replace(
+        /await requireEventPermission\('event:manage', \{ eventSlug: input\.slug \}\);\n/,
+        '',
+      ),
+    );
+    assertParses(mutated);
+    const violations = unguardedExports(mutated, EVENTS_NEW_ACTIONS);
+    expect(violations.join('\n')).toMatch(/createEvent/);
+    const result = analyzeSource(EVENTS_NEW_ACTIONS, mutated);
+    expect(result.fatal).toEqual([]);
+    expect(result.violations.map((item) => item.function)).toEqual(['createEvent']);
   });
 });
