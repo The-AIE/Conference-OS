@@ -142,20 +142,35 @@ async function shadowDatabaseUrl(databaseUrl: string): Promise<string> {
   if (!port) {
     throw new Error("harness database URL has no port");
   }
-  const createdb = join(postgresBindir(), "createdb");
+  const bindir = postgresBindir();
+  const common = [
+    "-h",
+    "127.0.0.1",
+    "-p",
+    port,
+    "-U",
+    "postgres",
+    "--no-password",
+  ];
+  const env = childEnv(databaseUrl, databaseUrl, "/dev/null");
+  // The harness cluster is new each run. Drop first so a second call in the
+  // same server (this file calls this twice) does not fail createdb with
+  // "already exists" and turn a green diff into a false gate failure.
+  const dropped = await runCommand(
+    join(bindir, "dropdb"),
+    ["--if-exists", ...common, SHADOW_DATABASE],
+    env,
+    30_000,
+  );
+  if (dropped.timedOut || dropped.code !== 0) {
+    throw new Error(
+      `dropping ${SHADOW_DATABASE} failed (code ${dropped.code}): ${dropped.stdout}\n${dropped.stderr}`,
+    );
+  }
   const created = await runCommand(
-    createdb,
-    [
-      "-h",
-      "127.0.0.1",
-      "-p",
-      port,
-      "-U",
-      "postgres",
-      "--no-password",
-      SHADOW_DATABASE,
-    ],
-    childEnv(databaseUrl, databaseUrl, "/dev/null"),
+    join(bindir, "createdb"),
+    [...common, SHADOW_DATABASE],
+    env,
     30_000,
   );
   if (created.timedOut || created.code !== 0) {
@@ -192,6 +207,14 @@ describeWithPostgres("migration ledger alignment (#380)", (getDb) => {
     expect(result.timedOut, output).toBe(false);
     expect(result.code, output).toBe(0);
     expect(output).toMatch(/No difference detected/);
+  });
+
+  it("recreates the shadow database when that name already exists", async () => {
+    const db = getDb();
+    const first = await shadowDatabaseUrl(db.databaseUrl);
+    const second = await shadowDatabaseUrl(db.databaseUrl);
+    expect(second).toBe(first);
+    expect(new URL(second).pathname).toBe(`/${SHADOW_DATABASE}`);
   });
 
   it("ScholarshipApplication.homeState is nullable text after migrate deploy", async () => {

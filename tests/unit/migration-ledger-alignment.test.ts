@@ -6,6 +6,13 @@
  * read from disk at test time and compared to literals checked in from
  * ata-events-site at ATA_EVENTS_SITE_SHA. An unreadable migrations directory
  * or a missing migration.sql fails the test. Nothing here is skipped.
+ *
+ * Known limit: Prisma records migrations by directory name. A database that
+ * already applied 20261114213200_volunteer_interest_program or
+ * 20261114213300_volunteer_same_event_constraints will treat the renamed
+ * directories as pending and re-apply that SQL. #380 states those names were
+ * applied only to throwaway CI databases; the live databases recorded the
+ * destination names. This test does not rewrite a _prisma_migrations row.
  */
 import { createHash } from 'node:crypto';
 import { readdirSync, readFileSync } from 'node:fs';
