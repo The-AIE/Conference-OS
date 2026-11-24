@@ -23,6 +23,7 @@ describe('public schedule page gate', () => {
   it('renders the coming-soon state without serializing draft sessions', async () => {
     mocks.eventFindUnique.mockResolvedValue({
       name: 'Test Event',
+      status: 'PUBLISHED',
       scheduleStatus: 'DRAFT',
       timezone: 'America/New_York',
       tracks: [{
@@ -35,10 +36,15 @@ describe('public schedule page gate', () => {
     const result = (await SchedulePage({ params })) as ReactElement<{
       eventName: string;
       eventSlug: string;
+      status: string;
     }>;
 
     expect(result.type).toBe(ScheduleComingSoon);
-    expect(result.props).toEqual({ eventName: 'Test Event', eventSlug: 'test-event' });
+    expect(result.props).toEqual({
+      eventName: 'Test Event',
+      eventSlug: 'test-event',
+      status: 'PUBLISHED',
+    });
   });
 
   it.each([null, 'PUBLISHED'] as const)('renders the schedule for %s state', async (status) => {

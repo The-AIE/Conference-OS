@@ -139,17 +139,28 @@ describe("schedule and scholarship pages", () => {
     expect(db.findUnique).toHaveBeenCalledTimes(callsBeforePdf);
   });
 
-  it("offers the announcements link only for the event that has a save-the-date page", () => {
-    const render = (eventSlug: string) =>
+  it("offers the announcements link whenever the event's save-the-date page accepts signups", () => {
+    type ComingSoonStatus = Parameters<typeof ScheduleComingSoon>[0]["status"];
+    const render = (status: ComingSoonStatus) =>
       renderToStaticMarkup(
         React.createElement(ScheduleComingSoon, {
           eventName: "Example Conf",
-          eventSlug,
+          eventSlug: "example-conf",
+          status,
         }),
       );
-    expect(render("example-conf")).not.toContain("/save-the-date");
-    expect(render("all-things-ai-2027")).toContain("/save-the-date");
-    expect(render("all-things-ai-2027")).not.toContain("#program");
+    for (const status of ["DRAFT", "COMING_SOON", "PUBLISHED"] as const) {
+      const html = render(status);
+      expect(html).toContain('href="/events/example-conf/save-the-date"');
+      expect(html).toContain(">Get program announcements<");
+      expect(html).not.toContain("#program");
+    }
+    for (const status of ["CANCELLED", "COMPLETED"] as const) {
+      expect(render(status)).not.toContain("/save-the-date");
+    }
+    // Fail closed when a caller does not supply the status.
+    expect(render(undefined)).not.toContain("/save-the-date");
+    expect(render(null)).not.toContain("/save-the-date");
   });
 
   it("uses the same scholarship copy for every event and announces when closed", async () => {

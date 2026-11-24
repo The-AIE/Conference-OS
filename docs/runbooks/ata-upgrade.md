@@ -220,3 +220,20 @@ sitting in a nonprod environment. Do not run
 `scripts/purge-ata-from-nonprod.ts` against anything that isn't confirmed
 nonprod first; it has its own production-host refusal but double-check by
 hand anyway, per the safety boundaries above.
+
+## 6. Upgrade notes: generic replacements for removed special cases
+
+Each subsection below describes one upstream change that replaced a
+slug- or host-specific branch with a generic rule. Read the relevant notes
+before upgrading past the release that contains them.
+
+### Save-the-date link on the unpublished schedule (#288)
+
+While an event's schedule is unpublished, the schedule, tracks and track
+pages show a "Get program announcements" link to
+`/events/<slug>/save-the-date` for every event whose status is `DRAFT`,
+`COMING_SOON` or `PUBLISHED`. It is hidden for `CANCELLED` and `COMPLETED`
+events, which matches when the save-the-date page accepts signups. The link
+was previously shown for one hard-coded event slug only. No setting needs to
+be applied: after upgrading, the downstream event keeps the link, and every
+other upcoming event gains it.
