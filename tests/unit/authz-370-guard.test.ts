@@ -30,9 +30,13 @@ const PART3 = [
 const VIRTUAL = 'src/app/(admin)/organizer/events/[slug]/virtual';
 const VIRTUAL_ACTIONS = `${VIRTUAL}/actions.ts`;
 const VIRTUAL_CSV = `${VIRTUAL}/csv-import-actions.ts`;
+const ESP = 'src/app/(admin)/organizer/events/[slug]/esp';
+const ESP_ACTIONS = `${ESP}/actions.ts`;
+const ESP_CFP = `${ESP}/actions/cfp-submission-tags.ts`;
+const ESP_PAGE = `${ESP}/page.tsx`;
 
 /** Trees this part has ported. Part 3 is never added. */
-const TREES = [VIRTUAL];
+const TREES = [VIRTUAL, ESP];
 
 const SESSION_REF =
   /await requireEventPermission\(\s*'event:manage'\s*,\s*\{\s*resource:\s*'session'\s*,\s*id:\s*sessionId\s*\}\s*\)/;
@@ -43,6 +47,12 @@ const EVENT_SLUG_PARAM =
   /await requireEventPermission\(\s*'event:manage'\s*,\s*\{\s*eventSlug:\s*slug\s*\}\s*\)/;
 const EVENT_ID_BINDING =
   /await requireEventPermission\(\s*'event:manage'\s*,\s*\{\s*eventId\s*\}\s*\)/;
+const ESP_EVENT_SLUG_CATCH =
+  /await requireEventPermission\(\s*"event:manage"\s*,\s*\{\s*eventSlug\s*\}\s*\)\.catch\(\(\)\s*=>\s*null\)/;
+const ESP_UNDERSCORE_SLUG_CATCH =
+  /await requireEventPermission\(\s*"event:manage"\s*,\s*\{\s*eventSlug:\s*_eventSlug\s*\}\s*\)\.catch\(\(\)\s*=>\s*null\)/;
+const ESP_PAGE_GUARD =
+  /await requireEventPermission\(\s*"event:manage"\s*,\s*\{\s*eventSlug:\s*params\.slug\s*\}\s*\)/;
 
 const VIRTUAL_CATALOG: Record<string, RegExp> = {
   createVirtualSession: SESSION_REF,
@@ -60,9 +70,22 @@ const VIRTUAL_CATALOG: Record<string, RegExp> = {
   commitWebinarRegistrantCsvAction: EVENT_SLUG_PARAM,
 };
 
+const ESP_CATALOG: Record<string, RegExp> = {
+  updateEspConfigAction: ESP_UNDERSCORE_SLUG_CATCH,
+  testBeehiivConnectionAction: ESP_EVENT_SLUG_CATCH,
+  bulkSyncAction: ESP_EVENT_SLUG_CATCH,
+  getBeehiivFieldMappingConfigAction: ESP_EVENT_SLUG_CATCH,
+  saveBeehiivFieldMappingsAction: ESP_EVENT_SLUG_CATCH,
+  getBeehiivSignupRoutingConfigAction: ESP_EVENT_SLUG_CATCH,
+  saveBeehiivSignupRoutingAction: ESP_EVENT_SLUG_CATCH,
+  saveBeehiivCfpSubmissionTagsAction: ESP_EVENT_SLUG_CATCH,
+};
+
 const CATALOGS: Record<string, Record<string, RegExp>> = {
   [VIRTUAL_ACTIONS]: VIRTUAL_CATALOG,
   [VIRTUAL_CSV]: VIRTUAL_CATALOG,
+  [ESP_ACTIONS]: ESP_CATALOG,
+  [ESP_CFP]: ESP_CATALOG,
 };
 
 type Fn = { name: string; body: string };
@@ -403,7 +426,7 @@ const VIRTUAL_CALLS: Array<{
 
 describe('authz part 4 guard position (#370)', () => {
   test('scan roots are the ported part-4 prefixes and never part 3', () => {
-    expect(TREES).toEqual([VIRTUAL]);
+    expect(TREES).toEqual([VIRTUAL, ESP]);
     const files = TREES.flatMap(walk);
     expect(files.length).toBeGreaterThan(0);
     for (const rel of files) {
@@ -489,6 +512,49 @@ describe('authz part 4 guard position (#370)', () => {
     const violations = unguardedExports(mutated, VIRTUAL_CATALOG);
     expect(violations.join('\n')).toMatch(/setVirtualLinkOnlyMode/);
     expect(violations.some((item) => item.startsWith('createVirtualSession'))).toBe(false);
+  });
+
+  test('EspPage guards with the slug already read from params and no earlier data access', () => {
+    const source = read(ESP_PAGE);
+    const fn = exportedFunctionBodies(source).find((item) => item.name === 'EspPage');
+    if (!fn) throw new Error('EspPage missing — cannot evaluate');
+    const guardAt = fn.body.search(ESP_PAGE_GUARD);
+    expect(guardAt).toBeGreaterThan(0);
+    expect(fn.body.slice(0, guardAt)).not.toMatch(/\bprisma\b|\bfetch\s*\(/);
+    const first = firstAwaitStatement(functionBody(fn.body));
+    expect(first).toMatch(/await props\.params/);
+    const second = firstAwaitStatement(fn.body.slice(fn.body.indexOf(first) + first.length));
+    expect(second).toMatch(ESP_PAGE_GUARD);
+  });
+
+  test('dropping the guard from saveBeehiivFieldMappingsAction names that export', () => {
+    const source = read(ESP_ACTIONS);
+    expect(unguardedExports(source, ESP_CATALOG)).toEqual([]);
+    const mutated = replaceExport(source, 'saveBeehiivFieldMappingsAction', (body) =>
+      body.replace(
+        /const adminId = await requireEventPermission\("event:manage", \{ eventSlug \}\)\.catch\(\(\) => null\);\n/,
+        '',
+      ),
+    );
+    assertParses(mutated);
+    const violations = unguardedExports(mutated, ESP_CATALOG);
+    expect(violations.join('\n')).toMatch(/saveBeehiivFieldMappingsAction/);
+    expect(violations.some((item) => item.startsWith('bulkSyncAction'))).toBe(false);
+    expect(violations.some((item) => item.startsWith('saveBeehiivSignupRoutingAction'))).toBe(
+      false,
+    );
+  });
+
+  test('dropping catch-to-null from bulkSyncAction names that export', () => {
+    const source = read(ESP_ACTIONS);
+    const mutated = replaceExport(source, 'bulkSyncAction', (body) =>
+      body.replace(/\.catch\(\(\) => null\)/, ''),
+    );
+    assertParses(mutated);
+    expect(mutated).toMatch(/await requireEventPermission\("event:manage", \{ eventSlug \}\)/);
+    const violations = unguardedExports(mutated, ESP_CATALOG);
+    expect(violations.join('\n')).toMatch(/bulkSyncAction/);
+    expect(violations.some((item) => item.startsWith('testBeehiivConnectionAction'))).toBe(false);
   });
 
   test('stripping the public marker names getWebinarCsvTargetFieldOptions', () => {
