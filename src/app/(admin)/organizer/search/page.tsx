@@ -5,7 +5,7 @@
 
 import type { Metadata } from 'next';
 import Link from 'next/link';
-import { requireAdmin } from '@/lib/auth';
+import { requireSiteAdmin } from '@/lib/event-permission';
 import { prisma } from '@/lib/db';
 
 export const dynamic = 'force-dynamic';
@@ -20,7 +20,7 @@ export const metadata: Metadata = {
  * Keeps PII and drafts strictly inside an event workspace.
  */
 export default async function OrganizerSearchIndexPage() {
-  await requireAdmin();
+  await requireSiteAdmin();
 
   const events = await prisma.event.findMany({
     select: { id: true, name: true, slug: true, status: true, startDate: true },

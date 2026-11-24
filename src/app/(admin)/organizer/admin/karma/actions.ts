@@ -6,7 +6,7 @@
 
 import { createLogger } from "@/lib/logger";
 import { revalidatePath } from 'next/cache';
-import { requireAdmin } from '@/lib/auth';
+import { requireSiteAdmin } from '@/lib/event-permission';
 import { prisma } from '@/lib/db';
 import { seedDefaultKarmaActivities } from '@/lib/karma';
 
@@ -49,7 +49,7 @@ export async function createKarmaActivity(
   input: KarmaActivityInput
 ): Promise<ActionResult> {
   try {
-    await requireAdmin();
+    await requireSiteAdmin();
     const key = normalizeKey(input.key ?? '');
     const label = (input.label ?? '').trim().slice(0, 120);
     const points = parsePoints(input.points);
@@ -90,7 +90,7 @@ export async function updateKarmaActivity(
   input: Partial<KarmaActivityInput> & { isActive?: boolean }
 ): Promise<ActionResult> {
   try {
-    await requireAdmin();
+    await requireSiteAdmin();
     if (!id?.trim()) return { success: false, error: 'Missing activity id' };
 
     const data: {
@@ -136,7 +136,7 @@ export async function updateKarmaActivity(
 
 export async function deleteKarmaActivity(id: string): Promise<ActionResult> {
   try {
-    await requireAdmin();
+    await requireSiteAdmin();
     if (!id?.trim()) return { success: false, error: 'Missing activity id' };
     await prisma.karmaActivity.delete({ where: { id } });
     revalidatePath('/organizer/admin/karma');
@@ -149,7 +149,7 @@ export async function deleteKarmaActivity(id: string): Promise<ActionResult> {
 
 export async function ensureDefaultKarmaActivities(): Promise<ActionResult> {
   try {
-    await requireAdmin();
+    await requireSiteAdmin();
     await seedDefaultKarmaActivities();
     revalidatePath('/organizer/admin/karma');
     return { success: true };

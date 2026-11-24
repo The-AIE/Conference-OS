@@ -7,6 +7,7 @@ import { beforeEach, describe, expect, it, vi } from "vitest";
 
 const mocks = vi.hoisted(() => ({
   requireAdmin: vi.fn(),
+  requireSiteAdmin: vi.fn(),
   upsertSiteIntegrationSettings: vi.fn(),
   seedSiteSettingsFromFingerprintKey: vi.fn(),
   testBeehiivConnection: vi.fn(),
@@ -15,6 +16,12 @@ const mocks = vi.hoisted(() => ({
 
 vi.mock("@/lib/auth", () => ({
   requireAdmin: mocks.requireAdmin,
+}));
+vi.mock("@/lib/event-permission", () => ({
+  requireSiteAdmin: () => {
+    mocks.requireSiteAdmin();
+    return mocks.requireAdmin();
+  },
 }));
 
 vi.mock("@/lib/site-integration-settings", () => ({
@@ -76,6 +83,7 @@ describe("site ESP admin actions (#658)", () => {
       }),
     );
     expect(result).toEqual({ success: false, error: "Unauthorized" });
+    expect(mocks.requireSiteAdmin).toHaveBeenCalledWith();
     expect(mocks.upsertSiteIntegrationSettings).not.toHaveBeenCalled();
   });
 
@@ -90,6 +98,7 @@ describe("site ESP admin actions (#658)", () => {
       }),
     );
     expect(result.success).toBe(true);
+    expect(mocks.requireSiteAdmin).toHaveBeenCalledWith();
     expect(mocks.upsertSiteIntegrationSettings).toHaveBeenCalledWith({
       espEnabled: true,
       espProvider: "BEEHIIV",
@@ -148,6 +157,7 @@ describe("site ESP admin actions (#658)", () => {
     });
 
     const result = await resolveEspDivergenceAction('{"espEnabled":true}');
+    expect(mocks.requireSiteAdmin).toHaveBeenCalledWith();
     expect(result.success).toBe(true);
     expect(mocks.seedSiteSettingsFromFingerprintKey).toHaveBeenCalledWith(
       '{"espEnabled":true}',
@@ -158,6 +168,7 @@ describe("site ESP admin actions (#658)", () => {
     mocks.requireAdmin.mockRejectedValue(new Error("nope"));
     const result = await resolveEspDivergenceAction("any");
     expect(result).toEqual({ success: false, error: "Unauthorized" });
+    expect(mocks.requireSiteAdmin).toHaveBeenCalledWith();
     expect(mocks.seedSiteSettingsFromFingerprintKey).not.toHaveBeenCalled();
   });
 });
