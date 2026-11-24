@@ -92,6 +92,8 @@ const VENDORS = 'src/app/(admin)/organizer/events/[slug]/vendors';
 const VENDORS_ACTIONS = `${VENDORS}/actions.ts`;
 const REVIEWS = 'src/app/(admin)/organizer/events/[slug]/reviews';
 const REVIEWS_ACTIONS = `${REVIEWS}/actions.ts`;
+const OFFSITE = 'src/app/(admin)/organizer/events/[slug]/offsite-events';
+const OFFSITE_ACTIONS = `${OFFSITE}/actions.ts`;
 
 /** Trees this part has ported. Part 3 is never added. */
 const TREES = [
@@ -105,6 +107,7 @@ const TREES = [
   PROJECTS,
   VENDORS,
   REVIEWS,
+  OFFSITE,
 ];
 
 const SESSION_REF =
@@ -210,6 +213,12 @@ const REVIEWS_CATALOG: Record<string, RegExp> = {
   deleteEventReview: EVENT_SLUG_BINDING,
 };
 
+const OFFSITE_CATALOG: Record<string, RegExp> = {
+  createOffsiteEventAction: EVENT_ID_BINDING,
+  updateOffsiteEventAction: EVENT_SLUG_PARAM,
+  deleteOffsiteEventAction: EVENT_SLUG_PARAM,
+};
+
 const MESSAGING_CATALOG: Record<string, RegExp> = {
   sendBroadcast: INPUT_EVENT_ID,
   sendTestBroadcast: INPUT_EVENT_ID,
@@ -229,6 +238,7 @@ const CATALOGS: Record<string, Record<string, GuardRecord>> = {
   [VOLUNTEERS_ACTIONS]: VOLUNTEERS_CATALOG,
   [VENDORS_ACTIONS]: VENDORS_CATALOG,
   [REVIEWS_ACTIONS]: REVIEWS_CATALOG,
+  [OFFSITE_ACTIONS]: OFFSITE_CATALOG,
 };
 
 type Fn = { name: string; body: string };
@@ -581,6 +591,7 @@ describe('authz part 4 guard position (#370)', () => {
       PROJECTS,
       VENDORS,
       REVIEWS,
+      OFFSITE,
     ]);
     const files = TREES.flatMap(walk);
     expect(files.length).toBeGreaterThan(0);
@@ -870,6 +881,27 @@ export async function saveThing() {
     expect(parsed.fatal).toEqual([]);
     expect(parsed.violations.map((violation) => violation.function)).toContain(
       'deleteVolunteerNeedAction',
+    );
+  });
+
+  test('dropping the guard from updateOffsiteEventAction names that export', () => {
+    const source = read(OFFSITE_ACTIONS);
+    expect(unguardedExports(source, OFFSITE_CATALOG)).toEqual([]);
+    const mutated = replaceExport(source, 'updateOffsiteEventAction', (body) =>
+      body.replace(
+        /await requireEventPermission\('event:manage', \{ eventSlug: slug \}\);\n/,
+        '',
+      ),
+    );
+    assertParses(mutated);
+    const violations = unguardedExports(mutated, OFFSITE_CATALOG);
+    expect(violations.join('\n')).toMatch(/updateOffsiteEventAction/);
+    expect(violations.some((item) => item.startsWith('createOffsiteEventAction'))).toBe(false);
+    expect(violations.some((item) => item.startsWith('deleteOffsiteEventAction'))).toBe(false);
+    const parsed = analyzeSource(OFFSITE_ACTIONS, mutated);
+    expect(parsed.fatal).toEqual([]);
+    expect(parsed.violations.map((violation) => violation.function)).toContain(
+      'updateOffsiteEventAction',
     );
   });
 
