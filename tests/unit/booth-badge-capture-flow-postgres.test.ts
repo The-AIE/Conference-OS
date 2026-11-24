@@ -329,57 +329,71 @@ describe.runIf(Boolean(POSTGRES_BIN))("booth badge capture flow (PostgreSQL)", (
     const subject = { eventId, attendeeEmail: ADA.email };
     const blockerLocked = gate();
     const blockerReleased = gate();
-    let blockerPid = 0;
-    const blocker = app.$transaction(async (tx) => {
-      await lockSponsorConsentForWithdrawal(tx, eventId, ADA.email);
-      [{ pid: blockerPid }] = await tx.$queryRaw<{ pid: number }[]>`SELECT pg_backend_pid() AS pid`;
-      blockerLocked.open();
-      await blockerReleased.wait;
-    });
-    await blockerLocked.wait;
-
-    const replay = scan(key);
-    const replayCreatePid = await waitForBlockedBy(observer, blockerPid);
-
     const withdrawalLocked = gate();
     const withdrawalCommit = gate();
+    let blockerPid = 0;
     let withdrawalPid = 0;
-    const violationsBefore = leadKeyViolations();
-    let violationsWhenWithdrawalLocked = -1;
-    const withdrawal = other.$transaction(async (tx) => {
-      await lockSponsorConsentForWithdrawal(tx, eventId, ADA.email);
-      [{ pid: withdrawalPid }] = await tx.$queryRaw<{ pid: number }[]>`SELECT pg_backend_pid() AS pid`;
-      // By the time the withdrawal holds the lock, the replay's create
-      // transaction has already run with consent active and hit the key.
-      violationsWhenWithdrawalLocked = leadKeyViolations();
-      const { withdrawnCount } = await withdrawSponsorDataSharingConsent(tx, subject);
-      expect(withdrawnCount).toBeGreaterThan(0);
-      withdrawalLocked.open();
-      await withdrawalCommit.wait;
-    });
-    // The replay's create transaction and the withdrawal both wait on the blocker.
-    await waitForBlockedBy(observer, blockerPid, 2);
+    const started: Promise<unknown>[] = [];
+    let replay: ReturnType<typeof scan> | undefined;
+    try {
+      const blocker = app.$transaction(async (tx) => {
+        await lockSponsorConsentForWithdrawal(tx, eventId, ADA.email);
+        [{ pid: blockerPid }] = await tx.$queryRaw<{ pid: number }[]>`SELECT pg_backend_pid() AS pid`;
+        blockerLocked.open();
+        await blockerReleased.wait;
+      });
+      started.push(blocker);
+      await blockerLocked.wait;
 
-    // Release the blocker: the replay's create transaction gets the lock,
-    // sees consent still active, hits the unique key and rolls back; then
-    // the withdrawal gets the lock and withdraws, uncommitted.
-    blockerReleased.open();
-    await blocker;
-    await withdrawalLocked.wait;
-    expect(violationsWhenWithdrawalLocked).toBe(violationsBefore + 1);
+      replay = scan(key);
+      started.push(replay);
+      const replayCreatePid = await waitForBlockedBy(observer, blockerPid);
 
-    // The replay's consent re-check is now queued on the withdrawal's lock.
-    await waitForBlockedBy(observer, withdrawalPid);
-    let settled = false;
-    void replay.then(() => {
-      settled = true;
-    });
-    await sleep(100);
-    expect(settled).toBe(false);
-    expect(replayCreatePid).toBeGreaterThan(0);
+      const violationsBefore = leadKeyViolations();
+      let violationsWhenWithdrawalLocked = -1;
+      const withdrawal = other.$transaction(async (tx) => {
+        await lockSponsorConsentForWithdrawal(tx, eventId, ADA.email);
+        [{ pid: withdrawalPid }] = await tx.$queryRaw<{ pid: number }[]>`SELECT pg_backend_pid() AS pid`;
+        // By the time the withdrawal holds the lock, the replay's create
+        // transaction has already run with consent active and hit the key.
+        violationsWhenWithdrawalLocked = leadKeyViolations();
+        const { withdrawnCount } = await withdrawSponsorDataSharingConsent(tx, subject);
+        expect(withdrawnCount).toBeGreaterThan(0);
+        withdrawalLocked.open();
+        await withdrawalCommit.wait;
+      });
+      started.push(withdrawal);
+      // The replay's create transaction and the withdrawal both wait on the blocker.
+      await waitForBlockedBy(observer, blockerPid, 2);
 
-    withdrawalCommit.open();
-    await withdrawal;
+      // Release the blocker: the replay's create transaction gets the lock,
+      // sees consent still active, hits the unique key and rolls back; then
+      // the withdrawal gets the lock and withdraws, uncommitted.
+      blockerReleased.open();
+      await blocker;
+      await withdrawalLocked.wait;
+      expect(violationsWhenWithdrawalLocked).toBe(violationsBefore + 1);
+
+      // The replay's consent re-check is now queued on the withdrawal's lock.
+      await waitForBlockedBy(observer, withdrawalPid);
+      let settled = false;
+      void replay.then(() => {
+        settled = true;
+      });
+      await sleep(100);
+      expect(settled).toBe(false);
+      expect(replayCreatePid).toBeGreaterThan(0);
+
+      withdrawalCommit.open();
+      await withdrawal;
+    } finally {
+      // Open every gate and let every started transaction finish even when a
+      // probe or assertion failed, so no fixture keeps its lock until its
+      // 120s timeout (CodeRabbit r4685552287).
+      blockerReleased.open();
+      withdrawalCommit.open();
+      await Promise.allSettled(started);
+    }
 
     const result = await replay;
     expect(result).toMatchObject({
