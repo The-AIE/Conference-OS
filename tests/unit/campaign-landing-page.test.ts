@@ -49,7 +49,10 @@ const populatedSections = parseCampaignLandingSections({
 
 describe("campaign landing public render (#979)", () => {
   it("documents the public campaign route in middleware", () => {
-    const source = readFileSync(join(process.cwd(), "src/middleware.ts"), "utf8");
+    const source = readFileSync(
+      join(process.cwd(), "src/lib/middleware/routes.ts"),
+      "utf8",
+    );
     expect(source).toContain("/events/:eventSlug/c/:pageSlug");
   });
 
