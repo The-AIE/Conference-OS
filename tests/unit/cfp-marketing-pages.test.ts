@@ -70,7 +70,7 @@ describe('CFP marketing pages wiring (#26 #24 #58)', () => {
   });
 
   it('middleware documents save-the-date and speak public routes', () => {
-    const source = readFileSync(join(root, 'src/middleware.ts'), 'utf8');
+    const source = readFileSync(join(root, 'src/lib/middleware/routes.ts'), 'utf8');
     expect(source).toContain('/events/:eventSlug/save-the-date');
     expect(source).toContain('/events/:eventSlug/speak');
   });

@@ -7,7 +7,7 @@
 import { createLogger } from "@/lib/logger";
 import { revalidatePath } from 'next/cache';
 import type { CrmSubjectKind } from '@prisma/client';
-import { requireAdmin } from '@/lib/auth';
+import { requireEventPermission } from '@/lib/event-permission';
 import { prisma } from '@/lib/db';
 import {
   isValidCrmNoteBody,
@@ -105,7 +105,7 @@ export async function addCrmNoteAction(
   body: string,
 ): Promise<ActionResult> {
   try {
-    const clerkUserId = await requireAdmin();
+    const clerkUserId = await requireEventPermission('event:manage', { eventSlug: slug });
     const event = await resolveEventBySlug(slug);
     if (!event) return { success: false, error: 'Event not found' };
 
@@ -154,7 +154,7 @@ export async function deleteCrmNoteAction(
   noteId: string,
 ): Promise<ActionResult> {
   try {
-    await requireAdmin();
+    await requireEventPermission('event:manage', { eventSlug: slug });
     const event = await resolveEventBySlug(slug);
     if (!event) return { success: false, error: 'Event not found' };
 
@@ -197,7 +197,7 @@ export async function addCrmTaskAction(
   dueAtIso?: string | null,
 ): Promise<ActionResult> {
   try {
-    const clerkUserId = await requireAdmin();
+    const clerkUserId = await requireEventPermission('event:manage', { eventSlug: slug });
     const event = await resolveEventBySlug(slug);
     if (!event) return { success: false, error: 'Event not found' };
 
@@ -256,7 +256,7 @@ export async function completeCrmTaskAction(
   completed: boolean,
 ): Promise<ActionResult> {
   try {
-    const clerkUserId = await requireAdmin();
+    const clerkUserId = await requireEventPermission('event:manage', { eventSlug: slug });
     const event = await resolveEventBySlug(slug);
     if (!event) return { success: false, error: 'Event not found' };
 
@@ -313,7 +313,7 @@ export async function deleteCrmTaskAction(
   taskId: string,
 ): Promise<ActionResult> {
   try {
-    await requireAdmin();
+    await requireEventPermission('event:manage', { eventSlug: slug });
     const event = await resolveEventBySlug(slug);
     if (!event) return { success: false, error: 'Event not found' };
 
@@ -355,7 +355,7 @@ export async function assignCrmTagAction(
   tagName: string,
 ): Promise<ActionResult> {
   try {
-    const clerkUserId = await requireAdmin();
+    const clerkUserId = await requireEventPermission('event:manage', { eventSlug: slug });
     const event = await resolveEventBySlug(slug);
     if (!event) return { success: false, error: 'Event not found' };
 
@@ -417,7 +417,7 @@ export async function removeCrmTagAction(
   assignmentId: string,
 ): Promise<ActionResult> {
   try {
-    const clerkUserId = await requireAdmin();
+    const clerkUserId = await requireEventPermission('event:manage', { eventSlug: slug });
     const event = await resolveEventBySlug(slug);
     if (!event) return { success: false, error: 'Event not found' };
 
@@ -473,7 +473,7 @@ export async function setPipelineStageAction(
   transitionRequestId?: string,
 ): Promise<ActionResult> {
   try {
-    const clerkUserId = await requireAdmin();
+    const clerkUserId = await requireEventPermission('event:manage', { eventSlug: slug });
     const event = await resolveEventBySlug(slug);
     if (!event) return { success: false, error: 'Event not found' };
 
@@ -545,7 +545,7 @@ export async function previewProspectCsvAction(
   | { success: false; error: string }
 > {
   try {
-    await requireAdmin();
+    await requireEventPermission('event:manage', { eventSlug: slug });
     if (typeof csvText !== 'string' || csvText.length > MAX_PROSPECT_CSV_CHARS) {
       return { success: false, error: 'CSV too large or invalid' };
     }
@@ -624,7 +624,7 @@ export async function applyProspectCsvAction(
   | { success: false; error: string }
 > {
   try {
-    await requireAdmin();
+    await requireEventPermission('event:manage', { eventSlug: slug });
     if (typeof csvText !== 'string' || csvText.length > MAX_PROSPECT_CSV_CHARS) {
       return { success: false, error: 'CSV too large or invalid' };
     }
@@ -813,7 +813,7 @@ export async function acceptCrmContactCollisionAction(
   expectedSnapshotFingerprint?: string | null,
 ): Promise<ActionResult> {
   try {
-    const userId = await requireAdmin();
+    const userId = await requireEventPermission('event:manage', { eventSlug: slug });
     const event = await resolveEventBySlug(slug);
     if (!event) return { success: false, error: 'Event not found' };
     if (!collisionId || typeof collisionId !== 'string') {
@@ -862,7 +862,7 @@ export async function rejectCrmContactCollisionAction(
   expectedSnapshotFingerprint?: string | null,
 ): Promise<ActionResult> {
   try {
-    const userId = await requireAdmin();
+    const userId = await requireEventPermission('event:manage', { eventSlug: slug });
     const event = await resolveEventBySlug(slug);
     if (!event) return { success: false, error: 'Event not found' };
     if (!collisionId || typeof collisionId !== 'string') {
@@ -902,7 +902,7 @@ export async function skipCrmContactCollisionAction(
   expectedSnapshotFingerprint?: string | null,
 ): Promise<ActionResult> {
   try {
-    const userId = await requireAdmin();
+    const userId = await requireEventPermission('event:manage', { eventSlug: slug });
     const event = await resolveEventBySlug(slug);
     if (!event) return { success: false, error: 'Event not found' };
     if (!collisionId || typeof collisionId !== 'string') {
@@ -972,7 +972,7 @@ export async function listCrmContactCollisionsAction(
   | { success: false; error: string }
 > {
   try {
-    await requireAdmin();
+    await requireEventPermission('event:manage', { eventSlug: slug });
     const event = await resolveEventBySlug(slug);
     if (!event) return { success: false, error: 'Event not found' };
     const organizationId = await getSiteOrganizationId();
@@ -1046,7 +1046,7 @@ export async function reEnrichCrmContactAction(
   subjectId?: string,
 ): Promise<ActionResult> {
   try {
-    await requireAdmin();
+    await requireEventPermission('event:manage', { eventSlug: slug });
     const event = await resolveEventBySlug(slug);
     if (!event) return { success: false, error: 'Event not found' };
 
@@ -1107,7 +1107,7 @@ export async function createCrmDeliverableAction(
   }
 ): Promise<ActionResult> {
   try {
-    await requireAdmin();
+    await requireEventPermission('event:manage', { eventSlug: slug });
     if (!isCrmSubjectKind(input.subjectKind)) {
       return { success: false, error: 'Invalid subject kind' };
     }
@@ -1149,7 +1149,7 @@ export async function setCrmDeliverableStatusAction(
   status: string
 ): Promise<ActionResult> {
   try {
-    await requireAdmin();
+    await requireEventPermission('event:manage', { eventSlug: slug });
     const allowed = ['PENDING', 'RECEIVED', 'WAIVED', 'OVERDUE'] as const;
     if (!(allowed as readonly string[]).includes(status)) {
       return { success: false, error: 'Invalid status' };
@@ -1180,7 +1180,7 @@ export async function applySpeakerPackTemplateAction(
   subjectId: string
 ): Promise<ActionResult> {
   try {
-    await requireAdmin();
+    await requireEventPermission('event:manage', { eventSlug: slug });
     if (!isCrmSubjectKind(subjectKind)) {
       return { success: false, error: 'Invalid subject kind' };
     }
@@ -1243,7 +1243,7 @@ export async function generateSponsorDeliverablesAction(
   eventSponsorId: string
 ): Promise<ActionResult> {
   try {
-    await requireAdmin();
+    await requireEventPermission('event:manage', { eventSlug: slug });
     const event = await prisma.event.findUnique({
       where: { slug },
       select: { id: true },

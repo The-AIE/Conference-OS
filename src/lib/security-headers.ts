@@ -3,6 +3,8 @@
  * SPDX-License-Identifier: AGPL-3.0-or-later
  */
 
+import { parseFragment } from "parse5";
+import type { DefaultTreeAdapterTypes, ParserError } from "parse5";
 import { parseMetaCapiGatewayHosts } from "./meta-capi-gateway";
 
 /**
@@ -217,31 +219,6 @@ export function createCspNonce(): string {
 }
 
 /**
- * Best-effort: stamp `nonce="…"` on bare `<script>` tags in organizer-provided
- * custom head HTML so first-party snippets still execute under nonce CSP.
- *
- * Residual gaps (document in #505 PR, not silent):
- * - Does not rewrite event-handler attributes (`onclick=…`) or javascript: URLs.
- * - Scripts that the organizer injects later without inheriting the nonce chain
- *   (and without `strict-dynamic` parentage) will be blocked.
- * - Non-script third-party widgets may need host allowlist updates separately.
- */
-export function injectScriptNonces(html: string, nonce: string): string {
-  if (!html || !nonce) return html;
-  // Nonces are base64 from createCspNonce(); still strip attribute-breaking chars.
-  const safe = nonce.replace(/[^A-Za-z0-9+/=_-]/g, "");
-  if (!safe) return html;
-  // Skip tags that already declare a nonce.
-  return html.replace(
-    /<script(?![^>]*\bnonce\s*=)(\s|>)/gi,
-    (_match, tail: string) =>
-      tail.startsWith(">")
-        ? `<script nonce="${safe}">`
-        : `<script nonce="${safe}" `,
-  );
-}
-
-/**
  * Organizer-facing rejection when customHeadScripts is not an allowlisted
  * `<script src>` list. Render-time sanitizing is the security boundary;
  * this string is save-path UX only.
@@ -257,129 +234,138 @@ type AllowedExternalScript = {
   defer: boolean;
 };
 
-const GENERIC_TAG_RE =
-  /^<[a-zA-Z][a-zA-Z0-9:-]*(?:\s+[^\s"'>/]+(?:\s*=\s*(?:"[^"]*"|'[^']*'|[^\s"'>]*))?)*\s*\/?>/;
-const CLOSING_TAG_RE = /^<\/[a-zA-Z][a-zA-Z0-9:-]*\s*>/;
+/** An accepted script plus the source offset used to restore source order. */
+type KeptScript = {
+  script: AllowedExternalScript;
+  startOffset: number;
+};
 
-// Elements whose content a real browser never parses as markup at all — raw
-// text (textarea, title, style) or RCDATA/inert-by-mode (noscript, when
-// scripting is enabled; template, always). Anything that looks like a
-// "<script>" tag inside one of these is just text, never a sibling element.
-const RAWTEXT_INERT_TAGS = ["template", "textarea", "title", "style", "noscript"];
-const RAWTEXT_OPEN_RES = RAWTEXT_INERT_TAGS.map(
-  (tag) => new RegExp(`^<${tag}\\b`, "i"),
-);
-const RAWTEXT_CLOSE_RES = RAWTEXT_INERT_TAGS.map(
-  (tag) => new RegExp(`<\\/${tag}\\s*>`, "i"),
-);
+/** HTML namespace. SVG and MathML `<script>` elements are not this. */
+const HTML_NS = "http://www.w3.org/1999/xhtml";
+
+type HtmlNode = DefaultTreeAdapterTypes.ChildNode;
+type HtmlElement = DefaultTreeAdapterTypes.Element;
+type HtmlParent = DefaultTreeAdapterTypes.ParentNode;
 
 /**
- * Top-level `<script…>` fragments only, closed or not — never one found
- * inside an HTML comment, inside another tag's attribute value, or inside
- * a raw-text/inert element's content. A naive substring scan for "<script"
- * would reconstruct executable script tags out of text that was never a
- * real element in the source: an organizer's descriptive attribute value
- * (`data-note="<script src=...>"`), a comment they wrote assuming it was
- * inert, or a legacy value inside `<textarea>`/`<title>`/`<style>`/
- * `<noscript>`/`<plaintext>` all contain the literal text without ever
- * being a script element a browser would execute.
- * Used so droppedCount is not silently swallowed for unmatched junk.
+ * NUL and NUL character references are erased or rewritten to U+FFFD before
+ * they remain visible on the tree, and `new URL` strips U+0000. A missing
+ * error here would accept a script the raw bytes did not spell. Both codes
+ * reject the whole fragment.
  */
-function collectScriptFragments(html: string): string[] {
-  const fragments: string[] = [];
-  let i = 0;
-  const n = html.length;
-  while (i < n) {
-    if (html.startsWith("<!--", i)) {
-      const end = html.indexOf("-->", i + 4);
-      i = end === -1 ? n : end + 3;
-      continue;
-    }
-    // No closing tag reactivates parsing after this — everything remaining
-    // is inert text to a real browser.
-    if (/^<plaintext\b/i.test(html.slice(i))) break;
-    if (/^<script\b/i.test(html.slice(i))) {
-      const fromStart = html.slice(i);
-      const closed = /^<script\b[^>]*>([\s\S]*?)<\/script\s*>/i.exec(fromStart);
-      if (closed) {
-        fragments.push(closed[0]);
-        i += closed[0].length;
-        continue;
-      }
-      const selfClosing = /^<script\b[^>]*\/>/i.exec(fromStart);
-      if (selfClosing) {
-        fragments.push(selfClosing[0]);
-        i += selfClosing[0].length;
-        continue;
-      }
-      const openOnly = /^<script\b[^>]*>/i.exec(fromStart);
-      const taken = openOnly ? openOnly[0] : "<script";
-      fragments.push(taken);
-      i += taken.length;
-      continue;
-    }
-    const rawtextIdx = RAWTEXT_OPEN_RES.findIndex((re) => re.test(html.slice(i)));
-    if (rawtextIdx !== -1) {
-      const fromStart = html.slice(i);
-      const closeMatch = RAWTEXT_CLOSE_RES[rawtextIdx]!.exec(fromStart);
-      i += closeMatch ? closeMatch.index + closeMatch[0].length : fromStart.length;
-      continue;
-    }
-    if (html[i] === "<") {
-      const fromStart = html.slice(i);
-      const generic = GENERIC_TAG_RE.exec(fromStart) ?? CLOSING_TAG_RE.exec(fromStart);
-      if (generic) {
-        // Consume the whole tag, including any quoted attribute value, so
-        // literal "<script" text inside one is never reached as if it
-        // were a sibling element.
-        i += generic[0].length;
-        continue;
-      }
-    }
-    i += 1;
-  }
-  return fragments;
+const NUL_PARSE_ERROR_CODES = new Set([
+  "unexpected-null-character",
+  "null-character-reference",
+]);
+
+/** `src="…"`, `src='…'`, or `SRC = "…"` from the raw attribute span. */
+const QUOTED_SRC_RE = /^src\s*=\s*(["'])[\s\S]*\1$/i;
+
+function isTextNode(
+  node: HtmlNode,
+): node is DefaultTreeAdapterTypes.TextNode {
+  return node.nodeName === "#text";
 }
 
-function parseScriptAttributes(attrStr: string): Record<string, string> | null {
-  const attrs: Record<string, string> = {};
-  let i = 0;
-  const isSpace = (c: string | undefined) => !!c && /\s/.test(c);
+function isHtmlElement(node: HtmlNode): node is HtmlElement {
+  return (
+    node.nodeName !== "#text" &&
+    node.nodeName !== "#comment" &&
+    node.nodeName !== "#documentType"
+  );
+}
 
-  while (i < attrStr.length) {
-    while (isSpace(attrStr[i])) i++;
-    if (i >= attrStr.length) break;
+function spanIsUsable(
+  loc: { startOffset: number; endOffset: number },
+  length: number,
+): boolean {
+  return (
+    Number.isInteger(loc.startOffset) &&
+    Number.isInteger(loc.endOffset) &&
+    loc.startOffset >= 0 &&
+    loc.endOffset <= length &&
+    loc.endOffset > loc.startOffset
+  );
+}
 
-    const nameStart = i;
-    while (i < attrStr.length && /[A-Za-z0-9:_-]/.test(attrStr[i]!)) i++;
-    if (i === nameStart) return null;
-    const name = attrStr.slice(nameStart, i).toLowerCase();
-    if (Object.hasOwn(attrs, name)) return null;
-
-    while (isSpace(attrStr[i])) i++;
-    if (attrStr[i] === "=") {
-      i++;
-      while (isSpace(attrStr[i])) i++;
-      if (i >= attrStr.length) return null;
-      const quote = attrStr[i];
-      if (quote === '"' || quote === "'") {
-        i++;
-        const valueEnd = attrStr.indexOf(quote, i);
-        if (valueEnd === -1) return null;
-        attrs[name] = attrStr.slice(i, valueEnd);
-        i = valueEnd + 1;
-      } else {
-        // Unquoted src is an evasion surface; only boolean async/defer.
-        if (name === "src") return null;
-        const valueStart = i;
-        while (i < attrStr.length && !isSpace(attrStr[i])) i++;
-        attrs[name] = attrStr.slice(valueStart, i);
-      }
-    } else {
-      attrs[name] = "";
-    }
+/**
+ * Point errors (start === end) count as inside when the point is in
+ * [spanStart, spanEnd). A non-finite offset cannot be placed, so it rejects.
+ */
+function parserErrorInside(
+  error: ParserError,
+  span: { startOffset: number; endOffset: number },
+): boolean {
+  const start = error.startOffset;
+  const end = error.endOffset;
+  if (!Number.isFinite(start) || !Number.isFinite(end)) return true;
+  if (end <= start) {
+    return start >= span.startOffset && start < span.endOffset;
   }
-  return attrs;
+  return start < span.endOffset && end > span.startOffset;
+}
+
+function rawSrcIsQuoted(
+  html: string,
+  loc: { startOffset: number; endOffset: number } | undefined,
+): boolean {
+  if (!loc || !spanIsUsable(loc, html.length)) return false;
+  return QUOTED_SRC_RE.test(html.slice(loc.startOffset, loc.endOffset));
+}
+
+function scriptBodyIsEmpty(element: HtmlElement): boolean {
+  for (const child of element.childNodes) {
+    if (!isTextNode(child)) return false;
+    if (child.value.trim() !== "") return false;
+  }
+  return true;
+}
+
+function isBooleanFlag(name: "async" | "defer", value: string): boolean {
+  const normalized = value.trim().toLowerCase();
+  return normalized === "" || normalized === name;
+}
+
+function parseCustomHeadFragment(html: string): {
+  fragment: DefaultTreeAdapterTypes.DocumentFragment;
+  errors: ParserError[];
+} {
+  const errors: ParserError[] = [];
+  const fragment = parseFragment(html, {
+    sourceCodeLocationInfo: true,
+    // Scripting on: <noscript> content is text, not nested elements.
+    scriptingEnabled: true,
+    onParseError(error) {
+      errors.push(error);
+    },
+  });
+  return { fragment, errors };
+}
+
+function fragmentHasDisallowedNul(
+  html: string,
+  errors: readonly ParserError[],
+): boolean {
+  if (html.includes("\0")) return true;
+  return errors.some((error) => NUL_PARSE_ERROR_CODES.has(error.code));
+}
+
+/**
+ * Facts the element tree does not keep: parse errors inside the script's
+ * source span (duplicate attributes, bad unquoted characters, NUL references)
+ * and whether the raw `src` was quoted with `"` or `'`. Missing location
+ * info fails closed — an unclosed or self-closing script has no end tag, and
+ * a collapsed span cannot prove which errors belong to it.
+ */
+function scriptRejectedByParserFacts(
+  html: string,
+  element: HtmlElement,
+  errors: readonly ParserError[],
+): boolean {
+  const loc = element.sourceCodeLocation;
+  if (!loc?.endTag || !spanIsUsable(loc, html.length)) return true;
+  if (errors.some((error) => parserErrorInside(error, loc))) return true;
+  return !rawSrcIsQuoted(html, loc.attrs?.src);
 }
 
 function hostPatternMatches(hostname: string, entry: string): boolean {
@@ -416,40 +402,38 @@ function isAllowedHttpsSrc(
   return allowedHosts.some((entry) => hostPatternMatches(hostname, entry));
 }
 
-function parseAllowedExternalScript(
-  fragment: string,
+function acceptAllowedScript(
+  element: HtmlElement,
+  html: string,
+  errors: readonly ParserError[],
   allowedHosts: readonly string[],
 ): AllowedExternalScript | null {
-  const closed =
-    /^<script(\s[^>]*)?>([\s\S]*)<\/script\s*>$/i.exec(fragment.trim());
-  if (!closed) return null;
-  const body = closed[2] ?? "";
-  if (body.trim() !== "") return null;
+  // tagName is already lowercased. Namespace stays SVG/MathML for foreign
+  // scripts, which must not be rebuilt as HTML scripts.
+  if (element.namespaceURI !== HTML_NS || element.tagName !== "script") {
+    return null;
+  }
+  if (scriptRejectedByParserFacts(html, element, errors)) return null;
+  if (!scriptBodyIsEmpty(element)) return null;
 
-  const attrs = parseScriptAttributes(closed[1] ?? "");
-  if (!attrs) return null;
-
-  for (const name of Object.keys(attrs)) {
-    if (!ALLOWED_CUSTOM_SCRIPT_ATTRS.has(name)) return null;
+  const seen = new Set<string>();
+  for (const attr of element.attrs) {
+    if (seen.has(attr.name)) return null;
+    seen.add(attr.name);
+    if (!ALLOWED_CUSTOM_SCRIPT_ATTRS.has(attr.name)) return null;
   }
 
-  const src = attrs.src;
-  if (!src) return null;
-
-  if ("async" in attrs) {
-    const value = attrs.async!.trim().toLowerCase();
-    if (value !== "" && value !== "async") return null;
-  }
-  if ("defer" in attrs) {
-    const value = attrs.defer!.trim().toLowerCase();
-    if (value !== "" && value !== "defer") return null;
-  }
-
-  if (!isAllowedHttpsSrc(src, allowedHosts)) return null;
+  const srcAttr = element.attrs.find((attr) => attr.name === "src");
+  if (!srcAttr?.value) return null;
+  const asyncAttr = element.attrs.find((attr) => attr.name === "async");
+  const deferAttr = element.attrs.find((attr) => attr.name === "defer");
+  if (asyncAttr && !isBooleanFlag("async", asyncAttr.value)) return null;
+  if (deferAttr && !isBooleanFlag("defer", deferAttr.value)) return null;
+  if (!isAllowedHttpsSrc(srcAttr.value, allowedHosts)) return null;
   return {
-    src,
-    async: Object.hasOwn(attrs, "async"),
-    defer: Object.hasOwn(attrs, "defer"),
+    src: srcAttr.value,
+    async: asyncAttr !== undefined,
+    defer: deferAttr !== undefined,
   };
 }
 
@@ -468,15 +452,152 @@ function renderAllowedScript(
 }
 
 /**
+ * Walk every element. HTML `<script>` candidates are kept or counted as
+ * dropped. Other elements are not emitted. Their children are visited so a
+ * script inside an ordinary element is still judged — a browser would run
+ * it. `<template>` content is a separate fragment on `.content` and is not
+ * walked; with scripting enabled, `<noscript>` / textarea / title / style /
+ * plaintext children are text, not elements.
+ *
+ * `kept` is tree order. Foster parenting can move a later element before an
+ * earlier one, so the caller sorts by `startOffset` before rendering.
+ */
+function walkCustomHeadScripts(
+  parent: HtmlParent,
+  html: string,
+  errors: readonly ParserError[],
+  allowedHosts: readonly string[],
+  kept: KeptScript[],
+  state: { droppedCount: number },
+  blockAll: boolean,
+): void {
+  for (const child of parent.childNodes) {
+    if (!isHtmlElement(child)) continue;
+    if (child.tagName === "script") {
+      const parsed = blockAll
+        ? null
+        : acceptAllowedScript(child, html, errors, allowedHosts);
+      const startOffset = child.sourceCodeLocation?.startOffset;
+      if (
+        parsed &&
+        typeof startOffset === "number" &&
+        Number.isInteger(startOffset)
+      ) {
+        kept.push({ script: parsed, startOffset });
+      } else {
+        state.droppedCount += 1;
+      }
+      continue;
+    }
+    if (child.childNodes.length > 0) {
+      walkCustomHeadScripts(
+        child,
+        html,
+        errors,
+        allowedHosts,
+        kept,
+        state,
+        blockAll,
+      );
+    }
+  }
+}
+
+function nodeSourceSpan(
+  node: HtmlNode,
+  length: number,
+): { startOffset: number; endOffset: number } | null {
+  const loc = node.sourceCodeLocation;
+  if (!loc || !spanIsUsable(loc, length)) return null;
+  return loc;
+}
+
+/**
+ * True when raw bytes sit outside the covered spans. Callers pass accepted
+ * script elements only. The fragment parser drops unmatched end tags and
+ * `<html>` / `<head>` / `<body>` wrappers without a node and without a parse
+ * error, so a tree-only check treats `</script>` as empty and therefore valid.
+ */
+function rawHasDisallowedRemainder(
+  html: string,
+  spans: readonly { startOffset: number; endOffset: number }[],
+): boolean {
+  const covered = new Uint8Array(html.length);
+  for (const span of spans) {
+    for (let index = span.startOffset; index < span.endOffset; index += 1) {
+      covered[index] = 1;
+    }
+  }
+  for (let index = 0; index < html.length; index += 1) {
+    if (covered[index]) continue;
+    if (html[index]!.trim() !== "") return true;
+  }
+  return false;
+}
+
+function fragmentIsOnlyAllowedScripts(
+  parent: HtmlParent,
+  html: string,
+  errors: readonly ParserError[],
+  allowedHosts: readonly string[],
+): boolean {
+  if (fragmentHasDisallowedNul(html, errors)) return false;
+  const spans: { startOffset: number; endOffset: number }[] = [];
+  for (const child of parent.childNodes) {
+    if (isTextNode(child)) {
+      // Decoded whitespace is allowed. Do not cover the raw span: parse5
+      // folds a stray end tag into that text node, and the span would hide
+      // `</script>` from the remainder check.
+      if (child.value.trim() !== "") return false;
+      continue;
+    }
+    if (
+      !isHtmlElement(child) ||
+      !acceptAllowedScript(child, html, errors, allowedHosts)
+    ) {
+      return false;
+    }
+    // A script we would accept but cannot locate cannot prove the raw bytes
+    // are only that script.
+    const span = nodeSourceSpan(child, html.length);
+    if (!span) return false;
+    spans.push(span);
+  }
+  return !rawHasDisallowedRemainder(html, spans);
+}
+
+/**
  * Allowlist reconstruction for organizer-provided custom head HTML.
  *
- * Only `<script src="https://ALLOWED-HOST/…" async? defer?></script>`
- * (empty body) from `allowedHosts` (default: SCRIPT_SRC_HOSTS) is kept and
- * stamped with the page nonce. Inline bodies, extra attributes (including
- * a pre-existing nonce=), event handlers, javascript: URLs, unknown hosts,
- * and any other tags are dropped — not passed through unnonced.
+ * The input is parsed with parse5's `parseFragment` (`scriptingEnabled`,
+ * source locations, and parse errors). Only an HTML-namespace `<script>`
+ * whose attributes are exactly `src` plus boolean `async`/`defer`, whose
+ * raw `src` is quoted, whose decoded `src` passes `isAllowedHttpsSrc`, and
+ * whose body is empty or whitespace is kept. Output is `renderAllowedScript`
+ * from those parsed fields, in source order (`sourceCodeLocation.startOffset`),
+ * not tree-walk order. No input text is copied, and the tree is not
+ * serialized back to HTML. A parse or walk that throws returns empty output
+ * and `droppedCount` 1; a partial keep list is discarded.
  *
- * `injectScriptNonces` is intentionally unchanged (other callers / tests).
+ * Known limits:
+ * - A raw NUL, or a parse error `unexpected-null-character` /
+ *   `null-character-reference` anywhere in the fragment, drops every script.
+ *   parse5 removes NUL from the tree, so a tree-only check would keep a
+ *   script that had a NUL after it.
+ * - Parse errors are enforced per script span. An error outside every script
+ *   (other than the NUL class) does not by itself blank a sibling script
+ *   that still passes. Validate rejects the sibling's non-script node.
+ * - `javascript:` / `on*=` raw scans run on validate only. Entity forms such
+ *   as `javascript&#58;` are caught by the decoded URL check, not that scan.
+ * - Whitespace-only script bodies are allowed. Nested HTML scripts are
+ *   extracted here and rejected by validate because the wrapper remains.
+ * - SVG/MathML scripts are not re-emitted. `<template>` content is not walked.
+ * - Validate rejects raw non-whitespace that no accepted script span covers.
+ *   Text-node spans are not coverage. That includes unmatched end tags folded
+ *   into whitespace and `<html>` / `<head>` / `<body>` wrappers, which this
+ *   fragment parser drops with no node and no error. Sanitize still rebuilds
+ *   an allowlisted script those wrappers contained, and emits nothing for a
+ *   bare end tag.
  */
 export function sanitizeAndNonceCustomHeadScripts(
   html: string,
@@ -485,24 +606,36 @@ export function sanitizeAndNonceCustomHeadScripts(
 ): { safe: string; droppedCount: number } {
   if (!html) return { safe: "", droppedCount: 0 };
   const safeNonce = nonce.replace(/[^A-Za-z0-9+/=_-]/g, "");
-  const fragments = collectScriptFragments(html);
-  const kept: string[] = [];
-  let droppedCount = 0;
-  for (const fragment of fragments) {
-    const parsed = parseAllowedExternalScript(fragment, allowedHosts);
-    if (!parsed) {
-      droppedCount += 1;
-      continue;
-    }
-    kept.push(renderAllowedScript(parsed, safeNonce));
+  try {
+    const parsed = parseCustomHeadFragment(html);
+    const kept: KeptScript[] = [];
+    const state = { droppedCount: 0 };
+    walkCustomHeadScripts(
+      parsed.fragment,
+      html,
+      parsed.errors,
+      allowedHosts,
+      kept,
+      state,
+      fragmentHasDisallowedNul(html, parsed.errors),
+    );
+    kept.sort((a, b) => a.startOffset - b.startOffset);
+    return {
+      safe: kept
+        .map((item) => renderAllowedScript(item.script, safeNonce))
+        .join("\n"),
+      droppedCount: state.droppedCount,
+    };
+  } catch {
+    return { safe: "", droppedCount: 1 };
   }
-  return { safe: kept.join("\n"), droppedCount };
 }
 
 /**
  * Save-path check: the whole string must be allowlisted `<script src>`
  * tags (plus whitespace). Mixed or unsafe content is rejected outright —
  * never silently truncated. Null/empty is allowed (clears the field).
+ * A parse or walk that throws cannot be shown safe, so it rejects.
  */
 export function validateCustomHeadScripts(
   html: string | null | undefined,
@@ -516,14 +649,21 @@ export function validateCustomHeadScripts(
   if (/javascript\s*:/i.test(html)) return fail;
   if (/\son[a-z]+\s*=/i.test(html)) return fail;
 
-  const fragments = collectScriptFragments(html);
-  let remainder = html;
-  for (const fragment of fragments) {
-    if (!parseAllowedExternalScript(fragment, allowedHosts)) return fail;
-    remainder = remainder.replace(fragment, " ");
+  try {
+    const parsed = parseCustomHeadFragment(html);
+    if (
+      !fragmentIsOnlyAllowedScripts(
+        parsed.fragment,
+        html,
+        parsed.errors,
+        allowedHosts,
+      )
+    ) {
+      return fail;
+    }
+  } catch {
+    return fail;
   }
-  if (/<[a-z!/?]/i.test(remainder)) return fail;
-  if (remainder.trim() !== "") return fail;
   return { ok: true };
 }
 
@@ -612,13 +752,6 @@ export function buildContentSecurityPolicy(
       "https://*.public.blob.vercel-storage.com",
       "https://utfs.io",
       "https://*.ufs.sh",
-      // All Things AI's legacy static asset host (sponsor logos, event
-      // feature images migrated from the pre-ConferenceOS site). Never
-      // allowlisted, so every image served from it — sponsor grid, past-event
-      // thumbnails — silently failed to load. One org's own asset host, not a
-      // general *.vercel.app pattern (that would allow images from any
-      // Vercel-hosted app).
-      "https://allthingsai-org.vercel.app",
       "https://images.unsplash.com",
       // Compact YouTube thumbnails in SessionRecordingEmbed (#1911).
       "https://i.ytimg.com",

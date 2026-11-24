@@ -4,7 +4,8 @@
  * SPDX-License-Identifier: AGPL-3.0-or-later
  */
 
-import { useEffect, useState, type FormEvent } from 'react';
+import { useState, type FormEvent } from 'react';
+import { useHydrated } from '@/lib/hooks/use-hydrated';
 import { AddToCalendar } from '@/components/add-to-calendar';
 import type { EventCalendarLinks } from '@/lib/event-calendar';
 import { isValidInterestEmail } from '@/lib/event-interest';
@@ -39,8 +40,7 @@ export function HeroSaveTheDateForm({
   const [done, setDone] = useState(false);
   // Server markup ships the button disabled and the form as POST: submitting
   // before hydration must never send the email as a GET query string (#2110 r1).
-  const [hydrated, setHydrated] = useState(false);
-  useEffect(() => setHydrated(true), []);
+  const hydrated = useHydrated();
 
   async function handleSubmit(event: FormEvent<HTMLFormElement>) {
     event.preventDefault();

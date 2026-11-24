@@ -11,12 +11,24 @@ import {
 
 const mocks = vi.hoisted(() => ({
   requireAdmin: vi.fn(),
+  requireSiteAdmin: vi.fn(),
+  requireEventPermission: vi.fn(),
   roomCreate: vi.fn(),
   roomUpdate: vi.fn(),
 }));
 
 vi.mock('@/lib/auth', () => ({
   requireAdmin: mocks.requireAdmin,
+}));
+vi.mock('@/lib/event-permission', () => ({
+  requireSiteAdmin: () => {
+    mocks.requireSiteAdmin();
+    return mocks.requireAdmin();
+  },
+  requireEventPermission: (action: string, ref: unknown) => {
+    mocks.requireEventPermission(action, ref);
+    return mocks.requireAdmin();
+  },
 }));
 
 vi.mock('@/lib/db', () => ({
@@ -92,6 +104,7 @@ describe('createRoom / updateRoom without capacity (#1251)', () => {
       roomType: 'BREAKOUT',
     });
 
+    expect(mocks.requireSiteAdmin).toHaveBeenCalledWith();
     expect(result).toEqual({ success: true, roomId: 'room-1' });
     expect(mocks.roomCreate).toHaveBeenCalledWith(
       expect.objectContaining({
@@ -130,6 +143,10 @@ describe('createRoom / updateRoom without capacity (#1251)', () => {
       capacity: null,
     });
 
+    expect(mocks.requireEventPermission).toHaveBeenCalledWith('event:manage', {
+      resource: 'room',
+      id: 'room-1',
+    });
     expect(result).toEqual({ success: true });
     expect(mocks.roomUpdate).toHaveBeenCalledWith(
       expect.objectContaining({
@@ -188,5 +205,30 @@ describe('createRoom / updateRoom without capacity (#1251)', () => {
     expect(result.success).toBe(false);
     expect(result.error).toMatch(/positive/i);
     expect(mocks.roomCreate).not.toHaveBeenCalled();
+  });
+
+  it('does not create or update a room when the gate denies', async () => {
+    mocks.requireAdmin.mockRejectedValue(new Error('Unauthorized'));
+    const created = await createRoom({
+      venueId: 'venue-1',
+      name: 'Uncapped Hall',
+      roomType: 'BREAKOUT',
+    });
+    expect(mocks.requireSiteAdmin).toHaveBeenCalledWith();
+    expect(created).toEqual({ success: false, error: 'Unauthorized' });
+    expect(mocks.roomCreate).not.toHaveBeenCalled();
+
+    const updated = await updateRoom({
+      id: 'room-1',
+      venueId: 'venue-1',
+      name: 'Updated Room',
+      roomType: 'BREAKOUT',
+    });
+    expect(mocks.requireEventPermission).toHaveBeenCalledWith('event:manage', {
+      resource: 'room',
+      id: 'room-1',
+    });
+    expect(updated).toEqual({ success: false, error: 'Unauthorized' });
+    expect(mocks.roomUpdate).not.toHaveBeenCalled();
   });
 });

@@ -179,6 +179,8 @@ const CHECKS: Check[] = [
     validate: v => /^\+\d{8,15}$/.test(v) ? null : 'must be E.164 (+12345678900)' },
   { key: 'ANTHROPIC_API_KEY', level: 'feature', feature: 'AI support chatbot', hint: 'console.anthropic.com.' },
   { key: 'UPLOADTHING_TOKEN', level: 'feature', feature: 'Uploads (maps/photos/assets)', hint: 'uploadthing.com dashboard.' },
+  { key: 'IMAGE_REMOTE_HOSTS', level: 'feature', feature: 'Remote image hosts',
+    hint: 'Optional comma-separated hostnames (no scheme) for CSP img-src and next/image remotePatterns. Read at build time by next.config.ts. Example: cdn.example.org' },
   { key: 'SITE_GA_MEASUREMENT_ID', level: 'feature', feature: 'Site-wide analytics', hint: 'Optional GA4 measurement id (G-XXXXXXXX) on every public page. Server-only.',
     validate: v => safeGaMeasurementId(v) ? null : 'expected a GA4 id like G-XXXXXXXXXX' },
   { key: 'SITE_META_PIXEL_ID', level: 'feature', feature: 'Site-wide analytics', hint: 'Optional numeric Meta pixel id on every public page. Server-only.',

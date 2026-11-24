@@ -180,7 +180,7 @@ describe('CHECKIN role (#5)', () => {
     expect(index).toContain('requireCheckinAdminOrDemoSession');
 
     const middleware = readFileSync(
-      join(process.cwd(), 'src/middleware.ts'),
+      join(process.cwd(), 'src/lib/middleware/routes.ts'),
       'utf8'
     );
     expect(middleware).toContain('"/checkin"');

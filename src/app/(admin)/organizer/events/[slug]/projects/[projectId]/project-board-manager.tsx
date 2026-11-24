@@ -4,7 +4,7 @@
  * SPDX-License-Identifier: AGPL-3.0-or-later
  */
 
-import { useEffect, useMemo, useState, useTransition } from 'react';
+import { useMemo, useState, useTransition } from 'react';
 import { useRouter } from 'next/navigation';
 import Link from 'next/link';
 import {
@@ -54,6 +54,7 @@ import MilestoneModal from './milestone-modal';
 import MilestoneSummaryStrip from './milestone-summary-strip';
 import ProjectTimeline from './project-timeline';
 import TaskDrawer from './task-drawer';
+import { useSyncedState } from '@/lib/hooks/use-synced-state';
 
 export interface TaskRow {
   id: string;
@@ -269,16 +270,8 @@ export default function ProjectBoardManager({
   plan: EventPlanViewModel | null;
 }) {
   const router = useRouter();
-  const [tasks, setTasks] = useState(initialTasks);
-  const [milestones, setMilestones] = useState(initialMilestones);
-  // Re-sync after every server refresh. useState only seeds on mount, and this
-  // component remains mounted across the router.refresh() calls below.
-  useEffect(() => {
-    setTasks(initialTasks);
-  }, [initialTasks]);
-  useEffect(() => {
-    setMilestones(initialMilestones);
-  }, [initialMilestones]);
+  const [tasks, setTasks] = useSyncedState(initialTasks);
+  const [milestones, setMilestones] = useSyncedState(initialMilestones);
 
   const [view, setView] = useState<'board' | 'list' | 'timeline' | 'plan'>('board');
   const [myTasksOnly, setMyTasksOnly] = useState(false);

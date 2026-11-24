@@ -12,6 +12,7 @@ import {
 } from '@/lib/event-calendar';
 import { resolvePublicAppOrigin } from '@/lib/public-app-url';
 import { AddToCalendar } from '@/components/add-to-calendar';
+import { acceptsSaveTheDateSignups } from '@/lib/save-the-date-availability';
 import { SaveTheDateClient } from './save-the-date-client';
 import { EVENT_METADATA_SELECT, eventSubpageMetadata } from "@/lib/event-metadata";
 
@@ -57,7 +58,7 @@ export default async function SaveTheDatePage({ params }: Props) {
 
   if (!event) notFound();
 
-  if (event.status === 'CANCELLED' || event.status === 'COMPLETED') {
+  if (!acceptsSaveTheDateSignups(event.status)) {
     return (
       <div className="mx-auto max-w-xl px-4 py-16 text-center">
         <h1 className="text-3xl font-bold text-gray-900">Save the date</h1>

@@ -166,12 +166,3 @@ export function apiError(
   );
 }
 
-export function paginationParams(request: NextRequest) {
-  const url = new URL(request.url);
-  const page = Math.max(1, parseInt(url.searchParams.get("page") || "1"));
-  const perPage = Math.min(100, Math.max(1, parseInt(url.searchParams.get("perPage") || "50")));
-  const sortBy = url.searchParams.get("sortBy") || "createdAt";
-  const sortDir = (url.searchParams.get("sortDir") || "desc") as "asc" | "desc";
-
-  return { page, perPage, skip: (page - 1) * perPage, sortBy, sortDir };
-}

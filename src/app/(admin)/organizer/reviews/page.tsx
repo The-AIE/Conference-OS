@@ -4,7 +4,7 @@
  */
 export const dynamic = 'force-dynamic';
 
-import { requireAdmin } from '@/lib/auth';
+import { requireSiteAdmin } from '@/lib/event-permission';
 import { prisma } from '@/lib/db';
 import type { ReviewStatus } from '@prisma/client';
 import {
@@ -27,7 +27,9 @@ function first(value: string | string[] | undefined): string {
 }
 
 export default async function OrganizerReviewsPage({ searchParams }: PageProps) {
-  await requireAdmin();
+  // Optional queue filter only. It is not unwrapped before this line, and
+  // an absent eventId means the site-wide queue, so this stays site-admin.
+  await requireSiteAdmin();
   const params = await searchParams;
   const eventIdFilter = first(params?.eventId);
   const statusFilter = first(params?.status).toUpperCase();

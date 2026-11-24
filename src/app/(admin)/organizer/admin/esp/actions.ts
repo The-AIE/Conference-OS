@@ -7,7 +7,7 @@
 import { createLogger } from "@/lib/logger";
 import { revalidatePath } from "next/cache";
 import type { EspProvider } from "@prisma/client";
-import { requireAdmin } from "@/lib/auth";
+import { requireSiteAdmin } from "@/lib/event-permission";
 import {
   parseEspConfigFormData,
   testBeehiivConnection,
@@ -36,7 +36,7 @@ export async function updateSiteEspConfigAction(
   formData: FormData,
 ): Promise<UpdateSiteEspResult> {
   try {
-    const adminId = await requireAdmin().catch(() => null);
+    const adminId = await requireSiteAdmin().catch(() => null);
     if (!adminId) {
       return { success: false, error: "Unauthorized" };
     }
@@ -93,7 +93,7 @@ export async function resolveEspDivergenceAction(
   fingerprintKey: string,
 ): Promise<UpdateSiteEspResult> {
   try {
-    const adminId = await requireAdmin().catch(() => null);
+    const adminId = await requireSiteAdmin().catch(() => null);
     if (!adminId) {
       return { success: false, error: "Unauthorized" };
     }
@@ -134,7 +134,7 @@ export async function testSiteBeehiivConnectionAction(
   publicationId?: string | null,
 ): Promise<TestSiteBeehiivConnectionResult> {
   try {
-    const adminId = await requireAdmin().catch(() => null);
+    const adminId = await requireSiteAdmin().catch(() => null);
     if (!adminId) {
       return {
         success: false,

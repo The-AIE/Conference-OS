@@ -9,7 +9,8 @@
  * createInviteListAction, renameInviteListAction, deleteInviteListAction,
  * addInviteeAction, importInviteesCsvAction, or removeInviteeAction.
  * No $transaction. Email send failures are non-fatal (partial success).
- * sendInviteListAction: requireAdmin; !event; assertNotDemoEvent; list not in
+ * sendInviteListAction: requireEventPermission('event:manage', { eventSlug: slug })
+ * which delegates to requireAdmin; !event; assertNotDemoEvent; list not in
  * event (null, or a listId owned by another event); suppress opted-out; skip
  * already-invited; invitee.update token; sendEmail throw→emailSkipped
  */
@@ -18,6 +19,7 @@ import { beforeEach, describe, expect, it, vi } from 'vitest';
 
 const mocks = vi.hoisted(() => ({
   requireAdmin: vi.fn(),
+  requireEventPermission: vi.fn(),
   assertNotDemoEvent: vi.fn(),
   revalidatePath: vi.fn(),
   eventFindUnique: vi.fn(),
@@ -29,6 +31,12 @@ const mocks = vi.hoisted(() => ({
 }));
 
 vi.mock('@/lib/auth', () => ({ requireAdmin: mocks.requireAdmin }));
+vi.mock('@/lib/event-permission', () => ({
+  requireEventPermission: (action: string, ref: unknown) => {
+    mocks.requireEventPermission(action, ref);
+    return mocks.requireAdmin();
+  },
+}));
 vi.mock('@/lib/demo-mode-guard', () => ({
   assertNotDemoEvent: mocks.assertNotDemoEvent,
 }));
@@ -118,6 +126,13 @@ describe('sendInviteListAction', () => {
     const result = await sendInviteListAction('jam', 'list-1');
     expect(result.success).toBe(false);
     expect(written).toEqual([]);
+    expect(mocks.requireEventPermission).toHaveBeenCalledWith('event:manage', {
+      eventSlug: 'jam',
+    });
+    expect(mocks.eventFindUnique).not.toHaveBeenCalled();
+    expect(mocks.inviteListFindFirst).not.toHaveBeenCalled();
+    expect(mocks.inviteeUpdate).not.toHaveBeenCalled();
+    expect(mocks.sendEmail).not.toHaveBeenCalled();
     expect(mocks.requireAdmin).toHaveBeenCalled();
   });
 
@@ -157,6 +172,9 @@ describe('sendInviteListAction', () => {
     expect(result).toMatchObject({
       success: true,
       stats: { sent: 1, emailed: 0, emailSkipped: 1, suppressed: 0, skipped: 0 },
+    });
+    expect(mocks.requireEventPermission).toHaveBeenCalledWith('event:manage', {
+      eventSlug: 'jam',
     });
     expect(written).toEqual([
       expect.objectContaining({ id: 'inv-1', status: 'INVITED', claimTokenHash: expect.any(String) }),

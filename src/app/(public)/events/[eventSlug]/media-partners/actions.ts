@@ -684,6 +684,7 @@ export async function sendMediaPartnerThankYouAction(
 }
 
 /** Public page helper (not a mutation) — list tiers for the apply form. */
+// server-action-guard: public — public apply page /events/[eventSlug]/media-partners/apply renders these published MEDIA tier fields
 export async function getMediaPartnerTiersForApply(eventId: string) {
   return listMediaPartnerTiersForEvent(eventId);
 }

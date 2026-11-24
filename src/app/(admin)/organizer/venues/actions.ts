@@ -5,7 +5,7 @@
  */
 
 import { createLogger } from "@/lib/logger";
-import { requireAdmin } from '@/lib/auth';
+import { requireEventPermission, requireSiteAdmin } from '@/lib/event-permission';
 import { prisma } from '@/lib/db';
 import type { Venue, Room, VenueBoothLayout, VenueBooth } from '@prisma/client';
 import { normalizeOptionalRoomCapacity } from '@/lib/room-capacity';
@@ -78,7 +78,7 @@ interface ActionResult {
 
 export async function getVenues(): Promise<GetVenuesResult> {
   try {
-    await requireAdmin();
+    await requireSiteAdmin();
 
     const venues = await prisma.venue.findMany({
       include: {
@@ -112,7 +112,7 @@ export async function getVenues(): Promise<GetVenuesResult> {
 
 export async function createVenue(input: CreateVenueInput): Promise<ActionResult & { venueId?: string }> {
   try {
-    await requireAdmin();
+    await requireSiteAdmin();
 
     if (!input.name || !input.address || !input.city || !input.state || !input.zip) {
       return { success: false, error: 'Name, address, city, state, and zip are required' };
@@ -156,7 +156,7 @@ export async function createVenue(input: CreateVenueInput): Promise<ActionResult
 
 export async function updateVenue(input: UpdateVenueInput): Promise<ActionResult> {
   try {
-    await requireAdmin();
+    await requireSiteAdmin();
 
     if (!input.id || !input.name || !input.address || !input.city || !input.state || !input.zip) {
       return { success: false, error: 'ID, name, address, city, state, and zip are required' };
@@ -207,7 +207,7 @@ export async function updateVenue(input: UpdateVenueInput): Promise<ActionResult
 
 export async function deleteVenue(venueId: string): Promise<ActionResult> {
   try {
-    await requireAdmin();
+    await requireSiteAdmin();
 
     if (!venueId) {
       return { success: false, error: 'Venue ID is required' };
@@ -229,7 +229,7 @@ export async function deleteVenue(venueId: string): Promise<ActionResult> {
 
 export async function createRoom(input: CreateRoomInput): Promise<ActionResult & { roomId?: string }> {
   try {
-    await requireAdmin();
+    await requireSiteAdmin();
 
     if (!input.venueId || !input.name || !input.roomType) {
       return { success: false, error: 'Venue ID, name, and room type are required' };
@@ -276,7 +276,7 @@ export async function createRoom(input: CreateRoomInput): Promise<ActionResult &
 
 export async function updateRoom(input: UpdateRoomInput): Promise<ActionResult> {
   try {
-    await requireAdmin();
+    await requireEventPermission('event:manage', { resource: 'room', id: input.id });
 
     if (!input.id || !input.name || !input.roomType) {
       return { success: false, error: 'ID, name, and room type are required' };
@@ -333,7 +333,7 @@ export async function updateRoom(input: UpdateRoomInput): Promise<ActionResult> 
 
 export async function deleteRoom(roomId: string): Promise<ActionResult> {
   try {
-    await requireAdmin();
+    await requireEventPermission('event:manage', { resource: 'room', id: roomId });
 
     if (!roomId) {
       return { success: false, error: 'Room ID is required' };
@@ -410,7 +410,7 @@ export async function createLayoutAction(
   input: LayoutInput
 ): Promise<ActionResult & { layoutId?: string }> {
   try {
-    await requireAdmin();
+    await requireSiteAdmin();
     const layout = await venueBoothLayouts.createLayout(input);
     return { success: true, layoutId: layout.id };
   } catch (error) {
@@ -424,7 +424,7 @@ export async function createLayoutAction(
 
 export async function updateLayoutAction(input: UpdateLayoutInput): Promise<ActionResult> {
   try {
-    await requireAdmin();
+    await requireSiteAdmin();
     await venueBoothLayouts.updateLayout(input);
     return { success: true };
   } catch (error) {
@@ -438,7 +438,7 @@ export async function updateLayoutAction(input: UpdateLayoutInput): Promise<Acti
 
 export async function deleteLayoutAction(layoutId: string): Promise<ActionResult> {
   try {
-    await requireAdmin();
+    await requireSiteAdmin();
     if (!layoutId) return { success: false, error: 'Layout ID is required' };
     await venueBoothLayouts.deleteLayout(layoutId);
     return { success: true };
@@ -455,7 +455,7 @@ export async function createVenueBoothAction(
   input: BoothInput
 ): Promise<ActionResult & { boothId?: string }> {
   try {
-    await requireAdmin();
+    await requireSiteAdmin();
     const booth = await venueBoothLayouts.createVenueBooth({
       layoutId: input.layoutId,
       boothNumber: input.boothNumber,
@@ -475,7 +475,7 @@ export async function createVenueBoothAction(
 
 export async function updateVenueBoothAction(input: UpdateBoothInput): Promise<ActionResult> {
   try {
-    await requireAdmin();
+    await requireEventPermission('event:manage', { resource: 'booth', id: input.id });
     await venueBoothLayouts.updateVenueBooth({
       id: input.id,
       boothNumber: input.boothNumber,
@@ -495,7 +495,7 @@ export async function updateVenueBoothAction(input: UpdateBoothInput): Promise<A
 
 export async function deleteVenueBoothAction(boothId: string): Promise<ActionResult> {
   try {
-    await requireAdmin();
+    await requireEventPermission('event:manage', { resource: 'booth', id: boothId });
     if (!boothId) return { success: false, error: 'Booth ID is required' };
     await venueBoothLayouts.deleteVenueBooth(boothId);
     return { success: true };
@@ -513,7 +513,7 @@ export async function setVenueBoothArchivedAction(
   archived: boolean
 ): Promise<ActionResult> {
   try {
-    await requireAdmin();
+    await requireEventPermission('event:manage', { resource: 'booth', id: boothId });
     if (!boothId) return { success: false, error: 'Booth ID is required' };
     await venueBoothLayouts.setVenueBoothArchived(boothId, archived);
     return { success: true };
