@@ -28,6 +28,8 @@ const mocks = vi.hoisted(() => ({
   recordActivity: vi.fn(),
   revalidatePath: vi.fn(),
   logError: vi.fn(),
+  transaction: vi.fn(),
+  advisoryLock: vi.fn(),
 }));
 
 vi.mock("@/lib/auth", () => ({
@@ -36,6 +38,7 @@ vi.mock("@/lib/auth", () => ({
 }));
 vi.mock("@/lib/db", () => ({
   prisma: {
+    $transaction: mocks.transaction,
     auditLog: { create: mocks.auditCreate },
     event: { findUnique: mocks.eventFindUnique },
     eventMember: {
@@ -51,6 +54,7 @@ vi.mock("@/lib/identity/provider", () => ({
   findUserIdsWithVerifiedEmail: mocks.findUserIdsWithVerifiedEmail,
 }));
 vi.mock("@/lib/mcp-admin-users", () => ({
+  ACCOUNT_WRITE_FAILED: "The account service didn't accept the change.",
   getAccessAccount: mocks.getAccessAccount,
   scanSiteAccessAccounts: mocks.scanSiteAccessAccounts,
   setUserMcpAdmin: mocks.setUserMcpAdmin,
@@ -123,8 +127,33 @@ function auditActions(): string[] {
   return mocks.auditCreate.mock.calls.map(([arg]) => arg.data.action);
 }
 
+/**
+ * Stand-in for the revocation transaction: the advisory lock queues callers
+ * like pg_advisory_xact_lock and is held until the callback settles. The real
+ * lock is covered against PostgreSQL in site-admin-revocation-lock-postgres.
+ */
+function serializingTransaction() {
+  let tail: Promise<void> = Promise.resolve();
+  mocks.transaction.mockImplementation(async (callback: (tx: unknown) => Promise<unknown>) => {
+    let release!: () => void;
+    const held = new Promise<void>((resolve) => (release = resolve));
+    const before = tail;
+    tail = tail.then(() => held);
+    const $executeRaw = async (...args: unknown[]) => {
+      await before;
+      return mocks.advisoryLock(...args);
+    };
+    try {
+      return await callback({ $executeRaw });
+    } finally {
+      release();
+    }
+  });
+}
+
 beforeEach(() => {
   vi.clearAllMocks();
+  serializingTransaction();
   mocks.requireAdminApi.mockResolvedValue(null);
   mocks.getCurrentUser.mockResolvedValue({ id: "user_admin", role: "admin" });
   mocks.auditCreate.mockResolvedValue({ id: "audit_1" });
@@ -461,8 +490,8 @@ describe("site admin revocation guards", () => {
     expect(mocks.invalidateSiteAccessCache).toHaveBeenCalled();
   });
 
-  it("restores the target and fails when the actor lost site admin during the revoke (#345)", async () => {
-    // Another admin revoked this one at the same moment.
+  it("refuses without writing when the actor lost site admin before the revoke ran (#345)", async () => {
+    // Another admin's revocation of this one landed first.
     mocks.getAccessAccount.mockImplementation(async (id: string) =>
       id === "user_admin" ? { ...ADMIN_ACCOUNT, role: null } : ADA
     );
@@ -471,17 +500,14 @@ describe("site admin revocation guards", () => {
 
     expect(result).toEqual({
       success: false,
-      error: "Your own site admin access was removed while this ran, so this change was undone to keep at least one site admin.",
+      error: "Your own site admin access was removed (another site admin's change landed first), so nothing was changed.",
     });
-    expect(mocks.setUserSiteAdmin.mock.calls).toEqual([
-      ["user_bob", false],
-      ["user_bob", true],
-    ]);
-    expect(auditActions()).toEqual(["SITE_ADMIN_REVOKED", "SITE_ADMIN_RESTORED"]);
-    expect(mocks.auditCreate.mock.calls[1][0].data.diff).toMatchObject({ reason: "concurrent_revocation" });
+    expect(mocks.advisoryLock).toHaveBeenCalledTimes(1);
+    expect(mocks.setUserSiteAdmin).not.toHaveBeenCalled();
+    expect(auditActions()).toEqual([]);
   });
 
-  it("restores the target when the actor's own account can't be re-read", async () => {
+  it("refuses without writing when the actor's own account can't be re-read", async () => {
     mocks.getAccessAccount.mockImplementation(async (id: string) => {
       if (id === "user_admin") throw new Error("clerk 503");
       return ADA;
@@ -489,31 +515,80 @@ describe("site admin revocation guards", () => {
 
     const result = await actions.setSiteAdminAction({ userId: "user_bob", enabled: false, confirmed: true });
 
-    expect(result.success).toBe(false);
-    expect(!result.success && result.error).not.toMatch(/clerk 503/);
-    expect(mocks.setUserSiteAdmin).toHaveBeenLastCalledWith("user_bob", true);
-    expect(mocks.auditCreate.mock.calls[1][0].data.diff).toMatchObject({ reason: "actor_check_failed" });
+    expect(result).toEqual({
+      success: false,
+      error: "Couldn't confirm your own site admin access, so nothing was changed.",
+    });
+    expect(mocks.setUserSiteAdmin).not.toHaveBeenCalled();
+    expect(auditActions()).toEqual([]);
   });
 
-  it("says to check Clerk when restoring the target fails", async () => {
+  it("takes the lock before re-reading the actor and writing", async () => {
+    const order: string[] = [];
+    mocks.advisoryLock.mockImplementation(async () => void order.push("lock"));
+    mocks.getAccessAccount.mockImplementation(async (id: string) => {
+      order.push(`read:${id}`);
+      return id === "user_admin" ? ADMIN_ACCOUNT : ADA;
+    });
+    mocks.setUserSiteAdmin.mockImplementation(async (id: string) => {
+      order.push(`write:${id}`);
+      return { ok: true, account: { ...BOB, role: null }, previousRole: "admin" };
+    });
+
+    await actions.setSiteAdminAction({ userId: "user_bob", enabled: false, confirmed: true });
+
+    expect(order).toEqual(["lock", "read:user_admin", "write:user_bob"]);
+  });
+
+  it("counts a failed Clerk write as done when the re-read shows it landed", async () => {
+    mocks.setUserSiteAdmin.mockResolvedValue({ ok: false, error: "The account service didn't accept the change." });
     mocks.getAccessAccount.mockImplementation(async (id: string) =>
-      id === "user_admin" ? { ...ADMIN_ACCOUNT, role: null } : ADA
-    );
-    // The revoke lands; the restore fails. (An implementation, not a queue of
-    // one-off values, so nothing leaks into later tests.)
-    mocks.setUserSiteAdmin.mockImplementation(async (_id: string, enabled: boolean) =>
-      enabled
-        ? { ok: false, error: "Couldn't update that account." }
-        : { ok: true, account: { ...BOB, role: null }, previousRole: "admin" }
+      id === "user_admin" ? ADMIN_ACCOUNT : { ...BOB, role: null }
     );
 
     const result = await actions.setSiteAdminAction({ userId: "user_bob", enabled: false, confirmed: true });
 
-    expect(result.success).toBe(false);
-    expect(!result.success && result.error).toMatch(/restore it in Clerk/);
+    expect(result).toMatchObject({ success: true, message: "Removed site admin from Bob." });
     expect(auditActions()).toEqual(["SITE_ADMIN_REVOKED"]);
-    // The revocation stands, so cached access is dropped even though the
-    // action failed (Codex r4682435764).
+  });
+
+  it("keeps a failed Clerk write as nothing changed when the re-read shows the role still on", async () => {
+    mocks.setUserSiteAdmin.mockResolvedValue({ ok: false, error: "The account service didn't accept the change." });
+    mocks.getAccessAccount.mockImplementation(async (id: string) => (id === "user_admin" ? ADMIN_ACCOUNT : BOB));
+
+    const result = await actions.setSiteAdminAction({ userId: "user_bob", enabled: false, confirmed: true });
+
+    expect(result).toEqual({ success: false, error: "The account service didn't accept the change." });
+    expect(auditActions()).toEqual([]);
+  });
+
+  it("reports an unknown outcome and drops cached access when neither the write nor its re-read is confirmed", async () => {
+    mocks.setUserSiteAdmin.mockResolvedValue({ ok: false, error: "The account service didn't accept the change." });
+    let actorReads = 0;
+    mocks.getAccessAccount.mockImplementation(async (id: string) => {
+      if (id === "user_admin" && actorReads++ === 0) return ADMIN_ACCOUNT;
+      throw new Error("clerk 503");
+    });
+
+    const result = await actions.setSiteAdminAction({ userId: "user_bob", enabled: false, confirmed: true });
+
+    expect(result).toEqual({
+      success: false,
+      error: "The account service didn't confirm the change. Check the person's site admin status.",
+    });
+    expect(auditActions()).toEqual([]);
+    // The write may have landed, so cached access is dropped.
+    expect(mocks.invalidateSiteAccessCache).toHaveBeenCalled();
+  });
+
+  it("reports an unknown outcome when the lock wait or transaction fails", async () => {
+    mocks.transaction.mockRejectedValue(new Error("Transaction API error: Unable to start a transaction in the given time."));
+
+    const result = await actions.setSiteAdminAction({ userId: "user_bob", enabled: false, confirmed: true });
+
+    expect(result.success).toBe(false);
+    expect(!result.success && result.error).toMatch(/Check the person's site admin status/);
+    expect(!result.success && result.error).not.toMatch(/Transaction API error/);
     expect(mocks.invalidateSiteAccessCache).toHaveBeenCalled();
   });
 
@@ -1498,10 +1573,52 @@ describe("delete a person from Users & roles", () => {
 
     expect(result.success).toBe(false);
     expect(result.success === false && result.error).toMatch(
-      /Couldn't remove MCP access for .*: The account service didn't accept the change\. Already removed: site admin\. Try again\./
+      /Couldn't remove MCP access for .*: The account service didn't accept the change\. Whether MCP access was removed is unknown; check their access\. Already removed: site admin\. Try again\./
     );
     expect(mocks.memberUpdateMany).not.toHaveBeenCalled();
     expect(auditActions()).toEqual(["SITE_ADMIN_REVOKED"]);
+    expect(mocks.invalidateSiteAccessCache).toHaveBeenCalled();
+  });
+
+  it("reports an MCP clear whose response was lost as unknown, never 'Nothing was changed', and drops cached access", async () => {
+    // Site admin already off, so the MCP clear is the first write.
+    mocks.getAccessAccount.mockResolvedValue({ ...BOB, role: null, mcpAdmin: false });
+    mocks.setUserMcpAdmin.mockResolvedValue({ ok: false, error: "The account service didn't accept the change." });
+
+    const result = await actions.deletePersonAccessAction({ userId: "user_bob", confirmed: true });
+
+    expect(result.success).toBe(false);
+    const error = result.success === false ? result.error : "";
+    expect(error).toMatch(/Whether MCP access was removed is unknown; check their access\./);
+    expect(error).not.toMatch(/Nothing was changed/);
+    expect(mocks.invalidateSiteAccessCache).toHaveBeenCalled();
+    expect(mocks.memberUpdateMany).not.toHaveBeenCalled();
+  });
+
+  it("still says 'Nothing was changed' when the MCP step stops before any call", async () => {
+    mocks.getAccessAccount.mockResolvedValue({ ...BOB, role: null, mcpAdmin: false });
+    mocks.setUserMcpAdmin.mockResolvedValue({ ok: false, error: "Clerk is not configured." });
+
+    const result = await actions.deletePersonAccessAction({ userId: "user_bob", confirmed: true });
+
+    expect(result.success === false && result.error).toMatch(/Clerk is not configured\. Nothing was changed\. Try again\./);
+    expect(mocks.invalidateSiteAccessCache).not.toHaveBeenCalled();
+  });
+
+  it("reports a site-admin revocation with an unknown outcome as unknown in Delete", async () => {
+    mocks.getAccessAccount.mockImplementation(async (id: string) => {
+      if (id === "user_admin") return ADMIN_ACCOUNT;
+      if (mocks.setUserSiteAdmin.mock.calls.length > 0) throw new Error("clerk 503");
+      return BOB_ADMIN_MCP;
+    });
+    mocks.setUserSiteAdmin.mockResolvedValue({ ok: false, error: "The account service didn't accept the change." });
+
+    const result = await actions.deletePersonAccessAction({ userId: "user_bob", confirmed: true });
+
+    const error = result.success === false ? result.error : "";
+    expect(error).toMatch(/Whether site admin was removed is unknown; check their access\./);
+    expect(error).not.toMatch(/Nothing was changed|clerk 503/);
+    expect(mocks.setUserMcpAdmin).not.toHaveBeenCalled();
     expect(mocks.invalidateSiteAccessCache).toHaveBeenCalled();
   });
 
@@ -1570,12 +1687,14 @@ describe("concurrent mutual site-admin revocation (#345)", () => {
       actions.setSiteAdminAction({ userId: "user_admin", enabled: false, confirmed: true }),
     ]);
 
-    // Both guards passed (each counted two admins) and both writes landed.
+    // Both guards passed (each counted two admins), but the lock let only
+    // one revocation write; the other found its actor revoked and wrote nothing.
     expect(mocks.scanSiteAccessAccounts).toHaveBeenCalledTimes(2);
-    expect(mocks.setUserSiteAdmin.mock.calls.filter(([, enabled]) => enabled === false)).toHaveLength(2);
-    expect(clerk.admins()).toBeGreaterThanOrEqual(1);
-    expect(results.some((result) => result.success === false)).toBe(true);
-    expect(auditActions()).toContain("SITE_ADMIN_RESTORED");
+    expect(mocks.setUserSiteAdmin.mock.calls.filter(([, enabled]) => enabled === false)).toHaveLength(1);
+    expect(mocks.setUserSiteAdmin.mock.calls.filter(([, enabled]) => enabled === true)).toHaveLength(0);
+    expect(clerk.admins()).toBe(1);
+    expect(results.filter((result) => result.success === false)).toHaveLength(1);
+    expect(auditActions()).toEqual(["SITE_ADMIN_REVOKED"]);
   });
 
   it("never leaves zero site admins when two admins delete each other", async () => {
@@ -1587,9 +1706,12 @@ describe("concurrent mutual site-admin revocation (#345)", () => {
     ]);
 
     expect(mocks.scanSiteAccessAccounts).toHaveBeenCalledTimes(2);
-    expect(mocks.setUserSiteAdmin.mock.calls.filter(([, enabled]) => enabled === false)).toHaveLength(2);
-    expect(clerk.admins()).toBeGreaterThanOrEqual(1);
-    expect(results.some((result) => result.success === false)).toBe(true);
-    expect(auditActions()).toContain("SITE_ADMIN_RESTORED");
+    expect(mocks.setUserSiteAdmin.mock.calls.filter(([, enabled]) => enabled === false)).toHaveLength(1);
+    expect(clerk.admins()).toBe(1);
+    const refused = results.filter((result) => result.success === false);
+    expect(refused).toHaveLength(1);
+    // The refused delete wrote nothing, and says so.
+    expect(refused[0].success === false && refused[0].error).toMatch(/Nothing was changed\./);
+    expect(auditActions()).not.toContain("SITE_ADMIN_RESTORED");
   });
 });

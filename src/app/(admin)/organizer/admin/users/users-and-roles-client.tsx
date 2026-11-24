@@ -88,13 +88,14 @@ export function UsersAndRolesClient({
 
   const busy = busyKey !== null;
 
-  // The search on screen, and a counter so a slow search can't undo a newer one or a clear.
-  const activeSearch = useRef<string | null>(null);
+  // Latest search asked for (null once cleared); the counter stops a slow one undoing a newer one.
+  const latestSearch = useRef<string | null>(null);
   const searchGeneration = useRef(0);
 
   /** "ok" when the results now reflect the server; "stale" if superseded. */
   async function runSearch(value: string): Promise<"ok" | "failed" | "stale"> {
     const generation = ++searchGeneration.current;
+    latestSearch.current = value.trim() || null;
     setSearching(true);
     try {
       const result = await searchAccessAction(value);
@@ -105,7 +106,6 @@ export function UsersAndRolesClient({
       }
       setResults(result.rows);
       setSearchedFor(value.trim());
-      activeSearch.current = value.trim();
       return "ok";
     } catch {
       if (generation !== searchGeneration.current) return "stale";
@@ -116,9 +116,9 @@ export function UsersAndRolesClient({
     }
   }
 
-  /** Re-run the search on screen now; if that fails, drop the stale results. */
+  /** Re-run the latest search, not an older one on screen; on failure drop stale results. */
   async function refreshSearch(): Promise<void> {
-    const current = activeSearch.current;
+    const current = latestSearch.current;
     if (current && (await runSearch(current)) === "failed") setResults(null);
   }
 
@@ -176,7 +176,7 @@ export function UsersAndRolesClient({
 
   const clearSearch = () => {
     searchGeneration.current += 1;
-    activeSearch.current = null;
+    latestSearch.current = null;
     setSearching(false);
     setResults(null);
     setSearchedFor(null);

@@ -219,4 +219,38 @@ describe("Users & roles delete", () => {
     expect(mocks.searchAccessAction).toHaveBeenCalledTimes(1);
     expect(screen.queryByRole("button", { name: "Delete Pat Example from Users & roles" })).toBeNull();
   });
+
+  it("refreshes a newer search still loading, not the older one on screen, when a delete finishes", async () => {
+    const alex = pat({ key: "user:user_alex", userId: "user_alex", name: "Alex Example", email: "alex@example.com" });
+    let finishAlex!: (value: unknown) => void;
+    mocks.searchAccessAction.mockImplementation((query: string) =>
+      query === "alex"
+        ? mocks.searchAccessAction.mock.calls.filter(([q]) => q === "alex").length === 1
+          ? new Promise((resolve) => (finishAlex = resolve))
+          : Promise.resolve({ success: true, rows: [alex] })
+        : Promise.resolve({ success: true, rows: [pat()] })
+    );
+    let finishDelete!: (value: unknown) => void;
+    mocks.deletePersonAccessAction.mockReturnValue(new Promise((resolve) => (finishDelete = resolve)));
+
+    renderAndOpenDelete();
+    fireEvent.click(await screen.findByRole("button", { name: "Delete Pat Example from Users & roles" }));
+    fireEvent.click(screen.getByRole("button", { name: "Delete access" }));
+    await waitFor(() => expect(mocks.deletePersonAccessAction).toHaveBeenCalledTimes(1));
+
+    // Find Alex while the delete runs; that search is still loading when it finishes.
+    fireEvent.change(screen.getByLabelText("Search by email or name"), { target: { value: "alex" } });
+    fireEvent.click(screen.getByRole("button", { name: "Find" }));
+    await waitFor(() => expect(mocks.searchAccessAction).toHaveBeenCalledWith("alex"));
+    finishDelete({ success: true, message: "Deleted Pat Example from Users & roles." });
+
+    expect(await screen.findByRole("button", { name: "Delete Alex Example from Users & roles" })).toBeTruthy();
+    // The refresh ran the newer query, never the older one on screen.
+    expect(mocks.searchAccessAction.mock.calls.map(([q]) => q)).toEqual(["pat", "alex", "alex"]);
+    // The first Alex search answering late changes nothing.
+    finishAlex({ success: true, rows: [] });
+    await waitFor(() =>
+      expect(screen.getByRole("button", { name: "Delete Alex Example from Users & roles" })).toBeTruthy()
+    );
+  });
 });

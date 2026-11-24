@@ -3,60 +3,103 @@
  * SPDX-License-Identifier: AGPL-3.0-or-later
  */
 
-import { SITE_ADMIN_ROLE } from "@/lib/access-directory";
+import { prisma } from "@/lib/db";
+import { SITE_ADMIN_ROLE, type AccessAccount } from "@/lib/access-directory";
 import { logError } from "@/lib/logger";
-import { getAccessAccount, setUserSiteAdmin } from "@/lib/mcp-admin-users";
+import {
+  ACCOUNT_WRITE_FAILED,
+  getAccessAccount,
+  setUserSiteAdmin,
+} from "@/lib/mcp-admin-users";
+
+/** One key for every site-admin revocation made from Users & roles. */
+const REVOCATION_LOCK_KEY = "users-and-roles:site-admin-revocation";
+
+export type SerializedRevocation =
+  | { ok: true; account: AccessAccount; previousRole: string | null }
+  | { ok: false; error: string; outcome: "refused" | "unknown" };
 
 /**
- * #345: nothing serializes the last-site-admin count with the Clerk write
- * (the role lives in Clerk, outside any transaction), so two admins revoking
- * each other at once can both pass the guard. Call this after a real
- * revocation of `userId` by `actorId`.
+ * Clear site admin from `userId` for `actorId`, serialized with every other
+ * revocation (#345). The role lives in Clerk, so no database transaction can
+ * cover it; instead a transaction-scoped advisory lock is held across the
+ * re-check and the Clerk write, and every Users & roles revocation takes it.
  *
- * It re-reads the actor. Still a site admin: the revocation stands. Not one,
- * or the read failed: another revocation raced this one, so the target's role
- * is restored, the restore is audited, and the result is a failure. The last
- * revocation to land is followed by its actor's re-read, which sees the
- * earlier one, so a site admin always remains. A false positive only undoes
- * the action of an admin who lost access during it.
+ * Under the lock the actor is re-read and must still be a site admin. The
+ * actor is never the target (the self check runs first), so the actor is a
+ * site admin who remains: no revocation can leave zero. Two admins revoking
+ * each other queue on the lock; the second finds its actor revoked and
+ * changes nothing.
  *
- * `invalidate` runs whenever a restore is attempted, because the role changed
- * at least once and callers skip their own cache invalidation on failure.
+ * A Clerk failure leaves the write's outcome unknown, so the target is re-read
+ * before the lock is released: still a site admin means nothing changed; not
+ * one means the write landed. Only when that re-read fails too is the outcome
+ * reported as unknown.
  */
-export async function keepASiteAdminAfterRevocation(input: {
+export async function revokeSiteAdminSerialized(input: {
   actorId: string | null;
   userId: string;
-  auditRestore: (diff: { previousRole: string | null; reason: string }) => Promise<void>;
-  invalidate: () => void;
-}): Promise<{ ok: true } | { ok: false; error: string }> {
-  let actorIsAdmin: boolean | null = null;
+}): Promise<SerializedRevocation> {
   try {
-    actorIsAdmin =
-      !!input.actorId && (await getAccessAccount(input.actorId))?.role === SITE_ADMIN_ROLE;
-  } catch (error) {
-    logError("Users & roles actor re-read failed", error, { scope: "users-and-roles" });
-  }
-  if (actorIsAdmin) return { ok: true };
+    return await prisma.$transaction(
+      async (tx) => {
+        await tx.$executeRaw`SELECT pg_advisory_xact_lock(hashtextextended(${REVOCATION_LOCK_KEY}, 0))`;
 
-  const restored = await setUserSiteAdmin(input.userId, true);
-  input.invalidate();
-  if (!restored.ok) {
-    logError("Users & roles site admin restore failed", new Error(restored.error), {
-      scope: "users-and-roles",
-    });
+        let actorIsAdmin = false;
+        try {
+          actorIsAdmin =
+            !!input.actorId &&
+            (await getAccessAccount(input.actorId))?.role === SITE_ADMIN_ROLE;
+        } catch (error) {
+          logError("Users & roles actor re-read failed", error, { scope: "users-and-roles" });
+          return refused("Couldn't confirm your own site admin access, so nothing was changed.");
+        }
+        if (!actorIsAdmin) {
+          return refused(
+            "Your own site admin access was removed (another site admin's change landed first), so nothing was changed."
+          );
+        }
+
+        const result = await setUserSiteAdmin(input.userId, false);
+        if (result.ok) return result;
+        return resolveFailedWrite(input.userId, result.error);
+      },
+      // A few Clerk calls; the wait covers another revocation in progress.
+      { maxWait: 10_000, timeout: 20_000 }
+    );
+  } catch (error) {
+    // The lock wait or the transaction ran out: nothing was written yet if
+    // this happened before the Clerk call, but that can't be told from here.
+    logError("Users & roles serialized revocation failed", error, { scope: "users-and-roles" });
     return {
       ok: false,
-      error:
-        "Another site admin's access changed at the same moment, and restoring this account's site admin role failed. Check that at least one account still has site admin, and restore it in Clerk if not.",
+      error: "Another site admin change was in progress or the change timed out. Check the person's site admin status before trying again.",
+      outcome: "unknown",
     };
   }
-  const reason = actorIsAdmin === false ? "concurrent_revocation" : "actor_check_failed";
-  await input.auditRestore({ previousRole: restored.previousRole, reason });
-  return {
-    ok: false,
-    error:
-      reason === "concurrent_revocation"
-        ? "Your own site admin access was removed while this ran, so this change was undone to keep at least one site admin."
-        : "Couldn't confirm your own site admin access after the change, so it was undone to keep at least one site admin.",
-  };
+}
+
+function refused(error: string): SerializedRevocation {
+  return { ok: false, error, outcome: "refused" };
+}
+
+/** Settle a failed Clerk write by re-reading the target, still under the lock. */
+async function resolveFailedWrite(userId: string, error: string): Promise<SerializedRevocation> {
+  // Only a provider failure can follow a write that landed; the others
+  // (not configured, bad input) stop before any call.
+  if (error !== ACCOUNT_WRITE_FAILED) return refused(error);
+  try {
+    const account = await getAccessAccount(userId);
+    if (!account) return refused("That account no longer exists.");
+    if (account.role === SITE_ADMIN_ROLE) return refused(error);
+    // The write landed (the guard read the target as a site admin).
+    return { ok: true, account, previousRole: SITE_ADMIN_ROLE };
+  } catch (readError) {
+    logError("Users & roles revocation outcome re-read failed", readError, { scope: "users-and-roles" });
+    return {
+      ok: false,
+      error: "The account service didn't confirm the change. Check the person's site admin status.",
+      outcome: "unknown",
+    };
+  }
 }

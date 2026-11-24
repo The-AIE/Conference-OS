@@ -23,6 +23,7 @@ import { prisma } from "@/lib/db";
 import { logError } from "@/lib/logger";
 import { findUserIdsWithVerifiedEmail } from "@/lib/identity/provider";
 import {
+  ACCOUNT_WRITE_FAILED,
   getAccessAccount,
   scanSiteAccessAccounts,
   setUserMcpAdmin,
@@ -43,7 +44,7 @@ import {
   type AccessPersonRow,
 } from "@/lib/access-directory";
 import { SITE_ACCESS_SNAPSHOT_MAX_AGE_MS } from "@/lib/access-directory-snapshot";
-import { keepASiteAdminAfterRevocation } from "./site-admin-revocation";
+import { revokeSiteAdminSerialized } from "./site-admin-revocation";
 import {
   invalidateSiteAccessCache,
   listActiveAccessMembershipsFor,
@@ -331,36 +332,26 @@ export async function setSiteAdminAction(input: {
 }
 
 /**
- * Clear site admin and audit the change. Only an actual revocation is
- * audited: when the role was already gone (another admin got there first),
- * `setUserSiteAdmin` writes nothing and neither do we. A real revocation is
- * then checked against a concurrent one (#345, keepASiteAdminAfterRevocation).
+ * Clear site admin, one revocation at a time so two admins revoking each other
+ * can't leave none (#345), and audit only a real revocation.
  */
 async function revokeSiteAdminWithAudit(
   actor: SiteAdminActor,
   userId: string,
   extraDiff: Prisma.InputJsonObject = {}
-): Promise<
-  { ok: true; account: AccessAccount; revoked: boolean } | { ok: false; error: string }
-> {
-  const result = await setUserSiteAdmin(userId, false);
-  if (!result.ok) return result;
+): Promise<{ ok: true; account: AccessAccount; revoked: boolean } | { ok: false; error: string; unknown: boolean }> {
+  const result = await revokeSiteAdminSerialized({ actorId: actor.actorId, userId });
+  if (!result.ok) {
+    if (result.outcome === "unknown") afterWrite(); // the write may have landed
+    return { ok: false, error: result.error, unknown: result.outcome === "unknown" };
+  }
   const revoked = result.previousRole === SITE_ADMIN_ROLE;
-  if (!revoked) return { ok: true, account: result.account, revoked };
-  const targetEmail = result.account.email;
-  await writeAudit(actor, "SITE_ADMIN_REVOKED", "clerk_user", userId, {
-    role: null, previousRole: result.previousRole, targetEmail, ...extraDiff,
-  });
-  const kept = await keepASiteAdminAfterRevocation({
-    actorId: actor.actorId,
-    userId,
-    invalidate: () => afterWrite(),
-    auditRestore: (diff) =>
-      writeAudit(actor, "SITE_ADMIN_RESTORED", "clerk_user", userId, {
-        role: SITE_ADMIN_ROLE, ...diff, targetEmail, ...extraDiff,
-      }),
-  });
-  return kept.ok ? { ok: true, account: result.account, revoked } : kept;
+  if (revoked) {
+    await writeAudit(actor, "SITE_ADMIN_REVOKED", "clerk_user", userId, {
+      role: null, previousRole: result.previousRole, targetEmail: result.account.email, ...extraDiff,
+    });
+  }
+  return { ok: true, account: result.account, revoked };
 }
 
 /** Turn MCP access (publicMetadata.mcpAdmin) on or off. */
@@ -658,38 +649,44 @@ export async function deletePersonAccessAction(input: {
   const who = accountLabel(account, targets[0]?.email ?? [...invitationKeys][0] ?? userId ?? "this person");
   const done: string[] = [];
   const touchedPaths: string[] = [];
-  const stopped = (
-    what: string,
-    error: string,
-    completed: string[] = done,
-    note = ""
-  ): UsersAndRolesResult => {
-    if (done.length > 0) afterWrite(touchedPaths);
+  // Whether this request wrote, or may have written, anything: caches are
+  // dropped then, and "Nothing was changed" is said only when it didn't.
+  let wrote = false;
+  const stopped = (what: string, error: string, completed: string[] = done, note = ""): UsersAndRolesResult => {
+    if (wrote || done.length > 0) afterWrite(touchedPaths);
     const reason = /[.!?]$/.test(error.trim()) ? error.trim() : `${error.trim()}.`;
-    // "Nothing was changed" only when no write happened at all.
-    const already =
-      completed.length > 0
-        ? ` Already removed: ${completed.join(", ")}.`
-        : note || done.length > 0
-          ? ""
-          : " Nothing was changed.";
+    const already = completed.length > 0
+      ? ` Already removed: ${completed.join(", ")}.`
+      : note || wrote || done.length > 0 ? "" : " Nothing was changed.";
     return failure(`Couldn't remove ${what} for ${who}: ${reason}${note}${already} Try again.`);
   };
+  const unknownNote = (what: string) => ` Whether ${what} was removed is unknown; check their access.`;
 
   let siteAdminRevoked = false;
   if (account && revokeSiteAdmin) {
     const result = await revokeSiteAdminWithAudit(actor, account.id, {
       source: "delete-person",
     });
-    if (!result.ok) return stopped("site admin", result.error);
+    if (!result.ok) {
+      wrote ||= result.unknown;
+      return stopped("site admin", result.error, done, result.unknown ? unknownNote("site admin") : "");
+    }
     siteAdminRevoked = result.revoked;
-    if (result.revoked) done.push("site admin");
+    if (result.revoked) {
+      wrote = true;
+      done.push("site admin");
+    }
   }
 
   let mcpRevoked = false;
   if (account) {
     const result = await setUserMcpAdmin(account.id, false);
-    if (!result.ok) return stopped("MCP access", result.error);
+    if (!result.ok) {
+      const unknown = result.error === ACCOUNT_WRITE_FAILED; // the write may have landed
+      wrote ||= unknown;
+      return stopped("MCP access", result.error, done, unknown ? unknownNote("MCP access") : "");
+    }
+    wrote = true;
     // Always written, so always audited; reported only if it read as on.
     await writeAudit(actor, "MCP_ADMIN_DISABLED", "clerk_user", account.id, {
       mcpAdmin: false,
@@ -739,8 +736,8 @@ export async function deletePersonAccessAction(input: {
       });
       // removeEventTeamMember returns once its removal commits, so a throw
       // leaves this unknown: count and audit nothing, but refresh the views.
+      wrote = true;
       touchedPaths.push(teamPath(membership.eventSlug));
-      afterWrite(touchedPaths);
       return stopped(
         `the ${membership.eventName} role`,
         "the database write failed",

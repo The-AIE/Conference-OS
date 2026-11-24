@@ -78,9 +78,14 @@ email, search for the person and use **Make admin** on the right row.
   so its history is kept and you can add the person again later.
 - **Revoke site admin.** Choose **Revoke** in the Site column and confirm. You
   cannot revoke your own site admin access, and you cannot revoke the last
-  remaining site admin; make someone else a site admin first. If another site
-  admin removes your site admin access at the same moment, your revoke is
-  undone and the message says so, so the site always keeps a site admin.
+  remaining site admin; make someone else a site admin first. Revokes made
+  from this page run one at a time, and each checks that you are still a site
+  admin before it changes anything. If two site admins revoke each other at
+  the same moment, the first goes through and the second changes nothing and
+  says so, so the site keeps a site admin. If the identity provider doesn't
+  confirm a revoke, the page checks the account again; if it still can't tell,
+  the message asks you to check the person's site admin status before trying
+  again.
 - **Turn MCP access on or off.** Use the **On/Off** switch in the MCP column.
   The change takes effect immediately and does not affect normal sign-in.
 - **Delete someone from Users & roles.** Choose **Delete** under their name and
@@ -96,8 +101,8 @@ email, search for the person and use **Make admin** on the right row.
   registrations, and history are not deleted, and you can add access back
   later. The same rules as **Revoke** apply: you cannot delete yourself or the
   last remaining site admin. If one part fails, nothing after it is changed,
-  the message says what was already removed (or that a role's removal
-  couldn't be confirmed, so check the event's Team page), and the table
+  the message says what was already removed (or that a removal couldn't be
+  confirmed, so check their access or the event's Team page), and the table
   updates to show what is left.
 
 ## If the page shows a warning
@@ -153,8 +158,9 @@ date instead of current.
   is at most five minutes old. The age is checked when the page is shown, not
   only when the list is read, so an older list is always marked as possibly
   out of date.
-- If two site admins revoke each other at the same moment, both revocations
-  can succeed.
+- Only revokes made from this page (**Revoke** and **Delete**) run one at a
+  time. Site admin removed directly in the identity provider's dashboard is
+  not checked, so don't remove the last site admin there.
 
 ## Related guides
 
