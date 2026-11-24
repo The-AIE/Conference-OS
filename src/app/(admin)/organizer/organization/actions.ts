@@ -5,7 +5,7 @@
  */
 
 import { revalidatePath, updateTag } from 'next/cache';
-import { requireAdmin } from '@/lib/auth';
+import { requireSiteAdmin } from '@/lib/event-permission';
 import { ORG_ROOT_BRANDING_CACHE_TAG } from '@/lib/organization-root-branding';
 import {
   type OrganizationFieldErrors,
@@ -34,7 +34,7 @@ export interface SaveOrganizationResult {
 export async function saveOrganization(
   input: OrganizationFormInput
 ): Promise<SaveOrganizationResult> {
-  await requireAdmin();
+  await requireSiteAdmin();
 
   const errors = validateOrganizationInput(input);
   if (Object.keys(errors).length > 0) {

@@ -6,14 +6,14 @@
 /*
  * Site-wide legal documents (#1108).
  *
- * Admin-level (requireAdmin), not event-scoped — same posture as
+ * Admin-level (requireSiteAdmin), not event-scoped — same posture as
  * /organizer/organization. Public routes fall back to templates until a
  * document is saved and published here.
  */
 export const dynamic = 'force-dynamic';
 
 import type { Metadata } from 'next';
-import { requireAdmin } from '@/lib/auth';
+import { requireSiteAdmin } from '@/lib/event-permission';
 import { listLegalDocumentsForAdmin } from '@/lib/legal-documents-db';
 import LegalDocumentsClient, { serializeLegalDocument } from './legal-client';
 
@@ -23,7 +23,7 @@ export const metadata: Metadata = {
 };
 
 export default async function LegalDocumentsPage() {
-  await requireAdmin();
+  await requireSiteAdmin();
 
   const items = await listLegalDocumentsForAdmin();
   const clientItems = items.map((item) => ({

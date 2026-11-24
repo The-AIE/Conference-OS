@@ -7,8 +7,8 @@
 /**
  * Server Actions for admin-only Test Mode (#742).
  *
- * Both actions call `requireAdmin()` themselves — never rely on the caller
- * (page-level gating) alone. `requireAdmin()` redirects a non-admin before
+ * Both actions call `requireSiteAdmin()` themselves — never rely on the caller
+ * (page-level gating) alone. `requireSiteAdmin()` redirects a non-admin before
  * returning, so an unauthenticated/non-admin invocation never reaches the
  * cookie-write or audit-log code below (server-side, fail-closed).
  */
@@ -16,7 +16,7 @@
 import { createLogger } from "@/lib/logger";
 import { revalidatePath } from "next/cache";
 import { cookies, headers } from "next/headers";
-import { requireAdmin } from "@/lib/auth";
+import { requireSiteAdmin } from "@/lib/event-permission";
 import { prisma } from "@/lib/db";
 import { isProductionAuthEnvironment } from "@/lib/clerk-production-keys";
 import {
@@ -49,7 +49,7 @@ export type ActivateTestModeResult =
 
 /**
  * Activate Test Mode as a fabricated persona. Fails closed:
- * - Non-admin: `requireAdmin()` redirects before any cookie/audit write.
+ * - Non-admin: `requireSiteAdmin()` redirects before any cookie/audit write.
  * - Feature disabled for this env (production, or `TEST_MODE_ENABLED`
  *   unset): returns an error, writes nothing.
  * - Unknown persona key: returns an error, writes nothing.
@@ -57,7 +57,7 @@ export type ActivateTestModeResult =
 export async function activateTestMode(
   personaKey: string
 ): Promise<ActivateTestModeResult> {
-  const clerkUserId = await requireAdmin();
+  const clerkUserId = await requireSiteAdmin();
 
   if (!isTestModeFeatureEnabled(isProductionAuthEnvironment())) {
     return {
@@ -135,7 +135,7 @@ export async function activateTestMode(
 }
 
 export async function deactivateTestMode(): Promise<{ ok: true }> {
-  const clerkUserId = await requireAdmin();
+  const clerkUserId = await requireSiteAdmin();
 
   // Capture the persona being exited (if any) for the audit row's entityId
   // before clearing cookies. Prefer the signed session cookie; fall back to

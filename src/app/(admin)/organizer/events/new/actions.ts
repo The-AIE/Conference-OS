@@ -5,7 +5,7 @@
  */
 
 import { createLogger } from "@/lib/logger";
-import { requireAdmin } from '@/lib/auth';
+import { requireSiteAdmin } from '@/lib/event-permission';
 import { prisma } from '@/lib/db';
 import type { EventFormat, EventStatus, EventType } from '@prisma/client';
 import {
@@ -38,8 +38,9 @@ const EVENT_FORMATS: EventFormat[] = ['IN_PERSON', 'VIRTUAL', 'HYBRID'];
 
 export async function createEvent(input: CreateEventInput): Promise<CreateEventResult> {
   try {
-    // Verify admin access
-    await requireAdmin();
+    // Creating an event is a site-admin act. The slug names an event that
+    // does not exist yet, so it is not an event identifier.
+    await requireSiteAdmin();
 
     // Validate input
     if (!input.name || !input.slug) {

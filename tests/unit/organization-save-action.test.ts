@@ -6,6 +6,7 @@ import { beforeEach, describe, expect, it, vi } from 'vitest';
 
 const mocks = vi.hoisted(() => ({
   requireAdmin: vi.fn(),
+  requireSiteAdmin: vi.fn(),
   // Root (un-transacted) client spies. The fixed `saveOrganization` must
   // NEVER call these directly — every read and write has to happen through
   // the `tx` client `$transaction` hands to the callback. Keeping these
@@ -33,6 +34,12 @@ const mocks = vi.hoisted(() => ({
 
 vi.mock('@/lib/auth', () => ({
   requireAdmin: mocks.requireAdmin,
+}));
+vi.mock('@/lib/event-permission', () => ({
+  requireSiteAdmin: () => {
+    mocks.requireSiteAdmin();
+    return mocks.requireAdmin();
+  },
 }));
 
 // withSerializableRetry (src/lib/prisma-retry.ts) calls prisma.$transaction
@@ -117,6 +124,7 @@ describe('saveOrganization', () => {
     const result = await saveOrganization({ name: 'AI Space Jam' });
 
     expect(result).toEqual({ ok: true });
+    expect(mocks.requireSiteAdmin).toHaveBeenCalledWith();
     expect(mocks.txCreate).toHaveBeenCalledOnce();
     expect(mocks.txUpdate).not.toHaveBeenCalled();
     expect(mocks.revalidatePath).toHaveBeenCalledWith('/');
@@ -361,6 +369,10 @@ describe('saveOrganization', () => {
     mocks.requireAdmin.mockRejectedValue(new Error('nope'));
 
     await expect(saveOrganization({ name: 'AI Space Jam' })).rejects.toThrow('nope');
+    expect(mocks.requireSiteAdmin).toHaveBeenCalledWith();
     expect(mocks.transaction).not.toHaveBeenCalled();
+    expect(mocks.rootFindFirst).not.toHaveBeenCalled();
+    expect(mocks.rootCreate).not.toHaveBeenCalled();
+    expect(mocks.rootUpdate).not.toHaveBeenCalled();
   });
 });
