@@ -8,7 +8,7 @@ import { dirname, join } from 'node:path';
 import { fileURLToPath } from 'node:url';
 import { describe, expect, it } from 'vitest';
 import {
-  ORGANIZER_PLAN_EVENT_START,
+  LEGACY_ORGANIZER_PLAN_EVENT_START,
   dueOffsetFromGate,
   importedTasksToTemplateItems,
   parseOrganizerPlan,
@@ -63,7 +63,7 @@ const MINI_HTML = `<html><body>
 </body></html>`;
 
 describe('dueOffsetFromGate', () => {
-  const start = anchorUtcMidnight(ORGANIZER_PLAN_EVENT_START)!;
+  const start = anchorUtcMidnight(LEGACY_ORGANIZER_PLAN_EVENT_START)!;
 
   it('maps the issue examples: 15 September T-215, October on-sale T-180, close CFP T-120', () => {
     expect(dueOffsetFromGate('15 September', start)).toBe(-215);

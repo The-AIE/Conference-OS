@@ -16,7 +16,7 @@
  */
 
 import {
-  ORGANIZER_PLAN_EVENT_START,
+  LEGACY_ORGANIZER_PLAN_EVENT_START,
   importedTasksToTemplateItems,
   parseOrganizerPlan,
   type ImportedOrganizerPlan,
@@ -148,7 +148,7 @@ export function buildSamplePlaybookCatalog(
       sourceKey: SAMPLE_PLAYBOOK_SOURCE_KEY,
       name: SAMPLE_PLAYBOOK_NAME,
       description: SAMPLE_PLAYBOOK_DESCRIPTION,
-      derivedFromAnchorDate: ORGANIZER_PLAN_EVENT_START,
+      derivedFromAnchorDate: LEGACY_ORGANIZER_PLAN_EVENT_START,
       items: importedTasksToTemplateItems(plan.tasks).map((item) =>
         item.description
           ? {

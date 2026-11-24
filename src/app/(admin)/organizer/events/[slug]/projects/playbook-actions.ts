@@ -17,9 +17,9 @@ import { recordActivity } from '@/lib/activity-write-server';
 import { ACTIVITY_EVENT_NAMES } from '@/lib/activity-write';
 import { withSerializableRetry } from '@/lib/prisma-retry';
 import {
-  ORGANIZER_PLAN_EVENT_START,
-  ORGANIZER_PLAN_PLAYBOOK_ID,
-  ORGANIZER_PLAN_SOURCE_KEY,
+  LEGACY_ORGANIZER_PLAN_EVENT_START,
+  LEGACY_ORGANIZER_PLAN_PLAYBOOK_ID,
+  LEGACY_ORGANIZER_PLAN_SOURCE_KEY,
 } from '@/lib/organizer-plan-import-core';
 import {
   loadLiveFigureSnapshot,
@@ -121,11 +121,11 @@ export async function createProjectFromPlaybookAction(
       return { success: false, error: parsed.error };
     }
 
-    // ATA 2027 keeps its key so projects already imported from that
-    // template (it now lives only in existing databases) stay guarded.
+    // This id is one legacy template that only exists in older databases.
+    // It keeps its source key so projects already imported from it stay guarded.
     const sourceKey =
-      template.id === ORGANIZER_PLAN_PLAYBOOK_ID
-        ? ORGANIZER_PLAN_SOURCE_KEY
+      template.id === LEGACY_ORGANIZER_PLAN_PLAYBOOK_ID
+        ? LEGACY_ORGANIZER_PLAN_SOURCE_KEY
         : curatedPlanSourceKey(template.id);
     if (sourceKey) {
       const existingPlan = await prisma.eventPlan.findUnique({
@@ -144,8 +144,8 @@ export async function createProjectFromPlaybookAction(
     }
 
     const planAnchor =
-      template.id === ORGANIZER_PLAN_PLAYBOOK_ID
-        ? ORGANIZER_PLAN_EVENT_START
+      template.id === LEGACY_ORGANIZER_PLAN_PLAYBOOK_ID
+        ? LEGACY_ORGANIZER_PLAN_EVENT_START
         : event.startDate;
     const plan = buildAnchoredPlaybookPlan(parsed.items, planAnchor);
     if (!plan) {
@@ -772,13 +772,14 @@ async function computeReanchorProposal(
     }),
   ]);
 
-  // Mirror the anchor import used: an ATA-2027-imported project was pinned
-  // to the fixed ORGANIZER_PLAN_EVENT_START calendar date, not this event's own
-  // startDate, so comparing drift against event.startDate here would flag
-  // it as permanently drifted the moment the two differ.
+  // Mirror the anchor import used. A project from this legacy template
+  // (the id only exists in older databases) was pinned to
+  // LEGACY_ORGANIZER_PLAN_EVENT_START, not this event's own startDate, so
+  // comparing drift against event.startDate here would flag it as
+  // permanently drifted the moment the two differ.
   const reanchorEventStart =
-    project.templateId === ORGANIZER_PLAN_PLAYBOOK_ID
-      ? ORGANIZER_PLAN_EVENT_START
+    project.templateId === LEGACY_ORGANIZER_PLAN_PLAYBOOK_ID
+      ? LEGACY_ORGANIZER_PLAN_EVENT_START
       : event.startDate;
   const proposal = buildReanchorProposal(
     parsed.items,
@@ -893,11 +894,11 @@ export async function applyPlaybookReanchorAction(
       }
       const { proposal, event, projectName, hasPlaybookProvenance, reanchorEventStart } =
         computed;
-      // reanchorEventStart is a Date only for the live-event-start case
-      // (non-ATA); an ATA project's fixed string anchor can never race
-      // with a concurrent event-date write, so this specific staleness
-      // check doesn't apply to it - the hash comparison below still fully
-      // covers a stale preview for every project.
+      // reanchorEventStart is a Date only for the live-event-start case.
+      // A legacy organizer-plan project's fixed string anchor can never race
+      // with a concurrent event-date write, so this staleness check does
+      // not apply to it. The hash comparison below still covers a stale
+      // preview for every project.
       const lockedDay = utcDayOf(locked.startDate);
       if (reanchorEventStart instanceof Date && lockedDay !== proposal.eventStartDay) {
         return { kind: 'error' as const, error: STALE_REANCHOR_PLAN_ERROR };
@@ -935,9 +936,11 @@ export async function applyPlaybookReanchorAction(
           data: { dueAt: change.newDueAt },
         });
       }
-      // ATA-2027 projects stay pinned to their fixed anchor here too -
-      // writing event.startDate instead would make the next preview/apply
-      // cycle see permanent drift again (see computeReanchorProposal).
+      // Legacy organizer-plan projects stay pinned to their fixed anchor
+      // here too. This id is one legacy template that only exists in older
+      // databases. Writing event.startDate instead would make the next
+      // preview/apply cycle see permanent drift again
+      // (see computeReanchorProposal).
       const appliedAnchor = anchorUtcMidnight(reanchorEventStart) ?? event.startDate;
       await tx.project.update({
         where: { id: projectId },
@@ -945,8 +948,8 @@ export async function applyPlaybookReanchorAction(
       });
 
       // reanchorEventStart is a Date only when this project tracks the live
-      // event start; an ATA project's fixed anchor isn't "event start" and
-      // saying so would persist a false audit record.
+      // event start. A legacy organizer-plan project's fixed anchor is not
+      // the event start, and saying so would persist a false audit record.
       const anchorLabel = reanchorEventStart instanceof Date ? 'event start' : 'Playbook anchor';
       const recorded = await recordActivity(
         {
