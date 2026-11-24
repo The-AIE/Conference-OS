@@ -5,7 +5,8 @@
  * SPDX-License-Identifier: AGPL-3.0-or-later
  */
 import { revalidatePath } from "next/cache";
-import { getCurrentUser, requireAdmin } from "@/lib/auth";
+import { getCurrentUser } from "@/lib/auth";
+import { requireEventPermission, requireSiteAdmin } from "@/lib/event-permission";
 import { prisma } from "@/lib/db";
 import { adPackageFromStoredJson, buildAdAssetPackage, clampVariantCount, generateAdCopy, generateAdCreative, getPromotionSkill, isCampaignIntent, isChannelHint, isLandingTarget, listPromotionSkillSummaries, runPromotionSkill, serializeAdAssetPackage, type AdAssetPackage, type AdCopyVariant, type AdCreativeAsset, type CampaignIntent, type ChannelHint, type LandingTarget, type SkillAssetPack } from "@/lib/promotions";
 import { AI_INPUT_MAX_CHARS, assertSafeFreeText, clampToMaxLength } from "@/lib/input-security";
@@ -35,7 +36,7 @@ export async function generatePromotionAssets(input: {
   brief?: string;
   includeCreative?: boolean;
 }): Promise<GeneratePromotionsResult> {
-  await requireAdmin();
+  await requireEventPermission("event:manage", { eventId: input.eventId });
 
   if (!isCampaignIntent(input.intent) && input.intent !== 'custom') {
     // allow custom free-form intents only as the custom key
@@ -216,7 +217,7 @@ export async function runPromotionPlaybook(input: {
   brief?: string;
   includeCreative?: boolean;
 }): Promise<GeneratePromotionsResult> {
-  await requireAdmin();
+  await requireEventPermission("event:manage", { eventId: input.eventId });
 
   if (!getPromotionSkill(input.skillId)) {
     return { success: false, error: 'Unknown promotion playbook.' };
@@ -377,7 +378,7 @@ export async function runPromotionPlaybook(input: {
 export async function listPromotionPlaybooks(): Promise<
   ReturnType<typeof listPromotionSkillSummaries>
 > {
-  await requireAdmin();
+  await requireSiteAdmin();
   return listPromotionSkillSummaries();
 }
 
@@ -386,7 +387,7 @@ export async function deletePromotionAssetSet(input: {
   slug: string;
   assetSetId: string;
 }): Promise<DeletePromotionsResult> {
-  await requireAdmin();
+  await requireEventPermission("event:manage", { eventId: input.eventId });
 
   const existing = await prisma.adAssetSet.findFirst({
     where: {
@@ -413,7 +414,7 @@ export async function exportPromotionAssetSet(input: {
   | { success: true; json: string; filename: string }
   | { success: false; error: string }
 > {
-  await requireAdmin();
+  await requireEventPermission("event:manage", { eventId: input.eventId });
 
   const set = await prisma.adAssetSet.findFirst({
     where: {
