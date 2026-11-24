@@ -464,10 +464,6 @@
     {
       "file": "src/app/setup/actions.ts",
       "function": "getSetupHardeningReport"
-    },
-    {
-      "file": "src/app/setup/actions.ts",
-      "function": "hasAcceptedCurrentEula"
     }
   ]
 }
