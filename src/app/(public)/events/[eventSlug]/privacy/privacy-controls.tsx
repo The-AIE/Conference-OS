@@ -10,6 +10,7 @@ import {
   grantSponsorDataSharingAction,
   withdrawSponsorDataSharingAction,
 } from './actions';
+import { formatConsentTime } from "./consent-time";
 
 type ConsentStatus = 'granted' | 'refused' | 'withdrawn' | 'none';
 
@@ -84,7 +85,7 @@ export function PrivacyControls({
             <dt className="text-xs uppercase tracking-wide text-gray-500">
               Last grant
             </dt>
-            <dd className="mt-0.5">{new Date(grantedAt).toLocaleString()}</dd>
+            <dd className="mt-0.5">{formatConsentTime(grantedAt)}</dd>
           </div>
         )}
         {withdrawnAt && (
@@ -92,7 +93,7 @@ export function PrivacyControls({
             <dt className="text-xs uppercase tracking-wide text-gray-500">
               Withdrawn
             </dt>
-            <dd className="mt-0.5">{new Date(withdrawnAt).toLocaleString()}</dd>
+            <dd className="mt-0.5">{formatConsentTime(withdrawnAt)}</dd>
           </div>
         )}
       </dl>

@@ -47,6 +47,8 @@ import {
 
 const log = createLogger("booth-lead-capture-api");
 
+const CONTACT_FIELDS = ["firstName", "lastName", "email", "companyName", "jobTitle"] as const;
+
 const boothLeadBodySchema = z
   .object({
     deviceFingerprint: z.unknown().optional(),
@@ -62,7 +64,7 @@ const boothLeadBodySchema = z
       .trim()
       .min(1, "badgeCode must be a nonempty string, or null for manual entry.")
       .max(128, "badgeCode is too long.")
-      .refine(isBadgeCodeShape, "badgeCode isn't a badge code: use 8 to 128 letters, digits, '_', ':' or '-'.")
+      .refine(isBadgeCodeShape, "badgeCode isn't a badge code: use 8 to 128 letters, digits, '_', ':' or '-' (or an imported 'eb:' code).")
       .nullish(),
     firstName: z.unknown().optional(),
     lastName: z.unknown().optional(),
@@ -70,7 +72,25 @@ const boothLeadBodySchema = z
     companyName: z.unknown().optional(),
     jobTitle: z.unknown().optional(),
   })
-  .passthrough();
+  .passthrough()
+  // A badge scan carries no contact fields. Checked here, before the route
+  // turns a non-string field into null, so `{ badgeCode, email: {...} }` is
+  // refused rather than saved as a badge-only scan. Blank strings (an empty
+  // form) don't count as supplied.
+  .superRefine((body, ctx) => {
+    if (typeof body.badgeCode !== "string") return;
+    const supplied = CONTACT_FIELDS.filter((field) => {
+      const value = body[field];
+      return value !== undefined && value !== null && !(typeof value === "string" && value.trim() === "");
+    });
+    if (supplied.length > 0) {
+      ctx.addIssue({
+        code: "custom",
+        path: ["badgeCode"],
+        message: `Send either a badge code or contact fields, not both (got ${supplied.join(", ")}).`,
+      });
+    }
+  });
 
 function extractRawToken(request: NextRequest): string | null {
   const headerToken = request.headers.get("x-booth-staff-token")?.trim();

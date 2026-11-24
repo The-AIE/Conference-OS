@@ -7,6 +7,7 @@
 import { useState, useTransition } from 'react';
 import { useRouter } from 'next/navigation';
 import { setBadgeScanSharingAction } from './actions';
+import { formatConsentTime } from "./consent-time";
 
 type Basis = 'choice' | 'sponsor-sharing-declined' | 'default';
 
@@ -95,7 +96,7 @@ export function BadgeScanControls({
             <dt className="text-xs uppercase tracking-wide text-gray-500">
               Last changed
             </dt>
-            <dd className="mt-0.5">{new Date(choiceAt).toLocaleString()}</dd>
+            <dd className="mt-0.5">{formatConsentTime(choiceAt)}</dd>
           </div>
         )}
       </dl>

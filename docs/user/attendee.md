@@ -69,7 +69,10 @@ again with the box unchecked doesn't undo an earlier "Don't share".
 **Every sponsor, without a scan.** Separately, you can agree to let all of the
 event's sponsors receive those details without scanning your badge. This is
 optional and off unless you agree, at registration or on the privacy page, and
-you can withdraw it there at any time.
+you can withdraw it there at any time. Once you've declined or withdrawn it,
+checking the box when you register again turns it back on only if you're
+signed in with an account that has verified that email; otherwise use the
+privacy page.
 
 Both choices apply to the registration under your own email; turn sharing on
 by signing in with the email you registered with. If you bought tickets for

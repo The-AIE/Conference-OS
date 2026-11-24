@@ -12,10 +12,14 @@ import { createLogger } from "@/lib/logger";
 import { headers } from 'next/headers';
 import { prisma } from '@/lib/db';
 import { findIdsByEmail } from '@/lib/people/email-match';
+import { findUserIdsWithVerifiedEmail } from '@/lib/identity/provider';
 import {
   buildDefaultSponsorConsentScope,
   buildSponsorConsentText,
-  getBadgeScanSharing,
+  currentBadgeScanSharing,
+  currentSponsorConsentStatus,
+  readSponsorConsentRows,
+  type AttendeeConsentRow,
   lockBadgeScanChoice,
   lockSponsorConsentForWithdrawal,
   normalizeConsentEmail,
@@ -107,7 +111,7 @@ async function captureSponsorSharingAfterRegistration(
         log.error('Sponsor consent grant not recorded: the badge-scan opt-out beside it was lost');
         return;
       }
-      await recordSponsorDataSharingConsent(prisma, record);
+      await recordSponsorGrantUnlessRefused(input, record);
       return;
     }
     // Every refusal takes the withdrawal lock: with no badge-scan choice, a
@@ -143,8 +147,13 @@ async function captureBadgeScanChoiceAfterRegistration(
   };
   try {
     if (choice.sharing) {
-      const current = await getBadgeScanSharing(prisma, { eventId: input.eventId, attendeeEmail: input.attendeeEmail });
-      if (current.basis === 'default') await recordBadgeScanSharingChoice(prisma, choice);
+      // The state check and the "share" row commit under the attendee's
+      // exclusive consent lock, the one every opt-out write takes, so an
+      // opt-out can't land between them and be buried under a newer "share".
+      await withAttendeeConsentLock(input, async (tx) => {
+        const current = currentBadgeScanSharing(await readSponsorConsentRows(tx, input));
+        if (current.basis === 'default') await recordBadgeScanSharingChoice(tx, choice);
+      });
       return true;
     }
     await writeTurningSharingOff(input, (db) => recordBadgeScanSharingChoice(db, choice), 'badge-scan opt-out', lockBadgeScanChoice);
@@ -152,6 +161,62 @@ async function captureBadgeScanChoiceAfterRegistration(
   } catch (error) {
     log.error('Badge-scan choice capture failed (registration still complete):', error instanceof Error ? error.name : 'unknown');
     return choice.sharing;
+  }
+}
+
+/** Lock bounds for a registration's consent write (as the privacy actions use). */
+const REGISTRATION_CONSENT_TX = { maxWait: 10_000, timeout: 15_000 } as const;
+
+/** Run `work` in one transaction holding the attendee's exclusive consent lock. */
+async function withAttendeeConsentLock<T>(
+  input: { eventId: string; attendeeEmail: string },
+  work: (tx: Prisma.TransactionClient) => Promise<T>
+): Promise<T> {
+  return prisma.$transaction(async (tx) => {
+    await lockBadgeScanChoice(tx, input.eventId, input.attendeeEmail);
+    return work(tx);
+  }, REGISTRATION_CONSENT_TX);
+}
+
+/**
+ * Record the registration form's sponsor-sharing grant, unless the attendee
+ * already refused or withdrew sponsor sharing and this registration doesn't
+ * carry a matched sign-in (an account that has verified this email). The
+ * form's email is unverified, so it can't turn sharing back on, the same rule
+ * the privacy page applies; the earlier refusal stays the latest row. The
+ * check and the grant commit under the attendee's exclusive consent lock, so
+ * a refusal landing in between is seen. A failed sign-in check counts as no
+ * match (fail closed).
+ */
+async function recordSponsorGrantUnlessRefused(
+  input: CaptureRegistrationConsentInput,
+  record: Parameters<typeof recordSponsorDataSharingConsent>[1]
+): Promise<void> {
+  const refusedBefore = (rows: AttendeeConsentRow[]) => {
+    const status = currentSponsorConsentStatus(rows).status;
+    return status === 'refused' || status === 'withdrawn';
+  };
+  // The sign-in check is a provider call, so it runs before the lock, and
+  // only when a refusal is already on record. A refusal that first appears
+  // inside the lock counts as unmatched.
+  let matchedSignIn = false;
+  if (input.clerkUserId && refusedBefore(await readSponsorConsentRows(prisma, input))) {
+    try {
+      const owners = await findUserIdsWithVerifiedEmail(normalizeConsentEmail(input.attendeeEmail));
+      matchedSignIn = owners.includes(input.clerkUserId);
+    } catch (error) {
+      log.warn('Sponsor consent grant: sign-in match check failed; treating as unmatched', {
+        errorName: error instanceof Error ? error.name : 'unknown',
+      });
+    }
+  }
+  const recorded = await withAttendeeConsentLock(input, async (tx) => {
+    if (!matchedSignIn && refusedBefore(await readSponsorConsentRows(tx, input))) return false;
+    await recordSponsorDataSharingConsent(tx, record);
+    return true;
+  });
+  if (!recorded) {
+    log.warn('Sponsor consent grant not recorded: an earlier refusal stands and the registration has no matched sign-in');
   }
 }
 

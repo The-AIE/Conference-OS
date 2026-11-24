@@ -276,6 +276,11 @@ describe("setBadgeScanSharingAction", () => {
     expect(mocks.txExecuteRaw.mock.calls.map((call) => call[1])).toEqual([
       "sponsor-consent:event_1:ada@example.com",
     ]);
+    // Exclusive, so the opt-out waits for an in-flight disclosure that holds
+    // this key shared (CodeRabbit r4684772493).
+    const lockSql = (mocks.txExecuteRaw.mock.calls[0][0] as string[]).join("?");
+    expect(lockSql).toMatch(/pg_advisory_xact_lock\(/);
+    expect(lockSql).not.toMatch(/_shared/);
     expect(mocks.txConsentCreate).toHaveBeenCalledTimes(1);
     const data = mocks.txConsentCreate.mock.calls[0][0].data;
     expect(data).toMatchObject({

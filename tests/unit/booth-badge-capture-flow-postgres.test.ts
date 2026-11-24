@@ -43,6 +43,15 @@ import {
   withdrawSponsorDataSharingConsent,
 } from "@/lib/sponsor-consent";
 
+/**
+ * Fixture transactions hold locks while probes wait up to 10s per stage, so
+ * they must outlive Prisma's 5s default or Prisma rolls the holder back
+ * mid-schedule (CodeRabbit r4684772472). Each test's own deadline covers the
+ * whole schedule and cleanup.
+ */
+const FIXTURE_TRANSACTIONS = { maxWait: 20_000, timeout: 120_000 } as const;
+const TEST_DEADLINE_MS = 150_000;
+
 function postgresBinDir(): string | null {
   try {
     const directory = execFileSync("pg_config", ["--bindir"], {
@@ -188,9 +197,9 @@ describe.runIf(Boolean(POSTGRES_BIN))("booth badge capture flow (PostgreSQL)", (
       );
     }
     const url = `postgresql://postgres@127.0.0.1:${port}/postgres`;
-    app = new PrismaClient({ adapter: new PrismaPg({ connectionString: url }) });
-    other = new PrismaClient({ adapter: new PrismaPg({ connectionString: url }) });
-    observer = new PrismaClient({ adapter: new PrismaPg({ connectionString: url }) });
+    app = new PrismaClient({ adapter: new PrismaPg({ connectionString: url }), transactionOptions: FIXTURE_TRANSACTIONS });
+    other = new PrismaClient({ adapter: new PrismaPg({ connectionString: url }), transactionOptions: FIXTURE_TRANSACTIONS });
+    observer = new PrismaClient({ adapter: new PrismaPg({ connectionString: url }), transactionOptions: FIXTURE_TRANSACTIONS });
     holder.client = app;
 
     const event = await app.event.create({
@@ -298,7 +307,7 @@ describe.runIf(Boolean(POSTGRES_BIN))("booth badge capture flow (PostgreSQL)", (
     });
     expect(await app.lead.count()).toBe(leadsBefore);
     expect(await app.auditLog.count()).toBe(auditsBefore);
-  }, 30_000);
+  }, TEST_DEADLINE_MS);
 
   it("returns no contact details when a withdrawal commits between a replay's insert and its consent re-check", async () => {
     await grantConsent();
@@ -371,7 +380,7 @@ describe.runIf(Boolean(POSTGRES_BIN))("booth badge capture flow (PostgreSQL)", (
     });
     expect(JSON.stringify(result)).not.toMatch(/Ada|Lovelace|example\.com/i);
     expect(await app.lead.count({ where: { capturedByTokenId: tokenId, idempotencyKey: key } })).toBe(1);
-  }, 30_000);
+  }, TEST_DEADLINE_MS);
 
   it("replays with details while the attendee is still sharing", async () => {
     await grantConsent();
@@ -508,7 +517,7 @@ describe.runIf(Boolean(POSTGRES_BIN))("booth badge capture flow (PostgreSQL)", (
     // Turned back on: scans share again.
     await recordBadgeScanSharingChoice(app, { eventId, attendeeEmail: EVE.email, sharing: true, eventName: "Flow Conf" });
     await expect(scan(nextKey(), EVE.qrCode)).resolves.toMatchObject({ ok: true, created: true });
-  }, 30_000);
+  }, TEST_DEADLINE_MS);
 
   it("never lets a buyer's badge-scan choice decide for a colleague whose registration carries the buyer's account", async () => {
     // Dee bought Fay's ticket, so Fay's registration carries Dee's Clerk id.

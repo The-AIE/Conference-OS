@@ -240,6 +240,14 @@ export async function getBadgeScanSharing(
   db: Pick<SponsorConsentDb, 'attendeeConsent'>,
   opts: { eventId: string; attendeeEmail: string }
 ): Promise<BadgeScanSharing> {
+  return currentBadgeScanSharing(await readSponsorConsentRows(db, opts));
+}
+
+/** The attendee's sponsor-sharing and badge-scan rows for one event, newest first. */
+export async function readSponsorConsentRows(
+  db: Pick<SponsorConsentDb, 'attendeeConsent'>,
+  opts: { eventId: string; attendeeEmail: string }
+): Promise<AttendeeConsentRow[]> {
   const rows = await db.attendeeConsent.findMany({
     where: {
       eventId: opts.eventId,
@@ -248,7 +256,7 @@ export async function getBadgeScanSharing(
     },
     orderBy: { grantedAt: 'desc' },
   });
-  return currentBadgeScanSharing(rows as AttendeeConsentRow[]);
+  return rows as AttendeeConsentRow[];
 }
 
 export type RecordBadgeScanChoiceInput = {

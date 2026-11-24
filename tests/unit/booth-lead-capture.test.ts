@@ -26,6 +26,11 @@ const mocks = vi.hoisted(() => ({
   boothStaffTokenUpdateMany: vi.fn(),
   boothStaffTokenFindMany: vi.fn(),
   leadCreate: vi.fn(),
+  // Which client wrote the lead: both delegate to leadCreate, so tests
+  // configure leadCreate once, and these say whether a write ran on the root
+  // client or inside the transaction (CodeRabbit r4684772485).
+  rootLeadCreate: vi.fn(),
+  txLeadCreate: vi.fn(),
   leadFindUnique: vi.fn(),
   registrationFindFirst: vi.fn(),
   attendeeConsentFindMany: vi.fn(),
@@ -53,7 +58,7 @@ vi.mock("@/lib/db", () => ({
       findMany: mocks.boothStaffTokenFindMany,
     },
     lead: {
-      create: mocks.leadCreate,
+      create: mocks.rootLeadCreate,
       findUnique: mocks.leadFindUnique,
     },
     registration: {
@@ -73,7 +78,7 @@ vi.mock("@/lib/db", () => ({
       return fn({
         $executeRaw: mocks.txExecuteRaw,
         $queryRaw: mocks.txQueryRaw,
-        lead: { create: mocks.leadCreate },
+        lead: { create: mocks.txLeadCreate },
         auditLog: { create: mocks.auditLogCreate },
         attendeeConsent: { findMany: mocks.attendeeConsentFindMany },
       });
@@ -123,6 +128,8 @@ const originalPlaintextDev = process.env.ALLOW_PLAINTEXT_PII_DEV;
 
 beforeEach(() => {
   vi.clearAllMocks();
+  mocks.rootLeadCreate.mockImplementation((...args: unknown[]) => mocks.leadCreate(...args));
+  mocks.txLeadCreate.mockImplementation((...args: unknown[]) => mocks.leadCreate(...args));
   // Finding 3: PII writes throw without a key unless this explicit
   // local/dev flag is set. These tests cover capture/auth, not encryption
   // (that's lead-contact-encryption.test.ts).
@@ -550,6 +557,9 @@ describe("captureBoothLead — idempotent offline replay", () => {
     // lead-contact-encryption.test.ts (#1120).
     expect(process.env.SECRETS_ENCRYPTION_KEY).toBeUndefined();
     expect(process.env.ALLOW_PLAINTEXT_PII_DEV).toBe("1");
+    // Manual entry writes on the root client, outside any transaction.
+    expect(mocks.rootLeadCreate).toHaveBeenCalledTimes(1);
+    expect(mocks.txLeadCreate).not.toHaveBeenCalled();
     expect(mocks.leadCreate).toHaveBeenCalledWith(
       expect.objectContaining({
         data: expect.objectContaining({
@@ -1017,6 +1027,10 @@ describe("captureBoothLead — badge scan (QR is an opaque pointer)", () => {
     await expect(scan()).rejects.toThrow("audit store down");
     expect(mocks.auditLogCreate).toHaveBeenCalledTimes(1);
     expect(mocks.rootAuditLogCreate).not.toHaveBeenCalled();
+    // The badge lead was written inside the transaction the audit failure
+    // rolls back, never on the root client where it would stay committed.
+    expect(mocks.txLeadCreate).toHaveBeenCalledTimes(1);
+    expect(mocks.rootLeadCreate).not.toHaveBeenCalled();
   });
 
   function primeReplayOf(lead: Record<string, unknown>) {

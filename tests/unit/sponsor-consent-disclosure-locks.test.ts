@@ -14,6 +14,7 @@ const mocks = vi.hoisted(() => ({
   auditCreate: vi.fn(),
   executeRaw: vi.fn(),
   transaction: vi.fn(),
+  verifiedOwners: vi.fn(),
   calls: [] as string[],
 }));
 
@@ -25,6 +26,7 @@ vi.mock("next/headers", () => ({ headers: async () => new Headers() }));
 vi.mock("@/lib/test-mode-server", () => ({ getCurrentUserOrTestIdentity: mocks.currentUser }));
 vi.mock("@/lib/demo-mode-guard", () => ({ assertNotDemoEvent: vi.fn() }));
 vi.mock("@/lib/services/sponsorship", () => ({ sponsorForUser: vi.fn() }));
+vi.mock("@/lib/identity/provider", () => ({ findUserIdsWithVerifiedEmail: mocks.verifiedOwners }));
 
 /** One client shape serves as both the root client and the transaction. */
 const client = vi.hoisted(() => ({}) as Record<string, unknown>);
@@ -76,6 +78,7 @@ beforeEach(() => {
     return { id: "consent_2", ...data };
   });
   mocks.auditCreate.mockResolvedValue({ id: "audit_1" });
+  mocks.verifiedOwners.mockResolvedValue([]);
   mocks.executeRaw.mockImplementation(async () => {
     mocks.calls.push("lock");
     return 1;
@@ -137,12 +140,80 @@ describe("consent recorded at registration", () => {
     expect(mocks.calls).toEqual(["begin", "lock", "lock", "write consent"]);
   });
 
-  it("records a grant without the lock", async () => {
+  it("records a grant under this attendee's exclusive lock, after re-reading consent inside it", async () => {
+    // Behavior changed in review (CodeRabbit r4684772451): the grant used to
+    // skip the lock. It now checks for an earlier refusal and writes in one
+    // locked transaction, so a refusal landing in between is seen.
     await capture(true);
 
-    expect(mocks.transaction).not.toHaveBeenCalled();
-    expect(mocks.executeRaw).not.toHaveBeenCalled();
+    expect(mocks.calls).toEqual(["read consent", "begin", "lock", "read consent", "write consent"]);
+    expect(mocks.executeRaw.mock.calls.map((call) => call[1])).toEqual(["sponsor-consent:evt_1:ada@example.com"]);
+    expect(lockSql()[0]).toMatch(/pg_advisory_xact_lock\(/);
+    expect(lockSql()[0]).not.toMatch(/_shared/);
     expect(mocks.consentCreate).toHaveBeenCalledTimes(1);
+  });
+
+  const refusal = { ...ACTIVE_GRANT, id: "consent_refused", granted: false };
+  const sponsorRows = () =>
+    mocks.consentCreate.mock.calls
+      .map((call) => call[0].data)
+      .filter((data: Record<string, unknown>) => data.purpose === "sponsor_data_sharing");
+
+  it("records no grant over an earlier refusal when the registration has no matched sign-in", async () => {
+    // CodeRabbit r4684772451: the form's email is unverified, so a new
+    // registration can't turn sharing back on over a refusal.
+    mocks.consentFindMany.mockResolvedValue([refusal]);
+    mocks.verifiedOwners.mockResolvedValue(["user_someone_else"]);
+
+    await capture(true);
+
+    expect(mocks.verifiedOwners).toHaveBeenCalledWith("ada@example.com");
+    expect(sponsorRows()).toEqual([]);
+  });
+
+  it("records no grant over an earlier withdrawal, and none when the registration has no account", async () => {
+    mocks.consentFindMany.mockResolvedValue([{ ...ACTIVE_GRANT, withdrawnAt: new Date("2026-11-02T00:00:00Z") }]);
+
+    await captureSponsorConsentAfterRegistration({
+      eventId: "evt_1",
+      eventName: "Example",
+      attendeeEmail: "ada@example.com",
+      clerkUserId: null,
+      sponsorDataSharingConsent: true,
+      sourceIp: null,
+    });
+
+    expect(mocks.verifiedOwners).not.toHaveBeenCalled();
+    expect(sponsorRows()).toEqual([]);
+  });
+
+  it("records the grant over an earlier refusal when the account has verified this email", async () => {
+    mocks.consentFindMany.mockResolvedValue([refusal]);
+    mocks.verifiedOwners.mockResolvedValue(["user_ada"]);
+
+    await capture(true);
+
+    expect(sponsorRows()).toEqual([expect.objectContaining({ granted: true })]);
+  });
+
+  it("treats a failed sign-in check as unmatched and records no grant over a refusal", async () => {
+    mocks.consentFindMany.mockResolvedValue([refusal]);
+    mocks.verifiedOwners.mockRejectedValue(new Error("clerk 503"));
+
+    await capture(true);
+
+    expect(sponsorRows()).toEqual([]);
+  });
+
+  it("sees a refusal that commits before the lock is granted, and records no grant", async () => {
+    // Read before the lock: no refusal, so no sign-in check. Inside the lock:
+    // the refusal has landed. It counts as unmatched.
+    mocks.consentFindMany.mockResolvedValueOnce([]).mockResolvedValue([refusal]);
+
+    await capture(true);
+
+    expect(mocks.verifiedOwners).not.toHaveBeenCalled();
+    expect(sponsorRows()).toEqual([]);
   });
 
   it("retries a failed locked refusal whole, and never writes it without the lock", async () => {
@@ -186,7 +257,9 @@ describe("consent recorded at registration", () => {
     // The export never reads this choice, so the event key isn't taken and
     // an opt-out never waits behind an export (r4683961234).
     expect(mocks.calls.slice(0, 3)).toEqual(["begin", "lock", "write consent"]);
-    expect(mocks.executeRaw.mock.calls.map((call) => call[1])).toEqual(["sponsor-consent:evt_1:ada@example.com"]);
+    // The opt-out, then the sponsor grant beside it: each under this
+    // attendee's key only.
+    expect(new Set(mocks.executeRaw.mock.calls.map((call) => call[1]))).toEqual(new Set(["sponsor-consent:evt_1:ada@example.com"]));
     expect(lockSql()[0]).toMatch(/pg_advisory_xact_lock\(/);
     expect(lockSql()[0]).not.toMatch(/_shared/);
     expect(scanRows()).toEqual([
@@ -199,11 +272,31 @@ describe("consent recorded at registration", () => {
     ]);
   });
 
-  it("records sharing left on at registration without a lock", async () => {
+  it("checks the badge-scan state and records sharing left on in one locked transaction", async () => {
+    // Behavior changed in review (Codex r4684676856, CodeRabbit r4684772466):
+    // the check and the "share" row used to run without the lock, so an
+    // opt-out committing between them was buried under a newer "share".
     await captureWithScanChoice(false);
 
-    expect(mocks.transaction).not.toHaveBeenCalled();
+    expect(mocks.calls.slice(0, 4)).toEqual(["begin", "lock", "read consent", "write consent"]);
+    expect(mocks.executeRaw.mock.calls[0][1]).toBe("sponsor-consent:evt_1:ada@example.com");
+    expect(lockSql()[0]).not.toMatch(/_shared/);
     expect(scanRows()).toEqual([expect.objectContaining({ granted: true })]);
+  });
+
+  it("records no \"share\" when an opt-out has committed by the time the lock is held", async () => {
+    // The only read of the badge-scan state is inside the lock, so an opt-out
+    // that committed while this waited is what decides.
+    mocks.consentFindMany.mockImplementation(async () => {
+      mocks.calls.push("read consent");
+      return mocks.calls.includes("lock")
+        ? [ACTIVE_GRANT, { ...ACTIVE_GRANT, id: "consent_scan", purpose: "sponsor_badge_scan", granted: false }]
+        : [ACTIVE_GRANT];
+    });
+
+    await captureWithScanChoice(false);
+
+    expect(scanRows()).toEqual([]);
   });
 
   it("records no badge-scan choice from a form that didn't show the disclosure", async () => {

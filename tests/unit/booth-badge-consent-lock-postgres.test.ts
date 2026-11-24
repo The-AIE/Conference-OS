@@ -22,6 +22,15 @@ import {
   lockSponsorConsentForWithdrawal,
 } from "@/lib/sponsor-consent";
 
+/**
+ * Fixture transactions hold locks while probes wait up to 10s per stage, so
+ * they must outlive Prisma's 5s default or Prisma rolls the holder back
+ * mid-schedule (CodeRabbit r4684772472). Each test's own deadline covers the
+ * whole schedule and cleanup.
+ */
+const FIXTURE_TRANSACTIONS = { maxWait: 20_000, timeout: 120_000 } as const;
+const TEST_DEADLINE_MS = 150_000;
+
 function postgresBinDir(): string | null {
   try {
     const directory = execFileSync("pg_config", ["--bindir"], {
@@ -120,10 +129,10 @@ describe.runIf(Boolean(POSTGRES_BIN))("booth badge capture locks (PostgreSQL)", 
     serverStarted = true;
     const url = `postgresql://postgres@127.0.0.1:${port}/postgres`;
     // Two clients, so the competing transactions use separate connections.
-    first = new PrismaClient({ adapter: new PrismaPg({ connectionString: url }) });
-    second = new PrismaClient({ adapter: new PrismaPg({ connectionString: url }) });
-    third = new PrismaClient({ adapter: new PrismaPg({ connectionString: url }) });
-    observer = new PrismaClient({ adapter: new PrismaPg({ connectionString: url }) });
+    first = new PrismaClient({ adapter: new PrismaPg({ connectionString: url }), transactionOptions: FIXTURE_TRANSACTIONS });
+    second = new PrismaClient({ adapter: new PrismaPg({ connectionString: url }), transactionOptions: FIXTURE_TRANSACTIONS });
+    third = new PrismaClient({ adapter: new PrismaPg({ connectionString: url }), transactionOptions: FIXTURE_TRANSACTIONS });
+    observer = new PrismaClient({ adapter: new PrismaPg({ connectionString: url }), transactionOptions: FIXTURE_TRANSACTIONS });
     await first.$executeRawUnsafe(
       `CREATE TYPE "RegistrationStatus" AS ENUM ('PENDING', 'CONFIRMED', 'CHECKED_IN', 'CANCELLED')`
     );
@@ -225,33 +234,33 @@ describe.runIf(Boolean(POSTGRES_BIN))("booth badge capture locks (PostgreSQL)", 
 
   it("makes a withdrawal wait for a badge capture of the same attendee", async () => {
     expect(await holdWhileContenderWaits(scanOf("ada@example.com"), withdrawalOf("ada@example.com"))).toEqual(BLOCKED);
-  });
+  }, TEST_DEADLINE_MS);
 
   it("makes a badge capture wait for a withdrawal of the same attendee, whatever the address's case", async () => {
     expect(await holdWhileContenderWaits(withdrawalOf("ada@example.com"), scanOf(" Ada@Example.com "))).toEqual(BLOCKED);
-  });
+  }, TEST_DEADLINE_MS);
 
   it("lets badge captures of one attendee run side by side", async () => {
     await contenderGetsThrough(scanOf("ada@example.com"), scanOf("ada@example.com"));
-  });
+  }, TEST_DEADLINE_MS);
 
   it("never holds up another attendee's scan behind a withdrawal", async () => {
     await contenderGetsThrough(withdrawalOf("ada@example.com"), scanOf("grace@example.com"));
-  });
+  }, TEST_DEADLINE_MS);
 
   it("makes a withdrawal wait for an export, and an export wait for a withdrawal", async () => {
     expect(await holdWhileContenderWaits(exportOf(), withdrawalOf("ada@example.com"))).toEqual(BLOCKED);
     expect(await holdWhileContenderWaits(withdrawalOf("ada@example.com"), exportOf())).toEqual(BLOCKED);
-  });
+  }, TEST_DEADLINE_MS);
 
   it("never holds up a badge scan behind an export", async () => {
     await contenderGetsThrough(exportOf(), scanOf("ada@example.com"));
-  });
+  }, TEST_DEADLINE_MS);
 
   it("doesn't block consent decisions for a different event", async () => {
     await contenderGetsThrough(withdrawalOf("ada@example.com", "evt-1"), withdrawalOf("ada@example.com", "evt-2"));
     await contenderGetsThrough(exportOf("evt-1"), exportOf("evt-2"));
-  });
+  }, TEST_DEADLINE_MS);
 
   it("queues a new capture behind a waiting withdrawal of the same attendee, so withdrawals can't starve", async () => {
     // Capture A holds the attendee's shared lock; a withdrawal waits on it;
@@ -293,7 +302,7 @@ describe.runIf(Boolean(POSTGRES_BIN))("booth badge capture locks (PostgreSQL)", 
     }
     expect(withdrawalTurn).toBeGreaterThan(0);
     expect(captureBTurn).toBeGreaterThan(withdrawalTurn);
-  });
+  }, TEST_DEADLINE_MS);
 
   it("re-reads the holder only while the badge still matches a scannable registration", async () => {
     await expect(
@@ -312,7 +321,7 @@ describe.runIf(Boolean(POSTGRES_BIN))("booth badge capture locks (PostgreSQL)", 
     await expect(
       first.$transaction((tx) => readBadgeHolderForShare(tx, { registrationId: "reg-2", badgeCode: "badge-2" }))
     ).resolves.toBeNull();
-  });
+  }, TEST_DEADLINE_MS);
 
   it("makes a ticket transfer wait until the capture that read the holder commits", async () => {
     const order: string[] = [];
@@ -345,5 +354,5 @@ describe.runIf(Boolean(POSTGRES_BIN))("booth badge capture locks (PostgreSQL)", 
     await expect(
       first.$transaction((tx) => readBadgeHolderForShare(tx, { registrationId: "reg-1", badgeCode: "badge-1" }))
     ).resolves.toBeNull();
-  });
+  }, TEST_DEADLINE_MS);
 });

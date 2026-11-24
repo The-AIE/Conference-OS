@@ -46,6 +46,24 @@ describe("badge-scan controls on the privacy page", () => {
     expect(screen.getByRole("button", { name: "Share my details on badge scans" })).toBeTruthy();
   });
 
+  it("shows when the choice last changed in an explicit zone, so server and browser render the same text", () => {
+    // CodeRabbit r4684772407: a bare toLocaleString uses each environment's
+    // zone, so a UTC server and a Pacific browser could print different dates.
+    render(
+      createElement(BadgeScanControls, {
+        eventSlug: "example",
+        disclosureText: "Disclosure.",
+        disclosureVersion: "2026-11-24.1",
+        sharing: false,
+        basis: "choice",
+        choiceAt: "2026-11-24T02:30:00.000Z",
+        canTurnOn: true,
+      })
+    );
+
+    expect(screen.getByText("Nov 24, 2026, 2:30 AM UTC")).toBeTruthy();
+  });
+
   it("always offers turning sharing off", () => {
     renderControls(true, false);
 

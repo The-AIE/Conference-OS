@@ -138,6 +138,47 @@ describe("POST /api/booth/leads", () => {
     expect(mocks.captureBoothLead).not.toHaveBeenCalled();
   });
 
+  it("refuses a badge code sent with contact fields, even ones the route would turn into null", async () => {
+    // CodeRabbit r4684772433: a non-string email used to become null here,
+    // so captureBoothLead saw a badge-only scan and could save a lead.
+    for (const contact of [{ email: { address: "ada@example.com" } }, { firstName: "Ada" }, { jobTitle: 42 }]) {
+      const response = await post({ deviceFingerprint: "device-a", idempotencyKey: "key-1", badgeCode: BADGE_CODE, ...contact });
+
+      expect(response.status, JSON.stringify(contact)).toBe(422);
+      expect(JSON.stringify(await response.json())).toMatch(/either a badge code or contact fields/);
+    }
+    expect(mocks.captureBoothLead).not.toHaveBeenCalled();
+  });
+
+  it("still takes a badge scan sent with blank contact fields from an empty form", async () => {
+    const response = await post({
+      deviceFingerprint: "device-a",
+      idempotencyKey: "key-1",
+      badgeCode: BADGE_CODE,
+      firstName: "",
+      email: "  ",
+      jobTitle: null,
+    });
+
+    expect(response.status).not.toBe(422);
+    expect(mocks.captureBoothLead).toHaveBeenCalledTimes(1);
+  });
+
+  it("accepts an imported Eventbrite badge code with a short barcode", async () => {
+    // CodeRabbit r4684772440: the importer stores `eb:<barcode>` for any
+    // nonempty barcode, so `eb:1234` is a real badge code.
+    for (const badgeCode of ["eb:1234", "eb:9"]) {
+      const response = await post({ deviceFingerprint: "device-a", idempotencyKey: "key-1", badgeCode });
+      expect(response.status, badgeCode).not.toBe(422);
+    }
+    expect(mocks.captureBoothLead).toHaveBeenCalledTimes(2);
+    // Still refused: an empty barcode and non-badge characters after eb:.
+    for (const badgeCode of ["eb:", "eb:ada@example.com"]) {
+      const response = await post({ deviceFingerprint: "device-a", idempotencyKey: "key-1", badgeCode });
+      expect(response.status, badgeCode).toBe(422);
+    }
+  });
+
   it("counts a malformed body against the token's rate, without any database read", async () => {
     const response = await post({ ...MANUAL, badgeCode: "BEGIN:VCARD\nFN:Ada Lovelace\nEND:VCARD" });
 
