@@ -17,10 +17,10 @@ import { recordActivity } from '@/lib/activity-write-server';
 import { ACTIVITY_EVENT_NAMES } from '@/lib/activity-write';
 import { withSerializableRetry } from '@/lib/prisma-retry';
 import {
-  ATA_2027_EVENT_START,
-  ATA_2027_PLAYBOOK_ID,
-  ATA_2027_SOURCE_KEY,
-} from '@/lib/ata-2027-plan-import-core';
+  ORGANIZER_PLAN_EVENT_START,
+  ORGANIZER_PLAN_PLAYBOOK_ID,
+  ORGANIZER_PLAN_SOURCE_KEY,
+} from '@/lib/organizer-plan-import-core';
 import {
   loadLiveFigureSnapshot,
   materializeEventPlan,
@@ -124,8 +124,8 @@ export async function createProjectFromPlaybookAction(
     // ATA 2027 keeps its key so projects already imported from that
     // template (it now lives only in existing databases) stay guarded.
     const sourceKey =
-      template.id === ATA_2027_PLAYBOOK_ID
-        ? ATA_2027_SOURCE_KEY
+      template.id === ORGANIZER_PLAN_PLAYBOOK_ID
+        ? ORGANIZER_PLAN_SOURCE_KEY
         : curatedPlanSourceKey(template.id);
     if (sourceKey) {
       const existingPlan = await prisma.eventPlan.findUnique({
@@ -144,8 +144,8 @@ export async function createProjectFromPlaybookAction(
     }
 
     const planAnchor =
-      template.id === ATA_2027_PLAYBOOK_ID
-        ? ATA_2027_EVENT_START
+      template.id === ORGANIZER_PLAN_PLAYBOOK_ID
+        ? ORGANIZER_PLAN_EVENT_START
         : event.startDate;
     const plan = buildAnchoredPlaybookPlan(parsed.items, planAnchor);
     if (!plan) {
@@ -773,12 +773,12 @@ async function computeReanchorProposal(
   ]);
 
   // Mirror the anchor import used: an ATA-2027-imported project was pinned
-  // to the fixed ATA_2027_EVENT_START calendar date, not this event's own
+  // to the fixed ORGANIZER_PLAN_EVENT_START calendar date, not this event's own
   // startDate, so comparing drift against event.startDate here would flag
   // it as permanently drifted the moment the two differ.
   const reanchorEventStart =
-    project.templateId === ATA_2027_PLAYBOOK_ID
-      ? ATA_2027_EVENT_START
+    project.templateId === ORGANIZER_PLAN_PLAYBOOK_ID
+      ? ORGANIZER_PLAN_EVENT_START
       : event.startDate;
   const proposal = buildReanchorProposal(
     parsed.items,

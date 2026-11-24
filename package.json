@@ -89,7 +89,7 @@
     "html-to-text": "^10.0.1",
     "inngest": "^4.25.0",
     "lucide-react": "^1.60.0",
-    "next": "16.4.6",
+    "next": "16.4.3",
     "pg-connection-string": "^2.14.1",
     "prisma": "^7.10.1",
     "radix-ui": "^1.8.1",
@@ -140,7 +140,7 @@
     "vitest": "^5.0.0"
   },
   "overrides": {
-    "effect": "3.22.5",
+    "effect": "3.22.0",
     "tmp": "0.2.7",
     "postcss": "^8.5.18",
     "js-yaml": "^5.2.2",

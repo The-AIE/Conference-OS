@@ -104,7 +104,7 @@ import {
   SAMPLE_PLAYBOOK_ID,
   SAMPLE_PLAYBOOK_SOURCE_KEY,
 } from '../../src/lib/sample-playbook';
-import { ATA_2027_SOURCE_KEY } from '../../src/lib/ata-2027-plan-import-core';
+import { ORGANIZER_PLAN_SOURCE_KEY } from '../../src/lib/organizer-plan-import-core';
 
 const EVENT = {
   id: 'evt1',
@@ -314,10 +314,10 @@ describe('createProjectFromPlaybookAction curated plan of record', () => {
     expect(first.success).toBe(true);
     expect(mocks.prisma.eventPlanFindUnique).toHaveBeenCalledWith(
       expect.objectContaining({
-        where: { eventId_sourceKey: { eventId: 'evt1', sourceKey: ATA_2027_SOURCE_KEY } },
+        where: { eventId_sourceKey: { eventId: 'evt1', sourceKey: ORGANIZER_PLAN_SOURCE_KEY } },
       })
     );
-    expect(mocks.materializeEventPlan.mock.calls[0][0].sourceKey).toBe(ATA_2027_SOURCE_KEY);
+    expect(mocks.materializeEventPlan.mock.calls[0][0].sourceKey).toBe(ORGANIZER_PLAN_SOURCE_KEY);
 
     mocks.prisma.eventPlanFindUnique.mockResolvedValue({ id: 'plan-existing' });
     mocks.tx.projectCreate.mockClear();

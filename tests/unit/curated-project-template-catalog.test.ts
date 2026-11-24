@@ -8,11 +8,11 @@ import { dirname, join } from 'node:path';
 import { fileURLToPath } from 'node:url';
 import { describe, expect, it } from 'vitest';
 import {
-  ATA_2027_EVENT_START,
+  ORGANIZER_PLAN_EVENT_START,
   dueOffsetFromGate,
   importedTasksToTemplateItems,
-  parseAta2027OrganizerPlan,
-} from '../../src/lib/ata-2027-plan-import-core';
+  parseOrganizerPlan,
+} from '../../src/lib/organizer-plan-import-core';
 import {
   PLAYBOOK_SAMPLE_PLAN_OF_RECORD,
   PLAN_OF_RECORD_TEMPLATES,
@@ -63,7 +63,7 @@ const MINI_HTML = `<html><body>
 </body></html>`;
 
 describe('dueOffsetFromGate', () => {
-  const start = anchorUtcMidnight(ATA_2027_EVENT_START)!;
+  const start = anchorUtcMidnight(ORGANIZER_PLAN_EVENT_START)!;
 
   it('maps the issue examples: 15 September T-215, October on-sale T-180, close CFP T-120', () => {
     expect(dueOffsetFromGate('15 September', start)).toBe(-215);
@@ -89,9 +89,9 @@ describe('dueOffsetFromGate', () => {
   });
 });
 
-describe('parseAta2027OrganizerPlan', () => {
+describe('parseOrganizerPlan', () => {
   it('parses sections, tables, tasks, and supersedes duplicate source numbers', () => {
-    const r = parseAta2027OrganizerPlan(MINI_HTML);
+    const r = parseOrganizerPlan(MINI_HTML);
     expect(r.ok).toBe(true);
     if (!r.ok) return;
     expect(r.plan.sections).toHaveLength(2);
@@ -109,7 +109,7 @@ describe('parseAta2027OrganizerPlan', () => {
   });
 
   it('rejects empty input', () => {
-    expect(parseAta2027OrganizerPlan('').ok).toBe(false);
+    expect(parseOrganizerPlan('').ok).toBe(false);
   });
 
   it('fails loudly when a second master-task section is present', () => {
@@ -127,7 +127,7 @@ describe('parseAta2027OrganizerPlan', () => {
 </section>
 </body></html>`
     );
-    const r = parseAta2027OrganizerPlan(html);
+    const r = parseOrganizerPlan(html);
     expect(r.ok).toBe(false);
     if (r.ok) return;
     expect(r.error).toMatch(/master-task/i);
@@ -138,7 +138,7 @@ describe('parseAta2027OrganizerPlan', () => {
       '<p>The complete operating plan.</p>',
       '<p>The complete operating plan.</p><div class="note"><p>Hold the public dates back.</p></div>'
     );
-    const r = parseAta2027OrganizerPlan(html);
+    const r = parseOrganizerPlan(html);
     expect(r.ok).toBe(true);
     if (!r.ok) return;
     expect(r.plan.sections[0]?.prose).toMatch(/Hold the public dates back/);
@@ -146,7 +146,7 @@ describe('parseAta2027OrganizerPlan', () => {
 
   it('imports the sample organizer plan into sections + tasks', () => {
     const html = readFileSync(SAMPLE_PLAN_HTML, 'utf8');
-    const r = parseAta2027OrganizerPlan(html);
+    const r = parseOrganizerPlan(html);
     expect(r.ok).toBe(true);
     if (!r.ok) return;
     expect(r.plan.sections).toHaveLength(15);

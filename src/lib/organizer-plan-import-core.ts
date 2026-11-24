@@ -4,16 +4,15 @@
  */
 
 /**
- * Organizer-plan HTML import (#1363). Written for the ATA 2027 plan, which
- * has since left this repository; the shipped source is the fictional
+ * Organizer-plan HTML import (#1363). The shipped source is the fictional
  * `docs/examples/sample-organizer-plan.html` (see `sample-playbook.ts`).
  *
  * Pure: takes an HTML string, returns sections + tasks with dueOffsetDays
- * derived from the April 2027 event date (2027-04-18). No Prisma / fs.
+ * derived from the plan's fixed anchor date (2027-04-18). No Prisma / fs.
  */
 
 import {
-  defaultAta2027FigureSpecs,
+  defaultOrganizerPlanFigureSpecs,
   type FigureBinding,
 } from './event-plan-figure-core';
 import type { PlanSectionPayload, PlanSectionTable } from './event-plan-core';
@@ -23,10 +22,18 @@ import {
 } from './project-template-core';
 import type { ProjectTaskPriorityValue } from './project-task-core';
 
-/** T+0 for the ATA 2027 Playbook — April 18, 2027 (Sun), per the RCC lease and organizer plan. */
-export const ATA_2027_EVENT_START = '2027-04-18';
-export const ATA_2027_PLAYBOOK_ID = 'playbook-ata-2027';
-export const ATA_2027_SOURCE_KEY = 'ata-2027-organizer-plan';
+/**
+ * T+0 for the organizer-plan playbook: April 18, 2027 (Sun).
+ *
+ * These three values are persisted (project `templateId`, plan `sourceKey`,
+ * and the anchor existing due offsets were computed from). Their literal
+ * values must never change, or existing projects lose their template match
+ * and their due dates shift (#291).
+ */
+export const ORGANIZER_PLAN_EVENT_START = '2027-04-18';
+export const ORGANIZER_PLAN_PLAYBOOK_ID = 'playbook-ata-2027';
+// gitleaks:allow -- a persisted, slug-shaped source key, not a credential (#291).
+export const ORGANIZER_PLAN_SOURCE_KEY = 'ata-2027-organizer-plan'; // gitleaks:allow
 
 const MS_PER_DAY = 24 * 60 * 60 * 1000;
 const MAX_TITLE = 200;
@@ -76,7 +83,7 @@ export type ImportedPlanTask = {
   supersededBySourceNumber: number | null;
 };
 
-export type ImportedAta2027Plan = {
+export type ImportedOrganizerPlan = {
   title: string;
   theme: string;
   eventStart: string;
@@ -219,7 +226,7 @@ function parseMonthToken(token: string): number | null {
 
 /**
  * Map a gate string ("15 September", "Oct 2026", "Before CFP") to a due
- * offset against the ATA 2027 start. Unparseable gates land at T-90 so they
+ * offset against the plan's anchor date. Unparseable gates land at T-90 so they
  * still appear on the runway rather than collapsing onto event day.
  */
 export function dueOffsetFromGate(
@@ -240,7 +247,7 @@ export function dueOffsetFromGate(
     return offsetFromAnchor(d, eventStart);
   }
 
-  // Explicit ATA calendar examples from the issue + the document.
+  // Explicit calendar examples from the original plan document and issue.
   if (
     /15 september|sep(?:t(?:ember)?)? 15|sept 15/.test(lower) &&
     !/before/.test(lower)
@@ -437,23 +444,23 @@ function isMasterTaskSection(meta: { number: string; title: string }): boolean {
   return meta.number === '14' || /master task/i.test(meta.title);
 }
 
-export function parseAta2027OrganizerPlan(
+export function parseOrganizerPlan(
   html: string
-): { ok: true; plan: ImportedAta2027Plan } | { ok: false; error: string } {
+): { ok: true; plan: ImportedOrganizerPlan } | { ok: false; error: string } {
   if (typeof html !== 'string' || html.length < 200) {
     return { ok: false, error: 'Organizer plan HTML is missing or too short' };
   }
-  const anchor = anchorUtcMidnight(ATA_2027_EVENT_START);
+  const anchor = anchorUtcMidnight(ORGANIZER_PLAN_EVENT_START);
   if (!anchor) {
-    return { ok: false, error: 'ATA 2027 event start is not a valid date' };
+    return { ok: false, error: 'Organizer plan event start is not a valid date' };
   }
 
   const title =
     stripTags(html.match(/<h1[^>]*>([\s\S]*?)<\/h1>/i)?.[1] ?? '') ||
-    'All Things AI 2027';
+    'Organizer plan';
   const theme =
     stripTags(html.match(/class="theme"[^>]*>([\s\S]*?)<\/p>/i)?.[1] ?? '') ||
-    'Make AI Work for You';
+    '';
 
   const sections: PlanSectionPayload[] = [];
   let tasks: ImportedPlanTask[] = [];
@@ -496,10 +503,10 @@ export function parseAta2027OrganizerPlan(
     plan: {
       title,
       theme,
-      eventStart: ATA_2027_EVENT_START,
+      eventStart: ORGANIZER_PLAN_EVENT_START,
       sections,
       tasks,
-      figures: defaultAta2027FigureSpecs(),
+      figures: defaultOrganizerPlanFigureSpecs(),
     },
   };
 }
