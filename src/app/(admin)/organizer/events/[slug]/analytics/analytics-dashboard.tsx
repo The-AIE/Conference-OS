@@ -256,7 +256,8 @@ export default function AnalyticsDashboard({
               type="button"
               onClick={() => {
                 setLoadError(null);
-                setIsLoading(true);
+                // Read-only never fetches, so it must not enter loading.
+                if (!readOnly) setIsLoading(true);
                 setReloadKey((k) => k + 1);
               }}
               className="rounded-lg bg-red-800/60 px-3 py-1.5 text-sm font-medium text-red-50 hover:bg-red-800 focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-red-300"

@@ -12,7 +12,7 @@
  */
 
 import { createElement } from 'react';
-import { waitFor } from '@testing-library/react';
+import { fireEvent, waitFor } from '@testing-library/react';
 import { describe, expect, it, vi } from 'vitest';
 import { render, screen } from '../helpers/component-render';
 
@@ -56,5 +56,15 @@ describe('AnalyticsDashboard loading state', () => {
 
     rerender(createElement(AnalyticsDashboard, { event: eventB, pnl }));
     expect(screen.getByText('Loading analytics')).toBeTruthy();
+  });
+
+  it('keeps read-only Retry settled, since read-only never fetches', () => {
+    mocks.getAnalyticsData.mockClear();
+    const event = { id: 'evt_demo', name: 'Demo', slug: 'demo' };
+    render(createElement(AnalyticsDashboard, { event, pnl, readOnly: true }));
+    fireEvent.click(screen.getByRole('button', { name: 'Retry' }));
+    expect(screen.queryByText('Loading analytics')).toBeNull();
+    expect(screen.getByRole('button', { name: 'Retry' })).toBeTruthy();
+    expect(mocks.getAnalyticsData).not.toHaveBeenCalled();
   });
 });
