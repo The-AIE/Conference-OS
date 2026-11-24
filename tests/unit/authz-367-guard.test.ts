@@ -23,6 +23,7 @@ const TREES = [
   'src/app/(admin)/organizer/events/[slug]/tickets',
   'src/app/(admin)/organizer/events/[slug]/ce-readiness',
   'src/app/(admin)/organizer/events/[slug]/attendance',
+  'src/app/(admin)/organizer/events/[slug]/invites',
 ];
 
 /**
@@ -294,7 +295,7 @@ describe('authz part 3 guard position (#367)', () => {
 
   test('every use-server export is guarded with its own ref before its first await', () => {
     const files = serverActionFiles();
-    expect(files.length).toBeGreaterThanOrEqual(6);
+    expect(files.length).toBeGreaterThanOrEqual(7);
     for (const rel of files) {
       assertGuarded(read(rel));
     }
@@ -392,6 +393,25 @@ describe('authz part 3 guard position (#367)', () => {
     expect(violations.join('\n')).toMatch(/syncVirtualEvidenceAction/);
     expect(violations.some((item) => item.startsWith('resolveExceptionAction'))).toBe(false);
     expect(violations.some((item) => item.startsWith('runDetectorsAction'))).toBe(false);
+  });
+
+  test('dropping the guard from addInviteeAction names that export', () => {
+    const rel = 'src/app/(admin)/organizer/events/[slug]/invites/actions.ts';
+    const source = read(rel);
+    assertGuarded(source);
+    const mutated = replaceExport(source, 'addInviteeAction', (body) =>
+      body.replace(
+        /await requireEventPermission\('event:manage', \{ eventSlug: slug \}\);\n/,
+        '',
+      ),
+    );
+    expect(mutated).toMatch(/export async function addInviteeAction/);
+    expect(braceDelta(mutated)).toBe(braceDelta(source));
+    expect(() => assertEveryExportGuarded(mutated, [SLUG_GUARD])).toThrow(/addInviteeAction/);
+    const violations = guardViolations(mutated);
+    expect(violations.join('\n')).toMatch(/addInviteeAction/);
+    expect(violations.some((item) => item.startsWith('deleteInviteListAction'))).toBe(false);
+    expect(violations.some((item) => item.startsWith('importInviteesCsvAction'))).toBe(false);
   });
 
   test('dropping the guard from deleteCeProviderApprovalAction names that export', () => {
