@@ -145,3 +145,11 @@ eb7ceebbe2e1222b52f35b65205e37b7f7f4cad9:tests/unit/eventbrite-client.test.ts:ge
 # requirePageActor case that routes to /setup-required). The current source
 # no longer contains that token-shaped literal; suppressing it requires this
 # exact fingerprint. Described, not quoted, so the comment cannot self-trigger.
+
+# #291: the organizer-plan importer was renamed from the path in the entry
+# above (commit 45663742). The same non-secret persisted literal (the plan's
+# source key, a slug-shaped string on a constant whose name ends in _KEY) now
+# sits at a new path and line. It is not credential material. If this PR is
+# squash-merged, the resulting main commit needs its own entry, as with the
+# #1632/#1649 pair above.
+309be01e9c95c8d804c8f924aaf38a6cc4e97fba:src/lib/organizer-plan-import-core.ts:generic-api-key:35
