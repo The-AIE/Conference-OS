@@ -430,6 +430,8 @@ export async function changeEventRoleAction(input: {
 export async function removeEventMembershipAction(input: {
   eventId: string;
   email: string;
+  /** The row shown on the page; removes exactly it (see removeEventTeamMember). */
+  memberId?: string;
   confirmed?: boolean;
 }): Promise<UsersAndRolesResult> {
   const actor = await authorizeSiteAdmin();
@@ -437,7 +439,11 @@ export async function removeEventMembershipAction(input: {
   if (input?.confirmed !== true) return failure("Confirm this change first.");
 
   try {
-    const result = await removeMembershipWithAudit(actor, input);
+    const result = await removeMembershipWithAudit(actor, {
+      eventId: input.eventId,
+      email: input.email,
+      memberId: typeof input.memberId === "string" && input.memberId ? input.memberId : undefined,
+    });
     if (!result.ok) return failure(result.error);
     afterWrite([teamPath(result.event.slug)]);
     return {

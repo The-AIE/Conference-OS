@@ -245,6 +245,7 @@ export function UsersAndRolesClient({
             removeEventMembershipAction({
               eventId: membership.eventId,
               email: membership.email,
+              memberId: membership.memberId,
               confirmed: true,
             })
           )

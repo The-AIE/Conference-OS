@@ -561,6 +561,27 @@ describe("event team access from Users & roles", () => {
   });
 });
 
+describe("removing one event role", () => {
+  it("removes exactly the row the page showed, by id, when it sends one", async () => {
+    mocks.memberFindFirst.mockImplementation(async ({ where }: { where: { id?: string } }) =>
+      where.id === "mem_bobs" ? { id: "mem_bobs", role: "ADMIN" } : { id: "mem_carols", role: "ADMIN" }
+    );
+
+    const result = await actions.removeEventMembershipAction({
+      eventId: "evt_example_conf",
+      email: "Bob@example.com",
+      memberId: "mem_bobs",
+      confirmed: true,
+    });
+
+    expect(result).toMatchObject({ success: true });
+    expect(mocks.memberUpdateMany).toHaveBeenCalledWith({
+      where: { id: "mem_bobs", status: "ACTIVE" },
+      data: { status: "REMOVED" },
+    });
+  });
+});
+
 describe("MCP access and audit durability", () => {
   it("reuses setUserMcpAdmin for the MCP toggle and audits it", async () => {
     const result = await actions.setMcpAccessAction({ userId: "user_ada", enabled: false });
