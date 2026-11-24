@@ -16,7 +16,7 @@ import { afterAll, beforeAll, describe, expect, it, vi } from "vitest";
 vi.mock("@/lib/db", () => ({ prisma: {} }));
 
 import { readBadgeHolderForShare } from "@/lib/booth-lead-capture";
-import { lockSponsorConsentForEvent } from "@/lib/sponsor-consent";
+import { lockSponsorConsentForDisclosure, lockSponsorConsentForWithdrawal } from "@/lib/sponsor-consent";
 
 function postgresBinDir(): string | null {
   try {
@@ -83,12 +83,19 @@ function gate(): { wait: Promise<void>; open: () => void } {
   return { wait, open };
 }
 
+// These suites are the only coverage that sees real lock ordering; in CI a
+// missing PostgreSQL install must fail loudly, not skip.
+it("has PostgreSQL server binaries when running in CI", () => {
+  if (process.env.CI) expect(POSTGRES_BIN, "install PostgreSQL server binaries (pg_config, initdb, pg_ctl)").not.toBeNull();
+});
+
 describe.runIf(Boolean(POSTGRES_BIN))("booth badge capture locks (PostgreSQL)", () => {
   let directory = "";
   let dataDirectory = "";
   let serverStarted = false;
   let first: PrismaClient;
   let second: PrismaClient;
+  let third: PrismaClient;
   let observer: PrismaClient;
 
   beforeAll(async () => {
@@ -111,6 +118,7 @@ describe.runIf(Boolean(POSTGRES_BIN))("booth badge capture locks (PostgreSQL)", 
     // Two clients, so the competing transactions use separate connections.
     first = new PrismaClient({ adapter: new PrismaPg({ connectionString: url }) });
     second = new PrismaClient({ adapter: new PrismaPg({ connectionString: url }) });
+    third = new PrismaClient({ adapter: new PrismaPg({ connectionString: url }) });
     observer = new PrismaClient({ adapter: new PrismaPg({ connectionString: url }) });
     await first.$executeRawUnsafe(
       `CREATE TYPE "RegistrationStatus" AS ENUM ('PENDING', 'CONFIRMED', 'CHECKED_IN', 'CANCELLED')`
@@ -135,6 +143,7 @@ describe.runIf(Boolean(POSTGRES_BIN))("booth badge capture locks (PostgreSQL)", 
   afterAll(async () => {
     await first?.$disconnect();
     await second?.$disconnect();
+    await third?.$disconnect();
     await observer?.$disconnect();
     if (dataDirectory && serverStarted) {
       execFileSync(join(POSTGRES_BIN as string, "pg_ctl"), ["-D", dataDirectory, "-m", "fast", "-w", "stop"], {
@@ -144,22 +153,23 @@ describe.runIf(Boolean(POSTGRES_BIN))("booth badge capture locks (PostgreSQL)", 
     if (directory) await rm(directory, { recursive: true, force: true });
   });
 
+  type Locker = (tx: Parameters<typeof lockSponsorConsentForDisclosure>[0], eventId: string) => Promise<void>;
+  const disclosure: Locker = lockSponsorConsentForDisclosure;
+  const withdrawal: Locker = lockSponsorConsentForWithdrawal;
+
   /**
-   * Hold the event lock in one transaction, start `contender` on another
-   * connection, and prove from pg_locks that it is blocked before releasing.
-   * The holder is always released, even when an assertion fails.
+   * Hold `holderLock` on evt-1 in one transaction, start a transaction taking
+   * `contenderLock` on another connection, and prove from pg_blocking_pids
+   * that it is blocked by the holder before releasing. The holder is always
+   * released, even when an assertion fails.
    */
-  async function holdEventLockWhile(
-    eventId: string,
-    contender: () => Promise<unknown>,
-    whileBlocked: (order: string[]) => void | Promise<void>
-  ): Promise<string[]> {
+  async function holdWhileContenderWaits(holderLock: Locker, contenderLock: Locker): Promise<string[]> {
     const order: string[] = [];
     const locked = gate();
     const release = gate();
     let holderPid = 0;
     const holder = first.$transaction(async (tx) => {
-      await lockSponsorConsentForEvent(tx, eventId);
+      await holderLock(tx, "evt-1");
       holderPid = await backendPid(tx);
       order.push("holder locked");
       locked.open();
@@ -169,9 +179,11 @@ describe.runIf(Boolean(POSTGRES_BIN))("booth badge capture locks (PostgreSQL)", 
     let pending: Promise<unknown> | null = null;
     try {
       await locked.wait;
-      pending = contender().then(() => order.push("contender locked"));
+      pending = second
+        .$transaction((tx) => contenderLock(tx, "evt-1"))
+        .then(() => order.push("contender locked"));
       await waitForWaiter(observer, holderPid);
-      await whileBlocked(order);
+      expect(order).toEqual(["holder locked"]);
     } finally {
       release.open();
       await holder;
@@ -180,32 +192,17 @@ describe.runIf(Boolean(POSTGRES_BIN))("booth badge capture locks (PostgreSQL)", 
     return order;
   }
 
-  it("makes a withdrawal wait for a capture holding the event's consent lock", async () => {
-    const order = await holdEventLockWhile(
-      "evt-1",
-      () => second.$transaction((tx) => lockSponsorConsentForEvent(tx, "evt-1")),
-      (seen) => expect(seen).toEqual(["holder locked"])
-    );
-    expect(order).toEqual(["holder locked", "holder done", "contender locked"]);
-  });
-
-  it("serializes a capture and a withdrawal that share no email or Clerk id", async () => {
-    // The consent row can match the scan by Clerk id and the withdrawal by an
-    // email changed since the grant (or the reverse). One key per event means
-    // no pair of subjects can slip past each other.
-    const order = await holdEventLockWhile(
-      "evt-1",
-      () => second.$transaction((tx) => lockSponsorConsentForEvent(tx, "evt-1")),
-      (seen) => expect(seen).toEqual(["holder locked"])
-    );
-    expect(order.at(-1)).toBe("contender locked");
-  });
-
-  it("doesn't block consent decisions for a different event", async () => {
+  /** Hold `holderLock` on `heldEvent` and show `contenderLock` on `otherEvent` gets through. */
+  async function contenderGetsThrough(
+    holderLock: Locker,
+    heldEvent: string,
+    contenderLock: Locker,
+    otherEvent: string
+  ): Promise<void> {
     const locked = gate();
     const release = gate();
     const holder = first.$transaction(async (tx) => {
-      await lockSponsorConsentForEvent(tx, "evt-1");
+      await holderLock(tx, heldEvent);
       locked.open();
       await release.wait;
     });
@@ -213,7 +210,7 @@ describe.runIf(Boolean(POSTGRES_BIN))("booth badge capture locks (PostgreSQL)", 
       await locked.wait;
       await expect(
         second.$transaction(async (tx) => {
-          await lockSponsorConsentForEvent(tx, "evt-2");
+          await contenderLock(tx, otherEvent);
           return "done";
         })
       ).resolves.toBe("done");
@@ -221,6 +218,59 @@ describe.runIf(Boolean(POSTGRES_BIN))("booth badge capture locks (PostgreSQL)", 
       release.open();
       await holder;
     }
+  }
+
+  it("makes a withdrawal wait for a badge capture in the same event", async () => {
+    const order = await holdWhileContenderWaits(disclosure, withdrawal);
+    expect(order).toEqual(["holder locked", "holder done", "contender locked"]);
+  });
+
+  it("makes a badge capture wait for a withdrawal in the same event", async () => {
+    // The key is per event, so a capture and a withdrawal that reach one
+    // grant through different identifiers still meet here.
+    const order = await holdWhileContenderWaits(withdrawal, disclosure);
+    expect(order).toEqual(["holder locked", "holder done", "contender locked"]);
+  });
+
+  it("lets badge captures in one event run side by side", async () => {
+    await contenderGetsThrough(disclosure, "evt-1", disclosure, "evt-1");
+  });
+
+  it("doesn't block consent decisions for a different event", async () => {
+    await contenderGetsThrough(withdrawal, "evt-1", withdrawal, "evt-2");
+  });
+
+  it("queues a new capture behind a waiting withdrawal, so withdrawals can't starve", async () => {
+    // Capture A holds the shared lock; a withdrawal waits on it; capture B,
+    // arriving later, must queue behind the withdrawal instead of joining A.
+    const locked = gate();
+    const release = gate();
+    let holderPid = 0;
+    const order: string[] = [];
+    const captureA = first.$transaction(async (tx) => {
+      await disclosure(tx, "evt-1");
+      holderPid = await backendPid(tx);
+      locked.open();
+      await release.wait;
+    });
+    let pendingWithdrawal: Promise<unknown> | null = null;
+    let captureB: Promise<unknown> | null = null;
+    try {
+      await locked.wait;
+      pendingWithdrawal = second
+        .$transaction((tx) => withdrawal(tx, "evt-1"))
+        .then(() => order.push("withdrawal"));
+      const withdrawalPid = await waitForWaiter(observer, holderPid);
+      captureB = third.$transaction((tx) => disclosure(tx, "evt-1")).then(() => order.push("capture B"));
+      await waitForWaiter(observer, withdrawalPid);
+      expect(order).toEqual([]);
+    } finally {
+      release.open();
+      await captureA;
+      await pendingWithdrawal;
+      await captureB;
+    }
+    expect(order).toEqual(["withdrawal", "capture B"]);
   });
 
   it("re-reads the holder only while the badge still matches a scannable registration", async () => {

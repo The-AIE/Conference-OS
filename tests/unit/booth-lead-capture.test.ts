@@ -968,8 +968,10 @@ describe("captureBoothLead — badge scan (QR is an opaque pointer)", () => {
     expect(result).toEqual({ ok: false, consentRequired: true, error: BADGE_CONSENT_REQUIRED });
     expect(mocks.leadCreate).not.toHaveBeenCalled();
     expect(mocks.auditLogCreate).not.toHaveBeenCalled();
-    // The same per-event key a withdrawal locks.
+    // The per-event key a withdrawal locks, taken SHARED so scans don't queue
+    // behind each other.
     expect(mocks.txExecuteRaw.mock.calls.map((call) => call[1])).toEqual(["sponsor-consent:event_1"]);
+    expect((mocks.txExecuteRaw.mock.calls[0][0] as string[]).join("?")).toMatch(/pg_advisory_xact_lock_shared\(/);
     const sql = (mocks.txQueryRaw.mock.calls[0][0] as string[]).join("?");
     expect(sql).toMatch(/FROM "Registration"/);
     expect(sql).toMatch(/FOR SHARE/);
@@ -1168,6 +1170,37 @@ describe("captureBoothLead — badge scan (QR is an opaque pointer)", () => {
 
     expect(result).toEqual({ ok: false, status: 409, error: BADGE_CAPTURE_RETRY });
     expect(JSON.stringify(result)).not.toMatch(/Ada|Lovelace|example\.com/i);
+  });
+
+  it("confirms an earlier save, without details, when a retried badge no longer resolves", async () => {
+    // Saved earlier; the response was lost offline; the ticket was then
+    // transferred (new code), so the queued retry's code resolves to nothing.
+    primeAuthorizedToken();
+    mocks.registrationFindFirst.mockResolvedValue(null);
+    primeReplayOf({ id: "lead_badge", firstName: "Ada", lastName: "Lovelace", email: "ada@example.com" });
+    mocks.auditLogFindFirst.mockResolvedValue({
+      entityId: "reg_1",
+      diff: { leadId: "lead_badge", holderUserId: "user_attendee" },
+    });
+
+    const result = await scan();
+
+    expect(result).toMatchObject({
+      ok: true,
+      created: false,
+      lead: { id: "lead_badge", firstName: null, lastName: null, email: null, companyName: null, jobTitle: null },
+    });
+    expect(JSON.stringify(result)).not.toMatch(/Ada|Lovelace|example\.com/i);
+    expect(mocks.leadCreate).not.toHaveBeenCalled();
+  });
+
+  it("still answers 'not saved' for an unknown code reusing a manual entry's key", async () => {
+    primeAuthorizedToken();
+    mocks.registrationFindFirst.mockResolvedValue(null);
+    primeReplayOf({ id: "lead_manual", firstName: "Typed", lastName: "In", email: "typed@example.com" });
+    mocks.auditLogFindFirst.mockResolvedValue(null);
+
+    await expect(scan()).resolves.toEqual({ ok: false, consentRequired: true, error: BADGE_CONSENT_REQUIRED });
   });
 
   it("returns 409 when the badge no longer resolves at replay time", async () => {

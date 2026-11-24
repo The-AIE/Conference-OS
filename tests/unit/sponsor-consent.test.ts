@@ -434,7 +434,7 @@ describe('discloseConsenteeAttendees (consent-gated + audit)', () => {
     const result = await discloseConsenteeAttendees(db, {
       eventId: 'evt_1',
       actorId: 'admin_1',
-      sponsorTierId: null,
+      sponsorTierId: 'tier_gold',
     });
     expect(result.attendees).toHaveLength(0);
     expect(result.excludedCount).toBe(1);
@@ -476,7 +476,7 @@ describe('discloseConsenteeAttendees (consent-gated + audit)', () => {
     const result = await discloseConsenteeAttendees(db, {
       eventId: 'evt_1',
       actorId: 'sponsor_1',
-      sponsorTierId: null,
+      sponsorTierId: 'tier_gold',
     });
     expect(result.attendees).toHaveLength(1);
     expect(result.attendees[0].consentId).toBe('c_new');
@@ -578,16 +578,14 @@ describe('loadActiveConsentEmailSet', () => {
 describe('consentScopeCoversTier', () => {
   it("covers every tier for 'all', a legacy grant with no scope, or a scope with no tier list", () => {
     expect(consentScopeCoversTier({ sponsorTierIds: 'all' }, 'tier_x')).toBe(true);
-    expect(consentScopeCoversTier({ sponsorTierIds: 'all' }, null)).toBe(true);
     expect(consentScopeCoversTier(null, 'tier_x')).toBe(true);
     expect(consentScopeCoversTier({ purpose: 'sponsor_data_sharing' }, 'tier_x')).toBe(true);
   });
 
-  it('covers only listed tiers, and no tierless sponsor, when the scope lists tiers', () => {
+  it('covers only listed tiers when the scope lists tiers', () => {
     const scope = buildDefaultSponsorConsentScope({ sponsorTierIds: ['tier_gold'] });
     expect(consentScopeCoversTier(scope, 'tier_gold')).toBe(true);
     expect(consentScopeCoversTier(scope, 'tier_silver')).toBe(false);
-    expect(consentScopeCoversTier(scope, null)).toBe(false);
     expect(consentScopeCoversTier({ sponsorTierIds: [] }, 'tier_gold')).toBe(false);
   });
 

@@ -217,42 +217,62 @@ export async function recordSponsorDataSharingConsent(
   return row as AttendeeConsentRow;
 }
 
+/** Advisory-lock key for one event's sponsor-sharing consent decisions. */
+function sponsorConsentLockKey(eventId: string): string {
+  return `sponsor-consent:${eventId}`;
+}
+
 /**
- * Serialize sponsor-sharing consent decisions for one event. A booth badge
- * capture (src/lib/booth-lead-capture.ts) and a withdrawal both take this
- * transaction-scoped advisory lock before reading consent, so a withdrawal
- * that commits first blocks the capture, and a capture that commits first
- * finishes before the withdrawal reads.
+ * Taken by anything that reads consent and then discloses on it (a booth
+ * badge capture or its replay). The lock is SHARED: disclosures in one event
+ * run side by side and never wait on each other, only on a withdrawal.
  *
- * The lock is per event, not per attendee. Consent rows match by email OR
- * Clerk user id, and a capture and a withdrawal can reach the same row
- * through different keys (an email changed since the grant, a scan with no
- * Clerk id). Any per-person key set can miss that overlap; one key per event
- * cannot. Each holder runs a few short queries, so badge scans within an
- * event queue briefly behind one another, never across events.
+ * Paired with lockSponsorConsentForWithdrawal, which is EXCLUSIVE on the same
+ * per-event key. A withdrawal that commits first makes the disclosure wait
+ * and then read the withdrawn row; a disclosure that started first commits
+ * before the withdrawal reads. PostgreSQL queues a new shared request behind
+ * a waiting exclusive one, so a busy expo hall can't starve a withdrawal.
+ *
+ * The key is per event, not per attendee. Consent rows match by email OR
+ * Clerk id, and a disclosure and a withdrawal can reach the same row through
+ * different identifiers (an older registration with no Clerk id, an address
+ * changed since the grant). Any per-person key set can miss that overlap; one
+ * key per event can't.
  */
-export async function lockSponsorConsentForEvent(
+export async function lockSponsorConsentForDisclosure(
   tx: Pick<Prisma.TransactionClient, '$executeRaw'>,
   eventId: string
 ): Promise<void> {
-  const key = `sponsor-consent:${eventId}`;
+  const key = sponsorConsentLockKey(eventId);
+  await tx.$executeRaw`SELECT pg_advisory_xact_lock_shared(hashtextextended(${key}, 0))`;
+}
+
+/**
+ * Taken by a consent withdrawal before it writes. EXCLUSIVE on the per-event
+ * key that disclosures share; see lockSponsorConsentForDisclosure.
+ */
+export async function lockSponsorConsentForWithdrawal(
+  tx: Pick<Prisma.TransactionClient, '$executeRaw'>,
+  eventId: string
+): Promise<void> {
+  const key = sponsorConsentLockKey(eventId);
   await tx.$executeRaw`SELECT pg_advisory_xact_lock(hashtextextended(${key}, 0))`;
 }
 
 /**
- * True when a grant's recorded scope covers a sponsor in `tierId`. The scope
- * lists the sponsor tiers the grant was given for, or 'all'. A row with no
- * scope, or a scope with no tier list, predates tier scoping and was given
- * for "the event's sponsors", which reads as 'all'. A malformed scope covers
- * nobody, and neither does a tier list for a sponsor with no tier.
+ * True when a grant's recorded scope covers a sponsor in `tierId` (every
+ * EventSponsor has a tier). The scope lists the sponsor tiers the grant was
+ * given for, or 'all'. A row with no scope, or a scope with no tier list,
+ * predates tier scoping and was given for "the event's sponsors", which reads
+ * as 'all'. A malformed scope covers nobody.
  */
-export function consentScopeCoversTier(scope: unknown, tierId: string | null): boolean {
+export function consentScopeCoversTier(scope: unknown, tierId: string): boolean {
   if (scope === null || scope === undefined) return true;
   if (typeof scope !== 'object' || Array.isArray(scope)) return false;
   if (!('sponsorTierIds' in scope)) return true;
   const tiers = (scope as { sponsorTierIds?: unknown }).sponsorTierIds;
   if (tiers === 'all') return true;
-  if (!Array.isArray(tiers) || tierId === null) return false;
+  if (!Array.isArray(tiers)) return false;
   return tiers.includes(tierId);
 }
 
@@ -346,7 +366,7 @@ export async function getSponsorConsentStatusForTier(
     eventId: string;
     attendeeEmail: string;
     clerkUserId?: string | null;
-    sponsorTierId: string | null;
+    sponsorTierId: string;
   }
 ): Promise<{ active: boolean; status: 'granted' | 'refused' | 'withdrawn' | 'none' | 'out_of_scope' }> {
   const current = await getSponsorConsentStatus(db, opts);
@@ -368,7 +388,7 @@ export async function loadActiveConsentEmailSet(
    * Pass the receiving sponsor's tier to keep only grants whose recorded
    * scope covers it. Omit only for counts that disclose nothing.
    */
-  opts?: { sponsorTierId: string | null }
+  opts?: { sponsorTierId: string }
 ): Promise<Set<string>> {
   const rows = await db.attendeeConsent.findMany({
     where: {
@@ -441,9 +461,9 @@ export type DiscloseSponsorAttendeesInput = {
   /**
    * The receiving sponsor's tier. Only grants whose recorded scope covers it
    * are disclosed (see consentScopeCoversTier). Required so no caller can
-   * skip the check by leaving it out; pass null for a sponsor with no tier.
+   * skip the check by leaving it out.
    */
-  sponsorTierId: string | null;
+  sponsorTierId: string;
   sourceIp?: string | null;
   /**
    * When provided, only these registration statuses are eligible

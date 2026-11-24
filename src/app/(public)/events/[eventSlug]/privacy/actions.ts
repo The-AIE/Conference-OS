@@ -12,7 +12,7 @@ import {
   buildDefaultSponsorConsentScope,
   buildSponsorConsentText,
   getSponsorConsentStatus,
-  lockSponsorConsentForEvent,
+  lockSponsorConsentForWithdrawal,
   recordSponsorDataSharingConsent,
   SPONSOR_CONSENT_VERSION,
   withdrawSponsorDataSharingConsent,
@@ -27,17 +27,15 @@ const log = createLogger("eventslug-privacy-actions");
 type ActionResult = { success: boolean; error?: string };
 
 /** Registrations that can grant sponsor-sharing consent. */
-const GRANT_STATUSES = ['CONFIRMED', 'PENDING', 'GROUP_RESERVED'] as const;
 /**
- * Withdrawal also accepts a checked-in registration: a badge scan discloses
- * details for CHECKED_IN attendees, so they must be able to stop it.
+ * Registrations whose holder can manage sponsor sharing. CHECKED_IN is
+ * included for both granting and withdrawing: a checked-in badge is the one
+ * being scanned at booths, and the "Not saved" message sends that attendee
+ * here to opt in.
  */
-const WITHDRAW_STATUSES = [...GRANT_STATUSES, 'CHECKED_IN'] as const;
+const SUBJECT_STATUSES = ['CONFIRMED', 'PENDING', 'GROUP_RESERVED', 'CHECKED_IN'] as const;
 
-async function resolveSubjectForEvent(
-  eventSlug: string,
-  statuses: readonly ('CONFIRMED' | 'PENDING' | 'GROUP_RESERVED' | 'CHECKED_IN')[] = GRANT_STATUSES
-) {
+async function resolveSubjectForEvent(eventSlug: string) {
   const user = await getCurrentUser();
   if (!user) {
     return { error: 'Sign in to manage your privacy choices.' as const };
@@ -60,7 +58,7 @@ async function resolveSubjectForEvent(
           ? [{ email: { equals: user.email, mode: 'insensitive' as const } }]
           : []),
       ],
-      status: { in: [...statuses] },
+      status: { in: [...SUBJECT_STATUSES] },
     },
     orderBy: { createdAt: 'desc' },
     select: {
@@ -117,10 +115,7 @@ export async function grantSponsorDataSharingAction(
     return { success: true };
   } catch (error) {
     log.error('grantSponsorDataSharingAction failed:', error);
-    return {
-      success: false,
-      error: error instanceof Error ? error.message : 'Could not save consent',
-    };
+    return { success: false, error: 'Could not save your choice right now. Please try again.' };
   }
 }
 
@@ -132,7 +127,7 @@ export async function withdrawSponsorDataSharingAction(
   eventSlug: string
 ): Promise<ActionResult> {
   try {
-    const resolved = await resolveSubjectForEvent(eventSlug, WITHDRAW_STATUSES);
+    const resolved = await resolveSubjectForEvent(eventSlug);
     if ('error' in resolved) return { success: false, error: resolved.error };
 
     const { user, event, registration } = resolved;
@@ -149,27 +144,32 @@ export async function withdrawSponsorDataSharingAction(
       };
     }
 
-    // Same lock a booth badge capture takes, so a scan can't disclose this
-    // attendee's details after the withdrawal commits.
+    // Exclusive on the lock every booth badge capture shares, so no scan can
+    // disclose this attendee's details after the withdrawal commits. Captures
+    // hold it for a few short queries; the wait budget covers a busy hall.
     const subject = {
       eventId: event.id,
       attendeeEmail: registration.email,
       clerkUserId: registration.clerkUserId ?? user.id,
     };
-    await prisma.$transaction(async (tx) => {
-      await lockSponsorConsentForEvent(tx, event.id);
-      await withdrawSponsorDataSharingConsent(tx, subject);
-    });
+    await prisma.$transaction(
+      async (tx) => {
+        await lockSponsorConsentForWithdrawal(tx, event.id);
+        await withdrawSponsorDataSharingConsent(tx, subject);
+      },
+      { maxWait: 10_000, timeout: 20_000 }
+    );
 
     revalidatePath(`/events/${event.slug}/privacy`);
     revalidatePath(`/events/${event.slug}/me`);
     return { success: true };
   } catch (error) {
     log.error('withdrawSponsorDataSharingAction failed:', error);
+    // Never surface the raw error (AGENTS.md); the attendee needs to know
+    // sharing is still on and to retry.
     return {
       success: false,
-      error:
-        error instanceof Error ? error.message : 'Could not withdraw consent',
+      error: 'Could not stop sharing right now. Your details are still shared with sponsors; please try again.',
     };
   }
 }

@@ -201,10 +201,12 @@ export async function POST(request: NextRequest) {
 
     if (!result.ok && result.consentRequired) {
       // Badge scan without sponsor-sharing consent: nothing stored, nothing
-      // about the attendee returned. 200 so an offline queue doesn't retry.
+      // about the attendee returned. 200 so an offline queue treats it as
+      // handled and doesn't retry; success: false so no client mistakes it for
+      // a save (only badge requests, which are new, can get this response).
       return NextResponse.json(
         {
-          success: true,
+          success: false,
           created: false,
           lead: null,
           consentRequired: true,

@@ -111,6 +111,21 @@ describe("POST /api/booth/leads", () => {
     );
   });
 
+  it("answers a scan that saved nothing with 200 and success: false, never a lead", async () => {
+    mocks.captureBoothLead.mockResolvedValue({ ok: false, consentRequired: true, error: "consent required" });
+
+    const response = await post({ deviceFingerprint: "device-a", idempotencyKey: "key-1", badgeCode: BADGE_CODE });
+
+    expect(response.status).toBe(200);
+    expect(await response.json()).toEqual({
+      success: false,
+      created: false,
+      lead: null,
+      consentRequired: true,
+      message: "consent required",
+    });
+  });
+
   it("rejects a badge code without a badge code's shape, naming the field", async () => {
     // An email address, a code too short to be a badge, and a JSON payload.
     for (const badgeCode of ["ada@example.com", "abc", '{"name":"Ada"}']) {

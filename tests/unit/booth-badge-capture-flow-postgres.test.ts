@@ -37,7 +37,7 @@ import { BADGE_CONSENT_REQUIRED, captureBoothLead } from "@/lib/booth-lead-captu
 import { hashBoothStaffToken } from "@/lib/booth-staff-tokens";
 import {
   buildDefaultSponsorConsentScope,
-  lockSponsorConsentForEvent,
+  lockSponsorConsentForWithdrawal,
   recordSponsorDataSharingConsent,
   withdrawSponsorDataSharingConsent,
 } from "@/lib/sponsor-consent";
@@ -106,6 +106,12 @@ const ADA = {
   clerkUserId: "user_ada",
   qrCode: "badge-ada-0001",
 };
+
+// These suites are the only coverage that sees real lock ordering; in CI a
+// missing PostgreSQL install must fail loudly, not skip.
+it("has PostgreSQL server binaries when running in CI", () => {
+  if (process.env.CI) expect(POSTGRES_BIN, "install PostgreSQL server binaries (pg_config, initdb, pg_ctl)").not.toBeNull();
+});
 
 describe.runIf(Boolean(POSTGRES_BIN))("booth badge capture flow (PostgreSQL)", () => {
   let directory = "";
@@ -269,7 +275,7 @@ describe.runIf(Boolean(POSTGRES_BIN))("booth badge capture flow (PostgreSQL)", (
     let withdrawalPid = 0;
     const withdrawal = other.$transaction(async (tx) => {
       const subject = { eventId, attendeeEmail: ADA.email, clerkUserId: ADA.clerkUserId };
-      await lockSponsorConsentForEvent(tx, eventId);
+      await lockSponsorConsentForWithdrawal(tx, eventId);
       await withdrawSponsorDataSharingConsent(tx, subject);
       [{ pid: withdrawalPid }] = await tx.$queryRaw<{ pid: number }[]>`SELECT pg_backend_pid() AS pid`;
       locked.open();
@@ -304,7 +310,7 @@ describe.runIf(Boolean(POSTGRES_BIN))("booth badge capture flow (PostgreSQL)", (
     const blockerReleased = gate();
     let blockerPid = 0;
     const blocker = app.$transaction(async (tx) => {
-      await lockSponsorConsentForEvent(tx, eventId);
+      await lockSponsorConsentForWithdrawal(tx, eventId);
       [{ pid: blockerPid }] = await tx.$queryRaw<{ pid: number }[]>`SELECT pg_backend_pid() AS pid`;
       blockerLocked.open();
       await blockerReleased.wait;
@@ -320,7 +326,7 @@ describe.runIf(Boolean(POSTGRES_BIN))("booth badge capture flow (PostgreSQL)", (
     const violationsBefore = leadKeyViolations();
     let violationsWhenWithdrawalLocked = -1;
     const withdrawal = other.$transaction(async (tx) => {
-      await lockSponsorConsentForEvent(tx, eventId);
+      await lockSponsorConsentForWithdrawal(tx, eventId);
       [{ pid: withdrawalPid }] = await tx.$queryRaw<{ pid: number }[]>`SELECT pg_backend_pid() AS pid`;
       // By the time the withdrawal holds the lock, the replay's create
       // transaction has already run with consent active and hit the key.
@@ -430,7 +436,7 @@ describe.runIf(Boolean(POSTGRES_BIN))("booth badge capture flow (PostgreSQL)", (
     const release = gate();
     let withdrawalPid = 0;
     const withdrawal = other.$transaction(async (tx) => {
-      await lockSponsorConsentForEvent(tx, eventId);
+      await lockSponsorConsentForWithdrawal(tx, eventId);
       const { withdrawnCount } = await withdrawSponsorDataSharingConsent(tx, {
         eventId,
         attendeeEmail: ADA.email,

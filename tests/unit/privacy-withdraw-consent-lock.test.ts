@@ -11,6 +11,8 @@ const mocks = vi.hoisted(() => ({
   registrationFindFirst: vi.fn(),
   rootConsentFindMany: vi.fn(),
   rootConsentUpdateMany: vi.fn(),
+  rootConsentCreate: vi.fn(),
+  rootAuditLogCreate: vi.fn(),
   txConsentFindMany: vi.fn(),
   txConsentUpdateMany: vi.fn(),
   txExecuteRaw: vi.fn(),
@@ -33,12 +35,17 @@ vi.mock("@/lib/db", () => ({
     attendeeConsent: {
       findMany: mocks.rootConsentFindMany,
       updateMany: mocks.rootConsentUpdateMany,
+      create: mocks.rootConsentCreate,
     },
+    auditLog: { create: mocks.rootAuditLogCreate },
     $transaction: mocks.transaction,
   },
 }));
 
-import { withdrawSponsorDataSharingAction } from "../../src/app/(public)/events/[eventSlug]/privacy/actions";
+import {
+  grantSponsorDataSharingAction,
+  withdrawSponsorDataSharingAction,
+} from "../../src/app/(public)/events/[eventSlug]/privacy/actions";
 
 const ACTIVE = {
   id: "consent_1",
@@ -81,9 +88,14 @@ describe("withdrawSponsorDataSharingAction", () => {
 
     expect(result).toEqual({ success: true });
     expect(mocks.transaction).toHaveBeenCalledTimes(1);
-    // The per-event key every badge capture for this event also takes.
+    // The per-event key every badge capture for this event shares, taken
+    // EXCLUSIVE, with a wait budget that covers scans in flight.
     const keys = mocks.txExecuteRaw.mock.calls.map((call) => call[1]);
     expect(keys).toEqual(["sponsor-consent:event_1"]);
+    const sql = (mocks.txExecuteRaw.mock.calls[0][0] as string[]).join("?");
+    expect(sql).toMatch(/pg_advisory_xact_lock\(/);
+    expect(sql).not.toMatch(/_shared/);
+    expect(mocks.transaction).toHaveBeenCalledWith(expect.any(Function), { maxWait: 10_000, timeout: 20_000 });
     expect(mocks.txConsentUpdateMany).toHaveBeenCalledWith({
       where: { id: { in: ["consent_1"] } },
       data: { withdrawnAt: expect.any(Date) },
@@ -92,6 +104,16 @@ describe("withdrawSponsorDataSharingAction", () => {
     expect(mocks.rootConsentUpdateMany).not.toHaveBeenCalled();
     const lastLock = Math.max(...mocks.txExecuteRaw.mock.invocationCallOrder);
     expect(mocks.txConsentFindMany.mock.invocationCallOrder[0]).toBeGreaterThan(lastLock);
+  });
+
+  it("tells the attendee sharing is still on, without the raw error, when the withdrawal fails", async () => {
+    mocks.transaction.mockRejectedValue(new Error("Transaction already closed: internal detail"));
+
+    const result = await withdrawSponsorDataSharingAction("example");
+
+    expect(result.success).toBe(false);
+    expect(result.error).toMatch(/still shared/);
+    expect(result.error).not.toMatch(/Transaction|internal/);
   });
 
   it("lets a checked-in attendee withdraw, since a badge scan can still share their details", async () => {
@@ -105,5 +127,22 @@ describe("withdrawSponsorDataSharingAction", () => {
         }),
       })
     );
+  });
+
+  it("lets a checked-in attendee grant too, since the booth's 'Not saved' message sends them here", async () => {
+    mocks.rootConsentCreate.mockResolvedValue({ id: "consent_2" });
+    mocks.rootAuditLogCreate.mockResolvedValue({ id: "audit_1" });
+
+    const result = await grantSponsorDataSharingAction("example");
+
+    expect(result).toEqual({ success: true });
+    expect(mocks.registrationFindFirst).toHaveBeenCalledWith(
+      expect.objectContaining({
+        where: expect.objectContaining({
+          status: { in: ["CONFIRMED", "PENDING", "GROUP_RESERVED", "CHECKED_IN"] },
+        }),
+      })
+    );
+    expect(mocks.rootConsentCreate).toHaveBeenCalledTimes(1);
   });
 });
