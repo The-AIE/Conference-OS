@@ -364,7 +364,7 @@ export type LeadPublicFields = {
 };
 
 /** The registration fields a badge capture copies into the lead. */
-type BadgeHolderSnapshot = {
+export type BadgeHolderSnapshot = {
   clerkUserId: string | null;
   firstName: string | null;
   lastName: string | null;
@@ -372,6 +372,27 @@ type BadgeHolderSnapshot = {
   organization: string | null;
   jobTitle: string | null;
 };
+
+
+/**
+ * Re-read a badge's registration inside a transaction, FOR SHARE: the row
+ * must still have this badge code and a scannable status, and a concurrent
+ * transfer or cancellation (an UPDATE) waits until the transaction ends.
+ * Returns null when the badge no longer matches.
+ */
+export async function readBadgeHolderForShare(
+  tx: Pick<Prisma.TransactionClient, "$queryRaw">,
+  input: { registrationId: string; badgeCode: string }
+): Promise<BadgeHolderSnapshot | null> {
+  const rows = await tx.$queryRaw<BadgeHolderSnapshot[]>`
+    SELECT "clerkUserId", "firstName", "lastName", "email", "organization", "jobTitle"
+    FROM "Registration"
+    WHERE "id" = ${input.registrationId}
+      AND "qrCode" = ${input.badgeCode}
+      AND "status"::text = ANY(${[...SCANNABLE_REGISTRATION_STATUSES]})
+    FOR SHARE`;
+  return rows.length === 1 ? rows[0] : null;
+}
 
 function sameHolderSnapshot(a: BadgeHolderSnapshot, b: BadgeHolderSnapshot): boolean {
   return (
@@ -737,14 +758,11 @@ export async function captureBoothLead(
             attendeeEmail: registration.email,
             clerkUserId: registration.clerkUserId,
           });
-          const current = await tx.$queryRaw<BadgeHolderSnapshot[]>`
-            SELECT "clerkUserId", "firstName", "lastName", "email", "organization", "jobTitle"
-            FROM "Registration"
-            WHERE "id" = ${registration.id}
-              AND "qrCode" = ${badgeCode as string}
-              AND "status"::text = ANY(${[...SCANNABLE_REGISTRATION_STATUSES]})
-            FOR SHARE`;
-          if (current.length !== 1 || !sameHolderSnapshot(current[0], registration)) {
+          const current = await readBadgeHolderForShare(tx, {
+            registrationId: registration.id,
+            badgeCode: badgeCode as string,
+          });
+          if (!current || !sameHolderSnapshot(current, registration)) {
             return { kind: "changed" } as const;
           }
           const consent = await getSponsorConsentStatus(tx, {
@@ -828,6 +846,31 @@ export async function captureBoothLead(
       : earlier.origin === null;
     if (!sameOrigin) {
       return { ok: false, status: 400, error: BADGE_REPLAY_CONFLICT };
+    }
+    if (badge) {
+      // The create transaction ended with the unique violation and released
+      // the consent lock, so a withdrawal may have committed since. Re-check
+      // under the lock before returning any contact details.
+      const { eventId: badgeEventId, registration } = badge;
+      const stillSharing = await prisma.$transaction(
+        async (tx) => {
+          await lockSponsorConsentSubject(tx, {
+            eventId: badgeEventId,
+            attendeeEmail: registration.email,
+            clerkUserId: registration.clerkUserId,
+          });
+          const consent = await getSponsorConsentStatus(tx, {
+            eventId: badgeEventId,
+            attendeeEmail: registration.email,
+            clerkUserId: registration.clerkUserId,
+          });
+          return consent.active;
+        },
+        { maxWait: 5_000, timeout: 10_000 }
+      );
+      if (!stillSharing) {
+        return { ok: true, lead: withoutContact(replayed), created: false };
+      }
     }
     return { ok: true, lead: replayed, created: false };
   }

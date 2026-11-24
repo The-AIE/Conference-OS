@@ -1118,6 +1118,35 @@ describe("captureBoothLead — badge scan (QR is an opaque pointer)", () => {
     expect(mocks.leadCreate).not.toHaveBeenCalled();
   });
 
+  it("re-checks consent under the lock before a replay returns contact details", async () => {
+    // Sharing when the create transaction ran; withdrawn by the time the
+    // replay looks the earlier lead up.
+    primeAuthorizedToken();
+    primeRegistration(REGISTRATION);
+    mocks.attendeeConsentFindMany
+      .mockResolvedValueOnce([ACTIVE_CONSENT])
+      .mockResolvedValueOnce([{ ...ACTIVE_CONSENT, withdrawnAt: NOW }]);
+    primeReplayOf({ id: "lead_badge", firstName: "Ada", lastName: "Lovelace", email: "ada@example.com" });
+    mocks.auditLogFindFirst.mockResolvedValue({
+      entityId: "reg_1",
+      diff: { leadId: "lead_badge", holderUserId: "user_attendee" },
+    });
+
+    const result = await scan();
+
+    expect(result).toMatchObject({
+      ok: true,
+      created: false,
+      lead: { id: "lead_badge", firstName: null, lastName: null, email: null },
+    });
+    expect(JSON.stringify(result)).not.toMatch(/Ada|Lovelace|example\.com/i);
+    // Two transactions, each taking both consent locks before reading consent.
+    expect(mocks.txExecuteRaw).toHaveBeenCalledTimes(4);
+    expect(mocks.attendeeConsentFindMany.mock.invocationCallOrder[1]).toBeGreaterThan(
+      mocks.txExecuteRaw.mock.invocationCallOrder[3]
+    );
+  });
+
   it("treats a supplied but empty badge code as invalid, never as manual entry", async () => {
     const result = await scan({ badgeCode: "   " });
 
