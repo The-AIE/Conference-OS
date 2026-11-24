@@ -6,7 +6,7 @@
  */
 
 import type { QueueRoutingMatchKind } from '@prisma/client';
-import { requireAdmin } from '@/lib/auth';
+import { requireEventPermission } from '@/lib/event-permission';
 import { prisma } from '@/lib/db';
 import {
   log,
@@ -29,7 +29,7 @@ export async function createRoutingRuleAction(
   }
 ): Promise<SupportActionResult> {
   try {
-    await requireAdmin();
+    await requireEventPermission('event:manage', { eventSlug: slug });
     const event = await resolveEvent(slug);
     if (!event) return { success: false, error: 'Event not found' };
 
@@ -87,7 +87,7 @@ export async function updateRoutingRuleAction(
   }
 ): Promise<SupportActionResult> {
   try {
-    await requireAdmin();
+    await requireEventPermission('event:manage', { eventSlug: slug });
     const event = await resolveEvent(slug);
     if (!event) return { success: false, error: 'Event not found' };
 
@@ -154,7 +154,7 @@ export async function deleteRoutingRuleAction(
   ruleId: string
 ): Promise<SupportActionResult> {
   try {
-    await requireAdmin();
+    await requireEventPermission('event:manage', { eventSlug: slug });
     const event = await resolveEvent(slug);
     if (!event) return { success: false, error: 'Event not found' };
 

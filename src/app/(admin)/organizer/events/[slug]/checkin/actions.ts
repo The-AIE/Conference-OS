@@ -13,6 +13,7 @@
  * `export { … } from`; each function is re-declared as a local action.
  */
 
+import { requireCheckinOrAdmin } from '@/lib/auth';
 import {
   searchAttendees as searchAttendeesImpl,
   checkInAttendee as checkInAttendeeImpl,
@@ -29,6 +30,7 @@ export async function searchAttendees(
   eventId: string,
   query: string
 ): Promise<SearchResult[]> {
+  await requireCheckinOrAdmin();
   return searchAttendeesImpl(eventId, query);
 }
 
@@ -36,6 +38,7 @@ export async function checkInAttendee(
   eventId: string,
   registrationId: string
 ): Promise<void> {
+  await requireCheckinOrAdmin();
   return checkInAttendeeImpl(eventId, registrationId);
 }
 
@@ -43,10 +46,12 @@ export async function undoCheckIn(
   eventId: string,
   registrationId: string
 ): Promise<void> {
+  await requireCheckinOrAdmin();
   return undoCheckInImpl(eventId, registrationId);
 }
 
 export async function getCheckInStats(eventId: string): Promise<CheckInStats> {
+  await requireCheckinOrAdmin();
   return getCheckInStatsImpl(eventId);
 }
 
@@ -54,5 +59,6 @@ export async function lookupByQrCode(
   eventId: string,
   qrCode: string
 ): Promise<SearchResult | null> {
+  await requireCheckinOrAdmin();
   return lookupByQrCodeImpl(eventId, qrCode);
 }

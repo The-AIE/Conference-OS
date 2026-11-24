@@ -40,7 +40,7 @@ export default async function TracksIndexPage({ params }: Props) {
   if (!event) notFound();
 
   if (!isSchedulePublished(event.scheduleStatus)) {
-    return <ScheduleComingSoon eventName={event.name} eventSlug={eventSlug} />;
+    return <ScheduleComingSoon eventName={event.name} eventSlug={eventSlug} status={event.status} />;
   }
 
   const tracks = event.tracks.filter((t) => t.sessions.length > 0);

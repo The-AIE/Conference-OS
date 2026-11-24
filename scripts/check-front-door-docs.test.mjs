@@ -1,0 +1,527 @@
+/**
+ * Copyright (c) 2026 Mark R. Hinkle
+ * SPDX-License-Identifier: AGPL-3.0-or-later
+ */
+
+import { test } from 'node:test';
+import assert from 'node:assert/strict';
+import { execFileSync } from 'node:child_process';
+import {
+  mkdtempSync,
+  mkdirSync,
+  readFileSync,
+  rmSync,
+  symlinkSync,
+  writeFileSync,
+} from 'node:fs';
+import { tmpdir } from 'node:os';
+import { dirname, join } from 'node:path';
+import { fileURLToPath } from 'node:url';
+import {
+  checkFrontDoorDocs,
+  countQuickstartCommands,
+  repoPathFromToken,
+} from './check-front-door-docs.mjs';
+
+const REPO_ROOT = join(dirname(fileURLToPath(import.meta.url)), '..');
+
+const QUICK = '```bash\nnpm ci\nnpm run dev\n```\n';
+
+function writeFixture(overrides = {}) {
+  const root = mkdtempSync(join(tmpdir(), 'front-door-'));
+  const files = {
+    'package.json': JSON.stringify({
+      scripts: {
+        dev: 'next dev -p 3111',
+        test: 'vitest run',
+        lint: 'eslint .',
+        'typecheck:ci': 'tsc --noEmit',
+      },
+    }),
+    'README.md': `# ConferenceOS\n\n${QUICK}\n[License](LICENSE)\n`,
+    'ARCHITECTURE.md': '# Architecture\n\nThe client is `src/lib/db.ts`.\n',
+    'CONTRIBUTING.md': '# Contributing\n\nRun `npm run test`.\n',
+    LICENSE: 'license\n',
+    'src/lib/db.ts': 'export {}\n',
+    '.env.example': 'DATABASE_URL=\n',
+    ...overrides,
+  };
+  for (const [rel, content] of Object.entries(files)) {
+    if (content == null) continue;
+    const abs = join(root, rel);
+    mkdirSync(dirname(abs), { recursive: true });
+    writeFileSync(abs, content);
+  }
+  return root;
+}
+
+function codes(result) {
+  return result.violations.map((item) => item.code);
+}
+
+function cleanup(root) {
+  rmSync(root, { recursive: true, force: true });
+}
+
+test('a readable fixture with a real quickstart command passes', () => {
+  const root = writeFixture();
+  try {
+    const readme = readFileSync(join(root, 'README.md'), 'utf8');
+    assert.equal(countQuickstartCommands(readme) > 0, true);
+    JSON.parse(readFileSync(join(root, 'package.json'), 'utf8'));
+    const result = checkFrontDoorDocs(root);
+    assert.deepEqual(result.violations, [], JSON.stringify(result.violations));
+    assert.equal(result.ok, true);
+  } finally {
+    cleanup(root);
+  }
+});
+
+test('a missing relative link fails, and the markdown still parses', () => {
+  const readme = `# Hi\n\n[Gone](./no-such-file.md)\n\n${QUICK}`;
+  assert.equal(readme.includes('[Gone](./no-such-file.md)'), true);
+  const root = writeFixture({ 'README.md': readme });
+  try {
+    const roundTrip = readFileSync(join(root, 'README.md'), 'utf8');
+    assert.equal(roundTrip, readme);
+    JSON.parse(readFileSync(join(root, 'package.json'), 'utf8'));
+    const result = checkFrontDoorDocs(root);
+    assert.equal(result.ok, false);
+    assert.ok(codes(result).includes('broken-relative-link'));
+  } finally {
+    cleanup(root);
+  }
+});
+
+test('a relative link with an anchor still requires the file', () => {
+  const readme = `# Hi\n\n[Gone](./no-such-file.md#section)\n\n${QUICK}`;
+  const root = writeFixture({ 'README.md': readme });
+  try {
+    const result = checkFrontDoorDocs(root);
+    assert.equal(result.ok, false);
+    assert.ok(codes(result).includes('broken-relative-link'));
+  } finally {
+    cleanup(root);
+  }
+});
+
+test('a reference-style link to a missing file fails', () => {
+  const readme = `# Hi\n\nSee [gone][missing].\n\n[missing]: ./no-such-file.md\n\n${QUICK}`;
+  const root = writeFixture({ 'README.md': readme });
+  try {
+    const result = checkFrontDoorDocs(root);
+    assert.equal(result.ok, false);
+    assert.ok(codes(result).includes('broken-relative-link'));
+  } finally {
+    cleanup(root);
+  }
+});
+
+test('an autolink and an HTML href to a missing file fail', () => {
+  const readme = `# Hi\n\n<./no-such-file.md>\n<a href="./also-missing.md">x</a>\n\n${QUICK}`;
+  const root = writeFixture({ 'README.md': readme });
+  try {
+    const result = checkFrontDoorDocs(root);
+    assert.equal(result.ok, false);
+    const hits = result.violations.filter((item) => item.code === 'broken-relative-link');
+    assert.ok(hits.length >= 2, JSON.stringify(result.violations));
+  } finally {
+    cleanup(root);
+  }
+});
+
+test('an empty link target fails', () => {
+  const readme = `# Hi\n\n[Empty]()\n\n${QUICK}`;
+  const root = writeFixture({ 'README.md': readme });
+  try {
+    const result = checkFrontDoorDocs(root);
+    assert.equal(result.ok, false);
+    assert.ok(codes(result).includes('broken-relative-link'));
+  } finally {
+    cleanup(root);
+  }
+});
+
+test('https, mailto, and site-absolute links are not repository files', () => {
+  const readme =
+    '# Hi\n\n[Web](https://example.com/missing.md)\n' +
+    '[Mail](mailto:dev@example.com)\n' +
+    '[Site](/organizer)\n\n' +
+    QUICK;
+  const root = writeFixture({ 'README.md': readme });
+  try {
+    const result = checkFrontDoorDocs(root);
+    assert.equal(result.ok, true, JSON.stringify(result.violations));
+  } finally {
+    cleanup(root);
+  }
+});
+
+test('a broken link inside a fence is not a link; the same link outside is', () => {
+  const fenced = `# Hi\n\n\`\`\`md\n[Gone](./no-such-file.md)\n\`\`\`\n\n${QUICK}`;
+  const live = `# Hi\n\n[Gone](./no-such-file.md)\n\n${QUICK}`;
+  const fencedRoot = writeFixture({ 'README.md': fenced });
+  const liveRoot = writeFixture({ 'README.md': live });
+  try {
+    const fencedResult = checkFrontDoorDocs(fencedRoot);
+    assert.equal(fencedResult.ok, true, JSON.stringify(fencedResult.violations));
+    const liveResult = checkFrontDoorDocs(liveRoot);
+    assert.equal(liveResult.ok, false);
+    assert.ok(codes(liveResult).includes('broken-relative-link'));
+  } finally {
+    cleanup(fencedRoot);
+    cleanup(liveRoot);
+  }
+});
+
+test('an unclosed fence fails instead of hiding a broken link', () => {
+  const hidden = `# Hi\n\n${QUICK}\n\`\`\`md\n[Gone](./no-such-file.md)\n`;
+  const root = writeFixture({ 'README.md': hidden });
+  try {
+    const raw = readFileSync(join(root, 'README.md'), 'utf8');
+    assert.equal(raw, hidden);
+    const result = checkFrontDoorDocs(root);
+    assert.equal(result.ok, false);
+    assert.ok(codes(result).includes('unclosed-fence'));
+    assert.equal(codes(result).includes('broken-relative-link'), false);
+  } finally {
+    cleanup(root);
+  }
+});
+
+test('a same-file heading anchor must exist', () => {
+  const good = `# Hi\n\n## Install\n\n[Install](#install)\n\n${QUICK}`;
+  const bad = `# Hi\n\n[Missing](#not-a-heading)\n\n${QUICK}`;
+  const goodRoot = writeFixture({ 'README.md': good });
+  const badRoot = writeFixture({ 'README.md': bad });
+  try {
+    assert.equal(checkFrontDoorDocs(goodRoot).ok, true);
+    const badResult = checkFrontDoorDocs(badRoot);
+    assert.equal(badResult.ok, false);
+    assert.ok(codes(badResult).includes('broken-relative-link'));
+  } finally {
+    cleanup(goodRoot);
+    cleanup(badRoot);
+  }
+});
+
+test('a link whose case does not match the filename fails', () => {
+  const readme = `# Hi\n\n[License](license)\n\n${QUICK}`;
+  const root = writeFixture({ 'README.md': readme });
+  try {
+    const result = checkFrontDoorDocs(root);
+    assert.equal(result.ok, false);
+    assert.ok(codes(result).includes('broken-relative-link'));
+  } finally {
+    cleanup(root);
+  }
+});
+
+test('a relative link that leaves the repository fails even when the file exists', () => {
+  const readme = `# Hi\n\n[Secret](../secret.md)\n\n${QUICK}`;
+  const root = writeFixture({ 'README.md': readme });
+  const outside = join(dirname(root), 'secret.md');
+  writeFileSync(outside, 'secret\n');
+  try {
+    assert.equal(readFileSync(outside, 'utf8').includes('secret'), true);
+    const result = checkFrontDoorDocs(root);
+    assert.equal(result.ok, false);
+    assert.ok(codes(result).includes('path-escapes-repo'), JSON.stringify(result.violations));
+  } finally {
+    cleanup(root);
+    rmSync(outside, { force: true });
+  }
+});
+
+test('a symlink inside the repo that points outside fails', () => {
+  const root = writeFixture();
+  const outsideDir = mkdtempSync(join(tmpdir(), 'front-door-out-'));
+  const outside = join(outsideDir, 'secret.md');
+  writeFileSync(outside, 'secret\n');
+  symlinkSync(outside, join(root, 'leaked.md'));
+  writeFileSync(join(root, 'README.md'), `# Hi\n\n[Leak](leaked.md)\n\n${QUICK}`);
+  try {
+    const result = checkFrontDoorDocs(root);
+    assert.equal(result.ok, false);
+    assert.ok(codes(result).includes('path-escapes-repo'), JSON.stringify(result.violations));
+  } finally {
+    cleanup(root);
+    rmSync(outsideDir, { recursive: true, force: true });
+  }
+});
+
+test('a backticked missing path fails and a real path passes', () => {
+  const bad = `# Architecture\n\nSee \`src/no-such-file.ts\`.\n`;
+  const good = `# Architecture\n\nSee \`src/lib/db.ts\`.\n`;
+  const badRoot = writeFixture({ 'ARCHITECTURE.md': bad });
+  const goodRoot = writeFixture({ 'ARCHITECTURE.md': good });
+  try {
+    assert.equal(readFileSync(join(badRoot, 'ARCHITECTURE.md'), 'utf8'), bad);
+    const badResult = checkFrontDoorDocs(badRoot);
+    assert.equal(badResult.ok, false);
+    assert.ok(codes(badResult).includes('missing-repo-path'));
+    assert.equal(checkFrontDoorDocs(goodRoot).ok, true);
+  } finally {
+    cleanup(badRoot);
+    cleanup(goodRoot);
+  }
+});
+
+test('a local .env name is not a repo path; a typo of a committed dotfile is', () => {
+  const top = new Set(['.env.example', '.github', '.githooks']);
+  assert.equal(repoPathFromToken('.env', top), null);
+  assert.equal(repoPathFromToken('.env.example', top).kind, 'path');
+  const text = '# Architecture\n\nCopy `.env.exampl` to `.env`.\n';
+  const root = writeFixture({ 'ARCHITECTURE.md': text });
+  try {
+    const result = checkFrontDoorDocs(root);
+    assert.equal(result.ok, false);
+    assert.ok(codes(result).includes('missing-repo-path'));
+  } finally {
+    cleanup(root);
+  }
+});
+
+test('commands, env keys, symbols, and tools/list are not repo paths', () => {
+  const text =
+    '# Architecture\n\n' +
+    'Run `npm run dev` with `DATABASE_URL`.\n' +
+    'Call `tools/list` and `page.tsx`.\n';
+  const root = writeFixture({ 'ARCHITECTURE.md': text });
+  try {
+    const top = new Set(['src', 'README.md']);
+    assert.equal(repoPathFromToken('npm run dev', top), null);
+    assert.equal(repoPathFromToken('DATABASE_URL', top), null);
+    assert.equal(repoPathFromToken('tools/list', top), null);
+    assert.equal(repoPathFromToken('page.tsx', top), null);
+    const result = checkFrontDoorDocs(root);
+    assert.equal(result.ok, true, JSON.stringify(result.violations));
+  } finally {
+    cleanup(root);
+  }
+});
+
+test('an @/ import resolves under src, and a missing alias fails', () => {
+  const good = '# Architecture\n\nImport `@/lib/db`.\n';
+  const bad = '# Architecture\n\nImport `@/lib/missing`.\n';
+  const goodRoot = writeFixture({ 'ARCHITECTURE.md': good });
+  const badRoot = writeFixture({ 'ARCHITECTURE.md': bad });
+  try {
+    assert.equal(checkFrontDoorDocs(goodRoot).ok, true);
+    const badResult = checkFrontDoorDocs(badRoot);
+    assert.equal(badResult.ok, false);
+    assert.ok(codes(badResult).includes('missing-repo-path'));
+  } finally {
+    cleanup(goodRoot);
+    cleanup(badRoot);
+  }
+});
+
+test('a backticked glob fails when it matches nothing and passes when it matches', () => {
+  const bad = '# Architecture\n\n`scripts/no-such-*.mjs`\n';
+  const goodRoot = writeFixture({
+    'ARCHITECTURE.md': '# Architecture\n\n`scripts/*.mjs`\n',
+    'scripts/check-front-door-docs.mjs': '// marker\n',
+  });
+  const badRoot = writeFixture({ 'ARCHITECTURE.md': bad });
+  try {
+    assert.equal(checkFrontDoorDocs(goodRoot).ok, true, 'expected a matching glob to pass');
+    const badResult = checkFrontDoorDocs(badRoot);
+    assert.equal(badResult.ok, false);
+    assert.ok(codes(badResult).includes('missing-repo-path'));
+  } finally {
+    cleanup(goodRoot);
+    cleanup(badRoot);
+  }
+});
+
+test('npm run rejects an unknown key and accepts a real one, including quotes', () => {
+  const bad = `# Hi\n\n\`npm run not-a-script\`\n\n${QUICK}`;
+  const quoted = `# Hi\n\nRun \`npm run "typecheck:ci"\`.\n\n${QUICK}`;
+  const badRoot = writeFixture({ 'README.md': bad });
+  const quotedRoot = writeFixture({ 'README.md': quoted });
+  try {
+    const badResult = checkFrontDoorDocs(badRoot);
+    assert.equal(badResult.ok, false);
+    assert.ok(codes(badResult).includes('unknown-npm-script'));
+    assert.equal(
+      badResult.violations.some((item) => item.detail.includes('not-a-script')),
+      true
+    );
+    assert.equal(checkFrontDoorDocs(quotedRoot).ok, true);
+  } finally {
+    cleanup(badRoot);
+    cleanup(quotedRoot);
+  }
+});
+
+test('npm run with no key on the same line fails', () => {
+  const readme = `# Hi\n\nnpm run\n\n${QUICK}`;
+  const root = writeFixture({ 'README.md': readme });
+  try {
+    const result = checkFrontDoorDocs(root);
+    assert.equal(result.ok, false);
+    assert.ok(codes(result).includes('malformed-npm-run'));
+  } finally {
+    cleanup(root);
+  }
+});
+
+test('two npm run keys on one line are both checked', () => {
+  const readme = `# Hi\n\nnpm run dev && npm run not-a-script\n\n${QUICK}`;
+  const root = writeFixture({ 'README.md': readme });
+  try {
+    const result = checkFrontDoorDocs(root);
+    assert.equal(result.ok, false);
+    assert.ok(codes(result).includes('unknown-npm-script'));
+  } finally {
+    cleanup(root);
+  }
+});
+
+test('README with only npm install has zero quickstart commands', () => {
+  const readme = '# Hi\n\n```bash\nnpm install\n```\n';
+  assert.equal(countQuickstartCommands(readme), 0);
+  const root = writeFixture({ 'README.md': readme });
+  try {
+    const result = checkFrontDoorDocs(root);
+    assert.equal(result.ok, false);
+    assert.ok(codes(result).includes('no-quickstart-command'));
+  } finally {
+    cleanup(root);
+  }
+});
+
+test('npm ci alone satisfies the quickstart count', () => {
+  const readme = '# Hi\n\n```bash\nnpm ci\n```\n';
+  const root = writeFixture({ 'README.md': readme });
+  try {
+    const result = checkFrontDoorDocs(root);
+    assert.equal(result.ok, true, JSON.stringify(result.violations));
+  } finally {
+    cleanup(root);
+  }
+});
+
+test('node scripts/ of a missing file fails even when npm ci is present', () => {
+  const readme = `# Hi\n\n\`\`\`bash\nnpm ci\nnode scripts/does-not-exist.mjs\n\`\`\`\n`;
+  const root = writeFixture({ 'README.md': readme });
+  try {
+    assert.equal(countQuickstartCommands(readme) > 0, true);
+    const result = checkFrontDoorDocs(root);
+    assert.equal(result.ok, false);
+    assert.ok(codes(result).includes('missing-script-file'));
+    assert.equal(codes(result).includes('no-quickstart-command'), false);
+  } finally {
+    cleanup(root);
+  }
+});
+
+test('node --test scripts glob with zero matches fails', () => {
+  const readme = `# Hi\n\nnode --test scripts/*.test.mjs\n\n${QUICK}`;
+  const root = writeFixture({ 'README.md': readme });
+  try {
+    const result = checkFrontDoorDocs(root);
+    assert.equal(result.ok, false);
+    assert.ok(codes(result).includes('missing-script-file'));
+  } finally {
+    cleanup(root);
+  }
+});
+
+test('cp .env.example .env fails when the template is missing', () => {
+  const readme = `# Hi\n\ncp .env.example .env\n\n${QUICK}`;
+  const root = writeFixture({ 'README.md': readme, '.env.example': null });
+  try {
+    const result = checkFrontDoorDocs(root);
+    assert.equal(result.ok, false);
+    assert.ok(codes(result).includes('missing-quickstart-source'));
+  } finally {
+    cleanup(root);
+  }
+});
+
+test('a missing front-door doc fails instead of passing', () => {
+  const root = writeFixture({ 'README.md': null });
+  try {
+    const result = checkFrontDoorDocs(root);
+    assert.equal(result.ok, false);
+    assert.ok(result.violations.some((item) => item.code === 'missing-doc' && item.file === 'README.md'));
+  } finally {
+    cleanup(root);
+  }
+});
+
+test('unreadable package.json fails instead of treating every script as allowed', () => {
+  const root = writeFixture({
+    'package.json': '{ this is not json',
+    'README.md': `# Hi\n\n\`npm run not-a-script\`\n\n${QUICK}`,
+  });
+  try {
+    assert.throws(() => JSON.parse(readFileSync(join(root, 'package.json'), 'utf8')));
+    const result = checkFrontDoorDocs(root);
+    assert.equal(result.ok, false);
+    assert.ok(codes(result).includes('unreadable-package-json'));
+  } finally {
+    cleanup(root);
+  }
+});
+
+test('package.json whose scripts value is not an object fails', () => {
+  const root = writeFixture({
+    'package.json': JSON.stringify({ scripts: 'dev' }),
+  });
+  try {
+    const parsed = JSON.parse(readFileSync(join(root, 'package.json'), 'utf8'));
+    assert.equal(typeof parsed.scripts, 'string');
+    const result = checkFrontDoorDocs(root);
+    assert.equal(result.ok, false);
+    assert.ok(codes(result).includes('unreadable-package-json'));
+  } finally {
+    cleanup(root);
+  }
+});
+
+test('a README over 200 lines fails', () => {
+  const lines = ['# Hi', '', '```bash', 'npm ci', '```', ''];
+  while (lines.length < 201) lines.push('A line of prose.');
+  const readme = `${lines.join('\n')}\n`;
+  const root = writeFixture({ 'README.md': readme });
+  try {
+    const result = checkFrontDoorDocs(root);
+    assert.equal(result.ok, false);
+    assert.ok(codes(result).includes('readme-too-long'));
+  } finally {
+    cleanup(root);
+  }
+});
+
+test('the repository front door passes', () => {
+  const result = checkFrontDoorDocs(REPO_ROOT);
+  assert.equal(result.ok, true, JSON.stringify(result.violations, null, 2));
+});
+
+test('the DCO 1.1 block matches origin/main byte for byte', () => {
+  let mainText;
+  try {
+    mainText = execFileSync('git', ['show', 'origin/main:CONTRIBUTING.md'], {
+      cwd: REPO_ROOT,
+      encoding: 'utf8',
+    });
+  } catch (error) {
+    assert.fail(`cannot read origin/main CONTRIBUTING.md: ${error.message}`);
+  }
+  const current = readFileSync(join(REPO_ROOT, 'CONTRIBUTING.md'), 'utf8');
+  const marker = '```\nDeveloper Certificate of Origin\nVersion 1.1\n';
+  const mainStart = mainText.indexOf(marker);
+  const currentStart = current.indexOf(marker);
+  assert.ok(mainStart >= 0, 'DCO block missing on origin/main');
+  assert.ok(currentStart >= 0, 'DCO block missing in the working tree');
+  const mainEnd = mainText.indexOf('\n```', mainStart + marker.length);
+  const currentEnd = current.indexOf('\n```', currentStart + marker.length);
+  assert.ok(mainEnd > mainStart);
+  assert.ok(currentEnd > currentStart);
+  const mainBlock = mainText.slice(mainStart, mainEnd + 4);
+  const currentBlock = current.slice(currentStart, currentEnd + 4);
+  assert.equal(currentBlock, mainBlock);
+});

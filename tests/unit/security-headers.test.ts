@@ -9,7 +9,6 @@ import {
   buildSecurityHeaders,
   createCspNonce,
   imageRemoteHostSources,
-  injectScriptNonces,
   PUBLIC_EVENT_HTML_CACHE,
   PUBLIC_MARKETING_ASSET_CACHE,
   resolveClerkFrontendApiHost,
@@ -34,6 +33,44 @@ function directive(csp: string, name: string): string {
   expect(found, `missing CSP directive ${name}`).toBeDefined();
   return found!.trim();
 }
+
+/** #289: the deployment-specific host that used to be hard-coded in img-src. */
+const LEGACY_IMAGE_HOST = "allthingsai-org.vercel.app";
+const LEGACY_IMAGE_HOST_SOURCE = `https://${LEGACY_IMAGE_HOST}`;
+
+/** Every environment variable src/lib/security-headers.ts reads for the CSP. */
+const CSP_ENV_VARS = [
+  "IMAGE_REMOTE_HOSTS",
+  "NEXT_PUBLIC_CLERK_PUBLISHABLE_KEY",
+  "UPLOADTHING_TOKEN",
+  "NEXT_PUBLIC_SENTRY_DSN",
+  "SENTRY_DSN",
+  "META_CAPI_GATEWAY_HOSTS",
+] as const;
+
+/**
+ * #289 baseline: the CSP emitted at aceb09b4 (unchanged through 9a6ac67a)
+ * with nonce `fixedBaselineNonce` and every CSP_ENV_VARS entry set to "".
+ * Captured once from that commit's output and checked in as a literal; do
+ * not regenerate it from the current code. A later intentional CSP change
+ * updates this literal in the same PR.
+ */
+const BASELINE_CSP_BEFORE_289: ReadonlyArray<readonly [string, readonly string[]]> = [
+  ["default-src", ["'self'"]],
+  ["script-src", ["'self'", "'nonce-fixedBaselineNonce'", "'strict-dynamic'", "https://*.clerk.accounts.dev", "https://*.clerk.com", "https://clerk.com", "https://challenges.cloudflare.com", "https://js.stripe.com", "https://www.googletagmanager.com", "https://www.google-analytics.com", "https://connect.facebook.net", "https://snap.licdn.com", "https://va.vercel-scripts.com", "https://vercel.live"]],
+  ["style-src", ["'self'", "'unsafe-inline'", "https://fonts.googleapis.com"]],
+  ["img-src", ["'self'", "data:", "blob:", "https://api.dicebear.com", "https://img.clerk.com", "https://*.clerk.com", "https://*.clerk.accounts.dev", "https://www.facebook.com", "https://www.googletagmanager.com", "https://www.google-analytics.com", "https://*.google-analytics.com", "https://www.google.com", "https://*.public.blob.vercel-storage.com", "https://utfs.io", "https://*.ufs.sh", "https://allthingsai-org.vercel.app", "https://images.unsplash.com", "https://i.ytimg.com"]],
+  ["media-src", ["'self'", "https://utfs.io", "https://*.ufs.sh", "https://*.public.blob.vercel-storage.com"]],
+  ["font-src", ["'self'", "data:", "https://fonts.gstatic.com"]],
+  ["connect-src", ["'self'", "https://*.clerk.accounts.dev", "https://*.clerk.com", "https://clerk-telemetry.com", "https://api.stripe.com", "https://www.google-analytics.com", "https://analytics.google.com", "https://www.googletagmanager.com", "https://region1.google-analytics.com", "https://*.google-analytics.com", "https://*.analytics.google.com", "https://www.google.com", "https://stats.g.doubleclick.net", "https://*.facebook.com", "https://www.facebook.com", "https://px.ads.linkedin.com", "https://api.dicebear.com", "https://vercel.live", "https://vitals.vercel-insights.com", "https://*.uploadthing.com", "https://utfs.io", "wss://*.clerk.accounts.dev"]],
+  ["frame-src", ["'self'", "https://*.clerk.accounts.dev", "https://*.clerk.com", "https://challenges.cloudflare.com", "https://js.stripe.com", "https://hooks.stripe.com", "https://www.facebook.com", "https://vercel.live", "https://www.youtube-nocookie.com"]],
+  ["worker-src", ["'self'", "blob:"]],
+  ["object-src", ["'none'"]],
+  ["base-uri", ["'self'"]],
+  ["form-action", ["'self'", "https://www.facebook.com"]],
+  ["frame-ancestors", ["'none'"]],
+  ["upgrade-insecure-requests", []],
+];
 
 function uploadThingToken(appId: string): string {
   return Buffer.from(
@@ -110,7 +147,6 @@ describe("security headers", () => {
       "https://*.public.blob.vercel-storage.com",
       "https://utfs.io",
       "https://*.ufs.sh",
-      "https://allthingsai-org.vercel.app",
       "https://images.unsplash.com",
       "https://i.ytimg.com",
     ];
@@ -130,10 +166,10 @@ describe("security headers", () => {
     );
     expect(imgSrc).not.toContain("upload.wikimedia.org");
     expect(imgSrc).not.toContain("d2xsxph8kpxj0f.cloudfront.net");
-    // The one legacy ATA image host stays allowlisted until its URLs migrate.
-    expect(csp.replace("https://allthingsai-org.vercel.app", "")).not.toMatch(
-      /allthingsai/i,
-    );
+    // #289 absence of any "allthingsai" host is not asserted here. This test
+    // reads ambient IMAGE_REMOTE_HOSTS, and Clerk, UploadThing, and Sentry
+    // hosts are fixed at module load, so a stub after this import cannot
+    // clear them. The stubbed check is "hard-codes no allthingsai host".
     expect(csp).toMatch(/img-src[^;]+api\.dicebear\.com/);
     const mediaSrc = directive(csp, "media-src");
     expect(mediaSrc).toContain("'self'");
@@ -209,25 +245,6 @@ describe("security headers", () => {
     expect(b.length).toBeGreaterThanOrEqual(16);
     expect(a).not.toBe(b);
     expect(a).toMatch(/^[A-Za-z0-9+/]+=*$/);
-  });
-
-  it("injectScriptNonces stamps bare script tags only once", () => {
-    const html =
-      `<script src="https://example.com/a.js"></script>` +
-      `<script>alert(1)</script>` +
-      `<script nonce="keep-me">ok</script>` +
-      `<SCRIPT type="text/javascript">x</SCRIPT>`;
-    const out = injectScriptNonces(html, "abc123");
-    expect(out).toContain('<script nonce="abc123" src="https://example.com/a.js">');
-    expect(out).toContain('<script nonce="abc123">alert(1)</script>');
-    expect(out).toContain('<script nonce="keep-me">ok</script>');
-    expect(out).toContain('<script nonce="abc123" type="text/javascript">x</SCRIPT>');
-    expect(out.match(/nonce="abc123"/g)?.length).toBe(3);
-  });
-
-  it("injectScriptNonces is a no-op for empty inputs", () => {
-    expect(injectScriptNonces("", "abc")).toBe("");
-    expect(injectScriptNonces("<script>x</script>", "")).toBe("<script>x</script>");
   });
 
   it("defines CDN-friendly cache policies for public assets and event HTML", () => {
@@ -688,5 +705,85 @@ describe("mediaSrcAllowsUrl (#2113)", () => {
     expect(directive(buildCsp({ nonce: "pinned" }), "media-src")).not.toContain("*.ufs.sh");
     expect(mediaSrcAllowsUrl("https://tenant-files.ufs.sh/f/reel.mp4")).toBe(true);
     expect(mediaSrcAllowsUrl("https://other-tenant.ufs.sh/f/reel.mp4")).toBe(false);
+  });
+});
+
+describe("CSP img-src without a hard-coded deployment host (#289)", () => {
+  afterEach(() => {
+    vi.unstubAllEnvs();
+    vi.resetModules();
+  });
+
+  async function freshCsp(env: Partial<Record<(typeof CSP_ENV_VARS)[number], string>>, nonce: string) {
+    for (const name of CSP_ENV_VARS) vi.stubEnv(name, env[name] ?? "");
+    vi.resetModules();
+    const mod = await import("@/lib/security-headers");
+    return { csp: mod.buildContentSecurityPolicy({ nonce }), mod };
+  }
+
+  it("hard-codes no allthingsai host in any directive when CSP env is empty", async () => {
+    // freshCsp stubs all six CSP variables to "", resets the module graph,
+    // and dynamic-imports the builder. A vi.stubEnv after the static import
+    // does not affect hosts computed at module load.
+    const { csp } = await freshCsp({}, "noLegacyHostNonce");
+    expect(csp).not.toMatch(/allthingsai/i);
+  });
+
+  it("removes exactly the legacy host from the baseline and changes nothing else", async () => {
+    const { csp } = await freshCsp({}, "fixedBaselineNonce");
+    const expected = BASELINE_CSP_BEFORE_289.map(([name, tokens]) => [
+      name,
+      name === "img-src" ? tokens.filter((t) => t !== LEGACY_IMAGE_HOST_SOURCE) : [...tokens],
+    ]);
+    // The baseline really contained the legacy host exactly once.
+    const baselineImg = BASELINE_CSP_BEFORE_289.find(([name]) => name === "img-src")![1];
+    expect(baselineImg.filter((t) => t === LEGACY_IMAGE_HOST_SOURCE)).toHaveLength(1);
+    // Compare the whole emitted policy with the literal baseline serialized the
+    // same way the module joins it ("; " between directives, " " between
+    // tokens). No second CSP parser: a missing, extra or reordered directive or
+    // token fails this exact string comparison.
+    const serialize = (d: ReadonlyArray<readonly [string, readonly string[]]>) =>
+      d.map(([name, tokens]) => [name, ...tokens].join(" ")).join("; ");
+    expect(csp).toBe(serialize(expected as Array<[string, string[]]>));
+    // And through the existing seam, per directive.
+    for (const [name, tokens] of expected) {
+      expect(directive(csp, name as string)).toBe([name, ...(tokens as string[])].join(" "));
+    }
+  });
+
+  it("adds no wildcard source to img-src", async () => {
+    const { csp } = await freshCsp({}, "fixedBaselineNonce");
+    const wildcards = (tokens: readonly string[]) => tokens.filter((t) => t.includes("*")).sort();
+    const baselineImg = BASELINE_CSP_BEFORE_289.find(([name]) => name === "img-src")![1];
+    expect(wildcards(directive(csp, "img-src").split(/\s+/).slice(1))).toEqual(
+      wildcards(baselineImg),
+    );
+    expect(directive(csp, "img-src").split(/\s+/)).not.toContain("*");
+    expect(directive(csp, "img-src").split(/\s+/)).not.toContain("https://*.vercel.app");
+  });
+
+  it("keeps the legacy host's images when a deployment configures IMAGE_REMOTE_HOSTS", async () => {
+    const { csp } = await freshCsp({ IMAGE_REMOTE_HOSTS: LEGACY_IMAGE_HOST }, "legacyHostNonce");
+    const tokens = directive(csp, "img-src").split(/\s+/);
+    expect(tokens.filter((t) => t === LEGACY_IMAGE_HOST_SOURCE)).toHaveLength(1);
+  });
+
+  it("normalizes IMAGE_REMOTE_HOSTS edge cases exactly as before", async () => {
+    const { mod } = await freshCsp({}, "edgeNonce");
+    expect(mod.imageRemoteHostSources("")).toEqual([]);
+    expect(
+      mod.imageRemoteHostSources(
+        `  Cdn.Example.COM , not_a_host, 192.168.1.10, ${LEGACY_IMAGE_HOST.toUpperCase()} ,, images.example.org`,
+      ),
+    ).toEqual([
+      "https://cdn.example.com",
+      LEGACY_IMAGE_HOST_SOURCE,
+      "https://images.example.org",
+    ]);
+    // A host listed twice yields one token per entry (no de-duplication).
+    expect(mod.imageRemoteHostSources("cdn.example.com,cdn.example.com")).toEqual([
+      "https://cdn.example.com",
+      "https://cdn.example.com",
+    ]);
   });
 });

@@ -23,6 +23,8 @@ export default async function TrafficPage({ params, searchParams }: TrafficPageP
   const event = await prisma.event.findUnique({ where: { slug } });
   if (!event) notFound();
 
+  // A server component renders once per request, so "now" is the request time.
+  // eslint-disable-next-line react-hooks/purity -- see above
   const since = new Date(Date.now() - days * 24 * 60 * 60 * 1000);
   const where = { eventId: event.id, createdAt: { gte: since } };
 

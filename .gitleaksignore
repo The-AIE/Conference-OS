@@ -145,3 +145,9 @@ eb7ceebbe2e1222b52f35b65205e37b7f7f4cad9:tests/unit/eventbrite-client.test.ts:ge
 # requirePageActor case that routes to /setup-required). The current source
 # no longer contains that token-shaped literal; suppressing it requires this
 # exact fingerprint. Described, not quoted, so the comment cannot self-trigger.
+
+# PR #344 commit 11903f9: the linkedin-client-secret rule matched an ordinary
+# destructuring default (the LinkedIn campaigns prop renamed to a 16-letter
+# local). The next commit renamed the local so current source no longer
+# matches; this fingerprint covers the historical commit only.
+11903f952e23c24235be8264387b2f58d033b5fe:src/app/(admin)/organizer/events/[slug]/promotions/use-promotions-controller.ts:linkedin-client-secret:60

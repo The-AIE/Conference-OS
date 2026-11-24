@@ -493,6 +493,7 @@ export async function commitWebinarRegistrantCsvAction(
 }
 
 /** Exported for UI select options (serializable). */
+// server-action-guard: public — organizer virtual CSV import panel (webinar-csv-import-panel.tsx) shows these static column labels; this action reads no row and writes nothing
 export async function getWebinarCsvTargetFieldOptions(): Promise<
   Array<{ value: WebinarCsvTargetField; label: string }>
 > {

@@ -7,6 +7,7 @@ import { beforeEach, describe, expect, it, vi } from 'vitest';
 
 const mocks = vi.hoisted(() => ({
   requireAdmin: vi.fn(),
+  requireEventPermission: vi.fn(),
   eventFindUnique: vi.fn(),
   caseFindFirst: vi.fn(),
   destFindUnique: vi.fn(),
@@ -16,6 +17,12 @@ const mocks = vi.hoisted(() => ({
 
 vi.mock('@/lib/auth', () => ({
   requireAdmin: mocks.requireAdmin,
+}));
+vi.mock('@/lib/event-permission', () => ({
+  requireEventPermission: (action: string, ref: unknown) => {
+    mocks.requireEventPermission(action, ref);
+    return mocks.requireAdmin();
+  },
 }));
 vi.mock('@/lib/db', () => ({
   prisma: {
@@ -65,6 +72,11 @@ describe('transferSupportCaseEventAction (#1745)', () => {
       'evt-dst',
     );
     expect(result.success).toBe(false);
+    expect(mocks.requireEventPermission).toHaveBeenCalledWith('event:manage', {
+      eventSlug: 'example-conf-2025',
+    });
+    expect(mocks.eventFindUnique).not.toHaveBeenCalled();
+    expect(mocks.caseFindFirst).not.toHaveBeenCalled();
     expect(mocks.transfer).not.toHaveBeenCalled();
   });
 
@@ -93,6 +105,9 @@ describe('transferSupportCaseEventAction (#1745)', () => {
       'Wrong year',
     );
     expect(result.success).toBe(true);
+    expect(mocks.requireEventPermission).toHaveBeenCalledWith('event:manage', {
+      eventSlug: 'example-conf-2025',
+    });
     expect(mocks.transfer).toHaveBeenCalledWith({
       caseId: 'case-1',
       destinationEventId: 'evt-dst',

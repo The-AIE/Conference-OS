@@ -4,7 +4,7 @@
  * Copyright (c) 2026 Mark R. Hinkle
  * SPDX-License-Identifier: AGPL-3.0-or-later
  */
-import { requireAdmin } from "@/lib/auth";
+import { requireEventPermission } from "@/lib/event-permission";
 import { prisma } from "@/lib/db";
 import { revalidatePath } from "next/cache";
 import { normalizeOptionalHttpUrl } from "@/lib/url-validation";
@@ -25,7 +25,7 @@ export async function createAttendeeOrganization(
   eventId: string,
   data: { name: string; logoUrl: string | null }
 ): Promise<AttendeeOrganizationDto> {
-  await requireAdmin();
+  await requireEventPermission("event:manage", { eventId });
 
   const event = await prisma.event.findUnique({
     where: { id: eventId },
@@ -71,7 +71,7 @@ export async function updateAttendeeOrganization(
   orgId: string,
   data: { name: string; logoUrl: string | null }
 ): Promise<AttendeeOrganizationDto> {
-  await requireAdmin();
+  await requireEventPermission("event:manage", { eventId });
 
   const event = await prisma.event.findUnique({
     where: { id: eventId },
@@ -111,7 +111,7 @@ export async function deleteAttendeeOrganization(
   eventId: string,
   orgId: string
 ): Promise<void> {
-  await requireAdmin();
+  await requireEventPermission("event:manage", { eventId });
 
   const event = await prisma.event.findUnique({
     where: { id: eventId },
@@ -138,7 +138,7 @@ export async function reorderAttendeeOrganizations(
   eventId: string,
   orderedIds: string[]
 ): Promise<void> {
-  await requireAdmin();
+  await requireEventPermission("event:manage", { eventId });
 
   const event = await prisma.event.findUnique({
     where: { id: eventId },
