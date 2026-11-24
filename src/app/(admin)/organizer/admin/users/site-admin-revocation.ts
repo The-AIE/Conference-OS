@@ -28,6 +28,15 @@ const LEASE_KEY = "lease";
  * r4684730253). The guide's known limits say so too.
  */
 export const REVOCATION_LEASE_TTL_MS = 15 * 60 * 1000;
+/**
+ * A holder sends its Clerk write only while its lease is younger than this,
+ * checked just before the write. A request that stalled after taking the
+ * lease (between the actor re-read and the write) gives up instead of writing
+ * after another request may have taken the lease over. This narrows the gap
+ * the TTL assumption covers to a write already sent; it can't close it,
+ * because Clerk has no conditional write (CodeRabbit r4685683879).
+ */
+export const REVOCATION_WRITE_DEADLINE_MS = 60 * 1000;
 /** How long a revocation waits for one already running to finish. */
 const LEASE_WAIT_MS = 5_000;
 const LEASE_POLL_MS = 250;
@@ -74,7 +83,7 @@ export async function revokeSiteAdminSerialized(input: {
 
   let result: SerializedRevocation;
   try {
-    result = await revokeHoldingLease(input);
+    result = await revokeHoldingLease(input, lease);
   } catch (error) {
     logError("Users & roles revocation failed", error, { scope: "users-and-roles" });
     result = unknown();
@@ -83,10 +92,10 @@ export async function revokeSiteAdminSerialized(input: {
   return result;
 }
 
-async function revokeHoldingLease(input: {
-  actorId: string | null;
-  userId: string;
-}): Promise<SerializedRevocation> {
+async function revokeHoldingLease(
+  input: { actorId: string | null; userId: string },
+  lease: Lease
+): Promise<SerializedRevocation> {
   let actorIsAdmin = false;
   try {
     actorIsAdmin =
@@ -101,6 +110,9 @@ async function revokeHoldingLease(input: {
     );
   }
 
+  if (Date.now() - lease.claimedAt.getTime() > REVOCATION_WRITE_DEADLINE_MS) {
+    return refused("This change took too long to start, so nothing was changed. Try again.");
+  }
   const result = await setUserSiteAdmin(input.userId, false);
   if (result.ok) return result;
   // Only a failed write can have landed; every other failure (the account

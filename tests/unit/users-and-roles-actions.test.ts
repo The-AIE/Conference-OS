@@ -561,6 +561,34 @@ describe("site admin revocation guards", () => {
     expect(auditActions()).toEqual([]);
   });
 
+  it("gives up without writing when the lease is over a minute old by the time it would write", async () => {
+    // CodeRabbit r4685683879: a holder that stalls after taking the lease
+    // must not send its Clerk write once another revoke could have taken the
+    // lease over. Here the actor re-read takes two minutes.
+    vi.useFakeTimers({ toFake: ["Date"] });
+    try {
+      mocks.getAccessAccount.mockImplementation(async (id: string) => {
+        if (id === "user_admin") {
+          vi.setSystemTime(Date.now() + 2 * 60 * 1000);
+          return ADMIN_ACCOUNT;
+        }
+        return ADA;
+      });
+
+      const result = await actions.setSiteAdminAction({ userId: "user_bob", enabled: false, confirmed: true });
+
+      expect(result).toEqual({
+        success: false,
+        error: "This change took too long to start, so nothing was changed. Try again.",
+      });
+      expect(mocks.setUserSiteAdmin).not.toHaveBeenCalled();
+      expect(claimTable.row?.status).toBe("COMPLETED");
+      expect(auditActions()).toEqual([]);
+    } finally {
+      vi.useRealTimers();
+    }
+  });
+
   it("takes the lease before re-reading the actor and writing, and releases it after", async () => {
     const order: string[] = [];
     const take = mocks.claimCreateMany.getMockImplementation()!;

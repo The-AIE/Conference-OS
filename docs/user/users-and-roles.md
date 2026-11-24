@@ -172,6 +172,11 @@ date instead of current.
   and then go ahead. This assumes the identity provider has applied or dropped
   the unconfirmed change by then; it doesn't promise that, so after a paused
   revoke, check the person's site admin status before removing another admin.
+- A revoke that takes more than a minute to reach the point of writing gives
+  up and changes nothing, so a stalled request can't write after another revoke
+  has taken its turn. A write already sent can't be called back: the identity
+  provider has no conditional write, so a send that stalls in transit past the
+  15-minute pause could still land late.
 
 ## Related guides
 
