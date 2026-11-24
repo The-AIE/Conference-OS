@@ -479,10 +479,11 @@ function deleteMembershipKey(membership: DeleteMembershipInput): string {
 
 /**
  * The event roles to remove, read from the database rather than trusted from
- * the page: the submitted row plus every ACTIVE membership that belongs to
- * this person now, so a role granted after the page loaded is removed too.
- * A membership belongs to them when it carries their user id, or when it is an
- * invitation (no user id yet) addressed to one of their emails.
+ * the page. Only ACTIVE memberships that belong to this person now are
+ * removed: ones carrying their user id, and invitations (no user id yet)
+ * addressed to one of their emails. The submitted row only supplies emails to
+ * look for, so a role granted after the page loaded is removed too, and a
+ * row that has since been linked to another account is left alone.
  */
 async function currentDeleteMemberships(
   userId: string | null,
@@ -497,8 +498,8 @@ async function currentDeleteMemberships(
   const verified = normalizeEmailAddress(account?.verifiedPrimaryEmail ?? null);
   if (verified) emails.add(verified);
 
-  const targets = [...submitted];
-  const seen = new Set(targets.map(deleteMembershipKey));
+  const targets: DeleteMembershipInput[] = [];
+  const seen = new Set<string>();
   for (const membership of await listActiveAccessMemberships()) {
     const email = normalizeEmailAddress(membership.email);
     const theirs =

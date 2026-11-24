@@ -585,6 +585,16 @@ describe("literal email matching", () => {
 
 describe("delete a person from Users & roles", () => {
   const BOB_ADMIN_MCP = { ...BOB, role: "admin", mcpAdmin: true };
+  const activeMembership = (eventId: string, email: string, userId: string | null) => ({
+    memberId: `mem_${eventId}_${email}_${userId ?? "invite"}`,
+    eventId,
+    eventName: `Event ${eventId}`,
+    eventSlug: eventId,
+    email,
+    userId,
+    role: "ADMIN",
+  });
+  const BOB_ROLE = activeMembership("evt_example_conf", "bob@example.com", "user_bob");
 
   it("requires the confirm step before reading or writing anything", async () => {
     const result = await actions.deletePersonAccessAction({ userId: "user_bob" });
@@ -647,6 +657,8 @@ describe("delete a person from Users & roles", () => {
   it("removes site admin, MCP access, and every event role, re-reading the account first", async () => {
     mocks.getAccessAccount.mockResolvedValue(BOB_ADMIN_MCP);
 
+    mocks.listActiveAccessMemberships.mockResolvedValue([BOB_ROLE]);
+
     const result = await actions.deletePersonAccessAction({
       userId: "user_bob",
       memberships: [
@@ -661,7 +673,7 @@ describe("delete a person from Users & roles", () => {
     expect(mocks.getAccessAccount).toHaveBeenCalledWith("user_bob");
     expect(mocks.setUserSiteAdmin).toHaveBeenCalledWith("user_bob", false);
     expect(mocks.setUserMcpAdmin).toHaveBeenCalledWith("user_bob", false);
-    // The duplicate (same event, same address) collapses to one removal.
+    // Removed once, from the current database row, despite the duplicate.
     expect(mocks.memberUpdateMany).toHaveBeenCalledTimes(1);
     expect(mocks.memberUpdateMany).toHaveBeenCalledWith({
       where: { eventId: "evt_example_conf", email: "bob@example.com", status: "ACTIVE" },
@@ -703,6 +715,8 @@ describe("delete a person from Users & roles", () => {
   it("clears MCP for any account and audits the write, marked as not previously known on", async () => {
     mocks.getAccessAccount.mockResolvedValue({ ...BOB, role: null, mcpAdmin: false });
 
+    mocks.listActiveAccessMemberships.mockResolvedValue([BOB_ROLE]);
+
     const result = await actions.deletePersonAccessAction({
       userId: "user_bob",
       memberships: [{ eventId: "evt_example_conf", email: "bob@example.com" }],
@@ -722,6 +736,8 @@ describe("delete a person from Users & roles", () => {
   it("after a silent MCP clear, a later failure still refreshes caches and doesn't claim nothing changed", async () => {
     mocks.getAccessAccount.mockResolvedValue({ ...BOB, role: null, mcpAdmin: false });
     mocks.memberUpdateMany.mockRejectedValue(new Error("db down"));
+
+    mocks.listActiveAccessMemberships.mockResolvedValue([BOB_ROLE]);
 
     const result = await actions.deletePersonAccessAction({
       userId: "user_bob",
@@ -745,6 +761,8 @@ describe("delete a person from Users & roles", () => {
     });
     mocks.memberUpdateMany.mockRejectedValue(new Error("db down"));
 
+    mocks.listActiveAccessMemberships.mockResolvedValue([BOB_ROLE]);
+
     const result = await actions.deletePersonAccessAction({
       userId: "user_bob",
       memberships: [{ eventId: "evt_example_conf", email: "bob@example.com" }],
@@ -758,6 +776,10 @@ describe("delete a person from Users & roles", () => {
   });
 
   it("deletes an invitation that never became an account (typo'd email)", async () => {
+    mocks.listActiveAccessMemberships.mockResolvedValue([
+      activeMembership("evt_example_conf", "jennifer@example.or", null),
+    ]);
+
     const result = await actions.deletePersonAccessAction({
       userId: null,
       memberships: [{ eventId: "evt_example_conf", email: "jennifer@example.or" }],
@@ -787,25 +809,16 @@ describe("delete a person from Users & roles", () => {
       name: `Event ${where.id}`,
       slug: where.id,
     }));
-    const membership = (eventId: string, email: string, userId: string | null) => ({
-      memberId: `mem_${eventId}_${email}`,
-      eventId,
-      eventName: `Event ${eventId}`,
-      eventSlug: eventId,
-      email,
-      userId,
-      role: "ADMIN",
-    });
     mocks.listActiveAccessMemberships.mockResolvedValue([
       // On the page when it loaded.
-      membership("evt_a", "bob@example.com", "user_bob"),
+      activeMembership("evt_a", "bob@example.com", "user_bob"),
       // Granted after the page loaded: by user id, and as an invitation.
-      membership("evt_b", "bob@example.com", "user_bob"),
-      membership("evt_c", "Bob@Example.com", null),
+      activeMembership("evt_b", "bob@example.com", "user_bob"),
+      activeMembership("evt_c", "Bob@Example.com", null),
       // Someone else's roles, including one on Bob's address but another account.
-      membership("evt_a", "ada@example.com", "user_ada"),
-      membership("evt_d", "carol@example.com", null),
-      membership("evt_e", "bob@example.com", "user_other"),
+      activeMembership("evt_a", "ada@example.com", "user_ada"),
+      activeMembership("evt_d", "carol@example.com", null),
+      activeMembership("evt_e", "bob@example.com", "user_other"),
     ]);
 
     const result = await actions.deletePersonAccessAction({
@@ -832,6 +845,25 @@ describe("delete a person from Users & roles", () => {
       "EVENT_MEMBER_REMOVED",
     ]);
     expect(mocks.revalidatePath).toHaveBeenCalledWith("/organizer/events/evt_b/projects/team");
+  });
+
+  it("leaves a submitted role alone once it belongs to another account", async () => {
+    // The page showed this invitation on Bob's row; since then another account
+    // signed in with the address and the row was linked to them.
+    mocks.getAccessAccount.mockResolvedValue({ ...BOB, role: null, mcpAdmin: false });
+    mocks.listActiveAccessMemberships.mockResolvedValue([
+      activeMembership("evt_example_conf", "shared@example.com", "user_other"),
+    ]);
+
+    const result = await actions.deletePersonAccessAction({
+      userId: "user_bob",
+      memberships: [{ eventId: "evt_example_conf", email: "shared@example.com" }],
+      confirmed: true,
+    });
+
+    expect(result).toMatchObject({ success: true });
+    expect(mocks.memberUpdateMany).not.toHaveBeenCalled();
+    expect(auditActions()).toEqual(["MCP_ADMIN_DISABLED"]);
   });
 
   it("changes nothing when it can't read the person's current event roles", async () => {
