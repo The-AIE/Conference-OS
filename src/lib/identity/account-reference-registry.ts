@@ -184,8 +184,8 @@ export const ACCOUNT_REFERENCE_REGISTRY: readonly AccountReferenceEntry[] = [
   row("MediaPartnerApplication", "reviewedBy", "move", "Acting organizer Clerk id (media-partners/actions.ts sets reviewedBy to actorId). Seed data has also stored an email; planner rewrites only Clerk ids."),
   row("BoothStaffToken", "issuedByUserId", "move", "Schema comment: Clerk user id of the organizer who issued the token. The token secret itself is not a Clerk id."),
   row("Lead", "capturedByUserId", "move", "#119: Clerk user of the sponsor rep who captured the lead. Audit context only; eventSponsorId owns the lead. Attribution follows the person."),
-  row("Lead", "assignedToUserId", "move", "#119: Clerk user of the rep the lead is currently assigned to. The assignment follows the person."),
-  row("EventSponsorRep", "clerkUserId", "credential", "#119: Clerk user acting for an EventSponsor (with isSponsorAdmin, access to the sponsor's leads); @@unique([eventSponsorId, clerkUserId]). Moving it transfers sponsor-rep access. Planner blocks; an owner re-grants by hand."),
+  row("Lead", "assignedToUserId", "credential", "#119: Clerk user of the rep the lead is currently assigned to. An assignment only means something alongside an active EventSponsorRep row, which never moves (credential), so the assignment doesn't either: moving it would assign the lead to an account that is not a rep of the sponsor. Planner blocks; an owner reassigns by hand."),
+  row("EventSponsorRep", "clerkUserId", "credential", "#119: Clerk user acting for an EventSponsor (with isSponsorAdmin, access to the sponsor's leads); @@unique([eventSponsorId, clerkUserId]). An active row (removedAt null) is sponsor-rep access: moving it transfers that access, so the planner blocks and an owner re-grants by hand. A removed row (removedAt set) grants nothing and stays on the merged-away account as history; it is never moved, so it never collides with the kept account's row for the same sponsor."),
   row("EventSponsorRep", "addedByUserId", "move", "#119: Clerk user who added the rep."),
   row("BadgeScanDisclosure", "scannerClerkUserId", "immutable", "#119: Clerk user who scanned the badge, on a per-scan disclosure record. Kept as recorded even after the user, rep or sponsor is removed."),
   row("McpOAuthAuthorizationCode", "clerkUserId", "credential", "Clerk user the authorization code was issued to. The code mints an API key without rechecking mcpAdmin. Never transfer; planner blocks."),
@@ -665,9 +665,11 @@ export function checkRegistryCompleteness(schemaText: string): string[] {
       const inUnique =
         field.fieldUnique ||
         field.uniqueSets.some((set) => set.includes(field.name));
-      // A credential never moves (the planner blocks), so it can't collide
-      // in a unique key; it is the stricter answer for an access grant
-      // there (#357 r4685328460).
+      // A credential row never moves: an active grant makes the planner
+      // block, and an inactive one stays on the merged-away account as
+      // history (each credential row's reason says which rows are which).
+      // So it can't collide in a unique key; it is the stricter answer for
+      // an access grant there (#357 r4685328460, r4686757097).
       if (
         inUnique &&
         entry.policy !== "unique-collapse" &&

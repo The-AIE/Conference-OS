@@ -298,6 +298,9 @@ describe("checkRegistryCompleteness", () => {
       (candidate) => candidate.model === "EventSponsorRep" && candidate.field === "clerkUserId",
     );
     expect(entry?.policy).toBe("credential");
+    // A removed rep row stays put as history rather than moving into the
+    // kept account's unique key (#357 r4686757097).
+    expect(entry?.reason).toMatch(/removed row \(removedAt set\) grants nothing and stays on the merged-away account/);
   });
 
   it("locks policies the merge planner will branch on", () => {
@@ -309,6 +312,7 @@ describe("checkRegistryCompleteness", () => {
       ["Sponsor", "clerkUserId", "credential"],
       ["PartnerOnboardingInvite", "clerkUserId", "credential"],
       ["EventSponsorRep", "clerkUserId", "credential"],
+      ["Lead", "assignedToUserId", "credential"],
       ["AuditLog", "actorId", "immutable"],
       ["AuditLog", "entityId", "immutable"],
       ["RateLimitBucket", "id", "not-a-clerk-id"],
