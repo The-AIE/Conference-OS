@@ -24,7 +24,6 @@ import { prisma } from "@/lib/db";
 import { logError } from "@/lib/logger";
 import { findUserIdsWithVerifiedEmail } from "@/lib/identity/provider";
 import {
-  ACCOUNT_WRITE_FAILED,
   getAccessAccount,
   scanSiteAccessAccounts,
   setUserMcpAdmin,
@@ -48,7 +47,6 @@ import { revokeSiteAdminSerialized } from "./site-admin-revocation";
 import { currentDeleteMemberships, leftInPlaceNote, type DeleteMemberships } from "./delete-person-targets";
 import { invalidateSiteAccessCache, searchAccessDirectory } from "@/lib/access-directory-server";
 import {
-  EVENT_NOT_FOUND,
   addEventTeamMember,
   changeEventTeamMemberRole,
   removeEventTeamMember,
@@ -475,7 +473,7 @@ function teamPath(eventSlug: string): string {
 /** Soft-remove one event membership; audit it when a row actually changed. */
 async function removeMembershipWithAudit(
   actor: SiteAdminActor,
-  input: { eventId: string; email: string; memberId?: string; expectedUserId?: string | null },
+  input: { eventId: string; email: string; memberId?: string; expectedUserId?: string | null; orUserId?: string },
   extraDiff: Prisma.InputJsonObject = {}
 ): Promise<Awaited<ReturnType<typeof removeEventTeamMember>>> {
   const result = await removeEventTeamMember({
@@ -483,6 +481,7 @@ async function removeMembershipWithAudit(
     email: input.email,
     memberId: input.memberId,
     expectedUserId: input.expectedUserId,
+    orUserId: input.orUserId,
     actorId: actor.actorId ?? "unknown",
   });
   if (!result.ok || !result.removed) return result;
@@ -639,7 +638,7 @@ export async function deletePersonAccessAction(input: {
   if (account) {
     const result = await setUserMcpAdmin(account.id, false);
     if (!result.ok) {
-      const unknown = result.error === ACCOUNT_WRITE_FAILED; // the write may have landed
+      const unknown = result.reason === "write-failed"; // the write may have landed
       wrote ||= unknown;
       return stopped("MCP access", result.error, done, unknown ? unknownNote("MCP access") : "");
     }
@@ -684,6 +683,7 @@ export async function deletePersonAccessAction(input: {
           email: membership.email,
           memberId: membership.memberId,
           expectedUserId: membership.userId,
+          ...(userId ? { orUserId: userId } : {}),
         },
         { source: "delete-person" }
       );
@@ -704,7 +704,7 @@ export async function deletePersonAccessAction(input: {
     }
     if (!result.ok) {
       // The event was deleted since the read; its roles went with it.
-      if (result.error === EVENT_NOT_FOUND) continue;
+      if (result.code === "event-not-found") continue;
       return stopped(`the ${membership.eventName} role`, result.error);
     }
     if (result.ownerChanged) {

@@ -468,8 +468,8 @@ describe("metadata writes preserve every other publicMetadata key", () => {
     const site = await setUserSiteAdmin("user_00001", false);
     const mcp = await setUserMcpAdmin("user_00001", false);
 
-    expect(site).toEqual({ ok: false, error: ACCOUNT_WRITE_FAILED });
-    expect(mcp).toEqual({ ok: false, error: ACCOUNT_WRITE_FAILED });
+    expect(site).toEqual({ ok: false, error: ACCOUNT_WRITE_FAILED, reason: "write-failed" });
+    expect(mcp).toEqual({ ok: false, error: ACCOUNT_WRITE_FAILED, reason: "write-failed" });
   });
 
   it("reports a failed read before the write as nothing sent, for both setters", async () => {
@@ -480,8 +480,8 @@ describe("metadata writes preserve every other publicMetadata key", () => {
     const mcp = await setUserMcpAdmin("user_00001", false);
 
     // Distinct from a failed write, whose outcome callers must treat as unknown.
-    expect(site).toEqual({ ok: false, error: ACCOUNT_READ_FAILED });
-    expect(mcp).toEqual({ ok: false, error: ACCOUNT_READ_FAILED });
+    expect(site).toEqual({ ok: false, error: ACCOUNT_READ_FAILED, reason: "read-failed" });
+    expect(mcp).toEqual({ ok: false, error: ACCOUNT_READ_FAILED, reason: "read-failed" });
     expect(clerk.updateUserMetadata).not.toHaveBeenCalled();
     expect(clerk.users[0].publicMetadata).toEqual({ role: "admin", mcpAdmin: true });
   });
@@ -540,6 +540,7 @@ describe("metadata writes preserve every other publicMetadata key", () => {
     await expect(setUserMcpAdmin("user_00001", false)).resolves.toEqual({
       ok: false,
       error: expect.any(String),
+      reason: "write-failed",
     });
   });
 });

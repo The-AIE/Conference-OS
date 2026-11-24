@@ -88,29 +88,29 @@ export function UsersAndRolesClient({
 
   const busy = busyKey !== null;
 
-  // Latest search asked for (null once cleared); the counter stops a slow one undoing a newer one.
+  // The search on screen; the latest asked for (still loading, or null once
+  // cleared); and a counter so a slow search can't undo a newer one.
+  const shownSearch = useRef<string | null>(null);
   const latestSearch = useRef<string | null>(null);
   const searchGeneration = useRef(0);
 
   /** "ok" when the results now reflect the server; "stale" if superseded. */
   async function runSearch(value: string): Promise<"ok" | "failed" | "stale"> {
     const generation = ++searchGeneration.current;
-    if (value.trim()) latestSearch.current = value.trim(); // an empty Find is rejected; Pat's rows stay
+    latestSearch.current = value.trim();
     setSearching(true);
+    // A failed search leaves the rows on screen, so a later refresh re-runs theirs.
+    const failed = (error: string) => ((latestSearch.current = shownSearch.current), setError(error), "failed" as const);
     try {
       const result = await searchAccessAction(value);
       if (generation !== searchGeneration.current) return "stale";
-      if (!result.success) {
-        setError(result.error);
-        return "failed";
-      }
+      if (!result.success) return failed(result.error);
       setResults(result.rows);
       setSearchedFor(value.trim());
+      shownSearch.current = value.trim();
       return "ok";
     } catch {
-      if (generation !== searchGeneration.current) return "stale";
-      setError("Search failed. Try again.");
-      return "failed";
+      return generation !== searchGeneration.current ? "stale" : failed("Search failed. Try again.");
     } finally {
       if (generation === searchGeneration.current) setSearching(false);
     }
@@ -119,7 +119,10 @@ export function UsersAndRolesClient({
   /** Re-run the latest search, not an older one on screen; on failure drop stale results. */
   async function refreshSearch(): Promise<void> {
     const current = latestSearch.current;
-    if (current && (await runSearch(current)) === "failed") setResults(null);
+    if (current && (await runSearch(current)) === "failed") {
+      setResults(null);
+      shownSearch.current = latestSearch.current = null;
+    }
   }
 
   async function runWrite(
@@ -134,10 +137,8 @@ export function UsersAndRolesClient({
       const result = await action();
       if (!result.success) {
         setError(result.error);
-        // A delete can stop part way after removing some access; show what
-        // is left rather than the stale row and confirm panel. The delete's
-        // message is the only record of what was removed, so it stays even
-        // if that refresh search fails.
+        // A delete can stop part way; show what is left. Its message is the
+        // only record of what was removed, so it stays if the refresh fails.
         if (options.refreshOnFailure) {
           setPending(null);
           await refreshSearch();
@@ -176,7 +177,7 @@ export function UsersAndRolesClient({
 
   const clearSearch = () => {
     searchGeneration.current += 1;
-    latestSearch.current = null;
+    shownSearch.current = latestSearch.current = null;
     setSearching(false);
     setResults(null);
     setSearchedFor(null);
@@ -243,10 +244,8 @@ export function UsersAndRolesClient({
               () =>
                 deletePersonAccessAction({
                   userId: row.userId,
-                  // Only an invitation-only row is identified by its emails;
-                  // an account's roles are read on the server.
-                  // The keys the row is grouped by, so case variants of
-                  // one address are sent once.
+                  // Only an invitation-only row is identified by its emails (its
+                  // grouping keys, so case variants are sent once).
                   emails: row.userId
                     ? undefined
                     : [...new Set(row.memberships.map((membership) => accessEmailKey(membership.email)))],

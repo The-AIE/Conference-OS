@@ -51,7 +51,6 @@ vi.mock("@/lib/mcp-admin-users", () => {
   });
   const WRITE_FAILED = "The account service didn't accept the change.";
   return {
-    ACCOUNT_WRITE_FAILED: WRITE_FAILED,
     getAccessAccount: async (id: string) => {
       if (state.readsFail) throw new Error("clerk 503");
       return id in state.roles ? account(id) : null;
@@ -64,7 +63,7 @@ vi.mock("@/lib/mcp-admin-users", () => {
       if (state.loseNextWriteResponse) {
         state.loseNextWriteResponse = false;
         state.readsFail = true;
-        return { ok: false, error: WRITE_FAILED };
+        return { ok: false, error: WRITE_FAILED, reason: "write-failed" };
       }
       return { ok: true, account: account(id), previousRole };
     },

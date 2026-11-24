@@ -636,6 +636,7 @@ describe("site admin revocation guards", () => {
     mocks.setUserSiteAdmin.mockResolvedValue({
       ok: false,
       error: "Couldn't read that account, so nothing was changed.",
+      reason: "read-failed",
     });
 
     const result = await actions.setSiteAdminAction({ userId: "user_bob", enabled: false, confirmed: true });
@@ -648,7 +649,7 @@ describe("site admin revocation guards", () => {
   });
 
   it("counts a failed Clerk write as done when the re-read shows it landed", async () => {
-    mocks.setUserSiteAdmin.mockResolvedValue({ ok: false, error: "The account service didn't accept the change." });
+    mocks.setUserSiteAdmin.mockResolvedValue({ ok: false, error: "The account service didn't accept the change.", reason: "write-failed" });
     mocks.getAccessAccount.mockImplementation(async (id: string) =>
       id === "user_admin" ? ADMIN_ACCOUNT : { ...BOB, role: null }
     );
@@ -660,7 +661,7 @@ describe("site admin revocation guards", () => {
   });
 
   it("keeps a failed Clerk write as nothing changed when the re-read shows the role still on", async () => {
-    mocks.setUserSiteAdmin.mockResolvedValue({ ok: false, error: "The account service didn't accept the change." });
+    mocks.setUserSiteAdmin.mockResolvedValue({ ok: false, error: "The account service didn't accept the change.", reason: "write-failed" });
     mocks.getAccessAccount.mockImplementation(async (id: string) => (id === "user_admin" ? ADMIN_ACCOUNT : BOB));
 
     const result = await actions.setSiteAdminAction({ userId: "user_bob", enabled: false, confirmed: true });
@@ -670,7 +671,7 @@ describe("site admin revocation guards", () => {
   });
 
   it("reports an unknown outcome, drops cached access and keeps the lease when neither the write nor its re-read is confirmed", async () => {
-    mocks.setUserSiteAdmin.mockResolvedValue({ ok: false, error: "The account service didn't accept the change." });
+    mocks.setUserSiteAdmin.mockResolvedValue({ ok: false, error: "The account service didn't accept the change.", reason: "write-failed" });
     let actorReads = 0;
     mocks.getAccessAccount.mockImplementation(async (id: string) => {
       if (id === "user_admin" && actorReads++ === 0) return ADMIN_ACCOUNT;
@@ -1118,7 +1119,7 @@ describe("delete a person from Users & roles", () => {
 
   it("says nothing was changed when a step fails before any write", async () => {
     mocks.getAccessAccount.mockResolvedValue({ ...BOB, role: "admin", mcpAdmin: false });
-    mocks.setUserSiteAdmin.mockResolvedValue({ ok: false, error: "Couldn't update that account." });
+    mocks.setUserSiteAdmin.mockResolvedValue({ ok: false, error: "Couldn't update that account.", reason: "write-failed" });
 
     const result = await actions.deletePersonAccessAction({ userId: "user_bob", confirmed: true });
 
@@ -1355,6 +1356,41 @@ describe("delete a person from Users & roles", () => {
     expect(mocks.findUserIdsWithVerifiedEmail).toHaveBeenCalledWith("bob@example.com");
   });
 
+  it("still removes an invitation that linked to the person being deleted since it was read", async () => {
+    // Bob loaded the event between the membership read and the removal, and
+    // sign-in linked his invitation to his own account (Codex r4684025332).
+    mocks.getAccessAccount.mockResolvedValue({ ...BOB, verifiedPrimaryEmail: "bob@example.com", role: null, mcpAdmin: false });
+    const invitation = activeMembership("evt_example_conf", "bob@example.com", null);
+    mocks.listActiveAccessMemberships.mockResolvedValue([invitation]);
+    mocks.memberFindFirst.mockResolvedValue({
+      id: invitation.memberId, role: "ADMIN", email: "bob@example.com", userId: "user_bob",
+    });
+
+    const result = await actions.deletePersonAccessAction({ userId: "user_bob", confirmed: true });
+
+    expect(result).toMatchObject({ success: true });
+    expect(result.success && result.message).toMatch(/1 event role/);
+    expect(result.success && result.message).not.toMatch(/Left in place/);
+    expect(mocks.memberUpdateMany).toHaveBeenCalledWith({
+      where: { id: invitation.memberId, status: "ACTIVE", OR: [{ userId: null }, { userId: "user_bob" }] },
+      data: { status: "REMOVED" },
+    });
+  });
+
+  it("leaves an invitation that linked to someone else since it was read, even when deleting an account", async () => {
+    mocks.getAccessAccount.mockResolvedValue({ ...BOB, verifiedPrimaryEmail: "bob@example.com", role: null, mcpAdmin: false });
+    const invitation = activeMembership("evt_example_conf", "bob@example.com", null);
+    mocks.listActiveAccessMemberships.mockResolvedValue([invitation]);
+    mocks.memberFindFirst.mockResolvedValue({
+      id: invitation.memberId, role: "ADMIN", email: "bob@example.com", userId: "user_carol",
+    });
+
+    const result = await actions.deletePersonAccessAction({ userId: "user_bob", confirmed: true });
+
+    expect(result.success && result.message).toMatch(/Left in place: the .* role addressed to bob@example\.com/);
+    expect(mocks.memberUpdateMany).not.toHaveBeenCalled();
+  });
+
   it("leaves invitations at an address two accounts have verified, and says so", async () => {
     mocks.getAccessAccount.mockResolvedValue({
       ...BOB,
@@ -1468,7 +1504,7 @@ describe("delete a person from Users & roles", () => {
     expect(removedIds()).toEqual([kept.memberId]);
 
     // A failure message keeps its sentence breaks even when the error has none.
-    mocks.setUserSiteAdmin.mockResolvedValue({ ok: false, error: "Clerk is not configured" });
+    mocks.setUserSiteAdmin.mockResolvedValue({ ok: false, error: "Clerk is not configured", reason: "not-configured" });
     const failed = await actions.deletePersonAccessAction({ userId: "user_bob", confirmed: true });
     expect(failed.success === false && failed.error).toMatch(/Clerk is not configured\. Nothing was changed\. Try again\./);
   });
@@ -1738,7 +1774,7 @@ describe("delete a person from Users & roles", () => {
 
   it("stops at the first failure and says what was already removed", async () => {
     mocks.getAccessAccount.mockResolvedValue(BOB_ADMIN_MCP);
-    mocks.setUserMcpAdmin.mockResolvedValue({ ok: false, error: "The account service didn't accept the change." });
+    mocks.setUserMcpAdmin.mockResolvedValue({ ok: false, error: "The account service didn't accept the change.", reason: "write-failed" });
 
     const result = await actions.deletePersonAccessAction({
       userId: "user_bob",
@@ -1757,7 +1793,7 @@ describe("delete a person from Users & roles", () => {
   it("reports an MCP clear whose response was lost as unknown, never 'Nothing was changed', and drops cached access", async () => {
     // Site admin already off, so the MCP clear is the first write.
     mocks.getAccessAccount.mockResolvedValue({ ...BOB, role: null, mcpAdmin: false });
-    mocks.setUserMcpAdmin.mockResolvedValue({ ok: false, error: "The account service didn't accept the change." });
+    mocks.setUserMcpAdmin.mockResolvedValue({ ok: false, error: "The account service didn't accept the change.", reason: "write-failed" });
 
     const result = await actions.deletePersonAccessAction({ userId: "user_bob", confirmed: true });
 
@@ -1771,7 +1807,7 @@ describe("delete a person from Users & roles", () => {
 
   it("still says 'Nothing was changed' when the MCP step stops before any call", async () => {
     mocks.getAccessAccount.mockResolvedValue({ ...BOB, role: null, mcpAdmin: false });
-    mocks.setUserMcpAdmin.mockResolvedValue({ ok: false, error: "Clerk is not configured." });
+    mocks.setUserMcpAdmin.mockResolvedValue({ ok: false, error: "Clerk is not configured.", reason: "not-configured" });
 
     const result = await actions.deletePersonAccessAction({ userId: "user_bob", confirmed: true });
 
@@ -1785,7 +1821,7 @@ describe("delete a person from Users & roles", () => {
       if (mocks.setUserSiteAdmin.mock.calls.length > 0) throw new Error("clerk 503");
       return BOB_ADMIN_MCP;
     });
-    mocks.setUserSiteAdmin.mockResolvedValue({ ok: false, error: "The account service didn't accept the change." });
+    mocks.setUserSiteAdmin.mockResolvedValue({ ok: false, error: "The account service didn't accept the change.", reason: "write-failed" });
 
     const result = await actions.deletePersonAccessAction({ userId: "user_bob", confirmed: true });
 

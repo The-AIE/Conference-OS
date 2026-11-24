@@ -274,4 +274,23 @@ describe("Users & roles delete", () => {
     // Pat's rows were still on screen, so they are the ones refreshed.
     await waitFor(() => expect(mocks.searchAccessAction.mock.calls.map(([q]) => q)).toEqual(["pat", "   ", "pat"]));
   });
+
+  it("refreshes the search on screen, not a newer Find that failed", async () => {
+    mocks.searchAccessAction.mockImplementation(async (query: string) =>
+      query === "pat" ? { success: true, rows: [pat()] } : { success: false, error: "Search failed. Try again." }
+    );
+    mocks.deletePersonAccessAction.mockResolvedValue({ success: true, message: "Deleted Pat Example from Users & roles." });
+
+    renderAndOpenDelete();
+    const deleteButton = await screen.findByRole("button", { name: "Delete Pat Example from Users & roles" });
+    fireEvent.change(screen.getByLabelText("Search by email or name"), { target: { value: "zz" } });
+    fireEvent.click(screen.getByRole("button", { name: "Find" }));
+    expect(await screen.findByText("Search failed. Try again.")).toBeTruthy();
+
+    fireEvent.click(deleteButton);
+    fireEvent.click(screen.getByRole("button", { name: "Delete access" }));
+
+    expect(await screen.findByText(/Deleted Pat Example/)).toBeTruthy();
+    await waitFor(() => expect(mocks.searchAccessAction.mock.calls.map(([q]) => q)).toEqual(["pat", "zz", "pat"]));
+  });
 });

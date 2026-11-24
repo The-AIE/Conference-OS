@@ -35,7 +35,12 @@ export const EVENT_NOT_FOUND = "Event not found";
 /** A guarded removal changed nothing, yet the row still looks removable. */
 export const REMOVAL_UNCONFIRMED = "Couldn't confirm the removal. Check the event's Team page.";
 
-export type EventTeamFailure = { ok: false; error: string };
+export type EventTeamFailure = {
+  ok: false;
+  error: string;
+  /** Set when the event no longer exists, so callers branch on this, not the message. */
+  code?: "event-not-found";
+};
 
 export type AddEventTeamMemberResult =
   | {
@@ -78,7 +83,7 @@ export async function addEventTeamMember(params: {
   const role = params.role as EventMemberRole;
 
   const event = await findEvent(params.eventId);
-  if (!event) return { ok: false, error: EVENT_NOT_FOUND };
+  if (!event) return { ok: false, error: EVENT_NOT_FOUND, code: "event-not-found" };
 
   const { id, changed } = await upsertEventMember({
     eventId: event.id,
@@ -120,6 +125,12 @@ export async function removeEventTeamMember(params: {
    * it is left in place and reported as `ownerChanged`.
    */
   expectedUserId?: string | null;
+  /**
+   * With expectedUserId: also remove the row if it is now linked to this
+   * account. Delete passes the person being removed, so an invitation that
+   * linked to them on sign-in since the read is still removed.
+   */
+  orUserId?: string;
 }): Promise<
   | {
       ok: true;
@@ -135,7 +146,7 @@ export async function removeEventTeamMember(params: {
   | EventTeamFailure
 > {
   const event = await findEvent(params.eventId);
-  if (!event) return { ok: false, error: EVENT_NOT_FOUND };
+  if (!event) return { ok: false, error: EVENT_NOT_FOUND, code: "event-not-found" };
   let email = typeof params.email === "string" ? params.email : "";
 
   let existing: { id: string; role: EventMemberRole } | null;
@@ -149,7 +160,9 @@ export async function removeEventTeamMember(params: {
     // whatever email the caller sent with the id.
     if (row?.email) email = row.email;
     const ownerCheck = params.expectedUserId !== undefined;
-    if (row && ownerCheck && row.userId !== params.expectedUserId) {
+    const owners = [...new Set([params.expectedUserId ?? null, ...(params.orUserId ? [params.orUserId] : [])])];
+    const ownerMatches = (userId: string | null | undefined) => owners.includes(userId ?? null);
+    if (row && ownerCheck && !ownerMatches(row.userId)) {
       return {
         ok: true,
         removed: false,
@@ -168,7 +181,7 @@ export async function removeEventTeamMember(params: {
           where: {
             id: existing.id,
             status: "ACTIVE",
-            ...(ownerCheck ? { userId: params.expectedUserId } : {}),
+            ...(!ownerCheck ? {} : owners.length === 1 ? { userId: owners[0] } : { OR: owners.map((userId) => ({ userId })) }),
           },
           data: { status: "REMOVED" },
         })
@@ -184,7 +197,7 @@ export async function removeEventTeamMember(params: {
         select: { status: true, userId: true },
       });
       if (after?.status === "ACTIVE") {
-        if (after.userId !== params.expectedUserId) {
+        if (!ownerMatches(after.userId)) {
           return {
             ok: true,
             removed: false,
@@ -270,7 +283,7 @@ export async function changeEventTeamMemberRole(params: {
   if (!params.memberId && !email) return { ok: false, error: "Enter a valid email address" };
 
   const event = await findEvent(params.eventId);
-  if (!event) return { ok: false, error: EVENT_NOT_FOUND };
+  if (!event) return { ok: false, error: EVENT_NOT_FOUND, code: "event-not-found" };
 
   const notOnTeam: EventTeamFailure = {
     ok: false,

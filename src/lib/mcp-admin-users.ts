@@ -58,7 +58,15 @@ export type AccessAccountWriteResult =
       /** setUserMcpAdmin only: whether MCP access was on just before this call. */
       previousMcpAdmin?: boolean;
     }
-  | { ok: false; error: string };
+  | {
+      ok: false;
+      error: string;
+      /**
+       * Why it failed, for callers to branch on (never the message):
+       * "write-failed" is the only one where the write may have landed.
+       */
+      reason: "not-configured" | "invalid" | "read-failed" | "write-failed";
+    };
 
 /**
  * Shown when Clerk rejects a metadata write. Local errors ("Clerk is not
@@ -296,15 +304,15 @@ export async function setUserSiteAdmin(
   enabled: boolean
 ): Promise<AccessAccountWriteResult> {
   if (!isClerkConfigured) {
-    return { ok: false, error: "Clerk is not configured." };
+    return { ok: false, error: "Clerk is not configured.", reason: "not-configured" };
   }
   if (!userId || typeof userId !== "string") {
-    return { ok: false, error: "userId is required." };
+    return { ok: false, error: "userId is required.", reason: "invalid" };
   }
 
   const clerk = clerkClient();
   const before = await readBeforeWrite(clerk, userId, "Clerk site admin update");
-  if (!before) return { ok: false, error: ACCOUNT_READ_FAILED };
+  if (!before) return { ok: false, error: ACCOUNT_READ_FAILED, reason: "read-failed" };
   try {
     if (!enabled && before.role !== SITE_ADMIN_ROLE) {
       return { ok: true, account: before, previousRole: before.role };
@@ -322,7 +330,7 @@ export async function setUserSiteAdmin(
   } catch (err) {
     // The provider's message goes to the log, never to the page (AGENTS.md).
     logError("Clerk site admin update failed", err, { scope: "mcp-admin-users" });
-    return { ok: false, error: ACCOUNT_WRITE_FAILED };
+    return { ok: false, error: ACCOUNT_WRITE_FAILED, reason: "write-failed" };
   }
 }
 
@@ -331,17 +339,17 @@ export async function setUserMcpAdmin(
   enabled: boolean
 ): Promise<AccessAccountWriteResult> {
   if (!isClerkConfigured) {
-    return { ok: false, error: "Clerk is not configured." };
+    return { ok: false, error: "Clerk is not configured.", reason: "not-configured" };
   }
   if (!userId || typeof userId !== "string") {
-    return { ok: false, error: "userId is required." };
+    return { ok: false, error: "userId is required.", reason: "invalid" };
   }
 
   const clerk = clerkClient();
   // Read first, as setUserSiteAdmin does, so callers audit and report only
   // a real change (previousMcpAdmin).
   const before = await readBeforeWrite(clerk, userId, "Clerk MCP access update");
-  if (!before) return { ok: false, error: ACCOUNT_READ_FAILED };
+  if (!before) return { ok: false, error: ACCOUNT_READ_FAILED, reason: "read-failed" };
   try {
     const previousMcpAdmin = before.mcpAdmin === true;
     // Always write, even when the read showed the flag already off: a grant
@@ -355,11 +363,11 @@ export async function setUserMcpAdmin(
     // The write's own result is the state now; a turn-off that doesn't show
     // as off is not reported as done.
     if (!enabled && account.mcpAdmin === true) {
-      return { ok: false, error: ACCOUNT_WRITE_FAILED };
+      return { ok: false, error: ACCOUNT_WRITE_FAILED, reason: "write-failed" };
     }
     return { ok: true, account, previousRole: account.role, previousMcpAdmin };
   } catch (err) {
     logError("Clerk MCP access update failed", err, { scope: "mcp-admin-users" });
-    return { ok: false, error: ACCOUNT_WRITE_FAILED };
+    return { ok: false, error: ACCOUNT_WRITE_FAILED, reason: "write-failed" };
   }
 }

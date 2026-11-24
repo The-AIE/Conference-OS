@@ -8,11 +8,7 @@ import { prisma } from "@/lib/db";
 import { SITE_ADMIN_ROLE, type AccessAccount } from "@/lib/access-directory";
 import { hashIdempotencyPayload, prismaIdempotencyStore } from "@/lib/idempotency";
 import { logError } from "@/lib/logger";
-import {
-  ACCOUNT_WRITE_FAILED,
-  getAccessAccount,
-  setUserSiteAdmin,
-} from "@/lib/mcp-admin-users";
+import { getAccessAccount, setUserSiteAdmin } from "@/lib/mcp-admin-users";
 
 /**
  * One lease row in the claim ledger (IdempotencyClaim) for every site-admin
@@ -105,7 +101,7 @@ async function revokeHoldingLease(input: {
   if (result.ok) return result;
   // Only a failed write can have landed; every other failure (the account
   // couldn't be read first, Clerk not configured, bad input) sent nothing.
-  if (result.error !== ACCOUNT_WRITE_FAILED) return refused(result.error);
+  if (result.reason !== "write-failed") return refused(result.error);
   return resolveFailedWrite(input.userId, result.error);
 }
 
