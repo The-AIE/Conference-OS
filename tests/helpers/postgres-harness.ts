@@ -9,7 +9,7 @@
  * COS_REQUIRE_POSTGRES is the exact string "1", read when a suite is registered.
  */
 
-import { execFile, execFileSync } from "node:child_process";
+import { execFile, execFileSync, type ExecFileException } from "node:child_process";
 import { existsSync } from "node:fs";
 import { mkdtemp, readFile, rm, writeFile } from "node:fs/promises";
 import { createServer } from "node:net";
@@ -126,7 +126,7 @@ export type DescribeWithPostgresOptions = StartThrowawayPostgresOptions & {
    * Environment used only to read COS_REQUIRE_POSTGRES at registration.
    * Defaults to process.env. Not passed to any child process.
    */
-  env?: NodeJS.ProcessEnv;
+  env?: { COS_REQUIRE_POSTGRES?: string };
 };
 
 /**
@@ -187,7 +187,9 @@ const vitestRegistrar: PostgresSuiteRegistrar = {
   },
 };
 
-export function postgresRequired(env: NodeJS.ProcessEnv = process.env): boolean {
+export function postgresRequired(
+  env: { COS_REQUIRE_POSTGRES?: string | undefined } | NodeJS.ProcessEnv = process.env,
+): boolean {
   return env.COS_REQUIRE_POSTGRES === "1";
 }
 
@@ -240,7 +242,10 @@ export function assertHarnessDatabaseUrl(url: string, port: number): void {
   }
 }
 
-export function assertMigrateChildEnv(env: NodeJS.ProcessEnv, databaseUrl: string): void {
+export function assertMigrateChildEnv(
+  env: Record<string, string | undefined>,
+  databaseUrl: string,
+): void {
   if (env.DATABASE_URL !== databaseUrl) {
     throw new PostgresHarnessError(
       "url",
@@ -667,12 +672,14 @@ function resolveBinDir(): string | null {
 }
 
 function runtimeEnv(): NodeJS.ProcessEnv {
-  const env: NodeJS.ProcessEnv = {};
+  // Next.js marks NODE_ENV as required on ProcessEnv. The child environment
+  // is an allowlist, so it is filled and then asserted at the exec boundary.
+  const env: Record<string, string> = {};
   for (const key of RUNTIME_ENV_KEYS) {
     const value = process.env[key];
     if (typeof value === "string") env[key] = value;
   }
-  return env;
+  return env as unknown as NodeJS.ProcessEnv;
 }
 
 function migrateChildEnv(databaseUrl: string, dotenvPath: string): NodeJS.ProcessEnv {
@@ -907,11 +914,11 @@ function defaultRunChild(input: ChildProcessRequest): Promise<ChildProcessResult
   });
 }
 
-function exitCode(error: NodeJS.ErrnoException | null): number {
+function exitCode(error: ExecFileException | null): number {
   if (!error) return 0;
-  const withStatus = error as NodeJS.ErrnoException & { status?: number | null };
-  if (typeof withStatus.status === "number") return withStatus.status;
   if (typeof error.code === "number") return error.code;
+  const status = (error as ExecFileException & { status?: number | null }).status;
+  if (typeof status === "number") return status;
   return 1;
 }
 

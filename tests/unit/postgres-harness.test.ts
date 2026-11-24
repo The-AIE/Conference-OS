@@ -117,7 +117,6 @@ async function startScripted(
   const seenUrls: string[] = [];
   const db = await startThrowawayPostgres({
     lookup: presentLookup,
-    runChild: runner.run,
     createClient:
       options.createClient ??
       ((url) => {
@@ -140,11 +139,11 @@ describe("postgres binary lookup", () => {
   });
 
   it("accepts only the exact string 1 for COS_REQUIRE_POSTGRES", () => {
-    expect(postgresRequired({ COS_REQUIRE_POSTGRES: "1" } as NodeJS.ProcessEnv)).toBe(true);
+    expect(postgresRequired({ COS_REQUIRE_POSTGRES: "1" })).toBe(true);
     for (const value of ["true", "yes", "0", "", "2", " 1", "1 "]) {
-      expect(postgresRequired({ COS_REQUIRE_POSTGRES: value } as NodeJS.ProcessEnv)).toBe(false);
+      expect(postgresRequired({ COS_REQUIRE_POSTGRES: value })).toBe(false);
     }
-    expect(postgresRequired({} as NodeJS.ProcessEnv)).toBe(false);
+    expect(postgresRequired({})).toBe(false);
   });
 });
 
@@ -704,7 +703,7 @@ function recordingRegistrar() {
 describe("describeWithPostgres", () => {
   function register(
     lookup: BinaryLookup,
-    env: NodeJS.ProcessEnv | undefined,
+    env: { COS_REQUIRE_POSTGRES?: string } | undefined,
     user: (getDb: () => ThrowawayPostgres) => void = () => undefined,
   ) {
     const recorded = recordingRegistrar();
@@ -721,7 +720,7 @@ describe("describeWithPostgres", () => {
   }
 
   it("runs when binaries exist, whether or not COS_REQUIRE_POSTGRES is 1", () => {
-    for (const env of [undefined, { COS_REQUIRE_POSTGRES: "1" } as NodeJS.ProcessEnv]) {
+    for (const env of [undefined, { COS_REQUIRE_POSTGRES: "1" }]) {
       let sawEarlyGetDb = false;
       const { recorded, userCalls } = register(presentLookup, env, (getDb) => {
         expect(() => getDb()).toThrow(/before the PostgreSQL harness finished starting/);
@@ -753,7 +752,7 @@ describe("describeWithPostgres", () => {
   it("fails with one test naming each missing executable when COS_REQUIRE_POSTGRES=1", () => {
     const { recorded, userCalls } = register(missingLookup, {
       COS_REQUIRE_POSTGRES: "1",
-    } as NodeJS.ProcessEnv);
+    });
     expect(userCalls).toBe(0);
     expect(recorded.suites).toHaveLength(1);
     expect(recorded.suites[0]?.skipped).toBe(false);
@@ -768,7 +767,7 @@ describe("describeWithPostgres", () => {
   it("does not treat a truthy non-1 value as required", () => {
     const { recorded, userCalls } = register(missingLookup, {
       COS_REQUIRE_POSTGRES: "true",
-    } as NodeJS.ProcessEnv);
+    });
     expect(userCalls).toBe(0);
     expect(recorded.suites[0]?.skipped).toBe(true);
   });
@@ -802,7 +801,7 @@ describe("describeWithPostgres", () => {
   it("names only the executables the lookup reported missing", () => {
     const lookup: BinaryLookup = (name: BinaryName) =>
       name === "postgres" ? null : join(BIN_DIR, name);
-    const { recorded } = register(lookup, { COS_REQUIRE_POSTGRES: "1" } as NodeJS.ProcessEnv);
+    const { recorded } = register(lookup, { COS_REQUIRE_POSTGRES: "1" });
     expect(() => recorded.suites[0]?.tests[0]?.fn()).toThrow(
       /Missing PostgreSQL executables: postgres$/,
     );
