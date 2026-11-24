@@ -6,20 +6,25 @@
  * never executes initdb, pg_ctl, or postgres.
  */
 
-import { existsSync, readdirSync, readFileSync } from "node:fs";
+import { existsSync, readFileSync } from "node:fs";
+import { mkdtemp, rm } from "node:fs/promises";
+import { createServer } from "node:net";
 import { tmpdir } from "node:os";
 import { basename, dirname, join } from "node:path";
 import { fileURLToPath } from "node:url";
 import type { PrismaClient } from "@prisma/client";
+import pg from "pg";
 import { describe, expect, it } from "vitest";
 import {
   assertHarnessDatabaseUrl,
   assertMigrateChildEnv,
   describeWithPostgres,
+  harnessPgPoolConfig,
   missingPostgresBinaries,
   PostgresHarnessError,
   postgresAvailable,
   postgresRequired,
+  probeLoopbackPort,
   runConcurrentTransactions,
   startThrowawayPostgres,
   type BinaryLookup,
@@ -63,11 +68,13 @@ type Script = {
   failCreatedb?: boolean;
   failMigrate?: boolean;
   migrateStderr?: string;
+  stopQueue?: ChildProcessResult[];
 };
 
 function scriptedRunner(script: Script = {}) {
   const calls: ChildProcessRequest[] = [];
   const dirs: string[] = [];
+  const stopQueue = [...(script.stopQueue ?? [])];
   let collisions = 0;
   const run: ChildProcessRunner = async (input) => {
     calls.push(input);
@@ -84,7 +91,9 @@ function scriptedRunner(script: Script = {}) {
       }
       return ok();
     }
-    if (base === "pg_ctl" && input.args.includes("stop")) return ok();
+    if (base === "pg_ctl" && input.args.includes("stop")) {
+      return stopQueue.shift() ?? ok();
+    }
     if (base === "pg_isready") {
       return script.failReadiness ? fail("rejecting connections") : ok();
     }
@@ -105,9 +114,21 @@ function fakePrismaClient(): PrismaClient {
   } as unknown as PrismaClient;
 }
 
-function harnessDirs(): string[] {
-  return readdirSync(tmpdir()).filter((name) => name.startsWith("cos-pg-harness-"));
-}
+describe("loopback probe", () => {
+  it("reports ECONNREFUSED for a closed loopback port and OK while it accepts", async () => {
+    const server = createServer();
+    await new Promise<void>((resolve) => {
+      server.listen(0, "127.0.0.1", () => resolve());
+    });
+    const address = server.address();
+    const port = typeof address === "object" && address ? address.port : 0;
+    expect(await probeLoopbackPort(port, 500)).toBe("OK");
+    await new Promise<void>((resolve, reject) => {
+      server.close((error) => (error ? reject(error) : resolve()));
+    });
+    expect(await probeLoopbackPort(port, 500)).toBe("ECONNREFUSED");
+  });
+});
 
 async function startScripted(
   script: Script = {},
@@ -245,8 +266,9 @@ describe("startThrowawayPostgres", () => {
         return Reflect.getOwnPropertyDescriptor(target, prop);
       },
     });
-    const before = new Set(harnessDirs());
     const runner = scriptedRunner();
+    const owned: string[] = [];
+    const foreign = await mkdtemp(join(tmpdir(), "cos-pg-harness-"));
     let migrateEnv: NodeJS.ProcessEnv | undefined;
     let dotenvBody = "unread";
     const recordingRun: ChildProcessRunner = async (input) => {
@@ -266,6 +288,9 @@ describe("startThrowawayPostgres", () => {
         lookup: presentLookup,
         runChild: recordingRun,
         createClient: () => fakePrismaClient(),
+        onDirectory: (directory) => {
+          owned.push(directory);
+        },
       });
       const forbidden = reads.filter((key) =>
         [
@@ -307,79 +332,137 @@ describe("startThrowawayPostgres", () => {
       expect(dotenvBody).toBe("");
       await db.stop();
       await db.stop();
-      expect(existsSync(runner.dirs[0])).toBe(false);
+      expect(owned.length).toBeGreaterThan(0);
+      for (const directory of owned) expect(existsSync(directory)).toBe(false);
+      expect(existsSync(foreign)).toBe(true);
+      expect(existsSync(runner.dirs[0]!)).toBe(false);
     } finally {
       process.env = original;
       await db?.stop();
-      const leaked = harnessDirs().filter((name) => !before.has(name));
-      expect(leaked).toEqual([]);
+      await rm(foreign, { recursive: true, force: true });
     }
   });
 
   it("throws before connecting when the composed URL is not the throwaway database", async () => {
     const runner = scriptedRunner();
-    const before = new Set(harnessDirs());
-    await expect(
-      startThrowawayPostgres({
-        lookup: presentLookup,
-        runChild: runner.run,
-        composeDatabaseUrl: () => AMBIENT_DATABASE_URL,
-        createClient: () => {
-          throw new Error("client constructed for a rejected URL");
-        },
-      }),
-    ).rejects.toMatchObject({ phase: "url" });
-    expect(runner.calls).toEqual([]);
-    expect(harnessDirs().filter((name) => !before.has(name))).toEqual([]);
+    const foreign = await mkdtemp(join(tmpdir(), "cos-pg-harness-"));
+    const owned: string[] = [];
+    try {
+      await expect(
+        startThrowawayPostgres({
+          lookup: presentLookup,
+          runChild: runner.run,
+          composeDatabaseUrl: () => AMBIENT_DATABASE_URL,
+          onDirectory: (directory) => {
+            owned.push(directory);
+          },
+          createClient: () => {
+            throw new Error("client constructed for a rejected URL");
+          },
+        }),
+      ).rejects.toMatchObject({ phase: "url" });
+      expect(runner.calls).toEqual([]);
+      expect(owned).toHaveLength(1);
+      expect(owned[0]).not.toBe(foreign);
+      expect(existsSync(owned[0]!)).toBe(false);
+      expect(existsSync(foreign)).toBe(true);
+    } finally {
+      await rm(foreign, { recursive: true, force: true });
+    }
   });
 
   it("starts two instances concurrently on distinct ports and directories", async () => {
     const runner = scriptedRunner();
-    const [first, second] = await Promise.all([
+    const handles: ThrowawayPostgres[] = [];
+    const results = await Promise.allSettled([
       startThrowawayPostgres({
         lookup: presentLookup,
         runChild: runner.run,
         createClient: () => fakePrismaClient(),
+        onInstance: (db) => {
+          handles.push(db);
+        },
       }),
       startThrowawayPostgres({
         lookup: presentLookup,
         runChild: runner.run,
         createClient: () => fakePrismaClient(),
+        onInstance: (db) => {
+          handles.push(db);
+        },
       }),
     ]);
+    const cleanups: PromiseSettledResult<void>[] = [];
     try {
-      expect(first.databaseUrl).not.toBe(second.databaseUrl);
+      expect(results.map((result) => result.status)).toEqual(["fulfilled", "fulfilled"]);
+      const first = results[0]?.status === "fulfilled" ? results[0].value : undefined;
+      const second = results[1]?.status === "fulfilled" ? results[1].value : undefined;
+      expect(first?.databaseUrl).not.toBe(second?.databaseUrl);
       expect(runner.dirs).toHaveLength(2);
       expect(runner.dirs[0]).not.toBe(runner.dirs[1]);
-      expect(new URL(first.databaseUrl).port).not.toBe(new URL(second.databaseUrl).port);
+      expect(new URL(first!.databaseUrl).port).not.toBe(new URL(second!.databaseUrl).port);
       expect(existsSync(runner.dirs[0])).toBe(true);
       expect(existsSync(runner.dirs[1])).toBe(true);
     } finally {
-      await first.stop();
-      await second.stop();
+      cleanups.push(...(await Promise.allSettled(handles.map((db) => db.stop()))));
     }
+    expect(cleanups.every((result) => result.status === "fulfilled")).toBe(true);
     expect(existsSync(runner.dirs[0])).toBe(false);
     expect(existsSync(runner.dirs[1])).toBe(false);
   });
 
+  it("stops the instance that started when the other concurrent startup fails", async () => {
+    const okRunner = scriptedRunner();
+    const badRunner = scriptedRunner({ failInitdb: true });
+    const handles: ThrowawayPostgres[] = [];
+    const results = await Promise.allSettled([
+      startThrowawayPostgres({
+        lookup: presentLookup,
+        runChild: okRunner.run,
+        createClient: () => fakePrismaClient(),
+        onInstance: (db) => {
+          handles.push(db);
+        },
+      }),
+      startThrowawayPostgres({
+        lookup: presentLookup,
+        runChild: badRunner.run,
+        createClient: () => fakePrismaClient(),
+        onInstance: (db) => {
+          handles.push(db);
+        },
+      }),
+    ]);
+    const cleanups = await Promise.allSettled(handles.map((db) => db.stop()));
+    expect(results.map((result) => result.status).sort()).toEqual(["fulfilled", "rejected"]);
+    expect(cleanups.every((result) => result.status === "fulfilled")).toBe(true);
+    expect(existsSync(okRunner.dirs[0]!)).toBe(false);
+    expect(existsSync(badRunner.dirs[0]!)).toBe(false);
+  });
+
   it("retries when the discovered port is taken before bind and stops after 3 attempts", async () => {
+    const reserved = [41001, 41002, 41003];
+    let reservedIndex = 0;
     const retry = scriptedRunner({ collideTimes: 2 });
     const retried = await startThrowawayPostgres({
       lookup: presentLookup,
       runChild: retry.run,
+      reservePort: async () => {
+        const port = reserved[reservedIndex];
+        reservedIndex += 1;
+        if (!port) throw new Error("port sequence exhausted");
+        return port;
+      },
       createClient: () => fakePrismaClient(),
     });
     const startPorts = retry.calls
       .filter((call) => basename(call.command) === "pg_ctl" && call.args.includes("start"))
-      .map((call) => argAfter(call.args, "-o"));
-    expect(startPorts).toHaveLength(3);
-    expect(new Set(startPorts).size).toBe(3);
+      .map((call) => /-p (\d+)/.exec(argAfter(call.args, "-o"))?.[1]);
+    expect(startPorts).toEqual(["41001", "41002", "41003"]);
     expect(existsSync(retry.dirs[0])).toBe(false);
     expect(existsSync(retry.dirs[1])).toBe(false);
     expect(existsSync(retry.dirs[2])).toBe(true);
-    expect(new URL(retried.databaseUrl).port).toBe(
-      /-p (\d+)/.exec(startPorts[2])?.[1],
-    );
+    expect(new URL(retried.databaseUrl).port).toBe("41003");
     await retried.stop();
     expect(existsSync(retry.dirs[2])).toBe(false);
 
@@ -551,6 +634,159 @@ describe("startThrowawayPostgres", () => {
       expect(existsSync(runner.dirs[0])).toBe(false);
     }
   });
+
+  it("does not pass the temporary directory through pg_ctl -o", async () => {
+    const runner = scriptedRunner();
+    const db = await startThrowawayPostgres({
+      lookup: presentLookup,
+      runChild: runner.run,
+      createClient: () => fakePrismaClient(),
+    });
+    try {
+      const start = runner.calls.find(
+        (call) => basename(call.command) === "pg_ctl" && call.args.includes("start"),
+      );
+      const options = argAfter(start!.args, "-o");
+      expect(options).not.toContain(runner.dirs[0]);
+      expect(options).toContain(`-p ${new URL(db.databaseUrl).port}`);
+      expect(options).toContain("-h 127.0.0.1");
+      const conf = readFileSync(join(runner.dirs[0]!, "data", "postgresql.conf"), "utf8");
+      expect(conf).toContain("unix_socket_directories = ''");
+      expect(conf).toContain(`port = ${new URL(db.databaseUrl).port}`);
+    } finally {
+      await db.stop();
+    }
+  });
+
+  it("starts createdb and pg_isready from the lookup, not from initdb's directory", async () => {
+    const lookup = ((name: string) => {
+      if (name === "createdb") return "/opt/createdb-only/createdb";
+      if (name === "pg_isready") return "/opt/isready-only/pg_isready";
+      return `/tools/${name}`;
+    }) as BinaryLookup;
+    const runner = scriptedRunner();
+    const db = await startThrowawayPostgres({
+      lookup,
+      runChild: runner.run,
+      createClient: () => fakePrismaClient(),
+    });
+    try {
+      const ready = runner.calls.find((call) => basename(call.command) === "pg_isready");
+      const created = runner.calls.find((call) => basename(call.command) === "createdb");
+      expect(ready?.command).toBe("/opt/isready-only/pg_isready");
+      expect(created?.command).toBe("/opt/createdb-only/createdb");
+    } finally {
+      await db.stop();
+    }
+  });
+
+  it("a stop before startup still stops the server that startup creates afterward", async () => {
+    const runner = scriptedRunner();
+    const db = await startThrowawayPostgres({
+      lookup: presentLookup,
+      runChild: runner.run,
+      createClient: () => fakePrismaClient(),
+      onInstance: (instance) => {
+        void instance.stop();
+      },
+    });
+    expect(existsSync(runner.dirs[0]!)).toBe(true);
+    await db.stop();
+    expect(existsSync(runner.dirs[0]!)).toBe(false);
+    expect(runner.calls.filter((call) => call.args.includes("stop")).length).toBeGreaterThan(0);
+  });
+
+  it("keeps the data directory when pg_ctl stop does not confirm shutdown", async () => {
+    const runner = scriptedRunner({
+      stopQueue: [
+        {
+          code: 1,
+          stdout: "",
+          stderr: "pg_ctl: server does not shut down",
+          timedOut: false,
+        },
+      ],
+    });
+    const db = await startThrowawayPostgres({
+      lookup: presentLookup,
+      runChild: runner.run,
+      createClient: () => fakePrismaClient(),
+    });
+    const dir = runner.dirs[0]!;
+    await expect(db.stop()).rejects.toMatchObject({ phase: "cleanup" });
+    expect(existsSync(dir)).toBe(true);
+    await db.stop();
+    expect(existsSync(dir)).toBe(false);
+  });
+
+  it("keeps the data directory when pg_ctl stop times out", async () => {
+    const runner = scriptedRunner({
+      stopQueue: [
+        { code: 1, stdout: "", stderr: "pg_ctl: server does not shut down", timedOut: true },
+      ],
+    });
+    const db = await startThrowawayPostgres({
+      lookup: presentLookup,
+      runChild: runner.run,
+      createClient: () => fakePrismaClient(),
+    });
+    const dir = runner.dirs[0]!;
+    await expect(db.stop()).rejects.toMatchObject({ phase: "cleanup" });
+    expect(existsSync(dir)).toBe(true);
+    await db.stop();
+    expect(existsSync(dir)).toBe(false);
+  });
+
+  it("removes the directory when pg_ctl reports that no server is running", async () => {
+    const runner = scriptedRunner({
+      stopQueue: [
+        { code: 1, stdout: "", stderr: "pg_ctl: no server running", timedOut: false },
+      ],
+    });
+    const db = await startThrowawayPostgres({
+      lookup: presentLookup,
+      runChild: runner.run,
+      createClient: () => fakePrismaClient(),
+    });
+    const dir = runner.dirs[0]!;
+    await db.stop();
+    expect(existsSync(dir)).toBe(false);
+  });
+
+  it("does not let PGSSLMODE turn TLS on for the harness pool", () => {
+    const previous = process.env.PGSSLMODE;
+    process.env.PGSSLMODE = "require";
+    try {
+      const databaseUrl = "postgresql://postgres@127.0.0.1:9/conference_os_test";
+      const client = new pg.Client(harnessPgPoolConfig(databaseUrl));
+      expect(client.ssl).toBe(false);
+    } finally {
+      if (previous === undefined) delete process.env.PGSSLMODE;
+      else process.env.PGSSLMODE = previous;
+    }
+  });
+
+  it("retries removal of the same directory when the first removal fails", async () => {
+    const runner = scriptedRunner();
+    let failRemoval = true;
+    const db = await startThrowawayPostgres({
+      lookup: presentLookup,
+      runChild: runner.run,
+      createClient: () => fakePrismaClient(),
+      removeDirectory: async (directory) => {
+        if (failRemoval) {
+          failRemoval = false;
+          throw new Error(`rm busy: ${directory}`);
+        }
+        await rm(directory, { recursive: true, force: true });
+      },
+    });
+    const dir = runner.dirs[0]!;
+    await expect(db.stop()).rejects.toMatchObject({ phase: "cleanup" });
+    expect(existsSync(dir)).toBe(true);
+    await db.stop();
+    expect(existsSync(dir)).toBe(false);
+  });
 });
 
 describe("runConcurrentTransactions", () => {
@@ -654,6 +890,85 @@ describe("runConcurrentTransactions", () => {
     const { db } = fakeDb();
     await expect(runConcurrentTransactions(db, 0, async () => 1)).rejects.toThrow(/positive integer/);
   });
+
+  it("does not open the barrier when one worker waits twice", async () => {
+    const { db } = fakeDb();
+    let peerArrived = false;
+    let openedBeforePeer = false;
+    const done = runConcurrentTransactions(
+      db,
+      2,
+      async (tx, waitAtBarrier) => {
+        const id = (tx as unknown as { id: number }).id;
+        if (id === 1) {
+          const first = waitAtBarrier();
+          await waitAtBarrier();
+          openedBeforePeer = !peerArrived;
+          await first;
+          return id;
+        }
+        await new Promise((resolve) => setTimeout(resolve, 60));
+        peerArrived = true;
+        await waitAtBarrier();
+        return id;
+      },
+      { barrierTimeoutMs: 1_000 },
+    );
+    expect(await done).toEqual([1, 2]);
+    expect(openedBeforePeer).toBe(false);
+  });
+
+  it("rolls back a waiting worker when another transaction never starts", async () => {
+    const events: string[] = [];
+    let next = 0;
+    const db = {
+      databaseUrl: "postgresql://postgres@127.0.0.1:9/conference_os_test",
+      client: fakePrismaClient(),
+      newClient() {
+        next += 1;
+        const id = next;
+        return {
+          async $disconnect() {
+            events.push(`disconnect ${id}`);
+          },
+          async $transaction(fn: (tx: { id: number }) => Promise<unknown>) {
+            events.push(`begin ${id}`);
+            if (id === 2) {
+              events.push(`reject-start ${id}`);
+              throw new Error("cannot start transaction");
+            }
+            try {
+              const result = await fn({ id });
+              events.push(`commit ${id}`);
+              return result;
+            } catch (error) {
+              events.push(`rollback ${id}`);
+              throw error;
+            }
+          },
+        } as unknown as PrismaClient;
+      },
+      async stop() {
+        events.push("stop");
+      },
+    } satisfies ThrowawayPostgres;
+    const started = Date.now();
+    await expect(
+      runConcurrentTransactions(
+        db,
+        2,
+        async (_tx, waitAtBarrier) => {
+          await waitAtBarrier();
+          return "ok";
+        },
+        { barrierTimeoutMs: 5_000 },
+      ),
+    ).rejects.toThrow(/cannot start transaction/);
+    expect(Date.now() - started).toBeLessThan(1_500);
+    expect(events).toContain("rollback 1");
+    expect(events).not.toContain("commit 1");
+    expect(events.indexOf("disconnect 1")).toBeGreaterThan(events.indexOf("rollback 1"));
+  });
 });
 
 type RecordedSuite = {
@@ -745,8 +1060,35 @@ describe("describeWithPostgres", () => {
     expect(recorded.suites[0]?.name).toContain("initdb");
     expect(recorded.suites[0]?.name).toContain("pg_ctl");
     expect(recorded.suites[0]?.name).toContain("postgres");
+    expect(recorded.suites[0]?.name).toContain("pg_isready");
+    expect(recorded.suites[0]?.name).toContain("createdb");
     expect(recorded.suites[0]?.beforeAll).toBeUndefined();
-    expect(recorded.suites[0]?.tests.every((test) => test.skipped)).toBe(true);
+    expect(recorded.suites[0]?.tests).toHaveLength(1);
+    expect(recorded.suites[0]?.tests[0]?.skipped).toBe(true);
+    expect(recorded.suites[0]?.tests[0]?.name).toContain("pg_config");
+    expect(recorded.suites[0]?.tests[0]?.name).toContain("initdb");
+    expect(recorded.suites[0]?.tests[0]?.name).toContain("pg_ctl");
+    expect(recorded.suites[0]?.tests[0]?.name).toContain("postgres");
+    expect(recorded.suites[0]?.tests[0]?.name).toContain("pg_isready");
+    expect(recorded.suites[0]?.tests[0]?.name).toContain("createdb");
+  });
+
+  it("skips when only createdb or pg_isready is missing", () => {
+    const lookup = ((name: string) =>
+      name === "createdb" || name === "pg_isready" ? null : join(BIN_DIR, name)) as BinaryLookup;
+    const skipped = register(lookup, {});
+    expect(skipped.userCalls).toBe(0);
+    expect(skipped.recorded.suites).toHaveLength(1);
+    expect(skipped.recorded.suites[0]?.skipped).toBe(true);
+    expect(skipped.recorded.suites[0]?.tests).toHaveLength(1);
+    expect(skipped.recorded.suites[0]?.tests[0]?.name).toContain("createdb");
+    expect(skipped.recorded.suites[0]?.tests[0]?.name).toContain("pg_isready");
+    const required = register(lookup, { COS_REQUIRE_POSTGRES: "1" });
+    expect(required.userCalls).toBe(0);
+    expect(required.recorded.suites[0]?.skipped).toBe(false);
+    expect(required.recorded.suites[0]?.tests).toHaveLength(1);
+    expect(() => required.recorded.suites[0]?.tests[0]?.fn()).toThrow(/createdb/);
+    expect(() => required.recorded.suites[0]?.tests[0]?.fn()).toThrow(/pg_isready/);
   });
 
   it("fails with one test naming each missing executable when COS_REQUIRE_POSTGRES=1", () => {

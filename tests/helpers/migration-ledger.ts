@@ -22,6 +22,14 @@ export function migrationDirectoryNames(entries: readonly string[]): string[] {
   return entries.filter((name) => MIGRATION_DIRECTORY.test(name)).sort();
 }
 
+function sameNames(left: readonly string[], right: readonly string[]): boolean {
+  if (left.length !== right.length) return false;
+  for (let index = 0; index < left.length; index += 1) {
+    if (left[index] !== right[index]) return false;
+  }
+  return true;
+}
+
 /**
  * Throw unless the sorted directory-name set equals the sorted
  * `migration_name` set, each name appears once, `finished_at` is set,
@@ -46,7 +54,7 @@ export function assertMigrationLedger(
   }
 
   const actual = rows.map((row) => row.migration_name).sort();
-  if (expected.join("\n") !== actual.join("\n")) {
+  if (!sameNames(expected, actual)) {
     throw new Error(
       `migration ledger mismatch\nexpected:\n${expected.join("\n")}\nactual:\n${actual.join("\n")}`,
     );

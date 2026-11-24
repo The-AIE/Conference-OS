@@ -20,7 +20,7 @@ The harness ships in the repo (this doc describes what exists and what agents mu
 
 `tests/helpers/postgres-harness.ts` starts a private PostgreSQL on `127.0.0.1` and a free port, creates `conference_os_test`, and applies `prisma/migrations` with `npx prisma migrate deploy`. It does not read `DATABASE_URL`, `DIRECT_URL`, or any other ambient datasource. `COS_REQUIRE_POSTGRES` is the exact string `1`, read when the suite is registered. Any other value, including `true`, does not require PostgreSQL.
 
-Local command (PostgreSQL server binaries required: `pg_config`, `initdb`, `pg_ctl`, and `postgres`, resolved through `pg_config --bindir`). On Debian or Ubuntu: `sudo apt-get update && sudo apt-get install -y postgresql-16`, then put that bindir on `PATH`. Without those binaries, run the command only in CI.
+Local command (PostgreSQL server binaries required: `pg_config`, `initdb`, `pg_ctl`, `postgres`, `pg_isready`, and `createdb`, resolved through `pg_config --bindir`). On Debian or Ubuntu: `sudo apt-get update && sudo apt-get install -y postgresql-16`, then put that bindir on `PATH`. Without those binaries, run the command only in CI.
 
 ```bash
 npm ci

@@ -10,13 +10,12 @@
  */
 import { randomUUID } from "node:crypto";
 import { existsSync, readdirSync } from "node:fs";
-import { connect as connectTcp } from "node:net";
-import { tmpdir } from "node:os";
 import { dirname, join } from "node:path";
 import { fileURLToPath } from "node:url";
 import { expect, it } from "vitest";
 import {
   describeWithPostgres,
+  probeLoopbackPort,
   runConcurrentTransactions,
 } from "../helpers/postgres-harness";
 import { assertMigrationLedger, migrationDirectoryNames } from "../helpers/migration-ledger";
@@ -32,29 +31,6 @@ function committedMigrationDirectories(): string[] {
     .filter((entry) => entry.isDirectory())
     .map((entry) => entry.name);
   return migrationDirectoryNames(directories);
-}
-
-function harnessDirectories(): string[] {
-  return readdirSync(tmpdir()).filter((name) => name.startsWith("cos-pg-harness-"));
-}
-
-function connectToPort(port: number): Promise<void> {
-  return new Promise((resolve, reject) => {
-    const socket = connectTcp({ host: "127.0.0.1", port });
-    const fail = (error: Error) => {
-      socket.destroy();
-      reject(error);
-    };
-    socket.setTimeout(2_000);
-    socket.once("connect", () => {
-      socket.end();
-      resolve();
-    });
-    socket.once("timeout", () => {
-      fail(new Error(`timed out connecting to 127.0.0.1:${port}`));
-    });
-    socket.once("error", fail);
-  });
 }
 
 function backendPid(value: unknown): number {
@@ -114,27 +90,119 @@ describeWithPostgres("throwaway PostgreSQL harness", (getDb) => {
         let arrivals = 0;
         let nextWriter = 0;
         const seenAtRelease: number[] = [];
-        const pids: number[] = [];
-        const counts = await runConcurrentTransactions(db, 2, async (tx, waitAtBarrier) => {
-          const writer = nextWriter;
-          nextWriter += 1;
-          const pidRows = await tx.$queryRaw<Array<{ pid: number | bigint }>>`
-            SELECT pg_backend_pid() AS pid
-          `;
-          pids.push(backendPid(pidRows[0]?.pid));
-          arrivals += 1;
-          await waitAtBarrier();
-          // Observed after the barrier returns. Both increments happen before
-          // either worker waits, so a correct barrier of 2 reports 2 here.
-          seenAtRelease.push(arrivals);
-          const updated = await tx.newsletterSubscriber.updateMany({
-            where: { id: created.id, source: "pending" },
-            data: { source: writer === 0 ? "claimed-0" : "claimed-1" },
-          });
-          return updated.count;
+        const pidByWriter: number[] = [];
+        let releaseFirst: () => void = () => undefined;
+        const holdFirst = new Promise<void>((resolve) => {
+          releaseFirst = resolve;
         });
-        expect(pids).toHaveLength(2);
-        expect(pids[0]).not.toBe(pids[1]);
+        let released = false;
+        const release = () => {
+          if (released) return;
+          released = true;
+          releaseFirst();
+        };
+        let firstHolding = false;
+        let sawBlock = false;
+        let counts: number[] = [];
+        try {
+          counts = await runConcurrentTransactions(db, 2, async (tx, waitAtBarrier) => {
+            const writer = nextWriter;
+            nextWriter += 1;
+            const pidRows = await tx.$queryRaw<Array<{ pid: number | bigint }>>`
+              SELECT pg_backend_pid() AS pid
+            `;
+            pidByWriter[writer] = backendPid(pidRows[0]?.pid);
+            arrivals += 1;
+            await waitAtBarrier();
+            // Observed after the barrier returns. Both increments happen before
+            // either worker waits, so a correct barrier of 2 reports 2 here.
+            seenAtRelease.push(arrivals);
+            if (writer === 0) {
+              const updated = await tx.newsletterSubscriber.updateMany({
+                where: { id: created.id, source: "pending" },
+                data: { source: "claimed-0" },
+              });
+              firstHolding = true;
+              let holdTimer: ReturnType<typeof setTimeout> | undefined;
+              const holdExpired = new Promise<never>((_resolve, reject) => {
+                holdTimer = setTimeout(
+                  () => reject(new Error("first writer hold timed out")),
+                  20_000,
+                );
+              });
+              void holdExpired.catch(() => undefined);
+              try {
+                await Promise.race([holdFirst, holdExpired]);
+              } finally {
+                if (holdTimer) clearTimeout(holdTimer);
+              }
+              return updated.count;
+            }
+            try {
+              const waitDeadline = Date.now() + 10_000;
+              while (!firstHolding && Date.now() < waitDeadline) {
+                await new Promise((resolve) => setTimeout(resolve, 15));
+              }
+              if (!firstHolding) {
+                throw new Error("first writer did not hold its transaction open");
+              }
+              const secondPid = pidByWriter[writer];
+              const firstPid = pidByWriter[0];
+              if (!secondPid || !firstPid) {
+                throw new Error("backend pids were not recorded before the updates");
+              }
+              // Prisma does not send the query until the promise is consumed.
+              let updateResult: { count: number } | undefined;
+              let updateError: unknown;
+              const updateDone = tx.newsletterSubscriber
+                .updateMany({
+                  where: { id: created.id, source: "pending" },
+                  data: { source: "claimed-1" },
+                })
+                .then(
+                  (value) => {
+                    updateResult = value;
+                  },
+                  (error: unknown) => {
+                    updateError = error;
+                  },
+                );
+              const blockedDeadline = Date.now() + 5_000;
+              let blocked = false;
+              while (Date.now() < blockedDeadline) {
+                const locks = await db.client.$queryRaw<Array<{ blocked: number }>>`
+                  SELECT 1 AS blocked
+                  FROM pg_stat_activity
+                  WHERE pid = ${secondPid}
+                    AND ${firstPid} = ANY (pg_blocking_pids(pid))
+                `;
+                if (locks.length > 0) {
+                  blocked = true;
+                  break;
+                }
+                await new Promise((resolve) => setTimeout(resolve, 20));
+              }
+              if (!blocked) {
+                throw new Error(
+                  "second update was not blocked by the first transaction's row lock",
+                );
+              }
+              sawBlock = true;
+              release();
+              await updateDone;
+              if (updateError) throw updateError;
+              if (!updateResult) throw new Error("second update produced no result");
+              return updateResult.count;
+            } finally {
+              release();
+            }
+          });
+        } finally {
+          release();
+        }
+        expect(sawBlock).toBe(true);
+        expect(pidByWriter).toHaveLength(2);
+        expect(pidByWriter[0]).not.toBe(pidByWriter[1]);
         expect(seenAtRelease).toEqual([2, 2]);
         expect([...counts].sort((a, b) => a - b)).toEqual([0, 1]);
         const finalRow = await db.client.newsletterSubscriber.findUnique({
@@ -152,13 +220,17 @@ describeWithPostgres("throwaway PostgreSQL harness", (getDb) => {
     const port = Number(url.port);
     expect(port).toBeGreaterThan(0);
     expect(port).not.toBe(5432);
-    const before = harnessDirectories();
-    expect(before.length).toBeGreaterThan(0);
-    await connectToPort(port);
+    const directoryRows = await db.client.$queryRaw<Array<{ data_directory: string }>>`
+      SELECT setting AS data_directory FROM pg_settings WHERE name = 'data_directory'
+    `;
+    const dataDirectory = directoryRows[0]?.data_directory;
+    if (!dataDirectory) throw new Error("data_directory was not reported");
+    const ownedRoot = dirname(dataDirectory);
+    expect(existsSync(ownedRoot)).toBe(true);
+    expect(await probeLoopbackPort(port)).toBe("OK");
     await db.stop();
-    await expect(connectToPort(port)).rejects.toThrow();
-    for (const name of before) {
-      expect(existsSync(join(tmpdir(), name))).toBe(false);
-    }
+    expect(await probeLoopbackPort(port)).toBe("ECONNREFUSED");
+    expect(existsSync(ownedRoot)).toBe(false);
+    expect(existsSync(dataDirectory)).toBe(false);
   });
 });

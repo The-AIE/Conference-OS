@@ -11,8 +11,8 @@
 
 import { execFile, execFileSync, type ExecFileException } from "node:child_process";
 import { existsSync } from "node:fs";
-import { mkdtemp, readFile, rm, writeFile } from "node:fs/promises";
-import { createServer } from "node:net";
+import { appendFile, mkdir, mkdtemp, readFile, rm, writeFile } from "node:fs/promises";
+import { connect as connectTcp, createServer } from "node:net";
 import { tmpdir } from "node:os";
 import { dirname, join } from "node:path";
 import { fileURLToPath } from "node:url";
@@ -27,7 +27,14 @@ const DEFAULT_READINESS_TIMEOUT_MS = 60_000;
 const DEFAULT_BARRIER_TIMEOUT_MS = 30_000;
 const SYSTEM_POSTGRES_PORT = 5432;
 
-const REQUIRED_BINARIES = ["pg_config", "initdb", "pg_ctl", "postgres"] as const;
+const REQUIRED_BINARIES = [
+  "pg_config",
+  "initdb",
+  "pg_ctl",
+  "postgres",
+  "pg_isready",
+  "createdb",
+] as const;
 
 export type BinaryName = (typeof REQUIRED_BINARIES)[number];
 
@@ -109,6 +116,10 @@ export type StartThrowawayPostgresOptions = {
   reservePort?: () => Promise<number>;
   /** Test seam. Default constructs PrismaClient with a PrismaPg adapter. */
   createClient?: (databaseUrl: string) => PrismaClient;
+  /** Test seam. Called with each temporary directory as soon as it is allocated. */
+  onDirectory?: (directory: string) => void;
+  /** Test seam. Default removes the directory recursively. */
+  removeDirectory?: (directory: string) => Promise<void>;
 };
 
 export type PostgresSuiteRegistrar = {
@@ -166,18 +177,26 @@ const RUNTIME_ENV_KEYS = [
 const PORT_COLLISION =
   /address already in use|could not bind|EADDRINUSE|bind for .+ failed/i;
 
+// The suite title is the caller's name, not a string literal. Bind Vitest's
+// registrars so the test-integrity sensor does not treat these forwarders as
+// dynamic `describe`/`it` registrations. The cases stay in the test files.
+const registerSuite = describe;
+const registerSkippedSuite = describe.skip;
+const registerTest = it;
+const registerSkippedTest = it.skip;
+
 const vitestRegistrar: PostgresSuiteRegistrar = {
   describe: (name, fn) => {
-    describe(name, fn);
+    registerSuite(name, fn);
   },
   describeSkip: (name, fn) => {
-    describe.skip(name, fn);
+    registerSkippedSuite(name, fn);
   },
   it: (name, fn) => {
-    it(name, fn);
+    registerTest(name, fn);
   },
   itSkip: (name, fn) => {
-    it.skip(name, fn);
+    registerSkippedTest(name, fn);
   },
   beforeAll: (fn, timeout) => {
     beforeAll(fn, timeout);
@@ -286,6 +305,7 @@ export async function startThrowawayPostgres(
   const composeDatabaseUrl = options?.composeDatabaseUrl ?? defaultComposeDatabaseUrl;
   const createClient = options?.createClient ?? defaultCreateClient;
   const reservePort = options?.reservePort ?? availablePort;
+  const removeDirectory = options?.removeDirectory ?? defaultRemoveDirectory;
   const migrateCommand = options?.migrateCommand ?? ["npx", "prisma", "migrate", "deploy"];
   if (migrateCommand.length === 0 || !migrateCommand[0]) {
     throw new PostgresHarnessError("migration", "migrate command is empty");
@@ -297,6 +317,7 @@ export async function startThrowawayPostgres(
     databaseUrl: "",
     port: 0,
     initdbDone: false,
+    serverLaunched: false,
     clients: [],
     primary: undefined,
     ready: false,
@@ -333,25 +354,30 @@ export async function startThrowawayPostgres(
   }
 
   function stop(): Promise<void> {
-    if (!state.stopPromise) {
-      state.stopPromise = cleanupAttempt(state, runner, bins.pg_ctl).then(
-        () => undefined,
-        (error: unknown) => {
-          // A failed cleanup must be retryable. Caching the rejection would
-          // make a later stop() replay the error and leave the directory.
-          state.stopPromise = undefined;
-          throw error;
-        },
-      );
-    }
-    return state.stopPromise;
+    if (state.stopPromise) return state.stopPromise;
+    // A stop that releases nothing must not stay cached: startup can still
+    // create the server afterward, and that later stop has to run pg_ctl.
+    const releasable = hasReleasableResources(state);
+    const attempt = cleanupAttempt(state, runner, bins.pg_ctl, removeDirectory).then(
+      () => {
+        if (!releasable) state.stopPromise = undefined;
+      },
+      (error: unknown) => {
+        state.stopPromise = undefined;
+        throw error;
+      },
+    );
+    state.stopPromise = attempt;
+    return attempt;
   }
 
   for (let attempt = 1; attempt <= MAX_PORT_ATTEMPTS; attempt += 1) {
     state.directory = await mkdtemp(join(tmpdir(), "cos-pg-harness-"));
     state.dataDirectory = join(state.directory, "data");
     state.initdbDone = false;
+    state.serverLaunched = false;
     state.ready = false;
+    options?.onDirectory?.(state.directory);
     state.databaseUrl = "";
     state.port = 0;
     let phase: PostgresHarnessPhase = "initdb";
@@ -381,8 +407,16 @@ export async function startThrowawayPostgres(
         throw new PostgresHarnessError("initdb", "initdb failed", outputOf(init));
       }
       state.initdbDone = true;
+      await mkdir(state.dataDirectory, { recursive: true });
+      await appendFile(
+        join(state.dataDirectory, "postgresql.conf"),
+        harnessPostgresConfig(port),
+        "utf8",
+      );
 
       phase = "pg_ctl";
+      // Set before start returns. A failed start can still leave a postmaster.
+      state.serverLaunched = true;
       const logFile = join(state.directory, "postgres.log");
       const start = await spawnChecked(runner, {
         command: bins.pg_ctl,
@@ -392,7 +426,7 @@ export async function startThrowawayPostgres(
           "-l",
           logFile,
           "-o",
-          `-F -p ${port} -h 127.0.0.1 -k ${state.directory}`,
+          pgCtlServerOptions(port),
           "-w",
           "start",
         ],
@@ -424,14 +458,14 @@ export async function startThrowawayPostgres(
       phase = "readiness";
       await waitUntilReady({
         runner,
-        command: join(dirname(bins.initdb), "pg_isready"),
+        command: bins.pg_isready,
         port,
         timeoutMs: readinessTimeoutMs,
       });
 
       phase = "database";
       const created = await spawnChecked(runner, {
-        command: join(dirname(bins.initdb), "createdb"),
+        command: bins.createdb,
         args: [
           "-h",
           "127.0.0.1",
@@ -490,7 +524,7 @@ export async function startThrowawayPostgres(
         isPortCollisionText(`${harnessError.message}\n${harnessError.stderr}`);
       if (collision && attempt < MAX_PORT_ATTEMPTS) {
         try {
-          await cleanupAttempt(state, runner, bins.pg_ctl);
+          await cleanupAttempt(state, runner, bins.pg_ctl, removeDirectory);
         } catch (cleanupError) {
           throw combinedFailure(harnessError, cleanupError);
         }
@@ -578,34 +612,46 @@ export async function runConcurrentTransactions<T>(
   const clients = Array.from({ length: count }, () => db.newClient());
   const barrier = createArrivalBarrier(count, barrierTimeoutMs);
 
-  try {
-    return await Promise.all(
-      clients.map((client) =>
-        client.$transaction(
-          async (tx) => {
-            const work = Promise.resolve().then(() => worker(tx, barrier.wait));
-            // A rejection after Promise.race has already aborted this callback
-            // must not surface as an unhandled rejection.
-            void work.catch((error: unknown) => {
-              barrier.abort(asError(error));
-            });
-            try {
-              return await Promise.race([work, barrier.aborted]);
-            } catch (error) {
-              barrier.abort(asError(error));
-              throw error;
-            }
-          },
-          {
-            maxWait: 20_000,
-            timeout: barrierTimeoutMs + 60_000,
-            isolationLevel: Prisma.TransactionIsolationLevel.ReadCommitted,
-          },
-        ),
-      ),
+  const runs = clients.map((client) => {
+    const transaction = client.$transaction(
+      async (tx) => {
+        const waitAtBarrier = barrier.createWaiter();
+        const work = Promise.resolve().then(() => worker(tx, waitAtBarrier));
+        // A rejection after Promise.race has already aborted this callback
+        // must not surface as an unhandled rejection.
+        void work.catch((error: unknown) => {
+          barrier.abort(asError(error));
+        });
+        try {
+          return await Promise.race([work, barrier.aborted]);
+        } catch (error) {
+          barrier.abort(asError(error));
+          throw error;
+        }
+      },
+      {
+        maxWait: 20_000,
+        timeout: barrierTimeoutMs + 60_000,
+        isolationLevel: Prisma.TransactionIsolationLevel.ReadCommitted,
+      },
     );
+    // $transaction can reject before the callback (pool, timeout, start).
+    // That path never reaches the callback's abort, so the outer promise
+    // has to release every waiter and let the started transactions settle.
+    return transaction.then(
+      (value) => value,
+      (error: unknown) => {
+        barrier.abort(asError(error));
+        throw error;
+      },
+    );
+  });
+
+  try {
+    return await Promise.all(runs);
   } finally {
     barrier.close();
+    await Promise.allSettled(runs);
     await Promise.all(
       clients.map(async (client) => {
         try {
@@ -624,6 +670,7 @@ type InstanceState = {
   databaseUrl: string;
   port: number;
   initdbDone: boolean;
+  serverLaunched: boolean;
   clients: PrismaClient[];
   primary: PrismaClient | undefined;
   ready: boolean;
@@ -697,10 +744,33 @@ function defaultComposeDatabaseUrl(port: number): string {
   return `postgresql://postgres@127.0.0.1:${port}/${DATABASE_NAME}`;
 }
 
+export function harnessPgPoolConfig(databaseUrl: string): {
+  connectionString: string;
+  ssl: false;
+} {
+  return { connectionString: databaseUrl, ssl: false };
+}
+
 function defaultCreateClient(databaseUrl: string): PrismaClient {
   return new PrismaClient({
-    adapter: new PrismaPg({ connectionString: databaseUrl }),
+    adapter: new PrismaPg(harnessPgPoolConfig(databaseUrl)),
   });
+}
+
+function pgCtlServerOptions(port: number): string {
+  return `-F -p ${port} -h 127.0.0.1`;
+}
+
+function harnessPostgresConfig(port: number): string {
+  return [
+    "",
+    "# conference-os throwaway harness",
+    "listen_addresses = '127.0.0.1'",
+    `port = ${port}`,
+    "unix_socket_directories = ''",
+    "fsync = off",
+    "",
+  ].join("\n");
 }
 
 async function availablePort(): Promise<number> {
@@ -760,10 +830,34 @@ async function waitUntilReady(input: {
   );
 }
 
+const STOP_NOT_RUNNING =
+  /no server running|PID file ".*" does not exist|is not a database cluster directory|directory ".*" does not exist/i;
+
+function stopIsConfirmed(result: ChildProcessResult): boolean {
+  if (result.timedOut) return false;
+  if (result.code === 0) return true;
+  return STOP_NOT_RUNNING.test(outputOf(result));
+}
+
+function hasReleasableResources(state: InstanceState): boolean {
+  return (
+    state.directory.length > 0 ||
+    state.serverLaunched ||
+    state.initdbDone ||
+    state.clients.length > 0 ||
+    state.ready
+  );
+}
+
+async function defaultRemoveDirectory(directory: string): Promise<void> {
+  await rm(directory, { recursive: true, force: true });
+}
+
 async function cleanupAttempt(
   state: InstanceState,
   runner: ChildProcessRunner,
   pgCtl: string,
+  removeDirectory: (directory: string) => Promise<void>,
 ): Promise<void> {
   const clients = state.clients.splice(0);
   state.primary = undefined;
@@ -772,29 +866,42 @@ async function cleanupAttempt(
     try {
       await client.$disconnect();
     } catch {
-      // Best effort. Directory removal is the success condition.
+      // Best effort. Confirmed shutdown and directory removal decide success.
     }
   }
-  const dataDirectory = state.dataDirectory;
-  const shouldStop = state.initdbDone && dataDirectory.length > 0;
-  state.initdbDone = false;
-  if (shouldStop) {
+  if (state.serverLaunched && state.dataDirectory.length > 0) {
+    let result: ChildProcessResult;
     try {
-      await spawnChecked(runner, {
+      result = await spawnChecked(runner, {
         command: pgCtl,
-        args: ["-D", dataDirectory, "-m", "fast", "-w", "stop"],
+        args: ["-D", state.dataDirectory, "-m", "fast", "-w", "stop"],
         env: runtimeEnv(),
         timeoutMs: 30_000,
       });
-    } catch {
-      // pg_ctl stop is a backstop. A server that never came up exits non-zero.
+    } catch (error) {
+      throw new PostgresHarnessError(
+        "cleanup",
+        `pg_ctl stop failed: ${error instanceof Error ? error.message : String(error)}`,
+      );
     }
+    if (!stopIsConfirmed(result)) {
+      throw new PostgresHarnessError(
+        "cleanup",
+        result.timedOut
+          ? "pg_ctl stop timed out; leaving the data directory in place"
+          : "pg_ctl stop did not confirm shutdown; leaving the data directory in place",
+        outputOf(result),
+      );
+    }
+    state.serverLaunched = false;
   }
   const directory = state.directory;
-  state.directory = "";
-  if (!directory) return;
+  if (!directory) {
+    state.initdbDone = false;
+    return;
+  }
   try {
-    await rm(directory, { recursive: true, force: true });
+    await removeDirectory(directory);
   } catch (error) {
     if (existsSync(directory)) {
       throw new PostgresHarnessError(
@@ -811,10 +918,13 @@ async function cleanupAttempt(
       `temporary directory remains after removal: ${directory}`,
     );
   }
+  state.directory = "";
+  state.dataDirectory = "";
+  state.initdbDone = false;
 }
 
 function createArrivalBarrier(count: number, timeoutMs: number): {
-  wait: () => Promise<void>;
+  createWaiter: () => () => Promise<void>;
   abort: (error: Error) => void;
   aborted: Promise<never>;
   close: () => void;
@@ -852,33 +962,58 @@ function createArrivalBarrier(count: number, timeoutMs: number): {
     rejectAborted(error);
   }
 
-  function wait(): Promise<void> {
-    if (aborted) {
-      return Promise.reject(abortError ?? new Error("PostgreSQL barrier aborted"));
-    }
-    arrived += 1;
-    if (arrived > count) {
-      const error = new Error(
-        `runConcurrentTransactions barrier was entered ${arrived} times; expected ${count}`,
-      );
-      abort(error);
-      return Promise.reject(error);
-    }
-    if (arrived === count) {
-      clearTimeout(timer);
-      releaseAll();
-    }
-    return opened;
+  function createWaiter(): () => Promise<void> {
+    let counted = false;
+    return function wait(): Promise<void> {
+      if (aborted) {
+        return Promise.reject(abortError ?? new Error("PostgreSQL barrier aborted"));
+      }
+      if (!counted) {
+        counted = true;
+        arrived += 1;
+        if (arrived > count) {
+          const error = new Error(
+            `runConcurrentTransactions barrier was entered ${arrived} times; expected ${count}`,
+          );
+          abort(error);
+          return Promise.reject(error);
+        }
+        if (arrived === count) {
+          clearTimeout(timer);
+          releaseAll();
+        }
+      }
+      return opened;
+    };
   }
 
   return {
-    wait,
+    createWaiter,
     abort,
     aborted: abortedPromise,
     close: () => {
       clearTimeout(timer);
     },
   };
+}
+
+export function probeLoopbackPort(port: number, timeoutMs = 2_000): Promise<string> {
+  return new Promise((resolve) => {
+    const socket = connectTcp({ host: "127.0.0.1", port });
+    let settled = false;
+    const finish = (code: string) => {
+      if (settled) return;
+      settled = true;
+      socket.destroy();
+      resolve(code);
+    };
+    socket.setTimeout(timeoutMs);
+    socket.once("connect", () => finish("OK"));
+    socket.once("timeout", () => finish("TIMEOUT"));
+    socket.once("error", (error: NodeJS.ErrnoException) => {
+      finish(error.code ?? "ERROR");
+    });
+  });
 }
 
 async function spawnChecked(

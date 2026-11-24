@@ -63,6 +63,20 @@ describe("migration ledger", () => {
     ).toThrow(/migration ledger mismatch/);
   });
 
+  it("does not treat one newline-containing name as several ledger rows", () => {
+    // `[^/]` matches a newline, and joining on "\\n" makes "1_a\\n2_b"
+    // look identical to the two names "1_a" and "2_b".
+    expect(() =>
+      assertMigrationLedger(["1_a\n2_b"], [row("1_a"), row("2_b")]),
+    ).toThrow(/migration ledger mismatch/);
+    expect(() =>
+      assertMigrationLedger(
+        ["1_a", "2_b"],
+        [row("1_a\n2_b")],
+      ),
+    ).toThrow(/migration ledger mismatch/);
+  });
+
   it("fails when a row is unfinished, rolled back, or duplicated", () => {
     expect(() =>
       assertMigrationLedger(["20260101_first"], [row("20260101_first", { finished_at: null })]),

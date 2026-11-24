@@ -122,32 +122,32 @@ export function viewsFromModules(modules: readonly ModuleLike[]): IntegrationTes
   return views;
 }
 
-function viewFromTest(test: TestLike): IntegrationTestView {
-  if (typeof test.fullName !== "string" || test.fullName.length === 0) {
+function viewFromTest(testCase: TestLike): IntegrationTestView {
+  if (typeof testCase.fullName !== "string" || testCase.fullName.length === 0) {
     throw new Error("integration run failed: a collected test has no fullName");
   }
-  const mode = test.options?.mode;
+  const mode = testCase.options?.mode;
   if (!MODES.has(mode as IntegrationTestMode)) {
     throw new Error(
-      `integration run failed: unknown test mode ${JSON.stringify(mode)} for ${test.fullName}`,
+      `integration run failed: unknown test mode ${JSON.stringify(mode)} for ${testCase.fullName}`,
     );
   }
   let result: ResultLike;
   try {
-    result = test.result();
+    result = testCase.result();
   } catch (error) {
     const detail = error instanceof Error ? error.message : String(error);
     throw new Error(
-      `integration run failed: cannot read result for ${test.fullName}: ${detail}`,
+      `integration run failed: cannot read result for ${testCase.fullName}: ${detail}`,
     );
   }
   if (!STATES.has(result?.state as IntegrationTestState)) {
     throw new Error(
-      `integration run failed: unknown test state ${JSON.stringify(result?.state)} for ${test.fullName}`,
+      `integration run failed: unknown test state ${JSON.stringify(result?.state)} for ${testCase.fullName}`,
     );
   }
   return {
-    fullName: test.fullName,
+    fullName: testCase.fullName,
     mode: mode as IntegrationTestMode,
     state: result.state as IntegrationTestState,
   };
