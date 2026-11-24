@@ -1,0 +1,541 @@
+{
+  "description": "Known server-action guard violations for The-AIE/Conference-OS#355. The check fails when a violation is missing from this list and when an entry is no longer a violation. Shrink the list by fixing the action. Do not add an entry to silence a new violation.",
+  "entries": [
+    {
+      "file": "src/app/(admin)/organizer/admin/mcp-access/actions.ts",
+      "function": "revokeMcpConnectionAction"
+    },
+    {
+      "file": "src/app/(admin)/organizer/admin/mcp-access/actions.ts",
+      "function": "saveMcpSignInLifetimeAction"
+    },
+    {
+      "file": "src/app/(admin)/organizer/admin/mcp-access/actions.ts",
+      "function": "signOutMcpEverywhereAction"
+    },
+    {
+      "file": "src/app/(admin)/organizer/admin/users/actions.ts",
+      "function": "addOrganizerAction"
+    },
+    {
+      "file": "src/app/(admin)/organizer/admin/users/actions.ts",
+      "function": "changeEventRoleAction"
+    },
+    {
+      "file": "src/app/(admin)/organizer/admin/users/actions.ts",
+      "function": "refreshAccessDirectoryAction"
+    },
+    {
+      "file": "src/app/(admin)/organizer/admin/users/actions.ts",
+      "function": "removeEventMembershipAction"
+    },
+    {
+      "file": "src/app/(admin)/organizer/admin/users/actions.ts",
+      "function": "searchAccessAction"
+    },
+    {
+      "file": "src/app/(admin)/organizer/admin/users/actions.ts",
+      "function": "setMcpAccessAction"
+    },
+    {
+      "file": "src/app/(admin)/organizer/admin/users/actions.ts",
+      "function": "setSiteAdminAction"
+    },
+    {
+      "file": "src/app/(admin)/organizer/bug-reports/actions.ts",
+      "function": "getQaPageFeedbackAction"
+    },
+    {
+      "file": "src/app/(admin)/organizer/bug-reports/actions.ts",
+      "function": "submitBugReportAction"
+    },
+    {
+      "file": "src/app/(admin)/organizer/events/[slug]/cfp/reviewer-actions.ts",
+      "function": "addCfpReviewer"
+    },
+    {
+      "file": "src/app/(admin)/organizer/events/[slug]/cfp/reviewer-actions.ts",
+      "function": "removeCfpReviewer"
+    },
+    {
+      "file": "src/app/(admin)/organizer/events/[slug]/checkin/actions.ts",
+      "function": "checkInAttendee"
+    },
+    {
+      "file": "src/app/(admin)/organizer/events/[slug]/checkin/actions.ts",
+      "function": "getCheckInStats"
+    },
+    {
+      "file": "src/app/(admin)/organizer/events/[slug]/checkin/actions.ts",
+      "function": "lookupByQrCode"
+    },
+    {
+      "file": "src/app/(admin)/organizer/events/[slug]/checkin/actions.ts",
+      "function": "searchAttendees"
+    },
+    {
+      "file": "src/app/(admin)/organizer/events/[slug]/checkin/actions.ts",
+      "function": "undoCheckIn"
+    },
+    {
+      "file": "src/app/(admin)/organizer/events/[slug]/esp/actions.ts",
+      "function": "saveBeehiivCfpSubmissionTagsAction"
+    },
+    {
+      "file": "src/app/(admin)/organizer/events/[slug]/integrations/actions.ts",
+      "function": "pushEventToCrmAction"
+    },
+    {
+      "file": "src/app/(admin)/organizer/events/[slug]/integrations/actions.ts",
+      "function": "saveEventIntegrationConfigAction"
+    },
+    {
+      "file": "src/app/(admin)/organizer/events/[slug]/integrations/actions.ts",
+      "function": "setEventIntegrationEnabledAction"
+    },
+    {
+      "file": "src/app/(admin)/organizer/events/[slug]/integrations/actions.ts",
+      "function": "testMondayConnectionAction"
+    },
+    {
+      "file": "src/app/(admin)/organizer/events/[slug]/messaging/actions.ts",
+      "function": "sendBroadcast"
+    },
+    {
+      "file": "src/app/(admin)/organizer/events/[slug]/projects/actions.ts",
+      "function": "createProjectAction"
+    },
+    {
+      "file": "src/app/(admin)/organizer/events/[slug]/projects/actions.ts",
+      "function": "createTaskAction"
+    },
+    {
+      "file": "src/app/(admin)/organizer/events/[slug]/projects/actions.ts",
+      "function": "deleteTaskAction"
+    },
+    {
+      "file": "src/app/(admin)/organizer/events/[slug]/projects/actions.ts",
+      "function": "moveTaskAction"
+    },
+    {
+      "file": "src/app/(admin)/organizer/events/[slug]/projects/actions.ts",
+      "function": "setProjectStatusAction"
+    },
+    {
+      "file": "src/app/(admin)/organizer/events/[slug]/projects/actions.ts",
+      "function": "updateProjectAction"
+    },
+    {
+      "file": "src/app/(admin)/organizer/events/[slug]/projects/actions.ts",
+      "function": "updateTaskAction"
+    },
+    {
+      "file": "src/app/(admin)/organizer/events/[slug]/projects/milestone-actions.ts",
+      "function": "createMilestoneAction"
+    },
+    {
+      "file": "src/app/(admin)/organizer/events/[slug]/projects/milestone-actions.ts",
+      "function": "deleteMilestoneAction"
+    },
+    {
+      "file": "src/app/(admin)/organizer/events/[slug]/projects/milestone-actions.ts",
+      "function": "rescheduleTaskDatesAction"
+    },
+    {
+      "file": "src/app/(admin)/organizer/events/[slug]/projects/milestone-actions.ts",
+      "function": "updateMilestoneAction"
+    },
+    {
+      "file": "src/app/(admin)/organizer/events/[slug]/projects/plan-actions.ts",
+      "function": "acknowledgePlanFigureAction"
+    },
+    {
+      "file": "src/app/(admin)/organizer/events/[slug]/projects/plan-actions.ts",
+      "function": "markPlanOfRecordAction"
+    },
+    {
+      "file": "src/app/(admin)/organizer/events/[slug]/projects/plan-actions.ts",
+      "function": "recordPlanDocumentAction"
+    },
+    {
+      "file": "src/app/(admin)/organizer/events/[slug]/projects/plan-actions.ts",
+      "function": "supersedeTaskAction"
+    },
+    {
+      "file": "src/app/(admin)/organizer/events/[slug]/projects/playbook-actions.ts",
+      "function": "createProjectFromPlaybookAction"
+    },
+    {
+      "file": "src/app/(admin)/organizer/events/[slug]/projects/playbook-actions.ts",
+      "function": "previewPlaybookAction"
+    },
+    {
+      "file": "src/app/(admin)/organizer/events/[slug]/projects/playbook-actions.ts",
+      "function": "saveProjectAsTemplateAction"
+    },
+    {
+      "file": "src/app/(admin)/organizer/events/[slug]/projects/task-collab-actions.ts",
+      "function": "addTaskNoteAction"
+    },
+    {
+      "file": "src/app/(admin)/organizer/events/[slug]/projects/task-collab-actions.ts",
+      "function": "deleteTaskAttachmentAction"
+    },
+    {
+      "file": "src/app/(admin)/organizer/events/[slug]/projects/task-collab-actions.ts",
+      "function": "listTaskCollabAction"
+    },
+    {
+      "file": "src/app/(admin)/organizer/events/[slug]/recap/actions.ts",
+      "function": "exportRecapsForBeehiiv"
+    },
+    {
+      "file": "src/app/(admin)/organizer/events/[slug]/recap/actions.ts",
+      "function": "generateSessionRecaps"
+    },
+    {
+      "file": "src/app/(admin)/organizer/events/[slug]/recap/actions.ts",
+      "function": "updateSessionRecap"
+    },
+    {
+      "file": "src/app/(admin)/organizer/events/[slug]/reports/report-actions.ts",
+      "function": "previewReportAction"
+    },
+    {
+      "file": "src/app/(admin)/organizer/events/[slug]/segments/actions.ts",
+      "function": "createSegmentAction"
+    },
+    {
+      "file": "src/app/(admin)/organizer/events/[slug]/segments/actions.ts",
+      "function": "deleteSegmentAction"
+    },
+    {
+      "file": "src/app/(admin)/organizer/events/[slug]/segments/actions.ts",
+      "function": "previewSegmentCountAction"
+    },
+    {
+      "file": "src/app/(admin)/organizer/events/[slug]/segments/actions.ts",
+      "function": "pushSegmentToCrmAction"
+    },
+    {
+      "file": "src/app/(admin)/organizer/events/[slug]/segments/actions.ts",
+      "function": "querySegmentMatchesAction"
+    },
+    {
+      "file": "src/app/(admin)/organizer/events/[slug]/segments/actions.ts",
+      "function": "updateSegmentAction"
+    },
+    {
+      "file": "src/app/(admin)/organizer/events/[slug]/virtual/csv-import-actions.ts",
+      "function": "getWebinarCsvTargetFieldOptions"
+    },
+    {
+      "file": "src/app/(admin)/organizer/events/[slug]/volunteers/program-actions.ts",
+      "function": "approveVolunteerWaiverVersionAction"
+    },
+    {
+      "file": "src/app/(admin)/organizer/events/[slug]/volunteers/program-actions.ts",
+      "function": "createVolunteerWaiverDraftAction"
+    },
+    {
+      "file": "src/app/(admin)/organizer/events/[slug]/volunteers/program-actions.ts",
+      "function": "exportVolunteerRosterAction"
+    },
+    {
+      "file": "src/app/(admin)/organizer/events/[slug]/volunteers/program-actions.ts",
+      "function": "getOrganizerVolunteerProfileAction"
+    },
+    {
+      "file": "src/app/(admin)/organizer/events/[slug]/volunteers/program-actions.ts",
+      "function": "getOrganizerVolunteerProgramAction"
+    },
+    {
+      "file": "src/app/(admin)/organizer/events/[slug]/volunteers/program-actions.ts",
+      "function": "grantVolunteerBenefitAction"
+    },
+    {
+      "file": "src/app/(admin)/organizer/events/[slug]/volunteers/program-actions.ts",
+      "function": "listVolunteerRosterAction"
+    },
+    {
+      "file": "src/app/(admin)/organizer/events/[slug]/volunteers/program-actions.ts",
+      "function": "saveVolunteerProgramAction"
+    },
+    {
+      "file": "src/app/(admin)/organizer/events/[slug]/volunteers/program-actions.ts",
+      "function": "selectCurrentVolunteerWaiverVersionAction"
+    },
+    {
+      "file": "src/app/(admin)/organizer/events/[slug]/volunteers/program-actions.ts",
+      "function": "setVolunteerBenefitStatusAction"
+    },
+    {
+      "file": "src/app/(admin)/organizer/events/[slug]/volunteers/program-actions.ts",
+      "function": "setVolunteerProfileStatusAction"
+    },
+    {
+      "file": "src/app/(admin)/organizer/events/[slug]/volunteers/program-actions.ts",
+      "function": "updateOrganizerVolunteerProfileAction"
+    },
+    {
+      "file": "src/app/(public)/events/[eventSlug]/access/actions.ts",
+      "function": "verifyEventAccessPasswordAction"
+    },
+    {
+      "file": "src/app/(public)/events/[eventSlug]/cfp/actions.ts",
+      "function": "recuseCfpSubmission"
+    },
+    {
+      "file": "src/app/(public)/events/[eventSlug]/cfp/actions.ts",
+      "function": "scoreCfpSubmission"
+    },
+    {
+      "file": "src/app/(public)/events/[eventSlug]/cfp/actions.ts",
+      "function": "submitCfpProposal"
+    },
+    {
+      "file": "src/app/(public)/events/[eventSlug]/connect/[token]/actions.ts",
+      "function": "connectViaQrAction"
+    },
+    {
+      "file": "src/app/(public)/events/[eventSlug]/invite/actions.ts",
+      "function": "claimInviteRegistrationAction"
+    },
+    {
+      "file": "src/app/(public)/events/[eventSlug]/invite/actions.ts",
+      "function": "markInviteOpenedByToken"
+    },
+    {
+      "file": "src/app/(public)/events/[eventSlug]/media-partners/actions.ts",
+      "function": "getMediaPartnerTiersForApply"
+    },
+    {
+      "file": "src/app/(public)/events/[eventSlug]/media-partners/actions.ts",
+      "function": "submitMediaPartnerApplication"
+    },
+    {
+      "file": "src/app/(public)/events/[eventSlug]/media/actions.ts",
+      "function": "submitMediaRegistration"
+    },
+    {
+      "file": "src/app/(public)/events/[eventSlug]/privacy/actions.ts",
+      "function": "grantSponsorDataSharingAction"
+    },
+    {
+      "file": "src/app/(public)/events/[eventSlug]/privacy/actions.ts",
+      "function": "withdrawSponsorDataSharingAction"
+    },
+    {
+      "file": "src/app/(public)/events/[eventSlug]/register/actions.ts",
+      "function": "createRegistration"
+    },
+    {
+      "file": "src/app/(public)/events/[eventSlug]/register/actions.ts",
+      "function": "requestInvoiceRegistration"
+    },
+    {
+      "file": "src/app/(public)/events/[eventSlug]/register/actions.ts",
+      "function": "validateDiscountCode"
+    },
+    {
+      "file": "src/app/(public)/events/[eventSlug]/register/group/actions.ts",
+      "function": "claimGroupSeat"
+    },
+    {
+      "file": "src/app/(public)/events/[eventSlug]/register/group/actions.ts",
+      "function": "createGroupOrder"
+    },
+    {
+      "file": "src/app/(public)/events/[eventSlug]/register/group/actions.ts",
+      "function": "updateGroupSeat"
+    },
+    {
+      "file": "src/app/(public)/events/[eventSlug]/register/transfer/actions.ts",
+      "function": "requestTicketTransferLink"
+    },
+    {
+      "file": "src/app/(public)/events/[eventSlug]/register/transfer/actions.ts",
+      "function": "transferTicket"
+    },
+    {
+      "file": "src/app/(public)/events/[eventSlug]/review/actions.ts",
+      "function": "submitEventReview"
+    },
+    {
+      "file": "src/app/(public)/events/[eventSlug]/reviewer-invite/actions.ts",
+      "function": "claimCfpReviewerInviteAction"
+    },
+    {
+      "file": "src/app/(public)/events/[eventSlug]/schedule/actions.ts",
+      "function": "cancelSessionSignup"
+    },
+    {
+      "file": "src/app/(public)/events/[eventSlug]/schedule/actions.ts",
+      "function": "signUpForSession"
+    },
+    {
+      "file": "src/app/(public)/events/[eventSlug]/scholarships/actions.ts",
+      "function": "submitScholarshipApplication"
+    },
+    {
+      "file": "src/app/(public)/events/[eventSlug]/share-actions.ts",
+      "function": "getOrCreatePersonalReferralLink"
+    },
+    {
+      "file": "src/app/(public)/events/[eventSlug]/share-actions.ts",
+      "function": "shareEventIntent"
+    },
+    {
+      "file": "src/app/(public)/events/[eventSlug]/sponsor-claim/actions.ts",
+      "function": "claimSponsorCompTicketAction"
+    },
+    {
+      "file": "src/app/(public)/events/[eventSlug]/verify/actions.ts",
+      "function": "getContactVerificationStatusAction"
+    },
+    {
+      "file": "src/app/(public)/events/[eventSlug]/verify/actions.ts",
+      "function": "resendContactVerificationAction"
+    },
+    {
+      "file": "src/app/(public)/events/[eventSlug]/verify/actions.ts",
+      "function": "verifyEmailTokenAction"
+    },
+    {
+      "file": "src/app/(public)/events/[eventSlug]/verify/actions.ts",
+      "function": "verifyPhoneCodeAction"
+    },
+    {
+      "file": "src/app/(public)/events/[eventSlug]/virtual/[sessionId]/actions.ts",
+      "function": "getVirtualSessionStatus"
+    },
+    {
+      "file": "src/app/(public)/events/[eventSlug]/virtual/[sessionId]/actions.ts",
+      "function": "registerForVirtualSession"
+    },
+    {
+      "file": "src/app/(public)/events/[eventSlug]/volunteers/actions.ts",
+      "function": "submitVolunteerSignup"
+    },
+    {
+      "file": "src/app/(public)/events/[eventSlug]/volunteers/program-actions.ts",
+      "function": "submitVolunteerInterestAction"
+    },
+    {
+      "file": "src/app/(public)/partner-onboarding/redeem/redeem-actions.ts",
+      "function": "completePartnerOnboardingRedeemAction"
+    },
+    {
+      "file": "src/app/(public)/preferences/actions.ts",
+      "function": "saveCommPreferencesAction"
+    },
+    {
+      "file": "src/app/(public)/speaker/actions.ts",
+      "function": "updateSubmissionPhoto"
+    },
+    {
+      "file": "src/app/(public)/sponsor/[eventSponsorId]/actions.ts",
+      "function": "addAssetAction"
+    },
+    {
+      "file": "src/app/(public)/sponsor/[eventSponsorId]/actions.ts",
+      "function": "addOfferAction"
+    },
+    {
+      "file": "src/app/(public)/sponsor/[eventSponsorId]/actions.ts",
+      "function": "allocateCompTicketsAction"
+    },
+    {
+      "file": "src/app/(public)/sponsor/[eventSponsorId]/actions.ts",
+      "function": "claimAddOnAction"
+    },
+    {
+      "file": "src/app/(public)/sponsor/[eventSponsorId]/actions.ts",
+      "function": "confirmBoothAction"
+    },
+    {
+      "file": "src/app/(public)/sponsor/[eventSponsorId]/actions.ts",
+      "function": "deleteAssetAction"
+    },
+    {
+      "file": "src/app/(public)/sponsor/[eventSponsorId]/actions.ts",
+      "function": "deleteOfferAction"
+    },
+    {
+      "file": "src/app/(public)/sponsor/[eventSponsorId]/actions.ts",
+      "function": "discloseConsenteeAttendeesAction"
+    },
+    {
+      "file": "src/app/(public)/sponsor/[eventSponsorId]/actions.ts",
+      "function": "holdBoothAction"
+    },
+    {
+      "file": "src/app/(public)/sponsor/[eventSponsorId]/actions.ts",
+      "function": "markCompTicketSentAction"
+    },
+    {
+      "file": "src/app/(public)/sponsor/[eventSponsorId]/actions.ts",
+      "function": "releaseMyBoothAction"
+    },
+    {
+      "file": "src/app/(public)/sponsor/[eventSponsorId]/actions.ts",
+      "function": "revokeCompTicketAction"
+    },
+    {
+      "file": "src/app/(public)/sponsor/[eventSponsorId]/actions.ts",
+      "function": "saveVirtualBoothAction"
+    },
+    {
+      "file": "src/app/(public)/sponsor/[eventSponsorId]/actions.ts",
+      "function": "toggleBenefitAction"
+    },
+    {
+      "file": "src/app/(public)/sponsor/onboarding/wizard-actions.ts",
+      "function": "addOnboardingContactAction"
+    },
+    {
+      "file": "src/app/(public)/sponsor/onboarding/wizard-actions.ts",
+      "function": "advanceOnboardingStepAction"
+    },
+    {
+      "file": "src/app/(public)/sponsor/onboarding/wizard-actions.ts",
+      "function": "completeOnboardingAction"
+    },
+    {
+      "file": "src/app/(public)/sponsor/onboarding/wizard-actions.ts",
+      "function": "deleteOnboardingContactAction"
+    },
+    {
+      "file": "src/app/(public)/sponsor/onboarding/wizard-actions.ts",
+      "function": "saveOnboardingLogoAction"
+    },
+    {
+      "file": "src/app/(public)/sponsor/onboarding/wizard-actions.ts",
+      "function": "saveOnboardingProfileAction"
+    },
+    {
+      "file": "src/app/(public)/sponsor/onboarding/wizard-actions.ts",
+      "function": "updateOnboardingContactAction"
+    },
+    {
+      "file": "src/app/setup/actions.ts",
+      "function": "checkAdminExists"
+    },
+    {
+      "file": "src/app/setup/actions.ts",
+      "function": "claimAdminRole"
+    },
+    {
+      "file": "src/app/setup/actions.ts",
+      "function": "getFirstRunStatus"
+    },
+    {
+      "file": "src/app/setup/actions.ts",
+      "function": "getSetupHardeningReport"
+    },
+    {
+      "file": "src/app/setup/actions.ts",
+      "function": "hasAcceptedCurrentEula"
+    }
+  ]
+}
