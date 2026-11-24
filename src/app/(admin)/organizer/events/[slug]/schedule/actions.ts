@@ -28,9 +28,23 @@ import { normalizeOptionalHttpUrl } from '@/lib/url-validation';
 import { normalizeSpeakerBlurb } from '@/lib/speaker-blurb';
 import {
   linkSessionSpeakerByEmail,
+  lockSessionForSpeakerLinkSql,
   unlinkSessionSpeaker,
   writeSessionWithSpeakerLinkGuard,
 } from '@/lib/speaker-account-link';
+import {
+  normalizeCoSpeakers,
+  ORGANIZER_SESSION_SPEAKER_SELECT,
+  SESSION_PRIMARY_BEFORE_SELECT,
+  syncSessionSpeakerRows,
+  type CoSpeakerInput,
+} from '@/lib/session-speakers';
+
+/** Speaker rows returned with a saved session so the schedule can refresh them. */
+const SESSION_SPEAKERS_INCLUDE = {
+  select: ORGANIZER_SESSION_SPEAKER_SELECT,
+  orderBy: [{ displayOrder: 'asc' as const }, { id: 'asc' as const }],
+};
 
 const log = createLogger("slug-schedule-actions");
 
@@ -273,10 +287,13 @@ export async function createSession(
     isFeatured?: boolean;
     featuredOrder?: number | null;
     tags?: string[];
+    /** Panelists or co-presenters after the primary speaker, in order. */
+    coSpeakers?: CoSpeakerInput[];
   }
 ) {
   await requireAdmin();
   const parsedEventId = scheduleIdentifierSchema.parse(eventId);
+  const coSpeakers = normalizeCoSpeakers(data.coSpeakers);
   const speakerBlurb = normalizeSpeakerBlurb(data.speakerBlurb);
   const speakerPhoto = normalizeOptionalHttpUrl(data.speakerPhoto, {
     label: 'Speaker photo URL',
@@ -321,39 +338,52 @@ export async function createSession(
     throw error;
   }
 
-  const session = await prisma.session.create({
-    data: {
-      eventId: parsedEventId,
-      title: data.title,
-      description: data.description ?? null,
-      speakerName: data.speakerName ?? null,
-      speakerTitle: data.speakerTitle ?? null,
-      speakerCompany: data.speakerCompany ?? null,
-      speakerBio: data.speakerBio ?? null,
-      speakerBlurb,
-      speakerPhoto,
-      speakerXHandle: data.speakerXHandle ?? null,
-      speakerLinkedin,
-      startTime,
-      endTime,
-      capacityOverride: data.capacityOverride ?? null,
-      signupsEnabled: data.signupsEnabled ?? null,
-      sessionType: data.sessionType,
-      trackId: data.trackId ?? null,
-      roomId: data.roomId ?? null,
-      slidesUrl,
-      slidesBaseUrl: data.slidesBaseUrl ?? null,
-      recordingUrl,
-      isPublished: data.isPublished ?? false,
-      isFeatured: data.isFeatured ?? false,
-      featuredOrder: data.featuredOrder ?? null,
-      tags: data.tags ?? [],
-    },
-    include: {
-      track: true,
-      room: true,
-    },
-  });
+  const sessionData = {
+    eventId: parsedEventId,
+    title: data.title,
+    description: data.description ?? null,
+    speakerName: data.speakerName ?? null,
+    speakerTitle: data.speakerTitle ?? null,
+    speakerCompany: data.speakerCompany ?? null,
+    speakerBio: data.speakerBio ?? null,
+    speakerBlurb,
+    speakerPhoto,
+    speakerXHandle: data.speakerXHandle ?? null,
+    speakerLinkedin,
+    startTime,
+    endTime,
+    capacityOverride: data.capacityOverride ?? null,
+    signupsEnabled: data.signupsEnabled ?? null,
+    sessionType: data.sessionType,
+    trackId: data.trackId ?? null,
+    roomId: data.roomId ?? null,
+    slidesUrl,
+    slidesBaseUrl: data.slidesBaseUrl ?? null,
+    recordingUrl,
+    isPublished: data.isPublished ?? false,
+    isFeatured: data.isFeatured ?? false,
+    featuredOrder: data.featuredOrder ?? null,
+    tags: data.tags ?? [],
+  } satisfies Prisma.SessionUncheckedCreateInput;
+
+  // A panel's lineup is written with the session so it never exists half-built.
+  const session =
+    coSpeakers.length === 0
+      ? await prisma.session.create({
+          data: sessionData,
+          include: { track: true, room: true },
+        })
+      : await prisma.$transaction(async (tx) => {
+          const created = await tx.session.create({
+            data: sessionData,
+            select: { id: true },
+          });
+          await syncSessionSpeakerRows(tx, created.id, coSpeakers, null);
+          return tx.session.findUniqueOrThrow({
+            where: { id: created.id },
+            include: { track: true, room: true, speakers: SESSION_SPEAKERS_INCLUDE },
+          });
+        });
 
   const event = await prisma.event.findUnique({
     where: { id: parsedEventId },
@@ -396,11 +426,18 @@ export async function updateSession(
     isFeatured: boolean;
     featuredOrder: number | null;
     tags: string[];
+    /**
+     * Panelists or co-presenters after the primary speaker, in order. Omit to
+     * leave the lineup alone; an empty list removes every co-speaker.
+     */
+    coSpeakers: CoSpeakerInput[];
   }>
 ) {
   await requireAdmin();
   const parsedEventId = scheduleIdentifierSchema.parse(eventId);
   const parsedSessionId = scheduleIdentifierSchema.parse(sessionId);
+  const coSpeakers =
+    data.coSpeakers === undefined ? undefined : normalizeCoSpeakers(data.coSpeakers);
   const updateData: Prisma.SessionUncheckedUpdateManyInput = {};
 
   if (data.title !== undefined) updateData.title = data.title;
@@ -514,27 +551,53 @@ export async function updateSession(
     throw error;
   }
 
-  // #2001 round 2: replacing the speaker clears the account link in the same
-  // locked write; a case or spacing edit keeps it.
-  await writeSessionWithSpeakerLinkGuard(
-    parsedSessionId,
-    data.speakerName,
-    async (tx, clearLink) => {
-      const updated = await tx.session.updateMany({
-        where: { id: parsedSessionId, eventId: parsedEventId },
-        data: { ...updateData, ...clearLink },
-      });
-      if (updated.count !== 1) {
-        throw new Error('Session not found for this event.');
-      }
+  const writeSession = async (
+    tx: Prisma.TransactionClient,
+    clearLink: { speakerClerkUserId?: null }
+  ) => {
+    // Read under the lock, before the write: the planner finds the primary's
+    // row by the name it had, so a rename updates that row in place, and tells
+    // a field the organizer cleared from one that was already blank.
+    const before = coSpeakers
+      ? await tx.session.findFirst({
+          where: { id: parsedSessionId, eventId: parsedEventId },
+          select: SESSION_PRIMARY_BEFORE_SELECT,
+        })
+      : null;
+    const updated = await tx.session.updateMany({
+      where: { id: parsedSessionId, eventId: parsedEventId },
+      data: { ...updateData, ...clearLink },
+    });
+    if (updated.count !== 1) {
+      throw new Error('Session not found for this event.');
     }
-  );
+    if (coSpeakers) {
+      await syncSessionSpeakerRows(tx, parsedSessionId, coSpeakers, before);
+    }
+  };
+
+  // #2001 round 2: replacing the speaker clears the account link in the same
+  // locked write; a case or spacing edit keeps it. A lineup change without a
+  // name write still takes the same Session lock so it serializes with links.
+  if (coSpeakers && data.speakerName === undefined) {
+    await prisma.$transaction(async (tx) => {
+      await tx.$queryRaw(lockSessionForSpeakerLinkSql(parsedSessionId));
+      await writeSession(tx, {});
+    });
+  } else {
+    await writeSessionWithSpeakerLinkGuard(
+      parsedSessionId,
+      data.speakerName,
+      writeSession
+    );
+  }
 
   const session = await prisma.session.findFirstOrThrow({
     where: { id: parsedSessionId, eventId: parsedEventId },
     include: {
       track: true,
       room: true,
+      ...(coSpeakers ? { speakers: SESSION_SPEAKERS_INCLUDE } : {}),
     },
   });
 
