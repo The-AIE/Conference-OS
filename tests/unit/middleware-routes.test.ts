@@ -446,19 +446,24 @@ function importSpecifiers(fileName: string, source: string): Set<string> {
   return specs;
 }
 
+// The middleware split (#376, 855f8d83) was cut from this commit. It is
+// pinned, not the current merge-base: after the split merged, merge-base
+// HEAD origin/main is the thin src/middleware.ts, which no longer imports
+// the modules' dependencies, and this check turned main red (2026-11-24).
+// Same pin shape as data-subject-rights-exports.test.ts. Quality checks
+// out full history (ci.yml quality job, fetch-depth: 0).
+const MIDDLEWARE_SPLIT_BASE_SHA = "1e56d65c66771cd54ace8c60b6816838ffbd5c77";
+
 function baseMiddlewareSpecifiers(): Set<string> {
+  const sha = MIDDLEWARE_SPLIT_BASE_SHA;
   let blob = "";
   try {
-    const sha = execFileSync("git", ["merge-base", "HEAD", "origin/main"], {
-      encoding: "utf8",
-    }).trim();
-    if (!sha) throw new Error("empty merge-base");
     blob = execFileSync("git", ["show", `${sha}:src/middleware.ts`], {
       encoding: "utf8",
     });
   } catch (err) {
     throw new Error(
-      `cannot read base middleware imports: ${err instanceof Error ? err.message : String(err)}`,
+      `cannot read base middleware imports at ${sha}: ${err instanceof Error ? err.message : String(err)}`,
     );
   }
   if (!blob.trim()) throw new Error("base middleware.ts blob is empty");
