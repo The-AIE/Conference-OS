@@ -205,6 +205,8 @@ describe('messaging authorization (#370)', () => {
     });
     expect(mocks.eventFindFirst).not.toHaveBeenCalled();
     expect(mocks.registrationFindMany).not.toHaveBeenCalled();
+    // previewBroadcastAudience counts with registration.count, not findMany.
+    expect(mocks.registrationCount).not.toHaveBeenCalled();
   });
 
   it('does not search attendees when requireEventPermission denies', async () => {
