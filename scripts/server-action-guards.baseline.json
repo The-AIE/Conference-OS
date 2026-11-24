@@ -58,26 +58,6 @@
       "function": "removeCfpReviewer"
     },
     {
-      "file": "src/app/(admin)/organizer/events/[slug]/checkin/actions.ts",
-      "function": "checkInAttendee"
-    },
-    {
-      "file": "src/app/(admin)/organizer/events/[slug]/checkin/actions.ts",
-      "function": "getCheckInStats"
-    },
-    {
-      "file": "src/app/(admin)/organizer/events/[slug]/checkin/actions.ts",
-      "function": "lookupByQrCode"
-    },
-    {
-      "file": "src/app/(admin)/organizer/events/[slug]/checkin/actions.ts",
-      "function": "searchAttendees"
-    },
-    {
-      "file": "src/app/(admin)/organizer/events/[slug]/checkin/actions.ts",
-      "function": "undoCheckIn"
-    },
-    {
       "file": "src/app/(admin)/organizer/events/[slug]/esp/actions.ts",
       "function": "saveBeehiivCfpSubmissionTagsAction"
     },
