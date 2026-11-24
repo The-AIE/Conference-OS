@@ -6,7 +6,7 @@
 "use server";
 
 import { revalidatePath } from "next/cache";
-import { requireAdmin } from "@/lib/auth";
+import { requireEventPermission } from "@/lib/event-permission";
 import {
   issueBoothStaffToken,
   revokeBoothStaffToken,
@@ -37,7 +37,7 @@ export async function issueBoothStaffTokenAction(
   ttlHours?: number | null
 ): Promise<IssueTokenActionResult> {
   try {
-    const issuedByUserId = await requireAdmin();
+    const issuedByUserId = await requireEventPermission("event:manage", { eventSlug: slug });
     const event = await prisma.event.findUnique({
       where: { slug },
       select: { id: true },
@@ -84,7 +84,7 @@ export async function revokeBoothStaffTokenAction(
   tokenId: string
 ): Promise<RevokeTokenActionResult> {
   try {
-    await requireAdmin();
+    await requireEventPermission("event:manage", { eventSlug: slug });
     const event = await prisma.event.findUnique({
       where: { slug },
       select: { id: true },

@@ -96,6 +96,8 @@ const OFFSITE = 'src/app/(admin)/organizer/events/[slug]/offsite-events';
 const OFFSITE_ACTIONS = `${OFFSITE}/actions.ts`;
 const REPORTS = 'src/app/(admin)/organizer/events/[slug]/reports';
 const REPORTS_ACTIONS = `${REPORTS}/actions.ts`;
+const LEAD_CAPTURE = 'src/app/(admin)/organizer/events/[slug]/lead-capture';
+const LEAD_CAPTURE_ACTIONS = `${LEAD_CAPTURE}/actions.ts`;
 
 /** Trees this part has ported. Part 3 is never added. */
 const TREES = [
@@ -111,6 +113,7 @@ const TREES = [
   REVIEWS,
   OFFSITE,
   REPORTS,
+  LEAD_CAPTURE,
 ];
 
 const SESSION_REF =
@@ -120,6 +123,8 @@ const EVENT_SLUG_BINDING =
   /await requireEventPermission\(\s*'event:manage'\s*,\s*\{\s*eventSlug\s*\}\s*\)/;
 const EVENT_SLUG_PARAM =
   /await requireEventPermission\(\s*'event:manage'\s*,\s*\{\s*eventSlug:\s*slug\s*\}\s*\)/;
+const DQ_EVENT_SLUG_PARAM =
+  /await requireEventPermission\(\s*"event:manage"\s*,\s*\{\s*eventSlug:\s*slug\s*\}\s*\)/;
 const EVENT_ID_BINDING =
   /await requireEventPermission\(\s*'event:manage'\s*,\s*\{\s*eventId\s*\}\s*\)/;
 const ESP_EVENT_SLUG_CATCH =
@@ -227,6 +232,11 @@ const REPORTS_CATALOG: Record<string, RegExp> = {
   sendReportAction: ESP_EVENT_SLUG_CATCH,
 };
 
+const LEAD_CAPTURE_CATALOG: Record<string, RegExp> = {
+  issueBoothStaffTokenAction: DQ_EVENT_SLUG_PARAM,
+  revokeBoothStaffTokenAction: DQ_EVENT_SLUG_PARAM,
+};
+
 const MESSAGING_CATALOG: Record<string, RegExp> = {
   sendBroadcast: INPUT_EVENT_ID,
   sendTestBroadcast: INPUT_EVENT_ID,
@@ -248,6 +258,7 @@ const CATALOGS: Record<string, Record<string, GuardRecord>> = {
   [REVIEWS_ACTIONS]: REVIEWS_CATALOG,
   [OFFSITE_ACTIONS]: OFFSITE_CATALOG,
   [REPORTS_ACTIONS]: REPORTS_CATALOG,
+  [LEAD_CAPTURE_ACTIONS]: LEAD_CAPTURE_CATALOG,
 };
 
 type Fn = { name: string; body: string };
@@ -602,6 +613,7 @@ describe('authz part 4 guard position (#370)', () => {
       REVIEWS,
       OFFSITE,
       REPORTS,
+      LEAD_CAPTURE,
     ]);
     const files = TREES.flatMap(walk);
     expect(files.length).toBeGreaterThan(0);
@@ -891,6 +903,26 @@ export async function saveThing() {
     expect(parsed.fatal).toEqual([]);
     expect(parsed.violations.map((violation) => violation.function)).toContain(
       'deleteVolunteerNeedAction',
+    );
+  });
+
+  test('dropping the guard from revokeBoothStaffTokenAction names that export', () => {
+    const source = read(LEAD_CAPTURE_ACTIONS);
+    expect(unguardedExports(source, LEAD_CAPTURE_CATALOG)).toEqual([]);
+    const mutated = replaceExport(source, 'revokeBoothStaffTokenAction', (body) =>
+      body.replace(
+        /await requireEventPermission\("event:manage", \{ eventSlug: slug \}\);\n/,
+        '',
+      ),
+    );
+    assertParses(mutated);
+    const violations = unguardedExports(mutated, LEAD_CAPTURE_CATALOG);
+    expect(violations.join('\n')).toMatch(/revokeBoothStaffTokenAction/);
+    expect(violations.some((item) => item.startsWith('issueBoothStaffTokenAction'))).toBe(false);
+    const parsed = analyzeSource(LEAD_CAPTURE_ACTIONS, mutated);
+    expect(parsed.fatal).toEqual([]);
+    expect(parsed.violations.map((violation) => violation.function)).toContain(
+      'revokeBoothStaffTokenAction',
     );
   });
 
