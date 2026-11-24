@@ -11,7 +11,7 @@ import ts from 'typescript';
 import { publicSurface } from '../../scripts/check-data-subject-rights-split.mjs';
 
 /**
- * Public names of src/lib/data-subject-rights at merge-base 9b00d21f
+ * Public names of src/lib/data-subject-rights at the split base 9b00d21f
  * (the base file, read before the split). Order is source order.
  * The test re-reads that blob and fails if this list drifts from it.
  */
@@ -57,19 +57,14 @@ function sortedUnique(names: readonly string[], label: string): string[] {
   return sorted;
 }
 
+// The split (#368 / PR #372) was cut from this commit. It is pinned, not the
+// current merge-base: after the split merged, a later merge-base no longer has
+// src/lib/data-subject-rights.ts, which turned main red (2026-11-24). CI checks
+// out full history (ci.yml quality job, fetch-depth: 0), so the blob is reachable.
+const SPLIT_BASE_SHA = '9b00d21f8ccb1622334d1146b2f8059b45c7f120';
+
 function gitShowBaseSource(): { sha: string; text: string } {
-  let sha = '';
-  try {
-    sha = execFileSync('git', ['merge-base', 'HEAD', 'origin/main'], {
-      encoding: 'utf8',
-    }).trim();
-  } catch (error) {
-    const message = error instanceof Error ? error.message : String(error);
-    throw new Error(`git merge-base HEAD origin/main failed: ${message}`);
-  }
-  if (!/^[0-9a-f]{40}$/.test(sha)) {
-    throw new Error(`merge-base did not return a full sha: ${JSON.stringify(sha)}`);
-  }
+  const sha = SPLIT_BASE_SHA;
   let text = '';
   try {
     text = execFileSync('git', ['show', `${sha}:src/lib/data-subject-rights.ts`], {
