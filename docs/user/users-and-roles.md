@@ -95,8 +95,10 @@ email, search for the person and use **Make admin** on the right row.
   email when theirs is the only account that has verified it. Event roles are checked again when you confirm, so a role someone
   added after the page loaded is removed too. A role addressed to their email
   but linked to a different account is left in place, and so is an
-  invitation to an address more than one account has verified. The message
-  names each one; remove it from the event's Team page if it should go. Delete is also the
+  invitation to an address more than one account has verified, or one Delete
+  couldn't confirm still belongs to them (it checks again just before removing
+  invitations). The message names each one beside its address; remove it from
+  the event's Team page if it should go. Delete is also the
   quickest way to clear an invitation sent to a mistyped email. If an invitee
   signed in after the page loaded, that role is now linked to their account, so
   it is left in place and named in the message. Their sign-in account,

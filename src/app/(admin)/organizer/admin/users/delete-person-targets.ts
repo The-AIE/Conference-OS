@@ -15,20 +15,37 @@ export type DeleteMemberships = {
   linkedElsewhere: AccessMembership[];
   /** Invitations at an email more than one account has verified: reported, never removed. */
   sharedEmail: AccessMembership[];
+  /**
+   * Invitations at the account's email when the owner lookup didn't return
+   * this account (no owner, or only others): reported, never removed.
+   */
+  unconfirmedEmail: AccessMembership[];
 };
+
+type EmailOwnership = { email: string | null; owner: "only" | "shared" | "unconfirmed" };
+
+/** The account's verified primary email and whether it is the one account that verified it. */
+async function verifiedEmailOwnership(userId: string): Promise<EmailOwnership> {
+  const account = await getAccessAccount(userId);
+  const email = normalizeEmailAddress(account?.verifiedPrimaryEmail ?? null);
+  if (!email) return { email: null, owner: "unconfirmed" };
+  const owners = await findUserIdsWithVerifiedEmail(email);
+  if (owners.length === 1 && owners[0] === userId) return { email, owner: "only" };
+  return { email, owner: owners.length > 1 && owners.includes(userId) ? "shared" : "unconfirmed" };
+}
 
 /**
  * The event roles Delete removes, read from the database rather than trusted
  * from the page, so a role granted after the page loaded is removed too.
  *
  * For an account: rows carrying its user id, plus unlinked rows addressed to
- * its verified primary email. The email is read again here, just before the
- * first write, not taken from the read before the guards ran, so a changed
- * address can't select another person's invitation. Invitations are included
- * only when this account is the one account that has verified that address,
- * the rule the page groups by (groupAccess); otherwise they show on their own
- * row and are reported here. Throws when either read fails, so the caller
- * stops before writing.
+ * its verified primary email. The email is read here, after the guards ran,
+ * not taken from the page; recheckInvitationOwner reads it again after the
+ * account writes, just before the first invitation is removed. Invitations
+ * are included only when this account is the one account that has verified
+ * that address, the rule the page groups by (groupAccess); otherwise they
+ * show on their own row and are reported here. Throws when either read
+ * fails, so the caller stops before writing.
  *
  * For an invitation-only row: the unlinked rows addressed to the emails it
  * was shown with.
@@ -41,48 +58,77 @@ export async function currentDeleteMemberships(
   invitationKeys: Set<string>
 ): Promise<DeleteMemberships> {
   let emailKeys = invitationKeys;
-  const sharedKeys = new Set<string>();
+  const reported = new Map<string, "shared" | "unconfirmed">();
   if (userId !== null) {
     emailKeys = new Set<string>();
-    const account = await getAccessAccount(userId);
-    const ownEmail = normalizeEmailAddress(account?.verifiedPrimaryEmail ?? null);
-    if (ownEmail) {
-      const owners = await findUserIdsWithVerifiedEmail(ownEmail);
-      if (owners.length === 1 && owners[0] === userId) emailKeys.add(ownEmail);
-      else sharedKeys.add(ownEmail);
-    }
+    const { email, owner } = await verifiedEmailOwnership(userId);
+    if (email && owner === "only") emailKeys.add(email);
+    else if (email) reported.set(email, owner === "shared" ? "shared" : "unconfirmed");
   }
 
-  const found: DeleteMemberships = { targets: [], linkedElsewhere: [], sharedEmail: [] };
-  const emails = [...emailKeys, ...sharedKeys];
+  const found: DeleteMemberships = { targets: [], linkedElsewhere: [], sharedEmail: [], unconfirmedEmail: [] };
+  const emails = [...emailKeys, ...reported.keys()];
   for (const membership of await listActiveAccessMembershipsFor({ userId, emails })) {
     const key = accessEmailKey(membership.email);
     if (userId !== null && membership.userId === userId) found.targets.push(membership);
-    else if (!emailKeys.has(key) && !sharedKeys.has(key)) continue;
+    else if (!emailKeys.has(key) && !reported.has(key)) continue;
     else if (membership.userId !== null) found.linkedElsewhere.push(membership);
     else if (emailKeys.has(key)) found.targets.push(membership);
-    else found.sharedEmail.push(membership);
+    else if (reported.get(key) === "shared") found.sharedEmail.push(membership);
+    else found.unconfirmedEmail.push(membership);
   }
   return found;
 }
 
+/**
+ * Just before Delete removes an account's unlinked invitations (after the
+ * site-admin and MCP writes), confirm their address still belongs only to
+ * that account. An invitation whose address changed hands meanwhile moves
+ * from targets to the reported lists and is left in place; so does every
+ * unlinked one when the check itself can't be read. Rows linked by user id
+ * stay targets either way.
+ */
+export async function recheckInvitationOwner(userId: string, found: DeleteMemberships): Promise<void> {
+  const unlinked = found.targets.filter((membership) => membership.userId === null);
+  if (unlinked.length === 0) return;
+  let ownership: EmailOwnership;
+  try {
+    ownership = await verifiedEmailOwnership(userId);
+  } catch {
+    ownership = { email: null, owner: "unconfirmed" };
+  }
+  for (const membership of unlinked) {
+    const key = accessEmailKey(membership.email);
+    if (ownership.owner === "only" && key === ownership.email) continue;
+    found.targets.splice(found.targets.indexOf(membership), 1);
+    const shared = ownership.owner === "shared" && key === ownership.email;
+    (shared ? found.sharedEmail : found.unconfirmedEmail).push(membership);
+  }
+}
+
 /** " Left in place: …" for the roles Delete reported rather than removed, or "". */
-export function leftInPlaceNote({ linkedElsewhere, sharedEmail }: DeleteMemberships): string {
+export function leftInPlaceNote(
+  { linkedElsewhere, sharedEmail, unconfirmedEmail }: DeleteMemberships,
+  who = "this person"
+): string {
   const notes: string[] = [];
-  const roles = (list: AccessMembership[]) =>
-    list.map((membership) => `the ${membership.eventName} role`).join(", ");
   const one = (list: AccessMembership[], single: string, many: string) => (list.length === 1 ? single : many);
-  if (linkedElsewhere.length > 0) {
-    notes.push(
-      `${roles(linkedElsewhere)} addressed to ${linkedElsewhere[0].email}, which ${one(linkedElsewhere, "is", "are")} linked to another account`
-    );
-  }
-  if (sharedEmail.length > 0) {
-    notes.push(
-      `${roles(sharedEmail)} addressed to ${sharedEmail[0].email}, which more than one account has verified`
-    );
-  }
+  // One clause per address, so each role is listed beside its own address.
+  const byAddress = (list: AccessMembership[], why: (group: AccessMembership[]) => string) => {
+    const groups = new Map<string, AccessMembership[]>();
+    for (const membership of list) {
+      const key = accessEmailKey(membership.email);
+      groups.set(key, [...(groups.get(key) ?? []), membership]);
+    }
+    for (const group of groups.values()) {
+      const roles = group.map((membership) => `the ${membership.eventName} role`).join(", ");
+      notes.push(`${roles} addressed to ${group[0].email}, which ${why(group)}`);
+    }
+  };
+  byAddress(linkedElsewhere, (group) => `${one(group, "is", "are")} linked to another account`);
+  byAddress(sharedEmail, () => "more than one account has verified");
+  byAddress(unconfirmedEmail, () => `Delete couldn't confirm still belongs to ${who}`);
   if (notes.length === 0) return "";
-  const all = [...linkedElsewhere, ...sharedEmail];
+  const all = [...linkedElsewhere, ...sharedEmail, ...unconfirmedEmail];
   return ` Left in place: ${notes.join("; ")}; remove ${one(all, "it", "them")} from the event's Team page if ${one(all, "it", "they")} should go.`;
 }

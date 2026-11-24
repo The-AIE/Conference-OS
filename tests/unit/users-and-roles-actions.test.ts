@@ -782,10 +782,49 @@ describe("event team access from Users & roles", () => {
       select: { id: true, role: true, email: true },
     });
     expect(mocks.memberUpdateMany).toHaveBeenCalledWith({
-      where: { id: "mem_1", status: "ACTIVE" },
+      // The role it read is in the write, so the audit's previousRole is the
+      // role this write replaced.
+      where: { id: "mem_1", status: "ACTIVE", role: "REVIEWER" },
       data: { role: "OWNER" },
     });
     expect(auditActions()).toEqual(["EVENT_MEMBER_ROLE_CHANGED"]);
+  });
+
+  it("audits the role a role change actually replaced when it changed between the read and the write", async () => {
+    // CodeRabbit r4684411209: ADMIN when read, REVIEWER by the time of the
+    // write. The first write misses on the role, the row is re-read, and the
+    // audit records REVIEWER.
+    mocks.memberFindFirst
+      .mockResolvedValueOnce({ id: "mem_1", role: "ADMIN", email: "ada@example.com" })
+      .mockResolvedValueOnce({ id: "mem_1", role: "REVIEWER", email: "ada@example.com" });
+    mocks.memberUpdateMany.mockResolvedValueOnce({ count: 0 }).mockResolvedValueOnce({ count: 1 });
+
+    const result = await actions.changeEventRoleAction({
+      eventId: "evt_example_conf",
+      email: "ada@example.com",
+      role: "OWNER",
+    });
+
+    expect(result.success).toBe(true);
+    expect(mocks.memberUpdateMany.mock.calls.map(([arg]) => arg.where.role)).toEqual(["ADMIN", "REVIEWER"]);
+    expect(mocks.auditCreate.mock.calls[0][0].data.diff).toMatchObject({ previousRole: "REVIEWER", role: "OWNER" });
+  });
+
+  it("reports a role change on a row removed while it ran as no longer on the team", async () => {
+    mocks.memberFindFirst
+      .mockResolvedValueOnce({ id: "mem_1", role: "ADMIN", email: "ada@example.com" })
+      .mockResolvedValueOnce(null);
+    mocks.memberUpdateMany.mockResolvedValueOnce({ count: 0 });
+
+    const result = await actions.changeEventRoleAction({
+      eventId: "evt_example_conf",
+      email: "ada@example.com",
+      role: "OWNER",
+    });
+
+    expect(result).toEqual({ success: false, error: "That person is no longer on this event's team." });
+    expect(mocks.memberUpdateMany).toHaveBeenCalledTimes(1);
+    expect(auditActions()).toEqual([]);
   });
 
   it("changes the role on exactly the row the page showed, by id, and records its stored email", async () => {
@@ -857,7 +896,7 @@ describe("removing one event role", () => {
       })
     );
     expect(mocks.memberUpdateMany).toHaveBeenCalledWith({
-      where: { id: "mem_bobs", status: "ACTIVE" },
+      where: { id: "mem_bobs", status: "ACTIVE", role: "ADMIN" },
       data: { status: "REMOVED" },
     });
   });
@@ -1047,7 +1086,7 @@ describe("delete a person from Users & roles", () => {
     expect(mocks.memberUpdateMany).toHaveBeenCalledTimes(1);
     // The write repeats the owner check, so a row re-linked since the read stays.
     expect(mocks.memberUpdateMany).toHaveBeenCalledWith({
-      where: { id: BOB_ROLE.memberId, status: "ACTIVE", userId: "user_bob" },
+      where: { id: BOB_ROLE.memberId, status: "ACTIVE", role: "ADMIN", userId: "user_bob" },
       data: { status: "REMOVED" },
     });
     expect(auditActions()).toEqual([
@@ -1382,7 +1421,7 @@ describe("delete a person from Users & roles", () => {
     expect(result.success && result.message).toMatch(/1 event role/);
     expect(result.success && result.message).not.toMatch(/Left in place/);
     expect(mocks.memberUpdateMany).toHaveBeenCalledWith({
-      where: { id: invitation.memberId, status: "ACTIVE", OR: [{ userId: null }, { userId: "user_bob" }] },
+      where: { id: invitation.memberId, status: "ACTIVE", role: "ADMIN", OR: [{ userId: null }, { userId: "user_bob" }] },
       data: { status: "REMOVED" },
     });
   });
@@ -1607,10 +1646,11 @@ describe("delete a person from Users & roles", () => {
     const invite = activeMembership("evt_a", "jennifer@example.org", null);
     mocks.listActiveAccessMemberships.mockResolvedValue([invite]);
     // The helper's read sees the invitation unlinked; the invitee signs in
-    // before its guarded write, which then changes nothing.
+    // before its guarded write, which then changes nothing, and the re-read
+    // finds it linked to them.
     mocks.memberFindFirst
       .mockResolvedValueOnce({ id: invite.memberId, role: "ADMIN", email: "jennifer@example.org", userId: null })
-      .mockResolvedValueOnce({ status: "ACTIVE", userId: "user_jennifer" });
+      .mockResolvedValueOnce({ id: invite.memberId, role: "ADMIN", email: "jennifer@example.org", userId: "user_jennifer" });
     mocks.memberUpdateMany.mockResolvedValue({ count: 0 });
 
     const result = await actions.deletePersonAccessAction({
@@ -1621,9 +1661,10 @@ describe("delete a person from Users & roles", () => {
 
     expect(result).toMatchObject({ success: true });
     expect(mocks.memberUpdateMany).toHaveBeenCalledWith({
-      where: { id: invite.memberId, status: "ACTIVE", userId: null },
+      where: { id: invite.memberId, status: "ACTIVE", role: "ADMIN", userId: null },
       data: { status: "REMOVED" },
     });
+    expect(mocks.memberUpdateMany).toHaveBeenCalledTimes(1);
     expect(auditActions()).toEqual([]);
     expect(result.success && result.message).toMatch(/Left in place: the Event evt_a role addressed to jennifer@example\.org/);
   });
@@ -1631,16 +1672,162 @@ describe("delete a person from Users & roles", () => {
   it("stops when a guarded write changes nothing yet the row is still active under the expected owner", async () => {
     mocks.getAccessAccount.mockResolvedValue({ ...BOB, role: null, mcpAdmin: false });
     mocks.listActiveAccessMemberships.mockResolvedValue([BOB_ROLE]);
-    mocks.memberFindFirst
-      .mockResolvedValueOnce({ id: BOB_ROLE.memberId, role: "ADMIN", email: BOB_ROLE.email, userId: "user_bob" })
-      .mockResolvedValueOnce({ status: "ACTIVE", userId: "user_bob" });
+    // Every read sees the row active under Bob, yet every guarded write
+    // changes nothing (its role keeps changing under it).
+    mocks.memberFindFirst.mockImplementation(async ({ where }: { where: { status?: string } }) =>
+      where.status === "ACTIVE"
+        ? { id: BOB_ROLE.memberId, role: "ADMIN", email: BOB_ROLE.email, userId: "user_bob" }
+        : { status: "ACTIVE", userId: "user_bob" }
+    );
     mocks.memberUpdateMany.mockResolvedValue({ count: 0 });
 
     const result = await actions.deletePersonAccessAction({ userId: "user_bob", confirmed: true });
 
     expect(result.success).toBe(false);
     expect(result.success === false && result.error).toMatch(/Couldn't confirm the removal/);
+    // Bounded: three guarded attempts, then the unconfirmed report.
+    expect(mocks.memberUpdateMany).toHaveBeenCalledTimes(3);
     expect(auditActions()).toEqual(["MCP_ADMIN_DISABLED"]);
+  });
+
+  it("audits the role the removal actually removed when it changed between the read and the write", async () => {
+    // CodeRabbit r4684411192: ADMIN when read, REVIEWER by the time of the
+    // write. The role is in the write's predicate, so the first write misses,
+    // the row is re-read, and the second write removes REVIEWER.
+    mocks.getAccessAccount.mockResolvedValue({ ...BOB, role: null, mcpAdmin: false });
+    mocks.listActiveAccessMemberships.mockResolvedValue([BOB_ROLE]);
+    mocks.memberFindFirst
+      .mockResolvedValueOnce({ id: BOB_ROLE.memberId, role: "ADMIN", email: BOB_ROLE.email, userId: "user_bob" })
+      .mockResolvedValueOnce({ id: BOB_ROLE.memberId, role: "REVIEWER", email: BOB_ROLE.email, userId: "user_bob" });
+    mocks.memberUpdateMany.mockResolvedValueOnce({ count: 0 }).mockResolvedValueOnce({ count: 1 });
+
+    const result = await actions.deletePersonAccessAction({ userId: "user_bob", confirmed: true });
+
+    expect(result).toMatchObject({ success: true });
+    expect(mocks.memberUpdateMany.mock.calls.map(([arg]) => arg.where.role)).toEqual(["ADMIN", "REVIEWER"]);
+    const removal = mocks.auditCreate.mock.calls.find(([arg]) => arg.data.action === "EVENT_MEMBER_REMOVED");
+    expect(removal?.[0].data.diff).toMatchObject({ previousRole: "REVIEWER" });
+  });
+
+  it("leaves an invitation in place when its address changes hands during the account writes", async () => {
+    // CodeRabbit r4684411142: Bob owns bob@example.com when the targets are
+    // read; by the time the site-admin and MCP writes finish, another account
+    // has verified it too. The invitation is not removed, and says why.
+    let ownerReads = 0;
+    mocks.findUserIdsWithVerifiedEmail.mockImplementation(async () =>
+      ownerReads++ === 0 ? ["user_bob"] : ["user_bob", "user_twin"]
+    );
+    mocks.getAccessAccount.mockResolvedValue({ ...BOB, verifiedPrimaryEmail: "bob@example.com", role: null, mcpAdmin: false });
+    mocks.eventFindUnique.mockImplementation(async ({ where }: { where: { id: string } }) => ({
+      id: where.id,
+      name: `Event ${where.id}`,
+      slug: where.id,
+    }));
+    const linked = activeMembership("evt_a", "bob@example.com", "user_bob");
+    const invitation = activeMembership("evt_b", "bob@example.com", null);
+    mocks.listActiveAccessMemberships.mockResolvedValue([linked, invitation]);
+
+    const result = await actions.deletePersonAccessAction({ userId: "user_bob", confirmed: true });
+
+    expect(result).toMatchObject({ success: true });
+    expect(removedIds()).toEqual([linked.memberId]);
+    // The second ownership read ran after the MCP write.
+    expect(mocks.findUserIdsWithVerifiedEmail).toHaveBeenCalledTimes(2);
+    expect(mocks.setUserMcpAdmin.mock.invocationCallOrder[0]).toBeLessThan(
+      mocks.findUserIdsWithVerifiedEmail.mock.invocationCallOrder[1]
+    );
+    expect(result.success && result.message).toMatch(
+      /Left in place: the Event evt_b role addressed to bob@example\.com, which more than one account has verified/
+    );
+  });
+
+  it("leaves every unlinked invitation in place when the recheck can't be read", async () => {
+    let ownerReads = 0;
+    mocks.findUserIdsWithVerifiedEmail.mockImplementation(async () => {
+      if (ownerReads++ === 0) return ["user_bob"];
+      throw new Error("clerk 503");
+    });
+    mocks.getAccessAccount.mockResolvedValue({ ...BOB, verifiedPrimaryEmail: "bob@example.com", role: null, mcpAdmin: false });
+    const linked = activeMembership("evt_a", "bob@example.com", "user_bob");
+    const invitation = activeMembership("evt_b", "bob@example.com", null);
+    mocks.listActiveAccessMemberships.mockResolvedValue([linked, invitation]);
+
+    const result = await actions.deletePersonAccessAction({ userId: "user_bob", confirmed: true });
+
+    expect(result).toMatchObject({ success: true });
+    expect(removedIds()).toEqual([linked.memberId]);
+    expect(result.success && result.message).toMatch(/which Delete couldn't confirm still belongs to Bob/);
+  });
+
+  it("says it couldn't confirm the owner, not that the address is shared, when the lookup returns someone else", async () => {
+    // CodeRabbit r4684411155: the account read says bob@example.com, the
+    // owner lookup returns only Carol.
+    mocks.getAccessAccount.mockResolvedValue({ ...BOB, verifiedPrimaryEmail: "bob@example.com", role: null, mcpAdmin: false });
+    mocks.findUserIdsWithVerifiedEmail.mockResolvedValue(["user_carol"]);
+    mocks.eventFindUnique.mockImplementation(async ({ where }: { where: { id: string } }) => ({
+      id: where.id,
+      name: `Event ${where.id}`,
+      slug: where.id,
+    }));
+    const invitation = activeMembership("evt_b", "bob@example.com", null);
+    mocks.listActiveAccessMemberships.mockResolvedValue([invitation]);
+
+    const result = await actions.deletePersonAccessAction({ userId: "user_bob", confirmed: true });
+
+    expect(result).toMatchObject({ success: true });
+    expect(removedIds()).toEqual([]);
+    expect(result.success && result.message).toMatch(
+      /Left in place: the Event evt_b role addressed to bob@example\.com, which Delete couldn't confirm still belongs to Bob/
+    );
+    expect(result.success && result.message).not.toMatch(/more than one account/);
+  });
+
+  it("lists each role it left in place beside its own address", async () => {
+    // CodeRabbit r4684411167: an invitation-only row shown with two
+    // addresses, each with a role since linked to another account.
+    mocks.eventFindUnique.mockImplementation(async ({ where }: { where: { id: string } }) => ({
+      id: where.id,
+      name: `Event ${where.id}`,
+      slug: where.id,
+    }));
+    const atFirst = activeMembership("evt_a", "jo@example.org", "user_other");
+    const atSecond = activeMembership("evt_b", "jo@work.example.org", "user_other");
+    mocks.listActiveAccessMemberships.mockResolvedValue([atFirst, atSecond]);
+
+    const result = await actions.deletePersonAccessAction({
+      userId: null,
+      emails: ["jo@example.org", "jo@work.example.org"],
+      confirmed: true,
+    });
+
+    expect(result).toMatchObject({ success: true });
+    expect(result.success && result.message).toMatch(
+      /Left in place: the Event evt_a role addressed to jo@example\.org, which is linked to another account; the Event evt_b role addressed to jo@work\.example\.org, which is linked to another account;/
+    );
+  });
+
+  it("validates the request with Zod before reading anything", async () => {
+    // Codex r4684713466. Unconfirmed (or no request) is refused as
+    // unconfirmed; a malformed person is refused as no person.
+    const refusals = await Promise.all([
+      actions.deletePersonAccessAction(undefined as never),
+      actions.deletePersonAccessAction({ userId: "user_bob", confirmed: "yes" as never }),
+      actions.deletePersonAccessAction({ userId: "bad id!", confirmed: true }),
+      actions.deletePersonAccessAction({ userId: null, emails: ["   "], confirmed: true }),
+      actions.deletePersonAccessAction({ userId: null, emails: "jo@example.org" as never, confirmed: true }),
+      actions.deletePersonAccessAction({ userId: null, emails: [`${"a".repeat(320)}@example.org`], confirmed: true }),
+    ]);
+    expect(refusals).toEqual([
+      { success: false, error: "Confirm this change first." },
+      { success: false, error: "Confirm this change first." },
+      { success: false, error: "Choose a person first." },
+      { success: false, error: "Choose a person first." },
+      { success: false, error: "Choose a person first." },
+      { success: false, error: "Choose a person first." },
+    ]);
+    expect(mocks.getAccessAccount).not.toHaveBeenCalled();
+    expect(mocks.listActiveAccessMemberships).not.toHaveBeenCalled();
+    expect(mocks.memberUpdateMany).not.toHaveBeenCalled();
   });
 
   it("accepts an invitation row whose many case variants collapse to one address", async () => {

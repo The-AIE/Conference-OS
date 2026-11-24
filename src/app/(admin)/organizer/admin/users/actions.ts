@@ -31,7 +31,6 @@ import {
 } from "@/lib/mcp-admin-users";
 import {
   ACCESS_EVENT_ROLE_LABELS,
-  accessEmailKey,
   SITE_ADMIN_ROLE,
   isAccessEventRole,
   lastSiteAdminRevocationError,
@@ -44,7 +43,13 @@ import {
 } from "@/lib/access-directory";
 import { SITE_ACCESS_SNAPSHOT_MAX_AGE_MS } from "@/lib/access-directory-snapshot";
 import { revokeSiteAdminSerialized } from "./site-admin-revocation";
-import { currentDeleteMemberships, leftInPlaceNote, type DeleteMemberships } from "./delete-person-targets";
+import {
+  currentDeleteMemberships,
+  leftInPlaceNote,
+  recheckInvitationOwner,
+  type DeleteMemberships,
+} from "./delete-person-targets";
+import { parseDeletePersonInput, USER_ID_SHAPE } from "./delete-person-input";
 import { invalidateSiteAccessCache, searchAccessDirectory } from "@/lib/access-directory-server";
 import {
   addEventTeamMember,
@@ -61,7 +66,6 @@ export type SearchAccessResult =
   | { success: false; error: string };
 
 const USERS_AND_ROLES_PATH = "/organizer/admin/users";
-const USER_ID_SHAPE = /^[A-Za-z0-9_-]{1,128}$/;
 const NEEDS_ACCOUNT_FOR_SITE_ADMIN =
   "They need to sign in once with this email before they can be a site admin.";
 
@@ -502,27 +506,6 @@ async function removeMembershipWithAudit(
   return result;
 }
 
-/** Cap on distinct addresses one delete of an invitation-only row may name. */
-const DELETE_EMAIL_LIMIT = 50;
-/** Cap on raw entries, before they collapse to keys. */
-const DELETE_EMAIL_INPUT_LIMIT = 500;
-
-/**
- * The addresses an invitation-only row (no account) was shown with, as the
- * keys the page groups by (the page sends those keys). Which roles to remove
- * is read from the database. Bounded twice: raw entries, then distinct keys,
- * so case variants of one address count once.
- */
-function parseInvitationEmails(value: unknown): Set<string> | null {
-  if (!Array.isArray(value) || value.length > DELETE_EMAIL_INPUT_LIMIT) return null;
-  const keys = new Set<string>();
-  for (const item of value) {
-    if (typeof item !== "string" || item.trim().length === 0) return null;
-    keys.add(accessEmailKey(item));
-  }
-  return keys.size > DELETE_EMAIL_LIMIT ? null : keys;
-}
-
 function pluralize(count: number, one: string, many: string): string {
   return `${count} ${count === 1 ? one : many}`;
 }
@@ -548,21 +531,14 @@ export async function deletePersonAccessAction(input: {
   await requireSiteAdmin(); // the listed gate first (#355); a non-admin is sent away
   const actor = await authorizeSiteAdmin();
   if (!actor) return forbidden();
-  if (input?.confirmed !== true) return failure("Confirm this change first.");
-
-  const rawUserId = input.userId ?? null;
-  if (rawUserId !== null && (typeof rawUserId !== "string" || !USER_ID_SHAPE.test(rawUserId))) {
-    return failure("Choose a person first.");
+  // Zod at the boundary (delete-person-input.ts). An account's roles are
+  // found from its user id and verified email; the emails identify only an
+  // invitation-only row.
+  const parsed = parseDeletePersonInput(input);
+  if (!parsed.ok) {
+    return failure(parsed.error === "unconfirmed" ? "Confirm this change first." : "Choose a person first.");
   }
-  const userId = rawUserId;
-  // An account's roles are found from its user id and verified email; the
-  // emails identify only an invitation-only row.
-  let invitationKeys = new Set<string>();
-  if (!userId) {
-    const parsed = parseInvitationEmails(input.emails);
-    if (!parsed || parsed.size === 0) return failure("Choose a person first.");
-    invitationKeys = parsed;
-  }
+  const { userId, invitationKeys } = parsed.request;
 
   // Without a known actor the self check can't run, so refuse rather than
   // delete on behalf of nobody.
@@ -668,6 +644,10 @@ export async function deletePersonAccessAction(input: {
     }
   }
 
+  // The account writes above took time: confirm the address still selects
+  // only this account's invitations before removing any of them.
+  if (userId) await recheckInvitationOwner(userId, found);
+
   let removedRoles = 0;
   for (const membership of targets) {
     let result: Awaited<ReturnType<typeof removeEventTeamMember>>;
@@ -720,7 +700,7 @@ export async function deletePersonAccessAction(input: {
   }
 
   afterWrite(touchedPaths);
-  const leftNote = leftInPlaceNote(found);
+  const leftNote = leftInPlaceNote(found, who);
   if (done.length === 0) {
     // The MCP clear always writes, so don't claim the access was already off.
     const mcp = account ? " MCP access is off." : "";
