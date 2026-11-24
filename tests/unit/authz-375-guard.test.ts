@@ -74,12 +74,13 @@ const ADMIN = 'src/app/(admin)/organizer/admin';
 const VENUES = 'src/app/(admin)/organizer/venues';
 const REVIEWS = 'src/app/(admin)/organizer/reviews';
 const BUGS = 'src/app/(admin)/organizer/bug-reports';
+const ORG = 'src/app/(admin)/organizer/organization';
 
 /**
  * Site-wide trees this PR ports. `events/[slug]` is part 4 and is absent.
  * Grows one tree at a time.
  */
-const TREES = [ADMIN, VENUES, REVIEWS, BUGS];
+const TREES = [ADMIN, VENUES, REVIEWS, BUGS, ORG];
 
 /**
  * Files whose `requireAdmin()` calls this PR replaced. Every exported
@@ -107,6 +108,8 @@ const PORTED_FILES = [
   `${REVIEWS}/page.tsx`,
   `${BUGS}/actions.ts`,
   `${BUGS}/page.tsx`,
+  `${ORG}/actions.ts`,
+  `${ORG}/page.tsx`,
 ];
 
 /**
@@ -116,6 +119,7 @@ const PORTED_FILES = [
 const VENUES_ACTIONS = `${VENUES}/actions.ts`;
 const REVIEWS_ACTIONS = `${REVIEWS}/actions.ts`;
 const BUGS_ACTIONS = `${BUGS}/actions.ts`;
+const ORG_ACTIONS = `${ORG}/actions.ts`;
 
 /**
  * Exports that never called `requireAdmin()`. The checker does not follow
@@ -312,7 +316,7 @@ function serverActionFiles(): string[] {
 
 describe('authz part 5 guard position (#375)', () => {
   test('scan roots are the site-wide trees and never events/[slug]', () => {
-    expect(TREES).toEqual([ADMIN, VENUES, REVIEWS, BUGS]);
+    expect(TREES).toEqual([ADMIN, VENUES, REVIEWS, BUGS, ORG]);
     const files = treeFiles();
     expect(files.length).toBeGreaterThan(0);
     for (const rel of files) {
@@ -583,5 +587,19 @@ export async function saveThing() {
     expect(result.violations.map((item) => item.function)).toContain('exportBugReportsAction');
     expect(result.violations.some((item) => item.function === 'updateBugReportStatusAction')).toBe(false);
     expect(result.violations.some((item) => item.function === 'sendBugReportToGitHubAction')).toBe(false);
+  });
+
+  test('dropping the guard from saveOrganization names that export', () => {
+    const source = read(ORG_ACTIONS);
+    expect(unguardedExports(source, ORG_ACTIONS)).toEqual([]);
+    const mutated = replaceExport(source, 'saveOrganization', (body) =>
+      body.replace(/await requireSiteAdmin\(\);\n/, ''),
+    );
+    assertParses(mutated);
+    const violations = unguardedExports(mutated, ORG_ACTIONS);
+    expect(violations.join('\n')).toMatch(/saveOrganization/);
+    const result = analyzeSource(ORG_ACTIONS, mutated);
+    expect(result.fatal).toEqual([]);
+    expect(result.violations.map((item) => item.function)).toEqual(['saveOrganization']);
   });
 });
