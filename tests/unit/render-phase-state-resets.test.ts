@@ -126,4 +126,18 @@ describe('QA mode cookie store', () => {
     expect(listener).toHaveBeenCalledTimes(2);
     clearQaModeClient();
   });
+
+  it('sets and clears a custom cookie name, leaving the default cookie alone', () => {
+    const listener = vi.fn();
+    const unsubscribe = subscribeQaModeClient(listener);
+
+    setQaModeClient('custom-qa');
+    expect(isQaModeCookieActive(readCookie('custom-qa'))).toBe(true);
+    expect(isQaModeCookieActive(readCookie(QA_MODE_COOKIE))).toBe(false);
+
+    clearQaModeClient('custom-qa');
+    expect(isQaModeCookieActive(readCookie('custom-qa'))).toBe(false);
+    expect(listener).toHaveBeenCalledTimes(2);
+    unsubscribe();
+  });
 });

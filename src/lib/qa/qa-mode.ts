@@ -42,6 +42,8 @@ export function isQaModeCookieActive(
 export type QaModeCookieOptions = {
   /** When true, appends `; Secure` (HTTPS only). */
   secure?: boolean;
+  /** Cookie name; defaults to {@link QA_MODE_COOKIE}. */
+  name?: string;
 };
 
 /** Whether a hostname should receive Secure QA cookies. */
@@ -65,7 +67,7 @@ export function buildQaModeCookieWrite(
 ): string {
   const secureSuffix = options?.secure ? '; Secure' : '';
   const base = `path=/; max-age=${QA_MODE_COOKIE_MAX_AGE_SEC}; samesite=lax${secureSuffix}`;
-  return `${QA_MODE_COOKIE}=${QA_MODE_COOKIE_VALUE}; ${base}`;
+  return `${options?.name ?? QA_MODE_COOKIE}=${QA_MODE_COOKIE_VALUE}; ${base}`;
 }
 
 /** Build Set-Cookie string that clears QA mode (max-age=0). */
@@ -74,7 +76,7 @@ export function buildQaModeCookieClear(
 ): string {
   const secureSuffix = options?.secure ? '; Secure' : '';
   const base = `path=/; max-age=0; samesite=lax${secureSuffix}`;
-  return `${QA_MODE_COOKIE}=; ${base}`;
+  return `${options?.name ?? QA_MODE_COOKIE}=; ${base}`;
 }
 
 /**
@@ -115,20 +117,22 @@ function notifyQaModeListeners(): void {
   for (const listener of qaModeListeners) listener();
 }
 
-/** Client-side: set QA mode cookie. */
-export function setQaModeClient(): void {
+/** Client-side: set the QA mode cookie (`name` defaults to QA_MODE_COOKIE). */
+export function setQaModeClient(name: string = QA_MODE_COOKIE): void {
   if (typeof document === 'undefined') return;
   document.cookie = buildQaModeCookieWrite({
     secure: shouldSecureQaModeCookie(),
+    name,
   });
   notifyQaModeListeners();
 }
 
-/** Client-side: clear QA mode cookie. */
-export function clearQaModeClient(): void {
+/** Client-side: clear the QA mode cookie (`name` defaults to QA_MODE_COOKIE). */
+export function clearQaModeClient(name: string = QA_MODE_COOKIE): void {
   if (typeof document === 'undefined') return;
   document.cookie = buildQaModeCookieClear({
     secure: shouldSecureQaModeCookie(),
+    name,
   });
   notifyQaModeListeners();
 }

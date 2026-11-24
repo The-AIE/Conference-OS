@@ -284,9 +284,9 @@ function QaWalkthroughPanelInner({
       queryTruthy &&
       isQaModeQueryParamAllowed(isProductionAuthEnvironment())
     ) {
-      setQaModeClient();
+      setQaModeClient(cookieName);
     }
-  }, [pathname, searchParams]);
+  }, [pathname, searchParams, cookieName]);
 
   useEffect(() => {
     const syncHash = () => setHash(window.location.hash);
@@ -405,9 +405,9 @@ function QaWalkthroughPanelInner({
   const handleExit = useCallback(() => {
     clearSuccessTimer();
     feedbackRequestRef.current += 1;
-    clearQaModeClient();
+    clearQaModeClient(cookieName);
     setOpen(false);
-  }, [clearSuccessTimer]);
+  }, [clearSuccessTimer, cookieName]);
 
   const markDone = useCallback(
     (pageKey: string) => {
