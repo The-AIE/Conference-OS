@@ -34,9 +34,11 @@ const ESP = 'src/app/(admin)/organizer/events/[slug]/esp';
 const ESP_ACTIONS = `${ESP}/actions.ts`;
 const ESP_CFP = `${ESP}/actions/cfp-submission-tags.ts`;
 const ESP_PAGE = `${ESP}/page.tsx`;
+const SEGMENTS = 'src/app/(admin)/organizer/events/[slug]/segments';
+const SEGMENTS_ACTIONS = `${SEGMENTS}/actions.ts`;
 
 /** Trees this part has ported. Part 3 is never added. */
-const TREES = [VIRTUAL, ESP];
+const TREES = [VIRTUAL, ESP, SEGMENTS];
 
 const SESSION_REF =
   /await requireEventPermission\(\s*'event:manage'\s*,\s*\{\s*resource:\s*'session'\s*,\s*id:\s*sessionId\s*\}\s*\)/;
@@ -53,6 +55,20 @@ const ESP_UNDERSCORE_SLUG_CATCH =
   /await requireEventPermission\(\s*"event:manage"\s*,\s*\{\s*eventSlug:\s*_eventSlug\s*\}\s*\)\.catch\(\(\)\s*=>\s*null\)/;
 const ESP_PAGE_GUARD =
   /await requireEventPermission\(\s*"event:manage"\s*,\s*\{\s*eventSlug:\s*params\.slug\s*\}\s*\)/;
+const DEMO_WRITE_FIRST = /await demoWriteRejection\(slug\)/;
+const SEGMENT_READ_FIRST = /await authorizeSegmentRead\(slug\)/;
+
+/**
+ * A RegExp must match the export body and its first await (the guard runs
+ * first). A record matches `body` anywhere in the export and `first` on the
+ * first await, for a guard that stays after an existing demo check.
+ */
+type GuardRecord = RegExp | { first: RegExp; body: RegExp };
+
+function asGuardRecord(pattern: GuardRecord): { first: RegExp; body: RegExp } {
+  if (pattern instanceof RegExp) return { first: pattern, body: pattern };
+  return pattern;
+}
 
 const VIRTUAL_CATALOG: Record<string, RegExp> = {
   createVirtualSession: SESSION_REF,
@@ -81,11 +97,21 @@ const ESP_CATALOG: Record<string, RegExp> = {
   saveBeehiivCfpSubmissionTagsAction: ESP_EVENT_SLUG_CATCH,
 };
 
-const CATALOGS: Record<string, Record<string, RegExp>> = {
+const SEGMENTS_CATALOG: Record<string, GuardRecord> = {
+  createSegmentAction: { first: DEMO_WRITE_FIRST, body: EVENT_ID_BINDING },
+  updateSegmentAction: { first: DEMO_WRITE_FIRST, body: EVENT_SLUG_PARAM },
+  deleteSegmentAction: { first: DEMO_WRITE_FIRST, body: EVENT_SLUG_PARAM },
+  pushSegmentToCrmAction: { first: DEMO_WRITE_FIRST, body: EVENT_SLUG_PARAM },
+  previewSegmentCountAction: { first: SEGMENT_READ_FIRST, body: SEGMENT_READ_FIRST },
+  querySegmentMatchesAction: { first: SEGMENT_READ_FIRST, body: SEGMENT_READ_FIRST },
+};
+
+const CATALOGS: Record<string, Record<string, GuardRecord>> = {
   [VIRTUAL_ACTIONS]: VIRTUAL_CATALOG,
   [VIRTUAL_CSV]: VIRTUAL_CATALOG,
   [ESP_ACTIONS]: ESP_CATALOG,
   [ESP_CFP]: ESP_CATALOG,
+  [SEGMENTS_ACTIONS]: SEGMENTS_CATALOG,
 };
 
 type Fn = { name: string; body: string };
@@ -190,7 +216,7 @@ function assertParses(source: string): void {
  * first await. A non-empty list names the export. Throws when the source
  * cannot be split — "cannot evaluate" is not "guarded".
  */
-function unguardedExports(source: string, catalog: Record<string, RegExp>): string[] {
+function unguardedExports(source: string, catalog: Record<string, GuardRecord>): string[] {
   const fns = exportedFunctionBodies(source);
   if (fns.length === 0) {
     throw new Error('no exported functions — cannot evaluate the guard');
@@ -203,8 +229,9 @@ function unguardedExports(source: string, catalog: Record<string, RegExp>): stri
       violations.push(`${fn.name}: no expected guard`);
       continue;
     }
-    if (!pattern.test(fn.body)) {
-      violations.push(`${fn.name}: missing ${pattern}`);
+    const record = asGuardRecord(pattern);
+    if (!record.body.test(fn.body)) {
+      violations.push(`${fn.name}: missing ${record.body}`);
       continue;
     }
     const statement = firstAwaitStatement(functionBody(fn.body));
@@ -212,8 +239,8 @@ function unguardedExports(source: string, catalog: Record<string, RegExp>): stri
       violations.push(`${fn.name}: no await — guard cannot be shown to run first`);
       continue;
     }
-    if (!pattern.test(statement)) {
-      violations.push(`${fn.name}: first await is not the guard (${statement.trim()})`);
+    if (!record.first.test(statement)) {
+      violations.push(`${fn.name}: first await is not ${record.first} (${statement.trim()})`);
     }
   }
   return violations;
@@ -426,7 +453,7 @@ const VIRTUAL_CALLS: Array<{
 
 describe('authz part 4 guard position (#370)', () => {
   test('scan roots are the ported part-4 prefixes and never part 3', () => {
-    expect(TREES).toEqual([VIRTUAL, ESP]);
+    expect(TREES).toEqual([VIRTUAL, ESP, SEGMENTS]);
     const files = TREES.flatMap(walk);
     expect(files.length).toBeGreaterThan(0);
     for (const rel of files) {
@@ -543,6 +570,38 @@ describe('authz part 4 guard position (#370)', () => {
     expect(violations.some((item) => item.startsWith('saveBeehiivSignupRoutingAction'))).toBe(
       false,
     );
+  });
+
+  test('authorizeSegmentRead checks demo access before the event slug ref', () => {
+    const source = read(SEGMENTS_ACTIONS);
+    const start = source.indexOf('async function authorizeSegmentRead');
+    if (start < 0) throw new Error('authorizeSegmentRead missing — cannot evaluate');
+    const next = source.indexOf('\nasync function ', start + 1);
+    if (next < 0) throw new Error('authorizeSegmentRead end missing — cannot evaluate');
+    const body = source.slice(start, next);
+    const demoAt = body.indexOf('await requireAdminOrDemoEvent(slug)');
+    const returnAt = body.indexOf('if (access.readOnly) return;');
+    const permAt = body.indexOf("requireEventPermission('event:manage', { eventSlug: slug })");
+    expect(demoAt).toBeGreaterThanOrEqual(0);
+    expect(returnAt).toBeGreaterThan(demoAt);
+    expect(permAt).toBeGreaterThan(returnAt);
+    expect(firstAwaitStatement(body)).toMatch(/await requireAdminOrDemoEvent\(slug\)/);
+  });
+
+  test('dropping the guard from updateSegmentAction names that export', () => {
+    const source = read(SEGMENTS_ACTIONS);
+    expect(unguardedExports(source, SEGMENTS_CATALOG)).toEqual([]);
+    const mutated = replaceExport(source, 'updateSegmentAction', (body) =>
+      body.replace(
+        /await requireEventPermission\('event:manage', \{ eventSlug: slug \}\);\n/,
+        '',
+      ),
+    );
+    assertParses(mutated);
+    const violations = unguardedExports(mutated, SEGMENTS_CATALOG);
+    expect(violations.join('\n')).toMatch(/updateSegmentAction/);
+    expect(violations.some((item) => item.startsWith('createSegmentAction'))).toBe(false);
+    expect(violations.some((item) => item.startsWith('deleteSegmentAction'))).toBe(false);
   });
 
   test('dropping catch-to-null from bulkSyncAction names that export', () => {
