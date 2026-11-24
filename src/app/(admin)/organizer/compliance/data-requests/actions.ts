@@ -5,7 +5,7 @@
  */
 
 import { revalidatePath } from 'next/cache';
-import { requireAdmin } from '@/lib/auth';
+import { requireSiteAdmin } from '@/lib/event-permission';
 import { prisma } from '@/lib/db';
 import {
   eraseDataSubject,
@@ -43,7 +43,7 @@ export async function exportDataSubjectAction(
   subjectEmailRaw: string
 ): Promise<ExportActionResult> {
   try {
-    const clerkUserId = await requireAdmin();
+    const clerkUserId = await requireSiteAdmin();
     const subjectEmail = normalizeSubjectEmail(subjectEmailRaw);
     if (!isValidSubjectEmail(subjectEmail)) {
       return { success: false, error: 'Enter a valid email address.' };
@@ -81,7 +81,7 @@ export async function eraseDataSubjectAction(
   confirmPhrase: string
 ): Promise<EraseActionResult> {
   try {
-    const clerkUserId = await requireAdmin();
+    const clerkUserId = await requireSiteAdmin();
     const subjectEmail = normalizeSubjectEmail(subjectEmailRaw);
     if (!isValidSubjectEmail(subjectEmail)) {
       return { success: false, error: 'Enter a valid email address.' };

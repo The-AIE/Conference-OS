@@ -75,12 +75,13 @@ const VENUES = 'src/app/(admin)/organizer/venues';
 const REVIEWS = 'src/app/(admin)/organizer/reviews';
 const BUGS = 'src/app/(admin)/organizer/bug-reports';
 const ORG = 'src/app/(admin)/organizer/organization';
+const COMPLIANCE = 'src/app/(admin)/organizer/compliance';
 
 /**
  * Site-wide trees this PR ports. `events/[slug]` is part 4 and is absent.
  * Grows one tree at a time.
  */
-const TREES = [ADMIN, VENUES, REVIEWS, BUGS, ORG];
+const TREES = [ADMIN, VENUES, REVIEWS, BUGS, ORG, COMPLIANCE];
 
 /**
  * Files whose `requireAdmin()` calls this PR replaced. Every exported
@@ -110,6 +111,8 @@ const PORTED_FILES = [
   `${BUGS}/page.tsx`,
   `${ORG}/actions.ts`,
   `${ORG}/page.tsx`,
+  `${COMPLIANCE}/data-requests/actions.ts`,
+  `${COMPLIANCE}/data-requests/page.tsx`,
 ];
 
 /**
@@ -120,6 +123,7 @@ const VENUES_ACTIONS = `${VENUES}/actions.ts`;
 const REVIEWS_ACTIONS = `${REVIEWS}/actions.ts`;
 const BUGS_ACTIONS = `${BUGS}/actions.ts`;
 const ORG_ACTIONS = `${ORG}/actions.ts`;
+const COMPLIANCE_ACTIONS = `${COMPLIANCE}/data-requests/actions.ts`;
 
 /**
  * Exports that never called `requireAdmin()`. The checker does not follow
@@ -316,7 +320,7 @@ function serverActionFiles(): string[] {
 
 describe('authz part 5 guard position (#375)', () => {
   test('scan roots are the site-wide trees and never events/[slug]', () => {
-    expect(TREES).toEqual([ADMIN, VENUES, REVIEWS, BUGS, ORG]);
+    expect(TREES).toEqual([ADMIN, VENUES, REVIEWS, BUGS, ORG, COMPLIANCE]);
     const files = treeFiles();
     expect(files.length).toBeGreaterThan(0);
     for (const rel of files) {
@@ -601,5 +605,21 @@ export async function saveThing() {
     const result = analyzeSource(ORG_ACTIONS, mutated);
     expect(result.fatal).toEqual([]);
     expect(result.violations.map((item) => item.function)).toEqual(['saveOrganization']);
+  });
+
+  test('dropping the guard from eraseDataSubjectAction names that export', () => {
+    const source = read(COMPLIANCE_ACTIONS);
+    expect(unguardedExports(source, COMPLIANCE_ACTIONS)).toEqual([]);
+    const mutated = replaceExport(source, 'eraseDataSubjectAction', (body) =>
+      body.replace(/const clerkUserId = await requireSiteAdmin\(\);\n/, ''),
+    );
+    assertParses(mutated);
+    const violations = unguardedExports(mutated, COMPLIANCE_ACTIONS);
+    expect(violations.join('\n')).toMatch(/eraseDataSubjectAction/);
+    expect(violations.some((item) => item.startsWith('exportDataSubjectAction'))).toBe(false);
+    const result = analyzeSource(COMPLIANCE_ACTIONS, mutated);
+    expect(result.fatal).toEqual([]);
+    expect(result.violations.map((item) => item.function)).toContain('eraseDataSubjectAction');
+    expect(result.violations.some((item) => item.function === 'exportDataSubjectAction')).toBe(false);
   });
 });
