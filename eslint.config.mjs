@@ -56,6 +56,31 @@ const eslintConfig = defineConfig([
       "@typescript-eslint/await-thenable": "error",
       // Structured logger is the only console.* path in app code (#1322).
       "no-console": "error",
+      // #348: requireAdmin stays the implementation existing mocks stub.
+      // New call sites name the site or the event. Warn, not error — the
+      // other ~300 call sites move in later phases, and a warning does
+      // not fail `eslint .`.
+      "no-restricted-syntax": [
+        "warn",
+        {
+          selector: "CallExpression[callee.name='requireAdmin']",
+          message:
+            "Use requireSiteAdmin() or requireEventPermission() from @/lib/event-permission. requireAdmin() is deprecated (#348).",
+        },
+      ],
+      "no-restricted-imports": [
+        "warn",
+        {
+          paths: [
+            {
+              name: "@/lib/auth",
+              importNames: ["requireAdmin"],
+              message:
+                "Import requireSiteAdmin or requireEventPermission from @/lib/event-permission. requireAdmin is deprecated (#348).",
+            },
+          ],
+        },
+      ],
       // Noise under Next / vitest / dynamic import()
       "@typescript-eslint/no-require-imports": "off",
       "@typescript-eslint/ban-ts-comment": [
@@ -117,6 +142,14 @@ const eslintConfig = defineConfig([
       "@typescript-eslint/no-unused-vars": "off",
       "no-unused-vars": "off",
       "no-console": "off",
+    },
+  },
+  // #348: this module is the delegation. It must call requireAdmin.
+  {
+    files: ["src/lib/event-permission.ts"],
+    rules: {
+      "no-restricted-syntax": "off",
+      "no-restricted-imports": "off",
     },
   },
   globalIgnores([

@@ -4,7 +4,7 @@
  * Copyright (c) 2026 Mark R. Hinkle
  * SPDX-License-Identifier: AGPL-3.0-or-later
  */
-import { requireAdmin } from "@/lib/auth";
+import { requireEventPermission } from "@/lib/event-permission";
 import { prisma } from "@/lib/db";
 import { revalidatePath } from "next/cache";
 import { normalizeExternalTicketUrl } from "@/lib/external-ticket";
@@ -28,7 +28,7 @@ export async function createTicketType(
     espTagId: string | null;
   }
 ) {
-  await requireAdmin();
+  await requireEventPermission("event:manage", { eventId });
 
   const roleFields = resolveTicketRoleFields({
     roleKind: data.roleKind,
@@ -83,7 +83,7 @@ export async function updateTicketType(
     espTagId: string | null;
   }>
 ) {
-  await requireAdmin();
+  await requireEventPermission("event:manage", { resource: "ticketType", id: ticketTypeId });
 
   const roleFields =
     data.roleKind !== undefined || data.isVendor !== undefined
@@ -111,7 +111,7 @@ export async function updateTicketType(
 }
 
 export async function deleteTicketType(ticketTypeId: string) {
-  await requireAdmin();
+  await requireEventPermission("event:manage", { resource: "ticketType", id: ticketTypeId });
 
   const ticketType = await prisma.ticketType.delete({
     where: { id: ticketTypeId },
@@ -137,7 +137,7 @@ export async function updateEventTicketConfig(
     ticketTransferCutoffAt?: Date | null;
   }
 ) {
-  await requireAdmin();
+  await requireEventPermission("event:manage", { eventId });
 
   let externalTicketUrl: string | null;
   try {

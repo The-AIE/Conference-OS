@@ -5,7 +5,7 @@
 export const dynamic = 'force-dynamic';
 
 import Link from 'next/link';
-import { requireAdmin } from '@/lib/auth';
+import { requireSiteAdmin } from '@/lib/event-permission';
 import {
   loadRecentNotFoundSpikes,
   loadTopNotFoundHits,
@@ -47,7 +47,7 @@ async function loadHealthSnapshot(days: number) {
 }
 
 export default async function OrganizerHealthPage({ searchParams }: PageProps) {
-  await requireAdmin();
+  await requireSiteAdmin();
   const params = await searchParams;
   const days = resolveDays(first(params?.days));
   const { top404s, spikes, failures, lastRun } = await loadHealthSnapshot(days);

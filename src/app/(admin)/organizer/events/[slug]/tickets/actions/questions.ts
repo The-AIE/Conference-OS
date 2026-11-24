@@ -5,7 +5,7 @@
  * SPDX-License-Identifier: AGPL-3.0-or-later
  */
 import { prisma } from "@/lib/db";
-import { requireAdmin } from "@/lib/auth";
+import { requireEventPermission } from "@/lib/event-permission";
 import type { RegistrationQuestionType } from "@prisma/client";
 import { log } from "./_shared";
 
@@ -26,7 +26,7 @@ interface SaveRegistrationQuestionInput {
 
 export async function saveRegistrationQuestion(input: SaveRegistrationQuestionInput) {
   try {
-    await requireAdmin();
+    await requireEventPermission('event:manage', { eventId: input.eventId });
     const label = input.label.trim();
     if (!label || label.length > 200) return { error: 'Question label must be 1–200 characters' };
     if (!Number.isInteger(input.displayOrder) || input.displayOrder < 0) {
@@ -101,7 +101,7 @@ export async function saveRegistrationQuestion(input: SaveRegistrationQuestionIn
 
 export async function archiveRegistrationQuestion(id: string, eventId: string) {
   try {
-    await requireAdmin();
+    await requireEventPermission('event:manage', { eventId });
     const result = await prisma.registrationQuestion.updateMany({
       where: { id, eventId },
       data: { active: false },

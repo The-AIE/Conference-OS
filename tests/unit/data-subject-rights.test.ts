@@ -400,6 +400,168 @@ function createMockDb(seed: {
       (row) => typeof row.profileId === 'string' && ids.includes(row.profileId)
     );
   };
+  // An unreadable `where` throws. Matching nothing would look like a
+  // successful no-op and hide a predicate the mock does not implement.
+  const rejectUnreadWhere = (model: string, shape: string): never => {
+    throw new Error(`${model}: unrecognized ${shape}`);
+  };
+  const orClauses = (where: unknown, model: string): Row[] => {
+    if (
+      !where ||
+      typeof where !== 'object' ||
+      !Array.isArray((where as { OR?: unknown }).OR)
+    ) {
+      return rejectUnreadWhere(model, 'where');
+    }
+    return ((where as { OR: unknown[] }).OR).map((clause) => {
+      if (!clause || typeof clause !== 'object') {
+        return rejectUnreadWhere(model, 'where');
+      }
+      return clause as Row;
+    });
+  };
+  const equalsValue = (clause: Row, key: string): string | undefined => {
+    const field = clause[key];
+    if (!field || typeof field !== 'object' || !('equals' in field)) {
+      return undefined;
+    }
+    return String((field as { equals: unknown }).equals);
+  };
+  const inValues = (clause: Row, key: string): string[] | undefined => {
+    const field = clause[key];
+    if (!field || typeof field !== 'object' || !('in' in field)) {
+      return undefined;
+    }
+    const raw = (field as { in?: unknown }).in;
+    if (!Array.isArray(raw)) return rejectUnreadWhere(key, 'in');
+    return raw.map((value) => String(value));
+  };
+  const emailEquals = (rowValue: unknown, candidate: string) =>
+    typeof rowValue === 'string' &&
+    rowValue.toLowerCase() === candidate.toLowerCase();
+  const filterOrRows = (
+    rows: Row[],
+    where: unknown,
+    model: string,
+    accept: (row: Row, clause: Row) => boolean
+  ) => {
+    const clauses = orClauses(where, model);
+    return rows.filter((row) =>
+      clauses.some((clause) => {
+        const keys = Object.keys(clause);
+        if (keys.length !== 1) return rejectUnreadWhere(model, 'where');
+        return accept(row, clause);
+      })
+    );
+  };
+  const filterVirtualRows = (rows: Row[], where: unknown) =>
+    filterOrRows(rows, where, 'virtualRegistration.findMany', (row, clause) => {
+      const email = equalsValue(clause, 'email');
+      if (email !== undefined && Object.keys(clause)[0] === 'email') {
+        return emailEquals(row.email, email);
+      }
+      const regIds = inValues(clause, 'registrationId');
+      if (regIds && Object.keys(clause)[0] === 'registrationId') {
+        return (
+          typeof row.registrationId === 'string' &&
+          regIds.includes(row.registrationId)
+        );
+      }
+      return rejectUnreadWhere('virtualRegistration.findMany', 'where');
+    });
+  const filterCfpRows = (rows: Row[], where: unknown) =>
+    filterOrRows(rows, where, 'cfpSubmission.findMany', (row, clause) => {
+      const email = equalsValue(clause, 'email');
+      if (email !== undefined && Object.keys(clause)[0] === 'email') {
+        return emailEquals(row.email, email);
+      }
+      const clerks = inValues(clause, 'clerkUserId');
+      if (clerks && Object.keys(clause)[0] === 'clerkUserId') {
+        return (
+          typeof row.clerkUserId === 'string' && clerks.includes(row.clerkUserId)
+        );
+      }
+      return rejectUnreadWhere('cfpSubmission.findMany', 'where');
+    });
+  const filterSpeakerRows = (rows: Row[], where: unknown) =>
+    filterOrRows(rows, where, 'speakerComm.findMany', (row, clause) => {
+      if (Object.keys(clause)[0] !== 'recipientEmail') {
+        return rejectUnreadWhere('speakerComm.findMany', 'where');
+      }
+      const email = equalsValue(clause, 'recipientEmail');
+      if (email === undefined) {
+        return rejectUnreadWhere('speakerComm.findMany', 'where');
+      }
+      return emailEquals(row.recipientEmail, email);
+    });
+  const idsFromUpdateManyWhere = (where: unknown, model: string): string[] => {
+    if (!where || typeof where !== 'object') {
+      return rejectUnreadWhere(model, 'where');
+    }
+    const id = (where as { id?: unknown }).id;
+    if (
+      !id ||
+      typeof id !== 'object' ||
+      !Array.isArray((id as { in?: unknown }).in)
+    ) {
+      return rejectUnreadWhere(model, 'where');
+    }
+    return ((id as { in: unknown[] }).in).map((value) => String(value));
+  };
+  const applyUpdateMany = (
+    rows: Row[],
+    where: unknown,
+    data: Row,
+    model: string
+  ) => {
+    const ids = new Set(idsFromUpdateManyWhere(where, model));
+    let count = 0;
+    for (let index = 0; index < rows.length; index += 1) {
+      const id = rows[index]?.id;
+      if (typeof id === 'string' && ids.has(id)) {
+        rows[index] = { ...rows[index], ...data };
+        count += 1;
+      }
+    }
+    return { count };
+  };
+  const registrationIdsFromAnswerWhere = (where: unknown): string[] => {
+    if (!where || typeof where !== 'object') {
+      return rejectUnreadWhere('registrationAnswer.updateMany', 'where');
+    }
+    const field = (where as { registrationId?: unknown }).registrationId;
+    if (typeof field === 'string') return [field];
+    if (
+      field &&
+      typeof field === 'object' &&
+      Array.isArray((field as { in?: unknown }).in)
+    ) {
+      return ((field as { in: unknown[] }).in).map((value) => String(value));
+    }
+    return rejectUnreadWhere('registrationAnswer.updateMany', 'where');
+  };
+  const applyAnswerRedaction = (
+    regs: typeof registrations,
+    where: unknown,
+    data: Row
+  ) => {
+    const ids = new Set(registrationIdsFromAnswerWhere(where));
+    let count = 0;
+    for (const reg of regs) {
+      if (
+        typeof reg.id === 'string' &&
+        ids.has(reg.id) &&
+        Array.isArray(reg.answers)
+      ) {
+        reg.answers = reg.answers.map((answer) => ({
+          ...answer,
+          ...data,
+        })) as typeof reg.answers;
+        count += reg.answers.length;
+      }
+    }
+    return { count };
+  };
 
   const db = {
     registration: {
@@ -439,31 +601,13 @@ function createMockDb(seed: {
           return registrations[idx];
         }
       ),
+      updateMany: vi.fn(async ({ where, data }: { where: unknown; data: Row }) =>
+        applyUpdateMany(registrations, where, data, 'registration.updateMany')
+      ),
     },
     registrationAnswer: {
-      updateMany: vi.fn(
-        async ({
-          where,
-          data,
-        }: {
-          where: { registrationId: string };
-          data: Record<string, unknown>;
-        }) => {
-          let count = 0;
-          for (const reg of registrations) {
-            if (
-              reg.id === where.registrationId &&
-              Array.isArray(reg.answers)
-            ) {
-              reg.answers = reg.answers.map((answer) => ({
-                ...answer,
-                ...data,
-              })) as typeof reg.answers;
-              count += reg.answers.length;
-            }
-          }
-          return { count };
-        }
+      updateMany: vi.fn(async ({ where, data }: { where: unknown; data: Row }) =>
+        applyAnswerRedaction(registrations, where, data)
       ),
     },
     scholarshipApplication: {
@@ -486,14 +630,19 @@ function createMockDb(seed: {
           return scholarships[idx];
         }
       ),
+      updateMany: vi.fn(async ({ where, data }: { where: unknown; data: Row }) =>
+        applyUpdateMany(
+          scholarships,
+          where,
+          data,
+          'scholarshipApplication.updateMany'
+        )
+      ),
     },
     virtualRegistration: {
-      findMany: vi.fn(async ({ where }: { where?: unknown }) => {
-        const emails = extractEmailCandidates(where);
-        return virtuals.filter((r) =>
-          matchesEmailInsensitive(r.email as string, emails)
-        );
-      }),
+      findMany: vi.fn(async ({ where }: { where?: unknown } = {}) =>
+        filterVirtualRows(virtuals, where)
+      ),
       update: vi.fn(
         async ({
           where,
@@ -506,6 +655,9 @@ function createMockDb(seed: {
           if (idx >= 0) virtuals[idx] = { ...virtuals[idx], ...data };
           return virtuals[idx];
         }
+      ),
+      updateMany: vi.fn(async ({ where, data }: { where: unknown; data: Row }) =>
+        applyUpdateMany(virtuals, where, data, 'virtualRegistration.updateMany')
       ),
     },
     ticketOrder: {
@@ -530,6 +682,9 @@ function createMockDb(seed: {
           return orders[idx];
         }
       ),
+      updateMany: vi.fn(async ({ where, data }: { where: unknown; data: Row }) =>
+        applyUpdateMany(orders, where, data, 'ticketOrder.updateMany')
+      ),
     },
     groupSeat: {
       findMany: vi.fn(async ({ where }: { where?: unknown } = {}) =>
@@ -544,19 +699,33 @@ function createMockDb(seed: {
           data: Record<string, unknown>;
         }) => updateById(seats, where.id, data)
       ),
+      updateMany: vi.fn(async ({ where, data }: { where: unknown; data: Row }) =>
+        applyUpdateMany(seats, where, data, 'groupSeat.updateMany')
+      ),
     },
     cfpSubmission: {
-      findMany: vi.fn(async ({ where }: { where?: unknown }) => {
-        const emails = extractEmailCandidates(where);
-        return cfps.filter((r) =>
-          matchesEmailInsensitive(r.email as string, emails)
-        );
-      }),
-      update: vi.fn(async () => ({})),
+      findMany: vi.fn(async ({ where }: { where?: unknown } = {}) =>
+        filterCfpRows(cfps, where)
+      ),
+      update: vi.fn(
+        async ({ where, data }: { where: { id: string }; data: Row }) =>
+          updateById(cfps, where.id, data)
+      ),
+      updateMany: vi.fn(async ({ where, data }: { where: unknown; data: Row }) =>
+        applyUpdateMany(cfps, where, data, 'cfpSubmission.updateMany')
+      ),
     },
     speakerComm: {
-      findMany: vi.fn(async () => comms),
-      update: vi.fn(async () => ({})),
+      findMany: vi.fn(async ({ where }: { where?: unknown } = {}) =>
+        filterSpeakerRows(comms, where)
+      ),
+      update: vi.fn(
+        async ({ where, data }: { where: { id: string }; data: Row }) =>
+          updateById(comms, where.id, data)
+      ),
+      updateMany: vi.fn(async ({ where, data }: { where: unknown; data: Row }) =>
+        applyUpdateMany(comms, where, data, 'speakerComm.updateMany')
+      ),
     },
     volunteerProfile: {
       findMany: vi.fn(async ({ where }: { where?: unknown } = {}) =>
@@ -574,6 +743,14 @@ function createMockDb(seed: {
       update: vi.fn(
         async ({ where, data }: { where: { id: string }; data: Row }) =>
           updateById(volunteerGrants, where.id, data)
+      ),
+      updateMany: vi.fn(async ({ where, data }: { where: unknown; data: Row }) =>
+        applyUpdateMany(
+          volunteerGrants,
+          where,
+          data,
+          'volunteerBenefitGrant.updateMany'
+        )
       ),
     },
     volunteerWaiverAcceptance: {
@@ -662,52 +839,72 @@ function createMockDb(seed: {
             touch(key);
             return updateById(table, where.id, data);
           });
+        const wrapUpdateMany = (key: string, table: Row[]) =>
+          vi.fn(async ({ where, data }: { where: unknown; data: Row }) => {
+            touch(key);
+            return applyUpdateMany(table, where, data, key);
+          });
         const tx = {
           ...db,
           registration: {
             findMany: db.registration.findMany,
             update: wrapUpdate('registration.update', t.registrations),
+            updateMany: wrapUpdateMany(
+              'registration.updateMany',
+              t.registrations
+            ),
           },
           registrationAnswer: {
             updateMany: vi.fn(
-              async ({ where, data }: { where: { registrationId: string }; data: Row }) => {
+              async ({ where, data }: { where: unknown; data: Row }) => {
                 touch('registrationAnswer.updateMany');
-                let count = 0;
-                for (const reg of t.registrations) {
-                  if (reg.id === where.registrationId && Array.isArray(reg.answers)) {
-                    reg.answers = reg.answers.map((a) => ({ ...a, ...data })) as typeof reg.answers;
-                    count += reg.answers.length;
-                  }
-                }
-                return { count };
+                return applyAnswerRedaction(t.registrations, where, data);
               }
             ),
           },
           scholarshipApplication: {
             findMany: db.scholarshipApplication.findMany,
             update: wrapUpdate('scholarshipApplication.update', t.scholarships),
+            updateMany: wrapUpdateMany(
+              'scholarshipApplication.updateMany',
+              t.scholarships
+            ),
           },
           virtualRegistration: {
-            findMany: db.virtualRegistration.findMany,
+            findMany: vi.fn(async ({ where }: { where?: unknown } = {}) =>
+              filterVirtualRows(t.virtuals, where)
+            ),
             update: wrapUpdate('virtualRegistration.update', t.virtuals),
+            updateMany: wrapUpdateMany(
+              'virtualRegistration.updateMany',
+              t.virtuals
+            ),
           },
           ticketOrder: {
             findMany: db.ticketOrder.findMany,
             update: wrapUpdate('ticketOrder.update', t.orders),
+            updateMany: wrapUpdateMany('ticketOrder.updateMany', t.orders),
           },
           groupSeat: {
             findMany: vi.fn(async ({ where }: { where?: unknown } = {}) =>
               filterSeats(t.seats, where)
             ),
             update: wrapUpdate('groupSeat.update', t.seats),
+            updateMany: wrapUpdateMany('groupSeat.updateMany', t.seats),
           },
           cfpSubmission: {
-            findMany: db.cfpSubmission.findMany,
+            findMany: vi.fn(async ({ where }: { where?: unknown } = {}) =>
+              filterCfpRows(t.cfps, where)
+            ),
             update: wrapUpdate('cfpSubmission.update', t.cfps),
+            updateMany: wrapUpdateMany('cfpSubmission.updateMany', t.cfps),
           },
           speakerComm: {
-            findMany: db.speakerComm.findMany,
+            findMany: vi.fn(async ({ where }: { where?: unknown } = {}) =>
+              filterSpeakerRows(t.comms, where)
+            ),
             update: wrapUpdate('speakerComm.update', t.comms),
+            updateMany: wrapUpdateMany('speakerComm.updateMany', t.comms),
           },
           volunteerProfile: {
             findMany: vi.fn(async ({ where }: { where?: unknown } = {}) =>
@@ -721,6 +918,10 @@ function createMockDb(seed: {
             ),
             update: wrapUpdate(
               'volunteerBenefitGrant.update',
+              t.volunteerGrants
+            ),
+            updateMany: wrapUpdateMany(
+              'volunteerBenefitGrant.updateMany',
               t.volunteerGrants
             ),
           },
@@ -770,8 +971,11 @@ function createMockDb(seed: {
       requests,
       audits,
       scholarships,
+      virtuals,
       orders,
       seats,
+      cfps,
+      comms,
       volunteerProfiles,
       volunteerGrants,
       volunteerAcceptances,
@@ -788,8 +992,11 @@ function createMockDb(seed: {
         requests: Array<Record<string, unknown>>;
         audits: Array<Record<string, unknown>>;
         scholarships: Array<Record<string, unknown>>;
+        virtuals: Array<Record<string, unknown>>;
         orders: Array<Record<string, unknown>>;
         seats: Array<Record<string, unknown>>;
+        cfps: Array<Record<string, unknown>>;
+        comms: Array<Record<string, unknown>>;
         volunteerProfiles: Array<Record<string, unknown>>;
         volunteerGrants: Array<Record<string, unknown>>;
         volunteerAcceptances: Array<Record<string, unknown>>;
@@ -819,6 +1026,176 @@ function assertTxOnlyWrites(
     ).toBe(0);
   }
 }
+
+describe('erasure prisma mock', () => {
+  const cfpWhere = {
+    OR: [
+      { email: { equals: 'ada@example.com', mode: 'insensitive' as const } },
+      { clerkUserId: { in: ['user_ada'] } },
+    ],
+  };
+  const speakerWhere = {
+    OR: [
+      {
+        recipientEmail: {
+          equals: 'ada@example.com',
+          mode: 'insensitive' as const,
+        },
+      },
+    ],
+  };
+
+  function seeded() {
+    return createMockDb({
+      cfps: [
+        {
+          id: 'cfp_ada',
+          email: 'ada@example.com',
+          firstName: 'Ada',
+          clerkUserId: 'user_ada',
+        },
+        {
+          id: 'cfp_clerk',
+          email: 'speaker@example.com',
+          firstName: 'Speaker',
+          clerkUserId: 'user_ada',
+        },
+        {
+          id: 'cfp_other',
+          email: 'grace@example.com',
+          firstName: 'Grace',
+          clerkUserId: 'user_grace',
+        },
+      ],
+      comms: [
+        {
+          id: 'comm_ada',
+          recipientEmail: 'Ada@Example.com',
+          recipientName: 'Ada',
+          body: 'secret',
+          subject: 'Hello',
+        },
+        {
+          id: 'comm_other',
+          recipientEmail: 'grace@example.com',
+          recipientName: 'Grace',
+          body: 'other',
+          subject: 'Hi',
+        },
+      ],
+      virtuals: [
+        {
+          id: 'virt_linked',
+          email: 'work@other.com',
+          firstName: 'Work',
+          registrationId: 'reg_subject',
+        },
+        {
+          id: 'virt_other',
+          email: 'grace@example.com',
+          firstName: 'Grace',
+          registrationId: 'reg_other',
+        },
+      ],
+    });
+  }
+
+  it('applies CFP, speaker, and virtual findMany filters and rejects an unreadable where', async () => {
+    const db = seeded();
+    const cfps = await db.cfpSubmission.findMany({ where: cfpWhere });
+    expect(cfps.map((row) => row.id).sort()).toEqual(['cfp_ada', 'cfp_clerk']);
+    const comms = await db.speakerComm.findMany({ where: speakerWhere });
+    expect(comms.map((row) => row.id)).toEqual(['comm_ada']);
+    const virtuals = await db.virtualRegistration.findMany({
+      where: {
+        OR: [{ registrationId: { in: ['reg_subject'] } }],
+      },
+    });
+    expect(virtuals.map((row) => row.id)).toEqual(['virt_linked']);
+
+    await expect(
+      db.speakerComm.findMany({ where: {} as never })
+    ).rejects.toThrow(/unrecognized where/);
+    await expect(
+      db.cfpSubmission.findMany({
+        where: { OR: [{ bio: { equals: 'x' } }] } as never,
+      })
+    ).rejects.toThrow(/unrecognized where/);
+    expect(db._state.comms.find((row) => row.id === 'comm_other')?.body).toBe(
+      'other'
+    );
+    expect(db._state.cfps.find((row) => row.id === 'cfp_other')?.firstName).toBe(
+      'Grace'
+    );
+  });
+
+  it('mutates CFP and speaker rows from update and updateMany and returns the matched count', async () => {
+    const db = seeded();
+    await db.cfpSubmission.update({
+      where: { id: 'cfp_ada' },
+      data: { bio: 'outer' },
+    });
+    expect(db._state.cfps.find((row) => row.id === 'cfp_ada')?.bio).toBe('outer');
+
+    await db.$transaction(async (tx) => {
+      const found = await tx.speakerComm.findMany({ where: speakerWhere });
+      expect(found.map((row) => row.id)).toEqual(['comm_ada']);
+      const written = await tx.cfpSubmission.updateMany({
+        where: { id: { in: ['cfp_ada', 'cfp_missing', 'cfp_ada'] } },
+        data: { firstName: REDACTED_NAME },
+      });
+      // Duplicate and missing ids do not inflate the count.
+      expect(written.count).toBe(1);
+      const speakerWritten = await tx.speakerComm.updateMany({
+        where: { id: { in: ['comm_ada'] } },
+        data: { recipientName: REDACTED_NAME, body: '[redacted]' },
+      });
+      expect(speakerWritten.count).toBe(1);
+    });
+
+    expect(db._state.cfps.find((row) => row.id === 'cfp_ada')?.firstName).toBe(
+      REDACTED_NAME
+    );
+    expect(db._state.cfps.find((row) => row.id === 'cfp_other')?.firstName).toBe(
+      'Grace'
+    );
+    expect(
+      db._state.comms.find((row) => row.id === 'comm_ada')?.recipientName
+    ).toBe(REDACTED_NAME);
+    expect(db._state.comms.find((row) => row.id === 'comm_ada')?.body).toBe(
+      '[redacted]'
+    );
+    expect(db._state.comms.find((row) => row.id === 'comm_other')?.body).toBe(
+      'other'
+    );
+
+    await expect(
+      db.cfpSubmission.updateMany({
+        where: { email: 'ada@example.com' } as never,
+        data: { firstName: 'Nope' },
+      })
+    ).rejects.toThrow(/unrecognized where/);
+    expect(db._state.cfps.find((row) => row.id === 'cfp_clerk')?.firstName).toBe(
+      'Speaker'
+    );
+  });
+
+  it('rolls back a transaction when a later findMany where cannot be evaluated', async () => {
+    const db = seeded();
+    await expect(
+      db.$transaction(async (tx) => {
+        await tx.cfpSubmission.updateMany({
+          where: { id: { in: ['cfp_ada'] } },
+          data: { firstName: 'Touched' },
+        });
+        await tx.speakerComm.findMany({ where: { notAWhere: true } as never });
+      })
+    ).rejects.toThrow(/unrecognized where/);
+    expect(db._state.cfps.find((row) => row.id === 'cfp_ada')?.firstName).toBe(
+      'Ada'
+    );
+  });
+});
 
 describe('data-subject pure helpers', () => {
   it('normalizes and hashes email deterministically for anonymization', () => {
@@ -1056,11 +1433,11 @@ describe('eraseDataSubject', () => {
     expect(audit.actorId).toBe('admin_1');
 
     assertTxOnlyWrites(db, [
-      ['registration', 'update'],
+      ['registration', 'updateMany'],
       ['registrationAnswer', 'updateMany'],
-      ['scholarshipApplication', 'update'],
-      ['ticketOrder', 'update'],
-      ['groupSeat', 'update'],
+      ['scholarshipApplication', 'updateMany'],
+      ['ticketOrder', 'updateMany'],
+      ['groupSeat', 'updateMany'],
       ['dataSubjectRequest', 'update'],
       ['auditLog', 'create'],
     ]);
@@ -1157,7 +1534,7 @@ describe('eraseDataSubject', () => {
     expect(completedOnTx).toHaveLength(1);
     expect(completedOnOuter).toHaveLength(0);
     assertTxOnlyWrites(db, [
-      ['registration', 'update'],
+      ['registration', 'updateMany'],
       ['registrationAnswer', 'updateMany'],
       ['dataSubjectRequest', 'update'],
       ['auditLog', 'create'],
@@ -1276,7 +1653,7 @@ describe('eraseDataSubject crash-resume (#1725)', () => {
     let registrationRedactedWhenScholarshipThrew: boolean | undefined;
     let outerUnchangedWhenScholarshipThrew: boolean | undefined;
     db._throwNext(
-      'scholarshipApplication.update',
+      'scholarshipApplication.updateMany',
       new Error('simulated mid-transaction crash'),
       (txTables) => {
         const live = txTables.registrations.find((r) => r.id === 'reg_subject');
@@ -1785,8 +2162,10 @@ describe('volunteer data-subject coverage', () => {
     expect(db._state.requests[0]?.notes).toBe(VOLUNTEER_WAIVER_ERASURE_MANUAL_REVIEW_ERROR);
     expect(db._state.audits).toHaveLength(0);
     expect(db._lastTx?.registration.update.mock.calls).toHaveLength(0);
+    expect(db._lastTx?.registration.updateMany.mock.calls).toHaveLength(0);
     expect(db._lastTx?.volunteerProfile.update.mock.calls).toHaveLength(0);
     expect(db._lastTx?.volunteerBenefitGrant.update.mock.calls).toHaveLength(0);
+    expect(db._lastTx?.volunteerBenefitGrant.updateMany.mock.calls).toHaveLength(0);
 
     const exported = await exportDataSubject(db, {
       subjectEmail: 'ada@example.com',
@@ -2068,6 +2447,1261 @@ describe('volunteer data-subject coverage', () => {
     const siblingRow = db._state.volunteerProfiles.find((row) => row.id === 'vp_sibling')!;
     expect(siblingRow.name).toBe('Still Live Sibling');
     expect(siblingRow.email).toBe(sibling);
+  });
+});
+
+const SUBJECT_WRITE_MODELS = [
+  'registration',
+  'registrationAnswer',
+  'scholarshipApplication',
+  'virtualRegistration',
+  'ticketOrder',
+  'groupSeat',
+  'cfpSubmission',
+  'speakerComm',
+  'volunteerProfile',
+  'volunteerBenefitGrant',
+] as const;
+
+function subjectDataWriteCalls(
+  db: ReturnType<typeof createMockDb>
+): number {
+  const tx = db._lastTx;
+  if (!tx) return 0;
+  let calls = 0;
+  for (const model of SUBJECT_WRITE_MODELS) {
+    for (const method of ['update', 'updateMany'] as const) {
+      calls += tx[model]?.[method]?.mock.calls.length ?? 0;
+    }
+  }
+  return calls;
+}
+
+function cloneSubjectRows(db: ReturnType<typeof createMockDb>) {
+  return structuredClone({
+    registrations: db._state.registrations,
+    scholarships: db._state.scholarships,
+    virtuals: db._state.virtuals,
+    orders: db._state.orders,
+    seats: db._state.seats,
+    cfps: db._state.cfps,
+    comms: db._state.comms,
+    volunteerProfiles: db._state.volunteerProfiles,
+    volunteerGrants: db._state.volunteerGrants,
+  });
+}
+
+describe('eraseDataSubject mixed-subject oracle', () => {
+  function mixedDb() {
+    const adaErased = anonymizeEmail('ada@example.com');
+    const digest = adaErased.slice('erased+'.length, adaErased.indexOf('@'));
+    const mixedCaseErased = `Erased+${digest.toUpperCase()}@erased.invalid`;
+    const db = createMockDb({
+      registrations: [
+        makeReg({
+          id: 'reg_ada',
+          clerkUserId: 'user_ada',
+          answers: [
+            {
+              id: 'ans_ada',
+              registrationId: 'reg_ada',
+              questionId: 'q_1',
+              value: 'allergy',
+            },
+          ],
+        }),
+        makeReg({
+          id: 'reg_case',
+          email: 'ADA@example.com',
+          clerkUserId: 'user_ada',
+          answers: [
+            {
+              id: 'ans_case',
+              registrationId: 'reg_case',
+              questionId: 'q_1',
+              value: 'CASE',
+            },
+          ],
+        }),
+        makeReg({
+          id: 'reg_work',
+          email: 'work@other.com',
+          firstName: 'Work',
+          lastName: 'Box',
+          clerkUserId: 'user_ada',
+          answers: [
+            {
+              id: 'ans_work',
+              registrationId: 'reg_work',
+              questionId: 'q_1',
+              value: 'work-secret',
+            },
+          ],
+        }),
+        makeReg({
+          id: 'reg_done',
+          email: adaErased,
+          firstName: REDACTED_NAME,
+          lastName: REDACTED_NAME,
+          phone: null,
+          emailVerifyTokenHash: null,
+          phoneVerifyCodeHash: null,
+          transferTokenHash: null,
+          clerkUserId: 'user_ada',
+          organization: 'Keep Done Org',
+          answers: [
+            {
+              id: 'ans_done',
+              registrationId: 'reg_done',
+              questionId: 'q_1',
+              value: 'leave-me',
+            },
+          ],
+        }),
+        makeReg({
+          id: 'reg_grace',
+          email: 'grace@example.com',
+          firstName: 'Grace',
+          lastName: 'Hopper',
+          clerkUserId: 'user_grace',
+          phone: '+15559999',
+          answers: [
+            {
+              id: 'ans_grace',
+              registrationId: 'reg_grace',
+              questionId: 'q_1',
+              value: 'grace-secret',
+            },
+          ],
+        }),
+      ],
+      scholarships: [
+        makeScholarship({ id: 'sch_ada' }),
+        makeScholarship({
+          id: 'sch_mixed',
+          email: mixedCaseErased,
+          firstName: 'Still',
+          lastName: 'Visible',
+          phone: '+1999',
+          organization: 'Old Org',
+        }),
+        makeScholarship({
+          id: 'sch_done',
+          email: adaErased,
+          firstName: REDACTED_NAME,
+          lastName: REDACTED_NAME,
+          phone: null,
+          organization: 'keep-org',
+        }),
+        makeScholarship({
+          id: 'sch_grace',
+          email: 'grace@example.com',
+          firstName: 'Grace',
+          organization: 'Navy',
+        }),
+      ],
+      virtuals: [
+        {
+          id: 'virt_ada',
+          email: 'ada@example.com',
+          firstName: 'Ada',
+          lastName: 'Lovelace',
+          organization: 'Analytical Engines',
+          registrationId: 'reg_ada',
+          eventId: 'evt_1',
+        },
+        {
+          id: 'virt_linked',
+          email: 'work@other.com',
+          firstName: 'Work',
+          lastName: 'Box',
+          organization: 'Elsewhere',
+          registrationId: 'reg_ada',
+          eventId: 'evt_1',
+        },
+        {
+          id: 'virt_done',
+          email: adaErased,
+          firstName: REDACTED_NAME,
+          lastName: REDACTED_NAME,
+          organization: 'stay-org',
+          registrationId: 'reg_done',
+          eventId: 'evt_1',
+        },
+        {
+          id: 'virt_grace',
+          email: 'grace@example.com',
+          firstName: 'Grace',
+          lastName: 'Hopper',
+          organization: 'Navy',
+          registrationId: 'reg_grace',
+          eventId: 'evt_1',
+        },
+      ],
+      orders: [
+        {
+          id: 'ord_company',
+          purchaserEmail: 'ada@example.com',
+          purchaserFirstName: 'Ada',
+          purchaserLastName: 'Lovelace',
+          billingEmail: 'ada@example.com',
+          billingContactName: 'Ada Lovelace',
+          billingCompany: 'Analytical Engines',
+          billingAddress: '1 Street',
+          taxId: 'TAX-1',
+          amountCents: 25000,
+          currency: 'usd',
+          paymentStatus: 'PAID',
+        },
+        {
+          id: 'ord_blank_company',
+          purchaserEmail: 'ada@example.com',
+          purchaserFirstName: 'Ada',
+          purchaserLastName: 'Lovelace',
+          billingEmail: 'ada@example.com',
+          billingContactName: 'Ada',
+          billingCompany: '',
+          billingAddress: '2 Street',
+          taxId: 'TAX-2',
+          amountCents: 100,
+        },
+        {
+          id: 'ord_null_company',
+          purchaserEmail: 'ada@example.com',
+          purchaserFirstName: 'Ada',
+          purchaserLastName: 'Lovelace',
+          billingEmail: 'ada@example.com',
+          billingContactName: 'Ada',
+          billingCompany: null,
+          billingAddress: '3 Street',
+          taxId: 'TAX-3',
+          amountCents: 200,
+        },
+        {
+          id: 'ord_split',
+          purchaserEmail: 'ada@example.com',
+          purchaserFirstName: 'Ada',
+          purchaserLastName: 'Lovelace',
+          billingEmail: 'finance@corp.com',
+          billingContactName: 'Finance',
+          billingCompany: 'Finance Co',
+          billingAddress: '4 Street',
+          taxId: 'TAX-4',
+          amountCents: 300,
+        },
+        {
+          id: 'ord_done',
+          purchaserEmail: adaErased,
+          purchaserFirstName: REDACTED_NAME,
+          purchaserLastName: REDACTED_NAME,
+          billingEmail: adaErased,
+          billingContactName: REDACTED_NAME,
+          billingCompany: 'Already',
+          billingAddress: 'old address',
+          taxId: 'KEEP-TAX',
+          amountCents: 400,
+        },
+        {
+          id: 'ord_grace',
+          purchaserEmail: 'grace@example.com',
+          purchaserFirstName: 'Grace',
+          purchaserLastName: 'Hopper',
+          billingEmail: 'grace@example.com',
+          billingContactName: 'Grace',
+          billingCompany: 'Navy',
+          billingAddress: '5 Street',
+          taxId: 'TAX-G',
+          amountCents: 500,
+        },
+      ],
+      seats: [
+        {
+          id: 'seat_ada',
+          registrationId: 'reg_ada',
+          inviteEmail: 'ada@example.com',
+          claimToken: 'claim_ada',
+        },
+        {
+          id: 'seat_guest',
+          registrationId: 'reg_ada',
+          inviteEmail: 'guest@example.com',
+          claimToken: 'claim_guest',
+        },
+        {
+          id: 'seat_null',
+          registrationId: 'reg_ada',
+          inviteEmail: null,
+          claimToken: 'claim_null',
+        },
+        {
+          id: 'seat_done',
+          registrationId: 'reg_done',
+          inviteEmail: adaErased,
+          claimToken: 'claim_done',
+        },
+        {
+          id: 'seat_grace',
+          registrationId: 'reg_grace',
+          inviteEmail: 'grace@example.com',
+          claimToken: 'claim_grace',
+        },
+      ],
+      cfps: [
+        {
+          id: 'cfp_ada',
+          email: 'ada@example.com',
+          firstName: 'Ada',
+          lastName: 'Lovelace',
+          clerkUserId: 'user_ada',
+          bio: 'bio',
+          photoUrl: 'http://photo',
+          organization: 'Analytical Engines',
+          jobTitle: 'Mathematician',
+          linkedinUrl: 'https://linkedin.com/in/ada',
+          xHandle: '@ada',
+          youtubeUrl: 'https://youtube.com/ada',
+          websiteUrl: 'https://ada.example',
+          speakerNotes: 'notes',
+          travelDetails: 'train',
+          avNeeds: 'mic',
+          shirtSize: 'M',
+          eventId: 'evt_1',
+        },
+        {
+          id: 'cfp_clerk',
+          email: 'speaker@example.com',
+          firstName: 'Speaker',
+          lastName: 'Person',
+          clerkUserId: 'user_ada',
+          bio: 'talk',
+          photoUrl: 'http://speaker',
+          organization: 'Stage',
+          jobTitle: 'Host',
+          eventId: 'evt_1',
+        },
+        {
+          id: 'cfp_done',
+          email: adaErased,
+          firstName: REDACTED_NAME,
+          lastName: REDACTED_NAME,
+          clerkUserId: 'user_ada',
+          bio: 'stay-bio',
+          photoUrl: 'http://stay',
+          eventId: 'evt_1',
+        },
+        {
+          id: 'cfp_grace',
+          email: 'grace@example.com',
+          firstName: 'Grace',
+          lastName: 'Hopper',
+          clerkUserId: 'user_grace',
+          bio: 'navy',
+          eventId: 'evt_1',
+        },
+      ],
+      comms: [
+        {
+          id: 'comm_subject',
+          recipientEmail: 'Ada@Example.com',
+          recipientName: 'Ada',
+          body: 'secret',
+          subject: 'Hello',
+        },
+        {
+          id: 'comm_null_subject',
+          recipientEmail: 'ada@example.com',
+          recipientName: 'Ada',
+          body: 'null-body',
+          subject: null,
+        },
+        {
+          id: 'comm_blank_subject',
+          recipientEmail: 'ada@example.com',
+          recipientName: 'Ada',
+          body: 'blank-body',
+          subject: '',
+        },
+        {
+          id: 'comm_done',
+          recipientEmail: adaErased,
+          recipientName: REDACTED_NAME,
+          body: 'keep-body',
+          subject: 'keep-subject',
+        },
+        {
+          id: 'comm_grace',
+          recipientEmail: 'grace@example.com',
+          recipientName: 'Grace',
+          body: 'other',
+          subject: 'Hi',
+        },
+      ],
+      volunteerProfiles: [
+        makeVolunteerProfile({ id: 'vp_ada' }),
+        makeVolunteerProfile({ id: 'vp_second' }),
+        makeVolunteerProfile({
+          id: 'vp_done',
+          name: REDACTED_NAME,
+          email: volunteerErasedAlias('ada@example.com', 'vp_done'),
+          emailNormalized: volunteerErasedAlias('ada@example.com', 'vp_done'),
+          phone: null,
+          interests: [],
+          availability: '',
+          skills: '',
+          otherHelp: '',
+          internalNotes: '',
+          status: 'WITHDRAWN',
+          statusUpdatedAt: null,
+          statusUpdatedById: null,
+        }),
+        makeVolunteerProfile({
+          id: 'vp_grace',
+          email: 'grace@example.com',
+          emailNormalized: 'grace@example.com',
+          name: 'Grace Hopper',
+        }),
+      ],
+      volunteerBenefitGrants: [
+        makeVolunteerGrant({ id: 'grant_ada', profileId: 'vp_ada' }),
+        makeVolunteerGrant({ id: 'grant_second', profileId: 'vp_second' }),
+        makeVolunteerGrant({
+          id: 'grant_on_done',
+          profileId: 'vp_done',
+          labelSnapshot: 'still visible',
+          conditionsSnapshot: 'still visible too',
+          status: 'OFFERED',
+        }),
+        makeVolunteerGrant({
+          id: 'grant_redacted',
+          profileId: 'vp_ada',
+          labelSnapshot: REDACTED_VOLUNTEER_GRANT_TEXT,
+          conditionsSnapshot: REDACTED_VOLUNTEER_GRANT_TEXT,
+          status: 'PENDING',
+        }),
+        makeVolunteerGrant({
+          id: 'grant_grace',
+          profileId: 'vp_grace',
+          labelSnapshot: 'Grace shirt',
+          conditionsSnapshot: 'For Grace',
+        }),
+      ],
+    });
+    return { db, adaErased, mixedCaseErased };
+  }
+
+  it('redacts a mixed subject to today\'s payloads and is silent on the second pass', async () => {
+    const { db, adaErased, mixedCaseErased } = mixedDb();
+    const workErased = anonymizeEmail('work@other.com');
+    const guestErased = anonymizeEmail('guest@example.com');
+    const speakerErased = anonymizeEmail('speaker@example.com');
+    const financeErased = anonymizeEmail('finance@corp.com');
+    const adaAlias = volunteerErasedAlias('ada@example.com', 'vp_ada');
+    const secondAlias = volunteerErasedAlias('ada@example.com', 'vp_second');
+    const doneAlias = volunteerErasedAlias('ada@example.com', 'vp_done');
+
+    const result = await eraseDataSubject(db, ERASE_INPUT);
+
+    expect(result).toMatchObject({
+      status: 'COMPLETED',
+      alreadyErased: false,
+      registrationsUpdated: 3,
+      scholarshipApplicationsUpdated: 2,
+      virtualRegistrationsUpdated: 2,
+      ticketOrdersUpdated: 4,
+      groupSeatsUpdated: 2,
+      cfpSubmissionsUpdated: 2,
+      speakerCommsUpdated: 3,
+      volunteerProfilesUpdated: 2,
+      volunteerBenefitGrantsUpdated: 3,
+      anonymizedEmail: adaErased,
+    });
+    expect(db._state.requests[0]?.notes).toBe(
+      'Erasure completed: anonymized 3 registration(s), 2 scholarship app(s), 2 virtual reg(s), 4 order(s), 2 CFP submission(s), 2 volunteer profile(s), 3 volunteer benefit grant(s).'
+    );
+
+    const byId = (rows: Array<Record<string, unknown>>, id: string) => {
+      const row = rows.find((item) => item.id === id);
+      expect(row, id).toBeTruthy();
+      return row!;
+    };
+
+    const regAda = byId(db._state.registrations, 'reg_ada');
+    expect(regAda).toMatchObject({
+      firstName: REDACTED_NAME,
+      lastName: REDACTED_NAME,
+      email: adaErased,
+      phone: null,
+      emailVerifyTokenHash: null,
+      phoneVerifyCodeHash: null,
+      transferTokenHash: null,
+      organization: 'Analytical Engines',
+      paidAmountCents: 10000,
+      status: 'CONFIRMED',
+      qrCode: 'qr_1',
+    });
+    expect(
+      (regAda.answers as Array<{ value: unknown }>).map((answer) => answer.value)
+    ).toEqual(['[redacted]']);
+    const regCase = byId(db._state.registrations, 'reg_case');
+    expect(regCase.email).toBe(adaErased);
+    expect(regCase.firstName).toBe(REDACTED_NAME);
+    expect(
+      (regCase.answers as Array<{ value: unknown }>).map((answer) => answer.value)
+    ).toEqual(['[redacted]']);
+    const regWork = byId(db._state.registrations, 'reg_work');
+    expect(regWork).toMatchObject({
+      firstName: REDACTED_NAME,
+      lastName: REDACTED_NAME,
+      email: workErased,
+      phone: null,
+    });
+    expect(
+      (regWork.answers as Array<{ value: unknown }>).map((answer) => answer.value)
+    ).toEqual(['[redacted]']);
+    const regDone = byId(db._state.registrations, 'reg_done');
+    expect(regDone).toMatchObject({
+      email: adaErased,
+      organization: 'Keep Done Org',
+    });
+    expect(
+      (regDone.answers as Array<{ value: unknown }>).map((answer) => answer.value)
+    ).toEqual(['leave-me']);
+    const regGrace = byId(db._state.registrations, 'reg_grace');
+    expect(regGrace).toMatchObject({
+      firstName: 'Grace',
+      email: 'grace@example.com',
+      phone: '+15559999',
+    });
+    expect(
+      (regGrace.answers as Array<{ value: unknown }>).map((answer) => answer.value)
+    ).toEqual(['grace-secret']);
+
+    expect(byId(db._state.scholarships, 'sch_ada')).toMatchObject({
+      firstName: REDACTED_NAME,
+      lastName: REDACTED_NAME,
+      email: adaErased,
+      phone: null,
+      organization: null,
+      linkedinUrl: null,
+      xHandle: null,
+      referredBy: null,
+      categoryDetail: null,
+      careerSituation: '[redacted]',
+      whyAttending: '[redacted]',
+    });
+    expect(byId(db._state.scholarships, 'sch_mixed')).toMatchObject({
+      firstName: REDACTED_NAME,
+      lastName: REDACTED_NAME,
+      email: mixedCaseErased,
+      phone: null,
+      organization: null,
+      careerSituation: '[redacted]',
+    });
+    expect(byId(db._state.scholarships, 'sch_done')).toMatchObject({
+      email: adaErased,
+      organization: 'keep-org',
+      phone: null,
+    });
+    expect(byId(db._state.scholarships, 'sch_grace')).toMatchObject({
+      firstName: 'Grace',
+      email: 'grace@example.com',
+      organization: 'Navy',
+    });
+
+    expect(byId(db._state.virtuals, 'virt_ada')).toMatchObject({
+      firstName: REDACTED_NAME,
+      lastName: REDACTED_NAME,
+      email: adaErased,
+      organization: null,
+      registrationId: 'reg_ada',
+      eventId: 'evt_1',
+    });
+    expect(byId(db._state.virtuals, 'virt_linked')).toMatchObject({
+      firstName: REDACTED_NAME,
+      lastName: REDACTED_NAME,
+      email: workErased,
+      organization: null,
+      registrationId: 'reg_ada',
+    });
+    expect(byId(db._state.virtuals, 'virt_done')).toMatchObject({
+      email: adaErased,
+      organization: 'stay-org',
+    });
+    expect(byId(db._state.virtuals, 'virt_grace')).toMatchObject({
+      firstName: 'Grace',
+      email: 'grace@example.com',
+      organization: 'Navy',
+    });
+
+    expect(byId(db._state.orders, 'ord_company')).toMatchObject({
+      purchaserFirstName: REDACTED_NAME,
+      purchaserLastName: REDACTED_NAME,
+      purchaserEmail: adaErased,
+      billingCompany: REDACTED_NAME,
+      billingContactName: REDACTED_NAME,
+      billingEmail: adaErased,
+      billingAddress: '[redacted]',
+      taxId: null,
+      amountCents: 25000,
+      currency: 'usd',
+      paymentStatus: 'PAID',
+    });
+    expect(byId(db._state.orders, 'ord_blank_company')).toMatchObject({
+      purchaserEmail: adaErased,
+      billingEmail: adaErased,
+      billingCompany: '',
+      billingAddress: '[redacted]',
+      taxId: null,
+      amountCents: 100,
+    });
+    expect(byId(db._state.orders, 'ord_null_company')).toMatchObject({
+      purchaserEmail: adaErased,
+      billingEmail: adaErased,
+      billingCompany: null,
+      amountCents: 200,
+    });
+    expect(byId(db._state.orders, 'ord_split')).toMatchObject({
+      purchaserEmail: adaErased,
+      billingEmail: financeErased,
+      billingCompany: REDACTED_NAME,
+      billingContactName: REDACTED_NAME,
+      amountCents: 300,
+    });
+    expect(byId(db._state.orders, 'ord_done')).toMatchObject({
+      purchaserEmail: adaErased,
+      billingCompany: 'Already',
+      billingAddress: 'old address',
+      taxId: 'KEEP-TAX',
+      amountCents: 400,
+    });
+    expect(byId(db._state.orders, 'ord_grace')).toMatchObject({
+      purchaserEmail: 'grace@example.com',
+      purchaserFirstName: 'Grace',
+      billingCompany: 'Navy',
+      billingAddress: '5 Street',
+      taxId: 'TAX-G',
+      amountCents: 500,
+    });
+
+    expect(byId(db._state.seats, 'seat_ada')).toMatchObject({
+      inviteEmail: adaErased,
+      registrationId: 'reg_ada',
+      claimToken: 'claim_ada',
+    });
+    expect(byId(db._state.seats, 'seat_guest')).toMatchObject({
+      inviteEmail: guestErased,
+      claimToken: 'claim_guest',
+    });
+    expect(byId(db._state.seats, 'seat_null')).toMatchObject({
+      inviteEmail: null,
+      claimToken: 'claim_null',
+    });
+    expect(byId(db._state.seats, 'seat_done')).toMatchObject({
+      inviteEmail: adaErased,
+      claimToken: 'claim_done',
+    });
+    expect(byId(db._state.seats, 'seat_grace')).toMatchObject({
+      inviteEmail: 'grace@example.com',
+      claimToken: 'claim_grace',
+    });
+
+    expect(byId(db._state.cfps, 'cfp_ada')).toMatchObject({
+      firstName: REDACTED_NAME,
+      lastName: REDACTED_NAME,
+      email: adaErased,
+      bio: '[redacted]',
+      photoUrl: null,
+      organization: null,
+      jobTitle: null,
+      linkedinUrl: null,
+      xHandle: null,
+      youtubeUrl: null,
+      websiteUrl: null,
+      speakerNotes: null,
+      travelDetails: null,
+      avNeeds: null,
+      shirtSize: null,
+      eventId: 'evt_1',
+      clerkUserId: 'user_ada',
+    });
+    expect(byId(db._state.cfps, 'cfp_clerk')).toMatchObject({
+      firstName: REDACTED_NAME,
+      lastName: REDACTED_NAME,
+      email: speakerErased,
+      bio: '[redacted]',
+      photoUrl: null,
+      organization: null,
+      jobTitle: null,
+      clerkUserId: 'user_ada',
+    });
+    expect(byId(db._state.cfps, 'cfp_done')).toMatchObject({
+      email: adaErased,
+      bio: 'stay-bio',
+      photoUrl: 'http://stay',
+    });
+    expect(byId(db._state.cfps, 'cfp_grace')).toMatchObject({
+      firstName: 'Grace',
+      email: 'grace@example.com',
+      bio: 'navy',
+      clerkUserId: 'user_grace',
+    });
+
+    expect(byId(db._state.comms, 'comm_subject')).toMatchObject({
+      recipientName: REDACTED_NAME,
+      recipientEmail: adaErased,
+      body: '[redacted]',
+      subject: '[redacted]',
+    });
+    expect(byId(db._state.comms, 'comm_null_subject')).toMatchObject({
+      recipientName: REDACTED_NAME,
+      recipientEmail: adaErased,
+      body: '[redacted]',
+      subject: null,
+    });
+    expect(byId(db._state.comms, 'comm_blank_subject')).toMatchObject({
+      recipientName: REDACTED_NAME,
+      recipientEmail: adaErased,
+      body: '[redacted]',
+      subject: '',
+    });
+    expect(byId(db._state.comms, 'comm_done')).toMatchObject({
+      recipientEmail: adaErased,
+      body: 'keep-body',
+      subject: 'keep-subject',
+    });
+    expect(byId(db._state.comms, 'comm_grace')).toMatchObject({
+      recipientName: 'Grace',
+      recipientEmail: 'grace@example.com',
+      body: 'other',
+      subject: 'Hi',
+    });
+
+    expect(adaAlias).not.toBe(secondAlias);
+    expect(adaAlias).not.toBe(adaErased);
+    expect(byId(db._state.volunteerProfiles, 'vp_ada')).toMatchObject({
+      name: REDACTED_NAME,
+      email: adaAlias,
+      emailNormalized: adaAlias,
+      phone: null,
+      interests: [],
+      availability: '',
+      skills: '',
+      otherHelp: '',
+      internalNotes: '',
+      status: 'WITHDRAWN',
+      statusUpdatedAt: null,
+      statusUpdatedById: null,
+      eventId: 'evt_1',
+    });
+    expect(byId(db._state.volunteerProfiles, 'vp_second')).toMatchObject({
+      email: secondAlias,
+      emailNormalized: secondAlias,
+      name: REDACTED_NAME,
+      status: 'WITHDRAWN',
+    });
+    expect(byId(db._state.volunteerProfiles, 'vp_done')).toMatchObject({
+      email: doneAlias,
+      name: REDACTED_NAME,
+      status: 'WITHDRAWN',
+    });
+    expect(byId(db._state.volunteerProfiles, 'vp_grace')).toMatchObject({
+      email: 'grace@example.com',
+      name: 'Grace Hopper',
+      status: 'APPROVED',
+    });
+
+    expect(byId(db._state.volunteerGrants, 'grant_ada')).toMatchObject({
+      labelSnapshot: REDACTED_VOLUNTEER_GRANT_TEXT,
+      conditionsSnapshot: REDACTED_VOLUNTEER_GRANT_TEXT,
+      status: 'FULFILLED',
+      benefitKey: 'shirt',
+    });
+    expect(byId(db._state.volunteerGrants, 'grant_second')).toMatchObject({
+      labelSnapshot: REDACTED_VOLUNTEER_GRANT_TEXT,
+      conditionsSnapshot: REDACTED_VOLUNTEER_GRANT_TEXT,
+    });
+    expect(byId(db._state.volunteerGrants, 'grant_on_done')).toMatchObject({
+      labelSnapshot: REDACTED_VOLUNTEER_GRANT_TEXT,
+      conditionsSnapshot: REDACTED_VOLUNTEER_GRANT_TEXT,
+      status: 'OFFERED',
+    });
+    expect(byId(db._state.volunteerGrants, 'grant_redacted')).toMatchObject({
+      labelSnapshot: REDACTED_VOLUNTEER_GRANT_TEXT,
+      conditionsSnapshot: REDACTED_VOLUNTEER_GRANT_TEXT,
+      status: 'PENDING',
+    });
+    expect(byId(db._state.volunteerGrants, 'grant_grace')).toMatchObject({
+      labelSnapshot: 'Grace shirt',
+      conditionsSnapshot: 'For Grace',
+      profileId: 'vp_grace',
+    });
+
+    const persisted = cloneSubjectRows(db);
+    const second = await eraseDataSubject(db, ERASE_INPUT);
+    expect(second).toMatchObject({
+      status: 'COMPLETED',
+      alreadyErased: true,
+      registrationsUpdated: 0,
+      scholarshipApplicationsUpdated: 0,
+      virtualRegistrationsUpdated: 0,
+      ticketOrdersUpdated: 0,
+      groupSeatsUpdated: 0,
+      cfpSubmissionsUpdated: 0,
+      speakerCommsUpdated: 0,
+      volunteerProfilesUpdated: 0,
+      volunteerBenefitGrantsUpdated: 0,
+      anonymizedEmail: adaErased,
+    });
+    expect(subjectDataWriteCalls(db)).toBe(0);
+    expect(db._lastTx?.dataSubjectRequest.update.mock.calls).toHaveLength(1);
+    expect(db._lastTx?.auditLog.create.mock.calls).toHaveLength(1);
+    expect(cloneSubjectRows(db)).toEqual(persisted);
+    expect(String(db._state.requests[1]?.notes)).toMatch(/already anonymized/i);
+  });
+
+  it('writes each payload group once, with exactly that group\'s ids', async () => {
+    const { db } = mixedDb();
+    await eraseDataSubject(db, ERASE_INPUT);
+    const groups = (model: string) => {
+      const calls = db._lastTx?.[model]?.updateMany?.mock.calls ?? [];
+      return calls
+        .map((call) => {
+          const ids = (call[0] as { where: { id: { in: string[] } } }).where.id.in;
+          if (!Array.isArray(ids)) {
+            throw new Error(`${model} updateMany where.id.in missing`);
+          }
+          return [...ids].sort();
+        })
+        .sort((left, right) => left.join().localeCompare(right.join()));
+    };
+    const dataFor = (model: string, id: string) => {
+      const call = (db._lastTx?.[model]?.updateMany?.mock.calls ?? []).find((item) => {
+        const ids = (item[0] as { where: { id: { in: string[] } } }).where.id.in;
+        return ids.includes(id);
+      });
+      expect(call, `${model} group for ${id}`).toBeTruthy();
+      return (call![0] as { data: Record<string, unknown> }).data;
+    };
+
+    expect(groups('registration')).toEqual([
+      ['reg_ada', 'reg_case'],
+      ['reg_work'],
+    ]);
+    expect(dataFor('registration', 'reg_work').email).toBe(
+      anonymizeEmail('work@other.com')
+    );
+    expect(dataFor('registration', 'reg_ada').email).toBe(
+      anonymizeEmail('ada@example.com')
+    );
+    const answerCalls = db._lastTx?.registrationAnswer.updateMany.mock.calls ?? [];
+    expect(answerCalls).toHaveLength(1);
+    expect(
+      [
+        ...(
+          answerCalls[0][0] as { where: { registrationId: { in: string[] } } }
+        ).where.registrationId.in,
+      ].sort()
+    ).toEqual(['reg_ada', 'reg_case', 'reg_work']);
+
+    expect(groups('scholarshipApplication')).toEqual([['sch_ada'], ['sch_mixed']]);
+    expect(dataFor('scholarshipApplication', 'sch_mixed').email).toBe(
+      `Erased+${anonymizeEmail('ada@example.com')
+        .slice('erased+'.length, anonymizeEmail('ada@example.com').indexOf('@'))
+        .toUpperCase()}@erased.invalid`
+    );
+    expect(groups('virtualRegistration')).toEqual([['virt_ada'], ['virt_linked']]);
+    expect(groups('ticketOrder')).toEqual([
+      ['ord_blank_company'],
+      ['ord_company'],
+      ['ord_null_company'],
+      ['ord_split'],
+    ]);
+    expect(dataFor('ticketOrder', 'ord_blank_company').billingCompany).toBe('');
+    expect(dataFor('ticketOrder', 'ord_null_company').billingCompany).toBeNull();
+    expect(groups('groupSeat')).toEqual([['seat_ada'], ['seat_guest']]);
+    expect(groups('cfpSubmission')).toEqual([['cfp_ada'], ['cfp_clerk']]);
+    expect(groups('speakerComm')).toEqual([
+      ['comm_blank_subject'],
+      ['comm_null_subject'],
+      ['comm_subject'],
+    ]);
+    expect(dataFor('speakerComm', 'comm_subject').subject).toBe('[redacted]');
+    expect(dataFor('speakerComm', 'comm_null_subject').subject).toBeNull();
+    expect(dataFor('speakerComm', 'comm_blank_subject').subject).toBe('');
+    expect(groups('volunteerBenefitGrant')).toEqual([
+      ['grant_ada', 'grant_on_done', 'grant_second'],
+    ]);
+
+    const profileCalls = db._lastTx?.volunteerProfile.update.mock.calls ?? [];
+    expect(profileCalls.map((call) => (call[0] as { where: { id: string } }).where.id).sort()).toEqual([
+      'vp_ada',
+      'vp_second',
+    ]);
+    expect(db._lastTx?.volunteerProfile.updateMany).toBeUndefined();
+
+    const banned = ['reg_grace', 'sch_grace', 'virt_grace', 'ord_grace', 'seat_grace', 'cfp_grace', 'comm_grace', 'grant_grace', 'reg_done', 'sch_done'];
+    const allIds = [
+      'registration',
+      'scholarshipApplication',
+      'virtualRegistration',
+      'ticketOrder',
+      'groupSeat',
+      'cfpSubmission',
+      'speakerComm',
+      'volunteerBenefitGrant',
+    ].flatMap((model) => groups(model).flat());
+    for (const id of banned) {
+      expect(allIds, id).not.toContain(id);
+    }
+  });
+
+  it('uses the same number of tx writes for 1 row and for 500 rows', async () => {
+    const expectedWrites = {
+      'registration.updateMany': 1,
+      'registrationAnswer.updateMany': 1,
+      'scholarshipApplication.updateMany': 1,
+      'virtualRegistration.updateMany': 1,
+      'ticketOrder.updateMany': 1,
+      'groupSeat.updateMany': 1,
+      'cfpSubmission.updateMany': 1,
+      'speakerComm.updateMany': 1,
+      'dataSubjectRequest.update': 1,
+      'auditLog.create': 1,
+    };
+
+    async function eraseScale(count: number) {
+      const registrations = [];
+      const scholarships = [];
+      const virtuals = [];
+      const orders = [];
+      const seats = [];
+      const cfps = [];
+      const comms = [];
+      for (let index = 0; index < count; index += 1) {
+        const id = String(index);
+        registrations.push(
+          makeReg({
+            id: `reg_${id}`,
+            email: 'ada@example.com',
+            clerkUserId: 'user_ada',
+            answers: [
+              {
+                id: `ans_${id}`,
+                registrationId: `reg_${id}`,
+                questionId: 'q_1',
+                value: `secret-${id}`,
+              },
+            ],
+          })
+        );
+        scholarships.push(
+          makeScholarship({ id: `sch_${id}`, email: 'ada@example.com' })
+        );
+        virtuals.push({
+          id: `virt_${id}`,
+          email: 'ada@example.com',
+          firstName: 'Ada',
+          lastName: 'Lovelace',
+          organization: 'Org',
+          registrationId: `reg_${id}`,
+        });
+        orders.push({
+          id: `ord_${id}`,
+          purchaserEmail: 'ada@example.com',
+          purchaserFirstName: 'Ada',
+          purchaserLastName: 'Lovelace',
+          billingEmail: 'ada@example.com',
+          billingContactName: 'Ada',
+          billingCompany: 'Co',
+          billingAddress: '1 Street',
+          taxId: 'TAX',
+          amountCents: 10,
+        });
+        seats.push({
+          id: `seat_${id}`,
+          registrationId: `reg_${id}`,
+          inviteEmail: 'ada@example.com',
+          claimToken: `claim_${id}`,
+        });
+        cfps.push({
+          id: `cfp_${id}`,
+          email: 'ada@example.com',
+          firstName: 'Ada',
+          lastName: 'Lovelace',
+          clerkUserId: 'user_ada',
+          bio: 'bio',
+        });
+        comms.push({
+          id: `comm_${id}`,
+          recipientEmail: 'ada@example.com',
+          recipientName: 'Ada',
+          body: 'body',
+          subject: 'Hello',
+        });
+      }
+      registrations.push(
+        makeReg({
+          id: 'reg_grace',
+          email: 'grace@example.com',
+          firstName: 'Grace',
+          lastName: 'Hopper',
+          clerkUserId: 'user_grace',
+          phone: '+15559999',
+          answers: [
+            {
+              id: 'ans_grace',
+              registrationId: 'reg_grace',
+              questionId: 'q_1',
+              value: 'grace-secret',
+            },
+          ],
+        })
+      );
+      scholarships.push(
+        makeScholarship({
+          id: 'sch_grace',
+          email: 'grace@example.com',
+          firstName: 'Grace',
+        })
+      );
+      virtuals.push({
+        id: 'virt_grace',
+        email: 'grace@example.com',
+        firstName: 'Grace',
+        lastName: 'Hopper',
+        organization: 'Navy',
+        registrationId: 'reg_grace',
+      });
+      orders.push({
+        id: 'ord_grace',
+        purchaserEmail: 'grace@example.com',
+        purchaserFirstName: 'Grace',
+        purchaserLastName: 'Hopper',
+        billingEmail: 'grace@example.com',
+        billingContactName: 'Grace',
+        billingCompany: 'Navy',
+        billingAddress: '5 Street',
+        taxId: 'TAX-G',
+        amountCents: 500,
+      });
+      seats.push({
+        id: 'seat_grace',
+        registrationId: 'reg_grace',
+        inviteEmail: 'grace@example.com',
+        claimToken: 'claim_grace',
+      });
+      cfps.push({
+        id: 'cfp_grace',
+        email: 'grace@example.com',
+        firstName: 'Grace',
+        lastName: 'Hopper',
+        clerkUserId: 'user_grace',
+        bio: 'navy',
+      });
+      comms.push({
+        id: 'comm_grace',
+        recipientEmail: 'grace@example.com',
+        recipientName: 'Grace',
+        body: 'other',
+        subject: 'Hi',
+      });
+
+      const db = createMockDb({
+        registrations,
+        scholarships,
+        virtuals,
+        orders,
+        seats,
+        cfps,
+        comms,
+      });
+      const result = await eraseDataSubject(db, ERASE_INPUT);
+      return { db, result };
+    }
+
+    const small = await eraseScale(1);
+    const large = await eraseScale(500);
+    const histogram = (db: ReturnType<typeof createMockDb>) => {
+      const tx = db._lastTx;
+      const counts: Record<string, number> = {};
+      if (!tx) return counts;
+      for (const model of [
+        ...SUBJECT_WRITE_MODELS,
+        'dataSubjectRequest',
+        'auditLog',
+      ]) {
+        for (const method of ['update', 'updateMany', 'create'] as const) {
+          // Request creation runs before the transaction. The tx object
+          // reuses that outer mock, so its call count is not an in-tx write.
+          if (model === 'dataSubjectRequest' && method === 'create') continue;
+          const calls = tx[model]?.[method]?.mock.calls.length ?? 0;
+          if (calls > 0) counts[`${model}.${method}`] = calls;
+        }
+      }
+      return counts;
+    };
+
+    expect(histogram(small.db)).toEqual(expectedWrites);
+    expect(histogram(large.db)).toEqual(expectedWrites);
+
+    for (const { db, result } of [small, large]) {
+      const regIds = db._state.registrations
+        .map((row) => String(row.id))
+        .filter((id) => id !== 'reg_grace')
+        .sort();
+      expect(result.registrationsUpdated).toBe(regIds.length);
+      expect(result.scholarshipApplicationsUpdated).toBe(regIds.length);
+      expect(result.virtualRegistrationsUpdated).toBe(regIds.length);
+      expect(result.ticketOrdersUpdated).toBe(regIds.length);
+      expect(result.groupSeatsUpdated).toBe(regIds.length);
+      expect(result.cfpSubmissionsUpdated).toBe(regIds.length);
+      expect(result.speakerCommsUpdated).toBe(regIds.length);
+      expect(result.volunteerProfilesUpdated).toBe(0);
+      expect(result.volunteerBenefitGrantsUpdated).toBe(0);
+
+      const regCall = db._lastTx?.registration.updateMany.mock.calls ?? [];
+      expect(regCall).toHaveLength(1);
+      expect(
+        [...(regCall[0][0] as { where: { id: { in: string[] } } }).where.id.in].sort()
+      ).toEqual(regIds);
+      const answerCall = db._lastTx?.registrationAnswer.updateMany.mock.calls ?? [];
+      expect(
+        [
+          ...(
+            answerCall[0][0] as { where: { registrationId: { in: string[] } } }
+          ).where.registrationId.in,
+        ].sort()
+      ).toEqual(regIds);
+
+      for (const [model, prefix] of [
+        ['scholarshipApplication', 'sch'],
+        ['virtualRegistration', 'virt'],
+        ['ticketOrder', 'ord'],
+        ['groupSeat', 'seat'],
+        ['cfpSubmission', 'cfp'],
+        ['speakerComm', 'comm'],
+      ] as const) {
+        const calls = db._lastTx?.[model]?.updateMany?.mock.calls ?? [];
+        expect(calls, model).toHaveLength(1);
+        const ids = [
+          ...(calls[0][0] as { where: { id: { in: string[] } } }).where.id.in,
+        ].sort();
+        expect(ids.some((id) => id.endsWith('_grace'))).toBe(false);
+        expect(ids).toHaveLength(regIds.length);
+        expect(ids.every((id) => id.startsWith(`${prefix}_`))).toBe(true);
+      }
+
+      const adaErased = anonymizeEmail('ada@example.com');
+      for (const row of db._state.registrations) {
+        if (row.id === 'reg_grace') {
+          expect(row.email).toBe('grace@example.com');
+          expect(row.firstName).toBe('Grace');
+          expect(
+            (row.answers as Array<{ value: unknown }>).map((answer) => answer.value)
+          ).toEqual(['grace-secret']);
+        } else {
+          expect(row.email).toBe(adaErased);
+          expect(row.firstName).toBe(REDACTED_NAME);
+          expect(
+            (row.answers as Array<{ value: unknown }>).map((answer) => answer.value)
+          ).toEqual(['[redacted]']);
+        }
+      }
+      expect(
+        db._state.scholarships.find((row) => row.id === 'sch_grace')?.firstName
+      ).toBe('Grace');
+      expect(
+        db._state.orders.find((row) => row.id === 'ord_grace')?.purchaserEmail
+      ).toBe('grace@example.com');
+      expect(
+        db._state.seats.find((row) => row.id === 'seat_grace')?.inviteEmail
+      ).toBe('grace@example.com');
+      expect(db._state.cfps.find((row) => row.id === 'cfp_grace')?.bio).toBe('navy');
+      expect(db._state.comms.find((row) => row.id === 'comm_grace')?.body).toBe(
+        'other'
+      );
+      expect(
+        db._state.virtuals.find((row) => row.id === 'virt_grace')?.organization
+      ).toBe('Navy');
+    }
+  });
+
+  it('keeps one volunteer update per profile while registrations share a payload', async () => {
+    const db = createMockDb({
+      registrations: [
+        makeReg({ id: 'reg_a', answers: [] }),
+        makeReg({ id: 'reg_b', answers: [] }),
+        makeReg({ id: 'reg_c', answers: [] }),
+      ],
+      volunteerProfiles: [
+        makeVolunteerProfile({ id: 'vp_a' }),
+        makeVolunteerProfile({ id: 'vp_b' }),
+        makeVolunteerProfile({ id: 'vp_c' }),
+      ],
+    });
+    const result = await eraseDataSubject(db, ERASE_INPUT);
+    expect(result.registrationsUpdated).toBe(3);
+    expect(result.volunteerProfilesUpdated).toBe(3);
+    expect(db._lastTx?.registration.update.mock.calls).toHaveLength(0);
+    expect(db._lastTx?.registration.updateMany.mock.calls).toHaveLength(1);
+    expect(db._lastTx?.volunteerProfile.update.mock.calls).toHaveLength(3);
+    expect(db._lastTx?.volunteerProfile.updateMany).toBeUndefined();
+    const aliases = ['vp_a', 'vp_b', 'vp_c'].map(
+      (id) => db._state.volunteerProfiles.find((row) => row.id === id)?.email
+    );
+    expect(new Set(aliases).size).toBe(3);
+  });
+
+  it('adds each updateMany count and refuses a write that does not report one', async () => {
+    const counted = createMockDb({
+      registrations: [
+        makeReg({ id: 'reg_a', answers: [] }),
+        makeReg({ id: 'reg_b', answers: [] }),
+      ],
+    });
+    const countedInner = vi.mocked(counted.$transaction).getMockImplementation()!;
+    vi.mocked(counted.$transaction).mockImplementation(async (fn, options) =>
+      countedInner(async (tx) => {
+        const client = tx as unknown as {
+          registration: {
+            updateMany: (args: {
+              where: { id: { in: string[] } };
+              data: Record<string, unknown>;
+            }) => Promise<{ count: number }>;
+          };
+        };
+        const real = client.registration.updateMany.bind(client.registration);
+        client.registration.updateMany = async (args) => {
+          const written = await real(args);
+          return { count: written.count + 11 };
+        };
+        return fn(tx);
+      }, options)
+    );
+    const inflated = await eraseDataSubject(counted, ERASE_INPUT);
+    expect(inflated.registrationsUpdated).toBe(13);
+    expect(counted._state.registrations.every((row) => row.email === anonymizeEmail('ada@example.com'))).toBe(true);
+
+    const missing = createMockDb({ registrations: [makeReg()] });
+    const missingInner = vi.mocked(missing.$transaction).getMockImplementation()!;
+    vi.mocked(missing.$transaction).mockImplementation(async (fn, options) =>
+      missingInner(async (tx) => {
+        const client = tx as unknown as {
+          registration: {
+            updateMany: (args: unknown) => Promise<{ count?: number }>;
+          };
+        };
+        client.registration.updateMany = async () => ({});
+        return fn(tx);
+      }, options)
+    );
+    await expect(eraseDataSubject(missing, ERASE_INPUT)).rejects.toThrow(
+      /row count/
+    );
+    expect(missing._state.registrations[0]?.email).toBe('ada@example.com');
+    expect(missing._state.registrations[0]?.firstName).toBe('Ada');
+    expect(missing._state.requests[0]?.status).toBe('FAILED');
+    expect(missing._state.audits).toHaveLength(0);
   });
 });
 

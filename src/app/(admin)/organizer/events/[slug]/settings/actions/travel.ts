@@ -16,7 +16,7 @@
  * `Venue.parkingInfo` (Venue & Rooms tab) so the Travel page has exactly one
  * source of truth for it.
  */
-import { requireAdmin } from '@/lib/auth';
+import { requireEventPermission } from '@/lib/event-permission';
 import { prisma } from '@/lib/db';
 import { revalidatePath } from 'next/cache';
 // #1956: shared with the update_event_travel_content MCP tool.
@@ -37,7 +37,7 @@ export async function updateEventTravelContent(
     transitInfo: string | null;
   }
 ) {
-  await requireAdmin();
+  await requireEventPermission('event:manage', { eventId });
 
   const event = await prisma.event.findUnique({
     where: { id: eventId },

@@ -7,7 +7,7 @@
  * Coverage for the admin-only Test Mode Server Actions
  * (`src/app/(admin)/organizer/admin/test-mode/actions.ts`) with mocked
  * auth/cookies/Prisma — proves:
- *   - `requireAdmin()` gates both actions before any cookie or DB write
+ *   - `requireSiteAdmin()` gates both actions before any cookie or DB write
  *     (a non-admin/unauthenticated call never reaches either).
  *   - Entering / exiting writes the expected AuditLog rows (#742 hard gate).
  *   - #978 round-1 finding 2 regression: when the audit-log write fails,
@@ -18,6 +18,7 @@ import { beforeEach, describe, expect, it, vi } from "vitest";
 
 const mocks = vi.hoisted(() => ({
   requireAdmin: vi.fn(),
+  requireSiteAdmin: vi.fn(),
   auditLogCreate: vi.fn(),
   cookiesSet: vi.fn(),
   cookiesGet: vi.fn(),
@@ -27,6 +28,12 @@ const mocks = vi.hoisted(() => ({
 
 vi.mock("@/lib/auth", () => ({
   requireAdmin: mocks.requireAdmin,
+}));
+vi.mock("@/lib/event-permission", () => ({
+  requireSiteAdmin: () => {
+    mocks.requireSiteAdmin();
+    return mocks.requireAdmin();
+  },
 }));
 
 vi.mock("@/lib/db", () => ({
@@ -67,9 +74,10 @@ describe("activateTestMode", () => {
     mocks.auditLogCreate.mockResolvedValue({ id: "audit_1" });
   });
 
-  it("calls requireAdmin() before anything else (non-admin never reaches cookie or audit)", async () => {
+  it("calls requireSiteAdmin() before anything else (non-admin never reaches cookie or audit)", async () => {
     mocks.requireAdmin.mockRejectedValue(new Error("NEXT_REDIRECT"));
     await expect(activateTestMode("attendee")).rejects.toThrow("NEXT_REDIRECT");
+    expect(mocks.requireSiteAdmin).toHaveBeenCalledWith();
     expect(mocks.auditLogCreate).not.toHaveBeenCalled();
     expect(mocks.cookiesSet).not.toHaveBeenCalled();
   });
@@ -77,6 +85,7 @@ describe("activateTestMode", () => {
   it("writes AuditLog test_mode.enter with HUMAN actorId = admin and entityId = persona", async () => {
     const result = await activateTestMode("speaker");
 
+    expect(mocks.requireSiteAdmin).toHaveBeenCalledWith();
     expect(result).toEqual({ ok: true, persona: "speaker" });
     expect(mocks.auditLogCreate).toHaveBeenCalledTimes(1);
     expect(mocks.auditLogCreate).toHaveBeenCalledWith({
@@ -149,9 +158,10 @@ describe("deactivateTestMode", () => {
     mocks.auditLogCreate.mockResolvedValue({ id: "audit_1" });
   });
 
-  it("calls requireAdmin() before anything else (non-admin never reaches cookie or audit)", async () => {
+  it("calls requireSiteAdmin() before anything else (non-admin never reaches cookie or audit)", async () => {
     mocks.requireAdmin.mockRejectedValue(new Error("NEXT_REDIRECT"));
     await expect(deactivateTestMode()).rejects.toThrow("NEXT_REDIRECT");
+    expect(mocks.requireSiteAdmin).toHaveBeenCalledWith();
     expect(mocks.auditLogCreate).not.toHaveBeenCalled();
     expect(mocks.cookiesSet).not.toHaveBeenCalled();
   });
@@ -166,6 +176,7 @@ describe("deactivateTestMode", () => {
 
     const result = await deactivateTestMode();
 
+    expect(mocks.requireSiteAdmin).toHaveBeenCalledWith();
     expect(result).toEqual({ ok: true });
     expect(mocks.auditLogCreate).toHaveBeenCalledTimes(1);
     expect(mocks.auditLogCreate).toHaveBeenCalledWith({

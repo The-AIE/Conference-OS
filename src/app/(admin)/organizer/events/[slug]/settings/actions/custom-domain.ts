@@ -4,7 +4,7 @@
  * Copyright (c) 2026 Mark R. Hinkle
  * SPDX-License-Identifier: AGPL-3.0-or-later
  */
-import { requireAdmin } from "@/lib/auth";
+import { requireEventPermission } from "@/lib/event-permission";
 import { prisma } from "@/lib/db";
 import { revalidatePath } from "next/cache";
 import { customDomainChallengeHostname, customDomainTxtRecordValue, normalizeCustomDomain, verifyCustomDomainDns } from "@/lib/custom-domain";
@@ -23,7 +23,7 @@ export async function getCustomDomainChallenge(
   | { success: true; domain: string; challengeHostname: string; txtRecordValue: string }
   | { success: false; error: string }
 > {
-  await requireAdmin();
+  await requireEventPermission("event:manage", { eventId });
   const event = await prisma.event.findUnique({
     where: { id: eventId },
     select: { id: true },
@@ -65,7 +65,7 @@ export async function verifyAndSetCustomDomain(
   | { success: true; customDomain: string | null }
   | { success: false; error: string }
 > {
-  await requireAdmin();
+  await requireEventPermission("event:manage", { eventId });
 
   const event = await prisma.event.findUnique({
     where: { id: eventId },

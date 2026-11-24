@@ -32,6 +32,7 @@ const event = {
   id: 'event-a-id',
   name: 'Event A',
   slug: 'event-a',
+  status: 'COMING_SOON',
   scheduleStatus: 'PUBLISHED',
   startDate: new Date('2026-08-01T13:00:00.000Z'),
   endDate: new Date('2026-08-01T21:00:00.000Z'),
@@ -53,6 +54,11 @@ describe('public track page isolation and publication gate', () => {
         select: { id: true, name: true, description: true, color: true },
       })
     );
+    expect(mocks.eventFindUnique).toHaveBeenCalledWith(
+      expect.objectContaining({
+        select: expect.objectContaining({ status: true, scheduleStatus: true }),
+      })
+    );
     expect(mocks.notFound).toHaveBeenCalledOnce();
   });
 
@@ -62,10 +68,15 @@ describe('public track page isolation and publication gate', () => {
     const result = (await TrackPage({ params })) as ReactElement<{
       eventName: string;
       eventSlug: string;
+      status: string;
     }>;
 
     expect(result.type).toBe(ScheduleComingSoon);
-    expect(result.props).toEqual({ eventName: 'Event A', eventSlug: 'event-a' });
+    expect(result.props).toEqual({
+      eventName: 'Event A',
+      eventSlug: 'event-a',
+      status: 'COMING_SOON',
+    });
     expect(mocks.trackFindFirst).not.toHaveBeenCalled();
   });
 });

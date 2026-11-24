@@ -5,7 +5,7 @@
  * SPDX-License-Identifier: AGPL-3.0-or-later
  */
 import { revalidatePath } from "next/cache";
-import { requireAdmin } from "@/lib/auth";
+import { requireEventPermission } from "@/lib/event-permission";
 import { prisma } from "@/lib/db";
 import { computePaidPromoRoi, upsertSpendSnapshots } from "@/lib/promotions/attribution-server";
 import { fetchAllChannelPerformance } from "@/lib/promotions/spend";
@@ -31,7 +31,7 @@ export async function syncPromoChannelSpend(input: {
   eventId: string;
   slug: string;
 }): Promise<SyncPromoSpendResult> {
-  await requireAdmin();
+  await requireEventPermission("event:manage", { eventId: input.eventId });
 
   const event = await prisma.event.findFirst({
     where: { id: input.eventId, slug: input.slug },

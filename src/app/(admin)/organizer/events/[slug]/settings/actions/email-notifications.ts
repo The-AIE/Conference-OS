@@ -6,7 +6,7 @@
  */
 
 import { revalidatePath } from "next/cache";
-import { requireAdmin } from "@/lib/auth";
+import { requireEventPermission } from "@/lib/event-permission";
 import { prisma } from "@/lib/db";
 import { createLogger } from "@/lib/logger";
 import { withSerializableRetry } from "@/lib/prisma-retry";
@@ -27,7 +27,7 @@ export async function saveOrganizerEmailSettings(
   | { success: true; settings: OrganizerEmailSettings }
   | { success: false; error: string }
 > {
-  const admin = await requireAdmin().catch(() => null);
+  const admin = await requireEventPermission("event:manage", { eventSlug }).catch(() => null);
   if (!admin) return { success: false, error: "Unauthorized" };
 
   const parsed = organizerEmailSettingsInputSchema.safeParse(input);

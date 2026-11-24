@@ -6,7 +6,7 @@
 
 import { createLogger } from "@/lib/logger";
 import { revalidatePath } from 'next/cache';
-import { requireAdmin } from '@/lib/auth';
+import { requireEventPermission } from '@/lib/event-permission';
 import { prisma } from '@/lib/db';
 import { assertNotDemoEvent } from '@/lib/demo-mode-guard';
 import {
@@ -52,7 +52,7 @@ export async function recordSessionScanAction(input: {
   confidence?: 'HIGH' | 'MEDIUM' | 'LOW';
 }): Promise<ActionResult> {
   try {
-    const clerkUserId = await requireAdmin();
+    const clerkUserId = await requireEventPermission('event:manage', { eventSlug: input.eventSlug });
     const event = await resolveEvent(input.eventSlug);
     if (!event) return { ok: false, error: 'Event not found', code: 'not_found' };
     await assertNotDemoEvent(event.id);
@@ -107,7 +107,7 @@ export async function correctEvidenceAction(input: {
   confidence?: 'HIGH' | 'MEDIUM' | 'LOW';
 }): Promise<ActionResult> {
   try {
-    const clerkUserId = await requireAdmin();
+    const clerkUserId = await requireEventPermission('event:manage', { eventSlug: input.eventSlug });
     const event = await resolveEvent(input.eventSlug);
     if (!event) return { ok: false, error: 'Event not found', code: 'not_found' };
     await assertNotDemoEvent(event.id);
@@ -146,7 +146,7 @@ export async function resolveExceptionAction(input: {
   resolutionNote: string;
 }): Promise<ActionResult> {
   try {
-    const clerkUserId = await requireAdmin();
+    const clerkUserId = await requireEventPermission('event:manage', { eventSlug: input.eventSlug });
     const event = await resolveEvent(input.eventSlug);
     if (!event) return { ok: false, error: 'Event not found', code: 'not_found' };
     await assertNotDemoEvent(event.id);
@@ -182,7 +182,7 @@ export async function syncVirtualEvidenceAction(input: {
   eventSlug: string;
 }): Promise<ActionResult> {
   try {
-    await requireAdmin();
+    await requireEventPermission('event:manage', { eventSlug: input.eventSlug });
     const event = await resolveEvent(input.eventSlug);
     if (!event) return { ok: false, error: 'Event not found', code: 'not_found' };
     await assertNotDemoEvent(event.id);
@@ -216,7 +216,7 @@ export async function runDetectorsAction(input: {
   eventSlug: string;
 }): Promise<ActionResult> {
   try {
-    await requireAdmin();
+    await requireEventPermission('event:manage', { eventSlug: input.eventSlug });
     const event = await resolveEvent(input.eventSlug);
     if (!event) return { ok: false, error: 'Event not found', code: 'not_found' };
     await assertNotDemoEvent(event.id);
@@ -246,7 +246,7 @@ export async function loadSessionRosterAction(input: {
   | { ok: false; error: string }
 > {
   try {
-    await requireAdmin();
+    await requireEventPermission('event:manage', { eventSlug: input.eventSlug });
     const event = await resolveEvent(input.eventSlug);
     if (!event) return { ok: false, error: 'Event not found' };
 
@@ -279,7 +279,7 @@ export async function searchRegistrationsAction(input: {
   | { ok: false; error: string }
 > {
   try {
-    await requireAdmin();
+    await requireEventPermission('event:manage', { eventSlug: input.eventSlug });
     const event = await resolveEvent(input.eventSlug);
     if (!event) return { ok: false, error: 'Event not found' };
 

@@ -21,6 +21,8 @@ import {
   clientIpFromRequest,
   rateLimitResponse,
 } from "@/lib/rate-limit";
+import { acceptsSaveTheDateSignups } from "@/lib/save-the-date-availability";
+import type { EventStatus } from "@prisma/client";
 import type { NextRequest } from "next/server";
 import { NextResponse } from "next/server";
 
@@ -34,7 +36,7 @@ const notifyBodySchema = z
 
 function canAcceptInterest(
   kind: InterestKind,
-  event: { status: string; cfpOpen: boolean }
+  event: { status: EventStatus; cfpOpen: boolean }
 ): { ok: true } | { ok: false; error: string } {
   if (event.status === "CANCELLED" || event.status === "COMPLETED") {
     return {
@@ -53,8 +55,8 @@ function canAcceptInterest(
     return { ok: true };
   }
 
-  // Save-the-date / early access: coming-soon or published future events.
-  if (event.status !== "COMING_SOON" && event.status !== "PUBLISHED") {
+  // Save-the-date / early access. Same predicate as the public link and form.
+  if (!acceptsSaveTheDateSignups(event.status)) {
     return {
       ok: false,
       error: "Event is not accepting save-the-date signups right now",

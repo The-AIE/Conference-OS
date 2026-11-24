@@ -6,7 +6,7 @@
  */
 
 import { revalidatePath } from 'next/cache';
-import { requireAdmin } from '@/lib/auth';
+import { requireEventPermission } from '@/lib/event-permission';
 import { resolveUnroutedInboundToEvent } from '@/lib/support/unrouted-inbound';
 
 export type SponsorsInboxActionResult =
@@ -17,7 +17,7 @@ export async function assignUnroutedInboundAction(
   unroutedId: string,
   destinationEventId: string,
 ): Promise<SponsorsInboxActionResult> {
-  await requireAdmin();
+  await requireEventPermission('event:manage', { eventId: destinationEventId });
   if (!unroutedId || !destinationEventId) {
     return { success: false, error: 'Pick a destination event' };
   }

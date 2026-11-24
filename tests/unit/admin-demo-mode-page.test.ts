@@ -9,12 +9,19 @@ import { beforeEach, describe, expect, it, vi } from "vitest";
 
 const mocks = vi.hoisted(() => ({
   requireAdmin: vi.fn(),
+  requireSiteAdmin: vi.fn(),
   eventFindMany: vi.fn(),
   routerRefresh: vi.fn(),
 }));
 
 vi.mock("@/lib/auth", () => ({
   requireAdmin: mocks.requireAdmin,
+}));
+vi.mock("@/lib/event-permission", () => ({
+  requireSiteAdmin: () => {
+    mocks.requireSiteAdmin();
+    return mocks.requireAdmin();
+  },
 }));
 
 vi.mock("@/lib/db", () => ({
@@ -58,6 +65,7 @@ describe("Site Admin Demo Mode hub (#741)", () => {
     const result = await AdminDemoModePage();
     const markup = renderToStaticMarkup(result);
 
+    expect(mocks.requireSiteAdmin).toHaveBeenCalledWith();
     expect(mocks.requireAdmin).toHaveBeenCalled();
     expect(mocks.requireAdmin.mock.invocationCallOrder[0]).toBeLessThan(
       mocks.eventFindMany.mock.invocationCallOrder[0]
@@ -91,6 +99,7 @@ describe("Site Admin Demo Mode hub (#741)", () => {
     mocks.requireAdmin.mockRejectedValue(new Error("Unauthorized"));
 
     await expect(AdminDemoModePage()).rejects.toThrow("Unauthorized");
+    expect(mocks.requireSiteAdmin).toHaveBeenCalledWith();
     expect(mocks.eventFindMany).not.toHaveBeenCalled();
   });
 
@@ -134,7 +143,7 @@ describe("Demo Mode not reachable from organizer settings (#741)", () => {
     expect(source).toContain("Demo Mode");
   });
 
-  it("updateDemoMode remains requireAdmin-gated (server action)", async () => {
+  it("updateDemoMode remains gated before any write (server action)", async () => {
     const source = await readFile(
       "src/app/(admin)/organizer/events/[slug]/settings/actions/lifecycle.ts",
       "utf8"
@@ -143,7 +152,13 @@ describe("Demo Mode not reachable from organizer settings (#741)", () => {
     expect(fnStart).toBeGreaterThan(-1);
     // Include the full function body (cookie invalidation + revalidatePath).
     const snippet = source.slice(fnStart, fnStart + 2500);
-    expect(snippet).toMatch(/await requireAdmin\(\)/);
+    // #348: the gate is requireEventPermission, which delegates to requireAdmin.
+    const gateAt = snippet.indexOf(
+      'await requireEventPermission("event:manage", { eventId })'
+    );
+    const writeAt = snippet.indexOf("prisma.event.update");
+    expect(gateAt).toBeGreaterThan(-1);
+    expect(writeAt).toBeGreaterThan(gateAt);
     expect(snippet).toMatch(
       /revalidatePath\(`\/organizer\/admin\/demo-mode`\)/
     );

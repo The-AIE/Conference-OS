@@ -7,6 +7,8 @@ import { beforeEach, describe, expect, it, vi } from 'vitest';
 
 const mocks = vi.hoisted(() => ({
   requireAdmin: vi.fn(),
+  requireSiteAdmin: vi.fn(),
+  requireEventPermission: vi.fn(),
   revalidatePath: vi.fn(),
   eventFindUnique: vi.fn(),
   eventUpdate: vi.fn(),
@@ -20,6 +22,16 @@ const mocks = vi.hoisted(() => ({
 }));
 
 vi.mock('@/lib/auth', () => ({ requireAdmin: mocks.requireAdmin }));
+vi.mock('@/lib/event-permission', () => ({
+  requireSiteAdmin: () => {
+    mocks.requireSiteAdmin();
+    return mocks.requireAdmin();
+  },
+  requireEventPermission: (action: string, ref: unknown) => {
+    mocks.requireEventPermission(action, ref);
+    return mocks.requireAdmin();
+  },
+}));
 vi.mock('next/cache', () => ({ revalidatePath: mocks.revalidatePath }));
 vi.mock('@/lib/db', () => ({
   prisma: {
@@ -272,6 +284,7 @@ describe('URL save action boundaries', () => {
         floorPlanUrl: ' https://venue.example/floor-one.png ',
       })
     ).resolves.toEqual({ success: true, venueId: 'venue-1' });
+    expect(mocks.requireSiteAdmin).toHaveBeenCalledWith();
     expect(mocks.venueCreate.mock.calls[0]?.[0].data).toEqual(
       expect.objectContaining({
         website: 'https://venue.example/',
@@ -287,10 +300,20 @@ describe('URL save action boundaries', () => {
       ...venueInput,
       mapUrl: 'data:text/html,unsafe',
     });
+    expect(mocks.requireSiteAdmin).toHaveBeenCalledWith();
     expect(result).toEqual({
       success: false,
       error: 'Venue map URL must use HTTP or HTTPS.',
     });
+    expect(mocks.venueUpdate).not.toHaveBeenCalled();
+  });
+
+  it('does not write a venue when site admin is denied', async () => {
+    mocks.requireAdmin.mockRejectedValue(new Error('Unauthorized'));
+    const result = await createVenue(venueInput);
+    expect(mocks.requireSiteAdmin).toHaveBeenCalledWith();
+    expect(result).toEqual({ success: false, error: 'Unauthorized' });
+    expect(mocks.venueCreate).not.toHaveBeenCalled();
     expect(mocks.venueUpdate).not.toHaveBeenCalled();
   });
 

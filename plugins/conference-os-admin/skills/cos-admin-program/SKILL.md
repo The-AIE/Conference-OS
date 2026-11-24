@@ -13,7 +13,8 @@ description: >-
 Use the connected ConferenceOS MCP server. **Discover capability with
 `tools/list`**. Depending on role, the surface may include reads
 (`list_sessions`, `list_speakers`, `list_cfp_submissions`) and writes
-(`update_speaker`, `set_cfp_status`, `create_session`, `update_session`). Never
+(`update_speaker`, `create_speaker`, `unlink_speaker_from_session`,
+`set_cfp_status`, `create_session`, `update_session`). Never
 assume a tool exists until `tools/list` returns it.
 
 Sibling skills: cos-admin-event, cos-admin-sponsors, cos-admin-attendees,
@@ -34,7 +35,10 @@ cos-admin-messaging, cos-admin-reports. Lifecycle: cos-run-cfp, cos-run-schedule
    Prefer cos-run-cfp for batch decisions with rubric + dry-run.
 8. Route speaker notifications through cos-admin-messaging when a send tool
    exists; do not fabricate a send.
-9. Report the actual tool result after each write; never fabricate audit proof.
+9. To build a panel or add a co-presenter, call `create_speaker` once per
+   person with `dryRun: true` first, confirm the lineup with the organizer,
+   then write. `created: false` means that person is already listed.
+10. Report the actual tool result after each write; never fabricate audit proof.
 
 ## Guardrails
 

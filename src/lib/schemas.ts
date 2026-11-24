@@ -81,8 +81,8 @@ function paginationSkipIsAllowed(skip: number): boolean {
 }
 
 /**
- * Query-string pagination, matching `paginationParams` in `api-auth.ts`
- * for omitted values: `page` default 1 (min 1), `perPage` default 50
+ * Query-string pagination for v1 list routes (`parsePagination`).
+ * Omitted values: `page` default 1 (min 1), `perPage` default 50
  * (clamped 1–100), `sortBy` default `createdAt`, `sortDir` default `desc`.
  *
  * Present-but-malformed `page` / `perPage` / `sortDir` are rejected

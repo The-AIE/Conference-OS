@@ -7,6 +7,9 @@
  * INVENTORY — src/app/(admin)/organizer/events/[slug]/attendance/actions.ts
  * (no $transaction on any export)
  *
+ * Gate: requireEventPermission('event:manage', { eventSlug: input.eventSlug }),
+ * which returns requireAdmin(). The export route uses { eventSlug: slug }
+ * after awaiting the route param and before any database read.
  * recordSessionScanAction — requireAdmin deny (no recordEvidence, no runDetectors); event missing→not_found; demo throw only for assertNotDemoEvent(event.id); write recordSessionAttendanceEvidence; best-effort write runExceptionDetectorsForEvent(event.id); SessionAttendanceError→{ok:false,error,code}; happy {ok:true,id,message}; idempotent_replay message
  * correctEvidenceAction — requireAdmin deny (no correctEvidence, no runDetectors); event missing→not_found; demo throw only for assertNotDemoEvent(event.id); write correctSessionAttendanceEvidence; best-effort write runExceptionDetectorsForEvent(event.id); SessionAttendanceError; happy correction message
  * resolveExceptionAction — requireAdmin deny; event missing→not_found; demo throw only for assertNotDemoEvent(event.id); write resolveAttendanceException; AttendanceExceptionError; happy Exception resolved
@@ -17,6 +20,7 @@
  */
 
 import { beforeEach, describe, expect, it, vi } from 'vitest';
+import { NextRequest } from 'next/server';
 
 const mocks = vi.hoisted(() => {
   class SessionAttendanceError extends Error {
@@ -41,6 +45,8 @@ const mocks = vi.hoisted(() => {
     SessionAttendanceError,
     AttendanceExceptionError,
     requireAdmin: vi.fn(),
+    requireEventPermission: vi.fn(),
+    sessionRosterToCsv: vi.fn(),
     eventFindUnique: vi.fn(),
     registrationFindMany: vi.fn(),
     assertNotDemoEvent: vi.fn(),
@@ -55,6 +61,12 @@ const mocks = vi.hoisted(() => {
 });
 
 vi.mock('@/lib/auth', () => ({ requireAdmin: mocks.requireAdmin }));
+vi.mock('@/lib/event-permission', () => ({
+  requireEventPermission: (action: string, ref: unknown) => {
+    mocks.requireEventPermission(action, ref);
+    return mocks.requireAdmin();
+  },
+}));
 vi.mock('@/lib/db', () => ({
   prisma: {
     event: { findUnique: mocks.eventFindUnique },
@@ -77,6 +89,7 @@ vi.mock('@/lib/session-attendance-exceptions', () => ({
 }));
 vi.mock('@/lib/session-attendance-roster', () => ({
   buildSessionRoster: mocks.buildRoster,
+  sessionRosterToCsv: mocks.sessionRosterToCsv,
 }));
 vi.mock('next/cache', () => ({ revalidatePath: mocks.revalidatePath }));
 
@@ -89,6 +102,7 @@ import {
   searchRegistrationsAction,
   syncVirtualEvidenceAction,
 } from '@/app/(admin)/organizer/events/[slug]/attendance/actions';
+import { GET as exportAttendanceRoster } from '@/app/(admin)/organizer/events/[slug]/attendance/export/route';
 
 const EVENT = { id: 'evt-1', slug: 'example-conf-2027', name: 'Example Conf' };
 
@@ -194,9 +208,28 @@ describe('organizer attendance actions', () => {
     mocks.requireAdmin.mockRejectedValueOnce(new Error('Unauthorized'));
     const result = await run();
     expect(result).toEqual(expected);
+    expect(mocks.requireEventPermission).toHaveBeenCalledWith('event:manage', {
+      eventSlug: EVENT.slug,
+    });
     expect(write()).not.toHaveBeenCalled();
     expect(mocks.runDetectors).not.toHaveBeenCalled();
+    expect(mocks.eventFindUnique).not.toHaveBeenCalled();
     expect(mocks.requireAdmin).toHaveBeenCalled();
+  });
+
+  it.each([
+    ['recordSessionScanAction', scanAct],
+    ['correctEvidenceAction', correctAct],
+    ['resolveExceptionAction', resolveAct],
+    ['syncVirtualEvidenceAction', syncAct],
+    ['runDetectorsAction', detectAct],
+    ['loadSessionRosterAction', rosterAct],
+    ['searchRegistrationsAction', searchAct],
+  ] as const)('%s calls requireEventPermission with the event slug', async (_name, run) => {
+    await run();
+    expect(mocks.requireEventPermission).toHaveBeenCalledWith('event:manage', {
+      eventSlug: EVENT.slug,
+    });
   });
 
   it.each([
@@ -454,5 +487,42 @@ describe('organizer attendance actions', () => {
         where: expect.objectContaining({ eventId: EVENT.id }),
       })
     );
+  });
+
+  it('roster export denies before reading the event or roster', async () => {
+    mocks.requireAdmin.mockRejectedValueOnce(new Error('Unauthorized'));
+    const request = new NextRequest(
+      'http://localhost/organizer/events/example-conf-2027/attendance/export?sessionId=sess-1',
+    );
+    await expect(
+      exportAttendanceRoster(request, { params: Promise.resolve({ slug: EVENT.slug }) }),
+    ).rejects.toThrow('Unauthorized');
+    expect(mocks.requireEventPermission).toHaveBeenCalledWith('event:manage', {
+      eventSlug: EVENT.slug,
+    });
+    expect(mocks.eventFindUnique).not.toHaveBeenCalled();
+    expect(mocks.buildRoster).not.toHaveBeenCalled();
+    expect(mocks.sessionRosterToCsv).not.toHaveBeenCalled();
+  });
+
+  it('roster export calls requireEventPermission with the slug before the csv write', async () => {
+    mocks.buildRoster.mockResolvedValueOnce({
+      sessionId: 'sess-1',
+      session: { title: 'Keynote' },
+      rows: [],
+    });
+    mocks.sessionRosterToCsv.mockReturnValue('csv-body');
+    const request = new NextRequest(
+      'http://localhost/organizer/events/example-conf-2027/attendance/export?sessionId=sess-1',
+    );
+    const response = await exportAttendanceRoster(request, {
+      params: Promise.resolve({ slug: EVENT.slug }),
+    });
+    expect(response.status).toBe(200);
+    expect(mocks.requireEventPermission).toHaveBeenCalledWith('event:manage', {
+      eventSlug: EVENT.slug,
+    });
+    expect(await response.text()).toBe('csv-body');
+    expect(mocks.sessionRosterToCsv).toHaveBeenCalled();
   });
 });

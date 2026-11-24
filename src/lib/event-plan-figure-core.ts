@@ -503,7 +503,7 @@ export function formatFigureValue(
   return value.toLocaleString('en-US');
 }
 
-export function defaultAta2027FigureSpecs(): Array<{
+export function defaultOrganizerPlanFigureSpecs(): Array<{
   key: string;
   label: string;
   binding: FigureBinding;

@@ -193,6 +193,56 @@ jobs:
         continue-on-error: true
         run: npm run check:stale-test-dates
 
+  # Throwaway PostgreSQL for tests/integration. Same triggers as quality:
+  # every pull_request and every push to main, no path filter and no
+  # fast-lane skip. contents:read only. No secrets and no network database.
+  # A missing binary, a zero-test collection, or any skipped/todo/pending
+  # test fails the vitest command. Not a required status check until the
+  # owner adds it to branch protection.
+  integration:
+    runs-on: ubuntu-24.04
+    timeout-minutes: 15
+    permissions:
+      contents: read
+    steps:
+      - uses: actions/checkout@v7
+        with:
+          persist-credentials: false
+      - name: Install PostgreSQL 16
+        run: |
+          sudo apt-get update
+          sudo apt-get install -y postgresql-16
+      - name: PostgreSQL binary preflight
+        run: |
+          set -euo pipefail
+          if ! command -v pg_config >/dev/null 2>&1; then
+            if [ -x /usr/lib/postgresql/16/bin/pg_config ]; then
+              export PATH="/usr/lib/postgresql/16/bin:${PATH}"
+            fi
+          fi
+          command -v pg_config >/dev/null 2>&1
+          bindir="$(pg_config --bindir)"
+          echo "pg_config bindir=${bindir}"
+          echo "${bindir}" >> "${GITHUB_PATH}"
+          for name in pg_config initdb pg_ctl postgres pg_isready createdb; do
+            if [ "${name}" = "pg_config" ]; then
+              path="$(command -v pg_config)"
+            else
+              path="${bindir}/${name}"
+            fi
+            if [ ! -x "${path}" ]; then
+              echo "missing PostgreSQL executable: ${name}" >&2
+              exit 1
+            fi
+            echo "${name}=${path}"
+          done
+      - uses: actions/setup-node@v7
+        with: { node-version: 22, cache: npm }
+      - run: npm ci
+      - run: npx prisma generate
+      - name: Integration tests
+        run: COS_REQUIRE_POSTGRES=1 npx vitest run --config vitest.integration.config.ts --reporter=verbose
+
   # ---------------------------------------------------------------------------
   # Detect whether this run touches paths that can break build/e2e/Lighthouse.
   # Cheap job; gates build-e2e so doc-only and other-workflow-only PRs skip
