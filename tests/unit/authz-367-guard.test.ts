@@ -1,0 +1,360 @@
+/**
+ * Copyright (c) 2026 Mark R. Hinkle
+ * SPDX-License-Identifier: AGPL-3.0-or-later
+ */
+/**
+ * The-AIE/Conference-OS#367 — per-export authorization port.
+ * Same splitter as tests/spec/auth-matrix.spec.ts (`exportedFunctionBodies`
+ * / `assertEveryExportGuarded`): a whole-file match stays green when one
+ * export loses its guard. Each export must match its own ref. A file that
+ * cannot be split throws; it does not pass.
+ *
+ * Trees are added as each directory is ported. The zero-`requireAdmin(`
+ * scan reads only non-test source under those prefixes. It does not read
+ * `tests/`, `esp/**`, or `virtual/**`.
+ */
+import { readdirSync, readFileSync, statSync } from 'node:fs';
+import { join } from 'node:path';
+import { describe, expect, test } from 'vitest';
+
+const repoRoot = process.cwd();
+
+const TREES = [
+  'src/app/(admin)/organizer/events/[slug]/tickets',
+];
+
+/**
+ * No event identifier in the function arguments. Resource strings outside
+ * EventPermissionRef's named literals are not invented. #367 tickets:
+ * deleteDiscountCode, updateTicketType, deleteTicketType, cancelRegistration.
+ */
+const SITE_ADMIN = new Set([
+  'deleteDiscountCode',
+  'updateTicketType',
+  'deleteTicketType',
+  'cancelRegistration',
+]);
+
+/** `{ eventId: input.eventId }` — the input object carries eventId. */
+const EVENT_ID_INPUT = new Set([
+  'createDiscountCode',
+  'createTicketType',
+  'reorderTicketTierGroup',
+  'saveRegistrationQuestion',
+  'bulkRefundRegistrations',
+]);
+
+/** `{ eventId }` — a positional eventId argument. */
+const EVENT_ID_BARE = new Set([
+  'archiveRegistrationQuestion',
+  'listRegistrations',
+  'markInvoicePaid',
+  'sendInvoiceWithStripe',
+]);
+
+/** `{ eventSlug: input.eventSlug }`. */
+const EVENT_SLUG_INPUT = new Set<string>([]);
+
+type Fn = { name: string; body: string };
+type SourceFile = { rel: string; text: string };
+
+function exportedFunctionBodies(source: string): Fn[] {
+  const starts = [...source.matchAll(/^export (?:async )?function (\w+)/gm)].map(
+    (m) => ({ name: m[1]!, index: m.index! }),
+  );
+  return starts.map((s, i) => ({
+    name: s.name,
+    body: source.slice(s.index, starts[i + 1]?.index ?? source.length),
+  }));
+}
+
+/**
+ * Every exported function in `source` must match one of `guards` in its
+ * own body. Copied from tests/spec/auth-matrix.spec.ts so a guard that
+ * exists on a sibling export cannot satisfy this one.
+ */
+function assertEveryExportGuarded(
+  source: string,
+  guards: RegExp[],
+  opts?: { skip?: string[] },
+): void {
+  const fns = exportedFunctionBodies(source);
+  const skip = new Set(opts?.skip ?? []);
+  const unguarded = fns
+    .filter((f) => !skip.has(f.name))
+    .filter((f) => !guards.some((g) => g.test(f.body)))
+    .map((f) => f.name);
+  expect(unguarded, `unguarded exported function(s): ${unguarded.join(', ')}`).toEqual([]);
+}
+
+function walk(rel: string): string[] {
+  const abs = join(repoRoot, rel);
+  const out: string[] = [];
+  for (const entry of readdirSync(abs)) {
+    const child = join(abs, entry);
+    const relChild = join(rel, entry);
+    if (statSync(child).isDirectory()) {
+      out.push(...walk(relChild));
+    } else if (entry.endsWith('.ts') || entry.endsWith('.tsx')) {
+      out.push(relChild);
+    }
+  }
+  return out;
+}
+
+function read(rel: string): string {
+  return readFileSync(join(repoRoot, rel), 'utf8');
+}
+
+function treeFiles(): string[] {
+  return TREES.flatMap(walk);
+}
+
+function serverActionFiles(): string[] {
+  return treeFiles().filter((rel) => /['"]use server['"]/.test(read(rel)));
+}
+
+function parameterList(body: string): string {
+  const paren = body.indexOf('(');
+  if (paren < 0) throw new Error(`no parameters in ${body.slice(0, 80)}`);
+  let depth = 0;
+  for (let i = paren; i < body.length; i += 1) {
+    if (body[i] === '(') depth += 1;
+    else if (body[i] === ')') {
+      depth -= 1;
+      if (depth === 0) return body.slice(0, i + 1);
+    }
+  }
+  throw new Error(`unbalanced parameters in ${body.slice(0, 80)}`);
+}
+
+function functionBody(body: string): string {
+  const params = parameterList(body);
+  const brace = body.indexOf('{', params.length);
+  if (brace < 0) throw new Error(`no body in ${body.slice(0, 80)}`);
+  return body.slice(brace);
+}
+
+const SLUG_GUARD =
+  /await requireEventPermission\(\s*['"]event:manage['"]\s*,\s*\{\s*eventSlug:\s*slug\s*\}\s*\)/;
+const EVENT_SLUG_INPUT_GUARD =
+  /await requireEventPermission\(\s*['"]event:manage['"]\s*,\s*\{\s*eventSlug:\s*input\.eventSlug\s*\}\s*\)/;
+const EVENT_ID_INPUT_GUARD =
+  /await requireEventPermission\(\s*['"]event:manage['"]\s*,\s*\{\s*eventId:\s*input\.eventId\s*\}\s*\)/;
+const EVENT_ID_BARE_GUARD =
+  /await requireEventPermission\(\s*['"]event:manage['"]\s*,\s*\{\s*eventId\s*\}\s*\)/;
+const SITE_GUARD = /await requireSiteAdmin\(\s*\)/;
+
+function guardPattern(name: string): RegExp {
+  if (SITE_ADMIN.has(name)) return SITE_GUARD;
+  if (EVENT_ID_INPUT.has(name)) return EVENT_ID_INPUT_GUARD;
+  if (EVENT_ID_BARE.has(name)) return EVENT_ID_BARE_GUARD;
+  if (EVENT_SLUG_INPUT.has(name)) return EVENT_SLUG_INPUT_GUARD;
+  return SLUG_GUARD;
+}
+
+/** Text scan. A comment that contains the token is a hit; the check does not parse. */
+function requireAdminHits(files: SourceFile[]): string[] {
+  const hits: string[] = [];
+  for (const file of files) {
+    const lines = file.text.split('\n');
+    lines.forEach((line, index) => {
+      if (line.includes('requireAdmin(')) {
+        hits.push(`${file.rel}:${index + 1}:${line.trim()}`);
+      }
+    });
+  }
+  return hits;
+}
+
+/**
+ * Empty list means every export is guarded with its own ref and the guard
+ * is the first await. Throws when the source cannot be split or a name has
+ * no expected ref — that is not "ok".
+ */
+function guardViolations(source: string): string[] {
+  const fns = exportedFunctionBodies(source);
+  if (fns.length === 0) {
+    throw new Error('no exported functions — cannot evaluate the guard');
+  }
+  const violations: string[] = [];
+  for (const fn of fns) {
+    const known =
+      SITE_ADMIN.has(fn.name) ||
+      EVENT_ID_INPUT.has(fn.name) ||
+      EVENT_ID_BARE.has(fn.name) ||
+      EVENT_SLUG_INPUT.has(fn.name) ||
+      parameterList(fn.body).includes('slug');
+    if (!known) {
+      violations.push(`${fn.name}: no expected ref — cannot evaluate`);
+      continue;
+    }
+    const pattern = guardPattern(fn.name);
+    if (!pattern.test(fn.body)) {
+      violations.push(`${fn.name}: missing ${pattern}`);
+      continue;
+    }
+    const inner = functionBody(fn.body);
+    const statement = firstAwaitStatement(inner);
+    if (!statement) {
+      violations.push(`${fn.name}: no await — guard cannot be shown to run first`);
+      continue;
+    }
+    if (!pattern.test(statement)) {
+      violations.push(`${fn.name}: first await is not the guard (${statement.trim()})`);
+    }
+  }
+  return violations;
+}
+
+/** The first `await` statement only. A later guard on the next line does not count. */
+function firstAwaitStatement(inner: string): string {
+  const awaitAt = inner.search(/\bawait\b/);
+  if (awaitAt < 0) return '';
+  let depth = 0;
+  for (let i = awaitAt; i < inner.length; i += 1) {
+    const ch = inner[i];
+    if (ch === '(' || ch === '{' || ch === '[') depth += 1;
+    else if (ch === ')' || ch === '}' || ch === ']') depth -= 1;
+    else if (ch === ';' && depth === 0) return inner.slice(awaitAt, i);
+  }
+  return inner.slice(awaitAt);
+}
+
+function braceDelta(text: string): number {
+  return (text.match(/\{/g) ?? []).length - (text.match(/\}/g) ?? []).length;
+}
+
+function assertGuarded(source: string): void {
+  for (const fn of exportedFunctionBodies(source)) {
+    assertEveryExportGuarded(fn.body, [guardPattern(fn.name)]);
+  }
+  const violations = guardViolations(source);
+  expect(violations, violations.join('\n')).toEqual([]);
+}
+
+function replaceExport(
+  source: string,
+  name: string,
+  edit: (body: string) => string,
+): string {
+  const fns = exportedFunctionBodies(source);
+  const fn = fns.find((item) => item.name === name);
+  if (!fn) throw new Error(`missing export ${name}`);
+  const start = source.indexOf(fn.body);
+  const next = edit(fn.body);
+  if (next === fn.body) throw new Error(`mutation did not change ${name}`);
+  return source.slice(0, start) + next + source.slice(start + fn.body.length);
+}
+
+describe('authz part 3 guard position (#367)', () => {
+  test('the ported trees contain zero requireAdmin( calls', () => {
+    const files = treeFiles();
+    expect(files.length).toBeGreaterThan(0);
+    for (const rel of files) {
+      const posix = rel.split('\\').join('/');
+      expect(TREES.some((tree) => posix.startsWith(tree))).toBe(true);
+      expect(posix.includes('/esp/')).toBe(false);
+      expect(posix.includes('/virtual/')).toBe(false);
+      expect(posix.startsWith('tests/')).toBe(false);
+    }
+    expect(requireAdminHits(files.map((rel) => ({ rel, text: read(rel) })))).toEqual([]);
+  });
+
+  test('a requireAdmin( token in a tree file is a hit and a permission call is not', () => {
+    const rel = 'src/app/(admin)/organizer/events/[slug]/tickets/actions/discounts.ts';
+    expect(
+      requireAdminHits([
+        { rel, text: "await requireEventPermission('event:manage', { eventId: input.eventId });\n" },
+      ]),
+    ).toEqual([]);
+    expect(
+      requireAdminHits([{ rel, text: 'await requireSiteAdmin();\n// requireAdmin(\n' }]),
+    ).toEqual([`${rel}:2:// requireAdmin(`]);
+    expect(
+      requireAdminHits([{ rel, text: 'await requireAdmin();\n' }]),
+    ).toEqual([`${rel}:1:await requireAdmin();`]);
+  });
+
+  test('an unsplittable server module throws instead of passing', () => {
+    expect(() => guardViolations('export const log = createLogger("x");\n')).toThrow(
+      /no exported functions/,
+    );
+  });
+
+  test('every use-server export is guarded with its own ref before its first await', () => {
+    const files = serverActionFiles();
+    expect(files.length).toBeGreaterThanOrEqual(4);
+    for (const rel of files) {
+      assertGuarded(read(rel));
+    }
+  });
+
+  test('site-admin exports in the ported trees are exactly the no-identifier set', () => {
+    const found = new Set<string>();
+    for (const rel of serverActionFiles()) {
+      for (const fn of exportedFunctionBodies(read(rel))) {
+        if (SITE_GUARD.test(fn.body)) found.add(fn.name);
+      }
+    }
+    expect([...found].sort()).toEqual([...SITE_ADMIN].sort());
+  });
+
+  test('dropping the guard from markInvoicePaid names that export', () => {
+    const rel = 'src/app/(admin)/organizer/events/[slug]/tickets/actions/registrations.ts';
+    const source = read(rel);
+    assertGuarded(source);
+    const mutated = replaceExport(source, 'markInvoicePaid', (body) =>
+      body.replace(
+        /await requireEventPermission\('event:manage', \{ eventId \}\);\n/,
+        '',
+      ),
+    );
+    expect(mutated).toMatch(/export async function markInvoicePaid/);
+    expect(braceDelta(mutated)).toBe(braceDelta(source));
+    expect(() => assertEveryExportGuarded(mutated, [EVENT_ID_BARE_GUARD, SITE_GUARD, EVENT_ID_INPUT_GUARD])).toThrow(
+      /markInvoicePaid/,
+    );
+    const violations = guardViolations(mutated);
+    expect(violations.join('\n')).toMatch(/markInvoicePaid/);
+    expect(violations.some((item) => item.startsWith('listRegistrations'))).toBe(false);
+    expect(violations.some((item) => item.startsWith('sendInvoiceWithStripe'))).toBe(false);
+  });
+
+  test('moving listRegistrations guard below the cleanup write names that export', () => {
+    const rel = 'src/app/(admin)/organizer/events/[slug]/tickets/actions/registrations.ts';
+    const source = read(rel);
+    assertGuarded(source);
+    const mutated = replaceExport(source, 'listRegistrations', (body) =>
+      body.replace(
+        /(await requireEventPermission\('event:manage', \{ eventId \}\);\n\n)(\s*await cleanupExpiredPendingRegistrations\(\{ eventId \}\);\n)/,
+        '$2$1',
+      ),
+    );
+    expect(mutated).toMatch(
+      /await cleanupExpiredPendingRegistrations\(\{ eventId \}\);\n\s*await requireEventPermission\('event:manage', \{ eventId \}\);/,
+    );
+    expect(braceDelta(mutated)).toBe(braceDelta(source));
+    const violations = guardViolations(mutated);
+    expect(violations.join('\n')).toMatch(/listRegistrations/);
+    expect(violations.some((item) => item.startsWith('markInvoicePaid'))).toBe(false);
+    expect(violations.some((item) => item.startsWith('cancelRegistration'))).toBe(false);
+  });
+
+  test('a site-admin export that uses an event slug ref names that export', () => {
+    const rel = 'src/app/(admin)/organizer/events/[slug]/tickets/actions/discounts.ts';
+    const source = read(rel);
+    assertGuarded(source);
+    const mutated = replaceExport(source, 'deleteDiscountCode', (body) =>
+      body.replace(
+        /await requireSiteAdmin\(\);/,
+        "await requireEventPermission('event:manage', { eventSlug: slug });",
+      ),
+    );
+    expect(mutated).toMatch(/deleteDiscountCode/);
+    expect(braceDelta(mutated)).toBe(braceDelta(source));
+    const violations = guardViolations(mutated);
+    expect(violations.join('\n')).toMatch(/deleteDiscountCode/);
+    expect(violations.some((item) => item.startsWith('createDiscountCode'))).toBe(false);
+  });
+});
