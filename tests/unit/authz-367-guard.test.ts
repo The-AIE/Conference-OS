@@ -21,6 +21,7 @@ const repoRoot = process.cwd();
 
 const TREES = [
   'src/app/(admin)/organizer/events/[slug]/tickets',
+  'src/app/(admin)/organizer/events/[slug]/ce-readiness',
 ];
 
 /**
@@ -284,7 +285,7 @@ describe('authz part 3 guard position (#367)', () => {
 
   test('every use-server export is guarded with its own ref before its first await', () => {
     const files = serverActionFiles();
-    expect(files.length).toBeGreaterThanOrEqual(4);
+    expect(files.length).toBeGreaterThanOrEqual(5);
     for (const rel of files) {
       assertGuarded(read(rel));
     }
@@ -339,6 +340,29 @@ describe('authz part 3 guard position (#367)', () => {
     expect(violations.join('\n')).toMatch(/listRegistrations/);
     expect(violations.some((item) => item.startsWith('markInvoicePaid'))).toBe(false);
     expect(violations.some((item) => item.startsWith('cancelRegistration'))).toBe(false);
+  });
+
+  test('dropping the guard from deleteCeProviderApprovalAction names that export', () => {
+    const rel = 'src/app/(admin)/organizer/events/[slug]/ce-readiness/actions.ts';
+    const source = read(rel);
+    assertGuarded(source);
+    const mutated = replaceExport(source, 'deleteCeProviderApprovalAction', (body) =>
+      body.replace(
+        /await requireEventPermission\('event:manage', \{ eventSlug: slug \}\);\n/,
+        '',
+      ),
+    );
+    expect(mutated).toMatch(/export async function deleteCeProviderApprovalAction/);
+    expect(braceDelta(mutated)).toBe(braceDelta(source));
+    expect(() => assertEveryExportGuarded(mutated, [SLUG_GUARD])).toThrow(
+      /deleteCeProviderApprovalAction/,
+    );
+    const violations = guardViolations(mutated);
+    expect(violations.join('\n')).toMatch(/deleteCeProviderApprovalAction/);
+    expect(violations.some((item) => item.startsWith('upsertCeProviderApprovalAction'))).toBe(
+      false,
+    );
+    expect(violations.some((item) => item.startsWith('upsertCeProgramRoleAction'))).toBe(false);
   });
 
   test('a site-admin export that uses an event slug ref names that export', () => {
