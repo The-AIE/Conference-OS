@@ -4,7 +4,7 @@
  * Copyright (c) 2026 Mark R. Hinkle
  * SPDX-License-Identifier: AGPL-3.0-or-later
  */
-import { useEffect, useState } from "react";
+import { useResettableState } from "@/lib/hooks/use-synced-state";
 import type {
   InventoryItem,
   InventoryKpis,
@@ -29,24 +29,16 @@ export function TrackerTab({
   run: RunFn;
   isPending: boolean;
 }) {
-  const [drafts, setDrafts] = useState<Record<string, string>>(() => {
+  // Drafts re-seed from the committed values when the server data refreshes
+  // after a save. serverKey changes only when a committed value does, so a
+  // refresh that changes nothing keeps in-progress edits.
+  const serverKey = items.map((i) => `${i.itemKind}:${i.itemId}:${i.committed}`).join('|');
+  const [drafts, setDrafts] = useResettableState<Record<string, string>>(() => {
     const init: Record<string, string> = {};
     for (const item of items) {
       init[`${item.itemKind}:${item.itemId}`] = String(item.committed);
     }
     return init;
-  });
-
-  // Keep drafts in sync when server data refreshes after save.
-  const serverKey = items.map((i) => `${i.itemKind}:${i.itemId}:${i.committed}`).join('|');
-  useEffect(() => {
-    const next: Record<string, string> = {};
-    for (const item of items) {
-      next[`${item.itemKind}:${item.itemId}`] = String(item.committed);
-    }
-    setDrafts(next);
-    // serverKey captures committed values so we only reset after a successful save refresh.
-    // eslint-disable-next-line react-hooks/exhaustive-deps -- intentional: re-sync on server committed snapshot only
   }, [serverKey]);
 
   const pctLabel =

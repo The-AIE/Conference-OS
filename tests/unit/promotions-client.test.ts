@@ -638,6 +638,25 @@ describe("PromotionsClient orchestration boundary", () => {
     ).toBe("cfp");
   });
 
+  it("renders and re-renders when the optional campaign lists are omitted", () => {
+    const base = props();
+    delete base.linkedInCampaigns;
+    delete base.metaCampaigns;
+    delete base.googleAdsCampaigns;
+    const errors = vi.spyOn(console, "error").mockImplementation(() => {});
+    try {
+      const { rerender } = render(createElement(PromotionsClient, base));
+      // A default rebuilt per render only bites on the next render.
+      rerender(createElement(PromotionsClient, { ...base }));
+      expect(
+        screen.getByRole("heading", { name: "Ad assets for Demo Conf" }),
+      ).toBeTruthy();
+      expect(screen.getByRole("heading", { name: /LinkedIn Ads/ })).toBeTruthy();
+    } finally {
+      errors.mockRestore();
+    }
+  });
+
   it("preserves exact OAuth flash-message branches", async () => {
     renderClient({
       linkedInFlash: "connected_no_account",

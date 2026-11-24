@@ -10,6 +10,7 @@ import { useRouter } from "next/navigation";
 import { toast } from "sonner";
 import { ClipboardCheck, AlertTriangle } from "lucide-react";
 import { activateQaMode, deactivateQaMode } from "./actions";
+import { clearQaModeClient } from "@/lib/qa/qa-mode";
 
 export default function QaModeAdminClient({
   active,
@@ -49,6 +50,9 @@ export default function QaModeAdminClient({
     setPending(true);
     try {
       await deactivateQaMode();
+      // The server action clears the cookie; this also drops the in-memory
+      // flag a `?qa=1` activation in this tab may hold, and tells the panel.
+      clearQaModeClient();
       toast.success("QA walkthrough deactivated");
       router.refresh();
     } catch (error) {

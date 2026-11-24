@@ -4,7 +4,7 @@
  * SPDX-License-Identifier: AGPL-3.0-or-later
  */
 
-import { useEffect, useMemo, useState } from 'react';
+import { useMemo, useState } from 'react';
 import { Save } from 'lucide-react';
 import {
   recuseCfpSubmission,
@@ -12,10 +12,11 @@ import {
 } from '@/app/(public)/events/[eventSlug]/cfp/actions';
 import {
   DEFAULT_REVIEW_SCORES,
-  hydrateReviewForm,
+  useReviewForm,
   type CfpReviewScore,
   type CfpSubmissionForReview,
 } from '@/app/(admin)/organizer/events/[slug]/cfp/review/review-content';
+import { useSyncedState } from '@/lib/hooks/use-synced-state';
 
 export interface ReviewerEventQueue {
   eventId: string;
@@ -47,12 +48,9 @@ export function ReviewerQueueClient({ queues }: ReviewerQueueClientProps) {
     [queues]
   );
 
-  const [items, setItems] = useState(flat);
+  const [items, setItems] = useSyncedState(flat);
   const [currentIndex, setCurrentIndex] = useState(0);
-  const [scores, setScores] = useState(
-    () => hydrateReviewForm(flat[0]).scores
-  );
-  const [notes, setNotes] = useState(() => hydrateReviewForm(flat[0]).notes);
+  const { scores, setScores, notes, setNotes } = useReviewForm(items, currentIndex);
   const [isSaving, setIsSaving] = useState(false);
   const [recusalReason, setRecusalReason] = useState('');
   const [isRecusing, setIsRecusing] = useState(false);
@@ -60,16 +58,6 @@ export function ReviewerQueueClient({ queues }: ReviewerQueueClientProps) {
     type: 'success' | 'error';
     message: string;
   } | null>(null);
-
-  useEffect(() => {
-    setItems(flat);
-  }, [flat]);
-
-  useEffect(() => {
-    const hydrated = hydrateReviewForm(items[currentIndex]);
-    setScores(hydrated.scores);
-    setNotes(hydrated.notes);
-  }, [currentIndex, items]);
 
   const current = items[currentIndex];
   const total = items.length;

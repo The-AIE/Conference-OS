@@ -81,7 +81,6 @@ export function useMessagingClient({
   const [pickerLoading, setPickerLoading] = useState(false);
   const [segmentTotal, setSegmentTotal] = useState(0);
   const [segmentSmsEligible, setSegmentSmsEligible] = useState(0);
-  const [countsLoading, setCountsLoading] = useState(false);
   const [subject, setSubject] = useState('');
   const [emailBodyHtml, setEmailBodyHtml] = useState('');
   const [emailBodyText, setEmailBodyText] = useState('');
@@ -110,74 +109,123 @@ export function useMessagingClient({
     return () => window.clearTimeout(timer);
   }, [search]);
 
-  const loadPickerPage = useCallback(
-    async (options: {
-      cursor?: string | null;
-      append?: boolean;
-      q?: string;
-    }) => {
-      const seq = ++searchSeq.current;
-      setPickerLoading(true);
-      try {
-        const result = await searchMessagingAttendees({
-          eventId: event.id,
-          slug: event.slug,
-          search: options.q ?? debouncedSearch,
-          cursor: options.cursor ?? null,
-          pageSize: 50,
-        });
-        if (seq !== searchSeq.current) return;
-        if (!result.success) {
-          toast.error(result.error || 'Could not load attendees');
-          return;
-        }
-        setPickerRows((previous) =>
-          options.append ? [...previous, ...result.rows] : result.rows
-        );
-        setPickerCursor(result.nextCursor);
-        setPickerHasMore(result.hasMore);
-      } catch {
-        if (seq === searchSeq.current) {
-          toast.error('Could not load attendees');
-        }
-      } finally {
-        if (seq === searchSeq.current) setPickerLoading(false);
-      }
-    },
+  // One page of picker rows. Fetching is kept apart from applying the result
+  // so the effect below only sets state once the request settles.
+  const fetchPickerPage = useCallback(
+    (cursor: string | null) =>
+      searchMessagingAttendees({
+        eventId: event.id,
+        slug: event.slug,
+        search: debouncedSearch,
+        cursor,
+        pageSize: 50,
+      }),
     [debouncedSearch, event.id, event.slug]
   );
 
+  // Applies a settled page request unless a newer one has started since.
+  const settlePickerPage = useCallback(
+    (
+      seq: number,
+      outcome:
+        | { ok: true; result: Awaited<ReturnType<typeof searchMessagingAttendees>> }
+        | { ok: false },
+      append: boolean
+    ) => {
+      if (seq !== searchSeq.current) return;
+      setPickerLoading(false);
+      if (!outcome.ok) {
+        toast.error('Could not load attendees');
+        return;
+      }
+      const { result } = outcome;
+      if (!result.success) {
+        toast.error(result.error || 'Could not load attendees');
+        return;
+      }
+      setPickerRows((previous) => (append ? [...previous, ...result.rows] : result.rows));
+      setPickerCursor(result.nextCursor);
+      setPickerHasMore(result.hasMore);
+    },
+    []
+  );
+
+  const loadPickerPage = useCallback(
+    (cursor: string | null, append: boolean) => {
+      const seq = ++searchSeq.current;
+      return fetchPickerPage(cursor).then(
+        (result) => settlePickerPage(seq, { ok: true, result }, append),
+        () => settlePickerPage(seq, { ok: false }, append)
+      );
+    },
+    [fetchPickerPage, settlePickerPage]
+  );
+
+  // A new search (or switching to the picker) starts from an empty list. The
+  // reset runs during render when the query changes; the effect only fetches.
+  const pickerQuery = mode === 'individual' ? `${event.id}\u0000${debouncedSearch}` : null;
+  const [pickerRowsFor, setPickerRowsFor] = useState(pickerQuery);
+  if (pickerRowsFor !== pickerQuery) {
+    setPickerRowsFor(pickerQuery);
+    if (pickerQuery !== null) {
+      setPickerRows([]);
+      setPickerCursor(null);
+      setPickerHasMore(false);
+      setPickerLoading(true);
+    }
+  }
+
   useEffect(() => {
     if (mode !== 'individual') return;
-    setPickerRows([]);
-    setPickerCursor(null);
-    setPickerHasMore(false);
-    void loadPickerPage({ cursor: null, append: false, q: debouncedSearch });
-  }, [mode, debouncedSearch, loadPickerPage]);
+    void loadPickerPage(null, false);
+  }, [mode, loadPickerPage]);
 
   const includeAttendees = groups.includes('attendees');
   const includeSponsors = groups.includes('sponsors');
   const includeVolunteers = groups.includes('volunteers');
 
+  // The segment the preview counts are for. Its identity changes only when a
+  // filter does, so "counts loading" is simply "the counts are not for this
+  // segment yet", with no synchronous setState in the effect.
+  const segmentAudience = useMemo(
+    () =>
+      mode === 'segment'
+        ? {
+            mode: 'segment' as const,
+            groups,
+            ticketTypeIds: includeAttendees ? ticketTypeIds : [],
+            statuses: includeAttendees ? statuses : [],
+            checkedIn: includeAttendees ? checkedIn : ('all' as const),
+            individualIds: [],
+            savedSegmentId: null,
+            sponsorTierIds: includeSponsors ? sponsorTierIds : [],
+            volunteerStatuses: includeVolunteers ? volunteerStatuses : [],
+          }
+        : null,
+    [
+      mode,
+      groups,
+      ticketTypeIds,
+      statuses,
+      checkedIn,
+      sponsorTierIds,
+      volunteerStatuses,
+      includeAttendees,
+      includeSponsors,
+      includeVolunteers,
+    ]
+  );
+  const [countsSettledFor, setCountsSettledFor] = useState<typeof segmentAudience>(null);
+  const countsLoading = segmentAudience !== null && countsSettledFor !== segmentAudience;
+
   useEffect(() => {
-    if (mode !== 'segment') return;
+    if (!segmentAudience) return;
     let cancelled = false;
-    setCountsLoading(true);
     const timer = window.setTimeout(() => {
       void previewBroadcastAudience({
         eventId: event.id,
         slug: event.slug,
-        audience: {
-          mode: 'segment',
-          groups,
-          ticketTypeIds: includeAttendees ? ticketTypeIds : [],
-          statuses: includeAttendees ? statuses : [],
-          checkedIn: includeAttendees ? checkedIn : 'all',
-          individualIds: [],
-          savedSegmentId: null,
-          sponsorTierIds: includeSponsors ? sponsorTierIds : [],
-          volunteerStatuses: includeVolunteers ? volunteerStatuses : [],
-        },
+        audience: segmentAudience,
       })
         .then((result) => {
           if (cancelled) return;
@@ -187,27 +235,14 @@ export function useMessagingClient({
           }
         })
         .finally(() => {
-          if (!cancelled) setCountsLoading(false);
+          if (!cancelled) setCountsSettledFor(segmentAudience);
         });
     }, 150);
     return () => {
       cancelled = true;
       window.clearTimeout(timer);
     };
-  }, [
-    mode,
-    groups,
-    ticketTypeIds,
-    statuses,
-    checkedIn,
-    sponsorTierIds,
-    volunteerStatuses,
-    includeAttendees,
-    includeSponsors,
-    includeVolunteers,
-    event.id,
-    event.slug,
-  ]);
+  }, [segmentAudience, event.id, event.slug]);
 
   const recipientCount =
     mode === 'saved_segment'
@@ -534,8 +569,10 @@ export function useMessagingClient({
     toggleSponsorTier: (id: string) => toggleListValue(setSponsorTierIds, id),
     toggleVolunteerStatus,
     setEmailBody,
-    loadMorePicker: () =>
-      loadPickerPage({ cursor: pickerCursor, append: true }),
+    loadMorePicker: () => {
+      setPickerLoading(true);
+      return loadPickerPage(pickerCursor, true);
+    },
     handleSend,
     handleSendTest,
   };
