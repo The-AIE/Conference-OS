@@ -3,17 +3,19 @@
  * SPDX-License-Identifier: AGPL-3.0-or-later
  */
 
-import { execFileSync } from 'node:child_process';
 import { existsSync, readdirSync, readFileSync } from 'node:fs';
 import path from 'node:path';
 import { describe, expect, it } from 'vitest';
 import ts from 'typescript';
-import { publicSurface } from '../../scripts/check-data-subject-rights-split.mjs';
+import {
+  publicSurface,
+  readBeforeFromGit,
+} from '../../scripts/check-data-subject-rights-split.mjs';
 
 /**
- * Public names of src/lib/data-subject-rights at merge-base 9b00d21f
- * (the base file, read before the split). Order is source order.
- * The test re-reads that blob and fails if this list drifts from it.
+ * Public names of src/lib/data-subject-rights before the split.
+ * The test re-reads that blob (merge-base, or the parent of the deleting
+ * commit once the split is main) and fails if this list drifts from it.
  */
 const EXPECTED_EXPORTS = [
   'REDACTED_NAME',
@@ -58,32 +60,20 @@ function sortedUnique(names: readonly string[], label: string): string[] {
 }
 
 function gitShowBaseSource(): { sha: string; text: string } {
-  let sha = '';
+  let before: { sha: string; text: string };
   try {
-    sha = execFileSync('git', ['merge-base', 'HEAD', 'origin/main'], {
-      encoding: 'utf8',
-    }).trim();
+    before = readBeforeFromGit(process.cwd());
   } catch (error) {
     const message = error instanceof Error ? error.message : String(error);
-    throw new Error(`git merge-base HEAD origin/main failed: ${message}`);
+    throw new Error(`cannot read the pre-split data-subject-rights file: ${message}`);
   }
-  if (!/^[0-9a-f]{40}$/.test(sha)) {
-    throw new Error(`merge-base did not return a full sha: ${JSON.stringify(sha)}`);
+  if (!/^[0-9a-f]{40}$/.test(before.sha)) {
+    throw new Error(`before sha is not a full sha: ${JSON.stringify(before.sha)}`);
   }
-  let text = '';
-  try {
-    text = execFileSync('git', ['show', `${sha}:src/lib/data-subject-rights.ts`], {
-      encoding: 'utf8',
-      maxBuffer: 32 * 1024 * 1024,
-    });
-  } catch (error) {
-    const message = error instanceof Error ? error.message : String(error);
-    throw new Error(`git show ${sha}:src/lib/data-subject-rights.ts failed: ${message}`);
-  }
-  if (!text.includes('export ')) {
+  if (!before.text.includes('export ')) {
     throw new Error('base file text has no exports; cannot evaluate the export list');
   }
-  return { sha, text };
+  return before;
 }
 
 function moduleEntry(): string {

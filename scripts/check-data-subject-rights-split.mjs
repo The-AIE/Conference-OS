@@ -8,8 +8,11 @@
 /**
  * Verbatim-split check for src/lib/data-subject-rights (#368, R1).
  *
- * The "before" text is always `git show <merge-base with origin/main>:src/lib/data-subject-rights.ts`.
- * It is never the working tree. Every top-level function, const, class, type,
+ * The "before" text is `git show <merge-base with origin/main>:src/lib/data-subject-rights.ts`.
+ * Once that split commit is main, the merge-base no longer contains the monolith.
+ * The before text is then the parent of the commit that deleted the file.
+ * A missing parent blob, a git failure, or empty text still fails. It is never
+ * the working tree. Every top-level function, const, class, type,
  * and interface is compared by name. Text must match after normalizing line
  * endings and trailing whitespace only. A missing, extra, duplicate, or
  * changed declaration fails. A parse error, a git failure, an empty before
@@ -425,11 +428,42 @@ export function readBeforeFromGit(repoDir, runner = runGit) {
   }
   const spec = `${sha}:${BEFORE_PATH}`;
   const shown = runner(repoDir, ["show", spec]);
-  assertGitOk(shown, `git show ${spec}`);
-  if (shown.stdout.length === 0) {
+  if (shown.code === 0) {
+    if (shown.stdout.length === 0) {
+      throw new Error(`git show ${spec} returned empty text`);
+    }
+    return { sha, text: shown.stdout };
+  }
+  // The split is main. merge-base no longer has the monolith. Read the
+  // parent of the commit that deleted it. Any failure here still throws.
+  const deleted = runner(repoDir, [
+    "log",
+    "-1",
+    "--diff-filter=D",
+    "--format=%H",
+    sha,
+    "--",
+    BEFORE_PATH,
+  ]);
+  assertGitOk(deleted, `git log --diff-filter=D ${BEFORE_PATH}`);
+  const deletedSha = deleted.stdout.trim();
+  if (!/^[0-9a-f]{40}$/.test(deletedSha)) {
+    assertGitOk(shown, `git show ${spec}`);
     throw new Error(`git show ${spec} returned empty text`);
   }
-  return { sha, text: shown.stdout };
+  const parent = runner(repoDir, ["rev-parse", `${deletedSha}^`]);
+  assertGitOk(parent, `git rev-parse ${deletedSha}^`);
+  const parentSha = parent.stdout.trim();
+  if (!/^[0-9a-f]{40}$/.test(parentSha)) {
+    throw new Error(`parent of ${deletedSha} is not a full sha: ${JSON.stringify(parentSha)}`);
+  }
+  const parentSpec = `${parentSha}:${BEFORE_PATH}`;
+  const parentShown = runner(repoDir, ["show", parentSpec]);
+  assertGitOk(parentShown, `git show ${parentSpec}`);
+  if (parentShown.stdout.length === 0) {
+    throw new Error(`git show ${parentSpec} returned empty text`);
+  }
+  return { sha: parentSha, text: parentShown.stdout };
 }
 
 /**
