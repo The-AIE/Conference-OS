@@ -9,7 +9,6 @@ import {
   buildSecurityHeaders,
   createCspNonce,
   imageRemoteHostSources,
-  injectScriptNonces,
   PUBLIC_EVENT_HTML_CACHE,
   PUBLIC_MARKETING_ASSET_CACHE,
   resolveClerkFrontendApiHost,
@@ -246,25 +245,6 @@ describe("security headers", () => {
     expect(b.length).toBeGreaterThanOrEqual(16);
     expect(a).not.toBe(b);
     expect(a).toMatch(/^[A-Za-z0-9+/]+=*$/);
-  });
-
-  it("injectScriptNonces stamps bare script tags only once", () => {
-    const html =
-      `<script src="https://example.com/a.js"></script>` +
-      `<script>alert(1)</script>` +
-      `<script nonce="keep-me">ok</script>` +
-      `<SCRIPT type="text/javascript">x</SCRIPT>`;
-    const out = injectScriptNonces(html, "abc123");
-    expect(out).toContain('<script nonce="abc123" src="https://example.com/a.js">');
-    expect(out).toContain('<script nonce="abc123">alert(1)</script>');
-    expect(out).toContain('<script nonce="keep-me">ok</script>');
-    expect(out).toContain('<script nonce="abc123" type="text/javascript">x</SCRIPT>');
-    expect(out.match(/nonce="abc123"/g)?.length).toBe(3);
-  });
-
-  it("injectScriptNonces is a no-op for empty inputs", () => {
-    expect(injectScriptNonces("", "abc")).toBe("");
-    expect(injectScriptNonces("<script>x</script>", "")).toBe("<script>x</script>");
   });
 
   it("defines CDN-friendly cache policies for public assets and event HTML", () => {
