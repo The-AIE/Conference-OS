@@ -101,6 +101,8 @@ const LEAD_CAPTURE_ACTIONS = `${LEAD_CAPTURE}/actions.ts`;
 const INTEGRATIONS = 'src/app/(admin)/organizer/events/[slug]/integrations';
 const INTEGRATIONS_ACTIONS = `${INTEGRATIONS}/actions.ts`;
 const INTEGRATIONS_PAGE = `${INTEGRATIONS}/page.tsx`;
+const ANALYTICS = 'src/app/(admin)/organizer/events/[slug]/analytics';
+const ANALYTICS_ACTIONS = `${ANALYTICS}/actions.ts`;
 
 /** Trees this part has ported. Part 3 is never added. */
 const TREES = [
@@ -118,6 +120,7 @@ const TREES = [
   REPORTS,
   LEAD_CAPTURE,
   INTEGRATIONS,
+  ANALYTICS,
 ];
 
 const SESSION_REF =
@@ -243,6 +246,11 @@ const LEAD_CAPTURE_CATALOG: Record<string, RegExp> = {
   revokeBoothStaffTokenAction: DQ_EVENT_SLUG_PARAM,
 };
 
+const ANALYTICS_CATALOG: Record<string, RegExp> = {
+  getAnalyticsPnlSummary: EVENT_ID_BINDING,
+  getAnalyticsData: EVENT_ID_BINDING,
+};
+
 const MESSAGING_CATALOG: Record<string, RegExp> = {
   sendBroadcast: INPUT_EVENT_ID,
   sendTestBroadcast: INPUT_EVENT_ID,
@@ -265,6 +273,7 @@ const CATALOGS: Record<string, Record<string, GuardRecord>> = {
   [OFFSITE_ACTIONS]: OFFSITE_CATALOG,
   [REPORTS_ACTIONS]: REPORTS_CATALOG,
   [LEAD_CAPTURE_ACTIONS]: LEAD_CAPTURE_CATALOG,
+  [ANALYTICS_ACTIONS]: ANALYTICS_CATALOG,
 };
 
 type Fn = { name: string; body: string };
@@ -621,6 +630,7 @@ describe('authz part 4 guard position (#370)', () => {
       REPORTS,
       LEAD_CAPTURE,
       INTEGRATIONS,
+      ANALYTICS,
     ]);
     const files = TREES.flatMap(walk);
     expect(files.length).toBeGreaterThan(0);
@@ -1014,6 +1024,24 @@ function integrationsHelper(source: string): string {
     expect(parsed.violations.map((violation) => violation.function)).toContain(
       'saveEventIntegrationConfigAction',
     );
+  });
+
+  test('dropping the guard from getAnalyticsData names that export', () => {
+    const source = read(ANALYTICS_ACTIONS);
+    expect(unguardedExports(source, ANALYTICS_CATALOG)).toEqual([]);
+    const mutated = replaceExport(source, 'getAnalyticsData', (body) =>
+      body.replace(
+        /await requireEventPermission\('event:manage', \{ eventId \}\);\n/,
+        '',
+      ),
+    );
+    assertParses(mutated);
+    const violations = unguardedExports(mutated, ANALYTICS_CATALOG);
+    expect(violations.join('\n')).toMatch(/getAnalyticsData/);
+    expect(violations.some((item) => item.startsWith('getAnalyticsPnlSummary'))).toBe(false);
+    const parsed = analyzeSource(ANALYTICS_ACTIONS, mutated);
+    expect(parsed.fatal).toEqual([]);
+    expect(parsed.violations.map((violation) => violation.function)).toContain('getAnalyticsData');
   });
 
   test('dropping the guard from revokeBoothStaffTokenAction names that export', () => {

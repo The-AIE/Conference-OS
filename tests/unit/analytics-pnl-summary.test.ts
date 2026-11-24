@@ -7,11 +7,18 @@ import { beforeEach, describe, expect, it, vi } from "vitest";
 
 const mocks = vi.hoisted(() => ({
   requireAdmin: vi.fn(),
+  requireEventPermission: vi.fn(),
   getEventPnl: vi.fn(),
   getRevenueDashboard: vi.fn(),
 }));
 
 vi.mock("@/lib/auth", () => ({ requireAdmin: mocks.requireAdmin }));
+vi.mock("@/lib/event-permission", () => ({
+  requireEventPermission: (action: string, ref: unknown) => {
+    mocks.requireEventPermission(action, ref);
+    return mocks.requireAdmin();
+  },
+}));
 vi.mock("@/lib/services/expenses", () => ({
   getEventPnl: mocks.getEventPnl,
 }));
@@ -57,6 +64,9 @@ describe("getAnalyticsPnlSummary", () => {
   it("maps getEventPnl + revenue targets into a dashboard summary (no ad-hoc math)", async () => {
     const summary = await getAnalyticsPnlSummary("evt_123");
 
+    expect(mocks.requireEventPermission).toHaveBeenCalledWith("event:manage", {
+      eventId: "evt_123",
+    });
     expect(mocks.requireAdmin).toHaveBeenCalled();
     expect(mocks.getEventPnl).toHaveBeenCalledWith("evt_123");
     expect(mocks.getRevenueDashboard).toHaveBeenCalledWith("evt_123");
@@ -103,9 +113,23 @@ describe("getAnalyticsPnlSummary", () => {
 
     const summary = await getAnalyticsPnlSummary("evt_empty");
 
+    expect(mocks.requireEventPermission).toHaveBeenCalledWith("event:manage", {
+      eventId: "evt_empty",
+    });
     expect(summary.revenueTargetCents).toBeNull();
     expect(summary.varianceToTargetCents).toBeNull();
     expect(summary.expensesVarianceCents).toBe(0);
     expect(summary.netActualCents).toBe(0);
+  });
+
+  it("reads no budget data when requireEventPermission denies", async () => {
+    mocks.requireAdmin.mockRejectedValue(new Error("Unauthorized"));
+
+    await expect(getAnalyticsPnlSummary("evt_123")).rejects.toThrow("Unauthorized");
+    expect(mocks.requireEventPermission).toHaveBeenCalledWith("event:manage", {
+      eventId: "evt_123",
+    });
+    expect(mocks.getEventPnl).not.toHaveBeenCalled();
+    expect(mocks.getRevenueDashboard).not.toHaveBeenCalled();
   });
 });
