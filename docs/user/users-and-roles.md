@@ -88,9 +88,9 @@ email, search for the person and use **Make admin** on the right row.
   added after the page loaded is removed too. A role addressed to their email
   but linked to a different account is left in place, and the message names
   it; remove it from the event's Team page if it should go. Delete is also the
-  quickest way to clear an invitation sent to a mistyped email. If the invitee
-  signs in after the page loaded, nothing is changed and you're asked to
-  reload and delete them from their account's row. Their sign-in account,
+  quickest way to clear an invitation sent to a mistyped email. If an invitee
+  signed in after the page loaded, that role is now linked to their account, so
+  it is left in place and named in the message. Their sign-in account,
   registrations, and history are not deleted, and you can add access back
   later. The same rules as **Revoke** apply: you cannot delete yourself or the
   last remaining site admin. If one part fails, nothing after it is changed,

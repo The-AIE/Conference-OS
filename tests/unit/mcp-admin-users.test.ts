@@ -60,6 +60,7 @@ import {
   lookupAccessAccountsByEmails,
   scanSiteAccessAccounts,
   searchAccessAccounts,
+  ACCOUNT_WRITE_FAILED,
   setUserMcpAdmin,
   setUserSiteAdmin,
   toAccessAccount,
@@ -457,6 +458,17 @@ describe("metadata writes preserve every other publicMetadata key", () => {
     expect(off).toMatchObject({ ok: true, account: { mcpAdmin: false, role: "admin" } });
     expect(clerk.users[0].publicMetadata).toEqual({ role: "admin", theme: "dark" });
     expect(clerk.replaceUserMetadata).not.toHaveBeenCalled();
+  });
+
+  it("hides Clerk's error text behind a fixed message for both setters", async () => {
+    clerk.users = [fakeUser(1, { publicMetadata: { role: "admin", mcpAdmin: true } })];
+    clerk.updateUserMetadata.mockRejectedValue(new Error("Clerk 500: internal trace id abc123"));
+
+    const site = await setUserSiteAdmin("user_00001", false);
+    const mcp = await setUserMcpAdmin("user_00001", false);
+
+    expect(site).toEqual({ ok: false, error: ACCOUNT_WRITE_FAILED });
+    expect(mcp).toEqual({ ok: false, error: ACCOUNT_WRITE_FAILED });
   });
 
   it("reports whether MCP was on, and writes nothing when turning off a flag that is already off", async () => {

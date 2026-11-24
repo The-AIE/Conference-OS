@@ -793,7 +793,9 @@ export async function addTeamMemberAction(
 export async function removeTeamMemberAction(
   slug: string,
   eventId: string,
-  email: string
+  email: string,
+  /** The row shown in the list; removes exactly it (see removeEventTeamMember). */
+  memberId?: string
 ): Promise<ActionResult> {
   try {
     const adminId = await requireAdmin();
@@ -804,6 +806,7 @@ export async function removeTeamMemberAction(
     const result = await removeEventTeamMember({
       eventId: event.id,
       email,
+      memberId: typeof memberId === 'string' && memberId ? memberId : undefined,
       actorId: adminId,
     });
     if (!result.ok) {

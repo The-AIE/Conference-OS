@@ -29,6 +29,9 @@ import { normalizeEmailAddress } from "@/lib/identity/verified-emails";
 
 const TEAM_EMAIL_SHAPE = /^[^\s@]+@[^\s@]+\.[^\s@]+$/;
 
+/** Returned when the event no longer exists (deleting an event removes its team rows). */
+export const EVENT_NOT_FOUND = "Event not found";
+
 export type EventTeamFailure = { ok: false; error: string };
 
 export type AddEventTeamMemberResult =
@@ -72,7 +75,7 @@ export async function addEventTeamMember(params: {
   const role = params.role as EventMemberRole;
 
   const event = await findEvent(params.eventId);
-  if (!event) return { ok: false, error: "Event not found" };
+  if (!event) return { ok: false, error: EVENT_NOT_FOUND };
 
   const { id, changed } = await upsertEventMember({
     eventId: event.id,
@@ -113,22 +116,28 @@ export async function removeEventTeamMember(params: {
       ok: true;
       removed: boolean;
       memberId: string | null;
+      /** The removed row's stored email when found, else the email given. */
+      email: string;
       previousRole: EventMemberRole | null;
       event: { id: string; name: string; slug: string };
     }
   | EventTeamFailure
 > {
   const event = await findEvent(params.eventId);
-  if (!event) return { ok: false, error: "Event not found" };
-  const email = typeof params.email === "string" ? params.email : "";
+  if (!event) return { ok: false, error: EVENT_NOT_FOUND };
+  let email = typeof params.email === "string" ? params.email : "";
 
   let existing: { id: string; role: EventMemberRole } | null;
   let removed: boolean;
   if (params.memberId) {
-    existing = await prisma.eventMember.findFirst({
+    const row = await prisma.eventMember.findFirst({
       where: { id: params.memberId, eventId: event.id, status: "ACTIVE" },
-      select: { id: true, role: true },
+      select: { id: true, role: true, email: true },
     });
+    // The row is chosen by id, so record and report its own address, never
+    // whatever email the caller sent with the id.
+    if (row?.email) email = row.email;
+    existing = row ? { id: row.id, role: row.role } : null;
     const result = existing
       ? await prisma.eventMember.updateMany({
           where: { id: existing.id, status: "ACTIVE" },
@@ -164,6 +173,7 @@ export async function removeEventTeamMember(params: {
     ok: true,
     removed,
     memberId: existing?.id ?? null,
+    email: email.trim(),
     previousRole: existing?.role ?? null,
     event,
   };
@@ -177,10 +187,14 @@ export async function changeEventTeamMemberRole(params: {
   eventId: string;
   email: string;
   role: string;
+  /** The row the caller chose; when given, exactly that row changes. */
+  memberId?: string;
 }): Promise<
   | {
       ok: true;
       id: string;
+      /** The changed row's stored email. */
+      email: string;
       previousRole: EventMemberRole;
       role: EventMemberRole;
       event: { id: string; name: string; slug: string };
@@ -194,18 +208,22 @@ export async function changeEventTeamMemberRole(params: {
     };
   }
   const email = normalizeEmailAddress(params.email);
-  if (!email) return { ok: false, error: "Enter a valid email address" };
+  if (!params.memberId && !email) return { ok: false, error: "Enter a valid email address" };
 
   const event = await findEvent(params.eventId);
-  if (!event) return { ok: false, error: "Event not found" };
+  if (!event) return { ok: false, error: EVENT_NOT_FOUND };
 
   const notOnTeam: EventTeamFailure = {
     ok: false,
     error: "That person is no longer on this event's team.",
   };
+  // By id when the caller chose a row: (eventId, email) is unique only
+  // case-sensitively, so a normalized-email lookup can find another person's.
   const existing = await prisma.eventMember.findFirst({
-    where: { eventId: event.id, email, status: "ACTIVE" },
-    select: { id: true, role: true },
+    where: params.memberId
+      ? { id: params.memberId, eventId: event.id, status: "ACTIVE" }
+      : { eventId: event.id, email: email as string, status: "ACTIVE" },
+    select: { id: true, role: true, email: true },
   });
   if (!existing) return notOnTeam;
 
@@ -215,5 +233,5 @@ export async function changeEventTeamMemberRole(params: {
     data: { role },
   });
   if (result.count === 0) return notOnTeam;
-  return { ok: true, id: existing.id, previousRole: existing.role, role, event };
+  return { ok: true, id: existing.id, email: existing.email, previousRole: existing.role, role, event };
 }

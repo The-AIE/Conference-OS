@@ -138,6 +138,20 @@ describe("one shared event-team write path", () => {
     }
   });
 
+  it("both surfaces pass the row id the page showed, so the exact row is removed", async () => {
+    await removeTeamMemberAction("example-conf-2027", "evt_example", "Todd@example.com", "mem_todd");
+    await removeEventMembershipAction({
+      eventId: "evt_example",
+      email: "Todd@example.com",
+      memberId: "mem_todd",
+      confirmed: true,
+    });
+
+    for (const [params] of mocks.removeEventTeamMember.mock.calls) {
+      expect(params).toMatchObject({ eventId: "evt_example", memberId: "mem_todd" });
+    }
+  });
+
   it("the Team page still refuses a slug that doesn't match the event id", async () => {
     mocks.eventFindUnique.mockResolvedValue({ ...EVENT, id: "evt_other" });
 

@@ -276,6 +276,7 @@ export function UsersAndRolesClient({
                 changeEventRoleAction({
                   eventId: membership.eventId,
                   email: membership.email,
+                  memberId: membership.memberId,
                   role,
                 })
               )

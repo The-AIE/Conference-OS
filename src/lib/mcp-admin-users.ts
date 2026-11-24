@@ -21,6 +21,7 @@
  * instead of importing Clerk.
  */
 
+import { logError } from "@/lib/logger";
 import { createClerkClient } from "@clerk/backend";
 import { asPublicMetadata, isMcpAdminEnabled } from "./mcp-admin-metadata";
 import { isClerkConfigured } from "./auth";
@@ -58,6 +59,12 @@ export type AccessAccountWriteResult =
       previousMcpAdmin?: boolean;
     }
   | { ok: false; error: string };
+
+/**
+ * Shown when Clerk rejects a metadata write. Local errors ("Clerk is not
+ * configured.") are returned as they are, since retrying can't fix them.
+ */
+export const ACCOUNT_WRITE_FAILED = "The account service didn't accept the change.";
 
 /** Clerk accepts up to 100 ids or emails per list filter. */
 const LOOKUP_BATCH_SIZE = 100;
@@ -296,9 +303,9 @@ export async function setUserSiteAdmin(
       previousRole: before.role,
     };
   } catch (err) {
-    const message =
-      err instanceof Error ? err.message : "Failed to update site admin role";
-    return { ok: false, error: message };
+    // The provider's message goes to the log, never to the page (AGENTS.md).
+    logError("Clerk site admin update failed", err, { scope: "mcp-admin-users" });
+    return { ok: false, error: ACCOUNT_WRITE_FAILED };
   }
 }
 
@@ -330,8 +337,7 @@ export async function setUserMcpAdmin(
     const account = toAccessAccount(updated);
     return { ok: true, account, previousRole: account.role, previousMcpAdmin };
   } catch (err) {
-    const message =
-      err instanceof Error ? err.message : "Failed to update mcpAdmin flag";
-    return { ok: false, error: message };
+    logError("Clerk MCP access update failed", err, { scope: "mcp-admin-users" });
+    return { ok: false, error: ACCOUNT_WRITE_FAILED };
   }
 }
