@@ -105,6 +105,8 @@ const ANALYTICS = 'src/app/(admin)/organizer/events/[slug]/analytics';
 const ANALYTICS_ACTIONS = `${ANALYTICS}/actions.ts`;
 const SEARCH = 'src/app/(admin)/organizer/events/[slug]/search';
 const SEARCH_PAGE = `${SEARCH}/page.tsx`;
+const REVENUE = 'src/app/(admin)/organizer/events/[slug]/revenue';
+const REVENUE_ACTIONS = `${REVENUE}/actions.ts`;
 
 /** Trees this part has ported. Part 3 is never added. */
 const TREES = [
@@ -124,6 +126,7 @@ const TREES = [
   INTEGRATIONS,
   ANALYTICS,
   SEARCH,
+  REVENUE,
 ];
 
 const SESSION_REF =
@@ -254,6 +257,10 @@ const ANALYTICS_CATALOG: Record<string, RegExp> = {
   getAnalyticsData: EVENT_ID_BINDING,
 };
 
+const REVENUE_CATALOG: Record<string, RegExp> = {
+  setRevenueTargetAction: EVENT_ID_BINDING,
+};
+
 const MESSAGING_CATALOG: Record<string, RegExp> = {
   sendBroadcast: INPUT_EVENT_ID,
   sendTestBroadcast: INPUT_EVENT_ID,
@@ -277,6 +284,7 @@ const CATALOGS: Record<string, Record<string, GuardRecord>> = {
   [REPORTS_ACTIONS]: REPORTS_CATALOG,
   [LEAD_CAPTURE_ACTIONS]: LEAD_CAPTURE_CATALOG,
   [ANALYTICS_ACTIONS]: ANALYTICS_CATALOG,
+  [REVENUE_ACTIONS]: REVENUE_CATALOG,
 };
 
 type Fn = { name: string; body: string };
@@ -635,6 +643,7 @@ describe('authz part 4 guard position (#370)', () => {
       INTEGRATIONS,
       ANALYTICS,
       SEARCH,
+      REVENUE,
     ]);
     const files = TREES.flatMap(walk);
     expect(files.length).toBeGreaterThan(0);
@@ -1027,6 +1036,25 @@ function integrationsHelper(source: string): string {
     expect(parsed.fatal).toEqual([]);
     expect(parsed.violations.map((violation) => violation.function)).toContain(
       'saveEventIntegrationConfigAction',
+    );
+  });
+
+  test('dropping the guard from setRevenueTargetAction names that export', () => {
+    const source = read(REVENUE_ACTIONS);
+    expect(unguardedExports(source, REVENUE_CATALOG)).toEqual([]);
+    const mutated = replaceExport(source, 'setRevenueTargetAction', (body) =>
+      body.replace(
+        /await requireEventPermission\('event:manage', \{ eventId \}\);\n/,
+        '',
+      ),
+    );
+    assertParses(mutated);
+    const violations = unguardedExports(mutated, REVENUE_CATALOG);
+    expect(violations.join('\n')).toMatch(/setRevenueTargetAction/);
+    const parsed = analyzeSource(REVENUE_ACTIONS, mutated);
+    expect(parsed.fatal).toEqual([]);
+    expect(parsed.violations.map((violation) => violation.function)).toContain(
+      'setRevenueTargetAction',
     );
   });
 
