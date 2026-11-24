@@ -31,7 +31,12 @@ import {
   sealLeadContactFields,
   withOpenedLeadContactFields,
 } from "@/lib/lead-contact-encryption";
-import { getBadgeScanSharing, lockSponsorConsentForDisclosure, type BadgeScanSharing } from "@/lib/sponsor-consent";
+import {
+  getBadgeScanSharing,
+  lockSponsorConsentForDisclosure,
+  normalizeConsentEmail,
+  type BadgeScanSharing,
+} from "@/lib/sponsor-consent";
 
 const log = createLogger("booth-lead-capture");
 
@@ -412,11 +417,25 @@ export type CaptureLeadResult =
     }
   | { ok: false; status: 400 | 401 | 409; error: string; sharingOff?: undefined };
 
+/** The contact fields a badge scan must not carry. */
+export const LEAD_CONTACT_FIELDS = ["firstName", "lastName", "email", "companyName", "jobTitle"] as const;
+
+/**
+ * The contact fields actually supplied: anything but undefined, null or a
+ * blank string (an empty form sends blanks). The one rule for "a badge scan
+ * carries no contact fields", used by the route on the raw body and here on
+ * the normalized input (r4685404125).
+ */
+export function suppliedContactFields(fields: Partial<Record<string, unknown>> | undefined): string[] {
+  if (!fields) return [];
+  return LEAD_CONTACT_FIELDS.filter((field) => {
+    const value = fields[field];
+    return value !== undefined && value !== null && !(typeof value === "string" && value.trim() === "");
+  });
+}
+
 function hasAnyContactField(contact: LeadContactInput | undefined): boolean {
-  if (!contact) return false;
-  return Object.values(contact).some(
-    (value) => typeof value === "string" && value.trim().length > 0
-  );
+  return suppliedContactFields(contact).length > 0;
 }
 
 export type LeadPublicFields = {
@@ -485,8 +504,10 @@ function withoutContact(lead: LeadPublicFields): LeadPublicFields {
 }
 
 function sameAddress(a: string | null | undefined, b: string | null | undefined): boolean {
-  const left = typeof a === "string" ? a.trim().toLowerCase() : "";
-  const right = typeof b === "string" ? b.trim().toLowerCase() : "";
+  // The consent lookup's own normalizer, so "the address whose sharing was
+  // checked" means the same thing here as there (r4685405016).
+  const left = typeof a === "string" ? normalizeConsentEmail(a) : "";
+  const right = typeof b === "string" ? normalizeConsentEmail(b) : "";
   return left.length > 0 && left === right;
 }
 

@@ -111,13 +111,10 @@ async function captureSponsorSharingAfterRegistration(
         log.error('Sponsor consent grant not recorded: the badge-scan opt-out beside it was lost');
         return;
       }
-      await recordSponsorGrantUnlessRefused(input, record);
+      await recordSponsorGrantUnlessWithdrawn(input, record);
       return;
     }
-    // Every refusal takes the withdrawal lock: with no badge-scan choice, a
-    // refusal turns badge scans off too, so no scan may disclose on the old
-    // state after it commits.
-    await writeTurningSharingOff(input, (db) => recordSponsorDataSharingConsent(db, record), 'sponsor consent refusal');
+    await recordRegistrationRefusal(input, record);
   } catch (error) {
     log.error('Sponsor consent capture failed (registration still complete):', error instanceof Error ? error.name : 'unknown');
   }
@@ -192,27 +189,26 @@ async function withAttendeeConsentLock<T>(
 
 /**
  * Record the registration form's sponsor-sharing grant, unless the attendee
- * already refused or withdrew sponsor sharing and this registration doesn't
+ * withdrew sponsor sharing on the privacy page and this registration doesn't
  * carry a matched sign-in (an account that has verified this email). The
- * form's email is unverified, so it can't turn sharing back on, the same rule
- * the privacy page applies; the earlier refusal stays the latest row. The
- * check and the grant commit under the attendee's exclusive consent lock, so
- * a refusal landing in between is seen. A failed sign-in check counts as no
- * match (fail closed).
+ * form's email is unverified, so it can't undo a deliberate withdrawal, the
+ * same rule the privacy page applies; the withdrawal stays the latest row.
+ * A refusal (a box left unchecked, say on a checkout that was abandoned)
+ * doesn't block a later grant: it was never a deliberate choice to stop
+ * sharing (r4685400853). The check and the grant commit under the
+ * attendee's exclusive consent lock, so a withdrawal landing in between is
+ * seen. A failed sign-in check counts as no match (fail closed).
  */
-async function recordSponsorGrantUnlessRefused(
+async function recordSponsorGrantUnlessWithdrawn(
   input: CaptureRegistrationConsentInput,
   record: Parameters<typeof recordSponsorDataSharingConsent>[1]
 ): Promise<void> {
-  const refusedBefore = (rows: AttendeeConsentRow[]) => {
-    const status = currentSponsorConsentStatus(rows).status;
-    return status === 'refused' || status === 'withdrawn';
-  };
+  const withdrawnBefore = (rows: AttendeeConsentRow[]) => currentSponsorConsentStatus(rows).status === 'withdrawn';
   // The sign-in check is a provider call, so it runs before the lock, and
-  // only when a refusal is already on record. A refusal that first appears
-  // inside the lock counts as unmatched.
+  // only when a withdrawal is already on record. A withdrawal that first
+  // appears inside the lock counts as unmatched.
   let matchedSignIn = false;
-  if (input.clerkUserId && refusedBefore(await readSponsorConsentRows(prisma, input))) {
+  if (input.clerkUserId && withdrawnBefore(await readSponsorConsentRows(prisma, input))) {
     try {
       const owners = await findUserIdsWithVerifiedEmail(normalizeConsentEmail(input.attendeeEmail));
       matchedSignIn = owners.includes(input.clerkUserId);
@@ -223,13 +219,61 @@ async function recordSponsorGrantUnlessRefused(
     }
   }
   const recorded = await withAttendeeConsentLock(input, async (tx) => {
-    if (!matchedSignIn && refusedBefore(await readSponsorConsentRows(tx, input))) return false;
+    if (!matchedSignIn && withdrawnBefore(await readSponsorConsentRows(tx, input))) return false;
     await recordSponsorDataSharingConsent(tx, record);
     return true;
   });
   if (!recorded) {
-    log.warn('Sponsor consent grant not recorded: an earlier refusal stands and the registration has no matched sign-in');
+    log.warn('Sponsor consent grant not recorded: an earlier withdrawal stands and the registration has no matched sign-in');
   }
+}
+
+/** Thrown inside a refusal's transaction when it needs the event key after all. */
+class RefusalNeedsEventLock extends Error {}
+
+/**
+ * Record the registration form's sponsor-sharing refusal (the box left
+ * unchecked, the default). Every refusal takes this attendee's exclusive key:
+ * with no badge-scan choice a refusal turns badge scans off, and scans hold
+ * that key shared. Only a refusal that ends an active grant also takes the
+ * event key, because the consented-attendee export reads grants under that
+ * key held exclusive (up to 30s); a first refusal changes nothing the export
+ * reads, so it must not queue behind a running export (r4685400014). A grant
+ * that lands between the read and the lock is seen inside the lock, and the
+ * refusal is redone with both keys.
+ */
+async function recordRegistrationRefusal(
+  input: CaptureRegistrationConsentInput,
+  record: Parameters<typeof recordSponsorDataSharingConsent>[1]
+): Promise<void> {
+  const write = (db: Prisma.TransactionClient | typeof prisma) => recordSponsorDataSharingConsent(db, record);
+  let endsGrant = true; // can't tell: take both keys
+  try {
+    endsGrant = currentSponsorConsentStatus(await readSponsorConsentRows(prisma, input)).active;
+  } catch (error) {
+    log.warn('Sponsor consent status read failed; recording the refusal under both keys', {
+      errorName: error instanceof Error ? error.name : 'unknown',
+    });
+  }
+  if (!endsGrant) {
+    try {
+      await writeTurningSharingOff(
+        input,
+        async (db) => {
+          if (currentSponsorConsentStatus(await readSponsorConsentRows(db, input)).active) {
+            throw new RefusalNeedsEventLock();
+          }
+          await write(db);
+        },
+        'sponsor consent refusal',
+        lockBadgeScanChoice
+      );
+      return;
+    } catch (error) {
+      if (!(error instanceof RefusalNeedsEventLock)) throw error;
+    }
+  }
+  await writeTurningSharingOff(input, write, 'sponsor consent refusal');
 }
 
 /** Attempts at a locked write that turns sharing off, each one whole. */
@@ -260,7 +304,8 @@ async function writeTurningSharingOff(
       );
       return;
     } catch (error) {
-      if (attempt >= LOCKED_OFF_WRITE_ATTEMPTS) throw error;
+      // Escalating to both keys isn't a failure to retry under the same lock.
+      if (attempt >= LOCKED_OFF_WRITE_ATTEMPTS || error instanceof RefusalNeedsEventLock) throw error;
       log.warn(`Locked ${what} failed; retrying it whole`, { errorName: error instanceof Error ? error.name : 'unknown' });
     }
   }

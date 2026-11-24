@@ -4,6 +4,7 @@
  */
 
 import { beforeEach, describe, expect, it, vi } from "vitest";
+import type * as Logger from "@/lib/logger";
 
 const mocks = vi.hoisted(() => ({
   currentUser: vi.fn(),
@@ -20,7 +21,7 @@ const mocks = vi.hoisted(() => ({
 
 const logMocks = vi.hoisted(() => ({ error: vi.fn(), warn: vi.fn(), info: vi.fn(), debug: vi.fn() }));
 vi.mock("@/lib/logger", async (importOriginal) => ({
-  redactEmail: (await importOriginal<typeof import("@/lib/logger")>()).redactEmail,
+  redactEmail: (await importOriginal<typeof Logger>()).redactEmail,
   createLogger: () => logMocks,
 }));
 vi.mock("next/cache", () => ({ revalidatePath: vi.fn() }));
@@ -121,7 +122,8 @@ describe("consent recorded at registration", () => {
   it("takes the withdrawal locks when an unchecked box turns an active grant off", async () => {
     await capture(false);
 
-    expect(mocks.calls).toEqual(["begin", "lock", "lock", "write consent"]);
+    // The read decides the locks: an active grant needs the event key too.
+    expect(mocks.calls).toEqual(["read consent", "begin", "lock", "lock", "write consent"]);
     // The event key shared, then this attendee's key exclusive.
     expect(mocks.executeRaw.mock.calls.map((call) => call[1])).toEqual([
       "sponsor-consent:evt_1",
@@ -132,20 +134,51 @@ describe("consent recorded at registration", () => {
     expect(lockSql()[1]).not.toMatch(/_shared/);
   });
 
-  it("takes the withdrawal locks for a refusal with no active grant too", async () => {
-    // With no badge-scan choice, a first refusal turns badge scans off
-    // (CodeRabbit r4683800271), so it can't skip the lock.
-    mocks.consentFindMany.mockResolvedValue([]);
+  it("takes only this attendee's key for a first refusal, so it never waits behind an export", async () => {
+    // With no badge-scan choice a first refusal turns badge scans off
+    // (CodeRabbit r4683800271), so it takes the attendee's key, which scans
+    // hold shared. It changes nothing the export reads, so it doesn't take
+    // the event key an export holds exclusive for up to 30s (r4685400014).
+    mocks.consentFindMany.mockImplementation(async () => {
+      mocks.calls.push("read consent");
+      return [];
+    });
 
     await capture(false);
 
-    expect(mocks.calls).toEqual(["begin", "lock", "lock", "write consent"]);
+    expect(mocks.calls).toEqual(["read consent", "begin", "lock", "read consent", "write consent"]);
+    expect(mocks.executeRaw.mock.calls.map((call) => call[1])).toEqual(["sponsor-consent:evt_1:ada@example.com"]);
+    expect(lockSql()[0]).toMatch(/pg_advisory_xact_lock\(/);
+    expect(lockSql()[0]).not.toMatch(/_shared/);
+  });
+
+  it("redoes a first refusal under both keys when a grant lands before its lock", async () => {
+    // Read before the lock: no grant. Inside the attendee-only lock: a grant
+    // has landed, so this refusal now ends it and must take the event key.
+    let reads = 0;
+    mocks.consentFindMany.mockImplementation(async () => {
+      mocks.calls.push("read consent");
+      return reads++ === 0 ? [] : [ACTIVE_GRANT];
+    });
+
+    await capture(false);
+
+    expect(mocks.calls).toEqual([
+      "read consent", "begin", "lock", "read consent",
+      "begin", "lock", "lock", "write consent",
+    ]);
+    expect(mocks.executeRaw.mock.calls.map((call) => call[1])).toEqual([
+      "sponsor-consent:evt_1:ada@example.com",
+      "sponsor-consent:evt_1",
+      "sponsor-consent:evt_1:ada@example.com",
+    ]);
+    expect(sponsorRows()).toEqual([expect.objectContaining({ granted: false })]);
   });
 
   it("records a grant under this attendee's exclusive lock, after re-reading consent inside it", async () => {
     // Behavior changed in review (CodeRabbit r4684772451): the grant used to
-    // skip the lock. It now checks for an earlier refusal and writes in one
-    // locked transaction, so a refusal landing in between is seen.
+    // skip the lock. It now checks for an earlier withdrawal and writes in one
+    // locked transaction, so a withdrawal landing in between is seen.
     await capture(true);
 
     expect(mocks.calls).toEqual(["read consent", "begin", "lock", "read consent", "write consent"]);
@@ -156,15 +189,16 @@ describe("consent recorded at registration", () => {
   });
 
   const refusal = { ...ACTIVE_GRANT, id: "consent_refused", granted: false };
+  const withdrawal = { ...ACTIVE_GRANT, id: "consent_withdrawn", withdrawnAt: new Date("2026-11-02T00:00:00Z") };
   const sponsorRows = () =>
     mocks.consentCreate.mock.calls
       .map((call) => call[0].data)
       .filter((data: Record<string, unknown>) => data.purpose === "sponsor_data_sharing");
 
-  it("records no grant over an earlier refusal when the registration has no matched sign-in", async () => {
+  it("records no grant over an earlier withdrawal when the registration has no matched sign-in", async () => {
     // CodeRabbit r4684772451: the form's email is unverified, so a new
-    // registration can't turn sharing back on over a refusal.
-    mocks.consentFindMany.mockResolvedValue([refusal]);
+    // registration can't undo a deliberate withdrawal.
+    mocks.consentFindMany.mockResolvedValue([withdrawal]);
     mocks.verifiedOwners.mockResolvedValue(["user_someone_else"]);
 
     await capture(true);
@@ -174,7 +208,7 @@ describe("consent recorded at registration", () => {
   });
 
   it("records no grant over an earlier withdrawal, and none when the registration has no account", async () => {
-    mocks.consentFindMany.mockResolvedValue([{ ...ACTIVE_GRANT, withdrawnAt: new Date("2026-11-02T00:00:00Z") }]);
+    mocks.consentFindMany.mockResolvedValue([withdrawal]);
 
     await captureSponsorConsentAfterRegistration({
       eventId: "evt_1",
@@ -189,8 +223,20 @@ describe("consent recorded at registration", () => {
     expect(sponsorRows()).toEqual([]);
   });
 
-  it("records the grant over an earlier refusal when the account has verified this email", async () => {
+  it("records a grant over an earlier refusal from an unchecked box, with no sign-in check", async () => {
+    // r4685400853: a guest abandons a checkout with the box unchecked (a
+    // refusal row), then registers again and checks it. That refusal was
+    // never a choice to stop sharing, so it doesn't block the grant.
     mocks.consentFindMany.mockResolvedValue([refusal]);
+
+    await capture(true);
+
+    expect(mocks.verifiedOwners).not.toHaveBeenCalled();
+    expect(sponsorRows()).toEqual([expect.objectContaining({ granted: true })]);
+  });
+
+  it("records the grant over an earlier withdrawal when the account has verified this email", async () => {
+    mocks.consentFindMany.mockResolvedValue([withdrawal]);
     mocks.verifiedOwners.mockResolvedValue(["user_ada"]);
 
     await capture(true);
@@ -198,8 +244,8 @@ describe("consent recorded at registration", () => {
     expect(sponsorRows()).toEqual([expect.objectContaining({ granted: true })]);
   });
 
-  it("treats a failed sign-in check as unmatched and records no grant over a refusal", async () => {
-    mocks.consentFindMany.mockResolvedValue([refusal]);
+  it("treats a failed sign-in check as unmatched and records no grant over a withdrawal", async () => {
+    mocks.consentFindMany.mockResolvedValue([withdrawal]);
     mocks.verifiedOwners.mockRejectedValue(new Error("clerk 503"));
 
     await capture(true);
@@ -207,10 +253,10 @@ describe("consent recorded at registration", () => {
     expect(sponsorRows()).toEqual([]);
   });
 
-  it("sees a refusal that commits before the lock is granted, and records no grant", async () => {
-    // Read before the lock: no refusal, so no sign-in check. Inside the lock:
-    // the refusal has landed. It counts as unmatched.
-    mocks.consentFindMany.mockResolvedValueOnce([]).mockResolvedValue([refusal]);
+  it("sees a withdrawal that commits before the lock is granted, and records no grant", async () => {
+    // Read before the lock: no withdrawal, so no sign-in check. Inside the
+    // lock: the withdrawal has landed. It counts as unmatched.
+    mocks.consentFindMany.mockResolvedValueOnce([]).mockResolvedValue([withdrawal]);
 
     await capture(true);
 
@@ -235,7 +281,7 @@ describe("consent recorded at registration", () => {
 
     await capture(false);
 
-    expect(mocks.calls).toEqual(["begin", "lock", "lock", "write consent"]);
+    expect(mocks.calls).toEqual(["read consent", "begin", "lock", "lock", "write consent"]);
   });
 
   const captureWithScanChoice = (badgeScanOptOut: boolean | undefined) =>

@@ -136,6 +136,7 @@ export default async function EventPrivacyPage({ params }: PrivacyPageProps) {
             status={status.status}
             grantedAt={status.latest?.grantedAt?.toISOString() ?? null}
             withdrawnAt={status.latest?.withdrawnAt?.toISOString() ?? null}
+            badgeScansFollowThis={badgeScan ? badgeScan.basis !== 'choice' : false}
           />
         </div>
       )}

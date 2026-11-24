@@ -20,6 +20,7 @@ vi.mock("@/lib/booth-lead-capture", async (importOriginal) => {
     BOOTH_AUTH_FAILURE: { error: "auth failed" },
     captureBoothLead: mocks.captureBoothLead,
     isBadgeCodeShape: actual.isBadgeCodeShape,
+    suppliedContactFields: actual.suppliedContactFields,
   };
 });
 vi.mock("@/lib/db", () => ({

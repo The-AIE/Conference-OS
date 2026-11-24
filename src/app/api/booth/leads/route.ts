@@ -29,6 +29,7 @@ import {
   BOOTH_AUTH_FAILURE,
   captureBoothLead,
   isBadgeCodeShape,
+  suppliedContactFields,
 } from "@/lib/booth-lead-capture";
 import { isUntrustedCiphertextInput } from "@/lib/lead-contact-encryption";
 import { errorResponse, errorResponseFromUnknown } from "@/lib/errors";
@@ -46,8 +47,6 @@ import {
 } from "@/lib/rate-limit";
 
 const log = createLogger("booth-lead-capture-api");
-
-const CONTACT_FIELDS = ["firstName", "lastName", "email", "companyName", "jobTitle"] as const;
 
 const boothLeadBodySchema = z
   .object({
@@ -79,10 +78,7 @@ const boothLeadBodySchema = z
   // form) don't count as supplied.
   .superRefine((body, ctx) => {
     if (typeof body.badgeCode !== "string") return;
-    const supplied = CONTACT_FIELDS.filter((field) => {
-      const value = body[field];
-      return value !== undefined && value !== null && !(typeof value === "string" && value.trim() === "");
-    });
+    const supplied = suppliedContactFields(body);
     if (supplied.length > 0) {
       ctx.addIssue({
         code: "custom",

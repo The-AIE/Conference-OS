@@ -22,6 +22,12 @@ interface PrivacyControlsProps {
   status: ConsentStatus;
   grantedAt: string | null;
   withdrawnAt: string | null;
+  /**
+   * True when the attendee has made no badge-scan choice, so badge scans
+   * follow this sponsor-sharing answer (currentBadgeScanSharing): withdrawing
+   * turns scans off and granting turns them on.
+   */
+  badgeScansFollowThis?: boolean;
 }
 
 export function PrivacyControls({
@@ -32,6 +38,7 @@ export function PrivacyControls({
   status,
   grantedAt,
   withdrawnAt,
+  badgeScansFollowThis = false,
 }: PrivacyControlsProps) {
   const router = useRouter();
   const [error, setError] = useState<string | null>(null);
@@ -106,7 +113,9 @@ export function PrivacyControls({
             onClick={() =>
               run(
                 () => withdrawSponsorDataSharingAction(eventSlug),
-                'Consent withdrawn. Sponsors no longer receive your details without a badge scan; badge scans follow the setting above.'
+                badgeScansFollowThis
+                  ? "Consent withdrawn. Sponsors no longer receive your details without a badge scan, and because you haven't made a badge-scan choice, badge scans now save nothing about you either. Change that under Badge scans."
+                  : 'Consent withdrawn. Sponsors no longer receive your details without a badge scan. Badge scans keep your badge-scan choice.'
               )
             }
             className="rounded-lg bg-red-600 px-4 py-2 text-sm font-medium text-white hover:bg-red-700 disabled:opacity-60"
@@ -120,7 +129,9 @@ export function PrivacyControls({
             onClick={() =>
               run(
                 () => grantSponsorDataSharingAction(eventSlug),
-                'Consent saved. Event sponsors may receive your registration details.'
+                badgeScansFollowThis
+                  ? "Consent saved. Event sponsors may receive your registration details, and because you haven't made a badge-scan choice, badge scans share them too. Change that under Badge scans."
+                  : 'Consent saved. Event sponsors may receive your registration details.'
               )
             }
             className="rounded-lg bg-nebula-600 px-4 py-2 text-sm font-medium text-white hover:bg-nebula-700 disabled:opacity-60"
