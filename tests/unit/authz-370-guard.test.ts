@@ -107,6 +107,8 @@ const SEARCH = 'src/app/(admin)/organizer/events/[slug]/search';
 const SEARCH_PAGE = `${SEARCH}/page.tsx`;
 const REVENUE = 'src/app/(admin)/organizer/events/[slug]/revenue';
 const REVENUE_ACTIONS = `${REVENUE}/actions.ts`;
+const RECAP = 'src/app/(admin)/organizer/events/[slug]/recap';
+const RECAP_ACTIONS = `${RECAP}/actions.ts`;
 
 /** Trees this part has ported. Part 3 is never added. */
 const TREES = [
@@ -127,6 +129,7 @@ const TREES = [
   ANALYTICS,
   SEARCH,
   REVENUE,
+  RECAP,
 ];
 
 const SESSION_REF =
@@ -644,6 +647,7 @@ describe('authz part 4 guard position (#370)', () => {
       ANALYTICS,
       SEARCH,
       REVENUE,
+      RECAP,
     ]);
     const files = TREES.flatMap(walk);
     expect(files.length).toBeGreaterThan(0);
@@ -1036,6 +1040,91 @@ function integrationsHelper(source: string): string {
     expect(parsed.fatal).toEqual([]);
     expect(parsed.violations.map((violation) => violation.function)).toContain(
       'saveEventIntegrationConfigAction',
+    );
+  });
+
+const RECAP_EXPORTS = [
+  'generateSessionRecaps',
+  'updateSessionRecap',
+  'exportRecapsForBeehiiv',
+] as const;
+
+function recapHelper(source: string): string {
+  const start = source.indexOf('async function loadOwnedEvent');
+  if (start < 0) throw new Error('loadOwnedEvent missing — cannot evaluate');
+  const next = source.indexOf('\nexport ', start + 1);
+  if (next < 0) throw new Error('loadOwnedEvent end missing — cannot evaluate');
+  return source.slice(start, next);
+}
+
+  test('loadOwnedEvent guards with the event slug before any read', () => {
+    const source = read(RECAP_ACTIONS);
+    const helper = recapHelper(source);
+    const statement = firstAwaitStatement(helper);
+    expect(statement).toMatch(EVENT_SLUG_BINDING);
+    expect(helper.slice(0, helper.indexOf(statement))).not.toMatch(/\bprisma\b/);
+    for (const name of RECAP_EXPORTS) {
+      const fn = exportedFunctionBodies(source).find((item) => item.name === name);
+      if (!fn) throw new Error(`${name} missing — cannot evaluate`);
+      expect(firstAwaitStatement(functionBody(fn.body))).toMatch(
+        /await loadOwnedEvent\(eventSlug\)/,
+      );
+      expect(BASELINE_KEYS.has(`${RECAP_ACTIONS}\0${name}`)).toBe(true);
+    }
+    const parsed = analyzeSource(RECAP_ACTIONS, source);
+    expect(parsed.fatal).toEqual([]);
+    for (const name of RECAP_EXPORTS) {
+      expect(
+        parsed.violations.some(
+          (violation) => violation.function === name && violation.code === 'unguarded-await',
+        ),
+      ).toBe(true);
+    }
+  });
+
+  test('dropping the guard from loadOwnedEvent names that helper', () => {
+    const source = read(RECAP_ACTIONS);
+    const mutated = source.replace(
+      /await requireEventPermission\('event:manage', \{ eventSlug \}\);\n/,
+      '',
+    );
+    expect(mutated).not.toBe(source);
+    assertParses(mutated);
+    const statement = firstAwaitStatement(recapHelper(mutated));
+    expect(statement).not.toMatch(/requireEventPermission/);
+    expect(`loadOwnedEvent: first await is ${statement.trim()}`).toMatch(/loadOwnedEvent/);
+    expect(statement).toMatch(/prisma\.event\.findUnique/);
+    const parsed = analyzeSource(RECAP_ACTIONS, mutated);
+    expect(parsed.fatal).toEqual([]);
+    expect(parsed.violations.map((violation) => violation.function)).toContain(
+      'updateSessionRecap',
+    );
+  });
+
+  test('dropping the helper call from updateSessionRecap names that export', () => {
+    const source = read(RECAP_ACTIONS);
+    const mutated = replaceExport(source, 'updateSessionRecap', (body) =>
+      body.replace(/const event = await loadOwnedEvent\(eventSlug\);\n/, ''),
+    );
+    assertParses(mutated);
+    const fn = exportedFunctionBodies(mutated).find((item) => item.name === 'updateSessionRecap');
+    if (!fn) throw new Error('updateSessionRecap missing — cannot evaluate');
+    const statement = firstAwaitStatement(functionBody(fn.body));
+    expect(statement).not.toMatch(/loadOwnedEvent/);
+    expect(
+      `updateSessionRecap: first await is not loadOwnedEvent (${statement.trim()})`,
+    ).toMatch(/updateSessionRecap/);
+    const kept = exportedFunctionBodies(mutated).find(
+      (item) => item.name === 'generateSessionRecaps',
+    );
+    if (!kept) throw new Error('generateSessionRecaps missing — cannot evaluate');
+    expect(firstAwaitStatement(functionBody(kept.body))).toMatch(
+      /await loadOwnedEvent\(eventSlug\)/,
+    );
+    const parsed = analyzeSource(RECAP_ACTIONS, mutated);
+    expect(parsed.fatal).toEqual([]);
+    expect(parsed.violations.map((violation) => violation.function)).toContain(
+      'updateSessionRecap',
     );
   });
 
