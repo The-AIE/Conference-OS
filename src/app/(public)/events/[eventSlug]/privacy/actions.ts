@@ -12,6 +12,7 @@ import {
   buildDefaultSponsorConsentScope,
   buildSponsorConsentText,
   getSponsorConsentStatus,
+  lockSponsorConsentSubject,
   recordSponsorDataSharingConsent,
   SPONSOR_CONSENT_VERSION,
   withdrawSponsorDataSharingConsent,
@@ -137,10 +138,16 @@ export async function withdrawSponsorDataSharingAction(
       };
     }
 
-    await withdrawSponsorDataSharingConsent(prisma, {
+    // Same lock a booth badge capture takes, so a scan can't disclose this
+    // attendee's details after the withdrawal commits.
+    const subject = {
       eventId: event.id,
       attendeeEmail: registration.email,
       clerkUserId: registration.clerkUserId ?? user.id,
+    };
+    await prisma.$transaction(async (tx) => {
+      await lockSponsorConsentSubject(tx, subject);
+      await withdrawSponsorDataSharingConsent(tx, subject);
     });
 
     revalidatePath(`/events/${event.slug}/privacy`);

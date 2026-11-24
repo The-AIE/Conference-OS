@@ -30,7 +30,7 @@ import {
   sealLeadContactFields,
   withOpenedLeadContactFields,
 } from "@/lib/lead-contact-encryption";
-import { getSponsorConsentStatus } from "@/lib/sponsor-consent";
+import { getSponsorConsentStatus, lockSponsorConsentSubject } from "@/lib/sponsor-consent";
 
 const log = createLogger("booth-lead-capture");
 
@@ -275,9 +275,10 @@ const SCANNABLE_REGISTRATION_STATUSES = ["CONFIRMED", "CHECKED_IN"] as const;
 /** Malformed input only; an unknown but well-formed code gets BADGE_CONSENT_REQUIRED. */
 export const BADGE_NOT_RECOGNIZED = "Invalid badge code.";
 /**
- * Same response whether the code matches no eligible registration or the
- * attendee hasn't opted in, so a booth can't tell which (or that a code
- * exists at all).
+ * Same response body whether the code matches no eligible registration or
+ * the attendee hasn't opted in. Response time still differs (an unknown code
+ * returns after one lookup), so this hides the answer, not that a code
+ * exists; rate limits and non-guessable badge codes carry the rest.
  */
 export const BADGE_CONSENT_REQUIRED =
   "Not saved: there are no details this attendee has agreed to share with sponsors. Attendees choose whether to share in their event profile.";
@@ -286,19 +287,10 @@ export const BADGE_REPLAY_CONFLICT =
   "That idempotency key was already used for a different capture.";
 
 export const BADGE_CAPTURE_RETRY =
-  "That scan overlapped a change to the attendee's sharing choice. Scan again.";
+  "That badge changed while the scan was saving (for example, the ticket was transferred). Scan again.";
 
 /** Audit action that marks a lead as badge-derived and names its registration. */
 const BADGE_DISCLOSE_ACTION = "sponsor_attendee.booth_scan_disclose";
-
-function isSerializationFailure(error: unknown): boolean {
-  return (
-    typeof error === "object" &&
-    error !== null &&
-    "code" in error &&
-    (error as { code?: unknown }).code === "P2034"
-  );
-}
 
 export type CaptureLeadInput = {
   rawToken: string;
@@ -350,7 +342,7 @@ export type CaptureLeadResult =
       error: string;
       status?: undefined;
     }
-  | { ok: false; status: 400 | 401; error: string; consentRequired?: undefined };
+  | { ok: false; status: 400 | 401 | 409; error: string; consentRequired?: undefined };
 
 function hasAnyContactField(contact: LeadContactInput | undefined): boolean {
   if (!contact) return false;
@@ -370,6 +362,48 @@ export type LeadPublicFields = {
   companyName: string | null;
   jobTitle: string | null;
 };
+
+/** The registration fields a badge capture copies into the lead. */
+type BadgeHolderSnapshot = {
+  clerkUserId: string | null;
+  firstName: string | null;
+  lastName: string | null;
+  email: string;
+  organization: string | null;
+  jobTitle: string | null;
+};
+
+function sameHolderSnapshot(a: BadgeHolderSnapshot, b: BadgeHolderSnapshot): boolean {
+  return (
+    a.clerkUserId === b.clerkUserId &&
+    a.firstName === b.firstName &&
+    a.lastName === b.lastName &&
+    a.email === b.email &&
+    a.organization === b.organization &&
+    a.jobTitle === b.jobTitle
+  );
+}
+
+function auditHolderUserId(diff: unknown): string | null {
+  if (typeof diff !== "object" || diff === null || Array.isArray(diff)) return null;
+  const value = (diff as Record<string, unknown>).holderUserId;
+  return typeof value === "string" && value.length > 0 ? value : null;
+}
+
+function openedEmail(lead: Lead, eventSponsorId: string): string | null {
+  return withOpenedLeadContactFields(lead, eventSponsorId).email ?? null;
+}
+
+function withoutContact(lead: LeadPublicFields): LeadPublicFields {
+  return {
+    ...lead,
+    firstName: null,
+    lastName: null,
+    email: null,
+    companyName: null,
+    jobTitle: null,
+  };
+}
 
 function sameAddress(a: string | null | undefined, b: string | null | undefined): boolean {
   const left = typeof a === "string" ? a.trim().toLowerCase() : "";
@@ -576,15 +610,14 @@ export async function captureBoothLead(
   }
 
   let contactInput: LeadContactInput = input.contact ?? {};
-  let badgeRegistrationId: string | null = null;
-  let badgeEventId: string | null = null;
-  let badgeConsentSubject: {
-    attendeeEmail: string;
-    clerkUserId: string | null;
+  let badge: {
+    eventId: string;
+    registration: BadgeHolderSnapshot & { id: string };
   } | null = null;
   if (isBadgeScan) {
-    // The QR is only a pointer. Resolve it here, inside this sponsor's event,
-    // and release contact details only under active sponsor-sharing consent.
+    // The QR is only a pointer. Resolve it here, inside this sponsor's event;
+    // contact details are released only under active sponsor-sharing consent,
+    // checked inside the write transaction below.
     const sponsor = await prisma.eventSponsor.findFirst({
       where: { id: eventSponsorId },
       select: { eventId: true },
@@ -615,24 +648,7 @@ export async function captureBoothLead(
       });
       return { ok: false, consentRequired: true, error: BADGE_CONSENT_REQUIRED };
     }
-    const consent = await getSponsorConsentStatus(prisma, {
-      eventId: sponsor.eventId,
-      attendeeEmail: registration.email,
-      clerkUserId: registration.clerkUserId,
-    });
-    if (!consent.active) {
-      log.info("booth_badge_scan_no_disclosure", {
-        tokenId: token.id,
-        reason: `consent_${consent.status}`,
-      });
-      return { ok: false, consentRequired: true, error: BADGE_CONSENT_REQUIRED };
-    }
-    badgeRegistrationId = registration.id;
-    badgeConsentSubject = {
-      attendeeEmail: registration.email,
-      clerkUserId: registration.clerkUserId,
-    };
-    badgeEventId = sponsor.eventId;
+    badge = { eventId: sponsor.eventId, registration };
     contactInput = {
       firstName: registration.firstName,
       lastName: registration.lastName,
@@ -663,56 +679,10 @@ export async function captureBoothLead(
     capturedAt,
   };
 
-  try {
-    // A badge-scan disclosure and its audit commit together, after consent is
-    // re-read inside the same serializable transaction: a withdrawal that
-    // commits first blocks the disclosure, and a concurrent one aborts this
-    // transaction (P2034) instead of racing it. If the audit can't be written
-    // the lead isn't either, so a replay always finds an audited lead.
-    const registrationId = badgeRegistrationId;
-    const consentSubject = badgeConsentSubject;
-    const lead = registrationId && consentSubject && badgeEventId
-      ? await prisma.$transaction(
-          async (tx) => {
-            const recheck = await getSponsorConsentStatus(tx, {
-              eventId: badgeEventId as string,
-              attendeeEmail: consentSubject.attendeeEmail,
-              clerkUserId: consentSubject.clerkUserId,
-            });
-            if (!recheck.active) return null;
-            const created = await tx.lead.create({ data });
-            // No personal data in the diff: identifiers and the legal basis only.
-            await tx.auditLog.create({
-              data: {
-                actorType: "API_KEY",
-                actorId: `booth_token:${token.id}`,
-                action: BADGE_DISCLOSE_ACTION,
-                entityType: "Registration",
-                entityId: registrationId,
-                diff: {
-                  eventId: badgeEventId,
-                  eventSponsorId,
-                  leadId: created.id,
-                  basis: "sponsor_data_sharing_consent",
-                },
-              },
-            });
-            return created;
-          },
-          { isolationLevel: "Serializable", maxWait: 5_000, timeout: 10_000 }
-        )
-      : await prisma.lead.create({ data });
-    if (lead === null) {
-      return { ok: false, consentRequired: true, error: BADGE_CONSENT_REQUIRED };
-    }
-    return { ok: true, lead: leadPublicFields(lead, eventSponsorId), created: true };
-  } catch (error) {
-    if (isSerializationFailure(error)) {
-      return { ok: false, status: 400, error: BADGE_CAPTURE_RETRY };
-    }
-    if (!isUniqueViolation(error)) throw error;
-
-    // Offline replay: unique (capturedByTokenId, idempotencyKey) — return existing.
+  // The lead this token already stored under this idempotency key, and how it
+  // was captured: a badge-derived lead has a disclosure audit naming its
+  // registration and holder; a manual lead has none.
+  const findEarlierCapture = async () => {
     const existing = await prisma.lead.findUnique({
       where: {
         capturedByTokenId_idempotencyKey: {
@@ -721,7 +691,123 @@ export async function captureBoothLead(
         },
       },
     });
-    if (!existing) {
+    if (!existing) return null;
+    const origin = await prisma.auditLog.findFirst({
+      where: {
+        action: BADGE_DISCLOSE_ACTION,
+        entityType: "Registration",
+        diff: { path: ["leadId"], equals: existing.id },
+      },
+      select: { entityId: true, diff: true },
+    });
+    return { existing, origin: origin ?? null };
+  };
+
+  // A badge replay must be the same registration AND the same holder. A
+  // ticket transfer keeps the registration id but replaces the holder (name,
+  // email, sign-in, badge). The holder is their Clerk user id when both the
+  // capture and this scan have one (so an attendee editing their own email
+  // still replays), otherwise the email.
+  const isSameBadgeCapture = (
+    earlier: NonNullable<Awaited<ReturnType<typeof findEarlierCapture>>>,
+    replayedEmail: string | null
+  ): boolean => {
+    if (!badge || earlier.origin?.entityId !== badge.registration.id) return false;
+    const originHolder = auditHolderUserId(earlier.origin.diff);
+    const currentHolder = badge.registration.clerkUserId;
+    return originHolder && currentHolder
+      ? originHolder === currentHolder
+      : sameAddress(replayedEmail, contact.email);
+  };
+
+  try {
+    let outcome: { kind: "created"; lead: Lead } | { kind: "changed" } | { kind: "no-consent" };
+    if (badge) {
+      const { eventId: badgeEventId, registration } = badge;
+      // A badge disclosure and its audit commit together, or not at all. The
+      // transaction first takes the consent lock a withdrawal also takes, then
+      // re-reads the registration FOR SHARE (a transfer or cancellation can't
+      // change it until this commits), then re-reads consent. So a withdrawal
+      // or transfer that commits first blocks the disclosure, and one that
+      // starts later waits for it.
+      outcome = await prisma.$transaction(
+        async (tx) => {
+          await lockSponsorConsentSubject(tx, {
+            eventId: badgeEventId,
+            attendeeEmail: registration.email,
+            clerkUserId: registration.clerkUserId,
+          });
+          const current = await tx.$queryRaw<BadgeHolderSnapshot[]>`
+            SELECT "clerkUserId", "firstName", "lastName", "email", "organization", "jobTitle"
+            FROM "Registration"
+            WHERE "id" = ${registration.id}
+              AND "qrCode" = ${badgeCode as string}
+              AND "status"::text = ANY(${[...SCANNABLE_REGISTRATION_STATUSES]})
+            FOR SHARE`;
+          if (current.length !== 1 || !sameHolderSnapshot(current[0], registration)) {
+            return { kind: "changed" } as const;
+          }
+          const consent = await getSponsorConsentStatus(tx, {
+            eventId: badgeEventId,
+            attendeeEmail: registration.email,
+            clerkUserId: registration.clerkUserId,
+          });
+          if (!consent.active) {
+            log.info("booth_badge_scan_no_disclosure", {
+              tokenId: token.id,
+              reason: `consent_${consent.status}`,
+            });
+            return { kind: "no-consent" } as const;
+          }
+          const created = await tx.lead.create({ data });
+          // No personal data in the diff: identifiers and the legal basis only.
+          await tx.auditLog.create({
+            data: {
+              actorType: "API_KEY",
+              actorId: `booth_token:${token.id}`,
+              action: BADGE_DISCLOSE_ACTION,
+              entityType: "Registration",
+              entityId: registration.id,
+              diff: {
+                eventId: badgeEventId,
+                eventSponsorId,
+                leadId: created.id,
+                holderUserId: registration.clerkUserId,
+                basis: "sponsor_data_sharing_consent",
+              },
+            },
+          });
+          return { kind: "created", lead: created } as const;
+        },
+        { maxWait: 5_000, timeout: 10_000 }
+      );
+    } else {
+      outcome = { kind: "created", lead: await prisma.lead.create({ data }) };
+    }
+
+    if (outcome.kind === "changed") {
+      return { ok: false, status: 409, error: BADGE_CAPTURE_RETRY };
+    }
+    if (outcome.kind === "no-consent") {
+      // A retry of a scan that was saved before the attendee stopped sharing:
+      // say it was saved, but return none of their details.
+      const earlier = await findEarlierCapture();
+      if (earlier && isSameBadgeCapture(earlier, openedEmail(earlier.existing, eventSponsorId))) {
+        return {
+          ok: true,
+          lead: withoutContact(leadPublicFields(earlier.existing, eventSponsorId)),
+          created: false,
+        };
+      }
+      return { ok: false, consentRequired: true, error: BADGE_CONSENT_REQUIRED };
+    }
+    return { ok: true, lead: leadPublicFields(outcome.lead, eventSponsorId), created: true };
+  } catch (error) {
+    if (!isUniqueViolation(error)) throw error;
+
+    // Offline replay: unique (capturedByTokenId, idempotencyKey) — return existing.
+    const earlier = await findEarlierCapture();
+    if (!earlier) {
       // Extremely rare race: constraint hit but row gone — treat as retryable failure.
       log.warn("booth_lead_idempotency_refetch_miss", {
         tokenId: token.id,
@@ -732,32 +818,15 @@ export async function captureBoothLead(
         error: "Lead replay conflict; retry the capture.",
       };
     }
-    // Bind a replay to how the original lead was captured. A badge-derived
-    // lead has its disclosure audit, which names the registration; a manual
-    // lead has none. A badge replay must be the same registration (whose
-    // consent this request just re-checked), and a manual request may never
-    // replay a badge-derived lead. Emails aren't unique per event, so the
-    // registration id is the identity that counts.
-    const origin = await prisma.auditLog.findFirst({
-      where: {
-        action: BADGE_DISCLOSE_ACTION,
-        entityType: "Registration",
-        diff: { path: ["leadId"], equals: existing.id },
-      },
-      select: { entityId: true },
-    });
-    const originRegistrationId = origin?.entityId ?? null;
+    // A badge replay must be the same badge capture (consent was just
+    // re-checked for this holder); a manual request may never replay a
+    // badge-derived lead. Emails aren't unique per event, so the registration
+    // id is the identity that counts, with the holder check for transfers.
+    const replayed = leadPublicFields(earlier.existing, eventSponsorId);
     const sameOrigin = isBadgeScan
-      ? originRegistrationId !== null && originRegistrationId === badgeRegistrationId
-      : originRegistrationId === null;
+      ? isSameBadgeCapture(earlier, replayed.email)
+      : earlier.origin === null;
     if (!sameOrigin) {
-      return { ok: false, status: 400, error: BADGE_REPLAY_CONFLICT };
-    }
-    const replayed = leadPublicFields(existing, eventSponsorId);
-    // A ticket transfer keeps the registration id but replaces the holder
-    // (name, email, sign-in, badge). Consent was just checked for the current
-    // holder, so a badge replay must also return that holder's own lead.
-    if (isBadgeScan && !sameAddress(replayed.email, contact.email)) {
       return { ok: false, status: 400, error: BADGE_REPLAY_CONFLICT };
     }
     return { ok: true, lead: replayed, created: false };

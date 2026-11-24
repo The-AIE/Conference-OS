@@ -217,6 +217,32 @@ export async function recordSponsorDataSharingConsent(
   return row as AttendeeConsentRow;
 }
 
+/**
+ * Serialize decisions about one attendee's sponsor-sharing consent on one
+ * event. A booth badge capture (src/lib/booth-lead-capture.ts) and a
+ * withdrawal both take these transaction-scoped advisory locks before reading
+ * consent, so a withdrawal that commits first blocks the capture, and a
+ * capture that commits first finishes before the withdrawal reads. Default
+ * Read Committed isolation can't give that on its own. Keys cover the email
+ * and the Clerk user id (consent status matches either), taken in sorted
+ * order so two holders of overlapping keys can't deadlock.
+ */
+export async function lockSponsorConsentSubject(
+  tx: Pick<Prisma.TransactionClient, '$executeRaw'>,
+  input: { eventId: string; attendeeEmail: string; clerkUserId?: string | null }
+): Promise<void> {
+  const keys = [
+    `sponsor-consent:${input.eventId}:email:${normalizeConsentEmail(input.attendeeEmail)}`,
+  ];
+  if (input.clerkUserId) {
+    keys.push(`sponsor-consent:${input.eventId}:user:${input.clerkUserId}`);
+  }
+  keys.sort();
+  for (const key of keys) {
+    await tx.$executeRaw`SELECT pg_advisory_xact_lock(hashtextextended(${key}, 0))`;
+  }
+}
+
 export type WithdrawSponsorConsentInput = {
   eventId: string;
   attendeeEmail: string;

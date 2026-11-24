@@ -70,6 +70,16 @@ Only attendees who explicitly consented to sponsor data sharing may appear in a
 consented list. Withdrawn consent must be honored immediately, and downloads
 are audit-relevant.
 
+Scanning an attendee's badge at your booth works the same way. The badge QR
+holds only a code, never a name or email. A scan saves a lead with the
+attendee's name, email, organization, and title only if that attendee has
+agreed to share their details with sponsors. Otherwise the device shows "Not
+saved" and you get nothing about them. You get the same answer for a code that
+matches no attendee. If a scan is retried after the attendee stopped sharing,
+the device confirms it was saved earlier but shows no details. If the device
+asks you to scan again, the ticket changed while the scan was saving, for
+example because it was transferred to someone else.
+
 Use captured leads only for the purpose communicated at capture. Keep entered
 CRM values separate from enrichment, follow the event's retention rules, and do
 not upload attendee exports to unapproved AI or advertising systems.

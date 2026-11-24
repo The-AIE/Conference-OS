@@ -53,9 +53,14 @@ const boothLeadBodySchema = z
     capturedAt: z.unknown().optional(),
     /**
      * Opaque code from the attendee's badge QR (no personal data in it).
-     * Omit for manual entry; if sent it must be a nonempty string.
+     * Omit it or send null for manual entry; a string must be nonempty.
      */
-    badgeCode: z.string().trim().min(1).max(128).optional(),
+    badgeCode: z
+      .string()
+      .trim()
+      .min(1, "badgeCode must be a nonempty string, or null for manual entry.")
+      .max(128, "badgeCode is too long.")
+      .nullish(),
     firstName: z.unknown().optional(),
     lastName: z.unknown().optional(),
     email: z.unknown().optional(),
@@ -127,9 +132,9 @@ export async function POST(request: NextRequest) {
     });
   }
 
-    const parsed = await parseBody(boothLeadBodySchema, request, {
-      message: "Invalid JSON body.",
-    });
+    // No message override: a schema failure names its field (badgeCode is the
+    // only field validated here); unparseable JSON has its own response.
+    const parsed = await parseBody(boothLeadBodySchema, request);
     if (parsed instanceof Response) return parsed;
     const record = parsed;
 
@@ -193,8 +198,14 @@ export async function POST(request: NextRequest) {
     }
 
     if (!result.ok) {
+      // 409: the badge changed mid-save (e.g. a ticket transfer); the device
+      // should rescan, not drop the capture as invalid input.
       return errorResponse(
-        result.status === 401 ? "ERR_AUTH_001" : "ERR_API_001",
+        result.status === 401
+          ? "ERR_AUTH_001"
+          : result.status === 409
+            ? "ERR_API_006"
+            : "ERR_API_001",
         { message: result.error }
       );
     }
