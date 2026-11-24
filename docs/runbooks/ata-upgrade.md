@@ -203,6 +203,21 @@ identity and looks like a fresh, empty install.
 
 ## 4. Promoting a verified upgrade to real Production
 
+**Do this first (#289).** Before the build that ships this change, and
+before promoting, set `IMAGE_REMOTE_HOSTS` on the `conference-os-ata`
+Vercel project for Production and Preview. Include
+`allthingsai-org.vercel.app` (comma-separated hostnames, no scheme).
+Upstream no longer hard-codes `https://allthingsai-org.vercel.app` in the
+Content-Security-Policy `img-src` directive. Without that variable, legacy
+sponsor logos and past-event images from that host stop rendering.
+
+`next.config.ts` reads `IMAGE_REMOTE_HOSTS` at build time
+(`images.remotePatterns`; see GETTING_STARTED.md). CSP `img-src` uses the
+same list. Set the variable before the build that ships this change. An
+env edit alone may not trigger a new build: §1's Ignored Build Step skips
+every branch that is not Production or named `ata/*`. Change the variable,
+then build or rebuild the deployment you promote.
+
 Not yet exercised end-to-end as of this runbook's writing (2026-08-06) —
 the Preview-clone test in §2–3 validated the code, migration, and identity
 steps work, but promotion to the real `events.allthingsai.org` domain is a
@@ -220,3 +235,30 @@ sitting in a nonprod environment. Do not run
 `scripts/purge-ata-from-nonprod.ts` against anything that isn't confirmed
 nonprod first; it has its own production-host refusal but double-check by
 hand anyway, per the safety boundaries above.
+
+## 6. Upgrade notes: generic replacements for removed special cases
+
+Each subsection below describes one upstream change that replaced a
+slug- or host-specific branch with a generic rule. Read the relevant notes
+before upgrading past the release that contains them.
+
+### Save-the-date link on the unpublished schedule (#288)
+
+While an event's schedule is unpublished, the schedule, tracks and track
+pages show a "Get program announcements" link to
+`/events/<slug>/save-the-date` only when the event status is `COMING_SOON`
+or `PUBLISHED`. A `PUBLISHED` event whose dates have passed keeps the link
+until its status is moved to `COMPLETED`. The link is hidden for `DRAFT`,
+`CANCELLED`, and `COMPLETED`. The same rule decides whether the save-the-date
+page shows its form and whether `POST /api/events/<slug>/notify` accepts
+`kind: save_the_date`. The link was previously shown for one hard-coded
+event slug only. No setting needs to be applied: after upgrading, a downstream
+event keeps the link when its status is `COMING_SOON` or `PUBLISHED`.
+
+### Legacy image host in CSP `img-src` (#289)
+
+Do this before promoting. The steps are at the top of §4: set
+`IMAGE_REMOTE_HOSTS` (include `allthingsai-org.vercel.app`) before the
+build that ships this change. `next.config.ts` reads that variable at
+build time, and §1's Ignored Build Step means an env edit alone may not
+produce a new build.

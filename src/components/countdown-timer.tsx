@@ -9,15 +9,8 @@
  * brand blue, dark space section.
  */
 
-import { useSyncExternalStore } from 'react';
 import { useCountdown } from '@/lib/hooks/use-countdown';
-
-const noopSubscribe = () => () => {};
-
-/** False on the server and during hydration, true after. */
-function useHydrated(): boolean {
-  return useSyncExternalStore(noopSubscribe, () => true, () => false);
-}
+import { useHydrated } from '@/lib/hooks/use-hydrated';
 
 const UNIT_LABELS = ['Days', 'Hours', 'Min', 'Sec'] as const;
 

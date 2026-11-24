@@ -4,15 +4,20 @@
  */
 import Link from "next/link";
 import { CalendarClock } from "lucide-react";
+import type { EventStatus } from "@prisma/client";
+import { acceptsSaveTheDateSignups } from "@/lib/save-the-date-availability";
 
 interface ScheduleComingSoonProps {
   eventName: string;
   eventSlug: string;
+  /** The event's lifecycle status (not `scheduleStatus`). Null fails closed. */
+  status: EventStatus | null;
 }
 
 export function ScheduleComingSoon({
   eventName,
   eventSlug,
+  status,
 }: ScheduleComingSoonProps) {
   return (
     <main className="min-h-screen bg-gray-50 px-4 py-16 sm:px-6">
@@ -30,7 +35,7 @@ export function ScheduleComingSoon({
           The organizers are still finalizing sessions, speakers, rooms, and
           times. Check back soon for the published schedule.
         </p>
-        {eventSlug === "all-things-ai-2027" && (
+        {acceptsSaveTheDateSignups(status) && (
           <div className="mt-6 flex flex-wrap justify-center gap-4 text-sm font-semibold text-nebula-700">
             <Link
               href={`/events/${eventSlug}/save-the-date`}

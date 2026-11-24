@@ -5,7 +5,7 @@
  * SPDX-License-Identifier: AGPL-3.0-or-later
  */
 import { Prisma, type EventVisibility } from "@prisma/client";
-import { requireAdmin } from "@/lib/auth";
+import { requireEventPermission } from "@/lib/event-permission";
 import { prisma } from "@/lib/db";
 import { stripe } from "@/lib/stripe";
 import { createLogger } from "@/lib/logger";
@@ -96,7 +96,7 @@ async function eventHasPreservedVolunteerRecords(
 }
 
 export async function deleteEvent(eventId: string): Promise<DeleteEventResult> {
-  await requireAdmin();
+  await requireEventPermission("event:manage", { eventId });
 
   // Collect every attachment's fileKey across every task under every
   // project under this event BEFORE the cascade removes those rows, so the
@@ -327,7 +327,7 @@ async function sweepOpenDemoGroupCheckoutSessions(eventId: string) {
  */
 
 export async function updateDemoMode(eventId: string, demoMode: boolean) {
-  await requireAdmin();
+  await requireEventPermission("event:manage", { eventId });
 
   const updated = await prisma.event.update({
     where: { id: eventId },
@@ -403,7 +403,7 @@ export async function updateEventVisibility(
     clearPassword?: boolean;
   }
 ): Promise<{ visibility: EventVisibility; hasAccessPassword: boolean; slug: string }> {
-  await requireAdmin();
+  await requireEventPermission("event:manage", { eventId });
 
   if (data.visibility !== 'PUBLIC' && data.visibility !== 'PRIVATE') {
     throw new Error('Invalid visibility');

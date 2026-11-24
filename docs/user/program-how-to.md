@@ -109,7 +109,8 @@ prepared.
 8. Preview `/events/<event-slug>/schedule` before publishing.
 
 The draft is the organizer work surface. The public schedule remains hidden or
-shows a coming-soon state until publication.
+shows a coming-soon state until publication. That coming-soon state links to
+the save-the-date signup while the event is `COMING_SOON` or `PUBLISHED`.
 
 ### Add panelists or co-speakers
 

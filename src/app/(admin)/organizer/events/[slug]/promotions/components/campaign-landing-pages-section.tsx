@@ -4,7 +4,7 @@
  * SPDX-License-Identifier: AGPL-3.0-or-later
  */
 
-import { useEffect, useState, useTransition } from "react";
+import { useState, useTransition } from "react";
 import { useRouter } from "next/navigation";
 import { Loader2, Plus } from "lucide-react";
 import { toast } from "sonner";
@@ -16,6 +16,7 @@ import {
   updateCampaignLandingPage,
 } from "../actions";
 import type { CampaignLandingPageRow } from "../promotions-client-types";
+import { useSyncedState } from "@/lib/hooks/use-synced-state";
 
 type FormState = {
   id: string | null;
@@ -155,13 +156,9 @@ export function CampaignLandingPagesSection({
 }) {
   const router = useRouter();
   const [isPending, startTransition] = useTransition();
-  const [rows, setRows] = useState(pages);
+  const [rows, setRows] = useSyncedState(pages);
   const [form, setForm] = useState<FormState>(EMPTY_FORM);
   const [editing, setEditing] = useState(false);
-
-  useEffect(() => {
-    setRows(pages);
-  }, [pages]);
 
   const setField = <K extends keyof FormState>(key: K, value: FormState[K]) => {
     setForm((prev) => ({ ...prev, [key]: value }));

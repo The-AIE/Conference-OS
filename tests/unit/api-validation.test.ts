@@ -113,7 +113,7 @@ describe("parseQuery", () => {
 });
 
 describe("parsePagination", () => {
-  it("defaults and clamps like paginationParams", () => {
+  it("defaults omitted pagination and clamps perPage", () => {
     const parsed = parsePagination(new Request("http://localhost/api/x"));
     expect(parsed instanceof Response).toBe(false);
     if (parsed instanceof Response) return;

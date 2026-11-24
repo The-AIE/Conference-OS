@@ -210,6 +210,45 @@ export function coSpeakerRows<T extends { id: string; name: string; displayOrder
     .filter((row) => row.id !== primary?.id);
 }
 
+/**
+ * The primary speaker's lineup row as the flat fields now describe it. For
+ * the same person (same strict name key) a flat field that was already blank
+ * keeps the row's value, which an import may have supplied, while one just
+ * cleared clears the row too; a different person gets only the flat fields
+ * and loses the row's account link. displayOrder is the caller's.
+ */
+export function primaryRowUpdateData(
+  row: Pick<ExistingSpeakerRow, "name" | "title" | "company" | "imageUrl" | "linkedinUrl" | "bio" | "clerkUserId">,
+  primaryName: string,
+  primary: Pick<PrimarySpeaker, "title" | "company" | "photo" | "linkedin" | "bio">,
+  previousFields: PreviousPrimaryFields,
+  /**
+   * Whether the row and the primary are the same person. Defaults to the
+   * strict name key; server callers pass the looser account-link match
+   * (one middle initial ignored), which this client-safe module can't import.
+   */
+  samePersonOverride?: boolean,
+): Omit<RowFields, "displayOrder"> & { clerkUserId?: null } {
+  const samePerson =
+    samePersonOverride ??
+    strictSpeakerNameKey(row.name) === strictSpeakerNameKey(primaryName);
+  const field = (
+    next: string | null,
+    before: string | null,
+    rowValue: string | null,
+  ) => text(next) ?? (samePerson && !text(before) ? rowValue : null);
+  const fields = {
+    name: primaryName,
+    title: field(primary.title, previousFields.title, row.title),
+    company: field(primary.company, previousFields.company, row.company),
+    imageUrl: field(primary.photo, previousFields.photo, row.imageUrl),
+    linkedinUrl: field(primary.linkedin, previousFields.linkedin, row.linkedinUrl),
+    bio: field(primary.bio, previousFields.bio, row.bio),
+  };
+  // A new person never inherits the previous person's account link.
+  return !samePerson && row.clerkUserId ? { ...fields, clerkUserId: null } : fields;
+}
+
 /** Session.speaker* profile fields before this save. */
 export type PreviousPrimaryFields = Pick<
   PrimarySpeaker,
@@ -268,29 +307,13 @@ export function planSessionSpeakerRows(
     if (primaryRow) {
       keep.add(primaryRow.id);
       // The organizer edits the primary on the flat fields, and public pages
-      // render the row, so the row follows them. For the same person a flat
-      // field that was already blank keeps the row's value rather than erasing
-      // details an import supplied, while one the organizer just cleared
-      // clears the row too. A different person gets only the flat fields.
-      const samePerson = strictSpeakerNameKey(primaryRow.name) === primaryKey;
-      const field = (
-        next: string | null,
-        before: string | null,
-        rowValue: string | null,
-      ) => text(next) ?? (samePerson && !text(before) ? rowValue : null);
-      const fields: RowFields = {
-        name: primaryName,
-        title: field(primary.title, previousFields.title, primaryRow.title),
-        company: field(primary.company, previousFields.company, primaryRow.company),
-        imageUrl: field(primary.photo, previousFields.photo, primaryRow.imageUrl),
-        linkedinUrl: field(primary.linkedin, previousFields.linkedin, primaryRow.linkedinUrl),
-        bio: field(primary.bio, previousFields.bio, primaryRow.bio),
-        displayOrder: 0,
-      };
+      // render the row, so the row follows them.
       plan.updates.push({
         id: primaryRow.id,
-        // A new person never inherits the previous person's account link.
-        data: !samePerson && primaryRow.clerkUserId ? { ...fields, clerkUserId: null } : fields,
+        data: {
+          ...primaryRowUpdateData(primaryRow, primaryName, primary, previousFields),
+          displayOrder: 0,
+        },
       });
     } else if (coSpeakers.length > 0 && !rowsDefineLineup) {
       // A primary row only matters once there is a lineup to put it in.

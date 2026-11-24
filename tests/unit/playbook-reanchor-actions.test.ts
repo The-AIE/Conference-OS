@@ -101,9 +101,9 @@ import {
   UNPROVENANCED_REANCHOR_ERROR,
 } from '../../src/lib/project-reanchor-core';
 import {
-  ATA_2027_EVENT_START,
-  ATA_2027_PLAYBOOK_ID,
-} from '../../src/lib/ata-2027-plan-import-core';
+  LEGACY_ORGANIZER_PLAN_EVENT_START,
+  LEGACY_ORGANIZER_PLAN_PLAYBOOK_ID,
+} from '../../src/lib/organizer-plan-import-core';
 
 const EVENT = {
   id: 'evt1',
@@ -426,7 +426,7 @@ describe('applyPlaybookReanchorAction', () => {
   });
 
   // Round-2 review: computeReanchorProposal already pins ATA-2027 projects
-  // to ATA_2027_EVENT_START, but the write path independently stored
+  // to LEGACY_ORGANIZER_PLAN_EVENT_START, but the write path independently stored
   // event.startDate into playbookAppliedAnchorAt - the very next preview
   // would then see permanent drift again, undoing the fix the moment
   // anyone actually applied a reanchor.
@@ -434,7 +434,7 @@ describe('applyPlaybookReanchorAction', () => {
     seedHappyPath();
     const ataProject = {
       ...TEMPLATE_PROJECT,
-      templateId: ATA_2027_PLAYBOOK_ID,
+      templateId: LEGACY_ORGANIZER_PLAN_PLAYBOOK_ID,
       playbookAppliedAnchorAt: null,
     };
     const ataEvent = { ...EVENT, startDate: new Date('2028-01-01T00:00:00.000Z') };
@@ -457,7 +457,7 @@ describe('applyPlaybookReanchorAction', () => {
     });
     expect(mocks.tx.projectUpdate).toHaveBeenCalledWith({
       where: { id: 'proj1' },
-      data: { playbookAppliedAnchorAt: new Date(`${ATA_2027_EVENT_START}T00:00:00.000Z`) },
+      data: { playbookAppliedAnchorAt: new Date(`${LEGACY_ORGANIZER_PLAN_EVENT_START}T00:00:00.000Z`) },
     });
   });
 
@@ -934,8 +934,8 @@ describe('previewPlaybookReanchorAction', () => {
   });
 
   // Round-2 review: an ATA-2027-imported project is anchored to the fixed
-  // ATA_2027_EVENT_START calendar date, not this event's own startDate
-  // (src/lib/ata-2027-plan-import-core.ts). Comparing drift against
+  // LEGACY_ORGANIZER_PLAN_EVENT_START calendar date, not this event's own startDate
+  // (src/lib/organizer-plan-import-core.ts). Comparing drift against
   // event.startDate here would flag it as permanently drifted the moment
   // the two differ, even with nothing to actually re-anchor.
   it('never proposes a re-anchor for an ATA-2027 project whose event start differs from the fixed ATA anchor', async () => {
@@ -943,10 +943,10 @@ describe('previewPlaybookReanchorAction', () => {
     seedStore(mocks.prisma, {
       project: {
         ...TEMPLATE_PROJECT,
-        templateId: ATA_2027_PLAYBOOK_ID,
-        playbookAppliedAnchorAt: new Date(`${ATA_2027_EVENT_START}T00:00:00.000Z`),
+        templateId: LEGACY_ORGANIZER_PLAN_PLAYBOOK_ID,
+        playbookAppliedAnchorAt: new Date(`${LEGACY_ORGANIZER_PLAN_EVENT_START}T00:00:00.000Z`),
       },
-      // Deliberately different from ATA_2027_EVENT_START (2027-04-18) - this
+      // Deliberately different from LEGACY_ORGANIZER_PLAN_EVENT_START (2027-04-18) - this
       // is what a demo/test event hosting the ATA template would look like.
       event: { ...EVENT, startDate: new Date('2028-01-01T00:00:00.000Z') },
     });

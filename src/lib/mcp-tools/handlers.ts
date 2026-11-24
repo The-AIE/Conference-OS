@@ -9,7 +9,7 @@ import { notifyCfpStatusChange } from "../cfp-comms";
 import { mintApiKey } from "../api-keys";
 import { buildSegmentRegistrationWhere } from "../segments";
 import { invalidatePublicTicketRemainingCounts } from "../public-ticket-remaining-cache";
-import { writeSessionWithSpeakerLinkGuard } from "../speaker-account-link";
+import { writeSessionPrimaryWithLineupSync } from "../session-speaker-service";
 import {
   assertSessionRoomPlacement,
   ScheduleMutationError,
@@ -526,9 +526,11 @@ export async function updateSpeaker(params: Record<string, unknown>, ctx: McpAut
   if (Object.keys(patch).length === 0) throw new Error("No speaker fields provided to update");
 
   // #2001 round 2: a different speaker clears the account link, atomically.
-  const updated = await writeSessionWithSpeakerLinkGuard(
+  // #159: the primary's lineup row follows in the same locked transaction.
+  const updated = await writeSessionPrimaryWithLineupSync(
     sessionId,
     patch.speakerName as string | undefined,
+    true,
     (tx, clearLink) =>
       tx.session.update({
         where: { id: sessionId },
@@ -1280,9 +1282,11 @@ export async function updateSession(params: Record<string, unknown>, ctx: McpAut
   }
 
   // #2001 round 2: a different speaker clears the account link, atomically.
-  const updated = await writeSessionWithSpeakerLinkGuard(
+  // #159: when speaker fields change, the primary's lineup row follows.
+  const updated = await writeSessionPrimaryWithLineupSync(
     sessionId,
     patch.speakerName as string | undefined,
+    Object.keys(patch).some((key) => key in SPEAKER_FIELDS),
     (tx, clearLink) =>
       tx.session.update({
         where: { id: sessionId },
