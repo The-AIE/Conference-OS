@@ -8,6 +8,7 @@ import { mkdtempSync, mkdirSync, writeFileSync } from "node:fs";
 import { tmpdir } from "node:os";
 import path from "node:path";
 import test from "node:test";
+import { fileURLToPath } from "node:url";
 
 import {
   compareDeclarations,
@@ -224,4 +225,13 @@ test("an empty before source cannot match", () => {
 
 test("no after files cannot match", () => {
   assert.throws(() => compareDeclarations(FOO, []), /no after files/);
+});
+
+test("the lane tree matches the base-sha file", () => {
+  const repo = path.resolve(path.dirname(fileURLToPath(import.meta.url)), "..");
+  const before = readBeforeFromGit(repo);
+  const after = readAfterDirectory(path.join(repo, "src/lib/data-subject-rights"));
+  const result = compareDeclarations(before.text, after);
+  assert.equal(result.ok, true, formatReport(result, before.sha));
+  assert.equal(result.declarationCount > 0, true);
 });
