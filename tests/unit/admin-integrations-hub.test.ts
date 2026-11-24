@@ -9,11 +9,18 @@ import { readFile } from "node:fs/promises";
 
 const mocks = vi.hoisted(() => ({
   requireAdmin: vi.fn(),
+  requireSiteAdmin: vi.fn(),
   eventFindMany: vi.fn(),
 }));
 
 vi.mock("@/lib/auth", () => ({
   requireAdmin: mocks.requireAdmin,
+}));
+vi.mock("@/lib/event-permission", () => ({
+  requireSiteAdmin: () => {
+    mocks.requireSiteAdmin();
+    return mocks.requireAdmin();
+  },
 }));
 vi.mock("@/lib/db", () => ({
   prisma: { event: { findMany: mocks.eventFindMany } },
@@ -42,6 +49,7 @@ describe("admin integrations hub (#730)", () => {
     const result = await AdminIntegrationsHubPage();
     const markup = renderToStaticMarkup(result);
 
+    expect(mocks.requireSiteAdmin).toHaveBeenCalledWith();
     expect(mocks.requireAdmin.mock.invocationCallOrder[0]).toBeLessThan(
       mocks.eventFindMany.mock.invocationCallOrder[0],
     );
@@ -78,6 +86,7 @@ describe("admin integrations hub (#730)", () => {
     mocks.requireAdmin.mockRejectedValue(new Error("Unauthorized"));
 
     await expect(AdminIntegrationsHubPage()).rejects.toThrow("Unauthorized");
+    expect(mocks.requireSiteAdmin).toHaveBeenCalledWith();
     expect(mocks.eventFindMany).not.toHaveBeenCalled();
   });
 

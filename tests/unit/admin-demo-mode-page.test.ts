@@ -9,12 +9,19 @@ import { beforeEach, describe, expect, it, vi } from "vitest";
 
 const mocks = vi.hoisted(() => ({
   requireAdmin: vi.fn(),
+  requireSiteAdmin: vi.fn(),
   eventFindMany: vi.fn(),
   routerRefresh: vi.fn(),
 }));
 
 vi.mock("@/lib/auth", () => ({
   requireAdmin: mocks.requireAdmin,
+}));
+vi.mock("@/lib/event-permission", () => ({
+  requireSiteAdmin: () => {
+    mocks.requireSiteAdmin();
+    return mocks.requireAdmin();
+  },
 }));
 
 vi.mock("@/lib/db", () => ({
@@ -58,6 +65,7 @@ describe("Site Admin Demo Mode hub (#741)", () => {
     const result = await AdminDemoModePage();
     const markup = renderToStaticMarkup(result);
 
+    expect(mocks.requireSiteAdmin).toHaveBeenCalledWith();
     expect(mocks.requireAdmin).toHaveBeenCalled();
     expect(mocks.requireAdmin.mock.invocationCallOrder[0]).toBeLessThan(
       mocks.eventFindMany.mock.invocationCallOrder[0]
@@ -91,6 +99,7 @@ describe("Site Admin Demo Mode hub (#741)", () => {
     mocks.requireAdmin.mockRejectedValue(new Error("Unauthorized"));
 
     await expect(AdminDemoModePage()).rejects.toThrow("Unauthorized");
+    expect(mocks.requireSiteAdmin).toHaveBeenCalledWith();
     expect(mocks.eventFindMany).not.toHaveBeenCalled();
   });
 

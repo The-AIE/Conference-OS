@@ -6,7 +6,7 @@ export const dynamic = "force-dynamic";
 
 import Link from "next/link";
 import { cookies } from "next/headers";
-import { requireAdmin } from "@/lib/auth";
+import { requireSiteAdmin } from "@/lib/event-permission";
 import { isProductionAuthEnvironment } from "@/lib/clerk-production-keys";
 import {
   isQaModeCookieActive,
@@ -29,7 +29,7 @@ export const metadata = {
  * stays client-local (localStorage) until a future schema session lands.
  */
 export default async function AdminQaModePage() {
-  await requireAdmin();
+  await requireSiteAdmin();
 
   const store = await cookies();
   const active = isQaModeCookieActive(store.get(QA_MODE_COOKIE)?.value);

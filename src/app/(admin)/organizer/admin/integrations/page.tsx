@@ -5,7 +5,7 @@
 export const dynamic = "force-dynamic";
 
 import Link from "next/link";
-import { requireAdmin } from "@/lib/auth";
+import { requireSiteAdmin } from "@/lib/event-permission";
 import { prisma } from "@/lib/db";
 import { Plug } from "lucide-react";
 
@@ -25,11 +25,10 @@ export const metadata = {
  * (deliberate channel override), encrypted at rest via #502 — this page
  * shows connection STATUS only (never webhook URLs).
  *
- * Access: every mutation requires `requireAdmin()`; this page uses the
- * same gate.
+ * Access: this page calls `requireSiteAdmin()`.
  */
 export default async function AdminIntegrationsHubPage() {
-  await requireAdmin();
+  await requireSiteAdmin();
 
   const events = await prisma.event.findMany({
     orderBy: [{ startDate: "desc" }, { name: "asc" }],
@@ -101,9 +100,8 @@ export default async function AdminIntegrationsHubPage() {
               Slack / Discord (per event)
             </strong>{" "}
             — destination channel is a deliberate per-event override. Webhook
-            URLs are encrypted at rest (#502). Mutations require{" "}
-            <code>requireAdmin()</code>. This hub shows status only — never the
-            URL.
+            URLs are encrypted at rest (#502). Mutations are limited to site
+            admins. This hub shows status only — never the URL.
           </li>
           <li>
             <strong className="font-medium text-white">
