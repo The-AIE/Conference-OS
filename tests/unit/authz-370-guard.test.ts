@@ -109,6 +109,8 @@ const REVENUE = 'src/app/(admin)/organizer/events/[slug]/revenue';
 const REVENUE_ACTIONS = `${REVENUE}/actions.ts`;
 const RECAP = 'src/app/(admin)/organizer/events/[slug]/recap';
 const RECAP_ACTIONS = `${RECAP}/actions.ts`;
+const MODERATION = 'src/app/(admin)/organizer/events/[slug]/moderation';
+const MODERATION_ACTIONS = `${MODERATION}/actions.ts`;
 
 /** Trees this part has ported. Part 3 is never added. */
 const TREES = [
@@ -130,6 +132,7 @@ const TREES = [
   SEARCH,
   REVENUE,
   RECAP,
+  MODERATION,
 ];
 
 const SESSION_REF =
@@ -264,6 +267,10 @@ const REVENUE_CATALOG: Record<string, RegExp> = {
   setRevenueTargetAction: EVENT_ID_BINDING,
 };
 
+const MODERATION_CATALOG: Record<string, RegExp> = {
+  resolvePeerMessageReportAction: INPUT_EVENT_SLUG,
+};
+
 const MESSAGING_CATALOG: Record<string, RegExp> = {
   sendBroadcast: INPUT_EVENT_ID,
   sendTestBroadcast: INPUT_EVENT_ID,
@@ -288,6 +295,7 @@ const CATALOGS: Record<string, Record<string, GuardRecord>> = {
   [LEAD_CAPTURE_ACTIONS]: LEAD_CAPTURE_CATALOG,
   [ANALYTICS_ACTIONS]: ANALYTICS_CATALOG,
   [REVENUE_ACTIONS]: REVENUE_CATALOG,
+  [MODERATION_ACTIONS]: MODERATION_CATALOG,
 };
 
 type Fn = { name: string; body: string };
@@ -648,6 +656,7 @@ describe('authz part 4 guard position (#370)', () => {
       SEARCH,
       REVENUE,
       RECAP,
+      MODERATION,
     ]);
     const files = TREES.flatMap(walk);
     expect(files.length).toBeGreaterThan(0);
@@ -1056,6 +1065,25 @@ function recapHelper(source: string): string {
   if (next < 0) throw new Error('loadOwnedEvent end missing — cannot evaluate');
   return source.slice(start, next);
 }
+
+  test('dropping the guard from resolvePeerMessageReportAction names that export', () => {
+    const source = read(MODERATION_ACTIONS);
+    expect(unguardedExports(source, MODERATION_CATALOG)).toEqual([]);
+    const mutated = replaceExport(source, 'resolvePeerMessageReportAction', (body) =>
+      body.replace(
+        /const clerkUserId = await requireEventPermission\('event:manage', \{ eventSlug: input\.eventSlug \}\);\n/,
+        '',
+      ),
+    );
+    assertParses(mutated);
+    const violations = unguardedExports(mutated, MODERATION_CATALOG);
+    expect(violations.join('\n')).toMatch(/resolvePeerMessageReportAction/);
+    const parsed = analyzeSource(MODERATION_ACTIONS, mutated);
+    expect(parsed.fatal).toEqual([]);
+    expect(parsed.violations.map((violation) => violation.function)).toContain(
+      'resolvePeerMessageReportAction',
+    );
+  });
 
   test('loadOwnedEvent guards with the event slug before any read', () => {
     const source = read(RECAP_ACTIONS);

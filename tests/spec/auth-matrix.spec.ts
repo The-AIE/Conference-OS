@@ -346,7 +346,7 @@ describe('role matrix on /organizer', () => {
       ),
       'utf8'
     );
-    assertEveryExportGuarded(moderationActions, [/requireAdmin\s*\(/]);
+    assertEveryExportGuarded(moderationActions, [/requireEventPermission\s*\(/]);
 
     const reviewsActions = readFileSync(
       join(repoRoot, 'src/app/(admin)/organizer/reviews/actions.ts'),

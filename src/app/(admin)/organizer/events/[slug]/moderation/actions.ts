@@ -7,7 +7,7 @@
 
 import { createLogger } from "@/lib/logger";
 import { revalidatePath } from 'next/cache';
-import { requireAdmin } from '@/lib/auth';
+import { requireEventPermission } from '@/lib/event-permission';
 import { prisma } from '@/lib/db';
 import {
   MessageSafetyError,
@@ -39,7 +39,7 @@ export async function resolvePeerMessageReportAction(input: {
   resolutionNote?: string | null;
 }): Promise<ModerationActionResult> {
   try {
-    const clerkUserId = await requireAdmin();
+    const clerkUserId = await requireEventPermission('event:manage', { eventSlug: input.eventSlug });
     if (!ALLOWED_ACTIONS.includes(input.action)) {
       return { ok: false, error: 'Invalid action.', code: 'bad_action' };
     }
