@@ -76,12 +76,13 @@ const REVIEWS = 'src/app/(admin)/organizer/reviews';
 const BUGS = 'src/app/(admin)/organizer/bug-reports';
 const ORG = 'src/app/(admin)/organizer/organization';
 const COMPLIANCE = 'src/app/(admin)/organizer/compliance';
+const LEGAL = 'src/app/(admin)/organizer/legal';
 
 /**
  * Site-wide trees this PR ports. `events/[slug]` is part 4 and is absent.
  * Grows one tree at a time.
  */
-const TREES = [ADMIN, VENUES, REVIEWS, BUGS, ORG, COMPLIANCE];
+const TREES = [ADMIN, VENUES, REVIEWS, BUGS, ORG, COMPLIANCE, LEGAL];
 
 /**
  * Files whose `requireAdmin()` calls this PR replaced. Every exported
@@ -113,6 +114,8 @@ const PORTED_FILES = [
   `${ORG}/page.tsx`,
   `${COMPLIANCE}/data-requests/actions.ts`,
   `${COMPLIANCE}/data-requests/page.tsx`,
+  `${LEGAL}/actions.ts`,
+  `${LEGAL}/page.tsx`,
 ];
 
 /**
@@ -124,6 +127,7 @@ const REVIEWS_ACTIONS = `${REVIEWS}/actions.ts`;
 const BUGS_ACTIONS = `${BUGS}/actions.ts`;
 const ORG_ACTIONS = `${ORG}/actions.ts`;
 const COMPLIANCE_ACTIONS = `${COMPLIANCE}/data-requests/actions.ts`;
+const LEGAL_ACTIONS = `${LEGAL}/actions.ts`;
 
 /**
  * Exports that never called `requireAdmin()`. The checker does not follow
@@ -320,7 +324,7 @@ function serverActionFiles(): string[] {
 
 describe('authz part 5 guard position (#375)', () => {
   test('scan roots are the site-wide trees and never events/[slug]', () => {
-    expect(TREES).toEqual([ADMIN, VENUES, REVIEWS, BUGS, ORG, COMPLIANCE]);
+    expect(TREES).toEqual([ADMIN, VENUES, REVIEWS, BUGS, ORG, COMPLIANCE, LEGAL]);
     const files = treeFiles();
     expect(files.length).toBeGreaterThan(0);
     for (const rel of files) {
@@ -621,5 +625,19 @@ export async function saveThing() {
     expect(result.fatal).toEqual([]);
     expect(result.violations.map((item) => item.function)).toContain('eraseDataSubjectAction');
     expect(result.violations.some((item) => item.function === 'exportDataSubjectAction')).toBe(false);
+  });
+
+  test('dropping the guard from saveLegalDocument names that export', () => {
+    const source = read(LEGAL_ACTIONS);
+    expect(unguardedExports(source, LEGAL_ACTIONS)).toEqual([]);
+    const mutated = replaceExport(source, 'saveLegalDocument', (body) =>
+      body.replace(/await requireSiteAdmin\(\);\n/, ''),
+    );
+    assertParses(mutated);
+    const violations = unguardedExports(mutated, LEGAL_ACTIONS);
+    expect(violations.join('\n')).toMatch(/saveLegalDocument/);
+    const result = analyzeSource(LEGAL_ACTIONS, mutated);
+    expect(result.fatal).toEqual([]);
+    expect(result.violations.map((item) => item.function)).toEqual(['saveLegalDocument']);
   });
 });

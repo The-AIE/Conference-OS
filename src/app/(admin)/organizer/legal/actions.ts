@@ -5,7 +5,7 @@
  */
 
 import { revalidatePath } from 'next/cache';
-import { requireAdmin } from '@/lib/auth';
+import { requireSiteAdmin } from '@/lib/event-permission';
 import { prisma } from '@/lib/db';
 import {
   LEGAL_DOC_META,
@@ -33,7 +33,7 @@ export interface SaveLegalDocumentResult {
 export async function saveLegalDocument(
   input: LegalDocumentFormInput
 ): Promise<SaveLegalDocumentResult> {
-  await requireAdmin();
+  await requireSiteAdmin();
 
   const errors = validateLegalDocumentInput(input);
   if (Object.keys(errors).length > 0) {
