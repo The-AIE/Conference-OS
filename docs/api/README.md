@@ -102,7 +102,7 @@ functionality today — see [MCP-RBAC.md](../MCP-RBAC.md).
 
 ## Pagination (v1 list endpoints)
 
-From `paginationParams()`:
+From `parsePagination()` in `src/lib/api-validation.ts`:
 
 | Query | Default | Limits |
 |---|---|---|

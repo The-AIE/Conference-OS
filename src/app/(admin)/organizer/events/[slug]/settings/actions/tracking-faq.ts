@@ -4,7 +4,7 @@
  * Copyright (c) 2026 Mark R. Hinkle
  * SPDX-License-Identifier: AGPL-3.0-or-later
  */
-import { requireAdmin } from "@/lib/auth";
+import { requireEventPermission } from "@/lib/event-permission";
 import { prisma } from "@/lib/db";
 import { revalidatePath } from "next/cache";
 import { normalizeAnalyticsId } from "@/lib/analytics-ids";
@@ -19,7 +19,7 @@ export async function updateTracking(
     customHeadScripts: string | null;
   }
 ): Promise<{ ok: true } | { ok: false; error: string }> {
-  await requireAdmin();
+  await requireEventPermission("event:manage", { eventId });
 
   const customCheck = validateCustomHeadScripts(data.customHeadScripts);
   if (!customCheck.ok) {
@@ -63,7 +63,7 @@ export async function createFaqItem(
     isPublished: boolean;
   }
 ) {
-  await requireAdmin();
+  await requireEventPermission("event:manage", { eventId });
 
   const faqItem = await prisma.faqItem.create({
     data: { eventId, ...data },
@@ -91,7 +91,7 @@ export async function updateFaqItem(
     isPublished: boolean;
   }>
 ) {
-  await requireAdmin();
+  await requireEventPermission("event:manage", { resource: "faqItem", id: faqItemId });
 
   const faqItem = await prisma.faqItem.update({
     where: { id: faqItemId },
@@ -104,7 +104,7 @@ export async function updateFaqItem(
 }
 
 export async function deleteFaqItem(faqItemId: string) {
-  await requireAdmin();
+  await requireEventPermission("event:manage", { resource: "faqItem", id: faqItemId });
 
   const faqItem = await prisma.faqItem.delete({
     where: { id: faqItemId },

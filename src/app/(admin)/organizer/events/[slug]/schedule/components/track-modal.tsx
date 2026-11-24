@@ -4,7 +4,8 @@
  * SPDX-License-Identifier: AGPL-3.0-or-later
  */
 
-import { useState, useEffect } from 'react';
+import { useState } from 'react';
+import { useResettableState } from '@/lib/hooks/use-synced-state';
 import type { Track, Room } from '@prisma/client';
 import { X } from 'lucide-react';
 import { Dialog } from 'radix-ui';
@@ -44,31 +45,20 @@ export default function TrackModal({
   onUpdate,
 }: TrackModalProps) {
   const [isLoading, setIsLoading] = useState(false);
-  const [formData, setFormData] = useState({
-    name: '',
-    description: '',
-    color: '',
-    roomId: '',
-  });
-
-  // Initialize form data when track changes
-  useEffect(() => {
-    if (track && mode === 'edit') {
-      setFormData({
-        name: track.name,
-        description: track.description || '',
-        color: track.color || '',
-        roomId: track.roomId || '',
-      });
-    } else {
-      setFormData({
-        name: '',
-        description: '',
-        color: '',
-        roomId: '',
-      });
-    }
-  }, [track, mode, open]);
+  // The form re-seeds from the track each time the modal opens or the track
+  // or mode changes; typing in between sticks.
+  const [formData, setFormData] = useResettableState(
+    () =>
+      track && mode === 'edit'
+        ? {
+            name: track.name,
+            description: track.description || '',
+            color: track.color || '',
+            roomId: track.roomId || '',
+          }
+        : { name: '', description: '', color: '', roomId: '' },
+    [track, mode, open]
+  );
 
   const handleChange = (
     e: React.ChangeEvent<HTMLInputElement | HTMLTextAreaElement | HTMLSelectElement>

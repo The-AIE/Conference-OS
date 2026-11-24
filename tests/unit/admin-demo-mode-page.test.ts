@@ -134,7 +134,7 @@ describe("Demo Mode not reachable from organizer settings (#741)", () => {
     expect(source).toContain("Demo Mode");
   });
 
-  it("updateDemoMode remains requireAdmin-gated (server action)", async () => {
+  it("updateDemoMode remains gated before any write (server action)", async () => {
     const source = await readFile(
       "src/app/(admin)/organizer/events/[slug]/settings/actions/lifecycle.ts",
       "utf8"
@@ -143,7 +143,13 @@ describe("Demo Mode not reachable from organizer settings (#741)", () => {
     expect(fnStart).toBeGreaterThan(-1);
     // Include the full function body (cookie invalidation + revalidatePath).
     const snippet = source.slice(fnStart, fnStart + 2500);
-    expect(snippet).toMatch(/await requireAdmin\(\)/);
+    // #348: the gate is requireEventPermission, which delegates to requireAdmin.
+    const gateAt = snippet.indexOf(
+      'await requireEventPermission("event:manage", { eventId })'
+    );
+    const writeAt = snippet.indexOf("prisma.event.update");
+    expect(gateAt).toBeGreaterThan(-1);
+    expect(writeAt).toBeGreaterThan(gateAt);
     expect(snippet).toMatch(
       /revalidatePath\(`\/organizer\/admin\/demo-mode`\)/
     );

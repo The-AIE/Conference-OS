@@ -4,7 +4,7 @@
  * Copyright (c) 2026 Mark R. Hinkle
  * SPDX-License-Identifier: AGPL-3.0-or-later
  */
-import { useEffect, useMemo, useState } from "react";
+import { useMemo, useState } from "react";
 import { Plus, Trash2, Check, X, CheckSquare, Square, Mail } from "lucide-react";
 import { computeEffectiveBenefits } from "@/lib/sponsorship-effective-benefits";
 import { assignAddOnAction, removeAddOnAssignmentAction, addSponsorAction, addSponsorContactAction, updateSponsorContactAction, deleteSponsorContactAction, setEventSponsorLogoAction, setSponsorPaidAction, removeSponsorAction, setBenefitStatusAction, setCompAllotmentOverrideAction, allocateCompTicketsAction } from "../actions";
@@ -15,6 +15,7 @@ import OrgPartnerContactsPanel from "@/components/organizer/org-partner-contacts
 import { resolvePrimaryContact } from "@/lib/org-partner-contacts-core";
 import { seededBadgeLabel } from "@/lib/seed-provenance";
 import { dollars, emptySponsorForm, type TierFull, type AddOnFull, type EventSponsorFull, type CompUsageView, type TicketTypeOption, type RunFn } from "./_shared";
+import { useSyncedState } from "@/lib/hooks/use-synced-state";
 
 function EventSponsorLogoEditor({
   eventId,
@@ -33,10 +34,7 @@ function EventSponsorLogoEditor({
   run: RunFn;
   isPending: boolean;
 }) {
-  const [logoUrl, setLogoUrl] = useState(initialUrl);
-  useEffect(() => {
-    setLogoUrl(initialUrl);
-  }, [initialUrl]);
+  const [logoUrl, setLogoUrl] = useSyncedState(initialUrl);
   const dirty = logoUrl !== initialUrl;
 
   return (
