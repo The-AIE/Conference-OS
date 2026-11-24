@@ -7,6 +7,7 @@
  * INVENTORY — src/app/(admin)/organizer/events/[slug]/expenses/actions.ts
  * (no $transaction on any export)
  *
+ * Gate: requireEventPermission('event:manage', { eventSlug: slug }), which returns requireAdmin().
  * createExpenseCategoryAction — requireAdmin (throw→fail()); slug/eventId mismatch→Event not found; write expenses.createExpenseCategory; happy {success:true}
  * updateExpenseCategoryAction — requireAdmin deny; missing event; category not in event; write updateExpenseCategory; happy
  * deleteExpenseCategoryAction — requireAdmin deny; missing event; category not in event; write deleteExpenseCategory; happy
@@ -19,6 +20,7 @@ import { beforeEach, describe, expect, it, vi } from 'vitest';
 
 const mocks = vi.hoisted(() => ({
   requireAdmin: vi.fn(),
+  requireEventPermission: vi.fn(),
   eventFindUnique: vi.fn(),
   categoryFindFirst: vi.fn(),
   itemFindFirst: vi.fn(),
@@ -33,6 +35,12 @@ const mocks = vi.hoisted(() => ({
 }));
 
 vi.mock('@/lib/auth', () => ({ requireAdmin: mocks.requireAdmin }));
+vi.mock('@/lib/event-permission', () => ({
+  requireEventPermission: (action: string, ref: unknown) => {
+    mocks.requireEventPermission(action, ref);
+    return mocks.requireAdmin();
+  },
+}));
 vi.mock('@/lib/db', () => ({
   prisma: {
     event: { findUnique: mocks.eventFindUnique },
@@ -166,8 +174,30 @@ describe('organizer expenses actions', () => {
     const result = await run();
     expect(result.success).toBe(false);
     expect(result.error).toMatch(/Unauthorized/);
+    expect(mocks.requireEventPermission).toHaveBeenCalledWith('event:manage', {
+      eventSlug: SLUG,
+    });
     expect(write()).not.toHaveBeenCalled();
+    expect(mocks.eventFindUnique).not.toHaveBeenCalled();
+    expect(mocks.categoryFindFirst).not.toHaveBeenCalled();
+    expect(mocks.itemFindFirst).not.toHaveBeenCalled();
+    expect(mocks.vendorFindFirst).not.toHaveBeenCalled();
     expect(mocks.requireAdmin).toHaveBeenCalled();
+  });
+
+  it.each([
+    ['createExpenseCategoryAction', () => createExpenseCategoryAction(SLUG, EVENT.id, { name: 'Venue' })],
+    ['updateExpenseCategoryAction', () => updateExpenseCategoryAction(SLUG, 'cat-1', { name: 'AV' })],
+    ['deleteExpenseCategoryAction', () => deleteExpenseCategoryAction(SLUG, 'cat-1')],
+    ['createExpenseItemAction', () => createExpenseItemAction(SLUG, 'cat-1', ITEM)],
+    ['updateExpenseItemAction', () => updateExpenseItemAction(SLUG, 'item-1', { paid: true })],
+    ['deleteExpenseItemAction', () => deleteExpenseItemAction(SLUG, 'item-1')],
+  ] as const)('%s calls requireEventPermission with the slug', async (_name, run) => {
+    const result = await run();
+    expect(result.success).toBe(true);
+    expect(mocks.requireEventPermission).toHaveBeenCalledWith('event:manage', {
+      eventSlug: SLUG,
+    });
   });
 
   it('createExpenseCategoryAction rejects slug eventId mismatch without write', async () => {

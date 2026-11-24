@@ -10,11 +10,23 @@ const mocks = vi.hoisted(() => ({
   notifyDiscord: vi.fn(),
   notifySlack: vi.fn(),
   requireAdmin: vi.fn(),
+  requireEventPermission: vi.fn(),
+  requireSiteAdmin: vi.fn(),
   revalidatePath: vi.fn(),
   runInventoryTransaction: vi.fn(),
 }));
 
 vi.mock('@/lib/auth', () => ({ requireAdmin: mocks.requireAdmin }));
+vi.mock('@/lib/event-permission', () => ({
+  requireEventPermission: (action: string, ref: unknown) => {
+    mocks.requireEventPermission(action, ref);
+    return mocks.requireAdmin();
+  },
+  requireSiteAdmin: () => {
+    mocks.requireSiteAdmin();
+    return mocks.requireAdmin();
+  },
+}));
 vi.mock('@/lib/db', () => ({ prisma: {} }));
 vi.mock('@/lib/stripe', () => ({ getStripe: vi.fn() }));
 vi.mock('next/cache', () => ({ revalidatePath: mocks.revalidatePath }));
@@ -57,10 +69,28 @@ describe('invoice-paid remaining-count invalidation (#1832)', () => {
       data: committedResult,
     });
 
+    expect(mocks.requireEventPermission).toHaveBeenCalledWith('event:manage', {
+      eventId: 'event-1',
+    });
     expect(mocks.invalidate).toHaveBeenCalledTimes(1);
     expect(
       mocks.runInventoryTransaction.mock.invocationCallOrder[0],
     ).toBeLessThan(mocks.invalidate.mock.invocationCallOrder[0]);
+  });
+
+  it('does not read or write when markInvoicePaid is denied', async () => {
+    mocks.requireAdmin.mockRejectedValueOnce(new Error('Unauthorized'));
+    await expect(markInvoicePaid('invoice-1', 'event-1')).resolves.toEqual({
+      error: 'Unauthorized',
+    });
+    expect(mocks.requireEventPermission).toHaveBeenCalledWith('event:manage', {
+      eventId: 'event-1',
+    });
+    expect(mocks.runInventoryTransaction).not.toHaveBeenCalled();
+    expect(mocks.invalidate).not.toHaveBeenCalled();
+    expect(mocks.notifySlack).not.toHaveBeenCalled();
+    expect(mocks.notifyDiscord).not.toHaveBeenCalled();
+    expect(mocks.revalidatePath).not.toHaveBeenCalled();
   });
 
   it('does not explicitly invalidate an already-paid no-op', async () => {

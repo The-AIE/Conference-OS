@@ -8,13 +8,35 @@ The harness ships in the repo (this doc describes what exists and what agents mu
 |---|---|---|---|---|
 | Unit (pure logic) | Vitest | `tests/unit/**` | every PR, <1s | 100% pass |
 | Spec suites (executable contracts) | Vitest `test.todo` → real | `tests/spec/**` | every PR | no `.only`; todo count must go DOWN in feature PRs |
-| Integration (routes/services + DB) | Vitest + Postgres (CI service container / Neon branch) | `tests/integration/**` — **planned; the directory does not exist yet.** DB-backed behavior is currently exercised by the seeded `build-e2e` job and by unit suites that fake Prisma. | every PR (once it exists) | pass |
+| Integration (routes/services + DB) | Vitest + throwaway PostgreSQL | `tests/integration/**/*.{test,integration}.ts` via `vitest.integration.config.ts` | every PR, CI job `integration` (no fast-lane skip) | pass; see "Integration layer" below |
 | E2E + accessibility | Playwright + axe-core (critical/serious = fail) | `tests/e2e/**` | every PR after build | pass |
 | Real-session authz matrix | Playwright + isolated Clerk test instance (`AUTHZ_REQUIRE_REAL_CLERK=1`) | `tests/e2e/authz-route-guard-matrix.spec.ts` | protected lane: schedule + workflow_dispatch + main push on auth paths (`.github/workflows/clerk-authz-matrix.yml`, env `clerk-authz-ci`) | pass; missing secrets fail the lane (never skip). Secret-free PR CI still skips authenticated rows — see `docs/runbooks/clerk-authz-ci.md` (#690) |
 | Core Web Vitals / SEO / a11y budgets | Lighthouse CI (`lighthouserc.json`) | CI after boot | every PR | perf ≥0.85, a11y ≥0.95, SEO ≥0.95, LCP ≤2.5s, CLS ≤0.1 |
 | Load (broadcast spike, 9am-keynote) | k6 (Phase 10) | `tests/load/**` (`event-day-spike.js` + `docs/runbooks/load-test.md`, #100) | pre-ship + pre-event | documented thresholds; B29 bar = `docs/runbooks/scale-acceptance-gate.md` + `tests/load/scale-acceptance.thresholds.json` (#452). Pagination criterion enforced by `scripts/scale-bar-check.mjs` + tests (issue #1048). |
 | Security | ZAP baseline + auth-matrix suite + IDOR sweep | Phase 9 | pre-ship + monthly | zero high findings |
 | Runtime | `/api/health` + `/organizer/health` (F-42) + bootstrap doctor | prod | continuous | alerting |
+
+## Integration layer
+
+`tests/helpers/postgres-harness.ts` starts a private PostgreSQL on `127.0.0.1` and a free port, creates `conference_os_test`, and applies `prisma/migrations` with `npx prisma migrate deploy`. It does not read `DATABASE_URL`, `DIRECT_URL`, or any other ambient datasource. `COS_REQUIRE_POSTGRES` is the exact string `1`, read when the suite is registered. Any other value, including `true`, does not require PostgreSQL.
+
+Local command (PostgreSQL server binaries required: `pg_config`, `initdb`, `pg_ctl`, `postgres`, `pg_isready`, and `createdb`, resolved through `pg_config --bindir`). On Debian or Ubuntu: `sudo apt-get update && sudo apt-get install -y postgresql-16`, then put that bindir on `PATH`. Without those binaries, run the command only in CI.
+
+```bash
+npm ci
+npx prisma generate
+COS_REQUIRE_POSTGRES=1 npx vitest run --config vitest.integration.config.ts --reporter=verbose
+```
+
+The integration config overrides `test.include`, runs one file at a time, and exits non-zero when Vitest collects zero tests or reports a skipped, todo, or pending test. A missing binary with `COS_REQUIRE_POSTGRES=1` fails the suite. The same variable unset skips the suite locally. CI sets `COS_REQUIRE_POSTGRES=1` in the `integration` job and installs PostgreSQL there. That job has `contents: read` only, no secrets, and no network database.
+
+The six `tests/unit/*-postgres.test.ts` suites (`contact-form-intake`, `crm-event-scope`, `crm-people-query`, `crm-sponsorship-workspace`, `people-email-match`, `verified-email-claim`) keep their own `initdb` bootstrap until they are migrated. Specs written after this layer use `COS_REQUIRE_POSTGRES`, not a per-suite variable.
+
+`tests/integration/volunteer-privacy.integration.ts`, `volunteer-program.integration.ts`, and `volunteer-purge.integration.ts` are standalone proof scripts. The integration config excludes them. Importing one calls `process.exit(1)` unless `DATABASE_URL` is that script's exact disposable proof URL (`volunteer_dev` at `127.0.0.1:56327`). Captured 2026-11-24:
+
+- `volunteer-privacy proof refused: DATABASE_URL is missing.`
+- `volunteer-program proof refused: DATABASE_URL is missing.`
+- `volunteer-purge proof refused: DATABASE_URL is not the disposable volunteer purge proof database.`
 
 ## Lighthouse CI stability
 
@@ -229,7 +251,8 @@ fixtures in `tests/fixtures/verification-kit/`.
 
 ### Known gaps
 
-- `tests/integration/**` from the Layers table does not exist yet.
+- The six `tests/unit/*-postgres.test.ts` suites still bootstrap their own PostgreSQL instead of `tests/helpers/postgres-harness.ts`.
+- `tests/integration/volunteer-privacy.integration.ts`, `volunteer-program.integration.ts`, and `volunteer-purge.integration.ts` are excluded from `vitest.integration.config.ts`. They are proof scripts that exit on import unless `DATABASE_URL` is their exact disposable proof URL. See "Integration layer".
 - Coverage is not wired into CI (see "Coverage instrumentation").
 
 ## Quality audit (2026-09-16)
