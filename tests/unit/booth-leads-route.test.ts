@@ -4,24 +4,30 @@
  */
 
 import { beforeEach, describe, expect, it, vi } from "vitest";
+import type * as BoothLeadCapture from "@/lib/booth-lead-capture";
 
 const mocks = vi.hoisted(() => ({
   captureBoothLead: vi.fn(),
   tokenFindUnique: vi.fn(),
   checkRateLimit: vi.fn(),
+  rateLimitResponse: vi.fn(),
 }));
 
-vi.mock("@/lib/booth-lead-capture", () => ({
-  BADGE_CONSENT_REQUIRED: "consent required",
-  BOOTH_AUTH_FAILURE: { error: "auth failed" },
-  captureBoothLead: mocks.captureBoothLead,
-}));
+vi.mock("@/lib/booth-lead-capture", async (importOriginal) => {
+  const actual = await importOriginal<typeof BoothLeadCapture>();
+  return {
+    BADGE_CONSENT_REQUIRED: "consent required",
+    BOOTH_AUTH_FAILURE: { error: "auth failed" },
+    captureBoothLead: mocks.captureBoothLead,
+    isBadgeCodeShape: actual.isBadgeCodeShape,
+  };
+});
 vi.mock("@/lib/db", () => ({
   prisma: { boothStaffToken: { findUnique: mocks.tokenFindUnique } },
 }));
 vi.mock("@/lib/rate-limit", () => ({
   checkRateLimit: mocks.checkRateLimit,
-  rateLimitResponse: vi.fn(),
+  rateLimitResponse: mocks.rateLimitResponse,
 }));
 vi.mock("@/lib/logger", () => ({
   createLogger: () => ({ error: vi.fn(), warn: vi.fn(), info: vi.fn(), debug: vi.fn() }),
@@ -41,6 +47,8 @@ function post(body: unknown) {
   );
 }
 
+const BADGE_CODE = "cmrppqzc0001abcd1234efgh";
+
 const MANUAL = {
   deviceFingerprint: "device-a",
   idempotencyKey: "key-1",
@@ -49,6 +57,7 @@ const MANUAL = {
 
 beforeEach(() => {
   vi.clearAllMocks();
+  mocks.rateLimitResponse.mockImplementation(() => new Response(null, { status: 429 }));
   mocks.tokenFindUnique.mockResolvedValue({ id: "tok_1" });
   mocks.checkRateLimit.mockResolvedValue({ allowed: true, limit: 30, remaining: 29 });
   mocks.captureBoothLead.mockResolvedValue({
@@ -90,8 +99,49 @@ describe("POST /api/booth/leads", () => {
   it("returns 409 when the badge changed mid-save, so a device rescans instead of dropping it", async () => {
     mocks.captureBoothLead.mockResolvedValue({ ok: false, status: 409, error: "Scan again." });
 
-    const response = await post({ ...MANUAL, badgeCode: "cmrppqzc0001abcd1234efgh" });
+    // A badge scan sends the code alone: no contact fields.
+    const response = await post({ deviceFingerprint: "device-a", idempotencyKey: "key-1", badgeCode: BADGE_CODE });
 
     expect(response.status).toBe(409);
+    expect(mocks.captureBoothLead).toHaveBeenCalledWith(
+      expect.objectContaining({
+        badgeCode: BADGE_CODE,
+        contact: { firstName: null, lastName: null, email: null, companyName: null, jobTitle: null },
+      })
+    );
+  });
+
+  it("rejects a badge code without a badge code's shape, naming the field", async () => {
+    // An email address, a code too short to be a badge, and a JSON payload.
+    for (const badgeCode of ["ada@example.com", "abc", '{"name":"Ada"}']) {
+      const response = await post({ deviceFingerprint: "device-a", idempotencyKey: "key-1", badgeCode });
+
+      expect(response.status, badgeCode).toBe(422);
+      expect(JSON.stringify(await response.json()), badgeCode).toMatch(/badgeCode/);
+    }
+    expect(mocks.captureBoothLead).not.toHaveBeenCalled();
+  });
+
+  it("rate-limits before validating the body, so malformed requests still count", async () => {
+    mocks.checkRateLimit.mockResolvedValue({ allowed: false, limit: 30, remaining: 0 });
+
+    const response = await post({ ...MANUAL, badgeCode: "not a badge" });
+
+    expect(response.status).toBe(429);
+    expect(mocks.captureBoothLead).not.toHaveBeenCalled();
+  });
+
+  it("rejects a malformed token before anything else", async () => {
+    const response = await POST(
+      new Request("http://localhost/api/booth/leads", {
+        method: "POST",
+        headers: { "content-type": "application/json", "x-booth-staff-token": "short" },
+        body: JSON.stringify({ badgeCode: "not a badge" }),
+      }) as never
+    );
+
+    expect(response.status).toBe(401);
+    expect(mocks.tokenFindUnique).not.toHaveBeenCalled();
+    expect(mocks.checkRateLimit).not.toHaveBeenCalled();
   });
 });

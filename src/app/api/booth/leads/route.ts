@@ -27,6 +27,7 @@ import {
   BADGE_CONSENT_REQUIRED,
   BOOTH_AUTH_FAILURE,
   captureBoothLead,
+  isBadgeCodeShape,
 } from "@/lib/booth-lead-capture";
 import { isUntrustedCiphertextInput } from "@/lib/lead-contact-encryption";
 import { errorResponse, errorResponseFromUnknown } from "@/lib/errors";
@@ -53,13 +54,15 @@ const boothLeadBodySchema = z
     capturedAt: z.unknown().optional(),
     /**
      * Opaque code from the attendee's badge QR (no personal data in it).
-     * Omit it or send null for manual entry; a string must be nonempty.
+     * Omit it or send null for manual entry; a string must have a badge
+     * code's shape (see isBadgeCodeShape).
      */
     badgeCode: z
       .string()
       .trim()
       .min(1, "badgeCode must be a nonempty string, or null for manual entry.")
       .max(128, "badgeCode is too long.")
+      .refine(isBadgeCodeShape, "badgeCode isn't a badge code: use 8 to 128 letters, digits, '_', ':' or '-'.")
       .nullish(),
     firstName: z.unknown().optional(),
     lastName: z.unknown().optional(),
@@ -78,6 +81,16 @@ function extractRawToken(request: NextRequest): string | null {
   return m?.[1]?.trim() || null;
 }
 
+/**
+ * Which error a request gets when several things are wrong, in order:
+ * 1. 401: no booth token, or one that isn't token-shaped.
+ * 2. 429: this token is over its scan rate. A malformed body still counts, so
+ *    a device stuck sending bad requests is throttled like any other.
+ * 3. 400 for unparseable JSON, 422 when a field fails validation (the
+ *    message names the field).
+ * 4. 401: a well-formed token that is unknown, expired, or revoked
+ *    (captureBoothLead decides this, after the body is valid).
+ */
 export async function POST(request: NextRequest) {
   try {
     const rawToken = extractRawToken(request);

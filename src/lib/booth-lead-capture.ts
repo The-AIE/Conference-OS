@@ -30,7 +30,7 @@ import {
   sealLeadContactFields,
   withOpenedLeadContactFields,
 } from "@/lib/lead-contact-encryption";
-import { getSponsorConsentStatus, lockSponsorConsentSubject } from "@/lib/sponsor-consent";
+import { getSponsorConsentStatusForTier, lockSponsorConsentForEvent } from "@/lib/sponsor-consent";
 
 const log = createLogger("booth-lead-capture");
 
@@ -633,6 +633,8 @@ export async function captureBoothLead(
   let contactInput: LeadContactInput = input.contact ?? {};
   let badge: {
     eventId: string;
+    /** The scanning sponsor's tier; a grant's recorded scope must cover it. */
+    tierId: string | null;
     registration: BadgeHolderSnapshot & { id: string };
   } | null = null;
   if (isBadgeScan) {
@@ -641,7 +643,7 @@ export async function captureBoothLead(
     // checked inside the write transaction below.
     const sponsor = await prisma.eventSponsor.findFirst({
       where: { id: eventSponsorId },
-      select: { eventId: true },
+      select: { eventId: true, tierId: true },
     });
     if (!sponsor?.eventId) {
       return { ok: false, status: 400, error: BADGE_NOT_RECOGNIZED };
@@ -669,7 +671,7 @@ export async function captureBoothLead(
       });
       return { ok: false, consentRequired: true, error: BADGE_CONSENT_REQUIRED };
     }
-    badge = { eventId: sponsor.eventId, registration };
+    badge = { eventId: sponsor.eventId, tierId: sponsor.tierId ?? null, registration };
     contactInput = {
       firstName: registration.firstName,
       lastName: registration.lastName,
@@ -744,20 +746,16 @@ export async function captureBoothLead(
   try {
     let outcome: { kind: "created"; lead: Lead } | { kind: "changed" } | { kind: "no-consent" };
     if (badge) {
-      const { eventId: badgeEventId, registration } = badge;
+      const { eventId: badgeEventId, tierId: sponsorTierId, registration } = badge;
       // A badge disclosure and its audit commit together, or not at all. The
-      // transaction first takes the consent lock a withdrawal also takes, then
-      // re-reads the registration FOR SHARE (a transfer or cancellation can't
-      // change it until this commits), then re-reads consent. So a withdrawal
-      // or transfer that commits first blocks the disclosure, and one that
-      // starts later waits for it.
+      // transaction first takes the event's consent lock, which a withdrawal
+      // also takes, then re-reads the registration FOR SHARE (a transfer or
+      // cancellation can't change it until this commits), then re-reads
+      // consent. So a withdrawal or transfer that commits first blocks the
+      // disclosure, and one that starts later waits for it.
       outcome = await prisma.$transaction(
         async (tx) => {
-          await lockSponsorConsentSubject(tx, {
-            eventId: badgeEventId,
-            attendeeEmail: registration.email,
-            clerkUserId: registration.clerkUserId,
-          });
+          await lockSponsorConsentForEvent(tx, badgeEventId);
           const current = await readBadgeHolderForShare(tx, {
             registrationId: registration.id,
             badgeCode: badgeCode as string,
@@ -765,10 +763,11 @@ export async function captureBoothLead(
           if (!current || !sameHolderSnapshot(current, registration)) {
             return { kind: "changed" } as const;
           }
-          const consent = await getSponsorConsentStatus(tx, {
+          const consent = await getSponsorConsentStatusForTier(tx, {
             eventId: badgeEventId,
             attendeeEmail: registration.email,
             clerkUserId: registration.clerkUserId,
+            sponsorTierId,
           });
           if (!consent.active) {
             log.info("booth_badge_scan_no_disclosure", {
@@ -849,26 +848,34 @@ export async function captureBoothLead(
     }
     if (badge) {
       // The create transaction ended with the unique violation and released
-      // the consent lock, so a withdrawal may have committed since. Re-check
-      // under the lock before returning any contact details.
-      const { eventId: badgeEventId, registration } = badge;
-      const stillSharing = await prisma.$transaction(
+      // its locks, so a withdrawal, transfer, or cancellation may have
+      // committed since. Re-check both under the same locks before returning
+      // any contact details.
+      const { eventId: badgeEventId, tierId: sponsorTierId, registration } = badge;
+      const replayState = await prisma.$transaction(
         async (tx) => {
-          await lockSponsorConsentSubject(tx, {
+          await lockSponsorConsentForEvent(tx, badgeEventId);
+          const current = await readBadgeHolderForShare(tx, {
+            registrationId: registration.id,
+            badgeCode: badgeCode as string,
+          });
+          if (!current || !sameHolderSnapshot(current, registration)) {
+            return "changed" as const;
+          }
+          const consent = await getSponsorConsentStatusForTier(tx, {
             eventId: badgeEventId,
             attendeeEmail: registration.email,
             clerkUserId: registration.clerkUserId,
+            sponsorTierId,
           });
-          const consent = await getSponsorConsentStatus(tx, {
-            eventId: badgeEventId,
-            attendeeEmail: registration.email,
-            clerkUserId: registration.clerkUserId,
-          });
-          return consent.active;
+          return consent.active ? ("sharing" as const) : ("not-sharing" as const);
         },
         { maxWait: 5_000, timeout: 10_000 }
       );
-      if (!stillSharing) {
+      if (replayState === "changed") {
+        return { ok: false, status: 409, error: BADGE_CAPTURE_RETRY };
+      }
+      if (replayState === "not-sharing") {
         return { ok: true, lead: withoutContact(replayed), created: false };
       }
     }

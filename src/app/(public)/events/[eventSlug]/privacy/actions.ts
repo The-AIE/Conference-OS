@@ -12,7 +12,7 @@ import {
   buildDefaultSponsorConsentScope,
   buildSponsorConsentText,
   getSponsorConsentStatus,
-  lockSponsorConsentSubject,
+  lockSponsorConsentForEvent,
   recordSponsorDataSharingConsent,
   SPONSOR_CONSENT_VERSION,
   withdrawSponsorDataSharingConsent,
@@ -26,7 +26,18 @@ const log = createLogger("eventslug-privacy-actions");
 
 type ActionResult = { success: boolean; error?: string };
 
-async function resolveSubjectForEvent(eventSlug: string) {
+/** Registrations that can grant sponsor-sharing consent. */
+const GRANT_STATUSES = ['CONFIRMED', 'PENDING', 'GROUP_RESERVED'] as const;
+/**
+ * Withdrawal also accepts a checked-in registration: a badge scan discloses
+ * details for CHECKED_IN attendees, so they must be able to stop it.
+ */
+const WITHDRAW_STATUSES = [...GRANT_STATUSES, 'CHECKED_IN'] as const;
+
+async function resolveSubjectForEvent(
+  eventSlug: string,
+  statuses: readonly ('CONFIRMED' | 'PENDING' | 'GROUP_RESERVED' | 'CHECKED_IN')[] = GRANT_STATUSES
+) {
   const user = await getCurrentUser();
   if (!user) {
     return { error: 'Sign in to manage your privacy choices.' as const };
@@ -49,7 +60,7 @@ async function resolveSubjectForEvent(eventSlug: string) {
           ? [{ email: { equals: user.email, mode: 'insensitive' as const } }]
           : []),
       ],
-      status: { in: ['CONFIRMED', 'PENDING', 'GROUP_RESERVED'] },
+      status: { in: [...statuses] },
     },
     orderBy: { createdAt: 'desc' },
     select: {
@@ -121,7 +132,7 @@ export async function withdrawSponsorDataSharingAction(
   eventSlug: string
 ): Promise<ActionResult> {
   try {
-    const resolved = await resolveSubjectForEvent(eventSlug);
+    const resolved = await resolveSubjectForEvent(eventSlug, WITHDRAW_STATUSES);
     if ('error' in resolved) return { success: false, error: resolved.error };
 
     const { user, event, registration } = resolved;
@@ -146,7 +157,7 @@ export async function withdrawSponsorDataSharingAction(
       clerkUserId: registration.clerkUserId ?? user.id,
     };
     await prisma.$transaction(async (tx) => {
-      await lockSponsorConsentSubject(tx, subject);
+      await lockSponsorConsentForEvent(tx, event.id);
       await withdrawSponsorDataSharingConsent(tx, subject);
     });
 

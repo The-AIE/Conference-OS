@@ -81,12 +81,9 @@ describe("withdrawSponsorDataSharingAction", () => {
 
     expect(result).toEqual({ success: true });
     expect(mocks.transaction).toHaveBeenCalledTimes(1);
-    // Email and Clerk user id keys, in sorted order.
+    // The per-event key every badge capture for this event also takes.
     const keys = mocks.txExecuteRaw.mock.calls.map((call) => call[1]);
-    expect(keys).toEqual([
-      "sponsor-consent:event_1:email:ada@example.com",
-      "sponsor-consent:event_1:user:user_ada",
-    ]);
+    expect(keys).toEqual(["sponsor-consent:event_1"]);
     expect(mocks.txConsentUpdateMany).toHaveBeenCalledWith({
       where: { id: { in: ["consent_1"] } },
       data: { withdrawnAt: expect.any(Date) },
@@ -95,5 +92,18 @@ describe("withdrawSponsorDataSharingAction", () => {
     expect(mocks.rootConsentUpdateMany).not.toHaveBeenCalled();
     const lastLock = Math.max(...mocks.txExecuteRaw.mock.invocationCallOrder);
     expect(mocks.txConsentFindMany.mock.invocationCallOrder[0]).toBeGreaterThan(lastLock);
+  });
+
+  it("lets a checked-in attendee withdraw, since a badge scan can still share their details", async () => {
+    const result = await withdrawSponsorDataSharingAction("example");
+
+    expect(result).toEqual({ success: true });
+    expect(mocks.registrationFindFirst).toHaveBeenCalledWith(
+      expect.objectContaining({
+        where: expect.objectContaining({
+          status: { in: ["CONFIRMED", "PENDING", "GROUP_RESERVED", "CHECKED_IN"] },
+        }),
+      })
+    );
   });
 });

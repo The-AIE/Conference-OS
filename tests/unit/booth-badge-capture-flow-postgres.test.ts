@@ -36,7 +36,8 @@ vi.mock("@/lib/db", () => ({
 import { BADGE_CONSENT_REQUIRED, captureBoothLead } from "@/lib/booth-lead-capture";
 import { hashBoothStaffToken } from "@/lib/booth-staff-tokens";
 import {
-  lockSponsorConsentSubject,
+  buildDefaultSponsorConsentScope,
+  lockSponsorConsentForEvent,
   recordSponsorDataSharingConsent,
   withdrawSponsorDataSharingConsent,
 } from "@/lib/sponsor-consent";
@@ -125,6 +126,8 @@ describe.runIf(Boolean(POSTGRES_BIN))("booth badge capture flow (PostgreSQL)", (
   let observer: PrismaClient;
   let eventId = "";
   let eventSponsorId = "";
+  let tierId = "";
+  let ticketTypeId = "";
   let tokenId = "";
   let keyCounter = 0;
   const originalKey = process.env.SECRETS_ENCRYPTION_KEY;
@@ -143,12 +146,12 @@ describe.runIf(Boolean(POSTGRES_BIN))("booth badge capture flow (PostgreSQL)", (
     ).length;
 
   const nextKey = () => `00000000-0000-4000-8000-${String(++keyCounter).padStart(12, "0")}`;
-  const scan = (idempotencyKey: string) =>
+  const scan = (idempotencyKey: string, badgeCode: string = ADA.qrCode) =>
     captureBoothLead({
       rawToken: RAW_TOKEN,
       deviceFingerprint: DEVICE,
       idempotencyKey,
-      badgeCode: ADA.qrCode,
+      badgeCode,
     });
 
   async function grantConsent() {
@@ -209,6 +212,7 @@ describe.runIf(Boolean(POSTGRES_BIN))("booth badge capture flow (PostgreSQL)", (
     const tier = await app.sponsorTier.create({
       data: { name: "Gold", price: 1000, benefits: {}, logoSize: "medium" },
     });
+    tierId = tier.id;
     const eventSponsor = await app.eventSponsor.create({
       data: { eventId, sponsorId: sponsor.id, tierId: tier.id },
     });
@@ -216,6 +220,7 @@ describe.runIf(Boolean(POSTGRES_BIN))("booth badge capture flow (PostgreSQL)", (
     const ticketType = await app.ticketType.create({
       data: { eventId, name: "General", price: 0, quantity: 100 },
     });
+    ticketTypeId = ticketType.id;
     await app.registration.create({
       data: {
         eventId,
@@ -274,7 +279,7 @@ describe.runIf(Boolean(POSTGRES_BIN))("booth badge capture flow (PostgreSQL)", (
     let withdrawalPid = 0;
     const withdrawal = other.$transaction(async (tx) => {
       const subject = { eventId, attendeeEmail: ADA.email, clerkUserId: ADA.clerkUserId };
-      await lockSponsorConsentSubject(tx, subject);
+      await lockSponsorConsentForEvent(tx, eventId);
       await withdrawSponsorDataSharingConsent(tx, subject);
       [{ pid: withdrawalPid }] = await tx.$queryRaw<{ pid: number }[]>`SELECT pg_backend_pid() AS pid`;
       locked.open();
@@ -311,7 +316,7 @@ describe.runIf(Boolean(POSTGRES_BIN))("booth badge capture flow (PostgreSQL)", (
     const blockerReleased = gate();
     let blockerPid = 0;
     const blocker = app.$transaction(async (tx) => {
-      await lockSponsorConsentSubject(tx, subject);
+      await lockSponsorConsentForEvent(tx, eventId);
       [{ pid: blockerPid }] = await tx.$queryRaw<{ pid: number }[]>`SELECT pg_backend_pid() AS pid`;
       blockerLocked.open();
       await blockerReleased.wait;
@@ -330,7 +335,7 @@ describe.runIf(Boolean(POSTGRES_BIN))("booth badge capture flow (PostgreSQL)", (
     const violationsBefore = leadKeyViolations();
     let violationsWhenWithdrawalLocked = -1;
     const withdrawal = other.$transaction(async (tx) => {
-      await lockSponsorConsentSubject(tx, subject);
+      await lockSponsorConsentForEvent(tx, eventId);
       [{ pid: withdrawalPid }] = await tx.$queryRaw<{ pid: number }[]>`SELECT pg_backend_pid() AS pid`;
       // By the time the withdrawal holds the lock, the replay's create
       // transaction has already run with consent active and hit the key.
@@ -388,4 +393,90 @@ describe.runIf(Boolean(POSTGRES_BIN))("booth badge capture flow (PostgreSQL)", (
       lead: { email: ADA.email, firstName: "Ada" },
     });
   });
+
+  it("shares nothing with a sponsor whose tier the latest grant doesn't cover", async () => {
+    const grant = (sponsorTierIds: string[]) =>
+      recordSponsorDataSharingConsent(app, {
+        eventId,
+        attendeeEmail: ADA.email,
+        clerkUserId: ADA.clerkUserId,
+        granted: true,
+        eventName: "Flow Conf",
+        scope: buildDefaultSponsorConsentScope({ sponsorTierIds }),
+      });
+    await grant(["tier-from-another-sponsor"]);
+    const leadsBefore = await app.lead.count();
+
+    await expect(scan(nextKey())).resolves.toEqual({
+      ok: false,
+      consentRequired: true,
+      error: BADGE_CONSENT_REQUIRED,
+    });
+    expect(await app.lead.count()).toBe(leadsBefore);
+
+    await grant([tierId]);
+    await expect(scan(nextKey())).resolves.toMatchObject({ ok: true, created: true, lead: { email: ADA.email } });
+  });
+
+  it("serializes a capture and a withdrawal that reach one grant through different identifiers", async () => {
+    // The grant has an old address and Ada's Clerk id. The badge scanned is an
+    // older registration with that address and no Clerk id; the withdrawal
+    // comes from her current address and Clerk id. They share no identifier,
+    // yet both match the same grant, so they must still take the same lock.
+    const OLD = { email: "ada.old@example.com", qrCode: "badge-ada-old-0001" };
+    await app.registration.create({
+      data: {
+        eventId,
+        ticketTypeId,
+        firstName: "Ada",
+        lastName: "Lovelace",
+        email: OLD.email,
+        clerkUserId: null,
+        qrCode: OLD.qrCode,
+        status: "CONFIRMED",
+      },
+    });
+    await recordSponsorDataSharingConsent(app, {
+      eventId,
+      attendeeEmail: OLD.email,
+      clerkUserId: ADA.clerkUserId,
+      granted: true,
+      eventName: "Flow Conf",
+    });
+    const leadsBefore = await app.lead.count();
+
+    const locked = gate();
+    const release = gate();
+    let withdrawalPid = 0;
+    const withdrawal = other.$transaction(async (tx) => {
+      await lockSponsorConsentForEvent(tx, eventId);
+      const { withdrawnCount } = await withdrawSponsorDataSharingConsent(tx, {
+        eventId,
+        attendeeEmail: ADA.email,
+        clerkUserId: ADA.clerkUserId,
+      });
+      expect(withdrawnCount).toBeGreaterThan(0);
+      [{ pid: withdrawalPid }] = await tx.$queryRaw<{ pid: number }[]>`SELECT pg_backend_pid() AS pid`;
+      locked.open();
+      await release.wait;
+    });
+    let capture: Promise<unknown> | null = null;
+    try {
+      await locked.wait;
+      capture = scan(nextKey(), OLD.qrCode);
+      await waitForLocks(observer, "the capture to wait on the withdrawal's lock", (rows) =>
+        waiting(rows).some((row) => row.pid !== withdrawalPid)
+      );
+    } finally {
+      release.open();
+      await withdrawal;
+    }
+
+    await expect(capture).resolves.toEqual({
+      ok: false,
+      consentRequired: true,
+      error: BADGE_CONSENT_REQUIRED,
+    });
+    expect(await app.lead.count()).toBe(leadsBefore);
+  }, 30_000);
 });

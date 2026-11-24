@@ -50,6 +50,16 @@ If ticket options are unavailable, check the published sale dates or contact
 the organizer. Repeated refreshes do not create inventory, and a registration
 is not confirmed until ConferenceOS shows a successful result.
 
+
+## Sharing your details with sponsors
+
+Sharing your name, email, organization, and title with the event's sponsors is
+optional and off unless you agree to it. If you agree, a sponsor your agreement
+covers who scans your badge at their booth receives those details; the badge
+itself holds only a code. You can stop sharing at any time, including after you
+check in, from `/events/<event-slug>/privacy`. Once you stop, later badge scans
+save nothing about you.
+
 ## Use the schedule
 
 After publication, `/events/<event-slug>/schedule` lists public sessions. Use

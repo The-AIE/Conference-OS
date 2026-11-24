@@ -218,29 +218,42 @@ export async function recordSponsorDataSharingConsent(
 }
 
 /**
- * Serialize decisions about one attendee's sponsor-sharing consent on one
- * event. A booth badge capture (src/lib/booth-lead-capture.ts) and a
- * withdrawal both take these transaction-scoped advisory locks before reading
- * consent, so a withdrawal that commits first blocks the capture, and a
- * capture that commits first finishes before the withdrawal reads. Default
- * Read Committed isolation can't give that on its own. Keys cover the email
- * and the Clerk user id (consent status matches either), taken in sorted
- * order so two holders of overlapping keys can't deadlock.
+ * Serialize sponsor-sharing consent decisions for one event. A booth badge
+ * capture (src/lib/booth-lead-capture.ts) and a withdrawal both take this
+ * transaction-scoped advisory lock before reading consent, so a withdrawal
+ * that commits first blocks the capture, and a capture that commits first
+ * finishes before the withdrawal reads.
+ *
+ * The lock is per event, not per attendee. Consent rows match by email OR
+ * Clerk user id, and a capture and a withdrawal can reach the same row
+ * through different keys (an email changed since the grant, a scan with no
+ * Clerk id). Any per-person key set can miss that overlap; one key per event
+ * cannot. Each holder runs a few short queries, so badge scans within an
+ * event queue briefly behind one another, never across events.
  */
-export async function lockSponsorConsentSubject(
+export async function lockSponsorConsentForEvent(
   tx: Pick<Prisma.TransactionClient, '$executeRaw'>,
-  input: { eventId: string; attendeeEmail: string; clerkUserId?: string | null }
+  eventId: string
 ): Promise<void> {
-  const keys = [
-    `sponsor-consent:${input.eventId}:email:${normalizeConsentEmail(input.attendeeEmail)}`,
-  ];
-  if (input.clerkUserId) {
-    keys.push(`sponsor-consent:${input.eventId}:user:${input.clerkUserId}`);
-  }
-  keys.sort();
-  for (const key of keys) {
-    await tx.$executeRaw`SELECT pg_advisory_xact_lock(hashtextextended(${key}, 0))`;
-  }
+  const key = `sponsor-consent:${eventId}`;
+  await tx.$executeRaw`SELECT pg_advisory_xact_lock(hashtextextended(${key}, 0))`;
+}
+
+/**
+ * True when a grant's recorded scope covers a sponsor in `tierId`. The scope
+ * lists the sponsor tiers the grant was given for, or 'all'. A row with no
+ * scope, or a scope with no tier list, predates tier scoping and was given
+ * for "the event's sponsors", which reads as 'all'. A malformed scope covers
+ * nobody, and neither does a tier list for a sponsor with no tier.
+ */
+export function consentScopeCoversTier(scope: unknown, tierId: string | null): boolean {
+  if (scope === null || scope === undefined) return true;
+  if (typeof scope !== 'object' || Array.isArray(scope)) return false;
+  if (!('sponsorTierIds' in scope)) return true;
+  const tiers = (scope as { sponsorTierIds?: unknown }).sponsorTierIds;
+  if (tiers === 'all') return true;
+  if (!Array.isArray(tiers) || tierId === null) return false;
+  return tiers.includes(tierId);
 }
 
 export type WithdrawSponsorConsentInput = {
@@ -324,12 +337,38 @@ export async function getSponsorConsentStatus(
 }
 
 /**
+ * Consent status for disclosure to one sponsor: active only when the latest
+ * grant is active AND its recorded scope covers the sponsor's tier.
+ */
+export async function getSponsorConsentStatusForTier(
+  db: Pick<SponsorConsentDb, 'attendeeConsent'>,
+  opts: {
+    eventId: string;
+    attendeeEmail: string;
+    clerkUserId?: string | null;
+    sponsorTierId: string | null;
+  }
+): Promise<{ active: boolean; status: 'granted' | 'refused' | 'withdrawn' | 'none' | 'out_of_scope' }> {
+  const current = await getSponsorConsentStatus(db, opts);
+  if (!current.active) return { active: false, status: current.status };
+  const scope = (current.latest as { scope?: unknown } | null)?.scope;
+  return consentScopeCoversTier(scope, opts.sponsorTierId)
+    ? { active: true, status: 'granted' }
+    : { active: false, status: 'out_of_scope' };
+}
+
+/**
  * Set of normalized emails that currently have active sponsor-sharing consent
  * for the event. Used to gate disclosure lists.
  */
 export async function loadActiveConsentEmailSet(
   db: Pick<SponsorConsentDb, 'attendeeConsent'>,
-  eventId: string
+  eventId: string,
+  /**
+   * Pass the receiving sponsor's tier to keep only grants whose recorded
+   * scope covers it. Omit only for counts that disclose nothing.
+   */
+  opts?: { sponsorTierId: string | null }
 ): Promise<Set<string>> {
   const rows = await db.attendeeConsent.findMany({
     where: {
@@ -343,6 +382,7 @@ export async function loadActiveConsentEmailSet(
       grantedAt: true,
       createdAt: true,
       purpose: true,
+      scope: true,
     },
     orderBy: { grantedAt: 'desc' },
   });
@@ -362,9 +402,9 @@ export async function loadActiveConsentEmailSet(
 
   const active = new Set<string>();
   for (const [email, row] of byEmail) {
-    if (isActiveSponsorConsent(row)) {
-      active.add(email);
-    }
+    if (!isActiveSponsorConsent(row)) continue;
+    if (opts && !consentScopeCoversTier(row.scope, opts.sponsorTierId)) continue;
+    active.add(email);
   }
   return active;
 }

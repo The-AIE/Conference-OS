@@ -7,6 +7,7 @@ import { beforeEach, describe, expect, it, vi } from 'vitest';
 import {
   buildDefaultSponsorConsentScope,
   buildSponsorConsentText,
+  consentScopeCoversTier,
   consentedAttendeesToCsv,
   currentSponsorConsentStatus,
   discloseConsenteeAttendees,
@@ -524,5 +525,41 @@ describe('loadActiveConsentEmailSet', () => {
     });
     const set = await loadActiveConsentEmailSet(db, 'evt_1');
     expect([...set]).toEqual(['yes@example.com']);
+  });
+
+  it("keeps only grants whose scope covers the receiving sponsor's tier", async () => {
+    const db = makeDb({
+      consents: [
+        makeConsent({ id: '1', attendeeEmail: 'all@example.com', scope: { sponsorTierIds: 'all' } }),
+        makeConsent({ id: '2', attendeeEmail: 'gold@example.com', scope: { sponsorTierIds: ['tier_gold'] } }),
+        makeConsent({ id: '3', attendeeEmail: 'plat@example.com', scope: { sponsorTierIds: ['tier_plat'] } }),
+        makeConsent({ id: '4', attendeeEmail: 'legacy@example.com', scope: null }),
+      ],
+    });
+    const forGold = await loadActiveConsentEmailSet(db, 'evt_1', { sponsorTierId: 'tier_gold' });
+    expect([...forGold].sort()).toEqual(['all@example.com', 'gold@example.com', 'legacy@example.com']);
+  });
+});
+
+describe('consentScopeCoversTier', () => {
+  it("covers every tier for 'all', a legacy grant with no scope, or a scope with no tier list", () => {
+    expect(consentScopeCoversTier({ sponsorTierIds: 'all' }, 'tier_x')).toBe(true);
+    expect(consentScopeCoversTier({ sponsorTierIds: 'all' }, null)).toBe(true);
+    expect(consentScopeCoversTier(null, 'tier_x')).toBe(true);
+    expect(consentScopeCoversTier({ purpose: 'sponsor_data_sharing' }, 'tier_x')).toBe(true);
+  });
+
+  it('covers only listed tiers, and no tierless sponsor, when the scope lists tiers', () => {
+    const scope = buildDefaultSponsorConsentScope({ sponsorTierIds: ['tier_gold'] });
+    expect(consentScopeCoversTier(scope, 'tier_gold')).toBe(true);
+    expect(consentScopeCoversTier(scope, 'tier_silver')).toBe(false);
+    expect(consentScopeCoversTier(scope, null)).toBe(false);
+    expect(consentScopeCoversTier({ sponsorTierIds: [] }, 'tier_gold')).toBe(false);
+  });
+
+  it('covers nobody when the scope is malformed', () => {
+    expect(consentScopeCoversTier('all', 'tier_gold')).toBe(false);
+    expect(consentScopeCoversTier(['tier_gold'], 'tier_gold')).toBe(false);
+    expect(consentScopeCoversTier({ sponsorTierIds: 'tier_gold' }, 'tier_gold')).toBe(false);
   });
 });
