@@ -501,6 +501,44 @@ describe("parser-confusion inputs (#358)", () => {
     // for the remainder scan: only non-whitespace uncovered bytes reject.
     expect(validateCustomHeadScripts(`  ${GTM_TAG}\n`)).toEqual({ ok: true });
   });
+
+  it("emits allowlisted scripts inside a table in source order", () => {
+    // Foster parenting moves the <div> before the <table> in the tree, so a
+    // tree walk emits the later script first. Browsers run them in source order.
+    const stripeSrc = "https://js.stripe.com/v3";
+    const html =
+      `<table><script src="${GTM_SRC}"></script>` +
+      `<div><script src="${stripeSrc}"></script></div></table>`;
+    const { safe, droppedCount } = sanitizeAndNonceCustomHeadScripts(
+      html,
+      NONCE,
+    );
+    expect(droppedCount).toBe(0);
+    expect(safe).toBe(
+      `<script src="${GTM_SRC}" nonce="${NONCE}"></script>\n` +
+        `<script src="${stripeSrc}" nonce="${NONCE}"></script>`,
+    );
+  });
+
+  it("treats a walk failure on a deeply nested fragment like a parse failure", () => {
+    const html = "<div>".repeat(20000) + "</div>".repeat(20000);
+    expect(sanitizeAndNonceCustomHeadScripts(html, NONCE)).toEqual({
+      safe: "",
+      droppedCount: 1,
+    });
+    expect(validateCustomHeadScripts(html)).toEqual(REJECTED);
+  });
+
+  it("rejects a stray </script> inside whitespace before a valid script", () => {
+    // The old scanner left this end tag in the remainder and rejected it
+    // (/<[a-z!/?]/). A text-node span must not cover it.
+    const html = ` </script> ${GTM_TAG}`;
+    const { safe, droppedCount } = expectDropped(html);
+    expect(droppedCount).toBe(0);
+    expect(safe).toBe(`<script src="${GTM_SRC}" nonce="${NONCE}"></script>`);
+    expect(validateCustomHeadScripts(html)).toEqual(REJECTED);
+    expect(validateCustomHeadScripts(`  ${GTM_TAG}\n`)).toEqual({ ok: true });
+  });
 });
 
 describe("public event layout wiring (read, not assumed)", () => {

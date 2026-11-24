@@ -234,6 +234,12 @@ type AllowedExternalScript = {
   defer: boolean;
 };
 
+/** An accepted script plus the source offset used to restore source order. */
+type KeptScript = {
+  script: AllowedExternalScript;
+  startOffset: number;
+};
+
 /** HTML namespace. SVG and MathML `<script>` elements are not this. */
 const HTML_NS = "http://www.w3.org/1999/xhtml";
 
@@ -452,13 +458,16 @@ function renderAllowedScript(
  * it. `<template>` content is a separate fragment on `.content` and is not
  * walked; with scripting enabled, `<noscript>` / textarea / title / style /
  * plaintext children are text, not elements.
+ *
+ * `kept` is tree order. Foster parenting can move a later element before an
+ * earlier one, so the caller sorts by `startOffset` before rendering.
  */
 function walkCustomHeadScripts(
   parent: HtmlParent,
   html: string,
   errors: readonly ParserError[],
   allowedHosts: readonly string[],
-  kept: AllowedExternalScript[],
+  kept: KeptScript[],
   state: { droppedCount: number },
   blockAll: boolean,
 ): void {
@@ -468,8 +477,16 @@ function walkCustomHeadScripts(
       const parsed = blockAll
         ? null
         : acceptAllowedScript(child, html, errors, allowedHosts);
-      if (parsed) kept.push(parsed);
-      else state.droppedCount += 1;
+      const startOffset = child.sourceCodeLocation?.startOffset;
+      if (
+        parsed &&
+        typeof startOffset === "number" &&
+        Number.isInteger(startOffset)
+      ) {
+        kept.push({ script: parsed, startOffset });
+      } else {
+        state.droppedCount += 1;
+      }
       continue;
     }
     if (child.childNodes.length > 0) {
@@ -496,10 +513,10 @@ function nodeSourceSpan(
 }
 
 /**
- * True when raw bytes sit outside every accepted node. The fragment parser
- * drops unmatched end tags and `<html>` / `<head>` / `<body>` wrappers
- * without a node and without a parse error, so a tree-only check treats
- * `</script>` as empty and therefore valid.
+ * True when raw bytes sit outside the covered spans. Callers pass accepted
+ * script elements only. The fragment parser drops unmatched end tags and
+ * `<html>` / `<head>` / `<body>` wrappers without a node and without a parse
+ * error, so a tree-only check treats `</script>` as empty and therefore valid.
  */
 function rawHasDisallowedRemainder(
   html: string,
@@ -528,15 +545,20 @@ function fragmentIsOnlyAllowedScripts(
   const spans: { startOffset: number; endOffset: number }[] = [];
   for (const child of parent.childNodes) {
     if (isTextNode(child)) {
+      // Decoded whitespace is allowed. Do not cover the raw span: parse5
+      // folds a stray end tag into that text node, and the span would hide
+      // `</script>` from the remainder check.
       if (child.value.trim() !== "") return false;
-    } else if (
+      continue;
+    }
+    if (
       !isHtmlElement(child) ||
       !acceptAllowedScript(child, html, errors, allowedHosts)
     ) {
       return false;
     }
-    // A node we would accept but cannot locate cannot prove the raw bytes
-    // are only that node.
+    // A script we would accept but cannot locate cannot prove the raw bytes
+    // are only that script.
     const span = nodeSourceSpan(child, html.length);
     if (!span) return false;
     spans.push(span);
@@ -552,8 +574,10 @@ function fragmentIsOnlyAllowedScripts(
  * whose attributes are exactly `src` plus boolean `async`/`defer`, whose
  * raw `src` is quoted, whose decoded `src` passes `isAllowedHttpsSrc`, and
  * whose body is empty or whitespace is kept. Output is `renderAllowedScript`
- * from those parsed fields. No input text is copied, and the tree is not
- * serialized back to HTML.
+ * from those parsed fields, in source order (`sourceCodeLocation.startOffset`),
+ * not tree-walk order. No input text is copied, and the tree is not
+ * serialized back to HTML. A parse or walk that throws returns empty output
+ * and `droppedCount` 1; a partial keep list is discarded.
  *
  * Known limits:
  * - A raw NUL, or a parse error `unexpected-null-character` /
@@ -568,11 +592,12 @@ function fragmentIsOnlyAllowedScripts(
  * - Whitespace-only script bodies are allowed. Nested HTML scripts are
  *   extracted here and rejected by validate because the wrapper remains.
  * - SVG/MathML scripts are not re-emitted. `<template>` content is not walked.
- * - Validate rejects raw non-whitespace that no accepted node covers.
- *   That includes unmatched end tags and `<html>` / `<head>` / `<body>`
- *   wrappers, which this fragment parser drops with no node and no error.
- *   Sanitize still rebuilds an allowlisted script those wrappers contained,
- *   and emits nothing for a bare end tag.
+ * - Validate rejects raw non-whitespace that no accepted script span covers.
+ *   Text-node spans are not coverage. That includes unmatched end tags folded
+ *   into whitespace and `<html>` / `<head>` / `<body>` wrappers, which this
+ *   fragment parser drops with no node and no error. Sanitize still rebuilds
+ *   an allowlisted script those wrappers contained, and emits nothing for a
+ *   bare end tag.
  */
 export function sanitizeAndNonceCustomHeadScripts(
   html: string,
@@ -581,34 +606,36 @@ export function sanitizeAndNonceCustomHeadScripts(
 ): { safe: string; droppedCount: number } {
   if (!html) return { safe: "", droppedCount: 0 };
   const safeNonce = nonce.replace(/[^A-Za-z0-9+/=_-]/g, "");
-  let parsed: ReturnType<typeof parseCustomHeadFragment>;
   try {
-    parsed = parseCustomHeadFragment(html);
+    const parsed = parseCustomHeadFragment(html);
+    const kept: KeptScript[] = [];
+    const state = { droppedCount: 0 };
+    walkCustomHeadScripts(
+      parsed.fragment,
+      html,
+      parsed.errors,
+      allowedHosts,
+      kept,
+      state,
+      fragmentHasDisallowedNul(html, parsed.errors),
+    );
+    kept.sort((a, b) => a.startOffset - b.startOffset);
+    return {
+      safe: kept
+        .map((item) => renderAllowedScript(item.script, safeNonce))
+        .join("\n"),
+      droppedCount: state.droppedCount,
+    };
   } catch {
     return { safe: "", droppedCount: 1 };
   }
-  const kept: AllowedExternalScript[] = [];
-  const state = { droppedCount: 0 };
-  walkCustomHeadScripts(
-    parsed.fragment,
-    html,
-    parsed.errors,
-    allowedHosts,
-    kept,
-    state,
-    fragmentHasDisallowedNul(html, parsed.errors),
-  );
-  return {
-    safe: kept.map((script) => renderAllowedScript(script, safeNonce)).join("\n"),
-    droppedCount: state.droppedCount,
-  };
 }
 
 /**
  * Save-path check: the whole string must be allowlisted `<script src>`
  * tags (plus whitespace). Mixed or unsafe content is rejected outright —
  * never silently truncated. Null/empty is allowed (clears the field).
- * A parse that throws cannot be shown safe, so it rejects.
+ * A parse or walk that throws cannot be shown safe, so it rejects.
  */
 export function validateCustomHeadScripts(
   html: string | null | undefined,
@@ -622,20 +649,19 @@ export function validateCustomHeadScripts(
   if (/javascript\s*:/i.test(html)) return fail;
   if (/\son[a-z]+\s*=/i.test(html)) return fail;
 
-  let parsed: ReturnType<typeof parseCustomHeadFragment>;
   try {
-    parsed = parseCustomHeadFragment(html);
+    const parsed = parseCustomHeadFragment(html);
+    if (
+      !fragmentIsOnlyAllowedScripts(
+        parsed.fragment,
+        html,
+        parsed.errors,
+        allowedHosts,
+      )
+    ) {
+      return fail;
+    }
   } catch {
-    return fail;
-  }
-  if (
-    !fragmentIsOnlyAllowedScripts(
-      parsed.fragment,
-      html,
-      parsed.errors,
-      allowedHosts,
-    )
-  ) {
     return fail;
   }
   return { ok: true };
