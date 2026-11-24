@@ -1174,6 +1174,12 @@ describe("delete a person from Users & roles", () => {
 
     expect(result.success === false && result.error).toMatch(/Nothing was changed\. Try again\./);
     expect(auditActions()).toEqual([]);
+    // A read failure isn't a possibly-landed write: no settlement re-read of
+    // the target, and Delete stops before the MCP and membership steps
+    // (CodeRabbit r4684411220).
+    expect(mocks.getAccessAccount.mock.calls.filter(([id]) => id === "user_bob")).toHaveLength(2);
+    expect(mocks.setUserMcpAdmin).not.toHaveBeenCalled();
+    expect(mocks.memberUpdateMany).not.toHaveBeenCalled();
   });
 
   it("lists what was removed before a later step fails", async () => {
