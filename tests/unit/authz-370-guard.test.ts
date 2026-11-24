@@ -94,6 +94,8 @@ const REVIEWS = 'src/app/(admin)/organizer/events/[slug]/reviews';
 const REVIEWS_ACTIONS = `${REVIEWS}/actions.ts`;
 const OFFSITE = 'src/app/(admin)/organizer/events/[slug]/offsite-events';
 const OFFSITE_ACTIONS = `${OFFSITE}/actions.ts`;
+const REPORTS = 'src/app/(admin)/organizer/events/[slug]/reports';
+const REPORTS_ACTIONS = `${REPORTS}/actions.ts`;
 
 /** Trees this part has ported. Part 3 is never added. */
 const TREES = [
@@ -108,6 +110,7 @@ const TREES = [
   VENDORS,
   REVIEWS,
   OFFSITE,
+  REPORTS,
 ];
 
 const SESSION_REF =
@@ -219,6 +222,11 @@ const OFFSITE_CATALOG: Record<string, RegExp> = {
   deleteOffsiteEventAction: EVENT_SLUG_PARAM,
 };
 
+const REPORTS_CATALOG: Record<string, RegExp> = {
+  generateReportAction: ESP_EVENT_SLUG_CATCH,
+  sendReportAction: ESP_EVENT_SLUG_CATCH,
+};
+
 const MESSAGING_CATALOG: Record<string, RegExp> = {
   sendBroadcast: INPUT_EVENT_ID,
   sendTestBroadcast: INPUT_EVENT_ID,
@@ -239,6 +247,7 @@ const CATALOGS: Record<string, Record<string, GuardRecord>> = {
   [VENDORS_ACTIONS]: VENDORS_CATALOG,
   [REVIEWS_ACTIONS]: REVIEWS_CATALOG,
   [OFFSITE_ACTIONS]: OFFSITE_CATALOG,
+  [REPORTS_ACTIONS]: REPORTS_CATALOG,
 };
 
 type Fn = { name: string; body: string };
@@ -592,6 +601,7 @@ describe('authz part 4 guard position (#370)', () => {
       VENDORS,
       REVIEWS,
       OFFSITE,
+      REPORTS,
     ]);
     const files = TREES.flatMap(walk);
     expect(files.length).toBeGreaterThan(0);
@@ -882,6 +892,24 @@ export async function saveThing() {
     expect(parsed.violations.map((violation) => violation.function)).toContain(
       'deleteVolunteerNeedAction',
     );
+  });
+
+  test('dropping the guard from sendReportAction names that export', () => {
+    const source = read(REPORTS_ACTIONS);
+    expect(unguardedExports(source, REPORTS_CATALOG)).toEqual([]);
+    const mutated = replaceExport(source, 'sendReportAction', (body) =>
+      body.replace(
+        /const adminId = await requireEventPermission\("event:manage", \{ eventSlug \}\)\.catch\(\(\) => null\);\n/,
+        '',
+      ),
+    );
+    assertParses(mutated);
+    const violations = unguardedExports(mutated, REPORTS_CATALOG);
+    expect(violations.join('\n')).toMatch(/sendReportAction/);
+    expect(violations.some((item) => item.startsWith('generateReportAction'))).toBe(false);
+    const parsed = analyzeSource(REPORTS_ACTIONS, mutated);
+    expect(parsed.fatal).toEqual([]);
+    expect(parsed.violations.map((violation) => violation.function)).toContain('sendReportAction');
   });
 
   test('dropping the guard from updateOffsiteEventAction names that export', () => {
