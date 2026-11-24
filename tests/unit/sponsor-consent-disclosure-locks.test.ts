@@ -133,4 +133,23 @@ describe("consent recorded at registration", () => {
     expect(mocks.executeRaw).not.toHaveBeenCalled();
     expect(mocks.consentCreate).toHaveBeenCalledTimes(1);
   });
+
+  it("still records the refusal, without the lock, when the locked write fails", async () => {
+    // The lock wait outlasted its budget (say an export held the shared lock).
+    mocks.transaction.mockRejectedValue(new Error("Transaction already closed"));
+
+    await capture(false);
+
+    expect(mocks.consentCreate).toHaveBeenCalledTimes(1);
+    expect(mocks.consentCreate.mock.calls[0][0].data).toMatchObject({ granted: false });
+  });
+
+  it("still records the refusal when the status read fails, trying the lock first", async () => {
+    mocks.consentFindMany.mockRejectedValueOnce(new Error("db hiccup"));
+
+    await capture(false);
+
+    expect(mocks.calls).toEqual(["begin", "lock", "write consent"]);
+    expect(mocks.consentCreate).toHaveBeenCalledTimes(1);
+  });
 });

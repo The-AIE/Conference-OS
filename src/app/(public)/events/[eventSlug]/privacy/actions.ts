@@ -152,7 +152,8 @@ export async function withdrawSponsorDataSharingAction(
         await lockSponsorConsentForWithdrawal(tx, event.id);
         await withdrawSponsorDataSharingConsent(tx, subject);
       },
-      { maxWait: 10_000, timeout: 20_000 }
+      // Outlasts the sponsor export's 30s hold on the shared lock.
+      { maxWait: 10_000, timeout: 45_000 }
     );
 
     revalidatePath(`/events/${event.slug}/privacy`);

@@ -103,7 +103,7 @@ describe("withdrawSponsorDataSharingAction", () => {
     const sql = (mocks.txExecuteRaw.mock.calls[0][0] as string[]).join("?");
     expect(sql).toMatch(/pg_advisory_xact_lock\(/);
     expect(sql).not.toMatch(/_shared/);
-    expect(mocks.transaction).toHaveBeenCalledWith(expect.any(Function), { maxWait: 10_000, timeout: 20_000 });
+    expect(mocks.transaction).toHaveBeenCalledWith(expect.any(Function), { maxWait: 10_000, timeout: 45_000 });
     expect(mocks.txConsentUpdateMany).toHaveBeenCalledWith({
       where: { id: { in: ["consent_1"] } },
       data: { withdrawnAt: expect.any(Date) },

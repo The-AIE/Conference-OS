@@ -84,20 +84,37 @@ export async function captureSponsorConsentAfterRegistration(
     // withdrawal, so it takes the same exclusive lock: no badge scan or export
     // can disclose on the old grant after this commits. A refusal with no
     // active grant changes nothing anyone discloses on, so it skips the lock.
-    const turnsConsentOff =
-      !record.granted &&
-      (await getSponsorConsentStatus(prisma, { eventId: input.eventId, attendeeEmail: input.attendeeEmail })).active;
-    if (turnsConsentOff) {
-      await prisma.$transaction(
-        async (tx) => {
-          await lockSponsorConsentForWithdrawal(tx, input.eventId);
-          await recordSponsorDataSharingConsent(tx, record);
-        },
-        { maxWait: 10_000, timeout: 20_000 }
-      );
-    } else {
+    // The refusal row must land either way: if the status read or the locked
+    // write fails (say the lock wait outlasts its budget), it is written
+    // without the lock. A refusal a moment late is safer than none.
+    if (record.granted) {
       await recordSponsorDataSharingConsent(prisma, record);
+      return;
     }
+    let turnsConsentOff = true;
+    try {
+      turnsConsentOff = (
+        await getSponsorConsentStatus(prisma, { eventId: input.eventId, attendeeEmail: input.attendeeEmail })
+      ).active;
+    } catch (error) {
+      log.warn('Sponsor consent status read failed; recording the refusal under the lock', { errorName: error instanceof Error ? error.name : 'unknown' });
+    }
+    if (turnsConsentOff) {
+      try {
+        await prisma.$transaction(
+          async (tx) => {
+            await lockSponsorConsentForWithdrawal(tx, input.eventId);
+            await recordSponsorDataSharingConsent(tx, record);
+          },
+          // Outlasts the sponsor export's 30s hold on the shared lock.
+          { maxWait: 10_000, timeout: 45_000 }
+        );
+        return;
+      } catch (error) {
+        log.warn('Locked sponsor consent refusal failed; recording it without the lock', { errorName: error instanceof Error ? error.name : 'unknown' });
+      }
+    }
+    await recordSponsorDataSharingConsent(prisma, record);
   } catch (error) {
     log.error('Sponsor consent capture failed (registration still complete):', error instanceof Error ? error.name : 'unknown');
   }
