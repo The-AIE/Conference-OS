@@ -1,0 +1,532 @@
+/**
+ * Copyright (c) 2026 Mark R. Hinkle
+ * SPDX-License-Identifier: AGPL-3.0-or-later
+ */
+/**
+ * The-AIE/Conference-OS#370 — per-export authorization port for the
+ * remaining per-event organizer trees (part 4). Same splitter as
+ * tests/spec/auth-matrix.spec.ts: a whole-file match stays green when
+ * one export loses its guard.
+ *
+ * Part 3 trees (tickets, ce-readiness, attendance, invites, expenses,
+ * community-partners) are not scanned. This file grows one tree at a time.
+ */
+import { readdirSync, readFileSync, statSync } from 'node:fs';
+import { join } from 'node:path';
+import ts from 'typescript';
+import { beforeEach, describe, expect, test, vi } from 'vitest';
+
+const repoRoot = process.cwd();
+
+const PART3 = [
+  'tickets',
+  'ce-readiness',
+  'attendance',
+  'invites',
+  'expenses',
+  'community-partners',
+] as const;
+
+const VIRTUAL = 'src/app/(admin)/organizer/events/[slug]/virtual';
+const VIRTUAL_ACTIONS = `${VIRTUAL}/actions.ts`;
+const VIRTUAL_CSV = `${VIRTUAL}/csv-import-actions.ts`;
+
+/** Trees this part has ported. Part 3 is never added. */
+const TREES = [VIRTUAL];
+
+const SESSION_REF =
+  /await requireEventPermission\(\s*'event:manage'\s*,\s*\{\s*resource:\s*'session'\s*,\s*id:\s*sessionId\s*\}\s*\)/;
+const SITE_ADMIN = /await requireSiteAdmin\(\s*\)/;
+const EVENT_SLUG_BINDING =
+  /await requireEventPermission\(\s*'event:manage'\s*,\s*\{\s*eventSlug\s*\}\s*\)/;
+const EVENT_SLUG_PARAM =
+  /await requireEventPermission\(\s*'event:manage'\s*,\s*\{\s*eventSlug:\s*slug\s*\}\s*\)/;
+const EVENT_ID_BINDING =
+  /await requireEventPermission\(\s*'event:manage'\s*,\s*\{\s*eventId\s*\}\s*\)/;
+
+const VIRTUAL_CATALOG: Record<string, RegExp> = {
+  createVirtualSession: SESSION_REF,
+  updateVirtualSession: SITE_ADMIN,
+  updateVirtualSessionStatus: SITE_ADMIN,
+  getVirtualRegistrations: SITE_ADMIN,
+  recordAttendance: SITE_ADMIN,
+  deleteVirtualSession: SITE_ADMIN,
+  getBeehiivWebinarUiStatus: EVENT_SLUG_BINDING,
+  createBeehiivWebinarForSession: SESSION_REF,
+  linkBeehiivWebinarToSession: SESSION_REF,
+  listBeehiivWebinarsForPicker: SITE_ADMIN,
+  setVirtualLinkOnlyMode: EVENT_ID_BINDING,
+  previewWebinarRegistrantCsvAction: EVENT_SLUG_PARAM,
+  commitWebinarRegistrantCsvAction: EVENT_SLUG_PARAM,
+};
+
+const CATALOGS: Record<string, Record<string, RegExp>> = {
+  [VIRTUAL_ACTIONS]: VIRTUAL_CATALOG,
+  [VIRTUAL_CSV]: VIRTUAL_CATALOG,
+};
+
+type Fn = { name: string; body: string };
+
+function exportedFunctionBodies(source: string): Fn[] {
+  const starts = [
+    ...source.matchAll(/^export (?:default )?(?:async )?function (\w+)/gm),
+  ].map((match) => ({ name: match[1]!, index: match.index! }));
+  return starts.map((start, index) => ({
+    name: start.name,
+    body: source.slice(start.index, starts[index + 1]?.index ?? source.length),
+  }));
+}
+
+function walk(rel: string): string[] {
+  const abs = join(repoRoot, rel);
+  const out: string[] = [];
+  for (const entry of readdirSync(abs)) {
+    const child = join(abs, entry);
+    const relChild = join(rel, entry);
+    if (statSync(child).isDirectory()) {
+      out.push(...walk(relChild));
+    } else if (entry.endsWith('.ts') || entry.endsWith('.tsx')) {
+      out.push(relChild);
+    }
+  }
+  return out;
+}
+
+function read(rel: string): string {
+  return readFileSync(join(repoRoot, rel), 'utf8');
+}
+
+function requireAdminHits(rel: string, source: string): string[] {
+  const hits: string[] = [];
+  source.split('\n').forEach((line, index) => {
+    if (line.includes('requireAdmin(')) {
+      hits.push(`${rel}:${index + 1}:${line.trim()}`);
+    }
+  });
+  return hits;
+}
+
+function serverActionFiles(): string[] {
+  return TREES.flatMap(walk).filter((rel) => /['"]use server['"]/.test(read(rel)));
+}
+
+function parameterList(body: string): string {
+  const paren = body.indexOf('(');
+  let depth = 0;
+  for (let i = paren; i < body.length; i += 1) {
+    if (body[i] === '(') depth += 1;
+    else if (body[i] === ')') {
+      depth -= 1;
+      if (depth === 0) return body.slice(0, i + 1);
+    }
+  }
+  throw new Error(`unbalanced parameters in ${body.slice(0, 80)}`);
+}
+
+function functionBody(body: string): string {
+  const params = parameterList(body);
+  const brace = body.indexOf('{', params.length);
+  if (brace < 0) throw new Error(`no body in ${body.slice(0, 80)}`);
+  return body.slice(brace);
+}
+
+/** The first `await` statement only. A later guard on the next line does not count. */
+function firstAwaitStatement(inner: string): string {
+  const awaitAt = inner.search(/\bawait\b/);
+  if (awaitAt < 0) return '';
+  let depth = 0;
+  for (let i = awaitAt; i < inner.length; i += 1) {
+    const ch = inner[i];
+    if (ch === '(' || ch === '{' || ch === '[') depth += 1;
+    else if (ch === ')' || ch === '}' || ch === ']') depth -= 1;
+    else if (ch === ';' && depth === 0) return inner.slice(awaitAt, i);
+  }
+  return inner.slice(awaitAt);
+}
+
+function isPublicMarked(source: string, body: string): boolean {
+  const at = source.indexOf(body);
+  if (at < 0) throw new Error('export body is not in the source — cannot evaluate');
+  const previous = source.slice(0, at).trimEnd().split('\n').at(-1) ?? '';
+  return /^\/\/\s*server-action-guard:\s*public\s+\u2014\s+\S/.test(previous.trim());
+}
+
+function assertParses(source: string): void {
+  const file = ts.createSourceFile(
+    'guard.ts',
+    source,
+    ts.ScriptTarget.Latest,
+    true,
+    ts.ScriptKind.TS,
+  );
+  expect(file.parseDiagnostics).toEqual([]);
+}
+
+/**
+ * Empty list means every non-public export is guarded and the guard is the
+ * first await. A non-empty list names the export. Throws when the source
+ * cannot be split — "cannot evaluate" is not "guarded".
+ */
+function unguardedExports(source: string, catalog: Record<string, RegExp>): string[] {
+  const fns = exportedFunctionBodies(source);
+  if (fns.length === 0) {
+    throw new Error('no exported functions — cannot evaluate the guard');
+  }
+  const violations: string[] = [];
+  for (const fn of fns) {
+    if (isPublicMarked(source, fn.body)) continue;
+    const pattern = catalog[fn.name];
+    if (!pattern) {
+      violations.push(`${fn.name}: no expected guard`);
+      continue;
+    }
+    if (!pattern.test(fn.body)) {
+      violations.push(`${fn.name}: missing ${pattern}`);
+      continue;
+    }
+    const statement = firstAwaitStatement(functionBody(fn.body));
+    if (!statement) {
+      violations.push(`${fn.name}: no await — guard cannot be shown to run first`);
+      continue;
+    }
+    if (!pattern.test(statement)) {
+      violations.push(`${fn.name}: first await is not the guard (${statement.trim()})`);
+    }
+  }
+  return violations;
+}
+
+function replaceExport(
+  source: string,
+  name: string,
+  edit: (body: string) => string,
+): string {
+  const fns = exportedFunctionBodies(source);
+  const fn = fns.find((item) => item.name === name);
+  if (!fn) throw new Error(`missing export ${name}`);
+  const start = source.indexOf(fn.body);
+  const next = edit(fn.body);
+  if (next === fn.body) throw new Error(`mutation did not change ${name}`);
+  return source.slice(0, start) + next + source.slice(start + fn.body.length);
+}
+
+const mocks = vi.hoisted(() => ({
+  requireAdmin: vi.fn(),
+  requireEventPermission: vi.fn(),
+  requireSiteAdmin: vi.fn(),
+  dbCalls: [] as string[],
+}));
+
+vi.mock('@/lib/auth', () => ({
+  requireAdmin: mocks.requireAdmin,
+}));
+vi.mock('@/lib/event-permission', () => ({
+  requireEventPermission: (action: string, ref: unknown) => {
+    mocks.requireEventPermission(action, ref);
+    return mocks.requireAdmin();
+  },
+  requireSiteAdmin: () => {
+    mocks.requireSiteAdmin();
+    return mocks.requireAdmin();
+  },
+}));
+vi.mock('@/lib/db', () => ({
+  prisma: new Proxy(
+    {},
+    {
+      get(_target, model) {
+        if (typeof model !== 'string' || model === 'then') return undefined;
+        return new Proxy(
+          {},
+          {
+            get(_target2, method) {
+              if (typeof method !== 'string' || method === 'then') return undefined;
+              return () => {
+                mocks.dbCalls.push(`${model}.${method}`);
+                return Promise.resolve(null);
+              };
+            },
+          },
+        );
+      },
+    },
+  ),
+}));
+vi.mock('next/cache', () => ({ revalidatePath: vi.fn() }));
+vi.mock('@/lib/demo-mode-guard', () => ({
+  assertNotDemoEvent: vi.fn(async () => undefined),
+}));
+vi.mock('@/lib/esp/beehiiv-webinars', () => ({
+  createBeehiivWebinarsClient: () => ({
+    listWebinars: async () => ({ status: 'not_configured', message: 'no' }),
+    createWebinar: async () => ({ status: 'not_configured', message: 'no' }),
+    getWebinar: async () => ({ status: 'not_configured', message: 'no' }),
+  }),
+  getBeehiivWebinarsEnvStatus: () => 'not_configured',
+  isBeehiivWebinarOperationSupported: () => false,
+  isBeehiivWebinarsConfigured: () => false,
+}));
+
+import {
+  commitWebinarRegistrantCsvAction,
+  previewWebinarRegistrantCsvAction,
+} from '@/app/(admin)/organizer/events/[slug]/virtual/csv-import-actions';
+import {
+  createBeehiivWebinarForSession,
+  createVirtualSession,
+  deleteVirtualSession,
+  getBeehiivWebinarUiStatus,
+  getVirtualRegistrations,
+  linkBeehiivWebinarToSession,
+  listBeehiivWebinarsForPicker,
+  recordAttendance,
+  setVirtualLinkOnlyMode,
+  updateVirtualSession,
+  updateVirtualSessionStatus,
+} from '@/app/(admin)/organizer/events/[slug]/virtual/actions';
+
+const SESSION_CALL = {
+  resource: 'session',
+  id: 'session-1',
+} as const;
+
+const VIRTUAL_CALLS: Array<{
+  name: string;
+  call: () => Promise<unknown>;
+  assertRef: () => void;
+}> = [
+  {
+    name: 'createVirtualSession',
+    call: () => createVirtualSession('session-1', { provider: 'CUSTOM_RTMP' }),
+    assertRef: () => {
+      expect(mocks.requireEventPermission).toHaveBeenCalledWith('event:manage', SESSION_CALL);
+    },
+  },
+  {
+    name: 'updateVirtualSession',
+    call: () => updateVirtualSession('vs-1', {}),
+    assertRef: () => {
+      expect(mocks.requireSiteAdmin).toHaveBeenCalledWith();
+    },
+  },
+  {
+    name: 'updateVirtualSessionStatus',
+    call: () => updateVirtualSessionStatus('vs-1', 'SCHEDULED'),
+    assertRef: () => {
+      expect(mocks.requireSiteAdmin).toHaveBeenCalledWith();
+    },
+  },
+  {
+    name: 'getVirtualRegistrations',
+    call: () => getVirtualRegistrations('vs-1'),
+    assertRef: () => {
+      expect(mocks.requireSiteAdmin).toHaveBeenCalledWith();
+    },
+  },
+  {
+    name: 'recordAttendance',
+    call: () =>
+      recordAttendance('vs-1', null, {
+        firstName: 'Ada',
+        lastName: 'Lovelace',
+        email: 'ada@example.com',
+      }),
+    assertRef: () => {
+      expect(mocks.requireSiteAdmin).toHaveBeenCalledWith();
+    },
+  },
+  {
+    name: 'deleteVirtualSession',
+    call: () => deleteVirtualSession('vs-1'),
+    assertRef: () => {
+      expect(mocks.requireSiteAdmin).toHaveBeenCalledWith();
+    },
+  },
+  {
+    name: 'getBeehiivWebinarUiStatus',
+    call: () => getBeehiivWebinarUiStatus('example-conf'),
+    assertRef: () => {
+      expect(mocks.requireEventPermission).toHaveBeenCalledWith('event:manage', {
+        eventSlug: 'example-conf',
+      });
+    },
+  },
+  {
+    name: 'createBeehiivWebinarForSession',
+    call: () => createBeehiivWebinarForSession('session-1'),
+    assertRef: () => {
+      expect(mocks.requireEventPermission).toHaveBeenCalledWith('event:manage', SESSION_CALL);
+    },
+  },
+  {
+    name: 'linkBeehiivWebinarToSession',
+    call: () => linkBeehiivWebinarToSession('session-1', 'web_1'),
+    assertRef: () => {
+      expect(mocks.requireEventPermission).toHaveBeenCalledWith('event:manage', SESSION_CALL);
+    },
+  },
+  {
+    name: 'listBeehiivWebinarsForPicker',
+    call: () => listBeehiivWebinarsForPicker(),
+    assertRef: () => {
+      expect(mocks.requireSiteAdmin).toHaveBeenCalledWith();
+    },
+  },
+  {
+    name: 'setVirtualLinkOnlyMode',
+    call: () => setVirtualLinkOnlyMode('evt-1', true),
+    assertRef: () => {
+      expect(mocks.requireEventPermission).toHaveBeenCalledWith('event:manage', {
+        eventId: 'evt-1',
+      });
+    },
+  },
+  {
+    name: 'previewWebinarRegistrantCsvAction',
+    call: () => previewWebinarRegistrantCsvAction('example-conf', 'vs-1', 'email\nada@example.com\n'),
+    assertRef: () => {
+      expect(mocks.requireEventPermission).toHaveBeenCalledWith('event:manage', {
+        eventSlug: 'example-conf',
+      });
+    },
+  },
+  {
+    name: 'commitWebinarRegistrantCsvAction',
+    call: () => commitWebinarRegistrantCsvAction('example-conf', 'vs-1', 'email\nada@example.com\n'),
+    assertRef: () => {
+      expect(mocks.requireEventPermission).toHaveBeenCalledWith('event:manage', {
+        eventSlug: 'example-conf',
+      });
+    },
+  },
+];
+
+describe('authz part 4 guard position (#370)', () => {
+  test('scan roots are the ported part-4 prefixes and never part 3', () => {
+    expect(TREES).toEqual([VIRTUAL]);
+    const files = TREES.flatMap(walk);
+    expect(files.length).toBeGreaterThan(0);
+    for (const rel of files) {
+      expect(TREES.some((prefix) => rel === prefix || rel.startsWith(`${prefix}/`))).toBe(true);
+      expect(rel.includes('/tests/')).toBe(false);
+      for (const banned of PART3) {
+        expect(rel.includes(`/${banned}/`)).toBe(false);
+      }
+    }
+  });
+
+  test('ported trees contain zero requireAdmin( calls', () => {
+    const files = TREES.flatMap(walk);
+    expect(files.length).toBeGreaterThan(0);
+    const hits = files.flatMap((rel) => requireAdminHits(rel, read(rel)));
+    expect(hits).toEqual([]);
+  });
+
+  test('injecting requireAdmin( into a ported file is reported', () => {
+    const source = read(VIRTUAL_ACTIONS);
+    const mutated = source.replace(
+      "await requireEventPermission('event:manage', { eventId });",
+      'await requireAdmin();',
+    );
+    expect(mutated).not.toBe(source);
+    assertParses(mutated);
+    const hits = requireAdminHits(VIRTUAL_ACTIONS, mutated);
+    expect(hits.join('\n')).toContain(`${VIRTUAL_ACTIONS}:`);
+    expect(hits.join('\n')).toContain('requireAdmin(');
+    expect(requireAdminHits(VIRTUAL_ACTIONS, source)).toEqual([]);
+  });
+
+  test('every use-server export is guarded before its first await', () => {
+    const files = serverActionFiles();
+    expect(files.length).toBeGreaterThanOrEqual(2);
+    for (const rel of files) {
+      const catalog = CATALOGS[rel];
+      if (!catalog) throw new Error(`${rel} has no guard catalog — cannot evaluate`);
+      const violations = unguardedExports(read(rel), catalog);
+      expect(violations, violations.join('\n')).toEqual([]);
+    }
+  });
+
+  test('dropping the guard from recordAttendance names that export', () => {
+    const source = read(VIRTUAL_ACTIONS);
+    const violationsBefore = unguardedExports(source, VIRTUAL_CATALOG);
+    expect(violationsBefore).toEqual([]);
+    const mutated = replaceExport(source, 'recordAttendance', (body) =>
+      body.replace(/await requireSiteAdmin\(\);\n/, ''),
+    );
+    assertParses(mutated);
+    expect(mutated).toMatch(/export async function recordAttendance/);
+    const violations = unguardedExports(mutated, VIRTUAL_CATALOG);
+    expect(violations.join('\n')).toMatch(/recordAttendance/);
+    expect(violations.some((item) => item.startsWith('createVirtualSession'))).toBe(false);
+    expect(violations.some((item) => item.startsWith('setVirtualLinkOnlyMode'))).toBe(false);
+  });
+
+  test('replacing the session ref with requireSiteAdmin names createVirtualSession', () => {
+    const source = read(VIRTUAL_ACTIONS);
+    const mutated = replaceExport(source, 'createVirtualSession', (body) =>
+      body.replace(
+        /await requireEventPermission\('event:manage', \{ resource: 'session', id: sessionId \}\);/,
+        'await requireSiteAdmin();',
+      ),
+    );
+    assertParses(mutated);
+    const violations = unguardedExports(mutated, VIRTUAL_CATALOG);
+    expect(violations.join('\n')).toMatch(/createVirtualSession/);
+    expect(violations.some((item) => item.startsWith('updateVirtualSession'))).toBe(false);
+  });
+
+  test('moving setVirtualLinkOnlyMode guard below the event read names that export', () => {
+    const source = read(VIRTUAL_ACTIONS);
+    const mutated = replaceExport(source, 'setVirtualLinkOnlyMode', (body) =>
+      body.replace(
+        /(await requireEventPermission\('event:manage', \{ eventId \}\);\n)(\s*const event = await prisma\.event\.findUnique\([\s\S]*?\);\n)/,
+        '$2$1',
+      ),
+    );
+    expect(mutated).not.toBe(source);
+    assertParses(mutated);
+    const violations = unguardedExports(mutated, VIRTUAL_CATALOG);
+    expect(violations.join('\n')).toMatch(/setVirtualLinkOnlyMode/);
+    expect(violations.some((item) => item.startsWith('createVirtualSession'))).toBe(false);
+  });
+
+  test('stripping the public marker names getWebinarCsvTargetFieldOptions', () => {
+    const source = read(VIRTUAL_CSV);
+    expect(unguardedExports(source, VIRTUAL_CATALOG)).toEqual([]);
+    const mutated = source.replace(
+      /^\/\/ server-action-guard: public[^\n]*\n/m,
+      '',
+    );
+    expect(mutated).not.toBe(source);
+    assertParses(mutated);
+    const violations = unguardedExports(mutated, VIRTUAL_CATALOG);
+    expect(violations.join('\n')).toMatch(/getWebinarCsvTargetFieldOptions/);
+    expect(violations.some((item) => item.startsWith('previewWebinarRegistrantCsvAction'))).toBe(
+      false,
+    );
+  });
+});
+
+describe('virtual actions deny and allow refs (#370)', () => {
+  beforeEach(() => {
+    vi.clearAllMocks();
+    mocks.dbCalls.length = 0;
+    mocks.requireAdmin.mockResolvedValue('admin-1');
+  });
+
+  test.each(VIRTUAL_CALLS)(
+    '$name denies through the new helper and does not read or write',
+    async (entry) => {
+      mocks.requireAdmin.mockRejectedValue(new Error('unauthorized'));
+      await Promise.resolve(entry.call()).catch(() => undefined);
+      entry.assertRef();
+      expect(mocks.dbCalls).toEqual([]);
+    },
+  );
+
+  test.each(VIRTUAL_CALLS)('$name allows only after the new helper ref', async (entry) => {
+    await Promise.resolve(entry.call()).catch(() => undefined);
+    entry.assertRef();
+  });
+});

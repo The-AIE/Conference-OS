@@ -9,6 +9,8 @@ import { join } from 'node:path';
 
 const mocks = vi.hoisted(() => ({
   requireAdmin: vi.fn(),
+  requireEventPermission: vi.fn(),
+  requireSiteAdmin: vi.fn(),
   revalidatePath: vi.fn(),
   eventCreate: vi.fn(),
   eventFindUnique: vi.fn(),
@@ -18,6 +20,16 @@ const mocks = vi.hoisted(() => ({
 }));
 
 vi.mock('@/lib/auth', () => ({ requireAdmin: mocks.requireAdmin }));
+vi.mock('@/lib/event-permission', () => ({
+  requireEventPermission: (action: string, ref: unknown) => {
+    mocks.requireEventPermission(action, ref);
+    return mocks.requireAdmin();
+  },
+  requireSiteAdmin: () => {
+    mocks.requireSiteAdmin();
+    return mocks.requireAdmin();
+  },
+}));
 vi.mock('next/cache', () => ({ revalidatePath: mocks.revalidatePath }));
 vi.mock('@/lib/db', () => ({
   prisma: {
@@ -126,6 +138,7 @@ describe('updateVirtualSession wiring (#277)', () => {
     });
 
     expect(result.success).toBe(true);
+    expect(mocks.requireSiteAdmin).toHaveBeenCalledWith();
     expect(mocks.virtualSessionUpdate).toHaveBeenCalledWith({
       where: { id: 'virtual-1' },
       data: expect.objectContaining({
@@ -136,6 +149,19 @@ describe('updateVirtualSession wiring (#277)', () => {
       }),
       include: expect.any(Object),
     });
+  });
+
+  it('does not read or write when requireSiteAdmin denies', async () => {
+    mocks.requireAdmin.mockRejectedValue(new Error('unauthorized'));
+    await expect(
+      updateVirtualSession('virtual-1', {
+        provider: 'ZOOM',
+        joinUrl: 'https://zoom.example/j/123',
+      }),
+    ).rejects.toThrow('unauthorized');
+    expect(mocks.requireSiteAdmin).toHaveBeenCalledWith();
+    expect(mocks.virtualSessionFindUnique).not.toHaveBeenCalled();
+    expect(mocks.virtualSessionUpdate).not.toHaveBeenCalled();
   });
 });
 
