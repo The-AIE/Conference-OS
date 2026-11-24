@@ -15,6 +15,7 @@
 
 import { readFileSync } from "node:fs";
 import { describe, expect, it } from "vitest";
+import { lintMigrationSql } from "../../scripts/migration-lint.mjs";
 import {
   parsePrismaSchema,
   type ParsedPrismaModel,
@@ -304,14 +305,18 @@ describe("badge scanning schema (#119, 2107-c1)", () => {
     );
   });
 
-  it("is additive: nothing dropped, renamed, retyped or rewritten, and new columns are nullable or defaulted", () => {
-    // Foreign keys' ON DELETE / ON UPDATE clauses are referential actions, not statements.
-    const statements = SQL.replace(/ON (DELETE|UPDATE) (CASCADE|SET NULL|RESTRICT|NO ACTION)/g, "");
-    expect(statements).not.toMatch(/\bDROP\b|\bRENAME\b|\bALTER COLUMN\b|\bUPDATE\b|\bDELETE\b|\bTRUNCATE\b/i);
-    const addedColumns = [...SQL.matchAll(/ADD COLUMN "(\w+)" ([^,;]+)/g)].map((m) => [m[1], m[2].trim()]);
-    expect(addedColumns.length).toBe(6);
-    for (const [column, definition] of addedColumns) {
-      if (/NOT NULL/.test(definition)) expect(definition, column).toMatch(/DEFAULT/);
+  it("is additive: every statement passes the migration lint with no override or exception", () => {
+    // The same classifier CI runs on this file (#357 r4687944947): it
+    // rejects drops, renames, retypes, rewrites and NOT NULL without a
+    // default, so this test doesn't keep its own copy of those rules.
+    const result = lintMigrationSql(MIGRATION);
+    expect(result.rejected).toEqual([]);
+    expect(result.safe).toBe(true);
+    expect(result.override).toBe(false);
+    for (const { operation, statement } of result.approved) {
+      expect(operation, statement).not.toMatch(/override|exempted/);
     }
+    const addedColumns = [...SQL.matchAll(/ADD COLUMN "(\w+)"/g)].map((m) => m[1]);
+    expect(addedColumns.length).toBe(6);
   });
 });

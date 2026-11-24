@@ -39,6 +39,13 @@ export type AccountReferenceEntry = {
   jsonPath?: string;
   policy: AccountReferencePolicy;
   reason: string;
+  /**
+   * Credential rows only: a nullable field on the same model whose non-null
+   * value marks the row inactive (for example `removedAt`). An inactive row
+   * grants nothing; the planner leaves it on the merged-away account and
+   * doesn't block on it. Required for a credential in a composite unique key.
+   */
+  inactiveWhen?: string;
 };
 
 export type JsonFieldClass = "identity-bearing" | "no-identity";
@@ -185,7 +192,10 @@ export const ACCOUNT_REFERENCE_REGISTRY: readonly AccountReferenceEntry[] = [
   row("BoothStaffToken", "issuedByUserId", "move", "Schema comment: Clerk user id of the organizer who issued the token. The token secret itself is not a Clerk id."),
   row("Lead", "capturedByUserId", "move", "#119: Clerk user of the sponsor rep who captured the lead. Audit context only; eventSponsorId owns the lead. Attribution follows the person."),
   row("Lead", "assignedToUserId", "credential", "#119: Clerk user of the rep the lead is currently assigned to. An assignment counts only while that user has an active EventSponsorRep row (removedAt null) for the lead's eventSponsorId. An active assignment never moves, like the rep row: moving it would assign the lead to an account that is not a rep of the sponsor, so the planner blocks and an owner reassigns by hand. An assignment with no active rep row behind it grants nothing and stays on the merged-away account as history; the planner skips it, so a removed rep's leftover leads never block a merge."),
-  row("EventSponsorRep", "clerkUserId", "credential", "#119: Clerk user acting for an EventSponsor (with isSponsorAdmin, access to the sponsor's leads); @@unique([eventSponsorId, clerkUserId]). An active row (removedAt null) is sponsor-rep access: moving it transfers that access, so the planner blocks and an owner re-grants by hand. A removed row (removedAt set) grants nothing and stays on the merged-away account as history; it is never moved, so it never collides with the kept account's row for the same sponsor."),
+  {
+    ...row("EventSponsorRep", "clerkUserId", "credential", "#119: Clerk user acting for an EventSponsor (with isSponsorAdmin, access to the sponsor's leads); @@unique([eventSponsorId, clerkUserId]). An active row (removedAt null) is sponsor-rep access: moving it transfers that access, so the planner blocks and an owner re-grants by hand. A removed row (removedAt set) grants nothing and stays on the merged-away account as history; it is never moved, so it never collides with the kept account's row for the same sponsor."),
+    inactiveWhen: "removedAt",
+  },
   row("EventSponsorRep", "addedByUserId", "move", "#119: Clerk user who added the rep."),
   row("BadgeScanDisclosure", "scannerClerkUserId", "move", "#119: Clerk user who scanned the badge, on a per-scan disclosure record; a scalar, so it survives removal of the user, rep or sponsor. For a sponsor scan it names the same person as Lead.capturedByUserId, so it follows the person on merge like that column, and an attendee's list of people they scanned follows them to the kept account."),
   row("McpOAuthAuthorizationCode", "clerkUserId", "credential", "Clerk user the authorization code was issued to. The code mints an API key without rechecking mcpAdmin. Never transfer; planner blocks."),
@@ -611,7 +621,10 @@ function typeLabel(field: ParsedPrismaField): string {
  * and JSON classification are closed over, so a test proves non-vacuity by
  * editing the schema string rather than the collected set.
  */
-export function checkRegistryCompleteness(schemaText: string): string[] {
+export function checkRegistryCompleteness(
+  schemaText: string,
+  registry: readonly AccountReferenceEntry[] = ACCOUNT_REFERENCE_REGISTRY,
+): string[] {
   const parsed = parsePrismaSchema(schemaText);
   const problems = [...parsed.problems];
   if (parsed.models.length <= MIN_PARSED_MODELS) {
@@ -637,7 +650,7 @@ export function checkRegistryCompleteness(schemaText: string): string[] {
   const coveredScalars = new Set<string>();
   const jsonPathCounts = new Map<string, number>();
 
-  for (const entry of ACCOUNT_REFERENCE_REGISTRY) {
+  for (const entry of registry) {
     const key = fieldKey(entry.model, entry.field);
     if (!entry.reason.trim()) {
       problems.push(`${key} has an empty reason`);
@@ -671,20 +684,39 @@ export function checkRegistryCompleteness(schemaText: string): string[] {
         (set) => set.length > 1 && set.includes(field.name),
       );
       // A credential row never moves: an active grant makes the planner
-      // block, and an inactive one stays on the merged-away account as
-      // history (each credential row's reason says which rows are which).
-      // So it can't collide in a composite key such as
-      // (eventSponsorId, clerkUserId), where it is the stricter answer for
-      // an access grant (#357 r4685328460, r4686757097). A key on the Clerk
-      // id alone is one row per account, like UserProfile, so credential
-      // there would block every merge (#357 r4686759170).
+      // block, and an inactive one (its inactiveWhen field set) stays on the
+      // merged-away account as history. So it can't collide in a composite
+      // key such as (eventSponsorId, clerkUserId), where it is the stricter
+      // answer for an access grant (#357 r4685328460, r4686757097). A key on
+      // the Clerk id alone is one row per account, like UserProfile, so
+      // credential there would block every merge (#357 r4686759170). In a
+      // composite key the inactive marker is data, not prose, so the planner
+      // can read it (#357 r4687944428).
       const allowed =
         entry.policy === "unique-collapse" ||
         entry.policy === "not-a-clerk-id" ||
         (entry.policy === "credential" && !inSingleColumnKey);
       if ((inSingleColumnKey || inCompositeKey) && !allowed) {
+        // Offer credential only where it would pass (#357 r4687943906).
+        const expected = inSingleColumnKey
+          ? "unique-collapse"
+          : "unique-collapse, or credential with inactiveWhen for an access grant";
         problems.push(
-          `${key} is part of a unique key but policy is ${entry.policy}; expected unique-collapse, or credential for an access grant in a composite key`,
+          `${key} is part of a unique key but policy is ${entry.policy}; expected ${expected}`,
+        );
+      }
+      if (entry.inactiveWhen !== undefined) {
+        const marker = fields.get(fieldKey(entry.model, entry.inactiveWhen));
+        if (entry.policy !== "credential") {
+          problems.push(`${key} sets inactiveWhen but policy is ${entry.policy}; only credential rows use it`);
+        } else if (!marker) {
+          problems.push(`${key} inactiveWhen ${entry.inactiveWhen} is not a field of ${entry.model}`);
+        } else if (!marker.optional || marker.list) {
+          problems.push(`${key} inactiveWhen ${entry.inactiveWhen} must be a nullable scalar field`);
+        }
+      } else if (entry.policy === "credential" && inCompositeKey && !inSingleColumnKey) {
+        problems.push(
+          `${key} is a credential in a composite unique key but has no inactiveWhen; name the nullable field that marks an inactive row`,
         );
       }
       continue;

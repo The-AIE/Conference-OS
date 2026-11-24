@@ -10,6 +10,7 @@ import { describe, expect, it } from "vitest";
 
 import {
   ACCOUNT_REFERENCE_REGISTRY,
+  type AccountReferenceEntry,
   JSON_FIELD_CLASSIFICATION,
   MIN_PARSED_MODELS,
   checkRegistryCompleteness,
@@ -254,7 +255,7 @@ describe("checkRegistryCompleteness", () => {
       parseProblems: [],
       fieldUnique: true,
       problems: [
-        "CfpCommunicationSettings.updatedByClerkId is part of a unique key but policy is move; expected unique-collapse, or credential for an access grant in a composite key",
+        "CfpCommunicationSettings.updatedByClerkId is part of a unique key but policy is move; expected unique-collapse",
       ],
     });
   });
@@ -283,7 +284,7 @@ describe("checkRegistryCompleteness", () => {
       parseProblems: [],
       uniqueSets: [["clerkUserId"]],
       problems: [
-        "SpeakerApplicant.clerkUserId is part of a unique key but policy is move; expected unique-collapse, or credential for an access grant in a composite key",
+        "SpeakerApplicant.clerkUserId is part of a unique key but policy is move; expected unique-collapse",
       ],
     });
   });
@@ -299,8 +300,35 @@ describe("checkRegistryCompleteness", () => {
     );
     expect(entry?.policy).toBe("credential");
     // A removed rep row stays put as history rather than moving into the
-    // kept account's unique key (#357 r4686757097).
-    expect(entry?.reason).toMatch(/removed row \(removedAt set\) grants nothing and stays on the merged-away account/);
+    // kept account's unique key (#357 r4686757097). The marker is data the
+    // planner can read, not only prose (#357 r4687944428).
+    expect(entry?.inactiveWhen).toBe("removedAt");
+  });
+
+  it("requires inactiveWhen for a credential in a composite key, and checks the field it names", () => {
+    const rep = ACCOUNT_REFERENCE_REGISTRY.find(
+      (candidate) => candidate.model === "EventSponsorRep" && candidate.field === "clerkUserId",
+    );
+    if (!rep) throw new Error("EventSponsorRep.clerkUserId row missing");
+    const withRep = (replacement: AccountReferenceEntry) =>
+      ACCOUNT_REFERENCE_REGISTRY.map((candidate) => (candidate === rep ? replacement : candidate));
+    const repProblems = (schema: string, registry: readonly AccountReferenceEntry[]) =>
+      checkRegistryCompleteness(schema, registry).filter((problem) => problem.includes("EventSponsorRep"));
+
+    const { inactiveWhen: _dropped, ...noMarker } = rep;
+    expect(repProblems(schemaText, withRep(noMarker))).toEqual([
+      "EventSponsorRep.clerkUserId is a credential in a composite unique key but has no inactiveWhen; name the nullable field that marks an inactive row",
+    ]);
+    expect(repProblems(schemaText, withRep({ ...rep, inactiveWhen: "deletedAt" }))).toEqual([
+      "EventSponsorRep.clerkUserId inactiveWhen deletedAt is not a field of EventSponsorRep",
+    ]);
+    expect(repProblems(schemaText, withRep({ ...rep, inactiveWhen: "createdAt" }))).toEqual([
+      "EventSponsorRep.clerkUserId inactiveWhen createdAt must be a nullable scalar field",
+    ]);
+    expect(repProblems(schemaText, withRep({ ...rep, policy: "move" }))).toEqual([
+      "EventSponsorRep.clerkUserId is part of a unique key but policy is move; expected unique-collapse, or credential with inactiveWhen for an access grant",
+      "EventSponsorRep.clerkUserId sets inactiveWhen but policy is move; only credential rows use it",
+    ]);
   });
 
   it("lets a lead assignment with no active rep row stay put instead of blocking a merge", () => {
@@ -321,7 +349,7 @@ describe("checkRegistryCompleteness", () => {
     const line = "  clerkUserId    String\n  isSponsorAdmin Boolean      @default(false)\n";
     expect(schemaText).toContain(line);
     const expected = [
-      "EventSponsorRep.clerkUserId is part of a unique key but policy is credential; expected unique-collapse, or credential for an access grant in a composite key",
+      "EventSponsorRep.clerkUserId is part of a unique key but policy is credential; expected unique-collapse",
     ];
     const fieldLevel = schemaText.replace(
       line,
