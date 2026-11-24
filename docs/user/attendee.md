@@ -60,8 +60,11 @@ name, email, organization, and job title with that sponsor. The badge itself
 holds only a code. This is on unless you turn it off, either with the "Don't
 share my details when sponsors scan my badge" box when you register or at any
 time, including after you check in, on the privacy page. Once it's off, later
-badge scans save nothing about you. If you declined sponsor sharing before
-badge scans shared by default, scans stay off until you turn them on.
+badge scans save nothing about you. If you never made a badge-scan choice
+but declined or withdrew sponsor sharing (below), scans stay off too until you
+turn them on. A badge-scan choice you made always counts over that. Turning
+scans back on needs a sign-in with the email you registered with; registering
+again with the box unchecked doesn't undo an earlier "Don't share".
 
 **Every sponsor, without a scan.** Separately, you can agree to let all of the
 event's sponsors receive those details without scanning your badge. This is

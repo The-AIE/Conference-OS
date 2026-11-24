@@ -16,8 +16,9 @@ interface BadgeScanChoiceProps {
 /**
  * The badge-scan disclosure and its opt-out. Badge scans share by default (a
  * scan is consent to share with the scanning sponsor), so this states what a
- * scan shares and offers the way out. The wording matches
- * buildBadgeScanDisclosureText, which is stored as evidence with the choice.
+ * scan shares and offers the way out. The wording must match
+ * buildBadgeScanDisclosureText, which is stored as evidence with the choice;
+ * badge-scan-choice-disclosure.test.ts fails if the two drift apart.
  */
 export function BadgeScanChoice({
   eventName,
@@ -25,6 +26,7 @@ export function BadgeScanChoice({
   optOut,
   onOptOutChange,
 }: BadgeScanChoiceProps) {
+  const name = eventName.trim() || 'this event';
   return (
     <div className="mt-4 text-sm text-gray-600">
       <p>
@@ -32,7 +34,7 @@ export function BadgeScanChoice({
           Badge scans at sponsor booths
         </span>
         {' — '}
-        When you let a sponsor scan your badge at {eventName}, that sponsor
+        When you let a sponsor scan your badge at {name}, that sponsor
         receives your name, email, organization, and job title. You can turn
         this off now or at any time from the{' '}
         <Link

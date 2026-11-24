@@ -12,6 +12,7 @@ import {
   buildDefaultSponsorConsentScope,
   buildSponsorConsentText,
   getSponsorConsentStatus,
+  lockBadgeScanChoice,
   lockSponsorConsentForWithdrawal,
   recordBadgeScanSharingChoice,
   recordSponsorDataSharingConsent,
@@ -197,14 +198,14 @@ export async function setBadgeScanSharingAction(
       await recordBadgeScanSharingChoice(prisma, choice);
     } else {
       // Exclusive on this attendee's consent lock, so no scan can disclose
-      // their details after this commits (see lockSponsorConsentForDisclosure).
+      // their details after this commits (see lockBadgeScanChoice). The
+      // export doesn't read this choice, so it never waits behind one.
       await prisma.$transaction(
         async (tx) => {
-          await lockSponsorConsentForWithdrawal(tx, event.id, registration.email);
+          await lockBadgeScanChoice(tx, event.id, registration.email);
           await recordBadgeScanSharingChoice(tx, choice);
         },
-        // Outlasts the sponsor export's 30s hold on the event's consent lock.
-        { maxWait: 10_000, timeout: 45_000 }
+        { maxWait: 10_000, timeout: 15_000 }
       );
     }
 

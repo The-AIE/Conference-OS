@@ -367,6 +367,12 @@ export type CaptureLeadInput = {
   badgeCode?: string | null;
   /** Optional client-reported capture time (e.g. offline queue). */
   capturedAt?: Date | null;
+  /**
+   * Set by the route when this token's scan rate is past the anomaly
+   * threshold (still allowed). Logged here, once the token is resolved, so
+   * the warning carries the token id an operator revokes by.
+   */
+  rateAnomaly?: { hitsUsed: number; threshold: number; limit: number };
   now?: Date;
 };
 
@@ -461,10 +467,6 @@ function sameHolderSnapshot(a: BadgeHolderSnapshot, b: BadgeHolderSnapshot): boo
     a.organization === b.organization &&
     a.jobTitle === b.jobTitle
   );
-}
-
-function openedEmail(lead: Lead, eventSponsorId: string): string | null {
-  return withOpenedLeadContactFields(lead, eventSponsorId).email ?? null;
 }
 
 function withoutContact(lead: LeadPublicFields): LeadPublicFields {
@@ -651,6 +653,13 @@ export async function captureBoothLead(
     });
     return { ok: false, status: 401, error: BOOTH_AUTH_FAILURE.error };
   }
+  if (input.rateAnomaly) {
+    log.warn("booth_lead_capture_rate_anomaly", {
+      code: "BOOTH_CAPTURE_RATE_ANOMALY",
+      tokenId: token.id,
+      ...input.rateAnomaly,
+    });
+  }
 
   // Bind device on first use; reject concurrent claim by another device.
   const bind = await prisma.boothStaffToken.updateMany({
@@ -799,15 +808,14 @@ export async function captureBoothLead(
   // bought. Matching the replay says only that the earlier save happened;
   // whether its details come back is decided separately, by badge-scan
   // sharing for the current holder's email.
+  // Every disclosure row this code writes carries the hash, so one without it
+  // never matches: there is no weaker fallback.
   const isSameBadgeCapture = (
-    earlier: NonNullable<Awaited<ReturnType<typeof findEarlierCapture>>>,
-    replayedEmail: string | null
+    earlier: NonNullable<Awaited<ReturnType<typeof findEarlierCapture>>>
   ): boolean => {
     if (!badge || earlier.origin?.entityId !== badge.registration.id) return false;
     const recordedHash = auditBadgeCodeHash(earlier.origin.diff);
-    return recordedHash
-      ? recordedHash === hashBadgeCode(badgeCode as string)
-      : sameAddress(replayedEmail, contact.email);
+    return recordedHash !== null && recordedHash === hashBadgeCode(badgeCode as string);
   };
 
   try {
@@ -864,7 +872,7 @@ export async function captureBoothLead(
       // A retry of a scan that was saved before the attendee stopped sharing:
       // say it was saved, but return none of their details.
       const earlier = await findEarlierCapture(badge?.registration.id);
-      if (earlier && isSameBadgeCapture(earlier, openedEmail(earlier.existing, eventSponsorId))) {
+      if (earlier && isSameBadgeCapture(earlier)) {
         return {
           ok: true,
           lead: withoutContact(leadPublicFields(earlier.existing, eventSponsorId)),
@@ -896,7 +904,7 @@ export async function captureBoothLead(
     // id is the identity that counts, with the holder check for transfers.
     const replayed = leadPublicFields(earlier.existing, eventSponsorId);
     const sameOrigin = isBadgeScan
-      ? isSameBadgeCapture(earlier, replayed.email)
+      ? isSameBadgeCapture(earlier)
       : earlier.origin === null;
     if (!sameOrigin) {
       return { ok: false, status: 400, error: BADGE_REPLAY_CONFLICT };

@@ -415,6 +415,22 @@ export async function lockSponsorConsentForWithdrawal(
   await tx.$executeRaw`SELECT pg_advisory_xact_lock(hashtextextended(${attendeeKey}, 0))`;
 }
 
+/**
+ * The attendee's key EXCLUSIVE only, taken before a badge-scan opt-out. A
+ * booth scan holds this key shared while it decides and discloses, so the
+ * opt-out waits for scans in flight and later scans see it. The sponsor
+ * export never reads the badge-scan choice, so the event key isn't needed
+ * and an opt-out never waits behind an export.
+ */
+export async function lockBadgeScanChoice(
+  tx: Pick<Prisma.TransactionClient, '$executeRaw'>,
+  eventId: string,
+  attendeeEmail: string
+): Promise<void> {
+  const attendeeKey = attendeeConsentLockKey(eventId, attendeeEmail);
+  await tx.$executeRaw`SELECT pg_advisory_xact_lock(hashtextextended(${attendeeKey}, 0))`;
+}
+
 export type WithdrawSponsorConsentInput = {
   eventId: string;
   attendeeEmail: string;

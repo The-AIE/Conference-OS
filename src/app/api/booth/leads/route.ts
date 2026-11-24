@@ -118,6 +118,9 @@ export async function POST(request: NextRequest) {
       failOpenOnBackendError: false,
     });
     if (!rl.allowed) {
+      // No database read before a 429, so the token id isn't known here.
+      // tokenRef is the first 12 hex characters of BoothStaffToken.tokenHash:
+      // find the token with a prefix match on that column.
       log.warn("booth_lead_capture_rate_anomaly", {
         code: "BOOTH_CAPTURE_RATE_LIMIT",
         tokenRef,
@@ -127,16 +130,12 @@ export async function POST(request: NextRequest) {
       return rateLimitResponse(rl, "Too many scans for this booth token. Try again shortly.");
     }
     // Threshold anomaly signal (still allowed): sustained high scan rate.
+    // captureBoothLead logs it with the token id once the token resolves.
     const hitsUsed = rl.limit - rl.remaining;
-    if (hitsUsed >= BOOTH_LEAD_CAPTURE_ANOMALY_THRESHOLD) {
-      log.warn("booth_lead_capture_rate_anomaly", {
-        code: "BOOTH_CAPTURE_RATE_ANOMALY",
-        tokenRef,
-        hitsUsed,
-        threshold: BOOTH_LEAD_CAPTURE_ANOMALY_THRESHOLD,
-        limit: rl.limit,
-      });
-    }
+    const rateAnomaly =
+      hitsUsed >= BOOTH_LEAD_CAPTURE_ANOMALY_THRESHOLD
+        ? { hitsUsed, threshold: BOOTH_LEAD_CAPTURE_ANOMALY_THRESHOLD, limit: rl.limit }
+        : undefined;
 
     // Validate the body before any database read, so a malformed badge code
     // (a vCard, an email address) never reaches one. No message override: a
@@ -175,6 +174,7 @@ export async function POST(request: NextRequest) {
       deviceFingerprint,
       idempotencyKey,
       capturedAt,
+      rateAnomaly,
       badgeCode: record.badgeCode ?? null,
       contact: {
         firstName: typeof record.firstName === "string" ? record.firstName : null,

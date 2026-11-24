@@ -259,7 +259,13 @@ describe.runIf(Boolean(POSTGRES_BIN))("booth badge capture locks (PostgreSQL)", 
     const locked = gate();
     const release = gate();
     let holderPid = 0;
-    const order: string[] = [];
+    // Each transaction draws from a sequence once its locks are granted, so
+    // the order is the server's, not the order results reach the clients.
+    await first.$executeRawUnsafe(`CREATE SEQUENCE IF NOT EXISTS lock_grant_order`);
+    const granted = async (tx: { $queryRaw: PrismaClient["$queryRaw"] }) =>
+      (await tx.$queryRaw<{ n: number }[]>`SELECT nextval('lock_grant_order')::int AS n`)[0].n;
+    let withdrawalTurn = 0;
+    let captureBTurn = 0;
     const captureA = first.$transaction(async (tx) => {
       await scanOf("ada@example.com")(tx);
       holderPid = await backendPid(tx);
@@ -270,20 +276,23 @@ describe.runIf(Boolean(POSTGRES_BIN))("booth badge capture locks (PostgreSQL)", 
     let captureB: Promise<unknown> | null = null;
     try {
       await locked.wait;
-      pendingWithdrawal = second
-        .$transaction((tx) => withdrawalOf("ada@example.com")(tx))
-        .then(() => order.push("withdrawal"));
+      pendingWithdrawal = second.$transaction(async (tx) => {
+        await withdrawalOf("ada@example.com")(tx);
+        withdrawalTurn = await granted(tx);
+      });
       const withdrawalPid = await waitForWaiter(observer, holderPid);
-      captureB = third.$transaction((tx) => scanOf("ada@example.com")(tx)).then(() => order.push("capture B"));
+      captureB = third.$transaction(async (tx) => {
+        await scanOf("ada@example.com")(tx);
+        captureBTurn = await granted(tx);
+      });
       await waitForWaiter(observer, withdrawalPid);
-      expect(order).toEqual([]);
+      expect([withdrawalTurn, captureBTurn]).toEqual([0, 0]);
     } finally {
       release.open();
-      await captureA;
-      await pendingWithdrawal;
-      await captureB;
+      await Promise.allSettled([captureA, pendingWithdrawal, captureB]);
     }
-    expect(order).toEqual(["withdrawal", "capture B"]);
+    expect(withdrawalTurn).toBeGreaterThan(0);
+    expect(captureBTurn).toBeGreaterThan(withdrawalTurn);
   });
 
   it("re-reads the holder only while the badge still matches a scannable registration", async () => {

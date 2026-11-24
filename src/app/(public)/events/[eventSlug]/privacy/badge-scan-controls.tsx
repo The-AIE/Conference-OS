@@ -17,6 +17,12 @@ interface BadgeScanControlsProps {
   sharing: boolean;
   basis: Basis;
   choiceAt: string | null;
+  /**
+   * Whether this sign-in may turn sharing on: only when its email matches
+   * the registration's. A registration matched by account alone can be
+   * turned off here, never on.
+   */
+  canTurnOn: boolean;
 }
 
 function statusLine(sharing: boolean, basis: Basis): string {
@@ -34,6 +40,7 @@ export function BadgeScanControls({
   sharing,
   basis,
   choiceAt,
+  canTurnOn,
 }: BadgeScanControlsProps) {
   const router = useRouter();
   const [error, setError] = useState<string | null>(null);
@@ -103,6 +110,11 @@ export function BadgeScanControls({
           >
             {isPending ? 'Saving…' : 'Turn off badge-scan sharing'}
           </button>
+        ) : !canTurnOn ? (
+          <p className="text-sm text-gray-600">
+            To turn badge-scan sharing back on, sign in with the email on this
+            registration.
+          </p>
         ) : (
           <button
             type="button"

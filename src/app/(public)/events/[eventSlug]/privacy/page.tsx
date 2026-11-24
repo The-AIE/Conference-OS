@@ -125,6 +125,7 @@ export default async function EventPrivacyPage({ params }: PrivacyPageProps) {
               sharing={badgeScan.sharing}
               basis={badgeScan.basis}
               choiceAt={badgeScan.choice?.grantedAt.toISOString() ?? null}
+              canTurnOn={found?.matchedByEmail === true}
             />
           )}
           <PrivacyControls

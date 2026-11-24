@@ -36,7 +36,14 @@ vi.mock("@/lib/sponsor-consent-server", async (importOriginal) => ({
 vi.mock("@/lib/db", () => ({
   prisma: {
     event: { findUnique: mocks.eventFindUnique },
-    registration: { findFirst: mocks.registrationFindFirst },
+    registration: {
+      findFirst: mocks.registrationFindFirst,
+      // The account match lists up to two; this test's rows come from findFirst.
+      findMany: async (args: unknown) => {
+        const rows = await mocks.registrationFindFirst(args);
+        return Array.isArray(rows) ? rows : rows ? [rows] : [];
+      },
+    },
     attendeeConsent: {
       findMany: mocks.rootConsentFindMany,
       updateMany: mocks.rootConsentUpdateMany,
@@ -250,12 +257,13 @@ describe("withdrawSponsorDataSharingAction", () => {
 });
 
 describe("setBadgeScanSharingAction", () => {
-  it("turns badge-scan sharing off under the withdrawal locks, by email only", async () => {
+  it("turns badge-scan sharing off under this attendee's lock only, by email only", async () => {
     const result = await setBadgeScanSharingAction("example", false);
 
     expect(result).toEqual({ success: true });
+    // Not the event key: the export never reads this choice, so an opt-out
+    // never waits behind one (r4683961234).
     expect(mocks.txExecuteRaw.mock.calls.map((call) => call[1])).toEqual([
-      "sponsor-consent:event_1",
       "sponsor-consent:event_1:ada@example.com",
     ]);
     expect(mocks.txConsentCreate).toHaveBeenCalledTimes(1);
@@ -291,6 +299,22 @@ describe("setBadgeScanSharingAction", () => {
       attendeeEmail: "work@example.com",
       granted: false,
     });
+  });
+
+  it("refuses an account match when the account carries two registrations", async () => {
+    // A buyer's account can carry their own registration and a colleague's;
+    // turning off "theirs" must not pick one (r4683957607).
+    mocks.queryRaw.mockResolvedValue([]);
+    mocks.registrationFindFirst.mockResolvedValue([
+      { id: "reg_colleague", email: "colleague@example.com", clerkUserId: "user_ada", firstName: "Cy", lastName: null },
+      { id: "reg_own", email: "work@example.com", clerkUserId: "user_ada", firstName: "Ada", lastName: null },
+    ]);
+
+    const result = await setBadgeScanSharingAction("example", false);
+
+    expect(result.success).toBe(false);
+    expect(mocks.txConsentCreate).not.toHaveBeenCalled();
+    expect(mocks.rootConsentCreate).not.toHaveBeenCalled();
   });
 
   it("turns it back on only for the registration under the signed-in email, without a lock", async () => {

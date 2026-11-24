@@ -81,12 +81,9 @@ vi.mock("@/lib/db", () => ({
   },
 }));
 
+const logMocks = vi.hoisted(() => ({ info: vi.fn(), warn: vi.fn(), error: vi.fn() }));
 vi.mock("@/lib/logger", () => ({
-  createLogger: () => ({
-    info: vi.fn(),
-    warn: vi.fn(),
-    error: vi.fn(),
-  }),
+  createLogger: () => logMocks,
 }));
 
 import {
@@ -310,6 +307,45 @@ describe("captureBoothLead — auth rejection paths (all must return the SAME ge
       error: BOOTH_AUTH_FAILURE.error,
     });
     expect(mocks.boothStaffTokenUpdateMany).not.toHaveBeenCalled();
+  });
+
+  it("logs a scan-rate anomaly with the token id once the token resolves", async () => {
+    const row = baseTokenRow();
+    mocks.boothStaffTokenFindUnique.mockResolvedValue(row);
+    mocks.boothStaffTokenUpdateMany.mockResolvedValue({ count: 1 });
+
+    // Only the log is under test; the rest of this flow isn't primed here.
+    await captureBoothLead({
+      rawToken: RAW_TOKEN,
+      deviceFingerprint: DEVICE_A,
+      idempotencyKey: IDEMPOTENCY_KEY,
+      contact: {},
+      rateAnomaly: { hitsUsed: 25, threshold: 24, limit: 30 },
+      now: NOW,
+    }).catch(() => undefined);
+
+    expect(logMocks.warn).toHaveBeenCalledWith("booth_lead_capture_rate_anomaly", {
+      code: "BOOTH_CAPTURE_RATE_ANOMALY",
+      tokenId: row.id,
+      hitsUsed: 25,
+      threshold: 24,
+      limit: 30,
+    });
+  });
+
+  it("logs no anomaly for an unknown token, which never resolves", async () => {
+    mocks.boothStaffTokenFindUnique.mockResolvedValue(null);
+
+    await captureBoothLead({
+      rawToken: RAW_TOKEN,
+      deviceFingerprint: DEVICE_A,
+      idempotencyKey: IDEMPOTENCY_KEY,
+      contact: {},
+      rateAnomaly: { hitsUsed: 25, threshold: 24, limit: 30 },
+      now: NOW,
+    });
+
+    expect(logMocks.warn).not.toHaveBeenCalledWith("booth_lead_capture_rate_anomaly", expect.anything());
   });
 
   it("rejects a revoked token with the same generic error, not a distinct 'revoked' message", async () => {
@@ -1109,7 +1145,10 @@ describe("captureBoothLead — badge scan (QR is an opaque pointer)", () => {
     primeRegistration(REGISTRATION);
     mocks.attendeeConsentFindMany.mockResolvedValue([ACTIVE_CONSENT]);
     primeReplayOf({ id: "lead_badge", firstName: "Ada", lastName: "Lovelace", email: "ada@example.com" });
-    mocks.auditLogFindFirst.mockResolvedValue({ entityId: "reg_1" });
+    mocks.auditLogFindFirst.mockResolvedValue({
+      entityId: "reg_1",
+      diff: { leadId: "lead_badge", badgeCodeHash: sha256(BADGE_CODE) },
+    });
 
     const result = await scan();
 
@@ -1130,7 +1169,11 @@ describe("captureBoothLead — badge scan (QR is an opaque pointer)", () => {
     });
     mocks.attendeeConsentFindMany.mockResolvedValue([ACTIVE_CONSENT]);
     primeReplayOf({ id: "lead_badge", firstName: "Ada", lastName: "Lovelace", email: "ada@example.com" });
-    mocks.auditLogFindFirst.mockResolvedValue({ entityId: "reg_1" });
+    // The transfer issued a new badge code, so the saved capture's hash is the old one.
+    mocks.auditLogFindFirst.mockResolvedValue({
+      entityId: "reg_1",
+      diff: { leadId: "lead_badge", badgeCodeHash: sha256("old-badge-code-before-transfer") },
+    });
 
     const result = await scan();
 
@@ -1239,7 +1282,7 @@ describe("captureBoothLead — badge scan (QR is an opaque pointer)", () => {
     });
     mocks.auditLogFindFirst.mockResolvedValue({
       entityId: "reg_1",
-      diff: { leadId: "lead_badge", holderUserId: "user_attendee" },
+      diff: { leadId: "lead_badge", holderUserId: "user_attendee", badgeCodeHash: sha256(BADGE_CODE) },
     });
 
     const result = await scan();
@@ -1271,7 +1314,7 @@ describe("captureBoothLead — badge scan (QR is an opaque pointer)", () => {
     primeReplayOf({ id: "lead_badge", firstName: "Ada", lastName: "Lovelace", email: "ada@example.com" });
     mocks.auditLogFindFirst.mockResolvedValue({
       entityId: "reg_1",
-      diff: { leadId: "lead_badge", holderUserId: "user_attendee" },
+      diff: { leadId: "lead_badge", holderUserId: "user_attendee", badgeCodeHash: sha256(BADGE_CODE) },
     });
 
     const result = await scan();
@@ -1306,7 +1349,7 @@ describe("captureBoothLead — badge scan (QR is an opaque pointer)", () => {
     primeReplayOf({ id: "lead_badge", firstName: "Ada", lastName: "Lovelace", email: "ada@example.com" });
     mocks.auditLogFindFirst.mockResolvedValue({
       entityId: "reg_1",
-      diff: { leadId: "lead_badge", holderUserId: "user_attendee" },
+      diff: { leadId: "lead_badge", holderUserId: "user_attendee", badgeCodeHash: sha256(BADGE_CODE) },
     });
 
     const result = await scan();
@@ -1402,7 +1445,7 @@ describe("captureBoothLead — badge scan (QR is an opaque pointer)", () => {
     primeReplayOf({ id: "lead_badge", firstName: "Ada", lastName: "Lovelace", email: "ada@example.com" });
     mocks.auditLogFindFirst.mockResolvedValue({
       entityId: "reg_1",
-      diff: { leadId: "lead_badge", holderUserId: "user_attendee" },
+      diff: { leadId: "lead_badge", holderUserId: "user_attendee", badgeCodeHash: sha256(BADGE_CODE) },
     });
 
     await expect(scan()).resolves.toEqual({ ok: false, status: 409, error: BADGE_CAPTURE_RETRY });

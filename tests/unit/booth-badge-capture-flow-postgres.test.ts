@@ -36,6 +36,7 @@ vi.mock("@/lib/db", () => ({
 import { BADGE_SHARING_OFF, captureBoothLead } from "@/lib/booth-lead-capture";
 import { hashBoothStaffToken } from "@/lib/booth-staff-tokens";
 import {
+  lockBadgeScanChoice,
   lockSponsorConsentForWithdrawal,
   recordBadgeScanSharingChoice,
   recordSponsorDataSharingConsent,
@@ -281,10 +282,14 @@ describe.runIf(Boolean(POSTGRES_BIN))("booth badge capture flow (PostgreSQL)", (
     });
     await locked.wait;
     const capture = scan(nextKey());
-    // The capture's transaction is queued on the lock the withdrawal holds.
-    await waitForBlockedBy(observer, withdrawalPid);
-    release.open();
-    await withdrawal;
+    try {
+      // The capture's transaction is queued on the lock the withdrawal holds.
+      await waitForBlockedBy(observer, withdrawalPid);
+    } finally {
+      // Let both finish even if the probe failed, so its error is the one reported.
+      release.open();
+      await Promise.allSettled([withdrawal, capture]);
+    }
 
     await expect(capture).resolves.toEqual({
       ok: false,
@@ -482,7 +487,7 @@ describe.runIf(Boolean(POSTGRES_BIN))("booth badge capture flow (PostgreSQL)", (
     const locked = gate();
     let optOutPid = 0;
     const optOut = other.$transaction(async (tx) => {
-      await lockSponsorConsentForWithdrawal(tx, eventId, EVE.email);
+      await lockBadgeScanChoice(tx, eventId, EVE.email);
       await recordBadgeScanSharingChoice(tx, { eventId, attendeeEmail: EVE.email, sharing: false, eventName: "Flow Conf" });
       [{ pid: optOutPid }] = await tx.$queryRaw<{ pid: number }[]>`SELECT pg_backend_pid() AS pid`;
       locked.open();
@@ -490,9 +495,12 @@ describe.runIf(Boolean(POSTGRES_BIN))("booth badge capture flow (PostgreSQL)", (
     });
     await locked.wait;
     const capture = scan(nextKey(), EVE.qrCode);
-    await waitForBlockedBy(observer, optOutPid);
-    release.open();
-    await optOut;
+    try {
+      await waitForBlockedBy(observer, optOutPid);
+    } finally {
+      release.open();
+      await Promise.allSettled([optOut, capture]);
+    }
 
     await expect(capture).resolves.toEqual({ ok: false, sharingOff: true, error: BADGE_SHARING_OFF });
     expect(await app.lead.count()).toBe(leadsBefore);

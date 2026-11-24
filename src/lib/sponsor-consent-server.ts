@@ -15,7 +15,8 @@ import { findIdsByEmail } from '@/lib/people/email-match';
 import {
   buildDefaultSponsorConsentScope,
   buildSponsorConsentText,
-  getSponsorConsentStatus,
+  getBadgeScanSharing,
+  lockBadgeScanChoice,
   lockSponsorConsentForWithdrawal,
   normalizeConsentEmail,
   recordBadgeScanSharingChoice,
@@ -72,13 +73,14 @@ export async function captureSponsorConsentAfterRegistration(
     input.sourceIp === undefined
       ? ((await resolveConsentSourceIp()) ?? null)
       : input.sourceIp;
-  await captureBadgeScanChoiceAfterRegistration(input, sourceIp);
-  await captureSponsorSharingAfterRegistration(input, sourceIp);
+  const optOutLost = !(await captureBadgeScanChoiceAfterRegistration(input, sourceIp));
+  await captureSponsorSharingAfterRegistration(input, sourceIp, optOutLost);
 }
 
 async function captureSponsorSharingAfterRegistration(
   input: CaptureRegistrationConsentInput,
-  sourceIp: string | null
+  sourceIp: string | null,
+  badgeOptOutLost: boolean
 ): Promise<void> {
   try {
     const consentText = buildSponsorConsentText(input.eventName);
@@ -97,30 +99,21 @@ async function captureSponsorSharingAfterRegistration(
       scope,
       sourceIp: sourceIp ?? null,
     };
-    // An unchecked box on a re-registration turns an active grant off, like a
-    // withdrawal, so it takes the same exclusive lock: no badge scan or export
-    // can disclose on the old grant after this commits. A refusal with no
-    // active grant changes nothing anyone discloses on, so it skips the lock.
-    // The refusal row must land either way: if the status read or the locked
-    // write fails (say the lock wait outlasts its budget), it is written
-    // without the lock. A refusal a moment late is safer than none.
     if (record.granted) {
+      // The attendee also said "Don't share" on badge scans, and that row
+      // didn't land. A grant without it would leave scans sharing, so fail
+      // closed: record neither.
+      if (badgeOptOutLost) {
+        log.error('Sponsor consent grant not recorded: the badge-scan opt-out beside it was lost');
+        return;
+      }
       await recordSponsorDataSharingConsent(prisma, record);
       return;
     }
-    let turnsConsentOff = true;
-    try {
-      turnsConsentOff = (
-        await getSponsorConsentStatus(prisma, { eventId: input.eventId, attendeeEmail: input.attendeeEmail })
-      ).active;
-    } catch (error) {
-      log.warn('Sponsor consent status read failed; recording the refusal under the lock', { errorName: error instanceof Error ? error.name : 'unknown' });
-    }
-    if (turnsConsentOff) {
-      await writeTurningSharingOff(input, (db) => recordSponsorDataSharingConsent(db, record), 'sponsor consent refusal');
-    } else {
-      await recordSponsorDataSharingConsent(prisma, record);
-    }
+    // Every refusal takes the withdrawal lock: with no badge-scan choice, a
+    // refusal turns badge scans off too, so no scan may disclose on the old
+    // state after it commits.
+    await writeTurningSharingOff(input, (db) => recordSponsorDataSharingConsent(db, record), 'sponsor consent refusal');
   } catch (error) {
     log.error('Sponsor consent capture failed (registration still complete):', error instanceof Error ? error.name : 'unknown');
   }
@@ -128,59 +121,72 @@ async function captureSponsorSharingAfterRegistration(
 
 /**
  * Record the badge-scan choice the registration form showed. Separate from
- * sponsor-sharing consent and its own failure domain: either can fail
- * without losing the other, and neither fails the registration.
+ * sponsor-sharing consent and its own failure domain: neither fails the
+ * registration. Returns false only when an opt-out couldn't be recorded.
+ *
+ * "Share" is recorded only for an email with no badge-scan choice or
+ * sponsor-sharing refusal yet: the form's email is unverified, and the
+ * privacy page requires a matched sign-in to turn sharing back on.
  */
 async function captureBadgeScanChoiceAfterRegistration(
   input: CaptureRegistrationConsentInput,
   sourceIp: string | null
-): Promise<void> {
-  if (typeof input.badgeScanOptOut !== 'boolean') return;
+): Promise<boolean> {
+  if (typeof input.badgeScanOptOut !== 'boolean') return true;
+  const choice = {
+    eventId: input.eventId,
+    attendeeEmail: input.attendeeEmail,
+    clerkUserId: input.clerkUserId,
+    sharing: !input.badgeScanOptOut,
+    eventName: input.eventName,
+    sourceIp,
+  };
   try {
-    const choice = {
-      eventId: input.eventId,
-      attendeeEmail: input.attendeeEmail,
-      clerkUserId: input.clerkUserId,
-      sharing: !input.badgeScanOptOut,
-      eventName: input.eventName,
-      sourceIp,
-    };
     if (choice.sharing) {
-      await recordBadgeScanSharingChoice(prisma, choice);
-    } else {
-      await writeTurningSharingOff(input, (db) => recordBadgeScanSharingChoice(db, choice), 'badge-scan opt-out');
+      const current = await getBadgeScanSharing(prisma, { eventId: input.eventId, attendeeEmail: input.attendeeEmail });
+      if (current.basis === 'default') await recordBadgeScanSharingChoice(prisma, choice);
+      return true;
     }
+    await writeTurningSharingOff(input, (db) => recordBadgeScanSharingChoice(db, choice), 'badge-scan opt-out', lockBadgeScanChoice);
+    return true;
   } catch (error) {
     log.error('Badge-scan choice capture failed (registration still complete):', error instanceof Error ? error.name : 'unknown');
+    return choice.sharing;
   }
 }
 
+/** Attempts at a locked write that turns sharing off, each one whole. */
+const LOCKED_OFF_WRITE_ATTEMPTS = 2;
+
 /**
- * Write a record that turns sharing off under the withdrawal locks, so no
- * badge scan or export can disclose on the old state after it commits. The
- * record must land either way: if the locked write fails (say the lock wait
- * outlasts its budget), it is written without the lock. A refusal a moment
- * late is safer than none.
+ * Write a record that turns sharing off while holding `lock`, so no badge
+ * scan (or export) can disclose on the old state after it commits. The lock
+ * is never skipped: a write without it could commit while a scan that read
+ * sharing as on is still disclosing. A failed attempt is retried whole
+ * (lock and write together); after the last one this throws.
  */
 async function writeTurningSharingOff(
   input: { eventId: string; attendeeEmail: string },
   write: (db: Prisma.TransactionClient | typeof prisma) => Promise<unknown>,
-  what: string
+  what: string,
+  lock: typeof lockSponsorConsentForWithdrawal = lockSponsorConsentForWithdrawal
 ): Promise<void> {
-  try {
-    await prisma.$transaction(
-      async (tx) => {
-        await lockSponsorConsentForWithdrawal(tx, input.eventId, input.attendeeEmail);
-        await write(tx);
-      },
-      // Outlasts the sponsor export's 30s hold on the event's consent lock.
-      { maxWait: 10_000, timeout: 45_000 }
-    );
-    return;
-  } catch (error) {
-    log.warn(`Locked ${what} failed; recording it without the lock`, { errorName: error instanceof Error ? error.name : 'unknown' });
+  for (let attempt = 1; ; attempt += 1) {
+    try {
+      await prisma.$transaction(
+        async (tx) => {
+          await lock(tx, input.eventId, input.attendeeEmail);
+          await write(tx);
+        },
+        // Outlasts the sponsor export's 30s hold on the event's consent lock.
+        { maxWait: 10_000, timeout: 45_000 }
+      );
+      return;
+    } catch (error) {
+      if (attempt >= LOCKED_OFF_WRITE_ATTEMPTS) throw error;
+      log.warn(`Locked ${what} failed; retrying it whole`, { errorName: error instanceof Error ? error.name : 'unknown' });
+    }
   }
-  await write(prisma);
 }
 
 /** Load active sponsor tier ids for scope evidence at consent time. */
@@ -255,10 +261,14 @@ export async function findOwnRegistrationForConsent(input: {
     }
   }
   if (!input.allowAccountMatch) return null;
-  const byAccount = await prisma.registration.findFirst({
+  // Only when the account carries exactly one registration: a buyer's
+  // account can carry their own and a colleague's, and picking one would
+  // act on the wrong person's choices.
+  const byAccount = await prisma.registration.findMany({
     where: { eventId: input.eventId, clerkUserId: input.user.id, ...statusFilter },
     orderBy: { createdAt: 'desc' },
+    take: 2,
     select: CONSENT_REGISTRATION_SELECT,
   });
-  return byAccount ? { registration: byAccount, matchedByEmail: false as const } : null;
+  return byAccount.length === 1 ? { registration: byAccount[0], matchedByEmail: false as const } : null;
 }

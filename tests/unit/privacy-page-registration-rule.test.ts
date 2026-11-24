@@ -34,7 +34,14 @@ vi.mock("../../src/app/(public)/events/[eventSlug]/privacy/privacy-controls", ()
 vi.mock("@/lib/db", () => ({
   prisma: {
     event: { findUnique: mocks.eventFindUnique },
-    registration: { findFirst: mocks.registrationFindFirst },
+    registration: {
+      findFirst: mocks.registrationFindFirst,
+      // The account match lists up to two; this test's rows come from findFirst.
+      findMany: async (args: unknown) => {
+        const rows = await mocks.registrationFindFirst(args);
+        return Array.isArray(rows) ? rows : rows ? [rows] : [];
+      },
+    },
     attendeeConsent: { findMany: mocks.consentFindMany },
     // findIdsByEmail's literal email match.
     $queryRaw: mocks.queryRaw,
