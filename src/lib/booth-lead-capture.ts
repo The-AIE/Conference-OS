@@ -371,6 +371,12 @@ export type LeadPublicFields = {
   jobTitle: string | null;
 };
 
+function sameAddress(a: string | null | undefined, b: string | null | undefined): boolean {
+  const left = typeof a === "string" ? a.trim().toLowerCase() : "";
+  const right = typeof b === "string" ? b.trim().toLowerCase() : "";
+  return left.length > 0 && left === right;
+}
+
 function leadPublicFields(lead: Lead, eventSponsorId: string): LeadPublicFields {
   const opened = withOpenedLeadContactFields(lead, eventSponsorId);
   return {
@@ -748,6 +754,12 @@ export async function captureBoothLead(
       return { ok: false, status: 400, error: BADGE_REPLAY_CONFLICT };
     }
     const replayed = leadPublicFields(existing, eventSponsorId);
+    // A ticket transfer keeps the registration id but replaces the holder
+    // (name, email, sign-in, badge). Consent was just checked for the current
+    // holder, so a badge replay must also return that holder's own lead.
+    if (isBadgeScan && !sameAddress(replayed.email, contact.email)) {
+      return { ok: false, status: 400, error: BADGE_REPLAY_CONFLICT };
+    }
     return { ok: true, lead: replayed, created: false };
   }
 }

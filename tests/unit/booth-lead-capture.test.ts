@@ -986,6 +986,27 @@ describe("captureBoothLead — badge scan (QR is an opaque pointer)", () => {
     expect(mocks.attendeeConsentFindMany).toHaveBeenCalled();
   });
 
+  it("refuses a badge replay after the ticket was transferred to a new holder", async () => {
+    // Same registration id, new holder: the transfer replaced the name, email,
+    // and badge. The replayed lead still holds the previous holder's details.
+    primeAuthorizedToken();
+    mocks.registrationFindFirst.mockResolvedValue({
+      ...REGISTRATION,
+      clerkUserId: "user_new_holder",
+      firstName: "Grace",
+      lastName: "Hopper",
+      email: "grace@example.com",
+    });
+    mocks.attendeeConsentFindMany.mockResolvedValue([ACTIVE_CONSENT]);
+    primeReplayOf({ id: "lead_badge", firstName: "Ada", lastName: "Lovelace", email: "ada@example.com" });
+    mocks.auditLogFindFirst.mockResolvedValue({ entityId: "reg_1" });
+
+    const result = await scan();
+
+    expect(result).toEqual({ ok: false, status: 400, error: BADGE_REPLAY_CONFLICT });
+    expect(JSON.stringify(result)).not.toMatch(/Ada|Lovelace/);
+  });
+
   it("treats a supplied but empty badge code as invalid, never as manual entry", async () => {
     const result = await scan({ badgeCode: "   " });
 
