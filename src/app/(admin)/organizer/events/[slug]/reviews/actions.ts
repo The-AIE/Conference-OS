@@ -6,7 +6,7 @@
 
 import { revalidatePath } from 'next/cache';
 import { ReviewStatus } from '@prisma/client';
-import { requireAdmin } from '@/lib/auth';
+import { requireEventPermission } from '@/lib/event-permission';
 import { prisma } from '@/lib/db';
 
 const ALLOWED: ReviewStatus[] = [
@@ -23,7 +23,7 @@ function revalidateEventReviewSurfaces(eventSlug: string) {
 }
 
 /**
- * Moderate a conference EventReview. requireAdmin + event ownership check
+ * Moderate a conference EventReview. requireEventPermission + event ownership check
  * so demo-mode viewers cannot mutate via the page shell.
  */
 export async function setEventReviewStatus(
@@ -31,7 +31,7 @@ export async function setEventReviewStatus(
   status: ReviewStatus,
   eventSlug: string
 ) {
-  await requireAdmin();
+  await requireEventPermission('event:manage', { eventSlug });
   if (!ALLOWED.includes(status)) {
     throw new Error('Invalid review status');
   }
@@ -57,7 +57,7 @@ export async function toggleEventReviewHighlight(
   reviewId: string,
   eventSlug: string
 ) {
-  await requireAdmin();
+  await requireEventPermission('event:manage', { eventSlug });
 
   const existing = await prisma.eventReview.findFirst({
     where: {
@@ -78,7 +78,7 @@ export async function toggleEventReviewHighlight(
 }
 
 export async function deleteEventReview(reviewId: string, eventSlug: string) {
-  await requireAdmin();
+  await requireEventPermission('event:manage', { eventSlug });
 
   const existing = await prisma.eventReview.findFirst({
     where: {

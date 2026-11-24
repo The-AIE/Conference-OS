@@ -90,6 +90,8 @@ const PROJECTS = 'src/app/(admin)/organizer/events/[slug]/projects';
 const PROJECTS_ACTIONS = `${PROJECTS}/actions.ts`;
 const VENDORS = 'src/app/(admin)/organizer/events/[slug]/vendors';
 const VENDORS_ACTIONS = `${VENDORS}/actions.ts`;
+const REVIEWS = 'src/app/(admin)/organizer/events/[slug]/reviews';
+const REVIEWS_ACTIONS = `${REVIEWS}/actions.ts`;
 
 /** Trees this part has ported. Part 3 is never added. */
 const TREES = [
@@ -102,6 +104,7 @@ const TREES = [
   VOLUNTEERS,
   PROJECTS,
   VENDORS,
+  REVIEWS,
 ];
 
 const SESSION_REF =
@@ -201,6 +204,12 @@ const VENDORS_CATALOG: Record<string, RegExp> = {
   deleteVendorAction: EVENT_SLUG_PARAM,
 };
 
+const REVIEWS_CATALOG: Record<string, RegExp> = {
+  setEventReviewStatus: EVENT_SLUG_BINDING,
+  toggleEventReviewHighlight: EVENT_SLUG_BINDING,
+  deleteEventReview: EVENT_SLUG_BINDING,
+};
+
 const MESSAGING_CATALOG: Record<string, RegExp> = {
   sendBroadcast: INPUT_EVENT_ID,
   sendTestBroadcast: INPUT_EVENT_ID,
@@ -219,6 +228,7 @@ const CATALOGS: Record<string, Record<string, GuardRecord>> = {
   [PULL_QUOTES_ACTIONS]: PULL_QUOTES_CATALOG,
   [VOLUNTEERS_ACTIONS]: VOLUNTEERS_CATALOG,
   [VENDORS_ACTIONS]: VENDORS_CATALOG,
+  [REVIEWS_ACTIONS]: REVIEWS_CATALOG,
 };
 
 type Fn = { name: string; body: string };
@@ -570,6 +580,7 @@ describe('authz part 4 guard position (#370)', () => {
       VOLUNTEERS,
       PROJECTS,
       VENDORS,
+      REVIEWS,
     ]);
     const files = TREES.flatMap(walk);
     expect(files.length).toBeGreaterThan(0);
@@ -859,6 +870,27 @@ export async function saveThing() {
     expect(parsed.fatal).toEqual([]);
     expect(parsed.violations.map((violation) => violation.function)).toContain(
       'deleteVolunteerNeedAction',
+    );
+  });
+
+  test('dropping the guard from toggleEventReviewHighlight names that export', () => {
+    const source = read(REVIEWS_ACTIONS);
+    expect(unguardedExports(source, REVIEWS_CATALOG)).toEqual([]);
+    const mutated = replaceExport(source, 'toggleEventReviewHighlight', (body) =>
+      body.replace(
+        /await requireEventPermission\('event:manage', \{ eventSlug \}\);\n/,
+        '',
+      ),
+    );
+    assertParses(mutated);
+    const violations = unguardedExports(mutated, REVIEWS_CATALOG);
+    expect(violations.join('\n')).toMatch(/toggleEventReviewHighlight/);
+    expect(violations.some((item) => item.startsWith('setEventReviewStatus'))).toBe(false);
+    expect(violations.some((item) => item.startsWith('deleteEventReview'))).toBe(false);
+    const parsed = analyzeSource(REVIEWS_ACTIONS, mutated);
+    expect(parsed.fatal).toEqual([]);
+    expect(parsed.violations.map((violation) => violation.function)).toContain(
+      'toggleEventReviewHighlight',
     );
   });
 
