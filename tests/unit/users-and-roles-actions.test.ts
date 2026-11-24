@@ -521,7 +521,7 @@ describe("site admin revocation guards", () => {
 
     expect(result.success).toBe(true);
     expect(mocks.scanSiteAccessAccounts).toHaveBeenCalledWith();
-    expect(mocks.setUserSiteAdmin).toHaveBeenCalledWith("user_bob", false);
+    expect(mocks.setUserSiteAdmin).toHaveBeenCalledWith("user_bob", false, { writeBy: expect.any(Number) });
     expect(auditActions()).toEqual(["SITE_ADMIN_REVOKED"]);
     expect(mocks.invalidateSiteAccessCache).toHaveBeenCalled();
   });
@@ -589,6 +589,32 @@ describe("site admin revocation guards", () => {
     }
   });
 
+  it("gives the write a deadline one minute after the lease was taken, and refuses when it passes", async () => {
+    // CodeRabbit r4685820786: setUserSiteAdmin reads the target before it
+    // writes, so the deadline also goes to it, to check after that read.
+    const take = mocks.claimCreateMany.getMockImplementation()!;
+    let claimedAt = 0;
+    mocks.claimCreateMany.mockImplementation(async (...args: unknown[]) => {
+      claimedAt = ((args[0] as { data: Array<{ claimedAt: Date }> }).data[0].claimedAt).getTime();
+      return take(...(args as [never]));
+    });
+    mocks.setUserSiteAdmin.mockResolvedValue({
+      ok: false,
+      error: "The change took too long to start, so nothing was sent.",
+      reason: "deadline",
+    });
+
+    const result = await actions.setSiteAdminAction({ userId: "user_bob", enabled: false, confirmed: true });
+
+    expect(mocks.setUserSiteAdmin).toHaveBeenCalledWith("user_bob", false, { writeBy: claimedAt + 60_000 });
+    expect(result).toEqual({
+      success: false,
+      error: "This change took too long to start, so nothing was changed. Try again.",
+    });
+    expect(claimTable.row?.status).toBe("COMPLETED");
+    expect(auditActions()).toEqual([]);
+  });
+
   it("takes the lease before re-reading the actor and writing, and releases it after", async () => {
     const order: string[] = [];
     const take = mocks.claimCreateMany.getMockImplementation()!;
@@ -647,7 +673,7 @@ describe("site admin revocation guards", () => {
     const result = await actions.setSiteAdminAction({ userId: "user_bob", enabled: false, confirmed: true });
 
     expect(result.success).toBe(true);
-    expect(mocks.setUserSiteAdmin).toHaveBeenCalledWith("user_bob", false);
+    expect(mocks.setUserSiteAdmin).toHaveBeenCalledWith("user_bob", false, { writeBy: expect.any(Number) });
     expect(claimTable.row).toMatchObject({ id: "claim_old", status: "COMPLETED", attempts: 2 });
   });
 
@@ -1125,7 +1151,7 @@ describe("delete a person from Users & roles", () => {
     expect(result).toMatchObject({ success: true });
     expect(result.success && result.message).toMatch(/sign-in account was not deleted/);
     expect(mocks.getAccessAccount).toHaveBeenCalledWith("user_bob");
-    expect(mocks.setUserSiteAdmin).toHaveBeenCalledWith("user_bob", false);
+    expect(mocks.setUserSiteAdmin).toHaveBeenCalledWith("user_bob", false, { writeBy: expect.any(Number) });
     expect(mocks.setUserMcpAdmin).toHaveBeenCalledWith("user_bob", false);
     // Removed once, by the current database row's id.
     expect(mocks.memberUpdateMany).toHaveBeenCalledTimes(1);

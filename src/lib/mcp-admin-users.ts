@@ -63,9 +63,10 @@ export type AccessAccountWriteResult =
       error: string;
       /**
        * Why it failed, for callers to branch on (never the message):
-       * "write-failed" is the only one where the write may have landed.
+       * "write-failed" is the only one where the write may have landed;
+       * "deadline" means the caller's `writeBy` passed before anything was sent.
        */
-      reason: "not-configured" | "invalid" | "read-failed" | "write-failed";
+      reason: "not-configured" | "invalid" | "read-failed" | "write-failed" | "deadline";
     };
 
 /**
@@ -298,10 +299,16 @@ export async function getAccessAccount(userId: string): Promise<AccessAccount | 
 /**
  * Grant (`role: "admin"`) or revoke site admin. Revoking only ever clears the
  * admin role; a different role this page did not set is left alone.
+ *
+ * `writeBy` (epoch ms) is checked after the account read, immediately before
+ * the write: once it has passed, nothing is sent (reason "deadline"). The
+ * serialized revocation uses it so a request that stalled on that read can't
+ * write after its lease could have been taken over (CodeRabbit r4685820786).
  */
 export async function setUserSiteAdmin(
   userId: string,
-  enabled: boolean
+  enabled: boolean,
+  options: { writeBy?: number } = {}
 ): Promise<AccessAccountWriteResult> {
   if (!isClerkConfigured) {
     return { ok: false, error: "Clerk is not configured.", reason: "not-configured" };
@@ -316,6 +323,9 @@ export async function setUserSiteAdmin(
   try {
     if (!enabled && before.role !== SITE_ADMIN_ROLE) {
       return { ok: true, account: before, previousRole: before.role };
+    }
+    if (options.writeBy !== undefined && Date.now() > options.writeBy) {
+      return { ok: false, error: "The change took too long to start, so nothing was sent.", reason: "deadline" };
     }
     // Merge-only update: send just `role` (null deletes it). mcpAdmin and every
     // other publicMetadata key are preserved by Clerk's deep merge.

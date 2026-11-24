@@ -436,6 +436,37 @@ describe("metadata writes preserve every other publicMetadata key", () => {
     expect(clerk.users[0].publicMetadata).toEqual({ mcpAdmin: true, theme: "dark" });
   });
 
+  it("sends nothing when the caller's writeBy passes while the account is read", async () => {
+    // CodeRabbit r4685820786: the deadline is checked after the read, right
+    // before the write, so a read that stalls can't lead to a late write.
+    clerk.users = [fakeUser(1, { publicMetadata: { role: "admin" } })];
+    const writeBy = Date.now() + 1_000;
+    vi.useFakeTimers({ toFake: ["Date"] });
+    try {
+      clerk.getUser.mockImplementationOnce(async (userId: string) => {
+        vi.setSystemTime(writeBy + 1);
+        return findUser(userId);
+      });
+
+      const result = await setUserSiteAdmin("user_00001", false, { writeBy });
+
+      expect(result).toMatchObject({ ok: false, reason: "deadline" });
+      expect(clerk.updateUserMetadata).not.toHaveBeenCalled();
+      expect(clerk.users[0].publicMetadata).toEqual({ role: "admin" });
+    } finally {
+      vi.useRealTimers();
+    }
+  });
+
+  it("writes when writeBy hasn't passed", async () => {
+    clerk.users = [fakeUser(1, { publicMetadata: { role: "admin" } })];
+
+    const result = await setUserSiteAdmin("user_00001", false, { writeBy: Date.now() + 60_000 });
+
+    expect(result).toMatchObject({ ok: true, previousRole: "admin" });
+    expect(clerk.users[0].publicMetadata).toEqual({});
+  });
+
   it("never clears a non-admin role when revoking", async () => {
     clerk.users = [fakeUser(1, { publicMetadata: { role: "checkin" } })];
 

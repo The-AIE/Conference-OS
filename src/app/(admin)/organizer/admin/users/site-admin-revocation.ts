@@ -30,13 +30,15 @@ const LEASE_KEY = "lease";
 export const REVOCATION_LEASE_TTL_MS = 15 * 60 * 1000;
 /**
  * A holder sends its Clerk write only while its lease is younger than this,
- * checked just before the write. A request that stalled after taking the
- * lease (between the actor re-read and the write) gives up instead of writing
- * after another request may have taken the lease over. This narrows the gap
- * the TTL assumption covers to a write already sent; it can't close it,
- * because Clerk has no conditional write (CodeRabbit r4685683879).
+ * checked before the target read and again after it, immediately before the
+ * write (setUserSiteAdmin's `writeBy`). A request that stalled after taking
+ * the lease gives up instead of writing after another request may have taken
+ * the lease over. This narrows the gap the TTL assumption covers to a write
+ * already sent; it can't close it, because Clerk has no conditional write
+ * (CodeRabbit r4685683879, r4685820786).
  */
 export const REVOCATION_WRITE_DEADLINE_MS = 60 * 1000;
+const TOO_SLOW = "This change took too long to start, so nothing was changed. Try again.";
 /** How long a revocation waits for one already running to finish. */
 const LEASE_WAIT_MS = 5_000;
 const LEASE_POLL_MS = 250;
@@ -110,11 +112,11 @@ async function revokeHoldingLease(
     );
   }
 
-  if (Date.now() - lease.claimedAt.getTime() > REVOCATION_WRITE_DEADLINE_MS) {
-    return refused("This change took too long to start, so nothing was changed. Try again.");
-  }
-  const result = await setUserSiteAdmin(input.userId, false);
+  const writeBy = lease.claimedAt.getTime() + REVOCATION_WRITE_DEADLINE_MS;
+  if (Date.now() > writeBy) return refused(TOO_SLOW);
+  const result = await setUserSiteAdmin(input.userId, false, { writeBy });
   if (result.ok) return result;
+  if (result.reason === "deadline") return refused(TOO_SLOW);
   // Only a failed write can have landed; every other failure (the account
   // couldn't be read first, Clerk not configured, bad input) sent nothing.
   if (result.reason !== "write-failed") return refused(result.error);
