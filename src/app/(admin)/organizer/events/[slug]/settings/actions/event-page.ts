@@ -4,7 +4,7 @@
  * Copyright (c) 2026 Mark R. Hinkle
  * SPDX-License-Identifier: AGPL-3.0-or-later
  */
-import { requireAdmin } from "@/lib/auth";
+import { requireEventPermission } from "@/lib/event-permission";
 import { prisma } from "@/lib/db";
 import { revalidatePath } from "next/cache";
 // #1956: validation + the concurrency-guarded writer live in a shared module so
@@ -73,7 +73,7 @@ export async function updateEventPageConfig(
   eventId: string,
   data: EventPageConfigUpdateInput
 ) {
-  await requireAdmin();
+  await requireEventPermission("event:manage", { eventId });
 
   const expectedUpdatedAt = parseExpectedUpdatedAt(data.expectedUpdatedAt);
 
@@ -122,7 +122,7 @@ export async function reorderEventPageSections(
   orderedKeys: string[],
   expectedUpdatedAt: string | null
 ): Promise<EventPageSectionsWriteResult> {
-  await requireAdmin();
+  await requireEventPermission("event:manage", { eventId });
 
   const expected = parseExpectedUpdatedAt(expectedUpdatedAt);
 
@@ -214,7 +214,7 @@ export async function setEventPageSectionVisibility(
   isVisible: boolean,
   expectedUpdatedAt: string | null
 ): Promise<EventPageSectionsWriteResult> {
-  await requireAdmin();
+  await requireEventPermission("event:manage", { eventId });
 
   const expected = parseExpectedUpdatedAt(expectedUpdatedAt);
 
