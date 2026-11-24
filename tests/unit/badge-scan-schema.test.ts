@@ -186,7 +186,15 @@ describe("badge scanning schema (#119, 2107-c1)", () => {
       for (const set of expected.unique ?? []) {
         expect(m.uniqueSets, name).toContainEqual(set);
       }
-      if (expected.noUnique) expect(m.uniqueSets, name).toEqual([]);
+      if (expected.noUnique) {
+        expect(m.uniqueSets, name).toEqual([]);
+        // A field-level @unique counts too: on scannerClerkUserId it would
+        // stop one scanner scanning twice. Only the @id key may be unique.
+        expect(
+          m.fields.filter((f) => f.fieldUnique).map((f) => f.name),
+          name,
+        ).toEqual(["id"]);
+      }
     }
     expect(model("BadgeToken").fields.find((f) => f.name === "jti")?.fieldUnique).toBe(true);
   });
