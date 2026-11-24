@@ -6,12 +6,9 @@
 import { execFileSync } from 'node:child_process';
 import { existsSync, readdirSync, readFileSync } from 'node:fs';
 import path from 'node:path';
-import { createRequire } from 'node:module';
 import { describe, expect, it } from 'vitest';
+import ts from 'typescript';
 import { publicSurface } from '../../scripts/check-data-subject-rights-split.mjs';
-
-const require = createRequire(import.meta.url);
-const ts = require('typescript') as typeof import('typescript');
 
 /**
  * Public names of src/lib/data-subject-rights at merge-base 9b00d21f
@@ -134,7 +131,25 @@ function exportedNamesFromChecker(entryFile: string): string[] {
   return exported.map((item) => item.getName());
 }
 
+function assertSourceParsed(sourceFile: ts.SourceFile, fileName: string): void {
+  const diagnostics = (sourceFile as ts.SourceFile & { parseDiagnostics?: readonly ts.Diagnostic[] })
+    .parseDiagnostics;
+  if (!Array.isArray(diagnostics)) {
+    throw new Error(
+      `parser reported no diagnostic list for ${fileName}; cannot evaluate syntax`,
+    );
+  }
+  if (diagnostics.length === 0) return;
+  throw new Error(
+    `cannot parse ${fileName}: ${diagnostics
+      .map((diagnostic) => ts.flattenDiagnosticMessageText(diagnostic.messageText, '\n'))
+      .join('; ')}`,
+  );
+}
+
 describe('data-subject-rights public exports', () => {
+  // The checker builds a program for the barrel. Under a full vitest run that
+  // exceeds the 5s default, so the limit is this test's own budget.
   it('matches the checked-in list to the base-sha file and the live module', async () => {
     const expected = sortedUnique(EXPECTED_EXPORTS, 'checked-in list');
     const base = gitShowBaseSource();
@@ -157,7 +172,7 @@ describe('data-subject-rights public exports', () => {
       expect(runtime).not.toContain(typeName);
       expect(expected).toContain(typeName);
     }
-  });
+  }, 30_000);
 
   it('does not use export *', () => {
     const entry = moduleEntry();
@@ -169,19 +184,35 @@ describe('data-subject-rights public exports', () => {
       true,
       ts.ScriptKind.TS,
     );
-    const diagnostics = sourceFile.parseDiagnostics ?? [];
-    if (diagnostics.length > 0) {
-      throw new Error(
-        `cannot parse ${entry}: ${diagnostics
-          .map((diagnostic) => ts.flattenDiagnosticMessageText(diagnostic.messageText, '\n'))
-          .join('; ')}`,
-      );
-    }
+    assertSourceParsed(sourceFile, entry);
     for (const statement of sourceFile.statements) {
       if (ts.isExportDeclaration(statement) && !statement.exportClause) {
         throw new Error(`${entry} uses export *, which is forbidden`);
       }
     }
+  });
+
+  it('fails closed when the parser omits its diagnostic list', () => {
+    const sourceFile = ts.createSourceFile(
+      'x.ts',
+      'export const a = 1;\n',
+      ts.ScriptTarget.Latest,
+      true,
+      ts.ScriptKind.TS,
+    );
+    delete (sourceFile as { parseDiagnostics?: unknown }).parseDiagnostics;
+    expect(() => assertSourceParsed(sourceFile, 'x.ts')).toThrow(/no diagnostic list/);
+  });
+
+  it('fails closed when the source does not parse', () => {
+    const sourceFile = ts.createSourceFile(
+      'x.ts',
+      'export const = ;\n',
+      ts.ScriptTarget.Latest,
+      true,
+      ts.ScriptKind.TS,
+    );
+    expect(() => assertSourceParsed(sourceFile, 'x.ts')).toThrow(/cannot parse/);
   });
 });
 
@@ -284,14 +315,7 @@ function siblingEdges(fileName: string, text: string): Set<string> {
     true,
     ts.ScriptKind.TS,
   );
-  const diagnostics = sourceFile.parseDiagnostics ?? [];
-  if (diagnostics.length > 0) {
-    throw new Error(
-      `cannot parse ${fileName}: ${diagnostics
-        .map((diagnostic) => ts.flattenDiagnosticMessageText(diagnostic.messageText, '\n'))
-        .join('; ')}`,
-    );
-  }
+  assertSourceParsed(sourceFile, fileName);
   const edges = new Set<string>();
   const visit = (node: ts.Node): void => {
     if (ts.isImportDeclaration(node) || ts.isExportDeclaration(node)) {
