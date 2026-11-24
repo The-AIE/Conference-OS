@@ -6,7 +6,7 @@
  */
 
 import { createElement } from "react";
-import { describe, expect, it, vi } from "vitest";
+import { describe, expect, it, onTestFinished, vi } from "vitest";
 import { render, screen } from "../helpers/component-render";
 
 vi.mock("next/navigation", () => ({ useRouter: () => ({ refresh: vi.fn() }) }));
@@ -49,6 +49,14 @@ describe("badge-scan controls on the privacy page", () => {
   it("shows when the choice last changed in an explicit zone, so server and browser render the same text", () => {
     // CodeRabbit r4684772407: a bare toLocaleString uses each environment's
     // zone, so a UTC server and a Pacific browser could print different dates.
+    // The suite pins TZ=UTC, so this case runs in Pacific time: there the
+    // fixture is Nov 23 locally, and only an explicit UTC zone prints Nov 24.
+    const zone = process.env.TZ;
+    process.env.TZ = "America/Los_Angeles";
+    onTestFinished(() => {
+      process.env.TZ = zone;
+    });
+    expect(new Date("2026-11-24T02:30:00.000Z").getDate()).toBe(23);
     render(
       createElement(BadgeScanControls, {
         eventSlug: "example",

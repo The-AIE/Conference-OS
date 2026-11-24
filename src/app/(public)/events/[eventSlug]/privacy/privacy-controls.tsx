@@ -22,12 +22,37 @@ interface PrivacyControlsProps {
   status: ConsentStatus;
   grantedAt: string | null;
   withdrawnAt: string | null;
-  /**
-   * True when the attendee has made no badge-scan choice, so badge scans
-   * follow this sponsor-sharing answer (currentBadgeScanSharing): withdrawing
-   * turns scans off and granting turns them on.
-   */
-  badgeScansFollowThis?: boolean;
+}
+
+type SponsorSharingResult = {
+  success: boolean;
+  error?: string;
+  /** Read with the write: true when badge scans follow sponsor sharing. */
+  badgeScansFollowSponsorSharing?: boolean;
+};
+
+/**
+ * The confirmation after a change, from the badge-scan state the server read
+ * with the write, never from what this page showed when it loaded: the
+ * attendee may have changed their badge-scan choice in another tab
+ * (CodeRabbit r4685772576).
+ */
+function withdrawnMessage(follows: boolean | undefined): string {
+  const base = 'Consent withdrawn. Sponsors no longer receive your details without a badge scan.';
+  if (follows === true) {
+    return `${base} Because you haven't made a badge-scan choice, badge scans now save nothing about you either. Change that under Badge scans.`;
+  }
+  if (follows === false) return `${base} Badge scans keep your badge-scan choice.`;
+  return `${base} Check Badge scans for what a badge scan shares.`;
+}
+
+function grantedMessage(follows: boolean | undefined): string {
+  const base = 'Consent saved. Event sponsors may receive your registration details.';
+  if (follows === true) {
+    return `${base} Because you haven't made a badge-scan choice, badge scans share them too. Change that under Badge scans.`;
+  }
+  if (follows === false) return `${base} Badge scans keep your badge-scan choice.`;
+  return `${base} Check Badge scans for what a badge scan shares.`;
 }
 
 export function PrivacyControls({
@@ -38,7 +63,6 @@ export function PrivacyControls({
   status,
   grantedAt,
   withdrawnAt,
-  badgeScansFollowThis = false,
 }: PrivacyControlsProps) {
   const router = useRouter();
   const [error, setError] = useState<string | null>(null);
@@ -47,7 +71,7 @@ export function PrivacyControls({
 
   const active = status === 'granted';
 
-  const run = (fn: () => Promise<{ success: boolean; error?: string }>, ok: string) => {
+  const run = (fn: () => Promise<SponsorSharingResult>, ok: (follows: boolean | undefined) => string) => {
     setError(null);
     setMessage(null);
     startTransition(async () => {
@@ -56,7 +80,7 @@ export function PrivacyControls({
         setError(result.error || 'Something went wrong');
         return;
       }
-      setMessage(ok);
+      setMessage(ok(result.badgeScansFollowSponsorSharing));
       router.refresh();
     });
   };
@@ -113,9 +137,7 @@ export function PrivacyControls({
             onClick={() =>
               run(
                 () => withdrawSponsorDataSharingAction(eventSlug),
-                badgeScansFollowThis
-                  ? "Consent withdrawn. Sponsors no longer receive your details without a badge scan, and because you haven't made a badge-scan choice, badge scans now save nothing about you either. Change that under Badge scans."
-                  : 'Consent withdrawn. Sponsors no longer receive your details without a badge scan. Badge scans keep your badge-scan choice.'
+                withdrawnMessage
               )
             }
             className="rounded-lg bg-red-600 px-4 py-2 text-sm font-medium text-white hover:bg-red-700 disabled:opacity-60"
@@ -129,9 +151,7 @@ export function PrivacyControls({
             onClick={() =>
               run(
                 () => grantSponsorDataSharingAction(eventSlug),
-                badgeScansFollowThis
-                  ? "Consent saved. Event sponsors may receive your registration details, and because you haven't made a badge-scan choice, badge scans share them too. Change that under Badge scans."
-                  : 'Consent saved. Event sponsors may receive your registration details.'
+                grantedMessage
               )
             }
             className="rounded-lg bg-nebula-600 px-4 py-2 text-sm font-medium text-white hover:bg-nebula-700 disabled:opacity-60"

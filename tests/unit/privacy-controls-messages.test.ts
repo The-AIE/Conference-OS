@@ -10,9 +10,10 @@ import { fireEvent, waitFor } from "@testing-library/react";
 import { describe, expect, it, vi } from "vitest";
 import { render, screen } from "../helpers/component-render";
 
+type Result = { success: boolean; badgeScansFollowSponsorSharing?: boolean };
 const actions = vi.hoisted(() => ({
-  withdrawSponsorDataSharingAction: vi.fn(async () => ({ success: true })),
-  grantSponsorDataSharingAction: vi.fn(async () => ({ success: true })),
+  withdrawSponsorDataSharingAction: vi.fn(async (): Promise<Result> => ({ success: true })),
+  grantSponsorDataSharingAction: vi.fn(async (): Promise<Result> => ({ success: true })),
 }));
 
 vi.mock("next/navigation", () => ({ useRouter: () => ({ refresh: vi.fn() }) }));
@@ -20,7 +21,14 @@ vi.mock("../../src/app/(public)/events/[eventSlug]/privacy/actions", () => actio
 
 import { PrivacyControls } from "../../src/app/(public)/events/[eventSlug]/privacy/privacy-controls";
 
-function renderControls(status: "granted" | "withdrawn", badgeScansFollowThis: boolean) {
+/**
+ * The badge-scan state comes back from the action, read with the write, not
+ * from the page's props (CodeRabbit r4685772576).
+ */
+function renderControls(status: "granted" | "withdrawn", follows: boolean | undefined) {
+  const result = { success: true, badgeScansFollowSponsorSharing: follows };
+  actions.withdrawSponsorDataSharingAction.mockResolvedValue(result);
+  actions.grantSponsorDataSharingAction.mockResolvedValue(result);
   render(
     createElement(PrivacyControls, {
       eventSlug: "example",
@@ -30,7 +38,6 @@ function renderControls(status: "granted" | "withdrawn", badgeScansFollowThis: b
       status,
       grantedAt: null,
       withdrawnAt: null,
-      badgeScansFollowThis,
     })
   );
 }
@@ -53,6 +60,16 @@ describe("sponsor-sharing controls on the privacy page", () => {
 
     await waitFor(() => expect(screen.getByText(/Badge scans keep your badge-scan choice/)).toBeTruthy());
     expect(screen.queryByText(/save nothing about you either/)).toBeNull();
+  });
+
+  it("points to the Badge scans control when the server couldn't read the badge-scan state", async () => {
+    renderControls("granted", undefined);
+
+    fireEvent.click(screen.getByRole("button", { name: "Withdraw consent" }));
+
+    await waitFor(() => expect(screen.getByText(/Check Badge scans for what a badge scan shares/)).toBeTruthy());
+    expect(screen.queryByText(/save nothing about you either/)).toBeNull();
+    expect(screen.queryByText(/keep your badge-scan choice/)).toBeNull();
   });
 
   it("says a grant turns badge scans on too when there is no badge-scan choice", async () => {

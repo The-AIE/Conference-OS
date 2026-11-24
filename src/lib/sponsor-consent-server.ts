@@ -26,6 +26,7 @@ import {
   recordBadgeScanSharingChoice,
   recordSponsorDataSharingConsent,
   SPONSOR_CONSENT_VERSION,
+  SPONSOR_DATA_SHARING_PURPOSE,
 } from '@/lib/sponsor-consent';
 import type { Prisma } from '@prisma/client';
 
@@ -188,22 +189,41 @@ async function withAttendeeConsentLock<T>(
 }
 
 /**
- * Record the registration form's sponsor-sharing grant, unless the attendee
- * withdrew sponsor sharing on the privacy page and this registration doesn't
- * carry a matched sign-in (an account that has verified this email). The
- * form's email is unverified, so it can't undo a deliberate withdrawal, the
- * same rule the privacy page applies; the withdrawal stays the latest row.
- * A refusal (a box left unchecked, say on a checkout that was abandoned)
- * doesn't block a later grant: it was never a deliberate choice to stop
- * sharing (r4685400853). The check and the grant commit under the
- * attendee's exclusive consent lock, so a withdrawal landing in between is
- * seen. A failed sign-in check counts as no match (fail closed).
+ * Whether a privacy-page withdrawal still stands: a grant was withdrawn, and
+ * no grant was recorded after that. Later refusals (boxes left unchecked)
+ * don't lift it (CodeRabbit r4685772583). A grant recorded after the
+ * withdrawal could only come from the privacy page or a matched sign-in,
+ * because this check blocks every other one, so it does lift it.
+ */
+export function sponsorWithdrawalInForce(
+  rows: ReadonlyArray<Pick<AttendeeConsentRow, 'purpose' | 'granted' | 'withdrawnAt' | 'createdAt'>>
+): boolean {
+  const sharing = rows.filter((row) => row.purpose === SPONSOR_DATA_SHARING_PURPOSE);
+  const lastWithdrawal = Math.max(
+    0,
+    ...sharing.filter((row) => row.granted && row.withdrawnAt).map((row) => row.withdrawnAt!.getTime())
+  );
+  if (lastWithdrawal === 0) return false;
+  return !sharing.some((row) => row.granted && row.createdAt.getTime() > lastWithdrawal);
+}
+
+/**
+ * Record the registration form's sponsor-sharing grant, unless a privacy-page
+ * withdrawal still stands (sponsorWithdrawalInForce) and this registration
+ * doesn't carry a matched sign-in (an account that has verified this email).
+ * The form's email is unverified, so it can't undo a deliberate withdrawal,
+ * the same rule the privacy page applies. A refusal (a box left unchecked,
+ * say on a checkout that was abandoned) doesn't block a later grant on its
+ * own: it was never a deliberate choice to stop sharing (r4685400853). The
+ * check and the grant commit under the attendee's exclusive consent lock, so
+ * a withdrawal landing in between is seen. A failed sign-in check counts as
+ * no match (fail closed).
  */
 async function recordSponsorGrantUnlessWithdrawn(
   input: CaptureRegistrationConsentInput,
   record: Parameters<typeof recordSponsorDataSharingConsent>[1]
 ): Promise<void> {
-  const withdrawnBefore = (rows: AttendeeConsentRow[]) => currentSponsorConsentStatus(rows).status === 'withdrawn';
+  const withdrawnBefore = sponsorWithdrawalInForce;
   // The sign-in check is a provider call, so it runs before the lock, and
   // only when a withdrawal is already on record. A withdrawal that first
   // appears inside the lock counts as unmatched.

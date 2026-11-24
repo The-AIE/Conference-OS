@@ -11,6 +11,7 @@ import { prisma } from '@/lib/db';
 import {
   buildDefaultSponsorConsentScope,
   buildSponsorConsentText,
+  getBadgeScanSharing,
   getSponsorConsentStatus,
   lockBadgeScanChoice,
   lockSponsorConsentForWithdrawal,
@@ -28,6 +29,28 @@ import {
 const log = createLogger("eventslug-privacy-actions");
 
 type ActionResult = { success: boolean; error?: string };
+/**
+ * A sponsor-sharing change's result. `badgeScansFollowSponsorSharing` is read
+ * in the same transaction as the write: true when the attendee has no
+ * badge-scan choice, so badge scans follow this answer. Absent when that
+ * read failed; the page then points to the Badge scans control.
+ */
+type SponsorSharingResult = ActionResult & { badgeScansFollowSponsorSharing?: boolean };
+
+/** Whether badge scans follow sponsor sharing, or undefined if that can't be read. */
+async function badgeScansFollow(
+  db: Parameters<typeof getBadgeScanSharing>[0],
+  subject: { eventId: string; attendeeEmail: string }
+): Promise<boolean | undefined> {
+  try {
+    return (await getBadgeScanSharing(db, subject)).basis !== 'choice';
+  } catch (error) {
+    log.warn('Badge-scan state read after a sponsor-sharing change failed', {
+      errorName: error instanceof Error ? error.name : 'unknown',
+    });
+    return undefined;
+  }
+}
 
 /**
  * The signed-in person, the event, and their own registration. Turning sharing
@@ -71,7 +94,7 @@ async function resolveSubjectForEvent(eventSlug: string, purpose: 'grant' | 'wit
  */
 export async function grantSponsorDataSharingAction(
   eventSlug: string
-): Promise<ActionResult> {
+): Promise<SponsorSharingResult> {
   try {
     const resolved = await resolveSubjectForEvent(eventSlug, 'grant');
     if ('error' in resolved) return { success: false, error: resolved.error };
@@ -81,25 +104,36 @@ export async function grantSponsorDataSharingAction(
     const tierScope = await loadEventSponsorTierScope(event.id);
     const consentText = buildSponsorConsentText(event.name);
 
-    await recordSponsorDataSharingConsent(prisma, {
-      eventId: event.id,
-      attendeeEmail: registration.email,
-      // The account that made this choice, never another id on the row (a
-      // buyer's, for a colleague's registration).
-      clerkUserId: user.id,
-      granted: true,
-      consentText,
-      consentVersion: SPONSOR_CONSENT_VERSION,
-      scope: buildDefaultSponsorConsentScope({
-        sponsorTierIds: tierScope,
-        consentVersion: SPONSOR_CONSENT_VERSION,
-      }),
-      sourceIp: sourceIp ?? null,
-    });
+    // Holding the attendee's exclusive consent key until the grant commits,
+    // so a registration refusal's locked re-read either sees this grant (and
+    // escalates to the event key) or this grant waits for the refusal
+    // (CodeRabbit r4685772593).
+    const subject = { eventId: event.id, attendeeEmail: registration.email };
+    const badgeScansFollowSponsorSharing = await prisma.$transaction(
+      async (tx) => {
+        await lockBadgeScanChoice(tx, event.id, registration.email);
+        await recordSponsorDataSharingConsent(tx, {
+          ...subject,
+          // The account that made this choice, never another id on the row (a
+          // buyer's, for a colleague's registration).
+          clerkUserId: user.id,
+          granted: true,
+          consentText,
+          consentVersion: SPONSOR_CONSENT_VERSION,
+          scope: buildDefaultSponsorConsentScope({
+            sponsorTierIds: tierScope,
+            consentVersion: SPONSOR_CONSENT_VERSION,
+          }),
+          sourceIp: sourceIp ?? null,
+        });
+        return badgeScansFollow(tx, subject);
+      },
+      { maxWait: 10_000, timeout: 15_000 }
+    );
 
     revalidatePath(`/events/${event.slug}/privacy`);
     revalidatePath(`/events/${event.slug}/me`);
-    return { success: true };
+    return { success: true, badgeScansFollowSponsorSharing };
   } catch (error) {
     log.error('grantSponsorDataSharingAction failed:', error);
     return { success: false, error: 'Could not save your choice right now. Please try again.' };
@@ -115,7 +149,7 @@ export async function grantSponsorDataSharingAction(
  */
 export async function withdrawSponsorDataSharingAction(
   eventSlug: string
-): Promise<ActionResult> {
+): Promise<SponsorSharingResult> {
   try {
     const resolved = await resolveSubjectForEvent(eventSlug, 'withdraw');
     if ('error' in resolved) return { success: false, error: resolved.error };
@@ -145,10 +179,11 @@ export async function withdrawSponsorDataSharingAction(
       eventId: event.id,
       attendeeEmail: registration.email,
     };
-    await prisma.$transaction(
+    const badgeScansFollowSponsorSharing = await prisma.$transaction(
       async (tx) => {
         await lockSponsorConsentForWithdrawal(tx, event.id, registration.email);
         await withdrawSponsorDataSharingConsent(tx, subject);
+        return badgeScansFollow(tx, subject);
       },
       // Outlasts the sponsor export's 30s hold on the event's consent lock.
       { maxWait: 10_000, timeout: 45_000 }
@@ -156,7 +191,7 @@ export async function withdrawSponsorDataSharingAction(
 
     revalidatePath(`/events/${event.slug}/privacy`);
     revalidatePath(`/events/${event.slug}/me`);
-    return { success: true };
+    return { success: true, badgeScansFollowSponsorSharing };
   } catch (error) {
     log.error('withdrawSponsorDataSharingAction failed:', error);
     // Never surface the raw error (AGENTS.md); the attendee needs to know

@@ -235,6 +235,36 @@ describe("consent recorded at registration", () => {
     expect(sponsorRows()).toEqual([expect.objectContaining({ granted: true })]);
   });
 
+  it("keeps a withdrawal in force through a later unchecked box, so an unverified grant still isn't recorded", async () => {
+    // CodeRabbit r4685772583: withdraw on the privacy page, register again
+    // with the box unchecked (a refusal, now the latest row), then register
+    // with it checked and no matched sign-in. The withdrawal still stands.
+    const laterRefusal = { ...refusal, id: "consent_refused_later", createdAt: new Date("2026-11-03T00:00:00Z") };
+    mocks.consentFindMany.mockResolvedValue([laterRefusal, withdrawal]);
+    mocks.verifiedOwners.mockResolvedValue(["user_someone_else"]);
+
+    await capture(true);
+
+    expect(mocks.verifiedOwners).toHaveBeenCalledWith("ada@example.com");
+    expect(sponsorRows()).toEqual([]);
+  });
+
+  it("lets a privacy-page re-grant lift the withdrawal, even with a refusal after it", async () => {
+    const regrant = {
+      ...ACTIVE_GRANT,
+      id: "consent_regrant",
+      grantedAt: new Date("2026-11-03T00:00:00Z"),
+      createdAt: new Date("2026-11-03T00:00:00Z"),
+    };
+    const laterRefusal = { ...refusal, id: "consent_refused_later", createdAt: new Date("2026-11-04T00:00:00Z") };
+    mocks.consentFindMany.mockResolvedValue([laterRefusal, regrant, withdrawal]);
+
+    await capture(true);
+
+    expect(mocks.verifiedOwners).not.toHaveBeenCalled();
+    expect(sponsorRows()).toEqual([expect.objectContaining({ granted: true })]);
+  });
+
   it("records the grant over an earlier withdrawal when the account has verified this email", async () => {
     mocks.consentFindMany.mockResolvedValue([withdrawal]);
     mocks.verifiedOwners.mockResolvedValue(["user_ada"]);

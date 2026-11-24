@@ -105,7 +105,7 @@ describe("withdrawSponsorDataSharingAction", () => {
   it("withdraws inside a transaction that first takes the booth-scan consent lock", async () => {
     const result = await withdrawSponsorDataSharingAction("example");
 
-    expect(result).toEqual({ success: true });
+    expect(result).toMatchObject({ success: true });
     expect(mocks.transaction).toHaveBeenCalledTimes(1);
     // The event key SHARED (so it waits for a sponsor export), then this
     // attendee's key EXCLUSIVE (so it waits for their scans in flight).
@@ -139,7 +139,7 @@ describe("withdrawSponsorDataSharingAction", () => {
   it("lets a checked-in attendee withdraw, since a badge scan can still share their details", async () => {
     const result = await withdrawSponsorDataSharingAction("example");
 
-    expect(result).toEqual({ success: true });
+    expect(result).toMatchObject({ success: true });
     expect(mocks.registrationFindFirst).toHaveBeenCalledWith(
       expect.objectContaining({
         where: { id: { in: ["reg_1"] }, status: { in: ["CONFIRMED", "PENDING", "GROUP_RESERVED", "CHECKED_IN"] } },
@@ -148,18 +148,18 @@ describe("withdrawSponsorDataSharingAction", () => {
   });
 
   it("lets a checked-in attendee grant too, since the booth's 'Not saved' message sends them here", async () => {
-    mocks.rootConsentCreate.mockResolvedValue({ id: "consent_2" });
+    mocks.txConsentCreate.mockResolvedValue({ id: "consent_2" });
     mocks.rootAuditLogCreate.mockResolvedValue({ id: "audit_1" });
 
     const result = await grantSponsorDataSharingAction("example");
 
-    expect(result).toEqual({ success: true });
+    expect(result).toMatchObject({ success: true });
     expect(mocks.registrationFindFirst).toHaveBeenCalledWith(
       expect.objectContaining({
         where: { id: { in: ["reg_1"] }, status: { in: ["CONFIRMED", "PENDING", "GROUP_RESERVED", "CHECKED_IN"] } },
       })
     );
-    expect(mocks.rootConsentCreate).toHaveBeenCalledTimes(1);
+    expect(mocks.txConsentCreate).toHaveBeenCalledTimes(1);
   });
 
   it("won't turn sharing on for a registration linked to the account but under someone else's email", async () => {
@@ -179,7 +179,7 @@ describe("withdrawSponsorDataSharingAction", () => {
     expect(result.success).toBe(false);
     expect(result.error).toMatch(/under the email you signed in with/);
     expect(mocks.registrationFindFirst).not.toHaveBeenCalled();
-    expect(mocks.rootConsentCreate).not.toHaveBeenCalled();
+    expect(mocks.txConsentCreate).not.toHaveBeenCalled();
   });
 
   it("won't grant for a registration transferred to someone else after its id matched the signed-in email", async () => {
@@ -196,8 +196,39 @@ describe("withdrawSponsorDataSharingAction", () => {
     const result = await grantSponsorDataSharingAction("example");
 
     expect(result.success).toBe(false);
-    expect(mocks.rootConsentCreate).not.toHaveBeenCalled();
+    expect(mocks.txConsentCreate).not.toHaveBeenCalled();
     expect(mocks.transaction).not.toHaveBeenCalled();
+  });
+
+  it("records a grant under this attendee's exclusive consent lock, taken before the insert", async () => {
+    // CodeRabbit r4685772593: a registration refusal that finds no grant
+    // takes only this attendee's key, so the grant must hold that key until
+    // it commits to be ordered against the refusal.
+    mocks.txConsentCreate.mockResolvedValue({ id: "consent_2" });
+
+    const result = await grantSponsorDataSharingAction("example");
+
+    expect(result).toMatchObject({ success: true });
+    expect(mocks.transaction).toHaveBeenCalledTimes(1);
+    expect(mocks.rootConsentCreate).not.toHaveBeenCalled();
+    const sql = mocks.txExecuteRaw.mock.calls.map((call) => (call[0] as string[]).join("?"));
+    expect(sql).toEqual([expect.stringMatching(/^SELECT pg_advisory_xact_lock\(hashtextextended\(/)]);
+    expect(mocks.txExecuteRaw.mock.invocationCallOrder[0]).toBeLessThan(
+      mocks.txConsentCreate.mock.invocationCallOrder[0]
+    );
+  });
+
+  it("returns whether badge scans follow sponsor sharing, read in the grant's transaction", async () => {
+    mocks.txConsentCreate.mockResolvedValue({ id: "consent_2" });
+    mocks.txConsentFindMany.mockResolvedValue([
+      { id: "scan_off", purpose: "sponsor_badge_scan", granted: false, withdrawnAt: null,
+        grantedAt: new Date("2026-11-02T00:00:00Z"), createdAt: new Date("2026-11-02T00:00:00Z") },
+    ]);
+
+    await expect(grantSponsorDataSharingAction("example")).resolves.toEqual({
+      success: true,
+      badgeScansFollowSponsorSharing: false,
+    });
   });
 
   it("records the acting account on a grant, not another account id on the registration", async () => {
@@ -208,12 +239,12 @@ describe("withdrawSponsorDataSharingAction", () => {
       firstName: "Ada",
       lastName: "Lovelace",
     });
-    mocks.rootConsentCreate.mockResolvedValue({ id: "consent_2" });
+    mocks.txConsentCreate.mockResolvedValue({ id: "consent_2" });
     mocks.rootAuditLogCreate.mockResolvedValue({ id: "audit_1" });
 
     await grantSponsorDataSharingAction("example");
 
-    expect(mocks.rootConsentCreate.mock.calls[0][0].data).toMatchObject({
+    expect(mocks.txConsentCreate.mock.calls[0][0].data).toMatchObject({
       attendeeEmail: "ada@example.com",
       clerkUserId: "user_ada",
     });
@@ -250,7 +281,7 @@ describe("withdrawSponsorDataSharingAction", () => {
 
     const result = await withdrawSponsorDataSharingAction("example");
 
-    expect(result).toEqual({ success: true });
+    expect(result).toMatchObject({ success: true });
     expect(mocks.registrationFindFirst).toHaveBeenCalledWith(
       expect.objectContaining({ where: expect.objectContaining({ clerkUserId: "user_ada" }) })
     );
