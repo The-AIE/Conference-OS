@@ -13,7 +13,7 @@ PARTICULAR PURPOSE. See the GNU Affero General Public License for more details.
 Network use (AGPL section 13): if you modify ConferenceOS and let users
 interact with it over a network, you must offer those users the Corresponding
 Source of your modified version. The public footer's "Source code" link reads
-NEXT_PUBLIC_SOURCE_CODE_URL for this purpose (default: https://conferenceos.io).
+NEXT_PUBLIC_SOURCE_CODE_URL for this purpose (default: https://github.com/The-AIE/Conference-OS).
 
 Trademarks: "ConferenceOS" and the ConferenceOS logo are trademarks of
 Mark R. Hinkle. "All Things AI" and its logos are trademarks of their owner.
