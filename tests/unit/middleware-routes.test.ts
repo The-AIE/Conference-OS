@@ -449,10 +449,11 @@ function importSpecifiers(fileName: string, source: string): Set<string> {
 function baseMiddlewareSpecifiers(): Set<string> {
   let blob = "";
   try {
-    const sha = execFileSync("git", ["merge-base", "HEAD", "origin/main"], {
-      encoding: "utf8",
-    }).trim();
-    if (!sha) throw new Error("empty merge-base");
+    // Pinned to the commit the middleware split (#373 / PR #376) was cut from.
+    // After the split merged, a later merge-base holds the split file, whose
+    // imports no longer include the moved helpers' dependencies (main went red
+    // on 855f8d83, 2026-11-24). CI checks out full history.
+    const sha = "1e56d65c66771cd54ace8c60b6816838ffbd5c77";
     blob = execFileSync("git", ["show", `${sha}:src/middleware.ts`], {
       encoding: "utf8",
     });

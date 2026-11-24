@@ -109,8 +109,12 @@ if (isClerkConfigured) {
   assert.ok(edited.problems.some((problem) => problem.includes("if:isClerkConfigured")));
 });
 
-test("the repo tree matches the merge-base middleware declarations", () => {
-  const result = spawnSync(process.execPath, ["scripts/check-middleware-split.mjs"], {
+// The commit the middleware split (#373 / PR #376) was cut from. Pinned: after
+// the split merged, a later merge-base holds the split file itself.
+const SPLIT_BASE_SHA = "1e56d65c66771cd54ace8c60b6816838ffbd5c77";
+
+test("the repo tree matches the pre-split middleware declarations", () => {
+  const result = spawnSync(process.execPath, ["scripts/check-middleware-split.mjs", "--base", SPLIT_BASE_SHA], {
     cwd: root,
     encoding: "utf8",
   });

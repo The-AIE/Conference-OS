@@ -399,9 +399,16 @@ function loadAfterFiles() {
 function main() {
   let result;
   try {
-    const baseSha = git(["merge-base", "HEAD", "origin/main"]).trim();
-    if (!baseSha) {
-      throw new Error("merge-base HEAD origin/main was empty");
+    // --base <sha> pins the comparison (the committed repository test pins the
+    // commit the split was cut from); without it, use the merge-base, which is
+    // right only while a split PR is open.
+    const baseFlag = process.argv.indexOf("--base");
+    const baseSha =
+      baseFlag !== -1
+        ? String(process.argv[baseFlag + 1] ?? "").trim()
+        : git(["merge-base", "HEAD", "origin/main"]).trim();
+    if (!/^[0-9a-f]{40}$/.test(baseSha)) {
+      throw new Error(`base sha is not a full sha: ${JSON.stringify(baseSha)}`);
     }
     const baseSource = git(["show", `${baseSha}:src/middleware.ts`]);
     if (!baseSource.trim()) {
