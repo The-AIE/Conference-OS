@@ -88,9 +88,21 @@ const VOLUNTEERS = 'src/app/(admin)/organizer/events/[slug]/volunteers';
 const VOLUNTEERS_ACTIONS = `${VOLUNTEERS}/actions.ts`;
 const PROJECTS = 'src/app/(admin)/organizer/events/[slug]/projects';
 const PROJECTS_ACTIONS = `${PROJECTS}/actions.ts`;
+const VENDORS = 'src/app/(admin)/organizer/events/[slug]/vendors';
+const VENDORS_ACTIONS = `${VENDORS}/actions.ts`;
 
 /** Trees this part has ported. Part 3 is never added. */
-const TREES = [VIRTUAL, ESP, SEGMENTS, MEDIA, MESSAGING, PULL_QUOTES, VOLUNTEERS, PROJECTS];
+const TREES = [
+  VIRTUAL,
+  ESP,
+  SEGMENTS,
+  MEDIA,
+  MESSAGING,
+  PULL_QUOTES,
+  VOLUNTEERS,
+  PROJECTS,
+  VENDORS,
+];
 
 const SESSION_REF =
   /await requireEventPermission\(\s*'event:manage'\s*,\s*\{\s*resource:\s*'session'\s*,\s*id:\s*sessionId\s*\}\s*\)/;
@@ -183,6 +195,12 @@ const VOLUNTEERS_CATALOG: Record<string, RegExp> = {
   updateVolunteerSignupStatusAction: EVENT_SLUG_PARAM,
 };
 
+const VENDORS_CATALOG: Record<string, RegExp> = {
+  createVendorAction: EVENT_ID_BINDING,
+  updateVendorAction: EVENT_SLUG_PARAM,
+  deleteVendorAction: EVENT_SLUG_PARAM,
+};
+
 const MESSAGING_CATALOG: Record<string, RegExp> = {
   sendBroadcast: INPUT_EVENT_ID,
   sendTestBroadcast: INPUT_EVENT_ID,
@@ -200,6 +218,7 @@ const CATALOGS: Record<string, Record<string, GuardRecord>> = {
   [MESSAGING_ACTIONS]: MESSAGING_CATALOG,
   [PULL_QUOTES_ACTIONS]: PULL_QUOTES_CATALOG,
   [VOLUNTEERS_ACTIONS]: VOLUNTEERS_CATALOG,
+  [VENDORS_ACTIONS]: VENDORS_CATALOG,
 };
 
 type Fn = { name: string; body: string };
@@ -550,6 +569,7 @@ describe('authz part 4 guard position (#370)', () => {
       PULL_QUOTES,
       VOLUNTEERS,
       PROJECTS,
+      VENDORS,
     ]);
     const files = TREES.flatMap(walk);
     expect(files.length).toBeGreaterThan(0);
@@ -840,6 +860,25 @@ export async function saveThing() {
     expect(parsed.violations.map((violation) => violation.function)).toContain(
       'deleteVolunteerNeedAction',
     );
+  });
+
+  test('dropping the guard from updateVendorAction names that export', () => {
+    const source = read(VENDORS_ACTIONS);
+    expect(unguardedExports(source, VENDORS_CATALOG)).toEqual([]);
+    const mutated = replaceExport(source, 'updateVendorAction', (body) =>
+      body.replace(
+        /await requireEventPermission\('event:manage', \{ eventSlug: slug \}\);\n/,
+        '',
+      ),
+    );
+    assertParses(mutated);
+    const violations = unguardedExports(mutated, VENDORS_CATALOG);
+    expect(violations.join('\n')).toMatch(/updateVendorAction/);
+    expect(violations.some((item) => item.startsWith('createVendorAction'))).toBe(false);
+    expect(violations.some((item) => item.startsWith('deleteVendorAction'))).toBe(false);
+    const parsed = analyzeSource(VENDORS_ACTIONS, mutated);
+    expect(parsed.fatal).toEqual([]);
+    expect(parsed.violations.map((violation) => violation.function)).toContain('updateVendorAction');
   });
 
   test('team member actions guard with the event id already in scope', () => {

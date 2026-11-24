@@ -7,6 +7,7 @@ import { beforeEach, describe, expect, it, vi } from 'vitest';
 
 const mocks = vi.hoisted(() => ({
   requireAdmin: vi.fn(),
+  requireEventPermission: vi.fn(),
   eventFindUnique: vi.fn(),
   vendorCreate: vi.fn(),
   vendorFindFirst: vi.fn(),
@@ -17,6 +18,12 @@ const mocks = vi.hoisted(() => ({
 
 vi.mock('@/lib/auth', () => ({
   requireAdmin: mocks.requireAdmin,
+}));
+vi.mock('@/lib/event-permission', () => ({
+  requireEventPermission: (action: string, ref: unknown) => {
+    mocks.requireEventPermission(action, ref);
+    return mocks.requireAdmin();
+  },
 }));
 
 vi.mock('@/lib/db', () => ({
@@ -69,6 +76,9 @@ describe('vendor actions (event-scoped + requireAdmin)', () => {
     });
 
     expect(result).toEqual({ success: true, id: 'vendor_1' });
+    expect(mocks.requireEventPermission).toHaveBeenCalledWith('event:manage', {
+      eventId: 'event_1',
+    });
     expect(mocks.requireAdmin).toHaveBeenCalledOnce();
     expect(mocks.vendorCreate).toHaveBeenCalledWith(
       expect.objectContaining({
@@ -95,14 +105,42 @@ describe('vendor actions (event-scoped + requireAdmin)', () => {
     expect(mocks.vendorCreate).not.toHaveBeenCalled();
   });
 
-  it('rejects create when requireAdmin throws', async () => {
+  it('rejects create when requireEventPermission denies', async () => {
     mocks.requireAdmin.mockRejectedValueOnce(new Error('Unauthorized'));
     const result = await createVendorAction('acme-2027', 'event_1', {
       name: 'Acme AV',
     });
     expect(result.success).toBe(false);
     expect(result.error).toMatch(/Unauthorized/);
+    expect(mocks.requireEventPermission).toHaveBeenCalledWith('event:manage', {
+      eventId: 'event_1',
+    });
+    expect(mocks.eventFindUnique).not.toHaveBeenCalled();
     expect(mocks.vendorCreate).not.toHaveBeenCalled();
+  });
+
+  it('does not update when requireEventPermission denies', async () => {
+    mocks.requireAdmin.mockRejectedValueOnce(new Error('Unauthorized'));
+    const result = await updateVendorAction('acme-2027', 'vendor_1', {
+      name: 'Acme AV',
+    });
+    expect(result.success).toBe(false);
+    expect(mocks.requireEventPermission).toHaveBeenCalledWith('event:manage', {
+      eventSlug: 'acme-2027',
+    });
+    expect(mocks.eventFindUnique).not.toHaveBeenCalled();
+    expect(mocks.vendorUpdate).not.toHaveBeenCalled();
+  });
+
+  it('does not delete when requireEventPermission denies', async () => {
+    mocks.requireAdmin.mockRejectedValueOnce(new Error('Unauthorized'));
+    const result = await deleteVendorAction('acme-2027', 'vendor_1');
+    expect(result.success).toBe(false);
+    expect(mocks.requireEventPermission).toHaveBeenCalledWith('event:manage', {
+      eventSlug: 'acme-2027',
+    });
+    expect(mocks.eventFindUnique).not.toHaveBeenCalled();
+    expect(mocks.vendorDeleteMany).not.toHaveBeenCalled();
   });
 
   it('updates only vendors that belong to the event', async () => {
@@ -123,6 +161,9 @@ describe('vendor actions (event-scoped + requireAdmin)', () => {
       quoteAmountCents: 9900,
     });
     expect(result).toEqual({ success: true, id: 'vendor_1' });
+    expect(mocks.requireEventPermission).toHaveBeenCalledWith('event:manage', {
+      eventSlug: 'acme-2027',
+    });
     expect(mocks.requireAdmin).toHaveBeenCalledOnce();
     expect(mocks.vendorFindFirst).toHaveBeenCalledWith({
       where: { id: 'vendor_1', eventId: 'event_1' },
@@ -142,6 +183,9 @@ describe('vendor actions (event-scoped + requireAdmin)', () => {
   it('deletes by vendorId + eventId', async () => {
     const result = await deleteVendorAction('acme-2027', 'vendor_1');
     expect(result).toEqual({ success: true });
+    expect(mocks.requireEventPermission).toHaveBeenCalledWith('event:manage', {
+      eventSlug: 'acme-2027',
+    });
     expect(mocks.requireAdmin).toHaveBeenCalledOnce();
     expect(mocks.vendorDeleteMany).toHaveBeenCalledWith({
       where: { id: 'vendor_1', eventId: 'event_1' },
