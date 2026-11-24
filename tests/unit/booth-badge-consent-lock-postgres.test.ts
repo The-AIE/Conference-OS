@@ -57,17 +57,19 @@ async function backendPid(tx: { $queryRaw: PrismaClient["$queryRaw"] }): Promise
 }
 
 /**
- * Poll until a backend other than `holderPid` is waiting on a lock (any lock
- * type: advisory, or the row lock a transfer's UPDATE waits on). Fails after
- * 10s, so a test never passes on a race it didn't set up.
+ * Poll until some backend is blocked by `holderPid` itself, per
+ * pg_blocking_pids (any lock type: advisory, or the row lock a transfer's
+ * UPDATE waits on), and return that backend's pid. Fails after 10s, so a test
+ * never passes on a race it didn't set up.
  */
 async function waitForWaiter(observer: PrismaClient, holderPid: number): Promise<number> {
   const deadline = Date.now() + 10_000;
   for (;;) {
     const rows = await observer.$queryRaw<{ pid: number }[]>`
-      SELECT pid FROM pg_locks WHERE NOT granted AND pid <> ${holderPid}`;
+      SELECT pid FROM pg_stat_activity
+      WHERE ${holderPid}::int = ANY(pg_blocking_pids(pid))`;
     if (rows.length > 0) return rows[0].pid;
-    if (Date.now() > deadline) throw new Error("Timed out waiting for a blocked transaction");
+    if (Date.now() > deadline) throw new Error(`Timed out waiting for a backend blocked by ${holderPid}`);
     await sleep(20);
   }
 }

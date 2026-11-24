@@ -381,6 +381,7 @@ describe('discloseConsenteeAttendees (consent-gated + audit)', () => {
       actorId: 'sponsor_user_1',
       eventSponsorId: 'es_1',
       sponsorId: 'sp_1',
+      sponsorTierId: 'tier_gold',
       sourceIp: '203.0.113.50',
     });
 
@@ -433,6 +434,7 @@ describe('discloseConsenteeAttendees (consent-gated + audit)', () => {
     const result = await discloseConsenteeAttendees(db, {
       eventId: 'evt_1',
       actorId: 'admin_1',
+      sponsorTierId: null,
     });
     expect(result.attendees).toHaveLength(0);
     expect(result.excludedCount).toBe(1);
@@ -474,9 +476,41 @@ describe('discloseConsenteeAttendees (consent-gated + audit)', () => {
     const result = await discloseConsenteeAttendees(db, {
       eventId: 'evt_1',
       actorId: 'sponsor_1',
+      sponsorTierId: null,
     });
     expect(result.attendees).toHaveLength(1);
     expect(result.attendees[0].consentId).toBe('c_new');
+  });
+
+  it("leaves out attendees whose grant doesn't cover the receiving sponsor's tier", async () => {
+    const reg = (id: string, email: string) => ({
+      id,
+      firstName: id,
+      lastName: 'Test',
+      email,
+      organization: null,
+      jobTitle: null,
+    });
+    const db = makeDb({
+      consents: [
+        makeConsent({ id: 'c_gold', attendeeEmail: 'gold@example.com', scope: { sponsorTierIds: ['tier_gold'] } }),
+        makeConsent({ id: 'c_all', attendeeEmail: 'all@example.com', scope: { sponsorTierIds: 'all' } }),
+      ],
+      registrations: [reg('reg_gold', 'gold@example.com'), reg('reg_all', 'all@example.com')],
+    });
+
+    const result = await discloseConsenteeAttendees(db, {
+      eventId: 'evt_1',
+      actorId: 'silver_sponsor_user',
+      eventSponsorId: 'es_silver',
+      sponsorTierId: 'tier_silver',
+    });
+
+    expect(result.attendees.map((a) => a.email)).toEqual(['all@example.com']);
+    expect(result.excludedCount).toBe(1);
+    const diff = db._audits()[0].diff as { attendeeEmails: string[]; sponsorTierId: string };
+    expect(diff.attendeeEmails).toEqual(['all@example.com']);
+    expect(diff.sponsorTierId).toBe('tier_silver');
   });
 
   it('consentedAttendeesToCsv only serializes disclosed rows', () => {

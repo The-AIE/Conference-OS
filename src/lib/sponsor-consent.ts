@@ -438,6 +438,12 @@ export type DiscloseSponsorAttendeesInput = {
   /** Optional sponsor context for the audit trail. */
   eventSponsorId?: string | null;
   sponsorId?: string | null;
+  /**
+   * The receiving sponsor's tier. Only grants whose recorded scope covers it
+   * are disclosed (see consentScopeCoversTier). Required so no caller can
+   * skip the check by leaving it out; pass null for a sponsor with no tier.
+   */
+  sponsorTierId: string | null;
   sourceIp?: string | null;
   /**
    * When provided, only these registration statuses are eligible
@@ -498,6 +504,7 @@ export async function discloseConsenteeAttendees(
         grantedAt: true,
         createdAt: true,
         purpose: true,
+        scope: true,
       },
       orderBy: { grantedAt: 'desc' },
     }),
@@ -521,6 +528,7 @@ export async function discloseConsenteeAttendees(
     const email = normalizeConsentEmail(reg.email);
     const consent = latestByEmail.get(email);
     if (!consent || !isActiveSponsorConsent(consent)) continue;
+    if (!consentScopeCoversTier(consent.scope, input.sponsorTierId)) continue;
     attendees.push({
       registrationId: reg.id,
       firstName: reg.firstName,
@@ -545,6 +553,7 @@ export async function discloseConsenteeAttendees(
         purpose: SPONSOR_DATA_SHARING_PURPOSE,
         eventSponsorId: input.eventSponsorId ?? null,
         sponsorId: input.sponsorId ?? null,
+        sponsorTierId: input.sponsorTierId,
         disclosedAt: disclosedAt.toISOString(),
         attendeeCount: attendees.length,
         excludedCount,

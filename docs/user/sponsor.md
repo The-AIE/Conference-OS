@@ -66,9 +66,10 @@ by the portal.
 ## Leads and attendee consent
 
 Sponsor access is not blanket permission to access or market to attendees.
-Only attendees who explicitly consented to sponsor data sharing may appear in a
-consented list. Withdrawn consent must be honored immediately, and downloads
-are audit-relevant.
+Only attendees who explicitly consented to sponsor data sharing, in an
+agreement that covers your sponsorship level, may appear in a consented list.
+Withdrawn consent must be honored immediately, and downloads are
+audit-relevant.
 
 Scanning an attendee's badge at your booth works the same way. The badge QR
 holds only a code, never a name or email. A scan saves a lead with the

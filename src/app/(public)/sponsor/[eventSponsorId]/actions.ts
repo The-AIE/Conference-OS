@@ -350,6 +350,7 @@ export async function discloseConsenteeAttendeesAction(
       actorType: 'HUMAN',
       eventSponsorId: es.id,
       sponsorId: es.sponsorId,
+      sponsorTierId: es.tierId,
       sourceIp: sourceIp ?? null,
     });
 

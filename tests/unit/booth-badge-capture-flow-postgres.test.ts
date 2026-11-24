@@ -82,32 +82,22 @@ function gate(): { wait: Promise<void>; open: () => void } {
   return { wait, open };
 }
 
-type LockRow = { pid: number; granted: boolean };
-
-/** Advisory-lock rows from pg_locks, for ordering the competing transactions. */
-async function advisoryLocks(client: PrismaClient): Promise<LockRow[]> {
-  return client.$queryRaw<LockRow[]>`
-    SELECT pid, granted FROM pg_locks WHERE locktype = 'advisory' ORDER BY pid`;
-}
-
-/** Poll until `predicate` holds for the current advisory locks (fails after 10s). */
-async function waitForLocks(
-  client: PrismaClient,
-  description: string,
-  predicate: (rows: LockRow[]) => boolean
-): Promise<LockRow[]> {
+/**
+ * Poll until at least `count` backends are blocked by `holderPid` itself, per
+ * pg_blocking_pids, and return the first one's pid. Fails after 10s.
+ */
+async function waitForBlockedBy(client: PrismaClient, holderPid: number, count = 1): Promise<number> {
   const deadline = Date.now() + 10_000;
   for (;;) {
-    const rows = await advisoryLocks(client);
-    if (predicate(rows)) return rows;
-    if (Date.now() > deadline) {
-      throw new Error(`Timed out waiting for ${description}: ${JSON.stringify(rows)}`);
-    }
+    const rows = await client.$queryRaw<{ pid: number }[]>`
+      SELECT pid FROM pg_stat_activity
+      WHERE ${holderPid}::int = ANY(pg_blocking_pids(pid))
+      ORDER BY backend_start`;
+    if (rows.length >= count) return rows[0].pid;
+    if (Date.now() > deadline) throw new Error(`Timed out waiting for ${count} backend(s) blocked by ${holderPid}`);
     await sleep(20);
   }
 }
-
-const waiting = (rows: LockRow[]) => rows.filter((row) => !row.granted);
 
 const RAW_TOKEN = "B".repeat(43);
 const DEVICE = "device-fingerprint-flow";
@@ -288,9 +278,7 @@ describe.runIf(Boolean(POSTGRES_BIN))("booth badge capture flow (PostgreSQL)", (
     await locked.wait;
     const capture = scan(nextKey());
     // The capture's transaction is queued on the lock the withdrawal holds.
-    await waitForLocks(observer, "the capture to wait on the withdrawal's lock", (rows) =>
-      waiting(rows).some((row) => row.pid !== withdrawalPid)
-    );
+    await waitForBlockedBy(observer, withdrawalPid);
     release.open();
     await withdrawal;
 
@@ -324,10 +312,7 @@ describe.runIf(Boolean(POSTGRES_BIN))("booth badge capture flow (PostgreSQL)", (
     await blockerLocked.wait;
 
     const replay = scan(key);
-    const queued = await waitForLocks(observer, "the replay's create transaction to queue", (rows) =>
-      waiting(rows).some((row) => row.pid !== blockerPid)
-    );
-    const replayCreatePid = waiting(queued).find((row) => row.pid !== blockerPid)?.pid as number;
+    const replayCreatePid = await waitForBlockedBy(observer, blockerPid);
 
     const withdrawalLocked = gate();
     const withdrawalCommit = gate();
@@ -345,9 +330,8 @@ describe.runIf(Boolean(POSTGRES_BIN))("booth badge capture flow (PostgreSQL)", (
       withdrawalLocked.open();
       await withdrawalCommit.wait;
     });
-    await waitForLocks(observer, "the withdrawal to queue behind the replay", (rows) =>
-      waiting(rows).length >= 2
-    );
+    // The replay's create transaction and the withdrawal both wait on the blocker.
+    await waitForBlockedBy(observer, blockerPid, 2);
 
     // Release the blocker: the replay's create transaction gets the lock,
     // sees consent still active, hits the unique key and rolls back; then
@@ -358,10 +342,7 @@ describe.runIf(Boolean(POSTGRES_BIN))("booth badge capture flow (PostgreSQL)", (
     expect(violationsWhenWithdrawalLocked).toBe(violationsBefore + 1);
 
     // The replay's consent re-check is now queued on the withdrawal's lock.
-    await waitForLocks(observer, "the replay's re-check to wait on the withdrawal", (rows) =>
-      rows.some((row) => row.granted && row.pid === withdrawalPid) &&
-      waiting(rows).some((row) => row.pid !== withdrawalPid)
-    );
+    await waitForBlockedBy(observer, withdrawalPid);
     let settled = false;
     void replay.then(() => {
       settled = true;
@@ -464,9 +445,7 @@ describe.runIf(Boolean(POSTGRES_BIN))("booth badge capture flow (PostgreSQL)", (
     try {
       await locked.wait;
       capture = scan(nextKey(), OLD.qrCode);
-      await waitForLocks(observer, "the capture to wait on the withdrawal's lock", (rows) =>
-        waiting(rows).some((row) => row.pid !== withdrawalPid)
-      );
+      await waitForBlockedBy(observer, withdrawalPid);
     } finally {
       release.open();
       await withdrawal;
