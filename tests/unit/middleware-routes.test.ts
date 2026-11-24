@@ -3,7 +3,12 @@
  * SPDX-License-Identifier: AGPL-3.0-or-later
  */
 
+import { execFileSync } from "node:child_process";
+import { readdirSync, readFileSync } from "node:fs";
+import { builtinModules } from "node:module";
+import path from "node:path";
 import { NextRequest } from "next/server";
+import ts from "typescript";
 import { describe, expect, it } from "vitest";
 import { DEMO_SESSION_COOKIE } from "../../src/lib/demo-mode";
 import {
@@ -381,4 +386,195 @@ describe("isDemoOrganizerPreviewBypass", () => {
       );
     },
   );
+});
+
+const NODE_BUILTINS = new Set(
+  builtinModules.flatMap((name) =>
+    name.startsWith("node:") ? [name] : [name, `node:${name}`],
+  ),
+);
+
+function syntacticDiagnostics(sf: ts.SourceFile): readonly ts.Diagnostic[] {
+  // parseDiagnostics is set by the parser but is not on the public SourceFile type.
+  // A missing list means we cannot tell a broken file from a clean one.
+  const parsed = sf as ts.SourceFile & { parseDiagnostics?: readonly ts.Diagnostic[] };
+  if (!parsed.parseDiagnostics) {
+    throw new Error("parser did not report diagnostics — cannot evaluate");
+  }
+  return parsed.parseDiagnostics;
+}
+
+function importSpecifiers(fileName: string, source: string): Set<string> {
+  const sf = ts.createSourceFile(
+    fileName,
+    source,
+    ts.ScriptTarget.Latest,
+    true,
+    ts.ScriptKind.TS,
+  );
+  const diagnostics = syntacticDiagnostics(sf);
+  if (diagnostics.length > 0) {
+    const first = diagnostics[0];
+    const message =
+      typeof first.messageText === "string"
+        ? first.messageText
+        : first.messageText.messageText;
+    throw new Error(`cannot parse ${fileName}: ${message}`);
+  }
+  const specs = new Set<string>();
+  const visit = (node: ts.Node): void => {
+    if (
+      (ts.isImportDeclaration(node) || ts.isExportDeclaration(node)) &&
+      node.moduleSpecifier &&
+      ts.isStringLiteral(node.moduleSpecifier)
+    ) {
+      specs.add(node.moduleSpecifier.text);
+    }
+    if (
+      ts.isCallExpression(node) &&
+      node.arguments[0] &&
+      ts.isStringLiteral(node.arguments[0])
+    ) {
+      const callee = node.expression;
+      const dynamicImport = callee.kind === ts.SyntaxKind.ImportKeyword;
+      const required = ts.isIdentifier(callee) && callee.text === "require";
+      if (dynamicImport || required) specs.add(node.arguments[0].text);
+    }
+    ts.forEachChild(node, visit);
+  };
+  visit(sf);
+  return specs;
+}
+
+function baseMiddlewareSpecifiers(): Set<string> {
+  let blob = "";
+  try {
+    const sha = execFileSync("git", ["merge-base", "HEAD", "origin/main"], {
+      encoding: "utf8",
+    }).trim();
+    if (!sha) throw new Error("empty merge-base");
+    blob = execFileSync("git", ["show", `${sha}:src/middleware.ts`], {
+      encoding: "utf8",
+    });
+  } catch (err) {
+    throw new Error(
+      `cannot read base middleware imports: ${err instanceof Error ? err.message : String(err)}`,
+    );
+  }
+  if (!blob.trim()) throw new Error("base middleware.ts blob is empty");
+  const specs = importSpecifiers("base:src/middleware.ts", blob);
+  if (specs.size === 0) {
+    throw new Error("base src/middleware.ts has no imports — cannot evaluate");
+  }
+  return specs;
+}
+
+function isSiblingRelative(spec: string): boolean {
+  return spec.startsWith("./") && !spec.includes("..");
+}
+
+function middlewareEdgeImportProblems(
+  files: readonly { name: string; source: string }[],
+  allowed: ReadonlySet<string>,
+): string[] {
+  if (allowed.size === 0) {
+    throw new Error("base import allowlist is empty — cannot evaluate");
+  }
+  if (files.length === 0) {
+    throw new Error("no middleware modules — cannot evaluate");
+  }
+  const problems: string[] = [];
+  for (const file of files) {
+    for (const spec of importSpecifiers(file.name, file.source)) {
+      if (spec.startsWith("node:") || NODE_BUILTINS.has(spec)) {
+        problems.push(`${file.name} imports Node built-in ${spec}`);
+        continue;
+      }
+      if (isSiblingRelative(spec)) continue;
+      if (!allowed.has(spec)) {
+        problems.push(
+          `${file.name} imports ${spec}, which base src/middleware.ts does not`,
+        );
+      }
+    }
+  }
+  return problems;
+}
+
+describe("middleware module edge imports", () => {
+  const allowed = new Set(["next/server", "@/lib/security-headers"]);
+
+  it("rejects node builtins, new packages, parent imports, and require()", () => {
+    expect(
+      middlewareEdgeImportProblems(
+        [
+          { name: "a.ts", source: 'import "node:fs";\n' },
+          { name: "b.ts", source: 'import fs from "fs";\n' },
+          { name: "c.ts", source: 'import "lodash";\n' },
+          { name: "d.ts", source: 'import { x } from "../outside";\n' },
+          { name: "e.ts", source: 'const x = require("node:path");\n' },
+          { name: "f.ts", source: 'export { x } from "left-pad";\n' },
+        ],
+        allowed,
+      ),
+    ).toEqual([
+      "a.ts imports Node built-in node:fs",
+      "b.ts imports Node built-in fs",
+      "c.ts imports lodash, which base src/middleware.ts does not",
+      "d.ts imports ../outside, which base src/middleware.ts does not",
+      "e.ts imports Node built-in node:path",
+      "f.ts imports left-pad, which base src/middleware.ts does not",
+    ]);
+  });
+
+  it("allows packages the base middleware imported and sibling relative imports", () => {
+    expect(
+      middlewareEdgeImportProblems(
+        [
+          {
+            name: "embed.ts",
+            source:
+              'import type { NextRequest } from "next/server";\nimport { nextWithCsp } from "./request-id";\n',
+          },
+        ],
+        allowed,
+      ),
+    ).toEqual([]);
+  });
+
+  it("fails closed when it cannot evaluate", () => {
+    expect(() => middlewareEdgeImportProblems([], allowed)).toThrow(/cannot evaluate/);
+    expect(() =>
+      middlewareEdgeImportProblems(
+        [{ name: "a.ts", source: "export const x = 1;\n" }],
+        new Set(),
+      ),
+    ).toThrow(/cannot evaluate/);
+    expect(() =>
+      middlewareEdgeImportProblems([{ name: "a.ts", source: "function {\n" }], allowed),
+    ).toThrow(/cannot parse/);
+  });
+
+  it("R4 src/lib/middleware imports only what base middleware.ts imported", () => {
+    const baseAllowed = baseMiddlewareSpecifiers();
+    const dir = path.join(process.cwd(), "src/lib/middleware");
+    let names: string[];
+    try {
+      names = readdirSync(dir)
+        .filter((name) => name.endsWith(".ts") && !name.endsWith(".d.ts"))
+        .sort();
+    } catch (err) {
+      throw new Error(
+        `cannot read src/lib/middleware: ${err instanceof Error ? err.message : String(err)}`,
+      );
+    }
+    if (names.length === 0) {
+      throw new Error("src/lib/middleware has no modules — cannot evaluate");
+    }
+    const files = names.map((name) => ({
+      name: `src/lib/middleware/${name}`,
+      source: readFileSync(path.join(dir, name), "utf8"),
+    }));
+    expect(middlewareEdgeImportProblems(files, baseAllowed)).toEqual([]);
+  });
 });

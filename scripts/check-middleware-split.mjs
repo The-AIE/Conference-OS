@@ -66,7 +66,13 @@ export function parseTopLevel(fileName, source) {
     true,
     ts.ScriptKind.TS,
   );
-  if (sf.parseDiagnostics && sf.parseDiagnostics.length > 0) {
+  if (!sf.parseDiagnostics) {
+    return {
+      ok: false,
+      error: `${fileName}: parser did not report diagnostics — cannot evaluate`,
+    };
+  }
+  if (sf.parseDiagnostics.length > 0) {
     const first = sf.parseDiagnostics[0];
     const message =
       typeof first.messageText === "string"
