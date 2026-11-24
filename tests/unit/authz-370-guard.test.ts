@@ -113,6 +113,8 @@ const MODERATION = 'src/app/(admin)/organizer/events/[slug]/moderation';
 const MODERATION_ACTIONS = `${MODERATION}/actions.ts`;
 const MEDIA_PARTNERS = 'src/app/(admin)/organizer/events/[slug]/media-partners';
 const MEDIA_PARTNERS_PAGE = `${MEDIA_PARTNERS}/page.tsx`;
+const CFP = 'src/app/(admin)/organizer/events/[slug]/cfp';
+const CFP_REVIEWER_ACTIONS = `${CFP}/reviewer-actions.ts`;
 
 /** Trees this part has ported. Part 3 is never added. */
 const TREES = [
@@ -136,6 +138,7 @@ const TREES = [
   RECAP,
   MODERATION,
   MEDIA_PARTNERS,
+  CFP,
 ];
 
 const SESSION_REF =
@@ -151,6 +154,8 @@ const DQ_EVENT_SLUG_BINDING =
   /await requireEventPermission\(\s*"event:manage"\s*,\s*\{\s*eventSlug\s*\}\s*\)/;
 const EVENT_ID_BINDING =
   /await requireEventPermission\(\s*'event:manage'\s*,\s*\{\s*eventId\s*\}\s*\)/;
+const EVENT_ID_CATCH =
+  /await requireEventPermission\(\s*'event:manage'\s*,\s*\{\s*eventId\s*\}\s*\)\.catch\(\(\)\s*=>\s*null\)/;
 const ESP_EVENT_SLUG_CATCH =
   /await requireEventPermission\(\s*"event:manage"\s*,\s*\{\s*eventSlug\s*\}\s*\)\.catch\(\(\)\s*=>\s*null\)/;
 const ESP_UNDERSCORE_SLUG_CATCH =
@@ -661,6 +666,7 @@ describe('authz part 4 guard position (#370)', () => {
       RECAP,
       MODERATION,
       MEDIA_PARTNERS,
+      CFP,
     ]);
     const files = TREES.flatMap(walk);
     expect(files.length).toBeGreaterThan(0);
@@ -1069,6 +1075,83 @@ function recapHelper(source: string): string {
   if (next < 0) throw new Error('loadOwnedEvent end missing — cannot evaluate');
   return source.slice(start, next);
 }
+
+const CFP_EXPORTS = ['addCfpReviewer', 'removeCfpReviewer'] as const;
+
+function cfpResolveEventForAdmin(source: string): string {
+  const start = source.indexOf('async function resolveEventForAdmin');
+  if (start < 0) throw new Error('cfp resolveEventForAdmin missing — cannot evaluate');
+  const next = source.indexOf('\nasync function ', start + 1);
+  if (next < 0) throw new Error('cfp resolveEventForAdmin end missing — cannot evaluate');
+  return source.slice(start, next);
+}
+
+  test('cfp resolveEventForAdmin guards with the event id before any read', () => {
+    const source = read(CFP_REVIEWER_ACTIONS);
+    const helper = cfpResolveEventForAdmin(source);
+    const statement = firstAwaitStatement(helper);
+    expect(statement).toMatch(EVENT_ID_CATCH);
+    expect(helper.slice(0, helper.indexOf(statement))).not.toMatch(/\bprisma\b/);
+    for (const name of CFP_EXPORTS) {
+      const fn = exportedFunctionBodies(source).find((item) => item.name === name);
+      if (!fn) throw new Error(`${name} missing — cannot evaluate`);
+      expect(firstAwaitStatement(functionBody(fn.body))).toMatch(
+        /await resolveEventForAdmin\(slug, eventId\)/,
+      );
+      expect(BASELINE_KEYS.has(`${CFP_REVIEWER_ACTIONS}\0${name}`)).toBe(true);
+    }
+    const parsed = analyzeSource(CFP_REVIEWER_ACTIONS, source);
+    expect(parsed.fatal).toEqual([]);
+    for (const name of CFP_EXPORTS) {
+      expect(
+        parsed.violations.some(
+          (violation) => violation.function === name && violation.code === 'unguarded-await',
+        ),
+      ).toBe(true);
+    }
+  });
+
+  test('dropping the guard from cfp resolveEventForAdmin names that helper', () => {
+    const source = read(CFP_REVIEWER_ACTIONS);
+    const mutated = source.replace(
+      /const adminId = await requireEventPermission\('event:manage', \{ eventId \}\)\.catch\(\(\) => null\);\n/,
+      '',
+    );
+    expect(mutated).not.toBe(source);
+    assertParses(mutated);
+    const statement = firstAwaitStatement(cfpResolveEventForAdmin(mutated));
+    expect(statement).not.toMatch(/requireEventPermission/);
+    expect(`resolveEventForAdmin: first await is ${statement.trim()}`).toMatch(
+      /resolveEventForAdmin/,
+    );
+    expect(statement).toMatch(/prisma\.event\.findUnique/);
+    const parsed = analyzeSource(CFP_REVIEWER_ACTIONS, mutated);
+    expect(parsed.fatal).toEqual([]);
+    expect(parsed.violations.map((violation) => violation.function)).toContain('removeCfpReviewer');
+  });
+
+  test('dropping the helper call from removeCfpReviewer names that export', () => {
+    const source = read(CFP_REVIEWER_ACTIONS);
+    const mutated = replaceExport(source, 'removeCfpReviewer', (body) =>
+      body.replace(/const event = await resolveEventForAdmin\(slug, eventId\);\n/, ''),
+    );
+    assertParses(mutated);
+    const fn = exportedFunctionBodies(mutated).find((item) => item.name === 'removeCfpReviewer');
+    if (!fn) throw new Error('removeCfpReviewer missing — cannot evaluate');
+    const statement = firstAwaitStatement(functionBody(fn.body));
+    expect(statement).not.toMatch(/resolveEventForAdmin/);
+    expect(
+      `removeCfpReviewer: first await is not resolveEventForAdmin (${statement.trim()})`,
+    ).toMatch(/removeCfpReviewer/);
+    const kept = exportedFunctionBodies(mutated).find((item) => item.name === 'addCfpReviewer');
+    if (!kept) throw new Error('addCfpReviewer missing — cannot evaluate');
+    expect(firstAwaitStatement(functionBody(kept.body))).toMatch(
+      /await resolveEventForAdmin\(slug, eventId\)/,
+    );
+    const parsed = analyzeSource(CFP_REVIEWER_ACTIONS, mutated);
+    expect(parsed.fatal).toEqual([]);
+    expect(parsed.violations.map((violation) => violation.function)).toContain('removeCfpReviewer');
+  });
 
   test('MediaPartnersPage guards with the slug already read from params', () => {
     const source = read(MEDIA_PARTNERS_PAGE);
