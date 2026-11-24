@@ -5,10 +5,11 @@
  */
 
 import { captureClientError } from "@/lib/client-errors";
-import { useEffect, useState } from 'react';
+import { useState } from 'react';
 import { ChevronLeft, Save } from 'lucide-react';
 import { scoreCfpSubmission } from '@/app/(public)/events/[eventSlug]/cfp/actions';
 import Link from 'next/link';
+import { useResettableState, useSyncedState } from '@/lib/hooks/use-synced-state';
 
 export interface CfpReviewScore {
   id: string;
@@ -79,28 +80,39 @@ export function hydrateReviewForm(
   };
 }
 
+/**
+ * The score form for `items[index]`, re-hydrated from that submission's saved
+ * score whenever the reviewer moves to another one or the list is replaced.
+ * The reset runs during render rather than in an effect, so the previous
+ * submission's scores never paint against the next one.
+ */
+export function useReviewForm(
+  items: readonly (CfpSubmissionForReview | undefined)[],
+  index: number
+) {
+  const [form, setForm] = useResettableState(() => {
+    const { scores, notes } = hydrateReviewForm(items[index]);
+    return { scores, notes };
+  }, [items, index]);
+  type Scores = typeof form.scores;
+  const setScores = (next: Scores | ((prev: Scores) => Scores)) =>
+    setForm((prev) => ({
+      ...prev,
+      scores: typeof next === 'function' ? next(prev.scores) : next,
+    }));
+  const setNotes = (notes: string) => setForm((prev) => ({ ...prev, notes }));
+  return { scores: form.scores, setScores, notes: form.notes, setNotes };
+}
+
 export function ReviewQueueContent({ slug, submissions }: ReviewContentProps) {
-  const [localSubmissions, setLocalSubmissions] = useState(submissions);
+  const [localSubmissions, setLocalSubmissions] = useSyncedState(submissions);
   const [currentIndex, setCurrentIndex] = useState(0);
-  const [scores, setScores] = useState(() => hydrateReviewForm(submissions[0]).scores);
-  const [notes, setNotes] = useState(() => hydrateReviewForm(submissions[0]).notes);
+  const { scores, setScores, notes, setNotes } = useReviewForm(localSubmissions, currentIndex);
   const [isSaving, setIsSaving] = useState(false);
   const [reviewStatus, setReviewStatus] = useState<{
     type: 'success' | 'error';
     message: string;
   } | null>(null);
-
-  // Keep local copy in sync if the server re-renders with new props.
-  useEffect(() => {
-    setLocalSubmissions(submissions);
-  }, [submissions]);
-
-  // Hydrate scores whenever the reviewer navigates (or list updates).
-  useEffect(() => {
-    const hydrated = hydrateReviewForm(localSubmissions[currentIndex]);
-    setScores(hydrated.scores);
-    setNotes(hydrated.notes);
-  }, [currentIndex, localSubmissions]);
 
   const currentSubmission = localSubmissions[currentIndex];
   const totalSubmissions = localSubmissions.length;
@@ -160,7 +172,7 @@ export function ReviewQueueContent({ slug, submissions }: ReviewContentProps) {
             : 'Score saved successfully!',
         });
 
-        // Move to next submission (hydration effect loads its scores).
+        // Move to next submission (useReviewForm re-hydrates its scores).
         if (currentIndex < totalSubmissions - 1) {
           setTimeout(() => {
             setCurrentIndex((idx) => Math.min(idx + 1, totalSubmissions - 1));

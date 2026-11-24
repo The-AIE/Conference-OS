@@ -379,7 +379,13 @@ beforeEach(() => {
   mocks.domainEventUpdate.mockResolvedValue({ id: 'activity-1' });
   mocks.domainEventCreateMany.mockResolvedValue({ count: 1 });
   mocks.domainEventCreate.mockImplementation(async ({ data }: { data: MemoryRow }) => {
-    const row = { id: data.id ?? `act_${durableActivities.length + 1}`, ...data };
+    const id = typeof data.id === 'string' ? data.id : `act_${durableActivities.length + 1}`;
+    if (typeof data.id === 'string' && durableActivities.some((row) => row.id === data.id)) {
+      const error = new Error('Unique constraint failed') as Error & { code?: string };
+      error.code = 'P2002';
+      throw error;
+    }
+    const row = { id, ...data };
     durableActivities.push(row);
     return { id: row.id };
   });
@@ -499,6 +505,38 @@ function pendingGroupOrder(overrides: Record<string, unknown> = {}) {
     ],
     ...overrides,
   };
+}
+
+function expiredGroupSeat(id: string, ticketTypeId: string, quantity: number): MemoryRow {
+  return {
+    id,
+    eventId: 'event-1',
+    status: 'PENDING',
+    stripePaymentId: null,
+    paidAmountCents: null,
+    stripeCheckoutSessionId: null,
+    ticketTypeId,
+    createdAt: new Date(Date.now() - 60_000),
+    inventoryExpiresAt: new Date(Date.now() - 1_000),
+    ticketType: { name: 'General', quantity },
+    groupSeat: { groupOrderId: 'group-order-1' },
+  };
+}
+
+function groupOrderForSeats(seats: MemoryRow[], totalCapacity: number | null): MemoryRow {
+  return pendingGroupOrder({
+    quantity: seats.length,
+    event: { totalCapacity, demoMode: false },
+    seats: seats.map((row) => ({
+      registration: {
+        id: row.id,
+        status: row.status,
+        ticketTypeId: row.ticketTypeId,
+        inventoryExpiresAt: row.inventoryExpiresAt,
+        ticketType: row.ticketType,
+      },
+    })),
+  });
 }
 
 function pendingRegistration(
@@ -771,10 +809,297 @@ describe('Stripe inventory webhook', () => {
       (row) => row.status === 'CONFIRMED'
     );
     expect(confirmed).toHaveLength(1);
-    expect([first.status, second.status].sort()).toEqual([200, 500]);
-    expect(
-      mem.registrations.filter((row) => row.status === 'PENDING')
-    ).toHaveLength(1);
+    expect([first.status, second.status].sort()).toEqual([200, 200]);
+    const loser = mem.registrations.find((row) => row.status !== 'CONFIRMED');
+    expect(loser?.status).toBe('CANCELLED');
+    const loserId = String(loser?.id);
+    const loserPaymentIntent = loserId === 'registration-1' ? 'pi_a' : 'pi_b';
+    const refundKey = `conference-os-refund-registration-${loserId}`;
+    const activityKey = `registration.captured_payment_rejected:${loserId}`;
+    expect(loser).toMatchObject({
+      stripePaymentId: loserPaymentIntent,
+      paidAmountCents: 12000,
+    });
+    expect(refundCalls()).toEqual([
+      { paymentIntent: loserPaymentIntent, idempotencyKey: refundKey },
+    ]);
+    expect(rejectedActivities()).toEqual([
+      expect.objectContaining({
+        idempotencyKey: activityKey,
+        fields: expect.objectContaining({
+          reason: 'inventory_reassigned',
+          refundStatus: 'succeeded',
+          paidAmountCents: 12000,
+          stripePaymentId: loserPaymentIntent,
+        }),
+      }),
+    ]);
+    expect(rejectedDurableRows()).toHaveLength(1);
+    expect(rejectedDurableRows()[0]?.id).toBe(
+      activityRowId('event-1', REJECTED_ACTIVITY_NAME, activityKey)
+    );
+
+    // A seat freeing later must not confirm the payment that was refunded.
+    const winner = confirmed[0];
+    if (!winner) throw new Error('expected one confirmed registration');
+    winner.status = 'CANCELLED';
+    const loserSessionId = loserId === 'registration-1' ? 'cs_a' : 'cs_b';
+    mocks.constructEvent.mockReset();
+    mocks.constructEvent.mockReturnValue({
+      type: 'checkout.session.completed',
+      data: {
+        object: {
+          id: loserSessionId,
+          payment_status: 'paid',
+          amount_total: 12000,
+          payment_intent: loserPaymentIntent,
+          metadata: { registrationId: loserId, eventId: 'event-1' },
+        },
+      },
+    });
+    const replay = await POST(webhookRequest());
+
+    expect(replay.status).toBe(200);
+    expect(loser?.status).toBe('CANCELLED');
+    expect(mem.registrations.filter((row) => row.status === 'CONFIRMED')).toHaveLength(0);
+    expect(refundCalls()).toEqual([
+      { paymentIntent: loserPaymentIntent, idempotencyKey: refundKey },
+      { paymentIntent: loserPaymentIntent, idempotencyKey: refundKey },
+    ]);
+    expect(new Set(refundCalls().map((call) => call.idempotencyKey)).size).toBe(1);
+    expect(rejectedDurableRows()).toHaveLength(1);
+    const replayPayload = rejectedDurableRows()[0]?.payload as MemoryRow;
+    expect(replayPayload.reason).toBe('inventory_reassigned');
+  });
+
+  it('refunds when an expired hold lost its ticket and event capacity is open', async () => {
+    const buyer = pendingRegistration({
+      inventoryExpiresAt: new Date(Date.now() - 1_000),
+      ticketType: { quantity: 1 },
+      event: { totalCapacity: null, demoMode: false },
+    });
+    const mem = createInventoryMemory({
+      registrations: [
+        buyer,
+        {
+          id: 'occupant-1',
+          eventId: 'event-1',
+          status: 'CONFIRMED',
+          ticketTypeId: 'ticket-1',
+          createdAt: new Date(Date.now() - 60_000),
+          inventoryExpiresAt: null,
+        },
+      ],
+    });
+    mocks.transaction.mockImplementation(mem.transaction);
+    mocks.constructEvent.mockReturnValue(completedEvent());
+
+    const response = await POST(webhookRequest());
+
+    expect(response.status).toBe(200);
+    expect(mem.registrations[0]).toMatchObject({
+      id: 'registration-1',
+      status: 'CANCELLED',
+      stripePaymentId: 'pi_test_1',
+      paidAmountCents: 12000,
+    });
+    expect(mem.registrations[1]?.status).toBe('CONFIRMED');
+    expect(refundCalls()).toEqual([
+      {
+        paymentIntent: 'pi_test_1',
+        idempotencyKey: LEGACY_REGISTRATION_REFUND_KEY,
+      },
+    ]);
+    expect(rejectedActivities()[0]?.fields).toMatchObject({
+      reason: 'inventory_reassigned',
+      paidAmountCents: 12000,
+    });
+  });
+
+  it('refunds when an expired hold lost event capacity and the ticket still has quantity', async () => {
+    const buyer = pendingRegistration({
+      inventoryExpiresAt: new Date(Date.now() - 1_000),
+      ticketType: { quantity: 100 },
+      event: { totalCapacity: 1, demoMode: false },
+    });
+    const mem = createInventoryMemory({
+      registrations: [
+        buyer,
+        {
+          id: 'occupant-1',
+          eventId: 'event-1',
+          status: 'CONFIRMED',
+          ticketTypeId: 'ticket-other',
+          createdAt: new Date(Date.now() - 60_000),
+          inventoryExpiresAt: null,
+        },
+      ],
+    });
+    mocks.transaction.mockImplementation(mem.transaction);
+    mocks.constructEvent.mockReturnValue(completedEvent());
+
+    const response = await POST(webhookRequest());
+
+    expect(response.status).toBe(200);
+    expect(mem.registrations[0]?.status).toBe('CANCELLED');
+    expect(mem.registrations[0]?.stripePaymentId).toBe('pi_test_1');
+    expect(refundCalls()).toEqual([
+      {
+        paymentIntent: 'pi_test_1',
+        idempotencyKey: LEGACY_REGISTRATION_REFUND_KEY,
+      },
+    ]);
+    expect(rejectedActivities()[0]?.fields).toMatchObject({
+      reason: 'inventory_reassigned',
+    });
+    expect(mocks.notifySlackRegistrationConfirmed).not.toHaveBeenCalled();
+  });
+
+  it('returns 500 when the inventory-reassigned activity write fails and the replay keeps one refund key', async () => {
+    mocks.activityOutcomes.push('reject');
+    const mem = createInventoryMemory({
+      registrations: [
+        pendingRegistration({
+          inventoryExpiresAt: new Date(Date.now() - 1_000),
+          ticketType: { quantity: 1 },
+          event: { totalCapacity: null, demoMode: false },
+        }),
+        {
+          id: 'occupant-1',
+          eventId: 'event-1',
+          status: 'CONFIRMED',
+          ticketTypeId: 'ticket-1',
+          createdAt: new Date(Date.now() - 60_000),
+          inventoryExpiresAt: null,
+        },
+      ],
+    });
+    mocks.transaction.mockImplementation(mem.transaction);
+    mocks.constructEvent.mockReturnValue(completedEvent());
+
+    const first = await POST(webhookRequest());
+
+    await expectRetryableActivityFailure(first);
+    expect(mem.registrations[0]).toMatchObject({
+      status: 'CANCELLED',
+      stripePaymentId: 'pi_test_1',
+      paidAmountCents: 12000,
+    });
+    expect(rejectedActivities()[0]?.fields).toMatchObject({
+      reason: 'inventory_reassigned',
+    });
+    expect(rejectedDurableRows()).toHaveLength(0);
+
+    const second = await POST(webhookRequest());
+
+    expect(second.status).toBe(200);
+    expect(mem.registrations[0]?.status).toBe('CANCELLED');
+    expect(refundCalls()).toEqual([
+      { paymentIntent: 'pi_test_1', idempotencyKey: LEGACY_REGISTRATION_REFUND_KEY },
+      { paymentIntent: 'pi_test_1', idempotencyKey: LEGACY_REGISTRATION_REFUND_KEY },
+    ]);
+    expect(rejectedDurableRows()).toHaveLength(1);
+  });
+
+  it('refunds a group order when a later expired seat finds the ticket sold out', async () => {
+    const seatA = expiredGroupSeat('seat-1', 'ticket-1', 1);
+    const seatB = expiredGroupSeat('seat-2', 'ticket-1', 1);
+    const mem = createInventoryMemory({
+      registrations: [seatA, seatB],
+      groupOrders: [groupOrderForSeats([seatA, seatB], 100)],
+    });
+    mocks.transaction.mockImplementation(mem.transaction);
+    mocks.constructEvent.mockReturnValue(completedGroupEvent());
+
+    const response = await POST(webhookRequest());
+
+    expect(response.status).toBe(200);
+    await expect(response.json()).resolves.toEqual({ received: true });
+    expect(mem.groupOrders?.[0]).toMatchObject({
+      status: 'CANCELLED',
+      paymentStatus: 'PENDING',
+      stripePaymentId: 'pi_group_1',
+    });
+    expect(mem.registrations.map((row) => row.status)).toEqual([
+      'CANCELLED',
+      'CANCELLED',
+    ]);
+    expect(mem.registrations.some((row) => row.status === 'GROUP_RESERVED')).toBe(false);
+    expect(mem.registrations[0]?.stripePaymentId).toBeNull();
+    expect(refundCalls()).toEqual([
+      { paymentIntent: 'pi_group_1', idempotencyKey: LEGACY_GROUP_REFUND_KEY },
+    ]);
+    expect(rejectedActivities()[0]).toMatchObject({
+      idempotencyKey: LEGACY_GROUP_ACTIVITY_KEY,
+      fields: expect.objectContaining({
+        reason: 'inventory_reassigned',
+        refundStatus: 'succeeded',
+        groupOrderId: 'group-order-1',
+      }),
+    });
+    expect(rejectedDurableRows()).toHaveLength(1);
+    expect(mocks.notifySlackRegistrationConfirmed).not.toHaveBeenCalled();
+
+    const replay = await POST(webhookRequest());
+
+    expect(replay.status).toBe(200);
+    expect(mem.groupOrders?.[0]?.status).toBe('CANCELLED');
+    expect(mem.groupOrders?.[0]?.paymentStatus).not.toBe('PAID');
+    expect(refundCalls().map((call) => call.idempotencyKey)).toEqual([
+      LEGACY_GROUP_REFUND_KEY,
+      LEGACY_GROUP_REFUND_KEY,
+    ]);
+    expect(rejectedDurableRows()).toHaveLength(1);
+    expect((rejectedDurableRows()[0]?.payload as MemoryRow).reason).toBe(
+      'inventory_reassigned'
+    );
+  });
+
+  it('refunds a group order when an expired seat finds the event full', async () => {
+    const seat = expiredGroupSeat('seat-1', 'ticket-1', 50);
+    const mem = createInventoryMemory({
+      registrations: [
+        seat,
+        {
+          id: 'occupant-1',
+          eventId: 'event-1',
+          status: 'CONFIRMED',
+          ticketTypeId: 'ticket-other',
+          createdAt: new Date(Date.now() - 60_000),
+          inventoryExpiresAt: null,
+        },
+      ],
+      groupOrders: [groupOrderForSeats([seat], 1)],
+    });
+    mocks.transaction.mockImplementation(mem.transaction);
+    mocks.constructEvent.mockReturnValue(completedGroupEvent());
+
+    const response = await POST(webhookRequest());
+
+    expect(response.status).toBe(200);
+    expect(mem.groupOrders?.[0]).toMatchObject({
+      status: 'CANCELLED',
+      stripePaymentId: 'pi_group_1',
+    });
+    expect(mem.registrations[0]?.status).toBe('CANCELLED');
+    expect(mem.registrations[1]?.status).toBe('CONFIRMED');
+    expect(refundCalls()).toEqual([
+      { paymentIntent: 'pi_group_1', idempotencyKey: LEGACY_GROUP_REFUND_KEY },
+    ]);
+    expect(rejectedActivities()[0]?.fields).toMatchObject({
+      reason: 'inventory_reassigned',
+      groupOrderId: 'group-order-1',
+    });
+
+    const replay = await POST(webhookRequest());
+
+    expect(replay.status).toBe(200);
+    expect(mem.groupOrders?.[0]?.status).toBe('CANCELLED');
+    expect(mem.groupOrders?.[0]?.paymentStatus).not.toBe('PAID');
+    expect(new Set(refundCalls().map((call) => call.idempotencyKey))).toEqual(
+      new Set([LEGACY_GROUP_REFUND_KEY])
+    );
+    expect(rejectedDurableRows()).toHaveLength(1);
   });
 
   it('confirms a delayed payment when serialized capacity is still available', async () => {

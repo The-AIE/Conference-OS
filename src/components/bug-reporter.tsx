@@ -11,7 +11,9 @@ import {
   useId,
   useRef,
   useState,
+  useSyncExternalStore,
 } from 'react';
+import { noopSubscribe } from '@/lib/hooks/use-hydrated';
 import { usePathname } from 'next/navigation';
 import { useUser } from '@clerk/nextjs';
 import { Bug, Loader2, X } from 'lucide-react';
@@ -154,11 +156,18 @@ function BugReportForm({
   onKeptSessionSuccess,
   onClose,
 }: BugReportFormProps) {
-  const pathname = usePathname() ?? '';
+  // Subscribed so navigation re-renders the form and re-reads the cookie below.
+  usePathname();
   const titleId = useId();
   const descId = useId();
   const titleInputRef = useRef<HTMLInputElement>(null);
-  const [demoActive, setDemoActive] = useState(false);
+  // The demo session cookie, re-read on every render (navigation included).
+  // Off on the server and during hydration.
+  const demoActive = useSyncExternalStore(
+    noopSubscribe,
+    () => isDemoSessionCookieActive(readCookie(DEMO_SESSION_COOKIE) ?? undefined),
+    () => false,
+  );
   const [title, setTitle] = useState('');
   const [description, setDescription] = useState('');
   const [reportType, setReportType] = useState<BugReportType>('BUG');
@@ -182,18 +191,13 @@ function BugReportForm({
     setError(null);
   }
 
-  useEffect(() => {
-    setDemoActive(
-      isDemoSessionCookieActive(readCookie(DEMO_SESSION_COOKIE) ?? undefined),
-    );
-  }, [pathname]);
-
-  useEffect(() => {
-    if (prefillDone || !auth.signedIn) return;
+  // Prefill name and email from Clerk once, during render so the empty
+  // fields never paint for a signed-in reporter.
+  if (!prefillDone && auth.signedIn) {
+    setPrefillDone(true);
     if (auth.name) setReporterName((prev) => prev || auth.name);
     if (auth.email) setReporterEmail((prev) => prev || auth.email);
-    setPrefillDone(true);
-  }, [auth.signedIn, auth.name, auth.email, prefillDone]);
+  }
 
   useEffect(() => {
     if (!open || successNotice) return;
