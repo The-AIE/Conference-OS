@@ -22,6 +22,7 @@ const repoRoot = process.cwd();
 const TREES = [
   'src/app/(admin)/organizer/events/[slug]/tickets',
   'src/app/(admin)/organizer/events/[slug]/ce-readiness',
+  'src/app/(admin)/organizer/events/[slug]/attendance',
 ];
 
 /**
@@ -54,7 +55,15 @@ const EVENT_ID_BARE = new Set([
 ]);
 
 /** `{ eventSlug: input.eventSlug }`. */
-const EVENT_SLUG_INPUT = new Set<string>([]);
+const EVENT_SLUG_INPUT = new Set([
+  'recordSessionScanAction',
+  'correctEvidenceAction',
+  'resolveExceptionAction',
+  'syncVirtualEvidenceAction',
+  'runDetectorsAction',
+  'loadSessionRosterAction',
+  'searchRegistrationsAction',
+]);
 
 type Fn = { name: string; body: string };
 type SourceFile = { rel: string; text: string };
@@ -285,7 +294,7 @@ describe('authz part 3 guard position (#367)', () => {
 
   test('every use-server export is guarded with its own ref before its first await', () => {
     const files = serverActionFiles();
-    expect(files.length).toBeGreaterThanOrEqual(5);
+    expect(files.length).toBeGreaterThanOrEqual(6);
     for (const rel of files) {
       assertGuarded(read(rel));
     }
@@ -340,6 +349,49 @@ describe('authz part 3 guard position (#367)', () => {
     expect(violations.join('\n')).toMatch(/listRegistrations/);
     expect(violations.some((item) => item.startsWith('markInvoicePaid'))).toBe(false);
     expect(violations.some((item) => item.startsWith('cancelRegistration'))).toBe(false);
+  });
+
+  test('attendance roster export guards with the slug after the route param', () => {
+    const rel = 'src/app/(admin)/organizer/events/[slug]/attendance/export/route.ts';
+    const source = read(rel);
+    const fns = exportedFunctionBodies(source);
+    if (fns.length === 0) {
+      throw new Error('attendance export route has no exported function — cannot evaluate');
+    }
+    expect(fns.map((fn) => fn.name)).toEqual(['GET']);
+    const body = fns[0]!.body;
+    expect(body).not.toMatch(/requireAdmin\s*\(/);
+    assertEveryExportGuarded(body, [SLUG_GUARD]);
+    const inner = functionBody(body);
+    const first = firstAwaitStatement(inner);
+    expect(first).toMatch(/await context\.params\b/);
+    const paramsAt = body.search(/await context\.params\b/);
+    const guardAt = body.search(/await requireEventPermission\(/);
+    const readAt = body.search(/await prisma\b/);
+    expect(paramsAt).toBeGreaterThanOrEqual(0);
+    expect(guardAt).toBeGreaterThan(paramsAt);
+    expect(readAt).toBeGreaterThan(guardAt);
+  });
+
+  test('dropping the guard from syncVirtualEvidenceAction names that export', () => {
+    const rel = 'src/app/(admin)/organizer/events/[slug]/attendance/actions.ts';
+    const source = read(rel);
+    assertGuarded(source);
+    const mutated = replaceExport(source, 'syncVirtualEvidenceAction', (body) =>
+      body.replace(
+        /await requireEventPermission\('event:manage', \{ eventSlug: input\.eventSlug \}\);\n/,
+        '',
+      ),
+    );
+    expect(mutated).toMatch(/export async function syncVirtualEvidenceAction/);
+    expect(braceDelta(mutated)).toBe(braceDelta(source));
+    expect(() => assertEveryExportGuarded(mutated, [EVENT_SLUG_INPUT_GUARD])).toThrow(
+      /syncVirtualEvidenceAction/,
+    );
+    const violations = guardViolations(mutated);
+    expect(violations.join('\n')).toMatch(/syncVirtualEvidenceAction/);
+    expect(violations.some((item) => item.startsWith('resolveExceptionAction'))).toBe(false);
+    expect(violations.some((item) => item.startsWith('runDetectorsAction'))).toBe(false);
   });
 
   test('dropping the guard from deleteCeProviderApprovalAction names that export', () => {
