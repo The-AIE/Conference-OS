@@ -2448,6 +2448,816 @@ describe('volunteer data-subject coverage', () => {
   });
 });
 
+const SUBJECT_WRITE_MODELS = [
+  'registration',
+  'registrationAnswer',
+  'scholarshipApplication',
+  'virtualRegistration',
+  'ticketOrder',
+  'groupSeat',
+  'cfpSubmission',
+  'speakerComm',
+  'volunteerProfile',
+  'volunteerBenefitGrant',
+] as const;
+
+function subjectDataWriteCalls(
+  db: ReturnType<typeof createMockDb>
+): number {
+  const tx = db._lastTx;
+  if (!tx) return 0;
+  let calls = 0;
+  for (const model of SUBJECT_WRITE_MODELS) {
+    for (const method of ['update', 'updateMany'] as const) {
+      calls += tx[model]?.[method]?.mock.calls.length ?? 0;
+    }
+  }
+  return calls;
+}
+
+function cloneSubjectRows(db: ReturnType<typeof createMockDb>) {
+  return structuredClone({
+    registrations: db._state.registrations,
+    scholarships: db._state.scholarships,
+    virtuals: db._state.virtuals,
+    orders: db._state.orders,
+    seats: db._state.seats,
+    cfps: db._state.cfps,
+    comms: db._state.comms,
+    volunteerProfiles: db._state.volunteerProfiles,
+    volunteerGrants: db._state.volunteerGrants,
+  });
+}
+
+describe('eraseDataSubject mixed-subject oracle', () => {
+  function mixedDb() {
+    const adaErased = anonymizeEmail('ada@example.com');
+    const digest = adaErased.slice('erased+'.length, adaErased.indexOf('@'));
+    const mixedCaseErased = `Erased+${digest.toUpperCase()}@erased.invalid`;
+    const db = createMockDb({
+      registrations: [
+        makeReg({
+          id: 'reg_ada',
+          clerkUserId: 'user_ada',
+          answers: [
+            {
+              id: 'ans_ada',
+              registrationId: 'reg_ada',
+              questionId: 'q_1',
+              value: 'allergy',
+            },
+          ],
+        }),
+        makeReg({
+          id: 'reg_case',
+          email: 'ADA@example.com',
+          clerkUserId: 'user_ada',
+          answers: [
+            {
+              id: 'ans_case',
+              registrationId: 'reg_case',
+              questionId: 'q_1',
+              value: 'CASE',
+            },
+          ],
+        }),
+        makeReg({
+          id: 'reg_work',
+          email: 'work@other.com',
+          firstName: 'Work',
+          lastName: 'Box',
+          clerkUserId: 'user_ada',
+          answers: [
+            {
+              id: 'ans_work',
+              registrationId: 'reg_work',
+              questionId: 'q_1',
+              value: 'work-secret',
+            },
+          ],
+        }),
+        makeReg({
+          id: 'reg_done',
+          email: adaErased,
+          firstName: REDACTED_NAME,
+          lastName: REDACTED_NAME,
+          phone: null,
+          emailVerifyTokenHash: null,
+          phoneVerifyCodeHash: null,
+          transferTokenHash: null,
+          clerkUserId: 'user_ada',
+          organization: 'Keep Done Org',
+          answers: [
+            {
+              id: 'ans_done',
+              registrationId: 'reg_done',
+              questionId: 'q_1',
+              value: 'leave-me',
+            },
+          ],
+        }),
+        makeReg({
+          id: 'reg_grace',
+          email: 'grace@example.com',
+          firstName: 'Grace',
+          lastName: 'Hopper',
+          clerkUserId: 'user_grace',
+          phone: '+15559999',
+          answers: [
+            {
+              id: 'ans_grace',
+              registrationId: 'reg_grace',
+              questionId: 'q_1',
+              value: 'grace-secret',
+            },
+          ],
+        }),
+      ],
+      scholarships: [
+        makeScholarship({ id: 'sch_ada' }),
+        makeScholarship({
+          id: 'sch_mixed',
+          email: mixedCaseErased,
+          firstName: 'Still',
+          lastName: 'Visible',
+          phone: '+1999',
+          organization: 'Old Org',
+        }),
+        makeScholarship({
+          id: 'sch_done',
+          email: adaErased,
+          firstName: REDACTED_NAME,
+          lastName: REDACTED_NAME,
+          phone: null,
+          organization: 'keep-org',
+        }),
+        makeScholarship({
+          id: 'sch_grace',
+          email: 'grace@example.com',
+          firstName: 'Grace',
+          organization: 'Navy',
+        }),
+      ],
+      virtuals: [
+        {
+          id: 'virt_ada',
+          email: 'ada@example.com',
+          firstName: 'Ada',
+          lastName: 'Lovelace',
+          organization: 'Analytical Engines',
+          registrationId: 'reg_ada',
+          eventId: 'evt_1',
+        },
+        {
+          id: 'virt_linked',
+          email: 'work@other.com',
+          firstName: 'Work',
+          lastName: 'Box',
+          organization: 'Elsewhere',
+          registrationId: 'reg_ada',
+          eventId: 'evt_1',
+        },
+        {
+          id: 'virt_done',
+          email: adaErased,
+          firstName: REDACTED_NAME,
+          lastName: REDACTED_NAME,
+          organization: 'stay-org',
+          registrationId: 'reg_done',
+          eventId: 'evt_1',
+        },
+        {
+          id: 'virt_grace',
+          email: 'grace@example.com',
+          firstName: 'Grace',
+          lastName: 'Hopper',
+          organization: 'Navy',
+          registrationId: 'reg_grace',
+          eventId: 'evt_1',
+        },
+      ],
+      orders: [
+        {
+          id: 'ord_company',
+          purchaserEmail: 'ada@example.com',
+          purchaserFirstName: 'Ada',
+          purchaserLastName: 'Lovelace',
+          billingEmail: 'ada@example.com',
+          billingContactName: 'Ada Lovelace',
+          billingCompany: 'Analytical Engines',
+          billingAddress: '1 Street',
+          taxId: 'TAX-1',
+          amountCents: 25000,
+          currency: 'usd',
+          paymentStatus: 'PAID',
+        },
+        {
+          id: 'ord_blank_company',
+          purchaserEmail: 'ada@example.com',
+          purchaserFirstName: 'Ada',
+          purchaserLastName: 'Lovelace',
+          billingEmail: 'ada@example.com',
+          billingContactName: 'Ada',
+          billingCompany: '',
+          billingAddress: '2 Street',
+          taxId: 'TAX-2',
+          amountCents: 100,
+        },
+        {
+          id: 'ord_null_company',
+          purchaserEmail: 'ada@example.com',
+          purchaserFirstName: 'Ada',
+          purchaserLastName: 'Lovelace',
+          billingEmail: 'ada@example.com',
+          billingContactName: 'Ada',
+          billingCompany: null,
+          billingAddress: '3 Street',
+          taxId: 'TAX-3',
+          amountCents: 200,
+        },
+        {
+          id: 'ord_split',
+          purchaserEmail: 'ada@example.com',
+          purchaserFirstName: 'Ada',
+          purchaserLastName: 'Lovelace',
+          billingEmail: 'finance@corp.com',
+          billingContactName: 'Finance',
+          billingCompany: 'Finance Co',
+          billingAddress: '4 Street',
+          taxId: 'TAX-4',
+          amountCents: 300,
+        },
+        {
+          id: 'ord_done',
+          purchaserEmail: adaErased,
+          purchaserFirstName: REDACTED_NAME,
+          purchaserLastName: REDACTED_NAME,
+          billingEmail: adaErased,
+          billingContactName: REDACTED_NAME,
+          billingCompany: 'Already',
+          billingAddress: 'old address',
+          taxId: 'KEEP-TAX',
+          amountCents: 400,
+        },
+        {
+          id: 'ord_grace',
+          purchaserEmail: 'grace@example.com',
+          purchaserFirstName: 'Grace',
+          purchaserLastName: 'Hopper',
+          billingEmail: 'grace@example.com',
+          billingContactName: 'Grace',
+          billingCompany: 'Navy',
+          billingAddress: '5 Street',
+          taxId: 'TAX-G',
+          amountCents: 500,
+        },
+      ],
+      seats: [
+        {
+          id: 'seat_ada',
+          registrationId: 'reg_ada',
+          inviteEmail: 'ada@example.com',
+          claimToken: 'claim_ada',
+        },
+        {
+          id: 'seat_guest',
+          registrationId: 'reg_ada',
+          inviteEmail: 'guest@example.com',
+          claimToken: 'claim_guest',
+        },
+        {
+          id: 'seat_null',
+          registrationId: 'reg_ada',
+          inviteEmail: null,
+          claimToken: 'claim_null',
+        },
+        {
+          id: 'seat_done',
+          registrationId: 'reg_done',
+          inviteEmail: adaErased,
+          claimToken: 'claim_done',
+        },
+        {
+          id: 'seat_grace',
+          registrationId: 'reg_grace',
+          inviteEmail: 'grace@example.com',
+          claimToken: 'claim_grace',
+        },
+      ],
+      cfps: [
+        {
+          id: 'cfp_ada',
+          email: 'ada@example.com',
+          firstName: 'Ada',
+          lastName: 'Lovelace',
+          clerkUserId: 'user_ada',
+          bio: 'bio',
+          photoUrl: 'http://photo',
+          organization: 'Analytical Engines',
+          jobTitle: 'Mathematician',
+          linkedinUrl: 'https://linkedin.com/in/ada',
+          xHandle: '@ada',
+          youtubeUrl: 'https://youtube.com/ada',
+          websiteUrl: 'https://ada.example',
+          speakerNotes: 'notes',
+          travelDetails: 'train',
+          avNeeds: 'mic',
+          shirtSize: 'M',
+          eventId: 'evt_1',
+        },
+        {
+          id: 'cfp_clerk',
+          email: 'speaker@example.com',
+          firstName: 'Speaker',
+          lastName: 'Person',
+          clerkUserId: 'user_ada',
+          bio: 'talk',
+          photoUrl: 'http://speaker',
+          organization: 'Stage',
+          jobTitle: 'Host',
+          eventId: 'evt_1',
+        },
+        {
+          id: 'cfp_done',
+          email: adaErased,
+          firstName: REDACTED_NAME,
+          lastName: REDACTED_NAME,
+          clerkUserId: 'user_ada',
+          bio: 'stay-bio',
+          photoUrl: 'http://stay',
+          eventId: 'evt_1',
+        },
+        {
+          id: 'cfp_grace',
+          email: 'grace@example.com',
+          firstName: 'Grace',
+          lastName: 'Hopper',
+          clerkUserId: 'user_grace',
+          bio: 'navy',
+          eventId: 'evt_1',
+        },
+      ],
+      comms: [
+        {
+          id: 'comm_subject',
+          recipientEmail: 'Ada@Example.com',
+          recipientName: 'Ada',
+          body: 'secret',
+          subject: 'Hello',
+        },
+        {
+          id: 'comm_null_subject',
+          recipientEmail: 'ada@example.com',
+          recipientName: 'Ada',
+          body: 'null-body',
+          subject: null,
+        },
+        {
+          id: 'comm_blank_subject',
+          recipientEmail: 'ada@example.com',
+          recipientName: 'Ada',
+          body: 'blank-body',
+          subject: '',
+        },
+        {
+          id: 'comm_done',
+          recipientEmail: adaErased,
+          recipientName: REDACTED_NAME,
+          body: 'keep-body',
+          subject: 'keep-subject',
+        },
+        {
+          id: 'comm_grace',
+          recipientEmail: 'grace@example.com',
+          recipientName: 'Grace',
+          body: 'other',
+          subject: 'Hi',
+        },
+      ],
+      volunteerProfiles: [
+        makeVolunteerProfile({ id: 'vp_ada' }),
+        makeVolunteerProfile({ id: 'vp_second' }),
+        makeVolunteerProfile({
+          id: 'vp_done',
+          name: REDACTED_NAME,
+          email: volunteerErasedAlias('ada@example.com', 'vp_done'),
+          emailNormalized: volunteerErasedAlias('ada@example.com', 'vp_done'),
+          phone: null,
+          interests: [],
+          availability: '',
+          skills: '',
+          otherHelp: '',
+          internalNotes: '',
+          status: 'WITHDRAWN',
+          statusUpdatedAt: null,
+          statusUpdatedById: null,
+        }),
+        makeVolunteerProfile({
+          id: 'vp_grace',
+          email: 'grace@example.com',
+          emailNormalized: 'grace@example.com',
+          name: 'Grace Hopper',
+        }),
+      ],
+      volunteerBenefitGrants: [
+        makeVolunteerGrant({ id: 'grant_ada', profileId: 'vp_ada' }),
+        makeVolunteerGrant({ id: 'grant_second', profileId: 'vp_second' }),
+        makeVolunteerGrant({
+          id: 'grant_on_done',
+          profileId: 'vp_done',
+          labelSnapshot: 'still visible',
+          conditionsSnapshot: 'still visible too',
+          status: 'OFFERED',
+        }),
+        makeVolunteerGrant({
+          id: 'grant_redacted',
+          profileId: 'vp_ada',
+          labelSnapshot: REDACTED_VOLUNTEER_GRANT_TEXT,
+          conditionsSnapshot: REDACTED_VOLUNTEER_GRANT_TEXT,
+          status: 'PENDING',
+        }),
+        makeVolunteerGrant({
+          id: 'grant_grace',
+          profileId: 'vp_grace',
+          labelSnapshot: 'Grace shirt',
+          conditionsSnapshot: 'For Grace',
+        }),
+      ],
+    });
+    return { db, adaErased, mixedCaseErased };
+  }
+
+  it('redacts a mixed subject to today\'s payloads and is silent on the second pass', async () => {
+    const { db, adaErased, mixedCaseErased } = mixedDb();
+    const workErased = anonymizeEmail('work@other.com');
+    const guestErased = anonymizeEmail('guest@example.com');
+    const speakerErased = anonymizeEmail('speaker@example.com');
+    const financeErased = anonymizeEmail('finance@corp.com');
+    const adaAlias = volunteerErasedAlias('ada@example.com', 'vp_ada');
+    const secondAlias = volunteerErasedAlias('ada@example.com', 'vp_second');
+    const doneAlias = volunteerErasedAlias('ada@example.com', 'vp_done');
+
+    const result = await eraseDataSubject(db, ERASE_INPUT);
+
+    expect(result).toMatchObject({
+      status: 'COMPLETED',
+      alreadyErased: false,
+      registrationsUpdated: 3,
+      scholarshipApplicationsUpdated: 2,
+      virtualRegistrationsUpdated: 2,
+      ticketOrdersUpdated: 4,
+      groupSeatsUpdated: 2,
+      cfpSubmissionsUpdated: 2,
+      speakerCommsUpdated: 3,
+      volunteerProfilesUpdated: 2,
+      volunteerBenefitGrantsUpdated: 3,
+      anonymizedEmail: adaErased,
+    });
+    expect(db._state.requests[0]?.notes).toBe(
+      'Erasure completed: anonymized 3 registration(s), 2 scholarship app(s), 2 virtual reg(s), 4 order(s), 2 CFP submission(s), 2 volunteer profile(s), 3 volunteer benefit grant(s).'
+    );
+
+    const byId = (rows: Array<Record<string, unknown>>, id: string) => {
+      const row = rows.find((item) => item.id === id);
+      expect(row, id).toBeTruthy();
+      return row!;
+    };
+
+    const regAda = byId(db._state.registrations, 'reg_ada');
+    expect(regAda).toMatchObject({
+      firstName: REDACTED_NAME,
+      lastName: REDACTED_NAME,
+      email: adaErased,
+      phone: null,
+      emailVerifyTokenHash: null,
+      phoneVerifyCodeHash: null,
+      transferTokenHash: null,
+      organization: 'Analytical Engines',
+      paidAmountCents: 10000,
+      status: 'CONFIRMED',
+      qrCode: 'qr_1',
+    });
+    expect(
+      (regAda.answers as Array<{ value: unknown }>).map((answer) => answer.value)
+    ).toEqual(['[redacted]']);
+    const regCase = byId(db._state.registrations, 'reg_case');
+    expect(regCase.email).toBe(adaErased);
+    expect(regCase.firstName).toBe(REDACTED_NAME);
+    expect(
+      (regCase.answers as Array<{ value: unknown }>).map((answer) => answer.value)
+    ).toEqual(['[redacted]']);
+    const regWork = byId(db._state.registrations, 'reg_work');
+    expect(regWork).toMatchObject({
+      firstName: REDACTED_NAME,
+      lastName: REDACTED_NAME,
+      email: workErased,
+      phone: null,
+    });
+    expect(
+      (regWork.answers as Array<{ value: unknown }>).map((answer) => answer.value)
+    ).toEqual(['[redacted]']);
+    const regDone = byId(db._state.registrations, 'reg_done');
+    expect(regDone).toMatchObject({
+      email: adaErased,
+      organization: 'Keep Done Org',
+    });
+    expect(
+      (regDone.answers as Array<{ value: unknown }>).map((answer) => answer.value)
+    ).toEqual(['leave-me']);
+    const regGrace = byId(db._state.registrations, 'reg_grace');
+    expect(regGrace).toMatchObject({
+      firstName: 'Grace',
+      email: 'grace@example.com',
+      phone: '+15559999',
+    });
+    expect(
+      (regGrace.answers as Array<{ value: unknown }>).map((answer) => answer.value)
+    ).toEqual(['grace-secret']);
+
+    expect(byId(db._state.scholarships, 'sch_ada')).toMatchObject({
+      firstName: REDACTED_NAME,
+      lastName: REDACTED_NAME,
+      email: adaErased,
+      phone: null,
+      organization: null,
+      linkedinUrl: null,
+      xHandle: null,
+      referredBy: null,
+      categoryDetail: null,
+      careerSituation: '[redacted]',
+      whyAttending: '[redacted]',
+    });
+    expect(byId(db._state.scholarships, 'sch_mixed')).toMatchObject({
+      firstName: REDACTED_NAME,
+      lastName: REDACTED_NAME,
+      email: mixedCaseErased,
+      phone: null,
+      organization: null,
+      careerSituation: '[redacted]',
+    });
+    expect(byId(db._state.scholarships, 'sch_done')).toMatchObject({
+      email: adaErased,
+      organization: 'keep-org',
+      phone: null,
+    });
+    expect(byId(db._state.scholarships, 'sch_grace')).toMatchObject({
+      firstName: 'Grace',
+      email: 'grace@example.com',
+      organization: 'Navy',
+    });
+
+    expect(byId(db._state.virtuals, 'virt_ada')).toMatchObject({
+      firstName: REDACTED_NAME,
+      lastName: REDACTED_NAME,
+      email: adaErased,
+      organization: null,
+      registrationId: 'reg_ada',
+      eventId: 'evt_1',
+    });
+    expect(byId(db._state.virtuals, 'virt_linked')).toMatchObject({
+      firstName: REDACTED_NAME,
+      lastName: REDACTED_NAME,
+      email: workErased,
+      organization: null,
+      registrationId: 'reg_ada',
+    });
+    expect(byId(db._state.virtuals, 'virt_done')).toMatchObject({
+      email: adaErased,
+      organization: 'stay-org',
+    });
+    expect(byId(db._state.virtuals, 'virt_grace')).toMatchObject({
+      firstName: 'Grace',
+      email: 'grace@example.com',
+      organization: 'Navy',
+    });
+
+    expect(byId(db._state.orders, 'ord_company')).toMatchObject({
+      purchaserFirstName: REDACTED_NAME,
+      purchaserLastName: REDACTED_NAME,
+      purchaserEmail: adaErased,
+      billingCompany: REDACTED_NAME,
+      billingContactName: REDACTED_NAME,
+      billingEmail: adaErased,
+      billingAddress: '[redacted]',
+      taxId: null,
+      amountCents: 25000,
+      currency: 'usd',
+      paymentStatus: 'PAID',
+    });
+    expect(byId(db._state.orders, 'ord_blank_company')).toMatchObject({
+      purchaserEmail: adaErased,
+      billingEmail: adaErased,
+      billingCompany: '',
+      billingAddress: '[redacted]',
+      taxId: null,
+      amountCents: 100,
+    });
+    expect(byId(db._state.orders, 'ord_null_company')).toMatchObject({
+      purchaserEmail: adaErased,
+      billingEmail: adaErased,
+      billingCompany: null,
+      amountCents: 200,
+    });
+    expect(byId(db._state.orders, 'ord_split')).toMatchObject({
+      purchaserEmail: adaErased,
+      billingEmail: financeErased,
+      billingCompany: REDACTED_NAME,
+      billingContactName: REDACTED_NAME,
+      amountCents: 300,
+    });
+    expect(byId(db._state.orders, 'ord_done')).toMatchObject({
+      purchaserEmail: adaErased,
+      billingCompany: 'Already',
+      billingAddress: 'old address',
+      taxId: 'KEEP-TAX',
+      amountCents: 400,
+    });
+    expect(byId(db._state.orders, 'ord_grace')).toMatchObject({
+      purchaserEmail: 'grace@example.com',
+      purchaserFirstName: 'Grace',
+      billingCompany: 'Navy',
+      billingAddress: '5 Street',
+      taxId: 'TAX-G',
+      amountCents: 500,
+    });
+
+    expect(byId(db._state.seats, 'seat_ada')).toMatchObject({
+      inviteEmail: adaErased,
+      registrationId: 'reg_ada',
+      claimToken: 'claim_ada',
+    });
+    expect(byId(db._state.seats, 'seat_guest')).toMatchObject({
+      inviteEmail: guestErased,
+      claimToken: 'claim_guest',
+    });
+    expect(byId(db._state.seats, 'seat_null')).toMatchObject({
+      inviteEmail: null,
+      claimToken: 'claim_null',
+    });
+    expect(byId(db._state.seats, 'seat_done')).toMatchObject({
+      inviteEmail: adaErased,
+      claimToken: 'claim_done',
+    });
+    expect(byId(db._state.seats, 'seat_grace')).toMatchObject({
+      inviteEmail: 'grace@example.com',
+      claimToken: 'claim_grace',
+    });
+
+    expect(byId(db._state.cfps, 'cfp_ada')).toMatchObject({
+      firstName: REDACTED_NAME,
+      lastName: REDACTED_NAME,
+      email: adaErased,
+      bio: '[redacted]',
+      photoUrl: null,
+      organization: null,
+      jobTitle: null,
+      linkedinUrl: null,
+      xHandle: null,
+      youtubeUrl: null,
+      websiteUrl: null,
+      speakerNotes: null,
+      travelDetails: null,
+      avNeeds: null,
+      shirtSize: null,
+      eventId: 'evt_1',
+      clerkUserId: 'user_ada',
+    });
+    expect(byId(db._state.cfps, 'cfp_clerk')).toMatchObject({
+      firstName: REDACTED_NAME,
+      lastName: REDACTED_NAME,
+      email: speakerErased,
+      bio: '[redacted]',
+      photoUrl: null,
+      organization: null,
+      jobTitle: null,
+      clerkUserId: 'user_ada',
+    });
+    expect(byId(db._state.cfps, 'cfp_done')).toMatchObject({
+      email: adaErased,
+      bio: 'stay-bio',
+      photoUrl: 'http://stay',
+    });
+    expect(byId(db._state.cfps, 'cfp_grace')).toMatchObject({
+      firstName: 'Grace',
+      email: 'grace@example.com',
+      bio: 'navy',
+      clerkUserId: 'user_grace',
+    });
+
+    expect(byId(db._state.comms, 'comm_subject')).toMatchObject({
+      recipientName: REDACTED_NAME,
+      recipientEmail: adaErased,
+      body: '[redacted]',
+      subject: '[redacted]',
+    });
+    expect(byId(db._state.comms, 'comm_null_subject')).toMatchObject({
+      recipientName: REDACTED_NAME,
+      recipientEmail: adaErased,
+      body: '[redacted]',
+      subject: null,
+    });
+    expect(byId(db._state.comms, 'comm_blank_subject')).toMatchObject({
+      recipientName: REDACTED_NAME,
+      recipientEmail: adaErased,
+      body: '[redacted]',
+      subject: '',
+    });
+    expect(byId(db._state.comms, 'comm_done')).toMatchObject({
+      recipientEmail: adaErased,
+      body: 'keep-body',
+      subject: 'keep-subject',
+    });
+    expect(byId(db._state.comms, 'comm_grace')).toMatchObject({
+      recipientName: 'Grace',
+      recipientEmail: 'grace@example.com',
+      body: 'other',
+      subject: 'Hi',
+    });
+
+    expect(adaAlias).not.toBe(secondAlias);
+    expect(adaAlias).not.toBe(adaErased);
+    expect(byId(db._state.volunteerProfiles, 'vp_ada')).toMatchObject({
+      name: REDACTED_NAME,
+      email: adaAlias,
+      emailNormalized: adaAlias,
+      phone: null,
+      interests: [],
+      availability: '',
+      skills: '',
+      otherHelp: '',
+      internalNotes: '',
+      status: 'WITHDRAWN',
+      statusUpdatedAt: null,
+      statusUpdatedById: null,
+      eventId: 'evt_1',
+    });
+    expect(byId(db._state.volunteerProfiles, 'vp_second')).toMatchObject({
+      email: secondAlias,
+      emailNormalized: secondAlias,
+      name: REDACTED_NAME,
+      status: 'WITHDRAWN',
+    });
+    expect(byId(db._state.volunteerProfiles, 'vp_done')).toMatchObject({
+      email: doneAlias,
+      name: REDACTED_NAME,
+      status: 'WITHDRAWN',
+    });
+    expect(byId(db._state.volunteerProfiles, 'vp_grace')).toMatchObject({
+      email: 'grace@example.com',
+      name: 'Grace Hopper',
+      status: 'APPROVED',
+    });
+
+    expect(byId(db._state.volunteerGrants, 'grant_ada')).toMatchObject({
+      labelSnapshot: REDACTED_VOLUNTEER_GRANT_TEXT,
+      conditionsSnapshot: REDACTED_VOLUNTEER_GRANT_TEXT,
+      status: 'FULFILLED',
+      benefitKey: 'shirt',
+    });
+    expect(byId(db._state.volunteerGrants, 'grant_second')).toMatchObject({
+      labelSnapshot: REDACTED_VOLUNTEER_GRANT_TEXT,
+      conditionsSnapshot: REDACTED_VOLUNTEER_GRANT_TEXT,
+    });
+    expect(byId(db._state.volunteerGrants, 'grant_on_done')).toMatchObject({
+      labelSnapshot: REDACTED_VOLUNTEER_GRANT_TEXT,
+      conditionsSnapshot: REDACTED_VOLUNTEER_GRANT_TEXT,
+      status: 'OFFERED',
+    });
+    expect(byId(db._state.volunteerGrants, 'grant_redacted')).toMatchObject({
+      labelSnapshot: REDACTED_VOLUNTEER_GRANT_TEXT,
+      conditionsSnapshot: REDACTED_VOLUNTEER_GRANT_TEXT,
+      status: 'PENDING',
+    });
+    expect(byId(db._state.volunteerGrants, 'grant_grace')).toMatchObject({
+      labelSnapshot: 'Grace shirt',
+      conditionsSnapshot: 'For Grace',
+      profileId: 'vp_grace',
+    });
+
+    const persisted = cloneSubjectRows(db);
+    const second = await eraseDataSubject(db, ERASE_INPUT);
+    expect(second).toMatchObject({
+      status: 'COMPLETED',
+      alreadyErased: true,
+      registrationsUpdated: 0,
+      scholarshipApplicationsUpdated: 0,
+      virtualRegistrationsUpdated: 0,
+      ticketOrdersUpdated: 0,
+      groupSeatsUpdated: 0,
+      cfpSubmissionsUpdated: 0,
+      speakerCommsUpdated: 0,
+      volunteerProfilesUpdated: 0,
+      volunteerBenefitGrantsUpdated: 0,
+      anonymizedEmail: adaErased,
+    });
+    expect(subjectDataWriteCalls(db)).toBe(0);
+    expect(db._lastTx?.dataSubjectRequest.update.mock.calls).toHaveLength(1);
+    expect(db._lastTx?.auditLog.create.mock.calls).toHaveLength(1);
+    expect(cloneSubjectRows(db)).toEqual(persisted);
+    expect(String(db._state.requests[1]?.notes)).toMatch(/already anonymized/i);
+  });
+});
+
 function parseCsvLine(line: string): string[] {
   const fields: string[] = [];
   let i = 0;
