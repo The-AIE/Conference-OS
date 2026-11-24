@@ -461,12 +461,13 @@ function teamPath(eventSlug: string): string {
 /** Soft-remove one event membership and audit the attempt. */
 async function removeMembershipWithAudit(
   actor: SiteAdminActor,
-  input: { eventId: string; email: string },
+  input: { eventId: string; email: string; memberId?: string },
   extraDiff: Prisma.InputJsonObject = {}
 ): Promise<Awaited<ReturnType<typeof removeEventTeamMember>>> {
   const result = await removeEventTeamMember({
     eventId: input.eventId,
     email: input.email,
+    memberId: input.memberId,
     actorId: actor.actorId ?? "unknown",
   });
   if (!result.ok) return result;
@@ -694,9 +695,11 @@ export async function deletePersonAccessAction(input: {
   for (const membership of targets) {
     let result: Awaited<ReturnType<typeof removeEventTeamMember>>;
     try {
+      // By row id: the role this delete selected, never another person's row
+      // whose email differs only in letter case.
       result = await removeMembershipWithAudit(
         actor,
-        { eventId: membership.eventId, email: membership.email },
+        { eventId: membership.eventId, email: membership.email, memberId: membership.memberId },
         { source: "delete-person" }
       );
     } catch (error) {
@@ -728,8 +731,8 @@ export async function deletePersonAccessAction(input: {
     if (!result.ok) return stopped(`the ${membership.eventName} role`, result.error);
     touchedPaths.push(teamPath(result.event.slug));
     if (!result.removed) {
-      // Read as ACTIVE a moment ago but nothing changed (for example a row
-      // stored with different letter case): don't report it as removed.
+      // Read as ACTIVE a moment ago but no longer (another admin removed or
+      // changed it in between): don't report it as removed.
       return stopped(
         `the ${membership.eventName} role`,
         "it is still on the event team; remove it from the event's Team page."

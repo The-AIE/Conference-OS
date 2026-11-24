@@ -619,6 +619,15 @@ describe("delete a person from Users & roles", () => {
     role: "ADMIN",
   });
   const BOB_ROLE = activeMembership("evt_example_conf", "bob@example.com", "user_bob");
+  /** Ids of the rows the delete soft-removed, in order (it removes by row id). */
+  const removedIds = () => mocks.memberUpdateMany.mock.calls.map(([arg]) => arg.where.id);
+
+  beforeEach(() => {
+    // Delete removes by row id: the row lookup answers for the id it's given.
+    mocks.memberFindFirst.mockImplementation(async ({ where }: { where: { id?: string } }) =>
+      where.id ? { id: where.id, role: "ADMIN" } : { id: "mem_1", role: "REVIEWER" }
+    );
+  });
 
   it("requires the confirm step before reading or writing anything", async () => {
     const result = await actions.deletePersonAccessAction({ userId: "user_bob" });
@@ -695,10 +704,10 @@ describe("delete a person from Users & roles", () => {
     expect(mocks.getAccessAccount).toHaveBeenCalledWith("user_bob");
     expect(mocks.setUserSiteAdmin).toHaveBeenCalledWith("user_bob", false);
     expect(mocks.setUserMcpAdmin).toHaveBeenCalledWith("user_bob", false);
-    // Removed once, from the current database row, despite the duplicate.
+    // Removed once, by the current database row's id.
     expect(mocks.memberUpdateMany).toHaveBeenCalledTimes(1);
     expect(mocks.memberUpdateMany).toHaveBeenCalledWith({
-      where: { eventId: "evt_example_conf", email: "bob@example.com", status: "ACTIVE" },
+      where: { id: BOB_ROLE.memberId, status: "ACTIVE" },
       data: { status: "REMOVED" },
     });
     expect(auditActions()).toEqual([
@@ -806,11 +815,32 @@ describe("delete a person from Users & roles", () => {
     expect(mocks.getAccessAccount).not.toHaveBeenCalled();
     expect(mocks.setUserSiteAdmin).not.toHaveBeenCalled();
     expect(mocks.setUserMcpAdmin).not.toHaveBeenCalled();
-    expect(mocks.memberUpdateMany).toHaveBeenCalledWith({
-      where: { eventId: "evt_example_conf", email: "jennifer@example.or", status: "ACTIVE" },
-      data: { status: "REMOVED" },
-    });
+    expect(removedIds()).toEqual([
+      activeMembership("evt_example_conf", "jennifer@example.or", null).memberId,
+    ]);
     expect(auditActions()).toEqual(["EVENT_MEMBER_REMOVED"]);
+  });
+
+  it("removes the selected row by id, never another person's row whose email differs only in case", async () => {
+    // (eventId, email) is unique case-sensitively, so both rows can exist.
+    mocks.getAccessAccount.mockResolvedValue({
+      ...BOB,
+      verifiedPrimaryEmail: "bob@example.com",
+      role: null,
+      mcpAdmin: false,
+    });
+    const bobs = activeMembership("evt_example_conf", "Bob@example.com", "user_bob");
+    const carols = activeMembership("evt_example_conf", "bob@example.com", "user_carol");
+    mocks.listActiveAccessMemberships.mockResolvedValue([bobs, carols]);
+
+    const result = await actions.deletePersonAccessAction({ userId: "user_bob", confirmed: true });
+
+    expect(result).toMatchObject({ success: true });
+    expect(removedIds()).toEqual([bobs.memberId]);
+    expect(mocks.memberFindFirst).toHaveBeenCalledWith(
+      expect.objectContaining({ where: { id: bobs.memberId, eventId: "evt_example_conf", status: "ACTIVE" } })
+    );
+    expect(result.success && result.message).toMatch(/Left in place: the Event evt_example_conf role/);
   });
 
   it("changes nothing when an invitee accepted after the page loaded, and asks for a reload", async () => {
@@ -869,14 +899,10 @@ describe("delete a person from Users & roles", () => {
     expect(result.success && result.message).toMatch(
       /Left in place: the Event evt_e role addressed to bob@example\.com, which is linked to another account/
     );
-    const removed = mocks.memberUpdateMany.mock.calls.map(([arg]) => [
-      arg.where.eventId,
-      arg.where.email,
-    ]);
-    expect(removed).toEqual([
-      ["evt_a", "bob@example.com"],
-      ["evt_b", "bob@example.com"],
-      ["evt_c", "bob@example.com"],
+    expect(removedIds()).toEqual([
+      activeMembership("evt_a", "bob@example.com", "user_bob").memberId,
+      activeMembership("evt_b", "bob@example.com", "user_bob").memberId,
+      activeMembership("evt_c", "Bob@Example.com", null).memberId,
     ]);
     expect(auditActions()).toEqual([
       "EVENT_MEMBER_REMOVED",
@@ -930,13 +956,9 @@ describe("delete a person from Users & roles", () => {
     });
 
     expect(result).toMatchObject({ success: true });
-    const removed = mocks.memberUpdateMany.mock.calls.map(([arg]) => [
-      arg.where.eventId,
-      arg.where.email,
-    ]);
-    expect(removed).toEqual([
-      ["evt_a", "old@example.com"],
-      ["evt_c", "bob@new.example.com"],
+    expect(removedIds()).toEqual([
+      activeMembership("evt_a", "old@example.com", "user_bob").memberId,
+      activeMembership("evt_c", "bob@new.example.com", null).memberId,
     ]);
   });
 

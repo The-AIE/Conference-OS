@@ -94,11 +94,20 @@ export async function addEventTeamMember(params: {
   return { ok: true, id, changed, event, role };
 }
 
-/** Soft-remove (status REMOVED) an ACTIVE member of any role. */
+/**
+ * Soft-remove (status REMOVED) an ACTIVE member of any role.
+ *
+ * With `memberId`, exactly that row is removed. Without it, the row is found
+ * by its normalized email. Pass the id whenever the caller already chose a
+ * row: (eventId, email) is unique only case-sensitively, so an event can hold
+ * `Bob@example.com` and `bob@example.com` as two people's rows, and removing
+ * by normalized email would take the wrong one.
+ */
 export async function removeEventTeamMember(params: {
   eventId: string;
   email: string;
   actorId: string;
+  memberId?: string;
 }): Promise<
   | {
       ok: true;
@@ -112,17 +121,33 @@ export async function removeEventTeamMember(params: {
   const event = await findEvent(params.eventId);
   if (!event) return { ok: false, error: "Event not found" };
   const email = typeof params.email === "string" ? params.email : "";
-  const normalized = normalizeEmailAddress(email);
-  // Literal equality on the normalized address, never Prisma's ILIKE-backed
-  // case-insensitive filter.
-  const existing = normalized
-    ? await prisma.eventMember.findFirst({
-        where: { eventId: event.id, email: normalized, status: "ACTIVE" },
-        select: { id: true, role: true },
-      })
-    : null;
 
-  const { removed } = await softRemoveEventMember({ eventId: event.id, email });
+  let existing: { id: string; role: EventMemberRole } | null;
+  let removed: boolean;
+  if (params.memberId) {
+    existing = await prisma.eventMember.findFirst({
+      where: { id: params.memberId, eventId: event.id, status: "ACTIVE" },
+      select: { id: true, role: true },
+    });
+    const result = existing
+      ? await prisma.eventMember.updateMany({
+          where: { id: existing.id, status: "ACTIVE" },
+          data: { status: "REMOVED" },
+        })
+      : { count: 0 };
+    removed = result.count > 0;
+  } else {
+    const normalized = normalizeEmailAddress(email);
+    // Literal equality on the normalized address, never Prisma's ILIKE-backed
+    // case-insensitive filter.
+    existing = normalized
+      ? await prisma.eventMember.findFirst({
+          where: { eventId: event.id, email: normalized, status: "ACTIVE" },
+          select: { id: true, role: true },
+        })
+      : null;
+    ({ removed } = await softRemoveEventMember({ eventId: event.id, email }));
+  }
 
   if (removed) {
     await recordActivity({
