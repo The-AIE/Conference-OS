@@ -458,6 +458,27 @@ describe("metadata writes preserve every other publicMetadata key", () => {
     expect(clerk.users[0].publicMetadata).toEqual({ role: "admin", theme: "dark" });
     expect(clerk.replaceUserMetadata).not.toHaveBeenCalled();
   });
+
+  it("reports whether MCP was on, and writes nothing when turning off a flag that is already off", async () => {
+    clerk.users = [
+      fakeUser(1, { publicMetadata: { mcpAdmin: true } }),
+      fakeUser(2, { publicMetadata: { role: "checkin" } }),
+    ];
+
+    await expect(setUserMcpAdmin("user_00001", false)).resolves.toMatchObject({
+      ok: true,
+      previousMcpAdmin: true,
+      account: { mcpAdmin: false },
+    });
+    clerk.updateUserMetadata.mockClear();
+
+    await expect(setUserMcpAdmin("user_00002", false)).resolves.toMatchObject({
+      ok: true,
+      previousMcpAdmin: false,
+      account: { mcpAdmin: false, role: "checkin" },
+    });
+    expect(clerk.updateUserMetadata).not.toHaveBeenCalled();
+  });
 });
 
 describe("account lookups", () => {

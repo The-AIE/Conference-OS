@@ -50,7 +50,13 @@ type ClerkUserShape = {
 };
 
 export type AccessAccountWriteResult =
-  | { ok: true; account: AccessAccount; previousRole: string | null }
+  | {
+      ok: true;
+      account: AccessAccount;
+      previousRole: string | null;
+      /** setUserMcpAdmin only: whether MCP access was on just before this call. */
+      previousMcpAdmin?: boolean;
+    }
   | { ok: false; error: string };
 
 /** Clerk accepts up to 100 ids or emails per list filter. */
@@ -309,13 +315,20 @@ export async function setUserMcpAdmin(
 
   try {
     const clerk = clerkClient();
+    // Read first, as setUserSiteAdmin does, so callers audit and report only
+    // a real change; turning off a flag that is already off writes nothing.
+    const before = toAccessAccount(await clerk.users.getUser(userId));
+    const previousMcpAdmin = before.mcpAdmin === true;
+    if (!enabled && !previousMcpAdmin) {
+      return { ok: true, account: before, previousRole: before.role, previousMcpAdmin };
+    }
     // Merge-only update: set true, or null to remove (Clerk treats null as delete).
     // Other publicMetadata keys (role, etc.) are preserved.
     const updated = await clerk.users.updateUserMetadata(userId, {
       publicMetadata: enabled ? { mcpAdmin: true } : { mcpAdmin: null },
     });
     const account = toAccessAccount(updated);
-    return { ok: true, account, previousRole: account.role };
+    return { ok: true, account, previousRole: account.role, previousMcpAdmin };
   } catch (err) {
     const message =
       err instanceof Error ? err.message : "Failed to update mcpAdmin flag";

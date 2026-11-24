@@ -537,6 +537,16 @@ function accountRow(account: AccessAccount): AccessPersonRow {
 }
 
 /**
+ * The key an event membership is grouped by: its normalized email, or the
+ * trimmed raw value when it isn't a well-formed address. Anything that has to
+ * find the same rows the page shows (deleting an invitation-only row) uses
+ * this, so the two can't drift.
+ */
+export function accessEmailKey(email: string): string {
+  return normalizeEmailAddress(email) ?? email.trim();
+}
+
+/**
  * One row per person: every account passed in, plus every membership placed
  * on its account (by userId, then by unique verified primary email) or on an
  * invitation row keyed by normalized email.
@@ -565,8 +575,7 @@ export function groupAccess(
   }
 
   for (const membership of memberships) {
-    const normalizedEmail =
-      normalizeEmailAddress(membership.email) ?? membership.email.trim();
+    const normalizedEmail = accessEmailKey(membership.email);
     let row: AccessPersonRow | undefined;
 
     if (membership.userId) {

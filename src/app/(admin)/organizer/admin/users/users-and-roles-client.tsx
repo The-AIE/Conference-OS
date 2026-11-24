@@ -117,10 +117,13 @@ export function UsersAndRolesClient({
       if (!result.success) {
         setError(result.error);
         // A delete can stop part way after removing some access; show what
-        // is left rather than the stale row and confirm panel.
+        // is left rather than the stale row and confirm panel. The delete's
+        // message is the only record of what was removed, so it stays even
+        // if that refresh search fails.
         if (options.refreshOnFailure) {
           setPending(null);
           if (searchedFor) await runSearch(searchedFor);
+          setError(result.error);
           startRefresh(() => router.refresh());
         }
         return false;
@@ -212,10 +215,11 @@ export function UsersAndRolesClient({
               () =>
                 deletePersonAccessAction({
                   userId: row.userId,
-                  memberships: row.memberships.map((membership) => ({
-                    eventId: membership.eventId,
-                    email: membership.email,
-                  })),
+                  // Only an invitation-only row is identified by its emails;
+                  // an account's roles are read on the server.
+                  emails: row.userId
+                    ? undefined
+                    : [...new Set(row.memberships.map((membership) => membership.email))],
                   confirmed: true,
                 }),
               { refreshOnFailure: true }

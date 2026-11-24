@@ -87,4 +87,83 @@ describe("Users & roles delete", () => {
     expect(screen.queryByRole("button", { name: "Delete access" })).toBeNull();
     expect(mocks.refresh).toHaveBeenCalled();
   });
+
+  it("keeps the record of what was removed when the refresh search fails", async () => {
+    mocks.searchAccessAction
+      .mockResolvedValueOnce({ success: true, rows: [pat()] })
+      .mockRejectedValueOnce(new Error("network"));
+    mocks.deletePersonAccessAction.mockResolvedValue({
+      success: false,
+      error: "Couldn't remove the Example role for Pat Example: the database write failed. Already removed: site admin, MCP access. Try again.",
+    });
+
+    render(
+      createElement(UsersAndRolesClient, {
+        currentUserId: "user_admin",
+        rows: [],
+        events: [],
+        accountsScanned: 10,
+      })
+    );
+    fireEvent.change(screen.getByLabelText("Search by email or name"), {
+      target: { value: "pat" },
+    });
+    fireEvent.click(screen.getByRole("button", { name: "Find" }));
+    fireEvent.click(await screen.findByRole("button", { name: "Delete Pat Example from Users & roles" }));
+    fireEvent.click(screen.getByRole("button", { name: "Delete access" }));
+
+    await waitFor(() => expect(mocks.searchAccessAction).toHaveBeenCalledTimes(2));
+    expect(await screen.findByText(/Already removed: site admin, MCP access/)).toBeTruthy();
+    expect(screen.queryByText("Search failed. Try again.")).toBeNull();
+  });
+
+  it("sends only the account id for an account, and only the emails for an invitation", async () => {
+    const invite: AccessPersonRow = {
+      ...pat(),
+      key: "email:jo@example.org",
+      userId: null,
+      name: null,
+      email: "jo@example.org",
+      hasAccount: false,
+      siteAdmin: false,
+      siteRole: null,
+      mcpAdmin: false,
+      memberships: [
+        { memberId: "m1", eventId: "evt_a", eventName: "A", eventSlug: "a", email: "jo@example.org", userId: null, role: "ADMIN" },
+        { memberId: "m2", eventId: "evt_b", eventName: "B", eventSlug: "b", email: "jo@example.org", userId: null, role: "ADMIN" },
+      ],
+    };
+    mocks.searchAccessAction.mockResolvedValue({ success: true, rows: [pat(), invite] });
+    mocks.deletePersonAccessAction.mockResolvedValue({ success: true, message: "Deleted." });
+
+    render(
+      createElement(UsersAndRolesClient, {
+        currentUserId: "user_admin",
+        rows: [],
+        events: [],
+        accountsScanned: 10,
+      })
+    );
+    fireEvent.change(screen.getByLabelText("Search by email or name"), {
+      target: { value: "example" },
+    });
+    fireEvent.click(screen.getByRole("button", { name: "Find" }));
+    fireEvent.click(await screen.findByRole("button", { name: "Delete Pat Example from Users & roles" }));
+    fireEvent.click(screen.getByRole("button", { name: "Delete access" }));
+    await waitFor(() => expect(mocks.deletePersonAccessAction).toHaveBeenCalledTimes(1));
+    expect(mocks.deletePersonAccessAction).toHaveBeenLastCalledWith({
+      userId: "user_pat",
+      emails: undefined,
+      confirmed: true,
+    });
+
+    fireEvent.click(await screen.findByRole("button", { name: "Delete jo@example.org from Users & roles" }));
+    fireEvent.click(screen.getByRole("button", { name: "Delete access" }));
+    await waitFor(() => expect(mocks.deletePersonAccessAction).toHaveBeenCalledTimes(2));
+    expect(mocks.deletePersonAccessAction).toHaveBeenLastCalledWith({
+      userId: null,
+      emails: ["jo@example.org"],
+      confirmed: true,
+    });
+  });
 });

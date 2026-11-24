@@ -30,6 +30,7 @@ import {
 } from "@/lib/mcp-admin-users";
 import {
   ACCESS_EVENT_ROLE_LABELS,
+  accessEmailKey,
   SITE_ADMIN_ROLE,
   isAccessEventRole,
   lastSiteAdminRevocationError,
@@ -134,7 +135,7 @@ async function grantSiteAdmin(
   source: string
 ): Promise<UsersAndRolesResult> {
   const result = await setUserSiteAdmin(userId, true);
-  if (!result.ok) return failure(result.error);
+  if (!result.ok) return failure(`${accountWriteFailed("site admin grant", result.error)} Try again.`);
   await writeAudit(actor, "SITE_ADMIN_GRANTED", "clerk_user", userId, {
     role: SITE_ADMIN_ROLE,
     previousRole: result.previousRole,
@@ -316,7 +317,7 @@ export async function setSiteAdminAction(input: {
   if (guardError) return failure(guardError);
 
   const result = await revokeSiteAdminWithAudit(actor, userId);
-  if (!result.ok) return failure(result.error);
+  if (!result.ok) return failure(`${accountWriteFailed("site admin revoke", result.error)} Try again.`);
   afterWrite();
   const label = accountLabel(result.account, userId);
   return {
@@ -367,7 +368,7 @@ export async function setMcpAccessAction(input: {
   }
 
   const result = await setUserMcpAdmin(userId, input.enabled);
-  if (!result.ok) return failure(result.error);
+  if (!result.ok) return failure(`${accountWriteFailed("MCP toggle", result.error)} Try again.`);
   await writeAudit(
     actor,
     input.enabled ? "MCP_ADMIN_ENABLED" : "MCP_ADMIN_DISABLED",
@@ -486,76 +487,85 @@ async function removeMembershipWithAudit(
   return result;
 }
 
-/** Cap on invitations one delete of an invitation-only row may name. */
-const DELETE_MEMBERSHIP_LIMIT = 200;
+/**
+ * A Clerk write failed. The provider's message goes to the log, never to the
+ * page (AGENTS.md: never return raw err.message).
+ */
+function accountWriteFailed(context: string, detail: string): string {
+  logError(`Users & roles ${context} failed`, new Error(detail), { scope: "users-and-roles" });
+  return "The account service didn't accept the change.";
+}
 
-type DeleteMembershipInput = { eventId: string; email: string };
+/** Cap on addresses one delete of an invitation-only row may name. */
+const DELETE_EMAIL_LIMIT = 50;
 
 /**
- * The emails an invitation-only row (no account) was shown with. Only their
- * addresses matter; which roles to remove is read from the database.
+ * The addresses an invitation-only row (no account) was shown with, as the
+ * keys the page groups by. Which roles to remove is read from the database.
  */
 function parseInvitationEmails(value: unknown): Set<string> | null {
-  if (!Array.isArray(value) || value.length > DELETE_MEMBERSHIP_LIMIT) return null;
-  const emails = new Set<string>();
+  if (!Array.isArray(value) || value.length > DELETE_EMAIL_LIMIT) return null;
+  const keys = new Set<string>();
   for (const item of value) {
-    const email = (item as { email?: unknown } | null)?.email;
-    if (typeof email !== "string" || email.trim().length === 0) return null;
-    emails.add(invitationKey(email));
+    if (typeof item !== "string" || item.trim().length === 0) return null;
+    keys.add(accessEmailKey(item));
   }
-  return emails;
+  return keys;
 }
 
-/** The key Users & roles groups an invitation-only row by (see groupAccess). */
-function invitationKey(email: string): string {
-  return normalizeEmailAddress(email) ?? email.trim();
-}
+type DeleteMemberships =
+  | { ok: true; targets: AccessMembership[]; linkedElsewhere: AccessMembership[] }
+  | { ok: false; error: string };
 
 /**
  * The event roles to remove, read from the database rather than trusted from
  * the page, so a role granted after the page loaded is removed too.
  *
- * For an account, that is every ACTIVE membership that gives it access, the
- * same match `getEventMemberAccess` uses: its user id, or its verified
- * primary email (whatever user id the row carries). Rows on that email count
- * only when no other account has verified the same address; otherwise the
- * page shows them on their own row and deleting this account must not touch
- * them, so they are reported instead.
+ * For an account: rows carrying its user id, plus unlinked rows addressed to
+ * its verified primary email. That is the rule the page groups by
+ * (groupAccess) and the rule getEventMemberAccess grants on. A row on that
+ * email already linked to a different account is shown on that account's
+ * row, so it is reported, never removed.
  *
- * For an invitation-only row, it is the invitations (no user id) addressed to
- * the emails that row was shown with.
+ * For an invitation-only row: the unlinked rows addressed to the emails it
+ * was shown with. If any of them was linked to an account since the page
+ * loaded (the invitee signed in), nothing is removed and the admin is asked
+ * to reload, rather than reporting a delete that left the role in place.
+ *
+ * Every ACTIVE membership is read and matched in code because this page
+ * never uses Prisma's case-insensitive filter (ILIKE treats `_` and `%` as
+ * wildcards; see access-directory.ts), and rows stored in another letter case
+ * must still match. The page itself reads the same list on every render.
  */
 async function currentDeleteMemberships(
   userId: string | null,
   account: AccessAccount | null,
-  invitationEmails: Set<string>
-): Promise<{ targets: AccessMembership[]; sharedEmail: string | null }> {
-  let ownEmail: string | null = null;
-  let sharedEmail: string | null = null;
-  if (userId !== null) {
-    const verified = normalizeEmailAddress(account?.verifiedPrimaryEmail ?? null);
-    if (verified) {
-      const owners = await findUserIdsWithVerifiedEmail(verified);
-      if (owners.length === 1 && owners[0] === userId) ownEmail = verified;
-      else sharedEmail = verified;
-    }
-  }
-
+  invitationKeys: Set<string>
+): Promise<DeleteMemberships> {
+  const ownEmail = userId !== null ? normalizeEmailAddress(account?.verifiedPrimaryEmail ?? null) : null;
   const targets: AccessMembership[] = [];
-  let sharedEmailRoles = false;
+  const linkedElsewhere: AccessMembership[] = [];
+  const acceptedSinceLoad: AccessMembership[] = [];
   for (const membership of await listActiveAccessMemberships()) {
-    const email = normalizeEmailAddress(membership.email);
-    let theirs: boolean;
+    const key = accessEmailKey(membership.email);
     if (userId !== null) {
-      theirs = membership.userId === userId || (ownEmail !== null && email === ownEmail);
-      if (!theirs && sharedEmail !== null && email === sharedEmail) sharedEmailRoles = true;
-    } else {
-      theirs =
-        membership.userId === null && invitationEmails.has(invitationKey(membership.email));
+      if (membership.userId === userId) targets.push(membership);
+      else if (ownEmail !== null && key === ownEmail) {
+        if (membership.userId === null) targets.push(membership);
+        else linkedElsewhere.push(membership);
+      }
+    } else if (invitationKeys.has(key)) {
+      if (membership.userId === null) targets.push(membership);
+      else acceptedSinceLoad.push(membership);
     }
-    if (theirs) targets.push(membership);
   }
-  return { targets, sharedEmail: sharedEmailRoles ? sharedEmail : null };
+  if (acceptedSinceLoad.length > 0) {
+    return {
+      ok: false,
+      error: `${acceptedSinceLoad[0].email} signed in and accepted the invitation after this page loaded, so nothing was changed. Reload and delete them from their account's row.`,
+    };
+  }
+  return { ok: true, targets, linkedElsewhere };
 }
 
 function pluralize(count: number, one: string, many: string): string {
@@ -576,7 +586,8 @@ function pluralize(count: number, one: string, many: string): string {
  */
 export async function deletePersonAccessAction(input: {
   userId?: string | null;
-  memberships?: DeleteMembershipInput[];
+  /** Only for an invitation-only row: the addresses it was shown with. */
+  emails?: string[];
   confirmed?: boolean;
 }): Promise<UsersAndRolesResult> {
   const actor = await authorizeSiteAdmin();
@@ -588,13 +599,13 @@ export async function deletePersonAccessAction(input: {
     return failure("Choose a person first.");
   }
   const userId = rawUserId;
-  // An account's roles are found from its user id and email; the submitted
-  // list only identifies an invitation-only row.
-  let invitationEmails = new Set<string>();
+  // An account's roles are found from its user id and verified email; the
+  // emails identify only an invitation-only row.
+  let invitationKeys = new Set<string>();
   if (!userId) {
-    const parsed = parseInvitationEmails(input.memberships);
+    const parsed = parseInvitationEmails(input.emails);
     if (!parsed || parsed.size === 0) return failure("Choose a person first.");
-    invitationEmails = parsed;
+    invitationKeys = parsed;
   }
 
   if (userId && actor.actorId === userId) {
@@ -619,44 +630,25 @@ export async function deletePersonAccessAction(input: {
     if (guardError) return failure(guardError);
   }
 
-  let targets: AccessMembership[];
-  let sharedEmail: string | null;
+  let found: DeleteMemberships;
   try {
-    ({ targets, sharedEmail } = await currentDeleteMemberships(
-      userId,
-      account,
-      invitationEmails
-    ));
+    found = await currentDeleteMemberships(userId, account, invitationKeys);
   } catch (error) {
     logError("Users & roles delete membership read failed", error, {
       scope: "users-and-roles",
     });
     return failure("Couldn't read their event roles, so nothing was changed. Try again.");
   }
+  if (!found.ok) return failure(found.error);
+  const { targets, linkedElsewhere } = found;
 
-  const who = accountLabel(account, targets[0]?.email ?? [...invitationEmails][0] ?? userId ?? "this person");
+  const who = accountLabel(account, targets[0]?.email ?? [...invitationKeys][0] ?? userId ?? "this person");
   const done: string[] = [];
   const touchedPaths: string[] = [];
-  // True once MCP has been cleared, even when no read showed it on: that
-  // write can still have removed a grant, so it counts as a change.
-  let mcpCleared = false;
-  // MCP state can change while the admin-count scan runs, so the newest
-  // account state we hold wins, and MCP is turned off unconditionally below.
-  let mcpWasOn = account?.mcpAdmin === true;
-  const stopped = (
-    what: string,
-    error: string,
-    completedOverride?: string[]
-  ): UsersAndRolesResult => {
-    if (done.length > 0 || mcpCleared) afterWrite(touchedPaths);
-    // A precautionary MCP clear (no read showed it on) still belongs in the
-    // list: it may have removed a late grant. Don't call it a revocation.
-    const base = completedOverride ?? done;
-    const completed = mcpCleared && !mcpWasOn ? [...base, "MCP access (cleared)"] : base;
+  const stopped = (what: string, error: string, completed: string[] = done): UsersAndRolesResult => {
+    if (done.length > 0) afterWrite(touchedPaths);
     const already =
-      completed.length > 0
-        ? ` Already removed: ${completed.join(", ")}.`
-        : " Nothing was changed.";
+      completed.length > 0 ? ` Already removed: ${completed.join(", ")}.` : " Nothing was changed.";
     return failure(`Couldn't remove ${what} for ${who}: ${error}${already} Try again.`);
   };
 
@@ -665,31 +657,29 @@ export async function deletePersonAccessAction(input: {
     const result = await revokeSiteAdminWithAudit(actor, account.id, {
       source: "delete-person",
     });
-    if (!result.ok) return stopped("site admin", result.error);
+    if (!result.ok) return stopped("site admin", accountWriteFailed("delete: site admin revoke", result.error));
     siteAdminRevoked = result.revoked;
     if (result.revoked) done.push("site admin");
-    mcpWasOn = mcpWasOn || result.account.mcpAdmin;
   }
 
+  let mcpRevoked = false;
   if (account) {
-    // Idempotent: clearing an absent flag is a no-op, so a grant that landed
-    // after our last read is still removed rather than silently left on.
+    // setUserMcpAdmin reads the flag first and writes only when it is on, so
+    // the audit and the report cover real changes only.
     const result = await setUserMcpAdmin(account.id, false);
-    if (!result.ok) return stopped("MCP access", result.error);
-    mcpCleared = true;
-    // Every write is audited (docs/MCP-RBAC.md). previouslyKnownOn says
-    // whether any read showed MCP on, so an already-off account's entry
-    // reads as a precautionary clear rather than a revocation.
-    await writeAudit(actor, "MCP_ADMIN_DISABLED", "clerk_user", account.id, {
-      mcpAdmin: false,
-      previouslyKnownOn: mcpWasOn,
-      targetEmail: result.account.email,
-      source: "delete-person",
-    });
-    if (mcpWasOn) done.push("MCP access");
-    // The MCP write returns the account's current metadata. A site-admin
-    // grant that landed after our read shows here; stop rather than report
-    // a deletion that left them a site admin, and don't list site admin as
+    if (!result.ok) return stopped("MCP access", accountWriteFailed("delete: MCP revoke", result.error));
+    if (result.previousMcpAdmin) {
+      mcpRevoked = true;
+      done.push("MCP access");
+      await writeAudit(actor, "MCP_ADMIN_DISABLED", "clerk_user", account.id, {
+        mcpAdmin: false,
+        targetEmail: result.account.email,
+        source: "delete-person",
+      });
+    }
+    // The MCP call returns the account's current metadata. A site-admin grant
+    // that landed after our read shows here; stop rather than report a
+    // deletion that left them a site admin, and don't list site admin as
     // removed when it is back.
     if (result.account.role === SITE_ADMIN_ROLE) {
       return stopped(
@@ -713,8 +703,9 @@ export async function deletePersonAccessAction(input: {
       logError("Users & roles delete membership failed", error, {
         scope: "users-and-roles",
       });
-      // The soft-remove may have committed before the error. Check, so the
-      // report and the audit match what actually happened.
+      // The soft-remove may have committed before the error (for example in
+      // the activity write that follows it). If it did, record it and carry
+      // on with the remaining roles; only a write that didn't land stops.
       const after = await prisma.eventMember
         .findUnique({ where: { id: membership.memberId }, select: { status: true } })
         .catch(() => null);
@@ -728,7 +719,9 @@ export async function deletePersonAccessAction(input: {
           removed: true,
           source: "delete-person",
         });
+        removedRoles += 1;
         done.push(`${membership.eventName} role`);
+        continue;
       }
       return stopped(`the ${membership.eventName} role`, "the database write failed.");
     }
@@ -747,20 +740,27 @@ export async function deletePersonAccessAction(input: {
   }
 
   afterWrite(touchedPaths);
-  const sharedNote = sharedEmail
-    ? ` Event roles addressed to ${sharedEmail} were left in place because another account has verified the same email; remove those from each event's Team page.`
-    : "";
+  const leftNote =
+    linkedElsewhere.length > 0
+      ? ` Left in place: ${linkedElsewhere
+          .map((membership) => `the ${membership.eventName} role`)
+          .join(", ")} addressed to ${linkedElsewhere[0].email}, which ${
+          linkedElsewhere.length === 1 ? "is" : "are"
+        } linked to another account; remove ${
+          linkedElsewhere.length === 1 ? "it" : "them"
+        } from the event's Team page if ${linkedElsewhere.length === 1 ? "it" : "they"} should go.`
+      : "";
   if (done.length === 0) {
-    return { success: true, message: `${who} had no access left to remove.${sharedNote}` };
+    return { success: true, message: `${who} had no access left to remove.${leftNote}` };
   }
 
   const parts: string[] = [];
   if (siteAdminRevoked) parts.push("site admin");
-  if (mcpWasOn) parts.push("MCP access");
+  if (mcpRevoked) parts.push("MCP access");
   if (removedRoles > 0) parts.push(pluralize(removedRoles, "event role", "event roles"));
   return {
     success: true,
-    message: `Deleted ${who} from Users & roles (removed ${parts.join(", ")}). Their sign-in account was not deleted.${sharedNote}`,
+    message: `Deleted ${who} from Users & roles (removed ${parts.join(", ")}). Their sign-in account was not deleted.${leftNote}`,
   };
 }
 
