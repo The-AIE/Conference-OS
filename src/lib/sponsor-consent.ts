@@ -121,6 +121,20 @@ export function isActiveSponsorConsent(
  * Among consent rows for one subject, pick the chronologically latest by
  * grantedAt then createdAt. Used to determine current state.
  */
+/**
+ * The time stamped on a new consent row. Rows are ordered by it
+ * (pickLatestConsentRow), so it is taken when the row is written, which in
+ * every locked path is after the attendee's lock is held: the column default
+ * would be the transaction's start, and a write that waited on the lock
+ * would then look older than one written while it waited (Codex
+ * r4686000825). Writers on different app instances still rely on their
+ * clocks agreeing to within the time between two of one attendee's choices.
+ */
+function consentRowTime(): { grantedAt: Date; createdAt: Date } {
+  const at = new Date();
+  return { grantedAt: at, createdAt: at };
+}
+
 export function pickLatestConsentRow<
   T extends { grantedAt: Date; createdAt?: Date },
 >(rows: T[]): T | null {
@@ -287,6 +301,7 @@ export async function recordBadgeScanSharingChoice(
       clerkUserId: input.clerkUserId ?? null,
       attendeeEmail: email,
       purpose: BADGE_SCAN_SHARING_PURPOSE,
+      ...consentRowTime(),
       consentText: buildBadgeScanDisclosureText(input.eventName),
       consentVersion: BADGE_SCAN_DISCLOSURE_VERSION,
       granted: input.sharing === true,
@@ -343,6 +358,7 @@ export async function recordSponsorDataSharingConsent(
       clerkUserId: input.clerkUserId ?? null,
       attendeeEmail: email,
       purpose: SPONSOR_DATA_SHARING_PURPOSE,
+      ...consentRowTime(),
       consentText,
       consentVersion,
       granted: input.granted === true,

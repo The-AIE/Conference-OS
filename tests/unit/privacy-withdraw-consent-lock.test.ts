@@ -363,13 +363,33 @@ describe("setBadgeScanSharingAction", () => {
     expect(mocks.rootConsentCreate).not.toHaveBeenCalled();
   });
 
-  it("turns it back on only for the registration under the signed-in email, without a lock", async () => {
-    await expect(setBadgeScanSharingAction("example", true)).resolves.toEqual({ success: true });
-    expect(mocks.transaction).not.toHaveBeenCalled();
-    expect(mocks.rootConsentCreate.mock.calls[0][0].data).toMatchObject({
+  it("turns it back on only for the registration under the signed-in email, under this attendee's lock", async () => {
+    // Codex r4686000825: an unlocked turn-on could be written while an
+    // opt-out waited on the lock and then look newer than that opt-out. Both
+    // directions now take the lock, and the row is stamped once it is held.
+    vi.useFakeTimers({ toFake: ["Date"] });
+    const lockedAt = new Date("2026-11-24T12:00:05Z");
+    try {
+      vi.setSystemTime(new Date("2026-11-24T12:00:00Z"));
+      mocks.txExecuteRaw.mockImplementation(async () => {
+        vi.setSystemTime(lockedAt); // the lock is granted five seconds later
+        return 1;
+      });
+      await expect(setBadgeScanSharingAction("example", true)).resolves.toEqual({ success: true });
+    } finally {
+      vi.useRealTimers();
+    }
+    expect(mocks.transaction).toHaveBeenCalledTimes(1);
+    expect(mocks.rootConsentCreate).not.toHaveBeenCalled();
+    expect(mocks.txExecuteRaw.mock.invocationCallOrder[0]).toBeLessThan(
+      mocks.txConsentCreate.mock.invocationCallOrder[0]
+    );
+    expect(mocks.txConsentCreate.mock.calls[0][0].data).toMatchObject({
       purpose: "sponsor_badge_scan",
       granted: true,
       attendeeEmail: "ada@example.com",
+      grantedAt: lockedAt,
+      createdAt: lockedAt,
     });
 
     // Linked only to the account, under another email: refused.
@@ -387,6 +407,7 @@ describe("setBadgeScanSharingAction", () => {
     const refused = await setBadgeScanSharingAction("example", true);
     expect(refused.success).toBe(false);
     expect(mocks.rootConsentCreate).not.toHaveBeenCalled();
+    expect(mocks.txConsentCreate).not.toHaveBeenCalled();
   });
 
   it("says sharing is still on when turning it off fails, without the raw error", async () => {

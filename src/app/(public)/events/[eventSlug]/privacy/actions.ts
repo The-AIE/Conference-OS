@@ -231,20 +231,18 @@ export async function setBadgeScanSharingAction(
       sourceIp: (await resolveConsentSourceIp()) ?? null,
     };
 
-    if (on) {
-      await recordBadgeScanSharingChoice(prisma, choice);
-    } else {
-      // Exclusive on this attendee's consent lock, so no scan can disclose
-      // their details after this commits (see lockBadgeScanChoice). The
-      // export doesn't read this choice, so it never waits behind one.
-      await prisma.$transaction(
-        async (tx) => {
-          await lockBadgeScanChoice(tx, event.id, registration.email);
-          await recordBadgeScanSharingChoice(tx, choice);
-        },
-        { maxWait: 10_000, timeout: 15_000 }
-      );
-    }
+    // Both directions hold this attendee's exclusive consent lock: turning
+    // off so no scan can disclose their details after it commits (see
+    // lockBadgeScanChoice), and turning on so the two choices are written in
+    // lock order and the later one is stamped later (Codex r4686000825). The
+    // export doesn't read this choice, so it never waits behind one.
+    await prisma.$transaction(
+      async (tx) => {
+        await lockBadgeScanChoice(tx, event.id, registration.email);
+        await recordBadgeScanSharingChoice(tx, choice);
+      },
+      { maxWait: 10_000, timeout: 15_000 }
+    );
 
     revalidatePath(`/events/${event.slug}/privacy`);
     revalidatePath(`/events/${event.slug}/me`);
