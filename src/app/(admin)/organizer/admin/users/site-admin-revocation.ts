@@ -102,21 +102,24 @@ async function revokeHoldingLease(input: {
   // Only a failed write can have landed; every other failure (the account
   // couldn't be read first, Clerk not configured, bad input) sent nothing.
   if (result.reason !== "write-failed") return refused(result.error);
-  return resolveFailedWrite(input.userId, result.error);
+  return resolveFailedWrite(input.userId);
 }
 
 /**
  * Settle a failed write by re-reading the target. Its read just before the
  * write showed a site admin, and no other revocation can run while this one
  * holds the lease, so a target that is no longer an admin means this write
- * landed.
+ * landed. A target that still reads as an admin settles nothing: a write that
+ * failed in transit can still be applied after this read, so the outcome is
+ * unknown and the lease is kept until it expires.
  */
-async function resolveFailedWrite(userId: string, error: string): Promise<SerializedRevocation> {
+async function resolveFailedWrite(userId: string): Promise<SerializedRevocation> {
   try {
     const account = await getAccessAccount(userId);
-    if (!account) return refused("That account no longer exists.");
-    if (account.role === SITE_ADMIN_ROLE) return refused(error);
-    return { ok: true, account, previousRole: SITE_ADMIN_ROLE };
+    if (account && account.role !== SITE_ADMIN_ROLE) {
+      return { ok: true, account, previousRole: SITE_ADMIN_ROLE };
+    }
+    return unknown();
   } catch (readError) {
     logError("Users & roles revocation outcome re-read failed", readError, { scope: "users-and-roles" });
     return unknown();

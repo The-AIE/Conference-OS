@@ -20,6 +20,8 @@ const state = vi.hoisted(() => ({
   beforeWrite: null as null | ((userId: string) => Promise<void>),
   /** Makes the next write fail after landing, and every read after it fail. */
   loseNextWriteResponse: false,
+  /** Makes the next write fail in transit without landing (yet). */
+  failNextWriteInTransit: false,
   readsFail: false,
   writes: [] as string[],
 }));
@@ -58,6 +60,10 @@ vi.mock("@/lib/mcp-admin-users", () => {
     setUserSiteAdmin: async (id: string, enabled: boolean) => {
       const previousRole = state.roles[id] ?? null;
       if (state.beforeWrite) await state.beforeWrite(id);
+      if (state.failNextWriteInTransit) {
+        state.failNextWriteInTransit = false;
+        return { ok: false, error: WRITE_FAILED, reason: "write-failed" };
+      }
       state.writes.push(id);
       state.roles[id] = enabled ? "admin" : null;
       if (state.loseNextWriteResponse) {
@@ -111,6 +117,7 @@ function reset(roles: Record<string, string | null>) {
   state.roles = roles;
   state.beforeWrite = null;
   state.loseNextWriteResponse = false;
+  state.failNextWriteInTransit = false;
   state.readsFail = false;
   state.writes = [];
 }
@@ -257,5 +264,20 @@ describe.runIf(Boolean(POSTGRES_BIN))("site admin revocation lease (PostgreSQL, 
     const next = await revokeSiteAdminSerialized({ actorId: "user_cy", userId: "user_ann" });
     expect(next).toMatchObject({ ok: true, previousRole: "admin" });
     expect((await leaseRow())?.status).toBe("COMPLETED");
+  }, 30_000);
+
+  it("keeps the lease when a failed write still reads as admin, so a late landing can't race a mutual revoke", async () => {
+    reset({ user_ann: "admin", user_bob: "admin" });
+    state.failNextWriteInTransit = true;
+
+    // Ann's revoke of Bob fails in transit; Bob still reads as an admin.
+    const ann = await revokeSiteAdminSerialized({ actorId: "user_ann", userId: "user_bob" });
+    expect(ann).toMatchObject({ ok: false, outcome: "unknown" });
+    expect((await leaseRow())?.status).toBe("CLAIMED");
+
+    // Bob can't revoke Ann while Ann's write might still land.
+    const bob = await revokeSiteAdminSerialized({ actorId: "user_bob", userId: "user_ann" });
+    expect(bob).toMatchObject({ ok: false, outcome: "refused", error: expect.stringMatching(/still running/) });
+    expect(state.roles).toEqual({ user_ann: "admin", user_bob: "admin" });
   }, 30_000);
 });

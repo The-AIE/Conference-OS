@@ -660,14 +660,23 @@ describe("site admin revocation guards", () => {
     expect(auditActions()).toEqual(["SITE_ADMIN_REVOKED"]);
   });
 
-  it("keeps a failed Clerk write as nothing changed when the re-read shows the role still on", async () => {
+  it("keeps the lease when a failed write still reads as admin, since it can land later", async () => {
+    // Behavior changed in review (Codex r4684314360): a write that failed in
+    // transit can be applied after the re-read, so the role still showing
+    // settles nothing.
     mocks.setUserSiteAdmin.mockResolvedValue({ ok: false, error: "The account service didn't accept the change.", reason: "write-failed" });
     mocks.getAccessAccount.mockImplementation(async (id: string) => (id === "user_admin" ? ADMIN_ACCOUNT : BOB));
 
     const result = await actions.setSiteAdminAction({ userId: "user_bob", enabled: false, confirmed: true });
 
-    expect(result).toEqual({ success: false, error: "The account service didn't accept the change." });
+    expect(result).toEqual({
+      success: false,
+      error:
+        "The account service didn't confirm the change. Check the person's site admin status. Other site admin removals are paused for up to 15 minutes while it settles.",
+    });
     expect(auditActions()).toEqual([]);
+    expect(claimTable.row?.status).toBe("CLAIMED");
+    expect(mocks.invalidateSiteAccessCache).toHaveBeenCalled();
   });
 
   it("reports an unknown outcome, drops cached access and keeps the lease when neither the write nor its re-read is confirmed", async () => {
@@ -1119,7 +1128,8 @@ describe("delete a person from Users & roles", () => {
 
   it("says nothing was changed when a step fails before any write", async () => {
     mocks.getAccessAccount.mockResolvedValue({ ...BOB, role: "admin", mcpAdmin: false });
-    mocks.setUserSiteAdmin.mockResolvedValue({ ok: false, error: "Couldn't update that account.", reason: "write-failed" });
+    // The read before the write failed, so nothing was sent.
+    mocks.setUserSiteAdmin.mockResolvedValue({ ok: false, error: "Couldn't update that account.", reason: "read-failed" });
 
     const result = await actions.deletePersonAccessAction({ userId: "user_bob", confirmed: true });
 

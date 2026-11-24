@@ -97,7 +97,7 @@ export function UsersAndRolesClient({
   /** "ok" when the results now reflect the server; "stale" if superseded. */
   async function runSearch(value: string): Promise<"ok" | "failed" | "stale"> {
     const generation = ++searchGeneration.current;
-    latestSearch.current = value.trim();
+    if (value.trim()) latestSearch.current = value.trim(); // an empty Find is always rejected
     setSearching(true);
     // A failed search leaves the rows on screen, so a later refresh re-runs theirs.
     const failed = (error: string) => ((latestSearch.current = shownSearch.current), setError(error), "failed" as const);

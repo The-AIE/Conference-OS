@@ -293,4 +293,32 @@ describe("Users & roles delete", () => {
     expect(await screen.findByText(/Deleted Pat Example/)).toBeTruthy();
     await waitFor(() => expect(mocks.searchAccessAction.mock.calls.map(([q]) => q)).toEqual(["pat", "zz", "pat"]));
   });
+
+  it("refreshes the search on screen when a delete finishes while an empty Find is still loading", async () => {
+    let finishEmpty!: (value: unknown) => void;
+    mocks.searchAccessAction.mockImplementation((query: string) =>
+      query.trim()
+        ? Promise.resolve({ success: true, rows: [pat()] })
+        : new Promise((resolve) => (finishEmpty = resolve))
+    );
+    let finishDelete!: (value: unknown) => void;
+    mocks.deletePersonAccessAction.mockReturnValue(new Promise((resolve) => (finishDelete = resolve)));
+
+    renderAndOpenDelete();
+    fireEvent.click(await screen.findByRole("button", { name: "Delete Pat Example from Users & roles" }));
+    fireEvent.click(screen.getByRole("button", { name: "Delete access" }));
+    await waitFor(() => expect(mocks.deletePersonAccessAction).toHaveBeenCalledTimes(1));
+
+    fireEvent.change(screen.getByLabelText("Search by email or name"), { target: { value: " " } });
+    fireEvent.click(screen.getByRole("button", { name: "Find" }));
+    await waitFor(() => expect(mocks.searchAccessAction).toHaveBeenCalledTimes(2));
+    finishDelete({ success: true, message: "Deleted Pat Example from Users & roles." });
+
+    // Pat's rows are on screen and the empty Find can't replace them, so
+    // they are what the refresh re-runs (CodeRabbit r4684276430).
+    await waitFor(() => expect(mocks.searchAccessAction.mock.calls.map(([q]) => q)).toEqual(["pat", " ", "pat"]));
+    await act(async () => {
+      finishEmpty({ success: false, error: "Enter an email or name." });
+    });
+  });
 });
