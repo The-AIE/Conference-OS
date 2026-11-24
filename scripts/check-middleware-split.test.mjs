@@ -109,7 +109,7 @@ if (isClerkConfigured) {
   assert.ok(edited.problems.some((problem) => problem.includes("if:isClerkConfigured")));
 });
 
-test("the repo tree matches the merge-base middleware declarations", () => {
+test("the repo tree matches the pinned split-base middleware declarations", () => {
   const result = spawnSync(process.execPath, ["scripts/check-middleware-split.mjs"], {
     cwd: root,
     encoding: "utf8",

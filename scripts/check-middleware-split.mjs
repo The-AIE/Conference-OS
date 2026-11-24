@@ -7,9 +7,10 @@
 /**
  * Verbatim check for the middleware split (The-AIE/Conference-OS#373).
  *
- * Compares top-level declarations in the merge-base `src/middleware.ts`
- * with the declarations now living in `src/middleware.ts` and
- * `src/lib/middleware/*.ts`. Each base declaration must appear exactly
+ * Compares top-level declarations in the pre-split `src/middleware.ts`
+ * (pinned below, not `merge-base HEAD origin/main`) with the declarations
+ * now living in `src/middleware.ts` and `src/lib/middleware/*.ts`. Each
+ * base declaration must appear exactly
  * once, with the same text aside from trailing whitespace and line
  * endings. Imports and `export { ... }` re-exports are not declarations.
  * A declaration that is new, missing, duplicated, or edited is a failure.
@@ -396,13 +397,18 @@ function loadAfterFiles() {
   return files;
 }
 
+// Parent of the middleware split (#376, 855f8d83). After that commit is
+// on main, merge-base HEAD origin/main is the thin wrapper, so every
+// declaration that moved into src/lib/middleware looks new and the check
+// is red on main (2026-11-24). Same pin shape as
+// tests/unit/data-subject-rights-exports.test.ts. Quality checks out full
+// history (ci.yml, fetch-depth: 0). A missing blob exits 2.
+const MIDDLEWARE_SPLIT_BASE_SHA = "1e56d65c66771cd54ace8c60b6816838ffbd5c77";
+
 function main() {
   let result;
   try {
-    const baseSha = git(["merge-base", "HEAD", "origin/main"]).trim();
-    if (!baseSha) {
-      throw new Error("merge-base HEAD origin/main was empty");
-    }
+    const baseSha = MIDDLEWARE_SPLIT_BASE_SHA;
     const baseSource = git(["show", `${baseSha}:src/middleware.ts`]);
     if (!baseSource.trim()) {
       throw new Error("base src/middleware.ts blob is empty");
