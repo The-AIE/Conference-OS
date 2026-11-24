@@ -480,10 +480,13 @@ function deleteMembershipKey(membership: DeleteMembershipInput): string {
 /**
  * The event roles to remove, read from the database rather than trusted from
  * the page. Only ACTIVE memberships that belong to this person now are
- * removed: ones carrying their user id, and invitations (no user id yet)
- * addressed to one of their emails. The submitted row only supplies emails to
- * look for, so a role granted after the page loaded is removed too, and a
- * row that has since been linked to another account is left alone.
+ * removed, matching how Users & roles groups rows:
+ * - an account: memberships carrying its user id, plus invitations (no user id
+ *   yet) addressed to its verified primary email. Older addresses on its
+ *   memberships don't count, since another account may own them now.
+ * - an invitation-only row (no account): invitations to the submitted emails.
+ * A role granted after the page loaded is removed too, and a row since linked
+ * to another account is left alone.
  */
 async function currentDeleteMemberships(
   userId: string | null,
@@ -491,12 +494,15 @@ async function currentDeleteMemberships(
   submitted: DeleteMembershipInput[]
 ): Promise<DeleteMembershipInput[]> {
   const emails = new Set<string>();
-  for (const membership of submitted) {
-    const email = normalizeEmailAddress(membership.email);
-    if (email) emails.add(email);
+  if (userId !== null) {
+    const verified = normalizeEmailAddress(account?.verifiedPrimaryEmail ?? null);
+    if (verified) emails.add(verified);
+  } else {
+    for (const membership of submitted) {
+      const email = normalizeEmailAddress(membership.email);
+      if (email) emails.add(email);
+    }
   }
-  const verified = normalizeEmailAddress(account?.verifiedPrimaryEmail ?? null);
-  if (verified) emails.add(verified);
 
   const targets: DeleteMembershipInput[] = [];
   const seen = new Set<string>();

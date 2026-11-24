@@ -866,6 +866,43 @@ describe("delete a person from Users & roles", () => {
     expect(auditActions()).toEqual(["MCP_ADMIN_DISABLED"]);
   });
 
+  it("doesn't treat an old address on the person's role as theirs for invitations", async () => {
+    // Bob's linked role still carries his old address, which now belongs to
+    // Carol's account; invitations to it show on Carol's row, not Bob's.
+    mocks.getAccessAccount.mockResolvedValue({
+      ...BOB,
+      verifiedPrimaryEmail: "bob@new.example.com",
+      role: null,
+      mcpAdmin: false,
+    });
+    mocks.eventFindUnique.mockImplementation(async ({ where }: { where: { id: string } }) => ({
+      id: where.id,
+      name: `Event ${where.id}`,
+      slug: where.id,
+    }));
+    mocks.listActiveAccessMemberships.mockResolvedValue([
+      activeMembership("evt_a", "old@example.com", "user_bob"),
+      activeMembership("evt_b", "old@example.com", null),
+      activeMembership("evt_c", "bob@new.example.com", null),
+    ]);
+
+    const result = await actions.deletePersonAccessAction({
+      userId: "user_bob",
+      memberships: [{ eventId: "evt_a", email: "old@example.com" }],
+      confirmed: true,
+    });
+
+    expect(result).toMatchObject({ success: true });
+    const removed = mocks.memberUpdateMany.mock.calls.map(([arg]) => [
+      arg.where.eventId,
+      arg.where.email,
+    ]);
+    expect(removed).toEqual([
+      ["evt_a", "old@example.com"],
+      ["evt_c", "bob@new.example.com"],
+    ]);
+  });
+
   it("changes nothing when it can't read the person's current event roles", async () => {
     mocks.getAccessAccount.mockResolvedValue(BOB_ADMIN_MCP);
     mocks.listActiveAccessMemberships.mockRejectedValue(new Error("db down"));
