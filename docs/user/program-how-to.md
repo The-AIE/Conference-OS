@@ -111,6 +111,43 @@ prepared.
 The draft is the organizer work surface. The public schedule remains hidden or
 shows a coming-soon state until publication.
 
+### Add panelists or co-speakers
+
+A panel or a co-presented talk can list several speakers.
+
+1. Open the session from **Program → Schedule**, or create a new one.
+2. Under **Speaker Information**, enter the primary speaker. For a panel this is
+   usually the moderator.
+3. Select **Add panelist** (for a Panel session) or **Add co-speaker** (for any
+   other type) and enter each person's name, plus any title, company, photo
+   URL, LinkedIn URL, and bio.
+4. Use the up and down arrows to set the order, or the trash icon to remove
+   someone.
+5. Save the session.
+
+The public schedule, session page, and speaker directory list the primary
+speaker first, then the others in the order you set. Each person gets their
+own speaker page. A session can have up to 20 co-speakers, and the same person
+can't be listed twice.
+
+When the primary speaker is one of the people in the lineup, a panelist's blank
+fields stay blank; they never show the primary speaker's photo, title, or
+company. Clearing one of the primary speaker's fields clears it on the public
+pages too.
+
+Some imported sessions store a combined name such as "Ada Lovelace & Grace
+Hopper" as the primary speaker and list each person separately. The session
+form marks that name as a label and keeps it off the public lineup. For these
+sessions the primary speaker fields are shared session details, so a listed
+person with a blank photo, title, or company shows the session's value
+instead. To make one of those people the primary speaker, enter their name
+exactly as listed and remove them from the co-speaker list. Entering any other
+name adds that person as a new primary speaker.
+
+**Account email** linking (below) applies to the primary speaker. Renaming a
+co-speaker to a different person removes any account link that row had, the
+same as for the primary speaker.
+
 ### Link a speaker to their account
 
 Link a session's speaker to their account so public speaker pages show the
