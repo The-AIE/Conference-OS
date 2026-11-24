@@ -220,3 +220,26 @@ sitting in a nonprod environment. Do not run
 `scripts/purge-ata-from-nonprod.ts` against anything that isn't confirmed
 nonprod first; it has its own production-host refusal but double-check by
 hand anyway, per the safety boundaries above.
+
+## 6. Upgrade notes: generic replacements for removed special cases
+
+Each subsection below describes one upstream change that replaced a
+slug- or host-specific branch with a generic rule. Read the relevant notes
+before upgrading past the release that contains them.
+
+### Keystone social kit removed upstream (#290, 2026-11-23)
+
+The unlisted social kit page and its images leave upstream in this release.
+Removed paths:
+
+- `src/app/(public)/keystone-social-kit/page.tsx`
+- `public/events/keystone-ai-kickoff-lunch-and-learn/**` (including `hero-bg.jpg` and `social/`)
+- `public/events/keystone-ai-leadership-summit-2027/**`
+
+If the downstream deployment still needs the page or any of these files, host
+them in the downstream repository first. The upstream deletion neither
+migrates files nor rewrites records in the downstream deployment: any event
+image field (`Event.bannerUrl`, `EventPageConfig.heroImageUrl`,
+`EventPageConfig.heroPosterUrl` or another) that points at a removed
+`/events/...` path will 404 after the upgrade unless the file is hosted
+downstream.
