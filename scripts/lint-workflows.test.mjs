@@ -256,8 +256,8 @@ test("#1538 named-workflow checkouts set persist-credentials: false; origin fetc
   }
   assert.equal(
     checkoutCount,
-    16,
-    "the 10 named workflows have 16 checkouts (14 previously lacking persist-credentials, plus security-gate sast, plus the lint job in ci.yml #2310)"
+    17,
+    "the 10 named workflows have 17 checkouts (14 previously lacking persist-credentials, plus security-gate sast, plus the lint job in ci.yml #2310, plus the integration job in ci.yml #275)"
   );
 });
 
