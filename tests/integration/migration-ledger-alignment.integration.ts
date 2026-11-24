@@ -21,7 +21,7 @@
  * proof. A missing shadow URL makes Prisma exit 1 ("You must set
  * datasource.shadowDatabaseUrl"); that is a failure, not an empty diff.
  */
-import { execFile, execFileSync } from "node:child_process";
+import { execFile, execFileSync, type ExecFileException } from "node:child_process";
 import { mkdtemp, writeFile } from "node:fs/promises";
 import { tmpdir } from "node:os";
 import { dirname, join } from "node:path";
@@ -104,7 +104,7 @@ function runCommand(
           resolve({ code: 0, stdout, stderr, timedOut: false });
           return;
         }
-        const coded = error as NodeJS.ErrnoException & { code?: number | string };
+        const coded = error as ExecFileException;
         if (typeof coded.code === "number") {
           resolve({ code: coded.code, stdout, stderr, timedOut: false });
           return;
@@ -120,7 +120,9 @@ function runCommand(
 }
 
 function childEnv(databaseUrl: string, shadowUrl: string, dotenvPath: string): NodeJS.ProcessEnv {
-  const env: NodeJS.ProcessEnv = {};
+  // Next.js marks NODE_ENV as required on ProcessEnv. The child environment
+  // is an allowlist, so it is filled and then asserted at the exec boundary.
+  const env: Record<string, string> = {};
   for (const key of RUNTIME_ENV_KEYS) {
     const value = process.env[key];
     if (typeof value === "string") env[key] = value;
@@ -131,7 +133,7 @@ function childEnv(databaseUrl: string, shadowUrl: string, dotenvPath: string): N
   // .env from replacing either URL with a live database.
   env.DOTENV_CONFIG_PATH = dotenvPath;
   env.DOTENV_CONFIG_OVERRIDE = "false";
-  return env;
+  return env as unknown as NodeJS.ProcessEnv;
 }
 
 async function shadowDatabaseUrl(databaseUrl: string): Promise<string> {
