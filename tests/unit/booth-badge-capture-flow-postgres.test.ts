@@ -10,7 +10,7 @@
  */
 
 import { execFileSync } from "node:child_process";
-import { existsSync, readdirSync } from "node:fs";
+import { existsSync, readFileSync, readdirSync } from "node:fs";
 import { mkdtemp, rm } from "node:fs/promises";
 import { createServer } from "node:net";
 import { tmpdir } from "node:os";
@@ -81,6 +81,33 @@ function gate(): { wait: Promise<void>; open: () => void } {
   return { wait, open };
 }
 
+type LockRow = { pid: number; granted: boolean };
+
+/** Advisory-lock rows from pg_locks, for ordering the competing transactions. */
+async function advisoryLocks(client: PrismaClient): Promise<LockRow[]> {
+  return client.$queryRaw<LockRow[]>`
+    SELECT pid, granted FROM pg_locks WHERE locktype = 'advisory' ORDER BY pid`;
+}
+
+/** Poll until `predicate` holds for the current advisory locks (fails after 10s). */
+async function waitForLocks(
+  client: PrismaClient,
+  description: string,
+  predicate: (rows: LockRow[]) => boolean
+): Promise<LockRow[]> {
+  const deadline = Date.now() + 10_000;
+  for (;;) {
+    const rows = await advisoryLocks(client);
+    if (predicate(rows)) return rows;
+    if (Date.now() > deadline) {
+      throw new Error(`Timed out waiting for ${description}: ${JSON.stringify(rows)}`);
+    }
+    await sleep(20);
+  }
+}
+
+const waiting = (rows: LockRow[]) => rows.filter((row) => !row.granted);
+
 const RAW_TOKEN = "B".repeat(43);
 const DEVICE = "device-fingerprint-flow";
 const ADA = {
@@ -95,12 +122,25 @@ describe.runIf(Boolean(POSTGRES_BIN))("booth badge capture flow (PostgreSQL)", (
   let serverStarted = false;
   let app: PrismaClient;
   let other: PrismaClient;
+  let observer: PrismaClient;
   let eventId = "";
   let eventSponsorId = "";
   let tokenId = "";
   let keyCounter = 0;
   const originalKey = process.env.SECRETS_ENCRYPTION_KEY;
   const originalPlaintext = process.env.ALLOW_PLAINTEXT_PII_DEV;
+
+  /**
+   * The server log records each failed statement. A replay's insert attempt
+   * hitting the idempotency key shows up here, so a test can prove the replay
+   * took the unique-violation path, and when.
+   */
+  const leadKeyViolations = () =>
+    (
+      readFileSync(join(directory, "postgres.log"), "utf8").match(
+        /duplicate key value violates unique constraint "Lead_capturedByTokenId_idempotencyKey_key"/g
+      ) ?? []
+    ).length;
 
   const nextKey = () => `00000000-0000-4000-8000-${String(++keyCounter).padStart(12, "0")}`;
   const scan = (idempotencyKey: string) =>
@@ -151,6 +191,7 @@ describe.runIf(Boolean(POSTGRES_BIN))("booth badge capture flow (PostgreSQL)", (
     const url = `postgresql://postgres@127.0.0.1:${port}/postgres`;
     app = new PrismaClient({ adapter: new PrismaPg({ connectionString: url }) });
     other = new PrismaClient({ adapter: new PrismaPg({ connectionString: url }) });
+    observer = new PrismaClient({ adapter: new PrismaPg({ connectionString: url }) });
     holder.client = app;
 
     const event = await app.event.create({
@@ -201,6 +242,7 @@ describe.runIf(Boolean(POSTGRES_BIN))("booth badge capture flow (PostgreSQL)", (
   afterAll(async () => {
     await app?.$disconnect();
     await other?.$disconnect();
+    await observer?.$disconnect();
     if (dataDirectory && serverStarted) {
       execFileSync(join(POSTGRES_BIN as string, "pg_ctl"), ["-D", dataDirectory, "-m", "fast", "-w", "stop"], {
         stdio: "ignore",
@@ -228,15 +270,22 @@ describe.runIf(Boolean(POSTGRES_BIN))("booth badge capture flow (PostgreSQL)", (
     const auditsBefore = await app.auditLog.count();
 
     const release = gate();
+    const locked = gate();
+    let withdrawalPid = 0;
     const withdrawal = other.$transaction(async (tx) => {
       const subject = { eventId, attendeeEmail: ADA.email, clerkUserId: ADA.clerkUserId };
       await lockSponsorConsentSubject(tx, subject);
       await withdrawSponsorDataSharingConsent(tx, subject);
+      [{ pid: withdrawalPid }] = await tx.$queryRaw<{ pid: number }[]>`SELECT pg_backend_pid() AS pid`;
+      locked.open();
       await release.wait;
     });
-    await sleep(200);
+    await locked.wait;
     const capture = scan(nextKey());
-    await sleep(300);
+    // The capture's transaction is queued on the lock the withdrawal holds.
+    await waitForLocks(observer, "the capture to wait on the withdrawal's lock", (rows) =>
+      waiting(rows).some((row) => row.pid !== withdrawalPid)
+    );
     release.open();
     await withdrawal;
 
@@ -247,7 +296,7 @@ describe.runIf(Boolean(POSTGRES_BIN))("booth badge capture flow (PostgreSQL)", (
     });
     expect(await app.lead.count()).toBe(leadsBefore);
     expect(await app.auditLog.count()).toBe(auditsBefore);
-  });
+  }, 30_000);
 
   it("returns no contact details when a withdrawal commits between a replay's insert and its consent re-check", async () => {
     await grantConsent();
@@ -255,29 +304,67 @@ describe.runIf(Boolean(POSTGRES_BIN))("booth badge capture flow (PostgreSQL)", (
     await expect(scan(key)).resolves.toMatchObject({ ok: true, created: true });
 
     // A third transaction holds the lock so the replay's create transaction
-    // queues first and the withdrawal second; waiters are granted in order.
+    // queues first and the withdrawal second; PostgreSQL grants waiters in
+    // queue order. Every step below waits on pg_locks, not on a timer.
     const subject = { eventId, attendeeEmail: ADA.email, clerkUserId: ADA.clerkUserId };
+    const blockerLocked = gate();
     const blockerReleased = gate();
+    let blockerPid = 0;
     const blocker = app.$transaction(async (tx) => {
       await lockSponsorConsentSubject(tx, subject);
+      [{ pid: blockerPid }] = await tx.$queryRaw<{ pid: number }[]>`SELECT pg_backend_pid() AS pid`;
+      blockerLocked.open();
       await blockerReleased.wait;
     });
-    await sleep(200);
+    await blockerLocked.wait;
+
     const replay = scan(key);
-    await sleep(300);
+    const queued = await waitForLocks(observer, "the replay's create transaction to queue", (rows) =>
+      waiting(rows).some((row) => row.pid !== blockerPid)
+    );
+    const replayCreatePid = waiting(queued).find((row) => row.pid !== blockerPid)?.pid as number;
+
+    const withdrawalLocked = gate();
     const withdrawalCommit = gate();
+    let withdrawalPid = 0;
+    const violationsBefore = leadKeyViolations();
+    let violationsWhenWithdrawalLocked = -1;
     const withdrawal = other.$transaction(async (tx) => {
       await lockSponsorConsentSubject(tx, subject);
-      await withdrawSponsorDataSharingConsent(tx, subject);
+      [{ pid: withdrawalPid }] = await tx.$queryRaw<{ pid: number }[]>`SELECT pg_backend_pid() AS pid`;
+      // By the time the withdrawal holds the lock, the replay's create
+      // transaction has already run with consent active and hit the key.
+      violationsWhenWithdrawalLocked = leadKeyViolations();
+      const { withdrawnCount } = await withdrawSponsorDataSharingConsent(tx, subject);
+      expect(withdrawnCount).toBeGreaterThan(0);
+      withdrawalLocked.open();
       await withdrawalCommit.wait;
     });
-    await sleep(300);
-    // Replay's create transaction runs (consent still active), hits the
-    // unique key and releases the lock; the withdrawal takes it next and
-    // holds it while the replay's re-check waits.
+    await waitForLocks(observer, "the withdrawal to queue behind the replay", (rows) =>
+      waiting(rows).length >= 2
+    );
+
+    // Release the blocker: the replay's create transaction gets the lock,
+    // sees consent still active, hits the unique key and rolls back; then
+    // the withdrawal gets the lock and withdraws, uncommitted.
     blockerReleased.open();
     await blocker;
-    await sleep(500);
+    await withdrawalLocked.wait;
+    expect(violationsWhenWithdrawalLocked).toBe(violationsBefore + 1);
+
+    // The replay's consent re-check is now queued on the withdrawal's lock.
+    await waitForLocks(observer, "the replay's re-check to wait on the withdrawal", (rows) =>
+      rows.some((row) => row.granted && row.pid === withdrawalPid) &&
+      waiting(rows).some((row) => row.pid !== withdrawalPid)
+    );
+    let settled = false;
+    void replay.then(() => {
+      settled = true;
+    });
+    await sleep(100);
+    expect(settled).toBe(false);
+    expect(replayCreatePid).toBeGreaterThan(0);
+
     withdrawalCommit.open();
     await withdrawal;
 
@@ -289,7 +376,7 @@ describe.runIf(Boolean(POSTGRES_BIN))("booth badge capture flow (PostgreSQL)", (
     });
     expect(JSON.stringify(result)).not.toMatch(/Ada|Lovelace|example\.com/i);
     expect(await app.lead.count({ where: { capturedByTokenId: tokenId, idempotencyKey: key } })).toBe(1);
-  });
+  }, 30_000);
 
   it("replays with details while the attendee is still sharing", async () => {
     await grantConsent();
