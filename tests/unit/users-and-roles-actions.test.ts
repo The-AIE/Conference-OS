@@ -135,7 +135,9 @@ beforeEach(() => {
   mocks.memberUpdate.mockResolvedValue({ id: "mem_1" });
   mocks.memberUpdateMany.mockResolvedValue({ count: 1 });
   mocks.findUserIdsWithVerifiedEmail.mockResolvedValue(["user_ada"]);
-  mocks.getAccessAccount.mockResolvedValue(ADA);
+  // The signed-in admin reads as a site admin (the post-revoke re-read, #345);
+  // any other id reads as Ada.
+  mocks.getAccessAccount.mockImplementation(async (id: string) => (id === "user_admin" ? ADMIN_ACCOUNT : ADA));
   mocks.scanSiteAccessAccounts.mockResolvedValue({
     status: "complete",
     accounts: [ADMIN_ACCOUNT, BOB],
@@ -457,6 +459,59 @@ describe("site admin revocation guards", () => {
     expect(mocks.setUserSiteAdmin).toHaveBeenCalledWith("user_bob", false);
     expect(auditActions()).toEqual(["SITE_ADMIN_REVOKED"]);
     expect(mocks.invalidateSiteAccessCache).toHaveBeenCalled();
+  });
+
+  it("restores the target and fails when the actor lost site admin during the revoke (#345)", async () => {
+    // Another admin revoked this one at the same moment.
+    mocks.getAccessAccount.mockImplementation(async (id: string) =>
+      id === "user_admin" ? { ...ADMIN_ACCOUNT, role: null } : ADA
+    );
+
+    const result = await actions.setSiteAdminAction({ userId: "user_bob", enabled: false, confirmed: true });
+
+    expect(result).toEqual({
+      success: false,
+      error: "Your own site admin access was removed while this ran, so this change was undone to keep at least one site admin.",
+    });
+    expect(mocks.setUserSiteAdmin.mock.calls).toEqual([
+      ["user_bob", false],
+      ["user_bob", true],
+    ]);
+    expect(auditActions()).toEqual(["SITE_ADMIN_REVOKED", "SITE_ADMIN_RESTORED"]);
+    expect(mocks.auditCreate.mock.calls[1][0].data.diff).toMatchObject({ reason: "concurrent_revocation" });
+  });
+
+  it("restores the target when the actor's own account can't be re-read", async () => {
+    mocks.getAccessAccount.mockImplementation(async (id: string) => {
+      if (id === "user_admin") throw new Error("clerk 503");
+      return ADA;
+    });
+
+    const result = await actions.setSiteAdminAction({ userId: "user_bob", enabled: false, confirmed: true });
+
+    expect(result.success).toBe(false);
+    expect(!result.success && result.error).not.toMatch(/clerk 503/);
+    expect(mocks.setUserSiteAdmin).toHaveBeenLastCalledWith("user_bob", true);
+    expect(mocks.auditCreate.mock.calls[1][0].data.diff).toMatchObject({ reason: "actor_check_failed" });
+  });
+
+  it("says to check Clerk when restoring the target fails", async () => {
+    mocks.getAccessAccount.mockImplementation(async (id: string) =>
+      id === "user_admin" ? { ...ADMIN_ACCOUNT, role: null } : ADA
+    );
+    // The revoke lands; the restore fails. (An implementation, not a queue of
+    // one-off values, so nothing leaks into later tests.)
+    mocks.setUserSiteAdmin.mockImplementation(async (_id: string, enabled: boolean) =>
+      enabled
+        ? { ok: false, error: "Couldn't update that account." }
+        : { ok: true, account: { ...BOB, role: null }, previousRole: "admin" }
+    );
+
+    const result = await actions.setSiteAdminAction({ userId: "user_bob", enabled: false, confirmed: true });
+
+    expect(result.success).toBe(false);
+    expect(!result.success && result.error).toMatch(/restore it in Clerk/);
+    expect(auditActions()).toEqual(["SITE_ADMIN_REVOKED"]);
   });
 
   it("requires confirmation to revoke", async () => {
@@ -1299,4 +1354,69 @@ describe("delete a person from Users & roles", () => {
     });
   });
 
+});
+
+describe("concurrent mutual site-admin revocation (#345)", () => {
+  /**
+   * A stand-in for Clerk: one role per account, read and written through the
+   * same mocks the real code uses. Each scan reads the roles, then waits until
+   * both actions have scanned, so both last-admin guards count two admins.
+   */
+  function racingClerk() {
+    const roles: Record<string, string | null> = { user_admin: "admin", user_bob: "admin" };
+    const account = (id: string) => ({ ...ADMIN_ACCOUNT, id, email: `${id}@example.com`, role: roles[id] ?? null });
+    mocks.getAccessAccount.mockImplementation(async (id: string) => (id in roles ? account(id) : null));
+    mocks.setUserSiteAdmin.mockImplementation(async (id: string, enabled: boolean) => {
+      const previousRole = roles[id] ?? null;
+      if (enabled) roles[id] = "admin";
+      else if (previousRole === "admin") roles[id] = null;
+      return { ok: true, account: account(id), previousRole };
+    });
+    let scanned = 0;
+    let releaseScans!: () => void;
+    const bothScanned = new Promise<void>((resolve) => (releaseScans = resolve));
+    mocks.scanSiteAccessAccounts.mockImplementation(async () => {
+      const accounts = Object.keys(roles).map(account);
+      scanned += 1;
+      if (scanned === 2) releaseScans();
+      await bothScanned;
+      return { status: "complete", accounts, accountsScanned: 2, pagesRead: 1 };
+    });
+    // The first action runs as the admin, the second as Bob.
+    mocks.getCurrentUser
+      .mockResolvedValueOnce({ id: "user_admin", role: "admin" })
+      .mockResolvedValueOnce({ id: "user_bob", role: "admin" });
+    return { admins: () => Object.values(roles).filter((role) => role === "admin").length };
+  }
+
+  it("never leaves zero site admins when two admins revoke each other through Revoke", async () => {
+    const clerk = racingClerk();
+
+    const results = await Promise.all([
+      actions.setSiteAdminAction({ userId: "user_bob", enabled: false, confirmed: true }),
+      actions.setSiteAdminAction({ userId: "user_admin", enabled: false, confirmed: true }),
+    ]);
+
+    // Both guards passed (each counted two admins) and both writes landed.
+    expect(mocks.scanSiteAccessAccounts).toHaveBeenCalledTimes(2);
+    expect(mocks.setUserSiteAdmin.mock.calls.filter(([, enabled]) => enabled === false)).toHaveLength(2);
+    expect(clerk.admins()).toBeGreaterThanOrEqual(1);
+    expect(results.some((result) => result.success === false)).toBe(true);
+    expect(auditActions()).toContain("SITE_ADMIN_RESTORED");
+  });
+
+  it("never leaves zero site admins when two admins delete each other", async () => {
+    const clerk = racingClerk();
+
+    const results = await Promise.all([
+      actions.deletePersonAccessAction({ userId: "user_bob", confirmed: true }),
+      actions.deletePersonAccessAction({ userId: "user_admin", confirmed: true }),
+    ]);
+
+    expect(mocks.scanSiteAccessAccounts).toHaveBeenCalledTimes(2);
+    expect(mocks.setUserSiteAdmin.mock.calls.filter(([, enabled]) => enabled === false)).toHaveLength(2);
+    expect(clerk.admins()).toBeGreaterThanOrEqual(1);
+    expect(results.some((result) => result.success === false)).toBe(true);
+    expect(auditActions()).toContain("SITE_ADMIN_RESTORED");
+  });
 });

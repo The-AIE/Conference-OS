@@ -78,7 +78,9 @@ email, search for the person and use **Make admin** on the right row.
   so its history is kept and you can add the person again later.
 - **Revoke site admin.** Choose **Revoke** in the Site column and confirm. You
   cannot revoke your own site admin access, and you cannot revoke the last
-  remaining site admin; make someone else a site admin first.
+  remaining site admin; make someone else a site admin first. If another site
+  admin removes your site admin access at the same moment, your revoke is
+  undone and the message says so, so the site always keeps a site admin.
 - **Turn MCP access on or off.** Use the **On/Off** switch in the MCP column.
   The change takes effect immediately and does not affect normal sign-in.
 - **Delete someone from Users & roles.** Choose **Delete** under their name and
