@@ -973,9 +973,10 @@ describe("captureBoothLead — badge scan (QR is an opaque pointer)", () => {
     expect(result).toEqual({ ok: false, consentRequired: true, error: BADGE_CONSENT_REQUIRED });
     expect(mocks.leadCreate).not.toHaveBeenCalled();
     expect(mocks.auditLogCreate).not.toHaveBeenCalled();
-    // The per-event key a withdrawal locks, taken SHARED so scans don't queue
-    // behind each other.
-    expect(mocks.txExecuteRaw.mock.calls.map((call) => call[1])).toEqual(["sponsor-consent:event_1"]);
+    // This attendee's key (event + normalized email), taken SHARED: a
+    // withdrawal of this attendee locks it exclusive; other attendees' scans
+    // and withdrawals use other keys.
+    expect(mocks.txExecuteRaw.mock.calls.map((call) => call[1])).toEqual(["sponsor-consent:event_1:ada@example.com"]);
     expect((mocks.txExecuteRaw.mock.calls[0][0] as string[]).join("?")).toMatch(/pg_advisory_xact_lock_shared\(/);
     const sql = (mocks.txQueryRaw.mock.calls[0][0] as string[]).join("?");
     expect(sql).toMatch(/FROM "Registration"/);
@@ -1054,34 +1055,88 @@ describe("captureBoothLead — badge scan (QR is an opaque pointer)", () => {
     expect(JSON.stringify(result)).not.toMatch(/Ada|Lovelace/);
   });
 
-  it("replays for the same holder after they edit their own email", async () => {
+  it("confirms a holder's retried scan after they edit their email, without the old address's details", async () => {
+    // Same registration, same badge code: the same capture. Consent was
+    // checked for the new address, so the old one isn't returned.
     primeAuthorizedToken();
     primeRegistration({ ...REGISTRATION, email: "ada.lovelace@example.com" });
     mocks.attendeeConsentFindMany.mockResolvedValue([ACTIVE_CONSENT]);
     primeReplayOf({ id: "lead_badge", firstName: "Ada", lastName: "Lovelace", email: "ada@example.com" });
     mocks.auditLogFindFirst.mockResolvedValue({
       entityId: "reg_1",
-      diff: { leadId: "lead_badge", holderUserId: "user_attendee" },
+      diff: { leadId: "lead_badge", badgeCodeHash: sha256(BADGE_CODE) },
     });
 
     const result = await scan();
 
-    expect(result).toMatchObject({ ok: true, created: false, lead: { id: "lead_badge" } });
+    expect(result).toMatchObject({
+      ok: true,
+      created: false,
+      lead: { id: "lead_badge", firstName: null, lastName: null, email: null },
+    });
+    expect(JSON.stringify(result)).not.toMatch(/Lovelace|example\.com/i);
   });
 
-  it("refuses a replay when the holder's account changed, even with the same email", async () => {
+  it("never returns a colleague's details on a replay after the buyer's registration was edited to another colleague", async () => {
+    // Ada's lead was captured from a registration the buyer bought, carrying
+    // the buyer's Clerk id. The buyer then edited it, badge code unchanged,
+    // to Grace, who shares. The replay is the same capture, but consent was
+    // checked for Grace, so Ada's stored details stay out.
     primeAuthorizedToken();
-    primeRegistration({ ...REGISTRATION, clerkUserId: "user_new_holder" });
+    primeRegistration({
+      ...REGISTRATION,
+      clerkUserId: "user_buyer",
+      firstName: "Grace",
+      lastName: "Hopper",
+      email: "grace@example.com",
+    });
     mocks.attendeeConsentFindMany.mockResolvedValue([ACTIVE_CONSENT]);
     primeReplayOf({ id: "lead_badge", firstName: "Ada", lastName: "Lovelace", email: "ada@example.com" });
     mocks.auditLogFindFirst.mockResolvedValue({
       entityId: "reg_1",
-      diff: { leadId: "lead_badge", holderUserId: "user_attendee" },
+      diff: { leadId: "lead_badge", holderUserId: "user_buyer", badgeCodeHash: sha256(BADGE_CODE) },
+    });
+
+    const result = await scan();
+
+    expect(result).toMatchObject({ ok: true, created: false, lead: { id: "lead_badge", email: null } });
+    expect(JSON.stringify(result)).not.toMatch(/Ada|Lovelace|ada@/i);
+    // Consent was read for the current holder's address only.
+    expect(JSON.stringify(mocks.attendeeConsentFindMany.mock.calls)).toMatch(/grace@example\.com/);
+    expect(JSON.stringify(mocks.attendeeConsentFindMany.mock.calls)).not.toMatch(/ada@example\.com|user_buyer/);
+  });
+
+  it("replays with details for the same badge code and address, whatever account is on the registration now", async () => {
+    // A Clerk id is not the holder's identity; the address whose consent was
+    // checked is, and it is the stored lead's.
+    primeAuthorizedToken();
+    primeRegistration({ ...REGISTRATION, clerkUserId: "user_other_account" });
+    mocks.attendeeConsentFindMany.mockResolvedValue([ACTIVE_CONSENT]);
+    primeReplayOf({ id: "lead_badge", firstName: "Ada", lastName: "Lovelace", email: "ada@example.com" });
+    mocks.auditLogFindFirst.mockResolvedValue({
+      entityId: "reg_1",
+      diff: { leadId: "lead_badge", holderUserId: "user_attendee", badgeCodeHash: sha256(BADGE_CODE) },
+    });
+
+    const result = await scan();
+
+    expect(result).toMatchObject({ ok: true, created: false, lead: { id: "lead_badge", email: "ada@example.com" } });
+  });
+
+  it("refuses a replay recorded for a different badge code on the same registration", async () => {
+    primeAuthorizedToken();
+    primeRegistration(REGISTRATION);
+    mocks.attendeeConsentFindMany.mockResolvedValue([ACTIVE_CONSENT]);
+    primeReplayOf({ id: "lead_badge", firstName: "Ada", lastName: "Lovelace", email: "ada@example.com" });
+    mocks.auditLogFindFirst.mockResolvedValue({
+      entityId: "reg_1",
+      diff: { leadId: "lead_badge", badgeCodeHash: sha256("some-other-badge-code") },
     });
 
     const result = await scan();
 
     expect(result).toEqual({ ok: false, status: 400, error: BADGE_REPLAY_CONFLICT });
+    expect(JSON.stringify(result)).not.toMatch(/Ada|Lovelace/);
   });
 
   it("says a retried scan was saved, without details, after the attendee stopped sharing", async () => {

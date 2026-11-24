@@ -13,7 +13,7 @@ import * as sponsorship from '@/lib/services/sponsorship';
 import {
   consentedAttendeesToCsv,
   discloseConsenteeAttendees,
-  lockSponsorConsentForDisclosure,
+  lockSponsorConsentForExport,
   type DisclosableAttendee,
 } from '@/lib/sponsor-consent';
 import { resolveConsentSourceIp } from '@/lib/sponsor-consent-server';
@@ -345,12 +345,12 @@ export async function discloseConsenteeAttendeesAction(
     const { user, es } = await authorize(eventSponsorId);
     const sourceIp = await resolveConsentSourceIp();
 
-    // Shared consent lock, as every disclosure takes: a withdrawal that
-    // commits first is seen here, and one that starts later waits for this
-    // export and its audit to commit.
+    // The event's consent lock, exclusive: a withdrawal that commits first is
+    // seen here, and one that starts later waits for this export and its
+    // audit to commit. Badge scans don't take this lock, so they never wait.
     const result = await prisma.$transaction(
       async (tx) => {
-        await lockSponsorConsentForDisclosure(tx, es.event.id);
+        await lockSponsorConsentForExport(tx, es.event.id);
         return discloseConsenteeAttendees(tx, {
           eventId: es.event.id,
           actorId: user.id,

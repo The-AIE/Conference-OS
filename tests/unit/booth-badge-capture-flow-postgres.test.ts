@@ -271,8 +271,8 @@ describe.runIf(Boolean(POSTGRES_BIN))("booth badge capture flow (PostgreSQL)", (
     const locked = gate();
     let withdrawalPid = 0;
     const withdrawal = other.$transaction(async (tx) => {
-      const subject = { eventId, attendeeEmail: ADA.email, clerkUserId: ADA.clerkUserId };
-      await lockSponsorConsentForWithdrawal(tx, eventId);
+      const subject = { eventId, attendeeEmail: ADA.email };
+      await lockSponsorConsentForWithdrawal(tx, eventId, ADA.email);
       await withdrawSponsorDataSharingConsent(tx, subject);
       [{ pid: withdrawalPid }] = await tx.$queryRaw<{ pid: number }[]>`SELECT pg_backend_pid() AS pid`;
       locked.open();
@@ -302,12 +302,12 @@ describe.runIf(Boolean(POSTGRES_BIN))("booth badge capture flow (PostgreSQL)", (
     // A third transaction holds the lock so the replay's create transaction
     // queues first and the withdrawal second; PostgreSQL grants waiters in
     // queue order. Every step below waits on pg_locks, not on a timer.
-    const subject = { eventId, attendeeEmail: ADA.email, clerkUserId: ADA.clerkUserId };
+    const subject = { eventId, attendeeEmail: ADA.email };
     const blockerLocked = gate();
     const blockerReleased = gate();
     let blockerPid = 0;
     const blocker = app.$transaction(async (tx) => {
-      await lockSponsorConsentForWithdrawal(tx, eventId);
+      await lockSponsorConsentForWithdrawal(tx, eventId, ADA.email);
       [{ pid: blockerPid }] = await tx.$queryRaw<{ pid: number }[]>`SELECT pg_backend_pid() AS pid`;
       blockerLocked.open();
       await blockerReleased.wait;
@@ -323,7 +323,7 @@ describe.runIf(Boolean(POSTGRES_BIN))("booth badge capture flow (PostgreSQL)", (
     const violationsBefore = leadKeyViolations();
     let violationsWhenWithdrawalLocked = -1;
     const withdrawal = other.$transaction(async (tx) => {
-      await lockSponsorConsentForWithdrawal(tx, eventId);
+      await lockSponsorConsentForWithdrawal(tx, eventId, ADA.email);
       [{ pid: withdrawalPid }] = await tx.$queryRaw<{ pid: number }[]>`SELECT pg_backend_pid() AS pid`;
       // By the time the withdrawal holds the lock, the replay's create
       // transaction has already run with consent active and hit the key.
@@ -378,65 +378,70 @@ describe.runIf(Boolean(POSTGRES_BIN))("booth badge capture flow (PostgreSQL)", (
     });
   });
 
-  it("serializes a capture and a withdrawal that reach one grant through different identifiers", async () => {
-    // The grant has an old address and Ada's Clerk id. The badge scanned is an
-    // older registration with that address and no Clerk id; the withdrawal
-    // comes from her current address and Clerk id. They share no identifier,
-    // yet both match the same grant, so they must still take the same lock.
-    const OLD = { email: "ada.old@example.com", qrCode: "badge-ada-old-0001" };
-    await app.registration.create({
-      data: {
-        eventId,
-        ticketTypeId,
-        firstName: "Ada",
-        lastName: "Lovelace",
-        email: OLD.email,
-        clerkUserId: null,
-        qrCode: OLD.qrCode,
-        status: "CONFIRMED",
-      },
-    });
-    await recordSponsorDataSharingConsent(app, {
-      eventId,
-      attendeeEmail: OLD.email,
-      clerkUserId: ADA.clerkUserId,
-      granted: true,
-      eventName: "Flow Conf",
-    });
-    const leadsBefore = await app.lead.count();
-
-    const locked = gate();
-    const release = gate();
-    let withdrawalPid = 0;
-    const withdrawal = other.$transaction(async (tx) => {
-      await lockSponsorConsentForWithdrawal(tx, eventId);
-      const { withdrawnCount } = await withdrawSponsorDataSharingConsent(tx, {
-        eventId,
-        attendeeEmail: ADA.email,
-        clerkUserId: ADA.clerkUserId,
+  it("keeps a colleague's grant, recorded under the buyer's account, through the buyer's withdrawal", async () => {
+    // Bo bought Cy's ticket; Cy's registration and grant carry Bo's Clerk id.
+    // Bo withdraws his own sharing: by email only, so Cy's choice stands and
+    // Cy's badge still shares. (People unique to this test: the suite's
+    // database is shared across tests.)
+    const BO = { email: "bo.buyer@example.com", clerkUserId: "user_bo", qrCode: "badge-bo-0001" };
+    const CY = { email: "cy.colleague@example.com", qrCode: "badge-cy-0001" };
+    for (const [person, first] of [[BO, "Bo"], [CY, "Cy"]] as const) {
+      await app.registration.create({
+        data: {
+          eventId,
+          ticketTypeId,
+          firstName: first,
+          lastName: "Tester",
+          email: person.email,
+          clerkUserId: BO.clerkUserId,
+          qrCode: person.qrCode,
+          status: "CONFIRMED",
+        },
       });
-      expect(withdrawnCount).toBeGreaterThan(0);
-      [{ pid: withdrawalPid }] = await tx.$queryRaw<{ pid: number }[]>`SELECT pg_backend_pid() AS pid`;
-      locked.open();
-      await release.wait;
-    });
-    let capture: Promise<unknown> | null = null;
-    try {
-      await locked.wait;
-      capture = scan(nextKey(), OLD.qrCode);
-      await waitForBlockedBy(observer, withdrawalPid);
-    } finally {
-      release.open();
-      await withdrawal;
+      await recordSponsorDataSharingConsent(app, {
+        eventId,
+        attendeeEmail: person.email,
+        clerkUserId: BO.clerkUserId,
+        granted: true,
+        eventName: "Flow Conf",
+      });
     }
 
-    await expect(capture).resolves.toEqual({
+    const { withdrawnCount } = await app.$transaction(async (tx) => {
+      await lockSponsorConsentForWithdrawal(tx, eventId, BO.email);
+      return withdrawSponsorDataSharingConsent(tx, { eventId, attendeeEmail: BO.email });
+    });
+    expect(withdrawnCount).toBe(1);
+
+    await expect(scan(nextKey(), BO.qrCode)).resolves.toEqual({
       ok: false,
       consentRequired: true,
       error: BADGE_CONSENT_REQUIRED,
     });
-    expect(await app.lead.count()).toBe(leadsBefore);
-  }, 30_000);
+    await expect(scan(nextKey(), CY.qrCode)).resolves.toMatchObject({
+      ok: true,
+      created: true,
+      lead: { email: CY.email, firstName: "Cy" },
+    });
+  });
+
+  it("never holds a scan of one attendee behind another attendee's withdrawal", async () => {
+    await grantConsent();
+    const release = gate();
+    const locked = gate();
+    const withdrawal = other.$transaction(async (tx) => {
+      await lockSponsorConsentForWithdrawal(tx, eventId, "someone-else@example.com");
+      locked.open();
+      await release.wait;
+    });
+    try {
+      await locked.wait;
+      await expect(scan(nextKey())).resolves.toMatchObject({ ok: true, created: true });
+    } finally {
+      release.open();
+      await withdrawal;
+    }
+  });
 
   it("never shares a colleague's details under the buyer's grant, though both registrations carry the buyer's account", async () => {
     // Ada bought a ticket for a colleague; the colleague's registration is

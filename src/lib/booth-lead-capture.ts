@@ -294,8 +294,8 @@ type BadgeDisclosureCheck =
  * Every badge disclosure makes these checks, in this order, inside its
  * transaction, and the order is the security property:
  *
- * 1. Take the event's consent lock, shared with other scans and exclusive
- *    with anything that turns consent off.
+ * 1. Take this attendee's consent lock, shared with other scans of them and
+ *    exclusive with anything that turns their consent off.
  * 2. Re-read the registration FOR SHARE, so a transfer or cancellation can't
  *    change it until this commits; a different holder means "changed".
  * 3. Read consent for this badge's holder: the registration's own email.
@@ -309,7 +309,7 @@ async function checkBadgeDisclosure(
   badge: { eventId: string; registration: BadgeHolderSnapshot & { id: string } },
   badgeCode: string
 ): Promise<BadgeDisclosureCheck> {
-  await lockSponsorConsentForDisclosure(tx, badge.eventId);
+  await lockSponsorConsentForDisclosure(tx, badge.eventId, badge.registration.email);
   const current = await readBadgeHolderForShare(tx, {
     registrationId: badge.registration.id,
     badgeCode,
@@ -456,12 +456,6 @@ function sameHolderSnapshot(a: BadgeHolderSnapshot, b: BadgeHolderSnapshot): boo
     a.organization === b.organization &&
     a.jobTitle === b.jobTitle
   );
-}
-
-function auditHolderUserId(diff: unknown): string | null {
-  if (typeof diff !== "object" || diff === null || Array.isArray(diff)) return null;
-  const value = (diff as Record<string, unknown>).holderUserId;
-  return typeof value === "string" && value.length > 0 ? value : null;
 }
 
 function openedEmail(lead: Lead, eventSponsorId: string): string | null {
@@ -794,20 +788,20 @@ export async function captureBoothLead(
   };
 
 
-  // A badge replay must be the same registration AND the same holder. A
-  // ticket transfer keeps the registration id but replaces the holder (name,
-  // email, sign-in, badge). The holder is their Clerk user id when both the
-  // capture and this scan have one (so an attendee editing their own email
-  // still replays), otherwise the email.
+  // A badge replay is the same registration scanned with the same badge code,
+  // which the disclosure audit records as a hash. A Clerk id is not a holder
+  // identity: a buyer's id is stamped on the colleagues' registrations they
+  // bought. Matching the replay says only that the earlier save happened;
+  // whether its details come back is decided separately, by consent for the
+  // current holder's email.
   const isSameBadgeCapture = (
     earlier: NonNullable<Awaited<ReturnType<typeof findEarlierCapture>>>,
     replayedEmail: string | null
   ): boolean => {
     if (!badge || earlier.origin?.entityId !== badge.registration.id) return false;
-    const originHolder = auditHolderUserId(earlier.origin.diff);
-    const currentHolder = badge.registration.clerkUserId;
-    return originHolder && currentHolder
-      ? originHolder === currentHolder
+    const recordedHash = auditBadgeCodeHash(earlier.origin.diff);
+    return recordedHash
+      ? recordedHash === hashBadgeCode(badgeCode as string)
       : sameAddress(replayedEmail, contact.email);
   };
 
@@ -911,7 +905,11 @@ export async function captureBoothLead(
       if (replayState.kind === "changed") {
         return { ok: false, status: 409, error: BADGE_CAPTURE_RETRY };
       }
-      if (replayState.kind === "no-consent") {
+      // Consent was just checked for the current holder's email. The stored
+      // lead may hold someone else's details (a registration edited to another
+      // person who shares the buyer's Clerk id, or an email changed since), so
+      // return them only when they are the address whose consent was checked.
+      if (replayState.kind === "no-consent" || !sameAddress(replayed.email, contact.email)) {
         return { ok: true, lead: withoutContact(replayed), created: false };
       }
     }

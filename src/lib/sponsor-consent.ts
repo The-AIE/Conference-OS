@@ -217,46 +217,72 @@ export async function recordSponsorDataSharingConsent(
   return row as AttendeeConsentRow;
 }
 
-/** Advisory-lock key for one event's sponsor-sharing consent decisions. */
-function sponsorConsentLockKey(eventId: string): string {
+/**
+ * Advisory-lock keys for sponsor-sharing consent. Consent identity is the
+ * event plus the attendee's normalized email (disclosure, withdrawal and
+ * refusal all match by email only), so that is the per-attendee key. The
+ * event key coordinates the bulk export with changes.
+ */
+function attendeeConsentLockKey(eventId: string, attendeeEmail: string): string {
+  return `sponsor-consent:${eventId}:${normalizeConsentEmail(attendeeEmail)}`;
+}
+function eventConsentLockKey(eventId: string): string {
   return `sponsor-consent:${eventId}`;
 }
 
 /**
- * Taken SHARED by every path that reads consent and then discloses on it: a
- * booth badge capture, its replay, and the sponsor portal's consented-attendee
- * export. Disclosures in one event run side by side and wait only on a change
- * that turns consent off.
+ * Locks that keep a disclosure from using consent that has been turned off.
+ * Every path that discloses or turns consent off takes them, in a transaction:
  *
- * Paired with lockSponsorConsentForWithdrawal, EXCLUSIVE on the same per-event
- * key, which every path that turns consent off takes: a withdrawal on the
- * privacy page, and a refusal recorded at re-registration while a grant is
- * active. A change that commits first makes the disclosure wait and then read
- * it; a disclosure that started first commits before the change reads.
- * PostgreSQL queues a new shared request behind a waiting exclusive one, so a
- * busy expo hall can't starve a withdrawal.
+ * - A badge capture or replay (lockSponsorConsentForDisclosure): the
+ *   attendee's key, SHARED. Scans of different attendees never touch the
+ *   same key, and scans of the same attendee run side by side.
+ * - The sponsor portal's consented-attendee export (lockSponsorConsentForExport):
+ *   the event key, EXCLUSIVE. It reads every attendee's consent at once, so it
+ *   must exclude every change in the event; it never blocks a scan.
+ * - A withdrawal, or a refusal at re-registration that turns a grant off
+ *   (lockSponsorConsentForWithdrawal): the event key SHARED (so it waits for
+ *   an export, and an export waits for it), then the attendee's key EXCLUSIVE
+ *   (so it waits for that attendee's scans in flight, and their new scans
+ *   wait for it).
  *
- * The key is per event, not per attendee, so no pair of identifiers can slip
- * past each other.
+ * Whichever commits first is seen by the other. Lock order is always event
+ * key before attendee key, and no path holds an attendee key while waiting
+ * for the event key, so these can't deadlock. PostgreSQL queues a new shared
+ * request behind a waiting exclusive one, so a stream of scans can't starve a
+ * withdrawal; a pending withdrawal holds up only that attendee's scans.
  */
 export async function lockSponsorConsentForDisclosure(
   tx: Pick<Prisma.TransactionClient, '$executeRaw'>,
-  eventId: string
+  eventId: string,
+  attendeeEmail: string
 ): Promise<void> {
-  const key = sponsorConsentLockKey(eventId);
+  const key = attendeeConsentLockKey(eventId, attendeeEmail);
   await tx.$executeRaw`SELECT pg_advisory_xact_lock_shared(hashtextextended(${key}, 0))`;
 }
 
-/**
- * Taken by anything that turns consent off, before it writes. EXCLUSIVE on the
- * per-event key that disclosures share; see lockSponsorConsentForDisclosure.
- */
-export async function lockSponsorConsentForWithdrawal(
+/** See lockSponsorConsentForDisclosure: the event key, EXCLUSIVE. */
+export async function lockSponsorConsentForExport(
   tx: Pick<Prisma.TransactionClient, '$executeRaw'>,
   eventId: string
 ): Promise<void> {
-  const key = sponsorConsentLockKey(eventId);
+  const key = eventConsentLockKey(eventId);
   await tx.$executeRaw`SELECT pg_advisory_xact_lock(hashtextextended(${key}, 0))`;
+}
+
+/**
+ * See lockSponsorConsentForDisclosure: the event key SHARED, then the
+ * attendee's key EXCLUSIVE. Taken before anything that turns consent off.
+ */
+export async function lockSponsorConsentForWithdrawal(
+  tx: Pick<Prisma.TransactionClient, '$executeRaw'>,
+  eventId: string,
+  attendeeEmail: string
+): Promise<void> {
+  const eventKey = eventConsentLockKey(eventId);
+  const attendeeKey = attendeeConsentLockKey(eventId, attendeeEmail);
+  await tx.$executeRaw`SELECT pg_advisory_xact_lock_shared(hashtextextended(${eventKey}, 0))`;
+  await tx.$executeRaw`SELECT pg_advisory_xact_lock(hashtextextended(${attendeeKey}, 0))`;
 }
 
 export type WithdrawSponsorConsentInput = {

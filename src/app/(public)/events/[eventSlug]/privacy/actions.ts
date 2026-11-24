@@ -28,14 +28,6 @@ const log = createLogger("eventslug-privacy-actions");
 type ActionResult = { success: boolean; error?: string };
 
 /**
- * Registrations whose holder can manage sponsor sharing. CHECKED_IN is
- * included for both granting and withdrawing: a checked-in badge is the one
- * being scanned at booths, and the "Not saved" message sends that attendee
- * here to opt in.
- */
-const SUBJECT_STATUSES = ['CONFIRMED', 'PENDING', 'GROUP_RESERVED', 'CHECKED_IN'] as const;
-
-/**
  * The signed-in person, the event, and their own registration. Turning sharing
  * on requires a registration under their sign-in email; turning it off also
  * accepts one linked to their account (see findOwnRegistrationForConsent).
@@ -57,7 +49,6 @@ async function resolveSubjectForEvent(eventSlug: string, purpose: 'grant' | 'wit
   const found = await findOwnRegistrationForConsent({
     eventId: event.id,
     user,
-    statuses: SUBJECT_STATUSES,
     allowAccountMatch: purpose === 'withdraw',
   });
   if (!found) {
@@ -124,7 +115,7 @@ export async function withdrawSponsorDataSharingAction(
     const resolved = await resolveSubjectForEvent(eventSlug, 'withdraw');
     if ('error' in resolved) return { success: false, error: resolved.error };
 
-    const { user, event, registration } = resolved;
+    const { event, registration } = resolved;
     // Disclosure follows the registration's email, so that's what decides
     // whether there is anything to withdraw.
     const status = await getSponsorConsentStatus(prisma, {
@@ -139,20 +130,22 @@ export async function withdrawSponsorDataSharingAction(
       };
     }
 
-    // Exclusive on the lock every booth badge capture shares, so no scan can
-    // disclose this attendee's details after the withdrawal commits. Captures
-    // hold it for a few short queries; the wait budget covers a busy hall.
+    // Exclusive on this attendee's consent lock, so no scan or export can
+    // disclose their details after the withdrawal commits (see
+    // lockSponsorConsentForDisclosure).
+    // Email only, the same identity disclosure uses. Matching the account's
+    // Clerk id too would withdraw grants recorded under it for colleagues'
+    // registrations the user bought.
     const subject = {
       eventId: event.id,
       attendeeEmail: registration.email,
-      clerkUserId: user.id,
     };
     await prisma.$transaction(
       async (tx) => {
-        await lockSponsorConsentForWithdrawal(tx, event.id);
+        await lockSponsorConsentForWithdrawal(tx, event.id, registration.email);
         await withdrawSponsorDataSharingConsent(tx, subject);
       },
-      // Outlasts the sponsor export's 30s hold on the shared lock.
+      // Outlasts the sponsor export's 30s hold on the event's consent lock.
       { maxWait: 10_000, timeout: 45_000 }
     );
 

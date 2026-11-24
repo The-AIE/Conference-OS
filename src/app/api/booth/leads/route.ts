@@ -101,16 +101,17 @@ export async function POST(request: NextRequest) {
 
     /**
      * Per-token ceiling: 30 requests / 60s (see BOOTH_LEAD_CAPTURE_RATE_LIMIT),
-     * keyed by the token's hash, so no database read is needed to count a
-     * request and legitimate booth devices behind shared conference wifi NAT
-     * are not blocked by unrelated peers on the same public IP. An unknown
-     * token is still counted, and still gets 401 from captureBoothLead.
+     * keyed by a 64-bit prefix of the token's hash, so no database read is
+     * needed to count a request, the full hash (the lookup key for the token)
+     * is never stored, and legitimate booth devices behind shared conference
+     * wifi NAT are not blocked by unrelated peers on the same public IP. An
+     * unknown token is still counted, and still gets 401 from captureBoothLead.
      */
     const tokenHash = hashBoothStaffToken(rawToken);
     const tokenRef = tokenHash.slice(0, 12);
     const rl = await checkRateLimit({
       bucket: "booth:lead-capture",
-      key: `token:${tokenHash}`,
+      key: `token:${tokenHash.slice(0, 16)}`,
       limit: BOOTH_LEAD_CAPTURE_RATE_LIMIT,
       windowMs: BOOTH_LEAD_CAPTURE_RATE_WINDOW_MS,
       failOpenOnBackendError: false,

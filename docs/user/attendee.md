@@ -60,6 +60,8 @@ code. Your choice applies to the registration under your own email. You can
 stop sharing at any time, including after you check in, from
 `/events/<event-slug>/privacy`; turn it on there by signing in with the email
 you registered with. Once you stop, later badge scans save nothing about you.
+If you bought tickets for other people, stopping your own sharing doesn't
+change theirs: each person decides for the registration under their email.
 
 ## Use the schedule
 

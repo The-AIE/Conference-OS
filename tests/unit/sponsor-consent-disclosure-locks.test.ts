@@ -87,13 +87,17 @@ beforeEach(() => {
 });
 
 describe("sponsor consented-attendee export", () => {
-  it("takes the shared consent lock inside a transaction before reading consent", async () => {
+  it("takes the event's consent lock exclusive inside a transaction before reading consent", async () => {
     const result = await discloseConsenteeAttendeesAction("es_1");
 
     expect(result).toMatchObject({ success: true });
     expect(mocks.calls.slice(0, 2)).toEqual(["begin", "lock"]);
     expect(mocks.calls.indexOf("read consent")).toBeGreaterThan(mocks.calls.indexOf("lock"));
-    expect(lockSql()[0]).toMatch(/pg_advisory_xact_lock_shared\(/);
+    // Exclusive on the event key every withdrawal takes shared; badge scans
+    // lock per attendee only, so they never wait for an export.
+    expect(lockSql()).toHaveLength(1);
+    expect(lockSql()[0]).toMatch(/pg_advisory_xact_lock\(/);
+    expect(lockSql()[0]).not.toMatch(/_shared/);
     expect(mocks.executeRaw.mock.calls[0][1]).toBe("sponsor-consent:evt_1");
   });
 });
@@ -109,12 +113,18 @@ describe("consent recorded at registration", () => {
       sourceIp: null,
     });
 
-  it("takes the exclusive lock when an unchecked box turns an active grant off", async () => {
+  it("takes the withdrawal locks when an unchecked box turns an active grant off", async () => {
     await capture(false);
 
-    expect(mocks.calls).toEqual(["read consent", "begin", "lock", "write consent"]);
-    expect(lockSql()[0]).toMatch(/pg_advisory_xact_lock\(/);
-    expect(lockSql()[0]).not.toMatch(/_shared/);
+    expect(mocks.calls).toEqual(["read consent", "begin", "lock", "lock", "write consent"]);
+    // The event key shared, then this attendee's key exclusive.
+    expect(mocks.executeRaw.mock.calls.map((call) => call[1])).toEqual([
+      "sponsor-consent:evt_1",
+      "sponsor-consent:evt_1:ada@example.com",
+    ]);
+    expect(lockSql()[0]).toMatch(/pg_advisory_xact_lock_shared\(/);
+    expect(lockSql()[1]).toMatch(/pg_advisory_xact_lock\(/);
+    expect(lockSql()[1]).not.toMatch(/_shared/);
   });
 
   it("records a refusal without the lock when there is no active grant to turn off", async () => {
@@ -149,7 +159,7 @@ describe("consent recorded at registration", () => {
 
     await capture(false);
 
-    expect(mocks.calls).toEqual(["begin", "lock", "write consent"]);
+    expect(mocks.calls).toEqual(["begin", "lock", "lock", "write consent"]);
     expect(mocks.consentCreate).toHaveBeenCalledTimes(1);
   });
 });

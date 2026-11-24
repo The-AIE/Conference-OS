@@ -96,13 +96,14 @@ describe("withdrawSponsorDataSharingAction", () => {
 
     expect(result).toEqual({ success: true });
     expect(mocks.transaction).toHaveBeenCalledTimes(1);
-    // The per-event key every badge capture for this event shares, taken
-    // EXCLUSIVE, with a wait budget that covers scans in flight.
+    // The event key SHARED (so it waits for a sponsor export), then this
+    // attendee's key EXCLUSIVE (so it waits for their scans in flight).
     const keys = mocks.txExecuteRaw.mock.calls.map((call) => call[1]);
-    expect(keys).toEqual(["sponsor-consent:event_1"]);
-    const sql = (mocks.txExecuteRaw.mock.calls[0][0] as string[]).join("?");
-    expect(sql).toMatch(/pg_advisory_xact_lock\(/);
-    expect(sql).not.toMatch(/_shared/);
+    expect(keys).toEqual(["sponsor-consent:event_1", "sponsor-consent:event_1:ada@example.com"]);
+    const sql = mocks.txExecuteRaw.mock.calls.map((call) => (call[0] as string[]).join("?"));
+    expect(sql[0]).toMatch(/pg_advisory_xact_lock_shared\(/);
+    expect(sql[1]).toMatch(/pg_advisory_xact_lock\(/);
+    expect(sql[1]).not.toMatch(/_shared/);
     expect(mocks.transaction).toHaveBeenCalledWith(expect.any(Function), { maxWait: 10_000, timeout: 45_000 });
     expect(mocks.txConsentUpdateMany).toHaveBeenCalledWith({
       where: { id: { in: ["consent_1"] } },
@@ -170,6 +171,24 @@ describe("withdrawSponsorDataSharingAction", () => {
     expect(mocks.rootConsentCreate).not.toHaveBeenCalled();
   });
 
+  it("won't grant for a registration transferred to someone else after its id matched the signed-in email", async () => {
+    // findIdsByEmail matched reg_1 under Ada's address; a transfer committed
+    // before the row read, so the row now holds Grace's.
+    mocks.registrationFindFirst.mockResolvedValue({
+      id: "reg_1",
+      email: "grace@example.com",
+      clerkUserId: null,
+      firstName: "Grace",
+      lastName: "Hopper",
+    });
+
+    const result = await grantSponsorDataSharingAction("example");
+
+    expect(result.success).toBe(false);
+    expect(mocks.rootConsentCreate).not.toHaveBeenCalled();
+    expect(mocks.transaction).not.toHaveBeenCalled();
+  });
+
   it("records the acting account on a grant, not another account id on the registration", async () => {
     mocks.registrationFindFirst.mockResolvedValue({
       id: "reg_1",
@@ -189,8 +208,16 @@ describe("withdrawSponsorDataSharingAction", () => {
     });
   });
 
-  it("withdraws for the acting account, so a colleague's withdrawal can't reach the buyer's grant", async () => {
-    // The colleague signs in; their registration carries the buyer's id.
+  it("withdraws by the registration's email only, so a buyer's withdrawal leaves colleagues' grants alone", async () => {
+    // Ada bought her colleagues' tickets, so their grants carry her account id.
+    await withdrawSponsorDataSharingAction("example");
+
+    const where = mocks.txConsentFindMany.mock.calls[0][0].where;
+    expect(where.OR).toEqual([{ attendeeEmail: "ada@example.com" }]);
+    expect(JSON.stringify(where)).not.toMatch(/user_ada/);
+  });
+
+  it("withdraws only the colleague's own address when they sign in, not the buyer's account", async () => {
     mocks.getCurrentUser.mockResolvedValue({ id: "user_colleague", email: "colleague@example.com" });
     mocks.registrationFindFirst.mockResolvedValue({
       id: "reg_1",
@@ -203,8 +230,8 @@ describe("withdrawSponsorDataSharingAction", () => {
     await withdrawSponsorDataSharingAction("example");
 
     const where = mocks.txConsentFindMany.mock.calls[0][0].where;
-    expect(JSON.stringify(where)).not.toMatch(/user_buyer/);
-    expect(JSON.stringify(where)).toMatch(/user_colleague/);
+    expect(where.OR).toEqual([{ attendeeEmail: "colleague@example.com" }]);
+    expect(JSON.stringify(where)).not.toMatch(/user_buyer|user_colleague/);
   });
 
   it("lets someone turn sharing off for a registration linked only to their account", async () => {

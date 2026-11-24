@@ -142,9 +142,10 @@ describe("POST /api/booth/leads", () => {
     const response = await post({ ...MANUAL, badgeCode: "BEGIN:VCARD\nFN:Ada Lovelace\nEND:VCARD" });
 
     expect(response.status).toBe(422);
-    // Counted by the token's hash, so no token lookup was needed.
+    // Counted by a 64-bit prefix of the token's hash, so no token lookup was
+    // needed and the full hash (the token's lookup key) is never stored.
     expect(mocks.checkRateLimit).toHaveBeenCalledWith(
-      expect.objectContaining({ bucket: "booth:lead-capture", key: expect.stringMatching(/^token:[0-9a-f]{64}$/) })
+      expect.objectContaining({ bucket: "booth:lead-capture", key: expect.stringMatching(/^token:[0-9a-f]{16}$/) })
     );
     expect(mocks.tokenFindUnique).not.toHaveBeenCalled();
     expect(mocks.captureBoothLead).not.toHaveBeenCalled();

@@ -17,6 +17,7 @@ import {
   buildSponsorConsentText,
   getSponsorConsentStatus,
   lockSponsorConsentForWithdrawal,
+  normalizeConsentEmail,
   recordSponsorDataSharingConsent,
   SPONSOR_CONSENT_VERSION,
 } from '@/lib/sponsor-consent';
@@ -103,10 +104,10 @@ export async function captureSponsorConsentAfterRegistration(
       try {
         await prisma.$transaction(
           async (tx) => {
-            await lockSponsorConsentForWithdrawal(tx, input.eventId);
+            await lockSponsorConsentForWithdrawal(tx, input.eventId, input.attendeeEmail);
             await recordSponsorDataSharingConsent(tx, record);
           },
-          // Outlasts the sponsor export's 30s hold on the shared lock.
+          // Outlasts the sponsor export's 30s hold on the event's consent lock.
           { maxWait: 10_000, timeout: 45_000 }
         );
         return;
@@ -136,6 +137,14 @@ export async function loadEventSponsorTierScope(
   }
 }
 
+/**
+ * Registrations whose holder can manage sponsor sharing, on the privacy page
+ * and in its actions alike. CHECKED_IN is included: a checked-in badge is the
+ * one being scanned at booths, and the "Not saved" message sends that
+ * attendee to the privacy page.
+ */
+const CONSENT_SUBJECT_STATUSES = ['CONFIRMED', 'PENDING', 'GROUP_RESERVED', 'CHECKED_IN'] as const;
+
 /** The fields the privacy page and its actions need from a registration. */
 const CONSENT_REGISTRATION_SELECT = {
   id: true,
@@ -159,10 +168,11 @@ const CONSENT_REGISTRATION_SELECT = {
 export async function findOwnRegistrationForConsent(input: {
   eventId: string;
   user: { id: string; email?: string | null };
-  statuses?: readonly string[];
   allowAccountMatch: boolean;
 }) {
-  const statusFilter = input.statuses ? { status: { in: [...input.statuses] as never[] } } : {};
+  // One status rule for the page and its actions, so the page never shows a
+  // registration the actions would refuse, or the reverse.
+  const statusFilter = { status: { in: [...CONSENT_SUBJECT_STATUSES] } };
   const ids = input.user.email
     ? await findIdsByEmail('Registration', input.eventId, [input.user.email])
     : [];
@@ -172,7 +182,15 @@ export async function findOwnRegistrationForConsent(input: {
       orderBy: { createdAt: 'desc' },
       select: CONSENT_REGISTRATION_SELECT,
     });
-    if (byEmail) return { registration: byEmail, matchedByEmail: true as const };
+    // The ids were matched by email in a separate read, so a transfer that
+    // commits in between leaves an id whose row now holds someone else's
+    // address. Accept the row only if it is still under the signed-in email.
+    if (
+      byEmail &&
+      normalizeConsentEmail(byEmail.email) === normalizeConsentEmail(input.user.email ?? '')
+    ) {
+      return { registration: byEmail, matchedByEmail: true as const };
+    }
   }
   if (!input.allowAccountMatch) return null;
   const byAccount = await prisma.registration.findFirst({
