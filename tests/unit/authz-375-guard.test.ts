@@ -77,12 +77,13 @@ const BUGS = 'src/app/(admin)/organizer/bug-reports';
 const ORG = 'src/app/(admin)/organizer/organization';
 const COMPLIANCE = 'src/app/(admin)/organizer/compliance';
 const LEGAL = 'src/app/(admin)/organizer/legal';
+const SUPPORT = 'src/app/(admin)/organizer/support';
 
 /**
  * Site-wide trees this PR ports. `events/[slug]` is part 4 and is absent.
  * Grows one tree at a time.
  */
-const TREES = [ADMIN, VENUES, REVIEWS, BUGS, ORG, COMPLIANCE, LEGAL];
+const TREES = [ADMIN, VENUES, REVIEWS, BUGS, ORG, COMPLIANCE, LEGAL, SUPPORT];
 
 /**
  * Files whose `requireAdmin()` calls this PR replaced. Every exported
@@ -116,6 +117,7 @@ const PORTED_FILES = [
   `${COMPLIANCE}/data-requests/page.tsx`,
   `${LEGAL}/actions.ts`,
   `${LEGAL}/page.tsx`,
+  `${SUPPORT}/sponsors/actions.ts`,
 ];
 
 /**
@@ -128,6 +130,7 @@ const BUGS_ACTIONS = `${BUGS}/actions.ts`;
 const ORG_ACTIONS = `${ORG}/actions.ts`;
 const COMPLIANCE_ACTIONS = `${COMPLIANCE}/data-requests/actions.ts`;
 const LEGAL_ACTIONS = `${LEGAL}/actions.ts`;
+const SUPPORT_ACTIONS = `${SUPPORT}/sponsors/actions.ts`;
 
 /**
  * Exports that never called `requireAdmin()`. The checker does not follow
@@ -168,6 +171,11 @@ const GUARD_OVERRIDES: Record<string, Record<string, GuardRecord>> = {
     ),
     updateEventReviewIcon: refGuard(
       String.raw`await requireEventPermission\(\s*'event:manage'\s*,\s*\{\s*eventId\s*\}\s*\)`,
+    ),
+  },
+  [SUPPORT_ACTIONS]: {
+    assignUnroutedInboundAction: refGuard(
+      String.raw`await requireEventPermission\(\s*'event:manage'\s*,\s*\{\s*eventId:\s*destinationEventId\s*\}\s*\)`,
     ),
   },
 };
@@ -324,7 +332,7 @@ function serverActionFiles(): string[] {
 
 describe('authz part 5 guard position (#375)', () => {
   test('scan roots are the site-wide trees and never events/[slug]', () => {
-    expect(TREES).toEqual([ADMIN, VENUES, REVIEWS, BUGS, ORG, COMPLIANCE, LEGAL]);
+    expect(TREES).toEqual([ADMIN, VENUES, REVIEWS, BUGS, ORG, COMPLIANCE, LEGAL, SUPPORT]);
     const files = treeFiles();
     expect(files.length).toBeGreaterThan(0);
     for (const rel of files) {
@@ -639,5 +647,22 @@ export async function saveThing() {
     const result = analyzeSource(LEGAL_ACTIONS, mutated);
     expect(result.fatal).toEqual([]);
     expect(result.violations.map((item) => item.function)).toEqual(['saveLegalDocument']);
+  });
+
+  test('dropping the guard from assignUnroutedInboundAction names that export', () => {
+    const source = read(SUPPORT_ACTIONS);
+    expect(unguardedExports(source, SUPPORT_ACTIONS)).toEqual([]);
+    const mutated = replaceExport(source, 'assignUnroutedInboundAction', (body) =>
+      body.replace(
+        /await requireEventPermission\('event:manage', \{ eventId: destinationEventId \}\);\n/,
+        '',
+      ),
+    );
+    assertParses(mutated);
+    const violations = unguardedExports(mutated, SUPPORT_ACTIONS);
+    expect(violations.join('\n')).toMatch(/assignUnroutedInboundAction/);
+    const result = analyzeSource(SUPPORT_ACTIONS, mutated);
+    expect(result.fatal).toEqual([]);
+    expect(result.violations.map((item) => item.function)).toEqual(['assignUnroutedInboundAction']);
   });
 });
