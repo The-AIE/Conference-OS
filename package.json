@@ -17,7 +17,7 @@
     "start": "next start",
     "typecheck": "tsc --noEmit",
     "typecheck:ci": "NODE_OPTIONS=--max-old-space-size=6144 tsc --noEmit",
-    "lint": "eslint .",
+    "lint": "eslint . && node scripts/check-server-action-guards.mjs",
     "lint:fix": "eslint . --fix",
     "seed": "tsx prisma/seed.ts",
     "seed:demo": "tsx scripts/seed-demo.ts",

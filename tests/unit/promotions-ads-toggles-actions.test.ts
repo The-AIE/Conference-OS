@@ -7,6 +7,8 @@ import { beforeEach, describe, expect, it, vi } from 'vitest';
 
 const mocks = vi.hoisted(() => ({
   requireAdmin: vi.fn(),
+  requireEventPermission: vi.fn(),
+  requireSiteAdmin: vi.fn(),
   eventFindFirst: vi.fn(),
   adAssetSetFindFirst: vi.fn(),
   isAdsChannelEnabledForSite: vi.fn(),
@@ -27,6 +29,16 @@ const mocks = vi.hoisted(() => ({
 vi.mock('@/lib/auth', () => ({
   requireAdmin: mocks.requireAdmin,
   getCurrentUser: vi.fn().mockResolvedValue(null),
+}));
+vi.mock('@/lib/event-permission', () => ({
+  requireEventPermission: (action: string, ref: unknown) => {
+    mocks.requireEventPermission(action, ref);
+    return mocks.requireAdmin();
+  },
+  requireSiteAdmin: () => {
+    mocks.requireSiteAdmin();
+    return mocks.requireAdmin();
+  },
 }));
 
 vi.mock('@/lib/db', () => ({
@@ -143,6 +155,9 @@ describe('promotions ads channel toggle actions (#1219)', () => {
       enabled: false,
     });
     expect(result).toEqual({ success: false, error: 'Unauthorized' });
+    expect(mocks.requireEventPermission).toHaveBeenCalledWith('event:manage', {
+      eventId: 'evt_1',
+    });
     expect(mocks.setAdsChannelToggle).not.toHaveBeenCalled();
     expect(mocks.eventFindFirst).not.toHaveBeenCalled();
   });
@@ -174,6 +189,9 @@ describe('promotions ads channel toggle actions (#1219)', () => {
     });
     expect(result.success).toBe(true);
     if (!result.success) return;
+    expect(mocks.requireEventPermission).toHaveBeenCalledWith('event:manage', {
+      eventId: 'evt_1',
+    });
     expect(mocks.setAdsChannelToggle).toHaveBeenCalledWith('meta', false);
     expect(result.toggles).toEqual({
       metaAdsEnabled: false,
@@ -314,6 +332,9 @@ describe('campaign status management gated when channel OFF (#1219)', () => {
     });
     expect(result.success).toBe(false);
     if (result.success) return;
+    expect(mocks.requireEventPermission).toHaveBeenCalledWith('event:manage', {
+      eventId: 'evt_1',
+    });
     expect(result.error).toMatch(/Meta Ads is turned off/i);
     expect(mocks.createMetaAdapter).not.toHaveBeenCalled();
     expect(mocks.metaCampaignFindFirst).not.toHaveBeenCalled();
@@ -371,6 +392,7 @@ describe('test-connection client serialization masks account ids (#1219)', () =>
     });
 
     const result = await testMetaAdsConnection();
+    expect(mocks.requireSiteAdmin).toHaveBeenCalledWith();
     expect(result.success).toBe(true);
     if (!result.success) return;
     expect(result.detail).toBeDefined();
