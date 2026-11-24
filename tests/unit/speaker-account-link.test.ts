@@ -788,15 +788,22 @@ describe('replacing a linked speaker clears the account link (#2001 round 2)', (
         { sessionId: 'sess_ada', speakerName: 'Jordan Chen', speakerBio: 'Jordan bio' },
         ctx,
       );
+      // #159: the primary's lineup row follows the rename in the same locked
+      // write (public pages render rows), then the guard clears every row
+      // still linked to Casey's account.
       expect(operations).toEqual([
         'begin',
         'lock:sess_ada',
         'update:session',
         'update:sessionSpeaker',
+        'update:sessionSpeaker',
         'commit',
       ]);
       expect(owners('session', 'speakerClerkUserId')).toEqual([null]);
       expect(owners('sessionSpeaker')).toEqual([null]);
+      expect(tables.sessionSpeaker).toEqual([
+        expect.objectContaining({ id: 'sp_ada', name: 'Jordan Chen', bio: 'Jordan bio' }),
+      ]);
     });
 
     it('update_session with a same-key name keeps the link; a different speaker clears it', async () => {
