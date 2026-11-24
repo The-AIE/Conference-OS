@@ -4,7 +4,7 @@
  */
 export const dynamic = 'force-dynamic';
 
-import { requireAdmin } from '@/lib/auth';
+import { requireEventPermission } from '@/lib/event-permission';
 import { prisma } from '@/lib/db';
 import { notFound } from 'next/navigation';
 import type { Prisma } from '@prisma/client';
@@ -37,7 +37,7 @@ export default async function MediaRegistrationsPage({
   searchParams,
 }: MediaPageProps) {
   const { slug } = await params;
-  await requireAdmin();
+  await requireEventPermission('event:manage', { eventSlug: slug });
   const { status, sort, page } = await searchParams;
 
   const event = await prisma.event.findUnique({

@@ -36,9 +36,12 @@ const ESP_CFP = `${ESP}/actions/cfp-submission-tags.ts`;
 const ESP_PAGE = `${ESP}/page.tsx`;
 const SEGMENTS = 'src/app/(admin)/organizer/events/[slug]/segments';
 const SEGMENTS_ACTIONS = `${SEGMENTS}/actions.ts`;
+const MEDIA = 'src/app/(admin)/organizer/events/[slug]/media';
+const MEDIA_KIT = `${MEDIA}/kit-actions.ts`;
+const MEDIA_PAGE = `${MEDIA}/page.tsx`;
 
 /** Trees this part has ported. Part 3 is never added. */
-const TREES = [VIRTUAL, ESP, SEGMENTS];
+const TREES = [VIRTUAL, ESP, SEGMENTS, MEDIA];
 
 const SESSION_REF =
   /await requireEventPermission\(\s*'event:manage'\s*,\s*\{\s*resource:\s*'session'\s*,\s*id:\s*sessionId\s*\}\s*\)/;
@@ -106,12 +109,20 @@ const SEGMENTS_CATALOG: Record<string, GuardRecord> = {
   querySegmentMatchesAction: { first: SEGMENT_READ_FIRST, body: SEGMENT_READ_FIRST },
 };
 
+const MEDIA_CATALOG: Record<string, RegExp> = {
+  updatePressKitBoilerplate: EVENT_SLUG_PARAM,
+  addMediaResourceFile: EVENT_SLUG_PARAM,
+  setMediaResourceFilePublished: EVENT_SLUG_PARAM,
+  deleteMediaResourceFile: EVENT_SLUG_PARAM,
+};
+
 const CATALOGS: Record<string, Record<string, GuardRecord>> = {
   [VIRTUAL_ACTIONS]: VIRTUAL_CATALOG,
   [VIRTUAL_CSV]: VIRTUAL_CATALOG,
   [ESP_ACTIONS]: ESP_CATALOG,
   [ESP_CFP]: ESP_CATALOG,
   [SEGMENTS_ACTIONS]: SEGMENTS_CATALOG,
+  [MEDIA_KIT]: MEDIA_CATALOG,
 };
 
 type Fn = { name: string; body: string };
@@ -453,7 +464,7 @@ const VIRTUAL_CALLS: Array<{
 
 describe('authz part 4 guard position (#370)', () => {
   test('scan roots are the ported part-4 prefixes and never part 3', () => {
-    expect(TREES).toEqual([VIRTUAL, ESP, SEGMENTS]);
+    expect(TREES).toEqual([VIRTUAL, ESP, SEGMENTS, MEDIA]);
     const files = TREES.flatMap(walk);
     expect(files.length).toBeGreaterThan(0);
     for (const rel of files) {
@@ -586,6 +597,36 @@ describe('authz part 4 guard position (#370)', () => {
     expect(returnAt).toBeGreaterThan(demoAt);
     expect(permAt).toBeGreaterThan(returnAt);
     expect(firstAwaitStatement(body)).toMatch(/await requireAdminOrDemoEvent\(slug\)/);
+  });
+
+  test('MediaRegistrationsPage guards with the slug already read from params', () => {
+    const source = read(MEDIA_PAGE);
+    const fn = exportedFunctionBodies(source).find((item) => item.name === 'MediaRegistrationsPage');
+    if (!fn) throw new Error('MediaRegistrationsPage missing — cannot evaluate');
+    const guard = /await requireEventPermission\(\s*'event:manage'\s*,\s*\{\s*eventSlug:\s*slug\s*\}\s*\)/;
+    const guardAt = fn.body.search(guard);
+    expect(guardAt).toBeGreaterThan(0);
+    expect(fn.body.slice(0, guardAt)).not.toMatch(/\bprisma\b|\bfetch\s*\(/);
+    const first = firstAwaitStatement(functionBody(fn.body));
+    expect(first).toMatch(/await params/);
+    const second = firstAwaitStatement(fn.body.slice(fn.body.indexOf(first) + first.length));
+    expect(second).toMatch(guard);
+  });
+
+  test('dropping the guard from setMediaResourceFilePublished names that export', () => {
+    const source = read(MEDIA_KIT);
+    expect(unguardedExports(source, MEDIA_CATALOG)).toEqual([]);
+    const mutated = replaceExport(source, 'setMediaResourceFilePublished', (body) =>
+      body.replace(
+        /await requireEventPermission\('event:manage', \{ eventSlug: slug \}\);\n/,
+        '',
+      ),
+    );
+    assertParses(mutated);
+    const violations = unguardedExports(mutated, MEDIA_CATALOG);
+    expect(violations.join('\n')).toMatch(/setMediaResourceFilePublished/);
+    expect(violations.some((item) => item.startsWith('updatePressKitBoilerplate'))).toBe(false);
+    expect(violations.some((item) => item.startsWith('deleteMediaResourceFile'))).toBe(false);
   });
 
   test('dropping the guard from updateSegmentAction names that export', () => {
