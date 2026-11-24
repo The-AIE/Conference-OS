@@ -4,11 +4,10 @@
  */
 
 import { execFileSync } from 'node:child_process';
-import { existsSync, readFileSync } from 'node:fs';
+import { existsSync, readdirSync, readFileSync } from 'node:fs';
 import path from 'node:path';
 import { createRequire } from 'node:module';
 import { describe, expect, it } from 'vitest';
-import * as rights from '../../src/lib/data-subject-rights';
 import { publicSurface } from '../../scripts/check-data-subject-rights-split.mjs';
 
 const require = createRequire(import.meta.url);
@@ -136,7 +135,7 @@ function exportedNamesFromChecker(entryFile: string): string[] {
 }
 
 describe('data-subject-rights public exports', () => {
-  it('matches the checked-in list to the base-sha file and the live module', () => {
+  it('matches the checked-in list to the base-sha file and the live module', async () => {
     const expected = sortedUnique(EXPECTED_EXPORTS, 'checked-in list');
     const base = gitShowBaseSource();
     const surface = publicSurface(base.text, 'src/lib/data-subject-rights.ts');
@@ -145,7 +144,14 @@ describe('data-subject-rights public exports', () => {
     const entry = moduleEntry();
     expect(sortedUnique(exportedNamesFromChecker(entry), 'checker')).toEqual(expected);
 
-    const runtime = sortedUnique(Object.keys(rights), 'runtime');
+    let runtimeKeys: string[];
+    try {
+      runtimeKeys = Object.keys(await import('../../src/lib/data-subject-rights'));
+    } catch (error) {
+      const message = error instanceof Error ? error.message : String(error);
+      throw new Error(`cannot load data-subject-rights: ${message}`);
+    }
+    const runtime = sortedUnique(runtimeKeys, 'runtime');
     expect(runtime).toEqual(sortedUnique(surface.values, 'base values'));
     for (const typeName of surface.types) {
       expect(runtime).not.toContain(typeName);
@@ -174,6 +180,184 @@ describe('data-subject-rights public exports', () => {
     for (const statement of sourceFile.statements) {
       if (ts.isExportDeclaration(statement) && !statement.exportClause) {
         throw new Error(`${entry} uses export *, which is forbidden`);
+      }
+    }
+  });
+});
+
+const SPLIT_DIR = path.resolve('src/lib/data-subject-rights');
+const SPLIT_MODULES = ['erase.ts', 'export.ts', 'index.ts', 'subject.ts', 'volunteers.ts'] as const;
+const MODULE_LINE_CAP = 500;
+
+/** Sibling a file may name. index is the barrel; erase and export stay apart. */
+const ALLOWED_SIBLINGS: Record<(typeof SPLIT_MODULES)[number], ReadonlySet<string>> = {
+  'subject.ts': new Set(),
+  'volunteers.ts': new Set(['subject.ts']),
+  'export.ts': new Set(['subject.ts', 'volunteers.ts']),
+  'erase.ts': new Set(['subject.ts', 'volunteers.ts']),
+  'index.ts': new Set(['subject.ts', 'volunteers.ts', 'export.ts', 'erase.ts']),
+};
+
+function moduleLineCount(text: string, fileName: string): number {
+  if (text.length === 0) {
+    throw new Error(`${fileName} is empty; cannot evaluate the 500-line cap`);
+  }
+  const newlines = text.split('\n').length - 1;
+  // A missing trailing newline still holds a last line. Counting only wc -l
+  // would let a 501st line hide.
+  return text.endsWith('\n') ? newlines : newlines + 1;
+}
+
+function splitModuleFiles(): string[] {
+  if (!existsSync(SPLIT_DIR)) {
+    throw new Error(`${SPLIT_DIR} is missing; cannot evaluate the split layout`);
+  }
+  let entries: { name: string; isFile: () => boolean }[];
+  try {
+    entries = readdirSync(SPLIT_DIR, { withFileTypes: true });
+  } catch (error) {
+    const message = error instanceof Error ? error.message : String(error);
+    throw new Error(`cannot read ${SPLIT_DIR}: ${message}`);
+  }
+  for (const entry of entries) {
+    if (!entry.isFile()) {
+      throw new Error(`${entry.name} in ${SPLIT_DIR} is not a file; cannot evaluate the module set`);
+    }
+  }
+  const names = entries.map((entry) => entry.name).sort();
+  const expected = [...SPLIT_MODULES];
+  if (names.join('\n') !== expected.join('\n')) {
+    throw new Error(
+      `module set is [${names.join(', ')}]; expected exactly [${expected.join(', ')}]`,
+    );
+  }
+  return expected;
+}
+
+function siblingTargets(specifier: string, fromFile: string): string[] {
+  const folder = 'src/lib/data-subject-rights';
+  const alias = '@/lib/data-subject-rights';
+  let relative: string | null = null;
+  if (specifier === alias || specifier === `${alias}/index`) {
+    return [...SPLIT_MODULES];
+  }
+  if (specifier.startsWith(`${alias}/`)) {
+    relative = specifier.slice(alias.length + 1);
+  } else if (specifier.startsWith('.')) {
+    const joined = path.posix.normalize(path.posix.join(folder, specifier));
+    if (joined === folder || joined === `${folder}/index`) return [...SPLIT_MODULES];
+    if (!joined.startsWith(`${folder}/`)) return [];
+    relative = joined.slice(folder.length + 1);
+  } else {
+    return [];
+  }
+  relative = relative.replace(/\.(tsx|ts|jsx|mjs|cjs|js)$/, '');
+  if (relative.endsWith('/index')) relative = relative.slice(0, -'/index'.length);
+  if (relative === '' || relative === 'index') return [...SPLIT_MODULES];
+  const fileName = relative.endsWith('.ts') ? relative : `${relative}.ts`;
+  if ((SPLIT_MODULES as readonly string[]).includes(fileName)) return [fileName];
+  throw new Error(
+    `${fromFile} imports ${JSON.stringify(specifier)}, which is not a known data-subject-rights module; cannot evaluate the import graph`,
+  );
+}
+
+function recordSpecifier(specifier: string, fromFile: string, edges: Set<string>): void {
+  for (const target of siblingTargets(specifier, fromFile)) {
+    edges.add(target);
+  }
+}
+
+function literalSpecifier(node: ts.Node, fromFile: string, kind: string): string {
+  if (!ts.isStringLiteral(node)) {
+    throw new Error(
+      `${fromFile} has a non-literal ${kind}; cannot evaluate the import graph`,
+    );
+  }
+  return node.text;
+}
+
+function siblingEdges(fileName: string, text: string): Set<string> {
+  const sourceFile = ts.createSourceFile(
+    fileName,
+    text,
+    ts.ScriptTarget.Latest,
+    true,
+    ts.ScriptKind.TS,
+  );
+  const diagnostics = sourceFile.parseDiagnostics ?? [];
+  if (diagnostics.length > 0) {
+    throw new Error(
+      `cannot parse ${fileName}: ${diagnostics
+        .map((diagnostic) => ts.flattenDiagnosticMessageText(diagnostic.messageText, '\n'))
+        .join('; ')}`,
+    );
+  }
+  const edges = new Set<string>();
+  const visit = (node: ts.Node): void => {
+    if (ts.isImportDeclaration(node) || ts.isExportDeclaration(node)) {
+      if (node.moduleSpecifier) {
+        recordSpecifier(
+          literalSpecifier(node.moduleSpecifier, fileName, 'module specifier'),
+          fileName,
+          edges,
+        );
+      } else if (ts.isExportDeclaration(node) && !node.exportClause) {
+        throw new Error(`${fileName} uses export * with no specifier; cannot evaluate the import graph`);
+      }
+    } else if (
+      ts.isImportEqualsDeclaration(node) &&
+      ts.isExternalModuleReference(node.moduleReference)
+    ) {
+      recordSpecifier(
+        literalSpecifier(node.moduleReference.expression, fileName, 'import ='),
+        fileName,
+        edges,
+      );
+    } else if (ts.isCallExpression(node)) {
+      const dynamicImport = node.expression.kind === ts.SyntaxKind.ImportKeyword;
+      const dynamicRequire =
+        ts.isIdentifier(node.expression) && node.expression.text === 'require';
+      if (dynamicImport || dynamicRequire) {
+        const arg = node.arguments[0];
+        if (!arg) {
+          throw new Error(
+            `${fileName} has ${dynamicImport ? 'import()' : 'require()'} with no specifier; cannot evaluate the import graph`,
+          );
+        }
+        recordSpecifier(
+          literalSpecifier(arg, fileName, dynamicImport ? 'import()' : 'require()'),
+          fileName,
+          edges,
+        );
+      }
+    }
+    ts.forEachChild(node, visit);
+  };
+  visit(sourceFile);
+  return edges;
+}
+
+describe('data-subject-rights split layout', () => {
+  it('keeps every module at or under 500 lines and the allowed import edges', () => {
+    const files = splitModuleFiles();
+    for (const fileName of files) {
+      const fullPath = path.join(SPLIT_DIR, fileName);
+      let text = '';
+      try {
+        text = readFileSync(fullPath, 'utf8');
+      } catch (error) {
+        const message = error instanceof Error ? error.message : String(error);
+        throw new Error(`cannot read ${fileName}: ${message}`);
+      }
+      const lines = moduleLineCount(text, fileName);
+      expect(lines, fileName).toBeLessThanOrEqual(MODULE_LINE_CAP);
+      const edges = siblingEdges(fileName, text);
+      const allowed = ALLOWED_SIBLINGS[fileName as (typeof SPLIT_MODULES)[number]];
+      if (!allowed) {
+        throw new Error(`no import rule for ${fileName}; cannot evaluate the import graph`);
+      }
+      for (const edge of edges) {
+        expect(allowed.has(edge), `${fileName} -> ${edge}`).toBe(true);
       }
     }
   });
