@@ -8,7 +8,6 @@ import { describe, expect, it } from "vitest";
 import {
   CUSTOM_HEAD_SCRIPTS_VALIDATION_ERROR,
   SCRIPT_SRC_HOSTS,
-  injectScriptNonces,
   sanitizeAndNonceCustomHeadScripts,
   validateCustomHeadScripts,
 } from "@/lib/security-headers";
@@ -225,13 +224,6 @@ describe("sanitizeAndNonceCustomHeadScripts", () => {
     expect(safe.match(/nonce="/g)?.length).toBe(1);
   });
 
-  it("does not repurpose injectScriptNonces — that helper still blindly stamps", () => {
-    const inline = `<script>alert(1)</script>`;
-    expect(injectScriptNonces(inline, NONCE)).toContain(`nonce="${NONCE}"`);
-    expect(
-      sanitizeAndNonceCustomHeadScripts(inline, NONCE).safe,
-    ).not.toContain("alert");
-  });
 });
 
 describe("validateCustomHeadScripts (save-path UX, not the security boundary)", () => {
@@ -256,6 +248,232 @@ describe("validateCustomHeadScripts (save-path UX, not the security boundary)", 
         error: CUSTOM_HEAD_SCRIPTS_VALIDATION_ERROR,
       });
     }
+  });
+});
+
+const REJECTED = {
+  ok: false as const,
+  error: CUSTOM_HEAD_SCRIPTS_VALIDATION_ERROR,
+};
+
+describe("parser-confusion inputs (#358)", () => {
+  function expectDropped(html: string) {
+    const { safe, droppedCount } = sanitizeAndNonceCustomHeadScripts(
+      html,
+      NONCE,
+    );
+    return { safe, droppedCount };
+  }
+
+  it("drops and rejects a script inside an HTML comment", () => {
+    const html = `<!-- ${GTM_TAG} -->`;
+    const { safe, droppedCount } = expectDropped(html);
+    expect(safe).toBe("");
+    expect(droppedCount).toBe(0);
+    expect(safe).not.toContain(GTM_SRC);
+    expect(validateCustomHeadScripts(html)).toEqual(REJECTED);
+  });
+
+  it("drops and rejects </script> hidden inside an attribute value", () => {
+    // Allowlisted and quoted, so a regex extractor would keep it. The parser
+    // sees one <div> and no script element.
+    const html =
+      `<div data-x='</script><script src="${GTM_SRC}"></script>'></div>`;
+    const { safe, droppedCount } = expectDropped(html);
+    expect(safe).toBe("");
+    expect(droppedCount).toBe(0);
+    expect(safe).not.toContain(GTM_SRC);
+    expect(safe).not.toContain("<script");
+    expect(validateCustomHeadScripts(html)).toEqual(REJECTED);
+  });
+
+  it("drops a script tag whose own attribute contains </script>", () => {
+    const html =
+      `<script src="${GTM_SRC}" data-x='</script><script src="https://js.stripe.com/v3"></script>'></script>`;
+    const { safe, droppedCount } = expectDropped(html);
+    expect(droppedCount).toBe(1);
+    expect(safe).not.toContain("js.stripe.com");
+    expect(safe).not.toContain(GTM_SRC);
+    expect(safe).not.toContain("<script");
+    expect(validateCustomHeadScripts(html)).toEqual(REJECTED);
+  });
+
+  it("drops and rejects a tag name split by a comment", () => {
+    const html = `<scr<!-- -->ipt src="${GTM_SRC}"></script>`;
+    const { safe, droppedCount } = expectDropped(html);
+    expect(safe).toBe("");
+    expect(droppedCount).toBe(0);
+    expect(safe).not.toContain(GTM_SRC);
+    expect(validateCustomHeadScripts(html)).toEqual(REJECTED);
+  });
+
+  it("drops and rejects an svg script even when src is allowlisted", () => {
+    const html = `<svg><script src="${GTM_SRC}"></script></svg>`;
+    const { safe, droppedCount } = expectDropped(html);
+    expect(safe).toBe("");
+    expect(droppedCount).toBe(1);
+    expect(safe).not.toContain(GTM_SRC);
+    expect(validateCustomHeadScripts(html)).toEqual(REJECTED);
+  });
+
+  it("drops and rejects a script inside noscript without parsing it as an element", () => {
+    const html = `<noscript><script src="${GTM_SRC}"></script></noscript>`;
+    const { safe, droppedCount } = expectDropped(html);
+    expect(safe).toBe("");
+    expect(droppedCount).toBe(0);
+    expect(safe).not.toContain(GTM_SRC);
+    expect(validateCustomHeadScripts(html)).toEqual(REJECTED);
+  });
+
+  it("accepts uppercase and mixed-case tag and attribute names", () => {
+    const upper = `<SCRIPT SRC="${GTM_SRC}" ASYNC DEFER></SCRIPT>`;
+    const mixed = `<ScRiPt SrC='${GTM_SRC}' AsYnC></ScRiPt>`;
+    const upperResult = sanitizeAndNonceCustomHeadScripts(upper, NONCE);
+    expect(upperResult.droppedCount).toBe(0);
+    expect(upperResult.safe).toContain(`src="${GTM_SRC}"`);
+    expect(upperResult.safe).toContain(" async");
+    expect(upperResult.safe).toContain(" defer");
+    expect(upperResult.safe).toContain(`nonce="${NONCE}"`);
+    expect(upperResult.safe).not.toContain("SCRIPT");
+    expect(validateCustomHeadScripts(upper)).toEqual({ ok: true });
+
+    const mixedResult = sanitizeAndNonceCustomHeadScripts(mixed, NONCE);
+    expect(mixedResult.droppedCount).toBe(0);
+    expect(mixedResult.safe).toBe(
+      `<script src="${GTM_SRC}" async nonce="${NONCE}"></script>`,
+    );
+    expect(validateCustomHeadScripts(mixed)).toEqual({ ok: true });
+  });
+
+  it("drops and rejects duplicate src attributes", () => {
+    const html = `<script src="${GTM_SRC}" src="https://evil.example/pwn.js"></script>`;
+    const { safe, droppedCount } = expectDropped(html);
+    expect(droppedCount).toBe(1);
+    expect(safe).toBe("");
+    expect(safe).not.toContain(GTM_SRC);
+    expect(safe).not.toContain("evil.example");
+    expect(validateCustomHeadScripts(html)).toEqual(REJECTED);
+  });
+
+  it("drops and rejects an unquoted src that parse5 would otherwise allow", () => {
+    const html = `<script src=https://js.stripe.com/v3></script>`;
+    const { safe, droppedCount } = expectDropped(html);
+    expect(droppedCount).toBe(1);
+    expect(safe).toBe("");
+    expect(safe).not.toContain("js.stripe.com");
+    expect(validateCustomHeadScripts(html)).toEqual(REJECTED);
+  });
+
+  it("accepts a single-quoted src and rebuilds it with double quotes", () => {
+    const html = `<script src='${GTM_SRC}' defer></script>`;
+    const { safe, droppedCount } = sanitizeAndNonceCustomHeadScripts(
+      html,
+      NONCE,
+    );
+    expect(droppedCount).toBe(0);
+    expect(safe).toBe(
+      `<script src="${GTM_SRC}" defer nonce="${NONCE}"></script>`,
+    );
+    expect(safe).not.toContain("'");
+    expect(validateCustomHeadScripts(html)).toEqual({ ok: true });
+  });
+
+  it("drops and rejects a src with a tab or newline inside the scheme", () => {
+    const sources = [
+      "java\tscript:alert(1)",
+      "java\nscript:alert(1)",
+      "java\rscript:alert(1)",
+    ];
+    for (const src of sources) {
+      const html = `<script src="${src}"></script>`;
+      const { safe, droppedCount } = expectDropped(html);
+      expect(droppedCount).toBe(1);
+      expect(safe).toBe("");
+      expect(safe).not.toContain("alert");
+      expect(safe).not.toContain("<script");
+      expect(validateCustomHeadScripts(html)).toEqual(REJECTED);
+    }
+  });
+
+  it("drops a tab inside an otherwise allowlisted URL that the URL parser would strip", () => {
+    const html = `<script src="https://js.stripe.com/v3\t"></script>`;
+    const { safe, droppedCount } = expectDropped(html);
+    expect(droppedCount).toBe(1);
+    expect(safe).toBe("");
+    expect(safe).not.toContain("js.stripe.com");
+    expect(validateCustomHeadScripts(html)).toEqual(REJECTED);
+  });
+
+  it("drops and rejects entity-encoded javascript and tab schemes the raw scan misses", () => {
+    const sources = [
+      "javascript&#58;alert(1)",
+      "java&#9;script:alert(1)",
+      "java&#10;script:alert(1)",
+    ];
+    for (const src of sources) {
+      const html = `<script src="${src}"></script>`;
+      expect(html).not.toMatch(/javascript\s*:/i);
+      const { safe, droppedCount } = expectDropped(html);
+      expect(droppedCount).toBe(1);
+      expect(safe).toBe("");
+      expect(safe).not.toContain("alert");
+      expect(validateCustomHeadScripts(html)).toEqual(REJECTED);
+    }
+  });
+
+  it("drops and rejects a NUL byte, including one parse5 erases after a valid script", () => {
+    const cases = [
+      `<script src="${GTM_SRC}"></script>\u0000`,
+      `\u0000`,
+      `<scr\u0000ipt src="${GTM_SRC}"></script>`,
+      `<script src="${GTM_SRC}">\u0000</script>`,
+      `<script src="${GTM_SRC}&#0;"></script>`,
+    ];
+    for (const html of cases) {
+      const { safe } = expectDropped(html);
+      expect(safe).toBe("");
+      expect(safe).not.toContain(GTM_SRC);
+      expect(safe).not.toContain("<script");
+      expect(validateCustomHeadScripts(html)).toEqual(REJECTED);
+    }
+  });
+
+  it("keeps a whitespace-only script body and an HTML script nested in a div", () => {
+    const pretty = `<script src="${GTM_SRC}" async>\n</script>`;
+    const prettyResult = sanitizeAndNonceCustomHeadScripts(pretty, NONCE);
+    expect(prettyResult.droppedCount).toBe(0);
+    expect(prettyResult.safe).toContain(`src="${GTM_SRC}"`);
+    expect(prettyResult.safe).toContain(" async");
+    expect(validateCustomHeadScripts(pretty)).toEqual({ ok: true });
+
+    const nested = `<div><script src="${GTM_SRC}"></script></div>`;
+    const nestedResult = sanitizeAndNonceCustomHeadScripts(nested, NONCE);
+    expect(nestedResult.droppedCount).toBe(0);
+    expect(nestedResult.safe).toContain(`src="${GTM_SRC}"`);
+    expect(validateCustomHeadScripts(nested)).toEqual(REJECTED);
+  });
+
+  it("decodes src character references before the URL check and re-escapes once", () => {
+    const html = `<script src="https://js.stripe.com/v3&#63;a=1&amp;b=2"></script>`;
+    const { safe, droppedCount } = sanitizeAndNonceCustomHeadScripts(
+      html,
+      NONCE,
+    );
+    expect(droppedCount).toBe(0);
+    expect(safe).toBe(
+      `<script src="https://js.stripe.com/v3?a=1&amp;b=2" nonce="${NONCE}"></script>`,
+    );
+    expect(safe).not.toContain("&#63;");
+    expect(safe).not.toContain("&amp;amp;");
+    expect(validateCustomHeadScripts(html)).toEqual({ ok: true });
+  });
+
+  it("rejects a non-boolean async value", () => {
+    const html = `<script src="${GTM_SRC}" async="true"></script>`;
+    const { safe, droppedCount } = expectDropped(html);
+    expect(droppedCount).toBe(1);
+    expect(safe).toBe("");
+    expect(validateCustomHeadScripts(html)).toEqual(REJECTED);
   });
 });
 
