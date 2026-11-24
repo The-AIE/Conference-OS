@@ -6,7 +6,7 @@
 
 import { createLogger } from "@/lib/logger";
 import { revalidatePath } from 'next/cache';
-import { getCurrentUser } from '@/lib/auth';
+import { getCurrentUser, requireAuth } from '@/lib/auth';
 import { prisma } from '@/lib/db';
 import {
   buildDefaultSponsorConsentScope,
@@ -177,6 +177,8 @@ export async function setBadgeScanSharingAction(
   eventSlug: string,
   sharing: boolean
 ): Promise<ActionResult> {
+  // The listed sign-in gate first (#355): a signed-out caller is sent to sign in.
+  await requireAuth(`/events/${encodeURIComponent(eventSlug)}/privacy`);
   const on = sharing === true;
   try {
     const resolved = await resolveSubjectForEvent(eventSlug, on ? 'grant' : 'withdraw');

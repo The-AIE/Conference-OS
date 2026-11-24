@@ -9,6 +9,7 @@ const mocks = vi.hoisted(() => ({
   getCurrentUser: vi.fn(),
   eventFindUnique: vi.fn(),
   registrationFindFirst: vi.fn(),
+  requireAuth: vi.fn(),
   rootConsentFindMany: vi.fn(),
   rootConsentUpdateMany: vi.fn(),
   rootConsentCreate: vi.fn(),
@@ -21,7 +22,7 @@ const mocks = vi.hoisted(() => ({
   queryRaw: vi.fn(),
 }));
 
-vi.mock("@/lib/auth", () => ({ getCurrentUser: mocks.getCurrentUser }));
+vi.mock("@/lib/auth", () => ({ getCurrentUser: mocks.getCurrentUser, requireAuth: mocks.requireAuth }));
 vi.mock("next/cache", () => ({ revalidatePath: vi.fn() }));
 vi.mock("@/lib/logger", () => ({
   createLogger: () => ({ error: vi.fn(), warn: vi.fn(), info: vi.fn(), debug: vi.fn() }),
@@ -257,6 +258,15 @@ describe("withdrawSponsorDataSharingAction", () => {
 });
 
 describe("setBadgeScanSharingAction", () => {
+  it("runs the sign-in gate before reading or writing anything", async () => {
+    mocks.requireAuth.mockRejectedValueOnce(new Error("NEXT_REDIRECT"));
+
+    await expect(setBadgeScanSharingAction("example", false)).rejects.toThrow("NEXT_REDIRECT");
+    expect(mocks.requireAuth).toHaveBeenCalledWith("/events/example/privacy");
+    expect(mocks.getCurrentUser).not.toHaveBeenCalled();
+    expect(mocks.transaction).not.toHaveBeenCalled();
+  });
+
   it("turns badge-scan sharing off under this attendee's lock only, by email only", async () => {
     const result = await setBadgeScanSharingAction("example", false);
 
