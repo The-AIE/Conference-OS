@@ -44,13 +44,21 @@ import {
 } from "@/lib/sponsor-consent";
 
 /**
- * Fixture transactions hold locks while probes wait up to 10s per stage, so
+ * Fixture transactions hold locks while probes wait per stage, so
  * they must outlive Prisma's 5s default or Prisma rolls the holder back
  * mid-schedule (CodeRabbit r4684772472). Each test's own deadline covers the
  * whole schedule and cleanup.
  */
 const FIXTURE_TRANSACTIONS = { maxWait: 20_000, timeout: 120_000 } as const;
 const TEST_DEADLINE_MS = 150_000;
+/**
+ * The probes below often watch a capture or replay transaction, which runs
+ * with a 10s timeout (`captureBoothLead` in src/lib/booth-lead-capture.ts).
+ * A probe gives up well before that, so a missed lock wait is reported as
+ * the probe's error rather than as the capture rolling back
+ * (CodeRabbit r4685371578).
+ */
+const PROBE_DEADLINE_MS = 4_000;
 
 function postgresBinDir(): string | null {
   try {
@@ -94,10 +102,11 @@ function gate(): { wait: Promise<void>; open: () => void } {
 
 /**
  * Poll until at least `count` backends are blocked by `holderPid` itself, per
- * pg_blocking_pids, and return the first one's pid. Fails after 10s.
+ * pg_blocking_pids, and return the first one's pid. Fails after
+ * PROBE_DEADLINE_MS.
  */
 async function waitForBlockedBy(client: PrismaClient, holderPid: number, count = 1): Promise<number> {
-  const deadline = Date.now() + 10_000;
+  const deadline = Date.now() + PROBE_DEADLINE_MS;
   for (;;) {
     const rows = await client.$queryRaw<{ pid: number }[]>`
       SELECT pid FROM pg_stat_activity
@@ -456,7 +465,7 @@ describe.runIf(Boolean(POSTGRES_BIN))("booth badge capture flow (PostgreSQL)", (
       release.open();
       await withdrawal;
     }
-  });
+  }, TEST_DEADLINE_MS);
 
   /** A registration for someone this test alone uses (the database is shared). */
   async function register(person: { email: string; first: string; qrCode: string; clerkUserId?: string }) {
