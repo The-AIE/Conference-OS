@@ -22,6 +22,8 @@ import {
   withdrawSponsorDataSharingConsent,
   type AttendeeConsentRow,
   type SponsorConsentDb,
+  currentBadgeScanSharing,
+  buildBadgeScanDisclosureText,
 } from '../../src/lib/sponsor-consent';
 
 function makeConsent(
@@ -528,3 +530,53 @@ describe('loadActiveConsentEmailSet', () => {
 
 });
 
+
+describe('currentBadgeScanSharing', () => {
+  const at = (iso: string) => new Date(iso);
+  const row = (purpose: string, granted: boolean, iso: string, withdrawnAt: Date | null = null) => ({
+    id: `${purpose}-${iso}`,
+    purpose,
+    granted,
+    withdrawnAt,
+    grantedAt: at(iso),
+    createdAt: at(iso),
+  });
+
+  it('shares by default when the attendee has made no choice', () => {
+    expect(currentBadgeScanSharing([])).toEqual({ sharing: true, basis: 'default', choice: null });
+    expect(currentBadgeScanSharing([row('sponsor_data_sharing', true, '2026-11-01')]).sharing).toBe(true);
+  });
+
+  it('keeps it off for an earlier refusal or withdrawal of sponsor sharing', () => {
+    for (const declined of [
+      row('sponsor_data_sharing', false, '2026-11-01'),
+      row('sponsor_data_sharing', true, '2026-11-01', at('2026-11-02')),
+    ]) {
+      expect(currentBadgeScanSharing([declined])).toEqual({
+        sharing: false,
+        basis: 'sponsor-sharing-declined',
+        choice: null,
+      });
+    }
+  });
+
+  it('lets the latest badge-scan choice decide over sponsor sharing', () => {
+    const result = currentBadgeScanSharing([
+      row('sponsor_data_sharing', false, '2026-11-01'),
+      row('sponsor_badge_scan', false, '2026-11-02'),
+      row('sponsor_badge_scan', true, '2026-11-03'),
+    ]);
+    expect(result).toEqual({ sharing: true, basis: 'choice', choice: { granted: true, grantedAt: at('2026-11-03') } });
+    expect(
+      currentBadgeScanSharing([
+        row('sponsor_data_sharing', true, '2026-11-05'),
+        row('sponsor_badge_scan', false, '2026-11-02'),
+      ]).sharing
+    ).toBe(false);
+  });
+
+  it('names the event in the disclosure', () => {
+    expect(buildBadgeScanDisclosureText('All Things AI 2027')).toMatch(/^When you let a sponsor scan your badge at All Things AI 2027,/);
+    expect(buildBadgeScanDisclosureText('  ')).toMatch(/at this event,/);
+  });
+});

@@ -18,9 +18,11 @@ import {
   getSponsorConsentStatus,
   lockSponsorConsentForWithdrawal,
   normalizeConsentEmail,
+  recordBadgeScanSharingChoice,
   recordSponsorDataSharingConsent,
   SPONSOR_CONSENT_VERSION,
 } from '@/lib/sponsor-consent';
+import type { Prisma } from '@prisma/client';
 
 const log = createLogger("lib-sponsor-consent-server");
 
@@ -48,6 +50,13 @@ export type CaptureRegistrationConsentInput = {
   clerkUserId?: string | null;
   /** Explicit opt-in from the checkbox; default false (unchecked). */
   sponsorDataSharingConsent?: boolean | null;
+  /**
+   * The badge-scan choice from the registration form, where the form showed
+   * the badge-scan disclosure: true if the attendee checked "Don't share my
+   * details when sponsors scan my badge". Leave undefined on a form that
+   * didn't show the disclosure, so no choice is recorded.
+   */
+  badgeScanOptOut?: boolean;
   sourceIp?: string | null;
   sponsorTierIds?: string[] | 'all';
 };
@@ -59,12 +68,19 @@ export type CaptureRegistrationConsentInput = {
 export async function captureSponsorConsentAfterRegistration(
   input: CaptureRegistrationConsentInput
 ): Promise<void> {
-  try {
-    const sourceIp =
-      input.sourceIp === undefined
-        ? await resolveConsentSourceIp()
-        : input.sourceIp;
+  const sourceIp =
+    input.sourceIp === undefined
+      ? ((await resolveConsentSourceIp()) ?? null)
+      : input.sourceIp;
+  await captureBadgeScanChoiceAfterRegistration(input, sourceIp);
+  await captureSponsorSharingAfterRegistration(input, sourceIp);
+}
 
+async function captureSponsorSharingAfterRegistration(
+  input: CaptureRegistrationConsentInput,
+  sourceIp: string | null
+): Promise<void> {
+  try {
     const consentText = buildSponsorConsentText(input.eventName);
     const scope = buildDefaultSponsorConsentScope({
       sponsorTierIds: input.sponsorTierIds ?? 'all',
@@ -101,24 +117,70 @@ export async function captureSponsorConsentAfterRegistration(
       log.warn('Sponsor consent status read failed; recording the refusal under the lock', { errorName: error instanceof Error ? error.name : 'unknown' });
     }
     if (turnsConsentOff) {
-      try {
-        await prisma.$transaction(
-          async (tx) => {
-            await lockSponsorConsentForWithdrawal(tx, input.eventId, input.attendeeEmail);
-            await recordSponsorDataSharingConsent(tx, record);
-          },
-          // Outlasts the sponsor export's 30s hold on the event's consent lock.
-          { maxWait: 10_000, timeout: 45_000 }
-        );
-        return;
-      } catch (error) {
-        log.warn('Locked sponsor consent refusal failed; recording it without the lock', { errorName: error instanceof Error ? error.name : 'unknown' });
-      }
+      await writeTurningSharingOff(input, (db) => recordSponsorDataSharingConsent(db, record), 'sponsor consent refusal');
+    } else {
+      await recordSponsorDataSharingConsent(prisma, record);
     }
-    await recordSponsorDataSharingConsent(prisma, record);
   } catch (error) {
     log.error('Sponsor consent capture failed (registration still complete):', error instanceof Error ? error.name : 'unknown');
   }
+}
+
+/**
+ * Record the badge-scan choice the registration form showed. Separate from
+ * sponsor-sharing consent and its own failure domain: either can fail
+ * without losing the other, and neither fails the registration.
+ */
+async function captureBadgeScanChoiceAfterRegistration(
+  input: CaptureRegistrationConsentInput,
+  sourceIp: string | null
+): Promise<void> {
+  if (typeof input.badgeScanOptOut !== 'boolean') return;
+  try {
+    const choice = {
+      eventId: input.eventId,
+      attendeeEmail: input.attendeeEmail,
+      clerkUserId: input.clerkUserId,
+      sharing: !input.badgeScanOptOut,
+      eventName: input.eventName,
+      sourceIp,
+    };
+    if (choice.sharing) {
+      await recordBadgeScanSharingChoice(prisma, choice);
+    } else {
+      await writeTurningSharingOff(input, (db) => recordBadgeScanSharingChoice(db, choice), 'badge-scan opt-out');
+    }
+  } catch (error) {
+    log.error('Badge-scan choice capture failed (registration still complete):', error instanceof Error ? error.name : 'unknown');
+  }
+}
+
+/**
+ * Write a record that turns sharing off under the withdrawal locks, so no
+ * badge scan or export can disclose on the old state after it commits. The
+ * record must land either way: if the locked write fails (say the lock wait
+ * outlasts its budget), it is written without the lock. A refusal a moment
+ * late is safer than none.
+ */
+async function writeTurningSharingOff(
+  input: { eventId: string; attendeeEmail: string },
+  write: (db: Prisma.TransactionClient | typeof prisma) => Promise<unknown>,
+  what: string
+): Promise<void> {
+  try {
+    await prisma.$transaction(
+      async (tx) => {
+        await lockSponsorConsentForWithdrawal(tx, input.eventId, input.attendeeEmail);
+        await write(tx);
+      },
+      // Outlasts the sponsor export's 30s hold on the event's consent lock.
+      { maxWait: 10_000, timeout: 45_000 }
+    );
+    return;
+  } catch (error) {
+    log.warn(`Locked ${what} failed; recording it without the lock`, { errorName: error instanceof Error ? error.name : 'unknown' });
+  }
+  await write(prisma);
 }
 
 /** Load active sponsor tier ids for scope evidence at consent time. */

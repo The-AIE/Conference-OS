@@ -94,7 +94,7 @@ import {
   issueBoothStaffToken,
   revokeBoothStaffToken,
   BADGE_CAPTURE_RETRY,
-  BADGE_CONSENT_REQUIRED,
+  BADGE_SHARING_OFF,
   BADGE_NOT_RECOGNIZED,
   BADGE_REPLAY_CONFLICT,
   BOOTH_AUTH_FAILURE,
@@ -727,6 +727,15 @@ describe("captureBoothLead — badge scan (QR is an opaque pointer)", () => {
     grantedAt: PAST,
     createdAt: PAST,
   };
+  /** The attendee turned badge-scan sharing off. */
+  const SCAN_OFF = {
+    id: "scan_choice_1",
+    purpose: "sponsor_badge_scan",
+    granted: false,
+    withdrawnAt: null,
+    grantedAt: PAST,
+    createdAt: PAST,
+  };
 
   function primeAuthorizedToken() {
     mocks.boothStaffTokenFindUnique.mockResolvedValue(baseTokenRow());
@@ -759,11 +768,11 @@ describe("captureBoothLead — badge scan (QR is an opaque pointer)", () => {
 
     const result = await scan();
 
-    // Unknown code: same answer as an attendee who hasn't opted in.
+    // Unknown code: same answer as an attendee who turned sharing off.
     expect(result).toEqual({
       ok: false,
-      consentRequired: true,
-      error: BADGE_CONSENT_REQUIRED,
+      sharingOff: true,
+      error: BADGE_SHARING_OFF,
     });
     expect(mocks.eventSponsorFindFirst).toHaveBeenCalledWith({
       where: { id: "sponsor_1" },
@@ -781,34 +790,102 @@ describe("captureBoothLead — badge scan (QR is an opaque pointer)", () => {
     expect(mocks.leadCreate).not.toHaveBeenCalled();
   });
 
-  it("stores nothing and returns no attendee data when the attendee has not opted in", async () => {
+  it("stores nothing and returns no attendee data when the attendee turned badge-scan sharing off", async () => {
     primeAuthorizedToken();
     primeRegistration(REGISTRATION);
-    mocks.attendeeConsentFindMany.mockResolvedValue([]);
+    mocks.attendeeConsentFindMany.mockResolvedValue([SCAN_OFF]);
 
     const result = await scan();
 
     expect(result).toEqual({
       ok: false,
-      consentRequired: true,
-      error: BADGE_CONSENT_REQUIRED,
+      sharingOff: true,
+      error: BADGE_SHARING_OFF,
     });
     expect(JSON.stringify(result)).not.toMatch(/Ada|Lovelace|example\.com/i);
     expect(mocks.leadCreate).not.toHaveBeenCalled();
     expect(mocks.auditLogCreate).not.toHaveBeenCalled();
   });
 
-  it("treats withdrawn consent the same as never consenting", async () => {
+  function primeLeadCreate() {
+    mocks.leadCreate.mockImplementation(async ({ data }) => ({
+      id: "lead_badge",
+      eventSponsorId: "sponsor_1",
+      source: data.source,
+      capturedAt: NOW,
+      firstName: data.firstName,
+      lastName: data.lastName,
+      email: data.email,
+      companyName: data.companyName,
+      jobTitle: data.jobTitle,
+    }));
+    mocks.auditLogCreate.mockResolvedValue({ id: "audit_1" });
+  }
+
+  it("shares by default: a scan of an attendee who made no choice saves the lead, audited as the default", async () => {
+    // Letting a sponsor scan your badge is consent (owner decision).
     primeAuthorizedToken();
     primeRegistration(REGISTRATION);
-    mocks.attendeeConsentFindMany.mockResolvedValue([
-      { ...ACTIVE_CONSENT, withdrawnAt: NOW },
-    ]);
+    mocks.attendeeConsentFindMany.mockResolvedValue([]);
+    primeLeadCreate();
 
     const result = await scan();
 
-    expect(result).toMatchObject({ ok: false, consentRequired: true });
+    expect(result).toMatchObject({ ok: true, created: true, lead: { email: "ada@example.com", firstName: "Ada" } });
+    expect(mocks.auditLogCreate.mock.calls[0][0].data.diff).toMatchObject({
+      basis: "badge_scan_consent",
+      sharingBasis: "default",
+    });
+  });
+
+  it("keeps sharing off for an attendee who declined sponsor sharing and made no badge-scan choice", async () => {
+    // They said no when sponsor sharing was the only choice offered.
+    for (const declined of [
+      { ...ACTIVE_CONSENT, withdrawnAt: NOW },
+      { ...ACTIVE_CONSENT, granted: false },
+    ]) {
+      vi.clearAllMocks();
+      primeAuthorizedToken();
+      primeRegistration(REGISTRATION);
+      mocks.attendeeConsentFindMany.mockResolvedValue([declined]);
+
+      const result = await scan();
+
+      expect(result).toMatchObject({ ok: false, sharingOff: true });
+      expect(mocks.leadCreate).not.toHaveBeenCalled();
+    }
+  });
+
+  it("lets the attendee's badge-scan choice outrank sponsor sharing, either way", async () => {
+    // Turned scans back on after declining sponsor sharing: shares.
+    primeAuthorizedToken();
+    primeRegistration(REGISTRATION);
+    mocks.attendeeConsentFindMany.mockResolvedValue([
+      { ...ACTIVE_CONSENT, granted: false },
+      { ...SCAN_OFF, granted: true, grantedAt: NOW, createdAt: NOW },
+    ]);
+    primeLeadCreate();
+    await expect(scan()).resolves.toMatchObject({ ok: true, created: true });
+    expect(mocks.auditLogCreate.mock.calls[0][0].data.diff).toMatchObject({ sharingBasis: "choice" });
+
+    // Turned scans off while agreeing to share with every sponsor: nothing.
+    vi.clearAllMocks();
+    primeAuthorizedToken();
+    primeRegistration(REGISTRATION);
+    mocks.attendeeConsentFindMany.mockResolvedValue([ACTIVE_CONSENT, SCAN_OFF]);
+    await expect(scan()).resolves.toMatchObject({ ok: false, sharingOff: true });
     expect(mocks.leadCreate).not.toHaveBeenCalled();
+  });
+
+  it("goes by the latest badge-scan choice", async () => {
+    primeAuthorizedToken();
+    primeRegistration(REGISTRATION);
+    mocks.attendeeConsentFindMany.mockResolvedValue([
+      { ...SCAN_OFF, id: "on_earlier", granted: true, grantedAt: PAST, createdAt: PAST },
+      { ...SCAN_OFF, id: "off_later", grantedAt: NOW, createdAt: NOW },
+    ]);
+
+    await expect(scan()).resolves.toMatchObject({ ok: false, sharingOff: true });
   });
 
   it("with active consent, fills the lead from the registration on the server and audits the disclosure", async () => {
@@ -844,10 +921,11 @@ describe("captureBoothLead — badge scan (QR is an opaque pointer)", () => {
     });
     expect(mocks.attendeeConsentFindMany).toHaveBeenCalledWith(
       expect.objectContaining({
-        where: expect.objectContaining({
+        where: {
           eventId: "event_1",
-          purpose: "sponsor_data_sharing",
-        }),
+          attendeeEmail: "ada@example.com",
+          purpose: { in: ["sponsor_data_sharing", "sponsor_badge_scan"] },
+        },
       })
     );
     expect(mocks.auditLogCreate).toHaveBeenCalledWith({
@@ -859,23 +937,28 @@ describe("captureBoothLead — badge scan (QR is an opaque pointer)", () => {
       }),
     });
     const auditDiff = mocks.auditLogCreate.mock.calls[0][0].data.diff;
-    expect(auditDiff).toMatchObject({ leadId: "lead_badge", holderUserId: "user_attendee" });
+    expect(auditDiff).toMatchObject({
+      leadId: "lead_badge",
+      holderUserId: "user_attendee",
+      basis: "badge_scan_consent",
+      sharingBasis: "default",
+    });
     expect(JSON.stringify(auditDiff)).not.toMatch(/Ada|Lovelace|example\.com/i);
     // Written on the transaction client, never the root client.
     expect(mocks.rootAuditLogCreate).not.toHaveBeenCalled();
   });
 
-  it("gives an unknown code and a non-consenting attendee the identical response", async () => {
+  it("gives an unknown code and an attendee who turned sharing off the identical response", async () => {
     primeAuthorizedToken();
     mocks.registrationFindFirst.mockResolvedValueOnce(null);
     const unknown = await scan();
 
     primeAuthorizedToken();
     primeRegistration(REGISTRATION);
-    mocks.attendeeConsentFindMany.mockResolvedValueOnce([]);
-    const notOptedIn = await scan();
+    mocks.attendeeConsentFindMany.mockResolvedValueOnce([SCAN_OFF]);
+    const sharingOff = await scan();
 
-    expect(unknown).toEqual(notOptedIn);
+    expect(unknown).toEqual(sharingOff);
   });
 
   it("returns nothing when the disclosure audit can't be written (lead and audit commit together)", async () => {
@@ -963,14 +1046,14 @@ describe("captureBoothLead — badge scan (QR is an opaque pointer)", () => {
     expect(result).toEqual({ ok: false, status: 400, error: BADGE_REPLAY_CONFLICT });
   });
 
-  it("takes the consent lock and re-reads the registration before checking consent", async () => {
+  it("takes the consent lock and re-reads the registration before checking sharing", async () => {
     primeAuthorizedToken();
     primeRegistration(REGISTRATION);
-    mocks.attendeeConsentFindMany.mockResolvedValue([{ ...ACTIVE_CONSENT, withdrawnAt: NOW }]);
+    mocks.attendeeConsentFindMany.mockResolvedValue([SCAN_OFF]);
 
     const result = await scan();
 
-    expect(result).toEqual({ ok: false, consentRequired: true, error: BADGE_CONSENT_REQUIRED });
+    expect(result).toEqual({ ok: false, sharingOff: true, error: BADGE_SHARING_OFF });
     expect(mocks.leadCreate).not.toHaveBeenCalled();
     expect(mocks.auditLogCreate).not.toHaveBeenCalled();
     // This attendee's key (event + normalized email), taken SHARED: a
@@ -1264,25 +1347,23 @@ describe("captureBoothLead — badge scan (QR is an opaque pointer)", () => {
       diff: { leadId: "lead_badge", badgeCodeHash: sha256("some-other-badge-code") },
     });
 
-    await expect(scan()).resolves.toEqual({ ok: false, consentRequired: true, error: BADGE_CONSENT_REQUIRED });
+    await expect(scan()).resolves.toEqual({ ok: false, sharingOff: true, error: BADGE_SHARING_OFF });
   });
 
-  it("checks consent for the badge holder's own email only, never a Clerk id the registration shares", async () => {
+  it("checks sharing for the badge holder's own email only, never a Clerk id the registration shares", async () => {
     // A buyer who registered this colleague stamped it with the buyer's id;
-    // the buyer's own grant must not cover the colleague.
+    // the buyer's own choice must not decide for the colleague.
     primeAuthorizedToken();
     primeRegistration({ ...REGISTRATION, clerkUserId: "user_buyer" });
-    mocks.attendeeConsentFindMany.mockResolvedValue([]);
+    mocks.attendeeConsentFindMany.mockResolvedValue([SCAN_OFF]);
     mocks.leadFindUnique.mockResolvedValue(null);
     mocks.auditLogFindFirst.mockResolvedValue(null);
 
     await scan();
 
-    expect(mocks.attendeeConsentFindMany).toHaveBeenCalledWith(
-      expect.objectContaining({
-        where: expect.objectContaining({ OR: [{ attendeeEmail: "ada@example.com" }] }),
-      })
-    );
+    const where = mocks.attendeeConsentFindMany.mock.calls[0][0].where;
+    expect(where.attendeeEmail).toBe("ada@example.com");
+    expect(JSON.stringify(where)).not.toMatch(/user_buyer|clerkUserId/);
   });
 
   it("records a hash of the scanned code in the disclosure audit, never the code", async () => {
@@ -1309,7 +1390,7 @@ describe("captureBoothLead — badge scan (QR is an opaque pointer)", () => {
     primeReplayOf({ id: "lead_manual", firstName: "Typed", lastName: "In", email: "typed@example.com" });
     mocks.auditLogFindFirst.mockResolvedValue(null);
 
-    await expect(scan()).resolves.toEqual({ ok: false, consentRequired: true, error: BADGE_CONSENT_REQUIRED });
+    await expect(scan()).resolves.toEqual({ ok: false, sharingOff: true, error: BADGE_SHARING_OFF });
   });
 
   it("returns 409 when the badge no longer resolves at replay time", async () => {

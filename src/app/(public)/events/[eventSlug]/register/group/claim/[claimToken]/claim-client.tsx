@@ -6,6 +6,7 @@
 import { useState } from "react";
 import { useRouter } from "next/navigation";
 import { claimGroupSeat } from "../../actions";
+import { BadgeScanChoice } from "../../../badge-scan-choice";
 import {
   isQuestionVisible,
   questionAppliesToTicket,
@@ -38,6 +39,8 @@ export default function ClaimSeatClient({ seat }: { seat: SeatData }) {
   const [loading, setLoading] = useState(false);
   const [sponsorDataSharingConsent, setSponsorDataSharingConsent] =
     useState(false);
+  /** Badge scans share by default; checked means "don't share on scans". */
+  const [badgeScanOptOut, setBadgeScanOptOut] = useState(false);
   /** Community / Beehiiv invite opt-in (#579) — unchecked by default. */
   const [communityInviteConsent, setCommunityInviteConsent] = useState(false);
   const unavailable = seat.claimedAt
@@ -76,6 +79,7 @@ export default function ClaimSeatClient({ seat }: { seat: SeatData }) {
             email: String(form.get("email")),
             answers,
             sponsorDataSharingConsent,
+            badgeScanOptOut,
             communityInviteConsent,
           });
           setLoading(false);
@@ -217,6 +221,12 @@ export default function ClaimSeatClient({ seat }: { seat: SeatData }) {
             event-related outreach. Optional — does not affect my ticket.
           </span>
         </label>
+        <BadgeScanChoice
+          eventName={seat.groupOrder.event.name}
+          eventSlug={seat.groupOrder.event.slug}
+          optOut={badgeScanOptOut}
+          onOptOutChange={setBadgeScanOptOut}
+        />
         <label className="flex items-start gap-2 text-sm text-gray-600">
           <input
             type="checkbox"

@@ -56,11 +56,12 @@ export function PrivacyControls({
   return (
     <section className="rounded-xl border border-gray-200 bg-white p-6 shadow-sm">
       <h2 className="text-lg font-semibold text-gray-900">
-        Share registration details with sponsors
+        Share registration details with every sponsor
       </h2>
       <p className="mt-2 text-sm text-gray-600">
-        Optional. Refusing or withdrawing never affects your ticket or access to{' '}
-        {eventName}.
+        Optional, and separate from badge scans: this lets all of the event&apos;s
+        sponsors receive your details without scanning your badge. Refusing or
+        withdrawing never affects your ticket or access to {eventName}.
       </p>
 
       <div className="mt-4 rounded-lg border border-gray-100 bg-gray-50 p-4 text-sm text-gray-700">
@@ -104,7 +105,7 @@ export function PrivacyControls({
             onClick={() =>
               run(
                 () => withdrawSponsorDataSharingAction(eventSlug),
-                'Consent withdrawn. Sponsors will no longer receive your details.'
+                'Consent withdrawn. Sponsors no longer receive your details without a badge scan; badge scans follow the setting above.'
               )
             }
             className="rounded-lg bg-red-600 px-4 py-2 text-sm font-medium text-white hover:bg-red-700 disabled:opacity-60"

@@ -13,9 +13,10 @@
  * Two capture modes:
  * - Badge scan: send `badgeCode`, the opaque value read from the attendee's
  *   badge QR. The QR is only a pointer; the server resolves it within the
- *   sponsor's event and returns contact details only when the attendee has
- *   active sponsor data-sharing consent. Without consent nothing is stored
- *   and the response carries `consentRequired: true` and no attendee data.
+ *   sponsor's event and returns contact details unless the attendee turned
+ *   badge-scan sharing off (a scan is consent to share with the scanning
+ *   sponsor). If they did, or the code matches no scannable badge, nothing is
+ *   stored and the response carries `sharingOff: true` and no attendee data.
  * - Manual entry: send the contact fields the booth staff typed in.
  */
 
@@ -24,7 +25,7 @@ import { NextResponse } from "next/server";
 import { z } from "zod";
 import { isNextControlFlowError, parseBody } from "@/lib/api-validation";
 import {
-  BADGE_CONSENT_REQUIRED,
+  BADGE_SHARING_OFF,
   BOOTH_AUTH_FAILURE,
   captureBoothLead,
   isBadgeCodeShape,
@@ -184,8 +185,8 @@ export async function POST(request: NextRequest) {
       },
     });
 
-    if (!result.ok && result.consentRequired) {
-      // Badge scan without sponsor-sharing consent: nothing stored, nothing
+    if (!result.ok && result.sharingOff) {
+      // Badge scan with sharing off (or no scannable badge): nothing stored, nothing
       // about the attendee returned. 200 so an offline queue treats it as
       // handled and doesn't retry; success: false so no client mistakes it for
       // a save (only badge requests, which are new, can get this response).
@@ -194,8 +195,8 @@ export async function POST(request: NextRequest) {
           success: false,
           created: false,
           lead: null,
-          consentRequired: true,
-          message: BADGE_CONSENT_REQUIRED,
+          sharingOff: true,
+          message: BADGE_SHARING_OFF,
         },
         { status: 200 }
       );

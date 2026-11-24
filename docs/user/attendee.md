@@ -53,15 +53,25 @@ is not confirmed until ConferenceOS shows a successful result.
 
 ## Sharing your details with sponsors
 
-Sharing your name, email, organization, and title with the event's sponsors is
-optional and off unless you agree to it. If you agree, a sponsor who scans your
-badge at their booth receives those details; the badge itself holds only a
-code. Your choice applies to the registration under your own email. You can
-stop sharing at any time, including after you check in, from
-`/events/<event-slug>/privacy`; turn it on there by signing in with the email
-you registered with. Once you stop, later badge scans save nothing about you.
-If you bought tickets for other people, stopping your own sharing doesn't
-change theirs: each person decides for the registration under their email.
+There are two separate choices, both on `/events/<event-slug>/privacy`.
+
+**Badge scans.** Letting a sponsor scan your badge at their booth shares your
+name, email, organization, and job title with that sponsor. The badge itself
+holds only a code. This is on unless you turn it off, either with the "Don't
+share my details when sponsors scan my badge" box when you register or at any
+time, including after you check in, on the privacy page. Once it's off, later
+badge scans save nothing about you. If you declined sponsor sharing before
+badge scans shared by default, scans stay off until you turn them on.
+
+**Every sponsor, without a scan.** Separately, you can agree to let all of the
+event's sponsors receive those details without scanning your badge. This is
+optional and off unless you agree, at registration or on the privacy page, and
+you can withdraw it there at any time.
+
+Both choices apply to the registration under your own email; turn sharing on
+by signing in with the email you registered with. If you bought tickets for
+other people, your choices don't change theirs: each person decides for the
+registration under their email.
 
 ## Use the schedule
 

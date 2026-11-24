@@ -154,6 +154,62 @@ describe("consent recorded at registration", () => {
     expect(mocks.consentCreate.mock.calls[0][0].data).toMatchObject({ granted: false });
   });
 
+  const captureWithScanChoice = (badgeScanOptOut: boolean | undefined) =>
+    captureSponsorConsentAfterRegistration({
+      eventId: "evt_1",
+      eventName: "Example",
+      attendeeEmail: "Ada@Example.com",
+      clerkUserId: "user_ada",
+      sponsorDataSharingConsent: true,
+      badgeScanOptOut,
+      sourceIp: null,
+    });
+  const scanRows = () =>
+    mocks.consentCreate.mock.calls
+      .map((call) => call[0].data)
+      .filter((data: Record<string, unknown>) => data.purpose === "sponsor_badge_scan");
+
+  it("records a badge-scan opt-out at registration under the withdrawal locks, with the disclosure as evidence", async () => {
+    await captureWithScanChoice(true);
+
+    expect(mocks.calls.slice(0, 4)).toEqual(["begin", "lock", "lock", "write consent"]);
+    expect(mocks.executeRaw.mock.calls.map((call) => call[1])).toEqual([
+      "sponsor-consent:evt_1",
+      "sponsor-consent:evt_1:ada@example.com",
+    ]);
+    expect(scanRows()).toEqual([
+      expect.objectContaining({
+        attendeeEmail: "ada@example.com",
+        granted: false,
+        consentVersion: "2026-11-24.1",
+        consentText: expect.stringMatching(/^When you let a sponsor scan your badge at Example, that sponsor receives your name, email, organization, and job title\./),
+      }),
+    ]);
+  });
+
+  it("records sharing left on at registration without a lock", async () => {
+    await captureWithScanChoice(false);
+
+    expect(mocks.transaction).not.toHaveBeenCalled();
+    expect(scanRows()).toEqual([expect.objectContaining({ granted: true })]);
+  });
+
+  it("records no badge-scan choice from a form that didn't show the disclosure", async () => {
+    await captureWithScanChoice(undefined);
+
+    expect(scanRows()).toEqual([]);
+    // Sponsor-sharing consent is still recorded.
+    expect(mocks.consentCreate).toHaveBeenCalledTimes(1);
+  });
+
+  it("still records the badge-scan opt-out, without the lock, when the locked write fails", async () => {
+    mocks.transaction.mockRejectedValue(new Error("Transaction already closed"));
+
+    await captureWithScanChoice(true);
+
+    expect(scanRows()).toEqual([expect.objectContaining({ granted: false })]);
+  });
+
   it("still records the refusal when the status read fails, trying the lock first", async () => {
     mocks.consentFindMany.mockRejectedValueOnce(new Error("db hiccup"));
 

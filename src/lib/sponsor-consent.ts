@@ -165,6 +165,135 @@ export function currentSponsorConsentStatus(
   return { active: false, latest, status: 'refused' };
 }
 
+/**
+ * Badge-scan sharing: what a sponsor receives when it scans an attendee's
+ * badge. Letting a sponsor scan your badge is consent to share these details
+ * with that sponsor (owner decision 2026-09-30, BACKLOG), disclosed at
+ * registration, so it is on unless the attendee turns it off. It is a
+ * separate choice from SPONSOR_DATA_SHARING_PURPOSE, the opt-in that lets
+ * every sponsor receive the attendee's details without a scan.
+ */
+export const BADGE_SCAN_SHARING_PURPOSE = 'sponsor_badge_scan' as const;
+
+/** Version of the badge-scan disclosure text. Bump when the wording changes. */
+export const BADGE_SCAN_DISCLOSURE_VERSION = '2026-11-24.1';
+
+/** Exact badge-scan disclosure shown at registration. Stored verbatim as evidence. */
+export function buildBadgeScanDisclosureText(eventName: string): string {
+  const name = eventName.trim() || 'this event';
+  return (
+    `When you let a sponsor scan your badge at ${name}, that sponsor ` +
+    `receives your name, email, organization, and job title. You can turn ` +
+    `this off now or at any time from the event privacy page; after that, ` +
+    `badge scans share nothing about you.`
+  );
+}
+
+export type BadgeScanSharing = {
+  sharing: boolean;
+  /**
+   * What decided it: the attendee's own badge-scan choice; with none, a
+   * refusal or withdrawal of sponsor sharing; or the default.
+   */
+  basis: 'choice' | 'sponsor-sharing-declined' | 'default';
+  /** The badge-scan choice row, when there is one. */
+  choice: { granted: boolean; grantedAt: Date } | null;
+};
+
+/**
+ * Whether a sponsor's badge scan may share this attendee's details, from the
+ * attendee's consent history for one event (both purposes):
+ * - their latest badge-scan choice, when they have made one, decides;
+ * - with none, a refusal or withdrawal of sponsor sharing counts as no. That
+ *   keeps off everyone who said no before scans shared by default, when the
+ *   sponsor-sharing box was the only choice they were offered;
+ * - otherwise yes.
+ */
+export function currentBadgeScanSharing(
+  rows: ReadonlyArray<
+    Pick<
+      AttendeeConsentRow,
+      'purpose' | 'granted' | 'withdrawnAt' | 'grantedAt' | 'createdAt' | 'id'
+    >
+  >
+): BadgeScanSharing {
+  const choice = pickLatestConsentRow(
+    rows.filter((r) => r.purpose === BADGE_SCAN_SHARING_PURPOSE)
+  );
+  if (choice) {
+    const on = choice.granted === true && choice.withdrawnAt == null;
+    return {
+      sharing: on,
+      basis: 'choice',
+      choice: { granted: on, grantedAt: choice.grantedAt },
+    };
+  }
+  const sponsorSharing = currentSponsorConsentStatus(rows);
+  if (sponsorSharing.status === 'refused' || sponsorSharing.status === 'withdrawn') {
+    return { sharing: false, basis: 'sponsor-sharing-declined', choice: null };
+  }
+  return { sharing: true, basis: 'default', choice: null };
+}
+
+/** Badge-scan sharing for one attendee (matched by email only) on one event. */
+export async function getBadgeScanSharing(
+  db: Pick<SponsorConsentDb, 'attendeeConsent'>,
+  opts: { eventId: string; attendeeEmail: string }
+): Promise<BadgeScanSharing> {
+  const rows = await db.attendeeConsent.findMany({
+    where: {
+      eventId: opts.eventId,
+      attendeeEmail: normalizeConsentEmail(opts.attendeeEmail),
+      purpose: { in: [SPONSOR_DATA_SHARING_PURPOSE, BADGE_SCAN_SHARING_PURPOSE] },
+    },
+    orderBy: { grantedAt: 'desc' },
+  });
+  return currentBadgeScanSharing(rows as AttendeeConsentRow[]);
+}
+
+export type RecordBadgeScanChoiceInput = {
+  eventId: string;
+  attendeeEmail: string;
+  clerkUserId?: string | null;
+  sharing: boolean;
+  eventName: string;
+  sourceIp?: string | null;
+};
+
+/**
+ * Write one badge-scan choice row (append-only, like sponsor-sharing
+ * evidence). Turning sharing off must run under
+ * lockSponsorConsentForWithdrawal in the caller's transaction.
+ */
+export async function recordBadgeScanSharingChoice(
+  db: Pick<SponsorConsentDb, 'attendeeConsent'>,
+  input: RecordBadgeScanChoiceInput
+): Promise<AttendeeConsentRow> {
+  const email = normalizeConsentEmail(input.attendeeEmail);
+  if (!email || !email.includes('@')) {
+    throw new Error('Valid attendee email is required for consent evidence');
+  }
+  const row = await db.attendeeConsent.create({
+    data: {
+      eventId: input.eventId,
+      clerkUserId: input.clerkUserId ?? null,
+      attendeeEmail: email,
+      purpose: BADGE_SCAN_SHARING_PURPOSE,
+      consentText: buildBadgeScanDisclosureText(input.eventName),
+      consentVersion: BADGE_SCAN_DISCLOSURE_VERSION,
+      granted: input.sharing === true,
+      scope: {
+        purpose: BADGE_SCAN_SHARING_PURPOSE,
+        fields: [...SPONSOR_CONSENT_FIELDS],
+        recipients: 'scanning_sponsor',
+        consentVersion: BADGE_SCAN_DISCLOSURE_VERSION,
+      } as Prisma.InputJsonValue,
+      sourceIp: input.sourceIp ?? null,
+    },
+  });
+  return row as AttendeeConsentRow;
+}
+
 export type RecordSponsorConsentInput = {
   eventId: string;
   attendeeEmail: string;
@@ -240,8 +369,9 @@ function eventConsentLockKey(eventId: string): string {
  * - The sponsor portal's consented-attendee export (lockSponsorConsentForExport):
  *   the event key, EXCLUSIVE. It reads every attendee's consent at once, so it
  *   must exclude every change in the event; it never blocks a scan.
- * - A withdrawal, or a refusal at re-registration that turns a grant off
- *   (lockSponsorConsentForWithdrawal): the event key SHARED (so it waits for
+ * - Anything that turns sharing off (lockSponsorConsentForWithdrawal): a
+ *   withdrawal, turning badge-scan sharing off, or a refusal at
+ *   re-registration that turns a grant off. The event key SHARED (so it waits for
  *   an export, and an export waits for it), then the attendee's key EXCLUSIVE
  *   (so it waits for that attendee's scans in flight, and their new scans
  *   wait for it).

@@ -15,6 +15,7 @@ const mocks = vi.hoisted(() => ({
   rootAuditLogCreate: vi.fn(),
   txConsentFindMany: vi.fn(),
   txConsentUpdateMany: vi.fn(),
+  txConsentCreate: vi.fn(),
   txExecuteRaw: vi.fn(),
   transaction: vi.fn(),
   queryRaw: vi.fn(),
@@ -50,6 +51,7 @@ vi.mock("@/lib/db", () => ({
 
 import {
   grantSponsorDataSharingAction,
+  setBadgeScanSharingAction,
   withdrawSponsorDataSharingAction,
 } from "../../src/app/(public)/events/[eventSlug]/privacy/actions";
 
@@ -85,6 +87,7 @@ beforeEach(() => {
       attendeeConsent: {
         findMany: mocks.txConsentFindMany,
         updateMany: mocks.txConsentUpdateMany,
+        create: mocks.txConsentCreate,
       },
     })
   );
@@ -243,5 +246,86 @@ describe("withdrawSponsorDataSharingAction", () => {
     expect(mocks.registrationFindFirst).toHaveBeenCalledWith(
       expect.objectContaining({ where: expect.objectContaining({ clerkUserId: "user_ada" }) })
     );
+  });
+});
+
+describe("setBadgeScanSharingAction", () => {
+  it("turns badge-scan sharing off under the withdrawal locks, by email only", async () => {
+    const result = await setBadgeScanSharingAction("example", false);
+
+    expect(result).toEqual({ success: true });
+    expect(mocks.txExecuteRaw.mock.calls.map((call) => call[1])).toEqual([
+      "sponsor-consent:event_1",
+      "sponsor-consent:event_1:ada@example.com",
+    ]);
+    expect(mocks.txConsentCreate).toHaveBeenCalledTimes(1);
+    const data = mocks.txConsentCreate.mock.calls[0][0].data;
+    expect(data).toMatchObject({
+      eventId: "event_1",
+      attendeeEmail: "ada@example.com",
+      purpose: "sponsor_badge_scan",
+      granted: false,
+      clerkUserId: "user_ada",
+    });
+    // Written after both locks.
+    expect(mocks.txConsentCreate.mock.invocationCallOrder[0]).toBeGreaterThan(
+      Math.max(...mocks.txExecuteRaw.mock.invocationCallOrder)
+    );
+    expect(mocks.rootConsentCreate).not.toHaveBeenCalled();
+  });
+
+  it("lets someone turn it off for a registration linked only to their account", async () => {
+    mocks.queryRaw.mockResolvedValue([]);
+    mocks.registrationFindFirst.mockResolvedValue({
+      id: "reg_1",
+      email: "work@example.com",
+      clerkUserId: "user_ada",
+      firstName: "Ada",
+      lastName: "Lovelace",
+    });
+
+    const result = await setBadgeScanSharingAction("example", false);
+
+    expect(result).toEqual({ success: true });
+    expect(mocks.txConsentCreate.mock.calls[0][0].data).toMatchObject({
+      attendeeEmail: "work@example.com",
+      granted: false,
+    });
+  });
+
+  it("turns it back on only for the registration under the signed-in email, without a lock", async () => {
+    await expect(setBadgeScanSharingAction("example", true)).resolves.toEqual({ success: true });
+    expect(mocks.transaction).not.toHaveBeenCalled();
+    expect(mocks.rootConsentCreate.mock.calls[0][0].data).toMatchObject({
+      purpose: "sponsor_badge_scan",
+      granted: true,
+      attendeeEmail: "ada@example.com",
+    });
+
+    // Linked only to the account, under another email: refused.
+    vi.clearAllMocks();
+    mocks.getCurrentUser.mockResolvedValue({ id: "user_ada", email: "ada@example.com" });
+    mocks.eventFindUnique.mockResolvedValue({ id: "event_1", name: "Example", slug: "example" });
+    mocks.queryRaw.mockResolvedValue([]);
+    mocks.registrationFindFirst.mockResolvedValue({
+      id: "reg_1",
+      email: "work@example.com",
+      clerkUserId: "user_ada",
+      firstName: "Ada",
+      lastName: "Lovelace",
+    });
+    const refused = await setBadgeScanSharingAction("example", true);
+    expect(refused.success).toBe(false);
+    expect(mocks.rootConsentCreate).not.toHaveBeenCalled();
+  });
+
+  it("says sharing is still on when turning it off fails, without the raw error", async () => {
+    mocks.transaction.mockRejectedValue(new Error("lock timeout on pg_advisory_xact_lock"));
+
+    const result = await setBadgeScanSharingAction("example", false);
+
+    expect(result.success).toBe(false);
+    expect(result.error).toMatch(/still share your details/);
+    expect(result.error).not.toMatch(/pg_advisory|lock timeout/);
   });
 });

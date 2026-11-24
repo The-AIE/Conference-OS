@@ -418,6 +418,8 @@ export async function claimGroupSeat(
     answers?: RegistrationAnswerInput;
     /** Optional sponsor data-sharing opt-in (#200). Unchecked by default. */
     sponsorDataSharingConsent?: boolean;
+    /** \"Don't share my details when sponsors scan my badge\" (badge scans share by default). */
+    badgeScanOptOut?: boolean;
     /**
      * Optional community / Beehiiv community invite opt-in (#579).
      * Unchecked by default — only true writes CommPreference email×community.
@@ -525,6 +527,7 @@ export async function claimGroupSeat(
       attendeeEmail: email,
       clerkUserId: result.clerkUserId,
       sponsorDataSharingConsent: input.sponsorDataSharingConsent === true,
+      badgeScanOptOut: input.badgeScanOptOut,
       sponsorTierIds: tierScope,
     });
 

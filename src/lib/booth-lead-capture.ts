@@ -31,7 +31,7 @@ import {
   sealLeadContactFields,
   withOpenedLeadContactFields,
 } from "@/lib/lead-contact-encryption";
-import { getSponsorConsentStatus, lockSponsorConsentForDisclosure } from "@/lib/sponsor-consent";
+import { getBadgeScanSharing, lockSponsorConsentForDisclosure, type BadgeScanSharing } from "@/lib/sponsor-consent";
 
 const log = createLogger("booth-lead-capture");
 
@@ -287,20 +287,22 @@ function auditBadgeCodeHash(diff: Prisma.JsonValue | null | undefined): string |
 
 type BadgeDisclosureCheck =
   | { kind: "changed" }
-  | { kind: "no-consent"; status: string }
-  | { kind: "ok" };
+  | { kind: "sharing-off"; basis: BadgeScanSharing["basis"] }
+  | { kind: "ok"; basis: BadgeScanSharing["basis"] };
 
 /**
  * Every badge disclosure makes these checks, in this order, inside its
  * transaction, and the order is the security property:
  *
  * 1. Take this attendee's consent lock, shared with other scans of them and
- *    exclusive with anything that turns their consent off.
+ *    exclusive with anything that turns their sharing off.
  * 2. Re-read the registration FOR SHARE, so a transfer or cancellation can't
  *    change it until this commits; a different holder means "changed".
- * 3. Read consent for this badge's holder: the registration's own email.
- *    Never its Clerk id, which a buyer who registered a colleague shares with
- *    the colleague's registration, so the buyer's grant would cover them.
+ * 3. Read badge-scan sharing for this badge's holder: the registration's own
+ *    email. A badge scan shares unless the holder turned it off (see
+ *    currentBadgeScanSharing). Never their Clerk id, which a buyer who
+ *    registered a colleague shares with the colleague's registration, so the
+ *    buyer's choice would decide for them.
  *
  * Both the capture and its replay call this; neither repeats the steps.
  */
@@ -315,26 +317,28 @@ async function checkBadgeDisclosure(
     badgeCode,
   });
   if (!current || !sameHolderSnapshot(current, badge.registration)) return { kind: "changed" };
-  const consent = await getSponsorConsentStatus(tx, {
+  const sharing = await getBadgeScanSharing(tx, {
     eventId: badge.eventId,
     attendeeEmail: badge.registration.email,
   });
-  return consent.active ? { kind: "ok" } : { kind: "no-consent", status: consent.status };
+  return sharing.sharing
+    ? { kind: "ok", basis: sharing.basis }
+    : { kind: "sharing-off", basis: sharing.basis };
 }
 
 /** Registration statuses whose badge can be scanned at a booth. */
 const SCANNABLE_REGISTRATION_STATUSES = ["CONFIRMED", "CHECKED_IN"] as const;
 
-/** Malformed input only; an unknown but well-formed code gets BADGE_CONSENT_REQUIRED. */
+/** Malformed input only; an unknown but well-formed code gets BADGE_SHARING_OFF. */
 export const BADGE_NOT_RECOGNIZED = "Invalid badge code.";
 /**
  * Same response body whether the code matches no eligible registration or
- * the attendee hasn't opted in. Response time still differs (an unknown code
+ * the attendee turned badge-scan sharing off. Response time still differs (an unknown code
  * returns after one lookup), so this hides the answer, not that a code
  * exists; rate limits and non-guessable badge codes carry the rest.
  */
-export const BADGE_CONSENT_REQUIRED =
-  "Not saved: there are no details this attendee has agreed to share with sponsors. Attendees choose whether to share in their event profile.";
+export const BADGE_SHARING_OFF =
+  "Not saved: this badge has no details to share. Attendees can turn off badge-scan sharing on their event privacy page.";
 
 export const BADGE_REPLAY_CONFLICT =
   "That idempotency key was already used for a different capture.";
@@ -356,8 +360,8 @@ export type CaptureLeadInput = {
   contact?: LeadContactInput;
   /**
    * Badge scan: the opaque code read from the attendee's badge QR. The
-   * server resolves it to a registration and releases contact details only
-   * when the attendee has active sponsor data-sharing consent. The badge
+   * server resolves it to a registration and releases contact details
+   * unless the attendee turned badge-scan sharing off. The badge
    * itself never carries personal data. Mutually exclusive with `contact`.
    */
   badgeCode?: string | null;
@@ -385,17 +389,18 @@ export type CaptureLeadResult =
     }
   | {
       /**
-       * Badge scan of an attendee without active sponsor-sharing consent:
-       * no lead is captured and no personal data is returned. Not an error
+       * Badge scan of an attendee who turned badge-scan sharing off (or a
+       * code that matches no scannable badge): no lead is captured and no
+       * personal data is returned. Not an error
        * for the device (the route answers 200), so an offline queue won't
        * retry it.
        */
       ok: false;
-      consentRequired: true;
+      sharingOff: true;
       error: string;
       status?: undefined;
     }
-  | { ok: false; status: 400 | 401 | 409; error: string; consentRequired?: undefined };
+  | { ok: false; status: 400 | 401 | 409; error: string; sharingOff?: undefined };
 
 function hasAnyContactField(contact: LeadContactInput | undefined): boolean {
   if (!contact) return false;
@@ -710,8 +715,8 @@ export async function captureBoothLead(
   } | null = null;
   if (isBadgeScan) {
     // The QR is only a pointer. Resolve it here, inside this sponsor's event;
-    // contact details are released only under active sponsor-sharing consent,
-    // checked inside the write transaction below.
+    // contact details are released only while the holder's badge-scan
+    // sharing is on, checked inside the write transaction below.
     const sponsor = await prisma.eventSponsor.findFirst({
       where: { id: eventSponsorId },
       select: { eventId: true },
@@ -754,7 +759,7 @@ export async function captureBoothLead(
         tokenId: token.id,
         reason: "unresolved",
       });
-      return { ok: false, consentRequired: true, error: BADGE_CONSENT_REQUIRED };
+      return { ok: false, sharingOff: true, error: BADGE_SHARING_OFF };
     }
     badge = { eventId: sponsor.eventId, registration };
     contactInput = {
@@ -792,8 +797,8 @@ export async function captureBoothLead(
   // which the disclosure audit records as a hash. A Clerk id is not a holder
   // identity: a buyer's id is stamped on the colleagues' registrations they
   // bought. Matching the replay says only that the earlier save happened;
-  // whether its details come back is decided separately, by consent for the
-  // current holder's email.
+  // whether its details come back is decided separately, by badge-scan
+  // sharing for the current holder's email.
   const isSameBadgeCapture = (
     earlier: NonNullable<Awaited<ReturnType<typeof findEarlierCapture>>>,
     replayedEmail: string | null
@@ -806,7 +811,7 @@ export async function captureBoothLead(
   };
 
   try {
-    let outcome: { kind: "created"; lead: Lead } | { kind: "changed" } | { kind: "no-consent" };
+    let outcome: { kind: "created"; lead: Lead } | { kind: "changed" } | { kind: "sharing-off" };
     if (badge) {
       const { eventId: badgeEventId, registration } = badge;
       // A badge disclosure and its audit commit together, or not at all, after
@@ -815,12 +820,12 @@ export async function captureBoothLead(
         async (tx) => {
           const check = await checkBadgeDisclosure(tx, badge as NonNullable<typeof badge>, badgeCode as string);
           if (check.kind === "changed") return { kind: "changed" } as const;
-          if (check.kind === "no-consent") {
+          if (check.kind === "sharing-off") {
             log.info("booth_badge_scan_no_disclosure", {
               tokenId: token.id,
-              reason: `consent_${check.status}`,
+              reason: `sharing_off_${check.basis}`,
             });
-            return { kind: "no-consent" } as const;
+            return { kind: "sharing-off" } as const;
           }
           const created = await tx.lead.create({ data });
           // No personal data in the diff: identifiers and the legal basis only.
@@ -837,7 +842,10 @@ export async function captureBoothLead(
                 leadId: created.id,
                 holderUserId: registration.clerkUserId,
                 badgeCodeHash: hashBadgeCode(badgeCode as string),
-                basis: "sponsor_data_sharing_consent",
+                // A badge scan is consent to share with the scanning sponsor;
+                // "choice" if the attendee confirmed it, "default" if not.
+                basis: "badge_scan_consent",
+                sharingBasis: check.basis,
               },
             },
           });
@@ -852,7 +860,7 @@ export async function captureBoothLead(
     if (outcome.kind === "changed") {
       return { ok: false, status: 409, error: BADGE_CAPTURE_RETRY };
     }
-    if (outcome.kind === "no-consent") {
+    if (outcome.kind === "sharing-off") {
       // A retry of a scan that was saved before the attendee stopped sharing:
       // say it was saved, but return none of their details.
       const earlier = await findEarlierCapture(badge?.registration.id);
@@ -863,7 +871,7 @@ export async function captureBoothLead(
           created: false,
         };
       }
-      return { ok: false, consentRequired: true, error: BADGE_CONSENT_REQUIRED };
+      return { ok: false, sharingOff: true, error: BADGE_SHARING_OFF };
     }
     return { ok: true, lead: leadPublicFields(outcome.lead, eventSponsorId), created: true };
   } catch (error) {
@@ -882,8 +890,8 @@ export async function captureBoothLead(
         error: "Lead replay conflict; retry the capture.",
       };
     }
-    // A badge replay must be the same badge capture (consent was just
-    // re-checked for this holder); a manual request may never replay a
+    // A badge replay must be the same badge capture (sharing is re-checked
+    // for this holder below); a manual request may never replay a
     // badge-derived lead. Emails aren't unique per event, so the registration
     // id is the identity that counts, with the holder check for transfers.
     const replayed = leadPublicFields(earlier.existing, eventSponsorId);
@@ -905,11 +913,11 @@ export async function captureBoothLead(
       if (replayState.kind === "changed") {
         return { ok: false, status: 409, error: BADGE_CAPTURE_RETRY };
       }
-      // Consent was just checked for the current holder's email. The stored
+      // Sharing was just checked for the current holder's email. The stored
       // lead may hold someone else's details (a registration edited to another
       // person who shares the buyer's Clerk id, or an email changed since), so
-      // return them only when they are the address whose consent was checked.
-      if (replayState.kind === "no-consent" || !sameAddress(replayed.email, contact.email)) {
+      // return them only when they are the address whose sharing was checked.
+      if (replayState.kind === "sharing-off" || !sameAddress(replayed.email, contact.email)) {
         return { ok: true, lead: withoutContact(replayed), created: false };
       }
     }

@@ -16,7 +16,7 @@ const mocks = vi.hoisted(() => ({
 vi.mock("@/lib/booth-lead-capture", async (importOriginal) => {
   const actual = await importOriginal<typeof BoothLeadCapture>();
   return {
-    BADGE_CONSENT_REQUIRED: "consent required",
+    BADGE_SHARING_OFF: "sharing off",
     BOOTH_AUTH_FAILURE: { error: "auth failed" },
     captureBoothLead: mocks.captureBoothLead,
     isBadgeCodeShape: actual.isBadgeCodeShape,
@@ -112,7 +112,7 @@ describe("POST /api/booth/leads", () => {
   });
 
   it("answers a scan that saved nothing with 200 and success: false, never a lead", async () => {
-    mocks.captureBoothLead.mockResolvedValue({ ok: false, consentRequired: true, error: "consent required" });
+    mocks.captureBoothLead.mockResolvedValue({ ok: false, sharingOff: true, error: "sharing off" });
 
     const response = await post({ deviceFingerprint: "device-a", idempotencyKey: "key-1", badgeCode: BADGE_CODE });
 
@@ -121,8 +121,8 @@ describe("POST /api/booth/leads", () => {
       success: false,
       created: false,
       lead: null,
-      consentRequired: true,
-      message: "consent required",
+      sharingOff: true,
+      message: "sharing off",
     });
   });
 

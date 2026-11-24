@@ -7,6 +7,7 @@
 import { useState, useMemo } from 'react';
 import { useRouter, useSearchParams } from 'next/navigation';
 import Link from 'next/link';
+import { BadgeScanChoice } from './badge-scan-choice';
 import { AlertCircle, CheckCircle, Loader } from 'lucide-react';
 import type { Event, TicketType, DiscountCode } from '@prisma/client';
 import { applyDiscountCents, formatCentsUsd } from '@/lib/ticket-price';
@@ -112,6 +113,8 @@ export default function RegisterClient({
   /** Sponsor data-sharing opt-in (#200) — unchecked by default. */
   const [sponsorDataSharingConsent, setSponsorDataSharingConsent] =
     useState(false);
+  /** Badge scans share by default; checked means "don't share on scans". */
+  const [badgeScanOptOut, setBadgeScanOptOut] = useState(false);
   /** Community / Beehiiv invite opt-in (#579) — unchecked by default. */
   const [communityInviteConsent, setCommunityInviteConsent] = useState(false);
   /** #20: Terms of Service clickwrap — unchecked by default; required to register. */
@@ -241,6 +244,7 @@ export default function RegisterClient({
       phone: phone.trim() || undefined,
       smsConsent,
       sponsorDataSharingConsent,
+      badgeScanOptOut,
       communityInviteConsent,
       termsAccepted,
       termsDocumentUpdatedAt,
@@ -504,6 +508,12 @@ export default function RegisterClient({
                 .
               </span>
             </label>
+            <BadgeScanChoice
+              eventName={event.name}
+              eventSlug={event.slug}
+              optOut={badgeScanOptOut}
+              onOptOutChange={setBadgeScanOptOut}
+            />
             <label className="mt-4 flex items-start gap-2 text-sm text-gray-600">
               <input
                 type="checkbox"

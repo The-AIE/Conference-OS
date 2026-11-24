@@ -33,10 +33,11 @@ vi.mock("@/lib/db", () => ({
   ),
 }));
 
-import { BADGE_CONSENT_REQUIRED, captureBoothLead } from "@/lib/booth-lead-capture";
+import { BADGE_SHARING_OFF, captureBoothLead } from "@/lib/booth-lead-capture";
 import { hashBoothStaffToken } from "@/lib/booth-staff-tokens";
 import {
   lockSponsorConsentForWithdrawal,
+  recordBadgeScanSharingChoice,
   recordSponsorDataSharingConsent,
   withdrawSponsorDataSharingConsent,
 } from "@/lib/sponsor-consent";
@@ -287,8 +288,8 @@ describe.runIf(Boolean(POSTGRES_BIN))("booth badge capture flow (PostgreSQL)", (
 
     await expect(capture).resolves.toEqual({
       ok: false,
-      consentRequired: true,
-      error: BADGE_CONSENT_REQUIRED,
+      sharingOff: true,
+      error: BADGE_SHARING_OFF,
     });
     expect(await app.lead.count()).toBe(leadsBefore);
     expect(await app.auditLog.count()).toBe(auditsBefore);
@@ -415,8 +416,8 @@ describe.runIf(Boolean(POSTGRES_BIN))("booth badge capture flow (PostgreSQL)", (
 
     await expect(scan(nextKey(), BO.qrCode)).resolves.toEqual({
       ok: false,
-      consentRequired: true,
-      error: BADGE_CONSENT_REQUIRED,
+      sharingOff: true,
+      error: BADGE_SHARING_OFF,
     });
     await expect(scan(nextKey(), CY.qrCode)).resolves.toMatchObject({
       ok: true,
@@ -443,29 +444,81 @@ describe.runIf(Boolean(POSTGRES_BIN))("booth badge capture flow (PostgreSQL)", (
     }
   });
 
-  it("never shares a colleague's details under the buyer's grant, though both registrations carry the buyer's account", async () => {
-    // Ada bought a ticket for a colleague; the colleague's registration is
-    // stamped with Ada's Clerk id. Ada opted in; the colleague never did.
-    await grantConsent();
+  /** A registration for someone this test alone uses (the database is shared). */
+  async function register(person: { email: string; first: string; qrCode: string; clerkUserId?: string }) {
     await app.registration.create({
       data: {
         eventId,
         ticketTypeId,
-        firstName: "Col",
-        lastName: "League",
-        email: "colleague@example.com",
-        clerkUserId: ADA.clerkUserId,
-        qrCode: "badge-colleague-0001",
+        firstName: person.first,
+        lastName: "Tester",
+        email: person.email,
+        clerkUserId: person.clerkUserId ?? null,
+        qrCode: person.qrCode,
         status: "CONFIRMED",
       },
     });
-    const leadsBefore = await app.lead.count();
+  }
 
-    await expect(scan(nextKey(), "badge-colleague-0001")).resolves.toEqual({
-      ok: false,
-      consentRequired: true,
-      error: BADGE_CONSENT_REQUIRED,
+  it("shares on a scan by default, and stops once a badge-scan opt-out commits, even mid-capture", async () => {
+    const EVE = { email: "eve.default@example.com", first: "Eve", qrCode: "badge-eve-0001" };
+    await register(EVE);
+
+    // No choice recorded: letting the sponsor scan is consent.
+    await expect(scan(nextKey(), EVE.qrCode)).resolves.toMatchObject({
+      ok: true,
+      created: true,
+      lead: { email: EVE.email, firstName: "Eve" },
     });
+    const audit = await app.auditLog.findFirst({
+      where: { action: "sponsor_attendee.booth_scan_disclose" },
+      orderBy: { createdAt: "desc" },
+    });
+    expect(audit?.diff).toMatchObject({ basis: "badge_scan_consent", sharingBasis: "default" });
+
+    // Eve turns it off while a second scan waits on her lock.
+    const leadsBefore = await app.lead.count();
+    const release = gate();
+    const locked = gate();
+    let optOutPid = 0;
+    const optOut = other.$transaction(async (tx) => {
+      await lockSponsorConsentForWithdrawal(tx, eventId, EVE.email);
+      await recordBadgeScanSharingChoice(tx, { eventId, attendeeEmail: EVE.email, sharing: false, eventName: "Flow Conf" });
+      [{ pid: optOutPid }] = await tx.$queryRaw<{ pid: number }[]>`SELECT pg_backend_pid() AS pid`;
+      locked.open();
+      await release.wait;
+    });
+    await locked.wait;
+    const capture = scan(nextKey(), EVE.qrCode);
+    await waitForBlockedBy(observer, optOutPid);
+    release.open();
+    await optOut;
+
+    await expect(capture).resolves.toEqual({ ok: false, sharingOff: true, error: BADGE_SHARING_OFF });
     expect(await app.lead.count()).toBe(leadsBefore);
+
+    // Turned back on: scans share again.
+    await recordBadgeScanSharingChoice(app, { eventId, attendeeEmail: EVE.email, sharing: true, eventName: "Flow Conf" });
+    await expect(scan(nextKey(), EVE.qrCode)).resolves.toMatchObject({ ok: true, created: true });
+  }, 30_000);
+
+  it("never lets a buyer's badge-scan choice decide for a colleague whose registration carries the buyer's account", async () => {
+    // Dee bought Fay's ticket, so Fay's registration carries Dee's Clerk id.
+    const DEE = { email: "dee.buyer@example.com", first: "Dee", qrCode: "badge-dee-0001", clerkUserId: "user_dee" };
+    const FAY = { email: "fay.colleague@example.com", first: "Fay", qrCode: "badge-fay-0001", clerkUserId: "user_dee" };
+    await register(DEE);
+    await register(FAY);
+
+    // Dee turns scans off for herself; Fay's badge still shares.
+    await recordBadgeScanSharingChoice(app, { eventId, attendeeEmail: DEE.email, clerkUserId: DEE.clerkUserId, sharing: false, eventName: "Flow Conf" });
+    await expect(scan(nextKey(), DEE.qrCode)).resolves.toMatchObject({ ok: false, sharingOff: true });
+    await expect(scan(nextKey(), FAY.qrCode)).resolves.toMatchObject({ ok: true, created: true, lead: { email: FAY.email } });
+
+    // Fay turns hers off, recorded under Dee's account id; Dee turning hers
+    // back on doesn't change Fay's.
+    await recordBadgeScanSharingChoice(app, { eventId, attendeeEmail: FAY.email, clerkUserId: DEE.clerkUserId, sharing: false, eventName: "Flow Conf" });
+    await recordBadgeScanSharingChoice(app, { eventId, attendeeEmail: DEE.email, clerkUserId: DEE.clerkUserId, sharing: true, eventName: "Flow Conf" });
+    await expect(scan(nextKey(), FAY.qrCode)).resolves.toMatchObject({ ok: false, sharingOff: true });
+    await expect(scan(nextKey(), DEE.qrCode)).resolves.toMatchObject({ ok: true, created: true });
   });
 });

@@ -13,6 +13,7 @@ import {
   buildSponsorConsentText,
   getSponsorConsentStatus,
   lockSponsorConsentForWithdrawal,
+  recordBadgeScanSharingChoice,
   recordSponsorDataSharingConsent,
   SPONSOR_CONSENT_VERSION,
   withdrawSponsorDataSharingConsent,
@@ -106,7 +107,10 @@ export async function grantSponsorDataSharingAction(
 
 /**
  * Withdraw active sponsor data-sharing consent immediately.
- * Sets withdrawnAt on active rows; preserves them as evidence.
+ * Sets withdrawnAt on active rows; preserves them as evidence. Badge-scan
+ * sharing is a separate choice (setBadgeScanSharingAction), except for an
+ * attendee who never made one: for them this also stops badge scans sharing
+ * (see currentBadgeScanSharing).
  */
 export async function withdrawSponsorDataSharingAction(
   eventSlug: string
@@ -159,6 +163,61 @@ export async function withdrawSponsorDataSharingAction(
     return {
       success: false,
       error: 'Could not stop sharing right now. Your details are still shared with sponsors; please try again.',
+    };
+  }
+}
+
+/**
+ * Turn badge-scan sharing on or off: whether a sponsor that scans this
+ * attendee's badge receives their details. On by default (a scan is consent
+ * to share with the scanning sponsor); each change adds an evidence row.
+ */
+export async function setBadgeScanSharingAction(
+  eventSlug: string,
+  sharing: boolean
+): Promise<ActionResult> {
+  const on = sharing === true;
+  try {
+    const resolved = await resolveSubjectForEvent(eventSlug, on ? 'grant' : 'withdraw');
+    if ('error' in resolved) return { success: false, error: resolved.error };
+
+    const { user, event, registration } = resolved;
+    const choice = {
+      eventId: event.id,
+      // Email only, the identity a badge scan checks.
+      attendeeEmail: registration.email,
+      // The account that made this choice, never another id on the row.
+      clerkUserId: user.id,
+      sharing: on,
+      eventName: event.name,
+      sourceIp: (await resolveConsentSourceIp()) ?? null,
+    };
+
+    if (on) {
+      await recordBadgeScanSharingChoice(prisma, choice);
+    } else {
+      // Exclusive on this attendee's consent lock, so no scan can disclose
+      // their details after this commits (see lockSponsorConsentForDisclosure).
+      await prisma.$transaction(
+        async (tx) => {
+          await lockSponsorConsentForWithdrawal(tx, event.id, registration.email);
+          await recordBadgeScanSharingChoice(tx, choice);
+        },
+        // Outlasts the sponsor export's 30s hold on the event's consent lock.
+        { maxWait: 10_000, timeout: 45_000 }
+      );
+    }
+
+    revalidatePath(`/events/${event.slug}/privacy`);
+    revalidatePath(`/events/${event.slug}/me`);
+    return { success: true };
+  } catch (error) {
+    log.error('setBadgeScanSharingAction failed:', error);
+    return {
+      success: false,
+      error: on
+        ? 'Could not save your choice right now. Please try again.'
+        : 'Could not turn off badge-scan sharing right now. Badge scans still share your details; please try again.',
     };
   }
 }
