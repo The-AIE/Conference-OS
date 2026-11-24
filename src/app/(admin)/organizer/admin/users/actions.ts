@@ -595,7 +595,10 @@ export async function deletePersonAccessAction(input: {
     const already = completed.length > 0
       ? ` Already removed: ${completed.join(", ")}.`
       : note || wrote || done.length > 0 ? "" : " Nothing was changed.";
-    return failure(`Couldn't remove ${what} for ${who}: ${reason}${note}${already} Try again.`);
+    // Roles already set aside (another account's, or an address Delete
+    // couldn't confirm) are listed too, apart from the failed one, so the
+    // operator knows they are still there (CodeRabbit review 6045881021).
+    return failure(`Couldn't remove ${what} for ${who}: ${reason}${note}${already}${leftInPlaceNote(found, who)} Try again.`);
   };
   const unknownNote = (what: string) => ` Whether ${what} was removed is unknown; check their access.`;
 

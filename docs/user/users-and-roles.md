@@ -97,7 +97,9 @@ email, search for the person and use **Make admin** on the right row.
   but linked to a different account is left in place, and so is an
   invitation to an address more than one account has verified, or one Delete
   couldn't confirm still belongs to them (it checks again just before removing
-  invitations). The message names each one beside its address; remove it from
+  invitations). An invitation they linked to their own account by signing in
+  while Delete ran is theirs, so it is removed either way. The message names
+  each role left in place beside its address; remove it from
   the event's Team page if it should go. Delete is also the
   quickest way to clear an invitation sent to a mistyped email. If an invitee
   signed in after the page loaded, that role is now linked to their account, so
@@ -106,8 +108,9 @@ email, search for the person and use **Make admin** on the right row.
   later. The same rules as **Revoke** apply: you cannot delete yourself or the
   last remaining site admin. If one part fails, nothing after it is changed,
   the message says what was already removed (or that a removal couldn't be
-  confirmed, so check their access or the event's Team page), and the table
-  updates to show what is left.
+  confirmed, so check their access or the event's Team page) and lists any
+  roles it had already left in place, and the table updates to show what is
+  left.
 
 ## If the page shows a warning
 

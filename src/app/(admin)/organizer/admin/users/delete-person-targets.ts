@@ -87,6 +87,12 @@ export async function currentDeleteMemberships(
  * from targets to the reported lists and is left in place; so does every
  * unlinked one when the check itself can't be read. Rows linked by user id
  * stay targets either way.
+ *
+ * Before an invitation is dropped for its address, its current link is read
+ * again: one that this account has linked since (it signed in) is this
+ * account's role whatever its address now says, so it stays a target, and
+ * the write then requires that link (CodeRabbit r4685348947). If that read
+ * fails, the invitation is left in place and reported like the rest.
  */
 export async function recheckInvitationOwner(userId: string, found: DeleteMemberships): Promise<void> {
   const unlinked = found.targets.filter((membership) => membership.userId === null);
@@ -97,11 +103,26 @@ export async function recheckInvitationOwner(userId: string, found: DeleteMember
   } catch {
     ownership = { email: null, owner: "unconfirmed" };
   }
-  for (const membership of unlinked) {
-    const key = accessEmailKey(membership.email);
-    if (ownership.owner === "only" && key === ownership.email) continue;
-    found.targets.splice(found.targets.indexOf(membership), 1);
-    const shared = ownership.owner === "shared" && key === ownership.email;
+  const dropping = unlinked.filter(
+    (membership) => !(ownership.owner === "only" && accessEmailKey(membership.email) === ownership.email)
+  );
+  if (dropping.length === 0) return;
+
+  let linkedNow = new Set<string>();
+  try {
+    const rows = await listActiveAccessMembershipsFor({ userId, emails: [] });
+    linkedNow = new Set(rows.filter((row) => row.userId === userId).map((row) => row.memberId));
+  } catch {
+    // Can't tell whether any of them linked to this account: leave them all.
+  }
+  for (const membership of dropping) {
+    const index = found.targets.indexOf(membership);
+    if (linkedNow.has(membership.memberId)) {
+      found.targets[index] = { ...membership, userId };
+      continue;
+    }
+    found.targets.splice(index, 1);
+    const shared = ownership.owner === "shared" && accessEmailKey(membership.email) === ownership.email;
     (shared ? found.sharedEmail : found.unconfirmedEmail).push(membership);
   }
 }
