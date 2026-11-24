@@ -231,9 +231,11 @@ before upgrading past the release that contains them.
 
 While an event's schedule is unpublished, the schedule, tracks and track
 pages show a "Get program announcements" link to
-`/events/<slug>/save-the-date` for every event whose status is `DRAFT`,
-`COMING_SOON` or `PUBLISHED`. It is hidden for `CANCELLED` and `COMPLETED`
-events, which matches when the save-the-date page accepts signups. The link
-was previously shown for one hard-coded event slug only. No setting needs to
-be applied: after upgrading, the downstream event keeps the link, and every
-other upcoming event gains it.
+`/events/<slug>/save-the-date` only when the event status is `COMING_SOON`
+or `PUBLISHED`. A `PUBLISHED` event whose dates have passed keeps the link
+until its status is moved to `COMPLETED`. The link is hidden for `DRAFT`,
+`CANCELLED`, and `COMPLETED`. The same rule decides whether the save-the-date
+page shows its form and whether `POST /api/events/<slug>/notify` accepts
+`kind: save_the_date`. The link was previously shown for one hard-coded
+event slug only. No setting needs to be applied: after upgrading, a downstream
+event keeps the link when its status is `COMING_SOON` or `PUBLISHED`.

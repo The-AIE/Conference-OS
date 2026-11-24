@@ -11,6 +11,7 @@ vi.mock('@/lib/db', () => ({
   prisma: { event: { findUnique: mocks.eventFindUnique } },
 }));
 
+import { expectQueryReturnsEventStatus } from '../helpers/expect-event-query-returns-status';
 import { ScheduleComingSoon } from '@/components/schedule-coming-soon';
 import SchedulePage from '../../src/app/(public)/events/[eventSlug]/schedule/page';
 import ScheduleClient from '../../src/app/(public)/events/[eventSlug]/schedule/schedule-client';
@@ -45,15 +46,9 @@ describe('public schedule page gate', () => {
       eventSlug: 'test-event',
       status: 'PUBLISHED',
     });
-    // #288: the page loads the event with `include` and no top-level `select`,
-    // so every scalar column, including the lifecycle `status`, is returned.
-    // If this query ever narrows to a `select`, it must name `status`.
-    const query = mocks.eventFindUnique.mock.calls[0][0];
-    if ('select' in query) {
-      expect(query.select).toMatchObject({ status: true });
-    } else {
-      expect(query).toHaveProperty('include');
-    }
+    // #288: include, no top-level select, and no omit of status. A select or
+    // `omit: { status: true }` would drop the lifecycle status and hide the link.
+    expectQueryReturnsEventStatus(mocks.eventFindUnique.mock.calls[0]?.[0]);
   });
 
   it.each([null, 'PUBLISHED'] as const)('renders the schedule for %s state', async (status) => {

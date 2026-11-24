@@ -89,6 +89,89 @@ describe('POST /api/events/[eventSlug]/notify (#26, #500)', () => {
     });
   });
 
+  it('stores save-the-date emails for PUBLISHED events', async () => {
+    mocks.findUnique.mockResolvedValue({
+      id: 'evt_1',
+      earlyAccessEmails: [],
+      status: 'PUBLISHED',
+      cfpOpen: false,
+    });
+    mocks.update.mockResolvedValue({});
+
+    const res = await POST(makeRequest({ email: 'ada@example.com', kind: 'save_the_date' }), {
+      params: Promise.resolve({ eventSlug: 'example-conf-2027' }),
+    });
+    const json = await res.json();
+
+    expect(res.status).toBe(200);
+    expect(json.kind).toBe('save_the_date');
+    expect(mocks.update).toHaveBeenCalledOnce();
+  });
+
+  it('rejects save-the-date signups for DRAFT through the shared availability helper', async () => {
+    mocks.findUnique.mockResolvedValue({
+      id: 'evt_1',
+      earlyAccessEmails: [],
+      status: 'DRAFT',
+      cfpOpen: false,
+    });
+
+    const res = await POST(
+      makeRequest({ email: 'ada@example.com', kind: 'save_the_date' }),
+      { params: Promise.resolve({ eventSlug: 'example-conf-2027' }) }
+    );
+    const json = await res.json();
+
+    expect(res.status).toBe(409);
+    expect(json.error).toMatch(/not accepting save-the-date signups/i);
+    expect(mocks.update).not.toHaveBeenCalled();
+  });
+
+  it.each(['CANCELLED', 'COMPLETED'] as const)(
+    'rejects save-the-date for %s before the open-status helper',
+    async (status) => {
+      mocks.findUnique.mockResolvedValue({
+        id: 'evt_1',
+        earlyAccessEmails: [],
+        status,
+        cfpOpen: false,
+      });
+
+      const res = await POST(
+        makeRequest({ email: 'ada@example.com', kind: 'save_the_date' }),
+        { params: Promise.resolve({ eventSlug: 'example-conf-2027' }) }
+      );
+      const json = await res.json();
+
+      expect(res.status).toBe(409);
+      expect(json.error).toMatch(/no longer accepting interest signups/i);
+      expect(mocks.update).not.toHaveBeenCalled();
+    }
+  );
+
+  it('still stores cfp interest for a DRAFT event when the CFP is closed', async () => {
+    mocks.findUnique.mockResolvedValue({
+      id: 'evt_1',
+      earlyAccessEmails: [],
+      status: 'DRAFT',
+      cfpOpen: false,
+    });
+    mocks.update.mockResolvedValue({});
+
+    const res = await POST(
+      makeRequest({ email: 'speaker@example.com', kind: 'cfp_interest' }),
+      { params: Promise.resolve({ eventSlug: 'example-conf-2027' }) }
+    );
+    const json = await res.json();
+
+    expect(res.status).toBe(200);
+    expect(json.kind).toBe('cfp_interest');
+    expect(mocks.update).toHaveBeenCalledWith({
+      where: { id: 'evt_1' },
+      data: { earlyAccessEmails: { push: 'cfp:speaker@example.com' } },
+    });
+  });
+
   it('stores cfp interest with prefix when CFP is closed', async () => {
     mocks.findUnique.mockResolvedValue({
       id: 'evt_1',

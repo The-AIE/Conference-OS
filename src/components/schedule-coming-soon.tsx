@@ -10,8 +10,8 @@ import { acceptsSaveTheDateSignups } from "@/lib/save-the-date-availability";
 interface ScheduleComingSoonProps {
   eventName: string;
   eventSlug: string;
-  /** The event's lifecycle status (not `scheduleStatus`). */
-  status?: EventStatus | null;
+  /** The event's lifecycle status (not `scheduleStatus`). Null fails closed. */
+  status: EventStatus | null;
 }
 
 export function ScheduleComingSoon({

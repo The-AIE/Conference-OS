@@ -2,6 +2,7 @@
  * Copyright (c) 2026 Mark R. Hinkle
  * SPDX-License-Identifier: AGPL-3.0-or-later
  */
+import type { EventStatus } from "@prisma/client";
 import { beforeEach, describe, expect, it, vi } from "vitest";
 import React from "react";
 import { renderToStaticMarkup } from "react-dom/server";
@@ -139,8 +140,15 @@ describe("schedule and scholarship pages", () => {
     expect(db.findUnique).toHaveBeenCalledTimes(callsBeforePdf);
   });
 
-  it("offers the announcements link whenever the event's save-the-date page accepts signups", () => {
+  it("offers the announcements link only for COMING_SOON and PUBLISHED", () => {
     type ComingSoonStatus = Parameters<typeof ScheduleComingSoon>[0]["status"];
+    type AssertEqual<A, B> =
+      (<T>() => T extends A ? 1 : 2) extends
+      (<T>() => T extends B ? 1 : 2) ? true : false;
+    // Optional `status?` widens this to include undefined and fails tsc.
+    const statusIsRequired: AssertEqual<ComingSoonStatus, EventStatus | null> = true;
+    expect(statusIsRequired).toBe(true);
+
     const render = (status: ComingSoonStatus) =>
       renderToStaticMarkup(
         React.createElement(ScheduleComingSoon, {
@@ -149,17 +157,15 @@ describe("schedule and scholarship pages", () => {
           status,
         }),
       );
-    for (const status of ["DRAFT", "COMING_SOON", "PUBLISHED"] as const) {
+    for (const status of ["COMING_SOON", "PUBLISHED"] as const) {
       const html = render(status);
       expect(html).toContain('href="/events/example-conf/save-the-date"');
       expect(html).toContain(">Get program announcements<");
       expect(html).not.toContain("#program");
     }
-    for (const status of ["CANCELLED", "COMPLETED"] as const) {
+    for (const status of ["DRAFT", "CANCELLED", "COMPLETED"] as const) {
       expect(render(status)).not.toContain("/save-the-date");
     }
-    // Fail closed when a caller does not supply the status.
-    expect(render(undefined)).not.toContain("/save-the-date");
     expect(render(null)).not.toContain("/save-the-date");
   });
 
