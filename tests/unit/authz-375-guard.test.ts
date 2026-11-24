@@ -72,12 +72,13 @@ const SITE: GuardRecord = {
 
 const ADMIN = 'src/app/(admin)/organizer/admin';
 const VENUES = 'src/app/(admin)/organizer/venues';
+const REVIEWS = 'src/app/(admin)/organizer/reviews';
 
 /**
  * Site-wide trees this PR ports. `events/[slug]` is part 4 and is absent.
  * Grows one tree at a time.
  */
-const TREES = [ADMIN, VENUES];
+const TREES = [ADMIN, VENUES, REVIEWS];
 
 /**
  * Files whose `requireAdmin()` calls this PR replaced. Every exported
@@ -101,6 +102,8 @@ const PORTED_FILES = [
   `${ADMIN}/test-mode/actions.ts`,
   `${ADMIN}/test-mode/page.tsx`,
   `${VENUES}/actions.ts`,
+  `${REVIEWS}/actions.ts`,
+  `${REVIEWS}/page.tsx`,
 ];
 
 /**
@@ -108,6 +111,7 @@ const PORTED_FILES = [
  * must call `requireSiteAdmin()`.
  */
 const VENUES_ACTIONS = `${VENUES}/actions.ts`;
+const REVIEWS_ACTIONS = `${REVIEWS}/actions.ts`;
 
 function refGuard(source: string): GuardRecord {
   const pattern = new RegExp(source);
@@ -130,6 +134,14 @@ const GUARD_OVERRIDES: Record<string, Record<string, GuardRecord>> = {
     ),
     setVenueBoothArchivedAction: refGuard(
       String.raw`await requireEventPermission\(\s*'event:manage'\s*,\s*\{\s*resource:\s*'booth'\s*,\s*id:\s*boothId\s*\}\s*\)`,
+    ),
+  },
+  [REVIEWS_ACTIONS]: {
+    createEventTestimonial: refGuard(
+      String.raw`await requireEventPermission\(\s*'event:manage'\s*,\s*\{\s*eventId\s*\}\s*\)`,
+    ),
+    updateEventReviewIcon: refGuard(
+      String.raw`await requireEventPermission\(\s*'event:manage'\s*,\s*\{\s*eventId\s*\}\s*\)`,
     ),
   },
 };
@@ -281,7 +293,7 @@ function serverActionFiles(): string[] {
 
 describe('authz part 5 guard position (#375)', () => {
   test('scan roots are the site-wide trees and never events/[slug]', () => {
-    expect(TREES).toEqual([ADMIN, VENUES]);
+    expect(TREES).toEqual([ADMIN, VENUES, REVIEWS]);
     const files = treeFiles();
     expect(files.length).toBeGreaterThan(0);
     for (const rel of files) {
@@ -498,5 +510,23 @@ export async function saveThing() {
     expect(result.violations.map((item) => item.function)).toContain('updateLayoutAction');
     expect(result.violations.some((item) => item.function === 'createLayoutAction')).toBe(false);
     expect(result.violations.some((item) => item.function === 'deleteLayoutAction')).toBe(false);
+  });
+
+  test('dropping the guard from toggleConferenceReviewHighlight names that export', () => {
+    const source = read(REVIEWS_ACTIONS);
+    expect(unguardedExports(source, REVIEWS_ACTIONS)).toEqual([]);
+    const mutated = replaceExport(source, 'toggleConferenceReviewHighlight', (body) =>
+      body.replace(/await requireSiteAdmin\(\);\n/, ''),
+    );
+    assertParses(mutated);
+    const violations = unguardedExports(mutated, REVIEWS_ACTIONS);
+    expect(violations.join('\n')).toMatch(/toggleConferenceReviewHighlight/);
+    expect(violations.some((item) => item.startsWith('setTestimonialStatus'))).toBe(false);
+    expect(violations.some((item) => item.startsWith('deleteConferenceReview'))).toBe(false);
+    const result = analyzeSource(REVIEWS_ACTIONS, mutated);
+    expect(result.fatal).toEqual([]);
+    expect(result.violations.map((item) => item.function)).toContain('toggleConferenceReviewHighlight');
+    expect(result.violations.some((item) => item.function === 'setConferenceReviewStatus')).toBe(false);
+    expect(result.violations.some((item) => item.function === 'deleteConferenceReview')).toBe(false);
   });
 });
