@@ -304,6 +304,13 @@ model Event {
   volunteerProfiles          VolunteerProfile[]
   volunteerWaiverVersions    VolunteerWaiverVersion[]
   volunteerWaiverAcceptances VolunteerWaiverAcceptance[]
+  /// #119 (2107-c1): camera badge scanning. LEGACY keeps the printed
+  /// Registration.qrCode; SIGNED uses BadgeToken. badgeScanEnabled is the kill
+  /// switch for 2107-c2 to 2107-c4 and defaults off.
+  badgeScanMode              BadgeScanMode         @default(LEGACY)
+  badgeScanEnabled           Boolean               @default(false)
+  badgeTokens                BadgeToken[]
+  badgeScanDisclosures       BadgeScanDisclosure[]
 }
 
 /// Site-wide identity for a single ConferenceOS deployment.
@@ -675,6 +682,11 @@ model Registration {
   attendanceEvidence      SessionAttendanceEvidence[] // #520
   // #20: clickwrap Terms of Service acceptance evidence (snapshot per accept)
   termsAcceptances        TermsAcceptance[]
+  // #119 (2107-c1): badge credentials, scans of this attendee, and the
+  // sponsor leads captured from their badge.
+  badgeTokens             BadgeToken[]
+  badgeScanDisclosures    BadgeScanDisclosure[]
+  leads                   Lead[]
 
   @@index([eventId, status])
   @@index([transferTokenHash])
@@ -1641,6 +1653,10 @@ model EventSponsor {
   mediaPartnerApplications    MediaPartnerApplication[]
   /// #1222 onboarding wizard invites for this event-sponsor row.
   onboardingInvites           PartnerOnboardingInvite[]
+  /// #119 (2107-c1): signed-in reps of this sponsor, and the badge scans
+  /// they made.
+  reps                        EventSponsorRep[]     @relation("EventSponsorRepMembership")
+  badgeScanDisclosures        BadgeScanDisclosure[]
 
   @@index([pipelineStageId])
 }
@@ -5209,6 +5225,8 @@ model TermsAcceptance {
 enum LeadSource {
   BOOTH_SCAN
   VIRTUAL_BOOTH
+  /// #119 (2107-c1): a signed-in sponsor rep scanned the attendee's badge.
+  BADGE_SCAN
 }
 
 /// Short-lived, sponsor-scoped booth staff scanning credential.
@@ -5253,14 +5271,106 @@ model Lead {
   companyName       String?
   jobTitle          String?
   capturedAt        DateTime         @default(now())
+  /// #119 (2107-c1). Clerk id of the rep who captured the lead: audit
+  /// context only; eventSponsorId stays the owning company.
+  capturedByUserId  String?
+  /// Clerk id of the rep the lead is currently assigned to, if any.
+  assignedToUserId  String?
+  assignedAt        DateTime?
+  /// The scanned registration, for de-duplication. Deleting the
+  /// registration keeps the lead and clears this.
+  registrationId    String?
+  registration      Registration?    @relation(fields: [registrationId], references: [id], onDelete: SetNull)
 
   /// Offline replay: same token + same client key must not create two rows.
   /// Postgres treats NULL capturedByTokenId as distinct, so VIRTUAL_BOOTH
   /// writers (F-36) are not constrained by this unique pair.
   @@unique([capturedByTokenId, idempotencyKey])
+  /// At most one lead per sponsor per registration. Postgres treats NULLs as
+  /// distinct, so leads without a registration (every existing one) are free.
+  @@unique([eventSponsorId, registrationId])
   @@index([eventSponsorId])
   @@index([capturedAt])
   @@index([source])
+}
+
+// ─── #119 (2107-c1) camera badge scanning: schema only ───────
+// Additive: new models and enums, nullable or defaulted columns on existing
+// tables. No application code reads or writes these here; 2107-c2 to
+// 2107-c4 add the behavior, each behind Event.badgeScanEnabled.
+
+enum BadgeScanMode {
+  LEGACY
+  SIGNED
+}
+
+enum BadgeScanKind {
+  ATTENDEE
+  SPONSOR
+}
+
+/// A revocable badge credential, separate from Registration.qrCode. `jti`
+/// is the token's opaque id; how it is generated, signed and verified, and
+/// the replacement-chain rules, belong to 2107-c2.
+model BadgeToken {
+  id             String       @id @default(cuid())
+  eventId        String
+  event          Event        @relation(fields: [eventId], references: [id], onDelete: Cascade)
+  registrationId String
+  registration   Registration @relation(fields: [registrationId], references: [id], onDelete: Cascade)
+  jti            String       @unique
+  /// Opaque signing-key version identifier.
+  keyId          String
+  issuedAt       DateTime
+  expiresAt      DateTime
+  revokedAt      DateTime?
+  replacedById   String?
+  replacedBy     BadgeToken?  @relation("BadgeTokenReplacement", fields: [replacedById], references: [id], onDelete: SetNull)
+  replaces       BadgeToken[] @relation("BadgeTokenReplacement")
+
+  @@index([registrationId, revokedAt])
+}
+
+/// A signed-in user acting for an EventSponsor. A removed rep keeps its row
+/// (removedAt set); the (eventSponsorId, clerkUserId) row stays the one row
+/// for that pair.
+model EventSponsorRep {
+  id             String       @id @default(cuid())
+  eventSponsorId String
+  eventSponsor   EventSponsor @relation("EventSponsorRepMembership", fields: [eventSponsorId], references: [id], onDelete: Cascade)
+  /// Clerk user id (scalar, no relation).
+  clerkUserId    String
+  isSponsorAdmin Boolean      @default(false)
+  /// Clerk user id of whoever added the rep (scalar, no relation).
+  addedByUserId  String
+  createdAt      DateTime     @default(now())
+  removedAt      DateTime?
+
+  @@unique([eventSponsorId, clerkUserId])
+}
+
+/// One row per badge scan: who scanned whom, and which fields were shown.
+/// Intended shape, enforced in application code by 2107-c3/2107-c4: SPONSOR
+/// scans carry an eventSponsorId, ATTENDEE scans don't, and the event,
+/// registration and sponsor all belong to the same event. Removing the
+/// sponsor keeps the row with eventSponsorId cleared.
+model BadgeScanDisclosure {
+  id                    String        @id @default(cuid())
+  eventId               String
+  event                 Event         @relation(fields: [eventId], references: [id], onDelete: Cascade)
+  scannedRegistrationId String
+  scannedRegistration   Registration  @relation(fields: [scannedRegistrationId], references: [id], onDelete: Cascade)
+  /// Clerk user id (scalar, no relation); survives removal of the user, rep or sponsor.
+  scannerClerkUserId    String
+  eventSponsorId        String?
+  eventSponsor          EventSponsor? @relation(fields: [eventSponsorId], references: [id], onDelete: SetNull)
+  kind                  BadgeScanKind
+  fields                String[]      @default([])
+  createdAt             DateTime      @default(now())
+  /// Visibility only; takes no part in uniqueness or deletion.
+  hiddenAt              DateTime?
+
+  @@index([eventId, scannedRegistrationId])
 }
 
 // ─── #1190 MCP OAuth discovery (RFC 8414 / 7591 / 9728) ───────

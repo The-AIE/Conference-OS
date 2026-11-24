@@ -1,0 +1,261 @@
+/**
+ * Copyright (c) 2026 Mark R. Hinkle
+ * SPDX-License-Identifier: AGPL-3.0-or-later
+ */
+
+/**
+ * #119 (2107-c1): the badge-scanning schema contract. Schema persistence and
+ * referential actions only, never token acceptance. Prisma.dmmf isn't
+ * available from this repo's generator, so models, fields, types,
+ * optionality, lists and @@unique sets come from parsePrismaSchema; enum
+ * values, defaults, @@index, relation names and onDelete come from anchored
+ * regexes on the schema text; foreign-key ON DELETE clauses and unique
+ * indexes come from the migration SQL.
+ */
+
+import { readFileSync } from "node:fs";
+import { describe, expect, it } from "vitest";
+import {
+  parsePrismaSchema,
+  type ParsedPrismaModel,
+} from "@/lib/identity/account-reference-registry";
+
+const SCHEMA = readFileSync("prisma/schema.prisma", "utf8");
+const MIGRATION_PATH =
+  "prisma/migrations/20261124153518_badge_scan_and_sponsor_reps/migration.sql";
+const MIGRATION = readFileSync(MIGRATION_PATH, "utf8");
+const parsed = parsePrismaSchema(SCHEMA);
+
+type FieldShape = { type: string; optional?: boolean; list?: boolean };
+
+/** The one expected shape for every new or changed model (AC1-AC6). */
+const EXPECTED: Record<string, { fields: Record<string, FieldShape>; unique?: string[][] }> = {
+  BadgeToken: {
+    fields: {
+      id: { type: "String" },
+      eventId: { type: "String" },
+      event: { type: "Event" },
+      registrationId: { type: "String" },
+      registration: { type: "Registration" },
+      jti: { type: "String" },
+      keyId: { type: "String" },
+      issuedAt: { type: "DateTime" },
+      expiresAt: { type: "DateTime" },
+      revokedAt: { type: "DateTime", optional: true },
+      replacedById: { type: "String", optional: true },
+      replacedBy: { type: "BadgeToken", optional: true },
+      replaces: { type: "BadgeToken", list: true },
+    },
+  },
+  EventSponsorRep: {
+    fields: {
+      id: { type: "String" },
+      eventSponsorId: { type: "String" },
+      eventSponsor: { type: "EventSponsor" },
+      clerkUserId: { type: "String" },
+      isSponsorAdmin: { type: "Boolean" },
+      addedByUserId: { type: "String" },
+      createdAt: { type: "DateTime" },
+      removedAt: { type: "DateTime", optional: true },
+    },
+    unique: [["eventSponsorId", "clerkUserId"]],
+  },
+  BadgeScanDisclosure: {
+    fields: {
+      id: { type: "String" },
+      eventId: { type: "String" },
+      event: { type: "Event" },
+      scannedRegistrationId: { type: "String" },
+      scannedRegistration: { type: "Registration" },
+      scannerClerkUserId: { type: "String" },
+      eventSponsorId: { type: "String", optional: true },
+      eventSponsor: { type: "EventSponsor", optional: true },
+      kind: { type: "BadgeScanKind" },
+      fields: { type: "String", list: true },
+      createdAt: { type: "DateTime" },
+      hiddenAt: { type: "DateTime", optional: true },
+    },
+    unique: [],
+  },
+};
+
+/** New fields on existing models (AC4-AC6); other fields are left alone. */
+const ADDED_FIELDS: Record<string, Record<string, FieldShape>> = {
+  Lead: {
+    capturedByUserId: { type: "String", optional: true },
+    assignedToUserId: { type: "String", optional: true },
+    registrationId: { type: "String", optional: true },
+    registration: { type: "Registration", optional: true },
+    assignedAt: { type: "DateTime", optional: true },
+  },
+  Event: {
+    badgeScanMode: { type: "BadgeScanMode" },
+    badgeScanEnabled: { type: "Boolean" },
+    badgeTokens: { type: "BadgeToken", list: true },
+    badgeScanDisclosures: { type: "BadgeScanDisclosure", list: true },
+  },
+  Registration: {
+    badgeTokens: { type: "BadgeToken", list: true },
+    badgeScanDisclosures: { type: "BadgeScanDisclosure", list: true },
+    leads: { type: "Lead", list: true },
+  },
+  EventSponsor: {
+    reps: { type: "EventSponsorRep", list: true },
+    badgeScanDisclosures: { type: "BadgeScanDisclosure", list: true },
+  },
+};
+
+function model(name: string): ParsedPrismaModel {
+  const found = parsed.models.find((m) => m.name === name);
+  if (!found) throw new Error(`model ${name} not found`);
+  return found;
+}
+
+function shapeOf(m: ParsedPrismaModel, field: string): FieldShape | undefined {
+  const f = m.fields.find((x) => x.name === field);
+  if (!f) return undefined;
+  return {
+    type: f.typeName,
+    ...(f.optional ? { optional: true } : {}),
+    ...(f.list ? { list: true } : {}),
+  };
+}
+
+/** The text of one model or enum block, anchored at its opening line. */
+function block(kind: "model" | "enum", name: string): string {
+  const match = SCHEMA.match(new RegExp(`^${kind} ${name} \\{\\n([\\s\\S]*?)^\\}`, "m"));
+  if (!match) throw new Error(`${kind} ${name} not found`);
+  return match[1];
+}
+
+/** The attribute text of one field line inside a model. */
+function fieldLine(modelName: string, field: string): string {
+  const line = block("model", modelName)
+    .split("\n")
+    .find((l) => new RegExp(`^\\s+${field}\\s`).test(l));
+  if (!line) throw new Error(`${modelName}.${field} not found`);
+  return line.trim();
+}
+
+/** Executable SQL: comments stripped, whitespace collapsed. */
+const SQL = MIGRATION.split("\n")
+  .filter((line) => !line.trimStart().startsWith("--"))
+  .join("\n")
+  .replace(/\s+/g, " ");
+
+function foreignKey(table: string, column: string): string {
+  const match = SQL.match(
+    new RegExp(
+      `ALTER TABLE "${table}" ADD CONSTRAINT "[^"]+" FOREIGN KEY \\("${column}"\\) REFERENCES "([^"]+)"\\("id"\\) ON DELETE (CASCADE|SET NULL|RESTRICT|NO ACTION)`
+    )
+  );
+  if (!match) throw new Error(`no foreign key for ${table}.${column}`);
+  return `${match[1]} ${match[2]}`;
+}
+
+describe("badge scanning schema (#119, 2107-c1)", () => {
+  it("parses the checked-in schema without problems", () => {
+    expect(parsed.problems).toEqual([]);
+  });
+
+  it("defines each new model with exactly the expected fields and unique sets", () => {
+    for (const [name, expected] of Object.entries(EXPECTED)) {
+      const m = model(name);
+      const actual = Object.fromEntries(m.fields.map((f) => [f.name, shapeOf(m, f.name)]));
+      expect(actual, name).toEqual(expected.fields);
+      if (expected.unique) expect(m.uniqueSets, name).toEqual(expected.unique);
+    }
+    expect(model("BadgeToken").fields.find((f) => f.name === "jti")?.fieldUnique).toBe(true);
+  });
+
+  it("adds the new fields to existing models, nullable or defaulted", () => {
+    for (const [name, fields] of Object.entries(ADDED_FIELDS)) {
+      const m = model(name);
+      for (const [field, shape] of Object.entries(fields)) {
+        expect(shapeOf(m, field), `${name}.${field}`).toEqual(shape);
+      }
+    }
+    // A required capturedByUserId or registrationId would make booth-token
+    // leads uncreatable or unreadable.
+    expect(shapeOf(model("Lead"), "capturedByUserId")?.optional).toBe(true);
+    expect(shapeOf(model("Lead"), "registrationId")?.optional).toBe(true);
+    expect(model("Lead").uniqueSets).toContainEqual(["eventSponsorId", "registrationId"]);
+    // The existing offline-replay key is untouched.
+    expect(model("Lead").uniqueSets).toContainEqual(["capturedByTokenId", "idempotencyKey"]);
+  });
+
+  it("declares the enums with exactly their values", () => {
+    const values = (name: string) =>
+      block("enum", name)
+        .split("\n")
+        .map((line) => line.trim())
+        .filter((line) => line && !line.startsWith("//"));
+    expect(values("BadgeScanMode")).toEqual(["LEGACY", "SIGNED"]);
+    expect(values("BadgeScanKind")).toEqual(["ATTENDEE", "SPONSOR"]);
+    expect(values("LeadSource")).toEqual(["BOOTH_SCAN", "VIRTUAL_BOOTH", "BADGE_SCAN"]);
+  });
+
+  it("defaults badge scanning off and LEGACY, and the other defaults as specified", () => {
+    expect(fieldLine("Event", "badgeScanMode")).toMatch(/@default\(LEGACY\)/);
+    expect(fieldLine("Event", "badgeScanEnabled")).toMatch(/@default\(false\)$/);
+    expect(fieldLine("EventSponsorRep", "isSponsorAdmin")).toMatch(/@default\(false\)$/);
+    expect(fieldLine("BadgeScanDisclosure", "fields")).toMatch(/^fields\s+String\[\]\s+@default\(\[\]\)$/);
+    expect(SQL).toContain(`"badgeScanEnabled" BOOLEAN NOT NULL DEFAULT false`);
+    expect(SQL).toContain(`"badgeScanMode" "BadgeScanMode" NOT NULL DEFAULT 'LEGACY'`);
+  });
+
+  it("names the relations and sets onDelete on the owning side", () => {
+    expect(fieldLine("BadgeToken", "replacedBy")).toMatch(
+      /@relation\("BadgeTokenReplacement", fields: \[replacedById\], references: \[id\], onDelete: SetNull\)/
+    );
+    expect(fieldLine("BadgeToken", "replaces")).toMatch(/@relation\("BadgeTokenReplacement"\)$/);
+    expect(fieldLine("EventSponsorRep", "eventSponsor")).toMatch(
+      /@relation\("EventSponsorRepMembership", fields: \[eventSponsorId\], references: \[id\], onDelete: Cascade\)/
+    );
+    expect(fieldLine("EventSponsor", "reps")).toMatch(/@relation\("EventSponsorRepMembership"\)$/);
+    expect(fieldLine("BadgeToken", "event")).toMatch(/onDelete: Cascade\)/);
+    expect(fieldLine("BadgeToken", "registration")).toMatch(/onDelete: Cascade\)/);
+    expect(fieldLine("BadgeScanDisclosure", "event")).toMatch(/onDelete: Cascade\)/);
+    expect(fieldLine("BadgeScanDisclosure", "scannedRegistration")).toMatch(/onDelete: Cascade\)/);
+    expect(fieldLine("BadgeScanDisclosure", "eventSponsor")).toMatch(/onDelete: SetNull\)/);
+    expect(fieldLine("Lead", "registration")).toMatch(/onDelete: SetNull\)/);
+  });
+
+  it("indexes the lookups the later children need", () => {
+    expect(block("model", "BadgeToken")).toMatch(/^\s+@@index\(\[registrationId, revokedAt\]\)$/m);
+    expect(block("model", "BadgeScanDisclosure")).toMatch(/^\s+@@index\(\[eventId, scannedRegistrationId\]\)$/m);
+  });
+
+  it("carries the same referential actions into the migration's foreign keys", () => {
+    expect(foreignKey("BadgeToken", "eventId")).toBe("Event CASCADE");
+    expect(foreignKey("BadgeToken", "registrationId")).toBe("Registration CASCADE");
+    expect(foreignKey("BadgeToken", "replacedById")).toBe("BadgeToken SET NULL");
+    expect(foreignKey("EventSponsorRep", "eventSponsorId")).toBe("EventSponsor CASCADE");
+    expect(foreignKey("BadgeScanDisclosure", "eventId")).toBe("Event CASCADE");
+    expect(foreignKey("BadgeScanDisclosure", "scannedRegistrationId")).toBe("Registration CASCADE");
+    // Removing a sponsor must keep the disclosure, not delete it.
+    expect(foreignKey("BadgeScanDisclosure", "eventSponsorId")).toBe("EventSponsor SET NULL");
+    expect(foreignKey("Lead", "registrationId")).toBe("Registration SET NULL");
+  });
+
+  it("creates the unique indexes in the migration", () => {
+    expect(SQL).toContain('CREATE UNIQUE INDEX "BadgeToken_jti_key" ON "BadgeToken"("jti");');
+    expect(SQL).toContain(
+      'CREATE UNIQUE INDEX "EventSponsorRep_eventSponsorId_clerkUserId_key" ON "EventSponsorRep"("eventSponsorId", "clerkUserId");'
+    );
+    expect(SQL).toContain(
+      'CREATE UNIQUE INDEX "Lead_eventSponsorId_registrationId_key" ON "Lead"("eventSponsorId", "registrationId");'
+    );
+  });
+
+  it("is additive: nothing dropped, renamed, retyped or rewritten, and new columns are nullable or defaulted", () => {
+    // Foreign keys' ON DELETE / ON UPDATE clauses are referential actions, not statements.
+    const statements = SQL.replace(/ON (DELETE|UPDATE) (CASCADE|SET NULL|RESTRICT|NO ACTION)/g, "");
+    expect(statements).not.toMatch(/\bDROP\b|\bRENAME\b|\bALTER COLUMN\b|\bUPDATE\b|\bDELETE\b|\bTRUNCATE\b/i);
+    const addedColumns = [...SQL.matchAll(/ADD COLUMN "(\w+)" ([^,;]+)/g)].map((m) => [m[1], m[2].trim()]);
+    expect(addedColumns.length).toBe(6);
+    for (const [column, definition] of addedColumns) {
+      if (/NOT NULL/.test(definition)) expect(definition, column).toMatch(/DEFAULT/);
+    }
+  });
+});

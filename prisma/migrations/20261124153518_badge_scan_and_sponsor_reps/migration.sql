@@ -1,0 +1,101 @@
+-- CreateEnum
+CREATE TYPE "BadgeScanMode" AS ENUM ('LEGACY', 'SIGNED');
+
+-- CreateEnum
+CREATE TYPE "BadgeScanKind" AS ENUM ('ATTENDEE', 'SPONSOR');
+
+-- AlterEnum
+ALTER TYPE "LeadSource" ADD VALUE 'BADGE_SCAN';
+
+-- AlterTable
+ALTER TABLE "Event" ADD COLUMN     "badgeScanEnabled" BOOLEAN NOT NULL DEFAULT false,
+ADD COLUMN     "badgeScanMode" "BadgeScanMode" NOT NULL DEFAULT 'LEGACY';
+
+-- AlterTable
+ALTER TABLE "Lead" ADD COLUMN     "assignedAt" TIMESTAMP(3),
+ADD COLUMN     "assignedToUserId" TEXT,
+ADD COLUMN     "capturedByUserId" TEXT,
+ADD COLUMN     "registrationId" TEXT;
+
+-- CreateTable
+CREATE TABLE "BadgeToken" (
+    "id" TEXT NOT NULL,
+    "eventId" TEXT NOT NULL,
+    "registrationId" TEXT NOT NULL,
+    "jti" TEXT NOT NULL,
+    "keyId" TEXT NOT NULL,
+    "issuedAt" TIMESTAMP(3) NOT NULL,
+    "expiresAt" TIMESTAMP(3) NOT NULL,
+    "revokedAt" TIMESTAMP(3),
+    "replacedById" TEXT,
+
+    CONSTRAINT "BadgeToken_pkey" PRIMARY KEY ("id")
+);
+
+-- CreateTable
+CREATE TABLE "EventSponsorRep" (
+    "id" TEXT NOT NULL,
+    "eventSponsorId" TEXT NOT NULL,
+    "clerkUserId" TEXT NOT NULL,
+    "isSponsorAdmin" BOOLEAN NOT NULL DEFAULT false,
+    "addedByUserId" TEXT NOT NULL,
+    "createdAt" TIMESTAMP(3) NOT NULL DEFAULT CURRENT_TIMESTAMP,
+    "removedAt" TIMESTAMP(3),
+
+    CONSTRAINT "EventSponsorRep_pkey" PRIMARY KEY ("id")
+);
+
+-- CreateTable
+CREATE TABLE "BadgeScanDisclosure" (
+    "id" TEXT NOT NULL,
+    "eventId" TEXT NOT NULL,
+    "scannedRegistrationId" TEXT NOT NULL,
+    "scannerClerkUserId" TEXT NOT NULL,
+    "eventSponsorId" TEXT,
+    "kind" "BadgeScanKind" NOT NULL,
+    "fields" TEXT[] DEFAULT ARRAY[]::TEXT[],
+    "createdAt" TIMESTAMP(3) NOT NULL DEFAULT CURRENT_TIMESTAMP,
+    "hiddenAt" TIMESTAMP(3),
+
+    CONSTRAINT "BadgeScanDisclosure_pkey" PRIMARY KEY ("id")
+);
+
+-- CreateIndex
+CREATE UNIQUE INDEX "BadgeToken_jti_key" ON "BadgeToken"("jti");
+
+-- CreateIndex
+CREATE INDEX "BadgeToken_registrationId_revokedAt_idx" ON "BadgeToken"("registrationId", "revokedAt");
+
+-- CreateIndex
+CREATE UNIQUE INDEX "EventSponsorRep_eventSponsorId_clerkUserId_key" ON "EventSponsorRep"("eventSponsorId", "clerkUserId");
+
+-- CreateIndex
+CREATE INDEX "BadgeScanDisclosure_eventId_scannedRegistrationId_idx" ON "BadgeScanDisclosure"("eventId", "scannedRegistrationId");
+
+-- CreateIndex
+CREATE UNIQUE INDEX "Lead_eventSponsorId_registrationId_key" ON "Lead"("eventSponsorId", "registrationId");
+
+-- AddForeignKey
+ALTER TABLE "Lead" ADD CONSTRAINT "Lead_registrationId_fkey" FOREIGN KEY ("registrationId") REFERENCES "Registration"("id") ON DELETE SET NULL ON UPDATE CASCADE;
+
+-- AddForeignKey
+ALTER TABLE "BadgeToken" ADD CONSTRAINT "BadgeToken_eventId_fkey" FOREIGN KEY ("eventId") REFERENCES "Event"("id") ON DELETE CASCADE ON UPDATE CASCADE;
+
+-- AddForeignKey
+ALTER TABLE "BadgeToken" ADD CONSTRAINT "BadgeToken_registrationId_fkey" FOREIGN KEY ("registrationId") REFERENCES "Registration"("id") ON DELETE CASCADE ON UPDATE CASCADE;
+
+-- AddForeignKey
+ALTER TABLE "BadgeToken" ADD CONSTRAINT "BadgeToken_replacedById_fkey" FOREIGN KEY ("replacedById") REFERENCES "BadgeToken"("id") ON DELETE SET NULL ON UPDATE CASCADE;
+
+-- AddForeignKey
+ALTER TABLE "EventSponsorRep" ADD CONSTRAINT "EventSponsorRep_eventSponsorId_fkey" FOREIGN KEY ("eventSponsorId") REFERENCES "EventSponsor"("id") ON DELETE CASCADE ON UPDATE CASCADE;
+
+-- AddForeignKey
+ALTER TABLE "BadgeScanDisclosure" ADD CONSTRAINT "BadgeScanDisclosure_eventId_fkey" FOREIGN KEY ("eventId") REFERENCES "Event"("id") ON DELETE CASCADE ON UPDATE CASCADE;
+
+-- AddForeignKey
+ALTER TABLE "BadgeScanDisclosure" ADD CONSTRAINT "BadgeScanDisclosure_scannedRegistrationId_fkey" FOREIGN KEY ("scannedRegistrationId") REFERENCES "Registration"("id") ON DELETE CASCADE ON UPDATE CASCADE;
+
+-- AddForeignKey
+ALTER TABLE "BadgeScanDisclosure" ADD CONSTRAINT "BadgeScanDisclosure_eventSponsorId_fkey" FOREIGN KEY ("eventSponsorId") REFERENCES "EventSponsor"("id") ON DELETE SET NULL ON UPDATE CASCADE;
+
