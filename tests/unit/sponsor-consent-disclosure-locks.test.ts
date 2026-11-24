@@ -18,8 +18,10 @@ const mocks = vi.hoisted(() => ({
   calls: [] as string[],
 }));
 
-vi.mock("@/lib/logger", () => ({
-  createLogger: () => ({ error: vi.fn(), warn: vi.fn(), info: vi.fn(), debug: vi.fn() }),
+const logMocks = vi.hoisted(() => ({ error: vi.fn(), warn: vi.fn(), info: vi.fn(), debug: vi.fn() }));
+vi.mock("@/lib/logger", async (importOriginal) => ({
+  redactEmail: (await importOriginal<typeof import("@/lib/logger")>()).redactEmail,
+  createLogger: () => logMocks,
 }));
 vi.mock("next/cache", () => ({ revalidatePath: vi.fn() }));
 vi.mock("next/headers", () => ({ headers: async () => new Headers() }));
@@ -316,6 +318,24 @@ describe("consent recorded at registration", () => {
 
     expect(mocks.transaction).toHaveBeenCalledTimes(2);
     expect(mocks.consentCreate).not.toHaveBeenCalled();
+  });
+
+  it("reports a lost opt-out under a stable code when an earlier \"share\" would otherwise stand silently", async () => {
+    // CodeRabbit r4683800289: the attendee chose "share" earlier, then
+    // "Don't share" now, and both locked attempts failed. Nothing can be
+    // recorded, so the earlier "share" still decides scans: the loss must be
+    // visible to operations, with the event and a redacted address only.
+    mocks.consentFindMany.mockResolvedValue([
+      { ...ACTIVE_GRANT, id: "consent_scan_on", purpose: "sponsor_badge_scan", granted: true },
+    ]);
+    mocks.transaction.mockRejectedValue(new Error("Transaction already closed"));
+
+    await captureWithScanChoice(true);
+
+    expect(mocks.consentCreate).not.toHaveBeenCalled();
+    const lost = logMocks.error.mock.calls.find(([message]) => String(message).startsWith("BADGE_SCAN_OPT_OUT_LOST"));
+    expect(lost?.[2]).toMatchObject({ code: "BADGE_SCAN_OPT_OUT_LOST", eventId: "evt_1" });
+    expect(JSON.stringify(lost?.[2])).not.toContain("ada@example.com");
   });
 
   it("never records sharing on at registration over an earlier opt-out", async () => {

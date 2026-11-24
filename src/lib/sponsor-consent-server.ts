@@ -8,7 +8,7 @@
  * after registration so a consent write never fails the ticket purchase.
  */
 
-import { createLogger } from "@/lib/logger";
+import { createLogger, redactEmail } from "@/lib/logger";
 import { headers } from 'next/headers';
 import { prisma } from '@/lib/db';
 import { findIdsByEmail } from '@/lib/people/email-match';
@@ -159,7 +159,19 @@ async function captureBadgeScanChoiceAfterRegistration(
     await writeTurningSharingOff(input, (db) => recordBadgeScanSharingChoice(db, choice), 'badge-scan opt-out', lockBadgeScanChoice);
     return true;
   } catch (error) {
-    log.error('Badge-scan choice capture failed (registration still complete):', error instanceof Error ? error.name : 'unknown');
+    if (!choice.sharing) {
+      // The attendee asked not to share and it couldn't be recorded under the
+      // lock, so scans follow the earlier state (an earlier "share", or the
+      // default) until it is. A stable code so operations can alert on it and
+      // record the opt-out by hand (CodeRabbit r4683800289).
+      log.error('BADGE_SCAN_OPT_OUT_LOST: a badge-scan opt-out from registration was not recorded', error, {
+        code: 'BADGE_SCAN_OPT_OUT_LOST',
+        eventId: input.eventId,
+        attendee: redactEmail(input.attendeeEmail),
+      });
+    } else {
+      log.error('Badge-scan choice capture failed (registration still complete):', error instanceof Error ? error.name : 'unknown');
+    }
     return choice.sharing;
   }
 }
