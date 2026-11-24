@@ -8,7 +8,7 @@ import { createLogger } from "@/lib/logger";
 import { revalidatePath } from "next/cache";
 import { createClerkClient } from "@clerk/backend";
 import { auth } from "@clerk/nextjs/server";
-import { requireAdmin } from "@/lib/auth";
+import { requireAdmin, requireAuth } from "@/lib/auth";
 import { requireAuthorized } from "@/lib/authz";
 import { prisma } from "@/lib/db";
 import { withSerializableRetry } from "@/lib/prisma-retry";
@@ -109,6 +109,13 @@ export async function checkAdminExists(): Promise<boolean> {
  * acceptance (idempotent for EULA_VERSION).
  */
 export async function hasAcceptedCurrentEula(): Promise<boolean> {
+  // requireAuth is the straight-line allowlisted gate. The setup policy is
+  // assertFirstRunOrAdmin, shared with getFirstRunStatus: a signed-in caller
+  // while no admin exists, otherwise organizer:admin. That helper is not on
+  // the checker allowlist; listing it would also clear the other setup
+  // baseline rows, which this change does not cover.
+  await requireAuth();
+  await assertFirstRunOrAdmin();
   return hasAcceptedEulaVersion(EULA_VERSION);
 }
 

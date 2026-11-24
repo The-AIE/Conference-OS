@@ -737,5 +737,9 @@ export async function saveBeehiivCfpSubmissionTagsAction(
   eventSlug: string,
   tagsText: string,
 ): Promise<Awaited<ReturnType<typeof saveBeehiivCfpSubmissionTagsImpl>>> {
+  const adminId = await requireAdmin().catch(() => null);
+  if (!adminId) {
+    return { success: false, error: "Unauthorized" };
+  }
   return saveBeehiivCfpSubmissionTagsImpl(eventSlug, tagsText);
 }
