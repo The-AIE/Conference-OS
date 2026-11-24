@@ -4,9 +4,14 @@
  */
 /**
  * The-AIE/Conference-OS#370 — per-export authorization port for the
- * remaining per-event organizer trees (part 4). Same splitter as
- * tests/spec/auth-matrix.spec.ts: a whole-file match stays green when
- * one export loses its guard.
+ * remaining per-event organizer trees (part 4). The regex splitter
+ * checks the exact ref on `export function` bodies. It is not the
+ * authority for "is this export guarded": it misses
+ * `export const x = async () => ...` and it accepts a guard inside
+ * `if (false)`. That authority is analyzeSource / assessFunction from
+ * scripts/check-server-action-guards.mjs. A parser violation on a
+ * ported file that is not in the baseline fails. "Cannot evaluate"
+ * (fatal parse error, missing catalog) throws.
  *
  * Part 3 trees (tickets, ce-readiness, attendance, invites, expenses,
  * community-partners) are not scanned. This file grows one tree at a time.
@@ -15,8 +20,44 @@ import { readdirSync, readFileSync, statSync } from 'node:fs';
 import { join } from 'node:path';
 import ts from 'typescript';
 import { beforeEach, describe, expect, test, vi } from 'vitest';
+import baselineJson from '../../scripts/server-action-guards.baseline.json';
+import {
+  analyzeSource as analyzeSourceUntyped,
+  assessFunction as assessFunctionUntyped,
+} from '../../scripts/check-server-action-guards.mjs';
 
 const repoRoot = process.cwd();
+
+type GuardViolation = {
+  function: string;
+  code: string;
+  detail: string;
+};
+
+type AnalyzeResult = {
+  fatal: Array<{ code: string; detail?: string; function?: string }>;
+  violations: GuardViolation[];
+  actions: string[];
+};
+
+type AssessResult = {
+  fatal: Array<{ code: string; detail?: string }>;
+  problem: { code: string; detail: string } | null;
+};
+
+function analyzeSource(fileName: string, text: string): AnalyzeResult {
+  return analyzeSourceUntyped(fileName, text) as AnalyzeResult;
+}
+
+function assessFunction(fileName: string, text: string, functionName: string): AssessResult {
+  return assessFunctionUntyped(fileName, text, functionName) as AssessResult;
+}
+
+const BASELINE_KEYS = new Set(
+  (baselineJson as { entries: Array<{ file: string; function: string }> }).entries.map(
+    (entry) => `${entry.file}\0${entry.function}`,
+  ),
+);
 
 const PART3 = [
   'tickets',
@@ -41,9 +82,11 @@ const MEDIA_KIT = `${MEDIA}/kit-actions.ts`;
 const MEDIA_PAGE = `${MEDIA}/page.tsx`;
 const MESSAGING = 'src/app/(admin)/organizer/events/[slug]/messaging';
 const MESSAGING_ACTIONS = `${MESSAGING}/actions.ts`;
+const PULL_QUOTES = 'src/app/(admin)/organizer/events/[slug]/pull-quotes';
+const PULL_QUOTES_ACTIONS = `${PULL_QUOTES}/actions.ts`;
 
 /** Trees this part has ported. Part 3 is never added. */
-const TREES = [VIRTUAL, ESP, SEGMENTS, MEDIA, MESSAGING];
+const TREES = [VIRTUAL, ESP, SEGMENTS, MEDIA, MESSAGING, PULL_QUOTES];
 
 const SESSION_REF =
   /await requireEventPermission\(\s*'event:manage'\s*,\s*\{\s*resource:\s*'session'\s*,\s*id:\s*sessionId\s*\}\s*\)/;
@@ -60,6 +103,8 @@ const ESP_UNDERSCORE_SLUG_CATCH =
   /await requireEventPermission\(\s*"event:manage"\s*,\s*\{\s*eventSlug:\s*_eventSlug\s*\}\s*\)\.catch\(\(\)\s*=>\s*null\)/;
 const ESP_PAGE_GUARD =
   /await requireEventPermission\(\s*"event:manage"\s*,\s*\{\s*eventSlug:\s*params\.slug\s*\}\s*\)/;
+const INPUT_EVENT_SLUG =
+  /await requireEventPermission\(\s*'event:manage'\s*,\s*\{\s*eventSlug:\s*input\.eventSlug\s*\}\s*\)/;
 const INPUT_EVENT_ID =
   /await requireEventPermission\(\s*'event:manage'\s*,\s*\{\s*eventId:\s*input\.eventId\s*\}\s*\)/;
 const DEMO_WRITE_FIRST = /await demoWriteRejection\(slug\)/;
@@ -120,6 +165,13 @@ const MEDIA_CATALOG: Record<string, RegExp> = {
   deleteMediaResourceFile: EVENT_SLUG_PARAM,
 };
 
+const PULL_QUOTES_CATALOG: Record<string, RegExp> = {
+  extractSessionPullQuotes: INPUT_EVENT_SLUG,
+  updateSessionPullQuote: INPUT_EVENT_SLUG,
+  createManualPullQuote: INPUT_EVENT_SLUG,
+  deleteSessionPullQuote: EVENT_SLUG_BINDING,
+};
+
 const MESSAGING_CATALOG: Record<string, RegExp> = {
   sendBroadcast: INPUT_EVENT_ID,
   sendTestBroadcast: INPUT_EVENT_ID,
@@ -135,6 +187,7 @@ const CATALOGS: Record<string, Record<string, GuardRecord>> = {
   [SEGMENTS_ACTIONS]: SEGMENTS_CATALOG,
   [MEDIA_KIT]: MEDIA_CATALOG,
   [MESSAGING_ACTIONS]: MESSAGING_CATALOG,
+  [PULL_QUOTES_ACTIONS]: PULL_QUOTES_CATALOG,
 };
 
 type Fn = { name: string; body: string };
@@ -476,7 +529,7 @@ const VIRTUAL_CALLS: Array<{
 
 describe('authz part 4 guard position (#370)', () => {
   test('scan roots are the ported part-4 prefixes and never part 3', () => {
-    expect(TREES).toEqual([VIRTUAL, ESP, SEGMENTS, MEDIA, MESSAGING]);
+    expect(TREES).toEqual([VIRTUAL, ESP, SEGMENTS, MEDIA, MESSAGING, PULL_QUOTES]);
     const files = TREES.flatMap(walk);
     expect(files.length).toBeGreaterThan(0);
     for (const rel of files) {
@@ -518,6 +571,84 @@ describe('authz part 4 guard position (#370)', () => {
       const violations = unguardedExports(read(rel), catalog);
       expect(violations, violations.join('\n')).toEqual([]);
     }
+  });
+
+  test('the parser checker reports no new unguarded action in a ported tree', () => {
+    const files = serverActionFiles();
+    expect(files.length).toBeGreaterThanOrEqual(2);
+    const unexpected: string[] = [];
+    for (const rel of files) {
+      const source = read(rel);
+      const catalog = CATALOGS[rel];
+      if (!catalog) throw new Error(`${rel} has no guard catalog — cannot evaluate`);
+      const result = analyzeSource(rel, source);
+      if (result.fatal.length > 0) {
+        throw new Error(`${rel} cannot be evaluated: ${JSON.stringify(result.fatal)}`);
+      }
+      for (const violation of result.violations) {
+        if (!BASELINE_KEYS.has(`${rel}\0${violation.function}`)) {
+          unexpected.push(`${rel} ${violation.function} ${violation.code}`);
+        }
+      }
+      const regexNames = new Set(exportedFunctionBodies(source).map((fn) => fn.name));
+      for (const action of result.actions) {
+        if (!regexNames.has(action) && !(action in catalog)) {
+          unexpected.push(
+            `${rel} ${action} is an action the regex splitter missed and the catalog does not name`,
+          );
+        }
+      }
+    }
+    expect(unexpected).toEqual([]);
+  });
+
+  test('parser names an unguarded arrow export that the regex splitter misses', () => {
+    const source = `"use server";
+import { requireEventPermission } from "@/lib/event-permission";
+export async function kept() {
+  await requireEventPermission("event:manage", { eventSlug: "jam" });
+}
+export const dropped = async () => {
+  return 1;
+};
+`;
+    assertParses(source);
+    const regexNames = exportedFunctionBodies(source).map((fn) => fn.name);
+    expect(regexNames).toEqual(['kept']);
+    expect(regexNames).not.toContain('dropped');
+    const result = analyzeSource('src/mixed-module.ts', source);
+    expect(result.fatal).toEqual([]);
+    const dropped = result.violations.find((violation) => violation.function === 'dropped');
+    if (!dropped) throw new Error('mixed module was not evaluated — cannot treat that as guarded');
+    expect(dropped.code).toBe('missing-guard');
+    expect(result.violations.some((violation) => violation.function === 'kept')).toBe(false);
+    const assessed = assessFunction('src/mixed-module.ts', source, 'dropped');
+    expect(assessed.fatal).toEqual([]);
+    expect(assessed.problem?.code).toBe('missing-guard');
+  });
+
+  test('parser rejects a guard inside if(false) that the regex first-await accepts', () => {
+    const source = `"use server";
+import { requireEventPermission } from "@/lib/event-permission";
+export async function saveThing() {
+  if (false) {
+    await requireEventPermission("event:manage", { eventSlug: "jam" });
+  }
+  return 1;
+};
+`;
+    assertParses(source);
+    const fn = exportedFunctionBodies(source).find((item) => item.name === 'saveThing');
+    if (!fn) throw new Error('saveThing missing — cannot evaluate');
+    const statement = firstAwaitStatement(functionBody(fn.body));
+    expect(statement).toMatch(/requireEventPermission/);
+    const result = analyzeSource('src/dead-guard.ts', source);
+    expect(result.fatal).toEqual([]);
+    expect(result.violations.map((violation) => violation.function)).toEqual(['saveThing']);
+    expect(result.violations[0]?.code).toBe('conditional-await');
+    const assessed = assessFunction('src/dead-guard.ts', source, 'saveThing');
+    expect(assessed.fatal).toEqual([]);
+    expect(assessed.problem?.code).toBe('conditional-await');
   });
 
   test('dropping the guard from recordAttendance names that export', () => {
@@ -623,6 +754,33 @@ describe('authz part 4 guard position (#370)', () => {
     expect(first).toMatch(/await params/);
     const second = firstAwaitStatement(fn.body.slice(fn.body.indexOf(first) + first.length));
     expect(second).toMatch(guard);
+  });
+
+  test('dropping the guard from updateSessionPullQuote names that export', () => {
+    const source = read(PULL_QUOTES_ACTIONS);
+    expect(unguardedExports(source, PULL_QUOTES_CATALOG)).toEqual([]);
+    const mutated = replaceExport(source, 'updateSessionPullQuote', (body) =>
+      body.replace(
+        /await requireEventPermission\('event:manage', \{ eventSlug: input\.eventSlug \}\);\n/,
+        '',
+      ),
+    );
+    assertParses(mutated);
+    const violations = unguardedExports(mutated, PULL_QUOTES_CATALOG);
+    expect(violations.join('\n')).toMatch(/updateSessionPullQuote/);
+    expect(violations.some((item) => item.startsWith('extractSessionPullQuotes'))).toBe(false);
+    expect(violations.some((item) => item.startsWith('createManualPullQuote'))).toBe(false);
+    const parsed = analyzeSource(PULL_QUOTES_ACTIONS, mutated);
+    expect(parsed.fatal).toEqual([]);
+    expect(parsed.violations.map((violation) => violation.function)).toContain(
+      'updateSessionPullQuote',
+    );
+    expect(parsed.violations.some((violation) => violation.function === 'extractSessionPullQuotes')).toBe(
+      false,
+    );
+    const assessed = assessFunction(PULL_QUOTES_ACTIONS, mutated, 'updateSessionPullQuote');
+    expect(assessed.fatal).toEqual([]);
+    expect(assessed.problem).not.toBeNull();
   });
 
   test('dropping the guard from previewBroadcastAudience names that export', () => {

@@ -7,7 +7,7 @@
 import { revalidatePath } from 'next/cache';
 import type { PullQuoteStatus } from '@prisma/client';
 import { z } from 'zod';
-import { requireAdmin } from '@/lib/auth';
+import { requireEventPermission } from '@/lib/event-permission';
 import { prisma } from '@/lib/db';
 import {
   clampToMaxLength,
@@ -50,7 +50,7 @@ const extractSchema = z.object({
  * description fallback). Never publishes — rows land as CANDIDATE.
  */
 export async function extractSessionPullQuotes(input: z.infer<typeof extractSchema>) {
-  await requireAdmin();
+  await requireEventPermission('event:manage', { eventSlug: input.eventSlug });
   const parsed = extractSchema.safeParse(input);
   if (!parsed.success) {
     return { ok: false as const, error: 'Invalid input' };
@@ -144,7 +144,7 @@ const updateSchema = z.object({
  * Organizer edit + status transition. Publishing is explicit — never automatic.
  */
 export async function updateSessionPullQuote(input: z.infer<typeof updateSchema>) {
-  await requireAdmin();
+  await requireEventPermission('event:manage', { eventSlug: input.eventSlug });
   const parsed = updateSchema.safeParse(input);
   if (!parsed.success) {
     return { ok: false as const, error: 'Invalid input' };
@@ -240,7 +240,7 @@ const manualSchema = z.object({
 
 /** Add a single manual quote as SELECTED (ready for card download). */
 export async function createManualPullQuote(input: z.infer<typeof manualSchema>) {
-  await requireAdmin();
+  await requireEventPermission('event:manage', { eventSlug: input.eventSlug });
   const parsed = manualSchema.safeParse(input);
   if (!parsed.success) {
     return { ok: false as const, error: 'Invalid input' };
@@ -292,7 +292,7 @@ export async function createManualPullQuote(input: z.infer<typeof manualSchema>)
 }
 
 export async function deleteSessionPullQuote(eventSlug: string, quoteId: string) {
-  await requireAdmin();
+  await requireEventPermission('event:manage', { eventSlug });
   const event = await loadOwnedEvent(eventSlug);
   const result = await prisma.sessionPullQuote.deleteMany({
     where: { id: quoteId, eventId: event.id },
