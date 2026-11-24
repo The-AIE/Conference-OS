@@ -475,6 +475,32 @@ describe("parser-confusion inputs (#358)", () => {
     expect(safe).toBe("");
     expect(validateCustomHeadScripts(html)).toEqual(REJECTED);
   });
+
+  it("rejects raw markup the fragment parser drops without a node", () => {
+    const rebuilt = `<script src="${GTM_SRC}" nonce="${NONCE}"></script>`;
+    const bare = expectDropped("</script>");
+    expect(bare.safe).toBe("");
+    expect(bare.droppedCount).toBe(0);
+    expect(validateCustomHeadScripts("</script>")).toEqual(REJECTED);
+
+    const trailing = `${GTM_TAG}</script></div>`;
+    const trailingResult = expectDropped(trailing);
+    expect(trailingResult.safe).toBe(rebuilt);
+    expect(trailingResult.safe).not.toContain("</div>");
+    expect(validateCustomHeadScripts(trailing)).toEqual(REJECTED);
+
+    for (const wrapper of ["html", "head", "body"] as const) {
+      const html = `<${wrapper}>${GTM_TAG}</${wrapper}>`;
+      const result = expectDropped(html);
+      expect(result.safe).toBe(rebuilt);
+      expect(result.safe.toLowerCase()).not.toContain(`<${wrapper}`);
+      expect(validateCustomHeadScripts(html)).toEqual(REJECTED);
+    }
+
+    // Whitespace outside a script span stays allowed. This is the control
+    // for the remainder scan: only non-whitespace uncovered bytes reject.
+    expect(validateCustomHeadScripts(`  ${GTM_TAG}\n`)).toEqual({ ok: true });
+  });
 });
 
 describe("public event layout wiring (read, not assumed)", () => {

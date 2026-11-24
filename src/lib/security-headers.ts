@@ -486,6 +486,38 @@ function walkCustomHeadScripts(
   }
 }
 
+function nodeSourceSpan(
+  node: HtmlNode,
+  length: number,
+): { startOffset: number; endOffset: number } | null {
+  const loc = node.sourceCodeLocation;
+  if (!loc || !spanIsUsable(loc, length)) return null;
+  return loc;
+}
+
+/**
+ * True when raw bytes sit outside every accepted node. The fragment parser
+ * drops unmatched end tags and `<html>` / `<head>` / `<body>` wrappers
+ * without a node and without a parse error, so a tree-only check treats
+ * `</script>` as empty and therefore valid.
+ */
+function rawHasDisallowedRemainder(
+  html: string,
+  spans: readonly { startOffset: number; endOffset: number }[],
+): boolean {
+  const covered = new Uint8Array(html.length);
+  for (const span of spans) {
+    for (let index = span.startOffset; index < span.endOffset; index += 1) {
+      covered[index] = 1;
+    }
+  }
+  for (let index = 0; index < html.length; index += 1) {
+    if (covered[index]) continue;
+    if (html[index]!.trim() !== "") return true;
+  }
+  return false;
+}
+
 function fragmentIsOnlyAllowedScripts(
   parent: HtmlParent,
   html: string,
@@ -493,15 +525,23 @@ function fragmentIsOnlyAllowedScripts(
   allowedHosts: readonly string[],
 ): boolean {
   if (fragmentHasDisallowedNul(html, errors)) return false;
+  const spans: { startOffset: number; endOffset: number }[] = [];
   for (const child of parent.childNodes) {
     if (isTextNode(child)) {
       if (child.value.trim() !== "") return false;
-      continue;
+    } else if (
+      !isHtmlElement(child) ||
+      !acceptAllowedScript(child, html, errors, allowedHosts)
+    ) {
+      return false;
     }
-    if (!isHtmlElement(child)) return false;
-    if (!acceptAllowedScript(child, html, errors, allowedHosts)) return false;
+    // A node we would accept but cannot locate cannot prove the raw bytes
+    // are only that node.
+    const span = nodeSourceSpan(child, html.length);
+    if (!span) return false;
+    spans.push(span);
   }
-  return true;
+  return !rawHasDisallowedRemainder(html, spans);
 }
 
 /**
@@ -528,6 +568,11 @@ function fragmentIsOnlyAllowedScripts(
  * - Whitespace-only script bodies are allowed. Nested HTML scripts are
  *   extracted here and rejected by validate because the wrapper remains.
  * - SVG/MathML scripts are not re-emitted. `<template>` content is not walked.
+ * - Validate rejects raw non-whitespace that no accepted node covers.
+ *   That includes unmatched end tags and `<html>` / `<head>` / `<body>`
+ *   wrappers, which this fragment parser drops with no node and no error.
+ *   Sanitize still rebuilds an allowlisted script those wrappers contained,
+ *   and emits nothing for a bare end tag.
  */
 export function sanitizeAndNonceCustomHeadScripts(
   html: string,
