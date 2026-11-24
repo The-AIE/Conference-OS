@@ -202,10 +202,6 @@
       "function": "updateSegmentAction"
     },
     {
-      "file": "src/app/(admin)/organizer/events/[slug]/virtual/csv-import-actions.ts",
-      "function": "getWebinarCsvTargetFieldOptions"
-    },
-    {
       "file": "src/app/(admin)/organizer/events/[slug]/volunteers/program-actions.ts",
       "function": "getOrganizerVolunteerProgramAction"
     },
