@@ -200,11 +200,6 @@ const GUARD_OVERRIDES: Record<string, Record<string, GuardRecord>> = {
       String.raw`await requireEventPermission\(\s*'event:manage'\s*,\s*\{\s*eventId:\s*destinationEventId\s*\}\s*\)`,
     ),
   },
-  [EVENTS_NEW_ACTIONS]: {
-    createEvent: refGuard(
-      String.raw`await requireEventPermission\(\s*'event:manage'\s*,\s*\{\s*eventSlug:\s*input\.slug\s*\}\s*\)`,
-    ),
-  },
 };
 
 const KARMA_ACTIONS = `${ADMIN}/karma/actions.ts`;
@@ -739,10 +734,7 @@ export async function saveThing() {
     const source = read(EVENTS_NEW_ACTIONS);
     expect(unguardedExports(source, EVENTS_NEW_ACTIONS)).toEqual([]);
     const mutated = replaceExport(source, 'createEvent', (body) =>
-      body.replace(
-        /await requireEventPermission\('event:manage', \{ eventSlug: input\.slug \}\);\n/,
-        '',
-      ),
+      body.replace(/await requireSiteAdmin\(\);\n/, ''),
     );
     assertParses(mutated);
     const violations = unguardedExports(mutated, EVENTS_NEW_ACTIONS);

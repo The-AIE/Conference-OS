@@ -9,7 +9,7 @@ import { join } from 'node:path';
 
 const mocks = vi.hoisted(() => ({
   requireAdmin: vi.fn(),
-  requireEventPermission: vi.fn(),
+  requireSiteAdmin: vi.fn(),
   revalidatePath: vi.fn(),
   eventCreate: vi.fn(),
   eventFindUnique: vi.fn(),
@@ -20,8 +20,8 @@ const mocks = vi.hoisted(() => ({
 
 vi.mock('@/lib/auth', () => ({ requireAdmin: mocks.requireAdmin }));
 vi.mock('@/lib/event-permission', () => ({
-  requireEventPermission: (action: string, ref: unknown) => {
-    mocks.requireEventPermission(action, ref);
+  requireSiteAdmin: () => {
+    mocks.requireSiteAdmin();
     return mocks.requireAdmin();
   },
 }));
@@ -66,9 +66,7 @@ describe('createEvent config wiring (#277)', () => {
     });
 
     expect(result).toEqual({ success: true, eventId: 'event-1' });
-    expect(mocks.requireEventPermission).toHaveBeenCalledWith('event:manage', {
-      eventSlug: 'example-conf-2028',
-    });
+    expect(mocks.requireSiteAdmin).toHaveBeenCalledWith();
     expect(mocks.eventCreate).toHaveBeenCalledWith({
       data: expect.objectContaining({
         eventFormat: 'HYBRID',
@@ -113,7 +111,7 @@ describe('createEvent config wiring (#277)', () => {
     expect(mocks.eventCreate).not.toHaveBeenCalled();
   });
 
-  it('does not create an event when the event gate denies', async () => {
+  it('does not create an event when the site gate denies', async () => {
     mocks.requireAdmin.mockRejectedValue(new Error('Unauthorized'));
 
     const result = await createEvent({
@@ -124,9 +122,7 @@ describe('createEvent config wiring (#277)', () => {
       status: 'DRAFT',
     });
 
-    expect(mocks.requireEventPermission).toHaveBeenCalledWith('event:manage', {
-      eventSlug: 'example-conf-2028',
-    });
+    expect(mocks.requireSiteAdmin).toHaveBeenCalledWith();
     expect(result).toEqual({ success: false, error: 'Unauthorized' });
     expect(mocks.eventCreate).not.toHaveBeenCalled();
     expect(mocks.eventFindUnique).not.toHaveBeenCalled();
