@@ -27,22 +27,7 @@ import {
   buildDemoPreviewInterstitialPath,
   extractOrganizerEventSlug,
 } from "@/lib/demo-mode";
-import {
-  buildContentSecurityPolicy,
-  createCspNonce,
-  CSP_NONCE_HEADER,
-} from "@/lib/security-headers";
-import {
-  isPlatformHost,
-  mapCustomDomainPath,
-  normalizeHostHeader,
-} from "@/lib/custom-domain-core";
-import {
-  nextWithCsp,
-  resolveRequestId,
-  withCspHeader,
-  withRequestId,
-} from "@/lib/middleware/request-id";
+import { nextWithCsp, withCspHeader } from "@/lib/middleware/request-id";
 import {
   isCronBearerRequest,
   isDemoOrganizerPreviewBypass,
@@ -52,6 +37,8 @@ import {
 } from "@/lib/middleware/routes";
 import { applyPublicCacheHeaders } from "@/lib/middleware/cache";
 import { handleEmbedRoute } from "@/lib/middleware/embed";
+import { rewriteCustomDomainHost } from "@/lib/middleware/custom-domain";
+
 
 
 export { applyPublicCacheHeaders } from "@/lib/middleware/cache";
@@ -195,79 +182,6 @@ function captureMarketingAttribution(req: NextRequest, response: NextResponse) {
   }
 
   return response;
-}
-
-/**
- * Host-based rewrite for Event.customDomain (#3). Platform hosts are ignored.
- */
-async function rewriteCustomDomainHost(
-  req: NextRequest,
-): Promise<NextResponse | null> {
-  const host = normalizeHostHeader(
-    req.headers.get("x-forwarded-host") ?? req.headers.get("host"),
-  );
-  if (!host || isPlatformHost(host)) return null;
-
-  // Never rewrite API, static, or auth surfaces through the event path.
-  const { pathname } = req.nextUrl;
-  if (
-    pathname.startsWith("/api/") ||
-    pathname.startsWith("/_next") ||
-    pathname.startsWith("/sign-in") ||
-    pathname.startsWith("/sign-up") ||
-    pathname.startsWith("/embed/") ||
-    pathname.startsWith("/organizer")
-  ) {
-    return null;
-  }
-
-  try {
-    const lookupUrl = new URL(
-      `/api/public/custom-domain?host=${encodeURIComponent(host)}`,
-      req.nextUrl.origin,
-    );
-    const res = await fetch(lookupUrl, {
-      headers: { accept: "application/json" },
-      next: { revalidate: 60 },
-    });
-    if (!res.ok) return null;
-    const body = (await res.json()) as { slug?: string | null };
-    if (!body.slug) return null;
-
-    const mapped = mapCustomDomainPath(pathname, body.slug);
-    if (mapped === pathname) {
-      // Still attach a marker header for debugging / SEO helpers.
-      const response = nextWithCsp(req);
-      response.headers.set("x-event-custom-domain", host);
-      response.headers.set("x-event-slug", body.slug);
-      return response;
-    }
-
-    const url = req.nextUrl.clone();
-    url.pathname = mapped;
-    // One nonce for request + response CSP — mismatched nonces block scripts.
-    const nonce = createCspNonce();
-    const csp = buildContentSecurityPolicy({ nonce });
-    const response = NextResponse.rewrite(url, {
-      request: {
-        headers: (() => {
-          const h = new Headers(req.headers);
-          h.set(CSP_NONCE_HEADER, nonce);
-          h.set("Content-Security-Policy", csp);
-          h.set("x-event-custom-domain", host);
-          h.set("x-event-slug", body.slug);
-          return h;
-        })(),
-      },
-    });
-    response.headers.set(CSP_NONCE_HEADER, nonce);
-    response.headers.set("Content-Security-Policy", csp);
-    response.headers.set("x-event-custom-domain", host);
-    response.headers.set("x-event-slug", body.slug);
-    return withRequestId(response, resolveRequestId(req));
-  } catch {
-    return null;
-  }
 }
 
 export default async function middleware(req: NextRequest) {
