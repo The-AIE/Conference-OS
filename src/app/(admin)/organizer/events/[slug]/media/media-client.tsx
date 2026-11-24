@@ -4,7 +4,7 @@
  * SPDX-License-Identifier: AGPL-3.0-or-later
  */
 
-import { Fragment, useEffect, useState, type FormEvent, type ReactNode } from 'react';
+import { Fragment, useState, type FormEvent, type ReactNode } from 'react';
 import { useRouter, useSearchParams } from 'next/navigation';
 import { ChevronDown, ChevronRight } from 'lucide-react';
 import {
@@ -271,8 +271,11 @@ export default function MediaManagementClient({
   // visible, and select-all could read as checked purely because the
   // selected-count happened to match the new (different) row count (round-3
   // review finding). Reconcile on every scope change: drop any selected id
-  // that isn't in the currently displayed rows.
-  useEffect(() => {
+  // that isn't in the currently displayed rows. This runs during render when
+  // the visible rows change identity, so a stale selection never paints.
+  const [selectionScope, setSelectionScope] = useState(displayedApplications);
+  if (selectionScope !== displayedApplications) {
+    setSelectionScope(displayedApplications);
     const visibleIds = new Set(displayedApplications.map((app) => app.id));
     setSelectedIds((prev) => {
       let changed = false;
@@ -286,12 +289,7 @@ export default function MediaManagementClient({
       }
       return changed ? next : prev;
     });
-    // Only the identity of the currently visible rows should trigger this.
-    // `selectedIds` doesn't need to be a dependency (and ESLint doesn't
-    // flag its absence): the functional `setSelectedIds((prev) => ...)`
-    // form above reads the latest state without the effect itself
-    // referencing `selectedIds` directly.
-  }, [displayedApplications]);
+  }
 
   // `currentFilters` is a server-rendered prop — it still holds the *old*
   // status/sort immediately after `handleFilterChange` calls `router.push`,

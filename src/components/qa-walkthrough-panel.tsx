@@ -21,7 +21,14 @@
  * onSubmitFeedback.
  */
 
-import { useCallback, useEffect, useMemo, useRef, useState } from 'react';
+import {
+  useCallback,
+  useEffect,
+  useMemo,
+  useRef,
+  useState,
+  useSyncExternalStore,
+} from 'react';
 import type { FormEvent, ReactNode } from 'react';
 import { usePathname, useSearchParams } from 'next/navigation';
 import { useUser } from '@clerk/nextjs';
@@ -68,6 +75,7 @@ import {
   readQaProgress,
   setPageStatus,
   setQaModeClient,
+  subscribeQaModeClient,
   type QaProgressSnapshot,
 } from '@/lib/qa/qa-mode';
 import { isProductionAuthEnvironment } from '@/lib/clerk-production-keys';
@@ -218,7 +226,14 @@ function QaWalkthroughPanelInner({
   const searchParams = useSearchParams();
   const search = searchParams?.toString() ?? '';
   const [hash, setHash] = useState('');
-  const [modeActive, setModeActive] = useState(false);
+  // Mode follows the QA cookie, read on every render (so a cookie set by the
+  // admin hub's server action shows after navigation) and on writes through
+  // setQaModeClient / clearQaModeClient. Off on the server and in hydration.
+  const modeActive = useSyncExternalStore(
+    subscribeQaModeClient,
+    () => isQaModeCookieActive(readCookie(cookieName) ?? undefined),
+    () => false,
+  );
   const [open, setOpen] = useState(false);
   const [email, setEmail] = useState('');
   const [label, setLabel] = useState('');
@@ -260,6 +275,7 @@ function QaWalkthroughPanelInner({
 
   // Activate from ?qa=1 when the query toggle is allowed for this env
   // (non-production, or QA_MODE_QUERY_ENABLED). Admin hub uses a server action.
+  // The cookie write notifies the store above, which turns the mode on.
   useEffect(() => {
     const qaParam = searchParams?.get('qa');
     const queryTruthy =
@@ -269,11 +285,8 @@ function QaWalkthroughPanelInner({
       isQaModeQueryParamAllowed(isProductionAuthEnvironment())
     ) {
       setQaModeClient();
-      setModeActive(true);
-      return;
     }
-    setModeActive(isQaModeCookieActive(readCookie(cookieName) ?? undefined));
-  }, [pathname, searchParams, cookieName]);
+  }, [pathname, searchParams]);
 
   useEffect(() => {
     const syncHash = () => setHash(window.location.hash);
@@ -282,20 +295,19 @@ function QaWalkthroughPanelInner({
     return () => window.removeEventListener('hashchange', syncHash);
   }, [pathname, search]);
 
-  // Prefill email from Clerk once.
-  useEffect(() => {
-    if (prefillDone || !auth.signedIn) return;
-    if (auth.email) setEmail((prev) => prev || auth.email);
+  // Prefill email from Clerk once, during render so the empty field never
+  // paints for a signed-in reviewer.
+  if (!prefillDone && auth.signedIn) {
     setPrefillDone(true);
-  }, [auth.signedIn, auth.email, prefillDone]);
+    if (auth.email) setEmail((prev) => prev || auth.email);
+  }
 
-  // Load / ensure progress when email is present.
+  // Load / ensure progress when email is present. Progress lives in
+  // localStorage, which render cannot read before hydration and which
+  // ensureQaProgress writes, so this stays an effect that syncs from it.
   useEffect(() => {
-    if (!email.trim() || !modeActive) {
-      setSnapshot(null);
-      return;
-    }
-    const snap = ensureQaProgress(email, label);
+    const snap = email.trim() && modeActive ? ensureQaProgress(email, label) : null;
+    // eslint-disable-next-line react-hooks/set-state-in-effect -- syncs from localStorage (see above)
     setSnapshot(snap);
   }, [email, modeActive, label]);
 
@@ -394,7 +406,6 @@ function QaWalkthroughPanelInner({
     clearSuccessTimer();
     feedbackRequestRef.current += 1;
     clearQaModeClient();
-    setModeActive(false);
     setOpen(false);
   }, [clearSuccessTimer]);
 

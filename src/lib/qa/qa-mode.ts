@@ -97,12 +97,31 @@ export function isQaModeQueryParamAllowed(
   return raw === '1' || raw === 'true' || raw === 'yes';
 }
 
+const qaModeListeners = new Set<() => void>();
+
+/**
+ * Client-side: subscribe to QA mode cookie writes made through
+ * setQaModeClient / clearQaModeClient, for useSyncExternalStore. Returns the
+ * unsubscribe function.
+ */
+export function subscribeQaModeClient(listener: () => void): () => void {
+  qaModeListeners.add(listener);
+  return () => {
+    qaModeListeners.delete(listener);
+  };
+}
+
+function notifyQaModeListeners(): void {
+  for (const listener of qaModeListeners) listener();
+}
+
 /** Client-side: set QA mode cookie. */
 export function setQaModeClient(): void {
   if (typeof document === 'undefined') return;
   document.cookie = buildQaModeCookieWrite({
     secure: shouldSecureQaModeCookie(),
   });
+  notifyQaModeListeners();
 }
 
 /** Client-side: clear QA mode cookie. */
@@ -111,6 +130,7 @@ export function clearQaModeClient(): void {
   document.cookie = buildQaModeCookieClear({
     secure: shouldSecureQaModeCookie(),
   });
+  notifyQaModeListeners();
 }
 
 /** Read a cookie by name from document.cookie. */

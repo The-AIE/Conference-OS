@@ -12,7 +12,6 @@ import {
   useId,
   useMemo,
   useRef,
-  useState,
   useTransition,
 } from 'react';
 import { Activity, ExternalLink } from 'lucide-react';
@@ -27,6 +26,7 @@ import {
   type ActivityFeedItem,
 } from '@/lib/activity-feed';
 import { fieldHelpDescribedById } from '@/lib/field-help';
+import { useSyncedState } from '@/lib/hooks/use-synced-state';
 
 export interface ActivityFeedClientProps {
   eventName: string;
@@ -79,12 +79,8 @@ export function ActivityFeedClient({
   const statusId = useId();
   const hydratedRef = useRef(false);
 
-  const [hidden, setHidden] = useState<ActivityCategory[]>(initialHidden);
+  const [hidden, setHidden] = useSyncedState<ActivityCategory[]>(initialHidden);
 
-  // Sync URL → state when the server re-renders with new searchParams.
-  useEffect(() => {
-    setHidden(initialHidden);
-  }, [initialHidden]);
 
   // Per-organizer persistence: on first mount, if the URL has no hide= param,
   // restore localStorage and replace the URL so the server query matches.
@@ -98,6 +94,9 @@ export function ActivityFeedClient({
     }
     const stored = readHiddenCategoriesFromStorage(organizerKey);
     if (!stored || stored.length === 0) return;
+    // localStorage is only readable after hydration, so this one-time restore
+    // stays an effect. Setting state here shows the filters at once; the URL
+    // replace below makes the server agree on the next render.
     setHidden(stored);
     const params = new URLSearchParams(searchParams.toString());
     params.set('hide', serializeHiddenCategories(stored));
@@ -111,6 +110,7 @@ export function ActivityFeedClient({
     pathname,
     router,
     searchParams,
+    setHidden,
   ]);
 
   const applyHidden = useCallback(
@@ -127,7 +127,7 @@ export function ActivityFeedClient({
         router.replace(qs ? `${pathname}?${qs}` : pathname, { scroll: false });
       });
     },
-    [organizerKey, pathname, router, searchParams]
+    [organizerKey, pathname, router, searchParams, setHidden]
   );
 
   const toggleCategory = useCallback(
