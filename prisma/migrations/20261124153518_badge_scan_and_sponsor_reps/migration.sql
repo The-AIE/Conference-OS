@@ -1,7 +1,9 @@
--- Lock order (#357 r4685328470): every lock here is held until the migration
--- commits. New tables and their indexes come first, then Lead, then the
--- foreign keys, and Event's ACCESS EXCLUSIVE ALTER last, so the table nearly
--- every page reads is locked for the shortest time.
+-- Locks (#357 r4685328470, r4686314982): Prisma Migrate 7.10.1 sends these
+-- statements one at a time with no transaction around them (checked with
+-- statement logging), so each lock lasts only for its own statement. The Lead
+-- index builds block Lead writes while they run, and the Lead foreign key
+-- blocks Lead and Registration writes while it validates. Event's ALTER runs
+-- last and, with constant defaults, changes only the catalog.
 
 -- CreateEnum
 CREATE TYPE "BadgeScanKind" AS ENUM ('ATTENDEE', 'SPONSOR');
