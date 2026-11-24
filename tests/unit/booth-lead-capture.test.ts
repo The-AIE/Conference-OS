@@ -26,6 +26,9 @@ const mocks = vi.hoisted(() => ({
   leadFindUnique: vi.fn(),
   registrationFindFirst: vi.fn(),
   attendeeConsentFindMany: vi.fn(),
+  // Separate spies for the root client and the transaction client, so a test
+  // fails if the disclosure audit ever moves outside the lead's transaction.
+  rootAuditLogCreate: vi.fn(),
   auditLogCreate: vi.fn(),
   auditLogFindFirst: vi.fn(),
   transactionOptions: vi.fn(),
@@ -55,7 +58,7 @@ vi.mock("@/lib/db", () => ({
       findMany: mocks.attendeeConsentFindMany,
     },
     auditLog: {
-      create: mocks.auditLogCreate,
+      create: mocks.rootAuditLogCreate,
       findFirst: mocks.auditLogFindFirst,
     },
     // Interactive transaction: the callback runs against the same mocks; a
@@ -842,6 +845,8 @@ describe("captureBoothLead — badge scan (QR is an opaque pointer)", () => {
     });
     const auditDiff = mocks.auditLogCreate.mock.calls[0][0].data.diff;
     expect(JSON.stringify(auditDiff)).not.toMatch(/Ada|Lovelace|example\.com/i);
+    // Written on the transaction client, never the root client.
+    expect(mocks.rootAuditLogCreate).not.toHaveBeenCalled();
   });
 
   it("gives an unknown code and a non-consenting attendee the identical response", async () => {
@@ -875,6 +880,8 @@ describe("captureBoothLead — badge scan (QR is an opaque pointer)", () => {
     mocks.auditLogCreate.mockRejectedValue(new Error("audit store down"));
 
     await expect(scan()).rejects.toThrow("audit store down");
+    expect(mocks.auditLogCreate).toHaveBeenCalledTimes(1);
+    expect(mocks.rootAuditLogCreate).not.toHaveBeenCalled();
   });
 
   function primeReplayOf(lead: Record<string, unknown>) {
