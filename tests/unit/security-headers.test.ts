@@ -72,17 +72,6 @@ const BASELINE_CSP_BEFORE_289: ReadonlyArray<readonly [string, readonly string[]
   ["upgrade-insecure-requests", []],
 ];
 
-function parseCsp(csp: string): Array<[string, string[]]> {
-  return csp
-    .split(";")
-    .map((d) => d.trim())
-    .filter(Boolean)
-    .map((d) => {
-      const [name, ...tokens] = d.split(/\s+/);
-      return [name, tokens];
-    });
-}
-
 function uploadThingToken(appId: string): string {
   return Buffer.from(
     JSON.stringify({ apiKey: "sk_test", appId, regions: ["sea1"] }),
@@ -759,7 +748,17 @@ describe("CSP img-src without a hard-coded deployment host (#289)", () => {
     // The baseline really contained the legacy host exactly once.
     const baselineImg = BASELINE_CSP_BEFORE_289.find(([name]) => name === "img-src")![1];
     expect(baselineImg.filter((t) => t === LEGACY_IMAGE_HOST_SOURCE)).toHaveLength(1);
-    expect(parseCsp(csp)).toEqual(expected);
+    // Compare the whole emitted policy with the literal baseline serialized the
+    // same way the module joins it ("; " between directives, " " between
+    // tokens). No second CSP parser: a missing, extra or reordered directive or
+    // token fails this exact string comparison.
+    const serialize = (d: ReadonlyArray<readonly [string, readonly string[]]>) =>
+      d.map(([name, tokens]) => [name, ...tokens].join(" ")).join("; ");
+    expect(csp).toBe(serialize(expected as Array<[string, string[]]>));
+    // And through the existing seam, per directive.
+    for (const [name, tokens] of expected) {
+      expect(directive(csp, name as string)).toBe([name, ...(tokens as string[])].join(" "));
+    }
   });
 
   it("adds no wildcard source to img-src", async () => {
