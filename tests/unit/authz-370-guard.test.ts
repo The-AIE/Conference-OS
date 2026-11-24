@@ -98,6 +98,9 @@ const REPORTS = 'src/app/(admin)/organizer/events/[slug]/reports';
 const REPORTS_ACTIONS = `${REPORTS}/actions.ts`;
 const LEAD_CAPTURE = 'src/app/(admin)/organizer/events/[slug]/lead-capture';
 const LEAD_CAPTURE_ACTIONS = `${LEAD_CAPTURE}/actions.ts`;
+const INTEGRATIONS = 'src/app/(admin)/organizer/events/[slug]/integrations';
+const INTEGRATIONS_ACTIONS = `${INTEGRATIONS}/actions.ts`;
+const INTEGRATIONS_PAGE = `${INTEGRATIONS}/page.tsx`;
 
 /** Trees this part has ported. Part 3 is never added. */
 const TREES = [
@@ -114,6 +117,7 @@ const TREES = [
   OFFSITE,
   REPORTS,
   LEAD_CAPTURE,
+  INTEGRATIONS,
 ];
 
 const SESSION_REF =
@@ -125,6 +129,8 @@ const EVENT_SLUG_PARAM =
   /await requireEventPermission\(\s*'event:manage'\s*,\s*\{\s*eventSlug:\s*slug\s*\}\s*\)/;
 const DQ_EVENT_SLUG_PARAM =
   /await requireEventPermission\(\s*"event:manage"\s*,\s*\{\s*eventSlug:\s*slug\s*\}\s*\)/;
+const DQ_EVENT_SLUG_BINDING =
+  /await requireEventPermission\(\s*"event:manage"\s*,\s*\{\s*eventSlug\s*\}\s*\)/;
 const EVENT_ID_BINDING =
   /await requireEventPermission\(\s*'event:manage'\s*,\s*\{\s*eventId\s*\}\s*\)/;
 const ESP_EVENT_SLUG_CATCH =
@@ -614,6 +620,7 @@ describe('authz part 4 guard position (#370)', () => {
       OFFSITE,
       REPORTS,
       LEAD_CAPTURE,
+      INTEGRATIONS,
     ]);
     const files = TREES.flatMap(walk);
     expect(files.length).toBeGreaterThan(0);
@@ -903,6 +910,109 @@ export async function saveThing() {
     expect(parsed.fatal).toEqual([]);
     expect(parsed.violations.map((violation) => violation.function)).toContain(
       'deleteVolunteerNeedAction',
+    );
+  });
+
+const INTEGRATIONS_EXPORTS = [
+  'setEventIntegrationEnabledAction',
+  'saveEventIntegrationConfigAction',
+  'testMondayConnectionAction',
+  'pushEventToCrmAction',
+] as const;
+
+function integrationsHelper(source: string): string {
+  const start = source.indexOf('async function resolveEventForAdmin');
+  if (start < 0) throw new Error('resolveEventForAdmin missing — cannot evaluate');
+  const next = source.indexOf('\nfunction ', start + 1);
+  if (next < 0) throw new Error('resolveEventForAdmin end missing — cannot evaluate');
+  return source.slice(start, next);
+}
+
+  test('IntegrationsPage guards with the slug already read from params', () => {
+    const source = read(INTEGRATIONS_PAGE);
+    const fn = exportedFunctionBodies(source).find((item) => item.name === 'IntegrationsPage');
+    if (!fn) throw new Error('IntegrationsPage missing — cannot evaluate');
+    const guardAt = fn.body.search(DQ_EVENT_SLUG_PARAM);
+    expect(guardAt).toBeGreaterThan(0);
+    expect(fn.body.slice(0, guardAt)).not.toMatch(/\bprisma\b|\bfetch\s*\(/);
+    const first = firstAwaitStatement(functionBody(fn.body));
+    expect(first).toMatch(/await params/);
+    const second = firstAwaitStatement(fn.body.slice(fn.body.indexOf(first) + first.length));
+    expect(second).toMatch(DQ_EVENT_SLUG_PARAM);
+  });
+
+  test('resolveEventForAdmin guards with the event slug before any read', () => {
+    const source = read(INTEGRATIONS_ACTIONS);
+    const helper = integrationsHelper(source);
+    const statement = firstAwaitStatement(helper);
+    expect(statement).toMatch(DQ_EVENT_SLUG_BINDING);
+    expect(helper.slice(0, helper.indexOf(statement))).not.toMatch(/\bprisma\b/);
+    for (const name of INTEGRATIONS_EXPORTS) {
+      const fn = exportedFunctionBodies(source).find((item) => item.name === name);
+      if (!fn) throw new Error(`${name} missing — cannot evaluate`);
+      expect(firstAwaitStatement(functionBody(fn.body))).toMatch(
+        /await resolveEventForAdmin\(eventSlug\)/,
+      );
+      expect(BASELINE_KEYS.has(`${INTEGRATIONS_ACTIONS}\0${name}`)).toBe(true);
+    }
+    const parsed = analyzeSource(INTEGRATIONS_ACTIONS, source);
+    expect(parsed.fatal).toEqual([]);
+    for (const name of INTEGRATIONS_EXPORTS) {
+      expect(
+        parsed.violations.some(
+          (violation) => violation.function === name && violation.code === 'unguarded-await',
+        ),
+      ).toBe(true);
+    }
+  });
+
+  test('dropping the guard from resolveEventForAdmin names that helper', () => {
+    const source = read(INTEGRATIONS_ACTIONS);
+    const mutated = source.replace(
+      /await requireEventPermission\("event:manage", \{ eventSlug \}\);\n/,
+      '',
+    );
+    expect(mutated).not.toBe(source);
+    assertParses(mutated);
+    const statement = firstAwaitStatement(integrationsHelper(mutated));
+    expect(statement).not.toMatch(/requireEventPermission/);
+    expect(`resolveEventForAdmin: first await is ${statement.trim()}`).toMatch(
+      /resolveEventForAdmin/,
+    );
+    expect(statement).toMatch(/prisma\.event\.findUnique/);
+    const parsed = analyzeSource(INTEGRATIONS_ACTIONS, mutated);
+    expect(parsed.fatal).toEqual([]);
+    expect(parsed.violations.map((violation) => violation.function)).toContain(
+      'saveEventIntegrationConfigAction',
+    );
+  });
+
+  test('dropping the helper call from saveEventIntegrationConfigAction names that export', () => {
+    const source = read(INTEGRATIONS_ACTIONS);
+    const mutated = replaceExport(source, 'saveEventIntegrationConfigAction', (body) =>
+      body.replace(/const resolved = await resolveEventForAdmin\(eventSlug\);\n/, ''),
+    );
+    assertParses(mutated);
+    const fn = exportedFunctionBodies(mutated).find(
+      (item) => item.name === 'saveEventIntegrationConfigAction',
+    );
+    if (!fn) throw new Error('saveEventIntegrationConfigAction missing — cannot evaluate');
+    const statement = firstAwaitStatement(functionBody(fn.body));
+    expect(statement).not.toMatch(/resolveEventForAdmin/);
+    expect(
+      `saveEventIntegrationConfigAction: first await is not resolveEventForAdmin (${statement.trim()})`,
+    ).toMatch(/saveEventIntegrationConfigAction/);
+    const kept = exportedFunctionBodies(mutated).find(
+      (item) => item.name === 'setEventIntegrationEnabledAction',
+    );
+    if (!kept) throw new Error('setEventIntegrationEnabledAction missing — cannot evaluate');
+    expect(firstAwaitStatement(functionBody(kept.body))).toMatch(
+      /await resolveEventForAdmin\(eventSlug\)/,
+    );
+    const parsed = analyzeSource(INTEGRATIONS_ACTIONS, mutated);
+    expect(parsed.fatal).toEqual([]);
+    expect(parsed.violations.map((violation) => violation.function)).toContain(
+      'saveEventIntegrationConfigAction',
     );
   });
 
