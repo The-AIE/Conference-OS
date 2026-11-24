@@ -295,6 +295,23 @@ describe("site admin grants", () => {
 });
 
 describe("site admin revocation guards", () => {
+  it("doesn't audit a revocation when another admin already removed the role", async () => {
+    mocks.setUserSiteAdmin.mockResolvedValue({
+      ok: true,
+      account: { ...BOB, role: null },
+      previousRole: null,
+    });
+
+    const result = await actions.setSiteAdminAction({
+      userId: "user_bob",
+      enabled: false,
+      confirmed: true,
+    });
+
+    expect(result).toEqual({ success: true, message: "Bob was already not a site admin." });
+    expect(mocks.auditCreate).not.toHaveBeenCalled();
+  });
+
   it("refuses removing your own site admin", async () => {
     const result = await actions.setSiteAdminAction({
       userId: "user_admin",
@@ -606,7 +623,8 @@ describe("delete a person from Users & roles", () => {
     const inputs = [
       { confirmed: true },
       { userId: "bad id!", confirmed: true },
-      { memberships: [{ eventId: "", email: "ada@example.com" }], confirmed: true },
+      { memberships: [{ eventId: "evt_example_conf", email: "  " }], confirmed: true },
+      { memberships: [], confirmed: true },
       { memberships: "evt_example_conf", confirmed: true },
     ];
     for (const input of inputs) {
@@ -815,12 +833,15 @@ describe("delete a person from Users & roles", () => {
       // Granted after the page loaded: by user id, and as an invitation.
       activeMembership("evt_b", "bob@example.com", "user_bob"),
       activeMembership("evt_c", "Bob@Example.com", null),
-      // Someone else's roles, including one on Bob's address but another account.
+      // A row on Bob's verified email still linked to an older account: it
+      // gives Bob access, so it goes too.
+      activeMembership("evt_e", "bob@example.com", "user_other"),
+      // Someone else's roles.
       activeMembership("evt_a", "ada@example.com", "user_ada"),
       activeMembership("evt_d", "carol@example.com", null),
-      activeMembership("evt_e", "bob@example.com", "user_other"),
     ]);
 
+    mocks.findUserIdsWithVerifiedEmail.mockResolvedValue(["user_bob"]);
     const result = await actions.deletePersonAccessAction({
       userId: "user_bob",
       memberships: [{ eventId: "evt_a", email: "bob@example.com" }],
@@ -828,7 +849,7 @@ describe("delete a person from Users & roles", () => {
     });
 
     expect(result).toMatchObject({ success: true });
-    expect(result.success && result.message).toMatch(/3 event roles/);
+    expect(result.success && result.message).toMatch(/4 event roles/);
     const removed = mocks.memberUpdateMany.mock.calls.map(([arg]) => [
       arg.where.eventId,
       arg.where.email,
@@ -837,9 +858,11 @@ describe("delete a person from Users & roles", () => {
       ["evt_a", "bob@example.com"],
       ["evt_b", "bob@example.com"],
       ["evt_c", "bob@example.com"],
+      ["evt_e", "bob@example.com"],
     ]);
     expect(auditActions()).toEqual([
       "MCP_ADMIN_DISABLED",
+      "EVENT_MEMBER_REMOVED",
       "EVENT_MEMBER_REMOVED",
       "EVENT_MEMBER_REMOVED",
       "EVENT_MEMBER_REMOVED",
@@ -886,6 +909,7 @@ describe("delete a person from Users & roles", () => {
       activeMembership("evt_c", "bob@new.example.com", null),
     ]);
 
+    mocks.findUserIdsWithVerifiedEmail.mockResolvedValue(["user_bob"]);
     const result = await actions.deletePersonAccessAction({
       userId: "user_bob",
       memberships: [{ eventId: "evt_a", email: "old@example.com" }],
@@ -901,6 +925,149 @@ describe("delete a person from Users & roles", () => {
       ["evt_a", "old@example.com"],
       ["evt_c", "bob@new.example.com"],
     ]);
+  });
+
+  it("removes a role on the account's verified email even when the row carries an old user id", async () => {
+    // getEventMemberAccess grants access on the verified email, whatever the
+    // row's user id, so delete has to remove it too.
+    mocks.getAccessAccount.mockResolvedValue({
+      ...BOB,
+      verifiedPrimaryEmail: "bob@example.com",
+      role: null,
+      mcpAdmin: false,
+    });
+    mocks.findUserIdsWithVerifiedEmail.mockResolvedValue(["user_bob"]);
+    mocks.listActiveAccessMemberships.mockResolvedValue([
+      activeMembership("evt_example_conf", "bob@example.com", "user_deleted_account"),
+    ]);
+
+    const result = await actions.deletePersonAccessAction({ userId: "user_bob", confirmed: true });
+
+    expect(result).toMatchObject({ success: true });
+    expect(result.success && result.message).toMatch(/1 event role/);
+    expect(mocks.memberUpdateMany).toHaveBeenCalledWith({
+      where: { eventId: "evt_example_conf", email: "bob@example.com", status: "ACTIVE" },
+      data: { status: "REMOVED" },
+    });
+  });
+
+  it("leaves roles on a verified email another account shares, and says so", async () => {
+    mocks.getAccessAccount.mockResolvedValue({
+      ...BOB,
+      verifiedPrimaryEmail: "shared@example.com",
+      role: null,
+      mcpAdmin: false,
+    });
+    mocks.findUserIdsWithVerifiedEmail.mockResolvedValue(["user_bob", "user_twin"]);
+    mocks.listActiveAccessMemberships.mockResolvedValue([
+      activeMembership("evt_example_conf", "shared@example.com", null),
+    ]);
+
+    const result = await actions.deletePersonAccessAction({ userId: "user_bob", confirmed: true });
+
+    expect(result).toMatchObject({ success: true });
+    expect(result.success && result.message).toMatch(
+      /shared@example\.com were left in place because another account has verified the same email/
+    );
+    expect(mocks.memberUpdateMany).not.toHaveBeenCalled();
+  });
+
+  it("stops instead of reporting success when a role it read as active doesn't change", async () => {
+    mocks.getAccessAccount.mockResolvedValue({ ...BOB, role: null, mcpAdmin: false });
+    mocks.listActiveAccessMemberships.mockResolvedValue([
+      activeMembership("evt_example_conf", "Bob@Example.com", "user_bob"),
+    ]);
+    mocks.memberUpdateMany.mockResolvedValue({ count: 0 });
+
+    const result = await actions.deletePersonAccessAction({ userId: "user_bob", confirmed: true });
+
+    expect(result.success).toBe(false);
+    expect(result.success === false && result.error).toMatch(
+      /Couldn't remove the Event evt_example_conf role .*still on the event team/
+    );
+    expect(result.success === false && result.error).toMatch(/Already removed: MCP access \(cleared\)/);
+  });
+
+  it("reports and audits a role whose removal committed before an error", async () => {
+    mocks.getAccessAccount.mockResolvedValue({ ...BOB, role: null, mcpAdmin: false });
+    const role = activeMembership("evt_example_conf", "bob@example.com", "user_bob");
+    mocks.listActiveAccessMemberships.mockResolvedValue([role]);
+    mocks.memberUpdateMany.mockResolvedValue({ count: 1 });
+    mocks.recordActivity.mockRejectedValue(new Error("activity store down"));
+    mocks.memberFindUnique.mockResolvedValue({ status: "REMOVED" });
+
+    const result = await actions.deletePersonAccessAction({ userId: "user_bob", confirmed: true });
+
+    expect(result.success).toBe(false);
+    expect(result.success === false && result.error).toMatch(
+      /Already removed: Event evt_example_conf role, MCP access \(cleared\)\./
+    );
+    expect(mocks.memberFindUnique).toHaveBeenCalledWith({
+      where: { id: role.memberId },
+      select: { status: true },
+    });
+    expect(auditActions()).toEqual(["MCP_ADMIN_DISABLED", "EVENT_MEMBER_REMOVED"]);
+    expect(mocks.revalidatePath).toHaveBeenCalledWith("/organizer/events/evt_example_conf/projects/team");
+  });
+
+  it("doesn't audit or report a site-admin revocation another admin already made", async () => {
+    mocks.getAccessAccount.mockResolvedValue({ ...BOB, role: "admin", mcpAdmin: false });
+    mocks.setUserSiteAdmin.mockResolvedValue({
+      ok: true,
+      account: { ...BOB, role: null, mcpAdmin: false },
+      previousRole: null,
+    });
+
+    const result = await actions.deletePersonAccessAction({ userId: "user_bob", confirmed: true });
+
+    expect(result).toMatchObject({ success: true });
+    expect(result.success && result.message).not.toMatch(/site admin/);
+    expect(auditActions()).toEqual(["MCP_ADMIN_DISABLED"]);
+  });
+
+  it("doesn't list site admin as removed when a grant lands after revoking it", async () => {
+    mocks.getAccessAccount.mockResolvedValue({ ...BOB, role: "admin", mcpAdmin: true });
+    mocks.setUserMcpAdmin.mockResolvedValue({
+      ok: true,
+      account: { ...BOB, role: "admin", mcpAdmin: false },
+      previousRole: null,
+    });
+
+    const result = await actions.deletePersonAccessAction({ userId: "user_bob", confirmed: true });
+
+    expect(result.success).toBe(false);
+    expect(result.success === false && result.error).toMatch(/Couldn't remove site admin/);
+    expect(result.success === false && result.error).toMatch(/Already removed: MCP access\./);
+  });
+
+  it("ignores the submitted role list for an account, so a long or odd list can't block it", async () => {
+    mocks.getAccessAccount.mockResolvedValue({ ...BOB, role: null, mcpAdmin: false });
+    mocks.listActiveAccessMemberships.mockResolvedValue([BOB_ROLE]);
+    const many = Array.from({ length: 250 }, (_, i) => ({ eventId: `evt_${i}`, email: "" }));
+
+    const result = await actions.deletePersonAccessAction({
+      userId: "user_bob",
+      memberships: many,
+      confirmed: true,
+    });
+
+    expect(result).toMatchObject({ success: true });
+    expect(mocks.memberUpdateMany).toHaveBeenCalledTimes(1);
+  });
+
+  it("deletes an invitation-only row stored without an @, as the page groups it", async () => {
+    mocks.listActiveAccessMemberships.mockResolvedValue([
+      activeMembership("evt_example_conf", "jennifer.allthingsai.org", null),
+    ]);
+
+    const result = await actions.deletePersonAccessAction({
+      userId: null,
+      memberships: [{ eventId: "evt_example_conf", email: "jennifer.allthingsai.org" }],
+      confirmed: true,
+    });
+
+    expect(result).toMatchObject({ success: true });
+    expect(mocks.memberUpdateMany).toHaveBeenCalledTimes(1);
   });
 
   it("changes nothing when it can't read the person's current event roles", async () => {

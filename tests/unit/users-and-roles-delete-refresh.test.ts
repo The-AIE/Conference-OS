@@ -1,0 +1,90 @@
+/** @vitest-environment jsdom */
+
+/**
+ * Copyright (c) 2026 Mark R. Hinkle
+ * SPDX-License-Identifier: AGPL-3.0-or-later
+ */
+
+import { createElement } from "react";
+import { fireEvent, waitFor } from "@testing-library/react";
+import { beforeEach, describe, expect, it, vi } from "vitest";
+import { render, screen } from "../helpers/component-render";
+import type { AccessPersonRow } from "../../src/lib/access-directory";
+
+const mocks = vi.hoisted(() => ({
+  searchAccessAction: vi.fn(),
+  deletePersonAccessAction: vi.fn(),
+  refresh: vi.fn(),
+}));
+
+vi.mock("next/navigation", () => ({
+  useRouter: () => ({ refresh: mocks.refresh, push: () => undefined }),
+}));
+
+vi.mock("../../src/app/(admin)/organizer/admin/users/actions", () => ({
+  addOrganizerAction: vi.fn(),
+  changeEventRoleAction: vi.fn(),
+  deletePersonAccessAction: mocks.deletePersonAccessAction,
+  refreshAccessDirectoryAction: vi.fn(),
+  removeEventMembershipAction: vi.fn(),
+  searchAccessAction: mocks.searchAccessAction,
+  setMcpAccessAction: vi.fn(),
+  setSiteAdminAction: vi.fn(),
+}));
+
+import { UsersAndRolesClient } from "../../src/app/(admin)/organizer/admin/users/users-and-roles-client";
+
+function pat(overrides: Partial<AccessPersonRow> = {}): AccessPersonRow {
+  return {
+    key: "user:user_pat",
+    userId: "user_pat",
+    name: "Pat Example",
+    email: "pat@example.com",
+    hasAccount: true,
+    accountMissing: false,
+    siteAdmin: true,
+    siteRole: "admin",
+    mcpAdmin: true,
+    memberships: [],
+    ...overrides,
+  };
+}
+
+beforeEach(() => {
+  vi.clearAllMocks();
+});
+
+describe("Users & roles delete", () => {
+  it("re-runs the search after a delete that stops part way, so the row shows what's left", async () => {
+    mocks.searchAccessAction
+      .mockResolvedValueOnce({ success: true, rows: [pat()] })
+      .mockResolvedValueOnce({ success: true, rows: [pat({ siteAdmin: false, siteRole: null, mcpAdmin: false })] });
+    mocks.deletePersonAccessAction.mockResolvedValue({
+      success: false,
+      error: "Couldn't remove the Example role for Pat Example: the database write failed. Already removed: site admin, MCP access. Try again.",
+    });
+
+    render(
+      createElement(UsersAndRolesClient, {
+        currentUserId: "user_admin",
+        rows: [],
+        events: [],
+        accountsScanned: 10,
+      })
+    );
+
+    fireEvent.change(screen.getByLabelText("Search by email or name"), {
+      target: { value: "pat" },
+    });
+    fireEvent.click(screen.getByRole("button", { name: "Find" }));
+    fireEvent.click(await screen.findByRole("button", { name: "Delete Pat Example from Users & roles" }));
+    fireEvent.click(screen.getByRole("button", { name: "Delete access" }));
+
+    await waitFor(() => expect(mocks.searchAccessAction).toHaveBeenCalledTimes(2));
+    expect(mocks.searchAccessAction).toHaveBeenLastCalledWith("pat");
+    expect(await screen.findByText(/Already removed: site admin, MCP access/)).toBeTruthy();
+    // The confirm panel closed; it no longer lists access that is gone.
+    expect(screen.queryByRole("button", { name: "Delete access" })).toBeNull();
+    expect(mocks.refresh).toHaveBeenCalled();
+  });
+});

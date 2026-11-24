@@ -106,7 +106,8 @@ export function UsersAndRolesClient({
 
   async function runWrite(
     key: string,
-    action: () => Promise<UsersAndRolesResult>
+    action: () => Promise<UsersAndRolesResult>,
+    options: { refreshOnFailure?: boolean } = {}
   ): Promise<boolean> {
     setBusyKey(key);
     setError(null);
@@ -115,6 +116,13 @@ export function UsersAndRolesClient({
       const result = await action();
       if (!result.success) {
         setError(result.error);
+        // A delete can stop part way after removing some access; show what
+        // is left rather than the stale row and confirm panel.
+        if (options.refreshOnFailure) {
+          setPending(null);
+          if (searchedFor) await runSearch(searchedFor);
+          startRefresh(() => router.refresh());
+        }
         return false;
       }
       setMessage(result.message);
@@ -199,15 +207,18 @@ export function UsersAndRolesClient({
           busy={busyKey === key}
           onCancel={cancel}
           onConfirm={() =>
-            void runWrite(key, () =>
-              deletePersonAccessAction({
-                userId: row.userId,
-                memberships: row.memberships.map((membership) => ({
-                  eventId: membership.eventId,
-                  email: membership.email,
-                })),
-                confirmed: true,
-              })
+            void runWrite(
+              key,
+              () =>
+                deletePersonAccessAction({
+                  userId: row.userId,
+                  memberships: row.memberships.map((membership) => ({
+                    eventId: membership.eventId,
+                    email: membership.email,
+                  })),
+                  confirmed: true,
+                }),
+              { refreshOnFailure: true }
             )
           }
         >
