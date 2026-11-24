@@ -255,6 +255,12 @@ const NUL_PARSE_ERROR_CODES = new Set([
 /** `src="…"`, `src='…'`, or `SRC = "…"` from the raw attribute span. */
 const QUOTED_SRC_RE = /^src\s*=\s*(["'])[\s\S]*\1$/i;
 
+function isTextNode(
+  node: HtmlNode,
+): node is DefaultTreeAdapterTypes.TextNode {
+  return node.nodeName === "#text";
+}
+
 function isHtmlElement(node: HtmlNode): node is HtmlElement {
   return (
     node.nodeName !== "#text" &&
@@ -303,7 +309,7 @@ function rawSrcIsQuoted(
 
 function scriptBodyIsEmpty(element: HtmlElement): boolean {
   for (const child of element.childNodes) {
-    if (child.nodeName !== "#text") return false;
+    if (!isTextNode(child)) return false;
     if (child.value.trim() !== "") return false;
   }
   return true;
@@ -488,7 +494,7 @@ function fragmentIsOnlyAllowedScripts(
 ): boolean {
   if (fragmentHasDisallowedNul(html, errors)) return false;
   for (const child of parent.childNodes) {
-    if (child.nodeName === "#text") {
+    if (isTextNode(child)) {
       if (child.value.trim() !== "") return false;
       continue;
     }
