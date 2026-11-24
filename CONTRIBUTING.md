@@ -15,6 +15,62 @@ Do not open a public issue for a security vulnerability. Report it privately.
 How to report, and which version is supported, is in
 [`SECURITY.md`](./SECURITY.md).
 
+## Your first pull request
+
+1. Install Node.js 22, clone the repository, and run `npm ci`. That
+   install runs `prisma generate` and `scripts/setup-hooks.sh`.
+2. Copy the env template with `cp .env.example .env`. Set
+   `DATABASE_URL`, `NEXT_PUBLIC_APP_URL`, and, for signed-in pages,
+   `NEXT_PUBLIC_CLERK_PUBLISHABLE_KEY` and `CLERK_SECRET_KEY`. Apply
+   the committed schema with `npx prisma migrate deploy` and start
+   the app with `npm run dev` (port 3111). The same steps are in
+   [`README.md`](./README.md).
+3. Put the change on a branch. Commit with `git commit -s` so the
+   commit carries your `Signed-off-by` trailer. The certificate that
+   trailer refers to is below and is not modified by this section.
+4. Before you open the pull request, run the checks the `lint` and
+   `quality` jobs in `.github/workflows/ci.yml` run.
+
+   The `lint` job:
+
+   ```bash
+   npm ci
+   npx prisma generate
+   npm run lint
+   ```
+
+   The `quality` job, in order:
+
+   ```bash
+   npm ci
+   npx prisma generate
+   npm run gen:nav:check
+   node scripts/check-doc-facts.mjs
+   node scripts/check-bootstrap-docs.mjs
+   npm run auth:boundary:check
+   node scripts/vercel-auto-create-guard.mjs
+   node scripts/real-content-fixture-branding-sensor.mjs
+   node scripts/lint-workflows.mjs
+   node scripts/workflow-pin-lint.mjs
+   npm run typecheck:ci
+   node scripts/quality-fast-lane.mjs
+   node --test scripts/*.test.mjs
+   node scripts/audit-check.mjs
+   ```
+
+   On a pull request the job also runs `node scripts/check-active-work.mjs`
+   before `npm ci`. That script reads the open pull requests, so it is
+   not part of a local run. After `node scripts/quality-fast-lane.mjs`,
+   the job runs `npx vitest run --reporter=verbose` when the classifier
+   says `full` (or returns nothing), and the classifier's file list when
+   it says `tests-only`. A pull request that changes only docs, root
+   markdown, or workflows other than `.github/workflows/ci.yml` skips
+   that Vitest step. `npm run test` is the same suite without the
+   reporter. The job then runs `npm run check:stale-test-dates` with
+   `continue-on-error`, so a failure there does not fail the job.
+5. Open the pull request. Issues labeled for a first change are at
+   <https://github.com/The-AIE/Conference-OS/issues?q=is%3Aissue+is%3Aopen+label%3A%22good+first+issue%22>.
+
 ## Licensing of contributions
 
 You keep the copyright in your contribution. By submitting it, you license it

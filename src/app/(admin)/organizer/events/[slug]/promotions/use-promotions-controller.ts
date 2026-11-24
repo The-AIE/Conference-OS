@@ -6,6 +6,7 @@
 
 import { useEffect, useMemo, useState, useTransition } from "react";
 import { useRouter } from "next/navigation";
+import { useSyncedState } from "@/lib/hooks/use-synced-state";
 import { toast } from "sonner";
 import type {
   CampaignIntent,
@@ -37,25 +38,34 @@ import type {
   AssetSetRow,
   CampaignStatus,
   GeneratedAssetPackage,
+  GoogleAdsCampaignRow,
+  LinkedInCampaignRow,
+  MetaCampaignRow,
   PromotionsClientProps,
   ScheduleRow,
   TargetingRow,
 } from "./promotions-client-types";
+
+// Stable defaults for omitted campaign props: useSyncedState resets on a new
+// array identity, so a fresh `[]` per render would reset on every render.
+const NO_LINKEDIN_CAMPAIGNS: LinkedInCampaignRow[] = [];
+const NO_META_CAMPAIGNS: MetaCampaignRow[] = [];
+const NO_GOOGLE_ADS_CAMPAIGNS: GoogleAdsCampaignRow[] = [];
 
 export function usePromotionsController({
   event,
   adsToggles: initialAdsToggles,
   assetSets: initialSets,
   linkedInState: initialLinkedInState,
-  linkedInCampaigns: initialCampaigns = [],
+  linkedInCampaigns: initialLinkedInCampaigns = NO_LINKEDIN_CAMPAIGNS,
   linkedInFlash,
   linkedInMessage,
   metaState: initialMetaState,
-  metaCampaigns: initialMetaCampaigns = [],
+  metaCampaigns: initialMetaCampaigns = NO_META_CAMPAIGNS,
   metaFlash,
   metaMessage,
   googleAdsState: initialGoogleAdsState = null,
-  googleAdsCampaigns: initialGoogleCampaigns = [],
+  googleAdsCampaigns: initialGoogleCampaigns = NO_GOOGLE_ADS_CAMPAIGNS,
   googleAdsFlash,
   googleAdsMessage,
   attribution: initialAttribution,
@@ -63,48 +73,14 @@ export function usePromotionsController({
   const router = useRouter();
   const [isPending, startTransition] = useTransition();
   const [assetSets, setAssetSets] = useState(initialSets);
-  const [adsToggles, setAdsToggles] = useState(initialAdsToggles);
-  const [linkedInState, setLinkedInState] = useState(initialLinkedInState);
-  const [linkedInCampaigns, setLinkedInCampaigns] = useState(initialCampaigns);
-  const [metaState, setMetaState] = useState(initialMetaState);
-  const [metaCampaigns, setMetaCampaigns] = useState(initialMetaCampaigns);
-  const [googleAdsState, setGoogleAdsState] = useState(initialGoogleAdsState);
-  const [googleAdsCampaigns, setGoogleAdsCampaigns] = useState(
-    initialGoogleCampaigns,
-  );
-  const [attribution, setAttribution] = useState(initialAttribution);
-
-  useEffect(() => {
-    setAdsToggles(initialAdsToggles);
-  }, [initialAdsToggles]);
-
-  useEffect(() => {
-    setAttribution(initialAttribution);
-  }, [initialAttribution]);
-
-  useEffect(() => {
-    setLinkedInState(initialLinkedInState);
-  }, [initialLinkedInState]);
-
-  useEffect(() => {
-    setLinkedInCampaigns(initialCampaigns);
-  }, [initialCampaigns]);
-
-  useEffect(() => {
-    setMetaState(initialMetaState);
-  }, [initialMetaState]);
-
-  useEffect(() => {
-    setMetaCampaigns(initialMetaCampaigns);
-  }, [initialMetaCampaigns]);
-
-  useEffect(() => {
-    setGoogleAdsState(initialGoogleAdsState);
-  }, [initialGoogleAdsState]);
-
-  useEffect(() => {
-    setGoogleAdsCampaigns(initialGoogleCampaigns);
-  }, [initialGoogleCampaigns]);
+  const [adsToggles, setAdsToggles] = useSyncedState(initialAdsToggles);
+  const linkedInState = initialLinkedInState;
+  const [linkedInCampaigns, setLinkedInCampaigns] = useSyncedState(initialLinkedInCampaigns);
+  const metaState = initialMetaState;
+  const [metaCampaigns, setMetaCampaigns] = useSyncedState(initialMetaCampaigns);
+  const googleAdsState = initialGoogleAdsState;
+  const [googleAdsCampaigns, setGoogleAdsCampaigns] = useSyncedState(initialGoogleCampaigns);
+  const attribution = initialAttribution;
 
   useEffect(() => {
     if (!linkedInFlash) return;

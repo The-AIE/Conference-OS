@@ -5,7 +5,7 @@
  */
 
 import { createLogger } from "@/lib/logger";
-import { requireAdmin } from '@/lib/auth';
+import { requireEventPermission, eventPermissionRefFromInput, UNPARSED_EVENT_REF } from '@/lib/event-permission';
 import { prisma } from '@/lib/db';
 import { revalidatePath } from 'next/cache';
 import type { Prisma, SessionType } from '@prisma/client';
@@ -111,7 +111,7 @@ function scheduleActionError(error: unknown) {
 }
 
 export async function setScheduleVisibility(eventId: string, input: unknown) {
-  await requireAdmin();
+  await requireEventPermission('event:manage', { eventId });
   const parsedEventId = z.string().min(1).max(200).safeParse(eventId);
   const parsedStatus = scheduleStatusSchema.safeParse(input);
   if (!parsedEventId.success || !parsedStatus.success) {
@@ -145,7 +145,7 @@ export async function setScheduleVisibility(eventId: string, input: unknown) {
 }
 
 export async function moveSessionOnSchedule(input: unknown) {
-  const actorId = await requireAdmin();
+  const actorId = await requireEventPermission('event:manage', eventPermissionRefFromInput(input, 'session', ['eventId', 'sessionId']));
   const parsed = moveScheduleSchema.safeParse(input);
   if (!parsed.success) {
     return {
@@ -169,7 +169,7 @@ export async function moveSessionOnSchedule(input: unknown) {
 }
 
 export async function scheduleAcceptedTalkOnSchedule(input: unknown) {
-  const actorId = await requireAdmin();
+  const actorId = await requireEventPermission('event:manage', eventPermissionRefFromInput(input, 'submission', ['eventId', 'submissionId']));
   const parsed = acceptedTalkScheduleSchema.safeParse(input);
   if (!parsed.success) {
     return {
@@ -218,7 +218,7 @@ function revalidateSpeakerSurfaces(eventSlug: string) {
 
 /** Link a session's speaker to the signed-in account behind an exact email. */
 export async function linkSessionSpeakerAccount(input: unknown) {
-  await requireAdmin();
+  await requireEventPermission('event:manage', eventPermissionRefFromInput(input, 'session', ['sessionId']));
   const parsed = speakerAccountLinkSchema.safeParse(input);
   if (!parsed.success) {
     return { ok: false as const, error: 'Enter the email the speaker signs in with.' };
@@ -239,7 +239,7 @@ export async function linkSessionSpeakerAccount(input: unknown) {
 
 /** Remove a session speaker's account link; imported details show again. */
 export async function unlinkSessionSpeakerAccount(input: unknown) {
-  await requireAdmin();
+  await requireEventPermission('event:manage', eventPermissionRefFromInput(input, 'session', ['sessionId']));
   const parsed = speakerAccountUnlinkSchema.safeParse(input);
   if (!parsed.success) {
     return { ok: false as const, error: 'Choose a valid session.' };
@@ -291,7 +291,7 @@ export async function createSession(
     coSpeakers?: CoSpeakerInput[];
   }
 ) {
-  await requireAdmin();
+  await requireEventPermission('event:manage', { eventId });
   const parsedEventId = scheduleIdentifierSchema.parse(eventId);
   const coSpeakers = normalizeCoSpeakers(data.coSpeakers);
   const speakerBlurb = normalizeSpeakerBlurb(data.speakerBlurb);
@@ -433,7 +433,7 @@ export async function updateSession(
     coSpeakers: CoSpeakerInput[];
   }>
 ) {
-  await requireAdmin();
+  await requireEventPermission('event:manage', { eventId });
   const parsedEventId = scheduleIdentifierSchema.parse(eventId);
   const parsedSessionId = scheduleIdentifierSchema.parse(sessionId);
   const coSpeakers =
@@ -614,7 +614,7 @@ export async function updateSession(
 }
 
 export async function deleteSession(sessionId: string) {
-  await requireAdmin();
+  await requireEventPermission('event:manage', { resource: 'session', id: sessionId });
 
   const session = await prisma.session.findUnique({
     where: { id: sessionId },
@@ -640,7 +640,7 @@ export async function deleteSession(sessionId: string) {
 }
 
 export async function togglePublishSession(sessionId: string) {
-  await requireAdmin();
+  await requireEventPermission('event:manage', { resource: 'session', id: sessionId });
 
   const current = await prisma.session.findUnique({
     where: { id: sessionId },
@@ -673,7 +673,7 @@ export async function togglePublishSession(sessionId: string) {
 }
 
 export async function toggleFeaturedSession(sessionId: string) {
-  await requireAdmin();
+  await requireEventPermission('event:manage', { resource: 'session', id: sessionId });
 
   const current = await prisma.session.findUnique({
     where: { id: sessionId },
@@ -726,7 +726,7 @@ export async function moveFeaturedSession(
   sessionId: string,
   direction: 'up' | 'down'
 ) {
-  await requireAdmin();
+  await requireEventPermission('event:manage', { resource: 'session', id: sessionId });
 
   const current = await prisma.session.findUnique({
     where: { id: sessionId },
@@ -777,7 +777,7 @@ export async function moveFeaturedSession(
 }
 
 export async function bulkPublishSessions(sessionIds: string[]) {
-  await requireAdmin();
+  await requireEventPermission('event:manage', { resource: 'session', id: sessionIds.find((id) => typeof id === 'string' && id.length > 0) ?? UNPARSED_EVENT_REF });
 
   if (sessionIds.length === 0) {
     return [];
@@ -850,7 +850,7 @@ export async function createTrack(
     roomId?: string | null;
   }
 ) {
-  await requireAdmin();
+  await requireEventPermission('event:manage', { eventId });
   const event = await getTrackEvent(eventId, data.roomId);
 
   const track = await prisma.track.create({
@@ -887,7 +887,7 @@ export async function updateTrack(
     roomId: string | null;
   }>
 ) {
-  await requireAdmin();
+  await requireEventPermission('event:manage', { eventId });
   const event = await getTrackEvent(eventId, data.roomId);
 
   const updated = await prisma.track.updateMany({
@@ -918,7 +918,7 @@ export async function updateTrack(
 }
 
 export async function deleteTrack(eventId: string, trackId: string) {
-  await requireAdmin();
+  await requireEventPermission('event:manage', { eventId });
   const event = await getTrackEvent(eventId);
 
   const track = await prisma.track.findFirst({
@@ -1014,7 +1014,7 @@ function serializeWorkshopMaterial<T extends {
 }
 
 export async function listWorkshopMaterials(eventId: string, sessionId: string) {
-  await requireAdmin();
+  await requireEventPermission('event:manage', { eventId });
   const parsedEventId = scheduleIdentifierSchema.parse(eventId);
   const parsedSessionId = scheduleIdentifierSchema.parse(sessionId);
   await loadWorkshopSessionForEvent(parsedEventId, parsedSessionId);
@@ -1031,7 +1031,7 @@ export async function createWorkshopMaterial(
   sessionId: string,
   input: unknown
 ) {
-  await requireAdmin();
+  await requireEventPermission('event:manage', { eventId });
   const parsedEventId = scheduleIdentifierSchema.parse(eventId);
   const parsedSessionId = scheduleIdentifierSchema.parse(sessionId);
   const parsed = workshopMaterialInputSchema.safeParse(input);
@@ -1084,7 +1084,7 @@ export async function updateWorkshopMaterial(
   materialId: string,
   input: unknown
 ) {
-  await requireAdmin();
+  await requireEventPermission('event:manage', { eventId });
   const parsedEventId = scheduleIdentifierSchema.parse(eventId);
   const parsedSessionId = scheduleIdentifierSchema.parse(sessionId);
   const parsedMaterialId = scheduleIdentifierSchema.parse(materialId);
@@ -1140,7 +1140,7 @@ export async function deleteWorkshopMaterial(
   sessionId: string,
   materialId: string
 ) {
-  await requireAdmin();
+  await requireEventPermission('event:manage', { eventId });
   const parsedEventId = scheduleIdentifierSchema.parse(eventId);
   const parsedSessionId = scheduleIdentifierSchema.parse(sessionId);
   const parsedMaterialId = scheduleIdentifierSchema.parse(materialId);

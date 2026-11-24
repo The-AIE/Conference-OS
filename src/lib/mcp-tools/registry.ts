@@ -15,6 +15,7 @@ import { TRACK_ICON_TOKENS } from "../../components/homepage/track-icon-tokens";
 import { CFP_STATUSES, EVENT_STATUSES, SESSION_TYPES, makeDef, MAX_SEGMENT_SAMPLE, type McpToolDefinition, type ToolDescriptor } from "./_shared";
 import { whoami, getEventInfo, listSessions, listSpeakers, getRegistrationStatus, searchFaq, getVenueInfo, listSponsors, listSavedSegments, evaluateSavedSegment, updateSpeaker, listCfpSubmissions, setCfpStatus, updateEvent, createSession, updateSession, listTracks, updateTrack, upsertFaq, updateEventPageConfigTool, updateEventTravelContentTool, listAllEvents, createEvent, createApiKeyTool, updateOrganizationHomepageTool, addHomepageSectionTool, setHomepageOrderTool, updateHomepageSectionConfigTool } from "./handlers";
 import { uploadEventImageTool } from "./upload-event-image";
+import { MCP_SESSION_SPEAKER_TOOLS } from "./session-speaker-tools";
 
 const REGISTRY: ToolDescriptor[] = [
   // ── read ──
@@ -314,6 +315,8 @@ const REGISTRY: ToolDescriptor[] = [
       true
     ),
   },
+  // Session lineup: add or remove one speaker row (#159).
+  ...MCP_SESSION_SPEAKER_TOOLS,
 
   // ── event admin ──
   {
