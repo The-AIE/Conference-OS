@@ -4,7 +4,7 @@
  */
 export const dynamic = 'force-dynamic';
 
-import { requireAdmin } from '@/lib/auth';
+import { requireSiteAdmin } from '@/lib/event-permission';
 import {
   classifyBugReportSource,
   isBugReportSourceFilter,
@@ -39,7 +39,7 @@ function first(value: string | string[] | undefined): string {
 const BUG_REPORT_PAGE_SIZE = 50;
 
 export default async function BugReportsTriagePage({ searchParams }: PageProps) {
-  await requireAdmin();
+  await requireSiteAdmin();
   const params = await searchParams;
   const statusRaw = first(params?.status).toUpperCase();
   const statusFilter: BugReportStatus | undefined = isBugReportStatus(statusRaw)

@@ -73,12 +73,13 @@ const SITE: GuardRecord = {
 const ADMIN = 'src/app/(admin)/organizer/admin';
 const VENUES = 'src/app/(admin)/organizer/venues';
 const REVIEWS = 'src/app/(admin)/organizer/reviews';
+const BUGS = 'src/app/(admin)/organizer/bug-reports';
 
 /**
  * Site-wide trees this PR ports. `events/[slug]` is part 4 and is absent.
  * Grows one tree at a time.
  */
-const TREES = [ADMIN, VENUES, REVIEWS];
+const TREES = [ADMIN, VENUES, REVIEWS, BUGS];
 
 /**
  * Files whose `requireAdmin()` calls this PR replaced. Every exported
@@ -104,6 +105,8 @@ const PORTED_FILES = [
   `${VENUES}/actions.ts`,
   `${REVIEWS}/actions.ts`,
   `${REVIEWS}/page.tsx`,
+  `${BUGS}/actions.ts`,
+  `${BUGS}/page.tsx`,
 ];
 
 /**
@@ -112,6 +115,17 @@ const PORTED_FILES = [
  */
 const VENUES_ACTIONS = `${VENUES}/actions.ts`;
 const REVIEWS_ACTIONS = `${REVIEWS}/actions.ts`;
+const BUGS_ACTIONS = `${BUGS}/actions.ts`;
+
+/**
+ * Exports that never called `requireAdmin()`. The checker does not follow
+ * their local helpers, so they stay in the guard baseline. A skip is not a
+ * pass: each name must still be a baseline entry, and its body must not
+ * contain a ported guard.
+ */
+const UNPORTED_EXPORTS: Record<string, readonly string[]> = {
+  [BUGS_ACTIONS]: ['submitBugReportAction', 'getQaPageFeedbackAction'],
+};
 
 function refGuard(source: string): GuardRecord {
   const pattern = new RegExp(source);
@@ -258,8 +272,13 @@ function unguardedExports(source: string, rel: string): string[] {
   if (fns.length === 0) {
     throw new Error(`${rel} has no exported functions — cannot evaluate the guard`);
   }
+  const skip = new Set(UNPORTED_EXPORTS[rel] ?? []);
+  const checked = fns.filter((fn) => !skip.has(fn.name));
+  if (checked.length === 0) {
+    throw new Error(`${rel} has no ported exports — cannot evaluate the guard`);
+  }
   const violations: string[] = [];
-  for (const fn of fns) {
+  for (const fn of checked) {
     const record = guardFor(rel, fn.name);
     if (!record.body.test(fn.body)) {
       violations.push(`${fn.name}: missing ${record.body}`);
@@ -293,7 +312,7 @@ function serverActionFiles(): string[] {
 
 describe('authz part 5 guard position (#375)', () => {
   test('scan roots are the site-wide trees and never events/[slug]', () => {
-    expect(TREES).toEqual([ADMIN, VENUES, REVIEWS]);
+    expect(TREES).toEqual([ADMIN, VENUES, REVIEWS, BUGS]);
     const files = treeFiles();
     expect(files.length).toBeGreaterThan(0);
     for (const rel of files) {
@@ -331,6 +350,24 @@ describe('authz part 5 guard position (#375)', () => {
     const hits = requireAdminHits(KARMA_ACTIONS, mutated);
     expect(hits.join('\n')).toContain('requireAdmin(');
     expect(requireAdminHits(KARMA_ACTIONS, source)).toEqual([]);
+  });
+
+  test('unported exports stay on the baseline and are not claimed as site-admin', () => {
+    const entries = Object.entries(UNPORTED_EXPORTS);
+    expect(entries.length).toBeGreaterThan(0);
+    for (const [rel, names] of entries) {
+      const bodies = exportedFunctionBodies(read(rel));
+      expect(names.length).toBeGreaterThan(0);
+      for (const name of names) {
+        expect(BASELINE_KEYS.has(`${rel}\0${name}`), `${rel} ${name}`).toBe(true);
+        const fn = bodies.find((item) => item.name === name);
+        if (!fn) throw new Error(`${rel} ${name} missing — cannot evaluate the skip`);
+        expect(fn.body).not.toMatch(/requireSiteAdmin\s*\(/);
+        expect(fn.body).not.toMatch(/requireEventPermission\s*\(/);
+        expect(REQUIRE_ADMIN_CALL.test(fn.body)).toBe(false);
+        REQUIRE_ADMIN_CALL.lastIndex = 0;
+      }
+    }
   });
 
   test('every ported export is guarded before its first await', () => {
@@ -528,5 +565,23 @@ export async function saveThing() {
     expect(result.violations.map((item) => item.function)).toContain('toggleConferenceReviewHighlight');
     expect(result.violations.some((item) => item.function === 'setConferenceReviewStatus')).toBe(false);
     expect(result.violations.some((item) => item.function === 'deleteConferenceReview')).toBe(false);
+  });
+
+  test('dropping the guard from exportBugReportsAction names that export', () => {
+    const source = read(BUGS_ACTIONS);
+    expect(unguardedExports(source, BUGS_ACTIONS)).toEqual([]);
+    const mutated = replaceExport(source, 'exportBugReportsAction', (body) =>
+      body.replace(/await requireSiteAdmin\(\);\n/, ''),
+    );
+    assertParses(mutated);
+    const violations = unguardedExports(mutated, BUGS_ACTIONS);
+    expect(violations.join('\n')).toMatch(/exportBugReportsAction/);
+    expect(violations.some((item) => item.startsWith('updateBugReportStatusAction'))).toBe(false);
+    expect(violations.some((item) => item.startsWith('sendBugReportToGitHubAction'))).toBe(false);
+    const result = analyzeSource(BUGS_ACTIONS, mutated);
+    expect(result.fatal).toEqual([]);
+    expect(result.violations.map((item) => item.function)).toContain('exportBugReportsAction');
+    expect(result.violations.some((item) => item.function === 'updateBugReportStatusAction')).toBe(false);
+    expect(result.violations.some((item) => item.function === 'sendBugReportToGitHubAction')).toBe(false);
   });
 });
