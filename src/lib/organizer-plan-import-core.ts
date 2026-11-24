@@ -4,16 +4,31 @@
  */
 
 /**
- * Organizer-plan HTML import (#1363). Written for the ATA 2027 plan, which
- * has since left this repository; the shipped source is the fictional
- * `docs/examples/sample-organizer-plan.html` (see `sample-playbook.ts`).
+ * Parser for the one legacy organizer plan (#1363, #291).
  *
- * Pure: takes an HTML string, returns sections + tasks with dueOffsetDays
- * derived from the April 2027 event date (2027-04-18). No Prisma / fs.
+ * Pinned to that plan, not generic:
+ * - `dueOffsetFromGate` stamps absolute calendar days (14, 15 and 16 September
+ *   2026, 1 October 2026, 27 November 2026, 1 December 2026, 31 March 2027),
+ *   fills a missing year with `month <= 3 ? 2027 : 2026` (0-based month), and
+ *   defaults `now` to 2026-08-10. A different anchor changes the offsets these
+ *   produce but not the calendar days, so passing the anchor in would not make
+ *   the parser reusable.
+ * - `defaultOrganizerPlanFigureSpecs()` hard-codes this plan's rooms and
+ *   section numbers.
+ *
+ * Organizers never hit this at request time: `scripts/gen-sample-playbook.ts`
+ * bakes its output into `src/lib/sample-playbook.json`, and projects reapply
+ * those offsets to their own event start. Only the legacy template id still
+ * pins 2027-04-18.
+ *
+ * Known limit: derive gate dates relative to the event start instead of
+ * absolute 2026/2027 days.
+ *
+ * Pure: an HTML string in, sections and tasks out. No Prisma, no filesystem.
  */
 
 import {
-  defaultAta2027FigureSpecs,
+  defaultOrganizerPlanFigureSpecs,
   type FigureBinding,
 } from './event-plan-figure-core';
 import type { PlanSectionPayload, PlanSectionTable } from './event-plan-core';
@@ -23,10 +38,17 @@ import {
 } from './project-template-core';
 import type { ProjectTaskPriorityValue } from './project-task-core';
 
-/** T+0 for the ATA 2027 Playbook — April 18, 2027 (Sun), per the RCC lease and organizer plan. */
-export const ATA_2027_EVENT_START = '2027-04-18';
-export const ATA_2027_PLAYBOOK_ID = 'playbook-ata-2027';
-export const ATA_2027_SOURCE_KEY = 'ata-2027-organizer-plan';
+// Stored in existing databases: project templateId, plan sourceKey, and the
+// anchor those due offsets were computed from. The export names say legacy.
+// The literals must stay byte-identical, or existing projects lose their
+// template match and their due dates shift (#291).
+
+/** Persisted in existing databases; do not change. */
+export const LEGACY_ORGANIZER_PLAN_EVENT_START = '2027-04-18';
+/** Persisted in existing databases; do not change. */
+export const LEGACY_ORGANIZER_PLAN_PLAYBOOK_ID = 'playbook-ata-2027';
+/** Persisted in existing databases; do not change. */
+export const LEGACY_ORGANIZER_PLAN_SOURCE_KEY = 'ata-2027-organizer-plan'; // gitleaks:allow
 
 const MS_PER_DAY = 24 * 60 * 60 * 1000;
 const MAX_TITLE = 200;
@@ -76,7 +98,7 @@ export type ImportedPlanTask = {
   supersededBySourceNumber: number | null;
 };
 
-export type ImportedAta2027Plan = {
+export type ImportedOrganizerPlan = {
   title: string;
   theme: string;
   eventStart: string;
@@ -219,8 +241,11 @@ function parseMonthToken(token: string): number | null {
 
 /**
  * Map a gate string ("15 September", "Oct 2026", "Before CFP") to a due
- * offset against the ATA 2027 start. Unparseable gates land at T-90 so they
- * still appear on the runway rather than collapsing onto event day.
+ * offset against `eventStart`. The plan's hard-coded gates, and month names
+ * without a year, resolve to absolute 2026/2027 days (see the module comment);
+ * a gate with an explicit year ("May 2029") keeps that year. ISO gates use the
+ * date written. Fixed offsets: CFP gates -120, ticket gates -180, `post-event` +30, anything unrecognized
+ * -90 so it stays on the runway instead of collapsing onto event day.
  */
 export function dueOffsetFromGate(
   gate: string,
@@ -240,7 +265,7 @@ export function dueOffsetFromGate(
     return offsetFromAnchor(d, eventStart);
   }
 
-  // Explicit ATA calendar examples from the issue + the document.
+  // Explicit calendar examples from the original plan document and issue.
   if (
     /15 september|sep(?:t(?:ember)?)? 15|sept 15/.test(lower) &&
     !/before/.test(lower)
@@ -437,23 +462,26 @@ function isMasterTaskSection(meta: { number: string; title: string }): boolean {
   return meta.number === '14' || /master task/i.test(meta.title);
 }
 
-export function parseAta2027OrganizerPlan(
+/**
+ * Read the one legacy organizer plan, anchored at
+ * `LEGACY_ORGANIZER_PLAN_EVENT_START`. Not reusable for another event year;
+ * see the module comment.
+ */
+export function parseOrganizerPlan(
   html: string
-): { ok: true; plan: ImportedAta2027Plan } | { ok: false; error: string } {
+): { ok: true; plan: ImportedOrganizerPlan } | { ok: false; error: string } {
   if (typeof html !== 'string' || html.length < 200) {
     return { ok: false, error: 'Organizer plan HTML is missing or too short' };
   }
-  const anchor = anchorUtcMidnight(ATA_2027_EVENT_START);
+  const anchor = anchorUtcMidnight(LEGACY_ORGANIZER_PLAN_EVENT_START);
   if (!anchor) {
-    return { ok: false, error: 'ATA 2027 event start is not a valid date' };
+    return { ok: false, error: 'Organizer plan event start is not a valid date' };
   }
 
   const title =
     stripTags(html.match(/<h1[^>]*>([\s\S]*?)<\/h1>/i)?.[1] ?? '') ||
-    'All Things AI 2027';
-  const theme =
-    stripTags(html.match(/class="theme"[^>]*>([\s\S]*?)<\/p>/i)?.[1] ?? '') ||
-    'Make AI Work for You';
+    'Organizer plan';
+  const theme = stripTags(html.match(/class="theme"[^>]*>([\s\S]*?)<\/p>/i)?.[1] ?? '');
 
   const sections: PlanSectionPayload[] = [];
   let tasks: ImportedPlanTask[] = [];
@@ -496,10 +524,10 @@ export function parseAta2027OrganizerPlan(
     plan: {
       title,
       theme,
-      eventStart: ATA_2027_EVENT_START,
+      eventStart: LEGACY_ORGANIZER_PLAN_EVENT_START,
       sections,
       tasks,
-      figures: defaultAta2027FigureSpecs(),
+      figures: defaultOrganizerPlanFigureSpecs(),
     },
   };
 }

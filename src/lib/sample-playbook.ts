@@ -16,11 +16,11 @@
  */
 
 import {
-  ATA_2027_EVENT_START,
+  LEGACY_ORGANIZER_PLAN_EVENT_START,
   importedTasksToTemplateItems,
-  parseAta2027OrganizerPlan,
-  type ImportedAta2027Plan,
-} from './ata-2027-plan-import-core';
+  parseOrganizerPlan,
+  type ImportedOrganizerPlan,
+} from './organizer-plan-import-core';
 import type { FigureBinding } from './event-plan-figure-core';
 import type { ProjectTemplateItem } from './project-template-core';
 import type { ProjectTaskPriorityValue } from './project-task-core';
@@ -95,7 +95,7 @@ export type SamplePlaybookCatalog = {
   description: string;
   derivedFromAnchorDate: string;
   items: ProjectTemplateItem[];
-  sections: ImportedAta2027Plan['sections'];
+  sections: ImportedOrganizerPlan['sections'];
   figures: typeof SAMPLE_PLAYBOOK_FIGURES;
   supersededPairs: PlaybookSupersededPair[];
 };
@@ -124,7 +124,7 @@ function relativeGateDescription(description: string, dueOffsetDays: number): st
 export function buildSamplePlaybookCatalog(
   html: string
 ): { ok: true; catalog: SamplePlaybookCatalog } | { ok: false; error: string } {
-  const parsed = parseAta2027OrganizerPlan(html);
+  const parsed = parseOrganizerPlan(html);
   if (!parsed.ok) return parsed;
   const { plan } = parsed;
   const supersededPairs: PlaybookSupersededPair[] = plan.tasks
@@ -148,7 +148,7 @@ export function buildSamplePlaybookCatalog(
       sourceKey: SAMPLE_PLAYBOOK_SOURCE_KEY,
       name: SAMPLE_PLAYBOOK_NAME,
       description: SAMPLE_PLAYBOOK_DESCRIPTION,
-      derivedFromAnchorDate: ATA_2027_EVENT_START,
+      derivedFromAnchorDate: LEGACY_ORGANIZER_PLAN_EVENT_START,
       items: importedTasksToTemplateItems(plan.tasks).map((item) =>
         item.description
           ? {
