@@ -1,21 +1,13 @@
--- CreateEnum
-CREATE TYPE "BadgeScanMode" AS ENUM ('LEGACY', 'SIGNED');
+-- Lock order (#357 r4685328470): every lock here is held until the migration
+-- commits. New tables and their indexes come first, then Lead, then the
+-- foreign keys, and Event's ACCESS EXCLUSIVE ALTER last, so the table nearly
+-- every page reads is locked for the shortest time.
 
 -- CreateEnum
 CREATE TYPE "BadgeScanKind" AS ENUM ('ATTENDEE', 'SPONSOR');
 
 -- AlterEnum
 ALTER TYPE "LeadSource" ADD VALUE 'BADGE_SCAN';
-
--- AlterTable
-ALTER TABLE "Event" ADD COLUMN     "badgeScanEnabled" BOOLEAN NOT NULL DEFAULT false,
-ADD COLUMN     "badgeScanMode" "BadgeScanMode" NOT NULL DEFAULT 'LEGACY';
-
--- AlterTable
-ALTER TABLE "Lead" ADD COLUMN     "assignedAt" TIMESTAMP(3),
-ADD COLUMN     "assignedToUserId" TEXT,
-ADD COLUMN     "capturedByUserId" TEXT,
-ADD COLUMN     "registrationId" TEXT;
 
 -- CreateTable
 CREATE TABLE "BadgeToken" (
@@ -87,6 +79,12 @@ CREATE INDEX "BadgeScanDisclosure_scannedRegistrationId_idx" ON "BadgeScanDisclo
 -- CreateIndex
 CREATE INDEX "BadgeScanDisclosure_eventSponsorId_idx" ON "BadgeScanDisclosure"("eventSponsorId");
 
+-- AlterTable
+ALTER TABLE "Lead" ADD COLUMN     "assignedAt" TIMESTAMP(3),
+ADD COLUMN     "assignedToUserId" TEXT,
+ADD COLUMN     "capturedByUserId" TEXT,
+ADD COLUMN     "registrationId" TEXT;
+
 -- CreateIndex
 CREATE INDEX "Lead_registrationId_idx" ON "Lead"("registrationId");
 
@@ -95,9 +93,6 @@ CREATE UNIQUE INDEX "Lead_eventSponsorId_registrationId_key" ON "Lead"("eventSpo
 
 -- AddForeignKey
 ALTER TABLE "Lead" ADD CONSTRAINT "Lead_registrationId_fkey" FOREIGN KEY ("registrationId") REFERENCES "Registration"("id") ON DELETE SET NULL ON UPDATE CASCADE;
-
--- AddForeignKey
-ALTER TABLE "BadgeToken" ADD CONSTRAINT "BadgeToken_eventId_fkey" FOREIGN KEY ("eventId") REFERENCES "Event"("id") ON DELETE CASCADE ON UPDATE CASCADE;
 
 -- AddForeignKey
 ALTER TABLE "BadgeToken" ADD CONSTRAINT "BadgeToken_registrationId_fkey" FOREIGN KEY ("registrationId") REFERENCES "Registration"("id") ON DELETE CASCADE ON UPDATE CASCADE;
@@ -109,11 +104,20 @@ ALTER TABLE "BadgeToken" ADD CONSTRAINT "BadgeToken_replacedById_fkey" FOREIGN K
 ALTER TABLE "EventSponsorRep" ADD CONSTRAINT "EventSponsorRep_eventSponsorId_fkey" FOREIGN KEY ("eventSponsorId") REFERENCES "EventSponsor"("id") ON DELETE CASCADE ON UPDATE CASCADE;
 
 -- AddForeignKey
-ALTER TABLE "BadgeScanDisclosure" ADD CONSTRAINT "BadgeScanDisclosure_eventId_fkey" FOREIGN KEY ("eventId") REFERENCES "Event"("id") ON DELETE CASCADE ON UPDATE CASCADE;
-
--- AddForeignKey
 ALTER TABLE "BadgeScanDisclosure" ADD CONSTRAINT "BadgeScanDisclosure_scannedRegistrationId_fkey" FOREIGN KEY ("scannedRegistrationId") REFERENCES "Registration"("id") ON DELETE CASCADE ON UPDATE CASCADE;
 
 -- AddForeignKey
 ALTER TABLE "BadgeScanDisclosure" ADD CONSTRAINT "BadgeScanDisclosure_eventSponsorId_fkey" FOREIGN KEY ("eventSponsorId") REFERENCES "EventSponsor"("id") ON DELETE SET NULL ON UPDATE CASCADE;
 
+-- AddForeignKey
+ALTER TABLE "BadgeToken" ADD CONSTRAINT "BadgeToken_eventId_fkey" FOREIGN KEY ("eventId") REFERENCES "Event"("id") ON DELETE CASCADE ON UPDATE CASCADE;
+
+-- AddForeignKey
+ALTER TABLE "BadgeScanDisclosure" ADD CONSTRAINT "BadgeScanDisclosure_eventId_fkey" FOREIGN KEY ("eventId") REFERENCES "Event"("id") ON DELETE CASCADE ON UPDATE CASCADE;
+
+-- CreateEnum
+CREATE TYPE "BadgeScanMode" AS ENUM ('LEGACY', 'SIGNED');
+
+-- AlterTable
+ALTER TABLE "Event" ADD COLUMN     "badgeScanEnabled" BOOLEAN NOT NULL DEFAULT false,
+ADD COLUMN     "badgeScanMode" "BadgeScanMode" NOT NULL DEFAULT 'LEGACY';

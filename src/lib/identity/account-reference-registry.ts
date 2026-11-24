@@ -185,7 +185,7 @@ export const ACCOUNT_REFERENCE_REGISTRY: readonly AccountReferenceEntry[] = [
   row("BoothStaffToken", "issuedByUserId", "move", "Schema comment: Clerk user id of the organizer who issued the token. The token secret itself is not a Clerk id."),
   row("Lead", "capturedByUserId", "move", "#119: Clerk user of the sponsor rep who captured the lead. Audit context only; eventSponsorId owns the lead. Attribution follows the person."),
   row("Lead", "assignedToUserId", "move", "#119: Clerk user of the rep the lead is currently assigned to. The assignment follows the person."),
-  row("EventSponsorRep", "clerkUserId", "unique-collapse", "#119: Clerk user acting for an EventSponsor; @@unique([eventSponsorId, clerkUserId]). The row is sponsor-rep access, so a later slice must refuse the collision rather than merge two memberships."),
+  row("EventSponsorRep", "clerkUserId", "credential", "#119: Clerk user acting for an EventSponsor (with isSponsorAdmin, access to the sponsor's leads); @@unique([eventSponsorId, clerkUserId]). Moving it transfers sponsor-rep access. Planner blocks; an owner re-grants by hand."),
   row("EventSponsorRep", "addedByUserId", "move", "#119: Clerk user who added the rep."),
   row("BadgeScanDisclosure", "scannerClerkUserId", "immutable", "#119: Clerk user who scanned the badge, on a per-scan disclosure record. Kept as recorded even after the user, rep or sponsor is removed."),
   row("McpOAuthAuthorizationCode", "clerkUserId", "credential", "Clerk user the authorization code was issued to. The code mints an API key without rechecking mcpAdmin. Never transfer; planner blocks."),
@@ -665,10 +665,14 @@ export function checkRegistryCompleteness(schemaText: string): string[] {
       const inUnique =
         field.fieldUnique ||
         field.uniqueSets.some((set) => set.includes(field.name));
+      // A credential never moves (the planner blocks), so it can't collide
+      // in a unique key; it is the stricter answer for an access grant
+      // there (#357 r4685328460).
       if (
         inUnique &&
         entry.policy !== "unique-collapse" &&
-        entry.policy !== "not-a-clerk-id"
+        entry.policy !== "not-a-clerk-id" &&
+        entry.policy !== "credential"
       ) {
         problems.push(
           `${key} is part of a unique key but policy is ${entry.policy}; expected unique-collapse`,

@@ -288,6 +288,18 @@ describe("checkRegistryCompleteness", () => {
     });
   });
 
+  it("accepts credential for a Clerk id in a unique key, since a credential never moves", () => {
+    // EventSponsorRep.clerkUserId is in @@unique([eventSponsorId, clerkUserId])
+    // and is a credential (#357 r4685328460); a move policy there still fails.
+    expect(
+      checkRegistryCompleteness(schemaText).filter((problem) => problem.includes("EventSponsorRep")),
+    ).toEqual([]);
+    const entry = ACCOUNT_REFERENCE_REGISTRY.find(
+      (candidate) => candidate.model === "EventSponsorRep" && candidate.field === "clerkUserId",
+    );
+    expect(entry?.policy).toBe("credential");
+  });
+
   it("locks policies the merge planner will branch on", () => {
     const expected: Array<[string, string, AccountReferencePolicy]> = [
       ["Registration", "clerkUserId", "financial"],
@@ -296,6 +308,7 @@ describe("checkRegistryCompleteness", () => {
       ["EventMember", "userId", "credential"],
       ["Sponsor", "clerkUserId", "credential"],
       ["PartnerOnboardingInvite", "clerkUserId", "credential"],
+      ["EventSponsorRep", "clerkUserId", "credential"],
       ["AuditLog", "actorId", "immutable"],
       ["AuditLog", "entityId", "immutable"],
       ["RateLimitBucket", "id", "not-a-clerk-id"],
