@@ -58,10 +58,6 @@
       "function": "removeCfpReviewer"
     },
     {
-      "file": "src/app/(admin)/organizer/events/[slug]/esp/actions.ts",
-      "function": "saveBeehiivCfpSubmissionTagsAction"
-    },
-    {
       "file": "src/app/(admin)/organizer/events/[slug]/integrations/actions.ts",
       "function": "pushEventToCrmAction"
     },
