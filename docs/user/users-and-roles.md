@@ -165,6 +165,10 @@ date instead of current.
 - Only revokes made from this page (**Revoke** and **Delete**) run one at a
   time. Site admin removed directly in the identity provider's dashboard is
   not checked, so don't remove the last site admin there.
+- When a revoke can't be confirmed, other revokes pause for up to 15 minutes
+  and then go ahead. This assumes the identity provider has applied or dropped
+  the unconfirmed change by then; it doesn't promise that, so after a paused
+  revoke, check the person's site admin status before removing another admin.
 
 ## Related guides
 

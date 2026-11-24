@@ -924,6 +924,23 @@ describe("MCP access and audit durability", () => {
     });
   });
 
+  it("drops cached access after an MCP write that failed in transit, but not after a failed read", async () => {
+    // CodeRabbit (review on 701054c, outside the diff): a write-failed
+    // result may have landed, so the cached access must not keep showing
+    // the old state.
+    mocks.setUserMcpAdmin.mockResolvedValueOnce({ ok: false, error: "Couldn't update that account.", reason: "write-failed" });
+    const failedWrite = await actions.setMcpAccessAction({ userId: "user_ada", enabled: false });
+    expect(failedWrite.success).toBe(false);
+    expect(mocks.invalidateSiteAccessCache).toHaveBeenCalledTimes(1);
+    expect(mocks.revalidatePath).toHaveBeenCalledWith("/organizer/admin/users");
+
+    mocks.invalidateSiteAccessCache.mockClear();
+    mocks.setUserMcpAdmin.mockResolvedValueOnce({ ok: false, error: "Couldn't read that account, so nothing was changed.", reason: "read-failed" });
+    const failedRead = await actions.setMcpAccessAction({ userId: "user_ada", enabled: false });
+    expect(failedRead.success).toBe(false);
+    expect(mocks.invalidateSiteAccessCache).not.toHaveBeenCalled();
+  });
+
   it("audits the clear but doesn't claim a change when MCP access read as off", async () => {
     mocks.setUserMcpAdmin.mockResolvedValue({
       ok: true,

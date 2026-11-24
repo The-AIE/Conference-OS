@@ -19,9 +19,13 @@ import { getAccessAccount, setUserSiteAdmin } from "@/lib/mcp-admin-users";
 const LEASE_SCOPE = "users-and-roles.site-admin-revocation";
 const LEASE_KEY = "lease";
 /**
- * An unreleased lease blocks other revocations this long. That is longer
- * than any request here can run, so a write from a request that died has
- * landed or failed before the lease can be taken over.
+ * An unreleased lease blocks other revocations this long, then can be taken
+ * over. This rests on an assumption, not a guarantee: that a Clerk metadata
+ * write from a request that died has landed or failed within 15 minutes. It
+ * is far longer than any request here can run, but Clerk offers no
+ * conditional write or documented bound on when an accepted write applies,
+ * so a write still in flight after takeover could land late (CodeRabbit
+ * r4684730253). The guide's known limits say so too.
  */
 export const REVOCATION_LEASE_TTL_MS = 15 * 60 * 1000;
 /** How long a revocation waits for one already running to finish. */

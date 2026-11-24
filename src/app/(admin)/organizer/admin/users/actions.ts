@@ -366,7 +366,12 @@ export async function setMcpAccessAction(input: {
   }
 
   const result = await setUserMcpAdmin(userId, input.enabled);
-  if (!result.ok) return failure(result.error);
+  if (!result.ok) {
+    // A write that failed in transit may still have landed: drop the cached
+    // access state so the page re-reads it rather than showing a stale value.
+    if (result.reason === "write-failed") afterWrite();
+    return failure(result.error);
+  }
   const who = accountLabel(result.account, userId);
   // Every turn-off writes the clear (revoking any grant after the read), so
   // every one is audited with what the read showed; the message reports that.
