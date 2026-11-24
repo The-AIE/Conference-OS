@@ -40,6 +40,7 @@ tracker are unrelated items. New references point at this repository.
 | Goal | Read |
 |---|---|
 | Run it locally, first event | [`../GETTING_STARTED.md`](../GETTING_STARTED.md) |
+| How the code is structured | [`../ARCHITECTURE.md`](../ARCHITECTURE.md) |
 | What the product does | [`../FEATURES.md`](../FEATURES.md) |
 | How ConferenceOS was designed and built with AI | [`BUILDING-CONFERENCEOS-CASE-STUDY.md`](./BUILDING-CONFERENCEOS-CASE-STUDY.md) |
 | Operate a live event | [`user/`](./user/) |

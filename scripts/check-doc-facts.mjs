@@ -147,6 +147,7 @@ export const RULES = [
 const SCAN_DIRS = ['docs'];
 const SCAN_ROOT_FILES = [
   'README.md',
+  'ARCHITECTURE.md',
   'AGENTS.md',
   'CLAUDE.md',
   'CONTRIBUTING.md',
