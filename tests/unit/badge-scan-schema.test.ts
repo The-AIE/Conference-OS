@@ -46,6 +46,8 @@ const EXPECTED: Record<string, { fields: Record<string, FieldShape>; unique?: st
       replacedBy: { type: "BadgeToken", optional: true },
       replaces: { type: "BadgeToken", list: true },
     },
+    // No @@unique: jti's uniqueness is the field-level @unique checked below.
+    unique: [],
   },
   EventSponsorRep: {
     fields: {
@@ -158,11 +160,17 @@ describe("badge scanning schema (#119, 2107-c1)", () => {
     expect(parsed.problems).toEqual([]);
   });
 
-  it("defines each new model with exactly the expected fields and unique sets", () => {
+  it("defines each new model with the expected fields and exactly the expected unique sets", () => {
     for (const [name, expected] of Object.entries(EXPECTED)) {
       const m = model(name);
-      const actual = Object.fromEntries(m.fields.map((f) => [f.name, shapeOf(m, f.name)]));
-      expect(actual, name).toEqual(expected.fields);
+      // Every specified field with its exact shape, compared one field at a
+      // time: a field turning optional or into a list fails, while a field a
+      // later child adds does not. (toMatchObject on the whole map would miss
+      // a required field going optional, since `optional` is only present
+      // when true.)
+      for (const [field, shape] of Object.entries(expected.fields)) {
+        expect(shapeOf(m, field), `${name}.${field}`).toEqual(shape);
+      }
       if (expected.unique) expect(m.uniqueSets, name).toEqual(expected.unique);
     }
     expect(model("BadgeToken").fields.find((f) => f.name === "jti")?.fieldUnique).toBe(true);
@@ -192,7 +200,9 @@ describe("badge scanning schema (#119, 2107-c1)", () => {
         .filter((line) => line && !line.startsWith("//"));
     expect(values("BadgeScanMode")).toEqual(["LEGACY", "SIGNED"]);
     expect(values("BadgeScanKind")).toEqual(["ATTENDEE", "SPONSOR"]);
-    expect(values("LeadSource")).toEqual(["BOOTH_SCAN", "VIRTUAL_BOOTH", "BADGE_SCAN"]);
+    // The existing sources stay and BADGE_SCAN is added; a later source
+    // added by another change doesn't fail this.
+    expect(values("LeadSource")).toEqual(expect.arrayContaining(["BOOTH_SCAN", "VIRTUAL_BOOTH", "BADGE_SCAN"]));
   });
 
   it("defaults badge scanning off and LEGACY, and the other defaults as specified", () => {
@@ -224,6 +234,29 @@ describe("badge scanning schema (#119, 2107-c1)", () => {
   it("indexes the lookups the later children need", () => {
     expect(block("model", "BadgeToken")).toMatch(/^\s+@@index\(\[registrationId, revokedAt\]\)$/m);
     expect(block("model", "BadgeScanDisclosure")).toMatch(/^\s+@@index\(\[eventId, scannedRegistrationId\]\)$/m);
+    // The reverse rep lookup: which sponsors is this signed-in user a rep for.
+    expect(block("model", "EventSponsorRep")).toMatch(/^\s+@@index\(\[clerkUserId\]\)$/m);
+  });
+
+  it("indexes every new foreign key by its own column, so cascades and SET NULLs don't scan", () => {
+    // Postgres checks a child FK once per deleted parent row; without an
+    // index leading with the column, an event delete scans these tables
+    // once per registration.
+    expect(block("model", "BadgeToken")).toMatch(/^\s+@@index\(\[eventId\]\)$/m);
+    expect(block("model", "BadgeToken")).toMatch(/^\s+@@index\(\[replacedById\]\)$/m);
+    expect(block("model", "BadgeScanDisclosure")).toMatch(/^\s+@@index\(\[scannedRegistrationId\]\)$/m);
+    expect(block("model", "BadgeScanDisclosure")).toMatch(/^\s+@@index\(\[eventSponsorId\]\)$/m);
+    expect(block("model", "Lead")).toMatch(/^\s+@@index\(\[registrationId\]\)$/m);
+    for (const index of [
+      'CREATE INDEX "BadgeToken_eventId_idx" ON "BadgeToken"("eventId");',
+      'CREATE INDEX "BadgeToken_replacedById_idx" ON "BadgeToken"("replacedById");',
+      'CREATE INDEX "EventSponsorRep_clerkUserId_idx" ON "EventSponsorRep"("clerkUserId");',
+      'CREATE INDEX "BadgeScanDisclosure_scannedRegistrationId_idx" ON "BadgeScanDisclosure"("scannedRegistrationId");',
+      'CREATE INDEX "BadgeScanDisclosure_eventSponsorId_idx" ON "BadgeScanDisclosure"("eventSponsorId");',
+      'CREATE INDEX "Lead_registrationId_idx" ON "Lead"("registrationId");',
+    ]) {
+      expect(SQL).toContain(index);
+    }
   });
 
   it("carries the same referential actions into the migration's foreign keys", () => {

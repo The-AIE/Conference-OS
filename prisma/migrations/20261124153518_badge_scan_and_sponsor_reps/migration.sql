@@ -67,10 +67,28 @@ CREATE UNIQUE INDEX "BadgeToken_jti_key" ON "BadgeToken"("jti");
 CREATE INDEX "BadgeToken_registrationId_revokedAt_idx" ON "BadgeToken"("registrationId", "revokedAt");
 
 -- CreateIndex
+CREATE INDEX "BadgeToken_eventId_idx" ON "BadgeToken"("eventId");
+
+-- CreateIndex
+CREATE INDEX "BadgeToken_replacedById_idx" ON "BadgeToken"("replacedById");
+
+-- CreateIndex
+CREATE INDEX "EventSponsorRep_clerkUserId_idx" ON "EventSponsorRep"("clerkUserId");
+
+-- CreateIndex
 CREATE UNIQUE INDEX "EventSponsorRep_eventSponsorId_clerkUserId_key" ON "EventSponsorRep"("eventSponsorId", "clerkUserId");
 
 -- CreateIndex
 CREATE INDEX "BadgeScanDisclosure_eventId_scannedRegistrationId_idx" ON "BadgeScanDisclosure"("eventId", "scannedRegistrationId");
+
+-- CreateIndex
+CREATE INDEX "BadgeScanDisclosure_scannedRegistrationId_idx" ON "BadgeScanDisclosure"("scannedRegistrationId");
+
+-- CreateIndex
+CREATE INDEX "BadgeScanDisclosure_eventSponsorId_idx" ON "BadgeScanDisclosure"("eventSponsorId");
+
+-- CreateIndex
+CREATE INDEX "Lead_registrationId_idx" ON "Lead"("registrationId");
 
 -- CreateIndex
 CREATE UNIQUE INDEX "Lead_eventSponsorId_registrationId_key" ON "Lead"("eventSponsorId", "registrationId");

@@ -5292,6 +5292,8 @@ model Lead {
   @@index([eventSponsorId])
   @@index([capturedAt])
   @@index([source])
+  /// Foreign-key lookup for registration deletes (the unique above leads with the sponsor).
+  @@index([registrationId])
 }
 
 // ─── #119 (2107-c1) camera badge scanning: schema only ───────
@@ -5329,6 +5331,9 @@ model BadgeToken {
   replaces       BadgeToken[] @relation("BadgeTokenReplacement")
 
   @@index([registrationId, revokedAt])
+  /// Foreign-key lookups for deletes of the event and of a replacement token.
+  @@index([eventId])
+  @@index([replacedById])
 }
 
 /// A signed-in user acting for an EventSponsor. A removed rep keeps its row
@@ -5347,6 +5352,8 @@ model EventSponsorRep {
   removedAt      DateTime?
 
   @@unique([eventSponsorId, clerkUserId])
+  /// Which sponsors is this signed-in user a rep for (the per-request check).
+  @@index([clerkUserId])
 }
 
 /// One row per badge scan: who scanned whom, and which fields were shown.
@@ -5371,6 +5378,9 @@ model BadgeScanDisclosure {
   hiddenAt              DateTime?
 
   @@index([eventId, scannedRegistrationId])
+  /// Foreign-key lookups for registration and sponsor deletes.
+  @@index([scannedRegistrationId])
+  @@index([eventSponsorId])
 }
 
 // ─── #1190 MCP OAuth discovery (RFC 8414 / 7591 / 9728) ───────
