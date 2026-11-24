@@ -119,13 +119,25 @@ describe("POST /api/booth/leads", () => {
       expect(response.status, badgeCode).toBe(422);
       expect(JSON.stringify(await response.json()), badgeCode).toMatch(/badgeCode/);
     }
+    expect(mocks.tokenFindUnique).not.toHaveBeenCalled();
     expect(mocks.captureBoothLead).not.toHaveBeenCalled();
   });
 
-  it("rate-limits before validating the body, so malformed requests still count", async () => {
+  it("rejects a malformed body before any token lookup or rate-limit read", async () => {
     mocks.checkRateLimit.mockResolvedValue({ allowed: false, limit: 30, remaining: 0 });
 
-    const response = await post({ ...MANUAL, badgeCode: "not a badge" });
+    const response = await post({ ...MANUAL, badgeCode: "BEGIN:VCARD\nFN:Ada Lovelace\nEND:VCARD" });
+
+    expect(response.status).toBe(422);
+    expect(mocks.tokenFindUnique).not.toHaveBeenCalled();
+    expect(mocks.checkRateLimit).not.toHaveBeenCalled();
+    expect(mocks.captureBoothLead).not.toHaveBeenCalled();
+  });
+
+  it("rate-limits a well-formed request from a token over its scan rate", async () => {
+    mocks.checkRateLimit.mockResolvedValue({ allowed: false, limit: 30, remaining: 0 });
+
+    const response = await post({ deviceFingerprint: "device-a", idempotencyKey: "key-1", badgeCode: BADGE_CODE });
 
     expect(response.status).toBe(429);
     expect(mocks.captureBoothLead).not.toHaveBeenCalled();

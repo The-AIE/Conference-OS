@@ -82,14 +82,15 @@ function extractRawToken(request: NextRequest): string | null {
 }
 
 /**
- * Which error a request gets when several things are wrong, in order:
+ * Which error a request gets when several things are wrong, in order. The
+ * first two need no database or rate-limit read.
  * 1. 401: no booth token, or one that isn't token-shaped.
- * 2. 429: this token is over its scan rate. A malformed body still counts, so
- *    a device stuck sending bad requests is throttled like any other.
- * 3. 400 for unparseable JSON, 422 when a field fails validation (the
- *    message names the field).
+ * 2. 400 for unparseable JSON, 422 when a field fails validation (the
+ *    message names the field), including a badge code without a badge
+ *    code's shape.
+ * 3. 429: this token is over its scan rate.
  * 4. 401: a well-formed token that is unknown, expired, or revoked
- *    (captureBoothLead decides this, after the body is valid).
+ *    (captureBoothLead decides this).
  */
 export async function POST(request: NextRequest) {
   try {
@@ -97,6 +98,14 @@ export async function POST(request: NextRequest) {
     if (!rawToken || !isBoothStaffTokenShape(rawToken)) {
       return errorResponse("ERR_AUTH_001", { message: BOOTH_AUTH_FAILURE.error });
     }
+
+    // Validate the body before any database or rate-limit read, so a
+    // malformed badge code (a vCard, an email address) never reaches one. No
+    // message override: a schema failure names its field (badgeCode is the
+    // only field validated here); unparseable JSON has its own response.
+    const parsed = await parseBody(boothLeadBodySchema, request);
+    if (parsed instanceof Response) return parsed;
+    const record = parsed;
 
   // Resolve token id for rate-limit key without treating missing tokens as
   // a separate error path (still 401 later if invalid).
@@ -145,11 +154,6 @@ export async function POST(request: NextRequest) {
     });
   }
 
-    // No message override: a schema failure names its field (badgeCode is the
-    // only field validated here); unparseable JSON has its own response.
-    const parsed = await parseBody(boothLeadBodySchema, request);
-    if (parsed instanceof Response) return parsed;
-    const record = parsed;
 
     // Finding 1: reject ciphertext-shaped contact fields at the HTTP
     // boundary so they never reach seal/open (defense in depth).
