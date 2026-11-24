@@ -371,9 +371,11 @@ export async function setMcpAccessAction(input: {
   const result = await setUserMcpAdmin(userId, input.enabled);
   if (!result.ok) return failure(result.error);
   const who = accountLabel(result.account, userId);
-  // Turning off a flag that was already off wrote nothing; don't audit or
-  // report a change (stale row, double click, another admin got there first).
+  // Turning off a flag that was already off: don't audit or report a change
+  // (stale row, double click, another admin got there first). The flag was
+  // still cleared, so drop cached connector access as for any change.
   if (!input.enabled && result.previousMcpAdmin === false) {
+    afterWrite();
     return { success: true, message: `MCP access was already off for ${who}.` };
   }
   await writeAudit(
@@ -476,13 +478,14 @@ function teamPath(eventSlug: string): string {
 /** Soft-remove one event membership; audit it when a row actually changed. */
 async function removeMembershipWithAudit(
   actor: SiteAdminActor,
-  input: { eventId: string; email: string; memberId?: string },
+  input: { eventId: string; email: string; memberId?: string; expectedUserId?: string | null },
   extraDiff: Prisma.InputJsonObject = {}
 ): Promise<Awaited<ReturnType<typeof removeEventTeamMember>>> {
   const result = await removeEventTeamMember({
     eventId: input.eventId,
     email: input.email,
     memberId: input.memberId,
+    expectedUserId: input.expectedUserId,
     actorId: actor.actorId ?? "unknown",
   });
   if (!result.ok || !result.removed) return result;
@@ -503,21 +506,25 @@ async function removeMembershipWithAudit(
   return result;
 }
 
-/** Cap on addresses one delete of an invitation-only row may name. */
+/** Cap on distinct addresses one delete of an invitation-only row may name. */
 const DELETE_EMAIL_LIMIT = 50;
+/** Cap on raw entries, before they collapse to keys. */
+const DELETE_EMAIL_INPUT_LIMIT = 500;
 
 /**
  * The addresses an invitation-only row (no account) was shown with, as the
- * keys the page groups by. Which roles to remove is read from the database.
+ * keys the page groups by (the page sends those keys). Which roles to remove
+ * is read from the database. Bounded twice: raw entries, then distinct keys,
+ * so case variants of one address count once.
  */
 function parseInvitationEmails(value: unknown): Set<string> | null {
-  if (!Array.isArray(value) || value.length > DELETE_EMAIL_LIMIT) return null;
+  if (!Array.isArray(value) || value.length > DELETE_EMAIL_INPUT_LIMIT) return null;
   const keys = new Set<string>();
   for (const item of value) {
     if (typeof item !== "string" || item.trim().length === 0) return null;
     keys.add(accessEmailKey(item));
   }
-  return keys;
+  return keys.size > DELETE_EMAIL_LIMIT ? null : keys;
 }
 
 type DeleteMemberships = { targets: AccessMembership[]; linkedElsewhere: AccessMembership[] };
@@ -641,12 +648,22 @@ export async function deletePersonAccessAction(input: {
   const who = accountLabel(account, targets[0]?.email ?? [...invitationKeys][0] ?? userId ?? "this person");
   const done: string[] = [];
   const touchedPaths: string[] = [];
-  const stopped = (what: string, error: string, completed: string[] = done): UsersAndRolesResult => {
+  const stopped = (
+    what: string,
+    error: string,
+    completed: string[] = done,
+    note = ""
+  ): UsersAndRolesResult => {
     if (done.length > 0) afterWrite(touchedPaths);
     const reason = /[.!?]$/.test(error.trim()) ? error.trim() : `${error.trim()}.`;
+    // "Nothing was changed" only when no write happened at all.
     const already =
-      completed.length > 0 ? ` Already removed: ${completed.join(", ")}.` : " Nothing was changed.";
-    return failure(`Couldn't remove ${what} for ${who}: ${reason}${already} Try again.`);
+      completed.length > 0
+        ? ` Already removed: ${completed.join(", ")}.`
+        : note || done.length > 0
+          ? ""
+          : " Nothing was changed.";
+    return failure(`Couldn't remove ${what} for ${who}: ${reason}${note}${already} Try again.`);
   };
 
   let siteAdminRevoked = false;
@@ -661,7 +678,7 @@ export async function deletePersonAccessAction(input: {
 
   let mcpRevoked = false;
   if (account) {
-    // setUserMcpAdmin reads the flag first and writes only when it is on, so
+    // setUserMcpAdmin reports whether the flag was on before its write, so
     // the audit and the report cover real changes only.
     const result = await setUserMcpAdmin(account.id, false);
     if (!result.ok) return stopped("MCP access", result.error);
@@ -682,7 +699,8 @@ export async function deletePersonAccessAction(input: {
       return stopped(
         "site admin",
         "another admin made them a site admin during this deletion.",
-        done.filter((item) => item !== "site admin")
+        done.filter((item) => item !== "site admin"),
+        siteAdminRevoked ? " Site admin was removed, then another admin restored it." : ""
       );
     }
   }
@@ -692,42 +710,38 @@ export async function deletePersonAccessAction(input: {
     let result: Awaited<ReturnType<typeof removeEventTeamMember>>;
     try {
       // By row id: the role this delete selected, never another person's row
-      // whose email differs only in letter case.
+      // whose email differs only in letter case. And only while the row is
+      // still linked as it was read: an invitation that has since been linked
+      // to an account is left in place and reported.
       result = await removeMembershipWithAudit(
         actor,
-        { eventId: membership.eventId, email: membership.email, memberId: membership.memberId },
+        {
+          eventId: membership.eventId,
+          email: membership.email,
+          memberId: membership.memberId,
+          expectedUserId: membership.userId,
+        },
         { source: "delete-person" }
       );
     } catch (error) {
       logError("Users & roles delete membership failed", error, {
         scope: "users-and-roles",
       });
-      // The soft-remove may have committed before the error (for example in
-      // the activity write that follows it). If it did, record it and carry
-      // on with the remaining roles; only a write that didn't land stops.
-      const after = await prisma.eventMember
-        .findUnique({ where: { id: membership.memberId }, select: { status: true } })
-        .catch(() => null);
-      if (after && after.status !== "ACTIVE") {
-        touchedPaths.push(teamPath(membership.eventSlug));
-        await writeAudit(actor, "EVENT_MEMBER_REMOVED", "event_member", membership.memberId, {
-          eventId: membership.eventId,
-          eventName: membership.eventName,
-          email: membership.email,
-          previousRole: membership.role,
-          removed: true,
-          source: "delete-person",
-        });
-        removedRoles += 1;
-        done.push(`${membership.eventName} role`);
-        continue;
-      }
-      return stopped(`the ${membership.eventName} role`, "the database write failed.");
+      // removeEventTeamMember returns normally once its removal commits, so a
+      // throw means this request can't confirm one. Count and audit nothing.
+      return stopped(
+        `the ${membership.eventName} role`,
+        "the database write failed or couldn't be confirmed. Check the event's Team page."
+      );
     }
     if (!result.ok) {
       // The event was deleted since the read; its roles went with it.
       if (result.error === EVENT_NOT_FOUND) continue;
       return stopped(`the ${membership.eventName} role`, result.error);
+    }
+    if (result.ownerChanged) {
+      linkedElsewhere.push(membership);
+      continue;
     }
     touchedPaths.push(teamPath(result.event.slug));
     // Removing by id, `removed: false` means the row is no longer ACTIVE:

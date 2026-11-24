@@ -115,6 +115,8 @@ describe("Users & roles delete", () => {
     await waitFor(() => expect(mocks.searchAccessAction).toHaveBeenCalledTimes(2));
     expect(await screen.findByText(/Already removed: site admin, MCP access/)).toBeTruthy();
     expect(screen.queryByText("Search failed. Try again.")).toBeNull();
+    // The old results would show access the delete already removed, so they go.
+    expect(screen.queryByRole("button", { name: "Delete Pat Example from Users & roles" })).toBeNull();
   });
 
   it("sends only the account id for an account, and only the emails for an invitation", async () => {
@@ -130,7 +132,8 @@ describe("Users & roles delete", () => {
       mcpAdmin: false,
       memberships: [
         { memberId: "m1", eventId: "evt_a", eventName: "A", eventSlug: "a", email: "jo@example.org", userId: null, role: "ADMIN" },
-        { memberId: "m2", eventId: "evt_b", eventName: "B", eventSlug: "b", email: "jo@example.org", userId: null, role: "ADMIN" },
+        // Stored in another case; the row groups it with the first, so one key is sent.
+        { memberId: "m2", eventId: "evt_b", eventName: "B", eventSlug: "b", email: "Jo@Example.ORG", userId: null, role: "ADMIN" },
       ],
     };
     mocks.searchAccessAction.mockResolvedValue({ success: true, rows: [pat(), invite] });

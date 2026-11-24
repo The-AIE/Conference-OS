@@ -471,7 +471,10 @@ describe("metadata writes preserve every other publicMetadata key", () => {
     expect(mcp).toEqual({ ok: false, error: ACCOUNT_WRITE_FAILED });
   });
 
-  it("reports whether MCP was on, and writes nothing when turning off a flag that is already off", async () => {
+  it("reports whether MCP was on, and still writes the clear when the flag read as off", async () => {
+    // Behavior changed in review (CodeRabbit r4681800889): skipping the write
+    // when the read showed "off" let a grant landing after that read survive
+    // a reported turn-off.
     clerk.users = [
       fakeUser(1, { publicMetadata: { mcpAdmin: true } }),
       fakeUser(2, { publicMetadata: { role: "checkin" } }),
@@ -489,7 +492,40 @@ describe("metadata writes preserve every other publicMetadata key", () => {
       previousMcpAdmin: false,
       account: { mcpAdmin: false, role: "checkin" },
     });
-    expect(clerk.updateUserMetadata).not.toHaveBeenCalled();
+    expect(clerk.updateUserMetadata).toHaveBeenCalledWith("user_00002", {
+      publicMetadata: { mcpAdmin: null },
+    });
+    expect(clerk.users[1].publicMetadata).toEqual({ role: "checkin" });
+  });
+
+  it("turns off a grant that lands after the read", async () => {
+    clerk.users = [fakeUser(1)];
+    // Another admin grants MCP access between this call's read and its write.
+    clerk.getUser.mockImplementationOnce(async (userId: string) => {
+      const user = clerk.users.find((u) => u.id === userId) as FakeUser;
+      const snapshot = { ...user, publicMetadata: { ...user.publicMetadata } };
+      user.publicMetadata = { ...user.publicMetadata, mcpAdmin: true };
+      return snapshot;
+    });
+
+    await expect(setUserMcpAdmin("user_00001", false)).resolves.toMatchObject({
+      ok: true,
+      previousMcpAdmin: false,
+      account: { mcpAdmin: false },
+    });
+    expect(clerk.users[0].publicMetadata).toEqual({});
+  });
+
+  it("doesn't report a turn-off whose write still shows MCP on", async () => {
+    clerk.users = [fakeUser(1, { publicMetadata: { mcpAdmin: true } })];
+    clerk.updateUserMetadata.mockImplementationOnce(async (userId: string) =>
+      clerk.users.find((u) => u.id === userId) as FakeUser
+    );
+
+    await expect(setUserMcpAdmin("user_00001", false)).resolves.toEqual({
+      ok: false,
+      error: expect.any(String),
+    });
   });
 });
 
