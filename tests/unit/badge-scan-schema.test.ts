@@ -28,8 +28,16 @@ const parsed = parsePrismaSchema(SCHEMA);
 
 type FieldShape = { type: string; optional?: boolean; list?: boolean };
 
-/** The one expected shape for every new or changed model (AC1-AC6). */
-const EXPECTED: Record<string, { fields: Record<string, FieldShape>; unique?: string[][] }> = {
+/**
+ * The one expected shape for every new or changed model (AC1-AC6).
+ * `unique` lists the @@unique sets that must exist; a later child may add
+ * more (AC1 leaves the one-live-token rule to 2107-c2). `noUnique` is for a
+ * model whose AC forbids any uniqueness rule.
+ */
+const EXPECTED: Record<
+  string,
+  { fields: Record<string, FieldShape>; unique?: string[][]; noUnique?: true }
+> = {
   BadgeToken: {
     fields: {
       id: { type: "String" },
@@ -46,8 +54,8 @@ const EXPECTED: Record<string, { fields: Record<string, FieldShape>; unique?: st
       replacedBy: { type: "BadgeToken", optional: true },
       replaces: { type: "BadgeToken", list: true },
     },
-    // No @@unique: jti's uniqueness is the field-level @unique checked below.
-    unique: [],
+    // jti's uniqueness is the field-level @unique checked below; any rule
+    // for unrevoked tokens belongs to 2107-c2 (AC1).
   },
   EventSponsorRep: {
     fields: {
@@ -77,7 +85,9 @@ const EXPECTED: Record<string, { fields: Record<string, FieldShape>; unique?: st
       createdAt: { type: "DateTime" },
       hiddenAt: { type: "DateTime", optional: true },
     },
-    unique: [],
+    // AC3: "No uniqueness constraint: one row per scan event", so repeat
+    // scans of one registration are allowed.
+    noUnique: true,
   },
 };
 
@@ -160,18 +170,23 @@ describe("badge scanning schema (#119, 2107-c1)", () => {
     expect(parsed.problems).toEqual([]);
   });
 
-  it("defines each new model with the expected fields and exactly the expected unique sets", () => {
+  it("defines each new model with the expected fields and unique sets", () => {
     for (const [name, expected] of Object.entries(EXPECTED)) {
       const m = model(name);
       // Every specified field with its exact shape, compared one field at a
       // time: a field turning optional or into a list fails, while a field a
       // later child adds does not. (toMatchObject on the whole map would miss
       // a required field going optional, since `optional` is only present
-      // when true.)
+      // when true.) Unique sets follow the same rule: each specified set must
+      // exist, and a set a later child adds does not fail, except on a model
+      // whose AC forbids uniqueness.
       for (const [field, shape] of Object.entries(expected.fields)) {
         expect(shapeOf(m, field), `${name}.${field}`).toEqual(shape);
       }
-      if (expected.unique) expect(m.uniqueSets, name).toEqual(expected.unique);
+      for (const set of expected.unique ?? []) {
+        expect(m.uniqueSets, name).toContainEqual(set);
+      }
+      if (expected.noUnique) expect(m.uniqueSets, name).toEqual([]);
     }
     expect(model("BadgeToken").fields.find((f) => f.name === "jti")?.fieldUnique).toBe(true);
   });

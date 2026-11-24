@@ -254,7 +254,7 @@ describe("checkRegistryCompleteness", () => {
       parseProblems: [],
       fieldUnique: true,
       problems: [
-        "CfpCommunicationSettings.updatedByClerkId is part of a unique key but policy is move; expected unique-collapse",
+        "CfpCommunicationSettings.updatedByClerkId is part of a unique key but policy is move; expected unique-collapse, or credential for an access grant in a composite key",
       ],
     });
   });
@@ -283,7 +283,7 @@ describe("checkRegistryCompleteness", () => {
       parseProblems: [],
       uniqueSets: [["clerkUserId"]],
       problems: [
-        "SpeakerApplicant.clerkUserId is part of a unique key but policy is move; expected unique-collapse",
+        "SpeakerApplicant.clerkUserId is part of a unique key but policy is move; expected unique-collapse, or credential for an access grant in a composite key",
       ],
     });
   });
@@ -301,6 +301,32 @@ describe("checkRegistryCompleteness", () => {
     // A removed rep row stays put as history rather than moving into the
     // kept account's unique key (#357 r4686757097).
     expect(entry?.reason).toMatch(/removed row \(removedAt set\) grants nothing and stays on the merged-away account/);
+  });
+
+  it("rejects credential for a Clerk id that is unique on its own, since that would block every merge", () => {
+    // One row per account (like UserProfile.clerkUserId): a credential there
+    // makes the planner block every merge (#357 r4686759170). Both spellings
+    // of a single-column key fail; the composite key above passes.
+    const line = "  clerkUserId    String\n  isSponsorAdmin Boolean      @default(false)\n";
+    expect(schemaText).toContain(line);
+    const expected = [
+      "EventSponsorRep.clerkUserId is part of a unique key but policy is credential; expected unique-collapse, or credential for an access grant in a composite key",
+    ];
+    const fieldLevel = schemaText.replace(
+      line,
+      "  clerkUserId    String       @unique\n  isSponsorAdmin Boolean      @default(false)\n",
+    );
+    const modelLevel = schemaText.replace(
+      "model EventSponsorRep {",
+      "model EventSponsorRep {\n  @@unique([clerkUserId])",
+    );
+    for (const mutated of [fieldLevel, modelLevel]) {
+      expect(mutated).not.toBe(schemaText);
+      expect(parsePrismaSchema(mutated).problems).toEqual([]);
+      expect(
+        checkRegistryCompleteness(mutated).filter((problem) => problem.includes("EventSponsorRep")),
+      ).toEqual(expected);
+    }
   });
 
   it("locks policies the merge planner will branch on", () => {

@@ -662,22 +662,29 @@ export function checkRegistryCompleteness(schemaText: string): string[] {
         );
       }
       coveredScalars.add(key);
-      const inUnique =
+      const inSingleColumnKey =
         field.fieldUnique ||
-        field.uniqueSets.some((set) => set.includes(field.name));
+        field.uniqueSets.some(
+          (set) => set.length === 1 && set[0] === field.name,
+        );
+      const inCompositeKey = field.uniqueSets.some(
+        (set) => set.length > 1 && set.includes(field.name),
+      );
       // A credential row never moves: an active grant makes the planner
       // block, and an inactive one stays on the merged-away account as
       // history (each credential row's reason says which rows are which).
-      // So it can't collide in a unique key; it is the stricter answer for
-      // an access grant there (#357 r4685328460, r4686757097).
-      if (
-        inUnique &&
-        entry.policy !== "unique-collapse" &&
-        entry.policy !== "not-a-clerk-id" &&
-        entry.policy !== "credential"
-      ) {
+      // So it can't collide in a composite key such as
+      // (eventSponsorId, clerkUserId), where it is the stricter answer for
+      // an access grant (#357 r4685328460, r4686757097). A key on the Clerk
+      // id alone is one row per account, like UserProfile, so credential
+      // there would block every merge (#357 r4686759170).
+      const allowed =
+        entry.policy === "unique-collapse" ||
+        entry.policy === "not-a-clerk-id" ||
+        (entry.policy === "credential" && !inSingleColumnKey);
+      if ((inSingleColumnKey || inCompositeKey) && !allowed) {
         problems.push(
-          `${key} is part of a unique key but policy is ${entry.policy}; expected unique-collapse`,
+          `${key} is part of a unique key but policy is ${entry.policy}; expected unique-collapse, or credential for an access grant in a composite key`,
         );
       }
       continue;
