@@ -4,18 +4,21 @@
  */
 /**
  * The-AIE/Conference-OS#367 — per-export authorization port.
- * Same splitter as tests/spec/auth-matrix.spec.ts (`exportedFunctionBodies`
+ * Exact refs still use the auth-matrix splitter (`exportedFunctionBodies`
  * / `assertEveryExportGuarded`): a whole-file match stays green when one
- * export loses its guard. Each export must match its own ref. A file that
- * cannot be split throws; it does not pass.
+ * export loses its guard. Which actions exist, and whether the guard is
+ * unconditional, comes from `analyzeSource` in
+ * scripts/check-server-action-guards.mjs (syntax-aware export discovery
+ * and straight-line guard detection). A file that cannot be evaluated
+ * throws; it does not pass.
  *
- * Trees are added as each directory is ported. The zero-`requireAdmin(`
- * scan reads only non-test source under those prefixes. It does not read
- * `tests/`, `esp/**`, or `virtual/**`.
+ * The zero-`requireAdmin(` scan reads only non-test source under the six
+ * tree prefixes. It does not read `tests/`, `esp/**`, or `virtual/**`.
  */
 import { readdirSync, readFileSync, statSync } from 'node:fs';
 import { join } from 'node:path';
 import { describe, expect, test } from 'vitest';
+import { analyzeSource } from '../../scripts/check-server-action-guards.mjs';
 
 const repoRoot = process.cwd();
 
@@ -181,17 +184,61 @@ function requireAdminHits(files: SourceFile[]): string[] {
 }
 
 /**
- * Empty list means every export is guarded with its own ref and the guard
- * is the first await. Throws when the source cannot be split or a name has
- * no expected ref — that is not "ok".
+ * File name passed to the checker when the caller has no real path.
+ * `@/` imports resolve from this prefix; the file does not need to exist.
  */
-function guardViolations(source: string): string[] {
-  const fns = exportedFunctionBodies(source);
-  if (fns.length === 0) {
+const CHECKER_FILE =
+  'src/app/(admin)/organizer/events/[slug]/tickets/actions/fixture.ts';
+
+/**
+ * Empty list means every discovered action has a straight-line allowlisted
+ * guard (analyzeSource) and every named function declaration matches its
+ * own ref. Throws when the checker cannot parse the file or finds no
+ * action — that is not "ok".
+ *
+ * The textual first-await scan is not the authority. A guard inside
+ * `if (false)` is the first textual await and still a violation.
+ */
+function guardViolations(source: string, fileName = CHECKER_FILE): string[] {
+  const analyzed = analyzeSource(fileName, source);
+  if (analyzed.fatal.length > 0) {
+    throw new Error(
+      `cannot evaluate the guard: ${analyzed.fatal
+        .map((item: { code: string; detail: string }) => `${item.code}: ${item.detail}`)
+        .join('; ')}`,
+    );
+  }
+  if (analyzed.actions.length === 0) {
     throw new Error('no exported functions — cannot evaluate the guard');
   }
+
   const violations: string[] = [];
+  for (const item of analyzed.violations as Array<{
+    function: string;
+    code: string;
+    detail: string;
+  }>) {
+    violations.push(`${item.function}: ${item.code}: ${item.detail}`);
+  }
+
+  const fns = exportedFunctionBodies(source);
+  const seen = new Set(fns.map((fn) => fn.name));
+  const actions = analyzed.actions as string[];
+  for (const name of actions) {
+    if (!seen.has(name)) {
+      violations.push(
+        `${name}: syntax-aware discovery found an export the named-function ref check did not see`,
+      );
+    }
+  }
+
   for (const fn of fns) {
+    if (!actions.includes(fn.name)) {
+      violations.push(
+        `${fn.name}: named export was not checked by the server-action guard checker`,
+      );
+      continue;
+    }
     const known =
       SITE_ADMIN.has(fn.name) ||
       EVENT_ID_INPUT.has(fn.name) ||
@@ -205,16 +252,6 @@ function guardViolations(source: string): string[] {
     const pattern = guardPattern(fn.name);
     if (!pattern.test(fn.body)) {
       violations.push(`${fn.name}: missing ${pattern}`);
-      continue;
-    }
-    const inner = functionBody(fn.body);
-    const statement = firstAwaitStatement(inner);
-    if (!statement) {
-      violations.push(`${fn.name}: no await — guard cannot be shown to run first`);
-      continue;
-    }
-    if (!pattern.test(statement)) {
-      violations.push(`${fn.name}: first await is not the guard (${statement.trim()})`);
     }
   }
   return violations;
@@ -238,12 +275,21 @@ function braceDelta(text: string): number {
   return (text.match(/\{/g) ?? []).length - (text.match(/\}/g) ?? []).length;
 }
 
-function assertGuarded(source: string): void {
+function assertGuarded(source: string, fileName = CHECKER_FILE): void {
   for (const fn of exportedFunctionBodies(source)) {
     assertEveryExportGuarded(fn.body, [guardPattern(fn.name)]);
   }
-  const violations = guardViolations(source);
+  const violations = guardViolations(source, fileName);
   expect(violations, violations.join('\n')).toEqual([]);
+}
+
+/** Fixture shape the server-action checker accepts: directive, then real imports. */
+function serverModule(body: string): string {
+  return `"use server";
+import { requireEventPermission } from "@/lib/event-permission";
+import { prisma } from "@/lib/db";
+${body}
+`;
 }
 
 function replaceExport(
@@ -299,7 +345,7 @@ describe('authz part 3 guard position (#367)', () => {
     const files = serverActionFiles();
     expect(files.length).toBeGreaterThanOrEqual(9);
     for (const rel of files) {
-      assertGuarded(read(rel));
+      assertGuarded(read(rel), rel);
     }
   });
 
@@ -503,5 +549,68 @@ describe('authz part 3 guard position (#367)', () => {
     const violations = guardViolations(mutated);
     expect(violations.join('\n')).toMatch(/deleteDiscountCode/);
     expect(violations.some((item) => item.startsWith('createDiscountCode'))).toBe(false);
+  });
+
+  test('a direct guard passes and a guard inside if (false) does not', () => {
+    const direct = serverModule(`
+export async function safe(slug: string) {
+  await requireEventPermission('event:manage', { eventSlug: slug });
+  await prisma.event.findMany();
+}
+`);
+    assertGuarded(direct);
+
+    const conditional = serverModule(`
+export async function unsafe(slug: string) {
+  if (false) {
+    await requireEventPermission('event:manage', { eventSlug: slug });
+  }
+  await prisma.event.findMany();
+}
+`);
+    expect(conditional).toMatch(/if \(false\)/);
+    expect(braceDelta(conditional)).toBe(0);
+    const violations = guardViolations(conditional);
+    expect(violations.join('\n')).toMatch(/unsafe/);
+    expect(violations.join('\n')).toMatch(/conditional-await/);
+    expect(violations.some((item) => item.startsWith('safe:'))).toBe(false);
+    expect(() => assertGuarded(conditional)).toThrow(/unsafe/);
+  });
+
+  test('an unguarded exported arrow is reported beside a guarded named function', () => {
+    const mixed = serverModule(`
+export async function safe(slug: string) {
+  await requireEventPermission('event:manage', { eventSlug: slug });
+}
+export const unsafe = async (slug: string) => {
+  await prisma.event.findMany();
+};
+`);
+    expect(mixed).toMatch(/export const unsafe = async/);
+    expect(braceDelta(mixed)).toBe(0);
+    const violations = guardViolations(mixed);
+    expect(violations.join('\n')).toMatch(/unsafe/);
+    expect(violations.join('\n')).toMatch(/unguarded-await/);
+    expect(violations.some((item) => item.startsWith('safe:'))).toBe(false);
+  });
+
+  test('an unguarded action in a multiline grouped export is reported', () => {
+    const grouped = serverModule(`
+export async function safe(slug: string) {
+  await requireEventPermission('event:manage', { eventSlug: slug });
+}
+async function unsafe(slug: string) {
+  await prisma.event.findMany();
+}
+export {
+  unsafe,
+};
+`);
+    expect(grouped).toMatch(/export \{\n {2}unsafe,\n\}/);
+    expect(braceDelta(grouped)).toBe(0);
+    const violations = guardViolations(grouped);
+    expect(violations.join('\n')).toMatch(/unsafe/);
+    expect(violations.join('\n')).toMatch(/unguarded-await/);
+    expect(violations.some((item) => item.startsWith('safe:'))).toBe(false);
   });
 });
