@@ -138,14 +138,24 @@ describe("POST /api/booth/leads", () => {
     expect(mocks.captureBoothLead).not.toHaveBeenCalled();
   });
 
-  it("rejects a malformed body before any token lookup or rate-limit read", async () => {
+  it("counts a malformed body against the token's rate, without any database read", async () => {
+    const response = await post({ ...MANUAL, badgeCode: "BEGIN:VCARD\nFN:Ada Lovelace\nEND:VCARD" });
+
+    expect(response.status).toBe(422);
+    // Counted by the token's hash, so no token lookup was needed.
+    expect(mocks.checkRateLimit).toHaveBeenCalledWith(
+      expect.objectContaining({ bucket: "booth:lead-capture", key: expect.stringMatching(/^token:[0-9a-f]{64}$/) })
+    );
+    expect(mocks.tokenFindUnique).not.toHaveBeenCalled();
+    expect(mocks.captureBoothLead).not.toHaveBeenCalled();
+  });
+
+  it("throttles a token over its rate before reading the body", async () => {
     mocks.checkRateLimit.mockResolvedValue({ allowed: false, limit: 30, remaining: 0 });
 
     const response = await post({ ...MANUAL, badgeCode: "BEGIN:VCARD\nFN:Ada Lovelace\nEND:VCARD" });
 
-    expect(response.status).toBe(422);
-    expect(mocks.tokenFindUnique).not.toHaveBeenCalled();
-    expect(mocks.checkRateLimit).not.toHaveBeenCalled();
+    expect(response.status).toBe(429);
     expect(mocks.captureBoothLead).not.toHaveBeenCalled();
   });
 

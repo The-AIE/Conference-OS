@@ -11,9 +11,12 @@
 import { createLogger } from "@/lib/logger";
 import { headers } from 'next/headers';
 import { prisma } from '@/lib/db';
+import { findIdsByEmail } from '@/lib/people/email-match';
 import {
   buildDefaultSponsorConsentScope,
   buildSponsorConsentText,
+  getSponsorConsentStatus,
+  lockSponsorConsentForWithdrawal,
   recordSponsorDataSharingConsent,
   SPONSOR_CONSENT_VERSION,
 } from '@/lib/sponsor-consent';
@@ -67,7 +70,7 @@ export async function captureSponsorConsentAfterRegistration(
       consentVersion: SPONSOR_CONSENT_VERSION,
     });
 
-    await recordSponsorDataSharingConsent(prisma, {
+    const record = {
       eventId: input.eventId,
       attendeeEmail: input.attendeeEmail,
       clerkUserId: input.clerkUserId,
@@ -76,7 +79,25 @@ export async function captureSponsorConsentAfterRegistration(
       consentVersion: SPONSOR_CONSENT_VERSION,
       scope,
       sourceIp: sourceIp ?? null,
-    });
+    };
+    // An unchecked box on a re-registration turns an active grant off, like a
+    // withdrawal, so it takes the same exclusive lock: no badge scan or export
+    // can disclose on the old grant after this commits. A refusal with no
+    // active grant changes nothing anyone discloses on, so it skips the lock.
+    const turnsConsentOff =
+      !record.granted &&
+      (await getSponsorConsentStatus(prisma, { eventId: input.eventId, attendeeEmail: input.attendeeEmail })).active;
+    if (turnsConsentOff) {
+      await prisma.$transaction(
+        async (tx) => {
+          await lockSponsorConsentForWithdrawal(tx, input.eventId);
+          await recordSponsorDataSharingConsent(tx, record);
+        },
+        { maxWait: 10_000, timeout: 20_000 }
+      );
+    } else {
+      await recordSponsorDataSharingConsent(prisma, record);
+    }
   } catch (error) {
     log.error('Sponsor consent capture failed (registration still complete):', error instanceof Error ? error.name : 'unknown');
   }
@@ -96,4 +117,51 @@ export async function loadEventSponsorTierScope(
   } catch {
     return 'all';
   }
+}
+
+/** The fields the privacy page and its actions need from a registration. */
+const CONSENT_REGISTRATION_SELECT = {
+  id: true,
+  email: true,
+  clerkUserId: true,
+  firstName: true,
+  lastName: true,
+  status: true,
+} as const;
+
+/**
+ * The signed-in person's own registration for sponsor-sharing choices.
+ *
+ * Consent belongs to the person whose email is on the registration, so the
+ * match is by the signed-in email first, compared literally (findIdsByEmail,
+ * never ILIKE). A registration matched only by Clerk user id may be one the
+ * user bought for a colleague under the colleague's email, so it is used only
+ * when `allowAccountMatch` is set, which callers allow for viewing and for
+ * turning sharing off, never for turning it on.
+ */
+export async function findOwnRegistrationForConsent(input: {
+  eventId: string;
+  user: { id: string; email?: string | null };
+  statuses?: readonly string[];
+  allowAccountMatch: boolean;
+}) {
+  const statusFilter = input.statuses ? { status: { in: [...input.statuses] as never[] } } : {};
+  const ids = input.user.email
+    ? await findIdsByEmail('Registration', input.eventId, [input.user.email])
+    : [];
+  if (ids.length > 0) {
+    const byEmail = await prisma.registration.findFirst({
+      where: { id: { in: ids }, ...statusFilter },
+      orderBy: { createdAt: 'desc' },
+      select: CONSENT_REGISTRATION_SELECT,
+    });
+    if (byEmail) return { registration: byEmail, matchedByEmail: true as const };
+  }
+  if (!input.allowAccountMatch) return null;
+  const byAccount = await prisma.registration.findFirst({
+    where: { eventId: input.eventId, clerkUserId: input.user.id, ...statusFilter },
+    orderBy: { createdAt: 'desc' },
+    select: CONSENT_REGISTRATION_SELECT,
+  });
+  return byAccount ? { registration: byAccount, matchedByEmail: false as const } : null;
 }

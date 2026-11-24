@@ -36,7 +36,6 @@ vi.mock("@/lib/db", () => ({
 import { BADGE_CONSENT_REQUIRED, captureBoothLead } from "@/lib/booth-lead-capture";
 import { hashBoothStaffToken } from "@/lib/booth-staff-tokens";
 import {
-  buildDefaultSponsorConsentScope,
   lockSponsorConsentForWithdrawal,
   recordSponsorDataSharingConsent,
   withdrawSponsorDataSharingConsent,
@@ -122,7 +121,6 @@ describe.runIf(Boolean(POSTGRES_BIN))("booth badge capture flow (PostgreSQL)", (
   let observer: PrismaClient;
   let eventId = "";
   let eventSponsorId = "";
-  let tierId = "";
   let ticketTypeId = "";
   let tokenId = "";
   let keyCounter = 0;
@@ -208,7 +206,6 @@ describe.runIf(Boolean(POSTGRES_BIN))("booth badge capture flow (PostgreSQL)", (
     const tier = await app.sponsorTier.create({
       data: { name: "Gold", price: 1000, benefits: {}, logoSize: "medium" },
     });
-    tierId = tier.id;
     const eventSponsor = await app.eventSponsor.create({
       data: { eventId, sponsorId: sponsor.id, tierId: tier.id },
     });
@@ -381,30 +378,6 @@ describe.runIf(Boolean(POSTGRES_BIN))("booth badge capture flow (PostgreSQL)", (
     });
   });
 
-  it("shares nothing with a sponsor whose tier the latest grant doesn't cover", async () => {
-    const grant = (sponsorTierIds: string[]) =>
-      recordSponsorDataSharingConsent(app, {
-        eventId,
-        attendeeEmail: ADA.email,
-        clerkUserId: ADA.clerkUserId,
-        granted: true,
-        eventName: "Flow Conf",
-        scope: buildDefaultSponsorConsentScope({ sponsorTierIds }),
-      });
-    await grant(["tier-from-another-sponsor"]);
-    const leadsBefore = await app.lead.count();
-
-    await expect(scan(nextKey())).resolves.toEqual({
-      ok: false,
-      consentRequired: true,
-      error: BADGE_CONSENT_REQUIRED,
-    });
-    expect(await app.lead.count()).toBe(leadsBefore);
-
-    await grant([tierId]);
-    await expect(scan(nextKey())).resolves.toMatchObject({ ok: true, created: true, lead: { email: ADA.email } });
-  });
-
   it("serializes a capture and a withdrawal that reach one grant through different identifiers", async () => {
     // The grant has an old address and Ada's Clerk id. The badge scanned is an
     // older registration with that address and no Clerk id; the withdrawal
@@ -464,4 +437,30 @@ describe.runIf(Boolean(POSTGRES_BIN))("booth badge capture flow (PostgreSQL)", (
     });
     expect(await app.lead.count()).toBe(leadsBefore);
   }, 30_000);
+
+  it("never shares a colleague's details under the buyer's grant, though both registrations carry the buyer's account", async () => {
+    // Ada bought a ticket for a colleague; the colleague's registration is
+    // stamped with Ada's Clerk id. Ada opted in; the colleague never did.
+    await grantConsent();
+    await app.registration.create({
+      data: {
+        eventId,
+        ticketTypeId,
+        firstName: "Col",
+        lastName: "League",
+        email: "colleague@example.com",
+        clerkUserId: ADA.clerkUserId,
+        qrCode: "badge-colleague-0001",
+        status: "CONFIRMED",
+      },
+    });
+    const leadsBefore = await app.lead.count();
+
+    await expect(scan(nextKey(), "badge-colleague-0001")).resolves.toEqual({
+      ok: false,
+      consentRequired: true,
+      error: BADGE_CONSENT_REQUIRED,
+    });
+    expect(await app.lead.count()).toBe(leadsBefore);
+  });
 });

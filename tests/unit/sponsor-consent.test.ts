@@ -7,7 +7,6 @@ import { beforeEach, describe, expect, it, vi } from 'vitest';
 import {
   buildDefaultSponsorConsentScope,
   buildSponsorConsentText,
-  consentScopeCoversTier,
   consentedAttendeesToCsv,
   currentSponsorConsentStatus,
   discloseConsenteeAttendees,
@@ -381,7 +380,6 @@ describe('discloseConsenteeAttendees (consent-gated + audit)', () => {
       actorId: 'sponsor_user_1',
       eventSponsorId: 'es_1',
       sponsorId: 'sp_1',
-      sponsorTierId: 'tier_gold',
       sourceIp: '203.0.113.50',
     });
 
@@ -434,7 +432,6 @@ describe('discloseConsenteeAttendees (consent-gated + audit)', () => {
     const result = await discloseConsenteeAttendees(db, {
       eventId: 'evt_1',
       actorId: 'admin_1',
-      sponsorTierId: 'tier_gold',
     });
     expect(result.attendees).toHaveLength(0);
     expect(result.excludedCount).toBe(1);
@@ -476,41 +473,9 @@ describe('discloseConsenteeAttendees (consent-gated + audit)', () => {
     const result = await discloseConsenteeAttendees(db, {
       eventId: 'evt_1',
       actorId: 'sponsor_1',
-      sponsorTierId: 'tier_gold',
     });
     expect(result.attendees).toHaveLength(1);
     expect(result.attendees[0].consentId).toBe('c_new');
-  });
-
-  it("leaves out attendees whose grant doesn't cover the receiving sponsor's tier", async () => {
-    const reg = (id: string, email: string) => ({
-      id,
-      firstName: id,
-      lastName: 'Test',
-      email,
-      organization: null,
-      jobTitle: null,
-    });
-    const db = makeDb({
-      consents: [
-        makeConsent({ id: 'c_gold', attendeeEmail: 'gold@example.com', scope: { sponsorTierIds: ['tier_gold'] } }),
-        makeConsent({ id: 'c_all', attendeeEmail: 'all@example.com', scope: { sponsorTierIds: 'all' } }),
-      ],
-      registrations: [reg('reg_gold', 'gold@example.com'), reg('reg_all', 'all@example.com')],
-    });
-
-    const result = await discloseConsenteeAttendees(db, {
-      eventId: 'evt_1',
-      actorId: 'silver_sponsor_user',
-      eventSponsorId: 'es_silver',
-      sponsorTierId: 'tier_silver',
-    });
-
-    expect(result.attendees.map((a) => a.email)).toEqual(['all@example.com']);
-    expect(result.excludedCount).toBe(1);
-    const diff = db._audits()[0].diff as { attendeeEmails: string[]; sponsorTierId: string };
-    expect(diff.attendeeEmails).toEqual(['all@example.com']);
-    expect(diff.sponsorTierId).toBe('tier_silver');
   });
 
   it('consentedAttendeesToCsv only serializes disclosed rows', () => {
@@ -561,37 +526,5 @@ describe('loadActiveConsentEmailSet', () => {
     expect([...set]).toEqual(['yes@example.com']);
   });
 
-  it("keeps only grants whose scope covers the receiving sponsor's tier", async () => {
-    const db = makeDb({
-      consents: [
-        makeConsent({ id: '1', attendeeEmail: 'all@example.com', scope: { sponsorTierIds: 'all' } }),
-        makeConsent({ id: '2', attendeeEmail: 'gold@example.com', scope: { sponsorTierIds: ['tier_gold'] } }),
-        makeConsent({ id: '3', attendeeEmail: 'plat@example.com', scope: { sponsorTierIds: ['tier_plat'] } }),
-        makeConsent({ id: '4', attendeeEmail: 'legacy@example.com', scope: null }),
-      ],
-    });
-    const forGold = await loadActiveConsentEmailSet(db, 'evt_1', { sponsorTierId: 'tier_gold' });
-    expect([...forGold].sort()).toEqual(['all@example.com', 'gold@example.com', 'legacy@example.com']);
-  });
 });
 
-describe('consentScopeCoversTier', () => {
-  it("covers every tier for 'all', a legacy grant with no scope, or a scope with no tier list", () => {
-    expect(consentScopeCoversTier({ sponsorTierIds: 'all' }, 'tier_x')).toBe(true);
-    expect(consentScopeCoversTier(null, 'tier_x')).toBe(true);
-    expect(consentScopeCoversTier({ purpose: 'sponsor_data_sharing' }, 'tier_x')).toBe(true);
-  });
-
-  it('covers only listed tiers when the scope lists tiers', () => {
-    const scope = buildDefaultSponsorConsentScope({ sponsorTierIds: ['tier_gold'] });
-    expect(consentScopeCoversTier(scope, 'tier_gold')).toBe(true);
-    expect(consentScopeCoversTier(scope, 'tier_silver')).toBe(false);
-    expect(consentScopeCoversTier({ sponsorTierIds: [] }, 'tier_gold')).toBe(false);
-  });
-
-  it('covers nobody when the scope is malformed', () => {
-    expect(consentScopeCoversTier('all', 'tier_gold')).toBe(false);
-    expect(consentScopeCoversTier(['tier_gold'], 'tier_gold')).toBe(false);
-    expect(consentScopeCoversTier({ sponsorTierIds: 'tier_gold' }, 'tier_gold')).toBe(false);
-  });
-});

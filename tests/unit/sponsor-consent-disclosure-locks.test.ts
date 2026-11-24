@@ -1,0 +1,136 @@
+/**
+ * Copyright (c) 2026 Mark R. Hinkle
+ * SPDX-License-Identifier: AGPL-3.0-or-later
+ */
+
+import { beforeEach, describe, expect, it, vi } from "vitest";
+
+const mocks = vi.hoisted(() => ({
+  currentUser: vi.fn(),
+  eventSponsorFindUnique: vi.fn(),
+  registrationFindMany: vi.fn(),
+  consentFindMany: vi.fn(),
+  consentCreate: vi.fn(),
+  auditCreate: vi.fn(),
+  executeRaw: vi.fn(),
+  transaction: vi.fn(),
+  calls: [] as string[],
+}));
+
+vi.mock("@/lib/logger", () => ({
+  createLogger: () => ({ error: vi.fn(), warn: vi.fn(), info: vi.fn(), debug: vi.fn() }),
+}));
+vi.mock("next/cache", () => ({ revalidatePath: vi.fn() }));
+vi.mock("next/headers", () => ({ headers: async () => new Headers() }));
+vi.mock("@/lib/test-mode-server", () => ({ getCurrentUserOrTestIdentity: mocks.currentUser }));
+vi.mock("@/lib/demo-mode-guard", () => ({ assertNotDemoEvent: vi.fn() }));
+vi.mock("@/lib/services/sponsorship", () => ({ sponsorForUser: vi.fn() }));
+
+/** One client shape serves as both the root client and the transaction. */
+const client = vi.hoisted(() => ({}) as Record<string, unknown>);
+vi.mock("@/lib/db", () => ({ prisma: client }));
+
+import { discloseConsenteeAttendeesAction } from "../../src/app/(public)/sponsor/[eventSponsorId]/actions";
+import { captureSponsorConsentAfterRegistration } from "../../src/lib/sponsor-consent-server";
+
+const ACTIVE_GRANT = {
+  id: "consent_1",
+  purpose: "sponsor_data_sharing",
+  attendeeEmail: "ada@example.com",
+  granted: true,
+  withdrawnAt: null,
+  grantedAt: new Date("2026-11-01T00:00:00Z"),
+  createdAt: new Date("2026-11-01T00:00:00Z"),
+};
+
+const lockSql = () =>
+  mocks.executeRaw.mock.calls.map((call) => (call[0] as string[]).join("?"));
+
+beforeEach(() => {
+  vi.clearAllMocks();
+  Object.assign(client, {
+    eventSponsor: { findUnique: mocks.eventSponsorFindUnique },
+    registration: { findMany: mocks.registrationFindMany },
+    attendeeConsent: { findMany: mocks.consentFindMany, create: mocks.consentCreate },
+    auditLog: { create: mocks.auditCreate },
+    $executeRaw: mocks.executeRaw,
+    $transaction: mocks.transaction,
+  });
+  mocks.calls.length = 0;
+  mocks.currentUser.mockResolvedValue({ id: "user_admin", role: "admin" });
+  mocks.eventSponsorFindUnique.mockResolvedValue({
+    id: "es_1",
+    sponsorId: "sp_1",
+    event: { id: "evt_1", slug: "evt" },
+  });
+  mocks.registrationFindMany.mockImplementation(async () => {
+    mocks.calls.push("read registrations");
+    return [{ id: "reg_1", firstName: "Ada", lastName: "L", email: "ada@example.com", organization: null, jobTitle: null }];
+  });
+  mocks.consentFindMany.mockImplementation(async () => {
+    mocks.calls.push("read consent");
+    return [ACTIVE_GRANT];
+  });
+  mocks.consentCreate.mockImplementation(async ({ data }: { data: Record<string, unknown> }) => {
+    mocks.calls.push("write consent");
+    return { id: "consent_2", ...data };
+  });
+  mocks.auditCreate.mockResolvedValue({ id: "audit_1" });
+  mocks.executeRaw.mockImplementation(async () => {
+    mocks.calls.push("lock");
+    return 1;
+  });
+  mocks.transaction.mockImplementation(async (fn: (tx: unknown) => Promise<unknown>) => {
+    mocks.calls.push("begin");
+    return fn(client);
+  });
+});
+
+describe("sponsor consented-attendee export", () => {
+  it("takes the shared consent lock inside a transaction before reading consent", async () => {
+    const result = await discloseConsenteeAttendeesAction("es_1");
+
+    expect(result).toMatchObject({ success: true });
+    expect(mocks.calls.slice(0, 2)).toEqual(["begin", "lock"]);
+    expect(mocks.calls.indexOf("read consent")).toBeGreaterThan(mocks.calls.indexOf("lock"));
+    expect(lockSql()[0]).toMatch(/pg_advisory_xact_lock_shared\(/);
+    expect(mocks.executeRaw.mock.calls[0][1]).toBe("sponsor-consent:evt_1");
+  });
+});
+
+describe("consent recorded at registration", () => {
+  const capture = (granted: boolean) =>
+    captureSponsorConsentAfterRegistration({
+      eventId: "evt_1",
+      eventName: "Example",
+      attendeeEmail: "ada@example.com",
+      clerkUserId: "user_ada",
+      sponsorDataSharingConsent: granted,
+      sourceIp: null,
+    });
+
+  it("takes the exclusive lock when an unchecked box turns an active grant off", async () => {
+    await capture(false);
+
+    expect(mocks.calls).toEqual(["read consent", "begin", "lock", "write consent"]);
+    expect(lockSql()[0]).toMatch(/pg_advisory_xact_lock\(/);
+    expect(lockSql()[0]).not.toMatch(/_shared/);
+  });
+
+  it("records a refusal without the lock when there is no active grant to turn off", async () => {
+    mocks.consentFindMany.mockResolvedValue([]);
+
+    await capture(false);
+
+    expect(mocks.transaction).not.toHaveBeenCalled();
+    expect(mocks.consentCreate).toHaveBeenCalledTimes(1);
+  });
+
+  it("records a grant without the lock", async () => {
+    await capture(true);
+
+    expect(mocks.transaction).not.toHaveBeenCalled();
+    expect(mocks.executeRaw).not.toHaveBeenCalled();
+    expect(mocks.consentCreate).toHaveBeenCalledTimes(1);
+  });
+});

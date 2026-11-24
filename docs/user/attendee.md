@@ -54,11 +54,12 @@ is not confirmed until ConferenceOS shows a successful result.
 ## Sharing your details with sponsors
 
 Sharing your name, email, organization, and title with the event's sponsors is
-optional and off unless you agree to it. If you agree, a sponsor your agreement
-covers who scans your badge at their booth receives those details; the badge
-itself holds only a code. You can stop sharing at any time, including after you
-check in, from `/events/<event-slug>/privacy`. Once you stop, later badge scans
-save nothing about you.
+optional and off unless you agree to it. If you agree, a sponsor who scans your
+badge at their booth receives those details; the badge itself holds only a
+code. Your choice applies to the registration under your own email. You can
+stop sharing at any time, including after you check in, from
+`/events/<event-slug>/privacy`; turn it on there by signing in with the email
+you registered with. Once you stop, later badge scans save nothing about you.
 
 ## Use the schedule
 

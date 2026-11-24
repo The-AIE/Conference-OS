@@ -12,7 +12,10 @@
  * that only exist as live Prisma calls, mocked here.
  */
 
+import { createHash } from "node:crypto";
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
+
+const sha256 = (value: string) => createHash("sha256").update(value, "utf8").digest("hex");
 
 const mocks = vi.hoisted(() => ({
   eventSponsorFindFirst: vi.fn(),
@@ -728,7 +731,7 @@ describe("captureBoothLead — badge scan (QR is an opaque pointer)", () => {
   function primeAuthorizedToken() {
     mocks.boothStaffTokenFindUnique.mockResolvedValue(baseTokenRow());
     mocks.boothStaffTokenUpdateMany.mockResolvedValue({ count: 1 });
-    mocks.eventSponsorFindFirst.mockResolvedValue({ eventId: "event_1", tierId: "tier_gold" });
+    mocks.eventSponsorFindFirst.mockResolvedValue({ eventId: "event_1" });
     mocks.txExecuteRaw.mockResolvedValue(1);
   }
 
@@ -764,7 +767,7 @@ describe("captureBoothLead — badge scan (QR is an opaque pointer)", () => {
     });
     expect(mocks.eventSponsorFindFirst).toHaveBeenCalledWith({
       where: { id: "sponsor_1" },
-      select: { eventId: true, tierId: true },
+      select: { eventId: true },
     });
     expect(mocks.registrationFindFirst).toHaveBeenCalledWith(
       expect.objectContaining({
@@ -923,6 +926,8 @@ describe("captureBoothLead — badge scan (QR is an opaque pointer)", () => {
       where: {
         action: "sponsor_attendee.booth_scan_disclose",
         entityType: "Registration",
+        // Narrowed to the scanned registration.
+        entityId: "reg_1",
         diff: { path: ["leadId"], equals: "lead_earlier" },
       },
       select: { entityId: true, diff: true },
@@ -1180,7 +1185,7 @@ describe("captureBoothLead — badge scan (QR is an opaque pointer)", () => {
     primeReplayOf({ id: "lead_badge", firstName: "Ada", lastName: "Lovelace", email: "ada@example.com" });
     mocks.auditLogFindFirst.mockResolvedValue({
       entityId: "reg_1",
-      diff: { leadId: "lead_badge", holderUserId: "user_attendee" },
+      diff: { leadId: "lead_badge", holderUserId: "user_attendee", badgeCodeHash: sha256(BADGE_CODE) },
     });
 
     const result = await scan();
@@ -1192,6 +1197,55 @@ describe("captureBoothLead — badge scan (QR is an opaque pointer)", () => {
     });
     expect(JSON.stringify(result)).not.toMatch(/Ada|Lovelace|example\.com/i);
     expect(mocks.leadCreate).not.toHaveBeenCalled();
+  });
+
+  it("answers 'not saved' when a reused key's earlier scan was a different badge", async () => {
+    // A device reused a key for a second scan whose code resolves to nothing.
+    primeAuthorizedToken();
+    mocks.registrationFindFirst.mockResolvedValue(null);
+    primeReplayOf({ id: "lead_badge", firstName: "Ada", lastName: "Lovelace", email: "ada@example.com" });
+    mocks.auditLogFindFirst.mockResolvedValue({
+      entityId: "reg_1",
+      diff: { leadId: "lead_badge", badgeCodeHash: sha256("some-other-badge-code") },
+    });
+
+    await expect(scan()).resolves.toEqual({ ok: false, consentRequired: true, error: BADGE_CONSENT_REQUIRED });
+  });
+
+  it("checks consent for the badge holder's own email only, never a Clerk id the registration shares", async () => {
+    // A buyer who registered this colleague stamped it with the buyer's id;
+    // the buyer's own grant must not cover the colleague.
+    primeAuthorizedToken();
+    primeRegistration({ ...REGISTRATION, clerkUserId: "user_buyer" });
+    mocks.attendeeConsentFindMany.mockResolvedValue([]);
+    mocks.leadFindUnique.mockResolvedValue(null);
+    mocks.auditLogFindFirst.mockResolvedValue(null);
+
+    await scan();
+
+    expect(mocks.attendeeConsentFindMany).toHaveBeenCalledWith(
+      expect.objectContaining({
+        where: expect.objectContaining({ OR: [{ attendeeEmail: "ada@example.com" }] }),
+      })
+    );
+  });
+
+  it("records a hash of the scanned code in the disclosure audit, never the code", async () => {
+    primeAuthorizedToken();
+    primeRegistration(REGISTRATION);
+    mocks.attendeeConsentFindMany.mockResolvedValue([ACTIVE_CONSENT]);
+    mocks.leadCreate.mockImplementation(async ({ data }: { data: Record<string, unknown> }) => ({
+      id: "lead_badge",
+      capturedAt: NOW,
+      ...data,
+    }));
+    mocks.auditLogCreate.mockResolvedValue({ id: "audit_1" });
+
+    await scan();
+
+    const diff = mocks.auditLogCreate.mock.calls[0][0].data.diff;
+    expect(diff.badgeCodeHash).toBe(sha256(BADGE_CODE));
+    expect(JSON.stringify(diff)).not.toContain(BADGE_CODE);
   });
 
   it("still answers 'not saved' for an unknown code reusing a manual entry's key", async () => {
@@ -1216,61 +1270,6 @@ describe("captureBoothLead — badge scan (QR is an opaque pointer)", () => {
     });
 
     await expect(scan()).resolves.toEqual({ ok: false, status: 409, error: BADGE_CAPTURE_RETRY });
-  });
-
-  it("shares nothing with a sponsor whose tier the grant's scope doesn't cover", async () => {
-    primeAuthorizedToken();
-    primeRegistration(REGISTRATION);
-    mocks.attendeeConsentFindMany.mockResolvedValue([
-      { ...ACTIVE_CONSENT, scope: { sponsorTierIds: ["tier_platinum"] } },
-    ]);
-    // No earlier capture to fall back to.
-    mocks.leadFindUnique.mockResolvedValue(null);
-    mocks.auditLogFindFirst.mockResolvedValue(null);
-
-    const result = await scan();
-
-    expect(result).toEqual({ ok: false, consentRequired: true, error: BADGE_CONSENT_REQUIRED });
-    expect(mocks.leadCreate).not.toHaveBeenCalled();
-    expect(mocks.auditLogCreate).not.toHaveBeenCalled();
-  });
-
-  it("shares with a sponsor whose tier the grant's scope lists", async () => {
-    primeAuthorizedToken();
-    primeRegistration(REGISTRATION);
-    mocks.attendeeConsentFindMany.mockResolvedValue([
-      { ...ACTIVE_CONSENT, scope: { sponsorTierIds: ["tier_platinum", "tier_gold"] } },
-    ]);
-    mocks.leadCreate.mockImplementation(async ({ data }: { data: Record<string, unknown> }) => ({
-      id: "lead_badge",
-      capturedAt: NOW,
-      ...data,
-    }));
-    mocks.auditLogCreate.mockResolvedValue({ id: "audit_1" });
-
-    const result = await scan();
-
-    expect(result).toMatchObject({ ok: true, created: true, lead: { email: "ada@example.com" } });
-    expect(mocks.auditLogCreate).toHaveBeenCalledTimes(1);
-  });
-
-  it("returns no contact details on a replay once the grant's scope no longer covers the sponsor", async () => {
-    // The replay reads the latest grant, which now names other tiers only.
-    primeAuthorizedToken();
-    primeRegistration(REGISTRATION);
-    mocks.attendeeConsentFindMany
-      .mockResolvedValueOnce([ACTIVE_CONSENT])
-      .mockResolvedValueOnce([{ ...ACTIVE_CONSENT, id: "consent_2", scope: { sponsorTierIds: ["tier_platinum"] } }]);
-    primeReplayOf({ id: "lead_badge", firstName: "Ada", lastName: "Lovelace", email: "ada@example.com" });
-    mocks.auditLogFindFirst.mockResolvedValue({
-      entityId: "reg_1",
-      diff: { leadId: "lead_badge", holderUserId: "user_attendee" },
-    });
-
-    const result = await scan();
-
-    expect(result).toMatchObject({ ok: true, created: false, lead: { id: "lead_badge", email: null } });
-    expect(JSON.stringify(result)).not.toMatch(/Ada|Lovelace|example\.com/i);
   });
 
   it("treats a supplied but empty badge code as invalid, never as manual entry", async () => {

@@ -66,19 +66,17 @@ by the portal.
 ## Leads and attendee consent
 
 Sponsor access is not blanket permission to access or market to attendees.
-Only attendees who explicitly consented to sponsor data sharing, in an
-agreement that covers your sponsorship level, may appear in a consented list.
-Withdrawn consent must be honored immediately, and downloads are
-audit-relevant.
+Only attendees who explicitly consented to sponsor data sharing may appear in a
+consented list. Withdrawn consent must be honored immediately, and downloads
+are audit-relevant.
 
 Scanning an attendee's badge at your booth works the same way. The badge QR
 holds only a code, never a name or email. A scan saves a lead with the
 attendee's name, email, organization, and title only if that attendee has
-agreed to share their details with sponsors, and their agreement covers your
-sponsorship level. An attendee who agreed before your level was added to the
-event hasn't agreed to share with you yet. Otherwise the device shows "Not
-saved" and you get nothing about them. You get the same answer for a code that
-matches no attendee. If a scan is retried after the attendee stopped sharing,
+agreed to share their details with the event's sponsors. Otherwise the device
+shows "Not saved" and you get nothing about them. You get the same answer for
+a code that matches no attendee. If a scan is retried after the attendee
+stopped sharing,
 the device confirms it was saved earlier but shows no details. If the device
 asks you to scan again, the ticket changed while the scan was saving, for
 example because it was transferred to someone else.

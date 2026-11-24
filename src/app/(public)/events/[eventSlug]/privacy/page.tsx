@@ -14,6 +14,7 @@ import {
   getSponsorConsentStatus,
   SPONSOR_CONSENT_VERSION,
 } from '@/lib/sponsor-consent';
+import { findOwnRegistrationForConsent } from '@/lib/sponsor-consent-server';
 import { PrivacyControls } from './privacy-controls';
 
 interface PrivacyPageProps {
@@ -44,32 +45,20 @@ export default async function EventPrivacyPage({ params }: PrivacyPageProps) {
   });
   if (!event) notFound();
 
-  const registration = await prisma.registration.findFirst({
-    where: {
-      eventId: event.id,
-      OR: [
-        { clerkUserId: user.id },
-        ...(user.email
-          ? [{ email: { equals: user.email, mode: 'insensitive' as const } }]
-          : []),
-      ],
-    },
-    orderBy: { createdAt: 'desc' },
-    select: {
-      id: true,
-      email: true,
-      clerkUserId: true,
-      firstName: true,
-      status: true,
-    },
+  // Same rule as the actions: the registration under the signed-in email
+  // first; one linked only to the account is shown so it can be turned off.
+  const found = await findOwnRegistrationForConsent({
+    eventId: event.id,
+    user,
+    allowAccountMatch: true,
   });
+  const registration = found?.registration ?? null;
 
   const consentText = buildSponsorConsentText(event.name);
   const status = registration
     ? await getSponsorConsentStatus(prisma, {
         eventId: event.id,
         attendeeEmail: registration.email,
-        clerkUserId: registration.clerkUserId ?? user.id,
       })
     : { active: false, latest: null, status: 'none' as const };
 

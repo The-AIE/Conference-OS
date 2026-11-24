@@ -17,6 +17,7 @@ const mocks = vi.hoisted(() => ({
   txConsentUpdateMany: vi.fn(),
   txExecuteRaw: vi.fn(),
   transaction: vi.fn(),
+  queryRaw: vi.fn(),
 }));
 
 vi.mock("@/lib/auth", () => ({ getCurrentUser: mocks.getCurrentUser }));
@@ -24,7 +25,10 @@ vi.mock("next/cache", () => ({ revalidatePath: vi.fn() }));
 vi.mock("@/lib/logger", () => ({
   createLogger: () => ({ error: vi.fn(), warn: vi.fn(), info: vi.fn(), debug: vi.fn() }),
 }));
-vi.mock("@/lib/sponsor-consent-server", () => ({
+// The real registration resolver (findOwnRegistrationForConsent) runs; only
+// the request-bound helpers are stubbed.
+vi.mock("@/lib/sponsor-consent-server", async (importOriginal) => ({
+  ...(await importOriginal<Record<string, unknown>>()),
   loadEventSponsorTierScope: vi.fn(),
   resolveConsentSourceIp: vi.fn(),
 }));
@@ -39,6 +43,8 @@ vi.mock("@/lib/db", () => ({
     },
     auditLog: { create: mocks.rootAuditLogCreate },
     $transaction: mocks.transaction,
+    // findIdsByEmail's literal email match.
+    $queryRaw: mocks.queryRaw,
   },
 }));
 
@@ -67,6 +73,8 @@ beforeEach(() => {
     firstName: "Ada",
     lastName: "Lovelace",
   });
+  // A registration under the signed-in email exists.
+  mocks.queryRaw.mockResolvedValue([{ id: "reg_1" }]);
   mocks.rootConsentFindMany.mockResolvedValue([ACTIVE]);
   mocks.txConsentFindMany.mockResolvedValue([{ id: "consent_1" }]);
   mocks.txConsentUpdateMany.mockResolvedValue({ count: 1 });
@@ -122,9 +130,7 @@ describe("withdrawSponsorDataSharingAction", () => {
     expect(result).toEqual({ success: true });
     expect(mocks.registrationFindFirst).toHaveBeenCalledWith(
       expect.objectContaining({
-        where: expect.objectContaining({
-          status: { in: ["CONFIRMED", "PENDING", "GROUP_RESERVED", "CHECKED_IN"] },
-        }),
+        where: { id: { in: ["reg_1"] }, status: { in: ["CONFIRMED", "PENDING", "GROUP_RESERVED", "CHECKED_IN"] } },
       })
     );
   });
@@ -138,11 +144,77 @@ describe("withdrawSponsorDataSharingAction", () => {
     expect(result).toEqual({ success: true });
     expect(mocks.registrationFindFirst).toHaveBeenCalledWith(
       expect.objectContaining({
-        where: expect.objectContaining({
-          status: { in: ["CONFIRMED", "PENDING", "GROUP_RESERVED", "CHECKED_IN"] },
-        }),
+        where: { id: { in: ["reg_1"] }, status: { in: ["CONFIRMED", "PENDING", "GROUP_RESERVED", "CHECKED_IN"] } },
       })
     );
     expect(mocks.rootConsentCreate).toHaveBeenCalledTimes(1);
+  });
+
+  it("won't turn sharing on for a registration linked to the account but under someone else's email", async () => {
+    // A buyer who registered a colleague: no registration under the buyer's
+    // email, one under the colleague's stamped with the buyer's account.
+    mocks.queryRaw.mockResolvedValue([]);
+    mocks.registrationFindFirst.mockResolvedValue({
+      id: "reg_colleague",
+      email: "colleague@example.com",
+      clerkUserId: "user_ada",
+      firstName: "Col",
+      lastName: "League",
+    });
+
+    const result = await grantSponsorDataSharingAction("example");
+
+    expect(result.success).toBe(false);
+    expect(result.error).toMatch(/under the email you signed in with/);
+    expect(mocks.registrationFindFirst).not.toHaveBeenCalled();
+    expect(mocks.rootConsentCreate).not.toHaveBeenCalled();
+  });
+
+  it("records the acting account on a grant, not another account id on the registration", async () => {
+    mocks.registrationFindFirst.mockResolvedValue({
+      id: "reg_1",
+      email: "ada@example.com",
+      clerkUserId: "user_buyer",
+      firstName: "Ada",
+      lastName: "Lovelace",
+    });
+    mocks.rootConsentCreate.mockResolvedValue({ id: "consent_2" });
+    mocks.rootAuditLogCreate.mockResolvedValue({ id: "audit_1" });
+
+    await grantSponsorDataSharingAction("example");
+
+    expect(mocks.rootConsentCreate.mock.calls[0][0].data).toMatchObject({
+      attendeeEmail: "ada@example.com",
+      clerkUserId: "user_ada",
+    });
+  });
+
+  it("withdraws for the acting account, so a colleague's withdrawal can't reach the buyer's grant", async () => {
+    // The colleague signs in; their registration carries the buyer's id.
+    mocks.getCurrentUser.mockResolvedValue({ id: "user_colleague", email: "colleague@example.com" });
+    mocks.registrationFindFirst.mockResolvedValue({
+      id: "reg_1",
+      email: "colleague@example.com",
+      clerkUserId: "user_buyer",
+      firstName: "Col",
+      lastName: "League",
+    });
+
+    await withdrawSponsorDataSharingAction("example");
+
+    const where = mocks.txConsentFindMany.mock.calls[0][0].where;
+    expect(JSON.stringify(where)).not.toMatch(/user_buyer/);
+    expect(JSON.stringify(where)).toMatch(/user_colleague/);
+  });
+
+  it("lets someone turn sharing off for a registration linked only to their account", async () => {
+    mocks.queryRaw.mockResolvedValue([]);
+
+    const result = await withdrawSponsorDataSharingAction("example");
+
+    expect(result).toEqual({ success: true });
+    expect(mocks.registrationFindFirst).toHaveBeenCalledWith(
+      expect.objectContaining({ where: expect.objectContaining({ clerkUserId: "user_ada" }) })
+    );
   });
 });

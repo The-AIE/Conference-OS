@@ -223,21 +223,21 @@ function sponsorConsentLockKey(eventId: string): string {
 }
 
 /**
- * Taken by anything that reads consent and then discloses on it (a booth
- * badge capture or its replay). The lock is SHARED: disclosures in one event
- * run side by side and never wait on each other, only on a withdrawal.
+ * Taken SHARED by every path that reads consent and then discloses on it: a
+ * booth badge capture, its replay, and the sponsor portal's consented-attendee
+ * export. Disclosures in one event run side by side and wait only on a change
+ * that turns consent off.
  *
- * Paired with lockSponsorConsentForWithdrawal, which is EXCLUSIVE on the same
- * per-event key. A withdrawal that commits first makes the disclosure wait
- * and then read the withdrawn row; a disclosure that started first commits
- * before the withdrawal reads. PostgreSQL queues a new shared request behind
- * a waiting exclusive one, so a busy expo hall can't starve a withdrawal.
+ * Paired with lockSponsorConsentForWithdrawal, EXCLUSIVE on the same per-event
+ * key, which every path that turns consent off takes: a withdrawal on the
+ * privacy page, and a refusal recorded at re-registration while a grant is
+ * active. A change that commits first makes the disclosure wait and then read
+ * it; a disclosure that started first commits before the change reads.
+ * PostgreSQL queues a new shared request behind a waiting exclusive one, so a
+ * busy expo hall can't starve a withdrawal.
  *
- * The key is per event, not per attendee. Consent rows match by email OR
- * Clerk id, and a disclosure and a withdrawal can reach the same row through
- * different identifiers (an older registration with no Clerk id, an address
- * changed since the grant). Any per-person key set can miss that overlap; one
- * key per event can't.
+ * The key is per event, not per attendee, so no pair of identifiers can slip
+ * past each other.
  */
 export async function lockSponsorConsentForDisclosure(
   tx: Pick<Prisma.TransactionClient, '$executeRaw'>,
@@ -248,8 +248,8 @@ export async function lockSponsorConsentForDisclosure(
 }
 
 /**
- * Taken by a consent withdrawal before it writes. EXCLUSIVE on the per-event
- * key that disclosures share; see lockSponsorConsentForDisclosure.
+ * Taken by anything that turns consent off, before it writes. EXCLUSIVE on the
+ * per-event key that disclosures share; see lockSponsorConsentForDisclosure.
  */
 export async function lockSponsorConsentForWithdrawal(
   tx: Pick<Prisma.TransactionClient, '$executeRaw'>,
@@ -257,23 +257,6 @@ export async function lockSponsorConsentForWithdrawal(
 ): Promise<void> {
   const key = sponsorConsentLockKey(eventId);
   await tx.$executeRaw`SELECT pg_advisory_xact_lock(hashtextextended(${key}, 0))`;
-}
-
-/**
- * True when a grant's recorded scope covers a sponsor in `tierId` (every
- * EventSponsor has a tier). The scope lists the sponsor tiers the grant was
- * given for, or 'all'. A row with no scope, or a scope with no tier list,
- * predates tier scoping and was given for "the event's sponsors", which reads
- * as 'all'. A malformed scope covers nobody.
- */
-export function consentScopeCoversTier(scope: unknown, tierId: string): boolean {
-  if (scope === null || scope === undefined) return true;
-  if (typeof scope !== 'object' || Array.isArray(scope)) return false;
-  if (!('sponsorTierIds' in scope)) return true;
-  const tiers = (scope as { sponsorTierIds?: unknown }).sponsorTierIds;
-  if (tiers === 'all') return true;
-  if (!Array.isArray(tiers)) return false;
-  return tiers.includes(tierId);
 }
 
 export type WithdrawSponsorConsentInput = {
@@ -357,38 +340,12 @@ export async function getSponsorConsentStatus(
 }
 
 /**
- * Consent status for disclosure to one sponsor: active only when the latest
- * grant is active AND its recorded scope covers the sponsor's tier.
- */
-export async function getSponsorConsentStatusForTier(
-  db: Pick<SponsorConsentDb, 'attendeeConsent'>,
-  opts: {
-    eventId: string;
-    attendeeEmail: string;
-    clerkUserId?: string | null;
-    sponsorTierId: string;
-  }
-): Promise<{ active: boolean; status: 'granted' | 'refused' | 'withdrawn' | 'none' | 'out_of_scope' }> {
-  const current = await getSponsorConsentStatus(db, opts);
-  if (!current.active) return { active: false, status: current.status };
-  const scope = (current.latest as { scope?: unknown } | null)?.scope;
-  return consentScopeCoversTier(scope, opts.sponsorTierId)
-    ? { active: true, status: 'granted' }
-    : { active: false, status: 'out_of_scope' };
-}
-
-/**
  * Set of normalized emails that currently have active sponsor-sharing consent
  * for the event. Used to gate disclosure lists.
  */
 export async function loadActiveConsentEmailSet(
   db: Pick<SponsorConsentDb, 'attendeeConsent'>,
-  eventId: string,
-  /**
-   * Pass the receiving sponsor's tier to keep only grants whose recorded
-   * scope covers it. Omit only for counts that disclose nothing.
-   */
-  opts?: { sponsorTierId: string }
+  eventId: string
 ): Promise<Set<string>> {
   const rows = await db.attendeeConsent.findMany({
     where: {
@@ -402,7 +359,6 @@ export async function loadActiveConsentEmailSet(
       grantedAt: true,
       createdAt: true,
       purpose: true,
-      scope: true,
     },
     orderBy: { grantedAt: 'desc' },
   });
@@ -422,9 +378,7 @@ export async function loadActiveConsentEmailSet(
 
   const active = new Set<string>();
   for (const [email, row] of byEmail) {
-    if (!isActiveSponsorConsent(row)) continue;
-    if (opts && !consentScopeCoversTier(row.scope, opts.sponsorTierId)) continue;
-    active.add(email);
+    if (isActiveSponsorConsent(row)) active.add(email);
   }
   return active;
 }
@@ -458,12 +412,6 @@ export type DiscloseSponsorAttendeesInput = {
   /** Optional sponsor context for the audit trail. */
   eventSponsorId?: string | null;
   sponsorId?: string | null;
-  /**
-   * The receiving sponsor's tier. Only grants whose recorded scope covers it
-   * are disclosed (see consentScopeCoversTier). Required so no caller can
-   * skip the check by leaving it out.
-   */
-  sponsorTierId: string;
   sourceIp?: string | null;
   /**
    * When provided, only these registration statuses are eligible
@@ -524,7 +472,6 @@ export async function discloseConsenteeAttendees(
         grantedAt: true,
         createdAt: true,
         purpose: true,
-        scope: true,
       },
       orderBy: { grantedAt: 'desc' },
     }),
@@ -548,7 +495,6 @@ export async function discloseConsenteeAttendees(
     const email = normalizeConsentEmail(reg.email);
     const consent = latestByEmail.get(email);
     if (!consent || !isActiveSponsorConsent(consent)) continue;
-    if (!consentScopeCoversTier(consent.scope, input.sponsorTierId)) continue;
     attendees.push({
       registrationId: reg.id,
       firstName: reg.firstName,
@@ -573,7 +519,6 @@ export async function discloseConsenteeAttendees(
         purpose: SPONSOR_DATA_SHARING_PURPOSE,
         eventSponsorId: input.eventSponsorId ?? null,
         sponsorId: input.sponsorId ?? null,
-        sponsorTierId: input.sponsorTierId,
         disclosedAt: disclosedAt.toISOString(),
         attendeeCount: attendees.length,
         excludedCount,

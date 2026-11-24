@@ -18,6 +18,7 @@ import {
   withdrawSponsorDataSharingConsent,
 } from '@/lib/sponsor-consent';
 import {
+  findOwnRegistrationForConsent,
   loadEventSponsorTierScope,
   resolveConsentSourceIp,
 } from '@/lib/sponsor-consent-server';
@@ -26,7 +27,6 @@ const log = createLogger("eventslug-privacy-actions");
 
 type ActionResult = { success: boolean; error?: string };
 
-/** Registrations that can grant sponsor-sharing consent. */
 /**
  * Registrations whose holder can manage sponsor sharing. CHECKED_IN is
  * included for both granting and withdrawing: a checked-in badge is the one
@@ -35,7 +35,12 @@ type ActionResult = { success: boolean; error?: string };
  */
 const SUBJECT_STATUSES = ['CONFIRMED', 'PENDING', 'GROUP_RESERVED', 'CHECKED_IN'] as const;
 
-async function resolveSubjectForEvent(eventSlug: string) {
+/**
+ * The signed-in person, the event, and their own registration. Turning sharing
+ * on requires a registration under their sign-in email; turning it off also
+ * accepts one linked to their account (see findOwnRegistrationForConsent).
+ */
+async function resolveSubjectForEvent(eventSlug: string, purpose: 'grant' | 'withdraw') {
   const user = await getCurrentUser();
   if (!user) {
     return { error: 'Sign in to manage your privacy choices.' as const };
@@ -49,35 +54,22 @@ async function resolveSubjectForEvent(eventSlug: string) {
     return { error: 'Event not found.' as const };
   }
 
-  const registration = await prisma.registration.findFirst({
-    where: {
-      eventId: event.id,
-      OR: [
-        { clerkUserId: user.id },
-        ...(user.email
-          ? [{ email: { equals: user.email, mode: 'insensitive' as const } }]
-          : []),
-      ],
-      status: { in: [...SUBJECT_STATUSES] },
-    },
-    orderBy: { createdAt: 'desc' },
-    select: {
-      id: true,
-      email: true,
-      clerkUserId: true,
-      firstName: true,
-      lastName: true,
-    },
+  const found = await findOwnRegistrationForConsent({
+    eventId: event.id,
+    user,
+    statuses: SUBJECT_STATUSES,
+    allowAccountMatch: purpose === 'withdraw',
   });
-
-  if (!registration) {
+  if (!found) {
     return {
       error:
-        'No registration found for this event under your account. Register first, then manage consent here.' as const,
+        purpose === 'grant'
+          ? 'Sharing can only be turned on for a registration under the email you signed in with. Sign in with the email you registered with, or register first.'
+          : 'No registration found for this event under your account. Register first, then manage consent here.',
     };
   }
 
-  return { user, event, registration };
+  return { user, event, registration: found.registration };
 }
 
 /**
@@ -88,7 +80,7 @@ export async function grantSponsorDataSharingAction(
   eventSlug: string
 ): Promise<ActionResult> {
   try {
-    const resolved = await resolveSubjectForEvent(eventSlug);
+    const resolved = await resolveSubjectForEvent(eventSlug, 'grant');
     if ('error' in resolved) return { success: false, error: resolved.error };
 
     const { user, event, registration } = resolved;
@@ -99,7 +91,9 @@ export async function grantSponsorDataSharingAction(
     await recordSponsorDataSharingConsent(prisma, {
       eventId: event.id,
       attendeeEmail: registration.email,
-      clerkUserId: registration.clerkUserId ?? user.id,
+      // The account that made this choice, never another id on the row (a
+      // buyer's, for a colleague's registration).
+      clerkUserId: user.id,
       granted: true,
       consentText,
       consentVersion: SPONSOR_CONSENT_VERSION,
@@ -127,14 +121,15 @@ export async function withdrawSponsorDataSharingAction(
   eventSlug: string
 ): Promise<ActionResult> {
   try {
-    const resolved = await resolveSubjectForEvent(eventSlug);
+    const resolved = await resolveSubjectForEvent(eventSlug, 'withdraw');
     if ('error' in resolved) return { success: false, error: resolved.error };
 
     const { user, event, registration } = resolved;
+    // Disclosure follows the registration's email, so that's what decides
+    // whether there is anything to withdraw.
     const status = await getSponsorConsentStatus(prisma, {
       eventId: event.id,
       attendeeEmail: registration.email,
-      clerkUserId: registration.clerkUserId ?? user.id,
     });
 
     if (!status.active) {
@@ -150,7 +145,7 @@ export async function withdrawSponsorDataSharingAction(
     const subject = {
       eventId: event.id,
       attendeeEmail: registration.email,
-      clerkUserId: registration.clerkUserId ?? user.id,
+      clerkUserId: user.id,
     };
     await prisma.$transaction(
       async (tx) => {

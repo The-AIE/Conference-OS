@@ -38,7 +38,6 @@ import {
   hashBoothStaffToken,
   isBoothStaffTokenShape,
 } from "@/lib/booth-staff-tokens";
-import { prisma } from "@/lib/db";
 import { createLogger } from "@/lib/logger";
 import {
   checkRateLimit,
@@ -82,13 +81,14 @@ function extractRawToken(request: NextRequest): string | null {
 }
 
 /**
- * Which error a request gets when several things are wrong, in order. The
- * first two need no database or rate-limit read.
+ * Which error a request gets when several things are wrong, in order. None of
+ * the first three reads the database.
  * 1. 401: no booth token, or one that isn't token-shaped.
- * 2. 400 for unparseable JSON, 422 when a field fails validation (the
+ * 2. 429: this token is over its scan rate. Every request counts, malformed
+ *    ones included, so a stuck device is throttled like any other.
+ * 3. 400 for unparseable JSON, 422 when a field fails validation (the
  *    message names the field), including a badge code without a badge
  *    code's shape.
- * 3. 429: this token is over its scan rate.
  * 4. 401: a well-formed token that is unknown, expired, or revoked
  *    (captureBoothLead decides this).
  */
@@ -99,61 +99,50 @@ export async function POST(request: NextRequest) {
       return errorResponse("ERR_AUTH_001", { message: BOOTH_AUTH_FAILURE.error });
     }
 
-    // Validate the body before any database or rate-limit read, so a
-    // malformed badge code (a vCard, an email address) never reaches one. No
-    // message override: a schema failure names its field (badgeCode is the
-    // only field validated here); unparseable JSON has its own response.
+    /**
+     * Per-token ceiling: 30 requests / 60s (see BOOTH_LEAD_CAPTURE_RATE_LIMIT),
+     * keyed by the token's hash, so no database read is needed to count a
+     * request and legitimate booth devices behind shared conference wifi NAT
+     * are not blocked by unrelated peers on the same public IP. An unknown
+     * token is still counted, and still gets 401 from captureBoothLead.
+     */
+    const tokenHash = hashBoothStaffToken(rawToken);
+    const tokenRef = tokenHash.slice(0, 12);
+    const rl = await checkRateLimit({
+      bucket: "booth:lead-capture",
+      key: `token:${tokenHash}`,
+      limit: BOOTH_LEAD_CAPTURE_RATE_LIMIT,
+      windowMs: BOOTH_LEAD_CAPTURE_RATE_WINDOW_MS,
+      failOpenOnBackendError: false,
+    });
+    if (!rl.allowed) {
+      log.warn("booth_lead_capture_rate_anomaly", {
+        code: "BOOTH_CAPTURE_RATE_LIMIT",
+        tokenRef,
+        limit: rl.limit,
+        remaining: rl.remaining,
+      });
+      return rateLimitResponse(rl, "Too many scans for this booth token. Try again shortly.");
+    }
+    // Threshold anomaly signal (still allowed): sustained high scan rate.
+    const hitsUsed = rl.limit - rl.remaining;
+    if (hitsUsed >= BOOTH_LEAD_CAPTURE_ANOMALY_THRESHOLD) {
+      log.warn("booth_lead_capture_rate_anomaly", {
+        code: "BOOTH_CAPTURE_RATE_ANOMALY",
+        tokenRef,
+        hitsUsed,
+        threshold: BOOTH_LEAD_CAPTURE_ANOMALY_THRESHOLD,
+        limit: rl.limit,
+      });
+    }
+
+    // Validate the body before any database read, so a malformed badge code
+    // (a vCard, an email address) never reaches one. No message override: a
+    // schema failure names its field (badgeCode is the only field validated
+    // here); unparseable JSON has its own response.
     const parsed = await parseBody(boothLeadBodySchema, request);
     if (parsed instanceof Response) return parsed;
     const record = parsed;
-
-  // Resolve token id for rate-limit key without treating missing tokens as
-  // a separate error path (still 401 later if invalid).
-  const tokenHash = hashBoothStaffToken(rawToken);
-  const tokenMeta = await prisma.boothStaffToken.findUnique({
-    where: { tokenHash },
-    select: { id: true },
-  });
-  const rateKey = tokenMeta?.id ?? `unknown:${tokenHash.slice(0, 16)}`;
-
-  /**
-   * Per-token ceiling: 30 requests / 60s (see BOOTH_LEAD_CAPTURE_RATE_LIMIT).
-   * Keyed by token id so legitimate booth devices behind shared conference
-   * wifi NAT are not blocked by unrelated peers on the same public IP.
-   */
-  const rl = await checkRateLimit({
-    bucket: "booth:lead-capture",
-    key: rateKey,
-    limit: BOOTH_LEAD_CAPTURE_RATE_LIMIT,
-    windowMs: BOOTH_LEAD_CAPTURE_RATE_WINDOW_MS,
-    failOpenOnBackendError: false,
-  });
-
-  if (!rl.allowed) {
-    log.warn("booth_lead_capture_rate_anomaly", {
-      code: "BOOTH_CAPTURE_RATE_LIMIT",
-      tokenId: tokenMeta?.id,
-      limit: rl.limit,
-      remaining: rl.remaining,
-    });
-    return rateLimitResponse(
-      rl,
-      "Too many scans for this booth token. Try again shortly."
-    );
-  }
-
-  // Threshold anomaly signal (still allowed): sustained high scan rate.
-  const hitsUsed = rl.limit - rl.remaining;
-  if (hitsUsed >= BOOTH_LEAD_CAPTURE_ANOMALY_THRESHOLD) {
-    log.warn("booth_lead_capture_rate_anomaly", {
-      code: "BOOTH_CAPTURE_RATE_ANOMALY",
-      tokenId: tokenMeta?.id,
-      hitsUsed,
-      threshold: BOOTH_LEAD_CAPTURE_ANOMALY_THRESHOLD,
-      limit: rl.limit,
-    });
-  }
-
 
     // Finding 1: reject ciphertext-shaped contact fields at the HTTP
     // boundary so they never reach seal/open (defense in depth).
@@ -168,36 +157,31 @@ export async function POST(request: NextRequest) {
     }
 
     const deviceFingerprint =
-    (typeof record.deviceFingerprint === "string"
-      ? record.deviceFingerprint
-      : null) ||
-    request.headers.get("x-device-fingerprint")?.trim() ||
-    "";
-  const idempotencyKey =
-    typeof record.idempotencyKey === "string" ? record.idempotencyKey : "";
+      (typeof record.deviceFingerprint === "string" ? record.deviceFingerprint : null) ||
+      request.headers.get("x-device-fingerprint")?.trim() ||
+      "";
+    const idempotencyKey = typeof record.idempotencyKey === "string" ? record.idempotencyKey : "";
 
-  let capturedAt: Date | null = null;
-  if (typeof record.capturedAt === "string" && record.capturedAt.trim()) {
-    const d = new Date(record.capturedAt);
-    if (!Number.isNaN(d.getTime())) capturedAt = d;
-  }
+    let capturedAt: Date | null = null;
+    if (typeof record.capturedAt === "string" && record.capturedAt.trim()) {
+      const d = new Date(record.capturedAt);
+      if (!Number.isNaN(d.getTime())) capturedAt = d;
+    }
 
-  const result = await captureBoothLead({
-    rawToken,
-    deviceFingerprint,
-    idempotencyKey,
-    capturedAt,
-    badgeCode: record.badgeCode ?? null,
-    contact: {
-      firstName:
-        typeof record.firstName === "string" ? record.firstName : null,
-      lastName: typeof record.lastName === "string" ? record.lastName : null,
-      email: typeof record.email === "string" ? record.email : null,
-      companyName:
-        typeof record.companyName === "string" ? record.companyName : null,
-      jobTitle: typeof record.jobTitle === "string" ? record.jobTitle : null,
-    },
-  });
+    const result = await captureBoothLead({
+      rawToken,
+      deviceFingerprint,
+      idempotencyKey,
+      capturedAt,
+      badgeCode: record.badgeCode ?? null,
+      contact: {
+        firstName: typeof record.firstName === "string" ? record.firstName : null,
+        lastName: typeof record.lastName === "string" ? record.lastName : null,
+        email: typeof record.email === "string" ? record.email : null,
+        companyName: typeof record.companyName === "string" ? record.companyName : null,
+        jobTitle: typeof record.jobTitle === "string" ? record.jobTitle : null,
+      },
+    });
 
     if (!result.ok && result.consentRequired) {
       // Badge scan without sponsor-sharing consent: nothing stored, nothing
