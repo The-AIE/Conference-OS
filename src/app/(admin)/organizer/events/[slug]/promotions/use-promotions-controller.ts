@@ -57,7 +57,7 @@ export function usePromotionsController({
   adsToggles: initialAdsToggles,
   assetSets: initialSets,
   linkedInState: initialLinkedInState,
-  linkedInCampaigns: initialCampaigns = NO_LINKEDIN_CAMPAIGNS,
+  linkedInCampaigns: initialLinkedInCampaigns = NO_LINKEDIN_CAMPAIGNS,
   linkedInFlash,
   linkedInMessage,
   metaState: initialMetaState,
@@ -75,7 +75,7 @@ export function usePromotionsController({
   const [assetSets, setAssetSets] = useState(initialSets);
   const [adsToggles, setAdsToggles] = useSyncedState(initialAdsToggles);
   const linkedInState = initialLinkedInState;
-  const [linkedInCampaigns, setLinkedInCampaigns] = useSyncedState(initialCampaigns);
+  const [linkedInCampaigns, setLinkedInCampaigns] = useSyncedState(initialLinkedInCampaigns);
   const metaState = initialMetaState;
   const [metaCampaigns, setMetaCampaigns] = useSyncedState(initialMetaCampaigns);
   const googleAdsState = initialGoogleAdsState;
