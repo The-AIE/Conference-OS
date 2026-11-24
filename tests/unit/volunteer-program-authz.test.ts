@@ -3,6 +3,8 @@
  * SPDX-License-Identifier: AGPL-3.0-or-later
  */
 
+import { readFileSync } from 'node:fs';
+import { join } from 'node:path';
 import { beforeEach, describe, expect, it, vi } from 'vitest';
 import { DemoModeMutationError } from '@/lib/demo-mode-guard';
 import { eventMemberAllows, type EventMemberAccess } from '@/lib/event-member';
@@ -21,6 +23,9 @@ const mocks = vi.hoisted(() => ({
   exportVolunteerRoster: vi.fn(),
   listVolunteerRoster: vi.fn(),
   createVolunteerWaiverDraft: vi.fn(),
+  setVolunteerProfileStatus: vi.fn(),
+  setVolunteerBenefitStatus: vi.fn(),
+  selectCurrentVolunteerWaiverVersion: vi.fn(),
 }));
 
 vi.mock('@/lib/event-member', async (importOriginal) => {
@@ -54,13 +59,13 @@ vi.mock('@/lib/volunteer-program-service', () => ({
   saveVolunteerProgram: mocks.saveVolunteerProgram,
   createVolunteerWaiverDraft: mocks.createVolunteerWaiverDraft,
   approveVolunteerWaiverVersion: mocks.approveVolunteerWaiverVersion,
-  selectCurrentVolunteerWaiverVersion: vi.fn(),
+  selectCurrentVolunteerWaiverVersion: mocks.selectCurrentVolunteerWaiverVersion,
   listVolunteerRoster: mocks.listVolunteerRoster,
   getOrganizerVolunteerProfile: mocks.getOrganizerVolunteerProfile,
   updateOrganizerVolunteerProfile: mocks.updateOrganizerVolunteerProfile,
-  setVolunteerProfileStatus: vi.fn(),
+  setVolunteerProfileStatus: mocks.setVolunteerProfileStatus,
   grantVolunteerBenefit: mocks.grantVolunteerBenefit,
-  setVolunteerBenefitStatus: vi.fn(),
+  setVolunteerBenefitStatus: mocks.setVolunteerBenefitStatus,
   exportVolunteerRoster: mocks.exportVolunteerRoster,
 }));
 
@@ -71,6 +76,9 @@ import {
   grantVolunteerBenefitAction,
   listVolunteerRosterAction,
   saveVolunteerProgramAction,
+  selectCurrentVolunteerWaiverVersionAction,
+  setVolunteerBenefitStatusAction,
+  setVolunteerProfileStatusAction,
   updateOrganizerVolunteerProfileAction,
   approveVolunteerWaiverVersionAction,
   createVolunteerWaiverDraftAction,
@@ -480,4 +488,225 @@ describe('organizer volunteer program actions', () => {
     expect(mocks.eventFindUnique).not.toHaveBeenCalled();
     expect(mocks.revalidatePath).not.toHaveBeenCalled();
   });
+});
+
+const PROGRAM_ACTIONS_PATH =
+  'src/app/(admin)/organizer/events/[slug]/volunteers/program-actions.ts';
+
+function exportedFunctionBodies(source: string): Array<{ name: string; body: string }> {
+  const starts = [...source.matchAll(/^export (?:async )?function (\w+)/gm)].map(
+    (match) => ({ name: match[1]!, index: match.index! }),
+  );
+  return starts.map((start, index) => ({
+    name: start.name,
+    body: source.slice(start.index, starts[index + 1]?.index ?? source.length),
+  }));
+}
+
+function parameterList(body: string): string {
+  const paren = body.indexOf('(');
+  let depth = 0;
+  for (let i = paren; i < body.length; i += 1) {
+    if (body[i] === '(') depth += 1;
+    else if (body[i] === ')') {
+      depth -= 1;
+      if (depth === 0) return body.slice(0, i + 1);
+    }
+  }
+  throw new Error(`unbalanced parameters in ${body.slice(0, 80)}`);
+}
+
+function functionBody(body: string): string {
+  const params = parameterList(body);
+  const brace = body.indexOf('{', params.length);
+  if (brace < 0) throw new Error(`no body in ${body.slice(0, 80)}`);
+  return body.slice(brace);
+}
+
+function firstAwaitStatement(inner: string): string {
+  const awaitAt = inner.search(/\bawait\b/);
+  if (awaitAt < 0) return '';
+  let depth = 0;
+  for (let i = awaitAt; i < inner.length; i += 1) {
+    const ch = inner[i];
+    if (ch === '(' || ch === '{' || ch === '[') depth += 1;
+    else if (ch === ')' || ch === '}' || ch === ']') depth -= 1;
+    else if (ch === ';' && depth === 0) return inner.slice(awaitAt, i);
+  }
+  return inner.slice(awaitAt);
+}
+
+/** The nine exports that previously returned readProgram/writeProgram with no await. */
+const GUARDED_VOLUNTEER_EXPORTS = [
+  'createVolunteerWaiverDraftAction',
+  'approveVolunteerWaiverVersionAction',
+  'listVolunteerRosterAction',
+  'getOrganizerVolunteerProfileAction',
+  'updateOrganizerVolunteerProfileAction',
+  'setVolunteerProfileStatusAction',
+  'grantVolunteerBenefitAction',
+  'setVolunteerBenefitStatusAction',
+  'exportVolunteerRosterAction',
+] as const;
+
+describe('volunteer export guard position (#363)', () => {
+  const source = readFileSync(join(process.cwd(), PROGRAM_ACTIONS_PATH), 'utf8');
+
+  it('each of the nine exports awaits requireEventMemberAction before anything else', () => {
+    const fns = exportedFunctionBodies(source);
+    for (const name of GUARDED_VOLUNTEER_EXPORTS) {
+      const fn = fns.find((item) => item.name === name);
+      if (!fn) throw new Error(`missing export ${name}`);
+      expect(firstAwaitStatement(functionBody(fn.body)).trim(), name).toBe(
+        "await requireEventMemberAction(eventId, 'event:manage')",
+      );
+    }
+  });
+
+  it('actorFor still guards, because three other exports call it', () => {
+    const start = source.indexOf('async function actorFor');
+    const end = source.indexOf('async function assertWritable');
+    expect(start).toBeGreaterThan(-1);
+    expect(end).toBeGreaterThan(start);
+    const body = source.slice(start, end);
+    expect(firstAwaitStatement(body).trim()).toBe(
+      "await requireEventMemberAction(eventId, 'event:manage')",
+    );
+  });
+});
+
+describe('volunteer export guard ordering (#363)', () => {
+  const ok = { ok: true as const, value: { id: 'row_1' } };
+
+  beforeEach(() => {
+    vi.clearAllMocks();
+    mocks.requireEventMemberAction.mockResolvedValue(owner);
+    mocks.assertNotDemoEvent.mockResolvedValue(undefined);
+    mocks.eventFindUnique.mockResolvedValue({ slug: 'summit' });
+    mocks.createVolunteerWaiverDraft.mockResolvedValue(ok);
+    mocks.approveVolunteerWaiverVersion.mockResolvedValue(ok);
+    mocks.listVolunteerRoster.mockResolvedValue(ok);
+    mocks.getOrganizerVolunteerProfile.mockResolvedValue(ok);
+    mocks.updateOrganizerVolunteerProfile.mockResolvedValue(ok);
+    mocks.setVolunteerProfileStatus.mockResolvedValue(ok);
+    mocks.grantVolunteerBenefit.mockResolvedValue(ok);
+    mocks.setVolunteerBenefitStatus.mockResolvedValue(ok);
+    mocks.exportVolunteerRoster.mockResolvedValue(ok);
+    mocks.getOrganizerVolunteerProgram.mockResolvedValue(ok);
+    mocks.saveVolunteerProgram.mockResolvedValue(ok);
+    mocks.selectCurrentVolunteerWaiverVersion.mockResolvedValue(ok);
+  });
+
+  const cases: Array<{
+    name: string;
+    call: () => Promise<unknown>;
+    service: { mock: { invocationCallOrder: number[] } };
+  }> = [
+    {
+      name: 'createVolunteerWaiverDraftAction',
+      call: () => createVolunteerWaiverDraftAction('event_1', { text: 'I agree' }),
+      service: mocks.createVolunteerWaiverDraft,
+    },
+    {
+      name: 'approveVolunteerWaiverVersionAction',
+      call: () => approveVolunteerWaiverVersionAction('event_1', 'ver_1'),
+      service: mocks.approveVolunteerWaiverVersion,
+    },
+    {
+      name: 'listVolunteerRosterAction',
+      call: () => listVolunteerRosterAction('event_1', { page: 1 }),
+      service: mocks.listVolunteerRoster,
+    },
+    {
+      name: 'getOrganizerVolunteerProfileAction',
+      call: () => getOrganizerVolunteerProfileAction('event_1', 'profile_1'),
+      service: mocks.getOrganizerVolunteerProfile,
+    },
+    {
+      name: 'updateOrganizerVolunteerProfileAction',
+      call: () =>
+        updateOrganizerVolunteerProfileAction('event_1', 'profile_1', { name: 'Ada' }),
+      service: mocks.updateOrganizerVolunteerProfile,
+    },
+    {
+      name: 'setVolunteerProfileStatusAction',
+      call: () => setVolunteerProfileStatusAction('event_1', 'profile_1', 'ACTIVE'),
+      service: mocks.setVolunteerProfileStatus,
+    },
+    {
+      name: 'grantVolunteerBenefitAction',
+      call: () => grantVolunteerBenefitAction('event_1', 'profile_1', 'pass'),
+      service: mocks.grantVolunteerBenefit,
+    },
+    {
+      name: 'setVolunteerBenefitStatusAction',
+      call: () =>
+        setVolunteerBenefitStatusAction('event_1', 'profile_1', 'pass', 'ISSUED'),
+      service: mocks.setVolunteerBenefitStatus,
+    },
+    {
+      name: 'exportVolunteerRosterAction',
+      call: () => exportVolunteerRosterAction('event_1', { search: 'ada' }),
+      service: mocks.exportVolunteerRoster,
+    },
+  ];
+
+  it.each(cases)(
+    '$name resolves both guards before the service and refuses a non-manager before it',
+    async ({ call, service }) => {
+      await call();
+
+      expect(mocks.requireEventMemberAction).toHaveBeenCalledTimes(2);
+      expect(mocks.requireEventMemberAction).toHaveBeenCalledWith(
+        'event_1',
+        'event:manage',
+      );
+      expect(mocks.requireEventMemberAction.mock.invocationCallOrder[0]).toBeLessThan(
+        service.mock.invocationCallOrder[0]!,
+      );
+      expect(mocks.requireEventMemberAction.mock.invocationCallOrder[1]).toBeLessThan(
+        service.mock.invocationCallOrder[0]!,
+      );
+
+      vi.clearAllMocks();
+      mocks.requireEventMemberAction.mockResolvedValue(null);
+      await call();
+      expect(service).not.toHaveBeenCalled();
+      expect(mocks.eventFindUnique).not.toHaveBeenCalled();
+      expect(mocks.assertNotDemoEvent).not.toHaveBeenCalled();
+    },
+  );
+
+  it.each([
+    [
+      'getOrganizerVolunteerProgramAction',
+      () => getOrganizerVolunteerProgramAction('event_1'),
+      () => mocks.getOrganizerVolunteerProgram,
+    ],
+    [
+      'saveVolunteerProgramAction',
+      () => saveVolunteerProgramAction('event_1', { enabled: false }),
+      () => mocks.saveVolunteerProgram,
+    ],
+    [
+      'selectCurrentVolunteerWaiverVersionAction',
+      () => selectCurrentVolunteerWaiverVersionAction('event_1', 'ver_1'),
+      () => mocks.selectCurrentVolunteerWaiverVersion,
+    ],
+  ] as const)(
+    '%s still refuses before its service when actorFor is the only guard',
+    async (_name, call, service) => {
+      mocks.requireEventMemberAction.mockResolvedValue(null);
+      const result = await call();
+      expect(result).toMatchObject({ ok: false, code: 'forbidden' });
+      expect(service()).not.toHaveBeenCalled();
+      expect(mocks.eventFindUnique).not.toHaveBeenCalled();
+      expect(mocks.assertNotDemoEvent).not.toHaveBeenCalled();
+      expect(mocks.requireEventMemberAction).toHaveBeenCalledTimes(1);
+      expect(mocks.requireEventMemberAction).toHaveBeenCalledWith(
+        'event_1',
+        'event:manage',
+      );
+    },
+  );
 });

@@ -2,7 +2,7 @@
  * Copyright (c) 2026 Mark R. Hinkle
  * SPDX-License-Identifier: AGPL-3.0-or-later
  */
-import { requireAdmin } from "@/lib/auth";
+import { requireEventPermission } from "@/lib/event-permission";
 import { prisma } from "@/lib/db";
 import { type SkillEventContext } from "@/lib/promotions";
 import type { AdChannelId } from "@/lib/promotions/channels/types";
@@ -25,7 +25,7 @@ export async function requireOrganizerEventAccess(input: {
   | { ok: true; userId: string; event: { id: string; slug: string } }
   | { ok: false; error: string }
 > {
-  const userId = await requireAdmin().catch(() => null);
+  const userId = await requireEventPermission("event:manage", { eventId: input.eventId }).catch(() => null);
   if (!userId) {
     return { ok: false, error: 'Unauthorized' };
   }
