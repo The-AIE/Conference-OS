@@ -2,6 +2,7 @@
  * Copyright (c) 2026 Mark R. Hinkle
  * SPDX-License-Identifier: AGPL-3.0-or-later
  */
+import type { EventStatus } from "@prisma/client";
 import { beforeEach, describe, expect, it, vi } from "vitest";
 import React from "react";
 import { renderToStaticMarkup } from "react-dom/server";
@@ -139,17 +140,33 @@ describe("schedule and scholarship pages", () => {
     expect(db.findUnique).toHaveBeenCalledTimes(callsBeforePdf);
   });
 
-  it("offers the announcements link only for the event that has a save-the-date page", () => {
-    const render = (eventSlug: string) =>
+  it("offers the announcements link only for COMING_SOON and PUBLISHED", () => {
+    type ComingSoonStatus = Parameters<typeof ScheduleComingSoon>[0]["status"];
+    type AssertEqual<A, B> =
+      (<T>() => T extends A ? 1 : 2) extends
+      (<T>() => T extends B ? 1 : 2) ? true : false;
+    // Optional `status?` widens this to include undefined and fails tsc.
+    const statusIsRequired: AssertEqual<ComingSoonStatus, EventStatus | null> = true;
+    expect(statusIsRequired).toBe(true);
+
+    const render = (status: ComingSoonStatus) =>
       renderToStaticMarkup(
         React.createElement(ScheduleComingSoon, {
           eventName: "Example Conf",
-          eventSlug,
+          eventSlug: "example-conf",
+          status,
         }),
       );
-    expect(render("example-conf")).not.toContain("/save-the-date");
-    expect(render("all-things-ai-2027")).toContain("/save-the-date");
-    expect(render("all-things-ai-2027")).not.toContain("#program");
+    for (const status of ["COMING_SOON", "PUBLISHED"] as const) {
+      const html = render(status);
+      expect(html).toContain('href="/events/example-conf/save-the-date"');
+      expect(html).toContain(">Get program announcements<");
+      expect(html).not.toContain("#program");
+    }
+    for (const status of ["DRAFT", "CANCELLED", "COMPLETED"] as const) {
+      expect(render(status)).not.toContain("/save-the-date");
+    }
+    expect(render(null)).not.toContain("/save-the-date");
   });
 
   it("uses the same scholarship copy for every event and announces when closed", async () => {

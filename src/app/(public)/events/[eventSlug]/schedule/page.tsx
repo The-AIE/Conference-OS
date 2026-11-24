@@ -120,7 +120,7 @@ export default async function SchedulePage({ params }: SchedulePageProps) {
   }
 
   if (!isSchedulePublished(event.scheduleStatus)) {
-    return <ScheduleComingSoon eventName={event.name} eventSlug={eventSlug} />;
+    return <ScheduleComingSoon eventName={event.name} eventSlug={eventSlug} status={event.status} />;
   }
 
   const publicSessions = event.sessions.filter((session) =>
