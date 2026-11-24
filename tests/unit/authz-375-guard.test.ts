@@ -71,12 +71,13 @@ const SITE: GuardRecord = {
 };
 
 const ADMIN = 'src/app/(admin)/organizer/admin';
+const VENUES = 'src/app/(admin)/organizer/venues';
 
 /**
  * Site-wide trees this PR ports. `events/[slug]` is part 4 and is absent.
  * Grows one tree at a time.
  */
-const TREES = [ADMIN];
+const TREES = [ADMIN, VENUES];
 
 /**
  * Files whose `requireAdmin()` calls this PR replaced. Every exported
@@ -99,13 +100,39 @@ const PORTED_FILES = [
   `${ADMIN}/qa-mode/page.tsx`,
   `${ADMIN}/test-mode/actions.ts`,
   `${ADMIN}/test-mode/page.tsx`,
+  `${VENUES}/actions.ts`,
 ];
 
 /**
  * Per-file, per-export ref overrides. A ported export with no override
  * must call `requireSiteAdmin()`.
  */
-const GUARD_OVERRIDES: Record<string, Record<string, GuardRecord>> = {};
+const VENUES_ACTIONS = `${VENUES}/actions.ts`;
+
+function refGuard(source: string): GuardRecord {
+  const pattern = new RegExp(source);
+  return { body: pattern, first: pattern };
+}
+
+const GUARD_OVERRIDES: Record<string, Record<string, GuardRecord>> = {
+  [VENUES_ACTIONS]: {
+    updateRoom: refGuard(
+      String.raw`await requireEventPermission\(\s*'event:manage'\s*,\s*\{\s*resource:\s*'room'\s*,\s*id:\s*input\.id\s*\}\s*\)`,
+    ),
+    deleteRoom: refGuard(
+      String.raw`await requireEventPermission\(\s*'event:manage'\s*,\s*\{\s*resource:\s*'room'\s*,\s*id:\s*roomId\s*\}\s*\)`,
+    ),
+    updateVenueBoothAction: refGuard(
+      String.raw`await requireEventPermission\(\s*'event:manage'\s*,\s*\{\s*resource:\s*'booth'\s*,\s*id:\s*input\.id\s*\}\s*\)`,
+    ),
+    deleteVenueBoothAction: refGuard(
+      String.raw`await requireEventPermission\(\s*'event:manage'\s*,\s*\{\s*resource:\s*'booth'\s*,\s*id:\s*boothId\s*\}\s*\)`,
+    ),
+    setVenueBoothArchivedAction: refGuard(
+      String.raw`await requireEventPermission\(\s*'event:manage'\s*,\s*\{\s*resource:\s*'booth'\s*,\s*id:\s*boothId\s*\}\s*\)`,
+    ),
+  },
+};
 
 const KARMA_ACTIONS = `${ADMIN}/karma/actions.ts`;
 
@@ -254,7 +281,7 @@ function serverActionFiles(): string[] {
 
 describe('authz part 5 guard position (#375)', () => {
   test('scan roots are the site-wide trees and never events/[slug]', () => {
-    expect(TREES).toEqual([ADMIN]);
+    expect(TREES).toEqual([ADMIN, VENUES]);
     const files = treeFiles();
     expect(files.length).toBeGreaterThan(0);
     for (const rel of files) {
@@ -453,5 +480,23 @@ export async function saveThing() {
     const siblings = analyzeSource(KARMA_ACTIONS, mutated);
     expect(siblings.violations.some((item) => item.function === 'updateKarmaActivity')).toBe(false);
     expect(siblings.violations.some((item) => item.function === 'deleteKarmaActivity')).toBe(true);
+  });
+
+  test('dropping the guard from updateLayoutAction names that export', () => {
+    const source = read(VENUES_ACTIONS);
+    expect(unguardedExports(source, VENUES_ACTIONS)).toEqual([]);
+    const mutated = replaceExport(source, 'updateLayoutAction', (body) =>
+      body.replace(/await requireSiteAdmin\(\);\n/, ''),
+    );
+    assertParses(mutated);
+    const violations = unguardedExports(mutated, VENUES_ACTIONS);
+    expect(violations.join('\n')).toMatch(/updateLayoutAction/);
+    expect(violations.some((item) => item.startsWith('getVenues'))).toBe(false);
+    expect(violations.some((item) => item.startsWith('setVenueBoothArchivedAction'))).toBe(false);
+    const result = analyzeSource(VENUES_ACTIONS, mutated);
+    expect(result.fatal).toEqual([]);
+    expect(result.violations.map((item) => item.function)).toContain('updateLayoutAction');
+    expect(result.violations.some((item) => item.function === 'createLayoutAction')).toBe(false);
+    expect(result.violations.some((item) => item.function === 'deleteLayoutAction')).toBe(false);
   });
 });
