@@ -4,10 +4,11 @@
  * SPDX-License-Identifier: AGPL-3.0-or-later
  */
 
-import { useCallback, useEffect, useId, useRef, useState, type Ref } from 'react';
+import { useCallback, useEffect, useId, useRef, type Ref } from 'react';
 import { useRouter } from 'next/navigation';
 import { Search } from 'lucide-react';
 import { MIN_SEARCH_QUERY_LENGTH } from '@/lib/search';
+import { useSyncedState } from '@/lib/hooks/use-synced-state';
 
 /** False when the element or any ancestor is display: none (e.g. `hidden sm:inline-flex` on a phone). */
 export function isRendered(element: HTMLElement | null): boolean {
@@ -83,7 +84,7 @@ export function SearchForm({
   const debounceRef = useRef<ReturnType<typeof setTimeout> | null>(null);
   const reactId = useId();
   const inputId = id ?? `site-search-${reactId}`;
-  const [value, setValue] = useState(defaultQuery);
+  const [value, setValue] = useSyncedState(defaultQuery);
   const styles = VARIANT_STYLES[variant];
 
   const navigate = useCallback(
@@ -95,10 +96,6 @@ export function SearchForm({
     },
     [action, router]
   );
-
-  useEffect(() => {
-    setValue(defaultQuery);
-  }, [defaultQuery]);
 
   useEffect(() => {
     if (!enableShortcut) return;

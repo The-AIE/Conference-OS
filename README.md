@@ -1,113 +1,95 @@
 # ConferenceOS
 
-**The first AI-native, agent-run conference operating system.**
+ConferenceOS is an open-source system for running a conference. One
+deployment hosts an organization's events: the public site, registration
+and ticketing, the program, sponsor operations, and an HTTP API that
+authorized AI clients call with the Model Context Protocol (MCP).
 
-ConferenceOS is built from the ground up to help event teams move faster,
-make better decisions, and deliver better event experiences. A single
-deployment gives one organization a shared system for running multiple events,
-from CFP and scheduling through ticketing, check-in, communications,
-sponsorships, reporting, and the public event experience.
+## Features
 
-## Why AI-native
+### Organizers
 
-ConferenceOS treats agents as operators, not a chatbot added after the fact.
-Its event data, role-scoped access, API surface, and audit trail are designed so
-an authorized agent can understand an event, answer operational questions, and
-increasingly carry out approved work in plain language.
+The organizer workspace is `/organizer`, implemented under
+`src/app/(admin)/organizer/`. It includes the event list, schedule,
+ticketing, people and sponsor records, the call-for-proposals review
+queue, support cases, venues, and reports.
 
-The agent operations surface is role-filtered and still expanding. Any
-authenticated MCP key can read event details, schedules, speakers,
-registrations, venues, FAQs, and sponsors. Keys with a writing role also get
-write tools, for example for sessions, speakers, call-for-papers status, event
-settings, FAQs, sponsor-record notes and pipeline stages, expenses, policies,
-and site content. Sponsor-record, expense, and policy writes default to dry-run
-until confirmed.
+### Attendees
 
-Coverage is partial. Attendee check-in, ticketing, broadcast send, report
-exports, and most sponsor changes are not on MCP yet, so the agent write
-surface must not be represented as complete. A key's `tools/list` response is
-the authoritative list of what it may do; see
-[`docs/user/using-agents.md`](./docs/user/using-agents.md) and
-[`docs/MCP-RBAC.md`](./docs/MCP-RBAC.md) for current status.
+Public pages live under `src/app/(public)/`. An attendee can open an
+event site, read the schedule and speaker directory, register, and use
+the signed-in profile at `/profile`.
 
-## Product model
+### Sponsors
 
-- **One organization, multiple events.** Events share one deployment and
-  operating environment while keeping event data and public routes scoped by
-  event.
-- **One deployable package.** ConferenceOS is designed for Vercel with Neon
-  Postgres, while optional integrations remain environment-gated.
-- **One operating system for the event lifecycle.** Organizers manage program,
-  attendees, sponsors, communications, onsite operations, and reporting in one
-  system.
-- **Agent-ready by design.** Role-limited access and audit logging provide the
-  foundation for safe, reviewable agent operations.
+The sponsor portal is `/sponsor`, implemented under
+`src/app/(public)/sponsor/`. It includes sponsor onboarding and the
+lead list for a sponsor assignment.
 
-The canonical product language and claim guardrails live in
-[`docs/PRODUCT-POSITIONING.md`](./docs/PRODUCT-POSITIONING.md).
+### AI agents via MCP
 
-For task-oriented setup and operation, start with the illustrated
-[`ConferenceOS user handbook`](./docs/user/README.md), then choose the guide for
-organizers, attendees, speakers, reviewers, sponsors, staff, volunteers,
-promoters, agent operators, or self-hosters.
+Clients send JSON-RPC to `POST /api/mcp`, handled by
+`src/app/api/mcp/route.ts`. `resolveMcpAuth` in `src/lib/mcp-auth.ts`
+accepts an API key or a Clerk session. Tool access is decided in
+`src/lib/mcp-acl.ts`. A key whose `mcpRole` is null can call read-tier
+tools. The mintable roles are `speaker_admin`, `event_admin`, and
+`cos_admin`. `eventInScope` in that file allows any event when the
+key's `eventId` is null, and otherwise requires the entity's event to
+match. A Clerk caller with `mcpAdmin` is capped at the `event_admin`
+role (`CLERK_MCP_ADMIN_ROLE`). The `tools/list` result for that caller
+is the tool list that applies. Access rules are written up in
+[MCP access](docs/MCP-RBAC.md) and
+[using agents](docs/user/using-agents.md).
 
-## Stack
+## Screenshot
 
-ConferenceOS uses Next.js App Router and React 19, Prisma 7 with Neon Postgres,
-Tailwind CSS 4, Clerk, Stripe, Resend, Anthropic, UploadThing, and Inngest.
+![Public ConferenceOS event home](public/help/images/1.0/public-event-home.jpg)
 
-The supported bootstrap requires `DATABASE_URL` and `NEXT_PUBLIC_APP_URL`.
-Protected pages also require Clerk, while other provider integrations are
-optional and must degrade gracefully when they are not configured.
+Captured public event page, reused from `public/help/images/1.0/`.
 
-## Local development
+## Run it locally
+
+Use Node.js 22, the version pinned in `.github/workflows/ci.yml`, npm,
+and a non-production Postgres database. `npm run dev` starts Next.js
+on port 3111 (`package.json`).
 
 ```bash
-npm install
+npm ci
+cp .env.example .env
+npx prisma generate
+npx prisma migrate deploy
 npm run dev
 ```
 
-Open [http://localhost:3111](http://localhost:3111). Before committing a
-change, run the repository green gate:
+In `.env`, set the two keys the app requires in order to boot. Both
+are in `.env.example`:
 
-```bash
-npx prisma generate
-npm run typecheck:ci
-npm run build
-```
+- `DATABASE_URL` — Postgres connection string (`sslmode=require` on Neon)
+- `NEXT_PUBLIC_APP_URL` — `http://localhost:3111` for this dev server
 
-**[`docs/README.md`](./docs/README.md) is the documentation index and the
-tiebreaker when two documents disagree.** Read it first — it carries the
-precedence rule (executable code beats prose) and a table of settled facts.
+Signed-in pages also need Clerk. Without
+`NEXT_PUBLIC_CLERK_PUBLISHABLE_KEY` and `CLERK_SECRET_KEY`, protected
+routes redirect to `/setup-required` (`src/middleware.ts`).
 
-Then read [`AGENTS.md`](./AGENTS.md) before making changes — it is the
-contributor guide for people and coding agents alike. Canonical deployment
-facts live in [`docs/DEPLOYMENT.md`](./docs/DEPLOYMENT.md).
+`npx prisma migrate deploy` applies the committed files in
+`prisma/migrations/`. `npm run bootstrap` checks the env catalog in
+`scripts/bootstrap.ts`.
 
-## Product maturity
+Open http://localhost:3111.
 
-The canonical Vercel deployment is a working demonstration, not a real-money
-production environment. Clerk currently uses test credentials, Stripe is not
-live, and the agent write surface is incomplete. See
-[`docs/DEPLOYMENT.md`](./docs/DEPLOYMENT.md) for the current environment status.
+## Deploy
 
-## Ownership and license
+[Deployment](docs/DEPLOYMENT.md) is the operator document. A push to
+`main` deploys the Integration Preview on Vercel. Production tracks
+the `release` branch. Setup steps, including environment keys, are in
+[production setup](docs/runbooks/production-setup.md).
 
-Copyright (c) 2026 Mark R. Hinkle. ConferenceOS is open source software
-licensed under the [GNU Affero General Public License v3.0 or later](./LICENSE)
-(`AGPL-3.0-or-later`).
+## Project docs
 
-In plain terms: you can run, study, modify, and redistribute ConferenceOS. If
-you modify it and let people use your modified version over a network (for
-example, hosting it for your own conference), you must offer those users the
-source code of your modified version under the same license (AGPL section 13).
-Set `NEXT_PUBLIC_SOURCE_CODE_URL` to your repository at build time and the
-public footer's "Source code" link will point there.
+- [Architecture](ARCHITECTURE.md) — stack, request path, authorization, payments, jobs, tests
+- [Contributing](CONTRIBUTING.md)
+- [Security](SECURITY.md)
+- [License](LICENSE) — GNU AGPL-3.0-or-later
+- [Trademarks](TRADEMARKS.md)
 
-Contributions are accepted under the Developer Certificate of Origin; see
-[`CONTRIBUTING.md`](./CONTRIBUTING.md). Everyone who takes part follows the
-[Code of Conduct](./CODE_OF_CONDUCT.md). The ConferenceOS name
-and logos are not licensed under the AGPL; see [`TRADEMARKS.md`](./TRADEMARKS.md).
-Third-party material bundled in this repository is listed with its license in
-[`NOTICE`](./NOTICE). Operator terms shown at first-run setup live in
-[`docs/EULA.md`](./docs/EULA.md).
+Copyright (c) 2026 Mark R. Hinkle.

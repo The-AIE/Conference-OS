@@ -5,7 +5,8 @@
  */
 
 import { revalidatePath } from "next/cache";
-import { requireAdmin, getCurrentUser } from "@/lib/auth";
+import { getCurrentUser } from "@/lib/auth";
+import { requireEventPermission } from "@/lib/event-permission";
 import { prisma } from "@/lib/db";
 import { isPartnerOnboardingWizardEnabled } from "@/lib/partner-onboarding-core";
 import {
@@ -27,7 +28,7 @@ export async function invitePartnerToOnboardingAction(
     return { success: false, error: "Partner onboarding is turned off." };
   }
 
-  await requireAdmin();
+  await requireEventPermission("event:manage", { eventSlug: slug });
   const user = await getCurrentUser();
   if (!user) {
     return { success: false, error: "Sign in as an organizer to send invites." };

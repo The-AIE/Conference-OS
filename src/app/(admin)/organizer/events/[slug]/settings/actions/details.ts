@@ -4,7 +4,7 @@
  * Copyright (c) 2026 Mark R. Hinkle
  * SPDX-License-Identifier: AGPL-3.0-or-later
  */
-import { requireAdmin } from "@/lib/auth";
+import { requireEventPermission } from "@/lib/event-permission";
 import { prisma } from "@/lib/db";
 import { withSerializableRetry } from "@/lib/prisma-retry";
 import { revalidatePath } from "next/cache";
@@ -87,7 +87,7 @@ export async function updateEventDetails(
     publishWithSeededRows?: boolean;
   }
 ): Promise<UpdateEventDetailsResult> {
-  const actorId = await requireAdmin();
+  const actorId = await requireEventPermission("event:manage", { eventId });
 
   const timezone = data.timezone?.trim();
   if (!timezone) {
@@ -240,7 +240,7 @@ export async function updateEventDetails(
 }
 
 export async function updateEventVenue(eventId: string, venueId: string | null) {
-  await requireAdmin();
+  await requireEventPermission("event:manage", { eventId });
 
   const updated = await prisma.event.update({
     where: { id: eventId },

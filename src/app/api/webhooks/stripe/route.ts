@@ -572,9 +572,35 @@ async function confirmPaidRegistration(session: Stripe.Checkout.Session) {
         (registration.event.totalCapacity != null &&
           eventOccupied >= registration.event.totalCapacity)
       ) {
-        throw new Error(
-          'Paid registration arrived after its inventory was reassigned'
-        );
+        // #346: the hold expired and the seat was resold. Commit the reject
+        // in this transaction, same shape as already_cancelled. A throw rolls
+        // the row back to PENDING, and a later delivery after a seat frees
+        // would confirm a payment that was already refunded.
+        const updated = await tx.registration.update({
+          where: { id: registration.id },
+          data: {
+            status: 'CANCELLED',
+            stripePaymentId,
+            paidAmountCents: paidAmount,
+          },
+        });
+        const rowScope = `registration-${registration.id}`;
+        return {
+          registration: updated,
+          newlyConfirmed: false,
+          demoModeRejected: true as const,
+          rejectReason: 'inventory_reassigned' as const,
+          rejectedPayment: {
+            sessionPaymentIntentId: stripePaymentId,
+            sessionPaidAmountCents: paidAmount,
+            refundScope: rejectedRefundScope(rowScope, true, stripePaymentId),
+            activityIdempotencyKey: rejectedActivityKey(
+              `${ACTIVITY_EVENT_NAMES.registrationCapturedPaymentRejected}:${registration.id}`,
+              true,
+              stripePaymentId
+            ),
+          },
+        };
       }
     }
 
@@ -702,6 +728,10 @@ async function confirmPaidGroupOrder(session: Stripe.Checkout.Session) {
     }
     if (order.status !== 'PENDING' || (order.stripeCheckoutSessionId && order.stripeCheckoutSessionId !== session.id)) throw new Error('Group order cannot be confirmed');
     const now = new Date();
+    // Seats already moved to GROUP_RESERVED in this transaction. A later seat
+    // that is sold out must cancel these too: returning a reject commits, and
+    // a throw is what used to roll them back.
+    const reservedInThisOrder: string[] = [];
     for (const seat of order.seats) {
       const registration = seat.registration;
       if (!registration) throw new Error('Group seat has no inventory registration');
@@ -711,10 +741,54 @@ async function confirmPaidGroupOrder(session: Stripe.Checkout.Session) {
           tx.registration.count({ where: { ...occupyingInventoryWhere({ ticketTypeId: registration.ticketTypeId }, now), id: { not: registration.id } } }),
           order.event.totalCapacity == null ? Promise.resolve(0) : tx.registration.count({ where: { ...occupyingInventoryWhere({ eventId }, now), id: { not: registration.id } } }),
         ]);
-        if (ticketOccupied >= registration.ticketType.quantity) throw new Error(`"${registration.ticketType.name}" is sold out`);
-        if (order.event.totalCapacity != null && eventOccupied >= order.event.totalCapacity) throw new Error('Event capacity is full');
+        const ticketSoldOut = ticketOccupied >= registration.ticketType.quantity;
+        const eventFull =
+          order.event.totalCapacity != null &&
+          eventOccupied >= order.event.totalCapacity;
+        if (ticketSoldOut || eventFull) {
+          // #346 group twin: refund the captured group payment instead of
+          // 500-looping Stripe. Cancel every seat, including ones this loop
+          // already reserved, so a retry cannot confirm the order after a
+          // seat frees.
+          if (reservedInThisOrder.length > 0) {
+            await tx.registration.updateMany({
+              where: { id: { in: reservedInThisOrder } },
+              data: {
+                status: 'CANCELLED',
+                stripePaymentId: null,
+                stripeCheckoutSessionId: null,
+                inventoryExpiresAt: null,
+              },
+            });
+          }
+          await tx.registration.updateMany({
+            where: { groupSeat: { groupOrderId: order.id }, status: 'PENDING' },
+            data: { status: 'CANCELLED' },
+          });
+          const updated = await tx.groupOrder.update({
+            where: { id: order.id },
+            data: { status: 'CANCELLED', stripePaymentId },
+          });
+          const rowScope = `group-order-${order.id}`;
+          return {
+            order: updated,
+            newlyConfirmed: false,
+            demoModeRejected: true as const,
+            rejectReason: 'inventory_reassigned' as const,
+            rejectedPayment: {
+              sessionPaymentIntentId: stripePaymentId,
+              refundScope: rejectedRefundScope(rowScope, true, stripePaymentId),
+              activityIdempotencyKey: rejectedActivityKey(
+                `${ACTIVITY_EVENT_NAMES.registrationCapturedPaymentRejected}:group:${order.id}`,
+                true,
+                stripePaymentId
+              ),
+            },
+          };
+        }
       }
       await tx.registration.update({ where: { id: registration.id }, data: { status: 'GROUP_RESERVED', stripePaymentId, stripeCheckoutSessionId: session.id, inventoryExpiresAt: null } });
+      reservedInThisOrder.push(registration.id);
     }
     const updated = await tx.groupOrder.update({ where: { id: groupOrderId }, data: { status: 'ACTIVE', paymentStatus: 'PAID', stripePaymentId, stripeCheckoutSessionId: session.id, paidAt: new Date() } });
     return { order: updated, newlyConfirmed: true };

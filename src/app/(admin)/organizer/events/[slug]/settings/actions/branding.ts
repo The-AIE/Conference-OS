@@ -4,7 +4,7 @@
  * Copyright (c) 2026 Mark R. Hinkle
  * SPDX-License-Identifier: AGPL-3.0-or-later
  */
-import { requireAdmin } from "@/lib/auth";
+import { requireEventPermission } from "@/lib/event-permission";
 import { prisma } from "@/lib/db";
 import { revalidatePath } from "next/cache";
 import type { Prisma } from "@prisma/client";
@@ -24,7 +24,7 @@ export async function updateBranding(
     visualTemplate?: 'orbit' | 'broadside';
   }
 ) {
-  await requireAdmin();
+  await requireEventPermission("event:manage", { eventId });
 
   // Logo may be a site-relative path (seeded /events/.../logo.svg) or HTTPS CDN.
   // Favicon is derived from logoUrl at request time (#746) — no separate field.

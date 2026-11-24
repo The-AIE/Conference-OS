@@ -189,6 +189,14 @@ export async function requireRole(role: UserRole, returnPath?: string) {
   return result.subject;
 }
 
+/**
+ * @deprecated Use `requireSiteAdmin` from `@/lib/event-permission` for a
+ * site-wide gate, or `requireEventPermission` when the call is about one
+ * event (#348). Behavior is unchanged. This remains the implementation
+ * those helpers call so existing `@/lib/auth` mocks keep controlling the
+ * outcome. It is not a const alias of `requireSiteAdmin`: that binding
+ * would recurse.
+ */
 export async function requireAdmin() {
   return requireRole("admin");
 }

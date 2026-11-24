@@ -5,7 +5,7 @@
  */
 
 import { captureClientError } from "@/lib/client-errors";
-import { useEffect, useState } from 'react';
+import { useState } from 'react';
 import { toast } from 'sonner';
 import {
   createWorkshopMaterial,
@@ -18,6 +18,7 @@ import {
   type WorkshopMaterialKind,
 } from '@/lib/workshop-access';
 import type { WorkshopMaterialSummary } from '../schedule-types';
+import { useSyncedState } from '@/lib/hooks/use-synced-state';
 
 const emptyDraft = {
   title: '',
@@ -41,14 +42,10 @@ export default function WorkshopMaterialsEditor({
   materials,
   onChange,
 }: WorkshopMaterialsEditorProps) {
-  const [items, setItems] = useState(materials);
+  const [items, setItems] = useSyncedState(materials, sessionId);
   const [draft, setDraft] = useState(emptyDraft);
   const [editingId, setEditingId] = useState<string | null>(null);
   const [busy, setBusy] = useState(false);
-
-  useEffect(() => {
-    setItems(materials);
-  }, [materials, sessionId]);
 
   const sorted = [...items].sort(
     (a, b) => a.displayOrder - b.displayOrder || a.id.localeCompare(b.id)
