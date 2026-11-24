@@ -3,8 +3,10 @@
  * SPDX-License-Identifier: AGPL-3.0-or-later
  */
 
+import { Prisma } from "@prisma/client";
 import { prisma } from "@/lib/db";
 import { SITE_ADMIN_ROLE, type AccessAccount } from "@/lib/access-directory";
+import { hashIdempotencyPayload, prismaIdempotencyStore } from "@/lib/idempotency";
 import { logError } from "@/lib/logger";
 import {
   ACCOUNT_WRITE_FAILED,
@@ -12,70 +14,116 @@ import {
   setUserSiteAdmin,
 } from "@/lib/mcp-admin-users";
 
-/** One key for every site-admin revocation made from Users & roles. */
-const REVOCATION_LOCK_KEY = "users-and-roles:site-admin-revocation";
+/**
+ * One lease row in the claim ledger (IdempotencyClaim) for every site-admin
+ * revocation made from Users & roles. It is committed on its own, not inside
+ * a transaction, so no transaction timeout can release it while a Clerk
+ * write is still in flight (#345).
+ */
+const LEASE_SCOPE = "users-and-roles.site-admin-revocation";
+const LEASE_KEY = "lease";
+/**
+ * An unreleased lease blocks other revocations this long. That is longer
+ * than any request here can run, so a write from a request that died has
+ * landed or failed before the lease can be taken over.
+ */
+export const REVOCATION_LEASE_TTL_MS = 15 * 60 * 1000;
+/** How long a revocation waits for one already running to finish. */
+const LEASE_WAIT_MS = 5_000;
+const LEASE_POLL_MS = 250;
+
+type Lease = { id: string; claimedAt: Date };
 
 export type SerializedRevocation =
   | { ok: true; account: AccessAccount; previousRole: string | null }
   | { ok: false; error: string; outcome: "refused" | "unknown" };
 
 /**
- * Clear site admin from `userId` for `actorId`, serialized with every other
- * revocation (#345). The role lives in Clerk, so no database transaction can
- * cover it; instead a transaction-scoped advisory lock is held across the
- * re-check and the Clerk write, and every Users & roles revocation takes it.
+ * Clear site admin from `userId` for `actorId`, one revocation at a time
+ * (#345). Clerk holds the role, so no database transaction can cover the
+ * write; instead every Users & roles revocation must hold the lease while it
+ * re-checks the actor and writes.
  *
- * Under the lock the actor is re-read and must still be a site admin. The
- * actor is never the target (the self check runs first), so the actor is a
- * site admin who remains: no revocation can leave zero. Two admins revoking
- * each other queue on the lock; the second finds its actor revoked and
- * changes nothing.
+ * Holding the lease, the actor is re-read and must still be a site admin.
+ * The actor is never the target (the self check runs first), so each
+ * revocation leaves its own actor an admin and none can leave zero. Two
+ * admins revoking each other take turns; the second finds its actor revoked
+ * and changes nothing.
  *
- * A Clerk failure leaves the write's outcome unknown, so the target is re-read
- * before the lock is released: still a site admin means nothing changed; not
- * one means the write landed. Only when that re-read fails too is the outcome
- * reported as unknown.
+ * The lease is released only once the outcome is known. A Clerk failure is
+ * settled by re-reading the target; when that fails too, the outcome is
+ * unknown and the lease stays until it expires, so no other revocation can
+ * run while a late write might still land.
  */
 export async function revokeSiteAdminSerialized(input: {
   actorId: string | null;
   userId: string;
 }): Promise<SerializedRevocation> {
+  let lease: Lease | null;
   try {
-    return await prisma.$transaction(
-      async (tx) => {
-        await tx.$executeRaw`SELECT pg_advisory_xact_lock(hashtextextended(${REVOCATION_LOCK_KEY}, 0))`;
-
-        let actorIsAdmin = false;
-        try {
-          actorIsAdmin =
-            !!input.actorId &&
-            (await getAccessAccount(input.actorId))?.role === SITE_ADMIN_ROLE;
-        } catch (error) {
-          logError("Users & roles actor re-read failed", error, { scope: "users-and-roles" });
-          return refused("Couldn't confirm your own site admin access, so nothing was changed.");
-        }
-        if (!actorIsAdmin) {
-          return refused(
-            "Your own site admin access was removed (another site admin's change landed first), so nothing was changed."
-          );
-        }
-
-        const result = await setUserSiteAdmin(input.userId, false);
-        if (result.ok) return result;
-        return resolveFailedWrite(input.userId, result.error);
-      },
-      // A few Clerk calls; the wait covers another revocation in progress.
-      { maxWait: 10_000, timeout: 20_000 }
-    );
+    lease = await acquireLease(hashIdempotencyPayload({ actorId: input.actorId, userId: input.userId }));
   } catch (error) {
-    // The lock wait or the transaction ran out: nothing was written yet if
-    // this happened before the Clerk call, but that can't be told from here.
-    logError("Users & roles serialized revocation failed", error, { scope: "users-and-roles" });
-    return {
-      ok: false,
-      error: "Another site admin change was in progress or the change timed out. Check the person's site admin status before trying again.",
-      outcome: "unknown",
-    };
+    logError("Users & roles revocation lease failed", error, { scope: "users-and-roles" });
+    return refused("Couldn't start the change, so nothing was changed. Try again.");
+  }
+  if (!lease) {
+    return refused(
+      "Another site admin change is still running or couldn't be confirmed, so nothing was changed. Try again in a few minutes."
+    );
+  }
+
+  let result: SerializedRevocation;
+  try {
+    result = await revokeHoldingLease(input);
+  } catch (error) {
+    logError("Users & roles revocation failed", error, { scope: "users-and-roles" });
+    result = unknown();
+  }
+  if (result.ok || result.outcome === "refused") await releaseLease(lease);
+  return result;
+}
+
+async function revokeHoldingLease(input: {
+  actorId: string | null;
+  userId: string;
+}): Promise<SerializedRevocation> {
+  let actorIsAdmin = false;
+  try {
+    actorIsAdmin =
+      !!input.actorId && (await getAccessAccount(input.actorId))?.role === SITE_ADMIN_ROLE;
+  } catch (error) {
+    logError("Users & roles actor re-read failed", error, { scope: "users-and-roles" });
+    return refused("Couldn't confirm your own site admin access, so nothing was changed.");
+  }
+  if (!actorIsAdmin) {
+    return refused(
+      "Your own site admin access was removed (another site admin's change landed first), so nothing was changed."
+    );
+  }
+
+  const result = await setUserSiteAdmin(input.userId, false);
+  if (result.ok) return result;
+  // Only a failed write can have landed; every other failure (the account
+  // couldn't be read first, Clerk not configured, bad input) sent nothing.
+  if (result.error !== ACCOUNT_WRITE_FAILED) return refused(result.error);
+  return resolveFailedWrite(input.userId, result.error);
+}
+
+/**
+ * Settle a failed write by re-reading the target. Its read just before the
+ * write showed a site admin, and no other revocation can run while this one
+ * holds the lease, so a target that is no longer an admin means this write
+ * landed.
+ */
+async function resolveFailedWrite(userId: string, error: string): Promise<SerializedRevocation> {
+  try {
+    const account = await getAccessAccount(userId);
+    if (!account) return refused("That account no longer exists.");
+    if (account.role === SITE_ADMIN_ROLE) return refused(error);
+    return { ok: true, account, previousRole: SITE_ADMIN_ROLE };
+  } catch (readError) {
+    logError("Users & roles revocation outcome re-read failed", readError, { scope: "users-and-roles" });
+    return unknown();
   }
 }
 
@@ -83,23 +131,79 @@ function refused(error: string): SerializedRevocation {
   return { ok: false, error, outcome: "refused" };
 }
 
-/** Settle a failed Clerk write by re-reading the target, still under the lock. */
-async function resolveFailedWrite(userId: string, error: string): Promise<SerializedRevocation> {
-  // Only a provider failure can follow a write that landed; the others
-  // (not configured, bad input) stop before any call.
-  if (error !== ACCOUNT_WRITE_FAILED) return refused(error);
+function unknown(): SerializedRevocation {
+  return {
+    ok: false,
+    error:
+      "The account service didn't confirm the change. Check the person's site admin status. Other site admin removals are paused for up to 15 minutes while it settles.",
+    outcome: "unknown",
+  };
+}
+
+const sleep = (ms: number) => new Promise((resolve) => setTimeout(resolve, ms));
+
+/** Take the lease, waiting briefly for a revocation already running. */
+async function acquireLease(requestHash: string): Promise<Lease | null> {
+  const deadline = Date.now() + LEASE_WAIT_MS;
+  for (;;) {
+    const lease = await tryAcquireLease(requestHash);
+    if (lease || Date.now() >= deadline) return lease;
+    await sleep(LEASE_POLL_MS);
+  }
+}
+
+async function tryAcquireLease(requestHash: string): Promise<Lease | null> {
+  const claimedAt = new Date();
   try {
-    const account = await getAccessAccount(userId);
-    if (!account) return refused("That account no longer exists.");
-    if (account.role === SITE_ADMIN_ROLE) return refused(error);
-    // The write landed (the guard read the target as a site admin).
-    return { ok: true, account, previousRole: SITE_ADMIN_ROLE };
-  } catch (readError) {
-    logError("Users & roles revocation outcome re-read failed", readError, { scope: "users-and-roles" });
-    return {
-      ok: false,
-      error: "The account service didn't confirm the change. Check the person's site admin status.",
-      outcome: "unknown",
-    };
+    // First use: inserting the row is taking the lease.
+    return await prismaIdempotencyStore.createClaim({
+      scope: LEASE_SCOPE,
+      idempotencyKey: LEASE_KEY,
+      requestHash,
+      claimedAt,
+    });
+  } catch (error) {
+    if ((error as { code?: unknown })?.code !== "P2002") throw error;
+  }
+  // The row exists: take it only if it was released, or left past its TTL.
+  // One UPDATE, so of two callers at most one wins.
+  const taken = await prisma.idempotencyClaim.updateMany({
+    where: {
+      scope: LEASE_SCOPE,
+      idempotencyKey: LEASE_KEY,
+      OR: [
+        { status: { not: "CLAIMED" } },
+        { claimedAt: { lt: new Date(claimedAt.getTime() - REVOCATION_LEASE_TTL_MS) } },
+      ],
+    },
+    data: {
+      status: "CLAIMED",
+      claimedAt,
+      requestHash,
+      completedAt: null,
+      lastError: null,
+      result: Prisma.JsonNull,
+      attempts: { increment: 1 },
+    },
+  });
+  if (taken.count !== 1) return null;
+  const row = await prismaIdempotencyStore.findByScopeKey(LEASE_SCOPE, LEASE_KEY);
+  return row && row.claimedAt.getTime() === claimedAt.getTime()
+    ? { id: row.id, claimedAt: row.claimedAt }
+    : null;
+}
+
+/** Release the lease, fenced on its claim time so a stale holder can't release another's. */
+async function releaseLease(lease: Lease): Promise<void> {
+  try {
+    await prismaIdempotencyStore.complete({
+      id: lease.id,
+      claimedAt: lease.claimedAt,
+      result: null,
+      completedAt: new Date(),
+    });
+  } catch (error) {
+    // The lease then expires after its TTL; revocations wait until then.
+    logError("Users & roles revocation lease release failed", error, { scope: "users-and-roles" });
   }
 }

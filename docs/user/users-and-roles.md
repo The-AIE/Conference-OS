@@ -83,18 +83,20 @@ email, search for the person and use **Make admin** on the right row.
   admin before it changes anything. If two site admins revoke each other at
   the same moment, the first goes through and the second changes nothing and
   says so, so the site keeps a site admin. If the identity provider doesn't
-  confirm a revoke, the page checks the account again; if it still can't tell,
-  the message asks you to check the person's site admin status before trying
-  again.
+  confirm a revoke, the page checks the account again. If it still can't
+  tell, the message asks you to check the person's site admin status, and
+  other site admin removals are paused for up to 15 minutes so a late change
+  can't race them.
 - **Turn MCP access on or off.** Use the **On/Off** switch in the MCP column.
   The change takes effect immediately and does not affect normal sign-in.
 - **Delete someone from Users & roles.** Choose **Delete** under their name and
   confirm. This removes their site admin, MCP access, and every event role that
   gives them access, including an invitation addressed to their verified
-  email. Event roles are checked again when you confirm, so a role someone
+  email when theirs is the only account that has verified it. Event roles are checked again when you confirm, so a role someone
   added after the page loaded is removed too. A role addressed to their email
-  but linked to a different account is left in place, and the message names
-  it; remove it from the event's Team page if it should go. Delete is also the
+  but linked to a different account is left in place, and so is an
+  invitation to an address more than one account has verified. The message
+  names each one; remove it from the event's Team page if it should go. Delete is also the
   quickest way to clear an invitation sent to a mistyped email. If an invitee
   signed in after the page loaded, that role is now linked to their account, so
   it is left in place and named in the message. Their sign-in account,

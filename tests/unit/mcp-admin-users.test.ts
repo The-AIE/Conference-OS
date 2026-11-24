@@ -60,6 +60,7 @@ import {
   lookupAccessAccountsByEmails,
   scanSiteAccessAccounts,
   searchAccessAccounts,
+  ACCOUNT_READ_FAILED,
   ACCOUNT_WRITE_FAILED,
   setUserMcpAdmin,
   setUserSiteAdmin,
@@ -469,6 +470,20 @@ describe("metadata writes preserve every other publicMetadata key", () => {
 
     expect(site).toEqual({ ok: false, error: ACCOUNT_WRITE_FAILED });
     expect(mcp).toEqual({ ok: false, error: ACCOUNT_WRITE_FAILED });
+  });
+
+  it("reports a failed read before the write as nothing sent, for both setters", async () => {
+    clerk.users = [fakeUser(1, { publicMetadata: { role: "admin", mcpAdmin: true } })];
+    clerk.getUser.mockRejectedValue(new Error("Clerk 503"));
+
+    const site = await setUserSiteAdmin("user_00001", false);
+    const mcp = await setUserMcpAdmin("user_00001", false);
+
+    // Distinct from a failed write, whose outcome callers must treat as unknown.
+    expect(site).toEqual({ ok: false, error: ACCOUNT_READ_FAILED });
+    expect(mcp).toEqual({ ok: false, error: ACCOUNT_READ_FAILED });
+    expect(clerk.updateUserMetadata).not.toHaveBeenCalled();
+    expect(clerk.users[0].publicMetadata).toEqual({ role: "admin", mcpAdmin: true });
   });
 
   it("reports whether MCP was on, and still writes the clear when the flag read as off", async () => {

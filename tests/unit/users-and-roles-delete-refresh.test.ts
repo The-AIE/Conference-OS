@@ -6,7 +6,7 @@
  */
 
 import { createElement } from "react";
-import { fireEvent, waitFor } from "@testing-library/react";
+import { act, fireEvent, waitFor } from "@testing-library/react";
 import { beforeEach, describe, expect, it, vi } from "vitest";
 import { render, screen } from "../helpers/component-render";
 import type { AccessPersonRow } from "../../src/lib/access-directory";
@@ -247,10 +247,31 @@ describe("Users & roles delete", () => {
     expect(await screen.findByRole("button", { name: "Delete Alex Example from Users & roles" })).toBeTruthy();
     // The refresh ran the newer query, never the older one on screen.
     expect(mocks.searchAccessAction.mock.calls.map(([q]) => q)).toEqual(["pat", "alex", "alex"]);
-    // The first Alex search answering late changes nothing.
-    finishAlex({ success: true, rows: [] });
-    await waitFor(() =>
-      expect(screen.getByRole("button", { name: "Delete Alex Example from Users & roles" })).toBeTruthy()
+    // The first Alex search answering late changes nothing. act flushes the
+    // update it would cause before the check.
+    await act(async () => {
+      finishAlex({ success: true, rows: [] });
+    });
+    expect(screen.getByRole("button", { name: "Delete Alex Example from Users & roles" })).toBeTruthy();
+  });
+
+  it("keeps refreshing the search on screen after an empty Find is rejected", async () => {
+    mocks.searchAccessAction.mockImplementation(async (query: string) =>
+      query.trim() ? { success: true, rows: [pat()] } : { success: false, error: "Enter an email or name." }
     );
+    mocks.deletePersonAccessAction.mockResolvedValue({ success: true, message: "Deleted Pat Example from Users & roles." });
+
+    renderAndOpenDelete();
+    const deleteButton = await screen.findByRole("button", { name: "Delete Pat Example from Users & roles" });
+    fireEvent.change(screen.getByLabelText("Search by email or name"), { target: { value: "   " } });
+    fireEvent.click(screen.getByRole("button", { name: "Find" }));
+    await waitFor(() => expect(mocks.searchAccessAction).toHaveBeenCalledTimes(2));
+
+    fireEvent.click(deleteButton);
+    fireEvent.click(screen.getByRole("button", { name: "Delete access" }));
+
+    expect(await screen.findByText(/Deleted Pat Example/)).toBeTruthy();
+    // Pat's rows were still on screen, so they are the ones refreshed.
+    await waitFor(() => expect(mocks.searchAccessAction.mock.calls.map(([q]) => q)).toEqual(["pat", "   ", "pat"]));
   });
 });

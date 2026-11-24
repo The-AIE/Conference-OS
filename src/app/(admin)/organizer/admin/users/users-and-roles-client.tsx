@@ -95,7 +95,7 @@ export function UsersAndRolesClient({
   /** "ok" when the results now reflect the server; "stale" if superseded. */
   async function runSearch(value: string): Promise<"ok" | "failed" | "stale"> {
     const generation = ++searchGeneration.current;
-    latestSearch.current = value.trim() || null;
+    if (value.trim()) latestSearch.current = value.trim(); // an empty Find is rejected; Pat's rows stay
     setSearching(true);
     try {
       const result = await searchAccessAction(value);

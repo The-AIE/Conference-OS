@@ -65,6 +65,22 @@ export type AccessAccountWriteResult =
  * configured.") are returned as they are, since retrying can't fix them.
  */
 export const ACCOUNT_WRITE_FAILED = "The account service didn't accept the change.";
+/** The account couldn't be read before writing, so no write was sent. */
+export const ACCOUNT_READ_FAILED = "Couldn't read that account, so nothing was changed.";
+
+/** Read the account a write starts from; null when the read failed (nothing sent). */
+async function readBeforeWrite(
+  clerk: ReturnType<typeof clerkClient>,
+  userId: string,
+  scope: string
+): Promise<AccessAccount | null> {
+  try {
+    return toAccessAccount(await clerk.users.getUser(userId));
+  } catch (err) {
+    logError(`${scope} read failed`, err, { scope: "mcp-admin-users" });
+    return null;
+  }
+}
 
 /** Clerk accepts up to 100 ids or emails per list filter. */
 const LOOKUP_BATCH_SIZE = 100;
@@ -286,9 +302,10 @@ export async function setUserSiteAdmin(
     return { ok: false, error: "userId is required." };
   }
 
+  const clerk = clerkClient();
+  const before = await readBeforeWrite(clerk, userId, "Clerk site admin update");
+  if (!before) return { ok: false, error: ACCOUNT_READ_FAILED };
   try {
-    const clerk = clerkClient();
-    const before = toAccessAccount(await clerk.users.getUser(userId));
     if (!enabled && before.role !== SITE_ADMIN_ROLE) {
       return { ok: true, account: before, previousRole: before.role };
     }
@@ -320,11 +337,12 @@ export async function setUserMcpAdmin(
     return { ok: false, error: "userId is required." };
   }
 
+  const clerk = clerkClient();
+  // Read first, as setUserSiteAdmin does, so callers audit and report only
+  // a real change (previousMcpAdmin).
+  const before = await readBeforeWrite(clerk, userId, "Clerk MCP access update");
+  if (!before) return { ok: false, error: ACCOUNT_READ_FAILED };
   try {
-    const clerk = clerkClient();
-    // Read first, as setUserSiteAdmin does, so callers audit and report only
-    // a real change (previousMcpAdmin).
-    const before = toAccessAccount(await clerk.users.getUser(userId));
     const previousMcpAdmin = before.mcpAdmin === true;
     // Always write, even when the read showed the flag already off: a grant
     // that lands after that read must not survive a reported turn-off.

@@ -19,6 +19,7 @@ import type { Prisma } from "@prisma/client";
 import { revalidatePath } from "next/cache";
 import { forgetMcpConnectorAccess } from "@/lib/mcp-connector-access";
 import { getCurrentUser, requireAdminApi } from "@/lib/auth";
+import { requireSiteAdmin } from "@/lib/event-permission";
 import { prisma } from "@/lib/db";
 import { logError } from "@/lib/logger";
 import { findUserIdsWithVerifiedEmail } from "@/lib/identity/provider";
@@ -40,17 +41,12 @@ import {
   parseAccessChoice,
   selfSiteAdminRevocationError,
   type AccessAccount,
-  type AccessMembership,
   type AccessPersonRow,
 } from "@/lib/access-directory";
 import { SITE_ACCESS_SNAPSHOT_MAX_AGE_MS } from "@/lib/access-directory-snapshot";
 import { revokeSiteAdminSerialized } from "./site-admin-revocation";
-import {
-  invalidateSiteAccessCache,
-  listActiveAccessMembershipsFor,
-  searchAccessDirectory,
-} from "@/lib/access-directory-server";
-import { normalizeEmailAddress } from "@/lib/identity/verified-emails";
+import { currentDeleteMemberships, leftInPlaceNote, type DeleteMemberships } from "./delete-person-targets";
+import { invalidateSiteAccessCache, searchAccessDirectory } from "@/lib/access-directory-server";
 import {
   EVENT_NOT_FOUND,
   addEventTeamMember,
@@ -528,46 +524,6 @@ function parseInvitationEmails(value: unknown): Set<string> | null {
   return keys.size > DELETE_EMAIL_LIMIT ? null : keys;
 }
 
-type DeleteMemberships = { targets: AccessMembership[]; linkedElsewhere: AccessMembership[] };
-
-/**
- * The event roles to remove, read from the database rather than trusted from
- * the page, so a role granted after the page loaded is removed too.
- *
- * For an account: rows carrying its user id, plus unlinked rows addressed to
- * its verified primary email. That is the rule the page groups by
- * (groupAccess) and the rule getEventMemberAccess grants on.
- *
- * For an invitation-only row: the unlinked rows addressed to the emails it
- * was shown with.
- *
- * Either way, a row on those emails that is linked to another account
- * (including an invitee who signed in after the page loaded) is shown on that
- * account's row, so it is reported, never removed.
- *
- * Only this person's candidate rows are read: by user id, and by a literal
- * trimmed, lowercased email match (never Prisma's ILIKE-backed filter).
- */
-async function currentDeleteMemberships(
-  userId: string | null,
-  account: AccessAccount | null,
-  invitationKeys: Set<string>
-): Promise<DeleteMemberships> {
-  const ownEmail = userId !== null ? normalizeEmailAddress(account?.verifiedPrimaryEmail ?? null) : null;
-  const emailKeys = userId !== null ? (ownEmail ? new Set([ownEmail]) : new Set<string>()) : invitationKeys;
-  const targets: AccessMembership[] = [];
-  const linkedElsewhere: AccessMembership[] = [];
-  for (const membership of await listActiveAccessMembershipsFor({ userId, emails: [...emailKeys] })) {
-    if (userId !== null && membership.userId === userId) {
-      targets.push(membership);
-    } else if (emailKeys.has(accessEmailKey(membership.email))) {
-      if (membership.userId === null) targets.push(membership);
-      else linkedElsewhere.push(membership);
-    }
-  }
-  return { targets, linkedElsewhere };
-}
-
 function pluralize(count: number, one: string, many: string): string {
   return `${count} ${count === 1 ? one : many}`;
 }
@@ -590,6 +546,7 @@ export async function deletePersonAccessAction(input: {
   emails?: string[];
   confirmed?: boolean;
 }): Promise<UsersAndRolesResult> {
+  await requireSiteAdmin(); // the listed gate first (#355); a non-admin is sent away
   const actor = await authorizeSiteAdmin();
   if (!actor) return forbidden();
   if (input?.confirmed !== true) return failure("Confirm this change first.");
@@ -637,14 +594,14 @@ export async function deletePersonAccessAction(input: {
 
   let found: DeleteMemberships;
   try {
-    found = await currentDeleteMemberships(userId, account, invitationKeys);
+    found = await currentDeleteMemberships(userId, invitationKeys);
   } catch (error) {
     logError("Users & roles delete membership read failed", error, {
       scope: "users-and-roles",
     });
-    return failure("Couldn't read their event roles, so nothing was changed. Try again.");
+    return failure("Couldn't read their current access, so nothing was changed. Try again.");
   }
-  const { targets, linkedElsewhere } = found;
+  const { targets } = found;
 
   const who = accountLabel(account, targets[0]?.email ?? [...invitationKeys][0] ?? userId ?? "this person");
   const done: string[] = [];
@@ -751,7 +708,7 @@ export async function deletePersonAccessAction(input: {
       return stopped(`the ${membership.eventName} role`, result.error);
     }
     if (result.ownerChanged) {
-      linkedElsewhere.push(membership);
+      found.linkedElsewhere.push(membership);
       continue;
     }
     touchedPaths.push(teamPath(result.event.slug));
@@ -763,18 +720,11 @@ export async function deletePersonAccessAction(input: {
   }
 
   afterWrite(touchedPaths);
-  const leftNote =
-    linkedElsewhere.length > 0
-      ? ` Left in place: ${linkedElsewhere
-          .map((membership) => `the ${membership.eventName} role`)
-          .join(", ")} addressed to ${linkedElsewhere[0].email}, which ${
-          linkedElsewhere.length === 1 ? "is" : "are"
-        } linked to another account; remove ${
-          linkedElsewhere.length === 1 ? "it" : "them"
-        } from the event's Team page if ${linkedElsewhere.length === 1 ? "it" : "they"} should go.`
-      : "";
+  const leftNote = leftInPlaceNote(found);
   if (done.length === 0) {
-    return { success: true, message: `${who} had no access left to remove.${leftNote}` };
+    // The MCP clear always writes, so don't claim the access was already off.
+    const mcp = account ? " MCP access is off." : "";
+    return { success: true, message: `${who} had no access left to remove.${mcp}${leftNote}` };
   }
 
   const parts: string[] = [];

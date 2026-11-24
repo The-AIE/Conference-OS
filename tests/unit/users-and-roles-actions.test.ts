@@ -8,6 +8,7 @@ import { beforeEach, describe, expect, it, vi } from "vitest";
 
 const mocks = vi.hoisted(() => ({
   requireAdminApi: vi.fn(),
+  requireSiteAdmin: vi.fn(),
   getCurrentUser: vi.fn(),
   auditCreate: vi.fn(),
   eventFindUnique: vi.fn(),
@@ -28,17 +29,23 @@ const mocks = vi.hoisted(() => ({
   recordActivity: vi.fn(),
   revalidatePath: vi.fn(),
   logError: vi.fn(),
-  transaction: vi.fn(),
-  advisoryLock: vi.fn(),
+  claimCreateMany: vi.fn(),
+  claimFindUnique: vi.fn(),
+  claimUpdateMany: vi.fn(),
 }));
 
 vi.mock("@/lib/auth", () => ({
   requireAdminApi: mocks.requireAdminApi,
   getCurrentUser: mocks.getCurrentUser,
 }));
+vi.mock("@/lib/event-permission", () => ({ requireSiteAdmin: mocks.requireSiteAdmin }));
 vi.mock("@/lib/db", () => ({
   prisma: {
-    $transaction: mocks.transaction,
+    idempotencyClaim: {
+      createMany: mocks.claimCreateMany,
+      findUnique: mocks.claimFindUnique,
+      updateMany: mocks.claimUpdateMany,
+    },
     auditLog: { create: mocks.auditCreate },
     event: { findUnique: mocks.eventFindUnique },
     eventMember: {
@@ -127,34 +134,59 @@ function auditActions(): string[] {
   return mocks.auditCreate.mock.calls.map(([arg]) => arg.data.action);
 }
 
+type ClaimRow = {
+  id: string;
+  scope: string;
+  idempotencyKey: string;
+  requestHash: string;
+  status: string;
+  claimedAt: Date;
+  completedAt: Date | null;
+  createdAt: Date;
+  result: unknown;
+  lastError: string | null;
+  attempts: number;
+};
+
 /**
- * Stand-in for the revocation transaction: the advisory lock queues callers
- * like pg_advisory_xact_lock and is held until the callback settles. The real
- * lock is covered against PostgreSQL in site-admin-revocation-lock-postgres.
+ * The revocation lease row (IdempotencyClaim) in memory, answering the three
+ * calls the lease makes. Its real behavior against PostgreSQL is covered in
+ * site-admin-revocation-lock-postgres.test.ts.
  */
-function serializingTransaction() {
-  let tail: Promise<void> = Promise.resolve();
-  mocks.transaction.mockImplementation(async (callback: (tx: unknown) => Promise<unknown>) => {
-    let release!: () => void;
-    const held = new Promise<void>((resolve) => (release = resolve));
-    const before = tail;
-    tail = tail.then(() => held);
-    const $executeRaw = async (...args: unknown[]) => {
-      await before;
-      return mocks.advisoryLock(...args);
-    };
-    try {
-      return await callback({ $executeRaw });
-    } finally {
-      release();
-    }
+const claimTable = { row: null as ClaimRow | null };
+function inMemoryClaims() {
+  claimTable.row = null;
+  mocks.claimCreateMany.mockImplementation(async ({ data: [data] }: { data: Partial<ClaimRow>[] }) => {
+    if (claimTable.row) return { count: 0 };
+    claimTable.row = {
+      id: "claim_1", status: "CLAIMED", result: null, lastError: null, attempts: 1,
+      completedAt: null, createdAt: new Date(), ...data,
+    } as ClaimRow;
+    return { count: 1 };
   });
+  mocks.claimFindUnique.mockImplementation(async () => (claimTable.row ? { ...claimTable.row } : null));
+  mocks.claimUpdateMany.mockImplementation(
+    async ({ where, data }: { where: Record<string, unknown>; data: Record<string, unknown> }) => {
+      const row = claimTable.row;
+      if (!row) return { count: 0 };
+      const matches = where.id
+        ? row.id === where.id && row.status === where.status &&
+          row.claimedAt.getTime() === (where.claimedAt as Date).getTime()
+        : row.status !== "CLAIMED" ||
+          row.claimedAt.getTime() < ((where.OR as [unknown, { claimedAt: { lt: Date } }])[1].claimedAt.lt).getTime();
+      if (!matches) return { count: 0 };
+      const { attempts, ...rest } = data;
+      Object.assign(row, rest, attempts ? { attempts: row.attempts + 1 } : {});
+      return { count: 1 };
+    }
+  );
 }
 
 beforeEach(() => {
   vi.clearAllMocks();
-  serializingTransaction();
+  inMemoryClaims();
   mocks.requireAdminApi.mockResolvedValue(null);
+  mocks.requireSiteAdmin.mockResolvedValue({ id: "user_admin" });
   mocks.getCurrentUser.mockResolvedValue({ id: "user_admin", role: "admin" });
   mocks.auditCreate.mockResolvedValue({ id: "audit_1" });
   mocks.eventFindUnique.mockResolvedValue(EVENT);
@@ -163,7 +195,11 @@ beforeEach(() => {
   mocks.memberCreate.mockResolvedValue({ id: "mem_new" });
   mocks.memberUpdate.mockResolvedValue({ id: "mem_1" });
   mocks.memberUpdateMany.mockResolvedValue({ count: 1 });
-  mocks.findUserIdsWithVerifiedEmail.mockResolvedValue(["user_ada"]);
+  // Bob is the one account that has verified his addresses; any other
+  // address belongs to Ada.
+  mocks.findUserIdsWithVerifiedEmail.mockImplementation(async (email: string) =>
+    email.startsWith("bob@") ? ["user_bob"] : ["user_ada"]
+  );
   // The signed-in admin reads as a site admin (the post-revoke re-read, #345);
   // any other id reads as Ada.
   mocks.getAccessAccount.mockImplementation(async (id: string) => (id === "user_admin" ? ADMIN_ACCOUNT : ADA));
@@ -502,8 +538,10 @@ describe("site admin revocation guards", () => {
       success: false,
       error: "Your own site admin access was removed (another site admin's change landed first), so nothing was changed.",
     });
-    expect(mocks.advisoryLock).toHaveBeenCalledTimes(1);
+    expect(mocks.claimCreateMany).toHaveBeenCalledTimes(1);
     expect(mocks.setUserSiteAdmin).not.toHaveBeenCalled();
+    // A refusal changed nothing, so the lease is released at once.
+    expect(claimTable.row?.status).toBe("COMPLETED");
     expect(auditActions()).toEqual([]);
   });
 
@@ -523,9 +561,13 @@ describe("site admin revocation guards", () => {
     expect(auditActions()).toEqual([]);
   });
 
-  it("takes the lock before re-reading the actor and writing", async () => {
+  it("takes the lease before re-reading the actor and writing, and releases it after", async () => {
     const order: string[] = [];
-    mocks.advisoryLock.mockImplementation(async () => void order.push("lock"));
+    const take = mocks.claimCreateMany.getMockImplementation()!;
+    mocks.claimCreateMany.mockImplementation(async (...args: unknown[]) => {
+      order.push("lease");
+      return take(...(args as [never]));
+    });
     mocks.getAccessAccount.mockImplementation(async (id: string) => {
       order.push(`read:${id}`);
       return id === "user_admin" ? ADMIN_ACCOUNT : ADA;
@@ -537,7 +579,72 @@ describe("site admin revocation guards", () => {
 
     await actions.setSiteAdminAction({ userId: "user_bob", enabled: false, confirmed: true });
 
-    expect(order).toEqual(["lock", "read:user_admin", "write:user_bob"]);
+    expect(order).toEqual(["lease", "read:user_admin", "write:user_bob"]);
+    expect(claimTable.row?.status).toBe("COMPLETED");
+  });
+
+  it("refuses without writing while another revocation holds the lease", async () => {
+    vi.useFakeTimers({ toFake: ["setTimeout", "Date"] });
+    try {
+      claimTable.row = {
+        id: "claim_other", scope: "users-and-roles.site-admin-revocation", idempotencyKey: "lease",
+        requestHash: "other", status: "CLAIMED", claimedAt: new Date(), completedAt: null,
+        createdAt: new Date(), result: null, lastError: null, attempts: 1,
+      };
+
+      const pending = actions.setSiteAdminAction({ userId: "user_bob", enabled: false, confirmed: true });
+      await vi.advanceTimersByTimeAsync(6_000);
+      const result = await pending;
+
+      expect(result).toEqual({
+        success: false,
+        error:
+          "Another site admin change is still running or couldn't be confirmed, so nothing was changed. Try again in a few minutes.",
+      });
+      expect(mocks.setUserSiteAdmin).not.toHaveBeenCalled();
+      expect(claimTable.row?.id).toBe("claim_other");
+      expect(claimTable.row?.status).toBe("CLAIMED");
+    } finally {
+      vi.useRealTimers();
+    }
+  });
+
+  it("takes over a lease left unreleased past its TTL", async () => {
+    claimTable.row = {
+      id: "claim_old", scope: "users-and-roles.site-admin-revocation", idempotencyKey: "lease",
+      requestHash: "other", status: "CLAIMED", claimedAt: new Date(Date.now() - 16 * 60 * 1000),
+      completedAt: null, createdAt: new Date(0), result: null, lastError: null, attempts: 1,
+    };
+
+    const result = await actions.setSiteAdminAction({ userId: "user_bob", enabled: false, confirmed: true });
+
+    expect(result.success).toBe(true);
+    expect(mocks.setUserSiteAdmin).toHaveBeenCalledWith("user_bob", false);
+    expect(claimTable.row).toMatchObject({ id: "claim_old", status: "COMPLETED", attempts: 2 });
+  });
+
+  it("refuses without writing when the lease can't be recorded", async () => {
+    mocks.claimCreateMany.mockRejectedValue(new Error("db down"));
+
+    const result = await actions.setSiteAdminAction({ userId: "user_bob", enabled: false, confirmed: true });
+
+    expect(result).toEqual({ success: false, error: "Couldn't start the change, so nothing was changed. Try again." });
+    expect(mocks.setUserSiteAdmin).not.toHaveBeenCalled();
+  });
+
+  it("refuses without writing when the target can't be read before the write", async () => {
+    mocks.setUserSiteAdmin.mockResolvedValue({
+      ok: false,
+      error: "Couldn't read that account, so nothing was changed.",
+    });
+
+    const result = await actions.setSiteAdminAction({ userId: "user_bob", enabled: false, confirmed: true });
+
+    expect(result).toEqual({ success: false, error: "Couldn't read that account, so nothing was changed." });
+    expect(auditActions()).toEqual([]);
+    // No re-read of the target: a failed read sent no write, whatever the target shows now.
+    expect(mocks.getAccessAccount.mock.calls.map(([id]) => id)).toEqual(["user_admin"]);
+    expect(claimTable.row?.status).toBe("COMPLETED");
   });
 
   it("counts a failed Clerk write as done when the re-read shows it landed", async () => {
@@ -562,7 +669,7 @@ describe("site admin revocation guards", () => {
     expect(auditActions()).toEqual([]);
   });
 
-  it("reports an unknown outcome and drops cached access when neither the write nor its re-read is confirmed", async () => {
+  it("reports an unknown outcome, drops cached access and keeps the lease when neither the write nor its re-read is confirmed", async () => {
     mocks.setUserSiteAdmin.mockResolvedValue({ ok: false, error: "The account service didn't accept the change." });
     let actorReads = 0;
     mocks.getAccessAccount.mockImplementation(async (id: string) => {
@@ -574,22 +681,14 @@ describe("site admin revocation guards", () => {
 
     expect(result).toEqual({
       success: false,
-      error: "The account service didn't confirm the change. Check the person's site admin status.",
+      error:
+        "The account service didn't confirm the change. Check the person's site admin status. Other site admin removals are paused for up to 15 minutes while it settles.",
     });
     expect(auditActions()).toEqual([]);
-    // The write may have landed, so cached access is dropped.
+    // The write may have landed, so cached access is dropped, and the lease
+    // stays held so no other revocation can race a late write.
     expect(mocks.invalidateSiteAccessCache).toHaveBeenCalled();
-  });
-
-  it("reports an unknown outcome when the lock wait or transaction fails", async () => {
-    mocks.transaction.mockRejectedValue(new Error("Transaction API error: Unable to start a transaction in the given time."));
-
-    const result = await actions.setSiteAdminAction({ userId: "user_bob", enabled: false, confirmed: true });
-
-    expect(result.success).toBe(false);
-    expect(!result.success && result.error).toMatch(/Check the person's site admin status/);
-    expect(!result.success && result.error).not.toMatch(/Transaction API error/);
-    expect(mocks.invalidateSiteAccessCache).toHaveBeenCalled();
+    expect(claimTable.row?.status).toBe("CLAIMED");
   });
 
   it("requires confirmation to revoke", async () => {
@@ -1236,7 +1335,7 @@ describe("delete a person from Users & roles", () => {
     expect(mocks.memberUpdateMany).not.toHaveBeenCalled();
   });
 
-  it("removes unlinked roles on the verified email by the page's rule, with no extra account lookup", async () => {
+  it("removes unlinked roles on the verified email when this account is its one verified owner", async () => {
     mocks.getAccessAccount.mockResolvedValue({
       ...BOB,
       verifiedPrimaryEmail: "bob@example.com",
@@ -1251,7 +1350,82 @@ describe("delete a person from Users & roles", () => {
 
     expect(result).toMatchObject({ success: true });
     expect(result.success && result.message).toMatch(/1 event role/);
-    expect(mocks.findUserIdsWithVerifiedEmail).not.toHaveBeenCalled();
+    // Behavior changed in review (Codex r4683689059): invitations follow the
+    // address only when one account has verified it, checked with Clerk.
+    expect(mocks.findUserIdsWithVerifiedEmail).toHaveBeenCalledWith("bob@example.com");
+  });
+
+  it("leaves invitations at an address two accounts have verified, and says so", async () => {
+    mocks.getAccessAccount.mockResolvedValue({
+      ...BOB,
+      verifiedPrimaryEmail: "shared@example.com",
+      role: null,
+      mcpAdmin: false,
+    });
+    mocks.findUserIdsWithVerifiedEmail.mockResolvedValue(["user_bob", "user_twin"]);
+    mocks.eventFindUnique.mockImplementation(async ({ where }: { where: { id: string } }) => ({
+      id: where.id,
+      name: `Event ${where.id}`,
+      slug: where.id,
+    }));
+    const linked = activeMembership("evt_a", "shared@example.com", "user_bob");
+    const invitation = activeMembership("evt_b", "shared@example.com", null);
+    mocks.listActiveAccessMemberships.mockResolvedValue([linked, invitation]);
+
+    const result = await actions.deletePersonAccessAction({ userId: "user_bob", confirmed: true });
+
+    expect(result).toMatchObject({ success: true });
+    expect(removedIds()).toEqual([linked.memberId]);
+    expect(result.success && result.message).toMatch(
+      /Left in place: the Event evt_b role addressed to shared@example\.com, which more than one account has verified; remove it/
+    );
+  });
+
+  it("selects invitations by the verified email read just before the first write", async () => {
+    // Bob's address changed while the guards ran: the first read saw the old
+    // one, the read before selecting sees the new one.
+    let reads = 0;
+    mocks.getAccessAccount.mockImplementation(async (id: string) =>
+      id === "user_admin"
+        ? ADMIN_ACCOUNT
+        : { ...BOB, verifiedPrimaryEmail: reads++ === 0 ? "bob@old.example.com" : "bob@new.example.com", role: null, mcpAdmin: false }
+    );
+    const oldInvitation = activeMembership("evt_a", "bob@old.example.com", null);
+    const newInvitation = activeMembership("evt_b", "bob@new.example.com", null);
+    mocks.listActiveAccessMemberships.mockResolvedValue([oldInvitation, newInvitation]);
+
+    const result = await actions.deletePersonAccessAction({ userId: "user_bob", confirmed: true });
+
+    expect(result).toMatchObject({ success: true });
+    expect(removedIds()).toEqual([newInvitation.memberId]);
+    expect(mocks.findUserIdsWithVerifiedEmail).toHaveBeenCalledWith("bob@new.example.com");
+  });
+
+  it("changes nothing when it can't confirm who has verified the person's email", async () => {
+    mocks.getAccessAccount.mockResolvedValue(BOB_ADMIN_MCP);
+    mocks.findUserIdsWithVerifiedEmail.mockRejectedValue(new Error("clerk 503"));
+
+    const result = await actions.deletePersonAccessAction({ userId: "user_bob", confirmed: true });
+
+    expect(result).toEqual({
+      success: false,
+      error: "Couldn't read their current access, so nothing was changed. Try again.",
+    });
+    expect(mocks.setUserSiteAdmin).not.toHaveBeenCalled();
+    expect(mocks.setUserMcpAdmin).not.toHaveBeenCalled();
+    expect(mocks.memberUpdateMany).not.toHaveBeenCalled();
+  });
+
+  it("says MCP access is off, not that nothing was there, when it had nothing else to remove", async () => {
+    // A grant between the read and the clear would be cleared too, so the
+    // message reports the state now rather than assuming it was already off.
+    mocks.getAccessAccount.mockResolvedValue({ ...BOB, role: null, mcpAdmin: false });
+    mocks.listActiveAccessMemberships.mockResolvedValue([]);
+
+    const result = await actions.deletePersonAccessAction({ userId: "user_bob", confirmed: true });
+
+    expect(result).toEqual({ success: true, message: "Bob had no access left to remove. MCP access is off." });
+    expect(auditActions()).toEqual(["MCP_ADMIN_DISABLED"]);
   });
 
   it("treats a role another admin removed mid-delete as gone and carries on with the rest", async () => {
@@ -1529,7 +1703,7 @@ describe("delete a person from Users & roles", () => {
 
     expect(result).toEqual({
       success: false,
-      error: "Couldn't read their event roles, so nothing was changed. Try again.",
+      error: "Couldn't read their current access, so nothing was changed. Try again.",
     });
     expect(mocks.setUserSiteAdmin).not.toHaveBeenCalled();
     expect(mocks.setUserMcpAdmin).not.toHaveBeenCalled();
@@ -1620,6 +1794,16 @@ describe("delete a person from Users & roles", () => {
     expect(error).not.toMatch(/Nothing was changed|clerk 503/);
     expect(mocks.setUserMcpAdmin).not.toHaveBeenCalled();
     expect(mocks.invalidateSiteAccessCache).toHaveBeenCalled();
+  });
+
+  it("runs the site-admin gate before reading or changing anything", async () => {
+    mocks.requireSiteAdmin.mockRejectedValue(new Error("NEXT_REDIRECT"));
+
+    await expect(actions.deletePersonAccessAction({ userId: "user_bob", confirmed: true })).rejects.toThrow(
+      "NEXT_REDIRECT"
+    );
+    expect(sideEffectCalls()).toEqual([]);
+    expect(mocks.requireAdminApi).not.toHaveBeenCalled();
   });
 
   it("refuses to delete when it can't tell who the acting admin is", async () => {
