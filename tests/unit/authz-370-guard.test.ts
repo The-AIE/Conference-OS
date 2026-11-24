@@ -39,9 +39,11 @@ const SEGMENTS_ACTIONS = `${SEGMENTS}/actions.ts`;
 const MEDIA = 'src/app/(admin)/organizer/events/[slug]/media';
 const MEDIA_KIT = `${MEDIA}/kit-actions.ts`;
 const MEDIA_PAGE = `${MEDIA}/page.tsx`;
+const MESSAGING = 'src/app/(admin)/organizer/events/[slug]/messaging';
+const MESSAGING_ACTIONS = `${MESSAGING}/actions.ts`;
 
 /** Trees this part has ported. Part 3 is never added. */
-const TREES = [VIRTUAL, ESP, SEGMENTS, MEDIA];
+const TREES = [VIRTUAL, ESP, SEGMENTS, MEDIA, MESSAGING];
 
 const SESSION_REF =
   /await requireEventPermission\(\s*'event:manage'\s*,\s*\{\s*resource:\s*'session'\s*,\s*id:\s*sessionId\s*\}\s*\)/;
@@ -58,6 +60,8 @@ const ESP_UNDERSCORE_SLUG_CATCH =
   /await requireEventPermission\(\s*"event:manage"\s*,\s*\{\s*eventSlug:\s*_eventSlug\s*\}\s*\)\.catch\(\(\)\s*=>\s*null\)/;
 const ESP_PAGE_GUARD =
   /await requireEventPermission\(\s*"event:manage"\s*,\s*\{\s*eventSlug:\s*params\.slug\s*\}\s*\)/;
+const INPUT_EVENT_ID =
+  /await requireEventPermission\(\s*'event:manage'\s*,\s*\{\s*eventId:\s*input\.eventId\s*\}\s*\)/;
 const DEMO_WRITE_FIRST = /await demoWriteRejection\(slug\)/;
 const SEGMENT_READ_FIRST = /await authorizeSegmentRead\(slug\)/;
 
@@ -116,6 +120,13 @@ const MEDIA_CATALOG: Record<string, RegExp> = {
   deleteMediaResourceFile: EVENT_SLUG_PARAM,
 };
 
+const MESSAGING_CATALOG: Record<string, RegExp> = {
+  sendBroadcast: INPUT_EVENT_ID,
+  sendTestBroadcast: INPUT_EVENT_ID,
+  previewBroadcastAudience: INPUT_EVENT_ID,
+  searchMessagingAttendees: INPUT_EVENT_ID,
+};
+
 const CATALOGS: Record<string, Record<string, GuardRecord>> = {
   [VIRTUAL_ACTIONS]: VIRTUAL_CATALOG,
   [VIRTUAL_CSV]: VIRTUAL_CATALOG,
@@ -123,6 +134,7 @@ const CATALOGS: Record<string, Record<string, GuardRecord>> = {
   [ESP_CFP]: ESP_CATALOG,
   [SEGMENTS_ACTIONS]: SEGMENTS_CATALOG,
   [MEDIA_KIT]: MEDIA_CATALOG,
+  [MESSAGING_ACTIONS]: MESSAGING_CATALOG,
 };
 
 type Fn = { name: string; body: string };
@@ -464,7 +476,7 @@ const VIRTUAL_CALLS: Array<{
 
 describe('authz part 4 guard position (#370)', () => {
   test('scan roots are the ported part-4 prefixes and never part 3', () => {
-    expect(TREES).toEqual([VIRTUAL, ESP, SEGMENTS, MEDIA]);
+    expect(TREES).toEqual([VIRTUAL, ESP, SEGMENTS, MEDIA, MESSAGING]);
     const files = TREES.flatMap(walk);
     expect(files.length).toBeGreaterThan(0);
     for (const rel of files) {
@@ -611,6 +623,22 @@ describe('authz part 4 guard position (#370)', () => {
     expect(first).toMatch(/await params/);
     const second = firstAwaitStatement(fn.body.slice(fn.body.indexOf(first) + first.length));
     expect(second).toMatch(guard);
+  });
+
+  test('dropping the guard from previewBroadcastAudience names that export', () => {
+    const source = read(MESSAGING_ACTIONS);
+    expect(unguardedExports(source, MESSAGING_CATALOG)).toEqual([]);
+    const mutated = replaceExport(source, 'previewBroadcastAudience', (body) =>
+      body.replace(
+        /await requireEventPermission\('event:manage', \{ eventId: input\.eventId \}\);\n/,
+        '',
+      ),
+    );
+    assertParses(mutated);
+    const violations = unguardedExports(mutated, MESSAGING_CATALOG);
+    expect(violations.join('\n')).toMatch(/previewBroadcastAudience/);
+    expect(violations.some((item) => item.startsWith('sendBroadcast'))).toBe(false);
+    expect(violations.some((item) => item.startsWith('searchMessagingAttendees'))).toBe(false);
   });
 
   test('dropping the guard from setMediaResourceFilePublished names that export', () => {

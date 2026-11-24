@@ -7,6 +7,7 @@ import { beforeEach, describe, expect, it, vi } from 'vitest';
 
 const mocks = vi.hoisted(() => ({
   requireAdmin: vi.fn(),
+  requireEventPermission: vi.fn(),
   getCurrentUser: vi.fn(),
   eventFindFirst: vi.fn(),
   ticketTypeFindMany: vi.fn(),
@@ -30,6 +31,12 @@ const mocks = vi.hoisted(() => ({
 vi.mock('@/lib/auth', () => ({
   requireAdmin: mocks.requireAdmin,
   getCurrentUser: mocks.getCurrentUser,
+}));
+vi.mock('@/lib/event-permission', () => ({
+  requireEventPermission: (action: string, ref: unknown) => {
+    mocks.requireEventPermission(action, ref);
+    return mocks.requireAdmin();
+  },
 }));
 
 vi.mock('@/lib/db', () => ({
@@ -101,6 +108,8 @@ vi.mock('@/inngest/client', () => ({
 }));
 
 import {
+  previewBroadcastAudience,
+  searchMessagingAttendees,
   sendBroadcast,
   sendTestBroadcast,
 } from '@/app/(admin)/organizer/events/[slug]/messaging/actions';
@@ -136,6 +145,80 @@ beforeEach(() => {
   mocks.inngestSend.mockResolvedValue({ ids: ['evt'] });
 });
 
+describe('messaging authorization (#370)', () => {
+  it('does not read or send when requireEventPermission denies sendBroadcast', async () => {
+    mocks.requireAdmin.mockRejectedValue(new Error('unauthorized'));
+    await expect(
+      sendBroadcast({
+        requestId: '9a9e8fb4-5e31-4df1-b88f-86de77e4e0ea',
+        eventId: 'event_1',
+        slug: 'example-conf',
+        channel: 'EMAIL',
+        subject: 'Hi',
+        body: 'Hello',
+        bodyFormat: 'plain',
+        audience: { mode: 'segment' },
+      })
+    ).rejects.toThrow('unauthorized');
+    expect(mocks.requireEventPermission).toHaveBeenCalledWith('event:manage', {
+      eventId: 'event_1',
+    });
+    expect(mocks.eventFindFirst).not.toHaveBeenCalled();
+    expect(mocks.broadcastCreate).not.toHaveBeenCalled();
+    expect(mocks.sendEmail).not.toHaveBeenCalled();
+  });
+
+  it('does not send a test when requireEventPermission denies', async () => {
+    mocks.requireAdmin.mockRejectedValue(new Error('unauthorized'));
+    await expect(
+      sendTestBroadcast({
+        eventId: 'event_1',
+        slug: 'example-conf',
+        subject: 'Hi',
+        body: 'Hello',
+        bodyFormat: 'plain',
+      })
+    ).rejects.toThrow('unauthorized');
+    expect(mocks.requireEventPermission).toHaveBeenCalledWith('event:manage', {
+      eventId: 'event_1',
+    });
+    expect(mocks.eventFindFirst).not.toHaveBeenCalled();
+    expect(mocks.sendEmail).not.toHaveBeenCalled();
+  });
+
+  it('does not count an audience when requireEventPermission denies', async () => {
+    mocks.requireAdmin.mockRejectedValue(new Error('unauthorized'));
+    await expect(
+      previewBroadcastAudience({
+        eventId: 'event_1',
+        slug: 'example-conf',
+        audience: { mode: 'segment' },
+      })
+    ).rejects.toThrow('unauthorized');
+    expect(mocks.requireEventPermission).toHaveBeenCalledWith('event:manage', {
+      eventId: 'event_1',
+    });
+    expect(mocks.eventFindFirst).not.toHaveBeenCalled();
+    expect(mocks.registrationFindMany).not.toHaveBeenCalled();
+  });
+
+  it('does not search attendees when requireEventPermission denies', async () => {
+    mocks.requireAdmin.mockRejectedValue(new Error('unauthorized'));
+    await expect(
+      searchMessagingAttendees({
+        eventId: 'event_1',
+        slug: 'example-conf',
+        search: 'avery',
+      })
+    ).rejects.toThrow('unauthorized');
+    expect(mocks.requireEventPermission).toHaveBeenCalledWith('event:manage', {
+      eventId: 'event_1',
+    });
+    expect(mocks.eventFindFirst).not.toHaveBeenCalled();
+    expect(mocks.registrationFindMany).not.toHaveBeenCalled();
+  });
+});
+
 describe('messaging test delivery', () => {
   it('authorizes first and resolves the destination from the current admin', async () => {
     const result = await sendTestBroadcast({
@@ -150,6 +233,9 @@ describe('messaging test delivery', () => {
     } as Parameters<typeof sendTestBroadcast>[0] & { to: string });
 
     expect(result).toEqual({ success: true });
+    expect(mocks.requireEventPermission).toHaveBeenCalledWith('event:manage', {
+      eventId: 'event_1',
+    });
     expect(mocks.requireAdmin).toHaveBeenCalledOnce();
     expect(mocks.sendEmail).toHaveBeenCalledWith(
       expect.objectContaining({

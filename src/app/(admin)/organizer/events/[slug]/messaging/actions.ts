@@ -6,7 +6,8 @@
 
 import type { Prisma } from '@prisma/client';
 import { revalidatePath } from 'next/cache';
-import { getCurrentUser, requireAdmin } from '@/lib/auth';
+import { getCurrentUser } from '@/lib/auth';
+import { requireEventPermission } from '@/lib/event-permission';
 import {
   BROADCAST_CHANNELS,
   MAX_BROADCAST_RECIPIENTS,
@@ -333,7 +334,7 @@ async function resolveRecipients(
 export async function sendBroadcast(
   input: SendBroadcastInput
 ): Promise<SendBroadcastResult> {
-  const adminId = await requireAdmin();
+  const adminId = await requireEventPermission('event:manage', { eventId: input.eventId });
   const user = await getCurrentUser();
 
   if (!input || typeof input !== 'object') {
@@ -696,7 +697,7 @@ export async function sendBroadcast(
 export async function sendTestBroadcast(
   input: SendTestBroadcastInput
 ): Promise<{ success: boolean; error?: string }> {
-  await requireAdmin();
+  await requireEventPermission('event:manage', { eventId: input.eventId });
   const user = await getCurrentUser();
   const destination = user?.email?.trim();
   if (!destination) {
@@ -755,7 +756,7 @@ export async function previewBroadcastAudience(input: {
   slug: string;
   audience: unknown;
 }): Promise<{ success: true; total: number; smsEligible: number } | { success: false; error: string }> {
-  await requireAdmin();
+  await requireEventPermission('event:manage', { eventId: input.eventId });
   if (!input?.eventId || !input?.slug) {
     return { success: false, error: 'Choose a valid event' };
   }
@@ -789,7 +790,7 @@ export async function searchMessagingAttendees(input: {
     }
   | { success: false; error: string }
 > {
-  await requireAdmin();
+  await requireEventPermission('event:manage', { eventId: input.eventId });
   if (!input?.eventId || !input?.slug) {
     return { success: false, error: 'Choose a valid event' };
   }
