@@ -303,6 +303,17 @@ describe("checkRegistryCompleteness", () => {
     expect(entry?.reason).toMatch(/removed row \(removedAt set\) grants nothing and stays on the merged-away account/);
   });
 
+  it("lets a lead assignment with no active rep row stay put instead of blocking a merge", () => {
+    // A removed rep's leftover assignments are history, like the rep row
+    // itself, so they don't block (#357 r4687942532).
+    const entry = ACCOUNT_REFERENCE_REGISTRY.find(
+      (candidate) => candidate.model === "Lead" && candidate.field === "assignedToUserId",
+    );
+    expect(entry?.policy).toBe("credential");
+    expect(entry?.reason).toMatch(/counts only while that user has an active EventSponsorRep row \(removedAt null\)/);
+    expect(entry?.reason).toMatch(/no active rep row behind it grants nothing and stays on the merged-away account/);
+  });
+
   it("rejects credential for a Clerk id that is unique on its own, since that would block every merge", () => {
     // One row per account (like UserProfile.clerkUserId): a credential there
     // makes the planner block every merge (#357 r4686759170). Both spellings
@@ -339,6 +350,9 @@ describe("checkRegistryCompleteness", () => {
       ["PartnerOnboardingInvite", "clerkUserId", "credential"],
       ["EventSponsorRep", "clerkUserId", "credential"],
       ["Lead", "assignedToUserId", "credential"],
+      // One scan, one answer: both columns name the scanner and move (#357 r4687943493).
+      ["Lead", "capturedByUserId", "move"],
+      ["BadgeScanDisclosure", "scannerClerkUserId", "move"],
       ["AuditLog", "actorId", "immutable"],
       ["AuditLog", "entityId", "immutable"],
       ["RateLimitBucket", "id", "not-a-clerk-id"],

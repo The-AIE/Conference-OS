@@ -4,6 +4,14 @@
 -- index builds block Lead writes while they run, and the Lead foreign key
 -- blocks Lead and Registration writes while it validates. Event's ALTER runs
 -- last and, with constant defaults, changes only the catalog.
+--
+-- Partial failure (#357 r4687943045): with no transaction, a statement that
+-- fails leaves every statement before it applied, and the migration is
+-- recorded as failed. Recover by rolling forward: run the failed statement
+-- and the rest of this file by hand, then
+-- `prisma migrate resolve --applied 20261124153518_badge_scan_and_sponsor_reps`.
+-- Rolling back can't work: ALTER TYPE ... ADD VALUE can't be undone, so a
+-- re-run would stop at the first statement that already ran.
 
 -- CreateEnum
 CREATE TYPE "BadgeScanKind" AS ENUM ('ATTENDEE', 'SPONSOR');
