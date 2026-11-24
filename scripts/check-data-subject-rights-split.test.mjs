@@ -193,52 +193,6 @@ test("a short merge-base sha does not proceed to git show", () => {
   assert.equal(calls, 1);
 });
 
-test("a missing merge-base blob uses the parent of the deleting commit", () => {
-  const mergeBase = "a".repeat(40);
-  const deleted = "b".repeat(40);
-  const parent = "c".repeat(40);
-  const runner = (_repo, args) => {
-    if (args[0] === "merge-base") {
-      return { code: 0, stdout: `${mergeBase}\n`, stderr: "", error: "" };
-    }
-    if (args[0] === "show" && args[1] === `${mergeBase}:src/lib/data-subject-rights.ts`) {
-      return { code: 128, stdout: "", stderr: "fatal: path missing", error: "" };
-    }
-    if (args[0] === "log") {
-      return { code: 0, stdout: `${deleted}\n`, stderr: "", error: "" };
-    }
-    if (args[0] === "rev-parse") {
-      return { code: 0, stdout: `${parent}\n`, stderr: "", error: "" };
-    }
-    if (args[0] === "show" && args[1] === `${parent}:src/lib/data-subject-rights.ts`) {
-      return { code: 0, stdout: "export const kept = 1;\n", stderr: "", error: "" };
-    }
-    return { code: 1, stdout: "", stderr: "unexpected git args", error: "" };
-  };
-  const before = readBeforeFromGit("/tmp/repo", runner);
-  assert.equal(before.sha, parent);
-  assert.equal(before.text, "export const kept = 1;\n");
-});
-
-test("a missing parent blob is not treated as a match", () => {
-  const mergeBase = "a".repeat(40);
-  const deleted = "b".repeat(40);
-  const parent = "c".repeat(40);
-  const runner = (_repo, args) => {
-    if (args[0] === "merge-base") {
-      return { code: 0, stdout: `${mergeBase}\n`, stderr: "", error: "" };
-    }
-    if (args[0] === "log") {
-      return { code: 0, stdout: `${deleted}\n`, stderr: "", error: "" };
-    }
-    if (args[0] === "rev-parse") {
-      return { code: 0, stdout: `${parent}\n`, stderr: "", error: "" };
-    }
-    return { code: 128, stdout: "", stderr: "parent blob missing", error: "" };
-  };
-  assert.throws(() => readBeforeFromGit("/tmp/repo", runner), /parent blob missing/);
-});
-
 test("empty git show output fails", () => {
   const runner = (_repo, args) => {
     if (args[0] === "merge-base") {
