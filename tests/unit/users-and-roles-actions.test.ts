@@ -1790,10 +1790,28 @@ describe("delete a person from Users & roles", () => {
     // CodeRabbit r4684411142: Bob owns bob@example.com when the targets are
     // read; by the time the site-admin and MCP writes finish, another account
     // has verified it too. The invitation is not removed, and says why.
+    // Hold the MCP write open, and have the second ownership lookup record
+    // whether that write had finished when it ran: the recheck must wait for
+    // the write to finish, not just to start (CodeRabbit r4685348967 and
+    // review 6046793981).
+    const mcpWrite = Promise.withResolvers<void>();
+    const setMcp = mocks.setUserMcpAdmin.getMockImplementation()!;
+    let mcpWriteStarted = false;
+    let mcpWriteDone = false;
+    mocks.setUserMcpAdmin.mockImplementation(async (...args: [string, boolean]) => {
+      mcpWriteStarted = true;
+      await mcpWrite.promise;
+      const written = await setMcp(...args);
+      mcpWriteDone = true;
+      return written;
+    });
     let ownerReads = 0;
-    mocks.findUserIdsWithVerifiedEmail.mockImplementation(async () =>
-      ownerReads++ === 0 ? ["user_bob"] : ["user_bob", "user_twin"]
-    );
+    let recheckSawWriteDone: boolean | null = null;
+    mocks.findUserIdsWithVerifiedEmail.mockImplementation(async () => {
+      if (ownerReads++ === 0) return ["user_bob"];
+      recheckSawWriteDone = mcpWriteDone;
+      return ["user_bob", "user_twin"];
+    });
     mocks.getAccessAccount.mockResolvedValue({ ...BOB, verifiedPrimaryEmail: "bob@example.com", role: null, mcpAdmin: false });
     mocks.eventFindUnique.mockImplementation(async ({ where }: { where: { id: string } }) => ({
       id: where.id,
@@ -1804,24 +1822,13 @@ describe("delete a person from Users & roles", () => {
     const invitation = activeMembership("evt_b", "bob@example.com", null);
     mocks.listActiveAccessMemberships.mockResolvedValue([linked, invitation]);
 
-    // Hold the MCP write open: the recheck must wait for it to finish, not
-    // just for it to start (CodeRabbit r4685348967).
-    const mcpWrite = Promise.withResolvers<void>();
-    const setMcp = mocks.setUserMcpAdmin.getMockImplementation()!;
-    let mcpWriteStarted = false;
-    mocks.setUserMcpAdmin.mockImplementation(async (...args: [string, boolean]) => {
-      mcpWriteStarted = true;
-      await mcpWrite.promise;
-      return setMcp(...args);
-    });
-
     const pending = actions.deletePersonAccessAction({ userId: "user_bob", confirmed: true });
     await vi.waitFor(() => expect(mcpWriteStarted).toBe(true));
-    for (let tick = 0; tick < 20; tick++) await Promise.resolve();
-    expect(ownerReads).toBe(1);
-    expect(mocks.memberUpdateMany).not.toHaveBeenCalled();
     mcpWrite.resolve();
     const result = await pending;
+
+    expect(ownerReads).toBe(2);
+    expect(recheckSawWriteDone).toBe(true);
 
     expect(result).toMatchObject({ success: true });
     expect(removedIds()).toEqual([linked.memberId]);
