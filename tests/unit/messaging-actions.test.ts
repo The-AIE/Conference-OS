@@ -12,6 +12,7 @@ const mocks = vi.hoisted(() => ({
   eventFindFirst: vi.fn(),
   ticketTypeFindMany: vi.fn(),
   registrationFindMany: vi.fn(),
+  registrationCount: vi.fn(),
   savedSegmentFindFirst: vi.fn(),
   savedSegmentFindMany: vi.fn(),
   eventIntegrationFindUnique: vi.fn(),
@@ -43,7 +44,10 @@ vi.mock('@/lib/db', () => ({
   prisma: {
     event: { findFirst: mocks.eventFindFirst },
     ticketType: { findMany: mocks.ticketTypeFindMany },
-    registration: { findMany: mocks.registrationFindMany },
+    registration: {
+      findMany: mocks.registrationFindMany,
+      count: mocks.registrationCount,
+    },
     savedSegment: {
       findFirst: mocks.savedSegmentFindFirst,
       findMany: mocks.savedSegmentFindMany,
@@ -129,6 +133,7 @@ beforeEach(() => {
   });
   mocks.ticketTypeFindMany.mockResolvedValue([]);
   mocks.registrationFindMany.mockResolvedValue([]);
+  mocks.registrationCount.mockResolvedValue(0);
   mocks.savedSegmentFindFirst.mockResolvedValue(null);
   mocks.savedSegmentFindMany.mockResolvedValue([]);
   mocks.broadcastCreate.mockResolvedValue({ id: 'broadcast_1' });
@@ -216,6 +221,110 @@ describe('messaging authorization (#370)', () => {
     });
     expect(mocks.eventFindFirst).not.toHaveBeenCalled();
     expect(mocks.registrationFindMany).not.toHaveBeenCalled();
+  });
+
+  it('returns Invalid broadcast request for null sendBroadcast input and does not call the guard', async () => {
+    const result = await sendBroadcast(null as never);
+    expect(result).toEqual({ success: false, error: 'Invalid broadcast request' });
+    expect(mocks.requireEventPermission).not.toHaveBeenCalled();
+    expect(mocks.requireAdmin).not.toHaveBeenCalled();
+    expect(mocks.getCurrentUser).not.toHaveBeenCalled();
+    expect(mocks.eventFindFirst).not.toHaveBeenCalled();
+  });
+
+  it('calls the guard before any database read for a valid sendBroadcast', async () => {
+    const result = await sendBroadcast({
+      requestId: '9a9e8fb4-5e31-4df1-b88f-86de77e4e0ea',
+      eventId: 'event_1',
+      slug: 'example-conf',
+      channel: 'EMAIL',
+      subject: 'Hi',
+      body: 'Hello',
+      bodyFormat: 'plain',
+      audience: { mode: 'segment' },
+    });
+    expect(result).toEqual({ success: false, error: 'No recipients match this audience' });
+    expect(mocks.requireEventPermission).toHaveBeenCalledWith('event:manage', {
+      eventId: 'event_1',
+    });
+    expect(mocks.requireEventPermission.mock.invocationCallOrder[0]).toBeLessThan(
+      mocks.eventFindFirst.mock.invocationCallOrder[0]!,
+    );
+  });
+
+  it('returns Choose a valid event for null sendTestBroadcast input and does not call the guard', async () => {
+    const result = await sendTestBroadcast(null as never);
+    expect(result).toEqual({ success: false, error: 'Choose a valid event' });
+    expect(mocks.requireEventPermission).not.toHaveBeenCalled();
+    expect(mocks.getCurrentUser).not.toHaveBeenCalled();
+    expect(mocks.eventFindFirst).not.toHaveBeenCalled();
+    expect(mocks.sendEmail).not.toHaveBeenCalled();
+  });
+
+  it('calls the guard before any database read for a valid sendTestBroadcast', async () => {
+    const result = await sendTestBroadcast({
+      eventId: 'event_1',
+      slug: 'example-conf',
+      subject: 'Hi',
+      body: 'Hello',
+      bodyFormat: 'plain',
+    });
+    expect(result).toEqual({ success: true });
+    expect(mocks.requireEventPermission).toHaveBeenCalledWith('event:manage', {
+      eventId: 'event_1',
+    });
+    expect(mocks.requireEventPermission.mock.invocationCallOrder[0]).toBeLessThan(
+      mocks.eventFindFirst.mock.invocationCallOrder[0]!,
+    );
+  });
+
+  it('returns Choose a valid event for null previewBroadcastAudience input and does not call the guard', async () => {
+    const result = await previewBroadcastAudience(null as never);
+    expect(result).toEqual({ success: false, error: 'Choose a valid event' });
+    expect(mocks.requireEventPermission).not.toHaveBeenCalled();
+    expect(mocks.eventFindFirst).not.toHaveBeenCalled();
+    expect(mocks.registrationCount).not.toHaveBeenCalled();
+  });
+
+  it('calls the guard before any database read for a valid previewBroadcastAudience', async () => {
+    const result = await previewBroadcastAudience({
+      eventId: 'event_1',
+      slug: 'example-conf',
+      audience: { mode: 'segment' },
+    });
+    expect(result).toEqual({ success: true, total: 0, smsEligible: 0 });
+    expect(mocks.requireEventPermission).toHaveBeenCalledWith('event:manage', {
+      eventId: 'event_1',
+    });
+    expect(mocks.requireEventPermission.mock.invocationCallOrder[0]).toBeLessThan(
+      mocks.eventFindFirst.mock.invocationCallOrder[0]!,
+    );
+  });
+
+  it('returns Choose a valid event for null searchMessagingAttendees input and does not call the guard', async () => {
+    const result = await searchMessagingAttendees(null as never);
+    expect(result).toEqual({ success: false, error: 'Choose a valid event' });
+    expect(mocks.requireEventPermission).not.toHaveBeenCalled();
+    expect(mocks.eventFindFirst).not.toHaveBeenCalled();
+    expect(mocks.registrationFindMany).not.toHaveBeenCalled();
+  });
+
+  it('calls the guard before any database read for a valid searchMessagingAttendees', async () => {
+    const result = await searchMessagingAttendees({
+      eventId: 'event_1',
+      slug: 'example-conf',
+      search: 'avery',
+    });
+    expect(result.success).toBe(true);
+    expect(mocks.requireEventPermission).toHaveBeenCalledWith('event:manage', {
+      eventId: 'event_1',
+    });
+    expect(mocks.requireEventPermission.mock.invocationCallOrder[0]).toBeLessThan(
+      mocks.eventFindFirst.mock.invocationCallOrder[0]!,
+    );
+    expect(mocks.eventFindFirst.mock.invocationCallOrder[0]).toBeLessThan(
+      mocks.registrationFindMany.mock.invocationCallOrder[0]!,
+    );
   });
 });
 

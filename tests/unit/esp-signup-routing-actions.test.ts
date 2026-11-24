@@ -423,7 +423,7 @@ describe("saveBeehiivCfpSubmissionTagsAction", () => {
     expect(mocks.requireAdmin).toHaveBeenCalledTimes(1);
   });
 
-  it("resolves requireEventPermission in the wrapper and the implementation before the event read", async () => {
+  it("resolves requireAdmin in the wrapper and the implementation before the event read", async () => {
     const result = await saveBeehiivCfpSubmissionTagsAction(SLUG, "Alumni");
     expect(result.success).toBe(true);
     expect(mocks.requireEventPermission).toHaveBeenCalledTimes(2);
@@ -442,7 +442,7 @@ describe("saveBeehiivCfpSubmissionTagsAction", () => {
     );
   });
 
-  it("keeps requireEventPermission as the first await of the wrapper and the implementation", () => {
+  it("keeps requireAdmin as the first await of the wrapper and the implementation", () => {
     function firstAwait(source: string, name: string): string {
       const start = source.indexOf(`export async function ${name}`);
       const next = source.indexOf("\nexport ", start + 1);

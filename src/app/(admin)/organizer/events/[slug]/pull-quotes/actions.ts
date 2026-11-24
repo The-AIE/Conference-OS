@@ -50,11 +50,11 @@ const extractSchema = z.object({
  * description fallback). Never publishes — rows land as CANDIDATE.
  */
 export async function extractSessionPullQuotes(input: z.infer<typeof extractSchema>) {
-  await requireEventPermission('event:manage', { eventSlug: input.eventSlug });
   const parsed = extractSchema.safeParse(input);
   if (!parsed.success) {
     return { ok: false as const, error: 'Invalid input' };
   }
+  await requireEventPermission('event:manage', { eventSlug: input.eventSlug });
 
   const event = await loadOwnedEvent(parsed.data.eventSlug);
   const session = await prisma.session.findFirst({
@@ -144,11 +144,11 @@ const updateSchema = z.object({
  * Organizer edit + status transition. Publishing is explicit — never automatic.
  */
 export async function updateSessionPullQuote(input: z.infer<typeof updateSchema>) {
-  await requireEventPermission('event:manage', { eventSlug: input.eventSlug });
   const parsed = updateSchema.safeParse(input);
   if (!parsed.success) {
     return { ok: false as const, error: 'Invalid input' };
   }
+  await requireEventPermission('event:manage', { eventSlug: input.eventSlug });
 
   const event = await loadOwnedEvent(parsed.data.eventSlug);
   const quote = await prisma.sessionPullQuote.findFirst({
@@ -240,11 +240,11 @@ const manualSchema = z.object({
 
 /** Add a single manual quote as SELECTED (ready for card download). */
 export async function createManualPullQuote(input: z.infer<typeof manualSchema>) {
-  await requireEventPermission('event:manage', { eventSlug: input.eventSlug });
   const parsed = manualSchema.safeParse(input);
   if (!parsed.success) {
     return { ok: false as const, error: 'Invalid input' };
   }
+  await requireEventPermission('event:manage', { eventSlug: input.eventSlug });
 
   const event = await loadOwnedEvent(parsed.data.eventSlug);
   const session = await prisma.session.findFirst({

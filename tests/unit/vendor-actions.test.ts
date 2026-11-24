@@ -105,7 +105,7 @@ describe('vendor actions (event-scoped + requireAdmin)', () => {
     expect(mocks.vendorCreate).not.toHaveBeenCalled();
   });
 
-  it('rejects create when requireEventPermission denies', async () => {
+  it('rejects create when requireAdmin throws', async () => {
     mocks.requireAdmin.mockRejectedValueOnce(new Error('Unauthorized'));
     const result = await createVendorAction('acme-2027', 'event_1', {
       name: 'Acme AV',

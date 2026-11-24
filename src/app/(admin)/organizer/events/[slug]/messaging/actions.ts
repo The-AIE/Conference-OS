@@ -334,19 +334,23 @@ async function resolveRecipients(
 export async function sendBroadcast(
   input: SendBroadcastInput
 ): Promise<SendBroadcastResult> {
-  const adminId = await requireEventPermission('event:manage', { eventId: input.eventId });
-  const user = await getCurrentUser();
-
+  // Shape checks touch no database. They run before the guard so null input
+  // returns the validation error. The guard stays the first awaited call.
   if (!input || typeof input !== 'object') {
     return { success: false, error: 'Invalid broadcast request' };
   }
+  if (typeof input.eventId !== 'string' || !input.eventId) {
+    return { success: false, error: 'Choose a valid event' };
+  }
+
+  const adminId = await requireEventPermission('event:manage', { eventId: input.eventId });
+  const user = await getCurrentUser();
+
   if (
     typeof input.requestId !== 'string' ||
     !/^[0-9a-f]{8}-[0-9a-f]{4}-[1-8][0-9a-f]{3}-[89ab][0-9a-f]{3}-[0-9a-f]{12}$/i.test(
       input.requestId
     ) ||
-    typeof input.eventId !== 'string' ||
-    !input.eventId ||
     typeof input.slug !== 'string' ||
     !input.slug
   ) {
@@ -697,12 +701,6 @@ export async function sendBroadcast(
 export async function sendTestBroadcast(
   input: SendTestBroadcastInput
 ): Promise<{ success: boolean; error?: string }> {
-  await requireEventPermission('event:manage', { eventId: input.eventId });
-  const user = await getCurrentUser();
-  const destination = user?.email?.trim();
-  if (!destination) {
-    return { success: false, error: 'Your account does not have an email address' };
-  }
   if (
     !input ||
     typeof input !== 'object' ||
@@ -712,6 +710,12 @@ export async function sendTestBroadcast(
     !input.slug
   ) {
     return { success: false, error: 'Choose a valid event' };
+  }
+  await requireEventPermission('event:manage', { eventId: input.eventId });
+  const user = await getCurrentUser();
+  const destination = user?.email?.trim();
+  if (!destination) {
+    return { success: false, error: 'Your account does not have an email address' };
   }
 
   const bodyFormat = input.bodyFormat ?? 'plain';
@@ -756,10 +760,10 @@ export async function previewBroadcastAudience(input: {
   slug: string;
   audience: unknown;
 }): Promise<{ success: true; total: number; smsEligible: number } | { success: false; error: string }> {
-  await requireEventPermission('event:manage', { eventId: input.eventId });
-  if (!input?.eventId || !input?.slug) {
+  if (!input || typeof input !== 'object' || !input.eventId || !input.slug) {
     return { success: false, error: 'Choose a valid event' };
   }
+  await requireEventPermission('event:manage', { eventId: input.eventId });
   const event = await prisma.event.findFirst({
     where: { id: input.eventId, slug: input.slug },
     select: { id: true },
@@ -790,10 +794,10 @@ export async function searchMessagingAttendees(input: {
     }
   | { success: false; error: string }
 > {
-  await requireEventPermission('event:manage', { eventId: input.eventId });
-  if (!input?.eventId || !input?.slug) {
+  if (!input || typeof input !== 'object' || !input.eventId || !input.slug) {
     return { success: false, error: 'Choose a valid event' };
   }
+  await requireEventPermission('event:manage', { eventId: input.eventId });
   const event = await prisma.event.findFirst({
     where: { id: input.eventId, slug: input.slug },
     select: { id: true },

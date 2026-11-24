@@ -60,7 +60,7 @@ describe("sendReportAction (#299 — no fake send)", () => {
     expect(mocks.reportUpdate).not.toHaveBeenCalled();
   });
 
-  it("returns unauthorized when requireEventPermission denies", async () => {
+  it("returns unauthorized when the caller is not an admin", async () => {
     mocks.requireAdmin.mockRejectedValue(new Error("no"));
     const result = await sendReportAction("rep_1", "demo-event");
     expect(result.success).toBe(false);

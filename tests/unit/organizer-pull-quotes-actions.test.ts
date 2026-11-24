@@ -24,6 +24,9 @@ const mocks = vi.hoisted(() => ({
   quoteDeleteMany: vi.fn(),
   quoteCount: vi.fn(),
   quoteCreateMany: vi.fn(),
+  quoteFindFirst: vi.fn(),
+  quoteUpdate: vi.fn(),
+  quoteCreate: vi.fn(),
   extractCandidates: vi.fn(),
 }));
 
@@ -46,6 +49,9 @@ vi.mock('@/lib/db', () => ({
       deleteMany: mocks.quoteDeleteMany,
       count: mocks.quoteCount,
       createMany: mocks.quoteCreateMany,
+      findFirst: mocks.quoteFindFirst,
+      update: mocks.quoteUpdate,
+      create: mocks.quoteCreate,
     },
   },
 }));
@@ -86,6 +92,9 @@ describe('extractSessionPullQuotes', () => {
     );
     mocks.quoteCount.mockResolvedValue(0);
     mocks.quoteDeleteMany.mockResolvedValue({ count: 0 });
+    mocks.quoteFindFirst.mockResolvedValue(null);
+    mocks.quoteUpdate.mockResolvedValue({});
+    mocks.quoteCreate.mockResolvedValue({ id: 'quote-new' });
     mocks.extractCandidates.mockResolvedValue({
       candidates: [CANDIDATE],
       usedAi: false,
@@ -156,6 +165,72 @@ describe('extractSessionPullQuotes', () => {
     });
     expect(mocks.eventFindUnique).not.toHaveBeenCalled();
     expect(mocks.quoteDeleteMany).not.toHaveBeenCalled();
+  });
+
+  it('extractSessionPullQuotes returns Invalid input for null and does not call the guard', async () => {
+    const result = await extractSessionPullQuotes(null as never);
+    expect(result).toEqual({ ok: false, error: 'Invalid input' });
+    expect(mocks.requireEventPermission).not.toHaveBeenCalled();
+    expect(mocks.requireAdmin).not.toHaveBeenCalled();
+    expect(mocks.eventFindUnique).not.toHaveBeenCalled();
+  });
+
+  it('extractSessionPullQuotes calls the guard before any database read', async () => {
+    await extractSessionPullQuotes({
+      eventSlug: 'jam',
+      sessionId: 'sess-1',
+      transcriptText: TRANSCRIPT,
+    });
+    expect(mocks.requireEventPermission).toHaveBeenCalledWith('event:manage', {
+      eventSlug: 'jam',
+    });
+    expect(mocks.requireEventPermission.mock.invocationCallOrder[0]).toBeLessThan(
+      mocks.eventFindUnique.mock.invocationCallOrder[0]!,
+    );
+  });
+
+  it('updateSessionPullQuote returns Invalid input for null and does not call the guard', async () => {
+    const result = await updateSessionPullQuote(null as never);
+    expect(result).toEqual({ ok: false, error: 'Invalid input' });
+    expect(mocks.requireEventPermission).not.toHaveBeenCalled();
+    expect(mocks.eventFindUnique).not.toHaveBeenCalled();
+  });
+
+  it('updateSessionPullQuote calls the guard before any database read', async () => {
+    const result = await updateSessionPullQuote({
+      eventSlug: 'jam',
+      quoteId: 'quote-1',
+    });
+    expect(result).toEqual({ ok: false, error: 'Quote not found' });
+    expect(mocks.requireEventPermission).toHaveBeenCalledWith('event:manage', {
+      eventSlug: 'jam',
+    });
+    expect(mocks.requireEventPermission.mock.invocationCallOrder[0]).toBeLessThan(
+      mocks.eventFindUnique.mock.invocationCallOrder[0]!,
+    );
+  });
+
+  it('createManualPullQuote returns Invalid input for null and does not call the guard', async () => {
+    const result = await createManualPullQuote(null as never);
+    expect(result).toEqual({ ok: false, error: 'Invalid input' });
+    expect(mocks.requireEventPermission).not.toHaveBeenCalled();
+    expect(mocks.eventFindUnique).not.toHaveBeenCalled();
+    expect(mocks.quoteCreate).not.toHaveBeenCalled();
+  });
+
+  it('createManualPullQuote calls the guard before any database read', async () => {
+    const result = await createManualPullQuote({
+      eventSlug: 'jam',
+      sessionId: 'sess-1',
+      quoteText: 'A quote long enough to pass the organizer editor.',
+    });
+    expect(result).toEqual({ ok: true, quoteId: 'quote-new' });
+    expect(mocks.requireEventPermission).toHaveBeenCalledWith('event:manage', {
+      eventSlug: 'jam',
+    });
+    expect(mocks.requireEventPermission.mock.invocationCallOrder[0]).toBeLessThan(
+      mocks.eventFindUnique.mock.invocationCallOrder[0]!,
+    );
   });
 
   it('extractSessionPullQuotes returns Invalid input for empty eventSlug', async () => {

@@ -16,6 +16,7 @@ import {
   publicSurface,
   readAfterDirectory,
   readBeforeFromGit,
+  runGit,
 } from "./check-data-subject-rights-split.mjs";
 
 const FOO = "export function foo(): number {\n  return 1;\n}\n";
@@ -227,11 +228,23 @@ test("no after files cannot match", () => {
   assert.throws(() => compareDeclarations(FOO, []), /no after files/);
 });
 
-test("the lane tree matches the base-sha file", () => {
+// The split (#368 / PR #372) was cut from this commit. After 18240aee merged,
+// merge-base with origin/main no longer contains src/lib/data-subject-rights.ts,
+// so a live readBeforeFromGit() cannot run. The declaration comparison stays
+// pinned to the pre-split blob. A missing blob still fails this test.
+const SPLIT_BASE_SHA = "9b00d21f8ccb1622334d1146b2f8059b45c7f120";
+
+test("the lane tree matches the pre-split base file", () => {
   const repo = path.resolve(path.dirname(fileURLToPath(import.meta.url)), "..");
-  const before = readBeforeFromGit(repo);
+  const spec = `${SPLIT_BASE_SHA}:src/lib/data-subject-rights.ts`;
+  const shown = runGit(repo, ["show", spec]);
+  if (shown.code !== 0 || shown.stdout.length === 0) {
+    throw new Error(
+      `git show ${spec} failed (code ${shown.code}): ${shown.stderr || shown.error || "empty text"}`,
+    );
+  }
   const after = readAfterDirectory(path.join(repo, "src/lib/data-subject-rights"));
-  const result = compareDeclarations(before.text, after);
-  assert.equal(result.ok, true, formatReport(result, before.sha));
+  const result = compareDeclarations(shown.stdout, after);
+  assert.equal(result.ok, true, formatReport(result, SPLIT_BASE_SHA));
   assert.equal(result.declarationCount > 0, true);
 });

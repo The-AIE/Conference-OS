@@ -172,7 +172,7 @@ describe("integrations page", () => {
     });
   });
 
-  it("authorizes with requireEventPermission before reading event state and selects no secret fields", async () => {
+  it("authorizes with requireAdmin before reading event state and selects no secret fields", async () => {
     const result = await IntegrationsPage({
       params: Promise.resolve({ slug: "demo" }),
     });
