@@ -854,3 +854,11 @@ export const config = {
     "/(api|trpc)(.*)",
   ],
 };
+
+// Names the route tests import. Separate from the declarations above so those
+// declaration texts stay identical to the pre-split module (issue #373).
+export {
+  PROTECTED_ROUTE_PATTERNS,
+  compilePattern,
+  isDemoOrganizerPreviewBypass,
+};
