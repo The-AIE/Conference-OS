@@ -86,9 +86,11 @@ const PULL_QUOTES = 'src/app/(admin)/organizer/events/[slug]/pull-quotes';
 const PULL_QUOTES_ACTIONS = `${PULL_QUOTES}/actions.ts`;
 const VOLUNTEERS = 'src/app/(admin)/organizer/events/[slug]/volunteers';
 const VOLUNTEERS_ACTIONS = `${VOLUNTEERS}/actions.ts`;
+const PROJECTS = 'src/app/(admin)/organizer/events/[slug]/projects';
+const PROJECTS_ACTIONS = `${PROJECTS}/actions.ts`;
 
 /** Trees this part has ported. Part 3 is never added. */
-const TREES = [VIRTUAL, ESP, SEGMENTS, MEDIA, MESSAGING, PULL_QUOTES, VOLUNTEERS];
+const TREES = [VIRTUAL, ESP, SEGMENTS, MEDIA, MESSAGING, PULL_QUOTES, VOLUNTEERS, PROJECTS];
 
 const SESSION_REF =
   /await requireEventPermission\(\s*'event:manage'\s*,\s*\{\s*resource:\s*'session'\s*,\s*id:\s*sessionId\s*\}\s*\)/;
@@ -539,7 +541,16 @@ const VIRTUAL_CALLS: Array<{
 
 describe('authz part 4 guard position (#370)', () => {
   test('scan roots are the ported part-4 prefixes and never part 3', () => {
-    expect(TREES).toEqual([VIRTUAL, ESP, SEGMENTS, MEDIA, MESSAGING, PULL_QUOTES, VOLUNTEERS]);
+    expect(TREES).toEqual([
+      VIRTUAL,
+      ESP,
+      SEGMENTS,
+      MEDIA,
+      MESSAGING,
+      PULL_QUOTES,
+      VOLUNTEERS,
+      PROJECTS,
+    ]);
     const files = TREES.flatMap(walk);
     expect(files.length).toBeGreaterThan(0);
     for (const rel of files) {
@@ -829,6 +840,42 @@ export async function saveThing() {
     expect(parsed.violations.map((violation) => violation.function)).toContain(
       'deleteVolunteerNeedAction',
     );
+  });
+
+  test('team member actions guard with the event id already in scope', () => {
+    const source = read(PROJECTS_ACTIONS);
+    for (const name of ['addTeamMemberAction', 'removeTeamMemberAction'] as const) {
+      const fn = exportedFunctionBodies(source).find((item) => item.name === name);
+      if (!fn) throw new Error(`${name} missing — cannot evaluate`);
+      expect(firstAwaitStatement(functionBody(fn.body))).toMatch(EVENT_ID_BINDING);
+    }
+    const result = analyzeSource(PROJECTS_ACTIONS, source);
+    expect(result.fatal).toEqual([]);
+    for (const name of ['addTeamMemberAction', 'removeTeamMemberAction']) {
+      expect(result.violations.some((violation) => violation.function === name)).toBe(false);
+    }
+  });
+
+  test('dropping the guard from removeTeamMemberAction names that export', () => {
+    const source = read(PROJECTS_ACTIONS);
+    const mutated = replaceExport(source, 'removeTeamMemberAction', (body) =>
+      body.replace(
+        /const adminId = await requireEventPermission\('event:manage', \{ eventId \}\);\n/,
+        '',
+      ),
+    );
+    assertParses(mutated);
+    const parsed = analyzeSource(PROJECTS_ACTIONS, mutated);
+    expect(parsed.fatal).toEqual([]);
+    expect(parsed.violations.map((violation) => violation.function)).toContain(
+      'removeTeamMemberAction',
+    );
+    expect(parsed.violations.some((violation) => violation.function === 'addTeamMemberAction')).toBe(
+      false,
+    );
+    const assessed = assessFunction(PROJECTS_ACTIONS, mutated, 'removeTeamMemberAction');
+    expect(assessed.fatal).toEqual([]);
+    expect(assessed.problem).not.toBeNull();
   });
 
   test('dropping the guard from previewBroadcastAudience names that export', () => {
