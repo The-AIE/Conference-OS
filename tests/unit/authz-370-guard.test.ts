@@ -103,6 +103,8 @@ const INTEGRATIONS_ACTIONS = `${INTEGRATIONS}/actions.ts`;
 const INTEGRATIONS_PAGE = `${INTEGRATIONS}/page.tsx`;
 const ANALYTICS = 'src/app/(admin)/organizer/events/[slug]/analytics';
 const ANALYTICS_ACTIONS = `${ANALYTICS}/actions.ts`;
+const SEARCH = 'src/app/(admin)/organizer/events/[slug]/search';
+const SEARCH_PAGE = `${SEARCH}/page.tsx`;
 
 /** Trees this part has ported. Part 3 is never added. */
 const TREES = [
@@ -121,6 +123,7 @@ const TREES = [
   LEAD_CAPTURE,
   INTEGRATIONS,
   ANALYTICS,
+  SEARCH,
 ];
 
 const SESSION_REF =
@@ -362,13 +365,13 @@ function isPublicMarked(source: string, body: string): boolean {
   return /^\/\/\s*server-action-guard:\s*public\s+\u2014\s+\S/.test(previous.trim());
 }
 
-function assertParses(source: string): void {
+function assertParses(source: string, kind: ts.ScriptKind = ts.ScriptKind.TS): void {
   const file = ts.createSourceFile(
-    'guard.ts',
+    kind === ts.ScriptKind.TSX ? 'guard.tsx' : 'guard.ts',
     source,
     ts.ScriptTarget.Latest,
     true,
-    ts.ScriptKind.TS,
+    kind,
   );
   expect(file.parseDiagnostics).toEqual([]);
 }
@@ -631,6 +634,7 @@ describe('authz part 4 guard position (#370)', () => {
       LEAD_CAPTURE,
       INTEGRATIONS,
       ANALYTICS,
+      SEARCH,
     ]);
     const files = TREES.flatMap(walk);
     expect(files.length).toBeGreaterThan(0);
@@ -1024,6 +1028,45 @@ function integrationsHelper(source: string): string {
     expect(parsed.violations.map((violation) => violation.function)).toContain(
       'saveEventIntegrationConfigAction',
     );
+  });
+
+  test('OrganizerEventSearchPage guards with the slug already read from params', () => {
+    const source = read(SEARCH_PAGE);
+    const fn = exportedFunctionBodies(source).find(
+      (item) => item.name === 'OrganizerEventSearchPage',
+    );
+    if (!fn) throw new Error('OrganizerEventSearchPage missing — cannot evaluate');
+    assertParses(source, ts.ScriptKind.TSX);
+    const guardAt = fn.body.search(EVENT_SLUG_PARAM);
+    expect(guardAt).toBeGreaterThan(0);
+    expect(fn.body.slice(0, guardAt)).not.toMatch(
+      /\bprisma\b|\bfetch\s*\(|await searchParams|searchOrganizerContent\s*\(/,
+    );
+    const first = firstAwaitStatement(functionBody(fn.body));
+    expect(first).toMatch(/await params/);
+    const second = firstAwaitStatement(fn.body.slice(fn.body.indexOf(first) + first.length));
+    expect(second).toMatch(EVENT_SLUG_PARAM);
+  });
+
+  test('dropping the guard from OrganizerEventSearchPage names that page', () => {
+    const source = read(SEARCH_PAGE);
+    const mutated = source.replace(
+      /await requireEventPermission\('event:manage', \{ eventSlug: slug \}\);\n/,
+      '',
+    );
+    expect(mutated).not.toBe(source);
+    assertParses(mutated, ts.ScriptKind.TSX);
+    const fn = exportedFunctionBodies(mutated).find(
+      (item) => item.name === 'OrganizerEventSearchPage',
+    );
+    if (!fn) throw new Error('OrganizerEventSearchPage missing — cannot evaluate');
+    const first = firstAwaitStatement(functionBody(fn.body));
+    const second = firstAwaitStatement(fn.body.slice(fn.body.indexOf(first) + first.length));
+    expect(second).not.toMatch(EVENT_SLUG_PARAM);
+    expect(`OrganizerEventSearchPage: second await is ${second.trim()}`).toMatch(
+      /OrganizerEventSearchPage/,
+    );
+    expect(second).toMatch(/await searchParams/);
   });
 
   test('dropping the guard from getAnalyticsData names that export', () => {
