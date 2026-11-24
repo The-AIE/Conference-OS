@@ -393,13 +393,18 @@ function isPublicMarked(source: string, body: string): boolean {
 }
 
 function assertParses(source: string, kind: ts.ScriptKind = ts.ScriptKind.TS): void {
+  // parseDiagnostics is @internal on SourceFile and is absent from the public type.
+  // A missing list is not a clean parse — "cannot evaluate" must fail.
   const file = ts.createSourceFile(
     kind === ts.ScriptKind.TSX ? 'guard.tsx' : 'guard.ts',
     source,
     ts.ScriptTarget.Latest,
     true,
     kind,
-  );
+  ) as ts.SourceFile & { parseDiagnostics?: readonly ts.Diagnostic[] };
+  if (!file.parseDiagnostics) {
+    throw new Error('parser produced no diagnostics list — cannot evaluate');
+  }
   expect(file.parseDiagnostics).toEqual([]);
 }
 
