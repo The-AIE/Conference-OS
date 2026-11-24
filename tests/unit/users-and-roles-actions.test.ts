@@ -512,6 +512,9 @@ describe("site admin revocation guards", () => {
     expect(result.success).toBe(false);
     expect(!result.success && result.error).toMatch(/restore it in Clerk/);
     expect(auditActions()).toEqual(["SITE_ADMIN_REVOKED"]);
+    // The revocation stands, so cached access is dropped even though the
+    // action failed (Codex r4682435764).
+    expect(mocks.invalidateSiteAccessCache).toHaveBeenCalled();
   });
 
   it("requires confirmation to revoke", async () => {

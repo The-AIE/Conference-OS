@@ -43,6 +43,7 @@ import {
   type AccessPersonRow,
 } from "@/lib/access-directory";
 import { SITE_ACCESS_SNAPSHOT_MAX_AGE_MS } from "@/lib/access-directory-snapshot";
+import { keepASiteAdminAfterRevocation } from "./site-admin-revocation";
 import {
   invalidateSiteAccessCache,
   listActiveAccessMembershipsFor,
@@ -332,13 +333,8 @@ export async function setSiteAdminAction(input: {
 /**
  * Clear site admin and audit the change. Only an actual revocation is
  * audited: when the role was already gone (another admin got there first),
- * `setUserSiteAdmin` writes nothing and neither do we.
- *
- * #345: nothing serializes the last-admin count with the Clerk write, so two
- * admins revoking each other at once can both pass the guard. After a real
- * revocation, re-read the actor: if they lost site admin (or the read fails),
- * restore the target and fail. The last revocation to land is followed by its
- * actor's re-read, which sees the earlier one, so a site admin always remains.
+ * `setUserSiteAdmin` writes nothing and neither do we. A real revocation is
+ * then checked against a concurrent one (#345, keepASiteAdminAfterRevocation).
  */
 async function revokeSiteAdminWithAudit(
   actor: SiteAdminActor,
@@ -355,30 +351,16 @@ async function revokeSiteAdminWithAudit(
   await writeAudit(actor, "SITE_ADMIN_REVOKED", "clerk_user", userId, {
     role: null, previousRole: result.previousRole, targetEmail, ...extraDiff,
   });
-
-  let actorIsAdmin: boolean | null = null;
-  try {
-    actorIsAdmin = !!actor.actorId && (await getAccessAccount(actor.actorId))?.role === SITE_ADMIN_ROLE;
-  } catch (error) {
-    logError("Users & roles actor re-read failed", error, { scope: "users-and-roles" });
-  }
-  if (actorIsAdmin) return { ok: true, account: result.account, revoked };
-
-  const restored = await setUserSiteAdmin(userId, true);
-  if (!restored.ok) {
-    logError("Users & roles site admin restore failed", new Error(restored.error), { scope: "users-and-roles" });
-    return { ok: false, error: "Another site admin's access changed at the same moment, and restoring this account's site admin role failed. Check that at least one account still has site admin, and restore it in Clerk if not." };
-  }
-  const reason = actorIsAdmin === false ? "concurrent_revocation" : "actor_check_failed";
-  await writeAudit(actor, "SITE_ADMIN_RESTORED", "clerk_user", userId, {
-    role: SITE_ADMIN_ROLE, previousRole: restored.previousRole, targetEmail, reason, ...extraDiff,
+  const kept = await keepASiteAdminAfterRevocation({
+    actorId: actor.actorId,
+    userId,
+    invalidate: () => afterWrite(),
+    auditRestore: (diff) =>
+      writeAudit(actor, "SITE_ADMIN_RESTORED", "clerk_user", userId, {
+        role: SITE_ADMIN_ROLE, ...diff, targetEmail, ...extraDiff,
+      }),
   });
-  return {
-    ok: false,
-    error: reason === "concurrent_revocation"
-      ? "Your own site admin access was removed while this ran, so this change was undone to keep at least one site admin."
-      : "Couldn't confirm your own site admin access after the change, so it was undone to keep at least one site admin.",
-  };
+  return kept.ok ? { ok: true, account: result.account, revoked } : kept;
 }
 
 /** Turn MCP access (publicMetadata.mcpAdmin) on or off. */
