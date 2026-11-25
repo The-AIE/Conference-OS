@@ -5,7 +5,9 @@
  * SPDX-License-Identifier: AGPL-3.0-or-later
  */
 
+import { createRequire } from "node:module";
 import { act, cleanup, fireEvent, render, screen } from "@testing-library/react";
+import { createRoot } from "react-dom/client";
 import { renderToString } from "react-dom/server";
 import {
   Children,
@@ -356,6 +358,82 @@ describe("custom head tracker scripts", () => {
     expect(container.querySelector("script")?.getAttribute("src")).toContain(GA);
     act(() => writeMarketingConsent("denied"));
     expectNoTracker(container);
+  });
+
+  it("fetches a consented custom tracker, and does not fetch a tag that was only parsed", async () => {
+    const nodeRequire = createRequire(import.meta.url);
+    const { JSDOM, requestInterceptor } = nodeRequire("jsdom") as {
+      JSDOM: new (
+        html: string,
+        options?: {
+          url?: string;
+          runScripts?: "dangerously";
+          resources?: { interceptors: unknown[] };
+        },
+      ) => { window: Window & { close(): void } };
+      requestInterceptor: (
+        fn: (request: Request) => Promise<Response | undefined>,
+      ) => unknown;
+    };
+    const urls: string[] = [];
+    const dom = new JSDOM('<!doctype html><div id="root"></div>', {
+      url: "https://example.test/",
+      runScripts: "dangerously",
+      resources: {
+        interceptors: [
+          requestInterceptor(async (request) => {
+            urls.push(request.url);
+            return new Response("/*ok*/", {
+              headers: { "content-type": "application/javascript" },
+            });
+          }),
+        ],
+      },
+    });
+    const rootEl = dom.window.document.getElementById("root");
+    if (!rootEl) throw new Error("probe root missing");
+    const root = createRoot(rootEl);
+    const html = [
+      `<script src="https://www.googletagmanager.com/gtag/js?id=${GA}" nonce="n"></script>`,
+      '<script src="https://js.stripe.com/v3"></script>',
+      '<script src="javascript:alert(1)"></script>',
+      '<script>alert(1)</script>',
+      '<script src="not a url"></script>',
+    ].join("");
+    try {
+      await act(async () => {
+        root.render(createElement(ConsentGatedMarkup, { html }));
+      });
+      expect(urls).toEqual([]);
+      await act(async () => {
+        writeMarketingConsent("granted");
+      });
+      await act(async () => {
+        await new Promise((resolve) => setTimeout(resolve, 50));
+      });
+      expect(urls.some((url) => url.includes(GA))).toBe(true);
+      expect(urls.some((url) => url.includes("js.stripe.com"))).toBe(false);
+      expect(urls.some((url) => url.includes("javascript:"))).toBe(false);
+
+      const sink = dom.window.document.createElement("div");
+      dom.window.document.body.appendChild(sink);
+      sink.innerHTML = `<script src="https://www.googletagmanager.com/gtag/js?id=G-INNERONLY1"></script>`;
+      await new Promise((resolve) => setTimeout(resolve, 50));
+      expect(urls.some((url) => url.includes("G-INNERONLY1"))).toBe(false);
+
+      const script = rootEl.querySelector("script");
+      expect(script?.getAttribute("src")).toContain(GA);
+      expect(script?.nonce).toBe("n");
+      await act(async () => {
+        writeMarketingConsent("denied");
+      });
+      expect(rootEl.querySelector("script")).toBeNull();
+    } finally {
+      await act(async () => {
+        root.unmount();
+      });
+      dom.window.close();
+    }
   });
 });
 

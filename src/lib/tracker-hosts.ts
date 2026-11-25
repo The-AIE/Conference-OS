@@ -3,11 +3,14 @@
  * SPDX-License-Identifier: AGPL-3.0-or-later
  */
 
+// Relative on purpose. next.config.ts transpiles this module with SWC path
+// mapping, and an `@/` import from src/lib is rewritten to a missing
+// `./src/lib/...` path. Vitest and `tsc` accept `@/`; `next build` does not.
 import {
   safeGaMeasurementId,
   safeLinkedinPartnerId,
   safeMetaPixelId,
-} from "@/lib/analytics-ids";
+} from "./analytics-ids";
 
 /**
  * Which tracker vendors this install has turned on.
@@ -142,6 +145,11 @@ const TRACKER_SCRIPT_HOSTS = new Set([
   "connect.facebook.net",
   "snap.licdn.com",
 ]);
+
+/** True for the script hosts held until marketing consent. Exact host only. */
+export function isTrackerScriptHost(hostname: string): boolean {
+  return TRACKER_SCRIPT_HOSTS.has(hostname.toLowerCase());
+}
 
 /**
  * Split sanitizer output into scripts that may load now and scripts that

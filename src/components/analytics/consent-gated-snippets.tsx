@@ -4,9 +4,11 @@
  */
 "use client";
 
+import { useEffect, useRef } from "react";
 import Script from "next/script";
 import type { AnalyticsSnippet } from "@/lib/analytics-tags";
 import { useMarketingConsent } from "@/lib/hooks/use-marketing-consent";
+import { mountTrackerScripts } from "@/lib/mount-tracker-scripts";
 
 /**
  * Mounts analytics and marketing scripts only after the visitor accepted.
@@ -38,9 +40,21 @@ export function ConsentGatedSnippets({
 /**
  * Organizer custom-head tags whose host is a tracker. Same rule as the
  * snippets: nothing until consent is granted, nothing after it is withdrawn.
+ *
+ * The nodes are created and appended. innerHTML would put the tags in the
+ * document and the browser would not run them.
  */
 export function ConsentGatedMarkup({ html }: { html: string }) {
   const consent = useMarketingConsent();
-  if (consent !== "granted" || !html) return null;
-  return <div suppressHydrationWarning dangerouslySetInnerHTML={{ __html: html }} />;
+  const hostRef = useRef<HTMLDivElement>(null);
+  const granted = consent === "granted" && html.trim().length > 0;
+
+  useEffect(() => {
+    const host = hostRef.current;
+    if (!host || !granted) return;
+    return mountTrackerScripts(host, html);
+  }, [granted, html]);
+
+  if (!granted) return null;
+  return <div ref={hostRef} suppressHydrationWarning />;
 }
