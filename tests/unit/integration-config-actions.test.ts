@@ -263,10 +263,15 @@ describe("setEventIntegrationEnabledAction", () => {
     );
 
     expect(result).toEqual({ success: true, enabled: true });
+    // The export awaits requireEventPermission, then resolveEventForAdmin awaits it again.
+    // That permission guard is the first await, before the event read.
     expect(mocks.requireEventPermission).toHaveBeenCalledWith("event:manage", {
       eventSlug: "demo-event",
     });
-    expect(mocks.requireAdmin).toHaveBeenCalledOnce();
+    expect(mocks.requireEventPermission).toHaveBeenCalledTimes(2);
+    expect(mocks.requireEventPermission.mock.invocationCallOrder[0]).toBeLessThan(
+      mocks.eventFindUnique.mock.invocationCallOrder[0]!,
+    );
     expect(mocks.eventFindUnique).toHaveBeenCalledWith({
       where: { slug: "demo-event" },
       select: { id: true, slug: true },

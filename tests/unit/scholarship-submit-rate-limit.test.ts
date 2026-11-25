@@ -159,11 +159,31 @@ describe('submitScholarshipApplication rate limit + honeypot (#499)', () => {
     expect(mocks.sendEmail).toHaveBeenCalledWith(
       expect.objectContaining({ to: 'victim@example.com' })
     );
+    // No response-time promise in the confirmation email for an event
+    // without program timing.
+    const { html } = mocks.sendEmail.mock.calls[0][0] as { html: string };
+    expect(html).not.toContain('business days');
+    expect(html).toContain("We'll email you when we've made a decision.");
     expect(mocks.scholarshipCreate).toHaveBeenCalledWith(
       expect.objectContaining({
         data: expect.objectContaining({ homeState: 'NC' }),
       })
     );
+  });
+
+  it('tells a configured program its own award timing in the confirmation email', async () => {
+    mockIp('10.0.0.4');
+    const result = await submitScholarshipApplication(
+      'all-things-ai-2027',
+      VALID_FORM,
+    );
+    expect(result.success).toBe(true);
+    const { html } = mocks.sendEmail.mock.calls[0][0] as { html: string };
+    expect(html).toContain(
+      "We'll make the awards in 2027, most likely in early March, and we'll email you with our decision.",
+    );
+    expect(html).not.toContain('business days');
+    expect(html).not.toContain("We'll email you when we've made a decision.");
   });
 
   it('requires a valid home state or OUTSIDE_US', async () => {

@@ -1,0 +1,187 @@
+/**
+ * @vitest-environment jsdom
+ *
+ * Copyright (c) 2026 Mark R. Hinkle
+ * SPDX-License-Identifier: AGPL-3.0-or-later
+ */
+
+import { act, cleanup, render } from "@testing-library/react";
+import { createElement, type ReactNode } from "react";
+import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
+
+const mocks = vi.hoisted(() => ({
+  event: vi.fn(),
+  org: vi.fn(),
+}));
+
+vi.mock("next/script", () => ({
+  default: ({
+    id,
+    children,
+    src,
+  }: {
+    id?: string;
+    src?: string;
+    children?: ReactNode;
+  }) => createElement("script", { id, src, "data-testid": `script-${id}` }, children),
+}));
+
+vi.mock("next/headers", () => ({
+  headers: async () => ({
+    get: (name: string) => (name === "x-nonce" ? "nonce-test" : null),
+  }),
+}));
+
+vi.mock("next/navigation", () => ({
+  redirect: (url: string) => {
+    throw new Error(`redirect:${url}`);
+  },
+}));
+
+vi.mock("next/link", () => ({
+  default: ({
+    href,
+    children,
+    ...props
+  }: {
+    href: string;
+    children?: ReactNode;
+  }) => createElement("a", { href, ...props }, children),
+}));
+
+vi.mock("@/lib/db", () => ({ prisma: { event: { findUnique: mocks.event } } }));
+vi.mock("@/lib/organization", () => ({ getOrganization: mocks.org }));
+vi.mock("@/lib/event-theme-css", () => ({
+  resolveEventThemeCss: vi.fn(() => ({ css: "", fontKey: "geist" })),
+}));
+vi.mock("@/components/demo-discovery", () => ({
+  DemoOptInBanner: () => null,
+  DemoRoleSelector: () => null,
+}));
+vi.mock("@/lib/nav-items-query", () => ({
+  getEventFooterOverride: vi.fn(async () => null),
+}));
+vi.mock("@/lib/demo-mode-session-server", () => ({
+  readDemoSessionCookies: vi.fn(async () => ({
+    active: false,
+    eventSlug: null,
+  })),
+}));
+vi.mock("@/lib/logger", () => ({ logWarn: vi.fn() }));
+vi.mock("@/lib/event-access-server", () => ({
+  isEventAccessPath: vi.fn(async () => false),
+  resolveEventAccessGate: vi.fn(async () => ({ allowed: true })),
+}));
+vi.mock("@/components/space-background", () => ({
+  SpaceBackground: () => null,
+}));
+
+import EventPublicLayout from "@/app/(public)/events/[eventSlug]/layout";
+import {
+  MARKETING_CONSENT_KEY,
+  writeMarketingConsent,
+} from "@/lib/marketing-consent";
+
+const GA = "G-TEST1234";
+const TRACKER_ENV = [
+  "SITE_GA_MEASUREMENT_ID",
+  "SITE_META_PIXEL_ID",
+  "SITE_LINKEDIN_PARTNER_ID",
+  "TRACKER_VENDORS",
+  "VERCEL_ENV",
+] as const;
+
+function stubTrackerEnv(
+  values: Partial<Record<(typeof TRACKER_ENV)[number], string>> = {},
+): void {
+  for (const name of TRACKER_ENV) vi.stubEnv(name, values[name] ?? "");
+}
+
+function eventRow(overrides: Record<string, unknown> = {}) {
+  return {
+    id: "evt_example",
+    name: "Example Conf",
+    logoUrl: null,
+    xHandle: null,
+    linkedinUrl: null,
+    websiteUrl: null,
+    demoMode: false,
+    visibility: "PUBLIC",
+    accessPasswordHash: null,
+    themePrimaryColor: null,
+    themeAccentColor: null,
+    themeDarkBg: null,
+    themeFont: null,
+    themeButtonStyle: null,
+    features: null,
+    gaMeasurementId: null,
+    metaPixelId: null,
+    linkedinPartnerId: null,
+    customHeadScripts: null,
+    pageConfig: { logoUrl: null },
+    ...overrides,
+  };
+}
+
+async function renderEventLayout(overrides: Record<string, unknown> = {}) {
+  mocks.event.mockResolvedValue(eventRow(overrides));
+  mocks.org.mockResolvedValue({
+    parentSiteUrl: "https://example.org",
+    faviconUrl: null,
+    name: "Example Conf",
+  });
+  const element = await EventPublicLayout({
+    children: "Page body",
+    params: Promise.resolve({ eventSlug: "example-conf" }),
+  });
+  return render(element);
+}
+
+beforeEach(() => {
+  window.localStorage.clear();
+  writeMarketingConsent("denied");
+  window.localStorage.removeItem(MARKETING_CONSENT_KEY);
+  stubTrackerEnv();
+});
+afterEach(() => {
+  cleanup();
+  vi.unstubAllEnvs();
+});
+
+describe("event layout consent when the only tracker is custom head", () => {
+  it("renders the banner for a tracker only in customHeadScripts, and the script after consent", async () => {
+    stubTrackerEnv({ TRACKER_VENDORS: "ga" });
+    const view = await renderEventLayout({
+      customHeadScripts: `<script src="https://www.googletagmanager.com/gtag/js?id=${GA}"></script>`,
+    });
+    expect(view.getByTestId("marketing-consent-banner")).toBeTruthy();
+    expect(view.getByTestId("cookie-preferences-button")).toBeTruthy();
+    expect(view.container.querySelector("script")).toBeNull();
+    expect(view.container.innerHTML).not.toContain("googletagmanager");
+
+    act(() => writeMarketingConsent("granted"));
+    expect(view.container.querySelector("script")?.getAttribute("src")).toContain(
+      GA,
+    );
+  });
+
+  it("renders no banner when nothing is held", async () => {
+    stubTrackerEnv({ TRACKER_VENDORS: "ga" });
+    const empty = await renderEventLayout();
+    expect(empty.queryByTestId("marketing-consent-banner")).toBeNull();
+    expect(empty.queryByTestId("cookie-preferences-button")).toBeNull();
+    expect(empty.container.querySelector("script")).toBeNull();
+    empty.unmount();
+
+    const immediateOnly = await renderEventLayout({
+      customHeadScripts: '<script src="https://js.stripe.com/v3"></script>',
+    });
+    expect(immediateOnly.queryByTestId("marketing-consent-banner")).toBeNull();
+    expect(
+      immediateOnly.queryByTestId("cookie-preferences-button"),
+    ).toBeNull();
+    expect(
+      immediateOnly.container.querySelector("script")?.getAttribute("src"),
+    ).toBe("https://js.stripe.com/v3");
+  });
+});

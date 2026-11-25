@@ -178,6 +178,19 @@ export const API_SURFACE: readonly ApiRouteEntry[] = [
 
   // ── Event helpers (product) ─────────────────────────────────────────
   {
+    path: "/api/events/{eventSlug}/banner",
+    source: "src/app/api/events/[eventSlug]/banner/route.ts",
+    audience: "public",
+    operations: [
+      {
+        method: "GET",
+        summary:
+          "Event card banner served as a cacheable image when it is stored as an allowlisted base64 data URI. Published or completed public events only. A missing event or a non-allowlisted banner is 404. A database error is not caught.",
+        auth: "none",
+      },
+    ],
+  },
+  {
     path: "/api/events/{eventSlug}/media/resources/{accessToken}/download",
     source:
       "src/app/api/events/[eventSlug]/media/resources/[accessToken]/download/route.ts",

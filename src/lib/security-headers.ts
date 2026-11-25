@@ -6,6 +6,7 @@
 import { parseFragment } from "parse5";
 import type { DefaultTreeAdapterTypes, ParserError } from "parse5";
 import { parseMetaCapiGatewayHosts } from "./meta-capi-gateway";
+import { trackerCspSources } from "./tracker-hosts";
 
 /**
  * Standard security headers for ConferenceOS responses.
@@ -48,20 +49,39 @@ function isIPv4Literal(host: string): boolean {
   return parts.every((part) => /^\d{1,3}$/.test(part) && Number(part) <= 255);
 }
 
-/** Hosts allowed to load scripts (fallback for browsers without strict-dynamic). */
-export const SCRIPT_SRC_HOSTS = [
+/**
+ * Hosts allowed to load scripts (fallback for browsers without strict-dynamic).
+ * Tracker hosts are not in this list. They are added by effectiveScriptSrcHosts
+ * only for vendors the install has configured.
+ */
+const SCRIPT_SRC_BEFORE_TRACKERS = [
   "https://*.clerk.accounts.dev",
   "https://*.clerk.com",
   "https://clerk.com",
   "https://challenges.cloudflare.com",
   "https://js.stripe.com",
-  "https://www.googletagmanager.com",
-  "https://www.google-analytics.com",
-  "https://connect.facebook.net",
-  "https://snap.licdn.com",
+] as const;
+
+const SCRIPT_SRC_AFTER_TRACKERS = [
   "https://va.vercel-scripts.com",
   "https://vercel.live",
 ] as const;
+
+export const SCRIPT_SRC_HOSTS = [
+  ...SCRIPT_SRC_BEFORE_TRACKERS,
+  ...SCRIPT_SRC_AFTER_TRACKERS,
+] as const;
+
+/** Base script hosts plus tracker hosts for vendors enabled in `env`. */
+export function effectiveScriptSrcHosts(
+  env: NodeJS.ProcessEnv = process.env,
+): string[] {
+  return [
+    ...SCRIPT_SRC_BEFORE_TRACKERS,
+    ...trackerCspSources(env).script,
+    ...SCRIPT_SRC_AFTER_TRACKERS,
+  ];
+}
 
 /**
  * Hostname shape for Clerk Frontend API hosts derived from the publishable key
@@ -602,7 +622,7 @@ function fragmentIsOnlyAllowedScripts(
 export function sanitizeAndNonceCustomHeadScripts(
   html: string,
   nonce: string,
-  allowedHosts: readonly string[] = SCRIPT_SRC_HOSTS,
+  allowedHosts: readonly string[] = effectiveScriptSrcHosts(),
 ): { safe: string; droppedCount: number } {
   if (!html) return { safe: "", droppedCount: 0 };
   const safeNonce = nonce.replace(/[^A-Za-z0-9+/=_-]/g, "");
@@ -639,7 +659,7 @@ export function sanitizeAndNonceCustomHeadScripts(
  */
 export function validateCustomHeadScripts(
   html: string | null | undefined,
-  allowedHosts: readonly string[] = SCRIPT_SRC_HOSTS,
+  allowedHosts: readonly string[] = effectiveScriptSrcHosts(),
 ): { ok: true } | { ok: false; error: string } {
   if (html == null || html.trim() === "") return { ok: true };
   const fail = {
@@ -714,17 +734,19 @@ export function buildContentSecurityPolicy(
   // NEXT_PUBLIC_CLERK_PUBLISHABLE_KEY. Null when unset/malformed — no-op.
   const clerkFapi = CLERK_FRONTEND_API_HOST;
 
+  const trackers = trackerCspSources();
   const directives: string[] = [
     "default-src 'self'",
     // Nonce + strict-dynamic: Next boot scripts and next/script get the nonce
     // from middleware; trusted scripts may load further script children.
     // Host allowlist remains for older browsers that ignore strict-dynamic.
+    // Tracker hosts are included only for vendors this install configured.
     [
       "script-src",
       "'self'",
       `'nonce-${nonce}'`,
       "'strict-dynamic'",
-      ...withOptionalHost(SCRIPT_SRC_HOSTS, clerkFapi, "https"),
+      ...withOptionalHost(effectiveScriptSrcHosts(), clerkFapi, "https"),
     ].join(" "),
     // Tailwind + runtime theme style tags need 'unsafe-inline'.
     // (style-src is out of scope for #505; script-src is the XSS priority.)
@@ -743,12 +765,8 @@ export function buildContentSecurityPolicy(
       "https://img.clerk.com",
       "https://*.clerk.com",
       "https://*.clerk.accounts.dev",
-      "https://www.facebook.com",
-      "https://www.googletagmanager.com",
-      // #2185: GA4 / Google signals image beacons (g/collect and tag pixels).
-      "https://www.google-analytics.com",
-      "https://*.google-analytics.com",
-      "https://www.google.com",
+      // Tracker image hosts: only the configured vendors (#389).
+      ...trackers.img,
       "https://*.public.blob.vercel-storage.com",
       "https://utfs.io",
       "https://*.ufs.sh",
@@ -773,20 +791,11 @@ export function buildContentSecurityPolicy(
       "https://*.clerk.com",
       "https://clerk-telemetry.com",
       "https://api.stripe.com",
-      "https://www.google-analytics.com",
-      "https://analytics.google.com",
-      "https://www.googletagmanager.com",
-      "https://region1.google-analytics.com",
-      // #2185: GA4 / Google signals. Regional analytics hosts, www.google.com
-      // (g/collect), and the exact DoubleClick stats host. Not *.google.com
+      // Tracker connect hosts: only the configured vendors (#389).
+      // GA includes the #2185 signals hosts (regional analytics, www.google.com
+      // g/collect, and the exact DoubleClick stats host). Not *.google.com
       // and not *.doubleclick.net.
-      "https://*.google-analytics.com",
-      "https://*.analytics.google.com",
-      "https://www.google.com",
-      "https://stats.g.doubleclick.net",
-      "https://*.facebook.com",
-      "https://www.facebook.com",
-      "https://px.ads.linkedin.com",
+      ...trackers.connect,
       "https://api.dicebear.com",
       "https://vercel.live",
       "https://vitals.vercel-insights.com",
@@ -809,7 +818,7 @@ export function buildContentSecurityPolicy(
       "https://challenges.cloudflare.com",
       "https://js.stripe.com",
       "https://hooks.stripe.com",
-      "https://www.facebook.com",
+      ...trackers.frame,
       "https://vercel.live",
       "https://www.youtube-nocookie.com",
       // Hosted Clerk components (captcha / UI) load from the FAPI origin.
@@ -819,8 +828,9 @@ export function buildContentSecurityPolicy(
     "object-src 'none'",
     "base-uri 'self'",
     // #2272: Meta Pixel falls back to a hidden-form POST to /tr/ when an
-    // event is too large for its GET beacon. Exact origin only.
-    "form-action 'self' https://www.facebook.com",
+    // event is too large for its GET beacon. Exact origin, and only when
+    // this install enabled Meta.
+    ["form-action", "'self'", ...trackers.formAction].join(" "),
     "frame-ancestors 'none'",
     "upgrade-insecure-requests",
   ];

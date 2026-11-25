@@ -8,6 +8,7 @@ import { beforeEach, describe, expect, it, vi } from "vitest";
 
 const mocks = vi.hoisted(() => ({
   requireAdminApi: vi.fn(),
+  requireSiteAdmin: vi.fn(),
   getCurrentUser: vi.fn(),
   auditCreate: vi.fn(),
   eventFindUnique: vi.fn(),
@@ -32,6 +33,10 @@ vi.mock("@/lib/auth", () => ({
   requireAdminApi: mocks.requireAdminApi,
   getCurrentUser: mocks.getCurrentUser,
 }));
+vi.mock("@/lib/event-permission", async (importOriginal) => {
+  const actual = await importOriginal<typeof import("@/lib/event-permission")>();
+  return { ...actual, requireSiteAdmin: mocks.requireSiteAdmin };
+});
 vi.mock("@/lib/db", () => ({
   prisma: {
     auditLog: { create: mocks.auditCreate },
@@ -121,6 +126,7 @@ function auditActions(): string[] {
 
 beforeEach(() => {
   vi.clearAllMocks();
+  mocks.requireSiteAdmin.mockResolvedValue("user_admin");
   mocks.requireAdminApi.mockResolvedValue(null);
   mocks.getCurrentUser.mockResolvedValue({ id: "user_admin", role: "admin" });
   mocks.auditCreate.mockResolvedValue({ id: "audit_1" });
@@ -203,14 +209,16 @@ describe("Users & roles actions are admin-gated", () => {
   });
 
   it("denies non-admins on every action before reading or writing anything", async () => {
-    mocks.requireAdminApi.mockResolvedValue(new Response(null, { status: 403 }));
+    mocks.requireSiteAdmin.mockResolvedValue(null);
 
     for (const [name, call] of calls) {
       const result = await call();
       expect(result, name).toEqual({ success: false, error: "Forbidden" });
       expect(sideEffectCalls(), name).toEqual([]);
     }
-    expect(mocks.requireAdminApi).toHaveBeenCalledTimes(calls.length);
+    expect(mocks.requireSiteAdmin).toHaveBeenCalledTimes(calls.length);
+    expect(mocks.requireAdminApi).not.toHaveBeenCalled();
+    expect(mocks.getCurrentUser).not.toHaveBeenCalled();
   });
 
   it("lets a site admin through the same guard", async () => {

@@ -5,7 +5,7 @@
 
 import { readFileSync } from "node:fs";
 import path from "node:path";
-import { describe, expect, it } from "vitest";
+import { beforeEach, describe, expect, it, vi } from "vitest";
 import {
   buildPublicAnalyticsPlan,
   type PublicAnalyticsPlan,
@@ -29,6 +29,10 @@ function count(text: string, needle: string): number {
 function ids(snippets: PublicAnalyticsPlan["before"]): string[] {
   return snippets.map((snippet) => snippet.id);
 }
+
+beforeEach(() => {
+  vi.stubEnv("VERCEL_ENV", "");
+});
 
 describe("buildPublicAnalyticsPlan", () => {
   it("configures a shared site and event id once, with one loader and one PageView", () => {
@@ -158,13 +162,19 @@ describe("analytics tag wiring", () => {
     }
   });
 
-  it("event layout uses the shared plan and keeps LinkedIn local", () => {
+  it("event layout uses the shared plan and does not inline a tracker", () => {
     const layout = source("src/app/(public)/events/[eventSlug]/layout.tsx");
-    expect(layout).toContain("eventGaMeasurementId: event.gaMeasurementId");
-    expect(layout).toContain("eventMetaPixelId: event.metaPixelId");
+    const analytics = source("src/components/analytics/site-analytics.tsx");
+    expect(analytics).toContain("event.gaMeasurementId");
+    expect(analytics).toContain("event.metaPixelId");
+    expect(analytics).toContain("event.linkedinPartnerId");
+    expect(layout).toContain("publicAnalyticsInputForEvent(event)");
     expect(layout).not.toContain("ga-disable");
     expect(layout).not.toContain("fbevents.js");
     expect(layout).not.toContain("googletagmanager.com/gtag/js");
-    expect(layout).toContain("snap.licdn.com/li.lms-analytics/insight.min.js");
+    expect(layout).not.toContain("snap.licdn.com");
+    expect(source("src/lib/analytics-tags.ts")).toContain(
+      "snap.licdn.com/li.lms-analytics/insight.min.js",
+    );
   });
 });

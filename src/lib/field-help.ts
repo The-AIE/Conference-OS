@@ -410,15 +410,15 @@ export const FIELD_HELP = {
 
   // --- Tracking & pixels ---
   'tracking.gaMeasurementId': {
-    hint: 'Google Analytics 4 ID (starts with G-). Find it under Admin → Data streams → your web stream.',
+    hint: 'Google Analytics 4 ID (starts with G-). It loads only after a visitor accepts cookies, and only if this install has enabled ga.',
     learnMoreKey: 'event-readiness',
   },
   'tracking.metaPixelId': {
-    hint: 'Meta (Facebook) pixel number from Events Manager → Data sources. Digits only.',
+    hint: 'Meta pixel number from Events Manager. Digits only. It loads only after cookie consent, and only if this install has enabled meta.',
     learnMoreKey: 'event-readiness',
   },
   'tracking.linkedinPartnerId': {
-    hint: 'LinkedIn Insight Tag partner ID from Campaign Manager → Analyze → Insight Tag.',
+    hint: 'LinkedIn Insight Tag partner ID. It loads only after cookie consent, and only if this install has enabled linkedin.',
     learnMoreKey: 'event-readiness',
   },
   'tracking.customHeadScripts': {

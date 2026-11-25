@@ -54,15 +54,14 @@ export async function addTaskNoteAction(
   bodyMarkdown: string
 ): Promise<ActionResult<{ id: string }>> {
   try {
+    // Notes need tasks:manage on THIS event. The check uses the supplied
+    // event id so it is the first await; the slug lookup only confirms it.
+    const access = await requireEventMemberAction(eventId, 'tasks:manage');
+    if (!access) return { success: false, error: 'Not authorized for this event' };
     const event = await resolveEventBySlug(slug);
     if (!event || event.id !== eventId) {
       return { success: false, error: 'Event not found' };
     }
-    // Event-scoped authorization (review finding 3): notes need tasks:manage
-    // on THIS event (EventMember OWNER/ADMIN or global admin) — not the
-    // site-global admin role.
-    const access = await requireEventMemberAction(event.id, 'tasks:manage');
-    if (!access) return { success: false, error: 'Not authorized for this event' };
     const actorId = access.clerkUserId;
 
     const parsed = parseNoteBody(bodyMarkdown);
@@ -172,13 +171,12 @@ export async function deleteTaskAttachmentAction(
   attachmentId: string
 ): Promise<ActionResult> {
   try {
+    const access = await requireEventMemberAction(eventId, 'tasks:manage');
+    if (!access) return { success: false, error: 'Not authorized for this event' };
     const event = await resolveEventBySlug(slug);
     if (!event || event.id !== eventId) {
       return { success: false, error: 'Event not found' };
     }
-    // Event-scoped authorization (review finding 3).
-    const access = await requireEventMemberAction(event.id, 'tasks:manage');
-    if (!access) return { success: false, error: 'Not authorized for this event' };
     const actorId = access.clerkUserId;
 
     const attachment = await prisma.projectTaskAttachment.findFirst({
@@ -282,26 +280,20 @@ export async function listTaskCollabAction(
   }>
 > {
   try {
-    const event = await resolveEventBySlug(slug);
-    if (!event || event.id !== eventId) {
-      return { success: false, error: 'Event not found' };
-    }
-    // Event-scoped authorization (review finding 3): listing needs tasks:view.
-    // #972 round 10 review, MEDIUM finding: a real EventMember is not the
-    // only legitimate viewer here — a demo-preview visitor whose PAGE
-    // already rendered read-only (via requireEventScopedPageAccess's demo
-    // branch) must be able to load the panel's contents too, or every demo
-    // task shows "Not authorized" instead of the collaboration panel.
-    // `hasDemoPreviewViewAccess` re-checks the SAME authoritative signal the
-    // page gate used (DB demoMode + demo-preview session cookie), so this
-    // only widens read access to visitors the page already decided to show
-    // read-only content to — it grants no mutation authority.
-    const access = await requireEventMemberAction(event.id, 'tasks:view');
+    // Listing needs tasks:view. A demo-preview visitor whose page already
+    // rendered read-only may load the panel. Both checks use the supplied
+    // event id before the slug lookup. hasDemoPreviewViewAccess re-checks
+    // DB demoMode plus the demo-preview cookie and grants no mutation.
+    const access = await requireEventMemberAction(eventId, 'tasks:view');
     if (!access) {
-      const demoAccess = await hasDemoPreviewViewAccess(event.id);
+      const demoAccess = await hasDemoPreviewViewAccess(eventId);
       if (!demoAccess) {
         return { success: false, error: 'Not authorized for this event' };
       }
+    }
+    const event = await resolveEventBySlug(slug);
+    if (!event || event.id !== eventId) {
+      return { success: false, error: 'Event not found' };
     }
 
     const task = await prisma.projectTask.findFirst({

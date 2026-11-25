@@ -61,8 +61,9 @@ function CookieTemplateFallback() {
         <li>Protecting forms and APIs against cross-site request forgery</li>
         <li>Maintaining shopping-cart or multi-step registration state</li>
         <li>
-          Storing a cookie-preference decision so we do not re-prompt every page
-          load
+          Remembering a cookie-preference decision in this browser&apos;s local
+          storage (not a cookie sent to the server) so we do not re-prompt every
+          page load when optional analytics are enabled
         </li>
         <li>
           Recording referral or attribution codes required to complete a
@@ -122,10 +123,11 @@ function CookieTemplateFallback() {
       <p>You can control non-essential cookies in several ways:</p>
       <ul>
         <li>
-          <strong>On-site preference centre:</strong>{' '}
-          <code>[COOKIE PREFERENCE URL OR UI LOCATION]</code> — open this control
-          to allow or refuse analytics cookies. Your choice is stored so we can
-          honour it on later visits from the same browser.
+          <strong>On-site preference centre:</strong> the Cookie preferences
+          control in the site footer, shown when this install has enabled
+          optional analytics. Open it to allow or refuse those cookies. The
+          choice is stored in this browser. If storage is blocked, it lasts
+          for the current page view only.
         </li>
         <li>
           <strong>Browser settings:</strong> most browsers let you block or
@@ -140,9 +142,10 @@ function CookieTemplateFallback() {
       </ul>
       <p>
         Withdrawing analytics consent does not affect essential cookies needed to
-        run the site. It also does not erase historical analytics events already
-        collected in aggregate form; it stops or limits further optional
-        measurement according to how the tooling is configured.
+        run the site. Choosing decline after you had accepted reloads the page
+        so the optional tags are left out of the next document. That reload
+        does not delete cookies those tags already set, and it does not erase
+        historical analytics events already collected in aggregate form.
       </p>
 
       <h2>6. Cookie duration</h2>

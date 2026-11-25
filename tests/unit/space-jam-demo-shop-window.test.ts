@@ -91,6 +91,35 @@ describe('eventCardFeatureImageUrl (#918)', () => {
     expect(eventCardFeatureImageUrl({ bannerUrl: null })).toBeNull();
     expect(eventCardFeatureImageUrl({})).toBeNull();
   });
+
+  it('points an allowlisted data-URI banner at the cacheable route', () => {
+    const dataUri = 'data:image/png;base64,aGVsbG8=';
+    expect(
+      eventCardFeatureImageUrl({ bannerUrl: dataUri, slug: 'summit' }),
+    ).toBe('/api/events/summit/banner');
+    expect(
+      eventCardFeatureImageUrl({
+        bannerUrl: `  ${dataUri}  `,
+        slug: 'a b',
+      }),
+    ).toBe('/api/events/a%20b/banner');
+    expect(eventCardFeatureImageUrl({ bannerUrl: dataUri })).toBe(dataUri);
+    expect(eventCardFeatureImageUrl({ bannerUrl: dataUri, slug: '   ' })).toBe(
+      dataUri,
+    );
+    expect(
+      eventCardFeatureImageUrl({
+        bannerUrl: 'data:image/svg+xml;base64,aGVsbG8=',
+        slug: 'summit',
+      }),
+    ).toBe('data:image/svg+xml;base64,aGVsbG8=');
+    expect(
+      eventCardFeatureImageUrl({
+        bannerUrl: 'https://cdn.example/banner.png',
+        slug: 'summit',
+      }),
+    ).toBe('https://cdn.example/banner.png');
+  });
 });
 
 describe('speaker surfaces use bleed portraits, not circular avatars (#918)', () => {
