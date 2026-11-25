@@ -130,6 +130,21 @@ export async function nextSponsorSharingTime(
   eventId: string,
   attendeeEmail: string
 ): Promise<Date> {
+  const latest = (await latestSponsorSharingTime(db, eventId, attendeeEmail))?.getTime() ?? 0;
+  return new Date(Math.max(Date.now(), latest + 1));
+}
+
+/**
+ * The latest stamp on this attendee's sponsor-sharing rows (a grant, a
+ * refusal or a withdrawal), or null when they have none. Every later
+ * sponsor-sharing write is stamped after it (nextSponsorSharingTime), so it
+ * is a reference a later answer can be told from without comparing clocks.
+ */
+export async function latestSponsorSharingTime(
+  db: Pick<SponsorConsentDb, 'attendeeConsent'>,
+  eventId: string,
+  attendeeEmail: string
+): Promise<Date | null> {
   const rows = (await db.attendeeConsent.findMany({
     where: {
       eventId,
@@ -139,14 +154,30 @@ export async function nextSponsorSharingTime(
   })) as Array<Partial<Pick<AttendeeConsentRow, 'grantedAt' | 'createdAt' | 'withdrawnAt'>>>;
   const latest = Math.max(
     0,
-    ...rows
-      .flatMap((row) => [
-        row.grantedAt?.getTime() ?? 0,
-        row.createdAt?.getTime() ?? 0,
-        row.withdrawnAt?.getTime() ?? 0,
-      ])
+    ...rows.flatMap((row) => [
+      row.grantedAt?.getTime() ?? 0,
+      row.createdAt?.getTime() ?? 0,
+      row.withdrawnAt?.getTime() ?? 0,
+    ])
   );
-  return new Date(Math.max(Date.now(), latest + 1));
+  return latest > 0 ? new Date(latest) : null;
+}
+
+/**
+ * Whether this attendee gave a sponsor-sharing answer after `since`: a row
+ * granted, refused or withdrawn later than it. `since` null means they had
+ * none, so any row is later.
+ */
+export function sponsorSharingAnswerSince(
+  rows: ReadonlyArray<Pick<AttendeeConsentRow, 'purpose' | 'grantedAt' | 'createdAt' | 'withdrawnAt'>>,
+  since: Date | null
+): boolean {
+  const after = since?.getTime() ?? 0;
+  return rows.some(
+    (row) =>
+      row.purpose === SPONSOR_DATA_SHARING_PURPOSE &&
+      [row.grantedAt, row.createdAt, row.withdrawnAt].some((at) => at != null && at.getTime() > after)
+  );
 }
 
 /**

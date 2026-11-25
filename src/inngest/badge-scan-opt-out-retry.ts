@@ -53,9 +53,17 @@ export function lostOptOutFromUnknown(data: unknown): LostBadgeScanOptOut | null
   if (typeof requestedAt !== "string" || Number.isNaN(Date.parse(requestedAt))) return null;
   const job: LostBadgeScanOptOut = { registrationId, eventId, requestedAt };
   if (typeof holderDigest === "string" && /^[0-9a-f]{64}$/.test(holderDigest)) job.holderDigest = holderDigest;
-  const tiers = (grantSponsorSharing as { sponsorTierIds?: unknown } | null | undefined)?.sponsorTierIds;
+  const grant = grantSponsorSharing as { sponsorTierIds?: unknown; sharingBefore?: unknown } | null | undefined;
+  const tiers = grant?.sponsorTierIds;
   if (tiers === "all" || (Array.isArray(tiers) && tiers.every((tier) => typeof tier === "string"))) {
     job.grantSponsorSharing = { sponsorTierIds: tiers as string[] | "all" };
+    // The reference the grant must be newer than (r4695585866); a missing or
+    // unreadable one is left out, so any sponsor-sharing answer stands over it.
+    const before = grant?.sharingBefore;
+    if (before === null) job.grantSponsorSharing.sharingBefore = null;
+    else if (typeof before === "string" && !Number.isNaN(Date.parse(before))) {
+      job.grantSponsorSharing.sharingBefore = before;
+    }
   }
   if (choicesBefore === null) return { ...job, choicesBefore: null };
   if (typeof choicesBefore === "string" && !Number.isNaN(Date.parse(choicesBefore))) {

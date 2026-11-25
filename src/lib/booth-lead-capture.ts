@@ -641,7 +641,6 @@ export async function captureBoothLead(
       };
     }
   }
-  const isBadgeScan = badgeProvided;
 
   // Finding 1: untrusted capture input must never take the ciphertext path.
   // Reject submitted contact fields that look like enc:v1: before any decrypt.
@@ -748,7 +747,7 @@ export async function captureBoothLead(
     eventId: string;
     registration: BadgeHolderSnapshot & { id: string };
   } | null = null;
-  if (isBadgeScan) {
+  if (badgeProvided) {
     // The QR is only a pointer. Resolve it here, inside this sponsor's event;
     // contact details are released only while the holder's badge-scan
     // sharing is on, checked inside the write transaction below.
@@ -762,7 +761,7 @@ export async function captureBoothLead(
     const registration = await prisma.registration.findFirst({
       where: {
         eventId: sponsor.eventId,
-        qrCode: badgeCode as string,
+        qrCode: badgeCode,
         status: { in: [...SCANNABLE_REGISTRATION_STATUSES] },
       },
       select: {
@@ -783,7 +782,7 @@ export async function captureBoothLead(
       // Only a true retry: the earlier disclosure must have recorded this same
       // code's hash, not just any badge lead under this key.
       const earlier = await findEarlierCapture();
-      if (earlier?.origin && auditBadgeCodeHash(earlier.origin.diff) === hashBadgeCode(badgeCode as string)) {
+      if (earlier?.origin && auditBadgeCodeHash(earlier.origin.diff) === hashBadgeCode(badgeCode)) {
         return {
           ok: true,
           lead: withoutContact(leadPublicFields(earlier.existing, eventSponsorId)),
@@ -841,7 +840,7 @@ export async function captureBoothLead(
   ): boolean => {
     if (!badge || earlier.origin?.entityId !== badge.registration.id) return false;
     const recordedHash = auditBadgeCodeHash(earlier.origin.diff);
-    return recordedHash !== null && recordedHash === hashBadgeCode(badgeCode as string);
+    return recordedHash !== null && recordedHash === hashBadgeCode(badgeCode);
   };
 
   try {
@@ -852,7 +851,7 @@ export async function captureBoothLead(
       // checkBadgeDisclosure's locked re-reads.
       outcome = await prisma.$transaction(
         async (tx) => {
-          const check = await checkBadgeDisclosure(tx, badge as NonNullable<typeof badge>, badgeCode as string);
+          const check = await checkBadgeDisclosure(tx, badge as NonNullable<typeof badge>, badgeCode);
           if (check.kind === "changed") return { kind: "changed" } as const;
           if (check.kind === "sharing-off") {
             log.info("booth_badge_scan_no_disclosure", {
@@ -875,7 +874,7 @@ export async function captureBoothLead(
                 eventSponsorId,
                 leadId: created.id,
                 holderUserId: registration.clerkUserId,
-                badgeCodeHash: hashBadgeCode(badgeCode as string),
+                badgeCodeHash: hashBadgeCode(badgeCode),
                 // A badge scan is consent to share with the scanning sponsor;
                 // "choice" if the attendee confirmed it, "default" if not.
                 basis: "badge_scan_consent",
@@ -929,7 +928,7 @@ export async function captureBoothLead(
     // badge-derived lead. Emails aren't unique per event, so the registration
     // id is the identity that counts, with the holder check for transfers.
     const replayed = leadPublicFields(earlier.existing, eventSponsorId);
-    const sameOrigin = isBadgeScan
+    const sameOrigin = badgeProvided
       ? isSameBadgeCapture(earlier)
       : earlier.origin === null;
     if (!sameOrigin) {
@@ -941,7 +940,7 @@ export async function captureBoothLead(
       // committed since. Re-check both under the same locks before returning
       // any contact details.
       const replayState = await prisma.$transaction(
-        (tx) => checkBadgeDisclosure(tx, badge as NonNullable<typeof badge>, badgeCode as string),
+        (tx) => checkBadgeDisclosure(tx, badge as NonNullable<typeof badge>, badgeCode),
         { maxWait: 5_000, timeout: 10_000 }
       );
       if (replayState.kind === "changed") {

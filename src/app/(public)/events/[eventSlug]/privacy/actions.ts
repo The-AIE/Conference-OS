@@ -6,6 +6,7 @@
 
 import { createLogger } from "@/lib/logger";
 import { revalidatePath } from 'next/cache';
+import { unstable_rethrow } from 'next/navigation';
 import { requirePageActor } from '@/lib/auth';
 import type { IdentityActor } from '@/lib/identity/types';
 import { prisma } from '@/lib/db';
@@ -225,11 +226,12 @@ export async function setBadgeScanSharingAction(
   eventSlug: string,
   sharing: boolean
 ): Promise<ActionResult> {
-  // The sign-in gate first (#355, #387): one actor resolution, and a
-  // signed-out caller is sent to sign in.
-  const user = await requirePageActor(`/events/${encodeURIComponent(eventSlug)}/privacy`);
   const on = sharing === true;
   try {
+    // The sign-in gate first (#355, #387): one actor resolution, and a
+    // signed-out caller is sent to sign in. Inside the try, so a provider
+    // outage returns the message below rather than throwing (r4695590353).
+    const user = await requirePageActor(`/events/${encodeURIComponent(eventSlug)}/privacy`);
     const resolved = await resolveSubjectForEvent(eventSlug, user);
     if ('error' in resolved) return { success: false, error: resolved.error };
 
@@ -263,6 +265,8 @@ export async function setBadgeScanSharingAction(
     revalidatePath(`/events/${event.slug}/me`);
     return { success: true };
   } catch (error) {
+    // A sign-in redirect is control flow, not a failure.
+    unstable_rethrow(error);
     log.error('setBadgeScanSharingAction failed:', error);
     return {
       success: false,

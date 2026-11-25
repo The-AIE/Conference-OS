@@ -628,7 +628,10 @@ describe("consent recorded at registration", () => {
     const job = mocks.inngestSend.mock.calls[0][0].data;
     expect(job.holderDigest).toBe(badgeScanOptOutHolderDigest("reg_1", "ada@example.com"));
     expect(job.holderDigest).toMatch(/^[0-9a-f]{64}$/);
-    expect(job.grantSponsorSharing).toEqual({ sponsorTierIds: "all" });
+    // With the attendee's latest sponsor-sharing stamp as its reference (the
+    // standing grant this suite's rows hold), read when the grant was queued
+    // (r4695585866).
+    expect(job.grantSponsorSharing).toEqual({ sponsorTierIds: "all", sharingBefore: "2026-11-01T00:00:00.000Z" });
     // The grant waits for the opt-out: nothing sponsor-sharing is written now.
     expect(
       mocks.consentCreate.mock.calls.map((call) => call[0].data).filter((data) => data.purpose === "sponsor_data_sharing")
@@ -976,10 +979,13 @@ describe("badgeScanReferenceAtSubmit (r4690143370)", () => {
     await expect(
       badgeScanReferenceAtSubmit({ eventId: "evt_1", attendeeEmail: "Ada@Example.com", badgeScanOptOut: true })
     ).resolves.toEqual(latest);
-    // Under the attendee's exclusive key, taken before the read, so a
-    // privacy-page choice in flight commits first (r4691120966).
+    // Under the attendee's key, taken before the read, so a privacy-page
+    // choice in flight commits first (r4691120966); SHARED, so a scripted
+    // submit before the bot check can't stall the attendee's booth scans,
+    // which hold the same key shared (r4695586045).
     expect(mocks.transaction).toHaveBeenCalledTimes(1);
     expect(mocks.executeRaw.mock.calls.map((call) => call[1])).toEqual(["sponsor-consent:evt_1:ada@example.com"]);
+    expect(lockSql()).toEqual([expect.stringMatching(/pg_advisory_xact_lock_shared\(/)]);
     expect(mocks.executeRaw.mock.invocationCallOrder[0]).toBeLessThan(mocks.consentFindMany.mock.invocationCallOrder[0]);
     expect(mocks.consentFindMany.mock.calls[0][0].where).toMatchObject({
       eventId: "evt_1",
@@ -1084,7 +1090,9 @@ describe("retry holder digest and deferred grant (r4691120633, r4691119680)", ()
     const withGrant = {
       ...job,
       holderDigest: badgeScanOptOutHolderDigest("reg_1", "ada@example.com"),
-      grantSponsorSharing: { sponsorTierIds: "all" as const },
+      // The withdrawal was already on record when the grant was queued, so
+      // it isn't a newer answer; the withdrawal rule alone decides.
+      grantSponsorSharing: { sponsorTierIds: "all" as const, sharingBefore: "2026-11-24T18:05:00.000Z" },
     };
     const withdrawn = {
       id: "consent_withdrawn",
@@ -1103,5 +1111,46 @@ describe("retry holder digest and deferred grant (r4691120633, r4691119680)", ()
     await expect(recordLostSponsorGrant(withGrant)).resolves.toBe("withdrawn");
     expect(mocks.consentCreate).not.toHaveBeenCalled();
     expect(mocks.verifiedOwners).not.toHaveBeenCalled();
+  });
+
+  it("skips the deferred grant when a newer sponsor-sharing answer is on record (r4695585866)", async () => {
+    // Queued with Ada's latest stamp; she then left sponsor sharing unchecked
+    // on another form, which recorded a refusal stamped after it.
+    const reference = new Date("2026-11-24T18:00:00.500Z");
+    const withGrant = {
+      ...job,
+      holderDigest: badgeScanOptOutHolderDigest("reg_1", "ada@example.com"),
+      grantSponsorSharing: { sponsorTierIds: "all" as const, sharingBefore: reference.toISOString() },
+    };
+    const sharingRow = (at: Date, granted: boolean) => ({
+      id: `sharing_${at.getTime()}`,
+      eventId: "evt_1",
+      attendeeEmail: "ada@example.com",
+      purpose: "sponsor_data_sharing",
+      granted,
+      grantedAt: at,
+      createdAt: at,
+      withdrawnAt: null,
+    });
+    const grants = () =>
+      mocks.consentCreate.mock.calls
+        .map((call) => call[0].data)
+        .filter((data: Record<string, unknown>) => data.purpose === "sponsor_data_sharing");
+    mocks.registrationFindUnique.mockResolvedValue(registration());
+
+    mocks.consentFindMany.mockResolvedValue([sharingRow(new Date(reference.getTime() + 1), false)]);
+    await expect(recordLostSponsorGrant(withGrant)).resolves.toBe("superseded");
+    expect(grants()).toEqual([]);
+
+    // Rows at or before the reference are the history the form answered over.
+    mocks.consentFindMany.mockResolvedValue([sharingRow(reference, false)]);
+    await expect(recordLostSponsorGrant(withGrant)).resolves.toBe("recorded");
+    expect(grants()).toEqual([expect.objectContaining({ granted: true })]);
+
+    // With no reference, any sponsor-sharing row stands over the grant.
+    mocks.consentCreate.mockClear();
+    const { sharingBefore: _reference, ...noReference } = withGrant.grantSponsorSharing;
+    await expect(recordLostSponsorGrant({ ...withGrant, grantSponsorSharing: noReference })).resolves.toBe("superseded");
+    expect(grants()).toEqual([]);
   });
 });

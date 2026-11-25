@@ -20,6 +20,8 @@ import {
   BADGE_SCAN_SHARING_PURPOSE,
   badgeScanChoiceSource,
   latestBadgeScanChoiceTime,
+  latestSponsorSharingTime,
+  sponsorSharingAnswerSince,
   buildDefaultSponsorConsentScope,
   buildSponsorConsentText,
   currentBadgeScanSharing,
@@ -27,6 +29,7 @@ import {
   readSponsorConsentRows,
   type AttendeeConsentRow,
   lockBadgeScanChoice,
+  lockSponsorConsentForDisclosure,
   lockSponsorConsentForWithdrawal,
   normalizeConsentEmail,
   recordBadgeScanSharingChoice,
@@ -253,9 +256,15 @@ async function captureBadgeScanChoiceAfterRegistration(
               ? {}
               : { choicesBefore: choicesBefore ? choicesBefore.toISOString() : null }),
             // A grant made beside this opt-out waits for it: the retry
-            // records the grant once the opt-out lands (r4691119680).
+            // records the grant once the opt-out lands (r4691119680), unless
+            // a newer sponsor-sharing answer is on record by then.
             ...(input.sponsorDataSharingConsent === true
-              ? { grantSponsorSharing: { sponsorTierIds: input.sponsorTierIds ?? 'all' } }
+              ? {
+                  grantSponsorSharing: {
+                    sponsorTierIds: input.sponsorTierIds ?? 'all',
+                    ...(await sponsorSharingReference(input)),
+                  },
+                }
               : {}),
           })
         : false;
@@ -301,11 +310,32 @@ async function otherConsentHolder(
 }
 
 /** Whether `clerkUserId` has verified `email`. A failed check counts as no (fail closed). */
+/**
+ * The deferred grant's reference: the attendee's latest sponsor-sharing
+ * stamp now, before the grant is queued. A plain read: later answers are
+ * stamped after every row it can see. Empty when the read fails, which makes
+ * any sponsor-sharing row stand over the grant (r4695585866).
+ */
+async function sponsorSharingReference(input: {
+  eventId: string;
+  attendeeEmail: string;
+}): Promise<{ sharingBefore?: string | null }> {
+  try {
+    const latest = await latestSponsorSharingTime(prisma, input.eventId, input.attendeeEmail);
+    return { sharingBefore: latest ? latest.toISOString() : null };
+  } catch (error) {
+    log.warn('Deferred sponsor grant: reference read failed; any sponsor-sharing answer will stand over it', {
+      errorName: error instanceof Error ? error.name : 'unknown',
+    });
+    return {};
+  }
+}
+
 async function signInVerifiedEmail(clerkUserId: string, email: string): Promise<boolean> {
   try {
     return (await findUserIdsWithVerifiedEmail(normalizeConsentEmail(email))).includes(clerkUserId);
   } catch (error) {
-    log.warn('Badge-scan "share": sign-in match check failed; treating as unmatched', {
+    log.warn('Consent: sign-in match check failed; treating as unmatched', {
       errorName: error instanceof Error ? error.name : 'unknown',
     });
     return false;
@@ -371,12 +401,16 @@ function choiceBound(choicesBefore: Date | null | undefined): Date | null {
  * consent capture as choicesBefore. Undefined when there's no opt-out, no
  * event yet, or the read fails (capture then always records the opt-out).
  *
- * Read under the attendee's exclusive key, the one every badge-scan choice
- * is stamped and written under, so a privacy-page "share" still in flight
- * commits before the read and counts as earlier than this opt-out, and one
- * that starts later is stamped after it (#329 r4691120966). Short waits: a
- * lock that can't be had in time means no reference, which records the
- * opt-out regardless.
+ * Read under the attendee's key SHARED (as a booth scan holds it). Every
+ * badge-scan choice is stamped and written under that key exclusive, so a
+ * privacy-page "share" still in flight commits before the read and counts as
+ * earlier than this opt-out, and one that starts later waits for this brief
+ * read and is stamped after it (#329 r4691120966). Shared, not exclusive:
+ * this runs before the bot check, and an exclusive hold would let a script
+ * posting someone's email stall that attendee's booth scans; shared holds
+ * never block a scan, and PostgreSQL queues them behind a waiting writer so
+ * they can't starve one (r4695586045). Short waits: a lock that can't be had
+ * in time means no reference, which records the opt-out regardless.
  */
 export async function badgeScanReferenceAtSubmit(input: {
   eventId: string | null | undefined;
@@ -388,7 +422,7 @@ export async function badgeScanReferenceAtSubmit(input: {
   try {
     return await prisma.$transaction(
       async (tx) => {
-        await lockBadgeScanChoice(tx, eventId, input.attendeeEmail);
+        await lockSponsorConsentForDisclosure(tx, eventId, input.attendeeEmail);
         return latestBadgeScanChoiceTime(tx, eventId, input.attendeeEmail);
       },
       { maxWait: 5_000, timeout: 10_000 }
@@ -434,32 +468,34 @@ export function badgeScanChoiceSince(
  */
 async function recordSponsorGrantUnlessWithdrawn(
   input: Pick<CaptureRegistrationConsentInput, 'eventId' | 'attendeeEmail' | 'clerkUserId'>,
-  record: Parameters<typeof recordSponsorDataSharingConsent>[1]
-): Promise<boolean> {
-  const withdrawnBefore = sponsorWithdrawalInForce;
+  record: Parameters<typeof recordSponsorDataSharingConsent>[1],
+  /**
+   * For a deferred grant: the reference it must be newer than. Any
+   * sponsor-sharing answer stamped after it stands, checked under the lock.
+   * Undefined for a grant made now.
+   */
+  answersAfter?: Date | null
+): Promise<'recorded' | 'withdrawn' | 'superseded'> {
   // The sign-in check is a provider call, so it runs before the lock, and
   // only when a withdrawal is already on record. A withdrawal that first
   // appears inside the lock counts as unmatched.
-  let matchedSignIn = false;
-  if (input.clerkUserId && withdrawnBefore(await readSponsorConsentRows(prisma, input))) {
-    try {
-      const owners = await findUserIdsWithVerifiedEmail(normalizeConsentEmail(input.attendeeEmail));
-      matchedSignIn = owners.includes(input.clerkUserId);
-    } catch (error) {
-      log.warn('Sponsor consent grant: sign-in match check failed; treating as unmatched', {
-        errorName: error instanceof Error ? error.name : 'unknown',
-      });
-    }
-  }
-  const recorded = await withAttendeeConsentLock(input, async (tx) => {
-    if (!matchedSignIn && withdrawnBefore(await readSponsorConsentRows(tx, input))) return false;
+  const matchedSignIn =
+    input.clerkUserId && sponsorWithdrawalInForce(await readSponsorConsentRows(prisma, input))
+      ? await signInVerifiedEmail(input.clerkUserId, input.attendeeEmail)
+      : false;
+  const result = await withAttendeeConsentLock(input, async (tx) => {
+    const rows = await readSponsorConsentRows(tx, input);
+    if (answersAfter !== undefined && sponsorSharingAnswerSince(rows, answersAfter)) return 'superseded' as const;
+    if (!matchedSignIn && sponsorWithdrawalInForce(rows)) return 'withdrawn' as const;
     await recordSponsorDataSharingConsent(tx, record);
-    return true;
+    return 'recorded' as const;
   });
-  if (!recorded) {
+  if (result === 'withdrawn') {
     log.warn('Sponsor consent grant not recorded: an earlier withdrawal stands and the registration has no matched sign-in');
+  } else if (result === 'superseded') {
+    log.warn('Deferred sponsor consent grant not recorded: a newer sponsor-sharing answer is on record');
   }
-  return recorded;
+  return result;
 }
 
 /** Thrown inside a refusal's transaction when it needs the event key after all. */
@@ -572,9 +608,13 @@ export type LostBadgeScanOptOut = {
   holderDigest?: string;
   /**
    * The sponsor-sharing grant the same form made, recorded by the retry once
-   * the opt-out has landed (#329 r4691119680).
+   * the opt-out has landed (#329 r4691119680). `sharingBefore` is the
+   * attendee's latest sponsor-sharing stamp when the job was queued (ISO), or
+   * null when they had none; any sponsor-sharing answer stamped after it is
+   * newer than this grant and stands over it (r4695585866). Absent when it
+   * couldn't be read: then any sponsor-sharing row stands over the grant.
    */
-  grantSponsorSharing?: { sponsorTierIds: string[] | 'all' };
+  grantSponsorSharing?: { sponsorTierIds: string[] | 'all'; sharingBefore?: string | null };
   /**
    * The attendee's latest badge-scan stamp at the submit (ISO), or null when
    * they had none. A badge-scan choice stamped after it stands over the
@@ -644,22 +684,9 @@ export type LostBadgeScanOptOutResult =
 export async function recordLostBadgeScanOptOut(
   job: LostBadgeScanOptOut
 ): Promise<LostBadgeScanOptOutResult> {
-  const requestedAt = new Date(job.requestedAt);
-  if (Number.isNaN(requestedAt.getTime())) {
-    throw new Error('Badge-scan opt-out retry has an invalid requestedAt');
-  }
-  const registration = await prisma.registration.findUnique({
-    where: { id: job.registrationId },
-    select: {
-      eventId: true,
-      email: true,
-      clerkUserId: true,
-      transferredAt: true,
-      event: { select: { name: true } },
-    },
-  });
-  if (!registration || registration.eventId !== job.eventId) return 'registration-gone';
-  if (!sameOptOutHolder(job, requestedAt, registration)) return 'holder-changed';
+  const loaded = await loadRetryHolder(job);
+  if (typeof loaded === 'string') return loaded;
+  const { registration, requestedAt } = loaded;
   const attendee = { eventId: job.eventId, attendeeEmail: registration.email };
   let result: LostBadgeScanOptOutResult = 'recorded';
   await writeTurningSharingOff(
@@ -706,7 +733,39 @@ export async function recordLostBadgeScanOptOut(
   return result;
 }
 
-export type LostSponsorGrantResult = 'recorded' | 'withdrawn' | 'holder-changed' | 'registration-gone' | 'none';
+export type LostSponsorGrantResult =
+  | 'recorded'
+  | 'withdrawn'
+  | 'superseded'
+  | 'holder-changed'
+  | 'registration-gone'
+  | 'none';
+
+/**
+ * The registration a retry acts for, or why it can't: gone or in another
+ * event, or its badge has another holder. Shared by the opt-out and the
+ * deferred grant so the two checks can't drift (r4695588286). Throws on an
+ * unreadable requestedAt, which the job's parser already rejects.
+ */
+async function loadRetryHolder(job: LostBadgeScanOptOut) {
+  const requestedAt = new Date(job.requestedAt);
+  if (Number.isNaN(requestedAt.getTime())) {
+    throw new Error('Badge-scan opt-out retry has an invalid requestedAt');
+  }
+  const registration = await prisma.registration.findUnique({
+    where: { id: job.registrationId },
+    select: {
+      eventId: true,
+      email: true,
+      clerkUserId: true,
+      transferredAt: true,
+      event: { select: { name: true } },
+    },
+  });
+  if (!registration || registration.eventId !== job.eventId) return 'registration-gone' as const;
+  if (!sameOptOutHolder(job, requestedAt, registration)) return 'holder-changed' as const;
+  return { registration, requestedAt };
+}
 
 /**
  * Record the sponsor-sharing grant a registration made beside a badge-scan
@@ -723,20 +782,11 @@ export type LostSponsorGrantResult = 'recorded' | 'withdrawn' | 'holder-changed'
  */
 export async function recordLostSponsorGrant(job: LostBadgeScanOptOut): Promise<LostSponsorGrantResult> {
   if (!job.grantSponsorSharing) return 'none';
-  const requestedAt = new Date(job.requestedAt);
-  const registration = await prisma.registration.findUnique({
-    where: { id: job.registrationId },
-    select: {
-      eventId: true,
-      email: true,
-      clerkUserId: true,
-      transferredAt: true,
-      event: { select: { name: true } },
-    },
-  });
-  if (!registration || registration.eventId !== job.eventId) return 'registration-gone';
-  if (!sameOptOutHolder(job, requestedAt, registration)) return 'holder-changed';
-  const recorded = await recordSponsorGrantUnlessWithdrawn(
+  const loaded = await loadRetryHolder(job);
+  if (typeof loaded === 'string') return loaded;
+  const { registration } = loaded;
+  const { sharingBefore } = job.grantSponsorSharing;
+  return recordSponsorGrantUnlessWithdrawn(
     // No account for the sign-in override: a withdrawal in force stands.
     { eventId: job.eventId, attendeeEmail: registration.email, clerkUserId: null },
     {
@@ -751,9 +801,11 @@ export async function recordLostSponsorGrant(job: LostBadgeScanOptOut): Promise<
         consentVersion: SPONSOR_CONSENT_VERSION,
       }),
       sourceIp: null,
-    }
+    },
+    // A sponsor-sharing answer after the reference is newer than this grant;
+    // with no reference, any one is (r4695585866).
+    typeof sharingBefore === 'string' ? new Date(sharingBefore) : null
   );
-  return recorded ? 'recorded' : 'withdrawn';
 }
 
 /** Load active sponsor tier ids for scope evidence at consent time. */

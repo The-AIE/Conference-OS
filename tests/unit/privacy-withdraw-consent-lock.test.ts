@@ -368,13 +368,30 @@ describe("withdrawSponsorDataSharingAction", () => {
 
 describe("setBadgeScanSharingAction", () => {
   it("runs the sign-in gate before reading or writing anything", async () => {
-    mocks.requirePageActor.mockRejectedValueOnce(new Error("NEXT_REDIRECT"));
+    // A real sign-in redirect (Next's digest) still leaves the action.
+    const redirect = Object.assign(new Error("NEXT_REDIRECT"), {
+      digest: "NEXT_REDIRECT;replace;/sign-in?redirect_url=%2Fevents%2Fexample%2Fprivacy;307;",
+    });
+    mocks.requirePageActor.mockRejectedValueOnce(redirect);
 
-    await expect(setBadgeScanSharingAction("example", false)).rejects.toThrow("NEXT_REDIRECT");
+    await expect(setBadgeScanSharingAction("example", false)).rejects.toBe(redirect);
     expect(mocks.requirePageActor).toHaveBeenCalledWith("/events/example/privacy");
     // One identity resolution, and nothing read or written after a refused
     // gate (#387: never resolve again after requirePageActor).
     expect(mocks.requirePageActor).toHaveBeenCalledTimes(1);
+    expect(mocks.eventFindUnique).not.toHaveBeenCalled();
+    expect(mocks.transaction).not.toHaveBeenCalled();
+  });
+
+  it("returns the still-sharing message when the sign-in check itself fails (r4695590353)", async () => {
+    // An identity-provider outage is not a redirect: the attendee is told
+    // sharing is still on instead of the action throwing.
+    mocks.requirePageActor.mockRejectedValueOnce(new Error("Clerk: 503 Service Unavailable"));
+
+    await expect(setBadgeScanSharingAction("example", false)).resolves.toEqual({
+      success: false,
+      error: expect.stringMatching(/Badge scans still share your details/),
+    });
     expect(mocks.eventFindUnique).not.toHaveBeenCalled();
     expect(mocks.transaction).not.toHaveBeenCalled();
   });
