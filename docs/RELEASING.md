@@ -221,6 +221,20 @@ production apply from the Vercel build while keeping single-branch deploy.
   build keeps the additive/destructive drift CHECK in `scripts/build.mjs` but
   does not apply. Preview/dev still apply in the build when drift is pending
   (#678).
+- Before that deploy, `scripts/build.mjs` (preview and development) and
+  `scripts/apply-production-migrations.mjs` (production, after the host and
+  identity guards and before the drift diff) run a ledger-rename preflight.
+  It rewrites `_prisma_migrations.migration_name` for two volunteer migrations
+  whose directories were renamed in place and whose SQL bytes did not change:
+  `20261114213200_volunteer_interest_program` to
+  `20261105193300_volunteer_interest_program`, and
+  `20261114213300_volunteer_same_event_constraints` to
+  `20261105200345_volunteer_same_event_constraints`. The rewrite runs only when
+  the old name is recorded and the new name is not, leaves the checksum
+  untouched, and fails closed if both names are already recorded. It does
+  nothing when `_prisma_migrations` is missing or the database already has
+  only the new names. Remove the preflight once no database still carries the
+  old names.
 - Production and preview Neon project ids are the canonical install's
   `neon.production.projectId` and `neon.preview.projectId` in the runtime
   install map. The example file's `example-prod-1234`,
