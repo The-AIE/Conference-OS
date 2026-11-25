@@ -81,106 +81,10 @@ export {
   updateEventPageConfigTool,
 } from "./handlers/page-config";
 
+export {
+  updateEvent,
+} from "./handlers/events";
 
-// ═════════════════════════════════════════════════════════
-//  EVENT-ADMIN TOOLS  (tier: event)
-// ═════════════════════════════════════════════════════════
-
-export async function updateEvent(
-  params: Record<string, unknown>,
-  ctx: McpAuthContext,
-  eventId: string | null
-) {
-  const evId = eventId ?? reqStr(params, "eventId");
-  const patch = buildPatch(params, {
-    name: (v) => str(v),
-    description: (v) => str(v),
-    status: (v) => {
-      const s = str(v);
-      if (s && !(EVENT_STATUSES as readonly string[]).includes(s)) {
-        throw new Error(`Invalid status. One of: ${EVENT_STATUSES.join(", ")}`);
-      }
-      return s;
-    },
-    timezone: (v) => str(v),
-    websiteUrl: (v) => str(v),
-    supportEmail: (v) => str(v),
-    hashtag: (v) => str(v),
-    xHandle: (v) => str(v),
-    linkedinUrl: (v) => str(v),
-    cfpOpen: (v) => (typeof v === "boolean" ? v : undefined),
-    cfpCloseDate: (v) => optDate(v),
-    scholarshipOpen: (v) => (typeof v === "boolean" ? v : undefined),
-    ticketSaleOpen: (v) => (typeof v === "boolean" ? v : undefined),
-    agentEnabled: (v) => (typeof v === "boolean" ? v : undefined),
-    agentName: (v) => str(v),
-    agentGreeting: (v) => str(v),
-    totalCapacity: (v) => (typeof v === "number" ? Math.trunc(v) : undefined),
-  });
-  const datePatch = readEventDatePatch(params);
-  const scheduleOnDateChange = params.scheduleOnDateChange;
-  // The organizer UI can also answer "clear", which deletes every session
-  // (purgeScheduleForDateChange). That purge is deliberately not reachable
-  // from an API key: it stays a human decision behind the UI's confirmation.
-  if (scheduleOnDateChange !== undefined && scheduleOnDateChange !== "keep") {
-    throw new Error(
-      'scheduleOnDateChange accepts only "keep"; clearing the schedule on a date change is only available in the organizer UI'
-    );
-  }
-  if (Object.keys(patch).length === 0 && !datePatch) {
-    throw new Error("No updatable event fields provided");
-  }
-
-  const { updated, previous } = await withSerializableRetry(async (tx) => {
-    let previous: { startDate: Date; endDate: Date } | null = null;
-    if (datePatch) {
-      const existing = await tx.event.findUnique({
-        where: { id: evId },
-        select: { startDate: true, endDate: true, _count: { select: { sessions: true } } },
-      });
-      if (!existing) throw new Error("Event not found");
-      const next = resolveEventDates(existing, datePatch);
-      const plan = planEventDateChange(
-        { ...existing, sessionCount: existing._count.sessions },
-        next,
-        "keep"
-      );
-      // Same #1193 gate as the Event Details form: moving days under an
-      // existing schedule needs an explicit answer. plan.shouldClearSchedule
-      // is always false here because only "keep" is accepted above.
-      if (plan.needsScheduleConfirmation && scheduleOnDateChange !== "keep") {
-        throw new Error(
-          `This event has ${plan.sessionCount} sessions and the new dates move to different calendar days (UTC), which leaves the schedule on its current days. Send scheduleOnDateChange: "keep" to confirm.`
-        );
-      }
-      previous = { startDate: existing.startDate, endDate: existing.endDate };
-    }
-    const updated = await tx.event.update({
-      where: { id: evId },
-      data: { ...patch, ...datePatch } as Prisma.EventUpdateInput,
-      select: { id: true, name: true, slug: true, status: true, updatedAt: true },
-    });
-    return { updated, previous };
-  });
-  // Status/end-date changes can make a tier public or ineligible immediately.
-  invalidatePublicTicketRemainingCounts();
-  if (previous) await revalidateEventPage(updated.slug);
-  await audit(ctx, "MCP_UPDATE_EVENT", "event", evId, {
-    eventId: evId,
-    patch: {
-      ...patch,
-      ...(datePatch?.startDate ? { startDate: datePatch.startDate.toISOString() } : {}),
-      ...(datePatch?.endDate ? { endDate: datePatch.endDate.toISOString() } : {}),
-    },
-    ...(previous
-      ? {
-          previousStartDate: previous.startDate.toISOString(),
-          previousEndDate: previous.endDate.toISOString(),
-        }
-      : {}),
-  });
-  return updated;
-}
 
 /**
  * Best-effort ISR invalidation for the surfaces that render Organization
