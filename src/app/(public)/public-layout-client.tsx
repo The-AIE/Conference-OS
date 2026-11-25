@@ -712,6 +712,12 @@ export default function PublicLayoutClient({
   // Navigation editor. Never append archive links outside that configuration;
   // an intentionally empty override must stay empty on desktop and mobile.
   const barEntries = eventsBar?.eventNav ?? [];
+  const registerBarCta = {
+    href: registerHref,
+    external: registerExternal,
+    label: registerCtaLabel,
+    ariaLabel: registerCtaAriaLabel,
+  };
   const barCta =
     !eventSlug && homepageCampaignCta
       ? {
@@ -720,7 +726,11 @@ export default function PublicLayoutClient({
           label: homepageCampaignCta.text,
           ariaLabel: homepageCampaignCta.text,
         }
-      : eventsBar?.cta ?? null;
+      : family
+        ? eventsBar?.cta ?? null
+        : eventSlug && showRegisterCta
+          ? registerBarCta
+          : null;
   const barCtaCurrent =
     eventSlug && barCta && !barCta.external && isNavItemActive(pathname, { href: barCta.href })
       ? ('page' as const)
@@ -990,6 +1000,19 @@ export default function PublicLayoutClient({
       }
       userSlot={
         <ConditionalUserButton signInClassName="inline-flex min-h-11 shrink-0 items-center rounded-full px-3 text-sm font-medium whitespace-nowrap" />
+      }
+      helpSlot={<ContextualHelpPanel headerTone="light" iconOnly />}
+      desktopCta={
+        !eventSlug && homepageCampaignCta ? (
+          <NavAnchor
+            href={homepageCampaignCta.href}
+            external={homepageCampaignCta.external}
+            className={`${barCtaClass} shrink-0`}
+            aria-label={homepageCampaignCta.text}
+          >
+            {homepageCampaignCta.text}
+          </NavAnchor>
+        ) : null
       }
       eventBar={eventSlug ? (
         <div className="mx-auto max-w-7xl px-4 sm:px-6 lg:px-8">

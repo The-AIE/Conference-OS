@@ -653,7 +653,11 @@ function parseIcons(value: unknown): SiteChromeIcons {
   let probeIcoRelativePath: string | null = null;
   if (Object.hasOwn(value, 'probeIcoRelativePath') && value.probeIcoRelativePath !== null) {
     const rel = text(value.probeIcoRelativePath, 'icons.probeIcoRelativePath', 200);
-    if (!PUBLIC_REL.test(rel) || !rel.endsWith('.ico')) fail('icons.probeIcoRelativePath', 'expected a path under public ending in .ico');
+    // Reject empty and "." segments. Do not collapse them into a shorter path.
+    const badSegment = rel.split('/').some((part) => part === '' || part === '.');
+    if (!PUBLIC_REL.test(rel) || badSegment || !rel.endsWith('.ico')) {
+      fail('icons.probeIcoRelativePath', 'expected a path under public ending in .ico');
+    }
     probeIcoRelativePath = rel;
   }
   return { recognizePathnames, icon: readIcons('icon'), apple: readIcons('apple'), probeIcoRelativePath };

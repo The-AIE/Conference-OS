@@ -51,8 +51,8 @@ function columnsFromNav(entries: readonly NavEntry[]): ChromeGroup[] {
 }
 
 function textOr(value: string | null | undefined, fallback: string): string {
-  const trimmed = value?.trim() ?? '';
-  return trimmed.length > 0 ? trimmed : fallback;
+  if (value == null) return fallback;
+  return value.trim();
 }
 
 function BrandSiteFooter({

@@ -79,7 +79,17 @@ const SUMMARY_CLASS =
 const ORG_SUMMARY_CLASS =
   'flex min-h-11 min-w-0 cursor-pointer list-none items-center focus-visible:outline focus-visible:outline-2 focus-visible:outline-offset-2 focus-visible:outline-[#66AAFF] [&::-webkit-details-marker]:hidden';
 
-function MarkImage({ src, className }: { src: string; className: string }) {
+function MarkImage({
+  src,
+  className,
+  onError,
+}: {
+  src: string;
+  className: string;
+  onError?: () => void;
+}) {
+  const [failed, setFailed] = useState(false);
+  if (failed) return null;
   return (
     // Decorative: the organization name in this summary is the accessible name.
     // eslint-disable-next-line @next/next/no-img-element
@@ -90,14 +100,19 @@ function MarkImage({ src, className }: { src: string; className: string }) {
       loading="lazy"
       decoding="async"
       className={className}
+      onError={() => {
+        setFailed(true);
+        onError?.();
+      }}
     />
   );
 }
 
 /**
  * A wordmark already spells the name, so only the logo is visual and the
- * name is sr-only. A symbol does not, so a 22px slot sits in front of the
- * visible name. An empty catalog, or a host that is not in it, stays text.
+ * name stays sr-only while that image renders. A load or decode failure
+ * shows the name. A symbol does not spell it, so a 22px slot sits in front
+ * of the visible name. An empty catalog, or a host that is not in it, stays text.
  */
 function OrganizationSummary({
   organization,
@@ -110,6 +125,8 @@ function OrganizationSummary({
   const markSrc = mark?.src ?? null;
   const kind = mark?.kind ?? null;
   const name = organization.name;
+  const [failedWordmark, setFailedWordmark] = useState<string | null>(null);
+  const wordmarkFailed = markSrc !== null && failedWordmark === markSrc;
   return (
     <summary className={ORG_SUMMARY_CLASS}>
       {markSrc && kind === 'wordmark' ? (
@@ -117,8 +134,9 @@ function OrganizationSummary({
           <MarkImage
             src={markSrc}
             className="h-[22px] w-auto max-w-[min(132px,100%)] object-contain object-left brightness-0 invert"
+            onError={() => setFailedWordmark(markSrc)}
           />
-          <span className="sr-only">{name}</span>
+          <span className={wordmarkFailed ? 'min-w-0 truncate text-base font-medium text-white' : 'sr-only'}>{name}</span>
         </span>
       ) : (
         <span className="flex w-full min-w-0 items-center gap-2">

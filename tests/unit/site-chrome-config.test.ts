@@ -182,6 +182,40 @@ describe('icon kit selection', () => {
   });
 });
 
+function iconKit(probeIcoRelativePath: string) {
+  return {
+    recognizePathnames: ['/favicon.ico'],
+    icon: [{ url: '/favicon.ico' }],
+    apple: [{ url: '/apple-touch-icon.png' }],
+    probeIcoRelativePath,
+  };
+}
+
+describe('icons.probeIcoRelativePath segments', () => {
+  it('accepts a nested public path and stores it unchanged', () => {
+    const chrome = parseSiteChrome({
+      presentation: 'compact',
+      icons: iconKit('brand/atai-favicon-v1/favicon.ico'),
+    });
+    expect(chrome.icons?.probeIcoRelativePath).toBe('brand/atai-favicon-v1/favicon.ico');
+  });
+
+  it.each(['brand//favicon.ico', './favicon.ico', 'brand/./favicon.ico', 'brand/favicon.ico/'])(
+    'rejects %s instead of normalizing it',
+    (probe) => {
+      expect(() => parseSiteChrome({ presentation: 'compact', icons: iconKit(probe) })).toThrow(
+        /icons\.probeIcoRelativePath/,
+      );
+      try {
+        parseSiteChrome({ presentation: 'compact', icons: iconKit(probe) });
+      } catch (error) {
+        expect((error as Error).message).not.toContain('brand/favicon.ico');
+        expect((error as Error).message).not.toContain('favicon.ico"');
+      }
+    },
+  );
+});
+
 describe('public asset paths', () => {
   it('stays inside public and rejects a traversal', () => {
     const abs = resolvePublicAsset('icons/favicon-default.ico');

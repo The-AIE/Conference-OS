@@ -453,6 +453,21 @@ describe('place map marks', () => {
     return renderToStaticMarkup(createElement(PlaceTriangleMap, { sectors, marks: catalog }));
   }
 
+  it('shows the organization name when its wordmark fails to load', () => {
+    const view = render(createElement(PlaceTriangleMap, { sectors, marks }));
+    const nameSpan = (name: string) =>
+      [...view.container.querySelectorAll('span')].find((node) => node.childElementCount === 0 && node.textContent === name);
+    const image = view.container.querySelector('img[src="/org-marks/fidelity.com.svg"]');
+    expect(image).not.toBeNull();
+    expect(nameSpan('Fidelity')?.className).toContain('sr-only');
+    fireEvent.error(image!);
+    const shown = nameSpan('Fidelity');
+    expect(shown?.className ?? '').not.toContain('sr-only');
+    expect(shown?.className).toContain('text-white');
+    expect(view.container.querySelector('img[src="/org-marks/fidelity.com.svg"]')).toBeNull();
+    expect(nameSpan('Red Hat')?.className).not.toContain('sr-only');
+  });
+
   it('shows a wordmark without a visible name and a symbol beside the name', () => {
     const rendered = html();
     expect(rendered).toContain('src="/org-marks/fidelity.com.svg"');

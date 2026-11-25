@@ -6,7 +6,10 @@ import { createElement, type ReactNode } from 'react';
 import { renderToStaticMarkup } from 'react-dom/server';
 import { describe, expect, it, vi } from 'vitest';
 import { ParentSiteFooter } from '@/components/parent-site-footer';
+import { readFileSync } from 'node:fs';
+import { join } from 'node:path';
 import { chromeGroupIsCurrent, ParentSiteBrandShell } from '@/components/parent-site-brand-bar';
+import eventBarStyles from '@/components/parent-site-event-bar.module.css';
 import { neutralSiteChrome, parseSiteChrome, type SiteChromeConfig } from '@/lib/site-chrome-config';
 
 vi.mock('next/link', () => ({
@@ -181,5 +184,110 @@ describe('brand footer', () => {
     expect(html).not.toContain('data-footer-variant="brand"');
     expect(html).not.toContain('Produced by');
     expect(neutralSiteChrome().footer.variant).toBe('product');
+  });
+
+  it('uses install blurb and region only when the prop is null', () => {
+    const absent = renderToStaticMarkup(
+      createElement(ParentSiteFooter, { isBroadside: false, chrome, blurb: null, regionLine: null }),
+    );
+    expect(absent).toContain('Default blurb');
+    expect(absent).toContain('Default region');
+    const blank = renderToStaticMarkup(
+      createElement(ParentSiteFooter, { isBroadside: false, chrome, blurb: '', regionLine: '   ' }),
+    );
+    expect(blank).not.toContain('Default blurb');
+    expect(blank).not.toContain('Default region');
+    expect(blank).not.toContain('data-testid="site-footer-blurb"');
+    expect(blank).not.toContain('data-testid="site-footer-region"');
+  });
+});
+
+function channel(hex: string): number[] {
+  const value = Number.parseInt(hex.slice(1), 16);
+  return [((value >> 16) & 255) / 255, ((value >> 8) & 255) / 255, (value & 255) / 255].map((part) =>
+    part <= 0.03928 ? part / 12.92 : ((part + 0.055) / 1.055) ** 2.4,
+  );
+}
+
+function contrast(foreground: string, background: string): number {
+  const luminance = (hex: string) => {
+    const [r, g, b] = channel(hex);
+    return 0.2126 * r + 0.7152 * g + 0.0722 * b;
+  };
+  const [lighter, darker] = [luminance(foreground), luminance(background)].sort((a, b) => b - a);
+  return (lighter + 0.05) / (darker + 0.05);
+}
+
+describe('brand event bar without a configured palette', () => {
+  const eventBar = createElement('a', { className: 'vt-nav-link', href: '/events/example/schedule' }, 'Schedule');
+
+  function shell(chrome: SiteChromeConfig): string {
+    return renderToStaticMarkup(
+      createElement(ParentSiteBrandShell, {
+        chrome,
+        homeHref: 'https://example.org',
+        pathname: '/events/example',
+        menuOpen: false,
+        menuControls: 'site-chrome-mobile-navigation',
+        menuButtonRef: { current: null },
+        onToggleMenu: () => undefined,
+        onMenuKeyDown: () => undefined,
+        onNavigate: () => undefined,
+        showUpdatesCta: false,
+        searchSlot: null,
+        userSlot: null,
+        eventBar,
+        eventMobile: null,
+        eventCta: null,
+        menuPanelRef: () => undefined,
+        menuScrollClass: '',
+      }),
+    );
+  }
+
+  function eventsBarTag(html: string): string {
+    const match = html.match(/<div\b[^>]*\bdata-testid="events-bar"[^>]*>/);
+    expect(match?.[0]).toBeTruthy();
+    return match?.[0] ?? '';
+  }
+
+  it('paints a neutral background and foreground when eventBar is null', () => {
+    const chrome = brandChrome();
+    expect(chrome.eventBar).toBeNull();
+    const tag = eventsBarTag(shell(chrome));
+    expect(tag).toContain(eventBarStyles.bar);
+    expect(tag).toMatch(/--site-event-bar-bg:\s*#ffffff\b/);
+    expect(tag).toMatch(/--site-event-bar-fg:\s*#0f172a\b/);
+    expect(contrast('#0f172a', '#ffffff')).toBeGreaterThanOrEqual(4.5);
+    const css = readFileSync(join(process.cwd(), 'src/components/parent-site-event-bar.module.css'), 'utf8');
+    expect(css).toContain('background-color: var(--vt-nav-bg)');
+    expect(css).toContain('color: var(--vt-nav-fg)');
+    expect(css).toMatch(/\.bar :global\(\.vt-nav-link\)[\s\S]*color: var\(--vt-nav-fg\)/);
+  });
+
+  it('keeps a configured event bar palette', () => {
+    const chrome = parseSiteChrome({
+      presentation: 'brand',
+      eventBar: {
+        background: '#b93800',
+        foreground: '#ffffff',
+        muted: '#ffffff',
+        hoverBackground: '#00000033',
+        border: '#ffffff47',
+        panelForeground: '#13213a',
+        panelMuted: '#13213a',
+        panelHoverBackground: '#13213a1a',
+        panelBorder: '#13213a33',
+        panelBackground: '#ffffff',
+        formForeground: '#13213a',
+        formBorder: '#13213a',
+        registerFocusOutline: '#ffffff',
+      },
+    });
+    const tag = eventsBarTag(shell(chrome));
+    expect(tag).toContain(eventBarStyles.bar);
+    expect(tag).toMatch(/--site-event-bar-bg:\s*#b93800\b/);
+    expect(tag).toMatch(/--site-event-bar-fg:\s*#ffffff\b/);
+    expect(tag).not.toMatch(/--site-event-bar-bg:\s*#ffffff\b/);
   });
 });

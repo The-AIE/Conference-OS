@@ -22,6 +22,7 @@ import {
   type ChromeLink,
   type ChromeUtility,
   type SiteChromeConfig,
+  type SiteChromeEventBar,
 } from '@/lib/site-chrome-config';
 import styles from './parent-site-brand-bar.module.css';
 import eventBarStyles from './parent-site-event-bar.module.css';
@@ -187,6 +188,27 @@ export function ParentSiteMobileSiteMenu({
   );
 }
 
+/**
+ * An omitted event bar has no install palette. These are the neutral header
+ * colors (white on slate), so the row is opaque and its links stay legible.
+ * `.bar` maps the variables onto the row and onto `.vt-nav-link`.
+ */
+const NEUTRAL_EVENT_BAR: SiteChromeEventBar = {
+  background: '#ffffff',
+  foreground: '#0f172a',
+  muted: '#475569',
+  hoverBackground: '#f1f5f9',
+  border: '#e2e8f0',
+  panelForeground: '#0f172a',
+  panelMuted: '#475569',
+  panelHoverBackground: '#f1f5f9',
+  panelBorder: '#e2e8f0',
+  panelBackground: '#ffffff',
+  formForeground: '#0f172a',
+  formBorder: '#e2e8f0',
+  registerFocusOutline: '#1d4ed8',
+};
+
 export function ParentSiteBrandShell({
   chrome,
   homeHref,
@@ -200,6 +222,8 @@ export function ParentSiteBrandShell({
   showUpdatesCta,
   searchSlot,
   userSlot,
+  helpSlot = null,
+  desktopCta = null,
   eventBar,
   eventMobile,
   eventCta,
@@ -218,6 +242,10 @@ export function ParentSiteBrandShell({
   showUpdatesCta: boolean;
   searchSlot: ReactNode;
   userSlot: ReactNode;
+  /** Help control. Rendered in the top row, not only inside the phone menu. */
+  helpSlot?: ReactNode;
+  /** Homepage campaign CTA for the desktop action area, outside the event bar. */
+  desktopCta?: ReactNode;
   eventBar: ReactNode;
   eventMobile: ReactNode;
   eventCta: ReactNode;
@@ -243,7 +271,7 @@ export function ParentSiteBrandShell({
   const logoSrc = chrome.header.logo.src;
   const homeLabel = chrome.header.homeAriaLabel ?? (chrome.header.logo.alt ? `${chrome.header.logo.alt} — Home` : 'Home');
   const headerStyle = headerChromeStyle(chrome);
-  const eventStyle = chrome.eventBar && eventBar ? eventBarChromeStyle(chrome.eventBar) : undefined;
+  const eventStyle = eventBar ? eventBarChromeStyle(chrome.eventBar ?? NEUTRAL_EVENT_BAR) : undefined;
 
   return (
     <header
@@ -296,6 +324,7 @@ export function ParentSiteBrandShell({
                   {item.label}
                 </ParentSiteChromeLink>
               ))}
+              {desktopCta}
               {showUpdatesCta && chrome.header.updatesCta ? (
                 <ParentSiteChromeLink
                   link={chrome.header.updatesCta}
@@ -319,6 +348,7 @@ export function ParentSiteBrandShell({
               ))}
             </div>
             {searchSlot}
+            {helpSlot ? <div className="ml-1 shrink-0">{helpSlot}</div> : null}
             <div className="ml-4 shrink-0">{userSlot}</div>
             <button
               ref={menuButtonRef}
@@ -348,7 +378,7 @@ export function ParentSiteBrandShell({
       </div>
       {eventBar ? (
         <div
-          className={chrome.eventBar ? `border-b ${eventBarStyles.bar}` : 'border-b border-white/10'}
+          className={`border-b ${eventBarStyles.bar}`}
           style={eventStyle}
           data-testid="events-bar"
         >
