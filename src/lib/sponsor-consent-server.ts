@@ -712,10 +712,14 @@ export type LostSponsorGrantResult = 'recorded' | 'withdrawn' | 'holder-changed'
  * Record the sponsor-sharing grant a registration made beside a badge-scan
  * opt-out that couldn't be written at the time. The retry job runs this
  * after the opt-out has landed, so the grant never leaves scans sharing
- * without the opt-out (#329 r4691119680). The privacy-page withdrawal rule
- * still applies (recordSponsorGrantUnlessWithdrawn), and nothing is recorded
- * once the badge has another holder. A failed write throws, so the job
- * retries it.
+ * without the opt-out (#329 r4691119680). Any withdrawal in force when the
+ * job runs stands, even with a matched sign-in: the registration's choice is
+ * from the submit, and a withdrawal that came after it must not be undone by
+ * a retry. Telling the two apart would mean comparing the job's request time
+ * with the withdrawal's stamp across instance clocks, so the retry takes the
+ * privacy-safe side for both (#329 r4691956936); the attendee can still turn
+ * sharing on from the privacy page. Nothing is recorded once the badge has
+ * another holder. A failed write throws, so the job retries it.
  */
 export async function recordLostSponsorGrant(job: LostBadgeScanOptOut): Promise<LostSponsorGrantResult> {
   if (!job.grantSponsorSharing) return 'none';
@@ -733,7 +737,8 @@ export async function recordLostSponsorGrant(job: LostBadgeScanOptOut): Promise<
   if (!registration || registration.eventId !== job.eventId) return 'registration-gone';
   if (!sameOptOutHolder(job, requestedAt, registration)) return 'holder-changed';
   const recorded = await recordSponsorGrantUnlessWithdrawn(
-    { eventId: job.eventId, attendeeEmail: registration.email, clerkUserId: registration.clerkUserId },
+    // No account for the sign-in override: a withdrawal in force stands.
+    { eventId: job.eventId, attendeeEmail: registration.email, clerkUserId: null },
     {
       eventId: job.eventId,
       attendeeEmail: registration.email,

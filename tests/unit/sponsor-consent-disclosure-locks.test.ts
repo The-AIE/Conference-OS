@@ -1076,4 +1076,32 @@ describe("retry holder digest and deferred grant (r4691120633, r4691119680)", ()
 
     await expect(recordLostSponsorGrant(job)).resolves.toBe("none");
   });
+
+  it("keeps a withdrawal in force when the deferred grant runs, even for a matched sign-in (r4691956936)", async () => {
+    // Ada withdrew from the privacy page before the retry ran. Her account
+    // has verified the email, which lets a fresh registration override an
+    // earlier withdrawal; a retried grant is not a fresh choice.
+    const withGrant = {
+      ...job,
+      holderDigest: badgeScanOptOutHolderDigest("reg_1", "ada@example.com"),
+      grantSponsorSharing: { sponsorTierIds: "all" as const },
+    };
+    const withdrawn = {
+      id: "consent_withdrawn",
+      eventId: "evt_1",
+      attendeeEmail: "ada@example.com",
+      purpose: "sponsor_data_sharing",
+      granted: true,
+      grantedAt: new Date("2026-11-24T18:00:01Z"),
+      createdAt: new Date("2026-11-24T18:00:01Z"),
+      withdrawnAt: new Date("2026-11-24T18:05:00Z"),
+    };
+    mocks.registrationFindUnique.mockResolvedValue(registration());
+    mocks.consentFindMany.mockResolvedValue([withdrawn]);
+    mocks.verifiedOwners.mockResolvedValue(["user_ada"]);
+
+    await expect(recordLostSponsorGrant(withGrant)).resolves.toBe("withdrawn");
+    expect(mocks.consentCreate).not.toHaveBeenCalled();
+    expect(mocks.verifiedOwners).not.toHaveBeenCalled();
+  });
 });
