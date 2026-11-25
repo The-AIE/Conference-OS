@@ -20,6 +20,7 @@ function sampleApp(overrides: Partial<Parameters<typeof ScholarshipApplicationDe
     email: 'ada@example.com',
     phone: '555-0100',
     organization: 'Analytical Engines',
+    homeState: 'NC',
     category: 'STUDENT',
     categoryDetail: 'CS undergrad',
     status: 'PENDING' as const,
@@ -91,6 +92,8 @@ describe('ScholarshipApplicationDetail', () => {
     expect(text).toContain('Strong essay; waitlist if full.');
     expect(text).toContain('Referred by');
     expect(text).toContain('Charles Babbage');
+    expect(text).toContain('Lives in');
+    expect(text).toContain('North Carolina');
 
     const linkedIn = container.querySelector(
       'a[href="https://linkedin.com/in/ada"]'
@@ -109,6 +112,7 @@ describe('ScholarshipApplicationDetail', () => {
             xHandle: null,
             categoryDetail: null,
             organization: null,
+            homeState: null,
             referredBy: null,
             reviewNotes: null,
             reviewedBy: null,

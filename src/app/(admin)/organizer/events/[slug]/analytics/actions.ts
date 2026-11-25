@@ -6,7 +6,7 @@
 
 import { createLogger } from "@/lib/logger";
 import { prisma } from '@/lib/db';
-import { requireAdmin } from '@/lib/auth';
+import { requireEventPermission } from '@/lib/event-permission';
 import { getEventPnl } from '@/lib/services/expenses';
 import { getRevenueDashboard } from '@/lib/services/revenue-dashboard';
 import type { PnlStatement } from '@/lib/expenses-core';
@@ -82,7 +82,7 @@ function toPnlSummary(
 export async function getAnalyticsPnlSummary(
   eventId: string
 ): Promise<AnalyticsPnlSummary> {
-  await requireAdmin();
+  await requireEventPermission('event:manage', { eventId });
 
   try {
     const [pnl, revenue] = await Promise.all([
@@ -97,7 +97,7 @@ export async function getAnalyticsPnlSummary(
 }
 
 export async function getAnalyticsData(eventId: string): Promise<AnalyticsData> {
-  await requireAdmin();
+  await requireEventPermission('event:manage', { eventId });
 
   try {
     // #450: aggregate on the server — never load the full registration table.

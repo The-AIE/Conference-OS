@@ -9,6 +9,7 @@ import { beforeEach, describe, expect, it, vi } from "vitest";
 
 const mocks = vi.hoisted(() => ({
   requireAdmin: vi.fn(),
+  requireEventPermission: vi.fn(),
   eventFindUnique: vi.fn(),
   espSyncFindMany: vi.fn(),
   registrationQuestionFindMany: vi.fn(),
@@ -38,6 +39,12 @@ const mocks = vi.hoisted(() => ({
 
 vi.mock("@/lib/auth", () => ({
   requireAdmin: mocks.requireAdmin,
+}));
+vi.mock("@/lib/event-permission", () => ({
+  requireEventPermission: (action: string, ref: unknown) => {
+    mocks.requireEventPermission(action, ref);
+    return mocks.requireAdmin();
+  },
 }));
 vi.mock("@/lib/db", () => ({
   prisma: {
@@ -92,8 +99,11 @@ describe("ESP page", () => {
     });
     renderToStaticMarkup(result);
 
+    expect(mocks.requireEventPermission).toHaveBeenCalledWith("event:manage", {
+      eventSlug: "demo-event",
+    });
     expect(mocks.requireAdmin).toHaveBeenCalled();
-    expect(mocks.requireAdmin.mock.invocationCallOrder[0]).toBeLessThan(
+    expect(mocks.requireEventPermission.mock.invocationCallOrder[0]).toBeLessThan(
       mocks.eventFindUnique.mock.invocationCallOrder[0],
     );
   });
@@ -104,6 +114,9 @@ describe("ESP page", () => {
     await expect(
       EspPage({ params: Promise.resolve({ slug: "demo-event" }) }),
     ).rejects.toThrow("Unauthorized");
+    expect(mocks.requireEventPermission).toHaveBeenCalledWith("event:manage", {
+      eventSlug: "demo-event",
+    });
     expect(mocks.eventFindUnique).not.toHaveBeenCalled();
     expect(mocks.espSyncFindMany).not.toHaveBeenCalled();
   });

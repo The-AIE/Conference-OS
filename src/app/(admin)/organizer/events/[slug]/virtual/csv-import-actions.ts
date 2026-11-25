@@ -6,7 +6,7 @@
 
 import { createLogger } from "@/lib/logger";
 import { revalidatePath } from 'next/cache';
-import { requireAdmin } from '@/lib/auth';
+import { requireEventPermission } from '@/lib/event-permission';
 import { prisma } from '@/lib/db';
 import { assertNotDemoEvent } from '@/lib/demo-mode-guard';
 import { ACTIVITY_EVENT_NAMES } from '@/lib/activity-write';
@@ -146,7 +146,7 @@ export async function previewWebinarRegistrantCsvAction(
   mapping?: WebinarCsvColumnMapping | null
 ): Promise<WebinarCsvPreviewResult> {
   try {
-    await requireAdmin();
+    await requireEventPermission('event:manage', { eventSlug: slug });
     const resolved = await resolveVirtualSessionForEvent(slug, virtualSessionId);
     if (!('event' in resolved)) {
       return { success: false, error: resolved.error };
@@ -258,7 +258,7 @@ export async function commitWebinarRegistrantCsvAction(
   mapping?: WebinarCsvColumnMapping | null
 ): Promise<WebinarCsvCommitResult> {
   try {
-    await requireAdmin();
+    await requireEventPermission('event:manage', { eventSlug: slug });
     const resolved = await resolveVirtualSessionForEvent(slug, virtualSessionId);
     if (!('event' in resolved)) {
       return { success: false, error: resolved.error };
