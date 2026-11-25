@@ -7,6 +7,7 @@ import { beforeEach, describe, expect, it, vi } from 'vitest';
 
 const mocks = vi.hoisted(() => ({
   requireAdmin: vi.fn(),
+  requireEventPermission: vi.fn(),
   getCurrentUser: vi.fn(),
   assertNotBot: vi.fn(),
   assertNotDemoEvent: vi.fn(),
@@ -26,6 +27,12 @@ const mocks = vi.hoisted(() => ({
 vi.mock('@/lib/auth', () => ({
   requireAdmin: mocks.requireAdmin,
   getCurrentUser: mocks.getCurrentUser,
+}));
+vi.mock('@/lib/event-permission', () => ({
+  requireEventPermission: (action: string, ref: unknown) => {
+    mocks.requireEventPermission(action, ref);
+    return mocks.requireAdmin();
+  },
 }));
 
 vi.mock('@/lib/bot-protection', () => ({
@@ -101,6 +108,9 @@ describe('organizer volunteer need actions', () => {
     });
 
     expect(result).toEqual({ success: true, id: 'need_1' });
+    expect(mocks.requireEventPermission).toHaveBeenCalledWith('event:manage', {
+      eventId: 'event_1',
+    });
     expect(mocks.requireAdmin).toHaveBeenCalledOnce();
     expect(mocks.assertNotDemoEvent).toHaveBeenCalledWith('event_1');
     expect(mocks.needCreate).toHaveBeenCalledWith(
@@ -151,6 +161,59 @@ describe('organizer volunteer need actions', () => {
     expect(mocks.needDeleteMany).toHaveBeenCalledWith({
       where: { id: 'need_1', eventId: 'event_1' },
     });
+  });
+
+  it('does not read or write when requireEventPermission denies create', async () => {
+    mocks.requireAdmin.mockRejectedValue(new Error('Unauthorized'));
+    const result = await createVolunteerNeedAction('acme-2027', 'event_1', {
+      title: 'Registration desk',
+      slotsNeeded: 3,
+    });
+    expect(result.success).toBe(false);
+    expect(mocks.requireEventPermission).toHaveBeenCalledWith('event:manage', {
+      eventId: 'event_1',
+    });
+    expect(mocks.eventFindUnique).not.toHaveBeenCalled();
+    expect(mocks.needCreate).not.toHaveBeenCalled();
+  });
+
+  it('does not read or write when requireEventPermission denies update', async () => {
+    mocks.requireAdmin.mockRejectedValue(new Error('Unauthorized'));
+    const result = await updateVolunteerNeedAction('acme-2027', 'need_1', {
+      title: 'Registration desk',
+    });
+    expect(result.success).toBe(false);
+    expect(mocks.requireEventPermission).toHaveBeenCalledWith('event:manage', {
+      eventSlug: 'acme-2027',
+    });
+    expect(mocks.eventFindUnique).not.toHaveBeenCalled();
+    expect(mocks.needUpdate).not.toHaveBeenCalled();
+  });
+
+  it('does not delete when requireEventPermission denies', async () => {
+    mocks.requireAdmin.mockRejectedValue(new Error('Unauthorized'));
+    const result = await deleteVolunteerNeedAction('acme-2027', 'need_1');
+    expect(result.success).toBe(false);
+    expect(mocks.requireEventPermission).toHaveBeenCalledWith('event:manage', {
+      eventSlug: 'acme-2027',
+    });
+    expect(mocks.eventFindUnique).not.toHaveBeenCalled();
+    expect(mocks.needDeleteMany).not.toHaveBeenCalled();
+  });
+
+  it('does not update a signup when requireEventPermission denies', async () => {
+    mocks.requireAdmin.mockRejectedValue(new Error('Unauthorized'));
+    const result = await updateVolunteerSignupStatusAction(
+      'acme-2027',
+      'signup_1',
+      'CONFIRMED'
+    );
+    expect(result.success).toBe(false);
+    expect(mocks.requireEventPermission).toHaveBeenCalledWith('event:manage', {
+      eventSlug: 'acme-2027',
+    });
+    expect(mocks.eventFindUnique).not.toHaveBeenCalled();
+    expect(mocks.signupUpdateMany).not.toHaveBeenCalled();
   });
 
   it('updates signup status only within the event', async () => {

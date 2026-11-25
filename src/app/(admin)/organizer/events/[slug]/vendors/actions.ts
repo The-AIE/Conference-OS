@@ -6,7 +6,7 @@
 
 import { createLogger } from "@/lib/logger";
 import { revalidatePath } from 'next/cache';
-import { requireAdmin } from '@/lib/auth';
+import { requireEventPermission } from '@/lib/event-permission';
 import { prisma } from '@/lib/db';
 import {
   parseVendorInput,
@@ -39,7 +39,7 @@ export async function createVendorAction(
   input: VendorFormInput
 ): Promise<ActionResult> {
   try {
-    await requireAdmin();
+    await requireEventPermission('event:manage', { eventId });
     const event = await resolveEventBySlug(slug);
     if (!event || event.id !== eventId) {
       return { success: false, error: 'Event not found' };
@@ -81,7 +81,7 @@ export async function updateVendorAction(
   input: VendorFormInput
 ): Promise<ActionResult> {
   try {
-    await requireAdmin();
+    await requireEventPermission('event:manage', { eventSlug: slug });
     const event = await resolveEventBySlug(slug);
     if (!event) return { success: false, error: 'Event not found' };
 
@@ -127,7 +127,7 @@ export async function deleteVendorAction(
   vendorId: string
 ): Promise<ActionResult> {
   try {
-    await requireAdmin();
+    await requireEventPermission('event:manage', { eventSlug: slug });
     const event = await resolveEventBySlug(slug);
     if (!event) return { success: false, error: 'Event not found' };
 

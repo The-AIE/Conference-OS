@@ -7,7 +7,7 @@ export const dynamic = "force-dynamic";
 
 import Link from "next/link";
 import { notFound } from "next/navigation";
-import { requireAdmin } from "@/lib/auth";
+import { requireEventPermission } from "@/lib/event-permission";
 import { prisma } from "@/lib/db";
 import { buildIntegrationCatalog } from "@/lib/integrations/catalog";
 import {
@@ -32,8 +32,8 @@ export default async function IntegrationsPage({
 }: IntegrationsPageProps) {
   const { slug } = await params;
   // Fail closed for non-admins (including EventMember organizers and demo
-  // preview). Mutations already use requireAdmin in actions.ts.
-  await requireAdmin();
+  // preview). Mutations authorize through resolveEventForAdmin.
+  await requireEventPermission("event:manage", { eventSlug: slug });
 
   const event = await prisma.event.findUnique({
     where: { slug },

@@ -7,11 +7,18 @@ import { beforeEach, describe, expect, it, vi } from "vitest";
 
 const mocks = vi.hoisted(() => ({
   requireAdmin: vi.fn(),
+  requireEventPermission: vi.fn(),
   reportFindUnique: vi.fn(),
   reportUpdate: vi.fn(),
 }));
 
 vi.mock("@/lib/auth", () => ({ requireAdmin: mocks.requireAdmin }));
+vi.mock("@/lib/event-permission", () => ({
+  requireEventPermission: (action: string, ref: unknown) => {
+    mocks.requireEventPermission(action, ref);
+    return mocks.requireAdmin();
+  },
+}));
 vi.mock("@/lib/db", () => ({
   prisma: {
     promoterReport: {
@@ -41,6 +48,9 @@ describe("sendReportAction (#299 — no fake send)", () => {
     // Email is not wired — must never report success or set sentAt.
     expect(result.success).toBe(false);
     expect(result.error).toMatch(/copy link/i);
+    expect(mocks.requireEventPermission).toHaveBeenCalledWith("event:manage", {
+      eventSlug: "demo-event",
+    });
     expect(mocks.reportUpdate).not.toHaveBeenCalled();
   });
 
@@ -54,6 +64,10 @@ describe("sendReportAction (#299 — no fake send)", () => {
     mocks.requireAdmin.mockRejectedValue(new Error("no"));
     const result = await sendReportAction("rep_1", "demo-event");
     expect(result.success).toBe(false);
+    expect(mocks.requireEventPermission).toHaveBeenCalledWith("event:manage", {
+      eventSlug: "demo-event",
+    });
+    expect(mocks.reportFindUnique).not.toHaveBeenCalled();
     expect(mocks.reportUpdate).not.toHaveBeenCalled();
   });
 });

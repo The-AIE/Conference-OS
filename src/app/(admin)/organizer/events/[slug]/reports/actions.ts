@@ -8,7 +8,7 @@ import { createLogger } from "@/lib/logger";
 import { prisma } from "@/lib/db";
 import type { Prisma, PromoterReportType } from "@prisma/client";
 import crypto from "crypto";
-import { requireAdmin } from "@/lib/auth";
+import { requireEventPermission } from "@/lib/event-permission";
 
 const log = createLogger("slug-reports-actions");
 
@@ -48,7 +48,7 @@ export async function generateReportAction(
   eventSlug: string
 ): Promise<GenerateReportResult> {
   try {
-    const adminId = await requireAdmin().catch(() => null);
+    const adminId = await requireEventPermission("event:manage", { eventSlug }).catch(() => null);
     if (!adminId) {
       return { success: false, error: "Unauthorized" };
     }
@@ -226,7 +226,7 @@ export async function sendReportAction(
   eventSlug: string
 ): Promise<SendReportResult> {
   try {
-    const adminId = await requireAdmin().catch(() => null);
+    const adminId = await requireEventPermission("event:manage", { eventSlug }).catch(() => null);
     if (!adminId) {
       return { success: false, error: "Unauthorized" };
     }

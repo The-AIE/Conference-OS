@@ -81,6 +81,7 @@ const VALID_FORM = {
   email: 'victim@example.com',
   phone: '+15551234567',
   organization: 'Acme Corp',
+  homeState: 'NC',
   category: 'STUDENT' as const,
   careerSituation: 'A'.repeat(50),
   whyAttending: 'B'.repeat(50),
@@ -157,6 +158,40 @@ describe('submitScholarshipApplication rate limit + honeypot (#499)', () => {
     expect(mocks.sendEmail).toHaveBeenCalledTimes(1);
     expect(mocks.sendEmail).toHaveBeenCalledWith(
       expect.objectContaining({ to: 'victim@example.com' })
+    );
+    expect(mocks.scholarshipCreate).toHaveBeenCalledWith(
+      expect.objectContaining({
+        data: expect.objectContaining({ homeState: 'NC' }),
+      })
+    );
+  });
+
+  it('requires a valid home state or OUTSIDE_US', async () => {
+    mockIp('10.0.0.3');
+    const { homeState: _omit, ...withoutLocation } = VALID_FORM;
+    void _omit;
+    const missing = await submitScholarshipApplication(
+      'test-event',
+      withoutLocation as typeof VALID_FORM
+    );
+    expect(missing.success).toBe(false);
+
+    const bogus = await submitScholarshipApplication('test-event', {
+      ...VALID_FORM,
+      homeState: 'Narnia',
+    });
+    expect(bogus.success).toBe(false);
+    expect(mocks.scholarshipCreate).not.toHaveBeenCalled();
+
+    const abroad = await submitScholarshipApplication('test-event', {
+      ...VALID_FORM,
+      homeState: 'OUTSIDE_US',
+    });
+    expect(abroad.success).toBe(true);
+    expect(mocks.scholarshipCreate).toHaveBeenCalledWith(
+      expect.objectContaining({
+        data: expect.objectContaining({ homeState: 'OUTSIDE_US' }),
+      })
     );
   });
 

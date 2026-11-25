@@ -9,6 +9,7 @@ import { beforeEach, describe, expect, it, vi } from "vitest";
 
 const mocks = vi.hoisted(() => ({
   requireAdmin: vi.fn(),
+  requireEventPermission: vi.fn(),
   eventFindUnique: vi.fn(),
   eventIntegrationFindUnique: vi.fn(),
   eventIntegrationUpsert: vi.fn(),
@@ -38,6 +39,12 @@ vi.mock("@/lib/site-integration-settings", () => ({
 
 vi.mock("@/lib/auth", () => ({
   requireAdmin: mocks.requireAdmin,
+}));
+vi.mock("@/lib/event-permission", () => ({
+  requireEventPermission: (action: string, ref: unknown) => {
+    mocks.requireEventPermission(action, ref);
+    return mocks.requireAdmin();
+  },
 }));
 
 vi.mock("next/cache", () => ({
@@ -134,6 +141,9 @@ describe("getBeehiivSignupRoutingConfigAction", () => {
     mocks.requireAdmin.mockRejectedValue(new Error("not admin"));
     const result = await getBeehiivSignupRoutingConfigAction(SLUG);
     expect(result).toEqual({ success: false, error: "Unauthorized" });
+    expect(mocks.requireEventPermission).toHaveBeenCalledWith("event:manage", {
+      eventSlug: SLUG,
+    });
     expect(mocks.eventFindUnique).not.toHaveBeenCalled();
   });
 
@@ -168,6 +178,9 @@ describe("getBeehiivSignupRoutingConfigAction", () => {
 
     const result = await getBeehiivSignupRoutingConfigAction(SLUG);
 
+    expect(mocks.requireEventPermission).toHaveBeenCalledWith("event:manage", {
+      eventSlug: SLUG,
+    });
     expect(result.success).toBe(true);
     expect(result.connected).toBe(true);
     expect(result.selectedFlowId).toBe("flow_1");
@@ -203,6 +216,11 @@ describe("saveBeehiivSignupRoutingAction", () => {
     mocks.requireAdmin.mockRejectedValue(new Error("not admin"));
     const result = await saveBeehiivSignupRoutingAction(SLUG, "flow_1");
     expect(result).toEqual({ success: false, error: "Unauthorized" });
+    expect(mocks.requireEventPermission).toHaveBeenCalledWith("event:manage", {
+      eventSlug: SLUG,
+    });
+    expect(mocks.eventFindUnique).not.toHaveBeenCalled();
+    expect(mocks.eventIntegrationUpsert).not.toHaveBeenCalled();
   });
 
   it("rejects a non-string, non-null signupFlowId", async () => {
@@ -398,12 +416,23 @@ describe("saveBeehiivCfpSubmissionTagsAction", () => {
     expect(mocks.eventFindUnique).not.toHaveBeenCalled();
     expect(mocks.eventIntegrationFindUnique).not.toHaveBeenCalled();
     expect(mocks.eventIntegrationUpsert).not.toHaveBeenCalled();
+    expect(mocks.requireEventPermission).toHaveBeenCalledTimes(1);
+    expect(mocks.requireEventPermission).toHaveBeenCalledWith("event:manage", {
+      eventSlug: SLUG,
+    });
     expect(mocks.requireAdmin).toHaveBeenCalledTimes(1);
   });
 
   it("resolves requireAdmin in the wrapper and the implementation before the event read", async () => {
     const result = await saveBeehiivCfpSubmissionTagsAction(SLUG, "Alumni");
     expect(result.success).toBe(true);
+    expect(mocks.requireEventPermission).toHaveBeenCalledTimes(2);
+    expect(mocks.requireEventPermission).toHaveBeenNthCalledWith(1, "event:manage", {
+      eventSlug: SLUG,
+    });
+    expect(mocks.requireEventPermission).toHaveBeenNthCalledWith(2, "event:manage", {
+      eventSlug: SLUG,
+    });
     expect(mocks.requireAdmin).toHaveBeenCalledTimes(2);
     expect(mocks.requireAdmin.mock.invocationCallOrder[0]).toBeLessThan(
       mocks.requireAdmin.mock.invocationCallOrder[1]!,
@@ -440,10 +469,10 @@ describe("saveBeehiivCfpSubmissionTagsAction", () => {
       "utf8",
     );
     expect(firstAwait(wrapper, "saveBeehiivCfpSubmissionTagsAction")).toBe(
-      "await requireAdmin().catch(() => null)",
+      'await requireEventPermission("event:manage", { eventSlug }).catch(() => null)',
     );
     expect(firstAwait(impl, "saveBeehiivCfpSubmissionTagsAction")).toBe(
-      "await requireAdmin().catch(() => null)",
+      'await requireEventPermission("event:manage", { eventSlug }).catch(() => null)',
     );
   });
 
