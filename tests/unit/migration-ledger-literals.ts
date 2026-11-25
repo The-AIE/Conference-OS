@@ -461,5 +461,6 @@ export const EXPECTED_MIGRATION_DIRECTORIES = [
   "20261105200345_volunteer_same_event_constraints",
   "20261112050000_mcp_oauth_token_ttl_24",
   "20261113025258_disposable_database_stamp",
+  "20261124153518_badge_scan_and_sponsor_reps",
 ] as const;
 

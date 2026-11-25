@@ -10,6 +10,7 @@ import { describe, expect, it } from "vitest";
 
 import {
   ACCOUNT_REFERENCE_REGISTRY,
+  type AccountReferenceEntry,
   JSON_FIELD_CLASSIFICATION,
   MIN_PARSED_MODELS,
   checkRegistryCompleteness,
@@ -288,6 +289,128 @@ describe("checkRegistryCompleteness", () => {
     });
   });
 
+  it("accepts credential for a Clerk id in a unique key, since a credential never moves", () => {
+    // EventSponsorRep.clerkUserId is in @@unique([eventSponsorId, clerkUserId])
+    // and is a credential (#357 r4685328460); a move policy there still fails.
+    expect(
+      checkRegistryCompleteness(schemaText).filter((problem) => problem.includes("EventSponsorRep")),
+    ).toEqual([]);
+    const entry = ACCOUNT_REFERENCE_REGISTRY.find(
+      (candidate) => candidate.model === "EventSponsorRep" && candidate.field === "clerkUserId",
+    );
+    expect(entry?.policy).toBe("credential");
+    // A removed rep row stays put as history rather than moving into the
+    // kept account's unique key (#357 r4686757097). The marker is data the
+    // planner can read, not only prose (#357 r4687944428).
+    expect(entry?.inactiveWhen).toBe("removedAt");
+  });
+
+  it("requires inactiveWhen for a credential in a composite key, and checks the field it names", () => {
+    const rep = ACCOUNT_REFERENCE_REGISTRY.find(
+      (candidate) => candidate.model === "EventSponsorRep" && candidate.field === "clerkUserId",
+    );
+    if (!rep) throw new Error("EventSponsorRep.clerkUserId row missing");
+    const withRep = (replacement: AccountReferenceEntry) =>
+      ACCOUNT_REFERENCE_REGISTRY.map((candidate) => (candidate === rep ? replacement : candidate));
+    const repProblems = (schema: string, registry: readonly AccountReferenceEntry[]) =>
+      checkRegistryCompleteness(schema, registry).filter((problem) => problem.includes("EventSponsorRep"));
+
+    const { inactiveWhen: _dropped, ...noMarker } = rep;
+    expect(repProblems(schemaText, withRep(noMarker))).toEqual([
+      "EventSponsorRep.clerkUserId is a credential in a composite unique key but has no inactiveWhen; name the field that marks an inactive row",
+    ]);
+    expect(repProblems(schemaText, withRep({ ...rep, inactiveWhen: "deletedAt" }))).toEqual([
+      "EventSponsorRep.clerkUserId inactiveWhen deletedAt is not a field of EventSponsorRep",
+    ]);
+    expect(repProblems(schemaText, withRep({ ...rep, inactiveWhen: "createdAt" }))).toEqual([
+      "EventSponsorRep.clerkUserId inactiveWhen createdAt must be a nullable DateTime field (got DateTime)",
+    ]);
+    // Not a column at all (#357 r4691062847): a relation field, the Clerk-id
+    // column itself, a member of its unique key, a nullable non-timestamp.
+    expect(repProblems(schemaText, withRep({ ...rep, inactiveWhen: "eventSponsor" }))).toEqual([
+      "EventSponsorRep.clerkUserId inactiveWhen eventSponsor must be a nullable DateTime field (got EventSponsor)",
+    ]);
+    expect(repProblems(schemaText, withRep({ ...rep, inactiveWhen: "clerkUserId" }))).toEqual([
+      "EventSponsorRep.clerkUserId inactiveWhen clerkUserId is the Clerk-id field itself",
+    ]);
+    expect(repProblems(schemaText, withRep({ ...rep, inactiveWhen: "eventSponsorId" }))).toEqual([
+      "EventSponsorRep.clerkUserId inactiveWhen eventSponsorId is in a unique key with clerkUserId",
+    ]);
+    expect(repProblems(schemaText, withRep({ ...rep, inactiveWhen: "addedByUserId" }))).toEqual([
+      "EventSponsorRep.clerkUserId inactiveWhen addedByUserId must be a nullable DateTime field (got String?)",
+    ]);
+    expect(repProblems(schemaText, withRep({ ...rep, policy: "move" }))).toEqual([
+      "EventSponsorRep.clerkUserId is part of a unique key but policy is move; expected unique-collapse, or credential with inactiveWhen for an access grant",
+      "EventSponsorRep.clerkUserId sets inactiveWhen but policy is move; only credential rows use it",
+    ]);
+  });
+
+  it("moves a lead assignment with the person, since the rep row, not the assignment, grants access (#357 r4691062043)", () => {
+    // A credential assignment could never fire its own block: the rep row
+    // behind it blocks first, and clearing that (removedAt) left the leads on
+    // a retired id. Moving it follows the person; the rep row stays the
+    // credential an owner re-grants.
+    const lead = ACCOUNT_REFERENCE_REGISTRY.find(
+      (candidate) => candidate.model === "Lead" && candidate.field === "assignedToUserId",
+    );
+    const rep = ACCOUNT_REFERENCE_REGISTRY.find(
+      (candidate) => candidate.model === "EventSponsorRep" && candidate.field === "clerkUserId",
+    );
+    expect(lead?.policy).toBe("move");
+    expect(lead?.inactiveWhen).toBeUndefined();
+    expect(rep?.policy).toBe("credential");
+    expect(checkRegistryCompleteness(schemaText).filter((problem) => problem.startsWith("Lead."))).toEqual([]);
+  });
+
+  it("records a status-valued inactive marker as data, and checks it (#357 r4691063131)", () => {
+    const reviewer = ACCOUNT_REFERENCE_REGISTRY.find(
+      (candidate) => candidate.model === "CfpReviewer" && candidate.field === "clerkUserId",
+    );
+    if (!reviewer) throw new Error("CfpReviewer.clerkUserId row missing");
+    expect(reviewer.inactiveWhen).toEqual({ field: "status", equals: "REMOVED" });
+    const reviewerProblems = (inactiveWhen: NonNullable<AccountReferenceEntry["inactiveWhen"]>) =>
+      checkRegistryCompleteness(
+        schemaText,
+        ACCOUNT_REFERENCE_REGISTRY.map((candidate) => (candidate === reviewer ? { ...reviewer, inactiveWhen } : candidate)),
+      ).filter((problem) => problem.startsWith("CfpReviewer.clerkUserId"));
+    expect(reviewerProblems(reviewer.inactiveWhen!)).toEqual([]);
+    expect(reviewerProblems({ field: "state", equals: "REMOVED" })).toEqual([
+      "CfpReviewer.clerkUserId inactiveWhen state is not a field of CfpReviewer",
+    ]);
+    expect(reviewerProblems({ field: "createdAt", equals: "REMOVED" })).toEqual([
+      "CfpReviewer.clerkUserId inactiveWhen createdAt must be a String field to compare with a value (got DateTime)",
+    ]);
+    expect(reviewerProblems({ field: "status", equals: " " })).toEqual([
+      "CfpReviewer.clerkUserId inactiveWhen status needs a non-empty value",
+    ]);
+  });
+
+  it("rejects credential for a Clerk id that is unique on its own, since that would block every merge", () => {
+    // One row per account (like UserProfile.clerkUserId): a credential there
+    // makes the planner block every merge (#357 r4686759170). Both spellings
+    // of a single-column key fail; the composite key above passes.
+    const line = "  clerkUserId    String\n  isSponsorAdmin Boolean      @default(false)\n";
+    expect(schemaText).toContain(line);
+    const expected = [
+      "EventSponsorRep.clerkUserId is part of a unique key but policy is credential; expected unique-collapse",
+    ];
+    const fieldLevel = schemaText.replace(
+      line,
+      "  clerkUserId    String       @unique\n  isSponsorAdmin Boolean      @default(false)\n",
+    );
+    const modelLevel = schemaText.replace(
+      "model EventSponsorRep {",
+      "model EventSponsorRep {\n  @@unique([clerkUserId])",
+    );
+    for (const mutated of [fieldLevel, modelLevel]) {
+      expect(mutated).not.toBe(schemaText);
+      expect(parsePrismaSchema(mutated).problems).toEqual([]);
+      expect(
+        checkRegistryCompleteness(mutated).filter((problem) => problem.includes("EventSponsorRep")),
+      ).toEqual(expected);
+    }
+  });
+
   it("locks policies the merge planner will branch on", () => {
     const expected: Array<[string, string, AccountReferencePolicy]> = [
       ["Registration", "clerkUserId", "financial"],
@@ -296,6 +419,11 @@ describe("checkRegistryCompleteness", () => {
       ["EventMember", "userId", "credential"],
       ["Sponsor", "clerkUserId", "credential"],
       ["PartnerOnboardingInvite", "clerkUserId", "credential"],
+      ["EventSponsorRep", "clerkUserId", "credential"],
+      ["Lead", "assignedToUserId", "move"],
+      // One scan, one answer: both columns name the scanner and move (#357 r4687943493).
+      ["Lead", "capturedByUserId", "move"],
+      ["BadgeScanDisclosure", "scannerClerkUserId", "move"],
       ["AuditLog", "actorId", "immutable"],
       ["AuditLog", "entityId", "immutable"],
       ["RateLimitBucket", "id", "not-a-clerk-id"],
