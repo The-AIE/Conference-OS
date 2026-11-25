@@ -50,6 +50,7 @@ import {
   currentDeleteMemberships,
   lateDeleteTargets,
   leftInPlaceNote,
+  ownInvitationError,
   recheckInvitationOwner,
   type DeleteMemberships,
 } from "./delete-person-targets";
@@ -692,16 +693,14 @@ export async function deletePersonAccessAction(input: {
   const selected = [...targets];
   const currentTarget = (membership: AccessMembership) =>
     found.targets.find((target) => target.memberId === membership.memberId);
-  // Once every selected role is done, one more read: roles still this
-  // person's join the list (CodeRabbit r4696390820, review 6059547773).
+  // Then one more read: roles still this person's join the list (r4696390820).
   let swept = !userId;
-  let sweepFailed = false;
   for (let index = 0; index < selected.length || !swept; index += 1) {
     if (index === selected.length) {
       swept = true;
       const late = await lateDeleteTargets(userId as string, found, selected);
-      sweepFailed = late === null;
-      selected.push(...(late ?? []));
+      if (!late) return stopped("every role", "the final check for roles still theirs failed", done, " Check the event Team pages.");
+      selected.push(...late);
       if (index === selected.length) break;
     }
     const chosen = selected[index];
@@ -720,6 +719,8 @@ export async function deletePersonAccessAction(input: {
       if (!membership) continue;
     }
     removalSinceCheck = true;
+    const ownError = userId ? null : await ownInvitationError(actor.actorId, membership);
+    if (ownError) return stopped(`the ${membership.eventName} role`, ownError);
     let result: Awaited<ReturnType<typeof removeEventTeamMember>>;
     try {
       // By row id: the role this delete selected, never another person's row
@@ -770,7 +771,7 @@ export async function deletePersonAccessAction(input: {
   }
 
   afterWrite(touchedPaths);
-  const leftNote = leftInPlaceNote(found, who, sweepFailed);
+  const leftNote = leftInPlaceNote(found, who);
   if (done.length === 0) {
     // The MCP clear always writes, so don't claim the access was already off.
     const mcp = account ? " MCP access is off." : "";

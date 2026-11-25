@@ -189,6 +189,17 @@ export async function addressesVerifiedBy(
 }
 
 /**
+ * For an invitation-only Delete, just before an unlinked row is removed: why
+ * it must not be, if the acting admin has verified its address by now (or
+ * that can't be read), else null (CodeRabbit r4697201314).
+ */
+export async function ownInvitationError(actorId: string, membership: AccessMembership): Promise<string | null> {
+  const own = await addressesVerifiedBy(actorId, [accessEmailKey(membership.email)]);
+  if (own === "unread") return "Delete couldn't confirm whose invitation it is";
+  return own ? "that address is now verified on your account, and you can't delete your own access" : null;
+}
+
+/**
  * After Delete has gone through every selected role: the account's roles it
  * hasn't handled that are still active and still this person's, read once
  * more. That is a row now linked to the account (an invitation set aside for
@@ -199,8 +210,8 @@ export async function addressesVerifiedBy(
  * 6059547773). Each joins `found.targets` (and leaves the reported lists) and
  * is returned for Delete to remove under the same guards. An invitation at
  * that address that isn't this account's alone is reported instead. Null
- * when a read fails: nothing is added, and Delete's message says it couldn't
- * check.
+ * when a read fails: nothing changes, and Delete stops with a message saying
+ * it couldn't check (r4697201329).
  */
 export async function lateDeleteTargets(
   userId: string,
@@ -227,47 +238,46 @@ export async function lateDeleteTargets(
   // removed, so it is looked at again like any other (CodeRabbit
   // r4696788926, r4696899826). One handled earlier and active again was
   // added back by another admin: reported, not removed again (Codex
-  // r4696888330).
-  const reportedIds = () =>
-    new Set(
-      [...found.sharedEmail, ...found.unconfirmedEmail, ...found.linkedElsewhere].map(
-        (membership) => membership.memberId
-      )
-    );
-  const revisit = reportedIds();
+  // r4696888330). Reported roles the read no longer finds are gone, and the
+  // rest are reported for what the read shows now (r4697201345).
+  const lists = [found.sharedEmail, found.unconfirmedEmail, found.linkedElsewhere];
+  const revisit = new Set(lists.flat().map((membership) => membership.memberId));
   const handledIds = new Set(handled.map((membership) => membership.memberId).filter((id) => !revisit.has(id)));
+  const active = new Set(rows.map((row) => row.memberId));
   const unreport = (memberId: string) => {
-    for (const list of [found.sharedEmail, found.unconfirmedEmail, found.linkedElsewhere]) {
+    for (const list of lists) {
       const index = list.findIndex((membership) => membership.memberId === memberId);
       if (index >= 0) list.splice(index, 1);
     }
   };
+  for (const id of revisit) if (!active.has(id)) unreport(id);
+  const isAtAddress = (row: AccessMembership) => email !== null && accessEmailKey(row.email) === email;
+  const report = (row: AccessMembership) => {
+    unreport(row.memberId);
+    if (row.userId !== null) found.linkedElsewhere.push(row);
+    else (isAtAddress(row) && owner === "shared" ? found.sharedEmail : found.unconfirmedEmail).push(row);
+  };
   const late: AccessMembership[] = [];
   for (const row of rows) {
-    const atAddress = email !== null && accessEmailKey(row.email) === email;
-    const theirs = row.userId === userId || (row.userId === null && atAddress && owner === "only");
+    const theirs = row.userId === userId || (row.userId === null && isAtAddress(row) && owner === "only");
     if (handledIds.has(row.memberId)) {
+      // Added back: still theirs is reported as added back; linked to
+      // another account is reported as linked (r4697201361).
       if (theirs) (found.restored ??= []).push(row);
+      else if (row.userId !== null) report(row);
       continue;
     }
     if (theirs) {
       unreport(row.memberId);
       late.push(row);
-      continue;
+    } else if (revisit.has(row.memberId) || isAtAddress(row)) {
+      report(row);
     }
-    if (revisit.has(row.memberId)) {
-      // Still reported; one set aside for its address that another account
-      // has linked since is reported as linked, not as shared.
-      if (row.userId !== null && !found.linkedElsewhere.some((m) => m.memberId === row.memberId)) {
-        unreport(row.memberId);
-        found.linkedElsewhere.push(row);
-      }
-      continue;
-    }
-    if (!atAddress || reportedIds().has(row.memberId)) continue;
-    if (row.userId !== null) found.linkedElsewhere.push(row);
-    else (owner === "shared" ? found.sharedEmail : found.unconfirmedEmail).push(row);
   }
+  // The read's row replaces any entry Delete already had for the same role,
+  // so its removal goes by the link the read found (r4697201371).
+  const lateIds = new Set(late.map((membership) => membership.memberId));
+  found.targets = found.targets.filter((membership) => !lateIds.has(membership.memberId));
   found.targets.push(...late);
   return late;
 }
@@ -275,13 +285,8 @@ export async function lateDeleteTargets(
 /** " Left in place: …" for the roles Delete reported rather than removed, or "". */
 export function leftInPlaceNote(
   { linkedElsewhere, sharedEmail, unconfirmedEmail, restored = [] }: DeleteMemberships,
-  who = "this person",
-  /** Delete's final read for roles still theirs failed (lateDeleteTargets). */
-  finalReadFailed = false
+  who = "this person"
 ): string {
-  const unchecked = finalReadFailed
-    ? ` Couldn't check for roles linked to ${who} during this deletion; check their access on the event Team pages.`
-    : "";
   const notes: string[] = [];
   const one = (list: AccessMembership[], single: string, many: string) => (list.length === 1 ? single : many);
   // One clause per address, so each role is listed beside its own address.
@@ -302,7 +307,7 @@ export function leftInPlaceNote(
   for (const membership of restored) {
     notes.push(`the ${membership.eventName} role, which another admin added back during this deletion`);
   }
-  if (notes.length === 0) return unchecked;
+  if (notes.length === 0) return "";
   const all = [...linkedElsewhere, ...sharedEmail, ...unconfirmedEmail, ...restored];
-  return ` Left in place: ${notes.join("; ")}; remove ${one(all, "it", "them")} from the event's Team page if ${one(all, "it", "they")} should go.${unchecked}`;
+  return ` Left in place: ${notes.join("; ")}; remove ${one(all, "it", "them")} from the event's Team page if ${one(all, "it", "they")} should go.`;
 }
