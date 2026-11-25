@@ -29,6 +29,7 @@ import type { UtmTouchInput } from "@/lib/marketing-attribution";
 import { notifySlackRegistrationConfirmed } from "@/lib/integrations/slack-notifications";
 import { notifyDiscordRegistrationConfirmed } from "@/lib/integrations/discord-notifications";
 import {
+  badgeScanReferenceAtSubmit,
   captureSponsorConsentAfterRegistration,
   loadEventSponsorTierScope,
 } from "@/lib/sponsor-consent-server";
@@ -446,6 +447,24 @@ export async function claimGroupSeat(
     const email = input.email.trim().toLowerCase();
     if (!firstName || !lastName || !EMAIL.test(email))
       return { error: "Enter a valid name and email" };
+    // An opt-out's reference point, read before the claim commits: a
+    // badge-scan choice stamped after it was made after this submit (#329).
+    let choicesBefore: Date | null | undefined;
+    if (input.badgeScanOptOut === true) {
+      try {
+        const seatEvent = await prisma.groupSeat.findUnique({
+          where: { claimToken },
+          select: { groupOrder: { select: { eventId: true } } },
+        });
+        choicesBefore = await badgeScanReferenceAtSubmit({
+          eventId: seatEvent?.groupOrder.eventId,
+          attendeeEmail: email,
+          badgeScanOptOut: true,
+        });
+      } catch {
+        choicesBefore = undefined;
+      }
+    }
     const result = await runInventoryTransaction(async (tx) => {
       const seat = await tx.groupSeat.findUnique({
         where: { claimToken },
@@ -543,6 +562,7 @@ export async function claimGroupSeat(
       badgeScanOptOut: input.badgeScanOptOut,
       registrationId: result.registrationId,
       submittedAt,
+      choicesBefore,
       sponsorTierIds: tierScope,
     });
 

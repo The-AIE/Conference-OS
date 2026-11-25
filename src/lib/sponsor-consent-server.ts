@@ -81,6 +81,14 @@ export type CaptureRegistrationConsentInput = {
    * the opt-out (#329 r4689090067, r4689212152).
    */
   submittedAt: Date;
+  /**
+   * The attendee's latest badge-scan stamp, read when the form was submitted
+   * (badgeScanReferenceAtSubmit): null when they had none, undefined when it
+   * wasn't read. A choice stamped after it was made after the submit, since
+   * stamps only grow per attendee. Undefined means an opt-out is always
+   * recorded (#329 r4690143370).
+   */
+  choicesBefore?: Date | null;
   sourceIp?: string | null;
   sponsorTierIds?: string[] | 'all';
 };
@@ -158,21 +166,12 @@ async function captureBadgeScanChoiceAfterRegistration(
   requestedAt: Date
 ): Promise<boolean> {
   if (typeof input.badgeScanOptOut !== 'boolean') return true;
-  // For an opt-out, the attendee's latest badge-scan stamp before this
-  // capture starts. A choice stamped after it was written after it, since
-  // stamps only grow per attendee under the lock, so this tells a later
-  // privacy-page choice from an earlier one without trusting any instance's
-  // clock (CodeRabbit r4689992633). Undefined if it can't be read; then the
-  // submit time is the reference.
-  let choicesBefore: Date | null | undefined;
-  if (input.badgeScanOptOut) {
-    try {
-      choicesBefore = await latestBadgeScanChoiceTime(prisma, input.eventId, input.attendeeEmail);
-    } catch {
-      choicesBefore = undefined;
-    }
-  }
-  const after = laterThan(choicesBefore, requestedAt);
+  // A choice made after the submit stands over this opt-out. "After" is
+  // judged against the attendee's latest badge-scan stamp read at the submit,
+  // never against any instance's clock (CodeRabbit r4689992633,
+  // r4690143370). With no reference, the opt-out is always recorded.
+  const choicesBefore = input.choicesBefore;
+  const after = choiceBound(choicesBefore);
   const choice = {
     eventId: input.eventId,
     attendeeEmail: input.attendeeEmail,
@@ -201,7 +200,7 @@ async function captureBadgeScanChoiceAfterRegistration(
       async (db) => {
         // Under the lock, the same rule as the retry: a privacy-page choice
         // saved after the submit stands (CodeRabbit r4689764380).
-        if (badgeScanChoiceSince(await readSponsorConsentRows(db, input), after)) return;
+        if (after && badgeScanChoiceSince(await readSponsorConsentRows(db, input), after)) return;
         await recordBadgeScanSharingChoice(db, { ...choice, via: 'registration' });
       },
       'badge-scan opt-out',
@@ -293,13 +292,37 @@ export function sponsorWithdrawalInForce(
  * privacy-page choice does, and so does any later "Don't share".
  */
 /**
- * The bound a later choice must be stamped after: the latest badge-scan stamp
- * read before the opt-out was handled (any row at all counts as later when
- * there was none), or the submit time when that couldn't be read.
+ * The stamp a later choice must be after: the latest badge-scan stamp read at
+ * the submit, or the epoch when the attendee had none (any row then counts as
+ * later). Null when there is no reference: then nothing supersedes the
+ * opt-out, the privacy-safe side, since comparing against a clock could
+ * leave sharing on (r4690143370).
  */
-function laterThan(choicesBefore: Date | null | undefined, requestedAt: Date): Date {
-  if (choicesBefore === undefined) return requestedAt;
+function choiceBound(choicesBefore: Date | null | undefined): Date | null {
+  if (choicesBefore === undefined) return null;
   return choicesBefore ?? new Date(0);
+}
+
+/**
+ * The attendee's latest badge-scan stamp, for a registration that opts out:
+ * read when the form is submitted, before anything is written, and passed to
+ * consent capture as choicesBefore. Undefined when there's no opt-out, no
+ * event yet, or the read fails (capture then always records the opt-out).
+ */
+export async function badgeScanReferenceAtSubmit(input: {
+  eventId: string | null | undefined;
+  attendeeEmail: string;
+  badgeScanOptOut?: boolean;
+}): Promise<Date | null | undefined> {
+  if (input.badgeScanOptOut !== true || !input.eventId) return undefined;
+  try {
+    return await latestBadgeScanChoiceTime(prisma, input.eventId, input.attendeeEmail);
+  } catch (error) {
+    log.warn('Badge-scan reference read at submit failed; an opt-out will be recorded regardless', {
+      errorName: error instanceof Error ? error.name : 'unknown',
+    });
+    return undefined;
+  }
 }
 
 export function badgeScanChoiceSince(
@@ -451,10 +474,10 @@ export type LostBadgeScanOptOut = {
   /** When the opt-out was made (ISO); dates the transfer check. */
   requestedAt: string;
   /**
-   * The attendee's latest badge-scan stamp before the opt-out was handled
-   * (ISO), or null when they had none. A badge-scan choice stamped after it
-   * stands over the opt-out. Absent when it couldn't be read; requestedAt is
-   * the reference then.
+   * The attendee's latest badge-scan stamp at the submit (ISO), or null when
+   * they had none. A badge-scan choice stamped after it stands over the
+   * opt-out. Absent when it wasn't read: the retry then records the opt-out
+   * regardless (r4690143370).
    */
   choicesBefore?: string | null;
 };
@@ -539,11 +562,10 @@ export async function recordLostBadgeScanOptOut(
         result = 'holder-changed';
         return;
       }
-      const bound = laterThan(
-        job.choicesBefore === undefined ? undefined : job.choicesBefore === null ? null : new Date(job.choicesBefore),
-        requestedAt
+      const bound = choiceBound(
+        job.choicesBefore === undefined ? undefined : job.choicesBefore === null ? null : new Date(job.choicesBefore)
       );
-      if (badgeScanChoiceSince(await readSponsorConsentRows(db, attendee), bound)) {
+      if (bound && badgeScanChoiceSince(await readSponsorConsentRows(db, attendee), bound)) {
         result = 'superseded';
         return;
       }

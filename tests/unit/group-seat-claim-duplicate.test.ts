@@ -18,6 +18,7 @@ const mocks = vi.hoisted(() => ({
 vi.mock('@/lib/db', () => ({
   prisma: {
     event: { findUnique: vi.fn().mockResolvedValue({ name: 'Summit', slug: 'summit' }) },
+    groupSeat: { findUnique: vi.fn().mockResolvedValue({ groupOrder: { eventId: 'event-1' } }) },
   },
 }));
 vi.mock('@/lib/bot-protection', () => ({
@@ -56,6 +57,7 @@ vi.mock('@/lib/integrations/discord-notifications', () => ({
 }));
 vi.mock('@/lib/sponsor-consent-server', () => ({
   captureSponsorConsentAfterRegistration: vi.fn(),
+  badgeScanReferenceAtSubmit: vi.fn(),
   loadEventSponsorTierScope: vi.fn(),
   resolveConsentSourceIp: vi.fn(),
 }));
@@ -68,7 +70,7 @@ vi.mock('@/lib/confirmation-token', () => ({
 vi.mock('next/headers', () => ({ headers: vi.fn() }));
 
 import { claimGroupSeat } from '@/app/(public)/events/[eventSlug]/register/group/actions';
-import { captureSponsorConsentAfterRegistration } from '@/lib/sponsor-consent-server';
+import { badgeScanReferenceAtSubmit, captureSponsorConsentAfterRegistration } from '@/lib/sponsor-consent-server';
 import { ALREADY_REGISTERED_MESSAGE } from '@/lib/registrations/existing';
 
 const seat = {
@@ -183,5 +185,23 @@ describe('claimGroupSeat duplicate registration guard (#2001)', () => {
     } finally {
       vi.useRealTimers();
     }
+  });
+
+  it("reads an opt-out's badge-scan reference before the claim commits and passes it to capture (#329 r4690143370)", async () => {
+    const reference = new Date('2026-11-20T00:00:00.000Z');
+    vi.mocked(badgeScanReferenceAtSubmit).mockResolvedValue(reference);
+
+    const result = await claimGroupSeat('claim-token', { ...input, badgeScanOptOut: true });
+
+    expect(result.error).toBeUndefined();
+    expect(vi.mocked(badgeScanReferenceAtSubmit)).toHaveBeenCalledWith({
+      eventId: 'event-1',
+      attendeeEmail: 'grace@example.com',
+      badgeScanOptOut: true,
+    });
+    expect(vi.mocked(badgeScanReferenceAtSubmit).mock.invocationCallOrder[0]).toBeLessThan(
+      mocks.groupSeatUpdateMany.mock.invocationCallOrder[0]
+    );
+    expect(vi.mocked(captureSponsorConsentAfterRegistration).mock.calls[0][0].choicesBefore).toBe(reference);
   });
 });

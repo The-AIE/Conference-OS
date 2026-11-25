@@ -43,6 +43,7 @@ import { discloseConsenteeAttendeesAction } from "../../src/app/(public)/sponsor
 import {
   BADGE_SCAN_OPT_OUT_RETRY_EVENT,
   captureSponsorConsentAfterRegistration,
+  badgeScanReferenceAtSubmit,
   recordLostBadgeScanOptOut,
   sponsorWithdrawalInForce,
 } from "../../src/lib/sponsor-consent-server";
@@ -361,10 +362,9 @@ describe("consent recorded at registration", () => {
 
     // The export never reads this choice, so the event key isn't taken and
     // an opt-out never waits behind an export (r4683961234).
-    // The latest badge-scan stamp before capture (the reference for a later
-    // choice), then under the lock: the attendee's rows (a later choice would
-    // stand), the latest stamp again for the new row's stamp, and the write.
-    expect(mocks.calls.slice(0, 6)).toEqual(["read consent", "begin", "lock", "read consent", "read consent", "write consent"]);
+    // With no reference read at submit nothing can supersede the opt-out, so
+    // under the lock: the latest stamp for the new row's stamp, and the write.
+    expect(mocks.calls.slice(0, 4)).toEqual(["begin", "lock", "read consent", "write consent"]);
     // The opt-out, then the sponsor grant beside it: each under this
     // attendee's key only.
     expect(new Set(mocks.executeRaw.mock.calls.map((call) => call[1]))).toEqual(new Set(["sponsor-consent:evt_1:ada@example.com"]));
@@ -522,6 +522,8 @@ describe("consent recorded at registration", () => {
         badgeScanOptOut: true,
         registrationId: "reg_1",
         submittedAt: submitted,
+        // No badge-scan rows when the form was submitted.
+        choicesBefore: null,
         sourceIp: null,
       });
 
@@ -575,7 +577,8 @@ describe("consent recorded at registration", () => {
 
 describe("recordLostBadgeScanOptOut (the durable retry)", () => {
   const REQUESTED = "2026-11-24T18:00:00.000Z";
-  const job = { registrationId: "reg_1", eventId: "evt_1", requestedAt: REQUESTED };
+  // No badge-scan rows at the submit unless a test says otherwise.
+  const job = { registrationId: "reg_1", eventId: "evt_1", requestedAt: REQUESTED, choicesBefore: null as string | null };
   const registration = (overrides: Record<string, unknown> = {}) => ({
     eventId: "evt_1",
     email: "Ada@Example.com",
@@ -604,7 +607,8 @@ describe("recordLostBadgeScanOptOut (the durable retry)", () => {
       return [scanChoice(true, "2026-11-20T00:00:00Z")];
     });
 
-    await expect(recordLostBadgeScanOptOut(job)).resolves.toBe("recorded");
+    // The earlier "share" was there at the submit: it's the reference.
+    await expect(recordLostBadgeScanOptOut({ ...job, choicesBefore: "2026-11-20T00:00:00.000Z" })).resolves.toBe("recorded");
 
     // The lock, then the holder FOR SHARE (as a scan does), then the rows.
     expect(mocks.calls.slice(0, 6)).toEqual(["begin", "lock", "read registration", "read consent", "read consent", "write consent"]);
@@ -670,7 +674,7 @@ describe("ordering and later choices (CodeRabbit review 6051129517)", () => {
     mocks.consentCreate.mock.calls
       .map((call) => call[0].data)
       .filter((data: Record<string, unknown>) => data.purpose === "sponsor_badge_scan");
-  const capture = (submittedAt: Date) =>
+  const capture = (submittedAt: Date, choicesBefore?: Date | null) =>
     captureSponsorConsentAfterRegistration({
       eventId: "evt_1",
       eventName: "Example",
@@ -680,17 +684,16 @@ describe("ordering and later choices (CodeRabbit review 6051129517)", () => {
       badgeScanOptOut: true,
       registrationId: "reg_1",
       submittedAt,
+      choicesBefore,
       sourceIp: null,
     });
 
-  it("doesn't record a registration's opt-out over a privacy-page choice saved after capture started (r4689764380)", async () => {
-    // Nothing when capture read the attendee's latest stamp; a privacy-page
-    // "share" lands before capture gets the lock.
-    mocks.consentFindMany
-      .mockResolvedValueOnce([])
-      .mockResolvedValue([scan(true, "2026-11-24T18:00:02Z", "privacy-page")]);
+  it("doesn't record a registration's opt-out over a privacy-page choice saved after the submit (r4689764380)", async () => {
+    // No badge-scan rows at the submit; a privacy-page "share" lands before
+    // capture gets the lock.
+    mocks.consentFindMany.mockResolvedValue([scan(true, "2026-11-24T18:00:02Z", "privacy-page")]);
 
-    await capture(new Date("2026-11-24T18:00:00Z"));
+    await capture(new Date("2026-11-24T18:00:00Z"), null);
 
     expect(scanWrites()).toEqual([]);
   });
@@ -702,8 +705,29 @@ describe("ordering and later choices (CodeRabbit review 6051129517)", () => {
     const ahead = new Date(Date.now() + 5 * 60_000);
     mocks.consentFindMany.mockResolvedValue([scan(true, ahead.toISOString(), "privacy-page")]);
 
-    await capture(new Date());
+    // The reference read at the submit is that row's stamp.
+    await capture(new Date(), ahead);
 
+    expect(scanWrites()).toEqual([expect.objectContaining({ granted: false })]);
+  });
+
+  it("records the opt-out when no reference was read, even over a \"share\" that looks later (r4690143370)", async () => {
+    // Without a reference nothing supersedes the opt-out: comparing against a
+    // clock could leave sharing on after "Don't share".
+    const ahead = new Date(Date.now() + 5 * 60_000);
+    mocks.consentFindMany.mockResolvedValue([scan(true, ahead.toISOString(), "privacy-page")]);
+
+    await capture(new Date(0), undefined);
+    expect(scanWrites()).toEqual([expect.objectContaining({ granted: false })]);
+
+    // The same holds for a retry job that carries no reference.
+    mocks.consentCreate.mockClear();
+    mocks.registrationFindUnique.mockResolvedValue({
+      eventId: "evt_1", email: "ada@example.com", clerkUserId: "user_ada", transferredAt: null, event: { name: "Example" },
+    });
+    await expect(
+      recordLostBadgeScanOptOut({ registrationId: "reg_1", eventId: "evt_1", requestedAt: "2026-11-24T18:00:00.000Z" })
+    ).resolves.toBe("recorded");
     expect(scanWrites()).toEqual([expect.objectContaining({ granted: false })]);
   });
 
@@ -713,7 +737,7 @@ describe("ordering and later choices (CodeRabbit review 6051129517)", () => {
     mocks.consentFindMany.mockResolvedValue([earlierShare]);
     mocks.transaction.mockRejectedValue(new Error("Transaction already closed"));
 
-    await capture(new Date());
+    await capture(new Date(), ahead);
 
     const job = mocks.inngestSend.mock.calls[0][0].data;
     expect(job.choicesBefore).toBe(ahead.toISOString());
@@ -862,5 +886,41 @@ describe("ordering and later choices (CodeRabbit review 6051129517)", () => {
         { purpose: "sponsor_data_sharing", granted: true, createdAt: new Date("2026-11-24T19:00:00Z"), withdrawnAt: null },
       ])
     ).toBe(false);
+  });
+});
+
+describe("badgeScanReferenceAtSubmit (r4690143370)", () => {
+  it("reads the attendee's latest badge-scan stamp only for an opt-out", async () => {
+    const latest = new Date("2026-11-20T00:00:00.000Z");
+    mocks.consentFindMany.mockResolvedValue([
+      { ...ACTIVE_GRANT, purpose: "sponsor_badge_scan", grantedAt: latest, createdAt: latest },
+    ]);
+
+    await expect(
+      badgeScanReferenceAtSubmit({ eventId: "evt_1", attendeeEmail: "Ada@Example.com", badgeScanOptOut: true })
+    ).resolves.toEqual(latest);
+    expect(mocks.consentFindMany.mock.calls[0][0].where).toMatchObject({
+      eventId: "evt_1",
+      attendeeEmail: "ada@example.com",
+      purpose: "sponsor_badge_scan",
+    });
+
+    mocks.consentFindMany.mockClear();
+    await expect(
+      badgeScanReferenceAtSubmit({ eventId: "evt_1", attendeeEmail: "ada@example.com", badgeScanOptOut: false })
+    ).resolves.toBeUndefined();
+    expect(mocks.consentFindMany).not.toHaveBeenCalled();
+  });
+
+  it("returns null with no badge-scan rows, and undefined when the read fails", async () => {
+    mocks.consentFindMany.mockResolvedValue([]);
+    await expect(
+      badgeScanReferenceAtSubmit({ eventId: "evt_1", attendeeEmail: "ada@example.com", badgeScanOptOut: true })
+    ).resolves.toBeNull();
+
+    mocks.consentFindMany.mockRejectedValue(new Error("connection reset"));
+    await expect(
+      badgeScanReferenceAtSubmit({ eventId: "evt_1", attendeeEmail: "ada@example.com", badgeScanOptOut: true })
+    ).resolves.toBeUndefined();
   });
 });

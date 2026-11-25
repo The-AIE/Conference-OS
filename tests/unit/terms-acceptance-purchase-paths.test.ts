@@ -97,6 +97,7 @@ vi.mock('@/lib/integrations/discord-notifications', () => ({
 }));
 vi.mock('@/lib/sponsor-consent-server', () => ({
   captureSponsorConsentAfterRegistration: vi.fn(),
+  badgeScanReferenceAtSubmit: vi.fn(),
   loadEventSponsorTierScope: vi.fn().mockResolvedValue('all'),
   resolveConsentSourceIp: mocks.resolveConsentSourceIp,
 }));

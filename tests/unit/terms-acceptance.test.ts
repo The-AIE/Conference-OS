@@ -510,6 +510,7 @@ vi.mock('@/lib/referral-click-server', () => ({
 }));
 vi.mock('@/lib/sponsor-consent-server', () => ({
   captureSponsorConsentAfterRegistration: vi.fn(),
+  badgeScanReferenceAtSubmit: vi.fn(),
   loadEventSponsorTierScope: vi.fn().mockResolvedValue('all'),
   resolveConsentSourceIp: actionMocks.resolveConsentSourceIp,
 }));
@@ -565,7 +566,7 @@ vi.mock('../../src/app/(public)/events/[eventSlug]/register/inventory', () => ({
 }));
 
 import { createRegistration } from '../../src/app/(public)/events/[eventSlug]/register/actions';
-import { captureSponsorConsentAfterRegistration } from '@/lib/sponsor-consent-server';
+import { badgeScanReferenceAtSubmit, captureSponsorConsentAfterRegistration } from '@/lib/sponsor-consent-server';
 import { ALREADY_REGISTERED_MESSAGE } from '@/lib/registrations/existing';
 import { validateRegistrationAnswers } from '@/lib/registration-questions';
 import { getCurrentUserOrTestIdentity } from '@/lib/test-mode-server';
@@ -741,6 +742,24 @@ describe('createRegistration termsAccepted gate (#20)', () => {
     const capture = vi.mocked(captureSponsorConsentAfterRegistration);
     expect(capture).toHaveBeenCalledTimes(1);
     expect(capture.mock.calls[0][0]).toMatchObject({ eventName: 'this event', badgeScanOptOut: true });
+  });
+
+  it('reads the badge-scan reference before writing anything and passes it to capture (#329 r4690143370)', async () => {
+    const reference = new Date('2026-11-20T00:00:00.000Z');
+    vi.mocked(badgeScanReferenceAtSubmit).mockResolvedValue(reference);
+
+    const result = await createRegistration({ ...BASE_INPUT, termsAccepted: true, badgeScanOptOut: true });
+
+    expect(result.error).toBeUndefined();
+    expect(vi.mocked(badgeScanReferenceAtSubmit)).toHaveBeenCalledWith({
+      eventId: BASE_INPUT.eventId,
+      attendeeEmail: BASE_INPUT.email,
+      badgeScanOptOut: true,
+    });
+    expect(vi.mocked(badgeScanReferenceAtSubmit).mock.invocationCallOrder[0]).toBeLessThan(
+      actionMocks.registrationCreate.mock.invocationCallOrder[0]
+    );
+    expect(vi.mocked(captureSponsorConsentAfterRegistration).mock.calls[0][0].choicesBefore).toBe(reference);
   });
 
   it('offers the karma step only when the registrant resolved to an account', async () => {

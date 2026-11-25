@@ -34,6 +34,7 @@ import { issueAndSendContactVerification } from '@/lib/registration-verify-serve
 import { tryAttributeReferralOnRegistration } from '@/lib/referral';
 import { readReferralCookieCode } from '@/lib/referral-click-server';
 import {
+  badgeScanReferenceAtSubmit,
   captureSponsorConsentAfterRegistration,
   loadEventSponsorTierScope,
 } from '@/lib/sponsor-consent-server';
@@ -312,6 +313,14 @@ export async function createRegistration(
   const bot = await assertNotBot();
   if (!bot.ok) return { error: bot.error };
 
+  // An opt-out's reference point, read before anything is written: a
+  // badge-scan choice stamped after it was made after this submit (#329).
+  const choicesBefore = await badgeScanReferenceAtSubmit({
+    eventId: input.eventId,
+    attendeeEmail: input.email,
+    badgeScanOptOut: input.badgeScanOptOut,
+  });
+
   // Demo Mode: reject all mutations against demo-enabled events before any
   // DB write. The check reads the server-side `demoMode` flag — not any
   // client-supplied parameter — so it cannot be forged.
@@ -587,6 +596,7 @@ export async function createRegistration(
       badgeScanOptOut: input.badgeScanOptOut,
       registrationId: registration.id,
       submittedAt,
+      choicesBefore,
       sponsorTierIds: tierScope,
     });
 
@@ -654,6 +664,14 @@ export async function requestInvoiceRegistration(
   // already being in BOTID_PROTECTED_PATHS for the client-side challenge.
   const bot = await assertNotBot();
   if (!bot.ok) return { error: bot.error };
+
+  // An opt-out's reference point, read before anything is written: a
+  // badge-scan choice stamped after it was made after this submit (#329).
+  const choicesBefore = await badgeScanReferenceAtSubmit({
+    eventId: input.eventId,
+    attendeeEmail: input.email,
+    badgeScanOptOut: input.badgeScanOptOut,
+  });
 
   // Demo Mode: reject all mutations against demo-enabled events.
   // #1666: return the normal action-result shape rather than letting the
@@ -929,6 +947,7 @@ export async function requestInvoiceRegistration(
         badgeScanOptOut: input.badgeScanOptOut,
         registrationId: result.registrationId ?? null,
         submittedAt,
+        choicesBefore,
         sponsorTierIds: tierScope,
       });
 
