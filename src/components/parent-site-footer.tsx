@@ -11,6 +11,7 @@
  */
 
 import { SpaceBackground } from '@/components/space-background';
+import { CookiePreferencesButton } from '@/components/analytics/cookie-preferences-button';
 import type { NavEntry, NavGroup, NavLink } from '@/lib/nav-items';
 
 export interface ParentSiteFooterProps {
@@ -122,6 +123,7 @@ export function ParentSiteFooter({
             </a>
             .
           </p>
+          <CookiePreferencesButton className={linkClass} />
         </div>
         {legalLinks && legalLinks.length > 0 ? (
           <ul className="mt-4 flex flex-wrap justify-center gap-x-4 gap-y-1 text-xs" data-testid="site-footer-legal">
