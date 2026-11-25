@@ -239,15 +239,26 @@ beforeEach(() => {
   });
   mocks.searchAccessDirectory.mockResolvedValue([]);
   mocks.listActiveAccessMemberships.mockResolvedValue([]);
-  // Like the real read: rows carrying the user id, or whose stored email
-  // trims and lowercases to one of the emails. Tests seed the table through
-  // listActiveAccessMemberships.
+  // Like the real read: ACTIVE rows carrying the user id, or whose stored
+  // email trims and lowercases to one of the emails. Tests seed the table
+  // through listActiveAccessMemberships; a row a removal write has targeted
+  // is no longer ACTIVE, as in the database, so Delete's final read doesn't
+  // see it again (it would report it as added back).
   mocks.listActiveAccessMembershipsFor.mockImplementation(
     async ({ userId, emails }: { userId: string | null; emails: string[] }) => {
       const keys = new Set(emails.map((email) => email.trim().toLowerCase()));
-      const all = (await mocks.listActiveAccessMemberships()) as Array<{ userId: string | null; email: string }>;
+      const removed = new Set(
+        mocks.memberUpdateMany.mock.calls.map(([arg]) => (arg as { where?: { id?: string } }).where?.id)
+      );
+      const all = (await mocks.listActiveAccessMemberships()) as Array<{
+        memberId?: string;
+        userId: string | null;
+        email: string;
+      }>;
       return all.filter(
-        (row) => (userId !== null && row.userId === userId) || keys.has(row.email.trim().toLowerCase())
+        (row) =>
+          !removed.has(row.memberId) &&
+          ((userId !== null && row.userId === userId) || keys.has(row.email.trim().toLowerCase()))
       );
     }
   );
@@ -1398,6 +1409,54 @@ describe("delete a person from Users & roles", () => {
     expect(removedIds()).toEqual([linked.memberId, invitation.memberId]);
     expect(JSON.stringify(mocks.memberUpdateMany.mock.calls[1][0].where)).toContain('"userId":"user_bob"');
     expect(result.success && result.message).not.toMatch(/Left in place/);
+  });
+
+  it("reports a role another admin added back during the deletion, without removing it again (r4696888330)", async () => {
+    // Bob's role is removed, then another admin re-adds it: the same row is
+    // ACTIVE again by Delete's final read.
+    mocks.getAccessAccount.mockResolvedValue({ ...BOB, verifiedPrimaryEmail: "bob@example.com", role: null, mcpAdmin: false });
+    mocks.findUserIdsWithVerifiedEmail.mockResolvedValue(["user_bob"]);
+    mocks.eventFindUnique.mockImplementation(async ({ where }: { where: { id: string } }) => ({
+      id: where.id,
+      name: `Event ${where.id}`,
+      slug: where.id,
+    }));
+    const linked = activeMembership("evt_a", "bob@example.com", "user_bob");
+    mocks.listActiveAccessMemberships.mockResolvedValue([linked]);
+    mocks.listActiveAccessMembershipsFor.mockResolvedValue([linked]);
+
+    const result = await actions.deletePersonAccessAction({ userId: "user_bob", confirmed: true });
+
+    expect(result).toMatchObject({ success: true });
+    expect(removedIds()).toEqual([linked.memberId]);
+    expect(result.success && result.message).toMatch(
+      /Left in place: the Event evt_a role, which another admin added back during this deletion/
+    );
+  });
+
+  it("reports a set-aside invitation another account linked meanwhile as linked, not shared (r4696899826)", async () => {
+    mocks.getAccessAccount.mockResolvedValue({ ...BOB, verifiedPrimaryEmail: "shared@example.com", role: null, mcpAdmin: false });
+    mocks.findUserIdsWithVerifiedEmail.mockResolvedValue(["user_bob", "user_twin"]);
+    mocks.eventFindUnique.mockImplementation(async ({ where }: { where: { id: string } }) => ({
+      id: where.id,
+      name: `Event ${where.id}`,
+      slug: where.id,
+    }));
+    const linked = activeMembership("evt_a", "bob@example.com", "user_bob");
+    const invitation = activeMembership("evt_b", "shared@example.com", null);
+    // The other owner links the invitation after Bob's role is removed.
+    mocks.listActiveAccessMemberships.mockImplementation(async () =>
+      mocks.memberUpdateMany.mock.calls.length === 0 ? [linked, invitation] : [linked, { ...invitation, userId: "user_twin" }]
+    );
+
+    const result = await actions.deletePersonAccessAction({ userId: "user_bob", confirmed: true });
+
+    expect(result).toMatchObject({ success: true });
+    expect(removedIds()).toEqual([linked.memberId]);
+    expect(result.success && result.message).toMatch(
+      /Left in place: the Event evt_b role addressed to shared@example\.com, which is linked to another account/
+    );
+    expect(result.success && result.message).not.toMatch(/more than one account has verified/);
   });
 
   it("removes an invitation at a primary address Bob verified during the request (review 6059547773)", async () => {

@@ -103,8 +103,10 @@ email, search for the person and use **Make admin** on the right row.
   through every role, Delete reads once more and removes any role still
   linked to them, and any invitation at the verified address they have by
   then (if theirs is the only account that has verified it), even if that
-  address changed while Delete ran. If that last read fails, the message
-  says so; check their access on the event Team pages. The message names
+  address changed while Delete ran. A role it already removed that another
+  admin added back meanwhile is not removed again; the message names it as
+  added back. If that last read fails, the message says so; check their
+  access on the event Team pages. The message names
   each role left in place beside its address; remove it from
   the event's Team page if it should go. Delete is also the
   quickest way to clear an invitation sent to a mistyped email. If an invitee

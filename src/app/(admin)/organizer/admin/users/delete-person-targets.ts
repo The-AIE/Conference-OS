@@ -21,6 +21,12 @@ export type DeleteMemberships = {
    * this account (no owner, or only others): reported, never removed.
    */
   unconfirmedEmail: AccessMembership[];
+  /**
+   * Roles Delete had already handled that the final read found active and
+   * still this person's: another admin added them back during the deletion.
+   * Reported, not removed again (Codex r4696888330).
+   */
+  restored?: AccessMembership[];
 };
 
 type EmailOwnership = { email: string | null; owner: "only" | "shared" | "unconfirmed" };
@@ -206,20 +212,30 @@ export async function lateDeleteTargets(
   let rows: AccessMembership[];
   try {
     ({ email, owner } = await verifiedEmailOwnership(userId));
-    rows = await listActiveAccessMembershipsFor({ userId, emails: email ? [email] : [] });
+    // The current primary address, and the addresses of the roles reported
+    // so far, so a reported role's new link is seen.
+    const reportedEmails = [...found.sharedEmail, ...found.unconfirmedEmail, ...found.linkedElsewhere].map(
+      (membership) => accessEmailKey(membership.email)
+    );
+    const emails = [...new Set([...(email ? [email] : []), ...reportedEmails])];
+    rows = await listActiveAccessMembershipsFor({ userId, emails });
   } catch (error) {
     logError("Users & roles delete final read failed", error, { scope: "users-and-roles" });
     return null;
   }
-  // An invitation a check set aside during the loop was selected but never
+  // A role a check set aside, or found linked to someone else, was never
   // removed, so it is looked at again like any other (CodeRabbit
-  // r4696788926).
-  const setAside = new Set([...found.sharedEmail, ...found.unconfirmedEmail].map((membership) => membership.memberId));
-  const seen = new Set(
-    handled.map((membership) => membership.memberId).filter((memberId) => !setAside.has(memberId))
-  );
-  const reportedIn = (list: AccessMembership[], memberId: string) =>
-    list.some((membership) => membership.memberId === memberId);
+  // r4696788926, r4696899826). One handled earlier and active again was
+  // added back by another admin: reported, not removed again (Codex
+  // r4696888330).
+  const reportedIds = () =>
+    new Set(
+      [...found.sharedEmail, ...found.unconfirmedEmail, ...found.linkedElsewhere].map(
+        (membership) => membership.memberId
+      )
+    );
+  const revisit = reportedIds();
+  const handledIds = new Set(handled.map((membership) => membership.memberId).filter((id) => !revisit.has(id)));
   const unreport = (memberId: string) => {
     for (const list of [found.sharedEmail, found.unconfirmedEmail, found.linkedElsewhere]) {
       const index = list.findIndex((membership) => membership.memberId === memberId);
@@ -228,18 +244,27 @@ export async function lateDeleteTargets(
   };
   const late: AccessMembership[] = [];
   for (const row of rows) {
-    if (seen.has(row.memberId)) continue;
     const atAddress = email !== null && accessEmailKey(row.email) === email;
-    if (row.userId === userId || (row.userId === null && atAddress && owner === "only")) {
+    const theirs = row.userId === userId || (row.userId === null && atAddress && owner === "only");
+    if (handledIds.has(row.memberId)) {
+      if (theirs) (found.restored ??= []).push(row);
+      continue;
+    }
+    if (theirs) {
       unreport(row.memberId);
       late.push(row);
       continue;
     }
-    if (!atAddress) continue;
-    const alreadyReported = [found.sharedEmail, found.unconfirmedEmail, found.linkedElsewhere].some((list) =>
-      reportedIn(list, row.memberId)
-    );
-    if (alreadyReported) continue;
+    if (revisit.has(row.memberId)) {
+      // Still reported; one set aside for its address that another account
+      // has linked since is reported as linked, not as shared.
+      if (row.userId !== null && !found.linkedElsewhere.some((m) => m.memberId === row.memberId)) {
+        unreport(row.memberId);
+        found.linkedElsewhere.push(row);
+      }
+      continue;
+    }
+    if (!atAddress || reportedIds().has(row.memberId)) continue;
     if (row.userId !== null) found.linkedElsewhere.push(row);
     else (owner === "shared" ? found.sharedEmail : found.unconfirmedEmail).push(row);
   }
@@ -249,7 +274,7 @@ export async function lateDeleteTargets(
 
 /** " Left in place: …" for the roles Delete reported rather than removed, or "". */
 export function leftInPlaceNote(
-  { linkedElsewhere, sharedEmail, unconfirmedEmail }: DeleteMemberships,
+  { linkedElsewhere, sharedEmail, unconfirmedEmail, restored = [] }: DeleteMemberships,
   who = "this person",
   /** Delete's final read for roles still theirs failed (lateDeleteTargets). */
   finalReadFailed = false
@@ -274,7 +299,10 @@ export function leftInPlaceNote(
   byAddress(linkedElsewhere, (group) => `${one(group, "is", "are")} linked to another account`);
   byAddress(sharedEmail, () => "more than one account has verified");
   byAddress(unconfirmedEmail, () => `Delete couldn't confirm still belongs to ${who}`);
+  for (const membership of restored) {
+    notes.push(`the ${membership.eventName} role, which another admin added back during this deletion`);
+  }
   if (notes.length === 0) return unchecked;
-  const all = [...linkedElsewhere, ...sharedEmail, ...unconfirmedEmail];
+  const all = [...linkedElsewhere, ...sharedEmail, ...unconfirmedEmail, ...restored];
   return ` Left in place: ${notes.join("; ")}; remove ${one(all, "it", "them")} from the event's Team page if ${one(all, "it", "they")} should go.${unchecked}`;
 }
