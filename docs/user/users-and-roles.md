@@ -168,10 +168,14 @@ date instead of current.
 - Only revokes made from this page (**Revoke** and **Delete**) run one at a
   time. Site admin removed directly in the identity provider's dashboard is
   not checked, so don't remove the last site admin there.
-- When a revoke can't be confirmed, other revokes pause for up to 15 minutes
-  and then go ahead. This assumes the identity provider has applied or dropped
-  the unconfirmed change by then; it doesn't promise that, so after a paused
-  revoke, check the person's site admin status before removing another admin.
+- A revoke that can't be confirmed keeps its turn for up to 15 minutes. A
+  confirmed or refused revoke gives its turn back at once. Any revoke started
+  during those 15 minutes waits about five seconds, then stops with "Try
+  again in a few minutes" and changes nothing; nothing retries it for you.
+  Once the 15 minutes are up, check the person's site admin status, then
+  submit the revoke again. This assumes the identity provider has applied or
+  dropped the unconfirmed change by then; it doesn't promise that, which is
+  why you check first.
 - A revoke that is still short of writing a minute after it takes its turn
   (the revocation lease, which it takes once the last-admin check has passed,
   not when you confirm) gives up and changes nothing, so a stalled request

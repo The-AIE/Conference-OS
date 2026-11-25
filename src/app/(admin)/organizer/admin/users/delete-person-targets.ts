@@ -93,9 +93,20 @@ export async function currentDeleteMemberships(
  * account's role whatever its address now says, so it stays a target, and
  * the write then requires that link (CodeRabbit r4685348947). If that read
  * fails, the invitation is left in place and reported like the rest.
+ *
+ * `only` limits the check to those invitations: Delete checks each unlinked
+ * invitation again just before removing it once an earlier removal has run,
+ * since another account can verify the address meanwhile (CodeRabbit
+ * r4690444991).
  */
-export async function recheckInvitationOwner(userId: string, found: DeleteMemberships): Promise<void> {
-  const unlinked = found.targets.filter((membership) => membership.userId === null);
+export async function recheckInvitationOwner(
+  userId: string,
+  found: DeleteMemberships,
+  only?: readonly AccessMembership[]
+): Promise<void> {
+  const unlinked = found.targets.filter(
+    (membership) => membership.userId === null && (!only || only.includes(membership))
+  );
   if (unlinked.length === 0) return;
   let ownership: EmailOwnership;
   try {

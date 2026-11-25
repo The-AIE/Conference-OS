@@ -1838,6 +1838,49 @@ describe("delete a person from Users & roles", () => {
     );
   });
 
+  it("checks each later invitation's address again after an earlier removal, and leaves one that changed hands (r4690444991)", async () => {
+    // Bob owns bob@example.com through the account writes and the first
+    // invitation's removal; while that removal runs, another account verifies
+    // the address. The second invitation is checked again on its own, left in
+    // place, and reported.
+    let firstRemovalDone = false;
+    let lastReadSawRemoval: boolean | null = null;
+    let ownerReads = 0;
+    mocks.findUserIdsWithVerifiedEmail.mockImplementation(async () => {
+      ownerReads += 1;
+      if (ownerReads <= 2) return ["user_bob"];
+      lastReadSawRemoval = firstRemovalDone;
+      return ["user_bob", "user_twin"];
+    });
+    const update = mocks.memberUpdateMany.getMockImplementation();
+    mocks.memberUpdateMany.mockImplementation(async (...args: unknown[]) => {
+      const written = update ? await update(...(args as [never])) : { count: 1 };
+      firstRemovalDone = true;
+      return written;
+    });
+    mocks.getAccessAccount.mockResolvedValue({ ...BOB, verifiedPrimaryEmail: "bob@example.com", role: null, mcpAdmin: false });
+    mocks.eventFindUnique.mockImplementation(async ({ where }: { where: { id: string } }) => ({
+      id: where.id,
+      name: `Event ${where.id}`,
+      slug: where.id,
+    }));
+    const first = activeMembership("evt_a", "bob@example.com", null);
+    const second = activeMembership("evt_b", "bob@example.com", null);
+    mocks.listActiveAccessMemberships.mockResolvedValue([first, second]);
+
+    const result = await actions.deletePersonAccessAction({ userId: "user_bob", confirmed: true });
+
+    expect(result).toMatchObject({ success: true });
+    expect(removedIds()).toEqual([first.memberId]);
+    // Selection, the check after the account writes, then the second
+    // invitation's own check, run after the first removal had finished.
+    expect(ownerReads).toBe(3);
+    expect(lastReadSawRemoval).toBe(true);
+    expect(result.success && result.message).toMatch(
+      /Left in place: the Event evt_b role addressed to bob@example\.com, which more than one account has verified/
+    );
+  });
+
   it("leaves every unlinked invitation in place when the recheck can't be read", async () => {
     let ownerReads = 0;
     mocks.findUserIdsWithVerifiedEmail.mockImplementation(async () => {

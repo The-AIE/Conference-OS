@@ -657,7 +657,21 @@ export async function deletePersonAccessAction(input: {
   if (userId) await recheckInvitationOwner(userId, found);
 
   let removedRoles = 0;
-  for (const membership of targets) {
+  // Whether a removal ran since the address was last checked: each unlinked
+  // invitation after one is checked again on its own, since another account
+  // can verify the address while earlier removals run (CodeRabbit r4690444991).
+  let removalSinceCheck = false;
+  for (const selected of [...targets]) {
+    let membership = selected;
+    if (userId && membership.userId === null && removalSinceCheck) {
+      await recheckInvitationOwner(userId, found, [membership]);
+      removalSinceCheck = false;
+      const current = found.targets.find((target) => target.memberId === membership.memberId);
+      // Its address changed hands or couldn't be read: left in place, reported.
+      if (!current) continue;
+      membership = current;
+    }
+    removalSinceCheck = true;
     let result: Awaited<ReturnType<typeof removeEventTeamMember>>;
     try {
       // By row id: the role this delete selected, never another person's row
