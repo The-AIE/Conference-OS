@@ -317,13 +317,27 @@ describe("checkRegistryCompleteness", () => {
 
     const { inactiveWhen: _dropped, ...noMarker } = rep;
     expect(repProblems(schemaText, withRep(noMarker))).toEqual([
-      "EventSponsorRep.clerkUserId is a credential in a composite unique key but has no inactiveWhen; name the nullable field that marks an inactive row",
+      "EventSponsorRep.clerkUserId is a credential in a composite unique key but has no inactiveWhen; name the field that marks an inactive row",
     ]);
     expect(repProblems(schemaText, withRep({ ...rep, inactiveWhen: "deletedAt" }))).toEqual([
       "EventSponsorRep.clerkUserId inactiveWhen deletedAt is not a field of EventSponsorRep",
     ]);
     expect(repProblems(schemaText, withRep({ ...rep, inactiveWhen: "createdAt" }))).toEqual([
-      "EventSponsorRep.clerkUserId inactiveWhen createdAt must be a nullable scalar field",
+      "EventSponsorRep.clerkUserId inactiveWhen createdAt must be a nullable DateTime field (got DateTime)",
+    ]);
+    // Not a column at all (#357 r4691062847): a relation field, the Clerk-id
+    // column itself, a member of its unique key, a nullable non-timestamp.
+    expect(repProblems(schemaText, withRep({ ...rep, inactiveWhen: "eventSponsor" }))).toEqual([
+      "EventSponsorRep.clerkUserId inactiveWhen eventSponsor must be a nullable DateTime field (got EventSponsor)",
+    ]);
+    expect(repProblems(schemaText, withRep({ ...rep, inactiveWhen: "clerkUserId" }))).toEqual([
+      "EventSponsorRep.clerkUserId inactiveWhen clerkUserId is the Clerk-id field itself",
+    ]);
+    expect(repProblems(schemaText, withRep({ ...rep, inactiveWhen: "eventSponsorId" }))).toEqual([
+      "EventSponsorRep.clerkUserId inactiveWhen eventSponsorId is in a unique key with clerkUserId",
+    ]);
+    expect(repProblems(schemaText, withRep({ ...rep, inactiveWhen: "addedByUserId" }))).toEqual([
+      "EventSponsorRep.clerkUserId inactiveWhen addedByUserId must be a nullable DateTime field (got String?)",
     ]);
     expect(repProblems(schemaText, withRep({ ...rep, policy: "move" }))).toEqual([
       "EventSponsorRep.clerkUserId is part of a unique key but policy is move; expected unique-collapse, or credential with inactiveWhen for an access grant",
@@ -331,41 +345,43 @@ describe("checkRegistryCompleteness", () => {
     ]);
   });
 
-  it("records, as data, the rep row a lead assignment depends on, and checks the fields it names", () => {
-    // No merge planner exists yet, so this tests the registry contract the
-    // planner slice will read: an assignment counts only while a matching
-    // EventSponsorRep row is active, so a removed rep's leftover
-    // assignments don't block (#357 r4687942532). The planner slice must
-    // test its own behavior against this data.
-    const entry = ACCOUNT_REFERENCE_REGISTRY.find(
+  it("moves a lead assignment with the person, since the rep row, not the assignment, grants access (#357 r4691062043)", () => {
+    // A credential assignment could never fire its own block: the rep row
+    // behind it blocks first, and clearing that (removedAt) left the leads on
+    // a retired id. Moving it follows the person; the rep row stays the
+    // credential an owner re-grants.
+    const lead = ACCOUNT_REFERENCE_REGISTRY.find(
       (candidate) => candidate.model === "Lead" && candidate.field === "assignedToUserId",
     );
-    if (!entry) throw new Error("Lead.assignedToUserId row missing");
-    expect(entry.policy).toBe("credential");
-    expect(entry.activeWhile).toEqual({
-      model: "EventSponsorRep",
-      match: { clerkUserId: "assignedToUserId", eventSponsorId: "eventSponsorId" },
-      inactiveWhen: "removedAt",
-    });
+    const rep = ACCOUNT_REFERENCE_REGISTRY.find(
+      (candidate) => candidate.model === "EventSponsorRep" && candidate.field === "clerkUserId",
+    );
+    expect(lead?.policy).toBe("move");
+    expect(lead?.inactiveWhen).toBeUndefined();
+    expect(rep?.policy).toBe("credential");
     expect(checkRegistryCompleteness(schemaText).filter((problem) => problem.startsWith("Lead."))).toEqual([]);
+  });
 
-    const leadProblems = (activeWhile: NonNullable<AccountReferenceEntry["activeWhile"]>) =>
+  it("records a status-valued inactive marker as data, and checks it (#357 r4691063131)", () => {
+    const reviewer = ACCOUNT_REFERENCE_REGISTRY.find(
+      (candidate) => candidate.model === "CfpReviewer" && candidate.field === "clerkUserId",
+    );
+    if (!reviewer) throw new Error("CfpReviewer.clerkUserId row missing");
+    expect(reviewer.inactiveWhen).toEqual({ field: "status", equals: "REMOVED" });
+    const reviewerProblems = (inactiveWhen: NonNullable<AccountReferenceEntry["inactiveWhen"]>) =>
       checkRegistryCompleteness(
         schemaText,
-        ACCOUNT_REFERENCE_REGISTRY.map((candidate) => (candidate === entry ? { ...entry, activeWhile } : candidate)),
-      ).filter((problem) => problem.startsWith("Lead.assignedToUserId"));
-    const good = entry.activeWhile!;
-    expect(leadProblems({ ...good, model: "SponsorRep" })).toEqual([
-      "Lead.assignedToUserId activeWhile model SponsorRep does not exist",
+        ACCOUNT_REFERENCE_REGISTRY.map((candidate) => (candidate === reviewer ? { ...reviewer, inactiveWhen } : candidate)),
+      ).filter((problem) => problem.startsWith("CfpReviewer.clerkUserId"));
+    expect(reviewerProblems(reviewer.inactiveWhen!)).toEqual([]);
+    expect(reviewerProblems({ field: "state", equals: "REMOVED" })).toEqual([
+      "CfpReviewer.clerkUserId inactiveWhen state is not a field of CfpReviewer",
     ]);
-    expect(leadProblems({ ...good, match: { clerkUserId: "assignedToUserId", sponsorId: "eventSponsorId" } })).toEqual([
-      "Lead.assignedToUserId activeWhile.match sponsorId is not a field of EventSponsorRep",
+    expect(reviewerProblems({ field: "createdAt", equals: "REMOVED" })).toEqual([
+      "CfpReviewer.clerkUserId inactiveWhen createdAt must be a String field to compare with a value (got DateTime)",
     ]);
-    expect(leadProblems({ ...good, match: { eventSponsorId: "eventSponsorId" } })).toEqual([
-      "Lead.assignedToUserId activeWhile.match does not use assignedToUserId",
-    ]);
-    expect(leadProblems({ ...good, inactiveWhen: "createdAt" })).toEqual([
-      "Lead.assignedToUserId activeWhile.inactiveWhen createdAt must be a nullable scalar field",
+    expect(reviewerProblems({ field: "status", equals: " " })).toEqual([
+      "CfpReviewer.clerkUserId inactiveWhen status needs a non-empty value",
     ]);
   });
 
@@ -404,7 +420,7 @@ describe("checkRegistryCompleteness", () => {
       ["Sponsor", "clerkUserId", "credential"],
       ["PartnerOnboardingInvite", "clerkUserId", "credential"],
       ["EventSponsorRep", "clerkUserId", "credential"],
-      ["Lead", "assignedToUserId", "credential"],
+      ["Lead", "assignedToUserId", "move"],
       // One scan, one answer: both columns name the scanner and move (#357 r4687943493).
       ["Lead", "capturedByUserId", "move"],
       ["BadgeScanDisclosure", "scannerClerkUserId", "move"],

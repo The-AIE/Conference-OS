@@ -160,13 +160,20 @@ const SQL = MIGRATION.split("\n")
   .join("\n")
   .replace(/\s+/g, " ");
 
-function foreignKey(table: string, column: string): string {
+/**
+ * "<target> <ON DELETE>" for the foreign key from `columns` of `table`.
+ * `targets` defaults to the target's id; a composite key names both lists.
+ */
+function foreignKey(table: string, columns: string | string[], targets: string[] = ["id"]): string {
+  const list = (names: string[]) => names.map((name) => `"${name}"`).join(", ");
+  const from = list(typeof columns === "string" ? [columns] : columns);
+  const escape = (text: string) => text.replace(/[()]/g, "\\$&");
   const match = SQL.match(
     new RegExp(
-      `ALTER TABLE "${table}" ADD CONSTRAINT "[^"]+" FOREIGN KEY \\("${column}"\\) REFERENCES "([^"]+)"\\("id"\\) ON DELETE (CASCADE|SET NULL|RESTRICT|NO ACTION)`
+      `ALTER TABLE "${table}" ADD CONSTRAINT "[^"]+" FOREIGN KEY ${escape(`(${from})`)} REFERENCES "([^"]+)"${escape(`(${list(targets)})`)} ON DELETE (CASCADE|SET NULL|RESTRICT|NO ACTION)`
     )
   );
-  if (!match) throw new Error(`no foreign key for ${table}.${column}`);
+  if (!match) throw new Error(`no foreign key for ${table}.${from}`);
   return `${match[1]} ${match[2]}`;
 }
 
@@ -253,7 +260,9 @@ describe("badge scanning schema (#119, 2107-c1)", () => {
     );
     expect(fieldLine("EventSponsor", "reps")).toMatch(/@relation\("EventSponsorRepMembership"\)$/);
     expect(fieldLine("BadgeToken", "event")).toMatch(/onDelete: Cascade\)/);
-    expect(fieldLine("BadgeToken", "registration")).toMatch(/onDelete: Cascade\)/);
+    expect(fieldLine("BadgeToken", "registration")).toMatch(
+      /@relation\(fields: \[registrationId, eventId\], references: \[id, eventId\], onDelete: Cascade\)/
+    );
     expect(fieldLine("BadgeScanDisclosure", "event")).toMatch(/onDelete: Cascade\)/);
     expect(fieldLine("BadgeScanDisclosure", "scannedRegistration")).toMatch(/onDelete: SetNull\)/);
     // A snapshot, not a relation: it must survive the Sponsor row too.
@@ -296,7 +305,11 @@ describe("badge scanning schema (#119, 2107-c1)", () => {
 
   it("carries the same referential actions into the migration's foreign keys", () => {
     expect(foreignKey("BadgeToken", "eventId")).toBe("Event CASCADE");
-    expect(foreignKey("BadgeToken", "registrationId")).toBe("Registration CASCADE");
+    // Same-event by foreign key (#357 r4691063812): the token's
+    // registration must belong to the token's event, and the single-column
+    // key it replaced is gone.
+    expect(foreignKey("BadgeToken", ["registrationId", "eventId"], ["id", "eventId"])).toBe("Registration CASCADE");
+    expect(() => foreignKey("BadgeToken", "registrationId")).toThrow("no foreign key");
     expect(foreignKey("BadgeToken", "replacedById")).toBe("BadgeToken SET NULL");
     expect(foreignKey("EventSponsorRep", "eventSponsorId")).toBe("EventSponsor CASCADE");
     expect(foreignKey("BadgeScanDisclosure", "eventId")).toBe("Event CASCADE");
@@ -309,6 +322,10 @@ describe("badge scanning schema (#119, 2107-c1)", () => {
 
   it("creates the unique indexes in the migration", () => {
     expect(SQL).toContain('CREATE UNIQUE INDEX "BadgeToken_jti_key" ON "BadgeToken"("jti");');
+    // The target of BadgeToken's same-event key; trivially unique (id is the
+    // primary key), so it can't fail on existing rows.
+    expect(block("model", "Registration")).toMatch(/^\s+@@unique\(\[id, eventId\]\)$/m);
+    expect(SQL).toContain('CREATE UNIQUE INDEX "Registration_id_eventId_key" ON "Registration"("id", "eventId");');
     expect(SQL).toContain(
       'CREATE UNIQUE INDEX "EventSponsorRep_eventSponsorId_clerkUserId_key" ON "EventSponsorRep"("eventSponsorId", "clerkUserId");'
     );

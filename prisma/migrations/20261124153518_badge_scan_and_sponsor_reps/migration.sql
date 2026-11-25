@@ -64,6 +64,12 @@ CREATE TABLE "BadgeScanDisclosure" (
 );
 
 -- CreateIndex
+-- The target of BadgeToken's same-event foreign key (#357 r4691063812). Built
+-- without CONCURRENTLY: it holds Registration writes only for the build, and
+-- (id, eventId) can't collide because id is the primary key.
+CREATE UNIQUE INDEX "Registration_id_eventId_key" ON "Registration"("id", "eventId");
+
+-- CreateIndex
 CREATE UNIQUE INDEX "BadgeToken_jti_key" ON "BadgeToken"("jti");
 
 -- CreateIndex
@@ -103,7 +109,7 @@ CREATE UNIQUE INDEX "Lead_registrationId_eventSponsorId_key" ON "Lead"("registra
 ALTER TABLE "Lead" ADD CONSTRAINT "Lead_registrationId_fkey" FOREIGN KEY ("registrationId") REFERENCES "Registration"("id") ON DELETE SET NULL ON UPDATE CASCADE;
 
 -- AddForeignKey
-ALTER TABLE "BadgeToken" ADD CONSTRAINT "BadgeToken_registrationId_fkey" FOREIGN KEY ("registrationId") REFERENCES "Registration"("id") ON DELETE CASCADE ON UPDATE CASCADE;
+ALTER TABLE "BadgeToken" ADD CONSTRAINT "BadgeToken_registrationId_eventId_fkey" FOREIGN KEY ("registrationId", "eventId") REFERENCES "Registration"("id", "eventId") ON DELETE CASCADE ON UPDATE CASCADE;
 
 -- AddForeignKey
 ALTER TABLE "BadgeToken" ADD CONSTRAINT "BadgeToken_replacedById_fkey" FOREIGN KEY ("replacedById") REFERENCES "BadgeToken"("id") ON DELETE SET NULL ON UPDATE CASCADE;

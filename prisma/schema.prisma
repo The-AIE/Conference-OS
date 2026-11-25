@@ -706,6 +706,9 @@ model Registration {
   @@index([eventbriteAttendeeId])
   @@index([eventbriteOrderId])
   @@index([registrationSource])
+  /// #119: target of BadgeToken's (registrationId, eventId) foreign key, so a
+  /// badge token can't name another event's registration.
+  @@unique([id, eventId])
 }
 
 model RegistrationQuestion {
@@ -5324,7 +5327,10 @@ model BadgeToken {
   eventId        String
   event          Event        @relation(fields: [eventId], references: [id], onDelete: Cascade)
   registrationId String
-  registration   Registration @relation(fields: [registrationId], references: [id], onDelete: Cascade)
+  /// Same-event by foreign key: (registrationId, eventId) must name a
+  /// registration of this event, so a verifier scoping by eventId can't
+  /// accept a token issued for another event's registration (#357 r4691063812).
+  registration   Registration @relation(fields: [registrationId, eventId], references: [id, eventId], onDelete: Cascade)
   jti            String       @unique
   /// Opaque signing-key version identifier.
   keyId          String
