@@ -90,6 +90,10 @@ export async function addCfpReviewer(
   emailSent?: boolean;
   emailSkipped?: boolean;
 }> {
+  const adminId = await requireAdmin().catch(() => null);
+  if (!adminId) {
+    return { success: false, error: 'Unauthorized' };
+  }
   try {
     const event = await resolveEventForAdmin(slug, eventId);
     if ('error' in event) {
@@ -219,6 +223,10 @@ export async function removeCfpReviewer(
   eventId: string,
   reviewerId: string
 ): Promise<{ success: boolean; error?: string }> {
+  const adminId = await requireAdmin().catch(() => null);
+  if (!adminId) {
+    return { success: false, error: 'Unauthorized' };
+  }
   try {
     const event = await resolveEventForAdmin(slug, eventId);
     if ('error' in event) {

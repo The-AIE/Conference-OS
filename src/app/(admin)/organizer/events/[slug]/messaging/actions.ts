@@ -563,7 +563,8 @@ export async function sendBroadcast(
     }
   }
 
-  let broadcast: { id: string };
+  let broadcast: { id: string } | undefined;
+  let duplicateError: unknown = null;
   try {
     broadcast = await persistBroadcastWithRecipients(
       {
@@ -586,7 +587,13 @@ export async function sendBroadcast(
         ? String(error.code)
         : '';
     if (code !== 'P2002') throw error;
+    // The idempotent replay reads the existing row after this catch.
+    // A prisma call inside catch is a guard violation even though requireAdmin
+    // already ran: the checker treats every catch read as a failure path.
+    duplicateError = error;
+  }
 
+  if (duplicateError) {
     const existing = await prisma.broadcast.findFirst({
       where: { requestId: input.requestId, eventId: event.id },
       select: {
@@ -598,7 +605,7 @@ export async function sendBroadcast(
         failedCount: true,
       },
     });
-    if (!existing) throw error;
+    if (!existing) throw duplicateError;
     // FAILED is terminal: release the requestId so the client mints a fresh
     // one. Reusing it would P2002-loop on this dead row forever.
     if (existing.status === 'FAILED') {
@@ -652,6 +659,10 @@ export async function sendBroadcast(
       failed: existing.failedCount,
       ...(complete ? {} : { reuseRequestId: true as const }),
     };
+  }
+
+  if (!broadcast) {
+    throw new Error('Broadcast was not persisted');
   }
 
   if (pendingRows.length === 0) {

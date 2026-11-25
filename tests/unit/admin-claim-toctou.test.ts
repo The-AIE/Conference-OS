@@ -106,6 +106,8 @@ describe("concurrent first-run admin claim (#506 TOCTOU)", () => {
 
 const mocks = vi.hoisted(() => ({
   auth: vi.fn(),
+  requireAuth: vi.fn(),
+  requireAuthorized: vi.fn(),
   getUserList: vi.fn(),
   getUser: vi.fn(),
   updateUserMetadata: vi.fn(),
@@ -119,6 +121,15 @@ const mocks = vi.hoisted(() => ({
 
 vi.mock("@clerk/nextjs/server", () => ({
   auth: mocks.auth,
+}));
+
+vi.mock("@/lib/auth", () => ({
+  requireAuth: mocks.requireAuth,
+  requireAdmin: vi.fn(),
+}));
+
+vi.mock("@/lib/authz", () => ({
+  requireAuthorized: mocks.requireAuthorized,
 }));
 
 vi.mock("@clerk/backend", () => ({
@@ -157,6 +168,8 @@ import { claimAdminRole, checkAdminExists } from "../../src/app/setup/actions";
 describe("claimAdminRole integrates atomic AdminClaim", () => {
   beforeEach(() => {
     vi.clearAllMocks();
+    mocks.requireAuth.mockResolvedValue("user_setup_1");
+    mocks.requireAuthorized.mockResolvedValue("user_setup_1");
     mocks.auth.mockResolvedValue({ userId: "user_setup_1" });
     mocks.getUserList.mockResolvedValue({ data: [] });
     mocks.getUser.mockResolvedValue({
@@ -250,6 +263,21 @@ describe("claimAdminRole integrates atomic AdminClaim", () => {
     });
     await expect(checkAdminExists()).resolves.toBe(true);
     expect(mocks.getUserList).not.toHaveBeenCalled();
+    expect(mocks.requireAuth.mock.invocationCallOrder[0]).toBeLessThan(
+      mocks.adminClaimFindUnique.mock.invocationCallOrder[0]!,
+    );
+  });
+
+  it("refuses checkAdminExists before the claim marker when sign-in fails", async () => {
+    mocks.requireAuth.mockRejectedValue(new Error("sign-in required"));
+    mocks.adminClaimFindUnique.mockResolvedValue({
+      claimedByClerkId: "user_setup_1",
+    });
+
+    await expect(checkAdminExists()).rejects.toThrow(/sign-in required/);
+    expect(mocks.adminClaimFindUnique).not.toHaveBeenCalled();
+    expect(mocks.getUserList).not.toHaveBeenCalled();
+    expect(mocks.requireAuthorized).not.toHaveBeenCalled();
   });
 
   it("concurrent claimAdminRole: only one of two users updates Clerk metadata", async () => {

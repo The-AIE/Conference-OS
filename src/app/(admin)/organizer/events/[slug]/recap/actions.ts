@@ -44,6 +44,7 @@ export async function generateSessionRecaps(
   eventSlug: string,
   sessionIds?: string[]
 ): Promise<GenerateRecapsResult> {
+  await requireAdmin();
   const event = await loadOwnedEvent(eventSlug);
 
   const sessions = await prisma.session.findMany({
@@ -147,6 +148,7 @@ export async function updateSessionRecap(
   sessionId: string,
   input: UpdateSessionRecapInput
 ): Promise<{ success: true; violations: string[] }> {
+  await requireAdmin();
   const event = await loadOwnedEvent(eventSlug);
 
   const session = await prisma.session.findFirst({
@@ -215,6 +217,7 @@ export async function exportRecapsForBeehiiv(
   eventSlug: string,
   options?: { includeDrafts?: boolean }
 ): Promise<{ filename: string; markdown: string }> {
+  await requireAdmin();
   const event = await loadOwnedEvent(eventSlug);
 
   const sessions = await prisma.session.findMany({

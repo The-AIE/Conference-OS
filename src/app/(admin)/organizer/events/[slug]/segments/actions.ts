@@ -130,6 +130,8 @@ export async function createSegmentAction(
   input: { name: string; definition: unknown }
 ): Promise<ActionResult> {
   try {
+    const access = await requireAdminOrDemoEvent(slug);
+    if (access.readOnly) return { success: false, readOnly: true };
     const blocked = await demoWriteRejection(slug);
     if (blocked) return blocked;
     const userId = await requireAdmin();
@@ -179,6 +181,8 @@ export async function updateSegmentAction(
   input: { name: string; definition: unknown }
 ): Promise<ActionResult> {
   try {
+    const access = await requireAdminOrDemoEvent(slug);
+    if (access.readOnly) return { success: false, readOnly: true };
     const blocked = await demoWriteRejection(slug);
     if (blocked) return blocked;
     await requireAdmin();
@@ -231,6 +235,8 @@ export async function deleteSegmentAction(
   segmentId: string
 ): Promise<ActionResult> {
   try {
+    const access = await requireAdminOrDemoEvent(slug);
+    if (access.readOnly) return { success: false, readOnly: true };
     const blocked = await demoWriteRejection(slug);
     if (blocked) return blocked;
     await requireAdmin();
@@ -268,6 +274,7 @@ export async function previewSegmentCountAction(
   definition: unknown
 ): Promise<ActionResult> {
   try {
+    await requireAdminOrDemoEvent(slug);
     await authorizeSegmentRead(slug);
     const event = await resolveEventBySlug(slug);
     if (!event || event.id !== eventId) {
@@ -302,6 +309,8 @@ export async function pushSegmentToCrmAction(
   options: { provider?: string } = {},
 ): Promise<PushSegmentToCrmActionResult> {
   try {
+    const access = await requireAdminOrDemoEvent(slug);
+    if (access.readOnly) return { success: false, readOnly: true };
     const blocked = await demoWriteRejection(slug);
     if (blocked) return blocked;
     await requireAdmin();
@@ -352,6 +361,7 @@ export async function querySegmentMatchesAction(
   page: number = 1
 ): Promise<SegmentMatchesResult> {
   try {
+    await requireAdminOrDemoEvent(slug);
     await authorizeSegmentRead(slug);
     const event = await resolveEventBySlug(slug);
     if (!event || event.id !== eventId) {

@@ -97,10 +97,25 @@ async function checkClerkAdminExists(
 /**
  * True when first-run setup is complete: either the DB claim marker exists
  * (#506 atomic gate) or a Clerk user already has role admin (legacy / UI).
+ * Internal callers (the setup gate itself) use this. The exported action
+ * below is the public server action and must not call itself.
+ */
+async function adminExistsNow(excludeUserId?: string): Promise<boolean> {
+  if (await hasAdminClaimMarker()) return true;
+  return checkClerkAdminExists(excludeUserId);
+}
+
+/**
+ * Whether an admin already exists. Signed-in callers may ask during first
+ * run (no admin yet). After setup, only an organizer admin may ask.
+ * requireAuth is the straight-line allowlisted gate; assertFirstRunOrAdmin
+ * is the setup policy. Never requireSiteAdmin — no admin exists yet on the
+ * first-run path.
  */
 export async function checkAdminExists(): Promise<boolean> {
-  if (await hasAdminClaimMarker()) return true;
-  return checkClerkAdminExists();
+  await requireAuth();
+  await assertFirstRunOrAdmin();
+  return adminExistsNow();
 }
 
 /**
@@ -110,10 +125,8 @@ export async function checkAdminExists(): Promise<boolean> {
  */
 export async function hasAcceptedCurrentEula(): Promise<boolean> {
   // requireAuth is the straight-line allowlisted gate. The setup policy is
-  // assertFirstRunOrAdmin, shared with getFirstRunStatus: a signed-in caller
-  // while no admin exists, otherwise organizer:admin. That helper is not on
-  // the checker allowlist; listing it would also clear the other setup
-  // baseline rows, which this change does not cover.
+  // assertFirstRunOrAdmin: a signed-in caller while no admin exists,
+  // otherwise organizer:admin. That helper is not on the checker allowlist.
   await requireAuth();
   await assertFirstRunOrAdmin();
   return hasAcceptedEulaVersion(EULA_VERSION);
@@ -131,6 +144,10 @@ export async function hasAcceptedCurrentEula(): Promise<boolean> {
  * Never returns a partial report to unauthorized callers.
  */
 export async function getSetupHardeningReport(): Promise<HardeningReport> {
+  // requireAuth is the straight-line allowlisted gate. The setup policy is
+  // assertFirstRunOrAdmin: a signed-in caller while no admin exists,
+  // otherwise organizer:admin.
+  await requireAuth();
   await assertFirstRunOrAdmin();
   return runHardeningPass({
     applyFixes: false,
@@ -155,7 +172,7 @@ export async function getSetupHardeningReport(): Promise<HardeningReport> {
 async function assertFirstRunOrAdmin(): Promise<void> {
   const { userId } = await auth();
   if (userId) {
-    const adminExists = await checkAdminExists();
+    const adminExists = await adminExistsNow();
     if (!adminExists) {
       return;
     }
@@ -179,10 +196,13 @@ export interface FirstRunStatus {
 }
 
 export async function getFirstRunStatus(): Promise<FirstRunStatus> {
+  await requireAuth();
   await assertFirstRunOrAdmin();
 
   const [adminExists, organization, eventCount, firstEvent] = await Promise.all([
-    checkAdminExists(),
+    // The exported checkAdminExists action re-enters this same gate.
+    // The status read uses the internal helper so it does not recurse.
+    adminExistsNow(),
     prisma.organization.findFirst({
       select: { name: true, tagline: true, logoUrl: true },
     }),
@@ -432,6 +452,13 @@ export async function saveFirstRunFeatureFlags(
 export async function claimAdminRole(
   input: ClaimAdminRoleInput = {}
 ): Promise<{ success: true } | { success: false; error: string }> {
+  // requireAuth is the straight-line allowlisted gate. assertFirstRunOrAdmin
+  // is not used here: once a claim row exists that helper demands
+  // organizer:admin, which the losing racer is not, so they would never
+  // reach the atomic slot's "already taken" result. The slot is the
+  // one-winner control. Any signed-in caller may attempt the claim; the
+  // unique AdminClaim row refuses the rest before Clerk metadata is written.
+  await requireAuth();
   const { userId } = await auth();
   if (!userId) {
     return { success: false, error: "You must be signed in." };

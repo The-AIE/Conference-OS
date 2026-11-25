@@ -256,7 +256,11 @@ describe("setEventIntegrationEnabledAction", () => {
     );
 
     expect(result).toEqual({ success: true, enabled: true });
-    expect(mocks.requireAdmin).toHaveBeenCalledOnce();
+    // The export awaits requireAdmin, then resolveEventForAdmin awaits it again.
+    expect(mocks.requireAdmin).toHaveBeenCalledTimes(2);
+    expect(mocks.requireAdmin.mock.invocationCallOrder[0]).toBeLessThan(
+      mocks.eventFindUnique.mock.invocationCallOrder[0]!,
+    );
     expect(mocks.eventFindUnique).toHaveBeenCalledWith({
       where: { slug: "demo-event" },
       select: { id: true, slug: true },

@@ -75,19 +75,19 @@ export async function createProjectAction(
   input: ProjectFormInput
 ): Promise<ActionResult<{ id: string }>> {
   try {
-    const event = await resolveEventBySlug(slug);
-    if (!event || event.id !== eventId) {
-      return { success: false, error: 'Event not found' };
-    }
     // Event-scoped authorization (#972 round 3 review, HIGH finding): the
     // page already grants edit controls to event OWNER/ADMIN via
     // requireEventScopedPageAccess; every mutation action must accept the
     // same authority, not just site-global admins. requireEventMemberAction
     // treats a site-global admin as an implicit OWNER-equivalent allow (see
     // eventMemberAllows in src/lib/event-member.ts), so this is not a
-    // narrowing of who could act before.
-    const access = await requireEventMemberAction(event.id, 'tasks:manage');
+    // narrowing of who could act before. It runs before the slug lookup.
+    const access = await requireEventMemberAction(eventId, 'tasks:manage');
     if (!access) return { success: false, error: 'Not authorized for this event' };
+    const event = await resolveEventBySlug(slug);
+    if (!event || event.id !== eventId) {
+      return { success: false, error: 'Event not found' };
+    }
     const actorId = access.clerkUserId;
 
     const parsed = parseProjectInput(input);
@@ -128,16 +128,20 @@ export async function createProjectAction(
 
 export async function updateProjectAction(
   slug: string,
+  eventId: string,
   projectId: string,
   input: ProjectFormInput
 ): Promise<ActionResult> {
   try {
-    const event = await resolveEventBySlug(slug);
-    if (!event) return { success: false, error: 'Event not found' };
     // Event-scoped authorization (#972 round 3 review, HIGH finding) — see
-    // createProjectAction above for the full rationale.
-    const access = await requireEventMemberAction(event.id, 'tasks:manage');
+    // createProjectAction above for the full rationale. Membership is checked
+    // before the slug lookup.
+    const access = await requireEventMemberAction(eventId, 'tasks:manage');
     if (!access) return { success: false, error: 'Not authorized for this event' };
+    const event = await resolveEventBySlug(slug);
+    if (!event || event.id !== eventId) {
+      return { success: false, error: 'Event not found' };
+    }
 
     const existing = await prisma.project.findFirst({
       where: { id: projectId, eventId: event.id },
@@ -173,16 +177,20 @@ export async function updateProjectAction(
  * has no hard-delete path, matching the schema's own `ProjectStatus` design. */
 export async function setProjectStatusAction(
   slug: string,
+  eventId: string,
   projectId: string,
   status: 'ACTIVE' | 'ARCHIVED'
 ): Promise<ActionResult> {
   try {
-    const event = await resolveEventBySlug(slug);
-    if (!event) return { success: false, error: 'Event not found' };
     // Event-scoped authorization (#972 round 3 review, HIGH finding) — see
-    // createProjectAction above for the full rationale.
-    const access = await requireEventMemberAction(event.id, 'tasks:manage');
+    // createProjectAction above for the full rationale. Membership is checked
+    // before the slug lookup.
+    const access = await requireEventMemberAction(eventId, 'tasks:manage');
     if (!access) return { success: false, error: 'Not authorized for this event' };
+    const event = await resolveEventBySlug(slug);
+    if (!event || event.id !== eventId) {
+      return { success: false, error: 'Event not found' };
+    }
 
     const result = await prisma.project.updateMany({
       where: { id: projectId, eventId: event.id },
@@ -213,14 +221,16 @@ export async function createTaskAction(
   input: TaskFormInput
 ): Promise<ActionResult<{ id: string }>> {
   try {
+    // Event-scoped authorization (#972 round 3 review, HIGH finding) — see
+    // createProjectAction above for the full rationale. The membership check
+    // uses the caller-supplied event id so it is the first await; the slug
+    // lookup below only confirms that id.
+    const access = await requireEventMemberAction(eventId, 'tasks:manage');
+    if (!access) return { success: false, error: 'Not authorized for this event' };
     const event = await resolveEventBySlug(slug);
     if (!event || event.id !== eventId) {
       return { success: false, error: 'Event not found' };
     }
-    // Event-scoped authorization (#972 round 3 review, HIGH finding) — see
-    // createProjectAction above for the full rationale.
-    const access = await requireEventMemberAction(event.id, 'tasks:manage');
-    if (!access) return { success: false, error: 'Not authorized for this event' };
     const actorId = access.clerkUserId;
 
     const project = await prisma.project.findFirst({
@@ -319,14 +329,16 @@ export async function updateTaskAction(
   input: TaskFormInput
 ): Promise<ActionResult> {
   try {
+    // Event-scoped authorization (#972 round 3 review, HIGH finding) — see
+    // createProjectAction above for the full rationale. The membership check
+    // uses the caller-supplied event id so it is the first await; the slug
+    // lookup below only confirms that id.
+    const access = await requireEventMemberAction(eventId, 'tasks:manage');
+    if (!access) return { success: false, error: 'Not authorized for this event' };
     const event = await resolveEventBySlug(slug);
     if (!event || event.id !== eventId) {
       return { success: false, error: 'Event not found' };
     }
-    // Event-scoped authorization (#972 round 3 review, HIGH finding) — see
-    // createProjectAction above for the full rationale.
-    const access = await requireEventMemberAction(event.id, 'tasks:manage');
-    if (!access) return { success: false, error: 'Not authorized for this event' };
     const actorId = access.clerkUserId;
 
     const existing = await prisma.projectTask.findFirst({
@@ -471,14 +483,16 @@ export async function deleteTaskAction(
   taskId: string
 ): Promise<ActionResult> {
   try {
+    // Event-scoped authorization (#972 round 3 review, HIGH finding) — see
+    // createProjectAction above for the full rationale. The membership check
+    // uses the caller-supplied event id so it is the first await; the slug
+    // lookup below only confirms that id.
+    const access = await requireEventMemberAction(eventId, 'tasks:manage');
+    if (!access) return { success: false, error: 'Not authorized for this event' };
     const event = await resolveEventBySlug(slug);
     if (!event || event.id !== eventId) {
       return { success: false, error: 'Event not found' };
     }
-    // Event-scoped authorization (#972 round 3 review, HIGH finding) — see
-    // createProjectAction above for the full rationale.
-    const access = await requireEventMemberAction(event.id, 'tasks:manage');
-    if (!access) return { success: false, error: 'Not authorized for this event' };
 
     // Read-then-delete inside ONE SERIALIZABLE transaction (round 2 review,
     // BLOCKER 1b): a plain pre-read + separate delete left a window where an
@@ -564,14 +578,16 @@ export async function moveTaskAction(
     if (!isProjectTaskStatus(destinationStatus)) {
       return { success: false, error: 'Invalid status' };
     }
+    // Event-scoped authorization (#972 round 3 review, HIGH finding) — see
+    // createProjectAction above for the full rationale. The membership check
+    // uses the caller-supplied event id so it is the first await; the slug
+    // lookup below only confirms that id.
+    const access = await requireEventMemberAction(eventId, 'tasks:manage');
+    if (!access) return { success: false, error: 'Not authorized for this event' };
     const event = await resolveEventBySlug(slug);
     if (!event || event.id !== eventId) {
       return { success: false, error: 'Event not found' };
     }
-    // Event-scoped authorization (#972 round 3 review, HIGH finding) — see
-    // createProjectAction above for the full rationale.
-    const access = await requireEventMemberAction(event.id, 'tasks:manage');
-    if (!access) return { success: false, error: 'Not authorized for this event' };
     const actorId = access.clerkUserId;
 
     const uniqueIds = new Set(orderedTaskIdsInDestinationColumn);
