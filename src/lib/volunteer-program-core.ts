@@ -730,16 +730,28 @@ function decideWaiver(
       current,
     );
   }
-  if (!submitted || submitted.accepted !== true) {
+  // A page loaded while the waiver was off submits no waiver. Return the
+  // approved public wording so that form can reveal the current controls.
+  // Unapproved snapshots already returned above and do not reach this.
+  if (!submitted) {
     return volunteerProgramFailure(
       "waiver_unchecked",
       "Accept the current waiver and type your name.",
+      current,
+    );
+  }
+  if (submitted.accepted !== true) {
+    return volunteerProgramFailure(
+      "waiver_unchecked",
+      "Accept the current waiver and type your name.",
+      submitted.version === undefined ? current : undefined,
     );
   }
   if (submitted.version === undefined) {
     return volunteerProgramFailure(
       "waiver_version_required",
       "Accept the current waiver version.",
+      current,
     );
   }
   if (submitted.typedName.trim().length < 1) {
