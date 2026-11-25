@@ -3,6 +3,8 @@
  * SPDX-License-Identifier: AGPL-3.0-or-later
  */
 import { prisma } from '@/lib/db';
+import { prospectusFor, renderWithheldProspectusHtml } from '@/lib/content-pack';
+import { loadContentPack } from '@/lib/content-pack-load';
 import { buildBenefitMatrix, renderProspectusPdf } from '@/lib/prospectus-pdf';
 import { publicContactEmail } from '@/lib/placeholder-contact';
 
@@ -52,9 +54,9 @@ export async function GET(
   context: { params: Promise<{ eventSlug: string }> }
 ) {
   const { eventSlug } = await context.params;
-  // Retire the public download, including requests using an old bookmark.
-  if (eventSlug === 'all-things-ai-2027') {
-    return new Response(`<!doctype html><html lang="en"><head><meta charset="utf-8"><meta name="viewport" content="width=device-width, initial-scale=1"><title>Sponsorship opportunities — All Things AI 2027</title></head><body><main><h1>Explore All Things AI 2027 sponsorships</h1><p>Our team shares package details directly.</p><p><a href="/events/all-things-ai-2027/sponsors/prospectus">View sponsorship opportunities</a></p><p><a href="mailto:sponsors@allthingsai.org">Contact the sponsorship team</a></p></main></body></html>`, {
+  const editorial = prospectusFor(loadContentPack(), eventSlug);
+  if (editorial?.pdf === 'withheld') {
+    return new Response(renderWithheldProspectusHtml(editorial, eventSlug), {
       status: 410,
       headers: {
         'Content-Type': 'text/html; charset=utf-8',

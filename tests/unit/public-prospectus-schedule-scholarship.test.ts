@@ -108,36 +108,30 @@ describe("public sponsorship prospectus", () => {
 });
 
 describe("schedule and scholarship pages", () => {
-  it("serves the withheld-terms event a 200 page without database terms and retires its PDF", async () => {
-    db.findUnique.mockResolvedValue({ id: "evt_withheld", name: "Withheld" });
-    db.findUnique.mockResolvedValueOnce({ id: "evt_withheld" });
+  it("uses the database prospectus for every slug when no content pack is configured", async () => {
+    db.findUnique.mockResolvedValue({
+      id: "evt_example",
+      name: "Example Conf",
+      supportEmail: null,
+      showProspectusAvailability: false,
+      sponsorTiers: [],
+      sponsorAddOns: [],
+    });
     const html = renderToStaticMarkup(
       await ProspectusPage({
         params: Promise.resolve({ eventSlug: "all-things-ai-2027" }),
       }),
     );
-    expect(html).toContain("Our team shares package details directly");
-    expect(html).not.toMatch(/\$\d/);
-    expect(db.findUnique).toHaveBeenCalledTimes(1);
-    expect(db.findUnique).toHaveBeenCalledWith({
-      where: { slug: "all-things-ai-2027" },
-      select: { id: true },
-    });
-
-    // A deleted or nonexistent event is a 404, not a 200.
-    db.findUnique.mockResolvedValueOnce(null);
-    await expect(
-      ProspectusPage({
-        params: Promise.resolve({ eventSlug: "all-things-ai-2027" }),
-      }),
-    ).rejects.toThrow("NOT_FOUND");
-    const callsBeforePdf = db.findUnique.mock.calls.length;
+    expect(html).toContain("Sponsorship Prospectus");
+    expect(html).toContain("The prospectus for this event is coming soon.");
+    expect(html).not.toContain("sponsors@allthingsai.org");
+    expect(html).not.toContain("All Things AI");
     const response = await GET(
       new Request("https://example.test/events/all-things-ai-2027/sponsors/prospectus/pdf"),
       { params: Promise.resolve({ eventSlug: "all-things-ai-2027" }) },
     );
-    expect(response.status).toBe(410);
-    expect(db.findUnique).toHaveBeenCalledTimes(callsBeforePdf);
+    expect(response.status).toBe(200);
+    expect(response.headers.get("Content-Type")).toBe("application/pdf");
   });
 
   it("offers the announcements link only for COMING_SOON and PUBLISHED", () => {

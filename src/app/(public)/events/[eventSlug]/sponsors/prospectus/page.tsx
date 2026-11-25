@@ -2,6 +2,7 @@
  * Copyright (c) 2026 Mark R. Hinkle
  * SPDX-License-Identifier: AGPL-3.0-or-later
  */
+import { PackProspectus } from "@/components/prospectus/pack-prospectus";
 import { prisma } from "@/lib/db";
 import { boothAvailability } from "@/lib/services/sponsorship-read";
 import {
@@ -10,6 +11,8 @@ import {
   MATRIX_EXCLUDED,
   MATRIX_INCLUDED,
 } from "@/lib/prospectus-pdf";
+import { prospectusFor } from "@/lib/content-pack";
+import { loadContentPack } from "@/lib/content-pack-load";
 import { publicContactEmail } from "@/lib/placeholder-contact";
 import { eventPageTitle } from "@/lib/page-title";
 import Link from "next/link";
@@ -22,11 +25,18 @@ export async function generateMetadata({
   params: Promise<{ eventSlug: string }>;
 }) {
   const { eventSlug } = await params;
+  const editorial = prospectusFor(loadContentPack(), eventSlug);
   const event = await prisma.event.findUnique({
     where: { slug: eventSlug },
     select: { name: true },
   });
   if (!event) return { title: "Event Not Found" };
+  if (editorial) {
+    return {
+      title: eventPageTitle(editorial.title, event.name),
+      description: editorial.lede,
+    };
+  }
   return {
     title: eventPageTitle("Sponsorship Prospectus", event.name),
     description: `Sponsorship levels, benefits, and add-ons for ${event.name}`,
@@ -56,31 +66,14 @@ export default async function ProspectusPage({
   params: Promise<{ eventSlug: string }>;
 }) {
   const { eventSlug } = await params;
-  // Commercial terms for this event are shared directly, never published from
-  // the database. Keep it withheld until its data moves out of this install.
-  if (eventSlug === "all-things-ai-2027") {
-    const withheldEvent = await prisma.event.findUnique({
+  const editorial = prospectusFor(loadContentPack(), eventSlug);
+  if (editorial) {
+    const published = await prisma.event.findUnique({
       where: { slug: eventSlug },
       select: { id: true },
     });
-    if (!withheldEvent) notFound();
-    return (
-      <main className="mx-auto max-w-2xl px-4 py-16 text-center">
-        <h1 className="text-2xl font-bold md:text-3xl">Sponsorship opportunities</h1>
-        <p className="mt-4 text-muted-foreground">
-          Our team shares package details directly. Get in touch to hear what
-          fits.
-        </p>
-        <p className="mt-6">
-          <Link
-            href={`/events/${eventSlug}/sponsors`}
-            className="text-primary hover:underline"
-          >
-            Back to sponsors
-          </Link>
-        </p>
-      </main>
-    );
+    if (!published) notFound();
+    return <PackProspectus prospectus={editorial} eventSlug={eventSlug} />;
   }
   const event = await prisma.event.findUnique({
     where: { slug: eventSlug },
