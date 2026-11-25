@@ -778,6 +778,49 @@ describe("ordering and later choices (CodeRabbit review 6051129517)", () => {
       sourceIp: null,
     });
 
+  it("doesn't record the form's sponsor-sharing grant over a refusal saved after the submit (r4697804096)", async () => {
+    // Ada ticked "share" with badge scans off. A refusal from another form
+    // lands after the submit reference was read, before capture's grant.
+    const reference = new Date("2026-11-24T18:00:00.000Z");
+    const refusal = (at: Date) => ({
+      ...ACTIVE_GRANT,
+      id: `sharing_${at.getTime()}`,
+      purpose: "sponsor_data_sharing",
+      granted: false,
+      grantedAt: null,
+      createdAt: at,
+      withdrawnAt: null,
+      scope: null,
+    });
+    const sharingGrants = () =>
+      mocks.consentCreate.mock.calls
+        .map((call) => call[0].data)
+        .filter((data: Record<string, unknown>) => data.purpose === "sponsor_data_sharing" && data.granted === true);
+    const grantCapture = () =>
+      captureSponsorConsentAfterRegistration({
+        eventId: "evt_1",
+        eventName: "Example",
+        attendeeEmail: "ada@example.com",
+        clerkUserId: "user_ada",
+        sponsorDataSharingConsent: true,
+        badgeScanOptOut: true,
+        registrationId: "reg_1",
+        submittedAt: reference,
+        choicesBefore: { badgeScan: null, sponsorSharing: reference },
+        sourceIp: null,
+      });
+
+    mocks.consentFindMany.mockResolvedValue([refusal(new Date(reference.getTime() + 1))]);
+    await grantCapture();
+    expect(sharingGrants()).toEqual([]);
+
+    // A refusal at or before the reference is what the form answered over.
+    mocks.consentCreate.mockClear();
+    mocks.consentFindMany.mockResolvedValue([refusal(reference)]);
+    await grantCapture();
+    expect(sharingGrants()).toEqual([expect.objectContaining({ attendeeEmail: "ada@example.com" })]);
+  });
+
   it("doesn't record a registration's opt-out over a privacy-page choice saved after the submit (r4689764380)", async () => {
     // No badge-scan rows at the submit; a privacy-page "share" lands before
     // capture gets the lock.
@@ -895,6 +938,33 @@ describe("ordering and later choices (CodeRabbit review 6051129517)", () => {
     ).resolves.toBe("holder-changed");
 
     expect(mocks.consentCreate).not.toHaveBeenCalled();
+  });
+
+  it("records no deferred grant when a transfer commits between the retry's first read and its lock (r4697804109)", async () => {
+    mocks.registrationFindUnique.mockResolvedValue({
+      eventId: "evt_1", email: "ada@example.com", clerkUserId: "user_ada", transferredAt: null, event: { name: "Example" },
+    });
+    // Under the lock, FOR SHARE: the badge now belongs to Grace.
+    mocks.queryRaw.mockImplementation(async () => {
+      mocks.calls.push("read registration");
+      return [{ eventId: "evt_1", email: "grace@example.com", transferredAt: new Date("2026-11-24T19:00:00Z") }];
+    });
+    mocks.consentFindMany.mockResolvedValue([]);
+
+    await expect(
+      recordLostSponsorGrant({
+        registrationId: "reg_1",
+        eventId: "evt_1",
+        requestedAt: "2026-11-24T18:00:00.000Z",
+        holderDigest: badgeScanOptOutHolderDigest("reg_1", "ada@example.com"),
+        grantSponsorSharing: { sponsorTierIds: "all" as const, sharingBefore: "2026-11-24T18:00:00.000Z" },
+      })
+    ).resolves.toBe("holder-changed");
+
+    expect(mocks.consentCreate).not.toHaveBeenCalled();
+    // The holder was read after the attendee's lock was taken.
+    expect(mocks.calls.indexOf("lock")).toBeGreaterThanOrEqual(0);
+    expect(mocks.calls.indexOf("lock")).toBeLessThan(mocks.calls.indexOf("read registration"));
   });
 
   it("stamps a new choice after the attendee's latest one, even when this clock is behind or ties (r4689764374)", async () => {

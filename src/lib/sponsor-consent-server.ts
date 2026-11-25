@@ -154,7 +154,9 @@ async function captureSponsorSharingAfterRegistration(
         log.error('Sponsor consent grant not recorded: the badge-scan opt-out beside it was lost');
         return;
       }
-      await recordSponsorGrantUnlessWithdrawn(input, record);
+      // Bounded by the submit-time reference when there is one: a
+      // sponsor-sharing answer saved after it stands (r4697804096).
+      await recordSponsorGrantUnlessWithdrawn(input, record, input.choicesBefore?.sponsorSharing);
       return;
     }
     await recordRegistrationRefusal(input, record);
@@ -473,12 +475,15 @@ async function recordSponsorGrantUnlessWithdrawn(
   input: Pick<CaptureRegistrationConsentInput, 'eventId' | 'attendeeEmail' | 'clerkUserId'>,
   record: Parameters<typeof recordSponsorDataSharingConsent>[1],
   /**
-   * For a deferred grant: the reference it must be newer than. Any
+   * The submit-time reference the grant must be newer than: any
    * sponsor-sharing answer stamped after it stands, checked under the lock.
-   * Undefined for a grant made now.
+   * Null means none was on record at the submit. Undefined when no reference
+   * was read (r4697804096).
    */
-  answersAfter?: Date | null
-): Promise<'recorded' | 'withdrawn' | 'superseded'> {
+  answersAfter?: Date | null,
+  /** For a retry: why the badge's holder no longer allows the grant, read under the lock. */
+  holderUnderLock?: (tx: Prisma.TransactionClient) => Promise<'registration-gone' | 'holder-changed' | null>
+): Promise<'recorded' | 'withdrawn' | 'superseded' | 'registration-gone' | 'holder-changed'> {
   // The sign-in check is a provider call, so it runs before the lock, and
   // only when a withdrawal is already on record. A withdrawal that first
   // appears inside the lock counts as unmatched.
@@ -487,6 +492,8 @@ async function recordSponsorGrantUnlessWithdrawn(
       ? await signInVerifiedEmail(input.clerkUserId, input.attendeeEmail)
       : false;
   const result = await withAttendeeConsentLock(input, async (tx) => {
+    const changed = holderUnderLock ? await holderUnderLock(tx) : null;
+    if (changed) return changed;
     const rows = await readSponsorConsentRows(tx, input);
     if (answersAfter !== undefined && sponsorSharingAnswerSince(rows, answersAfter)) return 'superseded' as const;
     if (!matchedSignIn && sponsorWithdrawalInForce(rows)) return 'withdrawn' as const;
@@ -496,7 +503,7 @@ async function recordSponsorGrantUnlessWithdrawn(
   if (result === 'withdrawn') {
     log.warn('Sponsor consent grant not recorded: an earlier withdrawal stands and the registration has no matched sign-in');
   } else if (result === 'superseded') {
-    log.warn('Deferred sponsor consent grant not recorded: a newer sponsor-sharing answer is on record');
+    log.warn('Sponsor consent grant not recorded: a newer sponsor-sharing answer is on record');
   }
   return result;
 }
@@ -695,22 +702,9 @@ export async function recordLostBadgeScanOptOut(
   await writeTurningSharingOff(
     attendee,
     async (db) => {
-      // Re-read the holder under the attendee's lock, FOR SHARE, as a badge
-      // scan does: a transfer that committed after the read above is seen,
-      // and one that starts now waits until this commits (CodeRabbit
-      // r4689764415).
-      const [holder] = await db.$queryRaw<
-        Array<{ eventId: string; email: string; transferredAt: Date | null }>
-      >`SELECT "eventId", "email", "transferredAt" FROM "Registration" WHERE "id" = ${job.registrationId} FOR SHARE`;
-      if (!holder || holder.eventId !== job.eventId) {
-        result = 'registration-gone';
-        return;
-      }
-      if (
-        !sameOptOutHolder(job, requestedAt, holder) ||
-        normalizeConsentEmail(holder.email) !== normalizeConsentEmail(registration.email)
-      ) {
-        result = 'holder-changed';
+      const changed = await retryHolderChangedUnderLock(db, job, requestedAt, registration);
+      if (changed) {
+        result = changed;
         return;
       }
       const bound = choiceBound(
@@ -771,6 +765,32 @@ async function loadRetryHolder(job: LostBadgeScanOptOut) {
 }
 
 /**
+ * The retry's holder, re-read under the attendee's lock FOR SHARE, as a badge
+ * scan does: a transfer that committed after loadRetryHolder's read is seen,
+ * and one that starts now waits until this commits (CodeRabbit r4689764415,
+ * r4697804109). Null while the badge still has the holder the job was queued
+ * for.
+ */
+async function retryHolderChangedUnderLock(
+  db: Prisma.TransactionClient | typeof prisma,
+  job: LostBadgeScanOptOut,
+  requestedAt: Date,
+  registration: { email: string }
+): Promise<'registration-gone' | 'holder-changed' | null> {
+  const [holder] = await db.$queryRaw<
+    Array<{ eventId: string; email: string; transferredAt: Date | null }>
+  >`SELECT "eventId", "email", "transferredAt" FROM "Registration" WHERE "id" = ${job.registrationId} FOR SHARE`;
+  if (!holder || holder.eventId !== job.eventId) return 'registration-gone';
+  if (
+    !sameOptOutHolder(job, requestedAt, holder) ||
+    normalizeConsentEmail(holder.email) !== normalizeConsentEmail(registration.email)
+  ) {
+    return 'holder-changed';
+  }
+  return null;
+}
+
+/**
  * Record the sponsor-sharing grant a registration made beside a badge-scan
  * opt-out that couldn't be written at the time. The retry job runs this
  * after the opt-out has landed, so the grant never leaves scans sharing
@@ -787,7 +807,7 @@ export async function recordLostSponsorGrant(job: LostBadgeScanOptOut): Promise<
   if (!job.grantSponsorSharing) return 'none';
   const loaded = await loadRetryHolder(job);
   if (typeof loaded === 'string') return loaded;
-  const { registration } = loaded;
+  const { registration, requestedAt } = loaded;
   const { sharingBefore } = job.grantSponsorSharing;
   return recordSponsorGrantUnlessWithdrawn(
     // No account for the sign-in override: a withdrawal in force stands.
@@ -807,7 +827,9 @@ export async function recordLostSponsorGrant(job: LostBadgeScanOptOut): Promise<
     },
     // A sponsor-sharing answer after the reference is newer than this grant;
     // with no reference, any one is (r4695585866).
-    typeof sharingBefore === 'string' ? new Date(sharingBefore) : null
+    typeof sharingBefore === 'string' ? new Date(sharingBefore) : null,
+    // The badge may have changed hands since loadRetryHolder read it.
+    (tx) => retryHolderChangedUnderLock(tx, job, requestedAt, registration)
   );
 }
 

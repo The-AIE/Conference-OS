@@ -944,28 +944,16 @@ export async function requestInvoiceRegistration(
 
     // #200: evidence on first create only (idempotent requestKey replay skips).
     if (createdFresh) {
-      // The invoice has committed, so a failed lookup here must not skip the
-      // capture: a replay with the same requestKey returns before reaching it
-      // (#329, CodeRabbit review 6051129517).
+      // The invoice has committed, and a replay with the same requestKey
+      // returns before reaching capture (#329, CodeRabbit review 6051129517).
+      // The account is the one this insert wrote, not a lookup that can fail
+      // after the commit (CodeRabbit r4697804083).
       const tierScope = await loadEventSponsorTierScope(input.eventId);
-      let reg: { clerkUserId: string | null } | null = null;
-      if (result.registrationId) {
-        try {
-          reg = await prisma.registration.findUnique({
-            where: { id: result.registrationId },
-            select: { clerkUserId: true },
-          });
-        } catch (lookupError) {
-          log.warn('Registration lookup for consent capture failed; capturing without an account', {
-            errorName: lookupError instanceof Error ? lookupError.name : 'unknown',
-          });
-        }
-      }
       await captureSponsorConsentAfterRegistration({
         eventId: input.eventId,
         eventName: await eventNameForConsent(input.eventId),
         attendeeEmail: email,
-        clerkUserId: reg?.clerkUserId,
+        clerkUserId: identity.clerkUserId,
         sponsorDataSharingConsent: input.sponsorDataSharingConsent === true,
         badgeScanOptOut: input.badgeScanOptOut,
         registrationId: result.registrationId ?? null,
@@ -979,7 +967,7 @@ export async function requestInvoiceRegistration(
         attendeeEmail: email,
         communityInviteConsent: input.communityInviteConsent === true,
         phone: smsPreferences.value.phone,
-        clerkUserId: reg?.clerkUserId,
+        clerkUserId: identity.clerkUserId,
       });
     }
 

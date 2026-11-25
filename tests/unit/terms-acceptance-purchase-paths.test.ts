@@ -154,6 +154,7 @@ vi.mock('../../src/app/(public)/events/[eventSlug]/register/inventory', () => ({
 import { requestInvoiceRegistration } from '../../src/app/(public)/events/[eventSlug]/register/actions';
 import { badgeScanReferenceAtSubmit, captureSponsorConsentAfterRegistration } from '@/lib/sponsor-consent-server';
 import { assertPublicActionRateLimit } from '@/lib/rate-limit';
+import { snapshotRegistrationIdentity } from '@/lib/person-avatar';
 import { createGroupOrder } from '../../src/app/(public)/events/[eventSlug]/register/group/actions';
 import { ALREADY_REGISTERED_MESSAGE } from '@/lib/registrations/existing';
 
@@ -373,6 +374,23 @@ describe('requestInvoiceRegistration termsAccepted gate (#20)', () => {
       } finally {
         mocks.registrationCreate.mockReset();
         vi.useRealTimers();
+      }
+    });
+
+    it('captures consent with the account the insert wrote, not a lookup after the commit (#329 r4697804083)', async () => {
+      storedRegistration('PENDING');
+      vi.mocked(snapshotRegistrationIdentity).mockReturnValueOnce({ clerkUserId: 'user_ada', avatarUrl: null });
+      // A read of the new registration after the commit would fail.
+      mocks.registrationFindUnique.mockRejectedValue(new Error('connection reset'));
+      try {
+        const result = await requestInvoiceRegistration({ ...INVOICE_INPUT, sponsorDataSharingConsent: true });
+
+        expect(result.data?.registrationId).toBe('reg-invoice-1');
+        const capture = vi.mocked(captureSponsorConsentAfterRegistration);
+        expect(capture).toHaveBeenCalledTimes(1);
+        expect(capture.mock.calls[0][0]).toMatchObject({ clerkUserId: 'user_ada', sponsorDataSharingConsent: true });
+      } finally {
+        mocks.registrationFindUnique.mockReset();
       }
     });
 
