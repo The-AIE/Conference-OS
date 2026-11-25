@@ -125,6 +125,8 @@ export type EventLandingSectionsProps = {
    * Empty / omitted → marquee section is not rendered (no placeholders).
    */
   attendeeOrganizations?: MarqueeEntry[];
+  /** Vector-mark size from site chrome. Omitted keeps the product tile. */
+  marqueeTile?: 'standard' | 'compact';
   /** Type-driven presentation (#117). */
   showScheduleCta?: boolean;
   emphasizeVenue?: boolean;
@@ -294,10 +296,12 @@ export function AttendeeOrganizationsMarquee({
   items,
   eventName,
   variant = 'orbit',
+  tile = 'standard',
 }: {
   items: MarqueeEntry[];
   eventName: string;
   variant?: 'orbit' | 'broadside';
+  tile?: 'standard' | 'compact';
 }) {
   if (!items || items.length === 0) return null;
   const isBroadside = variant === 'broadside';
@@ -321,7 +325,7 @@ export function AttendeeOrganizationsMarquee({
       >
         Organizations at {eventName}
       </p>
-      <CompanyMarquee items={items} variant={variant} tone="grayscale" />
+      <CompanyMarquee items={items} variant={variant} tone="grayscale" tile={tile} />
     </section>
   );
 }

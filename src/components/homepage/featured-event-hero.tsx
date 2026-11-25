@@ -279,7 +279,7 @@ export function renderFeaturedEventHero(
         <p className="mb-4 text-center text-xs uppercase tracking-widest text-white/55">
           Organizations at {ctx.featured.name}
         </p>
-        <CompanyMarquee items={ctx.attendeeOrganizations} tone="grayscale" />
+        <CompanyMarquee items={ctx.attendeeOrganizations} tone="grayscale" tile={ctx.marqueeTile ?? 'standard'} />
       </section>
     </>
   );
