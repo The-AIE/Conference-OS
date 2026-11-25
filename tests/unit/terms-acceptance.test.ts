@@ -746,7 +746,7 @@ describe('createRegistration termsAccepted gate (#20)', () => {
   });
 
   it('reads the badge-scan reference before writing anything and passes it to capture (#329 r4690143370)', async () => {
-    const reference = new Date('2026-11-20T00:00:00.000Z');
+    const reference = { badgeScan: new Date('2026-11-20T00:00:00.000Z'), sponsorSharing: null };
     vi.mocked(badgeScanReferenceAtSubmit).mockResolvedValue(reference);
 
     const result = await createRegistration({ ...BASE_INPUT, termsAccepted: true, badgeScanOptOut: true });

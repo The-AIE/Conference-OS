@@ -87,13 +87,14 @@ export type CaptureRegistrationConsentInput = {
    */
   submittedAt: Date;
   /**
-   * The attendee's latest badge-scan stamp, read when the form was submitted
-   * (badgeScanReferenceAtSubmit): null when they had none, undefined when it
-   * wasn't read. A choice stamped after it was made after the submit, since
-   * stamps only grow per attendee. Undefined means an opt-out is always
-   * recorded (#329 r4690143370).
+   * The attendee's latest badge-scan and sponsor-sharing stamps, read when
+   * the form was submitted (badgeScanReferenceAtSubmit); each null when they
+   * had none, the whole reference undefined when it wasn't read. A choice
+   * stamped after one was made after the submit, since stamps only grow per
+   * attendee. Undefined means an opt-out is always recorded (#329
+   * r4690143370), and a deferred grant yields to any sponsor-sharing answer.
    */
-  choicesBefore?: Date | null;
+  choicesBefore?: SubmitConsentReference;
   sourceIp?: string | null;
   sponsorTierIds?: string[] | 'all';
 };
@@ -186,7 +187,7 @@ async function captureBadgeScanChoiceAfterRegistration(
   // never against any instance's clock (CodeRabbit r4689992633,
   // r4690143370). With no reference, the opt-out is always recorded.
   const choicesBefore = input.choicesBefore;
-  const after = choiceBound(choicesBefore);
+  const after = choiceBound(choicesBefore?.badgeScan);
   const choice = {
     eventId: input.eventId,
     attendeeEmail: input.attendeeEmail,
@@ -254,15 +255,23 @@ async function captureBadgeScanChoiceAfterRegistration(
             holderDigest: badgeScanOptOutHolderDigest(input.registrationId, input.attendeeEmail),
             ...(choicesBefore === undefined
               ? {}
-              : { choicesBefore: choicesBefore ? choicesBefore.toISOString() : null }),
+              : { choicesBefore: choicesBefore.badgeScan ? choicesBefore.badgeScan.toISOString() : null }),
             // A grant made beside this opt-out waits for it: the retry
             // records the grant once the opt-out lands (r4691119680), unless
-            // a newer sponsor-sharing answer is on record by then.
+            // a sponsor-sharing answer stamped after the submit is on record
+            // by then. The reference is the one read at the submit, before
+            // any write was tried (Codex r4696104292).
             ...(input.sponsorDataSharingConsent === true
               ? {
                   grantSponsorSharing: {
                     sponsorTierIds: input.sponsorTierIds ?? 'all',
-                    ...(await sponsorSharingReference(input)),
+                    ...(choicesBefore === undefined
+                      ? {}
+                      : {
+                          sharingBefore: choicesBefore.sponsorSharing
+                            ? choicesBefore.sponsorSharing.toISOString()
+                            : null,
+                        }),
                   },
                 }
               : {}),
@@ -310,27 +319,6 @@ async function otherConsentHolder(
 }
 
 /** Whether `clerkUserId` has verified `email`. A failed check counts as no (fail closed). */
-/**
- * The deferred grant's reference: the attendee's latest sponsor-sharing
- * stamp now, before the grant is queued. A plain read: later answers are
- * stamped after every row it can see. Empty when the read fails, which makes
- * any sponsor-sharing row stand over the grant (r4695585866).
- */
-async function sponsorSharingReference(input: {
-  eventId: string;
-  attendeeEmail: string;
-}): Promise<{ sharingBefore?: string | null }> {
-  try {
-    const latest = await latestSponsorSharingTime(prisma, input.eventId, input.attendeeEmail);
-    return { sharingBefore: latest ? latest.toISOString() : null };
-  } catch (error) {
-    log.warn('Deferred sponsor grant: reference read failed; any sponsor-sharing answer will stand over it', {
-      errorName: error instanceof Error ? error.name : 'unknown',
-    });
-    return {};
-  }
-}
-
 async function signInVerifiedEmail(clerkUserId: string, email: string): Promise<boolean> {
   try {
     return (await findUserIdsWithVerifiedEmail(normalizeConsentEmail(email))).includes(clerkUserId);
@@ -395,11 +383,23 @@ function choiceBound(choicesBefore: Date | null | undefined): Date | null {
   return choicesBefore ?? new Date(0);
 }
 
+/** The attendee's latest consent stamps at the submit; see badgeScanReferenceAtSubmit. */
+export type SubmitConsentReference = {
+  /** Latest badge-scan stamp, or null when they had none. */
+  badgeScan: Date | null;
+  /** Latest sponsor-sharing stamp (grant, refusal or withdrawal), or null. */
+  sponsorSharing: Date | null;
+};
+
 /**
- * The attendee's latest badge-scan stamp, for a registration that opts out:
- * read when the form is submitted, before anything is written, and passed to
- * consent capture as choicesBefore. Undefined when there's no opt-out, no
- * event yet, or the read fails (capture then always records the opt-out).
+ * The attendee's latest badge-scan and sponsor-sharing stamps, for a
+ * registration that opts out: read when the form is submitted, before
+ * anything is written, and passed to consent capture as choicesBefore. A
+ * deferred sponsor-sharing grant is judged against the second, so an answer
+ * on another form made while this one's writes were failing still stands
+ * (Codex r4696104292). Undefined when there's no opt-out, no event yet, or
+ * the read fails (capture then always records the opt-out, and a deferred
+ * grant yields to any sponsor-sharing answer).
  *
  * Read under the attendee's key SHARED (as a booth scan holds it). Every
  * badge-scan choice is stamped and written under that key exclusive, so a
@@ -416,14 +416,17 @@ export async function badgeScanReferenceAtSubmit(input: {
   eventId: string | null | undefined;
   attendeeEmail: string;
   badgeScanOptOut?: boolean;
-}): Promise<Date | null | undefined> {
+}): Promise<SubmitConsentReference | undefined> {
   if (input.badgeScanOptOut !== true || !input.eventId) return undefined;
   const eventId = input.eventId;
   try {
     return await prisma.$transaction(
       async (tx) => {
         await lockSponsorConsentForDisclosure(tx, eventId, input.attendeeEmail);
-        return latestBadgeScanChoiceTime(tx, eventId, input.attendeeEmail);
+        return {
+          badgeScan: await latestBadgeScanChoiceTime(tx, eventId, input.attendeeEmail),
+          sponsorSharing: await latestSponsorSharingTime(tx, eventId, input.attendeeEmail),
+        };
       },
       { maxWait: 5_000, timeout: 10_000 }
     );
@@ -609,7 +612,7 @@ export type LostBadgeScanOptOut = {
   /**
    * The sponsor-sharing grant the same form made, recorded by the retry once
    * the opt-out has landed (#329 r4691119680). `sharingBefore` is the
-   * attendee's latest sponsor-sharing stamp when the job was queued (ISO), or
+   * attendee's latest sponsor-sharing stamp at the submit (ISO), or
    * null when they had none; any sponsor-sharing answer stamped after it is
    * newer than this grant and stands over it (r4695585866). Absent when it
    * couldn't be read: then any sponsor-sharing row stands over the grant.

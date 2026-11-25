@@ -30,6 +30,7 @@ import { notifySlackRegistrationConfirmed } from "@/lib/integrations/slack-notif
 import { notifyDiscordRegistrationConfirmed } from "@/lib/integrations/discord-notifications";
 import {
   badgeScanReferenceAtSubmit,
+  type SubmitConsentReference,
   captureSponsorConsentAfterRegistration,
   loadEventSponsorTierScope,
 } from "@/lib/sponsor-consent-server";
@@ -445,7 +446,7 @@ export async function claimGroupSeat(
   const submittedAt = new Date();
   const email =
     typeof input.email === "string" ? input.email.trim().toLowerCase() : "";
-  let choicesBefore: Date | null | undefined;
+  let choicesBefore: SubmitConsentReference | undefined;
   if (input.badgeScanOptOut === true && EMAIL.test(email)) {
     try {
       const seatEvent = await prisma.groupSeat.findUnique({

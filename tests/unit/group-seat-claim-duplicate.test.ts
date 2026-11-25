@@ -190,7 +190,7 @@ describe('claimGroupSeat duplicate registration guard (#2001)', () => {
   });
 
   it("reads an opt-out's badge-scan reference before the claim commits and passes it to capture (#329 r4690143370)", async () => {
-    const reference = new Date('2026-11-20T00:00:00.000Z');
+    const reference = { badgeScan: new Date('2026-11-20T00:00:00.000Z'), sponsorSharing: null };
     vi.mocked(badgeScanReferenceAtSubmit).mockResolvedValue(reference);
 
     const result = await claimGroupSeat('claim-token', { ...input, badgeScanOptOut: true });
