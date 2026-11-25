@@ -164,17 +164,22 @@ describe("one shared event-team write path", () => {
   });
 
   it("both surfaces pass the row id the page showed, so the exact row is removed", async () => {
+    // One call per surface, checked right after each, so a surface that
+    // returns before forwarding fails here (CodeRabbit r4696390832). The
+    // helper is mocked; its own row removal is tested in mcp-admin-users and
+    // the Users & roles suite.
     await removeTeamMemberAction("example-conf-2027", "evt_example", "Todd@example.com", "mem_todd");
+    expect(mocks.removeEventTeamMember).toHaveBeenCalledTimes(1);
+    expect(mocks.removeEventTeamMember.mock.calls[0][0]).toMatchObject({ eventId: "evt_example", memberId: "mem_todd" });
+
     await removeEventMembershipAction({
       eventId: "evt_example",
       email: "Todd@example.com",
       memberId: "mem_todd",
       confirmed: true,
     });
-
-    for (const [params] of mocks.removeEventTeamMember.mock.calls) {
-      expect(params).toMatchObject({ eventId: "evt_example", memberId: "mem_todd" });
-    }
+    expect(mocks.removeEventTeamMember).toHaveBeenCalledTimes(2);
+    expect(mocks.removeEventTeamMember.mock.calls[1][0]).toMatchObject({ eventId: "evt_example", memberId: "mem_todd" });
   });
 
   it("does not read or write when requireEventPermission denies addTeamMemberAction", async () => {

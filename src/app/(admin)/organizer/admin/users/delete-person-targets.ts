@@ -7,6 +7,7 @@ import { accessEmailKey, type AccessMembership } from "@/lib/access-directory";
 import { listActiveAccessMembershipsFor } from "@/lib/access-directory-server";
 import { findUserIdsWithVerifiedEmail } from "@/lib/identity/provider";
 import { normalizeEmailAddress } from "@/lib/identity/verified-emails";
+import { logError } from "@/lib/logger";
 import { getAccessAccount } from "@/lib/mcp-admin-users";
 
 export type DeleteMemberships = {
@@ -160,11 +161,96 @@ export async function recheckInvitationOwner(
   }
 }
 
+/**
+ * Whether the acting admin has verified any of these invitation addresses:
+ * they may have since the page loaded, which makes an invitation-only row
+ * their own, so Delete refuses it. An address nobody has verified stays
+ * removable. "unread" when an owner lookup fails, which Delete also refuses
+ * (CodeRabbit r4696390811).
+ */
+export async function addressesVerifiedBy(
+  actorId: string,
+  emailKeys: Iterable<string>
+): Promise<boolean | "unread"> {
+  try {
+    for (const key of emailKeys) {
+      if ((await findUserIdsWithVerifiedEmail(key)).includes(actorId)) return true;
+    }
+    return false;
+  } catch {
+    return "unread";
+  }
+}
+
+/**
+ * After Delete has gone through every selected role: the account's roles it
+ * hasn't handled that are still active and still this person's, read once
+ * more. That is a row now linked to the account (an invitation set aside for
+ * its address that they have linked since, or a role granted during the
+ * request), and an unlinked invitation at the primary address the account
+ * has verified by now when it is the one account that verified it, including
+ * an address that changed during the request (CodeRabbit r4696390820, review
+ * 6059547773). Each joins `found.targets` (and leaves the reported lists) and
+ * is returned for Delete to remove under the same guards. An invitation at
+ * that address that isn't this account's alone is reported instead. Null
+ * when a read fails: nothing is added, and Delete's message says it couldn't
+ * check.
+ */
+export async function lateDeleteTargets(
+  userId: string,
+  found: DeleteMemberships,
+  handled: readonly AccessMembership[]
+): Promise<AccessMembership[] | null> {
+  let email: string | null;
+  let owner: EmailOwnership["owner"];
+  let rows: AccessMembership[];
+  try {
+    ({ email, owner } = await verifiedEmailOwnership(userId));
+    rows = await listActiveAccessMembershipsFor({ userId, emails: email ? [email] : [] });
+  } catch (error) {
+    logError("Users & roles delete final read failed", error, { scope: "users-and-roles" });
+    return null;
+  }
+  const seen = new Set(handled.map((membership) => membership.memberId));
+  const reportedIn = (list: AccessMembership[], memberId: string) =>
+    list.some((membership) => membership.memberId === memberId);
+  const unreport = (memberId: string) => {
+    for (const list of [found.sharedEmail, found.unconfirmedEmail, found.linkedElsewhere]) {
+      const index = list.findIndex((membership) => membership.memberId === memberId);
+      if (index >= 0) list.splice(index, 1);
+    }
+  };
+  const late: AccessMembership[] = [];
+  for (const row of rows) {
+    if (seen.has(row.memberId)) continue;
+    const atAddress = email !== null && accessEmailKey(row.email) === email;
+    if (row.userId === userId || (row.userId === null && atAddress && owner === "only")) {
+      unreport(row.memberId);
+      late.push(row);
+      continue;
+    }
+    if (!atAddress) continue;
+    const alreadyReported = [found.sharedEmail, found.unconfirmedEmail, found.linkedElsewhere].some((list) =>
+      reportedIn(list, row.memberId)
+    );
+    if (alreadyReported) continue;
+    if (row.userId !== null) found.linkedElsewhere.push(row);
+    else (owner === "shared" ? found.sharedEmail : found.unconfirmedEmail).push(row);
+  }
+  found.targets.push(...late);
+  return late;
+}
+
 /** " Left in place: …" for the roles Delete reported rather than removed, or "". */
 export function leftInPlaceNote(
   { linkedElsewhere, sharedEmail, unconfirmedEmail }: DeleteMemberships,
-  who = "this person"
+  who = "this person",
+  /** Delete's final read for roles still theirs failed (lateDeleteTargets). */
+  finalReadFailed = false
 ): string {
+  const unchecked = finalReadFailed
+    ? ` Couldn't check for roles linked to ${who} during this deletion; check their access on the event Team pages.`
+    : "";
   const notes: string[] = [];
   const one = (list: AccessMembership[], single: string, many: string) => (list.length === 1 ? single : many);
   // One clause per address, so each role is listed beside its own address.
@@ -182,7 +268,7 @@ export function leftInPlaceNote(
   byAddress(linkedElsewhere, (group) => `${one(group, "is", "are")} linked to another account`);
   byAddress(sharedEmail, () => "more than one account has verified");
   byAddress(unconfirmedEmail, () => `Delete couldn't confirm still belongs to ${who}`);
-  if (notes.length === 0) return "";
+  if (notes.length === 0) return unchecked;
   const all = [...linkedElsewhere, ...sharedEmail, ...unconfirmedEmail];
-  return ` Left in place: ${notes.join("; ")}; remove ${one(all, "it", "them")} from the event's Team page if ${one(all, "it", "they")} should go.`;
+  return ` Left in place: ${notes.join("; ")}; remove ${one(all, "it", "them")} from the event's Team page if ${one(all, "it", "they")} should go.${unchecked}`;
 }

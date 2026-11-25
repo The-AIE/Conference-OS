@@ -46,7 +46,9 @@ import {
 import { SITE_ACCESS_SNAPSHOT_MAX_AGE_MS } from "@/lib/access-directory-snapshot";
 import { revokeSiteAdminSerialized } from "./site-admin-revocation";
 import {
+  addressesVerifiedBy,
   currentDeleteMemberships,
+  lateDeleteTargets,
   leftInPlaceNote,
   recheckInvitationOwner,
   type DeleteMemberships,
@@ -400,7 +402,8 @@ export async function setMcpAccessAction(input: {
   );
   afterWrite();
   if (!input.enabled && result.previousMcpAdmin === false) {
-    return { success: true, message: `MCP access was already off for ${who}.` };
+    // The state now: a grant landing before the clear is cleared too (r4696390795).
+    return { success: true, message: `MCP access is off for ${who}.` };
   }
   return {
     success: true,
@@ -572,6 +575,10 @@ export async function deletePersonAccessAction(input: {
   if (userId && actor.actorId === userId) {
     return failure("You can't delete your own access. Ask another site admin to do it.");
   }
+  // An invitation-only row can be the actor's own (CodeRabbit r4696390811).
+  const own = userId ? false : await addressesVerifiedBy(actor.actorId, invitationKeys);
+  if (own === "unread") return failure("Couldn't confirm whose invitations these are, so nothing was changed. Try again.");
+  if (own) return failure("You can't delete your own access. Ask another site admin to do it.");
 
   let account: AccessAccount | null = null;
   if (userId) {
@@ -685,7 +692,19 @@ export async function deletePersonAccessAction(input: {
   const selected = [...targets];
   const currentTarget = (membership: AccessMembership) =>
     found.targets.find((target) => target.memberId === membership.memberId);
-  for (const [index, chosen] of selected.entries()) {
+  // Once every selected role is done, one more read: roles still this
+  // person's join the list (CodeRabbit r4696390820, review 6059547773).
+  let swept = !userId;
+  let sweepFailed = false;
+  for (let index = 0; index < selected.length || !swept; index += 1) {
+    if (index === selected.length) {
+      swept = true;
+      const late = await lateDeleteTargets(userId as string, found, selected);
+      sweepFailed = late === null;
+      selected.push(...(late ?? []));
+      if (index === selected.length) break;
+    }
+    const chosen = selected[index];
     let membership = currentTarget(chosen);
     // Set aside by an earlier check: left in place, reported.
     if (!membership) continue;
@@ -751,7 +770,7 @@ export async function deletePersonAccessAction(input: {
   }
 
   afterWrite(touchedPaths);
-  const leftNote = leftInPlaceNote(found, who);
+  const leftNote = leftInPlaceNote(found, who, sweepFailed);
   if (done.length === 0) {
     // The MCP clear always writes, so don't claim the access was already off.
     const mcp = account ? " MCP access is off." : "";

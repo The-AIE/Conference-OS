@@ -99,7 +99,12 @@ email, search for the person and use **Make admin** on the right row.
   invitation to an address more than one account has verified, or one Delete
   couldn't confirm still belongs to them (it checks again before removing
   invitations, and again after each removal). An invitation they linked to their own account by signing in
-  while Delete ran is theirs, so it is removed either way. The message names
+  while Delete ran is theirs, so it is removed either way. When it has gone
+  through every role, Delete reads once more and removes any role still
+  linked to them, and any invitation at the verified address they have by
+  then (if theirs is the only account that has verified it), even if that
+  address changed while Delete ran. If that last read fails, the message
+  says so; check their access on the event Team pages. The message names
   each role left in place beside its address; remove it from
   the event's Team page if it should go. Delete is also the
   quickest way to clear an invitation sent to a mistyped email. If an invitee
@@ -107,7 +112,9 @@ email, search for the person and use **Make admin** on the right row.
   it is left in place and named in the message. Their sign-in account,
   registrations, and history are not deleted, and you can add access back
   later. The same rules as **Revoke** apply: you cannot delete yourself or the
-  last remaining site admin. If one part fails, nothing after it is changed,
+  last remaining site admin. That includes an invitation-only row at an address
+  you have verified on your own account: Delete refuses it, and refuses
+  when it can't check whose address it is. If one part fails, nothing after it is changed,
   the message says what was already removed (or that a removal couldn't be
   confirmed, so check their access or the event's Team page) and lists any
   roles it had already left in place, and the table updates to show what is

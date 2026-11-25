@@ -124,6 +124,11 @@ const SIDE_EFFECTS = [
   "setUserMcpAdmin",
   "setUserSiteAdmin",
   "searchAccessDirectory",
+  "listActiveAccessMemberships",
+  "listActiveAccessMembershipsFor",
+  "claimCreateMany",
+  "claimFindUnique",
+  "claimUpdateMany",
   "invalidateSiteAccessCache",
   "recordActivity",
   "revalidatePath",
@@ -1013,7 +1018,9 @@ describe("MCP access and audit durability", () => {
     const result = await actions.setMcpAccessAction({ userId: "user_ada", enabled: false });
 
     expect(result).toMatchObject({ success: true });
-    expect(result.success && result.message).toMatch(/already off/);
+    // The state now, not "already off": a grant landing between the read and
+    // the clear is cleared too (CodeRabbit r4696390795).
+    expect(result.success && result.message).toBe("MCP access is off for Ada.");
     // The clear is always written (a grant after the read is revoked by it),
     // so it is audited, with what the read showed (CodeRabbit r4683030614).
     expect(auditActions()).toEqual(["MCP_ADMIN_DISABLED"]);
@@ -1299,6 +1306,98 @@ describe("delete a person from Users & roles", () => {
       activeMembership("evt_example_conf", "jennifer@example.or", null).memberId,
     ]);
     expect(auditActions()).toEqual(["EVENT_MEMBER_REMOVED"]);
+  });
+
+  it("refuses an invitation-only row at an address the acting admin has verified, before anything else (r4696390811)", async () => {
+    // The admin verified admin.alt@example.com after the page loaded, so the
+    // invitation-only row shown for it is now their own.
+    const invitation = activeMembership("evt_example_conf", "admin.alt@example.com", null);
+    mocks.listActiveAccessMemberships.mockResolvedValue([invitation]);
+    mocks.findUserIdsWithVerifiedEmail.mockResolvedValue(["user_admin"]);
+
+    const result = await actions.deletePersonAccessAction({
+      userId: null,
+      emails: ["admin.alt@example.com"],
+      confirmed: true,
+    });
+
+    expect(result).toEqual({ success: false, error: "You can't delete your own access. Ask another site admin to do it." });
+    expect(mocks.findUserIdsWithVerifiedEmail).toHaveBeenCalledWith("admin.alt@example.com");
+    expect(mocks.listActiveAccessMembershipsFor).not.toHaveBeenCalled();
+    expect(removedIds()).toEqual([]);
+
+    // An owner lookup that fails refuses too (fail closed).
+    mocks.findUserIdsWithVerifiedEmail.mockRejectedValueOnce(new Error("clerk down"));
+    const unread = await actions.deletePersonAccessAction({
+      userId: null,
+      emails: ["admin.alt@example.com"],
+      confirmed: true,
+    });
+    expect(unread.success === false && unread.error).toMatch(/Couldn't confirm whose invitations these are/);
+    expect(removedIds()).toEqual([]);
+  });
+
+  it("removes a set-aside invitation Bob links while Delete runs, not reporting it as shared (r4696390820)", async () => {
+    // shared@example.com has two verified owners, so selection sets the
+    // invitation aside; Bob links it only after the first removal, past the
+    // check after the account writes.
+    mocks.getAccessAccount.mockResolvedValue({
+      ...BOB,
+      verifiedPrimaryEmail: "shared@example.com",
+      role: null,
+      mcpAdmin: false,
+    });
+    mocks.findUserIdsWithVerifiedEmail.mockResolvedValue(["user_bob", "user_twin"]);
+    mocks.eventFindUnique.mockImplementation(async ({ where }: { where: { id: string } }) => ({
+      id: where.id,
+      name: `Event ${where.id}`,
+      slug: where.id,
+    }));
+    const linked = activeMembership("evt_a", "bob@example.com", "user_bob");
+    const invitation = activeMembership("evt_b", "shared@example.com", null);
+    mocks.listActiveAccessMemberships.mockImplementation(async () =>
+      mocks.memberUpdateMany.mock.calls.length === 0
+        ? [linked, invitation]
+        : [{ ...invitation, userId: "user_bob" }]
+    );
+
+    const result = await actions.deletePersonAccessAction({ userId: "user_bob", confirmed: true });
+
+    expect(result).toMatchObject({ success: true });
+    expect(removedIds()).toEqual([linked.memberId, invitation.memberId]);
+    // Its write requires Bob's link, as a target's does.
+    expect(JSON.stringify(mocks.memberUpdateMany.mock.calls[1][0].where)).toContain('"userId":"user_bob"');
+    expect(result.success && result.message).toMatch(/2 event roles/);
+    expect(result.success && result.message).not.toMatch(/Left in place/);
+  });
+
+  it("removes an invitation at a primary address Bob verified during the request (review 6059547773)", async () => {
+    // No invitation at bob@example.com when Delete read it; by the end his
+    // primary address is bob.new@example.com, which only he has verified.
+    let accountReads = 0;
+    mocks.getAccessAccount.mockImplementation(async () => ({
+      ...BOB,
+      verifiedPrimaryEmail: accountReads++ < 2 ? "bob@example.com" : "bob.new@example.com",
+      role: null,
+      mcpAdmin: false,
+    }));
+    mocks.findUserIdsWithVerifiedEmail.mockResolvedValue(["user_bob"]);
+    mocks.eventFindUnique.mockImplementation(async ({ where }: { where: { id: string } }) => ({
+      id: where.id,
+      name: `Event ${where.id}`,
+      slug: where.id,
+    }));
+    const linked = activeMembership("evt_a", "bob@example.com", "user_bob");
+    const invitation = activeMembership("evt_b", "bob.new@example.com", null);
+    mocks.listActiveAccessMemberships.mockResolvedValue([linked, invitation]);
+
+    const result = await actions.deletePersonAccessAction({ userId: "user_bob", confirmed: true });
+
+    expect(result).toMatchObject({ success: true });
+    expect(removedIds()).toEqual([linked.memberId, invitation.memberId]);
+    // Removed only while still unlinked.
+    expect(JSON.stringify(mocks.memberUpdateMany.mock.calls[1][0].where)).toContain('"userId":null');
+    expect(result.success && result.message).toMatch(/2 event roles/);
   });
 
   it("removes the selected row by id, never another person's row whose email differs only in case", async () => {
@@ -1848,12 +1947,14 @@ describe("delete a person from Users & roles", () => {
     mcpWrite.resolve();
     const result = await pending;
 
-    expect(ownerReads).toBe(2);
+    // Selection, the check after the account writes, and Delete's final read
+    // for roles still Bob's (CodeRabbit r4696390820).
+    expect(ownerReads).toBe(3);
     expect(recheckSawWriteDone).toBe(true);
 
     expect(result).toMatchObject({ success: true });
     expect(removedIds()).toEqual([linked.memberId]);
-    expect(mocks.findUserIdsWithVerifiedEmail).toHaveBeenCalledTimes(2);
+    expect(mocks.findUserIdsWithVerifiedEmail).toHaveBeenCalledTimes(3);
     expect(result.success && result.message).toMatch(
       /Left in place: the Event evt_b role addressed to bob@example\.com, which more than one account has verified/
     );
@@ -1894,8 +1995,9 @@ describe("delete a person from Users & roles", () => {
     expect(result).toMatchObject({ success: true });
     expect(removedIds()).toEqual([first.memberId]);
     // Selection, the check after the account writes, then the second
-    // invitation's own check, run after the first removal had finished.
-    expect(ownerReads).toBe(3);
+    // invitation's own check, run after the first removal had finished, and
+    // the final read for roles still Bob's.
+    expect(ownerReads).toBe(4);
     expect(lastReadSawRemoval).toBe(true);
     expect(result.success && result.message).toMatch(
       /Left in place: the Event evt_b role addressed to bob@example\.com, which more than one account has verified/
@@ -1940,8 +2042,8 @@ describe("delete a person from Users & roles", () => {
       expect(result).toMatchObject({ success: true });
       expect(removedIds()).toEqual(invitations.map((invitation) => invitation.memberId));
       // Selection, the check after the account writes, then one before each
-      // of the second and third removals.
-      expect(mocks.findUserIdsWithVerifiedEmail).toHaveBeenCalledTimes(4);
+      // of the second and third removals, and the final read.
+      expect(mocks.findUserIdsWithVerifiedEmail).toHaveBeenCalledTimes(5);
     });
   });
 
@@ -2056,7 +2158,9 @@ describe("delete a person from Users & roles", () => {
     const result = await actions.deletePersonAccessAction({ userId: "user_bob", confirmed: true });
 
     expect(result).toMatchObject({ success: true });
-    expect(membershipReads).toBe(2);
+    // The final read for roles still Bob's fails the same way, and says so.
+    expect(membershipReads).toBe(3);
+    expect(result.success && result.message).toMatch(/Couldn't check for roles linked to Bob during this deletion/);
     expect(removedIds()).toEqual([]);
     expect(result.success && result.message).toMatch(
       /Left in place: the Event evt_b role addressed to bob@example\.com, which more than one account has verified/
