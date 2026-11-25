@@ -177,7 +177,7 @@ describe("withdrawSponsorDataSharingAction", () => {
     const result = await grantSponsorDataSharingAction("example");
 
     expect(result.success).toBe(false);
-    expect(result.error).toMatch(/under the email you signed in with/);
+    expect(result.error).toMatch(/under an email on your account/);
     expect(mocks.registrationFindFirst).not.toHaveBeenCalled();
     expect(mocks.txConsentCreate).not.toHaveBeenCalled();
   });
@@ -309,6 +309,51 @@ describe("withdrawSponsorDataSharingAction", () => {
     expect(JSON.stringify(where)).not.toMatch(/user_buyer|user_colleague/);
   });
 
+  it("finds a ticket under a secondary verified email on the account (r4691119003)", async () => {
+    // Ada's primary is ada@example.com; she registered as ada@work.example.
+    mocks.getCurrentUser.mockResolvedValue({
+      id: "user_ada",
+      email: "ada@example.com",
+      verifiedEmails: ["ada@example.com", "ada@work.example"],
+    });
+    mocks.registrationFindFirst.mockResolvedValue({
+      id: "reg_1",
+      email: "Ada@Work.example",
+      clerkUserId: "user_ada",
+      firstName: "Ada",
+      lastName: "Lovelace",
+    });
+
+    const result = await withdrawSponsorDataSharingAction("example");
+
+    expect(result.success).toBe(true);
+    const lookup = mocks.queryRaw.mock.calls[0];
+    expect(JSON.stringify(lookup)).toContain("ada@work.example");
+    const where = mocks.txConsentFindMany.mock.calls[0][0].where;
+    expect(where.OR).toEqual([{ attendeeEmail: "ada@work.example" }]);
+  });
+
+  it("still won't use a ticket under an address the account hasn't verified", async () => {
+    mocks.getCurrentUser.mockResolvedValue({
+      id: "user_ada",
+      email: "ada@example.com",
+      verifiedEmails: ["ada@example.com"],
+    });
+    // The id came back for ada@example.com, but the row now holds another address.
+    mocks.registrationFindFirst.mockResolvedValueOnce({
+      id: "reg_1",
+      email: "someone-else@example.com",
+      clerkUserId: "user_ada",
+      firstName: "Some",
+      lastName: "One",
+    });
+
+    const result = await withdrawSponsorDataSharingAction("example");
+
+    expect(result.success).toBe(false);
+    expect(mocks.transaction).not.toHaveBeenCalled();
+  });
+
   it("won't withdraw for a registration linked only to the account: a buyer can't act for a colleague", async () => {
     // Owner decision 2026-11-24 (#329 r4685401770): email only, both ways.
     mocks.queryRaw.mockResolvedValue([]);
@@ -316,7 +361,7 @@ describe("withdrawSponsorDataSharingAction", () => {
     const result = await withdrawSponsorDataSharingAction("example");
 
     expect(result.success).toBe(false);
-    expect(result.error).toMatch(/under the email you signed in with/);
+    expect(result.error).toMatch(/under an email on your account/);
     expect(mocks.registrationFindFirst).not.toHaveBeenCalled();
     expect(mocks.transaction).not.toHaveBeenCalled();
   });
@@ -378,7 +423,7 @@ describe("setBadgeScanSharingAction", () => {
     const result = await setBadgeScanSharingAction("example", false);
 
     expect(result.success).toBe(false);
-    expect(result.error).toMatch(/under the email you signed in with/);
+    expect(result.error).toMatch(/under an email on your account/);
     expect(mocks.registrationFindFirst).not.toHaveBeenCalled();
     expect(mocks.txConsentCreate).not.toHaveBeenCalled();
     expect(mocks.rootConsentCreate).not.toHaveBeenCalled();

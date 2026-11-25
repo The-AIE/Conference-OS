@@ -53,6 +53,7 @@ import {
 import { respondToDuplicateRegistration } from '@/lib/registrations/duplicate-response';
 import { headers } from 'next/headers';
 import { resolveConsentSourceIp } from '@/lib/sponsor-consent-server';
+import { eventNameForConsent } from '@/lib/consent-event-name';
 import {
   assertTermsAccepted,
   createTermsAcceptanceInTransaction,
@@ -223,23 +224,6 @@ function discountedPrice(
   // Single rounding authority for quote/charge/receipt (#1329). This is the
   // former inline body, verbatim, now shared via ticket-price.ts.
   return applyDiscountCents(price, discount);
-}
-
-/**
- * The event's name for consent wording, or generic wording if it can't be
- * read. Consent capture runs after the registration commits, so this lookup
- * must never throw past it (#329, CodeRabbit review 6051129517).
- */
-async function eventNameForConsent(eventId: string): Promise<string> {
-  try {
-    const event = await prisma.event.findUnique({ where: { id: eventId }, select: { name: true } });
-    return event?.name ?? 'this event';
-  } catch (error) {
-    log.warn('Event name lookup for consent capture failed; using generic wording', {
-      errorName: error instanceof Error ? error.name : 'unknown',
-    });
-    return 'this event';
-  }
 }
 
 export async function validateDiscountCode(

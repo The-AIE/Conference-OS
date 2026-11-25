@@ -72,9 +72,10 @@ all of that. Registering again with the box unchecked doesn't undo an earlier
 tries again in the background. To be sure, check the privacy page after you
 register and turn badge scans off there if they still show as on.
 
-The privacy page manages the registration under the email you sign in with,
-so sign in with the email on your ticket. A ticket someone else bought for you
-is managed by you, not by the buyer.
+The privacy page manages the registration under an email your account has
+verified (its main address or another one you've verified), so sign in with
+the account that has the email on your ticket. A ticket someone else bought
+for you is managed by you, not by the buyer.
 
 **Every sponsor, without a scan.** Separately, you can agree to let all of the
 event's sponsors receive those details without scanning your badge. This is

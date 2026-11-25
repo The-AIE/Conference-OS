@@ -41,6 +41,7 @@ import { nativePaidCheckoutBlockedReason } from "@/lib/external-ticket";
 import { assertNotDemoEvent, DemoModeMutationError } from "@/lib/demo-mode-guard";
 import { headers } from "next/headers";
 import { resolveConsentSourceIp } from "@/lib/sponsor-consent-server";
+import { eventNameForConsent } from "@/lib/consent-event-name";
 import {
   assertTermsAccepted,
   createManyTermsAcceptancesInTransaction,
@@ -541,20 +542,7 @@ export async function claimGroupSeat(
     });
 
     // #200: consent evidence after successful claim; never fails the seat.
-    // The claim has committed, so a failed name lookup must not skip the
-    // capture (#329, CodeRabbit review 6051129517).
-    let eventName = "this event";
-    try {
-      const eventForConsent = await prisma.event.findUnique({
-        where: { id: result.eventId },
-        select: { name: true },
-      });
-      eventName = eventForConsent?.name ?? eventName;
-    } catch (lookupError) {
-      log.warn("Event name lookup for consent capture failed; using generic wording", {
-        errorName: lookupError instanceof Error ? lookupError.name : "unknown",
-      });
-    }
+    const eventName = await eventNameForConsent(result.eventId);
     const tierScope = await loadEventSponsorTierScope(result.eventId);
     await captureSponsorConsentAfterRegistration({
       eventId: result.eventId,

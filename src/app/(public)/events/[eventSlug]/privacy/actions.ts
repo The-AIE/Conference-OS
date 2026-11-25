@@ -78,7 +78,7 @@ async function resolveSubjectForEvent(eventSlug: string) {
   if (!found) {
     return {
       error:
-        'No registration for this event under the email you signed in with. Sign in with the email you registered with, or register first.',
+        'No registration for this event under an email on your account. Sign in with the account that has the email you registered with, or register first.',
     };
   }
 

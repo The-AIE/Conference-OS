@@ -118,19 +118,6 @@ export function isActiveSponsorConsent(
 }
 
 /**
- * Among consent rows for one subject, pick the chronologically latest by
- * grantedAt then createdAt. Used to determine current state.
- */
-/**
- * The time stamped on a new consent row. Rows are ordered by it
- * (pickLatestConsentRow), so it is taken when the row is written, which in
- * every locked path is after the attendee's lock is held: the column default
- * would be the transaction's start, and a write that waited on the lock
- * would then look older than one written while it waited (Codex
- * r4686000825). Writers on different app instances still rely on their
- * clocks agreeing to within the time between two of one attendee's choices.
- */
-/**
  * The time for a new sponsor-sharing grant or withdrawal: now, or 1 ms after
  * the latest grant, refusal or withdrawal on this attendee's sponsor-sharing
  * rows when that is later. These writes hold the attendee's exclusive consent
@@ -149,11 +136,10 @@ export async function nextSponsorSharingTime(
       attendeeEmail: normalizeConsentEmail(attendeeEmail),
       purpose: SPONSOR_DATA_SHARING_PURPOSE,
     },
-  })) as Array<Partial<Pick<AttendeeConsentRow, 'purpose' | 'grantedAt' | 'createdAt' | 'withdrawnAt'>>>;
+  })) as Array<Partial<Pick<AttendeeConsentRow, 'grantedAt' | 'createdAt' | 'withdrawnAt'>>>;
   const latest = Math.max(
     0,
     ...rows
-      .filter((row) => row.purpose === undefined || row.purpose === SPONSOR_DATA_SHARING_PURPOSE)
       .flatMap((row) => [
         row.grantedAt?.getTime() ?? 0,
         row.createdAt?.getTime() ?? 0,
@@ -163,6 +149,15 @@ export async function nextSponsorSharingTime(
   return new Date(Math.max(Date.now(), latest + 1));
 }
 
+/**
+ * The time stamped on a new consent row. Rows are ordered by it
+ * (pickLatestConsentRow), so it is taken when the row is written, which in
+ * every locked path is after the attendee's lock is held: the column default
+ * would be the transaction's start, and a write that waited on the lock
+ * would then look older than one written while it waited (Codex
+ * r4686000825). Writers on different app instances still rely on their
+ * clocks agreeing to within the time between two of one attendee's choices.
+ */
 async function sponsorSharingRowTime(
   db: Pick<SponsorConsentDb, 'attendeeConsent'>,
   eventId: string,
@@ -172,6 +167,10 @@ async function sponsorSharingRowTime(
   return { grantedAt: at, createdAt: at };
 }
 
+/**
+ * Among consent rows for one subject, pick the chronologically latest by
+ * grantedAt then createdAt. Used to determine current state.
+ */
 export function pickLatestConsentRow<
   T extends { grantedAt: Date; createdAt?: Date },
 >(rows: T[]): T | null {
@@ -346,14 +345,6 @@ export function badgeScanChoiceSource(
 }
 
 /**
- * A new badge-scan row's time: now, or 1 ms after this attendee's latest
- * badge-scan row when that is later. Every badge-scan write holds the
- * attendee's exclusive consent lock, so these stamps strictly increase per
- * attendee even when app instances' clocks differ or two writes land in the
- * same millisecond, and the newest row is always the latest choice
- * (CodeRabbit r4689764374).
- */
-/**
  * The attendee's latest badge-scan stamp, or null when they have no
  * badge-scan row. Stamps only grow per attendee (nextBadgeScanChoiceTime), so
  * a row stamped after a value read here was written after the read, whatever
@@ -368,16 +359,22 @@ export async function latestBadgeScanChoiceTime(
     where: { eventId, attendeeEmail: normalizeConsentEmail(attendeeEmail), purpose: BADGE_SCAN_SHARING_PURPOSE },
     orderBy: { grantedAt: 'desc' },
     take: 1,
-  })) as Array<Partial<Pick<AttendeeConsentRow, 'purpose' | 'grantedAt' | 'createdAt'>>>;
+  })) as Array<Partial<Pick<AttendeeConsentRow, 'grantedAt' | 'createdAt'>>>;
   const latest = Math.max(
     0,
-    ...rows
-      .filter((row) => row.purpose === BADGE_SCAN_SHARING_PURPOSE)
-      .flatMap((row) => [row.grantedAt?.getTime() ?? 0, row.createdAt?.getTime() ?? 0])
+    ...rows.flatMap((row) => [row.grantedAt?.getTime() ?? 0, row.createdAt?.getTime() ?? 0])
   );
   return latest > 0 ? new Date(latest) : null;
 }
 
+/**
+ * A new badge-scan row's time: now, or 1 ms after this attendee's latest
+ * badge-scan row when that is later. Every badge-scan write holds the
+ * attendee's exclusive consent lock, so these stamps strictly increase per
+ * attendee even when app instances' clocks differ or two writes land in the
+ * same millisecond, and the newest row is always the latest choice
+ * (CodeRabbit r4689764374).
+ */
 async function nextBadgeScanChoiceTime(
   db: Pick<SponsorConsentDb, 'attendeeConsent'>,
   eventId: string,
@@ -390,8 +387,11 @@ async function nextBadgeScanChoiceTime(
 
 /**
  * Write one badge-scan choice row (append-only, like sponsor-sharing
- * evidence). Turning sharing off must run under
- * lockSponsorConsentForWithdrawal in the caller's transaction.
+ * evidence). Run it in the caller's transaction under the attendee's
+ * exclusive key (lockBadgeScanChoice, which every caller takes;
+ * lockSponsorConsentForWithdrawal takes it too): its stamp
+ * (nextBadgeScanChoiceTime) is ordered by that key, and a booth scan holds it
+ * shared while it decides.
  */
 export async function recordBadgeScanSharingChoice(
   db: Pick<SponsorConsentDb, 'attendeeConsent'>,

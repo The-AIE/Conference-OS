@@ -14,8 +14,10 @@
  * The step throws on a failed write, so Inngest retries it with backoff
  * until it lands. When retries run out, onFailure logs the
  * BADGE_SCAN_OPT_OUT_LOST code that operations alert on, so the opt-out can
- * be recorded by hand. The event carries ids and timestamps only; the job
- * reads the email from the registration.
+ * be recorded by hand. The event carries ids, timestamps and a digest of the
+ * holder's email only; the job reads the email from the registration. A
+ * sponsor-sharing grant made beside the opt-out is recorded in its own step
+ * once the opt-out has landed (#329 r4691119680).
  */
 
 import { inngest } from "@/inngest/client";
@@ -23,6 +25,7 @@ import { createLogger } from "@/lib/logger";
 import {
   BADGE_SCAN_OPT_OUT_RETRY_EVENT,
   recordLostBadgeScanOptOut,
+  recordLostSponsorGrant,
   type LostBadgeScanOptOut,
 } from "@/lib/sponsor-consent-server";
 
@@ -34,16 +37,22 @@ const BADGE_SCAN_OPT_OUT_RETRIES = 20;
 /** The job's payload, or null when an event doesn't carry one. */
 export function lostOptOutFromUnknown(data: unknown): LostBadgeScanOptOut | null {
   if (!data || typeof data !== "object") return null;
-  const { registrationId, eventId, requestedAt, choicesBefore } = data as Record<string, unknown>;
+  const { registrationId, eventId, requestedAt, choicesBefore, holderDigest, grantSponsorSharing } =
+    data as Record<string, unknown>;
   if (typeof registrationId !== "string" || !registrationId) return null;
   if (typeof eventId !== "string" || !eventId) return null;
   if (typeof requestedAt !== "string" || Number.isNaN(Date.parse(requestedAt))) return null;
   const job: LostBadgeScanOptOut = { registrationId, eventId, requestedAt };
+  if (typeof holderDigest === "string" && /^[0-9a-f]{64}$/.test(holderDigest)) job.holderDigest = holderDigest;
+  const tiers = (grantSponsorSharing as { sponsorTierIds?: unknown } | null | undefined)?.sponsorTierIds;
+  if (tiers === "all" || (Array.isArray(tiers) && tiers.every((tier) => typeof tier === "string"))) {
+    job.grantSponsorSharing = { sponsorTierIds: tiers as string[] | "all" };
+  }
   if (choicesBefore === null) return { ...job, choicesBefore: null };
   if (typeof choicesBefore === "string" && !Number.isNaN(Date.parse(choicesBefore))) {
     return { ...job, choicesBefore };
   }
-  // Absent or unreadable: the job falls back to requestedAt as its reference.
+  // Absent or unreadable: no reference, so the opt-out is always recorded.
   return job;
 }
 
@@ -68,6 +77,8 @@ export const badgeScanOptOutRetry = inngest.createFunction(
     const job = lostOptOutFromUnknown(event.data);
     if (!job) return { skipped: true as const, reason: "missing_fields" };
     const result = await step.run("record-opt-out", () => recordLostBadgeScanOptOut(job));
-    return { result };
+    if (!job.grantSponsorSharing || (result !== "recorded" && result !== "superseded")) return { result };
+    const grant = await step.run("record-sponsor-grant", () => recordLostSponsorGrant(job));
+    return { result, grant };
   }
 );

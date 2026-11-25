@@ -24,6 +24,19 @@ describe("badge-scan opt-out retry job (#329 r4683800289)", () => {
     expect(lostOptOutFromUnknown(base)).toEqual(base);
   });
 
+  it("keeps a valid holder digest and grant, and drops malformed ones (r4691120633, r4691119680)", () => {
+    const base = { registrationId: "reg_1", eventId: "evt_1", requestedAt: "2026-11-24T18:00:00.000Z" };
+    const digest = "a".repeat(64);
+    expect(
+      lostOptOutFromUnknown({ ...base, holderDigest: digest, grantSponsorSharing: { sponsorTierIds: ["tier_1"] } })
+    ).toEqual({ ...base, holderDigest: digest, grantSponsorSharing: { sponsorTierIds: ["tier_1"] } });
+    expect(lostOptOutFromUnknown({ ...base, grantSponsorSharing: { sponsorTierIds: "all" } })).toEqual({
+      ...base,
+      grantSponsorSharing: { sponsorTierIds: "all" },
+    });
+    expect(lostOptOutFromUnknown({ ...base, holderDigest: "not-hex", grantSponsorSharing: { sponsorTierIds: [7] } })).toEqual(base);
+  });
+
   it("accepts only a payload with a registration, an event and a valid request time", () => {
     const job = { registrationId: "reg_1", eventId: "evt_1", requestedAt: "2026-11-24T18:00:00.000Z" };
     expect(lostOptOutFromUnknown(job)).toEqual(job);
