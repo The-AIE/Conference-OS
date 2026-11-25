@@ -7,7 +7,7 @@
 import { revalidatePath } from 'next/cache';
 import type { Prisma } from '@prisma/client';
 import { z } from 'zod';
-import { getCurrentUser, isClerkConfigured } from '@/lib/auth';
+import { isClerkConfigured, requirePageActor } from '@/lib/auth';
 import { prisma } from '@/lib/db';
 import { isAllowedUploadThingUrl } from '@/lib/project-collab-core';
 
@@ -70,7 +70,7 @@ export async function updateSubmissionPhoto(
   }
   let user: { id?: string | null; email?: string | null } | null;
   try {
-    user = await getCurrentUser();
+    user = await requirePageActor('/speaker');
   } catch {
     return { ok: false, error: SIGN_IN_ERROR };
   }

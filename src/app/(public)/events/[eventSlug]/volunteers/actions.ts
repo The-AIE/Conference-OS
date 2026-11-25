@@ -31,6 +31,7 @@ interface SignupResult {
  * Public volunteer sign-up. Binds the need to the event resolved from
  * `eventSlug` so callers cannot write into another event's needs.
  */
+// server-action-guard: public — /events/[eventSlug]/volunteers signup calls assertPublicActionRateLimit public:volunteer-signup and assertNotBot
 export async function submitVolunteerSignup(
   eventSlug: string,
   input: VolunteerSignupInput

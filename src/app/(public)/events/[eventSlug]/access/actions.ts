@@ -41,6 +41,7 @@ function safeNextPath(eventSlug: string, raw: string | undefined): string {
  * Rate-limited; bcrypt compare is constant-time via bcryptjs.
  * Never returns or logs the password or stored hash.
  */
+// server-action-guard: public — /events/[eventSlug]/access checks the shared event password after checkEventAccessRateLimit
 export async function verifyEventAccessPasswordAction(input: {
   eventSlug: string;
   password: string;

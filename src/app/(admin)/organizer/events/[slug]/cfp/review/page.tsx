@@ -70,5 +70,11 @@ export default async function ReviewQueuePage({
     scores: s.scores.map((sc) => ({ ...sc, notes: sc.notes ?? undefined })),
   }));
 
-  return <ReviewQueueContent slug={slug} submissions={serializedSubmissions} />;
+  return (
+    <ReviewQueueContent
+      slug={slug}
+      eventId={event.id}
+      submissions={serializedSubmissions}
+    />
+  );
 }

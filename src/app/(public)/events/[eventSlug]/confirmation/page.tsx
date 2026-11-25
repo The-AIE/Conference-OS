@@ -424,6 +424,7 @@ export default async function ConfirmationPage({
         <ContactVerification
           eventSlug={eventSlug}
           registrationId={registration.id}
+          confirmationToken={capability ? token?.trim() ?? null : null}
           initial={{
             email: registration.email,
             phone: registration.phone,

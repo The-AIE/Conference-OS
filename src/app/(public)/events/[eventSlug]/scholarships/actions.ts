@@ -75,6 +75,7 @@ const scholarshipFormSchema = z.object({
 
 type ScholarshipFormData = z.infer<typeof scholarshipFormSchema>;
 
+// server-action-guard: public — public page /events/[eventSlug]/scholarships creates the caller's own application after assertPublicActionRateLimit('public:scholarship-submit') and assertNotBot
 export async function submitScholarshipApplication(
   eventSlug: string,
   data: ScholarshipFormData

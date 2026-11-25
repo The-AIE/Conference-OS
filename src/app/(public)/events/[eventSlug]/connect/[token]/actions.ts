@@ -30,6 +30,8 @@ export async function connectViaQrAction(input: {
   eventSlug: string;
   token: string;
 }): Promise<ConnectViaQrResult> {
+  const userId = await requireAuth(`/events/${input?.eventSlug ?? ''}/connect`);
+
   const rl = await assertPublicActionRateLimit(
     'public:connect-qr',
     'publicForm'
@@ -42,8 +44,6 @@ export async function connectViaQrAction(input: {
   if (!eventSlug || !token) {
     return { success: false, error: 'Invalid request' };
   }
-
-  const userId = await requireAuth();
 
   const event = await prisma.event.findUnique({
     where: { slug: eventSlug },
