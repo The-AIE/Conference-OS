@@ -159,7 +159,9 @@ describe('submitCfpProposal public success allowlist', () => {
 
     expect(result.success).toBe(true);
     expect(Object.keys(result).sort()).toEqual(['data', 'success']);
-    if (!result.success) return;
+    if (!result.success || result.data == null) {
+      throw new Error('expected the caller proposal payload');
+    }
     expect(Object.keys(result.data).sort()).toEqual(['message', 'submissionId']);
     expect(result.data).toEqual({
       submissionId: requestId,

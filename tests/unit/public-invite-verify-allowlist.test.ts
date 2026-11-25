@@ -166,10 +166,15 @@ const mocks = vi.hoisted(() => {
     bag,
     note,
     TicketInventoryError,
-    assertPublicActionRateLimit: vi.fn(async (bucket: string, preset: string) => {
-      order.push(`rl:${bucket}:${preset}`);
-      return { ok: true as const };
-    }),
+    assertPublicActionRateLimit: vi.fn(
+      async (
+        bucket: string,
+        preset: string
+      ): Promise<{ ok: true } | { ok: false; error: string }> => {
+        order.push(`rl:${bucket}:${preset}`);
+        return { ok: true };
+      }
+    ),
     assertNotBot: vi.fn(async () => {
       order.push('bot');
       return { ok: true as const };

@@ -589,7 +589,12 @@ describe('createGroupOrder allowlist', () => {
   });
 
   it('fresh order returns accessToken and invoiceToken and writes only that order', async () => {
-    const termsCreateMany = vi.fn(async () => ({ count: 2 }));
+    const termsCreateMany = vi.fn(
+      async (args: { data: Array<{ registrationId: string }> }) => {
+        void args;
+        return { count: 2 };
+      }
+    );
     mocks.ticketTypeFindFirst.mockResolvedValue({
       price: 0,
       name: 'Team pass',
@@ -654,9 +659,9 @@ describe('createGroupOrder allowlist', () => {
       expect(String(call[1].data.clerkUserId)).toMatch(/^group_go-1_/);
       expect(String(call[1].data.clerkUserId)).not.toContain('go-other');
     }
-    const rows = termsCreateMany.mock.calls[0][0].data as Array<{
-      registrationId: string;
-    }>;
+    const termsCall = termsCreateMany.mock.calls[0];
+    expect(termsCall).toBeDefined();
+    const rows = termsCall![0].data;
     expect(rows.map((row) => row.registrationId)).toEqual([
       'reg-group-1',
       'reg-group-2',
