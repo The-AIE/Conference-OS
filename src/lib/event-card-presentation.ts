@@ -89,13 +89,31 @@ export function eventCardHasReplays(input: {
 }
 
 /**
+ * Exact `data:image/<type>;base64,...` form the public banner route will
+ * serve. Other spellings (parameters, svg, non-images) stay as stored and
+ * are not rewritten onto that route, which would 404 them.
+ */
+export const CACHEABLE_EVENT_BANNER_DATA_URI =
+  /^data:(image\/(?:png|jpe?g|webp|gif|avif));base64,([A-Za-z0-9+/=\s]+)$/i;
+
+/**
  * #918 — homepage / directory cards render Event.bannerUrl as the per-event
  * feature image. Blank or whitespace-only values fall through to the
  * typographic placeholder in the card.
+ *
+ * A base64 banner would be inlined into the page HTML. When the event slug
+ * is known, point at the route that serves an allowlisted data URI as a
+ * cacheable image instead.
  */
 export function eventCardFeatureImageUrl(event: {
   bannerUrl?: string | null;
+  slug?: string | null;
 }): string | null {
   const url = event.bannerUrl?.trim();
-  return url ? url : null;
+  if (!url) return null;
+  const slug = event.slug?.trim();
+  if (slug && CACHEABLE_EVENT_BANNER_DATA_URI.test(url)) {
+    return `/api/events/${encodeURIComponent(slug)}/banner`;
+  }
+  return url;
 }

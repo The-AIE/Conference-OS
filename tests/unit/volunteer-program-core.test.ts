@@ -671,6 +671,180 @@ describe("application eligibility before any duplicate branch", () => {
     if (!decision.ok) return;
     expect(decision.value.acceptance).toBeNull();
   });
+
+  it("returns the approved public waiver when the submitted waiver is missing", () => {
+    const stored = program({ waiverRequired: true, currentWaiverVersionId: "waiver_1" });
+    const current = {
+      id: "waiver_1",
+      version: 2,
+      text: "Current server wording.",
+      approved: true,
+    };
+    const parsed = parsePublicVolunteerApplication(application());
+    expect(parsed.ok).toBe(true);
+    if (!parsed.ok) return;
+    const missing = evaluateVolunteerApplication({
+      program: stored,
+      waiver: current,
+      application: parsed.value,
+      now: NOW,
+    });
+    expect(missing).toEqual({
+      ok: false,
+      code: "waiver_unchecked",
+      message: "Accept the current waiver and type your name.",
+      waiver: { version: 2, text: "Current server wording." },
+    });
+    if (!missing.ok) {
+      expect(Object.keys(missing).sort()).toEqual(["code", "message", "ok", "waiver"]);
+      expect(Object.keys(missing.waiver ?? {}).sort()).toEqual(["text", "version"]);
+      expect(JSON.stringify(missing)).not.toMatch(/waiver_1|approved/);
+    }
+  });
+
+  it("returns the approved public waiver when an accepted submission has no version", () => {
+    const stored = program({ waiverRequired: true, currentWaiverVersionId: "waiver_1" });
+    const current = {
+      id: "waiver_1",
+      version: 2,
+      text: "Current server wording.",
+      approved: true,
+    };
+    const parsed = parsePublicVolunteerApplication(
+      application({ waiver: { accepted: true, typedName: "Ada Lovelace" } }),
+    );
+    expect(parsed.ok).toBe(true);
+    if (!parsed.ok) return;
+    const versionless = evaluateVolunteerApplication({
+      program: stored,
+      waiver: current,
+      application: parsed.value,
+      now: NOW,
+    });
+    expect(versionless).toEqual({
+      ok: false,
+      code: "waiver_version_required",
+      message: "Accept the current waiver version.",
+      waiver: { version: 2, text: "Current server wording." },
+    });
+    if (!versionless.ok) {
+      expect(Object.keys(versionless).sort()).toEqual(["code", "message", "ok", "waiver"]);
+      expect(Object.keys(versionless.waiver ?? {}).sort()).toEqual(["text", "version"]);
+      expect(JSON.stringify(versionless)).not.toMatch(/waiver_1|approved/);
+    }
+  });
+
+  it("returns the approved public waiver when an unchecked submission has no version", () => {
+    const stored = program({ waiverRequired: true, currentWaiverVersionId: "waiver_1" });
+    const current = {
+      id: "waiver_1",
+      version: 2,
+      text: "Current server wording.",
+      approved: true,
+    };
+    const parsed = parsePublicVolunteerApplication(
+      application({ waiver: { accepted: false, typedName: "" } }),
+    );
+    expect(parsed.ok).toBe(true);
+    if (!parsed.ok) return;
+    const unchecked = evaluateVolunteerApplication({
+      program: stored,
+      waiver: current,
+      application: parsed.value,
+      now: NOW,
+    });
+    expect(unchecked).toEqual({
+      ok: false,
+      code: "waiver_unchecked",
+      message: "Accept the current waiver and type your name.",
+      waiver: { version: 2, text: "Current server wording." },
+    });
+    if (!unchecked.ok) {
+      expect(Object.keys(unchecked).sort()).toEqual(["code", "message", "ok", "waiver"]);
+      expect(Object.keys(unchecked.waiver ?? {}).sort()).toEqual(["text", "version"]);
+      expect(JSON.stringify(unchecked)).not.toMatch(/waiver_1|approved/);
+    }
+  });
+
+  it("does not attach public wording on an explicit unchecked version, an unapproved snapshot, or a waiver-off success", () => {
+    const stored = program({ waiverRequired: true, currentWaiverVersionId: "waiver_1" });
+    const current = {
+      id: "waiver_1",
+      version: 2,
+      text: "Current server wording.",
+      approved: true,
+    };
+    const explicitParsed = parsePublicVolunteerApplication(
+      application({ waiver: { accepted: false, version: 2, typedName: "Ada Lovelace" } }),
+    );
+    expect(explicitParsed.ok).toBe(true);
+    if (!explicitParsed.ok) return;
+    const explicitUnchecked = evaluateVolunteerApplication({
+      program: stored,
+      waiver: current,
+      application: explicitParsed.value,
+      now: NOW,
+    });
+    expect(explicitUnchecked).toEqual({
+      ok: false,
+      code: "waiver_unchecked",
+      message: "Accept the current waiver and type your name.",
+    });
+
+    const bare = parsePublicVolunteerApplication(application());
+    expect(bare.ok).toBe(true);
+    if (!bare.ok) return;
+    const missingSnapshot = evaluateVolunteerApplication({
+      program: stored,
+      waiver: null,
+      application: bare.value,
+      now: NOW,
+    });
+    expect(missingSnapshot).toEqual({
+      ok: false,
+      code: "waiver_unapproved",
+      message:
+        "Volunteer interest cannot collect a waiver until the current wording is approved.",
+    });
+    const unapproved = evaluateVolunteerApplication({
+      program: stored,
+      waiver: { ...current, approved: false },
+      application: bare.value,
+      now: NOW,
+    });
+    expect(unapproved).toEqual({
+      ok: false,
+      code: "waiver_unapproved",
+      message:
+        "Volunteer interest cannot collect a waiver until the current wording is approved.",
+    });
+
+    const offParsed = parsePublicVolunteerApplication(
+      application({ waiver: { accepted: false, version: 1, typedName: "" } }),
+    );
+    expect(offParsed.ok).toBe(true);
+    if (!offParsed.ok) return;
+    const waiverOff = evaluateVolunteerApplication({
+      program: program(),
+      waiver: current,
+      application: offParsed.value,
+      now: NOW,
+    });
+    expect(waiverOff).toEqual({
+      ok: true,
+      value: {
+        grants: [
+          {
+            benefitKey: "shirt",
+            labelSnapshot: "Volunteer shirt",
+            conditionsSnapshot: "While supplies last.",
+          },
+        ],
+        acceptance: null,
+      },
+    });
+    expect(waiverOff).not.toHaveProperty("waiver");
+  });
 });
 
 describe("public DTO and organizer parsers", () => {
