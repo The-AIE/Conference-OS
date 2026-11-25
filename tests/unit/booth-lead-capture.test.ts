@@ -868,8 +868,10 @@ describe("captureBoothLead — badge scan (QR is an opaque pointer)", () => {
     mocks.auditLogCreate.mockResolvedValue({ id: "audit_1" });
   }
 
-  it("shares by default: a scan of an attendee who made no choice saves the lead, audited as the default", async () => {
-    // Letting a sponsor scan your badge is consent (owner decision).
+  it("shares nothing for a holder never shown the disclosure: no consent rows at all", async () => {
+    // Owner decision 2026-11-24 (#329 r4683956811, r4685402554): a transfer
+    // recipient or an Eventbrite import has no rows, so a scan (an eb: code
+    // included) saves nothing and returns none of their details.
     primeAuthorizedToken();
     primeRegistration(REGISTRATION);
     mocks.attendeeConsentFindMany.mockResolvedValue([]);
@@ -877,11 +879,28 @@ describe("captureBoothLead — badge scan (QR is an opaque pointer)", () => {
 
     const result = await scan();
 
-    expect(result).toMatchObject({ ok: true, created: true, lead: { email: "ada@example.com", firstName: "Ada" } });
-    expect(mocks.auditLogCreate.mock.calls[0][0].data.diff).toMatchObject({
-      basis: "badge_scan_consent",
-      sharingBasis: "default",
-    });
+    expect(result).toMatchObject({ ok: false, sharingOff: true });
+    expect(JSON.stringify(result)).not.toMatch(/Ada|Lovelace|example\.com/i);
+    expect(mocks.leadCreate).not.toHaveBeenCalled();
+    expect(mocks.auditLogCreate).not.toHaveBeenCalled();
+  });
+
+  it("returns nothing for an Eventbrite barcode whose holder was never shown the disclosure", async () => {
+    // r4685402554: short eb: barcodes can be enumerated at 30/min; with no
+    // consent rows the holder shares nothing, so a guessed code yields no PII.
+    primeAuthorizedToken();
+    primeRegistration(REGISTRATION);
+    mocks.attendeeConsentFindMany.mockResolvedValue([]);
+    primeLeadCreate();
+
+    const result = await scan({ badgeCode: "eb:1042" });
+
+    expect(mocks.registrationFindFirst).toHaveBeenCalledWith(
+      expect.objectContaining({ where: expect.objectContaining({ qrCode: "eb:1042" }) })
+    );
+    expect(result).toMatchObject({ ok: false, sharingOff: true });
+    expect(JSON.stringify(result)).not.toMatch(/Ada|Lovelace|example\.com|Analytical|Programmer/i);
+    expect(mocks.leadCreate).not.toHaveBeenCalled();
   });
 
   it("keeps sharing off for an attendee who declined sponsor sharing and made no badge-scan choice", async () => {
@@ -987,7 +1006,7 @@ describe("captureBoothLead — badge scan (QR is an opaque pointer)", () => {
       leadId: "lead_badge",
       holderUserId: "user_attendee",
       basis: "badge_scan_consent",
-      sharingBasis: "default",
+      sharingBasis: "sponsor-sharing-granted",
     });
     expect(JSON.stringify(auditDiff)).not.toMatch(/Ada|Lovelace|example\.com/i);
     // Written on the transaction client, never the root client.

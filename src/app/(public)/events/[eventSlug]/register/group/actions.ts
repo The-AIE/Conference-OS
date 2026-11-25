@@ -528,6 +528,7 @@ export async function claimGroupSeat(
       clerkUserId: result.clerkUserId,
       sponsorDataSharingConsent: input.sponsorDataSharingConsent === true,
       badgeScanOptOut: input.badgeScanOptOut,
+      registrationId: result.registrationId,
       sponsorTierIds: tierScope,
     });
 

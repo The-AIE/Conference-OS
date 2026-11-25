@@ -8,8 +8,9 @@ import { useState, useTransition } from 'react';
 import { useRouter } from 'next/navigation';
 import { setBadgeScanSharingAction } from './actions';
 import { formatConsentTime } from "./consent-time";
+import type { BadgeScanSharing } from '@/lib/sponsor-consent';
 
-type Basis = 'choice' | 'sponsor-sharing-declined' | 'default';
+type Basis = BadgeScanSharing['basis'];
 
 interface BadgeScanControlsProps {
   eventSlug: string;
@@ -18,16 +19,13 @@ interface BadgeScanControlsProps {
   sharing: boolean;
   basis: Basis;
   choiceAt: string | null;
-  /**
-   * Whether this sign-in may turn sharing on: only when its email matches
-   * the registration's. A registration matched by account alone can be
-   * turned off here, never on.
-   */
-  canTurnOn: boolean;
 }
 
-function statusLine(sharing: boolean, basis: Basis): string {
-  if (basis === 'default') return 'On (the default)';
+export function statusLine(sharing: boolean, basis: Basis): string {
+  if (basis === 'not-disclosed') return 'Off until you turn it on';
+  if (basis === 'sponsor-sharing-granted') {
+    return 'On (you agreed to share with sponsors)';
+  }
   if (basis === 'sponsor-sharing-declined') {
     return 'Off (you declined sponsor sharing)';
   }
@@ -41,7 +39,6 @@ export function BadgeScanControls({
   sharing,
   basis,
   choiceAt,
-  canTurnOn,
 }: BadgeScanControlsProps) {
   const router = useRouter();
   const [error, setError] = useState<string | null>(null);
@@ -111,11 +108,6 @@ export function BadgeScanControls({
           >
             {isPending ? 'Saving…' : 'Turn off badge-scan sharing'}
           </button>
-        ) : !canTurnOn ? (
-          <p className="text-sm text-gray-600">
-            To turn badge-scan sharing back on, sign in with the email on this
-            registration.
-          </p>
         ) : (
           <button
             type="button"

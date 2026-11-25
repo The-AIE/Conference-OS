@@ -77,8 +77,10 @@ never a name or email. A scan saves a lead with the attendee's name, email,
 organization, and title unless sharing is off for that attendee. It is off when
 they turned off badge-scan sharing (when registering or on their event privacy
 page), or when they never made a badge-scan choice and declined or withdrew
-sponsor data sharing. A badge-scan choice they made always counts over the
-sponsor-sharing answer. When sharing is off the device shows "Not saved" and
+sponsor data sharing. It is also off for an attendee who was never shown the
+badge-scan notice, such as someone who got their ticket by transfer or from an
+Eventbrite import, until they turn it on. A badge-scan choice they made always
+counts over the sponsor-sharing answer. When sharing is off the device shows "Not saved" and
 you get nothing about them. You get the same answer for a code that matches no
 attendee. If a scan that saved a lead is retried after the attendee turned
 sharing off, the device confirms it was saved earlier but shows none of their

@@ -308,8 +308,9 @@ type BadgeDisclosureCheck =
  * 2. Re-read the registration FOR SHARE, so a transfer or cancellation can't
  *    change it until this commits; a different holder means "changed".
  * 3. Read badge-scan sharing for this badge's holder: the registration's own
- *    email. A badge scan shares unless the holder turned it off (see
- *    currentBadgeScanSharing). Never their Clerk id, which a buyer who
+ *    email. A badge scan shares only when currentBadgeScanSharing says so: not
+ *    after the holder turned it off, and not for a holder never shown the
+ *    disclosure. Never their Clerk id, which a buyer who
  *    registered a colleague shares with the colleague's registration, so the
  *    buyer's choice would decide for them.
  *

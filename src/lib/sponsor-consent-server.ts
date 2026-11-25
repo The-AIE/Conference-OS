@@ -11,9 +11,11 @@
 import { createLogger, redactEmail } from "@/lib/logger";
 import { headers } from 'next/headers';
 import { prisma } from '@/lib/db';
+import { inngest } from '@/inngest/client';
 import { findIdsByEmail } from '@/lib/people/email-match';
 import { findUserIdsWithVerifiedEmail } from '@/lib/identity/provider';
 import {
+  BADGE_SCAN_SHARING_PURPOSE,
   buildDefaultSponsorConsentScope,
   buildSponsorConsentText,
   currentBadgeScanSharing,
@@ -63,6 +65,12 @@ export type CaptureRegistrationConsentInput = {
    * didn't show the disclosure, so no choice is recorded.
    */
   badgeScanOptOut?: boolean;
+  /**
+   * The registration this consent came with. Lets a badge-scan opt-out that
+   * couldn't be written be retried by a background job (see
+   * recordLostBadgeScanOptOut) without putting the email in the job.
+   */
+  registrationId?: string | null;
   sourceIp?: string | null;
   sponsorTierIds?: string[] | 'all';
 };
@@ -150,7 +158,11 @@ async function captureBadgeScanChoiceAfterRegistration(
       // opt-out can't land between them and be buried under a newer "share".
       await withAttendeeConsentLock(input, async (tx) => {
         const current = currentBadgeScanSharing(await readSponsorConsentRows(tx, input));
-        if (current.basis === 'default') await recordBadgeScanSharingChoice(tx, choice);
+        // Only where nothing has said no yet: no badge-scan choice and no
+        // sponsor-sharing refusal or withdrawal.
+        if (current.basis === 'not-disclosed' || current.basis === 'sponsor-sharing-granted') {
+          await recordBadgeScanSharingChoice(tx, choice);
+        }
       });
       return true;
     }
@@ -159,14 +171,32 @@ async function captureBadgeScanChoiceAfterRegistration(
   } catch (error) {
     if (!choice.sharing) {
       // The attendee asked not to share and it couldn't be recorded under the
-      // lock, so scans follow the earlier state (an earlier "share", or the
-      // default) until it is. A stable code so operations can alert on it and
-      // record the opt-out by hand (CodeRabbit r4683800289).
-      log.error('BADGE_SCAN_OPT_OUT_LOST: a badge-scan opt-out from registration was not recorded', error, {
-        code: 'BADGE_SCAN_OPT_OUT_LOST',
-        eventId: input.eventId,
-        attendee: redactEmail(input.attendeeEmail),
-      });
+      // lock, so scans follow the earlier state until it is: off for a holder
+      // with no earlier rows, on only after an earlier "share". A durable job
+      // retries the opt-out until it lands (owner decision 2026-11-24, #329
+      // r4683800289). Without one queued, the stable code is the alert to
+      // record it by hand.
+      const queued = input.registrationId
+        ? await enqueueLostBadgeScanOptOut({
+            registrationId: input.registrationId,
+            eventId: input.eventId,
+            requestedAt: new Date().toISOString(),
+          })
+        : false;
+      if (queued) {
+        log.warn('BADGE_SCAN_OPT_OUT_RETRY_QUEUED: a badge-scan opt-out from registration failed and will be retried', {
+          code: 'BADGE_SCAN_OPT_OUT_RETRY_QUEUED',
+          eventId: input.eventId,
+          registrationId: input.registrationId,
+          errorName: error instanceof Error ? error.name : 'unknown',
+        });
+      } else {
+        log.error('BADGE_SCAN_OPT_OUT_LOST: a badge-scan opt-out from registration was not recorded', error, {
+          code: 'BADGE_SCAN_OPT_OUT_LOST',
+          eventId: input.eventId,
+          attendee: redactEmail(input.attendeeEmail),
+        });
+      }
     } else {
       log.error('Badge-scan choice capture failed (registration still complete):', error instanceof Error ? error.name : 'unknown');
     }
@@ -331,6 +361,107 @@ async function writeTurningSharingOff(
   }
 }
 
+/** Background event that retries a registration's lost badge-scan opt-out. */
+export const BADGE_SCAN_OPT_OUT_RETRY_EVENT = 'consent/badge-scan-opt-out.retry' as const;
+
+/**
+ * A badge-scan opt-out to retry. No email: the job reads it from the
+ * registration, so attendee contact details never leave the database.
+ */
+export type LostBadgeScanOptOut = {
+  registrationId: string;
+  eventId: string;
+  /** When the opt-out was made (ISO). A choice recorded later stands. */
+  requestedAt: string;
+};
+
+/** Queue the retry job. Returns false when the job couldn't be queued. */
+export async function enqueueLostBadgeScanOptOut(job: LostBadgeScanOptOut): Promise<boolean> {
+  try {
+    await inngest.send({
+      name: BADGE_SCAN_OPT_OUT_RETRY_EVENT,
+      data: job,
+      id: `badge-scan-opt-out-${job.registrationId}-${job.requestedAt}`,
+    });
+    return true;
+  } catch (error) {
+    log.error('Badge-scan opt-out retry could not be queued', {
+      registrationId: job.registrationId,
+      errorName: error instanceof Error ? error.name : 'unknown',
+    });
+    return false;
+  }
+}
+
+export type LostBadgeScanOptOutResult =
+  | 'recorded'
+  | 'superseded'
+  | 'holder-changed'
+  | 'registration-gone';
+
+/**
+ * Record a registration's badge-scan opt-out that couldn't be written when
+ * the attendee registered. The background job calls this and retries until
+ * it returns: a failed write throws, so the job runs it again.
+ *
+ * Under the attendee's exclusive consent lock, it records "Don't share"
+ * unless a badge-scan choice was recorded after the opt-out (on the privacy
+ * page), which then stands. It records nothing once the badge has a new
+ * holder (a transfer after the opt-out): the new holder never made that
+ * choice, and with no rows of their own they share nothing until they turn
+ * it on.
+ */
+export async function recordLostBadgeScanOptOut(
+  job: LostBadgeScanOptOut
+): Promise<LostBadgeScanOptOutResult> {
+  const requestedAt = new Date(job.requestedAt);
+  if (Number.isNaN(requestedAt.getTime())) {
+    throw new Error('Badge-scan opt-out retry has an invalid requestedAt');
+  }
+  const registration = await prisma.registration.findUnique({
+    where: { id: job.registrationId },
+    select: {
+      eventId: true,
+      email: true,
+      clerkUserId: true,
+      transferredAt: true,
+      event: { select: { name: true } },
+    },
+  });
+  if (!registration || registration.eventId !== job.eventId) return 'registration-gone';
+  if (registration.transferredAt && registration.transferredAt > requestedAt) {
+    return 'holder-changed';
+  }
+  const attendee = { eventId: job.eventId, attendeeEmail: registration.email };
+  let result: LostBadgeScanOptOutResult = 'recorded';
+  await writeTurningSharingOff(
+    attendee,
+    async (db) => {
+      const rows = await readSponsorConsentRows(db, attendee);
+      const laterChoice = rows.some(
+        (row) =>
+          row.purpose === BADGE_SCAN_SHARING_PURPOSE &&
+          row.createdAt.getTime() > requestedAt.getTime()
+      );
+      if (laterChoice) {
+        result = 'superseded';
+        return;
+      }
+      await recordBadgeScanSharingChoice(db, {
+        ...attendee,
+        clerkUserId: registration.clerkUserId,
+        sharing: false,
+        eventName: registration.event?.name ?? 'this event',
+        sourceIp: null,
+      });
+      result = 'recorded';
+    },
+    'badge-scan opt-out retry',
+    lockBadgeScanChoice
+  );
+  return result;
+}
+
 /** Load active sponsor tier ids for scope evidence at consent time. */
 export async function loadEventSponsorTierScope(
   eventId: string
@@ -366,19 +497,19 @@ const CONSENT_REGISTRATION_SELECT = {
 } as const;
 
 /**
- * The signed-in person's own registration for sponsor-sharing choices.
+ * The signed-in person's own registration for an event, for the privacy page
+ * and its actions.
  *
  * Consent belongs to the person whose email is on the registration, so the
- * match is by the signed-in email first, compared literally (findIdsByEmail,
- * never ILIKE). A registration matched only by Clerk user id may be one the
- * user bought for a colleague under the colleague's email, so it is used only
- * when `allowAccountMatch` is set, which callers allow for viewing and for
- * turning sharing off, never for turning it on.
+ * only match is the signed-in email, compared literally (findIdsByEmail,
+ * never ILIKE). A registration linked to the account by Clerk user id alone
+ * may be one the user bought for a colleague under the colleague's email, so
+ * it is never used: a buyer can't manage a colleague's choices (owner
+ * decision 2026-11-24, #329 r4685401770).
  */
 export async function findOwnRegistrationForConsent(input: {
   eventId: string;
   user: { id: string; email?: string | null };
-  allowAccountMatch: boolean;
 }) {
   // One status rule for the page and its actions, so the page never shows a
   // registration the actions would refuse, or the reverse.
@@ -386,31 +517,20 @@ export async function findOwnRegistrationForConsent(input: {
   const ids = input.user.email
     ? await findIdsByEmail('Registration', input.eventId, [input.user.email])
     : [];
-  if (ids.length > 0) {
-    const byEmail = await prisma.registration.findFirst({
-      where: { id: { in: ids }, ...statusFilter },
-      orderBy: { createdAt: 'desc' },
-      select: CONSENT_REGISTRATION_SELECT,
-    });
-    // The ids were matched by email in a separate read, so a transfer that
-    // commits in between leaves an id whose row now holds someone else's
-    // address. Accept the row only if it is still under the signed-in email.
-    if (
-      byEmail &&
-      normalizeConsentEmail(byEmail.email) === normalizeConsentEmail(input.user.email ?? '')
-    ) {
-      return { registration: byEmail, matchedByEmail: true as const };
-    }
-  }
-  if (!input.allowAccountMatch) return null;
-  // Only when the account carries exactly one registration: a buyer's
-  // account can carry their own and a colleague's, and picking one would
-  // act on the wrong person's choices.
-  const byAccount = await prisma.registration.findMany({
-    where: { eventId: input.eventId, clerkUserId: input.user.id, ...statusFilter },
+  if (ids.length === 0) return null;
+  const byEmail = await prisma.registration.findFirst({
+    where: { id: { in: ids }, ...statusFilter },
     orderBy: { createdAt: 'desc' },
-    take: 2,
     select: CONSENT_REGISTRATION_SELECT,
   });
-  return byAccount.length === 1 ? { registration: byAccount[0], matchedByEmail: false as const } : null;
+  // The ids were matched by email in a separate read, so a transfer that
+  // commits in between leaves an id whose row now holds someone else's
+  // address. Accept the row only if it is still under the signed-in email.
+  if (
+    byEmail &&
+    normalizeConsentEmail(byEmail.email) === normalizeConsentEmail(input.user.email ?? '')
+  ) {
+    return { registration: byEmail };
+  }
+  return null;
 }

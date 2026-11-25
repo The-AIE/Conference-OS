@@ -16,6 +16,8 @@ const mocks = vi.hoisted(() => ({
   executeRaw: vi.fn(),
   transaction: vi.fn(),
   verifiedOwners: vi.fn(),
+  registrationFindUnique: vi.fn(),
+  inngestSend: vi.fn(),
   calls: [] as string[],
 }));
 
@@ -30,13 +32,18 @@ vi.mock("@/lib/test-mode-server", () => ({ getCurrentUserOrTestIdentity: mocks.c
 vi.mock("@/lib/demo-mode-guard", () => ({ assertNotDemoEvent: vi.fn() }));
 vi.mock("@/lib/services/sponsorship", () => ({ sponsorForUser: vi.fn() }));
 vi.mock("@/lib/identity/provider", () => ({ findUserIdsWithVerifiedEmail: mocks.verifiedOwners }));
+vi.mock("@/inngest/client", () => ({ inngest: { send: mocks.inngestSend } }));
 
 /** One client shape serves as both the root client and the transaction. */
 const client = vi.hoisted(() => ({}) as Record<string, unknown>);
 vi.mock("@/lib/db", () => ({ prisma: client }));
 
 import { discloseConsenteeAttendeesAction } from "../../src/app/(public)/sponsor/[eventSponsorId]/actions";
-import { captureSponsorConsentAfterRegistration } from "../../src/lib/sponsor-consent-server";
+import {
+  BADGE_SCAN_OPT_OUT_RETRY_EVENT,
+  captureSponsorConsentAfterRegistration,
+  recordLostBadgeScanOptOut,
+} from "../../src/lib/sponsor-consent-server";
 
 const ACTIVE_GRANT = {
   id: "consent_1",
@@ -55,7 +62,7 @@ beforeEach(() => {
   vi.clearAllMocks();
   Object.assign(client, {
     eventSponsor: { findUnique: mocks.eventSponsorFindUnique },
-    registration: { findMany: mocks.registrationFindMany },
+    registration: { findMany: mocks.registrationFindMany, findUnique: mocks.registrationFindUnique },
     attendeeConsent: { findMany: mocks.consentFindMany, create: mocks.consentCreate },
     auditLog: { create: mocks.auditCreate },
     $executeRaw: mocks.executeRaw,
@@ -82,6 +89,7 @@ beforeEach(() => {
   });
   mocks.auditCreate.mockResolvedValue({ id: "audit_1" });
   mocks.verifiedOwners.mockResolvedValue([]);
+  mocks.inngestSend.mockResolvedValue({ ids: ["evt_job_1"] });
   mocks.executeRaw.mockImplementation(async () => {
     mocks.calls.push("lock");
     return 1;
@@ -314,7 +322,7 @@ describe("consent recorded at registration", () => {
     expect(mocks.calls).toEqual(["read consent", "begin", "lock", "lock", "write consent"]);
   });
 
-  const captureWithScanChoice = (badgeScanOptOut: boolean | undefined) =>
+  const captureWithScanChoice = (badgeScanOptOut: boolean | undefined, registrationId?: string) =>
     captureSponsorConsentAfterRegistration({
       eventId: "evt_1",
       eventName: "Example",
@@ -322,6 +330,7 @@ describe("consent recorded at registration", () => {
       clerkUserId: "user_ada",
       sponsorDataSharingConsent: true,
       badgeScanOptOut,
+      registrationId,
       sourceIp: null,
     });
   const scanRows = () =>
@@ -432,6 +441,125 @@ describe("consent recorded at registration", () => {
     await captureWithScanChoice(false);
 
     expect(scanRows()).toEqual([]);
+  });
+
+  it("records \"share\" for a first registration with no consent rows yet, so the form's disclosure counts", async () => {
+    // With no rows a holder is off (never shown the disclosure); the form
+    // that showed it records the attendee's "share" (owner decision 2026-11-24).
+    mocks.consentFindMany.mockResolvedValue([]);
+
+    await captureWithScanChoice(false);
+
+    expect(scanRows()).toEqual([expect.objectContaining({ granted: true, attendeeEmail: "ada@example.com" })]);
+  });
+
+  it("queues a durable retry for a lost opt-out, carrying ids and a time but no email", async () => {
+    // Owner decision 2026-11-24 (#329 r4683800289): retry until it saves.
+    mocks.transaction.mockRejectedValue(new Error("Transaction already closed"));
+
+    await captureWithScanChoice(true, "reg_1");
+
+    expect(mocks.inngestSend).toHaveBeenCalledTimes(1);
+    const sent = mocks.inngestSend.mock.calls[0][0];
+    expect(sent).toMatchObject({
+      name: BADGE_SCAN_OPT_OUT_RETRY_EVENT,
+      data: { registrationId: "reg_1", eventId: "evt_1", requestedAt: expect.any(String) },
+    });
+    expect(Number.isNaN(Date.parse(sent.data.requestedAt))).toBe(false);
+    expect(JSON.stringify(sent)).not.toMatch(/ada@example\.com/i);
+    const queued = logMocks.warn.mock.calls.find(([message]) => String(message).startsWith("BADGE_SCAN_OPT_OUT_RETRY_QUEUED"));
+    expect(queued?.[1]).toMatchObject({ code: "BADGE_SCAN_OPT_OUT_RETRY_QUEUED", registrationId: "reg_1" });
+    expect(logMocks.error.mock.calls.some(([message]) => String(message).startsWith("BADGE_SCAN_OPT_OUT_LOST"))).toBe(false);
+  });
+
+  it("alerts BADGE_SCAN_OPT_OUT_LOST when the retry can't be queued", async () => {
+    mocks.transaction.mockRejectedValue(new Error("Transaction already closed"));
+    mocks.inngestSend.mockRejectedValue(new Error("Inngest event key missing"));
+
+    await captureWithScanChoice(true, "reg_1");
+
+    const lost = logMocks.error.mock.calls.find(([message]) => String(message).startsWith("BADGE_SCAN_OPT_OUT_LOST"));
+    expect(lost?.[2]).toMatchObject({ code: "BADGE_SCAN_OPT_OUT_LOST", eventId: "evt_1" });
+  });
+});
+
+describe("recordLostBadgeScanOptOut (the durable retry)", () => {
+  const REQUESTED = "2026-11-24T18:00:00.000Z";
+  const job = { registrationId: "reg_1", eventId: "evt_1", requestedAt: REQUESTED };
+  const registration = (overrides: Record<string, unknown> = {}) => ({
+    eventId: "evt_1",
+    email: "Ada@Example.com",
+    clerkUserId: "user_ada",
+    transferredAt: null,
+    event: { name: "Example" },
+    ...overrides,
+  });
+  const scanChoice = (granted: boolean, iso: string) => ({
+    ...ACTIVE_GRANT,
+    id: `scan_${iso}`,
+    purpose: "sponsor_badge_scan",
+    granted,
+    grantedAt: new Date(iso),
+    createdAt: new Date(iso),
+  });
+  const scanRows = () =>
+    mocks.consentCreate.mock.calls
+      .map((call) => call[0].data)
+      .filter((data: Record<string, unknown>) => data.purpose === "sponsor_badge_scan");
+
+  it("records \"Don't share\" under this attendee's exclusive lock, over an earlier \"share\"", async () => {
+    mocks.registrationFindUnique.mockResolvedValue(registration());
+    mocks.consentFindMany.mockImplementation(async () => {
+      mocks.calls.push("read consent");
+      return [scanChoice(true, "2026-11-20T00:00:00Z")];
+    });
+
+    await expect(recordLostBadgeScanOptOut(job)).resolves.toBe("recorded");
+
+    expect(mocks.calls.slice(0, 4)).toEqual(["begin", "lock", "read consent", "write consent"]);
+    expect(mocks.executeRaw.mock.calls[0][1]).toBe("sponsor-consent:evt_1:ada@example.com");
+    expect(lockSql()[0]).not.toMatch(/_shared/);
+    expect(scanRows()).toEqual([
+      expect.objectContaining({ attendeeEmail: "ada@example.com", granted: false, clerkUserId: "user_ada" }),
+    ]);
+  });
+
+  it("leaves a badge-scan choice made after the opt-out alone", async () => {
+    // The attendee turned sharing back on from the privacy page after
+    // registering; that later choice stands.
+    mocks.registrationFindUnique.mockResolvedValue(registration());
+    mocks.consentFindMany.mockResolvedValue([scanChoice(true, "2026-11-24T19:00:00Z")]);
+
+    await expect(recordLostBadgeScanOptOut(job)).resolves.toBe("superseded");
+
+    expect(mocks.consentCreate).not.toHaveBeenCalled();
+  });
+
+  it("records nothing once the badge has a new holder", async () => {
+    mocks.registrationFindUnique.mockResolvedValue(registration({ transferredAt: new Date("2026-11-24T20:00:00Z") }));
+
+    await expect(recordLostBadgeScanOptOut(job)).resolves.toBe("holder-changed");
+
+    expect(mocks.transaction).not.toHaveBeenCalled();
+    expect(mocks.consentCreate).not.toHaveBeenCalled();
+  });
+
+  it("records nothing for a registration that no longer exists or moved events", async () => {
+    mocks.registrationFindUnique.mockResolvedValueOnce(null);
+    await expect(recordLostBadgeScanOptOut(job)).resolves.toBe("registration-gone");
+
+    mocks.registrationFindUnique.mockResolvedValueOnce(registration({ eventId: "evt_other" }));
+    await expect(recordLostBadgeScanOptOut(job)).resolves.toBe("registration-gone");
+
+    expect(mocks.consentCreate).not.toHaveBeenCalled();
+  });
+
+  it("throws when the locked write fails, so the job retries it", async () => {
+    mocks.registrationFindUnique.mockResolvedValue(registration());
+    mocks.transaction.mockRejectedValue(new Error("Transaction already closed"));
+
+    await expect(recordLostBadgeScanOptOut(job)).rejects.toThrow("Transaction already closed");
+    expect(mocks.consentCreate).not.toHaveBeenCalled();
   });
 
 });

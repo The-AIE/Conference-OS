@@ -497,11 +497,18 @@ describe.runIf(Boolean(POSTGRES_BIN))("booth badge capture flow (PostgreSQL)", (
     });
   }
 
-  it("shares on a scan by default, and stops once a badge-scan opt-out commits, even mid-capture", async () => {
+  it("shares nothing before the holder is shown the disclosure, shares after, and stops once a badge-scan opt-out commits, even mid-capture", async () => {
     const EVE = { email: "eve.default@example.com", first: "Eve", qrCode: "badge-eve-0001" };
     await register(EVE);
 
-    // No choice recorded: letting the sponsor scan is consent.
+    // No consent rows (a transfer or an import): never shown the disclosure,
+    // so nothing is shared (owner decision 2026-11-24, #329 r4683956811).
+    const noLeads = await app.lead.count();
+    await expect(scan(nextKey(), EVE.qrCode)).resolves.toEqual({ ok: false, sharingOff: true, error: BADGE_SHARING_OFF });
+    expect(await app.lead.count()).toBe(noLeads);
+
+    // The registration form showed her the disclosure and she left sharing on.
+    await recordBadgeScanSharingChoice(app, { eventId, attendeeEmail: EVE.email, sharing: true, eventName: "Flow Conf" });
     await expect(scan(nextKey(), EVE.qrCode)).resolves.toMatchObject({
       ok: true,
       created: true,
@@ -511,7 +518,7 @@ describe.runIf(Boolean(POSTGRES_BIN))("booth badge capture flow (PostgreSQL)", (
       where: { action: "sponsor_attendee.booth_scan_disclose" },
       orderBy: { createdAt: "desc" },
     });
-    expect(audit?.diff).toMatchObject({ basis: "badge_scan_consent", sharingBasis: "default" });
+    expect(audit?.diff).toMatchObject({ basis: "badge_scan_consent", sharingBasis: "choice" });
 
     // Eve turns it off while a second scan waits on her lock.
     const leadsBefore = await app.lead.count();
@@ -548,6 +555,11 @@ describe.runIf(Boolean(POSTGRES_BIN))("booth badge capture flow (PostgreSQL)", (
     const FAY = { email: "fay.colleague@example.com", first: "Fay", qrCode: "badge-fay-0001", clerkUserId: "user_dee" };
     await register(DEE);
     await register(FAY);
+    // Both were shown the disclosure on the form and left sharing on; Fay's
+    // row carries Dee's account, as a bought ticket's does.
+    for (const holder of [DEE, FAY]) {
+      await recordBadgeScanSharingChoice(app, { eventId, attendeeEmail: holder.email, clerkUserId: DEE.clerkUserId, sharing: true, eventName: "Flow Conf" });
+    }
 
     // Dee turns scans off for herself; Fay's badge still shares.
     await recordBadgeScanSharingChoice(app, { eventId, attendeeEmail: DEE.email, clerkUserId: DEE.clerkUserId, sharing: false, eventName: "Flow Conf" });

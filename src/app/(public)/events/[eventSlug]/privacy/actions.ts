@@ -53,11 +53,11 @@ async function badgeScansFollow(
 }
 
 /**
- * The signed-in person, the event, and their own registration. Turning sharing
- * on requires a registration under their sign-in email; turning it off also
- * accepts one linked to their account (see findOwnRegistrationForConsent).
+ * The signed-in person, the event, and their own registration: the one under
+ * their sign-in email, for turning sharing on or off alike (see
+ * findOwnRegistrationForConsent).
  */
-async function resolveSubjectForEvent(eventSlug: string, purpose: 'grant' | 'withdraw') {
+async function resolveSubjectForEvent(eventSlug: string) {
   const user = await getCurrentUser();
   if (!user) {
     return { error: 'Sign in to manage your privacy choices.' as const };
@@ -71,17 +71,11 @@ async function resolveSubjectForEvent(eventSlug: string, purpose: 'grant' | 'wit
     return { error: 'Event not found.' as const };
   }
 
-  const found = await findOwnRegistrationForConsent({
-    eventId: event.id,
-    user,
-    allowAccountMatch: purpose === 'withdraw',
-  });
+  const found = await findOwnRegistrationForConsent({ eventId: event.id, user });
   if (!found) {
     return {
       error:
-        purpose === 'grant'
-          ? 'Sharing can only be turned on for a registration under the email you signed in with. Sign in with the email you registered with, or register first.'
-          : 'No registration found for this event under your account. Register first, then manage consent here.',
+        'No registration for this event under the email you signed in with. Sign in with the email you registered with, or register first.',
     };
   }
 
@@ -96,7 +90,7 @@ export async function grantSponsorDataSharingAction(
   eventSlug: string
 ): Promise<SponsorSharingResult> {
   try {
-    const resolved = await resolveSubjectForEvent(eventSlug, 'grant');
+    const resolved = await resolveSubjectForEvent(eventSlug);
     if ('error' in resolved) return { success: false, error: resolved.error };
 
     const { user, event, registration } = resolved;
@@ -151,7 +145,7 @@ export async function withdrawSponsorDataSharingAction(
   eventSlug: string
 ): Promise<SponsorSharingResult> {
   try {
-    const resolved = await resolveSubjectForEvent(eventSlug, 'withdraw');
+    const resolved = await resolveSubjectForEvent(eventSlug);
     if ('error' in resolved) return { success: false, error: resolved.error };
 
     const { event, registration } = resolved;
@@ -205,8 +199,10 @@ export async function withdrawSponsorDataSharingAction(
 
 /**
  * Turn badge-scan sharing on or off: whether a sponsor that scans this
- * attendee's badge receives their details. On by default (a scan is consent
- * to share with the scanning sponsor); each change adds an evidence row.
+ * attendee's badge receives their details. On by default for someone shown
+ * the disclosure when registering (a scan is consent to share with the
+ * scanning sponsor), off for a holder never shown it (see
+ * currentBadgeScanSharing); each change adds an evidence row.
  */
 export async function setBadgeScanSharingAction(
   eventSlug: string,
@@ -216,7 +212,7 @@ export async function setBadgeScanSharingAction(
   await requireAuth(`/events/${encodeURIComponent(eventSlug)}/privacy`);
   const on = sharing === true;
   try {
-    const resolved = await resolveSubjectForEvent(eventSlug, on ? 'grant' : 'withdraw');
+    const resolved = await resolveSubjectForEvent(eventSlug);
     if ('error' in resolved) return { success: false, error: resolved.error };
 
     const { user, event, registration } = resolved;

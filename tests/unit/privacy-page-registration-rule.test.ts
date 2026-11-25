@@ -10,6 +10,7 @@ const mocks = vi.hoisted(() => ({
   getCurrentUser: vi.fn(),
   eventFindUnique: vi.fn(),
   registrationFindFirst: vi.fn(),
+  registrationFindMany: vi.fn(),
   consentFindMany: vi.fn(),
   queryRaw: vi.fn(),
 }));
@@ -36,11 +37,7 @@ vi.mock("@/lib/db", () => ({
     event: { findUnique: mocks.eventFindUnique },
     registration: {
       findFirst: mocks.registrationFindFirst,
-      // The account match lists up to two; this test's rows come from findFirst.
-      findMany: async (args: unknown) => {
-        const rows = await mocks.registrationFindFirst(args);
-        return Array.isArray(rows) ? rows : rows ? [rows] : [];
-      },
+      findMany: mocks.registrationFindMany,
     },
     attendeeConsent: { findMany: mocks.consentFindMany },
     // findIdsByEmail's literal email match.
@@ -63,18 +60,19 @@ beforeEach(() => {
 });
 
 describe("privacy page registration lookup", () => {
-  it("applies the same status rule as the actions, to the email match and the account match", async () => {
+  it("applies the same status rule as the actions, and matches by the signed-in email only", async () => {
     await EventPrivacyPage({ params: Promise.resolve({ eventSlug: "example" }) });
 
     // A registration the actions would refuse (say, cancelled) is never shown.
-    expect(mocks.registrationFindFirst).toHaveBeenCalledTimes(2);
-    for (const [args] of mocks.registrationFindFirst.mock.calls) {
-      expect(args.where.status).toEqual({ in: STATUSES });
-    }
-    expect(mocks.registrationFindFirst.mock.calls[1][0].where).toMatchObject({
-      eventId: "event_1",
-      clerkUserId: "user_ada",
+    expect(mocks.registrationFindFirst).toHaveBeenCalledTimes(1);
+    expect(mocks.registrationFindFirst.mock.calls[0][0].where).toEqual({
+      id: { in: ["reg_1"] },
+      status: { in: STATUSES },
     });
+    // No account match: a registration linked to the account under another
+    // email (a colleague's ticket) is never shown (#329 r4685401770).
+    expect(mocks.registrationFindMany).not.toHaveBeenCalled();
+    expect(JSON.stringify(mocks.registrationFindFirst.mock.calls)).not.toContain("user_ada");
     // With no registration, consent isn't read for anyone.
     expect(mocks.consentFindMany).not.toHaveBeenCalled();
   });

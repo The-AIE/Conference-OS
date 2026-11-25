@@ -39,11 +39,11 @@ vi.mock("@/lib/db", () => ({
     event: { findUnique: mocks.eventFindUnique },
     registration: {
       findFirst: mocks.registrationFindFirst,
-      // The account match lists up to two; this test's rows come from findFirst.
-      findMany: async (args: unknown) => {
-        const rows = await mocks.registrationFindFirst(args);
-        return Array.isArray(rows) ? rows : rows ? [rows] : [];
-      },
+      // No account-match lookup exists any more (#329 r4685401770); a call
+      // here would be a regression.
+      findMany: vi.fn(() => {
+        throw new Error("registration.findMany: the privacy page matches by email only");
+      }),
     },
     attendeeConsent: {
       findMany: mocks.rootConsentFindMany,
@@ -276,15 +276,16 @@ describe("withdrawSponsorDataSharingAction", () => {
     expect(JSON.stringify(where)).not.toMatch(/user_buyer|user_colleague/);
   });
 
-  it("lets someone turn sharing off for a registration linked only to their account", async () => {
+  it("won't withdraw for a registration linked only to the account: a buyer can't act for a colleague", async () => {
+    // Owner decision 2026-11-24 (#329 r4685401770): email only, both ways.
     mocks.queryRaw.mockResolvedValue([]);
 
     const result = await withdrawSponsorDataSharingAction("example");
 
-    expect(result).toMatchObject({ success: true });
-    expect(mocks.registrationFindFirst).toHaveBeenCalledWith(
-      expect.objectContaining({ where: expect.objectContaining({ clerkUserId: "user_ada" }) })
-    );
+    expect(result.success).toBe(false);
+    expect(result.error).toMatch(/under the email you signed in with/);
+    expect(mocks.registrationFindFirst).not.toHaveBeenCalled();
+    expect(mocks.transaction).not.toHaveBeenCalled();
   });
 });
 
@@ -328,37 +329,24 @@ describe("setBadgeScanSharingAction", () => {
     expect(mocks.rootConsentCreate).not.toHaveBeenCalled();
   });
 
-  it("lets someone turn it off for a registration linked only to their account", async () => {
+  it("won't turn badge scans off for a registration linked only to the account, so a buyer can't decide for a colleague", async () => {
+    // Owner decision 2026-11-24 (#329 r4685401770): the account fallback let a
+    // buyer of one colleague's ticket turn the colleague's scans off, and hid
+    // the attendee's own row when the account carried two.
     mocks.queryRaw.mockResolvedValue([]);
     mocks.registrationFindFirst.mockResolvedValue({
-      id: "reg_1",
-      email: "work@example.com",
+      id: "reg_colleague",
+      email: "colleague@example.com",
       clerkUserId: "user_ada",
-      firstName: "Ada",
-      lastName: "Lovelace",
+      firstName: "Col",
+      lastName: "League",
     });
-
-    const result = await setBadgeScanSharingAction("example", false);
-
-    expect(result).toEqual({ success: true });
-    expect(mocks.txConsentCreate.mock.calls[0][0].data).toMatchObject({
-      attendeeEmail: "work@example.com",
-      granted: false,
-    });
-  });
-
-  it("refuses an account match when the account carries two registrations", async () => {
-    // A buyer's account can carry their own registration and a colleague's;
-    // turning off "theirs" must not pick one (r4683957607).
-    mocks.queryRaw.mockResolvedValue([]);
-    mocks.registrationFindFirst.mockResolvedValue([
-      { id: "reg_colleague", email: "colleague@example.com", clerkUserId: "user_ada", firstName: "Cy", lastName: null },
-      { id: "reg_own", email: "work@example.com", clerkUserId: "user_ada", firstName: "Ada", lastName: null },
-    ]);
 
     const result = await setBadgeScanSharingAction("example", false);
 
     expect(result.success).toBe(false);
+    expect(result.error).toMatch(/under the email you signed in with/);
+    expect(mocks.registrationFindFirst).not.toHaveBeenCalled();
     expect(mocks.txConsentCreate).not.toHaveBeenCalled();
     expect(mocks.rootConsentCreate).not.toHaveBeenCalled();
   });

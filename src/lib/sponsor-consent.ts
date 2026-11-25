@@ -183,9 +183,12 @@ export function currentSponsorConsentStatus(
  * Badge-scan sharing: what a sponsor receives when it scans an attendee's
  * badge. Letting a sponsor scan your badge is consent to share these details
  * with that sponsor (owner decision 2026-09-30, BACKLOG), disclosed at
- * registration, so it is on unless the attendee turns it off. It is a
- * separate choice from SPONSOR_DATA_SHARING_PURPOSE, the opt-in that lets
- * every sponsor receive the attendee's details without a scan.
+ * registration, so it is on unless the attendee turns it off. A holder who
+ * was never shown the disclosure (a transfer recipient, an Eventbrite import,
+ * a registration made outside the registration forms) is off until they turn
+ * it on (owner decision 2026-11-24, #329). It is a separate choice from
+ * SPONSOR_DATA_SHARING_PURPOSE, the opt-in that lets every sponsor receive
+ * the attendee's details without a scan.
  */
 export const BADGE_SCAN_SHARING_PURPOSE = 'sponsor_badge_scan' as const;
 
@@ -206,10 +209,11 @@ export function buildBadgeScanDisclosureText(eventName: string): string {
 export type BadgeScanSharing = {
   sharing: boolean;
   /**
-   * What decided it: the attendee's own badge-scan choice; with none, a
-   * refusal or withdrawal of sponsor sharing; or the default.
+   * What decided it: the attendee's own badge-scan choice; with none, their
+   * sponsor-sharing answer (declined or granted); with neither, they were
+   * never shown the disclosure.
    */
-  basis: 'choice' | 'sponsor-sharing-declined' | 'default';
+  basis: 'choice' | 'sponsor-sharing-declined' | 'sponsor-sharing-granted' | 'not-disclosed';
   /** The badge-scan choice row, when there is one. */
   choice: { granted: boolean; grantedAt: Date } | null;
 };
@@ -221,7 +225,11 @@ export type BadgeScanSharing = {
  * - with none, a refusal or withdrawal of sponsor sharing counts as no. That
  *   keeps off everyone who said no before scans shared by default, when the
  *   sponsor-sharing box was the only choice they were offered;
- * - otherwise yes.
+ * - with none, a standing sponsor-sharing grant counts as yes: they agreed to
+ *   share these details with every sponsor;
+ * - with no rows at all, no. Every registration form writes a row, so an
+ *   email with none was never shown the badge-scan disclosure (owner decision
+ *   2026-11-24, #329 r4683956811, r4685397998, r4685402554).
  */
 export function currentBadgeScanSharing(
   rows: ReadonlyArray<
@@ -246,7 +254,10 @@ export function currentBadgeScanSharing(
   if (sponsorSharing.status === 'refused' || sponsorSharing.status === 'withdrawn') {
     return { sharing: false, basis: 'sponsor-sharing-declined', choice: null };
   }
-  return { sharing: true, basis: 'default', choice: null };
+  if (sponsorSharing.status === 'granted') {
+    return { sharing: true, basis: 'sponsor-sharing-granted', choice: null };
+  }
+  return { sharing: false, basis: 'not-disclosed', choice: null };
 }
 
 /** Badge-scan sharing for one attendee (matched by email only) on one event. */

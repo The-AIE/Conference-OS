@@ -542,9 +542,19 @@ describe('currentBadgeScanSharing', () => {
     createdAt: at(iso),
   });
 
-  it('shares by default when the attendee has made no choice', () => {
-    expect(currentBadgeScanSharing([])).toEqual({ sharing: true, basis: 'default', choice: null });
-    expect(currentBadgeScanSharing([row('sponsor_data_sharing', true, '2026-11-01')]).sharing).toBe(true);
+  it('keeps it off for a holder never shown the disclosure: no consent rows at all', () => {
+    // Owner decision 2026-11-24 (#329 r4683956811, r4685397998): a transfer
+    // recipient, an Eventbrite import, or a registration made outside the
+    // forms has no rows, so scans share nothing until they turn it on.
+    expect(currentBadgeScanSharing([])).toEqual({ sharing: false, basis: 'not-disclosed', choice: null });
+  });
+
+  it('shares when the attendee agreed to share with every sponsor and made no badge-scan choice', () => {
+    expect(currentBadgeScanSharing([row('sponsor_data_sharing', true, '2026-11-01')])).toEqual({
+      sharing: true,
+      basis: 'sponsor-sharing-granted',
+      choice: null,
+    });
   });
 
   it('keeps it off for an earlier refusal or withdrawal of sponsor sharing', () => {

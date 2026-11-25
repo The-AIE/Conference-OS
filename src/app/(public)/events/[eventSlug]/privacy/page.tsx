@@ -49,13 +49,8 @@ export default async function EventPrivacyPage({ params }: PrivacyPageProps) {
   });
   if (!event) notFound();
 
-  // Same rule as the actions: the registration under the signed-in email
-  // first; one linked only to the account is shown so it can be turned off.
-  const found = await findOwnRegistrationForConsent({
-    eventId: event.id,
-    user,
-    allowAccountMatch: true,
-  });
+  // Same rule as the actions: only the registration under the signed-in email.
+  const found = await findOwnRegistrationForConsent({ eventId: event.id, user });
   const registration = found?.registration ?? null;
 
   const consentText = buildSponsorConsentText(event.name);
@@ -125,7 +120,6 @@ export default async function EventPrivacyPage({ params }: PrivacyPageProps) {
               sharing={badgeScan.sharing}
               basis={badgeScan.basis}
               choiceAt={badgeScan.choice?.grantedAt.toISOString() ?? null}
-              canTurnOn={found?.matchedByEmail === true}
             />
           )}
           <PrivacyControls

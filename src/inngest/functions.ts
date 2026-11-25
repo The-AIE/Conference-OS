@@ -42,6 +42,7 @@ import {
 } from "./project-task-reminders";
 import { hotelDeadlineReminderCron } from "./hotel-deadline-reminders";
 import { dataSubjectRequestWatchdog } from "./data-subject-request-watchdog";
+import { badgeScanOptOutRetry } from "./badge-scan-opt-out-retry";
 import {
   broadcastChunkDelivery,
   broadcastDelivery,
@@ -116,4 +117,6 @@ export const functions = [
   broadcastChunkDelivery,
   broadcastStuckSendingReconcile,
   broadcastStuckSendingCron,
+  // #329 durable retry for a badge-scan opt-out lost at registration
+  badgeScanOptOutRetry,
 ];

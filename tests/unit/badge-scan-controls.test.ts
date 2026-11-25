@@ -14,36 +14,50 @@ vi.mock("../../src/app/(public)/events/[eventSlug]/privacy/actions", () => ({
   setBadgeScanSharingAction: vi.fn(),
 }));
 
-import { BadgeScanControls } from "../../src/app/(public)/events/[eventSlug]/privacy/badge-scan-controls";
+import {
+  BadgeScanControls,
+  statusLine,
+} from "../../src/app/(public)/events/[eventSlug]/privacy/badge-scan-controls";
 
-function renderControls(sharing: boolean, canTurnOn: boolean) {
+function renderControls(
+  sharing: boolean,
+  basis: Parameters<typeof statusLine>[1] = "choice"
+) {
   render(
     createElement(BadgeScanControls, {
       eventSlug: "example",
       disclosureText: "Disclosure.",
       disclosureVersion: "2026-11-24.1",
       sharing,
-      basis: "choice",
+      basis,
       choiceAt: null,
-      canTurnOn,
     })
   );
 }
 
 describe("badge-scan controls on the privacy page", () => {
-  it("offers no turn-on button to a sign-in matched by account only, and says how to turn it on", () => {
-    // The turn-on action requires an email match, so a button here would
-    // always fail (r4683957607).
-    renderControls(false, false);
-
-    expect(screen.queryByRole("button", { name: "Share my details on badge scans" })).toBeNull();
-    expect(screen.getByText(/sign in with the email on this registration/)).toBeTruthy();
-  });
-
-  it("offers the turn-on button when the sign-in's email matches", () => {
-    renderControls(false, true);
+  it("offers the turn-on button whenever sharing is off: the page only shows a registration under the sign-in's email", () => {
+    // The page and its actions match by the signed-in email only, so turning
+    // on can't fail for a registration shown here (#329 r4685401770).
+    renderControls(false);
 
     expect(screen.getByRole("button", { name: "Share my details on badge scans" })).toBeTruthy();
+  });
+
+  it("says a holder who was never shown the disclosure is off until they turn it on", () => {
+    // Owner decision 2026-11-24: no consent rows means off (#329 r4683956811).
+    renderControls(false, "not-disclosed");
+
+    expect(screen.getByText("Off until you turn it on")).toBeTruthy();
+    expect(screen.getByRole("button", { name: "Share my details on badge scans" })).toBeTruthy();
+  });
+
+  it("names the reason for each state", () => {
+    expect(statusLine(false, "not-disclosed")).toBe("Off until you turn it on");
+    expect(statusLine(true, "sponsor-sharing-granted")).toBe("On (you agreed to share with sponsors)");
+    expect(statusLine(false, "sponsor-sharing-declined")).toBe("Off (you declined sponsor sharing)");
+    expect(statusLine(true, "choice")).toBe("On");
+    expect(statusLine(false, "choice")).toBe("Off");
   });
 
   it("shows when the choice last changed in an explicit zone, so server and browser render the same text", () => {
@@ -65,7 +79,6 @@ describe("badge-scan controls on the privacy page", () => {
         sharing: false,
         basis: "choice",
         choiceAt: "2026-11-24T02:30:00.000Z",
-        canTurnOn: true,
       })
     );
 
@@ -73,7 +86,7 @@ describe("badge-scan controls on the privacy page", () => {
   });
 
   it("always offers turning sharing off", () => {
-    renderControls(true, false);
+    renderControls(true);
 
     expect(screen.getByRole("button", { name: "Turn off badge-scan sharing" })).toBeTruthy();
   });

@@ -567,6 +567,7 @@ export async function createRegistration(
       clerkUserId: registration.clerkUserId,
       sponsorDataSharingConsent: input.sponsorDataSharingConsent === true,
       badgeScanOptOut: input.badgeScanOptOut,
+      registrationId: registration.id,
       sponsorTierIds: tierScope,
     });
 
@@ -898,6 +899,7 @@ export async function requestInvoiceRegistration(
         clerkUserId: reg?.clerkUserId,
         sponsorDataSharingConsent: input.sponsorDataSharingConsent === true,
         badgeScanOptOut: input.badgeScanOptOut,
+        registrationId: result.registrationId ?? null,
         sponsorTierIds: tierScope,
       });
 

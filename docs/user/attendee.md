@@ -57,14 +57,22 @@ There are two separate choices, both on `/events/<event-slug>/privacy`.
 
 **Badge scans.** Letting a sponsor scan your badge at their booth shares your
 name, email, organization, and job title with that sponsor. The badge itself
-holds only a code. This is on unless you turn it off, either with the "Don't
-share my details when sponsors scan my badge" box when you register or at any
-time, including after you check in, on the privacy page. Once it's off, later
-badge scans save nothing about you. If you never made a badge-scan choice
-but declined or withdrew sponsor sharing (below), scans stay off too until you
-turn them on. A badge-scan choice you made always counts over that. Turning
-scans back on needs a sign-in with the email you registered with; registering
-again with the box unchecked doesn't undo an earlier "Don't share".
+holds only a code. If you register on the event's site, this is on unless you
+turn it off, either with the "Don't share my details when sponsors scan my
+badge" box when you register or at any time, including after you check in, on
+the privacy page. Once it's off, later badge scans save nothing about you. If
+you never made a badge-scan choice but declined or withdrew sponsor sharing
+(below), scans stay off too until you turn them on. If you got your ticket
+another way, such as a transfer from someone else or an Eventbrite import, you
+weren't shown this choice, so scans share nothing until you turn them on from
+the privacy page. A badge-scan choice you made always counts over all of
+that. Registering again with the box unchecked doesn't undo an earlier "Don't
+share". If saving your "Don't share" fails when you register, the event keeps
+retrying it in the background until it's saved.
+
+The privacy page manages the registration under the email you sign in with,
+so sign in with the email on your ticket. A ticket someone else bought for you
+is managed by you, not by the buyer.
 
 **Every sponsor, without a scan.** Separately, you can agree to let all of the
 event's sponsors receive those details without scanning your badge. This is
