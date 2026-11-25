@@ -6,7 +6,26 @@ import { mkdtempSync, mkdirSync, readFileSync, rmSync, writeFileSync } from "nod
 import { tmpdir } from "node:os";
 import { join } from "node:path";
 import { afterEach, describe, expect, it, vi } from "vitest";
-import { spawnSync } from "node:child_process";
+import { execFileSync, spawnSync } from "node:child_process";
+
+const ephemeralHarness = vi.hoisted(() => ({
+  impl: null as null | ((input: Record<string, unknown>) => Promise<unknown>),
+  calls: [] as Record<string, unknown>[],
+}));
+
+vi.mock("../../scripts/production-rehearsal-guard.mjs", async (importOriginal) => {
+  const actual = await importOriginal<
+    typeof import("../../scripts/production-rehearsal-guard.mjs")
+  >();
+  return {
+    ...actual,
+    async runEphemeralLifecycle(input: Record<string, unknown>) {
+      ephemeralHarness.calls.push(input);
+      if (ephemeralHarness.impl) return ephemeralHarness.impl(input);
+      return actual.runEphemeralLifecycle(input);
+    },
+  };
+});
 import {
   DEFAULT_INSTALL,
   INSTALL_CHOICE_MISMATCH_MESSAGE,
@@ -37,6 +56,7 @@ import {
   databaseUrlHostFingerprint,
   dispatchTrustedCli,
   loadCanonicalProductionNeonTarget,
+  main,
   loadInstallProductionNeonTarget,
   migrateDiffArgs,
   resolveInstallName,
@@ -44,6 +64,13 @@ import {
   stagePinnedMigrationSql,
 } from "../../scripts/apply-production-migrations.mjs";
 import { PRODUCTION_DATABASE_HOST_MARKER } from "../../scripts/protected-database-hosts.mjs";
+import {
+  POLICY,
+  ownedChildName,
+  resolveAdmissionPath,
+  resolveReceiptDir,
+  workflowRefFor,
+} from "../../scripts/production-rehearsal-guard.mjs";
 
 const PROD_URL = `postgresql://u:p@${PRODUCTION_DATABASE_HOST_MARKER}.us-east-1.aws.neon.tech/neondb?sslmode=require`;
 const NONPROD_URL =
@@ -1420,5 +1447,336 @@ describe("production-migrate workflow pins the dispatched SHA (#1375)", () => {
       /DATABASE_URL:\s*\$\{\{\s*inputs\.rehearsal_target/
     );
     expect(workflow).toContain("Ambient DATABASE_URL is ignored");
+  });
+});
+
+const mappedInstalls = JSON.parse(
+  readFileSync(join(process.cwd(), "config/install-database-map.json"), "utf8"),
+) as {
+  installs: Record<string, { neon: { production: { projectId: string } } }>;
+};
+const ATA_PROJECT_ID = mappedInstalls.installs["conference-os-ata"].neon.production.projectId;
+const CANONICAL_PROJECT_ID =
+  mappedInstalls.installs["conference-os-vercel"].neon.production.projectId;
+
+const EPHEMERAL_ENV_KEYS = [
+  "PRODUCTION_MIGRATE_EPHEMERAL_REHEARSAL",
+  "PRODUCTION_MIGRATE_INSTALL",
+  "PRODUCTION_MIGRATE_REHEARSAL_TARGET",
+  "PRODUCTION_MIGRATE_DRIFT_TARGET",
+  "PRODUCTION_MIGRATE_ROLE",
+  "DATABASE_URL",
+  "NEON_API_KEY",
+  "NEON_ROLE_NAME",
+  "GITHUB_ACTIONS",
+  "GITHUB_EVENT_NAME",
+  "GITHUB_REPOSITORY",
+  "GITHUB_WORKFLOW_REF",
+  "GITHUB_REF",
+  "GITHUB_SHA",
+  "GITHUB_JOB",
+  "GITHUB_RUN_ID",
+  "GITHUB_RUN_ATTEMPT",
+  "RUNNER_TEMP",
+  "PRODUCTION_REHEARSAL_ADMISSION_FILE",
+  "PRODUCTION_REHEARSAL_ADMISSION_SHA256",
+  "PRODUCTION_REHEARSAL_ADMISSION_ARTIFACT_ID",
+  "PRODUCTION_REHEARSAL_RECEIPT_DIR",
+  "SHADOW_DATABASE_URL",
+] as const;
+
+function restoreEnv(saved: Map<string, string | undefined>) {
+  for (const key of EPHEMERAL_ENV_KEYS) {
+    const value = saved.get(key);
+    if (value === undefined) delete process.env[key];
+    else process.env[key] = value;
+  }
+}
+
+describe("ephemeral rehearsal main opt-in", () => {
+  const saved = new Map<string, string | undefined>();
+  let runnerTemp = "";
+  const fetchCalls: string[] = [];
+
+  afterEach(() => {
+    restoreEnv(saved);
+    saved.clear();
+    ephemeralHarness.impl = null;
+    ephemeralHarness.calls.length = 0;
+    fetchCalls.length = 0;
+    vi.unstubAllGlobals();
+    if (runnerTemp) rmSync(runnerTemp, { recursive: true, force: true });
+    runnerTemp = "";
+  });
+
+  function snapshotEnv() {
+    saved.clear();
+    for (const key of EPHEMERAL_ENV_KEYS) saved.set(key, process.env[key]);
+    for (const key of EPHEMERAL_ENV_KEYS) delete process.env[key];
+  }
+
+  function stubFetch(branches: unknown[]) {
+    vi.stubGlobal("fetch", async (input: unknown) => {
+      const url = typeof input === "string" ? input : String((input as { url?: string }).url ?? input);
+      fetchCalls.push(url);
+      const body = JSON.stringify({ branches });
+      return {
+        ok: true,
+        status: 200,
+        json: async () => ({ branches }),
+        text: async () => body,
+      };
+    });
+  }
+
+  function armProducer(flag: string | undefined, install = "conference-os-ata") {
+    snapshotEnv();
+    const head = execFileSync("git", ["rev-parse", "HEAD"], { encoding: "utf8" }).trim();
+    runnerTemp = mkdtempSync(join(tmpdir(), "ephemeral-main-"));
+    const runId = "424242";
+    const attempt = "3";
+    const admissionPath = resolveAdmissionPath(runnerTemp, attempt);
+    mkdirSync(join(runnerTemp, "production-rehearsal"), { recursive: true });
+    writeFileSync(admissionPath, '{"admission":"unit-binding"}\n');
+    if (flag !== undefined) process.env.PRODUCTION_MIGRATE_EPHEMERAL_REHEARSAL = flag;
+    process.env.PRODUCTION_MIGRATE_INSTALL = install;
+    process.env.GITHUB_EVENT_NAME = POLICY.eventName;
+    process.env.GITHUB_REPOSITORY = POLICY.repository;
+    process.env.GITHUB_WORKFLOW_REF = workflowRefFor();
+    process.env.GITHUB_REF = POLICY.ref;
+    process.env.GITHUB_SHA = head;
+    process.env.GITHUB_JOB = POLICY.producerJob;
+    process.env.GITHUB_RUN_ID = runId;
+    process.env.GITHUB_RUN_ATTEMPT = attempt;
+    process.env.RUNNER_TEMP = runnerTemp;
+    process.env.PRODUCTION_REHEARSAL_ADMISSION_FILE = admissionPath;
+    process.env.PRODUCTION_REHEARSAL_ADMISSION_SHA256 = "ab".repeat(32);
+    process.env.PRODUCTION_REHEARSAL_ADMISSION_ARTIFACT_ID = "909090";
+    process.env.PRODUCTION_REHEARSAL_RECEIPT_DIR = resolveReceiptDir(runnerTemp);
+    process.env.NEON_API_KEY = "unit-test-api-key";
+    return { head, runId, attempt, admissionPath, childName: ownedChildName(runId, attempt) };
+  }
+
+  it("passes the uploaded binding into the lifecycle and resolves only the owned child", async () => {
+    const armed = armProducer("true");
+    stubFetch([{ name: "main", id: "br-parent-unit" }]);
+    ephemeralHarness.impl = async (input) => {
+      expect(fetchCalls).toEqual([]);
+      expect(input.context).toMatchObject({
+        ephemeralMode: "true",
+        repository: POLICY.repository,
+        workflowRef: workflowRefFor(),
+        ref: POLICY.ref,
+        sha: armed.head,
+        job: POLICY.producerJob,
+        runId: armed.runId,
+        runAttempt: armed.attempt,
+        install: "conference-os-ata",
+        rehearsalTarget: "",
+        databaseUrl: "",
+      });
+      expect(String((input.context as { checkoutDir: string }).checkoutDir)).toBe(join(process.cwd()));
+      expect(Buffer.from(input.admissionBytes as Uint8Array).toString("utf8")).toBe(
+        '{"admission":"unit-binding"}\n',
+      );
+      expect(input.admissionSha256).toBe(process.env.PRODUCTION_REHEARSAL_ADMISSION_SHA256);
+      expect(input.artifactId).toBe("909090");
+      expect(input.runnerTemp).toBe(runnerTemp);
+      expect(typeof (input.client as { listBranches?: unknown }).listBranches).toBe("function");
+      await (input.client as { listBranches: () => Promise<unknown> }).listBranches();
+      expect(fetchCalls.some((url) => url.includes(`/projects/${ATA_PROJECT_ID}/branches`))).toBe(true);
+      expect(fetchCalls.some((url) => url.includes(`/projects/${CANONICAL_PROJECT_ID}/branches`))).toBe(false);
+      await expect((input.resolveChildUri as () => Promise<unknown>)()).rejects.toThrow(armed.childName);
+      expect(fetchCalls.some((url) => url.includes(`/projects/${ATA_PROJECT_ID}/branches`))).toBe(true);
+      const logs: string[] = [];
+      const spy = vi.spyOn(console, "log").mockImplementation((line?: unknown) => {
+        logs.push(String(line));
+      });
+      try {
+        await expect(
+          (
+            input.apply as (spec: {
+              databaseUrl: string;
+              allowNonProductionHost: boolean;
+              install: string;
+              expectedHost: string;
+            }) => Promise<unknown>
+          )({
+            databaseUrl: "postgresql://unit:unit-secret@example.com/neondb",
+            allowNonProductionHost: true,
+            install: "conference-os-ata",
+            expectedHost: "ep-child-unit",
+          }),
+        ).rejects.toThrow(/non-Neon host/);
+      } finally {
+        spy.mockRestore();
+      }
+      expect(logs[0]).toBe("::add-mask::unit-secret");
+      expect(logs[1]).toBe("::add-mask::postgresql://unit:unit-secret@example.com/neondb");
+      expect(fetchCalls.some((url) => url.includes("connection_uri"))).toBe(false);
+      return { phase: "INNER_ABSENCE", liveProof: false, rehearsalPassed: false };
+    };
+
+    await main();
+    expect(ephemeralHarness.calls).toHaveLength(1);
+  });
+
+  it("seals the canonical install instead of a hardcoded project", async () => {
+    const armed = armProducer("true", "conference-os-vercel");
+    stubFetch([{ name: "main", id: "br-parent-unit" }]);
+    ephemeralHarness.impl = async (input) => {
+      expect((input.context as { install: string }).install).toBe("conference-os-vercel");
+      await (input.client as { listBranches: () => Promise<unknown> }).listBranches();
+      expect(fetchCalls.some((url) => url.includes(`/projects/${CANONICAL_PROJECT_ID}/branches`))).toBe(true);
+      expect(fetchCalls.some((url) => url.includes(`/projects/${ATA_PROJECT_ID}/branches`))).toBe(false);
+      await expect((input.resolveChildUri as () => Promise<unknown>)()).rejects.toThrow(armed.childName);
+      return { phase: "INNER_ABSENCE", liveProof: false, rehearsalPassed: false };
+    };
+    await main();
+    expect(ephemeralHarness.calls).toHaveLength(1);
+  });
+
+  it("refuses an unknown install before Neon", async () => {
+    armProducer("true", "no-such-install");
+    stubFetch([]);
+    await expect(main()).rejects.toThrow(/trusted install map does not match the sealed target/);
+    expect(fetchCalls).toEqual([]);
+    expect(ephemeralHarness.calls).toEqual([]);
+  });
+
+  it("preserves the migrations drift target inside the apply callback", async () => {
+    armProducer("true");
+    process.env.PRODUCTION_MIGRATE_DRIFT_TARGET = "migrations";
+    delete process.env.SHADOW_DATABASE_URL;
+    ephemeralHarness.impl = async (input) => {
+      await expect(
+        (
+          input.apply as (spec: {
+            databaseUrl: string;
+            allowNonProductionHost: boolean;
+            install: string;
+            expectedHost: string;
+          }) => Promise<unknown>
+        )({
+          databaseUrl: "postgresql://unit:unit-secret@ep-child-unit.neon.tech/neondb",
+          allowNonProductionHost: true,
+          install: "conference-os-ata",
+          expectedHost: "ep-child-unit",
+        }),
+      ).rejects.toThrow(MISSING_SHADOW_DATABASE_URL_MESSAGE);
+      return { phase: "INNER_ABSENCE", liveProof: false, rehearsalPassed: false };
+    };
+    await main();
+    expect(fetchCalls).toEqual([]);
+  });
+
+  it.each([undefined, "", "false"])("keeps the old resolver when the flag is %j", async (flag) => {
+    snapshotEnv();
+    process.env.PRODUCTION_MIGRATE_INSTALL = "conference-os-ata";
+    if (flag !== undefined) process.env.PRODUCTION_MIGRATE_EPHEMERAL_REHEARSAL = flag;
+    stubFetch([]);
+    await expect(main()).rejects.toThrow(/DATABASE_URL or NEON_API_KEY/);
+    expect(fetchCalls).toEqual([]);
+    expect(ephemeralHarness.calls).toEqual([]);
+  });
+
+  it("refuses an invalid flag before Neon and before the lifecycle", async () => {
+    snapshotEnv();
+    process.env.PRODUCTION_MIGRATE_EPHEMERAL_REHEARSAL = "yes";
+    process.env.NEON_API_KEY = "unit-test-api-key";
+    stubFetch([]);
+    await expect(main()).rejects.toThrow(/strict context refused: ephemeral mode/);
+    expect(fetchCalls).toEqual([]);
+    expect(ephemeralHarness.calls).toEqual([]);
+  });
+
+  it("refuses a named rehearsal target and an ambient database URL before Neon", async () => {
+    armProducer("true");
+    stubFetch([]);
+    process.env.PRODUCTION_MIGRATE_REHEARSAL_TARGET = "main";
+    await expect(main()).rejects.toThrow(/strict context refused: rehearsal target/);
+    delete process.env.PRODUCTION_MIGRATE_REHEARSAL_TARGET;
+    process.env.DATABASE_URL = "postgresql://unit:pw@example.com/neondb";
+    await expect(main()).rejects.toThrow(/strict context refused: database url/);
+    expect(fetchCalls).toEqual([]);
+    expect(ephemeralHarness.calls).toEqual([]);
+  });
+
+  it("refuses an admission path or receipt dir that is not the fixed runner path", async () => {
+    armProducer("true");
+    stubFetch([]);
+    process.env.PRODUCTION_REHEARSAL_ADMISSION_FILE = join(runnerTemp, "other.json");
+    await expect(main()).rejects.toThrow(/admission path is missing/);
+    process.env.PRODUCTION_REHEARSAL_ADMISSION_FILE = resolveAdmissionPath(runnerTemp, "3");
+    process.env.PRODUCTION_REHEARSAL_RECEIPT_DIR = join(runnerTemp, "receipts");
+    await expect(main()).rejects.toThrow(/admission path is missing/);
+    expect(fetchCalls).toEqual([]);
+    expect(ephemeralHarness.calls).toEqual([]);
+  });
+
+  it.each([
+    ["unexpected-role", undefined],
+    ["unexpected-role", ""],
+    ["unexpected-role", "neondb_owner"],
+    ["other-role", "neondb_owner"],
+    [" ", undefined],
+    [" neondb_owner", undefined],
+    ["neondb_owner ", "neondb_owner"],
+    ["\tneondb_owner", ""],
+  ] as const)(
+    "refuses NEON_ROLE_NAME %j with PRODUCTION_MIGRATE_ROLE %j before fetch or apply",
+    async (neonRole, migrateRole) => {
+      armProducer("true");
+      stubFetch([{ name: "main", id: "br-parent-unit" }]);
+      process.env.NEON_ROLE_NAME = neonRole;
+      if (migrateRole !== undefined) process.env.PRODUCTION_MIGRATE_ROLE = migrateRole;
+      ephemeralHarness.impl = async () => {
+        throw new Error("apply must not run");
+      };
+      await expect(main()).rejects.toThrow(/strict context refused: role/);
+      expect(process.env.NEON_ROLE_NAME).toBe(neonRole);
+      if (migrateRole === undefined) expect(process.env.PRODUCTION_MIGRATE_ROLE).toBeUndefined();
+      else expect(process.env.PRODUCTION_MIGRATE_ROLE).toBe(migrateRole);
+      expect(fetchCalls).toEqual([]);
+      expect(ephemeralHarness.calls).toEqual([]);
+    },
+  );
+
+  it.each([undefined, "", "neondb_owner"] as const)(
+    "accepts NEON_ROLE_NAME %j on the explicit true branch",
+    async (neonRole) => {
+      armProducer("true");
+      stubFetch([{ name: "main", id: "br-parent-unit" }]);
+      if (neonRole !== undefined) process.env.NEON_ROLE_NAME = neonRole;
+      else delete process.env.NEON_ROLE_NAME;
+      ephemeralHarness.impl = async () => ({
+        phase: "INNER_ABSENCE",
+        liveProof: false,
+        rehearsalPassed: false,
+      });
+      await main();
+      expect(ephemeralHarness.calls).toHaveLength(1);
+      expect(fetchCalls).toEqual([]);
+      expect(process.env.NEON_ROLE_NAME).toBe(neonRole);
+    },
+  );
+
+  it("does not call Neon when the API key is missing on the true branch", async () => {
+    armProducer("true");
+    delete process.env.NEON_API_KEY;
+    stubFetch([]);
+    await expect(main()).rejects.toThrow(/API key is missing/);
+    expect(fetchCalls).toEqual([]);
+    expect(ephemeralHarness.calls).toEqual([]);
+  });
+
+  it("does not enter main for an unknown argv", () => {
+    snapshotEnv();
+    stubFetch([]);
+    expect(() =>
+      dispatchTrustedCli(["node", "scripts/apply-production-migrations.mjs", "--apply-now"]),
+    ).toThrow(UNKNOWN_CLI_ARGUMENT_MESSAGE);
+    expect(fetchCalls).toEqual([]);
+    expect(ephemeralHarness.calls).toEqual([]);
   });
 });

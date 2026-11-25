@@ -27,6 +27,7 @@
  *      has been proven to be a distinct Neon branch id in the same project)
  *   3. inspectCommittedMigrations — destructive SQL fail-closed
  *   4. ledger-rename preflight — old volunteer directory names only
+ *      (the ephemeral rehearsal calls this same function, so the preflight stays)
  *   5. prisma migrate diff + inspectSchemaDiff — non-additive fail-closed
  *   6. prisma migrate deploy (with advisory-lock retries)
  *   7. zero-drift verify (against schema.prisma, or against the staged
@@ -58,6 +59,18 @@ import {
 } from "./protected-database-hosts.mjs";
 import { isMainModule } from "./lib/is-main.mjs";
 import { connectAndApplyLedgerRenames } from "./migration-ledger-renames.mjs";
+import { createFixedOriginClient } from "./neon-rehearsal-resources.mjs";
+import {
+  POLICY,
+  assertStrictProducerContext,
+  contextFromProcessEnv,
+  ownedChildName,
+  parseEphemeralRehearsalFlag,
+  readTrustedInstallMap,
+  resolveAdmissionPath,
+  resolveReceiptDir,
+  runEphemeralLifecycle,
+} from "./production-rehearsal-guard.mjs";
 
 const repositoryRoot = path.resolve(
   path.dirname(fileURLToPath(import.meta.url)),
@@ -1255,6 +1268,81 @@ function writeGitHubOutput(pairs) {
 }
 
 export async function main() {
+  // Missing, empty, and literal false keep the historical apply path.
+  // Only literal true may enter the ephemeral lifecycle. Every other raw
+  // value throws here, before Neon and before SQL.
+  if (
+    parseEphemeralRehearsalFlag(
+      process.env.PRODUCTION_MIGRATE_EPHEMERAL_REHEARSAL
+    )
+  ) {
+    const context = contextFromProcessEnv(process.env, repositoryRoot);
+    const identity = assertStrictProducerContext(context);
+    // fetchNeonConnectionUri selects process.env.NEON_ROLE_NAME || "neondb_owner".
+    // The strict context above only sees PRODUCTION_MIGRATE_ROLE. Refuse the
+    // effective selector before any client or provider request. Do not trim,
+    // clear, or rewrite the raw value; whitespace is an override.
+    const neonRoleName = process.env.NEON_ROLE_NAME;
+    if (
+      neonRoleName != null &&
+      neonRoleName !== "" &&
+      neonRoleName !== POLICY.role
+    ) {
+      throw new Error("strict context refused: role");
+    }
+    const runnerTemp = process.env.RUNNER_TEMP;
+    const admissionPath = resolveAdmissionPath(runnerTemp, identity.runAttempt);
+    const receiptDir = resolveReceiptDir(runnerTemp);
+    if (process.env.PRODUCTION_REHEARSAL_ADMISSION_FILE !== admissionPath) {
+      throw new Error("admission path is missing");
+    }
+    if (process.env.PRODUCTION_REHEARSAL_RECEIPT_DIR !== receiptDir) {
+      throw new Error("admission path is missing");
+    }
+    const admissionBytes = fs.readFileSync(admissionPath);
+    const sealed = readTrustedInstallMap(repositoryRoot, identity.install);
+    const client = createFixedOriginClient({
+      apiKey: process.env.NEON_API_KEY,
+      projectId: sealed.projectId,
+      fetchImpl: globalThis.fetch,
+    });
+    const childName = ownedChildName(identity.runId, identity.runAttempt);
+    return runEphemeralLifecycle({
+      context,
+      client,
+      admissionBytes,
+      admissionSha256: process.env.PRODUCTION_REHEARSAL_ADMISSION_SHA256,
+      artifactId: process.env.PRODUCTION_REHEARSAL_ADMISSION_ARTIFACT_ID,
+      runnerTemp,
+      resolveChildUri: () =>
+        resolveProductionDatabaseUrl({
+          install: identity.install,
+          rehearsalTarget: childName,
+        }),
+      apply: async (spec) => {
+        const databaseUrl = spec.databaseUrl;
+        // Never log the URL. Mask password fragment if present for GH Actions.
+        try {
+          const password = new URL(databaseUrl).password;
+          if (password) {
+            console.log(`::add-mask::${password}`);
+          }
+        } catch {
+          // assertProductionDatabaseUrl / assertRehearsalDatabaseUrl will fail closed next.
+        }
+        console.log(`::add-mask::${databaseUrl}`);
+        // Ledger-rename preflight stays inside applyProductionMigrations (#384).
+        await applyProductionMigrations({
+          databaseUrl,
+          install: spec.install,
+          expectedHost: spec.expectedHost,
+          allowNonProductionHost: spec.allowNonProductionHost,
+          driftTarget: resolveDriftTarget(),
+        });
+      },
+    });
+  }
+
   assertInstallInWorkflowContext();
   const install = resolveInstallName();
   // Fail before touching Neon if the install is unknown or has no
