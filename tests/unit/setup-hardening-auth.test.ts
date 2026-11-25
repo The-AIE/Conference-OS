@@ -14,6 +14,7 @@ import { beforeEach, describe, expect, it, vi } from "vitest";
 
 const mocks = vi.hoisted(() => ({
   auth: vi.fn(),
+  requireAuth: vi.fn(),
   requireAuthorized: vi.fn(),
   hasAdminClaimMarker: vi.fn(),
   getUserList: vi.fn(),
@@ -30,6 +31,11 @@ vi.mock("@clerk/backend", () => ({
       getUserList: mocks.getUserList,
     },
   }),
+}));
+
+vi.mock("@/lib/auth", () => ({
+  requireAuth: mocks.requireAuth,
+  requireAdmin: vi.fn(),
 }));
 
 vi.mock("@/lib/authz", () => ({
@@ -76,8 +82,19 @@ const EMPTY_REPORT = {
 describe("getSetupHardeningReport auth gate (PR #737)", () => {
   beforeEach(() => {
     vi.clearAllMocks();
+    mocks.requireAuth.mockResolvedValue("user_setup_1");
     mocks.runHardeningPass.mockResolvedValue(EMPTY_REPORT);
     mocks.getUserList.mockResolvedValue({ data: [] });
+  });
+
+  it("does not read the claim marker when requireAuth refuses", async () => {
+    mocks.requireAuth.mockRejectedValue(new Error("sign-in required"));
+
+    await expect(getSetupHardeningReport()).rejects.toThrow(/sign-in required/);
+    expect(mocks.requireAuthorized).not.toHaveBeenCalled();
+    expect(mocks.hasAdminClaimMarker).not.toHaveBeenCalled();
+    expect(mocks.getUserList).not.toHaveBeenCalled();
+    expect(mocks.runHardeningPass).not.toHaveBeenCalled();
   });
 
   it("rejects unsigned callers (fail-closed; no report returned)", async () => {

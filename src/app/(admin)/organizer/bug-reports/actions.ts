@@ -122,6 +122,7 @@ async function canManageQaReports(): Promise<boolean> {
   }
 }
 
+// server-action-guard: public — bug reporter widget on organizer and public pages writes only the caller's new BugReport row. Abuse control: a Clerk session or the server-checked demo-preview cookie (readDemoSessionCookies requires the cookie and Event.demoMode). Anonymous callers are refused before insert and use rate-limited POST /api/public/bug-reports.
 export async function submitBugReportAction(
   raw: CreateBugReportInput,
 ): Promise<SubmitBugReportResult> {
@@ -344,7 +345,14 @@ export type QaPageFeedbackEntry = {
 export async function getQaPageFeedbackAction(
   pageKeys: string[],
 ): Promise<Record<string, QaPageFeedbackEntry[]>> {
-  if (!(await canManageQaReports())) return {};
+  // Same site-admin gate as update/export/GitHub actions in this file.
+  // A non-admin gets an empty map and no bug-report read. requireSiteAdmin
+  // redirects; catch that and return the empty map this panel already expects.
+  try {
+    await requireSiteAdmin();
+  } catch {
+    return {};
+  }
 
   const keys = new Set(
     pageKeys.filter((k) => typeof k === 'string' && k.trim()).slice(0, 500),

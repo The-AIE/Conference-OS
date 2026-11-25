@@ -93,6 +93,10 @@ export async function setEventIntegrationEnabledAction(
   enabled: boolean,
 ): Promise<SetEventIntegrationEnabledResult> {
   try {
+    const adminId = await requireEventPermission("event:manage", { eventSlug }).catch(() => null);
+    if (!adminId) {
+      return { success: false, error: "Unauthorized" };
+    }
     const resolved = await resolveEventForAdmin(eventSlug);
     if (!resolved.ok) {
       return { success: false, error: resolved.error };
@@ -157,6 +161,10 @@ export async function saveEventIntegrationConfigAction(
   rawConfig: Record<string, unknown>,
 ): Promise<SaveEventIntegrationConfigResult> {
   try {
+    const adminId = await requireEventPermission("event:manage", { eventSlug }).catch(() => null);
+    if (!adminId) {
+      return { success: false, error: "Unauthorized" };
+    }
     const resolved = await resolveEventForAdmin(eventSlug);
     if (!resolved.ok) {
       return { success: false, error: resolved.error };
@@ -278,6 +286,10 @@ export async function testMondayConnectionAction(
   eventSlug: string,
 ): Promise<TestMondayConnectionResult> {
   try {
+    const adminId = await requireEventPermission("event:manage", { eventSlug }).catch(() => null);
+    if (!adminId) {
+      return { success: false, error: "Unauthorized" };
+    }
     const resolved = await resolveEventForAdmin(eventSlug);
     if (!resolved.ok) {
       return { success: false, error: resolved.error };
@@ -320,6 +332,10 @@ export async function pushEventToCrmAction(
   },
 ): Promise<PushEventToCrmActionResult> {
   try {
+    const adminId = await requireEventPermission("event:manage", { eventSlug }).catch(() => null);
+    if (!adminId) {
+      return { success: false, error: "Unauthorized" };
+    }
     const resolved = await resolveEventForAdmin(eventSlug);
     if (!resolved.ok) {
       return { success: false, error: resolved.error };

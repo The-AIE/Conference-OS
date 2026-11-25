@@ -70,16 +70,16 @@ async function gatedEvent(
   eventId: string,
   action: 'tasks:view' | 'tasks:manage'
 ) {
+  const access = await requireEventMemberAction(eventId, action);
+  if (!access) {
+    return { ok: false as const, error: 'Not authorized for this event' };
+  }
   const event = await prisma.event.findUnique({
     where: { slug },
     select: { id: true, slug: true },
   });
   if (!event || event.id !== eventId) {
     return { ok: false as const, error: 'Event not found' };
-  }
-  const access = await requireEventMemberAction(event.id, action);
-  if (!access) {
-    return { ok: false as const, error: 'Not authorized for this event' };
   }
   return { ok: true as const, event, access };
 }
@@ -92,6 +92,8 @@ export async function acknowledgePlanFigureAction(
   displayedValue: number | null
 ): Promise<AcknowledgePlanFigureResult> {
   try {
+    const access = await requireEventMemberAction(eventId, 'tasks:manage');
+    if (!access) return { success: false, error: 'Not authorized for this event' };
     const gate = await gatedEvent(slug, eventId, 'tasks:manage');
     if (!gate.ok) return { success: false, error: gate.error };
 
@@ -166,6 +168,8 @@ export async function markPlanOfRecordAction(
   planId: string
 ): Promise<ActionResult> {
   try {
+    const access = await requireEventMemberAction(eventId, 'tasks:manage');
+    if (!access) return { success: false, error: 'Not authorized for this event' };
     const gate = await gatedEvent(slug, eventId, 'tasks:manage');
     if (!gate.ok) return { success: false, error: gate.error };
 
@@ -221,6 +225,8 @@ export async function supersedeTaskAction(
   successorId: string
 ): Promise<ActionResult> {
   try {
+    const access = await requireEventMemberAction(eventId, 'tasks:manage');
+    if (!access) return { success: false, error: 'Not authorized for this event' };
     const gate = await gatedEvent(slug, eventId, 'tasks:manage');
     if (!gate.ok) return { success: false, error: gate.error };
 
@@ -258,6 +264,8 @@ export async function recordPlanDocumentAction(
   input: { title?: string; kind?: string; url?: string; notes?: string }
 ): Promise<ActionResult<{ id: string }>> {
   try {
+    const access = await requireEventMemberAction(eventId, 'tasks:manage');
+    if (!access) return { success: false, error: 'Not authorized for this event' };
     const gate = await gatedEvent(slug, eventId, 'tasks:manage');
     if (!gate.ok) return { success: false, error: gate.error };
 
