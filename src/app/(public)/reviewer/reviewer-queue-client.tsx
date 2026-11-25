@@ -102,13 +102,17 @@ export function ReviewerQueueClient({ queues }: ReviewerQueueClientProps) {
     setIsSaving(true);
     setStatus(null);
     try {
-      const result = await scoreCfpSubmission(current.id, {
-        relevance: scores.relevance,
-        clarity: scores.clarity,
-        speakerCred: scores.speakerCred,
-        overall: scores.overall,
-        notes: notes || undefined,
-      });
+      const result = await scoreCfpSubmission(
+        current.id,
+        {
+          relevance: scores.relevance,
+          clarity: scores.clarity,
+          speakerCred: scores.speakerCred,
+          overall: scores.overall,
+          notes: notes || undefined,
+        },
+        current.eventId
+      );
       if (!result.success) {
         setStatus({
           type: 'error',
@@ -158,7 +162,8 @@ export function ReviewerQueueClient({ queues }: ReviewerQueueClientProps) {
     try {
       const result = await recuseCfpSubmission(
         current.id,
-        recusalReason.trim() || undefined
+        recusalReason.trim() || undefined,
+        current.eventId
       );
       if (!result.success) {
         setStatus({

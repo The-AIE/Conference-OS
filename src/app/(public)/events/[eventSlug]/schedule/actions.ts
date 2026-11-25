@@ -7,7 +7,7 @@
 import { createLogger } from "@/lib/logger";
 import { Prisma } from '@prisma/client';
 import { revalidatePath } from 'next/cache';
-import { getCurrentUser } from '@/lib/auth';
+import { requirePageActor } from '@/lib/auth';
 import { tryAwardEligibleBadges } from '@/lib/badges';
 import { assertNotBot } from '@/lib/bot-protection';
 import { prisma } from '@/lib/db';
@@ -105,21 +105,22 @@ export async function signUpForSession(
   input: SessionSignupInput
 ): Promise<SessionSignupActionResult> {
   try {
-    // #951: bot classification first — this action had zero rate-limiting
-    // or honeypot protection before, the biggest gap among the public
-    // mutation flows.
-    const bot = await assertNotBot();
-    if (!bot.ok) return { success: false, error: bot.error };
-
-    await assertNotDemoEventBySlug(eventSlug);
-
-    const user = await getCurrentUser();
+    const user = await requirePageActor(`/events/${eventSlug}/schedule`).catch(
+      () => null
+    );
     if (!user?.id) {
       return {
         success: false,
         error: 'Sign in to reserve a seat for this session.',
       };
     }
+
+    // Bot classification before any database call. It follows the session
+    // gate: a signed-out caller is refused before the classifier or Prisma.
+    const bot = await assertNotBot();
+    if (!bot.ok) return { success: false, error: bot.error };
+
+    await assertNotDemoEventBySlug(eventSlug);
 
     const parsed = parseSessionSignupInput(input);
     if (!parsed.ok) {
@@ -370,6 +371,13 @@ export async function cancelSessionSignup(
   signupId: string
 ): Promise<SessionSignupActionResult> {
   try {
+    const user = await requirePageActor(`/events/${eventSlug}/schedule`).catch(
+      () => null
+    );
+    if (!user?.id) {
+      return { success: false, error: 'Sign in to manage your reservation.' };
+    }
+
     await assertNotDemoEventBySlug(eventSlug);
 
     const event = await prisma.event.findUnique({
@@ -378,11 +386,6 @@ export async function cancelSessionSignup(
     });
     if (!event) {
       return { success: false, error: 'Event not found' };
-    }
-
-    const user = await getCurrentUser();
-    if (!user?.id) {
-      return { success: false, error: 'Sign in to manage your reservation.' };
     }
 
     const result = await runSignupTransaction(async (tx) => {

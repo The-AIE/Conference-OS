@@ -6,7 +6,7 @@
 
 import { revalidatePath } from 'next/cache';
 import { ReviewSource, ReviewStatus } from '@prisma/client';
-import { getCurrentUser } from '@/lib/auth';
+import { requirePageActor } from '@/lib/auth';
 import { tryAwardEligibleBadges } from '@/lib/badges';
 import { assertNotBot } from '@/lib/bot-protection';
 import { prisma } from '@/lib/db';
@@ -27,34 +27,38 @@ export type SubmitEventReviewResult =
  * Public whole-conference review submit.
  * Fail-closed if not signed in. One review per clerkUserId per event (upsert).
  * Always lands as PENDING for moderation. source=WEB.
+ *
+ * The session gate is the first await. The rate limiter can touch its store
+ * and BotID is an external classifier, so both run only after a signed-in
+ * caller is established.
  */
 export async function submitEventReview(
   eventSlug: string,
   input: EventReviewInput
 ): Promise<SubmitEventReviewResult> {
+  const user = await requirePageActor(`/events/${eventSlug}/review`).catch(
+    () => null
+  );
+  if (!user) {
+    return {
+      success: false,
+      error: 'Sign in to leave a conference review.',
+      needsSignIn: true,
+    };
+  }
+
   const rl = await assertPublicActionRateLimit(
     'public:event-review',
     'publicForm'
   );
   if (!rl.ok) return { success: false, error: rl.error };
 
-  // #960: additive bot classification, checked before any DB write (Phase 2
-  // of #951 — event review/testimonial was one of the three lower-stakes
-  // flows deferred out of Phase 1 there).
+  // #960: additive bot classification, checked before any DB write.
   const bot = await assertNotBot();
   if (!bot.ok) return { success: false, error: bot.error };
 
   try {
     await assertNotDemoEventBySlug(eventSlug);
-
-    const user = await getCurrentUser();
-    if (!user) {
-      return {
-        success: false,
-        error: 'Sign in to leave a conference review.',
-        needsSignIn: true,
-      };
-    }
 
     const parsed = validateEventReviewInput(input);
     if (!parsed.ok) {

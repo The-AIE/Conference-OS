@@ -4,10 +4,15 @@
  * SPDX-License-Identifier: AGPL-3.0-or-later
  */
 
+import { cookies } from 'next/headers';
 import { prisma } from '@/lib/db';
 import { getCurrentUser } from '@/lib/auth';
 import { assertNotBot } from '@/lib/bot-protection';
-import { buildConfirmationUrl } from '@/lib/confirmation-token';
+import {
+  buildConfirmationUrl,
+  confirmationCapabilityCookieName,
+  confirmationTokenProvesRegistration,
+} from '@/lib/confirmation-token';
 import {
   canAccessRegistrationAsOwner,
   verifyOutcomeMessage,
@@ -41,13 +46,77 @@ function validEventSlug(value: string): boolean {
   return typeof value === 'string' && value.trim().length > 0 && value.length <= 2048;
 }
 
+async function readAnonymousOwnerProof(
+  eventSlug: string,
+  registrationId: string,
+  confirmationToken?: string | null
+): Promise<boolean> {
+  if (
+    confirmationTokenProvesRegistration(
+      confirmationToken,
+      eventSlug,
+      registrationId
+    )
+  ) {
+    return true;
+  }
+  try {
+    const store = await cookies();
+    const raw = store.get(
+      confirmationCapabilityCookieName(registrationId)
+    )?.value;
+    return confirmationTokenProvesRegistration(
+      raw,
+      eventSlug,
+      registrationId
+    );
+  } catch {
+    return false;
+  }
+}
+
 async function loadOwnedRegistration(
   eventSlug: string,
-  registrationId: string
+  registrationId: string,
+  confirmationToken?: string | null
 ) {
   if (!validId(eventSlug) || !validId(registrationId)) return null;
+  // WHERE excludes other owners; the id is a capability only for null/anon_*
+  // rows. A signed-in actor may also match an anon_* row when this browser
+  // holds HMAC proof of that registration (confirmation cookie or token).
+  const user = await getCurrentUser().catch(() => null);
+  const actorId = user?.id?.trim() ?? '';
+  const hasAnonProof = actorId
+    ? await readAnonymousOwnerProof(
+        eventSlug,
+        registrationId,
+        confirmationToken
+      )
+    : false;
   const registration = await prisma.registration.findFirst({
-    where: { id: registrationId, event: { slug: eventSlug } },
+    where: actorId
+      ? hasAnonProof
+        ? {
+            id: registrationId,
+            event: { slug: eventSlug },
+            OR: [
+              { clerkUserId: actorId },
+              { clerkUserId: { startsWith: 'anon_' } },
+            ],
+          }
+        : {
+            id: registrationId,
+            event: { slug: eventSlug },
+            clerkUserId: actorId,
+          }
+      : {
+          id: registrationId,
+          event: { slug: eventSlug },
+          OR: [
+            { clerkUserId: null },
+            { clerkUserId: { startsWith: 'anon_' } },
+          ],
+        },
     select: {
       id: true,
       clerkUserId: true,
@@ -62,11 +131,16 @@ async function loadOwnedRegistration(
   });
   if (!registration) return null;
 
-  const user = await getCurrentUser().catch(() => null);
+  const provenAnonymousOwnerId =
+    hasAnonProof && registration.clerkUserId?.startsWith('anon_')
+      ? registration.clerkUserId
+      : null;
+
   if (
     !canAccessRegistrationAsOwner({
       registrationClerkUserId: registration.clerkUserId,
       actorClerkUserId: user?.id ?? null,
+      provenAnonymousOwnerId,
     })
   ) {
     return null;
@@ -74,6 +148,7 @@ async function loadOwnedRegistration(
   return { registration, user };
 }
 
+// server-action-guard: public — public page /events/[eventSlug]/verify rate-limits public:verify-email, rejects bots, and verifies the email token
 export async function verifyEmailTokenAction(input: {
   eventSlug: string;
   token: string;
@@ -126,10 +201,13 @@ export async function verifyEmailTokenAction(input: {
   };
 }
 
+// server-action-guard: public — public page /events/[eventSlug]/verify rate-limits public:verify-phone
 export async function verifyPhoneCodeAction(input: {
   eventSlug: string;
   registrationId: string;
   code: string;
+  /** HMAC confirmation token; never a bare owner id. */
+  confirmationToken?: string | null;
 }): Promise<{ outcome: VerifyOutcome; message: string; error?: string }> {
   const rl = await assertPublicActionRateLimit(
     'public:verify-phone',
@@ -141,7 +219,8 @@ export async function verifyPhoneCodeAction(input: {
 
   const owned = await loadOwnedRegistration(
     input.eventSlug,
-    input.registrationId
+    input.registrationId,
+    input.confirmationToken
   );
   if (!owned) {
     return {
@@ -162,10 +241,13 @@ export async function verifyPhoneCodeAction(input: {
   };
 }
 
+// server-action-guard: public — public page /events/[eventSlug]/verify rate-limits public:verify-resend
 export async function resendContactVerificationAction(input: {
   eventSlug: string;
   registrationId: string;
   channel: 'email' | 'phone';
+  /** HMAC confirmation token; never a bare owner id. */
+  confirmationToken?: string | null;
 }): Promise<{
   data?: {
     delivery: DeliveryStatus;
@@ -181,7 +263,8 @@ export async function resendContactVerificationAction(input: {
 
   const owned = await loadOwnedRegistration(
     input.eventSlug,
-    input.registrationId
+    input.registrationId,
+    input.confirmationToken
   );
   if (!owned) {
     return {
@@ -253,9 +336,12 @@ export async function resendContactVerificationAction(input: {
   return { error: 'Verification could not be started for this registration.' };
 }
 
+// server-action-guard: public — public page /events/[eventSlug]/verify rate-limits public:verify-status
 export async function getContactVerificationStatusAction(input: {
   eventSlug: string;
   registrationId: string;
+  /** HMAC confirmation token; never a bare owner id. */
+  confirmationToken?: string | null;
 }): Promise<{
   data?: {
     email: string;
@@ -270,9 +356,16 @@ export async function getContactVerificationStatusAction(input: {
   };
   error?: string;
 }> {
+  const rl = await assertPublicActionRateLimit(
+    'public:verify-status',
+    'publicSensitive'
+  );
+  if (!rl.ok) return { error: rl.error };
+
   const owned = await loadOwnedRegistration(
     input.eventSlug,
-    input.registrationId
+    input.registrationId,
+    input.confirmationToken
   );
   if (!owned) {
     return {
