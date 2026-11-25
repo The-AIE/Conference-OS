@@ -576,3 +576,50 @@ test("the repo tree matches the pinned handler declarations", () => {
   assert.equal(names.length, 44);
   assert.equal(new Set(names).size, 44);
 });
+
+test("the barrel keeps no implementation declarations and every module is at most 500 lines", () => {
+  const files = loadWorkspaceFiles(root);
+  const barrel = files.find((file) => file.name === BARREL_PATH);
+  assert.ok(barrel);
+  const parsed = parseTopLevel(barrel.name, barrel.source);
+  assert.equal(parsed.ok, true, parsed.error);
+  assert.deepEqual(
+    parsed.declarations.map((decl) => decl.name),
+    [],
+  );
+  assert.equal(parsed.reexports.length, EXPECTED_EXPORTS.length);
+  assert.equal(parsed.exportNames.length, EXPECTED_EXPORTS.length);
+  assert.deepEqual([...parsed.exportNames].sort(), [...EXPECTED_EXPORTS].sort());
+  const expectedFiles = [
+    "cfp.ts",
+    "events.ts",
+    "faq.ts",
+    "homepage-sections.ts",
+    "organization-homepage.ts",
+    "page-config.ts",
+    "reads.ts",
+    "segments.ts",
+    "sessions.ts",
+    "speakers.ts",
+    "system.ts",
+    "tracks.ts",
+    "travel.ts",
+  ];
+  const modules = files.filter((file) => file.name.startsWith("src/lib/mcp-tools/handlers/"));
+  assert.deepEqual(
+    modules.map((file) => file.name.split("/").pop()),
+    expectedFiles,
+  );
+  const countedBarrel = countLines(barrel.source, barrel.name);
+  assert.equal(countedBarrel.ok, true, countedBarrel.error);
+  assert.ok(countedBarrel.lines <= MODULE_LINE_CAP, `barrel has ${countedBarrel.lines} lines`);
+  for (const file of modules) {
+    const counted = countLines(file.source, file.name);
+    assert.equal(counted.ok, true, counted.error);
+    assert.ok(counted.lines <= MODULE_LINE_CAP, `${file.name} has ${counted.lines} lines`);
+    assert.ok(counted.lines > 0);
+  }
+  const graph = importGraph(files);
+  assert.equal(graph.ok, true, graph.error);
+  assert.deepEqual(graph.cycles, []);
+});
