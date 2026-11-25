@@ -59,11 +59,9 @@ export const PRISMA_DRIFT_ARGS = Object.freeze([
   "--script",
 ]);
 
-const LEDGER_SQL = `
-SELECT migration_name, checksum, finished_at, rolled_back_at
-FROM "_prisma_migrations"
-ORDER BY migration_name
-`;
+const SCHEMA_NAME_RE = /^[A-Za-z_][A-Za-z0-9_]*$/;
+const TLS_QUERY_KEYS = new Set(["sslmode", "sslaccept", "uselibpqcompat"]);
+const ACCEPTED_SSLMODE = new Set(["require", "verify-ca", "verify-full"]);
 
 const FORBIDDEN_ENV = /^(NEON_API_KEY|PGPASSWORD|PRISMA_.*CONSENT.*|CHECKPOINT_DISABLE|PRISMA_HIDE_UPDATE_MESSAGE)$/i;
 
@@ -337,6 +335,29 @@ export function assertChildDatabaseIdentity(databaseUrl, manifest) {
     throw new Error("production fingerprint");
   }
 
+  let authorityUrl;
+  try {
+    authorityUrl = new URL(String(databaseUrl));
+  } catch {
+    throw new Error("database URL is malformed");
+  }
+  // pg-connection-string prefers a `user` query parameter over the authority.
+  // Prisma's connector uses the authority username. Both must be the role.
+  // URL.username keeps percent-encoding; decode once, the same way pg does.
+  let authorityRole = authorityUrl.username;
+  try {
+    authorityRole = decodeURIComponent(authorityUrl.username);
+  } catch {
+    throw new Error("database role is not neondb_owner");
+  }
+  if (authorityRole !== REHEARSAL_ROLE_NAME) {
+    throw new Error("database role is not neondb_owner");
+  }
+  for (const [key, value] of authorityUrl.searchParams) {
+    if (key.toLowerCase() === "user" && value !== REHEARSAL_ROLE_NAME) {
+      throw new Error("database role is not neondb_owner");
+    }
+  }
   const role = String(parsed?.user ?? "");
   const database = String(parsed?.database ?? "");
   if (role !== REHEARSAL_ROLE_NAME) {
@@ -345,6 +366,110 @@ export function assertChildDatabaseIdentity(databaseUrl, manifest) {
   if (database !== REHEARSAL_DATABASE_NAME) {
     throw new Error("database name is not neondb");
   }
+  rehearsalLedgerSchema(databaseUrl);
+  sealChildDatabaseUrl(databaseUrl);
+}
+
+/**
+ * Prisma names its schema with the `schema` query parameter and defaults
+ * to public. Distinct values make pg (last wins) and Prisma (first wins)
+ * disagree, so the ledger would not describe the reset schema.
+ * @param {string} databaseUrl
+ * @returns {string}
+ */
+function rehearsalLedgerSchema(databaseUrl) {
+  let parsed;
+  try {
+    parsed = new URL(String(databaseUrl));
+  } catch {
+    throw new Error("database schema is not a single rehearsal schema");
+  }
+  const names = [];
+  for (const [key, value] of parsed.searchParams) {
+    if (key.toLowerCase() === "schema") names.push(value);
+  }
+  if (names.length === 0) return "public";
+  const name = names[0];
+  if (!SCHEMA_NAME_RE.test(name) || names.some((value) => value !== name)) {
+    throw new Error("database schema is not a single rehearsal schema");
+  }
+  return name;
+}
+
+/**
+ * The pinned Prisma 7.10.1 postgres adapter rewrites `sslmode=require` and
+ * `prefer` to `no-verify`. Quaint's default `sslaccept` is
+ * `accept_invalid_certs`. Both clients therefore receive `verify-full` and
+ * `sslaccept=strict`. Authority bytes and non-TLS query pairs stay as given.
+ * @param {string} databaseUrl
+ * @returns {string}
+ */
+function sealChildDatabaseUrl(databaseUrl) {
+  const original = String(databaseUrl);
+  let parsed;
+  try {
+    parsed = new URL(original);
+  } catch {
+    throw new Error("database URL does not require certificate validation");
+  }
+  const modes = [];
+  const accepts = [];
+  let libpq = false;
+  for (const [key, value] of parsed.searchParams) {
+    const name = key.toLowerCase();
+    if (name === "sslmode") modes.push(value.toLowerCase());
+    else if (name === "sslaccept") accepts.push(value.toLowerCase());
+    else if (name === "uselibpqcompat") libpq = true;
+  }
+  if (modes.length === 0 || modes.some((mode) => !ACCEPTED_SSLMODE.has(mode))) {
+    throw new Error("database URL does not require certificate validation");
+  }
+  if (accepts.some((value) => value !== "strict") || libpq) {
+    throw new Error("database URL does not require certificate validation");
+  }
+  const hashAt = original.indexOf("#");
+  const end = hashAt === -1 ? original.length : hashAt;
+  const queryAt = original.indexOf("?");
+  const base = queryAt === -1 || queryAt > end ? original.slice(0, end) : original.slice(0, queryAt);
+  const query = queryAt === -1 || queryAt > end ? "" : original.slice(queryAt + 1, end);
+  const kept = [];
+  for (const part of query.split("&")) {
+    if (part === "") continue;
+    const eq = part.indexOf("=");
+    const rawKey = eq === -1 ? part : part.slice(0, eq);
+    let key = rawKey;
+    try {
+      key = decodeURIComponent(rawKey.replace(/\+/g, "%20"));
+    } catch {
+      throw new Error("database URL does not require certificate validation");
+    }
+    if (TLS_QUERY_KEYS.has(key.toLowerCase())) continue;
+    kept.push(part);
+  }
+  kept.push("sslmode=verify-full");
+  kept.push("sslaccept=strict");
+  return `${base}?${kept.join("&")}`;
+}
+
+/**
+ * @param {string} schema
+ */
+function ledgerSelect(schema) {
+  return `
+SELECT migration_name, checksum, finished_at, rolled_back_at
+FROM "${schema}"."_prisma_migrations"
+ORDER BY migration_name
+`;
+}
+
+/**
+ * A relative checkout is resolved once. Empty stays empty so the ledger
+ * loader can still refuse it instead of silently using process.cwd().
+ * @param {string | undefined} cwd
+ */
+function canonicalCheckoutCwd(cwd) {
+  if (typeof cwd !== "string" || cwd.trim() === "") return cwd;
+  return resolve(cwd.trim());
 }
 
 /**
@@ -777,7 +902,8 @@ export function buildPrismaResetInvocation(input) {
  * @param {string} cwd
  */
 export function readInstalledPrismaVersion(cwd) {
-  const pkg = JSON.parse(readFileSync(join(cwd, "node_modules/prisma/package.json"), "utf8"));
+  const root = canonicalCheckoutCwd(cwd);
+  const pkg = JSON.parse(readFileSync(join(root, "node_modules/prisma/package.json"), "utf8"));
   const version = String(pkg.version ?? "");
   if (version !== PRISMA_VERSION) {
     throw new Error(`installed prisma is ${version}, expected ${PRISMA_VERSION}`);
@@ -797,12 +923,15 @@ export async function readPrismaMigrationLedger(databaseUrl, cwd) {
   if (root === "") {
     throw new Error("trusted checkout cwd is required");
   }
-  const require = createRequire(join(root, "package.json"));
+  const absolute = resolve(root);
+  const sealedUrl = sealChildDatabaseUrl(databaseUrl);
+  const sql = ledgerSelect(rehearsalLedgerSchema(sealedUrl));
+  const require = createRequire(join(absolute, "package.json"));
   const pg = require("pg");
-  const client = new pg.Client({ connectionString: databaseUrl });
+  const client = new pg.Client({ connectionString: sealedUrl });
   await client.connect();
   try {
-    const result = await client.query(LEDGER_SQL);
+    const result = await client.query(sql);
     return result.rows;
   } finally {
     await client.end();
@@ -846,10 +975,11 @@ function spawnPrisma(invocation, databaseUrl) {
  */
 export async function initializeRehearsalChild(options) {
   const databaseUrl = String(options?.databaseUrl ?? "");
+  const checkout = canonicalCheckoutCwd(options?.cwd);
   const steps = [];
   try {
     assertNoInitializerApiKey(options?.env ?? {});
-    const head = readGitHead(options.cwd);
+    const head = readGitHead(checkout);
     if (!options?.manifest || typeof options.manifest !== "object") {
       throw new Error("manifest is malformed");
     }
@@ -859,25 +989,26 @@ export async function initializeRehearsalChild(options) {
       endpoint: /** @type {{ id: string, host: string }} */ (manifest.endpoint),
       projectId: String(manifest.projectId),
     });
+    const sealedUrl = sealChildDatabaseUrl(databaseUrl);
     steps.push("identity");
 
     // Before any reset, ledger, or drift callback. Injected executors share
     // this gate. `trustedMigrations` and `migrationsDir` are not an oracle.
-    const trusted = bindTrustedResetInputs(options.cwd);
+    const trusted = bindTrustedResetInputs(checkout);
 
     if (!options.runReset) {
-      readInstalledPrismaVersion(options.cwd);
+      readInstalledPrismaVersion(checkout);
     }
     const invocation = buildPrismaResetInvocation({
-      databaseUrl,
+      databaseUrl: sealedUrl,
       env: options.env,
-      cwd: options.cwd,
+      cwd: checkout,
       prismaBin: options.prismaBin,
     });
     steps.push("reset");
     const resetResult = options.runReset
       ? await options.runReset(invocation)
-      : await runDefaultReset(invocation, databaseUrl);
+      : await runDefaultReset(invocation, sealedUrl);
     if (!resetResult || resetResult.ok !== true) {
       throw new Error("prisma migrate reset failed");
     }
@@ -885,13 +1016,13 @@ export async function initializeRehearsalChild(options) {
     steps.push("ledger");
     const rows = options.readLedger
       ? await options.readLedger()
-      : await readPrismaMigrationLedger(databaseUrl, options.cwd);
+      : await readPrismaMigrationLedger(sealedUrl, checkout);
     assertBidirectionalMigrationLedger(rows, trusted);
 
     steps.push("drift");
     const drift = options.runDrift
       ? await options.runDrift()
-      : await runDefaultDrift(options.cwd, invocation.env, databaseUrl);
+      : await runDefaultDrift(checkout, invocation.env, sealedUrl);
     if (!drift || drift.ok !== true || drift.empty !== true) {
       throw new Error("schema drift is not empty");
     }
@@ -1102,6 +1233,7 @@ function assertChecksumSet(checksumSet, migrationCount) {
  */
 export async function runInitializerCli(env, hooks = {}) {
   assertInitializerProcessEnv(env);
+  const receiptPath = requireInitializerEnv(env, "INIT_RECEIPT_PATH");
   const cwd = typeof hooks.cwd === "string" ? hooks.cwd : process.cwd();
   const manifest = readJsonObject(requireInitializerEnv(env, "REHEARSAL_MANIFEST_PATH"), "manifest");
   const context = contextFromProcessEnv(env);
@@ -1126,7 +1258,7 @@ export async function runInitializerCli(env, hooks = {}) {
     throw new Error("initializer did not succeed");
   }
   const steps = Array.isArray(result.steps) ? result.steps : [];
-  if (steps.join(",") !== INIT_PHASES.join(",")) {
+  if (steps.length !== INIT_PHASES.length || steps.some((step, index) => step !== INIT_PHASES[index])) {
     throw new Error("initializer phases are not the trusted order");
   }
   if (result.workflowSha !== context.workflowSha) {
@@ -1153,7 +1285,6 @@ export async function runInitializerCli(env, hooks = {}) {
     throw new Error("initializer drift is not empty");
   }
   assertReceiptNotSecretShaped(receipt);
-  const receiptPath = requireInitializerEnv(env, "INIT_RECEIPT_PATH");
   mkdirSync(dirname(receiptPath), { recursive: true });
   writeFileSync(receiptPath, `${JSON.stringify(receipt)}\n`, { encoding: "utf8" });
   console.log(
