@@ -49,6 +49,8 @@ export interface BuildHomeRenderContextOptions {
   readonly onFeaturedEventPage?: boolean;
   /** Curated attendee organizations shown only on the featured event page. */
   readonly attendeeOrganizations?: MarqueeEntry[];
+  /** Vector-mark size from site chrome. Omitted keeps the product tile. */
+  readonly marqueeTile?: 'standard' | 'compact';
 }
 
 export async function buildHomeRenderContext(
@@ -178,6 +180,7 @@ export async function buildHomeRenderContext(
     pastSpeakers,
     marqueeItems,
     attendeeOrganizations: options.attendeeOrganizations ?? [],
+    marqueeTile: options.marqueeTile ?? 'standard',
     reelUrl,
     heroBgImageUrl,
     heroBgVideoUrl,

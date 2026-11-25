@@ -16,6 +16,7 @@ import { SiteAnalytics, SiteConsentBanner, siteHasTrackers } from '@/components/
 import { getPublicSiteAnnouncement } from '@/lib/site-announcement-public';
 import { getSiteFooterLegalLinks, getSiteFooterOverride } from '@/lib/nav-items-query';
 import { getCachedOrgRootBranding } from '@/lib/organization-root-branding';
+import { loadSiteChrome } from '@/lib/site-chrome-load';
 import PublicLayoutClient from './public-layout-client';
 
 /**
@@ -78,6 +79,7 @@ export default async function PublicLayout({
       footerBlurb={orgBranding.blurb}
       footerRegionLine={orgBranding.location ?? null}
       marketingTrackersPresent={siteHasTrackers()}
+      siteChrome={loadSiteChrome()}
     >
       <SiteAnalytics position="before" />
       {children}

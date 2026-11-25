@@ -9,6 +9,8 @@
 export const revalidate = 60;
 
 import { prisma } from '@/lib/db';
+import { loadSiteChrome } from '@/lib/site-chrome-load';
+import { placeSectionConfig, selectAttendeeMarquee } from '@/lib/site-chrome-marks';
 import { notFound } from 'next/navigation';
 import { format } from 'date-fns';
 import { tzDateTime } from '@/lib/format-time';
@@ -302,6 +304,9 @@ export default async function EventPage({ params, searchParams }: EventPageProps
     );
   }
 
+  const siteChrome = loadSiteChrome();
+  const placeMarks = placeSectionConfig(campaignState.eventPlan);
+
   if (
     shouldRenderComposedFeaturedEvent({
       adopted: campaignState.adopted,
@@ -328,11 +333,16 @@ export default async function EventPage({ params, searchParams }: EventPageProps
     const ctx = await buildHomeRenderContext(campaignState, {
       featuredEventCta,
       onFeaturedEventPage: true,
-      attendeeOrganizations: attendeeOrgsPage.items.map((org) => ({
-        name: org.name,
-        imageUrl: org.logoUrl,
-        kind: 'company' as const,
-      })),
+      attendeeOrganizations: selectAttendeeMarquee(
+        attendeeOrgsPage.items.map((org) => ({
+          name: org.name,
+          imageUrl: org.logoUrl,
+          kind: 'company' as const,
+        })),
+        placeMarks,
+        siteChrome,
+      ),
+      marqueeTile: siteChrome.marquee.tile,
     });
     return (
       <EventWrapper
@@ -534,11 +544,16 @@ export default async function EventPage({ params, searchParams }: EventPageProps
           ticketCtaExternal={ticketCta.kind === 'external'}
           ticketCtaKind={ticketCta.kind}
           hasTicketTypes={hasPurchasableTicketTypes}
-          attendeeOrganizations={attendeeOrgsPage.items.map((org) => ({
-            name: org.name,
-            imageUrl: org.logoUrl,
-            kind: 'company' as const,
-          }))}
+          attendeeOrganizations={selectAttendeeMarquee(
+            attendeeOrgsPage.items.map((org) => ({
+              name: org.name,
+              imageUrl: org.logoUrl,
+              kind: 'company' as const,
+            })),
+            placeMarks,
+            siteChrome,
+          )}
+          marqueeTile={siteChrome.marquee.tile}
           cfpOpen={typeCapabilities.showCfp && event.cfpOpen}
           scholarshipOpen={event.scholarshipOpen}
           hasPublishedVolunteerNeeds={hasPublishedVolunteerNeeds}

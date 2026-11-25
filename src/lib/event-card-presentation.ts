@@ -92,10 +92,22 @@ export function eventCardHasReplays(input: {
  * #918 — homepage / directory cards render Event.bannerUrl as the per-event
  * feature image. Blank or whitespace-only values fall through to the
  * typographic placeholder in the card.
+ *
+ * A stored image data URI is rewritten to the banner route when the event
+ * has a slug, so the card does not inline the bytes. Without a slug the
+ * data URI is returned unchanged. Other URLs are unchanged.
  */
+const STORED_BANNER = /^data:image\/(?:png|jpe?g|webp|gif|avif);base64,[A-Za-z0-9+/=\s]+$/i;
+
 export function eventCardFeatureImageUrl(event: {
   bannerUrl?: string | null;
+  slug?: string | null;
 }): string | null {
   const url = event.bannerUrl?.trim();
-  return url ? url : null;
+  if (!url) return null;
+  const slug = event.slug?.trim();
+  if (slug && STORED_BANNER.test(url)) {
+    return `/api/events/${encodeURIComponent(slug)}/banner`;
+  }
+  return url;
 }

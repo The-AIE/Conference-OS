@@ -128,6 +128,8 @@ export interface HomeRenderContext {
   marqueeItems: MarqueeEntry[];
   /** Event-scoped organizations for the featured event's hero strip. */
   attendeeOrganizations: MarqueeEntry[];
+  /** Vector-mark size. Omitted keeps the product tile. */
+  marqueeTile?: 'standard' | 'compact';
   reelUrl: string | null;
   heroBgImageUrl: string | null;
   heroBgVideoUrl: string | null;

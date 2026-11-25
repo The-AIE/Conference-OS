@@ -21,6 +21,8 @@ import { CSP_NONCE_HEADER } from "@/lib/security-headers";
 import { readDemoSessionCookies } from "@/lib/demo-mode-session-server";
 import { getCachedOrgRootBranding, type OrgRootBranding } from "@/lib/organization-root-branding";
 import { resolveOrganizationIcons, withLegacySiteIcon, type SiteIcons } from "@/lib/site-favicon";
+import { loadSiteChrome } from "@/lib/site-chrome-load";
+import { resolveChromeIcons } from "@/lib/site-chrome-config";
 export type { OrgRootBranding } from "@/lib/organization-root-branding";
 import "./globals.css";
 
@@ -39,13 +41,13 @@ const geistMono = Geist_Mono({
 const publicSans = Montserrat({
   variable: "--font-public-sans",
   subsets: ["latin"],
-  preload: false,
+  preload: true,
 });
 
 const publicMono = JetBrains_Mono({
   variable: "--font-public-mono",
   subsets: ["latin"],
-  preload: false,
+  preload: true,
 });
 
 const isStaging = process.env.NEXT_PUBLIC_APP_ENV === "staging";
@@ -140,7 +142,10 @@ export async function generateMetadata(): Promise<Metadata> {
   const copy = resolveRootMetadataCopy(branding);
 
   const selection = resolveOrganizationIcons(branding);
-  const icons = withLegacySiteIcon(selection.kind === 'custom' ? selection.icons : DEFAULT_ICONS);
+  const bundle = resolveChromeIcons(branding, loadSiteChrome());
+  const icons = bundle
+    ? bundle.icons
+    : withLegacySiteIcon(selection.kind === 'custom' ? selection.icons : DEFAULT_ICONS);
 
   return {
     metadataBase: new URL(resolvePublicAppOrigin()),
