@@ -7,12 +7,10 @@
  * ata-events-site at ATA_EVENTS_SITE_SHA. An unreadable migrations directory
  * or a missing migration.sql fails the test. Nothing here is skipped.
  *
- * Known limit: Prisma records migrations by directory name. A database that
- * already applied 20261114213200_volunteer_interest_program or
- * 20261114213300_volunteer_same_event_constraints will treat the renamed
- * directories as pending and re-apply that SQL. #380 states those names were
- * applied only to throwaway CI databases; the live databases recorded the
- * destination names. This test does not rewrite a _prisma_migrations row.
+ * Deploy rewrites a database that recorded the pre-rename volunteer directory
+ * names before `prisma migrate deploy` (scripts/migration-ledger-renames.mjs).
+ * This file checks directory names and migration.sql checksums only. It does
+ * not itself rewrite a _prisma_migrations row.
  */
 import { createHash } from 'node:crypto';
 import { readdirSync, readFileSync } from 'node:fs';

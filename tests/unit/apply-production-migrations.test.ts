@@ -247,15 +247,18 @@ describe("apply-production-migrations (#1290)", () => {
 
   it("refuses apply against a non-production host before any command runs", async () => {
     const runCommand = vi.fn();
+    const renameLedger = vi.fn(async () => []);
     await expect(
       applyProductionMigrations({
         databaseUrl: NONPROD_URL,
         expectedHost: CANONICAL_EXPECTED_HOST,
         runCommand,
         readDiff: async () => ({ stdout: "", stderr: "", code: 0 }),
+        renameLedger,
       })
     ).rejects.toThrow(INSTALL_HOST_MISMATCH_MESSAGE);
     expect(runCommand).not.toHaveBeenCalled();
+    expect(renameLedger).not.toHaveBeenCalled();
   });
 
   it("runs migrate deploy and verifies zero drift on a production host", async () => {
@@ -276,6 +279,7 @@ describe("apply-production-migrations (#1290)", () => {
       expectedHost: CANONICAL_EXPECTED_HOST,
       runCommand,
       readDiff,
+      renameLedger: async () => [],
     });
 
     expect(runCommand).toHaveBeenCalled();
@@ -286,6 +290,56 @@ describe("apply-production-migrations (#1290)", () => {
     ];
     expect(firstCall[1]).toEqual(["migrate", "deploy"]);
     expect(readDiff).toHaveBeenCalled();
+  });
+
+  it("renames the ledger after the host guard and before migrate diff and deploy", async () => {
+    const order: string[] = [];
+    const renameLedger = vi.fn(async (url: string) => {
+      order.push(`rename:${url}`);
+      return [];
+    });
+    const readDiff = vi.fn(async () => {
+      order.push("diff");
+      return { stdout: "", stderr: "", code: 0 };
+    });
+    const runCommand = vi.fn(async () => {
+      order.push("deploy");
+      return { stdout: "", stderr: "", code: 0 };
+    });
+
+    await applyProductionMigrations({
+      databaseUrl: PROD_URL,
+      expectedHost: CANONICAL_EXPECTED_HOST,
+      runCommand,
+      readDiff,
+      renameLedger,
+    });
+
+    expect(renameLedger).toHaveBeenCalledTimes(1);
+    expect(renameLedger).toHaveBeenCalledWith(PROD_URL);
+    expect(order).toEqual([`rename:${PROD_URL}`, "diff", "deploy", "diff"]);
+  });
+
+  it("does not diff or deploy when the ledger rename fails closed", async () => {
+    const runCommand = vi.fn();
+    const readDiff = vi.fn();
+    const renameLedger = vi.fn(async () => {
+      throw new Error(
+        'Refusing to rename _prisma_migrations row "old" to "new": both names are already recorded.'
+      );
+    });
+
+    await expect(
+      applyProductionMigrations({
+        databaseUrl: PROD_URL,
+        expectedHost: CANONICAL_EXPECTED_HOST,
+        runCommand,
+        readDiff,
+        renameLedger,
+      })
+    ).rejects.toThrow(/both names are already recorded/);
+    expect(readDiff).not.toHaveBeenCalled();
+    expect(runCommand).not.toHaveBeenCalled();
   });
 
   it("uses an injected runner for default drift checks and migrate deploy", async () => {
@@ -301,6 +355,7 @@ describe("apply-production-migrations (#1290)", () => {
       databaseUrl: PROD_URL,
       expectedHost: CANONICAL_EXPECTED_HOST,
       runCommand,
+      renameLedger: async () => [],
     });
 
     expect(runCommand).toHaveBeenCalledTimes(3);
@@ -328,6 +383,7 @@ describe("apply-production-migrations (#1290)", () => {
   it("rejects destructive committed migrations before running commands", async () => {
     const runCommand = vi.fn();
     const readDiff = vi.fn();
+    const renameLedger = vi.fn(async () => []);
     const fsModule = {
       readdirSync: () => [{ name: "dangerous", isDirectory: () => true }],
       readFileSync: (filePath: string) =>
@@ -340,11 +396,13 @@ describe("apply-production-migrations (#1290)", () => {
         expectedHost: CANONICAL_EXPECTED_HOST,
         runCommand,
         readDiff,
+        renameLedger,
         fsModule: fsModule as never,
       })
     ).rejects.toThrow(/Refusing destructive SQL/);
     expect(readDiff).not.toHaveBeenCalled();
     expect(runCommand).not.toHaveBeenCalled();
+    expect(renameLedger).not.toHaveBeenCalled();
   });
 
   it("rejects non-additive pre-apply drift without running migrate deploy", async () => {
@@ -361,6 +419,7 @@ describe("apply-production-migrations (#1290)", () => {
         expectedHost: CANONICAL_EXPECTED_HOST,
         runCommand,
         readDiff,
+        renameLedger: async () => [],
       })
     ).rejects.toThrow(/Refusing non-additive or unknown schema drift/);
     expect(runCommand).not.toHaveBeenCalled();
@@ -383,6 +442,7 @@ describe("apply-production-migrations (#1290)", () => {
         expectedHost: CANONICAL_EXPECTED_HOST,
         runCommand,
         readDiff,
+        renameLedger: async () => [],
       })
     ).rejects.toThrow(/database still differs/);
     expect(runCommand).toHaveBeenCalledTimes(1);
@@ -1046,6 +1106,7 @@ describe("rehearsal apply host exception (#1375)", () => {
       runCommand,
       readDiff,
       allowNonProductionHost: true,
+      renameLedger: async () => [],
     });
     expect(runCommand).toHaveBeenCalled();
     const firstCall = runCommand.mock.calls[0] as unknown as [
@@ -1183,16 +1244,19 @@ describe("strict-prefix --to-migrations pre-apply check (#1375)", () => {
   it("refuses the --to-migrations pre-apply check when SHADOW_DATABASE_URL is absent (does not invoke prisma migrate diff)", async () => {
     const runCommand = vi.fn();
     const readDiff = vi.fn();
+    const renameLedger = vi.fn(async () => []);
     await expect(
       applyProductionMigrations({
         databaseUrl: PROD_URL,
         expectedHost: CANONICAL_EXPECTED_HOST,
         runCommand,
         readDiff,
+        renameLedger,
         driftTarget: "migrations",
         env: {},
       })
     ).rejects.toThrow(MISSING_SHADOW_DATABASE_URL_MESSAGE);
+    expect(renameLedger).not.toHaveBeenCalled();
     expect(() => assertShadowDatabaseConfigured({})).toThrow(
       SHADOW_DATABASE_ENV_VAR
     );
@@ -1265,6 +1329,7 @@ describe("strict-prefix --to-migrations pre-apply check (#1375)", () => {
       runCommand,
       driftTarget: "migrations",
       env: { [SHADOW_DATABASE_ENV_VAR]: SHADOW_OK_URL },
+      renameLedger: async () => [],
     });
 
     expect(runCommand).toHaveBeenCalledTimes(3);
