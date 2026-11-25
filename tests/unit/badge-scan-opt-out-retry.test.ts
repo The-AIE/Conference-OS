@@ -13,6 +13,17 @@ import { lostOptOutFromUnknown } from "../../src/inngest/badge-scan-opt-out-retr
 import { functions } from "../../src/inngest/functions";
 
 describe("badge-scan opt-out retry job (#329 r4683800289)", () => {
+  it("keeps the reference stamp when the event carries one, and drops one it can't read (r4689992633)", () => {
+    const base = { registrationId: "reg_1", eventId: "evt_1", requestedAt: "2026-11-24T18:00:00.000Z" };
+    expect(lostOptOutFromUnknown({ ...base, choicesBefore: "2026-11-24T18:05:00.000Z" })).toEqual({
+      ...base,
+      choicesBefore: "2026-11-24T18:05:00.000Z",
+    });
+    expect(lostOptOutFromUnknown({ ...base, choicesBefore: null })).toEqual({ ...base, choicesBefore: null });
+    expect(lostOptOutFromUnknown({ ...base, choicesBefore: "not a date" })).toEqual(base);
+    expect(lostOptOutFromUnknown(base)).toEqual(base);
+  });
+
   it("accepts only a payload with a registration, an event and a valid request time", () => {
     const job = { registrationId: "reg_1", eventId: "evt_1", requestedAt: "2026-11-24T18:00:00.000Z" };
     expect(lostOptOutFromUnknown(job)).toEqual(job);

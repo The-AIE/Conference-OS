@@ -130,8 +130,45 @@ export function isActiveSponsorConsent(
  * r4686000825). Writers on different app instances still rely on their
  * clocks agreeing to within the time between two of one attendee's choices.
  */
-function consentRowTime(): { grantedAt: Date; createdAt: Date } {
-  const at = new Date();
+/**
+ * The time for a new sponsor-sharing grant or withdrawal: now, or 1 ms after
+ * the latest grant, refusal or withdrawal on this attendee's sponsor-sharing
+ * rows when that is later. These writes hold the attendee's exclusive consent
+ * lock, so grants and withdrawals are stamped in the order they happened even
+ * when app instances' clocks differ, and a later grant always reads as later
+ * than the withdrawal before it (CodeRabbit r4689993570).
+ */
+export async function nextSponsorSharingTime(
+  db: Pick<SponsorConsentDb, 'attendeeConsent'>,
+  eventId: string,
+  attendeeEmail: string
+): Promise<Date> {
+  const rows = (await db.attendeeConsent.findMany({
+    where: {
+      eventId,
+      attendeeEmail: normalizeConsentEmail(attendeeEmail),
+      purpose: SPONSOR_DATA_SHARING_PURPOSE,
+    },
+  })) as Array<Partial<Pick<AttendeeConsentRow, 'purpose' | 'grantedAt' | 'createdAt' | 'withdrawnAt'>>>;
+  const latest = Math.max(
+    0,
+    ...rows
+      .filter((row) => row.purpose === undefined || row.purpose === SPONSOR_DATA_SHARING_PURPOSE)
+      .flatMap((row) => [
+        row.grantedAt?.getTime() ?? 0,
+        row.createdAt?.getTime() ?? 0,
+        row.withdrawnAt?.getTime() ?? 0,
+      ])
+  );
+  return new Date(Math.max(Date.now(), latest + 1));
+}
+
+async function sponsorSharingRowTime(
+  db: Pick<SponsorConsentDb, 'attendeeConsent'>,
+  eventId: string,
+  email: string
+): Promise<{ grantedAt: Date; createdAt: Date }> {
+  const at = await nextSponsorSharingTime(db, eventId, email);
   return { grantedAt: at, createdAt: at };
 }
 
@@ -316,13 +353,19 @@ export function badgeScanChoiceSource(
  * same millisecond, and the newest row is always the latest choice
  * (CodeRabbit r4689764374).
  */
-async function nextBadgeScanChoiceTime(
+/**
+ * The attendee's latest badge-scan stamp, or null when they have no
+ * badge-scan row. Stamps only grow per attendee (nextBadgeScanChoiceTime), so
+ * a row stamped after a value read here was written after the read, whatever
+ * the clocks of the instances involved say.
+ */
+export async function latestBadgeScanChoiceTime(
   db: Pick<SponsorConsentDb, 'attendeeConsent'>,
   eventId: string,
-  email: string
-): Promise<{ grantedAt: Date; createdAt: Date }> {
+  attendeeEmail: string
+): Promise<Date | null> {
   const rows = (await db.attendeeConsent.findMany({
-    where: { eventId, attendeeEmail: email, purpose: BADGE_SCAN_SHARING_PURPOSE },
+    where: { eventId, attendeeEmail: normalizeConsentEmail(attendeeEmail), purpose: BADGE_SCAN_SHARING_PURPOSE },
     orderBy: { grantedAt: 'desc' },
     take: 1,
   })) as Array<Partial<Pick<AttendeeConsentRow, 'purpose' | 'grantedAt' | 'createdAt'>>>;
@@ -332,6 +375,15 @@ async function nextBadgeScanChoiceTime(
       .filter((row) => row.purpose === BADGE_SCAN_SHARING_PURPOSE)
       .flatMap((row) => [row.grantedAt?.getTime() ?? 0, row.createdAt?.getTime() ?? 0])
   );
+  return latest > 0 ? new Date(latest) : null;
+}
+
+async function nextBadgeScanChoiceTime(
+  db: Pick<SponsorConsentDb, 'attendeeConsent'>,
+  eventId: string,
+  email: string
+): Promise<{ grantedAt: Date; createdAt: Date }> {
+  const latest = (await latestBadgeScanChoiceTime(db, eventId, email))?.getTime() ?? 0;
   const at = new Date(Math.max(Date.now(), latest + 1));
   return { grantedAt: at, createdAt: at };
 }
@@ -413,7 +465,7 @@ export async function recordSponsorDataSharingConsent(
       clerkUserId: input.clerkUserId ?? null,
       attendeeEmail: email,
       purpose: SPONSOR_DATA_SHARING_PURPOSE,
-      ...consentRowTime(),
+      ...(await sponsorSharingRowTime(db, input.eventId, email)),
       consentText,
       consentVersion,
       granted: input.granted === true,
@@ -529,7 +581,6 @@ export async function withdrawSponsorDataSharingConsent(
   input: WithdrawSponsorConsentInput
 ): Promise<{ withdrawnCount: number; consentIds: string[] }> {
   const email = normalizeConsentEmail(input.attendeeEmail);
-  const withdrawnAt = input.withdrawnAt ?? new Date();
 
   const or: Prisma.AttendeeConsentWhereInput[] = [{ attendeeEmail: email }];
   if (input.clerkUserId) {
@@ -557,6 +608,9 @@ export async function withdrawSponsorDataSharingConsent(
   }
 
   const consentIds = active.map((r) => r.id);
+  // Stamped after every grant it withdraws (nextSponsorSharingTime), so a
+  // grant written later still reads as later whatever the clocks say.
+  const withdrawnAt = input.withdrawnAt ?? (await nextSponsorSharingTime(db, input.eventId, email));
   await db.attendeeConsent.updateMany({
     where: { id: { in: consentIds } },
     data: { withdrawnAt },

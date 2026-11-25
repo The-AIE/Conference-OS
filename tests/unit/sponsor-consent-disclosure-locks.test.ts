@@ -46,6 +46,10 @@ import {
   recordLostBadgeScanOptOut,
   sponsorWithdrawalInForce,
 } from "../../src/lib/sponsor-consent-server";
+import {
+  recordSponsorDataSharingConsent,
+  withdrawSponsorDataSharingConsent,
+} from "../../src/lib/sponsor-consent";
 
 const ACTIVE_GRANT = {
   id: "consent_1",
@@ -143,7 +147,7 @@ describe("consent recorded at registration", () => {
     await capture(false);
 
     // The read decides the locks: an active grant needs the event key too.
-    expect(mocks.calls).toEqual(["read consent", "begin", "lock", "lock", "write consent"]);
+    expect(mocks.calls).toEqual(["read consent", "begin", "lock", "lock", "read consent", "write consent"]);
     // The event key shared, then this attendee's key exclusive.
     expect(mocks.executeRaw.mock.calls.map((call) => call[1])).toEqual([
       "sponsor-consent:evt_1",
@@ -166,7 +170,7 @@ describe("consent recorded at registration", () => {
 
     await capture(false);
 
-    expect(mocks.calls).toEqual(["read consent", "begin", "lock", "read consent", "write consent"]);
+    expect(mocks.calls).toEqual(["read consent", "begin", "lock", "read consent", "read consent", "write consent"]);
     expect(mocks.executeRaw.mock.calls.map((call) => call[1])).toEqual(["sponsor-consent:evt_1:ada@example.com"]);
     expect(lockSql()[0]).toMatch(/pg_advisory_xact_lock\(/);
     expect(lockSql()[0]).not.toMatch(/_shared/);
@@ -185,7 +189,7 @@ describe("consent recorded at registration", () => {
 
     expect(mocks.calls).toEqual([
       "read consent", "begin", "lock", "read consent",
-      "begin", "lock", "lock", "write consent",
+      "begin", "lock", "lock", "read consent", "write consent",
     ]);
     expect(mocks.executeRaw.mock.calls.map((call) => call[1])).toEqual([
       "sponsor-consent:evt_1:ada@example.com",
@@ -201,7 +205,7 @@ describe("consent recorded at registration", () => {
     // locked transaction, so a withdrawal landing in between is seen.
     await capture(true);
 
-    expect(mocks.calls).toEqual(["read consent", "begin", "lock", "read consent", "write consent"]);
+    expect(mocks.calls).toEqual(["read consent", "begin", "lock", "read consent", "read consent", "write consent"]);
     expect(mocks.executeRaw.mock.calls.map((call) => call[1])).toEqual(["sponsor-consent:evt_1:ada@example.com"]);
     expect(lockSql()[0]).toMatch(/pg_advisory_xact_lock\(/);
     expect(lockSql()[0]).not.toMatch(/_shared/);
@@ -332,7 +336,7 @@ describe("consent recorded at registration", () => {
 
     await capture(false);
 
-    expect(mocks.calls).toEqual(["read consent", "begin", "lock", "lock", "write consent"]);
+    expect(mocks.calls).toEqual(["read consent", "begin", "lock", "lock", "read consent", "write consent"]);
   });
 
   const captureWithScanChoice = (badgeScanOptOut: boolean | undefined, registrationId?: string) =>
@@ -357,9 +361,10 @@ describe("consent recorded at registration", () => {
 
     // The export never reads this choice, so the event key isn't taken and
     // an opt-out never waits behind an export (r4683961234).
-    // Read the attendee's rows (a later choice would stand), then the latest
-    // badge-scan row for the new row's stamp, then write.
-    expect(mocks.calls.slice(0, 5)).toEqual(["begin", "lock", "read consent", "read consent", "write consent"]);
+    // The latest badge-scan stamp before capture (the reference for a later
+    // choice), then under the lock: the attendee's rows (a later choice would
+    // stand), the latest stamp again for the new row's stamp, and the write.
+    expect(mocks.calls.slice(0, 6)).toEqual(["read consent", "begin", "lock", "read consent", "read consent", "write consent"]);
     // The opt-out, then the sponsor grant beside it: each under this
     // attendee's key only.
     expect(new Set(mocks.executeRaw.mock.calls.map((call) => call[1]))).toEqual(new Set(["sponsor-consent:evt_1:ada@example.com"]));
@@ -678,12 +683,55 @@ describe("ordering and later choices (CodeRabbit review 6051129517)", () => {
       sourceIp: null,
     });
 
-  it("doesn't record a registration's opt-out over a privacy-page choice saved after the submit (r4689764380)", async () => {
-    mocks.consentFindMany.mockResolvedValue([scan(true, "2026-11-24T18:00:02Z", "privacy-page")]);
+  it("doesn't record a registration's opt-out over a privacy-page choice saved after capture started (r4689764380)", async () => {
+    // Nothing when capture read the attendee's latest stamp; a privacy-page
+    // "share" lands before capture gets the lock.
+    mocks.consentFindMany
+      .mockResolvedValueOnce([])
+      .mockResolvedValue([scan(true, "2026-11-24T18:00:02Z", "privacy-page")]);
 
     await capture(new Date("2026-11-24T18:00:00Z"));
 
     expect(scanWrites()).toEqual([]);
+  });
+
+  it("records the opt-out over an earlier privacy-page \"share\" stamped ahead of the submit (r4689992633)", async () => {
+    // A fast-clock instance stamped Ada's earlier "share" 5 minutes ahead of
+    // real time. It was there before capture started, so the opt-out wins,
+    // whatever the timestamps say against the submit time.
+    const ahead = new Date(Date.now() + 5 * 60_000);
+    mocks.consentFindMany.mockResolvedValue([scan(true, ahead.toISOString(), "privacy-page")]);
+
+    await capture(new Date());
+
+    expect(scanWrites()).toEqual([expect.objectContaining({ granted: false })]);
+  });
+
+  it("carries the reference stamp into a queued retry, which then records over that earlier \"share\" (r4689992633)", async () => {
+    const ahead = new Date(Date.now() + 5 * 60_000);
+    const earlierShare = scan(true, ahead.toISOString(), "privacy-page");
+    mocks.consentFindMany.mockResolvedValue([earlierShare]);
+    mocks.transaction.mockRejectedValue(new Error("Transaction already closed"));
+
+    await capture(new Date());
+
+    const job = mocks.inngestSend.mock.calls[0][0].data;
+    expect(job.choicesBefore).toBe(ahead.toISOString());
+
+    mocks.transaction.mockImplementation(async (fn: (tx: unknown) => Promise<unknown>) => fn(client));
+    mocks.registrationFindUnique.mockResolvedValue({
+      eventId: "evt_1", email: "ada@example.com", clerkUserId: "user_ada", transferredAt: null, event: { name: "Example" },
+    });
+    await expect(recordLostBadgeScanOptOut(job)).resolves.toBe("recorded");
+
+    // A choice stamped after the reference does stand.
+    mocks.consentCreate.mockClear();
+    mocks.consentFindMany.mockResolvedValue([
+      earlierShare,
+      scan(true, new Date(ahead.getTime() + 1).toISOString(), "privacy-page"),
+    ]);
+    await expect(recordLostBadgeScanOptOut(job)).resolves.toBe("superseded");
+    expect(mocks.consentCreate).not.toHaveBeenCalled();
   });
 
   it("records a registration's opt-out over a choice saved before the submit, marked as from registration", async () => {
@@ -751,6 +799,50 @@ describe("ordering and later choices (CodeRabbit review 6051129517)", () => {
     } finally {
       vi.useRealTimers();
     }
+  });
+
+  it("stamps a later grant after the withdrawal before it, so it lifts it whatever the clocks say (r4689993570)", async () => {
+    // A fast-clock instance stamped Ada's withdrawal 5 minutes ahead; a
+    // verified grant written later by a slow-clock instance must still read
+    // as later than that withdrawal.
+    const ahead = new Date(Date.now() + 5 * 60_000);
+    const withdrawn = {
+      ...ACTIVE_GRANT,
+      createdAt: new Date("2026-11-24T18:00:00Z"),
+      grantedAt: new Date("2026-11-24T18:00:00Z"),
+      withdrawnAt: ahead,
+    };
+    const db = {
+      attendeeConsent: {
+        findMany: vi.fn().mockResolvedValue([withdrawn]),
+        create: vi.fn(async ({ data }: { data: Record<string, unknown> }) => data),
+        updateMany: vi.fn(),
+      },
+    };
+
+    const grant = (await recordSponsorDataSharingConsent(db as never, {
+      eventId: "evt_1",
+      attendeeEmail: "ada@example.com",
+      granted: true,
+      eventName: "Example",
+    })) as unknown as { createdAt: Date; withdrawnAt?: Date | null };
+
+    expect(grant.createdAt.getTime()).toBe(ahead.getTime() + 1);
+    expect(sponsorWithdrawalInForce([withdrawn, { ...ACTIVE_GRANT, createdAt: grant.createdAt, withdrawnAt: null }])).toBe(false);
+  });
+
+  it("stamps a withdrawal after the grants it withdraws, even when they were stamped ahead (r4689993570)", async () => {
+    const ahead = new Date(Date.now() + 5 * 60_000);
+    const db = {
+      attendeeConsent: {
+        findMany: vi.fn().mockResolvedValue([{ ...ACTIVE_GRANT, id: "consent_1", createdAt: ahead, grantedAt: ahead }]),
+        updateMany: vi.fn(),
+      },
+    };
+
+    await withdrawSponsorDataSharingConsent(db as never, { eventId: "evt_1", attendeeEmail: "ada@example.com" });
+
+    expect(db.attendeeConsent.updateMany.mock.calls[0][0].data.withdrawnAt.getTime()).toBe(ahead.getTime() + 1);
   });
 
   it("keeps a withdrawal in force when skewed clocks stamped the withdrawn grant after its own withdrawal (r4689764408)", () => {

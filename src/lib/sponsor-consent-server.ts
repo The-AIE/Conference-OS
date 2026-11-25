@@ -17,6 +17,7 @@ import { findUserIdsWithVerifiedEmail } from '@/lib/identity/provider';
 import {
   BADGE_SCAN_SHARING_PURPOSE,
   badgeScanChoiceSource,
+  latestBadgeScanChoiceTime,
   buildDefaultSponsorConsentScope,
   buildSponsorConsentText,
   currentBadgeScanSharing,
@@ -157,6 +158,21 @@ async function captureBadgeScanChoiceAfterRegistration(
   requestedAt: Date
 ): Promise<boolean> {
   if (typeof input.badgeScanOptOut !== 'boolean') return true;
+  // For an opt-out, the attendee's latest badge-scan stamp before this
+  // capture starts. A choice stamped after it was written after it, since
+  // stamps only grow per attendee under the lock, so this tells a later
+  // privacy-page choice from an earlier one without trusting any instance's
+  // clock (CodeRabbit r4689992633). Undefined if it can't be read; then the
+  // submit time is the reference.
+  let choicesBefore: Date | null | undefined;
+  if (input.badgeScanOptOut) {
+    try {
+      choicesBefore = await latestBadgeScanChoiceTime(prisma, input.eventId, input.attendeeEmail);
+    } catch {
+      choicesBefore = undefined;
+    }
+  }
+  const after = laterThan(choicesBefore, requestedAt);
   const choice = {
     eventId: input.eventId,
     attendeeEmail: input.attendeeEmail,
@@ -185,7 +201,7 @@ async function captureBadgeScanChoiceAfterRegistration(
       async (db) => {
         // Under the lock, the same rule as the retry: a privacy-page choice
         // saved after the submit stands (CodeRabbit r4689764380).
-        if (badgeScanChoiceSince(await readSponsorConsentRows(db, input), requestedAt)) return;
+        if (badgeScanChoiceSince(await readSponsorConsentRows(db, input), after)) return;
         await recordBadgeScanSharingChoice(db, { ...choice, via: 'registration' });
       },
       'badge-scan opt-out',
@@ -205,6 +221,9 @@ async function captureBadgeScanChoiceAfterRegistration(
             registrationId: input.registrationId,
             eventId: input.eventId,
             requestedAt: requestedAt.toISOString(),
+            ...(choicesBefore === undefined
+              ? {}
+              : { choicesBefore: choicesBefore ? choicesBefore.toISOString() : null }),
           })
         : false;
       if (queued) {
@@ -273,6 +292,16 @@ export function sponsorWithdrawalInForce(
  * opt-out that is still waiting to be saved (CodeRabbit r4689764424). A
  * privacy-page choice does, and so does any later "Don't share".
  */
+/**
+ * The bound a later choice must be stamped after: the latest badge-scan stamp
+ * read before the opt-out was handled (any row at all counts as later when
+ * there was none), or the submit time when that couldn't be read.
+ */
+function laterThan(choicesBefore: Date | null | undefined, requestedAt: Date): Date {
+  if (choicesBefore === undefined) return requestedAt;
+  return choicesBefore ?? new Date(0);
+}
+
 export function badgeScanChoiceSince(
   rows: ReadonlyArray<Pick<AttendeeConsentRow, 'purpose' | 'granted' | 'createdAt' | 'scope'>>,
   since: Date
@@ -419,8 +448,15 @@ export const BADGE_SCAN_OPT_OUT_RETRY_EVENT = 'consent/badge-scan-opt-out.retry'
 export type LostBadgeScanOptOut = {
   registrationId: string;
   eventId: string;
-  /** When the opt-out was made (ISO). A choice recorded later stands. */
+  /** When the opt-out was made (ISO); dates the transfer check. */
   requestedAt: string;
+  /**
+   * The attendee's latest badge-scan stamp before the opt-out was handled
+   * (ISO), or null when they had none. A badge-scan choice stamped after it
+   * stands over the opt-out. Absent when it couldn't be read; requestedAt is
+   * the reference then.
+   */
+  choicesBefore?: string | null;
 };
 
 /** Queue the retry job. Returns false when the job couldn't be queued. */
@@ -503,7 +539,11 @@ export async function recordLostBadgeScanOptOut(
         result = 'holder-changed';
         return;
       }
-      if (badgeScanChoiceSince(await readSponsorConsentRows(db, attendee), requestedAt)) {
+      const bound = laterThan(
+        job.choicesBefore === undefined ? undefined : job.choicesBefore === null ? null : new Date(job.choicesBefore),
+        requestedAt
+      );
+      if (badgeScanChoiceSince(await readSponsorConsentRows(db, attendee), bound)) {
         result = 'superseded';
         return;
       }

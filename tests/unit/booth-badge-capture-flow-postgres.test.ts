@@ -111,13 +111,25 @@ async function waitForBlockedBy(
   count = 1,
   deadline = Date.now() + PROBE_DEADLINE_MS
 ): Promise<number> {
+  const timedOut = () => new Error(`Timed out waiting for ${count} backend(s) blocked by ${holderPid}`);
   for (;;) {
-    const rows = await client.$queryRaw<{ pid: number }[]>`
-      SELECT pid FROM pg_stat_activity
-      WHERE ${holderPid}::int = ANY(pg_blocking_pids(pid))
-      ORDER BY backend_start`;
+    const remaining = deadline - Date.now();
+    if (remaining <= 0) throw timedOut();
+    // Bound the in-flight query by the time left, and accept no result that
+    // arrives after the deadline, so a slow probe can't release a blocker
+    // late (CodeRabbit r4690004147).
+    let timer: ReturnType<typeof setTimeout> | undefined;
+    const rows = await Promise.race([
+      client.$queryRaw<{ pid: number }[]>`
+        SELECT pid FROM pg_stat_activity
+        WHERE ${holderPid}::int = ANY(pg_blocking_pids(pid))
+        ORDER BY backend_start`,
+      new Promise<never>((_, reject) => {
+        timer = setTimeout(() => reject(timedOut()), remaining);
+      }),
+    ]).finally(() => clearTimeout(timer));
+    if (Date.now() > deadline) throw timedOut();
     if (rows.length >= count) return rows[0].pid;
-    if (Date.now() > deadline) throw new Error(`Timed out waiting for ${count} backend(s) blocked by ${holderPid}`);
     await sleep(20);
   }
 }

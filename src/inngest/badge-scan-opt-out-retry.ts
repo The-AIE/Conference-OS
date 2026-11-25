@@ -14,7 +14,7 @@
  * The step throws on a failed write, so Inngest retries it with backoff
  * until it lands. When retries run out, onFailure logs the
  * BADGE_SCAN_OPT_OUT_LOST code that operations alert on, so the opt-out can
- * be recorded by hand. The event carries ids and a timestamp only; the job
+ * be recorded by hand. The event carries ids and timestamps only; the job
  * reads the email from the registration.
  */
 
@@ -34,11 +34,17 @@ const BADGE_SCAN_OPT_OUT_RETRIES = 20;
 /** The job's payload, or null when an event doesn't carry one. */
 export function lostOptOutFromUnknown(data: unknown): LostBadgeScanOptOut | null {
   if (!data || typeof data !== "object") return null;
-  const { registrationId, eventId, requestedAt } = data as Record<string, unknown>;
+  const { registrationId, eventId, requestedAt, choicesBefore } = data as Record<string, unknown>;
   if (typeof registrationId !== "string" || !registrationId) return null;
   if (typeof eventId !== "string" || !eventId) return null;
   if (typeof requestedAt !== "string" || Number.isNaN(Date.parse(requestedAt))) return null;
-  return { registrationId, eventId, requestedAt };
+  const job: LostBadgeScanOptOut = { registrationId, eventId, requestedAt };
+  if (choicesBefore === null) return { ...job, choicesBefore: null };
+  if (typeof choicesBefore === "string" && !Number.isNaN(Date.parse(choicesBefore))) {
+    return { ...job, choicesBefore };
+  }
+  // Absent or unreadable: the job falls back to requestedAt as its reference.
+  return job;
 }
 
 export const badgeScanOptOutRetry = inngest.createFunction(
