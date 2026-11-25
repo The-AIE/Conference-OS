@@ -7,6 +7,7 @@ import { beforeEach, describe, expect, it, vi } from "vitest";
 
 const mocks = vi.hoisted(() => ({
   requireAdmin: vi.fn(),
+  requireEventPermission: vi.fn(),
   registrationGroupBy: vi.fn(),
   registrationCount: vi.fn(),
   ticketTypeFindMany: vi.fn(),
@@ -16,6 +17,12 @@ const mocks = vi.hoisted(() => ({
 }));
 
 vi.mock("@/lib/auth", () => ({ requireAdmin: mocks.requireAdmin }));
+vi.mock("@/lib/event-permission", () => ({
+  requireEventPermission: (action: string, ref: unknown) => {
+    mocks.requireEventPermission(action, ref);
+    return mocks.requireAdmin();
+  },
+}));
 vi.mock("@/lib/db", () => ({
   prisma: {
     registration: {
@@ -68,6 +75,9 @@ describe("getAnalyticsData module counts", () => {
   it("returns real ESP/CFP/scholarship counts (never fabricates synced status)", async () => {
     const data = await getAnalyticsData("evt_123");
 
+    expect(mocks.requireEventPermission).toHaveBeenCalledWith("event:manage", {
+      eventId: "evt_123",
+    });
     expect(mocks.requireAdmin).toHaveBeenCalled();
     expect(mocks.registrationGroupBy).toHaveBeenCalledWith({
       by: ["status"],
@@ -100,5 +110,20 @@ describe("getAnalyticsData module counts", () => {
       { date: "2026-01-01", count: 1 },
       { date: "2026-01-02", count: 2 },
     ]);
+  });
+
+  it("reads no registration data when requireEventPermission denies", async () => {
+    mocks.requireAdmin.mockRejectedValue(new Error("Unauthorized"));
+
+    await expect(getAnalyticsData("evt_123")).rejects.toThrow("Unauthorized");
+    expect(mocks.requireEventPermission).toHaveBeenCalledWith("event:manage", {
+      eventId: "evt_123",
+    });
+    expect(mocks.registrationGroupBy).not.toHaveBeenCalled();
+    expect(mocks.queryRaw).not.toHaveBeenCalled();
+    expect(mocks.registrationCount).not.toHaveBeenCalled();
+    expect(mocks.cfpCount).not.toHaveBeenCalled();
+    expect(mocks.scholarshipCount).not.toHaveBeenCalled();
+    expect(mocks.ticketTypeFindMany).not.toHaveBeenCalled();
   });
 });

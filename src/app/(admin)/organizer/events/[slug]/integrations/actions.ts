@@ -7,7 +7,7 @@
 
 import { createLogger } from "@/lib/logger";
 import { revalidatePath } from "next/cache";
-import { requireAdmin } from "@/lib/auth";
+import { requireEventPermission } from "@/lib/event-permission";
 import {
   createMondayAdapter,
   getCrmAdapter,
@@ -52,7 +52,7 @@ async function resolveEventForAdmin(eventSlug: string): Promise<
   | { ok: false; error: string }
 > {
   try {
-    await requireAdmin();
+    await requireEventPermission("event:manage", { eventSlug });
   } catch {
     return { ok: false, error: "Unauthorized" };
   }

@@ -1,0 +1,15 @@
+-- Intentionally empty.
+--
+-- Contract step for ScholarshipApplication.homeState. The column was added by
+-- 20261104201500_scholarship_home_state (expand step, #66) and applied to
+-- production by the production-migrate workflow (run 41947058620) while the
+-- field was still marked @ignore in schema.prisma.
+--
+-- This change only removes @ignore so the generated Prisma client can read
+-- and write the existing column. No model, field type, index, enum, or
+-- constraint changes, so there is no DDL to apply: the database already has
+-- the nullable TEXT column.
+--
+-- This file exists so schema-migration-guard's "schema.prisma changed without
+-- a migration" rule stays strict, as in
+-- 20260726120000_prisma7_datasource_url_moved_to_config.

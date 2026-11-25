@@ -14,6 +14,7 @@ import { beforeEach, describe, expect, it, vi } from 'vitest';
 const mocks = vi.hoisted(() => ({
   requireAdmin: vi.fn(),
   requireAdminOrDemoEvent: vi.fn(),
+  requireEventPermission: vi.fn(),
   assertNotDemoEvent: vi.fn(),
   eventFindUnique: vi.fn(),
   registrationCount: vi.fn(),
@@ -24,6 +25,12 @@ const mocks = vi.hoisted(() => ({
 vi.mock('@/lib/auth', () => ({
   requireAdmin: mocks.requireAdmin,
   requireAdminOrDemoEvent: mocks.requireAdminOrDemoEvent,
+}));
+vi.mock('@/lib/event-permission', () => ({
+  requireEventPermission: (action: string, ref: unknown) => {
+    mocks.requireEventPermission(action, ref);
+    return mocks.requireAdmin();
+  },
 }));
 
 vi.mock('@/lib/db', () => ({
@@ -129,6 +136,10 @@ describe('segment actions rethrow redirect() (#2307)', () => {
     ).rejects.toMatchObject({
       digest: expect.stringContaining('NEXT_REDIRECT'),
     });
+    expect(mocks.requireEventPermission).toHaveBeenCalledWith('event:manage', {
+      eventId: 'event_1',
+    });
+    expect(mocks.savedSegmentCreate).not.toHaveBeenCalled();
   });
 
   it('updateSegmentAction propagates redirect()', async () => {
@@ -142,6 +153,11 @@ describe('segment actions rethrow redirect() (#2307)', () => {
     ).rejects.toMatchObject({
       digest: expect.stringContaining('NEXT_REDIRECT'),
     });
+    expect(mocks.requireEventPermission).toHaveBeenCalledWith('event:manage', {
+      eventSlug: 'ai-space-jam',
+    });
+    expect(mocks.savedSegmentCreate).not.toHaveBeenCalled();
+    expect(mocks.eventFindUnique).not.toHaveBeenCalled();
   });
 
   it('deleteSegmentAction propagates redirect()', async () => {
@@ -183,6 +199,7 @@ describe('segment reads in demo preview (#2307)', () => {
     expect(result.success).toBe(true);
     expect(result.count).toBe(4);
     expect(result.error).toBeUndefined();
+    expect(mocks.requireEventPermission).not.toHaveBeenCalled();
     expect(mocks.requireAdmin).not.toHaveBeenCalled();
     expect(mocks.registrationCount).toHaveBeenCalled();
   });
@@ -202,6 +219,7 @@ describe('segment reads in demo preview (#2307)', () => {
     );
 
     expect(result).toEqual({ success: true, count: 9 });
+    expect(mocks.requireEventPermission).not.toHaveBeenCalled();
     expect(mocks.requireAdmin).not.toHaveBeenCalled();
   });
 });
@@ -220,6 +238,7 @@ describe('segment writes reject demo mode as read-only (#2307)', () => {
     });
 
     expect(result).toEqual({ success: false, readOnly: true });
+    expect(mocks.requireEventPermission).not.toHaveBeenCalled();
     expect(mocks.savedSegmentCreate).not.toHaveBeenCalled();
   });
 
@@ -232,6 +251,9 @@ describe('segment writes reject demo mode as read-only (#2307)', () => {
     });
 
     expect(result).toEqual({ success: false, readOnly: true });
+    expect(mocks.requireEventPermission).toHaveBeenCalledWith('event:manage', {
+      eventId: 'event_1',
+    });
     expect(mocks.savedSegmentCreate).not.toHaveBeenCalled();
   });
 
@@ -245,6 +267,7 @@ describe('segment writes reject demo mode as read-only (#2307)', () => {
     const result = await deleteSegmentAction('ai-space-jam', 'seg_1');
 
     expect(result).toEqual({ success: false, readOnly: true });
+    expect(mocks.requireEventPermission).not.toHaveBeenCalled();
   });
 
   it('pushSegmentToCrmAction returns readOnly for a demo session', async () => {
@@ -257,5 +280,6 @@ describe('segment writes reject demo mode as read-only (#2307)', () => {
     const result = await pushSegmentToCrmAction('ai-space-jam', 'seg_1');
 
     expect(result).toEqual({ success: false, readOnly: true });
+    expect(mocks.requireEventPermission).not.toHaveBeenCalled();
   });
 });

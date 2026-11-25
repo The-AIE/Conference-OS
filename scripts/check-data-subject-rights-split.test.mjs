@@ -229,6 +229,8 @@ test("no after files cannot match", () => {
 
 // The commit the split (#368 / PR #372) was cut from. Pinned: after the split
 // merged, a later merge-base no longer has src/lib/data-subject-rights.ts.
+// Pass the sha into readBeforeFromGit so this committed test never reads the
+// merge-base. A missing blob still fails the test.
 const SPLIT_BASE_SHA = "9b00d21f8ccb1622334d1146b2f8059b45c7f120";
 
 test("the lane tree matches the base-sha file", () => {

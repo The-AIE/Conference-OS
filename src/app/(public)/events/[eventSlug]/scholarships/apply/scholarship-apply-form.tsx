@@ -12,6 +12,10 @@ import { z } from 'zod';
 import { submitScholarshipApplication } from '../actions';
 import { httpUrlOrEmptySchema } from '@/lib/url-validation';
 import { SELF_ID_FIELD_META } from '@/lib/scholarship-self-id';
+import {
+  SCHOLARSHIP_LOCATION_CODES,
+  SCHOLARSHIP_LOCATION_OPTIONS,
+} from '@/lib/scholarship-location';
 
 const scholarshipFormSchema = z.object({
   firstName: z.string().min(2, 'First name must be at least 2 characters'),
@@ -19,6 +23,9 @@ const scholarshipFormSchema = z.object({
   email: z.string().email('Please enter a valid email address'),
   phone: z.string().regex(/^\+?[1-9]\d{1,14}$/, 'Please enter a valid phone number'),
   organization: z.string().min(1, 'Organization is required'),
+  homeState: z.enum(SCHOLARSHIP_LOCATION_CODES, {
+    message: 'Please choose the state or country where you live',
+  }),
   category: z.enum([
     'UNDERREPRESENTED_IN_TECH',
     'VETERAN',
@@ -240,6 +247,34 @@ export default function ScholarshipApplyForm({
               />
               {errors.organization && (
                 <p className="mt-1 text-sm text-red-600 dark:text-red-400">{errors.organization.message}</p>
+              )}
+            </div>
+
+            {/* Where the applicant lives */}
+            <div>
+              <label htmlFor="homeState" className="block text-sm font-medium text-slate-900 dark:text-white mb-1">
+                Where do you live? *
+              </label>
+              <select
+                {...register('homeState')}
+                id="homeState"
+                name="homeState"
+                required
+                aria-required="true"
+                defaultValue=""
+                className="w-full px-4 py-2 border border-slate-300 dark:border-slate-600 rounded-lg bg-white dark:bg-slate-700 text-slate-900 dark:text-white focus:outline-none focus:ring-2 focus:ring-nebula-500"
+              >
+                <option value="" disabled>
+                  Choose your state, or outside the United States
+                </option>
+                {SCHOLARSHIP_LOCATION_OPTIONS.map((opt) => (
+                  <option key={opt.value} value={opt.value}>
+                    {opt.label}
+                  </option>
+                ))}
+              </select>
+              {errors.homeState && (
+                <p className="mt-1 text-sm text-red-600 dark:text-red-400">{errors.homeState.message}</p>
               )}
             </div>
 

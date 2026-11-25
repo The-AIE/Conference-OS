@@ -339,6 +339,10 @@ describe('URL save action boundaries', () => {
       recordingUrl: 'https://recordings.example/session',
     });
 
+    expect(mocks.requireEventPermission).toHaveBeenCalledWith('event:manage', {
+      resource: 'session',
+      id: 'session-1',
+    });
     expect(mocks.virtualSessionCreate.mock.calls[0]?.[0].data).toEqual(
       expect.objectContaining({
         joinUrl: 'https://watch.example/session',
@@ -369,6 +373,7 @@ describe('URL save action boundaries', () => {
     ['credential-bearing recording', { recordingUrl: 'https://user:secret@example.com' }],
   ])('rejects %s before reading or writing virtual-session data', async (_name, data) => {
     await expect(updateVirtualSession('virtual-1', data)).rejects.toThrow();
+    expect(mocks.requireSiteAdmin).toHaveBeenCalledWith();
     expect(mocks.virtualSessionFindUnique).not.toHaveBeenCalled();
     expect(mocks.virtualSessionUpdate).not.toHaveBeenCalled();
   });
@@ -387,7 +392,34 @@ describe('URL save action boundaries', () => {
         streamUrl,
       })
     ).rejects.toThrow();
+    expect(mocks.requireEventPermission).toHaveBeenCalledWith('event:manage', {
+      resource: 'session',
+      id: 'session-1',
+    });
     expect(mocks.sessionFindUnique).not.toHaveBeenCalled();
     expect(mocks.virtualSessionCreate).not.toHaveBeenCalled();
+  });
+
+  it('does not read or write when requireEventPermission denies createVirtualSession', async () => {
+    mocks.requireAdmin.mockRejectedValue(new Error('unauthorized'));
+    await expect(
+      createVirtualSession('session-1', { provider: 'CUSTOM_RTMP' }),
+    ).rejects.toThrow('unauthorized');
+    expect(mocks.requireEventPermission).toHaveBeenCalledWith('event:manage', {
+      resource: 'session',
+      id: 'session-1',
+    });
+    expect(mocks.sessionFindUnique).not.toHaveBeenCalled();
+    expect(mocks.virtualSessionCreate).not.toHaveBeenCalled();
+  });
+
+  it('does not read or write when requireSiteAdmin denies updateVirtualSession', async () => {
+    mocks.requireAdmin.mockRejectedValue(new Error('unauthorized'));
+    await expect(
+      updateVirtualSession('virtual-1', { joinUrl: 'https://watch.example/session' }),
+    ).rejects.toThrow('unauthorized');
+    expect(mocks.requireSiteAdmin).toHaveBeenCalledWith();
+    expect(mocks.virtualSessionFindUnique).not.toHaveBeenCalled();
+    expect(mocks.virtualSessionUpdate).not.toHaveBeenCalled();
   });
 });
