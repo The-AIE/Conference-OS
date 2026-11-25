@@ -955,7 +955,7 @@ describe('agent/API writes', () => {
     expect(writeSrc).toMatch(/updateMany\(\{\s*where:\s*\{[^}]*updatedAt:/);
     // The MCP tool must use the same writer, never a parallel upsert.
     const handlersSrc = readFileSync(
-      join(repoRoot, 'src/lib/mcp-tools/handlers.ts'),
+      join(repoRoot, 'src/lib/mcp-tools/handlers/page-config.ts'),
       'utf8'
     );
     expect(handlersSrc).toMatch(/writeEventPageSectionsAtomically\s*\(/);
