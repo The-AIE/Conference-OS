@@ -185,10 +185,10 @@ export const API_SURFACE: readonly ApiRouteEntry[] = [
       {
         method: "GET",
         summary:
-          "Decoded banner image for a published or completed public event whose banner is a data URI",
+          "Event card banner served as a cacheable image when it is stored as an allowlisted base64 data URI. Published or completed public events only. A missing event or a non-allowlisted banner is 404. A database error is not caught.",
         auth: "none",
         notes:
-          "404 when the event is missing, not public, or the stored banner is not a non-empty png/jpeg/webp/gif/avif data URI. Cache 300s. No rate limit in the handler.",
+          "404 when the event is missing, not public, or the stored banner is not a png/jpeg/webp/gif/avif data URI. Cache 300s. No rate limit in the handler.",
       },
     ],
   },

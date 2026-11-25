@@ -89,16 +89,22 @@ export function eventCardHasReplays(input: {
 }
 
 /**
+ * Exact `data:image/<type>;base64,...` form the public banner route will
+ * serve. Other spellings (parameters, svg, non-images) stay as stored and
+ * are not rewritten onto that route, which would 404 them.
+ */
+export const CACHEABLE_EVENT_BANNER_DATA_URI =
+  /^data:(image\/(?:png|jpe?g|webp|gif|avif));base64,([A-Za-z0-9+/=\s]+)$/i;
+
+/**
  * #918 — homepage / directory cards render Event.bannerUrl as the per-event
  * feature image. Blank or whitespace-only values fall through to the
  * typographic placeholder in the card.
  *
- * A stored image data URI is rewritten to the banner route when the event
- * has a slug, so the card does not inline the bytes. Without a slug the
- * data URI is returned unchanged. Other URLs are unchanged.
+ * A base64 banner would be inlined into the page HTML. When the event slug
+ * is known, point at the route that serves an allowlisted data URI as a
+ * cacheable image instead.
  */
-const STORED_BANNER = /^data:image\/(?:png|jpe?g|webp|gif|avif);base64,[A-Za-z0-9+/=\s]+$/i;
-
 export function eventCardFeatureImageUrl(event: {
   bannerUrl?: string | null;
   slug?: string | null;
@@ -106,7 +112,7 @@ export function eventCardFeatureImageUrl(event: {
   const url = event.bannerUrl?.trim();
   if (!url) return null;
   const slug = event.slug?.trim();
-  if (slug && STORED_BANNER.test(url)) {
+  if (slug && CACHEABLE_EVENT_BANNER_DATA_URI.test(url)) {
     return `/api/events/${encodeURIComponent(slug)}/banner`;
   }
   return url;

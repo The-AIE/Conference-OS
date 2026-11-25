@@ -168,6 +168,20 @@ describe("renderNextUp", () => {
     expect(out).toContain('src="https://cdn.example.test/keystone.jpg"');
   });
 
+  it("points an allowlisted data-URI banner at the cacheable image route", () => {
+    const dataUri = "data:image/png;base64,aGVsbG8=";
+    const out = html(
+      ctx({
+        sectionData: { nextUpEvent: { ...LUNCH, bannerUrl: dataUri } },
+      }),
+    );
+    expect(out).toContain('src="/api/events/keystone-kickoff/banner"');
+    expect(out).not.toContain("data:image/");
+    const remote = html(ctx());
+    expect(remote).toContain('src="https://cdn.example.test/keystone.jpg"');
+    expect(remote).not.toContain("/api/events/");
+  });
+
   it("puts the featured event beside it when the two differ", () => {
     const out = html(ctx());
     expect(out).toContain('data-testid="next-up-flagship"');

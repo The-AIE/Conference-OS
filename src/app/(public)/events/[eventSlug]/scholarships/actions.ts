@@ -18,6 +18,7 @@ import { notifyDiscordRegistrationConfirmed } from '@/lib/integrations/discord-n
 import { httpUrlOrEmptySchema } from '@/lib/url-validation';
 import { normalizeOptionalSelfIdValue } from '@/lib/scholarship-self-id';
 import { SCHOLARSHIP_LOCATION_CODES } from '@/lib/scholarship-location';
+import { scholarshipDecisionTiming } from '@/lib/scholarship-program-info';
 import {
   runInventoryTransaction,
   createRegistrationInInventoryTransaction,
@@ -167,7 +168,7 @@ export async function submitScholarshipApplication(
     const confirmationHtml = `
       <h2>Thank You for Your Application!</h2>
       <p>Dear ${validatedData.firstName},</p>
-      <p>We've received your scholarship application for ${event.name}. Our team will review it carefully and get back to you within 5 business days.</p>
+      <p>We've received your scholarship application for ${event.name}. Our team will review it carefully. ${scholarshipDecisionTiming(eventSlug)}</p>
       <p>Here's what we received:</p>
       <ul>
         <li><strong>Name:</strong> ${validatedData.firstName} ${validatedData.lastName}</li>

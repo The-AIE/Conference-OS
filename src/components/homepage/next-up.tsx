@@ -176,7 +176,10 @@ function NextUpSection({
   flagship: FlagshipCard | null;
 }) {
   const headingId = useId();
-  const imageUrl = eventCardFeatureImageUrl({ bannerUrl: event.bannerUrl, slug: event.slug });
+  const imageUrl = eventCardFeatureImageUrl({
+    bannerUrl: event.bannerUrl,
+    slug: event.slug,
+  });
   const locationLabel = eventCardLocationLabel(event.venue);
   const ctaLabel = eventCardPrimaryActionLabel({
     isPreplatformImport: false,
