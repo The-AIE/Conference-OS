@@ -124,6 +124,7 @@ describe("consent recorded at registration", () => {
       attendeeEmail: "ada@example.com",
       clerkUserId: "user_ada",
       sponsorDataSharingConsent: granted,
+      submittedAt: new Date(),
       sourceIp: null,
     });
 
@@ -224,6 +225,7 @@ describe("consent recorded at registration", () => {
       attendeeEmail: "ada@example.com",
       clerkUserId: null,
       sponsorDataSharingConsent: true,
+      submittedAt: new Date(),
       sourceIp: null,
     });
 
@@ -331,6 +333,7 @@ describe("consent recorded at registration", () => {
       sponsorDataSharingConsent: true,
       badgeScanOptOut,
       registrationId,
+      submittedAt: new Date(),
       sourceIp: null,
     });
   const scanRows = () =>
@@ -472,10 +475,12 @@ describe("consent recorded at registration", () => {
     expect(logMocks.error.mock.calls.some(([message]) => String(message).startsWith("BADGE_SCAN_OPT_OUT_LOST"))).toBe(false);
   });
 
-  it("dates the retry from before the failed writes, so a choice or transfer made while they waited stands", async () => {
-    // Codex r4689090067 / CodeRabbit r4689064907: requestedAt was taken after
-    // both locked attempts failed, so a privacy-page turn-on saved during the
-    // wait looked older than the opt-out and was overridden.
+  it("dates the retry from the form submit, so a choice or transfer made after it stands", async () => {
+    // Codex r4689090067 / CodeRabbit r4689064907, r4689212152: requestedAt
+    // was taken after both locked attempts failed, so a privacy-page turn-on
+    // saved during the wait looked older than the opt-out and was overridden.
+    // It now comes from submittedAt, which the registration actions take
+    // before the registration commits.
     vi.useFakeTimers({ toFake: ["Date"] });
     try {
       const submitted = new Date("2026-11-24T18:00:00.000Z");

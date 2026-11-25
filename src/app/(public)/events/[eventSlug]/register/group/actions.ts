@@ -427,6 +427,9 @@ export async function claimGroupSeat(
     communityInviteConsent?: boolean;
   },
 ) {
+  // When the claimant submitted: consent capture dates a lost badge-scan
+  // opt-out's retry from this, before the seat claim commits.
+  const submittedAt = new Date();
   const rl = await assertPublicActionRateLimit(
     "public:group-claim",
     "publicForm",
@@ -529,6 +532,7 @@ export async function claimGroupSeat(
       sponsorDataSharingConsent: input.sponsorDataSharingConsent === true,
       badgeScanOptOut: input.badgeScanOptOut,
       registrationId: result.registrationId,
+      submittedAt,
       sponsorTierIds: tierScope,
     });
 

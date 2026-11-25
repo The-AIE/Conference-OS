@@ -68,6 +68,7 @@ vi.mock('@/lib/confirmation-token', () => ({
 vi.mock('next/headers', () => ({ headers: vi.fn() }));
 
 import { claimGroupSeat } from '@/app/(public)/events/[eventSlug]/register/group/actions';
+import { captureSponsorConsentAfterRegistration } from '@/lib/sponsor-consent-server';
 import { ALREADY_REGISTERED_MESSAGE } from '@/lib/registrations/existing';
 
 const seat = {
@@ -161,5 +162,26 @@ describe('claimGroupSeat duplicate registration guard (#2001)', () => {
       expect.objectContaining({ where: { id: 'reg-seat-1' } })
     );
     expect(mocks.scheduleRecovery).not.toHaveBeenCalled();
+  });
+
+  it('dates consent capture from the submit, before the seat claim commits (#329 r4689212152)', async () => {
+    vi.useFakeTimers({ toFake: ['Date'] });
+    try {
+      const submitted = new Date('2026-11-24T18:00:00.000Z');
+      vi.setSystemTime(submitted);
+      mocks.groupSeatUpdateMany.mockImplementation(async () => {
+        vi.setSystemTime(new Date(Date.now() + 5_000));
+        return { count: 1 };
+      });
+
+      const result = await claimGroupSeat('claim-token', input);
+
+      expect(result.error).toBeUndefined();
+      const capture = vi.mocked(captureSponsorConsentAfterRegistration);
+      expect(capture).toHaveBeenCalledTimes(1);
+      expect(capture.mock.calls[0][0].submittedAt).toEqual(submitted);
+    } finally {
+      vi.useRealTimers();
+    }
   });
 });

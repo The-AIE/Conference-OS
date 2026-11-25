@@ -282,6 +282,9 @@ export async function createRegistration(
   error?: string;
   code?: 'ALREADY_REGISTERED';
 }> {
+  // When the attendee submitted: consent capture dates a lost badge-scan
+  // opt-out's retry from this, before the registration commits.
+  const submittedAt = new Date();
   const rl = await assertPublicActionRateLimit(
     'public:register',
     'publicForm'
@@ -568,6 +571,7 @@ export async function createRegistration(
       sponsorDataSharingConsent: input.sponsorDataSharingConsent === true,
       badgeScanOptOut: input.badgeScanOptOut,
       registrationId: registration.id,
+      submittedAt,
       sponsorTierIds: tierScope,
     });
 
@@ -619,6 +623,9 @@ export async function requestInvoiceRegistration(
   error?: string;
   code?: 'ALREADY_REGISTERED';
 }> {
+  // When the attendee submitted: consent capture dates a lost badge-scan
+  // opt-out's retry from this, before the registration commits.
+  const submittedAt = new Date();
   const rl = await assertPublicActionRateLimit(
     'public:register-invoice',
     'publicForm'
@@ -900,6 +907,7 @@ export async function requestInvoiceRegistration(
         sponsorDataSharingConsent: input.sponsorDataSharingConsent === true,
         badgeScanOptOut: input.badgeScanOptOut,
         registrationId: result.registrationId ?? null,
+        submittedAt,
         sponsorTierIds: tierScope,
       });
 

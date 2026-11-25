@@ -71,6 +71,14 @@ export type CaptureRegistrationConsentInput = {
    * recordLostBadgeScanOptOut) without putting the email in the job.
    */
   registrationId?: string | null;
+  /**
+   * When the attendee submitted the form: taken at the start of the action,
+   * before the registration or seat claim commits. A lost opt-out's retry is
+   * dated from this, so a transfer or privacy-page choice made after the
+   * submit, even before consent capture runs, is never treated as older than
+   * the opt-out (#329 r4689090067, r4689212152).
+   */
+  submittedAt: Date;
   sourceIp?: string | null;
   sponsorTierIds?: string[] | 'all';
 };
@@ -82,11 +90,10 @@ export type CaptureRegistrationConsentInput = {
 export async function captureSponsorConsentAfterRegistration(
   input: CaptureRegistrationConsentInput
 ): Promise<void> {
-  // When the attendee's choices were made: taken before any write or lock
-  // wait, so a retry of a lost opt-out never treats a choice or a transfer
-  // made while these writes waited as older than the opt-out (Codex
-  // r4689090067, CodeRabbit r4689064907).
-  const requestedAt = new Date();
+  // When the attendee made these choices: the form submit, before the
+  // registration committed and before any consent write or lock wait (see
+  // submittedAt).
+  const requestedAt = input.submittedAt;
   const sourceIp =
     input.sourceIp === undefined
       ? ((await resolveConsentSourceIp()) ?? null)

@@ -565,6 +565,7 @@ vi.mock('../../src/app/(public)/events/[eventSlug]/register/inventory', () => ({
 }));
 
 import { createRegistration } from '../../src/app/(public)/events/[eventSlug]/register/actions';
+import { captureSponsorConsentAfterRegistration } from '@/lib/sponsor-consent-server';
 import { ALREADY_REGISTERED_MESSAGE } from '@/lib/registrations/existing';
 import { validateRegistrationAnswers } from '@/lib/registration-questions';
 import { getCurrentUserOrTestIdentity } from '@/lib/test-mode-server';
@@ -699,6 +700,31 @@ describe('createRegistration termsAccepted gate (#20)', () => {
     expect(acceptance.stripeSessionId).toBeNull();
     // acceptedAt is DB-default; create payload may omit it — documentUpdatedAt is set.
     expect(acceptance.documentUpdatedAt).toBeInstanceOf(Date);
+  });
+
+  it('dates consent capture from the submit, before the registration commits (#329 r4689212152)', async () => {
+    // A lost badge-scan opt-out's retry is dated from submittedAt, so it must
+    // come from before the registration exists: a transfer or privacy-page
+    // choice after the commit then always counts as newer than the opt-out.
+    vi.useFakeTimers({ toFake: ['Date'] });
+    try {
+      const submitted = new Date('2026-11-24T18:00:00.000Z');
+      vi.setSystemTime(submitted);
+      actionMocks.registrationCreate.mockImplementation(() => {
+        vi.setSystemTime(new Date(Date.now() + 5_000));
+      });
+
+      const result = await createRegistration({ ...BASE_INPUT, termsAccepted: true, badgeScanOptOut: true });
+
+      expect(result.error).toBeUndefined();
+      const capture = vi.mocked(captureSponsorConsentAfterRegistration);
+      expect(capture).toHaveBeenCalledTimes(1);
+      expect(capture.mock.calls[0][0].submittedAt).toEqual(submitted);
+      expect(capture.mock.calls[0][0].badgeScanOptOut).toBe(true);
+    } finally {
+      actionMocks.registrationCreate.mockReset();
+      vi.useRealTimers();
+    }
   });
 
   it('offers the karma step only when the registrant resolved to an account', async () => {

@@ -151,6 +151,7 @@ vi.mock('../../src/app/(public)/events/[eventSlug]/register/inventory', () => ({
 }));
 
 import { requestInvoiceRegistration } from '../../src/app/(public)/events/[eventSlug]/register/actions';
+import { captureSponsorConsentAfterRegistration } from '@/lib/sponsor-consent-server';
 import { createGroupOrder } from '../../src/app/(public)/events/[eventSlug]/register/group/actions';
 import { ALREADY_REGISTERED_MESSAGE } from '@/lib/registrations/existing';
 
@@ -349,6 +350,28 @@ describe('requestInvoiceRegistration termsAccepted gate (#20)', () => {
       expect(mocks.txRegistrationFindFirst).toHaveBeenCalledTimes(1);
       expect(mocks.registrationCreate).toHaveBeenCalledTimes(1);
       expect(mocks.scheduleRecovery).not.toHaveBeenCalled();
+    });
+
+    it('dates consent capture from the submit, before the registration commits (#329 r4689212152)', async () => {
+      storedRegistration('PENDING');
+      vi.useFakeTimers({ toFake: ['Date'] });
+      try {
+        const submitted = new Date('2026-11-24T18:00:00.000Z');
+        vi.setSystemTime(submitted);
+        mocks.registrationCreate.mockImplementation(() => {
+          vi.setSystemTime(new Date(Date.now() + 5_000));
+        });
+
+        const result = await requestInvoiceRegistration(INVOICE_INPUT);
+
+        expect(result.data?.registrationId).toBe('reg-invoice-1');
+        const capture = vi.mocked(captureSponsorConsentAfterRegistration);
+        expect(capture).toHaveBeenCalledTimes(1);
+        expect(capture.mock.calls[0][0].submittedAt).toEqual(submitted);
+      } finally {
+        mocks.registrationCreate.mockReset();
+        vi.useRealTimers();
+      }
     });
 
     it('a CONFIRMED registration for the email still blocks the invoice request', async () => {
