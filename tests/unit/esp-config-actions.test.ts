@@ -7,12 +7,20 @@ import { beforeEach, describe, expect, it, vi } from "vitest";
 
 const mocks = vi.hoisted(() => ({
   requireAdmin: vi.fn(),
+  requireEventPermission: vi.fn(),
   eventUpdate: vi.fn(),
   eventFindUnique: vi.fn(),
+  bulkSyncEvent: vi.fn(),
 }));
 
 vi.mock("@/lib/auth", () => ({
   requireAdmin: mocks.requireAdmin,
+}));
+vi.mock("@/lib/event-permission", () => ({
+  requireEventPermission: (action: string, ref: unknown) => {
+    mocks.requireEventPermission(action, ref);
+    return mocks.requireAdmin();
+  },
 }));
 
 vi.mock("@/lib/db", () => ({
@@ -25,10 +33,11 @@ vi.mock("@/lib/db", () => ({
 }));
 
 vi.mock("@/lib/esp/sync", () => ({
-  bulkSyncEvent: vi.fn(),
+  bulkSyncEvent: mocks.bulkSyncEvent,
 }));
 
 import {
+  bulkSyncAction,
   testBeehiivConnectionAction,
   updateEspConfigAction,
 } from "../../src/app/(admin)/organizer/events/[slug]/esp/actions";
@@ -245,6 +254,9 @@ describe("updateEspConfigAction (#658 deprecated event write path)", () => {
     expect(result.success).toBe(false);
     expect(result.error).toMatch(/Site Admin → ESP/i);
     assertNoSecretLeak(result);
+    expect(mocks.requireEventPermission).toHaveBeenCalledWith("event:manage", {
+      eventSlug: "demo-event",
+    });
     expect(mocks.eventUpdate).not.toHaveBeenCalled();
   });
 
@@ -261,7 +273,11 @@ describe("updateEspConfigAction (#658 deprecated event write path)", () => {
     );
 
     expect(result).toEqual({ success: false, error: "Unauthorized" });
+    expect(mocks.requireEventPermission).toHaveBeenCalledWith("event:manage", {
+      eventSlug: "demo-event",
+    });
     expect(mocks.eventUpdate).not.toHaveBeenCalled();
+    expect(mocks.eventFindUnique).not.toHaveBeenCalled();
   });
 });
 
@@ -288,6 +304,9 @@ describe("testBeehiivConnectionAction", () => {
 
       expect(result.success).toBe(true);
       expect(result.status).toBe("connected");
+      expect(mocks.requireEventPermission).toHaveBeenCalledWith("event:manage", {
+        eventSlug: "demo-event",
+      });
       assertNoSecretLeak(result);
 
       const fetchMock = globalThis.fetch as ReturnType<typeof vi.fn>;
@@ -317,5 +336,47 @@ describe("testBeehiivConnectionAction", () => {
         process.env.BEEHIIV_API_KEY = previous;
       }
     }
+  });
+
+  it("does not read the event when requireEventPermission denies", async () => {
+    mocks.requireAdmin.mockRejectedValue(new Error("nope"));
+    const result = await testBeehiivConnectionAction("demo-event", "pub_x");
+    expect(result).toEqual({
+      success: false,
+      status: "error",
+      message: "Unauthorized",
+      error: "Unauthorized",
+    });
+    expect(mocks.requireEventPermission).toHaveBeenCalledWith("event:manage", {
+      eventSlug: "demo-event",
+    });
+    expect(mocks.eventFindUnique).not.toHaveBeenCalled();
+  });
+});
+
+describe("bulkSyncAction", () => {
+  beforeEach(() => {
+    vi.clearAllMocks();
+    mocks.requireAdmin.mockResolvedValue("admin-1");
+    mocks.bulkSyncEvent.mockResolvedValue({ synced: 2, total: 2, errors: [] });
+  });
+
+  it("does not sync when requireEventPermission denies", async () => {
+    mocks.requireAdmin.mockRejectedValue(new Error("nope"));
+    const result = await bulkSyncAction("demo-event");
+    expect(result).toEqual({ success: false, error: "Unauthorized" });
+    expect(mocks.requireEventPermission).toHaveBeenCalledWith("event:manage", {
+      eventSlug: "demo-event",
+    });
+    expect(mocks.bulkSyncEvent).not.toHaveBeenCalled();
+  });
+
+  it("syncs only after the event slug ref", async () => {
+    const result = await bulkSyncAction("demo-event");
+    expect(result).toEqual({ success: true, synced: 2, total: 2 });
+    expect(mocks.requireEventPermission).toHaveBeenCalledWith("event:manage", {
+      eventSlug: "demo-event",
+    });
+    expect(mocks.bulkSyncEvent).toHaveBeenCalledWith("demo-event");
   });
 });

@@ -8,7 +8,8 @@ import { createLogger } from "@/lib/logger";
 import type { Prisma, RegistrationStatus } from '@prisma/client';
 import { revalidatePath } from 'next/cache';
 import { unstable_rethrow } from 'next/navigation';
-import { requireAdmin, requireAdminOrDemoEvent } from '@/lib/auth';
+import { requireAdminOrDemoEvent } from '@/lib/auth';
+import { requireEventPermission } from '@/lib/event-permission';
 import {
   pushSavedSegmentToCrm,
   type CrmBulkSyncResult,
@@ -105,16 +106,16 @@ function segmentActionFailure(
   };
 }
 
-/** Demo preview may read. Admins still pass through requireAdmin. */
+/** Demo preview may read. Admins still pass through requireEventPermission. */
 async function authorizeSegmentRead(slug: string): Promise<void> {
   const access = await requireAdminOrDemoEvent(slug);
   if (access.readOnly) return;
-  await requireAdmin();
+  await requireEventPermission('event:manage', { eventSlug: slug });
 }
 
 /**
  * Demo preview cannot mutate. Returns the read-only result, or null when
- * the caller should continue with requireAdmin.
+ * the caller should continue with requireEventPermission.
  */
 async function demoWriteRejection(
   slug: string
@@ -132,7 +133,7 @@ export async function createSegmentAction(
   try {
     const blocked = await demoWriteRejection(slug);
     if (blocked) return blocked;
-    const userId = await requireAdmin();
+    const userId = await requireEventPermission('event:manage', { eventId });
     const event = await resolveEventBySlug(slug);
     if (!event || event.id !== eventId) {
       return { success: false, error: 'Event not found' };
@@ -181,7 +182,7 @@ export async function updateSegmentAction(
   try {
     const blocked = await demoWriteRejection(slug);
     if (blocked) return blocked;
-    await requireAdmin();
+    await requireEventPermission('event:manage', { eventSlug: slug });
     const event = await resolveEventBySlug(slug);
     if (!event) return { success: false, error: 'Event not found' };
     await assertNotDemoEvent(event.id);
@@ -233,7 +234,7 @@ export async function deleteSegmentAction(
   try {
     const blocked = await demoWriteRejection(slug);
     if (blocked) return blocked;
-    await requireAdmin();
+    await requireEventPermission('event:manage', { eventSlug: slug });
     const event = await resolveEventBySlug(slug);
     if (!event) return { success: false, error: 'Event not found' };
     await assertNotDemoEvent(event.id);
@@ -304,7 +305,7 @@ export async function pushSegmentToCrmAction(
   try {
     const blocked = await demoWriteRejection(slug);
     if (blocked) return blocked;
-    await requireAdmin();
+    await requireEventPermission('event:manage', { eventSlug: slug });
     const event = await resolveEventBySlug(slug);
     if (!event) {
       return { success: false, error: 'Event not found' };

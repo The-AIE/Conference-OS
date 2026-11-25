@@ -16,6 +16,7 @@ import {
 const mocks = vi.hoisted(() => ({
   requireAdmin: vi.fn(),
   requireAdminOrDemoEvent: vi.fn(),
+  requireEventPermission: vi.fn(),
   eventFindUnique: vi.fn(),
   registrationCount: vi.fn(),
   registrationFindMany: vi.fn(),
@@ -24,6 +25,12 @@ const mocks = vi.hoisted(() => ({
 vi.mock('@/lib/auth', () => ({
   requireAdmin: mocks.requireAdmin,
   requireAdminOrDemoEvent: mocks.requireAdminOrDemoEvent,
+}));
+vi.mock('@/lib/event-permission', () => ({
+  requireEventPermission: (action: string, ref: unknown) => {
+    mocks.requireEventPermission(action, ref);
+    return mocks.requireAdmin();
+  },
 }));
 
 vi.mock('@/lib/db', () => ({
@@ -113,6 +120,9 @@ describe('querySegmentMatchesAction (filter → list + event isolation)', () => 
       1
     );
     expect(result).toEqual({ success: false, error: 'Event not found' });
+    expect(mocks.requireEventPermission).toHaveBeenCalledWith('event:manage', {
+      eventSlug: 'acme-2027',
+    });
     expect(mocks.requireAdmin).toHaveBeenCalledOnce();
     expect(mocks.registrationCount).not.toHaveBeenCalled();
     expect(mocks.registrationFindMany).not.toHaveBeenCalled();
@@ -128,6 +138,10 @@ describe('querySegmentMatchesAction (filter → list + event isolation)', () => 
     );
     expect(result.success).toBe(false);
     expect(result.error).toMatch(/Unauthorized/);
+    expect(mocks.requireEventPermission).toHaveBeenCalledWith('event:manage', {
+      eventSlug: 'acme-2027',
+    });
+    expect(mocks.registrationCount).not.toHaveBeenCalled();
     expect(mocks.registrationFindMany).not.toHaveBeenCalled();
   });
 

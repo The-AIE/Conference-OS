@@ -7,6 +7,7 @@ import { beforeEach, describe, expect, it, vi } from "vitest";
 
 const mocks = vi.hoisted(() => ({
   requireAdmin: vi.fn(),
+  requireEventPermission: vi.fn(),
   eventFindUnique: vi.fn(),
   registrationQuestionFindMany: vi.fn(),
   eventIntegrationFindUnique: vi.fn(),
@@ -16,6 +17,12 @@ const mocks = vi.hoisted(() => ({
 
 vi.mock("@/lib/auth", () => ({
   requireAdmin: mocks.requireAdmin,
+}));
+vi.mock("@/lib/event-permission", () => ({
+  requireEventPermission: (action: string, ref: unknown) => {
+    mocks.requireEventPermission(action, ref);
+    return mocks.requireAdmin();
+  },
 }));
 
 vi.mock("next/cache", () => ({
@@ -84,7 +91,11 @@ describe("getBeehiivFieldMappingConfigAction", () => {
     mocks.requireAdmin.mockRejectedValue(new Error("not admin"));
     const result = await getBeehiivFieldMappingConfigAction(SLUG);
     expect(result).toEqual({ success: false, error: "Unauthorized" });
+    expect(mocks.requireEventPermission).toHaveBeenCalledWith("event:manage", {
+      eventSlug: SLUG,
+    });
     expect(mocks.eventFindUnique).not.toHaveBeenCalled();
+    expect(mocks.eventIntegrationFindUnique).not.toHaveBeenCalled();
   });
 
   it("returns 'Event not found' for an unknown slug", async () => {
@@ -99,6 +110,9 @@ describe("getBeehiivFieldMappingConfigAction", () => {
     // an active question (q1, per this file's default mock), but it must
     // NOT appear in the catalog while the flag is off.
     const result = await getBeehiivFieldMappingConfigAction(SLUG);
+    expect(mocks.requireEventPermission).toHaveBeenCalledWith("event:manage", {
+      eventSlug: SLUG,
+    });
     expect(result.success).toBe(true);
     expect(result.mappings).toEqual([]);
     expect(result.sourceFields?.map((f) => f.key)).toEqual([
@@ -129,6 +143,10 @@ describe("saveBeehiivFieldMappingsAction", () => {
     mocks.requireAdmin.mockRejectedValue(new Error("not admin"));
     const result = await saveBeehiivFieldMappingsAction(SLUG, []);
     expect(result).toEqual({ success: false, error: "Unauthorized" });
+    expect(mocks.requireEventPermission).toHaveBeenCalledWith("event:manage", {
+      eventSlug: SLUG,
+    });
+    expect(mocks.eventFindUnique).not.toHaveBeenCalled();
     expect(mocks.eventIntegrationUpsert).not.toHaveBeenCalled();
   });
 
