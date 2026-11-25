@@ -1,7 +1,7 @@
 -- Locks (#357 r4685328470, r4686314982): Prisma Migrate 7.10.1 sends these
 -- statements one at a time with no transaction around them (checked with
 -- statement logging), so each lock lasts only for its own statement. The Lead
--- index builds block Lead writes while they run, and the Lead foreign key
+-- unique index build blocks Lead writes while it runs, and the Lead foreign key
 -- blocks Lead and Registration writes while it validates. Event's ALTER runs
 -- last and, with constant defaults, changes only the catalog.
 --
@@ -40,7 +40,7 @@ CREATE TABLE "EventSponsorRep" (
     "eventSponsorId" TEXT NOT NULL,
     "clerkUserId" TEXT NOT NULL,
     "isSponsorAdmin" BOOLEAN NOT NULL DEFAULT false,
-    "addedByUserId" TEXT NOT NULL,
+    "addedByUserId" TEXT,
     "createdAt" TIMESTAMP(3) NOT NULL DEFAULT CURRENT_TIMESTAMP,
     "removedAt" TIMESTAMP(3),
 
@@ -51,9 +51,10 @@ CREATE TABLE "EventSponsorRep" (
 CREATE TABLE "BadgeScanDisclosure" (
     "id" TEXT NOT NULL,
     "eventId" TEXT NOT NULL,
-    "scannedRegistrationId" TEXT NOT NULL,
+    "scannedRegistrationId" TEXT,
     "scannerClerkUserId" TEXT NOT NULL,
     "eventSponsorId" TEXT,
+    "sponsorId" TEXT,
     "kind" "BadgeScanKind" NOT NULL,
     "fields" TEXT[] DEFAULT ARRAY[]::TEXT[],
     "createdAt" TIMESTAMP(3) NOT NULL DEFAULT CURRENT_TIMESTAMP,
@@ -81,7 +82,7 @@ CREATE INDEX "EventSponsorRep_clerkUserId_idx" ON "EventSponsorRep"("clerkUserId
 CREATE UNIQUE INDEX "EventSponsorRep_eventSponsorId_clerkUserId_key" ON "EventSponsorRep"("eventSponsorId", "clerkUserId");
 
 -- CreateIndex
-CREATE INDEX "BadgeScanDisclosure_eventId_scannedRegistrationId_idx" ON "BadgeScanDisclosure"("eventId", "scannedRegistrationId");
+CREATE INDEX "BadgeScanDisclosure_eventId_idx" ON "BadgeScanDisclosure"("eventId");
 
 -- CreateIndex
 CREATE INDEX "BadgeScanDisclosure_scannedRegistrationId_idx" ON "BadgeScanDisclosure"("scannedRegistrationId");
@@ -96,10 +97,7 @@ ADD COLUMN     "capturedByUserId" TEXT,
 ADD COLUMN     "registrationId" TEXT;
 
 -- CreateIndex
-CREATE INDEX "Lead_registrationId_idx" ON "Lead"("registrationId");
-
--- CreateIndex
-CREATE UNIQUE INDEX "Lead_eventSponsorId_registrationId_key" ON "Lead"("eventSponsorId", "registrationId");
+CREATE UNIQUE INDEX "Lead_registrationId_eventSponsorId_key" ON "Lead"("registrationId", "eventSponsorId");
 
 -- AddForeignKey
 ALTER TABLE "Lead" ADD CONSTRAINT "Lead_registrationId_fkey" FOREIGN KEY ("registrationId") REFERENCES "Registration"("id") ON DELETE SET NULL ON UPDATE CASCADE;
@@ -114,7 +112,7 @@ ALTER TABLE "BadgeToken" ADD CONSTRAINT "BadgeToken_replacedById_fkey" FOREIGN K
 ALTER TABLE "EventSponsorRep" ADD CONSTRAINT "EventSponsorRep_eventSponsorId_fkey" FOREIGN KEY ("eventSponsorId") REFERENCES "EventSponsor"("id") ON DELETE CASCADE ON UPDATE CASCADE;
 
 -- AddForeignKey
-ALTER TABLE "BadgeScanDisclosure" ADD CONSTRAINT "BadgeScanDisclosure_scannedRegistrationId_fkey" FOREIGN KEY ("scannedRegistrationId") REFERENCES "Registration"("id") ON DELETE CASCADE ON UPDATE CASCADE;
+ALTER TABLE "BadgeScanDisclosure" ADD CONSTRAINT "BadgeScanDisclosure_scannedRegistrationId_fkey" FOREIGN KEY ("scannedRegistrationId") REFERENCES "Registration"("id") ON DELETE SET NULL ON UPDATE CASCADE;
 
 -- AddForeignKey
 ALTER TABLE "BadgeScanDisclosure" ADD CONSTRAINT "BadgeScanDisclosure_eventSponsorId_fkey" FOREIGN KEY ("eventSponsorId") REFERENCES "EventSponsor"("id") ON DELETE SET NULL ON UPDATE CASCADE;

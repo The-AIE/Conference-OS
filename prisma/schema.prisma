@@ -5288,12 +5288,12 @@ model Lead {
   @@unique([capturedByTokenId, idempotencyKey])
   /// At most one lead per sponsor per registration. Postgres treats NULLs as
   /// distinct, so leads without a registration (every existing one) are free.
-  @@unique([eventSponsorId, registrationId])
+  /// registrationId leads so this also serves registration deletes (owner
+  /// decision 5).
+  @@unique([registrationId, eventSponsorId])
   @@index([eventSponsorId])
   @@index([capturedAt])
   @@index([source])
-  /// Foreign-key lookup for registration deletes (the unique above leads with the sponsor).
-  @@index([registrationId])
 }
 
 // ─── #119 (2107-c1) camera badge scanning: schema only ───────
@@ -5346,8 +5346,10 @@ model EventSponsorRep {
   /// Clerk user id (scalar, no relation).
   clerkUserId    String
   isSponsorAdmin Boolean      @default(false)
-  /// Clerk user id of whoever added the rep (scalar, no relation).
-  addedByUserId  String
+  /// Clerk user id of whoever added the rep (scalar, no relation). Null when
+  /// no person added it: an invite redemption, an MCP or API-key call, or a
+  /// backfill (owner decision 4).
+  addedByUserId  String?
   createdAt      DateTime     @default(now())
   removedAt      DateTime?
 
@@ -5359,26 +5361,34 @@ model EventSponsorRep {
 /// One row per badge scan: who scanned whom, and which fields were shown.
 /// Intended shape, enforced in application code by 2107-c3/2107-c4: SPONSOR
 /// scans carry an eventSponsorId, ATTENDEE scans don't, and the event,
-/// registration and sponsor all belong to the same event. Removing the
-/// sponsor keeps the row with eventSponsorId cleared.
+/// registration and sponsor all belong to the same event. The row is the
+/// record of who received an attendee's data, so it outlives what it points
+/// at: deleting the registration clears scannedRegistrationId and removing the
+/// sponsor clears eventSponsorId, while sponsorId keeps the company (owner
+/// decisions 1 and 8). Deleting the event deletes it.
 model BadgeScanDisclosure {
   id                    String        @id @default(cuid())
   eventId               String
   event                 Event         @relation(fields: [eventId], references: [id], onDelete: Cascade)
-  scannedRegistrationId String
-  scannedRegistration   Registration  @relation(fields: [scannedRegistrationId], references: [id], onDelete: Cascade)
+  scannedRegistrationId String?
+  scannedRegistration   Registration? @relation(fields: [scannedRegistrationId], references: [id], onDelete: SetNull)
   /// Clerk user id (scalar, no relation); survives removal of the user, rep or sponsor.
   scannerClerkUserId    String
   eventSponsorId        String?
   eventSponsor          EventSponsor? @relation(fields: [eventSponsorId], references: [id], onDelete: SetNull)
+  /// Sponsor (company) id written with each sponsor scan; scalar, no relation,
+  /// so it still names the company after the EventSponsor or Sponsor is removed.
+  sponsorId             String?
   kind                  BadgeScanKind
   fields                String[]      @default([])
   createdAt             DateTime      @default(now())
   /// Visibility only; takes no part in uniqueness or deletion.
   hiddenAt              DateTime?
 
-  @@index([eventId, scannedRegistrationId])
-  /// Foreign-key lookups for registration and sponsor deletes.
+  /// Foreign-key lookups for event, registration and sponsor deletes. A
+  /// registration belongs to one event, so the registration index also
+  /// serves "scans of this attendee at this event" (owner decision 5).
+  @@index([eventId])
   @@index([scannedRegistrationId])
   @@index([eventSponsorId])
 }

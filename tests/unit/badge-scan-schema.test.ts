@@ -65,7 +65,8 @@ const EXPECTED: Record<
       eventSponsor: { type: "EventSponsor" },
       clerkUserId: { type: "String" },
       isSponsorAdmin: { type: "Boolean" },
-      addedByUserId: { type: "String" },
+      // Owner decision 4: no human adder for invite, MCP or backfill rows.
+      addedByUserId: { type: "String", optional: true },
       createdAt: { type: "DateTime" },
       removedAt: { type: "DateTime", optional: true },
     },
@@ -76,11 +77,14 @@ const EXPECTED: Record<
       id: { type: "String" },
       eventId: { type: "String" },
       event: { type: "Event" },
-      scannedRegistrationId: { type: "String" },
-      scannedRegistration: { type: "Registration" },
+      // Owner decision 1: the record outlives a deleted registration.
+      scannedRegistrationId: { type: "String", optional: true },
+      scannedRegistration: { type: "Registration", optional: true },
       scannerClerkUserId: { type: "String" },
       eventSponsorId: { type: "String", optional: true },
       eventSponsor: { type: "EventSponsor", optional: true },
+      // Owner decision 8: the company, kept after the sponsor is removed.
+      sponsorId: { type: "String", optional: true },
       kind: { type: "BadgeScanKind" },
       fields: { type: "String", list: true },
       createdAt: { type: "DateTime" },
@@ -211,7 +215,8 @@ describe("badge scanning schema (#119, 2107-c1)", () => {
     // leads uncreatable or unreadable.
     expect(shapeOf(model("Lead"), "capturedByUserId")?.optional).toBe(true);
     expect(shapeOf(model("Lead"), "registrationId")?.optional).toBe(true);
-    expect(model("Lead").uniqueSets).toContainEqual(["eventSponsorId", "registrationId"]);
+    // Owner decision 5: registrationId leads, so the unique also serves registration deletes.
+    expect(model("Lead").uniqueSets).toContainEqual(["registrationId", "eventSponsorId"]);
     // The existing offline-replay key is untouched.
     expect(model("Lead").uniqueSets).toContainEqual(["capturedByTokenId", "idempotencyKey"]);
   });
@@ -250,14 +255,15 @@ describe("badge scanning schema (#119, 2107-c1)", () => {
     expect(fieldLine("BadgeToken", "event")).toMatch(/onDelete: Cascade\)/);
     expect(fieldLine("BadgeToken", "registration")).toMatch(/onDelete: Cascade\)/);
     expect(fieldLine("BadgeScanDisclosure", "event")).toMatch(/onDelete: Cascade\)/);
-    expect(fieldLine("BadgeScanDisclosure", "scannedRegistration")).toMatch(/onDelete: Cascade\)/);
+    expect(fieldLine("BadgeScanDisclosure", "scannedRegistration")).toMatch(/onDelete: SetNull\)/);
+    // A snapshot, not a relation: it must survive the Sponsor row too.
+    expect(fieldLine("BadgeScanDisclosure", "sponsorId")).toMatch(/^sponsorId\s+String\?$/);
     expect(fieldLine("BadgeScanDisclosure", "eventSponsor")).toMatch(/onDelete: SetNull\)/);
     expect(fieldLine("Lead", "registration")).toMatch(/onDelete: SetNull\)/);
   });
 
   it("indexes the lookups the later children need", () => {
     expect(block("model", "BadgeToken")).toMatch(/^\s+@@index\(\[registrationId, revokedAt\]\)$/m);
-    expect(block("model", "BadgeScanDisclosure")).toMatch(/^\s+@@index\(\[eventId, scannedRegistrationId\]\)$/m);
     // The reverse rep lookup: which sponsors is this signed-in user a rep for.
     expect(block("model", "EventSponsorRep")).toMatch(/^\s+@@index\(\[clerkUserId\]\)$/m);
   });
@@ -268,16 +274,21 @@ describe("badge scanning schema (#119, 2107-c1)", () => {
     // once per registration.
     expect(block("model", "BadgeToken")).toMatch(/^\s+@@index\(\[eventId\]\)$/m);
     expect(block("model", "BadgeToken")).toMatch(/^\s+@@index\(\[replacedById\]\)$/m);
+    expect(block("model", "BadgeScanDisclosure")).toMatch(/^\s+@@index\(\[eventId\]\)$/m);
     expect(block("model", "BadgeScanDisclosure")).toMatch(/^\s+@@index\(\[scannedRegistrationId\]\)$/m);
     expect(block("model", "BadgeScanDisclosure")).toMatch(/^\s+@@index\(\[eventSponsorId\]\)$/m);
-    expect(block("model", "Lead")).toMatch(/^\s+@@index\(\[registrationId\]\)$/m);
+    // Owner decision 5: Lead's unique leads with registrationId, so no
+    // separate registrationId index (and no composite beside eventId).
+    expect(block("model", "Lead")).toMatch(/^\s+@@unique\(\[registrationId, eventSponsorId\]\)$/m);
+    expect(block("model", "Lead")).not.toMatch(/^\s+@@index\(\[registrationId\]\)$/m);
+    expect(block("model", "BadgeScanDisclosure")).not.toMatch(/@@index\(\[eventId, scannedRegistrationId\]\)/);
     for (const index of [
       'CREATE INDEX "BadgeToken_eventId_idx" ON "BadgeToken"("eventId");',
       'CREATE INDEX "BadgeToken_replacedById_idx" ON "BadgeToken"("replacedById");',
       'CREATE INDEX "EventSponsorRep_clerkUserId_idx" ON "EventSponsorRep"("clerkUserId");',
+      'CREATE INDEX "BadgeScanDisclosure_eventId_idx" ON "BadgeScanDisclosure"("eventId");',
       'CREATE INDEX "BadgeScanDisclosure_scannedRegistrationId_idx" ON "BadgeScanDisclosure"("scannedRegistrationId");',
       'CREATE INDEX "BadgeScanDisclosure_eventSponsorId_idx" ON "BadgeScanDisclosure"("eventSponsorId");',
-      'CREATE INDEX "Lead_registrationId_idx" ON "Lead"("registrationId");',
     ]) {
       expect(SQL).toContain(index);
     }
@@ -289,7 +300,8 @@ describe("badge scanning schema (#119, 2107-c1)", () => {
     expect(foreignKey("BadgeToken", "replacedById")).toBe("BadgeToken SET NULL");
     expect(foreignKey("EventSponsorRep", "eventSponsorId")).toBe("EventSponsor CASCADE");
     expect(foreignKey("BadgeScanDisclosure", "eventId")).toBe("Event CASCADE");
-    expect(foreignKey("BadgeScanDisclosure", "scannedRegistrationId")).toBe("Registration CASCADE");
+    // Deleting a registration keeps the record of who received its data.
+    expect(foreignKey("BadgeScanDisclosure", "scannedRegistrationId")).toBe("Registration SET NULL");
     // Removing a sponsor must keep the disclosure, not delete it.
     expect(foreignKey("BadgeScanDisclosure", "eventSponsorId")).toBe("EventSponsor SET NULL");
     expect(foreignKey("Lead", "registrationId")).toBe("Registration SET NULL");
@@ -301,7 +313,7 @@ describe("badge scanning schema (#119, 2107-c1)", () => {
       'CREATE UNIQUE INDEX "EventSponsorRep_eventSponsorId_clerkUserId_key" ON "EventSponsorRep"("eventSponsorId", "clerkUserId");'
     );
     expect(SQL).toContain(
-      'CREATE UNIQUE INDEX "Lead_eventSponsorId_registrationId_key" ON "Lead"("eventSponsorId", "registrationId");'
+      'CREATE UNIQUE INDEX "Lead_registrationId_eventSponsorId_key" ON "Lead"("registrationId", "eventSponsorId");'
     );
   });
 
