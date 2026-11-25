@@ -43,6 +43,7 @@ export const REQUEST_TIMEOUT_MS = 30000;
 export const CHILD_EXPIRY_MS = 6 * 60 * 60 * 1000;
 export const RESPONSE_BYTE_CAP = 1_000_000;
 
+const DIRECT_URI_OVERRIDE_KEYS = new Set(["host", "hostaddr", "user", "dbname", "database"]);
 const ID_RE = /^[a-z0-9-]{1,60}$/;
 const BRANCH_ID_RE = /^br-[a-z0-9-]{1,57}$/;
 const OPERATION_ID_RE = /^[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}$/i;
@@ -404,16 +405,11 @@ export function createFixedOriginClient(options) {
       throw new Error("API status is malformed");
     }
     if (status === 204) return { status, body: null };
-    if (typeof response.text !== "function") {
-      throw new Error("API response is malformed");
-    }
     let text = "";
     try {
-      text = await response.text();
-    } catch {
-      throw new Error("API response is malformed");
-    }
-    if (typeof text !== "string" || text.length > RESPONSE_BYTE_CAP) {
+      text = await readCappedResponseText(response);
+    } catch (err) {
+      if (err instanceof Error && err.message === "API response is malformed") throw err;
       throw new Error("API response is malformed");
     }
     if (text === "") return { status, body: null };
@@ -634,6 +630,72 @@ export function createFixedOriginClient(options) {
 }
 
 /**
+ * Count response bytes while reading and cancel once the cap is crossed.
+ * `String.length` counts UTF-16 code units, so a body of two-byte UTF-8
+ * characters can pass a character cap while exceeding the byte cap.
+ * Callers that only expose `text()` still get a byte-length check.
+ *
+ * @param {{ body?: { getReader?: () => { read: () => Promise<{ done?: boolean, value?: Uint8Array }>, cancel?: () => Promise<void> } }, text?: () => Promise<string> }} response
+ * @returns {Promise<string>}
+ */
+async function readCappedResponseText(response) {
+  const body = response?.body;
+  if (body && typeof body.getReader === "function") {
+    const reader = body.getReader();
+    /** @type {Uint8Array[]} */
+    const chunks = [];
+    let total = 0;
+    for (;;) {
+      let next;
+      try {
+        next = await reader.read();
+      } catch {
+        throw new Error("API response is malformed");
+      }
+      if (next?.done) break;
+      const value = next?.value ?? new Uint8Array();
+      const size = value.byteLength ?? 0;
+      if (!Number.isFinite(size) || size < 0 || total + size > RESPONSE_BYTE_CAP) {
+        if (typeof reader.cancel === "function") {
+          try {
+            await reader.cancel();
+          } catch {
+            // The cap failure still stands when cancel itself fails.
+          }
+        }
+        throw new Error("API response is malformed");
+      }
+      total += size;
+      if (size > 0) chunks.push(value);
+    }
+    const merged = new Uint8Array(total);
+    let offset = 0;
+    for (const chunk of chunks) {
+      merged.set(chunk, offset);
+      offset += chunk.byteLength;
+    }
+    try {
+      return new TextDecoder("utf-8", { fatal: true }).decode(merged);
+    } catch {
+      throw new Error("API response is malformed");
+    }
+  }
+  if (typeof response?.text !== "function") {
+    throw new Error("API response is malformed");
+  }
+  let text = "";
+  try {
+    text = await response.text();
+  } catch {
+    throw new Error("API response is malformed");
+  }
+  if (typeof text !== "string" || Buffer.byteLength(text, "utf8") > RESPONSE_BYTE_CAP) {
+    throw new Error("API response is malformed");
+  }
+  return text;
+}
+
+/**
  * @param {string | number} nowMs
  */
 export function rehearsalExpiryTimestamp(nowMs) {
@@ -655,6 +717,52 @@ export function contextFromEnv(env) {
     runId: String(env.RUN_ID ?? ""),
     jobId: String(env.JOB_ID ?? ""),
   };
+}
+
+/**
+ * Host, database, and role come from the URI authority and path. Query
+ * keys that can replace them, including an endpoint selector, are
+ * rejected. The caller writes the original string, so a percent-encoded
+ * password stays encoded.
+ *
+ * @param {string} databaseUrl
+ * @param {string} endpointHost
+ */
+function assertAttestedDirectUri(databaseUrl, endpointHost) {
+  let parsed;
+  try {
+    parsed = new URL(databaseUrl);
+  } catch {
+    throw new Error("database URL does not match the attested endpoint");
+  }
+  const protocol = parsed.protocol.toLowerCase();
+  if (protocol !== "postgresql:" && protocol !== "postgres:") {
+    throw new Error("database URL does not match the attested endpoint");
+  }
+  let role = "";
+  let database = "";
+  try {
+    role = decodeURIComponent(parsed.username);
+    database = decodeURIComponent(parsed.pathname.replace(/^\//, ""));
+  } catch {
+    throw new Error("database URL does not match the attested endpoint");
+  }
+  if (role !== REHEARSAL_ROLE_NAME || database !== REHEARSAL_DATABASE_NAME || parsed.pathname.slice(1).includes("/")) {
+    throw new Error("database URL does not match the attested endpoint");
+  }
+  const attested = String(endpointHost ?? "").trim().toLowerCase();
+  if (attested === "" || parsed.hostname.toLowerCase() !== attested) {
+    throw new Error("database URL does not match the attested endpoint");
+  }
+  for (const [key, value] of parsed.searchParams) {
+    const name = key.toLowerCase();
+    if (DIRECT_URI_OVERRIDE_KEYS.has(name)) {
+      throw new Error("database URL does not match the attested endpoint");
+    }
+    if (name === "options" && /(?:endpoint|project|host|hostaddr|user|dbname|database)\s*=/i.test(value)) {
+      throw new Error("database URL does not match the attested endpoint");
+    }
+  }
 }
 
 /**
@@ -758,6 +866,7 @@ export async function createRehearsalChild(input) {
     throw new Error("connection URI is missing");
   }
   assertNoRawControlCharacters(uri, "database URL");
+  assertAttestedDirectUri(uri, String(manifest.endpoint?.host ?? ""));
   writeMasks(uri);
   writeDatabaseUrlEnv(uri, input.githubEnvPath);
   writeJsonReceipt(input.manifestPath, manifest);

@@ -22,6 +22,7 @@ import { assertNoLeak, jsonResponse as json, makeTempDir, readInstallMap } from 
 import {
   CHILD_EXPIRY_MS,
   NEON_API_ORIGIN,
+  RESPONSE_BYTE_CAP,
   assertNoRawControlCharacters,
   assertProductionCliEnv,
   createFixedOriginClient,
@@ -937,6 +938,64 @@ describe("neon-rehearsal-resources", { concurrency: false }, () => {
     }
   });
 
+  test("returned URI must match the attested endpoint before masks or DATABASE_URL", async () => {
+    const encodedPassword = "p%40ss%2Fword";
+    const accepted = `postgresql://neondb_owner:${encodedPassword}@${ENDPOINT_HOST}/neondb?sslmode=require`;
+    const rejected = [
+      `postgresql://neondb_owner:${encodedPassword}@evil.example/neondb`,
+      `postgresql://neondb_owner:${encodedPassword}@${ENDPOINT_HOST}/neondb?host=evil.example`,
+      `postgresql://neondb_owner:${encodedPassword}@${ENDPOINT_HOST}/neondb?user=other`,
+      `postgresql://attacker:${encodedPassword}@${ENDPOINT_HOST}/neondb?user=neondb_owner`,
+      `postgresql://neondb_owner:${encodedPassword}@${ENDPOINT_HOST}/neondb?dbname=postgres`,
+      `postgresql://neondb_owner:${encodedPassword}@${ENDPOINT_HOST}/neondb?options=${encodeURIComponent("endpoint=ep-foreign")}`,
+    ];
+
+    async function run(uri) {
+      const paths = tempPaths();
+      const recorded = recordedFetch(scriptCreate({
+        pages: [page([parent()])],
+        created: json({ branch: child() }, 201),
+        fetched: json({ branch: child() }),
+        endpoints: json({ endpoints: [endpoint()] }),
+        uri,
+      }));
+      try {
+        const settled = await captureSettled(() => createRehearsalChild(createInput(recorded.fetchImpl, paths)));
+        return {
+          settled,
+          env: existsSync(paths.githubEnvPath) ? readFileSync(paths.githubEnvPath, "utf8") : "",
+          receipt: existsSync(paths.receiptPath),
+          manifest: existsSync(paths.manifestPath),
+          uris: counts(recorded.calls).uris,
+        };
+      } finally {
+        recorded.restore();
+        paths.cleanup();
+      }
+    }
+
+    const ok = await run(accepted);
+    assert.equal(ok.settled.error, null);
+    assert.equal(ok.env, `DATABASE_URL=${accepted}\n`);
+    assert.equal(ok.env.includes(encodedPassword), true);
+    assert.equal(ok.receipt, true);
+    assert.equal(ok.manifest, true);
+    assert.equal(ok.uris, 1);
+    assert.match(ok.settled.stdout, /::add-mask::/);
+
+    for (const uri of rejected) {
+      const outcome = await run(uri);
+      assert.ok(outcome.settled.error, uri);
+      assert.match(outcome.settled.error.message, /database URL does not match the attested endpoint/);
+      assert.equal(outcome.settled.error.message.includes(encodedPassword), false, uri);
+      assert.equal(outcome.settled.stdout.includes("::add-mask::"), false, uri);
+      assert.equal(outcome.env, "", uri);
+      assert.equal(outcome.receipt, false, uri);
+      assert.equal(outcome.manifest, false, uri);
+      assert.equal(outcome.uris, 1, uri);
+    }
+  });
+
   test("writer functions reject control characters and escape mask data", () => {
     const paths = tempPaths();
     try {
@@ -1166,6 +1225,98 @@ describe("neon-rehearsal-resources", { concurrency: false }, () => {
       assert.equal(plain500.calls.length, 1);
     } finally {
       plain500.restore();
+    }
+  });
+
+  test("response byte cap counts UTF-8 bytes and cancels the read", async () => {
+    const payload = JSON.stringify({ message: "é".repeat(600_000) });
+    assert.ok(payload.length <= RESPONSE_BYTE_CAP);
+    assert.ok(Buffer.byteLength(payload, "utf8") > RESPONSE_BYTE_CAP);
+    const wide = recordedFetch(async () => new Response(payload, {
+      status: 200,
+      headers: { "content-type": "application/json" },
+    }));
+    try {
+      const api = createFixedOriginClient({
+        apiKey: API_KEY,
+        projectId: PREVIEW,
+        fetchImpl: wide.fetchImpl,
+      });
+      await assert.rejects(() => api.listBranches(undefined), /API response is malformed/);
+      assert.equal(wide.calls.length, 1);
+    } finally {
+      wide.restore();
+    }
+
+    let cancelled = false;
+    let reads = 0;
+    const body = {
+      getReader() {
+        return {
+          async read() {
+            reads += 1;
+            if (reads === 1) return { done: false, value: new Uint8Array(RESPONSE_BYTE_CAP) };
+            if (reads === 2) return { done: false, value: new Uint8Array([1]) };
+            return { done: true, value: undefined };
+          },
+          async cancel() {
+            cancelled = true;
+          },
+        };
+      },
+    };
+    const streamed = recordedFetch(async () => ({
+      status: 200,
+      body,
+      text: async () => {
+        throw new Error("text() should not buffer");
+      },
+    }));
+    try {
+      const api = createFixedOriginClient({
+        apiKey: API_KEY,
+        projectId: PREVIEW,
+        fetchImpl: streamed.fetchImpl,
+      });
+      await assert.rejects(() => api.listBranches(undefined), /API response is malformed/);
+      assert.equal(cancelled, true);
+      assert.equal(reads, 2);
+    } finally {
+      streamed.restore();
+    }
+  });
+
+  test("a target missed by the first inventory fails closed and a later run deletes it", async () => {
+    const target = { id: CHILD_ID, project_id: PREVIEW, name: CHILD_NAME, default: false, protected: false };
+    const paths = tempPaths();
+    const missed = recordedFetch(scriptBoundedDelete({
+      listPages: [page([]), page([target])],
+    }));
+    try {
+      await assert.rejects(
+        () => deleteRehearsalChild(deleteInput(missed.fetchImpl, paths)),
+        /delete target is still present/,
+      );
+      assert.equal(counts(missed.calls).deletes, 0);
+      assert.equal(existsSync(paths.receiptPath), false);
+    } finally {
+      missed.restore();
+    }
+
+    const later = recordedFetch(scriptBoundedDelete({
+      listPages: [page([target]), page([])],
+      deleteStatuses: [204],
+      readStatuses: [404],
+    }));
+    try {
+      const receipt = await deleteRehearsalChild(deleteInput(later.fetchImpl, paths));
+      assert.equal(receipt.result, "absent");
+      assert.equal(receipt.inventoryAbsent, true);
+      assert.equal(counts(later.calls).deletes, 1);
+      assert.equal(existsSync(paths.receiptPath), true);
+    } finally {
+      later.restore();
+      paths.cleanup();
     }
   });
 
