@@ -6,7 +6,7 @@
 
 import { revalidatePath } from 'next/cache';
 import { ReviewStatus } from '@prisma/client';
-import { requireAdmin } from '@/lib/auth';
+import { requireEventPermission, requireSiteAdmin } from '@/lib/event-permission';
 import { prisma } from '@/lib/db';
 import { assertClean } from '@/lib/moderation';
 import { clampRating, isReviewIconKey } from '@/lib/review-icons';
@@ -24,7 +24,7 @@ export async function setTestimonialStatus(
   testimonialId: string,
   status: ReviewStatus
 ) {
-  await requireAdmin();
+  await requireSiteAdmin();
   if (!['PENDING', 'APPROVED', 'REJECTED'].includes(status)) {
     throw new Error('Invalid review status');
   }
@@ -38,7 +38,7 @@ export async function setTestimonialStatus(
 }
 
 export async function toggleTestimonialHighlight(testimonialId: string) {
-  await requireAdmin();
+  await requireSiteAdmin();
   const existing = await prisma.eventTestimonial.findUnique({
     where: { id: testimonialId },
     select: { isHighlighted: true, event: { select: { slug: true } } },
@@ -54,7 +54,7 @@ export async function toggleTestimonialHighlight(testimonialId: string) {
 }
 
 export async function deleteTestimonial(testimonialId: string) {
-  await requireAdmin();
+  await requireSiteAdmin();
   const existing = await prisma.eventTestimonial.findUnique({
     where: { id: testimonialId },
     select: { event: { select: { slug: true } } },
@@ -134,7 +134,7 @@ export async function createEventTestimonial(
   eventId: string,
   data: TestimonialInput
 ) {
-  await requireAdmin();
+  await requireEventPermission('event:manage', { eventId });
   const event = await prisma.event.findUnique({
     where: { id: eventId },
     select: { id: true, slug: true },
@@ -153,7 +153,7 @@ export async function updateEventTestimonial(
   testimonialId: string,
   data: TestimonialInput
 ) {
-  await requireAdmin();
+  await requireSiteAdmin();
   const existing = await prisma.eventTestimonial.findUnique({
     where: { id: testimonialId },
     select: { id: true, event: { select: { slug: true } } },
@@ -173,7 +173,7 @@ export async function updateEventReviewIcon(
   eventId: string,
   reviewIcon: string
 ) {
-  await requireAdmin();
+  await requireEventPermission('event:manage', { eventId });
   if (!isReviewIconKey(reviewIcon)) {
     throw new Error('Invalid review icon');
   }
@@ -191,7 +191,7 @@ export async function setConferenceReviewStatus(
   reviewId: string,
   status: ReviewStatus
 ) {
-  await requireAdmin();
+  await requireSiteAdmin();
   if (!['PENDING', 'APPROVED', 'REJECTED'].includes(status)) {
     throw new Error('Invalid review status');
   }
@@ -206,7 +206,7 @@ export async function setConferenceReviewStatus(
 }
 
 export async function toggleConferenceReviewHighlight(reviewId: string) {
-  await requireAdmin();
+  await requireSiteAdmin();
   const existing = await prisma.eventReview.findUnique({
     where: { id: reviewId },
     select: {
@@ -229,7 +229,7 @@ export async function toggleConferenceReviewHighlight(reviewId: string) {
 }
 
 export async function deleteConferenceReview(reviewId: string) {
-  await requireAdmin();
+  await requireSiteAdmin();
   const existing = await prisma.eventReview.findUnique({
     where: { id: reviewId },
     select: { event: { select: { slug: true } } },

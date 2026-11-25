@@ -6,7 +6,7 @@
 
 import { createLogger } from "@/lib/logger";
 import { revalidatePath } from 'next/cache';
-import { requireAdmin } from '@/lib/auth';
+import { requireEventPermission } from '@/lib/event-permission';
 import { prisma } from '@/lib/db';
 import {
   parseCommunityPartnerInput,
@@ -53,7 +53,7 @@ export async function createCommunityPartnerAction(
   input: CommunityPartnerFormInput
 ): Promise<ActionResult> {
   try {
-    await requireAdmin();
+    await requireEventPermission('event:manage', { eventSlug: slug });
     const event = await resolveEventBySlug(slug);
     if (!event || event.id !== eventId) {
       return { success: false, error: 'Event not found' };
@@ -81,7 +81,7 @@ export async function updateCommunityPartnerAction(
   input: CommunityPartnerFormInput
 ): Promise<ActionResult> {
   try {
-    await requireAdmin();
+    await requireEventPermission('event:manage', { eventSlug: slug });
     const event = await resolveEventBySlug(slug);
     if (!event) return { success: false, error: 'Event not found' };
 
@@ -106,7 +106,7 @@ export async function deleteCommunityPartnerAction(
   partnerId: string
 ): Promise<ActionResult> {
   try {
-    await requireAdmin();
+    await requireEventPermission('event:manage', { eventSlug: slug });
     const event = await resolveEventBySlug(slug);
     if (!event) return { success: false, error: 'Event not found' };
 
@@ -148,7 +148,7 @@ export async function addPartnerContactAction(
   input: { name: string; email: string; role: string; isPrimary: boolean }
 ): Promise<ContactActionResult> {
   try {
-    await requireAdmin();
+    await requireEventPermission('event:manage', { eventSlug: slug });
     await requirePartnerOnEvent(slug, partnerId);
     const result = await addOrgPartnerContact(
       { kind: 'partner', id: partnerId },
@@ -172,7 +172,7 @@ export async function updatePartnerContactAction(
   input: { name: string; email: string; role: string; isPrimary: boolean }
 ): Promise<ContactActionResult> {
   try {
-    await requireAdmin();
+    await requireEventPermission('event:manage', { eventSlug: slug });
     await requirePartnerOnEvent(slug, partnerId);
     const result = await updateOrgPartnerContact(
       { kind: 'partner', id: partnerId },
@@ -196,7 +196,7 @@ export async function deletePartnerContactAction(
   contactId: string
 ): Promise<ContactActionResult> {
   try {
-    await requireAdmin();
+    await requireEventPermission('event:manage', { eventSlug: slug });
     await requirePartnerOnEvent(slug, partnerId);
     await deleteOrgPartnerContact({ kind: 'partner', id: partnerId }, contactId);
     refresh(slug);

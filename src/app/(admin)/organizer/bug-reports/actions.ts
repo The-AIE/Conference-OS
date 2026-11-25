@@ -9,9 +9,9 @@ import { Prisma } from '@prisma/client';
 import {
   getCurrentUser,
   isClerkConfigured,
-  requireAdmin,
   resolveClerkAdminRole,
 } from '@/lib/auth';
+import { requireSiteAdmin } from '@/lib/event-permission';
 import {
   BUG_REPORT_UNAUTHORIZED_REASON,
   bugReportsToCsv,
@@ -255,7 +255,7 @@ export async function updateBugReportStatusAction(
   status: string,
 ): Promise<UpdateBugReportStatusResult> {
   try {
-    await requireAdmin();
+    await requireSiteAdmin();
     if (!id || typeof id !== 'string') {
       return { success: false, error: 'Report id is required.' };
     }
@@ -291,7 +291,7 @@ export async function exportBugReportsAction(
   statusFilter?: string | null,
 ): Promise<ExportBugReportsResult> {
   try {
-    await requireAdmin();
+    await requireSiteAdmin();
     const where =
       statusFilter && isBugReportStatus(statusFilter)
         ? { status: statusFilter }
@@ -398,7 +398,7 @@ export async function getQaPageFeedbackAction(
 /** Whether the optional GitHub mirror is configured (admin UI gate). */
 export async function getGitHubBugReportEnabledAction(): Promise<boolean> {
   try {
-    await requireAdmin();
+    await requireSiteAdmin();
     return isGitHubBugReportConfigured();
   } catch {
     return false;
@@ -413,7 +413,7 @@ export async function sendBugReportToGitHubAction(
   id: string,
 ): Promise<SendToGitHubResult> {
   try {
-    await requireAdmin();
+    await requireSiteAdmin();
     if (!id || typeof id !== 'string') {
       return { success: false, error: 'Report id is required.' };
     }

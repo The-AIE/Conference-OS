@@ -7,11 +7,18 @@ import { beforeEach, describe, expect, it, vi } from 'vitest';
 
 const mocks = vi.hoisted(() => ({
   requireAdmin: vi.fn(),
+  requireSiteAdmin: vi.fn(),
   eraseDataSubject: vi.fn(),
   revalidatePath: vi.fn(),
 }));
 
 vi.mock('@/lib/auth', () => ({ requireAdmin: mocks.requireAdmin }));
+vi.mock('@/lib/event-permission', () => ({
+  requireSiteAdmin: () => {
+    mocks.requireSiteAdmin();
+    return mocks.requireAdmin();
+  },
+}));
 vi.mock('@/lib/db', () => ({ prisma: { marker: 'db' } }));
 vi.mock('next/cache', () => ({ revalidatePath: mocks.revalidatePath }));
 vi.mock('@/lib/data-subject-rights', async () => {
@@ -56,6 +63,7 @@ describe('erase data-subject action counters', () => {
     expect(mocks.eraseDataSubject).not.toHaveBeenCalled();
 
     const result = await eraseDataSubjectAction(' Ada@Example.com ', 'ERASE ada@example.com');
+    expect(mocks.requireSiteAdmin).toHaveBeenCalledWith();
     expect(mocks.requireAdmin).toHaveBeenCalled();
     expect(mocks.eraseDataSubject).toHaveBeenCalledWith(
       { marker: 'db' },
@@ -83,6 +91,7 @@ describe('erase data-subject action counters', () => {
   it('returns the admin failure without writing', async () => {
     mocks.requireAdmin.mockRejectedValue(new Error('Unauthorized'));
     const result = await eraseDataSubjectAction('ada@example.com', 'ERASE ada@example.com');
+    expect(mocks.requireSiteAdmin).toHaveBeenCalledWith();
     expect(result).toEqual({ success: false, error: 'Unauthorized' });
     expect(mocks.eraseDataSubject).not.toHaveBeenCalled();
   });

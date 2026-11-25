@@ -11,7 +11,8 @@
  * upsertCeProgramRoleAction, deleteCeProgramRoleAction, or
  * generateAttendeeCopyAction.
  * No $transaction.
- * runCePreflightAction: requireAdmin; !event; program not found (null, or a
+ * runCePreflightAction: requireEventPermission('event:manage', { eventSlug: slug })
+ * which delegates to requireAdmin; !event; program not found (null, or a
  * programId owned by another event); ceProgram.update where id=programId
  * preflightJson; returns checks
  */
@@ -20,6 +21,7 @@ import { beforeEach, describe, expect, it, vi } from 'vitest';
 
 const mocks = vi.hoisted(() => ({
   requireAdmin: vi.fn(),
+  requireEventPermission: vi.fn(),
   revalidatePath: vi.fn(),
   eventFindUnique: vi.fn(),
   ceProgramFindFirst: vi.fn(),
@@ -27,6 +29,12 @@ const mocks = vi.hoisted(() => ({
 }));
 
 vi.mock('@/lib/auth', () => ({ requireAdmin: mocks.requireAdmin }));
+vi.mock('@/lib/event-permission', () => ({
+  requireEventPermission: (action: string, ref: unknown) => {
+    mocks.requireEventPermission(action, ref);
+    return mocks.requireAdmin();
+  },
+}));
 vi.mock('next/cache', () => ({ revalidatePath: mocks.revalidatePath }));
 vi.mock('@/lib/db', () => ({
   prisma: {
@@ -103,7 +111,13 @@ describe('runCePreflightAction', () => {
     const result = await runCePreflightAction('jam', 'prog-1', true);
     expect(result.success).toBe(false);
     expect(result.checks).toBeUndefined();
+    expect(mocks.requireEventPermission).toHaveBeenCalledWith('event:manage', {
+      eventSlug: 'jam',
+    });
     expect(mocks.ceProgramUpdate).not.toHaveBeenCalled();
+    expect(mocks.ceProgramFindFirst).not.toHaveBeenCalled();
+    expect(mocks.eventFindUnique).not.toHaveBeenCalled();
+    expect(mocks.revalidatePath).not.toHaveBeenCalled();
     expect(mocks.requireAdmin).toHaveBeenCalled();
   });
 
@@ -132,6 +146,9 @@ describe('runCePreflightAction', () => {
   it('runCePreflightAction persists preflight checks and returns them', async () => {
     const result = await runCePreflightAction('jam', 'prog-1', true);
     expect(result.success).toBe(true);
+    expect(mocks.requireEventPermission).toHaveBeenCalledWith('event:manage', {
+      eventSlug: 'jam',
+    });
     expect(result.checks?.some((c) => c.check === 'program_name' && c.pass)).toBe(true);
     expect(programs.get('prog-1')?.preflightJson).toEqual(result.checks);
     expect(programs.get('prog-other')?.preflightJson).toBeNull();

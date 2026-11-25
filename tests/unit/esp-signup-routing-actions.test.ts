@@ -3,6 +3,8 @@
  * SPDX-License-Identifier: AGPL-3.0-or-later
  */
 
+import { readFileSync } from "node:fs";
+import { join } from "node:path";
 import { beforeEach, describe, expect, it, vi } from "vitest";
 
 const mocks = vi.hoisted(() => ({
@@ -389,11 +391,60 @@ const FIELD_MAPPING = [
 ];
 
 describe("saveBeehiivCfpSubmissionTagsAction", () => {
-  it("rejects a non-admin", async () => {
+  it("rejects a non-admin before any event read", async () => {
     mocks.requireAdmin.mockRejectedValue(new Error("not admin"));
     const result = await saveBeehiivCfpSubmissionTagsAction(SLUG, "Alumni");
     expect(result).toEqual({ success: false, error: "Unauthorized" });
+    expect(mocks.eventFindUnique).not.toHaveBeenCalled();
+    expect(mocks.eventIntegrationFindUnique).not.toHaveBeenCalled();
     expect(mocks.eventIntegrationUpsert).not.toHaveBeenCalled();
+    expect(mocks.requireAdmin).toHaveBeenCalledTimes(1);
+  });
+
+  it("resolves requireAdmin in the wrapper and the implementation before the event read", async () => {
+    const result = await saveBeehiivCfpSubmissionTagsAction(SLUG, "Alumni");
+    expect(result.success).toBe(true);
+    expect(mocks.requireAdmin).toHaveBeenCalledTimes(2);
+    expect(mocks.requireAdmin.mock.invocationCallOrder[0]).toBeLessThan(
+      mocks.requireAdmin.mock.invocationCallOrder[1]!,
+    );
+    expect(mocks.requireAdmin.mock.invocationCallOrder[1]).toBeLessThan(
+      mocks.eventFindUnique.mock.invocationCallOrder[0]!,
+    );
+  });
+
+  it("keeps requireAdmin as the first await of the wrapper and the implementation", () => {
+    function firstAwait(source: string, name: string): string {
+      const start = source.indexOf(`export async function ${name}`);
+      const next = source.indexOf("\nexport ", start + 1);
+      const body = source.slice(start, next === -1 ? source.length : next);
+      const awaitAt = body.search(/\bawait\b/);
+      let depth = 0;
+      for (let i = awaitAt; i < body.length; i += 1) {
+        const ch = body[i];
+        if (ch === "(" || ch === "{" || ch === "[") depth += 1;
+        else if (ch === ")" || ch === "}" || ch === "]") depth -= 1;
+        else if (ch === ";" && depth === 0) return body.slice(awaitAt, i).trim();
+      }
+      return body.slice(awaitAt).trim();
+    }
+    const wrapper = readFileSync(
+      join(process.cwd(), "src/app/(admin)/organizer/events/[slug]/esp/actions.ts"),
+      "utf8",
+    );
+    const impl = readFileSync(
+      join(
+        process.cwd(),
+        "src/app/(admin)/organizer/events/[slug]/esp/actions/cfp-submission-tags.ts",
+      ),
+      "utf8",
+    );
+    expect(firstAwait(wrapper, "saveBeehiivCfpSubmissionTagsAction")).toBe(
+      "await requireAdmin().catch(() => null)",
+    );
+    expect(firstAwait(impl, "saveBeehiivCfpSubmissionTagsAction")).toBe(
+      "await requireAdmin().catch(() => null)",
+    );
   });
 
   it("rejects a non-string payload", async () => {

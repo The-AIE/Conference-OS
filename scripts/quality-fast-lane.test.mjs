@@ -171,6 +171,70 @@ test("markdown outside enumerated doc locations forces full lane", () => {
   assert.equal(classifyLane(["README.md", ".github/PULL_REQUEST_TEMPLATE.md"]).lane, "docs");
 });
 
+test("integration-only diff is the full lane and is not passed to unit vitest", () => {
+  const r = classifyLane(["tests/integration/harness.test.ts"]);
+  assert.equal(r.lane, "full");
+  assert.deepEqual(r.vitestArgs, []);
+});
+
+test("integration plus docs is the full lane with no vitest args", () => {
+  const r = classifyLane([
+    "docs/testing-strategy.md",
+    "tests/integration/harness.test.ts",
+  ]);
+  assert.equal(r.lane, "full");
+  assert.deepEqual(r.vitestArgs, []);
+});
+
+test("integration plus a unit test is the full lane and does not list the integration path", () => {
+  const r = classifyLane([
+    "tests/unit/idempotency.test.ts",
+    "tests/integration/harness.test.ts",
+  ]);
+  assert.equal(r.lane, "full");
+  assert.deepEqual(r.vitestArgs, []);
+  assert.equal(
+    r.vitestArgs.some((arg) => arg.startsWith("tests/integration/")),
+    false,
+  );
+});
+
+test("integration plus a non-quality workflow is the full lane with no vitest args", () => {
+  // Not ci.yml: that file is a self-guard and would force full even if
+  // the integration rule were deleted.
+  const r = classifyLane([
+    ".github/workflows/merge-cadence-report.yml",
+    "tests/integration/harness.test.ts",
+  ]);
+  assert.equal(r.lane, "full");
+  assert.deepEqual(r.vitestArgs, []);
+});
+
+test("an unrelated tests-only diff stays tests-only", () => {
+  const r = classifyLane(["tests/unit/stripe-webhook.test.ts"]);
+  assert.equal(r.lane, "tests-only");
+  assert.equal(
+    r.vitestArgs.some((arg) => arg.startsWith("tests/integration/")),
+    false,
+  );
+  assert.ok(r.vitestArgs.includes("tests/unit/stripe-webhook.test.ts"));
+});
+
+test("tests/integration-notes.test.ts does not force the integration lane", () => {
+  // The rule matches the directory prefix with a slash. Dropping the slash
+  // would classify this notes path as integration and force full.
+  const r = classifyLane([
+    "tests/unit/idempotency.test.ts",
+    "tests/integration-notes.test.ts",
+  ]);
+  assert.equal(r.lane, "tests-only");
+  assert.equal(r.vitestArgs.includes("tests/integration-notes.test.ts"), false);
+  assert.equal(
+    r.vitestArgs.some((arg) => arg.startsWith("tests/integration/")),
+    false,
+  );
+});
+
 test("smoke test files exist on disk", () => {
   // A renamed smoke file would silently shrink the tests-only lane's
   // coverage; keep the list honest.
