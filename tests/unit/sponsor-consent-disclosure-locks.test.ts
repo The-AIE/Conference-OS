@@ -472,6 +472,58 @@ describe("consent recorded at registration", () => {
     expect(logMocks.error.mock.calls.some(([message]) => String(message).startsWith("BADGE_SCAN_OPT_OUT_LOST"))).toBe(false);
   });
 
+  it("dates the retry from before the failed writes, so a choice or transfer made while they waited stands", async () => {
+    // Codex r4689090067 / CodeRabbit r4689064907: requestedAt was taken after
+    // both locked attempts failed, so a privacy-page turn-on saved during the
+    // wait looked older than the opt-out and was overridden.
+    vi.useFakeTimers({ toFake: ["Date"] });
+    try {
+      const submitted = new Date("2026-11-24T18:00:00.000Z");
+      vi.setSystemTime(submitted);
+      mocks.transaction.mockImplementation(async () => {
+        // Each locked attempt waits 10 seconds, then fails.
+        vi.setSystemTime(new Date(Date.now() + 10_000));
+        throw new Error("Transaction already closed");
+      });
+
+      await captureWithScanChoice(true, "reg_1");
+
+      expect(mocks.transaction).toHaveBeenCalledTimes(2);
+      expect(mocks.inngestSend.mock.calls[0][0].data.requestedAt).toBe(submitted.toISOString());
+    } finally {
+      vi.useRealTimers();
+    }
+
+    const job = mocks.inngestSend.mock.calls[0][0].data;
+    const duringWait = new Date("2026-11-24T18:00:05.000Z");
+    mocks.transaction.mockImplementation(async (fn: (tx: unknown) => Promise<unknown>) => fn(client));
+    mocks.registrationFindUnique.mockResolvedValue({
+      eventId: "evt_1",
+      email: "ada@example.com",
+      clerkUserId: "user_ada",
+      transferredAt: null,
+      event: { name: "Example" },
+    });
+    // A turn-on saved on the privacy page while the writes waited.
+    mocks.consentFindMany.mockResolvedValue([
+      { ...ACTIVE_GRANT, id: "scan_on", purpose: "sponsor_badge_scan", granted: true, grantedAt: duringWait, createdAt: duringWait },
+    ]);
+    mocks.consentCreate.mockClear();
+    await expect(recordLostBadgeScanOptOut(job)).resolves.toBe("superseded");
+    expect(mocks.consentCreate).not.toHaveBeenCalled();
+
+    // A transfer committed while the writes waited: the new holder never chose.
+    mocks.registrationFindUnique.mockResolvedValue({
+      eventId: "evt_1",
+      email: "grace@example.com",
+      clerkUserId: null,
+      transferredAt: duringWait,
+      event: { name: "Example" },
+    });
+    await expect(recordLostBadgeScanOptOut(job)).resolves.toBe("holder-changed");
+    expect(mocks.consentCreate).not.toHaveBeenCalled();
+  });
+
   it("alerts BADGE_SCAN_OPT_OUT_LOST when the retry can't be queued", async () => {
     mocks.transaction.mockRejectedValue(new Error("Transaction already closed"));
     mocks.inngestSend.mockRejectedValue(new Error("Inngest event key missing"));

@@ -82,11 +82,16 @@ export type CaptureRegistrationConsentInput = {
 export async function captureSponsorConsentAfterRegistration(
   input: CaptureRegistrationConsentInput
 ): Promise<void> {
+  // When the attendee's choices were made: taken before any write or lock
+  // wait, so a retry of a lost opt-out never treats a choice or a transfer
+  // made while these writes waited as older than the opt-out (Codex
+  // r4689090067, CodeRabbit r4689064907).
+  const requestedAt = new Date();
   const sourceIp =
     input.sourceIp === undefined
       ? ((await resolveConsentSourceIp()) ?? null)
       : input.sourceIp;
-  const optOutLost = !(await captureBadgeScanChoiceAfterRegistration(input, sourceIp));
+  const optOutLost = !(await captureBadgeScanChoiceAfterRegistration(input, sourceIp, requestedAt));
   await captureSponsorSharingAfterRegistration(input, sourceIp, optOutLost);
 }
 
@@ -140,7 +145,8 @@ async function captureSponsorSharingAfterRegistration(
  */
 async function captureBadgeScanChoiceAfterRegistration(
   input: CaptureRegistrationConsentInput,
-  sourceIp: string | null
+  sourceIp: string | null,
+  requestedAt: Date
 ): Promise<boolean> {
   if (typeof input.badgeScanOptOut !== 'boolean') return true;
   const choice = {
@@ -180,7 +186,7 @@ async function captureBadgeScanChoiceAfterRegistration(
         ? await enqueueLostBadgeScanOptOut({
             registrationId: input.registrationId,
             eventId: input.eventId,
-            requestedAt: new Date().toISOString(),
+            requestedAt: requestedAt.toISOString(),
           })
         : false;
       if (queued) {
