@@ -26,6 +26,7 @@ const mocks = vi.hoisted(() => ({
   discountCodeUpdate: vi.fn(),
   discountCodeDelete: vi.fn(),
   registrationCreate: vi.fn(),
+  registrationCount: vi.fn(),
   registrationUpdate: vi.fn(),
   registrationUpdateMany: vi.fn(),
   registrationFindFirst: vi.fn(),
@@ -161,6 +162,7 @@ vi.mock('@/lib/db', () => ({
       findFirst: mocks.registrationFindFirst,
       findUnique: mocks.registrationFindUnique,
       create: mocks.registrationCreate,
+      count: mocks.registrationCount,
       update: mocks.registrationUpdate,
       updateMany: mocks.registrationUpdateMany,
       delete: mocks.registrationDelete,
@@ -252,6 +254,7 @@ beforeEach(() => {
   });
   mocks.ticketTypeFindFirst.mockResolvedValue({ price: 0, name: 'GA' });
   mocks.discountCodeFindFirst.mockResolvedValue(null);
+  mocks.registrationCount.mockResolvedValue(0);
   mocks.ticketOrderFindUnique.mockResolvedValue(null);
   mocks.groupOrderFindUnique.mockResolvedValue(null);
   mocks.registrationFindUnique.mockResolvedValue(null);
@@ -1000,5 +1003,127 @@ describe('transfer allowlist', () => {
     const issued = html.match(/transfer\/([A-Za-z0-9_-]{43})/);
     expect(issued?.[1]).toBeTruthy();
     expect(JSON.stringify(result)).not.toContain(issued![1]);
+  });
+});
+
+describe('discount cap is enforced inside the inventory transaction (#410)', () => {
+  const usableCode = {
+    id: 'disc-1',
+    code: 'SAVE25',
+    eventId: 'evt-1',
+    discountPercent: 10,
+    discountAmount: null,
+    maxUses: 1,
+    expiresAt: null,
+  };
+
+  it('returns the usage-limit error when the in-transaction count is full', async () => {
+    mocks.discountCodeFindFirst.mockResolvedValue(usableCode);
+    mocks.registrationCount.mockResolvedValue(0);
+    mocks.ticketTypeFindFirst.mockResolvedValue({ price: 5000 });
+    mocks.runInventoryTransaction.mockImplementation(
+      async (fn: (tx: unknown) => Promise<unknown>) =>
+        fn({
+          $queryRaw: vi.fn(async () => []),
+          registration: {
+            findFirst: vi.fn(async () => null),
+            count: vi.fn(async () => 1),
+          },
+          registrationQuestion: { findMany: vi.fn(async () => []) },
+          discountCode: { findFirst: mocks.discountCodeFindFirst },
+          ...termsClient(),
+        })
+    );
+
+    const result = await createRegistration({
+      eventId: 'evt-1',
+      ticketTypeId: 'tt-1',
+      discountCodeId: 'disc-1',
+      firstName: 'Ada',
+      lastName: 'Lovelace',
+      email: 'ada@example.com',
+      termsAccepted: true,
+      termsDocumentUpdatedAt: TERMS_TEMPLATE_VERSION_TOKEN,
+    });
+
+    expect(result).toEqual({
+      error: 'This discount code has reached its usage limit',
+    });
+    expect(mocks.createRegistrationInInventoryTransaction).not.toHaveBeenCalled();
+  });
+
+  it('rejects an invoice before creating the order when the in-transaction cap is full', async () => {
+    mocks.discountCodeFindFirst.mockResolvedValue({ ...usableCode, maxUses: 2 });
+    mocks.registrationCount.mockResolvedValue(0);
+    mocks.ticketTypeFindFirst.mockResolvedValue({ price: 5000 });
+    mocks.ticketOrderFindUnique.mockResolvedValue(null);
+    mocks.runInventoryTransaction.mockImplementation(
+      async (fn: (tx: unknown) => Promise<unknown>) =>
+        fn({
+          ticketOrder: { findUnique: mocks.ticketOrderFindUnique, create: mocks.ticketOrderCreate },
+          registration: { count: vi.fn(async () => 2) },
+          discountCode: { findFirst: mocks.discountCodeFindFirst },
+        })
+    );
+
+    const result = await requestInvoiceRegistration({
+      eventId: 'evt-1',
+      ticketTypeId: 'tt-1',
+      discountCodeId: 'disc-1',
+      firstName: 'Ada',
+      lastName: 'Lovelace',
+      email: 'ada@example.com',
+      requestKey: 'b'.repeat(20),
+      billingCompany: 'Analytical Engines',
+      billingContactName: 'Ada Lovelace',
+      billingEmail: 'billing@example.com',
+      billingAddress: '1 Analytical Way',
+      termsAccepted: true,
+      termsDocumentUpdatedAt: TERMS_TEMPLATE_VERSION_TOKEN,
+    });
+
+    expect(result).toEqual({
+      error: 'This discount code has reached its usage limit',
+    });
+    expect(mocks.ticketOrderCreate).not.toHaveBeenCalled();
+    expect(mocks.createRegistrationInInventoryTransaction).not.toHaveBeenCalled();
+  });
+
+  it('rejects a group order for every seat before inserting the order', async () => {
+    mocks.discountCodeFindFirst.mockResolvedValue({ ...usableCode, maxUses: 2 });
+    mocks.registrationCount.mockResolvedValue(0);
+    mocks.ticketTypeFindFirst.mockResolvedValue({ price: 0, name: 'Team' });
+    mocks.groupOrderFindUnique.mockResolvedValue(null);
+    const groupOrderCreate = mocks.groupOrderCreate;
+    mocks.runInventoryTransaction.mockImplementation(
+      async (fn: (tx: unknown) => Promise<unknown>) =>
+        fn({
+          discountCode: { findFirst: mocks.discountCodeFindFirst },
+          registration: { count: vi.fn(async () => 1) },
+          groupOrder: { create: groupOrderCreate },
+        })
+    );
+
+    const result = await createGroupOrder({
+      requestKey: 'group-discount-cap',
+      eventId: 'evt-1',
+      eventSlug: 'test-event',
+      ticketTypeId: 'tt-1',
+      purchaserFirstName: 'Ada',
+      purchaserLastName: 'Lovelace',
+      purchaserEmail: 'ada@example.com',
+      quantity: 2,
+      discountCode: 'save25',
+      paymentMethod: 'STRIPE',
+      claimExpiryDays: 14,
+      termsAccepted: true,
+      termsDocumentUpdatedAt: TERMS_TEMPLATE_VERSION_TOKEN,
+    });
+
+    expect(result).toEqual({
+      error: 'Discount code does not have enough uses remaining',
+    });
+    expect(groupOrderCreate).not.toHaveBeenCalled();
+    expect(mocks.createRegistrationInInventoryTransaction).not.toHaveBeenCalled();
   });
 });
