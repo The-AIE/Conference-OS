@@ -87,6 +87,30 @@ export function issueConfirmationToken(
 }
 
 /**
+ * HttpOnly cookie that holds the signed confirmation token for one
+ * registration. The cookie value is the HMAC token, never a bare owner id.
+ */
+export function confirmationCapabilityCookieName(registrationId: string): string {
+  return `cos_confirm_${registrationId.trim()}`;
+}
+
+/**
+ * True when `token` is a valid confirmation capability for this registration
+ * on this event. Rejects missing, unsigned, wrong-event, and wrong-id tokens.
+ */
+export function confirmationTokenProvesRegistration(
+  token: string | null | undefined,
+  eventSlug: string,
+  registrationId: string,
+  now = Date.now(),
+  env: ConfirmationTokenEnv = process.env
+): boolean {
+  if (!token || !registrationId.trim()) return false;
+  const payload = verifyConfirmationToken(token, eventSlug, now, env);
+  return payload?.rid === registrationId;
+}
+
+/**
  * Verify signature, shape, expiry, and event-slug scope.
  * Constant-time signature compare. Returns payload or null.
  */

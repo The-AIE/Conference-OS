@@ -4,7 +4,8 @@
  * SPDX-License-Identifier: AGPL-3.0-or-later
  */
 
-import { getCurrentUser } from '@/lib/auth';
+import { getCurrentUser, requirePageActor } from '@/lib/auth';
+import { assertPublicActionRateLimit } from '@/lib/rate-limit';
 import {
   ensureReferral,
   isReferralChannel,
@@ -24,6 +25,7 @@ function originFromHeaders(h: Headers): string | null {
  * Signed-in share intent: ensure Referral, award share_content (idempotent),
  * return tracked + platform URLs. Anonymous users get an untracked share URL.
  */
+// server-action-guard: public — public event share control on /events/[eventSlug] calls assertPublicActionRateLimit; anonymous callers get an untracked URL and no karma
 export async function shareEventIntent(input: {
   eventId: string;
   eventSlug: string;
@@ -42,6 +44,12 @@ export async function shareEventIntent(input: {
     }
   | { ok: false; error: string }
 > {
+  const rl = await assertPublicActionRateLimit(
+    'public:share-intent',
+    'publicForm'
+  );
+  if (!rl.ok) return { ok: false, error: rl.error };
+
   if (!isReferralChannel(input.channel)) {
     return { ok: false, error: 'Unsupported share channel' };
   }
@@ -94,7 +102,9 @@ export async function getOrCreatePersonalReferralLink(input: {
   | { ok: true; code: string; url: string; clicks: number; conversions: number }
   | { ok: false; error: string }
 > {
-  const user = await getCurrentUser().catch(() => null);
+  const user = await requirePageActor(
+    `/events/${input?.eventSlug ?? ''}/register`
+  ).catch(() => null);
   if (!user?.id) {
     return { ok: false, error: 'Sign in to get a personal referral link' };
   }

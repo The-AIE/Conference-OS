@@ -36,6 +36,7 @@ import { getCurrentUserOrTestIdentity } from '@/lib/test-mode-server';
 
 const log = createLogger("eventslug-invite-actions");
 
+// server-action-guard: public — public page /events/[eventSlug]/invite rate-limits public:invite-claim, rejects bots, and redeems a hashed claim token
 export async function claimInviteRegistrationAction(input: {
   claimToken: string;
   eventSlug: string;
@@ -270,6 +271,7 @@ export async function claimInviteRegistrationAction(input: {
  * Mark invitee OPENED when the claim page is viewed (idempotent).
  * Safe to call from the server page; no-op if already registered/suppressed.
  */
+// server-action-guard: public — public page /events/[eventSlug]/invite rate-limits public:invite-opened and looks up a hashed claim token
 export async function markInviteOpenedByToken(
   claimToken: string,
   eventSlug: string
@@ -277,6 +279,12 @@ export async function markInviteOpenedByToken(
   if (!isInviteClaimTokenShape(claimToken)) return;
   const tokenHash = hashInviteClaimToken(claimToken);
   try {
+    const rl = await assertPublicActionRateLimit(
+      'public:invite-opened',
+      'publicForm'
+    );
+    if (!rl.ok) return;
+
     const invitee = await prisma.invitee.findUnique({
       where: { claimTokenHash: tokenHash },
       select: {

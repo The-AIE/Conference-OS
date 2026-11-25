@@ -4,7 +4,7 @@
  * SPDX-License-Identifier: AGPL-3.0-or-later
  */
 
-import { getCurrentUser } from "@/lib/auth";
+import { requirePageActor } from "@/lib/auth";
 import {
   redeemPartnerOnboardingInvite,
 } from "@/lib/partner-onboarding-server";
@@ -17,7 +17,9 @@ export async function completePartnerOnboardingRedeemAction(input: {
   | { ok: true; redirectTo: string }
   | { ok: false; code: PartnerOnboardingErrorCode; message: string }
 > {
-  const user = await getCurrentUser();
+  const user = await requirePageActor("/partner-onboarding/redeem").catch(
+    () => null
+  );
   if (!user) {
     return {
       ok: false,
