@@ -727,6 +727,22 @@ describe('createRegistration termsAccepted gate (#20)', () => {
     }
   });
 
+  it('still captures consent when the event-name lookup after the commit fails (CodeRabbit review 6051129517)', async () => {
+    const eventRow = await actionMocks.eventFindUnique();
+    actionMocks.eventFindUnique.mockImplementation(async (args: { select?: Record<string, unknown> }) => {
+      // Only the consent wording lookup (name only) fails.
+      if (args?.select && Object.keys(args.select).join() === 'name') throw new Error('connection reset');
+      return eventRow;
+    });
+
+    const result = await createRegistration({ ...BASE_INPUT, termsAccepted: true, badgeScanOptOut: true });
+
+    expect(result.error).toBeUndefined();
+    const capture = vi.mocked(captureSponsorConsentAfterRegistration);
+    expect(capture).toHaveBeenCalledTimes(1);
+    expect(capture.mock.calls[0][0]).toMatchObject({ eventName: 'this event', badgeScanOptOut: true });
+  });
+
   it('offers the karma step only when the registrant resolved to an account', async () => {
     const anonymous = await createRegistration({
       ...BASE_INPUT,

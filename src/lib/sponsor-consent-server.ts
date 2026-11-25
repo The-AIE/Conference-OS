@@ -16,6 +16,7 @@ import { findIdsByEmail } from '@/lib/people/email-match';
 import { findUserIdsWithVerifiedEmail } from '@/lib/identity/provider';
 import {
   BADGE_SCAN_SHARING_PURPOSE,
+  badgeScanChoiceSource,
   buildDefaultSponsorConsentScope,
   buildSponsorConsentText,
   currentBadgeScanSharing,
@@ -174,12 +175,22 @@ async function captureBadgeScanChoiceAfterRegistration(
         // Only where nothing has said no yet: no badge-scan choice and no
         // sponsor-sharing refusal or withdrawal.
         if (current.basis === 'not-disclosed' || current.basis === 'sponsor-sharing-granted') {
-          await recordBadgeScanSharingChoice(tx, choice);
+          await recordBadgeScanSharingChoice(tx, { ...choice, via: 'registration' });
         }
       });
       return true;
     }
-    await writeTurningSharingOff(input, (db) => recordBadgeScanSharingChoice(db, choice), 'badge-scan opt-out', lockBadgeScanChoice);
+    await writeTurningSharingOff(
+      input,
+      async (db) => {
+        // Under the lock, the same rule as the retry: a privacy-page choice
+        // saved after the submit stands (CodeRabbit r4689764380).
+        if (badgeScanChoiceSince(await readSponsorConsentRows(db, input), requestedAt)) return;
+        await recordBadgeScanSharingChoice(db, { ...choice, via: 'registration' });
+      },
+      'badge-scan opt-out',
+      lockBadgeScanChoice
+    );
     return true;
   } catch (error) {
     if (!choice.sharing) {
@@ -247,7 +258,31 @@ export function sponsorWithdrawalInForce(
     ...sharing.filter((row) => row.granted && row.withdrawnAt).map((row) => row.withdrawnAt!.getTime())
   );
   if (lastWithdrawal === 0) return false;
-  return !sharing.some((row) => row.granted && row.createdAt.getTime() > lastWithdrawal);
+  // Only a grant that is still standing lifts it. A withdrawn grant never
+  // does, even when skewed clocks stamped it after its own withdrawal
+  // (CodeRabbit r4689764408).
+  return !sharing.some(
+    (row) => row.granted && !row.withdrawnAt && row.createdAt.getTime() > lastWithdrawal
+  );
+}
+
+/**
+ * Whether a badge-scan choice recorded after `since` stands over an opt-out
+ * made at `since`. A "share" a registration form recorded (its box left
+ * unchecked, the default) doesn't: a second registration must not cancel an
+ * opt-out that is still waiting to be saved (CodeRabbit r4689764424). A
+ * privacy-page choice does, and so does any later "Don't share".
+ */
+export function badgeScanChoiceSince(
+  rows: ReadonlyArray<Pick<AttendeeConsentRow, 'purpose' | 'granted' | 'createdAt' | 'scope'>>,
+  since: Date
+): boolean {
+  return rows.some(
+    (row) =>
+      row.purpose === BADGE_SCAN_SHARING_PURPOSE &&
+      row.createdAt.getTime() > since.getTime() &&
+      !(row.granted && badgeScanChoiceSource(row) === 'registration')
+  );
 }
 
 /**
@@ -450,13 +485,25 @@ export async function recordLostBadgeScanOptOut(
   await writeTurningSharingOff(
     attendee,
     async (db) => {
-      const rows = await readSponsorConsentRows(db, attendee);
-      const laterChoice = rows.some(
-        (row) =>
-          row.purpose === BADGE_SCAN_SHARING_PURPOSE &&
-          row.createdAt.getTime() > requestedAt.getTime()
-      );
-      if (laterChoice) {
+      // Re-read the holder under the attendee's lock, FOR SHARE, as a badge
+      // scan does: a transfer that committed after the read above is seen,
+      // and one that starts now waits until this commits (CodeRabbit
+      // r4689764415).
+      const [holder] = await db.$queryRaw<
+        Array<{ eventId: string; email: string; transferredAt: Date | null }>
+      >`SELECT "eventId", "email", "transferredAt" FROM "Registration" WHERE "id" = ${job.registrationId} FOR SHARE`;
+      if (!holder || holder.eventId !== job.eventId) {
+        result = 'registration-gone';
+        return;
+      }
+      if (
+        (holder.transferredAt && holder.transferredAt > requestedAt) ||
+        normalizeConsentEmail(holder.email) !== normalizeConsentEmail(registration.email)
+      ) {
+        result = 'holder-changed';
+        return;
+      }
+      if (badgeScanChoiceSince(await readSponsorConsentRows(db, attendee), requestedAt)) {
         result = 'superseded';
         return;
       }
@@ -466,6 +513,7 @@ export async function recordLostBadgeScanOptOut(
         sharing: false,
         eventName: registration.event?.name ?? 'this event',
         sourceIp: null,
+        via: 'opt-out-retry',
       });
       result = 'recorded';
     },
@@ -530,20 +578,24 @@ export async function findOwnRegistrationForConsent(input: {
   const ids = input.user.email
     ? await findIdsByEmail('Registration', input.eventId, [input.user.email])
     : [];
-  if (ids.length === 0) return null;
-  const byEmail = await prisma.registration.findFirst({
-    where: { id: { in: ids }, ...statusFilter },
-    orderBy: { createdAt: 'desc' },
-    select: CONSENT_REGISTRATION_SELECT,
-  });
   // The ids were matched by email in a separate read, so a transfer that
   // commits in between leaves an id whose row now holds someone else's
-  // address. Accept the row only if it is still under the signed-in email.
-  if (
-    byEmail &&
-    normalizeConsentEmail(byEmail.email) === normalizeConsentEmail(input.user.email ?? '')
-  ) {
-    return { registration: byEmail };
+  // address. Take the newest eligible row still under the signed-in email,
+  // skipping any that moved, so a transferred newer row doesn't hide an
+  // older one that is still the attendee's (CodeRabbit r4689764435).
+  const signedInEmail = normalizeConsentEmail(input.user.email ?? '');
+  let remaining = ids;
+  while (remaining.length > 0) {
+    const newest = await prisma.registration.findFirst({
+      where: { id: { in: remaining }, ...statusFilter },
+      orderBy: { createdAt: 'desc' },
+      select: CONSENT_REGISTRATION_SELECT,
+    });
+    if (!newest) return null;
+    if (normalizeConsentEmail(newest.email) === signedInEmail) {
+      return { registration: newest };
+    }
+    remaining = remaining.filter((id) => id !== newest.id);
   }
   return null;
 }

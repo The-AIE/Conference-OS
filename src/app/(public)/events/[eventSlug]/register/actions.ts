@@ -224,6 +224,23 @@ function discountedPrice(
   return applyDiscountCents(price, discount);
 }
 
+/**
+ * The event's name for consent wording, or generic wording if it can't be
+ * read. Consent capture runs after the registration commits, so this lookup
+ * must never throw past it (#329, CodeRabbit review 6051129517).
+ */
+async function eventNameForConsent(eventId: string): Promise<string> {
+  try {
+    const event = await prisma.event.findUnique({ where: { id: eventId }, select: { name: true } });
+    return event?.name ?? 'this event';
+  } catch (error) {
+    log.warn('Event name lookup for consent capture failed; using generic wording', {
+      errorName: error instanceof Error ? error.name : 'unknown',
+    });
+    return 'this event';
+  }
+}
+
 export async function validateDiscountCode(
   input: ValidateDiscountCodeInput
 ): Promise<{ data?: DiscountCode; error?: string }> {
@@ -557,15 +574,13 @@ export async function createRegistration(
       log.error('Contact verification issue failed (registration still complete):', verifyError instanceof Error ? verifyError.name : 'unknown');
     }
 
-    // #200: consent evidence is additive and never fails registration.
-    const eventForConsent = await prisma.event.findUnique({
-      where: { id: input.eventId },
-      select: { name: true },
-    });
+    // #200: consent evidence is additive and never fails registration. The
+    // registration has committed, so nothing here may skip the capture: a
+    // failed name lookup falls back to generic wording (#329, CodeRabbit review 6051129517).
     const tierScope = await loadEventSponsorTierScope(input.eventId);
     await captureSponsorConsentAfterRegistration({
       eventId: input.eventId,
-      eventName: eventForConsent?.name ?? 'this event',
+      eventName: await eventNameForConsent(input.eventId),
       attendeeEmail: email,
       clerkUserId: registration.clerkUserId,
       sponsorDataSharingConsent: input.sponsorDataSharingConsent === true,
@@ -888,20 +903,26 @@ export async function requestInvoiceRegistration(
 
     // #200: evidence on first create only (idempotent requestKey replay skips).
     if (createdFresh) {
-      const eventForConsent = await prisma.event.findUnique({
-        where: { id: input.eventId },
-        select: { name: true },
-      });
+      // The invoice has committed, so a failed lookup here must not skip the
+      // capture: a replay with the same requestKey returns before reaching it
+      // (#329, CodeRabbit review 6051129517).
       const tierScope = await loadEventSponsorTierScope(input.eventId);
-      const reg = result.registrationId
-        ? await prisma.registration.findUnique({
+      let reg: { clerkUserId: string | null } | null = null;
+      if (result.registrationId) {
+        try {
+          reg = await prisma.registration.findUnique({
             where: { id: result.registrationId },
             select: { clerkUserId: true },
-          })
-        : null;
+          });
+        } catch (lookupError) {
+          log.warn('Registration lookup for consent capture failed; capturing without an account', {
+            errorName: lookupError instanceof Error ? lookupError.name : 'unknown',
+          });
+        }
+      }
       await captureSponsorConsentAfterRegistration({
         eventId: input.eventId,
-        eventName: eventForConsent?.name ?? 'this event',
+        eventName: await eventNameForConsent(input.eventId),
         attendeeEmail: email,
         clerkUserId: reg?.clerkUserId,
         sponsorDataSharingConsent: input.sponsorDataSharingConsent === true,

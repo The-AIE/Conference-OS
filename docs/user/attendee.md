@@ -65,10 +65,12 @@ you never made a badge-scan choice but declined or withdrew sponsor sharing
 (below), scans stay off too until you turn them on. If you got your ticket
 another way, such as a transfer from someone else or an Eventbrite import, you
 weren't shown this choice, so scans share nothing until you turn them on from
-the privacy page. A badge-scan choice you made always counts over all of
-that. Registering again with the box unchecked doesn't undo an earlier "Don't
-share". If saving your "Don't share" fails when you register, the event keeps
-retrying it in the background until it's saved.
+the privacy page, unless you had already agreed to share your details with
+this event's sponsors (below). A badge-scan choice you made always counts over
+all of that. Registering again with the box unchecked doesn't undo an earlier
+"Don't share". If saving your "Don't share" fails when you register, the event
+tries again in the background. To be sure, check the privacy page after you
+register and turn badge scans off there if they still show as on.
 
 The privacy page manages the registration under the email you sign in with,
 so sign in with the email on your ticket. A ticket someone else bought for you

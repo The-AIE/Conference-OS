@@ -105,8 +105,12 @@ function gate(): { wait: Promise<void>; open: () => void } {
  * pg_blocking_pids, and return the first one's pid. Fails after
  * PROBE_DEADLINE_MS.
  */
-async function waitForBlockedBy(client: PrismaClient, holderPid: number, count = 1): Promise<number> {
-  const deadline = Date.now() + PROBE_DEADLINE_MS;
+async function waitForBlockedBy(
+  client: PrismaClient,
+  holderPid: number,
+  count = 1,
+  deadline = Date.now() + PROBE_DEADLINE_MS
+): Promise<number> {
   for (;;) {
     const rows = await client.$queryRaw<{ pid: number }[]>`
       SELECT pid FROM pg_stat_activity
@@ -117,6 +121,29 @@ async function waitForBlockedBy(client: PrismaClient, holderPid: number, count =
     await sleep(20);
   }
 }
+
+/**
+ * Wait until a fixture transaction signals that it holds its lock. If the
+ * transaction settles first (it failed, or returned without signalling),
+ * fail at once with its error instead of waiting out the test deadline
+ * (CodeRabbit r4689764453).
+ */
+async function heldBy(ready: Promise<void>, transaction: Promise<unknown>, what: string): Promise<void> {
+  await Promise.race([
+    ready,
+    transaction.then(() => {
+      throw new Error(`${what} finished before it held its lock`);
+    }),
+  ]);
+}
+
+/**
+ * Time from starting the replay to releasing its blocker: both probes in that
+ * window share it, and it stays well inside the replay's 10s create
+ * transaction, so a slow probe fails the probe, not the replay (CodeRabbit
+ * r4689764445).
+ */
+const REPLAY_SCHEDULE_MS = 6_000;
 
 const RAW_TOKEN = "B".repeat(43);
 const DEVICE = "device-fingerprint-flow";
@@ -298,9 +325,10 @@ describe.runIf(Boolean(POSTGRES_BIN))("booth badge capture flow (PostgreSQL)", (
       locked.open();
       await release.wait;
     });
-    await locked.wait;
-    const capture = scan(nextKey());
+    let capture: ReturnType<typeof scan> | undefined;
     try {
+      await heldBy(locked.wait, withdrawal, "The withdrawal");
+      capture = scan(nextKey());
       // The capture's transaction is queued on the lock the withdrawal holds.
       await waitForBlockedBy(observer, withdrawalPid);
     } finally {
@@ -343,11 +371,12 @@ describe.runIf(Boolean(POSTGRES_BIN))("booth badge capture flow (PostgreSQL)", (
         await blockerReleased.wait;
       });
       started.push(blocker);
-      await blockerLocked.wait;
+      await heldBy(blockerLocked.wait, blocker, "The blocker");
 
       replay = scan(key);
       started.push(replay);
-      const replayCreatePid = await waitForBlockedBy(observer, blockerPid);
+      const replayDeadline = Date.now() + REPLAY_SCHEDULE_MS;
+      const replayCreatePid = await waitForBlockedBy(observer, blockerPid, 1, replayDeadline);
 
       const violationsBefore = leadKeyViolations();
       let violationsWhenWithdrawalLocked = -1;
@@ -364,14 +393,14 @@ describe.runIf(Boolean(POSTGRES_BIN))("booth badge capture flow (PostgreSQL)", (
       });
       started.push(withdrawal);
       // The replay's create transaction and the withdrawal both wait on the blocker.
-      await waitForBlockedBy(observer, blockerPid, 2);
+      await waitForBlockedBy(observer, blockerPid, 2, replayDeadline);
 
       // Release the blocker: the replay's create transaction gets the lock,
       // sees consent still active, hits the unique key and rolls back; then
       // the withdrawal gets the lock and withdraws, uncommitted.
       blockerReleased.open();
       await blocker;
-      await withdrawalLocked.wait;
+      await heldBy(withdrawalLocked.wait, withdrawal, "The withdrawal");
       expect(violationsWhenWithdrawalLocked).toBe(violationsBefore + 1);
 
       // The replay's consent re-check is now queued on the withdrawal's lock.
@@ -473,7 +502,7 @@ describe.runIf(Boolean(POSTGRES_BIN))("booth badge capture flow (PostgreSQL)", (
       await release.wait;
     });
     try {
-      await locked.wait;
+      await heldBy(locked.wait, withdrawal, "The other attendee's withdrawal");
       await expect(scan(nextKey())).resolves.toMatchObject({ ok: true, created: true });
     } finally {
       release.open();
@@ -532,9 +561,10 @@ describe.runIf(Boolean(POSTGRES_BIN))("booth badge capture flow (PostgreSQL)", (
       locked.open();
       await release.wait;
     });
-    await locked.wait;
-    const capture = scan(nextKey(), EVE.qrCode);
+    let capture: ReturnType<typeof scan> | undefined;
     try {
+      await heldBy(locked.wait, optOut, "Eve's opt-out");
+      capture = scan(nextKey(), EVE.qrCode);
       await waitForBlockedBy(observer, optOutPid);
     } finally {
       release.open();

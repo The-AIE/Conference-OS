@@ -218,9 +218,12 @@ describe("withdrawSponsorDataSharingAction", () => {
     );
   });
 
-  it("returns whether badge scans follow sponsor sharing, read in the grant's transaction", async () => {
+  it("returns whether badge scans follow sponsor sharing, read after the grant commits", async () => {
+    // CodeRabbit r4689764363: the read used to run inside the grant's
+    // transaction, where a failed read could abort it while the action still
+    // reported success. It now runs on the root client after the commit.
     mocks.txConsentCreate.mockResolvedValue({ id: "consent_2" });
-    mocks.txConsentFindMany.mockResolvedValue([
+    mocks.rootConsentFindMany.mockResolvedValue([
       { id: "scan_off", purpose: "sponsor_badge_scan", granted: false, withdrawnAt: null,
         grantedAt: new Date("2026-11-02T00:00:00Z"), createdAt: new Date("2026-11-02T00:00:00Z") },
     ]);
@@ -229,6 +232,22 @@ describe("withdrawSponsorDataSharingAction", () => {
       success: true,
       badgeScansFollowSponsorSharing: false,
     });
+    const badgeReads = mocks.txConsentFindMany.mock.calls.filter(([args]) =>
+      JSON.stringify(args?.where ?? {}).includes("sponsor_badge_scan")
+    );
+    expect(badgeReads).toEqual([]);
+  });
+
+  it("reports a committed withdrawal as success when the badge-scan read after it fails", async () => {
+    mocks.rootConsentFindMany
+      .mockResolvedValueOnce([ACTIVE]) // the status check before the withdrawal
+      .mockRejectedValueOnce(new Error("connection reset")); // the read after the commit
+
+    await expect(withdrawSponsorDataSharingAction("example")).resolves.toEqual({
+      success: true,
+      badgeScansFollowSponsorSharing: undefined,
+    });
+    expect(mocks.txConsentUpdateMany).toHaveBeenCalledTimes(1);
   });
 
   it("records the acting account on a grant, not another account id on the registration", async () => {
@@ -248,6 +267,20 @@ describe("withdrawSponsorDataSharingAction", () => {
       attendeeEmail: "ada@example.com",
       clerkUserId: "user_ada",
     });
+  });
+
+  it("skips a newer registration that moved to another email and uses the attendee's older one (r4689764435)", async () => {
+    // The email lookup found both rows; the newer one was then transferred.
+    mocks.queryRaw.mockResolvedValue([{ id: "reg_new" }, { id: "reg_old" }]);
+    mocks.registrationFindFirst
+      .mockResolvedValueOnce({ id: "reg_new", email: "grace@example.com", clerkUserId: null, firstName: "Grace", lastName: "Hopper" })
+      .mockResolvedValueOnce({ id: "reg_old", email: "Ada@Example.com", clerkUserId: "user_ada", firstName: "Ada", lastName: "Lovelace" });
+
+    await expect(withdrawSponsorDataSharingAction("example")).resolves.toMatchObject({ success: true });
+
+    expect(mocks.registrationFindFirst.mock.calls[1][0].where.id).toEqual({ in: ["reg_old"] });
+    const where = mocks.txConsentFindMany.mock.calls[0][0].where;
+    expect(where.OR).toEqual([{ attendeeEmail: "ada@example.com" }]);
   });
 
   it("withdraws by the registration's email only, so a buyer's withdrawal leaves colleagues' grants alone", async () => {

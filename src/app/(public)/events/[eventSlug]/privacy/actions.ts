@@ -37,7 +37,10 @@ type ActionResult = { success: boolean; error?: string };
  */
 type SponsorSharingResult = ActionResult & { badgeScansFollowSponsorSharing?: boolean };
 
-/** Whether badge scans follow sponsor sharing, or undefined if that can't be read. */
+/**
+ * Whether badge scans follow sponsor sharing, or undefined if that can't be
+ * read. Call it after the write commits, outside its transaction.
+ */
 async function badgeScansFollow(
   db: Parameters<typeof getBadgeScanSharing>[0],
   subject: { eventId: string; attendeeEmail: string }
@@ -103,7 +106,7 @@ export async function grantSponsorDataSharingAction(
     // escalates to the event key) or this grant waits for the refusal
     // (CodeRabbit r4685772593).
     const subject = { eventId: event.id, attendeeEmail: registration.email };
-    const badgeScansFollowSponsorSharing = await prisma.$transaction(
+    await prisma.$transaction(
       async (tx) => {
         await lockBadgeScanChoice(tx, event.id, registration.email);
         await recordSponsorDataSharingConsent(tx, {
@@ -120,10 +123,13 @@ export async function grantSponsorDataSharingAction(
           }),
           sourceIp: sourceIp ?? null,
         });
-        return badgeScansFollow(tx, subject);
       },
       { maxWait: 10_000, timeout: 15_000 }
     );
+    // Read after the commit, never inside the write's transaction: a failed
+    // read there would abort the transaction while the action reported
+    // success (CodeRabbit r4689764363).
+    const badgeScansFollowSponsorSharing = await badgeScansFollow(prisma, subject);
 
     revalidatePath(`/events/${event.slug}/privacy`);
     revalidatePath(`/events/${event.slug}/me`);
@@ -173,15 +179,17 @@ export async function withdrawSponsorDataSharingAction(
       eventId: event.id,
       attendeeEmail: registration.email,
     };
-    const badgeScansFollowSponsorSharing = await prisma.$transaction(
+    await prisma.$transaction(
       async (tx) => {
         await lockSponsorConsentForWithdrawal(tx, event.id, registration.email);
         await withdrawSponsorDataSharingConsent(tx, subject);
-        return badgeScansFollow(tx, subject);
       },
       // Outlasts the sponsor export's 30s hold on the event's consent lock.
       { maxWait: 10_000, timeout: 45_000 }
     );
+    // After the commit, so a failed read can't abort the withdrawal and still
+    // report success (CodeRabbit r4689764363).
+    const badgeScansFollowSponsorSharing = await badgeScansFollow(prisma, subject);
 
     revalidatePath(`/events/${event.slug}/privacy`);
     revalidatePath(`/events/${event.slug}/me`);
@@ -225,6 +233,7 @@ export async function setBadgeScanSharingAction(
       sharing: on,
       eventName: event.name,
       sourceIp: (await resolveConsentSourceIp()) ?? null,
+      via: 'privacy-page' as const,
     };
 
     // Both directions hold this attendee's exclusive consent lock: turning

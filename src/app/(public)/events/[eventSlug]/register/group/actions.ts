@@ -519,14 +519,24 @@ export async function claimGroupSeat(
     });
 
     // #200: consent evidence after successful claim; never fails the seat.
-    const eventForConsent = await prisma.event.findUnique({
-      where: { id: result.eventId },
-      select: { name: true },
-    });
+    // The claim has committed, so a failed name lookup must not skip the
+    // capture (#329, CodeRabbit review 6051129517).
+    let eventName = "this event";
+    try {
+      const eventForConsent = await prisma.event.findUnique({
+        where: { id: result.eventId },
+        select: { name: true },
+      });
+      eventName = eventForConsent?.name ?? eventName;
+    } catch (lookupError) {
+      log.warn("Event name lookup for consent capture failed; using generic wording", {
+        errorName: lookupError instanceof Error ? lookupError.name : "unknown",
+      });
+    }
     const tierScope = await loadEventSponsorTierScope(result.eventId);
     await captureSponsorConsentAfterRegistration({
       eventId: result.eventId,
-      eventName: eventForConsent?.name ?? "this event",
+      eventName,
       attendeeEmail: email,
       clerkUserId: result.clerkUserId,
       sponsorDataSharingConsent: input.sponsorDataSharingConsent === true,

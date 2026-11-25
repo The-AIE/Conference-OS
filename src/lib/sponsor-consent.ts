@@ -284,6 +284,9 @@ export async function readSponsorConsentRows(
   return rows as AttendeeConsentRow[];
 }
 
+/** Where a badge-scan choice was made, kept in the row's scope as evidence. */
+export type BadgeScanChoiceSource = 'registration' | 'privacy-page' | 'opt-out-retry';
+
 export type RecordBadgeScanChoiceInput = {
   eventId: string;
   attendeeEmail: string;
@@ -291,7 +294,47 @@ export type RecordBadgeScanChoiceInput = {
   sharing: boolean;
   eventName: string;
   sourceIp?: string | null;
+  /** Where the choice was made (stored as scope.collectedVia). */
+  via?: BadgeScanChoiceSource;
 };
+
+/** Where a badge-scan row says its choice was made, if it recorded that. */
+export function badgeScanChoiceSource(
+  row: Pick<AttendeeConsentRow, 'scope'>
+): BadgeScanChoiceSource | null {
+  const scope = row.scope;
+  if (!scope || typeof scope !== 'object' || Array.isArray(scope)) return null;
+  const via = (scope as Record<string, unknown>).collectedVia;
+  return via === 'registration' || via === 'privacy-page' || via === 'opt-out-retry' ? via : null;
+}
+
+/**
+ * A new badge-scan row's time: now, or 1 ms after this attendee's latest
+ * badge-scan row when that is later. Every badge-scan write holds the
+ * attendee's exclusive consent lock, so these stamps strictly increase per
+ * attendee even when app instances' clocks differ or two writes land in the
+ * same millisecond, and the newest row is always the latest choice
+ * (CodeRabbit r4689764374).
+ */
+async function nextBadgeScanChoiceTime(
+  db: Pick<SponsorConsentDb, 'attendeeConsent'>,
+  eventId: string,
+  email: string
+): Promise<{ grantedAt: Date; createdAt: Date }> {
+  const rows = (await db.attendeeConsent.findMany({
+    where: { eventId, attendeeEmail: email, purpose: BADGE_SCAN_SHARING_PURPOSE },
+    orderBy: { grantedAt: 'desc' },
+    take: 1,
+  })) as Array<Partial<Pick<AttendeeConsentRow, 'purpose' | 'grantedAt' | 'createdAt'>>>;
+  const latest = Math.max(
+    0,
+    ...rows
+      .filter((row) => row.purpose === BADGE_SCAN_SHARING_PURPOSE)
+      .flatMap((row) => [row.grantedAt?.getTime() ?? 0, row.createdAt?.getTime() ?? 0])
+  );
+  const at = new Date(Math.max(Date.now(), latest + 1));
+  return { grantedAt: at, createdAt: at };
+}
 
 /**
  * Write one badge-scan choice row (append-only, like sponsor-sharing
@@ -312,7 +355,7 @@ export async function recordBadgeScanSharingChoice(
       clerkUserId: input.clerkUserId ?? null,
       attendeeEmail: email,
       purpose: BADGE_SCAN_SHARING_PURPOSE,
-      ...consentRowTime(),
+      ...(await nextBadgeScanChoiceTime(db, input.eventId, email)),
       consentText: buildBadgeScanDisclosureText(input.eventName),
       consentVersion: BADGE_SCAN_DISCLOSURE_VERSION,
       granted: input.sharing === true,
@@ -321,6 +364,7 @@ export async function recordBadgeScanSharingChoice(
         fields: [...SPONSOR_CONSENT_FIELDS],
         recipients: 'scanning_sponsor',
         consentVersion: BADGE_SCAN_DISCLOSURE_VERSION,
+        ...(input.via ? { collectedVia: input.via } : {}),
       } as Prisma.InputJsonValue,
       sourceIp: input.sourceIp ?? null,
     },
