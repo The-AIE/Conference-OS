@@ -5,7 +5,7 @@
  * SPDX-License-Identifier: AGPL-3.0-or-later
  */
 import { prisma } from "@/lib/db";
-import { requireAdmin } from "@/lib/auth";
+import { requireEventPermission, requireSiteAdmin } from "@/lib/event-permission";
 import { revalidatePath } from "next/cache";
 import type { Prisma, RegistrationStatus } from "@prisma/client";
 import { getStripe } from "@/lib/stripe";
@@ -24,7 +24,7 @@ export async function listRegistrations(
   }
 ) {
   try {
-    await requireAdmin();
+    await requireEventPermission('event:manage', { eventId });
 
     await cleanupExpiredPendingRegistrations({ eventId });
 
@@ -64,7 +64,7 @@ export async function listRegistrations(
 
 export async function cancelRegistration(registrationId: string) {
   try {
-    const actorId = await requireAdmin();
+    const actorId = await requireSiteAdmin();
 
     const registration = await prisma.registration.findUnique({
       where: { id: registrationId },
@@ -112,7 +112,7 @@ export async function cancelRegistration(registrationId: string) {
 
 export async function markInvoicePaid(invoiceId: string, eventId: string) {
   try {
-    await requireAdmin();
+    await requireEventPermission('event:manage', { eventId });
     const result = await runInventoryTransaction(async (tx) => {
       const invoice = await tx.ticketInvoice.findFirst({
         where: { id: invoiceId, ticketOrder: { eventId } },
@@ -221,7 +221,7 @@ export async function markInvoicePaid(invoiceId: string, eventId: string) {
 
 export async function sendInvoiceWithStripe(invoiceId: string, eventId: string) {
   try {
-    await requireAdmin();
+    await requireEventPermission('event:manage', { eventId });
     if (!process.env.STRIPE_SECRET_KEY) return { error: 'Stripe is not configured' };
     const localInvoice = await prisma.ticketInvoice.findFirst({
       where: { id: invoiceId, status: 'OUTSTANDING', ticketOrder: { eventId } },
@@ -360,7 +360,7 @@ export async function bulkRefundRegistrations(input: {
   | { error: string }
 > {
   try {
-    const actorId = await requireAdmin();
+    const actorId = await requireEventPermission('event:manage', { eventId: input.eventId });
     const reason = input.reason.trim();
     if (!reason || reason.length > 500) {
       return { error: 'Provide a refund reason (1–500 characters)' };

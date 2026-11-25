@@ -12,6 +12,8 @@ import { beforeEach, describe, expect, it, vi } from 'vitest';
 
 const mocks = vi.hoisted(() => ({
   requireAdmin: vi.fn(),
+  requireEventPermission: vi.fn(),
+  requireSiteAdmin: vi.fn(),
   eventFindUnique: vi.fn(),
   registrationFindMany: vi.fn(),
   registrationUpdate: vi.fn(),
@@ -23,6 +25,16 @@ const mocks = vi.hoisted(() => ({
 }));
 
 vi.mock('@/lib/auth', () => ({ requireAdmin: mocks.requireAdmin }));
+vi.mock('@/lib/event-permission', () => ({
+  requireEventPermission: (action: string, ref: unknown) => {
+    mocks.requireEventPermission(action, ref);
+    return mocks.requireAdmin();
+  },
+  requireSiteAdmin: () => {
+    mocks.requireSiteAdmin();
+    return mocks.requireAdmin();
+  },
+}));
 vi.mock('next/cache', () => ({ revalidatePath: mocks.revalidatePath }));
 vi.mock('@/lib/stripe', () => ({
   getStripe: mocks.getStripe,
@@ -183,6 +195,25 @@ beforeEach(() => {
 });
 
 describe('bulkRefundRegistrations (#20)', () => {
+  it('does not read or write when requireAdmin denies bulkRefundRegistrations', async () => {
+    mocks.requireAdmin.mockRejectedValueOnce(new Error('Unauthorized'));
+    const result = await bulkRefundRegistrations({
+      eventId: 'event-1',
+      registrationIds: ['reg-ok'],
+      reason: 'Event cancelled',
+    });
+    expect(result).toEqual({ error: 'Failed to process refunds' });
+    expect(mocks.requireEventPermission).toHaveBeenCalledWith('event:manage', {
+      eventId: 'event-1',
+    });
+    expect(mocks.registrationFindMany).not.toHaveBeenCalled();
+    expect(mocks.eventFindUnique).not.toHaveBeenCalled();
+    expect(mocks.refundsCreate).not.toHaveBeenCalled();
+    expect(mocks.auditLogCreate).not.toHaveBeenCalled();
+    expect(mocks.transaction).not.toHaveBeenCalled();
+    expect(mocks.registrationUpdate).not.toHaveBeenCalled();
+  });
+
   it('refunds successes independently when one Stripe call fails (partial failure)', async () => {
     mockFindMany({
       selected: [
@@ -222,6 +253,9 @@ describe('bulkRefundRegistrations (#20)', () => {
       reason: 'Event cancelled — proactive refunds',
     });
 
+    expect(mocks.requireEventPermission).toHaveBeenCalledWith('event:manage', {
+      eventId: 'event-1',
+    });
     expect(result).toEqual({
       data: {
         results: [

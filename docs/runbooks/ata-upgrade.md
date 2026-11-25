@@ -262,3 +262,27 @@ Do this before promoting. The steps are at the top of §4: set
 build that ships this change. `next.config.ts` reads that variable at
 build time, and §1's Ignored Build Step means an env edit alone may not
 produce a new build.
+
+### Keystone social kit removed upstream (#290, 2026-11-23)
+
+The unlisted social kit page and its images leave upstream in this release.
+Removed paths:
+
+- `src/app/(public)/keystone-social-kit/page.tsx`
+- `public/events/keystone-ai-kickoff-lunch-and-learn/hero-bg.jpg`
+- `public/events/keystone-ai-kickoff-lunch-and-learn/social/lunch-learn-landscape-1200x630.jpg`
+- `public/events/keystone-ai-kickoff-lunch-and-learn/social/lunch-learn-portrait-1080x1350.jpg`
+- `public/events/keystone-ai-kickoff-lunch-and-learn/social/lunch-learn-square-1080x1080.jpg`
+- `public/events/keystone-ai-kickoff-lunch-and-learn/social/lunch-learn-story-1080x1920.jpg`
+- `public/events/keystone-ai-leadership-summit-2027/social/summit-landscape-1200x630.jpg`
+- `public/events/keystone-ai-leadership-summit-2027/social/summit-portrait-1080x1350.jpg`
+- `public/events/keystone-ai-leadership-summit-2027/social/summit-square-1080x1080.jpg`
+- `public/events/keystone-ai-leadership-summit-2027/social/summit-story-1080x1920.jpg`
+
+If the downstream deployment still needs the page or any of these files, host
+them in the downstream repository first. The upstream deletion neither
+migrates files nor rewrites records in the downstream deployment: any event
+image field (`Event.bannerUrl`, `EventPageConfig.heroImageUrl`,
+`EventPageConfig.heroPosterUrl` or another) that points at a removed
+`/events/...` path will 404 after the upgrade unless the file is hosted
+downstream.

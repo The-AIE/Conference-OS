@@ -6,7 +6,7 @@
 
 import { createLogger } from "@/lib/logger";
 import { revalidatePath } from 'next/cache';
-import { requireAdmin } from '@/lib/auth';
+import { requireEventPermission } from '@/lib/event-permission';
 import { prisma } from '@/lib/db';
 import { assertNotDemoEvent } from '@/lib/demo-mode-guard';
 import {
@@ -55,7 +55,7 @@ export async function createInviteListAction(
   input: { name: string; source?: string | null }
 ): Promise<ActionResult> {
   try {
-    await requireAdmin();
+    await requireEventPermission('event:manage', { eventSlug: slug });
     const event = await resolveEventBySlug(slug);
     if (!event || event.id !== eventId) {
       return { success: false, error: 'Event not found' };
@@ -100,7 +100,7 @@ export async function renameInviteListAction(
   name: string
 ): Promise<ActionResult> {
   try {
-    await requireAdmin();
+    await requireEventPermission('event:manage', { eventSlug: slug });
     const event = await resolveEventBySlug(slug);
     if (!event) return { success: false, error: 'Event not found' };
     await assertNotDemoEvent(event.id);
@@ -137,7 +137,7 @@ export async function deleteInviteListAction(
   listId: string
 ): Promise<ActionResult> {
   try {
-    await requireAdmin();
+    await requireEventPermission('event:manage', { eventSlug: slug });
     const event = await resolveEventBySlug(slug);
     if (!event) return { success: false, error: 'Event not found' };
     await assertNotDemoEvent(event.id);
@@ -166,7 +166,7 @@ export async function addInviteeAction(
   input: { email: string; name?: string | null }
 ): Promise<ActionResult> {
   try {
-    await requireAdmin();
+    await requireEventPermission('event:manage', { eventSlug: slug });
     const event = await resolveEventBySlug(slug);
     if (!event) return { success: false, error: 'Event not found' };
     await assertNotDemoEvent(event.id);
@@ -222,7 +222,7 @@ export async function importInviteesCsvAction(
   csvText: string
 ): Promise<ActionResult> {
   try {
-    await requireAdmin();
+    await requireEventPermission('event:manage', { eventSlug: slug });
     const event = await resolveEventBySlug(slug);
     if (!event) return { success: false, error: 'Event not found' };
     await assertNotDemoEvent(event.id);
@@ -303,7 +303,7 @@ export async function removeInviteeAction(
   inviteeId: string
 ): Promise<ActionResult> {
   try {
-    await requireAdmin();
+    await requireEventPermission('event:manage', { eventSlug: slug });
     const event = await resolveEventBySlug(slug);
     if (!event) return { success: false, error: 'Event not found' };
     await assertNotDemoEvent(event.id);
@@ -341,7 +341,7 @@ export async function sendInviteListAction(
   listId: string
 ): Promise<ActionResult> {
   try {
-    await requireAdmin();
+    await requireEventPermission('event:manage', { eventSlug: slug });
     const event = await resolveEventBySlug(slug);
     if (!event) return { success: false, error: 'Event not found' };
     await assertNotDemoEvent(event.id);

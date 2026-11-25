@@ -7,7 +7,7 @@
 import { createLogger } from "@/lib/logger";
 import { revalidatePath } from 'next/cache';
 import { Prisma } from '@prisma/client';
-import { requireAdmin } from '@/lib/auth';
+import { requireSiteAdmin } from '@/lib/event-permission';
 import { prisma } from '@/lib/db';
 import { parseBadgeCriteria, seedDefaultBadges } from '@/lib/badges';
 
@@ -69,7 +69,7 @@ function parseCriteriaInput(raw: unknown):
 
 export async function createBadge(input: BadgeInput): Promise<ActionResult> {
   try {
-    await requireAdmin();
+    await requireSiteAdmin();
     const key = normalizeKey(input.key ?? '');
     const name = (input.name ?? '').trim().slice(0, 120);
     if (!key) return { success: false, error: 'Key is required' };
@@ -110,7 +110,7 @@ export async function updateBadge(
   input: Partial<BadgeInput>
 ): Promise<ActionResult> {
   try {
-    await requireAdmin();
+    await requireSiteAdmin();
     if (!id?.trim()) return { success: false, error: 'Missing badge id' };
 
     const data: {
@@ -152,7 +152,7 @@ export async function updateBadge(
 
 export async function deleteBadge(id: string): Promise<ActionResult> {
   try {
-    await requireAdmin();
+    await requireSiteAdmin();
     if (!id?.trim()) return { success: false, error: 'Missing badge id' };
     // UserBadge rows cascade via schema onDelete.
     await prisma.badge.delete({ where: { id } });
@@ -166,7 +166,7 @@ export async function deleteBadge(id: string): Promise<ActionResult> {
 
 export async function ensureDefaultBadges(): Promise<ActionResult> {
   try {
-    await requireAdmin();
+    await requireSiteAdmin();
     await seedDefaultBadges();
     revalidatePath('/organizer/admin/badges');
     return { success: true };

@@ -5,7 +5,7 @@
 export const dynamic = 'force-dynamic';
 
 import Link from 'next/link';
-import { requireAdmin } from '@/lib/auth';
+import { requireSiteAdmin } from '@/lib/event-permission';
 import { prisma } from '@/lib/db';
 import { KarmaAdminClient, type KarmaActivityRow } from './karma-admin-client';
 
@@ -15,7 +15,7 @@ export const metadata = {
 };
 
 export default async function KarmaAdminPage() {
-  await requireAdmin();
+  await requireSiteAdmin();
 
   const rows = await prisma.karmaActivity.findMany({
     orderBy: [{ sortOrder: 'asc' }, { isActive: 'desc' }, { key: 'asc' }],

@@ -9,6 +9,7 @@ import { join } from 'node:path';
 
 const mocks = vi.hoisted(() => ({
   requireAdmin: vi.fn(),
+  requireSiteAdmin: vi.fn(),
   revalidatePath: vi.fn(),
   eventCreate: vi.fn(),
   eventFindUnique: vi.fn(),
@@ -18,6 +19,12 @@ const mocks = vi.hoisted(() => ({
 }));
 
 vi.mock('@/lib/auth', () => ({ requireAdmin: mocks.requireAdmin }));
+vi.mock('@/lib/event-permission', () => ({
+  requireSiteAdmin: () => {
+    mocks.requireSiteAdmin();
+    return mocks.requireAdmin();
+  },
+}));
 vi.mock('next/cache', () => ({ revalidatePath: mocks.revalidatePath }));
 vi.mock('@/lib/db', () => ({
   prisma: {
@@ -59,6 +66,7 @@ describe('createEvent config wiring (#277)', () => {
     });
 
     expect(result).toEqual({ success: true, eventId: 'event-1' });
+    expect(mocks.requireSiteAdmin).toHaveBeenCalledWith();
     expect(mocks.eventCreate).toHaveBeenCalledWith({
       data: expect.objectContaining({
         eventFormat: 'HYBRID',
@@ -101,6 +109,24 @@ describe('createEvent config wiring (#277)', () => {
     expect(result.success).toBe(false);
     expect(result.error).toMatch(/venue/i);
     expect(mocks.eventCreate).not.toHaveBeenCalled();
+  });
+
+  it('does not create an event when the site gate denies', async () => {
+    mocks.requireAdmin.mockRejectedValue(new Error('Unauthorized'));
+
+    const result = await createEvent({
+      name: 'Example Conf 2028',
+      slug: 'example-conf-2028',
+      startDate: new Date('2028-04-01T12:00:00.000Z'),
+      endDate: new Date('2028-04-02T20:00:00.000Z'),
+      status: 'DRAFT',
+    });
+
+    expect(mocks.requireSiteAdmin).toHaveBeenCalledWith();
+    expect(result).toEqual({ success: false, error: 'Unauthorized' });
+    expect(mocks.eventCreate).not.toHaveBeenCalled();
+    expect(mocks.eventFindUnique).not.toHaveBeenCalled();
+    expect(mocks.venueFindUnique).not.toHaveBeenCalled();
   });
 });
 

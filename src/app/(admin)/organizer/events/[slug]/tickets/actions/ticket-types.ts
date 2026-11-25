@@ -5,7 +5,7 @@
  * SPDX-License-Identifier: AGPL-3.0-or-later
  */
 import { prisma } from "@/lib/db";
-import { requireAdmin } from "@/lib/auth";
+import { requireEventPermission, requireSiteAdmin } from "@/lib/event-permission";
 import { getTicketInventoryCounts } from "@/app/(public)/events/[eventSlug]/register/inventory";
 import { isTicketRoleKind, resolveTicketRoleFields, type TicketRoleKind } from "@/lib/ticket-role";
 import { assignTierOrdersByPosition, normalizeTierGroup, validateLadderMembership, type TierProgressionRule } from "@/lib/ticket-tiers";
@@ -75,7 +75,7 @@ async function loadLadderSiblings(eventId: string, excludeId?: string) {
 
 export async function createTicketType(input: CreateTicketTypeInput) {
   try {
-    await requireAdmin();
+    await requireEventPermission('event:manage', { eventId: input.eventId });
 
     if (!input.name || input.name.trim().length === 0) {
       return { error: 'Ticket type name is required' };
@@ -145,7 +145,7 @@ export async function createTicketType(input: CreateTicketTypeInput) {
 
 export async function updateTicketType(input: UpdateTicketTypeInput) {
   try {
-    await requireAdmin();
+    await requireSiteAdmin();
 
     if (input.name !== undefined && input.name.trim().length === 0) {
       return { error: 'Ticket type name cannot be empty' };
@@ -281,7 +281,7 @@ export async function reorderTicketTierGroup(input: {
   orderedTicketTypeIds: string[];
 }) {
   try {
-    await requireAdmin();
+    await requireEventPermission('event:manage', { eventId: input.eventId });
     const tierGroup = normalizeTierGroup(input.tierGroup);
     if (!tierGroup) return { error: 'Tier group is required' };
     if (
@@ -333,7 +333,7 @@ export async function reorderTicketTierGroup(input: {
 
 export async function deleteTicketType(ticketTypeId: string) {
   try {
-    await requireAdmin();
+    await requireSiteAdmin();
 
     const ticketType = await prisma.ticketType.findUnique({
       where: { id: ticketTypeId },
