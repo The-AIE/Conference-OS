@@ -103,9 +103,12 @@ email, search for the person and use **Make admin** on the right row.
   through every role, Delete reads once more and removes any role still
   linked to them, and any invitation at the verified address they have by
   then (if theirs is the only account that has verified it), even if that
-  address changed while Delete ran. A role it already removed that another
+  address changed while Delete ran; an invitation that read finds is checked
+  again just before it goes. A role it already removed that another
   admin added back meanwhile is not removed again; the message names it as
-  added back. If that last read fails, the message says so; check their
+  added back, or as left in place if it now belongs to another account or
+  sits at an address another account has verified. If that last read fails,
+  Delete stops there and says so, listing what it already removed; check their
   access on the event Team pages. The message names
   each role left in place beside its address; remove it from
   the event's Team page if it should go. Delete is also the

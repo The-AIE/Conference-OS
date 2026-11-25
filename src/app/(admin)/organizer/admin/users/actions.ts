@@ -684,12 +684,11 @@ export async function deletePersonAccessAction(input: {
   if (userId) await recheckInvitationOwner(userId, found);
 
   let removedRoles = 0;
-  // Whether a removal ran since the address was last checked. Before an
-  // unlinked invitation that follows a removal, every invitation still to go
-  // is checked again, since another account can verify the address while
-  // earlier removals run; one set aside by a check is never removed later
-  // (CodeRabbit r4690444991, r4690880179).
-  let removalSinceCheck = false;
+  // Whether the address check is stale: a removal ran, or the final read added
+  // rows, since it was last read. Before an unlinked invitation then, every
+  // invitation still to go is checked again; one set aside is never removed
+  // later (CodeRabbit r4690444991, r4690880179, r4697776100).
+  let ownerCheckStale = false;
   const selected = [...targets];
   const currentTarget = (membership: AccessMembership) =>
     found.targets.find((target) => target.memberId === membership.memberId);
@@ -701,24 +700,25 @@ export async function deletePersonAccessAction(input: {
       const late = await lateDeleteTargets(userId as string, found, selected);
       if (!late) return stopped("every role", "the final check for roles still theirs failed", done, " Check the event Team pages.");
       selected.push(...late);
+      ownerCheckStale = true;
       if (index === selected.length) break;
     }
     const chosen = selected[index];
     let membership = currentTarget(chosen);
     // Set aside by an earlier check: left in place, reported.
     if (!membership) continue;
-    if (userId && membership.userId === null && removalSinceCheck) {
+    if (userId && membership.userId === null && ownerCheckStale) {
       const remaining = selected
         .slice(index)
         .map(currentTarget)
         .filter((target): target is AccessMembership => target?.userId === null);
       await recheckInvitationOwner(userId, found, remaining);
-      removalSinceCheck = false;
+      ownerCheckStale = false;
       membership = currentTarget(chosen);
       // Its address changed hands or couldn't be read: left in place, reported.
       if (!membership) continue;
     }
-    removalSinceCheck = true;
+    ownerCheckStale = true;
     const ownError = userId ? null : await ownInvitationError(actor.actorId, membership);
     if (ownError) return stopped(`the ${membership.eventName} role`, ownError);
     let result: Awaited<ReturnType<typeof removeEventTeamMember>>;

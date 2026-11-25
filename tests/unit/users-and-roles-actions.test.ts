@@ -1468,9 +1468,14 @@ describe("delete a person from Users & roles", () => {
 
   it("checks an invitation-only row against the acting admin again just before removing it (r4697201314)", async () => {
     const invitation = activeMembership("evt_example_conf", "admin.alt@example.com", null);
-    mocks.listActiveAccessMemberships.mockResolvedValue([invitation]);
-    // Unverified at the start; the admin verifies it before the write.
-    mocks.findUserIdsWithVerifiedEmail.mockResolvedValueOnce([]).mockResolvedValue(["user_admin"]);
+    // Unverified at the start; the admin verifies it while Delete reads the
+    // roles, so only a check after that read sees it (r4697776133).
+    let verified = false;
+    mocks.listActiveAccessMemberships.mockImplementation(async () => {
+      verified = true;
+      return [invitation];
+    });
+    mocks.findUserIdsWithVerifiedEmail.mockImplementation(async () => (verified ? ["user_admin"] : []));
 
     const result = await actions.deletePersonAccessAction({
       userId: null,
@@ -1551,6 +1556,65 @@ describe("delete a person from Users & roles", () => {
       expect(removedIds()).toEqual([row.memberId]);
       expect(JSON.stringify(mocks.memberUpdateMany.mock.calls[0][0].where)).toContain('"userId":null');
       expect(result.success && result.message).not.toMatch(/linked to another account/);
+    });
+
+    it("reports a removed role back as an invitation at an address Bob now shares (r4697776117)", async () => {
+      mocks.getAccessAccount.mockResolvedValue({ ...BOB, verifiedPrimaryEmail: "bob@example.com", role: null, mcpAdmin: false });
+      named();
+      const linked = activeMembership("evt_a", "bob@example.com", "user_bob");
+      mocks.listActiveAccessMemberships.mockResolvedValue([linked]);
+      // After the removal another admin reactivates the row unlinked, and a
+      // second account has verified bob@example.com by then.
+      const removed = () => mocks.memberUpdateMany.mock.calls.length > 0;
+      mocks.listActiveAccessMembershipsFor.mockImplementation(async () =>
+        removed() ? [{ ...linked, userId: null }] : [linked]
+      );
+      mocks.findUserIdsWithVerifiedEmail.mockImplementation(async () =>
+        removed() ? ["user_bob", "user_twin"] : ["user_bob"]
+      );
+
+      const result = await actions.deletePersonAccessAction({ userId: "user_bob", confirmed: true });
+
+      expect(result).toMatchObject({ success: true });
+      expect(removedIds()).toEqual([linked.memberId]);
+      expect(result.success && result.message).toMatch(
+        /Left in place: the Event evt_a role addressed to bob@example\.com, which more than one account has verified/
+      );
+      expect(result.success && result.message).not.toMatch(/added back/);
+    });
+
+    it("checks an invitation the final read adds against its address owner before removing it (r4697776100)", async () => {
+      // Bob has only MCP access when Delete selects. By its final read an
+      // invitation at his address exists, and another account verifies that
+      // address while the read runs. Nothing was removed before it, so it is
+      // still checked before it goes.
+      mocks.getAccessAccount.mockResolvedValue({ ...BOB, verifiedPrimaryEmail: "bob@example.com", role: null, mcpAdmin: true });
+      named();
+      const invitation = activeMembership("evt_a", "bob@example.com", null);
+      const setMcp = mocks.setUserMcpAdmin.getMockImplementation()!;
+      let mcpWriteDone = false;
+      let twinVerified = false;
+      mocks.setUserMcpAdmin.mockImplementation(async (...args: [string, boolean]) => {
+        const written = await setMcp(...args);
+        mcpWriteDone = true;
+        return written;
+      });
+      mocks.listActiveAccessMemberships.mockImplementation(async () => {
+        if (!mcpWriteDone) return [];
+        twinVerified = true;
+        return [invitation];
+      });
+      mocks.findUserIdsWithVerifiedEmail.mockImplementation(async () =>
+        twinVerified ? ["user_bob", "user_twin"] : ["user_bob"]
+      );
+
+      const result = await actions.deletePersonAccessAction({ userId: "user_bob", confirmed: true });
+
+      expect(result).toMatchObject({ success: true });
+      expect(removedIds()).toEqual([]);
+      expect(result.success && result.message).toMatch(
+        /Left in place: the Event evt_a role addressed to bob@example\.com, which more than one account has verified/
+      );
     });
   });
 

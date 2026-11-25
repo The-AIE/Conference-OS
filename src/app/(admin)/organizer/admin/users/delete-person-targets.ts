@@ -262,9 +262,10 @@ export async function lateDeleteTargets(
     const theirs = row.userId === userId || (row.userId === null && isAtAddress(row) && owner === "only");
     if (handledIds.has(row.memberId)) {
       // Added back: still theirs is reported as added back; linked to
-      // another account is reported as linked (r4697201361).
+      // another account, or an invitation at their address that isn't theirs
+      // alone, is reported for what it is (r4697201361, r4697776117).
       if (theirs) (found.restored ??= []).push(row);
-      else if (row.userId !== null) report(row);
+      else if (row.userId !== null || isAtAddress(row)) report(row);
       continue;
     }
     if (theirs) {
