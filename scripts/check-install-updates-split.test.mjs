@@ -403,6 +403,68 @@ test("the lane tree matches the pinned base file", () => {
   assert.ok(exportTest.includes(SPLIT_BASE_SHA));
 });
 
+// Frozen after the split. Order is the barrel, then module files sorted by
+// path, which is what loadAfterFiles returns. A different set fails closed
+// instead of being treated as "still the split".
+const EXPECTED_SPLIT_FILES = [
+  BARREL_FILE,
+  "src/lib/install-updates/audit.ts",
+  "src/lib/install-updates/constants.ts",
+  "src/lib/install-updates/format.ts",
+  "src/lib/install-updates/gates.ts",
+  "src/lib/install-updates/github-port.ts",
+  "src/lib/install-updates/install-target.ts",
+  "src/lib/install-updates/lock.ts",
+  "src/lib/install-updates/promote-outcome.ts",
+  "src/lib/install-updates/promote.ts",
+  "src/lib/install-updates/status.ts",
+  "src/lib/install-updates/types.ts",
+  "src/lib/install-updates/vercel-port.ts",
+];
+
+// Import statements in the finished split. Zero would mean the cycle check
+// never saw the graph, so a count of zero fails instead of counting as acyclic.
+const EXPECTED_IMPORT_EDGES = 47;
+
+test("the split layout stays within the line cap and has no import cycle", () => {
+  const files = loadAfterFiles(root);
+  const names = files.map((file) => file.name);
+  assert.deepEqual(names, EXPECTED_SPLIT_FILES);
+
+  for (const file of files) {
+    const lines = moduleLineCount(file.text, file.name);
+    assert.ok(
+      lines <= LINE_CAP,
+      `${file.name} has ${lines} lines, over the ${LINE_CAP} cap`,
+    );
+  }
+
+  const barrel = files[0];
+  const parsed = parseTopLevel(barrel.text, barrel.name);
+  assert.equal(parsed.declarations.length, 0, "barrel still holds declarations");
+  assert.deepEqual(parsed.bridges, []);
+  assert.deepEqual(parsed.bridgeErrors, []);
+
+  const edges = collectImportEdges(files.map((file) => ({ id: file.name, text: file.text })));
+  if (edges.length === 0) {
+    throw new Error("import graph has no edges; cannot evaluate whether the split is acyclic");
+  }
+  // Cycle before the edge count. An added back-edge must fail as a cycle
+  // even though it also changes the count.
+  const cycle = findImportCycle(edges);
+  assert.equal(cycle, null, `import cycle: ${(cycle ?? []).join(" -> ")}`);
+  assert.equal(edges.length, EXPECTED_IMPORT_EDGES);
+  const moduleNames = names.filter((name) => name !== BARREL_FILE);
+  const barrelTargets = [
+    ...new Set(edges.filter(([from]) => from === BARREL_FILE).map(([, to]) => to)),
+  ].sort();
+  assert.deepEqual(barrelTargets, moduleNames);
+  assert.deepEqual(
+    edges.filter(([from, to]) => from === to),
+    [],
+  );
+});
+
 test("the checker exits 2 when the pinned sha is omitted", () => {
   const result = spawnSync(process.execPath, ["scripts/check-install-updates-split.mjs"], {
     cwd: root,
