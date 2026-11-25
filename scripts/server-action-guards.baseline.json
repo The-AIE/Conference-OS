@@ -366,62 +366,6 @@
       "function": "updateSubmissionPhoto"
     },
     {
-      "file": "src/app/(public)/sponsor/[eventSponsorId]/actions.ts",
-      "function": "addAssetAction"
-    },
-    {
-      "file": "src/app/(public)/sponsor/[eventSponsorId]/actions.ts",
-      "function": "addOfferAction"
-    },
-    {
-      "file": "src/app/(public)/sponsor/[eventSponsorId]/actions.ts",
-      "function": "allocateCompTicketsAction"
-    },
-    {
-      "file": "src/app/(public)/sponsor/[eventSponsorId]/actions.ts",
-      "function": "claimAddOnAction"
-    },
-    {
-      "file": "src/app/(public)/sponsor/[eventSponsorId]/actions.ts",
-      "function": "confirmBoothAction"
-    },
-    {
-      "file": "src/app/(public)/sponsor/[eventSponsorId]/actions.ts",
-      "function": "deleteAssetAction"
-    },
-    {
-      "file": "src/app/(public)/sponsor/[eventSponsorId]/actions.ts",
-      "function": "deleteOfferAction"
-    },
-    {
-      "file": "src/app/(public)/sponsor/[eventSponsorId]/actions.ts",
-      "function": "discloseConsenteeAttendeesAction"
-    },
-    {
-      "file": "src/app/(public)/sponsor/[eventSponsorId]/actions.ts",
-      "function": "holdBoothAction"
-    },
-    {
-      "file": "src/app/(public)/sponsor/[eventSponsorId]/actions.ts",
-      "function": "markCompTicketSentAction"
-    },
-    {
-      "file": "src/app/(public)/sponsor/[eventSponsorId]/actions.ts",
-      "function": "releaseMyBoothAction"
-    },
-    {
-      "file": "src/app/(public)/sponsor/[eventSponsorId]/actions.ts",
-      "function": "revokeCompTicketAction"
-    },
-    {
-      "file": "src/app/(public)/sponsor/[eventSponsorId]/actions.ts",
-      "function": "saveVirtualBoothAction"
-    },
-    {
-      "file": "src/app/(public)/sponsor/[eventSponsorId]/actions.ts",
-      "function": "toggleBenefitAction"
-    },
-    {
       "file": "src/app/(public)/sponsor/onboarding/wizard-actions.ts",
       "function": "addOnboardingContactAction"
     },
