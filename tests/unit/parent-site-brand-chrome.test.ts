@@ -46,6 +46,30 @@ function brandChrome(): SiteChromeConfig {
   });
 }
 
+function renderShell(chrome: SiteChromeConfig, pathname: string): string {
+  return renderToStaticMarkup(
+    createElement(ParentSiteBrandShell, {
+      chrome,
+      homeHref: 'https://example.org',
+      pathname,
+      menuOpen: false,
+      menuControls: 'site-chrome-mobile-navigation',
+      menuButtonRef: { current: null },
+      onToggleMenu: () => undefined,
+      onMenuKeyDown: () => undefined,
+      onNavigate: () => undefined,
+      showUpdatesCta: true,
+      searchSlot: null,
+      userSlot: null,
+      eventBar: null,
+      eventMobile: null,
+      eventCta: null,
+      menuPanelRef: () => undefined,
+      menuScrollClass: '',
+    }),
+  );
+}
+
 describe('brand header current state', () => {
   it('uses activeWhen paths and does not treat the group label as special', () => {
     const group = brandChrome().header.groups[0]!;
@@ -85,6 +109,33 @@ describe('brand header current state', () => {
     expect(shell(false)).not.toContain('Get updates');
     expect(shell(true)).toContain('data-header-layout="site-chrome"');
     expect(shell(true)).toContain('data-testid="parent-site-bar"');
+  });
+
+  it('renders header.directoryLink on the brand bar and in the mobile menu', () => {
+    const chrome = brandChrome();
+    chrome.header.directoryLink = { label: 'All events', href: '/calendar' };
+    const html = renderShell(chrome, '/calendar');
+    const split = html.indexOf('data-testid="site-chrome-mobile-menu"');
+    expect(split).toBeGreaterThan(-1);
+    for (const part of [html.slice(0, split), html.slice(split)]) {
+      expect(part).toContain('href="/calendar"');
+      expect(part).toContain('All events');
+      expect(part).toContain('aria-current="page"');
+    }
+    const elsewhere = renderShell(chrome, '/about');
+    const elsewhereMobile = elsewhere.slice(elsewhere.indexOf('data-testid="site-chrome-mobile-menu"'));
+    expect(elsewhereMobile).toContain('href="/calendar"');
+    expect(elsewhereMobile).not.toContain('aria-current="page"');
+  });
+
+  it('omits the directory link when the install sets it to null', () => {
+    const chrome = parseSiteChrome({
+      presentation: 'brand',
+      header: { directoryLink: null, logo: { alt: 'Example' } },
+    });
+    const html = renderShell(chrome, '/');
+    expect(html).not.toContain('>Events<');
+    expect(html).not.toContain('href="/"');
   });
 });
 

@@ -19,6 +19,7 @@ import {
   eventBarChromeStyle,
   headerChromeStyle,
   type ChromeGroup,
+  type ChromeLink,
   type ChromeUtility,
   type SiteChromeConfig,
 } from '@/lib/site-chrome-config';
@@ -38,6 +39,37 @@ function childIsCurrent(pathname: string, href: string): boolean {
 function panelId(label: string): string {
   const slug = label.toLowerCase().replace(/[^a-z0-9]+/g, '-').replace(/^-|-$/g, '');
   return `site-chrome-menu-${slug || 'group'}`;
+}
+
+function DirectoryLink({
+  chrome,
+  pathname,
+  variant,
+  onClick,
+}: {
+  chrome: SiteChromeConfig;
+  pathname: string;
+  variant: 'desktop' | 'mobile';
+  onClick?: () => void;
+}) {
+  const directory = chrome.header.directoryLink;
+  if (!directory) return null;
+  // The parser stores newTab. The header field's declared shape names label and href.
+  const link: ChromeLink = {
+    label: directory.label,
+    href: directory.href,
+    newTab: (directory as { newTab?: unknown }).newTab === true,
+  };
+  const current = childIsCurrent(pathname, link.href);
+  const className =
+    variant === 'desktop'
+      ? `${styles.topLink} inline-flex min-h-11 items-center rounded-full border border-transparent px-3 text-[14px] font-medium whitespace-nowrap xl:text-[15px]`
+      : `${current ? styles.menuLinkCurrent : styles.menuLink} flex min-h-11 items-center border-b py-3 text-base font-semibold`;
+  return (
+    <ParentSiteChromeLink link={link} current={current} onClick={onClick} className={className}>
+      {link.label}
+    </ParentSiteChromeLink>
+  );
 }
 
 function UtilityIcon({ icon }: { icon: ChromeUtility['icon'] }) {
@@ -120,6 +152,7 @@ export function ParentSiteMobileSiteMenu({
 }) {
   return (
     <nav aria-label={`${chrome.header.logo.alt || 'Site'} mobile`} data-testid="site-chrome-mobile-menu">
+      <DirectoryLink chrome={chrome} pathname={pathname} variant="mobile" onClick={onNavigate} />
       {chrome.header.groups.map((group) => (
         <div key={group.label} className="border-b py-3" style={{ borderColor: 'var(--psc-menu-border)' }}>
           <h2 className={`${styles.menuHeading} mb-1 block text-[11px] tracking-widest uppercase`}>{group.label}</h2>
@@ -240,6 +273,7 @@ export function ParentSiteBrandShell({
               )}
             </a>
             <nav ref={navRef} aria-label={chrome.header.logo.alt || 'Site'} className="ml-auto hidden items-center gap-2 lg:flex xl:gap-3 2xl:gap-6">
+              <DirectoryLink chrome={chrome} pathname={pathname} variant="desktop" />
               {chrome.header.groups.map((group) => (
                 <DesktopGroup
                   key={group.label}
