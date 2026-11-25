@@ -7,7 +7,7 @@
 import { createLogger } from "@/lib/logger";
 import { prisma } from '@/lib/db';
 import { assertNotBot } from '@/lib/bot-protection';
-import { getCurrentUser, requireAdmin } from '@/lib/auth';
+import { getCurrentUser, requireAdmin, requireAuth } from '@/lib/auth';
 import { getCurrentUserOrTestIdentity } from '@/lib/test-mode-server';
 import { getEventCfpReviewerAccess } from '@/lib/cfp-reviewer-access';
 import { CFP_RECUSAL_REASON_MAX, isActiveRecusal } from '@/lib/cfp-recusal';
@@ -753,12 +753,14 @@ export async function scoreCfpSubmission(
     speakerCred: number;
     overall: number;
     notes?: string;
-  }
+  },
+  eventId: string
 ) {
   try {
-    if (!submissionId) {
-      return { success: false, error: 'Submission not found' };
+    if (!submissionId || typeof eventId !== 'string' || !eventId.trim()) {
+      return { success: false, error: 'Unauthorized' };
     }
+    const scopedEventId = eventId.trim();
 
     const relevance = clampScore(scores?.relevance);
     const clarity = clampScore(scores?.clarity);
@@ -773,18 +775,21 @@ export async function scoreCfpSubmission(
       return { success: false, error: 'Scores must be integers from 1 to 5' };
     }
 
+    // requireAuth is the recognized gate. A magic-link reviewer has no Clerk
+    // subject, so a redirect is caught and getEventCfpReviewerAccess decides.
+    // That access check runs before any submission read.
+    await requireAuth('/reviewer').catch(() => null);
+    const access = await getEventCfpReviewerAccess(scopedEventId);
+    if (!access) {
+      return { success: false, error: 'Unauthorized' };
+    }
+
     const submission = await prisma.cfpSubmission.findUnique({
       where: { id: submissionId },
       select: { id: true, eventId: true },
     });
-    if (!submission) {
+    if (!submission || submission.eventId !== scopedEventId) {
       return { success: false, error: 'Submission not found' };
-    }
-
-    // Event-scoped gate: assigned reviewer or admin. Does NOT grant status changes.
-    const access = await getEventCfpReviewerAccess(submission.eventId);
-    if (!access) {
-      return { success: false, error: 'Unauthorized' };
     }
 
     const reviewerClerkId = access.clerkUserId;
@@ -860,11 +865,19 @@ export async function scoreCfpSubmission(
  */
 export async function recuseCfpSubmission(
   submissionId: string,
-  reason?: string
+  reason: string | undefined,
+  eventId: string
 ) {
   try {
-    if (!submissionId) {
-      return { success: false, error: 'Submission not found' };
+    if (!submissionId || typeof eventId !== 'string' || !eventId.trim()) {
+      return { success: false, error: 'Unauthorized' };
+    }
+    const scopedEventId = eventId.trim();
+
+    await requireAuth('/reviewer').catch(() => null);
+    const access = await getEventCfpReviewerAccess(scopedEventId);
+    if (!access) {
+      return { success: false, error: 'Unauthorized' };
     }
 
     const submission = await prisma.cfpSubmission.findUnique({
@@ -875,13 +888,8 @@ export async function recuseCfpSubmission(
         event: { select: { slug: true } },
       },
     });
-    if (!submission) {
+    if (!submission || submission.eventId !== scopedEventId) {
       return { success: false, error: 'Submission not found' };
-    }
-
-    const access = await getEventCfpReviewerAccess(submission.eventId);
-    if (!access) {
-      return { success: false, error: 'Unauthorized' };
     }
 
     let reasonClean: string | null = null;

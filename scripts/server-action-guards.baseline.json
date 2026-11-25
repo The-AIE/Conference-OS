@@ -219,14 +219,6 @@
     },
     {
       "file": "src/app/(public)/events/[eventSlug]/cfp/actions.ts",
-      "function": "recuseCfpSubmission"
-    },
-    {
-      "file": "src/app/(public)/events/[eventSlug]/cfp/actions.ts",
-      "function": "scoreCfpSubmission"
-    },
-    {
-      "file": "src/app/(public)/events/[eventSlug]/cfp/actions.ts",
       "function": "submitCfpProposal"
     },
     {
