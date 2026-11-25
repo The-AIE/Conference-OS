@@ -72,6 +72,8 @@ vi.mock('next/headers', () => ({ headers: vi.fn() }));
 import { claimGroupSeat } from '@/app/(public)/events/[eventSlug]/register/group/actions';
 import { badgeScanReferenceAtSubmit, captureSponsorConsentAfterRegistration } from '@/lib/sponsor-consent-server';
 import { ALREADY_REGISTERED_MESSAGE } from '@/lib/registrations/existing';
+import { assertNotBot } from '@/lib/bot-protection';
+import { assertPublicActionRateLimit } from '@/lib/rate-limit';
 
 const seat = {
   id: 'seat-1',
@@ -203,5 +205,34 @@ describe('claimGroupSeat duplicate registration guard (#2001)', () => {
       mocks.groupSeatUpdateMany.mock.invocationCallOrder[0]
     );
     expect(vi.mocked(captureSponsorConsentAfterRegistration).mock.calls[0][0].choicesBefore).toBe(reference);
+  });
+
+  it('takes the submit together with the reference read, after the rate limit and before the bot check (#329 r4690457882)', async () => {
+    vi.useFakeTimers({ toFake: ['Date'] });
+    try {
+      const submitted = new Date('2026-11-24T18:00:01.000Z');
+      vi.setSystemTime(new Date('2026-11-24T18:00:00.000Z'));
+      vi.mocked(assertPublicActionRateLimit).mockImplementationOnce(async () => {
+        vi.setSystemTime(submitted);
+        return { ok: true };
+      });
+      vi.mocked(assertNotBot).mockImplementationOnce(async () => {
+        vi.setSystemTime(new Date(submitted.getTime() + 5_000));
+        return { ok: true };
+      });
+
+      const result = await claimGroupSeat('claim-token', { ...input, badgeScanOptOut: true });
+
+      expect(result.error).toBeUndefined();
+      expect(vi.mocked(badgeScanReferenceAtSubmit).mock.invocationCallOrder[0]).toBeGreaterThan(
+        vi.mocked(assertPublicActionRateLimit).mock.invocationCallOrder[0]
+      );
+      expect(vi.mocked(badgeScanReferenceAtSubmit).mock.invocationCallOrder[0]).toBeLessThan(
+        vi.mocked(assertNotBot).mock.invocationCallOrder[0]
+      );
+      expect(vi.mocked(captureSponsorConsentAfterRegistration).mock.calls[0][0].submittedAt).toEqual(submitted);
+    } finally {
+      vi.useRealTimers();
+    }
   });
 });

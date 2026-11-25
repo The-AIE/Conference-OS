@@ -428,14 +428,36 @@ export async function claimGroupSeat(
     communityInviteConsent?: boolean;
   },
 ) {
-  // When the claimant submitted: consent capture dates a lost badge-scan
-  // opt-out's retry from this, before the seat claim commits.
-  const submittedAt = new Date();
   const rl = await assertPublicActionRateLimit(
     "public:group-claim",
     "publicForm",
   );
   if (!rl.ok) return { error: rl.error };
+
+  // The submit (#329): taken together with an opt-out's reference point,
+  // before the bot check and before the claim commits. A badge-scan choice
+  // stamped after the reference was made after this submit; consent capture
+  // also dates a lost opt-out's retry from submittedAt. The seat lookup stays
+  // behind the rate limit, so claim tokens can't be probed unthrottled.
+  const submittedAt = new Date();
+  const email =
+    typeof input.email === "string" ? input.email.trim().toLowerCase() : "";
+  let choicesBefore: Date | null | undefined;
+  if (input.badgeScanOptOut === true && EMAIL.test(email)) {
+    try {
+      const seatEvent = await prisma.groupSeat.findUnique({
+        where: { claimToken },
+        select: { groupOrder: { select: { eventId: true } } },
+      });
+      choicesBefore = await badgeScanReferenceAtSubmit({
+        eventId: seatEvent?.groupOrder.eventId,
+        attendeeEmail: email,
+        badgeScanOptOut: true,
+      });
+    } catch {
+      choicesBefore = undefined;
+    }
+  }
 
   // #951: additive bot classification, checked before any DB write.
   const bot = await assertNotBot();
@@ -444,27 +466,8 @@ export async function claimGroupSeat(
   try {
     const firstName = input.firstName.trim();
     const lastName = input.lastName.trim();
-    const email = input.email.trim().toLowerCase();
     if (!firstName || !lastName || !EMAIL.test(email))
       return { error: "Enter a valid name and email" };
-    // An opt-out's reference point, read before the claim commits: a
-    // badge-scan choice stamped after it was made after this submit (#329).
-    let choicesBefore: Date | null | undefined;
-    if (input.badgeScanOptOut === true) {
-      try {
-        const seatEvent = await prisma.groupSeat.findUnique({
-          where: { claimToken },
-          select: { groupOrder: { select: { eventId: true } } },
-        });
-        choicesBefore = await badgeScanReferenceAtSubmit({
-          eventId: seatEvent?.groupOrder.eventId,
-          attendeeEmail: email,
-          badgeScanOptOut: true,
-        });
-      } catch {
-        choicesBefore = undefined;
-      }
-    }
     const result = await runInventoryTransaction(async (tx) => {
       const seat = await tx.groupSeat.findUnique({
         where: { claimToken },

@@ -570,6 +570,7 @@ import { badgeScanReferenceAtSubmit, captureSponsorConsentAfterRegistration } fr
 import { ALREADY_REGISTERED_MESSAGE } from '@/lib/registrations/existing';
 import { validateRegistrationAnswers } from '@/lib/registration-questions';
 import { getCurrentUserOrTestIdentity } from '@/lib/test-mode-server';
+import { assertPublicActionRateLimit } from '@/lib/rate-limit';
 
 const BASE_INPUT = {
   eventId: 'evt-1',
@@ -760,6 +761,37 @@ describe('createRegistration termsAccepted gate (#20)', () => {
       actionMocks.registrationCreate.mock.invocationCallOrder[0]
     );
     expect(vi.mocked(captureSponsorConsentAfterRegistration).mock.calls[0][0].choicesBefore).toBe(reference);
+  });
+
+  it('takes the submit together with the reference read, after the rate limit and before the bot check (#329 r4690457882)', async () => {
+    // The submit and the reference read are one point: nothing awaited between
+    // them, so no choice can be saved after the submit yet before the read.
+    vi.useFakeTimers({ toFake: ['Date'] });
+    try {
+      const submitted = new Date('2026-11-24T18:00:01.000Z');
+      vi.setSystemTime(new Date('2026-11-24T18:00:00.000Z'));
+      vi.mocked(assertPublicActionRateLimit).mockImplementationOnce(async () => {
+        vi.setSystemTime(submitted);
+        return { ok: true };
+      });
+      actionMocks.assertNotBot.mockImplementationOnce(async () => {
+        vi.setSystemTime(new Date(submitted.getTime() + 5_000));
+        return { ok: true };
+      });
+
+      const result = await createRegistration({ ...BASE_INPUT, termsAccepted: true, badgeScanOptOut: true });
+
+      expect(result.error).toBeUndefined();
+      expect(vi.mocked(badgeScanReferenceAtSubmit).mock.invocationCallOrder[0]).toBeGreaterThan(
+        vi.mocked(assertPublicActionRateLimit).mock.invocationCallOrder[0]
+      );
+      expect(vi.mocked(badgeScanReferenceAtSubmit).mock.invocationCallOrder[0]).toBeLessThan(
+        actionMocks.assertNotBot.mock.invocationCallOrder[0]
+      );
+      expect(vi.mocked(captureSponsorConsentAfterRegistration).mock.calls[0][0].submittedAt).toEqual(submitted);
+    } finally {
+      vi.useRealTimers();
+    }
   });
 
   it('offers the karma step only when the registrant resolved to an account', async () => {

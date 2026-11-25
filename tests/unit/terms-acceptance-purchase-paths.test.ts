@@ -152,7 +152,8 @@ vi.mock('../../src/app/(public)/events/[eventSlug]/register/inventory', () => ({
 }));
 
 import { requestInvoiceRegistration } from '../../src/app/(public)/events/[eventSlug]/register/actions';
-import { captureSponsorConsentAfterRegistration } from '@/lib/sponsor-consent-server';
+import { badgeScanReferenceAtSubmit, captureSponsorConsentAfterRegistration } from '@/lib/sponsor-consent-server';
+import { assertPublicActionRateLimit } from '@/lib/rate-limit';
 import { createGroupOrder } from '../../src/app/(public)/events/[eventSlug]/register/group/actions';
 import { ALREADY_REGISTERED_MESSAGE } from '@/lib/registrations/existing';
 
@@ -371,6 +372,33 @@ describe('requestInvoiceRegistration termsAccepted gate (#20)', () => {
         expect(capture.mock.calls[0][0].submittedAt).toEqual(submitted);
       } finally {
         mocks.registrationCreate.mockReset();
+        vi.useRealTimers();
+      }
+    });
+
+    it('takes the submit together with the reference read, after the rate limit and before the bot check (#329 r4690457882)', async () => {
+      storedRegistration('PENDING');
+      vi.useFakeTimers({ toFake: ['Date'] });
+      try {
+        const submitted = new Date('2026-11-24T18:00:01.000Z');
+        vi.setSystemTime(new Date('2026-11-24T18:00:00.000Z'));
+        vi.mocked(assertPublicActionRateLimit).mockImplementationOnce(async () => {
+          vi.setSystemTime(submitted);
+          return { ok: true };
+        });
+        mocks.assertNotBot.mockImplementationOnce(async () => {
+          vi.setSystemTime(new Date(submitted.getTime() + 5_000));
+          return { ok: true };
+        });
+
+        const result = await requestInvoiceRegistration({ ...INVOICE_INPUT, badgeScanOptOut: true });
+
+        expect(result.data?.registrationId).toBe('reg-invoice-1');
+        const reference = vi.mocked(badgeScanReferenceAtSubmit).mock.invocationCallOrder.at(-1)!;
+        expect(reference).toBeGreaterThan(vi.mocked(assertPublicActionRateLimit).mock.invocationCallOrder.at(-1)!);
+        expect(reference).toBeLessThan(mocks.assertNotBot.mock.invocationCallOrder.at(-1)!);
+        expect(vi.mocked(captureSponsorConsentAfterRegistration).mock.calls.at(-1)![0].submittedAt).toEqual(submitted);
+      } finally {
         vi.useRealTimers();
       }
     });

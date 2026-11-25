@@ -776,8 +776,13 @@ describe("ordering and later choices (CodeRabbit review 6051129517)", () => {
     });
     mocks.consentFindMany.mockResolvedValue([scan(true, "2026-11-24T19:00:00Z", "registration")]);
 
+    // choicesBefore: null is a reference read that found no choice, so the
+    // later "share" reaches the later-choice check and is passed over there
+    // because it came from a registration default (r4690457887).
     await expect(
-      recordLostBadgeScanOptOut({ registrationId: "reg_1", eventId: "evt_1", requestedAt: "2026-11-24T18:00:00.000Z" })
+      recordLostBadgeScanOptOut({
+        registrationId: "reg_1", eventId: "evt_1", requestedAt: "2026-11-24T18:00:00.000Z", choicesBefore: null,
+      })
     ).resolves.toBe("recorded");
 
     expect(scanWrites()).toEqual([

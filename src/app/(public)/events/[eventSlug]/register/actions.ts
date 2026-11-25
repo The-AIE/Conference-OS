@@ -300,26 +300,26 @@ export async function createRegistration(
   error?: string;
   code?: 'ALREADY_REGISTERED';
 }> {
-  // When the attendee submitted: consent capture dates a lost badge-scan
-  // opt-out's retry from this, before the registration commits.
-  const submittedAt = new Date();
   const rl = await assertPublicActionRateLimit(
     'public:register',
     'publicForm'
   );
   if (!rl.ok) return { error: rl.error };
 
-  // #951: additive bot classification, checked before any DB write.
-  const bot = await assertNotBot();
-  if (!bot.ok) return { error: bot.error };
-
-  // An opt-out's reference point, read before anything is written: a
-  // badge-scan choice stamped after it was made after this submit (#329).
+  // The submit (#329): taken together with an opt-out's reference point,
+  // before the bot check and before anything is written. A badge-scan choice
+  // stamped after the reference was made after this submit; consent capture
+  // also dates a lost opt-out's retry from submittedAt.
+  const submittedAt = new Date();
   const choicesBefore = await badgeScanReferenceAtSubmit({
     eventId: input.eventId,
     attendeeEmail: input.email,
     badgeScanOptOut: input.badgeScanOptOut,
   });
+
+  // #951: additive bot classification, checked before any DB write.
+  const bot = await assertNotBot();
+  if (!bot.ok) return { error: bot.error };
 
   // Demo Mode: reject all mutations against demo-enabled events before any
   // DB write. The check reads the server-side `demoMode` flag — not any
@@ -648,14 +648,22 @@ export async function requestInvoiceRegistration(
   error?: string;
   code?: 'ALREADY_REGISTERED';
 }> {
-  // When the attendee submitted: consent capture dates a lost badge-scan
-  // opt-out's retry from this, before the registration commits.
-  const submittedAt = new Date();
   const rl = await assertPublicActionRateLimit(
     'public:register-invoice',
     'publicForm'
   );
   if (!rl.ok) return { error: rl.error };
+
+  // The submit (#329): taken together with an opt-out's reference point,
+  // before the bot check and before anything is written. A badge-scan choice
+  // stamped after the reference was made after this submit; consent capture
+  // also dates a lost opt-out's retry from submittedAt.
+  const submittedAt = new Date();
+  const choicesBefore = await badgeScanReferenceAtSubmit({
+    eventId: input.eventId,
+    attendeeEmail: input.email,
+    badgeScanOptOut: input.badgeScanOptOut,
+  });
 
   // #963: additive bot classification, checked before any DB write — this
   // action's sibling createRegistration already has this; it was missing
@@ -664,14 +672,6 @@ export async function requestInvoiceRegistration(
   // already being in BOTID_PROTECTED_PATHS for the client-side challenge.
   const bot = await assertNotBot();
   if (!bot.ok) return { error: bot.error };
-
-  // An opt-out's reference point, read before anything is written: a
-  // badge-scan choice stamped after it was made after this submit (#329).
-  const choicesBefore = await badgeScanReferenceAtSubmit({
-    eventId: input.eventId,
-    attendeeEmail: input.email,
-    badgeScanOptOut: input.badgeScanOptOut,
-  });
 
   // Demo Mode: reject all mutations against demo-enabled events.
   // #1666: return the normal action-result shape rather than letting the
