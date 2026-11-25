@@ -1055,6 +1055,120 @@ describe("neon-rehearsal-resources", { concurrency: false }, () => {
     }
   });
 
+  test("plain-text 423 stays visible to the retry path", async () => {
+    const branchPath = `/api/v2/projects/${PREVIEW}/branches/${CHILD_ID}`;
+    const resetPath = `${branchPath}/roles/neondb_owner/reset_password`;
+
+    function plainLocked() {
+      return new Response("Locked", {
+        status: 423,
+        headers: { "content-type": "text/plain" },
+      });
+    }
+
+    const exhausted = recordedFetch(async () => plainLocked());
+    const exhaustedSleeps = [];
+    try {
+      const api = createFixedOriginClient({
+        apiKey: API_KEY,
+        projectId: PREVIEW,
+        fetchImpl: exhausted.fetchImpl,
+        readyAttempts: 2,
+        readyDelayMs: 7,
+        sleep: async (ms) => {
+          exhaustedSleeps.push(ms);
+        },
+      });
+      const deleted = await api.deleteBranch(CHILD_ID);
+      const reset = await api.resetPassword(CHILD_ID);
+      assert.equal(deleted.status, 423);
+      assert.equal(deleted.body, null);
+      assert.equal(reset.status, 423);
+      assert.equal(reset.body, null);
+      assert.deepEqual(exhaustedSleeps, [7, 7]);
+      assert.deepEqual(
+        exhausted.calls.map((call) => `${call.method} ${call.url.pathname}`),
+        [`DELETE ${branchPath}`, `DELETE ${branchPath}`, `POST ${resetPath}`, `POST ${resetPath}`],
+      );
+      assert.equal(exhausted.realFetches(), 0);
+      for (const call of exhausted.calls) {
+        assert.equal(call.url.origin, NEON_API_ORIGIN);
+        assert.equal(call.init.redirect, "manual");
+      }
+    } finally {
+      exhausted.restore();
+    }
+
+    let deletes = 0;
+    const cleared = recordedFetch(async (_url, init) => {
+      if (String(init.method) !== "DELETE") throw new Error("unexpected method");
+      deletes += 1;
+      if (deletes === 1) return plainLocked();
+      return new Response(null, { status: 204 });
+    });
+    const clearedSleeps = [];
+    try {
+      const api = createFixedOriginClient({
+        apiKey: API_KEY,
+        projectId: PREVIEW,
+        fetchImpl: cleared.fetchImpl,
+        readyAttempts: 3,
+        readyDelayMs: 7,
+        sleep: async (ms) => {
+          clearedSleeps.push(ms);
+        },
+      });
+      const deleted = await api.deleteBranch(CHILD_ID);
+      assert.equal(deleted.status, 204);
+      assert.equal(deleted.body, null);
+      assert.deepEqual(clearedSleeps, [7]);
+      assert.equal(cleared.calls.length, 2);
+    } finally {
+      cleared.restore();
+    }
+
+    const jsonLock = recordedFetch(async () => json({ message: "locked" }, 423));
+    try {
+      const api = createFixedOriginClient({
+        apiKey: API_KEY,
+        projectId: PREVIEW,
+        fetchImpl: jsonLock.fetchImpl,
+        readyAttempts: 1,
+        readyDelayMs: 7,
+        sleep: async () => {
+          throw new Error("sleep");
+        },
+      });
+      const deleted = await api.deleteBranch(CHILD_ID);
+      assert.equal(deleted.status, 423);
+      assert.deepEqual(deleted.body, { message: "locked" });
+      assert.equal(jsonLock.calls.length, 1);
+    } finally {
+      jsonLock.restore();
+    }
+
+    const plain500 = recordedFetch(async () => new Response("Locked", {
+      status: 500,
+      headers: { "content-type": "text/plain" },
+    }));
+    try {
+      const api = createFixedOriginClient({
+        apiKey: API_KEY,
+        projectId: PREVIEW,
+        fetchImpl: plain500.fetchImpl,
+        readyAttempts: 4,
+        readyDelayMs: 7,
+        sleep: async () => {
+          throw new Error("sleep");
+        },
+      });
+      await assert.rejects(() => api.deleteBranch(CHILD_ID), /API response JSON is malformed/);
+      assert.equal(plain500.calls.length, 1);
+    } finally {
+      plain500.restore();
+    }
+  });
+
   test("later-page delete and a proved miss both require a second selected-project inventory", async () => {
     const paths = tempPaths();
     const deleted = recordedFetch(scriptPages([
