@@ -6,7 +6,7 @@
 import { beforeEach, describe, expect, it, vi } from 'vitest';
 
 const mocks = vi.hoisted(() => ({
-  getCurrentUser: vi.fn(),
+  requirePageActor: vi.fn(),
   assertNotBot: vi.fn(),
   assertNotDemoEventBySlug: vi.fn(),
   eventFindUnique: vi.fn(),
@@ -18,7 +18,7 @@ const mocks = vi.hoisted(() => ({
 }));
 
 vi.mock('@/lib/auth', () => ({
-  getCurrentUser: mocks.getCurrentUser,
+  requirePageActor: mocks.requirePageActor,
 }));
 
 vi.mock('@/lib/bot-protection', () => ({
@@ -63,33 +63,68 @@ describe('submitEventReview (#960 bot-classification gate)', () => {
     vi.clearAllMocks();
     mocks.assertNotBot.mockResolvedValue({ ok: true });
     mocks.assertNotDemoEventBySlug.mockResolvedValue(undefined);
-    mocks.getCurrentUser.mockResolvedValue({ id: 'user_1' });
+    mocks.requirePageActor.mockResolvedValue({
+      id: 'user_1',
+      email: 'ada@example.com',
+      firstName: 'Ada',
+      lastName: 'Lovelace',
+      role: 'attendee',
+    });
     mocks.eventFindUnique.mockResolvedValue({ id: 'event_1', slug: 'acme-2027' });
   });
 
-  it('rejects a bot-classified request before any read or write', async () => {
-    mocks.assertNotBot.mockResolvedValue({ ok: false, error: 'blocked' });
+  it('rejects a signed-out caller before the classifier or any database call', async () => {
+    mocks.requirePageActor.mockResolvedValue(null);
 
     const result = await submitEventReview('acme-2027', validInput);
 
-    expect(result).toEqual({ success: false, error: 'blocked' });
-    expect(mocks.getCurrentUser).not.toHaveBeenCalled();
-    expect(mocks.assertNotDemoEventBySlug).not.toHaveBeenCalled();
-    expect(mocks.eventFindUnique).not.toHaveBeenCalled();
-    expect(mocks.reviewUpsert).not.toHaveBeenCalled();
-  });
-
-  it('proceeds to the sign-in check when BotID classifies the request as human', async () => {
-    mocks.getCurrentUser.mockResolvedValue(null);
-
-    const result = await submitEventReview('acme-2027', validInput);
-
-    expect(mocks.assertNotBot).toHaveBeenCalledTimes(1);
     expect(result).toEqual({
       success: false,
       error: 'Sign in to leave a conference review.',
       needsSignIn: true,
     });
+    expect(mocks.requirePageActor).toHaveBeenCalledWith('/events/acme-2027/review');
+    expect(mocks.assertNotBot).not.toHaveBeenCalled();
+    expect(mocks.assertNotDemoEventBySlug).not.toHaveBeenCalled();
+    expect(mocks.eventFindUnique).not.toHaveBeenCalled();
+    expect(mocks.reviewUpsert).not.toHaveBeenCalled();
+  });
+
+  it('rejects a thrown session gate before the classifier or any database call', async () => {
+    mocks.requirePageActor.mockRejectedValue(new Error('NEXT_REDIRECT'));
+
+    const result = await submitEventReview('acme-2027', validInput);
+
+    expect(result).toEqual({
+      success: false,
+      error: 'Sign in to leave a conference review.',
+      needsSignIn: true,
+    });
+    expect(mocks.assertNotBot).not.toHaveBeenCalled();
+    expect(mocks.eventFindUnique).not.toHaveBeenCalled();
+  });
+
+  it('rejects a bot-classified signed-in request before any read or write', async () => {
+    mocks.assertNotBot.mockResolvedValue({ ok: false, error: 'blocked' });
+
+    const result = await submitEventReview('acme-2027', validInput);
+
+    expect(result).toEqual({ success: false, error: 'blocked' });
+    expect(mocks.requirePageActor).toHaveBeenCalled();
+    expect(mocks.assertNotDemoEventBySlug).not.toHaveBeenCalled();
+    expect(mocks.eventFindUnique).not.toHaveBeenCalled();
+    expect(mocks.reviewUpsert).not.toHaveBeenCalled();
+  });
+
+  it('reads the event only after the session gate', async () => {
+    mocks.eventFindUnique.mockResolvedValue(null);
+
+    const result = await submitEventReview('acme-2027', validInput);
+
+    expect(result).toEqual({ success: false, error: 'Event not found' });
+    expect(mocks.requirePageActor.mock.invocationCallOrder[0]).toBeLessThan(
+      mocks.eventFindUnique.mock.invocationCallOrder[0]
+    );
     expect(mocks.reviewUpsert).not.toHaveBeenCalled();
   });
 });

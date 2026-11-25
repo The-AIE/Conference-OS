@@ -222,10 +222,6 @@
       "function": "submitCfpProposal"
     },
     {
-      "file": "src/app/(public)/events/[eventSlug]/connect/[token]/actions.ts",
-      "function": "connectViaQrAction"
-    },
-    {
       "file": "src/app/(public)/events/[eventSlug]/invite/actions.ts",
       "function": "claimInviteRegistrationAction"
     },
@@ -240,14 +236,6 @@
     {
       "file": "src/app/(public)/events/[eventSlug]/media/actions.ts",
       "function": "submitMediaRegistration"
-    },
-    {
-      "file": "src/app/(public)/events/[eventSlug]/privacy/actions.ts",
-      "function": "grantSponsorDataSharingAction"
-    },
-    {
-      "file": "src/app/(public)/events/[eventSlug]/privacy/actions.ts",
-      "function": "withdrawSponsorDataSharingAction"
     },
     {
       "file": "src/app/(public)/events/[eventSlug]/register/actions.ts",
@@ -282,28 +270,12 @@
       "function": "transferTicket"
     },
     {
-      "file": "src/app/(public)/events/[eventSlug]/review/actions.ts",
-      "function": "submitEventReview"
-    },
-    {
       "file": "src/app/(public)/events/[eventSlug]/reviewer-invite/actions.ts",
       "function": "claimCfpReviewerInviteAction"
     },
     {
-      "file": "src/app/(public)/events/[eventSlug]/schedule/actions.ts",
-      "function": "cancelSessionSignup"
-    },
-    {
-      "file": "src/app/(public)/events/[eventSlug]/schedule/actions.ts",
-      "function": "signUpForSession"
-    },
-    {
       "file": "src/app/(public)/events/[eventSlug]/scholarships/actions.ts",
       "function": "submitScholarshipApplication"
-    },
-    {
-      "file": "src/app/(public)/events/[eventSlug]/share-actions.ts",
-      "function": "getOrCreatePersonalReferralLink"
     },
     {
       "file": "src/app/(public)/events/[eventSlug]/share-actions.ts",
@@ -346,16 +318,8 @@
       "function": "submitVolunteerInterestAction"
     },
     {
-      "file": "src/app/(public)/partner-onboarding/redeem/redeem-actions.ts",
-      "function": "completePartnerOnboardingRedeemAction"
-    },
-    {
       "file": "src/app/(public)/preferences/actions.ts",
       "function": "saveCommPreferencesAction"
-    },
-    {
-      "file": "src/app/(public)/speaker/actions.ts",
-      "function": "updateSubmissionPhoto"
     },
     {
       "file": "src/app/setup/actions.ts",

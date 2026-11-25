@@ -4,7 +4,7 @@
  * SPDX-License-Identifier: AGPL-3.0-or-later
  */
 
-import { getCurrentUser } from '@/lib/auth';
+import { getCurrentUser, requirePageActor } from '@/lib/auth';
 import {
   ensureReferral,
   isReferralChannel,
@@ -94,7 +94,9 @@ export async function getOrCreatePersonalReferralLink(input: {
   | { ok: true; code: string; url: string; clicks: number; conversions: number }
   | { ok: false; error: string }
 > {
-  const user = await getCurrentUser().catch(() => null);
+  const user = await requirePageActor(
+    `/events/${input?.eventSlug ?? ''}/register`
+  ).catch(() => null);
   if (!user?.id) {
     return { ok: false, error: 'Sign in to get a personal referral link' };
   }

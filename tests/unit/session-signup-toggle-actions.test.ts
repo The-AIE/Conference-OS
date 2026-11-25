@@ -25,7 +25,10 @@ vi.mock('@/lib/demo-mode-guard', () => ({
   assertNotDemoEventBySlug: mocks.assertNotDemoEventBySlug,
   DemoModeMutationError: class DemoModeMutationError extends Error {},
 }));
-vi.mock('@/lib/auth', () => ({ getCurrentUser: mocks.getCurrentUser }));
+vi.mock('@/lib/auth', () => ({
+  getCurrentUser: mocks.getCurrentUser,
+  requirePageActor: mocks.getCurrentUser,
+}));
 vi.mock('@/lib/db', () => ({
   prisma: {
     event: { findUnique: mocks.eventFindUnique },
@@ -41,7 +44,10 @@ vi.mock('@/lib/session-reminders-dispatch', () => ({
   cancelSessionReminder: vi.fn(),
 }));
 
-import { signUpForSession } from '../../src/app/(public)/events/[eventSlug]/schedule/actions';
+import {
+  cancelSessionSignup,
+  signUpForSession,
+} from '../../src/app/(public)/events/[eventSlug]/schedule/actions';
 import { SESSION_SIGNUPS_DISABLED_ERROR } from '../../src/lib/session-signups';
 
 const INPUT = {
@@ -156,5 +162,61 @@ describe('signUpForSession (#726 fail-closed product flag)', () => {
     expect(result.success).toBe(true);
     expect(result.id).toBe('signup-1');
     expect(result.status).toBe('SIGNED_UP');
+    expect(mocks.getCurrentUser.mock.invocationCallOrder[0]).toBeLessThan(
+      mocks.eventFindUnique.mock.invocationCallOrder[0]
+    );
+  });
+
+  it('refuses a signed-out reserve before the classifier or any database call', async () => {
+    mocks.getCurrentUser.mockResolvedValue(null);
+
+    const result = await signUpForSession('cosmic-2027', INPUT);
+
+    expect(result).toEqual({
+      success: false,
+      error: 'Sign in to reserve a seat for this session.',
+    });
+    expect(mocks.assertNotBot).not.toHaveBeenCalled();
+    expect(mocks.assertNotDemoEventBySlug).not.toHaveBeenCalled();
+    expect(mocks.eventFindUnique).not.toHaveBeenCalled();
+    expect(mocks.transaction).not.toHaveBeenCalled();
+  });
+
+  it('refuses a thrown session gate on reserve before any database call', async () => {
+    mocks.getCurrentUser.mockRejectedValue(new Error('NEXT_REDIRECT'));
+
+    const result = await signUpForSession('cosmic-2027', INPUT);
+
+    expect(result).toEqual({
+      success: false,
+      error: 'Sign in to reserve a seat for this session.',
+    });
+    expect(mocks.eventFindUnique).not.toHaveBeenCalled();
+    expect(mocks.transaction).not.toHaveBeenCalled();
+  });
+
+  it('refuses a signed-out cancel before reading the event', async () => {
+    mocks.getCurrentUser.mockResolvedValue(null);
+
+    const result = await cancelSessionSignup('cosmic-2027', 'signup-1');
+
+    expect(result).toEqual({
+      success: false,
+      error: 'Sign in to manage your reservation.',
+    });
+    expect(mocks.eventFindUnique).not.toHaveBeenCalled();
+    expect(mocks.transaction).not.toHaveBeenCalled();
+  });
+
+  it('reads the event on cancel only after the session gate', async () => {
+    mocks.eventFindUnique.mockResolvedValue(null);
+
+    const result = await cancelSessionSignup('cosmic-2027', 'signup-1');
+
+    expect(result).toEqual({ success: false, error: 'Event not found' });
+    expect(mocks.getCurrentUser.mock.invocationCallOrder[0]).toBeLessThan(
+      mocks.eventFindUnique.mock.invocationCallOrder[0]
+    );
+    expect(mocks.transaction).not.toHaveBeenCalled();
   });
 });
