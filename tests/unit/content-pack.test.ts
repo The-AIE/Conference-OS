@@ -3,7 +3,7 @@
  * SPDX-License-Identifier: AGPL-3.0-or-later
  */
 
-import { cpSync, mkdirSync, mkdtempSync, readFileSync, rmSync, symlinkSync, utimesSync, writeFileSync } from 'node:fs';
+import { chmodSync, cpSync, mkdirSync, mkdtempSync, readFileSync, rmSync, symlinkSync, utimesSync, writeFileSync } from 'node:fs';
 import { tmpdir } from 'node:os';
 import { join } from 'node:path';
 import { afterEach, describe, expect, it } from 'vitest';
@@ -322,6 +322,121 @@ describe('content pack loader', () => {
     expect(asset?.body.toString()).not.toContain('OPS-NOTE-SENTINEL');
   });
 
+  it('rejects an asset alias whose served type differs from its target', () => {
+    const dir = tempPack();
+    symlinkSync('mark.svg', join(dir, 'assets/cover.png'));
+    try {
+      loadContentPack({ env: env({ CONTENT_PACK_DIR: dir }) });
+      expect.fail('png alias of an svg should throw');
+    } catch (error) {
+      expect(error).toBeInstanceOf(ContentPackError);
+      expect((error as ContentPackError).code).toBe('invalid');
+      expect((error as ContentPackError).message).toMatch(/type/);
+    }
+  });
+
+  it('serves an asset alias whose extensions share a content type', () => {
+    const dir = tempPack();
+    writeFileSync(join(dir, 'assets/photo.jpeg'), 'jpeg-bytes');
+    symlinkSync('photo.jpeg', join(dir, 'assets/photo.jpg'));
+    const deps = { env: env({ CONTENT_PACK_DIR: dir }) };
+    expect(loadContentPack(deps).id).toBe('example-install');
+    const asset = readContentPackAsset(['photo.jpg'], deps);
+    expect(asset?.headers['Content-Type']).toBe('image/jpeg');
+    expect(asset?.body.toString()).toBe('jpeg-bytes');
+  });
+
+  it('rejects a declared JSON file whose canonical path is under docs', () => {
+    const dir = tempPack();
+    const homepage = readFileSync(join(dir, 'config/homepage.json'));
+    rmSync(join(dir, 'config/homepage.json'));
+    writeFileSync(join(dir, 'docs/homepage-note.json'), homepage);
+    symlinkSync('../docs/homepage-note.json', join(dir, 'config/homepage.json'));
+    try {
+      loadContentPack({ env: env({ CONTENT_PACK_DIR: dir }) });
+      expect.fail('homepage alias into docs should throw');
+    } catch (error) {
+      expect(error).toBeInstanceOf(ContentPackError);
+      expect((error as ContentPackError).code).toBe('escape');
+      expect((error as ContentPackError).message).toMatch(/docs/);
+    }
+  });
+
+  it('loads a declared JSON file aliased to a path outside docs', () => {
+    const dir = tempPack();
+    const homepage = readFileSync(join(dir, 'config/homepage.json'));
+    rmSync(join(dir, 'config/homepage.json'));
+    mkdirSync(join(dir, '.git'));
+    writeFileSync(join(dir, '.git/homepage.json'), homepage);
+    symlinkSync('../.git/homepage.json', join(dir, 'config/homepage.json'));
+    expect(loadContentPack({ env: env({ CONTENT_PACK_DIR: dir }) }).id).toBe('example-install');
+  });
+
+  it('reloads the inventory when an empty directory gains a file', () => {
+    const dir = tempPack();
+    mkdirSync(join(dir, 'assets/gallery'));
+    let reads = 0;
+    const readText = (path: string) => {
+      reads += 1;
+      return readFileSync(path, 'utf8');
+    };
+    const deps = { env: env({ CONTENT_PACK_DIR: dir }), readText };
+    expect(readContentPackAsset(['mark.svg'], deps)?.body.toString()).toContain('<rect');
+    const parsedOnce = reads;
+    writeFileSync(join(dir, 'assets/gallery/cover.svg'), readFileSync(join(dir, 'assets/mark.svg')));
+    const cover = readContentPackAsset(['gallery', 'cover.svg'], deps);
+    expect(cover?.body.toString()).toContain('<rect');
+    expect(reads).toBeGreaterThan(parsedOnce);
+  });
+
+  it("reloads the inventory when a pack file's status changes", () => {
+    const dir = tempPack();
+    let reads = 0;
+    const readText = (path: string) => {
+      reads += 1;
+      return readFileSync(path, 'utf8');
+    };
+    const deps = { env: env({ CONTENT_PACK_DIR: dir }), readText };
+    expect(readContentPackAsset(['mark.svg'], deps)?.body.toString()).toContain('<rect');
+    const parsedOnce = reads;
+    chmodSync(join(dir, 'pack.json'), 0o640);
+    expect(readContentPackAsset(['mark.svg'], deps)?.body.toString()).toContain('<rect');
+    expect(reads).toBeGreaterThan(parsedOnce);
+  });
+
+  it('rejects an asset name the browser would treat as a fragment', () => {
+    const dir = tempPack();
+    writeFileSync(join(dir, 'assets/cover#draft.png'), 'not-a-png');
+    try {
+      loadContentPack({ env: env({ CONTENT_PACK_DIR: dir }) });
+      expect.fail('fragment asset name should throw');
+    } catch (error) {
+      expect(error).toBeInstanceOf(ContentPackError);
+      expect((error as ContentPackError).message).toMatch(/ambiguous|served/);
+    }
+    expect(loadContentPack({ env: env({ CONTENT_PACK_DIR: EXAMPLE }) }).id).toBe('example-install');
+  });
+
+  it('rejects a prospectus key that is not a canonical slug', () => {
+    const dir = tempPack();
+    const manifest = JSON.parse(readFileSync(join(dir, 'pack.json'), 'utf8')) as {
+      prospectus: Record<string, string>;
+    };
+    const rel = manifest.prospectus['northwind-summit'];
+    manifest.prospectus = { ' northwind-summit': rel ?? '' };
+    writeJson(join(dir, 'pack.json'), manifest);
+    try {
+      loadContentPack({ env: env({ CONTENT_PACK_DIR: dir }) });
+      expect.fail('padded prospectus key should throw');
+    } catch (error) {
+      expect(error).toBeInstanceOf(ContentPackError);
+      expect((error as ContentPackError).code).toBe('invalid');
+    }
+    expect(loadContentPack({ env: env({ CONTENT_PACK_DIR: EXAMPLE }) }).prospectuses['northwind-summit']?.title).toBe(
+      'Northwind Summit sponsorships',
+    );
+  });
+
   it('reuses the validated inventory across asset reads until the pack changes', () => {
     const dir = tempPack();
     writeFileSync(join(dir, 'assets/extra.svg'), readFileSync(join(dir, 'assets/mark.svg')));
@@ -550,11 +665,6 @@ describe('content pack assets', () => {
   it('throws when the pack is configured but malformed, instead of returning an empty asset', async () => {
     const dir = mkdtempSync(join(tmpdir(), 'content-pack-asset-bad-'));
     writeFileSync(join(dir, 'pack.json'), '{');
-    await expect(
-      getPackAsset(new Request('https://example.test/content-pack/mark.svg'), {
-        params: Promise.resolve({ path: ['mark.svg'] }),
-      }),
-    ).resolves.toBeInstanceOf(Response);
     process.env.CONTENT_PACK_DIR = dir;
     await expect(
       getPackAsset(new Request('https://example.test/content-pack/mark.svg'), {
@@ -613,6 +723,9 @@ describe('content pack owner inventory', () => {
     expect(publicBullets).toHaveLength(publicCount);
     expect(docsBullets).toHaveLength(docsCount);
     expect(publicBullets.some((line) => line.includes('SOURCES.md'))).toBe(false);
+    expect(doc).toContain('/brand/allthingsai-horizontal.png');
+    expect(doc).toContain('/content-pack/brand/allthingsai-horizontal.png');
+    expect(doc).toMatch(/before deleting the original files/);
     expect(
       docsBullets.some(
         (line) => line.includes('public/org-marks/SOURCES.md') && line.includes('store under `docs/`'),

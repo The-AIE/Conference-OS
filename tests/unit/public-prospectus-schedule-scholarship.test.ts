@@ -3,7 +3,7 @@
  * SPDX-License-Identifier: AGPL-3.0-or-later
  */
 import type { EventStatus } from "@prisma/client";
-import { beforeEach, describe, expect, it, vi } from "vitest";
+import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 import React from "react";
 import { renderToStaticMarkup } from "react-dom/server";
 
@@ -108,6 +108,16 @@ describe("public sponsorship prospectus", () => {
 });
 
 describe("schedule and scholarship pages", () => {
+  let previousPackDir: string | undefined;
+  beforeEach(() => {
+    previousPackDir = process.env.CONTENT_PACK_DIR;
+    delete process.env.CONTENT_PACK_DIR;
+  });
+  afterEach(() => {
+    if (previousPackDir === undefined) delete process.env.CONTENT_PACK_DIR;
+    else process.env.CONTENT_PACK_DIR = previousPackDir;
+  });
+
   // Title is the static name the test-integrity sensor compares to main.
   it("serves the withheld-terms event a 200 page without database terms and retires its PDF", async () => {
     db.findUnique.mockResolvedValue({

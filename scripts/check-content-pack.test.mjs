@@ -5,7 +5,7 @@
 
 import assert from "node:assert/strict";
 import { spawnSync } from "node:child_process";
-import { mkdirSync, mkdtempSync, rmSync, writeFileSync } from "node:fs";
+import { mkdtempSync, rmSync, symlinkSync, writeFileSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
 import test from "node:test";
@@ -48,10 +48,15 @@ function envWorkspace() {
 }
 
 test("an unset content pack exits 0 and says neutral defaults", () => {
-  const result = run(undefined);
-  assert.equal(result.status, 0, result.stderr);
-  assert.match(result.stdout, /content pack unset: neutral defaults/);
-  assert.doesNotMatch(result.stdout, /content pack ok/);
+  const workspace = envWorkspace();
+  try {
+    const result = run(undefined, { cwd: workspace.cwd, nodeEnv: "production" });
+    assert.equal(result.status, 0, result.stderr);
+    assert.match(result.stdout, /content pack unset: neutral defaults/);
+    assert.doesNotMatch(result.stdout, /content pack ok/);
+  } finally {
+    workspace.cleanup();
+  }
 });
 
 test("the example pack exits 0 and names the pack id", () => {
@@ -118,18 +123,30 @@ test("NODE_ENV=test skips .env.local the way Next.js does", () => {
 test("a CONTENT_PACK_DIR assignment can expand a variable the way Next.js does", () => {
   const workspace = envWorkspace();
   try {
-    writeFileSync(join(workspace.bad, "pack.json"), "{");
-    writeFileSync(join(workspace.cwd, ".env.local"), "CONTENT_PACK_DIR=$PACK_PARENT/nested\n");
-    mkdirSync(join(workspace.bad, "nested"), { recursive: true });
-    writeFileSync(join(workspace.bad, "nested/pack.json"), "{");
+    const parent = join(example, "..");
+    writeFileSync(join(workspace.cwd, ".env.local"), "CONTENT_PACK_DIR=$PACK_PARENT/content-pack\n");
     const result = run(undefined, {
       cwd: workspace.cwd,
       nodeEnv: "production",
-      extraEnv: { PACK_PARENT: workspace.bad },
+      extraEnv: { PACK_PARENT: parent },
     });
-    assert.notEqual(result.status, 0, result.stdout);
+    assert.equal(result.status, 0, result.stderr);
+    assert.match(result.stdout, /content pack ok: example-install/);
+    assert.doesNotMatch(result.stdout, /neutral defaults/);
+  } finally {
+    workspace.cleanup();
+  }
+});
+
+test("an unreadable env file fails the check instead of neutral defaults", () => {
+  const workspace = envWorkspace();
+  try {
+    symlinkSync(".env.local", join(workspace.cwd, ".env.local"));
+    const result = run(undefined, { cwd: workspace.cwd, nodeEnv: "production" });
+    assert.equal(result.status, 1, result.stdout);
     assert.match(result.stderr, /content pack failed:/);
     assert.doesNotMatch(result.stdout, /neutral defaults/);
+    assert.doesNotMatch(result.stdout, /content pack ok/);
   } finally {
     workspace.cleanup();
   }
@@ -140,7 +157,7 @@ test("a malformed pack exits 1 and does not print success", () => {
   try {
     writeFileSync(join(dir, "pack.json"), "{");
     const result = run(dir);
-    assert.notEqual(result.status, 0);
+    assert.equal(result.status, 1);
     assert.match(result.stderr, /content pack failed:/);
     assert.match(result.stderr, /not valid JSON/);
     assert.doesNotMatch(result.stdout, /content pack ok/);

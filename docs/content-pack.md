@@ -166,18 +166,23 @@ the pack. The cap is 32 MiB, which covers the ATA sizzle video and rejects
 anything larger.
 
 A symlink to a served file inside the pack is allowed. A symlink whose
-canonical path is under `docs/` fails the pack and is not served. A symlink
-that leaves the pack fails. A symlink to a directory fails. The real path's
-extension must also be a served type, and the asset route serves the file
-only when the relative path and the real path have the same content type.
+canonical path is under `docs/` fails the pack and is not served. The same
+rule applies to `pack.json` and to every declared JSON file: a canonical
+path under `docs/` fails the pack before that file is parsed. A symlink
+that leaves the pack fails. A symlink to a directory fails. The relative
+path and the real path must be the same served content type, including
+`.jpg` and `.jpeg`. A mismatch fails the pack. An asset name that contains
+`#` or `?` fails the pack, because the browser would not request that path.
 
 No pack, a missing file, or a `..` segment is a 404. A pack that cannot be
 loaded throws. It does not look like an empty asset tree.
 
 `docs/` is not served. Asset reads reuse the validated inventory. A read
 loads again when `CONTENT_PACK_DIR`, the working directory, or the text
-reader changes, or when a pack directory mtime or a pack file mtime or size
-changes. A failed reload throws and does not serve the previous file.
+reader changes, or when a pack directory or pack file mtime, ctime, or size
+changes. Directories that are empty are part of that check, so a file added
+inside one is visible on the next read. A failed reload throws and does not
+serve the previous file.
 
 ## What a pack cannot change
 
@@ -208,6 +213,12 @@ exist yet, and this repository has no token.
 4. In the ATA deploy, check out one pinned commit into a directory and set
    `CONTENT_PACK_DIR` to that directory. Do not set `CONTENT_PACK_GIT_URL`.
    If the pack includes site chrome, do not also set `SITE_CHROME_CONFIG`.
+5. Update references that still use the old public URLs. A file that moves
+   from `public/brand/allthingsai-horizontal.png` to
+   `assets/brand/allthingsai-horizontal.png` is served at
+   `/content-pack/brand/allthingsai-horizontal.png`, not at
+   `/brand/allthingsai-horizontal.png`. Check the deployed asset URLs
+   before deleting the original files.
 
 ## Files that move to the private repository
 

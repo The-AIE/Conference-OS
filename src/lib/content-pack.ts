@@ -239,6 +239,8 @@ export function isForbiddenBasename(name: string): boolean {
 
 export function isSafeRelative(value: string): boolean {
   if (!value || value.startsWith('/') || value.includes('\\') || value.includes('\0')) return false;
+  // `#` and `?` are a fragment and a query in the URL the browser requests.
+  if (value.includes('#') || value.includes('?')) return false;
   const parts = value.split('/');
   return parts.every((part) => part.length > 0 && part !== '.' && part !== '..');
 }
@@ -438,8 +440,12 @@ export function parsePackManifest(value: unknown): ContentPackManifest {
     const entries = Object.entries(value.prospectus);
     if (entries.length > 50) fail('invalid', 'pack.json prospectus: too many entries');
     for (const [slug, rel] of entries) {
-      const parsedSlug = eventSlug(slug, 'pack.json prospectus key');
-      prospectus[parsedSlug] = configRelative(rel, `pack.json prospectus.${parsedSlug}`, 'content');
+      // Do not trim. ` summit` and `summit` would otherwise become one key,
+      // and the second document would replace the first without a validation error.
+      if (!/^[a-z0-9]+(?:-[a-z0-9]+)*$/.test(slug)) {
+        fail('invalid', 'pack.json prospectus key: expected an event slug');
+      }
+      prospectus[slug] = configRelative(rel, `pack.json prospectus.${slug}`, 'content');
     }
   }
   return { id, siteChrome, homepage, assets, prospectus };
