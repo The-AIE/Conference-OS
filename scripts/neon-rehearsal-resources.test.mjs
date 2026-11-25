@@ -13,13 +13,12 @@
  */
 
 import assert from "node:assert/strict";
-import { existsSync, mkdtempSync, readFileSync, readdirSync, rmSync } from "node:fs";
-import { tmpdir } from "node:os";
+import { existsSync, readFileSync, readdirSync } from "node:fs";
 import { join } from "node:path";
-import { fileURLToPath } from "node:url";
 import { describe, test } from "node:test";
 import { gunzipSync } from "node:zlib";
 
+import { assertNoLeak, jsonResponse as json, makeTempDir, readInstallMap } from "./rehearsal-test-fixtures.mjs";
 import {
   CHILD_EXPIRY_MS,
   NEON_API_ORIGIN,
@@ -36,8 +35,7 @@ import {
   writeDatabaseUrlEnv,
 } from "./neon-rehearsal-resources.mjs";
 
-const repoRoot = fileURLToPath(new URL("..", import.meta.url));
-const realInstallMap = JSON.parse(readFileSync(join(repoRoot, "config/install-database-map.json"), "utf8"));
+const realInstallMap = readInstallMap(import.meta.url);
 const canonicalEntry = Object.values(realInstallMap.installs).find((entry) => entry?.slug === "canonical");
 if (!canonicalEntry?.neon?.preview?.projectId) throw new Error("canonical preview project missing");
 const PREVIEW = canonicalEntry.neon.preview.projectId;
@@ -94,21 +92,17 @@ function context(jobId) {
 }
 
 function tempPaths() {
-  const dir = mkdtempSync(join(tmpdir(), "rehearsal-resource-"));
+  const tmp = makeTempDir("rehearsal-resource-");
   return {
-    dir,
-    githubEnvPath: join(dir, "github.env"),
-    githubOutputPath: join(dir, "github.out"),
-    manifestPath: join(dir, "manifest.json"),
-    receiptPath: join(dir, "receipt.json"),
+    dir: tmp.dir,
+    githubEnvPath: tmp.path("github.env"),
+    githubOutputPath: tmp.path("github.out"),
+    manifestPath: tmp.path("manifest.json"),
+    receiptPath: tmp.path("receipt.json"),
     cleanup() {
-      rmSync(dir, { recursive: true, force: true });
+      tmp.cleanup();
     },
   };
-}
-
-function json(body, status = 200) {
-  return new Response(JSON.stringify(body), { status });
 }
 
 function page(branches, pagination = { next: null }) {
@@ -207,11 +201,7 @@ function counts(calls) {
 }
 
 function assertNoSecrets(text) {
-  assert.equal(/postgres(?:ql)?:\/\//i.test(text), false);
-  assert.equal(text.includes(PASSWORD), false);
-  assert.equal(text.includes(API_KEY), false);
-  assert.equal(text.includes("should-not-be-scanned"), false);
-  assert.equal(/Bearer\s+\S+/.test(text), false);
+  assertNoLeak(text, [PASSWORD, API_KEY, "should-not-be-scanned"]);
 }
 
 function assertTransport(call) {
@@ -313,13 +303,7 @@ function pollCalls(calls) {
 }
 
 function assertSafeText(text, name) {
-  assert.equal(text.includes(ROLE_SECRET), false, name);
-  assert.equal(text.includes(CURSOR_SECRET), false, name);
-  assert.equal(text.includes(API_KEY), false, name);
-  assert.equal(text.includes(PASSWORD), false, name);
-  assert.equal(text.includes("evil.example"), false, name);
-  assert.equal(/postgres(?:ql)?:\/\//i.test(text), false, name);
-  assert.equal(/Bearer\s+\S+/.test(text), false, name);
+  assertNoLeak(text, [ROLE_SECRET, CURSOR_SECRET, API_KEY, PASSWORD, "evil.example"], name);
 }
 
 async function captureSettled(fn) {
@@ -1888,156 +1872,66 @@ describe("neon-rehearsal-resources", { concurrency: false }, () => {
       }
     }
 
-    const gone = await runDelete({
-      listPages: [page([target]), page([looseSibling()])],
-      deleteStatuses: [204],
-      readStatuses: [200, 404],
-      readyAttempts: 4,
-    });
-    assert.equal(gone.settled.error, null);
-    assert.deepEqual(gone.sleeps, [7]);
-    assert.equal(counts(gone.recorded.calls).deletes, 1);
-    assert.equal(counts(gone.recorded.calls).gets, 2);
-    assert.equal(gone.receiptExists, true);
-    assert.equal(JSON.parse(gone.receiptText).readbackStatus, 404);
-    assert.equal(JSON.parse(gone.receiptText).inventoryAbsent, true);
-    assertFixedBranchCalls(gone.recorded.calls, "200 then 404");
-
-    const plainLock = await runDelete({
-      listPages: [page([target]), page([looseSibling()])],
-      deleteStatuses: ["423-text", 204],
-      readStatuses: [404],
-    });
-    assert.equal(plainLock.settled.error, null);
-    assert.equal(counts(plainLock.recorded.calls).deletes, 2);
-    assert.equal(JSON.parse(plainLock.receiptText).readbackStatus, 404);
-    assert.equal(plainLock.receiptText.includes("Locked"), false);
-
-    const exhausted = await runDelete({
-      listPages: [page([target])],
-      deleteStatuses: [200],
-      readStatuses: [200],
-      readyAttempts: 3,
-    });
-    assert.match(exhausted.settled.error.message, /did not return HTTP 404/);
-    assert.deepEqual(exhausted.sleeps, [7, 7]);
-    assert.equal(counts(exhausted.recorded.calls).deletes, 1);
-    assert.equal(counts(exhausted.recorded.calls).gets, 3);
-    assert.equal(exhausted.receiptExists, false);
-
+    const bothPages = () => [page([target]), page([looseSibling()])];
+    const onePage = () => [page([target])];
+    const deleteCases = [
+      { name: "200 then 404", listPages: bothPages(), deleteStatuses: [204], readStatuses: [200, 404], readyAttempts: 4, error: null, sleeps: [7], deletes: 1, gets: 2, receipt: true, readback: 404, inventoryAbsent: true, fixed: "200 then 404" },
+      { name: "plain lock text", listPages: bothPages(), deleteStatuses: ["423-text", 204], readStatuses: [404], error: null, deletes: 2, readback: 404, noLocked: true },
+      { name: "readback never 404", listPages: onePage(), deleteStatuses: [200], readStatuses: [200], readyAttempts: 3, error: /did not return HTTP 404/, sleeps: [7, 7], deletes: 1, gets: 3, receipt: false },
+      { name: "200 then 403", listPages: onePage(), deleteStatuses: [204], readStatuses: [200, 403], readyAttempts: 4, error: /delete readback status 403/, sleeps: [7], gets: 2, deletes: 1, receipt: false },
+      { name: "readback threw", listPages: onePage(), deleteStatuses: [204], readStatuses: ["throw"], readyAttempts: 4, error: /^API request failed$/, sleeps: [], deletes: 1, gets: 1, receipt: false },
+      { name: "still present", listPages: [page([target]), page([target])], deleteStatuses: [204], readStatuses: [200, 404], readyAttempts: 4, error: /still present/, sleeps: [7], deletes: 1, gets: 2, receipt: false },
+      { name: "423 then delete", listPages: bothPages(), deleteStatuses: [423, 204], readStatuses: [404], readyAttempts: 3, error: null, sleeps: [7], deletes: 2, gets: 1, receipt: true, fixed: "423 then delete" },
+      { name: "delete 423 exhausted", listPages: onePage(), deleteStatuses: [423, 423, 204], readyAttempts: 2, error: /delete branch status 423/, sleeps: [7], deletes: 2, gets: 0, receipt: false },
+      { name: "delete transport", listPages: onePage(), deleteThrowAt: 1, readyAttempts: 3, error: /^API request failed$/, sleeps: [], deletes: 1 },
+      { name: "delete transport after 423", listPages: onePage(), deleteStatuses: [423, 204], deleteThrowAt: 2, readyAttempts: 4, error: /^API request failed$/, sleeps: [7], deletes: 2, gets: 0, receipt: false },
+    ];
     for (const status of [403, 500, 429]) {
-      const unexpected = await runDelete({
-        listPages: [page([target])],
+      deleteCases.push({
+        name: `readback ${status}`,
+        label: String(status),
+        listPages: onePage(),
         deleteStatuses: [204],
         readStatuses: [status],
         readyAttempts: 4,
+        error: new RegExp(`delete readback status ${status}`),
+        sleeps: [],
+        deletes: 1,
+        gets: 1,
+        receipt: false,
       });
-      assert.match(unexpected.settled.error.message, new RegExp(`delete readback status ${status}`));
-      assert.deepEqual(unexpected.sleeps, []);
-      assert.equal(counts(unexpected.recorded.calls).deletes, 1);
-      assert.equal(counts(unexpected.recorded.calls).gets, 1, String(status));
-      assert.equal(unexpected.receiptExists, false);
     }
-
-    const thenForbidden = await runDelete({
-      listPages: [page([target])],
-      deleteStatuses: [204],
-      readStatuses: [200, 403],
-      readyAttempts: 4,
-    });
-    assert.match(thenForbidden.settled.error.message, /delete readback status 403/);
-    assert.deepEqual(thenForbidden.sleeps, [7]);
-    assert.equal(counts(thenForbidden.recorded.calls).gets, 2);
-    assert.equal(counts(thenForbidden.recorded.calls).deletes, 1);
-    assert.equal(thenForbidden.receiptExists, false);
-
-    const readThrew = await runDelete({
-      listPages: [page([target])],
-      deleteStatuses: [204],
-      readStatuses: ["throw"],
-      readyAttempts: 4,
-    });
-    assert.match(readThrew.settled.error.message, /^API request failed$/);
-    assert.deepEqual(readThrew.sleeps, []);
-    assert.equal(counts(readThrew.recorded.calls).deletes, 1);
-    assert.equal(counts(readThrew.recorded.calls).gets, 1);
-    assert.equal(readThrew.receiptExists, false);
-
-    const stillThere = await runDelete({
-      listPages: [page([target]), page([target])],
-      deleteStatuses: [204],
-      readStatuses: [200, 404],
-      readyAttempts: 4,
-    });
-    assert.match(stillThere.settled.error.message, /still present/);
-    assert.deepEqual(stillThere.sleeps, [7]);
-    assert.equal(counts(stillThere.recorded.calls).deletes, 1);
-    assert.equal(counts(stillThere.recorded.calls).gets, 2);
-    assert.equal(stillThere.receiptExists, false);
-
-    const retriedDelete = await runDelete({
-      listPages: [page([target]), page([looseSibling()])],
-      deleteStatuses: [423, 204],
-      readStatuses: [404],
-      readyAttempts: 3,
-    });
-    assert.equal(retriedDelete.settled.error, null);
-    assert.deepEqual(retriedDelete.sleeps, [7]);
-    assert.equal(counts(retriedDelete.recorded.calls).deletes, 2);
-    assert.equal(counts(retriedDelete.recorded.calls).gets, 1);
-    assert.equal(retriedDelete.receiptExists, true);
-    assertFixedBranchCalls(retriedDelete.recorded.calls, "423 then delete");
-
-    const deleteLocked = await runDelete({
-      listPages: [page([target])],
-      deleteStatuses: [423, 423, 204],
-      readyAttempts: 2,
-    });
-    assert.match(deleteLocked.settled.error.message, /delete branch status 423/);
-    assert.deepEqual(deleteLocked.sleeps, [7]);
-    assert.equal(counts(deleteLocked.recorded.calls).deletes, 2);
-    assert.equal(counts(deleteLocked.recorded.calls).gets, 0);
-    assert.equal(deleteLocked.receiptExists, false);
-
     for (const status of [500, 503, 429, 200]) {
-      const once = await runDelete({
-        listPages: status === 200 ? [page([target]), page([looseSibling()])] : [page([target])],
+      deleteCases.push({
+        name: `delete status ${status}`,
+        label: String(status),
+        listPages: status === 200 ? bothPages() : onePage(),
         deleteStatuses: [status, 500],
         readStatuses: [404],
         readyAttempts: 4,
+        deletes: 1,
+        sleeps: [],
+        ...(status === 200
+          ? { error: null, receipt: true }
+          : { error: new RegExp(`delete branch status ${status}`), gets: 0, receipt: false }),
       });
-      assert.equal(counts(once.recorded.calls).deletes, 1, String(status));
-      assert.deepEqual(once.sleeps, [], String(status));
-      if (status === 200) {
-        assert.equal(once.settled.error, null, String(status));
-        assert.equal(once.receiptExists, true);
-      } else {
-        assert.match(once.settled.error.message, new RegExp(`delete branch status ${status}`), String(status));
-        assert.equal(counts(once.recorded.calls).gets, 0, String(status));
-        assert.equal(once.receiptExists, false);
-      }
     }
-
-    const deleteThrew = await runDelete({
-      listPages: [page([target])],
-      deleteThrowAt: 1,
-      readyAttempts: 3,
-    });
-    assert.match(deleteThrew.settled.error.message, /^API request failed$/);
-    assert.deepEqual(deleteThrew.sleeps, []);
-    assert.equal(counts(deleteThrew.recorded.calls).deletes, 1);
-
-    const deleteThrewLater = await runDelete({
-      listPages: [page([target])],
-      deleteStatuses: [423, 204],
-      deleteThrowAt: 2,
-      readyAttempts: 4,
-    });
-    assert.match(deleteThrewLater.settled.error.message, /^API request failed$/);
-    assert.deepEqual(deleteThrewLater.sleeps, [7]);
-    assert.equal(counts(deleteThrewLater.recorded.calls).deletes, 2);
-    assert.equal(counts(deleteThrewLater.recorded.calls).gets, 0);
-    assert.equal(deleteThrewLater.receiptExists, false);
+    for (const item of deleteCases) {
+      const result = await runDelete(item);
+      const label = item.label ?? item.name;
+      if (item.error == null) assert.equal(result.settled.error, null, label);
+      else assert.match(result.settled.error.message, item.error, label);
+      if ("sleeps" in item) assert.deepEqual(result.sleeps, item.sleeps, label);
+      if ("deletes" in item) assert.equal(counts(result.recorded.calls).deletes, item.deletes, label);
+      if ("gets" in item) assert.equal(counts(result.recorded.calls).gets, item.gets, label);
+      if ("receipt" in item) assert.equal(result.receiptExists, item.receipt, label);
+      if ("readback" in item) assert.equal(JSON.parse(result.receiptText).readbackStatus, item.readback, label);
+      if ("inventoryAbsent" in item) {
+        assert.equal(JSON.parse(result.receiptText).inventoryAbsent, item.inventoryAbsent, label);
+      }
+      if (item.noLocked) assert.equal(result.receiptText.includes("Locked"), false, label);
+      if (item.fixed) assertFixedBranchCalls(result.recorded.calls, item.fixed);
+    }
 
     const resetOnce = await expectUriAfterOperations("accepted reset is not replayed", {
       resetStatuses: [200, 500],
