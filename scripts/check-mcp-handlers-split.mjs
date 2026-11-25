@@ -27,8 +27,11 @@
  * Limit: a `//` comment that is not JSDoc is not part of the declaration
  * text TypeScript returns, so editing only that comment does not fail this
  * comparison. Behavior lives in the declaration text, which is compared.
- * The 500-line cap applies to files under `handlers/`, not to the barrel
- * while it still holds declarations.
+ * The trailing `// ─── Tool Registry` banner from the base file is one such
+ * comment and is not carried into the barrel.
+ * The CLI 500-line cap applies to files under `handlers/`, not to the barrel.
+ * The final-state test in check-mcp-handlers-split.test.mjs additionally
+ * requires the barrel to be declaration-free and at most 500 lines.
  */
 
 import { execFileSync } from "node:child_process";
