@@ -77,6 +77,7 @@ function transferUrl(origin: string, eventSlug: string, token: string) {
   return `${origin}/events/${encodeURIComponent(eventSlug)}/register/transfer/${encodeURIComponent(token)}`;
 }
 
+// server-action-guard: public — /events/[eventSlug]/register/transfer rate-limits public:transfer-request-link and calls assertNotBot
 export async function requestTicketTransferLink(
   input: RequestTransferLinkInput,
 ): Promise<{ data?: { message: string }; error?: string }> {
@@ -343,6 +344,7 @@ async function performTransfer(input: TransferTicketInput) {
   throw new TransferError('This ticket changed while the transfer was submitted');
 }
 
+// server-action-guard: public — /events/[eventSlug]/register/transfer rate-limits public:transfer-ticket, calls assertNotBot, and checks the caller's transfer token
 export async function transferTicket(
   input: TransferTicketInput,
 ): Promise<{ data?: { completed: true; emailWarning?: string }; error?: string }> {

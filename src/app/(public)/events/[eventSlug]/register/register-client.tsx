@@ -8,7 +8,7 @@ import { useState, useMemo } from 'react';
 import { useRouter, useSearchParams } from 'next/navigation';
 import Link from 'next/link';
 import { AlertCircle, CheckCircle, Loader } from 'lucide-react';
-import type { Event, TicketType, DiscountCode } from '@prisma/client';
+import type { Event, TicketType } from '@prisma/client';
 import { applyDiscountCents, formatCentsUsd } from '@/lib/ticket-price';
 import {
   validateDiscountCode,
@@ -38,6 +38,12 @@ import {
   type TierLadderStatus,
 } from '@/lib/ticket-tiers';
 import { formatTicketRefundTransferDeadline } from '@/lib/ticket-refund-deadline';
+
+type AppliedDiscount = {
+  id: string;
+  discountPercent: number | null;
+  discountAmount: number | null;
+};
 
 /**
  * Paid-checkout GET URL. Always includes registrationId and eventSlug so
@@ -101,7 +107,7 @@ export default function RegisterClient({
   const [selectedTicketTypeId, setSelectedTicketTypeId] =
     useState<string>(defaultTicketId);
   const [discountCode, setDiscountCode] = useState('');
-  const [appliedDiscount, setAppliedDiscount] = useState<DiscountCode | null>(
+  const [appliedDiscount, setAppliedDiscount] = useState<AppliedDiscount | null>(
     null
   );
   const [firstName, setFirstName] = useState('');

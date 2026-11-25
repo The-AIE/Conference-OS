@@ -6,7 +6,8 @@
 
 import { createLogger } from "@/lib/logger";
 import { revalidatePath } from 'next/cache';
-import { getCurrentUser } from '@/lib/auth';
+import { requirePageActor } from '@/lib/auth';
+import type { IdentityActor } from '@/lib/identity/types';
 import { prisma } from '@/lib/db';
 import {
   buildDefaultSponsorConsentScope,
@@ -25,12 +26,7 @@ const log = createLogger("eventslug-privacy-actions");
 
 type ActionResult = { success: boolean; error?: string };
 
-async function resolveSubjectForEvent(eventSlug: string) {
-  const user = await getCurrentUser();
-  if (!user) {
-    return { error: 'Sign in to manage your privacy choices.' as const };
-  }
-
+async function resolveSubjectForEvent(eventSlug: string, user: IdentityActor) {
   const event = await prisma.event.findUnique({
     where: { slug: eventSlug },
     select: { id: true, name: true, slug: true },
@@ -77,11 +73,17 @@ async function resolveSubjectForEvent(eventSlug: string) {
 export async function grantSponsorDataSharingAction(
   eventSlug: string
 ): Promise<ActionResult> {
+  const user = await requirePageActor(`/events/${eventSlug}/privacy`).catch(
+    () => null
+  );
+  if (!user) {
+    return { success: false, error: 'Sign in to manage your privacy choices.' };
+  }
   try {
-    const resolved = await resolveSubjectForEvent(eventSlug);
+    const resolved = await resolveSubjectForEvent(eventSlug, user);
     if ('error' in resolved) return { success: false, error: resolved.error };
 
-    const { user, event, registration } = resolved;
+    const { event, registration } = resolved;
     const sourceIp = await resolveConsentSourceIp();
     const tierScope = await loadEventSponsorTierScope(event.id);
     const consentText = buildSponsorConsentText(event.name);
@@ -119,11 +121,17 @@ export async function grantSponsorDataSharingAction(
 export async function withdrawSponsorDataSharingAction(
   eventSlug: string
 ): Promise<ActionResult> {
+  const user = await requirePageActor(`/events/${eventSlug}/privacy`).catch(
+    () => null
+  );
+  if (!user) {
+    return { success: false, error: 'Sign in to manage your privacy choices.' };
+  }
   try {
-    const resolved = await resolveSubjectForEvent(eventSlug);
+    const resolved = await resolveSubjectForEvent(eventSlug, user);
     if ('error' in resolved) return { success: false, error: resolved.error };
 
-    const { user, event, registration } = resolved;
+    const { event, registration } = resolved;
     const status = await getSponsorConsentStatus(prisma, {
       eventId: event.id,
       attendeeEmail: registration.email,

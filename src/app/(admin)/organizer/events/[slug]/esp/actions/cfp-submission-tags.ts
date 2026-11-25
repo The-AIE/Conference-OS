@@ -8,7 +8,7 @@ import { createLogger } from "@/lib/logger";
 import { prisma } from "@/lib/db";
 import type { Prisma } from "@prisma/client";
 import { revalidatePath } from "next/cache";
-import { requireAdmin } from "@/lib/auth";
+import { requireEventPermission } from "@/lib/event-permission";
 import { withSerializableRetry } from "@/lib/prisma-retry";
 import { preserveKnownConfigKeys } from "@/lib/integrations/config-fields";
 import { parseCfpSubmissionTags } from "@/lib/esp/cfp-submission-tags";
@@ -49,7 +49,7 @@ export async function saveBeehiivCfpSubmissionTagsAction(
   tagsText: string,
 ): Promise<SaveBeehiivCfpSubmissionTagsResult> {
   try {
-    const adminId = await requireAdmin().catch(() => null);
+    const adminId = await requireEventPermission("event:manage", { eventSlug }).catch(() => null);
     if (!adminId) {
       return { success: false, error: "Unauthorized" };
     }

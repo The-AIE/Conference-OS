@@ -37,6 +37,7 @@ export interface CfpSubmissionForReview {
 
 interface ReviewContentProps {
   slug: string;
+  eventId: string;
   submissions: CfpSubmissionForReview[];
 }
 
@@ -104,7 +105,7 @@ export function useReviewForm(
   return { scores: form.scores, setScores, notes: form.notes, setNotes };
 }
 
-export function ReviewQueueContent({ slug, submissions }: ReviewContentProps) {
+export function ReviewQueueContent({ slug, eventId, submissions }: ReviewContentProps) {
   const [localSubmissions, setLocalSubmissions] = useSyncedState(submissions);
   const [currentIndex, setCurrentIndex] = useState(0);
   const { scores, setScores, notes, setNotes } = useReviewForm(localSubmissions, currentIndex);
@@ -139,13 +140,17 @@ export function ReviewQueueContent({ slug, submissions }: ReviewContentProps) {
     setReviewStatus(null);
 
     try {
-      const result = await scoreCfpSubmission(currentSubmission.id, {
-        relevance: scores.relevance,
-        clarity: scores.clarity,
-        speakerCred: scores.speakerCred,
-        overall: scores.overall,
-        notes: notes || undefined,
-      });
+      const result = await scoreCfpSubmission(
+        currentSubmission.id,
+        {
+          relevance: scores.relevance,
+          clarity: scores.clarity,
+          speakerCred: scores.speakerCred,
+          overall: scores.overall,
+          notes: notes || undefined,
+        },
+        eventId
+      );
 
       if (result.success) {
         const saved = result.data;

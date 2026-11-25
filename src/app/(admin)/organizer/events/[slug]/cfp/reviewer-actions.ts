@@ -7,7 +7,8 @@
 import { createLogger } from "@/lib/logger";
 import { revalidatePath } from 'next/cache';
 import { prisma } from '@/lib/db';
-import { getCurrentUser, requireAdmin } from '@/lib/auth';
+import { getCurrentUser } from '@/lib/auth';
+import { requireEventPermission } from '@/lib/event-permission';
 import { normalizeCfpReviewerEmail } from '@/lib/cfp-reviewer-access';
 import {
   buildCfpReviewerClaimUrl,
@@ -33,7 +34,7 @@ async function resolveEventForAdmin(
   | { id: string; slug: string; name: string; adminId: string }
   | { error: string }
 > {
-  const adminId = await requireAdmin().catch(() => null);
+  const adminId = await requireEventPermission('event:manage', { eventId }).catch(() => null);
   if (!adminId) {
     return { error: 'Unauthorized' };
   }
@@ -90,7 +91,7 @@ export async function addCfpReviewer(
   emailSent?: boolean;
   emailSkipped?: boolean;
 }> {
-  const adminId = await requireAdmin().catch(() => null);
+  const adminId = await requireEventPermission('event:manage', { eventId }).catch(() => null);
   if (!adminId) {
     return { success: false, error: 'Unauthorized' };
   }
@@ -223,7 +224,7 @@ export async function removeCfpReviewer(
   eventId: string,
   reviewerId: string
 ): Promise<{ success: boolean; error?: string }> {
-  const adminId = await requireAdmin().catch(() => null);
+  const adminId = await requireEventPermission('event:manage', { eventId }).catch(() => null);
   if (!adminId) {
     return { success: false, error: 'Unauthorized' };
   }

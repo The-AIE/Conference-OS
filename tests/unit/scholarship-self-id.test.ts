@@ -140,6 +140,7 @@ describe('submitScholarshipApplication optional self-ID', () => {
     email: 'jane@example.com',
     phone: '+12345678901',
     organization: 'Org',
+    homeState: 'NC',
     category: 'STUDENT' as const,
     careerSituation: 'A'.repeat(50),
     whyAttending: 'B'.repeat(50),

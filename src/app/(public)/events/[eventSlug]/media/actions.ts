@@ -36,6 +36,7 @@ const log = createLogger('media-registration');
  * Public media credential application (#791).
  * Rate-limited, honeypot + bot gate, no email in logs (PII #95).
  */
+// server-action-guard: public — public page /events/[eventSlug]/media creates the caller's own registration after assertPublicActionRateLimit('public:media-registration-submit') and assertNotBot
 export async function submitMediaRegistration(
   eventSlug: string,
   data: MediaRegistrationFormData

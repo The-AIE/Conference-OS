@@ -16,6 +16,7 @@ const SECRET = 'bh_secret_must_never_appear';
 
 const mocks = vi.hoisted(() => ({
   requireAdmin: vi.fn(),
+  requireEventPermission: vi.fn(),
   sessionFindUnique: vi.fn(),
   virtualSessionCreate: vi.fn(),
   virtualSessionUpdate: vi.fn(),
@@ -26,6 +27,13 @@ const mocks = vi.hoisted(() => ({
 
 vi.mock('@/lib/auth', () => ({
   requireAdmin: mocks.requireAdmin,
+}));
+vi.mock('@/lib/event-permission', () => ({
+  requireEventPermission: (action: string, ref: unknown) => {
+    mocks.requireEventPermission(action, ref);
+    return mocks.requireAdmin();
+  },
+  requireSiteAdmin: () => mocks.requireAdmin(),
 }));
 
 vi.mock('@/lib/db', () => ({
@@ -224,6 +232,10 @@ describe('create/link server actions with mocked Beehiiv client (#468)', () => {
 
     const result = await createBeehiivWebinarForSession('session-1');
 
+    expect(mocks.requireEventPermission).toHaveBeenCalledWith('event:manage', {
+      resource: 'session',
+      id: 'session-1',
+    });
     expect(result.success).toBe(true);
     if (!result.success) return;
     expect(result.fields.externalId).toBe('web_new');
@@ -305,6 +317,10 @@ describe('create/link server actions with mocked Beehiiv client (#468)', () => {
       'session-2',
       '  web_linked  ',
     );
+    expect(mocks.requireEventPermission).toHaveBeenCalledWith('event:manage', {
+      resource: 'session',
+      id: 'session-2',
+    });
     expect(result.success).toBe(true);
     if (!result.success) return;
     expect(result.fields.externalId).toBe('web_linked');
@@ -362,6 +378,33 @@ describe('create/link server actions with mocked Beehiiv client (#468)', () => {
     expect(result.success).toBe(false);
     if (result.success) return;
     expect(result.code).toBe('validation');
+    expect(mocks.getWebinar).not.toHaveBeenCalled();
+    expect(mocks.sessionFindUnique).not.toHaveBeenCalled();
+  });
+
+  it('does not read or write when requireEventPermission denies create', async () => {
+    mocks.requireAdmin.mockRejectedValue(new Error('unauthorized'));
+    const result = await createBeehiivWebinarForSession('session-1');
+    expect(result.success).toBe(false);
+    expect(mocks.requireEventPermission).toHaveBeenCalledWith('event:manage', {
+      resource: 'session',
+      id: 'session-1',
+    });
+    expect(mocks.sessionFindUnique).not.toHaveBeenCalled();
+    expect(mocks.virtualSessionCreate).not.toHaveBeenCalled();
+    expect(mocks.createWebinar).not.toHaveBeenCalled();
+  });
+
+  it('does not read or write when requireEventPermission denies link', async () => {
+    mocks.requireAdmin.mockRejectedValue(new Error('unauthorized'));
+    const result = await linkBeehiivWebinarToSession('session-2', 'web_linked');
+    expect(result.success).toBe(false);
+    expect(mocks.requireEventPermission).toHaveBeenCalledWith('event:manage', {
+      resource: 'session',
+      id: 'session-2',
+    });
+    expect(mocks.sessionFindUnique).not.toHaveBeenCalled();
+    expect(mocks.virtualSessionUpdate).not.toHaveBeenCalled();
     expect(mocks.getWebinar).not.toHaveBeenCalled();
   });
 });

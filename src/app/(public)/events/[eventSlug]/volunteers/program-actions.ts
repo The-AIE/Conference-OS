@@ -39,6 +39,7 @@ export type VolunteerInterestActionResult =
  * not inherited from the page. The service receives the event id from that
  * lookup. Client event ids, actor ids, and timestamps are not forwarded.
  */
+// server-action-guard: public — /events/[eventSlug]/volunteers interest calls assertPublicActionRateLimit public:volunteer-interest, assertNotBot, and resolvePublicEventAccess
 export async function submitVolunteerInterestAction(
   eventSlug: string,
   input: unknown,

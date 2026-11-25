@@ -7,7 +7,7 @@
 import { createLogger } from "@/lib/logger";
 import { revalidatePath } from 'next/cache';
 import { Prisma } from '@prisma/client';
-import { requireAdmin } from '@/lib/auth';
+import { requireEventPermission } from '@/lib/event-permission';
 import { prisma } from '@/lib/db';
 import { withSerializableRetry } from '@/lib/prisma-retry';
 import { deleteUploadThingFiles } from '@/lib/uploadthing-cleanup';
@@ -755,20 +755,22 @@ export async function moveTaskAction(
 // mutation action above was converted to event-scoped `tasks:manage`
 // authorization so an event OWNER/ADMIN without site-global admin can use
 // the controls requireEventScopedPageAccess already shows them. These two
-// actions are deliberately left on site-global `requireAdmin()` instead of
-// event-scoping them to `tasks:manage` (or any EventMember permission):
-// they grant and revoke EventMember ROLE membership itself — i.e. they
-// decide who counts as an event OWNER/ADMIN in the first place. Event-
-// scoping "who can add/remove team members" to the very role it grants
-// would let an event OWNER promote themselves or others, or remove another
-// OWNER, which is a materially bigger authorization-model change than this
-// round's scope (closing a page/action authority mismatch for task and
-// project mutations). No existing EventMemberRole/AuthzAction in
-// src/lib/authz.ts or src/lib/event-member.ts models "who may change
-// membership" as anything other than site-admin, so leaving this
-// site-admin-only preserves the current (narrower, safer) authority rather
-// than guessing at a new permission boundary. Revisit only as a deliberate,
-// reviewed decision about the team-management authorization model.
+// actions call requireEventPermission('event:manage', { eventId }). That
+// helper still returns the site-admin gate, so they are not event-scoped
+// to `tasks:manage` (or any EventMember permission): they grant and revoke
+// EventMember ROLE membership itself — i.e. they decide who counts as an
+// event OWNER/ADMIN in the first place. Event-scoping "who can add/remove
+// team members" to the very role it grants would let an event OWNER
+// promote themselves or others, or remove another OWNER, which is a
+// materially bigger authorization-model change than this round's scope
+// (closing a page/action authority mismatch for task and project
+// mutations). No existing EventMemberRole/AuthzAction in src/lib/authz.ts
+// or src/lib/event-member.ts models "who may change membership" as
+// anything other than site-admin, so leaving this site-admin-only
+// preserves the current (narrower, safer) authority rather than guessing
+// at a new permission boundary. Revisit only as a deliberate, reviewed
+// decision about the team-management authorization model. #370 names the
+// event on the call. Access is unchanged.
 
 export async function addTeamMemberAction(
   slug: string,
@@ -777,7 +779,7 @@ export async function addTeamMemberAction(
   role: string
 ): Promise<ActionResult<{ id: string }>> {
   try {
-    const adminId = await requireAdmin();
+    const adminId = await requireEventPermission('event:manage', { eventId });
     const event = await resolveEventBySlug(slug);
     if (!event || event.id !== eventId) {
       return { success: false, error: 'Event not found' };
@@ -812,7 +814,7 @@ export async function removeTeamMemberAction(
   email: string
 ): Promise<ActionResult> {
   try {
-    const adminId = await requireAdmin();
+    const adminId = await requireEventPermission('event:manage', { eventId });
     const event = await resolveEventBySlug(slug);
     if (!event || event.id !== eventId) {
       return { success: false, error: 'Event not found' };

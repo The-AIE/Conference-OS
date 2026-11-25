@@ -20,6 +20,7 @@ import { beforeEach, describe, expect, it, vi } from 'vitest';
 
 const mocks = vi.hoisted(() => ({
   requireAdmin: vi.fn(),
+  requireEventPermission: vi.fn(),
   requireAdminOrDemoEvent: vi.fn(),
   readDemoSessionCookies: vi.fn(),
   eventFindUnique: vi.fn(),
@@ -36,6 +37,12 @@ vi.mock('@/lib/auth', () => ({
   // Present so a regression that reintroduces the import doesn't just fail
   // to resolve the module — we can assert it was never called instead.
   requireAdminOrDemoEvent: mocks.requireAdminOrDemoEvent,
+}));
+vi.mock('@/lib/event-permission', () => ({
+  requireEventPermission: (action: string, ref: unknown) => {
+    mocks.requireEventPermission(action, ref);
+    return mocks.requireAdmin();
+  },
 }));
 
 vi.mock('@/lib/demo-mode-session-server', () => ({
@@ -87,6 +94,9 @@ describe('Media approval-queue page authorization (#791 round 2, BLOCKER)', () =
       searchParams: Promise.resolve({}),
     });
 
+    expect(mocks.requireEventPermission).toHaveBeenCalledWith('event:manage', {
+      eventSlug: 'test-conf',
+    });
     expect(mocks.requireAdmin).toHaveBeenCalledTimes(1);
     expect(mocks.requireAdminOrDemoEvent).not.toHaveBeenCalled();
   });
@@ -115,7 +125,11 @@ describe('Media approval-queue page authorization (#791 round 2, BLOCKER)', () =
       })
     ).rejects.toThrow('redirect unauthorized');
 
+    expect(mocks.requireEventPermission).toHaveBeenCalledWith('event:manage', {
+      eventSlug: 'test-conf',
+    });
     expect(mocks.requireAdminOrDemoEvent).not.toHaveBeenCalled();
+    expect(mocks.eventFindUnique).not.toHaveBeenCalled();
     // The gate ran before any PII (applications) was ever read from the DB.
     expect(mocks.mediaCount).not.toHaveBeenCalled();
     expect(mocks.mediaFindMany).not.toHaveBeenCalled();

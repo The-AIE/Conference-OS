@@ -5,7 +5,7 @@
 
 import type { Metadata } from 'next';
 import { notFound } from 'next/navigation';
-import { requireAdmin } from '@/lib/auth';
+import { requireEventPermission } from '@/lib/event-permission';
 import { prisma } from '@/lib/db';
 import { searchOrganizerContent } from '@/lib/search';
 import { SearchForm } from '@/components/search-form';
@@ -29,16 +29,16 @@ function firstParam(value: string | string[] | undefined): string {
 }
 
 /**
- * Event-scoped organizer search. requireAdmin (not demo) so registration
+ * Event-scoped organizer search. Site-admin gate (not demo) so registration
  * PII and CFP data never surface to unauthenticated demo visitors.
  */
 export default async function OrganizerEventSearchPage({
   params,
   searchParams,
 }: PageProps) {
-  await requireAdmin();
-
   const { slug } = await params;
+  await requireEventPermission('event:manage', { eventSlug: slug });
+
   const q = firstParam((await searchParams).q);
 
   const event = await prisma.event.findUnique({

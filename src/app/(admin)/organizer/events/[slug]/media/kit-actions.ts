@@ -5,7 +5,7 @@
  */
 
 import { revalidatePath } from 'next/cache';
-import { requireAdmin } from '@/lib/auth';
+import { requireEventPermission } from '@/lib/event-permission';
 import { prisma } from '@/lib/db';
 import { assertNotDemoEvent, DemoModeMutationError } from '@/lib/demo-mode-guard';
 import { createLogger } from '@/lib/logger';
@@ -47,7 +47,7 @@ export async function updatePressKitBoilerplate(
 ): Promise<ActionResult> {
   try {
     try {
-      await requireAdmin();
+      await requireEventPermission('event:manage', { eventSlug: slug });
     } catch {
       return { success: false, error: 'Unauthorized' };
     }
@@ -76,7 +76,7 @@ export async function addMediaResourceFile(
 ): Promise<ActionResult> {
   try {
     try {
-      await requireAdmin();
+      await requireEventPermission('event:manage', { eventSlug: slug });
     } catch {
       return { success: false, error: 'Unauthorized' };
     }
@@ -136,7 +136,7 @@ export async function setMediaResourceFilePublished(
 ): Promise<ActionResult> {
   try {
     try {
-      await requireAdmin();
+      await requireEventPermission('event:manage', { eventSlug: slug });
     } catch {
       return { success: false, error: 'Unauthorized' };
     }
@@ -167,7 +167,7 @@ export async function deleteMediaResourceFile(
 ): Promise<ActionResult> {
   try {
     try {
-      await requireAdmin();
+      await requireEventPermission('event:manage', { eventSlug: slug });
     } catch {
       return { success: false, error: 'Unauthorized' };
     }

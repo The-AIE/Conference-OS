@@ -5,7 +5,8 @@
  */
 
 import { revalidatePath } from "next/cache";
-import { getCurrentUser } from "@/lib/auth";
+import { requirePageActor } from "@/lib/auth";
+import type { IdentityActor } from "@/lib/identity/types";
 import { prisma } from "@/lib/db";
 import {
   addOrgPartnerContact,
@@ -25,11 +26,9 @@ import { loadOnboardingWizard, saveWizardStep } from "@/lib/partner-onboarding-s
 
 type ActionResult = { success: boolean; error?: string; warning?: string | null };
 
-async function requireBoundInvite(inviteId: string) {
-  const user = await getCurrentUser();
-  if (!user) {
-    return { ok: false as const, error: "Sign in to continue onboarding." };
-  }
+const SIGN_IN_ERROR = "Sign in to continue onboarding.";
+
+async function requireBoundInvite(inviteId: string, user: IdentityActor) {
   const invite = await loadOnboardingWizard(inviteId);
   if (!invite) {
     return { ok: false as const, error: "This onboarding session was not found." };
@@ -59,7 +58,11 @@ export async function saveOnboardingProfileAction(
   inviteId: string,
   input: { companyName: string; website: string; description: string }
 ): Promise<ActionResult> {
-  const access = await requireBoundInvite(inviteId);
+  const actor = await requirePageActor(`/sponsor/onboarding/${inviteId}`).catch(
+    () => null
+  );
+  if (!actor) return { success: false, error: SIGN_IN_ERROR };
+  const access = await requireBoundInvite(inviteId, actor);
   if (!access.ok) return { success: false, error: access.error };
 
   const companyName = input.companyName.trim();
@@ -97,7 +100,11 @@ export async function addOnboardingContactAction(
   inviteId: string,
   input: { name: string; email: string; role: string; isPrimary: boolean }
 ): Promise<ActionResult> {
-  const access = await requireBoundInvite(inviteId);
+  const actor = await requirePageActor(`/sponsor/onboarding/${inviteId}`).catch(
+    () => null
+  );
+  if (!actor) return { success: false, error: SIGN_IN_ERROR };
+  const access = await requireBoundInvite(inviteId, actor);
   if (!access.ok) return { success: false, error: access.error };
   try {
     const result = await addOrgPartnerContact(
@@ -119,7 +126,11 @@ export async function updateOnboardingContactAction(
   contactId: string,
   input: { name: string; email: string; role: string; isPrimary: boolean }
 ): Promise<ActionResult> {
-  const access = await requireBoundInvite(inviteId);
+  const actor = await requirePageActor(`/sponsor/onboarding/${inviteId}`).catch(
+    () => null
+  );
+  if (!actor) return { success: false, error: SIGN_IN_ERROR };
+  const access = await requireBoundInvite(inviteId, actor);
   if (!access.ok) return { success: false, error: access.error };
   try {
     const result = await updateOrgPartnerContact(
@@ -141,7 +152,11 @@ export async function deleteOnboardingContactAction(
   inviteId: string,
   contactId: string
 ): Promise<ActionResult> {
-  const access = await requireBoundInvite(inviteId);
+  const actor = await requirePageActor(`/sponsor/onboarding/${inviteId}`).catch(
+    () => null
+  );
+  if (!actor) return { success: false, error: SIGN_IN_ERROR };
+  const access = await requireBoundInvite(inviteId, actor);
   if (!access.ok) return { success: false, error: access.error };
   try {
     await deleteOrgPartnerContact(
@@ -162,7 +177,11 @@ export async function saveOnboardingLogoAction(
   inviteId: string,
   logoUrl: string
 ): Promise<ActionResult> {
-  const access = await requireBoundInvite(inviteId);
+  const actor = await requirePageActor(`/sponsor/onboarding/${inviteId}`).catch(
+    () => null
+  );
+  if (!actor) return { success: false, error: SIGN_IN_ERROR };
+  const access = await requireBoundInvite(inviteId, actor);
   if (!access.ok) return { success: false, error: access.error };
 
   let normalized: string | null = null;
@@ -197,7 +216,11 @@ export async function advanceOnboardingStepAction(
   inviteId: string,
   from: PartnerOnboardingStep
 ): Promise<ActionResult> {
-  const access = await requireBoundInvite(inviteId);
+  const actor = await requirePageActor(`/sponsor/onboarding/${inviteId}`).catch(
+    () => null
+  );
+  if (!actor) return { success: false, error: SIGN_IN_ERROR };
+  const access = await requireBoundInvite(inviteId, actor);
   if (!access.ok) return { success: false, error: access.error };
   if (!isWizardStep(from)) {
     return { success: false, error: "Unknown onboarding step." };
@@ -209,7 +232,11 @@ export async function advanceOnboardingStepAction(
 }
 
 export async function completeOnboardingAction(inviteId: string): Promise<ActionResult> {
-  const access = await requireBoundInvite(inviteId);
+  const actor = await requirePageActor(`/sponsor/onboarding/${inviteId}`).catch(
+    () => null
+  );
+  if (!actor) return { success: false, error: SIGN_IN_ERROR };
+  const access = await requireBoundInvite(inviteId, actor);
   if (!access.ok) return { success: false, error: access.error };
   await saveWizardStep(inviteId, "complete");
   if (access.invite.eventSponsor?.eventId) {

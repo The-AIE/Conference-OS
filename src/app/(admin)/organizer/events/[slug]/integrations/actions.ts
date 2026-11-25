@@ -7,7 +7,7 @@
 
 import { createLogger } from "@/lib/logger";
 import { revalidatePath } from "next/cache";
-import { requireAdmin } from "@/lib/auth";
+import { requireEventPermission } from "@/lib/event-permission";
 import {
   createMondayAdapter,
   getCrmAdapter,
@@ -52,7 +52,7 @@ async function resolveEventForAdmin(eventSlug: string): Promise<
   | { ok: false; error: string }
 > {
   try {
-    await requireAdmin();
+    await requireEventPermission("event:manage", { eventSlug });
   } catch {
     return { ok: false, error: "Unauthorized" };
   }
@@ -93,7 +93,7 @@ export async function setEventIntegrationEnabledAction(
   enabled: boolean,
 ): Promise<SetEventIntegrationEnabledResult> {
   try {
-    const adminId = await requireAdmin().catch(() => null);
+    const adminId = await requireEventPermission("event:manage", { eventSlug }).catch(() => null);
     if (!adminId) {
       return { success: false, error: "Unauthorized" };
     }
@@ -161,7 +161,7 @@ export async function saveEventIntegrationConfigAction(
   rawConfig: Record<string, unknown>,
 ): Promise<SaveEventIntegrationConfigResult> {
   try {
-    const adminId = await requireAdmin().catch(() => null);
+    const adminId = await requireEventPermission("event:manage", { eventSlug }).catch(() => null);
     if (!adminId) {
       return { success: false, error: "Unauthorized" };
     }
@@ -286,7 +286,7 @@ export async function testMondayConnectionAction(
   eventSlug: string,
 ): Promise<TestMondayConnectionResult> {
   try {
-    const adminId = await requireAdmin().catch(() => null);
+    const adminId = await requireEventPermission("event:manage", { eventSlug }).catch(() => null);
     if (!adminId) {
       return { success: false, error: "Unauthorized" };
     }
@@ -332,7 +332,7 @@ export async function pushEventToCrmAction(
   },
 ): Promise<PushEventToCrmActionResult> {
   try {
-    const adminId = await requireAdmin().catch(() => null);
+    const adminId = await requireEventPermission("event:manage", { eventSlug }).catch(() => null);
     if (!adminId) {
       return { success: false, error: "Unauthorized" };
     }

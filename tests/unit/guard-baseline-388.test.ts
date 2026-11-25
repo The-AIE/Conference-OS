@@ -12,7 +12,9 @@
  * BugReport row (plus that row's GitHub mirror URL).
  *
  * Declaration count is RESOLVED.length (57). The baseline started at 116
- * entries on c0bb334a and keeps the other 59.
+ * entries on c0bb334a. This branch removed these 57. Main's #397 removed
+ * the other 59 public entries. checkRepository on the merged tree reports
+ * an empty list, so none of these 57 remain and nothing else is listed.
  */
 import { readFileSync } from 'node:fs';
 import { join } from 'node:path';
@@ -118,7 +120,6 @@ const RESOLVED: ReadonlyArray<{ file: string; function: string }> = [
 const PUBLIC_ACTION = 'submitBugReportAction';
 const BUGS = 'src/app/(admin)/organizer/bug-reports/actions.ts';
 const RETURN_FIELDS = new Set(['success', 'id', 'error', 'reason']);
-const BASELINE_BEFORE = 116;
 
 function read(rel: string): string {
   return readFileSync(join(repoRoot, rel), 'utf8');
@@ -255,7 +256,7 @@ describe('issue 388 resolved guard entries', () => {
     const names = new Set(RESOLVED.map((entry) => `${entry.file}\0${entry.function}`));
     expect(names.size).toBe(57);
     const entries = (baselineJson as { entries: Array<{ file: string; function: string }> }).entries;
-    expect(entries).toHaveLength(BASELINE_BEFORE - RESOLVED.length);
+    expect(entries).toEqual([]);
     for (const entry of entries) {
       expect(names.has(`${entry.file}\0${entry.function}`)).toBe(false);
     }

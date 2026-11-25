@@ -346,7 +346,7 @@ describe('role matrix on /organizer', () => {
       ),
       'utf8'
     );
-    assertEveryExportGuarded(moderationActions, [/requireAdmin\s*\(/]);
+    assertEveryExportGuarded(moderationActions, [/requireEventPermission\s*\(/]);
 
     const reviewsActions = readFileSync(
       join(repoRoot, 'src/app/(admin)/organizer/reviews/actions.ts'),
@@ -473,7 +473,12 @@ describe('portal boundaries (IDOR seeds)', () => {
       ),
       'utf8'
     );
-    expect(actionsSrc).toMatch(/sponsor\.id !== es\.sponsorId/);
+    // Mutations load a non-admin sponsorship only when id and the caller's
+    // sponsorId both match, so another sponsor's row is never returned.
+    // The page still rejects with `sponsor.id !== es.sponsorId` after its read.
+    expect(actionsSrc).toMatch(
+      /where:\s*\{\s*id:\s*eventSponsorId,\s*sponsorId:\s*sponsor\.id\s*\}/
+    );
     expect(actionsSrc).toMatch(/You do not have access to this sponsorship/);
 
     const leadsSrc = readFileSync(
