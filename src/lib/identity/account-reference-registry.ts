@@ -46,6 +46,19 @@ export type AccountReferenceEntry = {
    * doesn't block on it. Required for a credential in a composite unique key.
    */
   inactiveWhen?: string;
+  /**
+   * Credential rows only: the grant row this one depends on, for a row that
+   * means something only while another model's row is active (a lead
+   * assignment needs an active rep row). `match` maps each grant field to
+   * the field of this row it must equal; the grant is inactive when its
+   * `inactiveWhen` field is non-null. With no active grant the row grants
+   * nothing; the planner leaves it on the merged-away account.
+   */
+  activeWhile?: {
+    model: string;
+    match: Record<string, string>;
+    inactiveWhen: string;
+  };
 };
 
 export type JsonFieldClass = "identity-bearing" | "no-identity";
@@ -191,7 +204,14 @@ export const ACCOUNT_REFERENCE_REGISTRY: readonly AccountReferenceEntry[] = [
   row("MediaPartnerApplication", "reviewedBy", "move", "Acting organizer Clerk id (media-partners/actions.ts sets reviewedBy to actorId). Seed data has also stored an email; planner rewrites only Clerk ids."),
   row("BoothStaffToken", "issuedByUserId", "move", "Schema comment: Clerk user id of the organizer who issued the token. The token secret itself is not a Clerk id."),
   row("Lead", "capturedByUserId", "move", "#119: Clerk user of the sponsor rep who captured the lead. Audit context only; eventSponsorId owns the lead. Attribution follows the person."),
-  row("Lead", "assignedToUserId", "credential", "#119: Clerk user of the rep the lead is currently assigned to. An assignment counts only while that user has an active EventSponsorRep row (removedAt null) for the lead's eventSponsorId. An active assignment never moves, like the rep row: moving it would assign the lead to an account that is not a rep of the sponsor, so the planner blocks and an owner reassigns by hand. An assignment with no active rep row behind it grants nothing and stays on the merged-away account as history; the planner skips it, so a removed rep's leftover leads never block a merge."),
+  {
+    ...row("Lead", "assignedToUserId", "credential", "#119: Clerk user of the rep the lead is currently assigned to. An assignment counts only while that user has an active EventSponsorRep row (removedAt null) for the lead's eventSponsorId (activeWhile). An active assignment never moves, like the rep row: moving it would assign the lead to an account that is not a rep of the sponsor, so the planner blocks and an owner reassigns by hand. An assignment with no active rep row behind it grants nothing and stays on the merged-away account as history; the planner skips it, so a removed rep's leftover leads never block a merge."),
+    activeWhile: {
+      model: "EventSponsorRep",
+      match: { clerkUserId: "assignedToUserId", eventSponsorId: "eventSponsorId" },
+      inactiveWhen: "removedAt",
+    },
+  },
   {
     ...row("EventSponsorRep", "clerkUserId", "credential", "#119: Clerk user acting for an EventSponsor (with isSponsorAdmin, access to the sponsor's leads); @@unique([eventSponsorId, clerkUserId]). An active row (removedAt null) is sponsor-rep access: moving it transfers that access, so the planner blocks and an owner re-grants by hand. A removed row (removedAt set) grants nothing and stays on the merged-away account as history; it is never moved, so it never collides with the kept account's row for the same sponsor."),
     inactiveWhen: "removedAt",
@@ -714,10 +734,46 @@ export function checkRegistryCompleteness(
         } else if (!marker.optional || marker.list) {
           problems.push(`${key} inactiveWhen ${entry.inactiveWhen} must be a nullable scalar field`);
         }
-      } else if (entry.policy === "credential" && inCompositeKey && !inSingleColumnKey) {
+      } else if (
+        entry.policy === "credential" &&
+        inCompositeKey &&
+        !inSingleColumnKey &&
+        entry.activeWhile === undefined
+      ) {
         problems.push(
           `${key} is a credential in a composite unique key but has no inactiveWhen; name the nullable field that marks an inactive row`,
         );
+      }
+      if (entry.activeWhile !== undefined) {
+        const grant = entry.activeWhile;
+        const grantModel = parsed.models.find((m) => m.name === grant.model);
+        if (entry.policy !== "credential") {
+          problems.push(`${key} sets activeWhile but policy is ${entry.policy}; only credential rows use it`);
+        } else if (!grantModel) {
+          problems.push(`${key} activeWhile model ${grant.model} does not exist`);
+        } else {
+          const pairs = Object.entries(grant.match);
+          if (pairs.length === 0) {
+            problems.push(`${key} activeWhile.match is empty`);
+          }
+          for (const [grantField, ownField] of pairs) {
+            if (!fields.has(fieldKey(grant.model, grantField))) {
+              problems.push(`${key} activeWhile.match ${grantField} is not a field of ${grant.model}`);
+            }
+            if (!fields.has(fieldKey(entry.model, ownField))) {
+              problems.push(`${key} activeWhile.match ${grantField} -> ${ownField}: ${ownField} is not a field of ${entry.model}`);
+            }
+          }
+          if (!pairs.some(([, ownField]) => ownField === entry.field)) {
+            problems.push(`${key} activeWhile.match does not use ${entry.field}`);
+          }
+          const marker = fields.get(fieldKey(grant.model, grant.inactiveWhen));
+          if (!marker) {
+            problems.push(`${key} activeWhile.inactiveWhen ${grant.inactiveWhen} is not a field of ${grant.model}`);
+          } else if (!marker.optional || marker.list) {
+            problems.push(`${key} activeWhile.inactiveWhen ${grant.inactiveWhen} must be a nullable scalar field`);
+          }
+        }
       }
       continue;
     }

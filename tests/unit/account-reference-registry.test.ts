@@ -331,15 +331,42 @@ describe("checkRegistryCompleteness", () => {
     ]);
   });
 
-  it("lets a lead assignment with no active rep row stay put instead of blocking a merge", () => {
-    // A removed rep's leftover assignments are history, like the rep row
-    // itself, so they don't block (#357 r4687942532).
+  it("records, as data, the rep row a lead assignment depends on, and checks the fields it names", () => {
+    // No merge planner exists yet, so this tests the registry contract the
+    // planner slice will read: an assignment counts only while a matching
+    // EventSponsorRep row is active, so a removed rep's leftover
+    // assignments don't block (#357 r4687942532). The planner slice must
+    // test its own behavior against this data.
     const entry = ACCOUNT_REFERENCE_REGISTRY.find(
       (candidate) => candidate.model === "Lead" && candidate.field === "assignedToUserId",
     );
-    expect(entry?.policy).toBe("credential");
-    expect(entry?.reason).toMatch(/counts only while that user has an active EventSponsorRep row \(removedAt null\)/);
-    expect(entry?.reason).toMatch(/no active rep row behind it grants nothing and stays on the merged-away account/);
+    if (!entry) throw new Error("Lead.assignedToUserId row missing");
+    expect(entry.policy).toBe("credential");
+    expect(entry.activeWhile).toEqual({
+      model: "EventSponsorRep",
+      match: { clerkUserId: "assignedToUserId", eventSponsorId: "eventSponsorId" },
+      inactiveWhen: "removedAt",
+    });
+    expect(checkRegistryCompleteness(schemaText).filter((problem) => problem.startsWith("Lead."))).toEqual([]);
+
+    const leadProblems = (activeWhile: NonNullable<AccountReferenceEntry["activeWhile"]>) =>
+      checkRegistryCompleteness(
+        schemaText,
+        ACCOUNT_REFERENCE_REGISTRY.map((candidate) => (candidate === entry ? { ...entry, activeWhile } : candidate)),
+      ).filter((problem) => problem.startsWith("Lead.assignedToUserId"));
+    const good = entry.activeWhile!;
+    expect(leadProblems({ ...good, model: "SponsorRep" })).toEqual([
+      "Lead.assignedToUserId activeWhile model SponsorRep does not exist",
+    ]);
+    expect(leadProblems({ ...good, match: { clerkUserId: "assignedToUserId", sponsorId: "eventSponsorId" } })).toEqual([
+      "Lead.assignedToUserId activeWhile.match sponsorId is not a field of EventSponsorRep",
+    ]);
+    expect(leadProblems({ ...good, match: { eventSponsorId: "eventSponsorId" } })).toEqual([
+      "Lead.assignedToUserId activeWhile.match does not use assignedToUserId",
+    ]);
+    expect(leadProblems({ ...good, inactiveWhen: "createdAt" })).toEqual([
+      "Lead.assignedToUserId activeWhile.inactiveWhen createdAt must be a nullable scalar field",
+    ]);
   });
 
   it("rejects credential for a Clerk id that is unique on its own, since that would block every merge", () => {
