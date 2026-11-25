@@ -4,10 +4,15 @@
  * SPDX-License-Identifier: AGPL-3.0-or-later
  */
 
+import { cookies } from 'next/headers';
 import { prisma } from '@/lib/db';
 import { getCurrentUser } from '@/lib/auth';
 import { assertNotBot } from '@/lib/bot-protection';
-import { buildConfirmationUrl } from '@/lib/confirmation-token';
+import {
+  buildConfirmationUrl,
+  confirmationCapabilityCookieName,
+  confirmationTokenProvesRegistration,
+} from '@/lib/confirmation-token';
 import {
   canAccessRegistrationAsOwner,
   verifyOutcomeMessage,
@@ -41,21 +46,69 @@ function validEventSlug(value: string): boolean {
   return typeof value === 'string' && value.trim().length > 0 && value.length <= 2048;
 }
 
+async function readAnonymousOwnerProof(
+  eventSlug: string,
+  registrationId: string,
+  confirmationToken?: string | null
+): Promise<boolean> {
+  if (
+    confirmationTokenProvesRegistration(
+      confirmationToken,
+      eventSlug,
+      registrationId
+    )
+  ) {
+    return true;
+  }
+  try {
+    const store = await cookies();
+    const raw = store.get(
+      confirmationCapabilityCookieName(registrationId)
+    )?.value;
+    return confirmationTokenProvesRegistration(
+      raw,
+      eventSlug,
+      registrationId
+    );
+  } catch {
+    return false;
+  }
+}
+
 async function loadOwnedRegistration(
   eventSlug: string,
-  registrationId: string
+  registrationId: string,
+  confirmationToken?: string | null
 ) {
   if (!validId(eventSlug) || !validId(registrationId)) return null;
-  // WHERE excludes other owners; the id is a capability only for null/anon_* rows.
+  // WHERE excludes other owners; the id is a capability only for null/anon_*
+  // rows. A signed-in actor may also match an anon_* row when this browser
+  // holds HMAC proof of that registration (confirmation cookie or token).
   const user = await getCurrentUser().catch(() => null);
   const actorId = user?.id?.trim() ?? '';
+  const hasAnonProof = actorId
+    ? await readAnonymousOwnerProof(
+        eventSlug,
+        registrationId,
+        confirmationToken
+      )
+    : false;
   const registration = await prisma.registration.findFirst({
     where: actorId
-      ? {
-          id: registrationId,
-          event: { slug: eventSlug },
-          clerkUserId: actorId,
-        }
+      ? hasAnonProof
+        ? {
+            id: registrationId,
+            event: { slug: eventSlug },
+            OR: [
+              { clerkUserId: actorId },
+              { clerkUserId: { startsWith: 'anon_' } },
+            ],
+          }
+        : {
+            id: registrationId,
+            event: { slug: eventSlug },
+            clerkUserId: actorId,
+          }
       : {
           id: registrationId,
           event: { slug: eventSlug },
@@ -78,10 +131,16 @@ async function loadOwnedRegistration(
   });
   if (!registration) return null;
 
+  const provenAnonymousOwnerId =
+    hasAnonProof && registration.clerkUserId?.startsWith('anon_')
+      ? registration.clerkUserId
+      : null;
+
   if (
     !canAccessRegistrationAsOwner({
       registrationClerkUserId: registration.clerkUserId,
       actorClerkUserId: user?.id ?? null,
+      provenAnonymousOwnerId,
     })
   ) {
     return null;
@@ -147,6 +206,8 @@ export async function verifyPhoneCodeAction(input: {
   eventSlug: string;
   registrationId: string;
   code: string;
+  /** HMAC confirmation token; never a bare owner id. */
+  confirmationToken?: string | null;
 }): Promise<{ outcome: VerifyOutcome; message: string; error?: string }> {
   const rl = await assertPublicActionRateLimit(
     'public:verify-phone',
@@ -158,7 +219,8 @@ export async function verifyPhoneCodeAction(input: {
 
   const owned = await loadOwnedRegistration(
     input.eventSlug,
-    input.registrationId
+    input.registrationId,
+    input.confirmationToken
   );
   if (!owned) {
     return {
@@ -184,6 +246,8 @@ export async function resendContactVerificationAction(input: {
   eventSlug: string;
   registrationId: string;
   channel: 'email' | 'phone';
+  /** HMAC confirmation token; never a bare owner id. */
+  confirmationToken?: string | null;
 }): Promise<{
   data?: {
     delivery: DeliveryStatus;
@@ -199,7 +263,8 @@ export async function resendContactVerificationAction(input: {
 
   const owned = await loadOwnedRegistration(
     input.eventSlug,
-    input.registrationId
+    input.registrationId,
+    input.confirmationToken
   );
   if (!owned) {
     return {
@@ -275,6 +340,8 @@ export async function resendContactVerificationAction(input: {
 export async function getContactVerificationStatusAction(input: {
   eventSlug: string;
   registrationId: string;
+  /** HMAC confirmation token; never a bare owner id. */
+  confirmationToken?: string | null;
 }): Promise<{
   data?: {
     email: string;
@@ -297,7 +364,8 @@ export async function getContactVerificationStatusAction(input: {
 
   const owned = await loadOwnedRegistration(
     input.eventSlug,
-    input.registrationId
+    input.registrationId,
+    input.confirmationToken
   );
   if (!owned) {
     return {

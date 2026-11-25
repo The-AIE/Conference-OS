@@ -14,6 +14,7 @@ import { readFileSync } from 'node:fs';
 import { join } from 'node:path';
 import { beforeEach, describe, expect, it, vi } from 'vitest';
 import { issueCfpReviewerInviteToken } from '../../src/lib/cfp-reviewer-invite';
+import { issueConfirmationToken } from '../../src/lib/confirmation-token';
 import { issueInviteClaimToken } from '../../src/lib/invite-lists';
 
 type RegRow = {
@@ -86,13 +87,31 @@ const RESEND_ROW: RegRow = {
   phoneVerifyExpiresAt: null,
 };
 
-const ROWS = [VICTIM, OWNED, PHONE_ROW, RESEND_ROW];
+const ANON_OWNED: RegRow = {
+  id: 'reg_anon',
+  clerkUserId: 'anon_browser_1',
+  email: 'anon@example.com',
+  phone: '+15555550177',
+  smsConsent: true,
+  emailVerifiedAt: null,
+  phoneVerifiedAt: null,
+  emailVerifyExpiresAt: null,
+  phoneVerifyExpiresAt: null,
+  internalNote: 'anon-secret-note',
+};
 
-function ownershipMode(where: RegistrationWhere): 'actor' | 'anon' | 'open' {
+const ROWS = [VICTIM, OWNED, PHONE_ROW, RESEND_ROW, ANON_OWNED];
+
+function ownershipMode(
+  where: RegistrationWhere
+): 'actor' | 'anon' | 'actor-or-anon' | 'open' {
   if (typeof where.clerkUserId === 'string' && where.clerkUserId.length > 0) {
     return 'actor';
   }
   const clauses = where.OR ?? [];
+  const actorId = clauses.find(
+    (clause) => typeof clause?.clerkUserId === 'string' && clause.clerkUserId.length > 0
+  )?.clerkUserId;
   const hasNull = clauses.some((clause) => clause?.clerkUserId === null);
   const hasAnon = clauses.some((clause) => {
     const clerkUserId = clause?.clerkUserId;
@@ -103,6 +122,7 @@ function ownershipMode(where: RegistrationWhere): 'actor' | 'anon' | 'open' {
       (clerkUserId as { startsWith?: unknown }).startsWith === 'anon_'
     );
   });
+  if (typeof actorId === 'string' && hasAnon) return 'actor-or-anon';
   if (hasNull && hasAnon) return 'anon';
   return 'open';
 }
@@ -111,11 +131,22 @@ function selectRegistration(where: RegistrationWhere | undefined): RegRow | null
   const clause = where ?? {};
   const mode = ownershipMode(clause);
   if (mode === 'open') return VICTIM;
+  const actorFromOr = (clause.OR ?? []).find(
+    (orClause) =>
+      typeof orClause?.clerkUserId === 'string' && orClause.clerkUserId.length > 0
+  )?.clerkUserId;
   return (
     ROWS.find((row) => {
       if (clause.id && row.id !== clause.id) return false;
       if (clause.event?.slug && clause.event.slug !== 'summit') return false;
       if (mode === 'actor') return row.clerkUserId === clause.clerkUserId;
+      if (mode === 'actor-or-anon') {
+        return (
+          row.clerkUserId === actorFromOr ||
+          (typeof row.clerkUserId === 'string' &&
+            row.clerkUserId.startsWith('anon_'))
+        );
+      }
       return (
         row.clerkUserId == null ||
         (typeof row.clerkUserId === 'string' && row.clerkUserId.startsWith('anon_'))
@@ -141,6 +172,7 @@ const mocks = vi.hoisted(() => {
     user: { id: string } | null;
     selectedRegistration: RegRow | null;
     lastRegistrationWhere: RegistrationWhere | null;
+    confirmCookies: Map<string, string>;
     inviteesByHash: Map<string, Record<string, unknown>>;
     reviewersById: Map<string, Record<string, unknown>>;
     tx: Record<string, unknown>;
@@ -148,6 +180,7 @@ const mocks = vi.hoisted(() => {
     user: null,
     selectedRegistration: null,
     lastRegistrationWhere: null,
+    confirmCookies: new Map(),
     inviteesByHash: new Map(),
     reviewersById: new Map(),
     tx: {},
@@ -313,9 +346,16 @@ vi.mock('@/lib/services/sponsorship', () => ({
 vi.mock('next/headers', () => ({
   headers: vi.fn(async () => new Headers()),
   cookies: vi.fn(async () => ({
-    get: vi.fn(),
-    set: vi.fn(),
-    delete: vi.fn(),
+    get: (name: string) => {
+      const value = mocks.bag.confirmCookies.get(name);
+      return value ? { name, value } : undefined;
+    },
+    set: vi.fn((name: string, value: string) => {
+      mocks.bag.confirmCookies.set(name, value);
+    }),
+    delete: vi.fn((name: string) => {
+      mocks.bag.confirmCookies.delete(name);
+    }),
   })),
 }));
 
@@ -373,6 +413,7 @@ beforeEach(() => {
   mocks.bag.user = null;
   mocks.bag.selectedRegistration = null;
   mocks.bag.lastRegistrationWhere = null;
+  mocks.bag.confirmCookies.clear();
   mocks.bag.inviteesByHash.clear();
   mocks.bag.reviewersById.clear();
   mocks.bag.tx = {};
@@ -615,6 +656,89 @@ describe('public verify and invite action allowlists', () => {
       expect(mocks.getCurrentUser).not.toHaveBeenCalled();
       expect(mocks.writes).toEqual([]);
     });
+
+    it('allows a signed-in caller who holds the confirmation token for their anonymous registration', async () => {
+      mocks.bag.user = { id: 'user_me' };
+      const token = issueConfirmationToken('reg_anon', 'summit');
+      expect(token).toBeTruthy();
+      mocks.bag.confirmCookies.set('cos_confirm_reg_anon', token!);
+
+      const result = await getContactVerificationStatusAction({
+        eventSlug: 'summit',
+        registrationId: 'reg_anon',
+      });
+
+      expect(mocks.bag.lastRegistrationWhere).toEqual({
+        id: 'reg_anon',
+        event: { slug: 'summit' },
+        OR: [
+          { clerkUserId: 'user_me' },
+          { clerkUserId: { startsWith: 'anon_' } },
+        ],
+      });
+      expect(mocks.bag.selectedRegistration?.id).toBe('reg_anon');
+      expect(result.error).toBeUndefined();
+      expect(result.data).toEqual({
+        email: 'anon@example.com',
+        phone: '+15555550177',
+        smsConsent: true,
+        emailVerified: false,
+        phoneVerified: false,
+        emailPending: true,
+        phonePending: true,
+        resendConfigured: expect.any(Boolean),
+        twilioConfigured: expect.any(Boolean),
+      });
+      expectNoSecrets(result, ['anon-secret-note', 'anon_browser_1', 'user_me']);
+      expect(mocks.writes).toEqual([]);
+    });
+  });
+
+  it('refuses a signed-in caller who supplies a bare anon owner id instead of the HMAC token', async () => {
+    mocks.bag.user = { id: 'user_me' };
+    mocks.bag.confirmCookies.set('cos_confirm_reg_anon', 'anon_browser_1');
+
+    const result = await verifyPhoneCodeAction({
+      eventSlug: 'summit',
+      registrationId: 'reg_anon',
+      code: '123456',
+      confirmationToken: 'anon_browser_1',
+    });
+
+    expect(mocks.bag.lastRegistrationWhere).toEqual({
+      id: 'reg_anon',
+      event: { slug: 'summit' },
+      clerkUserId: 'user_me',
+    });
+    expect(mocks.bag.selectedRegistration).toBeNull();
+    expect(mocks.applyPhoneVerification).not.toHaveBeenCalled();
+    expect(mocks.writes).toEqual([]);
+    expect(result.outcome).toBe('invalid');
+  });
+
+  it('refuses a different signed-in user with no anon-owner proof before any write', async () => {
+    mocks.bag.user = { id: 'user_me' };
+
+    const result = await verifyPhoneCodeAction({
+      eventSlug: 'summit',
+      registrationId: 'reg_anon',
+      code: '123456',
+    });
+
+    expect(mocks.bag.lastRegistrationWhere).toEqual({
+      id: 'reg_anon',
+      event: { slug: 'summit' },
+      clerkUserId: 'user_me',
+    });
+    expect(mocks.bag.selectedRegistration).toBeNull();
+    expect(mocks.applyPhoneVerification).not.toHaveBeenCalled();
+    expect(mocks.issueAndSendContactVerification).not.toHaveBeenCalled();
+    expect(mocks.writes).toEqual([]);
+    expect(result.outcome).toBe('invalid');
+    expect(result.error).toBe(
+      'You can only verify contact details for your own registration.'
+    );
+    expectNoSecrets(result, ['anon@example.com', 'anon_browser_1', '+15555550177']);
   });
 
   it('claimInviteRegistrationAction returns only the claim allowlist and writes the caller invitee', async () => {

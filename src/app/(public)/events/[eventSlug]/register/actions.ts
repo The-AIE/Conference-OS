@@ -600,6 +600,30 @@ export async function createRegistration(
         ? issueConfirmationToken(registration.id, eventSlugRow.slug)
         : null;
 
+    if (confirmationToken) {
+      try {
+        const { cookies } = await import('next/headers');
+        const {
+          confirmationCapabilityCookieName,
+          CONFIRMATION_TOKEN_TTL_MS,
+        } = await import('@/lib/confirmation-token');
+        const store = await cookies();
+        store.set(
+          confirmationCapabilityCookieName(registration.id),
+          confirmationToken,
+          {
+            httpOnly: true,
+            secure: process.env.NODE_ENV === 'production',
+            sameSite: 'lax',
+            path: '/',
+            maxAge: Math.floor(CONFIRMATION_TOKEN_TTL_MS / 1000),
+          }
+        );
+      } catch {
+        // cookies() throws outside a request; tests may omit set().
+      }
+    }
+
     return {
       data: {
         id: registration.id,

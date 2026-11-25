@@ -6,6 +6,7 @@ import { describe, expect, it } from 'vitest';
 import {
   CONFIRMATION_TOKEN_TTL_MS,
   buildConfirmationUrl,
+  confirmationTokenProvesRegistration,
   issueConfirmationToken,
   verifyConfirmationToken,
 } from '@/lib/confirmation-token';
@@ -46,6 +47,22 @@ describe('confirmation capability token', () => {
     const [body] = token.split('.');
     const tampered = `${body}.not-a-valid-sig`;
     expect(verifyConfirmationToken(tampered, 'event-a', NOW, ENV)).toBeNull();
+  });
+
+  it('confirmationTokenProvesRegistration accepts only a matching HMAC token', () => {
+    const token = issueConfirmationToken('reg_1', 'example-conf', NOW, undefined, ENV);
+    expect(
+      confirmationTokenProvesRegistration(token, 'example-conf', 'reg_1', NOW, ENV)
+    ).toBe(true);
+    expect(
+      confirmationTokenProvesRegistration(token, 'example-conf', 'reg_other', NOW, ENV)
+    ).toBe(false);
+    expect(
+      confirmationTokenProvesRegistration('anon_abc123', 'example-conf', 'reg_1', NOW, ENV)
+    ).toBe(false);
+    expect(
+      confirmationTokenProvesRegistration(null, 'example-conf', 'reg_1', NOW, ENV)
+    ).toBe(false);
   });
 
   it('buildConfirmationUrl uses token query param, never bare registrationId', () => {

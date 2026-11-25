@@ -75,6 +75,7 @@ const VALID_FORM = {
   email: CALLER_EMAIL,
   phone: '+15551234567',
   organization: 'Acme Corp',
+  homeState: 'NC',
   category: 'STUDENT' as const,
   careerSituation: 'A'.repeat(50),
   whyAttending: 'B'.repeat(50),
