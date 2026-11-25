@@ -1,0 +1,395 @@
+/**
+ * Copyright (c) 2026 Mark R. Hinkle
+ * SPDX-License-Identifier: AGPL-3.0-or-later
+ */
+
+import 'server-only';
+
+import { lstatSync, readFileSync, readdirSync, realpathSync, statSync } from 'node:fs';
+import { isAbsolute, relative, resolve, sep } from 'node:path';
+
+import {
+  CONTENT_PACK_ASSET_CSP,
+  CONTENT_PACK_ASSET_PREFIX,
+  CONTENT_PACK_DIR_ENV,
+  CONTENT_PACK_GIT_URL_ENV,
+  MAX_CONTENT_PACK_ASSET_BYTES,
+  MAX_CONTENT_PACK_DEPTH,
+  MAX_CONTENT_PACK_ENTRIES,
+  MAX_HOMEPAGE_PACK_BYTES,
+  MAX_PACK_JSON_BYTES,
+  MAX_PROSPECTUS_BYTES,
+  MAX_SITE_CHROME_PACK_BYTES,
+  ContentPackError,
+  assetContentType,
+  isForbiddenBasename,
+  isSafeRelative,
+  neutralContentPack,
+  parseHomepageDocument,
+  parseJsonText,
+  parsePackManifest,
+  parseProspectusDocument,
+  type ContentPack,
+  type ContentPackManifest,
+  type ProspectusDocument,
+} from '@/lib/content-pack';
+import { parseSiteChromeJson, type SiteChromeConfig } from '@/lib/site-chrome-config';
+
+/**
+ * `CONTENT_PACK_DIR` is the install content directory. Unset means neutral
+ * defaults: no prospectus documents, no homepage file, no site chrome from
+ * a pack. A set path that is missing, unreadable, or not a valid pack
+ * throws. It does not fall back to the neutral pack.
+ *
+ * `CONTENT_PACK_GIT_URL` is refused. Checking out a pinned commit is an
+ * owner deploy step. This process does not fetch a private repository.
+ */
+
+export type ContentPackLoadDeps = {
+  env?: NodeJS.ProcessEnv;
+  cwd?: string;
+  /** Text read of a pack file. Defaults to UTF-8 `readFileSync`. */
+  readText?: (path: string) => string;
+};
+
+export type ContentPackAsset = {
+  body: Buffer;
+  headers: Record<string, string>;
+};
+
+type PackFile = { rel: string; real: string; size: number };
+
+type LoadedPack = {
+  pack: ContentPack;
+  root: string | null;
+  files: Map<string, PackFile>;
+};
+
+function errorCode(error: unknown): string {
+  if (error && typeof error === 'object' && 'code' in error) return String((error as { code: unknown }).code);
+  return '';
+}
+
+function inside(root: string, abs: string): boolean {
+  const resolved = resolve(abs);
+  return resolved === root || resolved.startsWith(root + sep);
+}
+
+function filesystemPath(raw: string, cwd: string): string {
+  if (raw.includes('\0') || /^[a-z][a-z0-9+.-]*:/i.test(raw)) {
+    throw new ContentPackError('invalid', `${CONTENT_PACK_DIR_ENV} must be a filesystem path`);
+  }
+  return isAbsolute(raw) ? raw : resolve(cwd, raw);
+}
+
+function readBounded(real: string, max: number, label: string, readText: (path: string) => string): string {
+  let size = 0;
+  try {
+    size = statSync(real).size;
+  } catch {
+    throw new ContentPackError('unreadable', `${label} cannot be read`);
+  }
+  if (size > max) throw new ContentPackError('invalid', `${label} is too large`);
+  let text: string;
+  try {
+    text = readText(real);
+  } catch {
+    throw new ContentPackError('unreadable', `${label} cannot be read`);
+  }
+  if (typeof text !== 'string') throw new ContentPackError('unreadable', `${label} cannot be read`);
+  if (Buffer.byteLength(text) > max) throw new ContentPackError('invalid', `${label} is too large`);
+  return text;
+}
+
+function walk(root: string): Map<string, PackFile> {
+  const files = new Map<string, PackFile>();
+  const stack = [root];
+  let seen = 0;
+  while (stack.length > 0) {
+    const dir = stack.pop();
+    if (!dir) break;
+    let entries;
+    try {
+      entries = readdirSync(dir, { withFileTypes: true });
+    } catch {
+      throw new ContentPackError('unreadable', `${CONTENT_PACK_DIR_ENV} directory cannot be read`);
+    }
+    for (const entry of entries) {
+      seen += 1;
+      if (seen > MAX_CONTENT_PACK_ENTRIES) {
+        throw new ContentPackError('invalid', 'content pack has too many files');
+      }
+      const abs = resolve(dir, entry.name);
+      const rel = relative(root, abs).split(sep).join('/');
+      if (rel === '.git' || rel.startsWith('.git/')) continue;
+      if (rel.split('/').length > MAX_CONTENT_PACK_DEPTH) {
+        throw new ContentPackError('invalid', `content pack path is too deep (${rel})`);
+      }
+      if (isForbiddenBasename(entry.name)) {
+        throw new ContentPackError(
+          'forbidden',
+          `${rel}: content pack cannot override security headers or auth config`,
+        );
+      }
+      if (entry.isSymbolicLink()) {
+        let real: string;
+        try {
+          real = realpathSync(abs);
+        } catch {
+          throw new ContentPackError('unreadable', `content pack symlink cannot be read (${rel})`);
+        }
+        if (!inside(root, real)) {
+          throw new ContentPackError('escape', `content pack path escapes the pack directory (${rel})`);
+        }
+        let linked;
+        try {
+          linked = statSync(real);
+        } catch {
+          throw new ContentPackError('unreadable', `content pack symlink cannot be read (${rel})`);
+        }
+        if (linked.isDirectory()) {
+          throw new ContentPackError('escape', `content pack symlink directory is not allowed (${rel})`);
+        }
+        if (!linked.isFile()) {
+          throw new ContentPackError('invalid', `content pack path is not a file (${rel})`);
+        }
+        files.set(rel, { rel, real, size: linked.size });
+        continue;
+      }
+      if (entry.isDirectory()) {
+        stack.push(abs);
+        continue;
+      }
+      if (!entry.isFile()) {
+        throw new ContentPackError('invalid', `content pack path is not a file (${rel})`);
+      }
+      let real: string;
+      let size: number;
+      try {
+        real = realpathSync(abs);
+        size = statSync(real).size;
+      } catch {
+        throw new ContentPackError('unreadable', `content pack file cannot be read (${rel})`);
+      }
+      if (!inside(root, real)) {
+        throw new ContentPackError('escape', `content pack path escapes the pack directory (${rel})`);
+      }
+      files.set(rel, { rel, real, size });
+    }
+  }
+  return files;
+}
+
+function optionalMeta(rel: string, files: Map<string, PackFile>, expected: Set<string>): void {
+  if (files.has(rel)) expected.add(rel);
+}
+
+function assertAssetFile(file: PackFile): void {
+  if (file.size > MAX_CONTENT_PACK_ASSET_BYTES) {
+    throw new ContentPackError('invalid', `content pack asset is too large (${file.rel})`);
+  }
+  if (assetContentType(file.rel) === null || assetContentType(file.real) === null) {
+    throw new ContentPackError('invalid', `content pack asset type is not served (${file.rel})`);
+  }
+}
+
+function heroAssets(doc: ProspectusDocument, assetRoot: string | null, files: Map<string, PackFile>): void {
+  if (!doc.hero || !doc.hero.src.startsWith(`${CONTENT_PACK_ASSET_PREFIX}/`)) return;
+  if (!assetRoot) {
+    throw new ContentPackError('invalid', 'prospectus hero asset requires an assets directory');
+  }
+  const rel = `${assetRoot}/${doc.hero.src.slice(CONTENT_PACK_ASSET_PREFIX.length + 1)}`;
+  if (!files.has(rel)) {
+    throw new ContentPackError('missing', `prospectus hero asset is missing (${rel})`);
+  }
+}
+
+function load(deps: ContentPackLoadDeps): LoadedPack {
+  const env = deps.env ?? process.env;
+  const gitUrl = env[CONTENT_PACK_GIT_URL_ENV];
+  if (typeof gitUrl === 'string' && gitUrl.trim().length > 0) {
+    throw new ContentPackError(
+      'invalid',
+      `${CONTENT_PACK_GIT_URL_ENV} is not a content-pack loader. Check out a pinned commit into ${CONTENT_PACK_DIR_ENV}. This build does not fetch a private repository.`,
+    );
+  }
+  const raw = env[CONTENT_PACK_DIR_ENV];
+  if (typeof raw !== 'string' || raw.trim().length === 0) {
+    return { pack: neutralContentPack(), root: null, files: new Map() };
+  }
+  const cwd = deps.cwd ?? process.cwd();
+  const configured = filesystemPath(raw.trim(), cwd);
+  let rootStat;
+  try {
+    rootStat = lstatSync(configured);
+  } catch (error) {
+    if (errorCode(error) === 'ENOENT') {
+      throw new ContentPackError('missing', `${CONTENT_PACK_DIR_ENV} is missing (${configured})`);
+    }
+    throw new ContentPackError('unreadable', `${CONTENT_PACK_DIR_ENV} cannot be read (${configured})`);
+  }
+  let root: string;
+  try {
+    root = realpathSync(configured);
+  } catch {
+    throw new ContentPackError('unreadable', `${CONTENT_PACK_DIR_ENV} cannot be read (${configured})`);
+  }
+  let rootIsDir = false;
+  try {
+    rootIsDir = statSync(root).isDirectory();
+  } catch {
+    throw new ContentPackError('unreadable', `${CONTENT_PACK_DIR_ENV} cannot be read (${configured})`);
+  }
+  if (!rootIsDir || (!rootStat.isDirectory() && !rootStat.isSymbolicLink())) {
+    throw new ContentPackError('not-directory', `${CONTENT_PACK_DIR_ENV} is not a directory (${configured})`);
+  }
+  const files = walk(root);
+  const readText = deps.readText ?? ((file: string) => readFileSync(file, 'utf8'));
+  const packFile = files.get('pack.json');
+  if (!packFile) throw new ContentPackError('missing', 'content pack pack.json is missing');
+  const manifest = parsePackManifest(
+    parseJsonText(readBounded(packFile.real, MAX_PACK_JSON_BYTES, 'pack.json', readText), 'pack.json'),
+  );
+  const siteChrome = readSiteChrome(manifest, files, readText);
+  const homepage = readHomepage(manifest, files, readText);
+  const prospectuses: Record<string, ProspectusDocument> = {};
+  for (const [slug, rel] of Object.entries(manifest.prospectus)) {
+    const file = files.get(rel);
+    if (!file) throw new ContentPackError('missing', `content pack prospectus is missing (${rel})`);
+    const doc = parseProspectusDocument(
+      parseJsonText(readBounded(file.real, MAX_PROSPECTUS_BYTES, rel, readText), rel),
+      slug,
+    );
+    heroAssets(doc, manifest.assets, files);
+    prospectuses[slug] = doc;
+  }
+  assertExpectedFiles(root, manifest, files);
+  return {
+    pack: {
+      configured: true,
+      id: manifest.id,
+      siteChrome,
+      homepage,
+      prospectuses,
+      assets: manifest.assets,
+    },
+    root,
+    files,
+  };
+}
+
+function readSiteChrome(
+  manifest: ContentPackManifest,
+  files: Map<string, PackFile>,
+  readText: (path: string) => string,
+): SiteChromeConfig | null {
+  if (!manifest.siteChrome) return null;
+  const file = files.get(manifest.siteChrome);
+  if (!file) throw new ContentPackError('missing', `content pack site chrome is missing (${manifest.siteChrome})`);
+  const text = readBounded(file.real, MAX_SITE_CHROME_PACK_BYTES, manifest.siteChrome, readText);
+  parseJsonText(text, manifest.siteChrome);
+  try {
+    return parseSiteChromeJson(text);
+  } catch (error) {
+    const message = error instanceof Error ? error.message : 'invalid site chrome';
+    throw new ContentPackError('invalid', `site chrome: ${message}`);
+  }
+}
+
+function readHomepage(
+  manifest: ContentPackManifest,
+  files: Map<string, PackFile>,
+  readText: (path: string) => string,
+): ContentPack['homepage'] {
+  if (!manifest.homepage) return null;
+  const file = files.get(manifest.homepage);
+  if (!file) throw new ContentPackError('missing', `content pack homepage is missing (${manifest.homepage})`);
+  return parseHomepageDocument(
+    parseJsonText(readBounded(file.real, MAX_HOMEPAGE_PACK_BYTES, manifest.homepage, readText), manifest.homepage),
+  );
+}
+
+function assertExpectedFiles(root: string, manifest: ContentPackManifest, files: Map<string, PackFile>): void {
+  const expected = new Set<string>(['pack.json']);
+  optionalMeta('README.md', files, expected);
+  optionalMeta('.gitignore', files, expected);
+  if (manifest.siteChrome) expected.add(manifest.siteChrome);
+  if (manifest.homepage) expected.add(manifest.homepage);
+  for (const rel of Object.values(manifest.prospectus)) expected.add(rel);
+  if (manifest.assets) {
+    const assetsPath = resolve(root, manifest.assets);
+    let assetsIsDir = false;
+    try {
+      assetsIsDir = statSync(assetsPath).isDirectory() && inside(root, realpathSync(assetsPath));
+    } catch {
+      assetsIsDir = false;
+    }
+    if (!assetsIsDir) {
+      throw new ContentPackError('missing', `content pack assets directory is missing (${manifest.assets})`);
+    }
+    const prefix = `${manifest.assets}/`;
+    for (const file of files.values()) {
+      if (file.rel.startsWith(prefix)) {
+        assertAssetFile(file);
+        expected.add(file.rel);
+      }
+    }
+  }
+  for (const file of files.values()) {
+    // Directories are not recorded. Only files under docs/ are unparsed
+    // install notes. A file whose relative path is exactly `docs` is unexpected.
+    if (file.rel.startsWith('docs/')) continue;
+    if (!expected.has(file.rel)) {
+      throw new ContentPackError('invalid', `unexpected content pack file (${file.rel})`);
+    }
+    if (!isSafeRelative(file.rel) && file.rel !== 'pack.json' && file.rel !== 'README.md' && file.rel !== '.gitignore') {
+      throw new ContentPackError('escape', `content pack path escapes the pack directory (${file.rel})`);
+    }
+  }
+}
+
+export function loadContentPack(deps: ContentPackLoadDeps = {}): ContentPack {
+  return load(deps).pack;
+}
+
+export function assertContentPackLoads(deps: ContentPackLoadDeps = {}): void {
+  loadContentPack(deps);
+}
+
+export function readContentPackAsset(
+  segments: readonly string[],
+  deps: ContentPackLoadDeps = {},
+): ContentPackAsset | null {
+  const loaded = load(deps);
+  if (!loaded.pack.configured || !loaded.pack.assets || !loaded.root) return null;
+  if (!Array.isArray(segments) || segments.length < 1 || segments.length > MAX_CONTENT_PACK_DEPTH) return null;
+  for (const segment of segments) {
+    if (typeof segment !== 'string' || segment.length === 0 || segment === '.' || segment === '..') return null;
+    if (segment.includes('/') || segment.includes('\\') || segment.includes('\0')) return null;
+  }
+  const rel = `${loaded.pack.assets}/${segments.join('/')}`;
+  const file = loaded.files.get(rel);
+  if (!file || !inside(loaded.root, file.real)) return null;
+  const contentType = assetContentType(file.rel);
+  const realType = assetContentType(file.real);
+  if (!contentType || contentType !== realType) return null;
+  let body: Buffer;
+  try {
+    body = readFileSync(file.real);
+  } catch {
+    throw new ContentPackError('unreadable', `content pack asset cannot be read (${rel})`);
+  }
+  if (body.length > MAX_CONTENT_PACK_ASSET_BYTES) {
+    throw new ContentPackError('invalid', `content pack asset is too large (${rel})`);
+  }
+  return {
+    body,
+    headers: {
+      'Content-Type': contentType,
+      'Content-Security-Policy': CONTENT_PACK_ASSET_CSP,
+      'X-Content-Type-Options': 'nosniff',
+      'X-Frame-Options': 'DENY',
+      'Cache-Control': 'public, max-age=3600',
+    },
+  };
+}

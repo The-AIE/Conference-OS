@@ -1,0 +1,533 @@
+/**
+ * Copyright (c) 2026 Mark R. Hinkle
+ * SPDX-License-Identifier: AGPL-3.0-or-later
+ */
+
+import { cpSync, mkdirSync, mkdtempSync, readFileSync, rmSync, symlinkSync, writeFileSync } from 'node:fs';
+import { tmpdir } from 'node:os';
+import { join } from 'node:path';
+import { afterEach, describe, expect, it } from 'vitest';
+import { PERMISSION_MATRIX } from '@/lib/authz';
+import {
+  CONTENT_PACK_ASSET_CSP,
+  CONTENT_PACK_GIT_URL_ENV,
+  ContentPackError,
+  MAX_CONTENT_PACK_NODES,
+  MAX_PACK_JSON_BYTES,
+  escapeHtml,
+  neutralContentPack,
+} from '@/lib/content-pack';
+import { loadContentPack, readContentPackAsset } from '@/lib/content-pack-load';
+import { isProtectedRouteFallback, PROTECTED_ROUTE_PATTERNS } from '@/lib/middleware/routes';
+import { buildSecurityHeaders } from '@/lib/security-headers';
+import { loadSiteChrome } from '@/lib/site-chrome-load';
+import { GET as getPackAsset } from '@/app/content-pack/[...path]/route';
+import { register } from '../../instrumentation';
+
+const EXAMPLE = join(process.cwd(), 'config/examples/content-pack');
+const RESIDUE = /allthingsai|all things ai|all-things-ai|\batai\b|\batai_\b/i;
+
+function env(values: Record<string, string | undefined>): NodeJS.ProcessEnv {
+  return values as NodeJS.ProcessEnv;
+}
+
+function copyExample(): string {
+  const dir = mkdtempSync(join(tmpdir(), 'content-pack-'));
+  cpSync(EXAMPLE, dir, { recursive: true });
+  return dir;
+}
+
+function writeJson(file: string, value: unknown) {
+  writeFileSync(file, JSON.stringify(value));
+}
+
+describe('content pack loader', () => {
+  const cleanups: string[] = [];
+  afterEach(() => {
+    for (const dir of cleanups.splice(0)) rmSync(dir, { recursive: true, force: true });
+  });
+
+  function tempPack(): string {
+    const dir = copyExample();
+    cleanups.push(dir);
+    return dir;
+  }
+
+  it('uses a fresh neutral pack when CONTENT_PACK_DIR is unset or blank', () => {
+    for (const values of [{}, { CONTENT_PACK_DIR: '' }, { CONTENT_PACK_DIR: '   ' }, { CONTENT_PACK_GIT_URL: '  ', CONTENT_PACK_DIR: '' }]) {
+      const pack = loadContentPack({ env: env(values) });
+      expect(pack.configured).toBe(false);
+      expect(pack.id).toBeNull();
+      expect(pack.siteChrome).toBeNull();
+      expect(pack.homepage).toBeNull();
+      expect(pack.prospectuses).toEqual({});
+      expect(pack.assets).toBeNull();
+    }
+    const first = neutralContentPack();
+    first.prospectuses = { mutated: {} as never };
+    expect(neutralContentPack().prospectuses).toEqual({});
+  });
+
+  it('refuses a git URL instead of fetching or ignoring it', () => {
+    expect(() =>
+      loadContentPack({
+        env: env({ CONTENT_PACK_GIT_URL: 'https://example.com/pack.git', CONTENT_PACK_DIR: EXAMPLE }),
+      }),
+    ).toThrow(ContentPackError);
+    try {
+      loadContentPack({ env: env({ [CONTENT_PACK_GIT_URL_ENV]: 'https://example.com/pack.git' }) });
+      expect.fail('git url should throw');
+    } catch (error) {
+      expect(error).toBeInstanceOf(ContentPackError);
+      expect((error as ContentPackError).code).toBe('invalid');
+      expect((error as ContentPackError).message).toMatch(/does not fetch a private repository/);
+    }
+  });
+
+  it('fails closed when the directory is missing, not a directory, or a URL', () => {
+    const missing = join(tmpdir(), 'content-pack-missing-dir');
+    try {
+      loadContentPack({ env: env({ CONTENT_PACK_DIR: missing }) });
+      expect.fail('missing directory should throw');
+    } catch (error) {
+      expect((error as ContentPackError).code).toBe('missing');
+      expect((error as ContentPackError).message).toMatch(/is missing/);
+    }
+    try {
+      loadContentPack({ env: env({ CONTENT_PACK_DIR: join(EXAMPLE, 'pack.json') }) });
+      expect.fail('file path should throw');
+    } catch (error) {
+      expect((error as ContentPackError).code).toBe('not-directory');
+    }
+    try {
+      loadContentPack({ env: env({ CONTENT_PACK_DIR: 'https://example.com/pack' }) });
+      expect.fail('url should throw');
+    } catch (error) {
+      expect((error as ContentPackError).code).toBe('invalid');
+      expect((error as ContentPackError).message).toMatch(/filesystem path/);
+    }
+  });
+
+  it('fails closed on malformed JSON and does not return the neutral pack', () => {
+    const dir = tempPack();
+    writeFileSync(join(dir, 'pack.json'), '{');
+    try {
+      loadContentPack({ env: env({ CONTENT_PACK_DIR: dir }) });
+      expect.fail('malformed pack should throw');
+    } catch (error) {
+      expect(error).toBeInstanceOf(ContentPackError);
+      expect((error as ContentPackError).code).toBe('malformed');
+      expect((error as ContentPackError).message).toMatch(/not valid JSON/);
+    }
+    writeFileSync(join(dir, 'pack.json'), '   ');
+    try {
+      loadContentPack({ env: env({ CONTENT_PACK_DIR: dir }) });
+      expect.fail('empty pack should throw');
+    } catch (error) {
+      expect((error as ContentPackError).code).toBe('malformed');
+      expect((error as ContentPackError).message).toMatch(/empty/);
+    }
+  });
+
+  it('does not read a pack.json that is over the size cap', () => {
+    const dir = mkdtempSync(join(tmpdir(), 'content-pack-big-'));
+    cleanups.push(dir);
+    writeFileSync(join(dir, 'pack.json'), Buffer.alloc(MAX_PACK_JSON_BYTES + 1, 0x61));
+    let read = false;
+    try {
+      loadContentPack({
+        env: env({ CONTENT_PACK_DIR: dir }),
+        readText: () => {
+          read = true;
+          return '{}';
+        },
+      });
+      expect.fail('oversize pack should throw');
+    } catch (error) {
+      expect((error as ContentPackError).message).toMatch(/too large/);
+    }
+    expect(read).toBe(false);
+  });
+
+  it('fails closed when a pack file cannot be read', () => {
+    try {
+      loadContentPack({
+        env: env({ CONTENT_PACK_DIR: EXAMPLE }),
+        readText: () => {
+          const error = new Error('denied') as NodeJS.ErrnoException;
+          error.code = 'EACCES';
+          throw error;
+        },
+      });
+      expect.fail('unreadable pack should throw');
+    } catch (error) {
+      expect((error as ContentPackError).code).toBe('unreadable');
+      expect((error as ContentPackError).message).toMatch(/cannot be read/);
+    }
+  });
+
+  it('rejects too many fields before it reports an unknown field', () => {
+    const dir = tempPack();
+    const value: Record<string, unknown> = { schemaVersion: 1, id: 'example-install' };
+    for (let index = 0; index < MAX_CONTENT_PACK_NODES + 1; index += 1) value[`k${index}`] = 1;
+    writeJson(join(dir, 'pack.json'), value);
+    try {
+      loadContentPack({ env: env({ CONTENT_PACK_DIR: dir }) });
+      expect.fail('huge manifest should throw');
+    } catch (error) {
+      expect((error as ContentPackError).message).toMatch(/too many fields/);
+      expect((error as ContentPackError).message).not.toMatch(/unknown field/);
+    }
+  });
+
+  it('loads the example pack and drops homepage fields the section parser does not own', () => {
+    const raw = readFileSync(join(EXAMPLE, 'config/homepage.json'), 'utf8');
+    expect(raw).toContain('motto');
+    const pack = loadContentPack({ env: env({ CONTENT_PACK_DIR: EXAMPLE }) });
+    expect(Object.keys(pack).sort()).toEqual(['assets', 'configured', 'homepage', 'id', 'prospectuses', 'siteChrome']);
+    expect(pack.configured).toBe(true);
+    expect(pack.id).toBe('example-install');
+    expect(pack.assets).toBe('assets');
+    expect(pack.siteChrome?.header.homeAriaLabel).toBe('Example install home');
+    expect(pack.homepage?.sections[0]).toMatchObject({
+      key: 'tickets',
+      type: 'TICKETS',
+      isVisible: true,
+      config: { publishFloorPrice: true, publishOnSaleDate: false },
+    });
+    expect(JSON.stringify(pack.homepage)).not.toContain('motto');
+    expect(pack.homepage?.sections[1]?.type).toBe('PHOTO_COLLAGE');
+    expect(pack.prospectuses['northwind-summit']?.title).toBe('Northwind Summit sponsorships');
+    expect(JSON.stringify(pack)).not.toMatch(RESIDUE);
+  });
+
+  it('rejects a forbidden override key at the top level and nested inside accepted content', () => {
+    const top = tempPack();
+    const manifest = JSON.parse(readFileSync(join(top, 'pack.json'), 'utf8')) as Record<string, unknown>;
+    manifest.auth = { role: 'admin' };
+    writeJson(join(top, 'pack.json'), manifest);
+    try {
+      loadContentPack({ env: env({ CONTENT_PACK_DIR: top }) });
+      expect.fail('top-level auth should throw');
+    } catch (error) {
+      expect((error as ContentPackError).code).toBe('forbidden');
+      expect((error as ContentPackError).message).toMatch(/cannot override security headers or auth config/);
+    }
+
+    const nested = tempPack();
+    const homepage = JSON.parse(readFileSync(join(nested, 'config/homepage.json'), 'utf8')) as {
+      sections: { config: Record<string, unknown> }[];
+    };
+    homepage.sections[0].config.note = { Auth: true };
+    writeJson(join(nested, 'config/homepage.json'), homepage);
+    try {
+      loadContentPack({ env: env({ CONTENT_PACK_DIR: nested }) });
+      expect.fail('nested Auth key should throw');
+    } catch (error) {
+      expect((error as ContentPackError).code).toBe('forbidden');
+      expect((error as ContentPackError).message).toMatch(/cannot override security headers or auth config/);
+    }
+  });
+
+  it('rejects a forbidden filename even when the case does not match and even under docs/', () => {
+    for (const name of ['docs/security-headers.json', 'Auth.json', '.env']) {
+      const dir = tempPack();
+      const file = join(dir, name);
+      mkdirSync(join(file, '..'), { recursive: true });
+      writeFileSync(file, '{}\n');
+      let thrown: unknown;
+      try {
+        loadContentPack({ env: env({ CONTENT_PACK_DIR: dir }) });
+      } catch (error) {
+        thrown = error;
+      }
+      expect(thrown, name).toBeInstanceOf(ContentPackError);
+      expect((thrown as ContentPackError).code).toBe('forbidden');
+      expect((thrown as ContentPackError).message).toMatch(/cannot override security headers or auth config/);
+    }
+  });
+
+  it('does not parse docs and does not let them change security headers or auth config', () => {
+    const dir = tempPack();
+    writeFileSync(join(dir, 'docs/broken.json'), '{');
+    const note = readFileSync(join(dir, 'docs/ops-note.json'), 'utf8');
+    expect(note).toContain('ALLOWALL');
+    const previousDir = process.env.CONTENT_PACK_DIR;
+    process.env.CONTENT_PACK_DIR = dir;
+    try {
+      const headersBefore = buildSecurityHeaders();
+      const routesBefore = [...PROTECTED_ROUTE_PATTERNS];
+      const matrixBefore = PERMISSION_MATRIX;
+      const clerkBefore = process.env.CLERK_SECRET_KEY;
+      const pack = loadContentPack({ env: env({ CONTENT_PACK_DIR: dir }) });
+      expect(pack.id).toBe('example-install');
+      expect(pack.prospectuses['northwind-summit']?.lede).toContain('X-Frame-Options');
+      expect(buildSecurityHeaders()).toEqual(headersBefore);
+      expect(buildSecurityHeaders().find((header) => header.key === 'X-Frame-Options')?.value).toBe('DENY');
+      expect(JSON.stringify(buildSecurityHeaders())).not.toContain('ALLOWALL');
+      expect([...PROTECTED_ROUTE_PATTERNS]).toEqual(routesBefore);
+      expect(PROTECTED_ROUTE_PATTERNS).toContain('/organizer');
+      expect(isProtectedRouteFallback('/organizer')).toBe(true);
+      expect(isProtectedRouteFallback('/events/northwind-summit/sponsors/prospectus')).toBe(false);
+      expect(isProtectedRouteFallback('/content-pack/mark.svg')).toBe(false);
+      expect(PERMISSION_MATRIX.attendee).toEqual(['attendee:home']);
+      expect(PERMISSION_MATRIX).toBe(matrixBefore);
+      expect(process.env.CLERK_SECRET_KEY).toBe(clerkBefore);
+    } finally {
+      if (previousDir === undefined) delete process.env.CONTENT_PACK_DIR;
+      else process.env.CONTENT_PACK_DIR = previousDir;
+    }
+  });
+
+  it('rejects a symlink that leaves the pack and a symlink directory', () => {
+    const dir = tempPack();
+    const outside = mkdtempSync(join(tmpdir(), 'content-pack-outside-'));
+    cleanups.push(outside);
+    writeFileSync(join(outside, 'secret.txt'), 'OUTSIDE-SENTINEL');
+    symlinkSync(join(outside, 'secret.txt'), join(dir, 'assets/leak.svg'));
+    try {
+      loadContentPack({ env: env({ CONTENT_PACK_DIR: dir }) });
+      expect.fail('escaping symlink should throw');
+    } catch (error) {
+      expect((error as ContentPackError).code).toBe('escape');
+      expect((error as ContentPackError).message).toMatch(/escapes the pack directory/);
+    }
+
+    const linked = tempPack();
+    symlinkSync(join(linked, 'docs'), join(linked, 'assets/linked'));
+    try {
+      loadContentPack({ env: env({ CONTENT_PACK_DIR: linked }) });
+      expect.fail('symlink directory should throw');
+    } catch (error) {
+      expect((error as ContentPackError).code).toBe('escape');
+      expect((error as ContentPackError).message).toMatch(/symlink directory is not allowed/);
+    }
+  });
+
+  it('rejects an asset type that is not served, an unexpected file, and a bad schema version', () => {
+    const jsPack = tempPack();
+    writeFileSync(join(jsPack, 'assets/evil.js'), 'alert(1)\n');
+    try {
+      loadContentPack({ env: env({ CONTENT_PACK_DIR: jsPack }) });
+      expect.fail('javascript asset should throw');
+    } catch (error) {
+      expect((error as ContentPackError).message).toMatch(/asset type is not served/);
+    }
+
+    const extra = tempPack();
+    writeFileSync(join(extra, 'notes.txt'), 'hello\n');
+    try {
+      loadContentPack({ env: env({ CONTENT_PACK_DIR: extra }) });
+      expect.fail('unexpected file should throw');
+    } catch (error) {
+      expect((error as ContentPackError).message).toMatch(/unexpected content pack file \(notes.txt\)/);
+    }
+
+    const docsFile = tempPack();
+    rmSync(join(docsFile, 'docs'), { recursive: true, force: true });
+    writeFileSync(join(docsFile, 'docs'), 'not a directory\n');
+    try {
+      loadContentPack({ env: env({ CONTENT_PACK_DIR: docsFile }) });
+      expect.fail('a file named docs should throw');
+    } catch (error) {
+      expect((error as ContentPackError).message).toMatch(/unexpected content pack file \(docs\)/);
+    }
+
+    const version = tempPack();
+    const manifest = JSON.parse(readFileSync(join(version, 'pack.json'), 'utf8')) as Record<string, unknown>;
+    manifest.schemaVersion = '1';
+    writeJson(join(version, 'pack.json'), manifest);
+    try {
+      loadContentPack({ env: env({ CONTENT_PACK_DIR: version }) });
+      expect.fail('string schemaVersion should throw');
+    } catch (error) {
+      expect((error as ContentPackError).message).toMatch(/schemaVersion must be 1/);
+    }
+  });
+
+  it('rejects an invalid homepage section and an unknown prospectus field', () => {
+    const tickets = tempPack();
+    writeJson(join(tickets, 'config/homepage.json'), {
+      version: 1,
+      sections: [{ key: 'tickets', type: 'TICKETS', isVisible: true, config: {} }],
+    });
+    try {
+      loadContentPack({ env: env({ CONTENT_PACK_DIR: tickets }) });
+      expect.fail('empty tickets config should throw');
+    } catch (error) {
+      expect((error as ContentPackError).code).toBe('malformed');
+      expect((error as ContentPackError).message).toMatch(/homepage section config is not valid/);
+    }
+
+    const kind = tempPack();
+    writeJson(join(kind, 'config/homepage.json'), {
+      version: 1,
+      sections: [{ key: 'custom', type: 'NOT_A_SECTION', isVisible: true, config: {} }],
+    });
+    try {
+      loadContentPack({ env: env({ CONTENT_PACK_DIR: kind }) });
+      expect.fail('unknown section type should throw');
+    } catch (error) {
+      expect((error as ContentPackError).message).toMatch(/unknown homepage section/);
+    }
+
+    const priced = tempPack();
+    const prospectus = JSON.parse(readFileSync(join(priced, 'content/prospectus/northwind-summit.json'), 'utf8')) as {
+      sections: { packages?: Record<string, unknown>[] }[];
+    };
+    const packages = prospectus.sections.find((section) => section.packages);
+    packages?.packages?.[0] && (packages.packages[0].price = 100);
+    writeJson(join(priced, 'content/prospectus/northwind-summit.json'), prospectus);
+    try {
+      loadContentPack({ env: env({ CONTENT_PACK_DIR: priced }) });
+      expect.fail('price field should throw');
+    } catch (error) {
+      expect((error as ContentPackError).message).toMatch(/unknown field/);
+    }
+  });
+
+  it('resolves a relative CONTENT_PACK_DIR from cwd', () => {
+    const parent = mkdtempSync(join(tmpdir(), 'content-pack-cwd-'));
+    cleanups.push(parent);
+    const dir = join(parent, 'pack');
+    cpSync(EXAMPLE, dir, { recursive: true });
+    const pack = loadContentPack({ env: env({ CONTENT_PACK_DIR: 'pack' }), cwd: parent });
+    expect(pack.id).toBe('example-install');
+  });
+
+  it('uses pack site chrome, refuses two chrome sources, and does not fall back when the pack is broken', () => {
+    const fromPack = loadSiteChrome({ env: env({ CONTENT_PACK_DIR: EXAMPLE }) });
+    expect(fromPack.header.homeAriaLabel).toBe('Example install home');
+    expect(loadSiteChrome({ env: env({}) }).header.homeAriaLabel).toBeNull();
+
+    const chromeFile = join(tempPack(), 'direct-chrome.json');
+    writeFileSync(chromeFile, JSON.stringify({ presentation: 'compact', header: { foreground: '#123456' } }));
+    try {
+      loadSiteChrome({
+        env: env({ CONTENT_PACK_DIR: EXAMPLE, SITE_CHROME_CONFIG: chromeFile }),
+      });
+      expect.fail('two chrome sources should throw');
+    } catch (error) {
+      expect((error as ContentPackError).code).toBe('conflict');
+      expect((error as ContentPackError).message).toMatch(/Use one source/);
+    }
+
+    const broken = mkdtempSync(join(tmpdir(), 'content-pack-broken-'));
+    cleanups.push(broken);
+    writeFileSync(join(broken, 'pack.json'), '{');
+    try {
+      const chrome = loadSiteChrome({
+        env: env({ CONTENT_PACK_DIR: broken, SITE_CHROME_CONFIG: chromeFile }),
+      });
+      expect(chrome.header.foreground).not.toBe('#123456');
+      expect.fail('broken pack should throw');
+    } catch (error) {
+      expect(error).toBeInstanceOf(ContentPackError);
+      expect((error as ContentPackError).message).toMatch(/not valid JSON/);
+    }
+  });
+});
+
+describe('content pack assets', () => {
+  const previous = process.env.CONTENT_PACK_DIR;
+  afterEach(() => {
+    if (previous === undefined) delete process.env.CONTENT_PACK_DIR;
+    else process.env.CONTENT_PACK_DIR = previous;
+  });
+
+  it('serves an asset with the product CSP even when the file mentions another policy', async () => {
+    process.env.CONTENT_PACK_DIR = EXAMPLE;
+    const svg = readFileSync(join(EXAMPLE, 'assets/mark.svg'), 'utf8');
+    expect(svg).toContain("default-src *");
+    const response = await getPackAsset(new Request('https://example.test/content-pack/mark.svg'), {
+      params: Promise.resolve({ path: ['mark.svg'] }),
+    });
+    expect(response.status).toBe(200);
+    expect(response.headers.get('Content-Type')).toBe('image/svg+xml');
+    expect(response.headers.get('Content-Security-Policy')).toBe(
+      "default-src 'none'; script-src 'none'; style-src 'none'",
+    );
+    expect(CONTENT_PACK_ASSET_CSP).toBe("default-src 'none'; script-src 'none'; style-src 'none'");
+    expect(response.headers.get('X-Frame-Options')).toBe('DENY');
+    expect(response.headers.get('X-Content-Type-Options')).toBe('nosniff');
+    const body = await response.text();
+    expect(body).toContain('<rect');
+    expect(body).toContain('default-src *');
+  });
+
+  it('does not serve a path that leaves the assets directory or a file when no pack is set', async () => {
+    process.env.CONTENT_PACK_DIR = EXAMPLE;
+    const escaped = await getPackAsset(new Request('https://example.test/content-pack/../pack.json'), {
+      params: Promise.resolve({ path: ['..', 'pack.json'] }),
+    });
+    expect(escaped.status).toBe(404);
+    expect(await escaped.text()).not.toContain('schemaVersion');
+
+    const docs = await getPackAsset(new Request('https://example.test/content-pack/../docs/ops-note.json'), {
+      params: Promise.resolve({ path: ['..', 'docs', 'ops-note.json'] }),
+    });
+    expect(docs.status).toBe(404);
+    expect(await docs.text()).not.toContain('ALLOWALL');
+
+    delete process.env.CONTENT_PACK_DIR;
+    const missing = await getPackAsset(new Request('https://example.test/content-pack/mark.svg'), {
+      params: Promise.resolve({ path: ['mark.svg'] }),
+    });
+    expect(missing.status).toBe(404);
+    expect(readContentPackAsset(['mark.svg'], { env: env({}) })).toBeNull();
+  });
+
+  it('throws when the pack is configured but malformed, instead of returning an empty asset', async () => {
+    const dir = mkdtempSync(join(tmpdir(), 'content-pack-asset-bad-'));
+    writeFileSync(join(dir, 'pack.json'), '{');
+    await expect(
+      getPackAsset(new Request('https://example.test/content-pack/mark.svg'), {
+        params: Promise.resolve({ path: ['mark.svg'] }),
+      }),
+    ).resolves.toBeInstanceOf(Response);
+    process.env.CONTENT_PACK_DIR = dir;
+    await expect(
+      getPackAsset(new Request('https://example.test/content-pack/mark.svg'), {
+        params: Promise.resolve({ path: ['mark.svg'] }),
+      }),
+    ).rejects.toBeInstanceOf(ContentPackError);
+    rmSync(dir, { recursive: true, force: true });
+  });
+});
+
+describe('content pack boot', () => {
+  const previousDir = process.env.CONTENT_PACK_DIR;
+  const previousRuntime = process.env.NEXT_RUNTIME;
+  afterEach(() => {
+    if (previousDir === undefined) delete process.env.CONTENT_PACK_DIR;
+    else process.env.CONTENT_PACK_DIR = previousDir;
+    if (previousRuntime === undefined) delete process.env.NEXT_RUNTIME;
+    else process.env.NEXT_RUNTIME = previousRuntime;
+  });
+
+  it('fails node boot when the pack is malformed', async () => {
+    const dir = mkdtempSync(join(tmpdir(), 'content-pack-boot-'));
+    writeFileSync(join(dir, 'pack.json'), '{');
+    process.env.CONTENT_PACK_DIR = dir;
+    process.env.NEXT_RUNTIME = 'nodejs';
+    await expect(register()).rejects.toBeInstanceOf(ContentPackError);
+    rmSync(dir, { recursive: true, force: true });
+  });
+
+  it('does not read the pack when the runtime is not nodejs', async () => {
+    const dir = mkdtempSync(join(tmpdir(), 'content-pack-edge-'));
+    writeFileSync(join(dir, 'pack.json'), '{');
+    process.env.CONTENT_PACK_DIR = dir;
+    process.env.NEXT_RUNTIME = 'edge';
+    await expect(register()).resolves.toBeUndefined();
+    rmSync(dir, { recursive: true, force: true });
+  });
+});
+
+describe('escapeHtml', () => {
+  it('escapes the characters that would break an HTML document', () => {
+    expect(escapeHtml(`<script>alert("x")</script> & 'y'`)).toBe(
+      '&lt;script&gt;alert(&quot;x&quot;)&lt;/script&gt; &amp; &#39;y&#39;',
+    );
+  });
+});

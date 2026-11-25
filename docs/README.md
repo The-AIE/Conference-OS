@@ -52,6 +52,7 @@ tracker are unrelated items. New references point at this repository.
 |---|---|
 | Setup, gates, conventions, license rules, PR expectations | [`../AGENTS.md`](../AGENTS.md) |
 | Deploy + schema apply path | [`DEPLOYMENT.md`](./DEPLOYMENT.md), [`runbooks/production-setup.md`](./runbooks/production-setup.md) |
+| Install content pack (prospectus, chrome, homepage, assets) | [`content-pack.md`](./content-pack.md) |
 | Changing `prisma/schema.prisma` | [`runbooks/query-indexes.md`](./runbooks/query-indexes.md), and the schema rules in [`../AGENTS.md`](../AGENTS.md) |
 | Test gates | [`testing-strategy.md`](./testing-strategy.md) |
 | Shipping an organizer/attendee-facing change | Update the relevant [`user/`](./user/) guide before the issue closes. Convention (issue #989), not a hard CI gate like the API catalog's — a feature still churning through review rounds shouldn't get user-facing prose written against behavior that's still moving. |

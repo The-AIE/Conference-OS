@@ -18,6 +18,13 @@ export async function register(): Promise<void> {
   // outside production (VERCEL_ENV / NEXT_PUBLIC_APP_ENV).
   assertSecretsEncryptionKey();
 
+  // Content pack is Node-only. Edge middleware does not read it. A pack that
+  // cannot be parsed fails Node boot instead of serving neutral content.
+  if (process.env.NEXT_RUNTIME === "nodejs") {
+    const { assertContentPackLoads } = await import("./src/lib/content-pack-load");
+    assertContentPackLoads();
+  }
+
   if (!isSentryConfigured()) return;
 
   if (process.env.NEXT_RUNTIME === "nodejs") {
