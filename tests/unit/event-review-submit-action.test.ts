@@ -104,7 +104,7 @@ describe('submitEventReview (#960 bot-classification gate)', () => {
     expect(mocks.eventFindUnique).not.toHaveBeenCalled();
   });
 
-  it('rejects a bot-classified signed-in request before any read or write', async () => {
+  it('rejects a bot-classified request before any read or write', async () => {
     mocks.assertNotBot.mockResolvedValue({ ok: false, error: 'blocked' });
 
     const result = await submitEventReview('acme-2027', validInput);
@@ -113,6 +113,19 @@ describe('submitEventReview (#960 bot-classification gate)', () => {
     expect(mocks.requirePageActor).toHaveBeenCalled();
     expect(mocks.assertNotDemoEventBySlug).not.toHaveBeenCalled();
     expect(mocks.eventFindUnique).not.toHaveBeenCalled();
+    expect(mocks.reviewUpsert).not.toHaveBeenCalled();
+  });
+
+  it('proceeds to the sign-in check when BotID classifies the request as human', async () => {
+    mocks.requirePageActor.mockResolvedValue(null);
+
+    const result = await submitEventReview('acme-2027', validInput);
+
+    expect(result).toEqual({
+      success: false,
+      error: 'Sign in to leave a conference review.',
+      needsSignIn: true,
+    });
     expect(mocks.reviewUpsert).not.toHaveBeenCalled();
   });
 
