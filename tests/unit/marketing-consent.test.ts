@@ -1,0 +1,516 @@
+/**
+ * @vitest-environment jsdom
+ *
+ * Copyright (c) 2026 Mark R. Hinkle
+ * SPDX-License-Identifier: AGPL-3.0-or-later
+ */
+
+import { act, cleanup, fireEvent, render, screen } from "@testing-library/react";
+import { renderToString } from "react-dom/server";
+import {
+  Children,
+  createElement,
+  isValidElement,
+  type ComponentType,
+  type ReactNode,
+} from "react";
+import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
+
+vi.mock("next/script", () => ({
+  default: ({
+    id,
+    children,
+    src,
+  }: {
+    id?: string;
+    src?: string;
+    children?: ReactNode;
+  }) => createElement("script", { id, src, "data-testid": `script-${id}` }, children),
+}));
+
+vi.mock("next/headers", () => ({
+  headers: async () => ({
+    get: (name: string) => {
+      if (name === "x-pathname" || name === "x-invoke-path" || name === "next-url") return "/";
+      if (name === "x-nonce") return "nonce-test";
+      return null;
+    },
+  }),
+}));
+
+vi.mock("next/navigation", () => ({
+  useParams: () => ({}),
+  usePathname: () => "/",
+  useRouter: () => ({ push: vi.fn(), refresh: vi.fn() }),
+}));
+
+vi.mock("@/components/clerk-provider-wrapper", () => ({
+  ConditionalUserButton: () => createElement("a", { href: "/sign-in" }, "Sign in"),
+}));
+vi.mock("@/components/contextual-help-panel", () => ({
+  ContextualHelpPanel: () => null,
+}));
+vi.mock("@/components/search-form", () => ({
+  SearchForm: () => createElement("div", { "data-testid": "search-form" }),
+}));
+vi.mock("@/components/search-toggle", () => ({
+  SearchToggle: () => createElement("div"),
+}));
+vi.mock("@/components/analytics-tracker", () => ({ AnalyticsTracker: () => null }));
+vi.mock("@/components/space-background", () => ({ SpaceBackground: () => null }));
+vi.mock("lucide-react", () => ({
+  Menu: (props: object) => createElement("svg", props),
+  X: (props: object) => createElement("svg", props),
+  ChevronDown: (props: object) => createElement("svg", props),
+  Mail: (props: object) => createElement("svg", props),
+  BellPlus: (props: object) => createElement("svg", props),
+}));
+
+const brandMocks = vi.hoisted(() => ({
+  getPublicBrand: vi.fn(),
+  loadHomepageCampaignState: vi.fn(async () => null),
+  getPublicSiteAnnouncement: vi.fn(async () => null),
+}));
+
+vi.mock("@/lib/public-brand", () => ({
+  eventSlugFromPathname: (pathname: string) =>
+    /^\/events\/([^/]+)/.exec(pathname)?.[1] ?? "",
+  emptyPublicBrand: (eventSlug: string) => ({ eventSlug }),
+  getPublicBrand: brandMocks.getPublicBrand,
+  getPublicFamilyNav: async () => null,
+}));
+vi.mock("@/lib/homepage-campaign-server", () => ({
+  loadHomepageCampaignState: brandMocks.loadHomepageCampaignState,
+}));
+vi.mock("@/lib/nav-items-query", () => ({
+  getSiteFooterOverride: async () => null,
+  getSiteFooterLegalLinks: async () => [],
+}));
+vi.mock("@/lib/site-announcement-public", () => ({
+  getPublicSiteAnnouncement: () => brandMocks.getPublicSiteAnnouncement(),
+}));
+vi.mock("@/lib/organization-root-branding", () => ({
+  getCachedOrgRootBranding: async () => ({
+    faviconUrl: null,
+    name: null,
+    tagline: null,
+    blurb: null,
+    location: null,
+  }),
+}));
+
+import PublicLayout from "@/app/(public)/layout";
+import { ConsentGatedMarkup, ConsentGatedSnippets } from "@/components/analytics/consent-gated-snippets";
+import { CookiePreferencesButton } from "@/components/analytics/cookie-preferences-button";
+import { MarketingConsentBanner } from "@/components/analytics/marketing-consent-banner";
+import { MarketingTrackersProvider } from "@/components/analytics/marketing-trackers-context";
+import { publicAnalyticsInputForEvent } from "@/components/analytics/site-analytics";
+import {
+  buildPublicAnalyticsPlan,
+  isMarketingSnippet,
+} from "@/lib/analytics-tags";
+import {
+  MARKETING_CONSENT_KEY,
+  parseMarketingConsent,
+  readMarketingConsent,
+  writeMarketingConsent,
+} from "@/lib/marketing-consent";
+import { configuredTrackerVendors, splitCustomHeadByConsent } from "@/lib/tracker-hosts";
+import { DEFAULT_VISUAL_TEMPLATE } from "@/lib/visual-templates";
+
+const GA = "G-TEST1234";
+const PIXEL = "123456789012";
+const LINKEDIN = "1234567";
+const TRACKER_ENV = [
+  "SITE_GA_MEASUREMENT_ID",
+  "SITE_META_PIXEL_ID",
+  "SITE_LINKEDIN_PARTNER_ID",
+  "TRACKER_VENDORS",
+  "VERCEL_ENV",
+] as const;
+
+function stubTrackerEnv(values: Partial<Record<(typeof TRACKER_ENV)[number], string>> = {}): void {
+  for (const name of TRACKER_ENV) vi.stubEnv(name, values[name] ?? "");
+}
+
+function expectNoTracker(container: HTMLElement): void {
+  const html = container.innerHTML;
+  expect(container.querySelector("script")).toBeNull();
+  for (const marker of ["googletagmanager", "google-analytics", "fbevents", "fbq(", "gtag(", "licdn", "lintrk"]) {
+    expect(html, marker).not.toContain(marker);
+  }
+}
+
+async function renderPublicLayout(): Promise<ReturnType<typeof render>> {
+  brandMocks.getPublicBrand.mockResolvedValue({
+    eventSlug: "",
+    name: "Example Conf",
+    logoUrl: null,
+    registerCta: null,
+    externalTicketUrl: null,
+    showRegisterCta: false,
+    cfpOpen: false,
+    visualTemplate: DEFAULT_VISUAL_TEMPLATE,
+  });
+  const layout = await PublicLayout({ children: "Page body" });
+  const kids = Children.toArray(
+    (layout as { props: { children?: ReactNode } }).props.children,
+  );
+  const resolved = await Promise.all(
+    kids.map(async (kid) => {
+      if (!isValidElement(kid) || typeof kid.type !== "function") return kid;
+      const out = (kid.type as (props: unknown) => unknown)(kid.props);
+      return out instanceof Promise ? await out : out;
+    }),
+  );
+  const props = {
+    ...(layout as { props: Record<string, unknown> }).props,
+    children: resolved,
+  };
+  if (!isValidElement(layout) || typeof layout.type !== "function") {
+    throw new Error("public layout did not return a component element");
+  }
+  return render(
+    createElement(layout.type as ComponentType<Record<string, unknown>>, props),
+  );
+}
+
+beforeEach(() => {
+  window.localStorage.clear();
+  writeMarketingConsent("denied");
+  window.localStorage.removeItem(MARKETING_CONSENT_KEY);
+  stubTrackerEnv();
+});
+afterEach(() => {
+  cleanup();
+  vi.unstubAllEnvs();
+});
+
+describe("marketing consent store", () => {
+  it("only accepts granted or denied", () => {
+    expect(parseMarketingConsent("granted")).toBe("granted");
+    expect(parseMarketingConsent("denied")).toBe("denied");
+    expect(parseMarketingConsent("yes")).toBeNull();
+    expect(parseMarketingConsent("")).toBeNull();
+    expect(parseMarketingConsent(null)).toBeNull();
+    expect(MARKETING_CONSENT_KEY).not.toMatch(/ata/i);
+  });
+
+  it("starts undecided and stores the choice", () => {
+    expect(readMarketingConsent()).toBeNull();
+    writeMarketingConsent("granted");
+    expect(readMarketingConsent()).toBe("granted");
+    expect(window.localStorage.getItem(MARKETING_CONSENT_KEY)).toBe("granted");
+  });
+
+  it("keeps the choice in memory when storage throws, and does not treat that as granted by default", () => {
+    vi.spyOn(Storage.prototype, "getItem").mockImplementation(() => {
+      throw new Error("blocked");
+    });
+    vi.spyOn(Storage.prototype, "setItem").mockImplementation(() => {
+      throw new Error("blocked");
+    });
+    expect(readMarketingConsent()).toBeNull();
+    writeMarketingConsent("denied");
+    expect(readMarketingConsent()).toBe("denied");
+    vi.restoreAllMocks();
+    writeMarketingConsent("granted");
+    window.localStorage.removeItem(MARKETING_CONSENT_KEY);
+    expect(readMarketingConsent()).toBeNull();
+  });
+
+  it("clears a stored grant when the new value cannot be written", () => {
+    writeMarketingConsent("granted");
+    vi.spyOn(Storage.prototype, "setItem").mockImplementation(() => {
+      throw new Error("blocked");
+    });
+    writeMarketingConsent("denied");
+    vi.restoreAllMocks();
+    expect(window.localStorage.getItem(MARKETING_CONSENT_KEY)).toBeNull();
+    expect(readMarketingConsent()).toBe("denied");
+    writeMarketingConsent("granted");
+    window.localStorage.removeItem(MARKETING_CONSENT_KEY);
+    expect(readMarketingConsent()).toBeNull();
+  });
+
+  it("keeps a readable stored grant when every write throws", () => {
+    writeMarketingConsent("granted");
+    vi.spyOn(Storage.prototype, "setItem").mockImplementation(() => {
+      throw new Error("blocked");
+    });
+    vi.spyOn(Storage.prototype, "removeItem").mockImplementation(() => {
+      throw new Error("blocked");
+    });
+    writeMarketingConsent("denied");
+    expect(readMarketingConsent()).toBe("granted");
+    vi.restoreAllMocks();
+    window.localStorage.removeItem(MARKETING_CONSENT_KEY);
+    writeMarketingConsent("granted");
+    window.localStorage.removeItem(MARKETING_CONSENT_KEY);
+    expect(readMarketingConsent()).toBeNull();
+  });
+});
+
+describe("install gate", () => {
+  it("treats a missing vendor list as no vendors, not every vendor", () => {
+    const env: NodeJS.ProcessEnv = { NODE_ENV: "test" };
+    expect([...configuredTrackerVendors(env)].sort()).toEqual([]);
+    env.TRACKER_VENDORS = undefined;
+    expect([...configuredTrackerVendors(env)].sort()).toEqual([]);
+  });
+
+  it("drops event tracker ids until the install enables that vendor", () => {
+    const event = {
+      gaMeasurementId: "G-EVENT1234",
+      metaPixelId: PIXEL,
+      linkedinPartnerId: LINKEDIN,
+    };
+    expect(publicAnalyticsInputForEvent(event).eventGaMeasurementId).toBeNull();
+    expect(publicAnalyticsInputForEvent(event).eventMetaPixelId).toBeNull();
+    expect(publicAnalyticsInputForEvent(event).eventLinkedinPartnerId).toBeNull();
+
+    stubTrackerEnv({ TRACKER_VENDORS: "ga, linkedin, not-a-vendor" });
+    const enabled = publicAnalyticsInputForEvent(event);
+    expect(enabled.eventGaMeasurementId).toBe("G-EVENT1234");
+    expect(enabled.eventMetaPixelId).toBeNull();
+    expect(enabled.eventLinkedinPartnerId).toBe(LINKEDIN);
+  });
+
+  it("uses the site LinkedIn id only as the event-page fallback", () => {
+    stubTrackerEnv({ SITE_LINKEDIN_PARTNER_ID: LINKEDIN });
+    expect(
+      publicAnalyticsInputForEvent({ linkedinPartnerId: null }).eventLinkedinPartnerId,
+    ).toBe(LINKEDIN);
+    expect(
+      publicAnalyticsInputForEvent({ linkedinPartnerId: "7654321" }).eventLinkedinPartnerId,
+    ).toBe("7654321");
+  });
+
+  it("omits advertising pixels when VERCEL_ENV is not production", () => {
+    stubTrackerEnv({ VERCEL_ENV: "preview" });
+    const plan = buildPublicAnalyticsPlan({
+      siteGaMeasurementId: GA,
+      siteMetaPixelId: PIXEL,
+      eventLinkedinPartnerId: LINKEDIN,
+    });
+    const all = [...plan.before, ...plan.event, ...plan.after];
+    expect(all.some((snippet) => snippet.id.startsWith("ga4"))).toBe(true);
+    expect(all.some(isMarketingSnippet)).toBe(false);
+    expect(all.some((snippet) => snippet.id.startsWith("meta-pixel"))).toBe(false);
+  });
+});
+
+describe("which snippets are marketing", () => {
+  it("treats Meta and LinkedIn as marketing and Google as analytics", () => {
+    const plan = buildPublicAnalyticsPlan({
+      siteGaMeasurementId: GA,
+      siteMetaPixelId: PIXEL,
+      eventLinkedinPartnerId: LINKEDIN,
+    });
+    const all = [...plan.before, ...plan.event, ...plan.after];
+    // LinkedIn is an event-bucket snippet, so it sits before the after-bucket PageView.
+    expect(all.filter(isMarketingSnippet).map((snippet) => snippet.id)).toEqual([
+      "meta-pixel-loader",
+      `meta-pixel-init-${PIXEL}`,
+      "linkedin-insight",
+      `meta-pixel-pageview-${PIXEL}`,
+    ]);
+    expect(all.filter((snippet) => !isMarketingSnippet(snippet)).length).toBeGreaterThan(0);
+    expect(all.filter((snippet) => snippet.id.startsWith("ga4")).every((snippet) => !isMarketingSnippet(snippet))).toBe(true);
+  });
+
+  it("refuses a malformed LinkedIn id", () => {
+    expect(buildPublicAnalyticsPlan({ eventLinkedinPartnerId: "<script>" }).event).toEqual([]);
+  });
+});
+
+describe("custom head tracker scripts", () => {
+  it("holds tracker hosts for consent and emits an unclassifiable script in neither bucket", () => {
+    const parts = splitCustomHeadByConsent(
+      [
+        '<script src="https://js.stripe.com/v3" nonce="n"></script>',
+        `<script src="https://www.googletagmanager.com/gtag/js?id=${GA}" nonce="n"></script>`,
+        "not a script",
+        "<script>alert(1)</script>",
+      ].join("\n"),
+    );
+    expect(parts.immediate).toContain("js.stripe.com");
+    expect(parts.immediate).not.toContain("googletagmanager");
+    expect(parts.immediate).not.toContain("alert");
+    expect(parts.gated).toContain("googletagmanager");
+    expect(parts.gated).not.toContain("js.stripe.com");
+    expect(parts.gated).not.toContain("alert");
+    expect(splitCustomHeadByConsent("<div>nope</div>")).toEqual({ immediate: "", gated: "" });
+    // A src we cannot parse is not a tracker and not an immediate script.
+    expect(splitCustomHeadByConsent('<script src="not a url"></script>')).toEqual({
+      immediate: "",
+      gated: "",
+    });
+  });
+
+  it("renders gated markup only after consent, and removes it when consent is withdrawn", () => {
+    const html = `<script src="https://www.googletagmanager.com/gtag/js?id=${GA}"></script>`;
+    const { container } = render(createElement(ConsentGatedMarkup, { html }));
+    expectNoTracker(container);
+    act(() => writeMarketingConsent("granted"));
+    expect(container.querySelector("script")?.getAttribute("src")).toContain(GA);
+    act(() => writeMarketingConsent("denied"));
+    expectNoTracker(container);
+  });
+});
+
+describe("ConsentGatedSnippets", () => {
+  const snippets = [
+    { id: "ga4-loader", src: `https://www.googletagmanager.com/gtag/js?id=${GA}` },
+    { id: "meta-pixel-loader", code: "fbq('init', '1');" },
+  ];
+
+  it("injects nothing until the visitor accepts, including after a decline", () => {
+    const absent = render(createElement(ConsentGatedSnippets, { snippets }));
+    expectNoTracker(absent.container);
+    absent.unmount();
+    writeMarketingConsent("denied");
+    const declined = render(createElement(ConsentGatedSnippets, { snippets }));
+    expectNoTracker(declined.container);
+  });
+
+  it("emits no tracker tag from the server render, where consent cannot be read", () => {
+    const html = renderToString(createElement(ConsentGatedSnippets, { snippets }));
+    expect(html).not.toContain("<script");
+    expect(html).not.toContain("googletagmanager");
+    expect(html).not.toContain("fbq");
+    const markup = renderToString(
+      createElement(ConsentGatedMarkup, {
+        html: `<script src="https://www.googletagmanager.com/gtag/js?id=${GA}"></script>`,
+      }),
+    );
+    expect(markup).not.toContain("<script");
+    expect(markup).not.toContain("googletagmanager");
+  });
+
+  it("mounts every configured tag once consent is granted, then removes them on withdrawal", () => {
+    const { container } = render(createElement(ConsentGatedSnippets, { snippets }));
+    expectNoTracker(container);
+    act(() => writeMarketingConsent("granted"));
+    expect(screen.getByTestId("script-ga4-loader").getAttribute("src")).toContain(GA);
+    expect(screen.getByTestId("script-meta-pixel-loader")).toBeTruthy();
+    act(() => writeMarketingConsent("denied"));
+    expectNoTracker(container);
+  });
+});
+
+describe("public layout", () => {
+  it("renders no banner and no tracker when nothing is configured", async () => {
+    const view = await renderPublicLayout();
+    expect(view.queryByTestId("marketing-consent-banner")).toBeNull();
+    expect(view.queryByTestId("cookie-preferences-button")).toBeNull();
+    expectNoTracker(view.container);
+    expect(view.getByText("Page body")).toBeTruthy();
+  });
+
+  it("renders no tracker tag before consent and the configured tags after it", async () => {
+    stubTrackerEnv({
+      SITE_GA_MEASUREMENT_ID: GA,
+      SITE_META_PIXEL_ID: PIXEL,
+      VERCEL_ENV: "",
+    });
+    const view = await renderPublicLayout();
+    expect(view.getByTestId("marketing-consent-banner")).toBeTruthy();
+    expect(view.getByTestId("cookie-preferences-button")).toBeTruthy();
+    expectNoTracker(view.container);
+
+    act(() => writeMarketingConsent("granted"));
+    const html = view.container.innerHTML;
+    expect(html).toContain(GA);
+    expect(html).toContain(PIXEL);
+    expect(html).toContain("googletagmanager.com");
+    expect(html).toContain("fbevents.js");
+    expect(html).not.toContain("G-OTHER9999");
+
+    act(() => writeMarketingConsent("denied"));
+    expectNoTracker(view.container);
+  });
+
+  it("changes the rendered id when the install configuration changes", async () => {
+    stubTrackerEnv({ SITE_GA_MEASUREMENT_ID: "G-OTHER9999" });
+    const view = await renderPublicLayout();
+    act(() => writeMarketingConsent("granted"));
+    expect(view.container.innerHTML).toContain("G-OTHER9999");
+    expect(view.container.innerHTML).not.toContain(GA);
+  });
+});
+
+describe("cookie preferences", () => {
+  it("renders nothing unless this page loads trackers", () => {
+    const { container } = render(createElement(CookiePreferencesButton));
+    expect(container.querySelector("button")).toBeNull();
+  });
+
+  it("reopens the prompt after a choice, showing the current choice", () => {
+    writeMarketingConsent("denied");
+    render(
+      createElement(
+        MarketingTrackersProvider,
+        { present: true },
+        createElement(CookiePreferencesButton),
+        createElement(MarketingConsentBanner),
+      ),
+    );
+    expect(screen.queryByTestId("marketing-consent-banner")).toBeNull();
+    fireEvent.click(screen.getByTestId("cookie-preferences-button"));
+    expect(screen.getByTestId("marketing-consent-banner")).toBeTruthy();
+    expect(screen.getByTestId("marketing-consent-current").textContent).toContain("declined");
+    fireEvent.click(screen.getByRole("button", { name: "Accept" }));
+    expect(readMarketingConsent()).toBe("granted");
+    expect(screen.queryByTestId("marketing-consent-banner")).toBeNull();
+  });
+
+  it("reloads the page when an accepted choice is withdrawn", () => {
+    const reload = vi.fn();
+    vi.stubGlobal("location", { ...window.location, reload });
+    writeMarketingConsent("granted");
+    render(
+      createElement(
+        MarketingTrackersProvider,
+        { present: true },
+        createElement(CookiePreferencesButton),
+        createElement(MarketingConsentBanner),
+      ),
+    );
+    fireEvent.click(screen.getByTestId("cookie-preferences-button"));
+    fireEvent.click(screen.getByRole("button", { name: "Decline" }));
+    expect(readMarketingConsent()).toBe("denied");
+    expect(reload).toHaveBeenCalledTimes(1);
+    vi.unstubAllGlobals();
+  });
+
+  it("does not reload when storage keeps the previous grant", () => {
+    const reload = vi.fn();
+    vi.stubGlobal("location", { ...window.location, reload });
+    writeMarketingConsent("granted");
+    vi.spyOn(Storage.prototype, "setItem").mockImplementation(() => {
+      throw new Error("blocked");
+    });
+    vi.spyOn(Storage.prototype, "removeItem").mockImplementation(() => {
+      throw new Error("blocked");
+    });
+    render(
+      createElement(
+        MarketingTrackersProvider,
+        { present: true },
+        createElement(CookiePreferencesButton),
+        createElement(MarketingConsentBanner),
+      ),
+    );
+    fireEvent.click(screen.getByTestId("cookie-preferences-button"));
+    fireEvent.click(screen.getByRole("button", { name: "Decline" }));
+    expect(readMarketingConsent()).toBe("granted");
+    expect(reload).not.toHaveBeenCalled();
+    expect(screen.getByTestId("marketing-consent-current").textContent).toContain("accepted");
+    vi.restoreAllMocks();
+    vi.unstubAllGlobals();
+    window.localStorage.removeItem(MARKETING_CONSENT_KEY);
+    writeMarketingConsent("granted");
+    window.localStorage.removeItem(MARKETING_CONSENT_KEY);
+  });
+});

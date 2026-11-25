@@ -4,6 +4,7 @@
  */
 
 import Link from 'next/link';
+import { CookiePreferencesButton } from '@/components/analytics/cookie-preferences-button';
 import { SocialIcon } from '@/components/social-icon';
 import { SpaceBackground } from '@/components/space-background';
 import {
@@ -277,6 +278,13 @@ export function EventPublicFooter({
             </a>
             . ConferenceOS is a trademark of Mark R. Hinkle.
           </p>
+          <CookiePreferencesButton
+            className={
+              isBroadside
+                ? 'underline decoration-stone-400 underline-offset-2 transition-colors hover:text-stone-900'
+                : 'underline decoration-white/30 underline-offset-2 transition-colors hover:text-white'
+            }
+          />
         </div>
       </div>
     </footer>

@@ -4,10 +4,11 @@
  */
 import { readFileSync } from "node:fs";
 import path from "node:path";
-import { describe, expect, it } from "vitest";
+import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 import {
   CUSTOM_HEAD_SCRIPTS_VALIDATION_ERROR,
   SCRIPT_SRC_HOSTS,
+  effectiveScriptSrcHosts,
   sanitizeAndNonceCustomHeadScripts,
   validateCustomHeadScripts,
 } from "@/lib/security-headers";
@@ -23,6 +24,19 @@ const TRACKING_ACTION = path.join(
   process.cwd(),
   "src/app/(admin)/organizer/events/[slug]/settings/actions/tracking-faq.ts",
 );
+
+beforeEach(() => {
+  // Historical sanitizer cases use a GTM tag as the known-good script.
+  // Tracker hosts are on the allowlist only while the install enables them.
+  vi.stubEnv("TRACKER_VENDORS", "ga,meta,linkedin");
+  vi.stubEnv("VERCEL_ENV", "");
+  vi.stubEnv("SITE_GA_MEASUREMENT_ID", "");
+  vi.stubEnv("SITE_META_PIXEL_ID", "");
+  vi.stubEnv("SITE_LINKEDIN_PARTNER_ID", "");
+});
+afterEach(() => {
+  vi.unstubAllEnvs();
+});
 
 describe("sanitizeAndNonceCustomHeadScripts", () => {
   it("drops an inline script body and never stamps a nonce on it", () => {
@@ -145,10 +159,12 @@ describe("sanitizeAndNonceCustomHeadScripts", () => {
     expect(droppedCount).toBe(1);
   });
 
-  it("reuses SCRIPT_SRC_HOSTS rather than a second list (stripe + clerk wildcard)", () => {
-    expect(SCRIPT_SRC_HOSTS).toContain("https://www.googletagmanager.com");
+  it("reuses the base script hosts and adds tracker hosts only when configured", () => {
+    expect(SCRIPT_SRC_HOSTS).not.toContain("https://www.googletagmanager.com");
     expect(SCRIPT_SRC_HOSTS).toContain("https://js.stripe.com");
     expect(SCRIPT_SRC_HOSTS).toContain("https://*.clerk.com");
+    expect(effectiveScriptSrcHosts()).toContain("https://www.googletagmanager.com");
+    expect(effectiveScriptSrcHosts()).toContain("https://connect.facebook.net");
     const stripe = sanitizeAndNonceCustomHeadScripts(
       `<script src="https://js.stripe.com/v3"></script>`,
       NONCE,
@@ -161,6 +177,21 @@ describe("sanitizeAndNonceCustomHeadScripts", () => {
     );
     expect(clerkSub.droppedCount).toBe(0);
     expect(clerkSub.safe).toContain("https://foo.clerk.com/");
+  });
+
+  it("drops a googletagmanager script when ga is not configured", () => {
+    vi.stubEnv("TRACKER_VENDORS", "");
+    const { safe, droppedCount } = sanitizeAndNonceCustomHeadScripts(GTM_TAG, NONCE);
+    expect(safe).not.toContain("googletagmanager");
+    expect(safe).not.toContain("<script");
+    expect(droppedCount).toBe(1);
+    expect(validateCustomHeadScripts(GTM_TAG)).toEqual(REJECTED);
+    const stripe = sanitizeAndNonceCustomHeadScripts(
+      `<script src="https://js.stripe.com/v3"></script>`,
+      NONCE,
+    );
+    expect(stripe.droppedCount).toBe(0);
+    expect(stripe.safe).toContain("https://js.stripe.com/v3");
   });
 
   it("never activates a lookalike <script> found inside another tag's attribute value", () => {
@@ -553,20 +584,28 @@ describe("public event layout wiring (read, not assumed)", () => {
   });
 
   it("renders GA4 / Meta / LinkedIn from dedicated fields, not customHeadScripts", () => {
-    expect(src).toContain("eventGaMeasurementId: event.gaMeasurementId");
-    expect(src).toContain("eventMetaPixelId: event.metaPixelId");
-    expect(src).toContain("safeLinkedinPartnerId(event.linkedinPartnerId)");
+    const analytics = readFileSync(
+      path.join(process.cwd(), "src/components/analytics/site-analytics.tsx"),
+      "utf8",
+    );
+    expect(analytics).toContain("event.gaMeasurementId");
+    expect(analytics).toContain("event.metaPixelId");
+    expect(analytics).toContain("event.linkedinPartnerId");
+    expect(src).toContain("publicAnalyticsInputForEvent(event)");
+    expect(src).toContain("ConsentGatedMarkup");
     const tags = readFileSync(
       path.join(process.cwd(), "src/lib/analytics-tags.ts"),
       "utf8",
     );
     expect(tags).toContain("safeGaMeasurementId");
     expect(tags).toContain("safeMetaPixelId");
+    expect(tags).toContain("safeLinkedinPartnerId");
     expect(tags).toContain("https://www.googletagmanager.com/gtag/js");
     expect(tags).toContain("https://connect.facebook.net/en_US/fbevents.js");
-    expect(src).toContain(
+    expect(tags).toContain(
       "https://snap.licdn.com/li.lms-analytics/insight.min.js",
     );
+    expect(src).not.toContain("snap.licdn.com");
     expect(src).not.toMatch(
       /sanitizeAndNonceCustomHeadScripts\([^)]*gaMeasurementId/,
     );

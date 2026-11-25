@@ -6,7 +6,6 @@ import type { ReactNode } from 'react';
 import type { Metadata } from 'next';
 import { headers } from 'next/headers';
 import { redirect } from 'next/navigation';
-import Script from 'next/script';
 import { prisma } from '@/lib/db';
 import { THEME_FONTS } from '@/lib/theme';
 import { getOrganization } from '@/lib/organization';
@@ -21,8 +20,12 @@ import {
 } from '@/components/demo-discovery';
 import {
   AnalyticsSnippets,
-  siteAnalyticsEnv,
+  publicAnalyticsInputForEvent,
+  siteHasTrackers,
 } from '@/components/analytics/site-analytics';
+import { ConsentGatedMarkup } from '@/components/analytics/consent-gated-snippets';
+import { MarketingConsentBanner } from '@/components/analytics/marketing-consent-banner';
+import { MarketingTrackersProvider } from '@/components/analytics/marketing-trackers-context';
 import { EventPublicFooter } from '@/components/event-public-footer';
 import { getEventFooterOverride } from '@/lib/nav-items-query';
 import { readDemoSessionCookies } from '@/lib/demo-mode-session-server';
@@ -38,8 +41,8 @@ import {
 } from '@/lib/event-access-server';
 import { buildEventSegmentIcons } from '@/lib/event-favicon';
 import { withLegacySiteIcon } from '@/lib/site-favicon';
-import { safeLinkedinPartnerId } from '@/lib/analytics-ids';
 import { buildPublicAnalyticsPlan } from '@/lib/analytics-tags';
+import { splitCustomHeadByConsent } from '@/lib/tracker-hosts';
 
 interface EventPublicLayoutProps {
   children: ReactNode;
@@ -149,13 +152,13 @@ export default async function EventPublicLayout({
   const organization = await getOrganization();
   const { css: themeCss, fontKey } = resolveEventThemeCss(organization, event);
   const font = THEME_FONTS[fontKey] ?? null;
-  // LinkedIn stays event-only. GA4 / Meta: only ids the site layer did not configure.
-  const li = safeLinkedinPartnerId(event.linkedinPartnerId);
-  const eventAnalytics = buildPublicAnalyticsPlan({
-    ...siteAnalyticsEnv(),
-    eventGaMeasurementId: event.gaMeasurementId,
-    eventMetaPixelId: event.metaPixelId,
-  });
+  // GA4 / Meta / LinkedIn: only vendors this install enabled, and only ids
+  // the site layer did not already configure. LinkedIn stays on the event plan.
+  const eventAnalytics = buildPublicAnalyticsPlan(
+    publicAnalyticsInputForEvent(event),
+  );
+  const eventNeedsConsentBanner =
+    eventAnalytics.event.length > 0 && !siteHasTrackers();
   // Middleware-issued CSP nonce (#505) so analytics next/script tags match
   // script-src 'nonce-…' (Next also stamps its own boot scripts from the
   // request CSP header).
@@ -179,6 +182,7 @@ export default async function EventPublicLayout({
     }
     customHeadHtml = safe.length > 0 ? safe : null;
   }
+  const customHeadParts = splitCustomHeadByConsent(customHeadHtml ?? "");
 
   // Broadside prefers a serif display face when no organizer font is in effect.
   // #1451: keyed off the RESOLVED font, so an org-level font (inherited by an
@@ -191,6 +195,7 @@ export default async function EventPublicLayout({
     'https://fonts.googleapis.com/css2?family=Lora:wght@400;500;600;700&display=swap';
 
   return (
+    <MarketingTrackersProvider present={eventAnalytics.event.length > 0}>
     <div
       data-event-theme=""
       data-visual-template={visualTemplateDataAttr(visualTemplate)}
@@ -204,31 +209,22 @@ export default async function EventPublicLayout({
       {themeCss && <style dangerouslySetInnerHTML={{ __html: themeCss }} />}
 
       <AnalyticsSnippets snippets={eventAnalytics.event} nonce={nonce} />
-
-      {/* LinkedIn Insight Tag */}
-      {li && (
-        <Script id="linkedin-insight" strategy="afterInteractive" nonce={nonce}>
-          {`_linkedin_partner_id = '${li}';
-window._linkedin_data_partner_ids = window._linkedin_data_partner_ids || [];
-window._linkedin_data_partner_ids.push(_linkedin_partner_id);
-(function(l){if(!l){window.lintrk=function(a,b){window.lintrk.q.push([a,b])};
-window.lintrk.q=[]}var s=document.getElementsByTagName('script')[0];
-var b=document.createElement('script');b.type='text/javascript';b.async=true;
-b.src='https://snap.licdn.com/li.lms-analytics/insight.min.js';
-s.parentNode.insertBefore(b,s)})(window.lintrk);`}
-        </Script>
-      )}
+      {eventNeedsConsentBanner ? <MarketingConsentBanner /> : null}
 
       {/* Custom snippets for other platforms (admin-provided). Only
           allowlisted <script src> hosts are rendered and nonce-stamped.
           Inline bodies, on*= handlers, javascript: URLs, and unknown hosts
-          are dropped — including content saved before this sanitizer. */}
-      {customHeadHtml && (
+          are dropped — including content saved before this sanitizer.
+          Tracker hosts in that allowlist wait for consent. */}
+      {customHeadParts.immediate ? (
         <div
           suppressHydrationWarning
-          dangerouslySetInnerHTML={{ __html: customHeadHtml }}
+          dangerouslySetInnerHTML={{ __html: customHeadParts.immediate }}
         />
-      )}
+      ) : null}
+      {customHeadParts.gated ? (
+        <ConsentGatedMarkup html={customHeadParts.gated} />
+      ) : null}
 
       {/* Demo chrome: full bar only after explicit opt-in; otherwise a
           compact non-organizer notice on demoMode events (#387). */}
@@ -263,5 +259,6 @@ s.parentNode.insertBefore(b,s)})(window.lintrk);`}
         footerNav={footerNav}
       />
     </div>
+    </MarketingTrackersProvider>
   );
 }
