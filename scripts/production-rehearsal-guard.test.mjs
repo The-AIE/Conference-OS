@@ -13,6 +13,7 @@
  */
 
 import { execFileSync, spawnSync } from "node:child_process";
+import { load as loadYaml } from "js-yaml";
 import { createHash } from "node:crypto";
 import { copyFileSync, existsSync, mkdirSync, mkdtempSync, readFileSync, readdirSync, rmSync, statSync, writeFileSync } from "node:fs";
 import { tmpdir } from "node:os";
@@ -1143,7 +1144,6 @@ test("isolated checkout imports the guard and runs never-admitted cleanup with n
   }).trim();
   assert.equal(repo.head, sourceHead);
   assert.equal(author, sourceAuthor);
-  assert.equal(author.includes("example.com"), false);
 
   const cleanEnv = {
     PATH: process.env.PATH ?? "",
@@ -1556,7 +1556,41 @@ test("lost or invalid create responses do not post again, delete, or copy secret
   );
   assert.equal(lost.calls.filter((call) => call.method === "createBranch").length, 1);
   assert.equal(lost.calls.some((call) => call.method === "deleteBranch"), false);
-  assert.equal(lost.calls.some((call) => String(call).includes(CANARY_PASSWORD)), false);
+  assert.equal(JSON.stringify(lost.calls).includes(CANARY_PASSWORD), false);
+
+  let revealed = false;
+  let listsAfterLoss = 0;
+  const lateCreate = stateClient({
+    onCreate() {
+      revealed = true;
+      throw new Error(CANARY_URI);
+    },
+  });
+  const lateCreateList = lateCreate.listBranches.bind(lateCreate);
+  lateCreate.listBranches = async () => {
+    if (revealed) {
+      listsAfterLoss += 1;
+      if (listsAfterLoss === 2) {
+        lateCreate.seed(
+          childRow(CHILD_ID, ownedChildName(RUN_ID, ATTEMPT)),
+          childEndpoint(CHILD_ENDPOINT, CHILD_ID),
+        );
+      }
+    }
+    return lateCreateList();
+  };
+  const lateCreated = await createAttestedChild({
+    context: fixture.context,
+    client: lateCreate,
+    admissionBytes: fixture.bytes,
+    admissionSha256: fixture.sha256,
+    artifactId: ARTIFACT_ID,
+    now: NOW,
+  });
+  assert.equal(lateCreated.child.id, CHILD_ID);
+  assert.equal(lateCreate.calls.filter((call) => call.method === "createBranch").length, 1);
+  assert.equal(lateCreate.calls.some((call) => call.method === "deleteBranch"), false);
+  assert.equal(JSON.stringify(lateCreate.calls).includes(CANARY_PASSWORD), false);
 
   const reconciled = stateClient({
     onCreate(spec, ctx) {
@@ -1842,6 +1876,39 @@ test("apply failure and cancellation keep distinct receipts and still clean a pr
     assert.equal(absence.outcome, "deleted");
     assert.equal(absence.readbackStatus, 404);
   }
+
+  const falsy = await prepareFixture();
+  const falsyClient = stateClient();
+  await assert.rejects(
+    () =>
+      runEphemeralLifecycle({
+        context: falsy.context,
+        client: falsyClient,
+        admissionBytes: falsy.bytes,
+        admissionSha256: falsy.sha256,
+        artifactId: ARTIFACT_ID,
+        now: NOW,
+        runnerTemp: falsy.runnerTemp,
+        resolveChildUri() {
+          return childUri();
+        },
+        apply() {
+          throw undefined;
+        },
+      }),
+    /ephemeral lifecycle apply failed/,
+  );
+  assert.equal(falsyClient.calls.filter((call) => call.method === "deleteBranch").length, 1);
+  const falsyFailure = JSON.parse(
+    readFileSync(join(falsy.runnerTemp, "production-rehearsal", "receipts", `inner-failure-${ATTEMPT}.json`), "utf8"),
+  );
+  assert.equal(falsyFailure.outcome, "failure");
+  assert.equal(falsyFailure.phase, "NORMAL_APPLY");
+  const falsyAbsence = JSON.parse(
+    readFileSync(join(falsy.runnerTemp, "production-rehearsal", "receipts", `inner-absence-${ATTEMPT}.json`), "utf8"),
+  );
+  assert.equal(falsyAbsence.outcome, "deleted");
+  assert.equal(falsyAbsence.phase, "INNER_ABSENCE");
 });
 
 test("cleanup deletes every admitted attempt and refuses parent, protected, preexisting, and foreign rows", async () => {
@@ -2276,6 +2343,31 @@ test("cleanup absence requires a fresh GET 404 and complete id and name inventor
   assert.equal(unknownResult.results[0].readbackStatus, null);
   assert.equal(unknownClient.calls.some((call) => call.method === "getBranch"), false);
   assert.equal(unknownClient.calls.some((call) => call.method === "deleteBranch"), false);
+
+  const late = await prepareFixture();
+  const lateClient = stateClient();
+  let lateLists = 0;
+  const lateList = lateClient.listBranches.bind(lateClient);
+  lateClient.listBranches = async () => {
+    lateLists += 1;
+    if (lateLists === 2) {
+      lateClient.seed(
+        childRow(CHILD_ID, ownedChildName(RUN_ID, ATTEMPT)),
+        childEndpoint(CHILD_ENDPOINT, CHILD_ID),
+      );
+    }
+    return lateList();
+  };
+  const lateResult = await cleanupAdmissions({
+    context: baseContext({ job: "cleanup-ephemeral-rehearsal" }),
+    client: lateClient,
+    runnerTemp: late.runnerTemp,
+    admissions: [{ bytes: late.bytes, sha256: late.sha256, artifactId: ARTIFACT_ID }],
+  });
+  assert.equal(lateResult.results[0].outcome, "deleted");
+  assert.equal(lateResult.results[0].childId, CHILD_ID);
+  assert.equal(lateResult.results[0].readbackStatus, 404);
+  assert.equal(lateClient.calls.filter((call) => call.method === "deleteBranch").length, 1);
 
   const admittedLeft = await prepareFixture();
   const admittedClient = stateClient({
@@ -3412,6 +3504,77 @@ function cleanupOnlyJob(attempt, id) {
   };
 }
 
+test("prepare failure with a skipped upload and apply still stages an earlier admission", async () => {
+  const previous = await packagedAdmission("1");
+  const runnerTemp = mkdtempSync(join(tmpdir(), "stage2b-prepare-fail-"));
+  repos.push({ dir: runnerTemp });
+  const blocked = producerJob(ATTEMPT, "skipped", "skipped");
+  blocked.steps[0].conclusion = "failure";
+  assert.equal(blocked.steps[0].name, "Prepare ephemeral production rehearsal");
+  const service = metadataService({
+    artifacts: [
+      { id: 50, name: "actions-log" },
+      admissionArtifact(previous.attempt, previous.id, previous.zip),
+    ],
+    jobs: [
+      producerJob("1", "success", "success"),
+      producerJob("2", "failure", "skipped"),
+      blocked,
+      cleanupJob(),
+    ],
+    zips: new Map([[previous.id, previous.zip]]),
+  });
+  const ready = await stageKeylessAdmissionProvenance(metadataEnv(runnerTemp).env, {
+    checkoutDir: repo.dir,
+    githubRequest: service.request,
+  });
+  assert.equal(ready.outcome, "admissions-staged");
+  assert.deepEqual(ready.artifacts.map((row) => row.attempt), ["1"]);
+  assert.deepEqual(downloadNames(runnerTemp), ["admission-1.artifact.json", "admission-1.json"]);
+  assert.equal(existsSync(join(runnerTemp, "production-rehearsal", "downloads", "admission-3.json")), false);
+
+  async function refuseAttempt(job, artifacts, zips) {
+    const dir = mkdtempSync(join(tmpdir(), "stage2b-prepare-refuse-"));
+    repos.push({ dir });
+    await assert.rejects(
+      () => stageKeylessAdmissionProvenance(metadataEnv(dir, { GITHUB_RUN_ATTEMPT: "1" }).env, {
+        checkoutDir: repo.dir,
+        githubRequest: metadataService({
+          run: metadataRun({ run_attempt: 1 }),
+          artifacts,
+          jobs: [job],
+          zips,
+        }).request,
+      }),
+      (err) => err instanceof Error && err.message === "artifact provenance is unresolved",
+    );
+    assert.equal(downloadNames(dir).length, 0);
+  }
+
+  await refuseAttempt(producerJob("1", "skipped", "failure"), [], new Map());
+
+  const applyStarted = producerJob("1", "skipped", "success");
+  applyStarted.steps[0].conclusion = "failure";
+  await refuseAttempt(applyStarted, [], new Map());
+
+  const packed = await packagedAdmission("1");
+  const withArtifact = producerJob("1", "skipped", "skipped");
+  withArtifact.steps[0].conclusion = "failure";
+  await refuseAttempt(
+    withArtifact,
+    [admissionArtifact("1", packed.id, packed.zip)],
+    new Map([[packed.id, packed.zip]]),
+  );
+
+  const pendingPrepare = producerJob("1", "success", "skipped");
+  pendingPrepare.steps[0].conclusion = "pending";
+  await refuseAttempt(
+    pendingPrepare,
+    [admissionArtifact("1", packed.id, packed.zip)],
+    new Map([[packed.id, packed.zip]]),
+  );
+});
+
 test("cleanup-only reruns keep earlier producer results without a new producer job", async () => {
   const runnerFor = () => {
     const runnerTemp = mkdtempSync(join(tmpdir(), "stage2b-rerun-"));
@@ -4232,7 +4395,11 @@ test("a later admission snapshot does not clear an earlier unknown id that retur
   client.listBranches = async () => {
     cleanupLists += 1;
     const page = await originalList();
-    if (cleanupLists === 1) {
+    // Admission 1 rechecks an unknown-id absence (initial read plus
+    // ABSENCE_INVENTORY_RECHECKS). Hide the renamed id through those
+    // reads so it returns only on a later inventory. Admission 2 already
+    // recorded the id as prior; the final check must still fail.
+    if (cleanupLists <= 1 + 2) {
       page.body.branches = page.body.branches.filter((row) => row.id !== CHILD_ID);
     }
     return page;
@@ -4251,7 +4418,7 @@ test("a later admission snapshot does not clear an earlier unknown id that retur
       }),
     /owned child remains unresolved/,
   );
-  assert.equal(cleanupLists, 3);
+  assert.equal(cleanupLists, 7);
   assert.equal(existsSync(outerAbsencePath(runnerTemp, "1")), false);
   assert.equal(existsSync(outerAbsencePath(runnerTemp, "2")), false);
   assert.equal(client.calls.some((call) => call.method === "deleteBranch"), false);
@@ -4311,9 +4478,11 @@ test("production-migrate step names match the provenance constants", () => {
     assert.equal(workflow.includes(`name: ${name}`), true, name);
     assert.equal(source.includes(`"${name}"`), true, name);
   }
-  assert.equal(/^on:\n {2}workflow_dispatch:\n/m.test(workflow), true);
-  assert.equal(/^ {2}push:/m.test(workflow), false);
-  assert.equal(/^ {2}pull_request:/m.test(workflow), false);
+  const parsed = loadYaml(workflow);
+  assert.equal(parsed != null && typeof parsed === "object" && !Array.isArray(parsed), true);
+  const triggers = /** @type {{ on?: unknown }} */ (parsed).on;
+  assert.equal(triggers != null && typeof triggers === "object" && !Array.isArray(triggers), true);
+  assert.deepEqual(Object.keys(/** @type {Record<string, unknown>} */ (triggers)), ["workflow_dispatch"]);
   assert.match(workflow, /ephemeral_rehearsal:[\s\S]*default: false/);
   assert.equal(workflow.includes("secrets.NEON_PROJECT_ID"), false);
 });

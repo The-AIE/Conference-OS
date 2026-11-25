@@ -2536,6 +2536,11 @@ export function assertKeyFreeInitAndLatePublish(doc) {
     false,
     "delete step must not be conditional; a failed delete stays a failure"
   );
+  assert.equal(
+    Object.hasOwn(del, "continue-on-error"),
+    false,
+    "delete step must not set continue-on-error; a failed delete stays a failure"
+  );
   const upload = cleanupSteps.find(
     (step) => stepNameOf(step) === "Upload rehearsal delete receipt"
   );
@@ -4700,6 +4705,21 @@ test("mutation: if: always() on the delete step fails only keyFreeInitAndLatePub
   assert.ok(del && typeof del === "object");
   assert.equal(Object.hasOwn(del, "if"), false, "fixture delete step must be unconditional");
   /** @type {{ if: string }} */ (del).if = "always()";
+  assertOnlyHelperThrows(doc, "keyFreeInitAndLatePublish");
+});
+
+test("mutation: continue-on-error on the delete step fails only keyFreeInitAndLatePublish (YAML still valid)", () => {
+  const doc = structuredClone(realCow);
+  const del = jobSteps(doc, "cleanup").find(
+    (step) =>
+      step &&
+      typeof step === "object" &&
+      /** @type {{ name?: unknown }} */ (step).name ===
+        "Delete Neon rehearsal branch"
+  );
+  assert.ok(del && typeof del === "object");
+  assert.equal(Object.hasOwn(del, "continue-on-error"), false, "fixture delete step must fail closed");
+  /** @type {{ "continue-on-error": boolean }} */ (del)["continue-on-error"] = true;
   assertOnlyHelperThrows(doc, "keyFreeInitAndLatePublish");
 });
 

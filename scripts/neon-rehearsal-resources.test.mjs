@@ -441,6 +441,9 @@ function scriptBoundedDelete({ listPages, deleteStatuses = [204], readStatuses =
       deletes += 1;
       if (deleteThrowAt === deletes) throw new Error("socket down");
       const status = deleteStatuses[Math.min(deletes - 1, deleteStatuses.length - 1)];
+      if (status === "423-text") {
+        return new Response("Locked", { status: 423, headers: { "content-type": "text/plain" } });
+      }
       if (status === 204 || status === 404) return new Response(null, { status });
       return json({ message: "status" }, status);
     }
@@ -1899,6 +1902,16 @@ describe("neon-rehearsal-resources", { concurrency: false }, () => {
     assert.equal(JSON.parse(gone.receiptText).readbackStatus, 404);
     assert.equal(JSON.parse(gone.receiptText).inventoryAbsent, true);
     assertFixedBranchCalls(gone.recorded.calls, "200 then 404");
+
+    const plainLock = await runDelete({
+      listPages: [page([target]), page([looseSibling()])],
+      deleteStatuses: ["423-text", 204],
+      readStatuses: [404],
+    });
+    assert.equal(plainLock.settled.error, null);
+    assert.equal(counts(plainLock.recorded.calls).deletes, 2);
+    assert.equal(JSON.parse(plainLock.receiptText).readbackStatus, 404);
+    assert.equal(plainLock.receiptText.includes("Locked"), false);
 
     const exhausted = await runDelete({
       listPages: [page([target])],

@@ -417,6 +417,16 @@ export function createFixedOriginClient(options) {
       throw new Error("API response is malformed");
     }
     if (text === "") return { status, body: null };
+    // 423 Locked is safe to retry even when the body is not JSON. Parse
+    // JSON when it is JSON; do not require it. Every other status still
+    // requires JSON so callers can use the body.
+    if (status === 423) {
+      try {
+        return { status, body: JSON.parse(text) };
+      } catch {
+        return { status, body: null };
+      }
+    }
     try {
       return { status, body: JSON.parse(text) };
     } catch {

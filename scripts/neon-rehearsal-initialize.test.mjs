@@ -32,6 +32,17 @@ import {
 } from "./neon-rehearsal-initialize.mjs";
 
 const repoRoot = fileURLToPath(new URL("..", import.meta.url));
+
+/** Literal prisma migrate diff argv. Independent of PRISMA_DRIFT_ARGS. */
+const EXPECTED_DRIFT_ARGS = Object.freeze([
+  "migrate",
+  "diff",
+  "--from-config-datasource",
+  "--to-schema",
+  "prisma/schema.prisma",
+  "--exit-code",
+  "--script",
+]);
 const installMap = JSON.parse(readFileSync(join(repoRoot, "config/install-database-map.json"), "utf8"));
 
 const canonicalInstallEntry = Object.entries(installMap.installs).find(([, entry]) => entry?.slug === "canonical");
@@ -552,7 +563,8 @@ test("default drift subprocess accepts Prisma 7.10.1 empty-migration stdout and 
     const seen = JSON.parse(readFileSync(sentinel, "utf8"));
     assert.equal(ok.ok, true);
     assert.deepEqual(ok.steps, ["identity", "reset", "ledger", "drift"]);
-    assert.deepEqual(seen.args, [...PRISMA_DRIFT_ARGS]);
+    assert.deepEqual([...PRISMA_DRIFT_ARGS], [...EXPECTED_DRIFT_ARGS]);
+    assert.deepEqual(seen.args, [...EXPECTED_DRIFT_ARGS]);
     assert.equal(seen.sawChildHost, true);
     assert.equal(JSON.stringify(ok).includes(PASSWORD), false);
     assert.equal(JSON.stringify(seen).includes(PASSWORD), false);
@@ -571,7 +583,7 @@ test("default drift subprocess accepts Prisma 7.10.1 empty-migration stdout and 
         }
       );
       const again = JSON.parse(readFileSync(sentinel, "utf8"));
-      assert.deepEqual(again.args, [...PRISMA_DRIFT_ARGS]);
+      assert.deepEqual(again.args, [...EXPECTED_DRIFT_ARGS]);
     }
 
     for (const mode of ["exit2", "error"]) {
@@ -1177,7 +1189,7 @@ test("dirty reset inputs fail before callbacks and a clean commit still replays"
     const spawned = JSON.parse(readFileSync(prismaSentinel, "utf8"));
     assert.deepEqual(spawned.invocations.map((item) => item.args), [
       ["migrate", "reset", "--force"],
-      [...PRISMA_DRIFT_ARGS],
+      [...EXPECTED_DRIFT_ARGS],
     ]);
     assert.equal(spawned.invocations.every((item) => item.sawChildHost === true), true);
     const pg = JSON.parse(readFileSync(pgSentinel, "utf8"));
@@ -1294,6 +1306,7 @@ test("initializer CLI awaits the real default and refuses a key in the actual pr
   /** @type {Record<string, unknown> | null} */
   let seen = null;
   const receipt = await runInitializerCli(env, {
+    cwd: repoRoot,
     initialize(options) {
       seen = options;
       return successResult(CLI_SHA);
@@ -1301,7 +1314,7 @@ test("initializer CLI awaits the real default and refuses a key in the actual pr
   });
   assert.ok(seen);
   assert.equal(seen.env, env);
-  assert.equal(seen.cwd, process.cwd());
+  assert.equal(seen.cwd, repoRoot);
   assert.deepEqual(
     Object.keys(seen).sort(),
     ["context", "cwd", "databaseUrl", "env", "installMap", "manifest"],
@@ -1329,25 +1342,35 @@ test("initializer CLI awaits the real default and refuses a key in the actual pr
   rmSync(dir, { recursive: true, force: true });
 });
 
-test("initializer CLI default binding fails a mismatched HEAD with zero publication", async () => {
+test("initializer CLI default binding fails a mismatched HEAD with zero publication", () => {
   const dir = mkdtempSync(join(tmpdir(), "rehearsal-init-cli-real-"));
   const receiptPath = join(dir, "nested", "init-receipt.json");
+  const script = fileURLToPath(new URL("./neon-rehearsal-initialize.mjs", import.meta.url));
   const env = initializerCliEnv({
     REHEARSAL_MANIFEST_PATH: writeCliManifest(dir, CLI_SHA),
     INIT_RECEIPT_PATH: receiptPath,
   });
   try {
-    await assert.rejects(
-      () => runInitializerCli(env),
-      (err) => {
-        const message = String(/** @type {Error} */ (err).message);
-        assert.match(message, /git HEAD does not equal the trusted workflow SHA/);
-        assert.equal(message.includes(PASSWORD), false);
-        assert.equal(message.includes("postgresql://"), false);
-        assert.equal(message.includes(PLANTED_KEY), false);
-        return true;
-      },
-    );
+    let status = 0;
+    let stderr = "";
+    try {
+      execFileSync(process.execPath, [script], {
+        cwd: repoRoot,
+        env,
+        encoding: "utf8",
+        stdio: ["ignore", "pipe", "pipe"],
+      });
+      assert.fail("default binding should reject a mismatched HEAD");
+    } catch (err) {
+      const error = /** @type {{ status?: number, stderr?: string }} */ (err);
+      status = error.status ?? 0;
+      stderr = String(error.stderr ?? "");
+    }
+    assert.equal(status, 1);
+    assert.match(stderr, /git HEAD does not equal the trusted workflow SHA/);
+    assert.equal(stderr.includes(PASSWORD), false);
+    assert.equal(stderr.includes("postgresql://"), false);
+    assert.equal(stderr.includes(PLANTED_KEY), false);
     assert.equal(existsSync(receiptPath), false);
   } finally {
     rmSync(dir, { recursive: true, force: true });
@@ -1357,27 +1380,55 @@ test("initializer CLI default binding fails a mismatched HEAD with zero publicat
 test("initializer entrypoint refuses a key, a skip flag, and consent before any receipt", () => {
   const script = fileURLToPath(new URL("./neon-rehearsal-initialize.mjs", import.meta.url));
   const cases = [
-    { NEON_API_KEY: PLANTED_KEY },
-    { SKIP_NEON: "1" },
-    { NEON_API: "https://evil.example/api/v2" },
-    { PRISMA_SCHEMA_ENGINE_BG_CONSENT: "1" },
+    {
+      extra: { NEON_API_KEY: PLANTED_KEY },
+      pattern: /NEON_API_KEY is not allowed in the initializer environment/,
+    },
+    {
+      extra: { SKIP_NEON: "1" },
+      pattern: /initializer process rejects an API key or override/,
+    },
+    {
+      extra: { NEON_API: "https://evil.example/api/v2" },
+      pattern: /initializer process rejects an API key or override/,
+    },
+    {
+      extra: { PRISMA_SCHEMA_ENGINE_BG_CONSENT: "1" },
+      pattern: /initializer process rejects an AI consent override/,
+    },
   ];
-  for (const extra of cases) {
+  for (const { extra, pattern } of cases) {
+    const dir = mkdtempSync(join(tmpdir(), "rehearsal-init-entry-"));
+    const receiptPath = join(dir, "init-receipt.json");
+    const env = initializerCliEnv({
+      REHEARSAL_MANIFEST_PATH: writeCliManifest(dir, CLI_SHA),
+      INIT_RECEIPT_PATH: receiptPath,
+      ...extra,
+    });
     let stderr = "";
     try {
-      execFileSync(process.execPath, [script], {
-        env: { PATH: process.env.PATH ?? "", ...extra },
-        encoding: "utf8",
-        stdio: ["ignore", "pipe", "pipe"],
-      });
-      assert.fail(`entrypoint should have failed for ${Object.keys(extra).join(",")}`);
-    } catch (err) {
-      const error = /** @type {{ status?: number, stderr?: string }} */ (err);
-      assert.equal(error.status, 1);
-      stderr = String(error.stderr ?? "");
+      let status = 0;
+      try {
+        execFileSync(process.execPath, [script], {
+          cwd: repoRoot,
+          env,
+          encoding: "utf8",
+          stdio: ["ignore", "pipe", "pipe"],
+        });
+        assert.fail(`entrypoint should have failed for ${Object.keys(extra).join(",")}`);
+      } catch (err) {
+        const error = /** @type {{ status?: number, stderr?: string }} */ (err);
+        status = error.status ?? 0;
+        stderr = String(error.stderr ?? "");
+      }
+      assert.equal(status, 1, Object.keys(extra).join(","));
+      assert.match(stderr, pattern, Object.keys(extra).join(","));
+      assert.match(stderr, /::error::/);
+      assert.equal(stderr.includes(PLANTED_KEY), false);
+      assert.equal(stderr.includes("https://evil.example"), false);
+      assert.equal(existsSync(receiptPath), false);
+    } finally {
+      rmSync(dir, { recursive: true, force: true });
     }
-    assert.equal(stderr.includes(PLANTED_KEY), false);
-    assert.equal(stderr.includes("https://evil.example"), false);
-    assert.match(stderr, /::error::/);
   }
 });

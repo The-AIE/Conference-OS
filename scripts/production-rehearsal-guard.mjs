@@ -1287,6 +1287,14 @@ function assertFreshChild(created, admission, priorBranchIds) {
  *   now?: number | (() => number),
  * }} input
  */
+/**
+ * Extra inventories after a lost create, or after an unknown-id name is
+ * missing. A bounded recheck cannot prove a create will never commit
+ * after the last read. It only narrows that window. No sleep: the reads
+ * are back to back.
+ */
+const ABSENCE_INVENTORY_RECHECKS = 2;
+
 export async function createAttestedChild(input) {
   const identity = assertStrictProducerContext(input?.context);
   const sealed = readTrustedInstallMap(identity.checkoutDir, identity.install);
@@ -1319,8 +1327,12 @@ export async function createAttestedChild(input) {
     if (SAFE_CLIENT_MESSAGES.has(message) && message !== "API request failed") {
       throw new Error(message);
     }
-    const reconciled = await inventorySelectedProject(client);
-    const found = reconciled.branches.filter((branch) => branch.name === admission.childName);
+    let reconciled = await inventorySelectedProject(client);
+    let found = reconciled.branches.filter((branch) => branch.name === admission.childName);
+    for (let extra = 0; extra < ABSENCE_INVENTORY_RECHECKS && found.length === 0; extra += 1) {
+      reconciled = await inventorySelectedProject(client);
+      found = reconciled.branches.filter((branch) => branch.name === admission.childName);
+    }
     if (found.length === 0) {
       throw new Error("create response lost and child is absent");
     }
@@ -1693,14 +1705,55 @@ function rethrowPermanentCleanup(err) {
  *   deferredEndpointIds?: string[],
  * }>}
  */
+/**
+ * A branch or endpoint that this admission did not already record, and
+ * that is not another same-run name under the owned prefix.
+ *
+ * @param {Awaited<ReturnType<typeof inventorySelectedProject>>} inventory
+ * @param {ReturnType<typeof parseAdmissionBytes>} admission
+ */
+function unownedFreshVisible(inventory, admission) {
+  const ownedPrefix = `${admission.childName.slice(0, admission.childName.lastIndexOf("/"))}/`;
+  const sameRunFreshIds = new Set(
+    inventory.branches
+      .filter((branch) => !admission.priorBranchIds.includes(branch.id) && branch.name.startsWith(ownedPrefix))
+      .map((branch) => branch.id),
+  );
+  const freshBranch = inventory.branches.some(
+    (branch) => !admission.priorBranchIds.includes(branch.id) && !sameRunFreshIds.has(branch.id),
+  );
+  const freshEndpoint = inventory.endpoints.some(
+    (endpoint) => !admission.priorEndpointIds.includes(endpoint.id) && !sameRunFreshIds.has(endpoint.branchId),
+  );
+  return freshBranch || freshEndpoint;
+}
+
 async function deleteProvenChild(client, admission, createdReceipt) {
   if (typeof client.deleteBranch !== "function" || typeof client.getBranch !== "function") {
     throw new Error("cleanup client is missing delete methods");
   }
-  const inventory = await inventorySelectedProject(client);
-  const matches = inventory.branches.filter((branch) => branch.name === admission.childName);
+  let inventory = await inventorySelectedProject(client);
+  let matches = inventory.branches.filter((branch) => branch.name === admission.childName);
   if (matches.length > 1) {
     throw new Error("owned child is ambiguous");
+  }
+  // Unknown id only. A known id keeps the single 404 readback below.
+  // If an unowned fresh branch is already visible, fail before the
+  // rechecks. A name that appears on a recheck falls through to delete.
+  if (matches.length === 0 && !createdReceipt?.childId) {
+    if (unownedFreshVisible(inventory, admission)) {
+      throw new Error("owned child remains unresolved");
+    }
+    for (let extra = 0; extra < ABSENCE_INVENTORY_RECHECKS && matches.length === 0; extra += 1) {
+      inventory = await inventorySelectedProject(client);
+      matches = inventory.branches.filter((branch) => branch.name === admission.childName);
+      if (matches.length > 1) {
+        throw new Error("owned child is ambiguous");
+      }
+      if (matches.length === 0 && unownedFreshVisible(inventory, admission)) {
+        throw new Error("owned child remains unresolved");
+      }
+    }
   }
   if (matches.length === 0) {
     if (createdReceipt?.childId) {
@@ -2029,6 +2082,9 @@ export async function runEphemeralLifecycle(input) {
   let attestation = null;
   /** @type {unknown} */
   let applyError = null;
+  // Separate from applyError: a rejection reason of undefined is falsy
+  // and must still fail the lifecycle after cleanup.
+  let applyRejected = false;
   let applyStarted = false;
   try {
     attestation = await createAttestedChild(input);
@@ -2048,6 +2104,7 @@ export async function runEphemeralLifecycle(input) {
       expectedHost: attestation.endpoint.host,
     });
   } catch (err) {
+    applyRejected = true;
     applyError = err;
     const state = failureState(err);
     writeJsonExclusive(join(receiptDir, `inner-${state}-${identity.runAttempt}.json`), {
@@ -2062,7 +2119,7 @@ export async function runEphemeralLifecycle(input) {
       artifactId,
     });
   } finally {
-    if (attestation != null || applyError != null) {
+    if (attestation != null || applyRejected) {
       // Inner deletion stays on the real producer context. It does not
       // rewrite the job, call the outer cleanup, or write an outer receipt.
       // The cleanup job is a separate caller and is not waited on here.
@@ -2118,11 +2175,12 @@ export async function runEphemeralLifecycle(input) {
           runAttempt: identity.runAttempt,
           childId: attestation?.child.id ?? null,
         });
+        applyRejected = true;
         applyError = applyError ?? new Error("ephemeral lifecycle cleanup unresolved");
       }
     }
   }
-  if (applyError) {
+  if (applyRejected) {
     if (applyError instanceof Error && applyError.message === "ephemeral lifecycle cleanup unresolved") {
       throw applyError;
     }
@@ -2775,13 +2833,27 @@ function classifyProducerAttempt(job) {
   const upload = oneNamedStep(job.steps, UPLOAD_STEP_NAME);
   const apply = oneNamedStep(job.steps, APPLY_STEP_NAME);
   if (prepare == null || upload == null || apply == null) return { kind: "unresolved" };
+  const prepareConclusion = String(prepare.conclusion);
   const uploadConclusion = String(upload.conclusion);
   const applyConclusion = String(apply.conclusion);
-  if (!KNOWN_STEP_CONCLUSIONS.has(uploadConclusion) || !KNOWN_STEP_CONCLUSIONS.has(applyConclusion)) {
+  if (
+    !KNOWN_STEP_CONCLUSIONS.has(prepareConclusion) ||
+    !KNOWN_STEP_CONCLUSIONS.has(uploadConclusion) ||
+    !KNOWN_STEP_CONCLUSIONS.has(applyConclusion)
+  ) {
     return { kind: "unresolved" };
   }
   const applyStarted = applyConclusion !== "skipped";
   if (uploadConclusion === "failure" && applyConclusion === "skipped") {
+    return { kind: "narrow", uploadConclusion, applyConclusion, applyStarted: false };
+  }
+  // Prepare failed, so GitHub skipped upload and apply. This attempt
+  // could not create a child. A started apply is not this case.
+  if (
+    prepareConclusion === "failure" &&
+    uploadConclusion === "skipped" &&
+    applyConclusion === "skipped"
+  ) {
     return { kind: "narrow", uploadConclusion, applyConclusion, applyStarted: false };
   }
   if (uploadConclusion === "success") {

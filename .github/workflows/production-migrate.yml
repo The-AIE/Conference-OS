@@ -103,11 +103,12 @@ on:
       ephemeral_rehearsal:
         description: >-
           Opt in to a same-project ephemeral rehearsal for the named
-          install. Default false keeps the historical production apply.
-          The trusted script accepts only the literal true; every other
-          value is refused before any provider call or SQL.
-          rehearsal_target must be empty. Dispatch stays manual.
-          This input does not publish the rehearsal or add a trigger.
+          install. Only the literal true opts in. false does not opt in
+          and keeps the historical production apply, which can run
+          production SQL. Only unrecognized values are refused before
+          any provider call or SQL. rehearsal_target must be empty.
+          Dispatch stays manual. This input does not publish the
+          rehearsal or add a trigger.
         type: boolean
         required: false
         default: false
@@ -138,14 +139,12 @@ jobs:
       - name: Require dispatch from refs/heads/main
         run: |
           set -euo pipefail
-          REF_TYPE="${{ github.ref_type }}"
-          REF="${{ github.ref }}"
-          if [ "${REF_TYPE}" != "branch" ]; then
-            echo "::error::production-migrate must be dispatched from a branch (github.ref_type=${REF_TYPE})."
+          if [ "$GITHUB_REF_TYPE" != "branch" ]; then
+            printf '%s%s%s\n' "::error::production-migrate must be dispatched from a branch (github.ref_type=" "$GITHUB_REF_TYPE" ")."
             exit 1
           fi
-          if [ "${REF}" != "refs/heads/main" ]; then
-            echo "::error::production-migrate must be dispatched from refs/heads/main (running YAML ref is ${REF}). The pinned migration payload is selected by install, not by the workflow ref."
+          if [ "$GITHUB_REF" != "refs/heads/main" ]; then
+            printf '%s%s%s\n' "::error::production-migrate must be dispatched from refs/heads/main (running YAML ref is " "$GITHUB_REF" "). The pinned migration payload is selected by install, not by the workflow ref."
             exit 1
           fi
 
@@ -160,9 +159,8 @@ jobs:
         run: |
           set -euo pipefail
           HEAD_SHA="$(git rev-parse HEAD)"
-          EXPECTED_SHA="${{ github.sha }}"
-          if [ "${HEAD_SHA}" != "${EXPECTED_SHA}" ]; then
-            echo "::error::Checked-out HEAD ${HEAD_SHA} does not match dispatched github.sha ${EXPECTED_SHA}."
+          if [ "$HEAD_SHA" != "$GITHUB_SHA" ]; then
+            printf '%s%s%s%s%s\n' "::error::Checked-out HEAD " "$HEAD_SHA" " does not match dispatched github.sha " "$GITHUB_SHA" "."
             exit 1
           fi
 
@@ -371,14 +369,12 @@ jobs:
         id: ephemeral_outer_ref
         run: |
           set -euo pipefail
-          REF_TYPE="${{ github.ref_type }}"
-          REF="${{ github.ref }}"
-          if [ "${REF_TYPE}" != "branch" ]; then
-            echo "::error::production-migrate must be dispatched from a branch (github.ref_type=${REF_TYPE})."
+          if [ "$GITHUB_REF_TYPE" != "branch" ]; then
+            printf '%s%s%s\n' "::error::production-migrate must be dispatched from a branch (github.ref_type=" "$GITHUB_REF_TYPE" ")."
             exit 1
           fi
-          if [ "${REF}" != "refs/heads/main" ]; then
-            echo "::error::production-migrate must be dispatched from refs/heads/main (running YAML ref is ${REF}). The pinned migration payload is selected by install, not by the workflow ref."
+          if [ "$GITHUB_REF" != "refs/heads/main" ]; then
+            printf '%s%s%s\n' "::error::production-migrate must be dispatched from refs/heads/main (running YAML ref is " "$GITHUB_REF" "). The pinned migration payload is selected by install, not by the workflow ref."
             exit 1
           fi
 
@@ -394,9 +390,8 @@ jobs:
         run: |
           set -euo pipefail
           HEAD_SHA="$(git rev-parse HEAD)"
-          EXPECTED_SHA="${{ github.sha }}"
-          if [ "${HEAD_SHA}" != "${EXPECTED_SHA}" ]; then
-            echo "::error::Checked-out HEAD ${HEAD_SHA} does not match dispatched github.sha ${EXPECTED_SHA}."
+          if [ "$HEAD_SHA" != "$GITHUB_SHA" ]; then
+            printf '%s%s%s%s%s\n' "::error::Checked-out HEAD " "$HEAD_SHA" " does not match dispatched github.sha " "$GITHUB_SHA" "."
             exit 1
           fi
 

@@ -114,9 +114,12 @@ name: neon-rehearsal-cow
 # Before PR code runs, provision either confirms schema-rehearsal-baseline
 # is a Neon protected branch (child roles get unique passwords) or resets
 # neondb_owner on the child. Cleanup deletes the namespaced branch even on
-# failure; a failed delete fails the job. A missing branch is success only
-# after an exhaustive inventory proves absence and the readback is HTTP 404.
-# Delete never takes an arbitrary branch id — it resolves
+# failure; a failed delete fails the job. Two success cases: a selected
+# branch (one name match) is deleted and then requires an HTTP 404
+# readback; a branch absent from both complete inventories is not deleted
+# and succeeds with readbackStatus null. That null readback is the
+# delete-only receipt after cleanup when there was no branch id to read
+# back. Delete never takes an arbitrary branch id — it resolves
 # cow/pr-<pr>-<run> only.
 #
 # SHA PIN

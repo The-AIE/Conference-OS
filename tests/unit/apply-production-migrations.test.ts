@@ -872,6 +872,51 @@ describe("rehearsal target resolution (#1375)", () => {
     }
   });
 
+  it("follows pagination.next until the target branch on page 2", async () => {
+    const previous = process.env.DATABASE_URL;
+    delete process.env.DATABASE_URL;
+    try {
+      const fetchImpl = vi.fn(async (input: string | URL) => {
+        const url = String(input);
+        if (url.includes("connection_uri")) {
+          return { ok: true, json: async () => ({ uri: PROD_URL }) };
+        }
+        const cursor = new URL(url).searchParams.get("cursor");
+        if (cursor == null) {
+          return {
+            ok: true,
+            json: async () => ({
+              branches: [{ id: "br-other", name: "other" }],
+              pagination: { next: "page-2" },
+            }),
+          };
+        }
+        return {
+          ok: true,
+          json: async () => ({
+            branches: [{ id: "br-prod", name: "prod" }],
+            pagination: { next: "" },
+          }),
+        };
+      });
+      await expect(
+        resolveProductionDatabaseUrl({
+          apiKey: "test-key",
+          install: CANONICAL_INSTALL,
+          fetchImpl: fetchImpl as unknown as typeof fetch,
+          fsModule: fsModule as never,
+          mapPath: "fixture-map.json",
+        })
+      ).resolves.toBe(PROD_URL);
+      const urls = fetchImpl.mock.calls.map((call) => String(call[0]));
+      expect(urls.some((url) => new URL(url).searchParams.get("cursor") === "page-2")).toBe(true);
+      expect(urls.some((url) => url.includes("branch_id=br-prod"))).toBe(true);
+    } finally {
+      if (previous === undefined) delete process.env.DATABASE_URL;
+      else process.env.DATABASE_URL = previous;
+    }
+  });
+
   it("refuses DATABASE_URL when a rehearsal target is set", async () => {
     const previous = process.env.DATABASE_URL;
     const previousActions = process.env.GITHUB_ACTIONS;
@@ -1405,6 +1450,9 @@ describe("production-migrate workflow pins the dispatched SHA (#1375)", () => {
   it("requires github.ref_type == branch and github.ref == refs/heads/main before any other step", () => {
     expect(workflow).toMatch(/github\.ref_type/);
     expect(workflow).toMatch(/refs\/heads\/main/);
+    expect(workflow).not.toMatch(/\$\{\{\s*github\.ref(_type)?\s*\}\}/);
+    expect(workflow).toContain('"$GITHUB_REF"');
+    expect(workflow).toContain('"$GITHUB_REF_TYPE"');
     const requireIndex = workflow.indexOf(
       "Require dispatch from refs/heads/main"
     );
@@ -1586,8 +1634,11 @@ describe("ephemeral rehearsal main opt-in", () => {
       await (input.client as { listBranches: () => Promise<unknown> }).listBranches();
       expect(fetchCalls.some((url) => url.includes(`/projects/${ATA_PROJECT_ID}/branches`))).toBe(true);
       expect(fetchCalls.some((url) => url.includes(`/projects/${CANONICAL_PROJECT_ID}/branches`))).toBe(false);
+      const callsBeforeResolve = fetchCalls.length;
       await expect((input.resolveChildUri as () => Promise<unknown>)()).rejects.toThrow(armed.childName);
-      expect(fetchCalls.some((url) => url.includes(`/projects/${ATA_PROJECT_ID}/branches`))).toBe(true);
+      const resolverCalls = fetchCalls.slice(callsBeforeResolve);
+      expect(resolverCalls.some((url) => url.includes(`/projects/${ATA_PROJECT_ID}/branches`))).toBe(true);
+      expect(resolverCalls.some((url) => url.includes(`/projects/${CANONICAL_PROJECT_ID}/branches`))).toBe(false);
       const logs: string[] = [];
       const spy = vi.spyOn(console, "log").mockImplementation((line?: unknown) => {
         logs.push(String(line));
@@ -1629,7 +1680,11 @@ describe("ephemeral rehearsal main opt-in", () => {
       await (input.client as { listBranches: () => Promise<unknown> }).listBranches();
       expect(fetchCalls.some((url) => url.includes(`/projects/${CANONICAL_PROJECT_ID}/branches`))).toBe(true);
       expect(fetchCalls.some((url) => url.includes(`/projects/${ATA_PROJECT_ID}/branches`))).toBe(false);
+      const callsBeforeResolve = fetchCalls.length;
       await expect((input.resolveChildUri as () => Promise<unknown>)()).rejects.toThrow(armed.childName);
+      const resolverCalls = fetchCalls.slice(callsBeforeResolve);
+      expect(resolverCalls.some((url) => url.includes(`/projects/${CANONICAL_PROJECT_ID}/branches`))).toBe(true);
+      expect(resolverCalls.some((url) => url.includes(`/projects/${ATA_PROJECT_ID}/branches`))).toBe(false);
       return { phase: "INNER_ABSENCE", liveProof: false, rehearsalPassed: false };
     };
     await main();
