@@ -39,6 +39,7 @@ import {
   parseAccessChoice,
   selfSiteAdminRevocationError,
   type AccessAccount,
+  type AccessMembership,
   type AccessPersonRow,
 } from "@/lib/access-directory";
 import { SITE_ACCESS_SNAPSHOT_MAX_AGE_MS } from "@/lib/access-directory-snapshot";
@@ -657,19 +658,29 @@ export async function deletePersonAccessAction(input: {
   if (userId) await recheckInvitationOwner(userId, found);
 
   let removedRoles = 0;
-  // Whether a removal ran since the address was last checked: each unlinked
-  // invitation after one is checked again on its own, since another account
-  // can verify the address while earlier removals run (CodeRabbit r4690444991).
+  // Whether a removal ran since the address was last checked. Before an
+  // unlinked invitation that follows a removal, every invitation still to go
+  // is checked again, since another account can verify the address while
+  // earlier removals run; one set aside by a check is never removed later
+  // (CodeRabbit r4690444991, r4690880179).
   let removalSinceCheck = false;
-  for (const selected of [...targets]) {
-    let membership = selected;
+  const selected = [...targets];
+  const currentTarget = (membership: AccessMembership) =>
+    found.targets.find((target) => target.memberId === membership.memberId);
+  for (const [index, chosen] of selected.entries()) {
+    let membership = currentTarget(chosen);
+    // Set aside by an earlier check: left in place, reported.
+    if (!membership) continue;
     if (userId && membership.userId === null && removalSinceCheck) {
-      await recheckInvitationOwner(userId, found, [membership]);
+      const remaining = selected
+        .slice(index)
+        .map(currentTarget)
+        .filter((target): target is AccessMembership => target?.userId === null);
+      await recheckInvitationOwner(userId, found, remaining);
       removalSinceCheck = false;
-      const current = found.targets.find((target) => target.memberId === membership.memberId);
+      membership = currentTarget(chosen);
       // Its address changed hands or couldn't be read: left in place, reported.
-      if (!current) continue;
-      membership = current;
+      if (!membership) continue;
     }
     removalSinceCheck = true;
     let result: Awaited<ReturnType<typeof removeEventTeamMember>>;

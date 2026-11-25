@@ -85,8 +85,9 @@ email, search for the person and use **Make admin** on the right row.
   says so, so the site keeps a site admin. If the identity provider doesn't
   confirm a revoke, the page checks the account again. If it still can't
   tell, the message asks you to check the person's site admin status, and
-  other site admin removals are paused for up to 15 minutes so a late change
-  can't race them.
+  other site admin removals are paused for up to 15 minutes to give a late
+  change time to land. The pause doesn't rule out a change that lands even
+  later; see the known limits below.
 - **Turn MCP access on or off.** Use the **On/Off** switch in the MCP column.
   The change takes effect immediately and does not affect normal sign-in.
 - **Delete someone from Users & roles.** Choose **Delete** under their name and
@@ -96,8 +97,8 @@ email, search for the person and use **Make admin** on the right row.
   added after the page loaded is removed too. A role addressed to their email
   but linked to a different account is left in place, and so is an
   invitation to an address more than one account has verified, or one Delete
-  couldn't confirm still belongs to them (it checks again just before removing
-  invitations). An invitation they linked to their own account by signing in
+  couldn't confirm still belongs to them (it checks again before removing
+  invitations, and again after each removal). An invitation they linked to their own account by signing in
   while Delete ran is theirs, so it is removed either way. The message names
   each role left in place beside its address; remove it from
   the event's Team page if it should go. Delete is also the

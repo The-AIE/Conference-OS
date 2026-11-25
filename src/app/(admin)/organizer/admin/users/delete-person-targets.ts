@@ -94,10 +94,16 @@ export async function currentDeleteMemberships(
  * the write then requires that link (CodeRabbit r4685348947). If that read
  * fails, the invitation is left in place and reported like the rest.
  *
- * `only` limits the check to those invitations: Delete checks each unlinked
- * invitation again just before removing it once an earlier removal has run,
- * since another account can verify the address meanwhile (CodeRabbit
- * r4690444991).
+ * An invitation selection set aside for its address (shared, or not
+ * confirmed as this account's) is read again the same way: if this account
+ * has linked it since, it becomes a target and its write requires that link
+ * (CodeRabbit r4690880186). Still unlinked, or linked to someone else, it
+ * stays in place and reported.
+ *
+ * `only` limits the check to those invitations: once a removal has run,
+ * Delete checks the invitations still to go again before removing the next
+ * one, since another account can verify the address meanwhile (CodeRabbit
+ * r4690444991, r4690880179).
  */
 export async function recheckInvitationOwner(
   userId: string,
@@ -107,17 +113,27 @@ export async function recheckInvitationOwner(
   const unlinked = found.targets.filter(
     (membership) => membership.userId === null && (!only || only.includes(membership))
   );
-  if (unlinked.length === 0) return;
-  let ownership: EmailOwnership;
-  try {
-    ownership = await verifiedEmailOwnership(userId);
-  } catch {
-    ownership = { email: null, owner: "unconfirmed" };
+  // Invitations selection set aside (an address shared or not confirmed as
+  // this account's): one this account has linked since is its role now, so
+  // it becomes a target whose write requires that link (CodeRabbit
+  // r4690880186). Checked once, after the account writes.
+  const setAside = only
+    ? []
+    : [...found.sharedEmail, ...found.unconfirmedEmail].filter((membership) => membership.userId === null);
+  if (unlinked.length === 0 && setAside.length === 0) return;
+  let dropping: AccessMembership[] = [];
+  let ownership: EmailOwnership = { email: null, owner: "unconfirmed" };
+  if (unlinked.length > 0) {
+    try {
+      ownership = await verifiedEmailOwnership(userId);
+    } catch {
+      // Unread: no address counts as this account's, so every one is left.
+    }
+    dropping = unlinked.filter(
+      (membership) => !(ownership.owner === "only" && accessEmailKey(membership.email) === ownership.email)
+    );
   }
-  const dropping = unlinked.filter(
-    (membership) => !(ownership.owner === "only" && accessEmailKey(membership.email) === ownership.email)
-  );
-  if (dropping.length === 0) return;
+  if (dropping.length === 0 && setAside.length === 0) return;
 
   let linkedNow = new Set<string>();
   try {
@@ -135,6 +151,12 @@ export async function recheckInvitationOwner(
     found.targets.splice(index, 1);
     const shared = ownership.owner === "shared" && accessEmailKey(membership.email) === ownership.email;
     (shared ? found.sharedEmail : found.unconfirmedEmail).push(membership);
+  }
+  for (const membership of setAside) {
+    if (!linkedNow.has(membership.memberId)) continue;
+    const list = found.sharedEmail.includes(membership) ? found.sharedEmail : found.unconfirmedEmail;
+    list.splice(list.indexOf(membership), 1);
+    found.targets.push({ ...membership, userId });
   }
 }
 
