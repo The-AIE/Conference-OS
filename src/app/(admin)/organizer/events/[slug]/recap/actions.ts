@@ -5,7 +5,7 @@
  */
 
 import { revalidatePath } from 'next/cache';
-import { requireAdmin } from '@/lib/auth';
+import { requireEventPermission } from '@/lib/event-permission';
 import { prisma } from '@/lib/db';
 import {
   buildBeehiivRecapExport,
@@ -20,7 +20,7 @@ function revalidateRecapSurfaces(eventSlug: string) {
 }
 
 async function loadOwnedEvent(eventSlug: string) {
-  await requireAdmin();
+  await requireEventPermission('event:manage', { eventSlug });
   const event = await prisma.event.findUnique({
     where: { slug: eventSlug },
     select: { id: true, name: true, slug: true },

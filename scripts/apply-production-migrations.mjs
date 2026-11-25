@@ -26,9 +26,10 @@
  *   2. Refuse non-production hosts (skipped only after a rehearsal target
  *      has been proven to be a distinct Neon branch id in the same project)
  *   3. inspectCommittedMigrations — destructive SQL fail-closed
- *   4. prisma migrate diff + inspectSchemaDiff — non-additive fail-closed
- *   5. prisma migrate deploy (with advisory-lock retries)
- *   6. zero-drift verify (against schema.prisma, or against the staged
+ *   4. ledger-rename preflight — old volunteer directory names only
+ *   5. prisma migrate diff + inspectSchemaDiff — non-additive fail-closed
+ *   6. prisma migrate deploy (with advisory-lock retries)
+ *   7. zero-drift verify (against schema.prisma, or against the staged
  *      migrations directory when the pin is a strict prefix of trusted)
  *
  * Preview/dev still apply inside the Vercel build under migrate-deploy-policy
@@ -56,6 +57,7 @@ import {
   resolveProtectedDatabaseHosts,
 } from "./protected-database-hosts.mjs";
 import { isMainModule } from "./lib/is-main.mjs";
+import { connectAndApplyLedgerRenames } from "./migration-ledger-renames.mjs";
 
 const repositoryRoot = path.resolve(
   path.dirname(fileURLToPath(import.meta.url)),
@@ -1115,6 +1117,7 @@ async function readSchemaDiff(
  *   allowNonProductionHost?: boolean,
  *   driftTarget?: "schema" | "migrations",
  *   env?: NodeJS.ProcessEnv | Record<string, string | undefined>,
+ *   renameLedger?: (databaseUrl: string) => Promise<unknown>,
  * }} input
  */
 export async function applyProductionMigrations(input) {
@@ -1184,6 +1187,12 @@ export async function applyProductionMigrations(input) {
   console.log(
     `[schema] Scanned ${migrationInspection.scanned.length} migration(s); no destructive SQL.`
   );
+
+  // After host and identity guards, before migrate diff and migrate deploy.
+  // Rewrites only the two renamed volunteer ledger rows. A database that
+  // recorded the old directory names would otherwise re-apply that SQL.
+  const renameLedger = input.renameLedger ?? connectAndApplyLedgerRenames;
+  await renameLedger(databaseUrl);
 
   const diffResult = await readDiff();
   const inspection = inspectSchemaDiff(diffResult.stdout);

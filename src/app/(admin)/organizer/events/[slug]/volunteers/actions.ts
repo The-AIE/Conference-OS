@@ -7,7 +7,7 @@
 import { createLogger } from "@/lib/logger";
 import { revalidatePath } from 'next/cache';
 import type { VolunteerSignupStatus } from '@prisma/client';
-import { requireAdmin } from '@/lib/auth';
+import { requireEventPermission } from '@/lib/event-permission';
 import { prisma } from '@/lib/db';
 import { assertNotDemoEvent } from '@/lib/demo-mode-guard';
 import {
@@ -42,7 +42,7 @@ export async function createVolunteerNeedAction(
   input: VolunteerNeedInput
 ): Promise<ActionResult> {
   try {
-    await requireAdmin();
+    await requireEventPermission('event:manage', { eventId });
     const event = await resolveEventBySlug(slug);
     if (!event || event.id !== eventId) {
       return { success: false, error: 'Event not found' };
@@ -84,7 +84,7 @@ export async function updateVolunteerNeedAction(
   input: VolunteerNeedInput
 ): Promise<ActionResult> {
   try {
-    await requireAdmin();
+    await requireEventPermission('event:manage', { eventSlug: slug });
     const event = await resolveEventBySlug(slug);
     if (!event) return { success: false, error: 'Event not found' };
     await assertNotDemoEvent(event.id);
@@ -130,7 +130,7 @@ export async function deleteVolunteerNeedAction(
   needId: string
 ): Promise<ActionResult> {
   try {
-    await requireAdmin();
+    await requireEventPermission('event:manage', { eventSlug: slug });
     const event = await resolveEventBySlug(slug);
     if (!event) return { success: false, error: 'Event not found' };
     await assertNotDemoEvent(event.id);
@@ -159,7 +159,7 @@ export async function updateVolunteerSignupStatusAction(
   status: VolunteerSignupStatus
 ): Promise<ActionResult> {
   try {
-    await requireAdmin();
+    await requireEventPermission('event:manage', { eventSlug: slug });
     const event = await resolveEventBySlug(slug);
     if (!event) return { success: false, error: 'Event not found' };
     await assertNotDemoEvent(event.id);

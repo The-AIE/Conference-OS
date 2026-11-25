@@ -14,6 +14,7 @@ const mocks = vi.hoisted(() => ({
   changeEventTeamMemberRole: vi.fn(),
   requireAdmin: vi.fn(),
   requireAdminApi: vi.fn(),
+  requireEventPermission: vi.fn(),
   getCurrentUser: vi.fn(),
   eventFindUnique: vi.fn(),
   auditCreate: vi.fn(),
@@ -29,6 +30,12 @@ vi.mock("@/lib/auth", () => ({
   requireAdmin: mocks.requireAdmin,
   requireAdminApi: mocks.requireAdminApi,
   getCurrentUser: mocks.getCurrentUser,
+}));
+vi.mock("@/lib/event-permission", () => ({
+  requireEventPermission: (action: string, ref: unknown) => {
+    mocks.requireEventPermission(action, ref);
+    return mocks.requireAdmin();
+  },
 }));
 vi.mock("@/lib/db", () => ({
   prisma: {
@@ -108,6 +115,9 @@ describe("one shared event-team write path", () => {
     });
 
     expect(team).toEqual({ success: true, data: { id: "mem_1" } });
+    expect(mocks.requireEventPermission).toHaveBeenCalledWith("event:manage", {
+      eventId: "evt_example",
+    });
     expect(users.success).toBe(true);
     expect(mocks.addEventTeamMember).toHaveBeenCalledTimes(2);
     expect(mocks.addEventTeamMember.mock.calls[0][0]).toMatchObject({
@@ -150,6 +160,37 @@ describe("one shared event-team write path", () => {
     for (const [params] of mocks.removeEventTeamMember.mock.calls) {
       expect(params).toMatchObject({ eventId: "evt_example", memberId: "mem_todd" });
     }
+  });
+
+  it("does not read or write when requireEventPermission denies addTeamMemberAction", async () => {
+    mocks.requireAdmin.mockRejectedValue(new Error("Unauthorized"));
+    const result = await addTeamMemberAction(
+      "example-conf-2027",
+      "evt_example",
+      "todd@example.com",
+      "ADMIN",
+    );
+    expect(result.success).toBe(false);
+    expect(mocks.requireEventPermission).toHaveBeenCalledWith("event:manage", {
+      eventId: "evt_example",
+    });
+    expect(mocks.eventFindUnique).not.toHaveBeenCalled();
+    expect(mocks.addEventTeamMember).not.toHaveBeenCalled();
+  });
+
+  it("does not read or write when requireEventPermission denies removeTeamMemberAction", async () => {
+    mocks.requireAdmin.mockRejectedValue(new Error("Unauthorized"));
+    const result = await removeTeamMemberAction(
+      "example-conf-2027",
+      "evt_example",
+      "todd@example.com",
+    );
+    expect(result.success).toBe(false);
+    expect(mocks.requireEventPermission).toHaveBeenCalledWith("event:manage", {
+      eventId: "evt_example",
+    });
+    expect(mocks.eventFindUnique).not.toHaveBeenCalled();
+    expect(mocks.removeEventTeamMember).not.toHaveBeenCalled();
   });
 
   it("the Team page still refuses a slug that doesn't match the event id", async () => {

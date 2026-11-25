@@ -9,6 +9,7 @@ import { beforeEach, describe, expect, it, vi } from "vitest";
 
 const mocks = vi.hoisted(() => ({
   requireAdmin: vi.fn(),
+  requireEventPermission: vi.fn(),
   eventFindUnique: vi.fn(),
   buildIntegrationCatalog: vi.fn(),
   resolveEspBinding: vi.fn(),
@@ -19,6 +20,12 @@ const mocks = vi.hoisted(() => ({
 
 vi.mock("@/lib/auth", () => ({
   requireAdmin: mocks.requireAdmin,
+}));
+vi.mock("@/lib/event-permission", () => ({
+  requireEventPermission: (action: string, ref: unknown) => {
+    mocks.requireEventPermission(action, ref);
+    return mocks.requireAdmin();
+  },
 }));
 vi.mock("@/lib/db", () => ({
   prisma: { event: { findUnique: mocks.eventFindUnique } },
@@ -171,6 +178,9 @@ describe("integrations page", () => {
     });
     const markup = renderToStaticMarkup(result);
 
+    expect(mocks.requireEventPermission).toHaveBeenCalledWith("event:manage", {
+      eventSlug: "demo",
+    });
     expect(mocks.requireAdmin.mock.invocationCallOrder[0]).toBeLessThan(
       mocks.eventFindUnique.mock.invocationCallOrder[0],
     );
@@ -216,6 +226,9 @@ describe("integrations page", () => {
     await expect(
       IntegrationsPage({ params: Promise.resolve({ slug: "demo" }) }),
     ).rejects.toThrow("Unauthorized");
+    expect(mocks.requireEventPermission).toHaveBeenCalledWith("event:manage", {
+      eventSlug: "demo",
+    });
     expect(mocks.eventFindUnique).not.toHaveBeenCalled();
     expect(mocks.buildIntegrationCatalog).not.toHaveBeenCalled();
   });

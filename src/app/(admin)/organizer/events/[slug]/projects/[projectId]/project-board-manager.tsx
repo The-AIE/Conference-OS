@@ -130,8 +130,8 @@ function TaskCard({
       }`}
     >
       <div className="flex items-start gap-2">
-        {/* Read-only viewers get no drag affordance. requireAdmin() would reject
-            the move too, but showing a handle that always fails is bad UX. */}
+        {/* Read-only viewers get no drag affordance. The move action would
+            reject them too, but showing a handle that always fails is bad UX. */}
         {!readOnly && (
           // Mouse/touch drag only (PointerSensor). Do not spread dnd-kit's
           // keyboard attributes: there is no KeyboardSensor, so they would

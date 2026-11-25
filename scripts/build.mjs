@@ -26,6 +26,7 @@ import {
 } from "./migrate-deploy-policy.mjs";
 import { assertBuildHardeningPass } from "./hardening-pass.mjs";
 import { assignNextPublicAppUrl } from "./build-app-url.mjs";
+import { connectAndApplyLedgerRenames } from "./migration-ledger-renames.mjs";
 
 /**
  * A fail-closed gate has to be diagnosable, or it stops being a gate and
@@ -292,6 +293,11 @@ async function main() {
         "[schema] Running migrate deploy to apply any unrecorded migrations."
       );
     }
+
+    // Old volunteer directory names in _prisma_migrations would make this
+    // deploy re-apply SQL that is already in the database. Rewrite those
+    // two rows first. No-op when the table or the old names are absent.
+    await connectAndApplyLedgerRenames(databaseUrl);
 
     const deployResult = await retryTransientDatabaseOperation(
       () => run(prismaExecutable, ["migrate", "deploy"], databaseUrl),

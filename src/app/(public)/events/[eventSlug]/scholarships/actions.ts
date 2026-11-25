@@ -17,6 +17,7 @@ import { notifySlackRegistrationConfirmed } from '@/lib/integrations/slack-notif
 import { notifyDiscordRegistrationConfirmed } from '@/lib/integrations/discord-notifications';
 import { httpUrlOrEmptySchema } from '@/lib/url-validation';
 import { normalizeOptionalSelfIdValue } from '@/lib/scholarship-self-id';
+import { SCHOLARSHIP_LOCATION_CODES } from '@/lib/scholarship-location';
 import {
   runInventoryTransaction,
   createRegistrationInInventoryTransaction,
@@ -40,6 +41,9 @@ const scholarshipFormSchema = z.object({
   email: z.string().email('Please enter a valid email address'),
   phone: z.string().regex(/^\+?[1-9]\d{1,14}$/, 'Please enter a valid phone number'),
   organization: z.string().min(1, 'Organization is required'),
+  homeState: z.enum(SCHOLARSHIP_LOCATION_CODES, {
+    message: 'Please choose the state or country where you live',
+  }),
   category: z.enum([
     'UNDERREPRESENTED_IN_TECH',
     'VETERAN',
@@ -137,6 +141,7 @@ export async function submitScholarshipApplication(
         email: validatedData.email,
         phone: validatedData.phone,
         organization: validatedData.organization,
+        homeState: validatedData.homeState,
         category: validatedData.category,
         categoryDetail: validatedData.categoryDetail || null,
         careerSituation: validatedData.careerSituation,
