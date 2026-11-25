@@ -2,14 +2,29 @@
  * Copyright (c) 2026 Mark R. Hinkle
  * SPDX-License-Identifier: AGPL-3.0-or-later
  */
-import { describe, expect, it, vi } from "vitest";
+import { beforeEach, describe, expect, it, vi } from "vitest";
+
+const mocks = vi.hoisted(() => ({
+  recordLostBadgeScanOptOut: vi.fn(),
+  recordLostSponsorGrant: vi.fn(),
+  logError: vi.fn(),
+}));
 
 vi.mock("@/lib/sponsor-consent-server", () => ({
   BADGE_SCAN_OPT_OUT_RETRY_EVENT: "consent/badge-scan-opt-out.retry",
-  recordLostBadgeScanOptOut: vi.fn(),
+  recordLostBadgeScanOptOut: mocks.recordLostBadgeScanOptOut,
+  recordLostSponsorGrant: mocks.recordLostSponsorGrant,
+}));
+vi.mock("@/lib/logger", () => ({
+  createLogger: () => ({ error: mocks.logError, warn: vi.fn(), info: vi.fn(), debug: vi.fn() }),
 }));
 
-import { lostOptOutFromUnknown } from "../../src/inngest/badge-scan-opt-out-retry";
+import {
+  lostOptOutFromUnknown,
+  reportBadgeScanOptOutLost,
+  runBadgeScanOptOutRetry,
+  type BadgeScanRetryStep,
+} from "../../src/inngest/badge-scan-opt-out-retry";
 import { functions } from "../../src/inngest/functions";
 
 describe("badge-scan opt-out retry job (#329 r4683800289)", () => {
@@ -50,6 +65,59 @@ describe("badge-scan opt-out retry job (#329 r4683800289)", () => {
     ]) {
       expect(lostOptOutFromUnknown(bad)).toBeNull();
     }
+  });
+
+  describe("which loss gets alerted (r4695583526)", () => {
+    const job = {
+      registrationId: "reg_1",
+      eventId: "evt_1",
+      requestedAt: "2026-11-24T18:00:00.000Z",
+      grantSponsorSharing: { sponsorTierIds: "all" },
+    };
+    // Runs each step once; a step listed in `failing` throws as Inngest does
+    // once that step has run out of retries.
+    const stepFailing = (...failing: string[]): BadgeScanRetryStep => ({
+      run: async (id, fn) => {
+        if (failing.includes(id)) throw Object.assign(new Error(`step ${id} failed`), { name: "StepError" });
+        return fn();
+      },
+    });
+    const codes = () => mocks.logError.mock.calls.map(([, fields]) => (fields as { code?: string }).code);
+
+    beforeEach(() => {
+      mocks.recordLostBadgeScanOptOut.mockReset().mockResolvedValue("recorded");
+      mocks.recordLostSponsorGrant.mockReset().mockResolvedValue("recorded");
+      mocks.logError.mockReset();
+    });
+
+    it("reports a lost grant as SPONSOR_GRANT_LOST, and the run succeeds with the opt-out recorded", async () => {
+      await expect(runBadgeScanOptOutRetry(stepFailing("record-sponsor-grant"), job)).resolves.toEqual({
+        result: "recorded",
+        grant: "lost",
+      });
+      expect(codes()).toEqual(["SPONSOR_GRANT_LOST"]);
+      expect(mocks.logError.mock.calls[0][1]).toMatchObject({ registrationId: "reg_1", eventId: "evt_1" });
+    });
+
+    it("lets a lost opt-out fail the run, and onFailure says the grant went with it", async () => {
+      await expect(runBadgeScanOptOutRetry(stepFailing("record-opt-out"), job)).rejects.toThrow("record-opt-out");
+      expect(mocks.recordLostSponsorGrant).not.toHaveBeenCalled();
+      expect(codes()).toEqual([]);
+
+      reportBadgeScanOptOutLost(job, new Error("gone"));
+      expect(codes()).toEqual(["BADGE_SCAN_OPT_OUT_LOST"]);
+      expect(mocks.logError.mock.calls[0][1]).toMatchObject({ registrationId: "reg_1", sponsorGrantDropped: true });
+
+      mocks.logError.mockReset();
+      const { grantSponsorSharing: _grant, ...optOutOnly } = job;
+      reportBadgeScanOptOutLost(optOutOnly, new Error("gone"));
+      expect(mocks.logError.mock.calls[0][1]).toMatchObject({ sponsorGrantDropped: false });
+    });
+
+    it("records the grant when both steps land", async () => {
+      await expect(runBadgeScanOptOutRetry(stepFailing(), job)).resolves.toEqual({ result: "recorded", grant: "recorded" });
+      expect(codes()).toEqual([]);
+    });
   });
 
   it("is registered with the app's Inngest functions", async () => {
