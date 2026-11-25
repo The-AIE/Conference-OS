@@ -152,22 +152,25 @@ eb7ceebbe2e1222b52f35b65205e37b7f7f4cad9:tests/unit/eventbrite-client.test.ts:ge
 # matches; this fingerprint covers the historical commit only.
 11903f952e23c24235be8264387b2f58d033b5fe:src/app/(admin)/organizer/events/[slug]/promotions/use-promotions-controller.ts:linkedin-client-secret:60
 
-# PR #384 commit 0a74aee7: tests/unit/migration-ledger-literals.ts pins the
-# live migration ledger, one migration folder name per line, some paired with
-# that migration's checksum. generic-api-key matched names containing words
-# like oauth, token or key next to a 64-character hex value, and
-# discord-api-token matched the discord_integration migration. Each hex value
-# was checked by hand: it is the SHA-256 of that migration's migration.sql on
-# main (Prisma's migration checksum), not secret material. Described, not
-# quoted, so this comment cannot self-trigger.
-0a74aee71ee8f2e35c8cbbd92de94c95a5197d6f:tests/unit/migration-ledger-literals.ts:discord-api-token:230
-0a74aee71ee8f2e35c8cbbd92de94c95a5197d6f:tests/unit/migration-ledger-literals.ts:generic-api-key:109
-0a74aee71ee8f2e35c8cbbd92de94c95a5197d6f:tests/unit/migration-ledger-literals.ts:generic-api-key:181
-0a74aee71ee8f2e35c8cbbd92de94c95a5197d6f:tests/unit/migration-ledger-literals.ts:generic-api-key:224
-0a74aee71ee8f2e35c8cbbd92de94c95a5197d6f:tests/unit/migration-ledger-literals.ts:generic-api-key:245
-0a74aee71ee8f2e35c8cbbd92de94c95a5197d6f:tests/unit/migration-ledger-literals.ts:generic-api-key:246
-0a74aee71ee8f2e35c8cbbd92de94c95a5197d6f:tests/unit/migration-ledger-literals.ts:generic-api-key:257
-0a74aee71ee8f2e35c8cbbd92de94c95a5197d6f:tests/unit/migration-ledger-literals.ts:generic-api-key:261
-0a74aee71ee8f2e35c8cbbd92de94c95a5197d6f:tests/unit/migration-ledger-literals.ts:generic-api-key:269
-0a74aee71ee8f2e35c8cbbd92de94c95a5197d6f:tests/unit/migration-ledger-literals.ts:generic-api-key:273
-0a74aee71ee8f2e35c8cbbd92de94c95a5197d6f:tests/unit/migration-ledger-literals.ts:generic-api-key:405
+# PR #384: tests/unit/migration-ledger-literals.ts pins the live migration
+# ledger, one migration folder name per line, some paired with that
+# migration's checksum. generic-api-key matched names containing words like
+# oauth, token or key next to a 64-character hex value, and discord-api-token
+# matched the discord_integration migration. Each hex value was checked by
+# hand: it is the SHA-256 of that migration's migration.sql on main (Prisma's
+# migration checksum), not secret material. Described, not quoted, so this
+# comment cannot self-trigger.
+# These entries leave out the commit on purpose (file:rule:line), so they
+# match in #384's original commit 0a74aee7 and in the squash commit #384
+# lands as. If that file's line numbers change before it lands, update them.
+tests/unit/migration-ledger-literals.ts:discord-api-token:230
+tests/unit/migration-ledger-literals.ts:generic-api-key:109
+tests/unit/migration-ledger-literals.ts:generic-api-key:181
+tests/unit/migration-ledger-literals.ts:generic-api-key:224
+tests/unit/migration-ledger-literals.ts:generic-api-key:245
+tests/unit/migration-ledger-literals.ts:generic-api-key:246
+tests/unit/migration-ledger-literals.ts:generic-api-key:257
+tests/unit/migration-ledger-literals.ts:generic-api-key:261
+tests/unit/migration-ledger-literals.ts:generic-api-key:269
+tests/unit/migration-ledger-literals.ts:generic-api-key:273
+tests/unit/migration-ledger-literals.ts:generic-api-key:405
