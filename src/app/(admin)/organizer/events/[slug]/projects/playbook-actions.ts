@@ -74,17 +74,16 @@ export async function createProjectFromPlaybookAction(
   input: CreateFromPlaybookInput
 ): Promise<ActionResult<{ id: string; taskCount: number; milestoneCount: number }>> {
   try {
+    const access = await requireEventMemberAction(eventId, 'tasks:manage');
+    if (!access) {
+      return { success: false, error: 'Not authorized for this event' };
+    }
     const event = await prisma.event.findUnique({
       where: { slug },
       select: { id: true, slug: true, name: true, startDate: true },
     });
     if (!event || event.id !== eventId) {
       return { success: false, error: 'Event not found' };
-    }
-
-    const access = await requireEventMemberAction(event.id, 'tasks:manage');
-    if (!access) {
-      return { success: false, error: 'Not authorized for this event' };
     }
     const actorId = access.clerkUserId;
 
@@ -376,18 +375,17 @@ export async function saveProjectAsTemplateAction(
   }>
 > {
   try {
+    // Template write is an organizer action; same gate as create-from-Playbook.
+    const access = await requireEventMemberAction(eventId, 'tasks:manage');
+    if (!access) {
+      return { success: false, error: 'Not authorized for this event' };
+    }
     const event = await prisma.event.findUnique({
       where: { slug },
       select: { id: true, startDate: true },
     });
     if (!event || event.id !== eventId) {
       return { success: false, error: 'Event not found' };
-    }
-
-    // Template write is an organizer action; same gate as create-from-Playbook.
-    const access = await requireEventMemberAction(event.id, 'tasks:manage');
-    if (!access) {
-      return { success: false, error: 'Not authorized for this event' };
     }
     const actorId = access.clerkUserId;
 
@@ -514,17 +512,16 @@ export async function previewPlaybookAction(
   }>
 > {
   try {
+    const access = await requireEventMemberAction(eventId, 'tasks:view');
+    if (!access) {
+      return { success: false, error: 'Not authorized for this event' };
+    }
     const event = await prisma.event.findUnique({
       where: { slug },
       select: { id: true, startDate: true },
     });
     if (!event || event.id !== eventId) {
       return { success: false, error: 'Event not found' };
-    }
-
-    const access = await requireEventMemberAction(event.id, 'tasks:view');
-    if (!access) {
-      return { success: false, error: 'Not authorized for this event' };
     }
 
     const template = await prisma.projectTemplate.findUnique({

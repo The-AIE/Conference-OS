@@ -38,7 +38,10 @@ vi.mock("@/lib/auth", () => ({
   requireAdminApi: mocks.requireAdminApi,
   getCurrentUser: mocks.getCurrentUser,
 }));
-vi.mock("@/lib/event-permission", () => ({ requireSiteAdmin: mocks.requireSiteAdmin }));
+vi.mock("@/lib/event-permission", async (importOriginal) => {
+  const actual = await importOriginal<typeof import("@/lib/event-permission")>();
+  return { ...actual, requireSiteAdmin: mocks.requireSiteAdmin };
+});
 vi.mock("@/lib/db", () => ({
   prisma: {
     idempotencyClaim: {
@@ -185,8 +188,10 @@ function inMemoryClaims() {
 beforeEach(() => {
   vi.clearAllMocks();
   inMemoryClaims();
+  // requireSiteAdmin resolves the admin's user id (requireRole), as main's
+  // guard tests set it (#396).
+  mocks.requireSiteAdmin.mockResolvedValue("user_admin");
   mocks.requireAdminApi.mockResolvedValue(null);
-  mocks.requireSiteAdmin.mockResolvedValue({ id: "user_admin" });
   mocks.getCurrentUser.mockResolvedValue({ id: "user_admin", role: "admin" });
   mocks.auditCreate.mockResolvedValue({ id: "audit_1" });
   mocks.eventFindUnique.mockResolvedValue(EVENT);
@@ -303,14 +308,16 @@ describe("Users & roles actions are admin-gated", () => {
   });
 
   it("denies non-admins on every action before reading or writing anything", async () => {
-    mocks.requireAdminApi.mockResolvedValue(new Response(null, { status: 403 }));
+    mocks.requireSiteAdmin.mockResolvedValue(null);
 
     for (const [name, call] of calls) {
       const result = await call();
       expect(result, name).toEqual({ success: false, error: "Forbidden" });
       expect(sideEffectCalls(), name).toEqual([]);
     }
-    expect(mocks.requireAdminApi).toHaveBeenCalledTimes(calls.length);
+    expect(mocks.requireSiteAdmin).toHaveBeenCalledTimes(calls.length);
+    expect(mocks.requireAdminApi).not.toHaveBeenCalled();
+    expect(mocks.getCurrentUser).not.toHaveBeenCalled();
   });
 
   it("lets a site admin through the same guard", async () => {
@@ -2360,11 +2367,15 @@ describe("delete a person from Users & roles", () => {
   });
 
   it("runs the site-admin gate before reading or changing anything", async () => {
+    // Like every other Users & roles action since #396, a refused gate is
+    // Forbidden, not a thrown redirect, and nothing is read or changed.
     mocks.requireSiteAdmin.mockRejectedValue(new Error("NEXT_REDIRECT"));
 
-    await expect(actions.deletePersonAccessAction({ userId: "user_bob", confirmed: true })).rejects.toThrow(
-      "NEXT_REDIRECT"
-    );
+    await expect(actions.deletePersonAccessAction({ userId: "user_bob", confirmed: true })).resolves.toEqual({
+      success: false,
+      error: "Forbidden",
+    });
+    expect(mocks.requireSiteAdmin).toHaveBeenCalledTimes(1);
     expect(sideEffectCalls()).toEqual([]);
     expect(mocks.requireAdminApi).not.toHaveBeenCalled();
   });

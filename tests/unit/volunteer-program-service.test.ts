@@ -978,8 +978,19 @@ describe("waiver evidence", () => {
     await saveVolunteerProgram("evt_1", openConfig({ waiverRequired: true }), ACTOR);
 
     const unchecked = await submitVolunteerApplication("evt_1", application(), { now: NOW });
-    expect(unchecked).toMatchObject({ ok: false, code: "waiver_unchecked" });
-    expect(unchecked).not.toHaveProperty("waiver");
+    expect(unchecked).toEqual({
+      ok: false,
+      code: "waiver_unchecked",
+      message: "Accept the current waiver and type your name.",
+      waiver: { version: 1, text: FIRST },
+    });
+    if (!unchecked.ok) {
+      expect(Object.keys(unchecked).sort()).toEqual(["code", "message", "ok", "waiver"]);
+      expect(Object.keys(unchecked.waiver ?? {}).sort()).toEqual(["text", "version"]);
+    }
+    expect(memory.state.profiles).toHaveLength(0);
+    expect(memory.state.acceptances).toHaveLength(0);
+    expect(memory.state.grants).toHaveLength(0);
     const stale = await submitVolunteerApplication(
       "evt_1",
       application({

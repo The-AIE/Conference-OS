@@ -9,8 +9,9 @@
 
 import { act, createElement, Fragment } from "react";
 import { createRoot, type Root } from "react-dom/client";
-import { afterEach, beforeEach, describe, expect, it } from "vitest";
+import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 import { AnalyticsSnippets } from "@/components/analytics/site-analytics";
+import { writeMarketingConsent } from "@/lib/marketing-consent";
 import {
   buildPublicAnalyticsPlan,
   type PublicAnalyticsInput,
@@ -108,6 +109,9 @@ describe("public analytics lifecycle", () => {
     (
       globalThis as typeof globalThis & { IS_REACT_ACT_ENVIRONMENT: boolean }
     ).IS_REACT_ACT_ENVIRONMENT = true;
+    vi.stubEnv("VERCEL_ENV", "");
+    window.localStorage.clear();
+    writeMarketingConsent("granted");
     installFbq();
     container = document.createElement("div");
     document.body.appendChild(container);
@@ -117,6 +121,8 @@ describe("public analytics lifecycle", () => {
   afterEach(() => {
     act(() => root.unmount());
     container.remove();
+    window.localStorage.clear();
+    vi.unstubAllEnvs();
   });
 
   async function render(input: PublicAnalyticsInput) {

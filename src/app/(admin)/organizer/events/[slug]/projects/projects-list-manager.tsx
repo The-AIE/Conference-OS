@@ -83,7 +83,7 @@ export default function ProjectsListManager({
   const toggleArchive = (project: ProjectRow) => {
     const next = project.status === 'ACTIVE' ? 'ARCHIVED' : 'ACTIVE';
     startTransition(async () => {
-      const result = await setProjectStatusAction(slug, project.id, next);
+      const result = await setProjectStatusAction(slug, eventId, project.id, next);
       if (!result.success) {
         setError(result.error || 'Failed to update project');
         return;

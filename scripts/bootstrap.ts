@@ -30,7 +30,7 @@ import {
   validateDatabaseUrlTls,
   validateNonProductionDatabaseIsolation,
 } from '../src/lib/database-url';
-import { safeGaMeasurementId, safeMetaPixelId } from '../src/lib/analytics-ids';
+import { safeGaMeasurementId, safeLinkedinPartnerId, safeMetaPixelId } from '../src/lib/analytics-ids';
 import { parseMetaCapiGatewayHosts } from '../src/lib/meta-capi-gateway';
 
 type Level = 'required' | 'required-prod' | 'feature';
@@ -181,10 +181,18 @@ const CHECKS: Check[] = [
   { key: 'UPLOADTHING_TOKEN', level: 'feature', feature: 'Uploads (maps/photos/assets)', hint: 'uploadthing.com dashboard.' },
   { key: 'IMAGE_REMOTE_HOSTS', level: 'feature', feature: 'Remote image hosts',
     hint: 'Optional comma-separated hostnames (no scheme) for CSP img-src and next/image remotePatterns. Read at build time by next.config.ts. Example: cdn.example.org' },
-  { key: 'SITE_GA_MEASUREMENT_ID', level: 'feature', feature: 'Site-wide analytics', hint: 'Optional GA4 measurement id (G-XXXXXXXX) on every public page. Server-only.',
+  { key: 'TRACKER_VENDORS', level: 'feature', feature: 'Site-wide analytics',
+    hint: 'Comma-separated vendors to enable: ga, meta, linkedin. A valid SITE_* id enables that vendor too. Empty leaves analytics off. Event-level ids load only for enabled vendors, and only after the visitor accepts cookies.',
+    validate: v => {
+      const bad = v.split(',').map(s => s.trim().toLowerCase()).filter(s => s && s !== 'ga' && s !== 'meta' && s !== 'linkedin');
+      return bad.length ? `unknown tracker vendor: ${bad.join(', ')}` : null;
+    } },
+  { key: 'SITE_GA_MEASUREMENT_ID', level: 'feature', feature: 'Site-wide analytics', hint: 'Optional GA4 measurement id (G-XXXXXXXX) on every public page. Loads only after cookie consent. Server-only.',
     validate: v => safeGaMeasurementId(v) ? null : 'expected a GA4 id like G-XXXXXXXXXX' },
-  { key: 'SITE_META_PIXEL_ID', level: 'feature', feature: 'Site-wide analytics', hint: 'Optional numeric Meta pixel id on every public page. Server-only.',
+  { key: 'SITE_META_PIXEL_ID', level: 'feature', feature: 'Site-wide analytics', hint: 'Optional numeric Meta pixel id on every public page. Loads only after cookie consent, and only on production (or when VERCEL_ENV is unset). Server-only.',
     validate: v => safeMetaPixelId(v) ? null : 'expected a numeric pixel id' },
+  { key: 'SITE_LINKEDIN_PARTNER_ID', level: 'feature', feature: 'Site-wide analytics', hint: 'Optional LinkedIn Insight partner id used on event pages that do not set their own. Enables the linkedin vendor. Server-only.',
+    validate: v => safeLinkedinPartnerId(v) ? null : 'expected a numeric partner id' },
   { key: 'META_CAPI_GATEWAY_HOSTS', level: 'feature', feature: 'Site-wide analytics', hint: "Optional comma-separated Meta Conversions API Gateway hostnames from the pixel's signals config; added to CSP connect-src.",
     validate: v => {
       const { rejected } = parseMetaCapiGatewayHosts(v);

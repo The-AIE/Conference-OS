@@ -8,8 +8,9 @@
 /**
  * Site Admin → Users & roles server actions.
  *
- * Every export runs requireAdminApi() first — the same guard as the MCP
- * access actions — and returns "Forbidden" before touching Clerk or Prisma.
+ * Every export runs requireSiteAdmin() first — the recognized site-admin
+ * gate — then requireAdminApi() inside authorizeSiteAdmin(), and returns
+ * "Forbidden" before touching Clerk or Prisma.
  * Every write records an AuditLog row (a failed audit write is logged and
  * does not undo the change, matching mcp-access) and invalidates the cached
  * account scan.
@@ -190,6 +191,10 @@ async function siteAdminRevocationGuardError(
 
 /** Look up any account by email or name (read-only). */
 export async function searchAccessAction(query: string): Promise<SearchAccessResult> {
+  // authorizeSiteAdmin calls requireAdminApi, which the guard checker does
+  // not treat as a gate. requireSiteAdmin is the organizer/admin sibling.
+  const siteAdminId = await requireSiteAdmin().catch(() => null);
+  if (!siteAdminId) return forbidden();
   const actor = await authorizeSiteAdmin();
   if (!actor) return forbidden();
   const normalized = normalizeSearchQuery(query);
@@ -214,6 +219,8 @@ export async function addOrganizerAction(input: {
   access: string;
   confirmSiteAdmin?: boolean;
 }): Promise<UsersAndRolesResult> {
+  const siteAdminId = await requireSiteAdmin().catch(() => null);
+  if (!siteAdminId) return forbidden();
   const actor = await authorizeSiteAdmin();
   if (!actor) return forbidden();
 
@@ -292,6 +299,8 @@ export async function setSiteAdminAction(input: {
   enabled: boolean;
   confirmed?: boolean;
 }): Promise<UsersAndRolesResult> {
+  const siteAdminId = await requireSiteAdmin().catch(() => null);
+  if (!siteAdminId) return forbidden();
   const actor = await authorizeSiteAdmin();
   if (!actor) return forbidden();
 
@@ -358,6 +367,8 @@ export async function setMcpAccessAction(input: {
   userId: string;
   enabled: boolean;
 }): Promise<UsersAndRolesResult> {
+  const siteAdminId = await requireSiteAdmin().catch(() => null);
+  if (!siteAdminId) return forbidden();
   const actor = await authorizeSiteAdmin();
   if (!actor) return forbidden();
 
@@ -407,6 +418,8 @@ export async function changeEventRoleAction(input: {
   /** The row shown on the page; changes exactly it (see changeEventTeamMemberRole). */
   memberId?: string;
 }): Promise<UsersAndRolesResult> {
+  const siteAdminId = await requireSiteAdmin().catch(() => null);
+  if (!siteAdminId) return forbidden();
   const actor = await authorizeSiteAdmin();
   if (!actor) return forbidden();
 
@@ -450,6 +463,8 @@ export async function removeEventMembershipAction(input: {
   memberId?: string;
   confirmed?: boolean;
 }): Promise<UsersAndRolesResult> {
+  const siteAdminId = await requireSiteAdmin().catch(() => null);
+  if (!siteAdminId) return forbidden();
   const actor = await authorizeSiteAdmin();
   if (!actor) return forbidden();
   if (input?.confirmed !== true) return failure("Confirm this change first.");
@@ -534,7 +549,10 @@ export async function deletePersonAccessAction(input: {
   emails?: string[];
   confirmed?: boolean;
 }): Promise<UsersAndRolesResult> {
-  await requireSiteAdmin(); // the listed gate first (#355); a non-admin is sent away
+  // The listed gate first (#355), as main's other Users & roles actions
+  // take it (#396): a non-admin gets Forbidden before anything is read.
+  const siteAdminId = await requireSiteAdmin().catch(() => null);
+  if (!siteAdminId) return forbidden();
   const actor = await authorizeSiteAdmin();
   if (!actor) return forbidden();
   // Zod at the boundary (delete-person-input.ts). An account's roles are
@@ -752,6 +770,8 @@ export async function deletePersonAccessAction(input: {
 
 /** Drop the cached account scan so the next render reads Clerk again. */
 export async function refreshAccessDirectoryAction(): Promise<UsersAndRolesResult> {
+  const siteAdminId = await requireSiteAdmin().catch(() => null);
+  if (!siteAdminId) return forbidden();
   const actor = await authorizeSiteAdmin();
   if (!actor) return forbidden();
   invalidateSiteAccessCache();
