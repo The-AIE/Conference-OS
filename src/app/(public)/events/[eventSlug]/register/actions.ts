@@ -222,9 +222,13 @@ function discountedPrice(
   return applyDiscountCents(price, discount);
 }
 
+// server-action-guard: public — /events/[eventSlug]/register rate-limits public:register-validate-discount (publicBurst)
 export async function validateDiscountCode(
   input: ValidateDiscountCodeInput
-): Promise<{ data?: DiscountCode; error?: string }> {
+): Promise<{
+  data?: Pick<DiscountCode, 'id' | 'discountPercent' | 'discountAmount'>;
+  error?: string;
+}> {
   const rl = await assertPublicActionRateLimit(
     'public:register-validate-discount',
     'publicBurst'
@@ -263,19 +267,28 @@ export async function validateDiscountCode(
       return { error: 'This discount code has reached its usage limit' };
     }
 
-    return { data: discountCode };
+    return {
+      data: {
+        id: discountCode.id,
+        discountPercent: discountCode.discountPercent,
+        discountAmount: discountCode.discountAmount,
+      },
+    };
   } catch (error) {
     log.error('Error validating discount code:', error);
     return { error: 'Failed to validate discount code' };
   }
 }
 
+// server-action-guard: public — /events/[eventSlug]/register rate-limits public:register and calls assertNotBot
 export async function createRegistration(
   input: CreateRegistrationInput
 ): Promise<{
-  data?: Registration & {
-    confirmationToken?: string | null;
-    offerKarmaStep?: boolean;
+  data?: {
+    id: string;
+    status: Registration['status'];
+    confirmationToken: string | null;
+    offerKarmaStep: boolean;
   };
   error?: string;
   code?: 'ALREADY_REGISTERED';
@@ -589,7 +602,8 @@ export async function createRegistration(
 
     return {
       data: {
-        ...registration,
+        id: registration.id,
+        status: registration.status,
         confirmationToken,
         // The karma step (#1066) is account-scoped; anonymous registrants go
         // straight to confirmation (see postRegistrationPath).
@@ -608,6 +622,7 @@ export async function createRegistration(
   }
 }
 
+// server-action-guard: public — /events/[eventSlug]/register rate-limits public:register-invoice and calls assertNotBot
 export async function requestInvoiceRegistration(
   input: RequestInvoiceInput
 ): Promise<{

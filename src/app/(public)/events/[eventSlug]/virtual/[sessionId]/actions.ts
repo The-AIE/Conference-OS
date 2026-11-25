@@ -22,6 +22,7 @@ export interface RegisterVirtualSessionData {
   organization?: string;
 }
 
+// server-action-guard: public — public virtual session page /events/[eventSlug]/virtual/[sessionId] calls assertPublicActionRateLimit public:virtual-register and assertNotBot
 export async function registerForVirtualSession(
   virtualSessionId: string,
   data: RegisterVirtualSessionData
@@ -156,7 +157,14 @@ export async function registerForVirtualSession(
   }
 }
 
+// server-action-guard: public — public virtual session page /events/[eventSlug]/virtual/[sessionId] calls assertPublicActionRateLimit public:virtual-status
 export async function getVirtualSessionStatus(virtualSessionId: string) {
+  const rl = await assertPublicActionRateLimit(
+    'public:virtual-status',
+    'publicForm'
+  );
+  if (!rl.ok) return { success: false, error: rl.error };
+
   try {
     const virtualSession = await prisma.virtualSession.findUnique({
       where: { id: virtualSessionId },

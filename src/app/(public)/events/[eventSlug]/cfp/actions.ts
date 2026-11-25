@@ -78,6 +78,7 @@ async function priorCfpSubmissionNotice(
   }
 }
 
+// server-action-guard: public — public page /events/[eventSlug]/cfp creates the caller's own proposal after assertPublicActionRateLimit('public:cfp') and assertNotBot
 export async function submitCfpProposal(
   eventId: unknown,
   requestId: unknown,
@@ -387,12 +388,21 @@ export async function submitCfpProposal(
       createdThisRequest ? await getCurrentUserOrTestIdentity().catch(() => null) : null
     );
 
+    if (notice) {
+      return {
+        success: true,
+        data: {
+          submissionId: submission.id,
+          message: 'Your CFP submission has been received successfully',
+          notice,
+        },
+      };
+    }
     return {
       success: true,
       data: {
         submissionId: submission.id,
         message: 'Your CFP submission has been received successfully',
-        ...(notice ? { notice } : {}),
       },
     };
   } catch (error) {

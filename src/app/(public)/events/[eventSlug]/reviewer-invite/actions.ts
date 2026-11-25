@@ -37,6 +37,7 @@ export type ClaimCfpReviewerInviteResult =
  *   clerkUserId for score accountability.
  * - INVITED → ACTIVE; clears inviteTokenJti (single-use).
  */
+// server-action-guard: public — public page /events/[eventSlug]/reviewer-invite rate-limits public:reviewer-invite-claim, rejects bots, and verifies the HMAC invite token
 export async function claimCfpReviewerInviteAction(input: {
   eventSlug: string;
   token: string;

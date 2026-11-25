@@ -46,8 +46,24 @@ async function loadOwnedRegistration(
   registrationId: string
 ) {
   if (!validId(eventSlug) || !validId(registrationId)) return null;
+  // WHERE excludes other owners; the id is a capability only for null/anon_* rows.
+  const user = await getCurrentUser().catch(() => null);
+  const actorId = user?.id?.trim() ?? '';
   const registration = await prisma.registration.findFirst({
-    where: { id: registrationId, event: { slug: eventSlug } },
+    where: actorId
+      ? {
+          id: registrationId,
+          event: { slug: eventSlug },
+          clerkUserId: actorId,
+        }
+      : {
+          id: registrationId,
+          event: { slug: eventSlug },
+          OR: [
+            { clerkUserId: null },
+            { clerkUserId: { startsWith: 'anon_' } },
+          ],
+        },
     select: {
       id: true,
       clerkUserId: true,
@@ -62,7 +78,6 @@ async function loadOwnedRegistration(
   });
   if (!registration) return null;
 
-  const user = await getCurrentUser().catch(() => null);
   if (
     !canAccessRegistrationAsOwner({
       registrationClerkUserId: registration.clerkUserId,
@@ -74,6 +89,7 @@ async function loadOwnedRegistration(
   return { registration, user };
 }
 
+// server-action-guard: public — public page /events/[eventSlug]/verify rate-limits public:verify-email, rejects bots, and verifies the email token
 export async function verifyEmailTokenAction(input: {
   eventSlug: string;
   token: string;
@@ -126,6 +142,7 @@ export async function verifyEmailTokenAction(input: {
   };
 }
 
+// server-action-guard: public — public page /events/[eventSlug]/verify rate-limits public:verify-phone
 export async function verifyPhoneCodeAction(input: {
   eventSlug: string;
   registrationId: string;
@@ -162,6 +179,7 @@ export async function verifyPhoneCodeAction(input: {
   };
 }
 
+// server-action-guard: public — public page /events/[eventSlug]/verify rate-limits public:verify-resend
 export async function resendContactVerificationAction(input: {
   eventSlug: string;
   registrationId: string;
@@ -253,6 +271,7 @@ export async function resendContactVerificationAction(input: {
   return { error: 'Verification could not be started for this registration.' };
 }
 
+// server-action-guard: public — public page /events/[eventSlug]/verify rate-limits public:verify-status
 export async function getContactVerificationStatusAction(input: {
   eventSlug: string;
   registrationId: string;
@@ -270,6 +289,12 @@ export async function getContactVerificationStatusAction(input: {
   };
   error?: string;
 }> {
+  const rl = await assertPublicActionRateLimit(
+    'public:verify-status',
+    'publicSensitive'
+  );
+  if (!rl.ok) return { error: rl.error };
+
   const owned = await loadOwnedRegistration(
     input.eventSlug,
     input.registrationId

@@ -15,6 +15,7 @@ import { getCurrentUserOrTestIdentity } from "@/lib/test-mode-server";
 
 const log = createLogger("eventslug-sponsor-claim-actions");
 
+// server-action-guard: public — public page /events/[eventSlug]/sponsor-claim rate-limits public:sponsor-claim and rejects bots before claiming a comp ticket
 export async function claimSponsorCompTicketAction(input: {
   claimToken: string;
   eventSlug: string;
@@ -53,7 +54,9 @@ export async function claimSponsorCompTicketAction(input: {
     );
     return {
       data: {
-        ...data,
+        registrationId: data.registrationId,
+        eventId: data.eventId,
+        eventSlug: data.eventSlug,
         confirmationToken,
       },
     };

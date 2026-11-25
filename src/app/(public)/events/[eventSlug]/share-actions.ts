@@ -5,6 +5,7 @@
  */
 
 import { getCurrentUser, requirePageActor } from '@/lib/auth';
+import { assertPublicActionRateLimit } from '@/lib/rate-limit';
 import {
   ensureReferral,
   isReferralChannel,
@@ -24,6 +25,7 @@ function originFromHeaders(h: Headers): string | null {
  * Signed-in share intent: ensure Referral, award share_content (idempotent),
  * return tracked + platform URLs. Anonymous users get an untracked share URL.
  */
+// server-action-guard: public — public event share control on /events/[eventSlug] calls assertPublicActionRateLimit; anonymous callers get an untracked URL and no karma
 export async function shareEventIntent(input: {
   eventId: string;
   eventSlug: string;
@@ -42,6 +44,12 @@ export async function shareEventIntent(input: {
     }
   | { ok: false; error: string }
 > {
+  const rl = await assertPublicActionRateLimit(
+    'public:share-intent',
+    'publicForm'
+  );
+  if (!rl.ok) return { ok: false, error: rl.error };
+
   if (!isReferralChannel(input.channel)) {
     return { ok: false, error: 'Unsupported share channel' };
   }
