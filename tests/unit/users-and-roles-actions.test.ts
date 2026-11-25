@@ -1371,6 +1371,35 @@ describe("delete a person from Users & roles", () => {
     expect(result.success && result.message).not.toMatch(/Left in place/);
   });
 
+  it("also removes an invitation a check set aside during the loop once Bob has linked it (r4696788926)", async () => {
+    // Selected while only Bob had verified bob@example.com; the check before
+    // it (after the first removal) finds a second owner and sets it aside;
+    // Bob links it before Delete's final read.
+    let ownerReads = 0;
+    mocks.findUserIdsWithVerifiedEmail.mockImplementation(async () =>
+      ++ownerReads <= 2 ? ["user_bob"] : ["user_bob", "user_twin"]
+    );
+    mocks.getAccessAccount.mockResolvedValue({ ...BOB, verifiedPrimaryEmail: "bob@example.com", role: null, mcpAdmin: false });
+    mocks.eventFindUnique.mockImplementation(async ({ where }: { where: { id: string } }) => ({
+      id: where.id,
+      name: `Event ${where.id}`,
+      slug: where.id,
+    }));
+    const linked = activeMembership("evt_a", "bob@example.com", "user_bob");
+    const invitation = activeMembership("evt_b", "bob@example.com", null);
+    mocks.listActiveAccessMemberships.mockImplementation(async () =>
+      ownerReads >= 4 ? [linked, { ...invitation, userId: "user_bob" }] : [linked, invitation]
+    );
+
+    const result = await actions.deletePersonAccessAction({ userId: "user_bob", confirmed: true });
+
+    expect(result).toMatchObject({ success: true });
+    expect(ownerReads).toBe(4);
+    expect(removedIds()).toEqual([linked.memberId, invitation.memberId]);
+    expect(JSON.stringify(mocks.memberUpdateMany.mock.calls[1][0].where)).toContain('"userId":"user_bob"');
+    expect(result.success && result.message).not.toMatch(/Left in place/);
+  });
+
   it("removes an invitation at a primary address Bob verified during the request (review 6059547773)", async () => {
     // No invitation at bob@example.com when Delete read it; by the end his
     // primary address is bob.new@example.com, which only he has verified.

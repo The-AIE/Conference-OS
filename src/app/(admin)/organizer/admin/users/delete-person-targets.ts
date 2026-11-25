@@ -211,7 +211,13 @@ export async function lateDeleteTargets(
     logError("Users & roles delete final read failed", error, { scope: "users-and-roles" });
     return null;
   }
-  const seen = new Set(handled.map((membership) => membership.memberId));
+  // An invitation a check set aside during the loop was selected but never
+  // removed, so it is looked at again like any other (CodeRabbit
+  // r4696788926).
+  const setAside = new Set([...found.sharedEmail, ...found.unconfirmedEmail].map((membership) => membership.memberId));
+  const seen = new Set(
+    handled.map((membership) => membership.memberId).filter((memberId) => !setAside.has(memberId))
+  );
   const reportedIn = (list: AccessMembership[], memberId: string) =>
     list.some((membership) => membership.memberId === memberId);
   const unreport = (memberId: string) => {
