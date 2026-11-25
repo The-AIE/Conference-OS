@@ -99,15 +99,34 @@ export function evaluatePhoneVerification(input: {
  * Anonymous (unauthenticated) actors are allowed only when the registration was
  * created without a real Clerk user (anon_* clerkUserId) — the confirmation page
  * + unguessable registration id is the capability boundary in that case.
+ *
+ * A signed-in actor who later authenticates may still manage an `anon_*` row
+ * when `provenAnonymousOwnerId` matches that row. That id must come from
+ * HMAC-verified proof this browser already holds (confirmation cookie/token),
+ * never from a bare client-supplied owner id.
  */
 export function canAccessRegistrationAsOwner(input: {
   /** Null for imported attendees (EventBrite/CSV) that never had a Clerk account. */
   registrationClerkUserId: string | null;
   actorClerkUserId: string | null | undefined;
+  /**
+   * HMAC-verified anonymous owner id for this registration. Optional; omitting
+   * it preserves the signed-in exact-match rule.
+   */
+  provenAnonymousOwnerId?: string | null;
 }): boolean {
   const actor = input.actorClerkUserId?.trim() || null;
   const owner = input.registrationClerkUserId;
-  if (actor) return owner != null && owner === actor;
+  const provenAnon = input.provenAnonymousOwnerId?.trim() || null;
+  if (actor) {
+    if (owner != null && owner === actor) return true;
+    return (
+      provenAnon != null &&
+      owner != null &&
+      owner.startsWith("anon_") &&
+      provenAnon === owner
+    );
+  }
   // Unauthenticated: only registrations without a real Clerk owner — either
   // historical anon_* ids or null (EventBrite import, #1142). The confirmation
   // page + unguessable registration id is the capability boundary.

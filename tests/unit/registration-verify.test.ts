@@ -215,6 +215,32 @@ describe('registration contact verification (#290)', () => {
       ).toBe(false);
     });
 
+    it('allows a signed-in actor only with HMAC-proven matching anon owner id', () => {
+      expect(
+        canAccessRegistrationAsOwner({
+          registrationClerkUserId: 'anon_abc123',
+          actorClerkUserId: 'user_alice',
+          provenAnonymousOwnerId: 'anon_abc123',
+        })
+      ).toBe(true);
+
+      expect(
+        canAccessRegistrationAsOwner({
+          registrationClerkUserId: 'anon_abc123',
+          actorClerkUserId: 'user_alice',
+          provenAnonymousOwnerId: 'anon_other',
+        })
+      ).toBe(false);
+
+      expect(
+        canAccessRegistrationAsOwner({
+          registrationClerkUserId: 'user_alice',
+          actorClerkUserId: 'user_bob',
+          provenAnonymousOwnerId: 'anon_abc123',
+        })
+      ).toBe(false);
+    });
+
     it('allows unauthenticated access for null-owner imports (EventBrite #1142)', () => {
       expect(
         canAccessRegistrationAsOwner({

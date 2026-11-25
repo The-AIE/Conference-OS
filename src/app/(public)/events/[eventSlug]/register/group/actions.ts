@@ -106,6 +106,7 @@ async function resolveTermsRequestMeta(): Promise<{
   return { ip, userAgent };
 }
 
+// server-action-guard: public — /events/[eventSlug]/register/group rate-limits public:group-order and calls assertNotBot
 export async function createGroupOrder(input: CreateGroupOrderInput) {
   const rl = await assertPublicActionRateLimit(
     "public:group-order",
@@ -411,6 +412,7 @@ export async function createGroupOrder(input: CreateGroupOrderInput) {
   }
 }
 
+// server-action-guard: public — /events/[eventSlug]/register/group rate-limits public:group-claim and calls assertNotBot
 export async function claimGroupSeat(
   claimToken: string,
   input: {
@@ -576,7 +578,6 @@ export async function claimGroupSeat(
 
     return {
       data: {
-        ...result,
         confirmationToken,
       },
     };
@@ -596,6 +597,7 @@ export async function claimGroupSeat(
   }
 }
 
+// server-action-guard: public — /events/[eventSlug]/register/group rate-limits public:group-seat-update and calls assertNotBot
 export async function updateGroupSeat(
   accessToken: string,
   seatId: string,

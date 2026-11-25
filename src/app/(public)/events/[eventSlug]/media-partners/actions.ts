@@ -43,6 +43,7 @@ const log = createLogger('media-partner-application');
  * Public media partner application (#1248).
  * Rate-limited, honeypot + bot gate, no email in logs (PII #95).
  */
+// server-action-guard: public — public page /events/[eventSlug]/media-partners/apply creates the caller's own application after assertPublicActionRateLimit('public:media-partner-application-submit') and assertNotBot
 export async function submitMediaPartnerApplication(
   eventSlug: string,
   data: MediaPartnerApplicationFormData

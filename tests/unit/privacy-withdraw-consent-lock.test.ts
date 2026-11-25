@@ -6,10 +6,9 @@
 import { beforeEach, describe, expect, it, vi } from "vitest";
 
 const mocks = vi.hoisted(() => ({
-  getCurrentUser: vi.fn(),
+  requirePageActor: vi.fn(),
   eventFindUnique: vi.fn(),
   registrationFindFirst: vi.fn(),
-  requireAuth: vi.fn(),
   rootConsentFindMany: vi.fn(),
   rootConsentUpdateMany: vi.fn(),
   rootConsentCreate: vi.fn(),
@@ -22,7 +21,7 @@ const mocks = vi.hoisted(() => ({
   queryRaw: vi.fn(),
 }));
 
-vi.mock("@/lib/auth", () => ({ getCurrentUser: mocks.getCurrentUser, requireAuth: mocks.requireAuth }));
+vi.mock("@/lib/auth", () => ({ requirePageActor: mocks.requirePageActor }));
 vi.mock("next/cache", () => ({ revalidatePath: vi.fn() }));
 vi.mock("@/lib/logger", () => ({
   createLogger: () => ({ error: vi.fn(), warn: vi.fn(), info: vi.fn(), debug: vi.fn() }),
@@ -74,7 +73,7 @@ const ACTIVE = {
 
 beforeEach(() => {
   vi.clearAllMocks();
-  mocks.getCurrentUser.mockResolvedValue({ id: "user_ada", email: "ada@example.com" });
+  mocks.requirePageActor.mockResolvedValue({ id: "user_ada", email: "ada@example.com" });
   mocks.eventFindUnique.mockResolvedValue({ id: "event_1", name: "Example", slug: "example" });
   mocks.registrationFindFirst.mockResolvedValue({
     id: "reg_1",
@@ -293,7 +292,7 @@ describe("withdrawSponsorDataSharingAction", () => {
   });
 
   it("withdraws only the colleague's own address when they sign in, not the buyer's account", async () => {
-    mocks.getCurrentUser.mockResolvedValue({ id: "user_colleague", email: "colleague@example.com" });
+    mocks.requirePageActor.mockResolvedValue({ id: "user_colleague", email: "colleague@example.com" });
     mocks.registrationFindFirst.mockResolvedValue({
       id: "reg_1",
       email: "colleague@example.com",
@@ -311,7 +310,7 @@ describe("withdrawSponsorDataSharingAction", () => {
 
   it("finds a ticket under a secondary verified email on the account (r4691119003)", async () => {
     // Ada's primary is ada@example.com; she registered as ada@work.example.
-    mocks.getCurrentUser.mockResolvedValue({
+    mocks.requirePageActor.mockResolvedValue({
       id: "user_ada",
       email: "ada@example.com",
       verifiedEmails: ["ada@example.com", "ada@work.example"],
@@ -334,7 +333,7 @@ describe("withdrawSponsorDataSharingAction", () => {
   });
 
   it("still won't use a ticket under an address the account hasn't verified", async () => {
-    mocks.getCurrentUser.mockResolvedValue({
+    mocks.requirePageActor.mockResolvedValue({
       id: "user_ada",
       email: "ada@example.com",
       verifiedEmails: ["ada@example.com"],
@@ -369,11 +368,14 @@ describe("withdrawSponsorDataSharingAction", () => {
 
 describe("setBadgeScanSharingAction", () => {
   it("runs the sign-in gate before reading or writing anything", async () => {
-    mocks.requireAuth.mockRejectedValueOnce(new Error("NEXT_REDIRECT"));
+    mocks.requirePageActor.mockRejectedValueOnce(new Error("NEXT_REDIRECT"));
 
     await expect(setBadgeScanSharingAction("example", false)).rejects.toThrow("NEXT_REDIRECT");
-    expect(mocks.requireAuth).toHaveBeenCalledWith("/events/example/privacy");
-    expect(mocks.getCurrentUser).not.toHaveBeenCalled();
+    expect(mocks.requirePageActor).toHaveBeenCalledWith("/events/example/privacy");
+    // One identity resolution, and nothing read or written after a refused
+    // gate (#387: never resolve again after requirePageActor).
+    expect(mocks.requirePageActor).toHaveBeenCalledTimes(1);
+    expect(mocks.eventFindUnique).not.toHaveBeenCalled();
     expect(mocks.transaction).not.toHaveBeenCalled();
   });
 
@@ -460,7 +462,7 @@ describe("setBadgeScanSharingAction", () => {
 
     // Linked only to the account, under another email: refused.
     vi.clearAllMocks();
-    mocks.getCurrentUser.mockResolvedValue({ id: "user_ada", email: "ada@example.com" });
+    mocks.requirePageActor.mockResolvedValue({ id: "user_ada", email: "ada@example.com" });
     mocks.eventFindUnique.mockResolvedValue({ id: "event_1", name: "Example", slug: "example" });
     mocks.queryRaw.mockResolvedValue([]);
     mocks.registrationFindFirst.mockResolvedValue({

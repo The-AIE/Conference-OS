@@ -8,6 +8,7 @@ import type * as Logger from "@/lib/logger";
 
 const mocks = vi.hoisted(() => ({
   currentUser: vi.fn(),
+  portalAccess: vi.fn(),
   eventSponsorFindUnique: vi.fn(),
   registrationFindMany: vi.fn(),
   consentFindMany: vi.fn(),
@@ -30,6 +31,9 @@ vi.mock("@/lib/logger", async (importOriginal) => ({
 vi.mock("next/cache", () => ({ revalidatePath: vi.fn() }));
 vi.mock("next/headers", () => ({ headers: async () => new Headers() }));
 vi.mock("@/lib/test-mode-server", () => ({ getCurrentUserOrTestIdentity: mocks.currentUser }));
+// The sponsor-portal session gate from main (#397); its own behavior is
+// tested in sponsor-portal-actions-guard.test.ts.
+vi.mock("@/lib/auth", () => ({ requireAuthOrDemoEventSponsor: mocks.portalAccess }));
 vi.mock("@/lib/demo-mode-guard", () => ({ assertNotDemoEvent: vi.fn() }));
 vi.mock("@/lib/services/sponsorship", () => ({ sponsorForUser: vi.fn() }));
 vi.mock("@/lib/identity/provider", () => ({ findUserIdsWithVerifiedEmail: mocks.verifiedOwners }));
@@ -80,6 +84,7 @@ beforeEach(() => {
   });
   mocks.calls.length = 0;
   mocks.currentUser.mockResolvedValue({ id: "user_admin", role: "admin" });
+  mocks.portalAccess.mockResolvedValue({ mode: "user", readOnly: false, userId: "user_admin" });
   mocks.eventSponsorFindUnique.mockResolvedValue({
     id: "es_1",
     sponsorId: "sp_1",

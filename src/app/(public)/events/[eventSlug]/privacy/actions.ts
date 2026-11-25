@@ -6,7 +6,8 @@
 
 import { createLogger } from "@/lib/logger";
 import { revalidatePath } from 'next/cache';
-import { getCurrentUser, requireAuth } from '@/lib/auth';
+import { requirePageActor } from '@/lib/auth';
+import type { IdentityActor } from '@/lib/identity/types';
 import { prisma } from '@/lib/db';
 import {
   buildDefaultSponsorConsentScope,
@@ -56,16 +57,12 @@ async function badgeScansFollow(
 }
 
 /**
- * The signed-in person, the event, and their own registration: the one under
- * their sign-in email, for turning sharing on or off alike (see
- * findOwnRegistrationForConsent).
+ * The event and the signed-in person's own registration: the one under an
+ * email their account has verified, for turning sharing on or off alike (see
+ * findOwnRegistrationForConsent). `user` is the actor the action's session
+ * gate resolved; this never resolves identity a second time (#387).
  */
-async function resolveSubjectForEvent(eventSlug: string) {
-  const user = await getCurrentUser();
-  if (!user) {
-    return { error: 'Sign in to manage your privacy choices.' as const };
-  }
-
+async function resolveSubjectForEvent(eventSlug: string, user: IdentityActor) {
   const event = await prisma.event.findUnique({
     where: { slug: eventSlug },
     select: { id: true, name: true, slug: true },
@@ -92,11 +89,17 @@ async function resolveSubjectForEvent(eventSlug: string) {
 export async function grantSponsorDataSharingAction(
   eventSlug: string
 ): Promise<SponsorSharingResult> {
+  const user = await requirePageActor(`/events/${eventSlug}/privacy`).catch(
+    () => null
+  );
+  if (!user) {
+    return { success: false, error: 'Sign in to manage your privacy choices.' };
+  }
   try {
-    const resolved = await resolveSubjectForEvent(eventSlug);
+    const resolved = await resolveSubjectForEvent(eventSlug, user);
     if ('error' in resolved) return { success: false, error: resolved.error };
 
-    const { user, event, registration } = resolved;
+    const { event, registration } = resolved;
     const sourceIp = await resolveConsentSourceIp();
     const tierScope = await loadEventSponsorTierScope(event.id);
     const consentText = buildSponsorConsentText(event.name);
@@ -150,8 +153,14 @@ export async function grantSponsorDataSharingAction(
 export async function withdrawSponsorDataSharingAction(
   eventSlug: string
 ): Promise<SponsorSharingResult> {
+  const user = await requirePageActor(`/events/${eventSlug}/privacy`).catch(
+    () => null
+  );
+  if (!user) {
+    return { success: false, error: 'Sign in to manage your privacy choices.' };
+  }
   try {
-    const resolved = await resolveSubjectForEvent(eventSlug);
+    const resolved = await resolveSubjectForEvent(eventSlug, user);
     if ('error' in resolved) return { success: false, error: resolved.error };
 
     const { event, registration } = resolved;
@@ -216,14 +225,15 @@ export async function setBadgeScanSharingAction(
   eventSlug: string,
   sharing: boolean
 ): Promise<ActionResult> {
-  // The listed sign-in gate first (#355): a signed-out caller is sent to sign in.
-  await requireAuth(`/events/${encodeURIComponent(eventSlug)}/privacy`);
+  // The sign-in gate first (#355, #387): one actor resolution, and a
+  // signed-out caller is sent to sign in.
+  const user = await requirePageActor(`/events/${encodeURIComponent(eventSlug)}/privacy`);
   const on = sharing === true;
   try {
-    const resolved = await resolveSubjectForEvent(eventSlug);
+    const resolved = await resolveSubjectForEvent(eventSlug, user);
     if ('error' in resolved) return { success: false, error: resolved.error };
 
-    const { user, event, registration } = resolved;
+    const { event, registration } = resolved;
     const choice = {
       eventId: event.id,
       // Email only, the identity a badge scan checks.
