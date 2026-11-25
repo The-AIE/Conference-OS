@@ -6,7 +6,7 @@
 import { describe, expect, it } from 'vitest';
 import type { PlaceConfig } from '@/components/homepage/place-config';
 import { neutralSiteChrome } from '@/lib/site-chrome-config';
-import { orgMarkDomain, orgMarkSrc, selectAttendeeMarquee } from '@/lib/site-chrome-marks';
+import { eventPageMarquee, orgMarkDomain, orgMarkKind, orgMarkSrc, selectAttendeeMarquee } from '@/lib/site-chrome-marks';
 
 const marks = { 'fidelity.com': 'wordmark' as const, 'redhat.com': 'symbol' as const };
 
@@ -48,6 +48,14 @@ describe('org mark lookup', () => {
     expect(orgMarkSrc('https://example.org', marks)).toBeNull();
     expect(orgMarkSrc('https://fidelity.com', {})).toBeNull();
   });
+
+  it('returns the configured kind and nothing for an unlisted host', () => {
+    expect(orgMarkKind('https://www.fidelity.com/jobs', marks)).toBe('wordmark');
+    expect(orgMarkKind('https://redhat.com/about', marks)).toBe('symbol');
+    expect(orgMarkKind('https://jobs.fidelity.com/', marks)).toBeNull();
+    expect(orgMarkKind('https://fidelity.com', {})).toBeNull();
+    expect(orgMarkKind('javascript:alert(1)', marks)).toBeNull();
+  });
 });
 
 describe('attendee marquee selection', () => {
@@ -65,5 +73,13 @@ describe('attendee marquee selection', () => {
     expect(selectAttendeeMarquee(attendees, place, chrome).map((entry) => entry.name)).toEqual(['Alpha', 'Zebra']);
     expect(selectAttendeeMarquee(attendees, null, chrome)).toEqual(attendees);
     expect(selectAttendeeMarquee(attendees, { ...place, sectors: [] }, chrome)).toEqual(attendees);
+  });
+
+  it('substitutes place marks on the featured strip and keeps attendees on the landing', () => {
+    const chrome = neutralSiteChrome();
+    chrome.marks = marks;
+    chrome.marquee.preferPlaceMarks = true;
+    expect(eventPageMarquee('landing', attendees, place, chrome)).toEqual(attendees);
+    expect(eventPageMarquee('featured', attendees, place, chrome).map((entry) => entry.name)).toEqual(['Alpha', 'Zebra']);
   });
 });

@@ -38,14 +38,38 @@ export function orgMarkDomain(sourceHref: string | null | undefined): string | n
   return host;
 }
 
+/**
+ * A mark the catalog names, or null. An empty catalog, an unlisted host, or
+ * a kind this renderer does not know is null — not a guessed file.
+ */
+export function resolvedOrgMark(
+  sourceHref: string | null | undefined,
+  marks: Readonly<SiteChromeConfig['marks']>,
+): { src: string; kind: 'wordmark' | 'symbol' } | null {
+  const domain = orgMarkDomain(sourceHref);
+  if (!domain || !Object.hasOwn(marks, domain)) return null;
+  const kind = marks[domain];
+  if (kind !== 'wordmark' && kind !== 'symbol') return null;
+  return { src: `/org-marks/${domain}.svg`, kind };
+}
+
 /** Public path of a configured mark, or null when this host has none. */
 export function orgMarkSrc(
   sourceHref: string | null | undefined,
-  marks: SiteChromeConfig['marks'],
+  marks: Readonly<SiteChromeConfig['marks']>,
 ): string | null {
-  const domain = orgMarkDomain(sourceHref);
-  if (!domain || !Object.hasOwn(marks, domain)) return null;
-  return `/org-marks/${domain}.svg`;
+  return resolvedOrgMark(sourceHref, marks)?.src ?? null;
+}
+
+/**
+ * Wordmark, symbol, or null. A host that is not in the catalog has no kind,
+ * which is not a wordmark and not a guessed file.
+ */
+export function orgMarkKind(
+  sourceHref: string | null | undefined,
+  marks: Readonly<SiteChromeConfig['marks']>,
+): 'wordmark' | 'symbol' | null {
+  return resolvedOrgMark(sourceHref, marks)?.kind ?? null;
 }
 
 export function placeMarkEntries(
@@ -80,4 +104,19 @@ export function selectAttendeeMarquee(
   if (!chrome.marquee.preferPlaceMarks) return [...attendees];
   const marks = placeMarkEntries(place, chrome.marks);
   return marks.length > 0 ? marks : [...attendees];
+}
+
+/**
+ * The composed featured strip may replace attendee logos with place marks.
+ * The standard event landing does not. Any other surface keeps the attendee
+ * list: a caller that cannot name the surface does not substitute marks.
+ */
+export function eventPageMarquee(
+  surface: 'featured' | 'landing',
+  attendees: readonly MarqueeEntry[],
+  place: PlaceConfig | null,
+  chrome: Pick<SiteChromeConfig, 'marquee' | 'marks'>,
+): MarqueeEntry[] {
+  if (surface !== 'featured') return [...attendees];
+  return selectAttendeeMarquee(attendees, place, chrome);
 }

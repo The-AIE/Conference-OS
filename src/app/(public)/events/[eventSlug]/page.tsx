@@ -10,7 +10,7 @@ export const revalidate = 60;
 
 import { prisma } from '@/lib/db';
 import { loadSiteChrome } from '@/lib/site-chrome-load';
-import { placeSectionConfig, selectAttendeeMarquee } from '@/lib/site-chrome-marks';
+import { eventPageMarquee, placeSectionConfig } from '@/lib/site-chrome-marks';
 import { notFound } from 'next/navigation';
 import { format } from 'date-fns';
 import { tzDateTime } from '@/lib/format-time';
@@ -333,7 +333,8 @@ export default async function EventPage({ params, searchParams }: EventPageProps
     const ctx = await buildHomeRenderContext(campaignState, {
       featuredEventCta,
       onFeaturedEventPage: true,
-      attendeeOrganizations: selectAttendeeMarquee(
+      attendeeOrganizations: eventPageMarquee(
+        'featured',
         attendeeOrgsPage.items.map((org) => ({
           name: org.name,
           imageUrl: org.logoUrl,
@@ -343,6 +344,7 @@ export default async function EventPage({ params, searchParams }: EventPageProps
         siteChrome,
       ),
       marqueeTile: siteChrome.marquee.tile,
+      orgMarks: siteChrome.marks,
     });
     return (
       <EventWrapper
@@ -544,7 +546,8 @@ export default async function EventPage({ params, searchParams }: EventPageProps
           ticketCtaExternal={ticketCta.kind === 'external'}
           ticketCtaKind={ticketCta.kind}
           hasTicketTypes={hasPurchasableTicketTypes}
-          attendeeOrganizations={selectAttendeeMarquee(
+          attendeeOrganizations={eventPageMarquee(
+            'landing',
             attendeeOrgsPage.items.map((org) => ({
               name: org.name,
               imageUrl: org.logoUrl,

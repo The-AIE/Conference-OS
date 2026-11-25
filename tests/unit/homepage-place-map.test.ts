@@ -435,3 +435,40 @@ describe('PLACE map render (#2098)', () => {
     expect(animate).not.toHaveBeenCalled();
   });
 });
+
+describe('place map marks', () => {
+  const sectors: PlaceMapSector[] = [
+    {
+      label: 'Employers',
+      organizations: [
+        mapOrg('word', 'Fidelity', 'rtp', { sourceHref: 'https://www.fidelity.com/jobs' }),
+        mapOrg('sym', 'Red Hat', 'raleigh', { sourceHref: 'https://redhat.com/about' }),
+        mapOrg('plain', 'Plain Co', 'cary', { sourceHref: 'https://plain.example/about' }),
+      ],
+    },
+  ];
+  const marks = { 'fidelity.com': 'wordmark' as const, 'redhat.com': 'symbol' as const };
+
+  function html(catalog: typeof marks | Record<string, never> = marks) {
+    return renderToStaticMarkup(createElement(PlaceTriangleMap, { sectors, marks: catalog }));
+  }
+
+  it('shows a wordmark without a visible name and a symbol beside the name', () => {
+    const rendered = html();
+    expect(rendered).toContain('src="/org-marks/fidelity.com.svg"');
+    expect(rendered).toContain('class="sr-only">Fidelity');
+    expect(rendered).not.toContain('text-base font-medium text-white">Fidelity');
+    expect(rendered).toContain('src="/org-marks/redhat.com.svg"');
+    expect(rendered).toContain('text-base font-medium text-white">Red Hat');
+    expect(rendered).not.toContain('sr-only">Red Hat');
+    expect(rendered).toContain('text-base font-medium text-white">Plain Co');
+    expect(rendered).not.toContain('/org-marks/plain.example.svg');
+  });
+
+  it('stays text when the catalog is empty', () => {
+    const rendered = html({});
+    expect(rendered).not.toContain('/org-marks/');
+    expect(rendered).toContain('text-base font-medium text-white">Fidelity');
+    expect(rendered).toContain('text-base font-medium text-white">Red Hat');
+  });
+});

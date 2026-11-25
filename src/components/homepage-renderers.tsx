@@ -130,6 +130,11 @@ export interface HomeRenderContext {
   attendeeOrganizations: MarqueeEntry[];
   /** Vector-mark size. Omitted keeps the product tile. */
   marqueeTile?: 'standard' | 'compact';
+  /**
+   * Host → mark kind for the place map. Omitted or empty keeps every
+   * organization as text. A missing catalog is not a guessed logo.
+   */
+  orgMarks?: Readonly<Record<string, 'wordmark' | 'symbol'>>;
   reelUrl: string | null;
   heroBgImageUrl: string | null;
   heroBgVideoUrl: string | null;
@@ -212,7 +217,7 @@ export const RENDERERS: Readonly<Record<RenderableSectionType, HomeRenderer>> = 
         <p className="mb-4 text-center text-xs uppercase tracking-widest text-white/55">
           Participating organizations at {ctx.siteName}
         </p>
-        <CompanyMarquee items={ctx.marqueeItems} />
+        <CompanyMarquee items={ctx.marqueeItems} tile={ctx.marqueeTile ?? 'standard'} />
       </section>
     );
   },
