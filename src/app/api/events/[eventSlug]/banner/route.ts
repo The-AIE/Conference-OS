@@ -11,9 +11,9 @@ import { CACHEABLE_EVENT_BANNER_DATA_URI } from "@/lib/event-card-presentation";
  * the same bytes as a normal, cacheable image.
  *
  * Only events the public directory lists are served: published or completed,
- * and not a private (unlisted) event. Anything else is a 404, including a
- * database error (the handler does not catch it) and a banner that is not
- * an allowlisted data URI. The route does not fetch remote URLs.
+ * and not a private (unlisted) event. A missing event and a banner that is
+ * not an allowlisted data URI are 404. A database error is not caught, so
+ * it is not turned into a 200 or a 404. The route does not fetch remote URLs.
  *
  * Limit: cache-control is five minutes with no stale-while-revalidate window.
  * A banner can keep being served that long after the event is made private

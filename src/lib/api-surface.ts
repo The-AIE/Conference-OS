@@ -185,7 +185,7 @@ export const API_SURFACE: readonly ApiRouteEntry[] = [
       {
         method: "GET",
         summary:
-          "Event card banner served as a cacheable image when it is stored as a base64 data URI (published, public events only; 404 otherwise)",
+          "Event card banner served as a cacheable image when it is stored as an allowlisted base64 data URI. Published or completed public events only. A missing event or a non-allowlisted banner is 404. A database error is not caught.",
         auth: "none",
       },
     ],
