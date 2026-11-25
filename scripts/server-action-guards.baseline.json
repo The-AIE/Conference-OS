@@ -366,34 +366,6 @@
       "function": "updateSubmissionPhoto"
     },
     {
-      "file": "src/app/(public)/sponsor/onboarding/wizard-actions.ts",
-      "function": "addOnboardingContactAction"
-    },
-    {
-      "file": "src/app/(public)/sponsor/onboarding/wizard-actions.ts",
-      "function": "advanceOnboardingStepAction"
-    },
-    {
-      "file": "src/app/(public)/sponsor/onboarding/wizard-actions.ts",
-      "function": "completeOnboardingAction"
-    },
-    {
-      "file": "src/app/(public)/sponsor/onboarding/wizard-actions.ts",
-      "function": "deleteOnboardingContactAction"
-    },
-    {
-      "file": "src/app/(public)/sponsor/onboarding/wizard-actions.ts",
-      "function": "saveOnboardingLogoAction"
-    },
-    {
-      "file": "src/app/(public)/sponsor/onboarding/wizard-actions.ts",
-      "function": "saveOnboardingProfileAction"
-    },
-    {
-      "file": "src/app/(public)/sponsor/onboarding/wizard-actions.ts",
-      "function": "updateOnboardingContactAction"
-    },
-    {
       "file": "src/app/setup/actions.ts",
       "function": "checkAdminExists"
     },
