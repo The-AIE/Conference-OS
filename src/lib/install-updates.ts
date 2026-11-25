@@ -24,7 +24,6 @@
  * promotes are serialized with a short-lived DB lease.
  */
 
-import type { Prisma } from "@prisma/client";
 import { resolveDeploymentSnapshot, type StatusEnv } from "@/lib/status";
 import {
   log,
@@ -45,8 +44,6 @@ import type {
   PromoteFail,
   PromoteResult,
   PromoteActor,
-  PromoteAuditEntry,
-  PromoteAuditPort,
   GitHubCommit,
   GitHubPort,
   InstallIdentity,
@@ -78,6 +75,7 @@ import {
 import { createGithubPort } from "./install-updates/github-port";
 import { createVercelPort } from "./install-updates/vercel-port";
 import { defaultPromoteLock } from "./install-updates/lock";
+import { recordPromoteAudit } from "./install-updates/audit";
 
 // Shared literals and the logger. Nothing here reads a port or decides a promotion.
 export {
@@ -165,6 +163,8 @@ export { createGithubPort } from "./install-updates/github-port";
 export { createVercelPort } from "./install-updates/vercel-port";
 // Memory and Prisma leases that serialize one promote at a time.
 export { createMemoryPromoteLock } from "./install-updates/lock";
+// Memory and Prisma record of a promote attempt.
+export { createMemoryPromoteAudit } from "./install-updates/audit";
 
 const CHANGELOG_LIMIT = 20;
 
@@ -977,79 +977,4 @@ export async function applyPinUpdate(
     reason: "pin-update-mismatch",
     message: `Pin branch ${branch} is ${shortSha(actual) ?? "(missing)"} after the update, expected ${shortSha(newSha)}.`,
   };
-}
-
-export function createMemoryPromoteAudit(): PromoteAuditPort & {
-  entries: PromoteAuditEntry[];
-} {
-  const entries: PromoteAuditEntry[] = [];
-  return {
-    entries,
-    async record(entry) {
-      entries.push(entry);
-    },
-  };
-}
-
-async function defaultPromoteAudit(): Promise<PromoteAuditPort> {
-  const { prisma } = await import("@/lib/db");
-  return {
-    async record(entry) {
-      await prisma.auditLog.create({
-        data: {
-          actorType: entry.actorType,
-          actorId: entry.actorId,
-          action: entry.action,
-          entityType: entry.entityType,
-          entityId: entry.entityId,
-          diff: entry.diff as Prisma.InputJsonValue,
-        },
-      });
-    },
-  };
-}
-
-async function recordPromoteAudit(
-  audit: PromoteAuditPort | undefined,
-  args: {
-    actor: PromoteActor;
-    identity: InstallIdentity | null;
-    input: PromoteInput;
-    result: PromoteResult;
-    previousSha: string | null;
-  },
-): Promise<void> {
-  try {
-    const port = audit ?? (await defaultPromoteAudit());
-    await port.record({
-      actorType: args.actor.actorType,
-      actorId: args.actor.actorId,
-      action: args.input.confirm ? "install.promote" : "install.promote.dry_run",
-      entityType: "install_pin",
-      entityId: args.identity?.installKey ?? "unknown",
-      diff: {
-        ok: args.result.ok,
-        state: args.result.state,
-        reason: args.result.ok ? null : args.result.reason,
-        errorMessage: args.result.ok ? null : args.result.message,
-        // Recorded regardless of outcome — a failed attempt's row must still
-        // be able to answer "what was requested," not just what happened.
-        requestedTarget: args.input.target ?? null,
-        pinBranch: args.identity?.pinBranch ?? null,
-        targetSha: args.result.ok ? args.result.targetSha : null,
-        previousSha: args.previousSha,
-        promotionSha: args.result.ok ? args.result.promotionSha : null,
-        freezeOverride: false,
-        confirm: args.input.confirm,
-      },
-    });
-  } catch (error) {
-    // Audit must not mask the promote result after a pin write, but a
-    // silent audit-write failure after a real production pin move must
-    // still be observable somewhere.
-    log.error("promote audit record failed", error, {
-      actorId: args.actor.actorId,
-      installKey: args.identity?.installKey ?? null,
-    });
-  }
 }
