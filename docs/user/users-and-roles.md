@@ -172,9 +172,10 @@ date instead of current.
   confirmed or refused revoke normally gives its turn back at once; if giving
   it back fails, the turn stays taken for the same 15 minutes. A revoke
   started while the turn is taken waits about five seconds. If the turn frees
-  up or its 15 minutes run out in that time, the revoke goes ahead; otherwise
-  it stops with "Try again in a few minutes" and changes nothing, and nothing
-  retries it for you. In that case, wait out the 15 minutes, check the
+  up or its 15 minutes run out in that time, the revoke can take it and go
+  ahead, unless another waiting revoke takes it first. If it doesn't get the
+  turn, it stops with "Try again in a few minutes" and changes nothing, and
+  nothing retries it for you. In that case, wait out the 15 minutes, check the
   person's site admin status, then submit the revoke again. This assumes the
   identity provider has applied or dropped the unconfirmed change by then; it
   doesn't promise that, which is why you check first.
