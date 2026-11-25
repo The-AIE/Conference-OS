@@ -2,7 +2,7 @@
  * Copyright (c) 2026 Mark R. Hinkle
  * SPDX-License-Identifier: AGPL-3.0-or-later
  */
-import { PackProspectus } from "@/components/prospectus/pack-prospectus";
+import { PackProspectus } from "@/components/pack-prospectus";
 import { prisma } from "@/lib/db";
 import { boothAvailability } from "@/lib/services/sponsorship-read";
 import {

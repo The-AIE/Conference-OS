@@ -376,7 +376,9 @@ describe('content pack loader', () => {
       sections: { packages?: Record<string, unknown>[] }[];
     };
     const packages = prospectus.sections.find((section) => section.packages);
-    packages?.packages?.[0] && (packages.packages[0].price = 100);
+    const firstPackage = packages?.packages?.[0];
+    if (!firstPackage) throw new Error("packages section missing");
+    firstPackage.price = 100;
     writeJson(join(priced, 'content/prospectus/northwind-summit.json'), prospectus);
     try {
       loadContentPack({ env: env({ CONTENT_PACK_DIR: priced }) });

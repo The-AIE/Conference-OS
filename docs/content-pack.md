@@ -75,7 +75,9 @@ cap reports "too many fields" before an unknown-field error.
 
 ## Prospectus document
 
-Rendered by `PackProspectus` for `GET /events/<slug>/sponsors/prospectus`
+Rendered by `src/components/pack-prospectus.tsx` for `GET /events/<slug>/sponsors/prospectus`.
+That file stays outside `src/components/prospectus/`, which is on the public-history
+strip list.
 when the pack has a document for that slug and the event row exists. The
 component prints pack strings only. The database tier grid is used for every
 slug that has no pack document, including a slug that used to have a

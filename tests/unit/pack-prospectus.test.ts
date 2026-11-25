@@ -33,7 +33,7 @@ vi.mock("next/link", () => ({
 
 import ProspectusPage from "@/app/(public)/events/[eventSlug]/sponsors/prospectus/page";
 import { GET } from "@/app/(public)/events/[eventSlug]/sponsors/prospectus/pdf/route";
-import { PackProspectus } from "@/components/prospectus/pack-prospectus";
+import { PackProspectus } from "@/components/pack-prospectus";
 import { ContentPackError, type ProspectusDocument } from "@/lib/content-pack";
 import { loadContentPack } from "@/lib/content-pack-load";
 
@@ -44,7 +44,7 @@ const SOURCE = [
   "src/app/(public)/events/[eventSlug]/sponsors/prospectus/pdf/route.ts",
   "src/lib/content-pack.ts",
   "src/lib/content-pack-load.ts",
-  "src/components/prospectus/pack-prospectus.tsx",
+  "src/components/pack-prospectus.tsx",
 ];
 
 function env(values: Record<string, string>): NodeJS.ProcessEnv {
