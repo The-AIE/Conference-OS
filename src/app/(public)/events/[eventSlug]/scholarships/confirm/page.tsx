@@ -10,6 +10,7 @@ import {
   resolveScholarshipConfirmState,
   scholarshipEventHref,
 } from '@/lib/scholarship-confirm';
+import { scholarshipDecisionTiming } from '@/lib/scholarship-program-info';
 
 interface ConfirmPageProps {
   params: Promise<{
@@ -133,9 +134,8 @@ export default async function ConfirmationPage({
               What happens next?
             </p>
             <p className="text-slate-600 dark:text-slate-400 text-sm">
-              We review applications on a rolling basis and typically respond
-              within 5 business days. You&apos;ll receive an email update at the
-              address you provided with our decision.
+              {scholarshipDecisionTiming(eventSlug)} We&apos;ll write to the
+              address you provided.
             </p>
           </div>
 
