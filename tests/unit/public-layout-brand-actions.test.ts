@@ -151,13 +151,24 @@ describe('brand header actions', () => {
   }
 
   it('shows the homepage campaign CTA in the desktop action area and in the mobile menu', async () => {
+    // Brand desktop starts at lg (1024). 1280 is the desktop width for this scenario.
+    Object.defineProperty(window, 'innerWidth', { configurable: true, value: 1280 });
     await render({ ...eventBrand(), eventSlug: '', name: 'Example', registerCta: null, showRegisterCta: false }, '/', '', PHASE);
+    expect(window.innerWidth).toBeGreaterThanOrEqual(1024);
     const desktop = container.querySelector('[data-testid="site-chrome-ctas"]');
-    expect(desktop?.textContent ?? '').toContain('Join the list');
-    expect(desktop?.querySelector('a[href="#subscribe"]')).not.toBeNull();
+    expect(desktop?.className).toContain('lg:flex');
+    const cta = desktop?.querySelector('a[href="#subscribe"]');
+    expect(cta).not.toBeNull();
+    expect(cta?.textContent).toBe('Join the list');
+    expect(cta?.getAttribute('aria-label')).toBe('Join the list');
+    expect(cta?.className ?? '').not.toMatch(/(?:^|\s)hidden(?:\s|$)/);
+    expect(cta?.className ?? '').not.toContain('sr-only');
     expect(container.querySelector('[data-testid="events-bar"]')).toBeNull();
     expect(container.querySelector('#site-chrome-mobile-navigation')?.textContent ?? '').toContain('Join the list');
-    helpButton();
+    const help = helpButton();
+    expect(help.textContent).toBe('Help');
+    expect(help.className).not.toMatch(/(?:^|\s)hidden(?:\s|$)/);
+    expect(help.closest('[data-header-layout="site-chrome"]')).not.toBeNull();
   });
 
   it('renders the help control on a brand event page', async () => {
@@ -166,11 +177,17 @@ describe('brand header actions', () => {
   });
 
   it('keeps the register CTA when a brand event route has no family', async () => {
-    await render(eventBrand(), `/events/${EVENT.slug}`, EVENT.slug);
-    expect(container.querySelector('[data-testid="events-bar"] a[aria-label="Buy tickets for this event"]')).not.toBeNull();
-    expect(
-      container.querySelector('#site-chrome-mobile-navigation a[aria-label="Buy tickets for this event"]'),
-    ).not.toBeNull();
+    const brand = eventBrand();
+    expect(brand.family ?? null).toBeNull();
+    expect(brand.showRegisterCta).toBe(true);
+    await render(brand, `/events/${EVENT.slug}`, EVENT.slug);
+    const barLink = container.querySelector('[data-testid="events-bar"] a[aria-label="Buy tickets for this event"]');
+    const menuLink = container.querySelector('#site-chrome-mobile-navigation a[aria-label="Buy tickets for this event"]');
+    expect(barLink).not.toBeNull();
+    expect(barLink?.textContent).toBe('Buy Tickets');
+    expect(barLink?.className ?? '').not.toMatch(/(?:^|\s)hidden(?:\s|$)/);
+    expect(menuLink).not.toBeNull();
+    expect(menuLink?.textContent).toBe('Buy Tickets');
   });
 
   it('keeps the register CTA when the parent URL is rejected', async () => {

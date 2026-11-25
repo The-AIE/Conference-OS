@@ -283,8 +283,11 @@ export function ParentSiteBrandShell({
       <div className={styles.sky} data-testid="parent-site-bar">
         <ParentSiteWordmarkFilter filter={chrome.header.wordmarkFilter} />
         <div className="mx-auto max-w-7xl px-4 sm:px-6 lg:px-8">
-          <div className="flex h-16 min-w-0 items-center justify-between">
-            <a href={homeHref} className="flex shrink-0 items-center gap-2" aria-label={homeLabel}>
+          {/* The phone row does not wrap. Search, help, sign-in, and the menu
+              keep their widths, so the logo yields. A shrink-0 logo at h-7
+              (the 160×32 example is 140px) overflows a 360px viewport. */}
+          <div className="flex h-16 min-w-0 items-center justify-between" data-testid="site-chrome-top-row">
+            <a href={homeHref} className="flex min-w-0 shrink items-center gap-2" aria-label={homeLabel} data-testid="site-chrome-logo">
               {logoSrc ? (
                 // eslint-disable-next-line @next/next/no-img-element
                 <img
@@ -294,10 +297,10 @@ export function ParentSiteBrandShell({
                   height={chrome.header.logo.height}
                   fetchPriority="high"
                   decoding="async"
-                  className={`${styles.logo} h-7 w-auto max-w-[45vw] object-contain sm:h-8`}
+                  className={`${styles.logo} h-7 w-auto min-w-0 max-w-full object-contain sm:h-8`}
                 />
               ) : (
-                <span className="truncate text-sm font-medium">{chrome.header.logo.alt || 'Home'}</span>
+                <span className="min-w-0 truncate text-sm font-medium">{chrome.header.logo.alt || 'Home'}</span>
               )}
             </a>
             <nav ref={navRef} aria-label={chrome.header.logo.alt || 'Site'} className="ml-auto hidden items-center gap-2 lg:flex xl:gap-3 2xl:gap-6">

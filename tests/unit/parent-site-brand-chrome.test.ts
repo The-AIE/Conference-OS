@@ -199,6 +199,8 @@ describe('brand footer', () => {
     expect(blank).not.toContain('Default region');
     expect(blank).not.toContain('data-testid="site-footer-blurb"');
     expect(blank).not.toContain('data-testid="site-footer-region"');
+    expect(blank).toContain('data-footer-variant="brand"');
+    expect(blank).toContain('Powered by ConferenceOS');
   });
 });
 
@@ -291,3 +293,4 @@ describe('brand event bar without a configured palette', () => {
     expect(tag).not.toMatch(/--site-event-bar-bg:\s*#ffffff\b/);
   });
 });
+
