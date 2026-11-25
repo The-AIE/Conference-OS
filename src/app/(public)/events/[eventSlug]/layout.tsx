@@ -157,8 +157,6 @@ export default async function EventPublicLayout({
   const eventAnalytics = buildPublicAnalyticsPlan(
     publicAnalyticsInputForEvent(event),
   );
-  const eventNeedsConsentBanner =
-    eventAnalytics.event.length > 0 && !siteHasTrackers();
   // Middleware-issued CSP nonce (#505) so analytics next/script tags match
   // script-src 'nonce-…' (Next also stamps its own boot scripts from the
   // request CSP header).
@@ -183,6 +181,11 @@ export default async function EventPublicLayout({
     customHeadHtml = safe.length > 0 ? safe : null;
   }
   const customHeadParts = splitCustomHeadByConsent(customHeadHtml ?? "");
+  // Banner and footer preferences must see every held source, including a
+  // tracker that exists only in customHeadScripts (no event-plan snippet).
+  const eventHoldsTrackers =
+    eventAnalytics.event.length > 0 || customHeadParts.gated.length > 0;
+  const eventNeedsConsentBanner = eventHoldsTrackers && !siteHasTrackers();
 
   // Broadside prefers a serif display face when no organizer font is in effect.
   // #1451: keyed off the RESOLVED font, so an org-level font (inherited by an
@@ -195,7 +198,7 @@ export default async function EventPublicLayout({
     'https://fonts.googleapis.com/css2?family=Lora:wght@400;500;600;700&display=swap';
 
   return (
-    <MarketingTrackersProvider present={eventAnalytics.event.length > 0}>
+    <MarketingTrackersProvider present={eventHoldsTrackers}>
     <div
       data-event-theme=""
       data-visual-template={visualTemplateDataAttr(visualTemplate)}
