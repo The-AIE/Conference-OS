@@ -28,7 +28,8 @@ import { MarketingConsentBanner } from '@/components/analytics/marketing-consent
 import { MarketingTrackersProvider } from '@/components/analytics/marketing-trackers-context';
 import { EventPublicFooter } from '@/components/event-public-footer';
 import { ParentSiteFooter } from '@/components/parent-site-footer';
-import { getEventFooterOverride, getSiteFooterLegalOverride, getSiteFooterOverride } from '@/lib/nav-items-query';
+import { getEventFooterOverride, getSiteFooterOverride } from '@/lib/nav-items-query';
+import { resolveSiteFooterLegalLinks } from '@/lib/site-footer-legal';
 import { loadSiteChrome } from '@/lib/site-chrome-load';
 import { resolveChromeIcons } from '@/lib/site-chrome-config';
 import { getCachedOrgRootBranding } from '@/lib/organization-root-branding';
@@ -136,7 +137,7 @@ export default async function EventPublicLayout({
   const siteFooter = chrome.footer.useOnEventPages
     ? await Promise.all([
         getSiteFooterOverride(),
-        getSiteFooterLegalOverride(),
+        resolveSiteFooterLegalLinks(chrome.footer.variant),
         getCachedOrgRootBranding(),
       ])
     : null;
