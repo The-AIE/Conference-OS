@@ -5,7 +5,7 @@
 
 import type { NextRequest } from 'next/server';
 import { NextResponse } from 'next/server';
-import { requireAdmin } from '@/lib/auth';
+import { requireEventPermission } from '@/lib/event-permission';
 import { prisma } from '@/lib/db';
 import {
   buildSessionRoster,
@@ -21,7 +21,7 @@ export async function GET(
   context: { params: Promise<{ slug: string }> }
 ) {
   const { slug } = await context.params;
-  await requireAdmin();
+  await requireEventPermission('event:manage', { eventSlug: slug });
 
   const sessionId = request.nextUrl.searchParams.get('sessionId')?.trim();
   if (!sessionId) {

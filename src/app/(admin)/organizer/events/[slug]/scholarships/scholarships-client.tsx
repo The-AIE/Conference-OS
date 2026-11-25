@@ -15,6 +15,11 @@ import {
   updateScholarshipDenialDiscountPercent,
 } from '@/app/(public)/events/[eventSlug]/scholarships/actions';
 import { FieldHelp, fieldHelpDescribedById } from '@/components/field-help';
+import {
+  OUTSIDE_US,
+  SCHOLARSHIP_LOCATION_OPTIONS,
+  scholarshipLocationLabel,
+} from '@/lib/scholarship-location';
 import { EmptyState, ErrorBanner, StatusBanner } from '@/components/organizer';
 import {
   labelForSelfIdValue,
@@ -28,6 +33,8 @@ interface ScholarshipApplication {
   email: string;
   phone: string | null;
   organization: string | null;
+  /** USPS state code or OUTSIDE_US; null on applications from before the field existed. */
+  homeState: string | null;
   category: string;
   categoryDetail: string | null;
   status: 'PENDING' | 'APPROVED' | 'DENIED' | 'CODE_SENT' | 'REGISTERED';
@@ -80,6 +87,9 @@ interface AffiliateOrganizationOption {
   approvedCount: number;
 }
 
+/** Shared empty selection for views other than the one a selection was made in. */
+const NO_SELECTION: ReadonlySet<string> = new Set();
+
 interface ScholarshipManagementClientProps {
   eventId: string;
   eventName: string;
@@ -92,6 +102,7 @@ interface ScholarshipManagementClientProps {
   currentFilters: {
     status: string;
     category: string;
+    location: string;
     sort: string;
   };
   ticketTypes: TicketTypeOption[];
@@ -161,6 +172,7 @@ export function ScholarshipApplicationDetail({
         <DetailField label="Category" value={categoryLabel} />
         <DetailField label="Category detail" value={app.categoryDetail} />
         <DetailField label="Organization" value={app.organization} />
+        <DetailField label="Lives in" value={scholarshipLocationLabel(app.homeState)} />
         <DetailField label="Referred by" value={app.referredBy} />
         <DetailField label="Submitted" value={submittedAt} />
         <DetailField label="Reviewed by" value={app.reviewedBy} />
@@ -300,7 +312,21 @@ export default function ScholarshipManagementClient({
 }: ScholarshipManagementClientProps) {
   const router = useRouter();
   const searchParams = useSearchParams();
-  const [selectedIds, setSelectedIds] = useState<Set<string>>(new Set());
+  // The bulk selection belongs to one view of the list. Keying it to the URL
+  // query means any change of view (filter, sort, page, back/forward) starts
+  // with nothing selected, so a bulk approve or deny never reaches rows the
+  // organizer can no longer see. Reset during render when the view changes
+  // (React's "adjust state when a prop changes" pattern; no effect needed),
+  // so returning to an earlier view does not bring an old selection back.
+  const viewKey = searchParams.toString();
+  const [selection, setSelection] = useState<{ key: string; ids: Set<string> }>(
+    () => ({ key: viewKey, ids: new Set() })
+  );
+  if (selection.key !== viewKey) {
+    setSelection({ key: viewKey, ids: new Set() });
+  }
+  const selectedIds = selection.key === viewKey ? selection.ids : NO_SELECTION;
+  const setSelectedIds = (ids: Set<string>) => setSelection({ key: viewKey, ids });
   const [expandedIds, setExpandedIds] = useState<Set<string>>(new Set());
   const [isLoading, setIsLoading] = useState(false);
   const [error, setError] = useState<string | null>(null);
@@ -323,6 +349,9 @@ export default function ScholarshipManagementClient({
   const totalPages = Math.ceil(totalCount / pageSize);
 
   const handleFilterChange = (key: string, value: string) => {
+    // A filter change hides rows; drop the selection so a bulk approve or
+    // deny never acts on applications the organizer can no longer see.
+    setSelectedIds(new Set());
     const params = new URLSearchParams(searchParams.toString());
     if (value === 'ALL') {
       params.delete(key);
@@ -782,7 +811,7 @@ export default function ScholarshipManagementClient({
 
         {/* Filters and Actions */}
         <div className="bg-white dark:bg-slate-800 rounded-lg shadow-md p-6 mb-6 border border-slate-200 dark:border-slate-700">
-          <div className="grid md:grid-cols-3 gap-4 mb-4">
+          <div className="grid md:grid-cols-4 gap-4 mb-4">
             <div>
               <label
                 htmlFor="scholarship-filter-status"
@@ -824,6 +853,28 @@ export default function ScholarshipManagementClient({
                 {Object.entries(CATEGORIES).map(([key, label]) => (
                   <option key={key} value={key}>
                     {label}
+                  </option>
+                ))}
+              </select>
+            </div>
+
+            <div>
+              <label
+                htmlFor="scholarship-filter-location"
+                className="mb-2 block text-sm font-medium text-slate-900 dark:text-white"
+              >
+                Lives in
+              </label>
+              <select
+                id="scholarship-filter-location"
+                value={currentFilters.location}
+                onChange={(e) => handleFilterChange('location', e.target.value)}
+                className="w-full px-3 py-2 border border-slate-300 dark:border-slate-600 rounded-lg bg-white dark:bg-slate-700 text-slate-900 dark:text-white"
+              >
+                <option value="ALL">All locations</option>
+                {SCHOLARSHIP_LOCATION_OPTIONS.map((opt) => (
+                  <option key={opt.value} value={opt.value}>
+                    {opt.label}
                   </option>
                 ))}
               </select>
@@ -926,6 +977,9 @@ export default function ScholarshipManagementClient({
                     Organization
                   </th>
                   <th className="px-6 py-3 text-left text-xs font-medium text-slate-700 dark:text-slate-300 uppercase tracking-wider">
+                    Lives in
+                  </th>
+                  <th className="px-6 py-3 text-left text-xs font-medium text-slate-700 dark:text-slate-300 uppercase tracking-wider">
                     Affiliate Org
                   </th>
                   <th className="px-6 py-3 text-left text-xs font-medium text-slate-700 dark:text-slate-300 uppercase tracking-wider">
@@ -942,7 +996,7 @@ export default function ScholarshipManagementClient({
               <tbody className="divide-y divide-slate-200 dark:divide-slate-700">
                 {applications.length === 0 ? (
                   <tr>
-                    <td colSpan={9} className="px-6 py-10">
+                    <td colSpan={10} className="px-6 py-10">
                       <EmptyState
                         size="sm"
                         className="border-slate-300 bg-transparent dark:border-slate-600"
@@ -1004,6 +1058,13 @@ export default function ScholarshipManagementClient({
                           </td>
                           <td className="px-6 py-4 text-sm text-slate-600 dark:text-slate-400">
                             {app.organization}
+                          </td>
+                          <td className="px-6 py-4 text-sm text-slate-600 dark:text-slate-400">
+                            {app.homeState
+                              ? app.homeState === OUTSIDE_US
+                                ? 'Outside US'
+                                : app.homeState
+                              : '—'}
                           </td>
                           <td className="px-6 py-4 text-sm">
                             {app.status === 'PENDING' ? (
@@ -1106,7 +1167,7 @@ export default function ScholarshipManagementClient({
                         </tr>
                         {isExpanded && (
                           <tr className="bg-slate-50/80 dark:bg-slate-900/40">
-                            <td colSpan={9} className="px-6 py-4" id={detailId}>
+                            <td colSpan={10} className="px-6 py-4" id={detailId}>
                               <div className="rounded-lg border border-slate-200 dark:border-slate-600 bg-slate-100/60 dark:bg-slate-800/60 p-4">
                                 <p className="mb-3 text-xs font-semibold uppercase tracking-wide text-slate-500 dark:text-slate-400">
                                   Application details

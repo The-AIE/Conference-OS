@@ -940,6 +940,11 @@ model ScholarshipApplication {
   selfIdRaceEthnicity     String?
   selfIdDisability        String?
   employmentStatus        String? // "employed" | "unemployed" | "student" | "career-change" | ...
+  // Where the applicant lives: USPS state or territory code ("NC") or
+  // "OUTSIDE_US" (src/lib/scholarship-location.ts). Lets reviewers award
+  // in-state applicants first. Column added by migration
+  // 20261104201500_scholarship_home_state (expand step, #66).
+  homeState               String?
   status                  ScholarshipStatus      @default(PENDING)
   reviewedBy              String?
   reviewNotes             String?

@@ -334,7 +334,7 @@ describe('role matrix on /organizer', () => {
       join(repoRoot, 'src/app/(admin)/organizer/reviews/page.tsx'),
       'utf8'
     );
-    expect(reviewsPage).toMatch(/requireAdmin\s*\(/);
+    expect(reviewsPage).toMatch(/requireSiteAdmin\s*\(/);
 
     // Actions files export multiple Server Actions each — a whole-file
     // match here would stay green if the guard were removed from every
@@ -346,13 +346,16 @@ describe('role matrix on /organizer', () => {
       ),
       'utf8'
     );
-    assertEveryExportGuarded(moderationActions, [/requireAdmin\s*\(/]);
+    assertEveryExportGuarded(moderationActions, [/requireEventPermission\s*\(/]);
 
     const reviewsActions = readFileSync(
       join(repoRoot, 'src/app/(admin)/organizer/reviews/actions.ts'),
       'utf8'
     );
-    assertEveryExportGuarded(reviewsActions, [/requireAdmin\s*\(/]);
+    assertEveryExportGuarded(reviewsActions, [
+      /requireSiteAdmin\s*\(/,
+      /requireEventPermission\s*\(/,
+    ]);
 
     const eventReviewsPage = readFileSync(
       join(
@@ -374,18 +377,24 @@ describe('role matrix on /organizer', () => {
     );
     // Sanity: the real file passes today.
     expect(() =>
-      assertEveryExportGuarded(reviewsActions, [/requireAdmin\s*\(/])
+      assertEveryExportGuarded(reviewsActions, [
+        /requireSiteAdmin\s*\(/,
+        /requireEventPermission\s*\(/,
+      ])
     ).not.toThrow();
 
     // Simulate the exact regression cited in review: strip the guard call
     // from deleteConferenceReview only, leaving every other export intact.
     const withDroppedGuard = reviewsActions.replace(
-      /(export async function deleteConferenceReview\([^)]*\)\s*\{\s*)await requireAdmin\(\);\s*/,
+      /(export async function deleteConferenceReview\([^)]*\)\s*\{\s*)await requireSiteAdmin\(\);\s*/,
       '$1'
     );
     expect(withDroppedGuard).not.toBe(reviewsActions); // the replace actually matched
     expect(() =>
-      assertEveryExportGuarded(withDroppedGuard, [/requireAdmin\s*\(/])
+      assertEveryExportGuarded(withDroppedGuard, [
+        /requireSiteAdmin\s*\(/,
+        /requireEventPermission\s*\(/,
+      ])
     ).toThrow(/deleteConferenceReview/);
   });
 

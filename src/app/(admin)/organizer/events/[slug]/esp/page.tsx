@@ -5,7 +5,7 @@
 import Link from "next/link";
 import { prisma } from "@/lib/db";
 import { notFound } from "next/navigation";
-import { requireAdmin } from "@/lib/auth";
+import { requireEventPermission } from "@/lib/event-permission";
 import {
   getBeehiivApiKeyStatus,
   getBeehiivEnvConnectionStatus,
@@ -60,7 +60,7 @@ export async function generateMetadata(props: EspPageProps) {
 export default async function EspPage(props: EspPageProps) {
   const params = await props.params;
   // Fail closed: non-admins (including demo preview) must not reach ESP.
-  await requireAdmin();
+  await requireEventPermission("event:manage", { eventSlug: params.slug });
 
   // Fetch event with legacy ESP columns (fallback) and sync stats
   const event = await prisma.event.findUnique({

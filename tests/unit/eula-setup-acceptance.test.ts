@@ -11,6 +11,7 @@ import {
 
 const mocks = vi.hoisted(() => ({
   auth: vi.fn(),
+  requireAuth: vi.fn(),
   getUserList: vi.fn(),
   getUser: vi.fn(),
   updateUserMetadata: vi.fn(),
@@ -24,6 +25,11 @@ const mocks = vi.hoisted(() => ({
 
 vi.mock("@clerk/nextjs/server", () => ({
   auth: mocks.auth,
+}));
+
+vi.mock("@/lib/auth", () => ({
+  requireAdmin: vi.fn(),
+  requireAuth: mocks.requireAuth,
 }));
 
 vi.mock("@clerk/backend", () => ({
@@ -72,6 +78,7 @@ beforeEach(() => {
   vi.clearAllMocks();
   auditLogCreate.mockResolvedValue({});
   mocks.auth.mockResolvedValue({ userId: "user_setup_1" });
+  mocks.requireAuth.mockResolvedValue("user_setup_1");
   mocks.getUserList.mockResolvedValue({ data: [] });
   mocks.getUser.mockResolvedValue({
     id: "user_setup_1",

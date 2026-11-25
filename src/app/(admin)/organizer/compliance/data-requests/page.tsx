@@ -4,7 +4,7 @@
  */
 export const dynamic = 'force-dynamic';
 
-import { requireAdmin } from '@/lib/auth';
+import { requireSiteAdmin } from '@/lib/event-permission';
 import { prisma } from '@/lib/db';
 import {
   DataRequestsClient,
@@ -12,7 +12,7 @@ import {
 } from './data-requests-client';
 
 export default async function DataSubjectRequestsPage() {
-  await requireAdmin();
+  await requireSiteAdmin();
 
   const rows = await prisma.dataSubjectRequest.findMany({
     orderBy: { requestedAt: 'desc' },

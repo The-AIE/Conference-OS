@@ -5,7 +5,7 @@
 export const dynamic = "force-dynamic";
 
 import Link from "next/link";
-import { requireAdmin } from "@/lib/auth";
+import { requireSiteAdmin } from "@/lib/event-permission";
 import { readSiteAnnouncement } from "@/lib/site-announcement-write";
 import AnnouncementAdminClient from "./announcement-admin-client";
 
@@ -15,7 +15,7 @@ export const metadata = {
 };
 
 export default async function AdminAnnouncementPage() {
-  await requireAdmin();
+  await requireSiteAdmin();
   const announcement = await readSiteAnnouncement();
 
   return (

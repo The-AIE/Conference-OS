@@ -6,7 +6,7 @@
  */
 
 import type { Prisma } from '@prisma/client';
-import { requireAdmin } from '@/lib/auth';
+import { requireEventPermission } from '@/lib/event-permission';
 import { prisma } from '@/lib/db';
 import {
   log,
@@ -71,7 +71,7 @@ export async function saveSupportViewAction(
   }
 ): Promise<SupportActionResult> {
   try {
-    const clerkUserId = await requireAdmin();
+    const clerkUserId = await requireEventPermission('event:manage', { eventSlug: slug });
     const event = await resolveEvent(slug);
     if (!event) return { success: false, error: 'Event not found' };
     const name = (input.name ?? '').trim().slice(0, 80);
@@ -141,7 +141,7 @@ export async function deleteSupportViewAction(
   viewId: string
 ): Promise<SupportActionResult> {
   try {
-    const clerkUserId = await requireAdmin();
+    const clerkUserId = await requireEventPermission('event:manage', { eventSlug: slug });
     const event = await resolveEvent(slug);
     if (!event) return { success: false, error: 'Event not found' };
     // shared controls visibility only — delete is owner-only (#924).

@@ -5,7 +5,8 @@
  */
 
 import { createLogger } from "@/lib/logger";
-import { requireAdmin, getCurrentUser } from '@/lib/auth';
+import { getCurrentUser } from '@/lib/auth';
+import { requireEventPermission } from '@/lib/event-permission';
 import { prisma } from '@/lib/db';
 import { revalidatePath } from 'next/cache';
 import { setRevenueTarget } from '@/lib/services/revenue-dashboard';
@@ -30,7 +31,7 @@ export async function setRevenueTargetAction(
   targetCents: number
 ): Promise<ActionResult> {
   try {
-    await requireAdmin();
+    await requireEventPermission('event:manage', { eventId });
     const user = await getCurrentUser();
 
     const event = await prisma.event.findUnique({

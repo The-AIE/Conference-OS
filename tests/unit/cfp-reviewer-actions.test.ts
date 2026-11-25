@@ -7,6 +7,7 @@ import { beforeEach, describe, expect, it, vi } from 'vitest';
 
 const mocks = vi.hoisted(() => ({
   requireAdmin: vi.fn(),
+  requireEventPermission: vi.fn(),
   getCurrentUser: vi.fn(),
   assertNotDemoEvent: vi.fn(),
   eventFindUnique: vi.fn(),
@@ -24,6 +25,12 @@ const mocks = vi.hoisted(() => ({
 vi.mock('@/lib/auth', () => ({
   requireAdmin: mocks.requireAdmin,
   getCurrentUser: mocks.getCurrentUser,
+}));
+vi.mock('@/lib/event-permission', () => ({
+  requireEventPermission: (action: string, ref: unknown) => {
+    mocks.requireEventPermission(action, ref);
+    return mocks.requireAdmin();
+  },
 }));
 
 vi.mock('@/lib/demo-mode-guard', () => ({
@@ -108,6 +115,9 @@ describe('addCfpReviewer', () => {
     expect(result.success).toBe(true);
     expect(result.id).toBe('cr_1');
     expect(result.emailSent).toBe(true);
+    expect(mocks.requireEventPermission).toHaveBeenCalledWith('event:manage', {
+      eventId: 'event_1',
+    });
     expect(mocks.requireAdmin).toHaveBeenCalled();
     expect(mocks.upsert).toHaveBeenCalledWith(
       expect.objectContaining({
@@ -176,6 +186,10 @@ describe('addCfpReviewer', () => {
       'rev@example.com'
     );
     expect(result).toEqual({ success: false, error: 'Unauthorized' });
+    expect(mocks.requireEventPermission).toHaveBeenCalledWith('event:manage', {
+      eventId: 'event_1',
+    });
+    expect(mocks.eventFindUnique).not.toHaveBeenCalled();
     expect(mocks.upsert).not.toHaveBeenCalled();
   });
 
@@ -186,6 +200,9 @@ describe('addCfpReviewer', () => {
       'rev@example.com'
     );
     expect(result).toEqual({ success: false, error: 'Event not found' });
+    expect(mocks.requireEventPermission).toHaveBeenCalledWith('event:manage', {
+      eventId: 'event_other',
+    });
     expect(mocks.upsert).not.toHaveBeenCalled();
   });
 
@@ -204,6 +221,9 @@ describe('removeCfpReviewer', () => {
       'cr_1'
     );
     expect(result).toEqual({ success: true });
+    expect(mocks.requireEventPermission).toHaveBeenCalledWith('event:manage', {
+      eventId: 'event_1',
+    });
     expect(mocks.findFirst).toHaveBeenCalledWith({
       where: { id: 'cr_1', eventId: 'event_1' },
       select: { id: true, email: true },
@@ -231,6 +251,11 @@ describe('removeCfpReviewer', () => {
       'cr_1'
     );
     expect(result).toEqual({ success: false, error: 'Unauthorized' });
+    expect(mocks.requireEventPermission).toHaveBeenCalledWith('event:manage', {
+      eventId: 'event_1',
+    });
+    expect(mocks.eventFindUnique).not.toHaveBeenCalled();
+    expect(mocks.findFirst).not.toHaveBeenCalled();
     expect(mocks.updateMany).not.toHaveBeenCalled();
   });
 });

@@ -5,7 +5,7 @@
 export const dynamic = "force-dynamic";
 
 import Link from "next/link";
-import { requireAdmin } from "@/lib/auth";
+import { requireSiteAdmin } from "@/lib/event-permission";
 import { prisma } from "@/lib/db";
 import { DEMO_ROLE_LABELS, DEMO_ROLES } from "@/lib/demo-mode";
 import DemoModeAdminClient from "./demo-mode-admin-client";
@@ -19,7 +19,7 @@ export const metadata = {
  * Site-admin hub for Demo Mode (#741).
  *
  * Model:
- * - Enable/disable is platform-admin only (`requireAdmin`), not an organizer
+ * - Enable/disable is platform-admin only (`requireSiteAdmin`), not an organizer
  *   event-settings toggle.
  * - `Event.demoMode` stays per-event (no schema change); discovery (`/?demo`)
  *   and mutation guards still key off this flag.
@@ -27,7 +27,7 @@ export const metadata = {
  *   default-profile deep link from the admin UI and public demo selector.
  */
 export default async function AdminDemoModePage() {
-  await requireAdmin();
+  await requireSiteAdmin();
 
   const events = await prisma.event.findMany({
     orderBy: [{ startDate: "desc" }, { name: "asc" }],

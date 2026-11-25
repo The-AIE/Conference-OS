@@ -5,7 +5,7 @@
  * SPDX-License-Identifier: AGPL-3.0-or-later
  */
 
-import { requireAdmin } from '@/lib/auth';
+import { requireEventPermission } from '@/lib/event-permission';
 import { prisma } from '@/lib/db';
 import { sendSupportCaseReply } from '@/lib/support/outbound';
 import {
@@ -34,7 +34,7 @@ export async function replyToSupportCaseAction(
   }
 ): Promise<SupportActionResult> {
   try {
-    const clerkUserId = await requireAdmin();
+    const clerkUserId = await requireEventPermission('event:manage', { eventSlug: slug });
     const event = await resolveEvent(slug);
     if (!event) return { success: false, error: 'Event not found' };
 
@@ -72,7 +72,7 @@ export async function addSupportCaseParticipantAction(
   name?: string | null
 ): Promise<SupportActionResult> {
   try {
-    await requireAdmin();
+    await requireEventPermission('event:manage', { eventSlug: slug });
     const event = await resolveEvent(slug);
     if (!event) return { success: false, error: 'Event not found' };
     const { normalizeEmail } = await import('@/lib/support/parse');
@@ -137,7 +137,7 @@ export async function removeSupportCaseParticipantAction(
   participantId: string
 ): Promise<SupportActionResult> {
   try {
-    await requireAdmin();
+    await requireEventPermission('event:manage', { eventSlug: slug });
     const event = await resolveEvent(slug);
     if (!event) return { success: false, error: 'Event not found' };
     const supportCase = await prisma.supportCase.findFirst({
@@ -162,7 +162,7 @@ export async function updateSupportCaseStatusAction(
   status: string
 ): Promise<SupportActionResult> {
   try {
-    await requireAdmin();
+    await requireEventPermission('event:manage', { eventSlug: slug });
     const event = await resolveEvent(slug);
     if (!event) return { success: false, error: 'Event not found' };
     if (!isSupportCaseStatus(status)) {
@@ -218,7 +218,7 @@ export async function updateSupportCaseAssigneeAction(
   assigneeClerkId: string | null
 ): Promise<SupportActionResult> {
   try {
-    const actorClerkId = await requireAdmin();
+    const actorClerkId = await requireEventPermission('event:manage', { eventSlug: slug });
     const event = await resolveEvent(slug);
     if (!event) return { success: false, error: 'Event not found' };
 
@@ -295,7 +295,7 @@ export async function addSupportCaseNoteAction(
   bodyMarkdown: string
 ): Promise<SupportActionResult> {
   try {
-    const actorClerkId = await requireAdmin();
+    const actorClerkId = await requireEventPermission('event:manage', { eventSlug: slug });
     const event = await resolveEvent(slug);
     if (!event) return { success: false, error: 'Event not found' };
 
@@ -382,7 +382,7 @@ export async function heartbeatSupportCasePresenceAction(
   | { success: false; error: string }
 > {
   try {
-    const clerkUserId = await requireAdmin();
+    const clerkUserId = await requireEventPermission('event:manage', { eventSlug: slug });
     const event = await resolveEvent(slug);
     if (!event) return { success: false, error: 'Event not found' };
 
@@ -456,7 +456,7 @@ export async function updateSupportCasePriorityAction(
   priority: string
 ): Promise<SupportActionResult> {
   try {
-    await requireAdmin();
+    await requireEventPermission('event:manage', { eventSlug: slug });
     const event = await resolveEvent(slug);
     if (!event) return { success: false, error: 'Event not found' };
     if (!isSupportCasePriority(priority)) {
@@ -489,7 +489,7 @@ export async function transferSupportCaseEventAction(
   reason?: string | null,
 ): Promise<SupportActionResult> {
   try {
-    const actorId = await requireAdmin();
+    const actorId = await requireEventPermission('event:manage', { eventSlug: slug });
     const event = await resolveEvent(slug);
     if (!event) return { success: false, error: 'Event not found' };
 
@@ -538,7 +538,7 @@ export async function moveSupportCaseQueueAction(
   queueId: string
 ): Promise<SupportActionResult> {
   try {
-    await requireAdmin();
+    await requireEventPermission('event:manage', { eventSlug: slug });
     const event = await resolveEvent(slug);
     if (!event) return { success: false, error: 'Event not found' };
 
@@ -574,7 +574,7 @@ export async function setSupportCaseTagsAction(
   tags: string[]
 ): Promise<SupportActionResult> {
   try {
-    await requireAdmin();
+    await requireEventPermission('event:manage', { eventSlug: slug });
     const event = await resolveEvent(slug);
     if (!event) return { success: false, error: 'Event not found' };
     const existing = await prisma.supportCase.findFirst({
@@ -607,7 +607,7 @@ export async function snoozeSupportCaseAction(
   snoozedUntil: string | null
 ): Promise<SupportActionResult> {
   try {
-    await requireAdmin();
+    await requireEventPermission('event:manage', { eventSlug: slug });
     const event = await resolveEvent(slug);
     if (!event) return { success: false, error: 'Event not found' };
     const existing = await prisma.supportCase.findFirst({

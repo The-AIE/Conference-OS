@@ -9,7 +9,7 @@ import { prisma } from "@/lib/db";
 import type { Prisma } from "@prisma/client";
 import { revalidatePath } from "next/cache";
 import { bulkSyncEvent } from "@/lib/esp/sync";
-import { requireAdmin } from "@/lib/auth";
+import { requireEventPermission } from "@/lib/event-permission";
 import { withSerializableRetry } from "@/lib/prisma-retry";
 import {
   testBeehiivConnection,
@@ -74,7 +74,7 @@ export async function updateEspConfigAction(
   _eventSlug: string,
 ): Promise<UpdateEspConfigResult> {
   try {
-    const adminId = await requireAdmin().catch(() => null);
+    const adminId = await requireEventPermission("event:manage", { eventSlug: _eventSlug }).catch(() => null);
     if (!adminId) {
       return { success: false, error: "Unauthorized" };
     }
@@ -105,7 +105,7 @@ export async function testBeehiivConnectionAction(
   publicationId?: string | null,
 ): Promise<TestBeehiivConnectionActionResult> {
   try {
-    const adminId = await requireAdmin().catch(() => null);
+    const adminId = await requireEventPermission("event:manage", { eventSlug }).catch(() => null);
     if (!adminId) {
       return {
         success: false,
@@ -171,7 +171,7 @@ export async function bulkSyncAction(
   eventSlug: string,
 ): Promise<BulkSyncResult> {
   try {
-    const adminId = await requireAdmin().catch(() => null);
+    const adminId = await requireEventPermission("event:manage", { eventSlug }).catch(() => null);
     if (!adminId) {
       return { success: false, error: "Unauthorized" };
     }
@@ -216,7 +216,7 @@ export async function getBeehiivFieldMappingConfigAction(
   eventSlug: string,
 ): Promise<GetBeehiivFieldMappingConfigResult> {
   try {
-    const adminId = await requireAdmin().catch(() => null);
+    const adminId = await requireEventPermission("event:manage", { eventSlug }).catch(() => null);
     if (!adminId) {
       return { success: false, error: "Unauthorized" };
     }
@@ -287,7 +287,7 @@ export async function saveBeehiivFieldMappingsAction(
   rawMappings: unknown,
 ): Promise<SaveBeehiivFieldMappingsResult> {
   try {
-    const adminId = await requireAdmin().catch(() => null);
+    const adminId = await requireEventPermission("event:manage", { eventSlug }).catch(() => null);
     if (!adminId) {
       return { success: false, error: "Unauthorized" };
     }
@@ -412,7 +412,7 @@ export async function getBeehiivSignupRoutingConfigAction(
   eventSlug: string,
 ): Promise<GetBeehiivSignupRoutingConfigResult> {
   try {
-    const adminId = await requireAdmin().catch(() => null);
+    const adminId = await requireEventPermission("event:manage", { eventSlug }).catch(() => null);
     if (!adminId) {
       return { success: false, error: "Unauthorized" };
     }
@@ -538,7 +538,7 @@ export async function saveBeehiivSignupRoutingAction(
   input: string | null | SaveBeehiivSignupRoutingInput,
 ): Promise<SaveBeehiivSignupRoutingResult> {
   try {
-    const adminId = await requireAdmin().catch(() => null);
+    const adminId = await requireEventPermission("event:manage", { eventSlug }).catch(() => null);
     if (!adminId) {
       return { success: false, error: "Unauthorized" };
     }
@@ -737,5 +737,9 @@ export async function saveBeehiivCfpSubmissionTagsAction(
   eventSlug: string,
   tagsText: string,
 ): Promise<Awaited<ReturnType<typeof saveBeehiivCfpSubmissionTagsImpl>>> {
+  const adminId = await requireEventPermission("event:manage", { eventSlug }).catch(() => null);
+  if (!adminId) {
+    return { success: false, error: "Unauthorized" };
+  }
   return saveBeehiivCfpSubmissionTagsImpl(eventSlug, tagsText);
 }
