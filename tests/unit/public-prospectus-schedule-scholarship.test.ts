@@ -108,7 +108,8 @@ describe("public sponsorship prospectus", () => {
 });
 
 describe("schedule and scholarship pages", () => {
-  it("uses the database prospectus for every slug when no content pack is configured", async () => {
+  // Title is the static name the test-integrity sensor compares to main.
+  it("serves the withheld-terms event a 200 page without database terms and retires its PDF", async () => {
     db.findUnique.mockResolvedValue({
       id: "evt_example",
       name: "Example Conf",

@@ -23,6 +23,11 @@ A relative `CONTENT_PACK_DIR` is resolved from the process working directory.
 A `NUL` byte, or a value that looks like a URL (`scheme:`), is rejected as
 `invalid` before the filesystem is consulted.
 
+`scripts/check-content-pack.ts` (the `prebuild` step) loads env files with
+the same precedence as `next build` before it reads `CONTENT_PACK_DIR`.
+A value already set in the process environment wins. `NODE_ENV=test` skips
+`.env.local`, matching Next.js.
+
 ## Directory
 
 ```
@@ -160,15 +165,19 @@ are not served. A file of an unserved type under the assets directory fails
 the pack. The cap is 32 MiB, which covers the ATA sizzle video and rejects
 anything larger.
 
-A symlink to a file inside the pack is allowed. A symlink that leaves the
-pack fails. A symlink to a directory fails. The real path's extension must
-also be a served type, and the asset route serves the file only when the
-relative path and the real path have the same content type.
+A symlink to a served file inside the pack is allowed. A symlink whose
+canonical path is under `docs/` fails the pack and is not served. A symlink
+that leaves the pack fails. A symlink to a directory fails. The real path's
+extension must also be a served type, and the asset route serves the file
+only when the relative path and the real path have the same content type.
 
 No pack, a missing file, or a `..` segment is a 404. A pack that cannot be
 loaded throws. It does not look like an empty asset tree.
 
-`docs/` is not served.
+`docs/` is not served. Asset reads reuse the validated inventory. A read
+loads again when `CONTENT_PACK_DIR`, the working directory, or the text
+reader changes, or when a pack directory mtime or a pack file mtime or size
+changes. A failed reload throws and does not serve the previous file.
 
 ## What a pack cannot change
 
@@ -205,10 +214,11 @@ exist yet, and this repository has no token.
 Counted on 2026-11-25 from ATA `5c02f03` against this worktree. The #379
 inventory prose said 116 docs and 51 public assets. The recount finds 117
 docs paths and 64 public paths that exist only in ATA. Of the public paths,
-51 are the inventory's new assets, 8 are brand files this repository once
-contained (`ata-only-known`), and 5 are Next.js starter SVGs that do not
-move. The class in parentheses is the #379 inventory class
-(`ata-only-new` or `ata-only-known`).
+50 are new served assets, 8 are brand files this repository once
+contained (`ata-only-known`), `public/org-marks/SOURCES.md` is an install
+note stored under `docs/` (Markdown is not a served type), and 5 are
+Next.js starter SVGs that do not move. The class in parentheses is the
+#379 inventory class (`ata-only-new` or `ata-only-known`).
 
 Source files, converted into pack JSON or stored under `docs/`. Not copied
 by this pull request:
@@ -221,7 +231,7 @@ by this pull request:
 - `config/homepage/all-things-ai.json` (reshape the two hidden sections
   described above)
 
-Public assets (59):
+Public assets (58):
 
 - `public/2027/prospectus-web/ada-badge.webp` (ata-only-new)
 - `public/2027/prospectus-web/adam-sullivan.webp` (ata-only-new)
@@ -256,7 +266,6 @@ Public assets (59):
 - `public/events/all-things-ai-2027/photos/raleigh-room-to-grow.webp` (ata-only-new)
 - `public/events/all-things-ai-2027/sizzle-poster.jpg` (ata-only-new)
 - `public/events/all-things-ai-2027/sizzle.mp4` (ata-only-new)
-- `public/org-marks/SOURCES.md` (ata-only-new)
 - `public/org-marks/advanceautoparts.com.svg` (ata-only-new)
 - `public/org-marks/amgen.com.svg` (ata-only-new)
 - `public/org-marks/bandwidth.com.svg` (ata-only-new)
@@ -283,7 +292,7 @@ Public assets (59):
 - `public/sponsors/seed/databricks.svg` (ata-only-new)
 - `public/sponsors/seed/openai.svg` (ata-only-new)
 
-Docs (117):
+Docs (118):
 
 - `docs/CODEX-HANDOFF.md` (ata-only-new)
 - `docs/LAUNCH-CHECKLIST.md` (ata-only-known)
@@ -402,6 +411,7 @@ Docs (117):
 - `docs/runbooks/ata-archive-export.md` (ata-only-known)
 - `docs/runbooks/merge-cadence.md` (ata-only-new)
 - `docs/runbooks/three-role-pr-workflow.md` (ata-only-new)
+- `public/org-marks/SOURCES.md` (ata-only-new; store under `docs/`, not `assets/`)
 
 ## What does not move
 

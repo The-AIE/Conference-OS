@@ -3,7 +3,7 @@
  * SPDX-License-Identifier: AGPL-3.0-or-later
  */
 
-import { cpSync, mkdirSync, mkdtempSync, readFileSync, rmSync, symlinkSync, writeFileSync } from 'node:fs';
+import { cpSync, mkdirSync, mkdtempSync, readFileSync, rmSync, symlinkSync, utimesSync, writeFileSync } from 'node:fs';
 import { tmpdir } from 'node:os';
 import { join } from 'node:path';
 import { afterEach, describe, expect, it } from 'vitest';
@@ -16,6 +16,7 @@ import {
   MAX_PACK_JSON_BYTES,
   escapeHtml,
   neutralContentPack,
+  prospectusFor,
 } from '@/lib/content-pack';
 import { loadContentPack, readContentPackAsset } from '@/lib/content-pack-load';
 import { isProtectedRouteFallback, PROTECTED_ROUTE_PATTERNS } from '@/lib/middleware/routes';
@@ -279,6 +280,73 @@ describe('content pack loader', () => {
     }
   });
 
+  it('does not treat an inherited prospectus key as a document', () => {
+    const pack = loadContentPack({ env: env({ CONTENT_PACK_DIR: EXAMPLE }) });
+    expect(pack.configured).toBe(true);
+    expect(prospectusFor(pack, 'constructor')).toBeNull();
+    expect(prospectusFor(pack, 'toString')).toBeNull();
+    expect(prospectusFor(neutralContentPack(), 'constructor')).toBeNull();
+    expect(prospectusFor(pack, 'northwind-summit')?.title).toBe('Northwind Summit sponsorships');
+  });
+
+  it('rejects an asset symlink whose canonical path is under docs', () => {
+    const blocked = tempPack();
+    mkdirSync(join(blocked, 'docs/ops'), { recursive: true });
+    writeFileSync(join(blocked, 'docs/ops/runbook.txt'), 'OPS-NOTE-SENTINEL\n');
+    symlinkSync('../docs/ops/runbook.txt', join(blocked, 'assets/runbook.txt'));
+    const deps = { env: env({ CONTENT_PACK_DIR: blocked }) };
+    expect(() => loadContentPack(deps)).toThrow(ContentPackError);
+    try {
+      loadContentPack(deps);
+      expect.fail('docs alias should throw');
+    } catch (error) {
+      expect((error as ContentPackError).code).toBe('escape');
+      expect((error as ContentPackError).message).toMatch(/docs/);
+    }
+    expect(() => readContentPackAsset(['runbook.txt'], deps)).toThrow(ContentPackError);
+    try {
+      readContentPackAsset(['runbook.txt'], deps);
+    } catch (error) {
+      expect((error as ContentPackError).message).not.toMatch(/OPS-NOTE-SENTINEL/);
+    }
+  });
+
+  it('serves an asset symlink that stays on a public file', () => {
+    const aliased = tempPack();
+    symlinkSync('mark.svg', join(aliased, 'assets/alias.svg'));
+    const deps = { env: env({ CONTENT_PACK_DIR: aliased }) };
+    expect(loadContentPack(deps).id).toBe('example-install');
+    const asset = readContentPackAsset(['alias.svg'], deps);
+    expect(asset?.headers['Content-Type']).toBe('image/svg+xml');
+    expect(asset?.body.toString()).toContain('<rect');
+    expect(asset?.body.toString()).not.toContain('OPS-NOTE-SENTINEL');
+  });
+
+  it('reuses the validated inventory across asset reads until the pack changes', () => {
+    const dir = tempPack();
+    writeFileSync(join(dir, 'assets/extra.svg'), readFileSync(join(dir, 'assets/mark.svg')));
+    let reads = 0;
+    const readText = (path: string) => {
+      reads += 1;
+      return readFileSync(path, 'utf8');
+    };
+    const deps = { env: env({ CONTENT_PACK_DIR: dir }), readText };
+    const first = readContentPackAsset(['mark.svg'], deps);
+    expect(first?.body.toString()).toContain('<rect');
+    const parsedOnce = reads;
+    expect(parsedOnce).toBeGreaterThan(0);
+    expect(readContentPackAsset(['missing.svg'], deps)).toBeNull();
+    expect(reads).toBe(parsedOnce);
+    rmSync(join(dir, 'assets/extra.svg'));
+    expect(readContentPackAsset(['extra.svg'], deps)).toBeNull();
+
+    const packJson = join(dir, 'pack.json');
+    writeFileSync(packJson, '{');
+    const future = new Date(Date.now() + 10_000);
+    utimesSync(packJson, future, future);
+    expect(() => readContentPackAsset(['mark.svg'], deps)).toThrow(ContentPackError);
+  });
+
   it('rejects a symlink that leaves the pack and a symlink directory', () => {
     const dir = tempPack();
     const outside = mkdtempSync(join(tmpdir(), 'content-pack-outside-'));
@@ -523,6 +591,33 @@ describe('content pack boot', () => {
     process.env.NEXT_RUNTIME = 'edge';
     await expect(register()).resolves.toBeUndefined();
     rmSync(dir, { recursive: true, force: true });
+  });
+});
+
+describe('content pack owner inventory', () => {
+  it('stores org-marks SOURCES.md under docs instead of the served assets directory', () => {
+    const doc = readFileSync(join(process.cwd(), 'docs/content-pack.md'), 'utf8');
+    const publicStart = doc.indexOf('Public assets (');
+    const docsStart = doc.indexOf('\nDocs (', publicStart);
+    const docsEnd = doc.indexOf('\n## ', docsStart);
+    expect(publicStart).toBeGreaterThan(-1);
+    expect(docsStart).toBeGreaterThan(publicStart);
+    expect(docsEnd).toBeGreaterThan(docsStart);
+    const publicSection = doc.slice(publicStart, docsStart).trim();
+    const docsSection = doc.slice(docsStart, docsEnd).trim();
+    const bullets = (section: string) => section.split('\n').filter((line) => line.startsWith('- `'));
+    const publicCount = Number(/^Public assets \((\d+)\):/.exec(publicSection)?.[1]);
+    const docsCount = Number(/^Docs \((\d+)\):/.exec(docsSection)?.[1]);
+    const publicBullets = bullets(publicSection);
+    const docsBullets = bullets(docsSection);
+    expect(publicBullets).toHaveLength(publicCount);
+    expect(docsBullets).toHaveLength(docsCount);
+    expect(publicBullets.some((line) => line.includes('SOURCES.md'))).toBe(false);
+    expect(
+      docsBullets.some(
+        (line) => line.includes('public/org-marks/SOURCES.md') && line.includes('store under `docs/`'),
+      ),
+    ).toBe(true);
   });
 });
 

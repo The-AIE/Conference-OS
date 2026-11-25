@@ -65,6 +65,35 @@ type LoadedPack = {
   files: Map<string, PackFile>;
 };
 
+type DirStamp = { rel: string; mtimeNs: string; size: string };
+
+type FileStamp = {
+  rel: string;
+  linkMtimeNs: string;
+  linkSize: string;
+  realMtimeNs: string;
+  realSize: string;
+};
+
+type PackStamp = { directories: DirStamp[]; files: FileStamp[] };
+
+type AssetCache = {
+  cwd: string;
+  dir: string;
+  gitUrl: string;
+  readText: ContentPackLoadDeps['readText'];
+  loaded: LoadedPack;
+  stamp: PackStamp;
+};
+
+/**
+ * Asset reads reuse one validated inventory. The next read loads again when
+ * the directory, working directory, or text reader changes, or when a pack
+ * directory mtime or a pack file mtime or size changes. A failed reload
+ * throws and does not serve the previous file.
+ */
+let assetCache: AssetCache | null = null;
+
 function errorCode(error: unknown): string {
   if (error && typeof error === 'object' && 'code' in error) return String((error as { code: unknown }).code);
   return '';
@@ -184,9 +213,17 @@ function optionalMeta(rel: string, files: Map<string, PackFile>, expected: Set<s
   if (files.has(rel)) expected.add(rel);
 }
 
-function assertAssetFile(file: PackFile): void {
+function canonicalUnderDocs(root: string, real: string): boolean {
+  const rel = relative(root, resolve(real)).split(sep).join('/');
+  return rel === 'docs' || rel.startsWith('docs/');
+}
+
+function assertAssetFile(root: string, file: PackFile): void {
   if (file.size > MAX_CONTENT_PACK_ASSET_BYTES) {
     throw new ContentPackError('invalid', `content pack asset is too large (${file.rel})`);
+  }
+  if (canonicalUnderDocs(root, file.real)) {
+    throw new ContentPackError('escape', `content pack asset resolves into docs (${file.rel})`);
   }
   if (assetContentType(file.rel) === null || assetContentType(file.real) === null) {
     throw new ContentPackError('invalid', `content pack asset type is not served (${file.rel})`);
@@ -330,7 +367,7 @@ function assertExpectedFiles(root: string, manifest: ContentPackManifest, files:
     const prefix = `${manifest.assets}/`;
     for (const file of files.values()) {
       if (file.rel.startsWith(prefix)) {
-        assertAssetFile(file);
+        assertAssetFile(root, file);
         expected.add(file.rel);
       }
     }
@@ -348,6 +385,126 @@ function assertExpectedFiles(root: string, manifest: ContentPackManifest, files:
   }
 }
 
+function envText(value: string | undefined): string {
+  return typeof value === 'string' ? value : '';
+}
+
+function emptyStamp(): PackStamp {
+  return { directories: [], files: [] };
+}
+
+function takeStamp(root: string, files: Map<string, PackFile>): PackStamp | null {
+  const directories: DirStamp[] = [];
+  const seen = new Set<string>();
+  const addDir = (rel: string): boolean => {
+    if (seen.has(rel)) return true;
+    seen.add(rel);
+    const abs = rel.length === 0 ? root : resolve(root, rel);
+    try {
+      // `*Ns` timestamps exist only when bigint is requested.
+      const st = lstatSync(abs, { bigint: true });
+      directories.push({ rel, mtimeNs: st.mtimeNs.toString(), size: st.size.toString() });
+      return true;
+    } catch {
+      return false;
+    }
+  };
+  if (!addDir('')) return null;
+  const fileStamps: FileStamp[] = [];
+  for (const file of files.values()) {
+    const parts = file.rel.split('/');
+    let parent = '';
+    for (let index = 0; index < parts.length - 1; index += 1) {
+      const part = parts[index];
+      if (!part) return null;
+      parent = parent.length === 0 ? part : `${parent}/${part}`;
+      if (!addDir(parent)) return null;
+    }
+    try {
+      const link = lstatSync(resolve(root, file.rel), { bigint: true });
+      const real = statSync(file.real, { bigint: true });
+      fileStamps.push({
+        rel: file.rel,
+        linkMtimeNs: link.mtimeNs.toString(),
+        linkSize: link.size.toString(),
+        realMtimeNs: real.mtimeNs.toString(),
+        realSize: real.size.toString(),
+      });
+    } catch {
+      return null;
+    }
+  }
+  return { directories, files: fileStamps };
+}
+
+function stampFresh(root: string, stamp: PackStamp): boolean {
+  for (const dir of stamp.directories) {
+    const abs = dir.rel.length === 0 ? root : resolve(root, dir.rel);
+    try {
+      const st = lstatSync(abs, { bigint: true });
+      if (st.mtimeNs.toString() !== dir.mtimeNs || st.size.toString() !== dir.size) return false;
+    } catch {
+      return false;
+    }
+  }
+  for (const file of stamp.files) {
+    try {
+      const path = resolve(root, file.rel);
+      const link = lstatSync(path, { bigint: true });
+      const real = statSync(link.isSymbolicLink() ? realpathSync(path) : path, { bigint: true });
+      if (link.mtimeNs.toString() !== file.linkMtimeNs || link.size.toString() !== file.linkSize) return false;
+      if (real.mtimeNs.toString() !== file.realMtimeNs || real.size.toString() !== file.realSize) return false;
+    } catch {
+      return false;
+    }
+  }
+  return true;
+}
+
+function sameAssetRequest(cache: AssetCache, deps: ContentPackLoadDeps): boolean {
+  const env = deps.env ?? process.env;
+  const cwd = deps.cwd ?? process.cwd();
+  return cache.cwd === cwd
+    && cache.dir === envText(env[CONTENT_PACK_DIR_ENV])
+    && cache.gitUrl === envText(env[CONTENT_PACK_GIT_URL_ENV])
+    && cache.readText === deps.readText;
+}
+
+function cachedPackFresh(cache: AssetCache, deps: ContentPackLoadDeps): boolean {
+  if (!cache.loaded.root) return !cache.loaded.pack.configured;
+  const env = deps.env ?? process.env;
+  const raw = env[CONTENT_PACK_DIR_ENV];
+  if (typeof raw !== 'string' || raw.trim().length === 0) return false;
+  try {
+    const cwd = deps.cwd ?? process.cwd();
+    const root = realpathSync(filesystemPath(raw.trim(), cwd));
+    if (root !== cache.loaded.root) return false;
+    return stampFresh(root, cache.stamp);
+  } catch {
+    return false;
+  }
+}
+
+function loadForAsset(deps: ContentPackLoadDeps): LoadedPack {
+  const cached = assetCache;
+  if (cached && sameAssetRequest(cached, deps) && cachedPackFresh(cached, deps)) {
+    return cached.loaded;
+  }
+  const loaded = load(deps);
+  const stamp = loaded.root ? takeStamp(loaded.root, loaded.files) : emptyStamp();
+  if (!stamp) return loaded;
+  const env = deps.env ?? process.env;
+  assetCache = {
+    cwd: deps.cwd ?? process.cwd(),
+    dir: envText(env[CONTENT_PACK_DIR_ENV]),
+    gitUrl: envText(env[CONTENT_PACK_GIT_URL_ENV]),
+    readText: deps.readText,
+    loaded,
+    stamp,
+  };
+  return loaded;
+}
+
 export function loadContentPack(deps: ContentPackLoadDeps = {}): ContentPack {
   return load(deps).pack;
 }
@@ -360,7 +517,7 @@ export function readContentPackAsset(
   segments: readonly string[],
   deps: ContentPackLoadDeps = {},
 ): ContentPackAsset | null {
-  const loaded = load(deps);
+  const loaded = loadForAsset(deps);
   if (!loaded.pack.configured || !loaded.pack.assets || !loaded.root) return null;
   if (!Array.isArray(segments) || segments.length < 1 || segments.length > MAX_CONTENT_PACK_DEPTH) return null;
   for (const segment of segments) {
@@ -369,7 +526,7 @@ export function readContentPackAsset(
   }
   const rel = `${loaded.pack.assets}/${segments.join('/')}`;
   const file = loaded.files.get(rel);
-  if (!file || !inside(loaded.root, file.real)) return null;
+  if (!file || !inside(loaded.root, file.real) || canonicalUnderDocs(loaded.root, file.real)) return null;
   const contentType = assetContentType(file.rel);
   const realType = assetContentType(file.real);
   if (!contentType || contentType !== realType) return null;

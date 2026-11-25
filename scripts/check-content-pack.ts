@@ -8,12 +8,23 @@
  * defaults). A set path that cannot be loaded exits 1. This script must
  * not exit 0 after a failed load.
  *
+ * Env files use the same precedence as `next build`: a value already in
+ * the process environment wins, then `.env.production.local`, `.env.local`,
+ * `.env.production`, and `.env`. `NODE_ENV=test` skips `.env.local`.
+ *
  * Run with the react-server condition so the server-only marker resolves:
  *   node --conditions=react-server --import tsx scripts/check-content-pack.ts
  */
 
+import { loadEnvConfig } from '@next/env';
+
 import { ContentPackError } from '../src/lib/content-pack';
 import { loadContentPack } from '../src/lib/content-pack-load';
+
+loadEnvConfig(process.cwd(), false, {
+  info() {},
+  error() {},
+});
 
 try {
   const pack = loadContentPack();

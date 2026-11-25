@@ -186,6 +186,7 @@ export function neutralContentPack(): ContentPack {
 
 export function prospectusFor(pack: ContentPack, eventSlug: string): ProspectusDocument | null {
   if (!pack.configured) return null;
+  if (!Object.hasOwn(pack.prospectuses, eventSlug)) return null;
   return pack.prospectuses[eventSlug] ?? null;
 }
 
