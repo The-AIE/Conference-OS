@@ -26,6 +26,7 @@
  * - .github/workflows/neon-schema-rehearsal.yml — pull_request_target caller
  * - .github/workflows/neon-rehearsal-cow.yml — trusted-ref Neon create/delete
  * - scripts/neon-rehearsal-cow-guard.mjs — callee caller-auth / delete-namespace guard
+ * - scripts/neon-rehearsal-resources.mjs — create, delete, and publish CLI the callee executes
  * - scripts/neon-rehearsal-rollback.mjs — rollback helper the job executes
  * - scripts/schema-diff-guard.mjs — inspectCommittedMigrations()
  * - prisma.config.ts — prisma generate / migrate deploy / migrate diff
@@ -59,6 +60,7 @@ export const SCHEMA_PATH_EXACT_FILES = Object.freeze([
   ".github/workflows/neon-schema-rehearsal.yml",
   ".github/workflows/neon-rehearsal-cow.yml",
   "scripts/neon-rehearsal-cow-guard.mjs",
+  "scripts/neon-rehearsal-resources.mjs",
   "scripts/neon-rehearsal-rollback.mjs",
   "scripts/schema-diff-guard.mjs",
   "scripts/detect-schema-paths.mjs",
