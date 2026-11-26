@@ -14,8 +14,10 @@ import {
 import { loadHomepageCampaignState } from '@/lib/homepage-campaign-server';
 import { SiteAnalytics, SiteConsentBanner, siteHasTrackers } from '@/components/analytics/site-analytics';
 import { getPublicSiteAnnouncement } from '@/lib/site-announcement-public';
-import { getSiteFooterLegalLinks, getSiteFooterOverride } from '@/lib/nav-items-query';
+import { getSiteFooterOverride } from '@/lib/nav-items-query';
 import { getCachedOrgRootBranding } from '@/lib/organization-root-branding';
+import { resolveSiteFooterLegalLinks } from '@/lib/site-footer-legal';
+import { loadSiteChrome } from '@/lib/site-chrome-load';
 import PublicLayoutClient from './public-layout-client';
 
 /**
@@ -42,9 +44,11 @@ export default async function PublicLayout({
     '';
   const eventSlug = eventSlugFromPathname(pathname);
   const isHomepage = pathname === '/';
+  const installChrome = loadSiteChrome();
   // #1231 / #1211: SSR path respects the signed-in viewer's registration so
   // the header ticket CTA hides once they already hold a seat. The JSON brand
   // API does not pass this flag (public cache must stay viewer-agnostic).
+  const siteFooterLegalPromise = resolveSiteFooterLegalLinks(installChrome.footer.variant);
   const [resolvedBrand, homepageCampaignState, announcement, siteFooterColumns, siteFooterLegal, orgBranding] =
     await Promise.all([
       // #1983: only the SSR shell asks for the parent bar + events bar.
@@ -54,10 +58,9 @@ export default async function PublicLayout({
       }),
       isHomepage ? loadHomepageCampaignState() : Promise.resolve(null),
       getPublicSiteAnnouncement(),
-      // Organizer-saved SITE footer columns and legal links (null = built-in).
+      // Organizer-saved SITE footer columns (null = built-in).
       getSiteFooterOverride(),
-      // Saved legal links, or the product list when none are saved.
-      getSiteFooterLegalLinks(),
+      siteFooterLegalPromise,
       getCachedOrgRootBranding(),
     ]);
   const brand = resolvedBrand ?? emptyPublicBrand(eventSlug);
@@ -78,6 +81,7 @@ export default async function PublicLayout({
       footerBlurb={orgBranding.blurb}
       footerRegionLine={orgBranding.location ?? null}
       marketingTrackersPresent={siteHasTrackers()}
+      siteChrome={installChrome}
     >
       <SiteAnalytics position="before" />
       {children}
