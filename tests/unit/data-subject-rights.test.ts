@@ -3,6 +3,7 @@
  * SPDX-License-Identifier: AGPL-3.0-or-later
  */
 
+import { createHash, createHmac } from 'node:crypto';
 import { describe, expect, it, vi } from 'vitest';
 
 vi.mock('@/lib/db', () => ({ prisma: {} }));
@@ -23,6 +24,11 @@ vi.mock('@/lib/logger', () => ({
   },
 }));
 
+import { COVERAGE_MODELS } from '../../src/lib/data-subject-rights/coverage-models';
+import {
+  legacyAnonymizeEmail,
+  subjectLedgerKey,
+} from '../../src/lib/data-subject-rights/alias';
 import {
   anonymizeEmail,
   eraseDataSubject,
@@ -141,6 +147,11 @@ function piiSnapshot(reg: {
   lastName: unknown;
   email: unknown;
   phone: unknown;
+  organization: unknown;
+  jobTitle: unknown;
+  xHandle: unknown;
+  linkedinUrl: unknown;
+  avatarUrl: unknown;
   emailVerifyTokenHash: unknown;
   phoneVerifyCodeHash: unknown;
   transferTokenHash?: unknown;
@@ -150,6 +161,11 @@ function piiSnapshot(reg: {
     lastName: String(reg.lastName),
     email: String(reg.email),
     phone: (reg.phone as string | null) ?? null,
+    organization: reg.organization as string | null,
+    jobTitle: reg.jobTitle as string | null,
+    xHandle: reg.xHandle as string | null,
+    linkedinUrl: reg.linkedinUrl as string | null,
+    avatarUrl: reg.avatarUrl as string | null,
     emailVerifyTokenHash: (reg.emailVerifyTokenHash as string | null) ?? null,
     phoneVerifyCodeHash: (reg.phoneVerifyCodeHash as string | null) ?? null,
     transferTokenHash: (reg.transferTokenHash as string | null) ?? null,
@@ -243,6 +259,76 @@ function watchdogDbFromRequests(
   };
 }
 
+function pageCoverageRows(
+  rows: Array<Record<string, unknown>>,
+  args: {
+    where?: unknown;
+    take?: number;
+    cursor?: { id?: string };
+    skip?: number;
+    orderBy?: unknown;
+  },
+  model: string,
+): Array<Record<string, unknown>> {
+  if (args.orderBy && JSON.stringify(args.orderBy) !== JSON.stringify({ id: 'asc' })) {
+    throw new Error(`${model}: unrecognized orderBy`);
+  }
+  let matched: Array<Record<string, unknown>>;
+  if (args.where === undefined) {
+    matched = [...rows];
+  } else {
+    if (!args.where || typeof args.where !== 'object' || !Array.isArray((args.where as { OR?: unknown }).OR)) {
+      throw new Error(`${model}: unrecognized where`);
+    }
+    const clauses = (args.where as { OR: unknown[] }).OR.map((clause) => {
+      if (!clause || typeof clause !== 'object') throw new Error(`${model}: unrecognized where`);
+      const keys = Object.keys(clause as object);
+      if (keys.length !== 1) throw new Error(`${model}: unrecognized where`);
+      const key = keys[0]!;
+      const field = (clause as Record<string, unknown>)[key];
+      if (!field || typeof field !== 'object') throw new Error(`${model}: unrecognized where`);
+      const spec = field as { equals?: unknown; in?: unknown; has?: unknown };
+      const ops = (['equals', 'in', 'has'] as const).filter((op) => op in spec);
+      if (ops.length !== 1) throw new Error(`${model}: unrecognized where`);
+      return { key, op: ops[0]!, spec };
+    });
+    matched = rows.filter((row) =>
+      clauses.some(({ key, op, spec }) => {
+        const value = row[key];
+        if (op === 'equals') {
+          return (
+            typeof value === 'string' &&
+            typeof spec.equals === 'string' &&
+            value.toLowerCase() === spec.equals.toLowerCase()
+          );
+        }
+        if (op === 'in') {
+          return typeof value === 'string' && Array.isArray(spec.in) && spec.in.map(String).includes(value);
+        }
+        if (op === 'has') {
+          return (
+            Array.isArray(value) &&
+            value.some((item) => item === spec.has)
+          );
+        }
+        throw new Error(`${model}: unrecognized where`);
+      }),
+    );
+  }
+  matched.sort((left, right) => String(left.id).localeCompare(String(right.id)));
+  if (args.cursor) {
+    if (args.skip !== 1 || typeof args.cursor.id !== 'string') {
+      throw new Error(`${model}: unrecognized cursor`);
+    }
+    const index = matched.findIndex((row) => row.id === args.cursor?.id);
+    if (index < 0) throw new Error(`${model}: cursor not found`);
+    matched = matched.slice(index + 1);
+  }
+  const take = args.take ?? matched.length;
+  if (!Number.isFinite(take) || take <= 0) throw new Error(`${model}: unrecognized take`);
+  return matched.slice(0, take);
+}
+
 function createMockDb(seed: {
   registrations?: ReturnType<typeof makeReg>[];
   scholarships?: Array<Record<string, unknown>>;
@@ -254,6 +340,7 @@ function createMockDb(seed: {
   volunteerProfiles?: Array<Record<string, unknown>>;
   volunteerBenefitGrants?: Array<Record<string, unknown>>;
   volunteerWaiverAcceptances?: Array<Record<string, unknown>>;
+  coverage?: Record<string, Array<Record<string, unknown>>>;
 }) {
   let registrations = [...(seed.registrations ?? [])];
   const scholarships = [...(seed.scholarships ?? [])];
@@ -277,6 +364,13 @@ function createMockDb(seed: {
 
   const requests: Array<Record<string, unknown>> = [];
   const audits: Array<Record<string, unknown>> = [];
+  const coverageTables = new Map<string, Array<Record<string, unknown>>>();
+  for (const spec of COVERAGE_MODELS) {
+    coverageTables.set(
+      spec.delegate,
+      (seed.coverage?.[spec.delegate] ?? []).map((row) => ({ ...row })),
+    );
+  }
   let requestSeq = 0;
 
   const matchesEmailInsensitive = (
@@ -759,6 +853,24 @@ function createMockDb(seed: {
       ),
     },
     dataSubjectRequest: {
+      findMany: vi.fn(async ({ where }: { where?: { OR?: Array<{ subjectEmail?: unknown }> } }) => {
+        const or = where?.OR;
+        if (!Array.isArray(or) || or.length === 0) {
+          throw new Error('dataSubjectRequest.findMany: unrecognized where');
+        }
+        const emails: string[] = [];
+        for (const clause of or) {
+          if (
+            !clause ||
+            typeof clause.subjectEmail !== 'string' ||
+            Object.keys(clause).length !== 1
+          ) {
+            throw new Error('dataSubjectRequest.findMany: unrecognized where');
+          }
+          emails.push(clause.subjectEmail);
+        }
+        return requests.filter((row) => emails.includes(String(row.subjectEmail)));
+      }),
       create: vi.fn(async ({ data }: { data: Record<string, unknown> }) => {
         requestSeq += 1;
         const row = {
@@ -943,7 +1055,33 @@ function createMockDb(seed: {
             }),
           },
         };
+        const tCoverage = new Map<string, Row[]>();
+        for (const [name, rows] of coverageTables) {
+          tCoverage.set(
+            name,
+            rows.map((row) => ({ ...row })),
+          );
+        }
         db._lastTx = tx;
+        for (const [name, rows] of tCoverage) {
+          const existing = ((tx as Record<string, unknown>)[name] ?? {}) as Record<string, unknown>;
+          (tx as Record<string, unknown>)[name] = {
+            ...existing,
+            findMany: vi.fn(
+              async (args: {
+                where?: unknown;
+                take?: number;
+                cursor?: { id?: string };
+                skip?: number;
+                orderBy?: unknown;
+              }) => pageCoverageRows(rows, args, name),
+            ),
+            updateMany: vi.fn(async ({ where, data }: { where: unknown; data: Row }) => {
+              touch(`${name}.updateMany`);
+              return applyUpdateMany(rows, where, data, `${name}.updateMany`);
+            }),
+          };
+        }
         const result = await fn(tx);
         const commit = <T,>(live: T[], next: T[]) => live.splice(0, live.length, ...next);
         commit(registrations, t.registrations);
@@ -958,6 +1096,11 @@ function createMockDb(seed: {
         commit(volunteerAcceptances, t.volunteerAcceptances);
         commit(requests, t.requests);
         commit(audits, t.audits);
+        for (const [name, rows] of tCoverage) {
+          const live = coverageTables.get(name);
+          if (!live) throw new Error(`coverage table ${name} missing on commit`);
+          live.splice(0, live.length, ...rows);
+        }
         return result;
       }
     ),
@@ -979,8 +1122,28 @@ function createMockDb(seed: {
       volunteerProfiles,
       volunteerGrants,
       volunteerAcceptances,
+      coverage: coverageTables,
     },
   };
+
+  for (const [name, rows] of coverageTables) {
+    const existing = ((db as Record<string, unknown>)[name] ?? {}) as Record<string, unknown>;
+    (db as Record<string, unknown>)[name] = {
+      ...existing,
+      findMany: vi.fn(
+        async (args: {
+          where?: unknown;
+          take?: number;
+          cursor?: { id?: string };
+          skip?: number;
+          orderBy?: unknown;
+        }) => pageCoverageRows(rows, args, name),
+      ),
+      updateMany: vi.fn(async ({ where, data }: { where: unknown; data: Row }) =>
+        applyUpdateMany(rows, where, data, `${name}.updateMany`),
+      ),
+    };
+  }
 
   type TxSpy = { mock: { calls: unknown[][] } };
 
@@ -1000,6 +1163,7 @@ function createMockDb(seed: {
         volunteerProfiles: Array<Record<string, unknown>>;
         volunteerGrants: Array<Record<string, unknown>>;
         volunteerAcceptances: Array<Record<string, unknown>>;
+        coverage: Map<string, Array<Record<string, unknown>>>;
       };
       _lastTx: Record<string, Record<string, TxSpy>> | null;
       _throwNext: (
@@ -1202,20 +1366,48 @@ describe('data-subject pure helpers', () => {
     expect(normalizeSubjectEmail('  Ada@Example.COM ')).toBe('ada@example.com');
     const a = anonymizeEmail('ada@example.com');
     const b = anonymizeEmail('  ADA@example.com ');
-    expect(a).toBe('erased+b5fc85e55755@erased.invalid');
-    expect(b).toBe('erased+b5fc85e55755@erased.invalid');
+    const legacy = legacyAnonymizeEmail('ada@example.com');
+    expect(legacy).toBe('erased+b5fc85e55755@erased.invalid');
+    expect(legacyAnonymizeEmail('grace@example.com')).toBe(
+      'erased+b533d4547eaa@erased.invalid',
+    );
+    expect(a).toMatch(/^erased\+[0-9a-f]{32}@erased\.invalid$/);
+    expect(a).toBe(b);
+    expect(a).not.toBe(legacy);
+    const key = process.env.DATA_SUBJECT_ERASURE_KEY ?? '';
+    const keyed = createHmac('sha256', key)
+      .update('alias\0ada@example.com', 'utf8')
+      .digest('hex')
+      .slice(0, 32);
+    const bare = createHash('sha256').update('ada@example.com').digest('hex').slice(0, 32);
+    expect(a).toBe(`erased+${keyed}@erased.invalid`);
+    expect(a).not.toBe(`erased+${bare}@erased.invalid`);
+    const previousKey = process.env.DATA_SUBJECT_ERASURE_KEY;
+    process.env.DATA_SUBJECT_ERASURE_KEY =
+      'another-test-only-data-subject-erasure-key-99'; // gitleaks:allow
+    try {
+      expect(anonymizeEmail('ada@example.com')).not.toBe(a);
+    } finally {
+      if (previousKey === undefined) delete process.env.DATA_SUBJECT_ERASURE_KEY;
+      else process.env.DATA_SUBJECT_ERASURE_KEY = previousKey;
+    }
     const other = anonymizeEmail('grace@example.com');
-    expect(other).toBe('erased+b533d4547eaa@erased.invalid');
+    expect(other).toMatch(/^erased\+[0-9a-f]{32}@erased\.invalid$/);
     expect(a).not.toBe(other);
     expect(isAnonymizedEmail(a)).toBe(true);
+    expect(isAnonymizedEmail(legacy)).toBe(true);
     expect(isAnonymizedEmail('ada@example.com')).toBe(false);
+    expect(isAnonymizedEmail(`erased+${legacy.slice(7, 19)}ff@erased.invalid`)).toBe(
+      false,
+    );
     const firstProfile = volunteerErasedAlias('ada@example.com', 'vp_subject');
     const secondProfile = volunteerErasedAlias('  ADA@example.com ', 'vp_other');
     expect(firstProfile).toBe(volunteerErasedAlias('ada@example.com', 'vp_subject'));
     expect(firstProfile).not.toBe(secondProfile);
     expect(firstProfile).not.toBe(a);
+    const hash = a.slice('erased+'.length, a.indexOf('@'));
     expect(firstProfile).toMatch(
-      /^erased\+b5fc85e55755\.[0-9a-f]{16}@erased\.invalid$/
+      new RegExp(`^erased\\+${hash}\\.[0-9a-f]{16}@erased\\.invalid$`),
     );
   });
 
@@ -1228,6 +1420,11 @@ describe('data-subject pure helpers', () => {
     expect(data.emailVerifyTokenHash).toBeNull();
     expect(data.phoneVerifyCodeHash).toBeNull();
     expect(data.transferTokenHash).toBeNull();
+    expect(data.organization).toBeNull();
+    expect(data.jobTitle).toBeNull();
+    expect(data.xHandle).toBeNull();
+    expect(data.linkedinUrl).toBeNull();
+    expect(data.avatarUrl).toBeNull();
   });
 
   it('detects already-erased registrations for idempotency', () => {
@@ -1238,6 +1435,11 @@ describe('data-subject pure helpers', () => {
         lastName: REDACTED_NAME,
         email: erasedEmail,
         phone: null,
+        organization: null,
+        jobTitle: null,
+        xHandle: null,
+        linkedinUrl: null,
+        avatarUrl: null,
         emailVerifyTokenHash: null,
         phoneVerifyCodeHash: null,
         transferTokenHash: null,
@@ -1249,8 +1451,29 @@ describe('data-subject pure helpers', () => {
         lastName: 'Lovelace',
         email: 'ada@example.com',
         phone: null,
+        organization: 'Analytical Engines',
+        jobTitle: 'Mathematician',
+        xHandle: null,
+        linkedinUrl: null,
+        avatarUrl: null,
         emailVerifyTokenHash: null,
         phoneVerifyCodeHash: null,
+      })
+    ).toBe(false);
+    expect(
+      isRegistrationErased({
+        firstName: REDACTED_NAME,
+        lastName: REDACTED_NAME,
+        email: erasedEmail,
+        phone: null,
+        organization: undefined as unknown as null,
+        jobTitle: null,
+        xHandle: null,
+        linkedinUrl: null,
+        avatarUrl: null,
+        emailVerifyTokenHash: null,
+        phoneVerifyCodeHash: null,
+        transferTokenHash: null,
       })
     ).toBe(false);
   });
@@ -1277,6 +1500,10 @@ describe('data-subject pure helpers', () => {
     const values = subjectEmailLookupValues('ada@example.com');
     expect(values).toContain('ada@example.com');
     expect(values).toContain(anonymizeEmail('ada@example.com'));
+    expect(values).toContain(legacyAnonymizeEmail('ada@example.com'));
+    expect(subjectLedgerKey('ada@example.com')).toMatch(/^dsr1\.[0-9a-f]{64}$/);
+    expect(subjectLedgerKey('ada@example.com')).toBe(subjectLedgerKey('  ADA@example.com '));
+    expect(subjectLedgerKey('ada@example.com')).not.toContain('ada@example.com');
   });
 });
 
@@ -1377,6 +1604,11 @@ describe('eraseDataSubject', () => {
     expect(updated.emailVerifyTokenHash).toBeNull();
     expect(updated.phoneVerifyCodeHash).toBeNull();
     expect(updated.transferTokenHash).toBeNull();
+    expect(updated.organization).toBeNull();
+    expect(updated.jobTitle).toBeNull();
+    expect(updated.xHandle).toBeNull();
+    expect(updated.linkedinUrl).toBeNull();
+    expect(updated.avatarUrl).toBeNull();
     // Financial / non-PII integrity preserved
     expect(updated.paidAmountCents).toBe(10000);
     expect(updated.status).toBe('PENDING');
@@ -1693,7 +1925,8 @@ describe('eraseDataSubject crash-resume (#1725)', () => {
     const crashed = db._state.requests[0]!;
     expect(crashed.status).toBe('PROCESSING');
     expect(crashed.type).toBe('ERASURE');
-    expect(crashed.subjectEmail).toBe('ada@example.com');
+    expect(crashed.subjectEmail).toBe(subjectLedgerKey('ada@example.com'));
+    expect(String(crashed.subjectEmail)).not.toContain('ada@example.com');
     expect(crashed.requestedAt).toBeInstanceOf(Date);
     expect(db._state.audits).toHaveLength(0);
 
@@ -1780,6 +2013,11 @@ describe('eraseDataSubject crash-resume (#1725)', () => {
           lastName: REDACTED_NAME,
           email: erasedEmail,
           phone: null,
+          organization: null,
+          jobTitle: null,
+          xHandle: null,
+          linkedinUrl: null,
+          avatarUrl: null,
           emailVerifyTokenHash: null,
           phoneVerifyCodeHash: null,
           transferTokenHash: null,
@@ -1795,6 +2033,45 @@ describe('eraseDataSubject crash-resume (#1725)', () => {
     const reg = db._state.registrations.find((r) => r.id === 'reg_subject')!;
     expect(isRegistrationErased(piiSnapshot(reg))).toBe(true);
     expect(reg.email).toBe(erasedEmail);
+  });
+
+  it('clears leftover registration organization without rewriting the erased email', async () => {
+    const erasedEmail = anonymizeEmail('ada@example.com');
+    const db = createMockDb({
+      registrations: [
+        makeReg({
+          firstName: REDACTED_NAME,
+          lastName: REDACTED_NAME,
+          email: erasedEmail,
+          phone: null,
+          organization: 'Analytical Engines',
+          jobTitle: null,
+          xHandle: null,
+          linkedinUrl: null,
+          avatarUrl: null,
+          emailVerifyTokenHash: null,
+          phoneVerifyCodeHash: null,
+          transferTokenHash: null,
+        }),
+      ],
+    });
+
+    const result = await eraseDataSubject(db, ERASE_INPUT);
+
+    expect(result.status).toBe('COMPLETED');
+    expect(result.alreadyErased).toBe(false);
+    expect(result.registrationsUpdated).toBe(1);
+    const reg = db._state.registrations.find((r) => r.id === 'reg_subject')!;
+    expect(reg.email).toBe(erasedEmail);
+    expect(reg.organization).toBeNull();
+    expect(isRegistrationErased(piiSnapshot(reg))).toBe(true);
+
+    const second = await eraseDataSubject(db, ERASE_INPUT);
+    expect(second.alreadyErased).toBe(true);
+    expect(second.registrationsUpdated).toBe(0);
+    expect(db._state.registrations.find((r) => r.id === 'reg_subject')!.email).toBe(
+      erasedEmail,
+    );
   });
 });
 
@@ -2106,6 +2383,11 @@ describe('volunteer data-subject coverage', () => {
           lastName: REDACTED_NAME,
           email: erasedEmail,
           phone: null,
+          organization: null,
+          jobTitle: null,
+          xHandle: null,
+          linkedinUrl: null,
+          avatarUrl: null,
           emailVerifyTokenHash: null,
           phoneVerifyCodeHash: null,
           transferTokenHash: null,
@@ -2287,7 +2569,7 @@ describe('volunteer data-subject coverage', () => {
   });
 
   it('finds derived and legacy aliases for the original email only', async () => {
-    const legacy = anonymizeEmail('ada@example.com');
+    const legacy = legacyAnonymizeEmail('ada@example.com');
     const hash = legacy.slice('erased+'.length, legacy.indexOf('@'));
     const derived = volunteerErasedAlias('ada@example.com', 'vp_derived');
     const suffix = derived.split('.')[1]?.split('@')[0] ?? '';
@@ -2382,7 +2664,7 @@ describe('volunteer data-subject coverage', () => {
   it('keeps an already-anonymized alias exact and does not rehash it', async () => {
     const derived = volunteerErasedAlias('ada@example.com', 'vp_derived');
     const sibling = volunteerErasedAlias('ada@example.com', 'vp_sibling');
-    const legacy = anonymizeEmail('ada@example.com');
+    const legacy = legacyAnonymizeEmail('ada@example.com');
     const db = createMockDb({
       volunteerProfiles: [
         makeVolunteerProfile({
@@ -2548,7 +2830,11 @@ describe('eraseDataSubject mixed-subject oracle', () => {
           phoneVerifyCodeHash: null,
           transferTokenHash: null,
           clerkUserId: 'user_ada',
-          organization: 'Keep Done Org',
+          organization: null,
+          jobTitle: null,
+          xHandle: null,
+          linkedinUrl: null,
+          avatarUrl: null,
           answers: [
             {
               id: 'ans_done',
@@ -2934,7 +3220,11 @@ describe('eraseDataSubject mixed-subject oracle', () => {
       emailVerifyTokenHash: null,
       phoneVerifyCodeHash: null,
       transferTokenHash: null,
-      organization: 'Analytical Engines',
+      organization: null,
+      jobTitle: null,
+      xHandle: null,
+      linkedinUrl: null,
+      avatarUrl: null,
       paidAmountCents: 10000,
       status: 'CONFIRMED',
       qrCode: 'qr_1',
@@ -2961,7 +3251,8 @@ describe('eraseDataSubject mixed-subject oracle', () => {
     const regDone = byId(db._state.registrations, 'reg_done');
     expect(regDone).toMatchObject({
       email: adaErased,
-      organization: 'Keep Done Org',
+      organization: null,
+      jobTitle: null,
     });
     expect(
       (regDone.answers as Array<{ value: unknown }>).map((answer) => answer.value)
@@ -3849,5 +4140,177 @@ describe('DSAR CSV formula injection', () => {
     expect(row.organization).toBe(`'${payload}`);
     expect(row.jobTitle).toBe(`'${payload}`);
     expect(row.eventName).toBe(`'${payload}`);
+  });
+});
+
+describe('erasure coverage wire-up', () => {
+  it('erases CRM, consent, and activity through eraseDataSubject and exports them', async () => {
+    const db = createMockDb({
+      registrations: [makeReg()],
+      coverage: {
+        crmContact: [
+          {
+            id: 'crm_ada',
+            email: 'ada@example.com',
+            firstName: 'Ada',
+            lastName: 'Lovelace',
+            phone: '+15551212',
+            companyName: 'Engines',
+            jobTitle: 'Math',
+            tags: ['vip'],
+            roleHints: ['speaker'],
+          },
+          {
+            id: 'crm_grace',
+            email: 'grace@example.com',
+            firstName: 'Grace',
+            lastName: 'Hopper',
+            phone: '+15559999',
+            tags: [],
+            roleHints: [],
+          },
+        ],
+        crmContactLink: [
+          { id: 'link_ada', contactId: 'crm_ada', subjectId: 'reg_subject' },
+          { id: 'link_grace', contactId: 'crm_grace', subjectId: 'reg_other' },
+        ],
+        attendeeConsent: [
+          {
+            id: 'con_ada',
+            attendeeEmail: 'Ada@Example.com',
+            clerkUserId: 'user_subject',
+            sourceIp: '1.1.1.1',
+            consentText: 'template stays',
+          },
+          {
+            id: 'con_grace',
+            attendeeEmail: 'grace@example.com',
+            clerkUserId: 'user_other',
+            sourceIp: '2.2.2.2',
+            consentText: 'template stays',
+          },
+        ],
+        commPreference: [
+          {
+            id: 'pref_ada',
+            email: 'ada@example.com',
+            phone: '+15551212',
+            firstName: 'Ada',
+            lastName: 'Lovelace',
+            clerkUserId: 'user_subject',
+          },
+        ],
+        domainEvent: [
+          {
+            id: 'evt_ada',
+            payload: { email: 'ada@example.com', summary: 'Ada Lovelace registered' },
+            actorId: 'user_subject',
+          },
+          {
+            id: 'evt_grace',
+            payload: { email: 'grace@example.com', summary: 'Grace Hopper registered' },
+            actorId: 'user_other',
+          },
+        ],
+      },
+    });
+    db._state.requests.push({
+      id: 'old_plain',
+      subjectEmail: 'ada@example.com',
+      status: 'COMPLETED',
+      type: 'ERASURE',
+    });
+
+    const erased = await eraseDataSubject(db, ERASE_INPUT);
+    expect(erased.coverageUpdated).toBeGreaterThan(0);
+    const alias = anonymizeEmail('ada@example.com');
+    const contacts = db._state.coverage.get('crmContact') ?? [];
+    expect(contacts.find((row) => row.id === 'crm_ada')).toMatchObject({
+      email: alias,
+      firstName: REDACTED_NAME,
+      lastName: REDACTED_NAME,
+      phone: null,
+      tags: [],
+      roleHints: [],
+    });
+    expect(contacts.find((row) => row.id === 'crm_grace')).toMatchObject({
+      email: 'grace@example.com',
+      firstName: 'Grace',
+    });
+    const consent = db._state.coverage.get('attendeeConsent') ?? [];
+    expect(consent.find((row) => row.id === 'con_ada')).toMatchObject({
+      attendeeEmail: alias,
+      sourceIp: null,
+      consentText: 'template stays',
+    });
+    expect(consent.find((row) => row.id === 'con_grace')?.attendeeEmail).toBe(
+      'grace@example.com',
+    );
+    const activity = db._state.coverage.get('domainEvent') ?? [];
+    const adaEvent = activity.find((row) => row.id === 'evt_ada');
+    expect(JSON.stringify(adaEvent?.payload)).not.toContain('ada@example.com');
+    expect(JSON.stringify(adaEvent?.payload)).not.toContain('Ada Lovelace');
+    expect(adaEvent?.actorId).toBe('[redacted]');
+    const graceEvent = activity.find((row) => row.id === 'evt_grace');
+    expect(JSON.stringify(graceEvent?.payload)).toContain('grace@example.com');
+    expect(graceEvent?.actorId).toBe('user_other');
+    expect(db._state.coverage.get('crmContactLink')?.find((row) => row.id === 'link_ada')?.contactId).toBe(
+      'crm_ada',
+    );
+    const ledger = subjectLedgerKey('ada@example.com');
+    expect(db._state.requests.find((row) => row.id === 'old_plain')?.subjectEmail).toBe(ledger);
+    expect(db._state.requests.every((row) => row.subjectEmail === ledger)).toBe(true);
+    expect(JSON.stringify(db._state.audits[0]?.diff)).not.toContain('ada@example.com');
+
+    const again = await eraseDataSubject(db, ERASE_INPUT);
+    expect(again.coverageUpdated).toBe(0);
+    expect(again.alreadyErased).toBe(true);
+    expect(contacts.find((row) => row.id === 'crm_ada')?.email).toBe(alias);
+
+    const exported = await exportDataSubject(db, {
+      subjectEmail: 'ada@example.com',
+      requestedByClerkId: 'admin_1',
+    });
+    expect(exported.alreadyEmpty).toBe(false);
+    expect(exported.bundle.subjectEmail).toBe('ada@example.com');
+    expect(
+      (exported.bundle.coverage.CrmContact as Array<{ id: string }>).map((row) => row.id),
+    ).toEqual(['crm_ada']);
+    expect(exported.bundle.coverage.CrmContactLink).toEqual([
+      expect.objectContaining({ id: 'link_ada' }),
+    ]);
+    expect(JSON.stringify(exported.bundle.coverage)).not.toContain('grace@example.com');
+    expect(db._state.requests.at(-1)?.subjectEmail).toBe(ledger);
+  });
+
+  it('refuses erasure when the key is missing and writes nothing', async () => {
+    const previous = process.env.DATA_SUBJECT_ERASURE_KEY;
+    delete process.env.DATA_SUBJECT_ERASURE_KEY;
+    try {
+      const db = createMockDb({
+        registrations: [makeReg()],
+        coverage: {
+          crmContact: [
+            {
+              id: 'crm_ada',
+              email: 'ada@example.com',
+              firstName: 'Ada',
+              lastName: 'Lovelace',
+              phone: null,
+              tags: [],
+              roleHints: [],
+            },
+          ],
+        },
+      });
+      await expect(eraseDataSubject(db, ERASE_INPUT)).rejects.toThrow(/DATA_SUBJECT_ERASURE_KEY/);
+      expect(db.dataSubjectRequest.create).not.toHaveBeenCalled();
+      expect(db._state.requests).toHaveLength(0);
+      expect(db._state.registrations[0]?.email).toBe('ada@example.com');
+      expect(db._state.coverage.get('crmContact')?.[0]?.email).toBe('ada@example.com');
+    } finally {
+      if (previous === undefined) delete process.env.DATA_SUBJECT_ERASURE_KEY;
+      else process.env.DATA_SUBJECT_ERASURE_KEY = previous;
+    }
   });
 });

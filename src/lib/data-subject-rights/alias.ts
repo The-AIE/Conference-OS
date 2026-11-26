@@ -1,0 +1,231 @@
+/**
+ * Copyright (c) 2026 Mark R. Hinkle
+ * SPDX-License-Identifier: AGPL-3.0-or-later
+ */
+
+import { createHash, createHmac } from 'node:crypto';
+
+/**
+ * Keyed subject aliases and the erasure ledger key (#409).
+ *
+ * New aliases are HMAC-SHA256 under DATA_SUBJECT_ERASURE_KEY, truncated so
+ * the mailbox still fits a 64-character local part. The unsalted 12-hex
+ * alias remains recognizable so rows erased before this key are still found.
+ * Nothing here falls back to that unsalted digest when the key is missing.
+ */
+
+export const ERASED_EMAIL_DOMAIN = 'erased.invalid';
+
+export const DATA_SUBJECT_ERASURE_KEY_ENV = 'DATA_SUBJECT_ERASURE_KEY';
+
+const HMAC_LOCAL_HEX = 32;
+const LEDGER_PREFIX = 'dsr1.';
+const MIN_KEY_BYTES = 32;
+
+const ERASED_ALIAS =
+  /^erased\+([0-9a-f]{12}|[0-9a-f]{32})(?:\.([0-9a-f]{16}))?@erased\.invalid$/;
+
+export function normalizeSubjectEmail(email: string): string {
+  return email.trim().toLowerCase();
+}
+
+export function isValidSubjectEmail(email: string): boolean {
+  const normalized = normalizeSubjectEmail(email);
+  // Practical DSAR gate — not a full RFC parser.
+  return /^[^\s@]+@[^\s@]+\.[^\s@]+$/.test(normalized);
+}
+
+/**
+ * Server secret for aliases and the ledger. A missing, blank, or short
+ * value throws. Callers must not treat that throw as "no alias".
+ */
+export function erasureKeyBytes(): Buffer {
+  const raw = process.env[DATA_SUBJECT_ERASURE_KEY_ENV];
+  if (typeof raw !== 'string') {
+    throw new Error(
+      `${DATA_SUBJECT_ERASURE_KEY_ENV} is not set; erasure cannot run`,
+    );
+  }
+  const key = raw.trim();
+  if (key.length === 0) {
+    throw new Error(
+      `${DATA_SUBJECT_ERASURE_KEY_ENV} is not set; erasure cannot run`,
+    );
+  }
+  if (/^[0-9a-fA-F]{64}$/.test(key)) {
+    return Buffer.from(key, 'hex');
+  }
+  const bytes = Buffer.byteLength(key, 'utf8');
+  if (bytes < MIN_KEY_BYTES) {
+    throw new Error(
+      `${DATA_SUBJECT_ERASURE_KEY_ENV} is shorter than ${MIN_KEY_BYTES} bytes; erasure cannot run`,
+    );
+  }
+  return Buffer.from(key, 'utf8');
+}
+
+function keyedHex(purpose: string, value: string): string {
+  return createHmac('sha256', erasureKeyBytes())
+    .update(`${purpose}\0${value}`, 'utf8')
+    .digest('hex');
+}
+
+/** Unsalted alias written before the keyed digest. Lookup only; never a new write. */
+export function legacyAnonymizeEmail(email: string): string {
+  const normalized = normalizeSubjectEmail(email);
+  const digest = createHash('sha256').update(normalized).digest('hex').slice(0, 12);
+  return `erased+${digest}@${ERASED_EMAIL_DOMAIN}`;
+}
+
+export function legacyErasureHash(email: string): string {
+  const canonical = legacyAnonymizeEmail(email);
+  const match = /^erased\+([0-9a-f]{12})@erased\.invalid$/.exec(canonical);
+  if (!match?.[1]) {
+    throw new Error('legacyAnonymizeEmail did not return the unsalted alias');
+  }
+  return match[1];
+}
+
+/**
+ * Keyed mailbox for a live address. Does not short-circuit an address that
+ * is already an alias: callers check `isAnonymizedEmail` and keep that
+ * mailbox. Re-hashing an alias is a different mailbox and must not be used
+ * as a lookup expansion.
+ */
+export function anonymizeEmail(email: string): string {
+  const normalized = normalizeSubjectEmail(email);
+  const digest = keyedHex('alias', normalized).slice(0, HMAC_LOCAL_HEX);
+  return `erased+${digest}@${ERASED_EMAIL_DOMAIN}`;
+}
+
+export function isAnonymizedEmail(email: string): boolean {
+  return ERASED_ALIAS.test(normalizeSubjectEmail(email));
+}
+
+export function parseErasedAlias(
+  email: string,
+): { kind: 'legacy' | 'derived'; hash: string } | null {
+  const match = ERASED_ALIAS.exec(normalizeSubjectEmail(email));
+  if (!match?.[1]) return null;
+  if (match[2]) return { kind: 'derived', hash: match[1] };
+  return { kind: 'legacy', hash: match[1] };
+}
+
+/** Subject prefix embedded in `anonymizeEmail` (keyed, 32 hex). */
+export function subjectErasureHash(email: string): string {
+  const canonical = anonymizeEmail(email);
+  const match = /^erased\+([0-9a-f]{32})@erased\.invalid$/.exec(canonical);
+  if (!match?.[1]) {
+    throw new Error('anonymizeEmail did not return the keyed erased mailbox');
+  }
+  return match[1];
+}
+
+/**
+ * Original address plus the keyed alias plus the unsalted alias.
+ * An address that is already an erased alias stays exact: it is not hashed
+ * again and it does not expand to other subjects.
+ */
+export function subjectEmailLookupValues(subjectEmail: string): string[] {
+  const email = normalizeSubjectEmail(subjectEmail);
+  if (isAnonymizedEmail(email)) return [email];
+  const keyed = anonymizeEmail(email);
+  const legacy = legacyAnonymizeEmail(email);
+  return keyed === legacy ? [email, keyed] : [email, keyed, legacy];
+}
+
+const VOLUNTEER_ALIAS_SUFFIX_LENGTH = 16;
+
+/**
+ * Per-profile mailbox. The prefix matches `anonymizeEmail`. The suffix is
+ * a keyed digest of the profile id so two profiles do not share
+ * `(eventId, emailNormalized)`. An already-anonymized profile keeps its
+ * stored mailbox, including an unsalted one.
+ */
+export function volunteerErasedAlias(subjectEmail: string, profileId: string): string {
+  const hash = subjectErasureHash(subjectEmail);
+  const suffix = keyedHex('volunteer-profile', profileId).slice(
+    0,
+    VOLUNTEER_ALIAS_SUFFIX_LENGTH,
+  );
+  return `erased+${hash}.${suffix}@${ERASED_EMAIL_DOMAIN}`;
+}
+
+export function isLedgerKey(value: string): boolean {
+  return /^dsr1\.[0-9a-f]{64}$/.test(normalizeSubjectEmail(value));
+}
+
+/**
+ * Deterministic ledger reference for a subject address. The same address
+ * always produces the same key, so a later request can find earlier rows.
+ * An already-keyed value is returned unchanged.
+ */
+export function subjectLedgerKey(email: string): string {
+  const normalized = normalizeSubjectEmail(email);
+  if (isLedgerKey(normalized)) return normalized;
+  return `${LEDGER_PREFIX}${keyedHex('ledger', normalized)}`;
+}
+
+type LedgerRow = {
+  id: string;
+  subjectEmail: string;
+  status: string;
+  type: string;
+};
+
+type LedgerDb = {
+  dataSubjectRequest: {
+    findMany: (args: {
+      where: { OR: Array<{ subjectEmail: string }> };
+    }) => Promise<LedgerRow[]>;
+    update?: (args: {
+      where: { id: string };
+      data: { subjectEmail: string };
+    }) => Promise<unknown>;
+  };
+};
+
+/**
+ * Find ledger rows for this address and rewrite any plaintext matches to
+ * the keyed reference. A missing delegate, a non-array result, or a row
+ * without an id throws. An empty list is a real empty list, not a failure.
+ */
+export async function claimSubjectLedger(
+  db: LedgerDb,
+  email: string,
+): Promise<LedgerRow[]> {
+  const plain = normalizeSubjectEmail(email);
+  const key = subjectLedgerKey(plain);
+  const findMany = db?.dataSubjectRequest?.findMany;
+  if (typeof findMany !== 'function') {
+    throw new Error(
+      'duplicate detection cannot read DataSubjectRequest; refusing to treat the subject as new',
+    );
+  }
+  const rows = await findMany({
+    where: { OR: [{ subjectEmail: key }, { subjectEmail: plain }] },
+  });
+  if (!Array.isArray(rows)) {
+    throw new Error(
+      'DataSubjectRequest.findMany did not return a list; refusing to treat the subject as new',
+    );
+  }
+  const update = db.dataSubjectRequest.update;
+  for (const row of rows) {
+    if (!row || typeof row.id !== 'string' || typeof row.subjectEmail !== 'string') {
+      throw new Error(
+        'DataSubjectRequest row has no id or subjectEmail; refusing to continue',
+      );
+    }
+    if (row.subjectEmail === plain) {
+      if (typeof update !== 'function') {
+        throw new Error(
+          'duplicate detection cannot rewrite a plaintext ledger row; refusing to continue',
+        );
+      }
+      await update({ where: { id: row.id }, data: { subjectEmail: key } });
+      row.subjectEmail = key;
+    }
+  }
+  return rows;
+}

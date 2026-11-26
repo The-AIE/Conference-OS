@@ -5,6 +5,8 @@
 
 import { Prisma } from '@prisma/client';
 
+import { claimSubjectLedger, subjectLedgerKey } from './alias';
+import { eraseSubjectCoverage, subjectCoverageContext } from './coverage';
 import type { DataSubjectTransactionalDb, EraseDataSubjectResult } from './subject';
 import {
   ERASE_DATA_SUBJECT_TX_MAX_WAIT_MS, ERASE_DATA_SUBJECT_TX_TIMEOUT_MS,
@@ -21,15 +23,6 @@ import {
   findSubjectVolunteerProfiles,
 } from './volunteers';
 
-/**
- * ERASE / ANONYMIZE: redacts PII in place across the subject's records.
- * Idempotent: already-erased subjects complete successfully with no further
- * field changes (still records a COMPLETED request + audit note).
- *
- * Known limit: volunteer profiles stay one update per row. The erased alias
- * is `volunteerErasedAlias(subjectEmail, profile.id)`, so profiles cannot
- * share a payload. Every other subject write in this function is set-based.
- */
 export async function eraseDataSubject(
   db: DataSubjectTransactionalDb,
   input: {
@@ -50,11 +43,13 @@ export async function eraseDataSubject(
   }
 
   const anonymizedEmail = anonymizeEmail(subjectEmail);
+  const ledgerKey = subjectLedgerKey(subjectEmail);
+  await claimSubjectLedger(db, subjectEmail);
 
   const request = await db.dataSubjectRequest.create({
     data: {
       type: 'ERASURE',
-      subjectEmail,
+      subjectEmail: ledgerKey,
       status: 'PROCESSING',
       requestedByClerkId: input.requestedByClerkId,
       eventId: input.eventId ?? null,
@@ -63,37 +58,27 @@ export async function eraseDataSubject(
   });
 
   try {
-    // PROCESSING row is created OUTSIDE the transaction so a crash still
-    // leaves a watchdog-visible request. Erasure writes, the COMPLETED
-    // receipt, and the audit trail commit together on `tx`; the catch-path
-    // FAILED write stays on `db` so it can run after a rollback.
-    //
-    // Serializable gives one valid serial order. It does not abort every
-    // insert this predicate missed unless that insert forms a dependency
-    // cycle. An overlapping new application can serialize after this
-    // erasure and stay a newly submitted profile. `submitVolunteerApplication`
-    // writes a waiver acceptance only together with a new profile; a
-    // duplicate email returns before any write, so evidence is not
-    // retrofitted onto an existing profile. An acceptance this transaction
-    // does see throws manual review before any subject write, the
-    // transaction rolls back, and the outer request is marked FAILED.
-    // P2034 is retried a bounded number of times. This does not take a
-    // shared lock or change the application writer.
-    // `withSerializableRetry` itself is bound to the global client, so the
-    // attempt loop stays here on the injected `db`.
+    // PROCESSING is created outside the transaction so a crash stays visible.
+    // Waiver evidence throws before subject writes. P2034 retries here.
     for (let attempt = 1; attempt <= ERASE_SERIALIZABLE_ATTEMPTS; attempt++) {
       try {
         return await db.$transaction(
       async (tx) => {
         const { registrations } = await findSubjectRegistrations(tx, subjectEmail);
         const emails = subjectEmailLookupValues(subjectEmail);
+        const clerkIds = [
+          ...new Set(
+            registrations
+              .map((reg) => reg.clerkUserId)
+              .filter((id): id is string => typeof id === 'string' && id.length > 0),
+          ),
+        ];
+        let coveredCfpIds: string[] = [];
         const emailOr = emails.map((email) => ({
           email: { equals: email, mode: 'insensitive' as const },
         }));
 
         const liveRegs = registrations.filter((r) => !isRegistrationErased(r));
-        // Empty subject (never had data) is still a successful COMPLETED erasure
-        // for the ledger; "alreadyErased" when every matched reg is already redacted.
         const allMatchedAlreadyErased =
           registrations.length > 0 && liveRegs.length === 0;
 
@@ -263,25 +248,17 @@ export async function eraseDataSubject(
             }))
           );
 
-          const clerkUserIds = [
-            ...new Set(
-              registrations
-                .map((r) => r.clerkUserId)
-                .filter(
-                  (id): id is string => typeof id === "string" && id.length > 0,
-                ),
-            ),
-          ];
           const cfps = await tx.cfpSubmission.findMany({
             where: {
               OR: [
                 ...emailOr,
-                ...(clerkUserIds.length
-                  ? [{ clerkUserId: { in: clerkUserIds } }]
+                ...(clerkIds.length
+                  ? [{ clerkUserId: { in: clerkIds } }]
                   : []),
               ],
             },
           });
+          coveredCfpIds = cfps.map((row) => row.id);
           const liveCfps = cfps.filter(
             (row) =>
               !(
@@ -373,6 +350,28 @@ export async function eraseDataSubject(
           volunteerBenefitGrantsUpdated += erasureWriteCount(redacted);
         }
 
+        if (coveredCfpIds.length === 0) {
+          const cfpRows = await tx.cfpSubmission.findMany({
+            where: {
+              OR: [
+                ...emailOr,
+                ...(clerkIds.length ? [{ clerkUserId: { in: clerkIds } }] : []),
+              ],
+            },
+          });
+          coveredCfpIds = cfpRows.map((row) => row.id);
+        }
+        const coverageUpdated = await eraseSubjectCoverage(
+          tx,
+          subjectCoverageContext({
+            subjectEmail,
+            registrations,
+            cfpIds: coveredCfpIds,
+            volunteerProfiles,
+            clerkIds,
+          }),
+        );
+
         const volunteerWrites =
           volunteerProfilesUpdated + volunteerBenefitGrantsUpdated;
         const volunteersAbsent = volunteerProfiles.length === 0;
@@ -392,32 +391,38 @@ export async function eraseDataSubject(
 
         // Nothing matched at all is still a COMPLETED no-op. Already-erased
         // volunteer profiles count on their own, not only through registrations.
+        const coverageQuiet = coverageUpdated === 0;
         const noopSuccess =
           registrations.length === 0 &&
           volunteersAbsent &&
           registrationSideQuiet &&
-          volunteerWrites === 0;
+          volunteerWrites === 0 &&
+          coverageQuiet;
         const alreadyErased =
-          noopSuccess ||
-          (volunteerWrites === 0 &&
-            registrationSideQuiet &&
-            (volunteersAbsent || volunteersAlreadyErased) &&
-            (allMatchedAlreadyErased ||
-              volunteersAlreadyErased ||
-              isAnonymizedEmail(subjectEmail) ||
-              registrations.some((r) => isRegistrationErased(r))));
-
+          coverageQuiet &&
+          (noopSuccess ||
+            (volunteerWrites === 0 &&
+              registrationSideQuiet &&
+              (volunteersAbsent || volunteersAlreadyErased) &&
+              (allMatchedAlreadyErased ||
+                volunteersAlreadyErased ||
+                isAnonymizedEmail(subjectEmail) ||
+                registrations.some((r) => isRegistrationErased(r)))));
         const completedAt = new Date();
+        const notes = noopSuccess
+          ? 'Erasure completed (no matching records; no-op).'
+          : alreadyErased
+            ? 'Erasure completed (already anonymized; idempotent no-op).'
+            : `Erasure completed: anonymized ${registrationsUpdated} registration(s), ${scholarshipApplicationsUpdated} scholarship app(s), ${virtualRegistrationsUpdated} virtual reg(s), ${ticketOrdersUpdated} order(s), ${cfpSubmissionsUpdated} CFP submission(s), ${volunteerProfilesUpdated} volunteer profile(s), ${volunteerBenefitGrantsUpdated} volunteer benefit grant(s).`;
         await tx.dataSubjectRequest.update({
           where: { id: request.id },
           data: {
             status: 'COMPLETED',
             completedAt,
-            notes: noopSuccess
-              ? 'Erasure completed (no matching records; no-op).'
-              : alreadyErased
-                ? 'Erasure completed (already anonymized; idempotent no-op).'
-                : `Erasure completed: anonymized ${registrationsUpdated} registration(s), ${scholarshipApplicationsUpdated} scholarship app(s), ${virtualRegistrationsUpdated} virtual reg(s), ${ticketOrdersUpdated} order(s), ${cfpSubmissionsUpdated} CFP submission(s), ${volunteerProfilesUpdated} volunteer profile(s), ${volunteerBenefitGrantsUpdated} volunteer benefit grant(s).`,
+            notes:
+              coverageUpdated > 0
+                ? `${notes} Coverage updated ${coverageUpdated} row(s).`
+                : notes,
           },
         });
 
@@ -429,7 +434,7 @@ export async function eraseDataSubject(
             entityType: 'DataSubjectRequest',
             entityId: request.id,
             diff: {
-              subjectEmail,
+              subjectEmail: ledgerKey,
               anonymizedEmail,
               alreadyErased,
               registrationsUpdated,
@@ -460,6 +465,7 @@ export async function eraseDataSubject(
           speakerCommsUpdated,
           volunteerProfilesUpdated,
           volunteerBenefitGrantsUpdated,
+          coverageUpdated,
           anonymizedEmail,
         };
       },

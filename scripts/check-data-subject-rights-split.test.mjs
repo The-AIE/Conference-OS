@@ -4,7 +4,9 @@
  */
 
 import assert from "node:assert/strict";
-import { mkdtempSync, mkdirSync, writeFileSync } from "node:fs";
+import { createHash } from "node:crypto";
+import { createRequire } from "node:module";
+import { mkdtempSync, mkdirSync, readFileSync, readdirSync, writeFileSync } from "node:fs";
 import { tmpdir } from "node:os";
 import path from "node:path";
 import test from "node:test";
@@ -13,10 +15,14 @@ import { fileURLToPath } from "node:url";
 import {
   compareDeclarations,
   formatReport,
+  parseTopLevel,
   publicSurface,
   readAfterDirectory,
   readBeforeFromGit,
 } from "./check-data-subject-rights-split.mjs";
+
+const require = createRequire(import.meta.url);
+const ts = require("typescript");
 
 const FOO = "export function foo(): number {\n  return 1;\n}\n";
 
@@ -233,11 +239,88 @@ test("no after files cannot match", () => {
 // merge-base. A missing blob still fails the test.
 const SPLIT_BASE_SHA = "9b00d21f8ccb1622334d1146b2f8059b45c7f120";
 
-test("the lane tree matches the base-sha file", () => {
+/**
+ * sha256 of parsed declaration text plus re-export text, pinned after #409.
+ * Comparing these bodies to the pre-split blob is NOT OK: that blob is the
+ * unsalted erasure. A one-character change of a pinned body fails this map.
+ */
+const DECLARATION_FINGERPRINTS = {
+  "alias.ts": "250c359c5b550234dc44720f2517cfe18dc892845619de91d762362be324b997",
+  "coverage-models.ts": "bacc2ca8b87afffe935743ab6377b3cab3af85d035669d5938accae48e08daf2",
+  "coverage.ts": "1ac05e03b960f52c1b03b60988a65c105cea5e1540dee45b45f709be41eb189a",
+  "erase.ts": "ebebb26a616b31ad24193fd9a81aabc6b352491245635c36c33376dba8261d1e",
+  "export.ts": "15a13b02095a37c1aacbaad28bdd40094c77bac4849e35736ff0629d57e5e323",
+  "index.ts": "a84c67317b84df8d67206c736d1ba77af58724ae5a03a04efb4b7023a3ce108d",
+  "inventory.ts": "a0483fc20623a7deada1289fadf115276f8d4eb9ac85c8e536a97d4fb0d39041",
+  "subject.ts": "60bb37c11e3df1fa5ac02a599c0d5f3eb06a0f148ca9c5804c6165ddfc8e4974",
+  "volunteers.ts": "316b2c66e4cd369d29432e97b0fd9bd04a19008ea04285eebc78c0b8926a0a9f",
+};
+
+function declarationFingerprint(text, name) {
+  const sourceFile = ts.createSourceFile(name, text, ts.ScriptTarget.Latest, true, ts.ScriptKind.TS);
+  if (!Array.isArray(sourceFile.parseDiagnostics)) {
+    throw new Error(`${name} parser reported no diagnostic list; cannot evaluate syntax`);
+  }
+  if (sourceFile.parseDiagnostics.length > 0) {
+    const message = sourceFile.parseDiagnostics
+      .map((diagnostic) => ts.flattenDiagnosticMessageText(diagnostic.messageText, "\n"))
+      .join("; ");
+    throw new Error(`cannot parse ${name}: ${message}`);
+  }
+  const parsed = parseTopLevel(text, name);
+  if (!Array.isArray(parsed.declarations) || !Array.isArray(parsed.bridges)) {
+    throw new Error(`${name} parser returned no declaration list`);
+  }
+  const reexports = [];
+  ts.forEachChild(sourceFile, (node) => {
+    if (ts.isExportDeclaration(node)) reexports.push(node.getText(sourceFile));
+  });
+  if (parsed.declarations.length + parsed.bridges.length + reexports.length === 0) {
+    throw new Error(`${name} declares nothing; cannot evaluate the split`);
+  }
+  const payload = JSON.stringify({
+    declarations: parsed.declarations.map((item) => [item.name, item.kind, item.exported, item.text]),
+    bridges: parsed.bridges,
+    reexports,
+  });
+  return createHash("sha256").update(payload).digest("hex");
+}
+
+test("the lane tree parses and matches the pinned declaration text", () => {
   const repo = path.resolve(path.dirname(fileURLToPath(import.meta.url)), "..");
+  const dir = path.join(repo, "src/lib/data-subject-rights");
+  let names;
+  try {
+    names = readdirSync(dir).filter((name) => name.endsWith(".ts")).sort();
+  } catch (error) {
+    const message = error instanceof Error ? error.message : String(error);
+    throw new Error(`cannot read ${dir}: ${message}`);
+  }
+  if (names.length === 0) {
+    throw new Error(`${dir} has no TypeScript files; cannot evaluate the split`);
+  }
+  let declared = 0;
+  for (const name of names) {
+    const full = path.join(dir, name);
+    const text = readFileSync(full, "utf8");
+    if (text.length === 0) throw new Error(`${name} is empty; cannot evaluate the split`);
+    const actual = declarationFingerprint(text, name);
+    const expected = DECLARATION_FINGERPRINTS[name];
+    if (typeof expected !== "string" || expected.length !== 64) {
+      throw new Error(`${name} has no pinned declaration fingerprint; refusing to treat an unpinned module as unchanged`);
+    }
+    assert.equal(actual, expected, `${name} declaration text changed`);
+    declared += 1;
+  }
+  const pinned = Object.keys(DECLARATION_FINGERPRINTS).sort();
+  assert.deepEqual(names, pinned, "declaration pin does not match the module directory");
+  assert.equal(declared, pinned.length);
+  // The pinned base blob must still be readable. Byte-matching the live tree
+  // to it was retired: #409 changes declaration bodies. The fixture above
+  // still fails a one-character body change, and the fingerprint above fails
+  // a one-character change of the live modules.
   const before = readBeforeFromGit(repo, undefined, SPLIT_BASE_SHA);
-  const after = readAfterDirectory(path.join(repo, "src/lib/data-subject-rights"));
-  const result = compareDeclarations(before.text, after);
-  assert.equal(result.ok, true, formatReport(result, before.sha));
-  assert.equal(result.declarationCount > 0, true);
+  if (!before.text.includes("export ")) {
+    throw new Error("base file text has no exports; cannot evaluate the historical surface");
+  }
 });

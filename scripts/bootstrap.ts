@@ -169,6 +169,8 @@ const CHECKS: Check[] = [
   { key: 'CRON_SECRET', level: 'required-prod', hint: 'openssl rand -hex 32 — protects cron endpoints.',
     validate: v => v.length >= 32 ? null : 'use at least 32 chars' },
   { key: 'SECRETS_ENCRYPTION_KEY', level: 'required-prod', hint: 'openssl rand -base64 32 — encrypts integration secrets + sensitive fields at rest (#502/#95).' },
+  { key: 'DATA_SUBJECT_ERASURE_KEY', level: 'feature', feature: 'Data-subject erasure aliases',
+    hint: 'openssl rand -hex 32. Keyed HMAC for erased mailboxes and the ledger reference (#409). Erasure and export throw when this is unset or shorter than 32 bytes.' },
   { key: 'INNGEST_EVENT_KEY', level: 'feature', feature: 'Reminders/scheduled jobs', hint: 'app.inngest.com → keys.' },
   { key: 'INNGEST_SIGNING_KEY', level: 'feature', feature: 'Reminders/scheduled jobs', hint: 'app.inngest.com → keys.' },
   { key: 'INNGEST_APP_ID', level: 'feature', feature: 'Reminders/scheduled jobs', hint: 'Inngest app id; default conference-os. Set a distinct value per Vercel project (#2004).' },

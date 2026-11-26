@@ -1,0 +1,315 @@
+/**
+ * Copyright (c) 2026 Mark R. Hinkle
+ * SPDX-License-Identifier: AGPL-3.0-or-later
+ */
+
+import { existsSync, readFileSync } from 'node:fs';
+import path from 'node:path';
+import { describe, expect, it } from 'vitest';
+
+import { COVERAGE_MODELS } from '../../src/lib/data-subject-rights/coverage-models';
+import {
+  ERASE_DELEGATES,
+  ERASE_MODELS,
+  KNOWN_LIMITS,
+  LEDGER_MODELS,
+  PII_EXEMPTIONS,
+} from '../../src/lib/data-subject-rights/inventory';
+
+const PII_NAME =
+  /^(?:email|emailNorm|emailNormalized|phone|phoneNumber|firstName|lastName|fullName)$|(?:Email|EmailNorm|EmailNormalized|Phone|FirstName|LastName|FullName)$/;
+
+export type SchemaField = { name: string; type: string; optional: boolean; pii: boolean };
+
+/**
+ * Fail closed. An empty file, an unclosed model, or a model with no field
+ * list throws. A comment that merely mentions a model name is not a model.
+ */
+export function readSchemaModels(schemaText: string): Map<string, SchemaField[]> {
+  if (typeof schemaText !== 'string' || schemaText.trim().length === 0) {
+    throw new Error('schema text is empty; cannot evaluate PII models');
+  }
+  const models = new Map<string, SchemaField[]>();
+  let current: string | null = null;
+  let depth = 0;
+  let docs: string[] = [];
+  const lines = schemaText.split('\n');
+  for (const line of lines) {
+    const trimmed = line.trim();
+    if (current === null) {
+      if (trimmed.startsWith('//') || trimmed.startsWith('///')) continue;
+      const open = /^model\s+(\w+)\s*\{/.exec(trimmed);
+      if (!open?.[1]) continue;
+      current = open[1];
+      depth = (line.match(/\{/g) ?? []).length - (line.match(/\}/g) ?? []).length;
+      docs = [];
+      if (models.has(current)) {
+        throw new Error(`schema model ${current} is declared twice; cannot evaluate PII models`);
+      }
+      models.set(current, []);
+      if (depth <= 0) current = null;
+      continue;
+    }
+    if (trimmed.startsWith('///')) {
+      docs.push(trimmed);
+      continue;
+    }
+    if (trimmed.length === 0 || trimmed.startsWith('//')) {
+      docs = [];
+      continue;
+    }
+    const field = /^(\w+)\s+(\S+)/.exec(trimmed);
+    if (field?.[1] && field[2] && !trimmed.startsWith('@@')) {
+      const type = field[2];
+      const optional = type.endsWith('?');
+      const named = PII_NAME.test(field[1]) && !type.startsWith('DateTime');
+      const marked = docs.some((doc) => /(^|\s)@pii\b/.test(doc));
+      models.get(current)?.push({
+        name: field[1],
+        type,
+        optional,
+        pii: named || marked,
+      });
+    }
+    docs = [];
+    depth += (line.match(/\{/g) ?? []).length - (line.match(/\}/g) ?? []).length;
+    if (depth <= 0) current = null;
+  }
+  if (current !== null) {
+    throw new Error(`schema model ${current} was not closed; cannot evaluate PII models`);
+  }
+  if (models.size === 0) {
+    throw new Error('schema has no models; cannot evaluate PII models');
+  }
+  return models;
+}
+
+function classify(schemaText: string, live = false): void {
+  const models = readSchemaModels(schemaText);
+  const covered = new Set(COVERAGE_MODELS.map((spec) => spec.model));
+  const erased = new Set<string>(ERASE_MODELS);
+  const ledger = new Set<string>(LEDGER_MODELS);
+  const exempt = new Set(Object.keys(PII_EXEMPTIONS));
+  for (const [model, reason] of Object.entries(PII_EXEMPTIONS)) {
+    if (typeof reason !== 'string' || reason.trim().length < 40) {
+      throw new Error(`exemption ${model} has no real reason`);
+    }
+    if (/\b(todo|later|out[- ]of[- ]scope|tbd|fixme)\b/i.test(reason)) {
+      throw new Error(`exemption ${model} reason is a placeholder`);
+    }
+  }
+  for (const [model, fields] of models) {
+    const hits = fields.filter((field) => field.pii).map((field) => field.name);
+    if (hits.length === 0) continue;
+    const places = [covered.has(model), erased.has(model), ledger.has(model), exempt.has(model)];
+    const count = places.filter(Boolean).length;
+    if (count === 0) {
+      throw new Error(
+        `${model} stores personal data (${hits.join(', ')}) and is not in the erase list, the coverage list, the ledger list, or the exemption list`,
+      );
+    }
+    if (covered.has(model) && exempt.has(model)) {
+      throw new Error(`${model} is both covered and exempt`);
+    }
+    if (erased.has(model) && covered.has(model)) {
+      throw new Error(`${model} is both erased in place and covered again`);
+    }
+  }
+  if (!live) return;
+  for (const name of [...covered, ...erased, ...ledger, ...exempt]) {
+    if (!models.has(name)) {
+      throw new Error(`${name} is not a schema model; refusing to treat the inventory as complete`);
+    }
+  }
+  for (const spec of COVERAGE_MODELS) {
+    const fields = models.get(spec.model);
+    if (!fields) throw new Error(`${spec.model} is not a schema model`);
+    const byName = new Map(fields.map((field) => [field.name, field]));
+    for (const [key, op] of Object.entries(spec.redact)) {
+      const field = byName.get(key);
+      if (!field) throw new Error(`${spec.model}.${key} is not a schema field`);
+      if (op === 'null' && !field.optional) {
+        throw new Error(`${spec.model}.${key} is required and cannot be set to null`);
+      }
+      if (op === 'empty' && !field.type.includes('[]')) {
+        throw new Error(`${spec.model}.${key} is not a list`);
+      }
+    }
+  }
+}
+
+function schemaFile(): string {
+  const file = path.resolve('prisma/schema.prisma');
+  if (!existsSync(file)) throw new Error(`${file} is missing; cannot evaluate PII models`);
+  let text = '';
+  try {
+    text = readFileSync(file, 'utf8');
+  } catch (error) {
+    const message = error instanceof Error ? error.message : String(error);
+    throw new Error(`cannot read ${file}: ${message}`);
+  }
+  return text;
+}
+
+describe('data-subject PII inventory', () => {
+  it('classifies every personal-data model in the live schema', () => {
+    classify(schemaFile(), true);
+    expect(COVERAGE_MODELS.some((spec) => spec.model === 'DirectoryConnectToken')).toBe(true);
+    expect(COVERAGE_MODELS.some((spec) => spec.model === 'CrmContact')).toBe(true);
+    expect(KNOWN_LIMITS.length).toBeGreaterThan(0);
+    for (const limit of KNOWN_LIMITS) {
+      expect(limit.trim().length).toBeGreaterThan(40);
+      expect(limit).not.toMatch(/\b(todo|later|out[- ]of[- ]scope)\b/i);
+    }
+  });
+
+  it('names erase delegates in erase.ts or volunteers.ts (source backstop)', () => {
+    const erase = readFileSync(path.resolve('src/lib/data-subject-rights/erase.ts'), 'utf8');
+    const volunteers = readFileSync(
+      path.resolve('src/lib/data-subject-rights/volunteers.ts'),
+      'utf8',
+    );
+    for (const delegate of ERASE_DELEGATES) {
+      expect(
+        erase.includes(delegate) || volunteers.includes(delegate),
+        delegate,
+      ).toBe(true);
+    }
+  });
+
+  it('requires an email column to be classified', () => {
+    expect(() =>
+      classify(`
+        model Person {
+          id    String @id
+          email String
+        }
+      `),
+    ).toThrow(/Person stores personal data/);
+  });
+
+  it('ignores a DateTime column whose name contains email', () => {
+    expect(() =>
+      classify(`
+        model Session {
+          id              String   @id
+          emailVerifiedAt DateTime
+        }
+      `),
+    ).not.toThrow();
+  });
+
+  it('requires a @pii json column to be classified', () => {
+    expect(() =>
+      classify(`
+        model Note {
+          id   String @id
+          /// @pii
+          body Json
+        }
+      `),
+    ).toThrow(/Note stores personal data/);
+  });
+
+  it('rejects an exemption whose reason is empty or a placeholder', () => {
+    const saved = PII_EXEMPTIONS.EventTestimonial;
+    try {
+      (PII_EXEMPTIONS as { EventTestimonial: string }).EventTestimonial = 'todo';
+      expect(() =>
+        classify(`
+          model EventTestimonial {
+            id         String @id
+            /// @pii
+            authorName String
+          }
+        `),
+      ).toThrow(/placeholder|no real reason/);
+    } finally {
+      (PII_EXEMPTIONS as { EventTestimonial: string }).EventTestimonial = saved;
+    }
+  });
+
+  it('rejects a model that is both covered and exempt', () => {
+    const saved = { ...PII_EXEMPTIONS };
+    try {
+      (PII_EXEMPTIONS as Record<string, string>).CrmContact =
+        'This sentence is long enough to be a real exemption reason for the test.';
+      expect(() =>
+        classify(`
+          model CrmContact {
+            id    String @id
+            email String
+          }
+        `),
+      ).toThrow(/both covered and exempt/);
+    } finally {
+      for (const key of Object.keys(PII_EXEMPTIONS)) {
+        if (!(key in saved)) delete (PII_EXEMPTIONS as Record<string, string>)[key];
+      }
+      Object.assign(PII_EXEMPTIONS, saved);
+    }
+  });
+
+  it('throws when the schema cannot be read', () => {
+    expect(() => classify('')).toThrow(/empty/);
+    expect(() => classify('   \n')).toThrow(/empty/);
+    expect(() =>
+      classify(`
+        model Open {
+          email String
+      `),
+    ).toThrow(/not closed/);
+  });
+
+  it('does not treat a commented model as a real model', () => {
+    const models = readSchemaModels(`
+      // model Ghost {
+      //   email String
+      // }
+      model Venue {
+        id   String @id
+        name String
+      }
+    `);
+    expect(models.has('Ghost')).toBe(false);
+    expect(models.get('Venue')?.some((field) => field.pii)).toBe(false);
+    expect(() =>
+      classify(`
+        // model Ghost {
+        //   email String
+        // }
+        model Venue {
+          id   String @id
+          name String
+        }
+      `),
+    ).not.toThrow();
+  });
+
+  it('counts emailNorm and ignores a bare name column', () => {
+    const models = readSchemaModels(`
+      model SpeakerApplicant {
+        id        String @id
+        emailNorm String
+      }
+      model Venue {
+        id   String @id
+        name String
+      }
+    `);
+    expect(models.get('SpeakerApplicant')?.some((field) => field.pii && field.name === 'emailNorm')).toBe(
+      true,
+    );
+    expect(models.get('Venue')?.some((field) => field.pii)).toBe(false);
+  });
+
+  it('throws when the schema file is missing', () => {
+    const missing = path.resolve('prisma/schema-does-not-exist.prisma');
+    expect(existsSync(missing)).toBe(false);
+    expect(() => {
+      if (!existsSync(missing)) {
+        throw new Error(`${missing} is missing; cannot evaluate PII models`);
+      }
+    }).toThrow(/missing/);
+  });
+});

@@ -1,0 +1,407 @@
+/**
+ * Copyright (c) 2026 Mark R. Hinkle
+ * SPDX-License-Identifier: AGPL-3.0-or-later
+ */
+
+import { describe, expect, it } from 'vitest';
+
+import {
+  anonymizeEmail,
+  claimSubjectLedger,
+  legacyAnonymizeEmail,
+} from '../../src/lib/data-subject-rights/alias';
+import {
+  eraseSubjectCoverage,
+  exportSubjectCoverage,
+  type CoverageContext,
+} from '../../src/lib/data-subject-rights/coverage';
+import {
+  COVERAGE_MODELS,
+  type CoverageModel,
+} from '../../src/lib/data-subject-rights/coverage-models';
+import { REDACTED_NAME } from '../../src/lib/data-subject-rights/subject';
+
+const ADA = 'ada@example.com';
+const GRACE = 'grace@example.com';
+
+const ANCHOR: Record<string, string> = {
+  registration: 'anchor_registration',
+  clerk: 'anchor_clerk',
+  contact: 'anchor_contact',
+  cfp: 'anchor_cfp',
+  volunteer: 'anchor_volunteer',
+  chat: 'anchor_chat',
+  case: 'anchor_case',
+  subject: 'anchor_contact',
+};
+
+const CTX: CoverageContext = {
+  subjectEmail: ADA,
+  registrationIds: [ANCHOR.registration!],
+  clerkIds: [ANCHOR.clerk!],
+  cfpIds: [ANCHOR.cfp!],
+  volunteerIds: [ANCHOR.volunteer!],
+  names: ['Ada Lovelace'],
+  phones: ['+15551212'],
+};
+
+type Row = Record<string, unknown> & { id: string };
+
+function page(rows: Row[], args: { where?: unknown; take?: number; cursor?: { id?: string }; skip?: number }) {
+  let matched = rows;
+  const where = args.where as { OR?: Array<Record<string, { equals?: string; in?: string[]; has?: string }>> } | undefined;
+  if (where?.OR) {
+    matched = rows.filter((row) =>
+      where.OR!.some((clause) => {
+        const key = Object.keys(clause)[0]!;
+        const spec = clause[key]!;
+        const value = row[key];
+        if ('equals' in spec) {
+          return typeof value === 'string' && value.toLowerCase() === String(spec.equals).toLowerCase();
+        }
+        if ('in' in spec) return typeof value === 'string' && (spec.in ?? []).includes(value);
+        if ('has' in spec) return Array.isArray(value) && value.includes(spec.has);
+        return false;
+      }),
+    );
+  }
+  matched = [...matched].sort((a, b) => a.id.localeCompare(b.id));
+  if (args.cursor?.id) {
+    const index = matched.findIndex((row) => row.id === args.cursor?.id);
+    matched = matched.slice(index + 1);
+  }
+  return matched.slice(0, args.take ?? matched.length);
+}
+
+function dbFor(seed: Record<string, Row[]>) {
+  const tables = new Map<string, Row[]>();
+  const calls = new Map<string, number>();
+  for (const spec of COVERAGE_MODELS) {
+    tables.set(spec.delegate, (seed[spec.delegate] ?? []).map((row) => ({ ...row })));
+  }
+  const db: Record<string, unknown> = {};
+  for (const [name, rows] of tables) {
+    db[name] = {
+      findMany: async (args: { where?: unknown; take?: number; cursor?: { id?: string } }) => {
+        calls.set(name, (calls.get(name) ?? 0) + 1);
+        return page(rows, args);
+      },
+      updateMany: async ({ where, data }: { where: { id: { in: string[] } }; data: Row }) => {
+        const ids = new Set(where.id.in);
+        let count = 0;
+        for (let index = 0; index < rows.length; index += 1) {
+          if (ids.has(rows[index]!.id)) {
+            rows[index] = { ...rows[index]!, ...data };
+            count += 1;
+          }
+        }
+        return { count };
+      },
+    };
+  }
+  return { db, tables, calls };
+}
+
+function fill(spec: CoverageModel, who: 'ada' | 'grace'): Row {
+  const email = who === 'ada' ? ADA : GRACE;
+  const row: Row = { id: `${spec.delegate}_${who}` };
+  for (const field of spec.email ?? []) row[field] = email;
+  for (const field of spec.emailList ?? []) row[field] = [email, 'other@example.com'];
+  for (const [field, anchor] of spec.id ?? []) {
+    row[field] = who === 'ada' ? ANCHOR[anchor] : `other_${anchor}`;
+  }
+  for (const [key, op] of Object.entries(spec.redact)) {
+    if (row[key] !== undefined) continue;
+    if (key === 'actorId') {
+      row[key] = who === 'ada' ? ANCHOR.clerk : 'other_clerk';
+      continue;
+    }
+    if (op === 'name') row[key] = who === 'ada' ? 'Ada Lovelace' : 'Grace Hopper';
+    else if (op === 'text') row[key] = who === 'ada' ? 'notes about Ada' : 'notes about Grace';
+    else if (op === 'null' || op === 'token') row[key] = `live-${who}`;
+    else if (op === 'empty') row[key] = ['tag'];
+    else if (op === 'off') row[key] = true;
+    else if (op === 'json') row[key] = { email, note: who === 'ada' ? 'Ada Lovelace' : 'Grace Hopper' };
+    else if (op === 'alias') row[key] = email;
+    else if (op === 'emails') row[key] = [email, 'other@example.com'];
+  }
+  if (spec.scan) {
+    const jsonKey = Object.entries(spec.redact).find(([, op]) => op === 'json')?.[0] ?? 'payload';
+    row[jsonKey] = { email, note: who === 'ada' ? 'Ada Lovelace' : 'Grace Hopper' };
+  }
+  return row;
+}
+
+function parents(spec: CoverageModel): Record<string, Row[]> {
+  const anchors = new Set((spec.id ?? []).map(([, anchor]) => anchor));
+  const extra: Record<string, Row[]> = {};
+  if ((anchors.has('contact') || anchors.has('subject')) && spec.delegate !== 'crmContact') {
+    extra.crmContact = [
+      {
+        id: ANCHOR.contact!,
+        email: ADA,
+        firstName: 'Ada',
+        lastName: 'Lovelace',
+        phone: null,
+        tags: [],
+        roleHints: [],
+      },
+    ];
+  }
+  if (anchors.has('chat') && spec.delegate !== 'supportChat') {
+    extra.supportChat = [{ id: ANCHOR.chat!, visitorEmail: ADA, visitorName: 'Ada Lovelace' }];
+  }
+  if (anchors.has('case') && spec.delegate !== 'supportCase') {
+    extra.supportCase = [
+      {
+        id: ANCHOR.case!,
+        fromEmail: ADA,
+        fromName: 'Ada Lovelace',
+        subject: 'hello',
+        csatComment: null,
+      },
+    ];
+  }
+  return extra;
+}
+
+function changed(spec: CoverageModel, before: Row, after: Row): boolean {
+  const alias = anonymizeEmail(ADA);
+  for (const [key, op] of Object.entries(spec.redact)) {
+    const value = after[key];
+    if (op === 'alias') {
+      const original = before[key];
+      if (typeof original === 'string' && original.toLowerCase() === ADA) {
+        if (value !== alias) return false;
+      }
+    } else if (op === 'name' && typeof before[key] === 'string' && before[key] !== '') {
+      if (value !== REDACTED_NAME) return false;
+    } else if (op === 'text' && typeof before[key] === 'string' && before[key] !== '') {
+      if (value !== '[redacted]') return false;
+    } else if (op === 'null' && before[key] != null && value !== null) return false;
+    else if (op === 'empty' && JSON.stringify(value) !== '[]') return false;
+    else if (op === 'token' && value !== `erased:${after.id}`) return false;
+    else if (op === 'off' && value !== false) return false;
+    else if (op === 'json') {
+      const blob = JSON.stringify(value);
+      if (blob.includes(ADA) || blob.includes('Ada Lovelace')) return false;
+    } else if (op === 'emails') {
+      const blob = JSON.stringify(value);
+      if (blob.includes(ADA)) return false;
+      if (typeof before[key] !== 'string' && !blob.includes('other@example.com')) return false;
+    }
+  }
+  return Object.keys(spec.redact).length > 0;
+}
+
+describe('subject coverage engine', () => {
+  it('redacts each inventoried model, leaves the neighbor, and is idempotent', async () => {
+    expect(COVERAGE_MODELS.length).toBeGreaterThan(10);
+    for (const spec of COVERAGE_MODELS) {
+      const subject = fill(spec, 'ada');
+      const other = fill(spec, 'grace');
+      const seed = { ...parents(spec), [spec.delegate]: [subject, other] };
+      const { db, tables } = dbFor(seed);
+      const beforeOther = JSON.stringify(other);
+      const exported = await exportSubjectCoverage(db, CTX);
+      const exportedIds = (exported[spec.model] ?? []).map((row) => row.id);
+      expect(exportedIds, spec.model).toContain(subject.id);
+      expect(exportedIds, spec.model).not.toContain(other.id);
+      const updated = await eraseSubjectCoverage(db, CTX);
+      const rows = tables.get(spec.delegate) ?? [];
+      const ada = rows.find((row) => row.id === subject.id)!;
+      const grace = rows.find((row) => row.id === other.id)!;
+      expect(JSON.stringify(grace), spec.model).toBe(beforeOther);
+      if (Object.keys(spec.redact).length === 0) {
+        expect(JSON.stringify(ada), spec.model).toBe(JSON.stringify(subject));
+        expect(updated, spec.model).toBeGreaterThanOrEqual(0);
+      } else {
+        expect(changed(spec, subject, ada), spec.model).toBe(true);
+        expect(updated, spec.model).toBeGreaterThan(0);
+      }
+      expect(await eraseSubjectCoverage(db, CTX), spec.model).toBe(0);
+      expect(JSON.stringify(rows.find((row) => row.id === subject.id)), spec.model).toBe(
+        JSON.stringify(ada),
+      );
+    }
+  });
+
+  it('keeps an unsalted alias in place and still finds it', async () => {
+    const legacy = legacyAnonymizeEmail(ADA);
+    const { db, tables } = dbFor({
+      crmContact: [
+        {
+          id: 'crm_legacy',
+          email: legacy,
+          firstName: 'Ada',
+          lastName: 'Lovelace',
+          phone: null,
+          tags: [],
+          roleHints: [],
+        },
+      ],
+    });
+    const exported = await exportSubjectCoverage(db, CTX);
+    expect(exported.CrmContact?.map((row) => row.id)).toEqual(['crm_legacy']);
+    await eraseSubjectCoverage(db, CTX);
+    expect(tables.get('crmContact')?.[0]?.email).toBe(legacy);
+    expect(tables.get('crmContact')?.[0]?.firstName).toBe(REDACTED_NAME);
+    expect(await eraseSubjectCoverage(db, CTX)).toBe(0);
+    expect(tables.get('crmContact')?.[0]?.email).toBe(legacy);
+  });
+
+  it('throws when the key is missing before it reads a table', async () => {
+    const previous = process.env.DATA_SUBJECT_ERASURE_KEY;
+    delete process.env.DATA_SUBJECT_ERASURE_KEY;
+    try {
+      const { db, tables, calls } = dbFor({
+        crmContact: [
+          {
+            id: 'crm_ada',
+            email: ADA,
+            firstName: 'Ada',
+            lastName: 'Lovelace',
+            phone: null,
+            tags: [],
+            roleHints: [],
+          },
+        ],
+      });
+      await expect(eraseSubjectCoverage(db, CTX)).rejects.toThrow(/DATA_SUBJECT_ERASURE_KEY/);
+      expect(calls.get('crmContact') ?? 0).toBe(0);
+      expect(tables.get('crmContact')?.[0]?.email).toBe(ADA);
+    } finally {
+      if (previous === undefined) delete process.env.DATA_SUBJECT_ERASURE_KEY;
+      else process.env.DATA_SUBJECT_ERASURE_KEY = previous;
+    }
+  });
+
+  it('throws when a delegate, a page, or a write count cannot be evaluated', async () => {
+    const { db, tables } = dbFor({
+      crmContact: [
+        {
+          id: 'crm_ada',
+          email: ADA,
+          firstName: 'Ada',
+          lastName: 'Lovelace',
+          phone: null,
+          tags: [],
+          roleHints: [],
+        },
+      ],
+    });
+    const broken = { ...db, event: { findMany: async () => [] } };
+    await expect(eraseSubjectCoverage(broken, CTX)).rejects.toThrow(/cannot write event/);
+    expect(tables.get('crmContact')?.[0]?.email).toBe(ADA);
+
+    const lying = {
+      ...db,
+      crmContact: {
+        findMany: async () => ({ not: 'a list' }),
+        updateMany: async () => ({ count: 1 }),
+      },
+    };
+    await expect(eraseSubjectCoverage(lying, CTX)).rejects.toThrow(/did not return a list/);
+
+    const repeated = {
+      ...db,
+      crmContact: {
+        findMany: async () => [
+          { id: 'crm_ada', email: ADA, firstName: 'Ada', lastName: 'Lovelace', phone: null, tags: [], roleHints: [] },
+          { id: 'crm_ada', email: ADA, firstName: 'Ada', lastName: 'Lovelace', phone: null, tags: [], roleHints: [] },
+        ],
+        updateMany: async () => ({ count: 1 }),
+      },
+    };
+    await expect(eraseSubjectCoverage(repeated, CTX)).rejects.toThrow(/repeated id/);
+
+    const short = {
+      ...db,
+      crmContact: {
+        findMany: dbFor({}).db.crmContact
+          ? (db as { crmContact: { findMany: (args: unknown) => Promise<unknown> } }).crmContact.findMany
+          : async () => [],
+        updateMany: async () => ({ count: 0 }),
+      },
+    };
+    // Use the real finder so the row is selected, then lie about the count.
+    const real = dbFor({
+      crmContact: [
+        {
+          id: 'crm_ada',
+          email: ADA,
+          firstName: 'Ada',
+          lastName: 'Lovelace',
+          phone: null,
+          tags: [],
+          roleHints: [],
+        },
+      ],
+    });
+    (real.db.crmContact as { updateMany: () => Promise<{ count: number }> }).updateMany =
+      async () => ({ count: 0 });
+    await expect(eraseSubjectCoverage(real.db, CTX)).rejects.toThrow(/wrote 0 of/);
+    expect(short).toBeTruthy();
+  });
+
+  it('throws when an export query returns a stranger', async () => {
+    const { db } = dbFor({});
+    (db.crmContact as { findMany: () => Promise<Row[]> }).findMany = async () => [
+      {
+        id: 'crm_ada',
+        email: ADA,
+        firstName: 'Ada',
+        lastName: 'Lovelace',
+        phone: null,
+        tags: [],
+        roleHints: [],
+      },
+      {
+        id: 'crm_stranger',
+        email: 'stranger@example.com',
+        firstName: 'Stranger',
+        lastName: 'Danger',
+        phone: null,
+        tags: [],
+        roleHints: [],
+      },
+    ];
+    await expect(exportSubjectCoverage(db, CTX)).rejects.toThrow(/not this subject/);
+  });
+
+  it('refuses to treat a broken ledger read as an empty history', async () => {
+    await expect(
+      claimSubjectLedger(
+        { dataSubjectRequest: { findMany: async () => ({}) as never } },
+        ADA,
+      ),
+    ).rejects.toThrow(/did not return a list/);
+    await expect(
+      claimSubjectLedger(
+        {
+          dataSubjectRequest: {
+            findMany: async () => [{ subjectEmail: ADA }] as never,
+          },
+        },
+        ADA,
+      ),
+    ).rejects.toThrow(/no id/);
+    await expect(
+      claimSubjectLedger(
+        {
+          dataSubjectRequest: {
+            findMany: async () => [
+              { id: 'old', subjectEmail: ADA, status: 'COMPLETED', type: 'ERASURE' },
+            ],
+          },
+        },
+        ADA,
+      ),
+    ).rejects.toThrow(/cannot rewrite/);
+    const rows = await claimSubjectLedger(
+      { dataSubjectRequest: { findMany: async () => [] } },
+      ADA,
+    );
+    expect(rows).toEqual([]);
+  });
+});

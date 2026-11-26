@@ -6,6 +6,8 @@
 import type { Prisma } from '@prisma/client';
 import { openRegistrationAnswerValue } from '@/lib/registration-answer-encryption';
 
+import { claimSubjectLedger, subjectLedgerKey } from './alias';
+import { exportSubjectCoverage, subjectCoverageContext } from './coverage';
 import type { DataSubjectDb } from './subject';
 import {
   findSubjectRegistrations,
@@ -56,6 +58,7 @@ export type DataSubjectExportBundle = {
   volunteerProfiles: unknown[];
   volunteerBenefitGrants: unknown[];
   volunteerWaiverAcceptances: unknown[];
+  coverage: Record<string, unknown[]>;
 };
 
 export type ExportDataSubjectResult = {
@@ -162,11 +165,13 @@ export async function exportDataSubject(
   if (!isValidSubjectEmail(subjectEmail)) {
     throw new Error('Invalid subject email');
   }
+  const ledgerKey = subjectLedgerKey(subjectEmail);
+  await claimSubjectLedger(db, subjectEmail);
 
   const request = await db.dataSubjectRequest.create({
     data: {
       type: 'EXPORT',
-      subjectEmail,
+      subjectEmail: ledgerKey,
       status: 'PROCESSING',
       requestedByClerkId: input.requestedByClerkId,
       eventId: input.eventId ?? null,
@@ -274,6 +279,20 @@ export async function exportDataSubject(
         eventByProfile.get(acceptance.profileId)
       )
     );
+    const coverage = await exportSubjectCoverage(
+      db,
+      subjectCoverageContext({
+        subjectEmail,
+        registrations,
+        cfpIds: cfpSubmissions.map((row) => row.id),
+        volunteerProfiles,
+        clerkIds: clerkUserIds,
+      }),
+    );
+    const coverageCount = Object.values(coverage).reduce(
+      (count, rows) => count + rows.length,
+      0,
+    );
 
     // Defense in depth: drop any row that does not match subject email or clerk id.
     const scopedCfp = filterExportRowsToSubject(
@@ -303,6 +322,7 @@ export async function exportDataSubject(
       volunteerProfiles: scopedVolunteerProfiles,
       volunteerBenefitGrants: scopedVolunteerGrants,
       volunteerWaiverAcceptances: scopedVolunteerAcceptances,
+      coverage,
     };
 
     const json = JSON.stringify(bundle, null, 2);
@@ -327,7 +347,7 @@ export async function exportDataSubject(
         entityType: 'DataSubjectRequest',
         entityId: request.id,
         diff: {
-          subjectEmail,
+          subjectEmail: ledgerKey,
           registrationIds: scopedRegs.map((r) => r.id),
           registrationCount: scopedRegs.length,
           scholarshipCount: scholarshipApplications.length,
@@ -353,7 +373,8 @@ export async function exportDataSubject(
         scopedCfp.length === 0 &&
         scopedVolunteerProfiles.length === 0 &&
         scopedVolunteerGrants.length === 0 &&
-        scopedVolunteerAcceptances.length === 0,
+        scopedVolunteerAcceptances.length === 0 &&
+        coverageCount === 0,
       bundle,
       json,
       csv,
