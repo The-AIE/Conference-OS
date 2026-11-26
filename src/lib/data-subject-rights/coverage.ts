@@ -164,7 +164,16 @@ function recordAnchorApplies(spec: CoverageModel, field: string, anchor: AnchorN
   if (spec.ownership !== 'owned') return false;
   return (spec.ownershipJustification ?? '').includes(field);
 }
+// Retain the process receipts, including when the operator is the subject.
+const DATA_SUBJECT_PROCESS_ACTIONS = new Set([
+  'data_subject.erasure', 'data_subject.export', 'data_subject.watchdog_failed',
+]);
+function isProcessReceipt(spec: CoverageModel, row: Row): boolean {
+  const action = spec.model === 'AuditLog' ? row.action : spec.model === 'DomainEvent' ? row.type : undefined;
+  return typeof action === 'string' && DATA_SUBJECT_PROCESS_ACTIONS.has(action);
+}
 function rowMatches(spec: CoverageModel, row: Row, bag: Bag): boolean {
+  if (isProcessReceipt(spec, row)) return false;
   for (const field of spec.email ?? []) {
     if (emailValueMatches(row[field], bag.emails)) return true;
   }
@@ -268,7 +277,7 @@ function whereFor(
 async function load(db: object, del: Delegate, spec: CoverageModel, bag: Bag): Promise<Row[]> {
   const where = whereFor(spec, bag, await matchedEmailIds(db, spec, bag.emails));
   if (where === null) return [];
-  const rows = await readAll(del, spec, where);
+  const rows = (await readAll(del, spec, where)).filter((row) => !isProcessReceipt(spec, row));
   for (const row of rows) {
     if (!rowMatches(spec, row, bag)) {
       throw new Error(

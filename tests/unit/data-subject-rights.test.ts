@@ -433,7 +433,7 @@ function createMockDb(seed: {
   );
 
   const requests: Array<Record<string, unknown>> = [];
-  const audits: Array<Record<string, unknown>> = [];
+  const audits: Array<Record<string, unknown>> = (seed.coverage?.auditLog ?? []).map((row) => ({ ...row }));
   const coverageTables = new Map<string, Array<Record<string, unknown>>>();
   for (const spec of COVERAGE_MODELS) {
     coverageTables.set(
@@ -441,6 +441,7 @@ function createMockDb(seed: {
       (seed.coverage?.[spec.delegate] ?? []).map((row) => ({ ...row })),
     );
   }
+  coverageTables.set('auditLog', audits);
   let requestSeq = 0;
 
   const matchesEmailInsensitive = (
@@ -861,6 +862,9 @@ function createMockDb(seed: {
       ),
     },
     registrationAnswer: {
+      findMany: vi.fn(async ({ where }: { where: { registrationId: { in: string[] } } }) =>
+        registrations.filter((row) => where.registrationId.in.includes(row.id)).flatMap((row) => row.answers.map((answer) => ({ ...answer })))
+      ),
       updateMany: vi.fn(async ({ where, data }: { where: unknown; data: Row }) =>
         applyAnswerRedaction(registrations, where, data)
       ),
@@ -1236,6 +1240,7 @@ function createMockDb(seed: {
             rows.map((row) => ({ ...row })),
           );
         }
+        tCoverage.set('auditLog', t.audits);
         db._lastTx = txAgg;
         for (const [name, rows] of tCoverage) {
           const existing = ((tx as Record<string, unknown>)[name] ?? {}) as Record<string, unknown>;
@@ -1765,6 +1770,34 @@ describe('exportDataSubject', () => {
 });
 
 describe('fixed Clerk id and in-transaction ownership (#409)', () => {
+  it('verifies late answers on erased registrations and leaves no pending answers on rerun', async () => {
+    const db = createMockDb({ registrations: [makeReg(), makeOtherReg()] });
+    db._beforeCommit = (tables) => {
+      tables.registrations[0].answers.push({
+        ...makeReg().answers[0], id: 'late_answer', value: 'Private medical notes',
+      });
+    };
+    await expect(eraseDataSubject(db, ERASE_INPUT)).resolves.toMatchObject({ status: 'COMPLETED' });
+    expect(db._state.registrations[0].answers.map((answer) => answer.value)).toEqual(['[redacted]', '[redacted]']);
+    expect(db._state.audits).toHaveLength(2);
+    expect(db._state.registrations[1]).toEqual(makeOtherReg());
+    await expect(eraseDataSubject(db, ERASE_INPUT)).resolves.toMatchObject({ status: 'COMPLETED', alreadyErased: true });
+    expect(db._state.audits).toHaveLength(3);
+    expect(db._state.registrations[0].answers.every((answer) => answer.value === '[redacted]')).toBe(true);
+  });
+
+  it('completes self-erasure in one pass and preserves data-subject process receipts', async () => {
+    setIdentityProviderForTests(verifiedClerkProvider(() => ['user_subject']));
+    const receipt = { id: 'export_receipt', actorId: 'user_subject', action: 'data_subject.export', diff: { registrationIds: ['reg_subject'] } };
+    const event = { id: 'process_event', actorId: 'user_subject', type: 'data_subject.erasure', payload: { registrationId: 'reg_subject' } };
+    const db = createMockDb({ registrations: [makeReg()], coverage: { auditLog: [receipt], domainEvent: [event] } });
+    await expect(eraseDataSubject(db, { ...ERASE_INPUT, requestedByClerkId: 'user_subject' })).resolves.toMatchObject({ status: 'COMPLETED' });
+    expect(db._state.audits).toHaveLength(2);
+    expect(db._state.audits[0]).toEqual(receipt);
+    expect(db._state.audits[1]).toMatchObject({ actorId: 'user_subject', action: 'data_subject.erasure', diff: { registrationIds: ['reg_subject'] } });
+    expect(db._state.coverage.get('domainEvent')).toEqual([event]);
+  });
+
   it('discovers a late OWNED coverage row after the original write commits', async () => {
     const db = createMockDb({ registrations: [makeReg()] });
     db._beforeCommit = (tables, coverage) => {
@@ -2379,7 +2412,8 @@ describe('eraseDataSubject crash-resume (#1725)', () => {
     const result = await eraseDataSubject(db, ERASE_INPUT);
 
     expect(result.status).toBe('COMPLETED');
-    expect(result.alreadyErased).toBe(true);
+    expect(result.alreadyErased).toBe(false);
+    expect(db._state.registrations[0].answers[0].value).toBe('[redacted]');
     expect(result.registrationsUpdated).toBe(0);
     const reg = db._state.registrations.find((r) => r.id === 'reg_subject')!;
     expect(isRegistrationErased(piiSnapshot(reg))).toBe(true);
@@ -3747,7 +3781,7 @@ describe('eraseDataSubject mixed-subject oracle', () => {
     });
     expect(
       (regDone.answers as Array<{ value: unknown }>).map((answer) => answer.value)
-    ).toEqual(['leave-me']);
+    ).toEqual(['[redacted]']);
     const regGrace = byId(db._state.registrations, 'reg_grace');
     expect(regGrace).toMatchObject({
       firstName: 'Grace',
@@ -4073,7 +4107,7 @@ describe('eraseDataSubject mixed-subject oracle', () => {
           answerCalls[0][0] as { where: { id: { in: string[] } } }
         ).where.id.in,
       ].sort()
-    ).toEqual(['ans_ada', 'ans_case']);
+    ).toEqual(['ans_ada', 'ans_case', 'ans_done']);
 
     expect(groups('scholarshipApplication')).toEqual([['sch_ada'], ['sch_mixed']]);
     expect(dataFor('scholarshipApplication', 'sch_mixed').email).toBe(

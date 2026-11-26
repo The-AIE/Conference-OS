@@ -180,7 +180,10 @@ records added during the operation. It makes up to three write passes and marks
 the request completed only after verification finds no remaining subject data.
 If data continues to appear, the request is marked failed with the affected model
 names. Resolve the source of those writes, then rerun the request; previously
-erased records are safe to process again.
+erased records are safe to process again. Verification also checks registration
+answers added after a registration was erased. Export, erasure, and watchdog
+audit receipts remain intact, including when an operator processes their own
+request.
 
 1. Verify the requester's identity through the operator's approved process.
 2. Record request type, scope, receipt time, jurisdictional deadline, and owner.

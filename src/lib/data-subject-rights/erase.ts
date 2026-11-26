@@ -22,7 +22,7 @@ import {
   writeErasureGroups,
 } from './subject';
 import {
-  discoverTargets, answerIdsFor, pendingTargets,
+  discoverTargets, pendingTargets,
   idsThen,
   subjectVolunteerOwnership,
   type VolunteerProfileRow,
@@ -145,13 +145,16 @@ export async function eraseDataSubject(
                 registrationErasureUpdate(reg.email)
               )
             );
-            const answerIds = answerIdsFor(discovered.registrations, new Set(liveRegs.map((reg) => reg.id)));
-            if (answerIds.length > 0) {
-              await tx.registrationAnswer.updateMany({
-                where: { id: { in: answerIds } },
-                data: { value: '[redacted]' },
-              });
-            }
+          }
+          const answerRegistrationIds = new Set(registrations.map((row) => row.id));
+          const answerIds = discovered.answers
+            .filter((answer) => answer.value !== '[redacted]' && answerRegistrationIds.has(answer.registrationId))
+            .map((answer) => answer.id);
+          if (answerIds.length > 0) {
+            await tx.registrationAnswer.updateMany({
+              where: { id: { in: answerIds } },
+              data: { value: '[redacted]' },
+            });
           }
           const scholarships = await idsThen(
             discovered.scholarshipIds,
@@ -364,6 +367,7 @@ export async function eraseDataSubject(
           volunteerProfiles.every((profile) => isVolunteerProfileErased(profile)) &&
           volunteerGrants.every((grant) => isVolunteerGrantTextRedacted(grant));
         const registrationSideQuiet =
+          discovered.answers.every((answer) => answer.value === '[redacted]') &&
           registrationsUpdated === 0 &&
           scholarshipApplicationsUpdated === 0 &&
           virtualRegistrationsUpdated === 0 &&
@@ -449,7 +453,7 @@ export async function eraseDataSubject(
       total = mergeErasureResults(total, result);
       // A committed id-only transaction cannot detect inserts outside its harvest.
       // Rediscover on the original person identifiers, never identifiers learned from rows.
-      discovered = await discoverTargets(db, subjectEmail, fixedClerkIds);
+      discovered = await discoverTargets(db, subjectEmail, fixedClerkIds, discovered.registrationIds);
       if (discovered.acceptances.length > 0) throw new VolunteerWaiverErasureManualReviewError();
       harvest = await harvestSubjectCoverage(db, coverageContext(), { pendingOnly: true });
       const pending = pendingTargets(discovered);

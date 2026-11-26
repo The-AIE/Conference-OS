@@ -319,10 +319,14 @@ async function findWhere<T>(
   return where ? findMany({ where }) : [];
 }
 
-export async function discoverTargets(db: DataSubjectDb, subjectEmail: string, fixedClerkIds?: readonly string[]) {
+export async function discoverTargets(db: DataSubjectDb, subjectEmail: string, fixedClerkIds?: readonly string[], retainedRegistrationIds: readonly string[] = []) {
   const emails = subjectEmailLookupValues(subjectEmail);
   const { registrations, clerkIds } = await findSubjectRegistrations(db, subjectEmail, fixedClerkIds);
-  const registrationIds = registrations.map((row) => row.id);
+  const registrationIds = [...new Set([...retainedRegistrationIds, ...registrations.map((row) => row.id)])];
+  // Retain own registration ids after their identifying fields have been erased.
+  const answers = registrationIds.length > 0
+    ? await db.registrationAnswer.findMany({ where: { registrationId: { in: registrationIds } } })
+    : [];
   const regExtra = registrationIds.length ? [{ registrationId: { in: registrationIds } }] : [];
   const profiles = await findSubjectVolunteerProfiles(db, subjectEmail);
   const evidence = await findSubjectVolunteerEvidence(db, profiles);
@@ -344,11 +348,12 @@ export async function discoverTargets(db: DataSubjectDb, subjectEmail: string, f
   ]);
   return {
     registrations,
+    answers,
     profiles,
     scholarships, virtuals, orders, seats, cfps, comms, grants: evidence.grants,
     clerkIds,
     acceptances: evidence.acceptances,
-    registrationIds: registrations.map((row) => row.id),
+    registrationIds,
     scholarshipIds: scholarships.map((row) => row.id),
     virtualIds: virtuals.map((row) => row.id),
     orderIds: orders.map((row) => row.id),
@@ -368,25 +373,12 @@ export {
   serializeVolunteerProfile,
 };
 
-export function answerIdsFor(
-  registrations: readonly { id: string; answers?: readonly { id?: string | null }[] | null }[],
-  liveIds: ReadonlySet<string>,
-): string[] {
-  const ids: string[] = [];
-  for (const registration of registrations) {
-    if (!liveIds.has(registration.id)) continue;
-    for (const answer of registration.answers ?? []) {
-      if (answer && typeof answer.id === 'string' && answer.id.length > 0) ids.push(answer.id);
-    }
-  }
-  return ids;
-}
-
 /** Keep exactly the primary rows that still require the existing erasure writes. */
 export function pendingTargets(targets: Awaited<ReturnType<typeof discoverTargets>>) {
   const named = (row: { firstName: string; lastName: string; email: string }) =>
     row.firstName === REDACTED_NAME && row.lastName === REDACTED_NAME && isAnonymizedEmail(row.email);
   return {
+    RegistrationAnswer: targets.answers.filter((row) => row.value !== '[redacted]').map((row) => row.id),
     Registration: targets.registrations.filter((row) => !isRegistrationErased(row)).map((row) => row.id),
     ScholarshipApplication: targets.scholarships.filter((row) => !(named(row) && row.phone == null)).map((row) => row.id),
     VirtualRegistration: targets.virtuals.filter((row) => !named(row)).map((row) => row.id),
