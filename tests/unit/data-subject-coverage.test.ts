@@ -165,10 +165,6 @@ function fill(spec: CoverageModel, who: 'ada' | 'grace'): Row {
     else if (op === 'alias') row[key] = email;
     else if (op === 'emails') row[key] = [email, 'other@example.com'];
   }
-  if (spec.scan) {
-    const jsonKey = Object.entries(spec.redact).find(([, op]) => op === 'json')?.[0] ?? 'payload';
-    row[jsonKey] = { email, note: who === 'ada' ? 'Ada Lovelace' : 'Grace Hopper' };
-  }
   return row;
 }
 
@@ -244,7 +240,9 @@ function changed(spec: CoverageModel, before: Row, after: Row): boolean {
 describe('subject coverage engine', () => {
   it('redacts each inventoried model, leaves the neighbor, and is idempotent', async () => {
     expect(COVERAGE_MODELS.length).toBeGreaterThan(10);
-    for (const spec of COVERAGE_MODELS) {
+    const owned = COVERAGE_MODELS.filter((spec) => spec.ownership === 'owned');
+    expect(owned.length).toBeGreaterThan(10);
+    for (const spec of owned) {
       const subject = fill(spec, 'ada');
       const other = fill(spec, 'grace');
       const seed = { ...parents(spec), [spec.delegate]: [subject, other] };
@@ -337,8 +335,8 @@ describe('subject coverage engine', () => {
         },
       ],
     });
-    const broken = { ...db, event: { findMany: async () => [] } };
-    await expect(eraseSubjectCoverage(broken, CTX)).rejects.toThrow(/cannot write event/);
+    const broken = { ...db, crmContact: { findMany: async () => [{ id: 'crm_ada', email: ADA }] } };
+    await expect(eraseSubjectCoverage(broken, CTX)).rejects.toThrow(/cannot write crmContact/);
     expect(tables.get('crmContact')?.[0]?.email).toBe(ADA);
 
     const lying = {
@@ -502,7 +500,7 @@ describe('subject coverage engine', () => {
       domainEvent: [
         {
           id: 'evt_ada',
-          actorId: null,
+          actorId: ANCHOR.clerk,
           payload: {
             email: ADA,
             firstName: 'Ada',
@@ -795,6 +793,79 @@ describe('subject coverage engine', () => {
     expect(tables.get('groupOrder')?.find((row) => row.id === 'go_ada')?.accessToken).toBe(kept);
   });
 
+  it('leaves Event.supportEmail unchanged when that address is the subject', async () => {
+    const { db, tables } = dbFor({
+      event: [
+        {
+          id: 'evt_config',
+          name: 'Conference',
+          supportEmail: ADA,
+        },
+      ],
+      organization: [
+        {
+          id: 'org_config',
+          name: 'Org',
+          contactEmail: ADA,
+        },
+      ],
+    });
+    const exported = await exportSubjectCoverage(db, CTX);
+    expect(exported.Event).toBeUndefined();
+    expect(exported.Organization).toBeUndefined();
+    expect(JSON.stringify(exported)).not.toContain('Conference');
+    await eraseSubjectCoverage(db, CTX);
+    expect(tables.get('event')?.[0]?.supportEmail).toBe(ADA);
+    expect(tables.get('organization')?.[0]?.contactEmail).toBe(ADA);
+  });
+
+  it('replaces registration id and Clerk id in a selected audit payload', async () => {
+    const { db, tables } = dbFor({
+      auditLog: [
+        {
+          id: 'audit_ids',
+          actorType: 'HUMAN',
+          actorId: ANCHOR.clerk,
+          action: 'registration.updated',
+          entityType: 'Registration',
+          entityId: ANCHOR.registration,
+          ip: '9.9.9.9',
+          diff: {
+            registrationId: ANCHOR.registration,
+            clerkUserId: ANCHOR.clerk,
+            email: ADA,
+            note: 'staff note',
+          },
+        },
+      ],
+      domainEvent: [
+        {
+          id: 'evt_ids',
+          name: 'registration.updated',
+          actorType: 'HUMAN',
+          actorId: ANCHOR.clerk,
+          payload: {
+            registrationId: ANCHOR.registration,
+            clerkUserId: ANCHOR.clerk,
+            email: ADA,
+          },
+        },
+      ],
+    });
+    await eraseSubjectCoverage(db, CTX);
+    const diff = tables.get('auditLog')?.[0]?.diff as Record<string, unknown>;
+    const payload = tables.get('domainEvent')?.[0]?.payload as Record<string, unknown>;
+    expect(diff.registrationId).toBe('[redacted]');
+    expect(diff.clerkUserId).toBe('[redacted]');
+    expect(diff.email).toBe(anonymizeEmail(ADA));
+    expect(diff.note).toBe('staff note');
+    expect(payload.registrationId).toBe('[redacted]');
+    expect(payload.clerkUserId).toBe('[redacted]');
+    expect(payload.email).toBe(anonymizeEmail(ADA));
+    expect(tables.get('auditLog')?.[0]?.actorId).toBe('[redacted]');
+    expect(tables.get('auditLog')?.[0]?.ip).toBeNull();
+  });
+
   it('clears a directory interest list instead of leaving the array', async () => {
     const { db, tables } = dbFor({
       directoryProfile: [
@@ -946,12 +1017,12 @@ function laterPhoneSeed(): Record<string, Row[]> {
       {
         id: 'evt_phone',
         payload: { note: LATER_PHONE },
-        actorId: null,
+        actorId: ANCHOR.clerk,
       },
       {
         id: 'evt_other_phone',
         payload: { note: '+15550000000' },
-        actorId: null,
+        actorId: 'other_clerk',
       },
     ],
     crmContact: [
@@ -982,7 +1053,7 @@ function consentEventSeed(): Record<string, Row[]> {
       {
         id: 'evt_previous',
         payload: { note: `mailbox ${PREVIOUS_MAILBOX}` },
-        actorId: 'staff_actor',
+        actorId: ANCHOR.clerk,
       },
       {
         id: 'evt_grace',
@@ -1074,7 +1145,7 @@ describe('identifier discovery is a fixed point before export or erasure', () =>
           payload: {
             note: `from ${SUPERSTRING_MAILBOX} and ${ADA} but not ${NEIGHBOR_MAILBOX}`,
           },
-          actorId: null,
+          actorId: ANCHOR.clerk,
         },
       ],
     });
@@ -1175,10 +1246,10 @@ const OTHER_ADDRESSES = [
   'xada@example.com',
 ] as const;
 
-function scannedNote(note: string, id: string): Record<string, Row[]> {
+function scannedNote(note: string, id: string, actorId: string | null = null): Record<string, Row[]> {
   return {
-    domainEvent: [{ id: `evt_${id}`, payload: { note }, actorId: null }],
-    auditLog: [{ id: `audit_${id}`, diff: { note }, ip: null, actorId: null }],
+    domainEvent: [{ id: `evt_${id}`, payload: { note }, actorId }],
+    auditLog: [{ id: `audit_${id}`, diff: { note }, ip: null, actorId }],
   };
 }
 
@@ -1204,7 +1275,7 @@ describe('scanned identifiers match only as whole tokens', () => {
       { note: 'to: ada@example.com,', expectNote: `to: ${alias},` },
     ];
     for (const [index, item] of positives.entries()) {
-      const { db, tables } = dbFor(scannedNote(item.note, `pos_${index}`));
+      const { db, tables } = dbFor(scannedNote(item.note, `pos_${index}`, ANCHOR.clerk!));
       const exported = await exportSubjectCoverage(db, CTX);
       expect((exported.DomainEvent ?? []).map((row) => row.id), item.note).toEqual([
         `evt_pos_${index}`,
@@ -1244,7 +1315,7 @@ describe('scanned identifiers match only as whole tokens', () => {
         {
           id: 'evt_both',
           payload: { note },
-          actorId: null,
+          actorId: ANCHOR.clerk,
         },
       ],
     });
@@ -1263,17 +1334,17 @@ describe('scanned identifiers match only as whole tokens', () => {
         {
           id: 'evt_formatted',
           payload: { note: 'call 1 (555) 121-2 now' },
-          actorId: null,
+          actorId: ANCHOR.clerk,
         },
         {
           id: 'evt_beside',
           payload: { note: 'ref 999 call +15551212 thanks' },
-          actorId: null,
+          actorId: ANCHOR.clerk,
         },
         {
           id: 'evt_longer',
           payload: { note: '+15551212999' },
-          actorId: null,
+          actorId: ANCHOR.clerk,
         },
       ],
       crmContact: [
@@ -1292,6 +1363,7 @@ describe('scanned identifiers match only as whole tokens', () => {
     expect((exported.DomainEvent ?? []).map((row) => row.id).sort()).toEqual([
       'evt_beside',
       'evt_formatted',
+      'evt_longer',
     ]);
     await eraseSubjectCoverage(db, ctx);
     expect(tables.get('domainEvent')?.find((row) => row.id === 'evt_formatted')?.payload).toEqual({
@@ -1356,10 +1428,10 @@ describe('DSAR export drops secrets and other people', () => {
         {
           id: 'audit_both',
           actorType: 'HUMAN',
-          actorId: 'staff_other',
+          actorId: ANCHOR.clerk,
           action: 'registration.updated',
           entityType: 'Registration',
-          entityId: 'reg_other_internal',
+          entityId: ANCHOR.registration,
           ip: '9.9.9.9',
           createdAt: '2026-02-02T00:00:00.000Z',
           diff: {
@@ -1377,7 +1449,7 @@ describe('DSAR export drops secrets and other people', () => {
           id: 'evt_both',
           name: 'registration.updated',
           actorType: 'HUMAN',
-          actorId: 'staff_other',
+          actorId: ANCHOR.clerk,
           createdAt: '2026-02-03T00:00:00.000Z',
           payload: {
             email: ADA,
@@ -1678,7 +1750,17 @@ describe('coverage catalog ownership', () => {
   });
 
   it('requires an owned justification for every foreign-key selector', () => {
+    const config = COVERAGE_MODELS.filter((spec) => spec.ownership === 'config');
+    expect(config.map((spec) => spec.model).sort()).toEqual([
+      'Event',
+      'Organization',
+      'QueueRoutingRule',
+    ]);
     for (const spec of COVERAGE_MODELS) {
+      if (spec.ownership === 'config') {
+        expect(foreignKeyProblem({ ...spec, ownership: 'owned' }, relations), spec.model).toBeNull();
+        continue;
+      }
       expect(spec.ownership, spec.model).toBe('owned');
       expect(foreignKeyProblem(spec, relations), spec.model).toBeNull();
     }
@@ -1800,9 +1882,10 @@ describe('linked multi-person rows are not erased or exported', () => {
         {
           id: 'audit_multi',
           actorType: 'HUMAN',
-          actorId: 'staff_other',
+          actorId: ANCHOR.clerk,
           action: 'registration.updated',
           entityType: 'Registration',
+          entityId: ANCHOR.registration,
           createdAt: '2026-02-02T00:00:00.000Z',
           diff,
         },
@@ -1812,7 +1895,7 @@ describe('linked multi-person rows are not erased or exported', () => {
           id: 'evt_multi',
           name: 'registration.updated',
           actorType: 'HUMAN',
-          actorId: 'staff_other',
+          actorId: ANCHOR.clerk,
           createdAt: '2026-02-03T00:00:00.000Z',
           payload,
         },

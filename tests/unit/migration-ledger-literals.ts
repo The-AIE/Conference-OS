@@ -462,5 +462,6 @@ export const EXPECTED_MIGRATION_DIRECTORIES = [
   "20261112050000_mcp_oauth_token_ttl_24",
   "20261113025258_disposable_database_stamp",
   "20261126120000_pii_annotation_comments",
+  "20261126180000_dsar_actor_entity_indexes",
 ] as const;
 

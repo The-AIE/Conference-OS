@@ -15,16 +15,9 @@ import { REDACTED_NAME } from './subject';
 
 const REDACTED_TEXT = '[redacted]';
 
-/**
- * Characters that can continue an address. A match must be bounded by something
- * outside this set, or by the string edge. `-` and `.` stay in the set, so
- * `not-ada@…`, `…com.evil`, and `xada@…` do not match.
- * `/ ? & =` are left out: they delimit a URL path segment or query value, and
- * an attachment URL stores the address as that whole segment.
- */
 const ADDRESS_ATOM = /[A-Za-z0-9!#$%'*+\^_`{|}~.-]/;
 
-/** Glue that would make a digit run part of a longer token. `.` `-` and URL delimiters stay boundaries. */
+/** Glue that would make a digit run part of a longer token. */
 const PHONE_GLUE = /[A-Za-z0-9!#$%'*+\^_`{|}~]/;
 
 const ID_ATOM = /[A-Za-z0-9_-]/;
@@ -38,6 +31,8 @@ type RedactSubject = {
   emails: readonly string[];
   phones: ReadonlySet<string>;
   clerk: ReadonlySet<string>;
+  /** Exact record ids already tied to the subject (registration, contact, …). */
+  ids?: readonly string[];
 };
 
 function isDigit(char: string): boolean {
@@ -106,11 +101,7 @@ function tokenRanges(value: string, needle: string, atom: RegExp): Array<[number
 
 type PhoneSpan = { start: number; end: number; digits: string };
 
-/**
- * Maximal phone spans. Separators sit only between digits, so a longer
- * number is one span and a shorter digit sequence cannot match inside it.
- * A span glued to a letter or local-part symbol is not a whole number.
- */
+/** Maximal phone spans. A shorter digit run cannot match inside a longer number. */
 function phoneSpans(value: string): PhoneSpan[] {
   const spans: PhoneSpan[] = [];
   const length = value.length;
@@ -185,10 +176,7 @@ function stringMentionsSubject(
   return ids.some((id) => id.length > 0 && tokenRanges(value, id.toLowerCase(), ID_ATOM).length > 0);
 }
 
-/**
- * Walk a JSON value. A leaf matches as a whole value or as a whole token.
- * Discovery, export, and redaction all use this so they cannot disagree.
- */
+/** Walk a JSON value. A leaf matches as a whole value or as a whole token. */
 export function valueMentionsSubject(
   value: unknown,
   emails: readonly string[],
@@ -229,10 +217,15 @@ function applyReplacements(value: string, ranges: readonly Replacement[]): strin
   return out + value.slice(cursor);
 }
 
+function isExactSubjectId(value: string, bag: RedactSubject): boolean {
+  return value.length > 0 && (bag.clerk.has(value) || (bag.ids ?? []).includes(value));
+}
+
 function replaceSubjectTokens(
   value: string,
   emails: readonly string[],
   phones: readonly string[],
+  ids: readonly string[],
   alias: string,
 ): string {
   const ranges: Replacement[] = [];
@@ -249,6 +242,11 @@ function replaceSubjectTokens(
       if (span.digits === digits) ranges.push({ start: span.start, end: span.end, text: REDACTED_TEXT });
     }
   }
+  for (const id of ids) {
+    for (const [start, end] of tokenRanges(value, id.toLowerCase(), ID_ATOM)) {
+      ranges.push({ start, end, text: REDACTED_TEXT });
+    }
+  }
   return applyReplacements(value, ranges);
 }
 
@@ -258,11 +256,15 @@ export function redactString(value: string, bag: RedactSubject): string {
     .filter((email) => normalizeSubjectEmail(email) !== alias)
     .sort(byLengthDesc);
   const phones = [...bag.phones].sort(byLengthDesc);
-  return replaceSubjectTokens(value, emails, phones, alias);
+  const ids = [...bag.clerk, ...(bag.ids ?? [])].filter((id) => id.length > 0).sort(byLengthDesc);
+  return replaceSubjectTokens(value, emails, phones, ids, alias);
 }
 
 function redactJson(value: unknown, bag: RedactSubject): unknown {
-  if (typeof value === 'string') return redactString(value, bag);
+  if (typeof value === 'string') {
+    if (isExactSubjectId(value, bag)) return REDACTED_TEXT;
+    return redactString(value, bag);
+  }
   if (typeof value === 'number' && Number.isSafeInteger(value)) {
     const digits = String(Math.abs(value));
     for (const phone of bag.phones) {
@@ -283,11 +285,23 @@ function redactJson(value: unknown, bag: RedactSubject): unknown {
   return value;
 }
 
-function redactValue(op: string, key: string, value: unknown, bag: RedactSubject): unknown {
+function redactValue(
+  op: string,
+  key: string,
+  value: unknown,
+  bag: RedactSubject,
+  row: Row,
+): unknown {
+  const actorSubject =
+    typeof row.actorId === 'string' &&
+    (isExactSubjectId(row.actorId, bag) || emailValueMatches(row.actorId, bag.emails));
   if (key === 'actorId') {
-    return typeof value === 'string' && value.length > 0 && bag.clerk.has(value)
-      ? REDACTED_TEXT
-      : value;
+    return actorSubject ? REDACTED_TEXT : value;
+  }
+  if (key === 'ip' && op === 'null') {
+    return typeof row.actorId === 'string' && row.actorId.length > 0 && !actorSubject
+      ? value
+      : null;
   }
   switch (op) {
     case 'alias':
@@ -344,7 +358,7 @@ export function nextData(
   const data: Record<string, unknown> = {};
   let changed = false;
   for (const [key, op] of Object.entries(spec.redact)) {
-    const next = redactValue(op, key, row[key], bag);
+    const next = redactValue(op, key, row[key], bag, row);
     if (same(row[key], next)) continue;
     data[key] = next;
     changed = true;
@@ -352,19 +366,16 @@ export function nextData(
   return changed ? data : null;
 }
 
-/** Placeholder for a shared-export leaf that is not this subject's. */
 export const OTHER_PERSON = '[other person]';
 
 export type ExportSubject = {
   emails: readonly string[];
   phones: readonly string[];
-  /** Exact ids already tied to the subject. Never a name. */
   ids: readonly string[];
 };
 
 const SECRET_KEY = /token|secret|key|hash|endpoint|auth|session/i;
 
-/** Context keys a shared payload may keep. Names, counts, and flags are not in this set. */
 export function sharedContextKey(key: string): boolean {
   if (key === 'type' || key === 'action' || key === 'entityType' || key === 'actorType') return true;
   if (key === 'timestamp' || key === 'date') return true;
@@ -383,15 +394,13 @@ function leafIsSubjectIdentifier(value: string, subject: ExportSubject): boolean
   });
 }
 
-/** Name columns kept only when the email beside them is this subject's. */
 const NAME_BESIDE_EMAIL: Readonly<Record<string, readonly string[]>> = {
   name: ['email'], firstName: ['email'], lastName: ['email'],
   fromName: ['fromEmail'], contactName: ['contactEmail'],
   promoterName: ['promoterEmail'], reporterName: ['reporterEmail'],
   visitorName: ['visitorEmail'], attendeeName: ['email', 'attendeeEmail'],
   incomingFirstName: ['incomingEmail'], incomingLastName: ['incomingEmail'],
-  purchaserFirstName: ['purchaserEmail'],
-  purchaserLastName: ['purchaserEmail'],
+  purchaserFirstName: ['purchaserEmail'], purchaserLastName: ['purchaserEmail'],
 };
 
 const AUTHORED_CONTENT = new Set([
@@ -473,9 +482,8 @@ function projectSharedScalar(
   return OTHER_PERSON;
 }
 
-/** Copy allowlisted columns. Shared payloads keep subject identifiers and context keys. */
 export function projectExportedRow(spec: CoverageModel, row: Row, subject: ExportSubject): Row {
-  const shared = spec.shared === true || spec.scan === true;
+  const shared = spec.shared === true;
   const out: Record<string, unknown> = {};
   for (const field of spec.exportFields) {
     if (!Object.prototype.hasOwnProperty.call(row, field)) continue;

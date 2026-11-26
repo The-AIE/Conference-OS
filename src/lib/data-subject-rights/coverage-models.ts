@@ -22,18 +22,27 @@ function model(
   redact: Readonly<Record<string, RedactOp>>,
   email?: readonly string[],
   id?: IdRef,
-  extra?: { emailList?: readonly string[]; scan?: boolean; ownershipJustification?: string },
+  extra?: {
+    emailList?: readonly string[];
+    actor?: boolean;
+    entity?: boolean;
+    config?: boolean;
+    ownershipJustification?: string;
+  },
 ): CoverageModel {
   const exportJustification = EXPORT_JUSTIFICATION[schemaModel];
   return {
     delegate,
     model: schemaModel,
-    ownership: 'owned',
+    ownership: extra?.config ? 'config' : 'owned',
     ...(email ? { email } : {}),
     ...(id ? { id } : {}),
     ...(extra?.emailList ? { emailList: extra.emailList } : {}),
-    ...(extra?.scan ? { scan: true } : {}),
-    ...(extra?.scan || SHARED_EXPORT_MODELS.has(schemaModel) ? { shared: true } : {}),
+    ...(extra?.actor ? { actor: true } : {}),
+    ...(extra?.entity ? { entity: true } : {}),
+    ...(extra?.actor || extra?.entity || SHARED_EXPORT_MODELS.has(schemaModel)
+      ? { shared: true }
+      : {}),
     ...(extra?.ownershipJustification
       ? { ownershipJustification: extra.ownershipJustification }
       : {}),
@@ -51,8 +60,15 @@ const person = {
 } as const;
 
 export const COVERAGE_MODELS: readonly CoverageModel[] = [
-  model('event', 'Event', { supportEmail: 'alias' }, ['supportEmail']),
-  model('organization', 'Organization', { contactEmail: 'alias' }, ['contactEmail']),
+  model('event', 'Event', { supportEmail: 'alias' }, ['supportEmail'], undefined, { config: true }),
+  model(
+    'organization',
+    'Organization',
+    { contactEmail: 'alias' },
+    ['contactEmail'],
+    undefined,
+    { config: true },
+  ),
   model(
     'groupOrder',
     'GroupOrder',
@@ -297,6 +313,8 @@ export const COVERAGE_MODELS: readonly CoverageModel[] = [
     'QueueRoutingRule',
     { matchValue: 'alias' },
     ['matchValue'],
+    undefined,
+    { config: true },
   ),
   model(
     'directoryProfile',
@@ -399,17 +417,17 @@ export const COVERAGE_MODELS: readonly CoverageModel[] = [
     'domainEvent',
     'DomainEvent',
     { payload: 'json', actorId: 'text' },
+    ['actorId'],
     undefined,
-    undefined,
-    { scan: true },
+    { actor: true },
   ),
   model(
     'auditLog',
     'AuditLog',
     { diff: 'json', ip: 'null', actorId: 'text' },
+    ['actorId'],
     undefined,
-    undefined,
-    { scan: true },
+    { actor: true, entity: true },
   ),
 ];
 
@@ -428,7 +446,6 @@ export const REMOVED_LINKED_MODELS = [
   'CrmContactCollision',
   'CrmNote',
   'CrmTask',
-  'GroupSeat',
   'PromoterReport',
   'Referral',
   'SupportCaseMessage',

@@ -825,6 +825,7 @@ model GroupSeat {
   updatedAt      DateTime      @updatedAt
 
   @@index([groupOrderId, claimedAt, revokedAt])
+  @@index([inviteEmail])
 }
 
 enum GroupOrderStatus {
@@ -1871,6 +1872,9 @@ model AuditLog {
   /// @pii
   ip         String?
   createdAt  DateTime  @default(now())
+
+  @@index([actorId])
+  @@index([entityId])
 }
 
 enum ActorType {
@@ -1915,6 +1919,7 @@ model DomainEvent {
   /// Postgres narrow to the event's rows (and that sort order) before
   /// evaluating the rest, instead of scanning every DomainEvent row.
   @@index([eventId, createdAt])
+  @@index([actorId])
 }
 
 model WebhookSubscription {

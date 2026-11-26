@@ -36,12 +36,15 @@ export type AnchorName =
   | 'case'
   | 'subject';
 
-export type CoverageOwnership = 'owned';
+export type CoverageOwnership = 'owned' | 'config';
 
 export type CoverageModel = {
   delegate: string;
   model: string;
-  /** The row is the subject's own record. Linked rows are not in this catalog. */
+  /**
+   * `owned` is the subject's own record. `config` is operational configuration
+   * (Event, Organization, site/install settings) and is never erased or exported.
+   */
   ownership: CoverageOwnership;
   /**
    * Required when a selector is a foreign key to another model.
@@ -54,8 +57,10 @@ export type CoverageModel = {
   /** Optional third and fourth entries are a kind column and its required value. */
   id?: ReadonlyArray<readonly [string, AnchorName, string?, string?]>;
   redact: Readonly<Record<string, RedactOp>>;
-  /** Full id-ordered scan. Used when the personal data is inside JSON. */
-  scan?: boolean;
+  /** Indexed `actorId` lookup (clerk id, mailbox, or harvested record id). */
+  actor?: boolean;
+  /** Indexed `entityId` lookup (harvested record ids). */
+  entity?: boolean;
   /**
    * Columns copied into a DSAR export. An empty list is not an allowlist.
    * Secrets, capability material, and internal foreign keys stay off it.
@@ -116,11 +121,13 @@ export const EXPORT_ALLOWLIST: Readonly<Record<string, readonly string[]>> = {
   AuditLog: ['id', 'actorType', 'action', 'entityType', 'diff', 'createdAt'],
 };
 
-/** Rows that are not a single subject's own record. Scan models are shared too. */
+/** Rows that are not a single subject's own record. Actor/entity log models are shared too. */
 export const SHARED_EXPORT_MODELS: ReadonlySet<string> = new Set([
   'BugReport',
   'SupportCase',
   'SupportCaseParticipant',
+  'DomainEvent',
+  'AuditLog',
 ]);
 
 export const EXPORT_JUSTIFICATION: Readonly<Record<string, Readonly<Record<string, string>>>> = {};
@@ -131,6 +138,7 @@ export const ERASE_DELEGATES = [
   'scholarshipApplication',
   'virtualRegistration',
   'ticketOrder',
+  'groupSeat',
   'cfpSubmission',
   'speakerComm',
   'volunteerProfile',
@@ -143,6 +151,7 @@ export const ERASE_MODELS = [
   'ScholarshipApplication',
   'VirtualRegistration',
   'TicketOrder',
+  'GroupSeat',
   'CfpSubmission',
   'SpeakerComm',
   'VolunteerProfile',
@@ -160,14 +169,16 @@ export const KNOWN_LIMITS = [
   'EventTestimonial stores a public author name and quote but no email, Clerk id, or registration id. Matching on the name alone would redact a different person, so the model is exempt.',
   'A name is not an identifier. Discovery and erasure do not select a row from a name, and erasure does not replace a name inside free text or JSON. A shared-payload export keeps a leaf only when the exact matcher attributes it to the subject or the key is an allowlisted context key (type, action, entity type, timestamps). Every other leaf — string, number, boolean, or null — is replaced with a placeholder. Names are not recognised. A name column on a row already tied to the subject by email, phone, Clerk id, or record id is still cleared on erasure. Name-only mentions are tracked in https://github.com/The-AIE/Conference-OS/issues/421.',
   'SupportCaseParticipant is matched by the participant email only. Another person on the same support case is not exported or erased unless that person\'s own email, phone, Clerk id, or record id matches.',
-  'Linked and multi-person rows are not erased or exported. That includes AttendeeMessage, Broadcast, CfpReviewRecusal, CfpScore, CfpSubmissionNote, CrmActivity, CrmContactCollision, CrmNote, CrmTask, GroupSeat, PromoterReport, Referral, SupportCaseMessage, SupportCaseNote, SupportMessage, and UnroutedInboundEmail. Each is a linked/multi-person row — #421. A coverage entry may select through a foreign key only when it is marked owned and the justification names why that key is the subject\'s own record.',
-  'DomainEvent and AuditLog stay covered. A row matches when its actor is the subject by an exact identifier, or when a scanned payload mentions the subject. Export of those payloads keeps subject identifiers and context keys only. Erasure replaces only the subject\'s identifiers and leaves every other leaf. A failed or repeating read aborts the erasure. The scan is not capped into a silent success, and it is unbounded in cost.',
+  'Linked and multi-person rows are not erased or exported. That includes AttendeeMessage, Broadcast, CfpReviewRecusal, CfpScore, CfpSubmissionNote, CrmActivity, CrmContactCollision, CrmNote, CrmTask, PromoterReport, Referral, SupportCaseMessage, SupportCaseNote, SupportMessage, and UnroutedInboundEmail. Each is a linked/multi-person row — #421. A coverage entry may select through a foreign key only when it is marked owned and the justification names why that key is the subject\'s own record.',
+  'Configuration is never subject data. Event, Organization, QueueRoutingRule, and site/install settings are catalogued CONFIG and are excluded from erase and export. Erasing an address that is Event.supportEmail or Organization.contactEmail leaves that operational column unchanged. Event.earlyAccessEmails is the same class of install configuration.',
+  'Discovery is read-only and uses indexed lookups only (email, phone, Clerk id, and the subject\'s own record ids). It does not scan DomainEvent.payload or AuditLog.diff. DomainEvent is selected by indexed actorId. AuditLog is selected by indexed actorId or entityId. A log whose actor and entity are not the subject is left even when the JSON names the subject; payload JSON is unindexed. Erasure of a selected payload replaces the subject\'s emails, phones, Clerk ids, and record ids as whole values.',
+  'Writes run as one short default-isolation transaction per model. A failure marks the request FAILED with that model name. Earlier models stay written. A re-run is idempotent and resumes the remaining models.',
   'Scalar-list email columns are matched with Prisma has against the normalized lookup values. A list entry that differs only by case and is the row\'s only identifier is not selected.',
   'Rows that store only a Clerk id and no email, name, phone, or free-text column (KarmaLedgerEntry) are not rewritten. Referral is a linked/multi-person row — #421 and is exempt.',
   'Volunteer waiver acceptance still refuses erasure until manual review. That evidence is not anonymized by this path.',
   'Ledger rows completed before the keyed hash still hold plaintext until the next export or erasure for that same address rewrites them.',
   'DirectoryConnectToken is an opaque capability. Erasure deactivates it and replaces the token. The schema name detector does not see it; the coverage list and its behavior test do. registrationId is the subject\'s own Registration.',
-  'JSON scans replace a phone number only when the harvested phone is at least 5 characters and the leaf is the subject\'s identifier. Other numbers, booleans, and nulls in a shared payload are left in place on erasure. Phone columns on an owned row are still cleared.',
+  'JSON redaction replaces a phone number only when the harvested phone is at least 5 characters and the leaf is the subject\'s identifier. Other numbers, booleans, and nulls in a shared payload are left in place on erasure. Phone columns on an owned row are still cleared.',
 ] as const;
 
 function linkedRow(because: string): string {
@@ -203,9 +214,6 @@ export const PII_EXEMPTIONS: Readonly<Record<string, string>> = {
   ),
   CrmTask: linkedRow(
     'A task is reached through another record\'s id and may describe someone else, so erasure and export leave the row unchanged.',
-  ),
-  GroupSeat: linkedRow(
-    'A seat is reached through a group order or another registration and can name an invitee who is not the purchaser, so erasure and export leave it unchanged.',
   ),
   PromoterReport: linkedRow(
     'A promoter report payload can list many people, so erasure and export leave the row unchanged.',

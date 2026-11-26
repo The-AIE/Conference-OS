@@ -195,6 +195,7 @@ export async function exportDataSubject(
       scholarshipApplications,
       virtualRegistrations,
       ticketOrders,
+      groupSeats,
       cfpSubmissions,
       speakerComms,
       volunteerProfiles,
@@ -227,6 +228,18 @@ export async function exportDataSubject(
               billingEmail: { equals: email, mode: 'insensitive' as const },
             },
           ]),
+        },
+      }),
+      db.groupSeat.findMany({
+        where: {
+          OR: [
+            ...emails.map((email) => ({
+              inviteEmail: { equals: email, mode: 'insensitive' as const },
+            })),
+            ...(registrations.length
+              ? [{ registrationId: { in: registrations.map((r) => r.id) } }]
+              : []),
+          ],
         },
       }),
       db.cfpSubmission.findMany({
@@ -295,7 +308,6 @@ export async function exportDataSubject(
       )
     );
 
-    const groupSeats: unknown[] = [];
     const bundle: DataSubjectExportBundle = {
       exportedAt: new Date().toISOString(),
       subjectEmail,
@@ -358,6 +370,7 @@ export async function exportDataSubject(
         scholarshipApplications.length === 0 &&
         virtualRegistrations.length === 0 &&
         ticketOrders.length === 0 &&
+        groupSeats.length === 0 &&
         scopedCfp.length === 0 &&
         scopedVolunteerProfiles.length === 0 &&
         scopedVolunteerGrants.length === 0 &&

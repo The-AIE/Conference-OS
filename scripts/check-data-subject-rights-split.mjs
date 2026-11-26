@@ -12,12 +12,12 @@
  * declaration. A parse error, a git failure, an empty before file, or an
  * unreadable after directory fails. Those states are not a match.
  *
- * The live tree is not byte-matched to the pre-split file. Erasure coverage
- * (#409) changes those bodies, so a comparison with that blob is NOT OK.
- * The fixture tests still prove a one-character body change is reported.
- * The live test pins a sha256 of each module's parsed declarations and
- * re-exports. A later body change fails that pin. The PII inventory test
- * is the coverage gate.
+ * Declaration bodies are not byte-matched to the pre-split file: erasure
+ * coverage (#409) replaced unsalted hashing and added coverage modules.
+ * The live test compares the pre-split public export names to the live
+ * barrel. Dropping a historical export fails. Fixture tests still prove a
+ * one-character body change is reported. The PII inventory test is the
+ * coverage gate.
  *
  * New import statements and `export { ... } from '...'` re-exports are allowed.
  * A local `export { Name }` is allowed only when Name is declared in that same
