@@ -85,7 +85,6 @@ export const KNOWN_LIMITS = [
   'Clerk accounts and copies held by Stripe, Beehiiv, Resend, or any other processor outside this database are not erased.',
   'EventTestimonial stores a public author name and quote but no email, Clerk id, or registration id. Matching on the name alone would redact a different person, so the model is exempt.',
   'A scanned JSON value that contains only a name, with no subject email, phone, or stored id, is not selected. A shared name would erase a different person.',
-  'A scanned JSON row that holds only a phone or id learned from a model read after that scan is not selected. The follow-up reloads matches until the id and phone sets stop growing, then writes. A name learned from a CRM contact does not pull a Broadcast scanned earlier back in.',
   'DomainEvent and AuditLog are scanned in id order until a short page. A failed or repeating read aborts the erasure. The scan is not capped into a silent success, and it is unbounded in cost.',
   'Scalar-list email columns are matched with Prisma has against the normalized lookup values. A list entry that differs only by case and is the row\'s only identifier is not selected.',
   'Rows that store only a Clerk id and no email, name, phone, or free-text column (Referral, KarmaLedgerEntry) are not rewritten.',

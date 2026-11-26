@@ -4,10 +4,8 @@
  */
 
 import {
-  anonymizeEmail,
-  freshErasedCapability,
   isAnonymizedEmail,
-  isErasedCapability,
+  isValidSubjectEmail,
   normalizeSubjectEmail,
   subjectEmailLookupValues,
 } from './alias';
@@ -16,10 +14,10 @@ import {
   type CoverageModel,
 } from './coverage-models';
 import type { AnchorName } from './inventory';
+import { NAME_PAIRS, nextData } from './redact';
 import { REDACTED_NAME } from './subject';
 
 const PAGE = 100;
-const REDACTED_TEXT = '[redacted]';
 
 export type CoverageContext = {
   subjectEmail: string;
@@ -56,12 +54,12 @@ const ANCHORS: readonly AnchorName[] = [
   'subject',
 ];
 
-const NAME_PAIRS = [
-  ['firstName', 'lastName'],
-  ['purchaserFirstName', 'purchaserLastName'],
-  ['incomingFirstName', 'incomingLastName'],
-  ['existingFirstName', 'existingLastName'],
-] as const;
+type CoverageOptions = {
+  /** Catalog to walk. Defaults to COVERAGE_MODELS. Discovery does not depend on its order. */
+  models?: readonly CoverageModel[];
+  /** Growing passes allowed before the request fails closed. */
+  passCap?: number;
+};
 
 function usableName(value: string): boolean {
   const name = value.trim();
@@ -153,38 +151,62 @@ function requireDelegate(db: object, name: string, write: boolean): Delegate {
   };
 }
 
-function preflight(db: object, write: boolean) {
-  return COVERAGE_MODELS.map((spec) => ({
+function preflight(db: object, write: boolean, models: readonly CoverageModel[]) {
+  return models.map((spec) => ({
     spec,
     del: requireDelegate(db, spec.delegate, write),
   }));
 }
 
-function remember(bag: Bag, spec: CoverageModel, row: Row): void {
+function take(set: Set<string>, value: string): boolean {
+  if (value.length === 0 || set.has(value)) return false;
+  set.add(value);
+  return true;
+}
+
+function addMailbox(bag: Bag, value: unknown): boolean {
+  if (typeof value !== 'string') return false;
+  const email = normalizeSubjectEmail(value);
+  if (isAnonymizedEmail(email) || !isValidSubjectEmail(email)) return false;
+  if (bag.emails.some((item) => normalizeSubjectEmail(item) === email)) return false;
+  bag.emails.push(email);
+  return true;
+}
+
+function remember(bag: Bag, spec: CoverageModel, row: Row): boolean {
+  let grew = false;
   if (spec.delegate === 'crmContact') {
-    bag.contact.add(row.id);
-    bag.subject.add(row.id);
+    if (take(bag.contact, row.id)) grew = true;
+    if (take(bag.subject, row.id)) grew = true;
   }
-  if (spec.delegate === 'supportChat') bag.chat.add(row.id);
-  if (spec.delegate === 'supportCase') bag.case.add(row.id);
-  if (typeof row.registrationId === 'string' && row.registrationId.length > 0) {
-    bag.registration.add(row.registrationId);
+  if (spec.delegate === 'supportChat' && take(bag.chat, row.id)) grew = true;
+  if (spec.delegate === 'supportCase' && take(bag.case, row.id)) grew = true;
+  if (typeof row.registrationId === 'string' && take(bag.registration, row.registrationId)) {
+    grew = true;
   }
-  if (typeof row.clerkUserId === 'string' && row.clerkUserId.length > 0) {
-    bag.clerk.add(row.clerkUserId);
-  }
+  if (typeof row.clerkUserId === 'string' && take(bag.clerk, row.clerkUserId)) grew = true;
   for (const [left, right] of NAME_PAIRS) {
     if (typeof row[left] === 'string' && typeof row[right] === 'string') {
       const full = `${row[left]} ${row[right]}`;
-      if (usableName(full)) bag.names.add(full);
+      if (usableName(full) && take(bag.names, full)) grew = true;
     }
   }
   for (const key of ['name', 'contactName', 'attendeeName', 'visitorName']) {
-    if (typeof row[key] === 'string' && usableName(row[key])) bag.names.add(row[key]);
+    if (typeof row[key] === 'string' && usableName(row[key]) && take(bag.names, row[key])) {
+      grew = true;
+    }
   }
   for (const key of ['phone', 'contactPhone', 'incomingPhone']) {
-    if (typeof row[key] === 'string' && row[key].trim().length >= 5) bag.phones.add(row[key]);
+    if (typeof row[key] === 'string' && row[key].trim().length >= 5 && take(bag.phones, row[key])) {
+      grew = true;
+    }
   }
+  // aliasAny is the subject's mailbox even when it is not the request address.
+  // A plain alias column can name a different person and must not join the set.
+  for (const [key, op] of Object.entries(spec.redact)) {
+    if (op === 'aliasAny' && addMailbox(bag, row[key])) grew = true;
+  }
+  return grew;
 }
 
 function emailHit(value: unknown, emails: readonly string[]): boolean {
@@ -218,122 +240,6 @@ function rowMatches(spec: CoverageModel, row: Row, bag: Bag): boolean {
     }
   }
   return typeof row.actorId === 'string' && bag.clerk.has(row.actorId);
-}
-
-function escapeRegExp(value: string): string {
-  return value.replace(/[.*+?^${}()|[\]\\]/g, '\\$&');
-}
-
-function redactString(value: string, bag: Bag): string {
-  const alias = anonymizeEmail(bag.subjectEmail);
-  let out = value;
-  for (const email of bag.emails) {
-    if (normalizeSubjectEmail(email) === alias) continue;
-    out = out.replace(new RegExp(escapeRegExp(email), 'gi'), alias);
-  }
-  for (const phone of bag.phones) out = out.split(phone).join(REDACTED_TEXT);
-  for (const name of bag.names) {
-    const pattern = name.trim().split(/\s+/).map(escapeRegExp).join('[\\s._-]+');
-    if (pattern.length === 0) continue;
-    out = out.replace(new RegExp(pattern, 'gi'), REDACTED_NAME);
-  }
-  return out;
-}
-
-function redactStructuredNames(out: Record<string, unknown>, bag: Bag): void {
-  for (const [left, right] of NAME_PAIRS) {
-    if (typeof out[left] !== 'string' || typeof out[right] !== 'string') continue;
-    const full = `${out[left]} ${out[right]}`.trim().toLowerCase();
-    const hit = [...bag.names].some((name) => name.toLowerCase() === full);
-    if (!hit) continue;
-    out[left] = REDACTED_NAME;
-    out[right] = REDACTED_NAME;
-  }
-}
-
-function redactJson(value: unknown, bag: Bag): unknown {
-  if (typeof value === 'string') return redactString(value, bag);
-  if (Array.isArray(value)) return value.map((item) => redactJson(item, bag));
-  if (value && typeof value === 'object') {
-    const out: Record<string, unknown> = {};
-    for (const [key, item] of Object.entries(value as Record<string, unknown>)) {
-      out[key] = redactJson(item, bag);
-    }
-    redactStructuredNames(out, bag);
-    return out;
-  }
-  return value;
-}
-
-function redactValue(
-  op: string,
-  key: string,
-  value: unknown,
-  _row: Row,
-  bag: Bag,
-): unknown {
-  if (key === 'actorId') {
-    return typeof value === 'string' && value.length > 0 && bag.clerk.has(value)
-      ? REDACTED_TEXT
-      : value;
-  }
-  switch (op) {
-    case 'alias':
-    case 'aliasAny':
-      if (typeof value !== 'string' || value.length === 0) return value;
-      if (isAnonymizedEmail(value)) return normalizeSubjectEmail(value);
-      if (op === 'aliasAny') return anonymizeEmail(bag.subjectEmail);
-      return emailHit(value, bag.emails) ? anonymizeEmail(bag.subjectEmail) : value;
-    case 'name':
-      return typeof value === 'string' && value.length > 0 ? REDACTED_NAME : value;
-    case 'text':
-      return typeof value === 'string' && value.length > 0 ? REDACTED_TEXT : value;
-    case 'null':
-      return null;
-    case 'empty':
-      return [];
-    case 'emails':
-      if (typeof value === 'string') {
-        if (isAnonymizedEmail(value)) return normalizeSubjectEmail(value);
-        return emailHit(value, bag.emails) ? anonymizeEmail(bag.subjectEmail) : value;
-      }
-      if (!Array.isArray(value)) return value;
-      return value.map((item) => {
-        if (typeof item !== 'string') return item;
-        if (isAnonymizedEmail(item)) return normalizeSubjectEmail(item);
-        return emailHit(item, bag.emails) ? anonymizeEmail(bag.subjectEmail) : item;
-      });
-    case 'token':
-      return typeof value === 'string' && isErasedCapability(value)
-        ? value
-        : freshErasedCapability();
-    case 'off':
-      return false;
-    case 'json':
-      return redactJson(value, bag);
-    default:
-      throw new Error(`unknown redact op ${op} on ${key}`);
-  }
-}
-
-function same(left: unknown, right: unknown): boolean {
-  if (Object.is(left, right)) return true;
-  if (left && right && typeof left === 'object' && typeof right === 'object') {
-    return JSON.stringify(left) === JSON.stringify(right);
-  }
-  return false;
-}
-
-function nextData(spec: CoverageModel, row: Row, bag: Bag): Record<string, unknown> | null {
-  const data: Record<string, unknown> = {};
-  let changed = false;
-  for (const [key, op] of Object.entries(spec.redact)) {
-    const next = redactValue(op, key, row[key], row, bag);
-    if (same(row[key], next)) continue;
-    data[key] = next;
-    changed = true;
-  }
-  return changed ? data : null;
 }
 
 async function readAll(
@@ -450,16 +356,57 @@ async function writeRows(
   return updated;
 }
 
+function modelsOf(options: CoverageOptions | undefined): readonly CoverageModel[] {
+  return options?.models ?? COVERAGE_MODELS;
+}
+
+function passLimit(models: readonly CoverageModel[], requested: number | undefined): number {
+  if (requested === undefined) return models.length + 1;
+  if (!Number.isInteger(requested) || requested < 1) {
+    throw new Error(
+      'coverage discovery pass cap is not a positive integer; refusing to export or erase',
+    );
+  }
+  return requested;
+}
+
+/**
+ * Read every model until a full pass adds no identifier. Order does not
+ * change the set. A pass that still grows on the last allowed iteration
+ * fails the request. This function does not write.
+ */
+async function discover(
+  ready: ReturnType<typeof preflight>,
+  bag: Bag,
+  passCap: number,
+): Promise<void> {
+  for (let pass = 1; pass <= passCap; pass += 1) {
+    let grew = false;
+    for (const { spec, del } of ready) {
+      const rows = await load(del, spec, bag);
+      for (const row of rows) {
+        if (remember(bag, spec, row)) grew = true;
+      }
+    }
+    if (!grew) return;
+  }
+  throw new Error(
+    `coverage discovery did not finish within ${passCap} passes; refusing to export or erase`,
+  );
+}
+
 export async function eraseSubjectCoverage(
   db: object,
   ctx: CoverageContext,
+  options?: CoverageOptions,
 ): Promise<number> {
-  const ready = preflight(db, true);
+  const models = modelsOf(options);
+  const ready = preflight(db, true, models);
   const bag = bagFrom(ctx);
+  await discover(ready, bag, passLimit(models, options?.passCap));
   let updated = 0;
   for (const { spec, del } of ready) {
     const rows = await load(del, spec, bag);
-    for (const row of rows) remember(bag, spec, row);
     updated += await writeRows(del, spec, rows, bag);
   }
   return updated;
@@ -468,13 +415,15 @@ export async function eraseSubjectCoverage(
 export async function exportSubjectCoverage(
   db: object,
   ctx: CoverageContext,
+  options?: CoverageOptions,
 ): Promise<Record<string, Row[]>> {
-  const ready = preflight(db, false);
+  const models = modelsOf(options);
+  const ready = preflight(db, false, models);
   const bag = bagFrom(ctx);
+  await discover(ready, bag, passLimit(models, options?.passCap));
   const out: Record<string, Row[]> = {};
   for (const { spec, del } of ready) {
     const rows = await load(del, spec, bag);
-    for (const row of rows) remember(bag, spec, row);
     if (rows.length > 0) out[spec.model] = rows;
   }
   return out;

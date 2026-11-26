@@ -247,11 +247,12 @@ const SPLIT_BASE_SHA = "9b00d21f8ccb1622334d1146b2f8059b45c7f120";
 const DECLARATION_FINGERPRINTS = {
   "alias.ts": "15330e72115fbd675580125c0d352f095e8a4f5deadc2d24eaf25817a49dfbad",
   "coverage-models.ts": "691ad954d91ca621176439a030f3c34cfb217215e657dd8f9c9195f2e4b49a3c",
-  "coverage.ts": "ef594afd71f3a30f69c9d9b40d1231e8c51d332fc5acd0ba2718c59a317f1bd3",
+  "coverage.ts": "43fef740be8f9e1e4236607aab4d5c2f8e96dd3c651e1ef14718f1e0496fdd66",
   "erase.ts": "e8d0272c8e666f26ccc3e30fef7c8ba5f37f0ba91af3968521aa8430640295f8",
   "export.ts": "15a13b02095a37c1aacbaad28bdd40094c77bac4849e35736ff0629d57e5e323",
   "index.ts": "a84c67317b84df8d67206c736d1ba77af58724ae5a03a04efb4b7023a3ce108d",
-  "inventory.ts": "5b4eca0e8298b05e8f3374ad8f63eddfff25b8e7c4341a744a9fb121532f4c60",
+  "inventory.ts": "2cf5920b28e6bab0cb5e68265a4404fd646c5baf0f80b6a979d8432bdbb94765",
+  "redact.ts": "85fad0424791792456eac3c501d0efb139bb6063fa21559d1ee4ac22e531c0a3",
   "subject.ts": "60bb37c11e3df1fa5ac02a599c0d5f3eb06a0f148ca9c5804c6165ddfc8e4974",
   "volunteers.ts": "316b2c66e4cd369d29432e97b0fd9bd04a19008ea04285eebc78c0b8926a0a9f",
 };

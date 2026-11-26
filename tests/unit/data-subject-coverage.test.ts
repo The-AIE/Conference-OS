@@ -718,3 +718,255 @@ describe('subject coverage engine', () => {
     );
   });
 });
+
+const LATER_PHONE = '+15557654321';
+const PREVIOUS_MAILBOX = 'previous@example.com';
+const SUPERSTRING_MAILBOX = 'old-ada@example.com';
+const NEIGHBOR_MAILBOX = 'not-ada@example.com';
+
+type CoverageRun = {
+  models?: readonly CoverageModel[];
+  passCap?: number;
+};
+
+function runOptions(options?: CoverageRun): CoverageRun | undefined {
+  return options;
+}
+
+function laterPhoneSeed(): Record<string, Row[]> {
+  return {
+    broadcast: [
+      {
+        id: 'broadcast_phone',
+        audience: null,
+        body: { note: LATER_PHONE },
+        smsBody: null,
+      },
+      {
+        id: 'broadcast_other',
+        audience: null,
+        body: { note: '+15550000000' },
+        smsBody: null,
+      },
+    ],
+    crmContact: [
+      {
+        id: 'crm_later_phone',
+        email: ADA,
+        firstName: 'Ada',
+        lastName: 'Lovelace',
+        phone: LATER_PHONE,
+        tags: [],
+        roleHints: [],
+      },
+    ],
+  };
+}
+
+function consentEventSeed(): Record<string, Row[]> {
+  return {
+    attendeeConsent: [
+      {
+        id: 'con_previous',
+        attendeeEmail: PREVIOUS_MAILBOX,
+        clerkUserId: ANCHOR.clerk!,
+        sourceIp: '9.9.9.9',
+      },
+    ],
+    domainEvent: [
+      {
+        id: 'evt_previous',
+        payload: { note: `mailbox ${PREVIOUS_MAILBOX}` },
+        actorId: 'staff_actor',
+      },
+      {
+        id: 'evt_grace',
+        payload: { note: `mailbox ${GRACE}` },
+        actorId: 'staff_actor',
+      },
+    ],
+  };
+}
+
+function noInitialPhone(): CoverageContext {
+  return { ...CTX, phones: [] };
+}
+
+function catalogIndex(delegate: string): number {
+  const index = COVERAGE_MODELS.findIndex((spec) => spec.delegate === delegate);
+  if (index < 0) throw new Error(`catalog is missing ${delegate}`);
+  return index;
+}
+
+function shuffleCatalog(seed: number): CoverageModel[] {
+  const order = [...COVERAGE_MODELS];
+  let state = seed >>> 0;
+  for (let index = order.length - 1; index > 0; index -= 1) {
+    state = (Math.imul(state, 1664525) + 1013904223) >>> 0;
+    const swap = state % (index + 1);
+    const current = order[index]!;
+    order[index] = order[swap]!;
+    order[swap] = current;
+  }
+  return order;
+}
+
+function reversedDependencyOrder(): CoverageModel[] {
+  for (let seed = 1; seed < 5000; seed += 1) {
+    const order = shuffleCatalog(seed);
+    const broadcast = order.findIndex((spec) => spec.delegate === 'broadcast');
+    const contact = order.findIndex((spec) => spec.delegate === 'crmContact');
+    const event = order.findIndex((spec) => spec.delegate === 'domainEvent');
+    const consent = order.findIndex((spec) => spec.delegate === 'attendeeConsent');
+    if (broadcast > contact && event < consent) return order;
+  }
+  throw new Error('no shuffled catalog put the dependent models first');
+}
+
+describe('identifier discovery is a fixed point before export or erasure', () => {
+  it('exports and erases a broadcast that holds only a phone learned from a later contact', async () => {
+    expect(catalogIndex('broadcast')).toBeLessThan(catalogIndex('crmContact'));
+    const ctx = noInitialPhone();
+    const { db, tables } = dbFor(laterPhoneSeed());
+    const exported = await exportSubjectCoverage(db, ctx, runOptions());
+    const ids = (exported.Broadcast ?? []).map((row) => row.id);
+    expect(ids).toContain('broadcast_phone');
+    expect(ids).not.toContain('broadcast_other');
+    await eraseSubjectCoverage(db, ctx, runOptions());
+    const phoneBody = JSON.stringify(
+      tables.get('broadcast')?.find((row) => row.id === 'broadcast_phone')?.body,
+    );
+    expect(phoneBody).not.toContain(LATER_PHONE);
+    expect(phoneBody).toContain('[redacted]');
+    expect(
+      JSON.stringify(tables.get('broadcast')?.find((row) => row.id === 'broadcast_other')?.body),
+    ).toContain('+15550000000');
+    expect(tables.get('crmContact')?.[0]?.phone).toBeNull();
+  });
+
+  it('redacts a domain event that holds only an older consent address', async () => {
+    const { db, tables } = dbFor(consentEventSeed());
+    const exported = await exportSubjectCoverage(db, CTX, runOptions());
+    const ids = (exported.DomainEvent ?? []).map((row) => row.id);
+    expect(ids).toContain('evt_previous');
+    expect(ids).not.toContain('evt_grace');
+    await eraseSubjectCoverage(db, CTX, runOptions());
+    const note = JSON.stringify(
+      tables.get('domainEvent')?.find((row) => row.id === 'evt_previous')?.payload,
+    );
+    expect(note).not.toContain(PREVIOUS_MAILBOX);
+    expect(note).toContain(anonymizeEmail(ADA));
+    expect(
+      JSON.stringify(tables.get('domainEvent')?.find((row) => row.id === 'evt_grace')?.payload),
+    ).toContain(GRACE);
+  });
+
+  it('replaces a superstring address in full and leaves a longer neighbor address', async () => {
+    const { db, tables } = dbFor({
+      attendeeConsent: [
+        {
+          id: 'con_super',
+          attendeeEmail: SUPERSTRING_MAILBOX,
+          clerkUserId: ANCHOR.clerk!,
+          sourceIp: null,
+        },
+      ],
+      domainEvent: [
+        {
+          id: 'evt_super',
+          payload: {
+            note: `from ${SUPERSTRING_MAILBOX} and ${ADA} but not ${NEIGHBOR_MAILBOX}`,
+          },
+          actorId: null,
+        },
+      ],
+    });
+    await eraseSubjectCoverage(db, CTX, runOptions());
+    const payload = tables.get('domainEvent')?.find((row) => row.id === 'evt_super')?.payload as {
+      note?: string;
+    };
+    const alias = anonymizeEmail(ADA);
+    expect(payload.note).toBe(`from ${alias} and ${alias} but not ${NEIGHBOR_MAILBOX}`);
+  });
+
+  it('matches export and erasure when the catalog order is shuffled', async () => {
+    const ctx = noInitialPhone();
+    const shuffled = reversedDependencyOrder();
+    expect(shuffled.map((spec) => spec.delegate).join('\n')).not.toBe(
+      COVERAGE_MODELS.map((spec) => spec.delegate).join('\n'),
+    );
+
+    async function snapshot(models: readonly CoverageModel[]) {
+      const { db, tables } = dbFor({
+        ...laterPhoneSeed(),
+        ...consentEventSeed(),
+      });
+      (db.event as { findMany: () => Promise<unknown> }).findMany = async () => {
+        throw new Error('event is outside this catalog run');
+      };
+      const needed = models.filter((spec) =>
+        ['broadcast', 'crmContact', 'attendeeConsent', 'domainEvent'].includes(spec.delegate),
+      );
+      const exported = await exportSubjectCoverage(db, ctx, { models: needed });
+      await eraseSubjectCoverage(db, ctx, { models: needed });
+      return {
+        broadcasts: (exported.Broadcast ?? []).map((row) => row.id).sort(),
+        events: (exported.DomainEvent ?? []).map((row) => row.id).sort(),
+        phoneNote: JSON.stringify(
+          tables.get('broadcast')?.find((row) => row.id === 'broadcast_phone')?.body,
+        ),
+        otherNote: JSON.stringify(
+          tables.get('broadcast')?.find((row) => row.id === 'broadcast_other')?.body,
+        ),
+        previousNote: JSON.stringify(
+          tables.get('domainEvent')?.find((row) => row.id === 'evt_previous')?.payload,
+        ),
+        graceNote: JSON.stringify(
+          tables.get('domainEvent')?.find((row) => row.id === 'evt_grace')?.payload,
+        ),
+        phone: tables.get('crmContact')?.[0]?.phone,
+        consent: tables.get('attendeeConsent')?.[0]?.attendeeEmail,
+      };
+    }
+
+    const forward = [...COVERAGE_MODELS];
+    const natural = await snapshot(forward);
+    const mixed = await snapshot(shuffled);
+    expect(mixed).toEqual(natural);
+    expect(natural.broadcasts).toContain('broadcast_phone');
+    expect(natural.events).toEqual(['evt_previous']);
+    expect(natural.phoneNote).not.toContain(LATER_PHONE);
+    expect(natural.previousNote).not.toContain(PREVIOUS_MAILBOX);
+    expect(natural.previousNote).toContain(anonymizeEmail(ADA));
+    expect(natural.graceNote).toContain(GRACE);
+    expect(natural.otherNote).toContain('+15550000000');
+    expect(natural.phone).toBeNull();
+    expect(natural.consent).toBe(anonymizeEmail(ADA));
+  });
+
+  it('fails closed when identifier discovery exceeds the pass cap', async () => {
+    const ctx = noInitialPhone();
+    const { db, tables } = dbFor(laterPhoneSeed());
+    let writes = 0;
+    for (const name of Object.keys(db)) {
+      const delegate = db[name] as {
+        updateMany?: (args: { where: { id: { in: string[] } }; data: Row }) => Promise<{ count: number }>;
+      };
+      if (typeof delegate.updateMany !== 'function') continue;
+      const updateMany = delegate.updateMany.bind(delegate);
+      delegate.updateMany = async (args) => {
+        writes += 1;
+        return updateMany(args);
+      };
+    }
+    await expect(eraseSubjectCoverage(db, ctx, { passCap: 1 })).rejects.toThrow(
+      /did not finish within 1 passes/,
+    );
+    expect(writes).toBe(0);
+    expect(JSON.stringify(tables.get('broadcast')?.[0]?.body)).toContain(LATER_PHONE);
+    expect(tables.get('crmContact')?.[0]?.phone).toBe(LATER_PHONE);
+    await expect(exportSubjectCoverage(db, ctx, { passCap: 1 })).rejects.toThrow(
+      /refusing to export or erase/,
+    );
+  });
+});
