@@ -318,10 +318,12 @@ export const COVERAGE_MODELS: readonly CoverageModel[] = [
     undefined,
     [['authorClerkId', 'clerk']],
   ),
+  // Shared inbound. Alias only the subject's mailbox. The subject line and
+  // raw payload stay, so the other party does not lose that content.
   model(
     'unroutedInboundEmail',
     'UnroutedInboundEmail',
-    { fromEmail: 'alias', toEmail: 'alias', subject: 'text', rawPayload: 'json' },
+    { fromEmail: 'alias', toEmail: 'alias' },
     ['fromEmail', 'toEmail'],
   ),
   model(
@@ -401,13 +403,17 @@ export const COVERAGE_MODELS: readonly CoverageModel[] = [
     undefined,
     [['registrationId', 'registration']],
   ),
-  // Author registration only. toRegistrationId would clear a message the other person wrote (#421).
+  // One shared row. Erasure does not clear the body. Both registration ids
+  // select the row. Those ids are required foreign keys and are not rewritten.
   model(
     'attendeeMessage',
     'AttendeeMessage',
-    { body: 'text' },
+    {},
     undefined,
-    [['fromRegistrationId', 'registration']],
+    [
+      ['fromRegistrationId', 'registration'],
+      ['toRegistrationId', 'registration'],
+    ],
   ),
   model(
     'userProfile',

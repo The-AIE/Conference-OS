@@ -343,153 +343,151 @@ export function nextData(
   return changed ? data : null;
 }
 
-/** Another person's email, phone, or nested name on a shared export. */
+/** Placeholder for a shared-export leaf that is not this subject's. */
 export const OTHER_PERSON = '[other person]';
 
 export type ExportSubject = {
   emails: readonly string[];
   phones: readonly string[];
-  /** Own display names. Export projection only; never a selector. */
-  names: readonly string[];
+  /** Exact ids already tied to the subject. Never a name. */
+  ids: readonly string[];
 };
 
-const PERSON_KEYS = new Set(
-  'name firstName lastName contactName attendeeName visitorName fromName promoterName authorName purchaserFirstName purchaserLastName incomingFirstName incomingLastName existingFirstName existingLastName'.split(
-    ' ',
-  ),
-);
-
 const SECRET_KEY = /token|secret|key|hash|endpoint|auth|session/i;
-const EMAIL_SOURCE =
-  "[A-Za-z0-9.!#$%&'*+/=?^_`{|}~-]+@[A-Za-z0-9](?:[A-Za-z0-9-]{0,61}[A-Za-z0-9])?(?:\\.[A-Za-z0-9](?:[A-Za-z0-9-]{0,61}[A-Za-z0-9])?)+";
 
-function replaceOtherEmails(value: string, emails: readonly string[]): string {
-  return value.replace(new RegExp(EMAIL_SOURCE, 'g'), (found) => {
-    const normalized = normalizeSubjectEmail(found);
-    return emails.some((email) => normalizeSubjectEmail(email) === normalized) ? found : OTHER_PERSON;
+/** Context keys a shared payload may keep. `name` is dropped: it is often a person. */
+export function sharedContextKey(key: string): boolean {
+  if (key === 'type' || key === 'action' || key === 'kind' || key === 'status' || key === 'channel') {
+    return true;
+  }
+  if (key === 'actorType' || key === 'entityType' || key === 'timestamp' || key === 'date') return true;
+  return /At$/.test(key) || /Date$/.test(key);
+}
+
+function leafIsSubjectIdentifier(value: string, subject: ExportSubject): boolean {
+  if (emailValueMatches(value, subject.emails)) return true;
+  if (subject.ids.some((id) => id.length > 0 && id === value)) return true;
+  const spans = phoneSpans(value);
+  const span = spans.length === 1 ? spans[0] : undefined;
+  if (!span || span.start !== 0 || span.end !== value.length) return false;
+  return subject.phones.some((phone) => {
+    const digits = phoneDigits(phone);
+    return digits.length > 0 && span.digits === digits;
   });
 }
 
-function replaceOtherPhones(value: string, phones: readonly string[]): string {
-  const subjectDigits = new Set<string>();
-  for (const phone of phones) {
-    const digits = phoneDigits(phone);
-    if (digits.length > 0) subjectDigits.add(digits);
-  }
-  const ranges: Replacement[] = [];
-  for (const span of phoneSpans(value)) {
-    const slice = value.slice(span.start, span.end);
-    if (/^\d{4}-\d{2}-\d{2}/.test(slice)) continue;
-    if (span.digits.length < 7 || subjectDigits.has(span.digits)) continue;
-    ranges.push({ start: span.start, end: span.end, text: OTHER_PERSON });
-  }
-  return applyReplacements(value, ranges);
-}
+/** Name columns kept only when the email beside them is this subject's. */
+const NAME_BESIDE_EMAIL: Readonly<Record<string, readonly string[]>> = {
+  name: ['email'], firstName: ['email'], lastName: ['email'],
+  fromName: ['fromEmail'], contactName: ['contactEmail'],
+  promoterName: ['promoterEmail'], reporterName: ['reporterEmail'],
+  visitorName: ['visitorEmail'], attendeeName: ['email', 'attendeeEmail'],
+  incomingFirstName: ['incomingEmail'], incomingLastName: ['incomingEmail'],
+  purchaserFirstName: ['purchaserEmail'],
+  purchaserLastName: ['purchaserEmail'],
+};
 
-const NAME_ATOM = /[A-Za-z]/;
-const NON_PERSON_NAME = /^(company|org|event|file|host|legalentity|user)name$/i;
+const AUTHORED_CONTENT = new Set([
+  'body', 'bodyText', 'bodyHtmlSanitized', 'bodyMarkdown', 'content',
+  'subject', 'summary', 'title', 'description', 'notes', 'comment',
+  'csatComment', 'failureReason',
+]);
 
-function personNameKey(key: string): boolean {
-  return !NON_PERSON_NAME.test(key) && (PERSON_KEYS.has(key) || /name$/i.test(key));
-}
-
-function knownNameTokens(names: readonly string[]): Set<string> {
-  const tokens = new Set<string>();
-  for (const name of names) {
-    const folded = name.trim().replace(/\s+/g, ' ').toLowerCase();
-    if (folded.length < 2) continue;
-    tokens.add(folded);
-    for (const part of folded.split(' ')) if (part.length >= 2) tokens.add(part);
-  }
-  return tokens;
-}
-
-/** Another person's display name, or null when the value is this subject. */
-function otherPersonName(value: string, known: Set<string>): string | null {
-  const trimmed = value.trim().replace(/\s+/g, ' ');
-  if (trimmed.length < 2) return null;
-  const folded = trimmed.toLowerCase();
-  if (known.has(folded)) return null;
-  const parts = folded.split(' ').filter((part) => part.length >= 2);
-  if (known.size > 0 && parts.length > 0 && parts.every((part) => known.has(part))) return null;
-  return trimmed;
-}
-
-function collectOtherNames(value: unknown, known: Set<string>, into: Set<string>): void {
-  if (Array.isArray(value)) {
-    for (const item of value) collectOtherNames(item, known, into);
-    return;
-  }
-  if (!value || typeof value !== 'object' || value instanceof Date) return;
-  for (const [key, item] of Object.entries(value as Record<string, unknown>)) {
-    const other = personNameKey(key) && typeof item === 'string' ? otherPersonName(item, known) : null;
-    if (other) into.add(other);
-    else if (typeof item !== 'string') collectOtherNames(item, known, into);
-  }
-}
-
-function projectSharedString(value: string, subject: ExportSubject, otherNames: readonly string[]): string {
-  const ranges: Replacement[] = [];
-  for (const name of otherNames) {
-    if (name.length < 3) continue;
-    for (const [start, end] of tokenRanges(value, name.toLowerCase(), NAME_ATOM)) {
-      ranges.push({ start, end, text: OTHER_PERSON });
-    }
-  }
-  return applyReplacements(
-    replaceOtherPhones(replaceOtherEmails(value, subject.emails), subject.phones),
-    ranges,
+function nameColumnBelongsToSubject(field: string, row: Row, subject: ExportSubject): boolean {
+  return (NAME_BESIDE_EMAIL[field] ?? []).some((emailField) =>
+    emailValueMatches(row[emailField], subject.emails),
   );
 }
 
-function projectSharedValue(
-  value: unknown,
-  subject: ExportSubject,
-  known: Set<string>,
-  otherNames: readonly string[],
-): unknown {
-  if (value == null || typeof value === 'boolean' || typeof value === 'number') return value;
-  if (typeof value === 'bigint') return value.toString();
-  if (value instanceof Date) return value;
-  if (typeof value === 'string') return projectSharedString(value, subject, otherNames);
-  if (Array.isArray(value)) return value.map((item) => projectSharedValue(item, subject, known, otherNames));
-  if (typeof value === 'object') {
-    const out: Record<string, unknown> = {};
-    for (const [child, item] of Object.entries(value as Record<string, unknown>)) {
-      if (SECRET_KEY.test(child) && !PERSON_KEYS.has(child)) continue;
-      if (personNameKey(child) && typeof item === 'string' && otherPersonName(item, known)) {
-        out[child] = OTHER_PERSON;
-        continue;
-      }
-      out[child] = projectSharedValue(item, subject, known, otherNames);
-    }
-    return out;
-  }
-  return null;
-}
-
-/** Copy allowlisted columns. Shared rows keep this subject's leaves only. */
-export function projectExportedRow(
+function contentBelongsToSubject(
+  field: string,
   spec: CoverageModel,
   row: Row,
   subject: ExportSubject,
-): Row {
-  const shared = spec.shared === true || spec.scan === true;
-  const known = knownNameTokens(subject.names);
-  const other = new Set<string>();
-  if (shared) {
-    for (const field of spec.exportFields) {
-      if (field === 'id' || !Object.prototype.hasOwnProperty.call(row, field)) continue;
-      const value = row[field];
-      if (value && typeof value === 'object') collectOtherNames(value, known, other);
+): boolean {
+  if (!AUTHORED_CONTENT.has(field) || spec.model === 'AttendeeMessage') return false;
+  const ownMailbox = (spec.email ?? []).some(
+    (emailField) =>
+      emailField !== 'toEmail' &&
+      emailField !== 'toEmails' &&
+      emailValueMatches(row[emailField], subject.emails),
+  );
+  if (ownMailbox) return true;
+  return (spec.id ?? []).some(([idField]) => {
+    if (idField !== 'fromRegistrationId' && idField !== 'authorClerkId' && idField !== 'authorId') {
+      return false;
     }
+    const value = row[idField];
+    return typeof value === 'string' && subject.ids.includes(value);
+  });
+}
+
+function projectSharedPayload(value: unknown, subject: ExportSubject): unknown {
+  if (value == null || typeof value === 'boolean' || typeof value === 'number' || value instanceof Date) {
+    return value;
   }
-  const otherNames = [...other].sort(byLengthDesc);
+  if (typeof value === 'bigint') {
+    const text = value.toString();
+    return leafIsSubjectIdentifier(text, subject) ? text : OTHER_PERSON;
+  }
+  if (typeof value === 'string') return leafIsSubjectIdentifier(value, subject) ? value : OTHER_PERSON;
+  if (Array.isArray(value)) return value.map((item) => projectSharedPayload(item, subject));
+  if (typeof value !== 'object') return null;
+  const out: Record<string, unknown> = {};
+  for (const [child, item] of Object.entries(value as Record<string, unknown>)) {
+    if (SECRET_KEY.test(child)) continue;
+    out[child] =
+      typeof item === 'string' && sharedContextKey(child) ? item : projectSharedPayload(item, subject);
+  }
+  return out;
+}
+
+function projectSharedScalar(
+  spec: CoverageModel,
+  row: Row,
+  field: string,
+  value: unknown,
+  subject: ExportSubject,
+): unknown {
+  if (value == null || typeof value === 'boolean' || typeof value === 'number' || value instanceof Date) {
+    return value;
+  }
+  if (typeof value === 'bigint') return value.toString();
+  if (typeof value !== 'string') return projectSharedPayload(value, subject);
+  if (sharedContextKey(field) || (spec.model === 'DomainEvent' && field === 'name')) return value;
+  if (leafIsSubjectIdentifier(value, subject)) return value;
+  if (nameColumnBelongsToSubject(field, row, subject)) return value;
+  if (contentBelongsToSubject(field, spec, row, subject)) return value;
+  return OTHER_PERSON;
+}
+
+function projectAttendeeMessage(row: Row, subject: ExportSubject): Row {
+  const fromId = typeof row.fromRegistrationId === 'string' ? row.fromRegistrationId : '';
+  const sent = fromId.length > 0 && subject.ids.includes(fromId);
+  const out: Record<string, unknown> = { direction: sent ? 'sent' : 'received' };
+  if (Object.prototype.hasOwnProperty.call(row, 'id')) out.id = row.id;
+  for (const field of ['status', 'deliveredAt', 'createdAt', 'updatedAt']) {
+    if (Object.prototype.hasOwnProperty.call(row, field)) out[field] = row[field];
+  }
+  if (sent && Object.prototype.hasOwnProperty.call(row, 'body')) out.body = row.body;
+  return out as Row;
+}
+
+/** Copy allowlisted columns. Shared payloads keep subject identifiers and context keys. */
+export function projectExportedRow(spec: CoverageModel, row: Row, subject: ExportSubject): Row {
+  if (spec.model === 'AttendeeMessage') return projectAttendeeMessage(row, subject);
+  const shared = spec.shared === true || spec.scan === true;
   const out: Record<string, unknown> = {};
   for (const field of spec.exportFields) {
     if (!Object.prototype.hasOwnProperty.call(row, field)) continue;
     const value = row[field];
-    out[field] = shared && field !== 'id' ? projectSharedValue(value, subject, known, otherNames) : value;
+    if (!shared || field === 'id') {
+      out[field] = value;
+    } else if (value && typeof value === 'object' && !(value instanceof Date)) {
+      out[field] = projectSharedPayload(value, subject);
+    } else {
+      out[field] = projectSharedScalar(spec, row, field, value, subject);
+    }
   }
   return out as Row;
 }

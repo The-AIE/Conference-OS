@@ -643,13 +643,18 @@ describe('subject coverage engine', () => {
     });
   });
 
-  it('does not export or erase a message Grace wrote to Ada', async () => {
+  it('erasing Ada leaves Grace\'s copy of a two-person AttendeeMessage body intact', async () => {
+    const sentAt = '2026-03-01T00:00:00.000Z';
+    const receivedAt = '2026-03-02T00:00:00.000Z';
     const graceMessage = {
       id: 'am_grace',
       fromRegistrationId: 'reg_grace',
       toRegistrationId: ANCHOR.registration!,
       body: 'Grace attendee message',
       status: 'DELIVERED',
+      createdAt: receivedAt,
+      updatedAt: receivedAt,
+      deliveredAt: receivedAt,
     };
     const adaMessage = {
       id: 'am_ada',
@@ -657,6 +662,9 @@ describe('subject coverage engine', () => {
       toRegistrationId: 'reg_grace',
       body: 'Ada attendee message',
       status: 'DELIVERED',
+      createdAt: sentAt,
+      updatedAt: sentAt,
+      deliveredAt: sentAt,
     };
     const { db, tables } = dbFor({
       attendeeMessage: [adaMessage, graceMessage],
@@ -664,20 +672,68 @@ describe('subject coverage engine', () => {
     const graceBefore = JSON.stringify(
       tables.get('attendeeMessage')?.find((row) => row.id === 'am_grace'),
     );
+    const adaBefore = JSON.stringify(
+      tables.get('attendeeMessage')?.find((row) => row.id === 'am_ada'),
+    );
     const exported = await exportSubjectCoverage(db, CTX);
-    expect((exported.AttendeeMessage ?? []).map((row) => row.id)).toEqual(['am_ada']);
+    const messages = exported.AttendeeMessage ?? [];
+    expect(messages.map((row) => row.id).sort()).toEqual(['am_ada', 'am_grace']);
+    expect(messages.find((row) => row.id === 'am_ada')).toMatchObject({
+      direction: 'sent',
+      body: 'Ada attendee message',
+      createdAt: sentAt,
+      status: 'DELIVERED',
+    });
+    const received = messages.find((row) => row.id === 'am_grace');
+    expect(received).toMatchObject({
+      direction: 'received',
+      createdAt: receivedAt,
+      deliveredAt: receivedAt,
+      status: 'DELIVERED',
+    });
+    expect(received).not.toHaveProperty('body');
     const exportBlob = JSON.stringify(exported);
     expect(exportBlob).not.toContain('Grace attendee message');
+    expect(exportBlob).not.toContain('reg_grace');
     expect(exportBlob).toContain('Ada attendee message');
     await eraseSubjectCoverage(db, CTX);
     expect(JSON.stringify(tables.get('attendeeMessage')?.find((row) => row.id === 'am_grace'))).toBe(
       graceBefore,
     );
-    expect(tables.get('attendeeMessage')?.find((row) => row.id === 'am_ada')).toMatchObject({
-      fromRegistrationId: ANCHOR.registration,
-      toRegistrationId: 'reg_grace',
-      body: '[redacted]',
-    });
+    expect(JSON.stringify(tables.get('attendeeMessage')?.find((row) => row.id === 'am_ada'))).toBe(
+      adaBefore,
+    );
+    expect(tables.get('attendeeMessage')?.find((row) => row.id === 'am_ada')?.body).toBe(
+      'Ada attendee message',
+    );
+    expect(tables.get('attendeeMessage')?.find((row) => row.id === 'am_grace')?.body).toBe(
+      'Grace attendee message',
+    );
+  });
+
+  it('does not clear a shared inbound subject when either mailbox is erased', async () => {
+    const row = {
+      id: 'inbound_shared',
+      fromEmail: GRACE,
+      toEmail: ADA,
+      subject: 'Grace wrote this subject',
+      rawPayload: { from: GRACE, note: 'Grace Hopper' },
+    };
+    const { db, tables } = dbFor({ unroutedInboundEmail: [row] });
+    const before = JSON.stringify(tables.get('unroutedInboundEmail')?.[0]);
+    const exported = await exportSubjectCoverage(db, CTX);
+    const exportedRow = exported.UnroutedInboundEmail?.[0];
+    expect(exportedRow?.toEmail).toBe(ADA);
+    expect(exportedRow?.fromEmail).toBe('[other person]');
+    expect(exportedRow?.subject).toBe('[other person]');
+    expect(JSON.stringify(exportedRow)).not.toContain('Grace');
+    await eraseSubjectCoverage(db, CTX);
+    const stored = tables.get('unroutedInboundEmail')?.[0];
+    expect(stored?.subject).toBe('Grace wrote this subject');
+    expect(stored?.fromEmail).toBe(GRACE);
+    expect(stored?.toEmail).toBe(anonymizeEmail(ADA));
+    expect(JSON.stringify(stored?.rawPayload)).toBe(JSON.stringify(row.rawPayload));
+    expect(before).toContain('Grace wrote this subject');
   });
 
   it('omits unchanged JSON nulls from the erasure write', async () => {
@@ -1457,13 +1513,22 @@ describe('DSAR export drops secrets and other people', () => {
       action: 'registration.updated',
       createdAt: '2026-02-02T00:00:00.000Z',
     });
-    expect(JSON.stringify(exported.AuditLog?.[0]?.diff)).toContain(ADA);
-    expect(JSON.stringify(exported.AuditLog?.[0]?.diff)).toContain('Ada Lovelace');
-    expect(JSON.stringify(exported.AuditLog?.[0]?.diff)).not.toContain('Grace Hopper');
+    const auditDiff = JSON.stringify(exported.AuditLog?.[0]?.diff);
+    expect(auditDiff).toContain(ADA);
+    expect(auditDiff).not.toContain('Grace');
+    expect(auditDiff).not.toContain('Ada Lovelace');
+    expect(auditDiff).not.toContain('Lovelace');
+    expect(auditDiff).not.toContain('met Grace');
+    expect(auditDiff).not.toContain('staff_other');
+    expect(sharedPayloadLeaves(exported.AuditLog?.[0]?.diff)).toEqual([]);
     expect(exported.DomainEvent?.[0]).toMatchObject({ name: 'registration.updated' });
-    expect(JSON.stringify(exported.DomainEvent?.[0]?.payload)).toContain('Ada Lovelace');
-    expect(JSON.stringify(exported.DomainEvent?.[0]?.payload)).not.toContain('Grace Hopper');
+    const eventPayload = JSON.stringify(exported.DomainEvent?.[0]?.payload);
+    expect(eventPayload).toContain(ADA);
+    expect(eventPayload).not.toContain('Grace');
+    expect(eventPayload).not.toContain('Ada Lovelace');
+    expect(sharedPayloadLeaves(exported.DomainEvent?.[0]?.payload)).toEqual([]);
     expect(blob).not.toContain('Grace Hopper');
+    expect(blob).not.toContain(GRACE);
     expect(blob).toContain('[other person]');
     await eraseSubjectCoverage(db, CTX);
     const stored = JSON.stringify({
@@ -1510,24 +1575,51 @@ function sharedContainerOnlySelector(spec: CoverageModel): string | null {
 }
 
 /**
- * The other person on a shared row. Selecting by these fields exports or
- * erases content that person wrote. Author keys (fromRegistrationId, fromEmail,
- * authorClerkId) are not in this list.
+ * Selecting the other person and then clearing shared content deletes their copy.
+ * toEmails still must not select a message someone else wrote. toRegistrationId
+ * may select a shared AttendeeMessage only when erasure does not clear the body.
  */
-const OTHER_PARTICIPANT_FIELDS = ['toRegistrationId', 'toEmails'] as const;
+const OTHER_PARTICIPANT_EMAILS = ['toEmails'] as const;
+
+function clearsSharedBody(spec: CoverageModel): boolean {
+  return spec.redact.body === 'text' || spec.redact.bodyText === 'text' || spec.redact.content === 'text';
+}
 
 function otherParticipantSelector(spec: CoverageModel): string | null {
   for (const [field] of spec.id ?? []) {
-    if ((OTHER_PARTICIPANT_FIELDS as readonly string[]).includes(field)) {
-      return `${field} matches ${field}`;
+    if (field === 'toRegistrationId' && clearsSharedBody(spec)) {
+      return `${field} clears shared body`;
     }
   }
   for (const field of spec.emailList ?? []) {
-    if ((OTHER_PARTICIPANT_FIELDS as readonly string[]).includes(field)) {
+    if ((OTHER_PARTICIPANT_EMAILS as readonly string[]).includes(field)) {
       return `${field} matches ${field}`;
     }
   }
   return null;
+}
+
+/** Context keys a shared payload may keep. Names are not in this set. */
+function sharedContextKey(key: string): boolean {
+  if (key === 'type' || key === 'action' || key === 'kind' || key === 'status' || key === 'channel') {
+    return true;
+  }
+  if (key === 'actorType' || key === 'entityType' || key === 'timestamp' || key === 'date') return true;
+  return /At$/.test(key) || /Date$/.test(key);
+}
+
+function sharedPayloadLeaves(value: unknown, key: string | null = null): string[] {
+  if (Array.isArray(value)) return value.flatMap((item) => sharedPayloadLeaves(item, null));
+  if (value && typeof value === 'object') {
+    return Object.entries(value as Record<string, unknown>).flatMap(([child, item]) =>
+      sharedPayloadLeaves(item, child),
+    );
+  }
+  if (typeof value !== 'string') return [];
+  if (value === '[other person]' || value === ADA) return [];
+  if (key && sharedContextKey(key)) return [];
+  if (Object.values(ANCHOR).includes(value)) return [];
+  return [`${key ?? '(leaf)'}=${value}`];
 }
 
 describe('coverage catalog shared-container selectors', () => {
@@ -1576,9 +1668,17 @@ describe('coverage catalog shared-container selectors', () => {
     }
   });
 
-  it('fails if a selector uses another participant on a shared row', () => {
-    const checked = OTHER_PARTICIPANT_FIELDS.join(', ');
-    expect([...OTHER_PARTICIPANT_FIELDS]).toEqual(['toRegistrationId', 'toEmails']);
+  it('fails if a selector clears another participant\'s shared body', () => {
+    expect([...OTHER_PARTICIPANT_EMAILS]).toEqual(['toEmails']);
+    expect(
+      otherParticipantSelector({
+        delegate: 'attendeeMessage',
+        model: 'AttendeeMessage',
+        id: [['toRegistrationId', 'registration']],
+        redact: { body: 'text' },
+        exportFields: ['id'],
+      }),
+    ).toBe('toRegistrationId clears shared body');
     expect(
       otherParticipantSelector({
         delegate: 'attendeeMessage',
@@ -1587,7 +1687,7 @@ describe('coverage catalog shared-container selectors', () => {
         redact: {},
         exportFields: ['id'],
       }),
-    ).toBe('toRegistrationId matches toRegistrationId');
+    ).toBeNull();
     expect(
       otherParticipantSelector({
         delegate: 'supportCaseMessage',
@@ -1606,8 +1706,14 @@ describe('coverage catalog shared-container selectors', () => {
         exportFields: ['id'],
       }),
     ).toBeNull();
+    const attendee = COVERAGE_MODELS.find((spec) => spec.model === 'AttendeeMessage');
+    expect(attendee?.id).toEqual([
+      ['fromRegistrationId', 'registration'],
+      ['toRegistrationId', 'registration'],
+    ]);
+    expect(attendee?.redact.body).toBeUndefined();
     for (const spec of COVERAGE_MODELS) {
-      expect(otherParticipantSelector(spec), `${spec.model} checked ${checked}`).toBeNull();
+      expect(otherParticipantSelector(spec), spec.model).toBeNull();
     }
   });
 });
