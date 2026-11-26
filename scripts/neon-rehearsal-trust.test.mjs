@@ -17,14 +17,16 @@
  */
 
 import assert from "node:assert/strict";
-import { execFileSync } from "node:child_process";
+import { execFileSync, spawnSync } from "node:child_process";
 import {
+  chmodSync,
   existsSync,
   mkdirSync,
   mkdtempSync,
   readdirSync,
   readFileSync,
   rmSync,
+  symlinkSync,
   writeFileSync,
 } from "node:fs";
 import { tmpdir } from "node:os";
@@ -50,6 +52,7 @@ import {
   expectedRehearsalBranchName,
   parseWorkflowRef,
 } from "./neon-rehearsal-cow-guard.mjs";
+import { createRehearsalChild, deleteRehearsalChild } from "./neon-rehearsal-resources.mjs";
 
 const repoRoot = fileURLToPath(new URL("..", import.meta.url));
 
@@ -561,8 +564,8 @@ export function assertCowTrustBoundary(doc) {
   assert.equal(
     /** @type {{ outputs?: { database_url?: unknown } }} */ (provision).outputs
       ?.database_url,
-    "${{ steps.create.outputs.database_url }}",
-    "provision must output database_url from the create step (throwaway COW URI, not the project key)"
+    "${{ steps.publish.outputs.database_url }}",
+    "provision must output database_url only from the publish step (throwaway COW URI, not the project key)"
   );
 
   const apply = jobs?.["apply"];
@@ -795,24 +798,35 @@ export function assertCowTrustBoundary(doc) {
   );
 
   const create = stepsWithKey[0];
-  const createRun = String(/** @type {{ run?: string }} */ (create).run ?? "");
-  assert.match(createRun, /reset_password/, "create must rotate the child role password");
-  assert.match(createRun, /\.protected/, "create must read the baseline protected flag");
+  const createRun = stripShellComments(String(/** @type {{ run?: string }} */ (create).run ?? ""));
   assert.match(
     createRun,
-    /GITHUB_ENV/,
-    "DATABASE_URL must go to GITHUB_ENV (same-job capture)"
+    /node "\$\{RESOURCES\}" create/,
+    "create must run the pinned resources CLI"
+  );
+  assert.doesNotMatch(createRun, /\bcurl\b/, "create must not call the Neon API inline");
+  assert.doesNotMatch(
+    createRun,
+    />>\s*["']?\$\{?GITHUB_OUTPUT\}?["']?/,
+    "create must not append to GITHUB_OUTPUT"
+  );
+  assert.doesNotMatch(
+    createRun,
+    /echo\s+["']?database_url=/,
+    "create must not write a database_url output line"
   );
   assert.match(
     createRun,
-    />>\s*"\$GITHUB_OUTPUT"/,
-    "throwaway DATABASE_URL must be written to GITHUB_OUTPUT for downstream jobs"
+    /if \[ -s "\$\{GITHUB_OUTPUT:-\}" \]; then/,
+    "create must refuse any job output before initialization and capture"
   );
-  assert.match(
-    createRun,
-    /database_url=/,
-    "create must write the database_url step output"
-  );
+  const createFn = createRehearsalChild.toString();
+  const attestAt = createFn.indexOf("attestRehearsalChildBeforeRoleRotation");
+  const resetAt = createFn.indexOf("resetPassword");
+  assert.ok(attestAt >= 0 && resetAt > attestAt, "create CLI must attest before role rotation");
+  assert.match(createFn, /reset_password/, "create CLI must rotate the child role password");
+  assert.match(createFn, /writeDatabaseUrlEnv/, "create CLI must write DATABASE_URL to GITHUB_ENV");
+  assert.match(createFn, /publicationPresent: false/, "create CLI must not publish");
   const createEnv = /** @type {{ env?: Record<string, string> }} */ (create)
     .env ?? {};
   assert.equal(
@@ -831,7 +845,24 @@ export function assertCowTrustBoundary(doc) {
   assert.equal(
     /** @type {{ id?: unknown }} */ (createStep).id,
     "create",
-    "create step must have id: create so provision can output steps.create.outputs.database_url"
+    "create step must keep id create; publication is the separate publish step"
+  );
+  const publish = steps.find(
+    (step) =>
+      step &&
+      typeof step === "object" &&
+      /** @type {{ id?: unknown }} */ (step).id === "publish"
+  );
+  assert.ok(publish, "missing publish step");
+  assert.match(
+    stripShellComments(stepRun(publish)),
+    /neon-rehearsal-resources\.mjs" publish/,
+    "publish must run the resources CLI publish command"
+  );
+  assert.equal(
+    Object.hasOwn(/** @type {{ env?: object }} */ (publish).env ?? {}, "NEON_API_KEY"),
+    false,
+    "publish must not receive NEON_API_KEY"
   );
 
   assertSecretOnlyOnProvisionAndCleanup(doc);
@@ -1853,33 +1884,38 @@ export function assertNamespacedNameShapeInWorkflow(doc) {
   );
   assert.ok(create, "missing provision step");
   assert.ok(del, "missing cleanup delete step");
-  const createRun = stepRun(create);
-  const delRun = stepRun(del);
+  const createRun = stripShellComments(stepRun(create));
+  const delRun = stripShellComments(stepRun(del));
+  const createEnv = /** @type {{ env?: Record<string, string> }} */ (create).env ?? {};
+  const delEnv = /** @type {{ env?: Record<string, string> }} */ (del).env ?? {};
   assert.match(
     createRun,
-    /expected-branch-name/,
-    "provision must compute the namespaced name via the guard"
+    /node "\$\{RESOURCES\}" create/,
+    "provision must create through the pinned resources CLI"
   );
   assert.match(
     delRun,
-    /expected-branch-name/,
-    "cleanup must recompute the namespaced name via the guard (not rehearse outputs)"
+    /node "\$\{RESOURCES\}" delete/,
+    "cleanup must delete through the pinned resources CLI"
   );
-  assert.match(
-    delRun,
-    /authenticate-delete-target/,
-    "cleanup must authenticate the namespaced branch name"
-  );
-  assert.match(
-    createRun,
-    /cow\/pr-\[0-9\]\+-\[0-9\]\+/,
-    "provision must refuse names that are not cow/pr-<n>-<run>"
-  );
-  assert.match(
-    delRun,
-    /cow\/pr-\[0-9\]\+-\[0-9\]\+/,
-    "cleanup must refuse to delete anything not matching cow/pr-<n>-<run>"
-  );
+  const createFn = createRehearsalChild.toString();
+  const deleteFn = deleteRehearsalChild.toString();
+  assert.match(createFn, /expectedRehearsalBranchName/, "create CLI must derive the namespaced branch");
+  assert.match(deleteFn, /expectedRehearsalBranchName/, "delete CLI must recompute the namespaced branch");
+  assert.match(deleteFn, /assertDeleteTarget/, "delete CLI must authenticate the namespaced branch");
+  assert.match(deleteFn, /assertTrustedCaller/, "delete CLI must reauthenticate the caller");
+  assert.match(expectedRehearsalBranchName.toString(), /cow\/pr-/, "namespace must stay cow/pr-<n>-<run>");
+  assert.match(deleteFn, /delete readback did not return HTTP 404/, "delete may treat HTTP 404 as already gone only after readback");
+  assert.match(deleteFn, /inventoryAbsent: true/, "delete receipt requires exhaustive absence");
+  assert.doesNotMatch(deleteFn, /input\.branchId/, "delete CLI must not select by a supplied branch id");
+  assert.equal(Object.hasOwn(createEnv, "BRANCH_ID"), false, "create env must not carry an arbitrary branch id");
+  assert.equal(Object.hasOwn(delEnv, "BRANCH_ID"), false, "delete env must not carry an arbitrary branch id");
+  assert.equal(createEnv.PR_NUMBER, "${{ github.event.pull_request.number }}");
+  assert.equal(createEnv.RUN_ID, "${{ github.run_id }}");
+  assert.equal(delEnv.PR_NUMBER, "${{ github.event.pull_request.number }}");
+  assert.equal(delEnv.RUN_ID, "${{ github.run_id }}");
+  assert.equal(delEnv.RUN_ATTEMPT, "${{ github.run_attempt }}");
+  assert.equal(delEnv.OPERATION, "${{ inputs.operation }}");
   assert.doesNotMatch(
     createRun,
     /ci-rehearsal-pr-/,
@@ -1900,12 +1936,10 @@ export function assertNamespacedNameShapeInWorkflow(doc) {
     /inputs\.branch_id/,
     "delete must not consume inputs.branch_id"
   );
-  assert.match(
-    delRun,
-    /exit 1/,
-    "delete must fail closed when Neon delete does not succeed"
-  );
-  assert.match(delRun, /HTTP 404/, "delete may treat HTTP 404 as already gone");
+  assert.doesNotMatch(createRun, /inputs\.branch_id/, "create must not consume inputs.branch_id");
+  assert.match(delRun, /set -euo pipefail/, "delete must fail closed when the CLI does not succeed");
+  assert.doesNotMatch(delRun, /\|\| true/, "delete must not swallow a CLI failure");
+  assert.match(delRun, /exit 1/, "delete must fail closed when Neon secrets are missing");
 }
 
 /**
@@ -2145,6 +2179,390 @@ export function assertSerializesAsYaml(doc) {
   assert.ok(reparsed && typeof reparsed === "object");
 }
 
+const INIT_STEP_NAME = "Initialize rehearsal child from the trusted commit";
+const REQUIRE_DATABASE_URL_STEP_NAME = "Require rehearsal DATABASE_URL";
+const CAPTURE_PRE_APPLY_STEP_NAME = "Capture pre-apply schema on rehearsal branch";
+const PRE_APPLY_UPLOAD_STEP_NAME = "Upload pre-apply schema capture";
+const PUBLISH_STEP_NAME = "Publish rehearsal database_url";
+
+/**
+ * @param {unknown} step
+ */
+function stepNameOf(step) {
+  return step && typeof step === "object"
+    ? /** @type {{ name?: unknown }} */ (step).name
+    : undefined;
+}
+
+/**
+ * @param {unknown} step
+ * @param {string} key
+ */
+function stepHasEnvKey(step, key) {
+  return Object.hasOwn(
+    /** @type {{ env?: object }} */ (step)?.env ?? {},
+    key
+  );
+}
+
+/**
+ * Explicit `env -i` assignments for the initializer process. HOME, TMPDIR,
+ * and CI may be empty. NODE_OPTIONS is the provision job heap cap, literal
+ * so the parent value (a possible `--require`) is not forwarded. DATABASE_URL
+ * is copied from the same-job environment create wrote, not from step env.
+ */
+const INITIALIZER_CLOSED_ENV_ASSIGNMENTS = [
+  'PATH="${PATH}"',
+  'HOME="${HOME:-}"',
+  'TMPDIR="${TMPDIR:-}"',
+  'CI="${CI:-}"',
+  'DATABASE_URL="${DATABASE_URL}"',
+  'EVENT_NAME="${EVENT_NAME}"',
+  'WORKFLOW_REF="${WORKFLOW_REF}"',
+  'REPOSITORY="${REPOSITORY}"',
+  'WORKFLOW_SHA="${WORKFLOW_SHA}"',
+  'PR_NUMBER="${PR_NUMBER}"',
+  'RUN_ID="${RUN_ID}"',
+  'JOB_ID="${JOB_ID}"',
+  'REHEARSAL_MANIFEST_PATH="${REHEARSAL_MANIFEST_PATH}"',
+  'INIT_RECEIPT_PATH="${INIT_RECEIPT_PATH}"',
+  'NODE_OPTIONS="--max-old-space-size=6144"',
+];
+
+const INITIALIZER_STEP_ENV_KEYS = [
+  "EVENT_NAME",
+  "INIT_RECEIPT_PATH",
+  "JOB_ID",
+  "PR_NUMBER",
+  "REHEARSAL_MANIFEST_PATH",
+  "REPOSITORY",
+  "RUN_ID",
+  "WORKFLOW_REF",
+  "WORKFLOW_SHA",
+];
+
+/**
+ * @param {unknown} step
+ */
+function assertClosedInitializerLaunch(step) {
+  const run = stripShellComments(stepRun(step));
+  const lines = run
+    .replace(/\\\r?\n/g, " ")
+    .split("\n")
+    .map((line) => line.trim())
+    .filter((line) => line.length > 0);
+  const launches = lines.filter((line) =>
+    /neon-rehearsal-initialize\.mjs/.test(line)
+  );
+  assert.equal(
+    launches.length,
+    1,
+    "initializer must launch exactly once from the trusted checkout"
+  );
+  const launch = String(launches[0]).replace(/\s+/g, " ");
+  assert.equal(
+    launch,
+    `env -i ${INITIALIZER_CLOSED_ENV_ASSIGNMENTS.join(" ")} node scripts/neon-rehearsal-initialize.mjs`,
+    "initializer must launch under env -i with the closed allowlist, not an inherited process environment"
+  );
+  assert.doesNotMatch(
+    launch,
+    /runner\.temp|GITHUB_OUTPUT|GITHUB_ENV|NEON_API_KEY|NEON_API|CONSENT|REHEARSAL_TEST|PGPASSWORD/,
+    "closed launch must not pass key, consent, output, or override names"
+  );
+  assert.match(
+    run,
+    /initializer process must be key-free/,
+    "parent shell must still refuse NEON_API_KEY before the closed launch"
+  );
+  const env =
+    /** @type {{ env?: Record<string, unknown> }} */ (step)?.env ?? {};
+  assert.deepEqual(
+    Object.keys(env).sort(),
+    INITIALIZER_STEP_ENV_KEYS,
+    "initializer step env must be the seven context values plus manifest and receipt paths"
+  );
+}
+
+/**
+ * Key-free init, then capture, then late publish. Create and delete stay
+ * the only key steps. Job env must not override the resources CLI origin.
+ * @param {unknown} doc
+ */
+export function assertKeyFreeInitAndLatePublish(doc) {
+  const provision = jobById(doc, "provision");
+  const cleanup = jobById(doc, "cleanup");
+  assert.equal(
+    /** @type {{ outputs?: { database_url?: unknown } }} */ (provision).outputs
+      ?.database_url,
+    "${{ steps.publish.outputs.database_url }}",
+    "provision must output database_url only from the publish step"
+  );
+  assert.equal(
+    Object.hasOwn(
+      /** @type {{ env?: object }} */ (provision).env ?? {},
+      "NEON_API"
+    ),
+    false,
+    "provision job env must not set NEON_API (the resources CLI refuses it)"
+  );
+  assert.equal(
+    Object.hasOwn(/** @type {{ env?: object }} */ (cleanup).env ?? {}, "NEON_API"),
+    false,
+    "cleanup job env must not set NEON_API (the resources CLI refuses it)"
+  );
+
+  const steps = jobSteps(doc, "provision");
+  const indexNamed = (name) =>
+    steps.findIndex((step) => stepNameOf(step) === name);
+  const createIndex = indexNamed(CREATE_STEP_NAME);
+  const npmIndex = steps.findIndex((step) =>
+    stripShellComments(stepRun(step))
+      .split("\n")
+      .some((line) => line.trim() === "npm ci --ignore-scripts")
+  );
+  const initIndex = indexNamed(INIT_STEP_NAME);
+  const captureIndex = indexNamed(CAPTURE_PRE_APPLY_STEP_NAME);
+  const uploadIndex = indexNamed(PRE_APPLY_UPLOAD_STEP_NAME);
+  const publishIndex = steps.findIndex(
+    (step) =>
+      step &&
+      typeof step === "object" &&
+      /** @type {{ id?: unknown }} */ (step).id === "publish"
+  );
+  assert.ok(createIndex >= 0, "missing create step");
+  assert.ok(
+    npmIndex > createIndex,
+    "trusted npm ci --ignore-scripts must follow create"
+  );
+  assert.ok(initIndex > npmIndex, "initializer must follow trusted npm ci");
+  assert.ok(captureIndex > initIndex, "capture must follow the initializer");
+  assert.ok(
+    uploadIndex > captureIndex,
+    "pre-apply upload must follow capture"
+  );
+  assert.ok(
+    publishIndex > uploadIndex,
+    "publish must follow capture and the pre-apply upload"
+  );
+
+  const setupIndex = steps.findIndex(
+    (step) =>
+      step &&
+      typeof step === "object" &&
+      String(
+        /** @type {{ uses?: unknown }} */ (step).uses ?? ""
+      ).startsWith("actions/setup-node@")
+  );
+  assert.ok(
+    setupIndex >= 0 && setupIndex < createIndex,
+    "setup-node must run before create"
+  );
+  const setupWith =
+    /** @type {{ with?: Record<string, unknown> }} */ (steps[setupIndex]).with ??
+    {};
+  assert.equal(
+    String(setupWith["node-version"]),
+    "22",
+    "provision must use Node 22 before the resources module"
+  );
+
+  assertClosedInitializerLaunch(steps[initIndex]);
+  assert.equal(
+    stepHasEnvKey(steps[initIndex], "NEON_API_KEY"),
+    false,
+    "initializer must not receive NEON_API_KEY"
+  );
+  assert.equal(
+    stepHasEnvKey(steps[captureIndex], "NEON_API_KEY"),
+    false,
+    "capture must not receive NEON_API_KEY"
+  );
+  const publish = steps[publishIndex];
+  assert.equal(
+    stepNameOf(publish),
+    PUBLISH_STEP_NAME,
+    "publish id must belong to the publish step"
+  );
+  assert.match(
+    stripShellComments(stepRun(publish)),
+    /neon-rehearsal-resources\.mjs" publish/,
+    "publish must run the resources CLI"
+  );
+  assert.equal(
+    stepHasEnvKey(publish, "NEON_API_KEY"),
+    false,
+    "publish must not receive NEON_API_KEY"
+  );
+
+  const createRun = stripShellComments(stepRun(steps[createIndex]));
+  assert.doesNotMatch(
+    createRun,
+    />>\s*["']?\$\{?GITHUB_OUTPUT\}?["']?/,
+    "create must not append to GITHUB_OUTPUT"
+  );
+  assert.doesNotMatch(
+    createRun,
+    /echo\s+["']?database_url=/,
+    "create must not write a database_url output line"
+  );
+  assert.match(
+    createRun,
+    /if \[ -s "\$\{GITHUB_OUTPUT:-\}" \]; then/,
+    "create must refuse any job output before initialization and capture"
+  );
+
+  const requireIndex = indexNamed(REQUIRE_DATABASE_URL_STEP_NAME);
+  assert.ok(
+    requireIndex > createIndex && npmIndex > requireIndex,
+    "Require rehearsal DATABASE_URL must sit between create and trusted npm ci"
+  );
+  const requireRun = stripShellComments(stepRun(steps[requireIndex]));
+  assert.match(
+    requireRun,
+    /\[ -z "\$\{DATABASE_URL:-}" \]/,
+    "missing DATABASE_URL must still fail closed"
+  );
+  assert.match(requireRun, /failing closed/);
+  assert.match(requireRun, /\bexit 1\b/);
+  assert.doesNotMatch(
+    requireRun,
+    /::add-mask::/,
+    "Require DATABASE_URL must not emit a duplicate add-mask; create already registered the escaped mask"
+  );
+  assert.doesNotMatch(
+    requireRun,
+    /echo\b[^\n]*\$\{DATABASE_URL/,
+    "Require DATABASE_URL must not echo the raw URI"
+  );
+
+  const pin = steps.find((step) => {
+    const run = stepRun(step);
+    return (
+      run.includes("chmod a-w") && run.includes("neon-rehearsal-resources.mjs")
+    );
+  });
+  assert.ok(pin, "provision must pin the resources CLI");
+  const pinRun = stepRun(pin);
+  assert.match(
+    pinRun,
+    /config\/install-database-map\.json/,
+    "provision pin must copy the install map"
+  );
+  const chmod = chmodArguments(pinRun);
+  assert.ok(
+    chmod.some((arg) => arg.includes("neon-rehearsal-resources.mjs")),
+    "provision must chmod a-w the pinned resources CLI"
+  );
+  assert.ok(
+    chmod.some((arg) => arg.includes("install-database-map.json")),
+    "provision must chmod a-w the pinned install map"
+  );
+
+  const cleanupSteps = jobSteps(doc, "cleanup");
+  const sparseStep = cleanupSteps.find(
+    (step) =>
+      step &&
+      typeof step === "object" &&
+      Object.hasOwn(
+        /** @type {{ with?: object }} */ (step).with ?? {},
+        "sparse-checkout"
+      )
+  );
+  assert.ok(sparseStep, "cleanup must sparse-checkout the delete modules");
+  const sparse = String(
+    /** @type {{ with?: Record<string, unknown> }} */ (sparseStep).with?.[
+      "sparse-checkout"
+    ] ?? ""
+  );
+  for (const path of [
+    "scripts/neon-rehearsal-resources.mjs",
+    "scripts/neon-rehearsal-cow-guard.mjs",
+    "scripts/lib/is-main.mjs",
+    "config/install-database-map.json",
+  ]) {
+    assert.ok(
+      sparse.includes(path),
+      `cleanup sparse-checkout must include ${path}`
+    );
+  }
+  assert.equal(
+    sparse.includes("neon-rehearsal-initialize.mjs"),
+    false,
+    "cleanup sparse-checkout must not include the initializer"
+  );
+  assert.equal(
+    cleanupSteps.some((step) => /npm ci/.test(stepRun(step))),
+    false,
+    "cleanup must not run npm ci"
+  );
+  const cleanupSetup = cleanupSteps.findIndex(
+    (step) =>
+      step &&
+      typeof step === "object" &&
+      String(
+        /** @type {{ uses?: unknown }} */ (step).uses ?? ""
+      ).startsWith("actions/setup-node@")
+  );
+  const deleteIndex = stepIndexByName(
+    cleanupSteps,
+    "Delete Neon rehearsal branch"
+  );
+  assert.ok(
+    cleanupSetup >= 0 && deleteIndex > cleanupSetup,
+    "cleanup must setup Node before delete"
+  );
+  const cleanupSetupWith =
+    /** @type {{ with?: Record<string, unknown> }} */ (cleanupSteps[cleanupSetup])
+      .with ?? {};
+  assert.equal(
+    String(cleanupSetupWith["node-version"]),
+    "22",
+    "cleanup must use Node 22"
+  );
+
+  const del = cleanupSteps[deleteIndex];
+  const delEnv =
+    /** @type {{ env?: Record<string, unknown> }} */ (del).env ?? {};
+  assert.equal(
+    delEnv.OPERATION,
+    "${{ inputs.operation }}",
+    "delete must record inputs.operation so inner and outer cleanup stay distinct"
+  );
+  assert.equal(
+    delEnv.RUN_ATTEMPT,
+    "${{ github.run_attempt }}",
+    "delete must record github.run_attempt"
+  );
+  assert.equal(
+    Object.hasOwn(del, "if"),
+    false,
+    "delete step must not be conditional; a failed delete stays a failure"
+  );
+  assert.equal(
+    Object.hasOwn(del, "continue-on-error"),
+    false,
+    "delete step must not set continue-on-error; a failed delete stays a failure"
+  );
+  const upload = cleanupSteps.find(
+    (step) => stepNameOf(step) === "Upload rehearsal delete receipt"
+  );
+  assert.ok(upload, "missing delete receipt upload");
+  const artifact = String(
+    /** @type {{ with?: Record<string, unknown> }} */ (upload).with?.name ?? ""
+  );
+  assert.match(
+    artifact,
+    /\$\{\{\s*inputs\.operation\s*\}\}/,
+    "delete artifact must include inputs.operation"
+  );
+  assert.match(
+    artifact,
+    /\$\{\{\s*github\.run_attempt\s*\}\}/,
+    "delete artifact must include github.run_attempt"
+  );
+}
+
 export const COW_PROPERTY_HELPERS = {
   forkRefusalIsFirst: assertForkRefusalIsFirst,
   forkRefusalFailsClosed: assertForkRefusalFailsClosed,
@@ -2156,6 +2574,7 @@ export const COW_PROPERTY_HELPERS = {
   verifiersFromRunnerTempBeforeNpmCi: assertVerifiersFromRunnerTempBeforeNpmCi,
   cleanupSeparateJobNoRehearseOutputs: assertCleanupSeparateJobNoRehearseOutputs,
   namespacedNameShape: assertNamespacedNameShapeInWorkflow,
+  keyFreeInitAndLatePublish: assertKeyFreeInitAndLatePublish,
   trustedPostApplyGate: assertTrustedPostApplyGate,
   ledgerAttestation: assertLedgerAttestation,
 };
@@ -3612,6 +4031,7 @@ test("real cow workflow: fork refusal first, fail-closed, no unsafe checkout, pi
   assertVerifiersFromRunnerTempBeforeNpmCi(realCow);
   assertCleanupSeparateJobNoRehearseOutputs(realCow);
   assertNamespacedNameShapeInWorkflow(realCow);
+  assertKeyFreeInitAndLatePublish(realCow);
   assertTrustedPostApplyGate(realCow);
   assertLedgerAttestation(realCow);
   assertSerializesAsYaml(realCow);
@@ -3989,10 +4409,426 @@ test("mutation: dropping namespaced-name shape check fails only namespacedNameSh
         "Delete Neon rehearsal branch"
   );
   assert.ok(del && typeof del === "object");
-  /** @type {{ run: string }} */ (del).run = stepRun(del)
-    .replace(/authenticate-delete-target/g, "echo skip-auth")
-    .replace(/cow\/pr-\[0-9\]\+-\[0-9\]\+/g, ".*");
+  const original = stepRun(del);
+  assert.match(
+    original,
+    /node "\$\{RESOURCES\}" delete/,
+    "fixture must delete through the resources CLI so this mutation is real"
+  );
+  /** @type {{ run: string }} */ (del).run = original.replace(
+    'node "${RESOURCES}" delete',
+    "echo skip-delete"
+  );
+  assert.notEqual(stepRun(del), original, "mutation must remove the delete CLI");
   assertOnlyHelperThrows(doc, "namespacedNameShape");
+});
+
+const keyFreeInitMutations = [
+  {
+    name: "mutation: dropping the initializer step fails only keyFreeInitAndLatePublish (YAML still valid)",
+    apply(doc) {
+      const steps = jobSteps(doc, "provision");
+      const index = steps.findIndex((step) => stepNameOf(step) === INIT_STEP_NAME);
+      assert.ok(index >= 0, "fixture must include the initializer so this mutation is real");
+      steps.splice(index, 1);
+    },
+  },
+  {
+    name: "mutation: publishing database_url from the create step fails only keyFreeInitAndLatePublish (YAML still valid)",
+    apply(doc) {
+      const provision = jobById(doc, "provision");
+      /** @type {{ outputs: { database_url: string } }} */ (provision).outputs.database_url =
+        "${{ steps.create.outputs.database_url }}";
+    },
+  },
+  {
+    name: "mutation: NEON_API on the provision job env fails only keyFreeInitAndLatePublish (YAML still valid)",
+    apply(doc) {
+      const provision = jobById(doc, "provision");
+      /** @type {{ env: Record<string, unknown> }} */ (provision).env = {
+        .../** @type {{ env?: Record<string, unknown> }} */ (provision).env,
+        NEON_API: "https://console.neon.tech/api/v2",
+      };
+    },
+  },
+  {
+    name: "mutation: bare npm ci on provision fails only keyFreeInitAndLatePublish (YAML still valid)",
+    apply(doc) {
+      const npmCi = jobSteps(doc, "provision").find((step) =>
+        /npm ci --ignore-scripts/.test(stepRun(step))
+      );
+      assert.ok(npmCi && typeof npmCi === "object", "fixture must include provision npm ci");
+      /** @type {{ run: string }} */ (npmCi).run = "npm ci";
+    },
+  },
+  {
+    name: "mutation: a comment that mentions npm ci --ignore-scripts plus a bare npm ci fails only keyFreeInitAndLatePublish (YAML still valid)",
+    apply(doc) {
+      const npmCi = jobSteps(doc, "provision").find((step) =>
+        stripShellComments(stepRun(step))
+          .split("\n")
+          .some((line) => line.trim() === "npm ci --ignore-scripts")
+      );
+      assert.ok(npmCi && typeof npmCi === "object", "fixture must include provision npm ci");
+      /** @type {{ run: string }} */ (npmCi).run = "# npm ci --ignore-scripts\nnpm ci";
+    },
+  },
+  {
+    name: "mutation: publishing before capture fails only keyFreeInitAndLatePublish (YAML still valid)",
+    apply(doc) {
+      const steps = jobSteps(doc, "provision");
+      const captureIndex = steps.findIndex((step) => stepNameOf(step) === CAPTURE_PRE_APPLY_STEP_NAME);
+      const publishIndex = steps.findIndex(
+        (step) => step && typeof step === "object" && /** @type {{ id?: unknown }} */ (step).id === "publish"
+      );
+      assert.ok(captureIndex >= 0 && publishIndex > captureIndex, "fixture order must be capture then publish");
+      const [publish] = steps.splice(publishIndex, 1);
+      steps.splice(captureIndex, 0, publish);
+    },
+  },
+  {
+    name: "mutation: inherited initializer launch fails only keyFreeInitAndLatePublish (YAML still valid)",
+    apply(doc) {
+      const init = jobSteps(doc, "provision").find((step) => stepNameOf(step) === INIT_STEP_NAME);
+      assert.ok(init && typeof init === "object");
+      const original = stepRun(init);
+      assert.match(original, /env -i/);
+      const inherited = original.replace(
+        /env -i[\s\S]*?node scripts\/neon-rehearsal-initialize\.mjs/,
+        "node scripts/neon-rehearsal-initialize.mjs"
+      );
+      assert.notEqual(inherited, original, "mutation must remove the closed launch");
+      assert.doesNotMatch(inherited, /env -i/);
+      /** @type {{ run: string }} */ (init).run = inherited;
+    },
+  },
+  {
+    name: "mutation: raw Require DATABASE_URL add-mask fails only keyFreeInitAndLatePublish (YAML still valid)",
+    apply(doc) {
+      const requireStep = jobSteps(doc, "provision").find(
+        (step) => stepNameOf(step) === REQUIRE_DATABASE_URL_STEP_NAME
+      );
+      assert.ok(requireStep && typeof requireStep === "object");
+      const original = stepRun(requireStep);
+      assert.doesNotMatch(original, /::add-mask::/);
+      /** @type {{ run: string }} */ (requireStep).run =
+        `${original}\n          echo "::add-mask::\${DATABASE_URL}"\n`;
+      assert.match(stepRun(requireStep), /::add-mask::\$\{DATABASE_URL\}/);
+    },
+  },
+  {
+    name: "mutation: if: always() on the delete step fails only keyFreeInitAndLatePublish (YAML still valid)",
+    apply(doc) {
+      const del = deleteStep(doc);
+      assert.equal(Object.hasOwn(del, "if"), false, "fixture delete step must be unconditional");
+      /** @type {{ if: string }} */ (del).if = "always()";
+    },
+  },
+  {
+    name: "mutation: continue-on-error on the delete step fails only keyFreeInitAndLatePublish (YAML still valid)",
+    apply(doc) {
+      const del = deleteStep(doc);
+      assert.equal(Object.hasOwn(del, "continue-on-error"), false, "fixture delete step must fail closed");
+      /** @type {{ "continue-on-error": boolean }} */ (del)["continue-on-error"] = true;
+    },
+  },
+];
+
+function deleteStep(doc) {
+  const del = jobSteps(doc, "cleanup").find((step) => stepNameOf(step) === "Delete Neon rehearsal branch");
+  assert.ok(del && typeof del === "object");
+  return del;
+}
+
+for (const item of keyFreeInitMutations) {
+  test(item.name, () => {
+    const doc = structuredClone(realCow);
+    item.apply(doc);
+    assertOnlyHelperThrows(doc, "keyFreeInitAndLatePublish");
+  });
+}
+
+const FIXTURE_INIT_PARENT = {
+  HOME: "/nonexistent-fixture-home",
+  TMPDIR: "/tmp",
+  CI: "true",
+  DATABASE_URL: "postgresql://fixture-user:fixture-pass@example.invalid/fixture",
+  EVENT_NAME: "pull_request",
+  WORKFLOW_REF:
+    "The-AIE/conference-os/.github/workflows/neon-schema-rehearsal.yml@refs/heads/main",
+  REPOSITORY: "The-AIE/conference-os",
+  WORKFLOW_SHA: "9fe91be0be99074f32636098c8f7a774f636a59d",
+  PR_NUMBER: "74",
+  RUN_ID: "1",
+  JOB_ID: "provision",
+  REHEARSAL_MANIFEST_PATH: "/tmp/rehearsal-manifest.json",
+  INIT_RECEIPT_PATH: "/tmp/rehearsal-init-receipt.json",
+  PLANTED_UNRELATED_SECRET: "planted-not-real",
+  GITHUB_ENV: "/tmp/github-env-must-not-reach-child",
+  GITHUB_OUTPUT: "/tmp/github-output-must-not-reach-child",
+  GITHUB_WORKSPACE: "/tmp/workspace-must-not-reach-child",
+  NEON_PROJECT_ID: "planted-not-real",
+  NEON_API: "https://example.invalid/api",
+  NEON_API_ORIGIN: "https://example.invalid",
+  REHEARSAL_TEST_MODE: "1",
+  PGPASSWORD: "planted-not-real",
+  CHECKPOINT_DISABLE: "1",
+  NODE_OPTIONS: "--max-old-space-size=128",
+};
+
+/** macOS Node injects this after exec. It is not a parent variable we pass. */
+const NODE_RUNTIME_INJECTED_ENV = new Set(["__CF_USER_TEXT_ENCODING"]);
+
+/**
+ * Shebang interpreters are split on the first space, so a node path such as
+ * `/opt/Node Tools/bin/node` cannot be the shebang itself. `/bin/sh` execs
+ * the quoted absolute path and a separate observer script. The shell sets
+ * PWD; unset it so the closed initializer environment does not gain a name.
+ * @param {string} dir
+ * @param {string} nodePath
+ */
+function writeEnvObserverShim(dir, nodePath) {
+  const observer = join(dir, "observer.mjs");
+  writeFileSync(
+    observer,
+    'process.stdout.write(Object.entries(process.env).map(([key, value]) => key + "=" + value).sort().join("\\n") + "\\n");\n'
+  );
+  const shim = join(dir, "node");
+  const quote = (value) => `'${String(value).replace(/'/g, `'\\''`)}'`;
+  writeFileSync(
+    shim,
+    `#!/bin/sh\nunset PWD\nexec ${quote(nodePath)} ${quote(observer)} "$@"\n`
+  );
+  chmodSync(shim, 0o755);
+  return shim;
+}
+
+/**
+ * @param {string} run
+ * @param {Record<string, string>} parent
+ */
+function spawnObservedNode(run, parent) {
+  const dir = mkdtempSync(join(tmpdir(), "rehearsal-init-closed-env-"));
+  const shim = writeEnvObserverShim(dir, process.execPath);
+  const path = `${dir}:/usr/bin:/bin`;
+  try {
+    const result = spawnSync("/bin/bash", ["-c", run], {
+      cwd: repoRoot,
+      env: { ...parent, PATH: path },
+      encoding: "utf8",
+      timeout: 5000,
+    });
+    return { result, path };
+  } finally {
+    rmSync(dir, { recursive: true, force: true });
+  }
+}
+
+/**
+ * @param {string} stdout
+ */
+function childEnvMap(stdout) {
+  /** @type {Map<string, string>} */
+  const map = new Map();
+  for (const line of stdout.split("\n")) {
+    if (line === "") continue;
+    const eq = line.indexOf("=");
+    assert.ok(eq > 0, "child environment line must be name=value");
+    const name = line.slice(0, eq);
+    assert.equal(map.has(name), false, `duplicate child env name ${name}`);
+    map.set(name, line.slice(eq + 1));
+  }
+  return map;
+}
+
+test("env observer shim runs when the node path contains a space", () => {
+  const dir = mkdtempSync(join(tmpdir(), "rehearsal-node-space-"));
+  try {
+    const spaced = join(dir, "Node Tools");
+    mkdirSync(spaced);
+    const nodePath = join(spaced, "node");
+    symlinkSync(process.execPath, nodePath);
+    const shim = writeEnvObserverShim(dir, nodePath);
+    const result = spawnSync(shim, [], {
+      encoding: "utf8",
+      env: { PATH: "/usr/bin:/bin", MARKER: "space-ok" },
+      timeout: 5000,
+    });
+    assert.equal(result.status, 0, result.stderr);
+    assert.match(result.stdout, /^MARKER=space-ok$/m);
+  } finally {
+    rmSync(dir, { recursive: true, force: true });
+  }
+});
+
+/**
+ * The create step's GITHUB_OUTPUT refusal, taken from the workflow itself.
+ * @param {string} run
+ */
+function createOutputGuard(run) {
+  const lines = stripShellComments(run).split("\n");
+  const start = lines.findIndex((line) => /if \[ .*GITHUB_OUTPUT/.test(line));
+  assert.ok(start >= 0, "create step must guard GITHUB_OUTPUT");
+  const end = lines.findIndex(
+    (line, index) => index > start && line.trim() === "fi"
+  );
+  assert.ok(end > start, "create GITHUB_OUTPUT guard must close");
+  return lines.slice(start, end + 1).join("\n");
+}
+
+/**
+ * @param {string} guard
+ * @param {string | undefined} outputText undefined means GITHUB_OUTPUT is unset
+ */
+function runCreateOutputGuard(guard, outputText) {
+  const dir = mkdtempSync(join(tmpdir(), "rehearsal-create-output-"));
+  try {
+    const env = { ...process.env };
+    if (outputText === undefined) {
+      delete env.GITHUB_OUTPUT;
+    } else {
+      const file = join(dir, "output");
+      writeFileSync(file, outputText);
+      env.GITHUB_OUTPUT = file;
+    }
+    return spawnSync("/bin/bash", ["-c", `set -euo pipefail\n${guard}\n`], {
+      env,
+      encoding: "utf8",
+    });
+  } finally {
+    rmSync(dir, { recursive: true, force: true });
+  }
+}
+
+test("create step refuses any nonempty GITHUB_OUTPUT, including a heredoc database_url", () => {
+  const create = jobSteps(realCow, "provision").find(
+    (step) => stepNameOf(step) === CREATE_STEP_NAME
+  );
+  assert.ok(create, "missing create step");
+  const guard = createOutputGuard(stepRun(create));
+  const heredoc = runCreateOutputGuard(
+    guard,
+    "database_url<<EOF\npostgresql://example.invalid/db\nEOF\n"
+  );
+  assert.notEqual(
+    heredoc.status,
+    0,
+    "heredoc database_url must not pass the create guard"
+  );
+  const plain = runCreateOutputGuard(guard, "database_url=abc\n");
+  assert.notEqual(plain.status, 0, "database_url= must not pass the create guard");
+  const other = runCreateOutputGuard(guard, "branch_id=br-123\n");
+  assert.notEqual(
+    other.status,
+    0,
+    "an unrelated job output must not pass the create guard"
+  );
+  const empty = runCreateOutputGuard(guard, "");
+  assert.equal(empty.status, 0, empty.stderr);
+  const missing = runCreateOutputGuard(guard, undefined);
+  assert.equal(missing.status, 0, missing.stderr);
+});
+
+test("actual initializer shell is a closed environment; inherited launch passes PLANTED_UNRELATED_SECRET", () => {
+  assertKeyFreeInitAndLatePublish(realCow);
+  const init = jobSteps(realCow, "provision").find(
+    (step) => stepNameOf(step) === INIT_STEP_NAME
+  );
+  assert.ok(init && typeof init === "object");
+  const run = stepRun(init);
+  const closed = spawnObservedNode(run, FIXTURE_INIT_PARENT);
+  assert.equal(closed.result.status, 0, closed.result.stderr);
+  const child = childEnvMap(closed.result.stdout);
+  assert.equal(child.has("PLANTED_UNRELATED_SECRET"), false);
+  for (const name of [
+    "PLANTED_UNRELATED_SECRET",
+    "GITHUB_ENV",
+    "GITHUB_OUTPUT",
+    "GITHUB_WORKSPACE",
+    "NEON_API_KEY",
+    "NEON_PROJECT_ID",
+    "NEON_API",
+    "NEON_API_ORIGIN",
+    "REHEARSAL_TEST_MODE",
+    "PGPASSWORD",
+    "CHECKPOINT_DISABLE",
+  ]) {
+    assert.equal(child.has(name), false, name);
+  }
+  assert.equal(child.get("PATH"), closed.path);
+  assert.equal(child.get("HOME"), FIXTURE_INIT_PARENT.HOME);
+  assert.equal(child.get("TMPDIR"), FIXTURE_INIT_PARENT.TMPDIR);
+  assert.equal(child.get("CI"), FIXTURE_INIT_PARENT.CI);
+  assert.equal(child.get("DATABASE_URL"), FIXTURE_INIT_PARENT.DATABASE_URL);
+  assert.equal(child.get("EVENT_NAME"), FIXTURE_INIT_PARENT.EVENT_NAME);
+  assert.equal(child.get("WORKFLOW_REF"), FIXTURE_INIT_PARENT.WORKFLOW_REF);
+  assert.equal(child.get("REPOSITORY"), FIXTURE_INIT_PARENT.REPOSITORY);
+  assert.equal(child.get("WORKFLOW_SHA"), FIXTURE_INIT_PARENT.WORKFLOW_SHA);
+  assert.equal(child.get("PR_NUMBER"), FIXTURE_INIT_PARENT.PR_NUMBER);
+  assert.equal(child.get("RUN_ID"), FIXTURE_INIT_PARENT.RUN_ID);
+  assert.equal(child.get("JOB_ID"), FIXTURE_INIT_PARENT.JOB_ID);
+  assert.equal(
+    child.get("REHEARSAL_MANIFEST_PATH"),
+    FIXTURE_INIT_PARENT.REHEARSAL_MANIFEST_PATH
+  );
+  assert.equal(
+    child.get("INIT_RECEIPT_PATH"),
+    FIXTURE_INIT_PARENT.INIT_RECEIPT_PATH
+  );
+  assert.equal(child.get("NODE_OPTIONS"), "--max-old-space-size=6144");
+  assert.notEqual(child.get("NODE_OPTIONS"), FIXTURE_INIT_PARENT.NODE_OPTIONS);
+  const extras = [...child.keys()].filter(
+    (name) =>
+      !INITIALIZER_CLOSED_ENV_ASSIGNMENTS.some((assignment) =>
+        assignment.startsWith(`${name}=`)
+      ) && !NODE_RUNTIME_INJECTED_ENV.has(name)
+  );
+  assert.deepEqual(extras, []);
+
+  const inheritedRun = run.replace(
+    /env -i[\s\S]*?node scripts\/neon-rehearsal-initialize\.mjs/,
+    "node scripts/neon-rehearsal-initialize.mjs"
+  );
+  assert.notEqual(inheritedRun, run);
+  const inherited = spawnObservedNode(inheritedRun, FIXTURE_INIT_PARENT);
+  assert.equal(inherited.result.status, 0, inherited.result.stderr);
+  const leaked = childEnvMap(inherited.result.stdout);
+  assert.equal(leaked.get("PLANTED_UNRELATED_SECRET"), "planted-not-real");
+  assert.equal(leaked.get("NODE_OPTIONS"), FIXTURE_INIT_PARENT.NODE_OPTIONS);
+});
+
+test("actual Require rehearsal DATABASE_URL shell does not emit a raw percent mask", () => {
+  const requireStep = jobSteps(realCow, "provision").find(
+    (step) => stepNameOf(step) === REQUIRE_DATABASE_URL_STEP_NAME
+  );
+  assert.ok(requireStep && typeof requireStep === "object");
+  const run = stepRun(requireStep);
+  const uri =
+    "postgresql://fixture-user:planted%0A-password@example.invalid/fixture";
+  const present = spawnSync("/bin/bash", ["-c", run], {
+    env: { PATH: "/usr/bin:/bin", DATABASE_URL: uri },
+    encoding: "utf8",
+    timeout: 5000,
+  });
+  assert.equal(present.status, 0, present.stderr);
+  const masks = present.stdout
+    .split("\n")
+    .filter((line) => line.startsWith("::add-mask::"));
+  const escaped = `::add-mask::${uri.replaceAll("%", "%25").replaceAll("\r", "%0D").replaceAll("\n", "%0A")}`;
+  assert.equal(masks.includes(`::add-mask::${uri}`), false);
+  assert.equal(masks.length === 0 || masks.includes(escaped), true);
+  assert.equal(masks.length, 0);
+  assert.equal(present.stdout.includes(uri), false);
+  assert.equal(present.stderr.includes(uri), false);
+  const missing = spawnSync("/bin/bash", ["-c", run], {
+    env: { PATH: "/usr/bin:/bin" },
+    encoding: "utf8",
+    timeout: 5000,
+  });
+  assert.notEqual(missing.status, 0);
+  assert.match(missing.stdout, /failing closed/);
+  assert.equal(missing.stdout.includes("::add-mask::"), false);
+  assert.equal(missing.stdout.includes("postgresql://"), false);
 });
 
 const EMPTY_JOB_BLOCK =
