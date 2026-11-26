@@ -144,22 +144,73 @@ export async function cleanupExpiredPendingRegistrationsWithClient(
   return result.count;
 }
 
-export function isInventorySerializationFailure(error: unknown): boolean {
-  if (
-    error instanceof Prisma.PrismaClientKnownRequestError &&
-    error.code === 'P2034'
-  ) {
-    return true;
-  }
+function serializationCandidate(error: object): {
+  code?: unknown;
+  message?: unknown;
+  name?: unknown;
+  cause?: unknown;
+  kind?: unknown;
+} {
+  return error as {
+    code?: unknown;
+    message?: unknown;
+    name?: unknown;
+    cause?: unknown;
+    kind?: unknown;
+  };
+}
 
-  if (!error || typeof error !== 'object') return false;
-  const candidate = error as { code?: unknown; message?: unknown };
-  return (
-    candidate.code === 'P2034' ||
-    candidate.code === '40001' ||
-    (typeof candidate.message === 'string' &&
-      candidate.message.includes('could not serialize access'))
-  );
+/**
+ * Serializable inventory transactions must retry a conflict. Prisma 7's pg
+ * adapter reports Postgres 40001 and 40P01 as DriverAdapterError
+ * "TransactionWriteConflict" and, when wrapped, as P2034 ("write conflict
+ * or a deadlock"). A conflict that is not retried leaves the loser with a
+ * driver error instead of the cap check on the next attempt (#410).
+ * Deadlocks share that adapter kind, so they retry too, bounded by
+ * MAX_SERIALIZATION_ATTEMPTS. Other errors do not match.
+ */
+export function isInventorySerializationFailure(error: unknown): boolean {
+  const seen = new Set<unknown>();
+  let current: unknown = error;
+  for (
+    let depth = 0;
+    depth < 4 && current && typeof current === 'object' && !seen.has(current);
+    depth += 1
+  ) {
+    seen.add(current);
+    if (
+      current instanceof Prisma.PrismaClientKnownRequestError &&
+      current.code === 'P2034'
+    ) {
+      return true;
+    }
+    const candidate = serializationCandidate(current);
+    if (
+      candidate.code === 'P2034' ||
+      candidate.code === '40001' ||
+      candidate.code === '40P01'
+    ) {
+      return true;
+    }
+    if (candidate.kind === 'TransactionWriteConflict') return true;
+    if (
+      candidate.name === 'DriverAdapterError' &&
+      candidate.message === 'TransactionWriteConflict'
+    ) {
+      return true;
+    }
+    if (typeof candidate.message === 'string') {
+      if (candidate.message.includes('could not serialize access')) return true;
+      if (
+        candidate.message ===
+        'Transaction failed due to a write conflict or a deadlock. Please retry your transaction'
+      ) {
+        return true;
+      }
+    }
+    current = candidate.cause;
+  }
+  return false;
 }
 
 interface InventoryTransactionRunner {
@@ -211,6 +262,23 @@ export async function createRegistrationInInventoryTransaction(
   const now = input.now ?? new Date();
   const eventId = input.data.eventId;
   const ticketTypeId = input.data.ticketTypeId;
+
+  // #410: cap the discount before any inventory write in this transaction.
+  // Dynamic import avoids a cycle: discount-usage imports the occupancy
+  // predicate from this module. A failed import rejects the transaction.
+  const discountCodeId = input.data.discountCodeId;
+  if (typeof discountCodeId === 'string' && discountCodeId.trim()) {
+    const { assertDiscountUsable } = await import('@/lib/discount-usage');
+    await assertDiscountUsable(tx, {
+      eventId,
+      discountCodeId,
+      seats: 1,
+      now,
+    });
+  } else if (discountCodeId != null && discountCodeId !== '') {
+    const { DiscountNotUsableError } = await import('@/lib/discount-usage');
+    throw new DiscountNotUsableError('NOT_FOUND', 'Discount code not found');
+  }
 
   await cleanupExpiredPendingRegistrationsWithClient(tx, { ticketTypeId }, now);
 

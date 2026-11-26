@@ -31,6 +31,7 @@ import {
   createRegistrationInInventoryTransaction,
   getTicketInventoryCounts,
   inventoryReservationExpiresAt,
+  isInventorySerializationFailure,
   occupyingInventoryWhere,
   runInventoryTransaction,
 } from '@/app/(public)/events/[eventSlug]/register/inventory';
@@ -448,6 +449,39 @@ describe('serializable reservations', () => {
       }),
     ).rejects.toBe(rollback);
     expect(db.revalidateTag).not.toHaveBeenCalled();
+  });
+
+  it('retries a Prisma 7 driver write conflict with SERIALIZABLE isolation', async () => {
+    const transactionClient = { marker: 'tx' };
+    const conflict = Object.assign(new Error('TransactionWriteConflict'), {
+      name: 'DriverAdapterError',
+    });
+    db.transaction
+      .mockRejectedValueOnce(conflict)
+      .mockImplementationOnce(
+        async (operation: (tx: unknown) => Promise<unknown>) =>
+          operation(transactionClient)
+      );
+
+    await expect(runInventoryTransaction(async (tx) => tx)).resolves.toBe(
+      transactionClient
+    );
+    expect(db.transaction).toHaveBeenCalledTimes(2);
+  });
+
+  it('does not retry a discount cap rejection as a serialization conflict', () => {
+    const cap = new Error('This discount code has reached its usage limit');
+    cap.name = 'DiscountNotUsableError';
+    expect(isInventorySerializationFailure(cap)).toBe(false);
+    expect(isInventorySerializationFailure(new Error('connection reset'))).toBe(
+      false
+    );
+    expect(
+      isInventorySerializationFailure({
+        name: 'DriverAdapterError',
+        message: 'TransactionWriteConflict',
+      })
+    ).toBe(true);
   });
 
   it('retries a PostgreSQL serialization conflict with SERIALIZABLE isolation', async () => {
