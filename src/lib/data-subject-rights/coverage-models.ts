@@ -289,6 +289,7 @@ export const COVERAGE_MODELS: readonly CoverageModel[] = [
     },
     ['fromEmail'],
   ),
+  // Author email only. caseId or toEmails would select a message someone else wrote (#421).
   model(
     'supportCaseMessage',
     'SupportCaseMessage',
@@ -301,8 +302,6 @@ export const COVERAGE_MODELS: readonly CoverageModel[] = [
       attachmentsJson: 'json',
     },
     ['fromEmail'],
-    [['caseId', 'case']],
-    { emailList: ['toEmails'] },
   ),
   // Own email only. caseId would select every person on the subject's case (#421).
   model(
@@ -311,12 +310,13 @@ export const COVERAGE_MODELS: readonly CoverageModel[] = [
     { email: 'alias', name: 'name' },
     ['email'],
   ),
+  // Author clerk id only. caseId would select every note on the subject's case (#421).
   model(
     'supportCaseNote',
     'SupportCaseNote',
     { bodyMarkdown: 'text' },
     undefined,
-    [['caseId', 'case']],
+    [['authorClerkId', 'clerk']],
   ),
   model(
     'unroutedInboundEmail',

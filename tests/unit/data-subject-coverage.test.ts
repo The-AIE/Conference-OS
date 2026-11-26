@@ -551,6 +551,98 @@ describe('subject coverage engine', () => {
     });
   });
 
+  it('does not export or erase a message or note that Grace wrote on Ada\'s case', async () => {
+    const graceMessage = {
+      id: 'msg_grace',
+      caseId: ANCHOR.case!,
+      fromEmail: GRACE,
+      toEmails: [ADA],
+      subject: 'Grace wrote this',
+      bodyText: 'Grace message body',
+      bodyHtmlSanitized: '<p>Grace message body</p>',
+      attachmentsJson: { filename: 'grace-only.txt' },
+    };
+    const graceNote = {
+      id: 'note_grace',
+      caseId: ANCHOR.case!,
+      authorClerkId: 'clerk_grace',
+      bodyMarkdown: 'Grace note body',
+      mentionedClerkIds: [ANCHOR.clerk!],
+    };
+    const adaMessage = {
+      id: 'msg_ada',
+      caseId: ANCHOR.case!,
+      fromEmail: ADA,
+      toEmails: [GRACE],
+      subject: 'Ada wrote this',
+      bodyText: 'Ada message body',
+      bodyHtmlSanitized: '<p>Ada message body</p>',
+      attachmentsJson: null,
+    };
+    const adaNote = {
+      id: 'note_ada',
+      caseId: ANCHOR.case!,
+      authorClerkId: ANCHOR.clerk!,
+      bodyMarkdown: 'Ada note body',
+      mentionedClerkIds: [],
+    };
+    const { db, tables } = dbFor({
+      supportCase: [
+        {
+          id: ANCHOR.case!,
+          fromEmail: ADA,
+          fromName: 'Ada Lovelace',
+          subject: 'shared case',
+          csatComment: null,
+        },
+      ],
+      supportCaseMessage: [adaMessage, graceMessage],
+      supportCaseNote: [adaNote, graceNote],
+    });
+    const graceMessageBefore = JSON.stringify(
+      tables.get('supportCaseMessage')?.find((row) => row.id === 'msg_grace'),
+    );
+    const graceNoteBefore = JSON.stringify(
+      tables.get('supportCaseNote')?.find((row) => row.id === 'note_grace'),
+    );
+
+    const exported = await exportSubjectCoverage(db, CTX);
+    expect((exported.SupportCaseMessage ?? []).map((row) => row.id)).toEqual(['msg_ada']);
+    expect((exported.SupportCaseNote ?? []).map((row) => row.id)).toEqual(['note_ada']);
+    const exportBlob = JSON.stringify(exported);
+    expect(exportBlob).not.toContain('Grace message body');
+    expect(exportBlob).not.toContain('Grace note body');
+    expect(exportBlob).not.toContain('grace-only.txt');
+    expect(exportBlob).not.toContain(GRACE);
+    expect(exportBlob).toContain('Ada message body');
+
+    await eraseSubjectCoverage(db, CTX);
+    expect(tables.get('supportCaseMessage')?.map((row) => row.id).sort()).toEqual([
+      'msg_ada',
+      'msg_grace',
+    ]);
+    expect(tables.get('supportCaseNote')?.map((row) => row.id).sort()).toEqual([
+      'note_ada',
+      'note_grace',
+    ]);
+    expect(
+      JSON.stringify(tables.get('supportCaseMessage')?.find((row) => row.id === 'msg_grace')),
+    ).toBe(graceMessageBefore);
+    expect(
+      JSON.stringify(tables.get('supportCaseNote')?.find((row) => row.id === 'note_grace')),
+    ).toBe(graceNoteBefore);
+    expect(tables.get('supportCaseMessage')?.find((row) => row.id === 'msg_ada')).toMatchObject({
+      fromEmail: anonymizeEmail(ADA),
+      subject: '[redacted]',
+      bodyText: '[redacted]',
+      bodyHtmlSanitized: '[redacted]',
+    });
+    expect(tables.get('supportCaseNote')?.find((row) => row.id === 'note_ada')).toMatchObject({
+      authorClerkId: ANCHOR.clerk,
+      bodyMarkdown: '[redacted]',
+    });
+  });
+
   it('omits unchanged JSON nulls from the erasure write', async () => {
     const writes: Array<Record<string, unknown>> = [];
     const { db, tables } = dbFor({
@@ -1333,5 +1425,85 @@ describe('DSAR export drops secrets and other people', () => {
     expect(exported.DomainEvent?.[0]).toMatchObject({ name: 'registration.updated' });
     expect(JSON.stringify(exported.DomainEvent?.[0]?.payload)).toContain('Ada Lovelace');
     expect(blob).toContain('[other person]');
+  });
+});
+
+/**
+ * Multi-party container foreign keys. An id selector whose field is one of
+ * these matches every participant on that container. Owner and author keys
+ * (authorClerkId, authorId, fromEmail, registrationId, clerkUserId, contactId,
+ * submissionId) are not in this list. chatId is not in this list: SupportChat
+ * has one visitorEmail, and that chat id is the visitor's own record.
+ * A field that only adds a prefix (supportCaseId) is the same key.
+ */
+const SHARED_CONTAINER_FIELDS = [
+  'caseId',
+  'threadId',
+  'conversationId',
+  'groupOrderId',
+  'broadcastId',
+] as const;
+
+function sharedContainerOnlyField(field: string): string | null {
+  for (const name of SHARED_CONTAINER_FIELDS) {
+    if (field === name) return name;
+    const suffix = name.charAt(0).toUpperCase() + name.slice(1);
+    if (field.length > name.length && field.endsWith(suffix)) return name;
+  }
+  return null;
+}
+
+function sharedContainerOnlySelector(spec: CoverageModel): string | null {
+  for (const [field] of spec.id ?? []) {
+    const hit = sharedContainerOnlyField(field);
+    if (hit) return `${field} matches ${hit}`;
+  }
+  return null;
+}
+
+describe('coverage catalog shared-container selectors', () => {
+  it('fails if a selector uses only a shared-container foreign key', () => {
+    expect([...SHARED_CONTAINER_FIELDS]).toEqual([
+      'caseId',
+      'threadId',
+      'conversationId',
+      'groupOrderId',
+      'broadcastId',
+    ]);
+    const checked = SHARED_CONTAINER_FIELDS.join(', ');
+    for (const field of SHARED_CONTAINER_FIELDS) {
+      expect(
+        sharedContainerOnlySelector({
+          delegate: 'example',
+          model: 'Example',
+          id: [[field, 'case']],
+          redact: {},
+          exportFields: ['id'],
+        }),
+        field,
+      ).toBe(`${field} matches ${field}`);
+    }
+    expect(
+      sharedContainerOnlySelector({
+        delegate: 'example',
+        model: 'Example',
+        id: [['supportCaseId', 'case']],
+        redact: {},
+        exportFields: ['id'],
+      }),
+    ).toBe('supportCaseId matches caseId');
+    expect(
+      sharedContainerOnlySelector({
+        delegate: 'supportCaseNote',
+        model: 'SupportCaseNote',
+        email: ['fromEmail'],
+        id: [['authorClerkId', 'clerk']],
+        redact: {},
+        exportFields: ['id'],
+      }),
+    ).toBeNull();
+    for (const spec of COVERAGE_MODELS) {
+      expect(sharedContainerOnlySelector(spec), `${spec.model} checked ${checked}`).toBeNull();
+    }
   });
 });
