@@ -12,9 +12,13 @@ import { sendEmail } from "@/lib/resend";
 import {
   runInventoryTransaction,
   createRegistrationInInventoryTransaction,
-  occupyingInventoryWhere,
   TicketInventoryError,
 } from "../inventory";
+import {
+  assertDiscountUsable,
+  DiscountNotUsableError,
+  type UsableDiscount,
+} from "@/lib/discount-usage";
 import {
   validateRegistrationAnswers,
   type RegistrationAnswerInput,
@@ -58,6 +62,29 @@ const log = createLogger("register-group-actions");
 
 const EMAIL = /^[^\s@]+@[^\s@]+\.[^\s@]+$/;
 const DAY = 24 * 60 * 60 * 1000;
+
+/** Group buyers see one message for a missing or expired free-text code. */
+function groupDiscountError(error: DiscountNotUsableError): string {
+  if (error.code === "USAGE_LIMIT") return error.message;
+  return "Discount code not found or expired";
+}
+
+/**
+ * A same-key replay can pass the opening read, then lose the cap once the
+ * winner commits. That rejection happens before `groupOrder.create`, so the
+ * P2002 recovery never runs. Return the committed order for this event, and
+ * nothing when the key is unused or belongs to another event.
+ */
+async function committedGroupOrderToken(
+  requestKey: string,
+  eventId: string,
+): Promise<string | null> {
+  const existing = await prisma.groupOrder.findUnique({
+    where: { requestKey },
+    select: { accessToken: true, eventId: true },
+  });
+  return existing?.eventId === eventId ? existing.accessToken : null;
+}
 
 export interface CreateGroupOrderInput {
   requestKey: string;
@@ -191,33 +218,30 @@ export async function createGroupOrder(input: CreateGroupOrderInput) {
     if (!ticket) return { error: "Ticket type not found" };
 
     const codeText = input.discountCode?.trim().toUpperCase() || "";
-    const discount = codeText
-      ? await prisma.discountCode.findFirst({
-          where: {
-            code: codeText,
-            eventId: input.eventId,
-            OR: [{ expiresAt: null }, { expiresAt: { gte: now } }],
-          },
-          select: {
-            id: true,
-            discountPercent: true,
-            discountAmount: true,
-            maxUses: true,
-            _count: {
-              select: {
-                registrations: { where: occupyingInventoryWhere({}, now) },
-              },
-            },
-          },
-        })
-      : null;
-    if (codeText && !discount)
-      return { error: "Discount code not found or expired" };
-    if (
-      discount?.maxUses &&
-      discount._count.registrations + input.quantity > discount.maxUses
-    )
-      return { error: "Discount code does not have enough uses remaining" };
+    // Advisory price read. Each seat counts as one use (`seats: quantity`).
+    // The transaction below re-checks before the order insert (#410).
+    let discount: UsableDiscount | null = null;
+    if (codeText) {
+      try {
+        discount = await assertDiscountUsable(prisma, {
+          eventId: input.eventId,
+          code: codeText,
+          seats: input.quantity,
+          now,
+        });
+      } catch (error) {
+        if (error instanceof DiscountNotUsableError) {
+          const accessToken = await committedGroupOrderToken(
+            input.requestKey,
+            input.eventId,
+          );
+          if (accessToken) return { data: { accessToken } };
+          return { error: groupDiscountError(error) };
+        }
+        throw error;
+      }
+      if (!discount) return { error: "Discount code not found or expired" };
+    }
 
     const unitPriceCents = groupUnitPrice(ticket.price, discount);
     const amountCents = unitPriceCents * input.quantity;
@@ -240,6 +264,23 @@ export async function createGroupOrder(input: CreateGroupOrderInput) {
         : new Date(now.getTime() + DAY);
 
     const result = await runInventoryTransaction(async (tx) => {
+      // #410: each seat occupies one use. Reject the whole order before any
+      // insert when occupied + quantity exceeds maxUses. Per-seat checks
+      // inside createRegistrationInInventoryTransaction repeat the cap.
+      if (codeText) {
+        const reserved = await assertDiscountUsable(tx, {
+          eventId: input.eventId,
+          code: codeText,
+          seats: input.quantity,
+          now,
+        });
+        if (!reserved || reserved.id !== discount?.id) {
+          throw new DiscountNotUsableError(
+            "NOT_FOUND",
+            "Discount code not found",
+          );
+        }
+      }
       // #20: one TERMS snapshot for the whole group purchase (buyer accepts once).
       // Bound to the version the form loaded; mismatch rejects (stale tab).
       const termsSnapshot = await resolveTermsSnapshot(
@@ -405,6 +446,14 @@ export async function createGroupOrder(input: CreateGroupOrderInput) {
       return { error: error.message };
     }
     if (error instanceof TicketInventoryError) return { error: error.message };
+    if (error instanceof DiscountNotUsableError) {
+      const accessToken = await committedGroupOrderToken(
+        input.requestKey,
+        input.eventId,
+      );
+      if (accessToken) return { data: { accessToken } };
+      return { error: groupDiscountError(error) };
+    }
     log.error("Error creating group order:", error instanceof Error ? error.message : "unknown");
     return { error: "Failed to create group order" };
   }
