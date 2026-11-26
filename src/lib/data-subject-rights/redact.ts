@@ -31,27 +31,14 @@ const ID_ATOM = /[A-Za-z0-9_-]/;
 
 const PHONE_SEPARATOR = /[().\-\s]/;
 
-/** First/last pairs stored as two columns. Joined when they name the subject. */
-export const NAME_PAIRS = [
-  ['firstName', 'lastName'],
-  ['purchaserFirstName', 'purchaserLastName'],
-  ['incomingFirstName', 'incomingLastName'],
-  ['existingFirstName', 'existingLastName'],
-] as const;
-
 type Row = Record<string, unknown> & { id: string };
 
 type RedactSubject = {
   subjectEmail: string;
   emails: readonly string[];
-  names: ReadonlySet<string>;
   phones: ReadonlySet<string>;
   clerk: ReadonlySet<string>;
 };
-
-function escapeRegExp(value: string): string {
-  return value.replace(/[.*+?^${}()|[\]\\]/g, '\\$&');
-}
 
 function isDigit(char: string): boolean {
   return char >= '0' && char <= '9';
@@ -271,24 +258,7 @@ export function redactString(value: string, bag: RedactSubject): string {
     .filter((email) => normalizeSubjectEmail(email) !== alias)
     .sort(byLengthDesc);
   const phones = [...bag.phones].sort(byLengthDesc);
-  let out = replaceSubjectTokens(value, emails, phones, alias);
-  for (const name of bag.names) {
-    const pattern = name.trim().split(/\s+/).map(escapeRegExp).join('[\\s._-]+');
-    if (pattern.length === 0) continue;
-    out = out.replace(new RegExp(pattern, 'gi'), REDACTED_NAME);
-  }
-  return out;
-}
-
-function redactStructuredNames(out: Record<string, unknown>, bag: RedactSubject): void {
-  for (const [left, right] of NAME_PAIRS) {
-    if (typeof out[left] !== 'string' || typeof out[right] !== 'string') continue;
-    const full = `${out[left]} ${out[right]}`.trim().toLowerCase();
-    const hit = [...bag.names].some((name) => name.toLowerCase() === full);
-    if (!hit) continue;
-    out[left] = REDACTED_NAME;
-    out[right] = REDACTED_NAME;
-  }
+  return replaceSubjectTokens(value, emails, phones, alias);
 }
 
 function redactJson(value: unknown, bag: RedactSubject): unknown {
@@ -299,7 +269,6 @@ function redactJson(value: unknown, bag: RedactSubject): unknown {
     for (const [key, item] of Object.entries(value as Record<string, unknown>)) {
       out[key] = redactJson(item, bag);
     }
-    redactStructuredNames(out, bag);
     return out;
   }
   return value;
@@ -374,12 +343,11 @@ export function nextData(
   return changed ? data : null;
 }
 
-/** Someone else named on a row that also names the subject. */
+/** Another person's email or phone on a shared row. Names are not identifiers. */
 export const OTHER_PERSON = '[other person]';
 
 export type ExportSubject = {
   emails: readonly string[];
-  names: readonly string[];
   phones: readonly string[];
 };
 
@@ -392,38 +360,6 @@ const PERSON_KEYS = new Set(
 const SECRET_KEY = /token|secret|key|hash|endpoint|auth|session/i;
 const EMAIL_SOURCE =
   "[A-Za-z0-9.!#$%&'*+/=?^_`{|}~-]+@[A-Za-z0-9](?:[A-Za-z0-9-]{0,61}[A-Za-z0-9])?(?:\\.[A-Za-z0-9](?:[A-Za-z0-9-]{0,61}[A-Za-z0-9])?)+";
-const NAME_PHRASE = /\b[A-Z][a-z]+(?:[ \t]+[A-Z][a-z]+)+\b/g;
-
-function nameTokens(names: readonly string[]): Set<string> {
-  const tokens = new Set<string>();
-  for (const name of names) {
-    const trimmed = name.trim().toLowerCase();
-    if (trimmed.length === 0) continue;
-    tokens.add(trimmed);
-    for (const part of trimmed.split(/\s+/)) tokens.add(part);
-  }
-  return tokens;
-}
-
-function shieldNames(value: string, names: readonly string[]): { text: string; held: string[] } {
-  const held: string[] = [];
-  let text = value;
-  const ordered = [...names].filter((name) => name.trim().length > 0).sort(byLengthDesc);
-  for (const name of ordered) {
-    const pattern = name.trim().split(/\s+/).map(escapeRegExp).join('[\\s._-]+');
-    if (pattern.length === 0) continue;
-    text = text.replace(new RegExp(pattern, 'gi'), (match) => {
-      const token = `\u0000${held.length}\u0000`;
-      held.push(match);
-      return token;
-    });
-  }
-  return { text, held };
-}
-
-function restoreNames(value: string, held: readonly string[]): string {
-  return value.replace(/\u0000(\d+)\u0000/g, (_match, index: string) => held[Number(index)] ?? '');
-}
 
 function replaceOtherEmails(value: string, emails: readonly string[]): string {
   return value.replace(new RegExp(EMAIL_SOURCE, 'g'), (found) => {
@@ -448,30 +384,21 @@ function replaceOtherPhones(value: string, phones: readonly string[]): string {
   return applyReplacements(value, ranges);
 }
 
-function projectSharedString(value: string, subject: ExportSubject, key?: string): string {
-  const shielded = shieldNames(value, subject.names);
-  let text = replaceOtherEmails(shielded.text, subject.emails);
-  text = replaceOtherPhones(text, subject.phones);
-  NAME_PHRASE.lastIndex = 0;
-  text = restoreNames(text.replace(NAME_PHRASE, OTHER_PERSON), shielded.held);
-  if (!key || !PERSON_KEYS.has(key)) return text;
-  const trimmed = text.trim();
-  if (nameTokens(subject.names).has(trimmed.toLowerCase())) return text;
-  if (/^[A-Za-z]+(?:[ \t]+[A-Za-z]+){0,3}$/.test(trimmed)) return OTHER_PERSON;
-  return text;
+function projectSharedString(value: string, subject: ExportSubject): string {
+  return replaceOtherPhones(replaceOtherEmails(value, subject.emails), subject.phones);
 }
 
-function projectSharedValue(value: unknown, subject: ExportSubject, key?: string): unknown {
+function projectSharedValue(value: unknown, subject: ExportSubject): unknown {
   if (value == null || typeof value === 'boolean' || typeof value === 'number') return value;
   if (typeof value === 'bigint') return value.toString();
   if (value instanceof Date) return value;
-  if (typeof value === 'string') return projectSharedString(value, subject, key);
+  if (typeof value === 'string') return projectSharedString(value, subject);
   if (Array.isArray(value)) return value.map((item) => projectSharedValue(item, subject));
   if (typeof value === 'object') {
     const out: Record<string, unknown> = {};
     for (const [child, item] of Object.entries(value as Record<string, unknown>)) {
       if (SECRET_KEY.test(child) && !PERSON_KEYS.has(child)) continue;
-      out[child] = projectSharedValue(item, subject, child);
+      out[child] = projectSharedValue(item, subject);
     }
     return out;
   }
@@ -489,7 +416,7 @@ export function projectExportedRow(
   for (const field of spec.exportFields) {
     if (!Object.prototype.hasOwnProperty.call(row, field)) continue;
     const value = row[field];
-    out[field] = shared && field !== 'id' ? projectSharedValue(value, subject, field) : value;
+    out[field] = shared && field !== 'id' ? projectSharedValue(value, subject) : value;
   }
   return out as Row;
 }

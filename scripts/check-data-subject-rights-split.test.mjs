@@ -246,13 +246,13 @@ const SPLIT_BASE_SHA = "9b00d21f8ccb1622334d1146b2f8059b45c7f120";
  */
 const DECLARATION_FINGERPRINTS = {
   "alias.ts": "15330e72115fbd675580125c0d352f095e8a4f5deadc2d24eaf25817a49dfbad",
-  "coverage-models.ts": "40959e25e95d11ce271f2beb48f2351655d63874f2f159381578c502f65eb4e5",
-  "coverage.ts": "ff94f35496784ae66e8a8c7b56b4fb24f7629e6d7fbe786109e048dc8864b6ac",
+  "coverage-models.ts": "4288fa88c32f5660062453e72834b287dba9f7771738b6009c7b696d9260e4b3",
+  "coverage.ts": "4d8cce4d6f937006cd24f79d321095d1f1b7f32107ec245f895e92bca5abc77b",
   "erase.ts": "e8d0272c8e666f26ccc3e30fef7c8ba5f37f0ba91af3968521aa8430640295f8",
   "export.ts": "15a13b02095a37c1aacbaad28bdd40094c77bac4849e35736ff0629d57e5e323",
   "index.ts": "a84c67317b84df8d67206c736d1ba77af58724ae5a03a04efb4b7023a3ce108d",
-  "inventory.ts": "77bc08a21ac108adab133231668c137ceb37dfec1b33808d1adc18554bedbce3",
-  "redact.ts": "cd9a8c203aa6759d14073074ab42f393f886194a0498cccf2218d215fbb739ac",
+  "inventory.ts": "86fa907c5d826ed4c750beab1d54550bd0b8603fa3c0b8aa934e3b5ca27b6828",
+  "redact.ts": "8a5dccfc714e770d1ddf6c9e366c380e3e1eb9019e18224b2f9c826a826bd6b2",
   "subject.ts": "60bb37c11e3df1fa5ac02a599c0d5f3eb06a0f148ca9c5804c6165ddfc8e4974",
   "volunteers.ts": "316b2c66e4cd369d29432e97b0fd9bd04a19008ea04285eebc78c0b8926a0a9f",
 };

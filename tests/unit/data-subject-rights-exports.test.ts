@@ -230,7 +230,7 @@ const MODULE_LINE_CAP = 500;
 const ALLOWED_SIBLINGS: Record<(typeof SPLIT_MODULES)[number], ReadonlySet<string>> = {
   'alias.ts': new Set(),
   'coverage-models.ts': new Set(['inventory.ts']),
-  'coverage.ts': new Set(['alias.ts', 'coverage-models.ts', 'inventory.ts', 'redact.ts', 'subject.ts']),
+  'coverage.ts': new Set(['alias.ts', 'coverage-models.ts', 'inventory.ts', 'redact.ts']),
   'redact.ts': new Set(['alias.ts', 'coverage-models.ts', 'subject.ts']),
   'erase.ts': new Set(['alias.ts', 'coverage.ts', 'subject.ts', 'volunteers.ts']),
   'export.ts': new Set(['alias.ts', 'coverage.ts', 'subject.ts', 'volunteers.ts']),

@@ -304,12 +304,12 @@ export const COVERAGE_MODELS: readonly CoverageModel[] = [
     [['caseId', 'case']],
     { emailList: ['toEmails'] },
   ),
+  // Own email only. caseId would select every person on the subject's case (#421).
   model(
     'supportCaseParticipant',
     'SupportCaseParticipant',
     { email: 'alias', name: 'name' },
     ['email'],
-    [['caseId', 'case']],
   ),
   model(
     'supportCaseNote',

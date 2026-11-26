@@ -16,12 +16,10 @@ import {
 import type { AnchorName } from './inventory';
 import {
   emailValueMatches,
-  NAME_PAIRS,
   nextData,
   projectExportedRow,
   valueMentionsSubject,
 } from './redact';
-import { REDACTED_NAME } from './subject';
 
 const PAGE = 100;
 
@@ -31,7 +29,6 @@ export type CoverageContext = {
   clerkIds: readonly string[];
   cfpIds: readonly string[];
   volunteerIds: readonly string[];
-  names: readonly string[];
   phones: readonly string[];
 };
 
@@ -45,7 +42,6 @@ type Delegate = {
 type Bag = Record<AnchorName, Set<string>> & {
   subjectEmail: string;
   emails: string[];
-  names: Set<string>;
   phones: Set<string>;
 };
 
@@ -67,17 +63,11 @@ type CoverageOptions = {
   passCap?: number;
 };
 
-function usableName(value: string): boolean {
-  const name = value.trim();
-  return name.length >= 5 && name.includes(' ') && !name.includes(REDACTED_NAME);
-}
-
 function bagFrom(ctx: CoverageContext): Bag {
   const subjectEmail = normalizeSubjectEmail(ctx.subjectEmail);
   const bag = {
     subjectEmail,
     emails: subjectEmailLookupValues(subjectEmail),
-    names: new Set(ctx.names.filter(usableName)),
     phones: new Set(ctx.phones.filter((phone) => phone.trim().length >= 5)),
   } as Bag;
   for (const anchor of ANCHORS) bag[anchor] = new Set();
@@ -92,30 +82,24 @@ export function subjectCoverageContext(input: {
   subjectEmail: string;
   registrations: ReadonlyArray<{
     id: string;
-    firstName?: string | null;
-    lastName?: string | null;
     phone?: string | null;
     clerkUserId?: string | null;
   }>;
   cfpIds: readonly string[];
   volunteerProfiles: ReadonlyArray<{
     id: string;
-    name?: string | null;
     phone?: string | null;
     clerkUserId?: string | null;
   }>;
   clerkIds: readonly string[];
 }): CoverageContext {
-  const names: string[] = [];
   const phones: string[] = [];
   const clerks = new Set(input.clerkIds);
   for (const reg of input.registrations) {
-    if (reg.firstName && reg.lastName) names.push(`${reg.firstName} ${reg.lastName}`);
     if (reg.phone) phones.push(reg.phone);
     if (reg.clerkUserId) clerks.add(reg.clerkUserId);
   }
   for (const profile of input.volunteerProfiles) {
-    if (profile.name) names.push(profile.name);
     if (profile.phone) phones.push(profile.phone);
     if (profile.clerkUserId) clerks.add(profile.clerkUserId);
   }
@@ -125,7 +109,6 @@ export function subjectCoverageContext(input: {
     clerkIds: [...clerks],
     cfpIds: input.cfpIds,
     volunteerIds: input.volunteerProfiles.map((profile) => profile.id),
-    names,
     phones,
   };
 }
@@ -191,17 +174,7 @@ function remember(bag: Bag, spec: CoverageModel, row: Row): boolean {
     grew = true;
   }
   if (typeof row.clerkUserId === 'string' && take(bag.clerk, row.clerkUserId)) grew = true;
-  for (const [left, right] of NAME_PAIRS) {
-    if (typeof row[left] === 'string' && typeof row[right] === 'string') {
-      const full = `${row[left]} ${row[right]}`;
-      if (usableName(full) && take(bag.names, full)) grew = true;
-    }
-  }
-  for (const key of ['name', 'contactName', 'attendeeName', 'visitorName']) {
-    if (typeof row[key] === 'string' && usableName(row[key]) && take(bag.names, row[key])) {
-      grew = true;
-    }
-  }
+  // Names are not identifiers. Harvesting one would erase a different person (#421).
   for (const key of ['phone', 'contactPhone', 'incomingPhone']) {
     if (typeof row[key] === 'string' && row[key].trim().length >= 5 && take(bag.phones, row[key])) {
       grew = true;
@@ -427,7 +400,6 @@ export async function exportSubjectCoverage(
   const out: Record<string, Row[]> = {};
   const subject = {
     emails: bag.emails,
-    names: [...bag.names],
     phones: [...bag.phones],
   };
   for (const { spec, del } of ready) {

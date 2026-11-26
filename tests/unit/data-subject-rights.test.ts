@@ -4324,7 +4324,7 @@ describe('erasure coverage wire-up', () => {
     const activity = db._state.coverage.get('domainEvent') ?? [];
     const adaEvent = activity.find((row) => row.id === 'evt_ada');
     expect(JSON.stringify(adaEvent?.payload)).not.toContain('ada@example.com');
-    expect(JSON.stringify(adaEvent?.payload)).not.toContain('Ada Lovelace');
+    expect(JSON.stringify(adaEvent?.payload)).toContain('Ada Lovelace');
     expect(adaEvent?.actorId).toBe('[redacted]');
     const graceEvent = activity.find((row) => row.id === 'evt_grace');
     expect(JSON.stringify(graceEvent?.payload)).toContain('grace@example.com');

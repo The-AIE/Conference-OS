@@ -179,7 +179,8 @@ export const LEDGER_MODELS = ['DataSubjectRequest'] as const;
 export const KNOWN_LIMITS = [
   'Clerk accounts and copies held by Stripe, Beehiiv, Resend, or any other processor outside this database are not erased.',
   'EventTestimonial stores a public author name and quote but no email, Clerk id, or registration id. Matching on the name alone would redact a different person, so the model is exempt.',
-  'A scanned JSON value that contains only a name, with no subject email, phone, or stored id, is not selected. A shared name would erase a different person.',
+  'A name is not an identifier. Discovery, export, and erasure do not select a row from a name, and they do not replace a name inside free text or JSON. A name column on a row already tied to the subject by email, phone, Clerk id, or record id is still cleared. Name-only mentions are tracked in https://github.com/The-AIE/Conference-OS/issues/421.',
+  'SupportCaseParticipant is matched by the participant email only. Another person on the same support case is not exported or erased unless that person\'s own email, phone, Clerk id, or record id matches. Shared-case participants are tracked in https://github.com/The-AIE/Conference-OS/issues/421.',
   'DomainEvent and AuditLog are scanned in id order until a short page. A failed or repeating read aborts the erasure. The scan is not capped into a silent success, and it is unbounded in cost.',
   'Scalar-list email columns are matched with Prisma has against the normalized lookup values. A list entry that differs only by case and is the row\'s only identifier is not selected.',
   'Rows that store only a Clerk id and no email, name, phone, or free-text column (Referral, KarmaLedgerEntry) are not rewritten.',

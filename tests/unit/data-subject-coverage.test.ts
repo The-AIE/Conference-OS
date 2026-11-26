@@ -43,7 +43,6 @@ const CTX: CoverageContext = {
   clerkIds: [ANCHOR.clerk!],
   cfpIds: [ANCHOR.cfp!],
   volunteerIds: [ANCHOR.volunteer!],
-  names: ['Ada Lovelace'],
   phones: ['+15551212'],
 };
 
@@ -199,7 +198,7 @@ function changed(spec: CoverageModel, before: Row, after: Row): boolean {
     else if (op === 'off' && value !== false) return false;
     else if (op === 'json') {
       const blob = JSON.stringify(value);
-      if (blob.includes(ADA) || blob.includes('Ada Lovelace')) return false;
+      if (blob.includes(ADA)) return false;
     } else if (op === 'emails') {
       const blob = JSON.stringify(value);
       if (blob.includes(ADA)) return false;
@@ -420,37 +419,63 @@ describe('subject coverage engine', () => {
     expect(rows).toEqual([]);
   });
 
-  it('does not select a scanned row from a shared name alone', async () => {
-    const { db } = dbFor({
+  it('does not export or erase a row that mentions only Ada by name', async () => {
+    const { db, tables } = dbFor({
       broadcast: [
         {
-          id: 'broadcast_ada',
-          audience: { email: ADA },
-          body: { note: 'Ada Lovelace is speaking' },
-          smsBody: null,
-        },
-        {
-          id: 'broadcast_grace',
-          audience: { email: GRACE },
-          body: { note: 'Ada Lovelace is a common citation' },
-          smsBody: null,
-        },
-        {
-          id: 'broadcast_name_only',
+          id: 'broadcast_ada_name',
           audience: null,
-          body: { note: 'Ada Lovelace' },
+          body: { note: 'Ada' },
           smsBody: null,
         },
       ],
+      domainEvent: [
+        {
+          id: 'evt_ada_name',
+          payload: { note: 'Ada' },
+          actorId: null,
+        },
+      ],
+      auditLog: [
+        {
+          id: 'audit_ada_name',
+          diff: { note: 'Ada' },
+          actorId: null,
+        },
+      ],
+      supportCaseParticipant: [
+        {
+          id: 'part_name_only',
+          email: 'citation@example.com',
+          name: 'Ada',
+          caseId: 'case_unrelated',
+        },
+      ],
+    });
+    const before = JSON.stringify({
+      broadcast: tables.get('broadcast'),
+      domainEvent: tables.get('domainEvent'),
+      auditLog: tables.get('auditLog'),
+      supportCaseParticipant: tables.get('supportCaseParticipant'),
     });
     const exported = await exportSubjectCoverage(db, CTX);
-    const ids = (exported.Broadcast ?? []).map((row) => row.id);
-    expect(ids).toContain('broadcast_ada');
-    expect(ids).not.toContain('broadcast_grace');
-    expect(ids).not.toContain('broadcast_name_only');
+    expect(exported.Broadcast ?? []).toEqual([]);
+    expect(exported.DomainEvent ?? []).toEqual([]);
+    expect(exported.AuditLog ?? []).toEqual([]);
+    expect(exported.SupportCaseParticipant ?? []).toEqual([]);
+    expect(JSON.stringify(exported)).not.toContain('Ada');
+    await eraseSubjectCoverage(db, CTX);
+    expect(
+      JSON.stringify({
+        broadcast: tables.get('broadcast'),
+        domainEvent: tables.get('domainEvent'),
+        auditLog: tables.get('auditLog'),
+        supportCaseParticipant: tables.get('supportCaseParticipant'),
+      }),
+    ).toBe(before);
   });
 
-  it('redacts split name fields and hyphenated names inside a matched payload', async () => {
+  it('leaves a name inside a matched payload and still replaces the subject email', async () => {
     const { db, tables } = dbFor({
       broadcast: [
         {
@@ -460,18 +485,70 @@ describe('subject coverage engine', () => {
             firstName: 'Ada',
             lastName: 'Lovelace',
           },
-          body: { file: 'Ada-Lovelace-CV.pdf' },
+          body: { file: 'Ada-Lovelace-CV.pdf', note: 'Ada' },
           smsBody: null,
         },
       ],
     });
     await eraseSubjectCoverage(db, CTX);
     const row = tables.get('broadcast')?.[0];
-    const blob = JSON.stringify(row);
-    expect(blob).not.toContain(ADA);
-    expect(blob).not.toContain('Ada');
-    expect(blob).not.toContain('Lovelace');
-    expect(blob).toContain(REDACTED_NAME);
+    const audience = row?.audience as { email: string; firstName: string; lastName: string };
+    const body = row?.body as { file: string; note: string };
+    expect(audience.email).toBe(anonymizeEmail(ADA));
+    expect(audience.firstName).toBe('Ada');
+    expect(audience.lastName).toBe('Lovelace');
+    expect(body.file).toBe('Ada-Lovelace-CV.pdf');
+    expect(body.note).toBe('Ada');
+  });
+
+  it('exports and erases only the shared-case rows tied to Ada by an exact identifier', async () => {
+    const { db, tables } = dbFor({
+      supportCase: [
+        {
+          id: ANCHOR.case!,
+          fromEmail: ADA,
+          fromName: 'Ada Lovelace',
+          subject: 'shared case',
+          csatComment: null,
+        },
+      ],
+      supportCaseParticipant: [
+        {
+          id: 'part_ada',
+          caseId: ANCHOR.case!,
+          email: ADA,
+          name: 'Ada Lovelace',
+        },
+        {
+          id: 'part_grace',
+          caseId: ANCHOR.case!,
+          email: GRACE,
+          name: 'Grace Hopper',
+        },
+      ],
+    });
+    const graceBefore = JSON.stringify(
+      tables.get('supportCaseParticipant')?.find((row) => row.id === 'part_grace'),
+    );
+    const exported = await exportSubjectCoverage(db, CTX);
+    expect((exported.SupportCaseParticipant ?? []).map((row) => row.id)).toEqual(['part_ada']);
+    expect((exported.SupportCase ?? []).map((row) => row.id)).toEqual([ANCHOR.case]);
+    const exportBlob = JSON.stringify(exported);
+    expect(exportBlob).not.toContain(GRACE);
+    expect(exportBlob).not.toContain('Grace Hopper');
+    expect(exportBlob).toContain('Ada Lovelace');
+    await eraseSubjectCoverage(db, CTX);
+    expect(
+      JSON.stringify(tables.get('supportCaseParticipant')?.find((row) => row.id === 'part_grace')),
+    ).toBe(graceBefore);
+    expect(tables.get('supportCaseParticipant')?.find((row) => row.id === 'part_ada')).toMatchObject({
+      email: anonymizeEmail(ADA),
+      name: REDACTED_NAME,
+    });
+    expect(tables.get('supportCase')?.find((row) => row.id === ANCHOR.case)).toMatchObject({
+      fromEmail: anonymizeEmail(ADA),
+      fromName: REDACTED_NAME,
+    });
   });
 
   it('omits unchanged JSON nulls from the erasure write', async () => {
@@ -630,8 +707,7 @@ describe('subject coverage engine', () => {
     const message = tables.get('supportCaseMessage')?.[0];
     const attachments = JSON.stringify(message?.attachmentsJson);
     expect(attachments).not.toContain(ADA);
-    expect(attachments).not.toContain('Ada-Lovelace');
-    expect(attachments).not.toContain('Lovelace');
+    expect(attachments).toContain('Ada-Lovelace-CV.pdf');
   });
 
   it('loads CRM notes by subject kind and registration id', async () => {
@@ -1145,7 +1221,7 @@ describe('scanned identifiers match only as whole tokens', () => {
 });
 
 describe('DSAR export drops secrets and other people', () => {
-  it('keeps Ada registration fields and omits push keys, claim tokens, and Grace', async () => {
+  it('keeps Ada fields, omits secrets, and replaces another person\'s email', async () => {
     const { db } = dbFor({
       pushSubscription: [
         {
@@ -1236,7 +1312,7 @@ describe('DSAR export drops secrets and other people', () => {
     expect(blob).not.toContain('magic-link-jti-value');
     expect(blob).not.toContain('press-kit-token');
     expect(blob).not.toContain(GRACE);
-    expect(blob).not.toContain('Grace Hopper');
+    expect(blob).toContain('Grace Hopper');
     expect(blob).not.toContain('staff_other');
     expect(blob).not.toContain('9.9.9.9');
     expect(exported.MediaRegistration?.[0]).toMatchObject({
