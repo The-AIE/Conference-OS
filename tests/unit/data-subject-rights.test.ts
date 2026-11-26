@@ -1065,6 +1065,7 @@ function createMockDb(seed: {
         return row;
       }),
     },
+    _beforeCommit: undefined as ((tables: TableBag, coverage: Map<string, Row[]>) => void) | undefined,
     _lastTx: txAgg as Record<string, unknown>,
     _throwNext(
       key: string,
@@ -1257,6 +1258,8 @@ function createMockDb(seed: {
           };
         }
         const result = await fn(tx);
+        db._beforeCommit?.(t, tCoverage);
+        db._beforeCommit = undefined;
         const commit = <T,>(live: T[], next: T[]) => live.splice(0, live.length, ...next);
         commit(registrations, t.registrations);
         commit(scholarships, t.scholarships);
@@ -1339,6 +1342,7 @@ function createMockDb(seed: {
         volunteerAcceptances: Array<Record<string, unknown>>;
         coverage: Map<string, Array<Record<string, unknown>>>;
       };
+      _beforeCommit?: (tables: TableBag, coverage: Map<string, Row[]>) => void;
       _lastTx: Record<string, Record<string, TxSpy>> | null;
       _throwNext: (
         key: string,
@@ -1761,6 +1765,67 @@ describe('exportDataSubject', () => {
 });
 
 describe('fixed Clerk id and in-transaction ownership (#409)', () => {
+  it('discovers a late OWNED coverage row after the original write commits', async () => {
+    const db = createMockDb({ registrations: [makeReg()] });
+    db._beforeCommit = (tables, coverage) => {
+      expect(tables.requests[0]?.status).toBe('PROCESSING');
+      coverage.get('directoryProfile')!.push({
+        id: 'late_directory', registrationId: 'reg_subject', bio: 'Private biography',
+      });
+    };
+    const result = await eraseDataSubject(db, ERASE_INPUT);
+    expect(result.status).toBe('COMPLETED');
+    expect(result.coverageUpdated).toBeGreaterThan(0);
+    expect(db._state.coverage.get('directoryProfile')?.[0]?.bio).toBe('[redacted]');
+    expect(db._state.requests[0]?.status).toBe('COMPLETED');
+  });
+
+  it('keeps verified Clerk identifiers fixed across post-commit discovery', async () => {
+    const lookup = vi.fn().mockReturnValueOnce(['user_subject']).mockReturnValue(['user_other']);
+    setIdentityProviderForTests(verifiedClerkProvider(lookup));
+    const db = createMockDb({ registrations: [makeReg(), makeOtherReg()] });
+    db._beforeCommit = (tables) => {
+      tables.registrations.push(makeReg({ id: 'late_clerk', email: 'different@example.com', answers: [] }));
+    };
+    const result = await eraseDataSubject(db, ERASE_INPUT);
+    expect(result.registrationsUpdated).toBe(2);
+    expect(db._state.registrations.find((row) => row.id === 'late_clerk')?.firstName).toBe(REDACTED_NAME);
+    expect(db._state.registrations.find((row) => row.id === 'reg_other')?.firstName).toBe('Grace');
+    expect(lookup).toHaveBeenCalledTimes(1);
+  });
+
+  it.each([false, true])('verifies rows inserted before commit (continuous=%s)', async (continuous) => {
+    const db = createMockDb({ registrations: [makeReg()] });
+    const inner = vi.mocked(db.$transaction).getMockImplementation()!;
+    let inserted = 0;
+    vi.mocked(db.$transaction).mockImplementation(async (fn, options) =>
+      inner(async (tx) => {
+        const result = await fn(tx);
+        if (continuous || inserted === 0) {
+          inserted++;
+          // Inject after the id reads and writes, but before the transaction commits.
+          db._beforeCommit = (tables) => {
+            expect(tables.requests[0]?.status).toBe('PROCESSING');
+            tables.registrations.push(makeReg({ id: `late_${inserted}`, answers: [] }));
+          };
+        }
+        return result;
+      }, options),
+    );
+    if (continuous) {
+      await expect(eraseDataSubject(db, ERASE_INPUT)).rejects.toThrow(/Registration/);
+      expect(db._state.requests[0]?.status).toBe('FAILED');
+      expect(inserted).toBe(3);
+      vi.mocked(db.$transaction).mockImplementation(inner);
+      await expect(eraseDataSubject(db, ERASE_INPUT)).resolves.toMatchObject({ status: 'COMPLETED' });
+    } else {
+      await expect(eraseDataSubject(db, ERASE_INPUT)).resolves.toMatchObject({
+        status: 'COMPLETED', registrationsUpdated: 2,
+      });
+    }
+    expect(db._state.registrations.every((row) => row.firstName === REDACTED_NAME)).toBe(true);
+  });
+
   it('exports and erases a registration with the verified Clerk id and a different email', async () => {
     setIdentityProviderForTests(
       verifiedClerkProvider((email) => (email === 'ada@example.com' ? ['user_ada'] : [])),
@@ -2038,9 +2103,10 @@ describe('eraseDataSubject', () => {
     );
   });
 
-  it('commits COMPLETED receipt and audit inside the same transaction as erasure', async () => {
+  it('commits PROCESSING with erasure and COMPLETED only after empty verification', async () => {
     const db = createMockDb({ registrations: [makeReg()] });
     let statusInsideTx: unknown;
+    const committedStatuses: unknown[] = [];
     let auditCountInsideTx = 0;
     let txOptions: { timeout?: number; maxWait?: number } | undefined;
     const innerTx = vi.mocked(db.$transaction).getMockImplementation()!;
@@ -2048,6 +2114,7 @@ describe('eraseDataSubject', () => {
       txOptions = options as { timeout?: number; maxWait?: number };
       const result = await innerTx(fn, options);
       statusInsideTx = db._state.requests[0]?.status;
+      committedStatuses.push(statusInsideTx);
       auditCountInsideTx = db._state.audits.length;
       return result;
     });
@@ -2065,6 +2132,7 @@ describe('eraseDataSubject', () => {
       maxWait: ERASE_DATA_SUBJECT_TX_MAX_WAIT_MS,
     });
     expect(statusInsideTx).toBe('COMPLETED');
+    expect(committedStatuses).toEqual(['PROCESSING', 'COMPLETED']);
     expect(auditCountInsideTx).toBe(1);
     expect(db._lastTx).not.toBe(db);
     const completedOnTx = db._lastTx?.dataSubjectRequest.update.mock.calls.filter(
@@ -2939,7 +3007,8 @@ describe('volunteer data-subject coverage', () => {
     expect(result.status).toBe('COMPLETED');
     expect(result.alreadyErased).toBe(false);
     expect(result.volunteerProfilesUpdated).toBe(1);
-    expect(vi.mocked(db.$transaction).mock.calls).toHaveLength(2);
+    // Conflicted write, successful write, then verified completion.
+    expect(vi.mocked(db.$transaction).mock.calls).toHaveLength(3);
     expect(vi.mocked(db.dataSubjectRequest.create).mock.calls).toHaveLength(1);
     expect(db._state.requests.filter((row) => row.status === 'COMPLETED')).toHaveLength(1);
     expect(db._state.requests.some((row) => row.status === 'FAILED')).toBe(false);
@@ -3962,7 +4031,7 @@ describe('eraseDataSubject mixed-subject oracle', () => {
       anonymizedEmail: adaErased,
     });
     expect(subjectDataWriteCalls(db)).toBe(0);
-    expect(db._lastTx?.dataSubjectRequest.update.mock.calls).toHaveLength(1);
+    expect(db._lastTx?.dataSubjectRequest.update.mock.calls).toHaveLength(2);
     expect(db._lastTx?.auditLog.create.mock.calls).toHaveLength(1);
     expect(cloneSubjectRows(db)).toEqual(persisted);
     expect(String(db._state.requests[1]?.notes)).toMatch(/already anonymized/i);
@@ -4068,7 +4137,7 @@ describe('eraseDataSubject mixed-subject oracle', () => {
       'groupSeat.updateMany': 1,
       'cfpSubmission.updateMany': 1,
       'speakerComm.updateMany': 1,
-      'dataSubjectRequest.update': 1,
+      'dataSubjectRequest.update': 2,
       'auditLog.create': 1,
     };
 

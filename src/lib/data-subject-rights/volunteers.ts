@@ -10,6 +10,7 @@ import type { DataSubjectDb, VolunteerProfilePiiSnapshot } from './subject';
 import {
   anonymizeEmail,
   findSubjectRegistrations,
+  REDACTED_NAME, isRegistrationErased, isVolunteerProfileErased, isVolunteerGrantTextRedacted,
   isAnonymizedEmail,
   legacyAnonymizeEmail,
   legacyErasureHash,
@@ -318,9 +319,9 @@ async function findWhere<T>(
   return where ? findMany({ where }) : [];
 }
 
-export async function discoverTargets(db: DataSubjectDb, subjectEmail: string) {
+export async function discoverTargets(db: DataSubjectDb, subjectEmail: string, fixedClerkIds?: readonly string[]) {
   const emails = subjectEmailLookupValues(subjectEmail);
-  const { registrations, clerkIds } = await findSubjectRegistrations(db, subjectEmail);
+  const { registrations, clerkIds } = await findSubjectRegistrations(db, subjectEmail, fixedClerkIds);
   const registrationIds = registrations.map((row) => row.id);
   const regExtra = registrationIds.length ? [{ registrationId: { in: registrationIds } }] : [];
   const profiles = await findSubjectVolunteerProfiles(db, subjectEmail);
@@ -344,6 +345,7 @@ export async function discoverTargets(db: DataSubjectDb, subjectEmail: string) {
   return {
     registrations,
     profiles,
+    scholarships, virtuals, orders, seats, cfps, comms, grants: evidence.grants,
     clerkIds,
     acceptances: evidence.acceptances,
     registrationIds: registrations.map((row) => row.id),
@@ -365,3 +367,37 @@ export {
   serializeVolunteerGrant,
   serializeVolunteerProfile,
 };
+
+export function answerIdsFor(
+  registrations: readonly { id: string; answers?: readonly { id?: string | null }[] | null }[],
+  liveIds: ReadonlySet<string>,
+): string[] {
+  const ids: string[] = [];
+  for (const registration of registrations) {
+    if (!liveIds.has(registration.id)) continue;
+    for (const answer of registration.answers ?? []) {
+      if (answer && typeof answer.id === 'string' && answer.id.length > 0) ids.push(answer.id);
+    }
+  }
+  return ids;
+}
+
+/** Keep exactly the primary rows that still require the existing erasure writes. */
+export function pendingTargets(targets: Awaited<ReturnType<typeof discoverTargets>>) {
+  const named = (row: { firstName: string; lastName: string; email: string }) =>
+    row.firstName === REDACTED_NAME && row.lastName === REDACTED_NAME && isAnonymizedEmail(row.email);
+  return {
+    Registration: targets.registrations.filter((row) => !isRegistrationErased(row)).map((row) => row.id),
+    ScholarshipApplication: targets.scholarships.filter((row) => !(named(row) && row.phone == null)).map((row) => row.id),
+    VirtualRegistration: targets.virtuals.filter((row) => !named(row)).map((row) => row.id),
+    TicketOrder: targets.orders.filter((row) => !(row.purchaserFirstName === REDACTED_NAME &&
+      isAnonymizedEmail(row.purchaserEmail) && row.billingContactName === REDACTED_NAME &&
+      isAnonymizedEmail(row.billingEmail))).map((row) => row.id),
+    GroupSeat: targets.seats.filter((row) => row.inviteEmail != null && !isAnonymizedEmail(row.inviteEmail)).map((row) => row.id),
+    CfpSubmission: targets.cfps.filter((row) => !named(row)).map((row) => row.id),
+    SpeakerComm: targets.comms.filter((row) => !(row.recipientName === REDACTED_NAME && isAnonymizedEmail(row.recipientEmail))).map((row) => row.id),
+    VolunteerProfile: targets.profiles.filter((row) => !isVolunteerProfileErased(row)).map((row) => row.id),
+    VolunteerBenefitGrant: targets.grants.filter((row) =>
+      !isVolunteerGrantTextRedacted(row)).map((row) => row.id),
+  };
+}

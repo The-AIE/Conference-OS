@@ -3,29 +3,26 @@
  * SPDX-License-Identifier: AGPL-3.0-or-later
  */
 
-import { Prisma } from '@prisma/client';
-
 import { discoverLedgerIds, rewriteDiscoveredLedger, subjectLedgerKey } from './alias';
 import {
-  harvestSubjectCoverage,
+  harvestSubjectCoverage, pendingCoverageModels,
   subjectCoverageContext,
   writeHarvestedCoverage,
 } from './coverage';
 import { emailValueMatches } from './redact';
 import type { DataSubjectTransactionalDb, EraseDataSubjectResult } from './subject';
 import {
-  ERASE_DATA_SUBJECT_TX_MAX_WAIT_MS, ERASE_DATA_SUBJECT_TX_TIMEOUT_MS,
-  ERASE_SERIALIZABLE_ATTEMPTS, REDACTED_NAME, REDACTED_VOLUNTEER_GRANT_TEXT,
+  REDACTED_NAME, REDACTED_VOLUNTEER_GRANT_TEXT,
   VolunteerWaiverErasureManualReviewError, anonymizeEmail, erasureWriteCount,
   groupByErasurePayload, isAnonymizedEmail,
-  isRegistrationErased, isSerializationConflict, isValidSubjectEmail,
+  isRegistrationErased, isValidSubjectEmail,
   isVolunteerGrantTextRedacted, isVolunteerProfileErased, normalizeSubjectEmail,
-  registrationErasureUpdate, subjectEmailLookupValues,
+  registrationErasureUpdate, subjectEmailLookupValues, mergeErasureResults, completeVerifiedErasure, runErasureTransaction,
   volunteerProfileErasureUpdate,
   writeErasureGroups,
 } from './subject';
 import {
-  discoverTargets,
+  discoverTargets, answerIdsFor, pendingTargets,
   idsThen,
   subjectVolunteerOwnership,
   type VolunteerProfileRow,
@@ -49,20 +46,6 @@ function ownedClerk(value: unknown, clerkIds: ReadonlySet<string>): boolean {
 
 function ownedRegistration(value: unknown, registrationIds: ReadonlySet<string>): boolean {
   return typeof value === 'string' && registrationIds.has(value);
-}
-
-function answerIdsFor(
-  registrations: readonly { id: string; answers?: readonly { id?: string | null }[] | null }[],
-  liveIds: ReadonlySet<string>,
-): string[] {
-  const ids: string[] = [];
-  for (const registration of registrations) {
-    if (!liveIds.has(registration.id)) continue;
-    for (const answer of registration.answers ?? []) {
-      if (answer && typeof answer.id === 'string' && answer.id.length > 0) ids.push(answer.id);
-    }
-  }
-  return ids;
 }
 
 export async function eraseDataSubject(
@@ -101,24 +84,26 @@ export async function eraseDataSubject(
   try {
     // Discovery stays outside the write transaction. Ledger rewrites commit
     // with the subject writes; a later throw rolls them back and marks FAILED.
-    const discovered = await discoverTargets(db, subjectEmail);
+    let discovered = await discoverTargets(db, subjectEmail);
+    const fixedClerkIds = discovered.clerkIds;
     if (discovered.acceptances.length > 0) throw new VolunteerWaiverErasureManualReviewError();
-    const harvest = await harvestSubjectCoverage(db, subjectCoverageContext({
+    const coverageContext = () => subjectCoverageContext({
       subjectEmail,
-      clerkIds: discovered.clerkIds,
+      clerkIds: fixedClerkIds,
       phones: input.subjectPhone ? [input.subjectPhone] : [],
       // Own rows matched by the fixed email or verified Clerk id. Not linked ids.
       registrationIds: discovered.registrationIds,
       cfpIds: discovered.cfpIds,
       volunteerIds: discovered.volunteerIds,
-    }));
+    });
+    let harvest = await harvestSubjectCoverage(db, coverageContext());
     const ledgerIds = await discoverLedgerIds(db, subjectEmail);
     const emails = subjectEmailLookupValues(subjectEmail);
     const clerkIds = new Set(discovered.clerkIds);
-    for (let attempt = 1; attempt <= ERASE_SERIALIZABLE_ATTEMPTS; attempt++) {
-      try {
-        return await db.$transaction(
-      async (tx) => {
+    let total: EraseDataSubjectResult | undefined;
+    let completionNotes = '';
+    for (let pass = 1; pass <= 3; pass++) {
+      const result = await runErasureTransaction(db, async (tx) => {
         await rewriteDiscoveredLedger(tx, subjectEmail, ledgerIds);
         const registrations = await idsThen(
           discovered.registrationIds,
@@ -366,7 +351,7 @@ export async function eraseDataSubject(
           volunteerBenefitGrantsUpdated += erasureWriteCount(redacted);
         }
         const coverageUpdated = await writeHarvestedCoverage(tx, harvest, {
-          clerkIds: discovered.clerkIds,
+          clerkIds: fixedClerkIds,
           phones: input.subjectPhone ? [input.subjectPhone] : [],
         });
         const coverageQuiet = coverageUpdated === 0;
@@ -404,19 +389,19 @@ export async function eraseDataSubject(
               volunteersAlreadyErased ||
               isAnonymizedEmail(subjectEmail) ||
               registrations.some((r) => isRegistrationErased(r)))));
-        const completedAt = new Date();
-        await tx.dataSubjectRequest.update({
-          where: { id: request.id },
-          data: {
-            status: 'COMPLETED',
-            completedAt,
-            notes: `${
-              noopSuccess
+        completionNotes = `${
+            noopSuccess
               ? 'Erasure completed (no matching records; no-op).'
               : alreadyErased
                 ? 'Erasure completed (already anonymized; idempotent no-op).'
                 : `Erasure completed: anonymized ${registrationsUpdated} registration(s), ${scholarshipApplicationsUpdated} scholarship app(s), ${virtualRegistrationsUpdated} virtual reg(s), ${ticketOrdersUpdated} order(s), ${cfpSubmissionsUpdated} CFP submission(s), ${volunteerProfilesUpdated} volunteer profile(s), ${volunteerBenefitGrantsUpdated} volunteer benefit grant(s).`
-            }${coverageUpdated > 0 ? ` Coverage updated ${coverageUpdated} row(s).` : ''}`,
+            }${coverageUpdated > 0 ? ` Coverage updated ${coverageUpdated} row(s).` : ''}`;
+        await tx.dataSubjectRequest.update({
+          where: { id: request.id },
+          data: {
+            status: 'PROCESSING',
+            completedAt: null,
+            notes: `Erasure pass ${pass} written; awaiting verification.`,
           },
         });
         await tx.auditLog.create({
@@ -446,7 +431,7 @@ export async function eraseDataSubject(
         });
         return {
           requestId: request.id,
-          status: 'COMPLETED',
+          status: 'COMPLETED' as const,
           alreadyErased,
           registrationsUpdated,
           scholarshipApplicationsUpdated,
@@ -460,21 +445,30 @@ export async function eraseDataSubject(
           coverageUpdated,
           anonymizedEmail,
         };
-      },
-      {
-        isolationLevel: Prisma.TransactionIsolationLevel.Serializable,
-        timeout: ERASE_DATA_SUBJECT_TX_TIMEOUT_MS,
-        maxWait: ERASE_DATA_SUBJECT_TX_MAX_WAIT_MS,
+      });
+      total = mergeErasureResults(total, result);
+      // A committed id-only transaction cannot detect inserts outside its harvest.
+      // Rediscover on the original person identifiers, never identifiers learned from rows.
+      discovered = await discoverTargets(db, subjectEmail, fixedClerkIds);
+      if (discovered.acceptances.length > 0) throw new VolunteerWaiverErasureManualReviewError();
+      harvest = await harvestSubjectCoverage(db, coverageContext(), { pendingOnly: true });
+      const pending = pendingTargets(discovered);
+      const remaining = [
+        ...Object.entries(pending).filter(([, ids]) => ids.length > 0).map(([model]) => model),
+        ...pendingCoverageModels(harvest),
+      ];
+      if (remaining.length === 0) {
+        // Completion is guarded by the empty post-commit discovery. Keep the receipt
+        // transaction-bound; every preceding write pass committed its PROCESSING ledger.
+        await completeVerifiedErasure(db, request.id, pass === 1 ? completionNotes :
+          `Erasure completed after ${pass} passes; verification found no remaining data. Anonymized ${total.registrationsUpdated} registration(s); coverage updated ${total.coverageUpdated} row(s).`);
+        return total;
       }
-        );
-      } catch (error) {
-        if (!isSerializationConflict(error) || attempt === ERASE_SERIALIZABLE_ATTEMPTS) {
-          throw error;
-        }
-        await new Promise((resolve) => setTimeout(resolve, attempt === 1 ? 20 : 40));
-      }
+      if (pass === 3) throw new Error(`Erasure verification failed after 3 passes; remaining models: ${remaining.join(', ')}`);
+      // Keep owned parent ids for dependent ownership checks; writes already skip
+      // redacted parents. All mutations still use only ids from this discovery.
     }
-    throw new Error('Erasure serialization conflict');
+    throw new Error('Erasure verification exhausted');
   } catch (err) {
     await db.dataSubjectRequest.update({
       where: { id: request.id },

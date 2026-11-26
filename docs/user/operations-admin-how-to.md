@@ -175,7 +175,12 @@ is complete merely to exercise a technical workflow.
 ## Handle compliance data requests
 
 Authorized site operators can use `/organizer/compliance/data-requests` for
-supported privacy requests.
+supported privacy requests. Erasure remains in progress while the service checks for
+records added during the operation. It makes up to three write passes and marks
+the request completed only after verification finds no remaining subject data.
+If data continues to appear, the request is marked failed with the affected model
+names. Resolve the source of those writes, then rerun the request; previously
+erased records are safe to process again.
 
 1. Verify the requester's identity through the operator's approved process.
 2. Record request type, scope, receipt time, jurisdictional deadline, and owner.

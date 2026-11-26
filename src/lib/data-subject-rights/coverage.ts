@@ -53,6 +53,8 @@ const ANCHORS: readonly AnchorName[] = [
   'subject',
 ];
 type CoverageOptions = {
+  /** Verification retains only rows whose erasure payload would change data. */
+  pendingOnly?: boolean;
   /** Catalog to walk. Defaults to COVERAGE_MODELS. Selection does not depend on its order. */
   models?: readonly CoverageModel[];
 };
@@ -333,6 +335,7 @@ async function seedContact(
 async function discover(
   db: object, ready: ReturnType<typeof preflight>, bag: Bag,
   seen?: Map<string, Set<string>>,
+  pendingOnly = false,
 ): Promise<void> {
   await seedContact(db, ready, bag);
   for (const { spec, del } of ready) {
@@ -340,7 +343,13 @@ async function discover(
     if (!seen) continue;
     const ids = seen.get(spec.delegate) ?? new Set<string>();
     if (!seen.has(spec.delegate)) seen.set(spec.delegate, ids);
-    for (const row of rows) ids.add(row.id);
+    for (const row of rows) {
+      if (pendingOnly && !nextData(spec, row, {
+        subjectEmail: bag.subjectEmail, emails: bag.emails, phones: bag.phones,
+        clerk: bag.clerk, ids: recordIds(bag),
+      })) continue;
+      ids.add(row.id);
+    }
   }
 }
 function snapshotHarvest(bag: Bag, seen: Map<string, Set<string>>): CoverageHarvest {
@@ -374,7 +383,7 @@ export async function harvestSubjectCoverage(
   const models = subjectModels(modelsOf(options));
   const bag = bagFrom(ctx);
   const seen = new Map<string, Set<string>>();
-  await discover(db, preflight(db, false, models), bag, seen);
+  await discover(db, preflight(db, false, models), bag, seen, options?.pendingOnly);
   return snapshotHarvest(bag, seen);
 }
 /** Re-read harvested ids by primary key, then keep rows that still match the fixed set. */
@@ -420,4 +429,10 @@ export async function exportSubjectCoverage(
     out[spec.model] = rows.map((row) => projectExportedRow(spec, row, subject));
   }
   return out;
+}
+
+/** Model names for a harvest made with pendingOnly verification enabled. */
+export function pendingCoverageModels(harvest: CoverageHarvest): string[] {
+  return COVERAGE_MODELS.filter((spec) => (harvest.idsByDelegate[spec.delegate]?.length ?? 0) > 0)
+    .map((spec) => spec.model);
 }

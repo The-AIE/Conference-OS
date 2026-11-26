@@ -416,3 +416,44 @@ export {
   isSerializationConflict,
   writeErasureGroups,
 };
+
+/** Aggregate only committed write passes, excluding serialization retries. */
+export function mergeErasureResults(total: EraseDataSubjectResult | undefined, result: EraseDataSubjectResult): EraseDataSubjectResult {
+  if (!total) return result;
+  total.alreadyErased = total.alreadyErased && result.alreadyErased;
+  for (const key of [
+    'registrationsUpdated', 'scholarshipApplicationsUpdated', 'virtualRegistrationsUpdated',
+    'ticketOrdersUpdated', 'groupSeatsUpdated', 'cfpSubmissionsUpdated', 'speakerCommsUpdated',
+    'volunteerProfilesUpdated', 'volunteerBenefitGrantsUpdated', 'coverageUpdated',
+  ] as const) total[key] += result[key];
+  return total;
+}
+
+/** Called only after post-commit discovery finds no remaining subject data. */
+export async function completeVerifiedErasure(db: DataSubjectTransactionalDb, requestId: string, notes: string): Promise<void> {
+  await runErasureTransaction(db, async (tx) => {
+    await tx.dataSubjectRequest.update({
+      where: { id: requestId },
+      data: { status: 'COMPLETED', completedAt: new Date(), notes },
+    });
+  });
+}
+
+/** Serializable retries preserve the caller's fixed discovery snapshot. */
+export async function runErasureTransaction<T>(
+  db: DataSubjectTransactionalDb, write: (tx: DataSubjectDb) => Promise<T>,
+): Promise<T> {
+  for (let attempt = 1; attempt <= ERASE_SERIALIZABLE_ATTEMPTS; attempt++) {
+    try {
+      return await db.$transaction(write, {
+        isolationLevel: Prisma.TransactionIsolationLevel.Serializable,
+        timeout: ERASE_DATA_SUBJECT_TX_TIMEOUT_MS,
+        maxWait: ERASE_DATA_SUBJECT_TX_MAX_WAIT_MS,
+      });
+    } catch (error) {
+      if (!isSerializationConflict(error) || attempt === ERASE_SERIALIZABLE_ATTEMPTS) throw error;
+      await new Promise((resolve) => setTimeout(resolve, attempt === 1 ? 20 : 40));
+    }
+  }
+  throw new Error('Erasure serialization conflict');
+}
