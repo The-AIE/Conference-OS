@@ -69,6 +69,23 @@ function groupDiscountError(error: DiscountNotUsableError): string {
   return "Discount code not found or expired";
 }
 
+/**
+ * A same-key replay can pass the opening read, then lose the cap once the
+ * winner commits. That rejection happens before `groupOrder.create`, so the
+ * P2002 recovery never runs. Return the committed order for this event, and
+ * nothing when the key is unused or belongs to another event.
+ */
+async function committedGroupOrderToken(
+  requestKey: string,
+  eventId: string,
+): Promise<string | null> {
+  const existing = await prisma.groupOrder.findUnique({
+    where: { requestKey },
+    select: { accessToken: true, eventId: true },
+  });
+  return existing?.eventId === eventId ? existing.accessToken : null;
+}
+
 export interface CreateGroupOrderInput {
   requestKey: string;
   eventId: string;
@@ -214,6 +231,11 @@ export async function createGroupOrder(input: CreateGroupOrderInput) {
         });
       } catch (error) {
         if (error instanceof DiscountNotUsableError) {
+          const accessToken = await committedGroupOrderToken(
+            input.requestKey,
+            input.eventId,
+          );
+          if (accessToken) return { data: { accessToken } };
           return { error: groupDiscountError(error) };
         }
         throw error;
@@ -425,6 +447,11 @@ export async function createGroupOrder(input: CreateGroupOrderInput) {
     }
     if (error instanceof TicketInventoryError) return { error: error.message };
     if (error instanceof DiscountNotUsableError) {
+      const accessToken = await committedGroupOrderToken(
+        input.requestKey,
+        input.eventId,
+      );
+      if (accessToken) return { data: { accessToken } };
       return { error: groupDiscountError(error) };
     }
     log.error("Error creating group order:", error instanceof Error ? error.message : "unknown");
