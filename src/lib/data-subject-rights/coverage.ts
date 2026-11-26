@@ -80,18 +80,29 @@ function bagFrom(ctx: CoverageContext): Bag {
   for (const id of ctx.volunteerIds) bag.volunteer.add(id);
   return bag;
 }
-/** Fixed set: requested email, verified Clerk ids, and a request-supplied phone. Rows do not add identifiers. */
+function uniqueIds(ids: readonly string[] | undefined): string[] {
+  return [...new Set((ids ?? []).filter((id) => id.length > 0))];
+}
+/**
+ * Fixed person set: requested email, verified Clerk ids, and a request-supplied
+ * phone. Own Registration, CfpSubmission, and VolunteerProfile ids — matched on
+ * that set, never taken from a linked row — select owned one-per records.
+ * Those record ids are not new person identifiers. Rows do not add identifiers.
+ */
 export function subjectCoverageContext(input: {
   subjectEmail: string;
   clerkIds?: readonly string[];
   phones?: readonly string[];
+  registrationIds?: readonly string[];
+  cfpIds?: readonly string[];
+  volunteerIds?: readonly string[];
 }): CoverageContext {
   return {
     subjectEmail: input.subjectEmail,
-    registrationIds: [],
-    clerkIds: [...new Set(input.clerkIds ?? [])],
-    cfpIds: [],
-    volunteerIds: [],
+    registrationIds: uniqueIds(input.registrationIds),
+    clerkIds: uniqueIds(input.clerkIds),
+    cfpIds: uniqueIds(input.cfpIds),
+    volunteerIds: uniqueIds(input.volunteerIds),
     phones: (input.phones ?? []).filter((phone) => phone.trim().length >= 5),
   };
 }
@@ -134,10 +145,21 @@ function recordIds(bag: Bag): string[] {
   }
   return ids;
 }
+/** Actor match is a person identifier. Own record ids are not actor ids. */
 function actorLookupIds(bag: Bag): string[] {
   const ids = new Set<string>(bag.emails);
-  for (const id of recordIds(bag)) ids.add(id);
+  for (const id of bag.clerk) if (id.length > 0) ids.add(id);
   return [...ids];
+}
+const RECORD_ANCHORS: ReadonlySet<AnchorName> = new Set(['registration', 'cfp', 'volunteer']);
+/**
+ * Registration, CFP, and volunteer ids select an owned one-per row that names
+ * the key. They do not select a linked row, a config row, or an actor log.
+ */
+function recordAnchorApplies(spec: CoverageModel, field: string, anchor: AnchorName): boolean {
+  if (!RECORD_ANCHORS.has(anchor)) return true;
+  if (spec.ownership !== 'owned') return false;
+  return (spec.ownershipJustification ?? '').includes(field);
 }
 function rowMatches(spec: CoverageModel, row: Row, bag: Bag): boolean {
   for (const field of spec.email ?? []) {
@@ -150,6 +172,7 @@ function rowMatches(spec: CoverageModel, row: Row, bag: Bag): boolean {
     }
   }
   for (const [field, anchor, kindField, kindValue] of spec.id ?? []) {
+    if (!recordAnchorApplies(spec, field, anchor)) continue;
     if (typeof row[field] !== 'string' || !bag[anchor].has(row[field])) continue;
     if (kindField && kindValue && row[kindField] !== kindValue) continue;
     return true;
@@ -161,11 +184,7 @@ function rowMatches(spec: CoverageModel, row: Row, bag: Bag): boolean {
 function actorIsSubject(actorId: unknown, bag: Bag): boolean {
   if (typeof actorId !== 'string' || actorId.length === 0) return false;
   if (bag.clerk.has(actorId)) return true;
-  if (emailValueMatches(actorId, bag.emails)) return true;
-  for (const anchor of ANCHORS) {
-    if (bag[anchor].has(actorId)) return true;
-  }
-  return false;
+  return emailValueMatches(actorId, bag.emails);
 }
 async function readAll(
   del: Delegate,
@@ -215,6 +234,7 @@ function whereFor(spec: CoverageModel, bag: Bag): Record<string, unknown> | null
     for (const email of bag.emails) or.push({ [field]: { has: email } });
   }
   for (const [field, anchor, kindField, kindValue] of spec.id ?? []) {
+    if (!recordAnchorApplies(spec, field, anchor)) continue;
     const ids = [...bag[anchor]];
     if (ids.length === 0) continue;
     if (kindField && kindValue) or.push({ [field]: { in: ids }, [kindField]: kindValue });

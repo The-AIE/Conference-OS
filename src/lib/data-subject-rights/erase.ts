@@ -80,6 +80,10 @@ export async function eraseDataSubject(
       subjectEmail,
       clerkIds: discovered.clerkIds,
       phones: input.subjectPhone ? [input.subjectPhone] : [],
+      // Own rows matched by the fixed email or verified Clerk id. Not linked ids.
+      registrationIds: discovered.registrationIds,
+      cfpIds: discovered.cfpIds,
+      volunteerIds: discovered.volunteerIds,
     }));
     for (let attempt = 1; attempt <= ERASE_SERIALIZABLE_ATTEMPTS; attempt++) {
       try {

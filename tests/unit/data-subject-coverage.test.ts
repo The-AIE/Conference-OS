@@ -959,6 +959,32 @@ describe('subject coverage engine', () => {
     expect((actor?.diff as { email?: string }).email).toBe(anonymizeEmail(ADA));
   });
 
+  it('does not select an AuditLog whose actorId is only the subject registration id', async () => {
+    const diff = { note: 'registration-actor-marker', registrationId: ANCHOR.registration };
+    const { db, tables } = dbFor({
+      auditLog: [
+        {
+          id: 'audit_reg_actor',
+          actorType: 'HUMAN',
+          actorId: ANCHOR.registration,
+          action: 'registration.updated',
+          entityType: 'Registration',
+          entityId: ANCHOR.registration,
+          diff,
+        },
+      ],
+    });
+    const exported = await exportSubjectCoverage(db, CTX);
+    expect(exported.AuditLog).toBeUndefined();
+    expect(JSON.stringify(exported)).not.toContain('registration-actor-marker');
+    await eraseSubjectCoverage(db, CTX);
+    expect(tables.get('auditLog')?.[0]).toMatchObject({
+      actorId: ANCHOR.registration,
+      entityId: ANCHOR.registration,
+      diff,
+    });
+  });
+
   it('clears a directory interest list instead of leaving the array', async () => {
     const { db, tables } = dbFor({
       directoryProfile: [

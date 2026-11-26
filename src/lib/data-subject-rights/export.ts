@@ -276,6 +276,10 @@ export async function exportDataSubject(
         subjectEmail,
         clerkIds: verifiedClerkIds,
         phones: input.subjectPhone ? [input.subjectPhone] : [],
+        // Own rows matched by the fixed email or verified Clerk id. Not linked ids.
+        registrationIds: registrations.map((row) => row.id),
+        cfpIds: cfpSubmissions.map((row) => row.id),
+        volunteerIds: volunteerProfiles.map((row) => row.id),
       }),
     );
     const coverageCount = Object.values(coverage).reduce(

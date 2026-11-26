@@ -4474,6 +4474,72 @@ describe('erasure coverage wire-up', () => {
     expect(db._state.requests.at(-1)?.subjectEmail).toBe(ledger);
   });
 
+  it('exports and erases a DirectoryProfile keyed only by the subject registration id', async () => {
+    const graceBio = 'Grace writes about compilers';
+    const db = createMockDb({
+      registrations: [makeReg(), makeOtherReg()],
+      coverage: {
+        directoryProfile: [
+          {
+            id: 'dir_ada',
+            registrationId: 'reg_subject',
+            visible: true,
+            bio: 'Ada writes about engines',
+            interests: ['math'],
+            photoUrl: 'https://cdn.example/ada.jpg',
+            xHandle: 'ada',
+            linkedinUrl: 'https://linkedin.com/in/ada',
+            websiteUrl: 'https://ada.example',
+            githubUrl: 'ada-gh',
+          },
+          {
+            id: 'dir_grace',
+            registrationId: 'reg_other',
+            visible: true,
+            bio: graceBio,
+            interests: ['cobol'],
+            photoUrl: 'https://cdn.example/grace.jpg',
+            xHandle: 'grace',
+            linkedinUrl: null,
+            websiteUrl: null,
+            githubUrl: null,
+          },
+        ],
+      },
+    });
+
+    const exported = await exportDataSubject(db, {
+      subjectEmail: 'ada@example.com',
+      requestedByClerkId: 'admin_1',
+    });
+    const profiles = exported.bundle.coverage.DirectoryProfile as Array<{ id: string; bio: string }>;
+    expect(profiles.map((row) => row.id)).toEqual(['dir_ada']);
+    expect(profiles[0]?.bio).toBe('Ada writes about engines');
+    expect(JSON.stringify(exported.bundle)).not.toContain(graceBio);
+    expect(JSON.stringify(exported.bundle)).not.toContain('reg_other');
+
+    const erased = await eraseDataSubject(db, ERASE_INPUT);
+    expect(erased.coverageUpdated).toBeGreaterThan(0);
+    const stored = db._state.coverage.get('directoryProfile') ?? [];
+    expect(stored.find((row) => row.id === 'dir_ada')).toMatchObject({
+      registrationId: 'reg_subject',
+      bio: '[redacted]',
+      interests: [],
+      photoUrl: null,
+      xHandle: null,
+      linkedinUrl: null,
+      websiteUrl: null,
+      githubUrl: null,
+    });
+    expect(stored.find((row) => row.id === 'dir_grace')).toMatchObject({
+      registrationId: 'reg_other',
+      bio: graceBio,
+      interests: ['cobol'],
+      photoUrl: 'https://cdn.example/grace.jpg',
+      xHandle: 'grace',
+    });
+  });
+
   it('refuses erasure when the key is missing and writes nothing', async () => {
     const previous = process.env.DATA_SUBJECT_ERASURE_KEY;
     delete process.env.DATA_SUBJECT_ERASURE_KEY;
