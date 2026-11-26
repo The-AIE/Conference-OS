@@ -180,9 +180,10 @@ loaded throws. It does not look like an empty asset tree.
 `docs/` is not served. Asset reads reuse the validated inventory. A read
 loads again when `CONTENT_PACK_DIR`, the working directory, or the text
 reader changes, or when a pack directory or pack file mtime, ctime, or size
-changes. Directories that are empty are part of that check, so a file added
-inside one is visible on the next read. A failed reload throws and does not
-serve the previous file.
+changes. Directories that are empty are part of that check. Each directory
+is stamped before it is listed, so a file added later, including one created
+while the pack is read, is visible on the next read. A failed reload throws
+and does not serve the previous file.
 
 ## What a pack cannot change
 

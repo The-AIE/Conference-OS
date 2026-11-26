@@ -63,7 +63,7 @@ type LoadedPack = {
   pack: ContentPack;
   root: string | null;
   files: Map<string, PackFile>;
-  directories: readonly string[];
+  directories: readonly DirStamp[];
 };
 
 type DirStamp = { rel: string; mtimeNs: string; ctimeNs: string; size: string };
@@ -93,8 +93,9 @@ type AssetCache = {
  * Asset reads reuse one validated inventory. The next read loads again when
  * the directory, working directory, or text reader changes, or when a pack
  * directory or pack file mtime, ctime, or size changes. Empty directories
- * are part of that stamp. A failed reload throws and does not serve the
- * previous file.
+ * are part of that stamp, and each directory is stamped before it is listed.
+ * A file created during the load changes that stamp, so the missed inventory
+ * is not cached. A failed reload throws and does not serve the previous file.
  */
 let assetCache: AssetCache | null = null;
 
@@ -134,14 +135,29 @@ function readBounded(real: string, max: number, label: string, readText: (path: 
   return text;
 }
 
-function walk(root: string): { files: Map<string, PackFile>; directories: string[] } {
+function walk(root: string): { files: Map<string, PackFile>; directories: DirStamp[] } {
   const files = new Map<string, PackFile>();
-  const directories: string[] = [];
+  const directories: DirStamp[] = [];
   const stack = [root];
   let seen = 0;
   while (stack.length > 0) {
     const dir = stack.pop();
     if (!dir) break;
+    // Stamp before listing. A file created after the listing then changes
+    // this mtime, so the inventory cannot be cached as fresh.
+    const dirRel = dir === root ? '' : relative(root, dir).split(sep).join('/');
+    try {
+      // `*Ns` timestamps exist only when bigint is requested.
+      const st = lstatSync(dir, { bigint: true });
+      directories.push({
+        rel: dirRel,
+        mtimeNs: st.mtimeNs.toString(),
+        ctimeNs: st.ctimeNs.toString(),
+        size: st.size.toString(),
+      });
+    } catch {
+      throw new ContentPackError('unreadable', `${CONTENT_PACK_DIR_ENV} directory cannot be read`);
+    }
     let entries;
     try {
       entries = readdirSync(dir, { withFileTypes: true });
@@ -191,7 +207,6 @@ function walk(root: string): { files: Map<string, PackFile>; directories: string
         continue;
       }
       if (entry.isDirectory()) {
-        directories.push(rel);
         stack.push(abs);
         continue;
       }
@@ -421,31 +436,15 @@ function emptyStamp(): PackStamp {
   return { directories: [], files: [] };
 }
 
-function takeStamp(root: string, files: Map<string, PackFile>, directoryRels: readonly string[]): PackStamp | null {
-  const directories: DirStamp[] = [];
+function takeStamp(root: string, files: Map<string, PackFile>, directoryStamps: readonly DirStamp[]): PackStamp | null {
+  // Directory stamps come from the listing. Statting them again would record
+  // the mtime from after a file was created and hide the miss.
   const seen = new Set<string>();
-  const addDir = (rel: string): boolean => {
-    if (seen.has(rel)) return true;
-    seen.add(rel);
-    const abs = rel.length === 0 ? root : resolve(root, rel);
-    try {
-      // `*Ns` timestamps exist only when bigint is requested.
-      const st = lstatSync(abs, { bigint: true });
-      directories.push({
-        rel,
-        mtimeNs: st.mtimeNs.toString(),
-        ctimeNs: st.ctimeNs.toString(),
-        size: st.size.toString(),
-      });
-      return true;
-    } catch {
-      return false;
-    }
-  };
-  if (!addDir('')) return null;
-  for (const rel of directoryRels) {
-    if (!addDir(rel)) return null;
+  for (const dir of directoryStamps) {
+    if (seen.has(dir.rel)) return null;
+    seen.add(dir.rel);
   }
+  if (!seen.has('')) return null;
   const fileStamps: FileStamp[] = [];
   for (const file of files.values()) {
     const parts = file.rel.split('/');
@@ -454,7 +453,7 @@ function takeStamp(root: string, files: Map<string, PackFile>, directoryRels: re
       const part = parts[index];
       if (!part) return null;
       parent = parent.length === 0 ? part : `${parent}/${part}`;
-      if (!addDir(parent)) return null;
+      if (!seen.has(parent)) return null;
     }
     try {
       const link = lstatSync(resolve(root, file.rel), { bigint: true });
@@ -472,7 +471,7 @@ function takeStamp(root: string, files: Map<string, PackFile>, directoryRels: re
       return null;
     }
   }
-  return { directories, files: fileStamps };
+  return { directories: directoryStamps.slice(), files: fileStamps };
 }
 
 function stampFresh(root: string, stamp: PackStamp): boolean {
@@ -543,6 +542,7 @@ function loadForAsset(deps: ContentPackLoadDeps): LoadedPack {
   const loaded = load(deps);
   const stamp = loaded.root ? takeStamp(loaded.root, loaded.files, loaded.directories) : emptyStamp();
   if (!stamp) return loaded;
+  if (loaded.root && !stampFresh(loaded.root, stamp)) return loaded;
   const env = deps.env ?? process.env;
   assetCache = {
     cwd: deps.cwd ?? process.cwd(),

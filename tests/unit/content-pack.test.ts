@@ -389,6 +389,28 @@ describe('content pack loader', () => {
     expect(reads).toBeGreaterThan(parsedOnce);
   });
 
+  it('does not keep an inventory that missed a file written during the pack read', () => {
+    const dir = tempPack();
+    mkdirSync(join(dir, 'assets/gallery'));
+    const coverBytes = readFileSync(join(dir, 'assets/mark.svg'));
+    let planted = false;
+    const readText = (path: string) => {
+      // load() lists the pack before it reads pack JSON. A file created in
+      // that gap is absent from the inventory. The stamp must not treat that
+      // inventory as fresh.
+      if (!planted) {
+        planted = true;
+        writeFileSync(join(dir, 'assets/gallery/cover.svg'), coverBytes);
+      }
+      return readFileSync(path, 'utf8');
+    };
+    const deps = { env: env({ CONTENT_PACK_DIR: dir }), readText };
+    expect(readContentPackAsset(['gallery', 'cover.svg'], deps)).toBeNull();
+    const cover = readContentPackAsset(['gallery', 'cover.svg'], deps);
+    expect(cover?.headers['Content-Type']).toBe('image/svg+xml');
+    expect(cover?.body.toString()).toContain('<rect');
+  });
+
   it("reloads the inventory when a pack file's status changes", () => {
     const dir = tempPack();
     let reads = 0;
