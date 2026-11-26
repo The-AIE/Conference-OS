@@ -212,7 +212,16 @@ test("canonical URI parsing rejects malicious targets with zero SQL", async () =
         endpointId: MAPPED_PRODUCTION_FINGERPRINT,
       }],
       [`postgresql://not_owner:${PASSWORD}@${ENDPOINT_HOST}/neondb`, /database role is not neondb_owner/, {}],
+      [`postgresql://other_role:${PASSWORD}@${ENDPOINT_HOST}/neondb?user=neondb_owner&sslmode=require`, /database role is not neondb_owner/, {}],
+      [`postgresql://neondb_owner:${PASSWORD}@${ENDPOINT_HOST}/neondb?user=other_role&sslmode=require`, /database role is not (?:neondb_owner|\[REDACTED\])/, {}],
+      [`postgresql://neondb_owner:${PASSWORD}@${ENDPOINT_HOST}/neondb?user=neondb_owner&user=other_role&sslmode=require`, /database role is not (?:neondb_owner|\[REDACTED\])/, {}],
       [`postgresql://neondb_owner:${PASSWORD}@${ENDPOINT_HOST}/postgres`, /database name is not neondb/, {}],
+      [`${CHILD_URL}&schema=public&schema=other`, /database schema is not a single rehearsal schema/, {}],
+      [`${CHILD_URL}&schema=${encodeURIComponent("bad name")}`, /database schema is not a single rehearsal schema/, {}],
+      [`postgresql://neondb_owner:${PASSWORD}@${ENDPOINT_HOST}/neondb`, /database URL does not require certificate validation/, {}],
+      [`${CHILD_URL}&sslmode=no-verify`, /database URL does not require certificate validation/, {}],
+      [`${CHILD_URL}&sslaccept=accept_invalid_certs`, /database URL does not require certificate validation/, {}],
+      [`${CHILD_URL}&uselibpqcompat=true`, /database URL does not require certificate validation/, {}],
       ["not-a-database-url", /database URL is malformed/, {}],
     ];
     for (const [databaseUrl, pattern, manifestOverrides] of cases) {
@@ -435,7 +444,7 @@ test("reset, bidirectional ledger, and drift run in order and failures do not su
     let seenArgs = null;
     const result = await initializeRehearsalChild({
       ...base,
-      databaseUrl: `postgresql://neondb_owner:${PASSWORD}@${ENDPOINT_HOST}/neondb?options=${encodeURIComponent(`endpoint=ep-rehearsal-child project=${CANONICAL_PREVIEW_PROJECT_ID}`)}`,
+      databaseUrl: `postgresql://neondb_owner:${PASSWORD}@${ENDPOINT_HOST}/neondb?sslmode=require&options=${encodeURIComponent(`endpoint=ep-rehearsal-child project=${CANONICAL_PREVIEW_PROJECT_ID}`)}`,
       runReset(invocation) {
         successCalls.push("reset");
         seenArgs = [...invocation.args];
@@ -648,6 +657,9 @@ class Client {
       constructed: 1,
       sawChildHost: url.includes(${JSON.stringify(ENDPOINT_HOST)}),
       ambientMatches: ambientDir !== "" && process.cwd() === ambientDir,
+      sealedTls: /(?:^|[?&])sslmode=verify-full(?:&|$)/.test(url)
+        && /(?:^|[?&])sslaccept=strict(?:&|$)/.test(url)
+        && !/(?:^|[?&])sslmode=(?:require|no-verify|prefer|disable|allow)(?:&|$)/.test(url),
     });
   }
   async connect() {
@@ -728,7 +740,7 @@ test("default ledger loads pg from the trusted checkout while cwd is untrusted",
     assert.equal(seen.sawChildHost, true);
     assert.equal(seen.ambientMatches, true);
     assert.equal(seen.queries.length, 1);
-    assert.match(seen.queries[0], /FROM "_prisma_migrations"/);
+    assert.match(seen.queries[0], /FROM "public"\."_prisma_migrations"/);
     const encoded = JSON.stringify(seen);
     assert.equal(encoded.includes(PASSWORD), false);
     assert.equal(encoded.includes("postgresql://"), false);
@@ -1198,7 +1210,7 @@ test("dirty reset inputs fail before callbacks and a clean commit still replays"
     assert.equal(pg.constructed, 1);
     assert.equal(pg.connects, 1);
     assert.equal(pg.queries.length, 1);
-    assert.match(pg.queries[0], /FROM "_prisma_migrations"/);
+    assert.match(pg.queries[0], /FROM "public"\."_prisma_migrations"/);
     const encoded = `${JSON.stringify(spawned)}\n${JSON.stringify(pg)}\n${JSON.stringify(bound)}`;
     assert.equal(encoded.includes(PASSWORD), false);
     assert.equal(encoded.includes("postgresql://"), false);
@@ -1431,5 +1443,168 @@ test("initializer entrypoint refuses a key, a skip flag, and consent before any 
     } finally {
       rmSync(dir, { recursive: true, force: true });
     }
+  }
+});
+
+test("initializer CLI rejects one joined phase string before writing a receipt", async () => {
+  const dir = mkdtempSync(join(tmpdir(), "rehearsal-init-phases-"));
+  const receiptPath = join(dir, "init-receipt.json");
+  const env = initializerCliEnv({
+    REHEARSAL_MANIFEST_PATH: writeCliManifest(dir, CLI_SHA),
+    INIT_RECEIPT_PATH: receiptPath,
+  });
+  try {
+    await assert.rejects(
+      () => runInitializerCli(env, {
+        cwd: repoRoot,
+        initialize() {
+          return { ...successResult(CLI_SHA), steps: ["identity,reset,ledger,drift"] };
+        },
+      }),
+      /phases are not the trusted order/,
+    );
+    assert.equal(existsSync(receiptPath), false);
+  } finally {
+    rmSync(dir, { recursive: true, force: true });
+  }
+});
+
+test("initializer CLI reads INIT_RECEIPT_PATH before the child is reset", async () => {
+  const dir = mkdtempSync(join(tmpdir(), "rehearsal-init-receipt-"));
+  const env = initializerCliEnv({
+    REHEARSAL_MANIFEST_PATH: writeCliManifest(dir, CLI_SHA),
+  });
+  delete env.INIT_RECEIPT_PATH;
+  let called = false;
+  try {
+    await assert.rejects(
+      () => runInitializerCli(env, {
+        cwd: repoRoot,
+        initialize() {
+          called = true;
+          return successResult(CLI_SHA);
+        },
+      }),
+      /INIT_RECEIPT_PATH is missing/,
+    );
+    assert.equal(called, false);
+  } finally {
+    rmSync(dir, { recursive: true, force: true });
+  }
+});
+
+test("ledger SQL names the schema Prisma reset and TLS is sealed for both clients", async () => {
+  const repo = makeRepo("schema-tls");
+  repo.sha = commitTrustedResetInputs(repo.dir);
+  const migrationsDir = writeTrustedMigrations();
+  try {
+    const trusted = loadTrustedMigrationChecksums(migrationsDir);
+    const rows = trusted.map((entry) => finishedRow(entry.name, entry.checksum));
+    const pgSentinel = writePgPackage(repo.dir, { id: "schema-pg", rows });
+    const manifest = manifestFor(repo.sha);
+    /** @type {string} */
+    let prismaUrl = "";
+    const rehearsalUrl = `${CHILD_URL}&schema=rehearsal&user=neondb_owner`;
+    const result = await initializeRehearsalChild({
+      cwd: repo.dir,
+      databaseUrl: rehearsalUrl,
+      manifest,
+      context: contextFor(manifest),
+      installMap,
+      env: { PATH: process.env.PATH ?? "" },
+      migrationsDir,
+      runReset(invocation) {
+        prismaUrl = invocation.env.DATABASE_URL;
+        return { ok: true };
+      },
+      runDrift() {
+        return { ok: true, empty: true };
+      },
+    });
+    assert.equal(result.ok, true);
+    assert.match(prismaUrl, /(?:^|[?&])sslmode=verify-full(?:&|$)/);
+    assert.match(prismaUrl, /(?:^|[?&])sslaccept=strict(?:&|$)/);
+    assert.doesNotMatch(prismaUrl, /(?:^|[?&])sslmode=require(?:&|$)/);
+    assert.match(prismaUrl, /(?:^|[?&])schema=rehearsal(?:&|$)/);
+    assert.equal(prismaUrl.includes(PASSWORD), true);
+    const seen = JSON.parse(readFileSync(pgSentinel, "utf8"));
+    assert.equal(seen.sealedTls, true);
+    assert.equal(seen.queries.length, 1);
+    assert.match(seen.queries[0], /FROM "rehearsal"\."_prisma_migrations"/);
+    assert.equal(JSON.stringify(seen).includes(PASSWORD), false);
+
+    rmSync(pgSentinel, { force: true });
+    const publicSentinel = writePgPackage(repo.dir, { id: "public-pg", rows });
+    let publicUrl = "";
+    await initializeRehearsalChild({
+      cwd: repo.dir,
+      databaseUrl: `postgresql://neondb%5Fowner:${PASSWORD}@${ENDPOINT_HOST}/neondb?sslmode=require`,
+      manifest,
+      context: contextFor(manifest),
+      installMap,
+      env: { PATH: process.env.PATH ?? "" },
+      migrationsDir,
+      runReset(invocation) {
+        publicUrl = invocation.env.DATABASE_URL;
+        return { ok: true };
+      },
+      runDrift() {
+        return { ok: true, empty: true };
+      },
+    });
+    assert.match(publicUrl, /sslmode=verify-full/);
+    assert.match(publicUrl, /sslaccept=strict/);
+    const publicSeen = JSON.parse(readFileSync(publicSentinel, "utf8"));
+    assert.match(publicSeen.queries[0], /FROM "public"\."_prisma_migrations"/);
+  } finally {
+    rmSync(repo.dir, { recursive: true, force: true });
+    rmSync(migrationsDir, { recursive: true, force: true });
+  }
+});
+
+test("relative checkout cwd is resolved once for prisma and the ledger loader", async () => {
+  const parent = realpathSync(mkdtempSync(join(tmpdir(), "rehearsal-rel-parent-")));
+  const dir = join(parent, "trusted");
+  mkdirSync(dir);
+  git(dir, ["init", "-q"]);
+  git(dir, ["config", "user.email", "rehearsal-fixture@example.invalid"]);
+  git(dir, ["config", "user.name", "Rehearsal Fixture"]);
+  git(dir, ["config", "core.autocrlf", "false"]);
+  writeFileSync(join(dir, "marker"), "relative\n");
+  git(dir, ["add", "marker"]);
+  git(dir, ["-c", "commit.gpgsign=false", "commit", "-q", "-m", "relative"]);
+  const sha = commitTrustedResetInputs(dir);
+  const headRows = [
+    finishedRow(ALPHA_NAME, migrationSqlChecksum(ALPHA_SQL)),
+    finishedRow(BETA_NAME, migrationSqlChecksum(BETA_SQL)),
+  ];
+  const prismaSentinel = writeDefaultPrismaStub(dir);
+  const pgSentinel = writePgPackage(dir, { id: "relative-pg", rows: headRows });
+  const previous = process.cwd();
+  try {
+    process.chdir(parent);
+    const manifest = manifestFor(sha);
+    const result = await initializeRehearsalChild({
+      cwd: "trusted",
+      databaseUrl: CHILD_URL,
+      manifest,
+      context: contextFor(manifest),
+      installMap,
+      env: { PATH: process.env.PATH ?? "" },
+    });
+    assert.equal(result.ok, true);
+    assert.equal(existsSync(prismaSentinel), true);
+    assert.equal(existsSync(pgSentinel), true);
+    const spawned = JSON.parse(readFileSync(prismaSentinel, "utf8"));
+    assert.deepEqual(spawned.invocations.map((item) => item.args), [
+      ["migrate", "reset", "--force"],
+      [...EXPECTED_DRIFT_ARGS],
+    ]);
+    const pg = JSON.parse(readFileSync(pgSentinel, "utf8"));
+    assert.equal(pg.sealedTls, true);
+    assert.match(pg.queries[0], /FROM "public"\."_prisma_migrations"/);
+  } finally {
+    process.chdir(previous);
+    rmSync(parent, { recursive: true, force: true });
   }
 });
