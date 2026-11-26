@@ -80,13 +80,37 @@ cap reports "too many fields" before an unknown-field error.
 
 ## Prospectus document
 
-Rendered by `src/components/pack-prospectus.tsx` for `GET /events/<slug>/sponsors/prospectus`.
-That file stays outside `src/components/prospectus/`, which is on the public-history
+`GET /events/<slug>/sponsors/prospectus` and
+`GET /events/<slug>/sponsors/prospectus/pdf` serve database pricing,
+inventory, and the PDF only when this pack publishes that event's commercial
+prospectus.
+
+An install publishes those commercial terms by pointing `pack.json`
+`prospectus` at a document for the event slug and setting that document's
+`pdf` to `database`. The public page is then the database tier grid (prices,
+add-ons, and booth availability) and the PDF route renders the database PDF.
+The document is the publish mark. Its sections are not that page.
+
+Every other state keeps commercial terms private, for every event:
+
+- `CONTENT_PACK_DIR` is unset or blank. The loader uses the neutral pack.
+- The pack has no `prospectus` entry for the slug.
+- The document sets `pdf` to `withheld`.
+
+The private page is the direct-contact notice when the event row exists, and
+not-found when it does not. The notice says "Sponsorship opportunities" and
+"Our team shares package details directly." The PDF route returns HTTP 410
+HTML and does not query the database. A `withheld` document is the exception
+on the page: the event must exist, and the page renders that document through
+`src/components/pack-prospectus.tsx` instead of the direct-contact notice.
+The component prints pack strings only. A package has no price field. That
+file stays outside `src/components/prospectus/`, which is on the public-history
 strip list.
-when the pack has a document for that slug and the event row exists. The
-component prints pack strings only. The database tier grid is used for every
-slug that has no pack document, including a slug that used to have a
-hard-coded page.
+
+There is no per-event database column for this switch.
+`Event.showProspectusAvailability` only shows remaining-count labels on a
+prospectus that is already published. It does not publish one. This pull
+request does not add a column.
 
 Fields: `eventSlug`, `title`, `eyebrow`, `lede`, `dates`, `contact`
 (`label`, `href`, `note`), `nav` (section `id` and `label` only; no URL),
@@ -109,10 +133,11 @@ Unknown fields fail. A package has no price field. `passes` and
 
 `pdf` is `database` or `withheld`.
 
-- `database` keeps the existing database PDF route.
+- `database` publishes the database price grid and the database PDF.
 - `withheld` requires `withheldPdf` (`title`, `message`, `prospectusLabel`,
   `contactLabel`) and returns HTTP 410 HTML from that copy. The route does
-  not query the database for a withheld document.
+  not query the database for a withheld document. The public page is the
+  pack document, not the database grid.
 
 There is no editorial PDF generator in this repository.
 
@@ -220,6 +245,12 @@ exist yet, and this repository has no token.
    `/content-pack/brand/allthingsai-horizontal.png`, not at
    `/brand/allthingsai-horizontal.png`. Check the deployed asset URLs
    before deleting the original files.
+6. Publish the 2027 prospectus only when Mark wants it public. Until then,
+   omit that event from `prospectus`, or set its document `pdf` to
+   `withheld` so an editorial page can go live without database prices or
+   the PDF. Set `pdf` to `database` only to publish the price grid and the
+   PDF. An unset `CONTENT_PACK_DIR` withholds commercial terms for every
+   event.
 
 ## Files that move to the private repository
 
@@ -454,8 +485,9 @@ tooling) is other phase-2 work. It is not a content pack.
   homepage content is not what the public homepage renders.
 - `docs/` is not imported. A playbook under `docs/` is not a product
   playbook.
-- There is no editorial PDF generator. `pdf: "withheld"` is a short HTML
-  410. `pdf: "database"` is the existing PDF.
+- There is no editorial PDF generator. `pdf: "withheld"`, or no prospectus
+  entry, is a short HTML 410, and the public page does not show database
+  prices. `pdf: "database"` publishes the database price grid and the PDF.
 - The generic prospectus is semantic HTML. The ATA CSS module and icon map
   are not ported.
 - An asset larger than 32 MiB fails the pack.

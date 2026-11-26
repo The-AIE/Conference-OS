@@ -11,7 +11,11 @@ import {
   MATRIX_EXCLUDED,
   MATRIX_INCLUDED,
 } from "@/lib/prospectus-pdf";
-import { prospectusFor } from "@/lib/content-pack";
+import {
+  commercialProspectusPublished,
+  prospectusFor,
+  UNPUBLISHED_PROSPECTUS_MESSAGE,
+} from "@/lib/content-pack";
 import { loadContentPack } from "@/lib/content-pack-load";
 import { publicContactEmail } from "@/lib/placeholder-contact";
 import { eventPageTitle } from "@/lib/page-title";
@@ -25,13 +29,14 @@ export async function generateMetadata({
   params: Promise<{ eventSlug: string }>;
 }) {
   const { eventSlug } = await params;
-  const editorial = prospectusFor(loadContentPack(), eventSlug);
+  const pack = loadContentPack();
+  const editorial = prospectusFor(pack, eventSlug);
   const event = await prisma.event.findUnique({
     where: { slug: eventSlug },
     select: { name: true },
   });
   if (!event) return { title: "Event Not Found" };
-  if (editorial) {
+  if (editorial && !commercialProspectusPublished(pack, eventSlug)) {
     return {
       title: eventPageTitle(editorial.title, event.name),
       description: editorial.lede,
@@ -66,14 +71,28 @@ export default async function ProspectusPage({
   params: Promise<{ eventSlug: string }>;
 }) {
   const { eventSlug } = await params;
-  const editorial = prospectusFor(loadContentPack(), eventSlug);
-  if (editorial) {
-    const published = await prisma.event.findUnique({
+  const pack = loadContentPack();
+  const editorial = prospectusFor(pack, eventSlug);
+  // Prices, inventory, and the PDF stay private until the pack sets pdf to
+  // "database" for this slug. No column on Event publishes them.
+  if (!commercialProspectusPublished(pack, eventSlug)) {
+    const row = await prisma.event.findUnique({
       where: { slug: eventSlug },
       select: { id: true },
     });
-    if (!published) notFound();
-    return <PackProspectus prospectus={editorial} eventSlug={eventSlug} />;
+    if (!row) notFound();
+    if (editorial) return <PackProspectus prospectus={editorial} eventSlug={eventSlug} />;
+    return (
+      <main className="mx-auto max-w-2xl px-4 py-16 text-center">
+        <h1 className="text-2xl font-bold md:text-3xl">Sponsorship opportunities</h1>
+        <p className="mt-4 text-muted-foreground">{UNPUBLISHED_PROSPECTUS_MESSAGE}</p>
+        <p className="mt-6">
+          <Link href={`/events/${eventSlug}/sponsors`} className="text-primary hover:underline">
+            Back to sponsors
+          </Link>
+        </p>
+      </main>
+    );
   }
   const event = await prisma.event.findUnique({
     where: { slug: eventSlug },

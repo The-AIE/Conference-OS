@@ -3,7 +3,12 @@
  * SPDX-License-Identifier: AGPL-3.0-or-later
  */
 import { prisma } from '@/lib/db';
-import { prospectusFor, renderWithheldProspectusHtml } from '@/lib/content-pack';
+import {
+  commercialProspectusPublished,
+  prospectusFor,
+  renderUnpublishedProspectusHtml,
+  renderWithheldProspectusHtml,
+} from '@/lib/content-pack';
 import { loadContentPack } from '@/lib/content-pack-load';
 import { buildBenefitMatrix, renderProspectusPdf } from '@/lib/prospectus-pdf';
 import { publicContactEmail } from '@/lib/placeholder-contact';
@@ -54,9 +59,13 @@ export async function GET(
   context: { params: Promise<{ eventSlug: string }> }
 ) {
   const { eventSlug } = await context.params;
-  const editorial = prospectusFor(loadContentPack(), eventSlug);
-  if (editorial?.pdf === 'withheld') {
-    return new Response(renderWithheldProspectusHtml(editorial, eventSlug), {
+  const pack = loadContentPack();
+  const editorial = prospectusFor(pack, eventSlug);
+  if (!commercialProspectusPublished(pack, eventSlug)) {
+    const body = editorial?.pdf === 'withheld'
+      ? renderWithheldProspectusHtml(editorial, eventSlug)
+      : renderUnpublishedProspectusHtml(eventSlug);
+    return new Response(body, {
       status: 410,
       headers: {
         'Content-Type': 'text/html; charset=utf-8',

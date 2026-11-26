@@ -117,30 +117,46 @@ describe("pack prospectus page and pdf", () => {
     });
   });
 
-  it("uses the database prospectus for a slug the pack does not document", async () => {
+  it("withholds database commercial terms for a slug the pack does not publish", async () => {
     process.env.CONTENT_PACK_DIR = EXAMPLE;
     db.findUnique.mockResolvedValue({
       id: "evt_example",
       name: "Example Conf",
-      supportEmail: null,
-      showProspectusAvailability: false,
-      sponsorTiers: [],
+      supportEmail: "sponsors@example.com",
+      showProspectusAvailability: true,
+      sponsorTiers: [
+        {
+          id: "tier_harbor",
+          kind: "LEVEL",
+          name: "Harbor Gold",
+          price: 2_500_000,
+          description: "Named keynote",
+          displayOrder: 0,
+          maxSponsors: 2,
+          benefitItems: [],
+          _count: { eventSponsors: 0 },
+        },
+      ],
       sponsorAddOns: [],
     });
     const html = renderToStaticMarkup(
-      await ProspectusPage({ params: Promise.resolve({ eventSlug: "all-things-ai-2027" }) }),
+      await ProspectusPage({ params: Promise.resolve({ eventSlug: "example-conf" }) }),
     );
-    expect(html).toContain("Sponsorship Prospectus");
-    expect(html).toContain("The prospectus for this event is coming soon.");
-    expect(html).toContain("/events/all-things-ai-2027/sponsors/prospectus/pdf");
-    expect(html).not.toContain("All Things AI");
-    expect(html).not.toContain("sponsors@allthingsai.org");
-    expect(db.findUnique).toHaveBeenCalledWith(
-      expect.objectContaining({
-        where: { slug: "all-things-ai-2027" },
-        include: expect.any(Object),
-      }),
+    expect(html).toContain("Our team shares package details directly");
+    expect(html).not.toContain("Harbor Gold");
+    expect(html).not.toContain("$25,000");
+    expect(html).not.toContain("/events/example-conf/sponsors/prospectus/pdf");
+    expect(db.findUnique).toHaveBeenCalledWith({
+      where: { slug: "example-conf" },
+      select: { id: true },
+    });
+    const response = await GET(
+      new Request("https://example.test/events/example-conf/sponsors/prospectus/pdf"),
+      { params: Promise.resolve({ eventSlug: "example-conf" }) },
     );
+    expect(response.status).toBe(410);
+    expect(response.headers.get("Content-Type")).not.toContain("application/pdf");
+    expect(await response.text()).not.toContain("%PDF-");
   });
 
   it("returns not found when the pack has a prospectus and the event does not exist", async () => {
@@ -190,21 +206,35 @@ describe("pack prospectus page and pdf", () => {
     delete doc.withheldPdf;
     writeFileSync(file, JSON.stringify(doc));
     process.env.CONTENT_PACK_DIR = dir;
-    db.findUnique.mockResolvedValue({ id: "evt_northwind" });
-    const html = renderToStaticMarkup(
-      await ProspectusPage({ params: Promise.resolve({ eventSlug: "northwind-summit" }) }),
-    );
-    expect(html).toContain("Download PDF");
-    expect(html).toContain("/events/northwind-summit/sponsors/prospectus/pdf");
-
     db.findUnique.mockResolvedValue({
+      id: "evt_northwind",
       name: "Northwind Summit",
       supportEmail: "sponsors@example.com",
       themePrimaryColor: null,
       showProspectusAvailability: false,
-      sponsorTiers: [],
+      sponsorTiers: [
+        {
+          id: "tier_harbor",
+          kind: "LEVEL",
+          name: "Harbor Gold",
+          price: 2_500_000,
+          description: "Named keynote",
+          displayOrder: 0,
+          maxSponsors: null,
+          benefitItems: [],
+          _count: { eventSponsors: 0 },
+        },
+      ],
       sponsorAddOns: [],
     });
+    const html = renderToStaticMarkup(
+      await ProspectusPage({ params: Promise.resolve({ eventSlug: "northwind-summit" }) }),
+    );
+    expect(html).toContain("Harbor Gold");
+    expect(html).toContain("$25,000");
+    expect(html).toContain("Download PDF");
+    expect(html).toContain("/events/northwind-summit/sponsors/prospectus/pdf");
+    expect(html).not.toContain("Lead the floor.");
     const response = await GET(
       new Request("https://example.test/events/northwind-summit/sponsors/prospectus/pdf"),
       { params: Promise.resolve({ eventSlug: "northwind-summit" }) },

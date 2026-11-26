@@ -190,6 +190,20 @@ export function prospectusFor(pack: ContentPack, eventSlug: string): ProspectusD
   return pack.prospectuses[eventSlug] ?? null;
 }
 
+/**
+ * Database pricing, inventory, and the prospectus PDF are public only when
+ * this event's pack prospectus sets `pdf` to `database`. No pack, a missing
+ * entry, and `pdf: "withheld"` keep those terms private. There is no
+ * per-event column for the switch. `showProspectusAvailability` only labels
+ * remaining counts on a prospectus that is already published.
+ */
+export function commercialProspectusPublished(pack: ContentPack, eventSlug: string): boolean {
+  return prospectusFor(pack, eventSlug)?.pdf === 'database';
+}
+
+export const UNPUBLISHED_PROSPECTUS_MESSAGE =
+  'Our team shares package details directly. Get in touch to hear what fits.';
+
 export function escapeHtml(value: string): string {
   return value
     .replace(/&/g, '&amp;')
@@ -206,6 +220,13 @@ export function renderWithheldProspectusHtml(doc: ProspectusDocument, eventSlug:
   const pdf = doc.withheldPdf;
   const pageHref = `/events/${encodeURIComponent(eventSlug)}/sponsors/prospectus`;
   return `<!doctype html><html lang="en"><head><meta charset="utf-8"><meta name="viewport" content="width=device-width, initial-scale=1"><title>${escapeHtml(pdf.title)}</title></head><body><main><h1>${escapeHtml(pdf.title)}</h1><p>${escapeHtml(pdf.message)}</p><p><a href="${escapeHtml(pageHref)}">${escapeHtml(pdf.prospectusLabel)}</a></p><p><a href="${escapeHtml(doc.contact.href)}">${escapeHtml(pdf.contactLabel)}</a></p></main></body></html>`;
+}
+
+/** 410 HTML for an event whose commercial prospectus is not published. */
+export function renderUnpublishedProspectusHtml(eventSlug: string): string {
+  const title = 'Sponsorship opportunities';
+  const pageHref = `/events/${encodeURIComponent(eventSlug)}/sponsors/prospectus`;
+  return `<!doctype html><html lang="en"><head><meta charset="utf-8"><meta name="viewport" content="width=device-width, initial-scale=1"><title>${escapeHtml(title)}</title></head><body><main><h1>${escapeHtml(title)}</h1><p>${escapeHtml(UNPUBLISHED_PROSPECTUS_MESSAGE)}</p><p><a href="${escapeHtml(pageHref)}">View sponsorship opportunities</a></p></main></body></html>`;
 }
 
 export function assetContentType(fileName: string): string | null {
