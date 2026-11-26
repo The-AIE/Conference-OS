@@ -1447,14 +1447,24 @@ test("trusted map is read from the git object and refuses a drifted checkout bef
   drifted.installs["conference-os-ata"].neon.production.endpointFingerprint = FINGERPRINT;
   drifted.defaultDatabaseName = "postgres";
   assert.throws(() => assertSealedInstallMap(drifted, "conference-os-ata"), /trusted install map does not match the sealed target/);
-  const worktree = join(repo.dir, "config", "install-database-map.json");
+  const privateRepo = makeRepo(sourceHead);
+  repos.push(privateRepo);
+  const worktree = join(privateRepo.dir, "config", "install-database-map.json");
   const original = readFileSync(worktree, "utf8");
   writeFileSync(worktree, "{\"defaultDatabaseName\":\"tampered\"}\n");
   try {
-    assert.equal(readTrustedInstallMap(repo.dir, "conference-os-ata").projectId, PROJECT_ID);
+    assert.equal(readTrustedInstallMap(privateRepo.dir, "conference-os-ata").projectId, PROJECT_ID);
+    assert.throws(
+      () => assertStrictProducerContext(baseContext({ sha: privateRepo.head, checkoutDir: privateRepo.dir })),
+      /strict context refused: install map/,
+    );
   } finally {
     writeFileSync(worktree, original);
   }
+  assert.equal(
+    assertStrictProducerContext(baseContext({ sha: privateRepo.head, checkoutDir: privateRepo.dir })).checkoutDir,
+    privateRepo.dir,
+  );
   const root = makeRepoWithoutInstallMap();
   repos.push(root);
   const client = recordingClient(successHandlers());
@@ -2747,6 +2757,47 @@ while index + 30 <= len(data):
     index += 1
 open(path, "wb").write(data)
 `, zipPath], { stdio: "pipe" });
+}
+
+function receiptArtifact(attempt, id, zipBytes) {
+  return {
+    id: Number(id),
+    name: `production-rehearsal-receipts-${RUN_ID}-${attempt}`,
+    size_in_bytes: zipBytes.length,
+    expired: false,
+    digest: `sha256:${sha256Hex(zipBytes)}`,
+    workflow_run: {
+      id: Number(RUN_ID),
+      repository_id: Number(METADATA_REPO_ID),
+      head_repository_id: Number(METADATA_REPO_ID),
+      head_branch: "main",
+      head_sha: repo.head,
+    },
+    archive_download_url: METADATA_SIGNED_URL,
+    password: CANARY_PASSWORD,
+  };
+}
+
+function innerAbsenceZip(attempt, childId, extraNames = []) {
+  const body = {
+    kind: "production-rehearsal-receipt",
+    phase: "INNER_ABSENCE",
+    outcome: childId == null ? "unresolved" : "deleted",
+    liveProof: false,
+    repository: POLICY.repository,
+    sha: repo.head,
+    runId: RUN_ID,
+    runAttempt: attempt,
+    childId,
+    deleteStatus: childId == null ? null : 204,
+    readbackStatus: childId == null ? null : 404,
+  };
+  const json = Buffer.from(`${JSON.stringify(body)}\n`, "utf8");
+  const entries = [
+    { name: `inner-absence-${attempt}.json`, b64: json.toString("base64") },
+    ...extraNames.map((name) => ({ name, b64: Buffer.from("{}\n", "utf8").toString("base64") })),
+  ];
+  return { json, zip: writeZip(entries).bytes };
 }
 
 function admissionArtifact(attempt, id, zipBytes) {
@@ -4309,11 +4360,54 @@ test("actual fixed-origin DELETE 204 is reconciled by GET 404 and is not proof o
   assert.equal(noReadbackClient.calls.some((call) => call.method === "awaitBranchAbsence"), false);
   assert.equal(existsSync(join(noReadback.runnerTemp, "production-rehearsal", "receipts", `outer-absence-${ATTEMPT}.json`)), false);
 
+  const branchLeft = await prepareFixture();
+  let branchDeleted = false;
+  const branchClient = stateClient({
+    onDelete(_id, ctx) {
+      branchDeleted = true;
+      delete ctx.endpoints[CHILD_ID];
+      return { status: 204, body: {} };
+    },
+    onGet(id, branches) {
+      if (branchDeleted && id === CHILD_ID) return { status: 404, body: {} };
+      const row = branches.find((item) => item.id === id);
+      if (row == null) return { status: 404, body: {} };
+      return {
+        status: 200,
+        body: {
+          branch: {
+            id: row.id,
+            project_id: row.project_id,
+            name: row.name,
+            parent_id: row.parent_id ?? PARENT_ID,
+            default: row.default,
+            protected: row.protected,
+          },
+        },
+      };
+    },
+  });
+  branchClient.seed(childRow(CHILD_ID, ownedChildName(RUN_ID, ATTEMPT)), childEndpoint(CHILD_ENDPOINT, CHILD_ID));
+  await assert.rejects(
+    () =>
+      cleanupAdmissions({
+        context: baseContext({ job: "cleanup-ephemeral-rehearsal" }),
+        client: branchClient,
+        runnerTemp: branchLeft.runnerTemp,
+        admissions: [{ bytes: branchLeft.bytes, sha256: branchLeft.sha256, artifactId: ARTIFACT_ID, createdReceipt: { childId: CHILD_ID } }],
+      }),
+    /cleanup inventory still contains the child/,
+  );
+  assert.equal((await branchClient.listBranches()).body.branches.some((row) => row.id === CHILD_ID), true);
+  assert.equal((await branchClient.listEndpoints(CHILD_ID)).body.endpoints.length, 0);
+
   const endpointLeft = await prepareFixture();
   let endpointDeleted = false;
   const endpointClient = stateClient({
-    onDelete() {
+    onDelete(id, ctx) {
       endpointDeleted = true;
+      const index = ctx.branches.findIndex((item) => item.id === id);
+      if (index >= 0) ctx.branches.splice(index, 1);
       return { status: 204, body: {} };
     },
     onGet(id, branches) {
@@ -4348,7 +4442,9 @@ test("actual fixed-origin DELETE 204 is reconciled by GET 404 and is not proof o
   );
   assert.equal(endpointClient.calls.filter((call) => call.method === "deleteBranch").length, 1);
   assert.equal(endpointClient.calls.some((call) => call.method === "awaitBranchAbsence"), false);
+  assert.equal(endpointClient.calls.some((call) => call.method === "listEndpoints" && call.branchId === CHILD_ID), true);
   assert.equal(existsSync(join(endpointLeft.runnerTemp, "production-rehearsal", "receipts", `outer-absence-${ATTEMPT}.json`)), false);
+  assert.equal((await endpointClient.listBranches()).body.branches.some((row) => row.id === CHILD_ID), false);
   const endpointPage = await endpointClient.listEndpoints(CHILD_ID);
   assert.equal(endpointPage.body.endpoints.some((row) => row.id === CHILD_ENDPOINT), true);
 });
@@ -4764,23 +4860,116 @@ test("keyless preflight accepts a case-folded repository full_name", async () =>
   assert.equal(ready.liveProof, false);
 });
 
+test("keyless preflight copies a trusted child id from the inner-absence receipt", async () => {
+  const previous = await packagedAdmission("1");
+  const current = await packagedAdmission(ATTEMPT);
+  const withChild = innerAbsenceZip("1", CHILD_ID, [`inner-failure-1.json`]);
+  const withoutChild = innerAbsenceZip(ATTEMPT, null);
+  const runnerTemp = mkdtempSync(join(tmpdir(), "stage2b-receipt-"));
+  repos.push({ dir: runnerTemp });
+  const service = metadataService({
+    artifacts: [
+      admissionArtifact(previous.attempt, previous.id, previous.zip),
+      receiptArtifact("1", "13578520070", withChild.zip),
+      admissionArtifact(current.attempt, current.id, current.zip),
+      receiptArtifact(ATTEMPT, "13578520071", withoutChild.zip),
+    ],
+    jobs: [
+      producerJob("1", "success", "success"),
+      producerJob("2", "failure", "skipped"),
+      producerJob(ATTEMPT, "success", "failure"),
+      cleanupJob(),
+    ],
+    zips: new Map([
+      [previous.id, previous.zip],
+      ["13578520070", withChild.zip],
+      [current.id, current.zip],
+      ["13578520071", withoutChild.zip],
+    ]),
+  });
+  const ready = await stageKeylessAdmissionProvenance(metadataEnv(runnerTemp).env, {
+    checkoutDir: repo.dir,
+    commandLookup: () => true,
+    githubRequest: service.request,
+  });
+  assert.equal(ready.outcome, "admissions-staged");
+  const downloads = join(runnerTemp, "production-rehearsal", "downloads");
+  const knownSidecar = JSON.parse(readFileSync(join(downloads, "admission-1.artifact.json"), "utf8"));
+  const unknownSidecar = JSON.parse(readFileSync(join(downloads, `admission-${ATTEMPT}.artifact.json`), "utf8"));
+  assert.equal(knownSidecar.childId, CHILD_ID);
+  assert.equal(Object.hasOwn(unknownSidecar, "childId"), false);
+  assert.equal(readFileSync(join(downloads, "admission-1.artifact.json"), "utf8").includes(CANARY_PASSWORD), false);
+
+  const refusedTemp = mkdtempSync(join(tmpdir(), "stage2b-receipt-bad-"));
+  repos.push({ dir: refusedTemp });
+  const wrong = innerAbsenceZip(ATTEMPT, CHILD_ID);
+  const wrongBody = JSON.parse(wrong.json.toString("utf8"));
+  wrongBody.sha = "0123456789abcdef0123456789abcdef01234567";
+  const wrongJson = Buffer.from(`${JSON.stringify(wrongBody)}\n`, "utf8");
+  const wrongZip = writeZip([{ name: `inner-absence-${ATTEMPT}.json`, b64: wrongJson.toString("base64") }]).bytes;
+  const only = await packagedAdmission(ATTEMPT);
+  const badService = metadataService({
+    artifacts: [
+      admissionArtifact(only.attempt, only.id, only.zip),
+      receiptArtifact(ATTEMPT, "13578520072", wrongZip),
+    ],
+    jobs: [
+      producerJob("1", "failure", "skipped"),
+      producerJob("2", "failure", "skipped"),
+      producerJob(ATTEMPT, "success", "success"),
+      cleanupJob(),
+    ],
+    zips: new Map([
+      [only.id, only.zip],
+      ["13578520072", wrongZip],
+    ]),
+  });
+  await assert.rejects(
+    () => stageKeylessAdmissionProvenance(metadataEnv(refusedTemp).env, {
+      checkoutDir: repo.dir,
+      commandLookup: () => true,
+      githubRequest: badService.request,
+    }),
+    /artifact provenance refused/,
+  );
+  assert.equal(downloadNames(refusedTemp).some((name) => name.startsWith("admission-")), false);
+});
+
 test("production-migrate step names match the provenance constants", () => {
   const workflow = readFileSync(new URL("../.github/workflows/production-migrate.yml", import.meta.url), "utf8");
   const source = readFileSync(new URL("./production-rehearsal-guard.mjs", import.meta.url), "utf8");
+  const parsed = loadYaml(workflow);
+  assert.equal(parsed != null && typeof parsed === "object" && !Array.isArray(parsed), true);
+  const document = /** @type {{ jobs?: Record<string, { name?: unknown, steps?: Array<{ name?: unknown }> }>, on?: { workflow_dispatch?: { inputs?: Record<string, { description?: unknown }> } } }} */ (parsed);
+  const jobs = document.jobs;
+  assert.equal(jobs != null && typeof jobs === "object" && !Array.isArray(jobs), true);
+  const applyJob = jobs["apply-production-migrations"];
+  const cleanupJobRow = jobs["cleanup-ephemeral-rehearsal"];
+  assert.equal(applyJob != null, true);
+  assert.equal(cleanupJobRow != null, true);
+  assert.equal(Object.hasOwn(jobs, "cleanup-ephemeral-rehearsal"), true);
+  assert.equal(applyJob.name, "Apply production migrations");
+  assert.equal(cleanupJobRow.name, "Cleanup ephemeral production rehearsal");
+  const applySteps = Array.isArray(applyJob.steps) ? applyJob.steps.map((step) => step.name) : [];
+  const cleanupSteps = Array.isArray(cleanupJobRow.steps) ? cleanupJobRow.steps.map((step) => step.name) : [];
   for (const name of [
     "Prepare ephemeral production rehearsal",
     "Upload ephemeral production rehearsal admission",
     "Apply production migrations",
-    "Cleanup ephemeral production rehearsal",
   ]) {
-    assert.equal(workflow.includes(`name: ${name}`), true, name);
+    assert.equal(applySteps.includes(name), true, name);
     assert.equal(source.includes(`"${name}"`), true, name);
   }
-  const parsed = loadYaml(workflow);
-  assert.equal(parsed != null && typeof parsed === "object" && !Array.isArray(parsed), true);
-  const triggers = /** @type {{ on?: unknown }} */ (parsed).on;
+  assert.equal(cleanupSteps.includes("Cleanup ephemeral production rehearsal"), true);
+  assert.equal(source.includes("\"Cleanup ephemeral production rehearsal\""), true);
+  const triggers = document.on;
   assert.equal(triggers != null && typeof triggers === "object" && !Array.isArray(triggers), true);
   assert.deepEqual(Object.keys(/** @type {Record<string, unknown>} */ (triggers)), ["workflow_dispatch"]);
+  const description = triggers.workflow_dispatch?.inputs?.ephemeral_rehearsal?.description;
+  assert.equal(typeof description, "string");
+  assert.match(description, /When ephemeral_rehearsal is true, rehearsal_target must be empty/);
+  assert.match(description, /an empty rehearsal_target applies to production/);
+  assert.match(description, /a valid named target applies to that branch/);
   assert.match(workflow, /ephemeral_rehearsal:[\s\S]*default: false/);
   assert.equal(workflow.includes("secrets.NEON_PROJECT_ID"), false);
 });

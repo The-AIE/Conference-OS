@@ -103,12 +103,15 @@ on:
       ephemeral_rehearsal:
         description: >-
           Opt in to a same-project ephemeral rehearsal for the named
-          install. Only the literal true opts in. false does not opt in
-          and keeps the historical production apply, which can run
-          production SQL. Only unrecognized values are refused before
-          any provider call or SQL. rehearsal_target must be empty.
-          Dispatch stays manual. This input does not publish the
-          rehearsal or add a trigger.
+          install. Only the literal true opts in. When
+          ephemeral_rehearsal is true, rehearsal_target must be empty.
+          false does not opt in and keeps the historical production
+          apply, which can run production SQL: an empty
+          rehearsal_target applies to production, and a valid named
+          target applies to that branch. Only unrecognized values are
+          refused before any provider call or SQL. Dispatch stays
+          manual. This input does not publish the rehearsal or add a
+          trigger.
         type: boolean
         required: false
         default: false

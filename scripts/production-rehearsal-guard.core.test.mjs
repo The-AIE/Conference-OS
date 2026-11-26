@@ -285,14 +285,31 @@ async function prepareFixture(attempt = ATTEMPT) {
   };
 }
 
-function stageDownload(fixture) {
+function stageDownload(fixture, childId = undefined) {
   const dir = resolveDownloadDir(fixture.runnerTemp);
   mkdirSync(dir, { recursive: true });
   writeFileSync(join(dir, `admission-${fixture.attempt}.json`), fixture.bytes);
-  writeFileSync(
-    join(dir, `admission-${fixture.attempt}.artifact.json`),
-    `${JSON.stringify({ sha256: fixture.sha256, artifactId: ARTIFACT_ID })}\n`,
-  );
+  /** @type {Record<string, string>} */
+  const sidecar = { sha256: fixture.sha256, artifactId: ARTIFACT_ID };
+  if (typeof childId === "string") sidecar.childId = childId;
+  writeFileSync(join(dir, `admission-${fixture.attempt}.artifact.json`), `${JSON.stringify(sidecar)}\n`);
+}
+
+function absenceFetch() {
+  return async (url) => {
+    const path = new URL(url).pathname;
+    if (path.endsWith("/endpoints")) {
+      const branchId = path.split("/").at(-2);
+      return new Response(JSON.stringify(endpointPage(branchId)), { status: 200 });
+    }
+    if (path.endsWith("/branches")) {
+      return new Response(JSON.stringify(branchPage()), { status: 200 });
+    }
+    if (/\/branches\/br-[a-z0-9-]+$/.test(path)) {
+      return new Response(JSON.stringify({ message: "not found" }), { status: 404 });
+    }
+    return new Response(JSON.stringify({ message: "unexpected" }), { status: 500 });
+  };
 }
 
 function cleanupEnv(fixture) {
@@ -654,4 +671,27 @@ globalThis.fetch = async (url) => {
   assert.match(child.stderr ?? "", new RegExp(CLEANUP_UNRESOLVED));
   const spawnedReceipt = JSON.parse(readFileSync(join(resolveReceiptDir(spawned.runnerTemp), `outer-absence-${ATTEMPT}.json`), "utf8"));
   assertUnresolved(spawnedReceipt, spawned.childName);
+});
+
+test("a staged child id is already-absent and a missing id stays unresolved", async () => {
+  const known = await prepareFixture();
+  stageDownload(known, CHILD_ID);
+  const knownResult = await runCleanupCli(cleanupEnv(known), {
+    fetchImpl: absenceFetch(),
+    checkoutDir: repo.dir,
+  });
+  assert.equal(knownResult.results[0].outcome, "already-absent");
+  assert.equal(knownResult.results[0].childId, CHILD_ID);
+  assert.equal(knownResult.results[0].readbackStatus, 404);
+  assert.equal(knownResult.results[0].outcome === "unresolved", false);
+  const knownReceipt = JSON.parse(readFileSync(join(resolveReceiptDir(known.runnerTemp), `outer-absence-${ATTEMPT}.json`), "utf8"));
+  assert.equal(knownReceipt.outcome, "already-absent");
+  assert.equal(knownReceipt.childId, CHILD_ID);
+
+  const unknown = await prepareFixture();
+  stageDownload(unknown);
+  await assert.rejects(
+    () => runCleanupCli(cleanupEnv(unknown), { fetchImpl: absenceFetch(), checkoutDir: repo.dir }),
+    (err) => err instanceof Error && err.message === CLEANUP_UNRESOLVED,
+  );
 });

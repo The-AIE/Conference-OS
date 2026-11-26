@@ -917,6 +917,88 @@ describe("rehearsal target resolution (#1375)", () => {
     }
   });
 
+  it("rejects a continuation page that omits branches and accepts an explicit empty page", async () => {
+    const previous = process.env.DATABASE_URL;
+    delete process.env.DATABASE_URL;
+    try {
+      const omitted = vi.fn(async (input: string | URL) => {
+        const cursor = new URL(String(input)).searchParams.get("cursor");
+        if (cursor == null) {
+          return {
+            ok: true,
+            json: async () => ({
+              branches: [{ id: "br-prod", name: "prod" }],
+              pagination: { next: "page-2" },
+            }),
+          };
+        }
+        return { ok: true, json: async () => ({}) };
+      });
+      await expect(
+        resolveProductionDatabaseUrl({
+          apiKey: "test-key",
+          install: CANONICAL_INSTALL,
+          fetchImpl: omitted as unknown as typeof fetch,
+          fsModule: fsModule as never,
+          mapPath: "fixture-map.json",
+        })
+      ).rejects.toThrow(/Neon list branches response malformed for project fixture-project/);
+
+      const nulled = vi.fn(async (input: string | URL) => {
+        const cursor = new URL(String(input)).searchParams.get("cursor");
+        if (cursor == null) {
+          return {
+            ok: true,
+            json: async () => ({
+              branches: [{ id: "br-prod", name: "prod" }],
+              pagination: { next: "page-2" },
+            }),
+          };
+        }
+        return { ok: true, json: async () => ({ branches: null, pagination: { next: "" } }) };
+      });
+      await expect(
+        resolveProductionDatabaseUrl({
+          apiKey: "test-key",
+          install: CANONICAL_INSTALL,
+          fetchImpl: nulled as unknown as typeof fetch,
+          fsModule: fsModule as never,
+          mapPath: "fixture-map.json",
+        })
+      ).rejects.toThrow(/Neon list branches response malformed for project fixture-project/);
+
+      const empty = vi.fn(async (input: string | URL) => {
+        const url = String(input);
+        if (url.includes("connection_uri")) {
+          return { ok: true, json: async () => ({ uri: PROD_URL }) };
+        }
+        const cursor = new URL(url).searchParams.get("cursor");
+        if (cursor == null) {
+          return {
+            ok: true,
+            json: async () => ({
+              branches: [{ id: "br-prod", name: "prod" }],
+              pagination: { next: "page-2" },
+            }),
+          };
+        }
+        return { ok: true, json: async () => ({ branches: [], pagination: { next: "" } }) };
+      });
+      await expect(
+        resolveProductionDatabaseUrl({
+          apiKey: "test-key",
+          install: CANONICAL_INSTALL,
+          fetchImpl: empty as unknown as typeof fetch,
+          fsModule: fsModule as never,
+          mapPath: "fixture-map.json",
+        })
+      ).resolves.toBe(PROD_URL);
+    } finally {
+      if (previous === undefined) delete process.env.DATABASE_URL;
+      else process.env.DATABASE_URL = previous;
+    }
+  });
+
   it("refuses DATABASE_URL when a rehearsal target is set", async () => {
     const previous = process.env.DATABASE_URL;
     const previousActions = process.env.GITHUB_ACTIONS;

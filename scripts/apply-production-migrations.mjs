@@ -962,7 +962,7 @@ async function listNeonBranches(input) {
       );
     }
     const branchesBody = await branchesResponse.json();
-    const pageBranches = branchesBody?.branches ?? [];
+    const pageBranches = branchesBody?.branches;
     if (!Array.isArray(pageBranches)) {
       throw new Error(
         `Neon list branches response malformed for project ${input.projectId}`
