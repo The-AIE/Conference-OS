@@ -374,6 +374,16 @@ export {
   serializeVolunteerProfile,
 };
 
+/** Shared by order writes and verification so another party never keeps an order pending. */
+export function hasPendingOrderErasure(row: {
+  purchaserFirstName: string; purchaserEmail: string;
+  billingContactName: string; billingEmail: string;
+}, emails: readonly string[]): boolean {
+  return (emailValueMatches(row.purchaserEmail, emails) && !(row.purchaserFirstName === REDACTED_NAME &&
+    isAnonymizedEmail(row.purchaserEmail))) ||
+    (emailValueMatches(row.billingEmail, emails) && !(row.billingContactName === REDACTED_NAME &&
+      isAnonymizedEmail(row.billingEmail)));
+}
 /** Keep exactly the primary rows that still require the existing erasure writes. */
 export function pendingTargets(targets: Awaited<ReturnType<typeof discoverTargets>>, emails: readonly string[]) {
   const named = (row: { firstName: string; lastName: string; email: string }) =>
@@ -383,9 +393,7 @@ export function pendingTargets(targets: Awaited<ReturnType<typeof discoverTarget
     Registration: targets.registrations.filter((row) => !isRegistrationErased(row)).map((row) => row.id),
     ScholarshipApplication: targets.scholarships.filter((row) => !(named(row) && row.phone == null)).map((row) => row.id),
     VirtualRegistration: targets.virtuals.filter((row) => !named(row)).map((row) => row.id),
-    TicketOrder: targets.orders.filter((row) => !(row.purchaserFirstName === REDACTED_NAME &&
-      isAnonymizedEmail(row.purchaserEmail) && row.billingContactName === REDACTED_NAME &&
-      isAnonymizedEmail(row.billingEmail))).map((row) => row.id),
+    TicketOrder: targets.orders.filter((row) => hasPendingOrderErasure(row, emails)).map((row) => row.id),
     GroupSeat: targets.seats.filter((row) => row.inviteEmail != null && emailValueMatches(row.inviteEmail, emails) && !isAnonymizedEmail(row.inviteEmail)).map((row) => row.id),
     CfpSubmission: targets.cfps.filter((row) => !named(row)).map((row) => row.id),
     SpeakerComm: targets.comms.filter((row) => !(row.recipientName === REDACTED_NAME && isAnonymizedEmail(row.recipientEmail))).map((row) => row.id),

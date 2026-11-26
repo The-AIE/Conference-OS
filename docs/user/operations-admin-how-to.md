@@ -184,12 +184,14 @@ erased records are safe to process again. Verification also checks registration
 answers added after a registration was erased. Export, erasure, and watchdog
 audit receipts retain their operator identity and process evidence. Plaintext copies
 of the subject email in older receipts are replaced with the ledger’s keyed hash,
-including when an operator processes their own
-request.
+including addresses enclosed in quotes or braces or followed by an ellipsis,
+and when an operator processes their own request.
 
 Session signups are included when they match the verified account identity, even
 if the signup uses a different email. Order exports include billing details only
-when the billing email belongs to the requester. Erasure leaves another person's
+when the billing email belongs to the requester. Order erasure clears only the
+purchaser or billing fields whose email belongs to the requester; the other
+party's identity and billing details remain intact. Erasure leaves another person's
 group-seat invite email unchanged, even when the seat is under the requester's
 registration. Volunteer waiver evidence requires manual review; eligibility is
 checked again inside the write transaction before profiles or benefits change.
@@ -197,7 +199,9 @@ checked again inside the write transaction before profiles or benefits change.
 Group-seat exports include only seats whose invite email belongs to the
 requester. A shared registration does not include another person's invitation
 or claim token. If a registration transfers to another person before the
-erasure transaction, its directory profile remains unchanged. CFP submissions
+erasure transaction, its directory profile remains unchanged. If a CRM contact's
+email changes to another person's before the transaction, its enrichment remains
+unchanged. Parent ownership is rechecked before dependent records change. CFP submissions
 must still match the requester's email or verified account before their IDs
 can select dependent export records.
 

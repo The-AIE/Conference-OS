@@ -420,6 +420,15 @@ export async function writeHarvestedCoverage(
   const models = subjectModels(modelsOf(options));
   const bag = bagFromHarvest(harvest);
   addExtra(bag, extra);
+  // Contacts are discovered here, unlike the registration/CFP/volunteer parents
+  // rechecked by the erasure orchestrator. Refresh before any parent is redacted.
+  if (bag.contact.size > 0) {
+    const spec = COVERAGE_MODELS.find((model) => model.delegate === 'crmContact')!;
+    const contacts = await readAll(requireDelegate(db, spec.delegate, false), spec, {
+      id: { in: [...bag.contact] },
+    });
+    bag.contact = new Set(contacts.filter((row) => rowMatches(spec, row, bag)).map((row) => row.id));
+  }
   let updated = 0;
   for (const spec of models) {
     const ids = harvest.idsByDelegate[spec.delegate] ?? [];

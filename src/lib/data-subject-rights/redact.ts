@@ -16,7 +16,8 @@ import { REDACTED_NAME } from './subject';
 
 const REDACTED_TEXT = '[redacted]';
 const ADDRESS_ATOM = /[A-Za-z0-9!#$%'*+\^_`{|}~.-]/;
-
+const DOMAIN_ATOM = /[A-Za-z0-9.-]/;
+const EMAIL_WRAPPER = /['`{}]/;
 /** Glue that would make a digit run part of a longer token. */
 const PHONE_GLUE = /[A-Za-z0-9!#$%'*+\^_`{|}~]/;
 const ID_ATOM = /[A-Za-z0-9_-]/;
@@ -54,8 +55,8 @@ function byLengthDesc(left: string, right: string): number {
   return right.length - left.length || (left < right ? -1 : left > right ? 1 : 0);
 }
 
-/** Whole-token ranges of `needle` (already lowercased) bounded by `atom`. */
-function tokenRanges(value: string, needle: string, atom: RegExp, terminalPeriod = false): Array<[number, number]> {
+/** Whole-token ranges of `needle` (already lowercased) bounded by `atom`, with email prose punctuation when requested. */
+function tokenRanges(value: string, needle: string, atom: RegExp, emailBoundary = false): Array<[number, number]> {
   const ranges: Array<[number, number]> = [];
   if (needle.length === 0 || needle.length > value.length) return ranges;
   const lower = value.toLowerCase();
@@ -85,11 +86,18 @@ function tokenRanges(value: string, needle: string, atom: RegExp, terminalPeriod
       }
       if (!found) break;
     }
-    const before = at === 0 ? undefined : value[at - 1];
+    let beforeAt = at - 1;
     const afterAt = at + needle.length;
-    const after = afterAt >= value.length ? undefined : value[afterAt];
-    const punctuation = terminalPeriod && after === '.' && isOutside(value[afterAt + 1], atom);
-    if (isOutside(before, atom) && (isOutside(after, atom) || punctuation)) {
+    let boundaryAfter = afterAt;
+    if (emailBoundary) {
+      // Quotes/braces wrap addresses in prose, but may also occur inside a
+      // different local part: not'ada@example.com must remain a different person.
+      while (beforeAt >= 0 && EMAIL_WRAPPER.test(value[beforeAt]!)) beforeAt -= 1;
+      // A run of final dots is punctuation only if no domain continuation follows.
+      while (value[boundaryAfter] === '.') boundaryAfter += 1;
+    }
+    if (isOutside(value[beforeAt], atom) &&
+        isOutside(value[boundaryAfter], emailBoundary ? DOMAIN_ATOM : atom)) {
       ranges.push([at, afterAt]);
       from = afterAt;
     } else {

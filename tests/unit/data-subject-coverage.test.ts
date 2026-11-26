@@ -1143,6 +1143,9 @@ const OTHER_ADDRESSES = [
   'not-ada@example.com',
   'ada@example.com.evil',
   'xada@example.com',
+  "not'ada@example.com",
+  'not`ada@example.com',
+  'not{ada@example.com',
 ] as const;
 
 function scannedNote(note: string, id: string, actorId: string | null = null): Record<string, Row[]> {
@@ -1152,6 +1155,30 @@ function scannedNote(note: string, id: string, actorId: string | null = null): R
 }
 
 describe('scanned identifiers match only as whole tokens', () => {
+  it.each([
+    ["'", "'"], ['`', '`'], ['{', '}'], ['[', ']'], ['(', ')'], ['<', '>'],
+    ['"', '"'], ['', ','], ['', ';'], [' ', ' '], ['\t', '\n'],
+    ['', '.'], ['', '...'], ['(', '...)'], ["'", "...'"],
+  ])('redacts email bounded by %j and %j in JSON leaves and legacy receipts', async (before, after) => {
+    const suffix = ' cc: not-ada@example.com and ada@example.com.evil';
+    const note = `Contact ${before}${ADA}${after}${suffix}`;
+    const { db, tables } = dbFor({
+      domainEvent: [{ id: 'event', actorId: ANCHOR.clerk, payload: { nested: [{ note }] } }],
+      auditLog: [{ id: 'legacy', action: 'data_subject.export', actorId: 'operator', diff: { nested: [{ note }] } }],
+    });
+    await eraseSubjectCoverage(db, CTX);
+    expect.soft(tables.get('domainEvent')?.[0]?.payload).toEqual({
+      nested: [{ note: `Contact ${before}${anonymizeEmail(ADA)}${after}${suffix}` }],
+    });
+    expect.soft(tables.get('auditLog')?.[0]).toEqual({
+      id: 'legacy', action: 'data_subject.export', actorId: 'operator',
+      diff: { nested: [{ note: `Contact ${before}${subjectLedgerKey(ADA)}${after}${suffix}` }] },
+    });
+    const pending = await harvestSubjectCoverage(db, CTX, { pendingOnly: true });
+    expect(pending.idsByDelegate.domainEvent ?? []).toEqual([]);
+    expect(pending.idsByDelegate.auditLog ?? []).toEqual([]);
+  });
+
   it('does not export or erase a row that only contains a different address', async () => {
     for (const mailbox of OTHER_ADDRESSES) {
       const slug = mailbox.replace(/[^a-z]+/g, '_');

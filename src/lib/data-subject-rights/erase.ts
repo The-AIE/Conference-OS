@@ -22,7 +22,7 @@ import {
   writeErasureGroups,
 } from './subject';
 import {
-  discoverTargets, pendingTargets,
+  discoverTargets, pendingTargets, hasPendingOrderErasure,
   idsThen,
   subjectVolunteerOwnership,
   type VolunteerProfileRow,
@@ -144,6 +144,7 @@ export async function eraseDataSubject(
         let ticketOrdersUpdated = 0;
         let groupSeatsUpdated = 0;
         let cfpSubmissionsUpdated = 0;
+        let retainedCfpIds: string[] = [];
         let speakerCommsUpdated = 0;
         let volunteerProfilesUpdated = 0;
         let volunteerBenefitGrantsUpdated = 0;
@@ -231,32 +232,26 @@ export async function eraseDataSubject(
               emailValueMatches(row.purchaserEmail, emails) ||
               emailValueMatches(row.billingEmail, emails),
           );
-          const liveOrders = orders.filter((order) => {
-            const purchaserDone =
-              order.purchaserFirstName === REDACTED_NAME &&
-              isAnonymizedEmail(order.purchaserEmail);
-            const billingDone =
-              order.billingContactName === REDACTED_NAME &&
-              isAnonymizedEmail(order.billingEmail);
-            return !(purchaserDone && billingDone);
-          });
+          const liveOrders = orders.filter((order) => hasPendingOrderErasure(order, emails));
           ticketOrdersUpdated += await writeErasureGroups(
             (args) => tx.ticketOrder.updateMany(args),
             groupByErasurePayload(liveOrders, (order) => ({
-              purchaserFirstName: REDACTED_NAME,
-              purchaserLastName: REDACTED_NAME,
-              purchaserEmail: isAnonymizedEmail(order.purchaserEmail)
-                ? order.purchaserEmail
-                : anonymizeEmail(order.purchaserEmail),
-              billingCompany: order.billingCompany
-                ? REDACTED_NAME
-                : order.billingCompany,
-              billingContactName: REDACTED_NAME,
-              billingEmail: isAnonymizedEmail(order.billingEmail)
-                ? order.billingEmail
-                : anonymizeEmail(order.billingEmail),
-              billingAddress: '[redacted]',
-              taxId: null,
+              ...(emailValueMatches(order.purchaserEmail, emails) ? {
+                purchaserFirstName: REDACTED_NAME,
+                purchaserLastName: REDACTED_NAME,
+                purchaserEmail: isAnonymizedEmail(order.purchaserEmail)
+                  ? order.purchaserEmail
+                  : anonymizeEmail(order.purchaserEmail),
+              } : {}),
+              ...(emailValueMatches(order.billingEmail, emails) ? {
+                billingCompany: order.billingCompany ? REDACTED_NAME : order.billingCompany,
+                billingContactName: REDACTED_NAME,
+                billingEmail: isAnonymizedEmail(order.billingEmail)
+                  ? order.billingEmail
+                  : anonymizeEmail(order.billingEmail),
+                billingAddress: '[redacted]',
+                taxId: null,
+              } : {}),
             }))
           );
           const seats = await idsThen(
@@ -279,6 +274,7 @@ export async function eraseDataSubject(
             (args) => tx.cfpSubmission.findMany({ where: args.where }),
             (row) => emailValueMatches(row.email, emails) || ownedClerk(row.clerkUserId, clerkIds),
           );
+          retainedCfpIds = cfps.map((row) => row.id);
           const liveCfps = cfps.filter(
             (row) =>
               !(
@@ -365,7 +361,11 @@ export async function eraseDataSubject(
         // Use parents rechecked by id in this transaction, before erasure clears their identifiers.
         const coverageUpdated = await writeHarvestedCoverage(tx, {
           ...harvest,
-          anchors: { ...harvest.anchors, registration: retainedRegistrationIds },
+          anchors: {
+            ...harvest.anchors,
+            registration: retainedRegistrationIds,
+            cfp: retainedCfpIds, volunteer: [...ownedProfileIds],
+          },
         }, {
           clerkIds: fixedClerkIds,
           phones: input.subjectPhone ? [input.subjectPhone] : [],
