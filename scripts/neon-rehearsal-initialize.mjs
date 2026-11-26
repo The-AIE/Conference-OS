@@ -367,7 +367,7 @@ export function assertChildDatabaseIdentity(databaseUrl, manifest) {
     throw new Error("database name is not neondb");
   }
   rehearsalLedgerSchema(databaseUrl);
-  sealChildDatabaseUrl(databaseUrl);
+  sealChildDatabaseUrls(databaseUrl);
 }
 
 /**
@@ -397,14 +397,18 @@ function rehearsalLedgerSchema(databaseUrl) {
 }
 
 /**
- * The pinned Prisma 7.10.1 postgres adapter rewrites `sslmode=require` and
- * `prefer` to `no-verify`. Quaint's default `sslaccept` is
- * `accept_invalid_certs`. Both clients therefore receive `verify-full` and
- * `sslaccept=strict`. Authority bytes and non-TLS query pairs stay as given.
+ * Schema engine d1b3f377 (Prisma 7.10.1) honors only `disable`, `prefer`,
+ * and `require`. `verify-full` stays at Quaint's default `Prefer`, which
+ * continues without TLS when the server declines it. `sslaccept=strict` is
+ * the switch that rejects invalid certificates. `pg` does not read
+ * `sslaccept`; without `uselibpqcompat`, `verify-full` is its certificate
+ * and hostname check, and `require` is not that contract. The two clients
+ * therefore get different query strings. Authority bytes and non-TLS query
+ * pairs stay as given.
  * @param {string} databaseUrl
- * @returns {string}
+ * @returns {{ prisma: string, pg: string }}
  */
-function sealChildDatabaseUrl(databaseUrl) {
+function sealChildDatabaseUrls(databaseUrl) {
   const original = String(databaseUrl);
   let parsed;
   try {
@@ -446,9 +450,10 @@ function sealChildDatabaseUrl(databaseUrl) {
     if (TLS_QUERY_KEYS.has(key.toLowerCase())) continue;
     kept.push(part);
   }
-  kept.push("sslmode=verify-full");
-  kept.push("sslaccept=strict");
-  return `${base}?${kept.join("&")}`;
+  return {
+    prisma: `${base}?${[...kept, "sslmode=require", "sslaccept=strict"].join("&")}`,
+    pg: `${base}?${[...kept, "sslmode=verify-full"].join("&")}`,
+  };
 }
 
 /**
@@ -924,7 +929,7 @@ export async function readPrismaMigrationLedger(databaseUrl, cwd) {
     throw new Error("trusted checkout cwd is required");
   }
   const absolute = resolve(root);
-  const sealedUrl = sealChildDatabaseUrl(databaseUrl);
+  const sealedUrl = sealChildDatabaseUrls(databaseUrl).pg;
   const sql = ledgerSelect(rehearsalLedgerSchema(sealedUrl));
   const require = createRequire(join(absolute, "package.json"));
   const pg = require("pg");
@@ -989,7 +994,7 @@ export async function initializeRehearsalChild(options) {
       endpoint: /** @type {{ id: string, host: string }} */ (manifest.endpoint),
       projectId: String(manifest.projectId),
     });
-    const sealedUrl = sealChildDatabaseUrl(databaseUrl);
+    const sealed = sealChildDatabaseUrls(databaseUrl);
     steps.push("identity");
 
     // Before any reset, ledger, or drift callback. Injected executors share
@@ -1000,7 +1005,7 @@ export async function initializeRehearsalChild(options) {
       readInstalledPrismaVersion(checkout);
     }
     const invocation = buildPrismaResetInvocation({
-      databaseUrl: sealedUrl,
+      databaseUrl: sealed.prisma,
       env: options.env,
       cwd: checkout,
       prismaBin: options.prismaBin,
@@ -1008,7 +1013,7 @@ export async function initializeRehearsalChild(options) {
     steps.push("reset");
     const resetResult = options.runReset
       ? await options.runReset(invocation)
-      : await runDefaultReset(invocation, sealedUrl);
+      : await runDefaultReset(invocation, sealed.prisma);
     if (!resetResult || resetResult.ok !== true) {
       throw new Error("prisma migrate reset failed");
     }
@@ -1016,13 +1021,13 @@ export async function initializeRehearsalChild(options) {
     steps.push("ledger");
     const rows = options.readLedger
       ? await options.readLedger()
-      : await readPrismaMigrationLedger(sealedUrl, checkout);
+      : await readPrismaMigrationLedger(databaseUrl, checkout);
     assertBidirectionalMigrationLedger(rows, trusted);
 
     steps.push("drift");
     const drift = options.runDrift
       ? await options.runDrift()
-      : await runDefaultDrift(checkout, invocation.env, sealedUrl);
+      : await runDefaultDrift(checkout, invocation.env, sealed.prisma);
     if (!drift || drift.ok !== true || drift.empty !== true) {
       throw new Error("schema drift is not empty");
     }

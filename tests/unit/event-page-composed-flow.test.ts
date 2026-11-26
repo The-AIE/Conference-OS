@@ -11,6 +11,9 @@
  * real one, its data edges are stubbed, and assertions read the markup.
  */
 
+import { mkdtempSync, writeFileSync } from 'node:fs';
+import { tmpdir } from 'node:os';
+import { join } from 'node:path';
 import { createElement } from 'react';
 import type { ReactNode } from 'react';
 import { renderToStaticMarkup } from 'react-dom/server';
@@ -175,6 +178,12 @@ const COMPOSED_HERO = 'data-mock="ComposedHero"';
 const COMPOSED_NEWS = 'data-mock="ComposedNews"';
 const STANDARD = 'data-mock="EventLandingSections"';
 
+/** Unset SITE_CHROME_CONFIG. A hardcoded copy of these fields still matches. */
+const NEUTRAL_CHROME_FIELDS = {
+  marqueeTile: 'standard' as const,
+  orgMarks: {},
+};
+
 function parseJsonLd(html: string): Array<Record<string, unknown>> {
   return [...html.matchAll(/<script type="application\/ld\+json"[^>]*>([\s\S]*?)<\/script>/g)].map(
     (match) => JSON.parse(match[1] ?? '{}') as Record<string, unknown>,
@@ -229,6 +238,7 @@ describe('featured event page composition (#1973)', () => {
       featuredEventCta: null,
       onFeaturedEventPage: true,
       attendeeOrganizations: [],
+      ...NEUTRAL_CHROME_FIELDS,
     });
     expect(html).toContain('data-mock="EventWrapper"');
     expect(html).toContain('data-mock="PhaseBridge"');
@@ -269,7 +279,38 @@ describe('featured event page composition (#1973)', () => {
           kind: 'company',
         },
       ],
+      ...NEUTRAL_CHROME_FIELDS,
     });
+  });
+
+  it('forwards the install chrome tile and marks, not a hardcoded neutral copy', async () => {
+    const dir = mkdtempSync(join(tmpdir(), 'event-chrome-'));
+    const path = join(dir, 'chrome.json');
+    writeFileSync(
+      path,
+      JSON.stringify({
+        presentation: 'compact',
+        marquee: { tile: 'compact', preferPlaceMarks: false },
+        marks: { 'example.com': 'symbol' },
+      }),
+    );
+    const previous = process.env.SITE_CHROME_CONFIG;
+    process.env.SITE_CHROME_CONFIG = path;
+    try {
+      const state = campaignState();
+      loadHomepageCampaignState.mockResolvedValue(state);
+      await render();
+      expect(buildHomeRenderContext).toHaveBeenCalledWith(state, {
+        featuredEventCta: null,
+        onFeaturedEventPage: true,
+        attendeeOrganizations: [],
+        marqueeTile: 'compact',
+        orgMarks: { 'example.com': 'symbol' },
+      });
+    } finally {
+      if (previous === undefined) delete process.env.SITE_CHROME_CONFIG;
+      else process.env.SITE_CHROME_CONFIG = previous;
+    }
   });
 
   it('hands the composed hero the external ticket URL, never this page (#1973 r2)', async () => {
@@ -284,6 +325,7 @@ describe('featured event page composition (#1973)', () => {
       featuredEventCta: { href: 'https://tickets.example/helios', external: true },
       onFeaturedEventPage: true,
       attendeeOrganizations: [],
+      ...NEUTRAL_CHROME_FIELDS,
     });
   });
 
@@ -311,6 +353,7 @@ describe('featured event page composition (#1973)', () => {
       featuredEventCta: { href: '/events/helios-2027/register', external: false },
       onFeaturedEventPage: true,
       attendeeOrganizations: [],
+      ...NEUTRAL_CHROME_FIELDS,
     });
   });
 
@@ -335,6 +378,7 @@ describe('featured event page composition (#1973)', () => {
       },
       onFeaturedEventPage: true,
       attendeeOrganizations: [],
+      ...NEUTRAL_CHROME_FIELDS,
     });
   });
 
