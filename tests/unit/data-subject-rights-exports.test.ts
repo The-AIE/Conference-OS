@@ -212,16 +212,32 @@ describe('data-subject-rights public exports', () => {
 });
 
 const SPLIT_DIR = path.resolve('src/lib/data-subject-rights');
-const SPLIT_MODULES = ['erase.ts', 'export.ts', 'index.ts', 'subject.ts', 'volunteers.ts'] as const;
+const SPLIT_MODULES = [
+  'alias.ts',
+  'coverage-models.ts',
+  'coverage.ts',
+  'erase.ts',
+  'export.ts',
+  'index.ts',
+  'inventory.ts',
+  'redact.ts',
+  'subject.ts',
+  'volunteers.ts',
+] as const;
 const MODULE_LINE_CAP = 500;
 
 /** Sibling a file may name. index is the barrel; erase and export stay apart. */
 const ALLOWED_SIBLINGS: Record<(typeof SPLIT_MODULES)[number], ReadonlySet<string>> = {
-  'subject.ts': new Set(),
-  'volunteers.ts': new Set(['subject.ts']),
-  'export.ts': new Set(['subject.ts', 'volunteers.ts']),
-  'erase.ts': new Set(['subject.ts', 'volunteers.ts']),
+  'alias.ts': new Set(),
+  'coverage-models.ts': new Set(['inventory.ts']),
+  'coverage.ts': new Set(['alias.ts', 'coverage-models.ts', 'inventory.ts', 'redact.ts']),
+  'redact.ts': new Set(['alias.ts', 'coverage-models.ts', 'subject.ts']),
+  'erase.ts': new Set(['alias.ts', 'coverage.ts', 'subject.ts', 'volunteers.ts']),
+  'export.ts': new Set(['alias.ts', 'coverage.ts', 'subject.ts', 'volunteers.ts']),
   'index.ts': new Set(['subject.ts', 'volunteers.ts', 'export.ts', 'erase.ts']),
+  'inventory.ts': new Set(),
+  'subject.ts': new Set(['alias.ts']),
+  'volunteers.ts': new Set(['subject.ts']),
 };
 
 function moduleLineCount(text: string, fileName: string): number {

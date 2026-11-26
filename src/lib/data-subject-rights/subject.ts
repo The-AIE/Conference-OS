@@ -3,9 +3,29 @@
  * SPDX-License-Identifier: AGPL-3.0-or-later
  */
 
-import { createHash } from 'node:crypto';
 import { Prisma } from '@prisma/client';
 import type { PrismaClient } from '@prisma/client';
+
+import {
+  anonymizeEmail,
+  isAnonymizedEmail,
+  normalizeSubjectEmail,
+  subjectEmailLookupValues,
+  volunteerErasedAlias,
+} from './alias';
+
+export {
+  anonymizeEmail,
+  isAnonymizedEmail,
+  isValidSubjectEmail,
+  legacyAnonymizeEmail,
+  legacyErasureHash,
+  normalizeSubjectEmail,
+  parseErasedAlias,
+  subjectEmailLookupValues,
+  subjectErasureHash,
+  volunteerErasedAlias,
+} from './alias';
 
 export const REDACTED_NAME = 'Redacted';
 
@@ -18,8 +38,6 @@ export const REDACTED_VOLUNTEER_GRANT_TEXT = '[redacted]';
  */
 export const VOLUNTEER_WAIVER_ERASURE_MANUAL_REVIEW_ERROR =
   'Volunteer waiver acceptance requires manual review before erasure';
-
-const ERASED_EMAIL_DOMAIN = 'erased.invalid';
 
 /** Same attempt budget as `withSerializableRetry` (one try plus two retries). */
 const ERASE_SERIALIZABLE_ATTEMPTS = 3;
@@ -93,36 +111,16 @@ export const ERASE_DATA_SUBJECT_TX_TIMEOUT_MS = 30_000;
 
 export const ERASE_DATA_SUBJECT_TX_MAX_WAIT_MS = 10_000;
 
-export function normalizeSubjectEmail(email: string): string {
-  return email.trim().toLowerCase();
-}
-
-export function isValidSubjectEmail(email: string): boolean {
-  const normalized = normalizeSubjectEmail(email);
-  // Practical DSAR gate — not a full RFC parser.
-  return /^[^\s@]+@[^\s@]+\.[^\s@]+$/.test(normalized);
-}
-
-/** Non-reversible anonymized mailbox for an erased subject. */
-export function anonymizeEmail(email: string): string {
-  const normalized = normalizeSubjectEmail(email);
-  const digest = createHash('sha256').update(normalized).digest('hex').slice(0, 12);
-  return `erased+${digest}@${ERASED_EMAIL_DOMAIN}`;
-}
-
-export function isAnonymizedEmail(email: string): boolean {
-  const normalized = normalizeSubjectEmail(email);
-  return (
-    normalized.startsWith('erased+') &&
-    normalized.endsWith(`@${ERASED_EMAIL_DOMAIN}`)
-  );
-}
-
 export type RegistrationPiiSnapshot = {
   firstName: string;
   lastName: string;
   email: string;
   phone: string | null;
+  organization: string | null;
+  jobTitle: string | null;
+  xHandle: string | null;
+  linkedinUrl: string | null;
+  avatarUrl: string | null;
   emailVerifyTokenHash: string | null;
   phoneVerifyCodeHash: string | null;
   transferTokenHash?: string | null;
@@ -134,10 +132,15 @@ export function isRegistrationErased(reg: RegistrationPiiSnapshot): boolean {
     reg.firstName === REDACTED_NAME &&
     reg.lastName === REDACTED_NAME &&
     isAnonymizedEmail(reg.email) &&
-    reg.phone == null &&
-    reg.emailVerifyTokenHash == null &&
-    reg.phoneVerifyCodeHash == null &&
-    (reg.transferTokenHash == null || reg.transferTokenHash === undefined)
+    reg.phone === null &&
+    reg.organization === null &&
+    reg.jobTitle === null &&
+    reg.xHandle === null &&
+    reg.linkedinUrl === null &&
+    reg.avatarUrl === null &&
+    reg.emailVerifyTokenHash === null &&
+    reg.phoneVerifyCodeHash === null &&
+    (reg.transferTokenHash === null || reg.transferTokenHash === undefined)
   );
 }
 
@@ -156,6 +159,11 @@ export function registrationErasureUpdate(
     lastName: REDACTED_NAME,
     email,
     phone: null,
+    organization: null,
+    jobTitle: null,
+    xHandle: null,
+    linkedinUrl: null,
+    avatarUrl: null,
     emailVerifyTokenHash: null,
     emailVerifyExpiresAt: null,
     phoneVerifyCodeHash: null,
@@ -163,13 +171,6 @@ export function registrationErasureUpdate(
     transferTokenHash: null,
     transferTokenExpiresAt: null,
   };
-}
-
-/** Emails to match when looking up a subject (original + deterministic erased). */
-export function subjectEmailLookupValues(subjectEmail: string): string[] {
-  const email = normalizeSubjectEmail(subjectEmail);
-  const erased = anonymizeEmail(email);
-  return email === erased ? [email] : [email, erased];
 }
 
 export type VolunteerProfilePiiSnapshot = {
@@ -216,52 +217,6 @@ export function isVolunteerGrantTextRedacted(grant: {
     grant.labelSnapshot === REDACTED_VOLUNTEER_GRANT_TEXT &&
     grant.conditionsSnapshot === REDACTED_VOLUNTEER_GRANT_TEXT
   );
-}
-
-const VOLUNTEER_ALIAS_SUFFIX_LENGTH = 16;
-
-const LEGACY_ERASED_ALIAS = /^erased\+([0-9a-f]{12})@erased\.invalid$/;
-
-const DERIVED_ERASED_ALIAS =
-  /^erased\+([0-9a-f]{12})\.([0-9a-f]{16})@erased\.invalid$/;
-
-/**
- * The 12-hex subject prefix embedded in `anonymizeEmail`. Reading it back
- * from that function keeps the volunteer alias on the same digest.
- */
-function subjectErasureHash(email: string): string {
-  const canonical = anonymizeEmail(email);
-  const match = LEGACY_ERASED_ALIAS.exec(canonical);
-  if (!match?.[1]) {
-    throw new Error('anonymizeEmail did not return the canonical erased mailbox');
-  }
-  return match[1];
-}
-
-function parseErasedAlias(
-  email: string
-): { kind: 'legacy' | 'derived'; hash: string } | null {
-  const normalized = normalizeSubjectEmail(email);
-  const derived = DERIVED_ERASED_ALIAS.exec(normalized);
-  if (derived?.[1]) return { kind: 'derived', hash: derived[1] };
-  const legacy = LEGACY_ERASED_ALIAS.exec(normalized);
-  if (legacy?.[1]) return { kind: 'legacy', hash: legacy[1] };
-  return null;
-}
-
-/**
- * Volunteer-only erased mailbox. The subject prefix matches the canonical
- * `anonymizeEmail` digest; the suffix is a hash of this profile id so two
- * profiles for one person at one event do not share `(eventId, emailNormalized)`.
- * `anonymizeEmail` itself is unchanged.
- */
-export function volunteerErasedAlias(subjectEmail: string, profileId: string): string {
-  const hash = subjectErasureHash(subjectEmail);
-  const suffix = createHash('sha256')
-    .update(`volunteer-profile:${profileId}`)
-    .digest('hex')
-    .slice(0, VOLUNTEER_ALIAS_SUFFIX_LENGTH);
-  return `erased+${hash}.${suffix}@${ERASED_EMAIL_DOMAIN}`;
 }
 
 /**
@@ -312,6 +267,7 @@ export type EraseDataSubjectResult = {
   speakerCommsUpdated: number;
   volunteerProfilesUpdated: number;
   volunteerBenefitGrantsUpdated: number;
+  coverageUpdated: number;
   anonymizedEmail: string;
 };
 
@@ -455,7 +411,5 @@ export {
   findSubjectRegistrations,
   groupByErasurePayload,
   isSerializationConflict,
-  parseErasedAlias,
-  subjectErasureHash,
   writeErasureGroups,
 };

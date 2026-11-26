@@ -106,6 +106,25 @@ describe('bootstrap production key validation', () => {
     expectStatus(output, 'STRIPE_SECRET_KEY', '✗ INVALID');
   });
 
+  it('rejects a short data-subject erasure key and accepts a 32-byte or 64-hex key', () => {
+    const short = runDoctor([], { DATA_SUBJECT_ERASURE_KEY: 'abc' });
+    expectStatus(short, 'DATA_SUBJECT_ERASURE_KEY', '✗ INVALID');
+    expect(short).toContain('shorter than 32 bytes');
+
+    const paddedShort = runDoctor([], { DATA_SUBJECT_ERASURE_KEY: '  abc  ' });
+    expectStatus(paddedShort, 'DATA_SUBJECT_ERASURE_KEY', '✗ INVALID');
+
+    const unset = runDoctor([], {});
+    expectStatus(unset, 'DATA_SUBJECT_ERASURE_KEY', '○ unset');
+
+    const hex = 'ab'.repeat(32);
+    const hexOut = runDoctor([], { DATA_SUBJECT_ERASURE_KEY: `  ${hex}  ` });
+    expectStatus(hexOut, 'DATA_SUBJECT_ERASURE_KEY', '✓');
+
+    const bytes = runDoctor([], { DATA_SUBJECT_ERASURE_KEY: 'k'.repeat(32) });
+    expectStatus(bytes, 'DATA_SUBJECT_ERASURE_KEY', '✓');
+  });
+
   it('preserves test-key acceptance outside production', () => {
     const output = runDoctor(['--staging'], {
       NEXT_PUBLIC_CLERK_PUBLISHABLE_KEY: 'pk_test_unit_value',

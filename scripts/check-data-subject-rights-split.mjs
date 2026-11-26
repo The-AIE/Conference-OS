@@ -8,12 +8,16 @@
 /**
  * Verbatim-split check for src/lib/data-subject-rights (#368, R1).
  *
- * The "before" text is always `git show <merge-base with origin/main>:src/lib/data-subject-rights.ts`.
- * It is never the working tree. Every top-level function, const, class, type,
- * and interface is compared by name. Text must match after normalizing line
- * endings and trailing whitespace only. A missing, extra, duplicate, or
- * changed declaration fails. A parse error, a git failure, an empty before
- * file, or an unreadable after directory fails. Those states are not a match.
+ * compareDeclarations still fails a changed, missing, extra, or duplicate
+ * declaration. A parse error, a git failure, an empty before file, or an
+ * unreadable after directory fails. Those states are not a match.
+ *
+ * The live tree is not byte-matched to the pre-split file. Erasure coverage
+ * (#409) changes those bodies, so a comparison with that blob is NOT OK.
+ * The fixture tests still prove a one-character body change is reported.
+ * The live test pins a sha256 of each module's parsed declarations and
+ * re-exports. A later body change fails that pin. The PII inventory test
+ * is the coverage gate.
  *
  * New import statements and `export { ... } from '...'` re-exports are allowed.
  * A local `export { Name }` is allowed only when Name is declared in that same

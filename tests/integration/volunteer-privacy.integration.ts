@@ -118,6 +118,14 @@ async function main(): Promise<void> {
     "non-loopback host",
   );
 
+  if (
+    typeof process.env.DATA_SUBJECT_ERASURE_KEY !== "string" ||
+    Buffer.byteLength(process.env.DATA_SUBJECT_ERASURE_KEY) < 32
+  ) {
+    // Harness secret. Production erasure throws when this variable is unset.
+    process.env.DATA_SUBJECT_ERASURE_KEY = "test-only-data-subject-erasure-key-0123456789"; // gitleaks:allow
+  }
+
   const { PrismaClient } = await import("../../src/generated/prisma/client");
   const { PrismaPg } = await import("@prisma/adapter-pg");
   const {
@@ -129,6 +137,7 @@ async function main(): Promise<void> {
     exportDataSubject,
     volunteerErasedAlias,
   } = await import("../../src/lib/data-subject-rights");
+  const { subjectLedgerKey } = await import("../../src/lib/data-subject-rights/alias");
   const service = await import("../../src/lib/volunteer-program-service");
   console.log("proof client imported");
 
@@ -409,7 +418,7 @@ async function main(): Promise<void> {
     assert.equal(refusedAcceptance.waiverVersion.version, 3);
     assert.equal(refusedAcceptance.waiverVersion.text, catalogText);
     const failed = await proof.dataSubjectRequest.findFirstOrThrow({
-      where: { subjectEmail: adaEmail, type: "ERASURE" },
+      where: { subjectEmail: subjectLedgerKey(adaEmail), type: "ERASURE" },
       orderBy: { requestedAt: "desc" },
     });
     assert.equal(failed.status, "FAILED");
@@ -628,7 +637,7 @@ async function main(): Promise<void> {
     });
     assert.equal(rolledGrant.labelSnapshot, "Badge for Rollback Volunteer");
     const rolledRequest = await proof.dataSubjectRequest.findFirstOrThrow({
-      where: { subjectEmail: rollbackEmail, type: "ERASURE" },
+      where: { subjectEmail: subjectLedgerKey(rollbackEmail), type: "ERASURE" },
       orderBy: { requestedAt: "desc" },
     });
     assert.equal(rolledRequest.status, "FAILED");
@@ -1014,7 +1023,7 @@ async function main(): Promise<void> {
     });
     assert.equal(waivedGrant.labelSnapshot, "Volunteer shirt");
     const waivedRequest = await proof.dataSubjectRequest.findFirstOrThrow({
-      where: { subjectEmail: waiverEmail, type: "ERASURE" },
+      where: { subjectEmail: subjectLedgerKey(waiverEmail), type: "ERASURE" },
       orderBy: { requestedAt: "desc" },
     });
     assert.equal(waivedRequest.status, "FAILED");
