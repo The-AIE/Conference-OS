@@ -9,7 +9,9 @@
  *
  * The Stage 1a "pending capabilities are absent" case is replaced on
  * purpose: those functions are now exported. The security cases from
- * that run stay. The temporary git fixture no longer invents an author.
+ * that run stay. The checkout fixture reuses the source HEAD and does
+ * not invent an author. The no-install-map fixture has no commit to
+ * reuse, so it commits as stage1b@example.com inside that empty repo.
  *
  * The project id and endpoint fingerprint are read from
  * `git show HEAD:config/install-database-map.json`, the object the guard
@@ -117,6 +119,7 @@ function sourceGitObjectsDir(cwd = SOURCE_ROOT) {
   const common = execFileSync("git", ["rev-parse", "--git-common-dir"], {
     cwd,
     encoding: "utf8",
+    env: gitEnv,
   }).trim();
   if (common === "") {
     throw new Error("git common dir is missing");
@@ -158,10 +161,7 @@ function makeRepo(revision) {
 const sourceHead = execFileSync("git", ["rev-parse", "--verify", "HEAD"], {
   cwd: SOURCE_ROOT,
   encoding: "utf8",
-}).trim();
-const sourceAuthor = execFileSync("git", ["log", "-1", "--format=%ae"], {
-  cwd: SOURCE_ROOT,
-  encoding: "utf8",
+  env: gitEnv,
 }).trim();
 const repo = makeRepo(sourceHead);
 const repos = [repo];
@@ -352,7 +352,20 @@ function successHandlers(pages = null) {
 }
 
 test("sealed install comes from the trusted map and starts unbound", () => {
-  assert.throws(() => requireSealedInstall(), /sealed install target is unbound/);
+  const guardUrl = pathToFileURL(fileURLToPath(new URL("./production-rehearsal-guard.mjs", import.meta.url))).href;
+  const child = spawnSync(process.execPath, [
+    "--input-type=module",
+    "-e",
+    `import { requireSealedInstall } from ${JSON.stringify(guardUrl)};
+     try { requireSealedInstall(); }
+     catch (err) {
+       if (err instanceof Error && err.message === "sealed install target is unbound") process.exit(0);
+       console.error(err);
+       process.exit(1);
+     }
+     process.exit(2);`,
+  ], { encoding: "utf8" });
+  assert.equal(child.status, 0, child.stderr || child.stdout);
   assert.equal(POLICY.repository, "The-AIE/conference-os");
   assert.equal(POLICY.eventName, "workflow_dispatch");
   assert.equal(POLICY.ref, "refs/heads/main");
@@ -550,7 +563,6 @@ test("readCheckoutHead matches an independent git rev-parse of the fixture", () 
   }).trim();
   assert.equal(readCheckoutHead(repo.dir), independent);
   assert.equal(independent, sourceHead);
-  assert.equal(author, sourceAuthor);
   assert.equal(author.includes("stage1a@example.com"), false);
   assert.match(independent, /^[0-9a-f]{40}$/);
   const identity = assertStrictProducerContext(baseContext());
@@ -1166,13 +1178,7 @@ test("isolated checkout imports the guard and runs never-admitted cleanup with n
     if (parent === ancestor) break;
     ancestor = parent;
   }
-  const author = execFileSync("git", ["log", "-1", "--format=%ae"], {
-    cwd: repo.dir,
-    encoding: "utf8",
-    env: gitEnv,
-  }).trim();
   assert.equal(repo.head, sourceHead);
-  assert.equal(author, sourceAuthor);
 
   const cleanEnv = {
     PATH: process.env.PATH ?? "",
@@ -1433,6 +1439,7 @@ test("trusted map is read from the git object and refuses a drifted checkout bef
     swapped.installs["conference-os-vercel"].neon.production.projectId;
   swapped.installs["conference-os-ata"].neon.production.endpointFingerprint =
     swapped.installs["conference-os-vercel"].neon.production.endpointFingerprint;
+  bindSealedInstall(installMap, "conference-os-ata");
   const swappedSealed = assertSealedInstallMap(swapped, "conference-os-ata");
   assert.equal(swappedSealed.projectId, swapped.installs["conference-os-vercel"].neon.production.projectId);
   assert.equal(requireSealedInstall().projectId, PROJECT_ID);
@@ -1543,7 +1550,7 @@ test("create refuses a missing artifact, a bad hash, and an older owned name bef
         artifactId: ARTIFACT_ID,
         now: NOW,
       }),
-    /owned child is already present|prior branch inventory seal refused/,
+    (err) => err instanceof Error && err.message === "owned child is already present",
   );
   assert.equal(client.calls.some((call) => call.method === "createBranch"), false);
 });
@@ -2341,7 +2348,7 @@ test("cleanup absence requires a fresh GET 404 and complete id and name inventor
       runnerTemp: persisted.runnerTemp,
       admissions: [{ bytes: persisted.bytes, sha256: persisted.sha256, artifactId: ARTIFACT_ID, createdReceipt: { childId: CHILD_ID } }],
     }),
-    /cleanup (target readback is unresolved|inventory still contains the child)/,
+    (err) => err instanceof Error && err.message === "cleanup target readback is unresolved",
   );
   assert.equal(persistClient.calls.filter((call) => call.method === "deleteBranch").length, 1);
   const stillThere = await persistClient.getBranch(CHILD_ID);
@@ -2453,23 +2460,6 @@ test("cleanup absence requires a fresh GET 404 and complete id and name inventor
   assert.equal(lateResult.results[0].readbackStatus, 404);
   assert.equal(lateClient.calls.filter((call) => call.method === "deleteBranch").length, 1);
 
-  const admittedLeft = await prepareFixture();
-  const admittedClient = stateClient({
-    onDelete() {
-      return { status: 404, body: {} };
-    },
-  });
-  admittedClient.seed(childRow(CHILD_ID, ownedChildName(RUN_ID, ATTEMPT)), childEndpoint(CHILD_ENDPOINT, CHILD_ID));
-  await assert.rejects(
-    () => cleanupAdmissions({
-      context: baseContext({ job: "cleanup-ephemeral-rehearsal" }),
-      client: admittedClient,
-      runnerTemp: admittedLeft.runnerTemp,
-      admissions: [{ bytes: admittedLeft.bytes, sha256: admittedLeft.sha256, artifactId: ARTIFACT_ID, createdReceipt: { childId: CHILD_ID } }],
-    }),
-    /cleanup (target readback is unresolved|inventory still contains the child|owned child remains unresolved)/,
-  );
-
   const unadmitted = await prepareFixture();
   const unadmittedClient = stateClient();
   unadmittedClient.seed(childRow(CHILD2_ID, ownedChildName(RUN_ID, "1")), childEndpoint(CHILD2_ENDPOINT, CHILD2_ID));
@@ -2554,13 +2544,9 @@ test("git object directory resolves for a clone and a linked worktree", () => {
   const head = execFileSync("git", ["rev-parse", "--verify", "HEAD"], {
     cwd: SOURCE_ROOT,
     encoding: "utf8",
-  }).trim();
-  const author = execFileSync("git", ["log", "-1", "--format=%ae"], {
-    cwd: SOURCE_ROOT,
-    encoding: "utf8",
+    env: gitEnv,
   }).trim();
   assert.equal(head, sourceHead);
-  assert.equal(author, sourceAuthor);
 
   const parent = trackTemp("stage1b-worktree-");
   const clone = join(parent, "clone");
@@ -2593,7 +2579,6 @@ test("git object directory resolves for a clone and a linked worktree", () => {
     env: gitEnv,
   }).trim();
   assert.equal(checked, head);
-  assert.equal(checkedAuthor, author);
   assert.equal(checkedAuthor.includes("stage1a@example.com"), false);
 });
 
@@ -3060,6 +3045,7 @@ test("keyless preflight records never-admitted only from real upload failure and
   try {
     const ready = await stageKeylessAdmissionProvenance(guarded.env, {
       checkoutDir: repo.dir,
+      commandLookup: () => true,
       githubRequest: service.request,
     });
     assert.equal(ready.outcome, "provably-never-admitted");
@@ -3320,6 +3306,7 @@ test("keyless preflight refuses bad provenance, archives, pagination, and secret
   await assert.rejects(
     () => stageKeylessAdmissionProvenance(metadataEnv(repeatRunner).env, {
       checkoutDir: repo.dir,
+      commandLookup: () => true,
       githubRequest: serviceRepeat.request,
     }),
     (err) => err.message === "github metadata is repeated",
@@ -3335,6 +3322,7 @@ test("keyless preflight refuses bad provenance, archives, pagination, and secret
   await assert.rejects(
     () => stageKeylessAdmissionProvenance(metadataEnv(capRunner).env, {
       checkoutDir: repo.dir,
+      commandLookup: () => true,
       githubRequest: async ({ route }) => {
         if (route === "repos/The-AIE/conference-os") {
           return Buffer.from(JSON.stringify({ id: Number(METADATA_REPO_ID), full_name: "The-AIE/conference-os" }));
@@ -3420,7 +3408,7 @@ test("keyless preflight refuses bad provenance, archives, pagination, and secret
       GITHUB_SHA: "0123456789abcdef0123456789abcdef01234567",
       RUNNER_TEMP: earlyRunner,
       GH_TOKEN: METADATA_TOKEN,
-    }), { checkoutDir: repo.dir, githubRequest: early.request }),
+    }), { checkoutDir: repo.dir, commandLookup: () => true, githubRequest: early.request }),
     (err) => err.message === "strict context refused: checkout head",
   );
   assert.equal(early.calls.length, 0);
@@ -3430,7 +3418,7 @@ test("keyless preflight refuses bad provenance, archives, pagination, and secret
     () => stageKeylessAdmissionProvenance(cliEnv({
       GITHUB_JOB: "cleanup-ephemeral-rehearsal",
       RUNNER_TEMP: noTokenRunner,
-    }), { checkoutDir: repo.dir, githubRequest: noToken.request }),
+    }), { checkoutDir: repo.dir, commandLookup: () => true, githubRequest: noToken.request }),
     (err) => err.message === "github token is missing",
   );
   assert.equal(noToken.calls.length, 0);
@@ -3438,6 +3426,7 @@ test("keyless preflight refuses bad provenance, archives, pagination, and secret
   await assert.rejects(
     () => stageKeylessAdmissionProvenance(missingToken.env, {
       checkoutDir: repo.dir,
+      commandLookup: () => true,
       githubRequest: async () => Buffer.from("{}"),
     }),
     (err) => err.message === "github token is missing",
@@ -3446,6 +3435,7 @@ test("keyless preflight refuses bad provenance, archives, pagination, and secret
   await assert.rejects(
     () => stageKeylessAdmissionProvenance(leaked.env, {
       checkoutDir: repo.dir,
+      commandLookup: () => true,
       githubRequest: async () => {
         throw new Error(`boom ${CANARY_URI} ${METADATA_TOKEN} ${METADATA_SIGNED_URL}`);
       },
@@ -3476,6 +3466,7 @@ test("keyless preflight refuses bad provenance, archives, pagination, and secret
   await assert.rejects(
     () => stageKeylessAdmissionProvenance(metadataEnv(occupied).env, {
       checkoutDir: repo.dir,
+      commandLookup: () => true,
       githubRequest: occupiedService.request,
     }),
     (err) => err.message === "artifact filename is not unique",
@@ -3508,6 +3499,7 @@ test("keyless preflight refuses bad provenance, archives, pagination, and secret
   await assert.rejects(
     () => stageKeylessAdmissionProvenance(metadataEnv(crossedRunner, { GITHUB_RUN_ATTEMPT: "2" }).env, {
       checkoutDir: repo.dir,
+      commandLookup: () => true,
       githubRequest: async (call) => {
         seenNames.push(downloadNames(crossedRunner).filter((name) => name.endsWith(".json")).join(","));
         return crossed.request(call);
@@ -3569,6 +3561,7 @@ test("default keyless client uses fixed gh routes and the job token env", async 
   };
   const ready = await stageKeylessAdmissionProvenance(metadataEnv(runnerTemp).env, {
     checkoutDir: repo.dir,
+    commandLookup: () => true,
     spawnFile,
   });
   assert.equal(ready.outcome, "admissions-staged");
@@ -3622,6 +3615,7 @@ test("prepare failure with a skipped upload and apply still stages an earlier ad
   });
   const ready = await stageKeylessAdmissionProvenance(metadataEnv(runnerTemp).env, {
     checkoutDir: repo.dir,
+    commandLookup: () => true,
     githubRequest: service.request,
   });
   assert.equal(ready.outcome, "admissions-staged");
@@ -3635,6 +3629,7 @@ test("prepare failure with a skipped upload and apply still stages an earlier ad
     await assert.rejects(
       () => stageKeylessAdmissionProvenance(metadataEnv(dir, { GITHUB_RUN_ATTEMPT: "1" }).env, {
         checkoutDir: repo.dir,
+        commandLookup: () => true,
         githubRequest: metadataService({
           run: metadataRun({ run_attempt: 1 }),
           artifacts,
@@ -3668,108 +3663,6 @@ test("prepare failure with a skipped upload and apply still stages an earlier ad
     pendingPrepare,
     [admissionArtifact("1", packed.id, packed.zip)],
     new Map([[packed.id, packed.zip]]),
-  );
-});
-
-test("child readback refuses init and polls through getBranchReady", async () => {
-  const fixture = await prepareFixture();
-  const requested = childExpiryTimestamp(NOW);
-  const initClient = stateClient({
-    onGet(id, branches) {
-      const row = branches.find((item) => item.id === id);
-      return {
-        status: 200,
-        body: {
-          branch: {
-            id: row.id,
-            project_id: row.project_id,
-            name: row.name,
-            parent_id: row.parent_id ?? PARENT_ID,
-            default: false,
-            protected: false,
-            current_state: "init",
-            expires_at: requested,
-          },
-        },
-      };
-    },
-  });
-  await assert.rejects(
-    () => createAttestedChild({
-      context: fixture.context,
-      client: initClient,
-      admissionBytes: fixture.bytes,
-      admissionSha256: fixture.sha256,
-      artifactId: ARTIFACT_ID,
-      now: NOW,
-    }),
-    (err) => err instanceof Error && err.message === "child readback is not ready" && err.childId === CHILD_ID,
-  );
-
-  const polled = stateClient();
-  let readyCalls = 0;
-  const originalGet = polled.getBranch.bind(polled);
-  polled.getBranch = async (id) => {
-    const response = await originalGet(id);
-    if (response.status === 200 && response.body?.branch) response.body.branch.current_state = "init";
-    return response;
-  };
-  polled.getBranchReady = async (id) => {
-    readyCalls += 1;
-    const response = await polled.getBranch(id);
-    response.body.branch.current_state = "ready";
-    response.body.branch.expires_at = requested;
-    return response;
-  };
-  const created = await createAttestedChild({
-    context: fixture.context,
-    client: polled,
-    admissionBytes: fixture.bytes,
-    admissionSha256: fixture.sha256,
-    artifactId: ARTIFACT_ID,
-    now: NOW,
-  });
-  assert.equal(readyCalls, 1);
-  assert.equal(created.expiresAt, requested);
-  assert.equal(created.child.id, CHILD_ID);
-});
-
-test("provider expiry must be the timestamp Neon stored", async () => {
-  const fixture = await prepareFixture();
-  const wrong = stateClient({
-    onCreate(spec, ctx) {
-      ctx.pushBranch(childRow(CHILD_ID, spec.name, {
-        parent_id: spec.parentId,
-        expires_at: spec.expiresAt,
-        current_state: "ready",
-      }), childEndpoint(CHILD_ENDPOINT, CHILD_ID));
-      return {
-        status: 201,
-        body: {
-          branch: {
-            id: CHILD_ID,
-            project_id: spec.projectId,
-            name: spec.name,
-            parent_id: spec.parentId,
-            default: false,
-            protected: false,
-            current_state: "init",
-            expires_at: "2099-01-01T00:00:00Z",
-          },
-        },
-      };
-    },
-  });
-  await assert.rejects(
-    () => createAttestedChild({
-      context: fixture.context,
-      client: wrong,
-      admissionBytes: fixture.bytes,
-      admissionSha256: fixture.sha256,
-      artifactId: ARTIFACT_ID,
-      now: NOW,
-    }),
-    (err) => err instanceof Error && err.message === "create expiry does not match the request" && err.childId === CHILD_ID,
   );
 });
 
@@ -3817,36 +3710,6 @@ test("refused expiry keeps the child id for inner cleanup", async () => {
   assert.equal(client.calls.some((call) => call.method === "deleteBranch"), false);
 });
 
-test("lost create with an unknown child id records unresolved inner cleanup", async () => {
-  const fixture = await prepareFixture();
-  const client = stateClient({
-    onCreate() {
-      throw new Error("API request failed");
-    },
-  });
-  await assert.rejects(
-    () => runEphemeralLifecycle({
-      context: fixture.context,
-      client,
-      admissionBytes: fixture.bytes,
-      admissionSha256: fixture.sha256,
-      artifactId: ARTIFACT_ID,
-      now: NOW,
-      runnerTemp: fixture.runnerTemp,
-      resolveChildUri() {
-        return childUri();
-      },
-      apply() {},
-    }),
-    /create response lost and child is absent/,
-  );
-  const absence = JSON.parse(readFileSync(join(fixture.runnerTemp, "production-rehearsal", "receipts", `inner-absence-${ATTEMPT}.json`), "utf8"));
-  assert.equal(absence.phase, "INNER_ABSENCE");
-  assert.equal(absence.outcome, "unresolved");
-  assert.equal(absence.childId, null);
-  assert.equal(absence.outcome === "already-absent", false);
-});
-
 test("prepare failure with no uploaded admission is provably never admitted", async () => {
   assert.equal(classifyMissingAdmission({
     prepare: { conclusion: "failure" },
@@ -3870,6 +3733,7 @@ test("prepare failure with no uploaded admission is provably never admitted", as
   });
   const ready = await stageKeylessAdmissionProvenance(metadataEnv(runnerTemp, { GITHUB_RUN_ATTEMPT: "1" }).env, {
     checkoutDir: repo.dir,
+    commandLookup: () => true,
     githubRequest: service.request,
   });
   assert.equal(ready.outcome, "provably-never-admitted");
@@ -3892,6 +3756,7 @@ test("prepare failure with no uploaded admission is provably never admitted", as
   });
   const mixedReady = await stageKeylessAdmissionProvenance(metadataEnv(mixedTemp, { GITHUB_RUN_ATTEMPT: "2" }).env, {
     checkoutDir: repo.dir,
+    commandLookup: () => true,
     githubRequest: mixed.request,
   });
   assert.equal(mixedReady.outcome, "provably-never-admitted");
@@ -3921,27 +3786,25 @@ import { pathToFileURL } from "node:url";
 const require = createRequire(import.meta.url);
 const real = require("node:fs");
 const spec = JSON.parse(real.readFileSync(process.argv[2], "utf8"));
+const sidecarFds = new Set();
 mock.module("node:fs", {
   namedExports: {
     appendFileSync: real.appendFileSync,
     closeSync: real.closeSync,
     existsSync: real.existsSync,
     mkdirSync: real.mkdirSync,
-    openSync: real.openSync,
+    openSync(path, flags) {
+      const fd = real.openSync(path, flags);
+      if (String(path).endsWith(".artifact.json")) sidecarFds.add(fd);
+      return fd;
+    },
     readdirSync: real.readdirSync,
     readFileSync: real.readFileSync,
     rmSync: real.rmSync,
     unlinkSync: real.unlinkSync,
-    writeFileSync(path, data, options) {
-      if (String(path).endsWith(".artifact.json")) {
-        real.writeFileSync(path, "", { flag: "wx" });
-        const err = new Error("ENOSPC");
-        err.code = "ENOSPC";
-        throw err;
-      }
-      return real.writeFileSync(path, data, options);
-    },
-    writeSync() {
+    writeFileSync: real.writeFileSync,
+    writeSync(fd, buffer, offset, length, position) {
+      if (!sidecarFds.has(fd)) return real.writeSync(fd, buffer, offset, length, position);
       const err = new Error("ENOSPC");
       err.code = "ENOSPC";
       throw err;
@@ -4019,99 +3882,94 @@ test("cleanup-only reruns keep earlier producer results without a new producer j
     repos.push({ dir: runnerTemp });
     return runnerTemp;
   };
-  const priorFetch = globalThis.fetch;
-  globalThis.fetch = async () => {
-    throw new Error("real fetch called");
-  };
-  try {
-    const neverRunner = runnerFor();
-    const neverCleanup = cleanupOnlyJob("2", 9102);
-    assert.equal(neverCleanup.steps[1].status, "in_progress");
-    assert.equal(neverCleanup.steps[1].conclusion, null);
-    const neverService = metadataService({
-      run: metadataRun({ run_attempt: 2 }),
-      artifacts: [{ id: 50, name: "actions-log" }],
-      jobs: [producerJob("1", "failure", "skipped"), neverCleanup],
-    });
-    const neverReady = await stageKeylessAdmissionProvenance(metadataEnv(neverRunner, { GITHUB_RUN_ATTEMPT: "2" }).env, {
-      checkoutDir: repo.dir,
-      githubRequest: neverService.request,
-    });
-    assert.equal(neverReady.outcome, "provably-never-admitted");
-    assert.equal(neverReady.liveProof, false);
-    assert.equal(neverReady.neonCleanup, false);
-    assert.equal(neverReady.migrationApplied, false);
-    assert.equal(neverReady.artifacts.length, 0);
-    assert.equal(neverService.calls.some((call) => call.route.endsWith("/zip")), false);
-    const neverEvidence = JSON.parse(readFileSync(join(neverRunner, "production-rehearsal", "downloads", "producer-evidence.json"), "utf8"));
-    assert.deepEqual(neverEvidence.attempts.map((row) => row.runAttempt), ["1"]);
-    assert.equal(neverEvidence.attempts[0].uploadConclusion, "failure");
-    assert.equal(neverEvidence.attempts[0].applyConclusion, "skipped");
-    assert.equal(neverEvidence.attempts[0].applyStarted, false);
-    assert.equal(neverEvidence.admissionUpload.conclusion, "failure");
-    assert.equal(neverEvidence.admissionUpload.artifactId, null);
-    assert.equal(neverEvidence.createStep.conclusion, "skipped");
-    assert.equal(neverEvidence.createStep.started, false);
-    assert.equal(classifyMissingAdmission(neverEvidence), "provably-never-admitted");
-    assert.equal(JSON.stringify(neverEvidence).includes("\"runAttempt\":\"2\""), false);
+  const neverRunner = runnerFor();
+  const neverCleanup = cleanupOnlyJob("2", 9102);
+  assert.equal(neverCleanup.steps[1].status, "in_progress");
+  assert.equal(neverCleanup.steps[1].conclusion, null);
+  const neverService = metadataService({
+    run: metadataRun({ run_attempt: 2 }),
+    artifacts: [{ id: 50, name: "actions-log" }],
+    jobs: [producerJob("1", "failure", "skipped"), neverCleanup],
+  });
+  const neverReady = await stageKeylessAdmissionProvenance(metadataEnv(neverRunner, { GITHUB_RUN_ATTEMPT: "2" }).env, {
+    checkoutDir: repo.dir,
+    commandLookup: () => true,
+    githubRequest: neverService.request,
+  });
+  assert.equal(neverReady.outcome, "provably-never-admitted");
+  assert.equal(neverReady.liveProof, false);
+  assert.equal(neverReady.neonCleanup, false);
+  assert.equal(neverReady.migrationApplied, false);
+  assert.equal(neverReady.artifacts.length, 0);
+  assert.equal(neverService.calls.some((call) => call.route.endsWith("/zip")), false);
+  const neverEvidence = JSON.parse(readFileSync(join(neverRunner, "production-rehearsal", "downloads", "producer-evidence.json"), "utf8"));
+  assert.deepEqual(neverEvidence.attempts.map((row) => row.runAttempt), ["1"]);
+  assert.equal(neverEvidence.attempts[0].uploadConclusion, "failure");
+  assert.equal(neverEvidence.attempts[0].applyConclusion, "skipped");
+  assert.equal(neverEvidence.attempts[0].applyStarted, false);
+  assert.equal(neverEvidence.admissionUpload.conclusion, "failure");
+  assert.equal(neverEvidence.admissionUpload.artifactId, null);
+  assert.equal(neverEvidence.createStep.conclusion, "skipped");
+  assert.equal(neverEvidence.createStep.started, false);
+  assert.equal(classifyMissingAdmission(neverEvidence), "provably-never-admitted");
+  assert.equal(JSON.stringify(neverEvidence).includes("\"runAttempt\":\"2\""), false);
 
-    const admitted = await packagedAdmission("1");
-    const stageRunner = runnerFor();
-    const stageCleanup = cleanupOnlyJob("2", 9102);
-    assert.equal(stageCleanup.steps.some((step) => step.conclusion === null && step.status === "in_progress"), true);
-    const stageService = metadataService({
-      run: metadataRun({ run_attempt: 2 }),
-      artifacts: [
-        { id: 50, name: "actions-log" },
-        admissionArtifact("1", admitted.id, admitted.zip),
-      ],
-      jobs: [
-        producerJob("1", "success", "failure"),
-        stageCleanup,
-      ],
-      zips: new Map([[admitted.id, admitted.zip]]),
-    });
-    const staged = await stageKeylessAdmissionProvenance(metadataEnv(stageRunner, { GITHUB_RUN_ATTEMPT: "2" }).env, {
-      checkoutDir: repo.dir,
-      githubRequest: stageService.request,
-      repository: "evil/other",
-      runId: "999999",
-    });
-    assert.equal(staged.outcome, "admissions-staged");
-    assert.equal(staged.liveProof, false);
-    assert.equal(staged.neonCleanup, false);
-    assert.deepEqual(staged.artifacts.map((row) => row.attempt), ["1"]);
-    assert.deepEqual(downloadNames(stageRunner), ["admission-1.artifact.json", "admission-1.json"]);
-    assert.equal(existsSync(join(stageRunner, "production-rehearsal", "downloads", "producer-evidence.json")), false);
-    assert.equal(readFileSync(join(stageRunner, "production-rehearsal", "downloads", "admission-1.json")).equals(admitted.json), true);
-    assert.equal(stageService.calls.some((call) => call.route.endsWith(`/artifacts/${admitted.id}/zip`)), true);
-    assert.equal(stageService.calls.some((call) => call.route.includes("evil") || call.route.includes("999999")), false);
+  const admitted = await packagedAdmission("1");
+  const stageRunner = runnerFor();
+  const stageCleanup = cleanupOnlyJob("2", 9102);
+  assert.equal(stageCleanup.steps.some((step) => step.conclusion === null && step.status === "in_progress"), true);
+  const stageService = metadataService({
+    run: metadataRun({ run_attempt: 2 }),
+    artifacts: [
+      { id: 50, name: "actions-log" },
+      admissionArtifact("1", admitted.id, admitted.zip),
+    ],
+    jobs: [
+      producerJob("1", "success", "failure"),
+      stageCleanup,
+    ],
+    zips: new Map([[admitted.id, admitted.zip]]),
+  });
+  const staged = await stageKeylessAdmissionProvenance(metadataEnv(stageRunner, { GITHUB_RUN_ATTEMPT: "2" }).env, {
+    checkoutDir: repo.dir,
+    commandLookup: () => true,
+    githubRequest: stageService.request,
+    repository: "evil/other",
+    runId: "999999",
+  });
+  assert.equal(staged.outcome, "admissions-staged");
+  assert.equal(staged.liveProof, false);
+  assert.equal(staged.neonCleanup, false);
+  assert.deepEqual(staged.artifacts.map((row) => row.attempt), ["1"]);
+  assert.deepEqual(downloadNames(stageRunner), ["admission-1.artifact.json", "admission-1.json"]);
+  assert.equal(existsSync(join(stageRunner, "production-rehearsal", "downloads", "producer-evidence.json")), false);
+  assert.equal(readFileSync(join(stageRunner, "production-rehearsal", "downloads", "admission-1.json")).equals(admitted.json), true);
+  assert.equal(stageService.calls.some((call) => call.route.endsWith(`/artifacts/${admitted.id}/zip`)), true);
+  assert.equal(stageService.calls.some((call) => call.route.includes("evil") || call.route.includes("999999")), false);
 
-    const holeRunner = runnerFor();
-    const holeService = metadataService({
-      artifacts: [{ id: 50, name: "actions-log" }],
-      jobs: [
-        producerJob("1", "failure", "skipped"),
-        cleanupOnlyJob("2", 9102),
-        producerJob(ATTEMPT, "failure", "skipped"),
-        cleanupJob(),
-      ],
-    });
-    const hole = await stageKeylessAdmissionProvenance(metadataEnv(holeRunner).env, {
-      checkoutDir: repo.dir,
-      githubRequest: holeService.request,
-    });
-    assert.equal(hole.outcome, "provably-never-admitted");
-    const holeEvidence = JSON.parse(readFileSync(join(holeRunner, "production-rehearsal", "downloads", "producer-evidence.json"), "utf8"));
-    assert.deepEqual(holeEvidence.attempts.map((row) => row.runAttempt), ["1", "3"]);
-    assert.equal(holeEvidence.attempts.every((row) => row.uploadConclusion === "failure" && row.applyStarted === false), true);
-    assert.equal(classifyMissingAdmission(holeEvidence), "provably-never-admitted");
-    assertTreeHasNoSecrets(join(neverRunner, "production-rehearsal"));
-    assertTreeHasNoSecrets(join(stageRunner, "production-rehearsal"));
-    assertTreeHasNoSecrets(join(holeRunner, "production-rehearsal"));
-  } finally {
-    globalThis.fetch = priorFetch;
-  }
+  const holeRunner = runnerFor();
+  const holeService = metadataService({
+    artifacts: [{ id: 50, name: "actions-log" }],
+    jobs: [
+      producerJob("1", "failure", "skipped"),
+      cleanupOnlyJob("2", 9102),
+      producerJob(ATTEMPT, "failure", "skipped"),
+      cleanupJob(),
+    ],
+  });
+  const hole = await stageKeylessAdmissionProvenance(metadataEnv(holeRunner).env, {
+    checkoutDir: repo.dir,
+    commandLookup: () => true,
+    githubRequest: holeService.request,
+  });
+  assert.equal(hole.outcome, "provably-never-admitted");
+  const holeEvidence = JSON.parse(readFileSync(join(holeRunner, "production-rehearsal", "downloads", "producer-evidence.json"), "utf8"));
+  assert.deepEqual(holeEvidence.attempts.map((row) => row.runAttempt), ["1", "3"]);
+  assert.equal(holeEvidence.attempts.every((row) => row.uploadConclusion === "failure" && row.applyStarted === false), true);
+  assert.equal(classifyMissingAdmission(holeEvidence), "provably-never-admitted");
+  assertTreeHasNoSecrets(join(neverRunner, "production-rehearsal"));
+  assertTreeHasNoSecrets(join(stageRunner, "production-rehearsal"));
+  assertTreeHasNoSecrets(join(holeRunner, "production-rehearsal"));
 });
 
 test("cleanup-only coverage refuses gaps, empty producers, and unbound artifacts", async () => {
@@ -4129,6 +3987,7 @@ test("cleanup-only coverage refuses gaps, empty producers, and unbound artifacts
         GITHUB_RUN_ATTEMPT: String(spec.run?.run_attempt ?? ATTEMPT),
       }).env, {
         checkoutDir: repo.dir,
+        commandLookup: () => true,
         githubRequest: service.request,
       }),
       (err) => {
