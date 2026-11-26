@@ -132,7 +132,7 @@ describe('RETIRED is terminal (#992 service mutations)', () => {
     expect(mocks.eventSponsorUpdateMany).not.toHaveBeenCalled();
   });
 
-  it('updateBooth (block) refuses a RETIRED row before writing', async () => {
+  it('updateBooth (block) refuses a RETIRED row', async () => {
     mocks.findFirst.mockResolvedValue({ ...RETIRED });
     await expect(updateBooth('event_1', 'booth_89', { status: 'BLOCKED' })).rejects.toMatchObject(
       retiredFailure
@@ -141,7 +141,7 @@ describe('RETIRED is terminal (#992 service mutations)', () => {
     expect(mocks.update).not.toHaveBeenCalled();
   });
 
-  it('updateBooth (unblock) refuses a RETIRED row before writing', async () => {
+  it('updateBooth (unblock) refuses a RETIRED row', async () => {
     mocks.findFirst.mockResolvedValue({ ...RETIRED });
     await expect(updateBooth('event_1', 'booth_89', { status: 'AVAILABLE' })).rejects.toMatchObject(
       retiredFailure

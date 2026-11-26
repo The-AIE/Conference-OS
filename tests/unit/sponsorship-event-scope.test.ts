@@ -431,6 +431,71 @@ describe("sponsorship mutators reject another event's id (#411)", () => {
   });
 });
 
+describe("offer and asset ids are strings before they reach Prisma (#418)", () => {
+  function idOf(args: unknown): unknown {
+    return (args as { where?: { id?: unknown } } | undefined)?.where?.id;
+  }
+
+  // A Prisma operator object matches a row. Without a string check the same
+  // object is then used in deleteMany/updateMany, which matches every id.
+  function matchOperatorObject(_model: string, op: string, args: unknown): unknown {
+    const id = idOf(args);
+    if (id !== null && typeof id === "object" && (op === "findFirst" || op === "findFirstOrThrow")) {
+      return { id: "matched-by-operator" };
+    }
+    return null;
+  }
+
+  const filter = { not: "" } as unknown as string;
+
+  it("deleteOffer rejects a filter object before deleteMany", async () => {
+    setReadHandler(matchOperatorObject);
+    await expect(deleteOffer("event_a", filter)).rejects.toThrow(/required/i);
+    expect(writes).toEqual([]);
+  });
+
+  it("deleteAsset rejects a filter object before deleteMany", async () => {
+    setReadHandler(matchOperatorObject);
+    await expect(deleteAsset("event_a", filter)).rejects.toThrow(/required/i);
+    expect(writes).toEqual([]);
+  });
+
+  it("updateOffer rejects a filter object before updateMany", async () => {
+    setReadHandler(matchOperatorObject);
+    await expect(updateOffer("event_a", filter, { title: "Paper" })).rejects.toThrow(/required/i);
+    expect(writes).toEqual([]);
+  });
+
+  it.each([
+    ["deleteOffer", (id: string) => deleteOffer("event_a", id)],
+    ["deleteAsset", (id: string) => deleteAsset("event_a", id)],
+    ["updateOffer", (id: string) => updateOffer("event_a", id, { title: "Paper" })],
+  ] as const)("%s rejects an empty id before lookup", async (_name, run) => {
+    setReadHandler(() => {
+      throw new Error("lookup ran");
+    });
+    await expect(run("")).rejects.toThrow(/required/i);
+    expect(writes).toEqual([]);
+  });
+
+  it("deleteOffer still deletes one string id", async () => {
+    setReadHandler((model, _op, args) => {
+      if (model === "virtualBoothOffer" && idOf(args) === "offer_a") return { id: "offer_a" };
+      return null;
+    });
+    await expect(deleteOffer("event_a", "offer_a")).resolves.toMatchObject({ id: "offer_a" });
+    expect(writes).toEqual([
+      expect.objectContaining({
+        model: "virtualBoothOffer",
+        op: "deleteMany",
+        args: {
+          where: { id: "offer_a", booth: { eventSponsor: { eventId: "event_a" } } },
+        },
+      }),
+    ]);
+  });
+});
+
 describe("sponsorship export census (#411)", () => {
   const source = readFileSync("src/lib/services/sponsorship.ts", "utf8");
   const exported = [...source.matchAll(/export async function (\w+)/g)].map((match) => match[1]!);

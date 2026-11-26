@@ -123,6 +123,16 @@ function requireEventId(eventId: string): void {
 }
 
 /**
+ * A non-string id is a Prisma filter (`{ not: "" }` matches every row) and
+ * is rejected before any lookup or write. A blank id is not a record id.
+ */
+function requireRecordId(id: string, label: string): void {
+  if (typeof id !== "string" || id.length === 0) {
+    throw new Error(`${label} is required.`);
+  }
+}
+
+/**
  * Legacy catalog tiers (`eventId === null`, the original global seed) may be
  * attached to an event. A tier owned by a different event may not: maxSponsors
  * is counted per event, so attaching it would bypass the owning event's cap.
@@ -1064,6 +1074,7 @@ export async function updateOffer(
   input: Partial<z.infer<typeof offerInputSchema>>,
 ) {
   requireEventId(eventId);
+  requireRecordId(offerId, "Offer");
   const data = offerInputSchema.partial().parse(input);
   const existing = await prisma.virtualBoothOffer.findFirst({
     where: { id: offerId, booth: { eventSponsor: { eventId } } },
@@ -1082,6 +1093,7 @@ export async function updateOffer(
 
 export async function deleteOffer(eventId: string, offerId: string) {
   requireEventId(eventId);
+  requireRecordId(offerId, "Offer");
   const existing = await prisma.virtualBoothOffer.findFirst({
     where: { id: offerId, booth: { eventSponsor: { eventId } } },
     select: { id: true },
@@ -1113,6 +1125,7 @@ export async function addAsset(
 
 export async function deleteAsset(eventId: string, assetId: string) {
   requireEventId(eventId);
+  requireRecordId(assetId, "Asset");
   const existing = await prisma.virtualBoothAsset.findFirst({
     where: { id: assetId, booth: { eventSponsor: { eventId } } },
     select: { id: true },
