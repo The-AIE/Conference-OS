@@ -658,8 +658,9 @@ class Client {
       sawChildHost: url.includes(${JSON.stringify(ENDPOINT_HOST)}),
       ambientMatches: ambientDir !== "" && process.cwd() === ambientDir,
       sealedTls: /(?:^|[?&])sslmode=verify-full(?:&|$)/.test(url)
-        && /(?:^|[?&])sslaccept=strict(?:&|$)/.test(url)
-        && !/(?:^|[?&])sslmode=(?:require|no-verify|prefer|disable|allow)(?:&|$)/.test(url),
+        && !/(?:^|[?&])sslmode=(?:require|verify-ca|no-verify|prefer|disable|allow)(?:&|$)/.test(url)
+        && !/(?:^|[?&])sslaccept=/.test(url)
+        && !/(?:^|[?&])uselibpqcompat=/.test(url),
     });
   }
   async connect() {
@@ -1522,9 +1523,9 @@ test("ledger SQL names the schema Prisma reset and TLS is sealed for both client
       },
     });
     assert.equal(result.ok, true);
-    assert.match(prismaUrl, /(?:^|[?&])sslmode=verify-full(?:&|$)/);
+    assert.match(prismaUrl, /(?:^|[?&])sslmode=require(?:&|$)/);
     assert.match(prismaUrl, /(?:^|[?&])sslaccept=strict(?:&|$)/);
-    assert.doesNotMatch(prismaUrl, /(?:^|[?&])sslmode=require(?:&|$)/);
+    assert.doesNotMatch(prismaUrl, /(?:^|[?&])sslmode=verify-full(?:&|$)/);
     assert.match(prismaUrl, /(?:^|[?&])schema=rehearsal(?:&|$)/);
     assert.equal(prismaUrl.includes(PASSWORD), true);
     const seen = JSON.parse(readFileSync(pgSentinel, "utf8"));
@@ -1552,8 +1553,9 @@ test("ledger SQL names the schema Prisma reset and TLS is sealed for both client
         return { ok: true, empty: true };
       },
     });
-    assert.match(publicUrl, /sslmode=verify-full/);
-    assert.match(publicUrl, /sslaccept=strict/);
+    assert.match(publicUrl, /(?:^|[?&])sslmode=require(?:&|$)/);
+    assert.match(publicUrl, /(?:^|[?&])sslaccept=strict(?:&|$)/);
+    assert.doesNotMatch(publicUrl, /sslmode=verify-full/);
     const publicSeen = JSON.parse(readFileSync(publicSentinel, "utf8"));
     assert.match(publicSeen.queries[0], /FROM "public"\."_prisma_migrations"/);
   } finally {
