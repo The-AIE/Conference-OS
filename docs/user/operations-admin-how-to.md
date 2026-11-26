@@ -187,6 +187,13 @@ of the subject email in older receipts are replaced with the ledger’s keyed ha
 including when an operator processes their own
 request.
 
+Session signups are included when they match the verified account identity, even
+if the signup uses a different email. Order exports include billing details only
+when the billing email belongs to the requester. Erasure leaves another person's
+group-seat invite email unchanged, even when the seat is under the requester's
+registration. Volunteer waiver evidence requires manual review; eligibility is
+checked again inside the write transaction before profiles or benefits change.
+
 1. Verify the requester's identity through the operator's approved process.
 2. Record request type, scope, receipt time, jurisdictional deadline, and owner.
 3. Use the supported export, correction, restriction, or deletion workflow.

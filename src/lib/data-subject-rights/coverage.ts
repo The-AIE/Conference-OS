@@ -211,9 +211,9 @@ function actorIsSubject(actorId: unknown, bag: Bag): boolean {
 }
 async function readAll(
   del: Delegate, spec: CoverageModel, where: Record<string, unknown> | undefined,
+  retain: (row: Row) => boolean = () => true,
 ): Promise<Row[]> {
   const rows: Row[] = [];
-  const seen = new Set<string>();
   let cursor: string | undefined;
   for (;;) {
     const args: Record<string, unknown> = { orderBy: { id: 'asc' }, take: PAGE };
@@ -226,15 +226,16 @@ async function readAll(
     if (!Array.isArray(page)) {
       throw new Error(`${spec.model} findMany did not return a list; refusing to continue`);
     }
+    const seen = new Set<string>();
     for (const row of page) {
       if (!row || typeof row.id !== 'string' || row.id.length === 0) {
         throw new Error(`${spec.model} row has no id; refusing to continue`);
       }
-      if (seen.has(row.id)) {
+      if (seen.has(row.id) || row.id === cursor) {
         throw new Error(`${spec.model} repeated id ${row.id}; refusing to continue`);
       }
       seen.add(row.id);
-      rows.push(row);
+      if (retain(row)) rows.push(row);
     }
     if (page.length < PAGE) return rows;
     const last = page[page.length - 1];
@@ -291,7 +292,10 @@ function whereFor(
 async function load(db: object, del: Delegate, spec: CoverageModel, bag: Bag): Promise<Row[]> {
   const where = whereFor(spec, bag, await matchedEmailIds(db, spec, bag.emails));
   if (where === null) return [];
-  const rows = (await readAll(del, spec, where)).filter((row) => !isProcessReceipt(spec, row) || rowMatches(spec, row, bag));
+  // Legacy JSON receipts may mention the address at any depth. Filter each page
+  // immediately; unrelated receipts and their ids do not accumulate in memory.
+  const rows = await readAll(del, spec, where,
+    (row) => !isProcessReceipt(spec, row) || rowMatches(spec, row, bag));
   for (const row of rows) {
     if (!rowMatches(spec, row, bag)) {
       throw new Error(

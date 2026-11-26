@@ -1188,8 +1188,10 @@ function createMockDb(seed: {
             updateMany: wrapUpdateMany('speakerComm.updateMany', t.comms),
           },
           volunteerProfile: {
-            findMany: vi.fn(async ({ where }: { where?: unknown } = {}) =>
-              filterVolunteerProfiles(t.volunteerProfiles, where)
+            findMany: vi.fn(async ({ where, include }: { where?: unknown; include?: { waiverAcceptances?: unknown } } = {}) =>
+              filterVolunteerProfiles(t.volunteerProfiles, where).map((row) => include?.waiverAcceptances
+                ? { ...row, waiverAcceptances: t.volunteerAcceptances.filter((acceptance) => acceptance.profileId === row.id) }
+                : row)
             ),
             update: wrapUpdate('volunteerProfile.update', t.volunteerProfiles),
           },
@@ -1691,6 +1693,51 @@ describe('data-subject pure helpers', () => {
 });
 
 describe('exportDataSubject', () => {
+  it('drops related rows when a discovered registration has moved to another owner', async () => {
+    const db = createMockDb({
+      registrations: [makeReg()],
+      virtuals: [{ id: 'moved_virtual', email: 'grace@example.com', registrationId: 'reg_subject' }],
+      seats: [{ id: 'moved_seat', inviteEmail: 'grace@example.com', registrationId: 'reg_subject' }],
+    });
+    vi.mocked(db.registration.findMany).mockResolvedValueOnce([makeReg({ email: 'grace@example.com', clerkUserId: 'user_other' })] as never);
+    const result = await exportDataSubject(db, ERASE_INPUT);
+    expect(result.bundle.registrations).toEqual([]);
+    expect(result.bundle.virtualRegistrations).toEqual([]);
+    expect(result.bundle.groupSeats).toEqual([]);
+  });
+
+  it('exports purchaser order data without a different billing party', async () => {
+    const db = createMockDb({ orders: [{
+      id: 'order', purchaserEmail: 'ada@example.com', purchaserFirstName: 'Ada',
+      billingEmail: 'billing@example.com', billingContactName: 'Grace',
+      billingAddress: 'Private street', billingCompany: 'Private company', taxId: 'private-tax',
+    }] });
+    const result = await exportDataSubject(db, ERASE_INPUT);
+    expect(result.bundle.ticketOrders).toEqual([{
+      id: 'order', purchaserEmail: 'ada@example.com', purchaserFirstName: 'Ada',
+    }]);
+    expect(result.json).not.toContain('billing@example.com');
+    expect(result.json).not.toContain('Private street');
+  });
+
+  it.each([true, false])('preserves own billing data (also purchaser=%s)', async (purchaser) => {
+    const order = {
+      id: 'order', purchaserEmail: purchaser ? 'ada@example.com' : 'grace@example.com',
+      purchaserFirstName: purchaser ? 'Ada' : 'Grace', billingEmail: 'ada@example.com',
+      billingContactName: 'Ada', billingAddress: 'Own street', taxId: 'own-tax',
+    };
+    const db = createMockDb({ orders: [order] });
+    const result = await exportDataSubject(db, ERASE_INPUT);
+    expect(result.bundle.ticketOrders[0]).toMatchObject({
+      billingEmail: 'ada@example.com', billingContactName: 'Ada', billingAddress: 'Own street', taxId: 'own-tax',
+    });
+    if (purchaser) expect(result.bundle.ticketOrders[0]).toEqual(order);
+    else {
+      expect(result.json).not.toContain('grace@example.com');
+      expect(result.json).not.toContain('Grace');
+    }
+  });
+
   it('returns the subject registrations and NOT other subjects', async () => {
     const db = createMockDb({
       registrations: [makeReg(), makeOtherReg()],
@@ -2562,6 +2609,21 @@ const REGISTRATION_CSV_HEADER = [
 ].join(',');
 
 describe('volunteer data-subject coverage', () => {
+  it('preserves profiles and grants when acceptance arrives after discovery', async () => {
+    const profile = makeVolunteerProfile();
+    const grant = makeVolunteerGrant();
+    const db = createMockDb({ volunteerProfiles: [profile], volunteerBenefitGrants: [grant] });
+    const inner = vi.mocked(db.$transaction).getMockImplementation()!;
+    vi.mocked(db.$transaction).mockImplementation(async (fn, options) => {
+      db._state.volunteerAcceptances.push(makeWaiverAcceptance());
+      return inner(fn, options);
+    });
+    await expect(eraseDataSubject(db, ERASE_INPUT)).rejects.toThrow(/waiver/i);
+    expect(db._state.volunteerProfiles[0]).toEqual(profile);
+    expect(db._state.volunteerGrants[0]).toEqual(grant);
+    expect(db._state.requests[0].status).toBe('FAILED');
+  });
+
   it('exports a volunteer-only subject and keeps the registration CSV contract', async () => {
     const db = createMockDb({
       volunteerProfiles: [
@@ -3748,7 +3810,7 @@ describe('eraseDataSubject mixed-subject oracle', () => {
       scholarshipApplicationsUpdated: 2,
       virtualRegistrationsUpdated: 2,
       ticketOrdersUpdated: 4,
-      groupSeatsUpdated: 2,
+      groupSeatsUpdated: 1,
       cfpSubmissionsUpdated: 1,
       speakerCommsUpdated: 3,
       volunteerProfilesUpdated: 2,
@@ -3933,7 +3995,7 @@ describe('eraseDataSubject mixed-subject oracle', () => {
       claimToken: 'claim_ada',
     });
     expect(byId(db._state.seats, 'seat_guest')).toMatchObject({
-      inviteEmail: anonymizeEmail('guest@example.com'),
+      inviteEmail: 'guest@example.com',
       registrationId: 'reg_ada',
       claimToken: 'claim_guest',
     });
@@ -4152,7 +4214,7 @@ describe('eraseDataSubject mixed-subject oracle', () => {
     ]);
     expect(dataFor('ticketOrder', 'ord_blank_company').billingCompany).toBe('');
     expect(dataFor('ticketOrder', 'ord_null_company').billingCompany).toBeNull();
-    expect(groups('groupSeat')).toEqual([['seat_ada'], ['seat_guest']]);
+    expect(groups('groupSeat')).toEqual([['seat_ada']]);
     expect(groups('cfpSubmission')).toEqual([['cfp_ada']]);
     expect(groups('speakerComm')).toEqual([
       ['comm_blank_subject'],

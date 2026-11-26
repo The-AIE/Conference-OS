@@ -108,8 +108,9 @@ export const COVERAGE_MODELS: readonly CoverageModel[] = [
   model(
     'sessionSignup',
     'SessionSignup',
-    { name: 'name', email: 'alias', clerkUserId: 'null' },
+    { name: 'name', email: 'aliasAny', clerkUserId: 'null' },
     ['email'],
+    [['clerkUserId', 'clerk']],
   ),
   model(
     'sponsorCompTicket',

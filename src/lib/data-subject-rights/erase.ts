@@ -116,11 +116,20 @@ export async function eraseDataSubject(
         const allMatchedAlreadyErased =
           registrations.length > 0 && liveRegs.length === 0;
         const volunteerOwned = subjectVolunteerOwnership(subjectEmail);
-        const volunteerProfiles = await idsThen<VolunteerProfileRow>(
+        const volunteerProfiles = await idsThen<VolunteerProfileRow & { waiverAcceptances: { id: string }[] }>(
           discovered.volunteerIds,
-          (args) => tx.volunteerProfile.findMany({ where: args.where }),
+          (args) => tx.volunteerProfile.findMany({
+            where: args.where,
+            include: { waiverAcceptances: { select: { id: true }, take: 1 } },
+          }),
           volunteerOwned.owns,
         );
+        // Recheck by harvested profile id within the serializable write boundary.
+        // submitVolunteerApplication creates the profile and acceptance atomically
+        // in its own serializable transaction; it never adds to an existing profile.
+        if (volunteerProfiles.some((profile) => profile.waiverAcceptances.length > 0)) {
+          throw new VolunteerWaiverErasureManualReviewError();
+        }
         const ownedProfileIds = new Set(volunteerProfiles.map((profile) => profile.id));
         const volunteerGrants = await idsThen(
           discovered.grantIds,
@@ -251,9 +260,7 @@ export async function eraseDataSubject(
           const seats = await idsThen(
             discovered.seatIds,
             (args) => tx.groupSeat.findMany({ where: args.where }),
-            (row) =>
-              emailValueMatches(row.inviteEmail, emails) ||
-              ownedRegistration(row.registrationId, ownedRegIds),
+            (row) => emailValueMatches(row.inviteEmail, emails),
           );
           const liveSeats = seats.filter(
             (seat) =>
@@ -456,7 +463,7 @@ export async function eraseDataSubject(
       discovered = await discoverTargets(db, subjectEmail, fixedClerkIds, discovered.registrationIds);
       if (discovered.acceptances.length > 0) throw new VolunteerWaiverErasureManualReviewError();
       harvest = await harvestSubjectCoverage(db, coverageContext(), { pendingOnly: true });
-      const pending = pendingTargets(discovered);
+      const pending = pendingTargets(discovered, emails);
       const remaining = [
         ...Object.entries(pending).filter(([, ids]) => ids.length > 0).map(([model]) => model),
         ...pendingCoverageModels(harvest),

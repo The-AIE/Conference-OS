@@ -20,6 +20,7 @@ import {
 import { EMAIL_COLUMNS, lowerEmailIdsSql } from '../../src/lib/data-subject-rights/email-lookup';
 import {
   eraseSubjectCoverage,
+  harvestSubjectCoverage,
   exportSubjectCoverage,
   type CoverageContext,
 } from '../../src/lib/data-subject-rights/coverage';
@@ -29,7 +30,7 @@ import {
   type CoverageModel,
 } from '../../src/lib/data-subject-rights/coverage-models';
 import { ERASE_MODELS, PII_EXEMPTIONS } from '../../src/lib/data-subject-rights/inventory';
-import { OTHER_PERSON } from '../../src/lib/data-subject-rights/redact';
+import { redactString, rewriteReceiptEmails, OTHER_PERSON } from '../../src/lib/data-subject-rights/redact';
 import { REDACTED_NAME } from '../../src/lib/data-subject-rights/subject';
 
 const ADA = 'ada@example.com';
@@ -1677,5 +1678,50 @@ describe('linked multi-person rows are not erased or exported', () => {
       ...payload,
       email: anonymizeEmail(ADA),
     });
+  });
+});
+
+describe('round 15 identifier regressions', () => {
+  it('selects signups by verified Clerk id despite a different email', async () => {
+    const { db, tables } = dbFor({ sessionSignup: [
+      { id: 'signup', email: 'alternate@example.com', clerkUserId: ANCHOR.clerk, name: 'Ada' },
+      { id: 'other', email: 'alternate@example.com', clerkUserId: 'user_other', name: 'Grace' },
+    ] });
+    const exported = await exportSubjectCoverage(db, CTX);
+    expect(exported.SessionSignup?.map((row) => row.id)).toEqual(['signup']);
+    await eraseSubjectCoverage(db, CTX);
+    expect(tables.get('sessionSignup')?.[0]).toMatchObject({ name: REDACTED_NAME, clerkUserId: null, email: anonymizeEmail(ADA) });
+    expect(tables.get('sessionSignup')?.[1]).toEqual({
+      id: 'other', email: 'alternate@example.com', clerkUserId: 'user_other', name: 'Grace',
+    });
+  });
+
+  it('redacts sentence-ending email punctuation without matching domain continuations', () => {
+    const text = 'Contact ada@example.com. Next: ada@example.com.evil';
+    expect(redactString(text, { subjectEmail: ADA, emails: [ADA], phones: new Set(), clerk: new Set() }))
+      .toBe('Contact ' + anonymizeEmail(ADA) + '. Next: ada@example.com.evil');
+    expect(rewriteReceiptEmails(text, ADA))
+      .toBe('Contact ' + subjectLedgerKey(ADA) + '. Next: ada@example.com.evil');
+  });
+});
+
+describe('receipt scan memory boundary', () => {
+  it('filters each legacy page before fetching the next page', async () => {
+    const spec = COVERAGE_MODELS.find((row) => row.model === 'AuditLog')!;
+    let inspected = 0;
+    let reads = 0;
+    const db = { auditLog: { findMany: async () => {
+      reads++;
+      if (reads === 2) {
+        expect(inspected).toBeGreaterThanOrEqual(100);
+        return [{ id: 'receipt_target', action: 'data_subject.export', diff: { email: ADA } }];
+      }
+      return Array.from({ length: 100 }, (_, index) => ({
+        id: 'receipt_' + index, action: 'data_subject.export',
+        get diff() { inspected++; return { email: GRACE }; },
+      }));
+    } } };
+    const harvest = await harvestSubjectCoverage(db, CTX, { models: [spec] });
+    expect(harvest.idsByDelegate.auditLog).toEqual(['receipt_target']);
   });
 });

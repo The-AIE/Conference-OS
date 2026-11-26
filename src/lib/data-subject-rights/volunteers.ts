@@ -6,6 +6,7 @@
 import type { Prisma } from '@prisma/client';
 
 import { emailMatchWhere, findIdsByLowerEmail, findIdsByLowerPrefix } from './email-lookup';
+import { emailValueMatches } from './redact';
 import type { DataSubjectDb, VolunteerProfilePiiSnapshot } from './subject';
 import {
   anonymizeEmail,
@@ -374,7 +375,7 @@ export {
 };
 
 /** Keep exactly the primary rows that still require the existing erasure writes. */
-export function pendingTargets(targets: Awaited<ReturnType<typeof discoverTargets>>) {
+export function pendingTargets(targets: Awaited<ReturnType<typeof discoverTargets>>, emails: readonly string[]) {
   const named = (row: { firstName: string; lastName: string; email: string }) =>
     row.firstName === REDACTED_NAME && row.lastName === REDACTED_NAME && isAnonymizedEmail(row.email);
   return {
@@ -385,7 +386,7 @@ export function pendingTargets(targets: Awaited<ReturnType<typeof discoverTarget
     TicketOrder: targets.orders.filter((row) => !(row.purchaserFirstName === REDACTED_NAME &&
       isAnonymizedEmail(row.purchaserEmail) && row.billingContactName === REDACTED_NAME &&
       isAnonymizedEmail(row.billingEmail))).map((row) => row.id),
-    GroupSeat: targets.seats.filter((row) => row.inviteEmail != null && !isAnonymizedEmail(row.inviteEmail)).map((row) => row.id),
+    GroupSeat: targets.seats.filter((row) => row.inviteEmail != null && emailValueMatches(row.inviteEmail, emails) && !isAnonymizedEmail(row.inviteEmail)).map((row) => row.id),
     CfpSubmission: targets.cfps.filter((row) => !named(row)).map((row) => row.id),
     SpeakerComm: targets.comms.filter((row) => !(row.recipientName === REDACTED_NAME && isAnonymizedEmail(row.recipientEmail))).map((row) => row.id),
     VolunteerProfile: targets.profiles.filter((row) => !isVolunteerProfileErased(row)).map((row) => row.id),

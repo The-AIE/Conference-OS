@@ -55,7 +55,7 @@ function byLengthDesc(left: string, right: string): number {
 }
 
 /** Whole-token ranges of `needle` (already lowercased) bounded by `atom`. */
-function tokenRanges(value: string, needle: string, atom: RegExp): Array<[number, number]> {
+function tokenRanges(value: string, needle: string, atom: RegExp, terminalPeriod = false): Array<[number, number]> {
   const ranges: Array<[number, number]> = [];
   if (needle.length === 0 || needle.length > value.length) return ranges;
   const lower = value.toLowerCase();
@@ -88,7 +88,8 @@ function tokenRanges(value: string, needle: string, atom: RegExp): Array<[number
     const before = at === 0 ? undefined : value[at - 1];
     const afterAt = at + needle.length;
     const after = afterAt >= value.length ? undefined : value[afterAt];
-    if (isOutside(before, atom) && isOutside(after, atom)) {
+    const punctuation = terminalPeriod && after === '.' && isOutside(value[afterAt + 1], atom);
+    if (isOutside(before, atom) && (isOutside(after, atom) || punctuation)) {
       ranges.push([at, afterAt]);
       from = afterAt;
     } else {
@@ -149,7 +150,7 @@ function phoneSpans(value: string): PhoneSpan[] {
   return spans;
 }
 function emailRanges(value: string, email: string): Array<[number, number]> {
-  return tokenRanges(value, normalizeSubjectEmail(email), ADDRESS_ATOM);
+  return tokenRanges(value, normalizeSubjectEmail(email), ADDRESS_ATOM, true);
 }
 /** True when `value` is exactly one of the normalized addresses. */
 export function emailValueMatches(value: unknown, emails: readonly string[]): boolean {

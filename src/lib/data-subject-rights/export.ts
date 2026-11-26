@@ -183,12 +183,15 @@ export async function exportDataSubject(
   });
 
   try {
-    const { registrations, clerkIds: verifiedClerkIds } = await findSubjectRegistrations(
+    const { registrations: discoveredRegistrations, clerkIds: verifiedClerkIds } = await findSubjectRegistrations(
       db,
       subjectEmail,
     );
     const clerkIdSet = new Set(verifiedClerkIds);
     const emails = subjectEmailLookupValues(subjectEmail);
+    // An indexed email lookup can race with a transfer before the row read.
+    // Only currently owned rows may seed dependent selectors or coverage.
+    const registrations = filterExportRowsToSubject(discoveredRegistrations, subjectEmail, clerkIdSet);
     const registrationIds = new Set(registrations.map((row) => row.id));
     const regExtra = registrationIds.size
       ? [{ registrationId: { in: [...registrationIds] } }]
@@ -237,7 +240,13 @@ export async function exportDataSubject(
           (row) =>
             emailValueMatches(row.purchaserEmail, emails) ||
             emailValueMatches(row.billingEmail, emails),
-        ),
+        ).map((row) => Object.fromEntries(Object.entries(row).filter(([field]) => {
+          if (field.startsWith('billing') || field === 'taxId') {
+            return emailValueMatches(row.billingEmail, emails);
+          }
+          if (field.startsWith('purchaser')) return emailValueMatches(row.purchaserEmail, emails);
+          return true;
+        }))),
       ),
       readWhere(seatWhere, (args) => db.groupSeat.findMany(args as never)).then((rows) =>
         rows.filter(

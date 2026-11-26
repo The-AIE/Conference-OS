@@ -239,7 +239,8 @@ const ALLOWED_SIBLINGS: Record<(typeof SPLIT_MODULES)[number], ReadonlySet<strin
   'index.ts': new Set(['subject.ts', 'volunteers.ts', 'export.ts', 'erase.ts']),
   'inventory.ts': new Set(),
   'subject.ts': new Set(['alias.ts', 'email-lookup.ts']),
-  'volunteers.ts': new Set(['email-lookup.ts', 'subject.ts']),
+  // Pending seat verification reuses the canonical exact email matcher.
+  'volunteers.ts': new Set(['email-lookup.ts', 'redact.ts', 'subject.ts']),
 };
 
 function moduleLineCount(text: string, fileName: string): number {
