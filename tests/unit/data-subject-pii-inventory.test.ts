@@ -135,6 +135,31 @@ function classify(schemaText: string, live = false): void {
         throw new Error(`${spec.model}.${key} is not a list`);
       }
     }
+    if (!spec.exportFields || spec.exportFields.length === 0) {
+      throw new Error(`${spec.model} has no export allowlist`);
+    }
+    for (const field of spec.exportFields) {
+      if (!byName.has(field)) throw new Error(`${spec.model}.${field} is not a schema field`);
+    }
+  }
+}
+
+const SECRET_FIELD = /token|secret|key|hash|endpoint|auth|session/i;
+
+function assertExportFieldNames(spec: {
+  model: string;
+  exportFields?: readonly string[];
+  exportJustification?: Readonly<Record<string, string | undefined>>;
+}): void {
+  for (const field of spec.exportFields ?? []) {
+    if (!SECRET_FIELD.test(field)) continue;
+    const reason = spec.exportJustification?.[field];
+    if (typeof reason !== 'string' || reason.trim().length < 40) {
+      throw new Error(`${spec.model}.${field} matches a secret name and is not justified`);
+    }
+    if (/\b(todo|later|out[- ]of[- ]scope|tbd|fixme)\b/i.test(reason)) {
+      throw new Error(`${spec.model}.${field} justification is a placeholder`);
+    }
   }
 }
 
@@ -161,6 +186,44 @@ describe('data-subject PII inventory', () => {
       expect(limit.trim().length).toBeGreaterThan(40);
       expect(limit).not.toMatch(/\b(todo|later|out[- ]of[- ]scope)\b/i);
     }
+  });
+
+  it('fails when a catalog model has no export allowlist', () => {
+    const spec = COVERAGE_MODELS.find((item) => item.model === 'CrmContact');
+    if (!spec) throw new Error('CrmContact is missing from the catalog');
+    const saved = spec.exportFields;
+    try {
+      (spec as { exportFields: readonly string[] }).exportFields = [];
+      expect(() => classify(schemaFile(), true)).toThrow(/CrmContact has no export allowlist/);
+    } finally {
+      (spec as { exportFields: readonly string[] }).exportFields = saved;
+    }
+  });
+
+  it('rejects an allowlisted field whose name looks like a secret', () => {
+    for (const spec of COVERAGE_MODELS) assertExportFieldNames(spec);
+    expect(() => assertExportFieldNames({ model: 'Example', exportFields: ['apiKey'] })).toThrow(
+      /apiKey matches a secret name/,
+    );
+    expect(() =>
+      assertExportFieldNames({
+        model: 'Example',
+        exportFields: ['authorName'],
+        exportJustification: {
+          authorName:
+            'authorName is a display name. The letters auth are the word author, not an authentication secret or session.',
+        },
+      }),
+    ).not.toThrow();
+    expect(() =>
+      assertExportFieldNames({
+        model: 'Example',
+        exportFields: ['accessToken'],
+        exportJustification: {
+          accessToken: 'todo this column is a capability token and must not be exported to the subject',
+        },
+      }),
+    ).toThrow(/placeholder/);
   });
 
   it('names erase delegates in erase.ts or volunteers.ts (source backstop)', () => {

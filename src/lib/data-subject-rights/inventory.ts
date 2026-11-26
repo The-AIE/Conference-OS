@@ -47,6 +47,101 @@ export type CoverageModel = {
   redact: Readonly<Record<string, RedactOp>>;
   /** Full id-ordered scan. Used when the personal data is inside JSON. */
   scan?: boolean;
+  /**
+   * Columns copied into a DSAR export. An empty list is not an allowlist.
+   * Secrets, capability material, and internal foreign keys stay off it.
+   */
+  exportFields: readonly string[];
+  /** One row can name several people. Export walks values down to this subject. */
+  shared?: boolean;
+  /** Allowlisted names that match the secret-name pattern, with a real reason. */
+  exportJustification?: Readonly<Record<string, string>>;
+};
+
+/**
+ * Explicit export columns, keyed by schema model. This is not derived by
+ * stripping secret-looking names off the table.
+ */
+export const EXPORT_ALLOWLIST: Readonly<Record<string, readonly string[]>> = {
+  Event: ['id', 'name', 'slug', 'description', 'supportEmail', 'status', 'startDate', 'endDate', 'timezone'],
+  Organization: ['id', 'name', 'tagline', 'location', 'legalEntityName', 'contactEmail', 'createdAt', 'updatedAt'],
+  GroupOrder: ['id', 'purchaserFirstName', 'purchaserLastName', 'purchaserEmail', 'quantity', 'unitPriceCents', 'amountCents', 'currency', 'paymentMethod', 'paymentStatus', 'status', 'claimExpiresAt', 'paidAt', 'createdAt', 'updatedAt'],
+  AffiliateOrganization: ['id', 'name', 'contactName', 'contactEmail', 'quota', 'notes', 'createdAt'],
+  SpeakerApplicant: ['id', 'emailNorm', 'firstName', 'lastName', 'organization', 'jobTitle', 'linkedinUrl', 'outreachOptIn', 'disposition', 'notes', 'firstSeenAt', 'lastSeenAt'],
+  Sponsor: ['id', 'companyName', 'website', 'description', 'contactName', 'contactEmail', 'contactPhone', 'linkedinUrl', 'xHandle', 'createdAt'],
+  PromoterReport: ['id', 'promoterName', 'promoterEmail', 'reportData', 'reportType', 'periodStart', 'periodEnd', 'generatedAt', 'sentAt'],
+  SupportChat: ['id', 'visitorEmail', 'visitorName', 'escalated', 'escalatedAt', 'flagged', 'flagReason', 'resolvedAt', 'topic', 'sentiment', 'createdAt', 'updatedAt'],
+  SupportMessage: ['id', 'role', 'content', 'createdAt'],
+  NewsletterSubscriber: ['id', 'email', 'source', 'createdAt'],
+  BroadcastRecipient: ['id', 'name', 'email', 'phone', 'channel', 'status', 'error', 'createdAt'],
+  Broadcast: ['id', 'channel', 'subject', 'body', 'smsBody', 'audience', 'audienceLabel', 'recipientCount', 'emailSent', 'smsSent', 'failedCount', 'status', 'sentAt', 'createdAt'],
+  VolunteerSignup: ['id', 'name', 'email', 'phone', 'notes', 'status', 'createdAt', 'updatedAt'],
+  SessionSignup: ['id', 'name', 'email', 'status', 'createdAt', 'updatedAt'],
+  SponsorCompTicket: ['id', 'claimedByEmail', 'status', 'createdAt', 'updatedAt'],
+  CfpReviewer: ['id', 'email', 'name', 'status', 'inviteSentAt', 'createdAt', 'updatedAt'],
+  Vendor: ['id', 'name', 'contactName', 'contactEmail', 'contactPhone', 'website', 'quoteAmountCents', 'quoteReference', 'quoteUrl', 'notes', 'createdAt', 'updatedAt'],
+  EulaAcceptance: ['id', 'version', 'acceptedByEmail', 'ipAddress', 'acceptedAt', 'createdAt'],
+  BugReport: ['id', 'title', 'description', 'pageContext', 'reporterName', 'reporterEmail', 'status', 'type', 'severity', 'createdAt', 'updatedAt'],
+  AttendeeConsent: ['id', 'attendeeEmail', 'purpose', 'consentText', 'consentVersion', 'granted', 'scope', 'sourceIp', 'grantedAt', 'withdrawnAt', 'createdAt', 'updatedAt'],
+  CommPreference: ['id', 'email', 'phone', 'channel', 'category', 'optedIn', 'createdAt', 'updatedAt'],
+  Invitee: ['id', 'email', 'name', 'status', 'invitedAt', 'openedAt', 'registeredAt', 'suppressed', 'createdAt', 'updatedAt'],
+  CrmContact: ['id', 'email', 'firstName', 'lastName', 'phone', 'companyName', 'jobTitle', 'source', 'isProspect', 'tags', 'roleHints', 'createdAt', 'updatedAt'],
+  CrmContactEnrichment: ['id', 'companyName', 'jobTitle', 'linkedInUrl', 'companySize', 'industry', 'provider', 'fetchedAt', 'confidence', 'createdAt', 'updatedAt'],
+  CrmContactLink: ['id', 'subjectKind', 'createdAt'],
+  CrmContactCollision: ['id', 'source', 'sourceLabel', 'incomingEmail', 'incomingFirstName', 'incomingLastName', 'incomingPhone', 'incomingCompanyName', 'incomingJobTitle', 'incomingTags', 'incomingRoleHints', 'incomingSubjectKind', 'existingFirstName', 'existingLastName', 'status', 'resolvedAt', 'createdAt'],
+  CrmNote: ['id', 'body', 'createdAt', 'updatedAt'],
+  CrmTask: ['id', 'title', 'dueAt', 'completedAt', 'createdAt', 'updatedAt'],
+  CrmActivity: ['id', 'kind', 'summary', 'payload', 'createdAt'],
+  PushSubscription: ['id', 'email', 'userAgent', 'createdAt', 'updatedAt'],
+  EventMember: ['id', 'email', 'role', 'status', 'createdAt', 'updatedAt'],
+  CeProgramRole: ['id', 'role', 'email', 'name', 'createdAt', 'updatedAt'],
+  SupportCase: ['id', 'number', 'status', 'priority', 'subject', 'fromEmail', 'fromName', 'tags', 'firstResponseAt', 'resolvedAt', 'snoozedUntil', 'csatScore', 'csatComment', 'csatRespondedAt', 'createdAt', 'updatedAt'],
+  SupportCaseMessage: ['id', 'direction', 'fromEmail', 'toEmails', 'subject', 'bodyText', 'bodyHtmlSanitized', 'createdAt'],
+  SupportCaseParticipant: ['id', 'email', 'name', 'source', 'createdAt'],
+  SupportCaseNote: ['id', 'bodyMarkdown', 'createdAt'],
+  UnroutedInboundEmail: ['id', 'fromEmail', 'toEmail', 'subject', 'reason', 'createdAt', 'resolvedAt'],
+  MediaRegistration: ['id', 'firstName', 'lastName', 'email', 'outlet', 'roleTitle', 'portfolioUrl', 'coverageIntent', 'datesAttending', 'status', 'reviewNotes', 'revokedAt', 'createdAt', 'updatedAt'],
+  MediaPartnerApplication: ['id', 'orgName', 'website', 'description', 'contactName', 'contactEmail', 'ctaTitle', 'ctaDescription', 'ctaUrl', 'ctaLabel', 'status', 'reviewNotes', 'createdAt', 'updatedAt'],
+  Lead: ['id', 'source', 'firstName', 'lastName', 'email', 'companyName', 'jobTitle', 'capturedAt'],
+  OrgPartnerContact: ['id', 'name', 'email', 'role', 'isPrimary', 'createdAt', 'updatedAt'],
+  PartnerOnboardingInvite: ['id', 'email', 'status', 'wizardStep', 'expiresAt', 'redeemedAt', 'revokedAt', 'completedAt', 'createdAt', 'updatedAt'],
+  QueueRoutingRule: ['id', 'matchKind', 'matchValue', 'priority', 'enabled', 'createdAt', 'updatedAt'],
+  CfpSubmissionNote: ['id', 'authorName', 'stage', 'body', 'createdAt'],
+  DirectoryProfile: ['id', 'visible', 'fieldVisibility', 'contactPolicy', 'bio', 'interests', 'photoUrl', 'xHandle', 'linkedinUrl', 'websiteUrl', 'githubUrl', 'createdAt', 'updatedAt'],
+  DirectoryConnectToken: ['id', 'active', 'createdAt', 'revokedAt'],
+  AttendeeMessage: ['id', 'body', 'status', 'deliveredAt', 'failureReason', 'createdAt', 'updatedAt'],
+  UserProfile: ['id', 'city', 'state', 'workplace', 'jobTitle', 'bio', 'xHandle', 'linkedinUrl', 'githubUrl', 'youtubeUrl', 'websiteUrl', 'avatarUrl', 'createdAt', 'updatedAt'],
+  CeParticipantProfile: ['id', 'profession', 'jurisdiction', 'requestedBodies', 'licenseIdsJson', 'createdAt', 'updatedAt'],
+  TermsAcceptance: ['id', 'docType', 'contentSnapshot', 'documentUpdatedAt', 'ip', 'userAgent', 'acceptedAt'],
+  SessionReview: ['id', 'rating', 'comment', 'attendeeName', 'status', 'isHighlighted', 'source', 'createdAt'],
+  EventReview: ['id', 'rating', 'npsScore', 'comment', 'attendeeName', 'status', 'isHighlighted', 'source', 'createdAt'],
+  DomainEvent: ['id', 'name', 'actorType', 'payload', 'dispatchedAt', 'createdAt'],
+  AuditLog: ['id', 'actorType', 'action', 'entityType', 'diff', 'createdAt'],
+};
+
+/** Rows that are not a single subject's own record. Scan models are shared too. */
+export const SHARED_EXPORT_MODELS: ReadonlySet<string> = new Set([
+  'AttendeeMessage',
+  'BugReport',
+  'CfpSubmissionNote',
+  'CrmActivity',
+  'CrmContactCollision',
+  'CrmNote',
+  'CrmTask',
+  'PromoterReport',
+  'SupportCase',
+  'SupportCaseMessage',
+  'SupportCaseNote',
+  'SupportCaseParticipant',
+  'SupportMessage',
+  'UnroutedInboundEmail',
+]);
+
+export const EXPORT_JUSTIFICATION: Readonly<Record<string, Readonly<Record<string, string>>>> = {
+  CfpSubmissionNote: {
+    authorName:
+      'authorName is the display name of the person who wrote the note. The letters auth inside the column name are the word author, not an authentication secret, token, or session.',
+  },
 };
 
 export const ERASE_DELEGATES = [

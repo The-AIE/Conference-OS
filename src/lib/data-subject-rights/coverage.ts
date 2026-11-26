@@ -14,7 +14,13 @@ import {
   type CoverageModel,
 } from './coverage-models';
 import type { AnchorName } from './inventory';
-import { emailValueMatches, NAME_PAIRS, nextData, valueMentionsSubject } from './redact';
+import {
+  emailValueMatches,
+  NAME_PAIRS,
+  nextData,
+  projectExportedRow,
+  valueMentionsSubject,
+} from './redact';
 import { REDACTED_NAME } from './subject';
 
 const PAGE = 100;
@@ -419,9 +425,15 @@ export async function exportSubjectCoverage(
   const bag = bagFrom(ctx);
   await discover(ready, bag, passLimit(models, options?.passCap));
   const out: Record<string, Row[]> = {};
+  const subject = {
+    emails: bag.emails,
+    names: [...bag.names],
+    phones: [...bag.phones],
+  };
   for (const { spec, del } of ready) {
     const rows = await load(del, spec, bag);
-    if (rows.length > 0) out[spec.model] = rows;
+    if (rows.length === 0) continue;
+    out[spec.model] = rows.map((row) => projectExportedRow(spec, row, subject));
   }
   return out;
 }

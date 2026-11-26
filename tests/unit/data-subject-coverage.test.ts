@@ -1143,3 +1143,119 @@ describe('scanned identifiers match only as whole tokens', () => {
     });
   });
 });
+
+describe('DSAR export drops secrets and other people', () => {
+  it('keeps Ada registration fields and omits push keys, claim tokens, and Grace', async () => {
+    const { db } = dbFor({
+      pushSubscription: [
+        {
+          id: 'push_ada',
+          email: ADA,
+          endpoint: 'https://push.example/endpoint-secret',
+          p256dh: 'p256dh-key-material',
+          auth: 'auth-secret-material',
+          registrationId: ANCHOR.registration,
+          userAgent: 'AdaBrowser',
+        },
+      ],
+      directoryConnectToken: [
+        {
+          id: 'connect_ada',
+          registrationId: ANCHOR.registration,
+          token: 'magic-link-claim-token',
+          active: true,
+          createdAt: '2026-01-01T00:00:00.000Z',
+        },
+      ],
+      cfpReviewer: [
+        {
+          id: 'reviewer_ada',
+          email: ADA,
+          name: 'Ada Lovelace',
+          status: 'ACTIVE',
+          inviteTokenJti: 'magic-link-jti-value',
+        },
+      ],
+      mediaRegistration: [
+        {
+          id: 'media_ada',
+          email: ADA,
+          firstName: 'Ada',
+          lastName: 'Lovelace',
+          outlet: 'Analytical Engines',
+          roleTitle: 'Correspondent',
+          coverageIntent: 'computing',
+          datesAttending: 'Day 1',
+          status: 'SUBMITTED',
+          accessToken: 'press-kit-token',
+        },
+      ],
+      auditLog: [
+        {
+          id: 'audit_both',
+          actorType: 'HUMAN',
+          actorId: 'staff_other',
+          action: 'registration.updated',
+          entityType: 'Registration',
+          entityId: 'reg_other_internal',
+          ip: '9.9.9.9',
+          createdAt: '2026-02-02T00:00:00.000Z',
+          diff: {
+            email: ADA,
+            firstName: 'Ada',
+            lastName: 'Lovelace',
+            otherEmail: GRACE,
+            otherName: 'Grace Hopper',
+            note: 'Ada Lovelace met Grace Hopper',
+          },
+        },
+      ],
+      domainEvent: [
+        {
+          id: 'evt_both',
+          name: 'registration.updated',
+          actorType: 'HUMAN',
+          actorId: 'staff_other',
+          createdAt: '2026-02-03T00:00:00.000Z',
+          payload: {
+            email: ADA,
+            name: 'Ada Lovelace',
+            guestEmail: GRACE,
+            guestName: 'Grace Hopper',
+            note: `Ada Lovelace wrote ${ADA} and invited Grace Hopper at ${GRACE}`,
+          },
+        },
+      ],
+    });
+    const exported = await exportSubjectCoverage(db, CTX);
+    const blob = JSON.stringify(exported);
+    expect(blob).not.toContain('p256dh-key-material');
+    expect(blob).not.toContain('auth-secret-material');
+    expect(blob).not.toContain('https://push.example/endpoint-secret');
+    expect(blob).not.toContain('magic-link-claim-token');
+    expect(blob).not.toContain('magic-link-jti-value');
+    expect(blob).not.toContain('press-kit-token');
+    expect(blob).not.toContain(GRACE);
+    expect(blob).not.toContain('Grace Hopper');
+    expect(blob).not.toContain('staff_other');
+    expect(blob).not.toContain('9.9.9.9');
+    expect(exported.MediaRegistration?.[0]).toMatchObject({
+      firstName: 'Ada',
+      lastName: 'Lovelace',
+      email: ADA,
+    });
+    expect(exported.PushSubscription?.[0]?.email).toBe(ADA);
+    expect(exported.PushSubscription?.[0]?.userAgent).toBe('AdaBrowser');
+    expect(exported.DirectoryConnectToken?.[0]?.active).toBe(true);
+    expect(exported.CfpReviewer?.[0]).toMatchObject({ email: ADA, name: 'Ada Lovelace' });
+    expect(exported.AuditLog?.[0]).toMatchObject({
+      action: 'registration.updated',
+      createdAt: '2026-02-02T00:00:00.000Z',
+    });
+    expect(JSON.stringify(exported.AuditLog?.[0]?.diff)).toContain(ADA);
+    expect(JSON.stringify(exported.AuditLog?.[0]?.diff)).toContain('Ada Lovelace');
+    expect(exported.DomainEvent?.[0]).toMatchObject({ name: 'registration.updated' });
+    expect(JSON.stringify(exported.DomainEvent?.[0]?.payload)).toContain('Ada Lovelace');
+    expect(blob).toContain('[other person]');
+  });
+});

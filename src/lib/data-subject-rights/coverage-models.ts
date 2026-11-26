@@ -3,7 +3,14 @@
  * SPDX-License-Identifier: AGPL-3.0-or-later
  */
 
-import type { AnchorName, CoverageModel, RedactOp } from './inventory';
+import {
+  EXPORT_ALLOWLIST,
+  EXPORT_JUSTIFICATION,
+  SHARED_EXPORT_MODELS,
+  type AnchorName,
+  type CoverageModel,
+  type RedactOp,
+} from './inventory';
 
 export type { CoverageModel };
 
@@ -25,6 +32,7 @@ function model(
   id?: IdRef,
   extra?: { emailList?: readonly string[]; scan?: boolean },
 ): CoverageModel {
+  const exportJustification = EXPORT_JUSTIFICATION[schemaModel];
   return {
     delegate,
     model: schemaModel,
@@ -32,7 +40,10 @@ function model(
     ...(id ? { id } : {}),
     ...(extra?.emailList ? { emailList: extra.emailList } : {}),
     ...(extra?.scan ? { scan: true } : {}),
+    ...(extra?.scan || SHARED_EXPORT_MODELS.has(schemaModel) ? { shared: true } : {}),
     redact,
+    exportFields: EXPORT_ALLOWLIST[schemaModel] ?? [],
+    ...(exportJustification ? { exportJustification } : {}),
   };
 }
 
