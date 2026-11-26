@@ -19,7 +19,7 @@
 
 import { execFileSync } from "node:child_process";
 import { createHash } from "node:crypto";
-import { appendFileSync, existsSync, mkdirSync, readdirSync, readFileSync, rmSync, unlinkSync, writeFileSync } from "node:fs";
+import { appendFileSync, closeSync, existsSync, mkdirSync, openSync, readdirSync, readFileSync, rmSync, unlinkSync, writeFileSync, writeSync } from "node:fs";
 import { basename, dirname, isAbsolute, join } from "node:path";
 
 import { isMainModule } from "./lib/is-main.mjs";
@@ -1295,6 +1295,89 @@ function assertFreshChild(created, admission, priorBranchIds) {
  */
 const ABSENCE_INVENTORY_RECHECKS = 2;
 
+/**
+ * @param {string} message
+ * @param {string | null} childId
+ */
+function attestationRefusal(message, childId) {
+  const error = new Error(message);
+  if (typeof childId === "string" && BRANCH_ID_RE.test(childId)) {
+    /** @type {Error & { childId?: string }} */ (error).childId = childId;
+  }
+  return error;
+}
+
+/**
+ * @param {unknown} err
+ */
+function childIdFromRefusal(err) {
+  if (err == null || typeof err !== "object") return null;
+  const childId = /** @type {{ childId?: unknown }} */ (err).childId;
+  return typeof childId === "string" && BRANCH_ID_RE.test(childId) ? childId : null;
+}
+
+/**
+ * Readback state only. The create envelope stays free of this field:
+ * Neon reports init there, and that response is not an attestation.
+ *
+ * @param {unknown} body
+ */
+function branchCurrentState(body) {
+  if (body == null || typeof body !== "object" || Array.isArray(body)) return null;
+  const branch = /** @type {{ branch?: unknown }} */ (body).branch;
+  if (branch == null || typeof branch !== "object" || Array.isArray(branch)) return null;
+  const state = /** @type {{ current_state?: unknown }} */ (branch).current_state;
+  return typeof state === "string" ? state : null;
+}
+
+/**
+ * The receipt stores the provider timestamp. The requested value is only
+ * the create input. Missing or different provider expiry is a refusal,
+ * and the child id stays on the error for cleanup.
+ *
+ * @param {unknown} body
+ * @param {string} requested
+ * @param {string} childId
+ * @param {string} label
+ */
+function providerExpiry(body, requested, childId, label) {
+  const branch = body != null && typeof body === "object" && !Array.isArray(body)
+    ? /** @type {{ branch?: unknown }} */ (body).branch
+    : null;
+  const reported = branch != null && typeof branch === "object" && !Array.isArray(branch)
+    ? /** @type {{ expires_at?: unknown }} */ (branch).expires_at
+    : undefined;
+  if (typeof reported !== "string" || reported !== requested) {
+    throw attestationRefusal(`${label} expiry does not match the request`, childId);
+  }
+  return reported;
+}
+
+/**
+ * Both child readbacks. Prefer the client's ready poll when it has one.
+ * A 200 that is still init is not attested.
+ *
+ * @param {{
+ *   getBranch?: (branchId: string) => Promise<{ status?: number, body?: unknown }>,
+ *   getBranchReady?: (branchId: string) => Promise<{ status?: number, body?: unknown }>,
+ * }} client
+ * @param {string} branchId
+ */
+async function readReadyBranch(client, branchId) {
+  const read = typeof client.getBranchReady === "function" ? client.getBranchReady : client.getBranch;
+  if (typeof read !== "function") {
+    throw new Error("create client is missing child methods");
+  }
+  const response = await read.call(client, branchId);
+  if (response == null || response.status !== 200) {
+    throw new Error("child readback status refused");
+  }
+  if (branchCurrentState(response.body) !== "ready") {
+    throw attestationRefusal("child readback is not ready", branchId);
+  }
+  return response;
+}
+
 export async function createAttestedChild(input) {
   const identity = assertStrictProducerContext(input?.context);
   const sealed = readTrustedInstallMap(identity.checkoutDir, identity.install);
@@ -1341,30 +1424,32 @@ export async function createAttestedChild(input) {
     }
     reconciledId = found[0].id;
   }
+  /** @type {string | null} */
+  let providerExpiresAt = null;
   if (reconciledId == null) {
     if (createdResponse == null || (createdResponse.status !== 201 && createdResponse.status !== 200)) {
       throw new Error("create response status refused");
     }
     const created = readBranchEnvelope(createdResponse.body, "create");
     assertFreshChild(created, admission, admission.priorBranchIds);
-    const fetchedResponse = await client.getBranch(created.id);
-    if (fetchedResponse == null || fetchedResponse.status !== 200) {
-      throw new Error("child readback status refused");
-    }
+    const createdExpiry = providerExpiry(createdResponse.body, expiresAt, created.id, "create");
+    const fetchedResponse = await readReadyBranch(client, created.id);
     const fetched = readBranchEnvelope(fetchedResponse.body, "readback");
     for (const field of ["id", "projectId", "name", "parentId", "defaultFlag", "protectedFlag"]) {
       if (created[field] !== fetched[field]) {
         throw new Error(`create and fresh GET disagree on ${field}`);
       }
     }
+    providerExpiresAt = providerExpiry(fetchedResponse.body, expiresAt, created.id, "readback");
+    if (createdExpiry !== providerExpiresAt) {
+      throw attestationRefusal("create and fresh GET disagree on expiresAt", created.id);
+    }
     reconciledId = created.id;
   } else {
-    const fetchedResponse = await client.getBranch(reconciledId);
-    if (fetchedResponse == null || fetchedResponse.status !== 200) {
-      throw new Error("child readback status refused");
-    }
+    const fetchedResponse = await readReadyBranch(client, reconciledId);
     const fetched = readBranchEnvelope(fetchedResponse.body, "readback");
     assertFreshChild(fetched, admission, admission.priorBranchIds);
+    providerExpiresAt = providerExpiry(fetchedResponse.body, expiresAt, reconciledId, "readback");
   }
   if (typeof client.listEndpoints !== "function") {
     throw new Error("create client is missing child methods");
@@ -1384,7 +1469,7 @@ export async function createAttestedChild(input) {
     liveProof: false,
     artifactId,
     admissionSha256: input?.admissionSha256,
-    expiresAt,
+    expiresAt: providerExpiresAt,
     checkoutDir: identity.checkoutDir,
     sha: identity.sha,
     child: Object.freeze({
@@ -1569,7 +1654,7 @@ export async function bindChildUri(input) {
  * @param {string} path
  * @param {Record<string, unknown>} value
  */
-function writeJsonExclusive(path, value) {
+function writeJsonExclusive(path, value, owned) {
   const json = `${JSON.stringify(value)}\n`;
   if (hasSecretShape(json)) {
     throw new Error("receipt contains a secret-shaped value");
@@ -1578,7 +1663,35 @@ function writeJsonExclusive(path, value) {
     throw new Error("receipt path is missing");
   }
   mkdirSync(dirname(path), { recursive: true });
-  writeFileSync(path, json, { encoding: "utf8", flag: "wx" });
+  const fd = openSync(path, "wx");
+  // The exclusive open created this file. Record it before the write so a
+  // full disk still rolls the partial back. Callers omit `owned` for
+  // receipts, which are not staging inputs.
+  if (Array.isArray(owned)) owned.push(path);
+  /** @type {unknown} */
+  let writeError = null;
+  try {
+    const bytes = Buffer.from(json, "utf8");
+    let offset = 0;
+    while (offset < bytes.length) {
+      const wrote = writeSync(fd, bytes, offset, bytes.length - offset, null);
+      if (wrote <= 0) {
+        const stalled = new Error("artifact staging failed");
+        stalled.code = "EIO";
+        throw stalled;
+      }
+      offset += wrote;
+    }
+  } catch (err) {
+    writeError = err;
+  } finally {
+    try {
+      closeSync(fd);
+    } catch {
+      // The write error is the one the caller handles.
+    }
+  }
+  if (writeError) throw writeError;
   return path;
 }
 
@@ -1681,11 +1794,12 @@ function rethrowPermanentCleanup(err) {
 }
 
 /**
- * Deletes one admitted child, or reports absence when that child is
- * already gone. The unknown-id absence return also carries
- * `deferredBranchIds` and `deferredEndpointIds` for same-run fresh
- * resources this call did not delete. Those ids stay unresolved until
- * the final inventory. This return never invents a child id or a GET 404.
+ * Deletes one admitted child, or reports absence when a known child id
+ * is proven gone. An unknown id is not absence: a lost create can still
+ * commit after the last inventory read. That return is `unresolved` and
+ * still carries `deferredBranchIds` and `deferredEndpointIds` for
+ * same-run fresh resources this call did not delete. This return never
+ * invents a child id or a GET 404.
  *
  * @param {{
  *   getBranch?: (branchId: string) => Promise<{ status?: number, body?: unknown }>,
@@ -1777,6 +1891,8 @@ async function deleteProvenChild(client, admission, createdReceipt) {
     // The created id is unknown and the admitted name is gone. A fresh id
     // outside this run's own prefix is unresolved: it may be the child
     // renamed off the prefix. Do not DELETE it, GET it, or claim absence.
+    // A bounded recheck cannot prove a lost create will never commit, so
+    // the receipt outcome is unresolved rather than already-absent.
     // Same-run fresh ids are deferred, not dropped. A later exact-name
     // admission may delete them, and the final inventory must still see
     // every deferred id.
@@ -1796,7 +1912,7 @@ async function deleteProvenChild(client, admission, createdReceipt) {
       throw new Error("owned child remains unresolved");
     }
     return Object.freeze({
-      outcome: "already-absent",
+      outcome: "unresolved",
       childId: null,
       deleteStatus: null,
       readbackStatus: null,
@@ -2032,9 +2148,50 @@ export async function cleanupAdmissions(input) {
 
 /**
  * Evidence the later workflow wiring will pass through. A boolean noop is
- * not accepted. Never-admitted requires the upload to have failed and the
- * create step to have been skipped before it started.
+ * not accepted. Never-admitted is an upload failure, or a prepare failure
+ * whose upload stayed skipped. A skipped upload is not relabeled as failed.
+ * Create must have been skipped before it started.
  *
+ * @param {{ uploadConclusion?: unknown, applyConclusion?: unknown, applyStarted?: unknown } | null} row
+ */
+function narrowAttemptDidNotCreate(row) {
+  return (
+    row != null &&
+    row.applyConclusion === "skipped" &&
+    row.applyStarted === false &&
+    (row.uploadConclusion === "failure" || row.uploadConclusion === "skipped")
+  );
+}
+
+/**
+ * @param {Array<{ uploadConclusion: string, applyConclusion: string, applyStarted: boolean }>} attemptEvidence
+ */
+function missingAdmissionEvidence(attemptEvidence) {
+  const createStep = { conclusion: "skipped", started: false };
+  const uploads = new Set(attemptEvidence.map((row) => row.uploadConclusion));
+  if (uploads.size === 1 && attemptEvidence[0]?.uploadConclusion === "failure") {
+    return {
+      admissionUpload: { conclusion: "failure", artifactId: null },
+      createStep,
+      attempts: attemptEvidence,
+    };
+  }
+  if (uploads.size === 1 && attemptEvidence[0]?.uploadConclusion === "skipped") {
+    return {
+      prepare: { conclusion: "failure" },
+      admissionUpload: { conclusion: "skipped", artifactId: null },
+      createStep,
+      attempts: attemptEvidence,
+    };
+  }
+  return {
+    admissionUpload: { conclusion: null, artifactId: null },
+    createStep,
+    attempts: attemptEvidence,
+  };
+}
+
+/**
  * @param {unknown} evidence
  * @returns {"provably-never-admitted" | "possible-creation"}
  */
@@ -2048,11 +2205,33 @@ export function classifyMissingAdmission(evidence) {
   }
   const upload = /** @type {{ conclusion?: unknown, artifactId?: unknown }} */ (row.admissionUpload);
   const createStep = /** @type {{ conclusion?: unknown, started?: unknown }} */ (row.createStep);
+  const createSkipped = createStep?.conclusion === "skipped" && createStep.started === false;
   if (
     upload?.conclusion === "failure" &&
     upload.artifactId == null &&
-    createStep?.conclusion === "skipped" &&
-    createStep.started === false
+    createSkipped
+  ) {
+    return "provably-never-admitted";
+  }
+  const prepare = /** @type {{ conclusion?: unknown }} */ (row.prepare);
+  if (
+    prepare?.conclusion === "failure" &&
+    upload?.conclusion === "skipped" &&
+    upload.artifactId == null &&
+    createSkipped
+  ) {
+    return "provably-never-admitted";
+  }
+  const attempts = row.attempts;
+  if (
+    upload != null &&
+    typeof upload === "object" &&
+    upload.conclusion == null &&
+    upload.artifactId == null &&
+    createSkipped &&
+    Array.isArray(attempts) &&
+    attempts.length > 0 &&
+    attempts.every((attempt) => narrowAttemptDidNotCreate(/** @type {{ uploadConclusion?: unknown, applyConclusion?: unknown, applyStarted?: unknown }} */ (attempt)))
   ) {
     return "provably-never-admitted";
   }
@@ -2080,6 +2259,8 @@ export async function runEphemeralLifecycle(input) {
   const admission = parseAdmissionBytes(text, input?.admissionSha256 ?? "", identity, { allowEarlierAttempt: false });
   const receiptDir = resolveReceiptDir(input?.runnerTemp);
   let attestation = null;
+  /** @type {string | null} */
+  let refusedChildId = null;
   /** @type {unknown} */
   let applyError = null;
   // Separate from applyError: a rejection reason of undefined is falsy
@@ -2106,6 +2287,7 @@ export async function runEphemeralLifecycle(input) {
   } catch (err) {
     applyRejected = true;
     applyError = err;
+    refusedChildId = childIdFromRefusal(err);
     const state = failureState(err);
     writeJsonExclusive(join(receiptDir, `inner-${state}-${identity.runAttempt}.json`), {
       kind: "production-rehearsal-receipt",
@@ -2125,10 +2307,11 @@ export async function runEphemeralLifecycle(input) {
       // The cleanup job is a separate caller and is not waited on here.
       const cleanupClient = /** @type {Parameters<typeof deleteProvenChild>[0]} */ (input?.client ?? {});
       try {
+        const knownChildId = attestation?.child.id ?? refusedChildId;
         const cleaned = await deleteProvenChild(
           cleanupClient,
           admission,
-          attestation ? { childId: attestation.child.id } : null,
+          knownChildId ? { childId: knownChildId } : null,
         );
         const after = await inventorySelectedProject(cleanupClient);
         /** @type {Array<{ childName: string, childId: string | null, endpointId?: string | null }>} */
@@ -2173,7 +2356,7 @@ export async function runEphemeralLifecycle(input) {
           sha: identity.sha,
           runId: identity.runId,
           runAttempt: identity.runAttempt,
-          childId: attestation?.child.id ?? null,
+          childId: attestation?.child.id ?? refusedChildId,
         });
         applyRejected = true;
         applyError = applyError ?? new Error("ephemeral lifecycle cleanup unresolved");
@@ -2906,9 +3089,9 @@ function writeExactExclusive(path, bytes) {
  * @param {string} path
  * @param {Record<string, unknown>} value
  */
-function writeMetadataJson(path, value) {
+function writeMetadataJson(path, value, owned) {
   try {
-    writeJsonExclusive(path, value);
+    writeJsonExclusive(path, value, owned);
   } catch (err) {
     if (
       err instanceof Error &&
@@ -3037,15 +3220,9 @@ export async function stageKeylessAdmissionProvenance(env, deps = {}) {
     if (selected.length === 0) {
       const producersNeverAdmitted =
         attemptEvidence.length === producers.size &&
-        attemptEvidence.every((row) => {
-          return row.uploadConclusion === "failure" && row.applyConclusion === "skipped" && row.applyStarted === false;
-        });
+        attemptEvidence.every((row) => narrowAttemptDidNotCreate(row));
       if (!producersNeverAdmitted) throw new Error("artifact provenance is unresolved");
-      const evidence = {
-        admissionUpload: { conclusion: "failure", artifactId: null },
-        createStep: { conclusion: "skipped", started: false },
-        attempts: attemptEvidence,
-      };
+      const evidence = missingAdmissionEvidence(attemptEvidence);
       if (classifyMissingAdmission(evidence) !== "provably-never-admitted") {
         throw new Error("artifact provenance is unresolved");
       }
@@ -3120,8 +3297,7 @@ export async function stageKeylessAdmissionProvenance(env, deps = {}) {
           repository: identity.repository,
           sha: identity.sha,
           runId: identity.runId,
-        });
-        staged.push(sidecarPath);
+        }, staged);
         receipts.push({
           id: row.artifact.id,
           name: row.artifact.name,
