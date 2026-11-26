@@ -371,7 +371,7 @@ export async function harvestSubjectCoverage(
   await discover(preflight(db, false, models), bag, seen);
   return snapshotHarvest(bag, seen);
 }
-/** Re-read harvested rows by id, union identifier matches, and write them. A retry clones the bag. */
+/** Re-read harvested ids with the discovery predicate, then union identifier matches. */
 export async function writeHarvestedCoverage(
   db: object, harvest: CoverageHarvest, extra?: CoverageWriteExtra, options?: CoverageOptions,
 ): Promise<number> {
@@ -382,7 +382,11 @@ export async function writeHarvestedCoverage(
   for (const spec of models) {
     const del = requireDelegate(db, spec.delegate, true);
     const ids = harvest.idsByDelegate[spec.delegate] ?? [];
-    const byId = ids.length === 0 ? [] : await readAll(del, spec, { OR: [{ id: { in: ids } }] });
+    const ownership = whereFor(spec, bag);
+    const byId =
+      ids.length === 0 || ownership === null
+        ? []
+        : await readAll(del, spec, { AND: [{ id: { in: ids } }, ownership] });
     const matched = byId.filter((row) => rowMatches(spec, row, bag));
     updated += await writeRows(del, spec, unionCoverage([matched, await load(del, spec, bag)]), bag);
   }

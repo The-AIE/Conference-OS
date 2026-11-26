@@ -12,11 +12,10 @@
  * declaration. A parse error, a git failure, an empty before file, or an
  * unreadable after directory fails. Those states are not a match.
  *
- * Declaration bodies are not byte-matched to the pre-split file: erasure
- * coverage (#409) replaced unsalted hashing and added coverage modules.
- * The live test compares the pre-split public export names to the live
- * barrel. Dropping a historical export fails. Fixture tests still prove a
- * one-character body change is reported. The PII inventory test is the
+ * The live check confirms the data-subject-rights barrel still exports every
+ * pre-split name. It does not compare declaration bodies and does not check
+ * implementations. Fixture tests of compareDeclarations still report a
+ * one-character body change in a fixture. The PII inventory test is the
  * coverage gate.
  *
  * New import statements and `export { ... } from '...'` re-exports are allowed.

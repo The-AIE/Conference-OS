@@ -14,7 +14,6 @@ import {
   isValidSubjectEmail,
   normalizeSubjectEmail,
   subjectEmailLookupValues,
-  verifiedClerkIdsForSubject,
 } from './subject';
 import {
   findSubjectVolunteerEvidence,
@@ -183,8 +182,10 @@ export async function exportDataSubject(
   });
 
   try {
-    const verifiedClerkIds = await verifiedClerkIdsForSubject(subjectEmail);
-    const { registrations } = await findSubjectRegistrations(db, subjectEmail);
+    const { registrations, clerkIds: verifiedClerkIds } = await findSubjectRegistrations(
+      db,
+      subjectEmail,
+    );
     const clerkIdSet = new Set(verifiedClerkIds);
     const emails = subjectEmailLookupValues(subjectEmail);
 

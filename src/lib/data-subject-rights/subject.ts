@@ -321,20 +321,33 @@ export async function verifiedClerkIdsForSubject(email: string): Promise<string[
   ];
 }
 
-async function findSubjectRegistrations(
-  db: DataSubjectDb,
-  subjectEmail: string
-) {
+/** Fixed email, or a Clerk id the identity provider verified for that email. */
+export function registrationOwnershipWhere(
+  subjectEmail: string,
+  clerkIds: readonly string[],
+): Prisma.RegistrationWhereInput {
   const emails = subjectEmailLookupValues(subjectEmail);
-  const byEmail = await db.registration.findMany({
-    where: {
-      OR: emails.map((email) => ({
+  return {
+    OR: [
+      ...emails.map((email) => ({
         email: { equals: email, mode: 'insensitive' as const },
       })),
-    },
+      ...(clerkIds.length > 0 ? [{ clerkUserId: { in: [...clerkIds] } }] : []),
+    ],
+  };
+}
+
+async function findSubjectRegistrations(
+  db: DataSubjectDb,
+  subjectEmail: string,
+  clerkIds?: readonly string[],
+) {
+  const verified = clerkIds ?? (await verifiedClerkIdsForSubject(subjectEmail));
+  const registrations = await db.registration.findMany({
+    where: registrationOwnershipWhere(subjectEmail, verified),
     include: registrationInclude(),
   });
-  return { registrations: byEmail };
+  return { registrations, clerkIds: [...verified] };
 }
 
 /**

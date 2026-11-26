@@ -4,7 +4,9 @@
  */
 
 import { createHash, createHmac } from 'node:crypto';
-import { describe, expect, it, vi } from 'vitest';
+import { afterEach, describe, expect, it, vi } from 'vitest';
+import { setIdentityProviderForTests } from '@/lib/identity/provider';
+import type { IdentityProvider } from '@/lib/identity/types';
 
 vi.mock('@/lib/db', () => ({ prisma: {} }));
 vi.mock('@/inngest/client', () => ({
@@ -178,6 +180,21 @@ const ERASE_INPUT = {
   confirm: true as const,
 };
 
+afterEach(() => {
+  setIdentityProviderForTests(null);
+});
+
+function verifiedClerkProvider(idsFor: (email: string) => readonly string[]): IdentityProvider {
+  return {
+    name: 'dsar-unit',
+    isConfigured: () => true,
+    resolveActor: async () => ({ status: 'unauthenticated' }),
+    getSubject: async () => null,
+    getActor: async () => null,
+    findUserIdsWithVerifiedEmail: async (email) => [...idsFor(email)],
+  };
+}
+
 function makeScholarship(overrides: Record<string, unknown> = {}) {
   return {
     id: 'sch_subject',
@@ -299,40 +316,36 @@ function pageCoverageRows(
   if (args.orderBy && JSON.stringify(args.orderBy) !== JSON.stringify({ id: 'asc' })) {
     throw new Error(`${model}: unrecognized orderBy`);
   }
+  const fieldMatches = (value: unknown, field: unknown): boolean => {
+    if (typeof field === 'string' || typeof field === 'boolean') return value === field;
+    if (!field || typeof field !== 'object') throw new Error(`${model}: unrecognized where`);
+    const spec = field as { equals?: unknown; in?: unknown; has?: unknown };
+    const ops = (['equals', 'in', 'has'] as const).filter((op) => op in spec);
+    if (ops.length !== 1) throw new Error(`${model}: unrecognized where`);
+    if (ops[0] === 'equals') {
+      return (
+        typeof value === 'string' &&
+        typeof spec.equals === 'string' &&
+        value.toLowerCase() === spec.equals.toLowerCase()
+      );
+    }
+    if (ops[0] === 'in') {
+      return typeof value === 'string' && Array.isArray(spec.in) && spec.in.map(String).includes(value);
+    }
+    return Array.isArray(value) && value.some((item) => item === spec.has);
+  };
+  const whereMatches = (row: Record<string, unknown>, where: unknown): boolean => {
+    if (!where || typeof where !== 'object') throw new Error(`${model}: unrecognized where`);
+    const record = where as Record<string, unknown>;
+    if (Array.isArray(record.AND)) return record.AND.every((clause) => whereMatches(row, clause));
+    if (Array.isArray(record.OR)) return record.OR.some((clause) => whereMatches(row, clause));
+    return Object.entries(record).every(([key, field]) => fieldMatches(row[key], field));
+  };
   let matched: Array<Record<string, unknown>>;
   if (args.where === undefined) {
     matched = [...rows];
   } else {
-    if (!args.where || typeof args.where !== 'object' || !Array.isArray((args.where as { OR?: unknown }).OR)) {
-      throw new Error(`${model}: unrecognized where`);
-    }
-    const clauses = (args.where as { OR: unknown[] }).OR.map((clause) => {
-      if (!clause || typeof clause !== 'object') throw new Error(`${model}: unrecognized where`);
-      return clause as Record<string, unknown>;
-    });
-    const fieldMatches = (value: unknown, field: unknown): boolean => {
-      if (typeof field === 'string' || typeof field === 'boolean') return value === field;
-      if (!field || typeof field !== 'object') throw new Error(`${model}: unrecognized where`);
-      const spec = field as { equals?: unknown; in?: unknown; has?: unknown };
-      const ops = (['equals', 'in', 'has'] as const).filter((op) => op in spec);
-      if (ops.length !== 1) throw new Error(`${model}: unrecognized where`);
-      if (ops[0] === 'equals') {
-        return (
-          typeof value === 'string' &&
-          typeof spec.equals === 'string' &&
-          value.toLowerCase() === spec.equals.toLowerCase()
-        );
-      }
-      if (ops[0] === 'in') {
-        return typeof value === 'string' && Array.isArray(spec.in) && spec.in.map(String).includes(value);
-      }
-      return Array.isArray(value) && value.some((item) => item === spec.has);
-    };
-    matched = rows.filter((row) =>
-      clauses.some((clause) =>
-        Object.entries(clause).every(([key, field]) => fieldMatches(row[key], field)),
-      ),
-    );
+    matched = rows.filter((row) => whereMatches(row, args.where));
   }
   matched.sort((left, right) => String(left.id).localeCompare(String(right.id)));
   if (args.cursor) {
@@ -362,6 +375,23 @@ function matchIdIn<T extends { id?: unknown }>(rows: T[], where: unknown): T[] |
   if (!ids) return null;
   const set = new Set(ids);
   return rows.filter((row) => typeof row.id === 'string' && set.has(row.id));
+}
+
+/** Apply `{ AND: [...] }` by intersecting each clause. Null when `where` is not AND. */
+function intersectAnd<T extends { id?: unknown }>(
+  rows: T[],
+  where: unknown,
+  filter: (rows: T[], clause: unknown) => T[],
+): T[] | null {
+  if (!where || typeof where !== 'object' || !Array.isArray((where as { AND?: unknown }).AND)) {
+    return null;
+  }
+  let matched = rows;
+  for (const clause of (where as { AND: unknown[] }).AND) {
+    const ids = new Set(filter(matched, clause).map((row) => String(row.id)));
+    matched = matched.filter((row) => ids.has(String(row.id)));
+  }
+  return matched;
 }
 
 function createMockDb(seed: {
@@ -466,7 +496,9 @@ function createMockDb(seed: {
     rows[idx] = { ...rows[idx], ...data };
     return rows[idx];
   };
-  const filterSeats = (rows: Row[], where: unknown) => {
+  const filterSeats = (rows: Row[], where: unknown): Row[] => {
+    const anded = intersectAnd(rows, where, filterSeats);
+    if (anded) return anded;
     const byId = matchIdIn(rows, where);
     if (byId) return byId;
     const emails = extractEmailCandidates(where);
@@ -503,7 +535,9 @@ function createMockDb(seed: {
     }
     return values;
   };
-  const filterVolunteerProfiles = (rows: Row[], where: unknown) => {
+  const filterVolunteerProfiles = (rows: Row[], where: unknown): Row[] => {
+    const anded = intersectAnd(rows, where, filterVolunteerProfiles);
+    if (anded) return anded;
     const byId = matchIdIn(rows, where);
     if (byId) return byId;
     const equals = emailClauseValues(where, 'equals');
@@ -587,7 +621,9 @@ function createMockDb(seed: {
       })
     );
   };
-  const filterVirtualRows = (rows: Row[], where: unknown) => {
+  const filterVirtualRows = (rows: Row[], where: unknown): Row[] => {
+    const anded = intersectAnd(rows, where, filterVirtualRows);
+    if (anded) return anded;
     const byId = matchIdIn(rows, where);
     if (byId) return byId;
     return filterOrRows(rows, where, 'virtualRegistration.findMany', (row, clause) => {
@@ -605,7 +641,9 @@ function createMockDb(seed: {
       return rejectUnreadWhere('virtualRegistration.findMany', 'where');
     });
   };
-  const filterCfpRows = (rows: Row[], where: unknown) => {
+  const filterCfpRows = (rows: Row[], where: unknown): Row[] => {
+    const anded = intersectAnd(rows, where, filterCfpRows);
+    if (anded) return anded;
     const byId = matchIdIn(rows, where);
     if (byId) return byId;
     return filterOrRows(rows, where, 'cfpSubmission.findMany', (row, clause) => {
@@ -622,7 +660,9 @@ function createMockDb(seed: {
       return rejectUnreadWhere('cfpSubmission.findMany', 'where');
     });
   };
-  const filterSpeakerRows = (rows: Row[], where: unknown) => {
+  const filterSpeakerRows = (rows: Row[], where: unknown): Row[] => {
+    const anded = intersectAnd(rows, where, filterSpeakerRows);
+    if (anded) return anded;
     const byId = matchIdIn(rows, where);
     if (byId) return byId;
     return filterOrRows(rows, where, 'speakerComm.findMany', (row, clause) => {
@@ -749,28 +789,35 @@ function createMockDb(seed: {
   const db = {
     registration: {
       findMany: vi.fn(async ({ where }: { where?: Record<string, unknown> }) => {
-        const byId = matchIdIn(registrations, where);
-        if (byId) return byId;
+        const filterRegs = (rows: typeof registrations, clause: unknown) => {
+          const byId = matchIdIn(rows, clause);
+          if (byId) return byId;
+          if (!clause || typeof clause !== 'object') return [];
+          const record = clause as Record<string, unknown>;
+          if (Array.isArray(record.OR)) {
+            return rows.filter((row) =>
+              (record.OR as Array<Record<string, unknown>>).some((part) => {
+                const email = equalsValue(part, 'email');
+                if (email !== undefined) return matchesEmailInsensitive(row.email as string, [email]);
+                const clerks = inValues(part, 'clerkUserId');
+                return (
+                  clerks !== undefined &&
+                  typeof row.clerkUserId === 'string' &&
+                  clerks.includes(row.clerkUserId)
+                );
+              }),
+            );
+          }
+          if (record.clerkUserId && typeof record.clerkUserId === 'object') {
+            const ids = (record.clerkUserId as { in: string[] }).in ?? [];
+            return rows.filter((row) => ids.includes(row.clerkUserId as string));
+          }
+          return [];
+        };
+        const anded = intersectAnd(registrations, where, filterRegs);
+        if (anded) return anded;
         if (!where) return registrations;
-        if (where.OR) {
-          const emails = extractEmailCandidates(where);
-          return registrations.filter((r) =>
-            matchesEmailInsensitive(r.email as string, emails)
-          );
-        }
-        if (where.clerkUserId && typeof where.clerkUserId === 'object') {
-          const ids = (where.clerkUserId as { in: string[] }).in ?? [];
-          const notIn =
-            where.id && typeof where.id === 'object'
-              ? ((where.id as { notIn?: string[] }).notIn ?? [])
-              : [];
-          return registrations.filter(
-            (r) =>
-              ids.includes(r.clerkUserId as string) &&
-              !notIn.includes(r.id as string)
-          );
-        }
-        return registrations;
+        return filterRegs(registrations, where);
       }),
       update: vi.fn(
         async ({
@@ -797,12 +844,13 @@ function createMockDb(seed: {
     },
     scholarshipApplication: {
       findMany: vi.fn(async ({ where }: { where?: unknown }) => {
-        const byId = matchIdIn(scholarships, where);
-        if (byId) return byId;
-        const emails = extractEmailCandidates(where);
-        return scholarships.filter((r) =>
-          matchesEmailInsensitive(r.email as string, emails)
-        );
+        const filter = (rows: typeof scholarships, clause: unknown) => {
+          const byId = matchIdIn(rows, clause);
+          if (byId) return byId;
+          const emails = extractEmailCandidates(clause);
+          return rows.filter((row) => matchesEmailInsensitive(row.email as string, emails));
+        };
+        return intersectAnd(scholarships, where, filter) ?? filter(scholarships, where);
       }),
       update: vi.fn(
         async ({
@@ -849,14 +897,17 @@ function createMockDb(seed: {
     },
     ticketOrder: {
       findMany: vi.fn(async ({ where }: { where?: unknown }) => {
-        const byId = matchIdIn(orders, where);
-        if (byId) return byId;
-        const emails = extractEmailCandidates(where);
-        return orders.filter(
-          (r) =>
-            matchesEmailInsensitive(r.purchaserEmail as string, emails) ||
-            matchesEmailInsensitive(r.billingEmail as string, emails)
-        );
+        const filter = (rows: typeof orders, clause: unknown) => {
+          const byId = matchIdIn(rows, clause);
+          if (byId) return byId;
+          const emails = extractEmailCandidates(clause);
+          return rows.filter(
+            (row) =>
+              matchesEmailInsensitive(row.purchaserEmail as string, emails) ||
+              matchesEmailInsensitive(row.billingEmail as string, emails),
+          );
+        };
+        return intersectAnd(orders, where, filter) ?? filter(orders, where);
       }),
       update: vi.fn(
         async ({
@@ -927,9 +978,12 @@ function createMockDb(seed: {
     },
     volunteerBenefitGrant: {
       findMany: vi.fn(async ({ where }: { where?: unknown } = {}) => {
-        const byId = matchIdIn(volunteerGrants, where);
-        if (byId) return byId;
-        return filterByProfileId(volunteerGrants, where);
+        const filter = (rows: typeof volunteerGrants, clause: unknown) => {
+          const byId = matchIdIn(rows, clause);
+          if (byId) return byId;
+          return filterByProfileId(rows, clause);
+        };
+        return intersectAnd(volunteerGrants, where, filter) ?? filter(volunteerGrants, where);
       }),
       update: vi.fn(
         async ({ where, data }: { where: { id: string }; data: Row }) =>
@@ -1113,9 +1167,12 @@ function createMockDb(seed: {
           },
           volunteerBenefitGrant: {
             findMany: vi.fn(async ({ where }: { where?: unknown } = {}) => {
-              const byId = matchIdIn(t.volunteerGrants, where);
-              if (byId) return byId;
-              return filterByProfileId(t.volunteerGrants, where);
+              const filter = (rows: typeof t.volunteerGrants, clause: unknown) => {
+                const byId = matchIdIn(rows, clause);
+                if (byId) return byId;
+                return filterByProfileId(rows, clause);
+              };
+              return intersectAnd(t.volunteerGrants, where, filter) ?? filter(t.volunteerGrants, where);
             }),
             update: wrapUpdate(
               'volunteerBenefitGrant.update',
@@ -1628,6 +1685,98 @@ describe('exportDataSubject', () => {
     expect(request.type).toBe('EXPORT');
     expect(request.status).toBe('COMPLETED');
     expect(db._state.audits[0].action).toBe('data_subject.export');
+  });
+});
+
+describe('fixed Clerk id and in-transaction ownership (#409)', () => {
+  it('exports and erases a registration with the verified Clerk id and a different email', async () => {
+    setIdentityProviderForTests(
+      verifiedClerkProvider((email) => (email === 'ada@example.com' ? ['user_ada'] : [])),
+    );
+    const db = createMockDb({
+      registrations: [
+        makeReg({
+          id: 'reg_clerk_only',
+          email: 'ada.other@example.com',
+          clerkUserId: 'user_ada',
+          firstName: 'Ada',
+          lastName: 'Other',
+          answers: [],
+        }),
+        makeOtherReg(),
+      ],
+    });
+
+    const exported = await exportDataSubject(db, {
+      subjectEmail: 'ada@example.com',
+      requestedByClerkId: 'admin_1',
+    });
+    const exportedIds = (exported.bundle.registrations as Array<{ id: string }>).map(
+      (row) => row.id,
+    );
+    expect(exportedIds).toEqual(['reg_clerk_only']);
+    expect(exported.json).not.toContain('grace@example.com');
+
+    const erased = await eraseDataSubject(db, ERASE_INPUT);
+    expect(erased.registrationsUpdated).toBe(1);
+    expect(db._state.registrations.find((row) => row.id === 'reg_clerk_only')).toMatchObject({
+      firstName: REDACTED_NAME,
+      lastName: REDACTED_NAME,
+    });
+    expect(
+      isAnonymizedEmail(
+        String(db._state.registrations.find((row) => row.id === 'reg_clerk_only')?.email),
+      ),
+    ).toBe(true);
+    expect(db._state.registrations.find((row) => row.id === 'reg_other')).toMatchObject({
+      firstName: 'Grace',
+      email: 'grace@example.com',
+    });
+  });
+
+  it('does not change a row reassigned to another person between discovery and the transaction', async () => {
+    const db = createMockDb({
+      registrations: [
+        makeReg({ id: 'reg_keep', answers: [] }),
+        makeReg({ id: 'reg_move', email: 'ada@example.com', firstName: 'Ada', answers: [] }),
+      ],
+    });
+    const findMany = db.registration.findMany as unknown as {
+      getMockImplementation: () =>
+        | ((args?: { where?: unknown }) => Promise<readonly { id?: string }[]>)
+        | undefined;
+      mockImplementation: (
+        fn: (args?: { where?: unknown }) => Promise<readonly { id?: string }[]>,
+      ) => void;
+    };
+    const original = findMany.getMockImplementation();
+    if (!original) throw new Error('registration.findMany has no implementation');
+    let discovered = false;
+    findMany.mockImplementation(async (args) => {
+      const rows = await original(args);
+      if (!discovered) {
+        discovered = true;
+        const moved = db._state.registrations.find((row) => row.id === 'reg_move');
+        if (!moved) throw new Error('reg_move missing after discovery');
+        moved.email = 'grace@example.com';
+        moved.clerkUserId = 'user_grace';
+        moved.firstName = 'Grace';
+        moved.lastName = 'Hopper';
+      }
+      return rows;
+    });
+
+    const result = await eraseDataSubject(db, ERASE_INPUT);
+    expect(result.registrationsUpdated).toBe(1);
+    expect(db._state.registrations.find((row) => row.id === 'reg_keep')?.firstName).toBe(
+      REDACTED_NAME,
+    );
+    expect(db._state.registrations.find((row) => row.id === 'reg_move')).toMatchObject({
+      firstName: 'Grace',
+      lastName: 'Hopper',
+      email: 'grace@example.com',
+      clerkUserId: 'user_grace',
+    });
   });
 });
 

@@ -72,12 +72,17 @@ function clauseMatches(row: Row, clause: Record<string, unknown>): boolean {
   });
 }
 
+function whereMatches(row: Row, where: unknown): boolean {
+  if (!where || typeof where !== 'object') return false;
+  const record = where as { AND?: unknown[]; OR?: Array<Record<string, unknown>> };
+  if (Array.isArray(record.AND)) return record.AND.every((clause) => whereMatches(row, clause));
+  if (Array.isArray(record.OR)) return record.OR.some((clause) => clauseMatches(row, clause));
+  return clauseMatches(row, record as Record<string, unknown>);
+}
+
 function page(rows: Row[], args: { where?: unknown; take?: number; cursor?: { id?: string }; skip?: number }) {
   let matched = rows;
-  const where = args.where as { OR?: Array<Record<string, unknown>> } | undefined;
-  if (where?.OR) {
-    matched = rows.filter((row) => where.OR!.some((clause) => clauseMatches(row, clause)));
-  }
+  if (args.where) matched = rows.filter((row) => whereMatches(row, args.where));
   matched = [...matched].sort((a, b) => a.id.localeCompare(b.id));
   if (args.cursor?.id) {
     const index = matched.findIndex((row) => row.id === args.cursor?.id);

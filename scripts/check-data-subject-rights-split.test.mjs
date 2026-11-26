@@ -237,7 +237,7 @@ test("no after files cannot match", () => {
 // merge-base. A missing blob still fails the test.
 const SPLIT_BASE_SHA = "9b00d21f8ccb1622334d1146b2f8059b45c7f120";
 
-test("the live barrel still exports every pre-split public name", () => {
+test("the data-subject-rights barrel still exports every pre-split name", () => {
   const repo = path.resolve(path.dirname(fileURLToPath(import.meta.url)), "..");
   const before = readBeforeFromGit(repo, undefined, SPLIT_BASE_SHA);
   if (!before.text.includes("export ")) {
@@ -245,7 +245,7 @@ test("the live barrel still exports every pre-split public name", () => {
   }
   const historical = publicSurface(before.text, "src/lib/data-subject-rights.ts");
   if (historical.all.length === 0) {
-    throw new Error("pre-split blob exported nothing; cannot evaluate the split");
+    throw new Error("pre-split blob exported nothing; cannot check pre-split export names");
   }
   const indexPath = path.join(repo, "src/lib/data-subject-rights/index.ts");
   const indexText = readFileSync(indexPath, "utf8");
@@ -268,8 +268,8 @@ test("the live barrel still exports every pre-split public name", () => {
     }
   }
   if (live.length === 0) {
-    throw new Error("live barrel exported nothing; cannot evaluate the split");
+    throw new Error("live barrel exported nothing; cannot check pre-split export names");
   }
   const missing = historical.all.filter((name) => !live.includes(name));
-  assert.deepEqual(missing, [], `live barrel dropped pre-split exports: ${missing.join(", ")}`);
+  assert.deepEqual(missing, [], "the data-subject-rights barrel still exports every pre-split name");
 });

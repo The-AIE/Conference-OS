@@ -16,7 +16,6 @@ import {
   parseErasedAlias,
   subjectEmailLookupValues,
   subjectErasureHash,
-  verifiedClerkIdsForSubject,
 } from './subject';
 
 type VolunteerLookup =
@@ -90,7 +89,7 @@ function volunteerProfileWhere(lookup: VolunteerLookup): Prisma.VolunteerProfile
   };
 }
 
-type VolunteerProfileRow = VolunteerProfilePiiSnapshot & {
+export type VolunteerProfileRow = VolunteerProfilePiiSnapshot & {
   id: string;
   eventId: string;
   createdAt: Date;
@@ -134,19 +133,29 @@ type VolunteerAcceptanceRow = {
  * identities. `eventId` on the request is a label only; it does not narrow
  * this query.
  */
+/** Same predicate discovery uses for volunteer profiles. */
+export function subjectVolunteerOwnership(subjectEmail: string): {
+  where: Prisma.VolunteerProfileWhereInput;
+  owns: (row: { email?: string | null; emailNormalized?: string | null }) => boolean;
+} {
+  const lookup = volunteerLookup(subjectEmail);
+  return {
+    where: volunteerProfileWhere(lookup),
+    owns: (row) =>
+      volunteerFieldMatches(row.emailNormalized, lookup) ||
+      volunteerFieldMatches(row.email, lookup),
+  };
+}
+
 async function findSubjectVolunteerProfiles(
   db: DataSubjectDb,
   subjectEmail: string
 ): Promise<VolunteerProfileRow[]> {
-  const lookup = volunteerLookup(subjectEmail);
+  const ownership = subjectVolunteerOwnership(subjectEmail);
   const rows = await db.volunteerProfile.findMany({
-    where: volunteerProfileWhere(lookup),
+    where: ownership.where,
   });
-  return rows.filter(
-    (row) =>
-      volunteerFieldMatches(row.emailNormalized, lookup) ||
-      volunteerFieldMatches(row.email, lookup)
-  );
+  return rows.filter(ownership.owns);
 }
 
 async function findSubjectVolunteerEvidence(
@@ -270,28 +279,80 @@ function unionById<T extends IdRow>(groups: ReadonlyArray<readonly T[]>): T[] {
   return out;
 }
 
-async function readByIds<T extends IdRow>(
-  ids: readonly string[],
-  findMany: (args: { where: { id: { in: string[] } } }) => Promise<readonly T[]>,
-): Promise<T[]> {
-  if (ids.length === 0) return [];
-  return [...(await findMany({ where: { id: { in: [...ids] } } }))];
+function fieldStillMatches(value: unknown, spec: unknown): boolean {
+  if (!spec || typeof spec !== 'object' || Array.isArray(spec)) return value === spec;
+  const check = spec as { equals?: unknown; in?: unknown; startsWith?: unknown; mode?: unknown };
+  const insensitive = check.mode === 'insensitive';
+  if ('equals' in check) {
+    if (typeof value !== 'string' || typeof check.equals !== 'string') return false;
+    return insensitive ? value.toLowerCase() === check.equals.toLowerCase() : value === check.equals;
+  }
+  if ('in' in check) {
+    return typeof value === 'string' && Array.isArray(check.in) && check.in.includes(value);
+  }
+  if ('startsWith' in check) {
+    if (typeof value !== 'string' || typeof check.startsWith !== 'string') return false;
+    const hay = insensitive ? value.toLowerCase() : value;
+    const needle = insensitive ? check.startsWith.toLowerCase() : check.startsWith;
+    return hay.startsWith(needle);
+  }
+  return false;
 }
 
-/** Discovered ids, plus rows the indexed lookup still matches. */
+/** Fail closed: an unrecognized predicate does not keep the row. */
+function rowMatchesOwnership(row: object, where: object): boolean {
+  const record = where as Record<string, unknown>;
+  const asClause = (clause: unknown) =>
+    clause !== null && typeof clause === 'object' && !Array.isArray(clause)
+      ? (clause as Record<string, unknown>)
+      : null;
+  if (Array.isArray(record.AND)) {
+    return record.AND.every((clause) => {
+      const next = asClause(clause);
+      return next !== null && rowMatchesOwnership(row, next);
+    });
+  }
+  if (Array.isArray(record.OR)) {
+    return record.OR.some((clause) => {
+      const next = asClause(clause);
+      return next !== null && rowMatchesOwnership(row, next);
+    });
+  }
+  const keys = Object.keys(record);
+  if (keys.length === 0) return false;
+  const fields = row as Record<string, unknown>;
+  return keys.every((key) => fieldStillMatches(fields[key], record[key]));
+}
+
+/**
+ * Re-read discovered ids with the same ownership predicate used in discovery.
+ * A row that no longer matches is dropped. `owns` is the stricter in-memory
+ * half of that predicate when the query alone can over-match.
+ */
 export async function idsThen<T extends IdRow>(
   ids: readonly string[],
-  findMany: (args: { where: { id: { in: string[] } } }) => Promise<readonly T[]>,
-  matched: readonly T[],
+  findMany: (args: { where: Record<string, unknown> }) => Promise<readonly T[]>,
+  ownership: Record<string, unknown>,
+  owns?: (row: T) => boolean,
 ): Promise<T[]> {
-  return unionById([await readByIds(ids, findMany), matched]);
+  const stillOwns = (row: T) =>
+    owns ? owns(row) : rowMatchesOwnership(row, ownership);
+  const matched = (await findMany({ where: ownership })).filter(stillOwns);
+  if (ids.length === 0) return unionById([matched]);
+  const reread = await findMany({
+    where: { AND: [{ id: { in: [...ids] } }, ownership] },
+  });
+  const allowed = new Set(ids);
+  return unionById([
+    reread.filter((row) => allowed.has(row.id) && stillOwns(row)),
+    matched,
+  ]);
 }
 
 /** Indexed lookup on the fixed subject set. Read-only. Stays outside the erasure write transaction. */
 export async function discoverTargets(db: DataSubjectDb, subjectEmail: string) {
   const emails = subjectEmailLookupValues(subjectEmail);
-  const clerkIds = await verifiedClerkIdsForSubject(subjectEmail);
-  const { registrations } = await findSubjectRegistrations(db, subjectEmail);
+  const { registrations, clerkIds } = await findSubjectRegistrations(db, subjectEmail);
   const or = emails.map((email) => ({ email: { equals: email, mode: 'insensitive' as const } }));
   const profiles = await findSubjectVolunteerProfiles(db, subjectEmail);
   const evidence = await findSubjectVolunteerEvidence(db, profiles);

@@ -16,17 +16,19 @@ import {
   ERASE_DATA_SUBJECT_TX_MAX_WAIT_MS, ERASE_DATA_SUBJECT_TX_TIMEOUT_MS,
   ERASE_SERIALIZABLE_ATTEMPTS, REDACTED_NAME, REDACTED_VOLUNTEER_GRANT_TEXT,
   VolunteerWaiverErasureManualReviewError, anonymizeEmail, erasureWriteCount,
-  findSubjectRegistrations, groupByErasurePayload, isAnonymizedEmail,
+  groupByErasurePayload, isAnonymizedEmail,
   isRegistrationErased, isSerializationConflict, isValidSubjectEmail,
   isVolunteerGrantTextRedacted, isVolunteerProfileErased, normalizeSubjectEmail,
-  registrationErasureUpdate, subjectEmailLookupValues, volunteerProfileErasureUpdate,
+  registrationErasureUpdate, registrationOwnershipWhere, subjectEmailLookupValues,
+  volunteerProfileErasureUpdate,
   writeErasureGroups,
 } from './subject';
 import {
   discoverTargets,
   findSubjectVolunteerEvidence,
-  findSubjectVolunteerProfiles,
   idsThen,
+  subjectVolunteerOwnership,
+  type VolunteerProfileRow,
 } from './volunteers';
 
 /**
@@ -90,13 +92,13 @@ export async function eraseDataSubject(
         return await db.$transaction(
       async (tx) => {
         await claimSubjectLedger(tx, subjectEmail);
-        const { registrations: matchedRegs } = await findSubjectRegistrations(tx, subjectEmail);
+        const emails = subjectEmailLookupValues(subjectEmail);
+        const registrationWhere = registrationOwnershipWhere(subjectEmail, discovered.clerkIds);
         const registrations = await idsThen(
           discovered.registrationIds,
-          (args) => tx.registration.findMany(args),
-          matchedRegs,
+          (args) => tx.registration.findMany({ where: args.where as Prisma.RegistrationWhereInput }),
+          registrationWhere,
         );
-        const emails = subjectEmailLookupValues(subjectEmail);
         const emailOr = emails.map((email) => ({
           email: { equals: email, mode: 'insensitive' as const },
         }));
@@ -105,17 +107,21 @@ export async function eraseDataSubject(
         // for the ledger; "alreadyErased" when every matched reg is already redacted.
         const allMatchedAlreadyErased =
           registrations.length > 0 && liveRegs.length === 0;
-        const volunteerProfiles = await idsThen(
+        const volunteerOwned = subjectVolunteerOwnership(subjectEmail);
+        const volunteerProfiles = await idsThen<VolunteerProfileRow>(
           discovered.volunteerIds,
-          (args) => tx.volunteerProfile.findMany(args),
-          await findSubjectVolunteerProfiles(tx, subjectEmail),
+          (args) => tx.volunteerProfile.findMany({ where: args.where as Prisma.VolunteerProfileWhereInput }),
+          volunteerOwned.where,
+          volunteerOwned.owns,
         );
-        const { grants: foundGrants, acceptances: volunteerAcceptances } =
-          await findSubjectVolunteerEvidence(tx, volunteerProfiles);
+        const { acceptances: volunteerAcceptances } = await findSubjectVolunteerEvidence(
+          tx,
+          volunteerProfiles,
+        );
         const volunteerGrants = await idsThen(
           discovered.grantIds,
-          (args) => tx.volunteerBenefitGrant.findMany(args),
-          foundGrants,
+          (args) => tx.volunteerBenefitGrant.findMany({ where: args.where as Prisma.VolunteerBenefitGrantWhereInput }),
+          { profileId: { in: volunteerProfiles.map((profile) => profile.id) } },
         );
         if (volunteerAcceptances.length > 0) {
           throw new VolunteerWaiverErasureManualReviewError();
@@ -146,9 +152,12 @@ export async function eraseDataSubject(
             });
           }
           // Scholarship apps by subject email (not already erased).
-          const scholarships = await idsThen(discovered.scholarshipIds, (args) => tx.scholarshipApplication.findMany(args), await tx.scholarshipApplication.findMany({
-            where: { OR: emailOr },
-          }));
+          const scholarshipWhere = { OR: emailOr };
+          const scholarships = await idsThen(
+            discovered.scholarshipIds,
+            (args) => tx.scholarshipApplication.findMany({ where: args.where as Prisma.ScholarshipApplicationWhereInput }),
+            scholarshipWhere,
+          );
           const liveScholarships = scholarships.filter(
             (row) =>
               !(
@@ -176,9 +185,11 @@ export async function eraseDataSubject(
               whyAttending: '[redacted]',
             }))
           );
-          const virtuals = await idsThen(discovered.virtualIds, (args) => tx.virtualRegistration.findMany(args), await tx.virtualRegistration.findMany({
-            where: { OR: emailOr },
-          }));
+          const virtuals = await idsThen(
+            discovered.virtualIds,
+            (args) => tx.virtualRegistration.findMany({ where: args.where as Prisma.VirtualRegistrationWhereInput }),
+            { OR: emailOr },
+          );
           const liveVirtuals = virtuals.filter(
             (row) =>
               !(
@@ -198,21 +209,17 @@ export async function eraseDataSubject(
               organization: null,
             }))
           );
-          const orders = await idsThen(discovered.orderIds, (args) => tx.ticketOrder.findMany(args), await tx.ticketOrder.findMany({
-            where: {
-              OR: emails.flatMap((email) => [
-                {
-                  purchaserEmail: {
-                    equals: email,
-                    mode: 'insensitive' as const,
-                  },
-                },
-                {
-                  billingEmail: { equals: email, mode: 'insensitive' as const },
-                },
-              ]),
-            },
-          }));
+          const orderWhere = {
+            OR: emails.flatMap((email) => [
+              { purchaserEmail: { equals: email, mode: 'insensitive' as const } },
+              { billingEmail: { equals: email, mode: 'insensitive' as const } },
+            ]),
+          };
+          const orders = await idsThen(
+            discovered.orderIds,
+            (args) => tx.ticketOrder.findMany({ where: args.where as Prisma.TicketOrderWhereInput }),
+            orderWhere,
+          );
           const liveOrders = orders.filter((order) => {
             const purchaserDone =
               order.purchaserFirstName === REDACTED_NAME &&
@@ -241,13 +248,16 @@ export async function eraseDataSubject(
               taxId: null,
             }))
           );
-          const seats = await idsThen(discovered.seatIds, (args) => tx.groupSeat.findMany(args), await tx.groupSeat.findMany({
-            where: {
-              OR: emails.map((email) => ({
-                inviteEmail: { equals: email, mode: 'insensitive' as const },
-              })),
-            },
-          }));
+          const seatWhere = {
+            OR: emails.map((email) => ({
+              inviteEmail: { equals: email, mode: 'insensitive' as const },
+            })),
+          };
+          const seats = await idsThen(
+            discovered.seatIds,
+            (args) => tx.groupSeat.findMany({ where: args.where as Prisma.GroupSeatWhereInput }),
+            seatWhere,
+          );
           const liveSeats = seats.filter(
             (seat) =>
               seat.inviteEmail != null && !isAnonymizedEmail(seat.inviteEmail)
@@ -258,16 +268,19 @@ export async function eraseDataSubject(
               inviteEmail: anonymizeEmail(seat.inviteEmail as string),
             }))
           );
-          const cfps = await idsThen(discovered.cfpIds, (args) => tx.cfpSubmission.findMany(args), await tx.cfpSubmission.findMany({
-            where: {
-              OR: [
-                ...emailOr,
-                ...(discovered.clerkIds.length
-                  ? [{ clerkUserId: { in: [...discovered.clerkIds] } }]
-                  : []),
-              ],
-            },
-          }));
+          const cfpWhere = {
+            OR: [
+              ...emailOr,
+              ...(discovered.clerkIds.length
+                ? [{ clerkUserId: { in: [...discovered.clerkIds] } }]
+                : []),
+            ],
+          };
+          const cfps = await idsThen(
+            discovered.cfpIds,
+            (args) => tx.cfpSubmission.findMany({ where: args.where as Prisma.CfpSubmissionWhereInput }),
+            cfpWhere,
+          );
           const liveCfps = cfps.filter(
             (row) =>
               !(
@@ -298,16 +311,16 @@ export async function eraseDataSubject(
               shirtSize: null,
             }))
           );
-          const comms = await idsThen(discovered.commIds, (args) => tx.speakerComm.findMany(args), await tx.speakerComm.findMany({
-            where: {
-              OR: emails.map((email) => ({
-                recipientEmail: {
-                  equals: email,
-                  mode: 'insensitive' as const,
-                },
-              })),
-            },
-          }));
+          const commWhere = {
+            OR: emails.map((email) => ({
+              recipientEmail: { equals: email, mode: 'insensitive' as const },
+            })),
+          };
+          const comms = await idsThen(
+            discovered.commIds,
+            (args) => tx.speakerComm.findMany({ where: args.where as Prisma.SpeakerCommWhereInput }),
+            commWhere,
+          );
           const liveComms = comms.filter(
             (row) =>
               !(
