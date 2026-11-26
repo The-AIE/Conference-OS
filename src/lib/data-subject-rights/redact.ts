@@ -14,12 +14,10 @@ import type { CoverageModel } from './coverage-models';
 import { REDACTED_NAME } from './subject';
 
 const REDACTED_TEXT = '[redacted]';
-
 const ADDRESS_ATOM = /[A-Za-z0-9!#$%'*+\^_`{|}~.-]/;
 
 /** Glue that would make a digit run part of a longer token. */
 const PHONE_GLUE = /[A-Za-z0-9!#$%'*+\^_`{|}~]/;
-
 const ID_ATOM = /[A-Za-z0-9_-]/;
 
 const PHONE_SEPARATOR = /[().\-\s]/;
@@ -149,18 +147,15 @@ function phoneSpans(value: string): PhoneSpan[] {
   }
   return spans;
 }
-
 function emailRanges(value: string, email: string): Array<[number, number]> {
   return tokenRanges(value, normalizeSubjectEmail(email), ADDRESS_ATOM);
 }
-
 /** True when `value` is exactly one of the normalized addresses. */
 export function emailValueMatches(value: unknown, emails: readonly string[]): boolean {
   if (typeof value !== 'string' || value.length === 0) return false;
   const normalized = normalizeSubjectEmail(value);
   return emails.some((email) => normalizeSubjectEmail(email) === normalized);
 }
-
 function stringMentionsSubject(
   value: string,
   emails: readonly string[],
@@ -175,7 +170,6 @@ function stringMentionsSubject(
   }
   return ids.some((id) => id.length > 0 && tokenRanges(value, id.toLowerCase(), ID_ATOM).length > 0);
 }
-
 /** Walk a JSON value. A leaf matches as a whole value or as a whole token. */
 export function valueMentionsSubject(
   value: unknown,
@@ -202,9 +196,7 @@ export function valueMentionsSubject(
   }
   return false;
 }
-
 type Replacement = { start: number; end: number; text: string };
-
 function applyReplacements(value: string, ranges: readonly Replacement[]): string {
   const ordered = [...ranges].sort((left, right) => left.start - right.start || right.end - left.end);
   let out = '';
@@ -216,11 +208,9 @@ function applyReplacements(value: string, ranges: readonly Replacement[]): strin
   }
   return out + value.slice(cursor);
 }
-
 function isExactSubjectId(value: string, bag: RedactSubject): boolean {
   return value.length > 0 && (bag.clerk.has(value) || (bag.ids ?? []).includes(value));
 }
-
 function replaceSubjectTokens(
   value: string,
   emails: readonly string[],
@@ -249,7 +239,6 @@ function replaceSubjectTokens(
   }
   return applyReplacements(value, ranges);
 }
-
 export function redactString(value: string, bag: RedactSubject): string {
   const alias = anonymizeEmail(bag.subjectEmail);
   const emails = bag.emails
@@ -259,7 +248,6 @@ export function redactString(value: string, bag: RedactSubject): string {
   const ids = [...bag.clerk, ...(bag.ids ?? [])].filter((id) => id.length > 0).sort(byLengthDesc);
   return replaceSubjectTokens(value, emails, phones, ids, alias);
 }
-
 function redactJson(value: unknown, bag: RedactSubject): unknown {
   if (typeof value === 'string') {
     if (isExactSubjectId(value, bag)) return REDACTED_TEXT;
@@ -284,7 +272,6 @@ function redactJson(value: unknown, bag: RedactSubject): unknown {
   }
   return value;
 }
-
 function redactValue(
   op: string,
   key: string,
@@ -341,7 +328,6 @@ function redactValue(
       throw new Error(`unknown redact op ${op} on ${key}`);
   }
 }
-
 function same(left: unknown, right: unknown): boolean {
   if (Object.is(left, right)) return true;
   if (left && right && typeof left === 'object' && typeof right === 'object') {
@@ -349,7 +335,6 @@ function same(left: unknown, right: unknown): boolean {
   }
   return false;
 }
-
 export function nextData(
   spec: CoverageModel,
   row: Row,
@@ -365,15 +350,12 @@ export function nextData(
   }
   return changed ? data : null;
 }
-
 export const OTHER_PERSON = '[other person]';
-
 export type ExportSubject = {
   emails: readonly string[];
   phones: readonly string[];
   ids: readonly string[];
 };
-
 const SECRET_KEY = /token|secret|key|hash|endpoint|auth|session/i;
 
 export function sharedContextKey(key: string): boolean {
@@ -381,7 +363,6 @@ export function sharedContextKey(key: string): boolean {
   if (key === 'timestamp' || key === 'date') return true;
   return /At$/.test(key) || /Date$/.test(key);
 }
-
 function leafIsSubjectIdentifier(value: string, subject: ExportSubject): boolean {
   if (emailValueMatches(value, subject.emails)) return true;
   if (subject.ids.some((id) => id.length > 0 && id === value)) return true;
@@ -393,7 +374,6 @@ function leafIsSubjectIdentifier(value: string, subject: ExportSubject): boolean
     return digits.length > 0 && span.digits === digits;
   });
 }
-
 const NAME_BESIDE_EMAIL: Readonly<Record<string, readonly string[]>> = {
   name: ['email'], firstName: ['email'], lastName: ['email'],
   fromName: ['fromEmail'], contactName: ['contactEmail'],
@@ -402,7 +382,6 @@ const NAME_BESIDE_EMAIL: Readonly<Record<string, readonly string[]>> = {
   incomingFirstName: ['incomingEmail'], incomingLastName: ['incomingEmail'],
   purchaserFirstName: ['purchaserEmail'], purchaserLastName: ['purchaserEmail'],
 };
-
 const AUTHORED_CONTENT = new Set([
   'body', 'bodyText', 'bodyHtmlSanitized', 'bodyMarkdown', 'content',
   'subject', 'summary', 'title', 'description', 'notes', 'comment',
@@ -414,7 +393,33 @@ function nameColumnBelongsToSubject(field: string, row: Row, subject: ExportSubj
     emailValueMatches(row[emailField], subject.emails),
   );
 }
-
+function maskForeignIdentifiers(value: string, subject: ExportSubject): string {
+  const ranges: Replacement[] = [];
+  const emails = new Set(subject.emails.map(normalizeSubjectEmail));
+  const phones = new Set(subject.phones.map(phoneDigits).filter((digits) => digits.length > 0));
+  for (let at = 0; (at = value.indexOf('@', at)) >= 0;) {
+    let start = at, end = at + 1;
+    while (start > 0 && ADDRESS_ATOM.test(value[start - 1]!)) start -= 1;
+    while (end < value.length && ADDRESS_ATOM.test(value[end]!)) end += 1;
+    let tokenEnd = end;
+    while (tokenEnd > at + 1 && value[tokenEnd - 1] === '.') tokenEnd -= 1;
+    const token = value.slice(start, tokenEnd);
+    const domain = token.slice(at - start + 1);
+    if (start < at && tokenEnd > at + 1 && domain.includes('.') &&
+      emailRanges(value, value.slice(start, end)).some(([from, to]) => from === start && to === end) &&
+      !emails.has(normalizeSubjectEmail(token))) {
+      ranges.push({ start, end: tokenEnd, text: '[other-email]' });
+    }
+    at = end;
+  }
+  for (const span of phoneSpans(value)) {
+    const raw = value.slice(span.start, span.end);
+    const shaped = (raw.startsWith('+') && span.digits.length >= 8 && span.digits.length <= 15) ||
+      span.digits.length === 10 || (span.digits.length === 11 && span.digits.startsWith('1'));
+    if (shaped && !phones.has(span.digits)) ranges.push({ start: span.start, end: span.end, text: '[other-phone]' });
+  }
+  return applyReplacements(value, ranges);
+}
 function contentBelongsToSubject(
   field: string,
   spec: CoverageModel,
@@ -437,20 +442,17 @@ function contentBelongsToSubject(
     return typeof value === 'string' && subject.ids.includes(value);
   });
 }
-
 function numberIsSubjectIdentifier(value: number, subject: ExportSubject): boolean {
   if (!Number.isSafeInteger(value)) return false;
   const digits = String(Math.abs(value));
   return digits.length > 0 && subject.phones.some((phone) => phoneDigits(phone) === digits);
 }
-
 function projectSharedLeaf(value: unknown, subject: ExportSubject): unknown {
   const text = typeof value === 'bigint' ? value.toString() : value;
   if (typeof text === 'string' && leafIsSubjectIdentifier(text, subject)) return text;
   if (typeof text === 'number' && numberIsSubjectIdentifier(text, subject)) return text;
   return OTHER_PERSON;
 }
-
 function projectSharedPayload(value: unknown, subject: ExportSubject, key: string | null = null): unknown {
   if (Array.isArray(value)) return value.map((item) => projectSharedPayload(item, subject, null));
   if (value && typeof value === 'object' && !(value instanceof Date)) {
@@ -464,7 +466,6 @@ function projectSharedPayload(value: unknown, subject: ExportSubject, key: strin
   if (key && sharedContextKey(key)) return value;
   return projectSharedLeaf(value, subject);
 }
-
 function projectSharedScalar(
   spec: CoverageModel,
   row: Row,
@@ -478,10 +479,9 @@ function projectSharedScalar(
   if (sharedContextKey(field) || (spec.model === 'DomainEvent' && field === 'name')) return value;
   if (leafIsSubjectIdentifier(value, subject)) return value;
   if (nameColumnBelongsToSubject(field, row, subject)) return value;
-  if (contentBelongsToSubject(field, spec, row, subject)) return value;
+  if (contentBelongsToSubject(field, spec, row, subject)) return maskForeignIdentifiers(value, subject);
   return OTHER_PERSON;
 }
-
 export function projectExportedRow(spec: CoverageModel, row: Row, subject: ExportSubject): Row {
   const shared = spec.shared === true;
   const out: Record<string, unknown> = {};

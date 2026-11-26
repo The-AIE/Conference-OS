@@ -956,6 +956,30 @@ describe('subject coverage engine', () => {
     expect(JSON.stringify(bug)).not.toContain(ADA);
   });
 
+  it("masks another person's email inside Ada's bug-report description", async () => {
+    const description =
+      "Grace's email is grace@example.com. Ada's email is ada@example.com. Call Grace at +1 (555) 999-8888 or Ada at +1 (555) 121-2.";
+    const { db } = dbFor({
+      bugReport: [
+        {
+          id: 'bug_ada',
+          reporterEmail: ADA,
+          reporterName: 'Ada Lovelace',
+          description,
+          title: 'form failed',
+        },
+      ],
+    });
+    const exported = await exportSubjectCoverage(db, CTX);
+    const text = String(exported.BugReport?.[0]?.description);
+    expect(text).toContain("Grace's email is [other-email]");
+    expect(text).toContain(ADA);
+    expect(text).not.toContain(GRACE);
+    expect(text).toContain('[other-phone]');
+    expect(text).not.toContain('999-8888');
+    expect(text).toContain('+1 (555) 121-2');
+  });
+
   it('leaves CRM notes reached through another record unchanged', async () => {
     const notes = [
       {
