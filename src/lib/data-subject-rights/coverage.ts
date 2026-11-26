@@ -17,6 +17,7 @@ import { findIdsByLowerEmail, type EmailLookupTable } from './email-lookup';
 import {
   emailValueMatches,
   nextData,
+  rewriteReceiptEmails,
   projectExportedRow,
 } from './redact';
 
@@ -169,11 +170,21 @@ const DATA_SUBJECT_PROCESS_ACTIONS = new Set([
   'data_subject.erasure', 'data_subject.export', 'data_subject.watchdog_failed',
 ]);
 function isProcessReceipt(spec: CoverageModel, row: Row): boolean {
-  const action = spec.model === 'AuditLog' ? row.action : spec.model === 'DomainEvent' ? row.type : undefined;
+  const action = spec.model === 'AuditLog' ? row.action : spec.model === 'DomainEvent' ? row.name : undefined;
   return typeof action === 'string' && DATA_SUBJECT_PROCESS_ACTIONS.has(action);
 }
+function receiptData(row: Row, bag: Bag): Record<string, unknown> | null {
+  const data: Record<string, unknown> = {};
+  for (const [field, value] of Object.entries(row)) {
+    // The operator and receipt identity remain audit evidence, even for self-erasure.
+    if (['id', 'actorId', 'action', 'name'].includes(field)) continue;
+    const next = rewriteReceiptEmails(value, bag.subjectEmail);
+    if (JSON.stringify(next) !== JSON.stringify(value)) data[field] = next;
+  }
+  return Object.keys(data).length > 0 ? data : null;
+}
 function rowMatches(spec: CoverageModel, row: Row, bag: Bag): boolean {
-  if (isProcessReceipt(spec, row)) return false;
+  if (isProcessReceipt(spec, row)) return receiptData(row, bag) !== null;
   for (const field of spec.email ?? []) {
     if (emailValueMatches(row[field], bag.emails)) return true;
   }
@@ -251,6 +262,9 @@ function whereFor(
   spec: CoverageModel, bag: Bag, emailIds: string[] | null,
 ): Record<string, unknown> | null {
   const or: Record<string, unknown>[] = [];
+  if (spec.model === 'AuditLog' || spec.model === 'DomainEvent') {
+    or.push({ [spec.model === 'AuditLog' ? 'action' : 'name']: { in: [...DATA_SUBJECT_PROCESS_ACTIONS] } });
+  }
   if (emailIds === null) {
     for (const field of spec.email ?? []) {
       for (const email of bag.emails) or.push({ [field]: { equals: email } });
@@ -277,7 +291,7 @@ function whereFor(
 async function load(db: object, del: Delegate, spec: CoverageModel, bag: Bag): Promise<Row[]> {
   const where = whereFor(spec, bag, await matchedEmailIds(db, spec, bag.emails));
   if (where === null) return [];
-  const rows = (await readAll(del, spec, where)).filter((row) => !isProcessReceipt(spec, row));
+  const rows = (await readAll(del, spec, where)).filter((row) => !isProcessReceipt(spec, row) || rowMatches(spec, row, bag));
   for (const row of rows) {
     if (!rowMatches(spec, row, bag)) {
       throw new Error(
@@ -295,7 +309,7 @@ async function writeRows(
     subjectEmail: bag.subjectEmail, emails: bag.emails, phones: bag.phones, clerk: bag.clerk, ids: recordIds(bag),
   };
   for (const row of rows) {
-    const data = nextData(spec, row, subject);
+    const data = isProcessReceipt(spec, row) ? receiptData(row, bag) : nextData(spec, row, subject);
     if (!data) continue;
     const key = JSON.stringify(data);
     const existing = groups.get(key);
@@ -353,10 +367,10 @@ async function discover(
     const ids = seen.get(spec.delegate) ?? new Set<string>();
     if (!seen.has(spec.delegate)) seen.set(spec.delegate, ids);
     for (const row of rows) {
-      if (pendingOnly && !nextData(spec, row, {
+      if (pendingOnly && !(isProcessReceipt(spec, row) ? receiptData(row, bag) : nextData(spec, row, {
         subjectEmail: bag.subjectEmail, emails: bag.emails, phones: bag.phones,
         clerk: bag.clerk, ids: recordIds(bag),
-      })) continue;
+      }))) continue;
       ids.add(row.id);
     }
   }

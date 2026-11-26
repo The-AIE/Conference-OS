@@ -1786,10 +1786,38 @@ describe('fixed Clerk id and in-transaction ownership (#409)', () => {
     expect(db._state.registrations[0].answers.every((answer) => answer.value === '[redacted]')).toBe(true);
   });
 
+  it.each(['user_subject', 'user_other'])('rewrites legacy receipts while preserving operator %s', async (actorId) => {
+    setIdentityProviderForTests(verifiedClerkProvider(() => ['user_subject']));
+    const receipt = { id: 'legacy_export', actorId, action: 'data_subject.export', diff: {
+      subjectEmail: 'ada@example.com', note: 'Export for ADA@example.com',
+      nested: ['ada@example.com', 'grace@example.com'], registrationIds: ['reg_subject'],
+    } };
+    const db = createMockDb({ registrations: [makeReg()], coverage: { auditLog: [receipt] } });
+    await expect(eraseDataSubject(db, ERASE_INPUT)).resolves.toMatchObject({ status: 'COMPLETED' });
+    const key = subjectLedgerKey('ada@example.com');
+    expect(db._state.audits[0]).toEqual({ ...receipt, diff: {
+      subjectEmail: key, note: `Export for ${key}`, nested: [key, 'grace@example.com'], registrationIds: ['reg_subject'],
+    } });
+    expect(db._state.requests[0].status).toBe('COMPLETED');
+  });
+
+  it('treats a late plaintext receipt as pending and rewrites it before completion', async () => {
+    const db = createMockDb({ registrations: [makeReg()] });
+    db._beforeCommit = (tables) => {
+      tables.audits.push({ id: 'late_receipt', actorId: 'user_other', action: 'data_subject.export',
+        diff: { subjectEmail: 'ada@example.com' } });
+    };
+    await expect(eraseDataSubject(db, ERASE_INPUT)).resolves.toMatchObject({ status: 'COMPLETED' });
+    expect(db._state.audits.find((row) => row.id === 'late_receipt')).toMatchObject({
+      actorId: 'user_other', diff: { subjectEmail: subjectLedgerKey('ada@example.com') },
+    });
+    expect(db._state.audits.filter((row) => row.action === 'data_subject.erasure')).toHaveLength(2);
+  });
+
   it('completes self-erasure in one pass and preserves data-subject process receipts', async () => {
     setIdentityProviderForTests(verifiedClerkProvider(() => ['user_subject']));
     const receipt = { id: 'export_receipt', actorId: 'user_subject', action: 'data_subject.export', diff: { registrationIds: ['reg_subject'] } };
-    const event = { id: 'process_event', actorId: 'user_subject', type: 'data_subject.erasure', payload: { registrationId: 'reg_subject' } };
+    const event = { id: 'process_event', actorId: 'user_subject', name: 'data_subject.erasure', payload: { registrationId: 'reg_subject' } };
     const db = createMockDb({ registrations: [makeReg()], coverage: { auditLog: [receipt], domainEvent: [event] } });
     await expect(eraseDataSubject(db, { ...ERASE_INPUT, requestedByClerkId: 'user_subject' })).resolves.toMatchObject({ status: 'COMPLETED' });
     expect(db._state.audits).toHaveLength(2);

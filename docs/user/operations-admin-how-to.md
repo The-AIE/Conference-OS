@@ -182,7 +182,9 @@ If data continues to appear, the request is marked failed with the affected mode
 names. Resolve the source of those writes, then rerun the request; previously
 erased records are safe to process again. Verification also checks registration
 answers added after a registration was erased. Export, erasure, and watchdog
-audit receipts remain intact, including when an operator processes their own
+audit receipts retain their operator identity and process evidence. Plaintext copies
+of the subject email in older receipts are replaced with the ledger’s keyed hash,
+including when an operator processes their own
 request.
 
 1. Verify the requester's identity through the operator's approved process.

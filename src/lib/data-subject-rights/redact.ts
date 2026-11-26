@@ -9,6 +9,7 @@ import {
   isAnonymizedEmail,
   isErasedCapability,
   normalizeSubjectEmail,
+  subjectLedgerKey,
 } from './alias';
 import type { CoverageModel } from './coverage-models';
 import { REDACTED_NAME } from './subject';
@@ -237,6 +238,22 @@ export function redactString(value: string, bag: RedactSubject): string {
   const phones = [...bag.phones].sort(byLengthDesc);
   const ids = [...bag.clerk, ...(bag.ids ?? [])].filter((id) => id.length > 0).sort(byLengthDesc);
   return replaceSubjectTokens(value, emails, phones, ids, alias);
+}
+/** Preserve process evidence while replacing only plaintext subject email tokens. */
+export function rewriteReceiptEmails(value: unknown, subjectEmail: string): unknown {
+  if (value instanceof Date) return value;
+  if (typeof value === 'string') {
+    return applyReplacements(value, emailRanges(value, subjectEmail).map(([start, end]) => ({
+      start, end, text: subjectLedgerKey(subjectEmail),
+    })));
+  }
+  if (Array.isArray(value)) return value.map((item) => rewriteReceiptEmails(item, subjectEmail));
+  if (value && typeof value === 'object') {
+    return Object.fromEntries(Object.entries(value).map(([key, item]) => [
+      rewriteReceiptEmails(key, subjectEmail) as string, rewriteReceiptEmails(item, subjectEmail),
+    ]));
+  }
+  return value;
 }
 function redactJson(value: unknown, bag: RedactSubject): unknown {
   if (typeof value === 'string') {
