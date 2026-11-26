@@ -155,9 +155,6 @@ function rowMatches(spec: CoverageModel, row: Row, bag: Bag): boolean {
     return true;
   }
   if (spec.actor && actorIsSubject(row.actorId, bag)) return true;
-  if (spec.entity && typeof row.entityId === 'string' && row.entityId.length > 0) {
-    return recordIds(bag).includes(row.entityId);
-  }
   return false;
 }
 /** Audit and domain rows stay covered when the actor is the subject by an exact identifier. */
@@ -226,10 +223,6 @@ function whereFor(spec: CoverageModel, bag: Bag): Record<string, unknown> | null
   if (spec.actor) {
     const ids = actorLookupIds(bag);
     if (ids.length > 0) or.push({ actorId: { in: ids } });
-  }
-  if (spec.entity) {
-    const ids = recordIds(bag);
-    if (ids.length > 0) or.push({ entityId: { in: ids } });
   }
   return or.length === 0 ? null : { OR: or };
 }

@@ -59,8 +59,6 @@ export type CoverageModel = {
   redact: Readonly<Record<string, RedactOp>>;
   /** Indexed `actorId` lookup (clerk id, mailbox, or harvested record id). */
   actor?: boolean;
-  /** Indexed `entityId` lookup (harvested record ids). */
-  entity?: boolean;
   /**
    * Columns copied into a DSAR export. An empty list is not an allowlist.
    * Secrets, capability material, and internal foreign keys stay off it.
@@ -179,6 +177,7 @@ export const KNOWN_LIMITS = [
   'Ledger rows completed before the keyed hash still hold plaintext until the next export or erasure for that same address rewrites them. The rewrite compares the trimmed, lowercased address, so a stored `ADA@example.com` matches a request for `ada@example.com`. The erasure rewrite commits in the same Serializable transaction as the subject writes; a failure after discovery leaves those rows unchanged.',
   'DirectoryConnectToken is an opaque capability. Erasure deactivates it and replaces the token when the row is selected by the subject email or verified Clerk id. The schema name detector does not see it; the coverage list and its behavior test do. A connect token reached only through a registration id learned from another row is not selected.',
   'JSON redaction replaces a phone number only when the request supplies that phone, it is at least 5 characters, and the leaf is the subject\'s identifier. A phone stored on a matched row is not added to the set. Other numbers, booleans, and nulls in a shared payload are left in place on erasure. Phone columns on a row selected by email are still cleared.',
+  'An AuditLog row is selected by actorId only. A row whose entityId is the subject Clerk id, or any other subject record id, is not exported and its diff is not rewritten when actorId belongs to another person. A staff audit of the subject (actorId staff_123, entityId the subject Clerk id) stays unchanged. DomainEvent has no entity selector and is selected by actorId only. Tracked in https://github.com/The-AIE/Conference-OS/issues/421.',
 ] as const;
 
 function linkedRow(because: string): string {

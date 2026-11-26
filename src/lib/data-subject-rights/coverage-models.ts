@@ -25,7 +25,6 @@ function model(
   extra?: {
     emailList?: readonly string[];
     actor?: boolean;
-    entity?: boolean;
     config?: boolean;
     ownershipJustification?: string;
   },
@@ -39,8 +38,7 @@ function model(
     ...(id ? { id } : {}),
     ...(extra?.emailList ? { emailList: extra.emailList } : {}),
     ...(extra?.actor ? { actor: true } : {}),
-    ...(extra?.entity ? { entity: true } : {}),
-    ...(extra?.actor || extra?.entity || SHARED_EXPORT_MODELS.has(schemaModel)
+    ...(extra?.actor || SHARED_EXPORT_MODELS.has(schemaModel)
       ? { shared: true }
       : {}),
     ...(extra?.ownershipJustification
@@ -427,7 +425,8 @@ export const COVERAGE_MODELS: readonly CoverageModel[] = [
     { diff: 'json', ip: 'null', actorId: 'text' },
     ['actorId'],
     undefined,
-    { actor: true, entity: true },
+    // Actor only. An entityId that names the subject is not a selector (#421).
+    { actor: true },
   ),
 ];
 

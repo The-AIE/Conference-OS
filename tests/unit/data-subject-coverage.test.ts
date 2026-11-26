@@ -911,6 +911,54 @@ describe('subject coverage engine', () => {
     expect(tables.get('auditLog')?.[0]?.ip).toBeNull();
   });
 
+  it('does not export or rewrite an AuditLog whose entityId is the subject and whose actor is staff', async () => {
+    const staffDiff = {
+      email: ADA,
+      note: 'staff-only-marker',
+      clerkUserId: ANCHOR.clerk,
+    };
+    const { db, tables } = dbFor({
+      auditLog: [
+        {
+          id: 'audit_entity_only',
+          actorType: 'HUMAN',
+          actorId: 'staff_123',
+          action: 'registration.updated',
+          entityType: 'User',
+          entityId: ANCHOR.clerk,
+          ip: '1.2.3.4',
+          createdAt: '2026-02-02T00:00:00.000Z',
+          diff: staffDiff,
+        },
+        {
+          id: 'audit_actor',
+          actorType: 'HUMAN',
+          actorId: ANCHOR.clerk,
+          action: 'profile.updated',
+          entityType: 'User',
+          entityId: ANCHOR.clerk,
+          ip: '9.9.9.9',
+          createdAt: '2026-02-03T00:00:00.000Z',
+          diff: { email: ADA, note: 'Ada wrote this' },
+        },
+      ],
+    });
+    const exported = await exportSubjectCoverage(db, CTX);
+    expect((exported.AuditLog ?? []).map((row) => row.id)).toEqual(['audit_actor']);
+    expect(JSON.stringify(exported)).not.toContain('staff-only-marker');
+    expect(JSON.stringify(exported)).not.toContain('staff_123');
+    await eraseSubjectCoverage(db, CTX);
+    expect(tables.get('auditLog')?.find((row) => row.id === 'audit_entity_only')).toMatchObject({
+      actorId: 'staff_123',
+      entityId: ANCHOR.clerk,
+      ip: '1.2.3.4',
+      diff: staffDiff,
+    });
+    const actor = tables.get('auditLog')?.find((row) => row.id === 'audit_actor');
+    expect(actor?.actorId).toBe('[redacted]');
+    expect((actor?.diff as { email?: string }).email).toBe(anonymizeEmail(ADA));
+  });
+
   it('clears a directory interest list instead of leaving the array', async () => {
     const { db, tables } = dbFor({
       directoryProfile: [
