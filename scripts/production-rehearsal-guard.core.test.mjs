@@ -695,3 +695,41 @@ test("a staged child id is already-absent and a missing id stays unresolved", as
     (err) => err instanceof Error && err.message === CLEANUP_UNRESOLVED,
   );
 });
+
+test("a child endpoint that appears after absence proof blocks the outer receipt", async () => {
+  const fixture = await prepareFixture();
+  const client = stateClient();
+  const baseList = client.listEndpoints.bind(client);
+  let childLists = 0;
+  client.listEndpoints = async (branchId) => {
+    if (branchId === CHILD_ID) {
+      childLists += 1;
+      if (childLists > 1) {
+        return {
+          status: 200,
+          body: {
+            endpoints: [endpointRow(CHILD_ENDPOINT, CHILD_ID, "read_write")],
+          },
+        };
+      }
+    }
+    return baseList(branchId);
+  };
+  await assert.rejects(
+    () => cleanupAdmissions({
+      context: baseContext({ job: "cleanup-ephemeral-rehearsal" }),
+      client,
+      runnerTemp: fixture.runnerTemp,
+      admissions: [{
+        bytes: fixture.bytes,
+        sha256: fixture.sha256,
+        artifactId: ARTIFACT_ID,
+        createdReceipt: { childId: CHILD_ID },
+      }],
+    }),
+    /owned child remains unresolved/,
+  );
+  assert.equal(childLists >= 2, true);
+  const receiptPath = join(resolveReceiptDir(fixture.runnerTemp), `outer-absence-${ATTEMPT}.json`);
+  assert.equal(existsSync(receiptPath), false);
+});

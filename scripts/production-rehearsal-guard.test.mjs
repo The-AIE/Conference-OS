@@ -4935,6 +4935,40 @@ test("keyless preflight copies a trusted child id from the inner-absence receipt
   assert.equal(downloadNames(refusedTemp).some((name) => name.startsWith("admission-")), false);
 });
 
+test("a failure receipt without inner absence stays unresolved instead of refusing the archive", async () => {
+  const current = await packagedAdmission(ATTEMPT);
+  const failureOnly = writeZip([
+    { name: `inner-failure-${ATTEMPT}.json`, b64: Buffer.from("{}\n", "utf8").toString("base64") },
+  ]).bytes;
+  const runnerTemp = mkdtempSync(join(tmpdir(), "stage2b-receipt-partial-"));
+  repos.push({ dir: runnerTemp });
+  const service = metadataService({
+    artifacts: [
+      admissionArtifact(current.attempt, current.id, current.zip),
+      receiptArtifact(ATTEMPT, "13578520073", failureOnly),
+    ],
+    jobs: [
+      producerJob("1", "failure", "skipped"),
+      producerJob("2", "failure", "skipped"),
+      producerJob(ATTEMPT, "success", "failure"),
+      cleanupJob(),
+    ],
+    zips: new Map([
+      [current.id, current.zip],
+      ["13578520073", failureOnly],
+    ]),
+  });
+  const ready = await stageKeylessAdmissionProvenance(metadataEnv(runnerTemp).env, {
+    checkoutDir: repo.dir,
+    commandLookup: () => true,
+    githubRequest: service.request,
+  });
+  assert.equal(ready.outcome, "admissions-staged");
+  const sidecar = JSON.parse(readFileSync(join(runnerTemp, "production-rehearsal", "downloads", `admission-${ATTEMPT}.artifact.json`), "utf8"));
+  assert.equal(Object.hasOwn(sidecar, "childId"), false);
+  assert.equal(ready.artifacts.some((row) => row.id === "13578520073"), false);
+});
+
 test("production-migrate step names match the provenance constants", () => {
   const workflow = readFileSync(new URL("../.github/workflows/production-migrate.yml", import.meta.url), "utf8");
   const source = readFileSync(new URL("./production-rehearsal-guard.mjs", import.meta.url), "utf8");

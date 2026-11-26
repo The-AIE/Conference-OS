@@ -2200,7 +2200,16 @@ export async function cleanupAdmissions(input) {
       tracked.push({ childName: row.admission.childName, childId: null, endpointId: id });
     }
   }
-  const after = await inventorySelectedProject(input?.client ?? {});
+  const trackedBranchIds = [];
+  const seenTrackedIds = new Set();
+  for (const row of tracked) {
+    if (typeof row.childId !== "string" || !BRANCH_ID_RE.test(row.childId) || seenTrackedIds.has(row.childId)) {
+      continue;
+    }
+    seenTrackedIds.add(row.childId);
+    trackedBranchIds.push(row.childId);
+  }
+  const after = await inventorySelectedProject(input?.client ?? {}, trackedBranchIds);
   // Each attempt file and the returned OUTER_ABSENCE aggregate wait
   // until every final id, name, endpoint, and inventory check passes.
   // Priors stay per admission. The union of later snapshots is not proof
@@ -2784,7 +2793,9 @@ try:
                     target = info
             if not bad:
                 if target is None:
-                    code = 5
+                    # A failure or cancellation file can be uploaded alone
+                    # when cleanup is interrupted. That is not a child id.
+                    code = 10
                 else:
                     data = archive.read(target)
                     if len(data) != target.file_size or len(data) > limit:
@@ -3300,10 +3311,13 @@ function readZipEntry(zipPath, expectedName) {
 
 /**
  * Inner-absence may share the receipt archive with the failure and
- * cancelled siblings. Only the absence entry is returned.
+ * cancelled siblings. Only the absence entry is returned. A well-formed
+ * archive with no absence entry returns null so that attempt stays
+ * unresolved instead of rejecting the whole cleanup.
  *
  * @param {string} zipPath
  * @param {string} attempt
+ * @returns {Buffer | null}
  */
 function readReceiptZipEntry(zipPath, attempt) {
   try {
@@ -3317,6 +3331,7 @@ function readReceiptZipEntry(zipPath, attempt) {
   } catch (err) {
     const status = err != null && typeof err === "object" && "status" in err ? err.status : null;
     const code = err != null && typeof err === "object" && "code" in err ? err.code : "";
+    if (status === 10) return null;
     if (status === 9 || code === "ERR_CHILD_PROCESS_STDIO_MAXBUFFER") {
       throw new Error("artifact archive is too large");
     }
@@ -3616,7 +3631,7 @@ export async function stageKeylessAdmissionProvenance(env, deps = {}) {
       writeExactExclusive(transportPath, zipBytes);
       transportFiles.push(transportPath);
       const entry = readReceiptZipEntry(transportPath, receipt.attempt);
-      target.childId = readInnerAbsenceChildId(entry, identity, receipt.attempt);
+      target.childId = entry == null ? null : readInnerAbsenceChildId(entry, identity, receipt.attempt);
     }
     mkdirSync(downloadDir, { recursive: true });
     /** @type {string[]} */
