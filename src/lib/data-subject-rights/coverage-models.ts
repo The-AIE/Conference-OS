@@ -401,15 +401,13 @@ export const COVERAGE_MODELS: readonly CoverageModel[] = [
     undefined,
     [['registrationId', 'registration']],
   ),
+  // Author registration only. toRegistrationId would clear a message the other person wrote (#421).
   model(
     'attendeeMessage',
     'AttendeeMessage',
     { body: 'text' },
     undefined,
-    [
-      ['fromRegistrationId', 'registration'],
-      ['toRegistrationId', 'registration'],
-    ],
+    [['fromRegistrationId', 'registration']],
   ),
   model(
     'userProfile',

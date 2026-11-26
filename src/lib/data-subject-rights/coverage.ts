@@ -388,6 +388,26 @@ export async function eraseSubjectCoverage(
   return updated;
 }
 
+function addExportName(names: Set<string>, value: unknown): void {
+  if (typeof value !== 'string') return;
+  const trimmed = value.trim().replace(/\s+/g, ' ');
+  if (trimmed.length >= 2) names.add(trimmed);
+}
+
+/** Names from the subject's own rows. Not added to the match bag (#421). */
+function exportNames(loaded: ReadonlyArray<{ spec: CoverageModel; rows: Row[] }>): string[] {
+  const names = new Set<string>();
+  for (const { spec, rows } of loaded) {
+    if (spec.shared || spec.scan) continue;
+    for (const row of rows) {
+      for (const [key, op] of Object.entries(spec.redact)) {
+        if (op === 'name') addExportName(names, row[key]);
+      }
+    }
+  }
+  return [...names];
+}
+
 export async function exportSubjectCoverage(
   db: object,
   ctx: CoverageContext,
@@ -397,14 +417,18 @@ export async function exportSubjectCoverage(
   const ready = preflight(db, false, models);
   const bag = bagFrom(ctx);
   await discover(ready, bag, passLimit(models, options?.passCap));
-  const out: Record<string, Row[]> = {};
+  const loaded: Array<{ spec: CoverageModel; rows: Row[] }> = [];
+  for (const { spec, del } of ready) {
+    const rows = await load(del, spec, bag);
+    if (rows.length > 0) loaded.push({ spec, rows });
+  }
   const subject = {
     emails: bag.emails,
     phones: [...bag.phones],
+    names: exportNames(loaded),
   };
-  for (const { spec, del } of ready) {
-    const rows = await load(del, spec, bag);
-    if (rows.length === 0) continue;
+  const out: Record<string, Row[]> = {};
+  for (const { spec, rows } of loaded) {
     out[spec.model] = rows.map((row) => projectExportedRow(spec, row, subject));
   }
   return out;

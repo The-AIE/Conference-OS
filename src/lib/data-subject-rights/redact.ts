@@ -343,12 +343,14 @@ export function nextData(
   return changed ? data : null;
 }
 
-/** Another person's email or phone on a shared row. Names are not identifiers. */
+/** Another person's email, phone, or nested name on a shared export. */
 export const OTHER_PERSON = '[other person]';
 
 export type ExportSubject = {
   emails: readonly string[];
   phones: readonly string[];
+  /** Own display names. Export projection only; never a selector. */
+  names: readonly string[];
 };
 
 const PERSON_KEYS = new Set(
@@ -384,21 +386,82 @@ function replaceOtherPhones(value: string, phones: readonly string[]): string {
   return applyReplacements(value, ranges);
 }
 
-function projectSharedString(value: string, subject: ExportSubject): string {
-  return replaceOtherPhones(replaceOtherEmails(value, subject.emails), subject.phones);
+const NAME_ATOM = /[A-Za-z]/;
+const NON_PERSON_NAME = /^(company|org|event|file|host|legalentity|user)name$/i;
+
+function personNameKey(key: string): boolean {
+  return !NON_PERSON_NAME.test(key) && (PERSON_KEYS.has(key) || /name$/i.test(key));
 }
 
-function projectSharedValue(value: unknown, subject: ExportSubject): unknown {
+function knownNameTokens(names: readonly string[]): Set<string> {
+  const tokens = new Set<string>();
+  for (const name of names) {
+    const folded = name.trim().replace(/\s+/g, ' ').toLowerCase();
+    if (folded.length < 2) continue;
+    tokens.add(folded);
+    for (const part of folded.split(' ')) if (part.length >= 2) tokens.add(part);
+  }
+  return tokens;
+}
+
+/** Another person's display name, or null when the value is this subject. */
+function otherPersonName(value: string, known: Set<string>): string | null {
+  const trimmed = value.trim().replace(/\s+/g, ' ');
+  if (trimmed.length < 2) return null;
+  const folded = trimmed.toLowerCase();
+  if (known.has(folded)) return null;
+  const parts = folded.split(' ').filter((part) => part.length >= 2);
+  if (known.size > 0 && parts.length > 0 && parts.every((part) => known.has(part))) return null;
+  return trimmed;
+}
+
+function collectOtherNames(value: unknown, known: Set<string>, into: Set<string>): void {
+  if (Array.isArray(value)) {
+    for (const item of value) collectOtherNames(item, known, into);
+    return;
+  }
+  if (!value || typeof value !== 'object' || value instanceof Date) return;
+  for (const [key, item] of Object.entries(value as Record<string, unknown>)) {
+    const other = personNameKey(key) && typeof item === 'string' ? otherPersonName(item, known) : null;
+    if (other) into.add(other);
+    else if (typeof item !== 'string') collectOtherNames(item, known, into);
+  }
+}
+
+function projectSharedString(value: string, subject: ExportSubject, otherNames: readonly string[]): string {
+  const ranges: Replacement[] = [];
+  for (const name of otherNames) {
+    if (name.length < 3) continue;
+    for (const [start, end] of tokenRanges(value, name.toLowerCase(), NAME_ATOM)) {
+      ranges.push({ start, end, text: OTHER_PERSON });
+    }
+  }
+  return applyReplacements(
+    replaceOtherPhones(replaceOtherEmails(value, subject.emails), subject.phones),
+    ranges,
+  );
+}
+
+function projectSharedValue(
+  value: unknown,
+  subject: ExportSubject,
+  known: Set<string>,
+  otherNames: readonly string[],
+): unknown {
   if (value == null || typeof value === 'boolean' || typeof value === 'number') return value;
   if (typeof value === 'bigint') return value.toString();
   if (value instanceof Date) return value;
-  if (typeof value === 'string') return projectSharedString(value, subject);
-  if (Array.isArray(value)) return value.map((item) => projectSharedValue(item, subject));
+  if (typeof value === 'string') return projectSharedString(value, subject, otherNames);
+  if (Array.isArray(value)) return value.map((item) => projectSharedValue(item, subject, known, otherNames));
   if (typeof value === 'object') {
     const out: Record<string, unknown> = {};
     for (const [child, item] of Object.entries(value as Record<string, unknown>)) {
       if (SECRET_KEY.test(child) && !PERSON_KEYS.has(child)) continue;
-      out[child] = projectSharedValue(item, subject);
+      if (personNameKey(child) && typeof item === 'string' && otherPersonName(item, known)) {
+        out[child] = OTHER_PERSON;
+        continue;
+      }
+      out[child] = projectSharedValue(item, subject, known, otherNames);
     }
     return out;
   }
@@ -412,11 +475,21 @@ export function projectExportedRow(
   subject: ExportSubject,
 ): Row {
   const shared = spec.shared === true || spec.scan === true;
+  const known = knownNameTokens(subject.names);
+  const other = new Set<string>();
+  if (shared) {
+    for (const field of spec.exportFields) {
+      if (field === 'id' || !Object.prototype.hasOwnProperty.call(row, field)) continue;
+      const value = row[field];
+      if (value && typeof value === 'object') collectOtherNames(value, known, other);
+    }
+  }
+  const otherNames = [...other].sort(byLengthDesc);
   const out: Record<string, unknown> = {};
   for (const field of spec.exportFields) {
     if (!Object.prototype.hasOwnProperty.call(row, field)) continue;
     const value = row[field];
-    out[field] = shared && field !== 'id' ? projectSharedValue(value, subject) : value;
+    out[field] = shared && field !== 'id' ? projectSharedValue(value, subject, known, otherNames) : value;
   }
   return out as Row;
 }
