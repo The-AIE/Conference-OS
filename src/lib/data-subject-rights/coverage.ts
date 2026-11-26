@@ -38,13 +38,11 @@ type Delegate = {
   findMany: (args: Record<string, unknown>) => Promise<unknown>;
   updateMany?: (args: Record<string, unknown>) => Promise<unknown>;
 };
-
 type Bag = Record<AnchorName, Set<string>> & {
   subjectEmail: string;
   emails: string[];
   phones: Set<string>;
 };
-
 const ANCHORS: readonly AnchorName[] = [
   'registration',
   'clerk',
@@ -55,22 +53,27 @@ const ANCHORS: readonly AnchorName[] = [
   'case',
   'subject',
 ];
-
 type CoverageOptions = {
   /** Catalog to walk. Defaults to COVERAGE_MODELS. Discovery does not depend on its order. */
   models?: readonly CoverageModel[];
   /** Growing passes allowed before the request fails closed. */
   passCap?: number;
-  /**
-   * Wrap one model's write. Erasure uses this for one short transaction per
-   * model. Discovery always runs against the outer client first.
-   */
-  aroundWrite?: (
-    model: string,
-    write: (db: object) => Promise<number>,
-  ) => Promise<number>;
 };
-
+export type CoverageHarvest = {
+  subjectEmail: string;
+  emails: string[];
+  phones: string[];
+  anchors: Record<AnchorName, string[]>;
+  idsByDelegate: Record<string, string[]>;
+};
+export type CoverageWriteExtra = {
+  registrationIds?: readonly string[];
+  clerkIds?: readonly string[];
+  cfpIds?: readonly string[];
+  volunteerIds?: readonly string[];
+  phones?: readonly string[];
+  emails?: readonly string[];
+};
 function bagFrom(ctx: CoverageContext): Bag {
   const subjectEmail = normalizeSubjectEmail(ctx.subjectEmail);
   const bag = {
@@ -85,7 +88,6 @@ function bagFrom(ctx: CoverageContext): Bag {
   for (const id of ctx.volunteerIds) bag.volunteer.add(id);
   return bag;
 }
-
 export function subjectCoverageContext(input: {
   subjectEmail: string;
   registrations: ReadonlyArray<{
@@ -120,7 +122,6 @@ export function subjectCoverageContext(input: {
     phones,
   };
 }
-
 function requireDelegate(db: object, name: string, write: boolean): Delegate {
   const raw = (db as Record<string, unknown>)[name];
   if (!raw || typeof raw !== 'object') {
@@ -147,20 +148,17 @@ function requireDelegate(db: object, name: string, write: boolean): Delegate {
         : undefined,
   };
 }
-
 function preflight(db: object, write: boolean, models: readonly CoverageModel[]) {
   return models.map((spec) => ({
     spec,
     del: requireDelegate(db, spec.delegate, write),
   }));
 }
-
 function take(set: Set<string>, value: string): boolean {
   if (value.length === 0 || set.has(value)) return false;
   set.add(value);
   return true;
 }
-
 function addMailbox(bag: Bag, value: unknown): boolean {
   if (typeof value !== 'string') return false;
   const email = normalizeSubjectEmail(value);
@@ -169,7 +167,6 @@ function addMailbox(bag: Bag, value: unknown): boolean {
   bag.emails.push(email);
   return true;
 }
-
 function remember(bag: Bag, spec: CoverageModel, row: Row): boolean {
   let grew = false;
   if (spec.delegate === 'crmContact') {
@@ -195,7 +192,6 @@ function remember(bag: Bag, spec: CoverageModel, row: Row): boolean {
   }
   return grew;
 }
-
 function recordIds(bag: Bag): string[] {
   const ids: string[] = [];
   for (const anchor of ANCHORS) {
@@ -203,13 +199,11 @@ function recordIds(bag: Bag): string[] {
   }
   return ids;
 }
-
 function actorLookupIds(bag: Bag): string[] {
   const ids = new Set<string>(bag.emails);
   for (const id of recordIds(bag)) ids.add(id);
   return [...ids];
 }
-
 function rowMatches(spec: CoverageModel, row: Row, bag: Bag): boolean {
   for (const field of spec.email ?? []) {
     if (emailValueMatches(row[field], bag.emails)) return true;
@@ -231,7 +225,6 @@ function rowMatches(spec: CoverageModel, row: Row, bag: Bag): boolean {
   }
   return false;
 }
-
 /** Audit and domain rows stay covered when the actor is the subject by an exact identifier. */
 function actorIsSubject(actorId: unknown, bag: Bag): boolean {
   if (typeof actorId !== 'string' || actorId.length === 0) return false;
@@ -242,7 +235,6 @@ function actorIsSubject(actorId: unknown, bag: Bag): boolean {
   }
   return false;
 }
-
 async function readAll(
   del: Delegate,
   spec: CoverageModel,
@@ -280,7 +272,6 @@ async function readAll(
     cursor = last.id;
   }
 }
-
 function whereFor(spec: CoverageModel, bag: Bag): Record<string, unknown> | null {
   const or: Record<string, unknown>[] = [];
   for (const field of spec.email ?? []) {
@@ -307,7 +298,6 @@ function whereFor(spec: CoverageModel, bag: Bag): Record<string, unknown> | null
   }
   return or.length === 0 ? null : { OR: or };
 }
-
 async function load(del: Delegate, spec: CoverageModel, bag: Bag): Promise<Row[]> {
   const where = whereFor(spec, bag);
   if (where === null) return [];
@@ -321,7 +311,6 @@ async function load(del: Delegate, spec: CoverageModel, bag: Bag): Promise<Row[]
   }
   return rows;
 }
-
 async function writeRows(
   del: Delegate,
   spec: CoverageModel,
@@ -369,15 +358,12 @@ async function writeRows(
   }
   return updated;
 }
-
 function modelsOf(options: CoverageOptions | undefined): readonly CoverageModel[] {
   return options?.models ?? COVERAGE_MODELS;
 }
-
 function subjectModels(models: readonly CoverageModel[]): CoverageModel[] {
   return models.filter((spec) => spec.ownership !== 'config');
 }
-
 function passLimit(models: readonly CoverageModel[], requested: number | undefined): number {
   if (requested === undefined) return models.length + 1;
   if (!Number.isInteger(requested) || requested < 1) {
@@ -387,7 +373,6 @@ function passLimit(models: readonly CoverageModel[], requested: number | undefin
   }
   return requested;
 }
-
 /**
  * Indexed identifier harvest. CONFIG models are skipped. DomainEvent and
  * AuditLog are selected by actorId / entityId, never by reading every row.
@@ -396,11 +381,17 @@ async function discover(
   ready: ReturnType<typeof preflight>,
   bag: Bag,
   passCap: number,
+  seen?: Map<string, Set<string>>,
 ): Promise<void> {
   for (let pass = 1; pass <= passCap; pass += 1) {
     let grew = false;
     for (const { spec, del } of ready) {
       const rows = await load(del, spec, bag);
+      if (seen) {
+        const ids = seen.get(spec.delegate) ?? new Set<string>();
+        if (!seen.has(spec.delegate)) seen.set(spec.delegate, ids);
+        for (const row of rows) ids.add(row.id);
+      }
       for (const row of rows) {
         if (remember(bag, spec, row)) grew = true;
       }
@@ -411,30 +402,77 @@ async function discover(
     `coverage discovery did not finish within ${passCap} passes; refusing to export or erase`,
   );
 }
-
-export async function eraseSubjectCoverage(
-  db: object,
-  ctx: CoverageContext,
-  options?: CoverageOptions,
-): Promise<number> {
+function snapshotHarvest(bag: Bag, seen: Map<string, Set<string>>): CoverageHarvest {
+  const anchors = {} as Record<AnchorName, string[]>;
+  for (const anchor of ANCHORS) anchors[anchor] = [...bag[anchor]];
+  const idsByDelegate: Record<string, string[]> = {};
+  for (const [name, ids] of seen) idsByDelegate[name] = [...ids];
+  return {
+    subjectEmail: bag.subjectEmail, emails: [...bag.emails], phones: [...bag.phones], anchors, idsByDelegate,
+  };
+}
+function bagFromHarvest(harvest: CoverageHarvest): Bag {
+  const bag = bagFrom({
+    subjectEmail: harvest.subjectEmail, registrationIds: [], clerkIds: [],
+    cfpIds: [], volunteerIds: [], phones: [],
+  });
+  bag.emails = [...harvest.emails];
+  bag.phones = new Set(harvest.phones);
+  for (const anchor of ANCHORS) bag[anchor] = new Set(harvest.anchors[anchor] ?? []);
+  return bag;
+}
+function addExtra(bag: Bag, extra: CoverageWriteExtra | undefined) {
+  if (!extra) return;
+  for (const id of extra.registrationIds ?? []) bag.registration.add(id);
+  for (const id of extra.clerkIds ?? []) bag.clerk.add(id);
+  for (const id of extra.cfpIds ?? []) bag.cfp.add(id);
+  for (const id of extra.volunteerIds ?? []) bag.volunteer.add(id);
+  for (const phone of extra.phones ?? []) if (phone.trim().length >= 5) bag.phones.add(phone);
+  for (const email of extra.emails ?? []) addMailbox(bag, email);
+}
+function unionCoverage(groups: readonly (readonly Row[])[]): Row[] {
+  const seen = new Set<string>();
+  const out: Row[] = [];
+  for (const group of groups) for (const row of group) {
+    if (seen.has(row.id)) continue;
+    seen.add(row.id);
+    out.push(row);
+  }
+  return out;
+}
+/** Indexed harvest of coverage row ids. Writes stay with the caller. */
+export async function harvestSubjectCoverage(
+  db: object, ctx: CoverageContext, options?: CoverageOptions,
+): Promise<CoverageHarvest> {
   anonymizeEmail(ctx.subjectEmail);
   const models = subjectModels(modelsOf(options));
   const bag = bagFrom(ctx);
-  await discover(preflight(db, false, models), bag, passLimit(models, options?.passCap));
-  const around =
-    options?.aroundWrite ??
-    (async (_model: string, write: (client: object) => Promise<number>) => write(db));
+  const seen = new Map<string, Set<string>>();
+  await discover(preflight(db, false, models), bag, passLimit(models, options?.passCap), seen);
+  return snapshotHarvest(bag, seen);
+}
+/** Re-read harvested rows by id, union identifier matches, and write them. A retry clones the bag. */
+export async function writeHarvestedCoverage(
+  db: object, harvest: CoverageHarvest, extra?: CoverageWriteExtra, options?: CoverageOptions,
+): Promise<number> {
+  const models = subjectModels(modelsOf(options));
+  const bag = bagFromHarvest(harvest);
+  addExtra(bag, extra);
   let updated = 0;
   for (const spec of models) {
-    updated += await around(spec.model, async (client) => {
-      const del = requireDelegate(client, spec.delegate, true);
-      const rows = await load(del, spec, bag);
-      return writeRows(del, spec, rows, bag);
-    });
+    const del = requireDelegate(db, spec.delegate, true);
+    const ids = harvest.idsByDelegate[spec.delegate] ?? [];
+    const byId = ids.length === 0 ? [] : await readAll(del, spec, { OR: [{ id: { in: ids } }] });
+    const matched = byId.filter((row) => rowMatches(spec, row, bag));
+    updated += await writeRows(del, spec, unionCoverage([matched, await load(del, spec, bag)]), bag);
   }
   return updated;
 }
-
+export async function eraseSubjectCoverage(
+  db: object, ctx: CoverageContext, options?: CoverageOptions,
+): Promise<number> {
+  return writeHarvestedCoverage(db, await harvestSubjectCoverage(db, ctx, options), undefined, options);
+}
 export async function exportSubjectCoverage(
   db: object,
   ctx: CoverageContext,

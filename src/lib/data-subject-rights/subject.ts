@@ -102,12 +102,11 @@ export type DataSubjectTransactionalDb = DataSubjectDb &
  * `updateMany` per distinct erasure payload, except volunteer profiles,
  * which stay one `update` per profile because `volunteerProfileErasureUpdate`
  * derives the alias from `profile.id` (known limit: profile writes still
- * grow with the number of live profiles). Serializable isolation, this 30s
- * timeout, and the 10s maxWait are unchanged. Revisit (and escalate to the
- * #1608 1b step-machine) if distinct payload groups, or the volunteer
- * profile count, still exceed the budget.
+ * grow with the number of live profiles). Indexed discovery runs outside
+ * this budget. The write batch is one Serializable transaction with a 60s
+ * timeout and a 10s maxWait. A timeout rolls that batch back.
  */
-export const ERASE_DATA_SUBJECT_TX_TIMEOUT_MS = 30_000;
+export const ERASE_DATA_SUBJECT_TX_TIMEOUT_MS = 60_000;
 
 export const ERASE_DATA_SUBJECT_TX_MAX_WAIT_MS = 10_000;
 

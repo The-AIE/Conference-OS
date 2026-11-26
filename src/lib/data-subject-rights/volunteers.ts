@@ -8,11 +8,13 @@ import type { Prisma } from '@prisma/client';
 import type { DataSubjectDb, VolunteerProfilePiiSnapshot } from './subject';
 import {
   anonymizeEmail,
+  findSubjectRegistrations,
   isAnonymizedEmail,
   legacyAnonymizeEmail,
   legacyErasureHash,
   normalizeSubjectEmail,
   parseErasedAlias,
+  subjectEmailLookupValues,
   subjectErasureHash,
 } from './subject';
 
@@ -249,6 +251,90 @@ function serializeVolunteerAcceptance(
     textSha256: acceptance.textSha256,
     typedName: acceptance.typedName,
     acceptedAt: acceptance.acceptedAt,
+  };
+}
+
+type IdRow = { id: string };
+
+function unionById<T extends IdRow>(groups: ReadonlyArray<readonly T[]>): T[] {
+  const seen = new Set<string>();
+  const out: T[] = [];
+  for (const group of groups) {
+    for (const row of group) {
+      if (seen.has(row.id)) continue;
+      seen.add(row.id);
+      out.push(row);
+    }
+  }
+  return out;
+}
+
+async function readByIds<T extends IdRow>(
+  ids: readonly string[],
+  findMany: (args: { where: { id: { in: string[] } } }) => Promise<readonly T[]>,
+): Promise<T[]> {
+  if (ids.length === 0) return [];
+  return [...(await findMany({ where: { id: { in: [...ids] } } }))];
+}
+
+/** Discovered ids, plus rows the indexed lookup still matches. */
+export async function idsThen<T extends IdRow>(
+  ids: readonly string[],
+  findMany: (args: { where: { id: { in: string[] } } }) => Promise<readonly T[]>,
+  matched: readonly T[],
+): Promise<T[]> {
+  return unionById([await readByIds(ids, findMany), matched]);
+}
+
+/** Indexed id harvest. Read-only. Stays outside the erasure write transaction. */
+export async function discoverTargets(db: DataSubjectDb, subjectEmail: string) {
+  const emails = subjectEmailLookupValues(subjectEmail);
+  const { registrations, clerkUserIds } = await findSubjectRegistrations(db, subjectEmail);
+  const registrationIds = registrations.map((row) => row.id);
+  const or = emails.map((email) => ({ email: { equals: email, mode: 'insensitive' as const } }));
+  const profiles = await findSubjectVolunteerProfiles(db, subjectEmail);
+  const evidence = await findSubjectVolunteerEvidence(db, profiles);
+  const [scholarships, virtuals, orders, seats, cfps, comms] = await Promise.all([
+    db.scholarshipApplication.findMany({ where: { OR: or } }),
+    db.virtualRegistration.findMany({
+      where: {
+        OR: [...or, ...(registrationIds.length ? [{ registrationId: { in: registrationIds } }] : [])],
+      },
+    }),
+    db.ticketOrder.findMany({
+      where: {
+        OR: emails.flatMap((email) => [
+          { purchaserEmail: { equals: email, mode: 'insensitive' as const } },
+          { billingEmail: { equals: email, mode: 'insensitive' as const } },
+        ]),
+      },
+    }),
+    db.groupSeat.findMany({
+      where: { OR: emails.map((email) => ({ inviteEmail: { equals: email, mode: 'insensitive' as const } })) },
+    }),
+    db.cfpSubmission.findMany({
+      where: { OR: [...or, ...(clerkUserIds.length ? [{ clerkUserId: { in: clerkUserIds } }] : [])] },
+    }),
+    db.speakerComm.findMany({
+      where: {
+        OR: emails.map((email) => ({ recipientEmail: { equals: email, mode: 'insensitive' as const } })),
+      },
+    }),
+  ]);
+  return {
+    registrations,
+    profiles,
+    clerkIds: clerkUserIds,
+    acceptances: evidence.acceptances,
+    registrationIds,
+    scholarshipIds: scholarships.map((row) => row.id),
+    virtualIds: virtuals.map((row) => row.id),
+    orderIds: orders.map((row) => row.id),
+    seatIds: seats.map((row) => row.id),
+    cfpIds: cfps.map((row) => row.id),
+    commIds: comms.map((row) => row.id),
+    volunteerIds: profiles.map((row) => row.id),
+    grantIds: evidence.grants.map((row) => row.id),
   };
 }
 

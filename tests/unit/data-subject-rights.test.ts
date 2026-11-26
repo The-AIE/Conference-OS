@@ -322,6 +322,22 @@ function pageCoverageRows(
   return matched.slice(0, take);
 }
 
+function idsInWhere(where: unknown): string[] | null {
+  if (!where || typeof where !== 'object') return null;
+  const keys = Object.keys(where as object);
+  if (keys.length !== 1 || keys[0] !== 'id') return null;
+  const id = (where as { id?: unknown }).id;
+  if (!id || typeof id !== 'object' || !Array.isArray((id as { in?: unknown }).in)) return null;
+  return ((id as { in: unknown[] }).in).map((value) => String(value));
+}
+
+function matchIdIn<T extends { id?: unknown }>(rows: T[], where: unknown): T[] | null {
+  const ids = idsInWhere(where);
+  if (!ids) return null;
+  const set = new Set(ids);
+  return rows.filter((row) => typeof row.id === 'string' && set.has(row.id));
+}
+
 function createMockDb(seed: {
   registrations?: ReturnType<typeof makeReg>[];
   scholarships?: Array<Record<string, unknown>>;
@@ -425,6 +441,8 @@ function createMockDb(seed: {
     return rows[idx];
   };
   const filterSeats = (rows: Row[], where: unknown) => {
+    const byId = matchIdIn(rows, where);
+    if (byId) return byId;
     const emails = extractEmailCandidates(where);
     const regIds = new Set<string>();
     for (const clause of (where as { OR?: Row[] } | undefined)?.OR ?? []) {
@@ -460,6 +478,8 @@ function createMockDb(seed: {
     return values;
   };
   const filterVolunteerProfiles = (rows: Row[], where: unknown) => {
+    const byId = matchIdIn(rows, where);
+    if (byId) return byId;
     const equals = emailClauseValues(where, 'equals');
     const prefixes = emailClauseValues(where, 'startsWith');
     if (equals.length === 0 && prefixes.length === 0) return [];
@@ -541,8 +561,10 @@ function createMockDb(seed: {
       })
     );
   };
-  const filterVirtualRows = (rows: Row[], where: unknown) =>
-    filterOrRows(rows, where, 'virtualRegistration.findMany', (row, clause) => {
+  const filterVirtualRows = (rows: Row[], where: unknown) => {
+    const byId = matchIdIn(rows, where);
+    if (byId) return byId;
+    return filterOrRows(rows, where, 'virtualRegistration.findMany', (row, clause) => {
       const email = equalsValue(clause, 'email');
       if (email !== undefined && Object.keys(clause)[0] === 'email') {
         return emailEquals(row.email, email);
@@ -556,8 +578,11 @@ function createMockDb(seed: {
       }
       return rejectUnreadWhere('virtualRegistration.findMany', 'where');
     });
-  const filterCfpRows = (rows: Row[], where: unknown) =>
-    filterOrRows(rows, where, 'cfpSubmission.findMany', (row, clause) => {
+  };
+  const filterCfpRows = (rows: Row[], where: unknown) => {
+    const byId = matchIdIn(rows, where);
+    if (byId) return byId;
+    return filterOrRows(rows, where, 'cfpSubmission.findMany', (row, clause) => {
       const email = equalsValue(clause, 'email');
       if (email !== undefined && Object.keys(clause)[0] === 'email') {
         return emailEquals(row.email, email);
@@ -570,8 +595,11 @@ function createMockDb(seed: {
       }
       return rejectUnreadWhere('cfpSubmission.findMany', 'where');
     });
-  const filterSpeakerRows = (rows: Row[], where: unknown) =>
-    filterOrRows(rows, where, 'speakerComm.findMany', (row, clause) => {
+  };
+  const filterSpeakerRows = (rows: Row[], where: unknown) => {
+    const byId = matchIdIn(rows, where);
+    if (byId) return byId;
+    return filterOrRows(rows, where, 'speakerComm.findMany', (row, clause) => {
       if (Object.keys(clause)[0] !== 'recipientEmail') {
         return rejectUnreadWhere('speakerComm.findMany', 'where');
       }
@@ -581,6 +609,7 @@ function createMockDb(seed: {
       }
       return emailEquals(row.recipientEmail, email);
     });
+  };
   const idsFromUpdateManyWhere = (where: unknown, model: string): string[] => {
     if (!where || typeof where !== 'object') {
       return rejectUnreadWhere(model, 'where');
@@ -694,6 +723,8 @@ function createMockDb(seed: {
   const db = {
     registration: {
       findMany: vi.fn(async ({ where }: { where?: Record<string, unknown> }) => {
+        const byId = matchIdIn(registrations, where);
+        if (byId) return byId;
         if (!where) return registrations;
         if (where.OR) {
           const emails = extractEmailCandidates(where);
@@ -740,6 +771,8 @@ function createMockDb(seed: {
     },
     scholarshipApplication: {
       findMany: vi.fn(async ({ where }: { where?: unknown }) => {
+        const byId = matchIdIn(scholarships, where);
+        if (byId) return byId;
         const emails = extractEmailCandidates(where);
         return scholarships.filter((r) =>
           matchesEmailInsensitive(r.email as string, emails)
@@ -790,6 +823,8 @@ function createMockDb(seed: {
     },
     ticketOrder: {
       findMany: vi.fn(async ({ where }: { where?: unknown }) => {
+        const byId = matchIdIn(orders, where);
+        if (byId) return byId;
         const emails = extractEmailCandidates(where);
         return orders.filter(
           (r) =>
@@ -865,9 +900,11 @@ function createMockDb(seed: {
       ),
     },
     volunteerBenefitGrant: {
-      findMany: vi.fn(async ({ where }: { where?: unknown } = {}) =>
-        filterByProfileId(volunteerGrants, where)
-      ),
+      findMany: vi.fn(async ({ where }: { where?: unknown } = {}) => {
+        const byId = matchIdIn(volunteerGrants, where);
+        if (byId) return byId;
+        return filterByProfileId(volunteerGrants, where);
+      }),
       update: vi.fn(
         async ({ where, data }: { where: { id: string }; data: Row }) =>
           updateById(volunteerGrants, where.id, data)
@@ -1064,9 +1101,11 @@ function createMockDb(seed: {
             update: wrapUpdate('volunteerProfile.update', t.volunteerProfiles),
           },
           volunteerBenefitGrant: {
-            findMany: vi.fn(async ({ where }: { where?: unknown } = {}) =>
-              filterByProfileId(t.volunteerGrants, where)
-            ),
+            findMany: vi.fn(async ({ where }: { where?: unknown } = {}) => {
+              const byId = matchIdIn(t.volunteerGrants, where);
+              if (byId) return byId;
+              return filterByProfileId(t.volunteerGrants, where);
+            }),
             update: wrapUpdate(
               'volunteerBenefitGrant.update',
               t.volunteerGrants
@@ -1786,12 +1825,10 @@ describe('eraseDataSubject', () => {
 
     expect(result.status).toBe('COMPLETED');
     expect(txOptions).toEqual({
+      isolationLevel: 'Serializable',
       timeout: ERASE_DATA_SUBJECT_TX_TIMEOUT_MS,
       maxWait: ERASE_DATA_SUBJECT_TX_MAX_WAIT_MS,
     });
-    expect(
-      (txOptions as { isolationLevel?: string } | undefined)?.isolationLevel,
-    ).toBeUndefined();
     expect(statusInsideTx).toBe('COMPLETED');
     expect(auditCountInsideTx).toBe(1);
     expect(db._lastTx).not.toBe(db);
@@ -1819,57 +1856,43 @@ describe('eraseDataSubject', () => {
     expect(db._state.audits[0]?.action).toBe('data_subject.erasure');
   });
 
-  it('a failure in the 3rd model leaves earlier writes and FAILED, and a re-run completes', async () => {
-    const db = createMockDb({
-      registrations: [makeReg()],
-      scholarships: [makeScholarship()],
-      virtuals: [
-        {
-          id: 'virt_subject',
-          email: 'ada@example.com',
-          firstName: 'Ada',
-          lastName: 'Lovelace',
-          organization: 'Engines',
-          registrationId: 'reg_subject',
-        },
-      ],
-    });
-    db._throwNext('virtualRegistration.updateMany', new Error('third-model boom'));
+  it('rolls back the already-applied registration redaction when a LATER erasure step throws', async () => {
+    const db = createMockDb({ registrations: [makeReg()] });
+    let regRedactedWhenLaterStepRan: boolean | undefined;
+    let outerClientStillOriginal: boolean | undefined;
+    db._throwNext(
+      'registrationAnswer.updateMany',
+      new Error('mid-erasure boom'),
+      (txTables) => {
+        const txReg = txTables.registrations.find((r) => r.id === 'reg_subject');
+        regRedactedWhenLaterStepRan = txReg?.email !== 'ada@example.com';
+        const outer = db._state.registrations.find((r) => r.id === 'reg_subject');
+        outerClientStillOriginal = outer?.email === 'ada@example.com';
+      },
+    );
 
-    await expect(eraseDataSubject(db, ERASE_INPUT)).rejects.toThrow(/VirtualRegistration/);
+    await expect(eraseDataSubject(db, ERASE_INPUT)).rejects.toThrow('mid-erasure boom');
+
+    expect(regRedactedWhenLaterStepRan).toBe(true);
+    expect(outerClientStillOriginal).toBe(true);
+    const rolledBack = db._state.registrations.find((r) => r.id === 'reg_subject')!;
+    expect(rolledBack.firstName).toBe('Ada');
+    expect(rolledBack.email).toBe('ada@example.com');
+    expect(rolledBack.phone).toBe('+15551212');
     expect(db._state.requests[0]?.status).toBe('FAILED');
-    expect(String(db._state.requests[0]?.notes)).toMatch(/VirtualRegistration/);
-    expect(String(db._state.requests[0]?.notes)).toMatch(/third-model boom/);
-    expect(db._state.registrations[0]?.email).toBe(anonymizeEmail('ada@example.com'));
-    expect(db._state.scholarships[0]?.email).toBe(anonymizeEmail('ada@example.com'));
-    expect(db._state.virtuals[0]?.email).toBe('ada@example.com');
+    expect(db._state.requests[0]?.notes).toMatch(/mid-erasure boom/);
     expect(db._state.audits).toHaveLength(0);
-
-    const resumed = await eraseDataSubject(db, ERASE_INPUT);
-    expect(resumed.status).toBe('COMPLETED');
-    expect(resumed.registrationsUpdated).toBe(0);
-    expect(resumed.scholarshipApplicationsUpdated).toBe(0);
-    expect(resumed.virtualRegistrationsUpdated).toBe(1);
-    expect(db._state.virtuals[0]?.email).toBe(anonymizeEmail('ada@example.com'));
-    expect(db._state.requests[1]?.status).toBe('COMPLETED');
   });
 
-  it('an audit-insert failure keeps subject writes and does not leave a COMPLETED receipt', async () => {
+  it('an audit-insert failure rolls back the COMPLETED receipt and every erasure write', async () => {
     const db = createMockDb({ registrations: [makeReg()] });
     db._throwNext('auditLog.create', new Error('audit boom'));
 
-    await expect(eraseDataSubject(db, ERASE_INPUT)).rejects.toThrow(/DataSubjectRequest/);
+    await expect(eraseDataSubject(db, ERASE_INPUT)).rejects.toThrow('audit boom');
     const reg = db._state.registrations.find((r) => r.id === 'reg_subject')!;
-    expect(reg.email).toBe(anonymizeEmail('ada@example.com'));
+    expect(reg.email).toBe('ada@example.com');
     expect(db._state.requests[0]?.status).toBe('FAILED');
-    expect(String(db._state.requests[0]?.notes)).toMatch(/audit boom/);
     expect(db._state.audits).toHaveLength(0);
-
-    const resumed = await eraseDataSubject(db, ERASE_INPUT);
-    expect(resumed.status).toBe('COMPLETED');
-    expect(resumed.alreadyErased).toBe(true);
-    expect(db._state.audits).toHaveLength(1);
-    expect(db._state.requests[1]?.status).toBe('COMPLETED');
   });
 });
 
@@ -1910,19 +1933,32 @@ describe('eraseDataSubject crash-resume (#1725)', () => {
       return innerRequestUpdate(args);
     });
 
+    let registrationRedactedWhenScholarshipThrew: boolean | undefined;
+    let outerUnchangedWhenScholarshipThrew: boolean | undefined;
     db._throwNext(
       'scholarshipApplication.updateMany',
       new Error('simulated mid-transaction crash'),
+      (txTables) => {
+        const live = txTables.registrations.find((r) => r.id === 'reg_subject');
+        registrationRedactedWhenScholarshipThrew = live
+          ? isRegistrationErased(piiSnapshot(live))
+          : false;
+        const outer = db._state.registrations.find((r) => r.id === 'reg_subject');
+        outerUnchangedWhenScholarshipThrew = outer?.email === 'ada@example.com';
+      },
     );
 
     await expect(eraseDataSubject(db, ERASE_INPUT)).rejects.toThrow(
       'simulated mid-transaction crash'
     );
 
-    const keptReg = db._state.registrations.find(
+    expect(registrationRedactedWhenScholarshipThrew).toBe(true);
+    expect(outerUnchangedWhenScholarshipThrew).toBe(true);
+    const rolledBackReg = db._state.registrations.find(
       (r) => r.id === 'reg_subject'
     )!;
-    expect(isRegistrationErased(piiSnapshot(keptReg))).toBe(true);
+    expect(isRegistrationErased(piiSnapshot(rolledBackReg))).toBe(false);
+    expect(rolledBackReg.email).toBe('ada@example.com');
 
     const rolledBackScholarship = db._state.scholarships.find(
       (row) => row.id === 'sch_subject'
@@ -1963,7 +1999,7 @@ describe('eraseDataSubject crash-resume (#1725)', () => {
     const resumed = await eraseDataSubject(db, ERASE_INPUT);
     expect(resumed.status).toBe('COMPLETED');
     expect(resumed.alreadyErased).toBe(false);
-    expect(resumed.registrationsUpdated).toBe(0);
+    expect(resumed.registrationsUpdated).toBe(1);
     expect(resumed.scholarshipApplicationsUpdated).toBe(1);
     expect(resumed.anonymizedEmail).toBe(expectedErasedEmail);
 
@@ -2554,34 +2590,42 @@ describe('volunteer data-subject coverage', () => {
     expect(exported.bundle.registrations).toHaveLength(1);
   });
 
-  it('keeps earlier model writes when a volunteer update throws', async () => {
+  it('rolls back registration and volunteer writes when a volunteer update throws', async () => {
     const db = createMockDb({
       registrations: [makeReg()],
       volunteerProfiles: [makeVolunteerProfile()],
       volunteerBenefitGrants: [makeVolunteerGrant()],
     });
-    db._throwNext('volunteerProfile.update', new Error('volunteer update boom'));
-
-    await expect(eraseDataSubject(db, ERASE_INPUT)).rejects.toThrow(
-      /VolunteerProfile/,
+    let registrationRedactedInTx = false;
+    let profileStillLiveInTx = false;
+    db._throwNext(
+      'volunteerProfile.update',
+      new Error('volunteer update boom'),
+      (txTables) => {
+        const reg = txTables.registrations.find((row) => row.id === 'reg_subject');
+        registrationRedactedInTx = reg?.email !== 'ada@example.com';
+        const profile = txTables.volunteerProfiles.find((row) => row.id === 'vp_subject');
+        profileStillLiveInTx = profile?.name === 'Ada Lovelace';
+      },
     );
-    expect(db._state.registrations[0]?.email).toBe(anonymizeEmail('ada@example.com'));
+
+    await expect(eraseDataSubject(db, ERASE_INPUT)).rejects.toThrow('volunteer update boom');
+
+    expect(registrationRedactedInTx).toBe(true);
+    expect(profileStillLiveInTx).toBe(true);
+    expect(db._state.registrations[0]?.email).toBe('ada@example.com');
+    expect(db._state.registrations[0]?.firstName).toBe('Ada');
     expect(db._state.volunteerProfiles[0]?.email).toBe('ada@example.com');
     expect(db._state.volunteerProfiles[0]?.name).toBe('Ada Lovelace');
     expect(db._state.volunteerGrants[0]?.labelSnapshot).toBe(
-      'Volunteer shirt for Ada Lovelace'
+      'Volunteer shirt for Ada Lovelace',
     );
     expect(db._state.requests[0]?.status).toBe('FAILED');
     expect(String(db._state.requests[0]?.notes)).toMatch(/volunteer update boom/);
     expect(db._state.audits).toHaveLength(0);
-
-    const resumed = await eraseDataSubject(db, ERASE_INPUT);
-    expect(resumed.status).toBe('COMPLETED');
-    expect(resumed.volunteerProfilesUpdated).toBe(1);
-    expect(db._state.volunteerProfiles[0]?.name).toBe(REDACTED_NAME);
   });
 
-  it('fails closed on a model write conflict and resumes on a re-run', async () => {
+  it('retries a serialization conflict once and anonymizes the profile one time', async () => {
     const db = createMockDb({
       volunteerProfiles: [makeVolunteerProfile()],
     });
@@ -2590,25 +2634,24 @@ describe('volunteer data-subject coverage', () => {
       new Prisma.PrismaClientKnownRequestError('write conflict', {
         code: 'P2034',
         clientVersion: 'test',
-      })
+      }),
     );
-
-    await expect(eraseDataSubject(db, ERASE_INPUT)).rejects.toThrow(/VolunteerProfile/);
-    expect(db._state.volunteerProfiles[0]?.name).toBe('Ada Lovelace');
-    expect(db._state.requests[0]?.status).toBe('FAILED');
-    expect(String(db._state.requests[0]?.notes)).toMatch(/write conflict/);
 
     const result = await eraseDataSubject(db, ERASE_INPUT);
     expect(result.status).toBe('COMPLETED');
+    expect(result.alreadyErased).toBe(false);
     expect(result.volunteerProfilesUpdated).toBe(1);
-    expect(db._state.volunteerProfiles[0]?.email).toBe(
-      volunteerErasedAlias('ada@example.com', 'vp_subject')
-    );
-    expect(db._state.volunteerProfiles[0]?.name).toBe(REDACTED_NAME);
+    expect(vi.mocked(db.$transaction).mock.calls).toHaveLength(2);
+    expect(vi.mocked(db.dataSubjectRequest.create).mock.calls).toHaveLength(1);
     expect(db._state.requests.filter((row) => row.status === 'COMPLETED')).toHaveLength(1);
+    expect(db._state.requests.some((row) => row.status === 'FAILED')).toBe(false);
+    expect(db._state.audits).toHaveLength(1);
+    expect(db._state.volunteerProfiles[0]?.email).toBe(
+      volunteerErasedAlias('ada@example.com', 'vp_subject'),
+    );
   });
 
-  it('fails the request when a model transaction throws a write conflict', async () => {
+  it('fails the request when serialization conflicts are exhausted', async () => {
     const db = createMockDb({
       volunteerProfiles: [makeVolunteerProfile()],
     });
@@ -2621,8 +2664,8 @@ describe('volunteer data-subject coverage', () => {
       throw conflict;
     });
 
-    await expect(eraseDataSubject(db, ERASE_INPUT)).rejects.toThrow(/Registration/);
-    expect(vi.mocked(db.$transaction).mock.calls.length).toBeGreaterThan(0);
+    await expect(eraseDataSubject(db, ERASE_INPUT)).rejects.toBe(conflict);
+    expect(vi.mocked(db.$transaction).mock.calls).toHaveLength(3);
     expect(db._state.volunteerProfiles[0]?.name).toBe('Ada Lovelace');
     expect(db._state.requests[0]?.status).toBe('FAILED');
     expect(String(db._state.requests[0]?.notes)).toMatch(/write conflict/);
