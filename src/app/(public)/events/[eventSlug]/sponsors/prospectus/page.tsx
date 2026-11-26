@@ -2,6 +2,7 @@
  * Copyright (c) 2026 Mark R. Hinkle
  * SPDX-License-Identifier: AGPL-3.0-or-later
  */
+import { PackProspectus } from "@/components/pack-prospectus";
 import { prisma } from "@/lib/db";
 import { boothAvailability } from "@/lib/services/sponsorship-read";
 import {
@@ -10,6 +11,12 @@ import {
   MATRIX_EXCLUDED,
   MATRIX_INCLUDED,
 } from "@/lib/prospectus-pdf";
+import {
+  commercialProspectusPublished,
+  prospectusFor,
+  UNPUBLISHED_PROSPECTUS_MESSAGE,
+} from "@/lib/content-pack";
+import { loadContentPack } from "@/lib/content-pack-load";
 import { publicContactEmail } from "@/lib/placeholder-contact";
 import { eventPageTitle } from "@/lib/page-title";
 import Link from "next/link";
@@ -22,11 +29,19 @@ export async function generateMetadata({
   params: Promise<{ eventSlug: string }>;
 }) {
   const { eventSlug } = await params;
+  const pack = loadContentPack();
+  const editorial = prospectusFor(pack, eventSlug);
   const event = await prisma.event.findUnique({
     where: { slug: eventSlug },
     select: { name: true },
   });
   if (!event) return { title: "Event Not Found" };
+  if (editorial && !commercialProspectusPublished(pack, eventSlug)) {
+    return {
+      title: eventPageTitle(editorial.title, event.name),
+      description: editorial.lede,
+    };
+  }
   return {
     title: eventPageTitle("Sponsorship Prospectus", event.name),
     description: `Sponsorship levels, benefits, and add-ons for ${event.name}`,
@@ -56,26 +71,23 @@ export default async function ProspectusPage({
   params: Promise<{ eventSlug: string }>;
 }) {
   const { eventSlug } = await params;
-  // Commercial terms for this event are shared directly, never published from
-  // the database. Keep it withheld until its data moves out of this install.
-  if (eventSlug === "all-things-ai-2027") {
-    const withheldEvent = await prisma.event.findUnique({
+  const pack = loadContentPack();
+  const editorial = prospectusFor(pack, eventSlug);
+  // Prices, inventory, and the PDF stay private until the pack sets pdf to
+  // "database" for this slug. No column on Event publishes them.
+  if (!commercialProspectusPublished(pack, eventSlug)) {
+    const row = await prisma.event.findUnique({
       where: { slug: eventSlug },
       select: { id: true },
     });
-    if (!withheldEvent) notFound();
+    if (!row) notFound();
+    if (editorial) return <PackProspectus prospectus={editorial} eventSlug={eventSlug} />;
     return (
       <main className="mx-auto max-w-2xl px-4 py-16 text-center">
         <h1 className="text-2xl font-bold md:text-3xl">Sponsorship opportunities</h1>
-        <p className="mt-4 text-muted-foreground">
-          Our team shares package details directly. Get in touch to hear what
-          fits.
-        </p>
+        <p className="mt-4 text-muted-foreground">{UNPUBLISHED_PROSPECTUS_MESSAGE}</p>
         <p className="mt-6">
-          <Link
-            href={`/events/${eventSlug}/sponsors`}
-            className="text-primary hover:underline"
-          >
+          <Link href={`/events/${eventSlug}/sponsors`} className="text-primary hover:underline">
             Back to sponsors
           </Link>
         </p>

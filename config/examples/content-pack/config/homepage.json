@@ -1,0 +1,17 @@
+{
+  "version": 1,
+  "sections": [
+    {
+      "key": "tickets",
+      "type": "TICKETS",
+      "isVisible": true,
+      "config": { "publishFloorPrice": true, "motto": "dropped by the section parser" }
+    },
+    {
+      "key": "collage",
+      "type": "PHOTO_COLLAGE",
+      "isVisible": false,
+      "config": {}
+    }
+  ]
+}

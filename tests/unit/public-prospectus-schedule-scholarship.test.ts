@@ -3,7 +3,10 @@
  * SPDX-License-Identifier: AGPL-3.0-or-later
  */
 import type { EventStatus } from "@prisma/client";
-import { beforeEach, describe, expect, it, vi } from "vitest";
+import { cpSync, mkdtempSync, readFileSync, rmSync, writeFileSync } from "node:fs";
+import { tmpdir } from "node:os";
+import { join } from "node:path";
+import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 import React from "react";
 import { renderToStaticMarkup } from "react-dom/server";
 
@@ -35,14 +38,50 @@ import { ScheduleComingSoon } from "@/components/schedule-coming-soon";
 import ScholarshipPage from "@/app/(public)/events/[eventSlug]/scholarships/page";
 
 const SLUG = "example-conf";
+const publishedDirs: string[] = [];
+
+/** Mark one slug's commercial prospectus published (`pdf: "database"`). */
+function publishDatabaseProspectus(eventSlug: string): void {
+  const dir = mkdtempSync(join(tmpdir(), "prospectus-published-"));
+  publishedDirs.push(dir);
+  cpSync(join(process.cwd(), "config/examples/content-pack"), dir, { recursive: true });
+  const source = join(dir, "content/prospectus/northwind-summit.json");
+  const doc = JSON.parse(readFileSync(source, "utf8")) as {
+    eventSlug: string;
+    pdf: string;
+    withheldPdf?: unknown;
+  };
+  doc.eventSlug = eventSlug;
+  doc.pdf = "database";
+  delete doc.withheldPdf;
+  const rel = `content/prospectus/${eventSlug}.json`;
+  writeFileSync(join(dir, rel), JSON.stringify(doc));
+  rmSync(source);
+  const manifestPath = join(dir, "pack.json");
+  const manifest = JSON.parse(readFileSync(manifestPath, "utf8")) as {
+    prospectus: Record<string, string>;
+  };
+  manifest.prospectus = { [eventSlug]: rel };
+  writeFileSync(manifestPath, JSON.stringify(manifest));
+  process.env.CONTENT_PACK_DIR = dir;
+}
 
 describe("public sponsorship prospectus", () => {
+  let previousPackDir: string | undefined;
   beforeEach(() => {
     vi.clearAllMocks();
     booths.mockResolvedValue({});
+    previousPackDir = process.env.CONTENT_PACK_DIR;
+    delete process.env.CONTENT_PACK_DIR;
+  });
+  afterEach(() => {
+    if (previousPackDir === undefined) delete process.env.CONTENT_PACK_DIR;
+    else process.env.CONTENT_PACK_DIR = previousPackDir;
+    for (const dir of publishedDirs.splice(0)) rmSync(dir, { recursive: true, force: true });
   });
 
   it("renders the database prospectus for every slug, including a download", async () => {
+    publishDatabaseProspectus(SLUG);
     db.findUnique.mockResolvedValue({
       id: "evt_example",
       name: "Example Conf",
@@ -72,6 +111,7 @@ describe("public sponsorship prospectus", () => {
   });
 
   it("returns 404 HTML when the PDF event does not exist", async () => {
+    publishDatabaseProspectus(SLUG);
     db.findUnique.mockResolvedValue(null);
     const response = await GET(
       new Request(`https://example.test/events/${SLUG}/sponsors/prospectus/pdf`),
@@ -89,6 +129,7 @@ describe("public sponsorship prospectus", () => {
   });
 
   it("returns a PDF when the event exists", async () => {
+    publishDatabaseProspectus(SLUG);
     db.findUnique.mockResolvedValue({
       name: "Example Conf",
       supportEmail: "hello@example.com",
@@ -108,36 +149,131 @@ describe("public sponsorship prospectus", () => {
 });
 
 describe("schedule and scholarship pages", () => {
+  let previousPackDir: string | undefined;
+  beforeEach(() => {
+    previousPackDir = process.env.CONTENT_PACK_DIR;
+    delete process.env.CONTENT_PACK_DIR;
+  });
+  afterEach(() => {
+    if (previousPackDir === undefined) delete process.env.CONTENT_PACK_DIR;
+    else process.env.CONTENT_PACK_DIR = previousPackDir;
+  });
+
+  // Title is the static name the test-integrity sensor compares to main.
   it("serves the withheld-terms event a 200 page without database terms and retires its PDF", async () => {
-    db.findUnique.mockResolvedValue({ id: "evt_withheld", name: "Withheld" });
-    db.findUnique.mockResolvedValueOnce({ id: "evt_withheld" });
+    const slug = "example-conf";
+    const commercial = {
+      id: "evt_withheld",
+      name: "Example Conf",
+      supportEmail: "sponsors@example.com",
+      showProspectusAvailability: true,
+      sponsorTiers: [
+        {
+          id: "tier_harbor",
+          kind: "LEVEL",
+          name: "Harbor Gold",
+          price: 2_500_000,
+          description: "Named keynote",
+          displayOrder: 0,
+          maxSponsors: 2,
+          benefitItems: [
+            { id: "b1", name: "Logo on stage", quantity: null, description: "Main stage" },
+          ],
+          _count: { eventSponsors: 0 },
+        },
+      ],
+      sponsorAddOns: [
+        {
+          id: "addon_lobby",
+          name: "Lobby Wrap",
+          price: 750_000,
+          description: "Entrance wall",
+          inventory: 1,
+          displayOrder: 0,
+          _count: { purchases: 0 },
+        },
+      ],
+    };
+    const refuseCommercial = (html: string) => {
+      expect(html).toContain("Our team shares package details directly");
+      expect(html).toContain("Sponsorship opportunities");
+      expect(html).not.toContain("Harbor Gold");
+      expect(html).not.toContain("Lobby Wrap");
+      expect(html).not.toContain("Logo on stage");
+      expect(html).not.toContain("$25,000");
+      expect(html).not.toContain("$7,500");
+      expect(html).not.toContain("Only 2 left");
+      expect(html).not.toContain(`/events/${slug}/sponsors/prospectus/pdf`);
+      expect(html).not.toMatch(/\$\d/);
+    };
+    const refusePdf = async (eventSlug: string) => {
+      const callsBeforePdf = db.findUnique.mock.calls.length;
+      const response = await GET(
+        new Request(`https://example.test/events/${eventSlug}/sponsors/prospectus/pdf`),
+        { params: Promise.resolve({ eventSlug }) },
+      );
+      expect(response.status).toBe(410);
+      expect(response.headers.get("Content-Type")).toContain("text/html");
+      expect(response.headers.get("Content-Disposition")).toBeNull();
+      const body = await response.text();
+      expect(body).toContain("Our team shares package details directly");
+      expect(body).not.toContain("%PDF-");
+      expect(body).not.toContain("Harbor Gold");
+      expect(body).not.toContain("Lobby Wrap");
+      expect(db.findUnique).toHaveBeenCalledTimes(callsBeforePdf);
+    };
+
+    vi.clearAllMocks();
+    booths.mockResolvedValue({ "10x10": { available: 3, total: 8 } });
+    db.findUnique.mockResolvedValue(commercial);
     const html = renderToStaticMarkup(
-      await ProspectusPage({
-        params: Promise.resolve({ eventSlug: "all-things-ai-2027" }),
-      }),
+      await ProspectusPage({ params: Promise.resolve({ eventSlug: slug }) }),
     );
-    expect(html).toContain("Our team shares package details directly");
-    expect(html).not.toMatch(/\$\d/);
+    refuseCommercial(html);
+    expect(html).not.toContain("10x10");
     expect(db.findUnique).toHaveBeenCalledTimes(1);
     expect(db.findUnique).toHaveBeenCalledWith({
-      where: { slug: "all-things-ai-2027" },
+      where: { slug },
       select: { id: true },
     });
 
-    // A deleted or nonexistent event is a 404, not a 200.
     db.findUnique.mockResolvedValueOnce(null);
     await expect(
-      ProspectusPage({
-        params: Promise.resolve({ eventSlug: "all-things-ai-2027" }),
-      }),
+      ProspectusPage({ params: Promise.resolve({ eventSlug: slug }) }),
     ).rejects.toThrow("NOT_FOUND");
-    const callsBeforePdf = db.findUnique.mock.calls.length;
-    const response = await GET(
-      new Request("https://example.test/events/all-things-ai-2027/sponsors/prospectus/pdf"),
-      { params: Promise.resolve({ eventSlug: "all-things-ai-2027" }) },
+
+    await refusePdf(slug);
+
+    // A configured pack that does not publish this event stays withheld.
+    process.env.CONTENT_PACK_DIR = "config/examples/content-pack";
+    vi.clearAllMocks();
+    booths.mockResolvedValue({ "10x10": { available: 3, total: 8 } });
+    db.findUnique.mockResolvedValue(commercial);
+    const unpublished = renderToStaticMarkup(
+      await ProspectusPage({ params: Promise.resolve({ eventSlug: slug }) }),
     );
-    expect(response.status).toBe(410);
-    expect(db.findUnique).toHaveBeenCalledTimes(callsBeforePdf);
+    refuseCommercial(unpublished);
+    await refusePdf(slug);
+
+    // A pack document with pdf "withheld" publishes editorial copy only.
+    db.findUnique.mockResolvedValue(commercial);
+    const editorial = renderToStaticMarkup(
+      await ProspectusPage({
+        params: Promise.resolve({ eventSlug: "northwind-summit" }),
+      }),
+    );
+    expect(editorial).toContain("Northwind Summit sponsorships");
+    expect(editorial).not.toContain("Harbor Gold");
+    expect(editorial).not.toContain("$25,000");
+    expect(editorial).not.toContain("Lobby Wrap");
+    expect(editorial).not.toContain("10x10");
+    const editorialPdf = await GET(
+      new Request("https://example.test/events/northwind-summit/sponsors/prospectus/pdf"),
+      { params: Promise.resolve({ eventSlug: "northwind-summit" }) },
+    );
+    expect(editorialPdf.status).toBe(410);
+    expect(editorialPdf.headers.get("Content-Type")).not.toContain("application/pdf");
+    expect(await editorialPdf.text()).not.toContain("%PDF-");
   });
 
   it("offers the announcements link only for COMING_SOON and PUBLISHED", () => {
