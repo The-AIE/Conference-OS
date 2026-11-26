@@ -5,7 +5,7 @@
 
 import 'server-only';
 
-import { lstatSync, readFileSync, readdirSync, realpathSync, statSync } from 'node:fs';
+import { closeSync, constants, fstatSync, lstatSync, openSync, readFileSync, readdirSync, realpathSync, statSync } from 'node:fs';
 import { isAbsolute, relative, resolve, sep } from 'node:path';
 
 import {
@@ -48,16 +48,21 @@ import { parseSiteChromeJson, type SiteChromeConfig } from '@/lib/site-chrome-co
 export type ContentPackLoadDeps = {
   env?: NodeJS.ProcessEnv;
   cwd?: string;
-  /** Text read of a pack file. Defaults to UTF-8 `readFileSync`. */
+  /**
+   * Test observer for a pack file. Parsed and served bytes come from the
+   * no-follow descriptor, not from this callback. A throw still fails the read.
+   */
   readText?: (path: string) => string;
 };
+
+export type PackFileIdentity = { dev: bigint; ino: bigint };
 
 export type ContentPackAsset = {
   body: Buffer;
   headers: Record<string, string>;
 };
 
-type PackFile = { rel: string; real: string; size: number };
+type PackFile = { rel: string; real: string; size: number; dev: bigint; ino: bigint };
 
 type LoadedPack = {
   pack: ContentPack;
@@ -96,6 +101,9 @@ type AssetCache = {
  * are part of that stamp, and each directory is stamped before it is listed.
  * A file created during the load changes that stamp, so the missed inventory
  * is not cached. A failed reload throws and does not serve the previous file.
+ * The byte read does not trust that stamp. It opens with `O_NOFOLLOW` and
+ * serves the descriptor only when that descriptor is the same regular file
+ * recorded at validation. A symlink or a different file is not served.
  */
 let assetCache: AssetCache | null = null;
 
@@ -116,23 +124,52 @@ function filesystemPath(raw: string, cwd: string): string {
   return isAbsolute(raw) ? raw : resolve(cwd, raw);
 }
 
-function readBounded(real: string, max: number, label: string, readText: (path: string) => string): string {
-  let size = 0;
+function readBounded(
+  file: PackFile,
+  max: number,
+  label: string,
+  readText: ((path: string) => string) | undefined,
+): string {
+  let bytes: Buffer;
   try {
-    size = statSync(real).size;
-  } catch {
+    bytes = readValidatedPackFile(file.real, file, max);
+  } catch (error) {
+    if (error instanceof ContentPackError) {
+      if (error.code === 'invalid' && /too large/.test(error.message)) {
+        throw new ContentPackError('invalid', `${label} is too large`);
+      }
+      if (error.code === 'escape') {
+        throw new ContentPackError('escape', `content pack path escapes the pack directory (${label})`);
+      }
+      if (error.code === 'unreadable') {
+        throw new ContentPackError('unreadable', `${label} cannot be read`);
+      }
+      throw error;
+    }
     throw new ContentPackError('unreadable', `${label} cannot be read`);
   }
-  if (size > max) throw new ContentPackError('invalid', `${label} is too large`);
-  let text: string;
-  try {
-    text = readText(real);
-  } catch {
-    throw new ContentPackError('unreadable', `${label} cannot be read`);
+  // Tests count reads and plant files here. Their return value is not the
+  // document: a callback that follows a swapped symlink must not replace it.
+  if (readText) {
+    let observed: string;
+    try {
+      observed = readText(file.real);
+    } catch {
+      throw new ContentPackError('unreadable', `${label} cannot be read`);
+    }
+    if (typeof observed !== 'string') throw new ContentPackError('unreadable', `${label} cannot be read`);
+    if (Buffer.byteLength(observed) > max) throw new ContentPackError('invalid', `${label} is too large`);
   }
-  if (typeof text !== 'string') throw new ContentPackError('unreadable', `${label} cannot be read`);
+  const text = bytes.toString('utf8');
   if (Buffer.byteLength(text) > max) throw new ContentPackError('invalid', `${label} is too large`);
   return text;
+}
+
+function packFile(rel: string, real: string, st: { dev: bigint; ino: bigint; size: bigint }): PackFile {
+  if (st.size > BigInt(Number.MAX_SAFE_INTEGER)) {
+    throw new ContentPackError('invalid', `content pack file is too large (${rel})`);
+  }
+  return { rel, real, size: Number(st.size), dev: st.dev, ino: st.ino };
 }
 
 function walk(root: string): { files: Map<string, PackFile>; directories: DirStamp[] } {
@@ -193,7 +230,7 @@ function walk(root: string): { files: Map<string, PackFile>; directories: DirSta
         }
         let linked;
         try {
-          linked = statSync(real);
+          linked = statSync(real, { bigint: true });
         } catch {
           throw new ContentPackError('unreadable', `content pack symlink cannot be read (${rel})`);
         }
@@ -203,7 +240,7 @@ function walk(root: string): { files: Map<string, PackFile>; directories: DirSta
         if (!linked.isFile()) {
           throw new ContentPackError('invalid', `content pack path is not a file (${rel})`);
         }
-        files.set(rel, { rel, real, size: linked.size });
+        files.set(rel, packFile(rel, real, linked));
         continue;
       }
       if (entry.isDirectory()) {
@@ -214,17 +251,20 @@ function walk(root: string): { files: Map<string, PackFile>; directories: DirSta
         throw new ContentPackError('invalid', `content pack path is not a file (${rel})`);
       }
       let real: string;
-      let size: number;
+      let linked;
       try {
         real = realpathSync(abs);
-        size = statSync(real).size;
+        linked = statSync(real, { bigint: true });
       } catch {
         throw new ContentPackError('unreadable', `content pack file cannot be read (${rel})`);
       }
       if (!inside(root, real)) {
         throw new ContentPackError('escape', `content pack path escapes the pack directory (${rel})`);
       }
-      files.set(rel, { rel, real, size });
+      if (!linked.isFile()) {
+        throw new ContentPackError('invalid', `content pack path is not a file (${rel})`);
+      }
+      files.set(rel, packFile(rel, real, linked));
     }
   }
   return { files, directories };
@@ -317,12 +357,12 @@ function load(deps: ContentPackLoadDeps): LoadedPack {
   }
   const walked = walk(root);
   const files = walked.files;
-  const readText = deps.readText ?? ((file: string) => readFileSync(file, 'utf8'));
-  const packFile = files.get('pack.json');
-  if (!packFile) throw new ContentPackError('missing', 'content pack pack.json is missing');
-  assertResolvedInput(root, packFile);
+  const readText = deps.readText;
+  const manifestFile = files.get('pack.json');
+  if (!manifestFile) throw new ContentPackError('missing', 'content pack pack.json is missing');
+  assertResolvedInput(root, manifestFile);
   const manifest = parsePackManifest(
-    parseJsonText(readBounded(packFile.real, MAX_PACK_JSON_BYTES, 'pack.json', readText), 'pack.json'),
+    parseJsonText(readBounded(manifestFile, MAX_PACK_JSON_BYTES, 'pack.json', readText), 'pack.json'),
   );
   const siteChrome = readSiteChrome(root, manifest, files, readText);
   const homepage = readHomepage(root, manifest, files, readText);
@@ -332,7 +372,7 @@ function load(deps: ContentPackLoadDeps): LoadedPack {
     if (!file) throw new ContentPackError('missing', `content pack prospectus is missing (${rel})`);
     assertResolvedInput(root, file);
     const doc = parseProspectusDocument(
-      parseJsonText(readBounded(file.real, MAX_PROSPECTUS_BYTES, rel, readText), rel),
+      parseJsonText(readBounded(file, MAX_PROSPECTUS_BYTES, rel, readText), rel),
       slug,
     );
     heroAssets(doc, manifest.assets, files);
@@ -358,13 +398,13 @@ function readSiteChrome(
   root: string,
   manifest: ContentPackManifest,
   files: Map<string, PackFile>,
-  readText: (path: string) => string,
+  readText: ((path: string) => string) | undefined,
 ): SiteChromeConfig | null {
   if (!manifest.siteChrome) return null;
   const file = files.get(manifest.siteChrome);
   if (!file) throw new ContentPackError('missing', `content pack site chrome is missing (${manifest.siteChrome})`);
   assertResolvedInput(root, file);
-  const text = readBounded(file.real, MAX_SITE_CHROME_PACK_BYTES, manifest.siteChrome, readText);
+  const text = readBounded(file, MAX_SITE_CHROME_PACK_BYTES, manifest.siteChrome, readText);
   parseJsonText(text, manifest.siteChrome);
   try {
     return parseSiteChromeJson(text);
@@ -378,14 +418,14 @@ function readHomepage(
   root: string,
   manifest: ContentPackManifest,
   files: Map<string, PackFile>,
-  readText: (path: string) => string,
+  readText: ((path: string) => string) | undefined,
 ): ContentPack['homepage'] {
   if (!manifest.homepage) return null;
   const file = files.get(manifest.homepage);
   if (!file) throw new ContentPackError('missing', `content pack homepage is missing (${manifest.homepage})`);
   assertResolvedInput(root, file);
   return parseHomepageDocument(
-    parseJsonText(readBounded(file.real, MAX_HOMEPAGE_PACK_BYTES, manifest.homepage, readText), manifest.homepage),
+    parseJsonText(readBounded(file, MAX_HOMEPAGE_PACK_BYTES, manifest.homepage, readText), manifest.homepage),
   );
 }
 
@@ -534,6 +574,56 @@ function cachedPackFresh(cache: AssetCache, deps: ContentPackLoadDeps): boolean 
   }
 }
 
+/**
+ * Read `path` from one descriptor. `O_NOFOLLOW` refuses a symlink in the
+ * final component. The descriptor must be a regular file with the device
+ * and inode recorded at validation, so a different file swapped in at that
+ * path — including through a replaced parent directory — is not returned.
+ * Where `O_NOFOLLOW` is unavailable the read fails closed.
+ */
+export function readValidatedPackFile(path: string, identity: PackFileIdentity, maxBytes: number): Buffer {
+  const noFollow = constants.O_NOFOLLOW;
+  if (typeof noFollow !== 'number' || noFollow === 0) {
+    throw new ContentPackError('unreadable', 'content pack file cannot be read without O_NOFOLLOW');
+  }
+  let fd: number | undefined;
+  try {
+    try {
+      // O_NONBLOCK lets a replaced fifo fail the isFile check instead of blocking.
+      const nonBlock = typeof constants.O_NONBLOCK === 'number' ? constants.O_NONBLOCK : 0;
+      fd = openSync(path, constants.O_RDONLY | noFollow | nonBlock);
+    } catch (error) {
+      if (errorCode(error) === 'ELOOP') {
+        throw new ContentPackError('escape', 'content pack path escapes the pack directory');
+      }
+      throw new ContentPackError('unreadable', 'content pack file cannot be read');
+    }
+    const st = fstatSync(fd, { bigint: true });
+    if (!st.isFile() || st.dev !== identity.dev || st.ino !== identity.ino) {
+      throw new ContentPackError('escape', 'content pack path escapes the pack directory');
+    }
+    if (st.size > BigInt(maxBytes)) {
+      throw new ContentPackError('invalid', 'content pack file is too large');
+    }
+    const body = readFileSync(fd);
+    if (body.length > maxBytes) {
+      throw new ContentPackError('invalid', 'content pack file is too large');
+    }
+    return body;
+  } catch (error) {
+    if (error instanceof ContentPackError) throw error;
+    throw new ContentPackError('unreadable', 'content pack file cannot be read');
+  } finally {
+    if (fd !== undefined) {
+      try {
+        closeSync(fd);
+      } catch {
+        // The read already succeeded or failed. Closing must not hide that.
+      }
+    }
+  }
+}
+
 function loadForAsset(deps: ContentPackLoadDeps): LoadedPack {
   const cached = assetCache;
   if (cached && sameAssetRequest(cached, deps) && cachedPackFresh(cached, deps)) {
@@ -582,12 +672,15 @@ export function readContentPackAsset(
   if (!contentType || contentType !== realType) return null;
   let body: Buffer;
   try {
-    body = readFileSync(file.real);
-  } catch {
+    body = readValidatedPackFile(file.real, file, MAX_CONTENT_PACK_ASSET_BYTES);
+  } catch (error) {
+    if (error instanceof ContentPackError && error.code === 'escape') {
+      throw new ContentPackError('escape', `content pack path escapes the pack directory (${rel})`);
+    }
+    if (error instanceof ContentPackError && error.code === 'invalid') {
+      throw new ContentPackError('invalid', `content pack asset is too large (${rel})`);
+    }
     throw new ContentPackError('unreadable', `content pack asset cannot be read (${rel})`);
-  }
-  if (body.length > MAX_CONTENT_PACK_ASSET_BYTES) {
-    throw new ContentPackError('invalid', `content pack asset is too large (${rel})`);
   }
   return {
     body,

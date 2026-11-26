@@ -199,6 +199,13 @@ path and the real path must be the same served content type, including
 `.jpg` and `.jpeg`. A mismatch fails the pack. An asset name that contains
 `#` or `?` fails the pack, because the browser would not request that path.
 
+Every pack file, including `pack.json` and prospectus JSON, is read from
+one descriptor opened with `O_RDONLY` and `O_NOFOLLOW`. The descriptor must
+be a regular file whose device and inode match the stat recorded when the
+path was validated. A symlink, a different file, or a non-regular file
+fails that read and its bytes are not returned. Where `O_NOFOLLOW` is
+unavailable, the read fails closed.
+
 No pack, a missing file, or a `..` segment is a 404. A pack that cannot be
 loaded throws. It does not look like an empty asset tree.
 
