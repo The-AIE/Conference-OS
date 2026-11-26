@@ -278,8 +278,13 @@ function watchdogDbFromRequests(
 
 function ledgerRowsFor(
   rows: Array<Record<string, unknown>>,
-  where: { OR?: Array<{ subjectEmail?: unknown }> } | undefined,
+  where: { OR?: Array<{ subjectEmail?: unknown }>; id?: { in?: unknown } } | undefined,
 ): Array<Record<string, unknown>> {
+  const idIn = where?.id?.in;
+  if (Array.isArray(idIn)) {
+    const allowed = new Set(idIn.map((id) => String(id)));
+    return rows.filter((row) => allowed.has(String(row.id)));
+  }
   const or = where?.OR;
   if (!Array.isArray(or) || or.length === 0) {
     throw new Error('dataSubjectRequest.findMany: unrecognized where');
@@ -707,18 +712,29 @@ function createMockDb(seed: {
     }
     return { count };
   };
-  const registrationIdsFromAnswerWhere = (where: unknown): string[] => {
+  const answerWhereIds = (
+    where: unknown,
+  ): { registrationIds: Set<string> | null; answerIds: Set<string> | null } => {
     if (!where || typeof where !== 'object') {
       return rejectUnreadWhere('registrationAnswer.updateMany', 'where');
     }
-    const field = (where as { registrationId?: unknown }).registrationId;
-    if (typeof field === 'string') return [field];
-    if (
-      field &&
-      typeof field === 'object' &&
-      Array.isArray((field as { in?: unknown }).in)
-    ) {
-      return ((field as { in: unknown[] }).in).map((value) => String(value));
+    const record = where as { registrationId?: unknown; id?: unknown };
+    const idField = record.id;
+    if (idField && typeof idField === 'object' && Array.isArray((idField as { in?: unknown }).in)) {
+      return {
+        registrationIds: null,
+        answerIds: new Set(((idField as { in: unknown[] }).in).map((value) => String(value))),
+      };
+    }
+    const field = record.registrationId;
+    if (typeof field === 'string') {
+      return { registrationIds: new Set([field]), answerIds: null };
+    }
+    if (field && typeof field === 'object' && Array.isArray((field as { in?: unknown }).in)) {
+      return {
+        registrationIds: new Set(((field as { in: unknown[] }).in).map((value) => String(value))),
+        answerIds: null,
+      };
     }
     return rejectUnreadWhere('registrationAnswer.updateMany', 'where');
   };
@@ -727,14 +743,21 @@ function createMockDb(seed: {
     where: unknown,
     data: Row
   ) => {
-    const ids = new Set(registrationIdsFromAnswerWhere(where));
+    const spec = answerWhereIds(where);
     let count = 0;
     for (const reg of regs) {
-      if (
-        typeof reg.id === 'string' &&
-        ids.has(reg.id) &&
-        Array.isArray(reg.answers)
-      ) {
+      if (!Array.isArray(reg.answers)) continue;
+      if (spec.answerIds) {
+        reg.answers = reg.answers.map((answer) => {
+          if (typeof answer.id === 'string' && spec.answerIds?.has(answer.id)) {
+            count += 1;
+            return { ...answer, ...data };
+          }
+          return answer;
+        }) as typeof reg.answers;
+        continue;
+      }
+      if (typeof reg.id === 'string' && spec.registrationIds?.has(reg.id)) {
         reg.answers = reg.answers.map((answer) => ({
           ...answer,
           ...data,
@@ -1662,6 +1685,49 @@ describe('exportDataSubject', () => {
   it('returns the subject registrations and NOT other subjects', async () => {
     const db = createMockDb({
       registrations: [makeReg(), makeOtherReg()],
+      virtuals: [
+        {
+          id: 'virt_ada',
+          email: 'ada@example.com',
+          firstName: 'Ada',
+          lastName: 'Lovelace',
+          registrationId: 'reg_subject',
+        },
+        {
+          id: 'virt_linked',
+          email: 'work@other.com',
+          firstName: 'Work',
+          lastName: 'Box',
+          registrationId: 'reg_subject',
+        },
+        {
+          id: 'virt_grace',
+          email: 'grace@example.com',
+          firstName: 'Grace',
+          lastName: 'Hopper',
+          registrationId: 'reg_other',
+        },
+      ],
+      seats: [
+        {
+          id: 'seat_ada',
+          inviteEmail: 'ada@example.com',
+          registrationId: 'reg_subject',
+          claimToken: 'claim_ada',
+        },
+        {
+          id: 'seat_guest',
+          inviteEmail: 'guest@example.com',
+          registrationId: 'reg_subject',
+          claimToken: 'claim_guest',
+        },
+        {
+          id: 'seat_grace',
+          inviteEmail: 'grace@example.com',
+          registrationId: 'reg_other',
+          claimToken: 'claim_grace',
+        },
+      ],
     });
 
     const result = await exportDataSubject(db, {
@@ -1676,6 +1742,12 @@ describe('exportDataSubject', () => {
     );
     expect(emails).toEqual(['ada@example.com']);
     expect(emails).not.toContain('grace@example.com');
+    expect(
+      (result.bundle.virtualRegistrations as Array<{ id: string }>).map((row) => row.id).sort(),
+    ).toEqual(['virt_ada', 'virt_linked']);
+    expect(
+      (result.bundle.groupSeats as Array<{ id: string }>).map((row) => row.id).sort(),
+    ).toEqual(['seat_ada', 'seat_guest']);
     expect(result.json).toContain('ada@example.com');
     expect(result.json).not.toContain('grace@example.com');
     expect(result.csv).toContain('ada@example.com');
@@ -3543,9 +3615,9 @@ describe('eraseDataSubject mixed-subject oracle', () => {
       alreadyErased: false,
       registrationsUpdated: 2,
       scholarshipApplicationsUpdated: 2,
-      virtualRegistrationsUpdated: 1,
+      virtualRegistrationsUpdated: 2,
       ticketOrdersUpdated: 4,
-      groupSeatsUpdated: 1,
+      groupSeatsUpdated: 2,
       cfpSubmissionsUpdated: 1,
       speakerCommsUpdated: 3,
       volunteerProfilesUpdated: 2,
@@ -3553,7 +3625,7 @@ describe('eraseDataSubject mixed-subject oracle', () => {
       anonymizedEmail: adaErased,
     });
     expect(db._state.requests[0]?.notes).toBe(
-      'Erasure completed: anonymized 2 registration(s), 2 scholarship app(s), 1 virtual reg(s), 4 order(s), 1 CFP submission(s), 2 volunteer profile(s), 3 volunteer benefit grant(s).'
+      'Erasure completed: anonymized 2 registration(s), 2 scholarship app(s), 2 virtual reg(s), 4 order(s), 1 CFP submission(s), 2 volunteer profile(s), 3 volunteer benefit grant(s).'
     );
 
     const byId = (rows: Array<Record<string, unknown>>, id: string) => {
@@ -3658,8 +3730,10 @@ describe('eraseDataSubject mixed-subject oracle', () => {
       eventId: 'evt_1',
     });
     expect(byId(db._state.virtuals, 'virt_linked')).toMatchObject({
-      firstName: 'Work',
-      email: 'work@other.com',
+      firstName: REDACTED_NAME,
+      lastName: REDACTED_NAME,
+      email: anonymizeEmail('work@other.com'),
+      organization: null,
       registrationId: 'reg_ada',
     });
     expect(byId(db._state.virtuals, 'virt_done')).toMatchObject({
@@ -3728,7 +3802,7 @@ describe('eraseDataSubject mixed-subject oracle', () => {
       claimToken: 'claim_ada',
     });
     expect(byId(db._state.seats, 'seat_guest')).toMatchObject({
-      inviteEmail: 'guest@example.com',
+      inviteEmail: anonymizeEmail('guest@example.com'),
       registrationId: 'reg_ada',
       claimToken: 'claim_guest',
     });
@@ -3927,10 +4001,10 @@ describe('eraseDataSubject mixed-subject oracle', () => {
     expect(
       [
         ...(
-          answerCalls[0][0] as { where: { registrationId: { in: string[] } } }
-        ).where.registrationId.in,
+          answerCalls[0][0] as { where: { id: { in: string[] } } }
+        ).where.id.in,
       ].sort()
-    ).toEqual(['reg_ada', 'reg_case']);
+    ).toEqual(['ans_ada', 'ans_case']);
 
     expect(groups('scholarshipApplication')).toEqual([['sch_ada'], ['sch_mixed']]);
     expect(dataFor('scholarshipApplication', 'sch_mixed').email).toBe(
@@ -3938,7 +4012,7 @@ describe('eraseDataSubject mixed-subject oracle', () => {
         .slice('erased+'.length, anonymizeEmail('ada@example.com').indexOf('@'))
         .toUpperCase()}@erased.invalid`
     );
-    expect(groups('virtualRegistration')).toEqual([['virt_ada']]);
+    expect(groups('virtualRegistration')).toEqual([['virt_ada'], ['virt_linked']]);
     expect(groups('ticketOrder')).toEqual([
       ['ord_blank_company'],
       ['ord_company'],
@@ -3947,7 +4021,7 @@ describe('eraseDataSubject mixed-subject oracle', () => {
     ]);
     expect(dataFor('ticketOrder', 'ord_blank_company').billingCompany).toBe('');
     expect(dataFor('ticketOrder', 'ord_null_company').billingCompany).toBeNull();
-    expect(groups('groupSeat')).toEqual([['seat_ada']]);
+    expect(groups('groupSeat')).toEqual([['seat_ada'], ['seat_guest']]);
     expect(groups('cfpSubmission')).toEqual([['cfp_ada']]);
     expect(groups('speakerComm')).toEqual([
       ['comm_blank_subject'],
@@ -4197,10 +4271,10 @@ describe('eraseDataSubject mixed-subject oracle', () => {
       expect(
         [
           ...(
-            answerCall[0][0] as { where: { registrationId: { in: string[] } } }
-          ).where.registrationId.in,
+            answerCall[0][0] as { where: { id: { in: string[] } } }
+          ).where.id.in,
         ].sort()
-      ).toEqual(regIds);
+      ).toEqual(regIds.map((id) => id.replace(/^reg_/, 'ans_')));
 
       for (const [model, prefix] of [
         ['scholarshipApplication', 'sch'],
@@ -4517,6 +4591,28 @@ describe('erasure coverage wire-up', () => {
           { id: 'link_ada', contactId: 'crm_ada', subjectId: 'reg_subject' },
           { id: 'link_grace', contactId: 'crm_grace', subjectId: 'reg_other' },
         ],
+        crmContactEnrichment: [
+          {
+            id: 'enr_ada',
+            contactId: 'crm_ada',
+            companyName: 'Engines',
+            jobTitle: 'Math',
+            linkedInUrl: 'https://linkedin.com/in/ada',
+            companySize: '1-10',
+            industry: 'Computing',
+            raw: { email: 'ada@example.com' },
+          },
+          {
+            id: 'enr_grace',
+            contactId: 'crm_grace',
+            companyName: 'Navy',
+            jobTitle: 'Admiral',
+            linkedInUrl: 'https://linkedin.com/in/grace',
+            companySize: '1000',
+            industry: 'Navy',
+            raw: { email: 'grace@example.com' },
+          },
+        ],
         attendeeConsent: [
           {
             id: 'con_ada',
@@ -4599,6 +4695,20 @@ describe('erasure coverage wire-up', () => {
     expect(db._state.coverage.get('crmContactLink')?.find((row) => row.id === 'link_ada')?.contactId).toBe(
       'crm_ada',
     );
+    const enrichment = db._state.coverage.get('crmContactEnrichment') ?? [];
+    expect(enrichment.find((row) => row.id === 'enr_ada')).toMatchObject({
+      companyName: null,
+      jobTitle: null,
+      linkedInUrl: null,
+      industry: null,
+    });
+    expect(enrichment.find((row) => row.id === 'enr_grace')).toMatchObject({
+      companyName: 'Navy',
+      linkedInUrl: 'https://linkedin.com/in/grace',
+    });
+    expect(JSON.stringify(enrichment.find((row) => row.id === 'enr_ada')?.raw)).not.toContain(
+      'ada@example.com',
+    );
     const ledger = subjectLedgerKey('ada@example.com');
     expect(db._state.requests.find((row) => row.id === 'old_plain')?.subjectEmail).toBe(ledger);
     expect(db._state.requests.every((row) => row.subjectEmail === ledger)).toBe(true);
@@ -4618,7 +4728,12 @@ describe('erasure coverage wire-up', () => {
     expect(
       (exported.bundle.coverage.CrmContact as Array<{ id: string }>).map((row) => row.id),
     ).toEqual(['crm_ada']);
-    expect(exported.bundle.coverage.CrmContactLink).toBeUndefined();
+    expect(
+      (exported.bundle.coverage.CrmContactLink as Array<{ id: string }>).map((row) => row.id),
+    ).toEqual(['link_ada']);
+    expect(
+      (exported.bundle.coverage.CrmContactEnrichment as Array<{ id: string }>).map((row) => row.id),
+    ).toEqual(['enr_ada']);
     expect(JSON.stringify(exported.bundle.coverage)).not.toContain('grace@example.com');
     expect(db._state.requests.at(-1)?.subjectEmail).toBe(ledger);
   });

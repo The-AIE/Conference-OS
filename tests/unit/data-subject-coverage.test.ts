@@ -17,6 +17,7 @@ import {
   normalizeSubjectEmail,
   subjectLedgerKey,
 } from '../../src/lib/data-subject-rights/alias';
+import { EMAIL_COLUMNS, lowerEmailIdsSql } from '../../src/lib/data-subject-rights/email-lookup';
 import {
   eraseSubjectCoverage,
   exportSubjectCoverage,
@@ -35,23 +36,12 @@ const ADA = 'ada@example.com';
 const GRACE = 'grace@example.com';
 
 const ANCHOR: Record<string, string> = {
-  registration: 'anchor_registration',
-  clerk: 'anchor_clerk',
-  contact: 'anchor_contact',
-  cfp: 'anchor_cfp',
-  volunteer: 'anchor_volunteer',
-  chat: 'anchor_chat',
-  case: 'anchor_case',
+  registration: 'anchor_registration', clerk: 'anchor_clerk', contact: 'anchor_contact', cfp: 'anchor_cfp', volunteer: 'anchor_volunteer', chat: 'anchor_chat', case: 'anchor_case',
   subject: 'anchor_contact',
 };
 
 const CTX: CoverageContext = {
-  subjectEmail: ADA,
-  registrationIds: [ANCHOR.registration!],
-  clerkIds: [ANCHOR.clerk!],
-  cfpIds: [ANCHOR.cfp!],
-  volunteerIds: [ANCHOR.volunteer!],
-  phones: ['+15551212'],
+  subjectEmail: ADA, registrationIds: [ANCHOR.registration!], clerkIds: [ANCHOR.clerk!], cfpIds: [ANCHOR.cfp!], volunteerIds: [ANCHOR.volunteer!], phones: ['+15551212'],
 };
 
 type Row = Record<string, unknown> & { id: string };
@@ -122,10 +112,7 @@ function dbFor(seed: Record<string, Row[]>) {
 
 /** Wire a linked table the catalog no longer walks. Re-adding the model makes erasure call this delegate. */
 function attachLinked(
-  db: Record<string, unknown>,
-  tables: Map<string, Row[]>,
-  name: string,
-  rows: Row[],
+  db: Record<string, unknown>, tables: Map<string, Row[]>, name: string, rows: Row[],
 ) {
   if (tables.has(name)) return;
   const stored = rows.map((row) => ({ ...row }));
@@ -180,13 +167,7 @@ function parents(spec: CoverageModel): Record<string, Row[]> {
   if ((anchors.has('contact') || anchors.has('subject')) && spec.delegate !== 'crmContact') {
     extra.crmContact = [
       {
-        id: ANCHOR.contact!,
-        email: ADA,
-        firstName: 'Ada',
-        lastName: 'Lovelace',
-        phone: null,
-        tags: [],
-        roleHints: [],
+        id: ANCHOR.contact!, email: ADA, firstName: 'Ada', lastName: 'Lovelace', phone: null, tags: [], roleHints: [],
       },
     ];
   }
@@ -196,11 +177,7 @@ function parents(spec: CoverageModel): Record<string, Row[]> {
   if (anchors.has('case') && spec.delegate !== 'supportCase') {
     extra.supportCase = [
       {
-        id: ANCHOR.case!,
-        fromEmail: ADA,
-        fromName: 'Ada Lovelace',
-        subject: 'hello',
-        csatComment: null,
+        id: ANCHOR.case!, fromEmail: ADA, fromName: 'Ada Lovelace', subject: 'hello', csatComment: null,
       },
     ];
   }
@@ -248,7 +225,7 @@ describe('subject coverage engine', () => {
     expect(COVERAGE_MODELS.length).toBeGreaterThan(10);
     const owned = COVERAGE_MODELS.filter((spec) => spec.ownership === 'owned');
     expect(owned.length).toBeGreaterThan(10);
-    const supplied = new Set(['registration', 'clerk', 'cfp', 'volunteer']);
+    const supplied = new Set(['registration', 'clerk', 'cfp', 'volunteer', 'contact']);
     const reachable = (spec: CoverageModel) =>
       (spec.email ?? []).length > 0 ||
       (spec.emailList ?? []).length > 0 ||
@@ -298,13 +275,7 @@ describe('subject coverage engine', () => {
     const { db, tables } = dbFor({
       crmContact: [
         {
-          id: 'crm_legacy',
-          email: legacy,
-          firstName: 'Ada',
-          lastName: 'Lovelace',
-          phone: null,
-          tags: [],
-          roleHints: [],
+          id: 'crm_legacy', email: legacy, firstName: 'Ada', lastName: 'Lovelace', phone: null, tags: [], roleHints: [],
         },
       ],
     });
@@ -324,13 +295,7 @@ describe('subject coverage engine', () => {
       const { db, tables, calls } = dbFor({
         crmContact: [
           {
-            id: 'crm_ada',
-            email: ADA,
-            firstName: 'Ada',
-            lastName: 'Lovelace',
-            phone: null,
-            tags: [],
-            roleHints: [],
+            id: 'crm_ada', email: ADA, firstName: 'Ada', lastName: 'Lovelace', phone: null, tags: [], roleHints: [],
           },
         ],
       });
@@ -347,13 +312,7 @@ describe('subject coverage engine', () => {
     const { db, tables } = dbFor({
       crmContact: [
         {
-          id: 'crm_ada',
-          email: ADA,
-          firstName: 'Ada',
-          lastName: 'Lovelace',
-          phone: null,
-          tags: [],
-          roleHints: [],
+          id: 'crm_ada', email: ADA, firstName: 'Ada', lastName: 'Lovelace', phone: null, tags: [], roleHints: [],
         },
       ],
     });
@@ -364,8 +323,7 @@ describe('subject coverage engine', () => {
     const lying = {
       ...db,
       crmContact: {
-        findMany: async () => ({ not: 'a list' }),
-        updateMany: async () => ({ count: 1 }),
+        findMany: async () => ({ not: 'a list' }), updateMany: async () => ({ count: 1 }),
       },
     };
     await expect(eraseSubjectCoverage(lying, CTX)).rejects.toThrow(/did not return a list/);
@@ -395,13 +353,7 @@ describe('subject coverage engine', () => {
     const real = dbFor({
       crmContact: [
         {
-          id: 'crm_ada',
-          email: ADA,
-          firstName: 'Ada',
-          lastName: 'Lovelace',
-          phone: null,
-          tags: [],
-          roleHints: [],
+          id: 'crm_ada', email: ADA, firstName: 'Ada', lastName: 'Lovelace', phone: null, tags: [], roleHints: [],
         },
       ],
     });
@@ -415,22 +367,10 @@ describe('subject coverage engine', () => {
     const { db } = dbFor({});
     (db.crmContact as { findMany: () => Promise<Row[]> }).findMany = async () => [
       {
-        id: 'crm_ada',
-        email: ADA,
-        firstName: 'Ada',
-        lastName: 'Lovelace',
-        phone: null,
-        tags: [],
-        roleHints: [],
+        id: 'crm_ada', email: ADA, firstName: 'Ada', lastName: 'Lovelace', phone: null, tags: [], roleHints: [],
       },
       {
-        id: 'crm_stranger',
-        email: 'stranger@example.com',
-        firstName: 'Stranger',
-        lastName: 'Danger',
-        phone: null,
-        tags: [],
-        roleHints: [],
+        id: 'crm_stranger', email: 'stranger@example.com', firstName: 'Stranger', lastName: 'Danger', phone: null, tags: [], roleHints: [],
       },
     ];
     await expect(exportSubjectCoverage(db, CTX)).rejects.toThrow(/not this subject/);
@@ -472,21 +412,48 @@ describe('subject coverage engine', () => {
     expect(rows).toEqual([]);
   });
 
+  it('matches a stored email with lower() equality and does not treat actorId as an email', () => {
+    const query = lowerEmailIdsSql('Registration', 'email', ['Ada@Example.com']);
+    expect(query.sql).toContain('lower(');
+    expect(query.sql).toContain('"email"');
+    expect(query.sql).toContain('= ANY');
+    expect(query.sql.toLowerCase()).not.toContain('ilike');
+    expect(() => lowerEmailIdsSql('AuditLog' as never, 'actorId', ['ada@example.com'])).toThrow(/unsupported/);
+  });
+
+  it('has an allowlisted column and a lower() index for every email field discovery reads', () => {
+    const migration = readFileSync(
+      resolve(dirname(fileURLToPath(import.meta.url)), '../../prisma/migrations/20261126200000_dsar_lower_email_indexes/migration.sql'),
+      'utf8',
+    );
+    const columns = EMAIL_COLUMNS as Record<string, readonly string[]>;
+    for (const spec of COVERAGE_MODELS) {
+      if (spec.ownership === 'config') continue;
+      for (const field of spec.email ?? []) expect(columns[spec.model], `${spec.model}.${field}`).toContain(field);
+    }
+    for (const [table, fields] of Object.entries(columns)) {
+      for (const field of fields) {
+        expect(migration, `${table}.${field}`).toContain(`ON "${table}" (lower("${field}"));`);
+      }
+    }
+  });
+
   it('rewrites a mixed-case plaintext ledger row when the request is lowercase', async () => {
     const stored = 'ADA@example.com';
     const requested = 'ada@example.com';
     const key = subjectLedgerKey(requested);
     const row = {
-      id: 'old_case',
-      subjectEmail: stored,
-      status: 'COMPLETED',
-      type: 'EXPORT',
+      id: 'old_case', subjectEmail: stored, status: 'COMPLETED', type: 'EXPORT',
     };
     const rewritten: string[] = [];
     const rows = await claimSubjectLedger(
       {
         dataSubjectRequest: {
           findMany: async ({ where }) => {
+            if ('id' in where && Array.isArray(where.id.in)) {
+              return where.id.in.includes(row.id) ? [row] : [];
+            }
+            if (!('OR' in where)) return [];
             const hit = where.OR.some((clause) => {
               const spec = clause.subjectEmail;
               if (typeof spec === 'string') return spec === stored || spec === key;
@@ -514,31 +481,22 @@ describe('subject coverage engine', () => {
     const { db, tables } = dbFor({
       domainEvent: [
         {
-          id: 'evt_ada_name',
-          payload: { note: 'Ada' },
-          actorId: null,
+          id: 'evt_ada_name', payload: { note: 'Ada' }, actorId: null,
         },
       ],
       auditLog: [
         {
-          id: 'audit_ada_name',
-          diff: { note: 'Ada' },
-          actorId: null,
+          id: 'audit_ada_name', diff: { note: 'Ada' }, actorId: null,
         },
       ],
       supportCaseParticipant: [
         {
-          id: 'part_name_only',
-          email: 'citation@example.com',
-          name: 'Ada',
-          caseId: 'case_unrelated',
+          id: 'part_name_only', email: 'citation@example.com', name: 'Ada', caseId: 'case_unrelated',
         },
       ],
     });
     const before = JSON.stringify({
-      domainEvent: tables.get('domainEvent'),
-      auditLog: tables.get('auditLog'),
-      supportCaseParticipant: tables.get('supportCaseParticipant'),
+      domainEvent: tables.get('domainEvent'), auditLog: tables.get('auditLog'), supportCaseParticipant: tables.get('supportCaseParticipant'),
     });
     const exported = await exportSubjectCoverage(db, CTX);
     expect(exported.DomainEvent ?? []).toEqual([]);
@@ -548,9 +506,7 @@ describe('subject coverage engine', () => {
     await eraseSubjectCoverage(db, CTX);
     expect(
       JSON.stringify({
-        domainEvent: tables.get('domainEvent'),
-        auditLog: tables.get('auditLog'),
-        supportCaseParticipant: tables.get('supportCaseParticipant'),
+        domainEvent: tables.get('domainEvent'), auditLog: tables.get('auditLog'), supportCaseParticipant: tables.get('supportCaseParticipant'),
       }),
     ).toBe(before);
   });
@@ -559,14 +515,9 @@ describe('subject coverage engine', () => {
     const { db, tables } = dbFor({
       domainEvent: [
         {
-          id: 'evt_ada',
-          actorId: ANCHOR.clerk,
+          id: 'evt_ada', actorId: ANCHOR.clerk,
           payload: {
-            email: ADA,
-            firstName: 'Ada',
-            lastName: 'Lovelace',
-            file: 'Ada-Lovelace-CV.pdf',
-            note: 'Ada',
+            email: ADA, firstName: 'Ada', lastName: 'Lovelace', file: 'Ada-Lovelace-CV.pdf', note: 'Ada',
           },
         },
       ],
@@ -590,25 +541,15 @@ describe('subject coverage engine', () => {
     const { db, tables } = dbFor({
       supportCase: [
         {
-          id: ANCHOR.case!,
-          fromEmail: ADA,
-          fromName: 'Ada Lovelace',
-          subject: 'shared case',
-          csatComment: null,
+          id: ANCHOR.case!, fromEmail: ADA, fromName: 'Ada Lovelace', subject: 'shared case', csatComment: null,
         },
       ],
       supportCaseParticipant: [
         {
-          id: 'part_ada',
-          caseId: ANCHOR.case!,
-          email: ADA,
-          name: 'Ada Lovelace',
+          id: 'part_ada', caseId: ANCHOR.case!, email: ADA, name: 'Ada Lovelace',
         },
         {
-          id: 'part_grace',
-          caseId: ANCHOR.case!,
-          email: GRACE,
-          name: 'Grace Hopper',
+          id: 'part_grace', caseId: ANCHOR.case!, email: GRACE, name: 'Grace Hopper',
         },
       ],
     });
@@ -627,69 +568,41 @@ describe('subject coverage engine', () => {
       JSON.stringify(tables.get('supportCaseParticipant')?.find((row) => row.id === 'part_grace')),
     ).toBe(graceBefore);
     expect(tables.get('supportCaseParticipant')?.find((row) => row.id === 'part_ada')).toMatchObject({
-      email: anonymizeEmail(ADA),
-      name: REDACTED_NAME,
+      email: anonymizeEmail(ADA), name: REDACTED_NAME,
     });
     expect(tables.get('supportCase')?.find((row) => row.id === ANCHOR.case)).toMatchObject({
-      fromEmail: anonymizeEmail(ADA),
-      fromName: REDACTED_NAME,
+      fromEmail: anonymizeEmail(ADA), fromName: REDACTED_NAME,
     });
   });
 
   it('does not export or erase a message or note on Ada\'s case', async () => {
     const graceMessage = {
-      id: 'msg_grace',
-      caseId: ANCHOR.case!,
-      fromEmail: GRACE,
-      toEmails: [ADA],
-      subject: 'Grace wrote this',
-      bodyText: 'Grace message body',
-      bodyHtmlSanitized: '<p>Grace message body</p>',
+      id: 'msg_grace', caseId: ANCHOR.case!, fromEmail: GRACE, toEmails: [ADA], subject: 'Grace wrote this', bodyText: 'Grace message body', bodyHtmlSanitized: '<p>Grace message body</p>',
       attachmentsJson: { filename: 'grace-only.txt' },
     };
     const graceNote = {
-      id: 'note_grace',
-      caseId: ANCHOR.case!,
-      authorClerkId: 'clerk_grace',
-      bodyMarkdown: 'Grace note body',
-      mentionedClerkIds: [ANCHOR.clerk!],
+      id: 'note_grace', caseId: ANCHOR.case!, authorClerkId: 'clerk_grace', bodyMarkdown: 'Grace note body', mentionedClerkIds: [ANCHOR.clerk!],
     };
     const adaMessage = {
-      id: 'msg_ada',
-      caseId: ANCHOR.case!,
-      fromEmail: ADA,
-      toEmails: [GRACE],
-      subject: 'Ada wrote this',
-      bodyText: 'Ada message body',
-      bodyHtmlSanitized: '<p>Ada message body</p>',
+      id: 'msg_ada', caseId: ANCHOR.case!, fromEmail: ADA, toEmails: [GRACE], subject: 'Ada wrote this', bodyText: 'Ada message body', bodyHtmlSanitized: '<p>Ada message body</p>',
       attachmentsJson: null,
     };
     const adaNote = {
-      id: 'note_ada',
-      caseId: ANCHOR.case!,
-      authorClerkId: ANCHOR.clerk!,
-      bodyMarkdown: 'Ada note body',
-      mentionedClerkIds: [],
+      id: 'note_ada', caseId: ANCHOR.case!, authorClerkId: ANCHOR.clerk!, bodyMarkdown: 'Ada note body', mentionedClerkIds: [],
     };
     const seed = {
       supportCase: [
         {
-          id: ANCHOR.case!,
-          fromEmail: ADA,
-          fromName: 'Ada Lovelace',
-          subject: 'shared case',
-          csatComment: null,
+          id: ANCHOR.case!, fromEmail: ADA, fromName: 'Ada Lovelace', subject: 'shared case', csatComment: null,
         },
       ],
-      supportCaseMessage: [adaMessage, graceMessage],
-      supportCaseNote: [adaNote, graceNote],
+      supportCaseMessage: [adaMessage, graceMessage], supportCaseNote: [adaNote, graceNote],
     };
     const { db, tables } = dbFor(seed);
     attachLinked(db, tables, 'supportCaseMessage', seed.supportCaseMessage);
     attachLinked(db, tables, 'supportCaseNote', seed.supportCaseNote);
     const before = JSON.stringify({
-      messages: tables.get('supportCaseMessage'),
-      notes: tables.get('supportCaseNote'),
+      messages: tables.get('supportCaseMessage'), notes: tables.get('supportCaseNote'),
     });
 
     const exported = await exportSubjectCoverage(db, CTX);
@@ -705,13 +618,11 @@ describe('subject coverage engine', () => {
     await eraseSubjectCoverage(db, CTX);
     expect(
       JSON.stringify({
-        messages: tables.get('supportCaseMessage'),
-        notes: tables.get('supportCaseNote'),
+        messages: tables.get('supportCaseMessage'), notes: tables.get('supportCaseNote'),
       }),
     ).toBe(before);
     expect(tables.get('supportCase')?.find((row) => row.id === ANCHOR.case)).toMatchObject({
-      fromEmail: anonymizeEmail(ADA),
-      fromName: REDACTED_NAME,
+      fromEmail: anonymizeEmail(ADA), fromName: REDACTED_NAME,
     });
   });
 
@@ -719,23 +630,11 @@ describe('subject coverage engine', () => {
     const sentAt = '2026-03-01T00:00:00.000Z';
     const receivedAt = '2026-03-02T00:00:00.000Z';
     const graceMessage = {
-      id: 'am_grace',
-      fromRegistrationId: 'reg_grace',
-      toRegistrationId: ANCHOR.registration!,
-      body: 'Grace attendee message',
-      status: 'DELIVERED',
-      createdAt: receivedAt,
-      updatedAt: receivedAt,
+      id: 'am_grace', fromRegistrationId: 'reg_grace', toRegistrationId: ANCHOR.registration!, body: 'Grace attendee message', status: 'DELIVERED', createdAt: receivedAt, updatedAt: receivedAt,
       deliveredAt: receivedAt,
     };
     const adaMessage = {
-      id: 'am_ada',
-      fromRegistrationId: ANCHOR.registration!,
-      toRegistrationId: 'reg_grace',
-      body: 'Ada attendee message',
-      status: 'DELIVERED',
-      createdAt: sentAt,
-      updatedAt: sentAt,
+      id: 'am_ada', fromRegistrationId: ANCHOR.registration!, toRegistrationId: 'reg_grace', body: 'Ada attendee message', status: 'DELIVERED', createdAt: sentAt, updatedAt: sentAt,
       deliveredAt: sentAt,
     };
     const rows = [adaMessage, graceMessage];
@@ -752,11 +651,7 @@ describe('subject coverage engine', () => {
 
   it('leaves a shared inbound row unchanged when either mailbox is the subject', async () => {
     const row = {
-      id: 'inbound_shared',
-      fromEmail: GRACE,
-      toEmail: ADA,
-      subject: 'Grace wrote this subject',
-      rawPayload: { from: GRACE, note: 'Grace Hopper' },
+      id: 'inbound_shared', fromEmail: GRACE, toEmail: ADA, subject: 'Grace wrote this subject', rawPayload: { from: GRACE, note: 'Grace Hopper' },
     };
     const { db, tables } = dbFor({ unroutedInboundEmail: [row] });
     attachLinked(db, tables, 'unroutedInboundEmail', [row]);
@@ -774,14 +669,7 @@ describe('subject coverage engine', () => {
     const { db, tables } = dbFor({
       bugReport: [
         {
-          id: 'bug_ada',
-          reporterEmail: anonymizeEmail(ADA),
-          reporterName: 'Redacted',
-          reporterClerkId: null,
-          description: '[redacted]',
-          title: 'still live',
-          pageUrl: null,
-          screenshotUrl: null,
+          id: 'bug_ada', reporterEmail: anonymizeEmail(ADA), reporterName: 'Redacted', reporterClerkId: null, description: '[redacted]', title: 'still live', pageUrl: null, screenshotUrl: null,
           pageContext: null,
         },
       ],
@@ -805,25 +693,13 @@ describe('subject coverage engine', () => {
     const { db, tables } = dbFor({
       groupOrder: [
         {
-          id: 'go_ada',
-          purchaserEmail: ADA,
-          purchaserFirstName: 'Ada',
-          purchaserLastName: 'Lovelace',
-          accessToken: 'secret-ada',
+          id: 'go_ada', purchaserEmail: ADA, purchaserFirstName: 'Ada', purchaserLastName: 'Lovelace', accessToken: 'secret-ada',
         },
         {
-          id: 'go_ada_2',
-          purchaserEmail: ADA,
-          purchaserFirstName: 'Ada',
-          purchaserLastName: 'Lovelace',
-          accessToken: 'secret-ada-2',
+          id: 'go_ada_2', purchaserEmail: ADA, purchaserFirstName: 'Ada', purchaserLastName: 'Lovelace', accessToken: 'secret-ada-2',
         },
         {
-          id: 'go_grace',
-          purchaserEmail: GRACE,
-          purchaserFirstName: 'Grace',
-          purchaserLastName: 'Hopper',
-          accessToken: 'secret-grace',
+          id: 'go_grace', purchaserEmail: GRACE, purchaserFirstName: 'Grace', purchaserLastName: 'Hopper', accessToken: 'secret-grace',
         },
       ],
     });
@@ -847,16 +723,12 @@ describe('subject coverage engine', () => {
     const { db, tables } = dbFor({
       event: [
         {
-          id: 'evt_config',
-          name: 'Conference',
-          supportEmail: ADA,
+          id: 'evt_config', name: 'Conference', supportEmail: ADA,
         },
       ],
       organization: [
         {
-          id: 'org_config',
-          name: 'Org',
-          contactEmail: ADA,
+          id: 'org_config', name: 'Org', contactEmail: ADA,
         },
       ],
     });
@@ -873,31 +745,17 @@ describe('subject coverage engine', () => {
     const { db, tables } = dbFor({
       auditLog: [
         {
-          id: 'audit_ids',
-          actorType: 'HUMAN',
-          actorId: ANCHOR.clerk,
-          action: 'registration.updated',
-          entityType: 'Registration',
-          entityId: ANCHOR.registration,
-          ip: '9.9.9.9',
+          id: 'audit_ids', actorType: 'HUMAN', actorId: ANCHOR.clerk, action: 'registration.updated', entityType: 'Registration', entityId: ANCHOR.registration, ip: '9.9.9.9',
           diff: {
-            registrationId: ANCHOR.registration,
-            clerkUserId: ANCHOR.clerk,
-            email: ADA,
-            note: 'staff note',
+            registrationId: ANCHOR.registration, clerkUserId: ANCHOR.clerk, email: ADA, note: 'staff note',
           },
         },
       ],
       domainEvent: [
         {
-          id: 'evt_ids',
-          name: 'registration.updated',
-          actorType: 'HUMAN',
-          actorId: ANCHOR.clerk,
+          id: 'evt_ids', name: 'registration.updated', actorType: 'HUMAN', actorId: ANCHOR.clerk,
           payload: {
-            registrationId: ANCHOR.registration,
-            clerkUserId: ANCHOR.clerk,
-            email: ADA,
+            registrationId: ANCHOR.registration, clerkUserId: ANCHOR.clerk, email: ADA,
           },
         },
       ],
@@ -918,32 +776,16 @@ describe('subject coverage engine', () => {
 
   it('does not export or rewrite an AuditLog whose entityId is the subject and whose actor is staff', async () => {
     const staffDiff = {
-      email: ADA,
-      note: 'staff-only-marker',
-      clerkUserId: ANCHOR.clerk,
+      email: ADA, note: 'staff-only-marker', clerkUserId: ANCHOR.clerk,
     };
     const { db, tables } = dbFor({
       auditLog: [
         {
-          id: 'audit_entity_only',
-          actorType: 'HUMAN',
-          actorId: 'staff_123',
-          action: 'registration.updated',
-          entityType: 'User',
-          entityId: ANCHOR.clerk,
-          ip: '1.2.3.4',
-          createdAt: '2026-02-02T00:00:00.000Z',
-          diff: staffDiff,
+          id: 'audit_entity_only', actorType: 'HUMAN', actorId: 'staff_123', action: 'registration.updated', entityType: 'User', entityId: ANCHOR.clerk, ip: '1.2.3.4',
+          createdAt: '2026-02-02T00:00:00.000Z', diff: staffDiff,
         },
         {
-          id: 'audit_actor',
-          actorType: 'HUMAN',
-          actorId: ANCHOR.clerk,
-          action: 'profile.updated',
-          entityType: 'User',
-          entityId: ANCHOR.clerk,
-          ip: '9.9.9.9',
-          createdAt: '2026-02-03T00:00:00.000Z',
+          id: 'audit_actor', actorType: 'HUMAN', actorId: ANCHOR.clerk, action: 'profile.updated', entityType: 'User', entityId: ANCHOR.clerk, ip: '9.9.9.9', createdAt: '2026-02-03T00:00:00.000Z',
           diff: { email: ADA, note: 'Ada wrote this' },
         },
       ],
@@ -954,10 +796,7 @@ describe('subject coverage engine', () => {
     expect(JSON.stringify(exported)).not.toContain('staff_123');
     await eraseSubjectCoverage(db, CTX);
     expect(tables.get('auditLog')?.find((row) => row.id === 'audit_entity_only')).toMatchObject({
-      actorId: 'staff_123',
-      entityId: ANCHOR.clerk,
-      ip: '1.2.3.4',
-      diff: staffDiff,
+      actorId: 'staff_123', entityId: ANCHOR.clerk, ip: '1.2.3.4', diff: staffDiff,
     });
     const actor = tables.get('auditLog')?.find((row) => row.id === 'audit_actor');
     expect(actor?.actorId).toBe('[redacted]');
@@ -969,12 +808,7 @@ describe('subject coverage engine', () => {
     const { db, tables } = dbFor({
       auditLog: [
         {
-          id: 'audit_reg_actor',
-          actorType: 'HUMAN',
-          actorId: ANCHOR.registration,
-          action: 'registration.updated',
-          entityType: 'Registration',
-          entityId: ANCHOR.registration,
+          id: 'audit_reg_actor', actorType: 'HUMAN', actorId: ANCHOR.registration, action: 'registration.updated', entityType: 'Registration', entityId: ANCHOR.registration,
           diff,
         },
       ],
@@ -984,8 +818,7 @@ describe('subject coverage engine', () => {
     expect(JSON.stringify(exported)).not.toContain('registration-actor-marker');
     await eraseSubjectCoverage(db, CTX);
     expect(tables.get('auditLog')?.[0]).toMatchObject({
-      actorId: ANCHOR.registration,
-      entityId: ANCHOR.registration,
+      actorId: ANCHOR.registration, entityId: ANCHOR.registration,
       diff,
     });
   });
@@ -994,14 +827,7 @@ describe('subject coverage engine', () => {
     const { db, tables } = dbFor({
       directoryProfile: [
         {
-          id: 'dir_ada',
-          registrationId: ANCHOR.registration!,
-          bio: 'Analyst',
-          interests: ['cryptography', 'Ada Lovelace'],
-          photoUrl: null,
-          xHandle: null,
-          linkedinUrl: null,
-          websiteUrl: null,
+          id: 'dir_ada', registrationId: ANCHOR.registration!, bio: 'Analyst', interests: ['cryptography', 'Ada Lovelace'], photoUrl: null, xHandle: null, linkedinUrl: null, websiteUrl: null,
           githubUrl: null,
         },
       ],
@@ -1015,15 +841,8 @@ describe('subject coverage engine', () => {
     const { db, tables } = dbFor({
       bugReport: [
         {
-          id: 'bug_ada',
-          reporterEmail: ADA,
-          reporterName: 'Ada Lovelace',
-          reporterClerkId: ANCHOR.clerk!,
-          description: 'the form failed',
-          title: 'Ada Lovelace crash',
-          pageUrl: `https://example.com/${ADA}/register`,
-          screenshotUrl: `https://cdn.example/${ADA}/shot.png`,
-          pageContext: { email: ADA },
+          id: 'bug_ada', reporterEmail: ADA, reporterName: 'Ada Lovelace', reporterClerkId: ANCHOR.clerk!, description: 'the form failed', title: 'Ada Lovelace crash',
+          pageUrl: `https://example.com/${ADA}/register`, screenshotUrl: `https://cdn.example/${ADA}/shot.png`, pageContext: { email: ADA },
         },
       ],
     });
@@ -1041,9 +860,7 @@ describe('subject coverage engine', () => {
     const { db } = dbFor({
       bugReport: [
         {
-          id: 'bug_ada',
-          reporterEmail: ADA,
-          reporterName: 'Ada Lovelace',
+          id: 'bug_ada', reporterEmail: ADA, reporterName: 'Ada Lovelace',
           description,
           title: 'form failed',
         },
@@ -1062,40 +879,22 @@ describe('subject coverage engine', () => {
   it('leaves CRM notes reached through another record unchanged', async () => {
     const notes = [
       {
-        id: 'note_reg',
-        subjectKind: 'REGISTRATION',
-        subjectId: ANCHOR.registration!,
-        body: 'registration secret',
+        id: 'note_reg', subjectKind: 'REGISTRATION', subjectId: ANCHOR.registration!, body: 'registration secret',
       },
       {
-        id: 'note_other_reg',
-        subjectKind: 'REGISTRATION',
-        subjectId: 'other_registration',
-        body: 'someone else',
+        id: 'note_other_reg', subjectKind: 'REGISTRATION', subjectId: 'other_registration', body: 'someone else',
       },
       {
-        id: 'note_confused',
-        subjectKind: 'PARTNER',
-        subjectId: ANCHOR.registration!,
-        body: 'same id, different kind',
+        id: 'note_confused', subjectKind: 'PARTNER', subjectId: ANCHOR.registration!, body: 'same id, different kind',
       },
       {
-        id: 'note_partner',
-        subjectKind: 'PARTNER',
-        subjectId: ANCHOR.contact!,
-        body: 'partner secret',
+        id: 'note_partner', subjectKind: 'PARTNER', subjectId: ANCHOR.contact!, body: 'partner secret',
       },
     ];
     const { db, tables } = dbFor({
       crmContact: [
         {
-          id: ANCHOR.contact!,
-          email: ADA,
-          firstName: 'Ada',
-          lastName: 'Lovelace',
-          phone: null,
-          tags: [],
-          roleHints: [],
+          id: ANCHOR.contact!, email: ADA, firstName: 'Ada', lastName: 'Lovelace', phone: null, tags: [], roleHints: [],
         },
       ],
       crmNote: notes,
@@ -1115,18 +914,10 @@ describe('subject coverage engine', () => {
     const { db, tables } = dbFor({
       attendeeConsent: [
         {
-          id: 'con_old',
-          attendeeEmail: 'old-ada@example.com',
-          clerkUserId: ANCHOR.clerk!,
-          sourceIp: '9.9.9.9',
-          consentText: 'template stays',
+          id: 'con_old', attendeeEmail: 'old-ada@example.com', clerkUserId: ANCHOR.clerk!, sourceIp: '9.9.9.9', consentText: 'template stays',
         },
         {
-          id: 'con_grace',
-          attendeeEmail: GRACE,
-          clerkUserId: 'other_clerk',
-          sourceIp: '8.8.8.8',
-          consentText: 'template stays',
+          id: 'con_grace', attendeeEmail: GRACE, clerkUserId: 'other_clerk', sourceIp: '8.8.8.8', consentText: 'template stays',
         },
       ],
     });
@@ -1134,10 +925,7 @@ describe('subject coverage engine', () => {
     expect((exported.AttendeeConsent ?? []).map((row) => row.id)).toEqual(['con_old']);
     await eraseSubjectCoverage(db, CTX);
     expect(tables.get('attendeeConsent')?.find((row) => row.id === 'con_old')).toMatchObject({
-      attendeeEmail: anonymizeEmail(ADA),
-      clerkUserId: null,
-      sourceIp: null,
-      consentText: 'template stays',
+      attendeeEmail: anonymizeEmail(ADA), clerkUserId: null, sourceIp: null, consentText: 'template stays',
     });
     expect(tables.get('attendeeConsent')?.find((row) => row.id === 'con_grace')?.attendeeEmail).toBe(
       GRACE,
@@ -1154,25 +942,15 @@ function laterPhoneSeed(): Record<string, Row[]> {
   return {
     domainEvent: [
       {
-        id: 'evt_phone',
-        payload: { note: LATER_PHONE },
-        actorId: ANCHOR.clerk,
+        id: 'evt_phone', payload: { note: LATER_PHONE }, actorId: ANCHOR.clerk,
       },
       {
-        id: 'evt_other_phone',
-        payload: { note: '+15550000000' },
-        actorId: 'other_clerk',
+        id: 'evt_other_phone', payload: { note: '+15550000000' }, actorId: 'other_clerk',
       },
     ],
     crmContact: [
       {
-        id: 'crm_later_phone',
-        email: ADA,
-        firstName: 'Ada',
-        lastName: 'Lovelace',
-        phone: LATER_PHONE,
-        tags: [],
-        roleHints: [],
+        id: 'crm_later_phone', email: ADA, firstName: 'Ada', lastName: 'Lovelace', phone: LATER_PHONE, tags: [], roleHints: [],
       },
     ],
   };
@@ -1182,22 +960,15 @@ function consentEventSeed(): Record<string, Row[]> {
   return {
     attendeeConsent: [
       {
-        id: 'con_previous',
-        attendeeEmail: PREVIOUS_MAILBOX,
-        clerkUserId: ANCHOR.clerk!,
-        sourceIp: '9.9.9.9',
+        id: 'con_previous', attendeeEmail: PREVIOUS_MAILBOX, clerkUserId: ANCHOR.clerk!, sourceIp: '9.9.9.9',
       },
     ],
     domainEvent: [
       {
-        id: 'evt_previous',
-        payload: { note: `mailbox ${PREVIOUS_MAILBOX}` },
-        actorId: ANCHOR.clerk,
+        id: 'evt_previous', payload: { note: `mailbox ${PREVIOUS_MAILBOX}` }, actorId: ANCHOR.clerk,
       },
       {
-        id: 'evt_grace',
-        payload: { note: `mailbox ${GRACE}` },
-        actorId: 'staff_actor',
+        id: 'evt_grace', payload: { note: `mailbox ${GRACE}` }, actorId: 'staff_actor',
       },
     ],
   };
@@ -1272,10 +1043,7 @@ describe('identifier discovery does not grow from data rows', () => {
     const { db, tables } = dbFor({
       attendeeConsent: [
         {
-          id: 'con_super',
-          attendeeEmail: SUPERSTRING_MAILBOX,
-          clerkUserId: ANCHOR.clerk!,
-          sourceIp: null,
+          id: 'con_super', attendeeEmail: SUPERSTRING_MAILBOX, clerkUserId: ANCHOR.clerk!, sourceIp: null,
         },
       ],
       domainEvent: [
@@ -1335,8 +1103,7 @@ describe('identifier discovery does not grow from data rows', () => {
         graceNote: JSON.stringify(
           tables.get('domainEvent')?.find((row) => row.id === 'evt_grace')?.payload,
         ),
-        phone: tables.get('crmContact')?.[0]?.phone,
-        consent: tables.get('attendeeConsent')?.[0]?.attendeeEmail,
+        phone: tables.get('crmContact')?.[0]?.phone, consent: tables.get('attendeeConsent')?.[0]?.attendeeEmail,
       };
     }
 
@@ -1379,8 +1146,7 @@ const OTHER_ADDRESSES = [
 
 function scannedNote(note: string, id: string, actorId: string | null = null): Record<string, Row[]> {
   return {
-    domainEvent: [{ id: `evt_${id}`, payload: { note }, actorId }],
-    auditLog: [{ id: `audit_${id}`, diff: { note }, ip: null, actorId }],
+    domainEvent: [{ id: `evt_${id}`, payload: { note }, actorId }], auditLog: [{ id: `audit_${id}`, diff: { note }, ip: null, actorId }],
   };
 }
 
@@ -1444,9 +1210,7 @@ describe('scanned identifiers match only as whole tokens', () => {
     const { db, tables } = dbFor({
       domainEvent: [
         {
-          id: 'evt_both',
-          payload: { note },
-          actorId: ANCHOR.clerk,
+          id: 'evt_both', payload: { note }, actorId: ANCHOR.clerk,
         },
       ],
     });
@@ -1463,30 +1227,18 @@ describe('scanned identifiers match only as whole tokens', () => {
     const { db, tables } = dbFor({
       domainEvent: [
         {
-          id: 'evt_formatted',
-          payload: { note: 'call 1 (555) 121-2 now' },
-          actorId: ANCHOR.clerk,
+          id: 'evt_formatted', payload: { note: 'call 1 (555) 121-2 now' }, actorId: ANCHOR.clerk,
         },
         {
-          id: 'evt_beside',
-          payload: { note: 'ref 999 call +15551212 thanks' },
-          actorId: ANCHOR.clerk,
+          id: 'evt_beside', payload: { note: 'ref 999 call +15551212 thanks' }, actorId: ANCHOR.clerk,
         },
         {
-          id: 'evt_longer',
-          payload: { note: '+15551212999' },
-          actorId: ANCHOR.clerk,
+          id: 'evt_longer', payload: { note: '+15551212999' }, actorId: ANCHOR.clerk,
         },
       ],
       crmContact: [
         {
-          id: 'crm_phone',
-          email: ADA,
-          firstName: 'Ada',
-          lastName: 'Lovelace',
-          phone: '+15551212',
-          tags: [],
-          roleHints: [],
+          id: 'crm_phone', email: ADA, firstName: 'Ada', lastName: 'Lovelace', phone: '+15551212', tags: [], roleHints: [],
         },
       ],
     });
@@ -1514,80 +1266,40 @@ describe('DSAR export drops secrets and other people', () => {
     const { db, tables } = dbFor({
       pushSubscription: [
         {
-          id: 'push_ada',
-          email: ADA,
-          endpoint: 'https://push.example/endpoint-secret',
-          p256dh: 'p256dh-key-material',
-          auth: 'auth-secret-material',
-          registrationId: ANCHOR.registration,
+          id: 'push_ada', email: ADA, endpoint: 'https://push.example/endpoint-secret', p256dh: 'p256dh-key-material', auth: 'auth-secret-material', registrationId: ANCHOR.registration,
           userAgent: 'AdaBrowser',
         },
       ],
       directoryConnectToken: [
         {
-          id: 'connect_ada',
-          registrationId: ANCHOR.registration,
-          token: 'magic-link-claim-token',
-          active: true,
-          createdAt: '2026-01-01T00:00:00.000Z',
+          id: 'connect_ada', registrationId: ANCHOR.registration, token: 'magic-link-claim-token', active: true, createdAt: '2026-01-01T00:00:00.000Z',
         },
       ],
       cfpReviewer: [
         {
-          id: 'reviewer_ada',
-          email: ADA,
-          name: 'Ada Lovelace',
-          status: 'ACTIVE',
-          inviteTokenJti: 'magic-link-jti-value',
+          id: 'reviewer_ada', email: ADA, name: 'Ada Lovelace', status: 'ACTIVE', inviteTokenJti: 'magic-link-jti-value',
         },
       ],
       mediaRegistration: [
         {
-          id: 'media_ada',
-          email: ADA,
-          firstName: 'Ada',
-          lastName: 'Lovelace',
-          outlet: 'Analytical Engines',
-          roleTitle: 'Correspondent',
-          coverageIntent: 'computing',
-          datesAttending: 'Day 1',
-          status: 'SUBMITTED',
-          accessToken: 'press-kit-token',
+          id: 'media_ada', email: ADA, firstName: 'Ada', lastName: 'Lovelace', outlet: 'Analytical Engines', roleTitle: 'Correspondent', coverageIntent: 'computing', datesAttending: 'Day 1',
+          status: 'SUBMITTED', accessToken: 'press-kit-token',
         },
       ],
       auditLog: [
         {
-          id: 'audit_both',
-          actorType: 'HUMAN',
-          actorId: ANCHOR.clerk,
-          action: 'registration.updated',
-          entityType: 'Registration',
-          entityId: ANCHOR.registration,
-          ip: '9.9.9.9',
+          id: 'audit_both', actorType: 'HUMAN', actorId: ANCHOR.clerk, action: 'registration.updated', entityType: 'Registration', entityId: ANCHOR.registration, ip: '9.9.9.9',
           createdAt: '2026-02-02T00:00:00.000Z',
           diff: {
-            email: ADA,
-            firstName: 'Ada',
-            lastName: 'Lovelace',
-            otherEmail: GRACE,
-            otherName: 'Grace Hopper',
-            note: 'Ada Lovelace met Grace Hopper',
+            email: ADA, firstName: 'Ada', lastName: 'Lovelace', otherEmail: GRACE, otherName: 'Grace Hopper', note: 'Ada Lovelace met Grace Hopper',
           },
         },
       ],
       domainEvent: [
         {
-          id: 'evt_both',
-          name: 'registration.updated',
-          actorType: 'HUMAN',
-          actorId: ANCHOR.clerk,
-          createdAt: '2026-02-03T00:00:00.000Z',
+          id: 'evt_both', name: 'registration.updated', actorType: 'HUMAN', actorId: ANCHOR.clerk, createdAt: '2026-02-03T00:00:00.000Z',
           payload: {
-            email: ADA,
-            name: 'Ada Lovelace',
-            guestEmail: GRACE,
-            guestName: 'Grace Hopper',
-            note: `Ada Lovelace wrote ${ADA} and invited Grace Hopper at ${GRACE}`,
+            email: ADA, name: 'Ada Lovelace', guestEmail: GRACE, guestName: 'Grace Hopper', note: `Ada Lovelace wrote ${ADA} and invited Grace Hopper at ${GRACE}`,
           },
         },
       ],
@@ -1605,17 +1317,14 @@ describe('DSAR export drops secrets and other people', () => {
     expect(blob).not.toContain('staff_other');
     expect(blob).not.toContain('9.9.9.9');
     expect(exported.MediaRegistration?.[0]).toMatchObject({
-      firstName: 'Ada',
-      lastName: 'Lovelace',
-      email: ADA,
+      firstName: 'Ada', lastName: 'Lovelace', email: ADA,
     });
     expect(exported.PushSubscription?.[0]?.email).toBe(ADA);
     expect(exported.PushSubscription?.[0]?.userAgent).toBe('AdaBrowser');
     expect(exported.DirectoryConnectToken?.[0]?.active).toBe(true);
     expect(exported.CfpReviewer?.[0]).toMatchObject({ email: ADA, name: 'Ada Lovelace' });
     expect(exported.AuditLog?.[0]).toMatchObject({
-      action: 'registration.updated',
-      createdAt: '2026-02-02T00:00:00.000Z',
+      action: 'registration.updated', createdAt: '2026-02-02T00:00:00.000Z',
     });
     const auditDiff = JSON.stringify(exported.AuditLog?.[0]?.diff);
     expect(auditDiff).toContain(ADA);
@@ -1636,8 +1345,7 @@ describe('DSAR export drops secrets and other people', () => {
     expect(blob).toContain('[other person]');
     await eraseSubjectCoverage(db, CTX);
     const stored = JSON.stringify({
-      diff: tables.get('auditLog')?.[0]?.diff,
-      payload: tables.get('domainEvent')?.[0]?.payload,
+      diff: tables.get('auditLog')?.[0]?.diff, payload: tables.get('domainEvent')?.[0]?.payload,
     });
     expect(stored).toContain('Grace Hopper');
     expect(stored).toContain('Ada Lovelace');
@@ -1737,35 +1445,19 @@ describe('coverage catalog shared-container selectors', () => {
     for (const field of SHARED_CONTAINER_FIELDS) {
       expect(
         sharedContainerOnlySelector({
-          delegate: 'example',
-          model: 'Example',
-          ownership: 'owned',
-          id: [[field, 'case']],
-          redact: {},
-          exportFields: ['id'],
+          delegate: 'example', model: 'Example', ownership: 'owned', id: [[field, 'case']], redact: {}, exportFields: ['id'],
         }),
         field,
       ).toBe(`${field} matches ${field}`);
     }
     expect(
       sharedContainerOnlySelector({
-        delegate: 'example',
-        model: 'Example',
-        ownership: 'owned',
-        id: [['supportCaseId', 'case']],
-        redact: {},
-        exportFields: ['id'],
+        delegate: 'example', model: 'Example', ownership: 'owned', id: [['supportCaseId', 'case']], redact: {}, exportFields: ['id'],
       }),
     ).toBe('supportCaseId matches caseId');
     expect(
       sharedContainerOnlySelector({
-        delegate: 'supportCaseNote',
-        model: 'SupportCaseNote',
-        ownership: 'owned',
-        email: ['fromEmail'],
-        id: [['authorClerkId', 'clerk']],
-        redact: {},
-        exportFields: ['id'],
+        delegate: 'supportCaseNote', model: 'SupportCaseNote', ownership: 'owned', email: ['fromEmail'], id: [['authorClerkId', 'clerk']], redact: {}, exportFields: ['id'],
       }),
     ).toBeNull();
     for (const spec of COVERAGE_MODELS) {
@@ -1777,42 +1469,22 @@ describe('coverage catalog shared-container selectors', () => {
     expect([...OTHER_PARTICIPANT_EMAILS]).toEqual(['toEmails']);
     expect(
       otherParticipantSelector({
-        delegate: 'attendeeMessage',
-        model: 'AttendeeMessage',
-        ownership: 'owned',
-        id: [['toRegistrationId', 'registration']],
-        redact: { body: 'text' },
-        exportFields: ['id'],
+        delegate: 'attendeeMessage', model: 'AttendeeMessage', ownership: 'owned', id: [['toRegistrationId', 'registration']], redact: { body: 'text' }, exportFields: ['id'],
       }),
     ).toBe('toRegistrationId clears shared body');
     expect(
       otherParticipantSelector({
-        delegate: 'attendeeMessage',
-        model: 'AttendeeMessage',
-        ownership: 'owned',
-        id: [['toRegistrationId', 'registration']],
-        redact: {},
-        exportFields: ['id'],
+        delegate: 'attendeeMessage', model: 'AttendeeMessage', ownership: 'owned', id: [['toRegistrationId', 'registration']], redact: {}, exportFields: ['id'],
       }),
     ).toBeNull();
     expect(
       otherParticipantSelector({
-        delegate: 'supportCaseMessage',
-        model: 'SupportCaseMessage',
-        ownership: 'owned',
-        emailList: ['toEmails'],
-        redact: {},
-        exportFields: ['id'],
+        delegate: 'supportCaseMessage', model: 'SupportCaseMessage', ownership: 'owned', emailList: ['toEmails'], redact: {}, exportFields: ['id'],
       }),
     ).toBe('toEmails matches toEmails');
     expect(
       otherParticipantSelector({
-        delegate: 'attendeeMessage',
-        model: 'AttendeeMessage',
-        ownership: 'owned',
-        id: [['fromRegistrationId', 'registration']],
-        redact: {},
-        exportFields: ['id'],
+        delegate: 'attendeeMessage', model: 'AttendeeMessage', ownership: 'owned', id: [['fromRegistrationId', 'registration']], redact: {}, exportFields: ['id'],
       }),
     ).toBeNull();
     expect(COVERAGE_MODELS.some((spec) => spec.model === 'AttendeeMessage')).toBe(false);
@@ -1860,12 +1532,7 @@ describe('coverage catalog ownership', () => {
   it('fails when a foreign-key selector has no owned justification', () => {
     expect(relations.has('registrationId')).toBe(true);
     const bare: CoverageModel = {
-      delegate: 'example',
-      model: 'Example',
-      ownership: 'owned',
-      id: [['registrationId', 'registration']],
-      redact: {},
-      exportFields: ['id'],
+      delegate: 'example', model: 'Example', ownership: 'owned', id: [['registrationId', 'registration']], redact: {}, exportFields: ['id'],
     };
     expect(foreignKeyProblem(bare, relations)).toMatch(/registrationId/);
     expect(
@@ -1916,25 +1583,13 @@ describe('coverage catalog ownership', () => {
 describe('linked multi-person rows are not erased or exported', () => {
   it("Ada's erasure leaves the CrmContactCollision incoming person unchanged", async () => {
     const collision = {
-      id: 'col_ada',
-      contactId: ANCHOR.contact!,
-      incomingEmail: GRACE,
-      incomingFirstName: 'Grace',
-      incomingLastName: 'Hopper',
-      incomingPhone: '+15559998888',
-      incomingCompanyName: 'Navy Ships',
+      id: 'col_ada', contactId: ANCHOR.contact!, incomingEmail: GRACE, incomingFirstName: 'Grace', incomingLastName: 'Hopper', incomingPhone: '+15559998888', incomingCompanyName: 'Navy Ships',
       incomingTags: ['admiral'],
     };
     const { db, tables } = dbFor({
       crmContact: [
         {
-          id: ANCHOR.contact!,
-          email: ADA,
-          firstName: 'Ada',
-          lastName: 'Lovelace',
-          phone: null,
-          tags: [],
-          roleHints: [],
+          id: ANCHOR.contact!, email: ADA, firstName: 'Ada', lastName: 'Lovelace', phone: null, tags: [], roleHints: [],
         },
       ],
       crmContactCollision: [collision],
@@ -1952,22 +1607,13 @@ describe('linked multi-person rows are not erased or exported', () => {
     await eraseSubjectCoverage(db, CTX);
     expect(JSON.stringify(tables.get('crmContactCollision'))).toBe(before);
     expect(tables.get('crmContactCollision')?.[0]).toMatchObject({
-      incomingEmail: GRACE,
-      incomingFirstName: 'Grace',
-      incomingLastName: 'Hopper',
-      incomingPhone: '+15559998888',
-      incomingCompanyName: 'Navy Ships',
-      incomingTags: ['admiral'],
+      incomingEmail: GRACE, incomingFirstName: 'Grace', incomingLastName: 'Hopper', incomingPhone: '+15559998888', incomingCompanyName: 'Navy Ships', incomingTags: ['admiral'],
     });
   });
 
   it("Ada's erasure leaves other reviewers' CFP notes and author names unchanged", async () => {
     const note = {
-      id: 'cfp_note_grace',
-      submissionId: ANCHOR.cfp!,
-      authorClerkId: 'clerk_grace',
-      authorName: 'Grace Hopper',
-      body: 'Grace review note',
+      id: 'cfp_note_grace', submissionId: ANCHOR.cfp!, authorClerkId: 'clerk_grace', authorName: 'Grace Hopper', body: 'Grace review note',
     };
     const { db, tables } = dbFor({ cfpSubmissionNote: [note] });
     attachLinked(db, tables, 'cfpSubmissionNote', [note]);
@@ -1980,67 +1626,36 @@ describe('linked multi-person rows are not erased or exported', () => {
     await eraseSubjectCoverage(db, CTX);
     expect(JSON.stringify(tables.get('cfpSubmissionNote'))).toBe(before);
     expect(tables.get('cfpSubmissionNote')?.[0]).toMatchObject({
-      authorName: 'Grace Hopper',
-      authorClerkId: 'clerk_grace',
-      body: 'Grace review note',
+      authorName: 'Grace Hopper', authorClerkId: 'clerk_grace', body: 'Grace review note',
     });
   });
 
   it("Ada's export of a multi-person AuditLog payload drops the other person's leaves", async () => {
     const otherNumber = 424242;
     const diff = {
-      type: 'registration.updated',
-      email: ADA,
-      otherEmail: GRACE,
-      otherName: 'Grace Hopper',
-      guestCount: otherNumber,
-      otherVip: true,
-      otherNote: null,
-      createdAt: '2026-04-04T00:00:00.000Z',
+      type: 'registration.updated', email: ADA, otherEmail: GRACE, otherName: 'Grace Hopper', guestCount: otherNumber, otherVip: true, otherNote: null, createdAt: '2026-04-04T00:00:00.000Z',
     };
     const payload = {
-      type: 'registration.updated',
-      email: ADA,
-      guestEmail: GRACE,
-      guestName: 'Grace Hopper',
-      guestCount: otherNumber,
-      guestVip: true,
-      guestNote: null,
-      createdAt: '2026-04-04T00:00:00.000Z',
+      type: 'registration.updated', email: ADA, guestEmail: GRACE, guestName: 'Grace Hopper', guestCount: otherNumber, guestVip: true, guestNote: null, createdAt: '2026-04-04T00:00:00.000Z',
     };
     const { db, tables } = dbFor({
       auditLog: [
         {
-          id: 'audit_multi',
-          actorType: 'HUMAN',
-          actorId: ANCHOR.clerk,
-          action: 'registration.updated',
-          entityType: 'Registration',
-          entityId: ANCHOR.registration,
+          id: 'audit_multi', actorType: 'HUMAN', actorId: ANCHOR.clerk, action: 'registration.updated', entityType: 'Registration', entityId: ANCHOR.registration,
           createdAt: '2026-02-02T00:00:00.000Z',
           diff,
         },
       ],
       domainEvent: [
         {
-          id: 'evt_multi',
-          name: 'registration.updated',
-          actorType: 'HUMAN',
-          actorId: ANCHOR.clerk,
-          createdAt: '2026-02-03T00:00:00.000Z',
+          id: 'evt_multi', name: 'registration.updated', actorType: 'HUMAN', actorId: ANCHOR.clerk, createdAt: '2026-02-03T00:00:00.000Z',
           payload,
         },
       ],
     });
     const exported = await exportSubjectCoverage(db, CTX);
     expect(exported.AuditLog?.[0]?.diff).toEqual({
-      type: 'registration.updated',
-      email: ADA,
-      otherEmail: OTHER_PERSON,
-      otherName: OTHER_PERSON,
-      guestCount: OTHER_PERSON,
-      otherVip: OTHER_PERSON,
-      otherNote: OTHER_PERSON,
+      type: 'registration.updated', email: ADA, otherEmail: OTHER_PERSON, otherName: OTHER_PERSON, guestCount: OTHER_PERSON, otherVip: OTHER_PERSON, otherNote: OTHER_PERSON,
       createdAt: '2026-04-04T00:00:00.000Z',
     });
     const auditBlob = JSON.stringify(exported.AuditLog);
@@ -2050,13 +1665,7 @@ describe('linked multi-person rows are not erased or exported', () => {
     expect(auditBlob).not.toContain(String(otherNumber));
     expect(auditBlob).not.toContain('true');
     expect(exported.DomainEvent?.[0]?.payload).toEqual({
-      type: 'registration.updated',
-      email: ADA,
-      guestEmail: OTHER_PERSON,
-      guestName: OTHER_PERSON,
-      guestCount: OTHER_PERSON,
-      guestVip: OTHER_PERSON,
-      guestNote: OTHER_PERSON,
+      type: 'registration.updated', email: ADA, guestEmail: OTHER_PERSON, guestName: OTHER_PERSON, guestCount: OTHER_PERSON, guestVip: OTHER_PERSON, guestNote: OTHER_PERSON,
       createdAt: '2026-04-04T00:00:00.000Z',
     });
     await eraseSubjectCoverage(db, CTX);

@@ -5,6 +5,8 @@
 
 import { createHash, createHmac, randomBytes } from 'node:crypto';
 
+import { findIdsByLowerEmail } from './email-lookup';
+
 /**
  * Keyed subject aliases and the erasure ledger key (#409).
  *
@@ -190,11 +192,13 @@ type LedgerEmailMatch =
   | string
   | { equals: string; mode: 'insensitive' };
 
+type LedgerWhere =
+  | { OR: Array<{ subjectEmail: LedgerEmailMatch }> }
+  | { id: { in: string[] } };
+
 type LedgerDb = {
   dataSubjectRequest: {
-    findMany: (args: {
-      where: { OR: Array<{ subjectEmail: LedgerEmailMatch }> };
-    }) => Promise<LedgerRow[]>;
+    findMany: (args: { where: LedgerWhere }) => Promise<LedgerRow[]>;
     update?: (args: {
       where: { id: string };
       data: { subjectEmail: string };
@@ -202,39 +206,68 @@ type LedgerDb = {
   };
 };
 
-/** Rewrite plaintext ledger rows. Comparison is trimmed and lowercased, so `ADA@example.com` matches `ada@example.com`. */
-export async function claimSubjectLedger(
-  db: LedgerDb,
-  email: string,
-): Promise<LedgerRow[]> {
-  const plain = normalizeSubjectEmail(email);
-  const key = subjectLedgerKey(plain);
+async function readLedger(db: LedgerDb, where: LedgerWhere): Promise<LedgerRow[]> {
   const findMany = db?.dataSubjectRequest?.findMany;
   if (typeof findMany !== 'function') {
     throw new Error(
       'duplicate detection cannot read DataSubjectRequest; refusing to treat the subject as new',
     );
   }
-  const rows = await findMany({
-    where: {
-      OR: [
-        { subjectEmail: key },
-        { subjectEmail: { equals: plain, mode: 'insensitive' } },
-      ],
-    },
-  });
+  const rows = await findMany({ where });
   if (!Array.isArray(rows)) {
     throw new Error(
       'DataSubjectRequest.findMany did not return a list; refusing to treat the subject as new',
     );
   }
+  return rows;
+}
+
+function assertLedgerRow(row: LedgerRow): void {
+  if (!row || typeof row.id !== 'string' || typeof row.subjectEmail !== 'string') {
+    throw new Error(
+      'DataSubjectRequest row has no id or subjectEmail; refusing to continue',
+    );
+  }
+}
+
+/**
+ * Ledger ids for this address. `lower(subjectEmail)` outside a write
+ * transaction. A client without `$queryRaw` keeps the mock OR lookup.
+ */
+export async function discoverLedgerIds(db: LedgerDb, email: string): Promise<string[]> {
+  const plain = normalizeSubjectEmail(email);
+  const key = subjectLedgerKey(plain);
+  const raw = await findIdsByLowerEmail(db, 'DataSubjectRequest', 'subjectEmail', [plain, key]);
+  if (raw !== null) return raw;
+  const rows = await readLedger(db, {
+    OR: [
+      { subjectEmail: key },
+      { subjectEmail: { equals: plain, mode: 'insensitive' } },
+    ],
+  });
+  for (const row of rows) assertLedgerRow(row);
+  return rows.map((row) => row.id);
+}
+
+/**
+ * Rewrite plaintext ledger rows already discovered. Reads and updates by
+ * primary key only. Comparison is trimmed and lowercased, so
+ * `ADA@example.com` matches `ada@example.com`.
+ */
+export async function rewriteDiscoveredLedger(
+  db: LedgerDb, email: string, ids: readonly string[],
+): Promise<LedgerRow[]> {
+  if (ids.length === 0) return [];
+  const plain = normalizeSubjectEmail(email);
+  const key = subjectLedgerKey(plain);
+  const allowed = new Set(ids);
+  const rows = await readLedger(db, { id: { in: [...allowed] } });
   const update = db.dataSubjectRequest.update;
+  const kept: LedgerRow[] = [];
   for (const row of rows) {
-    if (!row || typeof row.id !== 'string' || typeof row.subjectEmail !== 'string') {
-      throw new Error(
-        'DataSubjectRequest row has no id or subjectEmail; refusing to continue',
-      );
-    }
+    assertLedgerRow(row);
+    if (!allowed.has(row.id)) continue;
+    kept.push(row);
     if (normalizeSubjectEmail(row.subjectEmail) === plain && !isLedgerKey(row.subjectEmail)) {
       if (typeof update !== 'function') {
         throw new Error(
@@ -245,5 +278,12 @@ export async function claimSubjectLedger(
       row.subjectEmail = key;
     }
   }
-  return rows;
+  return kept;
+}
+
+/** Discover ledger ids, then rewrite plaintext rows by primary key. */
+export async function claimSubjectLedger(
+  db: LedgerDb, email: string,
+): Promise<LedgerRow[]> {
+  return rewriteDiscoveredLedger(db, email, await discoverLedgerIds(db, email));
 }

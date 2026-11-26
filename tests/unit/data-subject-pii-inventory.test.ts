@@ -207,8 +207,7 @@ describe('data-subject PII inventory', () => {
     );
     expect(() =>
       assertExportFieldNames({
-        model: 'Example',
-        exportFields: ['authorName'],
+        model: 'Example', exportFields: ['authorName'],
         exportJustification: {
           authorName:
             'authorName is a display name. The letters auth are the word author, not an authentication secret or session.',
@@ -217,8 +216,7 @@ describe('data-subject PII inventory', () => {
     ).not.toThrow();
     expect(() =>
       assertExportFieldNames({
-        model: 'Example',
-        exportFields: ['accessToken'],
+        model: 'Example', exportFields: ['accessToken'],
         exportJustification: {
           accessToken: 'todo this column is a capability token and must not be exported to the subject',
         },

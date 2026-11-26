@@ -3,11 +3,12 @@
  * SPDX-License-Identifier: AGPL-3.0-or-later
  */
 
-import type { Prisma } from '@prisma/client';
 import { openRegistrationAnswerValue } from '@/lib/registration-answer-encryption';
 
 import { claimSubjectLedger, subjectLedgerKey } from './alias';
 import { exportSubjectCoverage, subjectCoverageContext } from './coverage';
+import { emailMatchWhere } from './email-lookup';
+import { emailValueMatches } from './redact';
 import type { DataSubjectDb } from './subject';
 import {
   findSubjectRegistrations,
@@ -188,10 +189,31 @@ export async function exportDataSubject(
     );
     const clerkIdSet = new Set(verifiedClerkIds);
     const emails = subjectEmailLookupValues(subjectEmail);
-
-    const emailOr: Prisma.ScholarshipApplicationWhereInput[] = emails.map(
-      (email) => ({ email: { equals: email, mode: 'insensitive' as const } })
-    );
+    const registrationIds = new Set(registrations.map((row) => row.id));
+    const regExtra = registrationIds.size
+      ? [{ registrationId: { in: [...registrationIds] } }]
+      : [];
+    const ownedRegistration = (value: unknown) =>
+      typeof value === 'string' && registrationIds.has(value);
+    const [scholarshipWhere, virtualWhere, orderWhere, seatWhere, cfpWhere, commWhere] =
+      await Promise.all([
+        emailMatchWhere(db, 'ScholarshipApplication', ['email'], emails),
+        emailMatchWhere(db, 'VirtualRegistration', ['email'], emails, regExtra),
+        emailMatchWhere(db, 'TicketOrder', ['purchaserEmail', 'billingEmail'], emails),
+        emailMatchWhere(db, 'GroupSeat', ['inviteEmail'], emails, regExtra),
+        emailMatchWhere(
+          db,
+          'CfpSubmission',
+          ['email'],
+          emails,
+          verifiedClerkIds.length ? [{ clerkUserId: { in: verifiedClerkIds } }] : [],
+        ),
+        emailMatchWhere(db, 'SpeakerComm', ['recipientEmail'], emails),
+      ]);
+    const readWhere = async <T>(
+      where: Record<string, unknown> | null,
+      findMany: (args: { where: Record<string, unknown> }) => Promise<T[]>,
+    ): Promise<T[]> => (where ? findMany({ where }) : []);
 
     const [
       scholarshipApplications,
@@ -202,60 +224,31 @@ export async function exportDataSubject(
       speakerComms,
       volunteerProfiles,
     ] = await Promise.all([
-      db.scholarshipApplication.findMany({
-        where: { OR: emailOr },
-      }),
-      db.virtualRegistration.findMany({
-        where: {
-          OR: emails.map((email) => ({
-            email: { equals: email, mode: 'insensitive' as const },
-          })),
-        },
-      }),
-      db.ticketOrder.findMany({
-        where: {
-          OR: emails.flatMap((email) => [
-            {
-              purchaserEmail: {
-                equals: email,
-                mode: 'insensitive' as const,
-              },
-            },
-            {
-              billingEmail: { equals: email, mode: 'insensitive' as const },
-            },
-          ]),
-        },
-      }),
-      db.groupSeat.findMany({
-        where: {
-          OR: emails.map((email) => ({
-            inviteEmail: { equals: email, mode: 'insensitive' as const },
-          })),
-        },
-      }),
-      db.cfpSubmission.findMany({
-        where: {
-          OR: [
-            ...emails.map((email) => ({
-              email: { equals: email, mode: 'insensitive' as const },
-            })),
-            ...(verifiedClerkIds.length
-              ? [{ clerkUserId: { in: verifiedClerkIds } }]
-              : []),
-          ],
-        },
-      }),
-      db.speakerComm.findMany({
-        where: {
-          OR: emails.map((email) => ({
-            recipientEmail: {
-              equals: email,
-              mode: 'insensitive' as const,
-            },
-          })),
-        },
-      }),
+      readWhere(scholarshipWhere, (args) => db.scholarshipApplication.findMany(args as never)).then(
+        (rows) => rows.filter((row) => emailValueMatches(row.email, emails)),
+      ),
+      readWhere(virtualWhere, (args) => db.virtualRegistration.findMany(args as never)).then((rows) =>
+        rows.filter(
+          (row) => emailValueMatches(row.email, emails) || ownedRegistration(row.registrationId),
+        ),
+      ),
+      readWhere(orderWhere, (args) => db.ticketOrder.findMany(args as never)).then((rows) =>
+        rows.filter(
+          (row) =>
+            emailValueMatches(row.purchaserEmail, emails) ||
+            emailValueMatches(row.billingEmail, emails),
+        ),
+      ),
+      readWhere(seatWhere, (args) => db.groupSeat.findMany(args as never)).then((rows) =>
+        rows.filter(
+          (row) =>
+            emailValueMatches(row.inviteEmail, emails) || ownedRegistration(row.registrationId),
+        ),
+      ),
+      readWhere(cfpWhere, (args) => db.cfpSubmission.findMany(args as never)),
+      readWhere(commWhere, (args) => db.speakerComm.findMany(args as never)).then((rows) =>
+        rows.filter((row) => emailValueMatches(row.recipientEmail, emails)),
+      ),
       findSubjectVolunteerProfiles(db, subjectEmail),
     ]);
     const { grants: volunteerGrants, acceptances: volunteerAcceptances } =

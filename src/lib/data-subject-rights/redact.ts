@@ -157,10 +157,7 @@ export function emailValueMatches(value: unknown, emails: readonly string[]): bo
   return emails.some((email) => normalizeSubjectEmail(email) === normalized);
 }
 function stringMentionsSubject(
-  value: string,
-  emails: readonly string[],
-  phones: Iterable<string>,
-  ids: readonly string[],
+  value: string, emails: readonly string[], phones: Iterable<string>, ids: readonly string[],
 ): boolean {
   if (emails.some((email) => emailRanges(value, email).length > 0)) return true;
   const spans = phoneSpans(value);
@@ -172,10 +169,7 @@ function stringMentionsSubject(
 }
 /** Walk a JSON value. A leaf matches as a whole value or as a whole token. */
 export function valueMentionsSubject(
-  value: unknown,
-  emails: readonly string[],
-  phones: Iterable<string>,
-  ids: readonly string[] = [],
+  value: unknown, emails: readonly string[], phones: Iterable<string>, ids: readonly string[] = [],
 ): boolean {
   if (typeof value === 'string') return stringMentionsSubject(value, emails, phones, ids);
   if (typeof value === 'number' && Number.isSafeInteger(value)) {
@@ -212,11 +206,7 @@ function isExactSubjectId(value: string, bag: RedactSubject): boolean {
   return value.length > 0 && (bag.clerk.has(value) || (bag.ids ?? []).includes(value));
 }
 function replaceSubjectTokens(
-  value: string,
-  emails: readonly string[],
-  phones: readonly string[],
-  ids: readonly string[],
-  alias: string,
+  value: string, emails: readonly string[], phones: readonly string[], ids: readonly string[], alias: string,
 ): string {
   const ranges: Replacement[] = [];
   for (const email of emails) {
@@ -273,11 +263,7 @@ function redactJson(value: unknown, bag: RedactSubject): unknown {
   return value;
 }
 function redactValue(
-  op: string,
-  key: string,
-  value: unknown,
-  bag: RedactSubject,
-  row: Row,
+  op: string, key: string, value: unknown, bag: RedactSubject, row: Row,
 ): unknown {
   const actorSubject =
     typeof row.actorId === 'string' &&
@@ -336,9 +322,7 @@ function same(left: unknown, right: unknown): boolean {
   return false;
 }
 export function nextData(
-  spec: CoverageModel,
-  row: Row,
-  bag: RedactSubject,
+  spec: CoverageModel, row: Row, bag: RedactSubject,
 ): Record<string, unknown> | null {
   const data: Record<string, unknown> = {};
   let changed = false;
@@ -375,11 +359,8 @@ function leafIsSubjectIdentifier(value: string, subject: ExportSubject): boolean
   });
 }
 const NAME_BESIDE_EMAIL: Readonly<Record<string, readonly string[]>> = {
-  name: ['email'], firstName: ['email'], lastName: ['email'],
-  fromName: ['fromEmail'], contactName: ['contactEmail'],
-  promoterName: ['promoterEmail'], reporterName: ['reporterEmail'],
-  visitorName: ['visitorEmail'], attendeeName: ['email', 'attendeeEmail'],
-  incomingFirstName: ['incomingEmail'], incomingLastName: ['incomingEmail'],
+  name: ['email'], firstName: ['email'], lastName: ['email'], fromName: ['fromEmail'], contactName: ['contactEmail'], promoterName: ['promoterEmail'], reporterName: ['reporterEmail'],
+  visitorName: ['visitorEmail'], attendeeName: ['email', 'attendeeEmail'], incomingFirstName: ['incomingEmail'], incomingLastName: ['incomingEmail'],
   purchaserFirstName: ['purchaserEmail'], purchaserLastName: ['purchaserEmail'],
 };
 const AUTHORED_CONTENT = new Set([
@@ -421,10 +402,7 @@ function maskForeignIdentifiers(value: string, subject: ExportSubject): string {
   return applyReplacements(value, ranges);
 }
 function contentBelongsToSubject(
-  field: string,
-  spec: CoverageModel,
-  row: Row,
-  subject: ExportSubject,
+  field: string, spec: CoverageModel, row: Row, subject: ExportSubject,
 ): boolean {
   if (!AUTHORED_CONTENT.has(field)) return false;
   const ownMailbox = (spec.email ?? []).some(
@@ -467,11 +445,7 @@ function projectSharedPayload(value: unknown, subject: ExportSubject, key: strin
   return projectSharedLeaf(value, subject);
 }
 function projectSharedScalar(
-  spec: CoverageModel,
-  row: Row,
-  field: string,
-  value: unknown,
-  subject: ExportSubject,
+  spec: CoverageModel, row: Row, field: string, value: unknown, subject: ExportSubject,
 ): unknown {
   if (value == null || typeof value === 'boolean' || typeof value === 'number' || value instanceof Date) return value;
   if (typeof value === 'bigint') return value.toString();

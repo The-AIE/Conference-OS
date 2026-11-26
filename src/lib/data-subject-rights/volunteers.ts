@@ -5,6 +5,7 @@
 
 import type { Prisma } from '@prisma/client';
 
+import { emailMatchWhere, findIdsByLowerEmail, findIdsByLowerPrefix } from './email-lookup';
 import type { DataSubjectDb, VolunteerProfilePiiSnapshot } from './subject';
 import {
   anonymizeEmail,
@@ -147,13 +148,40 @@ export function subjectVolunteerOwnership(subjectEmail: string): {
   };
 }
 
+async function volunteerIdsForLookup(
+  db: DataSubjectDb,
+  lookup: VolunteerLookup,
+): Promise<string[] | null> {
+  if (lookup.kind === 'exact') {
+    const email = await findIdsByLowerEmail(db, 'VolunteerProfile', 'email', [lookup.email]);
+    if (email === null) return null;
+    const normalized = await findIdsByLowerEmail(db, 'VolunteerProfile', 'emailNormalized', [lookup.email]);
+    return [...new Set([...email, ...(normalized ?? [])])];
+  }
+  const values = [lookup.email, ...lookup.aliases];
+  const email = await findIdsByLowerEmail(db, 'VolunteerProfile', 'email', values);
+  if (email === null) return null;
+  const ids = new Set(email);
+  for (const id of (await findIdsByLowerEmail(db, 'VolunteerProfile', 'emailNormalized', values)) ?? []) {
+    ids.add(id);
+  }
+  for (const column of ['email', 'emailNormalized'] as const) {
+    for (const id of (await findIdsByLowerPrefix(db, 'VolunteerProfile', column, lookup.prefixes)) ?? []) {
+      ids.add(id);
+    }
+  }
+  return [...ids];
+}
+
 async function findSubjectVolunteerProfiles(
   db: DataSubjectDb,
   subjectEmail: string
 ): Promise<VolunteerProfileRow[]> {
   const ownership = subjectVolunteerOwnership(subjectEmail);
+  const rawIds = await volunteerIdsForLookup(db, volunteerLookup(subjectEmail));
+  if (rawIds && rawIds.length === 0) return [];
   const rows = await db.volunteerProfile.findMany({
-    where: ownership.where,
+    where: rawIds ? { id: { in: rawIds } } : ownership.where,
   });
   return rows.filter(ownership.owns);
 }
@@ -266,120 +294,52 @@ function serializeVolunteerAcceptance(
 
 type IdRow = { id: string };
 
-function unionById<T extends IdRow>(groups: ReadonlyArray<readonly T[]>): T[] {
-  const seen = new Set<string>();
-  const out: T[] = [];
-  for (const group of groups) {
-    for (const row of group) {
-      if (seen.has(row.id)) continue;
-      seen.add(row.id);
-      out.push(row);
-    }
-  }
-  return out;
-}
-
-function fieldStillMatches(value: unknown, spec: unknown): boolean {
-  if (!spec || typeof spec !== 'object' || Array.isArray(spec)) return value === spec;
-  const check = spec as { equals?: unknown; in?: unknown; startsWith?: unknown; mode?: unknown };
-  const insensitive = check.mode === 'insensitive';
-  if ('equals' in check) {
-    if (typeof value !== 'string' || typeof check.equals !== 'string') return false;
-    return insensitive ? value.toLowerCase() === check.equals.toLowerCase() : value === check.equals;
-  }
-  if ('in' in check) {
-    return typeof value === 'string' && Array.isArray(check.in) && check.in.includes(value);
-  }
-  if ('startsWith' in check) {
-    if (typeof value !== 'string' || typeof check.startsWith !== 'string') return false;
-    const hay = insensitive ? value.toLowerCase() : value;
-    const needle = insensitive ? check.startsWith.toLowerCase() : check.startsWith;
-    return hay.startsWith(needle);
-  }
-  return false;
-}
-
-/** Fail closed: an unrecognized predicate does not keep the row. */
-function rowMatchesOwnership(row: object, where: object): boolean {
-  const record = where as Record<string, unknown>;
-  const asClause = (clause: unknown) =>
-    clause !== null && typeof clause === 'object' && !Array.isArray(clause)
-      ? (clause as Record<string, unknown>)
-      : null;
-  if (Array.isArray(record.AND)) {
-    return record.AND.every((clause) => {
-      const next = asClause(clause);
-      return next !== null && rowMatchesOwnership(row, next);
-    });
-  }
-  if (Array.isArray(record.OR)) {
-    return record.OR.some((clause) => {
-      const next = asClause(clause);
-      return next !== null && rowMatchesOwnership(row, next);
-    });
-  }
-  const keys = Object.keys(record);
-  if (keys.length === 0) return false;
-  const fields = row as Record<string, unknown>;
-  return keys.every((key) => fieldStillMatches(fields[key], record[key]));
-}
-
 /**
- * Re-read discovered ids with the same ownership predicate used in discovery.
- * A row that no longer matches is dropped. `owns` is the stricter in-memory
- * half of that predicate when the query alone can over-match.
+ * Re-read discovered ids by primary key. `owns` is the in-memory check against
+ * the fixed identifier set. A row that no longer matches is dropped. This does
+ * not discover new rows.
  */
 export async function idsThen<T extends IdRow>(
   ids: readonly string[],
-  findMany: (args: { where: Record<string, unknown> }) => Promise<readonly T[]>,
-  ownership: Record<string, unknown>,
-  owns?: (row: T) => boolean,
+  findMany: (args: { where: { id: { in: string[] } } }) => Promise<readonly T[]>,
+  owns: (row: T) => boolean,
 ): Promise<T[]> {
-  const stillOwns = (row: T) =>
-    owns ? owns(row) : rowMatchesOwnership(row, ownership);
-  const matched = (await findMany({ where: ownership })).filter(stillOwns);
-  if (ids.length === 0) return unionById([matched]);
-  const reread = await findMany({
-    where: { AND: [{ id: { in: [...ids] } }, ownership] },
-  });
+  if (ids.length === 0) return [];
   const allowed = new Set(ids);
-  return unionById([
-    reread.filter((row) => allowed.has(row.id) && stillOwns(row)),
-    matched,
-  ]);
+  const reread = await findMany({ where: { id: { in: [...allowed] } } });
+  return reread.filter((row) => allowed.has(row.id) && owns(row));
 }
 
 /** Indexed lookup on the fixed subject set. Read-only. Stays outside the erasure write transaction. */
+async function findWhere<T>(
+  where: Record<string, unknown> | null,
+  findMany: (args: { where: Record<string, unknown> }) => Promise<T[]>,
+): Promise<T[]> {
+  return where ? findMany({ where }) : [];
+}
+
 export async function discoverTargets(db: DataSubjectDb, subjectEmail: string) {
   const emails = subjectEmailLookupValues(subjectEmail);
   const { registrations, clerkIds } = await findSubjectRegistrations(db, subjectEmail);
-  const or = emails.map((email) => ({ email: { equals: email, mode: 'insensitive' as const } }));
+  const registrationIds = registrations.map((row) => row.id);
+  const regExtra = registrationIds.length ? [{ registrationId: { in: registrationIds } }] : [];
   const profiles = await findSubjectVolunteerProfiles(db, subjectEmail);
   const evidence = await findSubjectVolunteerEvidence(db, profiles);
+  const [scholarshipWhere, virtualWhere, orderWhere, seatWhere, cfpWhere, commWhere] = await Promise.all([
+    emailMatchWhere(db, 'ScholarshipApplication', ['email'], emails),
+    emailMatchWhere(db, 'VirtualRegistration', ['email'], emails, regExtra),
+    emailMatchWhere(db, 'TicketOrder', ['purchaserEmail', 'billingEmail'], emails),
+    emailMatchWhere(db, 'GroupSeat', ['inviteEmail'], emails, regExtra),
+    emailMatchWhere(db, 'CfpSubmission', ['email'], emails, clerkIds.length ? [{ clerkUserId: { in: clerkIds } }] : []),
+    emailMatchWhere(db, 'SpeakerComm', ['recipientEmail'], emails),
+  ]);
   const [scholarships, virtuals, orders, seats, cfps, comms] = await Promise.all([
-    db.scholarshipApplication.findMany({ where: { OR: or } }),
-    db.virtualRegistration.findMany({ where: { OR: or } }),
-    db.ticketOrder.findMany({
-      where: {
-        OR: emails.flatMap((email) => [
-          { purchaserEmail: { equals: email, mode: 'insensitive' as const } },
-          { billingEmail: { equals: email, mode: 'insensitive' as const } },
-        ]),
-      },
-    }),
-    db.groupSeat.findMany({
-      where: { OR: emails.map((email) => ({ inviteEmail: { equals: email, mode: 'insensitive' as const } })) },
-    }),
-    db.cfpSubmission.findMany({
-      where: {
-        OR: [...or, ...(clerkIds.length ? [{ clerkUserId: { in: clerkIds } }] : [])],
-      },
-    }),
-    db.speakerComm.findMany({
-      where: {
-        OR: emails.map((email) => ({ recipientEmail: { equals: email, mode: 'insensitive' as const } })),
-      },
-    }),
+    findWhere(scholarshipWhere, (args) => db.scholarshipApplication.findMany(args)),
+    findWhere(virtualWhere, (args) => db.virtualRegistration.findMany(args)),
+    findWhere(orderWhere, (args) => db.ticketOrder.findMany(args)),
+    findWhere(seatWhere, (args) => db.groupSeat.findMany(args)),
+    findWhere(cfpWhere, (args) => db.cfpSubmission.findMany(args)),
+    findWhere(commWhere, (args) => db.speakerComm.findMany(args)),
   ]);
   return {
     registrations,

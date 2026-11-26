@@ -5,12 +5,13 @@
 
 import { Prisma } from '@prisma/client';
 
-import { claimSubjectLedger, subjectLedgerKey } from './alias';
+import { discoverLedgerIds, rewriteDiscoveredLedger, subjectLedgerKey } from './alias';
 import {
   harvestSubjectCoverage,
   subjectCoverageContext,
   writeHarvestedCoverage,
 } from './coverage';
+import { emailValueMatches } from './redact';
 import type { DataSubjectTransactionalDb, EraseDataSubjectResult } from './subject';
 import {
   ERASE_DATA_SUBJECT_TX_MAX_WAIT_MS, ERASE_DATA_SUBJECT_TX_TIMEOUT_MS,
@@ -19,13 +20,12 @@ import {
   groupByErasurePayload, isAnonymizedEmail,
   isRegistrationErased, isSerializationConflict, isValidSubjectEmail,
   isVolunteerGrantTextRedacted, isVolunteerProfileErased, normalizeSubjectEmail,
-  registrationErasureUpdate, registrationOwnershipWhere, subjectEmailLookupValues,
+  registrationErasureUpdate, subjectEmailLookupValues,
   volunteerProfileErasureUpdate,
   writeErasureGroups,
 } from './subject';
 import {
   discoverTargets,
-  findSubjectVolunteerEvidence,
   idsThen,
   subjectVolunteerOwnership,
   type VolunteerProfileRow,
@@ -39,7 +39,32 @@ import {
  * Known limit: volunteer profiles stay one update per row. The erased alias
  * is `volunteerErasedAlias(subjectEmail, profile.id)`, so profiles cannot
  * share a payload. Every other subject write in this function is set-based.
+ *
+ * The write transaction reads by primary key only. Ownership is re-checked
+ * in memory against the fixed identifier set.
  */
+function ownedClerk(value: unknown, clerkIds: ReadonlySet<string>): boolean {
+  return typeof value === 'string' && clerkIds.has(value);
+}
+
+function ownedRegistration(value: unknown, registrationIds: ReadonlySet<string>): boolean {
+  return typeof value === 'string' && registrationIds.has(value);
+}
+
+function answerIdsFor(
+  registrations: readonly { id: string; answers?: readonly { id?: string | null }[] | null }[],
+  liveIds: ReadonlySet<string>,
+): string[] {
+  const ids: string[] = [];
+  for (const registration of registrations) {
+    if (!liveIds.has(registration.id)) continue;
+    for (const answer of registration.answers ?? []) {
+      if (answer && typeof answer.id === 'string' && answer.id.length > 0) ids.push(answer.id);
+    }
+  }
+  return ids;
+}
+
 export async function eraseDataSubject(
   db: DataSubjectTransactionalDb,
   input: {
@@ -87,21 +112,19 @@ export async function eraseDataSubject(
       cfpIds: discovered.cfpIds,
       volunteerIds: discovered.volunteerIds,
     }));
+    const ledgerIds = await discoverLedgerIds(db, subjectEmail);
+    const emails = subjectEmailLookupValues(subjectEmail);
+    const clerkIds = new Set(discovered.clerkIds);
     for (let attempt = 1; attempt <= ERASE_SERIALIZABLE_ATTEMPTS; attempt++) {
       try {
         return await db.$transaction(
       async (tx) => {
-        await claimSubjectLedger(tx, subjectEmail);
-        const emails = subjectEmailLookupValues(subjectEmail);
-        const registrationWhere = registrationOwnershipWhere(subjectEmail, discovered.clerkIds);
+        await rewriteDiscoveredLedger(tx, subjectEmail, ledgerIds);
         const registrations = await idsThen(
           discovered.registrationIds,
-          (args) => tx.registration.findMany({ where: args.where as Prisma.RegistrationWhereInput }),
-          registrationWhere,
+          (args) => tx.registration.findMany({ where: args.where }),
+          (row) => emailValueMatches(row.email, emails) || ownedClerk(row.clerkUserId, clerkIds),
         );
-        const emailOr = emails.map((email) => ({
-          email: { equals: email, mode: 'insensitive' as const },
-        }));
         const liveRegs = registrations.filter((r) => !isRegistrationErased(r));
         // Empty subject (never had data) is still a successful COMPLETED erasure
         // for the ledger; "alreadyErased" when every matched reg is already redacted.
@@ -110,22 +133,15 @@ export async function eraseDataSubject(
         const volunteerOwned = subjectVolunteerOwnership(subjectEmail);
         const volunteerProfiles = await idsThen<VolunteerProfileRow>(
           discovered.volunteerIds,
-          (args) => tx.volunteerProfile.findMany({ where: args.where as Prisma.VolunteerProfileWhereInput }),
-          volunteerOwned.where,
+          (args) => tx.volunteerProfile.findMany({ where: args.where }),
           volunteerOwned.owns,
         );
-        const { acceptances: volunteerAcceptances } = await findSubjectVolunteerEvidence(
-          tx,
-          volunteerProfiles,
-        );
+        const ownedProfileIds = new Set(volunteerProfiles.map((profile) => profile.id));
         const volunteerGrants = await idsThen(
           discovered.grantIds,
-          (args) => tx.volunteerBenefitGrant.findMany({ where: args.where as Prisma.VolunteerBenefitGrantWhereInput }),
-          { profileId: { in: volunteerProfiles.map((profile) => profile.id) } },
+          (args) => tx.volunteerBenefitGrant.findMany({ where: args.where }),
+          (row) => ownedProfileIds.has(row.profileId),
         );
-        if (volunteerAcceptances.length > 0) {
-          throw new VolunteerWaiverErasureManualReviewError();
-        }
         let registrationsUpdated = 0;
         let scholarshipApplicationsUpdated = 0;
         let virtualRegistrationsUpdated = 0;
@@ -144,19 +160,18 @@ export async function eraseDataSubject(
                 registrationErasureUpdate(reg.email)
               )
             );
-            // One answer redaction for every live registration, including
-            // registrations that have no answers.
-            await tx.registrationAnswer.updateMany({
-              where: { registrationId: { in: liveRegs.map((reg) => reg.id) } },
-              data: { value: '[redacted]' },
-            });
+            const answerIds = answerIdsFor(discovered.registrations, new Set(liveRegs.map((reg) => reg.id)));
+            if (answerIds.length > 0) {
+              await tx.registrationAnswer.updateMany({
+                where: { id: { in: answerIds } },
+                data: { value: '[redacted]' },
+              });
+            }
           }
-          // Scholarship apps by subject email (not already erased).
-          const scholarshipWhere = { OR: emailOr };
           const scholarships = await idsThen(
             discovered.scholarshipIds,
-            (args) => tx.scholarshipApplication.findMany({ where: args.where as Prisma.ScholarshipApplicationWhereInput }),
-            scholarshipWhere,
+            (args) => tx.scholarshipApplication.findMany({ where: args.where }),
+            (row) => emailValueMatches(row.email, emails),
           );
           const liveScholarships = scholarships.filter(
             (row) =>
@@ -185,10 +200,11 @@ export async function eraseDataSubject(
               whyAttending: '[redacted]',
             }))
           );
+          const ownedRegIds = new Set(registrations.map((row) => row.id));
           const virtuals = await idsThen(
             discovered.virtualIds,
-            (args) => tx.virtualRegistration.findMany({ where: args.where as Prisma.VirtualRegistrationWhereInput }),
-            { OR: emailOr },
+            (args) => tx.virtualRegistration.findMany({ where: args.where }),
+            (row) => emailValueMatches(row.email, emails) || ownedRegistration(row.registrationId, ownedRegIds),
           );
           const liveVirtuals = virtuals.filter(
             (row) =>
@@ -209,16 +225,12 @@ export async function eraseDataSubject(
               organization: null,
             }))
           );
-          const orderWhere = {
-            OR: emails.flatMap((email) => [
-              { purchaserEmail: { equals: email, mode: 'insensitive' as const } },
-              { billingEmail: { equals: email, mode: 'insensitive' as const } },
-            ]),
-          };
           const orders = await idsThen(
             discovered.orderIds,
-            (args) => tx.ticketOrder.findMany({ where: args.where as Prisma.TicketOrderWhereInput }),
-            orderWhere,
+            (args) => tx.ticketOrder.findMany({ where: args.where }),
+            (row) =>
+              emailValueMatches(row.purchaserEmail, emails) ||
+              emailValueMatches(row.billingEmail, emails),
           );
           const liveOrders = orders.filter((order) => {
             const purchaserDone =
@@ -248,15 +260,12 @@ export async function eraseDataSubject(
               taxId: null,
             }))
           );
-          const seatWhere = {
-            OR: emails.map((email) => ({
-              inviteEmail: { equals: email, mode: 'insensitive' as const },
-            })),
-          };
           const seats = await idsThen(
             discovered.seatIds,
-            (args) => tx.groupSeat.findMany({ where: args.where as Prisma.GroupSeatWhereInput }),
-            seatWhere,
+            (args) => tx.groupSeat.findMany({ where: args.where }),
+            (row) =>
+              emailValueMatches(row.inviteEmail, emails) ||
+              ownedRegistration(row.registrationId, ownedRegIds),
           );
           const liveSeats = seats.filter(
             (seat) =>
@@ -268,18 +277,10 @@ export async function eraseDataSubject(
               inviteEmail: anonymizeEmail(seat.inviteEmail as string),
             }))
           );
-          const cfpWhere = {
-            OR: [
-              ...emailOr,
-              ...(discovered.clerkIds.length
-                ? [{ clerkUserId: { in: [...discovered.clerkIds] } }]
-                : []),
-            ],
-          };
           const cfps = await idsThen(
             discovered.cfpIds,
-            (args) => tx.cfpSubmission.findMany({ where: args.where as Prisma.CfpSubmissionWhereInput }),
-            cfpWhere,
+            (args) => tx.cfpSubmission.findMany({ where: args.where }),
+            (row) => emailValueMatches(row.email, emails) || ownedClerk(row.clerkUserId, clerkIds),
           );
           const liveCfps = cfps.filter(
             (row) =>
@@ -311,15 +312,10 @@ export async function eraseDataSubject(
               shirtSize: null,
             }))
           );
-          const commWhere = {
-            OR: emails.map((email) => ({
-              recipientEmail: { equals: email, mode: 'insensitive' as const },
-            })),
-          };
           const comms = await idsThen(
             discovered.commIds,
-            (args) => tx.speakerComm.findMany({ where: args.where as Prisma.SpeakerCommWhereInput }),
-            commWhere,
+            (args) => tx.speakerComm.findMany({ where: args.where }),
+            (row) => emailValueMatches(row.recipientEmail, emails),
           );
           const liveComms = comms.filter(
             (row) =>

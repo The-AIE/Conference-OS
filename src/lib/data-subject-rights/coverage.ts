@@ -13,6 +13,7 @@ import {
   type CoverageModel,
 } from './coverage-models';
 import type { AnchorName } from './inventory';
+import { findIdsByLowerEmail, type EmailLookupTable } from './email-lookup';
 import {
   emailValueMatches,
   nextData,
@@ -70,8 +71,7 @@ function bagFrom(ctx: CoverageContext): Bag {
   const subjectEmail = normalizeSubjectEmail(ctx.subjectEmail);
   const bag = {
     subjectEmail,
-    emails: subjectEmailLookupValues(subjectEmail),
-    phones: new Set(ctx.phones.filter((phone) => phone.trim().length >= 5)),
+    emails: subjectEmailLookupValues(subjectEmail), phones: new Set(ctx.phones.filter((phone) => phone.trim().length >= 5)),
   } as Bag;
   for (const anchor of ANCHORS) bag[anchor] = new Set();
   for (const id of ctx.registrationIds) bag.registration.add(id);
@@ -85,7 +85,7 @@ function uniqueIds(ids: readonly string[] | undefined): string[] {
 }
 /**
  * Fixed person set: requested email, verified Clerk ids, and a request-supplied
- * phone. Own Registration, CfpSubmission, and VolunteerProfile ids — matched on
+ * phone. Own Registration, CfpSubmission, VolunteerProfile, and CrmContact ids — matched on
  * that set, never taken from a linked row — select owned one-per records.
  * Those record ids are not new person identifiers. Rows do not add identifiers.
  */
@@ -98,12 +98,8 @@ export function subjectCoverageContext(input: {
   volunteerIds?: readonly string[];
 }): CoverageContext {
   return {
-    subjectEmail: input.subjectEmail,
-    registrationIds: uniqueIds(input.registrationIds),
-    clerkIds: uniqueIds(input.clerkIds),
-    cfpIds: uniqueIds(input.cfpIds),
-    volunteerIds: uniqueIds(input.volunteerIds),
-    phones: (input.phones ?? []).filter((phone) => phone.trim().length >= 5),
+    subjectEmail: input.subjectEmail, registrationIds: uniqueIds(input.registrationIds), clerkIds: uniqueIds(input.clerkIds), cfpIds: uniqueIds(input.cfpIds),
+    volunteerIds: uniqueIds(input.volunteerIds), phones: (input.phones ?? []).filter((phone) => phone.trim().length >= 5),
   };
 }
 function requireDelegate(db: object, name: string, write: boolean): Delegate {
@@ -151,7 +147,12 @@ function actorLookupIds(bag: Bag): string[] {
   for (const id of bag.clerk) if (id.length > 0) ids.add(id);
   return [...ids];
 }
-const RECORD_ANCHORS: ReadonlySet<AnchorName> = new Set(['registration', 'cfp', 'volunteer']);
+const RECORD_ANCHORS: ReadonlySet<AnchorName> = new Set([
+  'registration',
+  'cfp',
+  'volunteer',
+  'contact',
+]);
 /**
  * Registration, CFP, and volunteer ids select an owned one-per row that names
  * the key. They do not select a linked row, a config row, or an actor log.
@@ -187,9 +188,7 @@ function actorIsSubject(actorId: unknown, bag: Bag): boolean {
   return emailValueMatches(actorId, bag.emails);
 }
 async function readAll(
-  del: Delegate,
-  spec: CoverageModel,
-  where: Record<string, unknown> | undefined,
+  del: Delegate, spec: CoverageModel, where: Record<string, unknown> | undefined,
 ): Promise<Row[]> {
   const rows: Row[] = [];
   const seen = new Set<string>();
@@ -223,12 +222,30 @@ async function readAll(
     cursor = last.id;
   }
 }
-function whereFor(spec: CoverageModel, bag: Bag): Record<string, unknown> | null {
+async function matchedEmailIds(
+  db: object, spec: CoverageModel, emails: readonly string[],
+): Promise<string[] | null> {
+  const fields = spec.email ?? [];
+  if (fields.length === 0) return [];
+  const table = spec.model as EmailLookupTable;
+  const first = await findIdsByLowerEmail(db, table, fields[0]!, emails);
+  if (first === null) return null;
+  const ids = new Set(first);
+  for (const field of fields.slice(1)) {
+    for (const id of (await findIdsByLowerEmail(db, table, field, emails)) ?? []) ids.add(id);
+  }
+  return [...ids];
+}
+function whereFor(
+  spec: CoverageModel, bag: Bag, emailIds: string[] | null,
+): Record<string, unknown> | null {
   const or: Record<string, unknown>[] = [];
-  for (const field of spec.email ?? []) {
-    for (const email of bag.emails) {
-      or.push({ [field]: { equals: email, mode: 'insensitive' } });
+  if (emailIds === null) {
+    for (const field of spec.email ?? []) {
+      for (const email of bag.emails) or.push({ [field]: { equals: email } });
     }
+  } else if (emailIds.length > 0) {
+    or.push({ id: { in: emailIds } });
   }
   for (const field of spec.emailList ?? []) {
     for (const email of bag.emails) or.push({ [field]: { has: email } });
@@ -246,8 +263,8 @@ function whereFor(spec: CoverageModel, bag: Bag): Record<string, unknown> | null
   }
   return or.length === 0 ? null : { OR: or };
 }
-async function load(del: Delegate, spec: CoverageModel, bag: Bag): Promise<Row[]> {
-  const where = whereFor(spec, bag);
+async function load(db: object, del: Delegate, spec: CoverageModel, bag: Bag): Promise<Row[]> {
+  const where = whereFor(spec, bag, await matchedEmailIds(db, spec, bag.emails));
   if (where === null) return [];
   const rows = await readAll(del, spec, where);
   for (const row of rows) {
@@ -260,18 +277,11 @@ async function load(del: Delegate, spec: CoverageModel, bag: Bag): Promise<Row[]
   return rows;
 }
 async function writeRows(
-  del: Delegate,
-  spec: CoverageModel,
-  rows: readonly Row[],
-  bag: Bag,
+  del: Delegate, spec: CoverageModel, rows: readonly Row[], bag: Bag,
 ): Promise<number> {
   const groups = new Map<string, { ids: string[]; data: Record<string, unknown> }>();
   const subject = {
-    subjectEmail: bag.subjectEmail,
-    emails: bag.emails,
-    phones: bag.phones,
-    clerk: bag.clerk,
-    ids: recordIds(bag),
+    subjectEmail: bag.subjectEmail, emails: bag.emails, phones: bag.phones, clerk: bag.clerk, ids: recordIds(bag),
   };
   for (const row of rows) {
     const data = nextData(spec, row, subject);
@@ -290,8 +300,7 @@ async function writeRows(
   let updated = 0;
   for (const group of groups.values()) {
     const result = await del.updateMany({
-      where: { id: { in: group.ids } },
-      data: group.data,
+      where: { id: { in: group.ids } }, data: group.data,
     });
     const count = (result as { count?: unknown } | null)?.count;
     if (typeof count !== 'number' || !Number.isFinite(count)) {
@@ -313,13 +322,21 @@ function subjectModels(models: readonly CoverageModel[]): CoverageModel[] {
   return models.filter((spec) => spec.ownership !== 'config');
 }
 /** Select on the fixed set. CONFIG models are skipped. Rows do not add identifiers. */
+async function seedContact(
+  db: object, ready: ReturnType<typeof preflight>, bag: Bag,
+): Promise<void> {
+  if (bag.contact.size > 0) return;
+  const found = ready.find((item) => item.spec.delegate === 'crmContact');
+  if (!found) return;
+  for (const row of await load(db, found.del, found.spec, bag)) bag.contact.add(row.id);
+}
 async function discover(
-  ready: ReturnType<typeof preflight>,
-  bag: Bag,
+  db: object, ready: ReturnType<typeof preflight>, bag: Bag,
   seen?: Map<string, Set<string>>,
 ): Promise<void> {
+  await seedContact(db, ready, bag);
   for (const { spec, del } of ready) {
-    const rows = await load(del, spec, bag);
+    const rows = await load(db, del, spec, bag);
     if (!seen) continue;
     const ids = seen.get(spec.delegate) ?? new Set<string>();
     if (!seen.has(spec.delegate)) seen.set(spec.delegate, ids);
@@ -337,8 +354,7 @@ function snapshotHarvest(bag: Bag, seen: Map<string, Set<string>>): CoverageHarv
 }
 function bagFromHarvest(harvest: CoverageHarvest): Bag {
   const bag = bagFrom({
-    subjectEmail: harvest.subjectEmail, registrationIds: [], clerkIds: [],
-    cfpIds: [], volunteerIds: [], phones: [],
+    subjectEmail: harvest.subjectEmail, registrationIds: [], clerkIds: [], cfpIds: [], volunteerIds: [], phones: [],
   });
   bag.emails = [...harvest.emails];
   bag.phones = new Set(harvest.phones);
@@ -350,16 +366,6 @@ function addExtra(bag: Bag, extra: CoverageWriteExtra | undefined) {
   for (const id of extra.clerkIds ?? []) if (id.length > 0) bag.clerk.add(id);
   for (const phone of extra.phones ?? []) if (phone.trim().length >= 5) bag.phones.add(phone);
 }
-function unionCoverage(groups: readonly (readonly Row[])[]): Row[] {
-  const seen = new Set<string>();
-  const out: Row[] = [];
-  for (const group of groups) for (const row of group) {
-    if (seen.has(row.id)) continue;
-    seen.add(row.id);
-    out.push(row);
-  }
-  return out;
-}
 /** Indexed harvest of coverage row ids. Writes stay with the caller. */
 export async function harvestSubjectCoverage(
   db: object, ctx: CoverageContext, options?: CoverageOptions,
@@ -368,10 +374,10 @@ export async function harvestSubjectCoverage(
   const models = subjectModels(modelsOf(options));
   const bag = bagFrom(ctx);
   const seen = new Map<string, Set<string>>();
-  await discover(preflight(db, false, models), bag, seen);
+  await discover(db, preflight(db, false, models), bag, seen);
   return snapshotHarvest(bag, seen);
 }
-/** Re-read harvested ids with the discovery predicate, then union identifier matches. */
+/** Re-read harvested ids by primary key, then keep rows that still match the fixed set. */
 export async function writeHarvestedCoverage(
   db: object, harvest: CoverageHarvest, extra?: CoverageWriteExtra, options?: CoverageOptions,
 ): Promise<number> {
@@ -380,15 +386,13 @@ export async function writeHarvestedCoverage(
   addExtra(bag, extra);
   let updated = 0;
   for (const spec of models) {
-    const del = requireDelegate(db, spec.delegate, true);
     const ids = harvest.idsByDelegate[spec.delegate] ?? [];
-    const ownership = whereFor(spec, bag);
-    const byId =
-      ids.length === 0 || ownership === null
-        ? []
-        : await readAll(del, spec, { AND: [{ id: { in: ids } }, ownership] });
-    const matched = byId.filter((row) => rowMatches(spec, row, bag));
-    updated += await writeRows(del, spec, unionCoverage([matched, await load(del, spec, bag)]), bag);
+    if (ids.length === 0) continue;
+    const del = requireDelegate(db, spec.delegate, true);
+    const rows = (await readAll(del, spec, { id: { in: ids } })).filter((row) =>
+      rowMatches(spec, row, bag),
+    );
+    updated += await writeRows(del, spec, rows, bag);
   }
   return updated;
 }
@@ -398,23 +402,20 @@ export async function eraseSubjectCoverage(
   return writeHarvestedCoverage(db, await harvestSubjectCoverage(db, ctx, options), undefined, options);
 }
 export async function exportSubjectCoverage(
-  db: object,
-  ctx: CoverageContext,
+  db: object, ctx: CoverageContext,
   options?: CoverageOptions,
 ): Promise<Record<string, Row[]>> {
   anonymizeEmail(ctx.subjectEmail);
   const models = subjectModels(modelsOf(options));
   const ready = preflight(db, false, models);
   const bag = bagFrom(ctx);
-  await discover(ready, bag);
+  await discover(db, ready, bag);
   const subject = {
-    emails: bag.emails,
-    phones: [...bag.phones],
-    ids: recordIds(bag),
+    emails: bag.emails, phones: [...bag.phones], ids: recordIds(bag),
   };
   const out: Record<string, Row[]> = {};
   for (const { spec, del } of ready) {
-    const rows = await load(del, spec, bag);
+    const rows = await load(db, del, spec, bag);
     if (rows.length === 0) continue;
     out[spec.model] = rows.map((row) => projectExportedRow(spec, row, subject));
   }
