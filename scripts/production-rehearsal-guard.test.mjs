@@ -10,10 +10,17 @@
  * The Stage 1a "pending capabilities are absent" case is replaced on
  * purpose: those functions are now exported. The security cases from
  * that run stay. The temporary git fixture no longer invents an author.
+ *
+ * The project id and endpoint fingerprint are read from
+ * `git show HEAD:config/install-database-map.json`, the object the guard
+ * seals. A dirty worktree copy of that file must not move the oracle.
+ *
+ * Zip fixtures call python3 because the guard's archive reader does.
+ * A missing interpreter fails these cases. They do not skip: a skip
+ * would leave that reader untested.
  */
 
 import { execFileSync, spawnSync } from "node:child_process";
-import { load as loadYaml } from "js-yaml";
 import { createHash } from "node:crypto";
 import { copyFileSync, existsSync, mkdirSync, mkdtempSync, readFileSync, readdirSync, rmSync, statSync, writeFileSync } from "node:fs";
 import { tmpdir } from "node:os";
@@ -22,7 +29,6 @@ import { fileURLToPath, pathToFileURL } from "node:url";
 import test from "node:test";
 import assert from "node:assert/strict";
 
-import { readInstallMap } from "./rehearsal-test-fixtures.mjs";
 import {
   CHILD_EXPIRY_MS,
   MAX_BRANCH_LIST_PAGES,
@@ -49,6 +55,7 @@ import {
   runCli,
   runEphemeralLifecycle,
   runPrepareCli,
+  stageKeylessAdmissionProvenance,
 } from "./production-rehearsal-guard.mjs";
 
 const realFetch = globalThis.fetch;
@@ -56,7 +63,17 @@ globalThis.fetch = async () => {
   throw new Error("real fetch called");
 };
 
-const installMap = readInstallMap(import.meta.url);
+const SOURCE_ROOT = fileURLToPath(new URL("..", import.meta.url));
+const gitEnv = {
+  ...process.env,
+  GIT_CONFIG_GLOBAL: "/dev/null",
+  GIT_CONFIG_SYSTEM: "/dev/null",
+};
+const installMap = JSON.parse(execFileSync("git", ["show", "HEAD:config/install-database-map.json"], {
+  cwd: SOURCE_ROOT,
+  encoding: "utf8",
+  env: gitEnv,
+}));
 const ataProduction = installMap.installs["conference-os-ata"].neon.production;
 const canonicalProduction = installMap.installs["conference-os-vercel"].neon.production;
 const PROJECT_ID = ataProduction.projectId;
@@ -82,13 +99,6 @@ const FORBIDDEN = [
   "waitForResetOperations",
 ];
 
-const SOURCE_ROOT = fileURLToPath(new URL("..", import.meta.url));
-const gitEnv = {
-  ...process.env,
-  GIT_CONFIG_GLOBAL: "/dev/null",
-  GIT_CONFIG_SYSTEM: "/dev/null",
-};
-
 function git(cwd, args) {
   execFileSync("git", args, {
     cwd,
@@ -113,6 +123,20 @@ function sourceGitObjectsDir(cwd = SOURCE_ROOT) {
   }
   const commonDir = isAbsolute(common) ? common : join(cwd, common);
   return join(commonDir, "objects");
+}
+
+function makeRepoWithoutInstallMap() {
+  const dir = trackTemp("stage1b-nomap-");
+  git(dir, ["-c", "init.defaultBranch=main", "init", "-q"]);
+  writeFileSync(join(dir, "README"), "no install map\n");
+  git(dir, ["add", "README"]);
+  git(dir, ["-c", "user.email=stage1b@example.com", "-c", "user.name=stage1b", "commit", "-q", "-m", "no install map"]);
+  const head = execFileSync("git", ["rev-parse", "--verify", "HEAD"], {
+    cwd: dir,
+    encoding: "utf8",
+    env: gitEnv,
+  }).trim();
+  return { dir, head };
 }
 
 function makeRepo(revision) {
@@ -141,6 +165,12 @@ const sourceAuthor = execFileSync("git", ["log", "-1", "--format=%ae"], {
 }).trim();
 const repo = makeRepo(sourceHead);
 const repos = [repo];
+
+function trackTemp(prefix) {
+  const dir = mkdtempSync(join(tmpdir(), prefix));
+  repos.push({ dir });
+  return dir;
+}
 
 test.after(() => {
   for (const fixture of repos) rmSync(fixture.dir, { recursive: true, force: true });
@@ -252,7 +282,7 @@ function assertNoCanary(text) {
 }
 
 function newAdmissionPath(attempt = ATTEMPT) {
-  const runnerTemp = mkdtempSync(join(tmpdir(), "stage1b-runner-"));
+  const runnerTemp = trackTemp("stage1b-runner-");
   return join(runnerTemp, "production-rehearsal", `admission-${attempt}.json`);
 }
 
@@ -499,7 +529,7 @@ test("real git HEAD mismatch refuses with zero API calls", async () => {
   );
   assert.equal(client.calls.length, 0);
   assert.equal(existsSync(admissionPath), false);
-  const missing = mkdtempSync(join(tmpdir(), "stage1a-nongit-"));
+  const missing = trackTemp("stage1a-nongit-");
   await assert.rejects(
     () => prepareAdmission({ context: baseContext({ checkoutDir: missing }), client }),
     /strict context refused: checkout head/,
@@ -991,9 +1021,9 @@ test("client transport errors do not leak response text", async () => {
 test("CLI prepare uses only fixed-origin GETs and writes the admission hash", async () => {
   const calls = [];
   const apiKey = "stage1a-canary-token";
-  const runnerTemp = mkdtempSync(join(tmpdir(), "stage1b-cli-"));
+  const runnerTemp = trackTemp("stage1b-cli-");
   const admissionPath = join(runnerTemp, "production-rehearsal", `admission-${ATTEMPT}.json`);
-  const outputPath = join(mkdtempSync(join(tmpdir(), "stage1a-output-")), "github-output.txt");
+  const outputPath = join(trackTemp("stage1a-output-"), "github-output.txt");
   const fetchImpl = async (url, init) => {
     const parsed = url instanceof URL ? url : new URL(String(url));
     const method = String(init?.method ?? "GET");
@@ -1077,7 +1107,7 @@ test("CLI refuses unauthorized commands and bad context without calling fetch", 
     () => runPrepareCli(["prepare"], cliEnv(), { fetchImpl, checkoutDir: repo.dir }),
     /API key is missing/,
   );
-  const runnerTemp = mkdtempSync(join(tmpdir(), "stage1b-cli-path-"));
+  const runnerTemp = trackTemp("stage1b-cli-path-");
   await assert.rejects(
     () =>
       runPrepareCli(["prepare"], cliEnv({
@@ -1417,7 +1447,7 @@ test("trusted map is read from the git object and refuses a drifted checkout bef
   } finally {
     writeFileSync(worktree, original);
   }
-  const root = makeRepo("0311e9d35423bf89a5415cc96ba751adf6ce9a3a");
+  const root = makeRepoWithoutInstallMap();
   repos.push(root);
   const client = recordingClient(successHandlers());
   const admissionPath = newAdmissionPath();
@@ -1468,6 +1498,23 @@ test("create refuses a missing artifact, a bad hash, and an older owned name bef
     /admission artifact id is missing/,
   );
   assert.equal(noArtifact.calls.length, 0);
+  for (const artifactId of [undefined, "", null, "0"]) {
+    const absent = stateClient();
+    await assert.rejects(
+      () =>
+        createAttestedChild({
+          context: fixture.context,
+          client: absent,
+          admissionBytes: fixture.bytes,
+          admissionSha256: fixture.sha256,
+          artifactId,
+          now: NOW,
+        }),
+      /admission artifact id is missing/,
+      `artifact ${String(artifactId)}`,
+    );
+    assert.equal(absent.calls.length, 0, `artifact ${String(artifactId)}`);
+  }
 
   const badHash = stateClient();
   await assert.rejects(
@@ -1800,6 +1847,24 @@ test("bindChildUri uses the canonical carriers and refuses bypasses without a pr
     );
   }
   await assert.rejects(
+    () =>
+      bindChildUri({
+        context: fixture.context,
+        attestation: { ...created, attested: true },
+        allowProduction: true,
+        attested: true,
+        resolveChildUri() {
+          return childUri(PRODUCTION_HOST);
+        },
+      }),
+    (err) => {
+      assert.equal(err.message, "child uri binding refused");
+      assert.equal(err.message.includes(PRODUCTION_HOST), false);
+      return true;
+    },
+    "allowProduction does not bind a production host",
+  );
+  await assert.rejects(
     () => bindChildUri({ context: fixture.context, attestation: { phase: "CHILD_ATTESTED", attested: true }, resolveChildUri() { return childUri(); } }),
     /child uri binding refused/,
   );
@@ -1851,7 +1916,6 @@ test("lifecycle applies only after binding and deletes only the proven child", a
   // Producer must not mint the outer cleanup job or its receipt.
   const receiptNames = readdirSync(join(fixture.runnerTemp, "production-rehearsal", "receipts"));
   assert.equal(receiptNames.some((name) => name.startsWith("outer-absence-")), false);
-  assert.equal(fixture.context.job, "apply-production-migrations");
 });
 
 test("apply failure and cancellation keep distinct receipts and still clean a proven child", async () => {
@@ -2128,7 +2192,7 @@ test("missing admission evidence is not a boolean noop", async () => {
     calls.push("fetch");
     throw new Error("real fetch called");
   };
-  const runnerTemp = mkdtempSync(join(tmpdir(), "stage1b-missing-"));
+  const runnerTemp = trackTemp("stage1b-missing-");
   const downloads = join(runnerTemp, "production-rehearsal", "downloads");
   mkdirSync(downloads, { recursive: true });
   writeFileSync(
@@ -2153,7 +2217,7 @@ test("missing admission evidence is not a boolean noop", async () => {
   const receipt = readFileSync(join(runnerTemp, "production-rehearsal", "receipts", "outer-never-admitted.json"), "utf8");
   assertNoCanary(receipt);
 
-  const unresolvedTemp = mkdtempSync(join(tmpdir(), "stage1b-unknown-"));
+  const unresolvedTemp = trackTemp("stage1b-unknown-");
   mkdirSync(join(unresolvedTemp, "production-rehearsal", "downloads"), { recursive: true });
   await assert.rejects(
     () =>
@@ -2237,10 +2301,11 @@ test("bindChildUri follows driver user and database and refuses nested connectio
     );
   }
   const applyCalls = [];
+  const lifecycleClient = stateClient();
   await assert.rejects(
     () => runEphemeralLifecycle({
       context: fixture.context,
-      client: stateClient(),
+      client: lifecycleClient,
       admissionBytes: fixture.bytes,
       admissionSha256: fixture.sha256,
       artifactId: ARTIFACT_ID,
@@ -2256,8 +2321,9 @@ test("bindChildUri follows driver user and database and refuses nested connectio
     /child uri binding refused/,
   );
   assert.equal(applyCalls.length, 0);
+  assert.equal(lifecycleClient.calls.filter((call) => call.method === "deleteBranch").length, 1);
+  assert.equal(lifecycleClient.calls.some((call) => call.method === "connectionUri"), false);
   assert.equal(client.calls.length, callsBefore);
-  assert.equal(client.calls.some((call) => call.method === "connectionUri"), false);
 });
 
 test("cleanup absence requires a fresh GET 404 and complete id and name inventory absence", async () => {
@@ -2496,40 +2562,39 @@ test("git object directory resolves for a clone and a linked worktree", () => {
   assert.equal(head, sourceHead);
   assert.equal(author, sourceAuthor);
 
-  const parent = mkdtempSync(join(tmpdir(), "stage1b-worktree-"));
+  const parent = trackTemp("stage1b-worktree-");
+  const clone = join(parent, "clone");
+  execFileSync("git", ["clone", "--shared", "--no-checkout", "--", SOURCE_ROOT, clone], {
+    stdio: "pipe",
+    env: gitEnv,
+  });
   const linked = join(parent, "linked");
-  git(SOURCE_ROOT, ["worktree", "add", "--detach", "--no-checkout", linked, head]);
-  try {
-    const gitMeta = readFileSync(join(linked, ".git"), "utf8");
-    assert.match(gitMeta, /^gitdir: /);
-    assert.equal(existsSync(join(linked, ".git", "objects")), false);
-    const objects = sourceGitObjectsDir(linked);
-    assert.equal(statSync(objects).isDirectory(), true);
-    const dir = mkdtempSync(join(tmpdir(), "stage1b-wt-alt-"));
-    git(dir, ["init", "-q"]);
-    mkdirSync(join(dir, ".git", "objects", "info"), { recursive: true });
-    writeFileSync(join(dir, ".git", "objects", "info", "alternates"), `${objects}\n`);
-    git(dir, ["sparse-checkout", "init", "--cone"]);
-    git(dir, ["sparse-checkout", "set", "config"]);
-    git(dir, ["checkout", "--detach", head]);
-    const checked = execFileSync("git", ["rev-parse", "--verify", "HEAD"], {
-      cwd: dir,
-      encoding: "utf8",
-      env: gitEnv,
-    }).trim();
-    const checkedAuthor = execFileSync("git", ["log", "-1", "--format=%ae"], {
-      cwd: dir,
-      encoding: "utf8",
-      env: gitEnv,
-    }).trim();
-    assert.equal(checked, head);
-    assert.equal(checkedAuthor, author);
-    assert.equal(checkedAuthor.includes("stage1a@example.com"), false);
-    rmSync(dir, { recursive: true, force: true });
-  } finally {
-    git(SOURCE_ROOT, ["worktree", "remove", "--force", linked]);
-    rmSync(parent, { recursive: true, force: true });
-  }
+  git(clone, ["worktree", "add", "--detach", "--no-checkout", linked, head]);
+  const gitMeta = readFileSync(join(linked, ".git"), "utf8");
+  assert.match(gitMeta, /^gitdir: /);
+  assert.equal(existsSync(join(linked, ".git", "objects")), false);
+  const objects = sourceGitObjectsDir(linked);
+  assert.equal(statSync(objects).isDirectory(), true);
+  const dir = trackTemp("stage1b-wt-alt-");
+  git(dir, ["init", "-q"]);
+  mkdirSync(join(dir, ".git", "objects", "info"), { recursive: true });
+  writeFileSync(join(dir, ".git", "objects", "info", "alternates"), `${objects}\n`);
+  git(dir, ["sparse-checkout", "init", "--cone"]);
+  git(dir, ["sparse-checkout", "set", "config"]);
+  git(dir, ["checkout", "--detach", head]);
+  const checked = execFileSync("git", ["rev-parse", "--verify", "HEAD"], {
+    cwd: dir,
+    encoding: "utf8",
+    env: gitEnv,
+  }).trim();
+  const checkedAuthor = execFileSync("git", ["log", "-1", "--format=%ae"], {
+    cwd: dir,
+    encoding: "utf8",
+    env: gitEnv,
+  }).trim();
+  assert.equal(checked, head);
+  assert.equal(checkedAuthor, author);
+  assert.equal(checkedAuthor.includes("stage1a@example.com"), false);
 });
 
 function cliEnv(overrides = {}) {
@@ -2550,8 +2615,6 @@ function cliEnv(overrides = {}) {
     ...overrides,
   };
 }
-
-import { stageKeylessAdmissionProvenance } from "./production-rehearsal-guard.mjs";
 
 const METADATA_REPO_ID = "515151";
 const METADATA_TOKEN = "metadata-job-token-canary";
@@ -2650,22 +2713,33 @@ function cleanupJob() {
   };
 }
 
+function runPython(args, options = {}) {
+  try {
+    return execFileSync("python3", args, { stdio: "pipe", ...options });
+  } catch (err) {
+    if (err != null && typeof err === "object" && "code" in err && err.code === "ENOENT") {
+      throw new Error("python3 is required because production-rehearsal-guard.mjs reads zip entries with python3");
+    }
+    throw err;
+  }
+}
+
 function writeZip(entries) {
   const dir = mkdtempSync(join(tmpdir(), "stage2b-zip-"));
   repos.push({ dir });
   const spec = join(dir, "spec.json");
   const zip = join(dir, "fixture.zip");
   writeFileSync(spec, JSON.stringify({ entries }));
-  execFileSync("python3", ["-c", ZIP_WRITER, spec, zip], { stdio: "pipe" });
+  runPython(["-c", ZIP_WRITER, spec, zip]);
   return { dir, zip, bytes: readFileSync(zip) };
 }
 
 function inspectZip(zipPath) {
-  return JSON.parse(execFileSync("python3", ["-c", ZIP_INSPECTOR, zipPath], { encoding: "utf8" }));
+  return JSON.parse(runPython(["-c", ZIP_INSPECTOR, zipPath], { encoding: "utf8" }));
 }
 
 function markEncrypted(zipPath) {
-  execFileSync("python3", ["-c", `
+  runPython(["-c", `
 import struct, sys
 path = sys.argv[1]
 data = bytearray(open(path, "rb").read())
@@ -2899,6 +2973,7 @@ test("keyless preflight stages current and previous admissions only after digest
   try {
     const ready = await stageKeylessAdmissionProvenance(guarded.env, {
       checkoutDir: repo.dir,
+      commandLookup: () => true,
       githubRequest: wrapped,
       repository: "evil/other",
       runId: "999999",
@@ -3040,7 +3115,11 @@ test("keyless preflight refuses bad provenance, archives, pagination, and secret
       return service.request(call);
     };
     await assert.rejects(
-      () => stageKeylessAdmissionProvenance(guarded.env, { checkoutDir: repo.dir, githubRequest: request }),
+      () => stageKeylessAdmissionProvenance(guarded.env, {
+        checkoutDir: repo.dir,
+        commandLookup: () => true,
+        githubRequest: request,
+      }),
       (err) => {
         assert.equal(err.message, message);
         assertNoCanary(err.message);
@@ -3471,7 +3550,7 @@ test("default keyless client uses fixed gh routes and the job token env", async 
     assert.equal(command, "gh");
     const route = args.at(-1);
     seen.push({ route, args, env: options.env });
-    if (args.includes("--silent")) return Buffer.alloc(0);
+    assert.equal(args.includes("--silent"), false);
     assert.equal(args.includes(METADATA_TOKEN), false);
     assert.deepEqual(args, ["api", "--method", "GET", "-H", "Accept: application/vnd.github+json", route]);
     assert.equal(options.env.GH_TOKEN, METADATA_TOKEN);
@@ -3500,7 +3579,6 @@ test("default keyless client uses fixed gh routes and the job token env", async 
     `repos/The-AIE/conference-os/actions/runs/${RUN_ID}/jobs?filter=all&per_page=100&page=1`,
     `repos/The-AIE/conference-os/actions/artifacts/${current.id}/zip`,
   ]);
-  assert.equal(seen.every((call) => call.args.includes("--silent") === false), true);
   assert.equal(existsSync(join(runnerTemp, "production-rehearsal", "gh-config")), false);
   assert.equal(existsSync(join(runnerTemp, "production-rehearsal", "transport")), false);
   assert.equal(readFileSync(join(runnerTemp, "production-rehearsal", "downloads", `admission-${ATTEMPT}.json`)).equals(current.json), true);
