@@ -8,6 +8,8 @@ import 'server-only';
 import { readFileSync, statSync } from 'node:fs';
 import { isAbsolute, resolve, sep } from 'node:path';
 
+import { loadContentPack } from '@/lib/content-pack-load';
+import { ContentPackError } from '@/lib/content-pack';
 import {
   neutralSiteChrome,
   parseSiteChromeJson,
@@ -32,9 +34,20 @@ export type SiteChromeLoadDeps = {
 
 export function loadSiteChrome(deps: SiteChromeLoadDeps = {}): SiteChromeConfig {
   const env = deps.env ?? process.env;
+  // A configured pack that cannot be read must fail here too. Falling
+  // through to SITE_CHROME_CONFIG or the neutral chrome would hide it.
+  const pack = loadContentPack({ env, cwd: deps.cwd, readText: deps.readFileSync });
   const raw = env[SITE_CHROME_CONFIG_ENV];
-  if (typeof raw !== 'string' || raw.trim().length === 0) return neutralSiteChrome();
-  const configured = raw.trim();
+  const direct = typeof raw === 'string' ? raw.trim() : '';
+  if (pack.configured && pack.siteChrome && direct.length > 0) {
+    throw new ContentPackError(
+      'conflict',
+      'CONTENT_PACK_DIR site chrome and SITE_CHROME_CONFIG are both set. Use one source.',
+    );
+  }
+  if (pack.configured && pack.siteChrome) return pack.siteChrome;
+  if (direct.length === 0) return neutralSiteChrome();
+  const configured = direct;
   if (configured.includes('\0') || /^[a-z][a-z0-9+.-]*:/i.test(configured)) {
     throw new SiteChromeConfigError('invalid', `${SITE_CHROME_CONFIG_ENV} must be a filesystem path`);
   }

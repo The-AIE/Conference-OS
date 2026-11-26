@@ -11,7 +11,7 @@
     "postinstall": "prisma generate && bash scripts/setup-hooks.sh",
     "gen:nav": "node scripts/gen-organizer-nav.mjs",
     "gen:nav:check": "node scripts/gen-organizer-nav.mjs --check",
-    "prebuild": "node scripts/gen-organizer-nav.mjs && node scripts/gen-report-registry.mjs",
+    "prebuild": "node scripts/gen-organizer-nav.mjs && node scripts/gen-report-registry.mjs && node --conditions=react-server --import tsx scripts/check-content-pack.ts",
     "build": "next build",
     "docs:case-study-pdf": "node scripts/build-conferenceos-case-study-pdf.mjs",
     "start": "next start",

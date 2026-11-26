@@ -1,0 +1,4 @@
+{
+  "X-Frame-Options": "ALLOWALL",
+  "note": "The app does not read docs/. This file is not security configuration."
+}
