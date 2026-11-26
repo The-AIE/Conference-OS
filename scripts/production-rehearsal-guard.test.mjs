@@ -4245,7 +4245,7 @@ test("unknown id cleanup refuses a renamed or foreign fresh resource and does no
     runnerTemp: absent.runnerTemp,
     admissions: [{ bytes: absent.bytes, sha256: absent.sha256, artifactId: ARTIFACT_ID }],
   });
-  assert.equal(absentResult.results[0].outcome, "already-absent");
+  assert.equal(absentResult.results[0].outcome, "unresolved");
   assert.equal(absentResult.results[0].phase, "OUTER_ABSENCE");
   assert.equal(absentResult.results[0].childId, null);
   assert.equal(absentResult.results[0].deleteStatus, null);
@@ -4253,7 +4253,7 @@ test("unknown id cleanup refuses a renamed or foreign fresh resource and does no
   assert.equal(absentClient.calls.some((call) => call.method === "deleteBranch"), false);
   assert.equal(absentClient.calls.some((call) => call.method === "getBranch"), false);
   const absentReceipt = JSON.parse(readFileSync(join(absent.runnerTemp, "production-rehearsal", "receipts", `outer-absence-${ATTEMPT}.json`), "utf8"));
-  assert.equal(absentReceipt.outcome, "already-absent");
+  assert.equal(absentReceipt.outcome, "unresolved");
   assert.equal(absentReceipt.deleteStatus, null);
   assert.equal(absentReceipt.readbackStatus, null);
   assertNoCanary(JSON.stringify(absentReceipt));
@@ -4608,7 +4608,7 @@ test("multi-attempt cleanup deletes only the later exact name and writes both re
   assert.deepEqual(
     cleaned.results.map((row) => ({ attempt: row.runAttempt, outcome: row.outcome, childId: row.childId })),
     [
-      { attempt: "1", outcome: "already-absent", childId: null },
+      { attempt: "1", outcome: "unresolved", childId: null },
       { attempt: ATTEMPT, outcome: "deleted", childId: CHILD_ID },
     ],
   );
@@ -4621,7 +4621,7 @@ test("multi-attempt cleanup deletes only the later exact name and writes both re
   assert.equal(listed.body.branches.some((row) => row.id === CHILD_ID), false);
   const earlierReceipt = JSON.parse(readFileSync(outerAbsencePath(later.runnerTemp, "1"), "utf8"));
   const laterReceipt = JSON.parse(readFileSync(outerAbsencePath(later.runnerTemp, ATTEMPT), "utf8"));
-  assert.equal(earlierReceipt.outcome, "already-absent");
+  assert.equal(earlierReceipt.outcome, "unresolved");
   assert.equal(earlierReceipt.childId, null);
   assert.equal(earlierReceipt.deleteStatus, null);
   assert.equal(earlierReceipt.readbackStatus, null);
