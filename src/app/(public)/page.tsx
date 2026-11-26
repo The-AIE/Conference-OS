@@ -49,6 +49,7 @@ import { getDemoEnabledEvents } from '@/lib/demo-mode-server';
 import { renderHomepage } from '@/lib/homepage-compose';
 import { loadHomepageCampaignState } from '@/lib/homepage-campaign-server';
 import { buildHomeRenderContext } from '@/lib/homepage-render-context';
+import { loadSiteChrome } from '@/lib/site-chrome-load';
 import {
   buildOrganizationJsonLd,
   buildWebSiteJsonLd,
@@ -74,7 +75,11 @@ export default async function Home({
   // used to validate homepage-anchor destinations.
   const campaignState = await loadHomepageCampaignState();
   const plan = campaignState.plan;
-  const ctx = await buildHomeRenderContext(campaignState);
+  const siteChrome = loadSiteChrome();
+  const ctx = await buildHomeRenderContext(campaignState, {
+    marqueeTile: siteChrome.marquee.tile,
+    orgMarks: siteChrome.marks,
+  });
   // Identity JSON-LD is sourced from the Organization singleton already
   // loaded into the render context — no second query, and no schema when
   // the row is absent (fresh install).

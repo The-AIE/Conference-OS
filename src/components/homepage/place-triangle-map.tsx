@@ -18,6 +18,8 @@
  */
 
 import { useEffect, useId, useRef, useState, type SyntheticEvent } from 'react';
+import { resolvedOrgMark } from '@/lib/site-chrome-marks';
+import type { SiteChromeConfig } from '@/lib/site-chrome-config';
 import {
   ACROSS_THE_TRIANGLE,
   ACROSS_TOWN_KEY,
@@ -77,13 +79,80 @@ const SUMMARY_CLASS =
 const ORG_SUMMARY_CLASS =
   'flex min-h-11 min-w-0 cursor-pointer list-none items-center focus-visible:outline focus-visible:outline-2 focus-visible:outline-offset-2 focus-visible:outline-[#66AAFF] [&::-webkit-details-marker]:hidden';
 
-function OrganizationSummary({ organization }: { organization: PlaceMapOrganization }) {
+function MarkImage({
+  src,
+  className,
+  onError,
+}: {
+  src: string;
+  className: string;
+  onError?: () => void;
+}) {
+  const [failed, setFailed] = useState(false);
+  if (failed) return null;
+  return (
+    // Decorative: the organization name in this summary is the accessible name.
+    // eslint-disable-next-line @next/next/no-img-element
+    <img
+      src={src}
+      alt=""
+      aria-hidden="true"
+      loading="lazy"
+      decoding="async"
+      className={className}
+      onError={() => {
+        setFailed(true);
+        onError?.();
+      }}
+    />
+  );
+}
+
+/**
+ * A wordmark already spells the name, so only the logo is visual and the
+ * name stays sr-only while that image renders. A load or decode failure
+ * shows the name. A symbol does not spell it, so a 22px slot sits in front
+ * of the visible name. An empty catalog, or a host that is not in it, stays text.
+ */
+function OrganizationSummary({
+  organization,
+  marks,
+}: {
+  organization: PlaceMapOrganization;
+  marks: Readonly<SiteChromeConfig['marks']>;
+}) {
+  const mark = resolvedOrgMark(organization.sourceHref, marks);
+  const markSrc = mark?.src ?? null;
+  const kind = mark?.kind ?? null;
   const name = organization.name;
+  const [failedWordmark, setFailedWordmark] = useState<string | null>(null);
+  const wordmarkFailed = markSrc !== null && failedWordmark === markSrc;
   return (
     <summary className={ORG_SUMMARY_CLASS}>
-      <span title={name} className="min-w-0 truncate text-base font-medium text-white">
-        {name}
-      </span>
+      {markSrc && kind === 'wordmark' ? (
+        <span title={name} className="flex min-w-0 max-w-full items-center">
+          <MarkImage
+            src={markSrc}
+            className="h-[22px] w-auto max-w-[min(132px,100%)] object-contain object-left brightness-0 invert"
+            onError={() => setFailedWordmark(markSrc)}
+          />
+          <span className={wordmarkFailed ? 'min-w-0 truncate text-base font-medium text-white' : 'sr-only'}>{name}</span>
+        </span>
+      ) : (
+        <span className="flex w-full min-w-0 items-center gap-2">
+          {markSrc && kind === 'symbol' ? (
+            <span className="inline-flex size-[22px] shrink-0 items-center justify-center">
+              <MarkImage
+                src={markSrc}
+                className="size-[22px] max-w-full object-contain brightness-0 invert"
+              />
+            </span>
+          ) : null}
+          <span title={name} className="min-w-0 truncate text-base font-medium text-white">
+            {name}
+          </span>
+        </span>
+      )}
     </summary>
   );
 }
@@ -134,7 +203,14 @@ function closeSiblingTowns(current: HTMLDetailsElement) {
   }
 }
 
-export function PlaceTriangleMap({ sectors }: { sectors: readonly PlaceMapSector[] }) {
+export function PlaceTriangleMap({
+  sectors,
+  marks = {},
+}: {
+  sectors: readonly PlaceMapSector[];
+  /** Install catalog. Omitted or empty keeps every organization as text. */
+  marks?: Readonly<SiteChromeConfig['marks']>;
+}) {
   const sectorLabelId = useId();
   const mapRef = useRef<SVGSVGElement>(null);
   const listRef = useRef<HTMLDivElement>(null);
@@ -408,7 +484,7 @@ export function PlaceTriangleMap({ sectors }: { sectors: readonly PlaceMapSector
                 <div data-place-org-grid className="grid min-w-0 grid-cols-1 gap-1 pb-3 lg:grid-cols-2">
                   {panel.organizations.map((organization) => (
                     <details key={organization.id} data-place-organization={organization.id} className="min-w-0 px-2">
-                      <OrganizationSummary organization={organization} />
+                      <OrganizationSummary organization={organization} marks={marks} />
                       <div className="pb-3">
                         {organization.description && (
                           <p className="max-w-prose leading-relaxed text-white/70">{organization.description}</p>

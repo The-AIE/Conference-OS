@@ -33,6 +33,7 @@ export function HeroSection(props: EventLandingSectionsProps) {
     hasTicketTypes = false,
     cfpOpen,
     attendeeOrganizations = [],
+    marqueeTile = 'standard',
     emphasizeVenue = false,
     registerCtaLabel = 'Register',
     visualTemplate = 'orbit',
@@ -177,6 +178,7 @@ export function HeroSection(props: EventLandingSectionsProps) {
           items={attendeeOrganizations}
           eventName={eventName}
           variant="broadside"
+          tile={marqueeTile}
         />
 
         {venue && emphasizeVenue ? (
@@ -343,6 +345,7 @@ export function HeroSection(props: EventLandingSectionsProps) {
         items={attendeeOrganizations}
         eventName={eventName}
         variant="orbit"
+        tile={marqueeTile}
       />
 
       {venue && emphasizeVenue ? (
