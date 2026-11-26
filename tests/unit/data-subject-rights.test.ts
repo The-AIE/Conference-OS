@@ -1612,7 +1612,7 @@ describe('eraseDataSubject', () => {
     expect(subjectSeat.registrationId).toBe('reg_subject');
     expect(subjectSeat.groupOrderId).toBe('go_1');
     expect(subjectSeat.claimToken).toBe('claim_subject');
-    expect(subjectSeat.inviteEmail).toBe(anonymizeEmail('ada@example.com'));
+    expect(subjectSeat.inviteEmail).toBe('ada@example.com');
     const otherSeat = db._state.seats.find((row) => row.id === 'seat_other')!;
     expect(otherSeat.inviteEmail).toBe('grace@example.com');
     expect(otherSeat.registrationId).toBe('reg_other');
@@ -1662,10 +1662,10 @@ describe('eraseDataSubject', () => {
       ['registrationAnswer', 'updateMany'],
       ['scholarshipApplication', 'updateMany'],
       ['ticketOrder', 'updateMany'],
-      ['groupSeat', 'updateMany'],
       ['dataSubjectRequest', 'update'],
       ['auditLog', 'create'],
     ]);
+    expect(db._lastTx?.groupSeat?.updateMany?.mock.calls ?? []).toHaveLength(0);
   });
 
   it('is idempotent: second erasure is a no-op success', async () => {
@@ -3253,7 +3253,6 @@ describe('eraseDataSubject mixed-subject oracle', () => {
   it('redacts a mixed subject to today\'s payloads and is silent on the second pass', async () => {
     const { db, adaErased, mixedCaseErased } = mixedDb();
     const workErased = anonymizeEmail('work@other.com');
-    const guestErased = anonymizeEmail('guest@example.com');
     const speakerErased = anonymizeEmail('speaker@example.com');
     const financeErased = anonymizeEmail('finance@corp.com');
     const adaAlias = volunteerErasedAlias('ada@example.com', 'vp_ada');
@@ -3269,7 +3268,7 @@ describe('eraseDataSubject mixed-subject oracle', () => {
       scholarshipApplicationsUpdated: 2,
       virtualRegistrationsUpdated: 2,
       ticketOrdersUpdated: 4,
-      groupSeatsUpdated: 2,
+      groupSeatsUpdated: 0,
       cfpSubmissionsUpdated: 2,
       speakerCommsUpdated: 3,
       volunteerProfilesUpdated: 2,
@@ -3450,12 +3449,12 @@ describe('eraseDataSubject mixed-subject oracle', () => {
     });
 
     expect(byId(db._state.seats, 'seat_ada')).toMatchObject({
-      inviteEmail: adaErased,
+      inviteEmail: 'ada@example.com',
       registrationId: 'reg_ada',
       claimToken: 'claim_ada',
     });
     expect(byId(db._state.seats, 'seat_guest')).toMatchObject({
-      inviteEmail: guestErased,
+      inviteEmail: 'guest@example.com',
       claimToken: 'claim_guest',
     });
     expect(byId(db._state.seats, 'seat_null')).toMatchObject({
@@ -3684,7 +3683,7 @@ describe('eraseDataSubject mixed-subject oracle', () => {
     ]);
     expect(dataFor('ticketOrder', 'ord_blank_company').billingCompany).toBe('');
     expect(dataFor('ticketOrder', 'ord_null_company').billingCompany).toBeNull();
-    expect(groups('groupSeat')).toEqual([['seat_ada'], ['seat_guest']]);
+    expect(groups('groupSeat')).toEqual([]);
     expect(groups('cfpSubmission')).toEqual([['cfp_ada'], ['cfp_clerk']]);
     expect(groups('speakerComm')).toEqual([
       ['comm_blank_subject'],
@@ -3728,7 +3727,6 @@ describe('eraseDataSubject mixed-subject oracle', () => {
       'scholarshipApplication.updateMany': 1,
       'virtualRegistration.updateMany': 1,
       'ticketOrder.updateMany': 1,
-      'groupSeat.updateMany': 1,
       'cfpSubmission.updateMany': 1,
       'speakerComm.updateMany': 1,
       'dataSubjectRequest.update': 1,
@@ -3919,7 +3917,7 @@ describe('eraseDataSubject mixed-subject oracle', () => {
       expect(result.scholarshipApplicationsUpdated).toBe(regIds.length);
       expect(result.virtualRegistrationsUpdated).toBe(regIds.length);
       expect(result.ticketOrdersUpdated).toBe(regIds.length);
-      expect(result.groupSeatsUpdated).toBe(regIds.length);
+      expect(result.groupSeatsUpdated).toBe(0);
       expect(result.cfpSubmissionsUpdated).toBe(regIds.length);
       expect(result.speakerCommsUpdated).toBe(regIds.length);
       expect(result.volunteerProfilesUpdated).toBe(0);
@@ -3943,7 +3941,6 @@ describe('eraseDataSubject mixed-subject oracle', () => {
         ['scholarshipApplication', 'sch'],
         ['virtualRegistration', 'virt'],
         ['ticketOrder', 'ord'],
-        ['groupSeat', 'seat'],
         ['cfpSubmission', 'cfp'],
         ['speakerComm', 'comm'],
       ] as const) {
@@ -3982,6 +3979,12 @@ describe('eraseDataSubject mixed-subject oracle', () => {
       expect(
         db._state.seats.find((row) => row.id === 'seat_grace')?.inviteEmail
       ).toBe('grace@example.com');
+      expect(db._lastTx?.groupSeat?.updateMany?.mock.calls ?? []).toHaveLength(0);
+      expect(
+        db._state.seats
+          .filter((row) => row.id !== 'seat_grace')
+          .every((row) => row.inviteEmail === 'ada@example.com')
+      ).toBe(true);
       expect(db._state.cfps.find((row) => row.id === 'cfp_grace')?.bio).toBe('navy');
       expect(db._state.comms.find((row) => row.id === 'comm_grace')?.body).toBe(
         'other'

@@ -263,6 +263,15 @@ export function redactString(value: string, bag: RedactSubject): string {
 
 function redactJson(value: unknown, bag: RedactSubject): unknown {
   if (typeof value === 'string') return redactString(value, bag);
+  if (typeof value === 'number' && Number.isSafeInteger(value)) {
+    const digits = String(Math.abs(value));
+    for (const phone of bag.phones) {
+      const needle = phoneDigits(phone);
+      if (needle.length > 0 && needle === digits) return REDACTED_TEXT;
+    }
+    return value;
+  }
+  if (typeof value === 'boolean' || value == null) return value;
   if (Array.isArray(value)) return value.map((item) => redactJson(item, bag));
   if (value && typeof value === 'object') {
     const out: Record<string, unknown> = {};
@@ -355,12 +364,10 @@ export type ExportSubject = {
 
 const SECRET_KEY = /token|secret|key|hash|endpoint|auth|session/i;
 
-/** Context keys a shared payload may keep. `name` is dropped: it is often a person. */
+/** Context keys a shared payload may keep. Names, counts, and flags are not in this set. */
 export function sharedContextKey(key: string): boolean {
-  if (key === 'type' || key === 'action' || key === 'kind' || key === 'status' || key === 'channel') {
-    return true;
-  }
-  if (key === 'actorType' || key === 'entityType' || key === 'timestamp' || key === 'date') return true;
+  if (key === 'type' || key === 'action' || key === 'entityType' || key === 'actorType') return true;
+  if (key === 'timestamp' || key === 'date') return true;
   return /At$/.test(key) || /Date$/.test(key);
 }
 
@@ -405,7 +412,7 @@ function contentBelongsToSubject(
   row: Row,
   subject: ExportSubject,
 ): boolean {
-  if (!AUTHORED_CONTENT.has(field) || spec.model === 'AttendeeMessage') return false;
+  if (!AUTHORED_CONTENT.has(field)) return false;
   const ownMailbox = (spec.email ?? []).some(
     (emailField) =>
       emailField !== 'toEmail' &&
@@ -422,24 +429,31 @@ function contentBelongsToSubject(
   });
 }
 
-function projectSharedPayload(value: unknown, subject: ExportSubject): unknown {
-  if (value == null || typeof value === 'boolean' || typeof value === 'number' || value instanceof Date) {
-    return value;
+function numberIsSubjectIdentifier(value: number, subject: ExportSubject): boolean {
+  if (!Number.isSafeInteger(value)) return false;
+  const digits = String(Math.abs(value));
+  return digits.length > 0 && subject.phones.some((phone) => phoneDigits(phone) === digits);
+}
+
+function projectSharedLeaf(value: unknown, subject: ExportSubject): unknown {
+  const text = typeof value === 'bigint' ? value.toString() : value;
+  if (typeof text === 'string' && leafIsSubjectIdentifier(text, subject)) return text;
+  if (typeof text === 'number' && numberIsSubjectIdentifier(text, subject)) return text;
+  return OTHER_PERSON;
+}
+
+function projectSharedPayload(value: unknown, subject: ExportSubject, key: string | null = null): unknown {
+  if (Array.isArray(value)) return value.map((item) => projectSharedPayload(item, subject, null));
+  if (value && typeof value === 'object' && !(value instanceof Date)) {
+    const out: Record<string, unknown> = {};
+    for (const [child, item] of Object.entries(value as Record<string, unknown>)) {
+      if (SECRET_KEY.test(child)) continue;
+      out[child] = projectSharedPayload(item, subject, child);
+    }
+    return out;
   }
-  if (typeof value === 'bigint') {
-    const text = value.toString();
-    return leafIsSubjectIdentifier(text, subject) ? text : OTHER_PERSON;
-  }
-  if (typeof value === 'string') return leafIsSubjectIdentifier(value, subject) ? value : OTHER_PERSON;
-  if (Array.isArray(value)) return value.map((item) => projectSharedPayload(item, subject));
-  if (typeof value !== 'object') return null;
-  const out: Record<string, unknown> = {};
-  for (const [child, item] of Object.entries(value as Record<string, unknown>)) {
-    if (SECRET_KEY.test(child)) continue;
-    out[child] =
-      typeof item === 'string' && sharedContextKey(child) ? item : projectSharedPayload(item, subject);
-  }
-  return out;
+  if (key && sharedContextKey(key)) return value;
+  return projectSharedLeaf(value, subject);
 }
 
 function projectSharedScalar(
@@ -449,9 +463,7 @@ function projectSharedScalar(
   value: unknown,
   subject: ExportSubject,
 ): unknown {
-  if (value == null || typeof value === 'boolean' || typeof value === 'number' || value instanceof Date) {
-    return value;
-  }
+  if (value == null || typeof value === 'boolean' || typeof value === 'number' || value instanceof Date) return value;
   if (typeof value === 'bigint') return value.toString();
   if (typeof value !== 'string') return projectSharedPayload(value, subject);
   if (sharedContextKey(field) || (spec.model === 'DomainEvent' && field === 'name')) return value;
@@ -461,21 +473,8 @@ function projectSharedScalar(
   return OTHER_PERSON;
 }
 
-function projectAttendeeMessage(row: Row, subject: ExportSubject): Row {
-  const fromId = typeof row.fromRegistrationId === 'string' ? row.fromRegistrationId : '';
-  const sent = fromId.length > 0 && subject.ids.includes(fromId);
-  const out: Record<string, unknown> = { direction: sent ? 'sent' : 'received' };
-  if (Object.prototype.hasOwnProperty.call(row, 'id')) out.id = row.id;
-  for (const field of ['status', 'deliveredAt', 'createdAt', 'updatedAt']) {
-    if (Object.prototype.hasOwnProperty.call(row, field)) out[field] = row[field];
-  }
-  if (sent && Object.prototype.hasOwnProperty.call(row, 'body')) out.body = row.body;
-  return out as Row;
-}
-
 /** Copy allowlisted columns. Shared payloads keep subject identifiers and context keys. */
 export function projectExportedRow(spec: CoverageModel, row: Row, subject: ExportSubject): Row {
-  if (spec.model === 'AttendeeMessage') return projectAttendeeMessage(row, subject);
   const shared = spec.shared === true || spec.scan === true;
   const out: Record<string, unknown> = {};
   for (const field of spec.exportFields) {

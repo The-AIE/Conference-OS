@@ -3,6 +3,10 @@
  * SPDX-License-Identifier: AGPL-3.0-or-later
  */
 
+import { readFileSync } from 'node:fs';
+import { dirname, resolve } from 'node:path';
+import { fileURLToPath } from 'node:url';
+
 import { describe, expect, it } from 'vitest';
 
 import {
@@ -19,8 +23,11 @@ import {
 } from '../../src/lib/data-subject-rights/coverage';
 import {
   COVERAGE_MODELS,
+  REMOVED_LINKED_MODELS,
   type CoverageModel,
 } from '../../src/lib/data-subject-rights/coverage-models';
+import { ERASE_MODELS, PII_EXEMPTIONS } from '../../src/lib/data-subject-rights/inventory';
+import { OTHER_PERSON } from '../../src/lib/data-subject-rights/redact';
 import { REDACTED_NAME } from '../../src/lib/data-subject-rights/subject';
 
 const ADA = 'ada@example.com';
@@ -105,6 +112,32 @@ function dbFor(seed: Record<string, Row[]>) {
     };
   }
   return { db, tables, calls };
+}
+
+/** Wire a linked table the catalog no longer walks. Re-adding the model makes erasure call this delegate. */
+function attachLinked(
+  db: Record<string, unknown>,
+  tables: Map<string, Row[]>,
+  name: string,
+  rows: Row[],
+) {
+  if (tables.has(name)) return;
+  const stored = rows.map((row) => ({ ...row }));
+  tables.set(name, stored);
+  db[name] = {
+    findMany: async (args: { where?: unknown; take?: number; cursor?: { id?: string } }) => page(stored, args),
+    updateMany: async ({ where, data }: { where: { id: { in: string[] } }; data: Row }) => {
+      const ids = new Set(where.id.in);
+      let count = 0;
+      for (let index = 0; index < stored.length; index += 1) {
+        if (ids.has(stored[index]!.id)) {
+          stored[index] = { ...stored[index]!, ...data };
+          count += 1;
+        }
+      }
+      return { count };
+    },
+  };
 }
 
 function fill(spec: CoverageModel, who: 'ada' | 'grace'): Row {
@@ -421,14 +454,6 @@ describe('subject coverage engine', () => {
 
   it('does not export or erase a row that mentions only Ada by name', async () => {
     const { db, tables } = dbFor({
-      broadcast: [
-        {
-          id: 'broadcast_ada_name',
-          audience: null,
-          body: { note: 'Ada' },
-          smsBody: null,
-        },
-      ],
       domainEvent: [
         {
           id: 'evt_ada_name',
@@ -453,13 +478,11 @@ describe('subject coverage engine', () => {
       ],
     });
     const before = JSON.stringify({
-      broadcast: tables.get('broadcast'),
       domainEvent: tables.get('domainEvent'),
       auditLog: tables.get('auditLog'),
       supportCaseParticipant: tables.get('supportCaseParticipant'),
     });
     const exported = await exportSubjectCoverage(db, CTX);
-    expect(exported.Broadcast ?? []).toEqual([]);
     expect(exported.DomainEvent ?? []).toEqual([]);
     expect(exported.AuditLog ?? []).toEqual([]);
     expect(exported.SupportCaseParticipant ?? []).toEqual([]);
@@ -467,7 +490,6 @@ describe('subject coverage engine', () => {
     await eraseSubjectCoverage(db, CTX);
     expect(
       JSON.stringify({
-        broadcast: tables.get('broadcast'),
         domainEvent: tables.get('domainEvent'),
         auditLog: tables.get('auditLog'),
         supportCaseParticipant: tables.get('supportCaseParticipant'),
@@ -477,28 +499,33 @@ describe('subject coverage engine', () => {
 
   it('leaves a name inside a matched payload and still replaces the subject email', async () => {
     const { db, tables } = dbFor({
-      broadcast: [
+      domainEvent: [
         {
-          id: 'broadcast_ada',
-          audience: {
+          id: 'evt_ada',
+          actorId: null,
+          payload: {
             email: ADA,
             firstName: 'Ada',
             lastName: 'Lovelace',
+            file: 'Ada-Lovelace-CV.pdf',
+            note: 'Ada',
           },
-          body: { file: 'Ada-Lovelace-CV.pdf', note: 'Ada' },
-          smsBody: null,
         },
       ],
     });
     await eraseSubjectCoverage(db, CTX);
-    const row = tables.get('broadcast')?.[0];
-    const audience = row?.audience as { email: string; firstName: string; lastName: string };
-    const body = row?.body as { file: string; note: string };
-    expect(audience.email).toBe(anonymizeEmail(ADA));
-    expect(audience.firstName).toBe('Ada');
-    expect(audience.lastName).toBe('Lovelace');
-    expect(body.file).toBe('Ada-Lovelace-CV.pdf');
-    expect(body.note).toBe('Ada');
+    const payload = tables.get('domainEvent')?.[0]?.payload as {
+      email: string;
+      firstName: string;
+      lastName: string;
+      file: string;
+      note: string;
+    };
+    expect(payload.email).toBe(anonymizeEmail(ADA));
+    expect(payload.firstName).toBe('Ada');
+    expect(payload.lastName).toBe('Lovelace');
+    expect(payload.file).toBe('Ada-Lovelace-CV.pdf');
+    expect(payload.note).toBe('Ada');
   });
 
   it('exports and erases only the shared-case rows tied to Ada by an exact identifier', async () => {
@@ -551,7 +578,7 @@ describe('subject coverage engine', () => {
     });
   });
 
-  it('does not export or erase a message or note that Grace wrote on Ada\'s case', async () => {
+  it('does not export or erase a message or note on Ada\'s case', async () => {
     const graceMessage = {
       id: 'msg_grace',
       caseId: ANCHOR.case!,
@@ -586,7 +613,7 @@ describe('subject coverage engine', () => {
       bodyMarkdown: 'Ada note body',
       mentionedClerkIds: [],
     };
-    const { db, tables } = dbFor({
+    const seed = {
       supportCase: [
         {
           id: ANCHOR.case!,
@@ -598,52 +625,39 @@ describe('subject coverage engine', () => {
       ],
       supportCaseMessage: [adaMessage, graceMessage],
       supportCaseNote: [adaNote, graceNote],
+    };
+    const { db, tables } = dbFor(seed);
+    attachLinked(db, tables, 'supportCaseMessage', seed.supportCaseMessage);
+    attachLinked(db, tables, 'supportCaseNote', seed.supportCaseNote);
+    const before = JSON.stringify({
+      messages: tables.get('supportCaseMessage'),
+      notes: tables.get('supportCaseNote'),
     });
-    const graceMessageBefore = JSON.stringify(
-      tables.get('supportCaseMessage')?.find((row) => row.id === 'msg_grace'),
-    );
-    const graceNoteBefore = JSON.stringify(
-      tables.get('supportCaseNote')?.find((row) => row.id === 'note_grace'),
-    );
 
     const exported = await exportSubjectCoverage(db, CTX);
-    expect((exported.SupportCaseMessage ?? []).map((row) => row.id)).toEqual(['msg_ada']);
-    expect((exported.SupportCaseNote ?? []).map((row) => row.id)).toEqual(['note_ada']);
+    expect(exported.SupportCaseMessage).toBeUndefined();
+    expect(exported.SupportCaseNote).toBeUndefined();
     const exportBlob = JSON.stringify(exported);
     expect(exportBlob).not.toContain('Grace message body');
+    expect(exportBlob).not.toContain('Ada message body');
     expect(exportBlob).not.toContain('Grace note body');
     expect(exportBlob).not.toContain('grace-only.txt');
     expect(exportBlob).not.toContain(GRACE);
-    expect(exportBlob).toContain('Ada message body');
 
     await eraseSubjectCoverage(db, CTX);
-    expect(tables.get('supportCaseMessage')?.map((row) => row.id).sort()).toEqual([
-      'msg_ada',
-      'msg_grace',
-    ]);
-    expect(tables.get('supportCaseNote')?.map((row) => row.id).sort()).toEqual([
-      'note_ada',
-      'note_grace',
-    ]);
     expect(
-      JSON.stringify(tables.get('supportCaseMessage')?.find((row) => row.id === 'msg_grace')),
-    ).toBe(graceMessageBefore);
-    expect(
-      JSON.stringify(tables.get('supportCaseNote')?.find((row) => row.id === 'note_grace')),
-    ).toBe(graceNoteBefore);
-    expect(tables.get('supportCaseMessage')?.find((row) => row.id === 'msg_ada')).toMatchObject({
+      JSON.stringify({
+        messages: tables.get('supportCaseMessage'),
+        notes: tables.get('supportCaseNote'),
+      }),
+    ).toBe(before);
+    expect(tables.get('supportCase')?.find((row) => row.id === ANCHOR.case)).toMatchObject({
       fromEmail: anonymizeEmail(ADA),
-      subject: '[redacted]',
-      bodyText: '[redacted]',
-      bodyHtmlSanitized: '[redacted]',
-    });
-    expect(tables.get('supportCaseNote')?.find((row) => row.id === 'note_ada')).toMatchObject({
-      authorClerkId: ANCHOR.clerk,
-      bodyMarkdown: '[redacted]',
+      fromName: REDACTED_NAME,
     });
   });
 
-  it('erasing Ada leaves Grace\'s copy of a two-person AttendeeMessage body intact', async () => {
+  it('leaves both sides of a two-person AttendeeMessage unchanged', async () => {
     const sentAt = '2026-03-01T00:00:00.000Z';
     const receivedAt = '2026-03-02T00:00:00.000Z';
     const graceMessage = {
@@ -666,52 +680,19 @@ describe('subject coverage engine', () => {
       updatedAt: sentAt,
       deliveredAt: sentAt,
     };
-    const { db, tables } = dbFor({
-      attendeeMessage: [adaMessage, graceMessage],
-    });
-    const graceBefore = JSON.stringify(
-      tables.get('attendeeMessage')?.find((row) => row.id === 'am_grace'),
-    );
-    const adaBefore = JSON.stringify(
-      tables.get('attendeeMessage')?.find((row) => row.id === 'am_ada'),
-    );
+    const rows = [adaMessage, graceMessage];
+    const { db, tables } = dbFor({ attendeeMessage: rows });
+    attachLinked(db, tables, 'attendeeMessage', rows);
+    const before = JSON.stringify(tables.get('attendeeMessage'));
     const exported = await exportSubjectCoverage(db, CTX);
-    const messages = exported.AttendeeMessage ?? [];
-    expect(messages.map((row) => row.id).sort()).toEqual(['am_ada', 'am_grace']);
-    expect(messages.find((row) => row.id === 'am_ada')).toMatchObject({
-      direction: 'sent',
-      body: 'Ada attendee message',
-      createdAt: sentAt,
-      status: 'DELIVERED',
-    });
-    const received = messages.find((row) => row.id === 'am_grace');
-    expect(received).toMatchObject({
-      direction: 'received',
-      createdAt: receivedAt,
-      deliveredAt: receivedAt,
-      status: 'DELIVERED',
-    });
-    expect(received).not.toHaveProperty('body');
-    const exportBlob = JSON.stringify(exported);
-    expect(exportBlob).not.toContain('Grace attendee message');
-    expect(exportBlob).not.toContain('reg_grace');
-    expect(exportBlob).toContain('Ada attendee message');
+    expect(exported.AttendeeMessage).toBeUndefined();
+    expect(JSON.stringify(exported)).not.toContain('Grace attendee message');
+    expect(JSON.stringify(exported)).not.toContain('Ada attendee message');
     await eraseSubjectCoverage(db, CTX);
-    expect(JSON.stringify(tables.get('attendeeMessage')?.find((row) => row.id === 'am_grace'))).toBe(
-      graceBefore,
-    );
-    expect(JSON.stringify(tables.get('attendeeMessage')?.find((row) => row.id === 'am_ada'))).toBe(
-      adaBefore,
-    );
-    expect(tables.get('attendeeMessage')?.find((row) => row.id === 'am_ada')?.body).toBe(
-      'Ada attendee message',
-    );
-    expect(tables.get('attendeeMessage')?.find((row) => row.id === 'am_grace')?.body).toBe(
-      'Grace attendee message',
-    );
+    expect(JSON.stringify(tables.get('attendeeMessage'))).toBe(before);
   });
 
-  it('does not clear a shared inbound subject when either mailbox is erased', async () => {
+  it('leaves a shared inbound row unchanged when either mailbox is the subject', async () => {
     const row = {
       id: 'inbound_shared',
       fromEmail: GRACE,
@@ -720,20 +701,14 @@ describe('subject coverage engine', () => {
       rawPayload: { from: GRACE, note: 'Grace Hopper' },
     };
     const { db, tables } = dbFor({ unroutedInboundEmail: [row] });
-    const before = JSON.stringify(tables.get('unroutedInboundEmail')?.[0]);
+    attachLinked(db, tables, 'unroutedInboundEmail', [row]);
+    const before = JSON.stringify(tables.get('unroutedInboundEmail'));
     const exported = await exportSubjectCoverage(db, CTX);
-    const exportedRow = exported.UnroutedInboundEmail?.[0];
-    expect(exportedRow?.toEmail).toBe(ADA);
-    expect(exportedRow?.fromEmail).toBe('[other person]');
-    expect(exportedRow?.subject).toBe('[other person]');
-    expect(JSON.stringify(exportedRow)).not.toContain('Grace');
+    expect(exported.UnroutedInboundEmail).toBeUndefined();
+    expect(JSON.stringify(exported)).not.toContain('Grace wrote this subject');
+    expect(JSON.stringify(exported)).not.toContain(GRACE);
     await eraseSubjectCoverage(db, CTX);
-    const stored = tables.get('unroutedInboundEmail')?.[0];
-    expect(stored?.subject).toBe('Grace wrote this subject');
-    expect(stored?.fromEmail).toBe(GRACE);
-    expect(stored?.toEmail).toBe(anonymizeEmail(ADA));
-    expect(JSON.stringify(stored?.rawPayload)).toBe(JSON.stringify(row.rawPayload));
-    expect(before).toContain('Grace wrote this subject');
+    expect(JSON.stringify(tables.get('unroutedInboundEmail'))).toBe(before);
   });
 
   it('omits unchanged JSON nulls from the erasure write', async () => {
@@ -841,7 +816,7 @@ describe('subject coverage engine', () => {
     expect(JSON.stringify(tables.get('directoryProfile')?.[0]?.interests)).not.toContain('Ada');
   });
 
-  it('redacts bug-report title and urls, and message attachment names', async () => {
+  it('redacts bug-report title and urls', async () => {
     const { db, tables } = dbFor({
       bugReport: [
         {
@@ -856,32 +831,6 @@ describe('subject coverage engine', () => {
           pageContext: { email: ADA },
         },
       ],
-      supportCase: [
-        {
-          id: ANCHOR.case!,
-          fromEmail: ADA,
-          fromName: 'Ada Lovelace',
-          subject: 'help',
-          csatComment: null,
-        },
-      ],
-      supportCaseMessage: [
-        {
-          id: 'msg_ada',
-          caseId: ANCHOR.case!,
-          fromEmail: ADA,
-          toEmails: [GRACE],
-          subject: 'Ada Lovelace',
-          bodyText: 'see attached',
-          bodyHtmlSanitized: '<p>Ada Lovelace</p>',
-          attachmentsJson: [
-            {
-              filename: 'Ada-Lovelace-CV.pdf',
-              url: `https://cdn.example/${ADA}/cv.pdf`,
-            },
-          ],
-        },
-      ],
     });
     await eraseSubjectCoverage(db, CTX);
     const bug = tables.get('bugReport')?.[0];
@@ -889,13 +838,35 @@ describe('subject coverage engine', () => {
     expect(bug?.pageUrl).toBeNull();
     expect(bug?.screenshotUrl).toBeNull();
     expect(JSON.stringify(bug)).not.toContain(ADA);
-    const message = tables.get('supportCaseMessage')?.[0];
-    const attachments = JSON.stringify(message?.attachmentsJson);
-    expect(attachments).not.toContain(ADA);
-    expect(attachments).toContain('Ada-Lovelace-CV.pdf');
   });
 
-  it('loads CRM notes by subject kind and registration id', async () => {
+  it('leaves CRM notes reached through another record unchanged', async () => {
+    const notes = [
+      {
+        id: 'note_reg',
+        subjectKind: 'REGISTRATION',
+        subjectId: ANCHOR.registration!,
+        body: 'registration secret',
+      },
+      {
+        id: 'note_other_reg',
+        subjectKind: 'REGISTRATION',
+        subjectId: 'other_registration',
+        body: 'someone else',
+      },
+      {
+        id: 'note_confused',
+        subjectKind: 'PARTNER',
+        subjectId: ANCHOR.registration!,
+        body: 'same id, different kind',
+      },
+      {
+        id: 'note_partner',
+        subjectKind: 'PARTNER',
+        subjectId: ANCHOR.contact!,
+        body: 'partner secret',
+      },
+    ];
     const { db, tables } = dbFor({
       crmContact: [
         {
@@ -908,42 +879,17 @@ describe('subject coverage engine', () => {
           roleHints: [],
         },
       ],
-      crmNote: [
-        {
-          id: 'note_reg',
-          subjectKind: 'REGISTRATION',
-          subjectId: ANCHOR.registration!,
-          body: 'registration secret',
-        },
-        {
-          id: 'note_other_reg',
-          subjectKind: 'REGISTRATION',
-          subjectId: 'other_registration',
-          body: 'someone else',
-        },
-        {
-          id: 'note_confused',
-          subjectKind: 'PARTNER',
-          subjectId: ANCHOR.registration!,
-          body: 'same id, different kind',
-        },
-        {
-          id: 'note_partner',
-          subjectKind: 'PARTNER',
-          subjectId: ANCHOR.contact!,
-          body: 'partner secret',
-        },
-      ],
+      crmNote: notes,
     });
+    attachLinked(db, tables, 'crmNote', notes);
+    const before = JSON.stringify(tables.get('crmNote'));
     const exported = await exportSubjectCoverage(db, CTX);
-    const ids = (exported.CrmNote ?? []).map((row) => row.id).sort();
-    expect(ids).toEqual(['note_partner', 'note_reg']);
+    expect(exported.CrmNote).toBeUndefined();
+    expect(JSON.stringify(exported)).not.toContain('registration secret');
+    expect(JSON.stringify(exported)).not.toContain('partner secret');
     await eraseSubjectCoverage(db, CTX);
-    const notes = tables.get('crmNote') ?? [];
-    expect(notes.find((row) => row.id === 'note_reg')?.body).toBe('[redacted]');
-    expect(notes.find((row) => row.id === 'note_partner')?.body).toBe('[redacted]');
-    expect(notes.find((row) => row.id === 'note_other_reg')?.body).toBe('someone else');
-    expect(notes.find((row) => row.id === 'note_confused')?.body).toBe('same id, different kind');
+    expect(JSON.stringify(tables.get('crmNote'))).toBe(before);
+    expect(tables.get('crmContact')?.[0]?.email).toBe(anonymizeEmail(ADA));
   });
 
   it('loads consent by Clerk id and aliases the stored address', async () => {
@@ -996,18 +942,16 @@ function runOptions(options?: CoverageRun): CoverageRun | undefined {
 
 function laterPhoneSeed(): Record<string, Row[]> {
   return {
-    broadcast: [
+    domainEvent: [
       {
-        id: 'broadcast_phone',
-        audience: null,
-        body: { note: LATER_PHONE },
-        smsBody: null,
+        id: 'evt_phone',
+        payload: { note: LATER_PHONE },
+        actorId: null,
       },
       {
-        id: 'broadcast_other',
-        audience: null,
-        body: { note: '+15550000000' },
-        smsBody: null,
+        id: 'evt_other_phone',
+        payload: { note: '+15550000000' },
+        actorId: null,
       },
     ],
     crmContact: [
@@ -1053,12 +997,6 @@ function noInitialPhone(): CoverageContext {
   return { ...CTX, phones: [] };
 }
 
-function catalogIndex(delegate: string): number {
-  const index = COVERAGE_MODELS.findIndex((spec) => spec.delegate === delegate);
-  if (index < 0) throw new Error(`catalog is missing ${delegate}`);
-  return index;
-}
-
 function shuffleCatalog(seed: number): CoverageModel[] {
   const order = [...COVERAGE_MODELS];
   let state = seed >>> 0;
@@ -1075,32 +1013,30 @@ function shuffleCatalog(seed: number): CoverageModel[] {
 function reversedDependencyOrder(): CoverageModel[] {
   for (let seed = 1; seed < 5000; seed += 1) {
     const order = shuffleCatalog(seed);
-    const broadcast = order.findIndex((spec) => spec.delegate === 'broadcast');
     const contact = order.findIndex((spec) => spec.delegate === 'crmContact');
     const event = order.findIndex((spec) => spec.delegate === 'domainEvent');
     const consent = order.findIndex((spec) => spec.delegate === 'attendeeConsent');
-    if (broadcast > contact && event < consent) return order;
+    if (event < contact && event < consent) return order;
   }
   throw new Error('no shuffled catalog put the dependent models first');
 }
 
 describe('identifier discovery is a fixed point before export or erasure', () => {
-  it('exports and erases a broadcast that holds only a phone learned from a later contact', async () => {
-    expect(catalogIndex('broadcast')).toBeLessThan(catalogIndex('crmContact'));
+  it('exports and erases a domain event that holds only a phone learned from a contact', async () => {
     const ctx = noInitialPhone();
     const { db, tables } = dbFor(laterPhoneSeed());
     const exported = await exportSubjectCoverage(db, ctx, runOptions());
-    const ids = (exported.Broadcast ?? []).map((row) => row.id);
-    expect(ids).toContain('broadcast_phone');
-    expect(ids).not.toContain('broadcast_other');
+    const ids = (exported.DomainEvent ?? []).map((row) => row.id);
+    expect(ids).toContain('evt_phone');
+    expect(ids).not.toContain('evt_other_phone');
     await eraseSubjectCoverage(db, ctx, runOptions());
     const phoneBody = JSON.stringify(
-      tables.get('broadcast')?.find((row) => row.id === 'broadcast_phone')?.body,
+      tables.get('domainEvent')?.find((row) => row.id === 'evt_phone')?.payload,
     );
     expect(phoneBody).not.toContain(LATER_PHONE);
     expect(phoneBody).toContain('[redacted]');
     expect(
-      JSON.stringify(tables.get('broadcast')?.find((row) => row.id === 'broadcast_other')?.body),
+      JSON.stringify(tables.get('domainEvent')?.find((row) => row.id === 'evt_other_phone')?.payload),
     ).toContain('+15550000000');
     expect(tables.get('crmContact')?.[0]?.phone).toBeNull();
   });
@@ -1158,26 +1094,28 @@ describe('identifier discovery is a fixed point before export or erasure', () =>
     );
 
     async function snapshot(models: readonly CoverageModel[]) {
+      const phone = laterPhoneSeed();
+      const consent = consentEventSeed();
       const { db, tables } = dbFor({
-        ...laterPhoneSeed(),
-        ...consentEventSeed(),
+        ...phone,
+        ...consent,
+        domainEvent: [...(phone.domainEvent ?? []), ...(consent.domainEvent ?? [])],
       });
       (db.event as { findMany: () => Promise<unknown> }).findMany = async () => {
         throw new Error('event is outside this catalog run');
       };
       const needed = models.filter((spec) =>
-        ['broadcast', 'crmContact', 'attendeeConsent', 'domainEvent'].includes(spec.delegate),
+        ['crmContact', 'attendeeConsent', 'domainEvent'].includes(spec.delegate),
       );
       const exported = await exportSubjectCoverage(db, ctx, { models: needed });
       await eraseSubjectCoverage(db, ctx, { models: needed });
       return {
-        broadcasts: (exported.Broadcast ?? []).map((row) => row.id).sort(),
         events: (exported.DomainEvent ?? []).map((row) => row.id).sort(),
         phoneNote: JSON.stringify(
-          tables.get('broadcast')?.find((row) => row.id === 'broadcast_phone')?.body,
+          tables.get('domainEvent')?.find((row) => row.id === 'evt_phone')?.payload,
         ),
         otherNote: JSON.stringify(
-          tables.get('broadcast')?.find((row) => row.id === 'broadcast_other')?.body,
+          tables.get('domainEvent')?.find((row) => row.id === 'evt_other_phone')?.payload,
         ),
         previousNote: JSON.stringify(
           tables.get('domainEvent')?.find((row) => row.id === 'evt_previous')?.payload,
@@ -1194,8 +1132,7 @@ describe('identifier discovery is a fixed point before export or erasure', () =>
     const natural = await snapshot(forward);
     const mixed = await snapshot(shuffled);
     expect(mixed).toEqual(natural);
-    expect(natural.broadcasts).toContain('broadcast_phone');
-    expect(natural.events).toEqual(['evt_previous']);
+    expect(natural.events).toEqual(['evt_phone', 'evt_previous']);
     expect(natural.phoneNote).not.toContain(LATER_PHONE);
     expect(natural.previousNote).not.toContain(PREVIOUS_MAILBOX);
     expect(natural.previousNote).toContain(anonymizeEmail(ADA));
@@ -1224,7 +1161,7 @@ describe('identifier discovery is a fixed point before export or erasure', () =>
       /did not finish within 1 passes/,
     );
     expect(writes).toBe(0);
-    expect(JSON.stringify(tables.get('broadcast')?.[0]?.body)).toContain(LATER_PHONE);
+    expect(JSON.stringify(tables.get('domainEvent')?.[0]?.payload)).toContain(LATER_PHONE);
     expect(tables.get('crmContact')?.[0]?.phone).toBe(LATER_PHONE);
     await expect(exportSubjectCoverage(db, ctx, { passCap: 1 })).rejects.toThrow(
       /refusing to export or erase/,
@@ -1240,7 +1177,6 @@ const OTHER_ADDRESSES = [
 
 function scannedNote(note: string, id: string): Record<string, Row[]> {
   return {
-    broadcast: [{ id: `broadcast_${id}`, audience: null, body: { note }, smsBody: null }],
     domainEvent: [{ id: `evt_${id}`, payload: { note }, actorId: null }],
     auditLog: [{ id: `audit_${id}`, diff: { note }, ip: null, actorId: null }],
   };
@@ -1252,11 +1188,9 @@ describe('scanned identifiers match only as whole tokens', () => {
       const slug = mailbox.replace(/[^a-z]+/g, '_');
       const { db, tables } = dbFor(scannedNote(mailbox, slug));
       const exported = await exportSubjectCoverage(db, CTX);
-      expect(exported.Broadcast ?? [], mailbox).toEqual([]);
       expect(exported.DomainEvent ?? [], mailbox).toEqual([]);
       expect(exported.AuditLog ?? [], mailbox).toEqual([]);
       await eraseSubjectCoverage(db, CTX);
-      expect(tables.get('broadcast')?.[0]?.body, mailbox).toEqual({ note: mailbox });
       expect(tables.get('domainEvent')?.[0]?.payload, mailbox).toEqual({ note: mailbox });
       expect(tables.get('auditLog')?.[0]?.diff, mailbox).toEqual({ note: mailbox });
     }
@@ -1272,9 +1206,6 @@ describe('scanned identifiers match only as whole tokens', () => {
     for (const [index, item] of positives.entries()) {
       const { db, tables } = dbFor(scannedNote(item.note, `pos_${index}`));
       const exported = await exportSubjectCoverage(db, CTX);
-      expect((exported.Broadcast ?? []).map((row) => row.id), item.note).toEqual([
-        `broadcast_pos_${index}`,
-      ]);
       expect((exported.DomainEvent ?? []).map((row) => row.id), item.note).toEqual([
         `evt_pos_${index}`,
       ]);
@@ -1282,9 +1213,6 @@ describe('scanned identifiers match only as whole tokens', () => {
         `audit_pos_${index}`,
       ]);
       await eraseSubjectCoverage(db, CTX);
-      expect((tables.get('broadcast')?.[0]?.body as { note?: string }).note, item.note).toBe(
-        item.expectNote,
-      );
       expect((tables.get('domainEvent')?.[0]?.payload as { note?: string }).note, item.note).toBe(
         item.expectNote,
       );
@@ -1299,11 +1227,9 @@ describe('scanned identifiers match only as whole tokens', () => {
     for (const [index, note] of longer.entries()) {
       const { db, tables } = dbFor(scannedNote(note, `long_phone_${index}`));
       const exported = await exportSubjectCoverage(db, CTX);
-      expect(exported.Broadcast ?? [], note).toEqual([]);
       expect(exported.DomainEvent ?? [], note).toEqual([]);
       expect(exported.AuditLog ?? [], note).toEqual([]);
       await eraseSubjectCoverage(db, CTX);
-      expect(tables.get('broadcast')?.[0]?.body, note).toEqual({ note });
       expect(tables.get('domainEvent')?.[0]?.payload, note).toEqual({ note });
       expect(tables.get('auditLog')?.[0]?.diff, note).toEqual({ note });
     }
@@ -1314,20 +1240,6 @@ describe('scanned identifiers match only as whole tokens', () => {
     const note =
       'to: ada@example.com, cc: not-ada@example.com; see ada@example.com.evil and xada@example.com';
     const { db, tables } = dbFor({
-      broadcast: [
-        {
-          id: 'broadcast_both',
-          audience: null,
-          body: {
-            subject: ADA,
-            other: 'not-ada@example.com',
-            evil: 'ada@example.com.evil',
-            glued: 'xada@example.com',
-            note,
-          },
-          smsBody: null,
-        },
-      ],
       domainEvent: [
         {
           id: 'evt_both',
@@ -1337,16 +1249,8 @@ describe('scanned identifiers match only as whole tokens', () => {
       ],
     });
     const exported = await exportSubjectCoverage(db, CTX);
-    expect((exported.Broadcast ?? []).map((row) => row.id)).toEqual(['broadcast_both']);
     expect((exported.DomainEvent ?? []).map((row) => row.id)).toEqual(['evt_both']);
     await eraseSubjectCoverage(db, CTX);
-    expect(tables.get('broadcast')?.[0]?.body).toEqual({
-      subject: alias,
-      other: 'not-ada@example.com',
-      evil: 'ada@example.com.evil',
-      glued: 'xada@example.com',
-      note: `to: ${alias}, cc: not-ada@example.com; see ada@example.com.evil and xada@example.com`,
-    });
     expect((tables.get('domainEvent')?.[0]?.payload as { note?: string }).note).toBe(
       `to: ${alias}, cc: not-ada@example.com; see ada@example.com.evil and xada@example.com`,
     );
@@ -1355,24 +1259,21 @@ describe('scanned identifiers match only as whole tokens', () => {
   it('learns a phone from a later contact and matches that digit sequence as a whole number', async () => {
     const ctx = noInitialPhone();
     const { db, tables } = dbFor({
-      broadcast: [
+      domainEvent: [
         {
-          id: 'broadcast_formatted',
-          audience: null,
-          body: { note: 'call 1 (555) 121-2 now' },
-          smsBody: null,
+          id: 'evt_formatted',
+          payload: { note: 'call 1 (555) 121-2 now' },
+          actorId: null,
         },
         {
-          id: 'broadcast_beside',
-          audience: null,
-          body: { note: 'ref 999 call +15551212 thanks' },
-          smsBody: null,
+          id: 'evt_beside',
+          payload: { note: 'ref 999 call +15551212 thanks' },
+          actorId: null,
         },
         {
-          id: 'broadcast_longer',
-          audience: null,
-          body: { note: '+15551212999' },
-          smsBody: null,
+          id: 'evt_longer',
+          payload: { note: '+15551212999' },
+          actorId: null,
         },
       ],
       crmContact: [
@@ -1388,18 +1289,18 @@ describe('scanned identifiers match only as whole tokens', () => {
       ],
     });
     const exported = await exportSubjectCoverage(db, ctx);
-    expect((exported.Broadcast ?? []).map((row) => row.id).sort()).toEqual([
-      'broadcast_beside',
-      'broadcast_formatted',
+    expect((exported.DomainEvent ?? []).map((row) => row.id).sort()).toEqual([
+      'evt_beside',
+      'evt_formatted',
     ]);
     await eraseSubjectCoverage(db, ctx);
-    expect(tables.get('broadcast')?.find((row) => row.id === 'broadcast_formatted')?.body).toEqual({
+    expect(tables.get('domainEvent')?.find((row) => row.id === 'evt_formatted')?.payload).toEqual({
       note: 'call [redacted] now',
     });
-    expect(tables.get('broadcast')?.find((row) => row.id === 'broadcast_beside')?.body).toEqual({
+    expect(tables.get('domainEvent')?.find((row) => row.id === 'evt_beside')?.payload).toEqual({
       note: 'ref 999 call [redacted] thanks',
     });
-    expect(tables.get('broadcast')?.find((row) => row.id === 'broadcast_longer')?.body).toEqual({
+    expect(tables.get('domainEvent')?.find((row) => row.id === 'evt_longer')?.payload).toEqual({
       note: '+15551212999',
     });
   });
@@ -1601,10 +1502,8 @@ function otherParticipantSelector(spec: CoverageModel): string | null {
 
 /** Context keys a shared payload may keep. Names are not in this set. */
 function sharedContextKey(key: string): boolean {
-  if (key === 'type' || key === 'action' || key === 'kind' || key === 'status' || key === 'channel') {
-    return true;
-  }
-  if (key === 'actorType' || key === 'entityType' || key === 'timestamp' || key === 'date') return true;
+  if (key === 'type' || key === 'action' || key === 'entityType' || key === 'actorType') return true;
+  if (key === 'timestamp' || key === 'date') return true;
   return /At$/.test(key) || /Date$/.test(key);
 }
 
@@ -1637,6 +1536,7 @@ describe('coverage catalog shared-container selectors', () => {
         sharedContainerOnlySelector({
           delegate: 'example',
           model: 'Example',
+          ownership: 'owned',
           id: [[field, 'case']],
           redact: {},
           exportFields: ['id'],
@@ -1648,6 +1548,7 @@ describe('coverage catalog shared-container selectors', () => {
       sharedContainerOnlySelector({
         delegate: 'example',
         model: 'Example',
+        ownership: 'owned',
         id: [['supportCaseId', 'case']],
         redact: {},
         exportFields: ['id'],
@@ -1657,6 +1558,7 @@ describe('coverage catalog shared-container selectors', () => {
       sharedContainerOnlySelector({
         delegate: 'supportCaseNote',
         model: 'SupportCaseNote',
+        ownership: 'owned',
         email: ['fromEmail'],
         id: [['authorClerkId', 'clerk']],
         redact: {},
@@ -1674,6 +1576,7 @@ describe('coverage catalog shared-container selectors', () => {
       otherParticipantSelector({
         delegate: 'attendeeMessage',
         model: 'AttendeeMessage',
+        ownership: 'owned',
         id: [['toRegistrationId', 'registration']],
         redact: { body: 'text' },
         exportFields: ['id'],
@@ -1683,6 +1586,7 @@ describe('coverage catalog shared-container selectors', () => {
       otherParticipantSelector({
         delegate: 'attendeeMessage',
         model: 'AttendeeMessage',
+        ownership: 'owned',
         id: [['toRegistrationId', 'registration']],
         redact: {},
         exportFields: ['id'],
@@ -1692,6 +1596,7 @@ describe('coverage catalog shared-container selectors', () => {
       otherParticipantSelector({
         delegate: 'supportCaseMessage',
         model: 'SupportCaseMessage',
+        ownership: 'owned',
         emailList: ['toEmails'],
         redact: {},
         exportFields: ['id'],
@@ -1701,19 +1606,253 @@ describe('coverage catalog shared-container selectors', () => {
       otherParticipantSelector({
         delegate: 'attendeeMessage',
         model: 'AttendeeMessage',
+        ownership: 'owned',
         id: [['fromRegistrationId', 'registration']],
         redact: {},
         exportFields: ['id'],
       }),
     ).toBeNull();
-    const attendee = COVERAGE_MODELS.find((spec) => spec.model === 'AttendeeMessage');
-    expect(attendee?.id).toEqual([
-      ['fromRegistrationId', 'registration'],
-      ['toRegistrationId', 'registration'],
-    ]);
-    expect(attendee?.redact.body).toBeUndefined();
+    expect(COVERAGE_MODELS.some((spec) => spec.model === 'AttendeeMessage')).toBe(false);
     for (const spec of COVERAGE_MODELS) {
       expect(otherParticipantSelector(spec), spec.model).toBeNull();
     }
+  });
+});
+
+const SUBJECT_IDENTIFIER_FIELDS = new Set(['clerkUserId', 'authorClerkId']);
+
+function relationScalars(schema: string): Set<string> {
+  const names = new Set<string>();
+  for (const match of schema.matchAll(/fields:\s*\[([^\]]+)\]/g)) {
+    for (const part of match[1]!.split(',')) {
+      const name = part.trim().replace(/['"]/g, '');
+      if (name.length > 0) names.add(name);
+    }
+  }
+  return names;
+}
+
+/** A non-clerk id selector is a foreign key. Clerk ids are the subject's own identifier. */
+function foreignKeyProblem(spec: CoverageModel, relations: ReadonlySet<string>): string | null {
+  if (spec.ownership !== 'owned') return `${spec.model} is not marked owned`;
+  for (const [field, anchor] of spec.id ?? []) {
+    const foreignKey =
+      anchor !== 'clerk' || (relations.has(field) && !SUBJECT_IDENTIFIER_FIELDS.has(field));
+    if (!foreignKey) continue;
+    const why = spec.ownershipJustification ?? '';
+    if (!why.includes(field)) {
+      return `${spec.model} selects ${field} without naming it in the ownership justification`;
+    }
+    if (!/subject/i.test(why)) return `${spec.model} justification does not name the subject`;
+    if (why.length <= 40) return `${spec.model} justification is too short`;
+    if (/todo|later|out-of-scope|tbd|fixme/i.test(why)) return `${spec.model} justification is a placeholder`;
+  }
+  return null;
+}
+
+describe('coverage catalog ownership', () => {
+  const schemaPath = resolve(dirname(fileURLToPath(import.meta.url)), '../../prisma/schema.prisma');
+  const relations = relationScalars(readFileSync(schemaPath, 'utf8'));
+
+  it('fails when a foreign-key selector has no owned justification', () => {
+    expect(relations.has('registrationId')).toBe(true);
+    const bare: CoverageModel = {
+      delegate: 'example',
+      model: 'Example',
+      ownership: 'owned',
+      id: [['registrationId', 'registration']],
+      redact: {},
+      exportFields: ['id'],
+    };
+    expect(foreignKeyProblem(bare, relations)).toMatch(/registrationId/);
+    expect(
+      foreignKeyProblem(
+        {
+          ...bare,
+          ownershipJustification:
+            "registrationId is the subject's own Registration; the row is that person's record and names no other person.",
+        },
+        relations,
+      ),
+    ).toBeNull();
+  });
+
+  it('requires an owned justification for every foreign-key selector', () => {
+    for (const spec of COVERAGE_MODELS) {
+      expect(spec.ownership, spec.model).toBe('owned');
+      expect(foreignKeyProblem(spec, relations), spec.model).toBeNull();
+    }
+  });
+
+  it('lists every linked model on the coverage exemption list', () => {
+    const linked = Object.entries(PII_EXEMPTIONS)
+      .filter(([, reason]) => reason.includes('linked/multi-person row — #421'))
+      .map(([name]) => name)
+      .sort();
+    expect([...REMOVED_LINKED_MODELS].sort()).toEqual(linked);
+    for (const name of REMOVED_LINKED_MODELS) {
+      const reason = PII_EXEMPTIONS[name] ?? '';
+      expect(reason, name).toContain('linked/multi-person row — #421');
+      expect(reason.length, name).toBeGreaterThanOrEqual(40);
+      expect(COVERAGE_MODELS.some((spec) => spec.model === name), name).toBe(false);
+      expect((ERASE_MODELS as readonly string[]).includes(name), name).toBe(false);
+    }
+  });
+});
+
+describe('linked multi-person rows are not erased or exported', () => {
+  it("Ada's erasure leaves the CrmContactCollision incoming person unchanged", async () => {
+    const collision = {
+      id: 'col_ada',
+      contactId: ANCHOR.contact!,
+      incomingEmail: GRACE,
+      incomingFirstName: 'Grace',
+      incomingLastName: 'Hopper',
+      incomingPhone: '+15559998888',
+      incomingCompanyName: 'Navy Ships',
+      incomingTags: ['admiral'],
+    };
+    const { db, tables } = dbFor({
+      crmContact: [
+        {
+          id: ANCHOR.contact!,
+          email: ADA,
+          firstName: 'Ada',
+          lastName: 'Lovelace',
+          phone: null,
+          tags: [],
+          roleHints: [],
+        },
+      ],
+      crmContactCollision: [collision],
+    });
+    attachLinked(db, tables, 'crmContactCollision', [collision]);
+    const before = JSON.stringify(tables.get('crmContactCollision'));
+    const exported = await exportSubjectCoverage(db, CTX);
+    expect(COVERAGE_MODELS.some((spec) => spec.model === 'CrmContactCollision')).toBe(false);
+    expect(exported.CrmContactCollision).toBeUndefined();
+    const blob = JSON.stringify(exported);
+    expect(blob).not.toContain(GRACE);
+    expect(blob).not.toContain('Navy Ships');
+    expect(blob).not.toContain('admiral');
+    expect(blob).not.toContain('+15559998888');
+    await eraseSubjectCoverage(db, CTX);
+    expect(JSON.stringify(tables.get('crmContactCollision'))).toBe(before);
+    expect(tables.get('crmContactCollision')?.[0]).toMatchObject({
+      incomingEmail: GRACE,
+      incomingFirstName: 'Grace',
+      incomingLastName: 'Hopper',
+      incomingPhone: '+15559998888',
+      incomingCompanyName: 'Navy Ships',
+      incomingTags: ['admiral'],
+    });
+  });
+
+  it("Ada's erasure leaves other reviewers' CFP notes and author names unchanged", async () => {
+    const note = {
+      id: 'cfp_note_grace',
+      submissionId: ANCHOR.cfp!,
+      authorClerkId: 'clerk_grace',
+      authorName: 'Grace Hopper',
+      body: 'Grace review note',
+    };
+    const { db, tables } = dbFor({ cfpSubmissionNote: [note] });
+    attachLinked(db, tables, 'cfpSubmissionNote', [note]);
+    const before = JSON.stringify(tables.get('cfpSubmissionNote'));
+    const exported = await exportSubjectCoverage(db, CTX);
+    expect(COVERAGE_MODELS.some((spec) => spec.model === 'CfpSubmissionNote')).toBe(false);
+    expect(exported.CfpSubmissionNote).toBeUndefined();
+    expect(JSON.stringify(exported)).not.toContain('Grace Hopper');
+    expect(JSON.stringify(exported)).not.toContain('Grace review note');
+    await eraseSubjectCoverage(db, CTX);
+    expect(JSON.stringify(tables.get('cfpSubmissionNote'))).toBe(before);
+    expect(tables.get('cfpSubmissionNote')?.[0]).toMatchObject({
+      authorName: 'Grace Hopper',
+      authorClerkId: 'clerk_grace',
+      body: 'Grace review note',
+    });
+  });
+
+  it("Ada's export of a multi-person AuditLog payload drops the other person's leaves", async () => {
+    const otherNumber = 424242;
+    const diff = {
+      type: 'registration.updated',
+      email: ADA,
+      otherEmail: GRACE,
+      otherName: 'Grace Hopper',
+      guestCount: otherNumber,
+      otherVip: true,
+      otherNote: null,
+      createdAt: '2026-04-04T00:00:00.000Z',
+    };
+    const payload = {
+      type: 'registration.updated',
+      email: ADA,
+      guestEmail: GRACE,
+      guestName: 'Grace Hopper',
+      guestCount: otherNumber,
+      guestVip: true,
+      guestNote: null,
+      createdAt: '2026-04-04T00:00:00.000Z',
+    };
+    const { db, tables } = dbFor({
+      auditLog: [
+        {
+          id: 'audit_multi',
+          actorType: 'HUMAN',
+          actorId: 'staff_other',
+          action: 'registration.updated',
+          entityType: 'Registration',
+          createdAt: '2026-02-02T00:00:00.000Z',
+          diff,
+        },
+      ],
+      domainEvent: [
+        {
+          id: 'evt_multi',
+          name: 'registration.updated',
+          actorType: 'HUMAN',
+          actorId: 'staff_other',
+          createdAt: '2026-02-03T00:00:00.000Z',
+          payload,
+        },
+      ],
+    });
+    const exported = await exportSubjectCoverage(db, CTX);
+    expect(exported.AuditLog?.[0]?.diff).toEqual({
+      type: 'registration.updated',
+      email: ADA,
+      otherEmail: OTHER_PERSON,
+      otherName: OTHER_PERSON,
+      guestCount: OTHER_PERSON,
+      otherVip: OTHER_PERSON,
+      otherNote: OTHER_PERSON,
+      createdAt: '2026-04-04T00:00:00.000Z',
+    });
+    const auditBlob = JSON.stringify(exported.AuditLog);
+    expect(auditBlob).toContain(ADA);
+    expect(auditBlob).not.toContain(GRACE);
+    expect(auditBlob).not.toContain('Grace Hopper');
+    expect(auditBlob).not.toContain(String(otherNumber));
+    expect(auditBlob).not.toContain('true');
+    expect(exported.DomainEvent?.[0]?.payload).toEqual({
+      type: 'registration.updated',
+      email: ADA,
+      guestEmail: OTHER_PERSON,
+      guestName: OTHER_PERSON,
+      guestCount: OTHER_PERSON,
+      guestVip: OTHER_PERSON,
+      guestNote: OTHER_PERSON,
+      createdAt: '2026-04-04T00:00:00.000Z',
+    });
+    await eraseSubjectCoverage(db, CTX);
+    expect(tables.get('auditLog')?.[0]?.diff).toEqual({
+      ...diff,
+      email: anonymizeEmail(ADA),
+    });
+    expect(tables.get('domainEvent')?.[0]?.payload).toEqual({
+      ...payload,
+      email: anonymizeEmail(ADA),
+    });
   });
 });

@@ -16,31 +16,27 @@ export type { CoverageModel };
 
 type IdRef = ReadonlyArray<readonly [string, AnchorName, string?, string?]>;
 
-/** CRM notes, tasks, and activity. Kind stays in the predicate so ids from different tables cannot collide. */
-const CRM_SUBJECT = [
-  ['subjectId', 'registration', 'subjectKind', 'REGISTRATION'],
-  ['subjectId', 'volunteer', 'subjectKind', 'VOLUNTEER'],
-  ['subjectId', 'cfp', 'subjectKind', 'SPEAKER'],
-  ['subjectId', 'contact', 'subjectKind', 'PARTNER'],
-] as const satisfies IdRef;
-
 function model(
   delegate: string,
   schemaModel: string,
   redact: Readonly<Record<string, RedactOp>>,
   email?: readonly string[],
   id?: IdRef,
-  extra?: { emailList?: readonly string[]; scan?: boolean },
+  extra?: { emailList?: readonly string[]; scan?: boolean; ownershipJustification?: string },
 ): CoverageModel {
   const exportJustification = EXPORT_JUSTIFICATION[schemaModel];
   return {
     delegate,
     model: schemaModel,
+    ownership: 'owned',
     ...(email ? { email } : {}),
     ...(id ? { id } : {}),
     ...(extra?.emailList ? { emailList: extra.emailList } : {}),
     ...(extra?.scan ? { scan: true } : {}),
     ...(extra?.scan || SHARED_EXPORT_MODELS.has(schemaModel) ? { shared: true } : {}),
+    ...(extra?.ownershipJustification
+      ? { ownershipJustification: extra.ownershipJustification }
+      : {}),
     redact,
     exportFields: EXPORT_ALLOWLIST[schemaModel] ?? [],
     ...(exportJustification ? { exportJustification } : {}),
@@ -102,31 +98,14 @@ export const COVERAGE_MODELS: readonly CoverageModel[] = [
     },
     ['contactEmail'],
   ),
-  model(
-    'promoterReport',
-    'PromoterReport',
-    { promoterName: 'name', promoterEmail: 'alias', reportData: 'json' },
-    ['promoterEmail'],
-  ),
   model('supportChat', 'SupportChat', { visitorEmail: 'alias', visitorName: 'name' }, ['visitorEmail']),
-  model(
-    'supportMessage',
-    'SupportMessage',
-    { content: 'text' },
-    undefined,
-    [['chatId', 'chat']],
-  ),
   model('newsletterSubscriber', 'NewsletterSubscriber', { email: 'alias' }, ['email']),
   model(
     'broadcastRecipient',
     'BroadcastRecipient',
     { name: 'name', email: 'alias', phone: 'null' },
     ['email'],
-    [['registrationId', 'registration']],
   ),
-  model('broadcast', 'Broadcast', { audience: 'json', body: 'json', smsBody: 'json' }, undefined, undefined, {
-    scan: true,
-  }),
   model(
     'volunteerSignup',
     'VolunteerSignup',
@@ -138,14 +117,12 @@ export const COVERAGE_MODELS: readonly CoverageModel[] = [
     'SessionSignup',
     { name: 'name', email: 'alias', clerkUserId: 'null' },
     ['email'],
-    [['registrationId', 'registration']],
   ),
   model(
     'sponsorCompTicket',
     'SponsorCompTicket',
     { claimedByEmail: 'alias' },
     ['claimedByEmail'],
-    [['claimedByRegistrationId', 'registration']],
   ),
   model(
     'cfpReviewer',
@@ -232,6 +209,9 @@ export const COVERAGE_MODELS: readonly CoverageModel[] = [
     },
     undefined,
     [['contactId', 'contact']],
+    {
+      ownershipJustification: 'contactId is the subject\'s own CrmContact; the enrichment row is that person\'s provider profile and names no other person.',
+    },
   ),
   model(
     'crmContactLink',
@@ -239,40 +219,15 @@ export const COVERAGE_MODELS: readonly CoverageModel[] = [
     {},
     undefined,
     [['contactId', 'contact']],
-  ),
-  model(
-    'crmContactCollision',
-    'CrmContactCollision',
     {
-      incomingEmail: 'alias',
-      incomingFirstName: 'name',
-      incomingLastName: 'name',
-      incomingPhone: 'null',
-      incomingCompanyName: 'null',
-      incomingJobTitle: 'null',
-      incomingTags: 'empty',
-      incomingRoleHints: 'empty',
-      existingFirstName: 'name',
-      existingLastName: 'name',
+      ownershipJustification: 'contactId is the subject\'s own CrmContact; the link row is that person\'s role join and names no other person.',
     },
-    ['incomingEmail'],
-    [['contactId', 'contact']],
-  ),
-  model('crmNote', 'CrmNote', { body: 'text' }, undefined, CRM_SUBJECT),
-  model('crmTask', 'CrmTask', { title: 'text' }, undefined, CRM_SUBJECT),
-  model(
-    'crmActivity',
-    'CrmActivity',
-    { summary: 'text', payload: 'json' },
-    undefined,
-    CRM_SUBJECT,
   ),
   model(
     'pushSubscription',
     'PushSubscription',
     { email: 'alias', clerkUserId: 'null', userAgent: 'null', endpoint: 'token', p256dh: 'text', auth: 'text' },
     ['email'],
-    [['registrationId', 'registration']],
   ),
   model('eventMember', 'EventMember', { email: 'alias', userId: 'null' }, ['email']),
   model('ceProgramRole', 'CeProgramRole', { email: 'alias', name: 'name', clerkUserId: 'null' }, [
@@ -289,42 +244,12 @@ export const COVERAGE_MODELS: readonly CoverageModel[] = [
     },
     ['fromEmail'],
   ),
-  // Author email only. caseId or toEmails would select a message someone else wrote (#421).
-  model(
-    'supportCaseMessage',
-    'SupportCaseMessage',
-    {
-      fromEmail: 'alias',
-      toEmails: 'emails',
-      subject: 'text',
-      bodyText: 'text',
-      bodyHtmlSanitized: 'text',
-      attachmentsJson: 'json',
-    },
-    ['fromEmail'],
-  ),
   // Own email only. caseId would select every person on the subject's case (#421).
   model(
     'supportCaseParticipant',
     'SupportCaseParticipant',
     { email: 'alias', name: 'name' },
     ['email'],
-  ),
-  // Author clerk id only. caseId would select every note on the subject's case (#421).
-  model(
-    'supportCaseNote',
-    'SupportCaseNote',
-    { bodyMarkdown: 'text' },
-    undefined,
-    [['authorClerkId', 'clerk']],
-  ),
-  // Shared inbound. Alias only the subject's mailbox. The subject line and
-  // raw payload stay, so the other party does not lose that content.
-  model(
-    'unroutedInboundEmail',
-    'UnroutedInboundEmail',
-    { fromEmail: 'alias', toEmail: 'alias' },
-    ['fromEmail', 'toEmail'],
   ),
   model(
     'mediaRegistration',
@@ -342,7 +267,6 @@ export const COVERAGE_MODELS: readonly CoverageModel[] = [
       accessToken: 'token',
     },
     ['email'],
-    [['registrationId', 'registration']],
   ),
   model(
     'mediaPartnerApplication',
@@ -375,13 +299,6 @@ export const COVERAGE_MODELS: readonly CoverageModel[] = [
     ['matchValue'],
   ),
   model(
-    'cfpSubmissionNote',
-    'CfpSubmissionNote',
-    { authorName: 'name', body: 'text' },
-    undefined,
-    [['submissionId', 'cfp']],
-  ),
-  model(
     'directoryProfile',
     'DirectoryProfile',
     {
@@ -395,6 +312,9 @@ export const COVERAGE_MODELS: readonly CoverageModel[] = [
     },
     undefined,
     [['registrationId', 'registration']],
+    {
+      ownershipJustification: 'registrationId is the subject\'s own Registration; DirectoryProfile is that person\'s directory row.',
+    },
   ),
   model(
     'directoryConnectToken',
@@ -402,18 +322,9 @@ export const COVERAGE_MODELS: readonly CoverageModel[] = [
     { token: 'token', active: 'off' },
     undefined,
     [['registrationId', 'registration']],
-  ),
-  // One shared row. Erasure does not clear the body. Both registration ids
-  // select the row. Those ids are required foreign keys and are not rewritten.
-  model(
-    'attendeeMessage',
-    'AttendeeMessage',
-    {},
-    undefined,
-    [
-      ['fromRegistrationId', 'registration'],
-      ['toRegistrationId', 'registration'],
-    ],
+    {
+      ownershipJustification: 'registrationId is the subject\'s own Registration; the connect token belongs to that person.',
+    },
   ),
   model(
     'userProfile',
@@ -444,6 +355,9 @@ export const COVERAGE_MODELS: readonly CoverageModel[] = [
     },
     undefined,
     [['registrationId', 'registration']],
+    {
+      ownershipJustification: 'registrationId is the subject\'s own Registration; this profile is that person\'s CE record.',
+    },
   ),
   model(
     'termsAcceptance',
@@ -451,6 +365,9 @@ export const COVERAGE_MODELS: readonly CoverageModel[] = [
     { ip: 'null', userAgent: 'null' },
     undefined,
     [['registrationId', 'registration']],
+    {
+      ownershipJustification: 'registrationId is the subject\'s own Registration; the acceptance is that person\'s terms record.',
+    },
   ),
   model(
     'sessionReview',
@@ -461,6 +378,9 @@ export const COVERAGE_MODELS: readonly CoverageModel[] = [
       ['registrationId', 'registration'],
       ['clerkUserId', 'clerk'],
     ],
+    {
+      ownershipJustification: 'registrationId is the subject\'s own Registration; the review is that person\'s session review.',
+    },
   ),
   model(
     'eventReview',
@@ -471,6 +391,9 @@ export const COVERAGE_MODELS: readonly CoverageModel[] = [
       ['registrationId', 'registration'],
       ['clerkUserId', 'clerk'],
     ],
+    {
+      ownershipJustification: 'registrationId is the subject\'s own Registration; the review is that person\'s event review.',
+    },
   ),
   model(
     'domainEvent',
@@ -489,3 +412,27 @@ export const COVERAGE_MODELS: readonly CoverageModel[] = [
     { scan: true },
   ),
 ];
+
+/**
+ * Rows removed from erase and export. A linked row is reached through another
+ * record or holds more than one person. Exemption reasons are in PII_EXEMPTIONS
+ * and must contain "linked/multi-person row — #421".
+ */
+export const REMOVED_LINKED_MODELS = [
+  'AttendeeMessage',
+  'Broadcast',
+  'CfpReviewRecusal',
+  'CfpScore',
+  'CfpSubmissionNote',
+  'CrmActivity',
+  'CrmContactCollision',
+  'CrmNote',
+  'CrmTask',
+  'GroupSeat',
+  'PromoterReport',
+  'Referral',
+  'SupportCaseMessage',
+  'SupportCaseNote',
+  'SupportMessage',
+  'UnroutedInboundEmail',
+] as const;

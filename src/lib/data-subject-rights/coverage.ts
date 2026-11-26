@@ -215,7 +215,18 @@ function rowMatches(spec: CoverageModel, row: Row, bag: Bag): boolean {
     }
   }
   if (valueMentionsSubject(scanned, bag.emails, bag.phones, ids)) return true;
-  return typeof row.actorId === 'string' && bag.clerk.has(row.actorId);
+  return actorIsSubject(row.actorId, bag);
+}
+
+/** Audit and domain rows stay covered when the actor is the subject by an exact identifier. */
+function actorIsSubject(actorId: unknown, bag: Bag): boolean {
+  if (typeof actorId !== 'string' || actorId.length === 0) return false;
+  if (bag.clerk.has(actorId)) return true;
+  if (emailValueMatches(actorId, bag.emails)) return true;
+  for (const anchor of ANCHORS) {
+    if (bag[anchor].has(actorId)) return true;
+  }
+  return false;
 }
 
 async function readAll(

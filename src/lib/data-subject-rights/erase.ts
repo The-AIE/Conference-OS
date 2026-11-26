@@ -96,7 +96,7 @@ export async function eraseDataSubject(
         let scholarshipApplicationsUpdated = 0;
         let virtualRegistrationsUpdated = 0;
         let ticketOrdersUpdated = 0;
-        let groupSeatsUpdated = 0;
+        const groupSeatsUpdated = 0;
         let cfpSubmissionsUpdated = 0;
         let speakerCommsUpdated = 0;
         let volunteerProfilesUpdated = 0;
@@ -226,28 +226,7 @@ export async function eraseDataSubject(
             }))
           );
 
-          const seats = await tx.groupSeat.findMany({
-            where: {
-              OR: [
-                ...emails.map((email) => ({
-                  inviteEmail: { equals: email, mode: 'insensitive' as const },
-                })),
-                ...(registrations.length
-                  ? [{ registrationId: { in: registrations.map((r) => r.id) } }]
-                  : []),
-              ],
-            },
-          });
-          const liveSeats = seats.filter(
-            (seat) =>
-              seat.inviteEmail != null && !isAnonymizedEmail(seat.inviteEmail)
-          );
-          groupSeatsUpdated += await writeErasureGroups(
-            (args) => tx.groupSeat.updateMany(args),
-            groupByErasurePayload(liveSeats, (seat) => ({
-              inviteEmail: anonymizeEmail(seat.inviteEmail as string),
-            }))
-          );
+          // GroupSeat is a linked/multi-person row (#421). Erasure does not touch it.
 
           const cfps = await tx.cfpSubmission.findMany({
             where: {
