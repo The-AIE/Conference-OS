@@ -107,7 +107,7 @@ export default async function SponsorshipDetailPage({
   const myBooth = activeBoothFor(es.booths) ?? null;
   // Ensure checklist status rows exist for tier ∪ add-on-granted union (#285).
   const { benefits: effectiveBenefits, statuses: effectiveStatuses } =
-    await getEffectiveBenefitsForEventSponsor(es.id);
+    await getEffectiveBenefitsForEventSponsor(es.event.id, es.id);
 
   // Private passes inventory — scoped to this eventSponsor only. Never passed
   // to the public booth page.
