@@ -26,6 +26,7 @@ import {
   readdirSync,
   readFileSync,
   rmSync,
+  symlinkSync,
   writeFileSync,
 } from "node:fs";
 import { tmpdir } from "node:os";
@@ -816,8 +817,8 @@ export function assertCowTrustBoundary(doc) {
   );
   assert.match(
     createRun,
-    /grep -q '\^database_url=' "\$\{GITHUB_OUTPUT\}"/,
-    "create must refuse an early database_url publication"
+    /if \[ -s "\$\{GITHUB_OUTPUT:-\}" \]; then/,
+    "create must refuse any job output before initialization and capture"
   );
   const createFn = createRehearsalChild.toString();
   const attestAt = createFn.indexOf("attestRehearsalChildBeforeRoleRotation");
@@ -2316,7 +2317,9 @@ export function assertKeyFreeInitAndLatePublish(doc) {
     steps.findIndex((step) => stepNameOf(step) === name);
   const createIndex = indexNamed(CREATE_STEP_NAME);
   const npmIndex = steps.findIndex((step) =>
-    /npm ci --ignore-scripts/.test(stepRun(step))
+    stripShellComments(stepRun(step))
+      .split("\n")
+      .some((line) => line.trim() === "npm ci --ignore-scripts")
   );
   const initIndex = indexNamed(INIT_STEP_NAME);
   const captureIndex = indexNamed(CAPTURE_PRE_APPLY_STEP_NAME);
@@ -2405,8 +2408,8 @@ export function assertKeyFreeInitAndLatePublish(doc) {
   );
   assert.match(
     createRun,
-    /grep -q '\^database_url=' "\$\{GITHUB_OUTPUT\}"/,
-    "create must refuse an early database_url publication"
+    /if \[ -s "\$\{GITHUB_OUTPUT:-\}" \]; then/,
+    "create must refuse any job output before initialization and capture"
   );
 
   const requireIndex = indexNamed(REQUIRE_DATABASE_URL_STEP_NAME);
@@ -4459,6 +4462,18 @@ const keyFreeInitMutations = [
     },
   },
   {
+    name: "mutation: a comment that mentions npm ci --ignore-scripts plus a bare npm ci fails only keyFreeInitAndLatePublish (YAML still valid)",
+    apply(doc) {
+      const npmCi = jobSteps(doc, "provision").find((step) =>
+        stripShellComments(stepRun(step))
+          .split("\n")
+          .some((line) => line.trim() === "npm ci --ignore-scripts")
+      );
+      assert.ok(npmCi && typeof npmCi === "object", "fixture must include provision npm ci");
+      /** @type {{ run: string }} */ (npmCi).run = "# npm ci --ignore-scripts\nnpm ci";
+    },
+  },
+  {
     name: "mutation: publishing before capture fails only keyFreeInitAndLatePublish (YAML still valid)",
     apply(doc) {
       const steps = jobSteps(doc, "provision");
@@ -4565,17 +4580,36 @@ const FIXTURE_INIT_PARENT = {
 const NODE_RUNTIME_INJECTED_ENV = new Set(["__CF_USER_TEXT_ENCODING"]);
 
 /**
+ * Shebang interpreters are split on the first space, so a node path such as
+ * `/opt/Node Tools/bin/node` cannot be the shebang itself. `/bin/sh` execs
+ * the quoted absolute path and a separate observer script. The shell sets
+ * PWD; unset it so the closed initializer environment does not gain a name.
+ * @param {string} dir
+ * @param {string} nodePath
+ */
+function writeEnvObserverShim(dir, nodePath) {
+  const observer = join(dir, "observer.mjs");
+  writeFileSync(
+    observer,
+    'process.stdout.write(Object.entries(process.env).map(([key, value]) => key + "=" + value).sort().join("\\n") + "\\n");\n'
+  );
+  const shim = join(dir, "node");
+  const quote = (value) => `'${String(value).replace(/'/g, `'\\''`)}'`;
+  writeFileSync(
+    shim,
+    `#!/bin/sh\nunset PWD\nexec ${quote(nodePath)} ${quote(observer)} "$@"\n`
+  );
+  chmodSync(shim, 0o755);
+  return shim;
+}
+
+/**
  * @param {string} run
  * @param {Record<string, string>} parent
  */
 function spawnObservedNode(run, parent) {
   const dir = mkdtempSync(join(tmpdir(), "rehearsal-init-closed-env-"));
-  const shim = join(dir, "node");
-  writeFileSync(
-    shim,
-    `#!${process.execPath}\nprocess.stdout.write(Object.entries(process.env).map(([key, value]) => key + "=" + value).sort().join("\\n") + "\\n");\n`
-  );
-  chmodSync(shim, 0o755);
+  const shim = writeEnvObserverShim(dir, process.execPath);
   const path = `${dir}:/usr/bin:/bin`;
   try {
     const result = spawnSync("/bin/bash", ["-c", run], {
@@ -4606,6 +4640,94 @@ function childEnvMap(stdout) {
   }
   return map;
 }
+
+test("env observer shim runs when the node path contains a space", () => {
+  const dir = mkdtempSync(join(tmpdir(), "rehearsal-node-space-"));
+  try {
+    const spaced = join(dir, "Node Tools");
+    mkdirSync(spaced);
+    const nodePath = join(spaced, "node");
+    symlinkSync(process.execPath, nodePath);
+    const shim = writeEnvObserverShim(dir, nodePath);
+    const result = spawnSync(shim, [], {
+      encoding: "utf8",
+      env: { PATH: "/usr/bin:/bin", MARKER: "space-ok" },
+      timeout: 5000,
+    });
+    assert.equal(result.status, 0, result.stderr);
+    assert.match(result.stdout, /^MARKER=space-ok$/m);
+  } finally {
+    rmSync(dir, { recursive: true, force: true });
+  }
+});
+
+/**
+ * The create step's GITHUB_OUTPUT refusal, taken from the workflow itself.
+ * @param {string} run
+ */
+function createOutputGuard(run) {
+  const lines = stripShellComments(run).split("\n");
+  const start = lines.findIndex((line) => /if \[ .*GITHUB_OUTPUT/.test(line));
+  assert.ok(start >= 0, "create step must guard GITHUB_OUTPUT");
+  const end = lines.findIndex(
+    (line, index) => index > start && line.trim() === "fi"
+  );
+  assert.ok(end > start, "create GITHUB_OUTPUT guard must close");
+  return lines.slice(start, end + 1).join("\n");
+}
+
+/**
+ * @param {string} guard
+ * @param {string | undefined} outputText undefined means GITHUB_OUTPUT is unset
+ */
+function runCreateOutputGuard(guard, outputText) {
+  const dir = mkdtempSync(join(tmpdir(), "rehearsal-create-output-"));
+  try {
+    const env = { ...process.env };
+    if (outputText === undefined) {
+      delete env.GITHUB_OUTPUT;
+    } else {
+      const file = join(dir, "output");
+      writeFileSync(file, outputText);
+      env.GITHUB_OUTPUT = file;
+    }
+    return spawnSync("/bin/bash", ["-c", `set -euo pipefail\n${guard}\n`], {
+      env,
+      encoding: "utf8",
+    });
+  } finally {
+    rmSync(dir, { recursive: true, force: true });
+  }
+}
+
+test("create step refuses any nonempty GITHUB_OUTPUT, including a heredoc database_url", () => {
+  const create = jobSteps(realCow, "provision").find(
+    (step) => stepNameOf(step) === CREATE_STEP_NAME
+  );
+  assert.ok(create, "missing create step");
+  const guard = createOutputGuard(stepRun(create));
+  const heredoc = runCreateOutputGuard(
+    guard,
+    "database_url<<EOF\npostgresql://example.invalid/db\nEOF\n"
+  );
+  assert.notEqual(
+    heredoc.status,
+    0,
+    "heredoc database_url must not pass the create guard"
+  );
+  const plain = runCreateOutputGuard(guard, "database_url=abc\n");
+  assert.notEqual(plain.status, 0, "database_url= must not pass the create guard");
+  const other = runCreateOutputGuard(guard, "branch_id=br-123\n");
+  assert.notEqual(
+    other.status,
+    0,
+    "an unrelated job output must not pass the create guard"
+  );
+  const empty = runCreateOutputGuard(guard, "");
+  assert.equal(empty.status, 0, empty.stderr);
+  const missing = runCreateOutputGuard(guard, undefined);
+  assert.equal(missing.status, 0, missing.stderr);
+});
 
 test("actual initializer shell is a closed environment; inherited launch passes PLANTED_UNRELATED_SECRET", () => {
   assertKeyFreeInitAndLatePublish(realCow);
