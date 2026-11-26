@@ -23,6 +23,7 @@
  */
 
 import { execFileSync, spawnSync } from "node:child_process";
+import { load as loadYaml } from "js-yaml";
 import { createHash } from "node:crypto";
 import { copyFileSync, existsSync, mkdirSync, mkdtempSync, readFileSync, readdirSync, rmSync, statSync, writeFileSync } from "node:fs";
 import { tmpdir } from "node:os";
@@ -1446,14 +1447,24 @@ test("trusted map is read from the git object and refuses a drifted checkout bef
   drifted.installs["conference-os-ata"].neon.production.endpointFingerprint = FINGERPRINT;
   drifted.defaultDatabaseName = "postgres";
   assert.throws(() => assertSealedInstallMap(drifted, "conference-os-ata"), /trusted install map does not match the sealed target/);
-  const worktree = join(repo.dir, "config", "install-database-map.json");
+  const privateRepo = makeRepo(sourceHead);
+  repos.push(privateRepo);
+  const worktree = join(privateRepo.dir, "config", "install-database-map.json");
   const original = readFileSync(worktree, "utf8");
   writeFileSync(worktree, "{\"defaultDatabaseName\":\"tampered\"}\n");
   try {
-    assert.equal(readTrustedInstallMap(repo.dir, "conference-os-ata").projectId, PROJECT_ID);
+    assert.equal(readTrustedInstallMap(privateRepo.dir, "conference-os-ata").projectId, PROJECT_ID);
+    assert.throws(
+      () => assertStrictProducerContext(baseContext({ sha: privateRepo.head, checkoutDir: privateRepo.dir })),
+      /strict context refused: install map/,
+    );
   } finally {
     writeFileSync(worktree, original);
   }
+  assert.equal(
+    assertStrictProducerContext(baseContext({ sha: privateRepo.head, checkoutDir: privateRepo.dir })).checkoutDir,
+    privateRepo.dir,
+  );
   const root = makeRepoWithoutInstallMap();
   repos.push(root);
   const client = recordingClient(successHandlers());
@@ -2746,6 +2757,47 @@ while index + 30 <= len(data):
     index += 1
 open(path, "wb").write(data)
 `, zipPath], { stdio: "pipe" });
+}
+
+function receiptArtifact(attempt, id, zipBytes) {
+  return {
+    id: Number(id),
+    name: `production-rehearsal-receipts-${RUN_ID}-${attempt}`,
+    size_in_bytes: zipBytes.length,
+    expired: false,
+    digest: `sha256:${sha256Hex(zipBytes)}`,
+    workflow_run: {
+      id: Number(RUN_ID),
+      repository_id: Number(METADATA_REPO_ID),
+      head_repository_id: Number(METADATA_REPO_ID),
+      head_branch: "main",
+      head_sha: repo.head,
+    },
+    archive_download_url: METADATA_SIGNED_URL,
+    password: CANARY_PASSWORD,
+  };
+}
+
+function innerAbsenceZip(attempt, childId, extraNames = []) {
+  const body = {
+    kind: "production-rehearsal-receipt",
+    phase: "INNER_ABSENCE",
+    outcome: childId == null ? "unresolved" : "deleted",
+    liveProof: false,
+    repository: POLICY.repository,
+    sha: repo.head,
+    runId: RUN_ID,
+    runAttempt: attempt,
+    childId,
+    deleteStatus: childId == null ? null : 204,
+    readbackStatus: childId == null ? null : 404,
+  };
+  const json = Buffer.from(`${JSON.stringify(body)}\n`, "utf8");
+  const entries = [
+    { name: `inner-absence-${attempt}.json`, b64: json.toString("base64") },
+    ...extraNames.map((name) => ({ name, b64: Buffer.from("{}\n", "utf8").toString("base64") })),
+  ];
+  return { json, zip: writeZip(entries).bytes };
 }
 
 function admissionArtifact(attempt, id, zipBytes) {
@@ -4080,3 +4132,878 @@ test("cleanup-only coverage refuses gaps, empty producers, and unbound artifacts
   }, "artifact provenance is unresolved");
 });
 
+test("unknown id cleanup refuses a renamed or foreign fresh resource and does not delete it", async () => {
+  const renamed = await prepareFixture();
+  const renamedClient = stateClient();
+  renamedClient.seed(
+    childRow(CHILD_ID, "operator-renamed-admitted-child"),
+    childEndpoint(CHILD_ENDPOINT, CHILD_ID),
+  );
+  await assert.rejects(
+    () =>
+      cleanupAdmissions({
+        context: baseContext({ job: "cleanup-ephemeral-rehearsal" }),
+        client: renamedClient,
+        runnerTemp: renamed.runnerTemp,
+        admissions: [{ bytes: renamed.bytes, sha256: renamed.sha256, artifactId: ARTIFACT_ID }],
+      }),
+    /owned child remains unresolved/,
+  );
+  assert.equal(renamedClient.calls.some((call) => call.method === "deleteBranch"), false);
+  assert.equal(renamedClient.calls.some((call) => call.method === "getBranch"), false);
+  assert.equal(existsSync(join(renamed.runnerTemp, "production-rehearsal", "receipts", `outer-absence-${ATTEMPT}.json`)), false);
+  assert.equal((await renamedClient.getBranch(CHILD_ID)).status, 200);
+  assert.equal((await renamedClient.getBranch(CHILD_ID)).body.branch.name, "operator-renamed-admitted-child");
+
+  const known = await prepareFixture();
+  const knownClient = stateClient();
+  knownClient.seed(
+    childRow(CHILD_ID, "operator-renamed-admitted-child"),
+    childEndpoint(CHILD_ENDPOINT, CHILD_ID),
+  );
+  await assert.rejects(
+    () =>
+      cleanupAdmissions({
+        context: baseContext({ job: "cleanup-ephemeral-rehearsal" }),
+        client: knownClient,
+        runnerTemp: known.runnerTemp,
+        admissions: [{
+          bytes: known.bytes,
+          sha256: known.sha256,
+          artifactId: ARTIFACT_ID,
+          createdReceipt: { childId: CHILD_ID },
+        }],
+      }),
+    /cleanup target is not the admitted child/,
+  );
+  assert.equal(knownClient.calls.some((call) => call.method === "deleteBranch"), false);
+  assert.equal(existsSync(join(known.runnerTemp, "production-rehearsal", "receipts", `outer-absence-${ATTEMPT}.json`)), false);
+  assert.equal((await knownClient.getBranch(CHILD_ID)).status, 200);
+
+  const foreignBranch = await prepareFixture();
+  const foreignBranchClient = stateClient();
+  foreignBranchClient.seed(childRow("br-foreign-new0001", "side-notes"), childEndpoint("ep-foreign-new0001", "br-foreign-new0001"));
+  await assert.rejects(
+    () =>
+      cleanupAdmissions({
+        context: baseContext({ job: "cleanup-ephemeral-rehearsal" }),
+        client: foreignBranchClient,
+        runnerTemp: foreignBranch.runnerTemp,
+        admissions: [{ bytes: foreignBranch.bytes, sha256: foreignBranch.sha256, artifactId: ARTIFACT_ID }],
+      }),
+    /owned child remains unresolved/,
+  );
+  assert.equal(foreignBranchClient.calls.some((call) => call.method === "deleteBranch"), false);
+  assert.equal(existsSync(join(foreignBranch.runnerTemp, "production-rehearsal", "receipts", `outer-absence-${ATTEMPT}.json`)), false);
+  assert.equal((await foreignBranchClient.getBranch("br-foreign-new0001")).status, 200);
+
+  const foreignEndpoint = await prepareFixture();
+  const endpointBase = stateClient();
+  const foreignEndpointClient = {
+    ...endpointBase,
+    async listEndpoints(branchId) {
+      const page = await endpointBase.listEndpoints(branchId);
+      if (branchId === PARENT_ID) {
+        page.body.endpoints.push(endpoint({
+          id: "ep-foreign-new0002",
+          host: hostFor("ep-foreign-new0002"),
+          branch_id: PARENT_ID,
+        }));
+      }
+      return page;
+    },
+  };
+  await assert.rejects(
+    () =>
+      cleanupAdmissions({
+        context: baseContext({ job: "cleanup-ephemeral-rehearsal" }),
+        client: foreignEndpointClient,
+        runnerTemp: foreignEndpoint.runnerTemp,
+        admissions: [{ bytes: foreignEndpoint.bytes, sha256: foreignEndpoint.sha256, artifactId: ARTIFACT_ID }],
+      }),
+    /owned child remains unresolved/,
+  );
+  assert.equal(endpointBase.calls.some((call) => call.method === "deleteBranch"), false);
+  assert.equal(existsSync(join(foreignEndpoint.runnerTemp, "production-rehearsal", "receipts", `outer-absence-${ATTEMPT}.json`)), false);
+
+  const absent = await prepareFixture();
+  const absentClient = stateClient();
+  const absentResult = await cleanupAdmissions({
+    context: baseContext({ job: "cleanup-ephemeral-rehearsal" }),
+    client: absentClient,
+    runnerTemp: absent.runnerTemp,
+    admissions: [{ bytes: absent.bytes, sha256: absent.sha256, artifactId: ARTIFACT_ID }],
+  });
+  assert.equal(absentResult.results[0].outcome, "unresolved");
+  assert.equal(absentResult.results[0].phase, "OUTER_ABSENCE");
+  assert.equal(absentResult.results[0].childId, null);
+  assert.equal(absentResult.results[0].deleteStatus, null);
+  assert.equal(absentResult.results[0].readbackStatus, null);
+  assert.equal(absentClient.calls.some((call) => call.method === "deleteBranch"), false);
+  assert.equal(absentClient.calls.some((call) => call.method === "getBranch"), false);
+  const absentReceipt = JSON.parse(readFileSync(join(absent.runnerTemp, "production-rehearsal", "receipts", `outer-absence-${ATTEMPT}.json`), "utf8"));
+  assert.equal(absentReceipt.outcome, "unresolved");
+  assert.equal(absentReceipt.deleteStatus, null);
+  assert.equal(absentReceipt.readbackStatus, null);
+  assertNoCanary(JSON.stringify(absentReceipt));
+});
+
+test("actual fixed-origin DELETE 204 is reconciled by GET 404 and is not proof or a second delete", async () => {
+  const { createFixedOriginClient } = await import("./neon-rehearsal-resources.mjs");
+
+  const gone = await prepareFixture();
+  let transportDeletes = 0;
+  const goneTransport = createFixedOriginClient({
+    apiKey: "fixture-not-real",
+    projectId: PROJECT_ID,
+    fetchImpl: async (url, init) => {
+      assert.equal(init.method, "DELETE");
+      assert.equal(new URL(url).pathname, `/api/v2/projects/${PROJECT_ID}/branches/${CHILD_ID}`);
+      transportDeletes += 1;
+      return { status: 204, text: async () => "" };
+    },
+  });
+  const goneClient = stateClient({
+    onDelete(id, ctx) {
+      return goneTransport.deleteBranch(id).then((response) => {
+        assert.equal(response.status, 204);
+        assert.equal(response.body, null);
+        const index = ctx.branches.findIndex((item) => item.id === id);
+        ctx.branches.splice(index, 1);
+        delete ctx.endpoints[id];
+        return response;
+      });
+    },
+  });
+  goneClient.seed(childRow(CHILD_ID, ownedChildName(RUN_ID, ATTEMPT)), childEndpoint(CHILD_ENDPOINT, CHILD_ID));
+  const goneResult = await cleanupAdmissions({
+    context: baseContext({ job: "cleanup-ephemeral-rehearsal" }),
+    client: goneClient,
+    runnerTemp: gone.runnerTemp,
+    admissions: [{ bytes: gone.bytes, sha256: gone.sha256, artifactId: ARTIFACT_ID, createdReceipt: { childId: CHILD_ID } }],
+  });
+  assert.equal(goneResult.results[0].outcome, "deleted");
+  assert.equal(goneResult.results[0].phase, "OUTER_ABSENCE");
+  assert.equal(goneResult.results[0].deleteStatus, 204);
+  assert.equal(goneResult.results[0].readbackStatus, 404);
+  assert.equal(goneResult.results[0].childId, CHILD_ID);
+  assert.equal(transportDeletes, 1);
+  assert.equal(goneClient.calls.filter((call) => call.method === "deleteBranch").length, 1);
+  assert.equal(goneClient.calls.some((call) => call.method === "awaitBranchAbsence"), false);
+  assert.equal((await goneClient.getBranch(CHILD_ID)).status, 404);
+  const goneReceipt = JSON.parse(readFileSync(join(gone.runnerTemp, "production-rehearsal", "receipts", `outer-absence-${ATTEMPT}.json`), "utf8"));
+  assert.equal(goneReceipt.deleteStatus, 204);
+  assert.equal(goneReceipt.readbackStatus, 404);
+  assert.equal(goneReceipt.deleteStatus === 200, false);
+  assert.equal(goneReceipt.deleteStatus === 404, false);
+  assertNoCanary(JSON.stringify(goneReceipt));
+
+  const still = await prepareFixture();
+  const stillClient = stateClient({
+    onDelete() {
+      return { status: 204, body: {} };
+    },
+  });
+  stillClient.seed(childRow(CHILD_ID, ownedChildName(RUN_ID, ATTEMPT)), childEndpoint(CHILD_ENDPOINT, CHILD_ID));
+  await assert.rejects(
+    () =>
+      cleanupAdmissions({
+        context: baseContext({ job: "cleanup-ephemeral-rehearsal" }),
+        client: stillClient,
+        runnerTemp: still.runnerTemp,
+        admissions: [{ bytes: still.bytes, sha256: still.sha256, artifactId: ARTIFACT_ID, createdReceipt: { childId: CHILD_ID } }],
+      }),
+    /cleanup target readback is unresolved/,
+  );
+  assert.equal(stillClient.calls.filter((call) => call.method === "deleteBranch").length, 1);
+  assert.equal(existsSync(join(still.runnerTemp, "production-rehearsal", "receipts", `outer-absence-${ATTEMPT}.json`)), false);
+  assert.equal((await stillClient.getBranch(CHILD_ID)).status, 200);
+
+  const noReadback = await prepareFixture();
+  const noReadbackClient = stateClient({
+    onDelete(id, ctx) {
+      const index = ctx.branches.findIndex((item) => item.id === id);
+      ctx.branches.splice(index, 1);
+      delete ctx.endpoints[id];
+      return { status: 204, body: {} };
+    },
+    onGet(id, branches) {
+      const row = branches.find((item) => item.id === id);
+      if (row == null) return { status: 409, body: {} };
+      return {
+        status: 200,
+        body: {
+          branch: {
+            id: row.id,
+            project_id: row.project_id,
+            name: row.name,
+            parent_id: row.parent_id ?? PARENT_ID,
+            default: row.default,
+            protected: row.protected,
+          },
+        },
+      };
+    },
+  });
+  noReadbackClient.seed(childRow(CHILD_ID, ownedChildName(RUN_ID, ATTEMPT)), childEndpoint(CHILD_ENDPOINT, CHILD_ID));
+  await assert.rejects(
+    () =>
+      cleanupAdmissions({
+        context: baseContext({ job: "cleanup-ephemeral-rehearsal" }),
+        client: noReadbackClient,
+        runnerTemp: noReadback.runnerTemp,
+        admissions: [{ bytes: noReadback.bytes, sha256: noReadback.sha256, artifactId: ARTIFACT_ID, createdReceipt: { childId: CHILD_ID } }],
+      }),
+    /cleanup target readback is unresolved/,
+  );
+  assert.equal(noReadbackClient.calls.filter((call) => call.method === "deleteBranch").length, 1);
+  assert.equal(noReadbackClient.calls.some((call) => call.method === "awaitBranchAbsence"), false);
+  assert.equal(existsSync(join(noReadback.runnerTemp, "production-rehearsal", "receipts", `outer-absence-${ATTEMPT}.json`)), false);
+
+  const branchLeft = await prepareFixture();
+  let branchDeleted = false;
+  const branchClient = stateClient({
+    onDelete(_id, ctx) {
+      branchDeleted = true;
+      delete ctx.endpoints[CHILD_ID];
+      return { status: 204, body: {} };
+    },
+    onGet(id, branches) {
+      if (branchDeleted && id === CHILD_ID) return { status: 404, body: {} };
+      const row = branches.find((item) => item.id === id);
+      if (row == null) return { status: 404, body: {} };
+      return {
+        status: 200,
+        body: {
+          branch: {
+            id: row.id,
+            project_id: row.project_id,
+            name: row.name,
+            parent_id: row.parent_id ?? PARENT_ID,
+            default: row.default,
+            protected: row.protected,
+          },
+        },
+      };
+    },
+  });
+  branchClient.seed(childRow(CHILD_ID, ownedChildName(RUN_ID, ATTEMPT)), childEndpoint(CHILD_ENDPOINT, CHILD_ID));
+  await assert.rejects(
+    () =>
+      cleanupAdmissions({
+        context: baseContext({ job: "cleanup-ephemeral-rehearsal" }),
+        client: branchClient,
+        runnerTemp: branchLeft.runnerTemp,
+        admissions: [{ bytes: branchLeft.bytes, sha256: branchLeft.sha256, artifactId: ARTIFACT_ID, createdReceipt: { childId: CHILD_ID } }],
+      }),
+    /cleanup inventory still contains the child/,
+  );
+  assert.equal((await branchClient.listBranches()).body.branches.some((row) => row.id === CHILD_ID), true);
+  assert.equal((await branchClient.listEndpoints(CHILD_ID)).body.endpoints.length, 0);
+
+  const endpointLeft = await prepareFixture();
+  let endpointDeleted = false;
+  const endpointClient = stateClient({
+    onDelete(id, ctx) {
+      endpointDeleted = true;
+      const index = ctx.branches.findIndex((item) => item.id === id);
+      if (index >= 0) ctx.branches.splice(index, 1);
+      return { status: 204, body: {} };
+    },
+    onGet(id, branches) {
+      if (endpointDeleted && id === CHILD_ID) return { status: 404, body: {} };
+      const row = branches.find((item) => item.id === id);
+      if (row == null) return { status: 404, body: {} };
+      return {
+        status: 200,
+        body: {
+          branch: {
+            id: row.id,
+            project_id: row.project_id,
+            name: row.name,
+            parent_id: row.parent_id ?? PARENT_ID,
+            default: row.default,
+            protected: row.protected,
+          },
+        },
+      };
+    },
+  });
+  endpointClient.seed(childRow(CHILD_ID, ownedChildName(RUN_ID, ATTEMPT)), childEndpoint(CHILD_ENDPOINT, CHILD_ID));
+  await assert.rejects(
+    () =>
+      cleanupAdmissions({
+        context: baseContext({ job: "cleanup-ephemeral-rehearsal" }),
+        client: endpointClient,
+        runnerTemp: endpointLeft.runnerTemp,
+        admissions: [{ bytes: endpointLeft.bytes, sha256: endpointLeft.sha256, artifactId: ARTIFACT_ID, createdReceipt: { childId: CHILD_ID } }],
+      }),
+    /cleanup inventory still contains the child/,
+  );
+  assert.equal(endpointClient.calls.filter((call) => call.method === "deleteBranch").length, 1);
+  assert.equal(endpointClient.calls.some((call) => call.method === "awaitBranchAbsence"), false);
+  assert.equal(endpointClient.calls.some((call) => call.method === "listEndpoints" && call.branchId === CHILD_ID), true);
+  assert.equal(existsSync(join(endpointLeft.runnerTemp, "production-rehearsal", "receipts", `outer-absence-${ATTEMPT}.json`)), false);
+  assert.equal((await endpointClient.listBranches()).body.branches.some((row) => row.id === CHILD_ID), false);
+  const endpointPage = await endpointClient.listEndpoints(CHILD_ID);
+  assert.equal(endpointPage.body.endpoints.some((row) => row.id === CHILD_ENDPOINT), true);
+});
+
+function outerAbsencePath(runnerTemp, attempt) {
+  return join(runnerTemp, "production-rehearsal", "receipts", `outer-absence-${attempt}.json`);
+}
+
+function admissionWithPriorIds(fixture, branchId, endpointId) {
+  const admission = JSON.parse(fixture.bytes);
+  admission.prior.branchIds = [...admission.prior.branchIds, branchId].sort();
+  admission.prior.endpointIds = [...admission.prior.endpointIds, endpointId].sort();
+  const bytes = `${JSON.stringify(admission)}\n`;
+  return {
+    ...fixture,
+    bytes,
+    sha256: createHash("sha256").update(bytes).digest("hex"),
+  };
+}
+
+test("stable same-run remnant stays unresolved and writes no outer absence file", async () => {
+  const fixture = await prepareFixture();
+  const client = stateClient();
+  client.seed(
+    childRow(CHILD_ID, ownedChildName(RUN_ID, "99")),
+    childEndpoint(CHILD_ENDPOINT, CHILD_ID),
+  );
+  await assert.rejects(
+    () =>
+      cleanupAdmissions({
+        context: baseContext({ job: "cleanup-ephemeral-rehearsal" }),
+        client,
+        runnerTemp: fixture.runnerTemp,
+        admissions: [{ bytes: fixture.bytes, sha256: fixture.sha256, artifactId: ARTIFACT_ID }],
+      }),
+    /owned child remains unresolved/,
+  );
+  assert.equal(existsSync(outerAbsencePath(fixture.runnerTemp, ATTEMPT)), false);
+  assert.equal(client.calls.some((call) => call.method === "deleteBranch"), false);
+  assert.equal(client.calls.some((call) => call.method === "getBranch"), false);
+  assert.equal((await client.getBranch(CHILD_ID)).status, 200);
+  assert.equal((await client.getBranch(CHILD_ID)).body.branch.name, ownedChildName(RUN_ID, "99"));
+});
+
+test("rename between inventories is not outer absence while the child id remains", async () => {
+  const fixture = await prepareFixture();
+  const client = stateClient();
+  client.seed(
+    childRow(CHILD_ID, ownedChildName(RUN_ID, "99")),
+    childEndpoint(CHILD_ENDPOINT, CHILD_ID),
+  );
+  const originalList = client.listBranches.bind(client);
+  let lists = 0;
+  client.listBranches = async () => {
+    lists += 1;
+    if (lists === 2) client.rename(CHILD_ID, { name: "operator-renamed-outside-run" });
+    return originalList();
+  };
+  await assert.rejects(
+    () =>
+      cleanupAdmissions({
+        context: baseContext({ job: "cleanup-ephemeral-rehearsal" }),
+        client,
+        runnerTemp: fixture.runnerTemp,
+        admissions: [{ bytes: fixture.bytes, sha256: fixture.sha256, artifactId: ARTIFACT_ID }],
+      }),
+    /owned child remains unresolved/,
+  );
+  assert.equal(lists, 2);
+  assert.equal(existsSync(outerAbsencePath(fixture.runnerTemp, ATTEMPT)), false);
+  assert.equal(client.calls.some((call) => call.method === "deleteBranch"), false);
+  assert.equal((await client.getBranch(CHILD_ID)).status, 200);
+  assert.equal((await client.getBranch(CHILD_ID)).body.branch.name, "operator-renamed-outside-run");
+
+  const earlier = await prepareFixture("1");
+  const later = admissionWithPriorIds(await prepareFixture(ATTEMPT), CHILD_ID, CHILD_ENDPOINT);
+  const raced = stateClient();
+  raced.seed(
+    childRow(CHILD_ID, ownedChildName(RUN_ID, "99")),
+    childEndpoint(CHILD_ENDPOINT, CHILD_ID),
+  );
+  const racedList = raced.listBranches.bind(raced);
+  let racedLists = 0;
+  raced.listBranches = async () => {
+    racedLists += 1;
+    if (racedLists === 2) raced.rename(CHILD_ID, { name: "operator-renamed-outside-run" });
+    return racedList();
+  };
+  await assert.rejects(
+    () =>
+      cleanupAdmissions({
+        context: baseContext({ job: "cleanup-ephemeral-rehearsal" }),
+        client: raced,
+        runnerTemp: earlier.runnerTemp,
+        admissions: [
+          { bytes: earlier.bytes, sha256: earlier.sha256, artifactId: "1000" },
+          { bytes: later.bytes, sha256: later.sha256, artifactId: ARTIFACT_ID },
+        ],
+      }),
+    /owned child remains unresolved/,
+  );
+  assert.equal(racedLists >= 2, true);
+  assert.equal(existsSync(outerAbsencePath(earlier.runnerTemp, "1")), false);
+  assert.equal(existsSync(outerAbsencePath(earlier.runnerTemp, ATTEMPT)), false);
+  assert.equal(raced.calls.some((call) => call.method === "deleteBranch"), false);
+  assert.equal((await raced.getBranch(CHILD_ID)).status, 200);
+  assert.equal((await raced.getBranch(CHILD_ID)).body.branch.name, "operator-renamed-outside-run");
+});
+
+test("a fresh branch that appears only in the final inventory is unresolved", async () => {
+  const fixture = await prepareFixture();
+  const client = stateClient();
+  const originalList = client.listBranches.bind(client);
+  let lists = 0;
+  client.listBranches = async () => {
+    lists += 1;
+    if (lists === 2) {
+      client.seed(
+        childRow("br-fresh-final0001", "operator-appeared-outside-run"),
+        childEndpoint("ep-fresh-final0001", "br-fresh-final0001"),
+      );
+    }
+    return originalList();
+  };
+  await assert.rejects(
+    () =>
+      cleanupAdmissions({
+        context: baseContext({ job: "cleanup-ephemeral-rehearsal" }),
+        client,
+        runnerTemp: fixture.runnerTemp,
+        admissions: [{ bytes: fixture.bytes, sha256: fixture.sha256, artifactId: ARTIFACT_ID }],
+      }),
+    /owned child remains unresolved/,
+  );
+  assert.equal(lists, 2);
+  assert.equal(existsSync(outerAbsencePath(fixture.runnerTemp, ATTEMPT)), false);
+  assert.equal(client.calls.some((call) => call.method === "deleteBranch"), false);
+  assert.equal((await client.getBranch("br-fresh-final0001")).status, 200);
+});
+
+test("a fresh endpoint that appears only in the final inventory is unresolved", async () => {
+  const fixture = await prepareFixture();
+  const client = stateClient();
+  const originalList = client.listBranches.bind(client);
+  const originalEndpoints = client.listEndpoints.bind(client);
+  let lists = 0;
+  client.listBranches = async () => {
+    lists += 1;
+    return originalList();
+  };
+  client.listEndpoints = async (branchId) => {
+    const page = await originalEndpoints(branchId);
+    if (lists >= 2 && branchId === PARENT_ID) {
+      page.body.endpoints.push(childEndpoint("ep-fresh-final0002", PARENT_ID));
+    }
+    return page;
+  };
+  await assert.rejects(
+    () =>
+      cleanupAdmissions({
+        context: baseContext({ job: "cleanup-ephemeral-rehearsal" }),
+        client,
+        runnerTemp: fixture.runnerTemp,
+        admissions: [{ bytes: fixture.bytes, sha256: fixture.sha256, artifactId: ARTIFACT_ID }],
+      }),
+    /owned child remains unresolved/,
+  );
+  assert.equal(lists, 2);
+  assert.equal(existsSync(outerAbsencePath(fixture.runnerTemp, ATTEMPT)), false);
+  assert.equal(client.calls.some((call) => call.method === "deleteBranch"), false);
+  assert.equal((await client.getBranch(PARENT_ID)).status, 200);
+  assert.equal((await client.getBranch(PARENT_ID)).body.branch.name, "main");
+});
+
+test("multi-attempt cleanup deletes only the later exact name and writes both receipts after proof", async () => {
+  const earlier = await prepareFixture("1");
+  const later = await prepareFixture(ATTEMPT);
+  const client = stateClient();
+  client.seed(
+    childRow(CHILD_ID, ownedChildName(RUN_ID, ATTEMPT)),
+    childEndpoint(CHILD_ENDPOINT, CHILD_ID),
+  );
+  const cleaned = await cleanupAdmissions({
+    context: baseContext({ job: "cleanup-ephemeral-rehearsal" }),
+    client,
+    runnerTemp: later.runnerTemp,
+    admissions: [
+      { bytes: later.bytes, sha256: later.sha256, artifactId: ARTIFACT_ID, createdReceipt: { childId: CHILD_ID } },
+      { bytes: earlier.bytes, sha256: earlier.sha256, artifactId: "1000" },
+    ],
+  });
+  assert.equal(cleaned.phase, "OUTER_ABSENCE");
+  assert.equal(cleaned.liveProof, false);
+  assert.equal(cleaned.rehearsalPassed, false);
+  assert.deepEqual(
+    cleaned.results.map((row) => ({ attempt: row.runAttempt, outcome: row.outcome, childId: row.childId })),
+    [
+      { attempt: "1", outcome: "unresolved", childId: null },
+      { attempt: ATTEMPT, outcome: "deleted", childId: CHILD_ID },
+    ],
+  );
+  assert.deepEqual(
+    client.calls.filter((call) => call.method === "deleteBranch").map((call) => call.id),
+    [CHILD_ID],
+  );
+  assert.equal((await client.getBranch(CHILD_ID)).status, 404);
+  const listed = await client.listBranches();
+  assert.equal(listed.body.branches.some((row) => row.id === CHILD_ID), false);
+  const earlierReceipt = JSON.parse(readFileSync(outerAbsencePath(later.runnerTemp, "1"), "utf8"));
+  const laterReceipt = JSON.parse(readFileSync(outerAbsencePath(later.runnerTemp, ATTEMPT), "utf8"));
+  assert.equal(earlierReceipt.outcome, "unresolved");
+  assert.equal(earlierReceipt.childId, null);
+  assert.equal(earlierReceipt.deleteStatus, null);
+  assert.equal(earlierReceipt.readbackStatus, null);
+  assert.equal(laterReceipt.outcome, "deleted");
+  assert.equal(laterReceipt.childId, CHILD_ID);
+  assert.equal(laterReceipt.readbackStatus, 404);
+});
+
+test("failed attestation rename race writes unresolved inner absence and keeps the producer error", async () => {
+  const fixture = await prepareFixture();
+  const client = stateClient();
+  let failedAttestation = false;
+  let cleanupLists = 0;
+  const originalGet = client.getBranch.bind(client);
+  const originalList = client.listBranches.bind(client);
+  client.getBranch = async (id) => {
+    if (id === CHILD_ID && !failedAttestation) {
+      failedAttestation = true;
+      client.rename(CHILD_ID, { name: ownedChildName(RUN_ID, "99") });
+      return { status: 404, body: {} };
+    }
+    return originalGet(id);
+  };
+  client.listBranches = async () => {
+    if (failedAttestation) {
+      cleanupLists += 1;
+      if (cleanupLists >= 2) client.rename(CHILD_ID, { name: "operator-renamed-outside-run" });
+    }
+    return originalList();
+  };
+  let applies = 0;
+  await assert.rejects(
+    () =>
+      runEphemeralLifecycle({
+        context: fixture.context,
+        client,
+        admissionBytes: fixture.bytes,
+        admissionSha256: fixture.sha256,
+        artifactId: ARTIFACT_ID,
+        now: NOW,
+        runnerTemp: fixture.runnerTemp,
+        resolveChildUri() {
+          return childUri();
+        },
+        apply() {
+          applies += 1;
+        },
+      }),
+    (err) => {
+      assert.equal(err.message, "child readback status refused");
+      return true;
+    },
+  );
+  assert.equal(applies, 0);
+  assert.equal(cleanupLists, 2);
+  assert.equal(client.calls.filter((call) => call.method === "deleteBranch").length, 0);
+  const failure = JSON.parse(readFileSync(join(fixture.runnerTemp, "production-rehearsal", "receipts", `inner-failure-${ATTEMPT}.json`), "utf8"));
+  assert.equal(failure.phase, "NORMAL_APPLY");
+  assert.equal(failure.outcome, "failure");
+  const absence = JSON.parse(readFileSync(join(fixture.runnerTemp, "production-rehearsal", "receipts", `inner-absence-${ATTEMPT}.json`), "utf8"));
+  assert.equal(absence.phase, "INNER_ABSENCE");
+  assert.equal(absence.outcome, "unresolved");
+  assert.equal(absence.outcome === "already-absent", false);
+  assert.equal(absence.outcome === "deleted", false);
+  assert.equal(absence.childId, null);
+  const readback = await client.getBranch(CHILD_ID);
+  assert.equal(readback.status, 200);
+  assert.equal(readback.body.branch.name, "operator-renamed-outside-run");
+  assert.equal(existsSync(outerAbsencePath(fixture.runnerTemp, ATTEMPT)), false);
+});
+
+test("apply error keeps the producer failure when proven cleanup reaches GET 404 and inventory absence", async () => {
+  const fixture = await prepareFixture();
+  const client = stateClient();
+  await assert.rejects(
+    () =>
+      runEphemeralLifecycle({
+        context: fixture.context,
+        client,
+        admissionBytes: fixture.bytes,
+        admissionSha256: fixture.sha256,
+        artifactId: ARTIFACT_ID,
+        now: NOW,
+        runnerTemp: fixture.runnerTemp,
+        resolveChildUri() {
+          return childUri();
+        },
+        apply() {
+          throw new Error("stopped");
+        },
+      }),
+    /ephemeral lifecycle apply failed/,
+  );
+  assert.equal(client.calls.filter((call) => call.method === "deleteBranch").length, 1);
+  assert.equal((await client.getBranch(CHILD_ID)).status, 404);
+  const listed = await client.listBranches();
+  assert.equal(listed.body.branches.some((row) => row.id === CHILD_ID), false);
+  const endpoints = await client.listEndpoints(CHILD_ID);
+  assert.equal(endpoints.body.endpoints.length, 0);
+  const failure = JSON.parse(readFileSync(join(fixture.runnerTemp, "production-rehearsal", "receipts", `inner-failure-${ATTEMPT}.json`), "utf8"));
+  assert.equal(failure.phase, "NORMAL_APPLY");
+  assert.equal(failure.outcome, "failure");
+  const absence = JSON.parse(readFileSync(join(fixture.runnerTemp, "production-rehearsal", "receipts", `inner-absence-${ATTEMPT}.json`), "utf8"));
+  assert.equal(absence.phase, "INNER_ABSENCE");
+  assert.equal(absence.outcome, "deleted");
+  assert.equal(absence.readbackStatus, 404);
+  assert.equal(absence.deleteStatus, 200);
+  assert.equal(existsSync(outerAbsencePath(fixture.runnerTemp, ATTEMPT)), false);
+});
+
+test("a later admission snapshot does not clear an earlier unknown id that returns in the final inventory", async () => {
+  const client = stateClient();
+  const firstContext = baseContext({ runAttempt: "1" });
+  const first = await prepareAdmission({ context: firstContext, client });
+  const firstBytes = `${JSON.stringify(first.admission)}\n`;
+  assert.equal(first.sha256, createHash("sha256").update(firstBytes).digest("hex"));
+  assert.equal(first.admission.prior.branchIds.includes(CHILD_ID), false);
+  client.seed(
+    childRow(CHILD_ID, ownedChildName(RUN_ID, "1")),
+    childEndpoint(CHILD_ENDPOINT, CHILD_ID),
+  );
+  client.rename(CHILD_ID, { name: "operator-renamed-outside-run" });
+  const secondContext = baseContext({ runAttempt: "2" });
+  const second = await prepareAdmission({ context: secondContext, client });
+  const secondBytes = `${JSON.stringify(second.admission)}\n`;
+  assert.equal(second.sha256, createHash("sha256").update(secondBytes).digest("hex"));
+  assert.equal(second.admission.prior.branchIds.includes(CHILD_ID), true);
+  assert.equal(second.admission.prior.endpointIds.includes(CHILD_ENDPOINT), true);
+  const originalList = client.listBranches.bind(client);
+  let cleanupLists = 0;
+  client.listBranches = async () => {
+    cleanupLists += 1;
+    const page = await originalList();
+    // Admission 1 rechecks an unknown-id absence (initial read plus
+    // ABSENCE_INVENTORY_RECHECKS). Hide the renamed id through those
+    // reads so it returns only on a later inventory. Admission 2 already
+    // recorded the id as prior; the final check must still fail.
+    if (cleanupLists <= 1 + 2) {
+      page.body.branches = page.body.branches.filter((row) => row.id !== CHILD_ID);
+    }
+    return page;
+  };
+  const runnerTemp = (await prepareFixture("2")).runnerTemp;
+  await assert.rejects(
+    () =>
+      cleanupAdmissions({
+        context: baseContext({ job: "cleanup-ephemeral-rehearsal", runAttempt: "2" }),
+        client,
+        runnerTemp,
+        admissions: [
+          { bytes: firstBytes, sha256: first.sha256, artifactId: "1000" },
+          { bytes: secondBytes, sha256: second.sha256, artifactId: ARTIFACT_ID },
+        ],
+      }),
+    /owned child remains unresolved/,
+  );
+  assert.equal(cleanupLists, 7);
+  assert.equal(existsSync(outerAbsencePath(runnerTemp, "1")), false);
+  assert.equal(existsSync(outerAbsencePath(runnerTemp, "2")), false);
+  assert.equal(client.calls.some((call) => call.method === "deleteBranch"), false);
+  assert.equal((await client.getBranch(CHILD_ID)).status, 200);
+  assert.equal((await client.getBranch(CHILD_ID)).body.branch.name, "operator-renamed-outside-run");
+  assert.equal((await client.getBranch(PARENT_ID)).status, 200);
+});
+
+test("keyless preflight accepts a case-folded repository full_name", async () => {
+  const previous = await packagedAdmission("1");
+  const current = await packagedAdmission(ATTEMPT);
+  const runnerTemp = mkdtempSync(join(tmpdir(), "stage2b-fold-"));
+  repos.push({ dir: runnerTemp });
+  const folded = "the-aie/conference-os";
+  assert.notEqual(folded, POLICY.repository);
+  const service = metadataService({
+    repoFullName: folded,
+    run: metadataRun({
+      repository: { id: Number(METADATA_REPO_ID), full_name: folded },
+      head_repository: { id: Number(METADATA_REPO_ID), full_name: folded },
+    }),
+    artifacts: [
+      admissionArtifact(previous.attempt, previous.id, previous.zip),
+      admissionArtifact(current.attempt, current.id, current.zip),
+    ],
+    jobs: [
+      producerJob("1", "success", "success"),
+      producerJob("2", "failure", "skipped"),
+      producerJob(ATTEMPT, "success", "failure"),
+      cleanupJob(),
+    ],
+    zips: new Map([
+      [previous.id, previous.zip],
+      [current.id, current.zip],
+    ]),
+  });
+  const ready = await stageKeylessAdmissionProvenance(metadataEnv(runnerTemp).env, {
+    checkoutDir: repo.dir,
+    githubRequest: service.request,
+    repository: "evil/other",
+    projectId: "proj-caller",
+  });
+  assert.equal(ready.ready, true);
+  assert.equal(ready.repository, POLICY.repository);
+  assert.equal(ready.liveProof, false);
+});
+
+test("keyless preflight copies a trusted child id from the inner-absence receipt", async () => {
+  const previous = await packagedAdmission("1");
+  const current = await packagedAdmission(ATTEMPT);
+  const withChild = innerAbsenceZip("1", CHILD_ID, [`inner-failure-1.json`]);
+  const withoutChild = innerAbsenceZip(ATTEMPT, null);
+  const runnerTemp = mkdtempSync(join(tmpdir(), "stage2b-receipt-"));
+  repos.push({ dir: runnerTemp });
+  const service = metadataService({
+    artifacts: [
+      admissionArtifact(previous.attempt, previous.id, previous.zip),
+      receiptArtifact("1", "13578520070", withChild.zip),
+      admissionArtifact(current.attempt, current.id, current.zip),
+      receiptArtifact(ATTEMPT, "13578520071", withoutChild.zip),
+    ],
+    jobs: [
+      producerJob("1", "success", "success"),
+      producerJob("2", "failure", "skipped"),
+      producerJob(ATTEMPT, "success", "failure"),
+      cleanupJob(),
+    ],
+    zips: new Map([
+      [previous.id, previous.zip],
+      ["13578520070", withChild.zip],
+      [current.id, current.zip],
+      ["13578520071", withoutChild.zip],
+    ]),
+  });
+  const ready = await stageKeylessAdmissionProvenance(metadataEnv(runnerTemp).env, {
+    checkoutDir: repo.dir,
+    commandLookup: () => true,
+    githubRequest: service.request,
+  });
+  assert.equal(ready.outcome, "admissions-staged");
+  const downloads = join(runnerTemp, "production-rehearsal", "downloads");
+  const knownSidecar = JSON.parse(readFileSync(join(downloads, "admission-1.artifact.json"), "utf8"));
+  const unknownSidecar = JSON.parse(readFileSync(join(downloads, `admission-${ATTEMPT}.artifact.json`), "utf8"));
+  assert.equal(knownSidecar.childId, CHILD_ID);
+  assert.equal(Object.hasOwn(unknownSidecar, "childId"), false);
+  assert.equal(readFileSync(join(downloads, "admission-1.artifact.json"), "utf8").includes(CANARY_PASSWORD), false);
+
+  const refusedTemp = mkdtempSync(join(tmpdir(), "stage2b-receipt-bad-"));
+  repos.push({ dir: refusedTemp });
+  const wrong = innerAbsenceZip(ATTEMPT, CHILD_ID);
+  const wrongBody = JSON.parse(wrong.json.toString("utf8"));
+  wrongBody.sha = "0123456789abcdef0123456789abcdef01234567";
+  const wrongJson = Buffer.from(`${JSON.stringify(wrongBody)}\n`, "utf8");
+  const wrongZip = writeZip([{ name: `inner-absence-${ATTEMPT}.json`, b64: wrongJson.toString("base64") }]).bytes;
+  const only = await packagedAdmission(ATTEMPT);
+  const badService = metadataService({
+    artifacts: [
+      admissionArtifact(only.attempt, only.id, only.zip),
+      receiptArtifact(ATTEMPT, "13578520072", wrongZip),
+    ],
+    jobs: [
+      producerJob("1", "failure", "skipped"),
+      producerJob("2", "failure", "skipped"),
+      producerJob(ATTEMPT, "success", "success"),
+      cleanupJob(),
+    ],
+    zips: new Map([
+      [only.id, only.zip],
+      ["13578520072", wrongZip],
+    ]),
+  });
+  await assert.rejects(
+    () => stageKeylessAdmissionProvenance(metadataEnv(refusedTemp).env, {
+      checkoutDir: repo.dir,
+      commandLookup: () => true,
+      githubRequest: badService.request,
+    }),
+    /artifact provenance refused/,
+  );
+  assert.equal(downloadNames(refusedTemp).some((name) => name.startsWith("admission-")), false);
+});
+
+test("a failure receipt without inner absence stays unresolved instead of refusing the archive", async () => {
+  const current = await packagedAdmission(ATTEMPT);
+  const failureOnly = writeZip([
+    { name: `inner-failure-${ATTEMPT}.json`, b64: Buffer.from("{}\n", "utf8").toString("base64") },
+  ]).bytes;
+  const runnerTemp = mkdtempSync(join(tmpdir(), "stage2b-receipt-partial-"));
+  repos.push({ dir: runnerTemp });
+  const service = metadataService({
+    artifacts: [
+      admissionArtifact(current.attempt, current.id, current.zip),
+      receiptArtifact(ATTEMPT, "13578520073", failureOnly),
+    ],
+    jobs: [
+      producerJob("1", "failure", "skipped"),
+      producerJob("2", "failure", "skipped"),
+      producerJob(ATTEMPT, "success", "failure"),
+      cleanupJob(),
+    ],
+    zips: new Map([
+      [current.id, current.zip],
+      ["13578520073", failureOnly],
+    ]),
+  });
+  const ready = await stageKeylessAdmissionProvenance(metadataEnv(runnerTemp).env, {
+    checkoutDir: repo.dir,
+    commandLookup: () => true,
+    githubRequest: service.request,
+  });
+  assert.equal(ready.outcome, "admissions-staged");
+  const sidecar = JSON.parse(readFileSync(join(runnerTemp, "production-rehearsal", "downloads", `admission-${ATTEMPT}.artifact.json`), "utf8"));
+  assert.equal(Object.hasOwn(sidecar, "childId"), false);
+  assert.equal(ready.artifacts.some((row) => row.id === "13578520073"), false);
+});
+
+test("production-migrate step names match the provenance constants", () => {
+  const workflow = readFileSync(new URL("../.github/workflows/production-migrate.yml", import.meta.url), "utf8");
+  const source = readFileSync(new URL("./production-rehearsal-guard.mjs", import.meta.url), "utf8");
+  const parsed = loadYaml(workflow);
+  assert.equal(parsed != null && typeof parsed === "object" && !Array.isArray(parsed), true);
+  const document = /** @type {{ jobs?: Record<string, { name?: unknown, steps?: Array<{ name?: unknown }> }>, on?: { workflow_dispatch?: { inputs?: Record<string, { description?: unknown }> } } }} */ (parsed);
+  const jobs = document.jobs;
+  assert.equal(jobs != null && typeof jobs === "object" && !Array.isArray(jobs), true);
+  const applyJob = jobs["apply-production-migrations"];
+  const cleanupJobRow = jobs["cleanup-ephemeral-rehearsal"];
+  assert.equal(applyJob != null, true);
+  assert.equal(cleanupJobRow != null, true);
+  assert.equal(Object.hasOwn(jobs, "cleanup-ephemeral-rehearsal"), true);
+  assert.equal(applyJob.name, "Apply production migrations");
+  assert.equal(cleanupJobRow.name, "Cleanup ephemeral production rehearsal");
+  const applySteps = Array.isArray(applyJob.steps) ? applyJob.steps.map((step) => step.name) : [];
+  const cleanupSteps = Array.isArray(cleanupJobRow.steps) ? cleanupJobRow.steps.map((step) => step.name) : [];
+  for (const name of [
+    "Prepare ephemeral production rehearsal",
+    "Upload ephemeral production rehearsal admission",
+    "Apply production migrations",
+  ]) {
+    assert.equal(applySteps.includes(name), true, name);
+    assert.equal(source.includes(`"${name}"`), true, name);
+  }
+  assert.equal(cleanupSteps.includes("Cleanup ephemeral production rehearsal"), true);
+  assert.equal(source.includes("\"Cleanup ephemeral production rehearsal\""), true);
+  const triggers = document.on;
+  assert.equal(triggers != null && typeof triggers === "object" && !Array.isArray(triggers), true);
+  assert.deepEqual(Object.keys(/** @type {Record<string, unknown>} */ (triggers)), ["workflow_dispatch"]);
+  const description = triggers.workflow_dispatch?.inputs?.ephemeral_rehearsal?.description;
+  assert.equal(typeof description, "string");
+  assert.match(description, /When ephemeral_rehearsal is true, rehearsal_target must be empty/);
+  assert.match(description, /an empty rehearsal_target applies to production/);
+  assert.match(description, /a valid named target applies to that branch/);
+  assert.match(workflow, /ephemeral_rehearsal:[\s\S]*default: false/);
+  assert.equal(workflow.includes("secrets.NEON_PROJECT_ID"), false);
+});

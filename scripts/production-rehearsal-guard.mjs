@@ -516,8 +516,41 @@ function assertStrictContext(context, expectedJob) {
  *
  * @param {Record<string, unknown> | null | undefined} context
  */
+/**
+ * Child creation and the child URI both name a project from this file.
+ * HEAD is the sealed copy. A dirty worktree must fail before create,
+ * not after a child exists in the other project.
+ *
+ * @param {string} checkoutDir
+ */
+function assertWorktreeInstallMapMatchesHead(checkoutDir) {
+  let head = "";
+  try {
+    head = execFileSync("git", ["show", "HEAD:config/install-database-map.json"], {
+      cwd: checkoutDir,
+      encoding: "utf8",
+      stdio: ["ignore", "pipe", "pipe"],
+      timeout: 5000,
+      maxBuffer: 1024 * 1024,
+    });
+  } catch {
+    throw new Error("trusted install map is unreadable");
+  }
+  let worktree = "";
+  try {
+    worktree = readFileSync(join(checkoutDir, "config", "install-database-map.json"), "utf8");
+  } catch {
+    throw new Error("strict context refused: install map");
+  }
+  if (worktree !== head) {
+    throw new Error("strict context refused: install map");
+  }
+}
+
 export function assertStrictProducerContext(context) {
-  return assertStrictContext(context, POLICY.producerJob);
+  const identity = assertStrictContext(context, POLICY.producerJob);
+  assertWorktreeInstallMapMatchesHead(identity.checkoutDir);
+  return identity;
 }
 
 /**
@@ -686,8 +719,9 @@ function readEndpointPage(body, branchId) {
  *   listBranches?: (cursor: string | undefined) => Promise<{ status?: number, body?: unknown }>,
  *   listEndpoints?: (branchId: string) => Promise<{ status?: number, body?: unknown }>,
  * }} client
+ * @param {readonly string[]} [extraEndpointBranchIds]
  */
-export async function inventorySelectedProject(client) {
+export async function inventorySelectedProject(client, extraEndpointBranchIds = []) {
   if (client == null || typeof client.listBranches !== "function" || typeof client.listEndpoints !== "function") {
     throw new Error("inventory client is missing read methods");
   }
@@ -750,6 +784,35 @@ export async function inventorySelectedProject(client) {
       throw new Error("endpoint list status refused");
     }
     const rows = readEndpointPage(response.body, branch.id);
+    for (const endpoint of rows) {
+      if (seenEndpointIds.has(endpoint.id)) {
+        throw new Error("duplicate endpoint id");
+      }
+      seenEndpointIds.add(endpoint.id);
+      endpoints.push(endpoint);
+    }
+  }
+
+  // A deleted branch is absent from the branch list, so the loop above
+  // never asks for its endpoints. Absence proof still has to see an
+  // endpoint that outlived that branch. 404 means the branch has none.
+  const extras = Array.isArray(extraEndpointBranchIds) ? extraEndpointBranchIds : [];
+  for (const branchId of extras) {
+    if (typeof branchId !== "string" || !BRANCH_ID_RE.test(branchId) || seenBranchIds.has(branchId)) {
+      continue;
+    }
+    /** @type {{ status?: number, body?: unknown }} */
+    let response;
+    try {
+      response = await listEndpoints(branchId);
+    } catch (err) {
+      rethrowSafeClient(err, "endpoint list failed");
+    }
+    if (response == null || (response.status !== 200 && response.status !== 404)) {
+      throw new Error("endpoint list status refused");
+    }
+    if (response.status === 404) continue;
+    const rows = readEndpointPage(response.body, branchId);
     for (const endpoint of rows) {
       if (seenEndpointIds.has(endpoint.id)) {
         throw new Error("duplicate endpoint id");
@@ -1770,7 +1833,7 @@ async function requireProvenAbsence(client, id, name, wait) {
   if (readback == null || readback.status !== 404) {
     throw new Error("cleanup target readback is unresolved");
   }
-  const after = await inventorySelectedProject(client);
+  const after = await inventorySelectedProject(client, [id]);
   if (after.branches.some((branch) => branch.id === id || branch.name === name)) {
     throw new Error("cleanup inventory still contains the child");
   }
@@ -2137,7 +2200,16 @@ export async function cleanupAdmissions(input) {
       tracked.push({ childName: row.admission.childName, childId: null, endpointId: id });
     }
   }
-  const after = await inventorySelectedProject(input?.client ?? {});
+  const trackedBranchIds = [];
+  const seenTrackedIds = new Set();
+  for (const row of tracked) {
+    if (typeof row.childId !== "string" || !BRANCH_ID_RE.test(row.childId) || seenTrackedIds.has(row.childId)) {
+      continue;
+    }
+    seenTrackedIds.add(row.childId);
+    trackedBranchIds.push(row.childId);
+  }
+  const after = await inventorySelectedProject(input?.client ?? {}, trackedBranchIds);
   // Each attempt file and the returned OUTER_ABSENCE aggregate wait
   // until every final id, name, endpoint, and inventory check passes.
   // Priors stay per admission. The union of later snapshots is not proof
@@ -2439,7 +2511,20 @@ function loadCleanupDownloads(downloadDir, identity) {
     }
     const actual = createHash("sha256").update(file.bytes).digest("hex");
     if (actual !== sidecar.sha256) throw new Error("admission hash mismatch");
-    admissions.push({ bytes: file.bytes, sha256: sidecar.sha256, artifactId: sidecar.artifactId });
+    /** @type {{ childId: string } | null} */
+    let createdReceipt = null;
+    if (Object.hasOwn(sidecar, "childId")) {
+      if (typeof sidecar.childId !== "string" || !BRANCH_ID_RE.test(sidecar.childId)) {
+        throw new Error("cleanup download is malformed");
+      }
+      createdReceipt = { childId: sidecar.childId };
+    }
+    admissions.push({
+      bytes: file.bytes,
+      sha256: sidecar.sha256,
+      artifactId: sidecar.artifactId,
+      createdReceipt,
+    });
   }
   if (admissions.length === 0) {
     return { kind: "missing", files, evidence, identity };
@@ -2648,6 +2733,76 @@ try:
                 else:
                     sys.stdout.buffer.write(data)
                     code = 0
+except Exception:
+    code = 3
+finally:
+    if archive is not None:
+        archive.close()
+sys.exit(code)
+`;
+
+const RECEIPT_ZIP_READER = `
+import sys, zipfile
+path, attempt = sys.argv[1], sys.argv[2]
+limit = 1000000
+code = 3
+archive = None
+try:
+    if attempt == "" or "/" in attempt or "\\\\" in attempt or ".." in attempt:
+        code = 2
+    else:
+        archive = zipfile.ZipFile(path)
+        infos = archive.infolist()
+        allowed = {
+            "inner-absence-" + attempt + ".json",
+            "inner-failure-" + attempt + ".json",
+            "inner-cancelled-" + attempt + ".json",
+        }
+        required = "inner-absence-" + attempt + ".json"
+        if len(infos) < 1 or len(infos) > 3:
+            code = 4
+        else:
+            names = []
+            target = None
+            bad = False
+            for info in infos:
+                name = info.filename
+                mode = (info.external_attr >> 16) & 0o170000
+                if name not in allowed or name in names or "\\\\" in name or name.startswith("/") or ".." in name.split("/"):
+                    code = 5
+                    bad = True
+                    break
+                if name.endswith("/") or info.is_dir():
+                    code = 6
+                    bad = True
+                    break
+                if mode == 0o120000:
+                    code = 7
+                    bad = True
+                    break
+                if info.flag_bits & 0x1:
+                    code = 8
+                    bad = True
+                    break
+                if info.file_size > limit or info.compress_size > limit:
+                    code = 9
+                    bad = True
+                    break
+                names.append(name)
+                if name == required:
+                    target = info
+            if not bad:
+                if target is None:
+                    # A failure or cancellation file can be uploaded alone
+                    # when cleanup is interrupted. That is not a child id.
+                    code = 10
+                else:
+                    data = archive.read(target)
+                    if len(data) != target.file_size or len(data) > limit:
+                        code = 9
+                    else:
+                        sys.stdout.buffer.write(data)
+                        code = 0
 except Exception:
     code = 3
 finally:
@@ -2942,6 +3097,58 @@ function readSelectedArtifact(artifact, identity, repositoryId) {
 }
 
 /**
+ * Producer inner-absence archive for one attempt. Same run binding as an
+ * admission. Other artifact names stay ignored.
+ *
+ * @param {Record<string, unknown>} artifact
+ * @param {ReturnType<typeof assertStrictCleanupContext>} identity
+ * @param {string} repositoryId
+ */
+function readSelectedReceipt(artifact, identity, repositoryId) {
+  if (typeof artifact.name !== "string" || artifact.name.length > 240 || CONTROL_RE.test(artifact.name)) {
+    throw new Error("github metadata is malformed");
+  }
+  if (!artifact.name.startsWith("production-rehearsal-receipts-")) return null;
+  const match = /^production-rehearsal-receipts-([1-9][0-9]{0,18})-([1-9][0-9]{0,8})$/.exec(artifact.name);
+  if (match == null || match[1] !== identity.runId) throw new Error("artifact provenance refused");
+  const attempt = match[2];
+  if (Number(attempt) > Number(identity.runAttempt)) throw new Error("artifact provenance refused");
+  if (artifact.expired !== false) throw new Error("artifact provenance refused");
+  if (typeof artifact.digest !== "string" || !DIGEST_RE.test(artifact.digest)) {
+    throw new Error("artifact provenance refused");
+  }
+  if (!Number.isSafeInteger(artifact.size_in_bytes) || /** @type {number} */ (artifact.size_in_bytes) < 1) {
+    throw new Error("github metadata is malformed");
+  }
+  if (/** @type {number} */ (artifact.size_in_bytes) > GITHUB_ARCHIVE_LIMIT) {
+    throw new Error("artifact archive is too large");
+  }
+  const workflowRun = artifact.workflow_run;
+  if (workflowRun == null || typeof workflowRun !== "object" || Array.isArray(workflowRun)) {
+    throw new Error("github metadata is malformed");
+  }
+  const row = /** @type {Record<string, unknown>} */ (workflowRun);
+  if (
+    readApiId(row.id) !== identity.runId ||
+    readApiId(row.repository_id) !== repositoryId ||
+    readApiId(row.head_repository_id) !== repositoryId ||
+    row.head_branch !== POLICY.gitBranch ||
+    row.head_sha !== identity.sha
+  ) {
+    throw new Error("artifact provenance refused");
+  }
+  const id = readApiId(artifact.id);
+  if (id == null) throw new Error("github metadata is malformed");
+  return Object.freeze({
+    id,
+    name: artifact.name,
+    attempt,
+    digest: artifact.digest,
+    size: /** @type {number} */ (artifact.size_in_bytes),
+  });
+}
+
+/**
  * @param {Record<string, unknown>} step
  */
 function assertJobStepShape(step) {
@@ -3103,6 +3310,81 @@ function readZipEntry(zipPath, expectedName) {
 }
 
 /**
+ * Inner-absence may share the receipt archive with the failure and
+ * cancelled siblings. Only the absence entry is returned. A well-formed
+ * archive with no absence entry returns null so that attempt stays
+ * unresolved instead of rejecting the whole cleanup.
+ *
+ * @param {string} zipPath
+ * @param {string} attempt
+ * @returns {Buffer | null}
+ */
+function readReceiptZipEntry(zipPath, attempt) {
+  try {
+    const stdout = execFileSync("python3", ["-c", RECEIPT_ZIP_READER, zipPath, attempt], {
+      encoding: "buffer",
+      stdio: ["ignore", "pipe", "pipe"],
+      timeout: 5000,
+      maxBuffer: GITHUB_ARCHIVE_LIMIT + 1,
+    });
+    return Buffer.isBuffer(stdout) ? stdout : Buffer.from(String(stdout));
+  } catch (err) {
+    const status = err != null && typeof err === "object" && "status" in err ? err.status : null;
+    const code = err != null && typeof err === "object" && "code" in err ? err.code : "";
+    if (status === 10) return null;
+    if (status === 9 || code === "ERR_CHILD_PROCESS_STDIO_MAXBUFFER") {
+      throw new Error("artifact archive is too large");
+    }
+    if (status === 4 || status === 5 || status === 6 || status === 7 || status === 8) {
+      throw new Error("artifact archive entry is refused");
+    }
+    throw new Error("artifact archive is malformed");
+  }
+}
+
+/**
+ * The receipt proves which child the producer created. It does not prove
+ * deletion. A null child id stays unknown.
+ *
+ * @param {Buffer} bytes
+ * @param {ReturnType<typeof assertStrictCleanupContext>} identity
+ * @param {string} attempt
+ * @returns {string | null}
+ */
+function readInnerAbsenceChildId(bytes, identity, attempt) {
+  if (!Buffer.isBuffer(bytes) || bytes.length < 2 || bytes.length > GITHUB_ARCHIVE_LIMIT) {
+    throw new Error("artifact provenance refused");
+  }
+  /** @type {unknown} */
+  let parsed;
+  try {
+    parsed = JSON.parse(bytes.toString("utf8"));
+  } catch {
+    throw new Error("artifact provenance refused");
+  }
+  if (parsed == null || typeof parsed !== "object" || Array.isArray(parsed)) {
+    throw new Error("artifact provenance refused");
+  }
+  const row = /** @type {Record<string, unknown>} */ (parsed);
+  if (
+    row.kind !== "production-rehearsal-receipt" ||
+    row.phase !== "INNER_ABSENCE" ||
+    row.liveProof !== false ||
+    row.repository !== identity.repository ||
+    row.sha !== identity.sha ||
+    row.runId !== identity.runId ||
+    row.runAttempt !== attempt
+  ) {
+    throw new Error("artifact provenance refused");
+  }
+  if (row.childId == null) return null;
+  if (typeof row.childId !== "string" || !BRANCH_ID_RE.test(row.childId)) {
+    throw new Error("artifact provenance refused");
+  }
+  return row.childId;
+}
+
+/**
  * @param {string} path
  * @param {Uint8Array} bytes
  */
@@ -3189,19 +3471,37 @@ export async function stageKeylessAdmissionProvenance(env, deps = {}) {
     );
     /** @type {Array<NonNullable<ReturnType<typeof readSelectedArtifact>>>} */
     const selected = [];
+    /** @type {Array<NonNullable<ReturnType<typeof readSelectedReceipt>>>} */
+    const receiptArtifacts = [];
     const seenArtifactIds = new Set();
     const seenAttempts = new Set();
+    const seenReceiptAttempts = new Set();
     const seenNames = new Set();
     for (const row of artifactRows) {
       const artifact = readSelectedArtifact(row, identity, repositoryId);
-      if (artifact == null) continue;
-      if (seenArtifactIds.has(artifact.id) || seenAttempts.has(artifact.attempt) || seenNames.has(artifact.name)) {
+      if (artifact != null) {
+        if (seenArtifactIds.has(artifact.id) || seenAttempts.has(artifact.attempt) || seenNames.has(artifact.name)) {
+          throw new Error("artifact provenance refused");
+        }
+        seenArtifactIds.add(artifact.id);
+        seenAttempts.add(artifact.attempt);
+        seenNames.add(artifact.name);
+        selected.push(artifact);
+        continue;
+      }
+      const receipt = readSelectedReceipt(row, identity, repositoryId);
+      if (receipt == null) continue;
+      if (
+        seenArtifactIds.has(receipt.id) ||
+        seenReceiptAttempts.has(receipt.attempt) ||
+        seenNames.has(receipt.name)
+      ) {
         throw new Error("artifact provenance refused");
       }
-      seenArtifactIds.add(artifact.id);
-      seenAttempts.add(artifact.attempt);
-      seenNames.add(artifact.name);
-      selected.push(artifact);
+      seenArtifactIds.add(receipt.id);
+      seenReceiptAttempts.add(receipt.attempt);
+      seenNames.add(receipt.name);
+      receiptArtifacts.push(receipt);
     }
     /** @type {Map<string, NonNullable<ReturnType<typeof readJobRow>>>} */
     const producers = new Map();
@@ -3306,7 +3606,32 @@ export async function stageKeylessAdmissionProvenance(env, deps = {}) {
       if (parsed.attempt !== artifact.attempt || entryName !== admittedFileName || artifact.name !== admittedName) {
         throw new Error("artifact provenance refused");
       }
-      verified.push({ artifact, bytes: entry, sha256 });
+      verified.push({ artifact, bytes: entry, sha256, childId: /** @type {string | null} */ (null) });
+    }
+    const verifiedByAttempt = new Map(verified.map((row) => [row.artifact.attempt, row]));
+    for (const receipt of receiptArtifacts) {
+      const target = verifiedByAttempt.get(receipt.attempt);
+      if (target == null) continue;
+      const zipRoute = `${GITHUB_REPO_ROUTE}/actions/artifacts/${receipt.id}/zip`;
+      /** @type {Uint8Array} */
+      let downloaded;
+      try {
+        downloaded = await request({ route: zipRoute, accept: "binary" });
+      } catch (err) {
+        if (err instanceof Error && err.message === "artifact archive is too large") throw err;
+        throw new Error("github metadata request failed");
+      }
+      const zipBytes = Buffer.from(downloaded);
+      if (zipBytes.length > GITHUB_ARCHIVE_LIMIT) throw new Error("artifact archive is too large");
+      if (zipBytes.length !== receipt.size) throw new Error("artifact archive is malformed");
+      const zipSha = createHash("sha256").update(zipBytes).digest("hex");
+      if (`sha256:${zipSha}` !== receipt.digest) throw new Error("artifact digest mismatch");
+      mkdirSync(transportDir, { recursive: true });
+      const transportPath = join(transportDir, `${receipt.id}.zip`);
+      writeExactExclusive(transportPath, zipBytes);
+      transportFiles.push(transportPath);
+      const entry = readReceiptZipEntry(transportPath, receipt.attempt);
+      target.childId = entry == null ? null : readInnerAbsenceChildId(entry, identity, receipt.attempt);
     }
     mkdirSync(downloadDir, { recursive: true });
     /** @type {string[]} */
@@ -3319,7 +3644,8 @@ export async function stageKeylessAdmissionProvenance(env, deps = {}) {
         const sidecarPath = join(downloadDir, `admission-${row.artifact.attempt}.artifact.json`);
         writeExactExclusive(admissionPath, row.bytes);
         staged.push(admissionPath);
-        writeMetadataJson(sidecarPath, {
+        /** @type {Record<string, string>} */
+        const sidecar = {
           artifactId: row.artifact.id,
           sha256: row.sha256,
           name: row.artifact.name,
@@ -3328,7 +3654,9 @@ export async function stageKeylessAdmissionProvenance(env, deps = {}) {
           repository: identity.repository,
           sha: identity.sha,
           runId: identity.runId,
-        }, staged);
+        };
+        if (row.childId != null) sidecar.childId = row.childId;
+        writeMetadataJson(sidecarPath, sidecar, staged);
         receipts.push({
           id: row.artifact.id,
           name: row.artifact.name,
