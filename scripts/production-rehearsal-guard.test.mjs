@@ -1279,6 +1279,8 @@ function stateClient(hooks = {}) {
         parent_id: spec.parentId,
         default: false,
         protected: false,
+        expires_at: spec.expiresAt,
+        current_state: "ready",
       });
       pushBranch(row, endpoint({ id: CHILD_ENDPOINT, host: CHILD_HOST, branch_id: CHILD_ID, project_id: spec.projectId }));
       return {
@@ -1291,6 +1293,8 @@ function stateClient(hooks = {}) {
             parent_id: spec.parentId,
             default: false,
             protected: false,
+            expires_at: spec.expiresAt,
+            current_state: "init",
             connection_uri: CANARY_URI,
           },
         },
@@ -1311,6 +1315,8 @@ function stateClient(hooks = {}) {
             parent_id: row.parent_id ?? PARENT_ID,
             default: row.default,
             protected: row.protected,
+            current_state: typeof row.current_state === "string" ? row.current_state : "ready",
+            ...(typeof row.expires_at === "string" ? { expires_at: row.expires_at } : {}),
             password: CANARY_PASSWORD,
           },
         },
@@ -1571,7 +1577,10 @@ test("lost or invalid create responses do not post again, delete, or copy secret
       listsAfterLoss += 1;
       if (listsAfterLoss === 2) {
         lateCreate.seed(
-          childRow(CHILD_ID, ownedChildName(RUN_ID, ATTEMPT)),
+          childRow(CHILD_ID, ownedChildName(RUN_ID, ATTEMPT), {
+            expires_at: childExpiryTimestamp(NOW),
+            current_state: "ready",
+          }),
           childEndpoint(CHILD_ENDPOINT, CHILD_ID),
         );
       }
@@ -1594,7 +1603,11 @@ test("lost or invalid create responses do not post again, delete, or copy secret
   const reconciled = stateClient({
     onCreate(spec, ctx) {
       ctx.pushBranch(
-        childRow(CHILD_ID, spec.name, { parent_id: spec.parentId }),
+        childRow(CHILD_ID, spec.name, {
+          parent_id: spec.parentId,
+          expires_at: spec.expiresAt,
+          current_state: "ready",
+        }),
         childEndpoint(CHILD_ENDPOINT, CHILD_ID),
       );
       throw new Error("API request failed");
@@ -1676,7 +1689,11 @@ test("child endpoint mismatches refuse without a role or URI call", async () => 
   for (const [label, row, pattern] of cases) {
     const client = stateClient({
       onCreate(spec, ctx) {
-        ctx.pushBranch(childRow(CHILD_ID, spec.name, { parent_id: spec.parentId }), row ?? childEndpoint(CHILD_ENDPOINT, CHILD_ID));
+        ctx.pushBranch(childRow(CHILD_ID, spec.name, {
+          parent_id: spec.parentId,
+          expires_at: spec.expiresAt,
+          current_state: "ready",
+        }), row ?? childEndpoint(CHILD_ENDPOINT, CHILD_ID));
         return {
           status: 201,
           body: {
@@ -1687,6 +1704,8 @@ test("child endpoint mismatches refuse without a role or URI call", async () => 
               parent_id: spec.parentId,
               default: false,
               protected: false,
+              expires_at: spec.expiresAt,
+              current_state: "init",
             },
           },
         };
@@ -2336,7 +2355,7 @@ test("cleanup absence requires a fresh GET 404 and complete id and name inventor
     runnerTemp: unknown.runnerTemp,
     admissions: [{ bytes: unknown.bytes, sha256: unknown.sha256, artifactId: ARTIFACT_ID }],
   });
-  assert.equal(unknownResult.results[0].outcome, "already-absent");
+  assert.equal(unknownResult.results[0].outcome, "unresolved");
   assert.equal(unknownResult.results[0].childId, null);
   assert.equal(unknownResult.results[0].deleteStatus, null);
   assert.equal(unknownResult.results[0].readbackStatus, null);
@@ -3572,6 +3591,348 @@ test("prepare failure with a skipped upload and apply still stages an earlier ad
     [admissionArtifact("1", packed.id, packed.zip)],
     new Map([[packed.id, packed.zip]]),
   );
+});
+
+test("child readback refuses init and polls through getBranchReady", async () => {
+  const fixture = await prepareFixture();
+  const requested = childExpiryTimestamp(NOW);
+  const initClient = stateClient({
+    onGet(id, branches) {
+      const row = branches.find((item) => item.id === id);
+      return {
+        status: 200,
+        body: {
+          branch: {
+            id: row.id,
+            project_id: row.project_id,
+            name: row.name,
+            parent_id: row.parent_id ?? PARENT_ID,
+            default: false,
+            protected: false,
+            current_state: "init",
+            expires_at: requested,
+          },
+        },
+      };
+    },
+  });
+  await assert.rejects(
+    () => createAttestedChild({
+      context: fixture.context,
+      client: initClient,
+      admissionBytes: fixture.bytes,
+      admissionSha256: fixture.sha256,
+      artifactId: ARTIFACT_ID,
+      now: NOW,
+    }),
+    (err) => err instanceof Error && err.message === "child readback is not ready" && err.childId === CHILD_ID,
+  );
+
+  const polled = stateClient();
+  let readyCalls = 0;
+  const originalGet = polled.getBranch.bind(polled);
+  polled.getBranch = async (id) => {
+    const response = await originalGet(id);
+    if (response.status === 200 && response.body?.branch) response.body.branch.current_state = "init";
+    return response;
+  };
+  polled.getBranchReady = async (id) => {
+    readyCalls += 1;
+    const response = await polled.getBranch(id);
+    response.body.branch.current_state = "ready";
+    response.body.branch.expires_at = requested;
+    return response;
+  };
+  const created = await createAttestedChild({
+    context: fixture.context,
+    client: polled,
+    admissionBytes: fixture.bytes,
+    admissionSha256: fixture.sha256,
+    artifactId: ARTIFACT_ID,
+    now: NOW,
+  });
+  assert.equal(readyCalls, 1);
+  assert.equal(created.expiresAt, requested);
+  assert.equal(created.child.id, CHILD_ID);
+});
+
+test("provider expiry must be the timestamp Neon stored", async () => {
+  const fixture = await prepareFixture();
+  const wrong = stateClient({
+    onCreate(spec, ctx) {
+      ctx.pushBranch(childRow(CHILD_ID, spec.name, {
+        parent_id: spec.parentId,
+        expires_at: spec.expiresAt,
+        current_state: "ready",
+      }), childEndpoint(CHILD_ENDPOINT, CHILD_ID));
+      return {
+        status: 201,
+        body: {
+          branch: {
+            id: CHILD_ID,
+            project_id: spec.projectId,
+            name: spec.name,
+            parent_id: spec.parentId,
+            default: false,
+            protected: false,
+            current_state: "init",
+            expires_at: "2099-01-01T00:00:00Z",
+          },
+        },
+      };
+    },
+  });
+  await assert.rejects(
+    () => createAttestedChild({
+      context: fixture.context,
+      client: wrong,
+      admissionBytes: fixture.bytes,
+      admissionSha256: fixture.sha256,
+      artifactId: ARTIFACT_ID,
+      now: NOW,
+    }),
+    (err) => err instanceof Error && err.message === "create expiry does not match the request" && err.childId === CHILD_ID,
+  );
+});
+
+test("refused expiry keeps the child id for inner cleanup", async () => {
+  const fixture = await prepareFixture();
+  const client = stateClient({
+    onCreate(spec) {
+      return {
+        status: 201,
+        body: {
+          branch: {
+            id: CHILD_ID,
+            project_id: spec.projectId,
+            name: spec.name,
+            parent_id: spec.parentId,
+            default: false,
+            protected: false,
+            current_state: "init",
+          },
+        },
+      };
+    },
+  });
+  let applied = 0;
+  await assert.rejects(
+    () => runEphemeralLifecycle({
+      context: fixture.context,
+      client,
+      admissionBytes: fixture.bytes,
+      admissionSha256: fixture.sha256,
+      artifactId: ARTIFACT_ID,
+      now: NOW,
+      runnerTemp: fixture.runnerTemp,
+      resolveChildUri() {
+        return childUri();
+      },
+      apply() {
+        applied += 1;
+      },
+    }),
+    /create expiry does not match the request/,
+  );
+  assert.equal(applied, 0);
+  assert.equal(client.calls.some((call) => call.method === "getBranch" && call.id === CHILD_ID), true);
+  assert.equal(client.calls.some((call) => call.method === "deleteBranch"), false);
+});
+
+test("lost create with an unknown child id records unresolved inner cleanup", async () => {
+  const fixture = await prepareFixture();
+  const client = stateClient({
+    onCreate() {
+      throw new Error("API request failed");
+    },
+  });
+  await assert.rejects(
+    () => runEphemeralLifecycle({
+      context: fixture.context,
+      client,
+      admissionBytes: fixture.bytes,
+      admissionSha256: fixture.sha256,
+      artifactId: ARTIFACT_ID,
+      now: NOW,
+      runnerTemp: fixture.runnerTemp,
+      resolveChildUri() {
+        return childUri();
+      },
+      apply() {},
+    }),
+    /create response lost and child is absent/,
+  );
+  const absence = JSON.parse(readFileSync(join(fixture.runnerTemp, "production-rehearsal", "receipts", `inner-absence-${ATTEMPT}.json`), "utf8"));
+  assert.equal(absence.phase, "INNER_ABSENCE");
+  assert.equal(absence.outcome, "unresolved");
+  assert.equal(absence.childId, null);
+  assert.equal(absence.outcome === "already-absent", false);
+});
+
+test("prepare failure with no uploaded admission is provably never admitted", async () => {
+  assert.equal(classifyMissingAdmission({
+    prepare: { conclusion: "failure" },
+    admissionUpload: { conclusion: "skipped", artifactId: null },
+    createStep: { conclusion: "skipped", started: false },
+  }), "provably-never-admitted");
+  assert.equal(classifyMissingAdmission({
+    admissionUpload: { conclusion: "skipped", artifactId: null },
+    createStep: { conclusion: "skipped", started: false },
+  }), "possible-creation");
+
+  const runnerTemp = mkdtempSync(join(tmpdir(), "stage2b-prepare-only-"));
+  repos.push({ dir: runnerTemp });
+  const blocked = producerJob("1", "skipped", "skipped");
+  blocked.steps[0].conclusion = "failure";
+  assert.equal(blocked.steps[0].name, "Prepare ephemeral production rehearsal");
+  const service = metadataService({
+    run: metadataRun({ run_attempt: 1 }),
+    artifacts: [{ id: 50, name: "actions-log" }],
+    jobs: [blocked],
+  });
+  const ready = await stageKeylessAdmissionProvenance(metadataEnv(runnerTemp, { GITHUB_RUN_ATTEMPT: "1" }).env, {
+    checkoutDir: repo.dir,
+    githubRequest: service.request,
+  });
+  assert.equal(ready.outcome, "provably-never-admitted");
+  const evidence = JSON.parse(readFileSync(join(runnerTemp, "production-rehearsal", "downloads", "producer-evidence.json"), "utf8"));
+  assert.equal(evidence.prepare.conclusion, "failure");
+  assert.equal(evidence.admissionUpload.conclusion, "skipped");
+  assert.equal(evidence.admissionUpload.artifactId, null);
+  assert.equal(evidence.createStep.conclusion, "skipped");
+  assert.equal(evidence.createStep.started, false);
+  assert.equal(classifyMissingAdmission(evidence), "provably-never-admitted");
+
+  const mixedTemp = mkdtempSync(join(tmpdir(), "stage2b-prepare-mixed-"));
+  repos.push({ dir: mixedTemp });
+  const prepareOnly = producerJob("1", "skipped", "skipped");
+  prepareOnly.steps[0].conclusion = "failure";
+  const mixed = metadataService({
+    run: metadataRun({ run_attempt: 2 }),
+    artifacts: [{ id: 50, name: "actions-log" }],
+    jobs: [prepareOnly, producerJob("2", "failure", "skipped")],
+  });
+  const mixedReady = await stageKeylessAdmissionProvenance(metadataEnv(mixedTemp, { GITHUB_RUN_ATTEMPT: "2" }).env, {
+    checkoutDir: repo.dir,
+    githubRequest: mixed.request,
+  });
+  assert.equal(mixedReady.outcome, "provably-never-admitted");
+  const mixedEvidence = JSON.parse(readFileSync(join(mixedTemp, "production-rehearsal", "downloads", "producer-evidence.json"), "utf8"));
+  assert.equal(mixedEvidence.admissionUpload.conclusion, null);
+  assert.equal(Object.hasOwn(mixedEvidence, "prepare"), false);
+  assert.equal(classifyMissingAdmission(mixedEvidence), "provably-never-admitted");
+});
+
+test("a failed sidecar write rolls back the file it created and keeps a pre-existing one", async () => {
+  const packed = await packagedAdmission("1");
+  const runnerTemp = mkdtempSync(join(tmpdir(), "stage2b-sidecar-full-"));
+  repos.push({ dir: runnerTemp });
+  const downloadDir = join(runnerTemp, "production-rehearsal", "downloads");
+  mkdirSync(downloadDir, { recursive: true });
+  const kept = join(downloadDir, "kept-preexisting.txt");
+  writeFileSync(kept, "keep\n");
+  const zipPath = join(runnerTemp, "admission.zip");
+  writeFileSync(zipPath, packed.zip);
+  const scriptPath = join(runnerTemp, "sidecar-fail.mjs");
+  const specPath = join(runnerTemp, "spec.json");
+  const resultPath = join(runnerTemp, "result.json");
+  writeFileSync(scriptPath, `
+import { createRequire } from "node:module";
+import { mock } from "node:test";
+import { pathToFileURL } from "node:url";
+const require = createRequire(import.meta.url);
+const real = require("node:fs");
+const spec = JSON.parse(real.readFileSync(process.argv[2], "utf8"));
+mock.module("node:fs", {
+  namedExports: {
+    appendFileSync: real.appendFileSync,
+    closeSync: real.closeSync,
+    existsSync: real.existsSync,
+    mkdirSync: real.mkdirSync,
+    openSync: real.openSync,
+    readdirSync: real.readdirSync,
+    readFileSync: real.readFileSync,
+    rmSync: real.rmSync,
+    unlinkSync: real.unlinkSync,
+    writeFileSync(path, data, options) {
+      if (String(path).endsWith(".artifact.json")) {
+        real.writeFileSync(path, "", { flag: "wx" });
+        const err = new Error("ENOSPC");
+        err.code = "ENOSPC";
+        throw err;
+      }
+      return real.writeFileSync(path, data, options);
+    },
+    writeSync() {
+      const err = new Error("ENOSPC");
+      err.code = "ENOSPC";
+      throw err;
+    },
+  },
+});
+const loaded = await import(pathToFileURL(spec.modulePath).href);
+const zip = real.readFileSync(spec.zipPath);
+const request = async ({ route }) => {
+  if (route === "repos/The-AIE/conference-os") {
+    return Buffer.from(JSON.stringify({ id: Number(spec.repoId), full_name: "The-AIE/conference-os" }));
+  }
+  if (route === "repos/The-AIE/conference-os/actions/runs/" + spec.runId) {
+    return Buffer.from(JSON.stringify(spec.run));
+  }
+  if (route.includes("/artifacts?")) {
+    return Buffer.from(JSON.stringify({ total_count: 1, artifacts: [spec.artifact] }));
+  }
+  if (route.includes("/jobs?")) {
+    return Buffer.from(JSON.stringify({ total_count: 1, jobs: [spec.job] }));
+  }
+  if (route.endsWith("/zip")) return zip;
+  throw new Error("unexpected route " + route);
+};
+let message = "resolved";
+try {
+  await loaded.stageKeylessAdmissionProvenance(spec.env, {
+    checkoutDir: spec.checkoutDir,
+    commandLookup: () => true,
+    githubRequest: request,
+  });
+} catch (err) {
+  message = err instanceof Error ? err.message : "throw";
+}
+real.writeFileSync(spec.resultPath, JSON.stringify({
+  message,
+  names: real.readdirSync(spec.downloadDir).sort(),
+}));
+`);
+  writeFileSync(specPath, JSON.stringify({
+    modulePath: fileURLToPath(new URL("./production-rehearsal-guard.mjs", import.meta.url)),
+    checkoutDir: repo.dir,
+    runnerTemp,
+    downloadDir,
+    zipPath,
+    resultPath,
+    repoId: METADATA_REPO_ID,
+    runId: RUN_ID,
+    env: cliEnv({
+      GITHUB_JOB: "cleanup-ephemeral-rehearsal",
+      GH_TOKEN: METADATA_TOKEN,
+      GITHUB_RUN_ATTEMPT: "1",
+      RUNNER_TEMP: runnerTemp,
+    }),
+    run: metadataRun({ run_attempt: 1 }),
+    artifact: admissionArtifact("1", packed.id, packed.zip),
+    job: producerJob("1", "success", "success"),
+  }));
+  const child = spawnSync(process.execPath, ["--experimental-test-module-mocks", scriptPath, specPath], {
+    encoding: "utf8",
+    cwd: SOURCE_ROOT,
+  });
+  assert.equal(child.status, 0, child.stderr || child.stdout);
+  const result = JSON.parse(readFileSync(resultPath, "utf8"));
+  assert.equal(result.message, "artifact staging failed", JSON.stringify(result));
+  assert.equal(result.names.includes("admission-1.artifact.json"), false, JSON.stringify(result.names));
+  assert.equal(result.names.includes("admission-1.json"), false, JSON.stringify(result.names));
+  assert.equal(result.names.includes("kept-preexisting.txt"), true);
+  assert.equal(readFileSync(kept, "utf8"), "keep\n");
 });
 
 test("cleanup-only reruns keep earlier producer results without a new producer job", async () => {
