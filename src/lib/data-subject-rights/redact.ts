@@ -17,7 +17,7 @@ import { REDACTED_NAME } from './subject';
 const REDACTED_TEXT = '[redacted]';
 const ADDRESS_ATOM = /[A-Za-z0-9!#$%'*+\^_`{|}~.-]/;
 const DOMAIN_ATOM = /[A-Za-z0-9.-]/;
-const EMAIL_WRAPPER = /['`{}]/;
+const EMAIL_WRAPPER = /['`{}*_~|]/;
 /** Glue that would make a digit run part of a longer token. */
 const PHONE_GLUE = /[A-Za-z0-9!#$%'*+\^_`{|}~]/;
 const ID_ATOM = /[A-Za-z0-9_-]/;
@@ -90,7 +90,7 @@ function tokenRanges(value: string, needle: string, atom: RegExp, emailBoundary 
     const afterAt = at + needle.length;
     let boundaryAfter = afterAt;
     if (emailBoundary) {
-      // Quotes/braces wrap addresses in prose, but may also occur inside a
+      // Quotes, braces, and Markdown wrap addresses, but may also occur inside a
       // different local part: not'ada@example.com must remain a different person.
       while (beforeAt >= 0 && EMAIL_WRAPPER.test(value[beforeAt]!)) beforeAt -= 1;
       // A run of final dots is punctuation only if no domain continuation follows.

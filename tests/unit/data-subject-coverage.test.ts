@@ -1146,6 +1146,12 @@ const OTHER_ADDRESSES = [
   "not'ada@example.com",
   'not`ada@example.com',
   'not{ada@example.com',
+  'x_ada@example.com',
+  'x~ada@example.com',
+  'x*ada@example.com',
+  'x|ada@example.com',
+  'x**ada@example.com',
+  '**ada@example.com.evil**',
 ] as const;
 
 function scannedNote(note: string, id: string, actorId: string | null = null): Record<string, Row[]> {
@@ -1157,6 +1163,7 @@ function scannedNote(note: string, id: string, actorId: string | null = null): R
 describe('scanned identifiers match only as whole tokens', () => {
   it.each([
     ["'", "'"], ['`', '`'], ['{', '}'], ['[', ']'], ['(', ')'], ['<', '>'],
+    ['*', '*'], ['**', '**'], ['_', '_'], ['__', '__'], ['~', '~'], ['|', '|'],
     ['"', '"'], ['', ','], ['', ';'], [' ', ' '], ['\t', '\n'],
     ['', '.'], ['', '...'], ['(', '...)'], ["'", "...'"],
   ])('redacts email bounded by %j and %j in JSON leaves and legacy receipts', async (before, after) => {
