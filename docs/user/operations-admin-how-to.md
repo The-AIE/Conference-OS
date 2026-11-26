@@ -194,6 +194,13 @@ group-seat invite email unchanged, even when the seat is under the requester's
 registration. Volunteer waiver evidence requires manual review; eligibility is
 checked again inside the write transaction before profiles or benefits change.
 
+Group-seat exports include only seats whose invite email belongs to the
+requester. A shared registration does not include another person's invitation
+or claim token. If a registration transfers to another person before the
+erasure transaction, its directory profile remains unchanged. CFP submissions
+must still match the requester's email or verified account before their IDs
+can select dependent export records.
+
 1. Verify the requester's identity through the operator's approved process.
 2. Record request type, scope, receipt time, jurisdictional deadline, and owner.
 3. Use the supported export, correction, restriction, or deletion workflow.

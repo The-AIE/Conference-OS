@@ -103,6 +103,7 @@ export async function eraseDataSubject(
     let total: EraseDataSubjectResult | undefined;
     let completionNotes = '';
     for (let pass = 1; pass <= 3; pass++) {
+      let retainedRegistrationIds: string[] = [];
       const result = await runErasureTransaction(db, async (tx) => {
         await rewriteDiscoveredLedger(tx, subjectEmail, ledgerIds);
         const registrations = await idsThen(
@@ -110,6 +111,7 @@ export async function eraseDataSubject(
           (args) => tx.registration.findMany({ where: args.where }),
           (row) => emailValueMatches(row.email, emails) || ownedClerk(row.clerkUserId, clerkIds),
         );
+        retainedRegistrationIds = registrations.map((row) => row.id);
         const liveRegs = registrations.filter((r) => !isRegistrationErased(r));
         // Empty subject (never had data) is still a successful COMPLETED erasure
         // for the ledger; "alreadyErased" when every matched reg is already redacted.
@@ -360,7 +362,11 @@ export async function eraseDataSubject(
           });
           volunteerBenefitGrantsUpdated += erasureWriteCount(redacted);
         }
-        const coverageUpdated = await writeHarvestedCoverage(tx, harvest, {
+        // Use parents rechecked by id in this transaction, before erasure clears their identifiers.
+        const coverageUpdated = await writeHarvestedCoverage(tx, {
+          ...harvest,
+          anchors: { ...harvest.anchors, registration: retainedRegistrationIds },
+        }, {
           clerkIds: fixedClerkIds,
           phones: input.subjectPhone ? [input.subjectPhone] : [],
         });
@@ -460,7 +466,7 @@ export async function eraseDataSubject(
       total = mergeErasureResults(total, result);
       // A committed id-only transaction cannot detect inserts outside its harvest.
       // Rediscover on the original person identifiers, never identifiers learned from rows.
-      discovered = await discoverTargets(db, subjectEmail, fixedClerkIds, discovered.registrationIds);
+      discovered = await discoverTargets(db, subjectEmail, fixedClerkIds, retainedRegistrationIds);
       if (discovered.acceptances.length > 0) throw new VolunteerWaiverErasureManualReviewError();
       harvest = await harvestSubjectCoverage(db, coverageContext(), { pendingOnly: true });
       const pending = pendingTargets(discovered, emails);

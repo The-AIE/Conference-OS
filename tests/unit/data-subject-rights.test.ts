@@ -27,6 +27,7 @@ vi.mock('@/lib/logger', () => ({
 }));
 
 import { COVERAGE_MODELS } from '../../src/lib/data-subject-rights/coverage-models';
+import * as coverage from '../../src/lib/data-subject-rights/coverage';
 import {
   legacyAnonymizeEmail,
   subjectLedgerKey,
@@ -1693,6 +1694,34 @@ describe('data-subject pure helpers', () => {
 });
 
 describe('exportDataSubject', () => {
+  it('seeds coverage only with CFP ids that still match the fixed subject identifiers', async () => {
+    setIdentityProviderForTests(verifiedClerkProvider(() => ['user_subject']));
+    const ownCfps = [
+      { id: 'cfp_email', email: 'ada@example.com', clerkUserId: null },
+      { id: 'cfp_clerk', email: 'alternate@example.com', clerkUserId: 'user_subject' },
+    ];
+    const db = createMockDb({ cfps: ownCfps });
+    // Model a reassignment between the indexed lookup and reading the CFP row.
+    vi.mocked(db.cfpSubmission.findMany).mockResolvedValueOnce([
+      ...ownCfps,
+      { id: 'cfp_moved', email: 'grace@example.com', clerkUserId: 'user_other' },
+    ] as never);
+    const exportCoverage = vi.spyOn(coverage, 'exportSubjectCoverage');
+    try {
+      const result = await exportDataSubject(db, ERASE_INPUT);
+      expect(result.bundle.cfpSubmissions).toEqual(ownCfps);
+      expect(result.json).not.toContain('cfp_moved');
+      expect(result.json).not.toContain('grace@example.com');
+      // No current model consumes the CFP anchor. Guard the real coverage
+      // boundary so future dependent models cannot inherit a stale owner id.
+      expect(exportCoverage).toHaveBeenCalledWith(db, expect.objectContaining({
+        cfpIds: ['cfp_email', 'cfp_clerk'],
+      }));
+    } finally {
+      exportCoverage.mockRestore();
+    }
+  });
+
   it('drops related rows when a discovered registration has moved to another owner', async () => {
     const db = createMockDb({
       registrations: [makeReg()],
@@ -1803,8 +1832,10 @@ describe('exportDataSubject', () => {
     ).toEqual(['virt_ada', 'virt_linked']);
     expect(
       (result.bundle.groupSeats as Array<{ id: string }>).map((row) => row.id).sort(),
-    ).toEqual(['seat_ada', 'seat_guest']);
+    ).toEqual(['seat_ada']);
     expect(result.json).toContain('ada@example.com');
+    expect(result.json).not.toContain('guest@example.com');
+    expect(result.json).not.toContain('claim_guest');
     expect(result.json).not.toContain('grace@example.com');
     expect(result.csv).toContain('ada@example.com');
     expect(result.csv).not.toContain('grace@example.com');
@@ -1979,12 +2010,21 @@ describe('fixed Clerk id and in-transaction ownership (#409)', () => {
     });
   });
 
-  it('does not change a row reassigned to another person between discovery and the transaction', async () => {
+  it.each(['ada@example.com', 'alternate@example.com'])('does not change a row or its dependent coverage reassigned between discovery and the transaction (retained email=%s)', async (email) => {
+    setIdentityProviderForTests(verifiedClerkProvider(() => ['user_subject']));
+    const movedProfile = {
+      id: 'dir_move', registrationId: 'reg_move', bio: 'Transferred biography',
+      interests: ['compilers'], photoUrl: 'https://example.com/moved.jpg',
+    };
     const db = createMockDb({
       registrations: [
-        makeReg({ id: 'reg_keep', answers: [] }),
+        makeReg({ id: 'reg_keep', email, clerkUserId: email === 'ada@example.com' ? null : 'user_subject', answers: [] }),
         makeReg({ id: 'reg_move', email: 'ada@example.com', firstName: 'Ada', answers: [] }),
       ],
+      coverage: { directoryProfile: [
+        { id: 'dir_keep', registrationId: 'reg_keep', bio: 'Subject biography' },
+        movedProfile,
+      ] },
     });
     const findMany = db.registration.findMany as unknown as {
       getMockImplementation: () =>
@@ -2022,6 +2062,10 @@ describe('fixed Clerk id and in-transaction ownership (#409)', () => {
       email: 'grace@example.com',
       clerkUserId: 'user_grace',
     });
+    expect(db._state.coverage.get('directoryProfile')?.find((row) => row.id === 'dir_move'))
+      .toEqual(movedProfile);
+    expect(db._state.coverage.get('directoryProfile')?.find((row) => row.id === 'dir_keep'))
+      .toMatchObject({ bio: '[redacted]' });
   });
 });
 

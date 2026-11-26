@@ -203,7 +203,7 @@ export async function exportDataSubject(
         emailMatchWhere(db, 'ScholarshipApplication', ['email'], emails),
         emailMatchWhere(db, 'VirtualRegistration', ['email'], emails, regExtra),
         emailMatchWhere(db, 'TicketOrder', ['purchaserEmail', 'billingEmail'], emails),
-        emailMatchWhere(db, 'GroupSeat', ['inviteEmail'], emails, regExtra),
+        emailMatchWhere(db, 'GroupSeat', ['inviteEmail'], emails),
         emailMatchWhere(
           db,
           'CfpSubmission',
@@ -249,10 +249,7 @@ export async function exportDataSubject(
         }))),
       ),
       readWhere(seatWhere, (args) => db.groupSeat.findMany(args as never)).then((rows) =>
-        rows.filter(
-          (row) =>
-            emailValueMatches(row.inviteEmail, emails) || ownedRegistration(row.registrationId),
-        ),
+        rows.filter((row) => emailValueMatches(row.inviteEmail, emails)),
       ),
       readWhere(cfpWhere, (args) => db.cfpSubmission.findMany(args as never)),
       readWhere(commWhere, (args) => db.speakerComm.findMany(args as never)).then((rows) =>
@@ -273,6 +270,12 @@ export async function exportDataSubject(
         eventByProfile.get(acceptance.profileId)
       )
     );
+    // Only currently owned CFP rows may seed dependent coverage.
+    const scopedCfp = filterExportRowsToSubject(
+      cfpSubmissions,
+      subjectEmail,
+      clerkIdSet
+    );
     const coverage = await exportSubjectCoverage(
       db,
       subjectCoverageContext({
@@ -281,7 +284,7 @@ export async function exportDataSubject(
         phones: input.subjectPhone ? [input.subjectPhone] : [],
         // Own rows matched by the fixed email or verified Clerk id. Not linked ids.
         registrationIds: registrations.map((row) => row.id),
-        cfpIds: cfpSubmissions.map((row) => row.id),
+        cfpIds: scopedCfp.map((row) => row.id),
         volunteerIds: volunteerProfiles.map((row) => row.id),
       }),
     );
@@ -291,11 +294,6 @@ export async function exportDataSubject(
     );
 
     // Defense in depth: drop any row that does not match subject email or clerk id.
-    const scopedCfp = filterExportRowsToSubject(
-      cfpSubmissions,
-      subjectEmail,
-      clerkIdSet
-    );
     const scopedRegs = withOpenedRegistrationAnswers(
       filterExportRowsToSubject(
         registrations,
