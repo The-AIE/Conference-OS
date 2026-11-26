@@ -970,3 +970,176 @@ describe('identifier discovery is a fixed point before export or erasure', () =>
     );
   });
 });
+
+const OTHER_ADDRESSES = [
+  'not-ada@example.com',
+  'ada@example.com.evil',
+  'xada@example.com',
+] as const;
+
+function scannedNote(note: string, id: string): Record<string, Row[]> {
+  return {
+    broadcast: [{ id: `broadcast_${id}`, audience: null, body: { note }, smsBody: null }],
+    domainEvent: [{ id: `evt_${id}`, payload: { note }, actorId: null }],
+    auditLog: [{ id: `audit_${id}`, diff: { note }, ip: null, actorId: null }],
+  };
+}
+
+describe('scanned identifiers match only as whole tokens', () => {
+  it('does not export or erase a row that only contains a different address', async () => {
+    for (const mailbox of OTHER_ADDRESSES) {
+      const slug = mailbox.replace(/[^a-z]+/g, '_');
+      const { db, tables } = dbFor(scannedNote(mailbox, slug));
+      const exported = await exportSubjectCoverage(db, CTX);
+      expect(exported.Broadcast ?? [], mailbox).toEqual([]);
+      expect(exported.DomainEvent ?? [], mailbox).toEqual([]);
+      expect(exported.AuditLog ?? [], mailbox).toEqual([]);
+      await eraseSubjectCoverage(db, CTX);
+      expect(tables.get('broadcast')?.[0]?.body, mailbox).toEqual({ note: mailbox });
+      expect(tables.get('domainEvent')?.[0]?.payload, mailbox).toEqual({ note: mailbox });
+      expect(tables.get('auditLog')?.[0]?.diff, mailbox).toEqual({ note: mailbox });
+    }
+  });
+
+  it('exports and redacts an address when both sides are outside an address token', async () => {
+    const alias = anonymizeEmail(ADA);
+    const positives = [
+      { note: '"ada@example.com"', expectNote: `"${alias}"` },
+      { note: '<ADA@example.com>', expectNote: `<${alias}>` },
+      { note: 'to: ada@example.com,', expectNote: `to: ${alias},` },
+    ];
+    for (const [index, item] of positives.entries()) {
+      const { db, tables } = dbFor(scannedNote(item.note, `pos_${index}`));
+      const exported = await exportSubjectCoverage(db, CTX);
+      expect((exported.Broadcast ?? []).map((row) => row.id), item.note).toEqual([
+        `broadcast_pos_${index}`,
+      ]);
+      expect((exported.DomainEvent ?? []).map((row) => row.id), item.note).toEqual([
+        `evt_pos_${index}`,
+      ]);
+      expect((exported.AuditLog ?? []).map((row) => row.id), item.note).toEqual([
+        `audit_pos_${index}`,
+      ]);
+      await eraseSubjectCoverage(db, CTX);
+      expect((tables.get('broadcast')?.[0]?.body as { note?: string }).note, item.note).toBe(
+        item.expectNote,
+      );
+      expect((tables.get('domainEvent')?.[0]?.payload as { note?: string }).note, item.note).toBe(
+        item.expectNote,
+      );
+      expect((tables.get('auditLog')?.[0]?.diff as { note?: string }).note, item.note).toBe(
+        item.expectNote,
+      );
+    }
+  });
+
+  it('does not export or erase a longer number that contains the subject phone digits', async () => {
+    const longer = ['+15551212999', '15551212999', '1 (555) 121-2999'];
+    for (const [index, note] of longer.entries()) {
+      const { db, tables } = dbFor(scannedNote(note, `long_phone_${index}`));
+      const exported = await exportSubjectCoverage(db, CTX);
+      expect(exported.Broadcast ?? [], note).toEqual([]);
+      expect(exported.DomainEvent ?? [], note).toEqual([]);
+      expect(exported.AuditLog ?? [], note).toEqual([]);
+      await eraseSubjectCoverage(db, CTX);
+      expect(tables.get('broadcast')?.[0]?.body, note).toEqual({ note });
+      expect(tables.get('domainEvent')?.[0]?.payload, note).toEqual({ note });
+      expect(tables.get('auditLog')?.[0]?.diff, note).toEqual({ note });
+    }
+  });
+
+  it('redacts only the subject address when a payload also names someone else', async () => {
+    const alias = anonymizeEmail(ADA);
+    const note =
+      'to: ada@example.com, cc: not-ada@example.com; see ada@example.com.evil and xada@example.com';
+    const { db, tables } = dbFor({
+      broadcast: [
+        {
+          id: 'broadcast_both',
+          audience: null,
+          body: {
+            subject: ADA,
+            other: 'not-ada@example.com',
+            evil: 'ada@example.com.evil',
+            glued: 'xada@example.com',
+            note,
+          },
+          smsBody: null,
+        },
+      ],
+      domainEvent: [
+        {
+          id: 'evt_both',
+          payload: { note },
+          actorId: null,
+        },
+      ],
+    });
+    const exported = await exportSubjectCoverage(db, CTX);
+    expect((exported.Broadcast ?? []).map((row) => row.id)).toEqual(['broadcast_both']);
+    expect((exported.DomainEvent ?? []).map((row) => row.id)).toEqual(['evt_both']);
+    await eraseSubjectCoverage(db, CTX);
+    expect(tables.get('broadcast')?.[0]?.body).toEqual({
+      subject: alias,
+      other: 'not-ada@example.com',
+      evil: 'ada@example.com.evil',
+      glued: 'xada@example.com',
+      note: `to: ${alias}, cc: not-ada@example.com; see ada@example.com.evil and xada@example.com`,
+    });
+    expect((tables.get('domainEvent')?.[0]?.payload as { note?: string }).note).toBe(
+      `to: ${alias}, cc: not-ada@example.com; see ada@example.com.evil and xada@example.com`,
+    );
+  });
+
+  it('learns a phone from a later contact and matches that digit sequence as a whole number', async () => {
+    const ctx = noInitialPhone();
+    const { db, tables } = dbFor({
+      broadcast: [
+        {
+          id: 'broadcast_formatted',
+          audience: null,
+          body: { note: 'call 1 (555) 121-2 now' },
+          smsBody: null,
+        },
+        {
+          id: 'broadcast_beside',
+          audience: null,
+          body: { note: 'ref 999 call +15551212 thanks' },
+          smsBody: null,
+        },
+        {
+          id: 'broadcast_longer',
+          audience: null,
+          body: { note: '+15551212999' },
+          smsBody: null,
+        },
+      ],
+      crmContact: [
+        {
+          id: 'crm_phone',
+          email: ADA,
+          firstName: 'Ada',
+          lastName: 'Lovelace',
+          phone: '+15551212',
+          tags: [],
+          roleHints: [],
+        },
+      ],
+    });
+    const exported = await exportSubjectCoverage(db, ctx);
+    expect((exported.Broadcast ?? []).map((row) => row.id).sort()).toEqual([
+      'broadcast_beside',
+      'broadcast_formatted',
+    ]);
+    await eraseSubjectCoverage(db, ctx);
+    expect(tables.get('broadcast')?.find((row) => row.id === 'broadcast_formatted')?.body).toEqual({
+      note: 'call [redacted] now',
+    });
+    expect(tables.get('broadcast')?.find((row) => row.id === 'broadcast_beside')?.body).toEqual({
+      note: 'ref 999 call [redacted] thanks',
+    });
+    expect(tables.get('broadcast')?.find((row) => row.id === 'broadcast_longer')?.body).toEqual({
+      note: '+15551212999',
+    });
+  });
+});

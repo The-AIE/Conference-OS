@@ -14,7 +14,7 @@ import {
   type CoverageModel,
 } from './coverage-models';
 import type { AnchorName } from './inventory';
-import { NAME_PAIRS, nextData } from './redact';
+import { emailValueMatches, NAME_PAIRS, nextData, valueMentionsSubject } from './redact';
 import { REDACTED_NAME } from './subject';
 
 const PAGE = 100;
@@ -209,19 +209,15 @@ function remember(bag: Bag, spec: CoverageModel, row: Row): boolean {
   return grew;
 }
 
-function emailHit(value: unknown, emails: readonly string[]): boolean {
-  if (typeof value !== 'string' || value.length === 0) return false;
-  const normalized = normalizeSubjectEmail(value);
-  return emails.some((email) => normalizeSubjectEmail(email) === normalized);
-}
-
 function rowMatches(spec: CoverageModel, row: Row, bag: Bag): boolean {
   for (const field of spec.email ?? []) {
-    if (emailHit(row[field], bag.emails)) return true;
+    if (emailValueMatches(row[field], bag.emails)) return true;
   }
   for (const field of spec.emailList ?? []) {
     const value = row[field];
-    if (Array.isArray(value) && value.some((item) => emailHit(item, bag.emails))) return true;
+    if (Array.isArray(value) && value.some((item) => emailValueMatches(item, bag.emails))) {
+      return true;
+    }
   }
   for (const [field, anchor, kindField, kindValue] of spec.id ?? []) {
     if (typeof row[field] !== 'string' || !bag[anchor].has(row[field])) continue;
@@ -229,16 +225,17 @@ function rowMatches(spec: CoverageModel, row: Row, bag: Bag): boolean {
     return true;
   }
   if (!spec.scan) return false;
-  const blob = JSON.stringify(
-    Object.fromEntries(Object.entries(row).filter(([key]) => key !== 'id')),
-  ).toLowerCase();
-  if (bag.emails.some((email) => blob.includes(email.toLowerCase()))) return true;
-  if ([...bag.phones].some((phone) => blob.includes(phone.toLowerCase()))) return true;
+  const scanned: Record<string, unknown> = {};
+  for (const [key, value] of Object.entries(row)) {
+    if (key !== 'id') scanned[key] = value;
+  }
+  const ids: string[] = [];
   for (const anchor of ANCHORS) {
     for (const id of bag[anchor]) {
-      if (id !== row.id && blob.includes(id.toLowerCase())) return true;
+      if (id !== row.id) ids.push(id);
     }
   }
+  if (valueMentionsSubject(scanned, bag.emails, bag.phones, ids)) return true;
   return typeof row.actorId === 'string' && bag.clerk.has(row.actorId);
 }
 
