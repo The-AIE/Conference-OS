@@ -15,6 +15,7 @@ import {
   isAnonymizedEmail,
   legacyAnonymizeEmail,
   normalizeSubjectEmail,
+  subjectLedgerKey,
 } from '../../src/lib/data-subject-rights/alias';
 import {
   eraseSubjectCoverage,
@@ -242,7 +243,23 @@ describe('subject coverage engine', () => {
     expect(COVERAGE_MODELS.length).toBeGreaterThan(10);
     const owned = COVERAGE_MODELS.filter((spec) => spec.ownership === 'owned');
     expect(owned.length).toBeGreaterThan(10);
+    const supplied = new Set(['registration', 'clerk', 'cfp', 'volunteer']);
+    const reachable = (spec: CoverageModel) =>
+      (spec.email ?? []).length > 0 ||
+      (spec.emailList ?? []).length > 0 ||
+      spec.actor === true ||
+      (spec.id ?? []).some(([, anchor]) => supplied.has(anchor));
     for (const spec of owned) {
+      if (!reachable(spec)) {
+        const subject = fill(spec, 'ada');
+        const { db, tables } = dbFor({ ...parents(spec), [spec.delegate]: [subject] });
+        const before = JSON.stringify(tables.get(spec.delegate));
+        const exported = await exportSubjectCoverage(db, CTX);
+        expect(exported[spec.model], spec.model).toBeUndefined();
+        await eraseSubjectCoverage(db, CTX);
+        expect(JSON.stringify(tables.get(spec.delegate)), spec.model).toBe(before);
+        continue;
+      }
       const subject = fill(spec, 'ada');
       const other = fill(spec, 'grace');
       const seed = { ...parents(spec), [spec.delegate]: [subject, other] };
@@ -448,6 +465,44 @@ describe('subject coverage engine', () => {
       ADA,
     );
     expect(rows).toEqual([]);
+  });
+
+  it('rewrites a mixed-case plaintext ledger row when the request is lowercase', async () => {
+    const stored = 'ADA@example.com';
+    const requested = 'ada@example.com';
+    const key = subjectLedgerKey(requested);
+    const row = {
+      id: 'old_case',
+      subjectEmail: stored,
+      status: 'COMPLETED',
+      type: 'EXPORT',
+    };
+    const rewritten: string[] = [];
+    const rows = await claimSubjectLedger(
+      {
+        dataSubjectRequest: {
+          findMany: async ({ where }) => {
+            const hit = where.OR.some((clause) => {
+              const spec = clause.subjectEmail;
+              if (typeof spec === 'string') return spec === stored || spec === key;
+              return (
+                spec.mode === 'insensitive' &&
+                stored.trim().toLowerCase() === spec.equals.trim().toLowerCase()
+              );
+            });
+            return hit ? [row] : [];
+          },
+          update: async ({ data }) => {
+            rewritten.push(data.subjectEmail);
+            row.subjectEmail = data.subjectEmail;
+          },
+        },
+      },
+      requested,
+    );
+    expect(rewritten).toEqual([key]);
+    expect(rows[0]?.subjectEmail).toBe(key);
+    expect(row.subjectEmail).not.toBe(stored);
   });
 
   it('does not export or erase a row that mentions only Ada by name', async () => {
@@ -712,43 +767,33 @@ describe('subject coverage engine', () => {
   it('omits unchanged JSON nulls from the erasure write', async () => {
     const writes: Array<Record<string, unknown>> = [];
     const { db, tables } = dbFor({
-      crmContact: [
+      bugReport: [
         {
-          id: ANCHOR.contact!,
-          email: ADA,
-          firstName: 'Ada',
-          lastName: 'Lovelace',
-          phone: null,
-          tags: [],
-          roleHints: [],
-        },
-      ],
-      crmContactEnrichment: [
-        {
-          id: 'enr_ada',
-          contactId: ANCHOR.contact!,
-          companyName: 'Engines',
-          jobTitle: null,
-          linkedInUrl: null,
-          companySize: null,
-          industry: null,
-          raw: null,
+          id: 'bug_ada',
+          reporterEmail: anonymizeEmail(ADA),
+          reporterName: 'Redacted',
+          reporterClerkId: null,
+          description: '[redacted]',
+          title: 'still live',
+          pageUrl: null,
+          screenshotUrl: null,
+          pageContext: null,
         },
       ],
     });
-    const enrichment = db.crmContactEnrichment as {
+    const bugs = db.bugReport as {
       updateMany: (args: { where: { id: { in: string[] } }; data: Record<string, unknown> }) => Promise<{ count: number }>;
     };
-    const real = enrichment.updateMany.bind(enrichment);
-    enrichment.updateMany = async (args) => {
+    const real = bugs.updateMany.bind(bugs);
+    bugs.updateMany = async (args) => {
       writes.push(args.data);
       return real(args);
     };
     await eraseSubjectCoverage(db, CTX);
     expect(writes).toHaveLength(1);
-    expect(writes[0]).toEqual({ companyName: null });
-    expect(tables.get('crmContactEnrichment')?.[0]?.companyName).toBeNull();
-    expect(tables.get('crmContactEnrichment')?.[0]?.raw).toBeNull();
+    expect(writes[0]).toEqual({ title: '[redacted]' });
+    expect(tables.get('bugReport')?.[0]?.pageContext).toBeNull();
+    expect(tables.get('bugReport')?.[0]?.title).toBe('[redacted]');
   });
 
   it('replaces capability tokens with an unguessable value and keeps it', async () => {
@@ -1002,15 +1047,6 @@ const PREVIOUS_MAILBOX = 'previous@example.com';
 const SUPERSTRING_MAILBOX = 'old-ada@example.com';
 const NEIGHBOR_MAILBOX = 'not-ada@example.com';
 
-type CoverageRun = {
-  models?: readonly CoverageModel[];
-  passCap?: number;
-};
-
-function runOptions(options?: CoverageRun): CoverageRun | undefined {
-  return options;
-}
-
 function laterPhoneSeed(): Record<string, Row[]> {
   return {
     domainEvent: [
@@ -1092,38 +1128,38 @@ function reversedDependencyOrder(): CoverageModel[] {
   throw new Error('no shuffled catalog put the dependent models first');
 }
 
-describe('identifier discovery is a fixed point before export or erasure', () => {
-  it('exports and erases a domain event that holds only a phone learned from a contact', async () => {
+describe('identifier discovery does not grow from data rows', () => {
+  it('does not learn a phone from a contact into the subject set', async () => {
     const ctx = noInitialPhone();
     const { db, tables } = dbFor(laterPhoneSeed());
-    const exported = await exportSubjectCoverage(db, ctx, runOptions());
+    const exported = await exportSubjectCoverage(db, ctx);
     const ids = (exported.DomainEvent ?? []).map((row) => row.id);
     expect(ids).toContain('evt_phone');
     expect(ids).not.toContain('evt_other_phone');
-    await eraseSubjectCoverage(db, ctx, runOptions());
+    await eraseSubjectCoverage(db, ctx);
     const phoneBody = JSON.stringify(
       tables.get('domainEvent')?.find((row) => row.id === 'evt_phone')?.payload,
     );
-    expect(phoneBody).not.toContain(LATER_PHONE);
-    expect(phoneBody).toContain('[redacted]');
+    expect(phoneBody).toContain(LATER_PHONE);
+    expect(phoneBody).not.toContain('[redacted]');
     expect(
       JSON.stringify(tables.get('domainEvent')?.find((row) => row.id === 'evt_other_phone')?.payload),
     ).toContain('+15550000000');
     expect(tables.get('crmContact')?.[0]?.phone).toBeNull();
   });
 
-  it('redacts a domain event that holds only an older consent address', async () => {
+  it('does not add an older consent address to the subject set', async () => {
     const { db, tables } = dbFor(consentEventSeed());
-    const exported = await exportSubjectCoverage(db, CTX, runOptions());
+    const exported = await exportSubjectCoverage(db, CTX);
     const ids = (exported.DomainEvent ?? []).map((row) => row.id);
     expect(ids).toContain('evt_previous');
     expect(ids).not.toContain('evt_grace');
-    await eraseSubjectCoverage(db, CTX, runOptions());
+    await eraseSubjectCoverage(db, CTX);
     const note = JSON.stringify(
       tables.get('domainEvent')?.find((row) => row.id === 'evt_previous')?.payload,
     );
-    expect(note).not.toContain(PREVIOUS_MAILBOX);
-    expect(note).toContain(anonymizeEmail(ADA));
+    expect(note).toContain(PREVIOUS_MAILBOX);
+    expect(note).not.toContain(anonymizeEmail(ADA));
     expect(
       JSON.stringify(tables.get('domainEvent')?.find((row) => row.id === 'evt_grace')?.payload),
     ).toContain(GRACE);
@@ -1149,12 +1185,14 @@ describe('identifier discovery is a fixed point before export or erasure', () =>
         },
       ],
     });
-    await eraseSubjectCoverage(db, CTX, runOptions());
+    await eraseSubjectCoverage(db, CTX);
     const payload = tables.get('domainEvent')?.find((row) => row.id === 'evt_super')?.payload as {
       note?: string;
     };
     const alias = anonymizeEmail(ADA);
-    expect(payload.note).toBe(`from ${alias} and ${alias} but not ${NEIGHBOR_MAILBOX}`);
+    expect(payload.note).toBe(
+      `from ${SUPERSTRING_MAILBOX} and ${alias} but not ${NEIGHBOR_MAILBOX}`,
+    );
   });
 
   it('matches export and erasure when the catalog order is shuffled', async () => {
@@ -1204,39 +1242,29 @@ describe('identifier discovery is a fixed point before export or erasure', () =>
     const mixed = await snapshot(shuffled);
     expect(mixed).toEqual(natural);
     expect(natural.events).toEqual(['evt_phone', 'evt_previous']);
-    expect(natural.phoneNote).not.toContain(LATER_PHONE);
-    expect(natural.previousNote).not.toContain(PREVIOUS_MAILBOX);
-    expect(natural.previousNote).toContain(anonymizeEmail(ADA));
+    expect(natural.phoneNote).toContain(LATER_PHONE);
+    expect(natural.previousNote).toContain(PREVIOUS_MAILBOX);
+    expect(natural.previousNote).not.toContain(anonymizeEmail(ADA));
     expect(natural.graceNote).toContain(GRACE);
     expect(natural.otherNote).toContain('+15550000000');
     expect(natural.phone).toBeNull();
     expect(natural.consent).toBe(anonymizeEmail(ADA));
   });
 
-  it('fails closed when identifier discovery exceeds the pass cap', async () => {
+  it('does not select a phone-only event from a contact phone', async () => {
     const ctx = noInitialPhone();
-    const { db, tables } = dbFor(laterPhoneSeed());
-    let writes = 0;
-    for (const name of Object.keys(db)) {
-      const delegate = db[name] as {
-        updateMany?: (args: { where: { id: { in: string[] } }; data: Row }) => Promise<{ count: number }>;
-      };
-      if (typeof delegate.updateMany !== 'function') continue;
-      const updateMany = delegate.updateMany.bind(delegate);
-      delegate.updateMany = async (args) => {
-        writes += 1;
-        return updateMany(args);
-      };
-    }
-    await expect(eraseSubjectCoverage(db, ctx, { passCap: 1 })).rejects.toThrow(
-      /did not finish within 1 passes/,
+    const seed = laterPhoneSeed();
+    seed.domainEvent = (seed.domainEvent ?? []).map((row) =>
+      row.id === 'evt_phone' ? { ...row, actorId: 'stranger_actor' } : row,
     );
-    expect(writes).toBe(0);
-    expect(JSON.stringify(tables.get('domainEvent')?.[0]?.payload)).toContain(LATER_PHONE);
-    expect(tables.get('crmContact')?.[0]?.phone).toBe(LATER_PHONE);
-    await expect(exportSubjectCoverage(db, ctx, { passCap: 1 })).rejects.toThrow(
-      /refusing to export or erase/,
+    const { db, tables } = dbFor(seed);
+    const exported = await exportSubjectCoverage(db, ctx);
+    expect((exported.DomainEvent ?? []).map((row) => row.id)).not.toContain('evt_phone');
+    await eraseSubjectCoverage(db, ctx);
+    expect(JSON.stringify(tables.get('domainEvent')?.find((row) => row.id === 'evt_phone')?.payload)).toContain(
+      LATER_PHONE,
     );
+    expect(tables.get('crmContact')?.[0]?.phone).toBeNull();
   });
 });
 
@@ -1327,8 +1355,8 @@ describe('scanned identifiers match only as whole tokens', () => {
     );
   });
 
-  it('learns a phone from a later contact and matches that digit sequence as a whole number', async () => {
-    const ctx = noInitialPhone();
+  it('redacts a request-supplied phone as a whole number and does not learn one from a contact', async () => {
+    const ctx = { ...noInitialPhone(), phones: ['+15551212'] };
     const { db, tables } = dbFor({
       domainEvent: [
         {

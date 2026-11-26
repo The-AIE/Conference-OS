@@ -44,6 +44,8 @@ export async function eraseDataSubject(
     subjectEmail: string;
     requestedByClerkId: string | null;
     eventId?: string | null;
+    /** Included only when the request itself supplies a phone. Never learned from a row. */
+    subjectPhone?: string | null;
     /** Must be exactly true — server actions enforce a UI confirmation step. */
     confirm: true;
   }
@@ -59,7 +61,6 @@ export async function eraseDataSubject(
 
   const anonymizedEmail = anonymizeEmail(subjectEmail);
   const ledgerKey = subjectLedgerKey(subjectEmail);
-  await claimSubjectLedger(db, subjectEmail);
   const request = await db.dataSubjectRequest.create({
     data: {
       type: 'ERASURE',
@@ -71,22 +72,20 @@ export async function eraseDataSubject(
     },
   });
   try {
-    // Discovery is read-only and outside this transaction. Writes, the
-    // COMPLETED receipt, and the audit row commit together. A timeout or
-    // later throw rolls the batch back; the catch marks the request FAILED.
+    // Discovery stays outside the write transaction. Ledger rewrites commit
+    // with the subject writes; a later throw rolls them back and marks FAILED.
     const discovered = await discoverTargets(db, subjectEmail);
     if (discovered.acceptances.length > 0) throw new VolunteerWaiverErasureManualReviewError();
     const harvest = await harvestSubjectCoverage(db, subjectCoverageContext({
       subjectEmail,
-      registrations: discovered.registrations,
-      cfpIds: discovered.cfpIds,
-      volunteerProfiles: discovered.profiles,
       clerkIds: discovered.clerkIds,
+      phones: input.subjectPhone ? [input.subjectPhone] : [],
     }));
     for (let attempt = 1; attempt <= ERASE_SERIALIZABLE_ATTEMPTS; attempt++) {
       try {
         return await db.$transaction(
       async (tx) => {
+        await claimSubjectLedger(tx, subjectEmail);
         const { registrations: matchedRegs } = await findSubjectRegistrations(tx, subjectEmail);
         const registrations = await idsThen(
           discovered.registrationIds,
@@ -126,7 +125,6 @@ export async function eraseDataSubject(
         let speakerCommsUpdated = 0;
         let volunteerProfilesUpdated = 0;
         let volunteerBenefitGrantsUpdated = 0;
-        let coveredCfpIds = discovered.cfpIds;
         {
           // Group by the payload of registrationErasureUpdate(current email).
           if (liveRegs.length > 0) {
@@ -175,14 +173,7 @@ export async function eraseDataSubject(
             }))
           );
           const virtuals = await idsThen(discovered.virtualIds, (args) => tx.virtualRegistration.findMany(args), await tx.virtualRegistration.findMany({
-            where: {
-              OR: [
-                ...emailOr,
-                ...(registrations.length
-                  ? [{ registrationId: { in: registrations.map((r) => r.id) } }]
-                  : []),
-              ],
-            },
+            where: { OR: emailOr },
           }));
           const liveVirtuals = virtuals.filter(
             (row) =>
@@ -263,26 +254,16 @@ export async function eraseDataSubject(
               inviteEmail: anonymizeEmail(seat.inviteEmail as string),
             }))
           );
-          const clerkUserIds = [
-            ...new Set(
-              registrations
-                .map((r) => r.clerkUserId)
-                .filter(
-                  (id): id is string => typeof id === "string" && id.length > 0,
-                ),
-            ),
-          ];
           const cfps = await idsThen(discovered.cfpIds, (args) => tx.cfpSubmission.findMany(args), await tx.cfpSubmission.findMany({
             where: {
               OR: [
                 ...emailOr,
-                ...(clerkUserIds.length
-                  ? [{ clerkUserId: { in: clerkUserIds } }]
+                ...(discovered.clerkIds.length
+                  ? [{ clerkUserId: { in: [...discovered.clerkIds] } }]
                   : []),
               ],
             },
           }));
-          coveredCfpIds = cfps.map((row) => row.id);
           const liveCfps = cfps.filter(
             (row) =>
               !(
@@ -372,11 +353,8 @@ export async function eraseDataSubject(
           volunteerBenefitGrantsUpdated += erasureWriteCount(redacted);
         }
         const coverageUpdated = await writeHarvestedCoverage(tx, harvest, {
-          registrationIds: registrations.map((row) => row.id),
-          clerkIds: registrations.flatMap((row) => (row.clerkUserId ? [row.clerkUserId] : [])),
-          cfpIds: coveredCfpIds,
-          volunteerIds: volunteerProfiles.map((row) => row.id),
-          emails: subjectEmailLookupValues(subjectEmail),
+          clerkIds: discovered.clerkIds,
+          phones: input.subjectPhone ? [input.subjectPhone] : [],
         });
         const coverageQuiet = coverageUpdated === 0;
         const volunteerWrites =

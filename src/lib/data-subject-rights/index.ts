@@ -8,7 +8,8 @@
  *
  * Erasure anonymizes PII in place (no hard deletes) so financial/order
  * referential integrity is preserved. Export is scoped strictly to the
- * subject email and any clerkUserId values found on that subject's rows.
+ * requested email, the Clerk id whose verified email equals it, and a phone
+ * only when the request supplies one.
  */
 
 export type {

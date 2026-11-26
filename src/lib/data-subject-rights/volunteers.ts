@@ -16,6 +16,7 @@ import {
   parseErasedAlias,
   subjectEmailLookupValues,
   subjectErasureHash,
+  verifiedClerkIdsForSubject,
 } from './subject';
 
 type VolunteerLookup =
@@ -286,21 +287,17 @@ export async function idsThen<T extends IdRow>(
   return unionById([await readByIds(ids, findMany), matched]);
 }
 
-/** Indexed id harvest. Read-only. Stays outside the erasure write transaction. */
+/** Indexed lookup on the fixed subject set. Read-only. Stays outside the erasure write transaction. */
 export async function discoverTargets(db: DataSubjectDb, subjectEmail: string) {
   const emails = subjectEmailLookupValues(subjectEmail);
-  const { registrations, clerkUserIds } = await findSubjectRegistrations(db, subjectEmail);
-  const registrationIds = registrations.map((row) => row.id);
+  const clerkIds = await verifiedClerkIdsForSubject(subjectEmail);
+  const { registrations } = await findSubjectRegistrations(db, subjectEmail);
   const or = emails.map((email) => ({ email: { equals: email, mode: 'insensitive' as const } }));
   const profiles = await findSubjectVolunteerProfiles(db, subjectEmail);
   const evidence = await findSubjectVolunteerEvidence(db, profiles);
   const [scholarships, virtuals, orders, seats, cfps, comms] = await Promise.all([
     db.scholarshipApplication.findMany({ where: { OR: or } }),
-    db.virtualRegistration.findMany({
-      where: {
-        OR: [...or, ...(registrationIds.length ? [{ registrationId: { in: registrationIds } }] : [])],
-      },
-    }),
+    db.virtualRegistration.findMany({ where: { OR: or } }),
     db.ticketOrder.findMany({
       where: {
         OR: emails.flatMap((email) => [
@@ -313,7 +310,9 @@ export async function discoverTargets(db: DataSubjectDb, subjectEmail: string) {
       where: { OR: emails.map((email) => ({ inviteEmail: { equals: email, mode: 'insensitive' as const } })) },
     }),
     db.cfpSubmission.findMany({
-      where: { OR: [...or, ...(clerkUserIds.length ? [{ clerkUserId: { in: clerkUserIds } }] : [])] },
+      where: {
+        OR: [...or, ...(clerkIds.length ? [{ clerkUserId: { in: clerkIds } }] : [])],
+      },
     }),
     db.speakerComm.findMany({
       where: {
@@ -324,9 +323,9 @@ export async function discoverTargets(db: DataSubjectDb, subjectEmail: string) {
   return {
     registrations,
     profiles,
-    clerkIds: clerkUserIds,
+    clerkIds,
     acceptances: evidence.acceptances,
-    registrationIds,
+    registrationIds: registrations.map((row) => row.id),
     scholarshipIds: scholarships.map((row) => row.id),
     virtualIds: virtuals.map((row) => row.id),
     orderIds: orders.map((row) => row.id),

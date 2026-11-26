@@ -9,6 +9,7 @@ import type { PrismaClient } from '@prisma/client';
 import {
   anonymizeEmail,
   isAnonymizedEmail,
+  isValidSubjectEmail,
   normalizeSubjectEmail,
   subjectEmailLookupValues,
   volunteerErasedAlias,
@@ -302,6 +303,24 @@ function registrationInclude() {
   } as const;
 }
 
+/** Verified Clerk ids from the identity provider only. Unconfigured yields none; a failed lookup throws. */
+export async function verifiedClerkIdsForSubject(email: string): Promise<string[]> {
+  const normalized = normalizeSubjectEmail(email);
+  if (!isValidSubjectEmail(normalized) || isAnonymizedEmail(normalized)) return [];
+  const { getIdentityProvider } = await import('@/lib/identity/provider');
+  const provider = getIdentityProvider();
+  if (!provider.isConfigured()) return [];
+  const ids = await provider.findUserIdsWithVerifiedEmail(normalized);
+  if (!Array.isArray(ids)) {
+    throw new Error(
+      'identity provider did not return a Clerk id list; refusing to erase or export',
+    );
+  }
+  return [
+    ...new Set(ids.filter((id): id is string => typeof id === 'string' && id.length > 0)),
+  ];
+}
+
 async function findSubjectRegistrations(
   db: DataSubjectDb,
   subjectEmail: string
@@ -315,31 +334,7 @@ async function findSubjectRegistrations(
     },
     include: registrationInclude(),
   });
-
-  const clerkUserIds = [
-    ...new Set(
-      byEmail
-        .map((r) => r.clerkUserId)
-        .filter((id): id is string => typeof id === "string" && id.length > 0),
-    ),
-  ];
-
-  if (clerkUserIds.length === 0) {
-    return { registrations: byEmail, clerkUserIds };
-  }
-
-  const byClerk = await db.registration.findMany({
-    where: {
-      clerkUserId: { in: clerkUserIds },
-      id: { notIn: byEmail.map((r) => r.id) },
-    },
-    include: registrationInclude(),
-  });
-
-  return {
-    registrations: [...byEmail, ...byClerk],
-    clerkUserIds,
-  };
+  return { registrations: byEmail };
 }
 
 /**

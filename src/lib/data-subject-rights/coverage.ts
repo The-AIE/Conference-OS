@@ -5,8 +5,6 @@
 
 import {
   anonymizeEmail,
-  isAnonymizedEmail,
-  isValidSubjectEmail,
   normalizeSubjectEmail,
   subjectEmailLookupValues,
 } from './alias';
@@ -54,10 +52,8 @@ const ANCHORS: readonly AnchorName[] = [
   'subject',
 ];
 type CoverageOptions = {
-  /** Catalog to walk. Defaults to COVERAGE_MODELS. Discovery does not depend on its order. */
+  /** Catalog to walk. Defaults to COVERAGE_MODELS. Selection does not depend on its order. */
   models?: readonly CoverageModel[];
-  /** Growing passes allowed before the request fails closed. */
-  passCap?: number;
 };
 export type CoverageHarvest = {
   subjectEmail: string;
@@ -67,12 +63,8 @@ export type CoverageHarvest = {
   idsByDelegate: Record<string, string[]>;
 };
 export type CoverageWriteExtra = {
-  registrationIds?: readonly string[];
   clerkIds?: readonly string[];
-  cfpIds?: readonly string[];
-  volunteerIds?: readonly string[];
   phones?: readonly string[];
-  emails?: readonly string[];
 };
 function bagFrom(ctx: CoverageContext): Bag {
   const subjectEmail = normalizeSubjectEmail(ctx.subjectEmail);
@@ -88,38 +80,19 @@ function bagFrom(ctx: CoverageContext): Bag {
   for (const id of ctx.volunteerIds) bag.volunteer.add(id);
   return bag;
 }
+/** Fixed set: requested email, verified Clerk ids, and a request-supplied phone. Rows do not add identifiers. */
 export function subjectCoverageContext(input: {
   subjectEmail: string;
-  registrations: ReadonlyArray<{
-    id: string;
-    phone?: string | null;
-    clerkUserId?: string | null;
-  }>;
-  cfpIds: readonly string[];
-  volunteerProfiles: ReadonlyArray<{
-    id: string;
-    phone?: string | null;
-    clerkUserId?: string | null;
-  }>;
-  clerkIds: readonly string[];
+  clerkIds?: readonly string[];
+  phones?: readonly string[];
 }): CoverageContext {
-  const phones: string[] = [];
-  const clerks = new Set(input.clerkIds);
-  for (const reg of input.registrations) {
-    if (reg.phone) phones.push(reg.phone);
-    if (reg.clerkUserId) clerks.add(reg.clerkUserId);
-  }
-  for (const profile of input.volunteerProfiles) {
-    if (profile.phone) phones.push(profile.phone);
-    if (profile.clerkUserId) clerks.add(profile.clerkUserId);
-  }
   return {
     subjectEmail: input.subjectEmail,
-    registrationIds: input.registrations.map((reg) => reg.id),
-    clerkIds: [...clerks],
-    cfpIds: input.cfpIds,
-    volunteerIds: input.volunteerProfiles.map((profile) => profile.id),
-    phones,
+    registrationIds: [],
+    clerkIds: [...new Set(input.clerkIds ?? [])],
+    cfpIds: [],
+    volunteerIds: [],
+    phones: (input.phones ?? []).filter((phone) => phone.trim().length >= 5),
   };
 }
 function requireDelegate(db: object, name: string, write: boolean): Delegate {
@@ -153,44 +126,6 @@ function preflight(db: object, write: boolean, models: readonly CoverageModel[])
     spec,
     del: requireDelegate(db, spec.delegate, write),
   }));
-}
-function take(set: Set<string>, value: string): boolean {
-  if (value.length === 0 || set.has(value)) return false;
-  set.add(value);
-  return true;
-}
-function addMailbox(bag: Bag, value: unknown): boolean {
-  if (typeof value !== 'string') return false;
-  const email = normalizeSubjectEmail(value);
-  if (isAnonymizedEmail(email) || !isValidSubjectEmail(email)) return false;
-  if (bag.emails.some((item) => normalizeSubjectEmail(item) === email)) return false;
-  bag.emails.push(email);
-  return true;
-}
-function remember(bag: Bag, spec: CoverageModel, row: Row): boolean {
-  let grew = false;
-  if (spec.delegate === 'crmContact') {
-    if (take(bag.contact, row.id)) grew = true;
-    if (take(bag.subject, row.id)) grew = true;
-  }
-  if (spec.delegate === 'supportChat' && take(bag.chat, row.id)) grew = true;
-  if (spec.delegate === 'supportCase' && take(bag.case, row.id)) grew = true;
-  if (typeof row.registrationId === 'string' && take(bag.registration, row.registrationId)) {
-    grew = true;
-  }
-  if (typeof row.clerkUserId === 'string' && take(bag.clerk, row.clerkUserId)) grew = true;
-  // Names are not identifiers. Harvesting one would erase a different person (#421).
-  for (const key of ['phone', 'contactPhone', 'incomingPhone']) {
-    if (typeof row[key] === 'string' && row[key].trim().length >= 5 && take(bag.phones, row[key])) {
-      grew = true;
-    }
-  }
-  // aliasAny is the subject's mailbox even when it is not the request address.
-  // A plain alias column can name a different person and must not join the set.
-  for (const [key, op] of Object.entries(spec.redact)) {
-    if (op === 'aliasAny' && addMailbox(bag, row[key])) grew = true;
-  }
-  return grew;
 }
 function recordIds(bag: Bag): string[] {
   const ids: string[] = [];
@@ -364,43 +299,19 @@ function modelsOf(options: CoverageOptions | undefined): readonly CoverageModel[
 function subjectModels(models: readonly CoverageModel[]): CoverageModel[] {
   return models.filter((spec) => spec.ownership !== 'config');
 }
-function passLimit(models: readonly CoverageModel[], requested: number | undefined): number {
-  if (requested === undefined) return models.length + 1;
-  if (!Number.isInteger(requested) || requested < 1) {
-    throw new Error(
-      'coverage discovery pass cap is not a positive integer; refusing to export or erase',
-    );
-  }
-  return requested;
-}
-/**
- * Indexed identifier harvest. CONFIG models are skipped. DomainEvent and
- * AuditLog are selected by actorId / entityId, never by reading every row.
- */
+/** Select on the fixed set. CONFIG models are skipped. Rows do not add identifiers. */
 async function discover(
   ready: ReturnType<typeof preflight>,
   bag: Bag,
-  passCap: number,
   seen?: Map<string, Set<string>>,
 ): Promise<void> {
-  for (let pass = 1; pass <= passCap; pass += 1) {
-    let grew = false;
-    for (const { spec, del } of ready) {
-      const rows = await load(del, spec, bag);
-      if (seen) {
-        const ids = seen.get(spec.delegate) ?? new Set<string>();
-        if (!seen.has(spec.delegate)) seen.set(spec.delegate, ids);
-        for (const row of rows) ids.add(row.id);
-      }
-      for (const row of rows) {
-        if (remember(bag, spec, row)) grew = true;
-      }
-    }
-    if (!grew) return;
+  for (const { spec, del } of ready) {
+    const rows = await load(del, spec, bag);
+    if (!seen) continue;
+    const ids = seen.get(spec.delegate) ?? new Set<string>();
+    if (!seen.has(spec.delegate)) seen.set(spec.delegate, ids);
+    for (const row of rows) ids.add(row.id);
   }
-  throw new Error(
-    `coverage discovery did not finish within ${passCap} passes; refusing to export or erase`,
-  );
 }
 function snapshotHarvest(bag: Bag, seen: Map<string, Set<string>>): CoverageHarvest {
   const anchors = {} as Record<AnchorName, string[]>;
@@ -423,12 +334,8 @@ function bagFromHarvest(harvest: CoverageHarvest): Bag {
 }
 function addExtra(bag: Bag, extra: CoverageWriteExtra | undefined) {
   if (!extra) return;
-  for (const id of extra.registrationIds ?? []) bag.registration.add(id);
-  for (const id of extra.clerkIds ?? []) bag.clerk.add(id);
-  for (const id of extra.cfpIds ?? []) bag.cfp.add(id);
-  for (const id of extra.volunteerIds ?? []) bag.volunteer.add(id);
+  for (const id of extra.clerkIds ?? []) if (id.length > 0) bag.clerk.add(id);
   for (const phone of extra.phones ?? []) if (phone.trim().length >= 5) bag.phones.add(phone);
-  for (const email of extra.emails ?? []) addMailbox(bag, email);
 }
 function unionCoverage(groups: readonly (readonly Row[])[]): Row[] {
   const seen = new Set<string>();
@@ -448,7 +355,7 @@ export async function harvestSubjectCoverage(
   const models = subjectModels(modelsOf(options));
   const bag = bagFrom(ctx);
   const seen = new Map<string, Set<string>>();
-  await discover(preflight(db, false, models), bag, passLimit(models, options?.passCap), seen);
+  await discover(preflight(db, false, models), bag, seen);
   return snapshotHarvest(bag, seen);
 }
 /** Re-read harvested rows by id, union identifier matches, and write them. A retry clones the bag. */
@@ -482,7 +389,7 @@ export async function exportSubjectCoverage(
   const models = subjectModels(modelsOf(options));
   const ready = preflight(db, false, models);
   const bag = bagFrom(ctx);
-  await discover(ready, bag, passLimit(models, options?.passCap));
+  await discover(ready, bag);
   const subject = {
     emails: bag.emails,
     phones: [...bag.phones],

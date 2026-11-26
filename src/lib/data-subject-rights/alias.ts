@@ -186,10 +186,14 @@ type LedgerRow = {
   type: string;
 };
 
+type LedgerEmailMatch =
+  | string
+  | { equals: string; mode: 'insensitive' };
+
 type LedgerDb = {
   dataSubjectRequest: {
     findMany: (args: {
-      where: { OR: Array<{ subjectEmail: string }> };
+      where: { OR: Array<{ subjectEmail: LedgerEmailMatch }> };
     }) => Promise<LedgerRow[]>;
     update?: (args: {
       where: { id: string };
@@ -198,11 +202,7 @@ type LedgerDb = {
   };
 };
 
-/**
- * Find ledger rows for this address and rewrite any plaintext matches to
- * the keyed reference. A missing delegate, a non-array result, or a row
- * without an id throws. An empty list is a real empty list, not a failure.
- */
+/** Rewrite plaintext ledger rows. Comparison is trimmed and lowercased, so `ADA@example.com` matches `ada@example.com`. */
 export async function claimSubjectLedger(
   db: LedgerDb,
   email: string,
@@ -216,7 +216,12 @@ export async function claimSubjectLedger(
     );
   }
   const rows = await findMany({
-    where: { OR: [{ subjectEmail: key }, { subjectEmail: plain }] },
+    where: {
+      OR: [
+        { subjectEmail: key },
+        { subjectEmail: { equals: plain, mode: 'insensitive' } },
+      ],
+    },
   });
   if (!Array.isArray(rows)) {
     throw new Error(
@@ -230,7 +235,7 @@ export async function claimSubjectLedger(
         'DataSubjectRequest row has no id or subjectEmail; refusing to continue',
       );
     }
-    if (row.subjectEmail === plain) {
+    if (normalizeSubjectEmail(row.subjectEmail) === plain && !isLedgerKey(row.subjectEmail)) {
       if (typeof update !== 'function') {
         throw new Error(
           'duplicate detection cannot rewrite a plaintext ledger row; refusing to continue',

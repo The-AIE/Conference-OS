@@ -14,6 +14,7 @@ import {
   isValidSubjectEmail,
   normalizeSubjectEmail,
   subjectEmailLookupValues,
+  verifiedClerkIdsForSubject,
 } from './subject';
 import {
   findSubjectVolunteerEvidence,
@@ -159,6 +160,8 @@ export async function exportDataSubject(
     subjectEmail: string;
     requestedByClerkId: string | null;
     eventId?: string | null;
+    /** Included only when the request itself supplies a phone. Never learned from a row. */
+    subjectPhone?: string | null;
   }
 ): Promise<ExportDataSubjectResult> {
   const subjectEmail = normalizeSubjectEmail(input.subjectEmail);
@@ -180,11 +183,9 @@ export async function exportDataSubject(
   });
 
   try {
-    const { registrations, clerkUserIds } = await findSubjectRegistrations(
-      db,
-      subjectEmail
-    );
-    const clerkIdSet = new Set(clerkUserIds);
+    const verifiedClerkIds = await verifiedClerkIdsForSubject(subjectEmail);
+    const { registrations } = await findSubjectRegistrations(db, subjectEmail);
+    const clerkIdSet = new Set(verifiedClerkIds);
     const emails = subjectEmailLookupValues(subjectEmail);
 
     const emailOr: Prisma.ScholarshipApplicationWhereInput[] = emails.map(
@@ -205,14 +206,9 @@ export async function exportDataSubject(
       }),
       db.virtualRegistration.findMany({
         where: {
-          OR: [
-            ...emails.map((email) => ({
-              email: { equals: email, mode: 'insensitive' as const },
-            })),
-            ...(registrations.length
-              ? [{ registrationId: { in: registrations.map((r) => r.id) } }]
-              : []),
-          ],
+          OR: emails.map((email) => ({
+            email: { equals: email, mode: 'insensitive' as const },
+          })),
         },
       }),
       db.ticketOrder.findMany({
@@ -232,14 +228,9 @@ export async function exportDataSubject(
       }),
       db.groupSeat.findMany({
         where: {
-          OR: [
-            ...emails.map((email) => ({
-              inviteEmail: { equals: email, mode: 'insensitive' as const },
-            })),
-            ...(registrations.length
-              ? [{ registrationId: { in: registrations.map((r) => r.id) } }]
-              : []),
-          ],
+          OR: emails.map((email) => ({
+            inviteEmail: { equals: email, mode: 'insensitive' as const },
+          })),
         },
       }),
       db.cfpSubmission.findMany({
@@ -248,8 +239,8 @@ export async function exportDataSubject(
             ...emails.map((email) => ({
               email: { equals: email, mode: 'insensitive' as const },
             })),
-            ...(clerkUserIds.length
-              ? [{ clerkUserId: { in: clerkUserIds } }]
+            ...(verifiedClerkIds.length
+              ? [{ clerkUserId: { in: verifiedClerkIds } }]
               : []),
           ],
         },
@@ -283,10 +274,8 @@ export async function exportDataSubject(
       db,
       subjectCoverageContext({
         subjectEmail,
-        registrations,
-        cfpIds: cfpSubmissions.map((row) => row.id),
-        volunteerProfiles,
-        clerkIds: clerkUserIds,
+        clerkIds: verifiedClerkIds,
+        phones: input.subjectPhone ? [input.subjectPhone] : [],
       }),
     );
     const coverageCount = Object.values(coverage).reduce(
@@ -311,7 +300,7 @@ export async function exportDataSubject(
     const bundle: DataSubjectExportBundle = {
       exportedAt: new Date().toISOString(),
       subjectEmail,
-      subjectClerkUserIds: clerkUserIds,
+      subjectClerkUserIds: verifiedClerkIds,
       registrations: scopedRegs,
       scholarshipApplications,
       virtualRegistrations,
