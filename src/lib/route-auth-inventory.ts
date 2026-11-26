@@ -129,6 +129,7 @@ export const ROUTE_AUTH_INVENTORY: Record<string, RouteAuthGuardType> = {
   "src/app/api/checkout/group/route.ts": "capability_token",
   "src/app/api/checkout/route.ts": "public",
   "src/app/api/docs/route.ts": "public",
+  // Published/completed public events only. No session, key, or token.
   "src/app/api/events/[eventSlug]/banner/route.ts": "public",
   "src/app/api/events/[eventSlug]/media/resources/[accessToken]/download/route.ts":
     "capability_token",

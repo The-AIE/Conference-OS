@@ -27,7 +27,12 @@ import { ConsentGatedMarkup } from '@/components/analytics/consent-gated-snippet
 import { MarketingConsentBanner } from '@/components/analytics/marketing-consent-banner';
 import { MarketingTrackersProvider } from '@/components/analytics/marketing-trackers-context';
 import { EventPublicFooter } from '@/components/event-public-footer';
-import { getEventFooterOverride } from '@/lib/nav-items-query';
+import { ParentSiteFooter } from '@/components/parent-site-footer';
+import { getEventFooterOverride, getSiteFooterOverride } from '@/lib/nav-items-query';
+import { resolveSiteFooterLegalLinks } from '@/lib/site-footer-legal';
+import { loadSiteChrome } from '@/lib/site-chrome-load';
+import { resolveChromeIcons } from '@/lib/site-chrome-config';
+import { getCachedOrgRootBranding } from '@/lib/organization-root-branding';
 import { readDemoSessionCookies } from '@/lib/demo-mode-session-server';
 import { logWarn } from '@/lib/logger';
 import {
@@ -69,7 +74,12 @@ export async function generateMetadata({
     where: { slug: eventSlug },
     select: { visibility: true },
   });
-  const icons = withLegacySiteIcon(eventIcons);
+  const chrome = loadSiteChrome();
+  let icons = withLegacySiteIcon(eventIcons);
+  if (chrome.icons) {
+    const bundle = resolveChromeIcons(await getCachedOrgRootBranding(), chrome);
+    if (bundle) icons = bundle.icons;
+  }
   if (isPrivateVisibility(event?.visibility)) {
     return { robots: { index: false, follow: false }, icons };
   }
@@ -121,8 +131,16 @@ export default async function EventPublicLayout({
   }
 
   const visualTemplate = resolveVisualTemplate(event.features);
+  const chrome = loadSiteChrome();
   // #1232: null → hardcoded flat links; array → organizer footer columns.
-  const footerNav = await getEventFooterOverride(event.id);
+  const footerNav = chrome.footer.useOnEventPages ? null : await getEventFooterOverride(event.id);
+  const siteFooter = chrome.footer.useOnEventPages
+    ? await Promise.all([
+        getSiteFooterOverride(),
+        resolveSiteFooterLegalLinks(chrome.footer.variant),
+        getCachedOrgRootBranding(),
+      ])
+    : null;
 
   // #116: PRIVATE + password → gate all public event pages behind unlock cookie.
   const onAccessPath = await isEventAccessPath(eventSlug);
@@ -249,18 +267,29 @@ export default async function EventPublicLayout({
       {/* #322: site-wide event footer on every public event page (socials,
           branding, standard links). Replaces the minimal public-layout
           footer for event routes (see (public)/layout.tsx). */}
-      <EventPublicFooter
-        eventSlug={eventSlug}
-        eventName={event.name}
-        logoUrl={event.pageConfig?.logoUrl || event.logoUrl}
-        social={{
-          xHandle: event.xHandle,
-          linkedinUrl: event.linkedinUrl,
-          websiteUrl: event.websiteUrl,
-        }}
-        visualTemplate={visualTemplate}
-        footerNav={footerNav}
-      />
+      {siteFooter ? (
+        <ParentSiteFooter
+          isBroadside={visualTemplate === 'broadside'}
+          columns={siteFooter[0]}
+          legalLinks={siteFooter[1]}
+          blurb={siteFooter[2].blurb}
+          regionLine={siteFooter[2].location ?? null}
+          chrome={chrome}
+        />
+      ) : (
+        <EventPublicFooter
+          eventSlug={eventSlug}
+          eventName={event.name}
+          logoUrl={event.pageConfig?.logoUrl || event.logoUrl}
+          social={{
+            xHandle: event.xHandle,
+            linkedinUrl: event.linkedinUrl,
+            websiteUrl: event.websiteUrl,
+          }}
+          visualTemplate={visualTemplate}
+          footerNav={footerNav}
+        />
+      )}
     </div>
     </MarketingTrackersProvider>
   );
