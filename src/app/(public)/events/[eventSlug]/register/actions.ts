@@ -16,10 +16,13 @@ import type { DiscountCode, Registration } from '@prisma/client';
 import { Prisma } from '@prisma/client';
 import {
   createRegistrationInInventoryTransaction,
-  occupyingInventoryWhere,
   runInventoryTransaction,
   TicketInventoryError,
 } from './inventory';
+import {
+  assertDiscountUsable,
+  DiscountNotUsableError,
+} from '@/lib/discount-usage';
 import { nanoid } from 'nanoid';
 import {
   validateRegistrationAnswers,
@@ -182,6 +185,16 @@ async function createRegistrationAndAnswers(
     // whether or not the email is registered. Same serializable tx as the
     // create, so a double submit can't produce two active registrations.
     await assertNoActiveRegistration(input.data.eventId, input.data.email, tx);
+    // #410: authoritative discount cap, same transaction as the insert.
+    // createRegistrationInInventoryTransaction checks again at the write.
+    if (input.data.discountCodeId) {
+      await assertDiscountUsable(tx, {
+        eventId: input.data.eventId,
+        discountCodeId: input.data.discountCodeId,
+        seats: 1,
+        now: input.now,
+      });
+    }
     // Snapshot TERMS content inside the same transaction as the registration
     // write so acceptance evidence is atomic with inventory occupancy (#20).
     // Bound to the version the form loaded; mismatch rejects (stale tab).
@@ -236,35 +249,13 @@ export async function validateDiscountCode(
   if (!rl.ok) return { error: rl.error };
 
   try {
-    const discountCode = await prisma.discountCode.findFirst({
-      where: {
-        code: input.code.toUpperCase(),
-        eventId: input.eventId,
-      },
-      include: {
-        _count: {
-          select: {
-            registrations: {
-              where: occupyingInventoryWhere({}, new Date()),
-            },
-          },
-        },
-      },
+    const discountCode = await assertDiscountUsable(prisma, {
+      eventId: input.eventId,
+      code: input.code,
+      seats: 1,
     });
-
     if (!discountCode) {
       return { error: 'Discount code not found' };
-    }
-
-    if (discountCode.expiresAt && discountCode.expiresAt < new Date()) {
-      return { error: 'This discount code has expired' };
-    }
-
-    if (
-      discountCode.maxUses &&
-      discountCode._count.registrations >= discountCode.maxUses
-    ) {
-      return { error: 'This discount code has reached its usage limit' };
     }
 
     return {
@@ -275,6 +266,9 @@ export async function validateDiscountCode(
       },
     };
   } catch (error) {
+    if (error instanceof DiscountNotUsableError) {
+      return { error: error.message };
+    }
     log.error('Error validating discount code:', error);
     return { error: 'Failed to validate discount code' };
   }
@@ -376,37 +370,24 @@ export async function createRegistration(
       return { error: 'Ticket type not found' };
     }
 
-    // Verify discount code if provided
-    let discountCode:
-      | (DiscountCode & { _count: { registrations: number } })
-      | null = null;
+    // Advisory read for the quoted price. The same helper runs again inside
+    // the inventory transaction, which is the cap that commits (#410).
+    let discountCode: Awaited<ReturnType<typeof assertDiscountUsable>> = null;
     if (input.discountCodeId) {
-      discountCode = await prisma.discountCode.findFirst({
-        where: { id: input.discountCodeId, eventId: input.eventId },
-        include: {
-          _count: {
-            select: {
-              registrations: {
-                where: occupyingInventoryWhere({}, new Date()),
-              },
-            },
-          },
-        },
-      });
-
+      try {
+        discountCode = await assertDiscountUsable(prisma, {
+          eventId: input.eventId,
+          discountCodeId: input.discountCodeId,
+          seats: 1,
+        });
+      } catch (error) {
+        if (error instanceof DiscountNotUsableError) {
+          return { error: error.message };
+        }
+        throw error;
+      }
       if (!discountCode) {
         return { error: 'Discount code not found' };
-      }
-
-      if (discountCode.expiresAt && discountCode.expiresAt < new Date()) {
-        return { error: 'This discount code has expired' };
-      }
-
-      if (
-        discountCode.maxUses &&
-        discountCode._count.registrations >= discountCode.maxUses
-      ) {
-        return { error: 'This discount code has reached its usage limit' };
       }
     }
 
@@ -448,6 +429,9 @@ export async function createRegistration(
       );
     } catch (error) {
       if (error instanceof TicketInventoryError) {
+        return { error: error.message };
+      }
+      if (error instanceof DiscountNotUsableError) {
         return { error: error.message };
       }
       if (error instanceof AlreadyRegisteredError) {
@@ -722,37 +706,34 @@ export async function requestInvoiceRegistration(
     const smsPreferences = parseRegistrationSmsPreferences(input.phone, input.smsConsent);
     if (!smsPreferences.ok) return { error: smsPreferences.error };
 
-    const [ticketType, discountCode] = await Promise.all([
-      prisma.ticketType.findFirst({
-        where: {
-          id: input.ticketTypeId,
-          eventId: input.eventId,
-          isComped: false,
-          isScholarship: false,
-          quantity: { gt: 0 },
-        },
-        select: { price: true },
-      }),
-      input.discountCodeId
-        ? prisma.discountCode.findFirst({
-            where: { id: input.discountCodeId, eventId: input.eventId },
-            include: {
-              _count: {
-                select: {
-                  registrations: { where: occupyingInventoryWhere({}, new Date()) },
-                },
-              },
-            },
-          })
-        : Promise.resolve(null),
-    ]);
+    const ticketType = await prisma.ticketType.findFirst({
+      where: {
+        id: input.ticketTypeId,
+        eventId: input.eventId,
+        isComped: false,
+        isScholarship: false,
+        quantity: { gt: 0 },
+      },
+      select: { price: true },
+    });
     if (!ticketType) return { error: 'Ticket type not found' };
-    if (input.discountCodeId && !discountCode) return { error: 'Discount code not found' };
-    if (discountCode?.expiresAt && discountCode.expiresAt < new Date()) {
-      return { error: 'This discount code has expired' };
-    }
-    if (discountCode?.maxUses && discountCode._count.registrations >= discountCode.maxUses) {
-      return { error: 'This discount code has reached its usage limit' };
+    // Advisory price read. The transaction below re-checks before the order
+    // insert (#410).
+    let discountCode: Awaited<ReturnType<typeof assertDiscountUsable>> = null;
+    if (input.discountCodeId) {
+      try {
+        discountCode = await assertDiscountUsable(prisma, {
+          eventId: input.eventId,
+          discountCodeId: input.discountCodeId,
+          seats: 1,
+        });
+      } catch (error) {
+        if (error instanceof DiscountNotUsableError) {
+          return { error: error.message };
+        }
+        throw error;
+      }
+      if (!discountCode) return { error: 'Discount code not found' };
     }
 
     const amountCents = discountedPrice(ticketType.price, discountCode);
@@ -778,6 +759,16 @@ export async function requestInvoiceRegistration(
       // registration and refuses.
       const replay = await findInvoiceReplay(tx, input.requestKey, input.eventId);
       if (replay) return { ...replay, replayed: true };
+      // #410: cap before the order insert. A replay of a committed invoice
+      // returns above and does not consume another use.
+      if (input.discountCodeId) {
+        await assertDiscountUsable(tx, {
+          eventId: input.eventId,
+          discountCodeId: input.discountCodeId,
+          seats: 1,
+          now,
+        });
+      }
       const questions = await tx.registrationQuestion.findMany({
         where: { eventId: input.eventId, active: true },
         select: {
@@ -951,6 +942,7 @@ export async function requestInvoiceRegistration(
       return { error: error.message };
     }
     if (error instanceof TicketInventoryError) return { error: error.message };
+    if (error instanceof DiscountNotUsableError) return { error: error.message };
     if (error instanceof Error && error.message.startsWith('REGISTRATION_ANSWERS:')) {
       return { error: error.message.slice('REGISTRATION_ANSWERS:'.length) };
     }
