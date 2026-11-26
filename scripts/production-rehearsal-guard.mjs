@@ -1813,6 +1813,8 @@ function rethrowPermanentCleanup(err) {
  * @returns {Promise<{
  *   outcome: string,
  *   childId: string | null,
+ *   childName?: string,
+ *   recordedAt?: string,
  *   deleteStatus: number | null,
  *   readbackStatus: number | null,
  *   deferredBranchIds?: string[],
@@ -1892,7 +1894,8 @@ async function deleteProvenChild(client, admission, createdReceipt) {
     // outside this run's own prefix is unresolved: it may be the child
     // renamed off the prefix. Do not DELETE it, GET it, or claim absence.
     // A bounded recheck cannot prove a lost create will never commit, so
-    // the receipt outcome is unresolved rather than already-absent.
+    // the receipt outcome is unresolved rather than already-absent. The
+    // admitted name and the observation time travel with that outcome.
     // Same-run fresh ids are deferred, not dropped. A later exact-name
     // admission may delete them, and the final inventory must still see
     // every deferred id.
@@ -1914,6 +1917,8 @@ async function deleteProvenChild(client, admission, createdReceipt) {
     return Object.freeze({
       outcome: "unresolved",
       childId: null,
+      childName: admission.childName,
+      recordedAt: new Date().toISOString(),
       deleteStatus: null,
       readbackStatus: null,
       deferredBranchIds: [...sameRunFreshIds],
@@ -2105,10 +2110,13 @@ export async function cleanupAdmissions(input) {
       sha: identity.sha,
       runId: identity.runId,
       runAttempt: row.admission.attempt,
-      childName: row.admission.childName,
+      childName: result.outcome === "unresolved" && typeof result.childName === "string"
+        ? result.childName
+        : row.admission.childName,
       childId: result.childId,
       deleteStatus: result.deleteStatus,
       readbackStatus: result.readbackStatus,
+      ...(result.outcome === "unresolved" ? { recordedAt: result.recordedAt } : {}),
       artifactId: row.artifactId,
     };
     results.push(receipt);
@@ -2333,7 +2341,8 @@ export async function runEphemeralLifecycle(input) {
           branchIds: admission.priorBranchIds,
           endpointIds: admission.priorEndpointIds,
         });
-        writeJsonExclusive(join(receiptDir, `inner-absence-${identity.runAttempt}.json`), {
+        /** @type {Record<string, unknown>} */
+        const innerReceipt = {
           kind: "production-rehearsal-receipt",
           phase: "INNER_ABSENCE",
           outcome: cleaned.outcome,
@@ -2345,7 +2354,12 @@ export async function runEphemeralLifecycle(input) {
           childId: cleaned.childId,
           deleteStatus: cleaned.deleteStatus,
           readbackStatus: cleaned.readbackStatus,
-        });
+        };
+        if (cleaned.outcome === "unresolved") {
+          innerReceipt.childName = typeof cleaned.childName === "string" ? cleaned.childName : admission.childName;
+          innerReceipt.recordedAt = typeof cleaned.recordedAt === "string" ? cleaned.recordedAt : new Date().toISOString();
+        }
+        writeJsonExclusive(join(receiptDir, `inner-absence-${identity.runAttempt}.json`), innerReceipt);
       } catch {
         writeJsonExclusive(join(receiptDir, `inner-absence-${identity.runAttempt}.json`), {
           kind: "production-rehearsal-receipt",
@@ -2356,6 +2370,8 @@ export async function runEphemeralLifecycle(input) {
           sha: identity.sha,
           runId: identity.runId,
           runAttempt: identity.runAttempt,
+          childName: admission.childName,
+          recordedAt: new Date().toISOString(),
           childId: attestation?.child.id ?? refusedChildId,
         });
         applyRejected = true;
@@ -2531,12 +2547,27 @@ export async function runCleanupCli(env, deps = {}) {
     projectId: T().projectId,
     fetchImpl,
   });
-  return cleanupAdmissions({
+  const result = await cleanupAdmissions({
     context,
     client,
     admissions: loaded.admissions,
     runnerTemp: env.RUNNER_TEMP,
   });
+  if (cleanupHasUnresolved(result)) {
+    throw new Error("cleanup admission is unresolved");
+  }
+  return result;
+}
+
+/**
+ * An unresolved admission means a lost create may still commit. The
+ * receipt is already on disk. Callers must fail the process.
+ *
+ * @param {{ results?: Array<{ outcome?: unknown }> } | null | undefined} result
+ */
+function cleanupHasUnresolved(result) {
+  const rows = result != null && Array.isArray(result.results) ? result.results : null;
+  return rows != null && rows.some((row) => row != null && row.outcome === "unresolved");
 }
 
 /**
@@ -3345,7 +3376,12 @@ export async function stageKeylessAdmissionProvenance(env, deps = {}) {
 }
 
 if (isMainModule(import.meta.url)) {
-  runCli(process.argv.slice(2), process.env).catch((err) => {
+  runCli(process.argv.slice(2), process.env).then((result) => {
+    if (cleanupHasUnresolved(result)) {
+      console.error("cleanup admission is unresolved");
+      process.exitCode = 1;
+    }
+  }).catch((err) => {
     console.error(publicMessage(err));
     process.exitCode = 1;
   });
