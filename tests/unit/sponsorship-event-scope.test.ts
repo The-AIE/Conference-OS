@@ -478,6 +478,30 @@ describe("offer and asset ids are strings before they reach Prisma (#418)", () =
     expect(writes).toEqual([]);
   });
 
+  it("markCompTicketSent rejects a filter object before updateMany", async () => {
+    setReadHandler((_model, op, args) => {
+      const id = idOf(args);
+      if (id !== null && typeof id === "object" && op === "findFirst") {
+        return { id: "matched-by-operator", status: "ALLOCATED" };
+      }
+      return null;
+    });
+    await expect(markCompTicketSent("event_a", filter)).rejects.toThrow(/required/i);
+    expect(writes).toEqual([]);
+  });
+
+  it("revokeCompTicket rejects a filter object before updateMany", async () => {
+    setReadHandler((_model, op, args) => {
+      const id = idOf(args);
+      if (id !== null && typeof id === "object" && op === "findFirst") {
+        return { id: "matched-by-operator", status: "ALLOCATED" };
+      }
+      return null;
+    });
+    await expect(revokeCompTicket("event_a", filter)).rejects.toThrow(/required/i);
+    expect(writes).toEqual([]);
+  });
+
   it("deleteOffer still deletes one string id", async () => {
     setReadHandler((model, _op, args) => {
       if (model === "virtualBoothOffer" && idOf(args) === "offer_a") return { id: "offer_a" };

@@ -35,6 +35,7 @@ const mocks = vi.hoisted(() => ({
   offerFindUnique: vi.fn(),
   assetFindUnique: vi.fn(),
   compFindUnique: vi.fn(),
+  compFindFirst: vi.fn(),
   discloseConsenteeAttendees: vi.fn(),
   resolveConsentSourceIp: vi.fn(),
 }));
@@ -60,7 +61,10 @@ vi.mock("@/lib/db", () => ({
     boothSpace: { findUnique: mocks.boothFindUnique },
     virtualBoothOffer: { findUnique: mocks.offerFindUnique },
     virtualBoothAsset: { findUnique: mocks.assetFindUnique },
-    sponsorCompTicket: { findUnique: mocks.compFindUnique },
+    sponsorCompTicket: {
+      findUnique: mocks.compFindUnique,
+      findFirst: mocks.compFindFirst,
+    },
   },
 }));
 
@@ -160,6 +164,7 @@ function prismaTouched() {
     mocks.offerFindUnique.mock.calls.length +
     mocks.assetFindUnique.mock.calls.length +
     mocks.compFindUnique.mock.calls.length +
+    mocks.compFindFirst.mock.calls.length +
     mocks.setBenefitStatus.mock.calls.length +
     mocks.holdBooth.mock.calls.length +
     mocks.confirmBooth.mock.calls.length +
@@ -285,4 +290,18 @@ describe("sponsor portal mutation guard (#387)", () => {
       `/sponsor/${ID}`,
     );
   });
+
+  it.each([
+    ["revokeCompTicketAction", revokeCompTicketAction, mocks.revokeCompTicket],
+    ["markCompTicketSentAction", markCompTicketSentAction, mocks.markCompTicketSent],
+  ] as const)(
+    "%s rejects a filter object before the seat lookup",
+    async (_name, call, service) => {
+      mocks.compFindFirst.mockResolvedValue({ id: "seat_1" });
+      const result = await call(ID, { not: "" } as unknown as string);
+      expect(result).toEqual({ success: false, error: expect.stringMatching(/required/i) });
+      expect(mocks.compFindFirst).not.toHaveBeenCalled();
+      expect(service).not.toHaveBeenCalled();
+    },
+  );
 });

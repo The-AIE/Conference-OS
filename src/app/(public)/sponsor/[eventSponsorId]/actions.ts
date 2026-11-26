@@ -35,6 +35,13 @@ function fail(error: unknown): ActionResult {
   };
 }
 
+/** A non-string id is a Prisma filter (`{ not: "" }` matches every row). */
+function requireCompTicketId(compTicketId: string): void {
+  if (typeof compTicketId !== "string" || compTicketId.length === 0) {
+    throw new Error("Pass is required.");
+  }
+}
+
 /**
  * Authorize the signed-in user for this EventSponsor: linked Clerk id,
  * contact-email match (auto-links), or admin. Throws when not allowed.
@@ -406,6 +413,7 @@ export async function revokeCompTicketAction(
   }
 
   try {
+    requireCompTicketId(compTicketId);
     const { es } = await authorize(eventSponsorId);
     const seat = await prisma.sponsorCompTicket.findFirst({
       where: { id: compTicketId, eventSponsorId, eventId: es.event.id },
@@ -435,6 +443,7 @@ export async function markCompTicketSentAction(
   }
 
   try {
+    requireCompTicketId(compTicketId);
     const { es } = await authorize(eventSponsorId);
     const seat = await prisma.sponsorCompTicket.findFirst({
       where: { id: compTicketId, eventSponsorId, eventId: es.event.id },

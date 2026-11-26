@@ -1503,6 +1503,7 @@ export async function allocateCompTickets(
  */
 export async function markCompTicketSent(eventId: string, compTicketId: string) {
   requireEventId(eventId);
+  requireRecordId(compTicketId, "Pass");
   const existing = await prisma.sponsorCompTicket.findFirst({
     where: { id: compTicketId, eventId, status: { in: ["ALLOCATED", "SENT"] } },
     select: { id: true },
@@ -1528,6 +1529,7 @@ export async function markCompTicketSent(eventId: string, compTicketId: string) 
  */
 export async function revokeCompTicket(eventId: string, compTicketId: string) {
   requireEventId(eventId);
+  requireRecordId(compTicketId, "Pass");
   const row = await prisma.sponsorCompTicket.findFirst({
     where: { id: compTicketId, eventId },
     select: { id: true, status: true },
