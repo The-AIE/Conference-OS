@@ -18,8 +18,10 @@ import { ContextualHelpPanel } from '@/components/contextual-help-panel';
 import { SearchForm } from '@/components/search-form';
 import { SearchToggle } from '@/components/search-toggle';
 import { ParentSiteBar } from '@/components/parent-site-header';
+import { ParentSiteBrandShell } from '@/components/parent-site-brand-bar';
 import { ParentSiteFooter } from '@/components/parent-site-footer';
 import { parentSiteChrome } from '@/lib/parent-site-chrome';
+import { fontFaceCss, neutralSiteChrome, siteChromeFontStyle, type SiteChromeConfig } from '@/lib/site-chrome-config';
 import { SiteAnnouncementBanner } from '@/components/site-announcement-banner';
 import type { SiteAnnouncementView } from '@/lib/site-announcement';
 import { Menu, X, ChevronDown, Mail, BellPlus } from 'lucide-react';
@@ -85,6 +87,8 @@ interface PublicLayoutClientProps {
    * Event pages OR their own provider when only the event has trackers.
    */
   marketingTrackersPresent?: boolean;
+  /** Install chrome. Omitted uses the neutral product palette. */
+  siteChrome?: SiteChromeConfig | null;
 }
 
 /**
@@ -501,7 +505,10 @@ export default function PublicLayoutClient({
   footerBlurb = null,
   footerRegionLine = null,
   marketingTrackersPresent = false,
+  siteChrome = null,
 }: PublicLayoutClientProps) {
+  const installChrome = siteChrome ?? neutralSiteChrome();
+  const fontFaces = fontFaceCss(installChrome);
   const [sidebarOpen, setSidebarOpen] = useState(false);
   // #2039: bumped on every open, so a reopened menu starts with its groups collapsed.
   const [menuSession, setMenuSession] = useState(0);
@@ -705,6 +712,12 @@ export default function PublicLayoutClient({
   // Navigation editor. Never append archive links outside that configuration;
   // an intentionally empty override must stay empty on desktop and mobile.
   const barEntries = eventsBar?.eventNav ?? [];
+  const registerBarCta = {
+    href: registerHref,
+    external: registerExternal,
+    label: registerCtaLabel,
+    ariaLabel: registerCtaAriaLabel,
+  };
   const barCta =
     !eventSlug && homepageCampaignCta
       ? {
@@ -713,7 +726,11 @@ export default function PublicLayoutClient({
           label: homepageCampaignCta.text,
           ariaLabel: homepageCampaignCta.text,
         }
-      : eventsBar?.cta ?? null;
+      : family
+        ? eventsBar?.cta ?? null
+        : eventSlug && showRegisterCta
+          ? registerBarCta
+          : null;
   const barCtaCurrent =
     eventSlug && barCta && !barCta.external && isNavItemActive(pathname, { href: barCta.href })
       ? ('page' as const)
@@ -761,8 +778,9 @@ export default function PublicLayoutClient({
         parentSiteUrl={family.parentSiteUrl}
         parentSiteName={family.parentSiteName}
         parentLogoUrl={family.parentLogoUrl}
-        eventsLinkCurrent={pathname === '/'}
+        eventsLinkCurrent={installChrome.header.directoryLink ? pathname === installChrome.header.directoryLink.href : false}
         eventsLinkActive={pathname === '/' || pathname === '/past-events' || Boolean(eventSlug)}
+        directoryLink={installChrome.header.directoryLink}
         linkClassName={parentBarLinkClass}
         focusClassName={parentBarFocusClass}
         desktopEntries={parentTextEntries.map((entry) => renderBarEntry(entry, 'parent'))}
@@ -948,6 +966,124 @@ export default function PublicLayoutClient({
     </>
   ) : null;
 
+  const showUpdatesCta = Boolean(
+    installChrome.header.updatesCta && announcement?.linkHref !== installChrome.header.updatesCta.href,
+  );
+  const brandEventEntries = eventSlug ? (family ? barEntries : items) : [];
+  const brandMobileLinkClass = () =>
+    'flex min-h-11 w-full items-center py-2.5 text-base font-medium';
+  const brandEventNav = brandEventEntries.map((entry) => renderBarEntry(entry, 'event'));
+  const brandHeader = installChrome.presentation === 'brand' ? (
+    <ParentSiteBrandShell
+      chrome={installChrome}
+      homeHref={family?.parentSiteUrl ?? '/'}
+      pathname={pathname}
+      menuOpen={sidebarOpen}
+      menuControls="site-chrome-mobile-navigation"
+      menuButtonRef={menuButtonRef}
+      onToggleMenu={toggleMenu}
+      onMenuKeyDown={onMenuKeyDown}
+      onNavigate={closeMenu}
+      showUpdatesCta={showUpdatesCta}
+      menuPanelRef={setMobileMenu}
+      menuScrollClass={mobileMenuScrollClass}
+      searchSlot={
+        <SearchToggle
+          action="/search"
+          placeholder={installChrome.header.search.placeholder}
+          variant="public"
+          label={installChrome.header.search.label}
+          labelClassName="hidden lg:inline"
+          className="site-chrome-search ml-auto shrink-0 lg:ml-3"
+          buttonClassName="inline-flex h-11 w-11 shrink-0 items-center justify-center gap-2 rounded-full transition-colors duration-150 lg:w-auto lg:justify-start lg:border lg:px-4 lg:text-[15px] 2xl:min-w-[13rem]"
+        />
+      }
+      userSlot={
+        <ConditionalUserButton signInClassName="inline-flex min-h-11 shrink-0 items-center rounded-full px-3 text-sm font-medium whitespace-nowrap" />
+      }
+      helpSlot={<ContextualHelpPanel headerTone="light" iconOnly />}
+      desktopCta={
+        !eventSlug && homepageCampaignCta ? (
+          <NavAnchor
+            href={homepageCampaignCta.href}
+            external={homepageCampaignCta.external}
+            className={`${barCtaClass} shrink-0`}
+            aria-label={homepageCampaignCta.text}
+          >
+            {homepageCampaignCta.text}
+          </NavAnchor>
+        ) : null
+      }
+      eventBar={eventSlug ? (
+        <div className="mx-auto max-w-7xl px-4 sm:px-6 lg:px-8">
+          <div className="flex min-h-12 min-w-0 flex-wrap items-center gap-x-3 gap-y-1 py-1 sm:gap-x-4">
+            {barEvent ? (
+              <Link
+                href={`/events/${barEvent.slug}`}
+                aria-current={pathname === `/events/${barEvent.slug}` ? 'page' : undefined}
+                className="vt-events-identity flex min-h-11 min-w-0 flex-1 flex-wrap content-center items-baseline gap-x-3 text-sm lg:max-w-[14rem] lg:flex-none xl:max-w-sm"
+                data-testid="events-bar-identity"
+              >
+                <span className="max-w-full truncate font-medium">{barEvent.name}</span>
+                {eventBarDetails(barEvent) ? (
+                  <span className="hidden max-w-full truncate text-xs xl:inline">{eventBarDetails(barEvent)}</span>
+                ) : null}
+              </Link>
+            ) : (
+              <Link href={`/events/${eventSlug}`} className="vt-events-identity min-w-0 flex-1 truncate font-medium">
+                {brandName || 'Event overview'}
+              </Link>
+            )}
+            <nav aria-label={barEvent?.name ?? 'Events'} className="hidden min-w-0 lg:block lg:flex-1">
+              <div className="flex flex-wrap items-center justify-end gap-0.5">
+                {brandEventNav}
+              </div>
+            </nav>
+            {barCta ? (
+              <NavAnchor
+                href={barCta.href}
+                external={barCta.external}
+                className={`${barCtaClass} shrink-0`}
+                aria-label={barCta.ariaLabel}
+                aria-current={barCtaCurrent}
+              >
+                {barCta.label}
+              </NavAnchor>
+            ) : null}
+          </div>
+        </div>
+      ) : null}
+      eventMobile={eventSlug ? (
+        <nav aria-label={barEvent?.name ?? 'Events'} className="border-b py-3">
+          <h2 className="mb-1 block text-[11px] tracking-widest uppercase">{barEvent?.name ?? 'Events'}</h2>
+          <Link href={`/events/${eventSlug}`} onClick={closeMenu} className="flex min-h-11 items-center py-2.5 text-base font-medium">
+            Event overview
+          </Link>
+          <MobileNavEntries
+            entries={brandEventEntries}
+            idPrefix="event-mobile-group"
+            key={menuResetKey}
+            pathname={pathname}
+            linkClassName={brandMobileLinkClass}
+            onNavigate={closeMenu}
+          />
+        </nav>
+      ) : null}
+      eventCta={barCta ? (
+        <NavAnchor
+          href={barCta.href}
+          external={barCta.external}
+          aria-label={barCta.ariaLabel}
+          onClick={closeMenu}
+          className="flex min-h-11 w-full items-center justify-center rounded-full px-5 py-3.5 text-sm font-semibold"
+        >
+          {barCta.label}
+        </NavAnchor>
+      ) : null}
+    />
+  ) : null;
+
+
   return (
     <MarketingTrackersProvider present={marketingTrackersPresent}>
     <HomepageCampaignPhaseProvider setPhase={setHomepageCampaignPhase}>
@@ -955,9 +1091,11 @@ export default function PublicLayoutClient({
         className={`public-theme vt-public-shell flex min-h-screen flex-col ${
           isBroadside ? 'bg-[#faf9f7]' : 'bg-white'
         }`}
+        style={siteChromeFontStyle(installChrome)}
         data-visual-template={visualTemplate}
         data-testid="public-shell"
       >
+      {fontFaces ? <style dangerouslySetInnerHTML={{ __html: fontFaces }} /> : null}
       {/* Skip link — first focusable control for keyboard users (WCAG 2.4.1) */}
       <a
         href="#main-content"
@@ -975,7 +1113,7 @@ export default function PublicLayoutClient({
           #1231: event pages use two rows — utility cluster (CTA/Search/Help/
           Avatar) above the primary nav links. Site pages stay single-row.
           #1983: tenants with a parent site render familyHeader instead. */}
-      {familyHeader ?? (
+      {brandHeader ?? familyHeader ?? (
       <header
         className={`vt-public-header sticky top-0 z-40 border-b backdrop-blur ${
           isBroadside
@@ -1308,7 +1446,7 @@ export default function PublicLayoutClient({
       {/* Footer — site-level pages only. Event routes render EventPublicFooter
           from the event layout (#322) so socials/branding/links are event-
           scoped and we do not double-foot. */}
-      {!eventSlug ? <ParentSiteFooter isBroadside={isBroadside} columns={siteFooterColumns} legalLinks={siteFooterLegal} blurb={footerBlurb} regionLine={footerRegionLine} /> : null}
+      {!eventSlug ? <ParentSiteFooter isBroadside={isBroadside} columns={siteFooterColumns} legalLinks={siteFooterLegal} blurb={footerBlurb} regionLine={footerRegionLine} chrome={installChrome} /> : null}
       </div>
     </HomepageCampaignPhaseProvider>
     </MarketingTrackersProvider>

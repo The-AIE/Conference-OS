@@ -14,6 +14,8 @@ import { GET } from '@/app/api/events/[eventSlug]/banner/route';
 
 const HELLO = Buffer.from('hello');
 const PNG = 'data:image/png;base64,aGVsbG8=';
+const PNG_BYTES =
+  'iVBORw0KGgoAAAANSUhEUgAAAAEAAAABCAYAAAAfFcSJAAAADUlEQVR42mP8z8BQDwAEhQGAhKmMIQAAAABJRU5ErkJggg==';
 
 function call(slug: string) {
   return GET(new Request(`http://localhost/api/events/${slug}/banner`), {
@@ -53,6 +55,30 @@ describe('GET /api/events/{eventSlug}/banner', () => {
     expect(response.headers.get('content-length')).toBe(String(bytes.length));
   });
 
+  it('serves a public published png data URI as those image bytes', async () => {
+    prisma.event.findFirst.mockResolvedValue({
+      bannerUrl: `data:image/png;base64,${PNG_BYTES}`,
+    });
+    const response = await call('summit');
+    const bytes = Buffer.from(await response.arrayBuffer());
+    expect(response.status).toBe(200);
+    expect(response.headers.get('content-type')).toBe('image/png');
+    expect(response.headers.get('content-length')).toBe(String(bytes.length));
+    expect(response.headers.get('cache-control')).toBe(
+      'public, max-age=300, s-maxage=300',
+    );
+    expect(bytes.subarray(0, 8).toString('hex')).toBe('89504e470d0a1a0a');
+  });
+
+  it('serves a jpeg data URI as image/jpeg', async () => {
+    prisma.event.findFirst.mockResolvedValue({
+      bannerUrl: `data:image/jpeg;base64,${PNG_BYTES}`,
+    });
+    const response = await call('done');
+    expect(response.status).toBe(200);
+    expect(response.headers.get('content-type')).toBe('image/jpeg');
+  });
+
   it('decodes whitespace inside the base64 payload and lowercases the type', async () => {
     prisma.event.findFirst.mockResolvedValue({
       bannerUrl: 'data:image/JPEG;base64,aGVs bG8=',
@@ -70,6 +96,7 @@ describe('GET /api/events/{eventSlug}/banner', () => {
       '   ',
       'https://cdn.example/banner.png',
       'data:image/svg+xml;base64,aGVsbG8=',
+      'data:image/svg+xml;base64,PHN2Zy8+',
       'data:text/html;base64,aGVsbG8=',
       'data:image/png;charset=utf-8;base64,aGVsbG8=',
       'data:image/png;base64,',

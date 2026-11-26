@@ -69,6 +69,8 @@ const COMPANY_TILE_CLASS =
 // strip background: light grey on the dark orbit variant, mid grey on the
 // light broadside variant.
 const MARK_CLASS = 'h-16 w-44 shrink-0 object-contain sm:h-20 sm:w-52';
+const COMPACT_MARK_CLASS = 'h-9 w-28 shrink-0 object-contain sm:h-11 sm:w-32';
+export type MarqueeTile = 'standard' | 'compact';
 const MARK_TONE: Record<MarqueeVariant, string> = {
   orbit: '[filter:brightness(0)_invert(1)] opacity-60 hover:opacity-90',
   broadside: '[filter:brightness(0)] opacity-50 hover:opacity-80',
@@ -114,10 +116,12 @@ function MarqueeItem({
   entry,
   variant,
   tone,
+  tile = 'standard',
 }: {
   entry: MarqueeEntry;
   variant: MarqueeVariant;
   tone: MarqueeTone;
+  tile?: MarqueeTile;
 }) {
   const [errored, setErrored] = useState(false);
   const toneClass = tone === 'grayscale' ? ` ${GRAYSCALE_CLASS}` : '';
@@ -156,7 +160,7 @@ function MarqueeItem({
         height={96}
         loading="lazy"
         decoding="async"
-        className={`${MARK_CLASS} ${MARK_TONE[variant]} transition-opacity duration-150`}
+        className={`${tile === 'compact' ? COMPACT_MARK_CLASS : MARK_CLASS} ${MARK_TONE[variant]} transition-opacity duration-150`}
         onError={() => setErrored(true)}
       />
     );
@@ -192,11 +196,13 @@ function MarqueeItems({
   items,
   variant,
   tone,
+  tile = 'standard',
   ariaHidden = false,
 }: {
   items: MarqueeEntry[];
   variant: MarqueeVariant;
   tone: MarqueeTone;
+  tile?: MarqueeTile;
   ariaHidden?: boolean;
 }) {
   return (
@@ -209,6 +215,7 @@ function MarqueeItems({
           entry={entry}
           variant={variant}
           tone={tone}
+          tile={tile}
         />
       ))}
     </>
@@ -219,12 +226,15 @@ export function CompanyMarquee({
   items,
   variant = 'orbit',
   tone = 'color',
+  tile = 'standard',
   speedSeconds,
 }: {
   items: MarqueeEntry[];
   variant?: MarqueeVariant;
   /** #2280: 'grayscale' desaturates company logo tiles; default full color. */
   tone?: MarqueeTone;
+  /** Compact is the install's vector-mark size. Standard stays the product tile. */
+  tile?: MarqueeTile;
   /**
    * Full loop duration in seconds — lower is faster. Defaults to at least
    * 220s and grows with the roster so adding historical organizations does
@@ -253,7 +263,7 @@ export function CompanyMarquee({
   if (reducedMotion) {
     return (
       <div className="flex flex-wrap items-center justify-center gap-x-10 gap-y-4 px-4 py-2 sm:gap-x-16">
-        <MarqueeItems items={items} variant={variant} tone={tone} />
+        <MarqueeItems items={items} variant={variant} tone={tone} tile={tile} />
       </div>
     );
   }
@@ -275,7 +285,7 @@ export function CompanyMarquee({
           onMouseEnter={() => setHovering(true)}
           onMouseLeave={() => setHovering(false)}
         >
-          <MarqueeItems items={items} variant={variant} tone={tone} />
+          <MarqueeItems items={items} variant={variant} tone={tone} tile={tile} />
           {/* Seamless-loop duplicate: identical content, visual only.
               aria-hidden keeps assistive tech from announcing each
               organization twice (Codex MEDIUM). */}
@@ -283,7 +293,7 @@ export function CompanyMarquee({
             aria-hidden="true"
             className="flex items-center gap-10 sm:gap-16"
           >
-            <MarqueeItems items={items} variant={variant} tone={tone} ariaHidden />
+            <MarqueeItems items={items} variant={variant} tone={tone} tile={tile} ariaHidden />
           </div>
         </div>
       </div>

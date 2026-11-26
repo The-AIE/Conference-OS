@@ -93,7 +93,9 @@ export async function getSiteFooterLegalLinks(): Promise<NavLink[]> {
  * links. This getter stays null when nothing is saved, so a caller can
  * tell "no rows" from an explicit list. An array (possibly empty) is an
  * explicit configuration. The product homepage keeps using
- * `getSiteFooterLegalLinks`.
+ * `getSiteFooterLegalLinks`. Public footers go through
+ * `resolveSiteFooterLegalLinks` so a product footer keeps that list when
+ * nothing is saved and a brand footer still receives null.
  */
 export async function getSiteFooterLegalOverride(): Promise<NavLink[] | null> {
   const rows = await fetchRows({ scope: 'SITE', placement: 'FOOTER_LEGAL' });

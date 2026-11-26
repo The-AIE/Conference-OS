@@ -4,6 +4,9 @@
  */
 
 import { createHash } from 'node:crypto';
+import { mkdtempSync, writeFileSync } from 'node:fs';
+import { tmpdir } from 'node:os';
+import { join } from 'node:path';
 import type { ReactNode } from 'react';
 import { renderToStaticMarkup } from 'react-dom/server';
 import { beforeEach, describe, expect, it, vi } from 'vitest';
@@ -65,7 +68,9 @@ vi.mock('@/components/event-public-footer', () => {
   };
 });
 vi.mock('@/lib/nav-items-query', () => ({
-  getEventFooterOverride: vi.fn(async () => null),
+  getEventFooterOverride: vi.fn(async () => [{ label: 'Event only', href: '/event-only' }]),
+  getSiteFooterOverride: vi.fn(async () => null),
+  getSiteFooterLegalOverride: vi.fn(async () => null),
 }));
 vi.mock('@/lib/demo-mode-session-server', () => ({ readDemoSessionCookies: vi.fn() }));
 vi.mock('@/lib/logger', () => ({ logWarn: vi.fn() }));
@@ -80,6 +85,7 @@ vi.mock('@/lib/event-access-server', () => ({
 
 import EventPublicLayout, { generateMetadata } from '@/app/(public)/events/[eventSlug]/layout';
 import { GET, dynamic } from '@/app/favicon.ico/route';
+import { getEventFooterOverride } from '@/lib/nav-items-query';
 import { getCachedOrgRootBranding } from '@/lib/organization-root-branding';
 
 const args = { params: Promise.resolve({ eventSlug: 'example-conf' }) };
@@ -193,6 +199,47 @@ describe('event layout footer', () => {
     expect(html).toContain('Example Conf');
     expect(html).not.toContain('Produced by');
     expect(html).not.toContain('data-testid="public-footer"');
+  });
+
+  it('renders the install footer on event pages when the chrome file says so', async () => {
+    const dir = mkdtempSync(join(tmpdir(), 'event-footer-chrome-'));
+    const path = join(dir, 'chrome.json');
+    writeFileSync(
+      path,
+      JSON.stringify({
+        presentation: 'brand',
+        footer: {
+          variant: 'brand',
+          useOnEventPages: true,
+          copyrightHolder: 'Install Holder',
+          defaultColumns: [{ label: 'Visit', children: [{ label: 'Calendar', href: '/calendar' }] }],
+        },
+      }),
+    );
+    const previous = process.env.SITE_CHROME_CONFIG;
+    process.env.SITE_CHROME_CONFIG = path;
+    vi.mocked(getEventFooterOverride).mockClear();
+    try {
+      mocks.org.mockResolvedValue({
+        parentSiteUrl: 'https://acme.example',
+        name: 'Example Conf',
+        faviconUrl: null,
+        blurb: null,
+        location: null,
+      });
+      mocks.event.mockResolvedValue(eventRow('Example Conf'));
+      const html = await renderLayout();
+      expect(html).toContain('data-testid="public-footer"');
+      expect(html).toContain('data-footer-variant="brand"');
+      expect(html).toContain('Install Holder');
+      expect(html).toContain('Calendar');
+      expect(html).not.toContain('data-testid="event-public-footer"');
+      expect(html).not.toContain('Event only');
+      expect(getEventFooterOverride).not.toHaveBeenCalled();
+    } finally {
+      if (previous === undefined) delete process.env.SITE_CHROME_CONFIG;
+      else process.env.SITE_CHROME_CONFIG = previous;
+    }
   });
 
   it('renders no event footer when the event cannot be resolved', async () => {
