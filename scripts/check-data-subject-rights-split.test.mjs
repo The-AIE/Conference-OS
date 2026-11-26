@@ -245,13 +245,13 @@ const SPLIT_BASE_SHA = "9b00d21f8ccb1622334d1146b2f8059b45c7f120";
  * unsalted erasure. A one-character change of a pinned body fails this map.
  */
 const DECLARATION_FINGERPRINTS = {
-  "alias.ts": "250c359c5b550234dc44720f2517cfe18dc892845619de91d762362be324b997",
-  "coverage-models.ts": "bacc2ca8b87afffe935743ab6377b3cab3af85d035669d5938accae48e08daf2",
-  "coverage.ts": "1ac05e03b960f52c1b03b60988a65c105cea5e1540dee45b45f709be41eb189a",
-  "erase.ts": "ebebb26a616b31ad24193fd9a81aabc6b352491245635c36c33376dba8261d1e",
+  "alias.ts": "15330e72115fbd675580125c0d352f095e8a4f5deadc2d24eaf25817a49dfbad",
+  "coverage-models.ts": "691ad954d91ca621176439a030f3c34cfb217215e657dd8f9c9195f2e4b49a3c",
+  "coverage.ts": "ef594afd71f3a30f69c9d9b40d1231e8c51d332fc5acd0ba2718c59a317f1bd3",
+  "erase.ts": "e8d0272c8e666f26ccc3e30fef7c8ba5f37f0ba91af3968521aa8430640295f8",
   "export.ts": "15a13b02095a37c1aacbaad28bdd40094c77bac4849e35736ff0629d57e5e323",
   "index.ts": "a84c67317b84df8d67206c736d1ba77af58724ae5a03a04efb4b7023a3ce108d",
-  "inventory.ts": "a0483fc20623a7deada1289fadf115276f8d4eb9ac85c8e536a97d4fb0d39041",
+  "inventory.ts": "5b4eca0e8298b05e8f3374ad8f63eddfff25b8e7c4341a744a9fb121532f4c60",
   "subject.ts": "60bb37c11e3df1fa5ac02a599c0d5f3eb06a0f148ca9c5804c6165ddfc8e4974",
   "volunteers.ts": "316b2c66e4cd369d29432e97b0fd9bd04a19008ea04285eebc78c0b8926a0a9f",
 };

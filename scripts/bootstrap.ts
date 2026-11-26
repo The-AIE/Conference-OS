@@ -32,6 +32,7 @@ import {
 } from '../src/lib/database-url';
 import { safeGaMeasurementId, safeLinkedinPartnerId, safeMetaPixelId } from '../src/lib/analytics-ids';
 import { parseMetaCapiGatewayHosts } from '../src/lib/meta-capi-gateway';
+import { erasureKeyRejection } from '../src/lib/data-subject-rights/alias';
 
 type Level = 'required' | 'required-prod' | 'feature';
 interface Check {
@@ -170,7 +171,12 @@ const CHECKS: Check[] = [
     validate: v => v.length >= 32 ? null : 'use at least 32 chars' },
   { key: 'SECRETS_ENCRYPTION_KEY', level: 'required-prod', hint: 'openssl rand -base64 32 — encrypts integration secrets + sensitive fields at rest (#502/#95).' },
   { key: 'DATA_SUBJECT_ERASURE_KEY', level: 'feature', feature: 'Data-subject erasure aliases',
-    hint: 'openssl rand -hex 32. Keyed HMAC for erased mailboxes and the ledger reference (#409). Erasure and export throw when this is unset or shorter than 32 bytes.' },
+    hint: 'openssl rand -hex 32. Keyed HMAC for erased mailboxes and the ledger reference (#409). Erasure and export throw when this is unset or shorter than 32 bytes.',
+    validate: (value) => {
+      const problem = erasureKeyRejection(value);
+      if (!problem || value.trim().length === 0) return null;
+      return problem;
+    } },
   { key: 'INNGEST_EVENT_KEY', level: 'feature', feature: 'Reminders/scheduled jobs', hint: 'app.inngest.com → keys.' },
   { key: 'INNGEST_SIGNING_KEY', level: 'feature', feature: 'Reminders/scheduled jobs', hint: 'app.inngest.com → keys.' },
   { key: 'INNGEST_APP_ID', level: 'feature', feature: 'Reminders/scheduled jobs', hint: 'Inngest app id; default conference-os. Set a distinct value per Vercel project (#2004).' },
@@ -248,7 +254,9 @@ for (const c of CHECKS) {
     const err = c.validate?.(raw) ?? null;
     if (err) {
       // Stripe live keys off production are never soft-warn-only (#309).
-      const hardFail = treatRequired || STRIPE_HARD_FAIL_KEYS.has(c.key);
+      const hardFail = treatRequired
+        || STRIPE_HARD_FAIL_KEYS.has(c.key)
+        || c.key === 'DATA_SUBJECT_ERASURE_KEY';
       status = hardFail ? '✗ INVALID' : '△ check';
       if (hardFail) missingRequired++;
       note = err;

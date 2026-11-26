@@ -1,0 +1,9 @@
+-- Intentionally empty.
+--
+-- This change adds `/// @pii` documentation comments to existing fields in
+-- schema.prisma. It does not change models, fields, indexes, enums, or
+-- constraints, so there is no DDL to apply.
+--
+-- This file exists so schema-migration-guard's "schema.prisma changed without
+-- a migration" rule stays strict rather than growing a special case for
+-- comment-only edits, as in 20260726120000_prisma7_datasource_url_moved_to_config.

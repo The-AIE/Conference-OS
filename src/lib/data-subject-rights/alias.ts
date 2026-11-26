@@ -3,7 +3,7 @@
  * SPDX-License-Identifier: AGPL-3.0-or-later
  */
 
-import { createHash, createHmac } from 'node:crypto';
+import { createHash, createHmac, randomBytes } from 'node:crypto';
 
 /**
  * Keyed subject aliases and the erasure ledger key (#409).
@@ -36,32 +36,45 @@ export function isValidSubjectEmail(email: string): boolean {
 }
 
 /**
+ * Why `value` cannot be the erasure key. Null means the trimmed value is
+ * usable. A missing or blank value is reported here so callers can keep an
+ * unset variable optional; erasure itself still throws on that result.
+ */
+export function erasureKeyRejection(value: string | undefined): string | null {
+  if (typeof value !== 'string' || value.trim().length === 0) {
+    return `${DATA_SUBJECT_ERASURE_KEY_ENV} is not set; erasure cannot run`;
+  }
+  const key = value.trim();
+  if (/^[0-9a-fA-F]{64}$/.test(key)) return null;
+  if (Buffer.byteLength(key, 'utf8') < MIN_KEY_BYTES) {
+    return `${DATA_SUBJECT_ERASURE_KEY_ENV} is shorter than ${MIN_KEY_BYTES} bytes; erasure cannot run`;
+  }
+  return null;
+}
+
+/**
  * Server secret for aliases and the ledger. A missing, blank, or short
  * value throws. Callers must not treat that throw as "no alias".
  */
 export function erasureKeyBytes(): Buffer {
   const raw = process.env[DATA_SUBJECT_ERASURE_KEY_ENV];
-  if (typeof raw !== 'string') {
-    throw new Error(
-      `${DATA_SUBJECT_ERASURE_KEY_ENV} is not set; erasure cannot run`,
-    );
-  }
-  const key = raw.trim();
-  if (key.length === 0) {
-    throw new Error(
-      `${DATA_SUBJECT_ERASURE_KEY_ENV} is not set; erasure cannot run`,
-    );
-  }
-  if (/^[0-9a-fA-F]{64}$/.test(key)) {
-    return Buffer.from(key, 'hex');
-  }
-  const bytes = Buffer.byteLength(key, 'utf8');
-  if (bytes < MIN_KEY_BYTES) {
-    throw new Error(
-      `${DATA_SUBJECT_ERASURE_KEY_ENV} is shorter than ${MIN_KEY_BYTES} bytes; erasure cannot run`,
-    );
-  }
+  const problem = erasureKeyRejection(raw);
+  if (problem) throw new Error(problem);
+  const key = (raw ?? '').trim();
+  if (/^[0-9a-fA-F]{64}$/.test(key)) return Buffer.from(key, 'hex');
   return Buffer.from(key, 'utf8');
+}
+
+const ERASED_CAPABILITY = /^erased\.[0-9a-f]{64}$/;
+
+/** True when a capability was already replaced with an unguessable erasure token. */
+export function isErasedCapability(value: string): boolean {
+  return ERASED_CAPABILITY.test(value);
+}
+
+/** Fresh capability token. Not derived from the row id. */
+export function freshErasedCapability(): string {
+  return `erased.${randomBytes(32).toString('hex')}`;
 }
 
 function keyedHex(purpose: string, value: string): string {

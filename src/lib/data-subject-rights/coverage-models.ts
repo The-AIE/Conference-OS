@@ -7,7 +7,15 @@ import type { AnchorName, CoverageModel, RedactOp } from './inventory';
 
 export type { CoverageModel };
 
-type IdRef = ReadonlyArray<readonly [string, AnchorName]>;
+type IdRef = ReadonlyArray<readonly [string, AnchorName, string?, string?]>;
+
+/** CRM notes, tasks, and activity. Kind stays in the predicate so ids from different tables cannot collide. */
+const CRM_SUBJECT = [
+  ['subjectId', 'registration', 'subjectKind', 'REGISTRATION'],
+  ['subjectId', 'volunteer', 'subjectKind', 'VOLUNTEER'],
+  ['subjectId', 'cfp', 'subjectKind', 'SPEAKER'],
+  ['subjectId', 'contact', 'subjectKind', 'PARTNER'],
+] as const satisfies IdRef;
 
 function model(
   delegate: string,
@@ -163,6 +171,9 @@ export const COVERAGE_MODELS: readonly CoverageModel[] = [
       reporterName: 'name',
       reporterClerkId: 'null',
       description: 'text',
+      title: 'text',
+      pageUrl: 'null',
+      screenshotUrl: 'null',
       pageContext: 'json',
     },
     ['reporterEmail'],
@@ -171,11 +182,12 @@ export const COVERAGE_MODELS: readonly CoverageModel[] = [
     'attendeeConsent',
     'AttendeeConsent',
     {
-      attendeeEmail: 'alias',
+      attendeeEmail: 'aliasAny',
       clerkUserId: 'null',
       sourceIp: 'null',
     },
     ['attendeeEmail'],
+    [['clerkUserId', 'clerk']],
   ),
   model(
     'commPreference',
@@ -235,14 +247,14 @@ export const COVERAGE_MODELS: readonly CoverageModel[] = [
     ['incomingEmail'],
     [['contactId', 'contact']],
   ),
-  model('crmNote', 'CrmNote', { body: 'text' }, undefined, [['subjectId', 'subject']]),
-  model('crmTask', 'CrmTask', { title: 'text' }, undefined, [['subjectId', 'subject']]),
+  model('crmNote', 'CrmNote', { body: 'text' }, undefined, CRM_SUBJECT),
+  model('crmTask', 'CrmTask', { title: 'text' }, undefined, CRM_SUBJECT),
   model(
     'crmActivity',
     'CrmActivity',
     { summary: 'text', payload: 'json' },
     undefined,
-    [['subjectId', 'subject']],
+    CRM_SUBJECT,
   ),
   model(
     'pushSubscription',
@@ -275,6 +287,7 @@ export const COVERAGE_MODELS: readonly CoverageModel[] = [
       subject: 'text',
       bodyText: 'text',
       bodyHtmlSanitized: 'text',
+      attachmentsJson: 'json',
     },
     ['fromEmail'],
     [['caseId', 'case']],
@@ -360,7 +373,7 @@ export const COVERAGE_MODELS: readonly CoverageModel[] = [
     'DirectoryProfile',
     {
       bio: 'text',
-      interests: 'text',
+      interests: 'empty',
       photoUrl: 'null',
       xHandle: 'null',
       linkedinUrl: 'null',

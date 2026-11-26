@@ -5,7 +5,9 @@
 
 import {
   anonymizeEmail,
+  freshErasedCapability,
   isAnonymizedEmail,
+  isErasedCapability,
   normalizeSubjectEmail,
   subjectEmailLookupValues,
 } from './alias';
@@ -53,6 +55,13 @@ const ANCHORS: readonly AnchorName[] = [
   'case',
   'subject',
 ];
+
+const NAME_PAIRS = [
+  ['firstName', 'lastName'],
+  ['purchaserFirstName', 'purchaserLastName'],
+  ['incomingFirstName', 'incomingLastName'],
+  ['existingFirstName', 'existingLastName'],
+] as const;
 
 function usableName(value: string): boolean {
   const name = value.trim();
@@ -164,13 +173,7 @@ function remember(bag: Bag, spec: CoverageModel, row: Row): void {
   if (typeof row.clerkUserId === 'string' && row.clerkUserId.length > 0) {
     bag.clerk.add(row.clerkUserId);
   }
-  const pairs = [
-    ['firstName', 'lastName'],
-    ['purchaserFirstName', 'purchaserLastName'],
-    ['incomingFirstName', 'incomingLastName'],
-    ['existingFirstName', 'existingLastName'],
-  ] as const;
-  for (const [left, right] of pairs) {
+  for (const [left, right] of NAME_PAIRS) {
     if (typeof row[left] === 'string' && typeof row[right] === 'string') {
       const full = `${row[left]} ${row[right]}`;
       if (usableName(full)) bag.names.add(full);
@@ -198,8 +201,10 @@ function rowMatches(spec: CoverageModel, row: Row, bag: Bag): boolean {
     const value = row[field];
     if (Array.isArray(value) && value.some((item) => emailHit(item, bag.emails))) return true;
   }
-  for (const [field, anchor] of spec.id ?? []) {
-    if (typeof row[field] === 'string' && bag[anchor].has(row[field])) return true;
+  for (const [field, anchor, kindField, kindValue] of spec.id ?? []) {
+    if (typeof row[field] !== 'string' || !bag[anchor].has(row[field])) continue;
+    if (kindField && kindValue && row[kindField] !== kindValue) continue;
+    return true;
   }
   if (!spec.scan) return false;
   const blob = JSON.stringify(
@@ -207,7 +212,6 @@ function rowMatches(spec: CoverageModel, row: Row, bag: Bag): boolean {
   ).toLowerCase();
   if (bag.emails.some((email) => blob.includes(email.toLowerCase()))) return true;
   if ([...bag.phones].some((phone) => blob.includes(phone.toLowerCase()))) return true;
-  if ([...bag.names].some((name) => blob.includes(name.toLowerCase()))) return true;
   for (const anchor of ANCHORS) {
     for (const id of bag[anchor]) {
       if (id !== row.id && blob.includes(id.toLowerCase())) return true;
@@ -229,9 +233,22 @@ function redactString(value: string, bag: Bag): string {
   }
   for (const phone of bag.phones) out = out.split(phone).join(REDACTED_TEXT);
   for (const name of bag.names) {
-    out = out.replace(new RegExp(escapeRegExp(name), 'gi'), REDACTED_NAME);
+    const pattern = name.trim().split(/\s+/).map(escapeRegExp).join('[\\s._-]+');
+    if (pattern.length === 0) continue;
+    out = out.replace(new RegExp(pattern, 'gi'), REDACTED_NAME);
   }
   return out;
+}
+
+function redactStructuredNames(out: Record<string, unknown>, bag: Bag): void {
+  for (const [left, right] of NAME_PAIRS) {
+    if (typeof out[left] !== 'string' || typeof out[right] !== 'string') continue;
+    const full = `${out[left]} ${out[right]}`.trim().toLowerCase();
+    const hit = [...bag.names].some((name) => name.toLowerCase() === full);
+    if (!hit) continue;
+    out[left] = REDACTED_NAME;
+    out[right] = REDACTED_NAME;
+  }
 }
 
 function redactJson(value: unknown, bag: Bag): unknown {
@@ -242,6 +259,7 @@ function redactJson(value: unknown, bag: Bag): unknown {
     for (const [key, item] of Object.entries(value as Record<string, unknown>)) {
       out[key] = redactJson(item, bag);
     }
+    redactStructuredNames(out, bag);
     return out;
   }
   return value;
@@ -251,7 +269,7 @@ function redactValue(
   op: string,
   key: string,
   value: unknown,
-  row: Row,
+  _row: Row,
   bag: Bag,
 ): unknown {
   if (key === 'actorId') {
@@ -261,8 +279,10 @@ function redactValue(
   }
   switch (op) {
     case 'alias':
+    case 'aliasAny':
       if (typeof value !== 'string' || value.length === 0) return value;
       if (isAnonymizedEmail(value)) return normalizeSubjectEmail(value);
+      if (op === 'aliasAny') return anonymizeEmail(bag.subjectEmail);
       return emailHit(value, bag.emails) ? anonymizeEmail(bag.subjectEmail) : value;
     case 'name':
       return typeof value === 'string' && value.length > 0 ? REDACTED_NAME : value;
@@ -284,7 +304,9 @@ function redactValue(
         return emailHit(item, bag.emails) ? anonymizeEmail(bag.subjectEmail) : item;
       });
     case 'token':
-      return `erased:${row.id}`;
+      return typeof value === 'string' && isErasedCapability(value)
+        ? value
+        : freshErasedCapability();
     case 'off':
       return false;
     case 'json':
@@ -307,8 +329,9 @@ function nextData(spec: CoverageModel, row: Row, bag: Bag): Record<string, unkno
   let changed = false;
   for (const [key, op] of Object.entries(spec.redact)) {
     const next = redactValue(op, key, row[key], row, bag);
+    if (same(row[key], next)) continue;
     data[key] = next;
-    if (!same(row[key], next)) changed = true;
+    changed = true;
   }
   return changed ? data : null;
 }
@@ -362,9 +385,11 @@ function whereFor(spec: CoverageModel, bag: Bag): Record<string, unknown> | null
   for (const field of spec.emailList ?? []) {
     for (const email of bag.emails) or.push({ [field]: { has: email } });
   }
-  for (const [field, anchor] of spec.id ?? []) {
+  for (const [field, anchor, kindField, kindValue] of spec.id ?? []) {
     const ids = [...bag[anchor]];
-    if (ids.length > 0) or.push({ [field]: { in: ids } });
+    if (ids.length === 0) continue;
+    if (kindField && kindValue) or.push({ [field]: { in: ids }, [kindField]: kindValue });
+    else or.push({ [field]: { in: ids } });
   }
   return or.length === 0 ? null : { OR: or };
 }

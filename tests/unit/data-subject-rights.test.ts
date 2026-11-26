@@ -282,37 +282,30 @@ function pageCoverageRows(
     }
     const clauses = (args.where as { OR: unknown[] }).OR.map((clause) => {
       if (!clause || typeof clause !== 'object') throw new Error(`${model}: unrecognized where`);
-      const keys = Object.keys(clause as object);
-      if (keys.length !== 1) throw new Error(`${model}: unrecognized where`);
-      const key = keys[0]!;
-      const field = (clause as Record<string, unknown>)[key];
+      return clause as Record<string, unknown>;
+    });
+    const fieldMatches = (value: unknown, field: unknown): boolean => {
+      if (typeof field === 'string' || typeof field === 'boolean') return value === field;
       if (!field || typeof field !== 'object') throw new Error(`${model}: unrecognized where`);
       const spec = field as { equals?: unknown; in?: unknown; has?: unknown };
       const ops = (['equals', 'in', 'has'] as const).filter((op) => op in spec);
       if (ops.length !== 1) throw new Error(`${model}: unrecognized where`);
-      return { key, op: ops[0]!, spec };
-    });
+      if (ops[0] === 'equals') {
+        return (
+          typeof value === 'string' &&
+          typeof spec.equals === 'string' &&
+          value.toLowerCase() === spec.equals.toLowerCase()
+        );
+      }
+      if (ops[0] === 'in') {
+        return typeof value === 'string' && Array.isArray(spec.in) && spec.in.map(String).includes(value);
+      }
+      return Array.isArray(value) && value.some((item) => item === spec.has);
+    };
     matched = rows.filter((row) =>
-      clauses.some(({ key, op, spec }) => {
-        const value = row[key];
-        if (op === 'equals') {
-          return (
-            typeof value === 'string' &&
-            typeof spec.equals === 'string' &&
-            value.toLowerCase() === spec.equals.toLowerCase()
-          );
-        }
-        if (op === 'in') {
-          return typeof value === 'string' && Array.isArray(spec.in) && spec.in.map(String).includes(value);
-        }
-        if (op === 'has') {
-          return (
-            Array.isArray(value) &&
-            value.some((item) => item === spec.has)
-          );
-        }
-        throw new Error(`${model}: unrecognized where`);
-      }),
+      clauses.some((clause) =>
+        Object.entries(clause).every(([key, field]) => fieldMatches(row[key], field)),
+      ),
     );
   }
   matched.sort((left, right) => String(left.id).localeCompare(String(right.id)));
@@ -2411,6 +2404,88 @@ describe('volunteer data-subject coverage', () => {
     expect(profile.name).toBe(REDACTED_NAME);
     expect(profile.status).toBe('WITHDRAWN');
     expect(String(db._state.requests[0]?.notes)).not.toMatch(/no matching records|already anonymized/i);
+  });
+
+  it('redacts a live CFP that shares the Clerk id when every registration is already erased', async () => {
+    const erasedEmail = anonymizeEmail('ada@example.com');
+    const db = createMockDb({
+      registrations: [
+        makeReg({
+          firstName: REDACTED_NAME,
+          lastName: REDACTED_NAME,
+          email: erasedEmail,
+          phone: null,
+          organization: null,
+          jobTitle: null,
+          xHandle: null,
+          linkedinUrl: null,
+          avatarUrl: null,
+          emailVerifyTokenHash: null,
+          phoneVerifyCodeHash: null,
+          transferTokenHash: null,
+        }),
+      ],
+      cfps: [
+        {
+          id: 'cfp_ada',
+          email: 'ada@example.com',
+          clerkUserId: 'user_subject',
+          firstName: 'Ada',
+          lastName: 'Lovelace',
+          bio: 'Mathematician who wrote to Babbage',
+          photoUrl: 'https://cdn.example/ada.png',
+          organization: 'Engines',
+          jobTitle: 'Analyst',
+          linkedinUrl: 'https://linkedin.com/in/ada',
+          xHandle: '@ada',
+          youtubeUrl: null,
+          websiteUrl: null,
+          speakerNotes: 'call Ada',
+          travelDetails: 'train',
+          avNeeds: 'mic',
+          shirtSize: 's',
+        },
+        {
+          id: 'cfp_grace',
+          email: 'grace@example.com',
+          clerkUserId: 'user_other',
+          firstName: 'Grace',
+          lastName: 'Hopper',
+          bio: 'keep grace',
+          photoUrl: null,
+          organization: 'Navy',
+          jobTitle: 'Admiral',
+          linkedinUrl: null,
+          xHandle: null,
+          youtubeUrl: null,
+          websiteUrl: null,
+          speakerNotes: null,
+          travelDetails: null,
+          avNeeds: null,
+          shirtSize: null,
+        },
+      ],
+    });
+
+    const result = await eraseDataSubject(db, ERASE_INPUT);
+    expect(result.registrationsUpdated).toBe(0);
+    expect(result.cfpSubmissionsUpdated).toBe(1);
+    expect(result.alreadyErased).toBe(false);
+    const ada = db._state.cfps.find((row) => row.id === 'cfp_ada');
+    expect(ada).toMatchObject({
+      firstName: REDACTED_NAME,
+      lastName: REDACTED_NAME,
+      email: erasedEmail,
+      bio: '[redacted]',
+      photoUrl: null,
+      organization: null,
+      speakerNotes: null,
+    });
+    expect(db._state.cfps.find((row) => row.id === 'cfp_grace')).toMatchObject({
+      firstName: 'Grace',
+      email: 'grace@example.com',
+      bio: 'keep grace',
+    });
   });
 
   it('refuses erasure before any write when a waiver acceptance exists', async () => {
