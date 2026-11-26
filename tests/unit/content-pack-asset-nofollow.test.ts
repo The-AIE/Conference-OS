@@ -176,6 +176,8 @@ describe('content pack asset read does not follow a post-validation symlink', ()
     const identity = { dev: st.dev, ino: st.ino };
     expect(readValidatedPackFile(file, identity, 1024).toString()).toBe('<rect ok>');
 
+    // Hold the validated inode so a later replacement cannot reuse it.
+    linkSync(file, `${file}.keep`);
     rmSync(file);
     symlinkSync(outsideFile(), file);
     let body = '';
@@ -188,7 +190,6 @@ describe('content pack asset read does not follow a post-validation symlink', ()
     }
     expect(body).not.toContain(SENTINEL);
 
-    linkSync(file, `${file}.keep`);
     rmSync(file);
     writeFileSync(file, REPLACED);
     body = '';

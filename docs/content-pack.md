@@ -41,8 +41,9 @@ docs/              not parsed and not served
 ```
 
 `pack.json` is required. Any other top-level file fails the load, including a
-file whose name is exactly `docs`. `.git/` is ignored. Any other dotfile fails,
-and a name that is `.env` or starts with `.env.` fails as a forbidden file.
+file whose name is exactly `docs`. `.git/` is ignored. Any other dotfile outside
+`docs/` fails, and a name that is `.env` or starts with `.env.` fails as a
+forbidden file. A dotfile under `docs/` is an install note and is not served.
 
 These basenames fail anywhere in the tree, including under `docs/`, in any
 case: `security-headers.json`, `security-headers.js`, `security-headers.mjs`,
