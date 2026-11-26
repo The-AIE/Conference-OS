@@ -253,8 +253,10 @@ jobs:
             exit 1
           fi
           node "${RESOURCES}" create
-          if [ -f "${GITHUB_OUTPUT:-}" ] && grep -q '^database_url=' "${GITHUB_OUTPUT}"; then
-            echo "::error::create wrote database_url before initialization and capture"
+          # Any job output is too early. A heredoc (name<<END) is not a
+          # database_url= line, so a line-anchored grep would let it through.
+          if [ -s "${GITHUB_OUTPUT:-}" ]; then
+            echo "::error::create wrote a job output before initialization and capture"
             exit 1
           fi
 
