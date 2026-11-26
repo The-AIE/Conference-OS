@@ -260,8 +260,9 @@ export function isForbiddenBasename(name: string): boolean {
 
 export function isSafeRelative(value: string): boolean {
   if (!value || value.startsWith('/') || value.includes('\\') || value.includes('\0')) return false;
-  // `#` and `?` are a fragment and a query in the URL the browser requests.
-  if (value.includes('#') || value.includes('?')) return false;
+  // `#` and `?` are a fragment and a query. `%` is a percent-escape, so the
+  // browser requests a different path than the literal filename.
+  if (value.includes('#') || value.includes('?') || value.includes('%')) return false;
   const parts = value.split('/');
   return parts.every((part) => part.length > 0 && part !== '.' && part !== '..');
 }

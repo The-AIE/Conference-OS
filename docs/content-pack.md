@@ -197,8 +197,9 @@ rule applies to `pack.json` and to every declared JSON file: a canonical
 path under `docs/` fails the pack before that file is parsed. A symlink
 that leaves the pack fails. A symlink to a directory fails. The relative
 path and the real path must be the same served content type, including
-`.jpg` and `.jpeg`. A mismatch fails the pack. An asset name that contains
-`#` or `?` fails the pack, because the browser would not request that path.
+`.jpg` and `.jpeg`. A mismatch fails the pack. An asset name or reference
+that contains `#`, `?`, or `%` fails the pack, because the browser would
+not request that literal path.
 
 Every pack file, including `pack.json` and prospectus JSON, is read from
 one descriptor opened with `O_RDONLY` and `O_NOFOLLOW`. The descriptor must

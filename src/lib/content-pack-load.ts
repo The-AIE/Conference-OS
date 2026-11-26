@@ -69,6 +69,8 @@ type LoadedPack = {
   root: string | null;
   files: Map<string, PackFile>;
   directories: readonly DirStamp[];
+  /** Metadata taken before pack JSON is read. Null when no pack is configured. */
+  beforeRead: PackStamp | null;
 };
 
 type DirStamp = { rel: string; mtimeNs: string; ctimeNs: string; size: string };
@@ -100,7 +102,9 @@ type AssetCache = {
  * directory or pack file mtime, ctime, or size changes. Empty directories
  * are part of that stamp, and each directory is stamped before it is listed.
  * A file created during the load changes that stamp, so the missed inventory
- * is not cached. A failed reload throws and does not serve the previous file.
+ * is not cached. The stamp is taken before pack JSON is read and checked
+ * again after that read, so an in-place rewrite during the parse is not
+ * cached. A failed reload throws and does not serve the previous file.
  * The byte read does not trust that stamp. It opens with `O_NOFOLLOW` and
  * serves the descriptor only when that descriptor is the same regular file
  * recorded at validation. A symlink or a different file is not served.
@@ -283,7 +287,7 @@ function assertAssetFile(root: string, file: PackFile): void {
   if (file.size > MAX_CONTENT_PACK_ASSET_BYTES) {
     throw new ContentPackError('invalid', `content pack asset is too large (${file.rel})`);
   }
-  if (file.rel.includes('#') || file.rel.includes('?')) {
+  if (file.rel.includes('#') || file.rel.includes('?') || file.rel.includes('%')) {
     throw new ContentPackError('invalid', `content pack asset name is ambiguous (${file.rel})`);
   }
   if (canonicalUnderDocs(root, file.real)) {
@@ -327,7 +331,7 @@ function load(deps: ContentPackLoadDeps): LoadedPack {
   }
   const raw = env[CONTENT_PACK_DIR_ENV];
   if (typeof raw !== 'string' || raw.trim().length === 0) {
-    return { pack: neutralContentPack(), root: null, files: new Map(), directories: [] };
+    return { pack: neutralContentPack(), root: null, files: new Map(), directories: [], beforeRead: null };
   }
   const cwd = deps.cwd ?? process.cwd();
   const configured = filesystemPath(raw.trim(), cwd);
@@ -357,6 +361,7 @@ function load(deps: ContentPackLoadDeps): LoadedPack {
   }
   const walked = walk(root);
   const files = walked.files;
+  const beforeRead = takeStamp(root, files, walked.directories);
   const readText = deps.readText;
   const manifestFile = files.get('pack.json');
   if (!manifestFile) throw new ContentPackError('missing', 'content pack pack.json is missing');
@@ -391,6 +396,7 @@ function load(deps: ContentPackLoadDeps): LoadedPack {
     root,
     files,
     directories: walked.directories,
+    beforeRead,
   };
 }
 
@@ -630,7 +636,7 @@ function loadForAsset(deps: ContentPackLoadDeps): LoadedPack {
     return cached.loaded;
   }
   const loaded = load(deps);
-  const stamp = loaded.root ? takeStamp(loaded.root, loaded.files, loaded.directories) : emptyStamp();
+  const stamp = loaded.root ? loaded.beforeRead : emptyStamp();
   if (!stamp) return loaded;
   if (loaded.root && !stampFresh(loaded.root, stamp)) return loaded;
   const env = deps.env ?? process.env;

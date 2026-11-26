@@ -439,6 +439,66 @@ describe('content pack loader', () => {
     expect(loadContentPack({ env: env({ CONTENT_PACK_DIR: EXAMPLE }) }).id).toBe('example-install');
   });
 
+  it('does not cache a pack parsed before an in-place rewrite', () => {
+    const dir = tempPack();
+    let rewritten = false;
+    const readText = (path: string) => {
+      const text = readFileSync(path, 'utf8');
+      if (!rewritten && path.endsWith('homepage.json')) {
+        rewritten = true;
+        writeFileSync(path, '{');
+      }
+      return text;
+    };
+    const deps = { env: env({ CONTENT_PACK_DIR: dir }), readText };
+    expect(readContentPackAsset(['mark.svg'], deps)?.body.toString()).toContain('<rect');
+    expect(rewritten).toBe(true);
+    expect(() => readContentPackAsset(['mark.svg'], deps)).toThrow(ContentPackError);
+  });
+
+  it('allows a dotfile under docs and rejects one outside docs', () => {
+    const dir = tempPack();
+    mkdirSync(join(dir, 'docs/notes'), { recursive: true });
+    writeFileSync(join(dir, 'docs/notes/.gitignore'), '*\n');
+    expect(loadContentPack({ env: env({ CONTENT_PACK_DIR: dir }) }).id).toBe('example-install');
+    writeFileSync(join(dir, '.hidden'), 'nope');
+    try {
+      loadContentPack({ env: env({ CONTENT_PACK_DIR: dir }) });
+      expect.fail('dotfile outside docs should throw');
+    } catch (error) {
+      expect(error).toBeInstanceOf(ContentPackError);
+      expect((error as ContentPackError).message).toMatch(/unexpected content pack file/);
+    }
+  });
+
+  it('rejects an asset name whose percent-encoding is not the path the browser requests', () => {
+    const dir = tempPack();
+    writeFileSync(join(dir, 'assets/cover%20draft.png'), 'not-a-png');
+    try {
+      loadContentPack({ env: env({ CONTENT_PACK_DIR: dir }) });
+      expect.fail('percent-encoded asset name should throw');
+    } catch (error) {
+      expect(error).toBeInstanceOf(ContentPackError);
+      expect((error as ContentPackError).message).toMatch(/ambiguous|served/);
+    }
+    const prospectus = JSON.parse(readFileSync(join(EXAMPLE, 'content/prospectus/northwind-summit.json'), 'utf8')) as {
+      hero: { src: string };
+    };
+    prospectus.hero.src = '/content-pack/mark%2esvg';
+    const encoded = tempPack();
+    writeJson(join(encoded, 'content/prospectus/northwind-summit.json'), prospectus);
+    try {
+      loadContentPack({ env: env({ CONTENT_PACK_DIR: encoded }) });
+      expect.fail('percent-encoded hero reference should throw');
+    } catch (error) {
+      expect(error).toBeInstanceOf(ContentPackError);
+      expect((error as ContentPackError).message).toMatch(/ambiguous|served/);
+    }
+    expect(loadContentPack({ env: env({ CONTENT_PACK_DIR: EXAMPLE }) }).prospectuses['northwind-summit']?.hero?.src).toBe(
+      '/content-pack/mark.svg',
+    );
+  });
+
   it('rejects a prospectus key that is not a canonical slug', () => {
     const dir = tempPack();
     const manifest = JSON.parse(readFileSync(join(dir, 'pack.json'), 'utf8')) as {
