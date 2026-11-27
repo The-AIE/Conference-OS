@@ -4,14 +4,9 @@
  */
 
 /**
- * Per-attendee EventBrite import writes (#1446).
- *
- * Registration create + answer upserts + ticket sold increment run inside
- * one `prisma.$transaction`. A mid-attendee failure rolls back so a re-run
- * retries the whole attendee instead of skipping a partial row.
- *
- * Network I/O (EventBrite HTTP, Clerk create-or-link) must stay outside
- * this function — `applyImport` resolves Clerk before calling the writer.
+ * Create each attendee's registration, answers, and sold-count increment in one transaction so
+ * retries cannot skip a partial import. Resolve Eventbrite and Clerk network work before calling
+ * this writer.
  */
 
 import type { PrismaClient, RegistrationStatus } from "@prisma/client";

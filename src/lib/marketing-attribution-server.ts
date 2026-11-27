@@ -31,8 +31,8 @@ export async function registrationAttributionData(
       visitorId,
       eventId,
     },
-    // Deterministic tie-break for same-millisecond views (Codex review, #1722):
-    // clickIdsFromPageViews treats array position as first/last touch.
+    // Break equal-timestamp page views by ID because clickIdsFromPageViews derives first and last touch
+    // from array order.
     orderBy: [{ createdAt: "asc" }, { id: "asc" }],
     select: {
       createdAt: true,

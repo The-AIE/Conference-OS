@@ -4,14 +4,10 @@
  */
 
 /**
- * Content-pack contract (issue #393). Pure parsing and rendering. The
- * filesystem loader lives in `content-pack-load.ts`. This module does not
- * read the environment and does not name a tenant.
- *
- * A pack is install content: prospectus copy, homepage section config, site
- * chrome, and static assets. It is not a place to set security headers,
- * auth routes, or secrets. Forbidden keys and forbidden filenames fail the
- * parse. They are not stripped and applied later.
+ * Keep content-pack parsing and rendering pure, with filesystem loading in content-pack-load.ts and
+ * no environment or tenant dependence. Packs contain install content such as copy, homepage
+ * configuration, chrome, and assets; reject forbidden keys and filenames for security headers, auth
+ * routes, or secrets instead of stripping and later applying them.
  */
 
 import {

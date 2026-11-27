@@ -4,14 +4,9 @@
  */
 
 /**
- * FTC all-in pricing helpers for Stripe Tax (#20).
- *
- * ConferenceOS does not add platform/service fees on top of ticket price.
- * Once `automatic_tax: { enabled: true }` is live, Stripe Tax may add tax
- * above the amount shown before checkout. The first displayed price must not
- * be inflated by silent non-optional charges: any excess over the displayed
- * ticket total must be attributable to tax Stripe itself discloses on the
- * Checkout Session (`total_details.amount_tax` or `total_tax_amounts`).
+ * Do not add platform or service fees above displayed ticket prices. When Stripe automatic tax is
+ * enabled, any excess charge must be attributable to tax disclosed on the Checkout Session through
+ * total_details.amount_tax or total_tax_amounts.
  */
 
 export type StripeSessionTaxShape = {

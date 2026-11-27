@@ -4,29 +4,11 @@
  */
 
 /**
- * #1106 — re-host externally hosted install imagery (and slide decks) onto
- * the install's own UploadThing storage.
- *
- * A portable install is database + install-owned storage. URL columns that
- * still point at a third-party host (a previous static host, the dying
- * Vercel Blob store, a random CDN) are a portability
- * risk: a DB dump of those rows would render broken images.
- *
- * This module is the job. The CLI entry is `scripts/ingest-external-images.mjs`.
- *
- * Standing rules:
- * - Default is dry-run (report only; no fetch, no upload, no writes).
- * - Live mode downloads, uploads, then rewrites the column with a
- *   compare-and-swap `updateMany` ONLY after the new UploadThing URL is
- *   confirmed durable.
- * - The source object is never deleted. Interrupt-safe: a crash mid-row
- *   leaves the original URL in place.
- * - Already-migrated (this install's UploadThing app) rows are a no-op
- *   on re-run. Foreign `*.ufs.sh` apps are treated as external.
- * - SSRF: non-http(s), credentials, localhost/internal names, IP literals,
- *   and DNS results in private/link-local ranges are rejected BEFORE fetch.
- *   The TCP connection is pinned to the validated addresses so a later
- *   DNS answer cannot rebind the socket.
+ * Default asset migration to a report-only dry run, and in live mode replace URLs by
+ * compare-and-swap only after durable upload to this install's storage, retaining originals and
+ * skipping already-owned assets. Reject unsafe schemes, credentials, internal hosts, IP literals,
+ * and private DNS results before fetch, then pin connections to validated addresses to prevent
+ * rebinding; scripts/ingest-external-images.mjs is the CLI entry.
  */
 
 import { promises as dns } from 'node:dns';
@@ -69,11 +51,8 @@ export type AssetSource = {
 };
 
 /**
- * Install-owned imagery + slide-deck URL columns. Speakers/sponsors/events
- * are the #1106 list; Session.speakerPhoto is the denormalized twin of
- * SessionSpeaker.imageUrl; EventAttendeeOrganization is the public org
- * marquee; Session/CfpSubmission slide columns cover #1101 item 3 (the
- * dying Vercel Blob store).
+ * Include speaker, sponsor, event, organization-marquee, and slide-deck URL columns in portable
+ * asset migration. Session.speakerPhoto mirrors SessionSpeaker.imageUrl and must migrate with it.
  */
 export const ASSET_SOURCES: readonly AssetSource[] = [
   { table: 'SessionSpeaker', column: 'imageUrl', kind: 'image' },
@@ -702,11 +681,8 @@ function sniffContentType(bytes: Uint8Array): string | null {
     bytes.length >= 4 &&
     bytes[0] === 0x50 &&
     bytes[1] === 0x4b &&
-    // Real ZIP record signatures: local file header (03 04), empty archive
-    // (05 06), or spanned archive (07 08). A bare 2-byte 'PK' prefix (the
-    // prior check) matches any garbage starting with those two bytes --
-    // round-4 review found this let a "PKnot-a-zip" body pass as a
-    // verified ZIP.
+    // Require a complete ZIP record signature for local, empty, or spanned archives. A bare PK prefix
+    // could accept arbitrary non-ZIP content.
     ((bytes[2] === 0x03 && bytes[3] === 0x04) ||
       (bytes[2] === 0x05 && bytes[3] === 0x06) ||
       (bytes[2] === 0x07 && bytes[3] === 0x08))
@@ -789,11 +765,8 @@ function redactUrlForDisplay(url: string): string {
     parsed.password = '';
     return parsed.href;
   } catch {
-    // Not well-formed enough for the URL parser (round-4 review's example:
-    // an invalid host like https://[bad]/deck?token=SECRET) -- still strip
-    // anything that looks like embedded credentials or a query/fragment
-    // before it reaches a diagnostic, rather than passing the raw string
-    // through unredacted.
+    // Even malformed URLs may contain credentials or query secrets. Strip those and fragments before
+    // diagnostics instead of logging the unparseable raw input.
     return url
       .replace(/^([a-zA-Z][a-zA-Z0-9+.-]*:\/\/)[^/@]*@/, '$1')
       .replace(/[?#].*$/, '');
@@ -846,16 +819,9 @@ function resolveContentType(args: {
     'application/vnd.ms-excel',
   ]);
 
-  // Every declared container-format header below is checked against its
-  // OWN matching signature and returned immediately -- BEFORE the generic
-  // sniffed-sentinel/extension-fallback chain runs at all. This closes two
-  // related bugs found across review rounds: (1) a declared-but-unverified
-  // header (an error page served with a lying Content-Type) must never be
-  // trusted on the header alone; (2) a declared-and-VERIFIED specific type
-  // (real PPTX/legacy-PPT bytes) must keep its specific MIME even at an
-  // extensionless URL -- letting `sniffed || headerType` downgrade it to
-  // the generic zip/OLE sentinel made promotion depend entirely on the URL
-  // suffix, silently rejecting genuine files at extensionless CDN URLs.
+  // Validate each declared container type against its own byte signature before generic fallback.
+  // Preserve a verified specific Office MIME type even at extensionless URLs rather than downgrading
+  // it to a generic ZIP or OLE marker.
   if (headerType === 'application/pdf') {
     if (sniffed !== 'application/pdf') {
       throw new Error(

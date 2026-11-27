@@ -102,10 +102,8 @@ export function toEmbedConfigDto(
 }
 
 /**
- * Private-event interaction (#116 / #137): when visibility is PRIVATE,
- * embeds are only served if an explicit EmbedConfig exists and passes
- * allowlist checks. Creating an enabled EmbedConfig is the explicit allow.
- * Until #116 lands, `visibility` may be absent — treat as public.
+ * Require an enabled EmbedConfig and allowlist authorization to serve private-event embeds. Missing
+ * visibility retains public behavior for compatible callers.
  */
 export function isEventEmbeddableByVisibility(
   event: Pick<Event, "id"> & { visibility?: string | null },

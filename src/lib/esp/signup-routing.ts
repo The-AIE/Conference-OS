@@ -4,25 +4,11 @@
  */
 
 /**
- * Beehiiv signup-flow routing for onboarding entry points (#79, backlog
- * B38: "the organizer picks which Beehiiv signup flow/form drives a given
- * entry point — registration opt-in, newsletter box on the event site,
- * community join").
- *
- * Entry points wired end-to-end:
- * - **Newsletter box** (`/api/subscribe`, `<NewsletterSignupForm>`): after a
- *   successful subscribe, redirect to the chosen flow's first step URL.
- * - **Registration** (ESP outbound sync via `syncRegistration`): when a
- *   registration is pushed to Beehiiv, apply a stable tag
- *   `signup-flow:<flowId>` so Beehiiv automations/signup sequences can pick
- *   the subscriber up without a post-checkout redirect. No flow selected →
- *   plain subscribe/sync (never blocks registration).
- *
- * "Community join" (Beehiiv Community, B36) still has no reachable COS entry
- * point — intentionally not configured here.
- *
- * Deliberately NOT `server-only`: pure data transform reusable from server
- * actions and unit tests, with zero DB/env access of its own.
+ * Route successful newsletter subscriptions from /api/subscribe and NewsletterSignupForm to the
+ * selected Beehiiv flow, while registration sync applies signup-flow:<flowId> tags without
+ * redirecting checkout. Missing flow selection leaves plain subscribe/sync and never blocks
+ * registration; this pure transform has no database or environment access and no community-join
+ * entry point.
  */
 
 export interface SignupRoutingConfig {
@@ -33,9 +19,8 @@ export interface SignupRoutingConfig {
    */
   newsletterBoxSignupFlowId?: string;
   /**
-   * Beehiiv signup flow associated with registration → ESP sync (#79).
-   * Applied as tags on the subscription (never a hard redirect after
-   * checkout). `undefined` means plain subscribe/sync only.
+   * Apply a configured registration signup-flow id as subscription tags without redirecting checkout.
+   * Undefined leaves plain subscribe/sync.
    */
   registrationSignupFlowId?: string;
 }
@@ -54,13 +39,9 @@ export function registrationSignupFlowTags(
 }
 
 /**
- * A canonicalizing PARSER, not a boolean predicate paired with "trust the
- * original input" (this campaign's established #80-review lesson: a
- * validator that only checks shape and then preserves the raw value lets
- * any OTHER property on that same object ride along unexamined). Returns a
- * freshly-constructed object containing only the recognized fields, or
- * `undefined` when there is nothing valid to keep — never the original
- * `value` reference.
+ * Reconstruct only recognized valid routing fields into a fresh object, returning undefined when
+ * none survive. Never return the original input, which could carry unchecked extra properties past
+ * validation.
  */
 export function reconstructSignupRoutingConfig(
   value: unknown,

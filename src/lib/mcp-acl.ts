@@ -4,39 +4,18 @@
  */
 
 /**
- * MCP role-based access control + capability metadata.
- *
- * Three mintable MCP roles, as tiers of capability. Each higher tier is a
- * strict superset of the one below it:
- *
- *   speaker_admin  → read + change/update speakers (and the CFP pipeline)
- *   event_admin    → everything speaker_admin can do, plus update anything
- *                    scoped to a single event (schedule, event settings, FAQ)
- *   cos_admin      → everything, across every event, plus system-level
- *                    operations (create events, mint API keys)
- *
- * The role rides on the ApiKey record (ApiKey.mcpRole). A key with no role
- * is treated as read-only — it can call the read tools and nothing else.
- * This keeps the existing public read-only MCP keys working unchanged.
- *
- * Event scoping is orthogonal to role and enforced by ApiKey.eventId:
- *   - eventId set  → the key may only touch that one event. speaker_admin
- *                    and event_admin keys are expected to be event-scoped.
- *   - eventId null → the key is system-wide. Only cos_admin keys should be
- *                    minted this way; they may act across events.
- *
- * Clerk UserRole authorize() (src/lib/authz.ts / #419) is the human-session
- * spine; this module is the API-key spine for MCP. They are complementary,
- * not interchangeable.
+ * MCP capabilities increase from speaker_admin through event_admin to cos_admin, with missing roles
+ * remaining read-only and ApiKey.eventId independently limiting the event scope. Human authorize()
+ * permissions in src/lib/authz.ts complement this API-key policy and must not be treated as
+ * interchangeable.
  */
 
 import { SITE_ADMIN_ROLE } from "./access-directory";
 
 /**
- * Name prefix the OAuth token endpoint gives every connector sign-in key
- * (mintMcpOAuthAccessToken). mcp-auth.ts uses it to apply the per-call
- * access check (#24); the MCP access page uses it to list sign-ins. A key
- * minted by hand with this prefix only ever gets checked harder, never more.
+ * Mark connector sign-in keys with this prefix so authentication applies per-call access checks and
+ * the access page can list them. Manually choosing the prefix must only increase checking, never
+ * grant authority.
  */
 export const MCP_OAUTH_KEY_NAME_PREFIX = "MCP OAuth · ";
 
@@ -52,18 +31,14 @@ export type McpAccessMode = "read" | "write";
 export type McpPermission = "mcp";
 
 /**
- * Distinct scope for expense/budget write tools (#1188).
- * Granting schedule / event write must NOT confer P&L write.
- * Not included in DEFAULT_SCOPES_FOR_ROLE — mint keys with this scope
- * explicitly when an agent is allowed to populate budgets.
+ * Require expenses:write explicitly for budget mutations; schedule or event write access must not
+ * confer financial authority. Do not include it in default role scopes.
  */
 export const MCP_SCOPE_EXPENSES_WRITE = "expenses:write";
 
 /**
- * Distinct scope for legal-document and event-policy writes (#2084).
- * Granting event_admin or expenses:write must NOT confer legal text write.
- * Not included in DEFAULT_SCOPES_FOR_ROLE — mint it explicitly, or obtain
- * it by being a Clerk MCP admin (see CLERK_MCP_ADMIN_SCOPES).
+ * Require legal:write separately from event or expense permissions. Ordinary role defaults omit it;
+ * explicitly mint it or obtain the Clerk MCP administrator scopes.
  */
 export const MCP_SCOPE_LEGAL_WRITE = "legal:write";
 
@@ -83,20 +58,16 @@ export const CLERK_MCP_ADMIN_SCOPES = [
 ] as const;
 
 /**
- * Scope for the site-wide home page content tools (#21). A system-wide
- * principal at event tier or above that holds it may call the tools that
- * declare `siteContentScope` (see canUseSiteContentTool). Not in
- * DEFAULT_SCOPES_FOR_ROLE or CLERK_MCP_ADMIN_SCOPES: a Clerk MCP admin gets
- * it only when their site role is admin (clerkMcpAdminScopes), the same
- * check the organizer home page screen makes.
+ * Require homepage:write with a system-wide principal at event tier or above for declared
+ * site-content tools. Ordinary defaults omit it, and Clerk MCP administrators receive it only when
+ * their site role is admin.
  */
 export const MCP_SCOPE_HOMEPAGE_WRITE = "homepage:write";
 
 
 /**
- * Scopes for a Clerk MCP admin, on both the session path (mcp-auth.ts) and
- * the OAuth token mint (mcp-oauth.ts): the base set, plus homepage:write
- * only when the person's site role is exactly "admin" (#21).
+ * Use the same Clerk MCP scope calculation for session authentication and OAuth minting. Add
+ * homepage:write only for the exact site-admin role.
  */
 export function clerkMcpAdminScopes(siteRole: unknown): string[] {
   const scopes: string[] = [...CLERK_MCP_ADMIN_SCOPES];
@@ -168,10 +139,9 @@ function minRoleForTier(tier: McpToolTier): McpMinRole {
 export type McpPrincipalType = "API_KEY" | "CLERK";
 
 /**
- * Role granted to a Clerk-authenticated human with publicMetadata.mcpAdmin.
- * Content-only: event-tier writes across events (explicit eventId required),
- * never cos_admin system tools (create_api_key, etc.). The one exception is
- * the site content tools a site admin may call with homepage:write (#21).
+ * Grant Clerk MCP administrators content-level event writes across explicitly targeted events,
+ * without cos_admin system tools. Site administrators may additionally use declared homepage tools
+ * with homepage:write.
  */
 export const CLERK_MCP_ADMIN_ROLE: McpRole = "event_admin";
 
@@ -195,7 +165,7 @@ export interface McpAuthContext {
   clerkUserId?: string | null;
 }
 
-/** Human OAuth path is content-only (FEATURE-BACKLOG B17 / #59). */
+/** Keep human OAuth principals restricted to content operations. */
 export function isContentOnlyPrincipal(ctx: McpAuthContext): boolean {
   return (ctx.principalType ?? "API_KEY") === "CLERK";
 }
@@ -228,11 +198,9 @@ export type AuthorizeResult =
  */
 export interface AuthorizeToolCallOptions {
   /**
-   * Event-tier role, no event target (#2084 org-wide legal tools).
-   * Does not relax step 4 for callers that leave this unset.
-   * A system-wide principal (ctx.eventId === null) may omit eventId; the
-   * authorized event id is null even if the client passed one. A principal
-   * with a non-null ctx.eventId is refused here, before the handler runs.
+   * Allow event-tier tools with no event target only for system-wide principals, returning null as
+   * the authorized target even if a client supplies an event. Reject event-scoped principals before
+   * handlers run and retain ordinary target checks when this option is unset.
    */
   noEventTarget?: boolean;
 }
@@ -311,13 +279,9 @@ export function authorizeToolCall(
 }
 
 /**
- * Site content tools (#21) stay system tier for API keys, so cos_admin keys
- * keep calling them exactly as before. A system-wide principal at event tier
- * or above that also holds the tool's scope may call them as
- * organization-wide event-tier tools instead (authorizeToolCall with
- * noEventTarget). That is how a site admin signed in through Clerk or OAuth
- * manages the home page without a cos_admin key. Event-scoped principals
- * never qualify, and no other system tool is affected.
+ * Allow declared site-content tools to use organization-wide event-tier authorization only for a
+ * system-wide principal holding the required scope. Event-scoped principals never qualify, and
+ * other system tools keep their normal tier requirements.
  */
 export function canUseSiteContentTool(
   ctx: McpAuthContext,
@@ -408,9 +372,8 @@ export interface McpToolAcl {
    */
   minRole: McpMinRole;
   /**
-   * Additional ApiKey scopes required beyond `requiredPermission` / role tier.
-   * Used for financial writes (#1188): tools may require `expenses:write`.
-   * Enforced at tools/call via principalHasScopes (fail closed).
+   * Require additional scopes, such as expenses:write, beyond MCP access and role tier. Enforce them
+   * at tools/call through principalHasScopes and fail closed.
    */
   requiredScopes?: readonly string[];
 }
@@ -471,21 +434,11 @@ export function describeMcpAcl(acl: McpToolAcl): string {
 }
 
 /**
- * Tools whose names appear here must never be exposed via MCP, even if
- * someone registers a handler. Content-admin surface only (FEATURE-BACKLOG B17 / #59).
- * Covers shell/file/deploy/secret/schema/billing/role/config — never code or infra.
- *
- * `promote_install` (#1096, mcp-install-updates.ts) is a deliberate, narrow
- * exception to "never deploy" — it does not fast-forward the canonical
- * `release` branch or touch `main` (the thing "deploy"/"trigger_deploy"
- * exist to block); it advances only a customer install's own
- * `{slug}/release` pin, gated at `tier: "system"` (cos_admin API keys
- * only — Clerk humans stay content-only per `isContentOnlyPrincipal`
- * below), refuses any schema-changing migration, respects the freeze
- * window with no override, requires a strict-forward blessed-ancestor
- * target, and audits every attempt. This is the one place a "deploy"-
- * shaped write is intentionally reachable via MCP; do not widen it by
- * analogy for anything that touches `release`/`main` or a live schema.
+ * Never expose shell, file, infrastructure, secret, schema, billing, role, or configuration
+ * handlers merely because they are registered. The narrow promote_install exception advances only a
+ * customer's release pin under cos_admin API-key authority, requiring a strict-forward blessed
+ * ancestor, no migration delta, an unfrozen window, and an audit; it must never expand to canonical
+ * main/release or live-schema writes.
  */
 export const MCP_TOOL_DENYLIST = [
   "run_shell",

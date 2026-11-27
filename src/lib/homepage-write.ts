@@ -4,9 +4,9 @@
  */
 
 /**
- * #1970: guarded HomepageSection transactions shared by the organizer actions and the MCP
- * system tools. Each writer owns the serializable transaction, per-row updatedAt guards, and
- * parser idempotence; the caller's resolver runs inside it and decides what to write.
+ * Share guarded homepage writers across organizer and MCP entry points. Each owns serializable
+ * execution, per-row updatedAt checks, and parser idempotence while invoking the caller's resolver
+ * inside the transaction.
  */
 
 import type { Prisma } from '@prisma/client';
@@ -165,10 +165,8 @@ export function writeHomepageSectionConfig(
 // ── MCP system tools: the Organization singleton's sections, addressed by key ──
 
 /**
- * A refusal written for the person or agent making the change (bad key,
- * unknown type, row cap, conflict). Callers may show its message as-is;
- * any other error is unexpected and should not be echoed (#21). Its name
- * stays "Error" so existing callers and MCP clients see no difference.
+ * Expose HomepageWriteFailure messages for expected refusals such as invalid keys, limits, and
+ * conflicts. Unexpected error messages must not be echoed to callers.
  */
 export class HomepageWriteFailure extends Error {}
 

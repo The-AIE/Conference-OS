@@ -4,17 +4,9 @@
  */
 
 /**
- * Consolidated server-side input security helpers (issue #57).
- *
- * Use this module as the shared boundary for free-text normalization and
- * prompt-injection screening. Existing form validators (CFP, profile, etc.)
- * stay in place — call these helpers additively where free text is accepted.
- *
- * Layers:
- *   1. Length caps + trimming
- *   2. Control-character / null-byte stripping
- *   3. Format validators (email, phone, URL via url-validation)
- *   4. Prompt-injection heuristic (AI-facing free text only)
+ * Share server-side free-text normalization and injection screening while retaining existing form
+ * validators. Apply length limits, trimming, control/null stripping, email/phone/URL validation,
+ * and prompt-injection heuristics for AI-facing text.
  */
 
 import {

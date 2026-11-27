@@ -4,17 +4,10 @@
  */
 
 /**
- * Classified locations that can hold a Clerk user id (#2095 slice 1a).
- * Data only — nothing here reads or writes the database. A later slice
- * plans the merge from this registry.
- *
- * Completeness limit: `checkRegistryCompleteness` only requires a registry
- * row for String / String[] columns whose names contain "clerk", end in
- * By / UserId / ActorId / OwnerId / AssigneeId / ReviewerId / AuthorId
- * (case-insensitive), or are the exact actor names below. A column with an
- * unrelated name is invisible. `KarmaLedgerEntry.oneTimeKey` is registered
- * by hand because it embeds a Clerk id. Json values under a field classified
- * `no-identity` are also invisible even if some writer stuffs an id in.
+ * Classify potential Clerk account references as data without reading or writing the database.
+ * Completeness checks detect only named string fields and explicit actor names, so manually
+ * register embedded IDs such as KarmaLedgerEntry.oneTimeKey and do not assume unrelated names or
+ * no-identity JSON are covered.
  */
 
 export const ACCOUNT_REFERENCE_POLICIES = [

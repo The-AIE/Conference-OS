@@ -44,16 +44,9 @@ function subscribe(callback: () => void) {
 }
 
 /**
- * Live remaining time until `targetDate`, or null once it has passed (and on
- * the server, so server-rendered HTML never contains a stale clock).
- *
- * useSyncExternalStore requires getSnapshot to return a referentially stable
- * value when nothing has actually changed — getRemaining() builds a fresh
- * object every call, which (without this cache) makes React think the store
- * changes on every single check and spin into an infinite render loop (React
- * error #185, "Maximum update depth exceeded"). This only surfaced in a real
- * browser (Playwright/CI), never in a plain curl check, since curl never
- * executes the client-side render.
+ * Return live countdown values or null after expiry and during SSR to avoid stale server clocks.
+ * Cache unchanged snapshots by reference because fresh objects would repeatedly notify
+ * useSyncExternalStore and cause React error #185, Maximum update depth exceeded.
  */
 export function useCountdown(targetDate: string | null): CountdownRemaining {
   const cacheRef = useRef<CountdownRemaining>(null);

@@ -4,12 +4,9 @@
  */
 
 /**
- * Post-registration "Grow your karma" step helpers (#1066).
- *
- * Renders active CLICK_OUT / IN_APP catalog rows (sortOrder). Newsletter
- * rows require explicit consent + a successful Beehiiv call before award.
- * Follows award on click-out with no verification. Meetup reuses the
- * existing meetup_member key + MeetupLinkCard.
+ * List active CLICK_OUT and IN_APP karma activities in sort order. Newsletter rewards require
+ * explicit consent and successful Beehiiv subscription, follow rewards occur on click without
+ * follow verification, and Meetup uses meetup_member with MeetupLinkCard.
  */
 
 import type { KarmaFulfillment, Prisma } from '@prisma/client';
@@ -278,10 +275,9 @@ export type NewsletterSubscribeKarmaResult =
     };
 
 /**
- * Consent-backed newsletter subscribe + karma award (#1066 constraint 3).
- * Consent must be explicitly true; logs AttendeeConsent; awards only after
- * a successful Beehiiv call (or local-only when Beehiiv is unconfigured —
- * unconfigured does NOT award, so points never imply a real subscription).
+ * Require explicit newsletter consent, record AttendeeConsent, and award only after a successful
+ * Beehiiv subscription. Unconfigured local-only completion must not award points that imply an
+ * external subscription.
  */
 export async function subscribeNewsletterForKarma(input: {
   clerkUserId: string;
