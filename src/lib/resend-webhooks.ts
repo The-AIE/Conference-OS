@@ -4,12 +4,9 @@
  */
 
 /**
- * #97: Resend delivery events — bounce / complaint handling.
- *
- * Without stored provider message IDs on every comm row, we match by recipient
- * email (case-insensitive) and suppress further non-transactional email.
- * Transactional categories stay on (receipts, security) per CAN-SPAM posture
- * in comm-preferences; hard bounces still get BOUNCED status on recent sends.
+ * Handle Resend bounces and complaints by case-insensitive recipient email when provider message
+ * IDs are unavailable. Suppress future non-transactional mail while keeping receipt and security
+ * categories enabled, and mark recent sends bounced after hard failures.
  */
 
 import { Resend } from 'resend';

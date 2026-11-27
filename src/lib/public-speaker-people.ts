@@ -6,26 +6,10 @@
 import { strictSpeakerNameKey } from "@/lib/speaker-display";
 
 /**
- * People shown on the public speaker page and the per-event directory (#2258).
- *
- * A session with one or more named SessionSpeaker rows yields one person per
- * distinct strictSpeakerNameKey, in displayOrder (ascending). Ties keep the
- * order the rows were given. The flat Session.speakerName is a person only
- * when the session has zero named rows — importers store the joined
- * "A & B" string there, and that joined string is not its own person.
- *
- * Someone who is both a row and the flat name on the same session is one
- * person (the row). The same strict key on two sessions is one person.
- *
- * Profile snapshots are row fields, then the session's flat speaker* fields
- * when the row field is null. When the flat speakerName is itself one of the
- * rows (an organizer-built panel: row 0 is the primary, the rest are
- * panelists), the flat fields describe that person only, so other rows never
- * borrow them; a panelist without a photo shows no photo rather than the
- * moderator's. Callers pass that snapshot to speakerSnapshot /
- * resolveSpeakerDisplay; this module does not apply linked-account precedence.
- * Directory cards keep the pre-#2258 flat sources (photo, CFP title and
- * organization) when the session has no rows.
+ * Resolve public speaker people from named SessionSpeaker rows, deduplicated by
+ * strictSpeakerNameKey and display order; use the flat session speaker only when no named rows
+ * exist, and never let one panelist inherit another panelist's snapshot fields. Linked-account
+ * precedence is applied by the caller.
  */
 
 export type PublicSessionSpeakerRow = {

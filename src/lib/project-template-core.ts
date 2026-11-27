@@ -4,22 +4,9 @@
  */
 
 /**
- * Production Hub Playbook templates (#973).
- *
- * Pure validation + T-offset date math for `ProjectTemplate.itemsJson`.
- * No Prisma / zod — safe for client previews and unit tests.
- *
- * ## Re-anchoring policy (event start date changes)
- *
- * When an event's start date moves after a project was generated from a
- * Playbook, **incomplete** tasks and milestones do **not** silently shift.
- * Absolute `dueAt` / `startAt` values stay put so organizers who already
- * booked vendors against calendar dates are not surprised.
- *
- * Explicit re-anchor is available via {@link reanchorPlanByDeltaDays}: the
- * organizer chooses "shift incomplete items by N days" (typically the
- * delta between old and new event start). Completed (`DONE`) tasks are
- * never moved. See {@link DEFAULT_REANCHOR_POLICY}.
+ * Validate playbook templates and calculate T-offset dates without Prisma or Zod. Event-date
+ * changes keep incomplete absolute dates by default; organizers may explicitly shift incomplete
+ * items by a chosen delta, while completed items never move.
  */
 
 import {
@@ -39,15 +26,15 @@ export type ProjectTemplateItem = {
   /** Optional bar start offset (timeline). Defaults to dueOffsetDays when omitted. */
   startOffsetDays?: number;
   priority?: ProjectTaskPriorityValue;
-  /** #1363 plan section number ("01") when this item was imported from a plan. */
+  /** Store the source plan section number, such as 01, on imported items. */
   sectionNumber?: string;
-  /** #1363 source row number from an imported organizer plan. */
+  /** Store the organizer plan row number on imported items. */
   sourceNumber?: number;
 };
 
 export type ProjectTemplateItemsJson = ProjectTemplateItem[];
 
-/** Raised from 200 in #1363 so a large organizer playbook (~400 tasks) validates. */
+/** Allow up to 200 template items so large organizer playbooks validate. */
 export const MAX_PROJECT_TEMPLATE_ITEMS = 500;
 const MAX_ITEMS = MAX_PROJECT_TEMPLATE_ITEMS;
 const MAX_TITLE = 200;
@@ -383,7 +370,7 @@ export function buildAnchoredPlaybookPlan(
   };
 }
 
-// ─── Reverse: derive template items from an existing project (#1443) ──────
+// Derive reusable template items from an existing project.
 
 /**
  * A project task in the shape needed to reverse-engineer a template item.

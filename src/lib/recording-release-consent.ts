@@ -4,15 +4,9 @@
  */
 
 /**
- * Recording & photo release at the point of commitment (#795).
- *
- * Speakers (CFP) and volunteers grant release when they submit — stronger
- * evidence than a chase-down form later. Reuses AttendeeConsent as the
- * evidence rail (exact text + version). Attendee release stays in published
- * event terms / photoPolicy + venue signage (not this module).
- *
- * Additive: no required backfill; historical CFP/volunteer rows are simply
- * without a recording_photo_release consent row.
+ * Record the exact recording and photo release text and version in AttendeeConsent when speakers
+ * and volunteers commit. Attendee release remains in published event terms, photo policy, and venue
+ * signage; historical speaker and volunteer rows have no required backfill.
  */
 
 import type { Prisma, PrismaClient } from '@prisma/client';

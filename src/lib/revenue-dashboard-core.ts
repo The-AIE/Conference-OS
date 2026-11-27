@@ -4,17 +4,9 @@
  */
 
 /**
- * Pure math for the revenue-vs-plan-vs-target dashboard (issue #243).
- * No server imports — shared by the organizer UI, the service layer, and
- * unit tests. All money is integer cents.
- *
- * Series semantics: Actual = committed/collected, Plan = derived forecast
- * (sponsorship pipeline, ticket price × capacity), Target = organizer goal
- * (persisted RevenueTarget rows).
- *
- * As-of cash cutoff (#262): TicketOrder / GroupOrder filter on paidAt (true
- * collection date). Registration has no paidAt/confirmedAt — see
- * singleRegistrationCashAsOfWhere for the documented proxy (no schema change).
+ * Calculate revenue dashboard actuals, forecast plan, and organizer targets with integer cents in
+ * pure shared code. Apply paidAt cash cutoffs to orders and the documented createdAt proxy to
+ * individual registrations, which have no paid timestamp.
  */
 
 export const SPONSORSHIP_STREAM_KEY = "sponsorship";
@@ -25,16 +17,7 @@ export function ticketTypeStreamKey(ticketTypeId: string): string {
   return `ticket-type:${ticketTypeId}`;
 }
 
-/**
- * Prisma where fragment for as-of on paid *single* registrations.
- *
- * Registration has no paidAt / confirmedAt field (schema change deferred in
- * #262). Best available proxy: `createdAt`. Paid singles in revenue queries
- * already require stripePaymentId + paidAmountCents; the row is written at
- * Stripe Checkout start and payment usually completes in the same session, so
- * createdAt is the closest local timestamp to cash-collected without a schema
- * change. Prefer paidAt via paidOrderCashAsOfWhere for TicketOrder / GroupOrder.
- */
+/** Build the Prisma filter for paid individual registrations at an as-of timestamp. */
 export function singleRegistrationCashAsOfWhere(
   asOf?: Date
 ): { createdAt: { lte: Date } } | Record<string, never> {
@@ -159,9 +142,8 @@ export function buildRevenueDashboard(
     );
   }
 
-  // Total target display: sum of non-null stream targets (missing = 0 for the
-  // stored goal total). %-to-goal must NOT use full actual over that partial
-  // sum — that inflates progress when only some streams have goals (#262).
+  // Sum configured stream targets for the displayed goal, but calculate percentage progress only from
+  // actuals for streams that have targets.
   const anyTarget =
     sponsorship.targetCents != null || tickets.targetCents != null;
   const totalTargetCents = anyTarget

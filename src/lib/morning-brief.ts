@@ -4,15 +4,9 @@
  */
 
 /**
- * Role-aware morning brief (#68 / B27) — pure helpers + event constants.
- *
- * Per-role content assembly, quiet-hour / day-window checks, and email/SMS
- * body builders. Side-effectful load + send live in morning-brief-data.ts
- * and morning-brief-dispatch.ts; Inngest cron/fan-out in inngest/morning-brief.ts.
- *
- * CommPreference: morning briefs map to channel × event_updates (logistics).
- * No schema — assembled from Registration, SessionSignup, CfpSubmission,
- * EventSponsor, VolunteerSignup, Vendor, BugReport, Broadcast, etc.
+ * Build role-aware morning-brief content, quiet-hour decisions, and email or SMS bodies without
+ * I/O. Delivery maps each channel to event_updates preferences; database loading, providers, and
+ * Inngest fan-out stay in server modules.
  */
 
 /** Inngest cron id / function id prefix. */
@@ -745,9 +739,8 @@ export function buildMorningBriefSubject(brief: MorningBrief): string {
 }
 
 /**
- * Web-push payload for the morning brief (#74 B33 — push is a first-class
- * B8 channel alongside email/SMS). The caller sends via `sendPushToEmail`,
- * which already enforces the CommPreference push × event_updates opt-out.
+ * Build a Web Push morning-brief payload for sendPushToEmail, which enforces the push event_updates
+ * preference before delivery.
  */
 export function buildMorningBriefPushPayload(
   brief: MorningBrief,

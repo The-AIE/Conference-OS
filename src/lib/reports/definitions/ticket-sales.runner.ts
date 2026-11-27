@@ -15,8 +15,8 @@ import type { ReportRunner } from "../runner-types";
 
 
 const runner: ReportRunner = async ({ eventId }) => {
-  // Sponsor comps (#139) occupy inventory but are unpaid — exclude them from
-  // sold counts / face value so paid revenue is not inflated.
+  // Exclude unpaid sponsor comps from paid ticket counts and face-value revenue even though they
+  // consume inventory.
   const sponsorCompRegs = await prisma.sponsorCompTicket.findMany({
     where: {
       eventId,

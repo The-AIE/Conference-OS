@@ -4,12 +4,8 @@
  */
 
 /**
- * Pure public-booth view model. Intentionally excludes private sponsor-portal
- * fields (comp tickets, benefit statuses, registrations, clerkUserId).
- * Used by the public booth page and by a guard unit test.
- *
- * Logo URLs are resolved through #718's public sponsor-logo guard so DiceBear
- * geometric placeholders never reach the booth hero (same as the wall).
+ * Build the public booth view without private sponsor-portal fields such as comp tickets, benefit
+ * status, registrations, or account IDs. Apply the public sponsor-logo guard to the booth hero.
  */
 
 import { resolvePublicSponsorLogoUrl } from "@/lib/sponsor-logo";
@@ -65,7 +61,7 @@ type EventSponsorSource = {
   id: string;
   logoUrl: string | null;
   boothNumber: string | null;
-  /** #1248 media-partner CTA (VirtualBoothOffer shape on EventSponsor). */
+  /** Optional media-partner call to action, represented as a public booth offer. */
   ctaTitle?: string | null;
   ctaDescription?: string | null;
   ctaUrl?: string | null;
@@ -109,7 +105,7 @@ export function toPublicSponsorBoothView(
     url: o.url,
     ctaLabel: o.ctaLabel,
   }));
-  // #1248: media-partner CTA on EventSponsor when no virtual-booth offers.
+  // Use the EventSponsor media-partner call to action only when the virtual booth has no offers.
   if (
     boothOffers.length === 0 &&
     es.ctaUrl &&

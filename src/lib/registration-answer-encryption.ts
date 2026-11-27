@@ -5,8 +5,8 @@
 import "server-only";
 
 /**
- * Server-only seal/open for sensitive registration answers (#95 / I-14).
- * Classification lives in registration-questions (client-safe); crypto stays here.
+ * Encrypt sensitive registration answers on the server; registration-questions.ts provides the
+ * client-safe classification rules.
  */
 
 import {

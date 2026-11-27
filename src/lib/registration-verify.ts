@@ -127,9 +127,8 @@ export function canAccessRegistrationAsOwner(input: {
       provenAnon === owner
     );
   }
-  // Unauthenticated: only registrations without a real Clerk owner — either
-  // historical anon_* ids or null (EventBrite import, #1142). The confirmation
-  // page + unguessable registration id is the capability boundary.
+  // Allow unauthenticated confirmation only for registrations without a real Clerk owner; the
+  // unguessable registration ID is the capability boundary.
   if (owner == null || owner === "") return true;
   return owner.startsWith("anon_");
 }

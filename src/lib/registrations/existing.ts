@@ -3,13 +3,7 @@
  * SPDX-License-Identifier: AGPL-3.0-or-later
  */
 
-/**
- * #2001 PR 3: duplicate guard for every path that adds a Registration.
- *
- * No DB unique constraint backs this yet (that needs a data audit and a
- * migration). Callers pass their inventory transaction client so the check
- * and the create share one SERIALIZABLE transaction.
- */
+/** Use the same active-registration duplicate guard on every path that creates a registration. */
 
 import { RegistrationStatus, type Prisma } from '@prisma/client';
 import { prisma } from '@/lib/db';
