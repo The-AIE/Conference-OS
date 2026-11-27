@@ -7,6 +7,7 @@ import { tmpdir } from "node:os";
 import { join } from "node:path";
 import { afterEach, describe, expect, it, vi } from "vitest";
 import { execFileSync, spawnSync } from "node:child_process";
+import type * as DsarIndexValidity from "../../scripts/dsar-index-validity.mjs";
 
 const ephemeralHarness = vi.hoisted(() => ({
   impl: null as null | ((input: Record<string, unknown>) => Promise<unknown>),
@@ -26,6 +27,10 @@ vi.mock("../../scripts/production-rehearsal-guard.mjs", async (importOriginal) =
     },
   };
 });
+vi.mock("../../scripts/dsar-index-validity.mjs", async (importOriginal) => ({
+  ...await importOriginal<typeof DsarIndexValidity>(),
+  verifyDsarIndexes: vi.fn(async () => undefined),
+}));
 import {
   DEFAULT_INSTALL,
   INSTALL_CHOICE_MISMATCH_MESSAGE,
@@ -286,6 +291,19 @@ describe("apply-production-migrations (#1290)", () => {
     ).rejects.toThrow(INSTALL_HOST_MISMATCH_MESSAGE);
     expect(runCommand).not.toHaveBeenCalled();
     expect(renameLedger).not.toHaveBeenCalled();
+  });
+
+  it("fails after deploy when a DSAR index is invalid even with zero schema drift", async () => {
+    const order: string[] = [];
+    await expect(applyProductionMigrations({
+      databaseUrl: PROD_URL,
+      expectedHost: CANONICAL_EXPECTED_HOST,
+      renameLedger: async () => [],
+      readDiff: async () => { order.push('diff'); return { stdout: '', stderr: '', code: 0 }; },
+      runCommand: async () => { order.push('deploy'); return { stdout: '', stderr: '', code: 0 }; },
+      verifyIndexes: async () => { order.push('indexes'); throw new Error('Invalid DSAR indexes: CrmContact_email_lower_idx'); },
+    })).rejects.toThrow('Invalid DSAR indexes: CrmContact_email_lower_idx');
+    expect(order).toEqual(['diff', 'deploy', 'indexes']);
   });
 
   it("runs migrate deploy and verifies zero drift on a production host", async () => {

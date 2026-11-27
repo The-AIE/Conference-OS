@@ -9,7 +9,10 @@ import {
 import { phoneDigits } from './phone-lookup';
 
 const REDACTED_TEXT = '[redacted]';
-const ADDRESS_ATOM = /[A-Za-z0-9!#$%'*+\^_`{|}~.-]/;
+// Treat path/query delimiters as local-part characters too: ambiguous text such
+// as email=ada@example.com or /ada@example.com must not rewrite another mailbox.
+// Structured email values and explicit wrappers remain supported.
+const ADDRESS_ATOM = /[A-Za-z0-9!#$%&'*+=?\^_`{|}~.\/-]/;
 const DOMAIN_ATOM = /[A-Za-z0-9.-]/;
 const EMAIL_WRAPPER = /['`{}*_~|]/;
 /** Glue that would make a digit run part of a longer token. */

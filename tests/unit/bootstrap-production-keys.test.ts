@@ -125,6 +125,16 @@ describe('bootstrap production key validation', () => {
     expectStatus(bytes, 'DATA_SUBJECT_ERASURE_KEY', '✓');
   });
 
+  it('counts an erasure-key placeholder as a hard failure', () => {
+    const baseline = runDoctor([], {});
+    const placeholder = runDoctorResult([], { DATA_SUBJECT_ERASURE_KEY: 'abcxxx' });
+    const output = `${placeholder.stdout}${placeholder.stderr}`;
+    expectStatus(output, 'DATA_SUBJECT_ERASURE_KEY', '✗ PLACEHOLDER');
+    const count = (text: string) => Number(/NOT READY — (\d+)/.exec(text)?.[1]);
+    expect(count(output)).toBe(count(baseline) + 1);
+    expect(placeholder.status).toBe(1);
+  });
+
   it('preserves test-key acceptance outside production', () => {
     const output = runDoctor(['--staging'], {
       NEXT_PUBLIC_CLERK_PUBLISHABLE_KEY: 'pk_test_unit_value',

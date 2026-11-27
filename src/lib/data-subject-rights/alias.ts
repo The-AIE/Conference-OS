@@ -201,7 +201,7 @@ type LedgerDb = {
   dataSubjectRequest: {
     findMany: (args: { where: LedgerWhere }) => Promise<LedgerRow[]>;
     update?: (args: {
-      where: { id: string };
+      where: { id: string; updatedAt: Date; subjectEmail: string };
       data: { subjectEmail: string; updatedAt?: Date };
     }) => Promise<unknown>;
   };
@@ -265,19 +265,39 @@ export async function rewriteDiscoveredLedger(
   const rows = await readLedger(db, { id: { in: [...allowed] } });
   const update = db.dataSubjectRequest.update;
   const kept: LedgerRow[] = [];
-  for (const row of rows) {
+  for (let row of rows) {
     assertLedgerRow(row);
     if (!allowed.has(row.id)) continue;
-    kept.push(row);
-    // A privacy housekeeping write must not reset the watchdog's progress clock.
-    if (normalizeSubjectEmail(row.subjectEmail) === plain && !isLedgerKey(row.subjectEmail)) {
-      if (typeof update !== 'function') {
-        throw new Error(
-          'duplicate detection cannot rewrite a plaintext ledger row; refusing to continue',
-        );
+    // Compare-and-swap keeps housekeeping from overwriting concurrent progress.
+    // Re-read conflicts so the plaintext row is still rewritten; fail closed
+    // under sustained contention rather than returning an unrewritten ledger.
+    for (let attempt = 0; ; attempt += 1) {
+      if (normalizeSubjectEmail(row.subjectEmail) !== plain || isLedgerKey(row.subjectEmail)) {
+        kept.push(row);
+        break;
       }
-      await update({ where: { id: row.id }, data: { subjectEmail: key, updatedAt: row.updatedAt } });
-      row.subjectEmail = key;
+      if (typeof update !== 'function') {
+        throw new Error('duplicate detection cannot rewrite a plaintext ledger row; refusing to continue');
+      }
+      if (!(row.updatedAt instanceof Date) || !Number.isFinite(row.updatedAt.getTime())) {
+        throw new Error('DataSubjectRequest row has no valid updatedAt; refusing to rewrite');
+      }
+      try {
+        await update({
+          where: { id: row.id, updatedAt: row.updatedAt, subjectEmail: row.subjectEmail },
+          data: { subjectEmail: key, updatedAt: row.updatedAt },
+        });
+        kept.push({ ...row, subjectEmail: key });
+        break;
+      } catch (error) {
+        if (!error || typeof error !== 'object' || !('code' in error) || error.code !== 'P2025') throw error;
+        if (attempt >= 4) throw new Error('DataSubjectRequest ledger rewrite conflicted repeatedly; retry the request');
+        const fresh = await readLedger(db, { id: { in: [row.id] } });
+        const latest = fresh.find((candidate) => candidate.id === row.id);
+        if (!latest) break; // Concurrent deletion leaves no plaintext row to rewrite.
+        assertLedgerRow(latest);
+        row = latest;
+      }
     }
   }
   return kept;

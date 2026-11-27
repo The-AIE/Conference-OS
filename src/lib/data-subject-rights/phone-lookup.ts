@@ -48,7 +48,8 @@ export async function findIdsByPhone(
 
 /** Combine with existing email/Clerk predicates during read-only discovery. */
 export async function phoneMatchClauses(db: object, table: PhoneLookupTable, phones: readonly string[]) {
-  const ids = await findIdsByPhone(db, table, 'phone', phones);
-  if (ids === null) return phones.filter((phone) => subjectPhoneDigits(phone) !== null).map((phone) => ({ phone: { equals: phone } }));
+  const column = PHONE_COLUMNS[table]?.[0];
+  const ids = await findIdsByPhone(db, table, column, phones);
+  if (ids === null) return phones.filter((phone) => subjectPhoneDigits(phone) !== null).map((phone) => ({ [column]: { equals: phone } }));
   return ids.length ? [{ id: { in: ids } }] : [];
 }

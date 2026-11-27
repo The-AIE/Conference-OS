@@ -247,8 +247,9 @@ for (const c of CHECKS) {
     }
     note = c.hint;
   } else if (PLACEHOLDER.test(raw)) {
-    status = treatRequired ? '✗ PLACEHOLDER' : '△ placeholder';
-    if (treatRequired) missingRequired++;
+    const hardFail = treatRequired || c.key === 'DATA_SUBJECT_ERASURE_KEY';
+    status = hardFail ? '✗ PLACEHOLDER' : '△ placeholder';
+    if (hardFail) missingRequired++;
     note = 'Contains a placeholder value. ' + c.hint;
   } else {
     const err = c.validate?.(raw) ?? null;

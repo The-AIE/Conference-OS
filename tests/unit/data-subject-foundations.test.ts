@@ -10,7 +10,7 @@ import {
   isAnonymizedEmail, isErasedCapability, legacyAnonymizeEmail, normalizeSubjectEmail,
   subjectEmailLookupValues, subjectLedgerKey, volunteerErasedAlias,
 } from '@/lib/data-subject-rights/alias';
-import { phoneDigits, phoneValueMatches, subjectPhoneDigits } from '@/lib/data-subject-rights/phone-lookup';
+import { PHONE_COLUMNS, phoneMatchClauses, phoneDigits, phoneValueMatches, subjectPhoneDigits } from '@/lib/data-subject-rights/phone-lookup';
 import { redactString, rewriteReceiptEmails, valueMentionsSubject } from '@/lib/data-subject-rights/redact';
 import { createErasureRequest, DSAR_STALE_PROCESSING_MS } from '@/lib/data-subject-rights/requests';
 import type { DataSubjectTransactionalDb } from '@/lib/data-subject-rights/subject';
@@ -66,6 +66,8 @@ describe('unwired data-subject foundations', () => {
   });
 
   it.each([
+    'other/ada@example.com', 'other&ada@example.com', 'other=ada@example.com', 'other?ada@example.com',
+    'email=ada@example.com', '/ada@example.com', 'https://example.org/ada@example.com',
     'not-ada@example.com', "not'ada@example.com", 'ada@example.com.evil',
     'ada@example.com-extra', '+155512345678', 'user_ada_extra', 'reg_ada_extra', 'Ada Lovelace',
   ])('preserves a different person or longer token in %s', (value) => {
@@ -111,6 +113,34 @@ describe('unwired data-subject foundations', () => {
     expect(rows[0]).toMatchObject({ subjectEmail: subjectLedgerKey(EMAIL), updatedAt });
     expect(rows[1]).toMatchObject({ subjectEmail: 'grace@example.com', updatedAt });
     expect(db.dataSubjectRequest.findMany.mock.calls[1][0]).toEqual({ where: { id: { in: ['ada'] } } });
+  });
+
+  it('retries a ledger rewrite after concurrent progress without restoring the stale timestamp', async () => {
+    const old = new Date('2026-01-01');
+    const current = new Date('2026-01-02');
+    const row = { id: 'ada', subjectEmail: EMAIL, status: 'PROCESSING', type: 'ERASURE', updatedAt: old };
+    let raced = false;
+    const db = { dataSubjectRequest: {
+      findMany: async () => [{ ...row }],
+      update: async ({ where, data }: { where: { id: string; updatedAt?: Date }; data: object }) => {
+        if (!raced) { row.updatedAt = current; raced = true; }
+        if (where.updatedAt && where.updatedAt.getTime() !== row.updatedAt.getTime()) throw { code: 'P2025' };
+        Object.assign(row, data);
+        return { ...row };
+      },
+    } };
+    const result = await claimSubjectLedger(db, EMAIL);
+    expect(row).toMatchObject({ subjectEmail: subjectLedgerKey(EMAIL), updatedAt: current });
+    expect(result).toEqual([row]);
+  });
+
+  it.each(Object.keys(PHONE_COLUMNS) as Array<keyof typeof PHONE_COLUMNS>)('uses the mapped phone column for %s', async (table) => {
+    const column = PHONE_COLUMNS[table][0];
+    expect(await phoneMatchClauses({}, table, [PHONE])).toEqual([{ [column]: { equals: PHONE } }]);
+    let sql = '';
+    const db = { $queryRaw: async (query: { sql: string }) => { sql = query.sql; return [{ id: 'match' }]; } };
+    expect(await phoneMatchClauses(db, table, [PHONE])).toEqual([{ id: { in: ['match'] } }]);
+    expect(sql).toContain(`regexp_replace("${column}"`);
   });
 
   it('fails closed on a missing or malformed ledger read', async () => {

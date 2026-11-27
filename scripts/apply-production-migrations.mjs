@@ -30,7 +30,8 @@
  *      (the ephemeral rehearsal calls this same function, so the preflight stays)
  *   5. prisma migrate diff + inspectSchemaDiff — non-additive fail-closed
  *   6. prisma migrate deploy (with advisory-lock retries)
- *   7. zero-drift verify (against schema.prisma, or against the staged
+ *   7. DSAR index validity check, then zero-drift verification (against
+ *      schema.prisma, or against the staged
  *      migrations directory when the pin is a strict prefix of trusted)
  *
  * Preview/dev still apply inside the Vercel build under migrate-deploy-policy
@@ -58,6 +59,7 @@ import {
   resolveProtectedDatabaseHosts,
 } from "./protected-database-hosts.mjs";
 import { isMainModule } from "./lib/is-main.mjs";
+import { verifyDsarIndexes } from "./dsar-index-validity.mjs";
 import { connectAndApplyLedgerRenames } from "./migration-ledger-renames.mjs";
 import { createFixedOriginClient } from "./neon-rehearsal-resources.mjs";
 import {
@@ -1182,6 +1184,7 @@ async function readSchemaDiff(
  *   allowNonProductionHost?: boolean,
  *   driftTarget?: "schema" | "migrations",
  *   env?: NodeJS.ProcessEnv | Record<string, string | undefined>,
+ *   verifyIndexes?: typeof verifyDsarIndexes,
  *   renameLedger?: (databaseUrl: string) => Promise<unknown>,
  * }} input
  */
@@ -1292,6 +1295,8 @@ export async function applyProductionMigrations(input) {
     }
   );
   printCommandOutput(deployResult);
+
+  await (input.verifyIndexes ?? verifyDsarIndexes)(databaseUrl, migrationsDir);
 
   const verification = inspectSchemaDiff((await readDiff()).stdout);
   if (verification.approved.length > 0 || verification.rejected.length > 0) {
