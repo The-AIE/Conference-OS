@@ -16,12 +16,14 @@ import {
   LEDGER_MODELS,
   PII_EXEMPTIONS,
   PRIMARY_WRITE_FIELDS,
+  PERSON_REFERENCE_EXEMPTIONS,
 } from '../../src/lib/data-subject-rights/inventory';
 
 const PII_NAME =
   /^(?:email|emailNorm|emailNormalized|phone|phoneNumber|firstName|lastName|fullName)$|(?:Email|EmailNorm|EmailNormalized|Phone|FirstName|LastName|FullName)$|^(?:name|displayName|typedName|bio|xHandle|userId)$|^(?:photo|avatar|linkedin|twitter)|(?:clerk.*id|UserId|Name)$/i;
 
-export type SchemaField = { name: string; type: string; optional: boolean; pii: boolean };
+const PERSON_REFERENCE_NAME = /(?:clerk.*id|userId|registrationId|By(?:Id)?)$/i;
+export type SchemaField = { name: string; type: string; optional: boolean; pii: boolean; personReference: boolean };
 
 /**
  * Fail closed. An empty file, an unclosed model, or a model with no field
@@ -35,6 +37,7 @@ export function readSchemaModels(schemaText: string): Map<string, SchemaField[]>
   let current: string | null = null;
   let depth = 0;
   let docs: string[] = [];
+  const registrationScalars = new Map<string, Set<string>>();
   const lines = schemaText.split('\n');
   for (const line of lines) {
     const structural = line.replace(/"(?:\\.|[^"\\])*"/g, '""').replace(/\/\/.*$/, '');
@@ -53,11 +56,11 @@ export function readSchemaModels(schemaText: string): Map<string, SchemaField[]>
       if (depth <= 0) current = null;
       continue;
     }
-    if (trimmed.startsWith('///')) {
+    if (trimmed.startsWith('//')) {
       docs.push(trimmed);
       continue;
     }
-    if (trimmed.length === 0 || trimmed.startsWith('//')) {
+    if (trimmed.length === 0) {
       docs = [];
       continue;
     }
@@ -67,11 +70,23 @@ export function readSchemaModels(schemaText: string): Map<string, SchemaField[]>
       const optional = type.endsWith('?');
       const named = PII_NAME.test(field[1]) && /^String(?:\?|\[\])?$/.test(type);
       const marked = docs.some((doc) => /(^|\s)@pii\b/.test(doc));
+      const comment = [...docs, line.match(/\/\/.*$/)?.[0] ?? ''].join(' ');
+      const personReference = /^String(?:\?|\[\])?$/.test(type) &&
+        (PERSON_REFERENCE_NAME.test(field[1]) || /clerk[ -]+(?:user[ -]+)?id/i.test(comment));
+      if (/^Registration\??$/.test(type)) {
+        const scalars = /fields:\s*\[([^\]]+)\]/.exec(structural)?.[1];
+        if (scalars) {
+          const names = registrationScalars.get(current) ?? new Set<string>();
+          for (const name of scalars.split(',')) names.add(name.trim());
+          registrationScalars.set(current, names);
+        }
+      }
       models.get(current)?.push({
         name: field[1],
         type,
         optional,
-        pii: named || marked,
+        pii: named || marked || personReference,
+        personReference,
       });
     }
     docs = [];
@@ -84,11 +99,18 @@ export function readSchemaModels(schemaText: string): Map<string, SchemaField[]>
   if (models.size === 0) {
     throw new Error('schema has no models; cannot evaluate PII models');
   }
+  for (const [model, names] of registrationScalars) {
+    for (const field of models.get(model) ?? []) if (names.has(field.name)) {
+      field.pii = true;
+      field.personReference = true;
+    }
+  }
   return models;
 }
 
 function classify(schemaText: string, live = false): void {
   const models = readSchemaModels(schemaText);
+  const missingReferences: string[] = [];
   const covered = new Set(COVERAGE_MODELS.map((spec) => spec.model));
   const erased = new Set<string>(ERASE_MODELS);
   const ledger = new Set<string>(LEDGER_MODELS);
@@ -111,23 +133,49 @@ function classify(schemaText: string, live = false): void {
         `${model} stores personal data (${hits.join(', ')}) and is not in the erase list, the coverage list, the ledger list, or the exemption list`,
       );
     }
-    if (covered.has(model) && exempt.has(model)) {
+    if (covered.has(model) && exempt.has(model) && !COVERAGE_MODELS.find((spec) => spec.model === model)?.ownedColumns) {
       throw new Error(`${model} is both covered and exempt`);
+    }
+    for (const field of fields.filter((item) => item.personReference)) {
+      const spec = COVERAGE_MODELS.find((item) => item.model === model);
+      const primaryFields = (PRIMARY_WRITE_FIELDS as Record<string, readonly string[]>)[model] ?? [];
+      const classified = primaryFields.includes(field.name) ||
+        spec?.id?.some(([name]) => name === field.name) || field.name in (spec?.redact ?? {}) ||
+        spec?.exportFields.includes(field.name) || PERSON_REFERENCE_EXEMPTIONS[`${model}.${field.name}`];
+      if (!classified) missingReferences.push(`${model}.${field.name}`);
     }
     if (erased.has(model) && covered.has(model)) {
       throw new Error(`${model} is both erased in place and covered again`);
     }
   }
+  if (missingReferences.length) throw new Error(`${missingReferences.join(', ')}: unclassified person reference`);
   if (!live) return;
   for (const name of [...covered, ...erased, ...ledger, ...exempt]) {
     if (!models.has(name)) {
       throw new Error(`${name} is not a schema model; refusing to treat the inventory as complete`);
     }
   }
+  for (const [key, reason] of Object.entries(PERSON_REFERENCE_EXEMPTIONS)) {
+    const [model, column] = key.split('.');
+    if (!models.get(model!)?.some((field) => field.name === column && field.personReference)) {
+      throw new Error(`${key} is not a detected person reference`);
+    }
+    if (reason.length < 40 || /\b(todo|later|tbd|fixme)\b/i.test(reason)) {
+      throw new Error(`${key} needs a real classification reason`);
+    }
+  }
   for (const spec of COVERAGE_MODELS) {
     const fields = models.get(spec.model);
     if (!fields) throw new Error(`${spec.model} is not a schema model`);
     const byName = new Map(fields.map((field) => [field.name, field]));
+    if (spec.ownedColumns) {
+      if (!PII_EXEMPTIONS[spec.model] || !spec.ownershipJustification || spec.ownership !== 'owned') {
+        throw new Error(`${spec.model} column ownership must justify a narrow exception to a LINKED row`);
+      }
+      for (const column of [...Object.keys(spec.redact), ...spec.exportFields, ...(spec.id ?? []).map(([field]) => field)]) {
+        if (!spec.ownedColumns.includes(column)) throw new Error(`${spec.model}.${column} exceeds owned columns`);
+      }
+    }
     const expectedDelegate = spec.model[0]!.toLowerCase() + spec.model.slice(1);
     if (spec.delegate !== expectedDelegate) throw new Error(`${spec.model} has an invalid delegate ${spec.delegate}`);
     const selectors = [...(spec.email ?? []), ...(spec.phone ?? []), ...(spec.emailList ?? [])];
@@ -515,3 +563,35 @@ it('rejects misspelled selectors and delegates against the live schema', () => {
  it('does not close a model at a quoted brace or inline comment', () => {
    expect(() => classify('model Unclassified {\n label String @default("}") // }\n email String\n}')).toThrow(/stores personal data/);
  });
+
+it.each(['fromRegistrationId', 'toRegistrationId', 'blockerRegistrationId', 'blockedRegistrationId', 'completedBy', 'updatedBy', 'createdById', 'approvedById'])('detects person reference %s', (field) => {
+  expect(() => classify(`model Unclassified {\n id String @id\n ${field} String\n}`)).toThrow(/stores personal data/);
+});
+it.each(['// Clerk user id', '/// Clerk user id'])('detects a Clerk id documented with %s', (comment) => {
+  const field = comment.startsWith('///') ? `${comment}\n operator String` : `operator String ${comment}`;
+  expect(() => classify(`model Unclassified {\n id String @id\n ${field}\n}`)).toThrow(/stores personal data/);
+});
+it('detects Registration relation scalars even with an unconventional name', () => {
+  expect(() => classify(`model Unclassified {\n id String @id\n owner String\n person Registration @relation(fields: [owner], references: [id])\n}`)).toThrow(/stores personal data/);
+});
+it('rejects a new unclassified person reference on an already covered model', () => {
+  expect(() => classify(`model CrmContact {\n id String @id\n newReviewedBy String\n}`)).toThrow(/CrmContact.newReviewedBy.*unclassified person reference/);
+});
+
+it('rejects shared columns added to the primary-speaker policy', () => {
+  const spec = COVERAGE_MODELS.find((item) => item.model === 'Session')!;
+  const saved = spec.exportFields;
+  try {
+    (spec as { exportFields: readonly string[] }).exportFields = [...saved, 'title'];
+    expect(() => classify(schemaFile(), true)).toThrow(/Session.title exceeds owned columns/);
+  } finally {
+    (spec as { exportFields: readonly string[] }).exportFields = saved;
+  }
+});
+it('detects a Clerk id documented on a preceding ordinary comment', () => {
+  expect(() => classify('model Unclassified {\n id String @id\n // Clerk user id\n operator String\n}')).toThrow(/stores personal data/);
+});
+
+it('rejects a new unclassified person reference on an exempt model', () => {
+  expect(() => classify('model Post {\n id String @id\n newReviewedBy String\n}')).toThrow(/Post.newReviewedBy.*unclassified person reference/);
+});

@@ -190,6 +190,24 @@ minimum. International `+44…` and `0044…` forms match; local country codes a
 trunk prefixes are not inferred. A shared or recycled number can identify more
 than one person, so review the matched records before proceeding.
 
+The staged coverage catalog distinguishes a shared record from the subject's
+own columns. For a session linked to the subject's verified Clerk account,
+only the primary speaker's name, title, company, bio, photo, X handle and
+LinkedIn URL are in the export policy; erasure also clears that account link.
+Session titles, descriptions, organizer-authored blurbs and other speakers
+remain outside that policy. For support cases matched by requester email,
+the policy includes the requester's satisfaction score and comment, clears
+the comment, and replaces the rating token without exporting it.
+
+Connections and message blocks remain shared records. The export policy
+includes only outgoing connection source/date and the subject's own block
+creation dates. It excludes peer identifiers and incoming connections or
+blocks. Erasure preserves those edges so it does not change shared contact
+access or restore unwanted messages. Staff creator, reviewer, approver and
+updater identifiers remain operator audit evidence, separate from subject
+profile data. These are catalog policies in layer 2; their erasure and export
+execution is delivered in layers 3 and 4.
+
 Identity verification, legal deadlines, exceptions, and destructive production
 operations remain owner/operator responsibilities. A UI action is not legal
 advice.

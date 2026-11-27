@@ -335,7 +335,7 @@ describe('coverage catalog ownership', () => {
       const reason = PII_EXEMPTIONS[name] ?? '';
       expect(reason, name).toContain('linked/multi-person row — #421');
       expect(reason.length, name).toBeGreaterThanOrEqual(40);
-      expect(COVERAGE_MODELS.some((spec) => spec.model === name), name).toBe(false);
+      expect(COVERAGE_MODELS.filter((spec) => spec.model === name).every((spec) => spec.ownedColumns && spec.ownedColumns.length > 0), name).toBe(true);
       expect((ERASE_MODELS as readonly string[]).includes(name), name).toBe(false);
     }
   });
@@ -471,7 +471,7 @@ it('preserves all shared case content, including subject and title', () => {
   const spec = COVERAGE_MODELS.find((item) => item.model === 'SupportCase')!;
   expect(clearsSharedBody(spec)).toBe(false);
   for (const shared of COVERAGE_MODELS.filter((item) => item.shared)) expect(clearsSharedBody(shared), shared.model).toBe(false);
-  expect(Object.keys(spec.redact).sort()).toEqual(['fromEmail', 'fromName']);
+  expect(Object.keys(spec.redact).sort()).toEqual(['csatComment', 'csatToken', 'fromEmail', 'fromName']);
   for (const field of ['subject', 'title']) expect(clearsSharedBody({ ...spec, redact: { [field]: 'text' } })).toBe(true);
 });
 it('never treats company records as owned', () => {
@@ -536,4 +536,47 @@ it('backs every non-email selector with a leading index column or exact phone ex
   for (const [table, columns] of Object.entries(PHONE_COLUMNS)) for (const column of columns) {
     expect(sql, `${table}.${column}`).toContain(`ON "${table}" (regexp_replace(regexp_replace("${column}", '[^0-9]', '', 'g'), '^00', '', ''));`);
   }
+});
+
+it('scopes primary-speaker data to the verified Clerk id, never to the shared session', async () => {
+  const own = { id: 'ada-session', speakerClerkUserId: ANCHOR.clerk, speakerName: 'Ada', speakerBio: 'Ada bio', title: 'Shared talk', description: 'Other speakers too' };
+  const other = { ...own, id: 'grace-session', speakerClerkUserId: 'user_grace' };
+  const unlinked = { ...own, id: 'unlinked-session', speakerClerkUserId: null };
+  const { db, tables } = dbFor({ session: [own, other, unlinked] });
+  const harvest = await harvestSubjectCoverage(db, CTX);
+  expect(harvest.idsByDelegate.session).toEqual(['ada-session']);
+  expect(tables.get('session')).toEqual([own, other, unlinked]);
+  const spec = COVERAGE_MODELS.find((item) => item.model === 'Session')!;
+  expect(PII_EXEMPTIONS.Session).toContain('linked/multi-person');
+  expect(spec.exportFields).toEqual(['speakerName', 'speakerTitle', 'speakerCompany', 'speakerBio', 'speakerPhoto', 'speakerXHandle', 'speakerLinkedin']);
+  expect(spec.redact).toEqual(Object.fromEntries([...spec.exportFields, 'speakerClerkUserId'].map((field) => [field, 'null'])));
+  expect((await harvestSubjectCoverage(db, { ...CTX, clerkIds: [] })).idsByDelegate.session).toEqual([]);
+});
+it('covers requester feedback and revokes its capability without including shared case content', async () => {
+  const own = { id: 'own-case', fromEmail: ADA, csatComment: 'My feedback', csatScore: 4, subject: 'Shared subject' };
+  const other = { ...own, id: 'other-case', fromEmail: GRACE };
+  const { db } = dbFor({ supportCase: [own, other] });
+  expect((await harvestSubjectCoverage(db, CTX)).idsByDelegate.supportCase).toEqual(['own-case']);
+  const spec = COVERAGE_MODELS.find((item) => item.model === 'SupportCase')!;
+  expect(spec.redact.csatComment).toBe('text');
+  expect(spec.redact.csatToken).toBe('token');
+  expect(spec.exportFields).toContain('csatComment');
+  expect(spec.exportFields).toContain('csatScore');
+  expect(spec.exportFields).not.toContain('csatToken');
+  expect(spec.exportFields).not.toContain('subject');
+});
+
+it.each([
+  ['DirectoryConnection', 'directoryConnection', 'fromRegistrationId', 'toRegistrationId', ['source', 'createdAt']],
+  ['MessageBlock', 'messageBlock', 'blockerRegistrationId', 'blockedRegistrationId', ['createdAt']],
+] as const)('exports only the initiating subject side of linked %s', async (model, delegate, ownKey, peerKey, fields) => {
+  const own = { id: 'own-edge', [ownKey]: ANCHOR.registration, [peerKey]: 'peer', source: 'qr', createdAt: '2026-01-01' };
+  const inbound = { ...own, id: 'inbound-edge', [ownKey]: 'peer', [peerKey]: ANCHOR.registration };
+  const { db } = dbFor({ [delegate]: [own, inbound] });
+  expect((await harvestSubjectCoverage(db, CTX)).idsByDelegate[delegate]).toEqual(['own-edge']);
+  const spec = COVERAGE_MODELS.find((item) => item.model === model)!;
+  expect(PII_EXEMPTIONS[model]).toContain('linked/multi-person');
+  expect(spec.exportFields).toEqual(fields);
+  expect(spec.redact).toEqual({});
+  expect(spec.exportFields).not.toContain(peerKey);
 });

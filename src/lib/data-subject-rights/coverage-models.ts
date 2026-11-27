@@ -26,6 +26,7 @@ function model(
     actor?: boolean;
     config?: boolean;
     ownershipJustification?: string;
+    ownedColumns?: readonly string[];
   },
 ): CoverageModel {
   const exportJustification = EXPORT_JUSTIFICATION[schemaModel];
@@ -44,6 +45,7 @@ function model(
       ? { ownershipJustification: extra.ownershipJustification }
       : {}),
     redact,
+    ...(extra?.ownedColumns ? { ownedColumns: extra.ownedColumns } : {}),
     exportFields: EXPORT_ALLOWLIST[schemaModel] ?? [],
     ...(exportJustification ? { exportJustification } : {}),
   };
@@ -202,7 +204,7 @@ export const COVERAGE_MODELS: readonly CoverageModel[] = [
     'supportCase',
     'SupportCase',
     {
-      fromEmail: 'alias', fromName: 'name',
+      fromEmail: 'alias', fromName: 'name', csatComment: 'text', csatToken: 'token',
     },
     ['fromEmail'],
   ),
@@ -323,6 +325,22 @@ export const COVERAGE_MODELS: readonly CoverageModel[] = [
       ownershipJustification: 'registrationId is the subject\'s own Registration; the review is that person\'s event review.',
     },
   ),
+  model('directoryConnection', 'DirectoryConnection', {}, undefined, [['fromRegistrationId', 'registration']], {
+    ownedColumns: ['fromRegistrationId', 'source', 'createdAt'],
+    ownershipJustification: "fromRegistrationId is the subject's own Registration; only their outgoing connection metadata is exported, excluding the other person's identity and incoming edges. The shared edge is retained on erasure.",
+  }),
+  model('messageBlock', 'MessageBlock', {}, undefined, [['blockerRegistrationId', 'registration']], {
+    ownedColumns: ['blockerRegistrationId', 'createdAt'],
+    ownershipJustification: "blockerRegistrationId is the subject's own Registration; only their block creation time is exported, excluding the blocked person and incoming blocks. Erasure preserves the safety preference.",
+  }),
+  // The shared program row is LINKED; this policy owns only its primary-speaker profile.
+  model('session', 'Session', {
+    speakerName: 'null', speakerTitle: 'null', speakerCompany: 'null', speakerBio: 'null',
+    speakerPhoto: 'null', speakerXHandle: 'null', speakerLinkedin: 'null', speakerClerkUserId: 'null',
+  }, undefined, [['speakerClerkUserId', 'clerk']], {
+    ownedColumns: ['speakerName', 'speakerTitle', 'speakerCompany', 'speakerBio', 'speakerPhoto', 'speakerXHandle', 'speakerLinkedin', 'speakerClerkUserId'],
+    ownershipJustification: "speakerClerkUserId is the subject's verified Clerk id; ownership covers only the embedded primary-speaker profile, never shared session content or organizer-authored speakerBlurb.",
+  }),
   model('sessionSpeaker', 'SessionSpeaker', { name: 'name', title: 'null', company: 'null', imageUrl: 'null', linkedinUrl: 'null', bio: 'null', clerkUserId: 'null' }, undefined, [['clerkUserId', 'clerk']]),
   model('userBadge', 'UserBadge', { clerkUserId: 'token' }, undefined, [['clerkUserId', 'clerk']]),
   model('karmaLedgerEntry', 'KarmaLedgerEntry', { clerkUserId: 'token', metadata: 'json' }, undefined, [['clerkUserId', 'clerk']]),
@@ -347,12 +365,12 @@ export const COVERAGE_MODELS: readonly CoverageModel[] = [
 ];
 
 /**
- * Rows removed from erase and export. A linked row is reached through another
- * record or holds more than one person. Exemption reasons are in PII_EXEMPTIONS
+ * Whole rows excluded from erase and export; explicit ownedColumns policies may
+ * cover a subject-only subset. A linked row holds more than one person. Exemption reasons are in PII_EXEMPTIONS
  * and must contain "linked/multi-person row — #421".
  */
 export const REMOVED_LINKED_MODELS = [
-  'Post', 'SessionPullQuote',
+  'Post', 'SessionPullQuote', 'DirectoryConnection', 'MessageBlock',
   'EventSponsor', 'AffiliateOrganization', 'Vendor', 'MediaPartnerApplication', 'Session', 'VolunteerWaiverAcceptance', 'MessageReport', 'SessionAttendanceEvidence', 'AttendanceException', 'SupportCaseViewer', 'CrmDeliverable', 'Project', 'ProjectMilestone', 'ProjectTask', 'ProjectTaskNote', 'ProjectTaskAttachment', 'EventPlan', 'EventPlanFigure', 'EventPlanDocument', 'BoothStaffToken',
   'AttendeeMessage',
   'Broadcast',
