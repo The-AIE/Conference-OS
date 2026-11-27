@@ -26,6 +26,7 @@ function model(
     actor?: boolean;
     config?: boolean;
     ownershipJustification?: string;
+    ownedVia?: readonly string[];
     ownedColumns?: readonly string[];
   },
 ): CoverageModel {
@@ -44,6 +45,7 @@ function model(
     ...(extra?.ownershipJustification
       ? { ownershipJustification: extra.ownershipJustification }
       : {}),
+    ...(extra?.ownedVia ? { ownedVia: extra.ownedVia } : {}),
     redact,
     ...(extra?.ownedColumns ? { ownedColumns: extra.ownedColumns } : {}),
     exportFields: EXPORT_ALLOWLIST[schemaModel] ?? [],
@@ -172,6 +174,7 @@ export const COVERAGE_MODELS: readonly CoverageModel[] = [
     undefined,
     [['contactId', 'contact']],
     {
+      ownedVia: ['contactId'],
       ownershipJustification: 'contactId comes only from a CrmContact matched by the subject\'s requested email, never by phone alone; the enrichment row is that person\'s provider profile and names no other person.',
     },
   ),
@@ -182,6 +185,7 @@ export const COVERAGE_MODELS: readonly CoverageModel[] = [
     undefined,
     [['contactId', 'contact']],
     {
+      ownedVia: ['contactId'],
       ownershipJustification: 'contactId comes only from a CrmContact matched by the subject\'s requested email, never by phone alone; the link row is that person\'s role join and names no other person.',
     },
   ),
@@ -255,6 +259,7 @@ export const COVERAGE_MODELS: readonly CoverageModel[] = [
     undefined,
     [['registrationId', 'registration']],
     {
+      ownedVia: ['registrationId'],
       ownershipJustification: 'registrationId is the subject\'s own Registration; DirectoryProfile is that person\'s directory row.',
     },
   ),
@@ -265,6 +270,7 @@ export const COVERAGE_MODELS: readonly CoverageModel[] = [
     undefined,
     [['registrationId', 'registration']],
     {
+      ownedVia: ['registrationId'],
       ownershipJustification: 'registrationId is the subject\'s own Registration; the connect token belongs to that person.',
     },
   ),
@@ -286,6 +292,7 @@ export const COVERAGE_MODELS: readonly CoverageModel[] = [
     undefined,
     [['registrationId', 'registration']],
     {
+      ownedVia: ['registrationId'],
       ownershipJustification: 'registrationId is the subject\'s own Registration; this profile is that person\'s CE record.',
     },
   ),
@@ -296,6 +303,7 @@ export const COVERAGE_MODELS: readonly CoverageModel[] = [
     undefined,
     [['registrationId', 'registration']],
     {
+      ownedVia: ['registrationId'],
       ownershipJustification: 'registrationId is the subject\'s own Registration; the acceptance is that person\'s terms record.',
     },
   ),
@@ -309,6 +317,7 @@ export const COVERAGE_MODELS: readonly CoverageModel[] = [
       ['clerkUserId', 'clerk'],
     ],
     {
+      ownedVia: ['registrationId'],
       ownershipJustification: 'registrationId is the subject\'s own Registration; the review is that person\'s session review.',
     },
   ),
@@ -322,15 +331,18 @@ export const COVERAGE_MODELS: readonly CoverageModel[] = [
       ['clerkUserId', 'clerk'],
     ],
     {
+      ownedVia: ['registrationId'],
       ownershipJustification: 'registrationId is the subject\'s own Registration; the review is that person\'s event review.',
     },
   ),
   model('directoryConnection', 'DirectoryConnection', {}, undefined, [['fromRegistrationId', 'registration']], {
     ownedColumns: ['fromRegistrationId', 'source', 'createdAt'],
+    ownedVia: ['fromRegistrationId'],
     ownershipJustification: "fromRegistrationId is the subject's own Registration; only their outgoing connection metadata is exported, excluding the other person's identity and incoming edges. The shared edge is retained on erasure.",
   }),
   model('messageBlock', 'MessageBlock', {}, undefined, [['blockerRegistrationId', 'registration']], {
     ownedColumns: ['blockerRegistrationId', 'createdAt'],
+    ownedVia: ['blockerRegistrationId'],
     ownershipJustification: "blockerRegistrationId is the subject's own Registration; only their block creation time is exported, excluding the blocked person and incoming blocks. Erasure preserves the safety preference.",
   }),
   // The shared program row is LINKED; this policy owns only its primary-speaker profile.

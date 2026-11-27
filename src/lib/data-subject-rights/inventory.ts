@@ -59,6 +59,8 @@ export type CoverageModel = {
    * Names why that key is the subject's own record.
    */
   ownershipJustification?: string;
+  /** Explicit record-anchor fields establishing ownership; never inferred from prose. */
+  ownedVia?: readonly string[];
   email?: readonly string[];
   phone?: readonly string[];
   /** Scalar-list columns matched with Prisma `has` (exact normalized value). */

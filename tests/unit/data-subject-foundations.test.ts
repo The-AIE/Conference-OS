@@ -279,3 +279,24 @@ describe('unwired active erasure admission', () => {
     expect(state.receipts).toEqual([]);
   });
 });
+
+it.each([
+  ['0044 20 7946 0958', '+44 20 7946 0958'],
+  ['+44 20 7946 0958', '0044 20 7946 0958'],
+])('shares international phone normalization for lookup and text/JSON: %s', (phone, stored) => {
+  const subject = { ...bag, phones: new Set([phone]) };
+  expect(phoneValueMatches(stored, [phone])).toBe(true);
+  expect(valueMentionsSubject({ nested: [`Call ${stored}.`] }, [], [phone])).toBe(true);
+  expect(redactString(`Call ${stored}.`, subject)).toBe('Call [redacted].');
+  expect(valueMentionsSubject({ number: 442079460958 }, [], [phone])).toBe(true);
+  expect(redactString('Call +44 20 7946 0959.', subject)).toBe('Call +44 20 7946 0959.');
+});
+
+it('does not rewrite an ASCII mailbox embedded in a different Unicode mailbox', () => {
+  for (const other of ['éada@example.com', 'ada@example.comé', '𐐀ada@example.com', 'ada@example.com𐐀']) {
+    expect(rewriteReceiptEmails(other, EMAIL)).toBe(other);
+    expect(redactString(other, bag)).toBe(other);
+    expect(valueMentionsSubject(other, [EMAIL], [])).toBe(false);
+  }
+  expect(rewriteReceiptEmails('请联系 值@例.中国。', '值@例.中国')).toBe(`请联系 ${subjectLedgerKey('值@例.中国')}。`);
+});

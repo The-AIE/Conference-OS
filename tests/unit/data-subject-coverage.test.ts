@@ -7,7 +7,9 @@ import { readFileSync, readdirSync } from 'node:fs';
 import { dirname, resolve } from 'node:path';
 import { fileURLToPath } from 'node:url';
 
-import { describe, expect, it } from 'vitest';
+import { describe, expect, it, vi } from 'vitest';
+import * as aliasHelpers from '../../src/lib/data-subject-rights/alias';
+import { anonymizeEmail, legacyAnonymizeEmail, volunteerErasedAlias } from '../../src/lib/data-subject-rights/alias';
 
 import { harvestSubjectCoverage, subjectCoverageContext, type CoverageContext } from '../../src/lib/data-subject-rights/coverage';
 import { COVERAGE_MODELS, REMOVED_LINKED_MODELS, ORGANIZATION_RECORD_MODELS, type CoverageModel } from '../../src/lib/data-subject-rights/coverage-models';
@@ -24,7 +26,7 @@ const ANCHOR: Record<string, string> = {
 };
 
 const CTX: CoverageContext = {
-  subjectEmail: ADA, registrationIds: [ANCHOR.registration!], clerkIds: [ANCHOR.clerk!], cfpIds: [ANCHOR.cfp!], volunteerIds: [ANCHOR.volunteer!], phones: ['+15551212'],
+  subjectEmail: ADA, registrationIds: [ANCHOR.registration!], clerkIds: [ANCHOR.clerk!], cfpIds: [ANCHOR.cfp!], volunteerIds: [ANCHOR.volunteer!], phones: ['15551212'],
 };
 
 type Row = Record<string, unknown> & { id: string };
@@ -81,6 +83,19 @@ function dbFor(seed: Record<string, Row[]>) {
       },
     };
   }
+  db.$queryRaw = async (query: { sql: string; values: Array<string | string[]> }) => {
+    const table = /FROM "([^"]+)"/.exec(query.sql)?.[1];
+    const spec = COVERAGE_MODELS.find((item) => item.model === table)!;
+    const rows = tables.get(spec.delegate) ?? [];
+    const column = /(?:lower|regexp_replace)\("([^"]+)"/.exec(query.sql)?.[1];
+    const values = query.values[0]!;
+    return rows.filter((row) => {
+      if (query.sql.includes(' @> ')) return Array.isArray(query.values[1]) && query.values[1].includes(String(row.action ?? row.name)) && JSON.stringify(row).toLowerCase().includes(String(values));
+      const value = String(row[column ?? ''] ?? '');
+      if (typeof values === 'string') return value.toLowerCase() >= values && value.toLowerCase() < String(query.values[1]);
+      return values.includes(query.sql.includes('regexp_replace') ? value.replace(/[^0-9]/g, '') : value.toLowerCase());
+    }).map((row) => ({ id: row.id }));
+  };
   return { db, tables, calls };
 }
 
@@ -414,9 +429,9 @@ describe('read-only subject discovery', () => {
   });
 
   it('normalizes fixed inputs without learning identities from matched rows', async () => {
-    const ctx = subjectCoverageContext({ subjectEmail: ADA, clerkIds: ['verified', 'verified', ''], phones: ['1', '+15551212'] });
+    const ctx = subjectCoverageContext({ subjectEmail: ADA, clerkIds: ['verified', 'verified', ''], phones: ['+15551212'] });
     expect(ctx.clerkIds).toEqual(['verified']);
-    expect(ctx.phones).toEqual(['+15551212']);
+    expect(ctx.phones).toEqual(['15551212']);
     const { db } = dbFor({
       crmContact: [{ id: 'contact', email: ADA, phone: '+15559999' }],
       eventMember: [{ id: 'member', email: ADA, userId: 'unverified' }],
@@ -426,7 +441,7 @@ describe('read-only subject discovery', () => {
     });
     const harvest = await harvestSubjectCoverage(db, ctx);
     expect(harvest.anchors.clerk).toEqual(['verified']);
-    expect(harvest.phones).toEqual(['+15551212']);
+    expect(harvest.phones).toEqual(['15551212']);
     expect(harvest.idsByDelegate.userProfile).toEqual([]);
     expect(harvest.idsByDelegate.broadcastRecipient).toEqual([]);
     expect(harvest.idsByDelegate.crmContactEnrichment).toEqual(['own-enrichment']);
@@ -494,7 +509,7 @@ it('does not seed dependent CRM ownership from a phone alone', async () => {
   expect(result.idsByDelegate.crmContactLink).toEqual([]);
 });
 it('reports the same CRM observation used to seed dependent rows', async () => {
-  const { db } = dbFor({ crmContactEnrichment: [{ id: 'enrichment', contactId: 'contact' }] });
+  const { db } = dbFor({ crmContact: [{ id: 'contact', email: ADA }], crmContactEnrichment: [{ id: 'enrichment', contactId: 'contact' }] });
   let reads = 0;
   db.crmContact = { findMany: async () => ++reads === 1 ? [{ id: 'contact', email: ADA }] : [] };
   const result = await harvestSubjectCoverage(db, CTX);
@@ -502,7 +517,7 @@ it('reports the same CRM observation used to seed dependent rows', async () => {
   expect(result.idsByDelegate.crmContact).toEqual(['contact']);
 });
 it('requires seven digits, independent of punctuation', () => {
-  expect(subjectCoverageContext({ subjectEmail: ADA, phones: ['(1) 2', '+12-3456', '+1 (234) 567'] }).phones).toEqual(['+1 (234) 567']);
+  expect(() => subjectCoverageContext({ subjectEmail: ADA, phones: ['(1) 2', '+12-3456', '+1 (234) 567'] })).toThrow(/phone.*seven digits/i);
 });
 it('models Prisma cursor inclusion and skip separately', () => {
   const rows = [{ id: 'a' }, { id: 'b' }];
@@ -517,8 +532,8 @@ it('canonicalizes + and 00 international phone forms in both directions for ever
   expect(phoneValueMatches('+44 20 7946 0959', ['0044 20 7946 0958'])).toBe(false);
   for (const [table, columns] of Object.entries(PHONE_COLUMNS)) {
     await findIdsByPhone({ $queryRaw: async (query: { sql: string; values: unknown[] }) => {
-      expect(query.sql).toContain("'^00', '', ''");
-      expect(query.values[0]).toEqual(['442079460958']);
+      expect(query.sql).toContain(`regexp_replace("${columns[0]}", '[^0-9]', '', 'g') = ANY`);
+      expect(query.values[0]).toEqual(['442079460958', '00442079460958']);
       return [];
     } }, table as keyof typeof PHONE_COLUMNS, columns[0], ['0044 20 7946 0958']);
   }
@@ -579,4 +594,133 @@ it.each([
   expect(spec.exportFields).toEqual(fields);
   expect(spec.redact).toEqual({});
   expect(spec.exportFields).not.toContain(peerKey);
+});
+
+it('rejects invalid phones even when the caller constructs CoverageContext directly', async () => {
+  await expect(harvestSubjectCoverage({}, { ...CTX, phones: ['123456'] }, { models: [] })).rejects.toThrow(/phone.*seven digits/i);
+});
+it('stores one canonical phone per subject across equivalent input forms', async () => {
+  const ctx = subjectCoverageContext({ subjectEmail: ADA, phones: ['+44 20 7946 0958', '0044 20 7946 0958'] });
+  expect(ctx.phones).toEqual(['442079460958']);
+  expect((await harvestSubjectCoverage({}, ctx, { models: [] })).phones).toEqual(['442079460958']);
+});
+it('uses the exact original digits index expression for all phone lookups', async () => {
+  const root = resolve('prisma/migrations');
+  const sql = readdirSync(root).filter((name) => /^\d/.test(name)).map((name) => readFileSync(resolve(root, name, 'migration.sql'), 'utf8')).join('\n');
+  for (const [table, columns] of Object.entries(PHONE_COLUMNS)) {
+    await findIdsByPhone({ $queryRaw: async (query: { sql: string }) => {
+      const expression = query.sql.split(' WHERE ')[1]!.split(' = ANY')[0]!;
+      expect(sql).toContain(`"${table}_${columns[0]}_digits_idx" ON "${table}" (${expression});`);
+      return [];
+    } }, table as keyof typeof PHONE_COLUMNS, columns[0], ['+442079460958']);
+  }
+});
+
+it('filters legacy and foreign-suffix prefix candidates without aborting the harvest', async () => {
+  const spec = COVERAGE_MODELS.find((item) => item.delegate === 'volunteerSignup')!;
+  const { db } = dbFor({ volunteerSignup: [
+    { id: 'own', email: volunteerErasedAlias(ADA, 'own') },
+    { id: 'legacy', email: legacyAnonymizeEmail(ADA).replace('@', '.suffix@') },
+    { id: 'foreign-suffix', email: volunteerErasedAlias(ADA, 'different-row') },
+  ] });
+  expect((await harvestSubjectCoverage(db, CTX, { models: [spec] })).idsByDelegate.volunteerSignup).toEqual(['own']);
+});
+it('keeps record ownership independent of justification wording', async () => {
+  const spec = COVERAGE_MODELS.find((item) => item.delegate === 'directoryProfile')!;
+  const { db } = dbFor({ directoryProfile: [{ id: 'own', registrationId: ANCHOR.registration }] });
+  const models = [{ ...spec, ownershipJustification: "The subject's own Registration owns this directory profile." }];
+  expect((await harvestSubjectCoverage(db, CTX, { models })).idsByDelegate.directoryProfile).toEqual(['own']);
+});
+it('rejects an undeclared record ownership selector before querying', async () => {
+  const spec = COVERAGE_MODELS.find((item) => item.delegate === 'directoryProfile')!;
+  const { db } = dbFor({});
+  await expect(harvestSubjectCoverage(db, CTX, { models: [{ ...spec, ownedVia: [] } as CoverageModel] })).rejects.toThrow(/ownedVia/);
+});
+it('starts independent model reads concurrently after contact seeding', async () => {
+  const models = COVERAGE_MODELS.filter((spec) => ['newsletterSubscriber', 'supportChat'].includes(spec.delegate));
+  const started: string[] = [];
+  let release!: () => void;
+  const gate = new Promise<void>((resolve) => { release = resolve; });
+  const db = Object.fromEntries(models.map((spec) => [spec.delegate, { findMany: async () => {
+    started.push(spec.delegate);
+    await gate;
+    return [];
+  } }]));
+  const harvest = harvestSubjectCoverage(db, CTX, { models });
+  await vi.waitFor(() => expect(started).toHaveLength(2), { timeout: 100 }).finally(release);
+  await harvest;
+});
+it('starts independent phone, email and prefix lookups concurrently', async () => {
+  const spec = COVERAGE_MODELS.find((item) => item.delegate === 'volunteerSignup')!;
+  const queries: string[] = [];
+  let release!: () => void;
+  const gate = new Promise<void>((resolve) => { release = resolve; });
+  const db = { volunteerSignup: { findMany: async () => [] }, $queryRaw: async (query: { sql: string }) => {
+    queries.push(query.sql);
+    await gate;
+    return [];
+  } };
+  const harvest = harvestSubjectCoverage(db, CTX, { models: [spec] });
+  await vi.waitFor(() => expect(queries).toHaveLength(4), { timeout: 100 }).finally(release);
+  await harvest;
+});
+it('checks a retained receipt once and never loads unrelated receipts', async () => {
+  const spec = COVERAGE_MODELS.find((item) => item.delegate === 'auditLog')!;
+  let reads = 0;
+  const receipt = { id: 'own', actorId: 'staff', action: 'data_subject.export', get diff() { reads += 1; return { email: ADA }; } };
+  const queries: unknown[] = [];
+  const db = {
+    $queryRaw: async (query: { sql: string; values: unknown[] }) => {
+      expect(query.sql).toContain(' @> ');
+      expect(query.values).toContain('ada@example.com');
+      return [{ id: 'own' }];
+    },
+    auditLog: { findMany: async (args: { where: unknown }) => {
+      queries.push(args.where);
+      expect(whereMatches({ id: 'neighbor', actorId: 'staff', action: 'data_subject.export' }, args.where)).toBe(false);
+      return [receipt];
+    } },
+  };
+  expect((await harvestSubjectCoverage(db, CTX, { models: [spec] })).idsByDelegate.auditLog).toEqual(['own']);
+  expect(queries).toHaveLength(1);
+  expect(reads).toBe(1);
+});
+it('requires an erasure key even when the requested email is already an alias', async () => {
+  const email = anonymizeEmail(ADA);
+  vi.stubEnv('DATA_SUBJECT_ERASURE_KEY', '');
+  try { await expect(harvestSubjectCoverage({}, { ...CTX, subjectEmail: email }, { models: [] })).rejects.toThrow(/DATA_SUBJECT_ERASURE_KEY/); }
+  finally { vi.unstubAllEnvs(); }
+});
+
+it('evaluates each process receipt only once', async () => {
+  const spec = COVERAGE_MODELS.find((item) => item.delegate === 'auditLog')!;
+  let reads = 0;
+  const row = { id: 'own', actorId: 'staff', action: 'data_subject.export', get diff() { reads += 1; return { email: ADA }; } };
+  const db = { $queryRaw: async () => [{ id: 'own' }], auditLog: { findMany: async () => [row] } };
+  expect((await harvestSubjectCoverage(db, CTX, { models: [spec] })).idsByDelegate.auditLog).toEqual(['own']);
+  expect(reads).toBe(1);
+});
+it.each(['AuditLog', 'DomainEvent'] as const)('uses a matching GIN expression to bound %s receipt candidates', async (table) => {
+  const { findReceiptIds } = await import('../../src/lib/data-subject-rights/email-lookup');
+  const root = resolve('prisma/migrations');
+  const sql = readdirSync(root).filter((name) => name.includes('_dsar_receipt_tokens_')).map((name) => readFileSync(resolve(root, name, 'migration.sql'), 'utf8')).join('\n');
+  const rows = await findReceiptIds({ $queryRaw: async (query: { sql: string; values: unknown[] }) => {
+    const expression = query.sql.split('AND ')[1]!.split(' @> ')[0]!;
+    expect(sql).toContain(`ON "${table}" USING GIN (${expression});`);
+    expect(query.values[0]).toBe('ada@example.com');
+    expect(query.values[1]).toEqual(['data_subject.export']);
+    expect(query.values[2]).toEqual(expect.arrayContaining(['', 'n', 't', 'u0001']));
+    return [{ id: 'candidate' }];
+  } }, table, ADA, ['data_subject.export']);
+  expect(rows).toEqual(['candidate']);
+});
+
+it('does not derive another alias merely to validate the erasure key', async () => {
+  const email = anonymizeEmail(ADA);
+  const derive = vi.spyOn(aliasHelpers, 'anonymizeEmail');
+  try {
+    const harvest = await harvestSubjectCoverage({}, { ...CTX, subjectEmail: email }, { models: [] });
+    expect(harvest.emails).toEqual([email]);
+    expect(derive).not.toHaveBeenCalled();
+  } finally { derive.mockRestore(); }
 });

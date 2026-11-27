@@ -551,4 +551,6 @@ export const EXPECTED_MIGRATION_DIRECTORIES = [
   "20261127132357_dsar_coverage_indexes_13",
   "20261127132358_dsar_coverage_indexes_14",
   "20261127132359_dsar_coverage_indexes_15",
+  "20261127191001_dsar_receipt_tokens_1",
+  "20261127191002_dsar_receipt_tokens_2",
 ] as const;

@@ -103,18 +103,9 @@ export async function findIdsByLowerPrefix(
   db: object, table: EmailLookupTable, column: string, prefixes: readonly string[],
 ): Promise<string[] | null> {
   if (typeof rawClient(db).$queryRaw !== 'function') return null;
-  const ids = new Set<string>();
-  for (const prefix of prefixes) {
-    if (prefix.length === 0) continue;
-    for (const id of await readIds(
-      db,
-      lowerEmailPrefixIdsSql(table, column, prefix.toLowerCase()),
-      `${table}.${column}`,
-    )) {
-      ids.add(id);
-    }
-  }
-  return [...ids];
+  const results = await Promise.all(prefixes.filter((prefix) => prefix.length > 0).map((prefix) =>
+    readIds(db, lowerEmailPrefixIdsSql(table, column, prefix.toLowerCase()), `${table}.${column}`)));
+  return [...new Set(results.flat())];
 }
 
 /** OR of raw id matches, or insensitive equals when the client cannot run raw SQL. */
@@ -135,4 +126,29 @@ export async function emailMatchWhere(
     if (ids.size > 0) or.push({ id: { in: [...ids] } });
   }
   return or.length === 0 ? null : { OR: or };
+}
+
+/** GIN candidate search across legacy receipt fields; exact token ownership is rechecked. */
+export async function findReceiptIds(
+  db: object, table: 'AuditLog' | 'DomainEvent', email: string, actions: readonly string[],
+): Promise<string[]> {
+  if (table !== 'AuditLog' && table !== 'DomainEvent') throw new Error('Unsupported receipt table');
+  if (!/[\p{L}\p{N}]/u.test(email)) throw new Error('Receipt email must contain a letter or digit');
+  if (typeof rawClient(db).$queryRaw !== 'function') throw new Error('Receipt discovery requires indexed SQL lookup');
+  const fields = table === 'AuditLog'
+    ? `coalesce("diff"::text, '') || ' ' || "entityId" || ' ' || "entityType" || ' ' || coalesce("ip", '')`
+    : `"payload"::text || ' ' || coalesce("eventId", '')`;
+  const action = table === 'AuditLog' ? 'action' : 'name';
+  const expression = Prisma.raw(`regexp_split_to_array(lower(${fields}), '[^[:alnum:]]+')`);
+  // JSON serialization can join a preceding control escape to the first email
+  // token ("\\nada" -> "nada"). Accept those prefixes as candidates too; the
+  // remaining tokens and the final whole-email check still enforce ownership.
+  const prefixes = ['', 'b', 'f', 'n', 'r', 't', ...Array.from({ length: 32 }, (_, code) => `u${code.toString(16).padStart(4, '0')}`)];
+  return readIds(db, Prisma.sql`
+    WITH needle AS (SELECT array_remove(regexp_split_to_array(lower(${email}), '[^[:alnum:]]+'), '') AS tokens)
+    SELECT "id" FROM ${Prisma.raw(`"${table}"`)}, needle
+    WHERE ${Prisma.raw(`"${action}"`)} = ANY(${[...actions]}::text[])
+      AND ${expression} @> tokens[2:]
+      AND ${expression} && ARRAY(SELECT prefix || tokens[1] FROM unnest(${prefixes}::text[]) AS prefix)
+  `, table);
 }

@@ -10,8 +10,8 @@ import { phoneDigits } from './phone-lookup';
 
 const REDACTED_TEXT = '[redacted]';
 // URL path/query delimiters also bound addresses in free text.
-const ADDRESS_ATOM = /[A-Za-z0-9!#$%'*+\^_`{|}~.-]/;
-const DOMAIN_ATOM = /[A-Za-z0-9.-]/;
+const ADDRESS_ATOM = /[\p{L}\p{N}!#$%'*+\^_`{|}~.-]/u;
+const DOMAIN_ATOM = /[\p{L}\p{N}.-]/u;
 const EMAIL_WRAPPER = /['`{}*_~|]/;
 /** Glue that would make a digit run part of a longer token. */
 const PHONE_GLUE = /[A-Za-z0-9!#$%'*+\^_`{|}~]/;
@@ -30,6 +30,13 @@ function isDigit(char: string): boolean {
 }
 function isOutside(char: string | undefined, atom: RegExp): boolean {
   return char === undefined || !atom.test(char);
+}
+/** Read complete Unicode boundaries even when looking backward at a low surrogate. */
+function boundaryCharacter(value: string, index: number): string | undefined {
+  if (index < 0 || index >= value.length) return undefined;
+  const unit = value.charCodeAt(index);
+  const start = unit >= 0xdc00 && unit <= 0xdfff && index > 0 ? index - 1 : index;
+  return String.fromCodePoint(value.codePointAt(start)!);
 }
 function byLengthDesc(left: string, right: string): number {
   return right.length - left.length || (left < right ? -1 : left > right ? 1 : 0);
@@ -80,8 +87,8 @@ function tokenRanges(value: string, needle: string, atom: RegExp, emailBoundary 
       // A run of final dots is punctuation only if no domain continuation follows.
       while (value[boundaryAfter] === '.') boundaryAfter += 1;
     }
-    if (isOutside(value[beforeAt], atom) &&
-        isOutside(value[boundaryAfter], emailBoundary ? DOMAIN_ATOM : atom)) {
+    if (isOutside(boundaryCharacter(value, beforeAt), atom) &&
+        isOutside(boundaryCharacter(value, boundaryAfter), emailBoundary ? DOMAIN_ATOM : atom)) {
       ranges.push([at, afterAt]);
       from = afterAt;
     } else {
@@ -120,6 +127,11 @@ function phoneSpans(value: string, digitCount: number): PhoneSpan[] {
   return spans;
 }
 
+function matchingPhoneSpans(value: string, digits: string): PhoneSpan[] {
+  return [digits, `00${digits}`].flatMap((form) =>
+    phoneSpans(value, form.length).filter((span) => span.digits === form));
+}
+
 function emailRanges(value: string, email: string): Array<[number, number]> {
   return tokenRanges(value, normalizeSubjectEmail(email), ADDRESS_ATOM, true);
 }
@@ -135,7 +147,7 @@ function stringMentionsSubject(
   if (emails.some((email) => emailRanges(value, email).length > 0)) return true;
   for (const phone of phones) {
     const digits = phoneDigits(phone);
-    if (digits.length > 0 && phoneSpans(value, digits.length).some((span) => span.digits === digits)) return true;
+    if (digits.length > 0 && matchingPhoneSpans(value, digits).length > 0) return true;
   }
   return ids.some((id) => id.length > 0 && tokenRanges(value, id, ID_ATOM).length > 0);
 }
@@ -186,8 +198,8 @@ function replaceSubjectTokens(
   for (const phone of phones) {
     const digits = phoneDigits(phone);
     if (digits.length === 0) continue;
-    for (const span of phoneSpans(value, digits.length)) {
-      if (span.digits === digits) ranges.push({ start: span.start, end: span.end, text: REDACTED_TEXT });
+    for (const span of matchingPhoneSpans(value, digits)) {
+      ranges.push({ start: span.start, end: span.end, text: REDACTED_TEXT });
     }
   }
   for (const id of ids) {

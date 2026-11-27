@@ -186,9 +186,10 @@ supported privacy requests.
 
 When supplying a phone for subject discovery, use a verified number with at
 least seven digits after normalization. Punctuation does not count toward the
-minimum. International `+44…` and `0044…` forms match; local country codes and
-trunk prefixes are not inferred. A shared or recycled number can identify more
-than one person, so review the matched records before proceeding.
+minimum; an invalid supplied phone rejects discovery instead of being silently
+ignored. Equivalent formats are stored once as canonical digits. International
+`+44…` and `0044…` forms match; local country codes and trunk prefixes are not
+inferred. A shared or recycled number can identify more than one person, so review the matched records before proceeding.
 
 The staged coverage catalog distinguishes a shared record from the subject's
 own columns. For a session linked to the subject's verified Clerk account,

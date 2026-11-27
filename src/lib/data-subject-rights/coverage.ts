@@ -4,7 +4,7 @@
  */
 
 import {
-  anonymizeEmail, isAnonymizedEmail, volunteerErasedAlias,
+  erasureKeyBytes, isAnonymizedEmail, volunteerErasedAlias,
   normalizeSubjectEmail,
   subjectEmailLookupValues,
 } from './alias';
@@ -13,7 +13,7 @@ import {
   type CoverageModel,
 } from './coverage-models';
 import type { AnchorName } from './inventory';
-import { findIdsByLowerEmail, findIdsByLowerPrefix, type EmailLookupTable } from './email-lookup';
+import { findIdsByLowerEmail, findIdsByLowerPrefix, findReceiptIds, type EmailLookupTable } from './email-lookup';
 import {
   emailValueMatches,
   rewriteReceiptEmails,
@@ -29,6 +29,7 @@ export type CoverageContext = {
   clerkIds: readonly string[];
   cfpIds: readonly string[];
   volunteerIds: readonly string[];
+  /** Canonical digits from subjectCoverageContext, validated before discovery. */
   phones: readonly string[];
 };
 
@@ -64,10 +65,13 @@ export type CoverageHarvest = {
   idsByDelegate: Record<string, string[]>;
 };
 function bagFrom(ctx: CoverageContext): Bag {
+  if (ctx.phones.some((phone) => !/^[0-9]{7,}$/.test(phone) || phone.startsWith('00'))) {
+    throw new Error('Subject phone must contain at least seven digits in canonical form; use subjectCoverageContext');
+  }
   const subjectEmail = normalizeSubjectEmail(ctx.subjectEmail);
   const bag = {
     subjectEmail,
-    emails: subjectEmailLookupValues(subjectEmail), phones: new Set(ctx.phones.filter((phone) => subjectPhoneDigits(phone) !== null)),
+    emails: subjectEmailLookupValues(subjectEmail), phones: new Set(ctx.phones),
   } as Bag;
   for (const anchor of ANCHORS) bag[anchor] = new Set();
   for (const id of ctx.registrationIds) bag.registration.add(id);
@@ -93,9 +97,14 @@ export function subjectCoverageContext(input: {
   cfpIds?: readonly string[];
   volunteerIds?: readonly string[];
 }): CoverageContext {
+  const phones = [...new Set((input.phones ?? []).map((phone) => {
+    const digits = subjectPhoneDigits(phone);
+    if (digits === null) throw new Error('Subject phone must contain at least seven digits after normalization');
+    return digits;
+  }))];
   return {
     subjectEmail: input.subjectEmail, registrationIds: uniqueIds(input.registrationIds), clerkIds: uniqueIds(input.clerkIds), cfpIds: uniqueIds(input.cfpIds),
-    volunteerIds: uniqueIds(input.volunteerIds), phones: (input.phones ?? []).filter((phone) => subjectPhoneDigits(phone) !== null),
+    volunteerIds: uniqueIds(input.volunteerIds), phones,
   };
 }
 function requireDelegate(db: object, name: string): Delegate {
@@ -115,6 +124,13 @@ function requireDelegate(db: object, name: string): Delegate {
 }
 
 function preflight(db: object, models: readonly CoverageModel[]) {
+  for (const spec of models) {
+    const fields = (spec.id ?? []).filter(([, anchor]) => RECORD_ANCHORS.has(anchor)).map(([field]) => field);
+    if (fields.some((field) => !spec.ownedVia?.includes(field)) ||
+        spec.ownedVia?.some((field) => !fields.includes(field))) {
+      throw new Error(`${spec.model} must declare each record selector in ownedVia`);
+    }
+  }
   return models.map((spec) => ({
     spec,
     del: requireDelegate(db, spec.delegate),
@@ -139,7 +155,7 @@ const RECORD_ANCHORS: ReadonlySet<AnchorName> = new Set([
 function recordAnchorApplies(spec: CoverageModel, field: string, anchor: AnchorName): boolean {
   if (!RECORD_ANCHORS.has(anchor)) return true;
   if (spec.ownership !== 'owned') return false;
-  return (spec.ownershipJustification ?? '').includes(field);
+  return spec.ownedVia?.includes(field) ?? false;
 }
 // Retain the process receipts, including when the operator is the subject.
 const DATA_SUBJECT_PROCESS_ACTIONS = new Set([
@@ -167,7 +183,7 @@ function rowMatches(spec: CoverageModel, row: Row, bag: Bag): boolean {
         emailValueMatches(row[field], [volunteerErasedAlias(bag.subjectEmail, row.id)]))) return true;
   }
   for (const field of spec.phone ?? []) {
-    if (phoneValueMatches(row[field], [...bag.phones])) return true;
+    if (phoneValueMatches(row[field], bag.phones)) return true;
   }
   for (const field of spec.emailList ?? []) {
     const value = row[field];
@@ -232,25 +248,19 @@ async function matchedEmailIds(
   const fields = spec.email ?? [];
   if (fields.length === 0) return [];
   const table = spec.model as EmailLookupTable;
-  const first = await findIdsByLowerEmail(db, table, fields[0]!, emails);
-  if (first === null) return null;
-  const ids = new Set(first);
-  for (const field of fields.slice(1)) {
-    for (const id of (await findIdsByLowerEmail(db, table, field, emails)) ?? []) ids.add(id);
-  }
-  for (const field of fields.filter((column) => emails.length > 1 && spec.redact[column] === 'aliasRow')) {
-    const prefixes = emails.filter(isAnonymizedEmail).map((email) => email.slice(0, email.indexOf('@')) + '.');
-    for (const id of (await findIdsByLowerPrefix(db, table, field, prefixes)) ?? []) ids.add(id);
-  }
-  return [...ids];
+  const prefixes = emails.filter(isAnonymizedEmail).map((email) => email.slice(0, email.indexOf('@')) + '.');
+  const results = await Promise.all([
+    ...fields.map((field) => findIdsByLowerEmail(db, table, field, emails)),
+    ...fields.filter((field) => emails.length > 1 && spec.redact[field] === 'aliasRow')
+      .map((field) => findIdsByLowerPrefix(db, table, field, prefixes)),
+  ]);
+  return results.some((ids) => ids === null) ? null : [...new Set(results.flatMap((ids) => ids ?? []))];
 }
 function whereFor(
-  spec: CoverageModel, bag: Bag, emailIds: string[] | null, phoneIds: string[] | null,
+  spec: CoverageModel, bag: Bag, emailIds: string[] | null, phoneIds: string[] | null, receiptIds: string[],
 ): Record<string, unknown> | null {
   const or: Record<string, unknown>[] = [];
-  if (spec.model === 'AuditLog' || spec.model === 'DomainEvent') {
-    or.push({ [spec.model === 'AuditLog' ? 'action' : 'name']: { in: [...DATA_SUBJECT_PROCESS_ACTIONS] } });
-  }
+  if (receiptIds.length > 0) or.push({ id: { in: receiptIds } });
   if (emailIds === null) {
     for (const field of spec.email ?? []) {
       for (const email of bag.emails) or.push({ [field]: { equals: email, mode: 'insensitive' } });
@@ -282,28 +292,30 @@ function whereFor(
   return or.length === 0 ? null : { OR: or };
 }
 async function load(db: object, del: Delegate, spec: CoverageModel, bag: Bag): Promise<Row[]> {
-  const phoneIds = new Set<string>();
-  let rawPhones = true;
-  for (const field of spec.phone ?? []) {
-    const ids = await findIdsByPhone(db, spec.model as PhoneLookupTable, field, [...bag.phones]);
-    if (ids === null) rawPhones = false;
-    else for (const id of ids) phoneIds.add(id);
-  }
-  const where = whereFor(spec, bag, await matchedEmailIds(db, spec, bag.emails), rawPhones ? [...phoneIds] : null);
+  const [emailIds, phoneResults, receiptIds] = await Promise.all([
+    matchedEmailIds(db, spec, bag.emails),
+    Promise.all((spec.phone ?? []).map((field) =>
+      findIdsByPhone(db, spec.model as PhoneLookupTable, field, [...bag.phones]))),
+    spec.model === 'AuditLog' || spec.model === 'DomainEvent'
+      ? findReceiptIds(db, spec.model, bag.subjectEmail, [...DATA_SUBJECT_PROCESS_ACTIONS]) : [],
+  ]);
+  const phoneIds = phoneResults.some((ids) => ids === null) ? null : [...new Set(phoneResults.flatMap((ids) => ids ?? []))];
+  const where = whereFor(spec, bag, emailIds, phoneIds, receiptIds);
   if (where === null) return [];
-  // Legacy JSON receipts may mention the address at any depth. Filter each page
-  // immediately; unrelated receipts and their ids do not accumulate in memory.
-  const rows = await readAll(del, spec, where,
-    (row) => !isProcessReceipt(spec, row) || rowMatches(spec, row, bag));
-  for (const row of rows) {
-    if (!rowMatches(spec, row, bag)) {
-      throw new Error(
-        `${spec.model} query returned row ${row.id}, which is not this subject`,
-      );
-    }
-  }
-  return rows;
+  return readAll(del, spec, where, (row) => {
+    if (rowMatches(spec, row, bag)) return true;
+    // Indexed receipt and alias-prefix queries return candidates; exact ownership
+    // is established here once. Other selectors must return only subject rows.
+    if (isProcessReceipt(spec, row)) return false;
+    const prefixCandidate = (spec.email ?? []).some((field) =>
+      spec.redact[field] === 'aliasRow' && typeof row[field] === 'string' &&
+      bag.emails.filter(isAnonymizedEmail).some((alias) =>
+        normalizeSubjectEmail(row[field] as string).startsWith(alias.slice(0, alias.indexOf('@')) + '.')));
+    if (prefixCandidate) return false;
+    throw new Error(`${spec.model} query returned row ${row.id}, which is not this subject`);
+  });
 }
+
 function modelsOf(options: CoverageOptions | undefined): readonly CoverageModel[] {
   return options?.models ?? COVERAGE_MODELS;
 }
@@ -328,15 +340,15 @@ async function discover(
   seen: Map<string, Set<string>>,
 ): Promise<void> {
   await seedContact(db, ready, bag, seen);
-  for (const { spec, del } of ready) {
-    if (spec.delegate === 'crmContact' && seen.has(spec.delegate)) continue;
+  await Promise.all(ready.map(async ({ spec, del }) => {
+    if (spec.delegate === 'crmContact' && seen.has(spec.delegate)) return;
     const rows = await load(db, del, spec, bag);
     const ids = seen.get(spec.delegate) ?? new Set<string>();
     if (!seen.has(spec.delegate)) seen.set(spec.delegate, ids);
     for (const row of rows) {
       ids.add(row.id);
     }
-  }
+  }));
 }
 function snapshotHarvest(bag: Bag, seen: Map<string, Set<string>>): CoverageHarvest {
   const anchors = {} as Record<AnchorName, string[]>;
@@ -351,7 +363,7 @@ function snapshotHarvest(bag: Bag, seen: Map<string, Set<string>>): CoverageHarv
 export async function harvestSubjectCoverage(
   db: object, ctx: CoverageContext, options?: CoverageOptions,
 ): Promise<CoverageHarvest> {
-  anonymizeEmail(ctx.subjectEmail);
+  erasureKeyBytes();
   const models = subjectModels(modelsOf(options));
   const bag = bagFrom(ctx);
   const seen = new Map<string, Set<string>>();
