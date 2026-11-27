@@ -45,7 +45,7 @@ export {
 
 
 // Type-only import above is erased at compile time, so it's safe even when
-// Clerk isn't configured at runtime — the require below is the real
+// Clerk isn't configured at runtime — the require() below is the real
 // conditional load and is intentionally CJS (see comment on it).
 type ClerkMiddlewareFn = (req: NextRequest) => Response | Promise<Response>;
 
@@ -65,7 +65,7 @@ let clerkMw: ClerkMiddlewareFn | null = null;
 if (isClerkConfigured) {
   try {
     // Deliberately CommonJS: this needs to run synchronously at module
-    // load, once, gated on an env check — `await import` would make
+    // load, once, gated on an env check — `await import()` would make
     // this async and change when/whether it's actually skipped.
     const clerk = require("@clerk/nextjs/server");
     const isProtectedRoute = clerk.createRouteMatcher(PROTECTED_ROUTE_PATTERNS);
@@ -83,7 +83,7 @@ if (isClerkConfigured) {
           // still requires Event.demoMode === true (#387).
           //
           // Cold visitors on event-scoped organizer deep links land on the
-          // public /demo-preview interstitial instead of Clerk. The
+          // public /demo-preview interstitial instead of Clerk (#1068). The
           // interstitial re-checks Event.demoMode and only grants the cookie
           // after an explicit click — never auto-grant (#387).
           const returnPath =
@@ -107,9 +107,9 @@ if (isClerkConfigured) {
             unauthenticatedUrl: buildSignInAbsoluteUrl(request.url, returnPath),
           });
         }
-        // Always return next with nonce request headers so App Router
-        // can stamp Next.js / next/script tags. Returning void would
-        // let Clerk call next without the nonce.
+        // Always return next() with nonce request headers so App Router
+        // can stamp Next.js / next/script tags (#505). Returning void would
+        // let Clerk call next() without the nonce.
         return nextWithCsp(request);
       }
     );
@@ -159,7 +159,7 @@ export default async function middleware(req: NextRequest) {
   // non-protected routes are reachable; protected surfaces redirect to
   // setup-required. Unknown paths fall through (Next 404) — not setup (#385).
   // Event-scoped organizer deep links still go to the demo interstitial so
-  // demoMode events can be previewed without Clerk; the interstitial
+  // demoMode events can be previewed without Clerk (#1068); the interstitial
   // page fails non-demo events closed itself.
   if (
     isProtectedRouteFallback(req.nextUrl.pathname) &&

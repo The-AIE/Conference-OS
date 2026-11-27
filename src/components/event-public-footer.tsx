@@ -32,7 +32,7 @@ export type EventPublicFooterProps = {
   visualTemplate?: VisualTemplateId | 'orbit' | 'broadside' | null;
   features?: unknown;
   /**
-   * Organizer event-footer override from `getEventFooterOverride`.
+   * #1232: organizer EVENT FOOTER override from `getEventFooterOverride`.
    * - `null` / omitted → hardcoded flat links (`defaultEventFooterFlatLinks`)
    * - array (possibly empty) → DB-driven columns; groups render as columns,
    *   top-level links fall into a flat list when no columns are present
@@ -67,7 +67,7 @@ function LinkItem({
 }
 
 /**
- * Site-wide footer for every public event page (#322).
+ * Site-wide footer for every public event page (#322 / #1232).
  * Rendered from the event layout so schedule/speakers/sponsors/etc. share it.
  * Socials live here (not the hero). Empty socials/logo degrade gracefully.
  *

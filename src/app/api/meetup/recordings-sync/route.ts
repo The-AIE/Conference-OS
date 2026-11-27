@@ -96,7 +96,7 @@ export async function POST(req: NextRequest) {
 }
 
 // Vercel Cron uses GET; scripted/admin callers may use either. Both are gated
-// identically by authorize.
+// identically by authorize().
 export async function GET(req: NextRequest) {
   try {
     return await handleSync(req);

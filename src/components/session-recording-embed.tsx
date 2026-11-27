@@ -4,7 +4,7 @@
  */
 
 /**
- * Shared session recording surface: YouTube/Vimeo embed with a
+ * Shared session recording surface (#915): YouTube/Vimeo embed with a
  * thumbnail/play affordance fallback for other hosts. Used on the public
  * recap page and the virtual-session "session ended" panel so both stay
  * consistent without inventing a new player.

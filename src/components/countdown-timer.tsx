@@ -20,7 +20,7 @@ interface CountdownTimerProps {
   /** null renders the event name as text (e.g. on the event's own page). */
   eventHref: string | null;
   /**
-   *  set by the server parent when the event had not started at render
+   * #2292: set by the server parent when the event had not started at render
    * time. The countdown then holds its space until hydration instead of
    * appearing late and shifting the layout. Left unset, nothing is reserved,
    * so an event that has already started never leaves space to collapse.
@@ -37,7 +37,7 @@ export function CountdownTimer({
   const remaining = useCountdown(targetDate);
   const hydrated = useHydrated();
 
-  //  the clock never renders on the server (no stale time in HTML), but
+  // #2292: the clock never renders on the server (no stale time in HTML), but
   // returning null there made the countdown pop in after hydration and shift
   // the hero. Until hydration, hold its space with invisible digits.
   if (!remaining && (hydrated || !reserveSpace)) return null;

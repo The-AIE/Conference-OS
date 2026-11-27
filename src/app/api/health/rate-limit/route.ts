@@ -14,7 +14,7 @@ import {
 } from "@/lib/rate-limit";
 
 /**
- * Readiness probe for the rate limiter backend.
+ * Readiness probe for the rate limiter backend (#1257).
  *
  * `/api/health` is deliberately DB-free, so a broken limiter store stayed
  * invisible while every fail-closed endpoint returned 429 for three days.
@@ -29,7 +29,7 @@ import {
  * results are cached briefly and concurrent callers share one in-flight check
  * (single flight). A flood therefore costs one upsert per TTL, not per request
  * — and during an outage it costs one logged error per TTL rather than one per
- * request.
+ * request (#1257 review).
  */
 export const dynamic = "force-dynamic";
 

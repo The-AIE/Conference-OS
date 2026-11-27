@@ -5,7 +5,7 @@
 'use client';
 
 /*
- * Public contact form: email + category dropdown, optional name/message,
+ * Public contact form (#1123): email + category dropdown, optional name/message,
  * honeypot spam guard, posts to /api/public/contact. Follows NewsletterSignupForm
  * conventions (public-form-contract a11y, double-submit guard, rate-limit UX).
  */

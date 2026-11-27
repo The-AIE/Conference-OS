@@ -229,7 +229,7 @@ export function ParentSiteFooter(props: ParentSiteFooterProps) {
               topically relevant backlink to the marketing site, and crawlers
               need it in the server-rendered payload. Deliberately not
               nofollowed — that would defeat the purpose. Destination is
-              conferenceos.io; we do not own the.com. */}
+              conferenceos.io; we do not own the .com. */}
           <p>
             <a
               href="https://conferenceos.io"

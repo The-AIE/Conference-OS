@@ -2,7 +2,7 @@
  * Copyright (c) 2026 Mark R. Hinkle
  * SPDX-License-Identifier: AGPL-3.0-or-later
  */
-// Static page for requireRole's wrong-role redirect (src/lib/auth.ts).
+// Static page for requireRole()'s wrong-role redirect (src/lib/auth.ts).
 // No Prisma, no shadcn/ui — must always render regardless of build state.
 import Link from "next/link";
 

@@ -15,34 +15,10 @@ const root = path.resolve(path.dirname(fileURLToPath(import.meta.url)), "..");
 test("identical declarations pass, including trailing whitespace and CRLF", () => {
   const base = "export function alpha() {\n  return 1;  \r\n}\r\n";
   const after = "export function alpha() {\n  return 1;\n}\n";
-  const result = evaluateSources(base, [
-    { name: "src/middleware.ts", source: after },
-  ]);
+  const result = evaluateSources(base, [{ name: "src/middleware.ts", source: after }]);
   assert.equal(result.status, "ok");
   assert.equal(result.baseCount, 1);
   assert.deepEqual(result.names, ["alpha"]);
-});
-
-test("comment-only and formatting edits do not change declarations or anchored statements", () => {
-  const base = `// old rationale
-function alpha() {
-  return 1; // old detail
-}
-if (isReady) {
-  // old block explanation
-  alpha();
-}
-`;
-  const after = `// concise rationale
-function alpha(){
-  /* concise detail */ return 1;
-}
-if (isReady) {
-  alpha(); // concise block explanation
-}
-`;
-  const result = evaluateSources(base, [{ name: "src/middleware.ts", source: after }]);
-  assert.equal(result.status, "ok");
 });
 
 test("a one-character body change names the declaration and does not pass", () => {

@@ -4,20 +4,21 @@
  */
 
 /**
- * Production Hub due-date reminders.
+ * Production Hub due-date reminders (#972).
  * T-7 / T-1 / overdue nudge for incomplete tasks with an assignee.
  *
- * The scan is bounded to the actionable due range, ordered
+ * Cross-vendor review hardening:
+ * - Finding 6: the scan is bounded to the actionable due range, ordered
  *   deterministically, and cursors through EVERY page — a backlog of distant
  *   or already-reminded tasks can no longer starve a due task out of a
  *   truncated batch.
- * Eligibility → delivery → lastRemindedAt is a conditional
+ * - Finding 8: eligibility → delivery → lastRemindedAt is a conditional
  *   claim: `updateMany` stamps lastRemindedAt only while status/assignee/
  *   dueAt/prior-reminder state still match what eligibility saw, so
  *   overlapping runs or mid-loop task edits cannot double-send or notify a
  *   stale assignee. A failed send releases the claim (only if untouched).
- * T-7/T-1 are calendar days in the owning Event's timezone. The scan excludes
- * tasks whose parent
+ * - Finding 9: T-7/T-1 are calendar days in the owning Event's timezone.
+ * - #972 round 8 review, HIGH finding: the scan excludes tasks whose parent
  *   Project is ARCHIVED (`ProjectStatus`) or whose parent Event is CANCELLED
  *   or COMPLETED (`EventStatus`). Without this, a task under a dead project
  *   or a finished/cancelled event stayed in the actionable window forever
@@ -125,12 +126,12 @@ export async function runProjectTaskReminderScan(
   const horizon = new Date(now.getTime() + REMINDER_SCAN_HORIZON_MS);
   const where = {
     completedAt: null,
-    // Anything due beyond the T-7
+    // Actionable due range only (finding 6): anything due beyond the T-7
     // horizon can never classify, so it must not occupy scan capacity.
     dueAt: { not: null, lte: horizon },
     assigneeClerkId: { not: null },
     status: { not: 'DONE' },
-    //  a task under a dead parent must
+    // #972 round 8 review, HIGH finding: a task under a dead parent must
     // never occupy scan capacity or re-notify its assignee, regardless of
     // its own due/overdue state. `ProjectStatus.ARCHIVED` and
     // `EventStatus.CANCELLED` / `EventStatus.COMPLETED` are the actual
@@ -149,7 +150,7 @@ export async function runProjectTaskReminderScan(
     const page: ReminderScanTask[] = await deps.db.projectTask.findMany({
       where,
       select: TASK_SELECT,
-      // Deterministic order: earliest due first, id tiebreak.
+      // Deterministic order (finding 6): earliest due first, id tiebreak.
       orderBy: [{ dueAt: 'asc' }, { id: 'asc' }],
       take: REMINDER_SCAN_PAGE_SIZE,
       ...(cursor ? { cursor: { id: cursor }, skip: 1 } : {}),
@@ -178,11 +179,11 @@ export async function runProjectTaskReminderScan(
         continue;
       }
 
-      // Atomically stamp lastRemindedAt only while the task
+      // Atomic claim (finding 8): stamp lastRemindedAt only while the task
       // still matches the state eligibility was computed from. A concurrent
       // run, completion, reassignment, or due-date change makes count 0.
       //
-      //  the  fix excluded
+      // #972 round 10 review, MEDIUM finding: the round-8 fix excluded
       // ARCHIVED projects / CANCELLED|COMPLETED events from the initial scan
       // `where` above, but this claim step repeated only the task's OWN
       // fields (status/completedAt/assigneeClerkId/dueAt/lastRemindedAt) —
@@ -213,8 +214,8 @@ export async function runProjectTaskReminderScan(
 
       // The notifier call sits OUTSIDE its own try/catch for anything before
       // the send attempt (member lookup, URL construction) — a thrown error
-      // there must still release the just-written claim, or an Inngest retry
-      // sees the stamped
+      // there must still release the just-written claim (round 2 review,
+      // MEDIUM finding), or an Inngest retry sees the stamped
       // `lastRemindedAt` and silently skips the task forever. A per-task
       // catch also keeps one broken task from aborting the rest of the page
       // (and every later page) since there is no other try/catch around
@@ -262,11 +263,11 @@ export async function runProjectTaskReminderScan(
 
 /**
  * Read-only discovery scan for reminder claims left stamped after a process
- * death whose Inngest retry budget is already gone.
+ * death whose Inngest retry budget is already gone (#1779).
  *
  * Finds rows whose `lastRemindedAt` sits inside `REMINDER_RECLAIM_TTL_MS`,
  * reconstructs the original invocation's `kind` / `idempotencyKey` by treating
- * the stamp itself as that invocation's `now`, and retries `notify`. Never
+ * the stamp itself as that invocation's `now`, and retries `notify()`. Never
  * writes `lastRemindedAt`: the claim is already in place, and restamping would
  * keep the row inside the window forever.
  */

@@ -20,7 +20,7 @@ const WEBSITE_ID = 'hero-save-the-date-website';
 const ERROR_ID = 'hero-save-the-date-error';
 
 /**
- * Inline save-the-date block for the hero. Posts the same payload as
+ * Inline save-the-date block for the hero (#2104). Posts the same payload as
  * SaveTheDateClient, reading `website` from the honeypot input. BotID already
  * covers `POST /api/events/*\/notify`; this adds no page path.
  */
@@ -39,7 +39,7 @@ export function HeroSaveTheDateForm({
   const [isSubmitting, setIsSubmitting] = useState(false);
   const [done, setDone] = useState(false);
   // Server markup ships the button disabled and the form as POST: submitting
-  // before hydration must never send the email as a GET query string ( r1).
+  // before hydration must never send the email as a GET query string (#2110 r1).
   const hydrated = useHydrated();
 
   async function handleSubmit(event: FormEvent<HTMLFormElement>) {

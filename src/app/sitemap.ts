@@ -22,7 +22,7 @@ export default async function sitemap(): Promise<MetadataRoute.Sitemap> {
       changeFrequency: "weekly",
       priority: 1.0,
     },
-    // `/events` is deliberately absent: it now 308s to `/`, and listing
+    // `/events` is deliberately absent: it now 308s to `/` (#657), and listing
     // a redirect in a sitemap tells crawlers to index a URL that immediately
     // sends them elsewhere. The root entry above is the canonical listing.
   ];
@@ -47,7 +47,7 @@ export default async function sitemap(): Promise<MetadataRoute.Sitemap> {
         status: true,
         scheduleStatus: true,
         justificationConfig: { select: { enabled: true } },
-        //  only surface /faq when at least one published FaqItem exists,
+        // #662: only surface /faq when at least one published FaqItem exists,
         // matching the public page's isPublished filter (drafts stay private).
         _count: {
           select: {
@@ -87,7 +87,7 @@ export default async function sitemap(): Promise<MetadataRoute.Sitemap> {
         { path: "/policies", changeFrequency: "monthly", priority: 0.3 },
       ];
 
-      // These pages call notFound unless their condition holds, so list them
+      // These pages call notFound() unless their condition holds, so list them
       // only then (the sitemap must never emit a 404).
       if (event.justificationConfig?.enabled) {
         pathSuffixes.push({
@@ -164,7 +164,7 @@ export default async function sitemap(): Promise<MetadataRoute.Sitemap> {
 
     return [...staticPages, ...eventPages];
   } catch {
-    // eslint-disable-next-line no-console -- spy-tested
+    // eslint-disable-next-line no-console -- spy-tested (#1322)
     console.error(
       "[sitemap] Database query failed; returning static routes only."
     );

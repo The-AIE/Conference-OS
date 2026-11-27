@@ -4,7 +4,7 @@
  */
 
 /**
- * TRACK_RECORD config: the home page's year-round track record,
+ * TRACK_RECORD config (#1983): the home page's year-round track record,
  * drawn from the Meetup events this deployment hosted. Pure parser, shared by
  * the renderer and the config-schema registry. Strings are trimmed, unknown
  * keys dropped, and malformed optional fields ignored.

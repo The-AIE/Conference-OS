@@ -20,7 +20,7 @@ import { Pause, Play } from 'lucide-react';
  * text-only name floating in the strip reads as a rendering bug, and the
  * PastSpeakers grid below already names them.
  *
- * Logos render full-color and untinted. An earlier
+ * Logos render full-color, untinted (#1176, Mark's call): an earlier
  * `brightness-0`/`invert` monochrome tint only works on transparent
  * PNG/SVG artwork — against an opaque JPEG (most real sponsor logos in
  * practice) it turns the whole rectangle into a solid white or black
@@ -50,9 +50,9 @@ export interface MarqueeEntry {
 type MarqueeVariant = 'orbit' | 'broadside';
 
 /**
- *  opt-in grayscale for curated attendee-organization strips, so logos
- * from many sources read as one wall. `grayscale` only desaturates — unlike
- * the retired brightness tint  it is safe on opaque JPEGs and keeps the
+ * #2280: opt-in grayscale for curated attendee-organization strips, so logos
+ * from many sources read as one wall. `grayscale()` only desaturates — unlike
+ * the retired brightness tint (#1176) it is safe on opaque JPEGs and keeps the
  * white tile. Hover restores color. Callers that omit `tone` stay full color.
  */
 export type MarqueeTone = 'color' | 'grayscale';
@@ -76,7 +76,7 @@ const MARK_TONE: Record<MarqueeVariant, string> = {
   broadside: '[filter:brightness(0)] opacity-50 hover:opacity-80',
 };
 
-// Only the vetted single-color set under /org-marks/ — an arbitrary.svg
+// Only the vetted single-color set under /org-marks/ — an arbitrary .svg
 // (e.g. a multicolor sponsor logo) would be flattened by the filter.
 function isVectorMark(url: string): boolean {
   return /\/org-marks\/[^/?#]+\.svg(?:[?#].*)?$/i.test(url);
@@ -231,7 +231,7 @@ export function CompanyMarquee({
 }: {
   items: MarqueeEntry[];
   variant?: MarqueeVariant;
-  /**  'grayscale' desaturates company logo tiles; default full color. */
+  /** #2280: 'grayscale' desaturates company logo tiles; default full color. */
   tone?: MarqueeTone;
   /** Compact is the install's vector-mark size. Standard stays the product tile. */
   tile?: MarqueeTile;
@@ -286,8 +286,9 @@ export function CompanyMarquee({
           onMouseLeave={() => setHovering(false)}
         >
           <MarqueeItems items={items} variant={variant} tone={tone} tile={tile} />
-          {/* Seamless-loop duplicate: identical visual content. aria-hidden
-              keeps assistive tech from announcing each organization twice. */}
+          {/* Seamless-loop duplicate: identical content, visual only.
+              aria-hidden keeps assistive tech from announcing each
+              organization twice (Codex MEDIUM). */}
           <div
             aria-hidden="true"
             className="flex items-center gap-10 sm:gap-16"

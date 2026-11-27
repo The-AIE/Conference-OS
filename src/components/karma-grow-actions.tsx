@@ -5,7 +5,7 @@
  */
 
 /**
- * "Grow your karma" checklist  — used on the post-registration step
+ * "Grow your karma" checklist (#1066) — used on the post-registration step
  * and re-surfaced on the attendee profile. Renders whatever ready active
  * rows the server passed; no action types are hardcoded.
  */
@@ -23,7 +23,7 @@ import type { SignupKarmaActivity } from '@/lib/karma-signup';
 import { normalizeKarmaTargetUrl } from '@/lib/karma-url';
 // Import from the client-safe constants file, not meetup-member-link.ts,
 // which has top-level server-only imports (prisma, @clerk/backend,
-// @/lib/auth) that would break this client component's build.
+// @/lib/auth) that would break this client component's build (#1066 review fix).
 import { MEETUP_MEMBER_KARMA_KEY } from '@/lib/meetup-shared';
 
 export type KarmaGrowActionResult =

@@ -94,8 +94,8 @@ export async function POST(
       return rateLimitResponse(rl, 'Too many rating attempts. Try again later.');
     }
 
-    // Classify bots before any database write. Only the POST handler is in
-    // BOTID_PROTECTED_PATHS
+    // #963 item 4 / #965 finding 3: additive bot classification, checked
+    // before any DB write. Only the POST handler is in BOTID_PROTECTED_PATHS
     // (GET is intentionally not — it stays side-effect-free w.r.t. the CSAT
     // token regardless, so there is nothing here for BotID to protect).
     const bot = await assertNotBot();

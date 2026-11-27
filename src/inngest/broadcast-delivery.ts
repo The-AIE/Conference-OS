@@ -4,7 +4,8 @@
  */
 
 /**
- * Durable organizer broadcast delivery with a stuck-SENDING watchdog.
+ * #1608 Finding 1 — durable organizer broadcast delivery + stuck-SENDING
+ * watchdog.
  *
  * Orchestrator (`broadcast/send.requested`): load context, list PENDING
  * recipient ids, fan out one `broadcast/chunk.deliver` event per chunk via

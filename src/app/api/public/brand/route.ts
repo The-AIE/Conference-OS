@@ -18,7 +18,7 @@ export async function GET(request: NextRequest) {
     if (parsed instanceof Response) return parsed;
     const slug = parsed.slug;
 
-    // No slug → site-level brand from the Organization singleton. The
+    // No slug → site-level brand from the Organization singleton (#834). The
     // public header used to fall back to a generic rocket + the literal
     // "Conference" on every non-event page, ignoring the logo an organizer
     // had already set at /organizer/organization.
@@ -54,7 +54,7 @@ export async function GET(request: NextRequest) {
       // nav-fetched header keep showing the pre-change CTA for up to a full
       // minute after a page revalidation already reflected the new value
       // server-side elsewhere (hero, register page) — a real, observed
-      // staleness gap. This payload carries organizer
+      // staleness gap (#784 follow-up). This payload carries organizer
       // decisions that must read as live, not branding that rarely changes.
       // Deliberately no `stale-while-revalidate`: that directive lets a
       // client keep serving an already-stale response while refetching in

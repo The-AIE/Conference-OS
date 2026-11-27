@@ -14,7 +14,7 @@ const handlers = serve({
   // Require a valid Inngest signature for every method, including sync. The
   // default allows an unsigned out-of-band PUT to register a request-derived
   // URL with Inngest, and middleware lets this route through without a Clerk
-  // session once a signing key is configured.
+  // session once a signing key is configured (#1990).
   enableUnauthedSync: false,
 });
 

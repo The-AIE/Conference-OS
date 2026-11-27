@@ -60,7 +60,7 @@ type AuthPrefill = {
 
 /**
  * Screenshot upload matches the UploadThing route: signed-in or demo only.
- * Signed-out visitors still see the launcher  but cannot attach a file.
+ * Signed-out visitors still see the launcher (#2341) but cannot attach a file.
  */
 export function canAttachBugReportScreenshot(input: {
   demoActive: boolean;
@@ -71,7 +71,7 @@ export function canAttachBugReportScreenshot(input: {
 }
 
 /**
- * Floating site-wide bug / feedback reporter.
+ * Floating site-wide bug / feedback reporter (#291, #2341).
  * The launcher is shown to every visitor. Signed-in and demo sessions
  * submit through submitBugReportAction. Signed-out visitors submit through
  * the rate-limited public route. A client demo cookie is not authority: if

@@ -61,7 +61,7 @@ async function handleSync(req: NextRequest): Promise<NextResponse> {
     if (isNextControlFlowError(err)) throw err;
     // Log full error server-side only — never echo err.message to the
     // caller (can leak internal URLs, stack-adjacent text, or credentials).
-    // eslint-disable-next-line no-console -- spy-tested
+    // eslint-disable-next-line no-console -- spy-tested (#1322)
     console.error("Meetup sync failed", err);
     return NextResponse.json(
       { success: false, error: "Meetup sync failed" },
@@ -80,7 +80,7 @@ export async function POST(req: NextRequest) {
 }
 
 // Vercel Cron / manual browser-triggered runs use GET; Inngest and
-// scripted callers use POST. Both are gated identically by authorize.
+// scripted callers use POST. Both are gated identically by authorize().
 export async function GET(req: NextRequest) {
   try {
     return await handleSync(req);

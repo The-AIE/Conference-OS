@@ -19,7 +19,7 @@ const sessionCardQuerySchema = z.object({
  * GET /api/public/session-card-data?eventSlug=<slug>&sessionId=<id>
  *
  * Lightweight public endpoint used by the edge OG image route
- * (api/og/speaker-card) which cannot import Prisma directly.
+ * (/api/og/speaker-card) which cannot import Prisma directly.
  *
  * Returns minimal speaker + session data — no PII beyond what's
  * already shown on the public schedule page.
@@ -57,7 +57,7 @@ export async function GET(req: NextRequest) {
         speakerTitle: session.speakerTitle,
         speakerCompany: session.speakerCompany,
         // Public schedule already surfaces this; the OG speaker-card route uses
-        // it for same-origin portrait compositing  and ignores untrusted hosts.
+        // it for same-origin portrait compositing (#725) and ignores untrusted hosts.
         speakerPhoto: session.speakerPhoto,
         startTime: session.startTime?.toISOString() ?? null,
         eventName: session.event.name,

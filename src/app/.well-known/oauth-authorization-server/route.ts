@@ -11,7 +11,7 @@ import {
 } from "@/lib/mcp-oauth";
 
 /**
- * RFC 8414 Authorization Server Metadata.
+ * RFC 8414 Authorization Server Metadata (#1190).
  * Advertises authorize / token / register endpoints and PKCE support.
  */
 export async function GET(req: NextRequest) {

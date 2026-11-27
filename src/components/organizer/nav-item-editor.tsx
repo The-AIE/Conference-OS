@@ -5,7 +5,7 @@
  */
 
 /**
- *  shared navigation-editor UI. Used by both
+ * #832: shared navigation-editor UI. Used by both
  * `/organizer/admin/navigation` (site header + the two footer columns) and
  * `/organizer/events/[slug]/navigation` (one event's header nav) — the
  * add/rename/reorder/hide/nest/delete mechanics are identical, only the
@@ -13,8 +13,10 @@
  *
  * Reordering is up/down buttons (matching this codebase's existing pattern
  * in `tickets/ticket-types-manager.tsx`'s tier reordering), not drag-and-drop
- * to avoid a new drag-and-drop dependency and match the rest of the organizer
- * UI.
+ * — the issue's own sketch says "reorder (drag)" but up/down buttons satisfy
+ * the acceptance criterion ("reordering persists ... without a deploy")
+ * without adding a new dependency, and match how the rest of the organizer
+ * UI already does this.
  *
  * Nesting is decided only at creation time (a new link can be created
  * top-level or under an existing top-level item) — an existing row's parent
@@ -64,7 +66,7 @@ export interface NavItemEditorProps {
   allowGroups?: boolean;
   initialRows: NavItemRow[];
   /**
-   *  guardrail: "never let an editor orphan Register" — a non-blocking
+   * #832 guardrail: "never let an editor orphan Register" — a non-blocking
    * warning (never a hard block; an organizer may legitimately want
    * Register hidden, e.g. a sold-out event pointing elsewhere) shown when
    * no visible row resolves to the event's Register page. Event-scope only.
@@ -106,7 +108,7 @@ export function NavItemEditor({
 }: NavItemEditorProps) {
   const router = useRouter();
   // Not local state: every mutation goes through a server action and then
-  // `router.refresh`, which re-renders this component with fresh
+  // `router.refresh()`, which re-renders this component with fresh
   // `initialRows` from the server. Copying it into `useState` once would
   // freeze the list at first mount and silently stop reflecting later
   // prop updates.
@@ -125,9 +127,12 @@ export function NavItemEditor({
   // group") is offered as a nesting target — NOT an ordinary top-level
   // link. Offering a plain link would let an organizer nest a child under
   // it and silently convert it into a group (its own href stops being
-  // clickable, per `buildNavTree`'s "ignore a parent's href once it has
+  // clickable, per `buildNavTree()`'s "ignore a parent's href once it has
   // children" rule) with no warning that just happened. Restricting to
-  // real groups also means a group can receive any number of children.
+  // real groups also means a group can receive any number of children —
+  // an earlier version of this filter accidentally excluded any group that
+  // already had one, capping every group at exactly one child (#832 PR
+  // #990 round 1 finding).
   const nestableParents = tops.filter((t) => t.href === '#');
 
   // No rows means the public renderer is using its built-in defaults, which
@@ -151,7 +156,7 @@ export function NavItemEditor({
   }
 
   /**
-   *  when the editor is showing code-derived defaults (zero DB rows),
+   * #1223: when the editor is showing code-derived defaults (zero DB rows),
    * any first write must persist the full visible working set so the public
    * override never becomes a single-item list.
    */

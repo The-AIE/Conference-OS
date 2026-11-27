@@ -5,7 +5,7 @@
  */
 
 /**
- *  footer link-column editor. Columns are top-level NavItem
+ * #1232 / #2282: footer link-column editor. Columns are top-level NavItem
  * groups (href `#`); links nest under them — the same parent/child shape
  * the header editor uses for dropdown groups. Drag-and-drop reorders both
  * columns and links-within-a-column via `@dnd-kit/core` (already a project
@@ -17,7 +17,7 @@
  * Empty DB state is seeded by the page with synthetic `seed:…` ids
  * (Default badge). The first mutation materializes the full working set
  * so a single edit cannot flip the public null→rows contract to a
- * one-item override ( pattern).
+ * one-item override (#1223 pattern).
  */
 
 import {
@@ -63,7 +63,7 @@ import {
 } from '@/lib/nav-items';
 
 export interface EventFooterEditorProps {
-  /** SITE = the site-wide footer. EVENT = one event's columns. */
+  /** SITE = the site-wide footer (#2282). EVENT = one event's columns. */
   scope?: 'SITE' | 'EVENT';
   /** Required when scope is EVENT. */
   eventId?: string;

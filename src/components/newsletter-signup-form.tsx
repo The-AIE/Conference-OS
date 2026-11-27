@@ -9,9 +9,9 @@
  * posts to /api/subscribe.
  *
  * Optional eventSlug scopes the capture to an event and lets the API push
- * to that event's Beehiiv publication when configured.
+ * to that event's Beehiiv publication when configured (#720).
  *
- *  adopts the shared public form error contract (aria-invalid,
+ * #841: adopts the shared public form error contract (aria-invalid,
  * describedby, role=alert, double-submit guard, error classification).
  */
 
@@ -65,7 +65,7 @@ export function NewsletterSignupForm({
     if (!trimmed) {
       setEmailInvalid(true);
       setErrorMessage('Email is required.');
-      // Focus the invalid field ( focus management).
+      // Focus the invalid field (#841 focus management).
       if (typeof document !== 'undefined') {
         document.getElementById(`${idPrefix}-email`)?.focus();
       }

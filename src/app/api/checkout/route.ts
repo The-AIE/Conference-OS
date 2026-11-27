@@ -115,7 +115,7 @@ export async function GET(request: NextRequest) {
       return fail('ERR_REG_001', 'Registration does not match this event.');
     }
 
-    //  demoMode events must never open a Stripe Checkout Session.
+    // #1457: demoMode events must never open a Stripe Checkout Session.
     // Read the persisted Event.demoMode flag (already loaded with the
     // registration), not a client-supplied parameter. Already-confirmed
     // registrations still land on the confirmation page; pending demo
@@ -137,7 +137,7 @@ export async function GET(request: NextRequest) {
       );
     }
 
-    //  refuse native Stripe checkout when third-party ticketing is on.
+    // #784: refuse native Stripe checkout when third-party ticketing is on.
     if (hasExternalTicketConfigured(registration.event.externalTicketUrl)) {
       const external = readExternalTicketUrl(registration.event.externalTicketUrl);
       if (external) {
@@ -202,7 +202,7 @@ export async function GET(request: NextRequest) {
     }
 
     // Calculate final price with discount. Shared rounding authority so this
-    // charged `unit_amount` matches the quote and the receipt exactly.
+    // charged `unit_amount` matches the quote and the receipt exactly (#1329).
     const finalPrice = applyDiscountCents(
       registration.ticketType.price,
       registration.discountCode

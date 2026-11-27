@@ -4,7 +4,7 @@
  */
 
 /**
- * The one parent bar. Slots are the tenant fields documented in
+ * The one parent bar (#1983). Slots are the tenant fields documented in
  * `parent-site-chrome.ts`: URL, name, logo, and the rows passed in as
  * `desktopEntries`. There is no second bar and no compile-time menu.
  */

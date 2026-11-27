@@ -10,7 +10,7 @@
  * is organizer content shared by every registered attendee of an event, so
  * this runs as a daily scan: for every non-cancelled/completed event with
  * travel content, find hotel blocks whose deadline is exactly
- * `resolveHotelReminderDaysBefore` days away today, then email every
+ * `resolveHotelReminderDaysBefore()` days away today, then email every
  * non-cancelled registration that is opted into `event_updates` email
  * (`canSend`, the same gate session/project-task reminders use).
  *
@@ -115,7 +115,7 @@ export type HotelReminderNotifyResult = {
  * an Inngest retry. Anything NOT in this set (a provider failure, in
  * practice) is treated as transient by `runHotelDeadlineReminderScan`,
  * which throws after the scan so the whole cron run retries rather than
- * silently losing the reminder (
+ * silently losing the reminder (#9 round 2 review, blocking finding 3 —
  * eligibility matches exactly one calendar day, so a swallowed transient
  * failure could never be recovered tomorrow).
  */
@@ -157,7 +157,7 @@ export async function sendHotelDeadlineReminderEmail(
     return { sent: false, reason: 'no_email' };
   }
 
-  // the scan's registration query
+  // #9 round 2 review, blocking finding 2: the scan's registration query
   // runs once per page, but sends happen sequentially afterward — a
   // registration cancelled between that read and this send would otherwise
   // still get emailed. Re-check fresh, immediately before sending, the same
@@ -260,18 +260,23 @@ export async function runHotelDeadlineReminderScan(
      * Delay between consecutive send attempts. Resend's default limit is 10
      * requests/second (team-wide), so without a floor here a big
      * due-hotel fan-out (sent sequentially) can burst well past that on
-     * its own and start getting 429s. Defaults to 0 (no delay) when the
-     * caller injects its own deps —
+     * its own and start getting 429s (#9 round 2 review, blocking finding
+     * 3). Defaults to 0 (no delay) when the caller injects its own deps —
      * tests intentionally opt out of the wait.
      *
-     * Known limit: Resend's documented 10 req/s cap is team-wide and shared
-     * with every other Resend caller in the
+     * Known limit (#9 round 3 review, non-blocking note — the 5 req/s
+     * figure in an earlier version of this comment and in the linked
+     * issue was stale; corrected here to Resend's documented 10 req/s):
+     * that cap is team-wide, shared with every other Resend caller in the
      * app (session-reminders, morning-brief, attendee messages, etc.),
      * none of which coordinate a rate limit with each other today. This
      * throttle only bounds THIS function's own loop, so concurrent sends
      * elsewhere in the app can still collectively exceed the team limit.
-     * A complete fix needs one shared, cross-function limiter in front of
-     * every Resend caller.
+     * A real fix needs one shared, cross-function limiter in front of
+     * every Resend caller — a distinct, pre-existing infrastructure gap
+     * this feature inherits rather than introduces. Tracked as a
+     * follow-up rather than solved inline here (out of proportion for a
+     * Tier A minimal-scope feature): The-AIE/conference-os#1607.
      */
     throttleMs?: number;
   } = {

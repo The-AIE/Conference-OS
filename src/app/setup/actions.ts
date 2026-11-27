@@ -96,7 +96,7 @@ async function checkClerkAdminExists(
 
 /**
  * True when first-run setup is complete: either the DB claim marker exists
- * through the atomic DB claim marker or a Clerk user already has role admin.
+ * (#506 atomic gate) or a Clerk user already has role admin (legacy / UI).
  * Internal callers (the setup gate itself) use this. The exported action
  * below is the public server action and must not call itself.
  */
@@ -134,11 +134,11 @@ export async function hasAcceptedCurrentEula(): Promise<boolean> {
 
 /**
  * First-run install readiness: security posture half of the install doctor
- * Services reachability remains `npm run bootstrap`; this is
+ * (issue #667). Services reachability remains `npm run bootstrap`; this is
  * the graded hardening report rendered in the setup wizard (same panel as
  * readiness — not a second competing UI).
  *
- * Report-only (no auto-fix). Fail-closed auth:
+ * Report-only (no auto-fix). Fail-closed auth (PR #737):
  * - Signed-in caller while first-run setup is open (no admin yet), or
  * - Existing organizer admin via requireAuthorized("organizer:admin").
  * Never returns a partial report to unauthorized callers.
@@ -165,7 +165,7 @@ export async function getSetupHardeningReport(): Promise<HardeningReport> {
  * First-run path mirrors claimAdminRole (signed in + no admin yet). Once an
  * admin exists, only organizer admins may proceed (same spine as
  * /organizer/admin/hardening). Originally written for
- * getSetupHardeningReport; reused by the org-identity,
+ * getSetupHardeningReport (issue #667); reused by the org-identity,
  * event-quick-create, and feature-flag steps added for #28 so all of them
  * share one auth decision instead of five slightly-different copies.
  */
@@ -445,7 +445,7 @@ export async function saveFirstRunFeatureFlags(
  * admin). Blocks completion until the current EULA is accepted or already
  * recorded for EULA_VERSION.
  *
- * Atomicity: the AdminClaim unique row is the compare-and-set. Only the
+ * Atomicity (#506): the AdminClaim unique row is the compare-and-set. Only the
  * winner of that insert may write Clerk admin metadata. Concurrent losers
  * receive a clear error without ever becoming admin.
  */
@@ -492,7 +492,7 @@ export async function claimAdminRole(
     };
   }
 
-  // Defense-in-depth for older installs that already have a Clerk admin
+  // Defense-in-depth for pre-#506 installs that already have a Clerk admin
   // but no AdminClaim row. If we just inserted the marker, release it so a
   // future legitimate re-claim path stays consistent after ops cleanup.
   const otherClerkAdmin = await checkClerkAdminExists(userId);

@@ -4,7 +4,7 @@
  */
 
 /**
- * POST /api/booth/leads — token-authenticated booth lead capture ( F-39).
+ * POST /api/booth/leads — token-authenticated booth lead capture (#1249 F-39).
  *
  * Auth: Bearer raw token (or X-Booth-Staff-Token) + X-Device-Fingerprint.
  * Rate limit: per token id (not IP — conference NAT), 30/min.
@@ -119,7 +119,7 @@ export async function POST(request: NextRequest) {
     if (parsed instanceof Response) return parsed;
     const record = parsed;
 
-    // Reject ciphertext-shaped contact fields at the HTTP
+    // Finding 1: reject ciphertext-shaped contact fields at the HTTP
     // boundary so they never reach seal/open (defense in depth).
     if (
       isUntrustedCiphertextInput(record.firstName) ||

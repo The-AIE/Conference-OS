@@ -62,7 +62,7 @@ const BOT_CHECK_FAILED_MESSAGE =
   "We couldn't verify this request. Please try again in a moment.";
 
 /**
- * BugReport.id is Prisma `@default(cuid)` (cuid v1: `c` + base36 timestamp +
+ * BugReport.id is Prisma `@default(cuid())` (cuid v1: `c` + base36 timestamp +
  * counter + pid/host fingerprint + random). Mint the same shape in-process for
  * a honeypot hit so the JSON id matches a real row without a database write.
  * The counter is local to this module; it does not share Prisma's counter.
@@ -159,7 +159,7 @@ function publicPageContext(
 /**
  * POST /api/public/bug-reports
  *
- * Signed-out bug / feedback reports. Writes the same BugReport row
+ * Signed-out bug / feedback reports (#2341). Writes the same BugReport row
  * the organizer triage inbox already reads. GitHub publication stays a
  * manual triage step; this route never imports or calls the mirror.
  *
@@ -172,7 +172,7 @@ function publicPageContext(
  *   before the rate limiter, so the shared "unknown" bucket never accumulates
  * - assertNotBot({ failClosedOnError: true }) before any DB write, including
  *   a honeypot hit, so the bot check is not a tell. reason "bot" is 403.
- *   reason "classifier_error" is 503 through unavailable, same JSON shape
+ *   reason "classifier_error" is 503 through unavailable(), same JSON shape
  *   as a missing IP. Both write nothing.
  * - hard caps on title, description, name, and email
  * - present non-string type, severity, pageUrl, reporterName, or

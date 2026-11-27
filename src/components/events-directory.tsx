@@ -7,7 +7,7 @@
  * The multi-event directory: upcoming conferences, community meetups, and the
  * archive of what came before.
  *
- * Extracted from the old /events page  so the root page can lead with it
+ * Extracted from the old /events page (#657) so the root page can lead with it
  * without a second implementation drifting out of sync. /events now redirects
  * here. Renders sections only — the surrounding page owns the heading and
  * chrome, because the root page and a standalone listing want different framing.
@@ -48,7 +48,7 @@ export async function EventsDirectory({ mode = 'all' }: { mode?: 'all' | 'upcomi
     include: {
       venue: true,
       _count: { select: { registrations: true, sessions: true, tracks: true } },
-      //  existence check for public session recordings (recap surface).
+      // #915: existence check for public session recordings (recap surface).
       sessions: {
         where: {
           isPublished: true,
@@ -56,7 +56,7 @@ export async function EventsDirectory({ mode = 'all' }: { mode?: 'all' | 'upcomi
             { recordingUrl: { not: null } },
             { virtualSession: { is: { recordingUrl: { not: null } } } },
             // Recording-backed events are keyed on the YouTube id alone, so a
-            // session with only an id must still reach recordingYoutubeId.
+            // session with only an id must still reach recordingYoutubeId().
             { virtualSession: { is: { youtubeVideoId: { not: null } } } },
           ],
         },
@@ -76,7 +76,7 @@ export async function EventsDirectory({ mode = 'all' }: { mode?: 'all' | 'upcomi
   const meetupEvents = mode === 'past' ? [] : await fetchDisplayMeetupEvents();
   // endDate, not startDate: an in-progress multi-day conference is the single
   // most important thing on the site home — it must stay in Upcoming until it
-  // actually ends, not slide into the archive on day one.
+  // actually ends, not slide into the archive on day one (PR #830 review).
   const upcoming = events
     .filter((e) => e.status === 'PUBLISHED' && e.endDate >= now)
     .sort((a, b) => a.startDate.getTime() - b.startDate.getTime());
@@ -109,7 +109,7 @@ export async function EventsDirectory({ mode = 'all' }: { mode?: 'all' | 'upcomi
         });
     const isPreplatformImport =
       event._count.sessions === 0 && event._count.registrations === 0 && !!event.websiteUrl && !isUpcoming;
-    //  past cards with real recording URLs deep-link to /recap.
+    // #915: past cards with real recording URLs deep-link to /recap.
     const hasReplays =
       !recordingId &&
       !showRegisterCta &&
@@ -145,7 +145,7 @@ export async function EventsDirectory({ mode = 'all' }: { mode?: 'all' | 'upcomi
     const presenter = recordingId ? event.sessions[0]?.speakerName?.trim() || null : null;
 
     // A full event navigation loads the matching public-layout brand seed.
-    //  no aria-label. `${primaryCta}: ${event.name}` hid the chip, date,
+    // #2037: no aria-label. `${primaryCta}: ${event.name}` hid the chip, date,
     // location, and CTA from the accessible name (WCAG 2.5.3). Name comes from
     // the wrapping Link's visible contents; href / target / rel stay as below.
     return (
@@ -160,7 +160,7 @@ export async function EventsDirectory({ mode = 'all' }: { mode?: 'all' | 'upcomi
             <img
               src={featureImageUrl}
               alt=""
-              //  cards sit below the hero; eager loads cost ~1.2 MB on first paint.
+              // #2292: cards sit below the hero; eager loads cost ~1.2 MB on first paint.
               loading="lazy"
               decoding="async"
               className="h-full w-full object-cover transition-transform duration-500 group-hover:scale-[1.03] motion-reduce:transform-none motion-reduce:transition-none"
@@ -251,7 +251,7 @@ export async function EventsDirectory({ mode = 'all' }: { mode?: 'all' | 'upcomi
     <>
         {/* No heading of its own: the hosting page already titles this block
             ("Upcoming Events" on the site home). A second "Upcoming" h2 here
-            read twice in a row to screen readers ( review). Meetups
+            read twice in a row to screen readers (PR #830 review). Meetups
             and Archive keep theirs — the page doesn't title those. */}
         {mode !== 'past' && <section aria-label="Upcoming events">
           {mode === 'all' && <nav aria-label="Event listings" className="mb-6 flex flex-wrap gap-6 text-sm font-medium">
@@ -321,7 +321,7 @@ export async function EventsDirectory({ mode = 'all' }: { mode?: 'all' | 'upcomi
 
         {mode !== 'upcoming' && (past.length > 0 || mode === 'past') && (
           /* id="past" so links that used to reach the archive at
-             /events?filter=past have a target now that /events 308s to. */
+             /events?filter=past have a target now that /events 308s to / (#657). */
           <section id="past" aria-label="Past events" className={mode === 'all' ? 'mt-16' : undefined}>
             {mode === 'all' && <div className="mb-6 flex items-center gap-2">
               <Archive className="h-5 w-5 text-gray-500" />

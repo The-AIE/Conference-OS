@@ -45,7 +45,7 @@ export async function GET(request: NextRequest) {
     });
   }
 
-  // Developer OpenAPI 3.1 document  — from live route inventory.
+  // Developer OpenAPI 3.1 document (issue #724) — from live route inventory.
   if (manifest === 'openapi') {
     return NextResponse.json(buildOpenApiDocument(), {
       headers: {

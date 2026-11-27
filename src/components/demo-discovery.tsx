@@ -174,7 +174,7 @@ export function DemoDiscovery({ events }: DemoDiscoveryProps) {
 }
 
 /**
- * Shared explicit demo-preview cookie opt-in (#387).
+ * Shared explicit demo-preview cookie opt-in (#387 / #1068).
  *
  * UI-only `cos-demo-session` — never auth, never auto-activates on mere
  * `Event.demoMode`. All discovery + deep-link surfaces must call this (or
@@ -187,7 +187,7 @@ function setDemoPreviewSessionCookie(eventSlug: string): void {
 
 /**
  * Cookie opt-in + hard navigate for deep-link interstitial destinations
- *. Path must pass open-redirect defense (`isSafeDemoPreviewNextPath`);
+ * (#1068). Path must pass open-redirect defense (`isSafeDemoPreviewNextPath`);
  * unsafe paths fall back to the event's organizer root.
  */
 function activateDemoPreviewSession(
@@ -204,7 +204,7 @@ function activateDemoPreviewSession(
 }
 
 /**
- * Click-through control for the public `/demo-preview` interstitial.
+ * Click-through control for the public `/demo-preview` interstitial (#1068).
  * Lives here so deep links reuse the same opt-in entry point as discovery
  * rather than forking cookie-set + navigate logic.
  */
@@ -459,8 +459,8 @@ export function DemoRoleSelector({
 
 /**
  * Compact sitewide Demo Mode indicator. Server call sites pass `active` from
- * `readDemoSessionCookies`, which requires BOTH the UI-only demo session
- * cookie AND Event.demoMode still enabled for the session scope.
+ * `readDemoSessionCookies()`, which requires BOTH the UI-only demo session
+ * cookie AND Event.demoMode still enabled for the session scope (#1210).
  * A stale cookie against a non-demo install must render nothing.
  *
  * Exit clears the cookies. Does not grant access; auth stays on
@@ -482,7 +482,7 @@ export function SitewideDemoIndicator({
 }: {
   /**
    * Server-resolved demo-preview session (cookie AND demoMode). Prefer always
-   * passing this from layouts that call `readDemoSessionCookies`. When
+   * passing this from layouts that call `readDemoSessionCookies()`. When
    * omitted, falls back to document.cookie only — that path cannot see
    * Event.demoMode and should not be used for production layouts.
    */

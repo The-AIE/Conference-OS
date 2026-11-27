@@ -45,7 +45,7 @@ export interface SpeakerCardProps {
   appearances?: number;
   years?: number[];
   /**
-   *  Orbit = dense flip card; Broadside = large editorial portrait
+   * #661: Orbit = dense flip card; Broadside = large editorial portrait
    * with bio-style talk list (no flip, minimal motion).
    */
   visualTemplate?: 'orbit' | 'broadside';
@@ -182,7 +182,7 @@ export function SpeakerCard({
           transform: flipped ? "rotateY(180deg)" : "rotateY(0deg)",
         }}
       >
-        {/* Front — painted portrait bleeds the card; name → profile; primary talk title → session  */}
+        {/* Front — painted portrait bleeds the card; name → profile; primary talk title → session (#833) */}
         <div
           className="absolute inset-0 overflow-hidden"
           style={{ backfaceVisibility: "hidden" }}

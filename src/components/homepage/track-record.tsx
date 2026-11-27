@@ -72,7 +72,7 @@ export function resolveHostedHistory(
 }
 
 /**
- * TRACK_RECORD section data: Meetup events this deployment hosted,
+ * TRACK_RECORD section data (#1983): Meetup events this deployment hosted,
  * bucketed into the last 52 weeks with the conference weeks, plus what's next.
  * An empty reviewed history, or an empty table, yields no data, so the
  * section draws nothing. The hosted class is the deployment's configured
@@ -207,7 +207,7 @@ function TrackRecordSection({ config, data }: { config: TrackRecordConfig; data:
   );
 }
 
-/** TRACK_RECORD renderer. Without loaded data it draws nothing. */
+/** TRACK_RECORD renderer (#1983). Without loaded data it draws nothing. */
 export function renderTrackRecord(ctx: HomeRenderContext, config: Record<string, unknown>): ReactNode {
   let data: unknown;
   try {

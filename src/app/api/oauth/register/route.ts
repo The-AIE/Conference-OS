@@ -24,7 +24,7 @@ const registerBodySchema = z.preprocess(
 );
 
 /**
- * RFC 7591 Dynamic Client Registration for MCP OAuth.
+ * RFC 7591 Dynamic Client Registration for MCP OAuth (#1190).
  * Issues a public client_id (no secret); PKCE is required at authorize time.
  */
 export async function POST(req: NextRequest) {

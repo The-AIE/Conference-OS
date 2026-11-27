@@ -4,7 +4,7 @@
  */
 
 /**
- * Support desk workflows  — Inngest functions.
+ * Support desk workflows (#879) — Inngest functions.
  *
  * | Function                    | Trigger                         | Idempotency                         | Failure mode                          |
  * |-----------------------------|---------------------------------|-------------------------------------|---------------------------------------|

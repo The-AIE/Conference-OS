@@ -19,7 +19,7 @@ export type ReportProblemPrefill = {
 // 'unconfirmed' is the route's deliberate silent-degrade 204 response (e.g.
 // DB unreachable) — the widget never throws a second error on top of the
 // one being reported, but it must not claim persistence it can't confirm.
-// The toast text alone
+// Round 2 of the #984 fix-forward review caught that the toast text alone
 // distinguished 201 vs 204 while the persistent rendered state after
 // submit did not (both used 'sent').
 type SubmitState = 'idle' | 'submitting' | 'sent' | 'unconfirmed' | 'error';
@@ -30,7 +30,8 @@ type SubmitState = 'idle' | 'submitting' | 'sent' | 'unconfirmed' | 'error';
  * `/api/public/report-problem`, which persists a `BugReport` row (the same
  * model + `/organizer/bug-reports` triage view #291 already shipped) — no
  * dedicated table. (An earlier draft of this component persisted a
- * `DomainEvent` instead, but the route now persists `BugReport` directly.)
+ * `DomainEvent` instead; that was discarded before merge — this comment was
+ * stale, corrected in the #982 retroactive-review fix-forward.)
  *
  * Route + a coarse event slug are auto-captured from the current location;
  * the caller supplies `errorCode`/`source` when reporting from a boundary.

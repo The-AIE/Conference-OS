@@ -5,7 +5,7 @@
  */
 
 /**
- * The track record ribbon: the last 52 weeks, one cell each, and the
+ * The track record ribbon (#1983): the last 52 weeks, one cell each, and the
  * home page's one narrative motion moment. The first time it comes into view
  * the week slots assemble, the conference week lands, and the weeks with a
  * Meetup event light up; then it stays. The server markup is the final state,
