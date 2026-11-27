@@ -147,6 +147,7 @@ describe('flagStaleProcessingDataSubjectRequests', () => {
         where: { id: 'dsr_stale', status: 'PROCESSING', updatedAt: stale.updatedAt },
         data: expect.objectContaining({
           status: 'FAILED',
+          activeErasureKey: null,
           completedAt: NOW,
         }),
       })

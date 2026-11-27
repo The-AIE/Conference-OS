@@ -224,6 +224,7 @@ const SPLIT_MODULES = [
   'inventory.ts',
   'phone-lookup.ts',
   'redact.ts',
+  'requests.ts',
   'subject.ts',
   'volunteers.ts',
 ] as const;
@@ -238,10 +239,11 @@ const ALLOWED_SIBLINGS: Record<(typeof SPLIT_MODULES)[number], ReadonlySet<strin
   'coverage-models.ts': new Set(['inventory.ts']),
   'coverage.ts': new Set(['alias.ts', 'coverage-models.ts', 'email-lookup.ts', 'inventory.ts', 'phone-lookup.ts', 'redact.ts']),
   'redact.ts': new Set(['alias.ts', 'coverage-models.ts', 'subject.ts', 'phone-lookup.ts']),
-  'erase.ts': new Set(['alias.ts', 'coverage.ts', 'erasure-data.ts', 'phone-lookup.ts', 'redact.ts', 'subject.ts', 'volunteers.ts']),
+  'erase.ts': new Set(['alias.ts', 'coverage.ts', 'erasure-data.ts', 'phone-lookup.ts', 'redact.ts', 'requests.ts', 'subject.ts', 'volunteers.ts']),
   'export.ts': new Set(['alias.ts', 'coverage.ts', 'email-lookup.ts', 'phone-lookup.ts', 'redact.ts', 'subject.ts', 'volunteers.ts']),
   'index.ts': new Set(['subject.ts', 'volunteers.ts', 'export.ts', 'erase.ts']),
   'inventory.ts': new Set(),
+  'requests.ts': new Set(['alias.ts', 'subject.ts']),
   'subject.ts': new Set(['alias.ts', 'email-lookup.ts', 'phone-lookup.ts']),
   // Pending checks share payload builders; phone discovery remains outside transactions.
   'volunteers.ts': new Set(['email-lookup.ts', 'erasure-data.ts', 'phone-lookup.ts', 'subject.ts']),

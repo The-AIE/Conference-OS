@@ -9,6 +9,7 @@ import {
   subjectCoverageContext,
   writeHarvestedCoverage,
 } from './coverage';
+import { createErasureRequest } from './requests';
 import { PRIMARY_ERASURE_DATA as payload } from './erasure-data';
 import { phoneValueMatches } from './phone-lookup';
 import { emailValueMatches } from './redact';
@@ -71,16 +72,7 @@ export async function eraseDataSubject(
 
   const anonymizedEmail = anonymizeEmail(subjectEmail);
   const ledgerKey = subjectLedgerKey(subjectEmail);
-  const request = await db.dataSubjectRequest.create({
-    data: {
-      type: 'ERASURE',
-      subjectEmail: ledgerKey,
-      status: 'PROCESSING',
-      requestedByClerkId: input.requestedByClerkId,
-      eventId: input.eventId ?? null,
-      notes: 'Erasure in progress',
-    },
-  });
+  const request = await createErasureRequest(db, { ...input, subjectEmail });
   try {
     // Discovery stays outside the write transaction. Ledger rewrites commit
     // with each subject write pass. A throw rolls back that pass; failed
@@ -391,6 +383,7 @@ export async function eraseDataSubject(
       where: { id: request.id },
       data: {
         status: 'FAILED',
+        activeErasureKey: null,
         notes: err instanceof Error ? err.message : 'Erasure failed',
         completedAt: new Date(),
       },

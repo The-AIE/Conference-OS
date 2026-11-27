@@ -1775,7 +1775,6 @@ const ADDED_SELECTORS = [
   ['volunteerSignup', 'phone', 'phone'], ['volunteerSignup', 'clerkUserId', 'clerk'],
   ['cfpReviewer', 'clerkUserId', 'clerk'],
   ['speakerApplicant', 'clerkUserId', 'clerk'],
-  ['sponsor', 'clerkUserId', 'clerk'], ['sponsor', 'contactPhone', 'phone'],
   ['vendor', 'contactPhone', 'phone'], ['crmContact', 'phone', 'phone'],
   ['bugReport', 'reporterClerkId', 'clerk'], ['pushSubscription', 'clerkUserId', 'clerk'],
   ['eventMember', 'userId', 'clerk'], ['ceProgramRole', 'clerkUserId', 'clerk'],
@@ -1787,13 +1786,17 @@ describe.each(ADDED_SELECTORS)('owned selector %s.%s (%s)', (delegate, field, ki
     const own = { ...fill(spec, 'grace'), id: 'own', [field]: kind === 'phone' ? '+1 (555) 1212' : ANCHOR.clerk };
     const other = { ...fill(spec, 'grace'), id: 'other', [field]: kind === 'phone' ? '+15559999' : 'another_user' };
     const fixture = dbFor({ [delegate]: [own, other] });
-    fixture.db.$queryRaw = async (query: { sql: string; values: string[][] }) => {
+    fixture.db.$queryRaw = async (query: { sql: string; values: Array<string | string[]> }) => {
       const table = /FROM "([^"]+)"/.exec(query.sql)?.[1];
       const column = /(?:lower|regexp_replace)\("([^"]+)"/.exec(query.sql)?.[1];
       const model = COVERAGE_MODELS.find((item) => item.model === table);
       const values = query.values[0] ?? [];
       return (fixture.tables.get(model?.delegate ?? '') ?? []).filter((row) => {
         const value = String(row[column ?? ''] ?? '');
+        if (typeof values === 'string') {
+          const upper = query.values[1];
+          return typeof upper === 'string' && value.toLowerCase() >= values && value.toLowerCase() < upper;
+        }
         return values.includes(query.sql.includes('regexp_replace') ? value.replace(/[^0-9]/g, '') : value.toLowerCase());
       }).map((row) => ({ id: row.id }));
     };
@@ -1812,6 +1815,8 @@ describe.each(ADDED_SELECTORS)('owned selector %s.%s (%s)', (delegate, field, ki
     expect(own[field]).toBeNull();
     for (const email of spec.email ?? []) expect(isAnonymizedEmail(String(own[email]))).toBe(true);
     expect(tables.get(delegate)!.find((row) => row.id === 'other')).toEqual(other);
+    const rerun = await harvestSubjectCoverage(db, CTX);
+    expect(rerun.idsByDelegate[delegate]).toContain('own');
     expect(await eraseSubjectCoverage(db, CTX)).toBe(0);
   });
 });
@@ -1854,4 +1859,35 @@ it('preserves the existing request phone threshold before comparing normalized c
   expect(phoneValueMatches('1234', ['+1234'])).toBe(true);
   expect(phoneValueMatches('1234', ['1234'])).toBe(false);
   expect(phoneValueMatches('+12345', ['+1234'])).toBe(false);
+});
+
+
+it.each([
+  ['bound account', CTX],
+  ['contact email', { ...CTX, subjectEmail: GRACE, clerkIds: [], phones: [] }],
+  ['contact phone', { ...CTX, subjectEmail: 'other-address@example.com', clerkIds: [], phones: ['+15559999'] }],
+])('excludes a Sponsor company for its %s when the bound account and contact differ', async (_label, context) => {
+  const sponsor = { id: 'company', clerkUserId: ANCHOR.clerk, companyName: 'Engines',
+    contactName: 'Grace Hopper', contactEmail: GRACE, contactPhone: '+15559999',
+    linkedinUrl: 'https://example.com/grace', xHandle: 'grace' };
+  const { db, tables } = dbFor({ sponsor: [sponsor] });
+  attachLinked(db, tables, 'sponsor', [sponsor]);
+  expect((await exportSubjectCoverage(db, context)).Sponsor).toBeUndefined();
+  await eraseSubjectCoverage(db, context);
+  expect(tables.get('sponsor')).toEqual([sponsor]);
+});
+
+
+it('does not renew the watchdog deadline when claiming a plaintext PROCESSING ledger row', async () => {
+  const original = { id: 'stalled', subjectEmail: ADA, status: 'PROCESSING', type: 'ERASURE', updatedAt: new Date('2026-01-01') };
+  let stored = { ...original };
+  const db = { dataSubjectRequest: {
+    findMany: async () => [{ ...stored }],
+    update: async ({ data }: { data: { subjectEmail: string } }) => {
+      stored = { ...stored, ...data, updatedAt: new Date() };
+      return stored;
+    },
+  } };
+  await claimSubjectLedger(db, ADA);
+  expect(stored.updatedAt).toEqual(original.updatedAt);
 });

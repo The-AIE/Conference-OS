@@ -268,6 +268,8 @@ export async function rewriteDiscoveredLedger(
     assertLedgerRow(row);
     if (!allowed.has(row.id)) continue;
     kept.push(row);
+    // A privacy housekeeping write must not reset the watchdog's progress clock.
+    if (row.status === 'PROCESSING') continue;
     if (normalizeSubjectEmail(row.subjectEmail) === plain && !isLedgerKey(row.subjectEmail)) {
       if (typeof update !== 'function') {
         throw new Error(

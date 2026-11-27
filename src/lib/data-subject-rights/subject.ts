@@ -428,7 +428,7 @@ export async function completeVerifiedErasure(db: DataSubjectTransactionalDb, re
   await runErasureTransaction(db, async (tx) => {
     await tx.dataSubjectRequest.update({
       where: { id: requestId },
-      data: { status: 'COMPLETED', completedAt: new Date(), notes },
+      data: { status: 'COMPLETED', activeErasureKey: null, completedAt: new Date(), notes },
     });
     await tx.auditLog.create({
       data: {

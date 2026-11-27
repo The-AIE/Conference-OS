@@ -1078,6 +1078,8 @@ function createMockDb(seed: {
     },
     _beforeCommit: undefined as ((tables: TableBag, coverage: Map<string, Row[]>) => void) | undefined,
     _lastTx: txAgg as Record<string, unknown>,
+    _lastClient: undefined as DataSubjectDb | undefined,
+    _onTx: undefined as ((tx: DataSubjectDb) => void) | undefined,
     _throwNext(
       key: string,
       error: Error,
@@ -1271,6 +1273,8 @@ function createMockDb(seed: {
             }),
           };
         }
+        db._lastClient = tx as unknown as DataSubjectDb;
+        db._onTx?.(db._lastClient);
         const result = await fn(tx);
         db._beforeCommit?.(t, tCoverage);
         db._beforeCommit = undefined;
@@ -1358,6 +1362,8 @@ function createMockDb(seed: {
       };
       _beforeCommit?: (tables: TableBag, coverage: Map<string, Row[]>) => void;
       _lastTx: Record<string, Record<string, TxSpy>> | null;
+      _lastClient?: DataSubjectDb;
+      _onTx?: (tx: DataSubjectDb) => void;
       _throwNext: (
         key: string,
         error: Error,
@@ -1708,7 +1714,7 @@ describe('exportDataSubject', () => {
     ];
     const db = createMockDb({ cfps: ownCfps });
     // Model a reassignment between the indexed lookup and reading the CFP row.
-    vi.mocked(db.cfpSubmission.findMany).mockResolvedValueOnce([
+    db._onTx = (tx) => vi.mocked(tx.cfpSubmission.findMany).mockResolvedValueOnce([
       ...ownCfps,
       { id: 'cfp_moved', email: 'grace@example.com', clerkUserId: 'user_other' },
     ] as never);
@@ -1720,7 +1726,7 @@ describe('exportDataSubject', () => {
       expect(result.json).not.toContain('grace@example.com');
       // No current model consumes the CFP anchor. Guard the real coverage
       // boundary so future dependent models cannot inherit a stale owner id.
-      expect(exportCoverage).toHaveBeenCalledWith(db, expect.objectContaining({
+      expect(exportCoverage).toHaveBeenCalledWith(db._lastClient, expect.objectContaining({
         cfpIds: ['cfp_email', 'cfp_clerk'],
       }));
     } finally {
@@ -2888,7 +2894,7 @@ describe('volunteer data-subject coverage', () => {
     expect(result.json).not.toContain('Grace Hopper');
     expect(result.json).not.toContain('Grace acceptance snapshot');
     const query = JSON.stringify(
-      (db.volunteerProfile.findMany as unknown as { mock: { calls: unknown[][] } })
+      (db._lastClient!.volunteerProfile.findMany as unknown as { mock: { calls: unknown[][] } })
         .mock.calls[0]?.[0]
     );
     expect(query).toContain('emailNormalized');
@@ -3497,7 +3503,7 @@ describe('volunteer data-subject coverage', () => {
       (exported.bundle.volunteerProfiles as Array<{ id: string }>).map((row) => row.id)
     ).toEqual(['vp_derived']);
     const query = JSON.stringify(
-      (db.volunteerProfile.findMany as unknown as { mock: { calls: unknown[][] } }).mock
+      (db._lastClient!.volunteerProfile.findMany as unknown as { mock: { calls: unknown[][] } }).mock
         .calls[0]?.[0]
     );
     expect(query).not.toContain(anonymizeEmail(derived));
@@ -5219,7 +5225,7 @@ describe('round 20 phone-owned volunteer profiles', () => {
   }
   it('exports the profile identified only by normalized request phone', async () => {
     const { db } = fixture();
-    const result = await exportDataSubject(db as unknown as DataSubjectDb, input);
+    const result = await exportDataSubject(db as unknown as DataSubjectTransactionalDb, input);
     expect((result.bundle.volunteerProfiles as Array<{ id: string }>).map((row) => row.id)).toEqual(['vp_subject']);
   });
   it('erases the phone-only profile while preserving a different phone', async () => {
@@ -5360,4 +5366,27 @@ it('records verified completion without claiming a watchdog failure happened', a
     action: 'data_subject.erasure_verified', entityId: db._state.requests[0].id,
   }));
   expect(db._state.audits.some((row) => row.action === 'data_subject.watchdog_superseded')).toBe(false);
+});
+
+
+it('reports a speaker-communication-only export as populated', async () => {
+  const db = createMockDb({ comms: [{ id: 'comm_only', recipientEmail: 'ada@example.com', subject: 'Hello', body: 'Ada message' }] });
+  const result = await exportDataSubject(db, ERASE_INPUT);
+  expect(result.bundle.speakerComms).toHaveLength(1);
+  expect(result.alreadyEmpty).toBe(false);
+});
+
+
+it('resolves verified identity before acquiring the export snapshot connection', async () => {
+  const db = createMockDb({ registrations: [makeReg()] });
+  let lookups = 0;
+  setIdentityProviderForTests(verifiedClerkProvider(() => {
+    lookups++;
+    expect(db.$transaction).not.toHaveBeenCalled();
+    return ['user_subject'];
+  }));
+  const result = await exportDataSubject(db, ERASE_INPUT);
+  expect(lookups).toBe(1);
+  expect(result.bundle.subjectClerkUserIds).toEqual(['user_subject']);
+  expect(result.bundle.registrations).toHaveLength(1);
 });

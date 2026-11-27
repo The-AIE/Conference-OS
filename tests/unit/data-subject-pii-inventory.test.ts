@@ -378,7 +378,9 @@ describe('data-subject PII inventory', () => {
 
 // No owned identifier omissions are currently accepted. Any future exception
 // must give its reason here AND verbatim in KNOWN_LIMITS.
-const SELECTOR_EXEMPTIONS: Readonly<Record<string, string>> = {};
+const SELECTOR_EXEMPTIONS: Readonly<Record<string, string>> = {
+  'Sponsor.clerkUserId': PII_EXEMPTIONS.Sponsor!,
+};
 it('every cleared owned identifier has a selector for that same column', () => {
   const missing: string[] = [];
   for (const spec of COVERAGE_MODELS.filter((item) => item.ownership === 'owned')) {

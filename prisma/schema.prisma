@@ -2845,6 +2845,7 @@ model EulaAcceptance {
 /// "EXPORT" | "ERASURE"; `status` = PENDING|PROCESSING|COMPLETED|FAILED.
 /// Additive; no FK so a request survives event cleanup for audit purposes.
 model DataSubjectRequest {
+  activeErasureKey    String?   @unique // keyed subject claim, cleared on terminal status
   id                 String    @id @default(cuid())
   eventId            String? // optional scope; erasure may span the org
   type               String

@@ -3,6 +3,7 @@
  * SPDX-License-Identifier: AGPL-3.0-or-later
  */
 
+import { Prisma } from '@prisma/client';
 import { openRegistrationAnswerValue } from '@/lib/registration-answer-encryption';
 
 import { claimSubjectLedger, subjectLedgerKey } from './alias';
@@ -10,9 +11,10 @@ import { exportSubjectCoverage, subjectCoverageContext } from './coverage';
 import { emailMatchWhere } from './email-lookup';
 import { phoneValueMatches, phoneMatchClauses } from './phone-lookup';
 import { emailValueMatches } from './redact';
-import type { DataSubjectDb } from './subject';
+import type { DataSubjectTransactionalDb } from './subject';
 import {
   findSubjectRegistrations,
+  verifiedClerkIdsForSubject,
   isValidSubjectEmail,
   normalizeSubjectEmail,
   subjectEmailLookupValues,
@@ -157,7 +159,7 @@ function withOpenedRegistrationAnswers<T extends { answers?: Array<{ value: unkn
 }
 
 export async function exportDataSubject(
-  db: DataSubjectDb,
+  db: DataSubjectTransactionalDb,
   input: {
     subjectEmail: string;
     requestedByClerkId: string | null;
@@ -185,207 +187,213 @@ export async function exportDataSubject(
   });
 
   try {
-    const phones = input.subjectPhone ? [input.subjectPhone] : [];
-    const { registrations: discoveredRegistrations, clerkIds: verifiedClerkIds } = await findSubjectRegistrations(
-      db,
-      subjectEmail, undefined, phones,
-    );
-    const clerkIdSet = new Set(verifiedClerkIds);
-    const emails = subjectEmailLookupValues(subjectEmail);
-    // An indexed email lookup can race with a transfer before the row read.
-    // Only currently owned rows may seed dependent selectors or coverage.
-    const registrations = filterExportRowsToSubject(discoveredRegistrations, subjectEmail, clerkIdSet, phones);
-    const registrationIds = new Set(registrations.map((row) => row.id));
-    const regExtra = registrationIds.size
-      ? [{ registrationId: { in: [...registrationIds] } }]
-      : [];
-    const ownedRegistration = (value: unknown) =>
-      typeof value === 'string' && registrationIds.has(value);
-    const [scholarshipWhere, virtualWhere, orderWhere, seatWhere, cfpWhere, commWhere] =
-      await Promise.all([
-        emailMatchWhere(db, 'ScholarshipApplication', ['email'], emails, await phoneMatchClauses(db, 'ScholarshipApplication', phones)),
-        emailMatchWhere(db, 'VirtualRegistration', ['email'], emails, regExtra),
-        emailMatchWhere(db, 'TicketOrder', ['purchaserEmail', 'billingEmail'], emails),
-        emailMatchWhere(db, 'GroupSeat', ['inviteEmail'], emails),
-        emailMatchWhere(
-          db,
-          'CfpSubmission',
-          ['email'],
-          emails,
-          verifiedClerkIds.length ? [{ clerkUserId: { in: verifiedClerkIds } }] : [],
+    const verifiedClerkIds = await verifiedClerkIdsForSubject(subjectEmail);
+    // One MVCC snapshot covers ownership and every dependent read. A ticket
+    // transfer cannot introduce the new owner's profile halfway through export.
+    return await db.$transaction(async (tx) => {
+      const phones = input.subjectPhone ? [input.subjectPhone] : [];
+      const { registrations: discoveredRegistrations } = await findSubjectRegistrations(
+        tx,
+        subjectEmail, verifiedClerkIds, phones,
+      );
+      const clerkIdSet = new Set(verifiedClerkIds);
+      const emails = subjectEmailLookupValues(subjectEmail);
+      // An indexed email lookup can race with a transfer before the row read.
+      // Only currently owned rows may seed dependent selectors or coverage.
+      const registrations = filterExportRowsToSubject(discoveredRegistrations, subjectEmail, clerkIdSet, phones);
+      const registrationIds = new Set(registrations.map((row) => row.id));
+      const regExtra = registrationIds.size
+        ? [{ registrationId: { in: [...registrationIds] } }]
+        : [];
+      const ownedRegistration = (value: unknown) =>
+        typeof value === 'string' && registrationIds.has(value);
+      const [scholarshipWhere, virtualWhere, orderWhere, seatWhere, cfpWhere, commWhere] =
+        await Promise.all([
+          emailMatchWhere(tx, 'ScholarshipApplication', ['email'], emails, await phoneMatchClauses(tx, 'ScholarshipApplication', phones)),
+          emailMatchWhere(tx, 'VirtualRegistration', ['email'], emails, regExtra),
+          emailMatchWhere(tx, 'TicketOrder', ['purchaserEmail', 'billingEmail'], emails),
+          emailMatchWhere(tx, 'GroupSeat', ['inviteEmail'], emails),
+          emailMatchWhere(
+            tx,
+            'CfpSubmission',
+            ['email'],
+            emails,
+            verifiedClerkIds.length ? [{ clerkUserId: { in: verifiedClerkIds } }] : [],
+          ),
+          emailMatchWhere(tx, 'SpeakerComm', ['recipientEmail'], emails),
+        ]);
+      const readWhere = async <T>(
+        where: Record<string, unknown> | null,
+        findMany: (args: { where: Record<string, unknown> }) => Promise<T[]>,
+      ): Promise<T[]> => (where ? findMany({ where }) : []);
+
+      const [
+        scholarshipApplications,
+        virtualRegistrations,
+        ticketOrders,
+        groupSeats,
+        cfpSubmissions,
+        speakerComms,
+        volunteerProfiles,
+      ] = await Promise.all([
+        readWhere(scholarshipWhere, (args) => tx.scholarshipApplication.findMany(args as never)).then(
+          (rows) => rows.filter((row) => emailValueMatches(row.email, emails) || phoneValueMatches(row.phone, phones)),
         ),
-        emailMatchWhere(db, 'SpeakerComm', ['recipientEmail'], emails),
+        readWhere(virtualWhere, (args) => tx.virtualRegistration.findMany(args as never)).then((rows) =>
+          rows.filter(
+            (row) => emailValueMatches(row.email, emails) || ownedRegistration(row.registrationId),
+          ),
+        ),
+        readWhere(orderWhere, (args) => tx.ticketOrder.findMany(args as never)).then((rows) =>
+          rows.filter(
+            (row) =>
+              emailValueMatches(row.purchaserEmail, emails) ||
+              emailValueMatches(row.billingEmail, emails),
+          ).map((row) => Object.fromEntries(Object.entries(row).filter(([field]) => {
+            if (field.startsWith('billing') || field === 'taxId') {
+              return emailValueMatches(row.billingEmail, emails);
+            }
+            if (field.startsWith('purchaser')) return emailValueMatches(row.purchaserEmail, emails);
+            return true;
+          }))),
+        ),
+        readWhere(seatWhere, (args) => tx.groupSeat.findMany(args as never)).then((rows) =>
+          rows.filter((row) => emailValueMatches(row.inviteEmail, emails)),
+        ),
+        readWhere(cfpWhere, (args) => tx.cfpSubmission.findMany(args as never)),
+        readWhere(commWhere, (args) => tx.speakerComm.findMany(args as never)).then((rows) =>
+          rows.filter((row) => emailValueMatches(row.recipientEmail, emails)),
+        ),
+        findSubjectVolunteerProfiles(tx, subjectEmail, input.subjectPhone ? [input.subjectPhone] : []),
       ]);
-    const readWhere = async <T>(
-      where: Record<string, unknown> | null,
-      findMany: (args: { where: Record<string, unknown> }) => Promise<T[]>,
-    ): Promise<T[]> => (where ? findMany({ where }) : []);
-
-    const [
-      scholarshipApplications,
-      virtualRegistrations,
-      ticketOrders,
-      groupSeats,
-      cfpSubmissions,
-      speakerComms,
-      volunteerProfiles,
-    ] = await Promise.all([
-      readWhere(scholarshipWhere, (args) => db.scholarshipApplication.findMany(args as never)).then(
-        (rows) => rows.filter((row) => emailValueMatches(row.email, emails) || phoneValueMatches(row.phone, phones)),
-      ),
-      readWhere(virtualWhere, (args) => db.virtualRegistration.findMany(args as never)).then((rows) =>
-        rows.filter(
-          (row) => emailValueMatches(row.email, emails) || ownedRegistration(row.registrationId),
-        ),
-      ),
-      readWhere(orderWhere, (args) => db.ticketOrder.findMany(args as never)).then((rows) =>
-        rows.filter(
-          (row) =>
-            emailValueMatches(row.purchaserEmail, emails) ||
-            emailValueMatches(row.billingEmail, emails),
-        ).map((row) => Object.fromEntries(Object.entries(row).filter(([field]) => {
-          if (field.startsWith('billing') || field === 'taxId') {
-            return emailValueMatches(row.billingEmail, emails);
-          }
-          if (field.startsWith('purchaser')) return emailValueMatches(row.purchaserEmail, emails);
-          return true;
-        }))),
-      ),
-      readWhere(seatWhere, (args) => db.groupSeat.findMany(args as never)).then((rows) =>
-        rows.filter((row) => emailValueMatches(row.inviteEmail, emails)),
-      ),
-      readWhere(cfpWhere, (args) => db.cfpSubmission.findMany(args as never)),
-      readWhere(commWhere, (args) => db.speakerComm.findMany(args as never)).then((rows) =>
-        rows.filter((row) => emailValueMatches(row.recipientEmail, emails)),
-      ),
-      findSubjectVolunteerProfiles(db, subjectEmail, input.subjectPhone ? [input.subjectPhone] : []),
-    ]);
-    const { grants: volunteerGrants, acceptances: volunteerAcceptances } =
-      await findSubjectVolunteerEvidence(db, volunteerProfiles);
-    const eventByProfile = new Map(
-      volunteerProfiles.map((profile) => [profile.id, profile.eventId])
-    );
-    const scopedVolunteerProfiles = volunteerProfiles.map(serializeVolunteerProfile);
-    const scopedVolunteerGrants = volunteerGrants.map(serializeVolunteerGrant);
-    const scopedVolunteerAcceptances = volunteerAcceptances.map((acceptance) =>
-      serializeVolunteerAcceptance(
-        acceptance,
-        eventByProfile.get(acceptance.profileId)
-      )
-    );
-    // Only currently owned CFP rows may seed dependent coverage.
-    const scopedCfp = filterExportRowsToSubject(
-      cfpSubmissions,
-      subjectEmail,
-      clerkIdSet
-    );
-    const coverage = await exportSubjectCoverage(
-      db,
-      subjectCoverageContext({
+      const { grants: volunteerGrants, acceptances: volunteerAcceptances } =
+        await findSubjectVolunteerEvidence(tx, volunteerProfiles);
+      const eventByProfile = new Map(
+        volunteerProfiles.map((profile) => [profile.id, profile.eventId])
+      );
+      const scopedVolunteerProfiles = volunteerProfiles.map(serializeVolunteerProfile);
+      const scopedVolunteerGrants = volunteerGrants.map(serializeVolunteerGrant);
+      const scopedVolunteerAcceptances = volunteerAcceptances.map((acceptance) =>
+        serializeVolunteerAcceptance(
+          acceptance,
+          eventByProfile.get(acceptance.profileId)
+        )
+      );
+      // Only currently owned CFP rows may seed dependent coverage.
+      const scopedCfp = filterExportRowsToSubject(
+        cfpSubmissions,
         subjectEmail,
-        clerkIds: verifiedClerkIds,
-        phones: input.subjectPhone ? [input.subjectPhone] : [],
-        // Own rows matched by the fixed email or verified Clerk id. Not linked ids.
-        registrationIds: registrations.map((row) => row.id),
-        cfpIds: scopedCfp.map((row) => row.id),
-        volunteerIds: volunteerProfiles.map((row) => row.id),
-      }),
-    );
-    const coverageCount = Object.values(coverage).reduce(
-      (count, rows) => count + rows.length,
-      0,
-    );
+        clerkIdSet
+      );
+      const coverage = await exportSubjectCoverage(
+        tx,
+        subjectCoverageContext({
+          subjectEmail,
+          clerkIds: verifiedClerkIds,
+          phones: input.subjectPhone ? [input.subjectPhone] : [],
+          // Own rows matched by the fixed email or verified Clerk id. Not linked ids.
+          registrationIds: registrations.map((row) => row.id),
+          cfpIds: scopedCfp.map((row) => row.id),
+          volunteerIds: volunteerProfiles.map((row) => row.id),
+        }),
+      );
+      const coverageCount = Object.values(coverage).reduce(
+        (count, rows) => count + rows.length,
+        0,
+      );
 
-    // Defense in depth: drop any row that does not match subject email or clerk id.
-    const scopedRegs = withOpenedRegistrationAnswers(
-      filterExportRowsToSubject(
-        registrations,
+      // Defense in depth: drop any row that does not match subject email or clerk id.
+      const scopedRegs = withOpenedRegistrationAnswers(
+        filterExportRowsToSubject(
+          registrations,
+          subjectEmail,
+          clerkIdSet, phones,
+        ).map((reg) => {
+          const groupSeat = reg.groupSeat && emailValueMatches(reg.groupSeat.inviteEmail, emails) ? reg.groupSeat : null;
+          if (!reg.ticketOrder) return { ...reg, groupSeat };
+          const { purchaserEmail, ...orderDetails } = reg.ticketOrder;
+          return {
+            ...reg,
+            groupSeat,
+            ticketOrder: emailValueMatches(purchaserEmail, emails) ? reg.ticketOrder : orderDetails,
+          };
+        })
+      );
+
+      const bundle: DataSubjectExportBundle = {
+        exportedAt: new Date().toISOString(),
         subjectEmail,
-        clerkIdSet, phones,
-      ).map((reg) => {
-        const groupSeat = reg.groupSeat && emailValueMatches(reg.groupSeat.inviteEmail, emails) ? reg.groupSeat : null;
-        if (!reg.ticketOrder) return { ...reg, groupSeat };
-        const { purchaserEmail, ...orderDetails } = reg.ticketOrder;
-        return {
-          ...reg,
-          groupSeat,
-          ticketOrder: emailValueMatches(purchaserEmail, emails) ? reg.ticketOrder : orderDetails,
-        };
-      })
-    );
+        subjectClerkUserIds: verifiedClerkIds,
+        registrations: scopedRegs,
+        scholarshipApplications,
+        virtualRegistrations,
+        ticketOrders,
+        groupSeats,
+        cfpSubmissions: scopedCfp,
+        speakerComms,
+        volunteerProfiles: scopedVolunteerProfiles,
+        volunteerBenefitGrants: scopedVolunteerGrants,
+        volunteerWaiverAcceptances: scopedVolunteerAcceptances,
+        coverage,
+      };
 
-    const bundle: DataSubjectExportBundle = {
-      exportedAt: new Date().toISOString(),
-      subjectEmail,
-      subjectClerkUserIds: verifiedClerkIds,
-      registrations: scopedRegs,
-      scholarshipApplications,
-      virtualRegistrations,
-      ticketOrders,
-      groupSeats,
-      cfpSubmissions: scopedCfp,
-      speakerComms,
-      volunteerProfiles: scopedVolunteerProfiles,
-      volunteerBenefitGrants: scopedVolunteerGrants,
-      volunteerWaiverAcceptances: scopedVolunteerAcceptances,
-      coverage,
-    };
+      const json = JSON.stringify(bundle, null, 2);
+      const csv = registrationsToCsv(scopedRegs);
 
-    const json = JSON.stringify(bundle, null, 2);
-    const csv = registrationsToCsv(scopedRegs);
-
-    const completedAt = new Date();
-    await db.dataSubjectRequest.update({
-      where: { id: request.id },
-      data: {
-        status: 'COMPLETED',
-        completedAt,
-        notes: `Export completed: ${scopedRegs.length} registration(s), ${scholarshipApplications.length} scholarship app(s), ${virtualRegistrations.length} virtual reg(s), ${ticketOrders.length} order(s), ${cfpSubmissions.length} CFP submission(s), ${scopedVolunteerProfiles.length} volunteer profile(s), ${scopedVolunteerGrants.length} volunteer benefit grant(s), ${scopedVolunteerAcceptances.length} volunteer waiver acceptance(s).`,
-        resultUrl: null,
-      },
-    });
-
-    await db.auditLog.create({
-      data: {
-        actorType: 'HUMAN',
-        actorId: input.requestedByClerkId ?? 'unknown',
-        action: 'data_subject.export',
-        entityType: 'DataSubjectRequest',
-        entityId: request.id,
-        diff: {
-          subjectEmail: ledgerKey,
-          registrationIds: scopedRegs.map((r) => r.id),
-          registrationCount: scopedRegs.length,
-          scholarshipCount: scholarshipApplications.length,
-          virtualRegistrationCount: virtualRegistrations.length,
-          ticketOrderCount: ticketOrders.length,
-          cfpSubmissionCount: scopedCfp.length,
-          volunteerProfileCount: scopedVolunteerProfiles.length,
-          volunteerProfileIds: scopedVolunteerProfiles.map((profile) => profile.id),
-          volunteerBenefitGrantCount: scopedVolunteerGrants.length,
-          volunteerWaiverAcceptanceCount: scopedVolunteerAcceptances.length,
+      const completedAt = new Date();
+      await tx.dataSubjectRequest.update({
+        where: { id: request.id },
+        data: {
+          status: 'COMPLETED',
+          completedAt,
+          notes: `Export completed: ${scopedRegs.length} registration(s), ${scholarshipApplications.length} scholarship app(s), ${virtualRegistrations.length} virtual reg(s), ${ticketOrders.length} order(s), ${cfpSubmissions.length} CFP submission(s), ${scopedVolunteerProfiles.length} volunteer profile(s), ${scopedVolunteerGrants.length} volunteer benefit grant(s), ${scopedVolunteerAcceptances.length} volunteer waiver acceptance(s).`,
+          resultUrl: null,
         },
-      },
-    });
+      });
 
-    return {
-      requestId: request.id,
-      status: 'COMPLETED',
-      alreadyEmpty:
-        scopedRegs.length === 0 &&
-        scholarshipApplications.length === 0 &&
-        virtualRegistrations.length === 0 &&
-        ticketOrders.length === 0 &&
-        groupSeats.length === 0 &&
-        scopedCfp.length === 0 &&
-        scopedVolunteerProfiles.length === 0 &&
-        scopedVolunteerGrants.length === 0 &&
-        scopedVolunteerAcceptances.length === 0 &&
-        coverageCount === 0,
-      bundle,
-      json,
-      csv,
-    };
+      await tx.auditLog.create({
+        data: {
+          actorType: 'HUMAN',
+          actorId: input.requestedByClerkId ?? 'unknown',
+          action: 'data_subject.export',
+          entityType: 'DataSubjectRequest',
+          entityId: request.id,
+          diff: {
+            subjectEmail: ledgerKey,
+            registrationIds: scopedRegs.map((r) => r.id),
+            registrationCount: scopedRegs.length,
+            scholarshipCount: scholarshipApplications.length,
+            virtualRegistrationCount: virtualRegistrations.length,
+            ticketOrderCount: ticketOrders.length,
+            cfpSubmissionCount: scopedCfp.length,
+            volunteerProfileCount: scopedVolunteerProfiles.length,
+            volunteerProfileIds: scopedVolunteerProfiles.map((profile) => profile.id),
+            volunteerBenefitGrantCount: scopedVolunteerGrants.length,
+            volunteerWaiverAcceptanceCount: scopedVolunteerAcceptances.length,
+          },
+        },
+      });
+
+      return {
+        requestId: request.id,
+        status: 'COMPLETED',
+        alreadyEmpty:
+          scopedRegs.length === 0 &&
+          scholarshipApplications.length === 0 &&
+          virtualRegistrations.length === 0 &&
+          ticketOrders.length === 0 &&
+          groupSeats.length === 0 &&
+          scopedCfp.length === 0 &&
+          speakerComms.length === 0 &&
+          scopedVolunteerProfiles.length === 0 &&
+          scopedVolunteerGrants.length === 0 &&
+          scopedVolunteerAcceptances.length === 0 &&
+          coverageCount === 0,
+        bundle,
+        json,
+        csv,
+      };
+    }, { isolationLevel: Prisma.TransactionIsolationLevel.RepeatableRead, timeout: 60_000 });
   } catch (err) {
     await db.dataSubjectRequest.update({
       where: { id: request.id },

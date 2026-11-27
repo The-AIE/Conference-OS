@@ -465,5 +465,6 @@ export const EXPECTED_MIGRATION_DIRECTORIES = [
   "20261126180000_dsar_actor_entity_indexes",
   "20261126200000_dsar_lower_email_indexes",
   "20261127013924_dsar_identifier_indexes",
+  "20261127030712_dsar_active_erasure_claim",
 ] as const;
 

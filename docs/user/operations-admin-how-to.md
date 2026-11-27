@@ -210,16 +210,34 @@ formatting (at least five trimmed characters, as before). Verify that the suppli
 phone belongs to the requester; short or shared numbers can match multiple rows.
 This includes registrations, scholarships,
 volunteer profiles and signups, broadcast recipients, communication preferences,
-CRM contacts, sponsors, and vendors. Clerk-linked owned records are included even
+CRM contacts and vendors. Clerk-linked owned records are included even
 when their stored email differs from the verified request email. Alternate
 mailboxes receive distinct per-row erased aliases where unique keys require it.
 Names and identifiers found in other rows never expand the request's identity set.
 
 Completion checks every field that the erasure payload clears, including residual
 biographies, scholarship details, and communication bodies on partially erased
-rows. The watchdog flags 15 minutes without a progress write. A live run may
+rows. Requests become eligible for the watchdog after **more than 15 minutes**
+without a progress write. The scan runs hourly on the hour: a request last
+updated at 12:01 can remain PROCESSING until the 13:00 scan
+(`src/inngest/data-subject-request-watchdog.ts:79` for eligibility and `:166`
+for the schedule). A live run may
 resume; its verified-completion audit receipt supersedes any prior watchdog
 failure flags for the same request while preserving their history.
+
+Concurrent erasure confirmations for the same email are rejected while a live
+request holds its subject claim. A retry retires requests stale by the same
+15-minute rule as FAILED, records an audit receipt, and can then proceed.
+Exports read ownership and dependent records from one database snapshot.
+Sponsor company records are excluded: the linked account may differ from the
+embedded contact. This also defers requests made by the contact using their
+exact email or phone; manual handling is tracked in #421.
+
+**Deployment requirement for the erasure claim:** pause erasure entry points and
+drain old-version invocations before rolling out this change. Older app versions
+do not populate the claim column, so mixed-version concurrency is not protected.
+Keep erasures paused during any rollback to an older app version. The nullable
+column preserves schema compatibility; it cannot enforce a claim on old code.
 
 1. Verify the requester's identity through the operator's approved process.
 2. Record request type, scope, receipt time, jurisdictional deadline, and owner.

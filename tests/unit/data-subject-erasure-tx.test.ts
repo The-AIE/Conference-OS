@@ -11,7 +11,7 @@ import { expect, it } from 'vitest';
 import { exportDataSubject, eraseDataSubject } from '../../src/lib/data-subject-rights';
 import { EMAIL_COLUMNS, lowerEmailIdsSql, lowerEmailPrefixIdsSql, findIdsByLowerPrefix, type EmailLookupTable } from '../../src/lib/data-subject-rights/email-lookup';
 import { PHONE_COLUMNS, findIdsByPhone, type PhoneLookupTable } from '../../src/lib/data-subject-rights/phone-lookup';
-import { anonymizeEmail } from '../../src/lib/data-subject-rights/alias';
+import { anonymizeEmail, subjectLedgerKey } from '../../src/lib/data-subject-rights/alias';
 import { describeWithPostgres } from '../helpers/postgres-harness';
 
 const GUARDED = new Set([
@@ -145,6 +145,91 @@ describeWithPostgres('erasure write transaction predicates', (getDb) => {
     expect(enriched?.jobTitle).toBeNull();
   }, 120_000);
 
+  it('admits only one simultaneous erasure for a subject and allows retry after completion', async () => {
+    const { client } = getDb();
+    const email = 'concurrent-erasure@example.com';
+    let entered!: () => void;
+    const started = new Promise<void>((resolve) => { entered = resolve; });
+    let release!: () => void;
+    const paused = new Promise<void>((resolve) => { release = resolve; });
+    let visits = 0;
+    const db = client.$extends({ query: { dataSubjectRequest: { async create({ args, query }) {
+      const row = await query(args);
+      if (++visits === 1) { entered(); await paused; }
+      return row;
+    } } } });
+    const input = { subjectEmail: email, requestedByClerkId: null, confirm: true as const };
+    const first = eraseDataSubject(db as never, input);
+    await started;
+    try {
+      await expect(eraseDataSubject(client, { ...input, subjectEmail: email.toUpperCase() }))
+        .rejects.toThrow(/already.*processing/i);
+      expect(await client.dataSubjectRequest.count({ where: { subjectEmail: subjectLedgerKey(email), status: 'PROCESSING', type: 'ERASURE' } })).toBe(1);
+    } finally { release(); await first; }
+    await expect(eraseDataSubject(client, input)).resolves.toMatchObject({ status: 'COMPLETED' });
+  }, 120_000);
+
+  it('arbitrates two empty admission reads with the database unique claim', async () => {
+    const { client } = getDb();
+    let arrivals = 0;
+    let release!: () => void;
+    const barrier = new Promise<void>((resolve) => { release = resolve; });
+    const db = client.$extends({ query: { dataSubjectRequest: { async create({ args, query }) {
+      if (++arrivals === 2) release();
+      await barrier;
+      return query(args);
+    } } } });
+    const input = { subjectEmail: 'empty-race@example.com', requestedByClerkId: null, confirm: true as const };
+    const results = await Promise.allSettled([eraseDataSubject(db as never, input), eraseDataSubject(db as never, input)]);
+    expect(results.filter((result) => result.status === 'fulfilled')).toHaveLength(1);
+    const rejected = results.find((result) => result.status === 'rejected') as PromiseRejectedResult;
+    expect(rejected.reason.message).toMatch(/already.*processing/i);
+    const receipts = await client.dataSubjectRequest.findMany({ where: { subjectEmail: subjectLedgerKey(input.subjectEmail) } });
+    expect(receipts).toHaveLength(1);
+    expect(receipts[0]).toMatchObject({ status: 'COMPLETED', activeErasureKey: null });
+  }, 120_000);
+
+  it('retires stale claims with evidence, rejects live plaintext requests, and releases failed claims', async () => {
+    const { client } = getDb();
+    const input = { subjectEmail: 'stale-claim@example.com', requestedByClerkId: null, confirm: true as const };
+    const key = subjectLedgerKey(input.subjectEmail);
+    const stale = await client.dataSubjectRequest.create({ data: {
+      type: 'ERASURE', status: 'PROCESSING', subjectEmail: key, activeErasureKey: key,
+      updatedAt: new Date(Date.now() - 16 * 60_000),
+    } });
+    await expect(eraseDataSubject(client, input)).resolves.toMatchObject({ status: 'COMPLETED' });
+    expect(await client.dataSubjectRequest.findUnique({ where: { id: stale.id } })).toMatchObject({ status: 'FAILED', activeErasureKey: null });
+    expect(await client.auditLog.count({ where: { entityId: stale.id, action: 'data_subject.watchdog_failed' } })).toBe(1);
+    const legacy = await client.dataSubjectRequest.create({ data: { type: 'ERASURE', status: 'PROCESSING', subjectEmail: input.subjectEmail.toUpperCase() } });
+    await expect(eraseDataSubject(client, input)).rejects.toThrow(/already.*processing/i);
+    await client.dataSubjectRequest.update({ where: { id: legacy.id }, data: { status: 'FAILED' } });
+    const broken = client.$extends({ query: { auditLog: { async findMany() { throw new Error('Injected discovery failure'); } } } });
+    await expect(eraseDataSubject(broken as never, input)).rejects.toThrow('Injected discovery failure');
+    expect(await client.dataSubjectRequest.count({ where: { activeErasureKey: key } })).toBe(0);
+    await expect(eraseDataSubject(client, input)).resolves.toMatchObject({ status: 'COMPLETED' });
+  }, 120_000);
+
+  it('does not export a directory profile created after its registration transfers to another person', async () => {
+    const { client } = getDb();
+    const event = await client.event.create({ data: { name: 'Export transfer', slug: `export-transfer-${Date.now()}`, startDate: new Date(), endDate: new Date() } });
+    const ticket = await client.ticketType.create({ data: { eventId: event.id, name: 'GA', price: 0, quantity: 10 } });
+    const registration = await client.registration.create({ data: { eventId: event.id, ticketTypeId: ticket.id, email: 'export-transfer@example.com', firstName: 'Ada', lastName: 'Lovelace' } });
+    let moved = false;
+    const db = client.$extends({ query: { registration: { async findMany({ args, query }) {
+      const rows = await query(args);
+      if (!moved && rows.some((row) => row.id === registration.id)) {
+        moved = true;
+        await client.registration.update({ where: { id: registration.id }, data: { email: 'grace-export@example.com', firstName: 'Grace', lastName: 'Hopper' } });
+        await client.directoryProfile.create({ data: { registrationId: registration.id, eventId: event.id, bio: 'Grace private biography' } });
+      }
+      return rows;
+    } } } });
+    const result = await exportDataSubject(db as never, { subjectEmail: 'export-transfer@example.com', requestedByClerkId: null });
+    expect(moved).toBe(true);
+    expect(result.bundle.coverage.DirectoryProfile).toBeUndefined();
+    expect(result.json).not.toContain('Grace private biography');
+  }, 120_000);
+
   it('serves every discovery email lookup from its lower() expression index', async () => {
     const { client } = getDb();
     for (const [table, fields] of Object.entries(EMAIL_COLUMNS) as Array<[EmailLookupTable, readonly string[]]>) {
@@ -194,11 +279,15 @@ describeWithPostgres('erasure write transaction predicates', (getDb) => {
     expect((await client.commPreference.findUniqueOrThrow({ where: { id: rows[0]!.id } })).phone).toBeNull();
   }, 120_000);
 
-  it('uses C-collated indexes for aliases even on a non-C ICU column', async () => {
+  it('uses C-collated indexes for aliases even on a non-C ICU column', async (context) => {
     const { client } = getDb();
     const alias = anonymizeEmail('collation@example.com');
     const prefix = alias.slice(0, alias.indexOf('@')) + '.';
-    // Private test cluster only; rollback leaves the schema untouched.
+    const [capability] = await client.$queryRaw<Array<{ supported: boolean }>>`
+      SELECT EXISTS (SELECT 1 FROM pg_collation WHERE collprovider = 'i') AS supported
+    `;
+    if (!capability?.supported) context.skip('PostgreSQL was built without ICU collations');
+    // Private test cluster only.
     await client.$transaction(async (tx) => {
       await tx.$executeRawUnsafe("CREATE COLLATION dsar_icu (provider = icu, locale = 'en-u-ks-level1', deterministic = false)");
       await tx.$executeRawUnsafe('CREATE TEMP TABLE "DsarCollationProof" ("id" text, "email" text COLLATE dsar_icu)');
@@ -208,6 +297,12 @@ describeWithPostgres('erasure write transaction predicates', (getDb) => {
       const ids = await tx.$queryRawUnsafe(query.text.replace('"VolunteerProfile"', '"DsarCollationProof"'), ...query.values);
       expect(ids).toEqual([{ id: 'proof' }]);
     });
+  }, 120_000);
+
+  it('serves alias range lookups from C-collated indexes without requiring ICU', async () => {
+    const { client } = getDb();
+    const alias = anonymizeEmail('collation@example.com');
+    const prefix = alias.slice(0, alias.indexOf('@')) + '.';
     for (const field of ['email', 'emailNormalized']) {
       const plan = await client.$transaction(async (tx) => {
         await tx.$executeRawUnsafe('SET LOCAL enable_seqscan = off');

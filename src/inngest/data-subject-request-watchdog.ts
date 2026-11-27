@@ -21,6 +21,7 @@
 import { createLogger, redactEmail } from '@/lib/logger';
 import { inngest } from '@/inngest/client';
 import { prisma } from '@/lib/db';
+import { DSAR_STALE_PROCESSING_MS } from '@/lib/data-subject-rights/requests';
 import { appError } from '@/lib/errors';
 
 const log = createLogger('inngest-data-subject-request-watchdog');
@@ -33,7 +34,7 @@ export const DSAR_WATCHDOG_CRON_ID = 'data-subject-request-watchdog';
  * retries, across at most three passes. Discovery has no fixed time bound:
  * a slow live run can resume, and verified completion supersedes this flag.
  */
-export const DSAR_STALE_PROCESSING_MS = 15 * 60 * 1000;
+export { DSAR_STALE_PROCESSING_MS };
 
 export type StaleDataSubjectRequest = {
   id: string;
@@ -110,6 +111,7 @@ export async function flagStaleProcessingDataSubjectRequests(
         where: { id: row.id, status: 'PROCESSING', updatedAt: row.updatedAt },
         data: {
           status: 'FAILED',
+          activeErasureKey: null,
           completedAt: now,
           notes: `ERR_JOB_004: watchdog flagged stale PROCESSING after ${ageMinutes} minute(s). Admin may re-trigger; erasure is skip-if-redacted idempotent. Watchdog never marks COMPLETED.`,
         },

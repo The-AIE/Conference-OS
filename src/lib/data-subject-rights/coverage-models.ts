@@ -86,16 +86,6 @@ export const COVERAGE_MODELS: readonly CoverageModel[] = [
     ['emailNorm'],
     [['clerkUserId', 'clerk']],
   ),
-  model(
-    'sponsor',
-    'Sponsor',
-    {
-      contactName: 'name', contactEmail: 'aliasRow', contactPhone: 'null', linkedinUrl: 'null', xHandle: 'null', clerkUserId: 'null',
-    },
-    ['contactEmail'],
-    [['clerkUserId', 'clerk']],
-    { phone: ['contactPhone'] },
-  ),
   model('supportChat', 'SupportChat', { visitorEmail: 'alias', visitorName: 'name' }, ['visitorEmail']),
   model('newsletterSubscriber', 'NewsletterSubscriber', { email: 'alias' }, ['email']),
   model(
@@ -393,6 +383,7 @@ export const REMOVED_LINKED_MODELS = [
   'CrmTask',
   'PromoterReport',
   'Referral',
+  'Sponsor',
   'SupportCaseMessage',
   'SupportCaseNote',
   'SupportMessage',
