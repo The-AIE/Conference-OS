@@ -17,7 +17,7 @@ const named = (row: { email: string }) => ({
 /** These exact payloads drive both writes and post-commit pending checks. */
 export const PRIMARY_ERASURE_DATA = {
   Registration: (row: { email: string }, subjectEmail = row.email) =>
-    registrationErasureUpdate(isAnonymizedEmail(row.email) ? row.email : subjectEmail),
+    registrationErasureUpdate(subjectEmail),
   RegistrationAnswer: () => ({ value: '[redacted]' }),
   ScholarshipApplication: (row: { email: string }, subjectEmail = row.email) => ({
     ...named({ email: isAnonymizedEmail(row.email) ? row.email : subjectEmail }), phone: null, organization: null, linkedinUrl: null, xHandle: null,

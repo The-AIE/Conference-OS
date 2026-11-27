@@ -4,13 +4,8 @@
  */
 
 import {
-  anonymizeEmail,
-  freshErasedCapability,
-  isAnonymizedEmail,
-  isErasedCapability,
-  normalizeSubjectEmail,
-  subjectLedgerKey,
-  volunteerErasedAlias,
+  anonymizeEmail, freshErasedCapability, isAnonymizedEmail, isErasedCapability,
+  normalizeSubjectEmail, subjectLedgerKey, volunteerErasedAlias,
 } from './alias';
 import type { CoverageModel } from './coverage-models';
 import { REDACTED_NAME } from './subject';
@@ -182,8 +177,8 @@ export function valueMentionsSubject(
     return value.some((item) => valueMentionsSubject(item, emails, phones, ids));
   }
   if (value && typeof value === 'object') {
-    return Object.values(value as Record<string, unknown>).some((item) =>
-      valueMentionsSubject(item, emails, phones, ids),
+    return Object.entries(value as Record<string, unknown>).some(([key, item]) =>
+      stringMentionsSubject(key, emails, phones, ids) || valueMentionsSubject(item, emails, phones, ids),
     );
   }
   return false;
@@ -236,6 +231,17 @@ export function redactString(value: string, bag: RedactSubject): string {
   const ids = [...bag.clerk, ...(bag.ids ?? [])].filter((id) => id.length > 0).sort(byLengthDesc);
   return replaceSubjectTokens(value, emails, phones, ids, alias);
 }
+/** Group rewritten keys so collisions preserve every original entry. */
+function rewriteJsonEntries(value: object, rewrite: (value: unknown) => unknown): unknown {
+  const entries = new Map<string, unknown[]>();
+  for (const [key, item] of Object.entries(value)) {
+    const rewrittenKey = rewrite(key) as string;
+    const group = entries.get(rewrittenKey) ?? [];
+    group.push(rewrite(item));
+    entries.set(rewrittenKey, group);
+  }
+  return Object.fromEntries([...entries].map(([key, items]) => [key, items.length === 1 ? items[0] : items]));
+}
 /** Preserve process evidence while replacing only plaintext subject email tokens. */
 export function rewriteReceiptEmails(value: unknown, subjectEmail: string): unknown {
   if (value instanceof Date) return value;
@@ -246,15 +252,7 @@ export function rewriteReceiptEmails(value: unknown, subjectEmail: string): unkn
   }
   if (Array.isArray(value)) return value.map((item) => rewriteReceiptEmails(item, subjectEmail));
   if (value && typeof value === 'object') {
-    const entries = new Map<string, unknown[]>();
-    for (const [key, item] of Object.entries(value)) {
-      const rewrittenKey = rewriteReceiptEmails(key, subjectEmail) as string;
-      const next = rewriteReceiptEmails(item, subjectEmail);
-      const group = entries.get(rewrittenKey) ?? [];
-      group.push(next);
-      entries.set(rewrittenKey, group);
-    }
-    return Object.fromEntries([...entries].map(([key, items]) => [key, items.length === 1 ? items[0] : items]));
+    return rewriteJsonEntries(value, (item) => rewriteReceiptEmails(item, subjectEmail));
   }
   return value;
 }
@@ -274,11 +272,7 @@ function redactJson(value: unknown, bag: RedactSubject): unknown {
   if (typeof value === 'boolean' || value == null) return value;
   if (Array.isArray(value)) return value.map((item) => redactJson(item, bag));
   if (value && typeof value === 'object') {
-    const out: Record<string, unknown> = {};
-    for (const [key, item] of Object.entries(value as Record<string, unknown>)) {
-      out[key] = redactJson(item, bag);
-    }
-    return out;
+    return rewriteJsonEntries(value, (item) => redactJson(item, bag));
   }
   return value;
 }
@@ -361,6 +355,7 @@ export type ExportSubject = {
   emails: readonly string[];
   phones: readonly string[];
   ids: readonly string[];
+  clerkIds?: readonly string[];
 };
 const SECRET_KEY = /token|secret|key|hash|endpoint|auth|session/i;
 
@@ -395,6 +390,8 @@ const AUTHORED_CONTENT = new Set([
 ]);
 
 function nameColumnBelongsToSubject(field: string, row: Row, subject: ExportSubject): boolean {
+  if (field === 'reporterName' && typeof row.reporterClerkId === 'string' &&
+      subject.clerkIds?.includes(row.reporterClerkId)) return true;
   return (NAME_BESIDE_EMAIL[field] ?? []).some((emailField) =>
     emailValueMatches(row[emailField], subject.emails),
   );
@@ -437,6 +434,8 @@ function contentBelongsToSubject(
       emailValueMatches(row[emailField], subject.emails),
   );
   if (ownMailbox) return true;
+  if (spec.model === 'BugReport' && typeof row.reporterClerkId === 'string' &&
+      subject.clerkIds?.includes(row.reporterClerkId)) return true;
   return (spec.id ?? []).some(([idField]) => {
     if (idField !== 'fromRegistrationId' && idField !== 'authorClerkId' && idField !== 'authorId') {
       return false;

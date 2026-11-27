@@ -3,6 +3,8 @@
  * SPDX-License-Identifier: AGPL-3.0-or-later
  */
 
+import { Prisma } from '@prisma/client';
+
 import { discoverLedgerIds, rewriteDiscoveredLedger, subjectLedgerKey } from './alias';
 import {
   harvestSubjectCoverage, pendingCoverageModels,
@@ -20,7 +22,8 @@ import {
   isRegistrationErased, isValidSubjectEmail,
   isVolunteerGrantTextRedacted, isVolunteerProfileErased, normalizeSubjectEmail,
   subjectEmailLookupValues, mergeErasureResults, completeVerifiedErasure, runErasureTransaction,
-  writeErasureGroups,
+  writeErasureGroups, assertErasureClaim, ErasureClaimRetiredError,
+  ERASE_DATA_SUBJECT_TX_TIMEOUT_MS, ERASE_DATA_SUBJECT_TX_MAX_WAIT_MS,
 } from './subject';
 import {
   discoverTargets, pendingTargets, hasPendingOrderErasure,
@@ -43,10 +46,6 @@ import {
  */
 function ownedClerk(value: unknown, clerkIds: ReadonlySet<string>): boolean {
   return typeof value === 'string' && clerkIds.has(value);
-}
-
-function ownedRegistration(value: unknown, registrationIds: ReadonlySet<string>): boolean {
-  return typeof value === 'string' && registrationIds.has(value);
 }
 
 export async function eraseDataSubject(
@@ -91,21 +90,22 @@ export async function eraseDataSubject(
       volunteerIds: discovered.volunteerIds,
     });
     let harvest = await harvestSubjectCoverage(db, coverageContext());
-    const ledgerIds = await discoverLedgerIds(db, subjectEmail);
+    let ledgerIds = await discoverLedgerIds(db, subjectEmail);
     const emails = subjectEmailLookupValues(subjectEmail);
     const clerkIds = new Set(discovered.clerkIds);
     let total: EraseDataSubjectResult | undefined;
     let completionNotes = '';
+    let retainedRegistrationIds: string[] = [];
     for (let pass = 1; pass <= 3; pass++) {
-      let retainedRegistrationIds: string[] = [];
       const result = await runErasureTransaction(db, async (tx) => {
+        await assertErasureClaim(tx, request.id, ledgerKey);
         await rewriteDiscoveredLedger(tx, subjectEmail, ledgerIds);
         const registrations = await idsThen(
           discovered.registrationIds,
           (args) => tx.registration.findMany({ where: args.where }),
           (row) => emailValueMatches(row.email, emails) || ownedClerk(row.clerkUserId, clerkIds) || phoneValueMatches(row.phone, phones),
         );
-        retainedRegistrationIds = registrations.map((row) => row.id);
+        retainedRegistrationIds = [...new Set([...retainedRegistrationIds, ...registrations.map((row) => row.id)])];
         const liveRegs = registrations.filter((r) => !isRegistrationErased(r));
         // Empty subject (never had data) is still a successful COMPLETED erasure
         // for the ledger; "alreadyErased" when every matched reg is already redacted.
@@ -172,11 +172,10 @@ export async function eraseDataSubject(
             (args) => tx.scholarshipApplication.updateMany(args),
             groupByErasurePayload(liveScholarships, (row) => payload.ScholarshipApplication(row, subjectEmail))
           );
-          const ownedRegIds = new Set(registrations.map((row) => row.id));
           const virtuals = await idsThen(
             discovered.virtualIds,
             (args) => tx.virtualRegistration.findMany({ where: args.where }),
-            (row) => emailValueMatches(row.email, emails) || ownedRegistration(row.registrationId, ownedRegIds),
+            (row) => emailValueMatches(row.email, emails),
           );
           const liveVirtuals = virtuals.filter((row) => erasureDataChanges(row, payload.VirtualRegistration(row)));
           virtualRegistrationsUpdated += await writeErasureGroups(
@@ -255,7 +254,7 @@ export async function eraseDataSubject(
           ...harvest,
           anchors: {
             ...harvest.anchors,
-            registration: retainedRegistrationIds,
+            registration: registrations.map((row) => row.id),
             cfp: retainedCfpIds, volunteer: [...ownedProfileIds],
           },
         }, {
@@ -358,18 +357,35 @@ export async function eraseDataSubject(
       total = mergeErasureResults(total, result);
       // A committed id-only transaction cannot detect inserts outside its harvest.
       // Rediscover on the original person identifiers, never identifiers learned from rows.
-      discovered = await discoverTargets(db, subjectEmail, fixedClerkIds, retainedRegistrationIds, phones);
-      if (discovered.acceptances.length > 0) throw new VolunteerWaiverErasureManualReviewError();
-      harvest = await harvestSubjectCoverage(db, coverageContext(), { pendingOnly: true });
-      const pending = pendingTargets(discovered, emails);
-      const remaining = [
-        ...Object.entries(pending).filter(([, ids]) => ids.length > 0).map(([model]) => model),
-        ...pendingCoverageModels(harvest),
-      ];
+      // All verification reads describe one post-commit snapshot. No writes run
+      // in this transaction; subsequent passes use its freshly harvested ids.
+      const observation = await db.$transaction(async (tx) => {
+        const targets = await discoverTargets(tx, subjectEmail, fixedClerkIds, retainedRegistrationIds, phones);
+        if (targets.acceptances.length > 0) throw new VolunteerWaiverErasureManualReviewError();
+        const coverage = await harvestSubjectCoverage(tx, subjectCoverageContext({
+          subjectEmail, clerkIds: fixedClerkIds, phones,
+          registrationIds: targets.registrationIds, cfpIds: targets.cfpIds, volunteerIds: targets.volunteerIds,
+        }), { pendingOnly: true });
+        const ids = await discoverLedgerIds(tx, subjectEmail);
+        const ledger = ids.length ? await tx.dataSubjectRequest.findMany({ where: { id: { in: ids } } }) : [];
+        const pending = pendingTargets(targets, emails);
+        return { targets, coverage, ids, remaining: [
+          ...Object.entries(pending).filter(([, ids]) => ids.length > 0).map(([model]) => model),
+          ...pendingCoverageModels(coverage),
+          ...(ledger.some((row) => normalizeSubjectEmail(row.subjectEmail) === subjectEmail) ? ['DataSubjectRequest'] : []),
+        ] };
+      }, {
+        isolationLevel: Prisma.TransactionIsolationLevel.RepeatableRead,
+        timeout: ERASE_DATA_SUBJECT_TX_TIMEOUT_MS, maxWait: ERASE_DATA_SUBJECT_TX_MAX_WAIT_MS,
+      });
+      discovered = observation.targets;
+      harvest = observation.coverage;
+      ledgerIds = observation.ids;
+      const remaining = observation.remaining;
       if (remaining.length === 0) {
         // Completion is guarded by the empty post-commit discovery. Keep the receipt
         // transaction-bound; every preceding write pass committed its PROCESSING ledger.
-        await completeVerifiedErasure(db, request.id, pass === 1 ? completionNotes :
+        await completeVerifiedErasure(db, request.id, ledgerKey, pass === 1 ? completionNotes :
           `Erasure completed after ${pass} passes; verification found no remaining data. Anonymized ${total.registrationsUpdated} registration(s); coverage updated ${total.coverageUpdated} row(s).`);
         return total;
       }
@@ -379,6 +395,7 @@ export async function eraseDataSubject(
     }
     throw new Error('Erasure verification exhausted');
   } catch (err) {
+    if (err instanceof ErasureClaimRetiredError) throw err;
     await db.dataSubjectRequest.update({
       where: { id: request.id },
       data: {

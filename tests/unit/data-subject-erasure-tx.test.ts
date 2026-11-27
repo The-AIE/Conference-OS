@@ -60,7 +60,8 @@ function captureWrites(client: PrismaClient) {
     get(target, prop, receiver) {
       if (prop === '$transaction') {
         return (fn: unknown, options: unknown) => {
-          inWrite = true;
+          // Verification is a read-only snapshot, separate from id-only write passes.
+          inWrite = (options as { isolationLevel?: string })?.isolationLevel !== 'RepeatableRead';
           return Promise.resolve(
             (target.$transaction as (fn: unknown, options: unknown) => Promise<unknown>)(fn, options),
           ).finally(() => {
@@ -207,6 +208,50 @@ describeWithPostgres('erasure write transaction predicates', (getDb) => {
     await expect(eraseDataSubject(broken as never, input)).rejects.toThrow('Injected discovery failure');
     expect(await client.dataSubjectRequest.count({ where: { activeErasureKey: key } })).toBe(0);
     await expect(eraseDataSubject(client, input)).resolves.toMatchObject({ status: 'COMPLETED' });
+  }, 120_000);
+
+  it('keeps late answers pending when coverage changes between verification reads', async () => {
+    const { client } = getDb();
+    const email = 'snapshot-erasure@example.com';
+    const event = await client.event.create({ data: { name: 'Snapshot erasure', slug: `snapshot-erasure-${Date.now()}`, startDate: new Date(), endDate: new Date() } });
+    const ticket = await client.ticketType.create({ data: { eventId: event.id, name: 'GA', price: 0, quantity: 10 } });
+    const registration = await client.registration.create({ data: { eventId: event.id, ticketTypeId: ticket.id, email, firstName: 'Ada', lastName: 'Lovelace' } });
+    const question = await client.registrationQuestion.create({ data: { eventId: event.id, label: 'Notes', type: 'TEXT' } });
+    let lateAuditId: string | undefined;
+    let inserted = false;
+    const db = client.$extends({ query: {
+      auditLog: { async create({ args, query }) {
+        const result = await query(args);
+        if (args.data.action === 'data_subject.erasure' && !lateAuditId) {
+          const audit = await client.auditLog.create({ data: { actorId: email, actorType: 'HUMAN', action: 'profile.changed', entityType: 'Registration', entityId: registration.id, diff: { email } } });
+          lateAuditId = audit.id;
+        }
+        return result;
+      } },
+      registrationAnswer: { async findMany({ args, query }) {
+        const result = await query(args);
+        if (lateAuditId && !inserted) {
+          inserted = true;
+          await client.$transaction([
+            client.registrationAnswer.create({ data: { registrationId: registration.id, questionId: question.id, value: 'Late private answer' } }),
+            client.auditLog.update({ where: { id: lateAuditId }, data: { actorId: '[redacted]', diff: {} } }),
+          ]);
+        }
+        return result;
+      } },
+    } });
+    await expect(eraseDataSubject(db as never, { subjectEmail: email, requestedByClerkId: null, confirm: true })).resolves.toMatchObject({ status: 'COMPLETED' });
+    expect(inserted).toBe(true);
+    expect(await client.registrationAnswer.findMany({ where: { registrationId: registration.id }, select: { value: true } })).toEqual([{ value: '[redacted]' }]);
+  }, 120_000);
+
+  it('sanitizes PROCESSING export ledger rows without changing the Prisma watchdog timestamp', async () => {
+    const { client } = getDb();
+    const email = 'processing-ledger@example.com';
+    const updatedAt = new Date('2026-01-01');
+    const legacy = await client.dataSubjectRequest.create({ data: { subjectEmail: email, type: 'EXPORT', status: 'PROCESSING', updatedAt } });
+    await eraseDataSubject(client, { subjectEmail: email, requestedByClerkId: null, confirm: true });
+    expect(await client.dataSubjectRequest.findUnique({ where: { id: legacy.id } })).toMatchObject({ subjectEmail: subjectLedgerKey(email), status: 'PROCESSING', updatedAt });
   }, 120_000);
 
   it('does not export a directory profile created after its registration transfers to another person', async () => {

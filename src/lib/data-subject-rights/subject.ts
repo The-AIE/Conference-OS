@@ -423,9 +423,22 @@ export function mergeErasureResults(total: EraseDataSubjectResult | undefined, r
   return total;
 }
 
+export class ErasureClaimRetiredError extends Error {
+  constructor() { super('Erasure claim was retired; this run stopped before writing.'); }
+}
+
+/** Serializable read/write conflict protection fences a retired worker by request id. */
+export async function assertErasureClaim(tx: DataSubjectDb, requestId: string, ledgerKey: string): Promise<void> {
+  const [claim] = await tx.dataSubjectRequest.findMany({ where: { id: { in: [requestId] } } });
+  if (claim?.status !== 'PROCESSING' || claim.activeErasureKey !== ledgerKey) {
+    throw new ErasureClaimRetiredError();
+  }
+}
+
 /** Called only after post-commit discovery finds no remaining subject data. */
-export async function completeVerifiedErasure(db: DataSubjectTransactionalDb, requestId: string, notes: string): Promise<void> {
+export async function completeVerifiedErasure(db: DataSubjectTransactionalDb, requestId: string, ledgerKey: string, notes: string): Promise<void> {
   await runErasureTransaction(db, async (tx) => {
+    await assertErasureClaim(tx, requestId, ledgerKey);
     await tx.dataSubjectRequest.update({
       where: { id: requestId },
       data: { status: 'COMPLETED', activeErasureKey: null, completedAt: new Date(), notes },

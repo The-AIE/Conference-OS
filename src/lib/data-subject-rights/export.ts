@@ -201,16 +201,10 @@ export async function exportDataSubject(
       // An indexed email lookup can race with a transfer before the row read.
       // Only currently owned rows may seed dependent selectors or coverage.
       const registrations = filterExportRowsToSubject(discoveredRegistrations, subjectEmail, clerkIdSet, phones);
-      const registrationIds = new Set(registrations.map((row) => row.id));
-      const regExtra = registrationIds.size
-        ? [{ registrationId: { in: [...registrationIds] } }]
-        : [];
-      const ownedRegistration = (value: unknown) =>
-        typeof value === 'string' && registrationIds.has(value);
       const [scholarshipWhere, virtualWhere, orderWhere, seatWhere, cfpWhere, commWhere] =
         await Promise.all([
           emailMatchWhere(tx, 'ScholarshipApplication', ['email'], emails, await phoneMatchClauses(tx, 'ScholarshipApplication', phones)),
-          emailMatchWhere(tx, 'VirtualRegistration', ['email'], emails, regExtra),
+          emailMatchWhere(tx, 'VirtualRegistration', ['email'], emails),
           emailMatchWhere(tx, 'TicketOrder', ['purchaserEmail', 'billingEmail'], emails),
           emailMatchWhere(tx, 'GroupSeat', ['inviteEmail'], emails),
           emailMatchWhere(
@@ -241,7 +235,7 @@ export async function exportDataSubject(
         ),
         readWhere(virtualWhere, (args) => tx.virtualRegistration.findMany(args as never)).then((rows) =>
           rows.filter(
-            (row) => emailValueMatches(row.email, emails) || ownedRegistration(row.registrationId),
+            (row) => emailValueMatches(row.email, emails),
           ),
         ),
         readWhere(orderWhere, (args) => tx.ticketOrder.findMany(args as never)).then((rows) =>

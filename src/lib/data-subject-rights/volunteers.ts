@@ -339,7 +339,7 @@ export async function discoverTargets(db: DataSubjectDb, subjectEmail: string, f
   const evidence = await findSubjectVolunteerEvidence(db, profiles);
   const [scholarshipWhere, virtualWhere, orderWhere, seatWhere, cfpWhere, commWhere] = await Promise.all([
     emailMatchWhere(db, 'ScholarshipApplication', ['email'], emails, await phoneMatchClauses(db, 'ScholarshipApplication', phones)),
-    emailMatchWhere(db, 'VirtualRegistration', ['email'], emails, regExtra),
+    emailMatchWhere(db, 'VirtualRegistration', ['email'], emails),
     emailMatchWhere(db, 'TicketOrder', ['purchaserEmail', 'billingEmail'], emails),
     emailMatchWhere(db, 'GroupSeat', ['inviteEmail'], emails, regExtra),
     emailMatchWhere(db, 'CfpSubmission', ['email'], emails, clerkIds.length ? [{ clerkUserId: { in: clerkIds } }] : []),

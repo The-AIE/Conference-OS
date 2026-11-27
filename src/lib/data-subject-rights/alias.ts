@@ -186,6 +186,7 @@ type LedgerRow = {
   subjectEmail: string;
   status: string;
   type: string;
+  updatedAt?: Date;
 };
 
 type LedgerEmailMatch =
@@ -201,7 +202,7 @@ type LedgerDb = {
     findMany: (args: { where: LedgerWhere }) => Promise<LedgerRow[]>;
     update?: (args: {
       where: { id: string };
-      data: { subjectEmail: string };
+      data: { subjectEmail: string; updatedAt?: Date };
     }) => Promise<unknown>;
   };
 };
@@ -269,14 +270,13 @@ export async function rewriteDiscoveredLedger(
     if (!allowed.has(row.id)) continue;
     kept.push(row);
     // A privacy housekeeping write must not reset the watchdog's progress clock.
-    if (row.status === 'PROCESSING') continue;
     if (normalizeSubjectEmail(row.subjectEmail) === plain && !isLedgerKey(row.subjectEmail)) {
       if (typeof update !== 'function') {
         throw new Error(
           'duplicate detection cannot rewrite a plaintext ledger row; refusing to continue',
         );
       }
-      await update({ where: { id: row.id }, data: { subjectEmail: key } });
+      await update({ where: { id: row.id }, data: { subjectEmail: key, updatedAt: row.updatedAt } });
       row.subjectEmail = key;
     }
   }

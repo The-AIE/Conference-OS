@@ -481,7 +481,7 @@ export async function exportSubjectCoverage(
   const bag = bagFrom(ctx);
   await discover(db, ready, bag);
   const subject = {
-    emails: bag.emails, phones: [...bag.phones], ids: recordIds(bag),
+    emails: bag.emails, phones: [...bag.phones], ids: recordIds(bag), clerkIds: [...bag.clerk],
   };
   const out: Record<string, Row[]> = {};
   for (const { spec, del } of ready) {

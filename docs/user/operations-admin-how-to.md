@@ -222,21 +222,30 @@ without a progress write. The scan runs hourly on the hour: a request last
 updated at 12:01 can remain PROCESSING until the 13:00 scan
 (`src/inngest/data-subject-request-watchdog.ts:79` for eligibility and `:166`
 for the schedule). A live run may
-resume; its verified-completion audit receipt supersedes any prior watchdog
-failure flags for the same request while preserving their history.
+resume only while it still owns its PROCESSING claim. Once a watchdog or retry
+retires the claim, that invocation stops before its next write and cannot complete.
 
 Concurrent erasure confirmations for the same email are rejected while a live
 request holds its subject claim. A retry retires requests stale by the same
 15-minute rule as FAILED, records an audit receipt, and can then proceed.
 Exports read ownership and dependent records from one database snapshot.
+Erasure verification also reads primary rows, dependent answers, coverage, and
+ledger rows from one RepeatableRead snapshot after each write pass. Completion
+attests to that observation; new writes after the snapshot require a new erasure.
+For a final deletion, keep subject-data ingestion paused through completion.
+Legacy plaintext ledger rows are rediscovered each pass and sanitized even when
+PROCESSING, without advancing their watchdog timestamp. A phone-owned registration
+gets the requested subject's alias so email-only retries can find late answers.
+Virtual registrations require their own matching email; a linked registration id
+alone does not establish ownership.
 Sponsor company records are excluded: the linked account may differ from the
 embedded contact. This also defers requests made by the contact using their
 exact email or phone; manual handling is tracked in #421.
 
-**Deployment requirement for the erasure claim:** pause erasure entry points and
+**Deployment requirement for the erasure claim:** pause erasure and export entry points and
 drain old-version invocations before rolling out this change. Older app versions
 do not populate the claim column, so mixed-version concurrency is not protected.
-Keep erasures paused during any rollback to an older app version. The nullable
+Keep erasures and exports paused during any rollback to an older app version. The nullable
 column preserves schema compatibility; it cannot enforce a claim on old code.
 
 1. Verify the requester's identity through the operator's approved process.
@@ -496,3 +505,17 @@ credentials, change DNS, or suppress a failing check.
   not replace the key with site-admin access as a shortcut.
 - **A data request is ambiguous:** pause destructive work and obtain identity,
   scope, legal, or owner clarification.
+
+
+DSAR #409 index migrations each contain one `CREATE INDEX CONCURRENTLY IF NOT EXISTS`
+statement. Prisma sends that single statement outside an implicit transaction;
+normal `prisma migrate deploy` applies them. The nullable claim column has its own
+migration before its concurrent unique index. This follows the single-statement
+constraint documented in [the migration runbook](../runbooks/crm-kernel-p1-backfill.md#create-index-concurrently--finding-do-not-force).
+Before rollout, rehearse on a production-sized copy and record index durations.
+If a concurrent build fails, inspect `pg_index.indisvalid`; an invalid index must
+be removed with `DROP INDEX CONCURRENTLY` before retrying (otherwise `IF NOT EXISTS`
+would skip it). Resolve the failed migration as rolled back and rerun deploy.
+These split files replace only the unmerged #409 migration layout; never rewrite
+migration history already applied to a shared environment. Recreate disposable
+lane databases from the full history when testing the revised layout.

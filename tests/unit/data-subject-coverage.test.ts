@@ -3,7 +3,7 @@
  * SPDX-License-Identifier: AGPL-3.0-or-later
  */
 
-import { readFileSync } from 'node:fs';
+import { readFileSync, readdirSync } from 'node:fs';
 import { dirname, resolve } from 'node:path';
 import { fileURLToPath } from 'node:url';
 
@@ -427,10 +427,9 @@ describe('subject coverage engine', () => {
   });
 
   it('has an allowlisted column and a lower() index for every email field discovery reads', () => {
-    const migration = readFileSync(
-      resolve(dirname(fileURLToPath(import.meta.url)), '../../prisma/migrations/20261126200000_dsar_lower_email_indexes/migration.sql'),
-      'utf8',
-    );
+    const root = resolve(dirname(fileURLToPath(import.meta.url)), '../../prisma/migrations');
+    const migration = readdirSync(root).filter((name) => name.includes('_dsar_lower_email_indexes'))
+      .map((name) => readFileSync(resolve(root, name, 'migration.sql'), 'utf8')).join('\n');
     const columns = EMAIL_COLUMNS as Record<string, readonly string[]>;
     for (const spec of COVERAGE_MODELS) {
       if (spec.ownership === 'config') continue;
@@ -1883,11 +1882,37 @@ it('does not renew the watchdog deadline when claiming a plaintext PROCESSING le
   let stored = { ...original };
   const db = { dataSubjectRequest: {
     findMany: async () => [{ ...stored }],
-    update: async ({ data }: { data: { subjectEmail: string } }) => {
-      stored = { ...stored, ...data, updatedAt: new Date() };
+    update: async ({ data }: { data: { subjectEmail: string; updatedAt?: Date } }) => {
+      stored = { ...stored, ...data, updatedAt: data.updatedAt ?? new Date() };
       return stored;
     },
   } };
   await claimSubjectLedger(db, ADA);
   expect(stored.updatedAt).toEqual(original.updatedAt);
+  expect(stored.subjectEmail).toBe(subjectLedgerKey(ADA));
+});
+
+
+it('exports verified Clerk-only reporter authorship while masking foreign identifiers', async () => {
+  const { db } = dbFor({ bugReport: [{ id: 'clerk_report', reporterEmail: GRACE,
+    reporterClerkId: ANCHOR.clerk, reporterName: 'Ada Lovelace',
+    title: 'My crash', description: 'Contact grace@example.com or +15559999000',
+  }] });
+  const bundle = await exportSubjectCoverage(db, CTX);
+  expect(bundle.BugReport).toEqual([expect.objectContaining({
+    id: 'clerk_report', reporterName: 'Ada Lovelace', title: 'My crash',
+    description: 'Contact [other-email] or [other-phone]', reporterEmail: OTHER_PERSON,
+  })]);
+});
+
+it('detects and redacts ordinary JSON keys without losing colliding entries', async () => {
+  const alias = anonymizeEmail(ADA);
+  const diff = { [ADA]: 'one', 'ADA@example.com': 'two', [alias]: 'existing', [GRACE]: 'untouched' };
+  expect(valueMentionsSubject(diff, [ADA], [])).toBe(true);
+  const { db, tables } = dbFor({ auditLog: [{ id: 'keyed', actorId: ANCHOR.clerk, action: 'profile.changed', diff }] });
+  expect((await harvestSubjectCoverage(db, CTX, { pendingOnly: true })).idsByDelegate.auditLog).toContain('keyed');
+  await eraseSubjectCoverage(db, CTX);
+  const stored = tables.get('auditLog')![0].diff;
+  expect(stored).toEqual({ [alias]: ['one', 'two', 'existing'], [GRACE]: 'untouched' });
+  expect(valueMentionsSubject(stored, [ADA], [])).toBe(false);
 });
