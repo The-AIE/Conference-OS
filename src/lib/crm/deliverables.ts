@@ -6,13 +6,9 @@
 import 'server-only';
 
 /**
- * CRM deliverable checklists (#895).
- * Design decisions (settled 2026-07-28):
- * 1. CrmDeliverable is canonical — CrmTask stays organizer-internal.
- * 2. Absorbs F-6 (AssetDeadline never built); 7/3/1 is default chaser cadence.
- * 3. Benefit-driven generation links eventSponsorId/sponsorBenefitId but does
- *    NOT auto-couple to SponsorBenefitStatus.used.
- * 4. Kinds: ASSET | DECISION. Intake is manual mark RECEIVED only.
+ * Use CrmDeliverable for asset and decision checklists, with manual receipt and a default 7/3/1-day
+ * reminder cadence; CrmTask remains internal organizer work. Benefit-generated deliverables link
+ * sponsors and benefits without automatically changing SponsorBenefitStatus.used.
  */
 
 import type {
@@ -93,10 +89,8 @@ export function deliverableProgress(
 }
 
 /**
- * App-layer guard: CrmDeliverable FKs (caseId / eventSponsorId /
- * sponsorBenefitId / templateId) are not schema-constrained to eventId, so
- * callers must prove each provided reference belongs to the same event.
- * (#924 Codex retro-review)
+ * Verify that every supplied case, sponsor, benefit, and template reference belongs to the event.
+ * Foreign keys alone do not enforce those event boundaries.
  */
 export async function assertDeliverableEventScopedRefs(input: {
   eventId: string;
@@ -228,18 +222,10 @@ export async function createDeliverableTemplate(input: {
 }
 
 /**
- * Apply a template to a CRM subject: materialize each itemsJson row.
- *
- * Idempotent + concurrency-safe (#924 rework):
- * - Check + multi-item insert run inside one Serializable transaction so
- *   concurrent applies cannot both observe empty and both insert.
- * - All named items are inserted in that same transaction (all-or-nothing),
- *   so a mid-loop failure cannot leave a permanent partial checklist.
- * - "Already applied" requires a COMPLETE expected-item-count match (not
- *   "any single row exists"), so a legacy partial set can still be completed
- *   on retry without freezing the pack.
- * Schema has no unique natural key on subject+template (#889 closed), so
- * we rely on the transaction rather than P2002.
+ * Check and create all named template items in one serializable transaction because no natural
+ * unique key prevents concurrent duplicate application. Treat only a complete expected item count
+ * as already applied so legacy partial checklists can be repaired without leaving partial writes on
+ * failure.
  */
 export async function applyDeliverableTemplate(input: {
   eventId: string;

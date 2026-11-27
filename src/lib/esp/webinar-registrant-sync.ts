@@ -4,28 +4,11 @@
  */
 
 /**
- * VirtualRegistration ↔ Beehiiv webinar registrant sync (#469).
- *
- * Direction rules (documented for PR / operators):
- *
- * **COS → Beehiiv (push)**
- * - Only when VirtualSession.provider === BEEHIIV, externalId is set, and
- *   Beehiiv webinars env is configured.
- * - Adds/updates the registrant via BeehiivWebinarsClient.addRegistrant.
- * - On success: stores Beehiiv registrant id on VirtualRegistration.externalId
- *   and sets espSynced = true.
- * - Consent: skips push when the person has opted out of email + event_updates
- *   (B8 / CommPreference). Default is opted-in (same as canSend).
- * - never throws user-facing; returns a typed result and writes EspSync rows.
- *
- * **Beehiiv → COS (pull)**
- * - Lists Beehiiv registrants for the webinar and upserts by
- *   (virtualSessionId + normalized email).
- * - Fill-empty / last-write: COS-owned fields (firstName, lastName,
- *   organization, registrationId, joinedAt, leftAt, watchTimeSeconds) are
- *   never overwritten when already set. externalId and espSynced are updated
- *   from Beehiiv. Missing names are filled from Beehiiv when COS is empty.
- * - Idempotent; safe to re-run.
+ * Push only configured Beehiiv sessions with external IDs, honoring email/event_updates opt-out
+ * through canSend, recording typed EspSync outcomes, and saving externalId plus espSynced on
+ * success. Pull idempotently by session and normalized email, updating provider IDs and sync status
+ * while filling only empty ConferenceOS-owned names, organization, registration linkage, and
+ * attendance fields.
  */
 
 import { createLogger } from "@/lib/logger";
@@ -342,7 +325,7 @@ export async function pushVirtualRegistrationToBeehiiv(
       status: "FAILED",
       errorMessage: result.message,
     });
-    // #788: failed Beehiiv pushes must surface in the organizer feed, not only EspSync.
+    // Surface failed Beehiiv pushes in organizer activity as well as EspSync records.
     await recordVirtualRegistrationActivity({
       eventId,
       action: "updated",
@@ -550,9 +533,8 @@ export async function pullBeehiivRegistrantsForSession(
 }
 
 /**
- * Upsert a Beehiiv registrant into VirtualRegistration by
- * (virtualSessionId, normalized email). Uses the #578 unique constraint:
- * findUnique + create with P2002 recovery, then fill-empty update.
+ * Upsert registrants by virtualSessionId and normalized email. Recover from P2002 after a racing
+ * create, then fill only empty fields on the existing row.
  */
 async function upsertFromBeehiivRegistrant(
   virtualSessionId: string,
@@ -813,9 +795,8 @@ export async function autoEnrollVirtualRegistrationsForRegistration(
   const email = normalizeEmail(registration.email);
 
   for (const virtualSessionId of targetSessionIds) {
-    // #578: upsert on @@unique([virtualSessionId, email]). Find first for the
-    // common path; create with P2002 recovery closes the concurrent gap with
-    // Beehiiv reconcile.
+    // Use the unique session/email key for idempotence. Recover from P2002 when another reconciliation
+    // creates the row between lookup and insert.
     const found = await prisma.virtualRegistration.findUnique({
       where: {
         virtualSessionId_email: { virtualSessionId, email },

@@ -4,15 +4,9 @@
  */
 
 /**
- * Pure config resolver for the public event landing page (#318 / #1213).
- *
- * Merges EventPageConfig over a polished default template. Unconfigured or
- * partially-configured events always fall back per field so the page never
- * renders broken/empty. Sections with no backing data are omitted.
- *
- * Section order + visibility: EventPageSection rows (#1213) are canonical when
- * present; EventPageConfig.sections JSON is the legacy fallback; type-aware
- * defaults apply when neither is set. Unknown section keys are ignored.
+ * Resolve public landing configuration per field, omitting sections without backing data. Prefer
+ * EventPageSection order and visibility, then legacy sections JSON, then type-aware defaults,
+ * ignoring unknown keys.
  */
 
 import { getReadableTextColor, isValidHex } from '@/lib/theme';
@@ -66,8 +60,8 @@ export type SectionConfigEntry = {
 };
 
 /**
- * DB row shape for EventPageSection (#1213). Kept structural (not Prisma-
- * imported) so pure unit tests and edge runtimes can use it without the client.
+ * Keep the EventPageSection row shape structural so pure tests and edge runtimes do not need
+ * Prisma.
  */
 export type EventPageSectionRow = {
   sectionKey: string;
@@ -120,9 +114,9 @@ export type ResolvedEventPageConfig = {
   aboutBody: string | null;
   logoUrl: string | null;
   heroImageUrl: string | null;
-  /** #1182: optional hero background video (autoplay muted loop, motion-gated). */
+  /** Optional muted, looping hero video, gated by motion preferences. */
   heroVideoUrl: string | null;
-  /** #1182: still shown under reduced-motion / before video load; falls back to heroImageUrl. */
+  /** Still image for reduced motion and video loading, falling back to heroImageUrl. */
   heroPosterUrl: string | null;
   /** Valid #rrggbb accent or null. */
   accentColor: string | null;
@@ -143,8 +137,8 @@ function nonEmpty(value: string | null | undefined): string | null {
 }
 
 /**
- * Type-aware default section order + visibility (#117).
- * Conference (and unknown types) match the historical all-visible order.
+ * Choose section order and visibility by event type. Conference and unknown types retain the
+ * default all-visible ordering.
  */
 export function getDefaultSectionConfig(
   eventType?: string | null
@@ -236,11 +230,7 @@ export function sectionRowsToConfig(
   );
 }
 
-/**
- * Resolve the effective section order + visibility for an event.
- * Prefer EventPageSection rows (#1213); fall back to EventPageConfig.sections
- * JSON (#318); then type-aware defaults.
- */
+/** Resolve order and visibility from section rows first, then legacy JSON, then type-aware defaults. */
 export function resolveSectionEntries(
   pageSectionRows: EventPageSectionRow[] | null | undefined,
   legacySectionsJson: unknown,
@@ -253,14 +243,9 @@ export function resolveSectionEntries(
 }
 
 /**
- * Resolve public-page config: merge EventPageConfig over event defaults,
- * filter to visible + data-backed sections, pick WCAG-safe accent text color.
- *
- * Pass `eventType` so unconfigured events get type-sensible section defaults
- * (Dinner hides CFP/tracks/sponsors; Cohort hides expo/CFP; etc.).
- *
- * Pass `pageSectionRows` (#1213) when available — they override legacy
- * EventPageConfig.sections JSON for order and visibility.
+ * Merge configured fields over event defaults, retain visible data-backed sections, and choose
+ * readable accent text. Use eventType for sensible defaults and pageSectionRows as the authority
+ * over legacy section JSON.
  */
 export function resolveEventPageConfig(
   config: EventPageConfigFields,
@@ -305,15 +290,13 @@ export function resolveEventPageConfig(
   const heroImageUrl =
     nonEmpty(config?.heroImageUrl) ?? nonEmpty(fallback.bannerUrl);
 
-  // #1182: hero background video is opt-in (no event-level fallback). The
-  // poster is the reduced-motion / pre-load still; when the organizer leaves
-  // it blank it falls back to the resolved hero image so a video hero always
-  // has a legible frame to show when motion is suppressed.
+  // Make hero video explicitly opt-in without event-level fallback. Fall back from an absent poster
+  // to the resolved hero image so reduced-motion and loading states retain a still frame.
   const heroVideoUrl = nonEmpty(config?.heroVideoUrl);
   const heroPosterUrl = nonEmpty(config?.heroPosterUrl) ?? heroImageUrl;
 
-  // #661 accent authority: Event.themeAccentColor is canonical;
-  // EventPageConfig.accentColor is legacy fallback only when Event is null.
+  // Treat Event.themeAccentColor as canonical and page-config accent as a legacy fallback only when
+  // the event accent is absent.
   const accentColor = resolveCanonicalAccent({
     themeAccentColor: fallback.themeAccentColor,
     pageConfigAccentColor: config?.accentColor,
@@ -353,19 +336,16 @@ export function buildEventPageDataAvailability(flags: {
   cfpOpen?: boolean;
   scholarshipOpen?: boolean;
   hasTracks?: boolean;
-  /**
-   * #917: per-event sizzle reel URL (Event.sizzleVideoUrl). Pass true only
-   * when a real video URL is set — no Organization fallback.
-   */
+  /** True only when Event.sizzleVideoUrl is set; do not inherit organization video. */
   hasSizzleVideo?: boolean;
-  /** #917: at least one published Session with isFeatured=true. */
+  /** Whether at least one published session is marked featured. */
   hasFeaturedKeynotes?: boolean;
-  /** #917: at least one APPROVED + isHighlighted EventTestimonial. */
+  /** Whether at least one approved event testimonial is highlighted. */
   hasHighlightedReviews?: boolean;
   isCompleted?: boolean;
   /**
-   * #9: at least one hotel block, transit info, or (via Venue.parkingInfo,
-   * reused not duplicated) parking info to show on the Travel section.
+   * Whether Travel has a hotel block, transit content, or parking information reused from
+   * Venue.parkingInfo.
    */
   hasTravelInfo?: boolean;
 }): EventPageDataAvailability {

@@ -4,15 +4,9 @@
  */
 
 /**
- * Public newsletter / "stay in the loop" subscribe helpers (#720 / #658).
- *
- * Reuses the existing Beehiiv ESP provider. Publication resolution is
- * env-gated and binding-aware:
- *   - When binding has espEnabled + BEEHIIV + espListId → use that list
- *     (callers should pass SiteIntegrationSettings via resolveEspBinding)
- *   - Else fall back to deployment BEEHIIV_PUBLICATION_ID
- *   - If neither key nor publication is configured → local-only success
- *     (graceful degrade; never hardcode an event).
+ * Resolve Beehiiv subscriptions from an enabled binding with a list ID, then fall back to
+ * BEEHIIV_PUBLICATION_ID. If credentials or publication are unavailable, return local-only success
+ * without hardcoding an event.
  */
 
 import { BeehiivProvider } from "@/lib/esp/providers/beehiiv";
@@ -154,27 +148,10 @@ export function newsletterSourceForEvent(eventSlug: string): NewsletterSubscribe
 }
 
 /**
- * Resolve the post-subscribe redirect URL for an event's chosen Beehiiv
- * signup flow (#79) — the newsletter box's onboarding entry-point routing.
- *
- * Best-effort only: never throws. A live API failure, a flow that no
- * longer exists, a flow with no steps, or a step URL that fails this
- * codebase's SSRF/open-redirect hardening (`normalizeOptionalHttpUrl`,
- * the same helper #74 reused for the web-push endpoint — see its own doc
- * comment) all resolve to `null`, which callers treat as "no redirect,
- * show the plain confirmation" rather than a hard error. The public
- * `/api/subscribe` route's main success path must never be blocked by a
- * signup-flow lookup failure.
- *
- * This runs on a public, unauthenticated request path, so it is also
- * bounded three ways: a 2.5s per-request timeout (a slow publication
- * costs a redirect, never the subscribe response), a short memo of the
- * resolved URL, and in-flight deduplication so concurrent subscribes
- * share one Beehiiv round trip instead of each starting their own — the
- * resolved-value memo alone does nothing for a burst that arrives while
- * the first lookup is still open. Flow entry URLs are organizer-edited
- * configuration, not per-subscriber data, so a minute of staleness is
- * invisible.
+ * Resolve an optional signup-flow redirect without failing subscription when the API, flow, or
+ * validated URL is unavailable. Bound public-request work with a 2.5-second timeout, one-minute URL
+ * memo, and in-flight deduplication because flow configuration is shared rather than
+ * subscriber-specific.
  */
 const REDIRECT_TIMEOUT_MS = 2_500;
 const REDIRECT_CACHE_TTL_MS = 60_000;

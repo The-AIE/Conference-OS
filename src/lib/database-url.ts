@@ -4,25 +4,11 @@
  */
 
 /**
- * DATABASE_URL safety helpers.
- *
- * 1. TLS enforcement (issue #503) — remote hosts must use sslmode=require
- *    (or stricter). Localhost / loopback may omit TLS for local dev.
- *    Escape hatch: `ALLOW_INSECURE_DATABASE_URL=1`.
- *
- * 2. Canonical source + Production isolation (issue #229 / #1470) — the
- *    app reads only unprefixed `DATABASE_URL`. Legacy Marketplace aliases
- *    (`conferenceos_*`, unprefixed `POSTGRES_URL` / `POSTGRES_PRISMA_URL`)
- *    are never consulted. Non-Production Vercel environments must not
- *    point at a Production Neon host. Host resolution follows
- *    `pg-connection-string` so query `host=` / `hostaddr=` /
- *    `options=endpoint=` / `options=project=` cannot hide Production
- *    behind a safe authority.
- *
- *    Escape hatch for deliberate Production doctor/bootstrap from a laptop:
- *    `ALLOW_PRODUCTION_DATABASE_URL=1` (never set on Vercel Preview/Dev).
- *
- * See docs/runbooks/issue-229-neon-marketplace-restrict-and-rotate.md.
+ * Read only DATABASE_URL, require TLS for remote hosts, and isolate non-production Vercel
+ * environments from production Neon targets using driver-aware host, hostaddr, endpoint, and
+ * project resolution. ALLOW_INSECURE_DATABASE_URL permits deliberate TLS exceptions and
+ * ALLOW_PRODUCTION_DATABASE_URL permits deliberate local doctor/bootstrap access, never
+ * Preview/Dev; see docs/runbooks/issue-229-neon-marketplace-restrict-and-rotate.md.
  */
 
 import { parse as parsePgConnectionString } from "pg-connection-string";
@@ -46,9 +32,8 @@ const TLS_REQUIRED_SSLMODES = new Set([
 ]);
 
 /**
- * Env keys that Marketplace / older docs may set but that the application
- * must never use as a DATABASE_URL substitute (issue #229 / #88).
- * Presence without `DATABASE_URL` is a hard misconfiguration.
+ * Never substitute legacy Marketplace or sidecar keys for DATABASE_URL. Their presence without the
+ * canonical variable is a configuration error.
  */
 const LEGACY_DATABASE_URL_ENV_KEYS = [
   "conferenceos_DATABASE_URL",
@@ -61,10 +46,8 @@ const LEGACY_DATABASE_URL_ENV_KEYS = [
 ] as const;
 
 /**
- * Neon `options=endpoint=<id>` / `options=project=<id>` selectors. The
- * pooler authority host can disagree with the compute this actually
- * routes to (#1470). `project=` is extracted defensively: adding a
- * candidate can only make the guard refuse more.
+ * Inspect Neon endpoint and project selectors because the pooler authority can differ from the
+ * actual compute target. Additional candidates only make the guard more restrictive.
  */
 function extractNeonEndpointSelectors(options: unknown): string[] {
   if (options == null || !String(options).trim()) return [];
@@ -208,14 +191,9 @@ export type ProductionHostGuardOptions = {
   /** Extra fingerprint to refuse; never replaces the derived set. */
   productionHostMarker?: string;
   /**
-   * When true (default), unknown hosts are treated as production.
-   * Set false for preview/build isolation: refuse only production
-   * fingerprints, authority/driver disagreement, and parse errors.
-   * Unrecognised-but-non-production hosts are allowed there because
-   * Neon preview branches mint ephemeral `ep-…` endpoints that cannot
-   * appear in a static allowlist. This is NOT a gate weakening versus
-   * pre-#1478: every production fingerprint, disagreement, and parse
-   * error is still refused. See #1470 / PR #1478 round 2.
+   * By default, require proof that a host is safe. Preview/build isolation may allow unknown
+   * ephemeral hosts, while still rejecting production fingerprints, authority/driver disagreement,
+   * and parse errors.
    */
   requireProvenSafe?: boolean;
 };
@@ -231,22 +209,10 @@ function normalizeProductionHostGuardOptions(
 }
 
 /**
- * True when the URL is (or cannot be proven not to be) a Production
- * Neon target. Driver-accurate: query `host=` / `hostaddr=` /
- * `options=endpoint=` / `options=project=` cannot hide Production
- * behind a safe authority.
- *
- * Strict mode (default) is for destructive tooling. Build-isolation
- * (`requireProvenSafe: false`) is for "is this preview pointed at
- * production?" — see ProductionHostGuardOptions. Relaxed mode still
- * refuses an unknown `hostaddr` (numeric TCP override, never an
- * ephemeral Neon preview endpoint).
- *
- * Absent DATABASE_URL (unset / empty) returns false so callers
- * with no database configured stay unblocked. Whitespace-only
- * values are present-but-unparseable and return true (fail closed,
- * #1492). Other present-but-unparseable values return true
- * (fail closed, #1484).
+ * Detect production or unproven database targets using driver-aware query and Neon selectors;
+ * destructive tooling defaults to strict mode, while requireProvenSafe: false permits unknown
+ * preview hosts but still rejects unknown hostaddr overrides. Unset or empty URLs return false,
+ * while any present unparseable value, including whitespace-only text, fails closed.
  */
 export function isProductionDatabaseHost(
   databaseUrl: string | undefined,
@@ -258,10 +224,8 @@ export function isProductionDatabaseHost(
 
   const targets = extractDatabaseConnectionTargets(databaseUrl);
   if (!targets) {
-    // Parser returns null for both "no URL" and "garbage text".
-    // Only truly absent (unset / empty) is safe to treat as
-    // not-production (#1484). Whitespace-only is present-but-
-    // unparseable and fails closed (#1492).
+    // Distinguish an absent URL from parse failure even though the parser returns null for both. Only
+    // unset or empty values are treated as non-production; whitespace and garbage fail closed.
     return Boolean(databaseUrl);
   }
   if (targets.parseError) return true;
@@ -350,9 +314,8 @@ export function isProductionDatabaseHost(
 }
 
 /**
- * Canonical application database URL — unprefixed `DATABASE_URL` only.
- * Never falls back to Marketplace sidecar or historical `conferenceos_*`
- * keys (issue #229). Pure given an env bag.
+ * Read only unprefixed DATABASE_URL from the supplied environment. Never fall back to Marketplace
+ * sidecar or legacy conferenceos_* keys.
  */
 export function getCanonicalDatabaseUrl(
   env: NodeJS.ProcessEnv | Record<string, string | undefined> = process.env,
@@ -485,12 +448,8 @@ export type ValidateNonProductionDatabaseIsolationOptions = {
 };
 
 /**
- * Fail closed when a non-Production environment targets the Production
- * Neon host (issue #229 / #88). Prevents Marketplace resync from silently
- * pointing Preview or Development at live customer data.
- *
- * Returns an error message string, or `null` when acceptable.
- * Pure — no side effects; unit-tested.
+ * Reject production Neon targets in non-production environments so integration resync cannot
+ * redirect previews to live data. Return an error message or null without side effects.
  */
 export function validateNonProductionDatabaseIsolation(
   databaseUrl: string | undefined,
@@ -512,11 +471,8 @@ export function validateNonProductionDatabaseIsolation(
   if (
     !isProductionDatabaseHost(databaseUrl, {
       productionHostMarker: options.productionHostMarker,
-      // Preview/build isolation, not destructive tooling. Unknown
-      // non-production hosts (ephemeral Neon preview-branch endpoints)
-      // must not red-light the deploy. Production fingerprints,
-      // disagreement, and parse errors still refuse. Not a gate
-      // weakening versus pre-#1478 — see isProductionDatabaseHost.
+      // Allow unknown ephemeral hosts for preview/build isolation while rejecting production
+      // fingerprints, conflicting targets, and parse errors. Destructive tooling uses the stricter mode.
       requireProvenSafe: false,
     })
   ) {
@@ -586,12 +542,9 @@ function assertCanonicalDatabaseUrlSource(
 }
 
 /**
- * Combined startup guards for the app runtime (#503 + #229):
- * canonical source, TLS, and non-Production host isolation.
- *
- * Graded report form (no throw): `src/lib/hardening` check ids
- * `database-url-canonical`, `database-url-tls`, `database-env-isolation`
- * (issue #667). Keep validators above as the single definition.
+ * Apply canonical-source, TLS, and environment-isolation guards at startup. Keep these validators
+ * authoritative for the database-url-canonical, database-url-tls, and database-env-isolation checks
+ * in src/lib/hardening.
  */
 export function assertDatabaseUrlSafety(
   env: NodeJS.ProcessEnv | Record<string, string | undefined> = process.env,

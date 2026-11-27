@@ -4,11 +4,9 @@
  */
 
 /**
- * Map Beehiiv Webinar DTOs onto VirtualSession fields (issue #468).
- *
- * Pure helpers — no network, no Prisma. Server actions own create/link and
- * persist; the public page keeps using resolveVirtualSessionJoinUrl /
- * resolveVirtualSessionRegistrationUrl with the stored URL fields.
+ * Map Beehiiv webinar responses to stored virtual-session fields without network or Prisma access.
+ * Server actions own persistence, while public pages resolve join and registration URLs from those
+ * stored fields.
  */
 
 import type {
