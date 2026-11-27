@@ -17,20 +17,11 @@ import {
 } from '@/lib/support/workflow-config';
 
 /**
- * Ensure the five default support queues exist for an event.
- * Idempotent; does not overwrite existing inboundAddress / slaMinutes.
- *
- * #1601 defaultPriority is reconciled specially (unlike inboundAddress /
- * slaMinutes): a NULL defaultPriority on an already-existing default queue
- * is backfilled from DEFAULT_SUPPORT_QUEUES on every call. This closes a
- * rollout/rollback race the migration's one-time backfill can't cover on
- * its own — an older app instance still writing during a zero-downtime
- * deploy (or a restored rollback) creates the row with the pre-#1601
- * `create` call, which omits defaultPriority entirely, leaving it NULL
- * even after the migration has already run its backfill. Slice B persists
- * every organizer selection explicitly, including NORMAL, so a NULL Sponsors
- * value remains a legacy/unseeded marker and a non-null organizer value is
- * never eligible for reconciliation.
+ * Create the five default support queues idempotently without overwriting existing inbound
+ * addresses or SLA values, and reconcile only null defaultPriority values on existing defaults.
+ * Repeating that reconciliation closes the zero-downtime or rollback race where an older app
+ * creates a post-migration row without the column; explicit organizer choices, including NORMAL,
+ * are non-null and must never be overwritten.
  */
 export async function ensureDefaultSupportQueues(
   eventId: string,
@@ -57,11 +48,8 @@ export async function ensureDefaultSupportQueues(
     });
     if (existing) {
       if (def.defaultPriority && existing.defaultPriority == null) {
-        // updateMany + a `defaultPriority: null` guard (rather than
-        // `update({ where: { id } })`) so a hypothetical future writer that
-        // sets a deliberate non-null value between the read above and this
-        // write can never be clobbered — the guard makes the write a no-op
-        // instead of a blind overwrite (Codex review note on PR #1601).
+        // Guard legacy priority reconciliation with updateMany and defaultPriority null so a concurrent
+        // explicit choice cannot be overwritten.
         await prisma.supportQueue.updateMany({
           where: { id: existing.id, defaultPriority: null },
           data: { defaultPriority: def.defaultPriority },
@@ -85,9 +73,7 @@ export async function ensureDefaultSupportQueues(
         sortOrder: def.sortOrder,
         slaMinutes: def.slaMinutes,
         inboundAddress,
-        // #1601: seed the queue-level initial-priority default (e.g. Sponsors
-        // → HIGH). Existing non-null organizer values are never overwritten;
-        // only the guarded legacy-null reconciliation above may update a row.
+        // Seed initial queue priority only when the stored value is null.
         defaultPriority: def.defaultPriority ?? null,
       },
       select: { id: true, slug: true },
@@ -120,17 +106,10 @@ export async function getDefaultSupportQueueId(
 }
 
 /**
- * #1601 Resolve the INITIAL priority for a brand-new SupportCase being
- * created in `queueId`, per that queue's `defaultPriority` (e.g. Sponsors →
- * HIGH). Called once, at case-creation time only — never on an appended
- * (existing-case) inbound, and never again afterward, so it can never
- * silently reset an organizer's manual override.
- *
- * Falls back to NORMAL — without throwing — only when the lookup succeeds
- * but finds no row (queue id not found), matching the column's own "null
- * falls back to NORMAL" semantics. A genuine query failure (DB error) still
- * throws and is not swallowed here; a concurrently deleted queue would
- * separately fail the case's queueId foreign key on create.
+ * Resolve a new case's initial priority from its final queue exactly once at creation, never for
+ * appended inbound mail or after an organizer override. Return NORMAL only when a successful lookup
+ * finds no row or a null default, allow real database errors to throw, and let a concurrently
+ * deleted queue fail later through its foreign key.
  */
 export async function getNewCasePriorityForQueue(
   queueId: string

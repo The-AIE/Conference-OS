@@ -4,16 +4,8 @@
  */
 
 /**
- * Env-gated Sentry init helper (#589 / #96).
- *
- * Only DATABASE_URL is required to run the app. When SENTRY_DSN (or the
- * public client mirror NEXT_PUBLIC_SENTRY_DSN) is unset, init is a no-op and
- * the SDK must not be activated. DSN values are public by design; never put
- * a Sentry auth token in client code.
- *
- * PII posture: opt out of automatic user identity + request/response bodies;
- * keep Sentry's default sensitive-key scrubbing; strip emails from any
- * user object before send.
+ * Initialize Sentry only when configured. Disable automatic user identity and request-body
+ * collection, preserve sensitive-key scrubbing, and remove emails from user objects.
  */
 
 /** Minimal surface used by unit tests (mock the real SDK). */
@@ -63,10 +55,8 @@ function trimEnv(name: string): string {
 }
 
 /**
- * Next inlines `process.env.NEXT_PUBLIC_*` into client bundles only when the
- * reference is a literal property access; `process.env[name]` stays a lookup
- * on an empty object in the browser (#2300). Public values are therefore
- * read literally; server-only values may use trimEnv.
+ * Read public Sentry environment variables through literal property access so Next can inline them
+ * into browser bundles.
  */
 function trimValue(value: string | undefined): string {
   return value?.trim() ?? "";

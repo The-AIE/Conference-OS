@@ -4,13 +4,8 @@
  */
 
 /**
- * Sequential ticket ladders (#198).
- *
- * Pure helpers only — no DB access. Validation is centralized here so every
- * organizer mutation path (canonical Tickets screen + legacy settings) shares
- * one invariant. Purchase eligibility is evaluated from authoritative occupied
- * inventory (confirmed/sold statuses + active unexpired holds), not the stale
- * TicketType.sold counter.
+ * Evaluate sequential ticket ladders with sale windows, inventory, and progression rules while
+ * preserving transaction-time purchase checks.
  */
 
 export const TIER_PROGRESSION_RULES = [

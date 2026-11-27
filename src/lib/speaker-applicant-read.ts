@@ -4,12 +4,8 @@
  */
 
 /**
- * Read-only SpeakerApplicant history query (#1352).
- *
- * Exposes applications per year, outcome per year, years since last
- * application, and current disposition. Not a bulk export — one applicant
- * per call. Fields are the same class of organizer-facing identity already
- * shown on CFP admin (name, org, disposition), not abstracts or bios.
+ * Read SpeakerApplicant rows through compatibility helpers while normalized-email backfill is
+ * incomplete.
  */
 
 import type { CfpSubmissionStatus } from "@/lib/speaker-applicant-backfill";

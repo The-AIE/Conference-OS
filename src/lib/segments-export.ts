@@ -4,9 +4,8 @@
  */
 
 /**
- * Export SavedSegment membership as formula-safe CSV (#475).
- * Compiles the stored definition server-side via #423 (`buildSegmentRegistrationWhere`)
- * and reuses the report library's RFC-4180 + formula neutralization helpers.
+ * Export SavedSegment membership as formula-safe RFC 4180 CSV after compiling the stored definition
+ * server-side.
  */
 
 import type { PrismaClient } from "@prisma/client";

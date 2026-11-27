@@ -3,9 +3,7 @@
  * SPDX-License-Identifier: AGPL-3.0-or-later
  */
 
-/**
- * Pure slug helper for SupportQueue CRUD (#878).
- */
+/** Generate SupportQueue slugs with pure helpers. */
 
 /** Stable queue slug from display name (lowercase kebab). */
 export function slugifySupportQueueName(name: string): string {

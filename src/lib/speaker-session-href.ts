@@ -3,14 +3,7 @@
  * SPDX-License-Identifier: AGPL-3.0-or-later
  */
 
-/**
- * Public deep-link to a session from speaker surfaces (flip cards, directory,
- * past-speakers grid). Owns the destination so Orbit/Broadside/homepage cannot
- * drift (#833).
- *
- * Matches the long-standing SpeakerCard back-face path: schedule page with a
- * `#session-<id>` hash the board/table honor.
- */
+/** Build a stable public speaker-session link from the event slug and session identity. */
 export function speakerSessionHref(
   eventSlug: string,
   sessionId: string,

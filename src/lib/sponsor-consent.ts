@@ -4,20 +4,12 @@
  */
 
 /**
- * Sponsor data-sharing consent (#200) + consent-gated disclosure (#201).
- *
- * Capture is additive and optional: every registration (or self-service)
- * choice creates an AttendeeConsent evidence row with the exact text shown,
- * version, scope, source IP, and granted true/false. Historical attendees
- * are never backfilled as opted-in.
- *
- * Active consent = granted && withdrawnAt == null for purpose
- * sponsor_data_sharing. Withdrawal sets withdrawnAt on the active row
- * (row kept as evidence). Re-grant creates a new row.
- *
- * Disclosure surfaces must call discloseConsenteeAttendees (or filter via
- * isActiveSponsorConsent / filterAttendeesByActiveConsent) so non-consented
- * PII never reaches sponsors, and every disclosure writes an AuditLog entry.
+ * Record every sponsor-data-sharing choice as additive AttendeeConsent evidence containing the
+ * exact displayed text, version, scope, source IP, and granted value; never backfill historical
+ * attendees as opted in, keep withdrawn rows as evidence, and create a new row on re-grant. Sponsor
+ * disclosures must filter for active unwithdrawn sponsor_data_sharing consent through the canonical
+ * helpers so non-consented PII never leaves the app, and every disclosure must write an AuditLog
+ * entry.
  */
 
 import type { ActorType, Prisma, PrismaClient } from '@prisma/client';
@@ -388,14 +380,7 @@ export type DiscloseSponsorAttendeesResult = {
   disclosedAt: string;
 };
 
-/**
- * Consent-gated disclosure (#201): load confirmed registrations for the
- * event, include ONLY attendees with current (not withdrawn) sponsor
- * data-sharing consent, and write an AuditLog entry recording who accessed
- * which attendee emails and when.
- *
- * Callers must authorize (requireAdmin or owning sponsor) before invoking.
- */
+/** Require explicit sponsor consent before committing the related action. */
 export async function discloseConsenteeAttendees(
   db: SponsorConsentDb,
   input: DiscloseSponsorAttendeesInput

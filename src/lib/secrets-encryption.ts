@@ -4,26 +4,11 @@
  */
 
 /**
- * AES-256-GCM encrypt-at-rest for per-tenant integration secrets (#502).
- *
- * Key: `SECRETS_ENCRYPTION_KEY` — base64-encoded 32-byte key
- * (`openssl rand -base64 32`). Required in production (bootstrap); optional
- * in local/dev so organizers can still save webhooks without the key.
- *
- * Broader sensitive-field encryption (#95 / I-14) reuses these primitives via
- * `src/lib/field-encryption.ts` (same key and wire format; field AAD catalog).
- *
- * Wire format (self-describing, versioned):
- *   enc:v1:<base64url(iv || ciphertext || authTag)>
- *   - iv: 12 bytes (NIST-recommended GCM nonce size)
- *   - authTag: 16 bytes (appended after ciphertext)
- *
- * Optional AAD (additional authenticated data) binds ciphertext to a field
- * context so a blob cannot be swapped between columns without detection.
- *
- * Dual-read: values that do not carry the `enc:v1:` prefix are treated as
- * legacy plaintext (pre-#502 rows). Always write sealed (encrypted) values
- * when the key is configured.
+ * Encrypt integration secrets with AES-256-GCM using a base64 32-byte key, a 12-byte nonce, a
+ * 16-byte authentication tag, and versioned enc:v1 wire format; optional field AAD prevents
+ * ciphertext from being swapped between columns. Legacy unprefixed values remain readable as
+ * plaintext, configured environments always write sealed values, and the shared field-encryption
+ * layer uses the same key and format.
  */
 
 import { createCipheriv, createDecipheriv, randomBytes, timingSafeEqual } from 'node:crypto';

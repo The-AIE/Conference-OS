@@ -4,8 +4,8 @@
  */
 
 /**
- * Pure vendor helpers (issue #362). Shared by the organizer vendor UI,
- * expense row display, server actions, and unit tests. Money is integer cents.
+ * Provide pure vendor display and money helpers shared by organizer UI, expenses, actions, and
+ * tests.
  */
 
 import { z } from "zod";

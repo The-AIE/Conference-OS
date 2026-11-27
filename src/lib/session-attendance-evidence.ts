@@ -5,16 +5,8 @@
 import 'server-only';
 
 /**
- * #520 session attendance evidence — append-only facts, virtual derivation,
- * and correction chains. Eligible instructional minutes are NOT stored here;
- * #521 evaluates the active (non-superseded) chain.
- *
- * Design invariants (schema-batch-plan):
- * 1. No per-session attendance summary table.
- * 2. Virtual evidence is DERIVED from VirtualRegistration into this table
- *    (virtualRegistrationId preserves provenance).
- * 3. Registration.checkInAt and SessionSignup never become evidence rows —
- *    they are detector inputs only.
+ * Store append-only attendance facts and correction chains without persisting derived eligible
+ * minutes or converting check-ins and signups into evidence.
  */
 
 import type {
@@ -332,10 +324,8 @@ export type DeriveVirtualResult = {
 };
 
 /**
- * Derive VirtualRegistration join/leave/watch telemetry into the shared
- * SessionAttendanceEvidence table so #521 evaluates one shape for in-person
- * and virtual. Does NOT invent rows for VirtualRegistration without a linked
- * COS registrationId (guest-only webinar rows).
+ * Derive virtual attendance evidence only for telemetry linked to a ConferenceOS registration,
+ * preserving the VirtualRegistration provenance.
  */
 async function deriveVirtualAttendanceEvidence(options: {
   eventId: string;

@@ -4,33 +4,12 @@
  */
 
 /**
- * Ticket refund / transfer deadline (#1129).
- *
- * Computed, never stored: always the event's local start calendar date minus
- * one week, in `Event.timezone`. Organizers do not edit this date; a hardcoded
- * calendar day in legal copy goes stale the next year.
- *
- * Week-arithmetic rule (explicit):
- *   Subtract exactly 7 calendar days from the event's local Y/M/D. Unlike
- *   calendar-month arithmetic this needs no clamping — every date has a
- *   well-defined day 7 earlier, across month, year, and leap-day boundaries.
- *
- *   "One week before March 3, 2026" is February 24, 2026. "One week before
- *   January 4, 2027" is December 28, 2026. "One week before March 5, 2024"
- *   (leap year) is February 27, 2024.
- *
- * Calendar arithmetic is done on Y/M/D parts extracted with Intl in the event
- * timezone so a UTC instant that falls on a different date than the local
- * calendar day still produces the attendee's local deadline. The subtraction
- * runs through a UTC-anchored Date so month/year rollback is handled by the
- * platform, and the result is read back as UTC parts — independent of the
- * server's own timezone. The formatted label is built from those parts (not by
- * formatting a UTC-midnight Date through the event zone), so the same calendar
- * day is shown regardless of the server's TZ.
- *
- * Date library: the repo already uses `date-fns` for naive `format()` and
- * `Intl.DateTimeFormat` for timezone-aware display (`src/lib/format-time.ts`).
- * This helper uses Intl + Y/M/D math and does not add a dependency.
+ * Compute the refund and transfer deadline as exactly seven local calendar days before the event
+ * start in Event.timezone, never as stored or organizer-edited text, and handle month, year, and
+ * leap-day boundaries through timezone-extracted Y/M/D arithmetic. Perform subtraction with a UTC
+ * anchor and format from the resulting parts rather than a UTC-midnight instant so the displayed
+ * day is independent of server timezone; the resulting label also binds dynamic legal-copy
+ * acceptance.
  */
 
 export type CalendarDate = {
@@ -308,12 +287,7 @@ export function findLegalMustacheTokens(body: string): string[] {
   return [...names];
 }
 
-/**
- * Tokens present in `body` that have no non-empty substitution.
- * `{{REFUND_DEADLINE}}` is resolvable only when `resolved.REFUND_DEADLINE`
- * is a non-empty string (the computed date). Any other `{{TOKEN}}` is
- * unresolved until a later lane teaches the renderer about it (#1112).
- */
+/** Return no refund deadline when policy configuration cannot produce a valid date. */
 export function unresolvedLegalTemplateTokens(
   body: string,
   resolved: Readonly<Record<string, string | null | undefined>>

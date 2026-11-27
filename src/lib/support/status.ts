@@ -4,9 +4,8 @@
  */
 
 /**
- * SupportCase status lifecycle helpers (#878).
- * Happy path: OPEN → PENDING → RESOLVED → CLOSED.
- * RESOLVED/CLOSED may reopen to OPEN; PENDING may return to OPEN.
+ * Enforce the SupportCase lifecycle from OPEN through PENDING, RESOLVED, and CLOSED, allowing
+ * policy-approved reopening to OPEN.
  */
 
 export const SUPPORT_CASE_STATUSES = [

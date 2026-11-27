@@ -4,20 +4,11 @@
  */
 
 /**
- * Pure session sign-up + waitlist helpers (issue #138).
- *
- * Capacity resolution:
- *   Session.capacityOverride when set → else room.capacity when roomId set
- *   → otherwise unlimited (null). Sign-up UI is offered only when capacity
- *   is a positive finite number (capacity-limited = sign-up required).
- *
- * One-per-timeslot (optional): when a session's tags include
- * {@link ONE_PER_TIMESLOT_TAG}, an attendee may not hold another active
- * reservation that overlaps this session's time window.
- *
- * No server / Prisma imports — shared by public actions, organizer roster,
- * and unit tests. Capacity race safety lives in the action layer
- * (transaction + row lock + conditional status).
+ * Resolve signup capacity from Session.capacityOverride, then the assigned room capacity, otherwise
+ * unlimited, and offer signup UI only for a positive finite limit; ONE_PER_TIMESLOT_TAG
+ * additionally forbids overlapping active reservations. Keep these helpers free of Prisma for
+ * public actions, organizer rosters, and tests, while race safety remains in the action transaction
+ * with row locking and conditional status writes.
  */
 
 export type SessionSignupStatusValue =
@@ -102,14 +93,8 @@ export function sessionRequiresSignup(
 }
 
 /**
- * Resolve whether session seat sign-ups are product-enabled (#726).
- *
- * Two-level control:
- * - `Event.sessionSignupsEnabled` — event-wide default (default OFF).
- * - `Session.signupsEnabled` — per-session override; null inherits the event.
- *
- * Resolution: session override wins when non-null; otherwise event default.
- * Missing / null / false event default is off (fail closed).
+ * Resolve session-signup enablement from the per-session override or event default, failing closed
+ * when neither explicitly enables it.
  */
 export function isSessionSignupsEnabled(
   eventSessionSignupsEnabled: boolean | null | undefined,
@@ -505,8 +490,8 @@ export interface WaitlistPromotionNotice {
  * without changing call sites.
  */
 export function notifyWaitlistPromotion(notice: WaitlistPromotionNotice): void {
-  // Pure module (no server imports) — keep console until a client-safe logger exists.
-  // eslint-disable-next-line no-console -- #1322: needs judgment (pure module)
+  // Pure client-safe module; keep console until a client-safe logger exists.
+  // eslint-disable-next-line no-console -- structured promotion notice
   console.info(
     '[session-signups] waitlist-promoted',
     JSON.stringify({

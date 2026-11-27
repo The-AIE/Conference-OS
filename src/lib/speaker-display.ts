@@ -6,15 +6,10 @@
 import { normalizeOptionalHttpUrl } from "@/lib/url-validation";
 
 /**
- * The person's own details win (#2001 PR 2).
- *
- * Public speaker surfaces read an imported snapshot (Session.speaker*,
- * SessionSpeaker, CFP fields). When that speaker is linked to an account with
- * a UserProfile, each non-empty, valid profile field replaces the snapshot
- * field; everything else falls back to the snapshot. Pure: no database.
- *
- * The display name is not overridden: UserProfile has no name column, and the
- * surfaces group and key speakers by the snapshot name.
+ * Overlay each non-empty valid linked UserProfile field on the imported Session, SessionSpeaker, or
+ * CFP snapshot and fall back field-by-field when absent, without database access. Never replace the
+ * display name because UserProfile has no name and public grouping remains keyed by the snapshot
+ * identity.
  */
 
 export type SpeakerDisplay = {
@@ -117,11 +112,7 @@ export function strictSpeakerNameKey(name: string | null | undefined): string {
   return (name ?? "").trim().toLowerCase().split(/\s+/u).filter(Boolean).join(" ");
 }
 
-/**
- * The one account a group of speaker records may show (#2001): every linked
- * record in the group points to it. Null when nothing is linked, or when the
- * group links two different accounts — then the group shows snapshots only.
- */
+/** Return the stored snapshot when no unambiguous linked profile exists. */
 export function soleLinkedAccount(
   clerkUserIds: Iterable<string | null | undefined>,
 ): string | null {

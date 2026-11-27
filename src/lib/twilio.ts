@@ -91,7 +91,7 @@ export interface SendSmsResult {
   skipped?: boolean;
   sid?: string;
   error?: string;
-  /** Registry code when success is false (#516). */
+  /** Return the provider registry error code when a Twilio operation is unsuccessful. */
   code?: string;
 }
 

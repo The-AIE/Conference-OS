@@ -3,11 +3,7 @@
  * SPDX-License-Identifier: AGPL-3.0-or-later
  */
 
-/**
- * Pure effective-benefits math for sponsorship entitlements (#285).
- * Kept free of Prisma / server-only so client components and unit tests
- * can import it without pulling the DB layer.
- */
+/** Combine tier benefits with purchased add-on benefits without duplicating grants. */
 
 /** Minimal benefit shape for pure effective-benefits math. */
 export type EffectiveBenefitSource = {
@@ -20,14 +16,7 @@ export type EffectiveBenefitSource = {
   alsoGrantedByAddOnIds: string[];
 };
 
-/**
- * Pure: effective benefits for a sponsor = their tier's benefitItems
- * UNION any benefits whose alsoGrantedByAddOnIds contains a purchased add-on.
- * De-duplicates by benefit id. Sort: displayOrder, then name, then id.
- *
- * Money-adjacent entitlement logic (#285) — keep tests covering tier-only,
- * add-on-granted, dedupe, and add-on-not-purchased cases.
- */
+/** Calculate effective sponsorship benefits from committed tier and add-on state. */
 export function computeEffectiveBenefits(
   tierBenefits: EffectiveBenefitSource[],
   /** Event-wide candidates that may be granted via add-on purchase. */

@@ -3,15 +3,7 @@
  * SPDX-License-Identifier: AGPL-3.0-or-later
  */
 
-/**
- * Single source for the in-repo Terms of Service template.
- *
- * The public page (`TermsTemplateFallback`) and the stored acceptance
- * snapshot (`TERMS_OF_SERVICE_TEMPLATE_TEXT`) both render from
- * `TERMS_TEMPLATE_SECTIONS`. Acceptance rows must store a permanent copy of
- * exactly what the registrant agreed to — not a live reference to the source
- * page (#20, #1408).
- */
+/** Render organizer terms templates with only allowlisted placeholders and stable fallback content. */
 
 /** Calendar date shown as "Last updated" on the public template fallback. */
 export const TERMS_TEMPLATE_LAST_UPDATED = '2026-08-10';

@@ -34,12 +34,12 @@ export interface RegistrationListRow {
   amountPaidCents: number | null;
   createdAt: Date;
   checkInAt: Date | null;
-  /** #290: null when never verified */
+  /** Use null when ticket verification has never occurred. */
   emailVerifiedAt: Date | null;
   phoneVerifiedAt: Date | null;
   phone: string | null;
   smsConsent: boolean | null;
-  /** #792: true when this row was created by media-credential approval. */
+  /** Mark registrations created by approved media credentials. */
   isMediaCredential: boolean;
 }
 

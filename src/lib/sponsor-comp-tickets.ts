@@ -4,12 +4,8 @@
  */
 
 /**
- * Pure helpers for #139 sponsor comp-ticket allotment, claim tokens, and
- * claimed/remaining math. Free of Prisma so unit tests do not need a database.
- *
- * Allotment source of truth (no schema change):
- *   - Default: SponsorTier.ticketsIncluded
- *   - Override: EventSponsor.customBenefits JSON key `compTicketAllotment`
+ * Issue sponsor comp tickets through the restricted allotment and claim-link flow, never through
+ * public sales.
  */
 
 import { createHash, randomBytes } from "node:crypto";

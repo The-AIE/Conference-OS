@@ -4,14 +4,9 @@
  */
 
 /**
- * #423 SavedSegment filter builder: pure JSON definition parser + compiler
- * that produces Prisma `RegistrationWhereInput` from an allowlisted set of
- * fields/operators. Never accepts arbitrary paths or raw queries — unknown
- * fields/ops fail closed.
- *
- * Schema model `SavedSegment` already lives on main; this module owns the
- * definition shape and server-side compilation used by organizer CRUD and
- * (later) messaging / reports consumers.
+ * Parse SavedSegment JSON into Prisma RegistrationWhereInput using only allowlisted fields and
+ * operators, rejecting unknown operations, arbitrary paths, and raw queries fail-closed. Keep the
+ * definition shape and pure compiler shared by organizer CRUD, messaging, and report consumers.
  */
 
 import type { Prisma, RegistrationStatus } from '@prisma/client';
@@ -568,9 +563,7 @@ export function normalizeSegmentName(name: unknown): string | null {
   return trimmed;
 }
 
-// ---------------------------------------------------------------------------
-// People-query list pagination (#471)
-// ---------------------------------------------------------------------------
+// Paginate people-query results with stable list boundaries.
 
 /**
  * Server-side page size for the organizer people-query match list.
