@@ -5,8 +5,8 @@
  */
 
 /**
- * Production Hub Playbook (#973): create a project + milestones + tasks
- * from a ProjectTemplate in one transaction, anchored to the event start.
+ * Create a template-based project, milestones, and tasks in one transaction with dates anchored to
+ * the event start.
  */
 
 import { createLogger } from "@/lib/logger";
@@ -352,13 +352,8 @@ export async function createProjectFromPlaybookAction(
 }
 
 /**
- * Save-as-template from an existing project (#1443, reverse direction).
- *
- * Derives portable T-offset template items from a project's current tasks +
- * milestones (relative to the event start date), validates them through the
- * same {@link parseProjectTemplateItems} guard the create path uses, and
- * persists a new `ProjectTemplate` that then appears in the New-from-Playbook
- * picker. Undated tasks are skipped and reported — never guessed.
+ * Derive portable date offsets from current tasks and milestones and validate them with the same
+ * parser used by template creation. Skip and report undated tasks rather than guessing their dates.
  */
 export async function saveProjectAsTemplateAction(
   slug: string,
@@ -593,7 +588,7 @@ export async function previewPlaybookAction(
   }
 }
 
-// ─── Re-anchoring (#973 AC: explicit user choice, no silent moves) ─────────
+// Require an explicit shift-or-keep choice before re-anchoring generated dates.
 
 export type ReanchorPreviewData = {
   eventStartDate: string;

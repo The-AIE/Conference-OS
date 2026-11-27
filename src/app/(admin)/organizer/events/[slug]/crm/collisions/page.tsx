@@ -17,10 +17,8 @@ interface Props {
 }
 
 /**
- * #1598 Merge/Collision Resolution screen. Same email, materially different
- * name/company on either side — never auto-merged. Every row here needs one
- * of exactly three explicit human decisions: same person (merge the link),
- * different person (keep separate), or skip for now (defer, recorded).
+ * Require an explicit accept, reject, or recorded deferral for same-email collisions with
+ * materially different identity details. Never merge these records automatically.
  */
 export default async function CrmCollisionsPage({ params }: Props) {
   const { slug } = await params;

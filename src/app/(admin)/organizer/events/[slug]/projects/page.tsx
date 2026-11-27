@@ -27,17 +27,15 @@ export default async function ProjectsPage({ params }: ProjectsPageProps) {
   });
   if (!event) notFound();
 
-  // Team page is gated by requireAdminOrDemoEvent (site-global admin OR
-  // demo-preview), not event-scoped membership. Hide the in-page Team
-  // link for viewers who would bounce to /unauthorized (#1907).
+  // Show the Team link only to site admins or verified demo viewers because that page does not admit
+  // ordinary event membership.
   const adminRole = await resolveClerkAdminRole();
   const canAccessTeamPage =
     (adminRole.status === 'ok' && adminRole.role === 'admin') ||
     (await hasDemoPreviewViewAccess(event.id));
 
-  // Event-scoped gate (cross-vendor review, #972 round 2) — see the sibling
-  // [projectId]/page.tsx comment: OWNER/ADMIN EventMembers must be able to
-  // load this list, not only site-global admin/demo.
+  // Use the event-scoped task permissions shared by project detail so event OWNER/ADMIN members can
+  // load the list.
   const access = await requireEventScopedPageAccess(
     slug,
     event.id,
@@ -59,9 +57,8 @@ export default async function ProjectsPage({ params }: ProjectsPageProps) {
     },
   });
 
-  // Filter to DONE in the query itself — a fourth cross-vendor review round
-  // pointed out the original groupBy aggregated every status and then threw
-  // away everything except DONE in JS, doing needless DB work.
+  // Filter DONE tasks inside the grouped query so the database does not aggregate statuses that the
+  // page discards.
   const doneCounts = await prisma.projectTask.groupBy({
     by: ['projectId'],
     where: { projectId: { in: projects.map((p) => p.id) }, status: 'DONE' },
@@ -71,7 +68,7 @@ export default async function ProjectsPage({ params }: ProjectsPageProps) {
     doneCounts.map((row) => [row.projectId, row._count._all])
   );
 
-  // Curated Playbooks (#973) — upsert defaults, then list for the picker.
+  // Upsert curated playbook defaults before listing templates for the picker.
   const templates = await ensureAndListProjectTemplates();
 
   return (

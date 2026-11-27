@@ -19,4 +19,4 @@ export function SizzleSection(props: EventLandingSectionsProps) {
   );
 }
 
-/** #917: featured (isFeatured) talks grid with highlight/recording video. */
+/** The featured talks grid in keynotes.tsx supplies highlight or recording video links. */

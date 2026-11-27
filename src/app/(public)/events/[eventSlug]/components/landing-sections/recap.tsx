@@ -20,4 +20,4 @@ export function RecapSection(props: EventLandingSectionsProps) {
   );
 }
 
-/** #917: per-event sizzle — reuses homepage click-to-play pattern. */
+/** The per-event sizzle section in sizzle.tsx reuses the homepage click-to-play player. */

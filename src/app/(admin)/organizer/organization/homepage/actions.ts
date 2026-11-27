@@ -9,7 +9,8 @@ import { revalidatePath } from 'next/cache';
 import { requireAuthorized } from '@/lib/authz';
 import { parseHomepageSectionConfig } from '@/lib/homepage-config-schema';
 import { HOMEPAGE_SECTION_TYPES, isHomepageSectionType } from '@/lib/homepage-sections';
-// #1970: the guarded transactions are shared with the MCP system tools.
+// Share guarded homepage transactions with the MCP system tools so both entry points enforce the
+// same rules.
 import {
   addHomepageSectionByKey,
   HomepageWriteFailure,
@@ -143,9 +144,9 @@ export type AddHomepageSectionResult =
 const ADD_SECTION_FAILED = 'The section could not be added. Reload the page and try again.';
 
 /**
- * Append one hidden, config-less section to the end of the homepage (#21).
- * Same transaction, validation, and idempotence as the add_homepage_section
- * MCP tool: an existing key of the same type is returned unchanged.
+ * Append a hidden section without config using the same validation and transaction as the
+ * add_homepage_section MCP tool. An existing key of the same type is returned unchanged for
+ * idempotence.
  */
 export async function addHomepageSection(input: unknown): Promise<AddHomepageSectionResult> {
   await requireAuthorized('organizer:admin', '/organizer/organization/homepage');

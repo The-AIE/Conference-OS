@@ -32,7 +32,7 @@ import {
   updateMetaCampaignStatus,
 } from "./actions";
 
-/** Matches the server-side launch/reactivation fallback exactly (#1684). */
+/** Keep the daily-budget default identical to the server's launch and reactivation fallback. */
 export const DEFAULT_DAILY_BUDGET = "25.00";
 import type {
   AssetSetRow,
@@ -331,11 +331,8 @@ export function usePromotionsController({
     });
   };
 
-  // #1684: launching a paid campaign from a generated asset set. Restored
-  // after the #1688 refactor dropped the launch flow entirely (round-3
-  // review finding on #1690) — confirmation names the budget before the
-  // transition starts, and confirmedBudget must equal what the server
-  // resolves or the launch is rejected.
+  // Name the daily budget in a confirmation before launching a paid campaign. The server rejects
+  // confirmedBudget unless it matches the budget it resolves.
   const handleLaunchPaidCampaign = (
     channel: "meta" | "linkedin" | "google",
     assetSetId: string,
@@ -397,10 +394,8 @@ export function usePromotionsController({
     });
   };
 
-  // #1684: activating spend requires a per-launch confirmation naming the
-  // budget; the server compares confirmedBudget to the campaign row and
-  // rejects on mismatch, so this value must be what the operator saw.
-  // Fallback mirrors the server's ('25.00') exactly.
+  // Confirm the exact budget the operator sees before activating spend. Match the server's 25.00
+  // fallback so confirmation cannot authorize a different amount.
   const confirmSpend = (
     dailyBudgetAmount: string | null | undefined,
     channelLabel: string,
@@ -600,9 +595,7 @@ export function usePromotionsController({
         ? "text-red-400"
         : "text-amber-300";
 
-  // Which channels can launch a paid campaign right now (#1684): the
-  // channel toggle is on AND the connection is live. Drives the launch
-  // buttons in PromotionAssetBrowser.
+  // Enable each launch button only when both its channel toggle and live connection permit launch.
   const launchChannels = {
     meta: Boolean(adsToggles.metaAdsEnabled && metaState?.connected),
     linkedin: Boolean(adsToggles.linkedInAdsEnabled && linkedInState?.connected),

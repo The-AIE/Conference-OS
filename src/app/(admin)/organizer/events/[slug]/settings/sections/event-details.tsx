@@ -25,10 +25,8 @@ import {
 } from '@/lib/seed-provenance';
 import { toast } from 'sonner';
 import { EventImageUploadButton } from './event-image-upload';
-// Reused destructive-action confirmation pattern (#322 / #1193): ConfirmDialog
-// is the only structured confirm dialog in this codebase (schedule-builder,
-// attendee-organizations, task-collab-panel). Import across the settings/
-// schedule boundary is reuse, not a new pattern.
+// Reuse ConfirmDialog for settings decisions so destructive confirmation behavior stays consistent
+// across features.
 import ConfirmDialog from '../../schedule/components/confirm-dialog';
 
 export type LegalGoLiveWarning = {
@@ -39,14 +37,11 @@ export type LegalGoLiveWarning = {
 interface EventDetailsSectionProps {
   event: Event;
   /**
-   * #1131: warn (do not block) when Status is Published but required legal
-   * documents are still the template or contain `[PLACEHOLDER]` tokens.
+   * Warn without blocking when publishing with template legal documents or unresolved placeholder
+   * tokens.
    */
   legalGoLive?: LegalGoLiveWarning;
-  /**
-   * #1425: seeded Event/Session/SessionSpeaker/TicketType/Sponsor/FaqItem
-   * rows for this event. Same query as the publish gate.
-   */
+  /** Show the event's seeded rows from the same query used by the publish gate. */
   seededRows?: SeededEventRow[];
 }
 
@@ -105,7 +100,7 @@ export default function EventDetailsSection({
     xHandle: event.xHandle || '',
     linkedinUrl: event.linkedinUrl || '',
     hashtag: event.hashtag || '',
-    /** #726: event-wide default for session seat reservations. */
+    /** Set the event-wide default for session seat reservations. */
     sessionSignupsEnabled: event.sessionSignupsEnabled === true,
   });
 
@@ -152,10 +147,9 @@ export default function EventDetailsSection({
   });
 
   /**
-   * Client-side first (#1209): a multi-MB data: URI in Banner URL exceeds
-   * Next's default 1MB server-action body limit, so updateEventDetails never
-   * runs and the organizer only saw a generic failure. Reject here with the
-   * shared pure URL-field guard before any network write.
+   * Reject data URLs and overlong URL fields before sending because a large inline image can exceed
+   * Next's server-action body limit before validation runs. Reuse the shared URL guard to provide a
+   * specific client error.
    */
   const validateUrlFieldsClientSide = (): boolean => {
     const errors = validateEventDetailsUrlFields({
@@ -217,8 +211,8 @@ export default function EventDetailsSection({
       );
     } catch (error) {
       const message = error instanceof Error ? error.message : '';
-      // Shared matcher: only genuine body-size signals — not stale-deployment
-      // "Failed to find Server Action" (#1209).
+      // Recognize actual request-body size failures without mislabeling stale-deployment Failed to find
+      // Server Action errors.
       if (isServerActionBodySizeError(message)) {
         toast.error(
           'One of the URL fields is too large to save. Use an https:// URL, not an inlined image.'
@@ -716,9 +710,10 @@ export default function EventDetailsSection({
         </div>
       </form>
 
-      {/* #1193: only shown when the server reports dates are changing AND
-          sessions already exist. Keep is the safe default; clear is the
-          secondary destructive path. Cancel aborts with no write. */}
+      {/*
+       * Ask only when the server reports changed dates and existing sessions. Default to keeping the
+       * schedule, make clearing the destructive alternative, and cancel without writing.
+       */}
       <ConfirmDialog
         open={scheduleConfirm !== null}
         title="Event dates are changing"

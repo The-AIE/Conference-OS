@@ -4,14 +4,9 @@
  */
 
 /**
- * "Convince Your Boss" — per-event manager-approval letter generator (#1062).
- *
- * Server-rendered and indexable: "how do I convince my boss to send me to
- * <conference>" is a real query and an answer-engine surface, so the letter and
- * its facts must exist in the HTML rather than being assembled client-side.
- *
- * Gated on EventJustificationConfig.enabled, which defaults false — publishing
- * an event never silently creates this URL.
+ * Render the manager-approval letter and event facts on the server so search engines can index
+ * them. Require EventJustificationConfig.enabled, which defaults to false, before publishing this
+ * route.
  */
 
 import { notFound } from 'next/navigation';

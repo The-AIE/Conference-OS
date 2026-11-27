@@ -112,8 +112,8 @@ export default function CfpForm({
   });
 
   /**
-   * Validate the current step's fields before moving forward (#2115). Going
-   * backwards never validates — the speaker may be returning to fix something.
+   * Validate the current step before advancing. Allow backward navigation without validation so
+   * speakers can return to correct earlier fields.
    */
   const goToStep = async (target: CfpStep) => {
     if (target > step) {

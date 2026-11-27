@@ -5,16 +5,9 @@
  */
 
 /**
- * Playbook re-anchor banner (#973): shown when a template-generated
- * project's incomplete Playbook-generated task dates no longer match the
- * event's current start date (i.e. the event date changed after generation).
- *
- * Policy: no silent moves. The organizer explicitly chooses between
- * "shift incomplete items onto the new date" and "keep current dates".
- * Keeping is remembered per project + proposal identity in localStorage
- * (the hash of applied-anchor + event start + write set), so a later
- * A→B keep / B→C shift / C→B cycle cannot re-hide real drift. Drift
- * itself is computed server-side from the stored applied-anchor.
+ * Require an explicit shift-or-keep decision when incomplete generated dates drift from the event
+ * start. Remember keep by project and proposal identity, including applied anchor and write set, so
+ * later date cycles cannot hide fresh drift.
  */
 
 import { useCallback, useState, useSyncExternalStore, useTransition } from 'react';

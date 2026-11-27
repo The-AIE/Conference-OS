@@ -30,7 +30,7 @@ export type FeaturedSession = {
   virtualSession: { id: string } | null;
 };
 
-/** #917 keynotes section card (isFeatured sessions). */
+/** Card data for featured sessions in the keynotes section. */
 
 export type KeynoteCard = {
   id: string;
@@ -83,8 +83,8 @@ export type EventLandingSectionsProps = {
   venue: LandingVenue;
   capacityAvailability: CapacityAvailabilityMessage | null;
   /**
-   * #745: past endDate / COMPLETED / CANCELLED — hide hero share and keep
-   * capacity label consistent with ticket CTAs (`isEventRegistrationClosed`).
+   * Hide hero sharing and align capacity text with ticket CTAs when isEventRegistrationClosed reports
+   * a past, completed, or cancelled event.
    */
   registrationClosed?: boolean;
   /**
@@ -94,8 +94,8 @@ export type EventLandingSectionsProps = {
   calendarExportAvailable?: boolean;
   scheduleIsPublished: boolean;
   /**
-   * #322: socials render in EventPublicFooter (event layout), not the hero.
-   * Prop retained optional for callers that still pass it; ignored here.
+   * Render socials in EventPublicFooter rather than the hero. Keep this optional prop for callers
+   * that still supply it, but ignore its value here.
    */
   social?: {
     xHandle: string | null;
@@ -104,30 +104,29 @@ export type EventLandingSectionsProps = {
   };
   ticketSaleOpen: boolean;
   /**
-   * #784: when external, public ticket CTAs open this HTTPS URL in a new tab.
-   * When null/omitted with ticketSaleOpen, CTAs use native /register.
-   * Parent should pass a CTA already gated for closed/past events.
+   * Use this HTTPS URL for external ticket CTAs in a new tab; otherwise open native /register when
+   * ticket sales are open. The parent must gate the CTA for closed or past events.
    */
   ticketCtaHref?: string | null;
   ticketCtaExternal?: boolean;
   /**
-   * #322: resolved ticket CTA kind from resolvePublicTicketCta. When omitted,
-   * derived from ticketSaleOpen / ticketCtaHref for backward compatibility.
+   * Use the ticket kind resolved by resolvePublicTicketCta. When omitted, derive it from
+   * ticketSaleOpen and ticketCtaHref for existing callers.
    */
   ticketCtaKind?: PublicTicketCta['kind'];
-  /** #322: at least one TicketType exists for this event. */
+  /** Whether the event has at least one TicketType. */
   hasTicketTypes?: boolean;
   cfpOpen: boolean;
   scholarshipOpen: boolean;
   hasPublishedVolunteerNeeds: boolean;
   /**
-   * #322: curated attendee organizations for the logo marquee under the hero.
-   * Empty / omitted → marquee section is not rendered (no placeholders).
+   * Curated attendee organizations for the hero logo marquee. Omit the section when this list is
+   * empty instead of rendering placeholders.
    */
   attendeeOrganizations?: MarqueeEntry[];
   /** Vector-mark size from site chrome. Omitted keeps the product tile. */
   marqueeTile?: 'standard' | 'compact';
-  /** Type-driven presentation (#117). */
+  /** Choose presentation based on the event type. */
   showScheduleCta?: boolean;
   emphasizeVenue?: boolean;
   scheduleSectionTitle?: string;
@@ -143,25 +142,25 @@ export type EventLandingSectionsProps = {
   tracks: TrackCard[];
   tracksSectionTitle: string;
   formatSessionTime: (startTime: Date) => string;
-  /** #661 visual template — structural art direction for hero/speakers. */
+  /** Visual template controlling the hero and speaker section structure. */
   visualTemplate?: 'orbit' | 'broadside';
   /**
-   * #917 sizzle reel from Event.sizzleVideoUrl / sizzlePosterUrl.
-   * Empty/omitted → section omitted via data availability (no org fallback).
+   * Event-specific sizzle video and poster. Omit the section when unavailable rather than falling
+   * back to organization media.
    */
   sizzleVideoUrl?: string | null;
   sizzlePosterUrl?: string | null;
-  /** #917 curated isFeatured sessions (already ordered). */
+  /** Curated featured sessions in their intended display order. */
   keynotes?: KeynoteCard[];
-  /** #917 highlighted EventTestimonial cards. */
+  /** Highlighted EventTestimonial cards for this event. */
   highlightedTestimonials?: TestimonialCard[];
   /** Event.reviewIcon for the reviews scroller. */
   reviewIcon?: string | null;
-  /** #9: hotel blocks + transit info for the Travel section. */
+  /** Hotel blocks and transit information for the Travel section. */
   travelContent?: EventTravelContent;
   /**
-   * #9: read directly from Venue.parkingInfo — reused, not duplicated, on
-   * the Travel page. Null/omitted when there is no venue or no parking note.
+   * Reuse Venue.parkingInfo on the Travel page instead of duplicating it. Leave null or omitted when
+   * the venue has no parking note.
    */
   venueParkingInfo?: string | null;
 };
@@ -186,12 +185,11 @@ export function PrimaryCta({
   children: ReactNode;
   resolved: ResolvedEventPageConfig;
   className?: string;
-  /** #784: third-party ticket URLs open in a new tab with rel=noopener. */
+  /** Open third-party ticket links in a new tab with rel=noopener. */
   external?: boolean;
   /**
-   * #9 round 2 review: override the accessible name when `children` alone
-   * would be ambiguous — e.g. a repeated "Book now" across several hotel
-   * cards. Leaves the visible label untouched.
+   * Override the accessible name for ambiguous repeated labels such as hotel booking links. Preserve
+   * the visible button text.
    */
   ariaLabel?: string;
 }) {
@@ -290,7 +288,7 @@ export function HeroSupportingMeta({
   );
 }
 
-/** #322: attendee-org logo scroller under the hero; omitted when empty. */
+/** Render the attendee-organization logo scroller below the hero only when logos exist. */
 
 export function AttendeeOrganizationsMarquee({
   items,

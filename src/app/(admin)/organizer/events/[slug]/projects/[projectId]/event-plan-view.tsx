@@ -53,17 +53,9 @@ export default function EventPlanView({
   );
   const [isPending, startTransition] = useTransition();
 
-  // Sticky expiry for stored rejections (round-2/round-3 review): merely
-  // gating a stale rejection at render is not enough -- if the value
-  // later cycles back to wasValue/liveValue (room deactivated then
-  // reactivated at old capacity), a suppressed-but-retained entry would
-  // resurrect. Delete it the first render it is observed invalid. This is
-  // the React-docs "adjust state while rendering" pattern (a guarded
-  // same-component setState during render, which React applies before
-  // committing), deliberately NOT an effect -- repo lint forbids
-  // setState-in-effect, and the docs pattern avoids the cascading render.
-  // withoutExpiredFigureRejections returns the same object when nothing
-  // expired, so this setState is self-terminating.
+  // Remove invalid stored figure rejections during render so values cycling back cannot resurrect an
+  // expired dismissal. The helper returns the same object when unchanged, making the guarded state
+  // update terminate before commit without an effect-driven extra render.
   const nextRejections = withoutExpiredFigureRejections(
     plan.figures as FigureCard[],
     rejections

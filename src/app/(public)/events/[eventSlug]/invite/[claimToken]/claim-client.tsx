@@ -51,7 +51,7 @@ export default function InviteClaimClient({ invite }: { invite: InviteData }) {
   const [answers, setAnswers] = useState<RegistrationAnswerInput>({});
   const [error, setError] = useState('');
   const [loading, setLoading] = useState(false);
-  /** Community / Beehiiv invite opt-in (#579) — unchecked by default. */
+  /** Keep community and Beehiiv invitation consent unchecked until the attendee opts in. */
   const [communityInviteConsent, setCommunityInviteConsent] = useState(false);
   const [ticketTypeId, setTicketTypeId] = useState(
     invite.tickets[0]?.id ?? ''

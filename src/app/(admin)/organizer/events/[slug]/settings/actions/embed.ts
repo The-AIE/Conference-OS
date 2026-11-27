@@ -154,6 +154,4 @@ export async function rotateEmbedToken(
   return { success: true, config: toEmbedConfigDto(config) };
 }
 
-// ---------------------------------------------------------------------------
-// #1062: "Convince Your Boss" justification letter configuration
-// ---------------------------------------------------------------------------
+// Configure the Convince Your Boss justification letter for the event.
