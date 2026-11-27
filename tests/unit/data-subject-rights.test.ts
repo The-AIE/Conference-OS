@@ -1735,6 +1735,23 @@ describe('exportDataSubject', () => {
     expect(result.bundle.groupSeats).toEqual([]);
   });
 
+  it.each(['grace@example.com', ' ADA@EXAMPLE.COM '])('scopes nested order purchaser email %s to the subject', async (purchaserEmail) => {
+    const orderDetails = {
+      id: 'group_order', amountCents: 25000, currency: 'usd',
+      paymentStatus: 'PAID', paymentMethod: 'INVOICE',
+      createdAt: new Date('2026-01-01T00:00:00.000Z'),
+    };
+    const ticketOrder = { ...orderDetails, purchaserEmail };
+    const registration = makeReg({ ticketOrderId: ticketOrder.id, ticketOrder });
+    const db = createMockDb({ registrations: [registration] });
+    const result = await exportDataSubject(db, ERASE_INPUT);
+    expect(result.json).not.toContain('grace@example.com');
+    expect(result.bundle.registrations).toEqual([{
+      ...registration,
+      ticketOrder: purchaserEmail === 'grace@example.com' ? orderDetails : ticketOrder,
+    }]);
+  });
+
   it('exports purchaser order data without a different billing party', async () => {
     const db = createMockDb({ orders: [{
       id: 'order', purchaserEmail: 'ada@example.com', purchaserFirstName: 'Ada',
@@ -2102,6 +2119,42 @@ describe('fixed Clerk id and in-transaction ownership (#409)', () => {
 });
 
 describe('eraseDataSubject', () => {
+  it.each([
+    ['purchaser', { purchaserLastName: 'Lovelace' }],
+    ['billing', { billingAddress: '1 Private Street', taxId: 'PRIVATE-TAX' }],
+    ['billing', { billingAddress: '1 Private Street' }],
+    ['billing', { taxId: 'PRIVATE-TAX' }],
+    ['billing', { billingCompany: 'Private Company' }],
+  ] as const)('finishes partially erased %s order fields %j', async (side, residual) => {
+    const purchaser = {
+      purchaserEmail: anonymizeEmail('ada@example.com'),
+      purchaserFirstName: REDACTED_NAME, purchaserLastName: REDACTED_NAME,
+    };
+    const billing = {
+      billingEmail: anonymizeEmail('ada@example.com'), billingContactName: REDACTED_NAME,
+      billingCompany: REDACTED_NAME, billingAddress: '[redacted]', taxId: null,
+    };
+    const erased = {
+      id: 'partial_order', amountCents: 25000,
+      ...(side === 'purchaser' ? purchaser : {
+        purchaserEmail: 'grace@example.com', purchaserFirstName: 'Grace', purchaserLastName: 'Hopper',
+      }),
+      ...(side === 'billing' ? billing : {
+        billingEmail: 'finance@example.com', billingContactName: 'Pat Finance',
+        billingCompany: 'Company', billingAddress: 'Other street', taxId: 'OTHER-TAX',
+      }),
+    };
+    const db = createMockDb({ orders: [{ ...erased, ...residual }] });
+    const result = await eraseDataSubject(db, ERASE_INPUT);
+    expect(db._state.orders).toEqual([erased]);
+    expect(result.status).toBe('COMPLETED');
+    expect(result.ticketOrdersUpdated).toBe(1);
+    const again = await eraseDataSubject(db, ERASE_INPUT);
+    expect(again.status).toBe('COMPLETED');
+    expect(again.ticketOrdersUpdated).toBe(0);
+    expect(db._state.orders).toEqual([erased]);
+  });
+
   it.each(['purchaser', 'billing'] as const)('erases only the subject %s side of a shared order', async (side) => {
     const order = {
       id: 'shared_order',
@@ -3914,7 +3967,7 @@ describe('eraseDataSubject mixed-subject oracle', () => {
       registrationsUpdated: 2,
       scholarshipApplicationsUpdated: 2,
       virtualRegistrationsUpdated: 2,
-      ticketOrdersUpdated: 4,
+      ticketOrdersUpdated: 5,
       groupSeatsUpdated: 1,
       cfpSubmissionsUpdated: 1,
       speakerCommsUpdated: 3,
@@ -3923,7 +3976,7 @@ describe('eraseDataSubject mixed-subject oracle', () => {
       anonymizedEmail: adaErased,
     });
     expect(db._state.requests[0]?.notes).toBe(
-      'Erasure completed: anonymized 2 registration(s), 2 scholarship app(s), 2 virtual reg(s), 4 order(s), 1 CFP submission(s), 2 volunteer profile(s), 3 volunteer benefit grant(s).'
+      'Erasure completed: anonymized 2 registration(s), 2 scholarship app(s), 2 virtual reg(s), 5 order(s), 1 CFP submission(s), 2 volunteer profile(s), 3 volunteer benefit grant(s).'
     );
 
     const byId = (rows: Array<Record<string, unknown>>, id: string) => {
@@ -4082,9 +4135,9 @@ describe('eraseDataSubject mixed-subject oracle', () => {
     });
     expect(byId(db._state.orders, 'ord_done')).toMatchObject({
       purchaserEmail: adaErased,
-      billingCompany: 'Already',
-      billingAddress: 'old address',
-      taxId: 'KEEP-TAX',
+      billingCompany: REDACTED_NAME,
+      billingAddress: '[redacted]',
+      taxId: null,
       amountCents: 400,
     });
     expect(byId(db._state.orders, 'ord_grace')).toMatchObject({
@@ -4315,7 +4368,7 @@ describe('eraseDataSubject mixed-subject oracle', () => {
     expect(groups('virtualRegistration')).toEqual([['virt_ada'], ['virt_linked']]);
     expect(groups('ticketOrder')).toEqual([
       ['ord_blank_company'],
-      ['ord_company'],
+      ['ord_company', 'ord_done'],
       ['ord_null_company'],
       ['ord_split'],
     ]);

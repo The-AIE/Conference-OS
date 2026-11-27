@@ -299,7 +299,14 @@ export async function exportDataSubject(
         registrations,
         subjectEmail,
         clerkIdSet
-      )
+      ).map((reg) => {
+        if (!reg.ticketOrder) return reg;
+        const { purchaserEmail, ...orderDetails } = reg.ticketOrder;
+        return {
+          ...reg,
+          ticketOrder: emailValueMatches(purchaserEmail, emails) ? reg.ticketOrder : orderDetails,
+        };
+      })
     );
 
     const bundle: DataSubjectExportBundle = {

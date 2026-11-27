@@ -376,12 +376,16 @@ export {
 
 /** Shared by order writes and verification so another party never keeps an order pending. */
 export function hasPendingOrderErasure(row: {
-  purchaserFirstName: string; purchaserEmail: string;
-  billingContactName: string; billingEmail: string;
+  purchaserFirstName: string; purchaserLastName: string; purchaserEmail: string;
+  billingContactName: string; billingEmail: string; billingCompany: string | null;
+  billingAddress: string; taxId: string | null;
 }, emails: readonly string[]): boolean {
   return (emailValueMatches(row.purchaserEmail, emails) && !(row.purchaserFirstName === REDACTED_NAME &&
+    row.purchaserLastName === REDACTED_NAME &&
     isAnonymizedEmail(row.purchaserEmail))) ||
     (emailValueMatches(row.billingEmail, emails) && !(row.billingContactName === REDACTED_NAME &&
+      (!row.billingCompany || row.billingCompany === REDACTED_NAME) &&
+      row.billingAddress === '[redacted]' && row.taxId === null &&
       isAnonymizedEmail(row.billingEmail)));
 }
 /** Keep exactly the primary rows that still require the existing erasure writes. */
