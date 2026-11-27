@@ -6,12 +6,11 @@
 import type { Prisma } from '@prisma/client';
 
 import { emailMatchWhere, findIdsByLowerEmail, findIdsByLowerPrefix } from './email-lookup';
-import { emailValueMatches } from './redact';
 import type { DataSubjectDb, VolunteerProfilePiiSnapshot } from './subject';
 import {
   anonymizeEmail,
   findSubjectRegistrations,
-  REDACTED_NAME, isRegistrationErased, isVolunteerProfileErased, isVolunteerGrantTextRedacted,
+  erasureDataChanges, isRegistrationErased, isVolunteerProfileErased, isVolunteerGrantTextRedacted,
   isAnonymizedEmail,
   legacyAnonymizeEmail,
   legacyErasureHash,
@@ -20,6 +19,10 @@ import {
   subjectEmailLookupValues,
   subjectErasureHash,
 } from './subject';
+
+import { findIdsByPhone, phoneValueMatches, phoneMatchClauses } from './phone-lookup';
+
+import { PRIMARY_ERASURE_DATA as payload } from './erasure-data';
 
 type VolunteerLookup =
   | { kind: 'exact'; email: string }
@@ -137,16 +140,16 @@ type VolunteerAcceptanceRow = {
  * this query.
  */
 /** Same predicate discovery uses for volunteer profiles. */
-export function subjectVolunteerOwnership(subjectEmail: string): {
+export function subjectVolunteerOwnership(subjectEmail: string, phones: readonly string[] = []): {
   where: Prisma.VolunteerProfileWhereInput;
-  owns: (row: { email?: string | null; emailNormalized?: string | null }) => boolean;
+  owns: (row: { email?: string | null; emailNormalized?: string | null; phone?: string | null }) => boolean;
 } {
   const lookup = volunteerLookup(subjectEmail);
   return {
     where: volunteerProfileWhere(lookup),
     owns: (row) =>
       volunteerFieldMatches(row.emailNormalized, lookup) ||
-      volunteerFieldMatches(row.email, lookup),
+      volunteerFieldMatches(row.email, lookup) || phoneValueMatches(row.phone, phones),
   };
 }
 
@@ -177,13 +180,16 @@ async function volunteerIdsForLookup(
 
 async function findSubjectVolunteerProfiles(
   db: DataSubjectDb,
-  subjectEmail: string
+  subjectEmail: string,
+  phones: readonly string[] = [],
 ): Promise<VolunteerProfileRow[]> {
-  const ownership = subjectVolunteerOwnership(subjectEmail);
-  const rawIds = await volunteerIdsForLookup(db, volunteerLookup(subjectEmail));
+  const ownership = subjectVolunteerOwnership(subjectEmail, phones);
+  const emailIds = await volunteerIdsForLookup(db, volunteerLookup(subjectEmail));
+  const phoneIds = await findIdsByPhone(db, 'VolunteerProfile', 'phone', phones);
+  const rawIds = emailIds === null || phoneIds === null ? null : [...new Set([...emailIds, ...phoneIds])];
   if (rawIds && rawIds.length === 0) return [];
   const rows = await db.volunteerProfile.findMany({
-    where: rawIds ? { id: { in: rawIds } } : ownership.where,
+    where: rawIds ? { id: { in: rawIds } } : { OR: [...(ownership.where.OR ?? [ownership.where]), ...phones.map((phone) => ({ phone }))] },
   });
   return rows.filter(ownership.owns);
 }
@@ -320,19 +326,19 @@ async function findWhere<T>(
   return where ? findMany({ where }) : [];
 }
 
-export async function discoverTargets(db: DataSubjectDb, subjectEmail: string, fixedClerkIds?: readonly string[], retainedRegistrationIds: readonly string[] = []) {
+export async function discoverTargets(db: DataSubjectDb, subjectEmail: string, fixedClerkIds?: readonly string[], retainedRegistrationIds: readonly string[] = [], phones: readonly string[] = []) {
   const emails = subjectEmailLookupValues(subjectEmail);
-  const { registrations, clerkIds } = await findSubjectRegistrations(db, subjectEmail, fixedClerkIds);
+  const { registrations, clerkIds } = await findSubjectRegistrations(db, subjectEmail, fixedClerkIds, phones);
   const registrationIds = [...new Set([...retainedRegistrationIds, ...registrations.map((row) => row.id)])];
   // Retain own registration ids after their identifying fields have been erased.
   const answers = registrationIds.length > 0
     ? await db.registrationAnswer.findMany({ where: { registrationId: { in: registrationIds } } })
     : [];
   const regExtra = registrationIds.length ? [{ registrationId: { in: registrationIds } }] : [];
-  const profiles = await findSubjectVolunteerProfiles(db, subjectEmail);
+  const profiles = await findSubjectVolunteerProfiles(db, subjectEmail, phones);
   const evidence = await findSubjectVolunteerEvidence(db, profiles);
   const [scholarshipWhere, virtualWhere, orderWhere, seatWhere, cfpWhere, commWhere] = await Promise.all([
-    emailMatchWhere(db, 'ScholarshipApplication', ['email'], emails),
+    emailMatchWhere(db, 'ScholarshipApplication', ['email'], emails, await phoneMatchClauses(db, 'ScholarshipApplication', phones)),
     emailMatchWhere(db, 'VirtualRegistration', ['email'], emails, regExtra),
     emailMatchWhere(db, 'TicketOrder', ['purchaserEmail', 'billingEmail'], emails),
     emailMatchWhere(db, 'GroupSeat', ['inviteEmail'], emails, regExtra),
@@ -380,27 +386,19 @@ export function hasPendingOrderErasure(row: {
   billingContactName: string; billingEmail: string; billingCompany: string | null;
   billingAddress: string; taxId: string | null;
 }, emails: readonly string[]): boolean {
-  return (emailValueMatches(row.purchaserEmail, emails) && !(row.purchaserFirstName === REDACTED_NAME &&
-    row.purchaserLastName === REDACTED_NAME &&
-    isAnonymizedEmail(row.purchaserEmail))) ||
-    (emailValueMatches(row.billingEmail, emails) && !(row.billingContactName === REDACTED_NAME &&
-      (!row.billingCompany || row.billingCompany === REDACTED_NAME) &&
-      row.billingAddress === '[redacted]' && row.taxId === null &&
-      isAnonymizedEmail(row.billingEmail)));
+  return erasureDataChanges(row, payload.TicketOrder(row, emails));
 }
 /** Keep exactly the primary rows that still require the existing erasure writes. */
 export function pendingTargets(targets: Awaited<ReturnType<typeof discoverTargets>>, emails: readonly string[]) {
-  const named = (row: { firstName: string; lastName: string; email: string }) =>
-    row.firstName === REDACTED_NAME && row.lastName === REDACTED_NAME && isAnonymizedEmail(row.email);
   return {
-    RegistrationAnswer: targets.answers.filter((row) => row.value !== '[redacted]').map((row) => row.id),
+    RegistrationAnswer: targets.answers.filter((row) => erasureDataChanges(row, payload.RegistrationAnswer())).map((row) => row.id),
     Registration: targets.registrations.filter((row) => !isRegistrationErased(row)).map((row) => row.id),
-    ScholarshipApplication: targets.scholarships.filter((row) => !(named(row) && row.phone == null)).map((row) => row.id),
-    VirtualRegistration: targets.virtuals.filter((row) => !named(row)).map((row) => row.id),
+    ScholarshipApplication: targets.scholarships.filter((row) => erasureDataChanges(row, payload.ScholarshipApplication(row))).map((row) => row.id),
+    VirtualRegistration: targets.virtuals.filter((row) => erasureDataChanges(row, payload.VirtualRegistration(row))).map((row) => row.id),
     TicketOrder: targets.orders.filter((row) => hasPendingOrderErasure(row, emails)).map((row) => row.id),
-    GroupSeat: targets.seats.filter((row) => row.inviteEmail != null && emailValueMatches(row.inviteEmail, emails) && !isAnonymizedEmail(row.inviteEmail)).map((row) => row.id),
-    CfpSubmission: targets.cfps.filter((row) => !named(row)).map((row) => row.id),
-    SpeakerComm: targets.comms.filter((row) => !(row.recipientName === REDACTED_NAME && isAnonymizedEmail(row.recipientEmail))).map((row) => row.id),
+    GroupSeat: targets.seats.filter((row) => erasureDataChanges(row, payload.GroupSeat(row, emails))).map((row) => row.id),
+    CfpSubmission: targets.cfps.filter((row) => erasureDataChanges(row, payload.CfpSubmission(row))).map((row) => row.id),
+    SpeakerComm: targets.comms.filter((row) => erasureDataChanges(row, payload.SpeakerComm(row))).map((row) => row.id),
     VolunteerProfile: targets.profiles.filter((row) => !isVolunteerProfileErased(row)).map((row) => row.id),
     VolunteerBenefitGrant: targets.grants.filter((row) =>
       !isVolunteerGrantTextRedacted(row)).map((row) => row.id),

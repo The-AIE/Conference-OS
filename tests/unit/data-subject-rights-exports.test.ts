@@ -218,9 +218,11 @@ const SPLIT_MODULES = [
   'coverage.ts',
   'email-lookup.ts',
   'erase.ts',
+  'erasure-data.ts',
   'export.ts',
   'index.ts',
   'inventory.ts',
+  'phone-lookup.ts',
   'redact.ts',
   'subject.ts',
   'volunteers.ts',
@@ -231,16 +233,18 @@ const MODULE_LINE_CAP = 500;
 const ALLOWED_SIBLINGS: Record<(typeof SPLIT_MODULES)[number], ReadonlySet<string>> = {
   'alias.ts': new Set(['email-lookup.ts']),
   'email-lookup.ts': new Set(),
+  'phone-lookup.ts': new Set(),
+  'erasure-data.ts': new Set(['alias.ts', 'redact.ts', 'subject.ts']),
   'coverage-models.ts': new Set(['inventory.ts']),
-  'coverage.ts': new Set(['alias.ts', 'coverage-models.ts', 'email-lookup.ts', 'inventory.ts', 'redact.ts']),
-  'redact.ts': new Set(['alias.ts', 'coverage-models.ts', 'subject.ts']),
-  'erase.ts': new Set(['alias.ts', 'coverage.ts', 'redact.ts', 'subject.ts', 'volunteers.ts']),
-  'export.ts': new Set(['alias.ts', 'coverage.ts', 'email-lookup.ts', 'redact.ts', 'subject.ts', 'volunteers.ts']),
+  'coverage.ts': new Set(['alias.ts', 'coverage-models.ts', 'email-lookup.ts', 'inventory.ts', 'phone-lookup.ts', 'redact.ts']),
+  'redact.ts': new Set(['alias.ts', 'coverage-models.ts', 'subject.ts', 'phone-lookup.ts']),
+  'erase.ts': new Set(['alias.ts', 'coverage.ts', 'erasure-data.ts', 'phone-lookup.ts', 'redact.ts', 'subject.ts', 'volunteers.ts']),
+  'export.ts': new Set(['alias.ts', 'coverage.ts', 'email-lookup.ts', 'phone-lookup.ts', 'redact.ts', 'subject.ts', 'volunteers.ts']),
   'index.ts': new Set(['subject.ts', 'volunteers.ts', 'export.ts', 'erase.ts']),
   'inventory.ts': new Set(),
-  'subject.ts': new Set(['alias.ts', 'email-lookup.ts']),
-  // Pending seat verification reuses the canonical exact email matcher.
-  'volunteers.ts': new Set(['email-lookup.ts', 'redact.ts', 'subject.ts']),
+  'subject.ts': new Set(['alias.ts', 'email-lookup.ts', 'phone-lookup.ts']),
+  // Pending checks share payload builders; phone discovery remains outside transactions.
+  'volunteers.ts': new Set(['email-lookup.ts', 'erasure-data.ts', 'phone-lookup.ts', 'subject.ts']),
 };
 
 function moduleLineCount(text: string, fileName: string): number {

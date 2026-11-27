@@ -205,6 +205,22 @@ unchanged. Parent ownership is rechecked before dependent records change. CFP su
 must still match the requester's email or verified account before their IDs
 can select dependent export records.
 
+Privacy requests also match owned rows by a supplied phone after removing phone
+formatting (at least five trimmed characters, as before). Verify that the supplied
+phone belongs to the requester; short or shared numbers can match multiple rows.
+This includes registrations, scholarships,
+volunteer profiles and signups, broadcast recipients, communication preferences,
+CRM contacts, sponsors, and vendors. Clerk-linked owned records are included even
+when their stored email differs from the verified request email. Alternate
+mailboxes receive distinct per-row erased aliases where unique keys require it.
+Names and identifiers found in other rows never expand the request's identity set.
+
+Completion checks every field that the erasure payload clears, including residual
+biographies, scholarship details, and communication bodies on partially erased
+rows. The watchdog flags 15 minutes without a progress write. A live run may
+resume; its verified-completion audit receipt supersedes any prior watchdog
+failure flags for the same request while preserving their history.
+
 1. Verify the requester's identity through the operator's approved process.
 2. Record request type, scope, receipt time, jurisdictional deadline, and owner.
 3. Use the supported export, correction, restriction, or deletion workflow.

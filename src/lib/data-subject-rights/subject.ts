@@ -6,6 +6,7 @@
 import { Prisma } from '@prisma/client';
 import type { PrismaClient } from '@prisma/client';
 
+import { phoneMatchClauses } from './phone-lookup';
 import { emailMatchWhere } from './email-lookup';
 
 import {
@@ -126,24 +127,26 @@ export type RegistrationPiiSnapshot = {
   emailVerifyTokenHash: string | null;
   phoneVerifyCodeHash: string | null;
   transferTokenHash?: string | null;
+  emailVerifyExpiresAt?: Date | null;
+  phoneVerifyExpiresAt?: Date | null;
+  transferTokenExpiresAt?: Date | null;
 };
+
+/** Compare every field in the write payload, including nullable fields and lists. */
+export function erasureDataChanges(row: object, data: object): boolean {
+  return Object.entries(data).some(([field, next]) => {
+    const value = (row as Record<string, unknown>)[field];
+    return JSON.stringify(value) !== JSON.stringify(next);
+  });
+}
 
 /** True when registration PII already matches the erasure shape (idempotent). */
 export function isRegistrationErased(reg: RegistrationPiiSnapshot): boolean {
-  return (
-    reg.firstName === REDACTED_NAME &&
-    reg.lastName === REDACTED_NAME &&
-    isAnonymizedEmail(reg.email) &&
-    reg.phone === null &&
-    reg.organization === null &&
-    reg.jobTitle === null &&
-    reg.xHandle === null &&
-    reg.linkedinUrl === null &&
-    reg.avatarUrl === null &&
-    reg.emailVerifyTokenHash === null &&
-    reg.phoneVerifyCodeHash === null &&
-    (reg.transferTokenHash === null || reg.transferTokenHash === undefined)
-  );
+  return !erasureDataChanges({
+    // Historical narrow snapshots omit expiry fields; full database rows include them.
+    emailVerifyExpiresAt: null, phoneVerifyExpiresAt: null, transferTokenExpiresAt: null,
+    transferTokenHash: null, ...reg,
+  }, registrationErasureUpdate(reg.email));
 }
 
 /**
@@ -194,31 +197,21 @@ export type VolunteerProfilePiiSnapshot = {
 export function isVolunteerProfileErased(
   profile: VolunteerProfilePiiSnapshot
 ): boolean {
-  const email = normalizeSubjectEmail(profile.email);
-  return (
-    profile.name === REDACTED_NAME &&
-    isAnonymizedEmail(email) &&
-    normalizeSubjectEmail(profile.emailNormalized) === email &&
-    profile.phone == null &&
-    profile.interests.length === 0 &&
-    profile.availability === '' &&
-    profile.skills === '' &&
-    profile.otherHelp === '' &&
-    profile.internalNotes === '' &&
-    profile.status === 'WITHDRAWN' &&
-    profile.statusUpdatedAt == null &&
-    profile.statusUpdatedById == null
-  );
+  return !erasureDataChanges(profile, volunteerProfileErasureUpdate(profile.email, { id: '', email: profile.email }));
 }
 
 export function isVolunteerGrantTextRedacted(grant: {
   labelSnapshot: string;
   conditionsSnapshot: string;
 }): boolean {
-  return (
-    grant.labelSnapshot === REDACTED_VOLUNTEER_GRANT_TEXT &&
-    grant.conditionsSnapshot === REDACTED_VOLUNTEER_GRANT_TEXT
-  );
+  return !erasureDataChanges(grant, volunteerGrantErasureUpdate());
+}
+
+export function volunteerGrantErasureUpdate() {
+  return {
+    labelSnapshot: REDACTED_VOLUNTEER_GRANT_TEXT,
+    conditionsSnapshot: REDACTED_VOLUNTEER_GRANT_TEXT,
+  };
 }
 
 /**
@@ -327,6 +320,7 @@ async function findSubjectRegistrations(
   db: DataSubjectDb,
   subjectEmail: string,
   clerkIds?: readonly string[],
+  phones: readonly string[] = [],
 ) {
   const verified = clerkIds ?? (await verifiedClerkIdsForSubject(subjectEmail));
   const emails = subjectEmailLookupValues(subjectEmail);
@@ -335,7 +329,7 @@ async function findSubjectRegistrations(
     'Registration',
     ['email'],
     emails,
-    verified.length > 0 ? [{ clerkUserId: { in: [...verified] } }] : [],
+    [...(verified.length > 0 ? [{ clerkUserId: { in: [...verified] } }] : []), ...await phoneMatchClauses(db, 'Registration', phones)],
   );
   const registrations = where
     ? await db.registration.findMany({
@@ -435,6 +429,13 @@ export async function completeVerifiedErasure(db: DataSubjectTransactionalDb, re
     await tx.dataSubjectRequest.update({
       where: { id: requestId },
       data: { status: 'COMPLETED', completedAt: new Date(), notes },
+    });
+    await tx.auditLog.create({
+      data: {
+        actorType: 'SYSTEM', actorId: 'data-subject-erasure',
+        action: 'data_subject.erasure_verified', entityType: 'DataSubjectRequest', entityId: requestId,
+        diff: { supersedesAnyPriorAction: 'data_subject.watchdog_failed', to: 'COMPLETED', reason: 'Post-commit verification found no remaining data.' },
+      },
     });
   });
 }

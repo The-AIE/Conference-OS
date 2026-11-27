@@ -1595,6 +1595,7 @@ model Sponsor {
   /// #1364: row-level seed provenance. Null = unmarked (provenance unknown), not "real". See Event.seedBatch.
   seedBatch     String?
   createdAt     DateTime       @default(now())
+  @@index([clerkUserId])
 }
 
 model EventSponsor {
@@ -2286,6 +2287,7 @@ model VolunteerSignup {
 
   @@index([eventId])
   @@index([needId])
+  @@index([clerkUserId])
 }
 
 enum VolunteerSignupStatus {
@@ -2978,6 +2980,7 @@ model BugReport {
 
   @@index([status])
   @@index([eventId])
+  @@index([reporterClerkId])
 }
 
 /// #246/#247: a tracked share/referral link that earns karma. `code` is the
@@ -4162,6 +4165,7 @@ model CeProgramRole {
 
   @@unique([programId, role, email])
   @@index([programId])
+  @@index([clerkUserId])
 }
 
 /// #519 (consumed by #524): optional registration-time CE discovery —
@@ -5532,6 +5536,7 @@ model PartnerOnboardingInvite {
   @@index([sponsorId, status])
   @@index([eventSponsorId])
   @@index([status, expiresAt])
+  @@index([clerkUserId])
 }
 
 

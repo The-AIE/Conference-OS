@@ -138,13 +138,13 @@ describe('flagStaleProcessingDataSubjectRequests', () => {
       expect.objectContaining({
         where: {
           status: 'PROCESSING',
-          requestedAt: { lt: new Date(NOW.getTime() - DSAR_STALE_PROCESSING_MS) },
+          updatedAt: { lt: new Date(NOW.getTime() - DSAR_STALE_PROCESSING_MS) },
         },
       })
     );
     expect(updateMany).toHaveBeenCalledWith(
       expect.objectContaining({
-        where: { id: 'dsr_stale', status: 'PROCESSING' },
+        where: { id: 'dsr_stale', status: 'PROCESSING', updatedAt: stale.updatedAt },
         data: expect.objectContaining({
           status: 'FAILED',
           completedAt: NOW,
@@ -187,7 +187,7 @@ describe('flagStaleProcessingDataSubjectRequests', () => {
       expect.objectContaining({
         where: {
           status: 'PROCESSING',
-          requestedAt: { lt: new Date(NOW.getTime() - DSAR_STALE_PROCESSING_MS) },
+          updatedAt: { lt: new Date(NOW.getTime() - DSAR_STALE_PROCESSING_MS) },
         },
       })
     );
@@ -234,4 +234,19 @@ describe('flagStaleProcessingDataSubjectRequests', () => {
     expect(committedStatusWrites).toEqual([]);
     expect(committedAudits).toEqual([]);
   });
+});
+
+it('measures inactivity from updatedAt and CAS rejects a progress write after discovery', async () => {
+  const stale = makeRow({ id: 'progress_race' });
+  const { db, updateMany, findMany, auditCreate } = makeDb([stale]);
+  updateMany.mockImplementation(async ({ where }) => {
+    const condition = where as { updatedAt?: Date };
+    return { count: condition.updatedAt?.getTime() === stale.updatedAt.getTime() ? 0 : 1 };
+  });
+  const result = await flagStaleProcessingDataSubjectRequests(NOW, { db });
+  expect(findMany.mock.calls[0][0].where).toEqual({
+    status: 'PROCESSING', updatedAt: { lt: new Date(NOW.getTime() - DSAR_STALE_PROCESSING_MS) },
+  });
+  expect(result.flagged).toBe(0);
+  expect(auditCreate).not.toHaveBeenCalled();
 });

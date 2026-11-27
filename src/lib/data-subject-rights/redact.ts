@@ -10,9 +10,11 @@ import {
   isErasedCapability,
   normalizeSubjectEmail,
   subjectLedgerKey,
+  volunteerErasedAlias,
 } from './alias';
 import type { CoverageModel } from './coverage-models';
 import { REDACTED_NAME } from './subject';
+import { phoneDigits } from './phone-lookup';
 
 const REDACTED_TEXT = '[redacted]';
 const ADDRESS_ATOM = /[A-Za-z0-9!#$%'*+\^_`{|}~.-]/;
@@ -21,11 +23,8 @@ const EMAIL_WRAPPER = /['`{}*_~|]/;
 /** Glue that would make a digit run part of a longer token. */
 const PHONE_GLUE = /[A-Za-z0-9!#$%'*+\^_`{|}~]/;
 const ID_ATOM = /[A-Za-z0-9_-]/;
-
 const PHONE_SEPARATOR = /[().\-\s]/;
-
 type Row = Record<string, unknown> & { id: string };
-
 type RedactSubject = {
   subjectEmail: string;
   emails: readonly string[];
@@ -34,32 +33,21 @@ type RedactSubject = {
   /** Exact record ids already tied to the subject (registration, contact, …). */
   ids?: readonly string[];
 };
-
 function isDigit(char: string): boolean {
   return char >= '0' && char <= '9';
 }
-
-function phoneDigits(value: string): string {
-  let digits = '';
-  for (const char of value) {
-    if (isDigit(char)) digits += char;
-  }
-  return digits;
-}
-
 function isOutside(char: string | undefined, atom: RegExp): boolean {
   return char === undefined || !atom.test(char);
 }
-
 function byLengthDesc(left: string, right: string): number {
   return right.length - left.length || (left < right ? -1 : left > right ? 1 : 0);
 }
 
-/** Whole-token ranges of `needle` (already lowercased) bounded by `atom`, with email prose punctuation when requested. */
+/** Whole-token ranges of `needle` (lowercased only for email) bounded by `atom`, with email prose punctuation when requested. */
 function tokenRanges(value: string, needle: string, atom: RegExp, emailBoundary = false): Array<[number, number]> {
   const ranges: Array<[number, number]> = [];
   if (needle.length === 0 || needle.length > value.length) return ranges;
-  const lower = value.toLowerCase();
+  const lower = emailBoundary ? value.toLowerCase() : value;
   const direct = lower.length === value.length;
   let from = 0;
   while (from <= value.length - needle.length) {
@@ -175,7 +163,7 @@ function stringMentionsSubject(
     const digits = phoneDigits(phone);
     if (digits.length > 0 && spans.some((span) => span.digits === digits)) return true;
   }
-  return ids.some((id) => id.length > 0 && tokenRanges(value, id.toLowerCase(), ID_ATOM).length > 0);
+  return ids.some((id) => id.length > 0 && tokenRanges(value, id, ID_ATOM).length > 0);
 }
 /** Walk a JSON value. A leaf matches as a whole value or as a whole token. */
 export function valueMentionsSubject(
@@ -233,7 +221,7 @@ function replaceSubjectTokens(
     }
   }
   for (const id of ids) {
-    for (const [start, end] of tokenRanges(value, id.toLowerCase(), ID_ATOM)) {
+    for (const [start, end] of tokenRanges(value, id, ID_ATOM)) {
       ranges.push({ start, end, text: REDACTED_TEXT });
     }
   }
@@ -258,9 +246,15 @@ export function rewriteReceiptEmails(value: unknown, subjectEmail: string): unkn
   }
   if (Array.isArray(value)) return value.map((item) => rewriteReceiptEmails(item, subjectEmail));
   if (value && typeof value === 'object') {
-    return Object.fromEntries(Object.entries(value).map(([key, item]) => [
-      rewriteReceiptEmails(key, subjectEmail) as string, rewriteReceiptEmails(item, subjectEmail),
-    ]));
+    const entries = new Map<string, unknown[]>();
+    for (const [key, item] of Object.entries(value)) {
+      const rewrittenKey = rewriteReceiptEmails(key, subjectEmail) as string;
+      const next = rewriteReceiptEmails(item, subjectEmail);
+      const group = entries.get(rewrittenKey) ?? [];
+      group.push(next);
+      entries.set(rewrittenKey, group);
+    }
+    return Object.fromEntries([...entries].map(([key, items]) => [key, items.length === 1 ? items[0] : items]));
   }
   return value;
 }
@@ -305,8 +299,10 @@ function redactValue(
   switch (op) {
     case 'alias':
     case 'aliasAny':
+    case 'aliasRow':
       if (typeof value !== 'string' || value.length === 0) return value;
       if (isAnonymizedEmail(value)) return normalizeSubjectEmail(value);
+      if (op === 'aliasRow') return volunteerErasedAlias(bag.subjectEmail, row.id);
       if (op === 'aliasAny') return anonymizeEmail(bag.subjectEmail);
       return emailValueMatches(value, bag.emails) ? anonymizeEmail(bag.subjectEmail) : value;
     case 'name':
@@ -378,7 +374,10 @@ function leafIsSubjectIdentifier(value: string, subject: ExportSubject): boolean
   if (subject.ids.some((id) => id.length > 0 && id === value)) return true;
   const spans = phoneSpans(value);
   const span = spans.length === 1 ? spans[0] : undefined;
-  if (!span || span.start !== 0 || span.end !== value.length) return false;
+  if (!span) return false;
+  const before = value.slice(0, span.start);
+  const after = value.slice(span.end);
+  if (!/^\s*\(?$/.test(before) || !/^\)?\s*$/.test(after)) return false;
   return subject.phones.some((phone) => {
     const digits = phoneDigits(phone);
     return digits.length > 0 && span.digits === digits;

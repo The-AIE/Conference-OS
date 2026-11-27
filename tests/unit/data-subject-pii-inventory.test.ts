@@ -374,3 +374,26 @@ describe('data-subject PII inventory', () => {
     }).toThrow(/missing/);
   });
 });
+
+
+// No owned identifier omissions are currently accepted. Any future exception
+// must give its reason here AND verbatim in KNOWN_LIMITS.
+const SELECTOR_EXEMPTIONS: Readonly<Record<string, string>> = {};
+it('every cleared owned identifier has a selector for that same column', () => {
+  const missing: string[] = [];
+  for (const spec of COVERAGE_MODELS.filter((item) => item.ownership === 'owned')) {
+    for (const [field, op] of Object.entries(spec.redact)) {
+      const key = `${spec.model}.${field}`;
+      const phone = /phone$/i.test(field);
+      const clerk = /clerk.*id$/i.test(field) || (spec.model === 'EventMember' && field === 'userId');
+      const email = /email(?:norm|normalized|list)?$/i.test(field) || ['alias', 'aliasAny', 'aliasRow', 'emails'].includes(op);
+      const selects = phone
+        ? spec.phone?.includes(field)
+        : clerk ? spec.id?.some(([column, anchor]) => column === field && anchor === 'clerk')
+        : email ? spec.email?.includes(field) || spec.emailList?.includes(field) : true;
+      if (!selects && !SELECTOR_EXEMPTIONS[key]) missing.push(key);
+    }
+  }
+  for (const reason of Object.values(SELECTOR_EXEMPTIONS)) expect(KNOWN_LIMITS).toContain(reason);
+  expect(missing).toEqual([]);
+});

@@ -14,10 +14,10 @@ import {
   claimSubjectLedger,
   isAnonymizedEmail,
   legacyAnonymizeEmail,
-  normalizeSubjectEmail,
+  normalizeSubjectEmail, volunteerErasedAlias,
   subjectLedgerKey,
 } from '../../src/lib/data-subject-rights/alias';
-import { EMAIL_COLUMNS, lowerEmailIdsSql } from '../../src/lib/data-subject-rights/email-lookup';
+import { EMAIL_COLUMNS, lowerEmailIdsSql, lowerEmailPrefixIdsSql } from '../../src/lib/data-subject-rights/email-lookup';
 import {
   eraseSubjectCoverage,
   harvestSubjectCoverage,
@@ -30,7 +30,8 @@ import {
   type CoverageModel,
 } from '../../src/lib/data-subject-rights/coverage-models';
 import { ERASE_MODELS, PII_EXEMPTIONS } from '../../src/lib/data-subject-rights/inventory';
-import { redactString, rewriteReceiptEmails, OTHER_PERSON } from '../../src/lib/data-subject-rights/redact';
+import { redactString, rewriteReceiptEmails, valueMentionsSubject, OTHER_PERSON } from '../../src/lib/data-subject-rights/redact';
+import { phoneValueMatches, subjectPhoneDigits } from '../../src/lib/data-subject-rights/phone-lookup';
 import { REDACTED_NAME } from '../../src/lib/data-subject-rights/subject';
 
 const ADA = 'ada@example.com';
@@ -51,11 +52,12 @@ function clauseMatches(row: Row, clause: Record<string, unknown>): boolean {
   return Object.entries(clause).every(([key, spec]) => {
     const value = row[key];
     if (spec && typeof spec === 'object' && !Array.isArray(spec)) {
-      const check = spec as { equals?: unknown; in?: string[]; has?: unknown };
+      const check = spec as { equals?: unknown; in?: string[]; has?: unknown; startsWith?: string };
       if ('equals' in check) {
         return typeof value === 'string' && value.toLowerCase() === String(check.equals).toLowerCase();
       }
       if ('in' in check) return typeof value === 'string' && (check.in ?? []).includes(value);
+      if ('startsWith' in check) return typeof value === 'string' && value.toLowerCase().startsWith(String(check.startsWith).toLowerCase());
       if ('has' in check) return Array.isArray(value) && value.includes(check.has);
       return false;
     }
@@ -149,7 +151,7 @@ function fill(spec: CoverageModel, who: 'ada' | 'grace'): Row {
       row[key] = who === 'ada' ? ANCHOR.clerk : 'other_clerk';
       continue;
     }
-    if (op === 'aliasAny') row[key] = email;
+    if (op === 'aliasAny' || op === 'aliasRow') row[key] = email;
     else if (op === 'name') row[key] = who === 'ada' ? 'Ada Lovelace' : 'Grace Hopper';
     else if (op === 'text') row[key] = who === 'ada' ? 'notes about Ada' : 'notes about Grace';
     else if (op === 'null' || op === 'token') row[key] = `live-${who}`;
@@ -189,11 +191,13 @@ function changed(spec: CoverageModel, before: Row, after: Row): boolean {
   const alias = anonymizeEmail(ADA);
   for (const [key, op] of Object.entries(spec.redact)) {
     const value = after[key];
-    if (op === 'alias' || op === 'aliasAny') {
+    if (op === 'alias' || op === 'aliasAny' || op === 'aliasRow') {
       const original = before[key];
       if (typeof original === 'string' && original.length > 0) {
         if (isAnonymizedEmail(original)) {
           if (value !== normalizeSubjectEmail(original)) return false;
+        } else if (op === 'aliasRow') {
+          if (value !== volunteerErasedAlias(ADA, before.id)) return false;
         } else if (op === 'aliasAny' || original.toLowerCase() === ADA) {
           if (value !== alias) return false;
         }
@@ -908,7 +912,7 @@ describe('subject coverage engine', () => {
     expect(JSON.stringify(exported)).not.toContain('partner secret');
     await eraseSubjectCoverage(db, CTX);
     expect(JSON.stringify(tables.get('crmNote'))).toBe(before);
-    expect(tables.get('crmContact')?.[0]?.email).toBe(anonymizeEmail(ADA));
+    expect(tables.get('crmContact')?.[0]?.email).toBe(volunteerErasedAlias(ADA, String(tables.get('crmContact')?.[0]?.id)));
   });
 
   it('loads consent by Clerk id and aliases the stored address', async () => {
@@ -1186,12 +1190,16 @@ describe('scanned identifiers match only as whole tokens', () => {
     expect(pending.idsByDelegate.auditLog ?? []).toEqual([]);
   });
 
-  it('does not export or erase a row that only contains a different address', async () => {
+  it('preserves neighbouring addresses in a selected actor payload and excludes their legacy receipts', async () => {
     for (const mailbox of OTHER_ADDRESSES) {
       const slug = mailbox.replace(/[^a-z]+/g, '_');
-      const { db, tables } = dbFor(scannedNote(mailbox, slug));
+      const { db, tables } = dbFor({
+        domainEvent: [{ id: `evt_${slug}`, actorId: ANCHOR.clerk, payload: { note: mailbox } }],
+        auditLog: [{ id: `receipt_${slug}`, actorId: 'operator', action: 'data_subject.export', diff: { note: mailbox } }],
+      });
       const exported = await exportSubjectCoverage(db, CTX);
-      expect(exported.DomainEvent ?? [], mailbox).toEqual([]);
+      expect(exported.DomainEvent?.map((row) => row.id), mailbox).toEqual([`evt_${slug}`]);
+      expect((await harvestSubjectCoverage(db, CTX)).idsByDelegate.auditLog ?? [], mailbox).toEqual([]);
       expect(exported.AuditLog ?? [], mailbox).toEqual([]);
       await eraseSubjectCoverage(db, CTX);
       expect(tables.get('domainEvent')?.[0]?.payload, mailbox).toEqual({ note: mailbox });
@@ -1758,4 +1766,92 @@ describe('receipt scan memory boundary', () => {
     const harvest = await harvestSubjectCoverage(db, CTX, { models: [spec] });
     expect(harvest.idsByDelegate.auditLog).toEqual(['receipt_target']);
   });
+});
+
+
+const ADDED_SELECTORS = [
+  ['broadcastRecipient', 'phone', 'phone'],
+  ['commPreference', 'phone', 'phone'], ['commPreference', 'clerkUserId', 'clerk'],
+  ['volunteerSignup', 'phone', 'phone'], ['volunteerSignup', 'clerkUserId', 'clerk'],
+  ['cfpReviewer', 'clerkUserId', 'clerk'],
+  ['speakerApplicant', 'clerkUserId', 'clerk'],
+  ['sponsor', 'clerkUserId', 'clerk'], ['sponsor', 'contactPhone', 'phone'],
+  ['vendor', 'contactPhone', 'phone'], ['crmContact', 'phone', 'phone'],
+  ['bugReport', 'reporterClerkId', 'clerk'], ['pushSubscription', 'clerkUserId', 'clerk'],
+  ['eventMember', 'userId', 'clerk'], ['ceProgramRole', 'clerkUserId', 'clerk'],
+  ['partnerOnboardingInvite', 'clerkUserId', 'clerk'],
+] as const;
+describe.each(ADDED_SELECTORS)('owned selector %s.%s (%s)', (delegate, field, kind) => {
+  const spec = COVERAGE_MODELS.find((item) => item.delegate === delegate)!;
+  function seed() {
+    const own = { ...fill(spec, 'grace'), id: 'own', [field]: kind === 'phone' ? '+1 (555) 1212' : ANCHOR.clerk };
+    const other = { ...fill(spec, 'grace'), id: 'other', [field]: kind === 'phone' ? '+15559999' : 'another_user' };
+    const fixture = dbFor({ [delegate]: [own, other] });
+    fixture.db.$queryRaw = async (query: { sql: string; values: string[][] }) => {
+      const table = /FROM "([^"]+)"/.exec(query.sql)?.[1];
+      const column = /(?:lower|regexp_replace)\("([^"]+)"/.exec(query.sql)?.[1];
+      const model = COVERAGE_MODELS.find((item) => item.model === table);
+      const values = query.values[0] ?? [];
+      return (fixture.tables.get(model?.delegate ?? '') ?? []).filter((row) => {
+        const value = String(row[column ?? ''] ?? '');
+        return values.includes(query.sql.includes('regexp_replace') ? value.replace(/[^0-9]/g, '') : value.toLowerCase());
+      }).map((row) => ({ id: row.id }));
+    };
+    return { own, other, ...fixture };
+  }
+  it('exports a row matching only this identifier and excludes the other person', async () => {
+    expect(spec.ownership).toBe('owned');
+    const { db } = seed();
+    const bundle = await exportSubjectCoverage(db, CTX);
+    expect(bundle[spec.model]?.map((row) => row.id)).toEqual(['own']);
+  });
+  it('erases the owned row including its alternate mailbox and leaves the other person intact', async () => {
+    const { db, tables, other } = seed();
+    await eraseSubjectCoverage(db, CTX);
+    const own = tables.get(delegate)!.find((row) => row.id === 'own')!;
+    expect(own[field]).toBeNull();
+    for (const email of spec.email ?? []) expect(isAnonymizedEmail(String(own[email]))).toBe(true);
+    expect(tables.get(delegate)!.find((row) => row.id === 'other')).toEqual(other);
+    expect(await eraseSubjectCoverage(db, CTX)).toBe(0);
+  });
+});
+
+
+it('keeps case-variant Clerk and record ids in token detection and redaction', () => {
+  const bag = { subjectEmail: ADA, emails: [ADA], phones: new Set<string>(), clerk: new Set(['user_AbC']), ids: ['rec_AbC'] };
+  expect(valueMentionsSubject('assigned to user_abc and rec_abc', [], [], ['user_AbC', 'rec_AbC'])).toBe(false);
+  expect(redactString('user_abc rec_abc user_AbC rec_AbC ADA@example.com', bag))
+    .toBe(`user_abc rec_abc [redacted] [redacted] ${anonymizeEmail(ADA)}`);
+});
+it('merges colliding receipt keys without losing evidence and is stable on rerun', () => {
+  const receipt = { 'Ada@example.com': { request: 'first' }, 'ada@example.com': { request: 'second' } };
+  const next = rewriteReceiptEmails(receipt, ADA);
+  expect(next).toEqual({ [subjectLedgerKey(ADA)]: [{ request: 'first' }, { request: 'second' }] });
+  expect(rewriteReceiptEmails(next, ADA)).toEqual(next);
+  expect(rewriteReceiptEmails({ 'Ada@example.com': 'same', 'ada@example.com': 'same' }, ADA))
+    .toEqual({ [subjectLedgerKey(ADA)]: ['same', 'same'] });
+  expect(rewriteReceiptEmails({ [ADA]: { request: 'single' } }, ADA))
+    .toEqual({ [subjectLedgerKey(ADA)]: { request: 'single' } });
+});
+it('exports the supplied phone with parentheses around its area code', async () => {
+  const { db } = dbFor({ domainEvent: [{ id: 'phone', actorId: ANCHOR.clerk, payload: { phone: '(415) 555-0123', longer: '(415) 555-01234' } }] });
+  const result = await exportSubjectCoverage(db, { ...CTX, phones: ['4155550123'] });
+  expect(result.DomainEvent?.[0]?.payload).toEqual({ phone: '(415) 555-0123', longer: OTHER_PERSON });
+});
+
+
+it('uses C collation on both sides of the alias prefix range expression', () => {
+  const query = lowerEmailPrefixIdsSql('VolunteerProfile', 'email', 'erased+abc.');
+  expect(query.sql).toContain('lower("email") COLLATE "C" >=');
+  expect(query.sql).toContain('lower("email") COLLATE "C" <');
+  expect(query.values).toEqual(['erased+abc.', 'erased+abc/']);
+});
+
+
+it('preserves the existing request phone threshold before comparing normalized columns', () => {
+  expect(subjectPhoneDigits(' 1234 ')).toBeNull();
+  expect(subjectPhoneDigits(' +1234 ')).toBe('1234');
+  expect(phoneValueMatches('1234', ['+1234'])).toBe(true);
+  expect(phoneValueMatches('1234', ['1234'])).toBe(false);
+  expect(phoneValueMatches('+12345', ['+1234'])).toBe(false);
 });

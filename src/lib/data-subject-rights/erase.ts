@@ -9,16 +9,16 @@ import {
   subjectCoverageContext,
   writeHarvestedCoverage,
 } from './coverage';
+import { PRIMARY_ERASURE_DATA as payload } from './erasure-data';
+import { phoneValueMatches } from './phone-lookup';
 import { emailValueMatches } from './redact';
 import type { DataSubjectTransactionalDb, EraseDataSubjectResult } from './subject';
 import {
-  REDACTED_NAME, REDACTED_VOLUNTEER_GRANT_TEXT,
-  VolunteerWaiverErasureManualReviewError, anonymizeEmail, erasureWriteCount,
+  VolunteerWaiverErasureManualReviewError, anonymizeEmail, erasureWriteCount, erasureDataChanges,
   groupByErasurePayload, isAnonymizedEmail,
   isRegistrationErased, isValidSubjectEmail,
   isVolunteerGrantTextRedacted, isVolunteerProfileErased, normalizeSubjectEmail,
-  registrationErasureUpdate, subjectEmailLookupValues, mergeErasureResults, completeVerifiedErasure, runErasureTransaction,
-  volunteerProfileErasureUpdate,
+  subjectEmailLookupValues, mergeErasureResults, completeVerifiedErasure, runErasureTransaction,
   writeErasureGroups,
 } from './subject';
 import {
@@ -83,8 +83,10 @@ export async function eraseDataSubject(
   });
   try {
     // Discovery stays outside the write transaction. Ledger rewrites commit
-    // with the subject writes; a later throw rolls them back and marks FAILED.
-    let discovered = await discoverTargets(db, subjectEmail);
+    // with each subject write pass. A throw rolls back that pass; failed
+    // post-commit verification marks FAILED without undoing earlier passes.
+    const phones = input.subjectPhone ? [input.subjectPhone] : [];
+    let discovered = await discoverTargets(db, subjectEmail, undefined, [], phones);
     const fixedClerkIds = discovered.clerkIds;
     if (discovered.acceptances.length > 0) throw new VolunteerWaiverErasureManualReviewError();
     const coverageContext = () => subjectCoverageContext({
@@ -109,7 +111,7 @@ export async function eraseDataSubject(
         const registrations = await idsThen(
           discovered.registrationIds,
           (args) => tx.registration.findMany({ where: args.where }),
-          (row) => emailValueMatches(row.email, emails) || ownedClerk(row.clerkUserId, clerkIds),
+          (row) => emailValueMatches(row.email, emails) || ownedClerk(row.clerkUserId, clerkIds) || phoneValueMatches(row.phone, phones),
         );
         retainedRegistrationIds = registrations.map((row) => row.id);
         const liveRegs = registrations.filter((r) => !isRegistrationErased(r));
@@ -117,7 +119,7 @@ export async function eraseDataSubject(
         // for the ledger; "alreadyErased" when every matched reg is already redacted.
         const allMatchedAlreadyErased =
           registrations.length > 0 && liveRegs.length === 0;
-        const volunteerOwned = subjectVolunteerOwnership(subjectEmail);
+        const volunteerOwned = subjectVolunteerOwnership(subjectEmail, phones);
         const volunteerProfiles = await idsThen<VolunteerProfileRow & { waiverAcceptances: { id: string }[] }>(
           discovered.volunteerIds,
           (args) => tx.volunteerProfile.findMany({
@@ -149,56 +151,34 @@ export async function eraseDataSubject(
         let volunteerProfilesUpdated = 0;
         let volunteerBenefitGrantsUpdated = 0;
         {
-          // Group by the payload of registrationErasureUpdate(current email).
+          // Phone matches use a subject alias so email-only reruns can repair residual data.
           if (liveRegs.length > 0) {
             registrationsUpdated += await writeErasureGroups(
               (args) => tx.registration.updateMany(args),
               groupByErasurePayload(liveRegs, (reg) =>
-                registrationErasureUpdate(reg.email)
+                payload.Registration(reg, phoneValueMatches(reg.phone, phones) ? subjectEmail : reg.email)
               )
             );
           }
           const answerRegistrationIds = new Set(registrations.map((row) => row.id));
           const answerIds = discovered.answers
-            .filter((answer) => answer.value !== '[redacted]' && answerRegistrationIds.has(answer.registrationId))
+            .filter((answer) => erasureDataChanges(answer, payload.RegistrationAnswer()) && answerRegistrationIds.has(answer.registrationId))
             .map((answer) => answer.id);
           if (answerIds.length > 0) {
             await tx.registrationAnswer.updateMany({
               where: { id: { in: answerIds } },
-              data: { value: '[redacted]' },
+              data: payload.RegistrationAnswer(),
             });
           }
           const scholarships = await idsThen(
             discovered.scholarshipIds,
             (args) => tx.scholarshipApplication.findMany({ where: args.where }),
-            (row) => emailValueMatches(row.email, emails),
+            (row) => emailValueMatches(row.email, emails) || phoneValueMatches(row.phone, phones),
           );
-          const liveScholarships = scholarships.filter(
-            (row) =>
-              !(
-                row.firstName === REDACTED_NAME &&
-                row.lastName === REDACTED_NAME &&
-                isAnonymizedEmail(row.email) &&
-                row.phone == null
-              )
-          );
+          const liveScholarships = scholarships.filter((row) => erasureDataChanges(row, payload.ScholarshipApplication(row)));
           scholarshipApplicationsUpdated += await writeErasureGroups(
             (args) => tx.scholarshipApplication.updateMany(args),
-            groupByErasurePayload(liveScholarships, (row) => ({
-              firstName: REDACTED_NAME,
-              lastName: REDACTED_NAME,
-              email: isAnonymizedEmail(row.email)
-                ? row.email
-                : anonymizeEmail(row.email),
-              phone: null,
-              organization: null,
-              linkedinUrl: null,
-              xHandle: null,
-              referredBy: null,
-              categoryDetail: null,
-              careerSituation: '[redacted]',
-              whyAttending: '[redacted]',
-            }))
+            groupByErasurePayload(liveScholarships, (row) => payload.ScholarshipApplication(row, subjectEmail))
           );
           const ownedRegIds = new Set(registrations.map((row) => row.id));
           const virtuals = await idsThen(
@@ -206,24 +186,10 @@ export async function eraseDataSubject(
             (args) => tx.virtualRegistration.findMany({ where: args.where }),
             (row) => emailValueMatches(row.email, emails) || ownedRegistration(row.registrationId, ownedRegIds),
           );
-          const liveVirtuals = virtuals.filter(
-            (row) =>
-              !(
-                row.firstName === REDACTED_NAME &&
-                row.lastName === REDACTED_NAME &&
-                isAnonymizedEmail(row.email)
-              )
-          );
+          const liveVirtuals = virtuals.filter((row) => erasureDataChanges(row, payload.VirtualRegistration(row)));
           virtualRegistrationsUpdated += await writeErasureGroups(
             (args) => tx.virtualRegistration.updateMany(args),
-            groupByErasurePayload(liveVirtuals, (row) => ({
-              firstName: REDACTED_NAME,
-              lastName: REDACTED_NAME,
-              email: isAnonymizedEmail(row.email)
-                ? row.email
-                : anonymizeEmail(row.email),
-              organization: null,
-            }))
+            groupByErasurePayload(liveVirtuals, payload.VirtualRegistration)
           );
           const orders = await idsThen(
             discovered.orderIds,
@@ -235,39 +201,17 @@ export async function eraseDataSubject(
           const liveOrders = orders.filter((order) => hasPendingOrderErasure(order, emails));
           ticketOrdersUpdated += await writeErasureGroups(
             (args) => tx.ticketOrder.updateMany(args),
-            groupByErasurePayload(liveOrders, (order) => ({
-              ...(emailValueMatches(order.purchaserEmail, emails) ? {
-                purchaserFirstName: REDACTED_NAME,
-                purchaserLastName: REDACTED_NAME,
-                purchaserEmail: isAnonymizedEmail(order.purchaserEmail)
-                  ? order.purchaserEmail
-                  : anonymizeEmail(order.purchaserEmail),
-              } : {}),
-              ...(emailValueMatches(order.billingEmail, emails) ? {
-                billingCompany: order.billingCompany ? REDACTED_NAME : order.billingCompany,
-                billingContactName: REDACTED_NAME,
-                billingEmail: isAnonymizedEmail(order.billingEmail)
-                  ? order.billingEmail
-                  : anonymizeEmail(order.billingEmail),
-                billingAddress: '[redacted]',
-                taxId: null,
-              } : {}),
-            }))
+            groupByErasurePayload(liveOrders, (order) => payload.TicketOrder(order, emails))
           );
           const seats = await idsThen(
             discovered.seatIds,
             (args) => tx.groupSeat.findMany({ where: args.where }),
             (row) => emailValueMatches(row.inviteEmail, emails),
           );
-          const liveSeats = seats.filter(
-            (seat) =>
-              seat.inviteEmail != null && !isAnonymizedEmail(seat.inviteEmail)
-          );
+          const liveSeats = seats.filter((row) => erasureDataChanges(row, payload.GroupSeat(row, emails)));
           groupSeatsUpdated += await writeErasureGroups(
             (args) => tx.groupSeat.updateMany(args),
-            groupByErasurePayload(liveSeats, (seat) => ({
-              inviteEmail: anonymizeEmail(seat.inviteEmail as string),
-            }))
+            groupByErasurePayload(liveSeats, (seat) => payload.GroupSeat(seat, emails))
           );
           const cfps = await idsThen(
             discovered.cfpIds,
@@ -275,58 +219,20 @@ export async function eraseDataSubject(
             (row) => emailValueMatches(row.email, emails) || ownedClerk(row.clerkUserId, clerkIds),
           );
           retainedCfpIds = cfps.map((row) => row.id);
-          const liveCfps = cfps.filter(
-            (row) =>
-              !(
-                row.firstName === REDACTED_NAME &&
-                row.lastName === REDACTED_NAME &&
-                isAnonymizedEmail(row.email)
-              )
-          );
+          const liveCfps = cfps.filter((row) => erasureDataChanges(row, payload.CfpSubmission(row)));
           cfpSubmissionsUpdated += await writeErasureGroups(
             (args) => tx.cfpSubmission.updateMany(args),
-            groupByErasurePayload(liveCfps, (row) => ({
-              firstName: REDACTED_NAME,
-              lastName: REDACTED_NAME,
-              email: isAnonymizedEmail(row.email)
-                ? row.email
-                : anonymizeEmail(row.email),
-              bio: '[redacted]',
-              photoUrl: null,
-              organization: null,
-              jobTitle: null,
-              linkedinUrl: null,
-              xHandle: null,
-              youtubeUrl: null,
-              websiteUrl: null,
-              speakerNotes: null,
-              travelDetails: null,
-              avNeeds: null,
-              shirtSize: null,
-            }))
+            groupByErasurePayload(liveCfps, payload.CfpSubmission)
           );
           const comms = await idsThen(
             discovered.commIds,
             (args) => tx.speakerComm.findMany({ where: args.where }),
             (row) => emailValueMatches(row.recipientEmail, emails),
           );
-          const liveComms = comms.filter(
-            (row) =>
-              !(
-                row.recipientName === REDACTED_NAME &&
-                isAnonymizedEmail(row.recipientEmail)
-              )
-          );
+          const liveComms = comms.filter((row) => erasureDataChanges(row, payload.SpeakerComm(row)));
           speakerCommsUpdated += await writeErasureGroups(
             (args) => tx.speakerComm.updateMany(args),
-            groupByErasurePayload(liveComms, (row) => ({
-              recipientName: REDACTED_NAME,
-              recipientEmail: isAnonymizedEmail(row.recipientEmail)
-                ? row.recipientEmail
-                : anonymizeEmail(row.recipientEmail),
-              body: '[redacted]',
-              subject: row.subject ? '[redacted]' : row.subject,
-            }))
+            groupByErasurePayload(liveComms, payload.SpeakerComm)
           );
         }
         // Independent of the registration-centric skip above. An already
@@ -337,10 +243,7 @@ export async function eraseDataSubject(
           if (!isVolunteerProfileErased(profile)) {
             await tx.volunteerProfile.update({
               where: { id: profile.id },
-              data: volunteerProfileErasureUpdate(subjectEmail, {
-                id: profile.id,
-                email: profile.email,
-              }),
+              data: payload.VolunteerProfile(profile, subjectEmail),
             });
             volunteerProfilesUpdated += 1;
           }
@@ -351,10 +254,7 @@ export async function eraseDataSubject(
         if (grantsToRedact.length > 0) {
           const redacted = await tx.volunteerBenefitGrant.updateMany({
             where: { id: { in: grantsToRedact.map((grant) => grant.id) } },
-            data: {
-              labelSnapshot: REDACTED_VOLUNTEER_GRANT_TEXT,
-              conditionsSnapshot: REDACTED_VOLUNTEER_GRANT_TEXT,
-            },
+            data: payload.VolunteerBenefitGrant(),
           });
           volunteerBenefitGrantsUpdated += erasureWriteCount(redacted);
         }
@@ -380,7 +280,7 @@ export async function eraseDataSubject(
           volunteerProfiles.every((profile) => isVolunteerProfileErased(profile)) &&
           volunteerGrants.every((grant) => isVolunteerGrantTextRedacted(grant));
         const registrationSideQuiet =
-          discovered.answers.every((answer) => answer.value === '[redacted]') &&
+          discovered.answers.every((answer) => !erasureDataChanges(answer, payload.RegistrationAnswer())) &&
           registrationsUpdated === 0 &&
           scholarshipApplicationsUpdated === 0 &&
           virtualRegistrationsUpdated === 0 &&
@@ -466,7 +366,7 @@ export async function eraseDataSubject(
       total = mergeErasureResults(total, result);
       // A committed id-only transaction cannot detect inserts outside its harvest.
       // Rediscover on the original person identifiers, never identifiers learned from rows.
-      discovered = await discoverTargets(db, subjectEmail, fixedClerkIds, retainedRegistrationIds);
+      discovered = await discoverTargets(db, subjectEmail, fixedClerkIds, retainedRegistrationIds, phones);
       if (discovered.acceptances.length > 0) throw new VolunteerWaiverErasureManualReviewError();
       harvest = await harvestSubjectCoverage(db, coverageContext(), { pendingOnly: true });
       const pending = pendingTargets(discovered, emails);

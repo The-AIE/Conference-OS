@@ -8,8 +8,10 @@
 
 import { Prisma, type PrismaClient } from '@prisma/client';
 import { expect, it } from 'vitest';
-import { eraseDataSubject } from '../../src/lib/data-subject-rights';
-import { EMAIL_COLUMNS, lowerEmailIdsSql, type EmailLookupTable } from '../../src/lib/data-subject-rights/email-lookup';
+import { exportDataSubject, eraseDataSubject } from '../../src/lib/data-subject-rights';
+import { EMAIL_COLUMNS, lowerEmailIdsSql, lowerEmailPrefixIdsSql, findIdsByLowerPrefix, type EmailLookupTable } from '../../src/lib/data-subject-rights/email-lookup';
+import { PHONE_COLUMNS, findIdsByPhone, type PhoneLookupTable } from '../../src/lib/data-subject-rights/phone-lookup';
+import { anonymizeEmail } from '../../src/lib/data-subject-rights/alias';
 import { describeWithPostgres } from '../helpers/postgres-harness';
 
 const GUARDED = new Set([
@@ -158,4 +160,78 @@ describeWithPostgres('erasure write transaction predicates', (getDb) => {
       }
     }
   }, 120_000);
+  it('normalizes phone discovery outside id-only writes and preserves preference uniqueness', async () => {
+    const { client } = getDb();
+    const email = 'ada-phone-only@example.com';
+    const phone = '+14155550123';
+    const rows = await Promise.all([email, email.toUpperCase(), 'alternate-one@example.com', 'alternate-two@example.com', 'other-person@example.com'].map((email, index) =>
+      client.commPreference.create({ data: { email, phone: index < 4 ? '+1 (415) 555-0123' : '+14155550999', channel: 'SMS', category: 'event_updates' } }),
+    ));
+    const delegateOnly = new Proxy(client, { get(target, key, receiver) {
+      if (key === '$queryRaw') return undefined;
+      const value = Reflect.get(target, key, receiver);
+      return typeof value === 'function' ? value.bind(target) : value;
+    } });
+    const byEmail = await exportDataSubject(delegateOnly, { subjectEmail: email, requestedByClerkId: null });
+    expect((byEmail.bundle.coverage.CommPreference as Array<{ id: string }>).map((row) => row.id).sort())
+      .toEqual(rows.slice(0, 2).map((row) => row.id).sort());
+    const bundle = await exportDataSubject(client, { subjectEmail: email, subjectPhone: phone, requestedByClerkId: null });
+    expect((bundle.bundle.coverage.CommPreference as Array<{ id: string }>).map((row) => row.id).sort()).toEqual(rows.slice(0, 4).map((row) => row.id).sort());
+    const { db, queries } = captureWrites(client);
+    await eraseDataSubject(db as never, { subjectEmail: email, subjectPhone: phone, requestedByClerkId: null, confirm: true });
+    for (const query of queries) {
+      expect(query.operation.startsWith('$')).toBe(false);
+      if (GUARDED.has(query.operation)) assertIdOnly((query.args as { where?: unknown }).where, `${query.model}.${query.operation}`);
+    }
+    const after = await client.commPreference.findMany({ where: { id: { in: rows.map((row) => row.id) } } });
+    const own = after.filter((row) => row.id !== rows[4]!.id);
+    expect(new Set(own.map((row) => row.email)).size).toBe(4);
+    expect(own.every((row) => row.phone === null && row.email.endsWith('@erased.invalid'))).toBe(true);
+    expect(after.find((row) => row.id === rows[4]!.id)).toEqual(rows[4]);
+    // Re-discovery of derived aliases repairs a partially redacted old row.
+    await client.commPreference.update({ where: { id: rows[0]!.id }, data: { phone: 'residual phone' } });
+    await eraseDataSubject(client, { subjectEmail: email, requestedByClerkId: null, confirm: true });
+    expect((await client.commPreference.findUniqueOrThrow({ where: { id: rows[0]!.id } })).phone).toBeNull();
+  }, 120_000);
+
+  it('uses C-collated indexes for aliases even on a non-C ICU column', async () => {
+    const { client } = getDb();
+    const alias = anonymizeEmail('collation@example.com');
+    const prefix = alias.slice(0, alias.indexOf('@')) + '.';
+    // Private test cluster only; rollback leaves the schema untouched.
+    await client.$transaction(async (tx) => {
+      await tx.$executeRawUnsafe("CREATE COLLATION dsar_icu (provider = icu, locale = 'en-u-ks-level1', deterministic = false)");
+      await tx.$executeRawUnsafe('CREATE TEMP TABLE "DsarCollationProof" ("id" text, "email" text COLLATE dsar_icu)');
+      await tx.$executeRawUnsafe('INSERT INTO "DsarCollationProof" VALUES ($1, $2)', 'proof', prefix + 'abcdef0123456789@erased.invalid');
+      // Same generated SQL expression against a private table with a different collation.
+      const query = lowerEmailPrefixIdsSql('VolunteerProfile', 'email', prefix);
+      const ids = await tx.$queryRawUnsafe(query.text.replace('"VolunteerProfile"', '"DsarCollationProof"'), ...query.values);
+      expect(ids).toEqual([{ id: 'proof' }]);
+    });
+    for (const field of ['email', 'emailNormalized']) {
+      const plan = await client.$transaction(async (tx) => {
+        await tx.$executeRawUnsafe('SET LOCAL enable_seqscan = off');
+        return tx.$queryRaw<Array<{ 'QUERY PLAN': string }>>(Prisma.sql`EXPLAIN ${lowerEmailPrefixIdsSql('VolunteerProfile', field, prefix)}`);
+      });
+      expect(plan.map((row) => row['QUERY PLAN']).join('\n')).toContain(`VolunteerProfile_${field}_lower_c_idx`);
+    }
+    expect(await findIdsByLowerPrefix(client, 'VolunteerProfile', 'email', [prefix])).toEqual([]);
+  }, 120_000);
+
+  it('serves every normalized phone selector with an expression index and rejects short phones', async () => {
+    const { client } = getDb();
+    for (const [table, fields] of Object.entries(PHONE_COLUMNS)) {
+      for (const field of fields) {
+        let sql: Prisma.Sql | undefined;
+        await findIdsByPhone({ $queryRaw: async (query: Prisma.Sql) => { sql = query; return []; } }, table as PhoneLookupTable, field, ['+1 (415) 555-0123']);
+        const plan = await client.$transaction(async (tx) => {
+          await tx.$executeRawUnsafe('SET LOCAL enable_seqscan = off');
+          return tx.$queryRaw<Array<{ 'QUERY PLAN': string }>>(Prisma.sql`EXPLAIN ${sql!}`);
+        });
+        expect(plan.map((row) => row['QUERY PLAN']).join('\n')).toContain(`${table}_${field}_digits_idx`);
+        expect(await findIdsByPhone(client, table as PhoneLookupTable, field, ['1234'])).toEqual([]);
+      }
+    }
+  }, 120_000);
+
 });

@@ -8,6 +8,7 @@ import { openRegistrationAnswerValue } from '@/lib/registration-answer-encryptio
 import { claimSubjectLedger, subjectLedgerKey } from './alias';
 import { exportSubjectCoverage, subjectCoverageContext } from './coverage';
 import { emailMatchWhere } from './email-lookup';
+import { phoneValueMatches, phoneMatchClauses } from './phone-lookup';
 import { emailValueMatches } from './redact';
 import type { DataSubjectDb } from './subject';
 import {
@@ -29,11 +30,12 @@ import {
  * defense-in-depth check before serializing an export artifact.
  */
 export function filterExportRowsToSubject<
-  T extends { email?: string | null; clerkUserId?: string | null },
+  T extends { email?: string | null; clerkUserId?: string | null; phone?: string | null },
 >(
   rows: T[],
   subjectEmail: string,
-  subjectClerkUserIds: ReadonlySet<string>
+  subjectClerkUserIds: ReadonlySet<string>,
+  phones: readonly string[] = [],
 ): T[] {
   const emails = new Set(
     subjectEmailLookupValues(subjectEmail).map((e) => e.toLowerCase())
@@ -41,7 +43,7 @@ export function filterExportRowsToSubject<
   return rows.filter((row) => {
     if (row.email && emails.has(row.email.trim().toLowerCase())) return true;
     if (row.clerkUserId && subjectClerkUserIds.has(row.clerkUserId)) return true;
-    return false;
+    return phoneValueMatches(row.phone, phones);
   });
 }
 
@@ -183,15 +185,16 @@ export async function exportDataSubject(
   });
 
   try {
+    const phones = input.subjectPhone ? [input.subjectPhone] : [];
     const { registrations: discoveredRegistrations, clerkIds: verifiedClerkIds } = await findSubjectRegistrations(
       db,
-      subjectEmail,
+      subjectEmail, undefined, phones,
     );
     const clerkIdSet = new Set(verifiedClerkIds);
     const emails = subjectEmailLookupValues(subjectEmail);
     // An indexed email lookup can race with a transfer before the row read.
     // Only currently owned rows may seed dependent selectors or coverage.
-    const registrations = filterExportRowsToSubject(discoveredRegistrations, subjectEmail, clerkIdSet);
+    const registrations = filterExportRowsToSubject(discoveredRegistrations, subjectEmail, clerkIdSet, phones);
     const registrationIds = new Set(registrations.map((row) => row.id));
     const regExtra = registrationIds.size
       ? [{ registrationId: { in: [...registrationIds] } }]
@@ -200,7 +203,7 @@ export async function exportDataSubject(
       typeof value === 'string' && registrationIds.has(value);
     const [scholarshipWhere, virtualWhere, orderWhere, seatWhere, cfpWhere, commWhere] =
       await Promise.all([
-        emailMatchWhere(db, 'ScholarshipApplication', ['email'], emails),
+        emailMatchWhere(db, 'ScholarshipApplication', ['email'], emails, await phoneMatchClauses(db, 'ScholarshipApplication', phones)),
         emailMatchWhere(db, 'VirtualRegistration', ['email'], emails, regExtra),
         emailMatchWhere(db, 'TicketOrder', ['purchaserEmail', 'billingEmail'], emails),
         emailMatchWhere(db, 'GroupSeat', ['inviteEmail'], emails),
@@ -228,7 +231,7 @@ export async function exportDataSubject(
       volunteerProfiles,
     ] = await Promise.all([
       readWhere(scholarshipWhere, (args) => db.scholarshipApplication.findMany(args as never)).then(
-        (rows) => rows.filter((row) => emailValueMatches(row.email, emails)),
+        (rows) => rows.filter((row) => emailValueMatches(row.email, emails) || phoneValueMatches(row.phone, phones)),
       ),
       readWhere(virtualWhere, (args) => db.virtualRegistration.findMany(args as never)).then((rows) =>
         rows.filter(
@@ -255,7 +258,7 @@ export async function exportDataSubject(
       readWhere(commWhere, (args) => db.speakerComm.findMany(args as never)).then((rows) =>
         rows.filter((row) => emailValueMatches(row.recipientEmail, emails)),
       ),
-      findSubjectVolunteerProfiles(db, subjectEmail),
+      findSubjectVolunteerProfiles(db, subjectEmail, input.subjectPhone ? [input.subjectPhone] : []),
     ]);
     const { grants: volunteerGrants, acceptances: volunteerAcceptances } =
       await findSubjectVolunteerEvidence(db, volunteerProfiles);
@@ -298,12 +301,14 @@ export async function exportDataSubject(
       filterExportRowsToSubject(
         registrations,
         subjectEmail,
-        clerkIdSet
+        clerkIdSet, phones,
       ).map((reg) => {
-        if (!reg.ticketOrder) return reg;
+        const groupSeat = reg.groupSeat && emailValueMatches(reg.groupSeat.inviteEmail, emails) ? reg.groupSeat : null;
+        if (!reg.ticketOrder) return { ...reg, groupSeat };
         const { purchaserEmail, ...orderDetails } = reg.ticketOrder;
         return {
           ...reg,
+          groupSeat,
           ticketOrder: emailValueMatches(purchaserEmail, emails) ? reg.ticketOrder : orderDetails,
         };
       })

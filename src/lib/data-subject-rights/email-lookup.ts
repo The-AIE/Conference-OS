@@ -70,7 +70,7 @@ export function emailPrefixUpperBound(prefix: string): string {
 export function lowerEmailPrefixIdsSql(
   table: EmailLookupTable, column: string, prefix: string,
 ): Prisma.Sql {
-  return Prisma.sql`SELECT "id" FROM ${tableSql(table)} WHERE lower(${columnSql(table, column)}) >= ${prefix} AND lower(${columnSql(table, column)}) < ${emailPrefixUpperBound(prefix)}`;
+  return Prisma.sql`SELECT "id" FROM ${tableSql(table)} WHERE lower(${columnSql(table, column)}) COLLATE "C" >= ${prefix} AND lower(${columnSql(table, column)}) COLLATE "C" < ${emailPrefixUpperBound(prefix)}`;
 }
 
 async function readIds(db: object, query: Prisma.Sql, label: string): Promise<string[]> {

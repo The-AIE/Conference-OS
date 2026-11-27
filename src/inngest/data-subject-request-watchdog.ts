@@ -9,7 +9,7 @@
  * `eraseDataSubject` creates a PROCESSING row, then runs the erasure inside
  * an interactive transaction. A crash (or a thrown error whose FAILED
  * catch-write itself fails) can leave that row PROCESSING forever — the
- * subject may be fully intact (rolled back) or the catch never ran. This
+ * subject may be intact, or earlier passes may already have committed. This
  * cron finds those rows and transitions them to FAILED so they surface in
  * the existing compliance UI for an admin re-trigger.
  *
@@ -28,9 +28,10 @@ const log = createLogger('inngest-data-subject-request-watchdog');
 export const DSAR_WATCHDOG_CRON_ID = 'data-subject-request-watchdog';
 
 /**
- * A PROCESSING request older than this is stuck: the interactive erasure
- * transaction times out at 30s, so 15 minutes is well past any live run
- * and well inside a 30-day DSAR SLA.
+ * Flag 15 minutes without a progress write, not total request age. Each
+ * erasure pass has a 60s transaction budget plus up to two serialization
+ * retries, across at most three passes. Discovery has no fixed time bound:
+ * a slow live run can resume, and verified completion supersedes this flag.
  */
 export const DSAR_STALE_PROCESSING_MS = 15 * 60 * 1000;
 
@@ -78,7 +79,7 @@ export async function flagStaleProcessingDataSubjectRequests(
   const rows = await deps.db.dataSubjectRequest.findMany({
     where: {
       status: 'PROCESSING',
-      requestedAt: { lt: cutoff },
+      updatedAt: { lt: cutoff },
     },
     select: {
       id: true,
@@ -94,7 +95,7 @@ export async function flagStaleProcessingDataSubjectRequests(
   let flagged = 0;
   for (const row of rows) {
     const ageMinutes = Math.round(
-      (now.getTime() - row.requestedAt.getTime()) / 60_000
+      (now.getTime() - row.updatedAt.getTime()) / 60_000
     );
 
     // Round-2 review: the FAILED transition and its audit record must be
@@ -106,7 +107,7 @@ export async function flagStaleProcessingDataSubjectRequests(
       // Compare-and-swap: never overwrite a row that left PROCESSING (a
       // concurrent admin re-trigger completing, or an overlapping run).
       const cas = await tx.dataSubjectRequest.updateMany({
-        where: { id: row.id, status: 'PROCESSING' },
+        where: { id: row.id, status: 'PROCESSING', updatedAt: row.updatedAt },
         data: {
           status: 'FAILED',
           completedAt: now,

@@ -22,6 +22,7 @@ function model(
   id?: IdRef,
   extra?: {
     emailList?: readonly string[];
+    phone?: readonly string[];
     actor?: boolean;
     config?: boolean;
     ownershipJustification?: string;
@@ -33,6 +34,7 @@ function model(
     model: schemaModel, ownership: extra?.config ? 'config' : 'owned',
     ...(email ? { email } : {}),
     ...(id ? { id } : {}),
+    ...(extra?.phone ? { phone: extra.phone } : {}),
     ...(extra?.emailList ? { emailList: extra.emailList } : {}),
     ...(extra?.actor ? { actor: true } : {}),
     ...(extra?.actor || SHARED_EXPORT_MODELS.has(schemaModel)
@@ -79,31 +81,38 @@ export const COVERAGE_MODELS: readonly CoverageModel[] = [
     'speakerApplicant',
     'SpeakerApplicant',
     {
-      emailNorm: 'alias', firstName: 'name', lastName: 'name', organization: 'null', jobTitle: 'null', linkedinUrl: 'null', clerkUserId: 'null', notes: 'text',
+      emailNorm: 'aliasRow', firstName: 'name', lastName: 'name', organization: 'null', jobTitle: 'null', linkedinUrl: 'null', clerkUserId: 'null', notes: 'text',
     },
     ['emailNorm'],
+    [['clerkUserId', 'clerk']],
   ),
   model(
     'sponsor',
     'Sponsor',
     {
-      contactName: 'name', contactEmail: 'alias', contactPhone: 'null', linkedinUrl: 'null', xHandle: 'null', clerkUserId: 'null',
+      contactName: 'name', contactEmail: 'aliasRow', contactPhone: 'null', linkedinUrl: 'null', xHandle: 'null', clerkUserId: 'null',
     },
     ['contactEmail'],
+    [['clerkUserId', 'clerk']],
+    { phone: ['contactPhone'] },
   ),
   model('supportChat', 'SupportChat', { visitorEmail: 'alias', visitorName: 'name' }, ['visitorEmail']),
   model('newsletterSubscriber', 'NewsletterSubscriber', { email: 'alias' }, ['email']),
   model(
     'broadcastRecipient',
     'BroadcastRecipient',
-    { name: 'name', email: 'alias', phone: 'null' },
+    { name: 'name', email: 'aliasRow', phone: 'null' },
     ['email'],
+    undefined,
+    { phone: ['phone'] },
   ),
   model(
     'volunteerSignup',
     'VolunteerSignup',
-    { name: 'name', email: 'alias', phone: 'null', clerkUserId: 'null', notes: 'text' },
+    { name: 'name', email: 'aliasRow', phone: 'null', clerkUserId: 'null', notes: 'text' },
     ['email'],
+    [['clerkUserId', 'clerk']],
+    { phone: ['phone'] },
   ),
   model(
     'sessionSignup',
@@ -122,17 +131,20 @@ export const COVERAGE_MODELS: readonly CoverageModel[] = [
     'cfpReviewer',
     'CfpReviewer',
     {
-      email: 'alias', name: 'name', clerkUserId: 'null', inviteTokenJti: 'null', inviteTokenExpiresAt: 'null', inviteTokenUsedAt: 'null',
+      email: 'aliasRow', name: 'name', clerkUserId: 'null', inviteTokenJti: 'null', inviteTokenExpiresAt: 'null', inviteTokenUsedAt: 'null',
     },
     ['email'],
+    [['clerkUserId', 'clerk']],
   ),
   model(
     'vendor',
     'Vendor',
     {
-      contactName: 'name', contactEmail: 'alias', contactPhone: 'null', notes: 'text',
+      contactName: 'name', contactEmail: 'aliasRow', contactPhone: 'null', notes: 'text',
     },
     ['contactEmail'],
+    undefined,
+    { phone: ['contactPhone'] },
   ),
   model('eulaAcceptance', 'EulaAcceptance', { acceptedByEmail: 'alias', ipAddress: 'null' }, [
     'acceptedByEmail',
@@ -141,9 +153,10 @@ export const COVERAGE_MODELS: readonly CoverageModel[] = [
     'bugReport',
     'BugReport',
     {
-      reporterEmail: 'alias', reporterName: 'name', reporterClerkId: 'null', description: 'text', title: 'text', pageUrl: 'null', screenshotUrl: 'null', pageContext: 'json',
+      reporterEmail: 'aliasRow', reporterName: 'name', reporterClerkId: 'null', description: 'text', title: 'text', pageUrl: 'null', screenshotUrl: 'null', pageContext: 'json',
     },
     ['reporterEmail'],
+    [['reporterClerkId', 'clerk']],
   ),
   model(
     'attendeeConsent',
@@ -157,18 +170,22 @@ export const COVERAGE_MODELS: readonly CoverageModel[] = [
   model(
     'commPreference',
     'CommPreference',
-    { email: 'alias', phone: 'null', clerkUserId: 'null' },
+    { email: 'aliasRow', phone: 'null', clerkUserId: 'null' },
     ['email'],
+    [['clerkUserId', 'clerk']],
+    { phone: ['phone'] },
   ),
   model('invitee', 'Invitee', { email: 'alias', name: 'name' }, ['email']),
   model(
     'crmContact',
     'CrmContact',
     {
-      ...person,
+      ...person, email: 'aliasRow',
       companyName: 'null', jobTitle: 'null', tags: 'empty', roleHints: 'empty',
     },
     ['email'],
+    undefined,
+    { phone: ['phone'] },
   ),
   model(
     'crmContactEnrichment',
@@ -195,13 +212,18 @@ export const COVERAGE_MODELS: readonly CoverageModel[] = [
   model(
     'pushSubscription',
     'PushSubscription',
-    { email: 'alias', clerkUserId: 'null', userAgent: 'null', endpoint: 'token', p256dh: 'text', auth: 'text' },
+    { email: 'aliasRow', clerkUserId: 'null', userAgent: 'null', endpoint: 'token', p256dh: 'text', auth: 'text' },
     ['email'],
+    [['clerkUserId', 'clerk']],
   ),
-  model('eventMember', 'EventMember', { email: 'alias', userId: 'null' }, ['email']),
-  model('ceProgramRole', 'CeProgramRole', { email: 'alias', name: 'name', clerkUserId: 'null' }, [
-    'email',
-  ]),
+  model(
+    'eventMember', 'EventMember', { email: 'aliasRow', userId: 'null' },
+    ['email'], [['userId', 'clerk']],
+  ),
+  model(
+    'ceProgramRole', 'CeProgramRole', { email: 'aliasRow', name: 'name', clerkUserId: 'null' },
+    ['email'], [['clerkUserId', 'clerk']],
+  ),
   model(
     'supportCase',
     'SupportCase',
@@ -244,8 +266,9 @@ export const COVERAGE_MODELS: readonly CoverageModel[] = [
   model(
     'partnerOnboardingInvite',
     'PartnerOnboardingInvite',
-    { email: 'alias', clerkUserId: 'null' },
+    { email: 'aliasRow', clerkUserId: 'null' },
     ['email'],
+    [['clerkUserId', 'clerk']],
   ),
   model(
     'queueRoutingRule',

@@ -4,7 +4,7 @@
  */
 
 import {
-  anonymizeEmail,
+  anonymizeEmail, isAnonymizedEmail, volunteerErasedAlias,
   normalizeSubjectEmail,
   subjectEmailLookupValues,
 } from './alias';
@@ -13,13 +13,15 @@ import {
   type CoverageModel,
 } from './coverage-models';
 import type { AnchorName } from './inventory';
-import { findIdsByLowerEmail, type EmailLookupTable } from './email-lookup';
+import { findIdsByLowerEmail, findIdsByLowerPrefix, type EmailLookupTable } from './email-lookup';
 import {
   emailValueMatches,
   nextData,
   rewriteReceiptEmails,
   projectExportedRow,
 } from './redact';
+
+import { findIdsByPhone, phoneValueMatches, subjectPhoneDigits, type PhoneLookupTable } from './phone-lookup';
 
 const PAGE = 100;
 
@@ -74,7 +76,7 @@ function bagFrom(ctx: CoverageContext): Bag {
   const subjectEmail = normalizeSubjectEmail(ctx.subjectEmail);
   const bag = {
     subjectEmail,
-    emails: subjectEmailLookupValues(subjectEmail), phones: new Set(ctx.phones.filter((phone) => phone.trim().length >= 5)),
+    emails: subjectEmailLookupValues(subjectEmail), phones: new Set(ctx.phones.filter((phone) => subjectPhoneDigits(phone) !== null)),
   } as Bag;
   for (const anchor of ANCHORS) bag[anchor] = new Set();
   for (const id of ctx.registrationIds) bag.registration.add(id);
@@ -102,7 +104,7 @@ export function subjectCoverageContext(input: {
 }): CoverageContext {
   return {
     subjectEmail: input.subjectEmail, registrationIds: uniqueIds(input.registrationIds), clerkIds: uniqueIds(input.clerkIds), cfpIds: uniqueIds(input.cfpIds),
-    volunteerIds: uniqueIds(input.volunteerIds), phones: (input.phones ?? []).filter((phone) => phone.trim().length >= 5),
+    volunteerIds: uniqueIds(input.volunteerIds), phones: (input.phones ?? []).filter((phone) => subjectPhoneDigits(phone) !== null),
   };
 }
 function requireDelegate(db: object, name: string, write: boolean): Delegate {
@@ -167,7 +169,7 @@ function recordAnchorApplies(spec: CoverageModel, field: string, anchor: AnchorN
 }
 // Retain the process receipts, including when the operator is the subject.
 const DATA_SUBJECT_PROCESS_ACTIONS = new Set([
-  'data_subject.erasure', 'data_subject.export', 'data_subject.watchdog_failed',
+  'data_subject.erasure', 'data_subject.export', 'data_subject.watchdog_failed', 'data_subject.erasure_verified',
 ]);
 function isProcessReceipt(spec: CoverageModel, row: Row): boolean {
   const action = spec.model === 'AuditLog' ? row.action : spec.model === 'DomainEvent' ? row.name : undefined;
@@ -186,7 +188,12 @@ function receiptData(row: Row, bag: Bag): Record<string, unknown> | null {
 function rowMatches(spec: CoverageModel, row: Row, bag: Bag): boolean {
   if (isProcessReceipt(spec, row)) return receiptData(row, bag) !== null;
   for (const field of spec.email ?? []) {
-    if (emailValueMatches(row[field], bag.emails)) return true;
+    if (emailValueMatches(row[field], bag.emails) ||
+      (spec.redact[field] === 'aliasRow' && !isAnonymizedEmail(bag.subjectEmail) &&
+        emailValueMatches(row[field], [volunteerErasedAlias(bag.subjectEmail, row.id)]))) return true;
+  }
+  for (const field of spec.phone ?? []) {
+    if (phoneValueMatches(row[field], [...bag.phones])) return true;
   }
   for (const field of spec.emailList ?? []) {
     const value = row[field];
@@ -257,10 +264,14 @@ async function matchedEmailIds(
   for (const field of fields.slice(1)) {
     for (const id of (await findIdsByLowerEmail(db, table, field, emails)) ?? []) ids.add(id);
   }
+  for (const field of fields.filter((column) => emails.length > 1 && spec.redact[column] === 'aliasRow')) {
+    const prefixes = emails.filter(isAnonymizedEmail).map((email) => email.slice(0, email.indexOf('@')) + '.');
+    for (const id of (await findIdsByLowerPrefix(db, table, field, prefixes)) ?? []) ids.add(id);
+  }
   return [...ids];
 }
 function whereFor(
-  spec: CoverageModel, bag: Bag, emailIds: string[] | null,
+  spec: CoverageModel, bag: Bag, emailIds: string[] | null, phoneIds: string[] | null,
 ): Record<string, unknown> | null {
   const or: Record<string, unknown>[] = [];
   if (spec.model === 'AuditLog' || spec.model === 'DomainEvent') {
@@ -268,11 +279,18 @@ function whereFor(
   }
   if (emailIds === null) {
     for (const field of spec.email ?? []) {
-      for (const email of bag.emails) or.push({ [field]: { equals: email } });
+      for (const email of bag.emails) or.push({ [field]: { equals: email, mode: 'insensitive' } });
+      if (spec.redact[field] === 'aliasRow' && bag.emails.length > 1) for (const alias of bag.emails.filter(isAnonymizedEmail))
+        or.push({ [field]: { startsWith: alias.slice(0, alias.indexOf('@')) + '.', mode: 'insensitive' } });
     }
   } else if (emailIds.length > 0) {
     or.push({ id: { in: emailIds } });
   }
+  if (phoneIds === null) {
+    for (const field of spec.phone ?? []) {
+      for (const phone of bag.phones) or.push({ [field]: { equals: phone } });
+    }
+  } else if (phoneIds.length > 0) or.push({ id: { in: phoneIds } });
   for (const field of spec.emailList ?? []) {
     for (const email of bag.emails) or.push({ [field]: { has: email } });
   }
@@ -290,7 +308,14 @@ function whereFor(
   return or.length === 0 ? null : { OR: or };
 }
 async function load(db: object, del: Delegate, spec: CoverageModel, bag: Bag): Promise<Row[]> {
-  const where = whereFor(spec, bag, await matchedEmailIds(db, spec, bag.emails));
+  const phoneIds = new Set<string>();
+  let rawPhones = true;
+  for (const field of spec.phone ?? []) {
+    const ids = await findIdsByPhone(db, spec.model as PhoneLookupTable, field, [...bag.phones]);
+    if (ids === null) rawPhones = false;
+    else for (const id of ids) phoneIds.add(id);
+  }
+  const where = whereFor(spec, bag, await matchedEmailIds(db, spec, bag.emails), rawPhones ? [...phoneIds] : null);
   if (where === null) return [];
   // Legacy JSON receipts may mention the address at any depth. Filter each page
   // immediately; unrelated receipts and their ids do not accumulate in memory.
@@ -400,7 +425,7 @@ function bagFromHarvest(harvest: CoverageHarvest): Bag {
 function addExtra(bag: Bag, extra: CoverageWriteExtra | undefined) {
   if (!extra) return;
   for (const id of extra.clerkIds ?? []) if (id.length > 0) bag.clerk.add(id);
-  for (const phone of extra.phones ?? []) if (phone.trim().length >= 5) bag.phones.add(phone);
+  for (const phone of extra.phones ?? []) if (subjectPhoneDigits(phone) !== null) bag.phones.add(phone);
 }
 /** Indexed harvest of coverage row ids. Writes stay with the caller. */
 export async function harvestSubjectCoverage(
