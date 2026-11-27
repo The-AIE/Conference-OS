@@ -285,7 +285,7 @@ export default function ProjectBoardManager({
   const [error, setError] = useState<string | null>(null);
   const [, startTransition] = useTransition();
 
-  // #1443 Save-as-Playbook-template (reverse direction): capture a name, then
+  //  Save-as-Playbook-template (reverse direction): capture a name, then
   // the server action derives T-offset template items from this project's
   // current tasks/milestones and persists a reusable ProjectTemplate.
   const [templateModalOpen, setTemplateModalOpen] = useState(false);
@@ -700,12 +700,12 @@ export default function ProjectBoardManager({
 
       {(selectedTask || creatingForStatus) && (
         <TaskDrawer
-          // #972 round 10 review, MEDIUM finding: without a key tied to the
+          //  without a key tied to the
           // selected task, switching from task A to task B (or from an
           // existing task to "create new") doesn't unmount TaskDrawer / its
           // child TaskCollabPanel — React just re-renders the same instance
           // with new props. TaskCollabPanel's own state (notes/attachments/
-          // in-flight `reload()`) never resets on that path, so the OLD
+          // in-flight `reload`) never resets on that path, so the OLD
           // task's collaboration data could stay visible after switching,
           // and an in-flight load for the OLD task could resolve AFTER the
           // switch and overwrite the panel with stale data for the WRONG

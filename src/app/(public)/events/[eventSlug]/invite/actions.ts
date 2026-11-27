@@ -46,7 +46,7 @@ export async function claimInviteRegistrationAction(input: {
   ticketTypeId: string;
   answers?: RegistrationAnswerInput;
   /**
-   * Optional community / Beehiiv community invite opt-in (#579).
+   * Optional community / Beehiiv community invite opt-in.
    * Unchecked by default — only true writes CommPreference email×community.
    */
   communityInviteConsent?: boolean;
@@ -68,7 +68,7 @@ export async function claimInviteRegistrationAction(input: {
   );
   if (!rl.ok) return { error: rl.error };
 
-  // #963: additive bot classification, checked before any DB read/write.
+  //  additive bot classification, checked before any DB read/write.
   const bot = await assertNotBot();
   if (!bot.ok) return { error: bot.error };
 
@@ -166,7 +166,7 @@ export async function claimInviteRegistrationAction(input: {
       );
       if (!validation.ok) throw new Error(`CLAIM:${validation.error}`);
 
-      // #2001: already registered on this email → clear error, no second row.
+      //  already registered on this email → clear error, no second row.
       await assertNoActiveRegistration(eventId, email, tx);
 
       // Invite redemption creates a free CONFIRMED registration (organizer
@@ -228,7 +228,7 @@ export async function claimInviteRegistrationAction(input: {
       };
     });
 
-    // #579: community invite opt-in after successful claim; never fails reg.
+    //  community invite opt-in after successful claim; never fails reg.
     await captureCommunityOptInAfterRegistration({
       attendeeEmail: email,
       communityInviteConsent: input.communityInviteConsent === true,
@@ -257,7 +257,7 @@ export async function claimInviteRegistrationAction(input: {
       return { error: error.message };
     }
     if (error instanceof AlreadyRegisteredError) {
-      // #2001: plain message plus the recovery email to the stored address.
+      //  plain message plus the recovery email to the stored address.
       const actor = await getCurrentUserOrTestIdentity().catch(() => null);
       const { error: message, code } = respondToDuplicateRegistration(error, actor, input.email);
       return { error: message, code };

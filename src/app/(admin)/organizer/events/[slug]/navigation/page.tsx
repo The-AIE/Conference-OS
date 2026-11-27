@@ -22,13 +22,13 @@ interface EventNavigationPageProps {
 }
 
 /**
- * #832 / #1223 / #1232: per-event navigation editor. Header section
- * overrides `publicEventNav()` when EVENT HEADER rows exist; with zero rows
- * the editor seeds that same `publicEventNav()` tree so the organizer sees
+ *  /: per-event navigation editor. Header section
+ * overrides `publicEventNav` when EVENT HEADER rows exist; with zero rows
+ * the editor seeds that same `publicEventNav` tree so the organizer sees
  * (and first-saves) the live header instead of an empty list. Footer section
  * overrides `EventPublicFooter`'s link area when EVENT FOOTER rows exist;
  * with zero footer rows the editor seeds the Conference / Community /
- * Connect defaults. Both sections share the #1223 seed+materialize pattern:
+ * Connect defaults. Both sections share the  seed+materialize pattern:
  * the first save persists the full visible set, not just the touched item.
  */
 export default async function EventNavigationPage({
@@ -74,13 +74,13 @@ export default async function EventNavigationPage({
     status: event.status,
     endDate: event.endDate,
   });
-  // #832 guardrail input: only warn about a missing Register link when
+  //  guardrail input: only warn about a missing Register link when
   // registration is actually native + open right now — an external-ticket
   // or closed event has no native Register page to point at in the first
   // place, so there is nothing to orphan.
   const registerHref = ticketCta.kind === 'native' ? ticketCta.href : undefined;
 
-  // #1223: zero DB rows → seed editor with the exact live defaults. Do not
+  //  zero DB rows → seed editor with the exact live defaults. Do not
   // invent options; mirror the public client's publicEventNav call.
   const rows =
     dbRows.length > 0
@@ -95,7 +95,7 @@ export default async function EventNavigationPage({
         );
   const showingSeededDefaults = dbRows.length === 0;
 
-  // #1232: zero FOOTER rows → seed editor with code-derived columns.
+  //  zero FOOTER rows → seed editor with code-derived columns.
   const footerRows =
     footerDbRows.length > 0
       ? footerDbRows

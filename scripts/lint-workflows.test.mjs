@@ -284,8 +284,8 @@ test("lint job runs npm run lint on every CI event and quality does not (#2310)"
   assert.equal(checkout.with?.["persist-credentials"], false);
   assert.equal(
     checkout.with?.["fetch-depth"],
-    undefined,
-    "lint keeps the default checkout depth"
+    0,
+    "lint fetches origin/main for the source-comment sensor baseline"
   );
 
   const runs = (lint.steps ?? []).map((step) => String(step?.run ?? ""));

@@ -57,7 +57,7 @@ export interface ScheduleSessionDetail {
   /** Whether the viewer holds a non-cancelled event ticket. */
   hasTicketAccess?: boolean;
   /**
-   * #784: register/buy destination for gated workshop materials.
+   *  register/buy destination for gated workshop materials.
    * Absolute HTTPS when third-party; relative /register when native.
    */
   ticketCtaHref?: string | null;

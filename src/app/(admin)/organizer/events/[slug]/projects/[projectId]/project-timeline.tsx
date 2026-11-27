@@ -103,7 +103,7 @@ export default function ProjectTimeline({
       });
     }
     // Include temporarily orphaned task rows while an optimistic milestone
-    // delete waits for router.refresh(), so they never disappear from view.
+    // delete waits for router.refresh, so they never disappear from view.
     const unassigned = tasks.filter(
       (t) => !t.milestoneId || !milestoneIds.has(t.milestoneId)
     );

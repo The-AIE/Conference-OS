@@ -38,7 +38,7 @@ export default async function EventSpeakerProfilePage({ params }: Props) {
   const profile = await findPublicEventSpeaker(eventSlug, speakerId);
   if (!profile) notFound();
 
-  // #2001: a linked speaker's own profile fields first, then the snapshot.
+  // Prefer a linked speaker's profile fields, then fall back to the snapshot.
   const display = profile.display;
   const subtitle = [display.jobTitle, display.company]
     .filter(Boolean)

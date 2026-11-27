@@ -22,7 +22,7 @@ const tokenBodySchema = z.preprocess(
 );
 
 /**
- * OAuth 2.1 token endpoint (#1190).
+ * OAuth 2.1 token endpoint.
  * Exchanges an authorization code + PKCE verifier for a short-lived cos_
  * API key that `/api/mcp` already accepts.
  */

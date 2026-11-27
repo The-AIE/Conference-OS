@@ -9,9 +9,12 @@ import test from "node:test";
 import { fileURLToPath } from "node:url";
 import {
   commentViolationReason,
+  defaultBaseRef,
   extractComments,
-  findSourceCommentHistory,
+  findNewSourceCommentHistory,
   formatSourceCommentHistory,
+  runSourceCommentHistorySensor,
+  unexpectedSourceCommentHistory,
 } from "./source-comment-history-sensor.mjs";
 
 const ROOT = path.resolve(path.dirname(fileURLToPath(import.meta.url)), "..");
@@ -28,6 +31,30 @@ test("extracts comments without treating strings as comments", () => {
   );
 });
 
+test("extracts line comments between JSX attributes", () => {
+  const source = [
+    "const view = (",
+    "  <Widget",
+    "    first={1}",
+    "    // round-3 review finding",
+    "    second={2}",
+    "  />",
+    ");",
+  ].join("\n");
+  assert.deepEqual(
+    extractComments("src/example.tsx", source).map(({ text }) => text),
+    ["// round-3 review finding"]
+  );
+});
+
+test("extracts JSX block comments", () => {
+  const source = "const view = <Widget>{/* PR #1571 review */}</Widget>;";
+  assert.deepEqual(
+    extractComments("src/example.tsx", source).map(({ text }) => text),
+    ["/* PR #1571 review */"]
+  );
+});
+
 test("rejects private-number shorthand and review narration", () => {
   for (const comment of [
     "// issue #1464 introduced this",
@@ -38,9 +65,36 @@ test("rejects private-number shorthand and review narration", () => {
     "// Claude #91",
     "// per review, keep this",
     "// PR #1571 review",
+    "// review fix",
+    "// CodeRabbit review caught this",
+    "// HIGH finding",
+    "// finding 3",
+    "// See https://github.com/The-AIE/Conference-OS/issues/999999.",
+    "// See https://github.com/the-aie/conference-os/PULL/999999.",
   ]) {
     assert.ok(commentViolationReason(comment), comment);
   }
+});
+
+test("fails closed when the default merge-base cannot be resolved", () => {
+  const failure = new Error("missing origin/main");
+  assert.throws(
+    () => defaultBaseRef(ROOT, () => { throw failure; }),
+    /cannot resolve the merge-base/
+  );
+
+  const errors = [];
+  assert.equal(
+    runSourceCommentHistorySensor({
+      root: path.join(ROOT, "does-not-exist"),
+      files: [],
+      error: (message) => errors.push(message),
+    }),
+    2
+  );
+  assert.deepEqual(errors, [
+    "CANNOT EVALUATE: cannot resolve the merge-base of origin/main and HEAD",
+  ]);
 });
 
 test("allows plain rationale, ADR links, and canonical repository links", () => {
@@ -54,8 +108,19 @@ test("allows plain rationale, ADR links, and canonical repository links", () => 
   }
 });
 
-test("the src tree contains no private issue shorthand or review narration", () => {
-  const findings = findSourceCommentHistory({ root: ROOT });
+test("only reports violations beyond the merge-base multiset", () => {
+  const finding = {
+    file: "src/example.ts",
+    line: 1,
+    reason: "narrates review history",
+    comment: "// round-3 review finding",
+  };
+  assert.deepEqual(unexpectedSourceCommentHistory([finding], [finding]), []);
+  assert.deepEqual(unexpectedSourceCommentHistory([finding, finding], [finding]), [finding]);
+});
+
+test("the src tree contains no new private issue shorthand or review narration", () => {
+  const findings = findNewSourceCommentHistory({ root: ROOT, baseRef: "origin/main" });
   assert.deepEqual(
     findings,
     [],

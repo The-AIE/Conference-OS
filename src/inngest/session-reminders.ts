@@ -5,7 +5,7 @@
 
 /**
  * Inngest function: session agenda reminder email + SMS + web push
- * (#422 / #74 B33 / #1047).
+ * (#422 / #74 B33).
  *
  * Triggered by `session-signup/reminder.requested`. Sleeps until
  * sessionStart − minutesBefore, re-checks the signup is still SIGNED_UP,
@@ -17,7 +17,7 @@
  *   - push (web push + CommPreference push × event_updates) — parallel
  *     bonus channel, never throws
  *
- * Semantic (#1047): SMS is a *parallel* channel, not a sequential fallback
+ * Semantic: SMS is a *parallel* channel, not a sequential fallback
  * when email fails. All three legs fire at the same reminder offset; a
  * failure in any one leg cannot suppress the other two. SMS is optional
  * (bonus) relative to email: missing consent, phone, Twilio config, or a
@@ -212,7 +212,7 @@ export async function sendReminderEmailLeg(
 }
 
 /**
- * SMS leg of the session reminder (#1047).
+ * SMS leg of the session reminder.
  *
  * Semantic: *parallel channel*, not a sequential fallback when email fails.
  * Runs at the same offset as the email/push legs; never throws out of this
@@ -303,7 +303,7 @@ export async function sendReminderSmsLeg(
         return { sent: false, reason: 'twilio_unconfigured' };
       }
       log.error('[session-reminders] SMS send failed', JSON.stringify({ signupId: signup.id, error: delivery.error }));
-      // Do not throw — SMS is a parallel bonus channel (#1047).
+      // Do not throw — SMS is a parallel bonus channel.
       return { sent: false, reason: 'sms_failed' };
     }
 

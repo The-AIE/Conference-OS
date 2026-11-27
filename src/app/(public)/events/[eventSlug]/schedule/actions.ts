@@ -171,7 +171,7 @@ export async function signUpForSession(
       };
     }
 
-    // #726: fail closed when the effective product flag is off (hidden UI is
+    //  fail closed when the effective product flag is off (hidden UI is
     // not enough — reject direct action calls too).
     if (
       !isSessionSignupsEnabled(

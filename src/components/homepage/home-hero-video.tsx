@@ -6,7 +6,7 @@
 'use client';
 
 /*
- * HOME_HERO background video (#1983). The server renders the poster; this
+ * HOME_HERO background video. The server renders the poster; this
  * mounts the video over it only after hydration, only when the viewer allows
  * motion and the viewport is wide enough, and starts playback from script
  * instead of the `autoplay` attribute. Under reduced motion nothing mounts.

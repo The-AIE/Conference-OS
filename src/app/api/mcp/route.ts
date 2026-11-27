@@ -16,7 +16,7 @@ import {
 import { isNextControlFlowError, parseValue } from "@/lib/api-validation";
 import { errorResponseFromUnknown } from "@/lib/errors";
 
-/** Authenticated machine API preset — single source of truth (#1264). */
+/** Authenticated machine API preset — single source of truth. */
 const MCP_RATE_PRESET = "authenticatedApi" as const;
 const MCP_RATE_LIMIT = RATE_LIMIT_PRESETS[MCP_RATE_PRESET].limit;
 
@@ -30,10 +30,10 @@ export async function POST(req: NextRequest) {
 
     const ctx: McpAuthContext = authResult;
 
-    // Durable per-principal limit (#688) — shared across serverless instances.
+    // Durable per-principal limit  — shared across serverless instances.
     // Fail-open on backend error: auth already ran, principal is revocable
-    // (#1264). Do not fail closed here — that turned a limiter outage into a
-    // total MCP API outage (#1257).
+    //. Do not fail closed here — that turned a limiter outage into a
+    // total MCP API outage.
     const rl = await checkRateLimitPreset(
       "mcp:principal",
       ctx.keyId,
@@ -46,10 +46,10 @@ export async function POST(req: NextRequest) {
     };
 
     if (!rl.allowed) {
-      // #1263: separate "you sent too much" from "our limiter is down". A
+      //  separate "you sent too much" from "our limiter is down". A
       // fail-closed denial caused by a limiter-backend error is a server fault;
       // returning 429 tells an agent to back off and retry, so it spins against
-      // an outage forever while 5xx dashboards stay green (#1257).
+      // an outage forever while 5xx dashboards stay green.
       const limiterDown = rl.backendError === true;
       return NextResponse.json(
         {

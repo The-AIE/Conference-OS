@@ -6,7 +6,7 @@
 
 /**
  * Organizer override for the Beehiiv tags applied to a new CFP submitter
- * (#2309). Blank keeps the year default (`{year} Speaker Submissions`).
+ *. Blank keeps the year default (`{year} Speaker Submissions`).
  */
 
 import { useId, useState } from "react";

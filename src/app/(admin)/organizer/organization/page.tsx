@@ -7,7 +7,7 @@
  * Site settings — the Organization singleton.
  *
  * Site-wide, not event-scoped, so it lives at /organizer/organization rather
- * than under an event workspace, and it uses requireSiteAdmin() rather than the
+ * than under an event workspace, and it uses requireSiteAdmin rather than the
  * event-scoped guard.
  */
 export const dynamic = 'force-dynamic';
@@ -30,7 +30,7 @@ export default async function OrganizationSettingsPage() {
   // getOrganization degrades to null when the table is absent (P2021) or a
   // column is missing (P2022), so this page classifies the absence and
   // explains a pending migration instead of throwing a 500 — or showing an
-  // empty writable form over a live row (#1820).
+  // empty writable form over a live row.
   const organization = await getOrganization();
 
   let events: EventOption[] = [];

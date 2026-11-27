@@ -32,7 +32,7 @@ import {
   updateMetaCampaignStatus,
 } from "./actions";
 
-/** Matches the server-side launch/reactivation fallback exactly (#1684). */
+/** Matches the server-side launch/reactivation fallback exactly. */
 export const DEFAULT_DAILY_BUDGET = "25.00";
 import type {
   AssetSetRow,
@@ -331,9 +331,9 @@ export function usePromotionsController({
     });
   };
 
-  // #1684: launching a paid campaign from a generated asset set. Restored
-  // after the #1688 refactor dropped the launch flow entirely (round-3
-  // review finding on #1690) — confirmation names the budget before the
+  //  launching a paid campaign from a generated asset set. Restored
+  // after the  refactor dropped the launch flow entirely (
+  //  on ) — confirmation names the budget before the
   // transition starts, and confirmedBudget must equal what the server
   // resolves or the launch is rejected.
   const handleLaunchPaidCampaign = (
@@ -397,7 +397,7 @@ export function usePromotionsController({
     });
   };
 
-  // #1684: activating spend requires a per-launch confirmation naming the
+  //  activating spend requires a per-launch confirmation naming the
   // budget; the server compares confirmedBudget to the campaign row and
   // rejects on mismatch, so this value must be what the operator saw.
   // Fallback mirrors the server's ('25.00') exactly.
@@ -600,7 +600,7 @@ export function usePromotionsController({
         ? "text-red-400"
         : "text-amber-300";
 
-  // Which channels can launch a paid campaign right now (#1684): the
+  // Which channels can launch a paid campaign right now: the
   // channel toggle is on AND the connection is live. Drives the launch
   // buttons in PromotionAssetBrowser.
   const launchChannels = {

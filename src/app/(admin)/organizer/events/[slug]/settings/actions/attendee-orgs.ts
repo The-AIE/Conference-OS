@@ -155,7 +155,7 @@ export async function reorderAttendeeOrganizations(
     select: { id: true },
   });
   const existingIds = new Set(existing.map((r) => r.id));
-  // #322 round-1 fix (Codex MEDIUM): the length + membership checks alone
+  // The length and membership checks alone
   // let a forged payload like [A, A] (missing B) sneak through when the
   // event has exactly {A, B} — same length, every id is a member — and
   // double-update A while leaving B's displayOrder stale/desynced. Require

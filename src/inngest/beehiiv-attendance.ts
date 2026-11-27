@@ -4,7 +4,7 @@
  */
 
 /**
- * Inngest jobs for Beehiiv webinar attendance + recording pull (#470).
+ * Inngest jobs for Beehiiv webinar attendance + recording pull.
  *
  * 1. Cron (every 15 min): LIVE / recently windowed BEEHIIV sessions with
  *    externalId — fills metrics and optional SCHEDULED→LIVE.
@@ -65,7 +65,7 @@ export const beehiivAttendanceCron = inngest.createFunction(
 /**
  * On-demand / post-session attendance sync.
  * Send `{ name: "virtual-session/attendance.sync", data: { virtualSessionId } }`
- * after a session ends (or from organizer tooling once #468 links externalId).
+ * after a session ends (or from organizer tooling once  links externalId).
  */
 export const beehiivAttendanceOnDemand = inngest.createFunction(
   {

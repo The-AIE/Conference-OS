@@ -15,17 +15,17 @@ export const metadata = {
 };
 
 /**
- * Site-admin hub for the per-event integrations inventory (#730, #658).
+ * Site-admin hub for the per-event integrations inventory.
  *
  * Scoped narrowly to what THIS hub actually manages: static, app-level
  * credentials (Resend/Beehiiv/Stripe/Monday API keys) live in
  * deployment env only — this hub never touches those. ESP provider binding
  * and the sealed webinar API key live on SiteIntegrationSettings (see
  * `/organizer/admin/esp`). Slack/Discord webhook URLs stay per-event
- * (deliberate channel override), encrypted at rest via #502 — this page
+ * (deliberate channel override), encrypted at rest via  — this page
  * shows connection STATUS only (never webhook URLs).
  *
- * Access: this page calls `requireSiteAdmin()`.
+ * Access: this page calls `requireSiteAdmin`.
  */
 export default async function AdminIntegrationsHubPage() {
   await requireSiteAdmin();

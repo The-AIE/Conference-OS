@@ -14,7 +14,7 @@ export const metadata = {
   robots: { index: false, follow: false },
 };
 
-/** POC (#419): read-only list page gated via authorize() badges:manage. */
+/** POC (#419): read-only list page gated via authorize badges:manage. */
 export default async function BadgesAdminPage() {
   await requireAuthorized('badges:manage');
 

@@ -16,9 +16,9 @@ interface TrackModalProps {
   track?: Track;
   rooms: Room[];
   onClose: () => void;
-  // #1826: icon, orderIndex and marketingDescription are public presentation,
+  //  icon, orderIndex and marketingDescription are public presentation,
   // edited from the homepage side rather than the schedule builder, so this
-  // operational modal neither collects nor overwrites them. #1983: the same
+  // operational modal neither collects nor overwrites them.: the same
   // holds for `listed` (set through the update_track MCP tool).
   onCreate: (data: Omit<Track, 'id' | 'eventId' | 'seedBatch' | 'icon' | 'orderIndex' | 'marketingDescription' | 'listed'>) => Promise<void>;
   onUpdate: (trackId: string, data: Partial<Omit<Track, 'id' | 'eventId' | 'seedBatch' | 'icon' | 'orderIndex' | 'marketingDescription' | 'listed'>>) => Promise<void>;

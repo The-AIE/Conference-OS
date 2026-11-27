@@ -33,7 +33,7 @@ type SiteLink = {
 };
 
 // Human sitemap of an event's public sections (routes that exist on disk).
-// Sessions folds into Schedule (#719) — no separate top-level section.
+// Sessions folds into Schedule  — no separate top-level section.
 const EVENT_SECTIONS: SiteLink[] = [
   { label: 'Event home', sub: '', icon: Home },
   { label: 'Schedule', sub: '/schedule', icon: CalendarDays },

@@ -87,7 +87,7 @@ export default function TestModeAdminClient({
             this control is purely for cleanup: if the flag was turned off
             (or live Clerk keys were detected) while a session cookie was
             still sitting in the browser, clearing it is always safe and
-            should always be reachable (#978 round-3 finding 2). */}
+            should always be reachable. */}
         <button
           type="button"
           onClick={handleDeactivate}

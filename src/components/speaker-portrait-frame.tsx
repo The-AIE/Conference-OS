@@ -11,7 +11,7 @@ import { personInitials } from "@/lib/person-avatar";
 
 /**
  * Rectangular painted-portrait frame for Space Jam-quality speaker surfaces
- * (#918). Circles hide the trading-card art the brief pipeline produces;
+ *. Circles hide the trading-card art the brief pipeline produces;
  * this frame lets the painting bleed to the edges.
  */
 export function SpeakerPortraitFrame({

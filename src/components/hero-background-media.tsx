@@ -6,7 +6,7 @@
 'use client';
 
 /*
- * HeroBackgroundMedia (#1182): a full-bleed, decorative hero BACKGROUND —
+ * HeroBackgroundMedia: a full-bleed, decorative hero BACKGROUND —
  * either a still image or an autoplaying muted/looped video — that fills its
  * nearest positioned ancestor and sits behind the hero content.
  *

@@ -47,20 +47,20 @@ interface SessionModalProps {
   /** Only offered in edit mode — opens the parent's confirm dialog. */
   onDelete?: (session: SessionWithRelations) => void;
   /**
-   * #2001 round 3: the session's current linked account, kept apart from
+   *  the session's current linked account, kept apart from
    * `session`. A Link or Unlink updates this without replacing `session`, whose
    * identity drives the form's initialization effect, so unsaved edits stay.
    * Omitted: `session.speakerClerkUserId`.
    */
   speakerClerkUserId?: string | null;
-  /** #2001: a Link or Unlink succeeded; update the parent's session list. */
+  /**  a Link or Unlink succeeded; update the parent's session list. */
   onSpeakerAccountLinkChange?: (sessionId: string, clerkUserId: string | null) => void;
   onWorkshopMaterialsChange?: (
     sessionId: string,
     materials: WorkshopMaterialSummary[]
   ) => void;
   /**
-   * #2001: the session's current workshop materials, kept apart from
+   *  the session's current workshop materials, kept apart from
    * `session`. Adding or removing a material updates this without replacing
    * `session`, whose identity drives the form's initialization effect, so
    * unsaved edits stay. Omitted: `session.workshopMaterials`.
@@ -110,7 +110,7 @@ function sessionFormData(
     /** Capacity-limited sessions require attendee sign-up (#138). */
     requireSignup: false,
     /**
-     * #726: product on/off for seat reservations.
+     *  product on/off for seat reservations.
      * '' = inherit event default; 'on' / 'off' force.
      */
     signupsEnabledMode: '' as '' | 'on' | 'off',
@@ -275,7 +275,7 @@ export default function SessionModal({
 
       // isFeatured / featuredOrder are intentionally omitted — they are owned
       // by toggleFeaturedSession / moveFeaturedSession. Sending stale client
-      // values here undoes a just-made reorder (#1064).
+      // values here undoes a just-made reorder.
       const data = {
         title: formData.title,
         description: formData.description || null,

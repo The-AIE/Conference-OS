@@ -22,11 +22,11 @@ function displayValue(value: string | null | undefined, empty = "Not available")
 }
 
 /**
- * Read-only System / About surface for site admins (#1125).
+ * Read-only System / About surface for site admins.
  *
  * Shows what *this* install is currently running — short version/SHA,
  * environment, and git ref when Vercel supplies them. Upstream comparison
- * and the one-button Update action live on /organizer/admin/updates (#1096).
+ * and the one-button Update action live on /organizer/admin/updates.
  */
 export default async function AdminSystemPage() {
   await requireAuthorized("organizer:admin");

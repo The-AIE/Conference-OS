@@ -10,7 +10,7 @@ interface SessionsPageProps {
 }
 
 /**
- * Legacy Sessions listing (#719).
+ * Legacy Sessions listing.
  *
  * Schedule is the single public entry point for session listings. Keep this
  * route so bookmarked / linked `/sessions` URLs still resolve — they permanently

@@ -62,7 +62,7 @@ const log = createLogger("api-uploadthing-core");
 const f = createUploadthing();
 
 /**
- * Profile avatar uploads (#1192): single raster image, avatar-sized cap.
+ * Profile avatar uploads: single raster image, avatar-sized cap.
  * Matches the organizer logo cap (4MB) — not the larger banner/hero route.
  * Exact MIME keys only (no SVG / image/*).
  */
@@ -74,10 +74,10 @@ const PROFILE_AVATAR_UPLOADTHING_ROUTES = {
 
 /**
  * Best-effort provider cleanup for a file that was uploaded but then rejected
- * by onUploadComplete (finding 1) — never lets cleanup failure mask the
+ * by onUploadComplete. Cleanup failure never masks the
  * rejection result.
  *
- * #972 round 3 review, BLOCKER: never delete a `fileKey` that currently
+ * Never delete a `fileKey` that currently
  * exists in the database, full stop. This function is called from several
  * rejection branches (bad content type, oversized file, invalid URL, the
  * "already recorded for a different task" branch, and the generic
@@ -109,26 +109,25 @@ async function rejectUploadedFile<T extends { ok: false; error: string }>(
 }
 
 /**
- * Client-side UploadThing router for Production Hub task attachments (#972).
+ * Client-side UploadThing router for Production Hub task attachments.
  *
  * Security boundary (Tier C):
  * - Auth: event-scoped `tasks:manage` via EventMember (OWNER/ADMIN) or global
- *   admin — same authorization spine as the rest of the Production Hub
- *   (review finding 3; no site-global requireAdmin).
+ *   admin — the same authorization spine as the rest of the Production Hub.
  * - Types: exact MIME routes only (no `blob`, no broad `text`) so UploadThing
  *   refuses disallowed types BEFORE presigning; middleware re-validates the
- *   client-declared type/size/cap before any presign (finding 1).
+ *   client-declared type/size/cap before any presign.
  * - Caps: per-task attachment cap enforced inside a SERIALIZABLE transaction
- *   at completion so concurrent callbacks cannot overshoot (finding 10).
+ *   at completion so concurrent callbacks cannot overshoot.
  * - Persistence: onUploadComplete writes URL metadata + provider fileKey only
  *   (never blobs); any post-upload rejection deletes the vendor copy
- *   (findings 1–2).
+ *   when a post-upload rejection occurs.
  */
 export const ourFileRouter = {
   projectTaskAttachment: f(PROJECT_ATTACHMENT_UPLOADTHING_ROUTES)
     .input(
       z.object({
-        // Cuid-ish ids used by Prisma @default(cuid()) — reject obvious junk early.
+        // Cuid-ish ids used by Prisma @default(cuid) — reject obvious junk early.
         taskId: z
           .string()
           .trim()
@@ -161,14 +160,14 @@ export const ourFileRouter = {
         throw new UploadThingError('Task not found');
       }
 
-      // Event-scoped authorization (finding 3): uploads need tasks:manage on
+      // Uploads need event-scoped tasks:manage permission on
       // THIS task's event (EventMember OWNER/ADMIN or global admin).
       const access = await requireEventMemberAction(task.eventId, 'tasks:manage');
       if (!access) {
         throw new UploadThingError('Unauthorized');
       }
 
-      // Validate the client-declared files BEFORE presigning (finding 1):
+      // Validate the client-declared files before presigning:
       // MIME allowlist, per-file size, and per-task cap headroom.
       const candidates = validateUploadCandidateFiles(
         files.map((file) => ({ name: file.name, size: file.size, type: file.type })),
@@ -213,7 +212,7 @@ export const ourFileRouter = {
       }
 
       // Cap + task re-verification + insert are one SERIALIZABLE transaction
-      // (finding 10): concurrent completion callbacks cannot all observe 19
+      // Concurrent completion callbacks must not all observe 19
       // rows and overshoot the per-task cap — conflicting writers retry and
       // then see the true count.
       let row: {
@@ -226,7 +225,7 @@ export const ourFileRouter = {
       let rejection: string | null = null;
       try {
         row = await withSerializableRetry(async (tx) => {
-          // Idempotency (round 2 review, HIGH finding): a retried/replayed
+          // Idempotency: a retried/replayed
           // callback for the SAME provider file must be a no-op — not a
           // duplicate row, and not a second attempt against the per-task
           // cap (which, on a replay after the cap had since filled, would
@@ -235,8 +234,8 @@ export const ourFileRouter = {
           // object via rejectUploadedFile). The `fileKey` unique index
           // makes this lookup exact.
           //
-          // #972 round 5 review, HIGH — round 7's re-review explicitly
-          // ruled this ACCEPTABLE TO DEFER (see PR #1026 review comments);
+          // A hard delete can erase the only idempotency record for a replayed
+          // callback; that race remains deferred because it requires tombstones.
           // this lookup is ALSO the exact vulnerable point of a narrower,
           // separate race. It only recognizes a replay while the original
           // attachment row still exists. If a human deletes the attachment
@@ -250,9 +249,8 @@ export const ourFileRouter = {
           // users uploaded). Closing this needs a durable deletion tombstone
           // (e.g. a `deletedFileKeys` table, or soft-delete via a
           // `deletedAt` column) so a replay for a deliberately-deleted key
-          // is rejected instead of recreated. That's a schema change outside
-          // this round's authorized surface and belongs in the normal
-          // additive-schema-PR process.
+          // is rejected instead of recreated. That requires an additive
+          // schema change outside this endpoint's scope.
           const existingByKey = await tx.projectTaskAttachment.findUnique({
             where: { fileKey: file.key },
             select: {
@@ -315,7 +313,7 @@ export const ourFileRouter = {
           });
         });
       } catch (error) {
-        // #972 round 3 review, BLOCKER: two simultaneous callbacks for the
+        //  two simultaneous callbacks for the
         // SAME provider file can both pass the idempotency pre-check above
         // (neither sees the other's row yet) and both attempt the create.
         // Postgres unique-index enforcement for concurrent INSERTs against
@@ -360,9 +358,9 @@ export const ourFileRouter = {
         });
       }
 
-      // #972 round 3 review, MEDIUM finding: apply the same logged-not-
-      // silently-discarded pattern already used for note activity (round 2)
-      // and the attachment-removed path (round 3) — a lost activity record
+      //  apply the same logged-not-
+      // silently-discarded pattern already used for note activity
+      // and the attachment-removed path  — a lost activity record
       // here (the attachment row already committed, no retry queue exists)
       // must at least be diagnosable from logs instead of vanishing.
       await recordActivity({
@@ -379,7 +377,7 @@ export const ourFileRouter = {
         actorId: metadata.userId,
         idempotencyKey: `project-task-attachment-added-${row.id}`,
       }).catch((error) => {
-        // eslint-disable-next-line no-console -- spy-tested (#1322)
+        // eslint-disable-next-line no-console -- spy-tested
         console.error(
           'Task attachment-added activity record lost (attachment already saved, no retry queue exists):',
           row.id,
@@ -398,7 +396,7 @@ export const ourFileRouter = {
     }),
 
   /**
-   * Organizer event imagery (#1099): banner / logo / hero.
+   * Organizer event imagery: banner / logo / hero.
    *
    * Security boundary:
    * - Auth: event-scoped `event:manage` via EventMember (OWNER/ADMIN) or
@@ -434,7 +432,7 @@ export const ourFileRouter = {
       }
 
       // Organizer-level authorization: EventMember OWNER/ADMIN or global admin.
-      // #1222: a redeemed partner-onboarding session may upload a logo only.
+      //  a redeemed partner-onboarding session may upload a logo only.
       const access = await requireEventMemberAction(event.id, 'event:manage');
       const user = access ? null : await getCurrentUser();
       const partnerAccess =
@@ -498,11 +496,11 @@ export const ourFileRouter = {
     }),
 
   /**
-   * Bug / feedback reporter screenshot (#1191).
+   * Bug / feedback reporter screenshot.
    *
    * Security boundary:
    * - Auth: signed-in Clerk user OR active demo-session cookie. The public
-   *   launcher is visible to signed-out visitors (#2341); this upload route
+   *   launcher is visible to signed-out visitors; this upload route
    *   stays closed to them. No event-scoped permission (a bug can be
    *   reported from any page). Same gate as submitBugReportAction.
    * - Types: exact MIME routes only (png/jpeg/gif/webp; no SVG XSS vector).
@@ -514,8 +512,8 @@ export const ourFileRouter = {
   bugReportScreenshot: f(BUG_REPORT_SCREENSHOT_UPLOADTHING_ROUTES)
     .middleware(async ({ files }) => {
       // Demo session OR signed-in user. Fail closed when neither is present.
-      // Do not widen this to match the public launcher (#2341).
-      // Demo session = cookie + Event.demoMode still on (#1210 / #387).
+      // Do not widen this to match the public launcher.
+      // Demo session = cookie + Event.demoMode still on (#387).
       let demoActive = false;
       try {
         const session = await readDemoSessionCookies();
@@ -539,7 +537,7 @@ export const ourFileRouter = {
         userId = user.id;
       }
 
-      // Validate client-declared files BEFORE presigning (finding 1 discipline).
+      // Validate client-declared files before presigning.
       const candidates = validateBugReportScreenshotUploadCandidate(
         files.map((file) => ({
           name: file.name,
@@ -595,7 +593,7 @@ export const ourFileRouter = {
     }),
 
   /**
-   * Signed-in user profile avatar (#1192).
+   * Signed-in user profile avatar.
    *
    * Security boundary:
    * - Auth: any signed-in Clerk user (same gate as requireProfileUser on
@@ -609,7 +607,7 @@ export const ourFileRouter = {
    */
   profileAvatar: f(PROFILE_AVATAR_UPLOADTHING_ROUTES)
     .middleware(async ({ files }) => {
-      // Same fail-closed shape as requireProfileUser() in
+      // Same fail-closed shape as requireProfileUser in
       // src/app/api/profile/route.ts — unconfigured or unsigned-in → deny.
       if (!isClerkConfigured) {
         throw new UploadThingError('Unauthorized');
@@ -620,7 +618,7 @@ export const ourFileRouter = {
       }
 
       // Reuse the event-image logo candidate check: images only, 4MB max,
-      // single file — same allowlist discipline as #1099 without inventing
+      // single file — same allowlist discipline as  without inventing
       // a parallel validator.
       const candidates = validateEventImageUploadCandidate(
         files.map((file) => ({
@@ -675,7 +673,7 @@ export const ourFileRouter = {
     }),
 
   /**
-   * Speaker headshot for the CFP form and Speaker Portal (#2308).
+   * Speaker headshot for the CFP form and Speaker Portal.
    *
    * Security boundary:
    * - Auth: the same resolver CFP submit uses (`getCurrentUserOrTestIdentity`),
@@ -757,13 +755,13 @@ export const ourFileRouter = {
     }),
 
   /**
-   * Event AI agent avatar (#1228).
+   * Event AI agent avatar.
    *
    * Security boundary:
-   * - Auth: site admin only — matches updateAiAgent's requireAdmin() gate
-   *   in settings/actions.ts exactly. Checked inline via getCurrentUser()
-   *   rather than calling requireAdmin() directly: that helper calls
-   *   Next's redirect() on failure, which is a page/action-context
+   * - Auth: site admin only — matches updateAiAgent's requireAdmin gate
+   *   in settings/actions.ts exactly. Checked inline via getCurrentUser
+   *   rather than calling requireAdmin directly: that helper calls
+   *   Next's redirect on failure, which is a page/action-context
    *   behavior that doesn't belong in UploadThing middleware — an
    *   UploadThingError is the correct failure signal here.
    * - Types: exact MIME routes only (png/jpeg/webp; no SVG XSS vector).
@@ -784,8 +782,8 @@ export const ourFileRouter = {
         throw new UploadThingError('Unauthorized');
       }
 
-      // Validate client-declared files BEFORE presigning (finding 1
-      // discipline) — same logo-sized candidate check as profileAvatar.
+      // Validate client-declared files before presigning with the same
+      // logo-sized candidate check as profileAvatar.
       const candidates = validateEventImageUploadCandidate(
         files.map((file) => ({
           name: file.name,
@@ -839,14 +837,14 @@ export const ourFileRouter = {
     }),
 
   /**
-   * Organization logo + square favicon (#1114 / #1115) and sizzle poster
-   * (#1212). Poster is the same image allowlist and 4MB cap as logo — the
+   * Organization logo + square favicon  and sizzle poster
+   *. Poster is the same image allowlist and 4MB cap as logo — the
    * sizzle reel itself uses the sibling `organizationVideo` route.
    *
    * Security boundary:
-   * - Auth: site admin only — matches saveOrganization's requireAdmin() gate
-   *   in organizer/organization/actions.ts. Checked inline via getCurrentUser()
-   *   rather than calling requireAdmin() (redirect is page/action-context;
+   * - Auth: site admin only — matches saveOrganization's requireAdmin gate
+   *   in organizer/organization/actions.ts. Checked inline via getCurrentUser
+   *   rather than calling requireAdmin (redirect is page/action-context;
    *   UploadThingError is the correct failure signal here). Same shape as
    *   aiAgentAvatar above.
    * - Types: exact MIME routes only (png/jpeg/webp; no SVG XSS vector).
@@ -861,7 +859,7 @@ export const ourFileRouter = {
   organizationImage: f(PROFILE_AVATAR_UPLOADTHING_ROUTES)
     .input(
       z.object({
-        // #1182: 'hero' covers the homepage hero background image + video poster
+        //  'hero' covers the homepage hero background image + video poster
         // (same image allowlist and logo-sized 4MB cap; larger assets can be
         // hosted elsewhere and pasted as a URL).
         kind: z.enum(['logo', 'favicon', 'poster', 'hero']),
@@ -938,7 +936,7 @@ export const ourFileRouter = {
     }),
 
   /**
-   * Organization sizzle reel (#1212).
+   * Organization sizzle reel.
    *
    * Same auth and "return a hosted URL, never persist a blob" shape as
    * `organizationImage`. Video MIME types cannot share that route (logo
@@ -1016,7 +1014,7 @@ export const ourFileRouter = {
     }),
 
   /**
-   * Testimonial clips and WebVTT captions (#1854 Packet A).
+   * Testimonial clips and WebVTT captions ( Packet A).
    *
    * This route deliberately does not write EventTestimonial or any other row.
    * It returns only the validated hosted URL; selecting a real clip, recording

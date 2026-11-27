@@ -32,7 +32,7 @@ export default async function MessagingPage({ params }: MessagingPageProps) {
   });
   if (!event) notFound();
 
-  // #450: do not load the full registration table. Ticket-type counts come from
+  //  do not load the full registration table. Ticket-type counts come from
   // groupBy; individual pick uses server-side cursor search; send path resolves
   // recipients on the server with a hard take cap. Saved-segment counts use
   // prisma.count (not findMany of every matching row).

@@ -9,8 +9,8 @@
  * gradients. Drop inside any `relative` container; renders as
  * absolute-positioned layers filling that container.
  *
- * Replaced the earlier static space photo (/hero-space-bg*.webp) + CSS star
- * overlay in #705; the prop surface is kept compatible so call sites didn't
+ * Replaced the earlier static space photo (hero-space-bg*.webp) + CSS star
+ * overlay in; the prop surface is kept compatible so call sites didn't
  * change. `shootingStarCount` and `preload` are retained for that
  * compatibility but are no-ops — the canvas draws no shooting stars, and
  * there is no longer an LCP hero image to preload (#400's concern).
@@ -23,11 +23,11 @@ import { NightSkyCanvas } from './night-sky-canvas';
 interface SpaceHeroBgProps {
   seed?: number;
   starCount?: number;
-  /** No-op since #705 — the canvas sky has no shooting stars. */
+  /** No-op since  — the canvas sky has no shooting stars. */
   shootingStarCount?: number;
   /** Sky opacity — footers/inner sections use a lower value than the primary hero */
   imageOpacity?: number;
-  /** No-op since #705 — the canvas replaced the preloaded LCP hero image. */
+  /** No-op since  — the canvas replaced the preloaded LCP hero image. */
   preload?: boolean;
 }
 

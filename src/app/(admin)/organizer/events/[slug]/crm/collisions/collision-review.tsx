@@ -42,7 +42,7 @@ export default function CollisionReviewList({
     action: 'same' | 'different' | 'skip',
   ) {
     setError(null);
-    // #1598 review round 1/3: pass back the exact snapshot the admin
+    //  pass back the exact snapshot the admin
     // reviewed. The server REQUIRES this and refuses the action if the
     // row's incoming payload changed (e.g. a re-run backfill/import
     // refreshed it) since this was rendered — never call it without one.

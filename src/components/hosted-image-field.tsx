@@ -18,7 +18,7 @@ export type HostedImageFieldProps = {
   eventId: string;
   /**
    * UploadThing `eventImage` kind. Logo is 4MB (sponsor/partner default).
-   * Banner/hero are 8MB so #1209 / #1212 can adopt this field later.
+   * Banner/hero are 8MB so  /  can adopt this field later.
    */
   kind?: EventImageKind;
   value: string;
@@ -35,7 +35,7 @@ const DEFAULT_INPUT_CLASS =
   'min-w-0 flex-1 rounded-md border border-gray-600 bg-gray-800 px-3 py-2 text-sm text-white placeholder-gray-500 focus:border-blue-500 focus:outline-none';
 
 /**
- * Shared hosted-image control (#1220): URL paste stays usable; upload is
+ * Shared hosted-image control: URL paste stays usable; upload is
  * additive and writes the UploadThing HTTPS URL into the same field.
  * Failed uploads and rejected schemes leave the prior value intact.
  */

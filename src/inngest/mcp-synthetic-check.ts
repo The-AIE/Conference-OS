@@ -11,7 +11,7 @@ import { runMcpSyntheticCheck } from "@/lib/mcp-synthetic-check";
 const jobLog = createLogger("inngest-mcp-synthetic-check");
 
 /**
- * Periodic authenticated MCP tools/list probe (#1265).
+ * Periodic authenticated MCP tools/list probe.
  *
  * Every 5 minutes so a total /api/mcp outage pages within minutes rather than
  * never. When MCP_SYNTHETIC_CHECK_API_KEY is unset the pure check returns a

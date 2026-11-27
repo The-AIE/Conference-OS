@@ -155,5 +155,5 @@ export async function rotateEmbedToken(
 }
 
 // ---------------------------------------------------------------------------
-// #1062: "Convince Your Boss" justification letter configuration
+//  "Convince Your Boss" justification letter configuration
 // ---------------------------------------------------------------------------

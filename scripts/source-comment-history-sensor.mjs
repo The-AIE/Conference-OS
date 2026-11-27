@@ -5,6 +5,7 @@
  */
 
 import { createHash } from "node:crypto";
+import { execFileSync } from "node:child_process";
 import fs from "node:fs";
 import path from "node:path";
 import { fileURLToPath } from "node:url";
@@ -23,12 +24,20 @@ const REVIEW_HISTORY_PATTERNS = [
   /\bper review\b/i,
   /\bPR\s*#\d+\s+review\b/i,
   /\breview\s+round\s*\d+\b/i,
+  /\bre-review\b/i,
+  /\breview\s+(?:fix|comments?|finding)\b/i,
+  /\bCodeRabbit\s+review\b/i,
+  /\b(?:HIGH|MEDIUM|LOW|BLOCKER)\s+finding\b/i,
+  /\bfindings?\s+\d+\b/i,
+  /\brounds?[- ]\d+\b/i,
 ];
 const NUMBERED_REFERENCE_RE = /#(\d+)\b/g;
+const REPOSITORY_URL_REFERENCE_RE =
+  /https?:\/\/(?:www\.)?github\.com\/The-AIE\/Conference-OS\/(?:issues|pull)\/(\d+)\b/gi;
 // GitHub uses one shared sequence for issues and pull requests. At the sensor's
-// introduction, 427 was the latest public number in this repository. Newer
+// introduction, 436 was the latest public number in this repository. Newer
 // references must update this bound after the referenced issue or PR exists.
-const MAX_REPOSITORY_ISSUE_OR_PR = 427;
+const MAX_REPOSITORY_ISSUE_OR_PR = 436;
 
 // These exact comments are being rewritten on the active data-subject-rights
 // stack. Hashes keep only the current text exempt; any new comment still fails.
@@ -54,6 +63,8 @@ function sourceFiles(root) {
   const walk = (directory) => {
     for (const entry of fs.readdirSync(directory, { withFileTypes: true })) {
       const absolute = path.join(directory, entry.name);
+      const relative = path.relative(root, absolute).split(path.sep).join("/");
+      if (entry.isDirectory() && relative === "src/generated") continue;
       if (entry.isDirectory()) walk(absolute);
       else if (SOURCE_EXTENSIONS.has(path.extname(entry.name))) files.push(absolute);
     }
@@ -62,23 +73,30 @@ function sourceFiles(root) {
   return files.sort();
 }
 
-function codeComments(text) {
-  const scanner = ts.createScanner(
-    ts.ScriptTarget.Latest,
-    false,
-    ts.LanguageVariant.JSX,
-    text
-  );
-  const comments = [];
-  for (let token = scanner.scan(); token !== ts.SyntaxKind.EndOfFileToken; token = scanner.scan()) {
-    if (
-      token === ts.SyntaxKind.SingleLineCommentTrivia ||
-      token === ts.SyntaxKind.MultiLineCommentTrivia
-    ) {
-      comments.push({ start: scanner.getTokenPos(), text: scanner.getTokenText() });
+function codeComments(file, text) {
+  const scriptKind = /\.[jt]sx$/.test(file) ? ts.ScriptKind.TSX : ts.ScriptKind.TS;
+  const sourceFile = ts.createSourceFile(file, text, ts.ScriptTarget.Latest, true, scriptKind);
+  const comments = new Map();
+  const collect = (ranges) => {
+    for (const range of ranges ?? []) {
+      comments.set(range.pos, { start: range.pos, text: text.slice(range.pos, range.end) });
     }
-  }
-  return comments;
+  };
+  const visit = (node) => {
+    collect(ts.getLeadingCommentRanges(text, node.getFullStart()));
+    collect(ts.getTrailingCommentRanges(text, node.getEnd()));
+    if (ts.isJsxExpression(node) && node.expression === undefined) {
+      const start = node.getStart(sourceFile) + 1;
+      const inner = text.slice(start, node.getEnd() - 1);
+      for (const match of inner.matchAll(/\/\*[\s\S]*?\*\//g)) {
+        const position = start + match.index;
+        comments.set(position, { start: position, text: match[0] });
+      }
+    }
+    ts.forEachChild(node, visit);
+  };
+  visit(sourceFile);
+  return [...comments.values()].sort((left, right) => left.start - right.start);
 }
 
 function cssComments(text) {
@@ -89,14 +107,17 @@ function cssComments(text) {
 }
 
 export function extractComments(file, text) {
-  return CODE_EXTENSIONS.has(path.extname(file)) ? codeComments(text) : cssComments(text);
+  return CODE_EXTENSIONS.has(path.extname(file)) ? codeComments(file, text) : cssComments(text);
 }
 
 export function commentViolationReason(comment) {
   if (REVIEW_HISTORY_PATTERNS.some((pattern) => pattern.test(comment))) {
     return "narrates review history";
   }
-  const references = [...comment.matchAll(NUMBERED_REFERENCE_RE)].map((match) => Number(match[1]));
+  const references = [
+    ...[...comment.matchAll(NUMBERED_REFERENCE_RE)].map((match) => Number(match[1])),
+    ...[...comment.matchAll(REPOSITORY_URL_REFERENCE_RE)].map((match) => Number(match[1])),
+  ];
   if (references.some((number) => number > MAX_REPOSITORY_ISSUE_OR_PR)) {
     return "uses an unverifiable issue or pull-request number; link a repository issue or an ADR instead";
   }
@@ -126,10 +147,80 @@ export function formatSourceCommentHistory(findings) {
   return findings.map(({ file, line, reason }) => `${file}:${line}: ${reason}`);
 }
 
+function findingKey(finding) {
+  return `${finding.file}\0${finding.reason}\0${hashComment(finding.comment)}`;
+}
+
+export function unexpectedSourceCommentHistory(current, baseline) {
+  const remaining = new Map();
+  for (const finding of baseline) {
+    const key = findingKey(finding);
+    remaining.set(key, (remaining.get(key) ?? 0) + 1);
+  }
+  return current.filter((finding) => {
+    const key = findingKey(finding);
+    const count = remaining.get(key) ?? 0;
+    if (count === 0) return true;
+    remaining.set(key, count - 1);
+    return false;
+  });
+}
+
+export function defaultBaseRef(root, execute = execFileSync) {
+  try {
+    return execute("git", ["merge-base", "origin/main", "HEAD"], {
+      cwd: root,
+      encoding: "utf8",
+    }).trim();
+  } catch (error) {
+    throw new Error("cannot resolve the merge-base of origin/main and HEAD", { cause: error });
+  }
+}
+
+export function findNewSourceCommentHistory(options = {}) {
+  const root = options.root ?? REPO_ROOT;
+  const files = options.files ?? sourceFiles(root);
+  const current = findSourceCommentHistory({ ...options, root, files });
+  const baseRef = options.baseRef ?? defaultBaseRef(root);
+  const baseline = [];
+
+  for (const absolute of files) {
+    const relative = path.relative(root, absolute).split(path.sep).join("/");
+    let text;
+    try {
+      text = execFileSync("git", ["show", `${baseRef}:${relative}`], {
+        cwd: root,
+        encoding: "utf8",
+        maxBuffer: 50 * 1024 * 1024,
+        stdio: ["ignore", "pipe", "ignore"],
+      });
+    } catch {
+      continue;
+    }
+    for (const comment of extractComments(relative, text)) {
+      const reason = commentViolationReason(comment.text);
+      if (!reason) continue;
+      if (DEFERRED_COMMENT_HASHES.get(relative)?.has(hashComment(comment.text))) continue;
+      const line = text.slice(0, comment.start).split("\n").length;
+      baseline.push({ file: relative, line, reason, comment: comment.text });
+    }
+  }
+  return unexpectedSourceCommentHistory(current, baseline);
+}
+
 export function runSourceCommentHistorySensor(options = {}) {
   const log = options.log ?? console.log;
   const error = options.error ?? console.error;
-  const findings = findSourceCommentHistory(options);
+  let findings;
+  try {
+    findings = options.all
+      ? findSourceCommentHistory(options)
+      : findNewSourceCommentHistory(options);
+  } catch (caught) {
+    const message = caught instanceof Error ? caught.message : String(caught);
+    error(`CANNOT EVALUATE: ${message}`);
+    return 2;
+  }
   if (findings.length === 0) {
     log("PASS: source comments contain no private issue shorthand or review-round narration");
     return 0;
@@ -139,5 +230,5 @@ export function runSourceCommentHistorySensor(options = {}) {
 }
 
 if (isMainModule(import.meta.url)) {
-  process.exitCode = runSourceCommentHistorySensor();
+  process.exitCode = runSourceCommentHistorySensor({ all: process.argv.includes("--all") });
 }

@@ -29,7 +29,7 @@ const authorizeQuerySchema = z.object({
 });
 
 /**
- * OAuth 2.1 authorization endpoint for MCP (#1190).
+ * OAuth 2.1 authorization endpoint for MCP.
  *
  * Flow:
  * 1. Validate client_id, redirect_uri, PKCE challenge.

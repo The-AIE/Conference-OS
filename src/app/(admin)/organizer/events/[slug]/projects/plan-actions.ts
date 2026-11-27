@@ -5,7 +5,7 @@
  */
 
 /**
- * Production Hub plan-of-record writes (#1363).
+ * Production Hub plan-of-record writes.
  * Every path goes through requireEventMemberAction — no default-allow.
  */
 
@@ -122,7 +122,7 @@ export async function acknowledgePlanFigureAction(
       };
     }
 
-    // Round-2 review: event_capacity resolves to null when
+    // event_capacity resolves to null when
     // Event.totalCapacity is unset WITHOUT being "unavailable". Storing a
     // null acknowledgement can never stick (figureStaleState(null, null)
     // stays 'unacked' forever), so a null live value is unacknowledgeable

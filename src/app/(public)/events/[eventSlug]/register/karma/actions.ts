@@ -89,7 +89,7 @@ async function resolveSiteOrganizationId(): Promise<string | null> {
 
 /**
  * CLICK_OUT follow: award on click, return targetUrl for window.open.
- * No verification of the follow itself (#1066 constraint 1).
+ * No verification of the follow itself ( constraint 1).
  */
 export async function awardFollowClickAction(
   activityKey: string,

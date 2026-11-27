@@ -4,7 +4,7 @@
  */
 
 /**
- * Sponsor-facing captured leads with side-by-side enrichment (#1250).
+ * Sponsor-facing captured leads with side-by-side enrichment.
  * Data is pre-scoped server-side to this EventSponsor only.
  */
 

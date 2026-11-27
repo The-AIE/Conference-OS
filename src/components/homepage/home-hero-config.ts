@@ -4,7 +4,7 @@
  */
 
 /**
- * HOME_HERO config (#1983): the site root's hero, about the organization
+ * HOME_HERO config: the site root's hero, about the organization
  * rather than one event. Pure parser, shared by the renderer and the config-schema
  * registry. Every string is trimmed, unknown keys are dropped, malformed
  * optional fields are ignored, and a missing headline fails closed.

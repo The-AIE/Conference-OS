@@ -114,7 +114,7 @@ function NextEventStrip({ ctx }: { ctx: HomeRenderContext }) {
       data-home-hero-next-event
       className="relative z-10 border-t border-white/10 bg-[#0B1426]/85"
     >
-      {/* #2297: at lg a fixed grid, not flex-wrap. The wrapping row sat on a
+      {/*: at lg a fixed grid, not flex-wrap. The wrapping row sat on a
           width boundary, so the web-font swap moved the countdown and CTA
           between rows (desktop CLS 0.49). Only the info column reflows now. */}
       <div className="mx-auto flex max-w-6xl flex-wrap items-center justify-center gap-x-8 gap-y-4 px-4 py-5 sm:px-6 lg:grid lg:grid-cols-[minmax(0,1fr)_auto_auto] lg:px-8">
@@ -146,7 +146,7 @@ function NextEventStrip({ ctx }: { ctx: HomeRenderContext }) {
   );
 }
 
-/** #2104: only the primary button this hero paints, never the strip or the secondary. */
+/**  only the primary button this hero paints, never the strip or the secondary. */
 function primaryIsSaveTheDate(ctx: HomeRenderContext, config: HomeHeroConfig): boolean {
   if (!config.primaryCta || !ctx.featured) return false;
   return (
@@ -188,7 +188,7 @@ function HomeHero({
   const poster = config.media?.posterUrl ?? null;
   const video = config.media?.videoUrl ?? null;
   const inline = primaryIsSaveTheDate(ctx, config);
-  // #2292: the poster is the LCP element. Preload it from the document head so
+  //  the poster is the LCP element. Preload it from the document head so
   // the fetch starts before the browser reaches this <img>.
   if (poster) preload(poster, { as: 'image', fetchPriority: 'high' });
 
@@ -270,7 +270,7 @@ function HomeHero({
   );
 }
 
-/** HOME_HERO renderer (#1983): the root page's hero about the organization. */
+/** HOME_HERO renderer: the root page's hero about the organization. */
 export function renderHomeHero(
   ctx: HomeRenderContext,
   config: Record<string, unknown>,

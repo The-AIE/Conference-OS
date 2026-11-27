@@ -38,7 +38,7 @@ type SessionWithVirtual = Omit<Session, 'startTime' | 'endTime' | 'createdAt'> &
   endTime: string;
   createdAt: string;
   event: Pick<Event, 'id' | 'slug' | 'name' | 'eventFormat'>;
-  // page.tsx calls notFound() before rendering this component when
+  // page.tsx calls notFound before rendering this component when
   // virtualSession is missing, so it's always present here.
   virtualSession: SerializedVirtualSession;
   track: Track | null;

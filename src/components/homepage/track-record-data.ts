@@ -4,7 +4,7 @@
  */
 
 /**
- * TRACK_RECORD counting and week bucketing (#1983). Pure: the loader passes
+ * TRACK_RECORD counting and week bucketing. Pure: the loader passes
  * the MeetupEvent and Event rows and the committed Meetup history in, so every
  * rule here is testable without a database.
  */

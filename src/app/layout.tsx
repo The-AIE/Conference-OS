@@ -53,8 +53,8 @@ const publicMono = JetBrains_Mono({
 const isStaging = process.env.NEXT_PUBLIC_APP_ENV === "staging";
 
 /**
- * Default app icons when Organization.faviconUrl is unset (#746).
- * Event segments override these in events/[eventSlug]/layout (#843) — Next
+ * Default app icons when Organization.faviconUrl is unset.
+ * Event segments override these in events/[eventSlug]/layout  — Next
  * skips leaf icon.tsx when any ancestor already set metadata.icons.
  */
 const DEFAULT_ICONS: SiteIcons = {
@@ -67,7 +67,7 @@ const DEFAULT_ICONS: SiteIcons = {
 
 /**
  * ConferenceOS product marketing copy — used only when no Organization is
- * resolved or when a given field is unset (#1162). Byte-stable for the
+ * resolved or when a given field is unset. Byte-stable for the
  * marketing domain so crawlers still see the product pitch there.
  */
 export const ROOT_METADATA_DEFAULTS = {
@@ -197,17 +197,17 @@ export default async function RootLayout({
   children: React.ReactNode;
 }>) {
   // Middleware mints a per-request CSP nonce on `x-nonce` (CSP_NONCE_HEADER).
-  // ClerkProvider is client-side and cannot call headers(), so read here and
+  // ClerkProvider is client-side and cannot call headers, so read here and
   // pass through so clerk-js gets a matching nonce under 'strict-dynamic'
-  // (#1166). Absent during static generation / tests — leave undefined.
+  //. Absent during static generation / tests — leave undefined.
   const headerList = await headers();
   const rawNonce = headerList.get(CSP_NONCE_HEADER);
   const nonce =
     rawNonce && rawNonce.length > 0 ? rawNonce : undefined;
 
-  // #1210: banner requires cookie AND Event.demoMode still on. Server-read
+  //  banner requires cookie AND Event.demoMode still on. Server-read
   // also invalidates stale cookies so client-only paths cannot disagree.
-  // Root already reads headers() (dynamic); this does not newly force dynamic.
+  // Root already reads headers (dynamic); this does not newly force dynamic.
   let demoSession: { active: boolean; eventSlug: string | null } = {
     active: false,
     eventSlug: null,
@@ -229,13 +229,13 @@ export default async function RootLayout({
             STAGING — test data, not production. Stripe/Twilio use TEST credentials only.
           </div>
         )}
-        {/* Admin-only Test Mode indicator (#742): cookie-driven, sitewide,
+        {/* Admin-only Test Mode indicator: cookie-driven, sitewide,
             client-read so it never breaks ISR. Above the demo/staging chrome
             (z-[60]) since a bypassed identity must never be mistaken for a
             real one. */}
         <TestModeBanner />
         {/* UI-only demo session chrome. Server-resolved so a stale cookie
-            against a non-demo install never paints the banner (#1210).
+            against a non-demo install never paints the banner.
             Scope split avoids double bars with the admin layout. */}
         <SitewideDemoIndicator
           scope="public"
@@ -244,14 +244,14 @@ export default async function RootLayout({
         />
         <ClerkProviderWrapper {...(nonce ? { nonce } : {})}>
           <AppErrorBoundary source="root">
-            {/* QA walkthrough top-drop panel (#1059 thin slice): cookie-gated,
+            {/* QA walkthrough top-drop panel ( thin slice): cookie-gated,
                 fail-closed. Suspense required for useSearchParams. z-[70]. */}
             <Suspense fallback={null}>
               <QaWalkthroughPanel />
             </Suspense>
             {children}
             <StickyCountdownBar />
-            {/* In-app bug reporter (#291, #2341): every visitor. Screenshots stay signed-in or demo. */}
+            {/* In-app bug reporter for every visitor. Screenshots stay signed-in or demo. */}
             <BugReporter />
             {/* #74 B33: register attendee PWA service worker */}
             <PwaRegister />

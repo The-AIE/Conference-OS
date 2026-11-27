@@ -153,8 +153,8 @@ export default function SetupClient() {
   }, [authState]);
 
   /**
-   * Re-derive the next phase from a FRESH server read rather than blindly
-   * advancing to the "next" step in the issue's own listed order. A wizard
+   * Re-derive the next phase from a fresh server read rather than blindly
+   * advancing to the next step. A wizard
    * step earlier than `event` can complete on an install that already has
    * an admin and/or an event from outside this session (e.g. only org
    * identity was ever missing) — advancing unconditionally would either

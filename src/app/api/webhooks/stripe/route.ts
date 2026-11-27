@@ -182,14 +182,14 @@ async function confirmPaidRegistration(session: Stripe.Checkout.Session) {
       }
       return { registration, newlyConfirmed: false };
     }
-    // #1464: a registration that is already CANCELLED must never be
+    //  a registration that is already CANCELLED must never be
     // resurrected to CONFIRMED by a late-arriving payment, and must never
     // 500-loop Stripe's retries either — checked unconditionally (not gated
     // on the event's CURRENT demoMode) because demoMode can be toggled OFF
     // between a demo-mode cancellation and a delayed completed-payment
     // webhook for that same session; gating on current demoMode would let
     // that exact sequence fall through to the throw below with the charge
-    // never recorded anywhere (round-2 review finding on PR #1571).
+    // never recorded anywhere.
     if (registration.status === 'CANCELLED') {
       // Keep the first stored PaymentIntent and amount. A same-PaymentIntent
       // retry with a different session amount does not write that amount and
@@ -232,7 +232,7 @@ async function confirmPaidRegistration(session: Stripe.Checkout.Session) {
         },
         newlyConfirmed: false,
         demoModeRejected: true as const,
-        // Round-3 review finding on PR #1571: this branch is NOT specific to
+        // this branch is NOT specific to
         // demo mode (a normal, non-demo cancellation can hit it too), so the
         // reason must be reported honestly rather than always blamed on demo
         // mode in logs/activity.
@@ -392,7 +392,7 @@ async function confirmPaidGroupOrder(session: Stripe.Checkout.Session) {
       if (order.stripePaymentId !== stripePaymentId) throw new Error('Group order was paid by a different payment');
       return { order, newlyConfirmed: false };
     }
-    // #1569 group twin of confirmPaidRegistration's #1464 branch: a group order
+    //  group twin of confirmPaidRegistration's  branch: a group order
     // already CANCELLED/EXPIRED (e.g. swept when the organizer turned demo mode
     // ON) must NOT be resurrected to PAID by a late-arriving payment, and must
     // NOT 500-loop Stripe's retries via the throw below. Report it as a captured-
@@ -400,7 +400,7 @@ async function confirmPaidGroupOrder(session: Stripe.Checkout.Session) {
     // Not gated on the event's CURRENT demoMode — it can be toggled OFF between
     // the sweep and a delayed completed-payment webhook for the same session.
     if (order.status === 'CANCELLED' || order.status === 'EXPIRED') {
-      // Defense-in-depth (Codex #1583): if any seats were left PENDING on this
+      // Defense in depth: if any seats were left pending on this
       // already-terminal order (e.g. a partial cancellation elsewhere), cancel
       // them here so a rejected order never keeps reserved inventory.
       await tx.registration.updateMany({
@@ -599,7 +599,7 @@ export async function POST(request: NextRequest) {
           id: confirmation.order.id,
         });
         if (confirmation.demoModeRejected) {
-          // #1569 group twin of the single-registration reject: a captured group
+          //  group twin of the single-registration reject: a captured group
           // payment for a demo event (or an already-cancelled/expired order) is
           // refunded, never kept. Same money-safety contract as the single path.
           const rejectedPayment =
@@ -720,7 +720,7 @@ export async function POST(request: NextRequest) {
         const confirmation = await confirmPaidRegistration(session);
 
         if (confirmation.demoModeRejected) {
-          // #1569 (Codex #1574 finding): the payment was CAPTURED but we are not
+          // The payment was captured but will not be fulfilled, so
           // fulfilling — refund it rather than keep a charge with no ticket. The
           // reject was committed above regardless of reason (demo_mode or an
           // ordinary already_cancelled late payment); either way money moved and
@@ -742,7 +742,7 @@ export async function POST(request: NextRequest) {
               eventId: confirmation.registration.eventId,
             }
           );
-          // Cause-neutral code/activity name (round-3 review finding): this
+          // Cause-neutral code/activity name: this
           // path fires both for a genuine demo-mode reject AND for an
           // ordinary, non-demo CANCELLED registration receiving a late
           // payment — `rejectReason` on `fields` carries which one happened
@@ -817,7 +817,7 @@ export async function POST(request: NextRequest) {
           });
           // Ack 200 only after the activity row exists, including a failed refund
           // that was recorded. A missing row returns 500 so Stripe redelivers
-          // against the same refund idempotency key (Codex #1583).
+          // against the same refund idempotency key.
           return NextResponse.json({ received: true });
         }
 
@@ -891,7 +891,7 @@ export async function POST(request: NextRequest) {
           }
 
           // #246: paid conversion — attribute referral from UTM content / stored fields.
-          // Also writes the #789 activity row. Isolated so it cannot kill email.
+          // The activity write is isolated so it cannot prevent email delivery.
           try {
             if (reg) {
               const paidName = `${reg.firstName} ${reg.lastName}`.trim();
@@ -957,7 +957,7 @@ export async function POST(request: NextRequest) {
             );
           }
 
-          // #469: virtual ticket → auto-enroll Beehiiv webinars + enqueue push.
+          //  virtual ticket → auto-enroll Beehiiv webinars + enqueue push.
           // Await so serverless cannot freeze before inngest.send; never fails webhook.
           try {
             await onRegistrationConfirmedForWebinarSync(
@@ -981,7 +981,7 @@ export async function POST(request: NextRequest) {
       } catch (error) {
         // Local DB/validation failure while confirming the registration — an
         // internal error (500), not a Stripe upstream failure (502). Keeps
-        // pre-#516 webhook retry semantics and the existing test contract.
+        // existing webhook retry semantics and the test contract.
         log.error('Failed to update registration', error, {
           code: 'ERR_API_004',
         });

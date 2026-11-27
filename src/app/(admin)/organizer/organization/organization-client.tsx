@@ -79,7 +79,7 @@ function imageAllowedContent(kind: OrganizationImageKind): string {
 
 /**
  * UploadThing button that writes a hosted URL into logoUrl / faviconUrl /
- * sizzlePosterUrl controlled state (#1114 / #1212). Manual URL/path entry
+ * sizzlePosterUrl controlled state. Manual URL/path entry
  * keeps working unchanged. Never inlines the file as a data URI.
  */
 function OrganizationImageUploadButton({
@@ -171,7 +171,7 @@ function OrganizationImageUploadButton({
 }
 
 /**
- * Sibling of OrganizationImageUploadButton for the sizzle reel (#1212).
+ * Sibling of OrganizationImageUploadButton for the sizzle reel.
  * Same interaction and styling; hits organizationVideo so MP4/WebM/MOV
  * upload to UploadThing and only the hosted URL is written into the form.
  */
@@ -419,7 +419,7 @@ export default function OrganizationClient({ organization, events }: Props) {
   const onSave = async () => {
     setSaving(true);
     setErrors({});
-    // Client-side first (#1209): a multi-MB data: URI in logo/favicon/poster
+    // Client-side first: a multi-MB data: URI in logo/favicon/poster
     // exceeds Next's default 1MB server-action body limit, so the action never
     // runs and the organizer only saw a generic failure. Reject here with the
     // same pure validator the server uses.
@@ -445,7 +445,7 @@ export default function OrganizationClient({ organization, events }: Props) {
       // slips past client validation; prefer a specific recovery hint.
       const message = error instanceof Error ? error.message : '';
       // Match only genuine body-size signals via the shared helper. Stale
-      // "Failed to find Server Action" is not body-size (#1209).
+      // "Failed to find Server Action" is not body-size.
       if (isServerActionBodySizeError(message)) {
         toast.error(
           'One of the image URL fields is too large to save. Use an https:// URL or site path, not an inlined image.'

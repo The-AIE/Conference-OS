@@ -42,7 +42,7 @@ export default async function VirtualPage({ params }: VirtualPageProps) {
 
   const clientEvent = toVirtualManagerEvent(event);
 
-  // Passive Beehiiv status for create/link UI (#468) — never includes secrets.
+  // Passive Beehiiv status for create/link UI  — never includes secrets.
   const beehiivStatus = {
     connectionStatus: getBeehiivWebinarsEnvStatus(),
     configured: isBeehiivWebinarsConfigured(),

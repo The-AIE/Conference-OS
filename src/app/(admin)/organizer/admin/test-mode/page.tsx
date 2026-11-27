@@ -21,12 +21,12 @@ export const metadata = {
 };
 
 /**
- * Site-admin hub for admin-only Test Mode (#742).
+ * Site-admin hub for admin-only Test Mode.
  *
- * `requireSiteAdmin()` — not `requireAuthorized()` — on purpose: this page must
+ * `requireSiteAdmin` — not `requireAuthorized` — on purpose: this page must
  * stay reachable to the real admin even while Test Mode is active. Test
  * Mode never overrides the admin check this gate delegates to, or
- * `getCurrentUser`, only the dedicated `getCurrentUserOrTestIdentity()` used by the four wired form
+ * `getCurrentUser`, only the dedicated `getCurrentUserOrTestIdentity` used by the four wired form
  * actions (registration, CFP, sponsor dashboard, volunteer signup) — see
  * `src/lib/test-mode-server.ts`'s module docstring.
  */

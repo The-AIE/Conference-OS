@@ -30,7 +30,7 @@ export function ClerkProviderWrapper({
   /**
    * Per-request CSP nonce from middleware (`x-nonce`). Forwarded to
    * ClerkProvider so clerk-js gets `nonce="…"` under script-src
-   * 'strict-dynamic' (#1166). Omit or leave undefined when absent
+   * 'strict-dynamic'. Omit or leave undefined when absent
    * (static generation, tests, local without middleware) — never pass "".
    */
   nonce?: string;
@@ -40,10 +40,10 @@ export function ClerkProviderWrapper({
   }
 
   // Only forward a real nonce. Empty string would emit nonce="" which is
-  // useless under strict-dynamic and is a hard no-op requirement (#1166).
+  // useless under strict-dynamic and is a hard no-op requirement.
   // When a nonce is present, also pass dynamic so ClerkProvider opts into
   // dynamic rendering and emits the nonce on the clerk-js script tag
-  // (CodeRabbit #1168 / @clerk/nextjs 7.6.4). Absent nonce keeps today's
+  // With @clerk/nextjs 7.6.4, an absent nonce keeps today's
   // behavior exactly (no nonce prop, no dynamic prop).
   const clerkNonce = nonce && nonce.length > 0 ? nonce : undefined;
 
@@ -82,7 +82,7 @@ export function ConditionalUserButton({
   signInClassName,
 }: {
   /**
-   * #1154: styles the signed-out "Sign in" link. When omitted the link is
+   *  styles the signed-out "Sign in" link. When omitted the link is
    * not rendered — admin layouts sit behind auth already and only ever see
    * the signed-in state, so they keep today's UserButton-only behavior.
    */

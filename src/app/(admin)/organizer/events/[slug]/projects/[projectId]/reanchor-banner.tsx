@@ -5,7 +5,7 @@
  */
 
 /**
- * Playbook re-anchor banner (#973): shown when a template-generated
+ * Playbook re-anchor banner: shown when a template-generated
  * project's incomplete Playbook-generated task dates no longer match the
  * event's current start date (i.e. the event date changed after generation).
  *

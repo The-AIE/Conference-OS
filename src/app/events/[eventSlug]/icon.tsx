@@ -4,7 +4,7 @@
  */
 
 /**
- * Per-event favicon (#746 / #389 / #843 / #1752).
+ * Per-event favicon (#389 /).
  *
  * Generates 32 / 192 / 512 PNGs from Event.logoUrl when set (square crop via
  * object-fit cover). Falls back to a letter mark from the event name.

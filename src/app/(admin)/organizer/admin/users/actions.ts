@@ -8,8 +8,8 @@
 /**
  * Site Admin → Users & roles server actions.
  *
- * Every export runs requireSiteAdmin() first — the recognized site-admin
- * gate — then requireAdminApi() inside authorizeSiteAdmin(), and returns
+ * Every export runs requireSiteAdmin first — the recognized site-admin
+ * gate — then requireAdminApi inside authorizeSiteAdmin, and returns
  * "Forbidden" before touching Clerk or Prisma.
  * Every write records an AuditLog row (a failed audit write is logged and
  * does not undo the change, matching mcp-access) and invalidates the cached
@@ -68,7 +68,7 @@ const NEEDS_ACCOUNT_FOR_SITE_ADMIN =
 
 type SiteAdminActor = { actorId: string | null };
 
-/** requireAdminApi() plus the signed-in actor. Null means deny. */
+/** requireAdminApi plus the signed-in actor. Null means deny. */
 async function authorizeSiteAdmin(): Promise<SiteAdminActor | null> {
   const denied = await requireAdminApi();
   if (denied) return null;

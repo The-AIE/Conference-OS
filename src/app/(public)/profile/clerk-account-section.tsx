@@ -5,7 +5,7 @@
  */
 
 /*
- * Full Clerk <UserProfile /> embedded on the profile home (#747).
+ * Full Clerk <UserProfile /> embedded on the profile home.
  * Path routing + optional catch-all under /profile so Account, Security,
  * connected/social accounts, email/phone, and sessions render inline —
  * not in the UserButton modal popup.

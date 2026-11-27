@@ -3,7 +3,7 @@
  * SPDX-License-Identifier: AGPL-3.0-or-later
  */
 // Static page for a transient Clerk API failure that survived a genuine
-// retry (#920) — deliberately distinct from /unauthorized. A visitor here
+// retry  — deliberately distinct from /unauthorized. A visitor here
 // is NOT confirmed to lack access; Clerk's backend API just could not be
 // reached in time. Telling them "unauthorized" would be actively
 // misleading (a legitimate admin would think they lost access they still

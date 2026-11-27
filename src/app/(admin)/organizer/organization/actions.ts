@@ -55,7 +55,7 @@ export async function saveOrganization(
     // Organization is a singleton with no DB-level uniqueness constraint of
     // its own (it's identified by "the only row", not a natural key), so a
     // plain find-then-create-or-update is racy under concurrent saves — two
-    // requests can each observe no row and both create one (#994).
+    // requests can each observe no row and both create one.
     // withSerializableRetry (src/lib/prisma-retry.ts, already used for this
     // exact read-then-write shape by the first-run wizard's own identity
     // save, src/app/setup/actions.ts) makes Postgres itself detect and
@@ -102,7 +102,7 @@ export async function saveOrganization(
   revalidatePath('/');
   revalidatePath('/organizer/organization');
   revalidatePath('/organizer/support/sponsors');
-  // Root layout caches Organization.faviconUrl for <link rel="icon"> (#746).
+  // Root layout caches Organization.faviconUrl for <link rel="icon">.
   // updateTag: Server Action read-your-own-writes (Next 16 cache API).
   updateTag(ORG_ROOT_BRANDING_CACHE_TAG);
 

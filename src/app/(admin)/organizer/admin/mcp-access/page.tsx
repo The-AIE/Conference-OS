@@ -35,7 +35,7 @@ export default async function McpAccessAdminPage() {
   const host =
     requestHeaders.get("x-forwarded-host") ?? requestHeaders.get("host") ?? "";
   const proto = host.startsWith("localhost") ? "http" : "https";
-  const mcpEndpoint = host ? `${proto}://${host}/api/mcp` : "/api/mcp";
+  const mcpEndpoint = host ? `${proto}://${host}/api/mcp`: "/api/mcp";
 
   const [connections, lifetime] = await Promise.all([
     listMcpOAuthConnections(),

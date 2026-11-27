@@ -11,7 +11,7 @@ export interface MessagingTicketType {
   isVendor: boolean;
   isVirtual: boolean;
   roleKind?: TicketRoleKind | string;
-  /** Active registration count from server groupBy (#450). */
+  /** Active registration count from server groupBy. */
   activeCount?: number;
 }
 

@@ -10,7 +10,7 @@
  * star field, and constellations that trace themselves star-to-star with
  * a glowing dot, then settle and dim while the next one draws.
  *
- * Ported from Mark's approved artifact prototype (#705). Vanilla Canvas 2D,
+ * Ported from Mark's approved artifact prototype. Vanilla Canvas 2D,
  * no dependencies. Fills its nearest `relative` ancestor. Star placement is
  * seeded so a given `seed` renders the same sky every visit. The animation
  * loop only runs while the canvas is on screen, and prefers-reduced-motion
@@ -20,7 +20,7 @@
 import { useCallback, useEffect, useId, useRef, useState } from 'react';
 
 // Palette from the approved prototype (kept as literals so the canvas needs
-// no runtime CSS-variable reads): bg #050710, deep-indigo gas 28,63,102,
+// no runtime CSS-variable reads): bg, deep-indigo gas 28,63,102,
 // sky-blue gas 125,211,252, violet whisper 167,139,250, star ink 234,244,255.
 const BG = '#050710';
 
@@ -395,7 +395,7 @@ export function NightSkyCanvas({
     }
 
     function frame(now: number) {
-      // A RAF handle is one-shot. Clear it before drawing so start() can never
+      // A RAF handle is one-shot. Clear it before drawing so start can never
       // mistake an already-fired handle for pending work.
       rafId = 0;
       if (disposed || !visible || reducedMotion || manuallyPausedInLoop) return;
