@@ -152,6 +152,9 @@
       "uuid": "^11.1.1",
       "qs": "^6.16.0"
     },
+    "gcp-metadata": {
+      "gaxios": "^7.3.1"
+    },
     "deepmerge-ts": "^8.0.2",
     "mysql2": "^3.22.0",
     "inngest": {
