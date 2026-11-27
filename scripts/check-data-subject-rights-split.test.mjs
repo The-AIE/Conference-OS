@@ -14,6 +14,7 @@ import {
   compareDeclarations,
   formatReport,
   publicSurface,
+  parseTopLevel,
   readAfterDirectory,
   readBeforeFromGit,
 } from "./check-data-subject-rights-split.mjs";
@@ -233,10 +234,22 @@ test("no after files cannot match", () => {
 // merge-base. A missing blob still fails the test.
 const SPLIT_BASE_SHA = "9b00d21f8ccb1622334d1146b2f8059b45c7f120";
 
-test("the lane tree matches the base-sha file", () => {
+test("the existing erasure and export declarations still match the base-sha file", () => {
   const repo = path.resolve(path.dirname(fileURLToPath(import.meta.url)), "..");
   const before = readBeforeFromGit(repo, undefined, SPLIT_BASE_SHA);
-  const after = readAfterDirectory(path.join(repo, "src/lib/data-subject-rights"));
+  // Foundations are intentionally unwired. Keep the body-equivalence assertion
+  // for every existing module while allowing the separate new helper modules.
+  const existing = new Set(["erase.ts", "export.ts", "index.ts", "subject.ts", "volunteers.ts"]);
+  const after = readAfterDirectory(path.join(repo, "src/lib/data-subject-rights"))
+    .filter((file) => existing.has(file.name))
+    .map((file) => {
+      if (file.name !== "subject.ts") return file;
+      const helpers = parseTopLevel(file.text, file.name).declarations
+        .filter((item) => item.name === "runErasureTransaction");
+      assert.equal(helpers.length, 1, "only the new transaction helper is exempted");
+      const helper = helpers[0];
+      return { ...file, text: file.text.slice(0, helper.start) + file.text.slice(helper.end) };
+    });
   const result = compareDeclarations(before.text, after);
   assert.equal(result.ok, true, formatReport(result, before.sha));
   assert.equal(result.declarationCount > 0, true);

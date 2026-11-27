@@ -459,3 +459,22 @@ export {
   subjectErasureHash,
   writeErasureGroups,
 };
+
+/** Serializable retries preserve the caller's fixed discovery snapshot. */
+export async function runErasureTransaction<T>(
+  db: DataSubjectTransactionalDb, write: (tx: DataSubjectDb) => Promise<T>,
+): Promise<T> {
+  for (let attempt = 1; attempt <= ERASE_SERIALIZABLE_ATTEMPTS; attempt++) {
+    try {
+      return await db.$transaction(write, {
+        isolationLevel: Prisma.TransactionIsolationLevel.Serializable,
+        timeout: ERASE_DATA_SUBJECT_TX_TIMEOUT_MS,
+        maxWait: ERASE_DATA_SUBJECT_TX_MAX_WAIT_MS,
+      });
+    } catch (error) {
+      if (!isSerializationConflict(error) || attempt === ERASE_SERIALIZABLE_ATTEMPTS) throw error;
+      await new Promise((resolve) => setTimeout(resolve, attempt === 1 ? 20 : 40));
+    }
+  }
+  throw new Error('Erasure serialization conflict');
+}

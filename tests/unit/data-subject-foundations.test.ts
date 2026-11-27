@@ -1,0 +1,195 @@
+/**
+ * Copyright (c) 2026 Mark R. Hinkle
+ * SPDX-License-Identifier: AGPL-3.0-or-later
+ */
+
+import { createHmac } from 'node:crypto';
+import { afterEach, describe, expect, it, vi } from 'vitest';
+import {
+  anonymizeEmail, claimSubjectLedger, erasureKeyBytes, freshErasedCapability,
+  isAnonymizedEmail, isErasedCapability, legacyAnonymizeEmail, normalizeSubjectEmail,
+  subjectEmailLookupValues, subjectLedgerKey, volunteerErasedAlias,
+} from '@/lib/data-subject-rights/alias';
+import { phoneDigits, phoneValueMatches, subjectPhoneDigits } from '@/lib/data-subject-rights/phone-lookup';
+import { redactString, rewriteReceiptEmails, valueMentionsSubject } from '@/lib/data-subject-rights/redact';
+import { createErasureRequest, DSAR_STALE_PROCESSING_MS } from '@/lib/data-subject-rights/requests';
+import type { DataSubjectTransactionalDb } from '@/lib/data-subject-rights/subject';
+
+const EMAIL = 'ada@example.com';
+const PHONE = '+15551234567';
+const bag = { subjectEmail: EMAIL, emails: [EMAIL], phones: new Set([PHONE]), clerk: new Set(['user_ada']), ids: ['reg_ada'] };
+
+afterEach(() => vi.unstubAllEnvs());
+
+describe('unwired data-subject foundations', () => {
+  it('normalizes identifiers and separates keyed aliases, ledger keys, and profile aliases', () => {
+    const key = 'a'.repeat(64);
+    vi.stubEnv('DATA_SUBJECT_ERASURE_KEY', key);
+    const digest = (purpose: string, value: string) => createHmac('sha256', Buffer.from(key, 'hex'))
+      .update(`${purpose}\0${value}`).digest('hex');
+    expect(normalizeSubjectEmail(' ADA@EXAMPLE.COM ')).toBe(EMAIL);
+    expect(anonymizeEmail(' ADA@EXAMPLE.COM ')).toBe(`erased+${digest('alias', EMAIL).slice(0, 32)}@erased.invalid`);
+    expect(subjectLedgerKey(EMAIL)).toBe(`dsr1.${digest('ledger', EMAIL)}`);
+    expect(subjectLedgerKey(subjectLedgerKey(EMAIL))).toBe(subjectLedgerKey(EMAIL));
+    expect(volunteerErasedAlias(EMAIL, 'profile-1')).not.toBe(volunteerErasedAlias(EMAIL, 'profile-2'));
+    expect(subjectEmailLookupValues(EMAIL)).toEqual([EMAIL, anonymizeEmail(EMAIL), legacyAnonymizeEmail(EMAIL)]);
+    for (const alias of [anonymizeEmail(EMAIL), legacyAnonymizeEmail(EMAIL), volunteerErasedAlias(EMAIL, 'profile-1')]) {
+      expect(isAnonymizedEmail(alias)).toBe(true);
+      expect(subjectEmailLookupValues(alias)).toEqual([alias]);
+    }
+    expect(phoneDigits('+1 (555) 123-4567')).toBe('15551234567');
+    expect(phoneValueMatches('+1 (555) 123-4567', [PHONE])).toBe(true);
+    expect(subjectPhoneDigits('1234')).toBeNull();
+    expect(subjectPhoneDigits('-----')).toBeNull();
+  });
+
+  it.each(['', 'short', ' '.repeat(40)])('fails closed for an unusable key %j', (key) => {
+    vi.stubEnv('DATA_SUBJECT_ERASURE_KEY', key);
+    expect(erasureKeyBytes).toThrow(/DATA_SUBJECT_ERASURE_KEY/);
+    expect(() => anonymizeEmail(EMAIL)).toThrow(/DATA_SUBJECT_ERASURE_KEY/);
+    expect(() => subjectLedgerKey(EMAIL)).toThrow(/DATA_SUBJECT_ERASURE_KEY/);
+  });
+
+  it('generates fresh capabilities instead of deriving them from a record id', () => {
+    const first = freshErasedCapability();
+    expect(isErasedCapability(first)).toBe(true);
+    expect(freshErasedCapability()).not.toBe(first);
+    expect(isErasedCapability('erased.profile-1')).toBe(false);
+  });
+
+  it.each([
+    'ada@example.com', '<ADA@EXAMPLE.COM>', '**ada@example.com**.',
+    '(ada@example.com)...', '+1 (555) 123-4567', 'actor=user_ada', 'record: reg_ada',
+  ])('matches a complete identifier in %s', (value) => {
+    expect(valueMentionsSubject(value, [EMAIL], [PHONE], ['user_ada', 'reg_ada'])).toBe(true);
+    expect(redactString(value, bag)).not.toBe(value);
+  });
+
+  it.each([
+    'not-ada@example.com', "not'ada@example.com", 'ada@example.com.evil',
+    'ada@example.com-extra', '+155512345678', 'user_ada_extra', 'reg_ada_extra', 'Ada Lovelace',
+  ])('preserves a different person or longer token in %s', (value) => {
+    expect(valueMentionsSubject(value, [EMAIL], [PHONE], ['user_ada', 'reg_ada'])).toBe(false);
+    expect(redactString(value, bag)).toBe(value);
+  });
+
+  it('matches JSON keys and numeric phones without treating arbitrary numbers as identities', () => {
+    expect(valueMentionsSubject({ [EMAIL]: ['unrelated'] }, [EMAIL], [])).toBe(true);
+    expect(valueMentionsSubject({ phone: 15551234567 }, [], [PHONE])).toBe(true);
+    expect(valueMentionsSubject({ phone: 155512345678 }, [], [PHONE])).toBe(false);
+    expect(valueMentionsSubject({ phone: 15551234567.5 }, [], [PHONE])).toBe(false);
+  });
+
+  it('rewrites receipt email keys and values, preserving timestamps, neighbors, and collisions', () => {
+    const timestamp = new Date('2026-01-01');
+    const key = subjectLedgerKey(EMAIL);
+    const receipt = {
+      [EMAIL]: 'first', [key]: 'second', timestamp,
+      note: `Completed ${EMAIL}. grace@example.com and not-${EMAIL} are unchanged.`,
+      ids: ['user_ada', 15551234567],
+    };
+    expect(rewriteReceiptEmails(receipt, EMAIL)).toEqual({
+      [key]: ['first', 'second'], timestamp,
+      note: `Completed ${key}. grace@example.com and not-${EMAIL} are unchanged.`,
+      ids: ['user_ada', 15551234567],
+    });
+  });
+
+  it('rewrites only discovered plaintext ledger rows without advancing their progress clock', async () => {
+    const updatedAt = new Date('2026-01-01');
+    const rows = [
+      { id: 'ada', subjectEmail: ' ADA@EXAMPLE.COM ', status: 'PROCESSING', type: 'EXPORT', updatedAt },
+      { id: 'grace', subjectEmail: 'grace@example.com', status: 'COMPLETED', type: 'EXPORT', updatedAt },
+    ];
+    const db = { dataSubjectRequest: {
+      findMany: vi.fn().mockResolvedValueOnce([rows[0]]).mockResolvedValueOnce(rows),
+      update: vi.fn(async ({ where, data }: { where: { id: string }; data: object }) => {
+        Object.assign(rows.find((row) => row.id === where.id)!, data);
+      }),
+    } };
+    expect(await claimSubjectLedger(db, EMAIL)).toEqual([rows[0]]);
+    expect(rows[0]).toMatchObject({ subjectEmail: subjectLedgerKey(EMAIL), updatedAt });
+    expect(rows[1]).toMatchObject({ subjectEmail: 'grace@example.com', updatedAt });
+    expect(db.dataSubjectRequest.findMany.mock.calls[1][0]).toEqual({ where: { id: { in: ['ada'] } } });
+  });
+
+  it('fails closed on a missing or malformed ledger read', async () => {
+    await expect(claimSubjectLedger({} as never, EMAIL)).rejects.toThrow(/cannot read DataSubjectRequest/);
+    await expect(claimSubjectLedger({ dataSubjectRequest: { findMany: async () => null } } as never, EMAIL))
+      .rejects.toThrow(/did not return a list/);
+  });
+});
+
+type RequestRow = {
+  id: string; subjectEmail: string; status: string; type: string;
+  activeErasureKey: string | null; updatedAt: Date;
+};
+
+function requestDb(rows: RequestRow[]) {
+  const receipts: object[] = [];
+  const dataSubjectRequest = {
+    findMany: vi.fn(async ({ where }: { where: { id?: { in: string[] } } }) =>
+      rows.filter((row) => !where.id || where.id.in.includes(row.id)).map((row) => ({ ...row }))),
+    update: vi.fn(async ({ where, data }: { where: { id: string }; data: object }) => {
+      const row = rows.find((row) => row.id === where.id)!;
+      Object.assign(row, data);
+      return row;
+    }),
+    create: vi.fn(async ({ data }: { data: Omit<RequestRow, 'id' | 'updatedAt'> }) => {
+      if (rows.some((row) => row.activeErasureKey === data.activeErasureKey)) throw { code: 'P2002' };
+      const row = { ...data, id: `request-${rows.length}`, updatedAt: new Date() };
+      rows.push(row);
+      return row;
+    }),
+  };
+  const tx = { dataSubjectRequest, auditLog: { create: async ({ data }: { data: object }) => { receipts.push(data); } } };
+  const transaction = vi.fn(async (write: (db: typeof tx) => Promise<unknown>) => write(tx));
+  return { db: { ...tx, $transaction: transaction } as unknown as DataSubjectTransactionalDb, rows, receipts, transaction, dataSubjectRequest };
+}
+
+describe('unwired active erasure admission', () => {
+  const input = { subjectEmail: EMAIL, requestedByClerkId: 'admin' };
+
+  it('stores a keyed processing claim and translates unique-claim conflicts', async () => {
+    const { db, rows, dataSubjectRequest } = requestDb([]);
+    await createErasureRequest(db, input);
+    expect(rows).toEqual([expect.objectContaining({ subjectEmail: subjectLedgerKey(EMAIL), activeErasureKey: subjectLedgerKey(EMAIL), status: 'PROCESSING' })]);
+    // Two callers can both discover an empty history; the unique write arbitrates.
+    dataSubjectRequest.findMany.mockResolvedValue([]);
+    await expect(createErasureRequest(db, input)).rejects.toThrow(/already processing/);
+    expect(rows).toHaveLength(1);
+  });
+
+  it.each([EMAIL, ' ADA@EXAMPLE.COM '])('rejects a live historical request for input %s without writing', async (subjectEmail) => {
+    const state = requestDb([{ id: 'old', subjectEmail: EMAIL.toUpperCase(), type: 'ERASURE', status: 'PROCESSING', activeErasureKey: null, updatedAt: new Date() }]);
+    await expect(createErasureRequest(state.db, { ...input, subjectEmail })).rejects.toThrow(/already processing/);
+    expect(state.rows[0].subjectEmail).toBe(EMAIL.toUpperCase());
+    expect(state.dataSubjectRequest.create).not.toHaveBeenCalled();
+    expect(state.receipts).toEqual([]);
+  });
+
+  it('retires a stale claim in a Serializable transaction with an audit receipt before retry', async () => {
+    const key = subjectLedgerKey(EMAIL);
+    const state = requestDb([{ id: 'old', subjectEmail: key, type: 'ERASURE', status: 'PROCESSING', activeErasureKey: key, updatedAt: new Date(Date.now() - DSAR_STALE_PROCESSING_MS - 1000) }]);
+    await createErasureRequest(state.db, input);
+    expect(state.rows[0]).toMatchObject({ status: 'FAILED', activeErasureKey: null });
+    expect(state.rows[1]).toMatchObject({ status: 'PROCESSING', activeErasureKey: key });
+    expect(state.receipts).toEqual([expect.objectContaining({ entityId: 'old', action: 'data_subject.watchdog_failed' })]);
+    expect(state.transaction).toHaveBeenCalledWith(expect.any(Function), expect.objectContaining({ isolationLevel: 'Serializable' }));
+  });
+
+  it('rechecks a stale request inside the transaction and preserves a newly refreshed claim', async () => {
+    const key = subjectLedgerKey(EMAIL);
+    const state = requestDb([{ id: 'old', subjectEmail: key, type: 'ERASURE', status: 'PROCESSING', activeErasureKey: key, updatedAt: new Date(Date.now() - DSAR_STALE_PROCESSING_MS - 1000) }]);
+    const read = state.dataSubjectRequest.findMany.getMockImplementation()!;
+    let reads = 0;
+    state.dataSubjectRequest.findMany.mockImplementation(async (args) => {
+      if (++reads === 3) state.rows[0].updatedAt = new Date();
+      return read(args);
+    });
+    await expect(createErasureRequest(state.db, input)).rejects.toThrow(/already processing/);
+    expect(state.rows[0]).toMatchObject({ status: 'PROCESSING', activeErasureKey: key });
+    expect(state.rows).toHaveLength(1);
+    expect(state.receipts).toEqual([]);
+  });
+});
