@@ -79,10 +79,8 @@ export async function GET(
       });
     }
 
-    // Quote through the shared rounding authority so the price shown here is
-    // the exact integer cents the checkout will charge and the receipt will
-    // show (#1329). Percentage discounts floor to match the charge path; the
-    // former Math.round here could quote a cent above the actual charge.
+    // Use the shared discount calculation so quotes, charges, and receipts agree in integer cents.
+    // Percentage discounts must floor rather than round up.
     const discountedPrice = applyDiscountCents(ticketType.price, discount);
     let label = "";
     if (discount.discountPercent) {

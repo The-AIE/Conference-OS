@@ -39,7 +39,7 @@ export async function GET(): Promise<Response> {
     const body = await buildLlmsFull({ origin, events, fetchPage: createPageFetcher(origin) });
     return new Response(body, { headers: TEXT_HEADERS });
   } catch {
-    // eslint-disable-next-line no-console -- mirrors sitemap.ts (#1322)
+    // eslint-disable-next-line no-console -- report document generation failure
     console.error("[llms-full] Build failed.");
     return new Response("llms-full.txt is temporarily unavailable.\n", {
       status: 503,

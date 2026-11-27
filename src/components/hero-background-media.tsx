@@ -6,29 +6,10 @@
 'use client';
 
 /*
- * HeroBackgroundMedia (#1182): a full-bleed, decorative hero BACKGROUND —
- * either a still image or an autoplaying muted/looped video — that fills its
- * nearest positioned ancestor and sits behind the hero content.
- *
- * Design posture (matches the existing sizzle-reel handling, extended to a
- * true background):
- *  - Progressive enhancement. The server and the first client paint render
- *    the STILL (poster ?? image) as a plain <img>, so a legible frame exists
- *    with no JavaScript, before hydration, and while the video is still
- *    fetching. The video is only mounted afterwards, on top, when it is safe.
- *  - Reduced motion wins. If the viewer requests `prefers-reduced-motion:
- *    reduce`, the video is never mounted — they keep the still. This is
- *    re-checked live, so toggling the OS setting updates the hero.
- *  - Mobile bandwidth. On narrow viewports, or when the browser advertises a
- *    data-saver / very slow connection, the video is not mounted either — a
- *    hero video is never forced down a phone's data plan. The still carries
- *    those viewers.
- *  - Decorative media, operable control. The moving region stays aria-hidden
- *    and non-focusable while its adjacent pause/resume button remains visible
- *    and keyboard-operable. A legibility scrim keeps hero text readable.
- *
- * Renders null when nothing is configured, so callers can drop it in
- * unconditionally and keep their own default background when it is empty.
+ * Render a decorative still before hydration and retain it for reduced motion, narrow viewports,
+ * data saver, or slow connections; re-check preferences live before mounting video. Keep moving
+ * media hidden from assistive technology with a readable scrim and keyboard-operable pause control,
+ * returning nothing when no background is configured.
  */
 
 import { Pause, Play } from 'lucide-react';

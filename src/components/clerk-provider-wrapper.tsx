@@ -28,10 +28,9 @@ export function ClerkProviderWrapper({
 }: {
   children: ReactNode;
   /**
-   * Per-request CSP nonce from middleware (`x-nonce`). Forwarded to
-   * ClerkProvider so clerk-js gets `nonce="…"` under script-src
-   * 'strict-dynamic' (#1166). Omit or leave undefined when absent
-   * (static generation, tests, local without middleware) — never pass "".
+   * Forward the middleware's per-request x-nonce to ClerkProvider so clerk-js satisfies script-src
+   * strict-dynamic. Omit absent nonces during static generation, tests, or requests without
+   * middleware; never pass an empty string.
    */
   nonce?: string;
 }) {
@@ -39,12 +38,8 @@ export function ClerkProviderWrapper({
     return <>{children}</>;
   }
 
-  // Only forward a real nonce. Empty string would emit nonce="" which is
-  // useless under strict-dynamic and is a hard no-op requirement (#1166).
-  // When a nonce is present, also pass dynamic so ClerkProvider opts into
-  // dynamic rendering and emits the nonce on the clerk-js script tag
-  // (CodeRabbit #1168 / @clerk/nextjs 7.6.4). Absent nonce keeps today's
-  // behavior exactly (no nonce prop, no dynamic prop).
+  // Pass dynamic with a nonempty nonce so Clerk emits it on the script tag under strict-dynamic. When
+  // no nonce exists, omit both properties to preserve normal rendering.
   const clerkNonce = nonce && nonce.length > 0 ? nonce : undefined;
 
   return (
@@ -77,14 +72,13 @@ function SignedInGate({ children }: { children: ReactNode }) {
   return <>{children}</>;
 }
 
-/** Role-aware UserButton shared by admin and public event layouts (#307). */
+/** Share the role-aware account button between admin and public event layouts. */
 export function ConditionalUserButton({
   signInClassName,
 }: {
   /**
-   * #1154: styles the signed-out "Sign in" link. When omitted the link is
-   * not rendered — admin layouts sit behind auth already and only ever see
-   * the signed-in state, so they keep today's UserButton-only behavior.
+   * Style the optional signed-out Sign in link. Omitting this prop keeps protected admin layouts
+   * limited to their account button.
    */
   signInClassName?: string;
 } = {}) {

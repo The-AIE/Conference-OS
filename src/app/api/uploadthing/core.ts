@@ -62,9 +62,8 @@ const log = createLogger("api-uploadthing-core");
 const f = createUploadthing();
 
 /**
- * Profile avatar uploads (#1192): single raster image, avatar-sized cap.
- * Matches the organizer logo cap (4MB) — not the larger banner/hero route.
- * Exact MIME keys only (no SVG / image/*).
+ * Restrict avatar uploads to one raster image with the logo-sized 4MB cap. Exact PNG, JPEG, and
+ * WebP MIME routes exclude SVG and broad image wildcards.
  */
 const PROFILE_AVATAR_UPLOADTHING_ROUTES = {
   'image/png': { maxFileSize: '4MB' as const, maxFileCount: 1 },
@@ -73,23 +72,9 @@ const PROFILE_AVATAR_UPLOADTHING_ROUTES = {
 } as const;
 
 /**
- * Best-effort provider cleanup for a file that was uploaded but then rejected
- * by onUploadComplete (finding 1) — never lets cleanup failure mask the
- * rejection result.
- *
- * #972 round 3 review, BLOCKER: never delete a `fileKey` that currently
- * exists in the database, full stop. This function is called from several
- * rejection branches (bad content type, oversized file, invalid URL, the
- * "already recorded for a different task" branch, and the generic
- * persistence-failure catch), and more than one of those can race a
- * DIFFERENT callback that legitimately owns this exact fileKey by the time
- * we get here (e.g. two concurrent callbacks for the same file: the loser
- * lands in the generic catch below with a stale belief that "my insert
- * failed," but the winner's row already exists and actively references
- * this provider object). Always re-check existence immediately before any
- * delete call — if a row now owns this key, the file is no longer ours to
- * delete, and we skip cleanup entirely rather than removing a file the
- * database still points at.
+ * Re-check database ownership immediately before deleting a rejected provider file, because a
+ * concurrent callback may have committed an attachment for the same fileKey. Skip owned keys and
+ * keep cleanup failures from masking the rejection result.
  */
 async function rejectUploadedFile<T extends { ok: false; error: string }>(
   fileKey: string | null | undefined,
@@ -109,20 +94,10 @@ async function rejectUploadedFile<T extends { ok: false; error: string }>(
 }
 
 /**
- * Client-side UploadThing router for Production Hub task attachments (#972).
- *
- * Security boundary (Tier C):
- * - Auth: event-scoped `tasks:manage` via EventMember (OWNER/ADMIN) or global
- *   admin — same authorization spine as the rest of the Production Hub
- *   (review finding 3; no site-global requireAdmin).
- * - Types: exact MIME routes only (no `blob`, no broad `text`) so UploadThing
- *   refuses disallowed types BEFORE presigning; middleware re-validates the
- *   client-declared type/size/cap before any presign (finding 1).
- * - Caps: per-task attachment cap enforced inside a SERIALIZABLE transaction
- *   at completion so concurrent callbacks cannot overshoot (finding 10).
- * - Persistence: onUploadComplete writes URL metadata + provider fileKey only
- *   (never blobs); any post-upload rejection deletes the vendor copy
- *   (findings 1–2).
+ * Require event-scoped tasks:manage authorization and exact MIME, size, and cap validation before
+ * presigning task attachments. Persist only URL metadata and fileKey, enforce the per-task cap in a
+ * SERIALIZABLE completion transaction, and clean up rejected provider objects only when the
+ * database does not own them.
  */
 export const ourFileRouter = {
   projectTaskAttachment: f(PROJECT_ATTACHMENT_UPLOADTHING_ROUTES)
@@ -226,33 +201,10 @@ export const ourFileRouter = {
       let rejection: string | null = null;
       try {
         row = await withSerializableRetry(async (tx) => {
-          // Idempotency (round 2 review, HIGH finding): a retried/replayed
-          // callback for the SAME provider file must be a no-op — not a
-          // duplicate row, and not a second attempt against the per-task
-          // cap (which, on a replay after the cap had since filled, would
-          // otherwise reject a file that was already accepted and go on to
-          // delete the WRONG — original, still-referenced — provider
-          // object via rejectUploadedFile). The `fileKey` unique index
-          // makes this lookup exact.
-          //
-          // #972 round 5 review, HIGH — round 7's re-review explicitly
-          // ruled this ACCEPTABLE TO DEFER (see PR #1026 review comments);
-          // this lookup is ALSO the exact vulnerable point of a narrower,
-          // separate race. It only recognizes a replay while the original
-          // attachment row still exists. If a human deletes the attachment
-          // (task-collab-actions.ts `deleteTaskAttachmentAction`, which
-          // hard-deletes the row and its provider file) and UploadThing then
-          // redelivers the ORIGINAL `onUploadComplete` callback for that same
-          // `fileKey`, this lookup finds nothing, falls through to the
-          // create branch below, and resurrects a row pointing at a
-          // provider file that's already gone — a dangling download link,
-          // not unauthorized access (the key can only be one this task's own
-          // users uploaded). Closing this needs a durable deletion tombstone
-          // (e.g. a `deletedFileKeys` table, or soft-delete via a
-          // `deletedAt` column) so a replay for a deliberately-deleted key
-          // is rejected instead of recreated. That's a schema change outside
-          // this round's authorized surface and belongs in the normal
-          // additive-schema-PR process.
+          // Treat an existing fileKey as a no-op replay so a repeated callback cannot consume capacity or
+          // delete an accepted file. Hard-deleting an attachment removes this replay protection: a later
+          // callback can recreate a dangling link, so fully preventing resurrection requires a durable
+          // deletion tombstone or soft-delete field.
           const existingByKey = await tx.projectTaskAttachment.findUnique({
             where: { fileKey: file.key },
             select: {
@@ -315,19 +267,9 @@ export const ourFileRouter = {
           });
         });
       } catch (error) {
-        // #972 round 3 review, BLOCKER: two simultaneous callbacks for the
-        // SAME provider file can both pass the idempotency pre-check above
-        // (neither sees the other's row yet) and both attempt the create.
-        // Postgres unique-index enforcement for concurrent INSERTs against
-        // the same key is NOT covered by SERIALIZABLE's predicate locking —
-        // the loser gets a genuine unique-constraint violation (P2002), not
-        // a retryable serialization failure (P2034), so
-        // `withSerializableRetry` does not retry it. Treating that as "this
-        // upload failed" would fall into the rejection path below and try
-        // to delete the provider file the WINNING row now references. The
-        // loser instead re-reads the row the winner committed and reports
-        // success as a no-op — this callback did no real work, but the
-        // attachment it was trying to create already exists.
+        // Concurrent inserts for one fileKey can raise P2002 even inside SERIALIZABLE transactions, and the
+        // serialization retry helper only retries P2034. Re-read the winning row and return it as success
+        // so the losing callback does not delete the provider object it references.
         const isUniqueConflict =
           error instanceof Prisma.PrismaClientKnownRequestError && error.code === 'P2002';
         if (isUniqueConflict) {
@@ -360,11 +302,8 @@ export const ourFileRouter = {
         });
       }
 
-      // #972 round 3 review, MEDIUM finding: apply the same logged-not-
-      // silently-discarded pattern already used for note activity (round 2)
-      // and the attachment-removed path (round 3) — a lost activity record
-      // here (the attachment row already committed, no retry queue exists)
-      // must at least be diagnosable from logs instead of vanishing.
+      // Log a failed attachment activity write because the attachment has already committed and there is
+      // no retry queue to recover the missing record.
       await recordActivity({
         eventId: metadata.eventId,
         name: ACTIVITY_EVENT_NAMES.projectTaskAttachmentAdded,
@@ -379,7 +318,7 @@ export const ourFileRouter = {
         actorId: metadata.userId,
         idempotencyKey: `project-task-attachment-added-${row.id}`,
       }).catch((error) => {
-        // eslint-disable-next-line no-console -- spy-tested (#1322)
+        // eslint-disable-next-line no-console -- the failure log is asserted by tests.
         console.error(
           'Task attachment-added activity record lost (attachment already saved, no retry queue exists):',
           row.id,
@@ -398,17 +337,9 @@ export const ourFileRouter = {
     }),
 
   /**
-   * Organizer event imagery (#1099): banner / logo / hero.
-   *
-   * Security boundary:
-   * - Auth: event-scoped `event:manage` via EventMember (OWNER/ADMIN) or
-   *   global admin — same organizer spine as event settings, not tasks:manage.
-   * - Types: exact MIME routes only (png/jpeg/webp; no SVG XSS vector).
-   * - Caps: 8MB banner/hero, 4MB logo (logo re-checked in middleware + complete).
-   * - Persistence: onUploadComplete returns the hosted URL only; the client
-   *   writes it into the existing controlled URL input and saves through the
-   *   existing event-settings actions. Rejected uploads are cleaned up via
-   *   rejectUploadedFile (never deletes a fileKey the DB owns).
+   * Require event:manage for organizer imagery and accept only PNG, JPEG, or WebP, with an 8MB
+   * banner/hero cap and a 4MB logo cap checked before and after upload. Return the hosted URL for the
+   * settings action to persist; rejected uploads use cleanup that preserves database-owned keys.
    */
   eventImage: f(EVENT_IMAGE_UPLOADTHING_ROUTES)
     .input(
@@ -433,8 +364,8 @@ export const ourFileRouter = {
         throw new UploadThingError('Event not found');
       }
 
-      // Organizer-level authorization: EventMember OWNER/ADMIN or global admin.
-      // #1222: a redeemed partner-onboarding session may upload a logo only.
+      // Require an event OWNER/ADMIN or global admin; a redeemed partner-onboarding session may upload
+      // only a logo.
       const access = await requireEventMemberAction(event.id, 'event:manage');
       const user = access ? null : await getCurrentUser();
       const partnerAccess =
@@ -498,24 +429,15 @@ export const ourFileRouter = {
     }),
 
   /**
-   * Bug / feedback reporter screenshot (#1191).
-   *
-   * Security boundary:
-   * - Auth: signed-in Clerk user OR active demo-session cookie. The public
-   *   launcher is visible to signed-out visitors (#2341); this upload route
-   *   stays closed to them. No event-scoped permission (a bug can be
-   *   reported from any page). Same gate as submitBugReportAction.
-   * - Types: exact MIME routes only (png/jpeg/gif/webp; no SVG XSS vector).
-   * - Cap: 8MB, single file — consistent with other image routes.
-   * - Persistence: onUploadComplete returns the hosted URL only; the client
-   *   writes it into screenshotUrl state and submitBugReportAction stores
-   *   the string. Rejected uploads are cleaned up via rejectUploadedFile.
+   * Allow one PNG, JPEG, GIF, or WebP screenshot up to 8MB only for a signed-in user or active demo
+   * session, even though the public reporter is visible anonymously. Return the hosted URL for
+   * submitBugReportAction to persist and clean up rejected uploads.
    */
   bugReportScreenshot: f(BUG_REPORT_SCREENSHOT_UPLOADTHING_ROUTES)
     .middleware(async ({ files }) => {
-      // Demo session OR signed-in user. Fail closed when neither is present.
-      // Do not widen this to match the public launcher (#2341).
-      // Demo session = cookie + Event.demoMode still on (#1210 / #387).
+      // Fail closed unless a signed-in user or verified demo session exists. Demo access requires both
+      // its cookie and Event.demoMode, so the anonymous launcher's visibility must not widen upload
+      // access.
       let demoActive = false;
       try {
         const session = await readDemoSessionCookies();
@@ -595,17 +517,8 @@ export const ourFileRouter = {
     }),
 
   /**
-   * Signed-in user profile avatar (#1192).
-   *
-   * Security boundary:
-   * - Auth: any signed-in Clerk user (same gate as requireProfileUser on
-   *   PUT /api/profile) — no event scoping; each user uploads their own photo.
-   * - Types: exact MIME routes only (png/jpeg/webp; no SVG XSS vector).
-   * - Cap: 4MB (avatar-sized; reuses the logo-sized event-image helpers).
-   * - Persistence: onUploadComplete returns the hosted URL only; the client
-   *   writes it into the existing profile form `avatarUrl` field and saves
-   *   through PUT /api/profile. Rejected uploads are cleaned up via
-   *   rejectUploadedFile (never deletes a fileKey the DB owns).
+   * Require a signed-in user and one PNG, JPEG, or WebP avatar up to 4MB. Return the hosted URL for
+   * PUT /api/profile to persist and clean up rejected uploads without deleting database-owned keys.
    */
   profileAvatar: f(PROFILE_AVATAR_UPLOADTHING_ROUTES)
     .middleware(async ({ files }) => {
@@ -619,9 +532,8 @@ export const ourFileRouter = {
         throw new UploadThingError('Unauthorized');
       }
 
-      // Reuse the event-image logo candidate check: images only, 4MB max,
-      // single file — same allowlist discipline as #1099 without inventing
-      // a parallel validator.
+      // Reuse the event-logo validator to enforce one raster image up to 4MB without duplicating the MIME
+      // allowlist.
       const candidates = validateEventImageUploadCandidate(
         files.map((file) => ({
           name: file.name,
@@ -675,19 +587,10 @@ export const ourFileRouter = {
     }),
 
   /**
-   * Speaker headshot for the CFP form and Speaker Portal (#2308).
-   *
-   * Security boundary:
-   * - Auth: the same resolver CFP submit uses (`getCurrentUserOrTestIdentity`),
-   *   so a test-mode identity can upload exactly where it can submit.
-   *   Unconfigured Clerk, no user, an empty user id, or a resolver failure
-   *   denies. This route does not accept an anonymous upload.
-   * - Types: exact MIME routes only (png/jpeg/webp; no SVG).
-   * - Cap: 4MB, single file, via the logo-sized event-image candidate check.
-   * - Persistence: returns the hosted URL only. The CFP form writes it into
-   *   `photoUrl`; the Speaker Portal action stores it on the owned submission.
-   *   Rejected uploads go through `rejectUploadedFile`, which skips provider
-   *   delete when a `ProjectTaskAttachment` row already owns the key.
+   * Use the CFP identity resolver for speaker headshots so test identities can upload wherever they
+   * can submit, and deny missing Clerk configuration, resolver failures, or empty user IDs. Accept
+   * one PNG, JPEG, or WebP up to 4MB and return its URL for the owned submission; rejection cleanup
+   * preserves any database-owned fileKey.
    */
   speakerHeadshot: f(PROFILE_AVATAR_UPLOADTHING_ROUTES)
     .middleware(async ({ files }) => {
@@ -757,22 +660,9 @@ export const ourFileRouter = {
     }),
 
   /**
-   * Event AI agent avatar (#1228).
-   *
-   * Security boundary:
-   * - Auth: site admin only — matches updateAiAgent's requireAdmin() gate
-   *   in settings/actions.ts exactly. Checked inline via getCurrentUser()
-   *   rather than calling requireAdmin() directly: that helper calls
-   *   Next's redirect() on failure, which is a page/action-context
-   *   behavior that doesn't belong in UploadThing middleware — an
-   *   UploadThingError is the correct failure signal here.
-   * - Types: exact MIME routes only (png/jpeg/webp; no SVG XSS vector).
-   * - Cap: 4MB (avatar-sized; reuses the logo-sized event-image helpers,
-   *   same as profileAvatar above).
-   * - Persistence: onUploadComplete returns the hosted URL only; the client
-   *   writes it into the existing ai-agent form's agentAvatarUrl field and
-   *   saves through the existing updateAiAgent action. Rejected uploads are
-   *   cleaned up via rejectUploadedFile.
+   * Require the site-admin role used by updateAiAgent and signal failure with UploadThingError
+   * because requireAdmin redirects in a page/action context. Accept one PNG, JPEG, or WebP up to 4MB,
+   * returning its hosted URL for the settings action and cleaning up rejected uploads.
    */
   aiAgentAvatar: f(PROFILE_AVATAR_UPLOADTHING_ROUTES)
     .middleware(async ({ files }) => {
@@ -839,31 +729,16 @@ export const ourFileRouter = {
     }),
 
   /**
-   * Organization logo + square favicon (#1114 / #1115) and sizzle poster
-   * (#1212). Poster is the same image allowlist and 4MB cap as logo — the
-   * sizzle reel itself uses the sibling `organizationVideo` route.
-   *
-   * Security boundary:
-   * - Auth: site admin only — matches saveOrganization's requireAdmin() gate
-   *   in organizer/organization/actions.ts. Checked inline via getCurrentUser()
-   *   rather than calling requireAdmin() (redirect is page/action-context;
-   *   UploadThingError is the correct failure signal here). Same shape as
-   *   aiAgentAvatar above.
-   * - Types: exact MIME routes only (png/jpeg/webp; no SVG XSS vector).
-   *   Manual URL/path entry still allows SVG at /brand/*.svg in public/.
-   * - Cap: 4MB (logo-sized; reuses the event-image logo helpers).
-   * - Persistence: onUploadComplete returns the hosted URL only; the client
-   *   writes it into logoUrl / faviconUrl / sizzlePosterUrl controlled state
-   *   and saves through the existing saveOrganization action. Favicon
-   *   squareness is enforced client-side after the hosted URL is returned
-   *   (Image natural dimensions). Never a data URI.
+   * Require site-admin access and exact PNG, JPEG, or WebP uploads up to 4MB for organization images,
+   * returning hosted URLs for saveOrganization rather than blobs. The client checks favicon
+   * squareness; manual /brand/*.svg paths remain supported separately, and sizzle videos use
+   * organizationVideo.
    */
   organizationImage: f(PROFILE_AVATAR_UPLOADTHING_ROUTES)
     .input(
       z.object({
-        // #1182: 'hero' covers the homepage hero background image + video poster
-        // (same image allowlist and logo-sized 4MB cap; larger assets can be
-        // hosted elsewhere and pasted as a URL).
+        // Use hero for homepage backgrounds and video posters with the same 4MB image limit. Larger assets
+        // may be hosted elsewhere and entered as URLs.
         kind: z.enum(['logo', 'favicon', 'poster', 'hero']),
       })
     )
@@ -938,20 +813,9 @@ export const ourFileRouter = {
     }),
 
   /**
-   * Organization sizzle reel (#1212).
-   *
-   * Same auth and "return a hosted URL, never persist a blob" shape as
-   * `organizationImage`. Video MIME types cannot share that route (logo
-   * and favicon must stay image-only), so this is a sibling — not a second
-   * hosting mechanism.
-   *
-   * Security boundary:
-   * - Auth: site admin only — same gate as saveOrganization / organizationImage.
-   * - Types: exact MIME routes only (mp4 / webm / quicktime).
-   * - Cap: 32MB (seeded reel is ~12MB; re-checked in middleware + complete).
-   * - Persistence: onUploadComplete returns the hosted URL only; the client
-   *   writes it into sizzleVideoUrl and saves through saveOrganization.
-   *   isAllowedUploadThingUrl rejects data: / non-https / non-UT hosts.
+   * Keep sizzle uploads separate so organization logos and favicons remain image-only. Require a site
+   * admin, accept only MP4, WebM, or QuickTime up to 32MB at both validation stages, and return an
+   * allowed HTTPS UploadThing URL for saveOrganization to persist.
    */
   organizationVideo: f(ORGANIZATION_SIZZLE_VIDEO_UPLOADTHING_ROUTES)
     .middleware(async ({ files }) => {
@@ -1016,11 +880,8 @@ export const ourFileRouter = {
     }),
 
   /**
-   * Testimonial clips and WebVTT captions (#1854 Packet A).
-   *
-   * This route deliberately does not write EventTestimonial or any other row.
-   * It returns only the validated hosted URL; selecting a real clip, recording
-   * consent, and attaching that URL to a testimonial remain separate actions.
+   * Return only the validated hosted clip or WebVTT URL without writing testimonial rows. Clip
+   * selection, consent recording, and attaching media to a testimonial remain separate actions.
    */
   testimonialVideo: f(TESTIMONIAL_MEDIA_UPLOADTHING_ROUTES)
     .middleware(async ({ files }) => {

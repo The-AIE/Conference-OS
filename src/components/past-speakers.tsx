@@ -4,14 +4,9 @@
  */
 
 /*
- * PastSpeakers: real speaker roster from the events run on this platform —
- * name, title, company, photo. A homepage-scale highlight, not the full
- * flip-card session detail (see SpeakerCard) used on the speaker directory.
- *
- * When eventSlug is present, tiles link to that event's schedule (no session
- * fragment — past schedule pages may not expose live #session-* ids, and the
- * public link crawler rejects dangling fragments). SpeakerCard keeps the
- * deeper schedule#session-* links for in-event surfaces (#833).
+ * Show real past-speaker portraits and details as homepage highlights. Link tiles to an event's
+ * schedule without #session-* fragments because archived pages may not expose those IDs; in-event
+ * SpeakerCard links retain deeper targets.
  */
 
 import Link from 'next/link';
@@ -32,10 +27,8 @@ export interface PastSpeaker {
 }
 
 /**
- * Same-origin and remote portraits share one <img> path so we do not need
- * a per-tenant remotePatterns allowlist (and do not special-case legacy
- * conference brand hosts). #918: homepage tiles use the bleed trading-card
- * frame, not circular crops.
+ * Accept same-origin and remote portraits through one image path without per-tenant remotePatterns.
+ * The rectangular trading-card frame preserves artwork that circular crops would hide.
  */
 function isSameOriginPhoto(photo: string): boolean {
   return photo.startsWith('/') && !photo.startsWith('//');
@@ -50,14 +43,9 @@ export function isUsableSpeakerPhoto(photo: string): boolean {
     const { hostname, protocol } = new URL(photo);
     // External photos must be HTTPS only (no mixed-content http:).
     if (protocol !== 'https:') return false;
-    // Any other https host is a candidate portrait. IMAGE_REMOTE_HOSTS and
-    // CSP img-src decide whether the browser will load it. This check does
-    // not special-case a host.
-    // DiceBear robots are seed placeholders, not portraits. Current seeds
-    // ship painted assets under public/avatars/ (#717), but a database
-    // seeded before that still carries these URLs — degrade to initials
-    // (grid) / drop (marquee) rather than advertising placeholder bots
-    // (2026-07-27, Mark).
+    // Reject DiceBear seed placeholders so missing portraits become initials or disappear instead of
+    // showing robot avatars. Other HTTPS hosts remain candidates subject to IMAGE_REMOTE_HOSTS and CSP
+    // img-src.
     if (hostname === 'api.dicebear.com' || hostname.endsWith('.dicebear.com')) {
       return false;
     }
@@ -77,10 +65,8 @@ export function PastSpeakers({ speakers }: { speakers: PastSpeaker[] }) {
           speaker.photo && isUsableSpeakerPhoto(speaker.photo)
             ? speaker.photo
             : null;
-        // Link to the event schedule (not #session-…) — past-event schedule
-        // rows may not expose the same session element ids the crawler checks
-        // on live schedule pages, and homepage past tiles must not introduce
-        // dangling fragments (#833 + internal-links e2e).
+        // Link to the event schedule without a session fragment because archived schedules may not expose
+        // live-page element IDs.
         const href = speaker.eventSlug
           ? `/events/${speaker.eventSlug}/schedule`
           : null;

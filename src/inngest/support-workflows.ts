@@ -4,16 +4,10 @@
  */
 
 /**
- * Support desk workflows (#879) — Inngest functions.
- *
- * | Function                    | Trigger                         | Idempotency                         | Failure mode                          |
- * |-----------------------------|---------------------------------|-------------------------------------|---------------------------------------|
- * | support-case-inbound-workflows | event `support/case.inbound` | `event.data.caseId`+`messageId`    | step retries; side effects claim-keyed |
- * | support-sla-breach-cron     | cron every 15 min               | DomainEvent `support.sla_breach…` + delivery keys per case | best-effort alert; no case mutation |
- * | support-idle-case-cron      | cron daily 14:00 UTC            | DomainEvent idle nudge / autoclose  | auto-close is intentional mutation    |
- *
- * Auto-ack loop guards (no-reply / bounce / Auto-Submitted) live in
- * `src/lib/support/rules.ts` — see the RFC 3834 comment block there.
+ * Process inbound support events with claim-keyed retryable effects, scan SLA breaches every 15
+ * minutes for best-effort alerts without mutating cases, and run daily idle-case nudges and
+ * intentional auto-close at 14:00 UTC. Keep no-reply, bounce, and Auto-Submitted loop prevention in
+ * src/lib/support/rules.ts under its RFC 3834 rules.
  */
 
 import { inngest } from '@/inngest/client';

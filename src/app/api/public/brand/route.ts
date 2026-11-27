@@ -18,10 +18,8 @@ export async function GET(request: NextRequest) {
     if (parsed instanceof Response) return parsed;
     const slug = parsed.slug;
 
-    // No slug → site-level brand from the Organization singleton (#834). The
-    // public header used to fall back to a generic rocket + the literal
-    // "Conference" on every non-event page, ignoring the logo an organizer
-    // had already set at /organizer/organization.
+    // With no slug, use the Organization singleton brand so non-event pages reflect the logo configured
+    // at /organizer/organization.
     if (!slug) {
       const brand = await getPublicBrand('');
       // Strip the layout-only eventSlug key from the JSON body so external
@@ -49,18 +47,8 @@ export async function GET(request: NextRequest) {
     void _eventSlug;
 
     return NextResponse.json(body, {
-      // A 60s cache here (matching the site-level branch above) let an
-      // organizer flip externalTicketUrl/ticketSaleOpen/cfpOpen and have the
-      // nav-fetched header keep showing the pre-change CTA for up to a full
-      // minute after a page revalidation already reflected the new value
-      // server-side elsewhere (hero, register page) — a real, observed
-      // staleness gap (#784 follow-up). This payload carries organizer
-      // decisions that must read as live, not branding that rarely changes.
-      // Deliberately no `stale-while-revalidate`: that directive lets a
-      // client keep serving an already-stale response while refetching in
-      // the background, which would push the real worst case past
-      // max-age — for organizer-decision state, the worst case must be
-      // bounded exactly at max-age.
+      // Bound organizer-controlled ticket and CFP state staleness to five seconds. Omit
+      // stale-while-revalidate because it would allow responses older than max-age while a refresh runs.
       headers: { 'Cache-Control': 'public, max-age=5' },
     });
   } catch (err) {

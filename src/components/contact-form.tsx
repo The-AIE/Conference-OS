@@ -5,9 +5,8 @@
 'use client';
 
 /*
- * Public contact form (#1123): email + category dropdown, optional name/message,
- * honeypot spam guard, posts to /api/public/contact. Follows NewsletterSignupForm
- * conventions (public-form-contract a11y, double-submit guard, rate-limit UX).
+ * Post the public contact form to /api/public/contact with a honeypot and the shared accessibility,
+ * duplicate-submit, and rate-limit handling used by newsletter signup.
  */
 
 import { useRef, useState } from 'react';

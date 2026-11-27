@@ -11,10 +11,8 @@ import { wrapProviderHandler } from "@/lib/api-validation";
 const handlers = serve({
   client: inngest,
   functions,
-  // Require a valid Inngest signature for every method, including sync. The
-  // default allows an unsigned out-of-band PUT to register a request-derived
-  // URL with Inngest, and middleware lets this route through without a Clerk
-  // session once a signing key is configured (#1990).
+  // Require an Inngest signature for every method, including sync, because middleware admits this
+  // route without a Clerk session. Unsigned sync could register a request-derived URL with Inngest.
   enableUnauthedSync: false,
 });
 

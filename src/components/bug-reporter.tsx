@@ -59,8 +59,8 @@ type AuthPrefill = {
 };
 
 /**
- * Screenshot upload matches the UploadThing route: signed-in or demo only.
- * Signed-out visitors still see the launcher (#2341) but cannot attach a file.
+ * Match the upload route by permitting screenshots only for signed-in or demo users. Anonymous
+ * visitors can still open the reporter.
  */
 export function canAttachBugReportScreenshot(input: {
   demoActive: boolean;
@@ -71,21 +71,11 @@ export function canAttachBugReportScreenshot(input: {
 }
 
 /**
- * Floating site-wide bug / feedback reporter (#291, #2341).
- * The launcher is shown to every visitor. Signed-in and demo sessions
- * submit through submitBugReportAction. Signed-out visitors submit through
- * the rate-limited public route. A client demo cookie is not authority: if
- * the action returns reason "unauthorized", retry that payload once on the
- * public route without a screenshot. If one was attached, the success note
- * says the screenshot was left off.
- *
- * A successful public submit bumps `generation`. The form body is mounted
- * under that key, so the replacement starts empty: fields, screenshot,
- * honeypot, error, and page context. Callbacks that outlive the submit
- * (screenshot upload, fetch) keep the generation they started in and drop
- * the result when it no longer matches. The next open captures page
- * context again. A failed submit does not bump the generation. A signed-in
- * visitor keeps the Clerk prefill.
+ * Submit authenticated and demo reports through the action, retrying unauthorized demo submissions
+ * once on the public route without a screenshot and disclosing its omission. After successful
+ * public submission, remount under a new generation to clear form state and reject late upload or
+ * fetch results; failed submissions retain state, reopening recaptures page context, and signed-in
+ * users retain Clerk prefill.
  */
 export function BugReporter() {
   if (isClerkConfigured) {

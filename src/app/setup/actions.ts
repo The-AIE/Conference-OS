@@ -95,10 +95,8 @@ async function checkClerkAdminExists(
 }
 
 /**
- * True when first-run setup is complete: either the DB claim marker exists
- * (#506 atomic gate) or a Clerk user already has role admin (legacy / UI).
- * Internal callers (the setup gate itself) use this. The exported action
- * below is the public server action and must not call itself.
+ * Treat either the atomic database claim marker or a legacy Clerk admin as completed setup.
+ * Internal gates call this helper rather than recursively invoking the exported server action.
  */
 async function adminExistsNow(excludeUserId?: string): Promise<boolean> {
   if (await hasAdminClaimMarker()) return true;
@@ -133,15 +131,9 @@ export async function hasAcceptedCurrentEula(): Promise<boolean> {
 }
 
 /**
- * First-run install readiness: security posture half of the install doctor
- * (issue #667). Services reachability remains `npm run bootstrap`; this is
- * the graded hardening report rendered in the setup wizard (same panel as
- * readiness — not a second competing UI).
- *
- * Report-only (no auto-fix). Fail-closed auth (PR #737):
- * - Signed-in caller while first-run setup is open (no admin yet), or
- * - Existing organizer admin via requireAuthorized("organizer:admin").
- * Never returns a partial report to unauthorized callers.
+ * Return a report-only hardening assessment for signed-in callers during first run or authorized
+ * organizer admins after setup. Service reachability remains npm run bootstrap, and unauthorized
+ * callers receive no partial report.
  */
 export async function getSetupHardeningReport(): Promise<HardeningReport> {
   // requireAuth is the straight-line allowlisted gate. The setup policy is
@@ -158,16 +150,9 @@ export async function getSetupHardeningReport(): Promise<HardeningReport> {
 }
 
 /**
- * Shared gate for every first-run wizard read/write that must work BEFORE an
- * admin exists (so the very first user can complete setup) and must still be
- * safe to call AFTER setup completes (so re-opening /setup, or a stray call
- * from a stale tab, never leaks or mutates anything for a non-admin).
- * First-run path mirrors claimAdminRole (signed in + no admin yet). Once an
- * admin exists, only organizer admins may proceed (same spine as
- * /organizer/admin/hardening). Originally written for
- * getSetupHardeningReport (issue #667); reused by the org-identity,
- * event-quick-create, and feature-flag steps added for #28 so all of them
- * share one auth decision instead of five slightly-different copies.
+ * Allow signed-in users through the shared wizard gate only while no admin exists; after setup,
+ * require organizer-admin authorization. Reusing this decision across reads and writes prevents
+ * stale setup tabs from exposing or mutating protected state.
  */
 async function assertFirstRunOrAdmin(): Promise<void> {
   const { userId } = await auth();
@@ -183,9 +168,8 @@ async function assertFirstRunOrAdmin(): Promise<void> {
 }
 
 /**
- * Aggregate status for the first-run wizard's step machine (#28). Computed
- * fresh on every call — no caching — so two browser tabs / a slow first
- * session never see stale progress.
+ * Recompute wizard progress on every call so concurrent tabs and slow sessions cannot rely on stale
+ * setup state.
  */
 export interface FirstRunStatus {
   step: FirstRunStep;
@@ -440,14 +424,9 @@ export async function saveFirstRunFeatureFlags(
 }
 
 /**
- * First-run admin claim. Authorized when the caller is signed in and no admin
- * exists yet (first-run path — not requireAdmin, which needs an existing
- * admin). Blocks completion until the current EULA is accepted or already
- * recorded for EULA_VERSION.
- *
- * Atomicity (#506): the AdminClaim unique row is the compare-and-set. Only the
- * winner of that insert may write Clerk admin metadata. Concurrent losers
- * receive a clear error without ever becoming admin.
+ * Allow the first signed-in caller to claim admin only after accepting the current EULA or
+ * verifying its existing acceptance. The unique AdminClaim insert selects the sole caller allowed
+ * to update Clerk metadata, preventing concurrent claimants from both becoming admins.
  */
 export async function claimAdminRole(
   input: ClaimAdminRoleInput = {}
@@ -492,9 +471,8 @@ export async function claimAdminRole(
     };
   }
 
-  // Defense-in-depth for pre-#506 installs that already have a Clerk admin
-  // but no AdminClaim row. If we just inserted the marker, release it so a
-  // future legitimate re-claim path stays consistent after ops cleanup.
+  // Check for legacy Clerk admins even when no database claim marker exists. Release a newly acquired
+  // marker when another admin is found so later operator cleanup can support a legitimate reclaim.
   const otherClerkAdmin = await checkClerkAdminExists(userId);
   if (otherClerkAdmin) {
     if (slot.outcome === "claimed") {
