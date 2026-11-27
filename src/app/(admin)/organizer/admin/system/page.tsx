@@ -22,11 +22,8 @@ function displayValue(value: string | null | undefined, empty = "Not available")
 }
 
 /**
- * Read-only System / About surface for site admins (#1125).
- *
- * Shows what *this* install is currently running — short version/SHA,
- * environment, and git ref when Vercel supplies them. Upstream comparison
- * and the one-button Update action live on /organizer/admin/updates (#1096).
+ * Show this deployment's version, environment, and available git metadata as read-only information.
+ * Upstream comparison and updates live at /organizer/admin/updates.
  */
 export default async function AdminSystemPage() {
   await requireAuthorized("organizer:admin");
