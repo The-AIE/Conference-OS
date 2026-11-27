@@ -127,9 +127,12 @@ export function screenAgentOutput(text: string, agentName: string, supportEmail?
   return { text, leaked: false };
 }
 
-// Use the shared durable rate limiter for production support chat. Keep these synchronous in-memory
-// helpers for tests and in-process callers only, because serverless instances do not share their
-// counters.
+// ── Rate limiting ───────────────────────────────────────────
+// Public support chat now uses the shared durable limiter in
+// `@/lib/rate-limit` (preset aiSpend / RATE_LIMIT_MAX). These helpers remain
+// for unit tests and any in-process callers that cannot await the durable path.
+// On serverless the in-memory path is still per-instance — do not use it as the
+// production abuse boundary (#688).
 
 const hits = new Map<string, number[]>();
 
