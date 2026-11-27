@@ -1,0 +1,391 @@
+/**
+ * Copyright (c) 2026 Mark R. Hinkle
+ * SPDX-License-Identifier: AGPL-3.0-or-later
+ */
+
+import {
+  EXPORT_ALLOWLIST,
+  EXPORT_JUSTIFICATION,
+  SHARED_EXPORT_MODELS,
+  type AnchorName,
+  type CoverageModel,
+  type RedactOp,
+} from './inventory';
+
+export type { CoverageModel };
+
+type IdRef = ReadonlyArray<readonly [string, AnchorName, string?, string?]>;
+
+function model(
+  delegate: string, schemaModel: string, redact: Readonly<Record<string, RedactOp>>,
+  email?: readonly string[],
+  id?: IdRef,
+  extra?: {
+    emailList?: readonly string[];
+    phone?: readonly string[];
+    actor?: boolean;
+    config?: boolean;
+    ownershipJustification?: string;
+  },
+): CoverageModel {
+  const exportJustification = EXPORT_JUSTIFICATION[schemaModel];
+  return {
+    delegate,
+    model: schemaModel, ownership: extra?.config ? 'config' : 'owned',
+    ...(email ? { email } : {}),
+    ...(id ? { id } : {}),
+    ...(extra?.phone ? { phone: extra.phone } : {}),
+    ...(extra?.emailList ? { emailList: extra.emailList } : {}),
+    ...(extra?.actor ? { actor: true } : {}),
+    ...(extra?.actor || SHARED_EXPORT_MODELS.has(schemaModel)
+      ? { shared: true }
+      : {}),
+    ...(extra?.ownershipJustification
+      ? { ownershipJustification: extra.ownershipJustification }
+      : {}),
+    redact,
+    exportFields: EXPORT_ALLOWLIST[schemaModel] ?? [],
+    ...(exportJustification ? { exportJustification } : {}),
+  };
+}
+
+const person = {
+  firstName: 'name', lastName: 'name', email: 'alias', phone: 'null',
+} as const;
+
+export const COVERAGE_MODELS: readonly CoverageModel[] = [
+  model('event', 'Event', { supportEmail: 'alias' }, ['supportEmail'], undefined, { config: true }),
+  model(
+    'organization',
+    'Organization',
+    { contactEmail: 'alias' },
+    ['contactEmail'],
+    undefined,
+    { config: true },
+  ),
+  model(
+    'groupOrder',
+    'GroupOrder',
+    {
+      purchaserFirstName: 'name', purchaserLastName: 'name', purchaserEmail: 'alias', accessToken: 'token',
+    },
+    ['purchaserEmail'],
+  ),
+  model(
+    'affiliateOrganization',
+    'AffiliateOrganization',
+    { contactName: 'name', contactEmail: 'alias', notes: 'text' },
+    ['contactEmail'],
+  ),
+  model(
+    'speakerApplicant',
+    'SpeakerApplicant',
+    {
+      emailNorm: 'aliasRow', firstName: 'name', lastName: 'name', organization: 'null', jobTitle: 'null', linkedinUrl: 'null', clerkUserId: 'null', notes: 'text',
+    },
+    ['emailNorm'],
+    [['clerkUserId', 'clerk']],
+  ),
+  model('supportChat', 'SupportChat', { visitorEmail: 'alias', visitorName: 'name' }, ['visitorEmail']),
+  model('newsletterSubscriber', 'NewsletterSubscriber', { email: 'alias' }, ['email']),
+  model(
+    'broadcastRecipient',
+    'BroadcastRecipient',
+    { name: 'name', email: 'aliasRow', phone: 'null' },
+    ['email'],
+    undefined,
+    { phone: ['phone'] },
+  ),
+  model(
+    'volunteerSignup',
+    'VolunteerSignup',
+    { name: 'name', email: 'aliasRow', phone: 'null', clerkUserId: 'null', notes: 'text' },
+    ['email'],
+    [['clerkUserId', 'clerk']],
+    { phone: ['phone'] },
+  ),
+  model(
+    'sessionSignup',
+    'SessionSignup',
+    { name: 'name', email: 'aliasAny', clerkUserId: 'null' },
+    ['email'],
+    [['clerkUserId', 'clerk']],
+  ),
+  model(
+    'sponsorCompTicket',
+    'SponsorCompTicket',
+    { claimedByEmail: 'alias' },
+    ['claimedByEmail'],
+  ),
+  model(
+    'cfpReviewer',
+    'CfpReviewer',
+    {
+      email: 'aliasRow', name: 'name', clerkUserId: 'null', inviteTokenJti: 'null', inviteTokenExpiresAt: 'null', inviteTokenUsedAt: 'null',
+    },
+    ['email'],
+    [['clerkUserId', 'clerk']],
+  ),
+  model(
+    'vendor',
+    'Vendor',
+    {
+      contactName: 'name', contactEmail: 'aliasRow', contactPhone: 'null', notes: 'text',
+    },
+    ['contactEmail'],
+    undefined,
+    { phone: ['contactPhone'] },
+  ),
+  model('eulaAcceptance', 'EulaAcceptance', { acceptedByEmail: 'alias', ipAddress: 'null' }, [
+    'acceptedByEmail',
+  ]),
+  model(
+    'bugReport',
+    'BugReport',
+    {
+      reporterEmail: 'aliasRow', reporterName: 'name', reporterClerkId: 'null', description: 'text', title: 'text', pageUrl: 'null', screenshotUrl: 'null', pageContext: 'json',
+    },
+    ['reporterEmail'],
+    [['reporterClerkId', 'clerk']],
+  ),
+  model(
+    'attendeeConsent',
+    'AttendeeConsent',
+    {
+      attendeeEmail: 'aliasAny', clerkUserId: 'null', sourceIp: 'null',
+    },
+    ['attendeeEmail'],
+    [['clerkUserId', 'clerk']],
+  ),
+  model(
+    'commPreference',
+    'CommPreference',
+    { email: 'aliasRow', phone: 'null', clerkUserId: 'null' },
+    ['email'],
+    [['clerkUserId', 'clerk']],
+    { phone: ['phone'] },
+  ),
+  model('invitee', 'Invitee', { email: 'alias', name: 'name' }, ['email']),
+  model(
+    'crmContact',
+    'CrmContact',
+    {
+      ...person, email: 'aliasRow',
+      companyName: 'null', jobTitle: 'null', tags: 'empty', roleHints: 'empty',
+    },
+    ['email'],
+    undefined,
+    { phone: ['phone'] },
+  ),
+  model(
+    'crmContactEnrichment',
+    'CrmContactEnrichment',
+    {
+      companyName: 'null', jobTitle: 'null', linkedInUrl: 'null', companySize: 'null', industry: 'null', raw: 'json',
+    },
+    undefined,
+    [['contactId', 'contact']],
+    {
+      ownershipJustification: 'contactId is the subject\'s own CrmContact; the enrichment row is that person\'s provider profile and names no other person.',
+    },
+  ),
+  model(
+    'crmContactLink',
+    'CrmContactLink',
+    {},
+    undefined,
+    [['contactId', 'contact']],
+    {
+      ownershipJustification: 'contactId is the subject\'s own CrmContact; the link row is that person\'s role join and names no other person.',
+    },
+  ),
+  model(
+    'pushSubscription',
+    'PushSubscription',
+    { email: 'aliasRow', clerkUserId: 'null', userAgent: 'null', endpoint: 'token', p256dh: 'text', auth: 'text' },
+    ['email'],
+    [['clerkUserId', 'clerk']],
+  ),
+  model(
+    'eventMember', 'EventMember', { email: 'aliasRow', userId: 'null' },
+    ['email'], [['userId', 'clerk']],
+  ),
+  model(
+    'ceProgramRole', 'CeProgramRole', { email: 'aliasRow', name: 'name', clerkUserId: 'null' },
+    ['email'], [['clerkUserId', 'clerk']],
+  ),
+  model(
+    'supportCase',
+    'SupportCase',
+    {
+      fromEmail: 'alias', fromName: 'name', subject: 'text', csatComment: 'text',
+    },
+    ['fromEmail'],
+  ),
+  // Own email only. caseId would select every person on the subject's case (#421).
+  model(
+    'supportCaseParticipant',
+    'SupportCaseParticipant',
+    { email: 'alias', name: 'name' },
+    ['email'],
+  ),
+  model(
+    'mediaRegistration',
+    'MediaRegistration',
+    {
+      firstName: 'name', lastName: 'name', email: 'alias', outlet: 'text', roleTitle: 'text', portfolioUrl: 'null', coverageIntent: 'text', datesAttending: 'text', reviewNotes: 'text',
+      accessToken: 'token',
+    },
+    ['email'],
+  ),
+  model(
+    'mediaPartnerApplication',
+    'MediaPartnerApplication',
+    {
+      contactName: 'name', contactEmail: 'alias', description: 'text', reviewNotes: 'text',
+    },
+    ['contactEmail'],
+  ),
+  model(
+    'lead',
+    'Lead',
+    { firstName: 'name', lastName: 'name', email: 'alias', companyName: 'null', jobTitle: 'null' },
+    ['email'],
+  ),
+  model('orgPartnerContact', 'OrgPartnerContact', { name: 'name', email: 'alias' }, ['email']),
+  model(
+    'partnerOnboardingInvite',
+    'PartnerOnboardingInvite',
+    { email: 'aliasRow', clerkUserId: 'null' },
+    ['email'],
+    [['clerkUserId', 'clerk']],
+  ),
+  model(
+    'queueRoutingRule',
+    'QueueRoutingRule',
+    { matchValue: 'alias' },
+    ['matchValue'],
+    undefined,
+    { config: true },
+  ),
+  model(
+    'directoryProfile',
+    'DirectoryProfile',
+    {
+      bio: 'text', interests: 'empty', photoUrl: 'null', xHandle: 'null', linkedinUrl: 'null', websiteUrl: 'null', githubUrl: 'null',
+    },
+    undefined,
+    [['registrationId', 'registration']],
+    {
+      ownershipJustification: 'registrationId is the subject\'s own Registration; DirectoryProfile is that person\'s directory row.',
+    },
+  ),
+  model(
+    'directoryConnectToken',
+    'DirectoryConnectToken',
+    { token: 'token', active: 'off' },
+    undefined,
+    [['registrationId', 'registration']],
+    {
+      ownershipJustification: 'registrationId is the subject\'s own Registration; the connect token belongs to that person.',
+    },
+  ),
+  model(
+    'userProfile',
+    'UserProfile',
+    {
+      city: 'null', state: 'null', workplace: 'null', jobTitle: 'null', bio: 'text', xHandle: 'null', linkedinUrl: 'null', githubUrl: 'null', youtubeUrl: 'null', websiteUrl: 'null', avatarUrl: 'null',
+    },
+    undefined,
+    [['clerkUserId', 'clerk']],
+  ),
+  model(
+    'ceParticipantProfile',
+    'CeParticipantProfile',
+    {
+      profession: 'null', jurisdiction: 'null', licenseIdsJson: 'json',
+    },
+    undefined,
+    [['registrationId', 'registration']],
+    {
+      ownershipJustification: 'registrationId is the subject\'s own Registration; this profile is that person\'s CE record.',
+    },
+  ),
+  model(
+    'termsAcceptance',
+    'TermsAcceptance',
+    { ip: 'null', userAgent: 'null' },
+    undefined,
+    [['registrationId', 'registration']],
+    {
+      ownershipJustification: 'registrationId is the subject\'s own Registration; the acceptance is that person\'s terms record.',
+    },
+  ),
+  model(
+    'sessionReview',
+    'SessionReview',
+    { comment: 'text', attendeeName: 'name', clerkUserId: 'null' },
+    undefined,
+    [
+      ['registrationId', 'registration'],
+      ['clerkUserId', 'clerk'],
+    ],
+    {
+      ownershipJustification: 'registrationId is the subject\'s own Registration; the review is that person\'s session review.',
+    },
+  ),
+  model(
+    'eventReview',
+    'EventReview',
+    { comment: 'text', attendeeName: 'name', clerkUserId: 'null' },
+    undefined,
+    [
+      ['registrationId', 'registration'],
+      ['clerkUserId', 'clerk'],
+    ],
+    {
+      ownershipJustification: 'registrationId is the subject\'s own Registration; the review is that person\'s event review.',
+    },
+  ),
+  model(
+    'domainEvent',
+    'DomainEvent',
+    { payload: 'json', actorId: 'text' },
+    undefined,
+    undefined,
+    { actor: true },
+  ),
+  model(
+    'auditLog',
+    'AuditLog',
+    { diff: 'json', ip: 'null', actorId: 'text' },
+    undefined,
+    undefined,
+    // Actor only. actorId is an id, matched exactly. An entityId is not a selector (#421).
+    { actor: true },
+  ),
+];
+
+/**
+ * Rows removed from erase and export. A linked row is reached through another
+ * record or holds more than one person. Exemption reasons are in PII_EXEMPTIONS
+ * and must contain "linked/multi-person row — #421".
+ */
+export const REMOVED_LINKED_MODELS = [
+  'AttendeeMessage',
+  'Broadcast',
+  'CfpReviewRecusal',
+  'CfpScore',
+  'CfpSubmissionNote',
+  'CrmActivity',
+  'CrmContactCollision',
+  'CrmNote',
+  'CrmTask',
+  'PromoterReport',
+  'Referral',
+  'Sponsor',
+  'SupportCaseMessage',
+  'SupportCaseNote',
+  'SupportMessage',
+  'UnroutedInboundEmail',
+] as const;
