@@ -4,8 +4,8 @@
  */
 
 /**
- * Fixed capped campaign-landing anatomy (#979). Every section is optional;
- * the public renderer emits only populated sections — never placeholders.
+ * Define a fixed, bounded campaign-landing section set. Render only populated optional sections so
+ * empty data never produces placeholders.
  */
 
 export const CAMPAIGN_LANDING_SECTION_KEYS = [

@@ -120,11 +120,9 @@ async function requireOkIdentity(
 }
 
 /**
- * Subject-only page gate (#1964). A configured provider's
- * {@link IdentityProvider.getSubject} answer is enough: a live subject is
- * returned without a profile lookup, a clean null goes to sign-in, and a
- * thrown subject lookup is identity-unknown. Role and profile gates stay
- * on {@link requireOkIdentity}.
+ * Use the configured provider's subject lookup for pages that need no profile: return a live
+ * subject, send confirmed anonymous users to sign-in, and preserve lookup failures as unknown
+ * identity. Role and profile requirements belong in requireOkIdentity.
  */
 async function requireResolvedSubject(returnPath?: string): Promise<string> {
   if (!isIdentityProviderConfigured()) {
@@ -154,13 +152,9 @@ export async function requireAuth(returnPath?: string) {
 }
 
 /**
- * One full actor resolution for a page that needs the actor, not only
- * the subject (#1964). Confirmed anonymous goes to sign-in, unconfigured
- * to /setup-required, and a transient auth or profile failure to
- * /auth-retry. An `ok` resolution whose actor is missing or does not
- * match the subject fails closed to /unauthorized. Do not follow this
- * with {@link getCurrentUser}: a second resolve can turn that outage
- * into /unauthorized.
+ * Resolve the page actor once, distinguishing anonymous, unconfigured, transient failure, and
+ * mismatched actor/subject outcomes with their respective redirects. Do not follow this with
+ * getCurrentUser because a second lookup can misclassify an outage as unauthorized access.
  */
 export async function requirePageActor(
   returnPath?: string
@@ -190,21 +184,17 @@ export async function requireRole(role: UserRole, returnPath?: string) {
 }
 
 /**
- * @deprecated Use `requireSiteAdmin` from `@/lib/event-permission` for a
- * site-wide gate, or `requireEventPermission` when the call is about one
- * event (#348). Behavior is unchanged. This remains the implementation
- * those helpers call so existing `@/lib/auth` mocks keep controlling the
- * outcome. It is not a const alias of `requireSiteAdmin`: that binding
- * would recurse.
+ * @deprecated Use requireSiteAdmin for site-wide gates or requireEventPermission for event-scoped
+ * access. Keep this underlying requireRole implementation so existing auth mocks control the
+ * helpers without creating a recursive alias.
  */
 export async function requireAdmin() {
   return requireRole("admin");
 }
 
 /**
- * Onsite check-in staff gate (#5). Allows `checkin` role or admin.
- * Does NOT grant general organizer access — only the check-in surface
- * and check-in mutations should call this.
+ * Allow check-in staff and admins only for check-in pages and mutations. This gate does not confer
+ * general organizer access.
  */
 export async function requireCheckinOrAdmin(returnPath?: string) {
   const result = await requireOkIdentity(returnPath);
@@ -216,10 +206,8 @@ export async function requireCheckinOrAdmin(returnPath?: string) {
 }
 
 /**
- * Staff check-in home gate with Demo Mode preview (#1116).
- * Real checkin/admin users get full access; demo-session visitors may view
- * when at least one demoMode event exists (read-only index of demo events).
- * Never authorizes check-in mutations.
+ * Give real check-in staff and admins full home access, with read-only demo-event listings for
+ * verified demo visitors. This gate never authorizes check-in mutations.
  */
 export async function requireCheckinAdminOrDemoSession(
   returnPath = "/checkin"
@@ -259,9 +247,8 @@ export async function requireCheckinAdminOrDemoSession(
   if (!isIdentityProviderConfigured()) {
     redirect("/setup-required");
   }
-  // Identity-unknown is not a confirmed anonymous visitor — /sign-in can
-  // loop if a live session exists (#1964). Confirmed signed-in non-staff
-  // still go to /unauthorized (#1175).
+  // Send unknown identity to /auth-retry because redirecting a live but unresolved session to sign-in
+  // can loop. Confirmed signed-in users without staff access go to /unauthorized.
   if (identityResult?.status === "transient_error") {
     redirectToAuthRetry(returnPath);
   }
@@ -274,8 +261,8 @@ export async function requireCheckinAdminOrDemoSession(
 }
 
 /**
- * Sitewide organizer events list gate with Demo Mode preview (#1116).
- * Admins get the full catalog; demo-session visitors see only demoMode events.
+ * Give admins the full organizer event catalog and verified demo visitors only the read-only
+ * demo-event listing.
  */
 export async function requireAdminOrDemoSessionForOrganizerHome(): Promise<{
   mode: "admin" | "demo";
@@ -315,9 +302,8 @@ export async function requireAdminOrDemoSessionForOrganizerHome(): Promise<{
   if (!isIdentityProviderConfigured()) {
     redirect("/setup-required");
   }
-  // Identity-unknown is not a confirmed anonymous visitor — /sign-in can
-  // loop if a live session exists (#1964). Confirmed signed-in non-admin
-  // still go to /unauthorized (#1174).
+  // Send unknown identity to /auth-retry rather than risking a sign-in loop for a live session.
+  // Confirmed signed-in non-admins go to /unauthorized.
   if (identityResult?.status === "transient_error") {
     redirectToAuthRetry("/organizer/events");
   }
@@ -329,9 +315,8 @@ export async function requireAdminOrDemoSessionForOrganizerHome(): Promise<{
 }
 
 /**
- * Sponsor portal gate with Demo Mode preview (#1116).
- * Linked sponsors / admins keep full access; demo-session visitors may view
- * only EventSponsors whose event has demoMode === true (read-only).
+ * Allow linked sponsors and admins full portal access, with read-only preview for verified demo
+ * sessions only when the sponsor's event enables demoMode.
  */
 export async function requireAuthOrDemoEventSponsor(
   eventSponsorId: string,
@@ -429,52 +414,10 @@ export type ClerkAdminRoleResult =
 export type ClerkCurrentUserResult = IdentityResolution;
 
 /**
- * `auth()` (local JWT check) + a resilient fetch of the signed-in user's
- * full Clerk profile (#920).
- *
- * ## Why a naive retry doesn't work
- *
- * A first fix attempt (PR #944) retried by calling `currentUser()` a second
- * time on a thrown error. Cross-vendor review caught that this is
- * ineffective in production: `currentUser()` calls `fetch()` internally,
- * and Next.js's Request Memoization
- * (`next/dist/esm/server/lib/dedupe-fetch.js`) caches the **promise
- * itself**, keyed by exact request method + headers + mode + redirect +
- * credentials + referrer/referrerPolicy + integrity for a given URL
- * (confirmed by reading that file directly — it deliberately excludes only
- * the `cache` option from the key, so an explicit `no-store` fetch would
- * NOT bypass it either). A second call to `currentUser()` within the same
- * render reuses the exact same URL + headers as the first, so it replays
- * the FIRST call's cached rejection instead of issuing a fresh network
- * request — the retry never actually reaches Clerk again.
- *
- * Retrying via `clerkClient().users.getUser(userId)` would not help either:
- * reading `@clerk/nextjs`'s own `currentUser()` source
- * (`node_modules/@clerk/nextjs/dist/esm/app-router/server/currentUser.js`)
- * shows it literally calls `clerkClient().users.getUser(userId)` under the
- * hood — same endpoint (`GET /v1/users/{userId}`), same cache key, same
- * dedup collision.
- *
- * ## The actual fix
- *
- * The retry instead calls `clerkClient().users.getUserList({ userId: [id],
- * limit: 1 })` — a genuinely different Clerk Backend API endpoint
- * (`GET /v1/users?user_id[]=...`, a list-filtered-by-id call, vs.
- * `GET /v1/users/{userId}`, a get-by-id call). Next's dedup cache is keyed
- * per exact URL, so this is a real cache miss and a real fresh network
- * request reaches Clerk. Both attempts are wrapped in a short timeout so a
- * hung Clerk call can't blow the page-render budget — `Promise.race` bounds
- * *this function's own wait*, but the installed Clerk SDK exposes no
- * `AbortSignal` on either call, so a timed-out request is not cancelled and
- * may still resolve/reject in the background after we've moved on. That
- * background settlement is exactly what makes attempt 2 safe to call from
- * more than one gate in the same render (see {@link getEventMemberAccess}):
- * if attempt 1 already made real progress before timing out, or attempt 2
- * already completed once with a real answer, Next's memoization replays
- * that same settled promise for a second caller instead of opening a new
- * connection — so the fix doesn't multiply outstanding requests, but the
- * lack of cancellation is a known, accepted limitation of the current
- * `@clerk/backend` version, not silently ignored.
+ * Resolve identity through the shared provider so transient profile failures remain distinct from
+ * anonymous sessions. The Clerk provider retries through a filtered user-list endpoint to avoid
+ * replaying Next's memoized get-user rejection; bounded waits do not cancel SDK requests that lack
+ * AbortSignal support.
  */
 export async function resolveClerkCurrentUser(): Promise<ClerkCurrentUserResult> {
   return resolveCurrentIdentity();
@@ -495,12 +438,9 @@ export async function resolveClerkAdminRole(): Promise<ClerkAdminRoleResult> {
 }
 
 /**
- * Shared fail-closed redirect for the admin/demo/event-member gates below.
- * `transientError` distinguishes "Clerk's API genuinely could not be
- * reached after a real retry" (#920) from "we got a clean answer and it
- * wasn't admin" — the former sends the visitor to `/auth-retry` (a
- * "temporary hiccup, try again" page) instead of `/unauthorized`, so a
- * legitimate admin hitting a transient blip isn't told they lack access.
+ * Fail closed while distinguishing transient identity-provider failure from a confirmed lack of
+ * permission. Send outages to /auth-retry so a legitimate user is not told their access was
+ * revoked.
  */
 export async function redirectFailClosed(
   returnPath: string,
@@ -513,8 +453,8 @@ export async function redirectFailClosed(
   if (transientError) {
     redirectToAuthRetry(returnPath);
   }
-  // Re-resolve rather than treating getSubject()'s null as anonymous:
-  // null cannot distinguish a clean visitor from an outage (#1964).
+  // Resolve actor state again because a null subject alone cannot distinguish a confirmed anonymous
+  // visitor from an identity-provider outage.
   const result = await identity.resolveActor();
   if (result.status === "unconfigured") {
     redirect("/setup-required");
@@ -530,8 +470,8 @@ export async function redirectFailClosed(
 
 
 /**
- * Best-effort organizer return path for the demo-preview interstitial (#1068).
- * Prefers an explicit path, then request headers; falls back to the event root.
+ * Choose a safe demo return path from the explicit argument, then request headers, falling back to
+ * the event's organizer root.
  */
 async function resolveDemoPreviewReturnPath(
   eventSlug: string,
@@ -549,9 +489,8 @@ async function resolveDemoPreviewReturnPath(
 }
 
 /**
- * Cold visitor on a confirmed demoMode event: send them to the explicit
- * click-through interstitial instead of Clerk sign-in (#1068). Never grants
- * access here — the cookie is set only after the visitor clicks Continue.
+ * Send cold visitors to the explicit demo-preview interstitial for a confirmed demo event. Access
+ * is not granted here; the visitor must click Continue before the preview cookie is set.
  */
 export async function redirectToDemoPreviewInterstitial(
   eventSlug: string,
@@ -565,12 +504,9 @@ export async function redirectToDemoPreviewInterstitial(
 }
 
 /**
- * Event-scoped page gate for organizer views: real admins get full access;
- * non-admins may VIEW only when Event.demoMode is true AND an explicit
- * demo-preview session cookie is active (#387). Anonymous visitors without
- * that opt-in never see the organizer workspace. Fail-closed otherwise.
- * Does NOT authorize mutations — server actions and API routes must keep
- * requireAdmin / requireAdminApi.
+ * Allow admins full organizer-page access and other visitors read-only preview only with both
+ * Event.demoMode and an explicit preview cookie. This page gate does not authorize writes; actions
+ * and API routes retain their mutation guards.
  */
 export async function requireAdminOrDemoEvent(
   eventSlug: string
@@ -590,12 +526,9 @@ export async function requireAdminOrDemoEvent(
     transientError = result.status === "transient_error";
   }
 
-  // Demo path: DB must confirm demoMode AND the visitor must have opted
-  // into demo preview (UI-only session cookie). Never auto-grant on mere
-  // presence of demoMode — that exposed the organizer workspace to every
-  // anonymous visitor on the demo event (#387).
-  // Cold visitors on a confirmed demoMode event go to the public interstitial
-  // (#1068) instead of Clerk sign-in — still no access until click-through.
+  // Require both persisted demoMode and explicit cookie opt-in before exposing the organizer
+  // workspace. Send cold visitors to the public interstitial so merely visiting a demo event never
+  // grants preview access.
   let demoModeConfirmed = false;
   try {
     const { prisma } = await import("@/lib/db");
@@ -620,9 +553,8 @@ export async function requireAdminOrDemoEvent(
     return redirectToDemoPreviewInterstitial(eventSlug);
   }
 
-  // Fail closed — identical outcomes to requireAdmin on failure, except a
-  // transient identity-provider failure lands on /auth-retry instead of
-  // /unauthorized (#920).
+  // Fail closed with the normal admin outcomes, directing transient identity-provider failures to
+  // /auth-retry instead of /unauthorized.
   if (!isIdentityProviderConfigured()) {
     redirect("/setup-required");
   }
@@ -664,9 +596,8 @@ export async function requireAuthenticatedActorApi(): Promise<
 }
 
 /**
- * Thrown by {@link getCurrentSubject} when identity is unknown. Distinct
- * from a confirmed anonymous `null` so callers cannot collapse an outage
- * into unauthenticated state (#1964).
+ * Represent unknown identity with a distinct error so callers cannot collapse an outage into the
+ * null used for confirmed anonymous visitors.
  */
 export class IdentityUnknownError extends Error {
   constructor() {

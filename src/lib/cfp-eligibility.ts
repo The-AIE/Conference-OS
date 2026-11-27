@@ -6,14 +6,9 @@
 import { normalizeOptionalDate } from '@/lib/optional-date';
 
 /**
- * One eligibility rule for the speakers page, the public CFP page, and
- * the submit action (#2079). `now` is injected. Close and end are instant
- * comparisons (`now <= instant`); there is no calendar-day shift.
- *
- * A terminal status wins over the deadline so a cancelled or completed
- * event is not described as a call that simply closed. A missing status
- * or end date is eligible-neutral so older callers stay open when the
- * flag and the deadline say so.
+ * Share one CFP eligibility rule across public copy and submission, using injected time and exact
+ * close/end instants without calendar-day shifts. Terminal event status wins over deadlines, while
+ * absent status or end dates remain neutral for older callers.
  */
 export type CfpEligibilityReason =
   | 'open'

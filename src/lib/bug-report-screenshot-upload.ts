@@ -4,14 +4,9 @@
  */
 
 /**
- * Pure helpers for in-widget bug-report screenshot uploads (#1191).
- *
- * Security notes (mirrors #1099 event-image and #972 task-attachment discipline):
- * - Exact MIME allowlist only (no `image/*`, no SVG — XSS vector).
- * - Size cap enforced before presign and again in onUploadComplete.
- * - URL provenance is checked with {@link isAllowedUploadThingUrl}.
- * - Content types are a subset of the shared attachment allowlist so we never
- *   accept a type that {@link isAllowedAttachmentContentType} rejects.
+ * Validate screenshots with an exact non-SVG MIME allowlist compatible with shared attachment
+ * rules, enforcing size limits before presign and after upload. Verify hosted URL provenance with
+ * isAllowedUploadThingUrl.
  */
 
 import {
