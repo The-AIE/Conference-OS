@@ -4,7 +4,7 @@
  */
 
 /**
- * #2283: MCP read and replace-all write for the site-wide footer.
+ *  MCP read and replace-all write for the site-wide footer.
  *
  * Authorization is the handler's first step, before the payload is parsed
  * and before any database read. The router also sets `noEventTarget` on a
@@ -13,7 +13,7 @@
  * check both refuse it.
  *
  * The write calls `commitSiteFooterReplacement`, the same function the
- * cookie server action calls after `requireAdmin()`.
+ * cookie server action calls after `requireAdmin`.
  */
 
 import type { Prisma } from "@prisma/client";

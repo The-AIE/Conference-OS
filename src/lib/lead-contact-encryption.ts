@@ -5,7 +5,7 @@
 import "server-only";
 
 /**
- * Server-only seal/open for Lead contact PII (#1120).
+ * Server-only seal/open for Lead contact PII.
  * Same AES-256-GCM wire format as EventSponsor.contractUrl
  * (`field-encryption` / #95).
  *

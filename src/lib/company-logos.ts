@@ -12,7 +12,7 @@
  * is dead — every logo.clearbit.com request in the marquee 404s/errors,
  * confirmed via a live browser check (58 of 64 marquee logo images
  * broken; only the 3 sponsor-provided Wikimedia-hosted logos load).
- * getCompanyLogoUrl() below is therefore disabled (always returns null)
+ * getCompanyLogoUrl below is therefore disabled (always returns null)
  * so the marquee falls back to its plain-text treatment instead of
  * flashing broken image icons. The domain map is kept in case a
  * different logo provider (or self-hosted logo assets) replaces this —

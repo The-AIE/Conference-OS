@@ -4,7 +4,7 @@
  */
 
 /**
- * Beehiiv tags applied when a new CFP submission is created (#2309).
+ * Beehiiv tags applied when a new CFP submission is created.
  *
  * One definition of a valid tag list, shared by the subscribe path and by
  * `KNOWN_FOREIGN_CONFIG_KEYS` so a later save of signup routing or field

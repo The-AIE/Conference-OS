@@ -4,7 +4,7 @@
  */
 
 /**
- * Production Hub plan-of-record helpers (#1363).
+ * Production Hub plan-of-record helpers.
  *
  * Pure: of-record uniqueness, task supersession, section payload shape.
  * No Prisma / zod.

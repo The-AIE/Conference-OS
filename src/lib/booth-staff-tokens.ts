@@ -4,7 +4,7 @@
  */
 
 /**
- * Pure helpers for #1249 F-39 booth staff lead-capture tokens.
+ * Pure helpers for  F-39 booth staff lead-capture tokens.
  *
  * Storage is one-way SHA-256 of the raw base64url secret — never sealField /
  * FIELD_AAD.BOOTH_STAFF_TOKEN reversible encryption. A leaked

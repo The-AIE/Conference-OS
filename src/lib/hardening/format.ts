@@ -4,7 +4,7 @@
  */
 
 /**
- * Human and agent-readable hardening report formatters (issue #667).
+ * Human and agent-readable hardening report formatters.
  * Never embelishes with secret values — reports only use check messages.
  */
 

@@ -62,7 +62,7 @@ export type EventTypeMeta = {
   /**
    * Short description of what this type is for (catalog / API consumers).
    * On-screen form help uses FieldHelp (`event-settings.eventType`) instead
-   * of always-on copy under the picker (#723).
+   * of always-on copy under the picker.
    */
   helpText: string;
   /** Public/organizer badge color classes (dark UI). */

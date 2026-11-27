@@ -188,7 +188,7 @@ async function resolveClerkMcpPrincipal(
     });
 
     if (!requestState.isSignedIn) {
-      // Fall back to auth() for same-origin cookie sessions if authenticateRequest
+      // Fall back to auth for same-origin cookie sessions if authenticateRequest
       // did not accept the request (edge cases / older tokens).
       return resolveClerkViaAuthHelper();
     }

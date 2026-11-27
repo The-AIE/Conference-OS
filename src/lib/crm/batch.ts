@@ -141,7 +141,7 @@ export function planThrottledBatches(
 
 /**
  * Stateful request-pacing helper for bulk export loops.
- * Call `waitTurn()` before each outbound HTTP request; first call is free.
+ * Call `waitTurn` before each outbound HTTP request; first call is free.
  *
  * Injectable `now` / `sleep` keep unit tests deterministic.
  */

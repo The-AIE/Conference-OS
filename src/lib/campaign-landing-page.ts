@@ -4,7 +4,7 @@
  */
 
 /**
- * Fixed capped campaign-landing anatomy (#979). Every section is optional;
+ * Fixed capped campaign-landing anatomy. Every section is optional;
  * the public renderer emits only populated sections — never placeholders.
  */
 

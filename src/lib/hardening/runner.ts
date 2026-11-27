@@ -4,7 +4,7 @@
  */
 
 /**
- * Hardening pass runner (issue #667).
+ * Hardening pass runner.
  *
  * Evaluates the declarative registry, optionally applies self-owned fixes,
  * and produces a graded report. Never logs secret values.

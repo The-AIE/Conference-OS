@@ -13,7 +13,7 @@ import {
 } from "../../event-page-config-write";
 import { audit, reqStr } from "../_shared";
 
-// ─── EventPageConfig (#1956) ─────────────────────────────
+// ─── EventPageConfig  ─────────────────────────────
 
 const EVENT_PAGE_CONFIG_FIELDS = [
   "heroHeadline",

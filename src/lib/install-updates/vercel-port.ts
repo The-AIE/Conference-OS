@@ -76,7 +76,7 @@ export function createVercelPort(
         return {
           uid: d.uid ?? null,
           state: vercelStateFromRaw(d.readyState ?? d.state),
-          url: d.url ? `https://${d.url}` : null,
+          url: d.url ? `https://${d.url}`: null,
           createdAt: typeof created === "number" ? new Date(created).toISOString() : null,
           sha: d.meta?.githubCommitSha ?? d.gitSource?.sha ?? null,
         };

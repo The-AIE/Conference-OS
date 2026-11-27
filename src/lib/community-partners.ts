@@ -181,7 +181,7 @@ export async function listPublicCommunityPartners(eventId: string): Promise<
     where: {
       eventId,
       tierId: { in: cpTierIds },
-      // #735: public partners page hides unpaid PROSPECT deals.
+      //  public partners page hides unpaid PROSPECT deals.
       ...publicEventSponsorWhere(),
     },
     include: { sponsor: true },
@@ -197,7 +197,7 @@ export async function listPublicCommunityPartners(eventId: string): Promise<
 }
 
 /**
- * Every partner kind for an event, grouped (#836).
+ * Every partner kind for an event, grouped.
  *
  * One tier query and one sponsor query regardless of how many kinds are
  * registered — the previous shape (a function per kind) would have meant a
@@ -234,7 +234,7 @@ export async function listPublicPartnersByKind(eventId: string): Promise<
     where: {
       eventId,
       tierId: { in: [...kindByTierId.keys()] },
-      // #735: public partners page hides unpaid PROSPECT deals.
+      //  public partners page hides unpaid PROSPECT deals.
       ...publicEventSponsorWhere(),
     },
     include: { sponsor: true },

@@ -51,8 +51,8 @@ async function resolveMappedCustomFields(
     return undefined;
   }
 
-  // `active: true` matches the admin editor's own catalog exactly (#80
-  // code review) — without this filter, deactivating a question hides its
+  // `active: true` matches the admin editor's own catalog exactly. Without
+  // this filter, deactivating a question hides its
   // mapping row from the organizer's editor (parseStoredFieldMappings
   // there drops it) while this runtime path kept treating the stored rule
   // as valid and continued syncing its old answers, an invisible-to-the-
@@ -61,7 +61,7 @@ async function resolveMappedCustomFields(
     where: { eventId: registration.eventId, active: true },
     select: { id: true, label: true },
   });
-  // Permanently disabled (issue #989) — see
+  // Permanently disabled  — see
   // CUSTOM_QUESTION_MAPPING_ENABLED's doc comment in field-mapping.ts.
   const catalog = buildSourceFieldCatalog(
     CUSTOM_QUESTION_MAPPING_ENABLED ? questions : [],
@@ -148,7 +148,7 @@ export async function syncRegistration(
     }
 
     // bulkSyncEvent pre-resolves once for the event and threads the binding
-    // in so an N-registration bulk sync does not re-resolve N times (#1253).
+    // in so an N-registration bulk sync does not re-resolve N times.
     const espBinding =
       preResolvedBinding ??
       (await resolveEspBinding({
@@ -164,7 +164,7 @@ export async function syncRegistration(
       espProvider: espBinding.espProvider,
     };
 
-    // Site-wide ESP binding (#658); event columns are dual-read fallback only.
+    // Site-wide ESP binding; event columns are dual-read fallback only.
     if (
       !espBinding.espEnabled ||
       !espBinding.espProvider ||
@@ -353,7 +353,7 @@ export async function syncRegistration(
 
 export async function bulkSyncEvent(eventSlug: string): Promise<BulkSyncResult> {
   try {
-    // Get event and resolve site-wide ESP configuration (#658)
+    // Get event and resolve site-wide ESP configuration
     const event = await prisma.event.findUnique({
       where: { slug: eventSlug },
       select: {
@@ -418,7 +418,7 @@ export async function bulkSyncEvent(eventSlug: string): Promise<BulkSyncResult> 
       errors: [],
     };
 
-    // Sync each registration (reuse the binding resolved above — #1253)
+    // Sync each registration (reuse the binding resolved above — )
     for (const registration of registrations) {
       const syncResult = await syncRegistration(registration.id, espBinding);
       if (syncResult.success) {

@@ -21,7 +21,7 @@ export function isIdentityProviderConfigured(): boolean {
 
 /**
  * Ids of the accounts on which this exact address is verified, through the
- * current provider so unit tests can override it (#2001 PR 2). Throws on
+ * current provider so unit tests can override it. Throws on
  * provider errors; callers fail closed.
  */
 export function findUserIdsWithVerifiedEmail(email: string): Promise<string[]> {
@@ -42,7 +42,7 @@ export function isIdentityProviderOverrideAllowed(
 /**
  * Unit-test seam for plain actors. It is intentionally impossible to enable
  * in development previews or production: browser/E2E persona testing uses the
- * signed, admin-bound Test Mode from issue #742 instead.
+ * signed, admin-bound Test Mode from  instead.
  */
 export function setIdentityProviderForTests(
   provider: IdentityProvider | null

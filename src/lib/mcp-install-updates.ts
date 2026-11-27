@@ -4,7 +4,7 @@
  */
 
 /**
- * MCP parity for the admin Updates panel (#1096).
+ * MCP parity for the admin Updates panel.
  *
  *   install_status   — read-only; safe to call by mistake (no pin write).
  *   promote_install  — the same gates as the UI Update button (this

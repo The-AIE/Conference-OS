@@ -4,7 +4,7 @@
  */
 
 /**
- * #2278: set exactly one event image URL.
+ *  set exactly one event image URL.
  *
  * This is deliberately NOT `writeEventPageConfig` /
  * `writeEventPageSectionsAtomically`. That writer deletes and recreates

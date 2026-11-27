@@ -480,7 +480,7 @@ export const EXPIRED_SITE_ACCESS_LIST_WARNING =
   "Use Rescan accounts to check again.";
 
 /**
- * The last freshness check, run at render time (#2015 review, round 3).
+ * The last freshness check, run at render time.
  *
  * The snapshot decides freshness when it is read, but the loader and the page
  * still await other reads after that. So, after the last await, a `complete`

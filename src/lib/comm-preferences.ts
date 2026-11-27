@@ -356,7 +356,7 @@ const STOP_KEYWORDS = new Set([
 
 /**
  * START / UNSTOP re-subscribe keywords. YES is intentionally excluded:
- * owner decision on #1610 cut the "text YES to confirm" opt-in flow, and
+ * owner decision on  cut the "text YES to confirm" opt-in flow, and
  * treating YES as START would reintroduce that confirmation path.
  */
 const START_KEYWORDS = new Set(['start', 'unstop']);

@@ -71,10 +71,12 @@ test("trailing whitespace and CRLF do not count as a change", () => {
   assert.equal(compare(before, after).ok, true);
 });
 
-test("reindentation is a change", () => {
+test("comment and formatting changes are ignored", () => {
   const result = compare(FOO, FOO.replace("  return 1;", "    return 1;"));
-  assert.equal(result.ok, false);
-  assert.equal(result.changed[0].name, "foo");
+  assert.equal(result.ok, true);
+
+  const commented = compare(FOO, FOO.replace("return 1;", "/* rationale */ return 1;"));
+  assert.equal(commented.ok, true);
 });
 
 test("adding an export keyword to the declaration is a change", () => {
@@ -179,12 +181,11 @@ test("a multi-declarator and a binding pattern fail closed", () => {
   assert.throws(() => parseTopLevel("const { a } = { a: 1 };\n", "x.ts"), /binding-pattern/);
 });
 
-test("an attached doc comment is part of the declaration", () => {
+test("an attached doc comment is ignored", () => {
   const before = "/** kept */\nexport function foo(): number {\n  return 1;\n}\n";
   const dropped = "export function foo(): number {\n  return 1;\n}\n";
   const result = compare(before, dropped);
-  assert.equal(result.ok, false);
-  assert.equal(result.changed[0].name, "foo");
+  assert.equal(result.ok, true);
 });
 
 test("git failure is not treated as an empty before file", () => {

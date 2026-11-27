@@ -17,9 +17,9 @@
  * POST or Server Action invocation directly; the guard at the top of each
  * mutation handler rejects it before any DB write occurs.
  *
- * Admin Server Actions gated by `requireAdmin()` do NOT need this guard because
+ * Admin Server Actions gated by `requireAdmin` do NOT need this guard because
  * an unauthenticated demo visitor cannot obtain a Clerk admin session. API routes
- * gated by `validateApiKey()` (Bearer token) are similarly protected — demo
+ * gated by `validateApiKey` (Bearer token) are similarly protected — demo
  * visitors have no API key. The guard is wired into the public-facing mutation
  * surface: public Server Actions and unauthenticated API routes.
  *

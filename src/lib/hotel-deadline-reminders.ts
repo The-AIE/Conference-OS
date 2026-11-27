@@ -151,9 +151,8 @@ export function buildHotelDeadlineReminderBodies(input: {
     input.baseUrl?.replace(/\/$/, '') ||
     process.env.NEXT_PUBLIC_APP_URL?.replace(/\/$/, '') ||
     '';
-  // #9 round 2 review, blocking finding 1: this PR adds the Travel content
-  // as a section on the existing event landing page (per the "extend the
-  // section pattern" scope decision), not a standalone `/travel` route —
+  // Travel is a section on the existing event landing page, not a standalone
+  // `/travel` route —
   // linking to a route that doesn't exist 404'd on every email. Deep-link
   // to the section's heading id on the real page instead.
   const travelUrl = base

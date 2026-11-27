@@ -4,7 +4,7 @@
  */
 
 /**
- * Event-scoped membership helpers (#446).
+ * Event-scoped membership helpers.
  *
  * Resolves ACTIVE EventMember rows and applies the event-member permission
  * matrix from {@link authorizeEventMember}. Fail-closed when Clerk is
@@ -108,7 +108,7 @@ export async function getEventMemberAccess(
   let verifiedEmail: string | undefined;
 
   try {
-    // Dedup-safe (#920): a raw `currentUser()` call here would share Next's
+    // Dedup-safe: a raw `currentUser` call here would share Next's
     // per-request fetch memoization with the workspace's earlier admin check.
     // The provider adapter owns the same alternate-endpoint retry, so this
     // second provider-neutral resolution cannot silently deny a legitimate
@@ -237,7 +237,7 @@ export async function requireEventMemberAction(
  * Everything else redirects to the public reviewer portal.
  */
 export function isReviewerAllowedOrganizerPath(pathname: string): boolean {
-  // Match .../cfp and .../cfp/... (review queue, management is admin-only
+  // Match.../cfp and.../cfp/... (review queue, management is admin-only
   // via server actions; page shell may still render CFP nav).
   return /\/organizer\/events\/[^/]+\/cfp(?:\/|$)/.test(pathname);
 }
@@ -263,7 +263,7 @@ export async function requireEventWorkspaceAccess(
 
   if (isIdentityProviderConfigured()) {
     // Resolves via a dedup-safe retry on a transient Clerk API failure
-    // (#920) inside the configured identity adapter. A transient result is
+    //  inside the configured identity adapter. A transient result is
     // tracked so the fail-closed redirect can show a retry state.
     const result = await resolveCurrentIdentity();
     if (
@@ -332,7 +332,7 @@ export async function requireEventWorkspaceAccess(
   }
 
   // Demo path (same rules as requireAdminOrDemoEvent).
-  // Cold visitors without the opt-in cookie go to the interstitial (#1068),
+  // Cold visitors without the opt-in cookie go to the interstitial,
   // never auto-granted on demoMode alone (#387).
   if (event?.demoMode === true) {
     let sessionActive = false;
@@ -361,7 +361,7 @@ export async function requireEventWorkspaceAccess(
   // through requireAdminOrDemoEvent(eventSlug) — that would silently redo
   // BOTH the Clerk admin resolution (another 2-attempt round trip) and the
   // event/demo-mode lookup already performed above, which risked pushing a
-  // real transient-failure case well past the ~1-2s render budget (#920).
+  // real transient-failure case well past the ~1-2s render budget.
   if (!isIdentityProviderConfigured()) {
     redirect("/setup-required");
   }
@@ -378,7 +378,7 @@ export async function requireEventWorkspaceAccess(
 /**
  * Page gate for event-scoped surfaces that must admit an ACTIVE EventMember
  * in addition to the site-global admin|demo modes `requireAdminOrDemoEvent`
- * allows (cross-vendor review, #972 round 2: the Production Hub project
+ * allows (the Production Hub project
  * pages called the admin|demo-only gate even though their own server actions
  * already use event-scoped `tasks:view` / `tasks:manage` — an OWNER/ADMIN
  * EventMember who passes the event-workspace layout could never reach the
@@ -392,7 +392,7 @@ export async function requireEventWorkspaceAccess(
  * - Opted-in demo-preview session on a `demoMode` event → `{mode:"demo",
  *   readOnly:true}` (unchanged).
  * - Otherwise fail-closed to the same targets as `requireAdminOrDemoEvent`
- *   (/setup-required, /auth-retry, or /unauthorized).
+ *   (setup-required, /auth-retry, or /unauthorized).
  */
 export async function requireEventScopedPageAccess(
   eventSlug: string,
@@ -427,7 +427,7 @@ export async function requireEventScopedPageAccess(
   // Demo path: same rule as requireAdminOrDemoEvent — DB must confirm
   // demoMode AND the visitor must have an explicit demo-preview session
   // cookie opt-in (#387). Never auto-grant on mere presence of demoMode.
-  // Cold visitors go to the interstitial (#1068), not Clerk sign-in.
+  // Cold visitors go to the interstitial, not Clerk sign-in.
   let demoModeConfirmed = false;
   try {
     const event = await prisma.event.findUnique({
@@ -460,7 +460,7 @@ export async function requireEventScopedPageAccess(
 /**
  * Server-Action-safe counterpart to `requireEventScopedPageAccess`'s demo
  * branch, for read-only Server Actions that back a page already gated by
- * that function (#972 round 9/10 review: `task-collab-actions.ts`'s
+ * that function ( `task-collab-actions.ts`'s
  * `listTaskCollabAction` unconditionally required a real `tasks:view`
  * EventMember, so a demo-preview visitor whose PAGE rendered fine — because
  * the page's own `requireEventScopedPageAccess` grants `{mode:"demo",
@@ -470,7 +470,7 @@ export async function requireEventScopedPageAccess(
  * Same authoritative signal as the page gate: the DB `demoMode` column
  * (never a client-supplied value) AND an explicit demo-preview session
  * cookie opt-in (#387) — never auto-granted on `demoMode` alone. Actions
- * cannot `redirect()`, so this returns a boolean instead of the page gate's
+ * cannot `redirect`, so this returns a boolean instead of the page gate's
  * redirect-or-object contract; callers that get `true` back must still
  * treat the caller as read-only (no clerkUserId, no mutation authority) —
  * this function grants VIEW access only, never `tasks:manage`.
@@ -573,7 +573,7 @@ export async function getCurrentUserForEventMember(): Promise<{
   return getCurrentUser();
 }
 
-// ─── General team management (#970 Production Hub team page) ─────────────
+// ─── General team management ( Production Hub team page) ─────────────
 //
 // Distinct from the two REVIEWER-only helpers above (which back the CFP
 // reviewer-invite flow and deliberately never touch role for OWNER/ADMIN
@@ -604,7 +604,7 @@ export async function listEventMembers(
  * reactivated a removed one, or changed the role — `false` for a genuine
  * no-op (already-ACTIVE row, same role, no new `userId`). Callers use this
  * to avoid logging an "added" activity event for a request that changed
- * nothing (cross-vendor review finding: a duplicate/repeat add otherwise
+ * nothing (a duplicate/repeat add otherwise
  * recorded a false activity entry every time).
  */
 export async function upsertEventMember(params: {

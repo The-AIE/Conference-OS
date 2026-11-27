@@ -4,7 +4,7 @@
  */
 
 /**
- * MCP OAuth authorization-server surface (#1190).
+ * MCP OAuth authorization-server surface.
  *
  * Discovery (RFC 8414 / 9728) + dynamic client registration (RFC 7591) +
  * authorization-code + PKCE so MCP clients can one-click connect.

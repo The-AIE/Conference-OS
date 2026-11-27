@@ -32,7 +32,7 @@ export const MAX_INPUT_CHARS = AI_INPUT_MAX_CHARS;
 export const MAX_MESSAGES_PER_SESSION = 40;
 export const MAX_HISTORY_MESSAGES = 24; // how much prior turn context we replay to the model
 export const RATE_LIMIT_MAX = 15; // messages per IP...
-export const RATE_LIMIT_WINDOW_MS = 60_000; // ...per this window
+export const RATE_LIMIT_WINDOW_MS = 60_000; //...per this window
 
 // A canary string embedded in the system prompt. If it ever shows up in model
 // output, the system prompt has leaked and we redact the whole response.
@@ -132,7 +132,7 @@ export function screenAgentOutput(text: string, agentName: string, supportEmail?
 // `@/lib/rate-limit` (preset aiSpend / RATE_LIMIT_MAX). These helpers remain
 // for unit tests and any in-process callers that cannot await the durable path.
 // On serverless the in-memory path is still per-instance — do not use it as the
-// production abuse boundary (#688).
+// production abuse boundary.
 
 const hits = new Map<string, number[]>();
 

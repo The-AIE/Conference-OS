@@ -783,7 +783,7 @@ const REGISTRY: ToolDescriptor[] = [
     ),
   },
 
-  // ── Site-wide footer (#2283) — cos_admin only ──
+  // ── Site-wide footer  — cos_admin only ──
   ...MCP_SITE_FOOTER_TOOLS.map((t) => ({
     tier: t.tier,
     write: t.write,
@@ -815,7 +815,7 @@ const REGISTRY: ToolDescriptor[] = [
     ),
   })),
 
-  // ── CRM (#880) — thin wrappers over src/lib/crm/local.ts ──
+  // ── CRM  — thin wrappers over src/lib/crm/local.ts ──
   ...MCP_CRM_TOOLS.map((t) => ({
     tier: t.tier,
     write: t.write,
@@ -830,7 +830,7 @@ const REGISTRY: ToolDescriptor[] = [
     ),
   })),
 
-  // ── Legal / policies (#2084) — event policies + org-wide legal docs ──
+  // ── Legal / policies  — event policies + org-wide legal docs ──
   ...MCP_POLICY_TOOLS.map((t) => ({
     tier: t.tier,
     write: t.write,
@@ -848,7 +848,7 @@ const REGISTRY: ToolDescriptor[] = [
     ),
   })),
 
-  // ── Expenses / budget (#1188) — agents populate event P&L ──
+  // ── Expenses / budget  — agents populate event P&L ──
   ...MCP_EXPENSE_TOOLS.map((t) => ({
     tier: t.tier,
     write: t.write,
@@ -865,7 +865,7 @@ const REGISTRY: ToolDescriptor[] = [
     ),
   })),
 
-  // ── Karma catalog (#1066) — agent-fulfillable community actions ──
+  // ── Karma catalog  — agent-fulfillable community actions ──
   ...MCP_KARMA_TOOLS.map((t) => ({
     tier: t.tier,
     write: t.write,
@@ -880,7 +880,7 @@ const REGISTRY: ToolDescriptor[] = [
     ),
   })),
 
-  // ── Tenant design contract (#1152) — read-only resolved identity ──
+  // ── Tenant design contract  — read-only resolved identity ──
   ...MCP_DESIGN_TOOLS.map((t) => ({
     tier: t.tier,
     write: t.write,
@@ -895,7 +895,7 @@ const REGISTRY: ToolDescriptor[] = [
     ),
   })),
 
-  // ── Pinned-install updates (#1096) — status + promote, cos_admin only ──
+  // ── Pinned-install updates  — status + promote, cos_admin only ──
   ...MCP_INSTALL_TOOLS.map((t) => ({
     tier: t.tier,
     write: t.write,

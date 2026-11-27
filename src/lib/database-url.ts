@@ -6,11 +6,11 @@
 /**
  * DATABASE_URL safety helpers.
  *
- * 1. TLS enforcement (issue #503) — remote hosts must use sslmode=require
+ * 1. TLS enforcement  — remote hosts must use sslmode=require
  *    (or stricter). Localhost / loopback may omit TLS for local dev.
  *    Escape hatch: `ALLOW_INSECURE_DATABASE_URL=1`.
  *
- * 2. Canonical source + Production isolation (issue #229 / #1470) — the
+ * 2. Canonical source + Production isolation (issue #229) — the
  *    app reads only unprefixed `DATABASE_URL`. Legacy Marketplace aliases
  *    (`conferenceos_*`, unprefixed `POSTGRES_URL` / `POSTGRES_PRISMA_URL`)
  *    are never consulted. Non-Production Vercel environments must not
@@ -63,7 +63,7 @@ const LEGACY_DATABASE_URL_ENV_KEYS = [
 /**
  * Neon `options=endpoint=<id>` / `options=project=<id>` selectors. The
  * pooler authority host can disagree with the compute this actually
- * routes to (#1470). `project=` is extracted defensively: adding a
+ * routes to. `project=` is extracted defensively: adding a
  * candidate can only make the guard refuse more.
  */
 function extractNeonEndpointSelectors(options: unknown): string[] {
@@ -96,7 +96,7 @@ export type DatabaseConnectionTargets = {
  * packages/pg-connection-string/index.js:40-56.
  *
  * Returns null for missing or non-URL strings (historical contract:
- * Prisma surfaces those). `new URL()` failure is NOT authoritative —
+ * Prisma surfaces those). `new URL` failure is NOT authoritative —
  * WHATWG rejects `postgresql://user:pass@/db?host=…` (userinfo + empty
  * host) while `pg-connection-string` accepts it and the driver
  * connects. A URL the driver parser rejects is a parseError so the
@@ -213,9 +213,8 @@ export type ProductionHostGuardOptions = {
    * fingerprints, authority/driver disagreement, and parse errors.
    * Unrecognised-but-non-production hosts are allowed there because
    * Neon preview branches mint ephemeral `ep-…` endpoints that cannot
-   * appear in a static allowlist. This is NOT a gate weakening versus
-   * pre-#1478: every production fingerprint, disagreement, and parse
-   * error is still refused. See #1470 / PR #1478 round 2.
+   * appear in a static allowlist. This does not weaken the gate: every
+   * production fingerprint, disagreement, and parse error is still refused.
    */
   requireProvenSafe?: boolean;
 };
@@ -245,8 +244,8 @@ function normalizeProductionHostGuardOptions(
  * Absent DATABASE_URL (unset / empty) returns false so callers
  * with no database configured stay unblocked. Whitespace-only
  * values are present-but-unparseable and return true (fail closed,
- * #1492). Other present-but-unparseable values return true
- * (fail closed, #1484).
+ * ). Other present-but-unparseable values return true
+ * (fail closed).
  */
 export function isProductionDatabaseHost(
   databaseUrl: string | undefined,
@@ -260,8 +259,8 @@ export function isProductionDatabaseHost(
   if (!targets) {
     // Parser returns null for both "no URL" and "garbage text".
     // Only truly absent (unset / empty) is safe to treat as
-    // not-production (#1484). Whitespace-only is present-but-
-    // unparseable and fails closed (#1492).
+    // not-production. Whitespace-only is present-but-
+    // unparseable and fails closed.
     return Boolean(databaseUrl);
   }
   if (targets.parseError) return true;
@@ -515,8 +514,8 @@ export function validateNonProductionDatabaseIsolation(
       // Preview/build isolation, not destructive tooling. Unknown
       // non-production hosts (ephemeral Neon preview-branch endpoints)
       // must not red-light the deploy. Production fingerprints,
-      // disagreement, and parse errors still refuse. Not a gate
-      // weakening versus pre-#1478 — see isProductionDatabaseHost.
+      // disagreement, and parse errors still refuse. This does not weaken
+      // isProductionDatabaseHost.
       requireProvenSafe: false,
     })
   ) {
@@ -586,12 +585,12 @@ function assertCanonicalDatabaseUrlSource(
 }
 
 /**
- * Combined startup guards for the app runtime (#503 + #229):
+ * Combined startup guards for the app runtime:
  * canonical source, TLS, and non-Production host isolation.
  *
  * Graded report form (no throw): `src/lib/hardening` check ids
- * `database-url-canonical`, `database-url-tls`, `database-env-isolation`
- * (issue #667). Keep validators above as the single definition.
+ * `database-url-canonical`, `database-url-tls`, `database-env-isolation`.
+ * Keep the validators above as the single definition.
  */
 export function assertDatabaseUrlSafety(
   env: NodeJS.ProcessEnv | Record<string, string | undefined> = process.env,

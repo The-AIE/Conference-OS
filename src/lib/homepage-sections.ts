@@ -4,7 +4,7 @@
  */
 
 /*
- * homepage-sections (#1823): resolves WHICH blocks the public homepage renders
+ * homepage-sections: resolves WHICH blocks the public homepage renders
  * and in WHAT ORDER, from data instead of from source.
  *
  * `src/app/(public)/page.tsx` fixed both in its JSX. Every new marketing block

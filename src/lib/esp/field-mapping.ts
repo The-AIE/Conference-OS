@@ -38,7 +38,7 @@
  *   provider layer (email/first/last name) or never sent at all — that
  *   part IS structurally enforced (STATIC_SOURCE_FIELDS is a closed list;
  *   there is no code path to map an arbitrary Registration column).
- *   DECIDED (Mark, 2026-08-03 — see issue #989): a custom registration
+ *   DECIDED (Mark, 2026-08-03 — see ): a custom registration
  *   question's ANSWER is attendee-submitted free text (TEXT/TEXTAREA/
  *   SELECT/etc.), chosen by the organizer to ask but typed by the
  *   attendee, and can contain sensitive content (health/dietary/
@@ -73,13 +73,13 @@ const MAX_VALUE_LENGTH = 500;
 const TARGET_KEY_PATTERN = /^[a-zA-Z][a-zA-Z0-9_]{0,63}$/;
 
 /**
- * Every ESP provider's addContact()/updateContact() (see
+ * Every ESP provider's addContact/updateContact (see
  * src/lib/esp/providers/*.ts) unconditionally sends these three Beehiiv
  * custom-field keys under fixed names, spread AFTER the caller-supplied
  * customFields object — so a mapping rule targeting one of these would
  * silently win the "last write" and override the hardcoded value with no
  * visible indication of which source produced the final synced value.
- * Reserved so that footgun can't be configured at all (#80 code review).
+ * Reserved so that footgun cannot be configured at all.
  */
 const RESERVED_TARGET_KEYS: ReadonlySet<string> = new Set([
   "organization",
@@ -111,7 +111,7 @@ export interface SourceFieldDescriptor {
 /**
  * Fields always available regardless of an event's custom registration
  * questions. Deliberately excludes organization/jobTitle/eventSlug — those
- * are already unconditionally sent by every ESP provider's addContact()
+ * are already unconditionally sent by every ESP provider's addContact
  * under fixed key names; remapping them here would silently duplicate
  * data under two different Beehiiv custom-field keys with no way for the
  * organizer to tell which one "wins" without reading this file's source.
@@ -127,7 +127,7 @@ export interface RegistrationQuestionSummary {
 }
 
 /**
- * Permanently disabled (Mark, 2026-08-03 — issue #989). A custom
+ * Permanently disabled (Mark, 2026-08-03 — ). A custom
  * registration question's ANSWER is attendee-submitted free text the
  * organizer chose to ask but did not write, and can contain sensitive
  * content (health/dietary/accessibility needs, anything). Organizer
@@ -144,7 +144,7 @@ export interface RegistrationQuestionSummary {
  * The separate "Registration Answers" CSV export
  * (`src/lib/reports/definitions/registration-answers.runner.ts`) DOES
  * still export the raw free-text answers, admin-role-gated with an
- * advisory PII banner — deliberately left as-is (issue #989's resolution):
+ * advisory PII banner — deliberately left as-is (the prior resolution):
  * it's an internal, admin-only operational tool organizers rely on for
  * their own event logistics (e.g. seeing dietary/accessibility needs to
  * actually accommodate attendees), not a sync to a third-party platform
@@ -234,7 +234,7 @@ export function buildSourceData(
  * "toString"/"constructor"/etc. would otherwise resolve an INHERITED
  * `Object.prototype` member instead of `undefined`, which is truthy and
  * so bypasses the `?? rawValue` fallback, crashing the next line's
- * `.slice()` call on a non-string (#80 code review, reproduced).
+ * `.slice` call on a non-string.
  */
 export function applyFieldMapping(
   sourceData: Readonly<Record<string, string>>,
@@ -321,9 +321,9 @@ function parseStoredRule(
  * this value if it's genuinely fieldMappings-shaped data, not some
  * other object smuggled in under that key name."
  *
- * Round 6: a bare `Array.isArray()` check let an array of ARBITRARY
+ * a bare `Array.isArray` check let an array of ARBITRARY
  * objects (e.g. one containing a nested secret) through unchanged once
- * the outer array check passed. Round 7: a boolean-returning shape
+ * the outer array check passed. a boolean-returning shape
  * check that then preserved the ORIGINAL input verbatim still let an
  * extra, unrelated property ride along on an otherwise-valid rule (e.g.
  * `{ id, source, target, transform: "copy", settings: {...} }` — every

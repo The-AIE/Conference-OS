@@ -6,7 +6,7 @@
 import 'server-only';
 
 /**
- * CRM deliverable checklists (#895).
+ * CRM deliverable checklists.
  * Design decisions (settled 2026-07-28):
  * 1. CrmDeliverable is canonical — CrmTask stays organizer-internal.
  * 2. Absorbs F-6 (AssetDeadline never built); 7/3/1 is default chaser cadence.
@@ -96,7 +96,7 @@ export function deliverableProgress(
  * App-layer guard: CrmDeliverable FKs (caseId / eventSponsorId /
  * sponsorBenefitId / templateId) are not schema-constrained to eventId, so
  * callers must prove each provided reference belongs to the same event.
- * (#924 Codex retro-review)
+ *
  */
 export async function assertDeliverableEventScopedRefs(input: {
   eventId: string;
@@ -230,7 +230,7 @@ export async function createDeliverableTemplate(input: {
 /**
  * Apply a template to a CRM subject: materialize each itemsJson row.
  *
- * Idempotent + concurrency-safe (#924 rework):
+ * Idempotent + concurrency-safe ( rework):
  * - Check + multi-item insert run inside one Serializable transaction so
  *   concurrent applies cannot both observe empty and both insert.
  * - All named items are inserted in that same transaction (all-or-nothing),
@@ -238,7 +238,7 @@ export async function createDeliverableTemplate(input: {
  * - "Already applied" requires a COMPLETE expected-item-count match (not
  *   "any single row exists"), so a legacy partial set can still be completed
  *   on retry without freezing the pack.
- * Schema has no unique natural key on subject+template (#889 closed), so
+ * Schema has no unique natural key on subject+template ( closed), so
  * we rely on the transaction rather than P2002.
  */
 export async function applyDeliverableTemplate(input: {

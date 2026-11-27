@@ -18,14 +18,14 @@ interface BeehiivContact {
   last_name?: string;
   // Beehiiv's real GET/list subscription response returns this as an ARRAY
   // of `{ name, value }` objects (same shape as the create/update request
-  // body), not a keyed object — see `fromCustomFieldsArray()` below. Typed
+  // body), not a keyed object — see `fromCustomFieldsArray` below. Typed
   // `unknown` rather than the array shape so a malformed/unexpected response
   // is parsed defensively instead of trusted at the type level.
   custom_fields?: unknown;
   // Beehiiv's real subscription response documents `tags` as a plain array
-  // of strings (`["Premium", "Basic", ...]`), not an array of `{ tag }`
+  // of strings (`["Premium", "Basic",...]`), not an array of `{ tag }`
   // objects — verified against
-  // https://developers.beehiiv.com/api-reference/subscriptions/index (#1016).
+  // https://developers.beehiiv.com/api-reference/subscriptions/index.
   tags?: unknown;
 }
 
@@ -95,7 +95,7 @@ interface BeehiivCustomFieldEntry {
  * Beehiiv's subscription create/update endpoints expect `custom_fields` as
  * an ARRAY of `{ name, value }` objects, not a keyed object (verified
  * against https://developers.beehiiv.com/api-reference/subscriptions/create
- * and .../subscriptions/patch — #80 code review). Sending a keyed object
+ * and.../subscriptions/patch). Sending a keyed object
  * (the pre-#80 shape this file used for organization/job_title/event_slug)
  * fails to match that contract; Beehiiv's own docs also note fields whose
  * name doesn't already exist in the publication are silently discarded —
@@ -112,18 +112,18 @@ function toCustomFieldsArray(
 }
 
 /**
- * Inverse of `toCustomFieldsArray()` — parses Beehiiv's real GET/list
+ * Inverse of `toCustomFieldsArray` — parses Beehiiv's real GET/list
  * subscription response shape (an array of `{ name, value }` objects) back
  * into a keyed `Record<string, string>` for `EspContact.customFields`
- * (#987, found during #80's cross-vendor review: the prior code cast the
+ * (found during #80's the prior code cast the
  * response directly as a keyed object, which doesn't match Beehiiv's real
  * wire shape and produced an effectively empty/garbage object on every
  * read).
  *
- * Built via `Object.fromEntries()` rather than a bracket-assignment loop —
+ * Built via `Object.fromEntries` rather than a bracket-assignment loop —
  * `name` comes straight off an external API response, so it must be
- * resistant to a `"__proto__"`-named field the same way #988's
- * `buildKeyedMap()` is (a bracket-assigned `"__proto__"` key silently no-ops
+ * resistant to a `"__proto__"`-named field the same way the prior
+ * `buildKeyedMap` is (a bracket-assigned `"__proto__"` key silently no-ops
  * instead of becoming an own property; `Object.fromEntries` uses
  * `CreateDataProperty`, which doesn't have that hazard).
  */
@@ -147,10 +147,10 @@ function fromCustomFieldsArray(fields: unknown): Record<string, string> {
  * Beehiiv's real subscription response models `tags` as a plain array of
  * strings (e.g. `["Premium", "Basic", "Active"]`), not an array of
  * `{ tag: string }` objects — verified against
- * https://developers.beehiiv.com/api-reference/subscriptions/index (#1016).
+ * https://developers.beehiiv.com/api-reference/subscriptions/index.
  * Defensively drops a non-array response or any non-string entry rather
  * than throwing, matching this file's existing malformed-input handling
- * for `custom_fields` (#987/PR #1014).
+ * for `custom_fields`.
  */
 function parseTagsArray(tags: unknown): string[] {
   if (!Array.isArray(tags)) {
@@ -376,8 +376,8 @@ export class BeehiivProvider implements EspProviderInterface {
         // on the subscription object, regardless of how the response is
         // parsed (verified against
         // https://developers.beehiiv.com/api-reference/subscriptions/index
-        // — found by cross-vendor review during #987, a real gap in
-        // addition to the wrong-shape parsing bug #987 was originally
+        // — found by  during, a real gap in
+        // addition to the wrong-shape parsing bug  was originally
         // filed for).
         `/publications/${this.publicationId}/subscriptions?email=${encodeURIComponent(email)}&expand[]=custom_fields`
       );
@@ -408,7 +408,7 @@ export class BeehiivProvider implements EspProviderInterface {
   }
 
   /**
-   * Page active subscription emails for bulk sends (#1248 thank-you).
+   * Page active subscription emails for bulk sends ( thank-you).
    * Bounded by `limit`; never logs addresses. Optional on EspProviderInterface.
    */
   async listActiveEmails(opts: { limit: number }): Promise<string[]> {

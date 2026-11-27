@@ -4,7 +4,7 @@
  */
 
 /**
- * #1970: guarded HomepageSection transactions shared by the organizer actions and the MCP
+ *  guarded HomepageSection transactions shared by the organizer actions and the MCP
  * system tools. Each writer owns the serializable transaction, per-row updatedAt guards, and
  * parser idempotence; the caller's resolver runs inside it and decides what to write.
  */

@@ -35,7 +35,7 @@ export const PROMOTE_LOCK_TTL_MS = 120_000;
 
 /**
  * Marks a Prisma-backed lease as COMMITTING (a requestHash suffix, not a
- * schema/enum change) once renew() confirms it right before the write.
+ * schema/enum change) once renew confirms it right before the write.
  * A COMMITTING lease is never auto-reclaimed by TTL -- see the `renew`
  * comment in defaultPromoteLock for why this is required, not optional.
  */

@@ -4,7 +4,7 @@
  */
 
 /**
- * MCP design-contract read tool (#1152).
+ * MCP design-contract read tool.
  *
  * Exposes the resolved tenant visual identity as an agent-readable
  * DESIGN.md-format contract (see `design-contract.ts`), so an agent
@@ -14,7 +14,7 @@
  *
  * Read-only by construction: tier `read`, no write variant exists, and
  * the underlying generator is a pure projection of
- * `resolveEventIdentity()`. Event scoping is enforced by the MCP router
+ * `resolveEventIdentity`. Event scoping is enforced by the MCP router
  * (`authorizeToolCall`) before the handler runs; event-scoped keys
  * inherit their event when `eventId` is omitted. The handler adds one
  * more fail-closed rule the router cannot express: scope

@@ -4,11 +4,11 @@
  */
 
 /**
- * #443: peer messaging via platform relay (AttendeeMessage).
+ *  peer messaging via platform relay (AttendeeMessage).
  *
  * Sender never sees recipient email/phone. Delivery uses CommPreference
  * `community` category. Contact is gated by DirectoryProfile.contactPolicy
- * (missing profile = NOBODY). Safety (#454): block, rate limit, and
+ * (missing profile = NOBODY). Safety: block, rate limit, and
  * organizer-disabled messaging are enforced server-side on send.
  */
 
@@ -119,7 +119,7 @@ export type AttendeeMessageDb = {
       select?: { contactPolicy?: boolean };
     }) => Promise<{ contactPolicy: ContactPolicyValue } | null>;
   };
-  /** Optional #444 mutual-connection surface; missing = treat as no mutual. */
+  /** Optional  mutual-connection surface; missing = treat as no mutual. */
   directoryConnection?: {
     findUnique: (args: {
       where: {
@@ -171,7 +171,7 @@ export type AttendeeMessageDb = {
     }) => Promise<MessageRow[]>;
     count?: (args: { where: Record<string, unknown> }) => Promise<number>;
   };
-  /** Optional safety surface (#454). When present, send enforces block + rate limit. */
+  /** Optional safety surface. When present, send enforces block + rate limit. */
   event?: MessageSafetyDb['event'];
   messageBlock?: MessageSafetyDb['messageBlock'];
   messageReport?: MessageSafetyDb['messageReport'];
@@ -286,7 +286,7 @@ function toPeerPublicIdentity(
 export function evaluateContactPolicy(args: {
   policy: ContactPolicyValue | null | undefined;
   hasPriorExchange: boolean;
-  /** #444: mutual DirectoryConnection (A→B and B→A) also unlocks MUTUAL_ONLY. */
+  /**  mutual DirectoryConnection (A→B and B→A) also unlocks MUTUAL_ONLY. */
   areMutual?: boolean;
 }): { allowed: boolean; reason?: string } {
   const policy = args.policy ?? 'NOBODY';
@@ -300,7 +300,7 @@ export function evaluateContactPolicy(args: {
   if (policy === 'EVERYONE') {
     return { allowed: true };
   }
-  // MUTUAL_ONLY: prior message exchange OR mutual directory connection (#444).
+  // MUTUAL_ONLY: prior message exchange OR mutual directory connection.
   if (args.hasPriorExchange || args.areMutual === true) {
     return { allowed: true };
   }
@@ -449,7 +449,7 @@ async function assertCanMessagePeer(
     );
   }
 
-  // #454: block list + organizer-disabled messaging (server-side only).
+  //  block list + organizer-disabled messaging (server-side only).
   if (db.messageBlock && db.event) {
     try {
       await assertMessagingAllowed(db as unknown as MessageSafetyDb, {
@@ -565,7 +565,7 @@ export async function sendPeerMessage(
     throw err;
   }
 
-  // #454: per-sender daily rate limit (server-side; not bypassable by client).
+  //  per-sender daily rate limit (server-side; not bypassable by client).
   if (db.event && typeof db.attendeeMessage.count === 'function') {
     try {
       await assertUnderDailyRateLimit(db as unknown as MessageSafetyDb, {

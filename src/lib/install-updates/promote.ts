@@ -309,7 +309,7 @@ async function promoteInstallInner(
 
   // Set true only once applyPinUpdate has actually been called and did not
   // confirm success -- see the `finally` block and the comment at that
-  // call site for why this must suppress release().
+  // call site for why this must suppress release.
   let patchOutcomeUncertain = false;
   try {
     const raced = await existingPromotionOutcome({
@@ -375,7 +375,7 @@ async function promoteInstallInner(
 
     // Immediately before the irreversible ref write: confirm the lease is
     // STILL ours right now. The fence (above) only stops a stale caller's
-    // release() from clobbering a later acquisition -- it does not stop
+    // release from clobbering a later acquisition -- it does not stop
     // the stale caller ITSELF from reaching this point and writing anyway
     // after stalling past the TTL through the round trips above. Re-check
     // freeze one more time too, narrowing that window to be immediately

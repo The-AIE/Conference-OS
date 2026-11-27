@@ -4,7 +4,7 @@
  */
 
 /*
- * Site-wide legal documents (#1108).
+ * Site-wide legal documents.
  *
  * OrganizationLegalDocument rows override the in-repo template pages at
  * /terms, /privacy, /cookies, /code-of-conduct, /accessibility, and /refunds.
@@ -86,7 +86,7 @@ export function isPublishedLegalDocument(
 
 /**
  * Document types that must be published and placeholder-free before an
- * organizer takes real registrations or payments (#1131).
+ * organizer takes real registrations or payments.
  *
  * Required (gates taking money / collecting registrant PII):
  * - TERMS — clickwrap contract on every paid/free registration path
@@ -130,15 +130,15 @@ export type LegalDocumentReadiness = {
  *
  * Two passes, unioned in first-appearance order:
  * 1. Known starter-template tokens, matched even when used as a markdown
- *    link label (`[ORGANISATION NAME](/about)`), reference (`[JURISDICTION][law]`),
+ *    link label (`[ORGANISATION NAME](about)`), reference (`[JURISDICTION][law]`),
  *    or definition (`[TBD]: …`).
  * 2. Generic ALL-CAPS bracket tokens, excluding markdown inline-link labels
- *    (`[GDPR](/gdpr)`, `[FAQ](/faq)`), reference links (`[GDPR][ref]`), and
+ *    (`[GDPR](gdpr)`, `[FAQ](faq)`), reference links (`[GDPR][ref]`), and
  *    CommonMark link definitions at line start with up to three leading
  *    spaces *and a destination* (`[GDPR]: https://...`). A bare `[TOKEN]:`
  *    with only whitespace after it on that line is not a definition and is
- *    still a placeholder (#1419). Mid-sentence `[TOKEN]:` is still a
- *    placeholder — CommonMark does not recognise a definition there (#1410).
+ *    still a placeholder. Mid-sentence `[TOKEN]:` is still a
+ *    placeholder — CommonMark does not recognise a definition there.
  *
  * Stricter than CommonMark, deliberately: a 4-space-indented definition
  * (indented code), a definition inside a fenced code block, and a

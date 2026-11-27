@@ -4,7 +4,7 @@
  */
 
 /**
- * Standardized error codes + AppError factory (#516).
+ * Standardized error codes + AppError factory.
  *
  * Every first-party failure path should prefer a registry code so API
  * responses, logs, and docs/TROUBLESHOOTING.md share one vocabulary.
@@ -383,7 +383,7 @@ export type AppErrorOptions = {
 };
 
 /**
- * Typed application error. Prefer `appError(code)` over `throw new Error()`.
+ * Typed application error. Prefer `appError(code)` over `throw new Error`.
  */
 export class AppError extends Error {
   readonly code: ErrorCode;

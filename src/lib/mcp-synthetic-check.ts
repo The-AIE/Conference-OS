@@ -4,7 +4,7 @@
  */
 
 /**
- * Authenticated synthetic probe for POST /api/mcp (#1265).
+ * Authenticated synthetic probe for POST /api/mcp.
  *
  * POSTs JSON-RPC `tools/list` with a dedicated cos_… service key so a total
  * MCP outage (auth, rate-limit fail-closed regressions, empty tool registry)

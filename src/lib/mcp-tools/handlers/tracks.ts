@@ -7,9 +7,9 @@ import { isTrackIconToken, TRACK_ICON_TOKENS } from "../../../components/homepag
 import { eventInScope, type McpAuthContext } from "../../mcp-acl";
 import { audit, reqStr } from "../_shared";
 
-// ── Tracks (#1983) ──
+// ── Tracks  ──
 // The organizer track modal deliberately leaves the public presentation
-// fields alone (#1826); these tools are the API path for them plus `listed`.
+// fields alone; these tools are the API path for them plus `listed`.
 
 const TRACK_TOOL_SELECT = {
   id: true,

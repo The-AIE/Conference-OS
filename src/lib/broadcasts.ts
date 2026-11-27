@@ -58,7 +58,7 @@ export interface AudienceSelector {
   statuses: RegistrationStatus[];
   checkedIn: CheckedInFilter;
   individualIds: string[];
-  /** Event-owned SavedSegment id when mode is saved_segment (#472). */
+  /** Event-owned SavedSegment id when mode is saved_segment. */
   savedSegmentId: string | null;
   /** Optional EventSponsor tier filter when groups includes sponsors. Empty = all. */
   sponsorTierIds: string[];
@@ -207,7 +207,7 @@ export function parseAudienceSelector(input: unknown): ParseResult {
     };
   }
 
-  // Saved segments are registration compilers (#472) — attendee-only.
+  // Saved segments are registration compilers  — attendee-only.
   if (raw.mode === 'saved_segment') {
     if (!savedSegmentId) {
       return { ok: false, error: 'Choose a saved segment' };

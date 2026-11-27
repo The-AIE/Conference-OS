@@ -2,12 +2,12 @@
  * Copyright (c) 2026 Mark R. Hinkle
  * SPDX-License-Identifier: AGPL-3.0-or-later
  */
-// Recordings-sync helper. Callers in ../index.ts own deployment configuration.
+// Recordings-sync helper. Callers in../index.ts own deployment configuration.
 /**
  * http.mjs — one fetch with a deadline that actually covers the body.
  *
  * The three sources each had the same bug: the abort timer was cleared in a
- * `finally` attached to the fetch, which runs BEFORE `response.text()`. A
+ * `finally` attached to the fetch, which runs BEFORE `response.text`. A
  * server that returns headers promptly and then stalls the body held the run
  * open indefinitely, blocking the remaining sources and the commit.
  *

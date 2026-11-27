@@ -13,7 +13,7 @@
  * check both refuse it.
  *
  * The write calls `updateSiteAnnouncement`, the same function the admin
- * server action calls after `requireAdmin()`.
+ * server action calls after `requireAdmin`.
  */
 
 import type { Prisma } from "@prisma/client";

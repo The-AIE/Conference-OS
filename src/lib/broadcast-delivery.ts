@@ -4,7 +4,7 @@
  */
 
 /**
- * Organizer broadcast fan-out (#1608 Finding 1, round 5).
+ * Organizer broadcast fan-out.
  *
  * The request path persists Broadcast + PENDING BroadcastRecipient rows, then
  * enqueues `broadcast/send.requested` with a deterministic event `id`

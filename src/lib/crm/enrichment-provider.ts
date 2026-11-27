@@ -4,7 +4,7 @@
  */
 
 /**
- * Provider-agnostic CRM contact enrichment interface (#1250).
+ * Provider-agnostic CRM contact enrichment interface.
  *
  * A real Clearbit/Apollo/PDL adapter is explicit follow-up scope. Until then
  * the only implementation is a deterministic fixture that never makes a
@@ -94,7 +94,7 @@ export class FixtureEnrichmentProvider implements EnrichmentProvider {
  * fabricates per-person values — a company, a job title, an industry, and a
  * guessed LinkedIn profile URL — and persisting those for a real human would
  * put invented personal data in front of organizers as though a provider had
- * returned it. Until a real provider is chosen (#1250 follow-up), the honest
+ * returned it. Until a real provider is chosen, the honest
  * behaviour is to store nothing.
  */
 export class NoopEnrichmentProvider implements EnrichmentProvider {

@@ -3,7 +3,7 @@
  * SPDX-License-Identifier: AGPL-3.0-or-later
  */
 // Matcher for public YouTube RSS plus Meetup past-event GraphQL.
-// Conference-os-specific wiring (which group, which channel) lives in ../index.ts.
+// Conference-os-specific wiring (which group, which channel) lives in../index.ts.
 /**
  * recordings.mjs — recordings from two public sources: a YouTube channel RSS
  * (what is public) and Meetup's past-event GraphQL (the description and date).
