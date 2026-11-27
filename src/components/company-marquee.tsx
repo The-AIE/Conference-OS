@@ -258,9 +258,10 @@ export function CompanyMarquee({
           onMouseLeave={() => setHovering(false)}
         >
           <MarqueeItems items={items} variant={variant} tone={tone} tile={tile} />
-          {/* Seamless-loop duplicate: identical content, visual only.
-              aria-hidden keeps assistive tech from announcing each
-              organization twice (Codex MEDIUM). */}
+          {/*
+           * Duplicate the content only for a seamless visual loop. Keep aria-hidden so assistive technology
+           * does not announce each organization twice.
+           */}
           <div
             aria-hidden="true"
             className="flex items-center gap-10 sm:gap-16"

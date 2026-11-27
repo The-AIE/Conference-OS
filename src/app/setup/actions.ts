@@ -150,9 +150,10 @@ export async function getSetupHardeningReport(): Promise<HardeningReport> {
 }
 
 /**
- * Allow signed-in users through the shared wizard gate only while no admin exists; after setup,
- * require organizer-admin authorization. Reusing this decision across reads and writes prevents
- * stale setup tabs from exposing or mutating protected state.
+ * Allow signed-in users through the shared /setup wizard gate only while no admin exists;
+ * afterward, require organizer-admin authorization as on /organizer/admin/hardening. Sharing this
+ * decision across reads and writes prevents stale setup tabs from exposing or mutating protected
+ * state.
  */
 async function assertFirstRunOrAdmin(): Promise<void> {
   const { userId } = await auth();
