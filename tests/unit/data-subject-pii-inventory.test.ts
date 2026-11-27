@@ -16,11 +16,10 @@ import {
   LEDGER_MODELS,
   PII_EXEMPTIONS,
   PRIMARY_WRITE_FIELDS,
-  PRIMARY_PENDING_FIELDS,
 } from '../../src/lib/data-subject-rights/inventory';
 
 const PII_NAME =
-  /^(?:email|emailNorm|emailNormalized|phone|phoneNumber|firstName|lastName|fullName)$|(?:Email|EmailNorm|EmailNormalized|Phone|FirstName|LastName|FullName)$/;
+  /^(?:email|emailNorm|emailNormalized|phone|phoneNumber|firstName|lastName|fullName)$|(?:Email|EmailNorm|EmailNormalized|Phone|FirstName|LastName|FullName)$|^(?:name|displayName|typedName|bio|xHandle|userId)$|^(?:photo|avatar|linkedin|twitter)|(?:clerk.*id|UserId|Name)$/i;
 
 export type SchemaField = { name: string; type: string; optional: boolean; pii: boolean };
 
@@ -38,13 +37,14 @@ export function readSchemaModels(schemaText: string): Map<string, SchemaField[]>
   let docs: string[] = [];
   const lines = schemaText.split('\n');
   for (const line of lines) {
+    const structural = line.replace(/"(?:\\.|[^"\\])*"/g, '""').replace(/\/\/.*$/, '');
     const trimmed = line.trim();
     if (current === null) {
       if (trimmed.startsWith('//') || trimmed.startsWith('///')) continue;
       const open = /^model\s+(\w+)\s*\{/.exec(trimmed);
       if (!open?.[1]) continue;
       current = open[1];
-      depth = (line.match(/\{/g) ?? []).length - (line.match(/\}/g) ?? []).length;
+      depth = (structural.match(/\{/g) ?? []).length - (structural.match(/\}/g) ?? []).length;
       docs = [];
       if (models.has(current)) {
         throw new Error(`schema model ${current} is declared twice; cannot evaluate PII models`);
@@ -65,7 +65,7 @@ export function readSchemaModels(schemaText: string): Map<string, SchemaField[]>
     if (field?.[1] && field[2] && !trimmed.startsWith('@@')) {
       const type = field[2];
       const optional = type.endsWith('?');
-      const named = PII_NAME.test(field[1]) && !type.startsWith('DateTime');
+      const named = PII_NAME.test(field[1]) && /^String(?:\?|\[\])?$/.test(type);
       const marked = docs.some((doc) => /(^|\s)@pii\b/.test(doc));
       models.get(current)?.push({
         name: field[1],
@@ -75,7 +75,7 @@ export function readSchemaModels(schemaText: string): Map<string, SchemaField[]>
       });
     }
     docs = [];
-    depth += (line.match(/\{/g) ?? []).length - (line.match(/\}/g) ?? []).length;
+    depth += (structural.match(/\{/g) ?? []).length - (structural.match(/\}/g) ?? []).length;
     if (depth <= 0) current = null;
   }
   if (current !== null) {
@@ -350,7 +350,7 @@ describe('data-subject PII inventory', () => {
       }
     `);
     expect(models.has('Ghost')).toBe(false);
-    expect(models.get('Venue')?.some((field) => field.pii)).toBe(false);
+    expect(models.get('Venue')?.some((field) => field.pii)).toBe(true);
     expect(() =>
       classify(`
         // model Ghost {
@@ -364,7 +364,7 @@ describe('data-subject PII inventory', () => {
     ).not.toThrow();
   });
 
-  it('counts emailNorm and ignores a bare name column', () => {
+  it('counts emailNorm and requires classification of bare name columns', () => {
     const models = readSchemaModels(`
       model SpeakerApplicant {
         id        String @id
@@ -378,7 +378,7 @@ describe('data-subject PII inventory', () => {
     expect(models.get('SpeakerApplicant')?.some((field) => field.pii && field.name === 'emailNorm')).toBe(
       true,
     );
-    expect(models.get('Venue')?.some((field) => field.pii)).toBe(false);
+    expect(models.get('Venue')?.some((field) => field.pii)).toBe(true);
   });
 
   it('throws when the schema file is missing', () => {
@@ -417,21 +417,14 @@ it('every cleared owned identifier has a selector for that same column', () => {
   expect(missing).toEqual([]);
 });
 
-// This layer checks the catalog contract; layer 3 additionally exercises live
-// pending predicates against each payload mutation when it wires the write path.
-it('pending field lists cover every primary write field and name real schema columns', () => {
+// There is one write-field contract, not a second hand-maintained pending list.
+// Layer 3 must test its real predicate against every field in this contract.
+it('primary write fields name real schema columns', () => {
   const models = readSchemaModels(schemaFile());
   expect(Object.keys(PRIMARY_WRITE_FIELDS).sort()).toEqual([...ERASE_MODELS].sort());
-  expect(Object.keys(PRIMARY_PENDING_FIELDS).sort()).toEqual([...ERASE_MODELS].sort());
   for (const model of ERASE_MODELS) {
     const columns = models.get(model)!.map((field) => field.name);
-    const pending: readonly string[] = PRIMARY_PENDING_FIELDS[model];
-    for (const field of PRIMARY_WRITE_FIELDS[model]) {
-      expect(pending, `${model}.${field} missing from pending checks`).toContain(field);
-    }
-    for (const field of [...PRIMARY_WRITE_FIELDS[model], ...pending]) {
-      expect(columns, `${model}.${field} is not a schema column`).toContain(field);
-    }
+    for (const field of PRIMARY_WRITE_FIELDS[model]) expect(columns).toContain(field);
   }
 });
 
@@ -445,7 +438,7 @@ it('keeps primary field lists aligned with existing layer-1 payload helpers', as
 });
 
 // Until layer 3 extracts the remaining payload builders, inspect the AST of the
-// inline write contract. This catches a new write omitted from BOTH field lists.
+// inline write contract. Exact key equality rejects missing and extra fields.
 // Replace this backstop with runtime payload-key checks when those builders land.
 it('matches every inline primary write payload to the catalog field lists', () => {
   const source = ts.createSourceFile('erase.ts', readFileSync(path.resolve('src/lib/data-subject-rights/erase.ts'), 'utf8'), ts.ScriptTarget.Latest, true);
@@ -515,3 +508,10 @@ it('rejects misspelled selectors and delegates against the live schema', () => {
     Object.assign(changed, saved);
   }
 });
+
+ it.each(['authorName', 'speakerName', 'recipientName', 'contactName', 'name', 'fullName', 'displayName', 'typedName', 'bio', 'photoUrl', 'avatarUrl', 'linkedinUrl', 'twitterUrl', 'xHandle', 'clerkUserId', 'authorClerkId', 'issuedByUserId', 'userId'])('detects personal field %s', (field) => {
+   expect(() => classify(`model Unclassified {\n id String @id\n ${field} String\n}`)).toThrow(/stores personal data/);
+ });
+ it('does not close a model at a quoted brace or inline comment', () => {
+   expect(() => classify('model Unclassified {\n label String @default("}") // }\n email String\n}')).toThrow(/stores personal data/);
+ });

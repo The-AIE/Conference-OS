@@ -312,21 +312,25 @@ function subjectModels(models: readonly CoverageModel[]): CoverageModel[] {
 }
 /** Select on the fixed set. CONFIG models are skipped. Rows do not add identifiers. */
 async function seedContact(
-  db: object, ready: ReturnType<typeof preflight>, bag: Bag,
+  db: object, ready: ReturnType<typeof preflight>, bag: Bag, seen: Map<string, Set<string>>,
 ): Promise<void> {
   if (bag.contact.size > 0) return;
   const found = ready.find((item) => item.spec.delegate === 'crmContact');
   if (!found) return;
-  for (const row of await load(db, found.del, found.spec, bag)) bag.contact.add(row.id);
+  const rows = await load(db, found.del, found.spec, bag);
+  seen.set(found.spec.delegate, new Set(rows.map((row) => row.id)));
+  for (const row of rows) {
+    if (rowMatches({ ...found.spec, phone: [] }, row, bag)) bag.contact.add(row.id);
+  }
 }
 async function discover(
   db: object, ready: ReturnType<typeof preflight>, bag: Bag,
-  seen?: Map<string, Set<string>>,
+  seen: Map<string, Set<string>>,
 ): Promise<void> {
-  await seedContact(db, ready, bag);
+  await seedContact(db, ready, bag, seen);
   for (const { spec, del } of ready) {
+    if (spec.delegate === 'crmContact' && seen.has(spec.delegate)) continue;
     const rows = await load(db, del, spec, bag);
-    if (!seen) continue;
     const ids = seen.get(spec.delegate) ?? new Set<string>();
     if (!seen.has(spec.delegate)) seen.set(spec.delegate, ids);
     for (const row of rows) {

@@ -8,15 +8,15 @@ export function phoneDigits(value: string): string {
   return value.replace(/[^0-9]/g, '');
 }
 
-/** Preserve the existing request threshold: at least five trimmed characters. */
+/** Require at least seven digits; punctuation must never satisfy the minimum. */
 export function subjectPhoneDigits(value: unknown): string | null {
-  if (typeof value !== 'string' || value.trim().length < 5) return null;
-  const digits = phoneDigits(value);
-  return digits.length > 0 ? digits : null;
+  if (typeof value !== 'string') return null;
+  const digits = phoneDigits(value).replace(/^00/, '');
+  return digits.length >= 7 ? digits : null;
 }
 
 export function phoneValueMatches(value: unknown, phones: readonly string[]): boolean {
-  const digits = typeof value === 'string' ? phoneDigits(value) : '';
+  const digits = typeof value === 'string' ? phoneDigits(value).replace(/^00/, '') : '';
   return digits.length > 0 && phones.some((phone) => subjectPhoneDigits(phone) === digits);
 }
 
@@ -38,7 +38,7 @@ export async function findIdsByPhone(
   if (values.length === 0) return [];
   const raw = (db as { $queryRaw?: (query: Prisma.Sql) => Promise<unknown> }).$queryRaw;
   if (!raw) return null; // Delegate-only unit doubles; real Prisma clients use SQL.
-  const rows = await raw.call(db, Prisma.sql`SELECT "id" FROM ${Prisma.raw(`"${table}"`)} WHERE regexp_replace(${Prisma.raw(`"${column}"`)}, '[^0-9]', '', 'g') = ANY(${values}::text[])`);
+  const rows = await raw.call(db, Prisma.sql`SELECT "id" FROM ${Prisma.raw(`"${table}"`)} WHERE regexp_replace(regexp_replace(${Prisma.raw(`"${column}"`)}, '[^0-9]', '', 'g'), '^00', '', '') = ANY(${values}::text[])`);
   if (!Array.isArray(rows) || rows.some((row) => typeof row?.id !== 'string' || !row.id)) {
     throw new Error(`${table} phone lookup returned invalid ids`);
   }

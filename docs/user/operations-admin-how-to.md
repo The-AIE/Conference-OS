@@ -184,6 +184,12 @@ supported privacy requests.
 5. Record completion evidence without putting exported personal data into an
    issue, chat, screenshot, or public log.
 
+When supplying a phone for subject discovery, use a verified number with at
+least seven digits after normalization. Punctuation does not count toward the
+minimum. International `+44…` and `0044…` forms match; local country codes and
+trunk prefixes are not inferred. A shared or recycled number can identify more
+than one person, so review the matched records before proceeding.
+
 Identity verification, legal deadlines, exceptions, and destructive production
 operations remain owner/operator responsibilities. A UI action is not legal
 advice.

@@ -10,8 +10,9 @@ import { fileURLToPath } from 'node:url';
 import { describe, expect, it } from 'vitest';
 
 import { harvestSubjectCoverage, subjectCoverageContext, type CoverageContext } from '../../src/lib/data-subject-rights/coverage';
-import { COVERAGE_MODELS, REMOVED_LINKED_MODELS, type CoverageModel } from '../../src/lib/data-subject-rights/coverage-models';
+import { COVERAGE_MODELS, REMOVED_LINKED_MODELS, ORGANIZATION_RECORD_MODELS, type CoverageModel } from '../../src/lib/data-subject-rights/coverage-models';
 import { ERASE_MODELS, PII_EXEMPTIONS } from '../../src/lib/data-subject-rights/inventory';
+import { PHONE_COLUMNS, phoneValueMatches, subjectPhoneDigits, findIdsByPhone } from '../../src/lib/data-subject-rights/phone-lookup';
 import { EMAIL_COLUMNS } from '../../src/lib/data-subject-rights/email-lookup';
 
 const ADA = 'ada@example.com';
@@ -59,8 +60,9 @@ function page(rows: Row[], args: { where?: unknown; take?: number; cursor?: { id
   matched = [...matched].sort((a, b) => a.id.localeCompare(b.id));
   if (args.cursor?.id) {
     const index = matched.findIndex((row) => row.id === args.cursor?.id);
-    matched = matched.slice(index + 1);
+    matched = matched.slice(index);
   }
+  matched = matched.slice(args.skip ?? 0);
   return matched.slice(0, args.take ?? matched.length);
 }
 
@@ -174,7 +176,7 @@ function sharedContainerOnlySelector(spec: CoverageModel): string | null {
 const OTHER_PARTICIPANT_EMAILS = ['toEmails'] as const;
 
 function clearsSharedBody(spec: CoverageModel): boolean {
-  return spec.redact.body === 'text' || spec.redact.bodyText === 'text' || spec.redact.content === 'text';
+  return ['body', 'bodyText', 'content', ...(spec.shared ? ['subject', 'title'] : [])].some((field) => spec.redact[field] === 'text');
 }
 
 function otherParticipantSelector(spec: CoverageModel): string | null {
@@ -361,7 +363,7 @@ const ADDED_SELECTORS = [
   ['volunteerSignup', 'phone', 'phone'], ['volunteerSignup', 'clerkUserId', 'clerk'],
   ['cfpReviewer', 'clerkUserId', 'clerk'],
   ['speakerApplicant', 'clerkUserId', 'clerk'],
-  ['vendor', 'contactPhone', 'phone'], ['crmContact', 'phone', 'phone'],
+  ['crmContact', 'phone', 'phone'],
   ['bugReport', 'reporterClerkId', 'clerk'], ['pushSubscription', 'clerkUserId', 'clerk'],
   ['eventMember', 'userId', 'clerk'], ['ceProgramRole', 'clerkUserId', 'clerk'],
   ['partnerOnboardingInvite', 'clerkUserId', 'clerk'],
@@ -463,4 +465,75 @@ describe('read-only subject discovery', () => {
     const harvest = await harvestSubjectCoverage(db, CTX, { models: [spec] });
     expect(harvest.idsByDelegate.auditLog).toEqual(['actor', 'receipt']);
   });
+});
+
+it('preserves all shared case content, including subject and title', () => {
+  const spec = COVERAGE_MODELS.find((item) => item.model === 'SupportCase')!;
+  expect(clearsSharedBody(spec)).toBe(false);
+  for (const shared of COVERAGE_MODELS.filter((item) => item.shared)) expect(clearsSharedBody(shared), shared.model).toBe(false);
+  expect(Object.keys(spec.redact).sort()).toEqual(['fromEmail', 'fromName']);
+  for (const field of ['subject', 'title']) expect(clearsSharedBody({ ...spec, redact: { [field]: 'text' } })).toBe(true);
+});
+it('never treats company records as owned', () => {
+  for (const name of ORGANIZATION_RECORD_MODELS) {
+    expect(COVERAGE_MODELS.find((spec) => spec.model === name)?.ownership, name).not.toBe('owned');
+    expect((ERASE_MODELS as readonly string[]).includes(name), name).toBe(false);
+    expect(PII_EXEMPTIONS[name] ?? COVERAGE_MODELS.find((spec) => spec.model === name)?.ownership, name).toBeTruthy();
+  }
+});
+it('does not seed dependent CRM ownership from a phone alone', async () => {
+  const { db } = dbFor({
+    crmContact: [{ id: 'phone-contact', email: GRACE, phone: CTX.phones[0] }],
+    crmContactEnrichment: [{ id: 'enrichment', contactId: 'phone-contact' }],
+    crmContactLink: [{ id: 'link', contactId: 'phone-contact' }],
+  });
+  const result = await harvestSubjectCoverage(db, CTX);
+  expect(result.idsByDelegate.crmContact).toEqual(['phone-contact']);
+  expect(result.anchors.contact).toEqual([]);
+  expect(result.idsByDelegate.crmContactEnrichment).toEqual([]);
+  expect(result.idsByDelegate.crmContactLink).toEqual([]);
+});
+it('reports the same CRM observation used to seed dependent rows', async () => {
+  const { db } = dbFor({ crmContactEnrichment: [{ id: 'enrichment', contactId: 'contact' }] });
+  let reads = 0;
+  db.crmContact = { findMany: async () => ++reads === 1 ? [{ id: 'contact', email: ADA }] : [] };
+  const result = await harvestSubjectCoverage(db, CTX);
+  expect(result.idsByDelegate.crmContactEnrichment).toEqual(['enrichment']);
+  expect(result.idsByDelegate.crmContact).toEqual(['contact']);
+});
+it('requires seven digits, independent of punctuation', () => {
+  expect(subjectCoverageContext({ subjectEmail: ADA, phones: ['(1) 2', '+12-3456', '+1 (234) 567'] }).phones).toEqual(['+1 (234) 567']);
+});
+it('models Prisma cursor inclusion and skip separately', () => {
+  const rows = [{ id: 'a' }, { id: 'b' }];
+  expect(page(rows, { cursor: { id: 'a' } })).toEqual(rows);
+  expect(page(rows, { cursor: { id: 'a' }, skip: 1 })).toEqual([{ id: 'b' }]);
+});
+
+it('canonicalizes + and 00 international phone forms in both directions for every phone table', async () => {
+  expect(subjectPhoneDigits('00 12 3456')).toBeNull();
+  expect(phoneValueMatches('0044 20 7946 0958', ['+44 20 7946 0958'])).toBe(true);
+  expect(phoneValueMatches('+44 20 7946 0958', ['0044 20 7946 0958'])).toBe(true);
+  expect(phoneValueMatches('+44 20 7946 0959', ['0044 20 7946 0958'])).toBe(false);
+  for (const [table, columns] of Object.entries(PHONE_COLUMNS)) {
+    await findIdsByPhone({ $queryRaw: async (query: { sql: string; values: unknown[] }) => {
+      expect(query.sql).toContain("'^00', '', ''");
+      expect(query.values[0]).toEqual(['442079460958']);
+      return [];
+    } }, table as keyof typeof PHONE_COLUMNS, columns[0], ['0044 20 7946 0958']);
+  }
+});
+it('backs every non-email selector with a leading index column or exact phone expression', () => {
+  const root = resolve('prisma/migrations');
+  const sql = readdirSync(root).filter((name) => /^\d/.test(name)).map((name) => readFileSync(resolve(root, name, 'migration.sql'), 'utf8')).join('\n');
+  for (const spec of COVERAGE_MODELS.filter((item) => item.ownership === 'owned')) {
+    for (const field of spec.phone ?? []) expect((PHONE_COLUMNS as Record<string, readonly string[]>)[spec.model], `${spec.model}.${field}`).toContain(field);
+    const fields = [...(spec.id ?? []).map(([field]) => field), ...(spec.actor ? ['actorId'] : [])];
+    for (const field of fields) {
+      expect(sql, `${spec.model}.${field}`).toMatch(new RegExp(`ON "${spec.model}"\\s*\\("${field}"(?:,|\\))`));
+    }
+  }
+  for (const [table, columns] of Object.entries(PHONE_COLUMNS)) for (const column of columns) {
+    expect(sql, `${table}.${column}`).toContain(`ON "${table}" (regexp_replace(regexp_replace("${column}", '[^0-9]', '', 'g'), '^00', '', ''));`);
+  }
 });

@@ -72,12 +72,6 @@ export const COVERAGE_MODELS: readonly CoverageModel[] = [
     ['purchaserEmail'],
   ),
   model(
-    'affiliateOrganization',
-    'AffiliateOrganization',
-    { contactName: 'name', contactEmail: 'alias', notes: 'text' },
-    ['contactEmail'],
-  ),
-  model(
     'speakerApplicant',
     'SpeakerApplicant',
     {
@@ -126,16 +120,6 @@ export const COVERAGE_MODELS: readonly CoverageModel[] = [
     ['email'],
     [['clerkUserId', 'clerk']],
   ),
-  model(
-    'vendor',
-    'Vendor',
-    {
-      contactName: 'name', contactEmail: 'aliasRow', contactPhone: 'null', notes: 'text',
-    },
-    ['contactEmail'],
-    undefined,
-    { phone: ['contactPhone'] },
-  ),
   model('eulaAcceptance', 'EulaAcceptance', { acceptedByEmail: 'alias', ipAddress: 'null' }, [
     'acceptedByEmail',
   ]),
@@ -143,7 +127,7 @@ export const COVERAGE_MODELS: readonly CoverageModel[] = [
     'bugReport',
     'BugReport',
     {
-      reporterEmail: 'aliasRow', reporterName: 'name', reporterClerkId: 'null', description: 'text', title: 'text', pageUrl: 'null', screenshotUrl: 'null', pageContext: 'json',
+      reporterEmail: 'aliasRow', reporterName: 'name', reporterClerkId: 'null', pageUrl: 'null', screenshotUrl: 'null', pageContext: 'json',
     },
     ['reporterEmail'],
     [['reporterClerkId', 'clerk']],
@@ -186,7 +170,7 @@ export const COVERAGE_MODELS: readonly CoverageModel[] = [
     undefined,
     [['contactId', 'contact']],
     {
-      ownershipJustification: 'contactId is the subject\'s own CrmContact; the enrichment row is that person\'s provider profile and names no other person.',
+      ownershipJustification: 'contactId comes only from a CrmContact matched by the subject\'s requested email, never by phone alone; the enrichment row is that person\'s provider profile and names no other person.',
     },
   ),
   model(
@@ -196,7 +180,7 @@ export const COVERAGE_MODELS: readonly CoverageModel[] = [
     undefined,
     [['contactId', 'contact']],
     {
-      ownershipJustification: 'contactId is the subject\'s own CrmContact; the link row is that person\'s role join and names no other person.',
+      ownershipJustification: 'contactId comes only from a CrmContact matched by the subject\'s requested email, never by phone alone; the link row is that person\'s role join and names no other person.',
     },
   ),
   model(
@@ -218,7 +202,7 @@ export const COVERAGE_MODELS: readonly CoverageModel[] = [
     'supportCase',
     'SupportCase',
     {
-      fromEmail: 'alias', fromName: 'name', subject: 'text', csatComment: 'text',
+      fromEmail: 'alias', fromName: 'name',
     },
     ['fromEmail'],
   ),
@@ -237,14 +221,6 @@ export const COVERAGE_MODELS: readonly CoverageModel[] = [
       accessToken: 'token',
     },
     ['email'],
-  ),
-  model(
-    'mediaPartnerApplication',
-    'MediaPartnerApplication',
-    {
-      contactName: 'name', contactEmail: 'alias', description: 'text', reviewNotes: 'text',
-    },
-    ['contactEmail'],
   ),
   model(
     'lead',
@@ -347,6 +323,10 @@ export const COVERAGE_MODELS: readonly CoverageModel[] = [
       ownershipJustification: 'registrationId is the subject\'s own Registration; the review is that person\'s event review.',
     },
   ),
+  model('sessionSpeaker', 'SessionSpeaker', { name: 'name', title: 'null', company: 'null', imageUrl: 'null', linkedinUrl: 'null', bio: 'null', clerkUserId: 'null' }, undefined, [['clerkUserId', 'clerk']]),
+  model('userBadge', 'UserBadge', { clerkUserId: 'token' }, undefined, [['clerkUserId', 'clerk']]),
+  model('karmaLedgerEntry', 'KarmaLedgerEntry', { clerkUserId: 'token', metadata: 'json' }, undefined, [['clerkUserId', 'clerk']]),
+  model('mcpOAuthAuthorizationCode', 'McpOAuthAuthorizationCode', { clerkUserId: 'token', codeHash: 'token', codeChallenge: 'token' }, undefined, [['clerkUserId', 'clerk']]),
   model(
     'domainEvent',
     'DomainEvent',
@@ -372,6 +352,8 @@ export const COVERAGE_MODELS: readonly CoverageModel[] = [
  * and must contain "linked/multi-person row — #421".
  */
 export const REMOVED_LINKED_MODELS = [
+  'Post', 'SessionPullQuote',
+  'EventSponsor', 'AffiliateOrganization', 'Vendor', 'MediaPartnerApplication', 'Session', 'VolunteerWaiverAcceptance', 'MessageReport', 'SessionAttendanceEvidence', 'AttendanceException', 'SupportCaseViewer', 'CrmDeliverable', 'Project', 'ProjectMilestone', 'ProjectTask', 'ProjectTaskNote', 'ProjectTaskAttachment', 'EventPlan', 'EventPlanFigure', 'EventPlanDocument', 'BoothStaffToken',
   'AttendeeMessage',
   'Broadcast',
   'CfpReviewRecusal',
@@ -389,3 +371,9 @@ export const REMOVED_LINKED_MODELS = [
   'SupportMessage',
   'UnroutedInboundEmail',
 ] as const;
+
+/** Company rows may contain multiple contacts; never infer personal ownership. */
+export const ORGANIZATION_RECORD_MODELS: ReadonlySet<string> = new Set([
+  'Organization', 'Sponsor', 'EventSponsor', 'AffiliateOrganization', 'Vendor',
+  'MediaPartnerApplication', 'EventAttendeeOrganization',
+]);

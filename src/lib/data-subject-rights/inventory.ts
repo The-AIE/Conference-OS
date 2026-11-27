@@ -64,7 +64,7 @@ export type CoverageModel = {
   /** Optional third and fourth entries are a kind column and its required value. */
   id?: ReadonlyArray<readonly [string, AnchorName, string?, string?]>;
   redact: Readonly<Record<string, RedactOp>>;
-  /** Indexed `actorId` lookup (clerk id, mailbox, or harvested record id). */
+  /** Indexed `actorId` lookup (verified Clerk id or requested mailbox). */
   actor?: boolean;
   /**
    * Columns copied into a DSAR export. An empty list is not an allowlist.
@@ -82,16 +82,18 @@ export type CoverageModel = {
  * stripping secret-looking names off the table.
  */
 export const EXPORT_ALLOWLIST: Readonly<Record<string, readonly string[]>> = {
+  SessionSpeaker: ['id', 'name', 'title', 'company', 'imageUrl', 'linkedinUrl', 'bio', 'displayOrder'],
+  UserBadge: ['id', 'awardedAt'],
+  KarmaLedgerEntry: ['id', 'points', 'createdAt'],
+  McpOAuthAuthorizationCode: ['id', 'expiresAt', 'usedAt', 'createdAt'],
   Event: ['id', 'name', 'slug', 'description', 'supportEmail', 'status', 'startDate', 'endDate', 'timezone'],
   Organization: ['id', 'name', 'tagline', 'location', 'legalEntityName', 'contactEmail', 'createdAt', 'updatedAt'],
   GroupOrder: ['id', 'purchaserFirstName', 'purchaserLastName', 'purchaserEmail', 'quantity', 'unitPriceCents', 'amountCents', 'currency', 'paymentMethod', 'paymentStatus', 'status', 'claimExpiresAt', 'paidAt', 'createdAt', 'updatedAt'],
-  AffiliateOrganization: ['id', 'name', 'contactName', 'contactEmail', 'quota', 'notes', 'createdAt'],
   SpeakerApplicant: ['id', 'emailNorm', 'firstName', 'lastName', 'organization', 'jobTitle', 'linkedinUrl', 'outreachOptIn', 'disposition', 'notes', 'firstSeenAt', 'lastSeenAt'],
   SupportChat: ['id', 'visitorEmail', 'visitorName', 'escalated', 'escalatedAt', 'flagged', 'flagReason', 'resolvedAt', 'topic', 'sentiment', 'createdAt', 'updatedAt'],
   NewsletterSubscriber: ['id', 'email', 'source', 'createdAt'], BroadcastRecipient: ['id', 'name', 'email', 'phone', 'channel', 'status', 'error', 'createdAt'],
   VolunteerSignup: ['id', 'name', 'email', 'phone', 'notes', 'status', 'createdAt', 'updatedAt'], SessionSignup: ['id', 'name', 'email', 'status', 'createdAt', 'updatedAt'],
   SponsorCompTicket: ['id', 'claimedByEmail', 'status', 'createdAt', 'updatedAt'], CfpReviewer: ['id', 'email', 'name', 'status', 'inviteSentAt', 'createdAt', 'updatedAt'],
-  Vendor: ['id', 'name', 'contactName', 'contactEmail', 'contactPhone', 'website', 'quoteAmountCents', 'quoteReference', 'quoteUrl', 'notes', 'createdAt', 'updatedAt'],
   EulaAcceptance: ['id', 'version', 'acceptedByEmail', 'ipAddress', 'acceptedAt', 'createdAt'],
   BugReport: ['id', 'title', 'description', 'pageContext', 'reporterName', 'reporterEmail', 'status', 'type', 'severity', 'createdAt', 'updatedAt'],
   AttendeeConsent: ['id', 'attendeeEmail', 'purpose', 'consentText', 'consentVersion', 'granted', 'scope', 'sourceIp', 'grantedAt', 'withdrawnAt', 'createdAt', 'updatedAt'],
@@ -101,10 +103,9 @@ export const EXPORT_ALLOWLIST: Readonly<Record<string, readonly string[]>> = {
   CrmContactEnrichment: ['id', 'companyName', 'jobTitle', 'linkedInUrl', 'companySize', 'industry', 'provider', 'fetchedAt', 'confidence', 'createdAt', 'updatedAt'],
   CrmContactLink: ['id', 'subjectKind', 'createdAt'], PushSubscription: ['id', 'email', 'userAgent', 'createdAt', 'updatedAt'],
   EventMember: ['id', 'email', 'role', 'status', 'createdAt', 'updatedAt'], CeProgramRole: ['id', 'role', 'email', 'name', 'createdAt', 'updatedAt'],
-  SupportCase: ['id', 'number', 'status', 'priority', 'subject', 'fromEmail', 'fromName', 'tags', 'firstResponseAt', 'resolvedAt', 'snoozedUntil', 'csatScore', 'csatComment', 'csatRespondedAt', 'createdAt', 'updatedAt'],
+  SupportCase: ['id', 'fromEmail', 'fromName'],
   SupportCaseParticipant: ['id', 'email', 'name', 'source', 'createdAt'],
   MediaRegistration: ['id', 'firstName', 'lastName', 'email', 'outlet', 'roleTitle', 'portfolioUrl', 'coverageIntent', 'datesAttending', 'status', 'reviewNotes', 'revokedAt', 'createdAt', 'updatedAt'],
-  MediaPartnerApplication: ['id', 'orgName', 'website', 'description', 'contactName', 'contactEmail', 'ctaTitle', 'ctaDescription', 'ctaUrl', 'ctaLabel', 'status', 'reviewNotes', 'createdAt', 'updatedAt'],
   Lead: ['id', 'source', 'firstName', 'lastName', 'email', 'companyName', 'jobTitle', 'capturedAt'], OrgPartnerContact: ['id', 'name', 'email', 'role', 'isPrimary', 'createdAt', 'updatedAt'],
   PartnerOnboardingInvite: ['id', 'email', 'status', 'wizardStep', 'expiresAt', 'redeemedAt', 'revokedAt', 'completedAt', 'createdAt', 'updatedAt'],
   QueueRoutingRule: ['id', 'matchKind', 'matchValue', 'priority', 'enabled', 'createdAt', 'updatedAt'],
@@ -170,14 +171,15 @@ export const KNOWN_LIMITS = [
   'SupportCaseParticipant is matched by the participant email only. Another person on the same support case is not exported or erased unless that person\'s own email is the requested address.',
   'Linked and multi-person rows are not erased or exported. That includes AttendeeMessage, Broadcast, CfpReviewRecusal, CfpScore, CfpSubmissionNote, CrmActivity, CrmContactCollision, CrmNote, CrmTask, PromoterReport, Referral, SupportCaseMessage, SupportCaseNote, SupportMessage, and UnroutedInboundEmail. Each is a linked/multi-person row — #421. A coverage entry may select through a foreign key only when it is marked owned and the justification names why that key is the subject\'s own record.',
   'Configuration is never subject data. Event, Organization, QueueRoutingRule, and site/install settings are catalogued CONFIG and are excluded from erase and export. Erasing an address that is Event.supportEmail or Organization.contactEmail leaves that operational column unchanged. Event.earlyAccessEmails is the same class of install configuration.',
-  'Identifiers are not discovered from data rows. The subject set is fixed at the start: the requested email, the Clerk user id of the account whose verified email equals that address, and a phone only when the request supplies one. The Clerk id comes from the identity provider, not from a clerkUserId column on an email-matched row. Additional emails or phones must be supplied in the request. Discovery is read-only and uses indexed lookups on that fixed set only. Ordinary logs do not scan DomainEvent.payload or AuditLog.diff. Legacy erasure, export, and watchdog process receipts are the exception: a compatibility scan selects by action or event name and checks JSON for the requested email regardless of actor. Person identifiers do not grow from data rows. A phone or Clerk id stored on a matched row is not added to the set. The ids of the subject\'s own Registration, CfpSubmission, VolunteerProfile, and CrmContact rows, matched by that fixed email, request-supplied phone, or verified Clerk id, select owned catalog entries keyed by those ids. Those record ids are not new person identifiers and are never taken from a linked row. A row reached only through an id learned from a linked row is not selected. DomainEvent is selected by an exact indexed actorId match when that actor is the verified Clerk id or the requested email. AuditLog is selected by an exact indexed actorId match on the same terms. actorId is an id, not an email column. An ordinary log whose actor is not the subject is left even when the JSON names the subject; the process-receipt compatibility scan only rewrites matching plaintext emails.',
+  'Identifiers are not discovered from data rows. The subject set is fixed at the start: the requested email, the Clerk user id of the account whose verified email equals that address, and a phone only when the request supplies one. The Clerk id comes from the identity provider, not from a clerkUserId column on an email-matched row. Additional emails or phones must be supplied in the request. Discovery is read-only and uses indexed lookups on that fixed set only. Ordinary logs do not scan DomainEvent.payload or AuditLog.diff. Legacy erasure, export, and watchdog process receipts are the exception: a compatibility scan selects by action or event name and checks JSON for the requested email regardless of actor. Person identifiers do not grow from data rows. A phone or Clerk id stored on a matched row is not added to the set. The ids of the subject\'s own Registration, CfpSubmission, VolunteerProfile, rows matched by that fixed email, request-supplied phone, or verified Clerk id, plus CrmContact rows matched by the requested email only, select owned catalog entries keyed by those ids. Those record ids are not new person identifiers and are never taken from a linked row. A row reached only through an id learned from a linked row is not selected. DomainEvent is selected by an exact indexed actorId match when that actor is the verified Clerk id or the requested email. AuditLog is selected by an exact indexed actorId match on the same terms. actorId is an id, not an email column. An ordinary log whose actor is not the subject is left even when the JSON names the subject; the process-receipt compatibility scan only rewrites matching plaintext emails.',
   'Writes use up to three Serializable passes after indexed discovery, each with a 60-second timeout. Post-commit verification uses one RepeatableRead snapshot for primary rows, dependent answers, coverage, and rediscovered ledger rows. It includes answers on previously erased registrations. New data committed after that snapshot requires another erasure; completion is evidence about the snapshot, not a permanent write barrier. Each write pass and completion checks that the request still owns its PROCESSING claim. A timed-out pass rolls back and the request is FAILED; earlier committed passes remain applied. A re-run is safe and idempotent. Erasure, export, and watchdog process receipts are retained even when their actor is the subject.',
   'Scalar-list email columns are matched with Prisma has against the normalized lookup values. A list entry that differs only by case and is the row\'s only identifier is not selected.',
-  'Rows that store only a Clerk id and no email, name, phone, or free-text column (KarmaLedgerEntry) are not rewritten. Referral is a linked/multi-person row — #421 and is exempt.',
+  'Clerk-only UserBadge, KarmaLedgerEntry and McpOAuthAuthorizationCode rows are owned and selected by the verified Clerk id; credentials and internal account identifiers are excluded from exports.',
+  'SessionSpeaker rows without a verified Clerk link have only display identity and cannot safely be selected by name. They are left unchanged; linked speaker rows are selected by exact Clerk id.',
   'Volunteer waiver acceptance still refuses erasure until manual review. That evidence is not anonymized by this path.',
   'Plaintext ledger rows, including PROCESSING rows, are rewritten while preserving updatedAt so privacy housekeeping cannot renew the watchdog deadline. Ledger rows completed before the keyed hash still hold plaintext until the next export or erasure for that same address rewrites them. The rewrite compares the trimmed, lowercased address, so a stored `ADA@example.com` matches a request for `ada@example.com`. The erasure rewrite commits in the same Serializable transaction as the subject writes; a failure after discovery leaves those rows unchanged.',
   'DirectoryConnectToken is an opaque capability. Erasure deactivates it and replaces the token when the row is selected. The schema name detector does not see it; the coverage list and its behavior test do.',
-  'JSON redaction replaces a phone number only when the request supplies that phone, it is at least 5 characters, and the leaf is the subject\'s identifier. A phone stored on a matched row is not added to the set. Other numbers, booleans, and nulls in a shared payload are left in place on erasure. Normalized phone columns select owned catalog rows, Registration, ScholarshipApplication, and VolunteerProfile when the request supplies at least five trimmed characters; no owned phone column is deliberately excluded. This preserves the legacy character threshold, not a five-digit minimum; short or reused phone numbers can identify multiple rows, so the supplied number must be verified as belonging to the requester. Phone columns on a row selected by email are still cleared.',
+  'Phone matching requires at least seven normalized digits in the request. Punctuation does not count. Exact digit equality is indexed; a leading 00 international prefix is removed after punctuation (0044 and +44 match). Domestic country codes and trunk prefixes are not inferred. Shared or recycled numbers require requester verification. Phone-only CRM matches do not seed dependent enrichment or link ownership. Phone columns on a row selected by email are still cleared.',
   'An AuditLog row is selected by an exact actorId match only. A row whose entityId is the subject Clerk id, or any other subject record id, is not exported and its diff is not rewritten when actorId belongs to another person. A staff audit of the subject (actorId staff_123, entityId the subject Clerk id) stays unchanged. DomainEvent has no entity selector and is selected by an exact actorId match only. Tracked in https://github.com/The-AIE/Conference-OS/issues/421.',
 ] as const;
 
@@ -186,6 +188,64 @@ function linkedRow(because: string): string {
 }
 
 export const PII_EXEMPTIONS: Readonly<Record<string, string>> = {
+  MediaResourceFile: 'CONFIG: filename labels a shared event media resource, not a verified person; file names alone cannot establish subject ownership.',
+  Post: linkedRow('Published editorial content carries an author display name but no verified subject identifier; selecting by a shared name could erase another author or shared article.'),
+  OffsiteEvent: 'CONFIG: locationName identifies an offsite venue, not a person; shared event configuration is excluded from subject erasure and export.',
+  CeProviderApproval: 'CONFIG: bodyName and providerLegalName identify an accrediting body and provider organization; shared program approval is not a personal record.',
+  McpOAuthClient: 'CONFIG: clientName labels an OAuth application, not a person; shared client credentials and redirects are excluded from subject erasure and export.',
+  SessionPullQuote: linkedRow('A public quotation and speakerName are shared session content without a subject identifier; selecting by display name could affect another person.'),
+  EventSponsor: linkedRow('An organization sponsorship joins the sponsor company to an event with shared contracts, benefits and business notes; no contact owns this row.'),
+  SiteIntegrationSettings: 'CONFIG: Provider enablement flags and integration settings configure the installation, not an individual person. Excluded from subject erasure and export.',
+  Venue: 'CONFIG: Venue name identifies a location, not a person. Excluded from subject erasure and export.',
+  Room: 'CONFIG: Room name identifies a room in a venue, not a person. Excluded from subject erasure and export.',
+  TicketType: 'CONFIG: Ticket product names and pricing describe event configuration. Excluded from subject erasure and export.',
+  CfpCommunicationSettings: 'CONFIG: The updater Clerk id records administrative provenance for shared CFP communication settings. Excluded from subject erasure and export.',
+  Track: 'CONFIG: Track names describe program categories, not people. Excluded from subject erasure and export.',
+  SponsorTier: 'CONFIG: Tier names describe sponsorship products, not people. Excluded from subject erasure and export.',
+  SponsorBenefit: 'CONFIG: Benefit names describe sponsorship entitlements, not people. Excluded from subject erasure and export.',
+  SponsorAddOn: 'CONFIG: Add-on names describe sponsorship products, not people. Excluded from subject erasure and export.',
+  ApiKey: 'CONFIG: Key names label organization API credentials; subject discovery must not revoke shared service access. Excluded from subject erasure and export.',
+  ExpenseCategory: 'CONFIG: Category names classify event expenses, not people. Excluded from subject erasure and export.',
+  VenueBoothLayout: 'CONFIG: Layout names describe shared floor plans, not people. Excluded from subject erasure and export.',
+  Badge: 'CONFIG: Badge names describe award definitions, not their recipients. Excluded from subject erasure and export.',
+  InviteList: 'CONFIG: List names describe shared invitation audiences, not one recipient. Excluded from subject erasure and export.',
+  SavedSegment: 'CONFIG: Segment names and filters configure shared audiences, not one person. Excluded from subject erasure and export.',
+  CrmPipeline: 'CONFIG: Pipeline names configure shared sales workflows, not people. Excluded from subject erasure and export.',
+  CrmPipelineStageDef: 'CONFIG: Stage names configure shared sales workflows, not people. Excluded from subject erasure and export.',
+  CrmTag: 'CONFIG: Tag names classify contacts, not individual people. Excluded from subject erasure and export.',
+  LinkedInMarketingConnection: 'CONFIG: The connectedByClerkId is administrative provenance for organization marketing credentials. Excluded from subject erasure and export.',
+  LinkedInAdCampaign: 'CONFIG: Campaign names and provider ids describe shared advertisements; the creator Clerk id is administrative provenance. Excluded from subject erasure and export.',
+  MetaMarketingConnection: 'CONFIG: The connectedByClerkId is administrative provenance for organization advertising credentials. Excluded from subject erasure and export.',
+  MetaAdCampaign: 'CONFIG: Campaign names describe shared advertisements; the creator Clerk id is administrative provenance. Excluded from subject erasure and export.',
+  GoogleAdsConnection: 'CONFIG: The connectedByClerkId is administrative provenance for organization advertising credentials. Excluded from subject erasure and export.',
+  GoogleAdsCampaign: 'CONFIG: Campaign names describe shared advertisements; the creator Clerk id is administrative provenance. Excluded from subject erasure and export.',
+  GoogleAdsAdGroup: 'CONFIG: Ad group names configure shared advertisements, not people. Excluded from subject erasure and export.',
+  AdminClaim: 'CONFIG: The claimant Clerk id is installation ownership evidence; erasure cannot release the administrator claim. Excluded from subject erasure and export.',
+  CeProgram: 'CONFIG: Program names describe continuing education configuration, not people. Excluded from subject erasure and export.',
+  SupportQueue: 'CONFIG: Queue names describe shared support routing, not people. Excluded from subject erasure and export.',
+  SupportSavedView: 'CONFIG: Names, owner Clerk ids and filters configure organizer queue views that may be shared. Excluded from subject erasure and export.',
+  CrmDeliverableTemplate: 'CONFIG: Template names configure shared partner deliverables, not people. Excluded from subject erasure and export.',
+  ProjectTemplate: 'CONFIG: Template names and creator provenance configure reusable shared project plans. Excluded from subject erasure and export.',
+  EventAttendeeOrganization: 'CONFIG: Company names and logos are public organization display configuration, not contact records. Excluded from subject erasure and export.',
+  AffiliateOrganization: linkedRow('Company record with several OrgPartnerContact rows; its quota and partnership notes belong to the organization. Excluded from subject erasure and export.'),
+  Vendor: linkedRow('Company record with embedded contact details and shared quotes, expenses and business notes. Excluded from subject erasure and export.'),
+  MediaPartnerApplication: linkedRow('Organization application with shared publication, CTA and review content; the embedded contact is not the organization. Excluded from subject erasure and export.'),
+  Session: linkedRow('Program session can have several speakers; embedded primary-speaker fields do not establish ownership of the shared session. Excluded from subject erasure and export.'),
+  VolunteerWaiverAcceptance: linkedRow('Signed waiver evidence links a volunteer to a versioned legal document; erasure is blocked for manual review, preserving typedName and textSnapshot. Excluded from subject erasure and export.'),
+  MessageReport: linkedRow('Moderation evidence links reporter, message and resolver; a resolver Clerk id does not confer ownership. Excluded from subject erasure and export.'),
+  SessionAttendanceEvidence: linkedRow('Attendance evidence links attendee and recording staff; the recorder Clerk id is not the attendee. Excluded from subject erasure and export.'),
+  AttendanceException: linkedRow('Attendance exception links attendee and resolving staff; resolver identity does not confer ownership. Excluded from subject erasure and export.'),
+  SupportCaseViewer: linkedRow('Presence joins a staff viewer to a shared case; it is not the requesting visitor identity. Excluded from subject erasure and export.'),
+  CrmDeliverable: linkedRow('Partner deliverables and their names describe shared organization obligations, not one contact. Excluded from subject erasure and export.'),
+  Project: linkedRow('Shared organizer project contains several participants; creator identity does not confer subject ownership. Excluded from subject erasure and export.'),
+  ProjectMilestone: linkedRow('Named milestone is part of a shared project, not a personal profile. Excluded from subject erasure and export.'),
+  ProjectTask: linkedRow('Task names creator and assignee and contains shared project content. Excluded from subject erasure and export.'),
+  ProjectTaskNote: linkedRow('Author Clerk id identifies staff writing on a shared task, potentially about other participants. Excluded from subject erasure and export.'),
+  ProjectTaskAttachment: linkedRow('Uploader Clerk id identifies staff attaching shared project material, potentially about other participants. Excluded from subject erasure and export.'),
+  EventPlan: linkedRow('Plan names creator and approver and contains shared event operational content. Excluded from subject erasure and export.'),
+  EventPlanFigure: linkedRow('Acknowledgement identity links staff to a shared event plan figure, not a personal profile. Excluded from subject erasure and export.'),
+  EventPlanDocument: linkedRow('Generated-by Clerk id is provenance for a shared event plan document. Excluded from subject erasure and export.'),
+  BoothStaffToken: linkedRow('Issuer user id identifies the organizer issuing shared booth staff credentials, not the credential holder. Excluded from subject erasure and export.'),
   Sponsor: 'Sponsor is a linked/multi-person row — #421. It is a company record: clerkUserId binds the first onboarding invite redeemer, who may differ from the embedded contact. Sponsor is neither erased nor exported.',
   EventTestimonial:
     'Public author name and quote with no email, Clerk id, or registration id. A shared display name would redact the wrong person, so this row is exempt until the model has a subject key.',
@@ -236,22 +296,8 @@ export const PII_EXEMPTIONS: Readonly<Record<string, string>> = {
   ),
 };
 
-/** Primary write columns from the round-22 payloads; layer 3 consumes this contract. */
+/** Primary write contract. Layer 3 must derive pending predicates from it and test every field. */
 export const PRIMARY_WRITE_FIELDS = {
-  Registration: ['firstName', 'lastName', 'email', 'phone', 'emailVerifyTokenHash', 'emailVerifyExpiresAt', 'phoneVerifyCodeHash', 'phoneVerifyExpiresAt', 'transferTokenHash', 'transferTokenExpiresAt'],
-  RegistrationAnswer: ['value'],
-  ScholarshipApplication: ['firstName', 'lastName', 'email', 'phone', 'organization', 'linkedinUrl', 'xHandle', 'referredBy', 'categoryDetail', 'careerSituation', 'whyAttending'],
-  VirtualRegistration: ['firstName', 'lastName', 'email', 'organization'],
-  TicketOrder: ['purchaserFirstName', 'purchaserLastName', 'purchaserEmail', 'billingCompany', 'billingContactName', 'billingEmail', 'billingAddress', 'taxId'],
-  GroupSeat: ['inviteEmail'],
-  CfpSubmission: ['firstName', 'lastName', 'email', 'bio', 'photoUrl', 'organization', 'jobTitle', 'linkedinUrl', 'xHandle', 'youtubeUrl', 'websiteUrl', 'speakerNotes', 'travelDetails', 'avNeeds', 'shirtSize'],
-  SpeakerComm: ['recipientName', 'recipientEmail', 'body', 'subject'],
-  VolunteerProfile: ['name', 'email', 'emailNormalized', 'phone', 'interests', 'availability', 'skills', 'otherHelp', 'internalNotes', 'status', 'statusUpdatedAt', 'statusUpdatedById'],
-  VolunteerBenefitGrant: ['labelSnapshot', 'conditionsSnapshot'],
-} as const satisfies Record<(typeof ERASE_MODELS)[number], readonly string[]>;
-
-/** Independently maintained pending-check read set. Every write column must be checked. */
-export const PRIMARY_PENDING_FIELDS = {
   Registration: ['firstName', 'lastName', 'email', 'phone', 'emailVerifyTokenHash', 'emailVerifyExpiresAt', 'phoneVerifyCodeHash', 'phoneVerifyExpiresAt', 'transferTokenHash', 'transferTokenExpiresAt'],
   RegistrationAnswer: ['value'],
   ScholarshipApplication: ['firstName', 'lastName', 'email', 'phone', 'organization', 'linkedinUrl', 'xHandle', 'referredBy', 'categoryDetail', 'careerSituation', 'whyAttending'],
