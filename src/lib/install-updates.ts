@@ -4,7 +4,7 @@
  */
 
 /**
- * Pinned-install Updates panel core (#1096).
+ * Pinned-install Updates panel core.
  *
  * Status + promote share the existing fail-safe model from
  * docs/runbooks/pinned-install-promotion.md:

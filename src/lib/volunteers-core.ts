@@ -181,7 +181,7 @@ export interface VolunteerSignupInput {
   email: string;
   phone?: string | null;
   notes?: string | null;
-  /** #795: required recording/photo release at volunteer commitment. */
+  /**  required recording/photo release at volunteer commitment. */
   recordingRelease?: boolean;
 }
 

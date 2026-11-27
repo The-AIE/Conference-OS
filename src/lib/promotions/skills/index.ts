@@ -4,7 +4,7 @@
  */
 
 /**
- * Promotion skills library (#437) — prebuilt playbooks that produce
+ * Promotion skills library  — prebuilt playbooks that produce
  * coordinated, channel-ready asset packs from event data.
  */
 

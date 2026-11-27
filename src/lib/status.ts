@@ -134,7 +134,7 @@ export function resolveStatusVersion(env: StatusEnv = process.env): string | nul
 }
 
 /**
- * Read-only snapshot of *this* deployment for the site-admin System page (#1125).
+ * Read-only snapshot of *this* deployment for the site-admin System page.
  * Reuses {@link resolveStatusVersion}; never compares against upstream releases.
  *
  * Vercel does not expose a commit timestamp as a system env var, so that field

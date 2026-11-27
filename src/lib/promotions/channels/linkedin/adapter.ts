@@ -4,8 +4,8 @@
  */
 
 /**
- * LinkedIn Ads channel adapter (#440) — Campaign Manager via Marketing API.
- * Mirrors the shared AdChannelAdapter shape Meta (#438) / Google (#439) use.
+ * LinkedIn Ads channel adapter  — Campaign Manager via Marketing API.
+ * Mirrors the shared AdChannelAdapter shape Meta  / Google  use.
  */
 
 import type { AdAssetPackage, AdAssetVariant } from '../../types';

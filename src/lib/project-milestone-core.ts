@@ -4,7 +4,7 @@
  */
 
 /**
- * Pure Production Hub #971 helpers: milestone progress, filtering, and
+ * Pure Production Hub  helpers: milestone progress, filtering, and
  * timeline/Gantt geometry. No Prisma / zod — safe for client + unit tests.
  * T-offset display stays in project-task-core.formatMilestoneOffset.
  */

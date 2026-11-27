@@ -9,7 +9,7 @@ import {
 } from '../env';
 
 /**
- * Env-gated Google Ads API configuration (#439).
+ * Env-gated Google Ads API configuration.
  *
  * Required for OAuth app: GOOGLE_ADS_CLIENT_ID + GOOGLE_ADS_CLIENT_SECRET
  *   + GOOGLE_ADS_DEVELOPER_TOKEN.

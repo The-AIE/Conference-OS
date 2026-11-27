@@ -4,7 +4,7 @@
  */
 
 /**
- * Deferred browser Sentry (#2299).
+ * Deferred browser Sentry.
  *
  * Turbopack does not tree-shake @sentry/nextjs, so a static import ships the
  * whole SDK (replay, feedback, rrweb: ~133 KB gzipped) on the critical path

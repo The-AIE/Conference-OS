@@ -4,7 +4,7 @@
  */
 
 /**
- * schema.org JSON-LD builders for public pages (#2007).
+ * schema.org JSON-LD builders for public pages.
  *
  * Absence is a first-class state: builders return `null` rather than emitting
  * placeholder fields, and callers skip the `<script>` tag entirely. Required
@@ -57,9 +57,9 @@ function nonEmpty(value: string | null | undefined): string | undefined {
 
 /**
  * schema.org Event.startDate/endDate accept a full ISO 8601 datetime.
- * Emit the stored instant as-is. Round 1 tried date-only YYYY-MM-DD to
+ * Emit the stored instant as-is.  tried date-only YYYY-MM-DD to
  * avoid midnight-UTC displaying as the prior evening in negative-offset
- * zones; round 2 showed that is unsafe — the organizer form uses
+ * zones; the organizer form uses
  * datetime-local and MCP accepts full datetimes, and there is no stored
  * signal distinguishing a bare date from a real time that lands on UTC
  * midnight (a NY evening can store as the next UTC calendar day). Dropping

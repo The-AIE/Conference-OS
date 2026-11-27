@@ -12,7 +12,7 @@ import {
 } from "@/lib/security-headers";
 
 /**
- * Correlation id for error logs + API error bodies (#516). Prefer a client-
+ * Correlation id for error logs + API error bodies. Prefer a client-
  * or edge-provided value when present; otherwise mint a UUID.
  */
 const REQUEST_ID_HEADER = "x-request-id";
@@ -32,8 +32,8 @@ function withRequestId(response: NextResponse, requestId: string): NextResponse 
 
 /**
  * Continue the request with a per-request CSP nonce on both the request
- * (so Next.js can stamp framework scripts) and the response (#505).
- * Also injects x-request-id for error correlation (#516).
+ * (so Next.js can stamp framework scripts) and the response.
+ * Also injects x-request-id for error correlation.
  */
 function nextWithCsp(req: NextRequest): NextResponse {
   const nonce = createCspNonce();

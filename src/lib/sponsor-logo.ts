@@ -4,7 +4,7 @@
  */
 
 /**
- * Public sponsor-logo resolution (#718).
+ * Public sponsor-logo resolution.
  *
  * Seeded demo data (and some stale EventSponsor rows) store DiceBear
  * "shapes" geometric placeholders as logoUrl. Those must never reach the

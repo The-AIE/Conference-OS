@@ -70,7 +70,7 @@ export const LEGACY_PATH_REDIRECTS: ReadonlyArray<{
     destination: '/events/:eventSlug/schedule',
     permanent: true,
   },
-  // #719: Sessions (and talks) fold into Schedule.
+  //  Sessions (and talks) fold into Schedule.
   {
     source: '/events/:eventSlug/sessions',
     destination: '/events/:eventSlug/schedule',

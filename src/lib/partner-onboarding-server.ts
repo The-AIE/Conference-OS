@@ -4,7 +4,7 @@
  */
 
 /**
- * #1222 partner onboarding — issue / redeem / wizard persistence.
+ *  partner onboarding — issue / redeem / wizard persistence.
  *
  * Clerk application invitations (new users) and sign-in tokens (existing
  * users) are the credentials. This module never generates tokens, never

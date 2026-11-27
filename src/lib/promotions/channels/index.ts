@@ -5,7 +5,7 @@
 
 /**
  * Paid channel adapters for the promotions module.
- * Meta (#438), LinkedIn (#440), and Google Ads (#439) all implement
+ * Meta, LinkedIn, and Google Ads  all implement
  * AdChannelAdapter against the same interface.
  */
 

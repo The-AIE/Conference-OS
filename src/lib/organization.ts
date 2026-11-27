@@ -52,8 +52,8 @@ export type {
  * than 500 — the same decision made in src/lib/homepage-data.ts.
  *
  * Callers that offer a writable "create" form must not treat null as "no row":
- * use classifyMissingOrganization() to distinguish a genuinely empty table
- * from a live row a full-column read can't satisfy (see #1820).
+ * use classifyMissingOrganization to distinguish a genuinely empty table
+ * from a live row a full-column read cannot satisfy.
  */
 export async function getOrganization(): Promise<Organization | null> {
   try {
@@ -75,11 +75,11 @@ export async function getOrganization(): Promise<Organization | null> {
 export type OrganizationAbsenceReason = 'no-row' | 'schema-mismatch';
 
 /**
- * Only meaningful after getOrganization() has returned null. Distinguishes a
+ * Only meaningful after getOrganization has returned null. Distinguishes a
  * genuinely empty Organization table from a live row that a full-column read
  * can't satisfy (P2021 table missing, or P2022 schema drift) — callers that
  * offer a writable "create" form need this so they don't render it over data
- * that already exists (see #1820).
+ * that already exists.
  */
 export async function classifyMissingOrganization(): Promise<OrganizationAbsenceReason> {
   try {
@@ -99,7 +99,7 @@ export async function classifyMissingOrganization(): Promise<OrganizationAbsence
  * migration has not been applied, rather than silently editing nothing.
  *
  * Organization is a singleton with no DB-level uniqueness constraint of its
- * own, so this find-then-create is wrapped in withSerializableRetry (#994)
+ * own, so this find-then-create is wrapped in withSerializableRetry
  * — the same guard applied to every other Organization writer in this
  * codebase (saveOrganization, saveFirstRunOrgIdentity) — even though this
  * particular accessor currently has no production caller. It is exported,

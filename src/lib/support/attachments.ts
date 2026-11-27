@@ -7,7 +7,7 @@ import { createLogger } from "@/lib/logger";
 import 'server-only';
 
 /**
- * Inbound attachment handling (#877).
+ * Inbound attachment handling.
  * Fetch signed download URLs from Resend, re-upload to UploadThing, store
  * only the resulting URL metadata — never blobs in Postgres.
  */

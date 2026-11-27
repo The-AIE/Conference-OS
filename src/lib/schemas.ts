@@ -8,7 +8,7 @@
  *
  * Pure consolidation of shapes already repeated across the existing zod
  * files. Do not invent stricter rules here — compose these instead of
- * re-declaring `z.string().min(1).max(200)` (and the other repeats).
+ * re-declaring `z.string.min(1).max(200)` (and the other repeats).
  */
 
 import { z } from "zod";
@@ -17,7 +17,7 @@ import {
   MAX_LIST_PAGE_SIZE,
 } from "@/lib/list-pagination";
 
-/** Required short identifier / name: `z.string().min(1).max(200)`. */
+/** Required short identifier / name: `z.string.min(1).max(200)`. */
 export const shortText = z.string().min(1).max(200);
 
 /** Trimmed required short text (vendor / partner / expense line names). */
@@ -25,7 +25,7 @@ export const shortTextTrimmed = z.string().trim().min(1).max(200);
 
 /**
  * Optional/nullable medium description, matching the repeated
- * `z.string().max(2000).optional().nullable()` shape.
+ * `z.string.max(2000).optional.nullable` shape.
  */
 export const mediumText = z.string().max(2000).optional().nullable();
 
@@ -43,7 +43,7 @@ export const idParam = shortText;
 export const requiredTruthy = z
   .custom<unknown>((value) => Boolean(value), { message: "Required" });
 
-/** Required non-empty trimmed string (`typeof x === "string" && x.trim()`). */
+/** Required non-empty trimmed string (`typeof x === "string" && x.trim`). */
 export const requiredTrimmedString = z.string().trim().min(1);
 
 const optionalIntString = z

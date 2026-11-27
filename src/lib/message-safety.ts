@@ -4,7 +4,7 @@
  */
 
 /**
- * #454: peer messaging safety — block, report, rate limits, moderation actions.
+ *  peer messaging safety — block, report, rate limits, moderation actions.
  *
  * Content profanity/hate gating stays in `@/lib/moderation` (already applied
  * on send via assertClean). This module owns interpersonal safety rails:

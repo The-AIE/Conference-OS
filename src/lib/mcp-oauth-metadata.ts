@@ -4,7 +4,7 @@
  */
 
 /**
- * Pure MCP OAuth discovery metadata builders (#1190).
+ * Pure MCP OAuth discovery metadata builders.
  *
  * Kept free of Prisma / server-only so resource-server auth (mcp-auth)
  * can attach WWW-Authenticate challenges without loading the DB client.

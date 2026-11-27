@@ -15,7 +15,7 @@ import {
 import { strictSpeakerNameKey } from "@/lib/speaker-display";
 
 /**
- * Speaker ↔ account links (#2001 PR 2).
+ * Speaker ↔ account links.
  *
  * - The organizer lookup proves email ownership through the identity provider
  *   (Clerk, in identity/clerk.ts; this file never imports a Clerk SDK): only
@@ -90,7 +90,7 @@ type LockedSession = {
 };
 
 /**
- * The account a primary-speaker write must unlink (#2001 round 2): the
+ * The account a primary-speaker write must unlink: the
  * session's current link, when the next speaker name has a different strict
  * key. Null when the name isn't written, nothing is linked, or only letter
  * case or spacing changed.
@@ -110,8 +110,8 @@ export function accountUnlinkedBySpeakerNameChange(
 export type SpeakerLinkClear = { speakerClerkUserId?: null };
 
 /**
- * Every write that can change a session's primary speaker goes through here
- * (#2001 round 2). A speaker link belongs to a person, not to the session: when
+ * Every write that can change a session's primary speaker goes through here.
+ * A speaker link belongs to a person, not to the session: when
  * an organizer replaces Ada with Grace, Ada's profile must not show on Grace's
  * page.
  *
@@ -146,7 +146,7 @@ export async function writeSessionWithSpeakerLinkGuard<T>(
 }
 
 /**
- * #2001 round 3: is the session's current primary speaker still the person
+ * Is the session's current primary speaker still the person
  * the caller saw? Strict key on both sides (trim, collapse whitespace,
  * lowercase), so a case or spacing edit still counts as the same person.
  */
@@ -350,8 +350,8 @@ async function sessionEventSlug(sessionId: string): Promise<string | null> {
 /**
  * Organizer link: the session's speaker and its one matching speaker row.
  *
- * `expectedSpeakerName` is the speaker the organizer saw in the modal (#2001
- * round 3). The Clerk lookup runs first, with no lock held across the network
+ * `expectedSpeakerName` is the speaker the organizer saw in the modal. The
+ * Clerk lookup runs first, with no lock held across the network
  * call; then, under the Session lock, a speaker replaced in the meantime (Ada
  * → Grace) links nothing, so Ada's account never lands on Grace's session.
  */
@@ -409,7 +409,7 @@ export async function linkSessionSpeakerByEmail(
 /**
  * Organizer unlink: clears the session and every row linked to its account.
  *
- * `expected` is what the organizer saw (#2001 round 3): the speaker name and
+ * `expected` is what the organizer saw: the speaker name and
  * the linked account. Under the Session lock, a different speaker or a
  * different account writes nothing, so a stale Unlink never clears a link
  * made for a new speaker.

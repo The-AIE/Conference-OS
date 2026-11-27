@@ -48,7 +48,7 @@ export function isSiteNavItemActive(pathname: string, item: SiteNavItem): boolea
 
 /**
  * True when the user is inside Site Administration (`/organizer/admin` or a
- * descendant). Those routes bring their own second-level sidebar (#1729), so
+ * descendant). Those routes bring their own second-level sidebar, so
  * the sitewide admin layout skips its page padding — same as event workspaces.
  */
 export function isSiteAdminWorkspacePath(pathname: string): boolean {

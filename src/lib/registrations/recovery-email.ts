@@ -4,7 +4,7 @@
  */
 
 /**
- * #2001: when anyone tries to register an email that already holds an active
+ *  when anyone tries to register an email that already holds an active
  * registration, the page says so and this email goes to the address stored on
  * that registration, never to the address typed into the form. Sent after the
  * response, at most once per (event, email) per 10 minutes.

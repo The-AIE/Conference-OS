@@ -4,7 +4,7 @@
  */
 
 /**
- * Spend provider registry + sync helpers (#441).
+ * Spend provider registry + sync helpers.
  */
 
 import type { SpendSnapshot } from '../attribution';

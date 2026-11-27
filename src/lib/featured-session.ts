@@ -13,7 +13,7 @@ type FeaturedSession = {
 
 /**
  * All curated featured sessions, ordered by featuredOrder then startTime.
- * Pure helper for the event-page keynotes section (#917) and unit tests.
+ * Pure helper for the event-page keynotes section  and unit tests.
  */
 export function selectFeaturedSessions<T extends FeaturedSession>(
   sessions: readonly T[]
@@ -49,7 +49,7 @@ export function selectFeaturedSession<T extends FeaturedSession>(
 
 /**
  * Prefer short highlight clip, then full recording, else null (placeholder).
- * #917 keynotes grid: never invent a URL; empty means "no video yet".
+ *  keynotes grid: never invent a URL; empty means "no video yet".
  */
 export function resolveHighlightVideoUrl(session: {
   highlightVideoUrl?: string | null;

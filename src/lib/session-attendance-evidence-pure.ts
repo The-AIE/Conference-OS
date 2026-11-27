@@ -4,7 +4,7 @@
  */
 
 /**
- * Pure helpers for #520 (no DB / server-only). Shared by unit tests and the
+ * Pure helpers for  (no DB / server-only). Shared by unit tests and the
  * server module.
  */
 

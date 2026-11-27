@@ -146,7 +146,7 @@ export async function getSponsorshipRevenue(eventId: string) {
         where: { paid: true, eventSponsor: { eventId } },
         select: { addOn: { select: { price: true } } },
       }),
-      // #876: open-deal amounts feed plan vs RevenueTarget. Exclude paid
+      //  open-deal amounts feed plan vs RevenueTarget. Exclude paid
       // (already in actuals) and LOST so plan is not double-counted / inflated.
       prisma.eventSponsor.findMany({
         where: {

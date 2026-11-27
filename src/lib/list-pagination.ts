@@ -2,7 +2,7 @@
  * Copyright (c) 2026 Mark R. Hinkle
  * SPDX-License-Identifier: AGPL-3.0-or-later
  *
- * Shared list pagination for organizer/public collection views (#450).
+ * Shared list pagination for organizer/public collection views.
  * Prefer server-side pagination via searchParams; use cursor (keyset) on
  * large tables (registrations, broadcast recipients). Never load unbounded
  * collections into the client for filter/sort.

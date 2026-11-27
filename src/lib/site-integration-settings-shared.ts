@@ -4,7 +4,7 @@
  */
 
 /**
- * Pure helpers for SiteIntegrationSettings backfill / divergence (#658).
+ * Pure helpers for SiteIntegrationSettings backfill / divergence.
  * Safe for scripts and unit tests (no server-only, no prisma, no secrets open).
  */
 

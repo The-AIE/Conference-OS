@@ -19,8 +19,8 @@
  *   "Get Tickets" button that leads nowhere useful is worse than showing
  *   nothing.
  * - `customHeroCta` only ever overrides the *destination* (label/href),
- *   never the availability gate itself — a round-1 review fix accidentally
- *   made it bypass `hasTicketTypes` too (caught by round 3 review), which
+ *   never the availability gate itself — conflating the two accidentally
+ *   made it bypass `hasTicketTypes` too, which
  *   let a native custom CTA show "Get Tickets" with zero purchasable
  *   inventory. Fixed: a native-kind CTA still requires at least one
  *   purchasable TicketType whether or not it has a custom label/href.

@@ -6,7 +6,7 @@
 import 'server-only';
 
 /**
- * Outbound support-desk replies (#878).
+ * Outbound support-desk replies.
  *
  * Sends via Resend with In-Reply-To / References + [CASE-nnn] subject token so
  * the contact's mail client threads correctly and inbound can re-attach.
@@ -35,12 +35,12 @@ export type OutboundReplyInput = {
   /** Optional override of From display; defaults use queue inbound address. */
   fromName?: string | null;
   /**
-   * #894 Stale-send guard: latest SupportCaseMessage.id the client had when
+   *  Stale-send guard: latest SupportCaseMessage.id the client had when
    * drafting. If a newer message exists, reject so the client can refresh.
    */
   expectedLastMessageId?: string | null;
   /**
-   * #892 Reply-all (default true): To = requester, Cc = other participants.
+   *  Reply-all (default true): To = requester, Cc = other participants.
    * false → To = requester only.
    */
   replyAll?: boolean;
@@ -125,7 +125,7 @@ export async function sendSupportCaseReply(
     return { ok: false, error: 'Case not found.', code: 'not_found' };
   }
 
-  // #894 stale-send guard
+  //  stale-send guard
   if (input.expectedLastMessageId !== undefined) {
     const latest = supportCase.messages[supportCase.messages.length - 1] as
       | { id?: string }
@@ -151,8 +151,8 @@ export async function sendSupportCaseReply(
     };
   }
 
-  // #892 reply-all recipients
-  // #924: re-filter against current queue inbounds + event support email +
+  //  reply-all recipients
+  //  re-filter against current queue inbounds + event support email +
   // automation-sender guard (participant rows can go stale after capture).
   const replyAll = input.replyAll !== false;
   const [participants, queueRows, eventRow] = await Promise.all([

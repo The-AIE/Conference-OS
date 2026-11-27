@@ -4,7 +4,7 @@
  */
 
 /**
- * Env-gated Sentry init helper (#589 / #96).
+ * Env-gated Sentry init helper (#96).
  *
  * Only DATABASE_URL is required to run the app. When SENTRY_DSN (or the
  * public client mirror NEXT_PUBLIC_SENTRY_DSN) is unset, init is a no-op and
@@ -65,7 +65,7 @@ function trimEnv(name: string): string {
 /**
  * Next inlines `process.env.NEXT_PUBLIC_*` into client bundles only when the
  * reference is a literal property access; `process.env[name]` stays a lookup
- * on an empty object in the browser (#2300). Public values are therefore
+ * on an empty object in the browser. Public values are therefore
  * read literally; server-only values may use trimEnv.
  */
 function trimValue(value: string | undefined): string {

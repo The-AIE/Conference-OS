@@ -4,7 +4,7 @@
  */
 
 /**
- * CRM → support reverse lookup (#888).
+ * CRM → support reverse lookup.
  * Cases matched by subjectKind/subjectId and/or normalized fromEmail.
  * Never unbounded: hard cap + open/total counts for the full match set.
  */

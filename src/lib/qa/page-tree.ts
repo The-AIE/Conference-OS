@@ -4,13 +4,13 @@
  */
 
 /**
- * Hierarchical page registry for QA walkthrough mode (#1059).
+ * Hierarchical page registry for QA walkthrough mode.
  *
  * Code-only catalog — new surfaces can be added here without a redesign or
  * schema migration. Paths may include `:param` placeholders; matching is
  * done by `matchPageKey` / `findPageByPathname`.
  *
- * Expanded from a 39-leaf skeleton to the full route inventory for #1302 by
+ * Expanded from a 39-leaf skeleton to the full route inventory for  by
  * merging three independent lane inventories (public/attendee, organizer
  * workspace, site-admin/cross-cutting/flags). Merge notes:
  *
@@ -462,7 +462,7 @@ export const QA_PAGE_TREE: readonly QaPageGroup[] = [
       { key: 'organizer.event.project-task', label: 'Project task drawer', path: '/organizer/events/:slug/projects/:projectId?taskId=:taskId' },
       { key: 'organizer.event.projects-team', label: 'Projects team', path: '/organizer/events/:slug/projects/team' },
 
-      // Settings hub base + each ?tab= leaf (18 tabs; ESP / Demo Mode are not organizer tabs, see #728 / #741)
+      // Settings hub base + each ?tab= leaf (18 tabs; ESP / Demo Mode are not organizer tabs, see)
       { key: 'organizer.settings', label: 'Event settings (default tab)', path: '/organizer/events/:slug/settings' },
       { key: 'organizer.settings.event-details-tab', label: 'Settings — Event details', path: '/organizer/events/:slug/settings?tab=event-details' },
       { key: 'organizer.settings.visibility-tab', label: 'Settings — Visibility', path: '/organizer/events/:slug/settings?tab=visibility' },
@@ -500,9 +500,9 @@ export const QA_PAGE_TREE: readonly QaPageGroup[] = [
       { key: 'admin.navigation', label: 'Site navigation editor', path: '/organizer/admin/navigation' },
       { key: 'admin.system', label: 'System / deployment identity', path: '/organizer/admin/system' },
       { key: 'admin.updates', label: 'Updates (pinned-install promote)', path: '/organizer/admin/updates' },
-      // #742 persona-impersonation — distinct from QA walkthrough mode below.
+      //  persona-impersonation — distinct from QA walkthrough mode below.
       { key: 'admin.test-mode', label: 'Test Mode hub (persona impersonation, #742)', path: '/organizer/admin/test-mode' },
-      // #1059 cos-qa-mode cookie / this walkthrough panel's own admin hub.
+      //  cos-qa-mode cookie / this walkthrough panel's own admin hub.
       { key: 'admin.qa-mode', label: 'QA walkthrough hub', path: '/organizer/admin/qa-mode' },
       { key: 'admin.venues', label: 'Venues & rooms', path: '/organizer/venues' },
     ],

@@ -4,7 +4,7 @@
  */
 
 /**
- * Third-party ticket link helpers (#784).
+ * Third-party ticket link helpers.
  *
  * When an event has `externalTicketUrl`, public register/buy CTAs point at that
  * HTTPS page and native paid cart/checkout is refused server-side. Comped paths
@@ -67,7 +67,7 @@ export function hasExternalTicketConfigured(
 }
 
 /**
- * Closed/past events must not show register CTAs (#745 / #784).
+ * Closed/past events must not show register CTAs.
  * COMPLETED and CANCELLED always close; otherwise past endDate closes.
  */
 export function isEventRegistrationClosed(input: {
@@ -88,7 +88,7 @@ export function nativeRegisterPath(eventSlug: string): string {
 }
 
 /**
- * Event-wide sold-out gate for public native ticket CTAs (#1231).
+ * Event-wide sold-out gate for public native ticket CTAs.
  *
  * Only non-comped / non-scholarship tiers count as sellable inventory. When
  * every sellable tier has `quantity - sold <= 0` (or there are no sellable
@@ -120,10 +120,10 @@ export function isEventSellableTicketsSoldOut(
  * Resolve the public register/buy CTA for hero, tickets band, nav, sessions.
  *
  * - Closed/past → hidden (via {@link isEventRegistrationClosed})
- * - Viewer already registered for this event → hidden (#1231 / #1211)
+ * - Viewer already registered for this event → hidden
  * - Valid external HTTPS URL + sales open → external (new tab)
  * - No external + sales open + not sold out → native /register
- * - Native path + every sellable tier sold out → hidden (#1231)
+ * - Native path + every sellable tier sold out → hidden
  * - Sales closed → hidden
  *
  * Optional `alreadyRegistered` / `allSellableTicketsSoldOut` default false so
@@ -184,7 +184,7 @@ export function resolvePublicTicketCta(input: {
 }
 
 /**
- * Visible label for a resolved public ticket CTA (#1231).
+ * Visible label for a resolved public ticket CTA.
  *
  * Native sales-open CTAs read "Buy Tickets". External keeps the prior
  * "Register" label (do not relabel the third-party path). Hidden → null.

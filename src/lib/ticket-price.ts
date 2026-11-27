@@ -39,7 +39,7 @@ export interface DiscountInput {
 /**
  * Apply a discount to an integer-cents price and return the integer-cents
  * amount to **quote, charge, AND receipt** — the single rounding authority for
- * the money path (#1329).
+ * the money path.
  *
  * Percentage discounts floor, matching the Stripe charge path in
  * `api/checkout/route.ts` (`unit_amount`), so quote, charge, and receipt can

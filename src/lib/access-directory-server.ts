@@ -46,7 +46,7 @@ import {
  * Freshness is re-checked at render time, not only when the snapshot is read:
  * the loader and the page await other reads afterwards (event memberships,
  * member account lookups, the events list). `finalizeAccessDirectoryFreshness`
- * runs at the end of `loadAccessDirectory()` and again in the page after its
+ * runs at the end of `loadAccessDirectory` and again in the page after its
  * last await, so a scan whose START is more than five minutes old by then is
  * shown as stale (`expired-before-render`), never as complete.
  *

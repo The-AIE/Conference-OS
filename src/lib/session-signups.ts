@@ -102,7 +102,7 @@ export function sessionRequiresSignup(
 }
 
 /**
- * Resolve whether session seat sign-ups are product-enabled (#726).
+ * Resolve whether session seat sign-ups are product-enabled.
  *
  * Two-level control:
  * - `Event.sessionSignupsEnabled` — event-wide default (default OFF).
@@ -506,7 +506,7 @@ export interface WaitlistPromotionNotice {
  */
 export function notifyWaitlistPromotion(notice: WaitlistPromotionNotice): void {
   // Pure module (no server imports) — keep console until a client-safe logger exists.
-  // eslint-disable-next-line no-console -- #1322: needs judgment (pure module)
+  // eslint-disable-next-line no-console -- pure module needs a client-safe logger
   console.info(
     '[session-signups] waitlist-promoted',
     JSON.stringify({

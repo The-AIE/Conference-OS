@@ -11,8 +11,8 @@ import {
 } from "@/lib/speaker-display";
 
 /**
- * One batched UserProfile read for the accounts linked to speakers on a page
- * (#2001). No query when nothing is linked, so unlinked pages do no extra work.
+ * One batched UserProfile read for the accounts linked to speakers on a page.
+ * No query runs when nothing is linked, so unlinked pages do no extra work.
  */
 export async function loadLinkedSpeakerProfiles(
   clerkUserIds: Iterable<string | null | undefined>,

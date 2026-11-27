@@ -6,7 +6,7 @@
 import 'server-only';
 
 /**
- * Per-queue auto-ack on first inbound (#879).
+ * Per-queue auto-ack on first inbound.
  *
  * Loop-guard policy is documented in `rules.ts` (RFC 3834). This module only
  * performs the side effects after pure eligibility returns ok.

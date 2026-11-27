@@ -40,7 +40,7 @@ export type CreateCaseWithNumberInput = {
   subject: string;
   fromEmail: string;
   fromName: string | null;
-  /** #1601: initial priority, resolved from the queue's defaultPriority. */
+  /**  initial priority, resolved from the queue's defaultPriority. */
   priority: SupportCasePriorityName;
   subjectKind: CrmSubjectKind | null;
   subjectId: string | null;
@@ -103,7 +103,7 @@ export async function createCaseAtNumber(
 
 /**
  * Create a new case with retry on concurrent number collision (unique
- * eventId+number). Avoids TOCTOU gap between max()+1 and insert.
+ * eventId+number). Avoids TOCTOU gap between max+1 and insert.
  *
  * Each attempt is its own statement against `db`. Do not wrap this retry
  * loop inside one interactive transaction that must also survive a P2002 —

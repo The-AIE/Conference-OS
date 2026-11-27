@@ -40,7 +40,7 @@ export interface FirstRunStatus {
  * in" (see assertFirstRunOrAdmin in src/app/setup/actions.ts) — on an
  * install with open sign-up that is anyone who reaches /setup, not
  * necessarily the operator. Claiming first closes that window, and the
- * claim itself is already first-come by design (#506). `complete` means the
+ * claim itself is already first-come by design. `complete` means the
  * install has an admin, org identity, and at least one event — the wizard
  * has nothing left to do and the caller should redirect away.
  */
@@ -52,13 +52,13 @@ export function computeFirstRunStep(status: FirstRunStatus): FirstRunStep {
 }
 
 /**
- * The client's `advanceFromServer()` (setup-client.tsx) calls this after
+ * The client's `advanceFromServer` (setup-client.tsx) calls this after
  * re-fetching a fresh `FirstRunStep` from the server, to decide whether to
  * redirect away (nothing left to do — including the case where an admin
  * and/or event already existed from outside the wizard's own session) or
  * show that step locally. Extracted as its own pure function so this
- * specific decision boundary — the one round-1 cross-vendor review on
- * PR #993 flagged as needing regression coverage — is unit-testable
+ * specific decision boundary —  on
+ *  flagged as needing regression coverage — is unit-testable
  * without rendering the component (this repo has no component-level
  * render-test infrastructure; see STATE.md's established pattern of
  * extracting pure decision logic out of client components for exactly
@@ -75,7 +75,7 @@ export function defaultEventEndDate(startDate: Date): Date {
 
 /**
  * Deterministic slug-dedup candidates for a base slug: `base`, `base-2`,
- * `base-3`, ... up to `max` total candidates. Pure — the caller checks each
+ * `base-3`,... up to `max` total candidates. Pure — the caller checks each
  * candidate against the database in order and uses the first free one.
  */
 export function buildSlugCandidates(base: string, max = 8): string[] {

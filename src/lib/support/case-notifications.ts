@@ -6,7 +6,7 @@
 import 'server-only';
 
 /**
- * Internal organizer email notifications for support case collaboration (#890).
+ * Internal organizer email notifications for support case collaboration.
  * Recipients are ALWAYS event members (Clerk-linked organizers). Never the case requester.
  */
 

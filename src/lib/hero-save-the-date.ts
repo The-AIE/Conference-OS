@@ -4,7 +4,7 @@
  */
 
 /**
- * #2104: when the hero's primary button is this event's own save-the-date
+ *  when the hero's primary button is this event's own save-the-date
  * page, the hero renders the inline block instead of that button.
  *
  * Inline only for an exact match:

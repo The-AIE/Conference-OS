@@ -4,7 +4,7 @@
  */
 
 /**
- * MCP CRM tool handlers (#880). Thin wrappers over focused CRM services — no
+ * MCP CRM tool handlers. Thin wrappers over focused CRM services — no
  * parallel query logic. ACL (role tier + event scope) is enforced by
  * handleMcpRequest before these run.
  *

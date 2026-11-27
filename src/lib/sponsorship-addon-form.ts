@@ -4,7 +4,7 @@
  */
 
 /**
- * Pure add-on form parsing for the organizer sponsorship page (#734).
+ * Pure add-on form parsing for the organizer sponsorship page.
  * Dollars (form) → integer cents (storage). No Prisma / server-only imports
  * so client components and unit tests can share the same money math.
  */

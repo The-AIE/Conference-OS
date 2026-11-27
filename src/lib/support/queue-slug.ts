@@ -4,7 +4,7 @@
  */
 
 /**
- * Pure slug helper for SupportQueue CRUD (#878).
+ * Pure slug helper for SupportQueue CRUD.
  */
 
 /** Stable queue slug from display name (lowercase kebab). */

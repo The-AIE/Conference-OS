@@ -4,7 +4,7 @@
  */
 
 /**
- * Production hard-assert for SECRETS_ENCRYPTION_KEY (issue #637).
+ * Production hard-assert for SECRETS_ENCRYPTION_KEY.
  *
  * TypeScript twin of scripts/secrets-encryption-key-guard.mjs. Used at
  * runtime boot (instrumentation.ts) so production fails loudly if the key

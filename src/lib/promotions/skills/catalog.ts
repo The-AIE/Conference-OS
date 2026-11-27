@@ -4,7 +4,7 @@
  */
 
 /**
- * Starter promotion playbooks (#437). Conference-agnostic; driven by
+ * Starter promotion playbooks. Conference-agnostic; driven by
  * SkillEventContext (dates, speakers, tickets, tracks, sponsors).
  *
  * To add a skill: define a PromotionSkill object and append it to
@@ -176,7 +176,7 @@ export const lastChanceSkill: PromotionSkill = {
   buildSchedule: lastChanceSchedule,
 };
 
-/** Built-in playbooks shipped with #437. Order is UI display order. */
+/** Built-in playbooks shipped with. Order is UI display order. */
 export const STARTER_PROMOTION_SKILLS: PromotionSkill[] = [
   earlyBirdSkill,
   speakerAnnouncementSkill,

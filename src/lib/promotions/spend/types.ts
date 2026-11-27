@@ -4,9 +4,9 @@
  */
 
 /**
- * Spend-provider contract for paid promo channels (#441).
+ * Spend-provider contract for paid promo channels.
  *
- * Channel create/manage adapters (#438 Meta, #439 Google, #440 LinkedIn)
+ * Channel create/manage adapters ( Meta,  Google,  LinkedIn)
  * own campaign CRUD. Providers here only pull performance metrics
  * (spend / impressions / clicks) for the attribution loop.
  */

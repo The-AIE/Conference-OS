@@ -4,7 +4,7 @@
  */
 
 /**
- * Parse `sponsors+<event-slug>@<receiving-domain>` recipient aliases (#1745).
+ * Parse `sponsors+<event-slug>@<receiving-domain>` recipient aliases.
  * These are operator-facing routing addresses, not customer-facing mailboxes.
  *
  * The full address is required: local-part `sponsors+<slug>` AND a domain

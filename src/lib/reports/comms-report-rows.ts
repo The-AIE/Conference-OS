@@ -4,7 +4,7 @@
  */
 
 /**
- * Pure aggregation for communications reports (#463).
+ * Pure aggregation for communications reports.
  * No Prisma / server-only imports — unit-testable.
  */
 

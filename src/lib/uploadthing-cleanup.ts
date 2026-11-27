@@ -5,8 +5,8 @@
 import 'server-only';
 
 /**
- * Provider-side cleanup for UploadThing-hosted files (#972, cross-vendor
- * review findings 1–2). Database rows reference provider files by `fileKey`;
+ * Provider-side cleanup for UploadThing-hosted files (cross-vendor
+ *  1–2). Database rows reference provider files by `fileKey`;
  * whenever a row is removed (single delete, task cascade-delete) or an upload
  * is rejected after the vendor already stored it, the provider copy must be
  * deleted too or it stays downloadable forever.
@@ -54,8 +54,8 @@ export async function deleteUploadThingFiles(
   }
   try {
     // UTApi.deleteFiles only reports an AGGREGATE {success, deletedCount} —
-    // it never identifies which specific keys failed (round 2 review,
-    // BLOCKER). A resolved promise is NOT proof every key was deleted: the
+    // it never identifies which specific keys failed. A resolved promise is
+    // not proof every key was deleted: the
     // provider can report `success: true` with `deletedCount` short of what
     // was requested (partial failure), and the prior code logged every
     // resolved call as success regardless. Only a `deletedCount` matching
@@ -68,7 +68,7 @@ export async function deleteUploadThingFiles(
     if (result.success && result.deletedCount === valid.length) {
       return { attempted: valid.length, deleted: true, orphanedKeys: [] };
     }
-    // eslint-disable-next-line no-console -- spy-tested (#1322)
+    // eslint-disable-next-line no-console -- spy-tested
     console.error(
       'UploadThing cleanup reported incomplete deletion; orphaned keys:',
       valid.join(','),
@@ -76,7 +76,7 @@ export async function deleteUploadThingFiles(
     );
     return { attempted: valid.length, deleted: false, orphanedKeys: valid };
   } catch (error) {
-    // eslint-disable-next-line no-console -- spy-tested (#1322)
+    // eslint-disable-next-line no-console -- spy-tested
     console.error(
       'UploadThing cleanup failed; orphaned keys:',
       valid.join(','),

@@ -104,7 +104,7 @@ function isRoomTypeMismatch(
 }
 
 /**
- * Hard guards for schedule save / drag placement (#390 room, #743 speaker).
+ * Hard guards for schedule save / drag placement (#390 room,  speaker).
  * Room and speaker time overlaps block; capacity / room-type mismatches warn only.
  * `placement.roomId` may be null (unassigned) — speaker overlap is still enforced.
  */

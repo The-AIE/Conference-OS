@@ -6,8 +6,8 @@
 /**
  * Committed ConferenceOS product brand assets under public/brand/.
  *
- * Site Admin (#842) uses the mark in the organizer chrome. Public header
- * product-default fallback (#834) should import the same path rather than
+ * Site Admin  uses the mark in the organizer chrome. Public header
+ * product-default fallback  should import the same path rather than
  * inventing a second asset or hotlinking conferenceos.io.
  */
 

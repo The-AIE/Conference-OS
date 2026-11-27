@@ -4,7 +4,7 @@
  */
 
 /**
- * #1221 Sponsor / community-partner contacts.
+ *  Sponsor / community-partner contacts.
  *
  * Dual-read: prefer the primary row on OrgPartnerContact; fall back to the
  * parent's embedded contactName/contactEmail so pre-backfill (zero-contact)

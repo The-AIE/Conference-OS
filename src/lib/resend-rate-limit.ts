@@ -4,10 +4,10 @@
  */
 
 /**
- * Shared Resend send pacer (#1607).
+ * Shared Resend send pacer.
  *
  * Resend's 10 req/s cap is team-wide, not per caller. Every outbound send
- * already converges on `sendEmail()` in `resend.ts` (Inngest functions and
+ * already converges on `sendEmail` in `resend.ts` (Inngest functions and
  * plain server actions alike), so pacing lives here rather than in per-
  * function Inngest `rateLimit` config — that would silently miss any
  * caller that never goes through Inngest.
@@ -30,9 +30,9 @@
  * never a static top-level one. `rate-limit.ts` has its own top-level
  * `import 'server-only'`/`next/headers` — a static import of anything from
  * it pulls that whole module into the bundle graph of every consumer of
- * `sendEmail()` (26+ files), which broke the Turbopack build the moment a
+ * `sendEmail` (26+ files), which broke the Turbopack build the moment a
  * caller was reachable from a Pages Router/Client Component path. This is
- * exactly the hazard `rate-limit.ts`'s own `dbHit()` already works around
+ * exactly the hazard `rate-limit.ts`'s own `dbHit` already works around
  * for `@/lib/db` -- same pattern, one module up.
  */
 
@@ -194,7 +194,7 @@ export function _setResendRateLimitStoreForTests(
 
 /**
  * Test-only: inject now/sleep so pacing tests do not wait real seconds.
- * Omit to use `Date.now` / `setTimeout` (works with `vi.useFakeTimers()`).
+ * Omit to use `Date.now` / `setTimeout` (works with `vi.useFakeTimers`).
  */
 export function _setResendRateLimitClockForTests(next: Clock | null): void {
   testClockOverride = next;

@@ -9,7 +9,7 @@ import {
 } from '../env';
 
 /**
- * Env-gated Meta Marketing API configuration (#438).
+ * Env-gated Meta Marketing API configuration.
  *
  * Required for OAuth app: META_APP_ID + META_APP_SECRET.
  * Optional service-token shortcut (no interactive OAuth): META_ADS_ACCESS_TOKEN.

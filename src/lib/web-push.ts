@@ -285,7 +285,7 @@ export async function sendWebPush(
   // (stored by `/api/push/subscribe`, no allowlist of push-service
   // origins — legitimate browsers use many, e.g. fcm.googleapis.com,
   // updates.push.services.mozilla.com, *.notify.windows.com), and this is
-  // the ONE place the app makes an outbound `fetch()` to it. Reuse the
+  // the ONE place the app makes an outbound `fetch` to it. Reuse the
   // codebase's existing public-hostname check (rejects raw IP literals —
   // including hex/octal-obfuscated ones — and localhost/internal/.local/
   // home.arpa names) rather than trusting the naive `https://` prefix

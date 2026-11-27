@@ -4,7 +4,7 @@
  */
 
 /**
- * Admin-only Test Mode (#742) — client-safe types, constants, and pure
+ * Admin-only Test Mode  — client-safe types, constants, and pure
  * helpers. No Prisma, no Clerk, no Node `crypto` here so this module stays
  * importable from Client Components (the sitewide banner).
  *
@@ -21,14 +21,14 @@
  *   (`./clerk-production-keys.ts`) rather than inventing a new one.
  * - The authoritative signal is a **signed, httpOnly** cookie
  *   (`TEST_MODE_SESSION_COOKIE`, see `./test-mode-server.ts`) that only a
- *   server action gated by `requireAdmin()` can mint. This module's
+ *   server action gated by `requireAdmin` can mint. This module's
  *   `TEST_MODE_UI_COOKIE` is a **non-httpOnly, display-only** companion —
  *   exactly like `cos-demo-session` in `./demo-mode.ts` — read by the
  *   sitewide banner to decide whether to render. It carries no identity and
  *   is never treated as authorization by itself.
- * - Only `getCurrentUserOrTestIdentity()` (server-only) ever returns the
- *   fabricated identity; the global `getCurrentUser()` in `./auth.ts` is
- *   untouched, so admin pages, `requireAuthorized()`, `requireAdmin()`, and
+ * - Only `getCurrentUserOrTestIdentity` (server-only) ever returns the
+ *   fabricated identity; the global `getCurrentUser` in `./auth.ts` is
+ *   untouched, so admin pages, `requireAuthorized`, `requireAdmin`, and
  *   every other Clerk-role check are completely unaffected by Test Mode.
  * - Entering requires an `AuditLog` row (`test_mode.enter`, actorType HUMAN,
  *   actorId = the real admin) before session cookies change — the write must
@@ -40,7 +40,7 @@
  *   or swap a real Clerk session.
  */
 
-/** Fixed catalog of fabricated test personas (#742 acceptance criteria). */
+/** Fixed catalog of fabricated test personas ( acceptance criteria). */
 export const TEST_PERSONAS = ["attendee", "speaker", "sponsor", "volunteer"] as const;
 
 export type TestPersonaKey = (typeof TEST_PERSONAS)[number];
@@ -86,8 +86,8 @@ const CLERK_LIVE_SECRET_PREFIX = "sk_live_";
  * direction (detecting *test* keys in a declared-production environment).
  * A self-hosted deploy that never sets `VERCEL_ENV`, or a Preview
  * environment accidentally wired to live Clerk keys, would otherwise slip
- * past `isProductionAuthEnvironment`'s two-string check (#978 round-1
- * finding 3) — this is a second, independent signal.
+ * past `isProductionAuthEnvironment`'s two-string check. This is a second,
+ * independent signal.
  */
 export function hasLiveClerkKeys(env: TestModeEnv = process.env): boolean {
   const publishable = env.NEXT_PUBLIC_CLERK_PUBLISHABLE_KEY ?? "";

@@ -81,7 +81,7 @@ export const ROUTE_AUTH_GUARD_MARKERS: Record<
     { text: "embedConfig.findUnique", call: true },
     { text: "ticketInvoice.findUnique", call: true },
     { text: "groupOrder.findUnique", call: true },
-    // #793: the real check lives in resolveMediaResourcesAccess (token
+    //  the real check lives in resolveMediaResourcesAccess (token
     // shape + existence + event match + APPROVED + not revoked), called
     // directly in the route file, not inlined as a raw Prisma call here.
     { text: "resolveMediaResourcesAccess", call: true },
@@ -301,14 +301,14 @@ function escapeRegExp(value: string): string {
 // sufficiently adversarial rename, re-export, or call-through-a-variable
 // could still evade it -- closing that completely requires real AST
 // CallExpression analysis, which is out of scope for this batch. Known
-// residual gaps, accepted 2026-08-13 (#1327 rounds 3-5): call-expression
-// aliasing (e.g. `const guard = requireAdminApi; guard()`); optional-
-// chaining calls (`requireAdminApi?.()`); regex literals; computed
-// member access (`prisma["embedConfig"].findUnique()`); unmatched quotes
+// Residual call-expression gaps remain accepted because
+// aliasing (e.g. `const guard = requireAdminApi; guard`); optional-
+// chaining calls (`requireAdminApi?.`); regex literals; computed
+// member access (`prisma["embedConfig"].findUnique`); unmatched quotes
 // inside comments pairing with a later string; identifier-adjacent quotes
 // treated as non-string (e.g. `void"requireAdminApi("`) and non-ASCII
 // possessives (e.g. `José's`) escaping the possessive-apostrophe check.
-// Cross-vendor review confirmed no live route currently exploits any of
+//  confirmed no live route currently exploits any of
 // these (all protected routes have real matching calls; all public routes
 // have no forbidden calls) -- closed as a documented residual, not a bug.
 export function sourceHasMarker(

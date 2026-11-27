@@ -4,7 +4,7 @@
  */
 
 /**
- * First-run admin claim (#506).
+ * First-run admin claim.
  *
  * The Clerk-only check-then-act path is racy: two concurrent first-run users
  * can both observe "no admin" and both write `role: admin`. This module owns a
@@ -181,7 +181,7 @@ export function createInMemoryAdminClaimStore(): AdminClaimStore & {
 /**
  * Simulate N concurrent claim attempts against a shared store. Returns how
  * many got `claimed` / `already_owned` / `taken`. Exactly one `claimed` is the
- * success criterion for the #506 race fix.
+ * success criterion for the  race fix.
  */
 export async function simulateConcurrentAdminClaims(input: {
   clerkUserIds: string[];

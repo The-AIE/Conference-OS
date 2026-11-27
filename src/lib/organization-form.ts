@@ -7,7 +7,7 @@
  * Organization form validation — pure helpers only (no DB).
  *
  * Split from organization.ts so the organizer client can pre-validate before
- * calling the server action (#1209) without pulling prisma / server-only into
+ * calling the server action  without pulling prisma / server-only into
  * the browser bundle. organization.ts re-exports these for server callers and
  * existing unit tests.
  *
@@ -78,8 +78,8 @@ export const ORGANIZATION_URL_FIELDS: readonly OrganizationTextField[] = [
 ];
 
 /**
- * Image URL columns that organizers sometimes paste as inlined `data:` URIs
- * (issue #1209). These are URL fields — not file storage — so inlined base64
+ * Image URL columns that organizers sometimes paste as inlined `data:` URIs.
+ * These are URL fields — not file storage — so inlined base64
  * must be rejected with a specific message, and never posted through a server
  * action (a multi-MB WebP exceeds Next's default 1MB body limit and the save
  * fails with a generic client catch, not a field error).
@@ -103,7 +103,7 @@ export const ORGANIZATION_URL_MAX_LENGTH = URL_FIELD_MAX_LENGTH;
 
 export type OrganizationFormInput = Partial<Record<OrganizationTextField, string>> & {
   featuredEventId?: string | null;
-  /** #1745: distinct from featuredEventId. Empty string means unset. */
+  /**  distinct from featuredEventId. Empty string means unset. */
   sponsorshipInboxEventId?: string | null;
 };
 
@@ -113,7 +113,7 @@ export type OrganizationFieldErrors = Partial<Record<OrganizationTextField, stri
 export { isValidUrlOrPath };
 
 /**
- * Field-level URL check with specific, actionable messages (#1209).
+ * Field-level URL check with specific, actionable messages.
  * Thin wrapper over the shared client-safe guard; keeps site-relative paths
  * valid for seeded brand defaults.
  */
@@ -124,11 +124,11 @@ export function organizationUrlFieldError(value: string): string | undefined {
   });
 }
 
-/** #1983: the parent bar label is a short brand name, never a sentence. */
+/**  the parent bar label is a short brand name, never a sentence. */
 export const ORGANIZATION_PARENT_SITE_NAME_MAX_LENGTH = 80;
 
 /**
- * #1983: parent-site fields. The URL must be an absolute https URL: it is an
+ *  parent-site fields. The URL must be an absolute https URL: it is an
  * off-site destination on every public page, so a site path or http:// link
  * is always a mistake. Shape and length go through the shared URL guard, then
  * https through the navigation editor's external-link validator. A schemeless
@@ -169,7 +169,7 @@ export function isValidEmail(value: string): boolean {
  *
  * Safe to run on the client (pure). Call it before the server action so
  * oversized/inlined image values are rejected without hitting the 1MB body
- * limit (#1209).
+ * limit.
  */
 export function validateOrganizationInput(
   input: OrganizationFormInput
@@ -203,7 +203,7 @@ export function validateOrganizationInput(
 
 /**
  * Normalise for storage: trim everything, store empty strings as null, and
- * promote schemeless bare domains on URL fields to `https://…` (#1115).
+ * promote schemeless bare domains on URL fields to `https://…`.
  * Site-relative paths (`/brand/…`) and already-schemed http(s) URLs are
  * left unchanged.
  */

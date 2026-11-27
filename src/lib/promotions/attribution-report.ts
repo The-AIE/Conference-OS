@@ -4,7 +4,7 @@
  */
 
 /**
- * Pure report-row mapping for the paid-promo ROI report (#441).
+ * Pure report-row mapping for the paid-promo ROI report.
  * Kept free of Prisma so unit tests can exercise formatting without a DB.
  */
 

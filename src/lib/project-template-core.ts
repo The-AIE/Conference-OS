@@ -4,7 +4,7 @@
  */
 
 /**
- * Production Hub Playbook templates (#973).
+ * Production Hub Playbook templates.
  *
  * Pure validation + T-offset date math for `ProjectTemplate.itemsJson`.
  * No Prisma / zod — safe for client previews and unit tests.
@@ -39,15 +39,15 @@ export type ProjectTemplateItem = {
   /** Optional bar start offset (timeline). Defaults to dueOffsetDays when omitted. */
   startOffsetDays?: number;
   priority?: ProjectTaskPriorityValue;
-  /** #1363 plan section number ("01") when this item was imported from a plan. */
+  /**  plan section number ("01") when this item was imported from a plan. */
   sectionNumber?: string;
-  /** #1363 source row number from an imported organizer plan. */
+  /**  source row number from an imported organizer plan. */
   sourceNumber?: number;
 };
 
 export type ProjectTemplateItemsJson = ProjectTemplateItem[];
 
-/** Raised from 200 in #1363 so a large organizer playbook (~400 tasks) validates. */
+/** Raised from 200 in  so a large organizer playbook (~400 tasks) validates. */
 export const MAX_PROJECT_TEMPLATE_ITEMS = 500;
 const MAX_ITEMS = MAX_PROJECT_TEMPLATE_ITEMS;
 const MAX_TITLE = 200;
@@ -383,7 +383,7 @@ export function buildAnchoredPlaybookPlan(
   };
 }
 
-// ─── Reverse: derive template items from an existing project (#1443) ──────
+// ─── Reverse: derive template items from an existing project  ──────
 
 /**
  * A project task in the shape needed to reverse-engineer a template item.

@@ -20,12 +20,12 @@ import {
  * Ensure the five default support queues exist for an event.
  * Idempotent; does not overwrite existing inboundAddress / slaMinutes.
  *
- * #1601 defaultPriority is reconciled specially (unlike inboundAddress /
+ *  defaultPriority is reconciled specially (unlike inboundAddress /
  * slaMinutes): a NULL defaultPriority on an already-existing default queue
  * is backfilled from DEFAULT_SUPPORT_QUEUES on every call. This closes a
  * rollout/rollback race the migration's one-time backfill can't cover on
  * its own — an older app instance still writing during a zero-downtime
- * deploy (or a restored rollback) creates the row with the pre-#1601
+ * deploy (or a restored rollback) creates the row with the pre-
  * `create` call, which omits defaultPriority entirely, leaving it NULL
  * even after the migration has already run its backfill. Slice B persists
  * every organizer selection explicitly, including NORMAL, so a NULL Sponsors
@@ -61,7 +61,7 @@ export async function ensureDefaultSupportQueues(
         // `update({ where: { id } })`) so a hypothetical future writer that
         // sets a deliberate non-null value between the read above and this
         // write can never be clobbered — the guard makes the write a no-op
-        // instead of a blind overwrite (Codex review note on PR #1601).
+        // instead of a blind overwrite.
         await prisma.supportQueue.updateMany({
           where: { id: existing.id, defaultPriority: null },
           data: { defaultPriority: def.defaultPriority },
@@ -85,7 +85,7 @@ export async function ensureDefaultSupportQueues(
         sortOrder: def.sortOrder,
         slaMinutes: def.slaMinutes,
         inboundAddress,
-        // #1601: seed the queue-level initial-priority default (e.g. Sponsors
+        //  seed the queue-level initial-priority default (e.g. Sponsors
         // → HIGH). Existing non-null organizer values are never overwritten;
         // only the guarded legacy-null reconciliation above may update a row.
         defaultPriority: def.defaultPriority ?? null,
@@ -120,7 +120,7 @@ export async function getDefaultSupportQueueId(
 }
 
 /**
- * #1601 Resolve the INITIAL priority for a brand-new SupportCase being
+ *  Resolve the INITIAL priority for a brand-new SupportCase being
  * created in `queueId`, per that queue's `defaultPriority` (e.g. Sponsors →
  * HIGH). Called once, at case-creation time only — never on an appended
  * (existing-case) inbound, and never again afterward, so it can never

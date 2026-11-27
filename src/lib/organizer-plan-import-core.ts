@@ -4,16 +4,16 @@
  */
 
 /**
- * Parser for the one legacy organizer plan (#1363, #291).
+ * Parser for the one legacy organizer plan (#291).
  *
  * Pinned to that plan, not generic:
  * - `dueOffsetFromGate` stamps absolute calendar days (14, 15 and 16 September
  *   2026, 1 October 2026, 27 November 2026, 1 December 2026, 31 March 2027),
- *   fills a missing year with `month <= 3 ? 2027 : 2026` (0-based month), and
+ *   fills a missing year with `month <= 3 ? 2027: 2026` (0-based month), and
  *   defaults `now` to 2026-08-10. A different anchor changes the offsets these
  *   produce but not the calendar days, so passing the anchor in would not make
  *   the parser reusable.
- * - `defaultOrganizerPlanFigureSpecs()` hard-codes this plan's rooms and
+ * - `defaultOrganizerPlanFigureSpecs` hard-codes this plan's rooms and
  *   section numbers.
  *
  * Organizers never hit this at request time: `scripts/gen-sample-playbook.ts`

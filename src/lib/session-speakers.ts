@@ -21,7 +21,7 @@ import { normalizeOptionalHttpUrl } from "@/lib/url-validation";
  * With no co-speakers, extra rows are removed and a lone row for the primary
  * (from an import or seed) is kept and refreshed.
  *
- * Account links (#2001) belong to people: a row keeps its clerkUserId while
+ * Account links  belong to people: a row keeps its clerkUserId while
  * its name keeps the same strict key, and loses it when renamed to someone
  * else. The primary's link follows Session.speakerClerkUserId.
  */
@@ -256,7 +256,7 @@ export type PreviousPrimaryFields = Pick<
 >;
 
 /**
- * Pure diff from the saved rows to the lineup [primary, ...coSpeakers].
+ * Pure diff from the saved rows to the lineup [primary,...coSpeakers].
  *
  * `previousPrimaryName` is Session.speakerName before this save. The primary
  * row is the one matching it, so renaming the primary updates that row in

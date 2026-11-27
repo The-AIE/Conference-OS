@@ -5,9 +5,9 @@
 
 /**
  * Push a new CFP submitter onto the deployment Beehiiv publication and
- * tag them (#2309).
+ * tag them.
  *
- * Never throws. The CFP action schedules this with `after()` so the
+ * Never throws. The CFP action schedules this with `after` so the
  * Beehiiv round trips cannot delay the response. Replays must not call it.
  *
  * Existing subscribers are tagged with `applyTag` (POST one tag). Do not

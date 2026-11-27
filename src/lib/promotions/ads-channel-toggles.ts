@@ -4,7 +4,7 @@
  */
 
 /**
- * Pure helpers for deployment-wide paid-ad channel toggles (#1219).
+ * Pure helpers for deployment-wide paid-ad channel toggles.
  *
  * Precedence mirrors SiteIntegrationSettings ESP dual-read:
  * - Settings row present → row booleans are authoritative.

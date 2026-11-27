@@ -4,7 +4,7 @@
  */
 
 /**
- * #579: registration opt-in for community / Beehiiv community invites.
+ *  registration opt-in for community / Beehiiv community invites.
  *
  * Community invites require **explicit** CommPreference email × community
  * with optedIn=true (fail-closed). A missing row is not consent — unlike

@@ -4,7 +4,7 @@
  */
 
 /**
- * Pure helpers for organization sizzle-reel uploads (#1212).
+ * Pure helpers for organization sizzle-reel uploads.
  *
  * Poster reuses the existing `organizationImage` UploadThing route
  * (PNG/JPEG/WebP, 4MB — same as logo/favicon). Video is a sibling route
@@ -12,7 +12,7 @@
  * (the seeded asset is ~12MB) can be hosted. Both paths return a hosted
  * HTTPS URL; data URIs are never accepted.
  *
- * Security notes (same discipline as #1099 / #1114):
+ * Security notes (same discipline as):
  * - Exact MIME allowlist only (no `video/*`, no `image/*`, no SVG).
  * - Byte caps enforced before presign and again in onUploadComplete.
  * - URL provenance is checked with {@link isAllowedUploadThingUrl}.

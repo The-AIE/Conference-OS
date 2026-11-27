@@ -4,7 +4,7 @@
  */
 
 /**
- * QA walkthrough mode helpers (#1059 thin slice).
+ * QA walkthrough mode helpers ( thin slice).
  *
  * Fail-closed cookie gate + client-only progress persistence.
  * No schema / no DB — progress lives in localStorage keyed by reviewer email.

@@ -275,7 +275,7 @@ export async function searchPublicContent(
     db.eventSponsor.findMany({
       where: {
         event: publicEventFilter,
-        // #735: PROSPECTs are not public search hits.
+        //  PROSPECTs are not public search hits.
         ...publicEventSponsorWhere(),
         OR: [
           { sponsor: { companyName: contains(q) } },

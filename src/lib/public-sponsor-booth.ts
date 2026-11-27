@@ -8,7 +8,7 @@
  * fields (comp tickets, benefit statuses, registrations, clerkUserId).
  * Used by the public booth page and by a guard unit test.
  *
- * Logo URLs are resolved through #718's public sponsor-logo guard so DiceBear
+ * Logo URLs are resolved through the prior public sponsor-logo guard so DiceBear
  * geometric placeholders never reach the booth hero (same as the wall).
  */
 
@@ -65,7 +65,7 @@ type EventSponsorSource = {
   id: string;
   logoUrl: string | null;
   boothNumber: string | null;
-  /** #1248 media-partner CTA (VirtualBoothOffer shape on EventSponsor). */
+  /**  media-partner CTA (VirtualBoothOffer shape on EventSponsor). */
   ctaTitle?: string | null;
   ctaDescription?: string | null;
   ctaUrl?: string | null;
@@ -109,7 +109,7 @@ export function toPublicSponsorBoothView(
     url: o.url,
     ctaLabel: o.ctaLabel,
   }));
-  // #1248: media-partner CTA on EventSponsor when no virtual-booth offers.
+  //  media-partner CTA on EventSponsor when no virtual-booth offers.
   if (
     boothOffers.length === 0 &&
     es.ctaUrl &&

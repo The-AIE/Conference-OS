@@ -4,7 +4,7 @@
  */
 
 /**
- * Public-site visual templates (#661).
+ * Public-site visual templates.
  *
  * Structure layer (nav weight, hero shape, type ramp, schedule/speaker layout)
  * lives here. Brand tokens stay on Event.theme* and content on EventPageConfig.
@@ -147,7 +147,7 @@ export function visualTemplateDataAttr(id: VisualTemplateId): string {
 }
 
 /**
- * Accent authority (#661): Event.themeAccentColor is canonical.
+ * Accent authority: Event.themeAccentColor is canonical.
  * EventPageConfig.accentColor is legacy fallback only when Event accent is null.
  * themePrimaryColor is last-resort branding, not a substitute for accent when
  * an Event accent exists.

@@ -29,7 +29,7 @@ export type CapacityAvailabilityState =
   | "limited"
   | "open"
   | "uncapped"
-  /** Event ended / registration closed (#745) — never "Registration open". */
+  /** Event ended / registration closed  — never "Registration open". */
   | "closed";
 
 export type CapacityAvailabilityMessage = {
@@ -89,7 +89,7 @@ export function getCapacityAvailabilityMessage(input: {
   capacity: number | null | undefined;
   occupied: number;
   /**
-   * #745: event ended or registration closed. Callers should derive this from
+   *  event ended or registration closed. Callers should derive this from
    * the shared predicate (`isEventRegistrationClosed`) so hero labels, share
    * buttons, and register CTAs stay consistent.
    */
@@ -220,7 +220,7 @@ export function formatTicketRemainingLabel(input: {
 }
 
 /**
- * Default-private publication boundary for exact per-tier inventory (#1832).
+ * Default-private publication boundary for exact per-tier inventory.
  * Keep this separate from the scarcity formatter so callers cannot mistake a
  * real count for permission to disclose it.
  */

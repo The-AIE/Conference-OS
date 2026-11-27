@@ -22,7 +22,7 @@ import type {
 /**
  * Assemble a versioned export package from copy + optional creative + UTMs.
  * This is the handoff document for Meta/Google/LinkedIn adapters and the
- * skills library (#437).
+ * skills library.
  */
 export function buildAdAssetPackage(input: {
   event: EventAdContext;

@@ -256,7 +256,7 @@ function legacyTargetText(target: unknown): string {
 
 /**
  * Prisma 7 PrismaPg leaves meta.target unset. The constraint is
- * meta.driverAdapterError.cause.constraint.index or .fields, and only a
+ * meta.driverAdapterError.cause.constraint.index or.fields, and only a
  * UniqueConstraintViolation with that shape counts. A non-empty legacy
  * meta.target still wins, so a nested adapter value cannot reclassify it.
  */

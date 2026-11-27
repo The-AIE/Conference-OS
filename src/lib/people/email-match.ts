@@ -4,7 +4,7 @@
  */
 
 /**
- * #2001: literal email matching.
+ *  literal email matching.
  *
  * Prisma compiles `{ equals, mode: 'insensitive' }` to an unescaped ILIKE, so
  * `_` and `%` in an email act as wildcards. This compares the stored email,

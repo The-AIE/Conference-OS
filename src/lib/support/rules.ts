@@ -4,7 +4,7 @@
  */
 
 /**
- * Pure support-workflow rule evaluation (#879).
+ * Pure support-workflow rule evaluation.
  *
  * No I/O — unit-tested for auto-ack loop guards, keyword triggers,
  * SLA breach detection, and idle-case decisions.

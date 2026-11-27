@@ -6,7 +6,7 @@
 import 'server-only';
 
 /**
- * #1745 Cross-event Sponsors-inbox routing (new-mail only).
+ *  Cross-event Sponsors-inbox routing (new-mail only).
  *
  * Thread-match is checked by the inbound pipeline BEFORE this module runs
  * and always wins. This file is the ordered list of new-mail tiers:
@@ -295,7 +295,7 @@ export const SPONSORS_LOCKED_ROUTE_VIAS: ReadonlySet<NewMailRouteVia> = new Set(
 ]);
 
 /**
- * Subject-line event-name matching is a UI *suggestion* only (#1745).
+ * Subject-line event-name matching is a UI *suggestion* only.
  * Never used to route automatically.
  */
 export function suggestEventIdFromSubject(

@@ -5,7 +5,7 @@
 
 /**
  * Single source of truth for the ConferenceOS EULA shown during first-run
- * setup (#107). Since #1071 this is an AGPL-3.0-or-later notice plus operator
+ * setup (#107). Since  this is an AGPL-3.0-or-later notice plus operator
  * terms, not a restrictive EULA: it must never add terms that restrict AGPL
  * rights. Keep this text aligned with docs/EULA.md. Bump EULA_VERSION whenever the
  * substantive terms change so installers are re-prompted.

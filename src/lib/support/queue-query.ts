@@ -4,7 +4,7 @@
  */
 
 /**
- * Server-side sort + filter helpers for the support case queue (#891).
+ * Server-side sort + filter helpers for the support case queue.
  */
 
 import {
@@ -92,7 +92,7 @@ export type SupportListState = {
   dir: SupportSortDir;
 };
 
-/** Match URLSearchParams.get(): for a repeated page query key, use its first value. */
+/** Match URLSearchParams.get: for a repeated page query key, use its first value. */
 export function normalizeSupportListQueryValue(
   value: SupportListQueryValue,
 ): string | undefined {

@@ -4,7 +4,7 @@
  */
 
 /**
- * Optional Room.capacity helpers (#1251).
+ * Optional Room.capacity helpers.
  *
  * Null semantic matches session-signups for Session.capacityOverride:
  * null/undefined = unlimited / unknown (not zero, not a sentinel).

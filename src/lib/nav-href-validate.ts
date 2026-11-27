@@ -4,7 +4,7 @@
  */
 
 /**
- * Internal-link validation for the navigation editor (#832 acceptance
+ * Internal-link validation for the navigation editor ( acceptance
  * criterion: "Internal-link validation prevents saving a href that 404s").
  *
  * This is a maintained allow-list of the app's own route shapes, not a live
@@ -18,8 +18,8 @@
  * the class of mistake this guardrail exists to catch (a fat-fingered
  * `/nws` or `/evnets/foo/regsiter`, not a slug that was since deleted).
  * Dynamic shapes are matched with an exact-segment-count regex, not a bare
- * `startsWith()` prefix — a prefix let `/news/a/extra-garbage` through as
- * "valid" (#832 PR #990 round 1 finding), since the real route is exactly
+ * `startsWith` prefix — a prefix let `/news/a/extra-garbage` through as
+ * "valid", since the real route is exactly
  * one segment deep (`/news/[slug]`), not arbitrarily deep.
  *
  * Deliberately excluded: routes whose only real form carries a bearer
@@ -30,7 +30,7 @@
  * URL, not whoever is signed in — letting an organizer "link" one from a
  * PUBLIC nav would either be a dead link (no generic form exists) or, worse,
  * an organizer pasting one specific attendee's personal capability URL into
- * a menu every visitor sees (#832 PR #990 round 1 finding). Their *static*
+ * a menu every visitor sees. Their *static*
  * sibling forms (e.g. `sponsor-claim` with no token, `register/transfer`
  * with no token) are legitimate generic landing pages and stay allowed.
  *
@@ -159,7 +159,7 @@ function stripHash(href: string): string {
 }
 
 /**
- * Schemes that must never be stored as a nav href (#2285 review).
+ * Schemes that must never be stored as a navigation link.
  * `//evil.com` starts with `/`, so the internal allow-list would only reject
  * it when it fails to match a route — a later route pattern could accept it.
  * `data:` is a valid URL to `new URL` and is not https.
@@ -204,7 +204,7 @@ export function validateInternalHref(
     return { ok: false, reason: 'Links cannot contain spaces.' };
   }
   if (href.includes('?')) {
-    // #832 PR #990 round 2 finding: several real routes
+    //   several real routes
     // (sponsor-claim, register/group, register/group/claim,
     // register/transfer, confirmation, preferences, …) accept an OPTIONAL
     // query-string token (?token=/?order=) that grants the SAME bearer
@@ -308,7 +308,7 @@ export function validateMailtoHref(hrefInput: string): HrefValidationResult {
  * Single entry point the editor and server actions both call before saving.
  *
  * `external` means "open in a new tab", not "absolute URL". Same-tab https
- * and mailto links (the site-wide footer, #2282) are valid with
+ * and mailto links (the site-wide footer) are valid with
  * `external: false`. New-tab links use `external: true` and must still be
  * https or mailto. `http://` is rejected either way.
  */

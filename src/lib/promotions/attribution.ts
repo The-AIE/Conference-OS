@@ -4,10 +4,10 @@
  */
 
 /**
- * Paid-promo attribution helpers (#441).
+ * Paid-promo attribution helpers.
  *
  * Joins UTM-tagged registrations (from #141 first/last-touch capture and the
- * #436 promotions UTM contract) with channel spend snapshots so organizers
+ *  promotions UTM contract) with channel spend snapshots so organizers
  * can see cost-per-registration per channel/campaign.
  *
  * Pure functions only — DB access lives in attribution-server.ts.

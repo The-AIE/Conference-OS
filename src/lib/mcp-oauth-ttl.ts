@@ -37,7 +37,7 @@ export const MCP_OAUTH_ACCESS_TOKEN_TTL_MAX_HOURS = 8760;
  * to "no expiry".
  */
 export function resolveAccessTokenTtlMs(raw: string | undefined): number {
-  // Plain decimal only: Number() would also accept "0x10", "1e3" and "Infinity".
+  // Plain decimal only: Number would also accept "0x10", "1e3" and "Infinity".
   if (raw === undefined || !/^\s*\d+(\.\d+)?\s*$/.test(raw)) {
     return MCP_OAUTH_ACCESS_TOKEN_TTL_MS;
   }

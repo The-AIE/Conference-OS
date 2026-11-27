@@ -6,7 +6,7 @@
 import 'server-only';
 
 /**
- * Production Hub task collaboration notifications (#972).
+ * Production Hub task collaboration notifications.
  * Recipients are ALWAYS ACTIVE EventMembers. Never external contacts.
  */
 
@@ -145,7 +145,7 @@ ${
 
 /**
  * Per-trigger-gated Slack/Discord delivery for task assignment / blocked
- * transitions (#1028; resolves the #972 round-3 HIGH scope cut).
+ * transitions.
  *
  * Routes through the codebase's claimed-delivery ledger
  * (`deliverSlackEvent`/`deliverDiscordEvent` in
@@ -157,7 +157,7 @@ ${
  *    `enabled` AND its `triggers` array includes `PRODUCTION_TASK`. An event
  *    that enabled Slack/Discord for, say, registrations does NOT receive task
  *    events — it must opt into the Production tasks trigger explicitly. This
- *    is the exact defect the round-3 review blocked: the earlier draft gated
+ *    is the exact defect the the earlier draft gated
  *    on the bare `enabled` flag and would have spammed unrelated integrations.
  * 2. **Idempotent ledger.** A `SlackDelivery`/`DiscordDelivery` row keyed on
  *    `@@unique([eventId, idempotencyKey])` dedups duplicate/replayed sends and
@@ -184,7 +184,7 @@ export async function notifyProjectTaskChat(input: {
   /**
    * The task row's `updatedAt` from the DB write that triggered this
    * notification (an ISO string) — the transition-stable idempotency anchor,
-   * NOT `Date.now()`. See {@link notifyTaskAssigned} for the full rationale.
+   * NOT `Date.now`. See {@link notifyTaskAssigned} for the full rationale.
    */
   updatedAt: string;
 }): Promise<void> {
@@ -266,8 +266,8 @@ export async function notifyTaskAssigned(input: {
   dueAt?: string | null;
   /**
    * The task row's `updatedAt` from the actual DB write that triggered this
-   * notification (an ISO string) — NOT the current wall-clock time (#972
-   * round 10 review, MEDIUM finding). `Date.now()` here previously made the
+   * notification (an ISO string) — not the current wall-clock time.
+   * `Date.now` here previously made the
    * idempotency key different on every call, even for two calls describing
    * the identical transition (same task, same new assignee), defeating the
    * whole point of an idempotency key: a retried or replayed call for that
@@ -284,7 +284,7 @@ export async function notifyTaskAssigned(input: {
     kind: 'assigned',
     idempotencyKey: `project-task-assigned-${input.taskId}-${input.assigneeClerkId}-${input.updatedAt}`,
   }).catch(() => undefined);
-  // #1028: Slack/Discord chat fan-out, now per-trigger-gated through the
+  //  Slack/Discord chat fan-out, now per-trigger-gated through the
   // claimed-delivery ledger (see the doc comment on notifyProjectTaskChat).
   // Fires independently of whether the assignee email above actually sent
   // (actor==recipient skip, no member email, Resend unconfigured): the channel
@@ -315,9 +315,9 @@ export async function notifyTaskBlocked(input: {
   assigneeClerkId: string | null;
   blockedReason?: string | null;
   /**
-   * Same anchor as {@link notifyTaskAssigned}'s `updatedAt` (#972 round 10
-   * review, MEDIUM finding): the task row's `updatedAt` from the DB write
-   * that made this transition, not `Date.now()` — stable across duplicate/
+   * Same anchor as {@link notifyTaskAssigned}'s `updatedAt`: the task row's
+   * `updatedAt` from the database write
+   * that made this transition, not `Date.now` — stable across duplicate/
    * replayed calls for the identical transition, unlike wall-clock time.
    */
   updatedAt: string;
@@ -337,7 +337,7 @@ export async function notifyTaskBlocked(input: {
     excerpt: input.blockedReason ?? null,
     idempotencyKey: `project-task-blocked-${input.taskId}-${input.updatedAt}`,
   }).catch(() => undefined);
-  // #1028: per-trigger-gated Slack/Discord fan-out on the BLOCKED transition —
+  //  per-trigger-gated Slack/Discord fan-out on the BLOCKED transition —
   // see the matching call in notifyTaskAssigned above. Reaches both the task
   // drawer update path and the board drag-and-drop (moveTaskAction) path,
   // since both call this helper. Best-effort.
@@ -365,7 +365,7 @@ export async function notifyTaskMentions(input: {
   actorClerkId: string;
   mentionedClerkIds: string[];
   excerpt: string;
-  /** Persisted note id — the idempotency anchor (review finding 11). */
+  /** Persisted note id — the idempotency anchor. */
   noteId: string;
 }): Promise<void> {
   await Promise.all(

@@ -4,7 +4,7 @@
  */
 
 /**
- * Pure helpers for the public contact form (#1123).
+ * Pure helpers for the public contact form.
  *
  * Categories drive event-scoped support queue routing and tag the best-effort
  * organizer notification. Persistence itself lives in support/form-intake.
@@ -12,7 +12,7 @@
 
 import { escapeHtml } from '@/lib/safe-html';
 
-/** Exact labels from issue #1123. */
+/** Exact labels from. */
 export const CONTACT_CATEGORIES = [
   'General',
   'Sponsor',

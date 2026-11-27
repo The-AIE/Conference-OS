@@ -10,19 +10,18 @@
  * Why not `unstable_cache`: once its revalidate window passes, Next serves
  * the old value and refreshes in the background, and a refresh that throws is
  * swallowed. A failing identity provider could then keep an old "complete"
- * scan on screen with no warning, for as long as it kept failing (#2015
- * review, P1-B).
+ * scan on screen with no warning for as long as it kept failing.
  *
  * This store is a per-instance memo with explicit age checks:
  * - A snapshot no older than `maxAgeMs` is served as is.
- * - An older one is never served silently: `read()` awaits a fresh scan.
+ * - An older one is never served silently: `read` awaits a fresh scan.
  * - If that scan throws, the last snapshot comes back as `stale`, with its
  *   `scannedAt` and the error, so the page can say so.
  * - A scan that succeeds is still checked against its START time once it
  *   returns. If more than `maxAgeMs` passed, accounts read early may have
  *   changed before it finished, so it comes back as `stale` (reason
- *   `scan-too-slow`) and is never remembered as fresh (#2015 review, round 2).
- * - `invalidate()` (every write, and Rescan accounts) makes the next read scan
+ *   `scan-too-slow`) and is never remembered as fresh.
+ * - `invalidate` (every write, and Rescan accounts) makes the next read scan
  *   again. A scan already running when the write happened is never remembered
  *   as fresh, because it may predate the write.
  *
@@ -76,7 +75,7 @@ export function createSiteAccessSnapshotStore(options: {
 
   /** Newest scan result, fresh or not. The stale fallback reads this. */
   let snapshot: StoredSnapshot | null = null;
-  /** Bumped by invalidate(); only a snapshot from this generation is fresh. */
+  /** Bumped by invalidate; only a snapshot from this generation is fresh. */
   let generation = 0;
   /** Order scans by when they started, without trusting the wall clock. */
   let sequence = 0;

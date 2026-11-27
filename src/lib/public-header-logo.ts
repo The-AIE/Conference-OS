@@ -10,7 +10,7 @@ function nonBlank(value: string | null | undefined): string | null {
 }
 
 /**
- * Resolve the public header mark for event vs site-level surfaces (#834).
+ * Resolve the public header mark for event vs site-level surfaces.
  *
  * Priority:
  * 1. Event logo when the header is rendering an event surface

@@ -4,7 +4,7 @@
  */
 
 /**
- * Viewer-facing labels for the `BoothStatus` enum (#1600).
+ * Viewer-facing labels for the `BoothStatus` enum.
  *
  * The organizer booth-inventory admin and the public sponsor booth picker
  * both need to show a booth's claimed/available state as a badge. Rather

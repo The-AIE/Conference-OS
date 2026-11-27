@@ -54,7 +54,7 @@ export async function captureReferralClickFromRequest(input?: {
       normalizeReferralCode(counted) === code;
 
     // Durable visitor signal for refer_click karma (self-referral + ledger
-    // dedupe). Cookie alone is not used for karma awards (#1134).
+    // dedupe). Cookie alone is not used for karma awards.
     let visitorClerkId: string | null = null;
     try {
       visitorClerkId = await getCurrentSubject();

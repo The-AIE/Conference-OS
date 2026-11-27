@@ -4,7 +4,7 @@
  */
 
 /**
- * Thread-match helpers for support-desk inbound (#877).
+ * Thread-match helpers for support-desk inbound.
  *
  * Matching order (callers compose):
  *  1. In-Reply-To / References → known SupportCaseMessage.messageId

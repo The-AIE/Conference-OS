@@ -17,7 +17,7 @@ import { trackerCspSources } from "./tracker-hosts";
  *
  * script-src uses a per-request nonce (set in middleware) instead of
  * `'unsafe-inline'` so Next.js boot scripts and `next/script` tags can run
- * while blocking untrusted inline XSS (#505).
+ * while blocking untrusted inline XSS.
  */
 
 export type SecurityHeader = { key: string; value: string };
@@ -36,7 +36,7 @@ export type ContentSecurityPolicyOptions = {
 
 /**
  * Edge-safe IPv4 literal check (no `node:net`). Defined early so the Clerk
- * Frontend API host resolver can use it at module load (#1161).
+ * Frontend API host resolver can use it at module load.
  *
  * Deliberately treats leading-zero octets ("01.02.03.04") as IP-like too:
  * different URL/fetch implementations disagree on decimal vs. octal
@@ -84,8 +84,8 @@ export function effectiveScriptSrcHosts(
 }
 
 /**
- * Hostname shape for Clerk Frontend API hosts derived from the publishable key
- * (#1161). Same character class as imageRemoteHostSources — labels + dots only.
+ * Hostname shape for Clerk Frontend API hosts derived from the publishable key.
+ * Same character class as imageRemoteHostSources — labels + dots only.
  */
 const CLERK_FAPI_HOSTNAME_RE =
   /^[a-z0-9]([a-z0-9-]*[a-z0-9])?(\.[a-z0-9]([a-z0-9-]*[a-z0-9])?)+$/;
@@ -191,8 +191,8 @@ const SENTRY_INGEST_HOSTNAME_RE =
   /^(?=.{1,253}$)(?:[a-z0-9](?:[a-z0-9-]{0,61}[a-z0-9])?\.)+[a-z]{2,63}$/;
 
 /**
- * Host the browser Sentry SDK posts envelopes to, from this install's DSN
- * (#2300). Only the exact DSN host is allowed in connect-src, never a
+ * Host the browser Sentry SDK posts envelopes to, from this install's DSN.
+ * Only the exact DSN host is allowed in connect-src, never a
  * wildcard. Null when no DSN is configured or it is not a plain https URL
  * with a DNS hostname, so an unconfigured install's policy is unchanged.
  */
@@ -711,7 +711,7 @@ export function mediaSrcHostSources(): string[] {
 /**
  * True when the page's CSP `media-src` would let a <video>/<audio> load this
  * URL: a same-origin root-relative path, or an HTTPS URL on a host from
- * `mediaSrcHostSources()`. Anything else (another CDN, another UploadThing
+ * `mediaSrcHostSources`. Anything else (another CDN, another UploadThing
  * tenant when the host is pinned, http, protocol-relative) is false.
  */
 export function mediaSrcAllowsUrl(url: string): boolean {
@@ -730,7 +730,7 @@ export function buildContentSecurityPolicy(
     throw new Error("buildContentSecurityPolicy requires a non-empty nonce");
   }
 
-  // Custom Clerk Frontend API domain (#1161): derived once at module load from
+  // Custom Clerk Frontend API domain: derived once at module load from
   // NEXT_PUBLIC_CLERK_PUBLISHABLE_KEY. Null when unset/malformed — no-op.
   const clerkFapi = CLERK_FRONTEND_API_HOST;
 
@@ -749,7 +749,7 @@ export function buildContentSecurityPolicy(
       ...withOptionalHost(effectiveScriptSrcHosts(), clerkFapi, "https"),
     ].join(" "),
     // Tailwind + runtime theme style tags need 'unsafe-inline'.
-    // (style-src is out of scope for #505; script-src is the XSS priority.)
+    // (style-src is out of scope for; script-src is the XSS priority.)
     [
       "style-src",
       "'self'",
@@ -771,7 +771,7 @@ export function buildContentSecurityPolicy(
       "https://utfs.io",
       "https://*.ufs.sh",
       "https://images.unsplash.com",
-      // Compact YouTube thumbnails in SessionRecordingEmbed (#1911).
+      // Compact YouTube thumbnails in SessionRecordingEmbed.
       "https://i.ytimg.com",
       ...imageRemoteHostSources(),
       // Clerk serves user avatars from the Frontend API host on custom domains.
@@ -792,7 +792,7 @@ export function buildContentSecurityPolicy(
       "https://clerk-telemetry.com",
       "https://api.stripe.com",
       // Tracker connect hosts: only the configured vendors (#389).
-      // GA includes the #2185 signals hosts (regional analytics, www.google.com
+      // GA includes the  signals hosts (regional analytics, www.google.com
       // g/collect, and the exact DoubleClick stats host). Not *.google.com
       // and not *.doubleclick.net.
       ...trackers.connect,
@@ -801,9 +801,9 @@ export function buildContentSecurityPolicy(
       "https://vitals.vercel-insights.com",
       "https://*.uploadthing.com",
       "https://utfs.io",
-      // Browser Sentry envelopes (#2300): this install's exact DSN host only.
+      // Browser Sentry envelopes: this install's exact DSN host only.
       ...withOptionalHost([], SENTRY_INGEST_HOST, "https"),
-      // Meta Pixel Conversions API Gateway (#2293): exact env-listed hosts only.
+      // Meta Pixel Conversions API Gateway: exact env-listed hosts only.
       ...metaCapiGatewayHostSources(),
       "wss://*.clerk.accounts.dev",
       // Custom FAPI: HTTPS API calls + Clerk client websocket.
@@ -827,7 +827,7 @@ export function buildContentSecurityPolicy(
     "worker-src 'self' blob:",
     "object-src 'none'",
     "base-uri 'self'",
-    // #2272: Meta Pixel falls back to a hidden-form POST to /tr/ when an
+    //  Meta Pixel falls back to a hidden-form POST to /tr/ when an
     // event is too large for its GET beacon. Exact origin, and only when
     // this install enabled Meta.
     ["form-action", "'self'", ...trackers.formAction].join(" "),
@@ -843,15 +843,15 @@ const PERMISSIONS_POLICY =
   "accelerometer=(), camera=(), geolocation=(), gyroscope=(), magnetometer=(), microphone=(), payment=(), usb=(), interest-cohort=()";
 
 /**
- * Static security headers applied via next.config `headers()`.
+ * Static security headers applied via next.config `headers`.
  *
  * Content-Security-Policy is intentionally omitted here: a second CSP from
  * next.config would combine with the middleware CSP (browsers enforce every
  * policy), which would break nonce-only script-src. CSP is set per-request in
- * middleware (#505). HSTS and other transport headers stay here (#501).
+ * middleware. HSTS and other transport headers stay here.
  */
 /**
- * Meta Pixel Conversions API Gateway endpoints (#2293). A pixel with a CAPI
+ * Meta Pixel Conversions API Gateway endpoints. A pixel with a CAPI
  * Gateway posts events from the browser to the gateway host Meta lists in the
  * pixel's signals config (customer-hosted, e.g. `*.run.app`, `*.on.aws`). They
  * are per install, so they come from env, not code: META_CAPI_GATEWAY_HOSTS is
@@ -865,7 +865,7 @@ export function metaCapiGatewayHostSources(
 }
 
 /**
- * Per-install image asset hosts (#1100, #1116).
+ * Per-install image asset hosts.
  *
  * The same `IMAGE_REMOTE_HOSTS` list that widens next/image's
  * `remotePatterns` must also widen CSP `img-src`, because they are two

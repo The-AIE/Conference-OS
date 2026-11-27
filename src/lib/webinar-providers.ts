@@ -7,7 +7,7 @@
  * Display labels and URL-resolution helpers for virtual-session providers.
  * WEBINARJAM remains URL-based (manual link). BEEHIIV still resolves from stored
  * URLs on the public page; organizers can create/link via the Beehiiv Webinars
- * client (#468) when configured, with the same URL fields as the fallback.
+ * client  when configured, with the same URL fields as the fallback.
  */
 
 export const WEBINAR_PROVIDER_LABELS = {

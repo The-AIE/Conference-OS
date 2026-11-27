@@ -4,7 +4,7 @@
  */
 
 /**
- * #2001 PR 3: one comparison key for "is this the same person?" checks when
+ *  one comparison key for "is this the same person?" checks when
  * people are added (registrations, CFP, importers, Possible duplicates).
  * These are comparison keys, not display values — never write them back over
  * what the person typed.

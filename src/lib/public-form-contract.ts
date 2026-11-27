@@ -4,7 +4,7 @@
  */
 
 /**
- * Public form validation + error-handling contract (#841).
+ * Public form validation + error-handling contract.
  *
  * Pure helpers so every public submission surface can share the same
  * a11y/submit discipline without re-implementing string glue. Money/consent
@@ -33,7 +33,7 @@ export type PublicFormSubmitState = {
 };
 
 /**
- * Inventory of public submission surfaces for #841 migration tracking.
+ * Inventory of public submission surfaces for  migration tracking.
  * Keep paths relative to repo root. `contractAdopted` flips as forms migrate.
  */
 export type PublicFormInventoryEntry = {

@@ -6,7 +6,7 @@
 import { normalizeOptionalHttpUrl } from "@/lib/url-validation";
 
 /**
- * The person's own details win (#2001 PR 2).
+ * The person's own details win.
  *
  * Public speaker surfaces read an imported snapshot (Session.speaker*,
  * SessionSpeaker, CFP fields). When that speaker is linked to an account with
@@ -118,7 +118,7 @@ export function strictSpeakerNameKey(name: string | null | undefined): string {
 }
 
 /**
- * The one account a group of speaker records may show (#2001): every linked
+ * The one account a group of speaker records may show: every linked
  * record in the group points to it. Null when nothing is linked, or when the
  * group links two different accounts — then the group shows snapshots only.
  */

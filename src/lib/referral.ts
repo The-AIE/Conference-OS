@@ -4,7 +4,7 @@
  */
 
 /**
- * Referral links (#246) + social-share karma (#247) + click karma (#1134).
+ * Referral links (#246) + social-share karma (#247) + click karma.
  *
  * - Lazy-create a `Referral` row per signed-in user / event / channel.
  * - Share intents award `share_content` karma (idempotent per channel+UTC day).
@@ -52,7 +52,7 @@ export {
 
 /**
  * Generate a short unique referral code (collision handled by caller).
- * Uses node:crypto randomBytes only — no Math.random fallback (#510).
+ * Uses node:crypto randomBytes only — no Math.random fallback.
  */
 export function generateReferralCode(length = 8): string {
   const len = Math.min(Math.max(length, 6), 16);
@@ -279,7 +279,7 @@ async function awardShareContentKarmaIfNeeded(input: {
   return result?.awarded === true;
 }
 
-/** Max `refer_click` awards per referrer per event (#1134). */
+/** Max `refer_click` awards per referrer per event. */
 export const REFER_CLICK_CAP_PER_EVENT = 10;
 
 export type RecordClickResult =
@@ -387,7 +387,7 @@ async function awardReferClickKarmaIfNeeded(input: {
   // consistent snapshot — otherwise two concurrent clicks from the same
   // visitor (or two clicks landing on the cap boundary) can each read
   // "not yet awarded" / "under cap" and both insert, over-awarding karma
-  // (Codex review, #1134: confirmed raceable under concurrent requests).
+  // (confirmed raceable under concurrent requests).
   try {
     return await withSerializableRetry(async (tx) => {
       const prior = await tx.karmaLedgerEntry.findFirst({

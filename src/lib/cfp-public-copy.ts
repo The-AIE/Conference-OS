@@ -7,7 +7,7 @@ import { resolveCfpEligibility } from '@/lib/cfp-eligibility';
 import { normalizeOptionalDate } from '@/lib/optional-date';
 
 /**
- * Public CFP page copy (#1367, #2079).
+ * Public CFP page copy.
  *
  * Event.cfpOpen is a flag, not a tense. A closed flag with a future
  * close date means the call has not opened yet — never that it already
@@ -63,7 +63,7 @@ export function resolveCfpPublicCopy(input: {
   cfpOpen: boolean;
   cfpCloseDate: Date | string | null | undefined;
   now: Date;
-  /** Omitted status / end date stay eligible-neutral (#2079). */
+  /** Omitted status / end date stay eligible-neutral. */
   status?: string | null;
   endDate?: Date | string | null;
 }): CfpPublicCopy {
@@ -124,7 +124,7 @@ export type CfpInvitationCopy = {
 };
 
 /**
- * Speakers-page invitation (#2079). Both phrases use one reference instant,
+ * Speakers-page invitation. Both phrases use one reference instant,
  * lastAccepted = `cfpCloseDate - 1ms`, in the event timezone. "through
  * {month year}" is that instant's calendar month. Selections begin the next
  * civil day after that instant's civil day ("the first of the year" when

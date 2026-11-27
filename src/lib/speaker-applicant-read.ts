@@ -4,7 +4,7 @@
  */
 
 /**
- * Read-only SpeakerApplicant history query (#1352).
+ * Read-only SpeakerApplicant history query.
  *
  * Exposes applications per year, outcome per year, years since last
  * application, and current disposition. Not a bulk export — one applicant

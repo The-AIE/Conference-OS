@@ -7,7 +7,7 @@
  * Detect RFC 2606 / demo placeholder contacts so public sales surfaces
  * never render dead mailto: or example.com CTAs as live links.
  *
- * Reserved-looking values (example.com, .example, demo@…example) are
+ * Reserved-looking values (example.com,.example, demo@…example) are
  * treated as absent for display. Organizer forms can use the same helpers
  * to reject obvious placeholders at save time.
  */
@@ -34,7 +34,7 @@ function hostFromUrlOrHost(value: string): string | null {
   const raw = value.trim();
   if (!raw) return null;
   try {
-    const withScheme = /^[a-z][a-z0-9+.-]*:\/\//i.test(raw) ? raw : `https://${raw}`;
+    const withScheme = /^[a-z][a-z0-9+.-]*:\/\//i.test(raw) ? raw: `https://${raw}`;
     const u = new URL(withScheme);
     return u.hostname.toLowerCase().replace(/\.$/, '') || null;
   } catch {

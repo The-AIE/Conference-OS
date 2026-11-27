@@ -232,7 +232,7 @@ export function verifyResendWebhookPayload(input: {
   if (!secret) {
     throw new Error('RESEND_WEBHOOK_SECRET is not configured');
   }
-  // API key is unused for verify(); pass a placeholder when only the webhook
+  // API key is unused for verify; pass a placeholder when only the webhook
   // secret is set (common in webhook-only unit tests).
   const apiKey = process.env.RESEND_API_KEY?.trim() || 're_webhook_verify_only';
   const resend = new Resend(apiKey);

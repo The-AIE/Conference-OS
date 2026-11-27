@@ -4,10 +4,10 @@
  */
 
 /**
- * Meta Ads insights spend provider (#441).
+ * Meta Ads insights spend provider.
  *
- * Live Marketing API insights pull lands with the Meta channel adapter
- * (#438). Until credentials + insights are wired, this degrades gracefully
+ * Until credentials and a live Marketing API insights pull are wired, this
+ * degrades gracefully
  * so the attribution loop still surfaces UTM-attributed registrations.
  */
 
@@ -45,8 +45,7 @@ export const metaSpendProvider: SpendProvider = {
         snapshots: [],
       };
     }
-    // Live insights fetch is intentionally deferred to the Meta channel work
-    // (#438). Returning degraded-empty keeps CPR UI honest without inventing spend.
+    // Returning degraded-empty keeps the CPR UI honest without inventing spend.
     return {
       provider: 'meta',
       channel: 'meta',

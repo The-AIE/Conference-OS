@@ -227,7 +227,7 @@ export function rccBoothNotes(row: RccBoothRow): string {
   return row.note ? `${row.zone} — ${row.note}` : row.zone;
 }
 
-/** Same unknown-size fallback `planVenueBoothInstantiation` uses. Size data is #992 Gap 1, out of scope. */
+/** Same unknown-size fallback `planVenueBoothInstantiation` uses. Size data is  Gap 1, out of scope. */
 export const RCC_UNKNOWN_SIZE_LABEL = '10x10';
 
 export type RccBoothSpaceStatus = 'AVAILABLE' | 'RETIRED';

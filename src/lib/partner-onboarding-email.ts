@@ -4,7 +4,7 @@
  */
 
 /**
- * Email bodies for the existing-user sign-in-token path (#1222).
+ * Email bodies for the existing-user sign-in-token path.
  * New users get Clerk's own invitation email (notify: true).
  *
  * The sign-in URL contains Clerk's ticket — callers must not log it.

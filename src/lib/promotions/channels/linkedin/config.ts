@@ -9,7 +9,7 @@ import {
 } from '../env';
 
 /**
- * Env-gated LinkedIn Marketing API configuration (#440).
+ * Env-gated LinkedIn Marketing API configuration.
  *
  * Required for OAuth app: LINKEDIN_CLIENT_ID + LINKEDIN_CLIENT_SECRET.
  * Optional service-token shortcut (no interactive OAuth): LINKEDIN_ACCESS_TOKEN.

@@ -6,7 +6,7 @@
 /**
  * Shared read and partial write for the site-wide announcement strip.
  *
- * Not a server action. The admin action calls it after `requireAdmin()`; the
+ * Not a server action. The admin action calls it after `requireAdmin`; the
  * MCP handlers call it after their own API-key check. Validation lives in
  * `site-announcement.ts` and runs before the transaction, so a bad patch
  * writes nothing. Audit, when given, runs in the same transaction: a throw

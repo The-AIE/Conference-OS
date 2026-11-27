@@ -4,11 +4,11 @@
  */
 
 /**
- * Browser-side error capture helpers (#516).
+ * Browser-side error capture helpers.
  *
  * Safe for client bundles — does not import server-only modules. Tags
  * console errors with registry codes so support can match
- * docs/TROUBLESHOOTING.md. When Sentry is env-gated (#589), also forward
+ * docs/TROUBLESHOOTING.md. When Sentry is env-gated, also forward
  * via dynamic import so unconfigured deploys stay console-only.
  */
 

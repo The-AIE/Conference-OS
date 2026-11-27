@@ -4,7 +4,7 @@
  */
 
 /**
- * #2292: server parents call this to decide CountdownTimer's `reserveSpace`.
+ *  server parents call this to decide CountdownTimer's `reserveSpace`.
  * True while the event's start is still ahead at render time. Lives outside
  * the 'use client' countdown module so server components can call it.
  */

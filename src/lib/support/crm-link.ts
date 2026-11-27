@@ -6,7 +6,7 @@
 import 'server-only';
 
 /**
- * CRM auto-link for inbound support cases (#877):
+ * CRM auto-link for inbound support cases:
  * fromEmail → CrmContact (org natural key) → prefer event-scoped
  * CrmContactLink → attach SupportCase.subjectKind + subjectId.
  *

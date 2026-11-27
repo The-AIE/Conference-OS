@@ -4,7 +4,7 @@
  */
 
 /**
- * #832: organizer-configurable public navigation — the Prisma-backed read
+ *  organizer-configurable public navigation — the Prisma-backed read
  * side. Kept separate from `nav-items.ts` (the pure types/defaults/tree
  * module) specifically so a Client Component can import the defaults
  * without this file's `@/lib/db` import dragging Prisma's `pg` driver (and
@@ -67,7 +67,7 @@ export async function getSiteHeaderNav(): Promise<NavEntry[]> {
 }
 
 /**
- * #1983: links for the parent-site bar. `null` means no PARENT_BAR rows (or
+ *  links for the parent-site bar. `null` means no PARENT_BAR rows (or
  * the read failed), so the shell falls back to the site header links; an
  * array, possibly empty, is the organizer's configuration.
  */
@@ -88,7 +88,7 @@ export async function getSiteFooterLegalLinks(): Promise<NavLink[]> {
 }
 
 /**
- * #2282: null-vs-rows read for saved site-footer legal links.
+ *  null-vs-rows read for saved site-footer legal links.
  * `getSiteFooterLegalLinks` falls back to the product homepage's legal
  * links. This getter stays null when nothing is saved, so a caller can
  * tell "no rows" from an explicit list. An array (possibly empty) is an
@@ -116,7 +116,7 @@ export async function getSiteFooterEventsLinks(): Promise<NavLink[]> {
 /**
  * Returns the organizer's override for one event's header nav. `null` means
  * no configuration exists (or the database read failed), so the caller uses
- * `publicEventNav()`. An empty array is a real override: rows exist, but the
+ * `publicEventNav`. An empty array is a real override: rows exist, but the
  * organizer chose to hide every reachable entry.
  */
 export async function getEventHeaderNavOverride(
@@ -130,7 +130,7 @@ export async function getEventHeaderNavOverride(
 }
 
 /**
- * #1232: organizer override for one event's footer link columns. Same
+ *  organizer override for one event's footer link columns. Same
  * null-vs-rows contract as `getEventHeaderNavOverride`:
  * - `null` → no EVENT FOOTER rows (or DB read failed); `EventPublicFooter`
  *   falls back to its hardcoded flat links
@@ -148,7 +148,7 @@ export async function getEventFooterOverride(
 }
 
 /**
- * #2282: organizer override for the site footer columns.
+ *  organizer override for the site footer columns.
  * Same null-vs-rows contract as `getEventFooterOverride`:
  * - `null` → no SITE FOOTER rows (or the read failed). The public product
  *   footer does not render these columns.

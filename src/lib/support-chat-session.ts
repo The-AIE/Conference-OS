@@ -4,7 +4,7 @@
  */
 
 /**
- * Support-chat session ownership (#508).
+ * Support-chat session ownership.
  *
  * The public `/api/support/chat` endpoint accepts a client-supplied
  * `sessionId` so multi-turn chats can resume. Matching `eventId` alone is not

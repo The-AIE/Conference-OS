@@ -4,7 +4,7 @@
  */
 
 /**
- * SupportCase status lifecycle helpers (#878).
+ * SupportCase status lifecycle helpers.
  * Happy path: OPEN → PENDING → RESOLVED → CLOSED.
  * RESOLVED/CLOSED may reopen to OPEN; PENDING may return to OPEN.
  */

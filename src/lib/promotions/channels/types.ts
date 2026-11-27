@@ -5,10 +5,10 @@
 
 /**
  * Shared ad-channel adapter interface for paid promotion channels
- * (Meta #438, LinkedIn #440, Google #439).
+ * (Meta, LinkedIn, Google ).
  *
  * Channel implementations consume the versioned AdAssetPackage from the
- * promotions foundation (#436) and must preserve UTM-tagged landing URLs.
+ * promotions foundation  and must preserve UTM-tagged landing URLs.
  */
 
 import type { AdAssetPackage } from '../types';
@@ -32,12 +32,12 @@ export interface AdChannelConnectionState {
   statusDetail: string;
   /**
    * Non-secret account label for UI. Prefer a masked identifier — never ship
-   * full ad-account ids or tokens to the client (#1219).
+   * full ad-account ids or tokens to the client.
    */
   accountLabel?: string | null;
   missingEnv?: string[];
   /**
-   * Organizer deployment-wide toggle (#1219). When false the channel must not
+   * Organizer deployment-wide toggle. When false the channel must not
    * be offered or used for campaign create/manage even if credentials exist.
    * Defaults to true when omitted (pre-toggle clients / tests).
    */

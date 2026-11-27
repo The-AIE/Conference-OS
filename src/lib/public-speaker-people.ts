@@ -6,7 +6,7 @@
 import { strictSpeakerNameKey } from "@/lib/speaker-display";
 
 /**
- * People shown on the public speaker page and the per-event directory (#2258).
+ * People shown on the public speaker page and the per-event directory.
  *
  * A session with one or more named SessionSpeaker rows yields one person per
  * distinct strictSpeakerNameKey, in displayOrder (ascending). Ties keep the
@@ -24,7 +24,7 @@ import { strictSpeakerNameKey } from "@/lib/speaker-display";
  * borrow them; a panelist without a photo shows no photo rather than the
  * moderator's. Callers pass that snapshot to speakerSnapshot /
  * resolveSpeakerDisplay; this module does not apply linked-account precedence.
- * Directory cards keep the pre-#2258 flat sources (photo, CFP title and
+ * Directory cards keep the legacy flat sources (photo, CFP title and
  * organization) when the session has no rows.
  */
 

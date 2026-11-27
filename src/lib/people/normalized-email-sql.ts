@@ -4,7 +4,7 @@
  */
 
 /**
- * #2001: the stored-side twin of normalizeEmail, shared by every literal email
+ *  the stored-side twin of normalizeEmail, shared by every literal email
  * match (people/email-match.ts and identity/verified-email-match.ts).
  *
  * `lower(btrim(<column>, $chars::text))` trims exactly EMAIL_TRIM_CHARACTERS,
@@ -19,7 +19,7 @@ import { EMAIL_TRIM_CHARACTERS } from '@/lib/people/normalize';
 
 const EMAIL_COLUMNS = {
   email: Prisma.raw('"email"'),
-  // #2001 PR 2: SpeakerApplicant stores its address in emailNorm.
+  //  SpeakerApplicant stores its address in emailNorm.
   emailNorm: Prisma.raw('"emailNorm"'),
 } as const;
 

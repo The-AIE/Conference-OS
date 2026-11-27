@@ -4,7 +4,7 @@
  */
 
 /**
- * Pure participant helpers (#892) — no DB import so unit tests stay light.
+ * Pure participant helpers  — no DB import so unit tests stay light.
  */
 
 import { normalizeEmail, parseFromHeader } from '@/lib/support/parse';
@@ -34,7 +34,7 @@ export function collectParticipantCandidates(input: {
   /** Queue inbound addresses + event support email — never participants. */
   excludeEmails?: Array<string | null | undefined>;
   /**
-   * #924: RFC 3834 / auto-response headers from the inbound message.
+   *  RFC 3834 / auto-response headers from the inbound message.
    * When present and auto-generated, return no candidates (do not upsert).
    */
   headers?: AutoAckHeaderInput | null;
@@ -83,7 +83,7 @@ export function collectParticipantCandidates(input: {
 /**
  * Resolve reply-all recipients: To = requester, Cc = other participants.
  *
- * #924: re-filter at send time against current queue/support addresses and
+ *  re-filter at send time against current queue/support addresses and
  * the automation-sender guard — participant rows can go stale between
  * capture and send.
  */
@@ -106,7 +106,7 @@ export function buildReplyAllRecipients(input: {
     if (n) exclude.add(n);
   }
 
-  // #924: same exclusion set for To/requester as for Cc — spoofed/misrouted
+  //  same exclusion set for To/requester as for Cc — spoofed/misrouted
   // fromEmail that is a queue inbound or automation sender must not be To'd.
   const requesterAllowed =
     !exclude.has(requester) && !isAutomatedSenderAddress(requester);

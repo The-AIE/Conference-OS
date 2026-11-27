@@ -56,16 +56,15 @@ export function isSyntheticRegistrationOwnerId(ownerId: string): boolean {
 
 /**
  * Attach pre-existing imported registrations to the CURRENTLY SIGNED-IN user,
- * matched by any of their own verified emails (#2001; primary only before).
+ * matched by any of their own verified emails, rather than only the primary.
  *
- * After #1144, imports provision an ephemeral Clerk user per email (stamped
+ * Imports provision an ephemeral Clerk user per email (stamped
  * with publicMetadata.importedFrom) and store that id on Registration. When
  * the person later signs in as a real account with the same verified email,
  * this claim re-points those rows from the ephemeral clerkUserId to the real
  * user's id.
  *
- * Also claims legacy rows with clerkUserId = null (pre-#1144 / nullable
- * schema paths) by the same email match.
+ * Also claims legacy rows with clerkUserId = null by the same email match.
  *
  * Email matching is literal (verified-email-match.ts), never ILIKE. Never
  * claims rows owned by another real (non-imported) account, and never claims

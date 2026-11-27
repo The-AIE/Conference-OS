@@ -5,13 +5,13 @@
  */
 
 /**
- * #832: navigation editor mutations. Shared by both the site-level
+ *  navigation editor mutations. Shared by both the site-level
  * (`/organizer/admin/navigation`) and event-level
  * (`/organizer/events/[slug]/navigation`) editor pages — the CRUD shape is
  * identical, only `scope`/`eventId` differ, so one action set serves both
  * rather than forking the logic per surface.
  *
- * Auth: `requireAdmin()`, matching every other organizer mutation in this
+ * Auth: `requireAdmin`, matching every other organizer mutation in this
  * codebase (e.g. `tickets/actions.ts`'s `createTicketType`) — there is no
  * finer-grained per-event admin permission today, so gating every mutation
  * here on the same global admin role is consistent, not a new gap.
@@ -20,7 +20,7 @@
  * `eventId`, and `parentId` are all immutable once a row exists — only
  * `label`/`href`/`external`/`visible` can change. Re-parenting isn't
  * offered by the shipped editor UI (see `nav-item-editor.tsx`'s own
- * comment on why), and two rounds of cross-vendor review on #832 PR #990
+ * comment on why), and two rounds of  on
  * found real ways a direct action call could otherwise abuse a mutable
  * parentId/scope/eventId on update (moving a row into a different
  * section outright; reparenting into a slot with a colliding sibling
@@ -56,9 +56,9 @@ async function revalidateFor({ scope, eventSlug }: RevalidateTarget) {
     // Header nav is fetched client-side (Cache-Control on the API route,
     // not Next's Data Cache) so revalidatePath doesn't reach it — the
     // existing 60s HTTP cache is the accepted staleness window, unchanged
-    // by #832. The footer IS an ISR page (`export const revalidate = 60`
+    // by. The footer IS an ISR page (`export const revalidate = 60`
     // in page.tsx); force it fresh immediately after an edit.
-    // #2282: the site-wide footer is also rendered by the public
+    //  the site-wide footer is also rendered by the public
     // layout and by every event layout, so both layouts refresh.
     revalidateSiteFooterPaths();
     return;
@@ -89,9 +89,8 @@ const MAX_LABEL_LENGTH = NAV_LABEL_MAX_LENGTH;
 /**
  * Prisma's own mapped error code for a transaction write-conflict/
  * serialization failure (thrown by Prisma Client itself, not the raw
- * driver) — `P2034`, not the underlying Postgres SQLSTATE `40001` a round
- * 2 review round found this originally checking for instead, which the
- * installed Prisma 7.9.1 never actually surfaces to application code.
+ * driver) — `P2034`, not the underlying Postgres SQLSTATE `40001`, which the
+ * installed Prisma 7.9.1 never surfaces to application code.
  */
 const SERIALIZATION_FAILURE_CODE = 'P2034';
 const RECORD_NOT_FOUND_CODE = 'P2025';
@@ -193,8 +192,8 @@ async function updateExisting(
   const eventSlug = await resolveEventSlug(tx, existing.scope, existing.eventId);
 
   // Validated against the row's REAL scope + the slug just re-derived from
-  // the database — not whatever the caller claimed (#832 PR #990 round 2
-  // finding: validating against a caller-claimed scope could let an
+  // the database — not whatever the caller claimed. Validating against a
+  // caller-claimed scope could let an
   // invalid-for-its-actual-scope href get saved into an EVENT row).
   const hrefCheck = validateNavHref(
     existing.scope,
@@ -229,11 +228,11 @@ async function createNew(
   if (input.scope === 'EVENT' && !input.eventId) {
     return { ok: false, error: 'Missing event context.' };
   }
-  // #1983: the parent-site bar belongs to the whole site, never one event.
+  //  the parent-site bar belongs to the whole site, never one event.
   if (input.placement === 'PARENT_BAR' && input.scope !== 'SITE') {
     return { ok: false, error: 'Parent site bar links are site-wide only.' };
   }
-  // #2282: FOOTER is valid for SITE (site-wide columns) and EVENT
+  //  FOOTER is valid for SITE (site-wide columns) and EVENT
   // (per-event columns). Depth stays one group level, enforced below.
   const eventId = input.scope === 'EVENT' ? input.eventId ?? null : null;
   const eventSlug = await resolveEventSlug(tx, input.scope, eventId);
@@ -257,9 +256,9 @@ async function createNew(
     return { ok: false, error: 'Groups can only be top-level.' };
   }
 
-  // Depth cap (#832 guardrail: "cap depth at one group level"). A parent
+  // Depth cap ( guardrail: "cap depth at one group level"). A parent
   // must be an actual group placeholder (href === '#', matching the
-  // editor's own "Nest under" filter — a round 2 finding was that the
+  // editor's own "Nest under" filter — a  was that the
   // server didn't enforce this, only the UI did), top-level itself, and
   // in the same section.
   if (parentId) {
@@ -288,7 +287,7 @@ async function createNew(
   // max(order)+1, not a sibling COUNT — a prior delete can leave a gap
   // (e.g. [0,1,2] minus the middle row is [0,2]), and COUNT would hand out
   // order 1, colliding with the surviving row and making the up/down swap
-  // a same-value no-op (#832 PR #990 round 1 finding).
+  // a same-value no-op.
   const maxOrderRow = await tx.navItem.findFirst({
     where: { scope: input.scope, placement: input.placement, eventId, parentId },
     orderBy: { order: 'desc' },
@@ -353,9 +352,9 @@ export async function deleteNavItem(
 }
 
 /**
- * #1223: first save from code-derived event header defaults. When the
+ *  first save from code-derived event header defaults. When the
  * organizer has never written EVENT HEADER rows for this event, the editor
- * shows a seeded preview of `publicEventNav()`. Any first mutation must
+ * shows a seeded preview of `publicEventNav`. Any first mutation must
  * persist the *entire* working set — not just the one row the organizer
  * touched — so the public override (null → use code defaults) never flips
  * to a one-item DB override that silently drops the rest.
@@ -443,11 +442,11 @@ export async function materializeEventHeaderNav(input: {
           .sort((a, b) => a.order - b.order);
         const topsByTempId = new Map(tops.map((item) => [item.tempId, item]));
 
-        // Validate every item fully before any tx.navItem.create() call. A
+        // Validate every item fully before any tx.navItem.create call. A
         // Prisma interactive transaction only rolls back on throw — an
         // early `return { ok: false }` after some creates already ran would
         // commit a partial header and permanently block retries behind the
-        // existingCount guard above (#1237, found by CodeRabbit on #1236).
+        // existingCount guard above.
         for (const item of tops) {
           const label = item.label.trim();
           if (label.length === 0) {
@@ -571,7 +570,7 @@ export async function moveNavItem(
         // Read AND write inside the same transaction — two concurrent
         // opposite-direction moves reading stale sibling data before
         // either had committed could otherwise leave duplicate `order`
-        // values (#832 PR #990 round 2 finding).
+        // values.
         const item = await tx.navItem.findUnique({ where: { id } });
         if (!item) {
           return { ok: false, error: 'Item not found.' };
@@ -731,9 +730,9 @@ export async function reorderNavSiblings(
 }
 
 /**
- * #1232: first save from code-derived event footer defaults. When the
+ *  first save from code-derived event footer defaults. When the
  * organizer has never written EVENT FOOTER rows for this event, the editor
- * shows a seeded preview of `defaultEventFooterNav()`. Any first mutation
+ * shows a seeded preview of `defaultEventFooterNav`. Any first mutation
  * must persist the *entire* working set — not just the one row the organizer
  * touched — so the public override (null → use code defaults) never flips
  * to a one-item DB override that silently drops the rest.
@@ -783,7 +782,7 @@ function rejectFooterMaterializeShape(
  * Writes a full footer column set. Callers have already confirmed the
  * scope's event (when EVENT) and that the payload's parent links are
  * well-formed. Validates every item before the first create so a later
- * failure cannot commit a partial footer (CodeRabbit finding on #1236).
+ * failure cannot commit a partial footer.
  */
 async function persistFooterMaterialization(
   tx: TxClient,
@@ -919,7 +918,7 @@ export async function materializeEventFooterNav(input: {
 }
 
 /**
- * #2282: first save of the site-wide footer columns. Same
+ *  first save of the site-wide footer columns. Same
  * full-list contract as `materializeEventFooterNav`, with no event id.
  * Refuses when any SITE FOOTER rows already exist.
  */
@@ -941,7 +940,7 @@ export async function materializeSiteFooterNav(input: {
 }
 
 /**
- * #2283: replace-all save of the site-wide footer. Cookie admins
+ *  replace-all save of the site-wide footer. Cookie admins
  * call this; MCP calls `commitSiteFooterReplacement` directly after its
  * own API-key check. Neither path has a second href validator.
  */

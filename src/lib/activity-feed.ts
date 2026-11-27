@@ -4,7 +4,7 @@
  */
 
 /**
- * Organizer activity feed taxonomy + pure helpers (#790 / C2).
+ * Organizer activity feed taxonomy + pure helpers (C2).
  *
  * Backed by `DomainEvent` (C1 write path). Category filters hide noisy
  * streams; preferences persist per organizer in localStorage (no schema).
@@ -323,7 +323,7 @@ export function buildActivityHref(
       return `${base}/virtual`;
     }
     case 'media':
-      // Media room UI lands with #771; until then surface the feed itself.
+      // Media room UI lands with; until then surface the feed itself.
       return `${base}/activity`;
     case 'sponsor': {
       const sponsorId = stringField(

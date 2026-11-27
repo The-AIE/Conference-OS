@@ -12,7 +12,7 @@ export const YES_NO = [
 ];
 
 /**
- * Optional SavedSegment filter for attendee-scoped reports (#474).
+ * Optional SavedSegment filter for attendee-scoped reports.
  * Options are event-scoped and injected by the report library UI; the server
  * resolves the segment by id + eventId and never trusts client-supplied where.
  */

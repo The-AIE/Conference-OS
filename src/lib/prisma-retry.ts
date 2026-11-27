@@ -11,7 +11,7 @@ import { prisma } from "@/lib/db";
  * straight through to `prisma.$transaction`'s options — omit either (or
  * both) to keep Prisma's own defaults (5000ms `timeout`, 2000ms `maxWait`),
  * exactly the behavior every EXISTING caller relied on before this option
- * existed (#972 round 10 review, HIGH finding).
+ * existed.
  */
 export type SerializableRetryOptions = {
   /**
@@ -40,11 +40,11 @@ export type SerializableRetryOptions = {
  * existing value, merge in their own change, and write it back. Without
  * this, two concurrent saves against the SAME row could each read the old
  * value and one write would silently discard the other's newer data
- * (#80 code review, "lost update" finding). Not needed for a plain
+ * (#80). Not needed for a plain
  * single-statement write — only for this specific read-then-merge-then-
  * write shape.
  *
- * **`options` (#972 round 10 review, HIGH finding):** Prisma's interactive-
+ * **`options`:** Prisma's interactive-
  * transaction default `timeout` is 5000ms. `deleteEvent`
  * (src/app/(admin)/organizer/events/[slug]/settings/actions.ts) wraps an
  * attachment-key scan PLUS the event's full cascade delete (projects, tasks,
@@ -52,7 +52,7 @@ export type SerializableRetryOptions = {
  * this same SERIALIZABLE transaction — a sufficiently populated event can
  * take longer than 5s to cascade, which made the transaction always time
  * out and roll back, i.e. that event became permanently undeletable (a real
- * availability regression from the round-3 fix that added this wrapping).
+ * availability regression from unconditional wrapping).
  * `options` is opt-in and additive: every existing call site that does not
  * pass it keeps behaving exactly as before (Prisma's own 5000ms/2000ms
  * defaults), so this closes the `deleteEvent` gap without touching any of

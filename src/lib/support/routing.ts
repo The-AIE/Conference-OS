@@ -4,7 +4,7 @@
  */
 
 /**
- * Pure queue routing for support-desk inbound (#877).
+ * Pure queue routing for support-desk inbound.
  *
  * Pipeline (after thread-match fails to attach to an existing case):
  *  1. Evaluate QueueRoutingRule rows in ascending priority (lower wins).

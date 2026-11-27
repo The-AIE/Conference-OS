@@ -4,7 +4,7 @@
  */
 
 /**
- * Public sponsor visibility (#735, tightened after adversarial residual).
+ * Public sponsor visibility (tightened after adversarial residual).
  *
  * Organizer deal board shows every EventSponsor pipeline stage. The public
  * sponsors wall / detail / search only show deals that have **explicitly**

@@ -3,7 +3,7 @@
  * SPDX-License-Identifier: AGPL-3.0-or-later
  */
 /**
- * Playbook re-anchoring (#973, re-anchoring AC).
+ * Playbook re-anchoring (re-anchoring AC).
  *
  * Pure drift detection + shift planning for projects generated from a
  * ProjectTemplate. No Prisma / zod — safe for server components, actions,

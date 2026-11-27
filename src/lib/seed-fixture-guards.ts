@@ -4,7 +4,7 @@
  */
 
 /**
- * Fail-closed guards for seed / fixture writers (#1425 / #1364).
+ * Fail-closed guards for seed / fixture writers.
  *
  * Seed paths must not create:
  *   (a) a purchasable ticket type on an event that is not explicitly
@@ -23,13 +23,13 @@
  *       and descriptions use the same shape via `assertRealArchiveTextAllowed`.
  *
  * A company name is allowed in a seed write because of the data it is,
- * not because a caller typed a listed path (#1469).
+ * not because a caller typed a listed path.
  *
  * Company attribution for invented fixtures is allowlist / fail-closed:
  * an unknown name is refused, including real companies the denylist
  * never listed (NVIDIA, HER Collective, The AIE Network, Strangeworks, …).
  *
- * Pattern mirrors `assertNotProductionDatabase()` in prisma/seed.ts:
+ * Pattern mirrors `assertNotProductionDatabase` in prisma/seed.ts:
  * explain why, then exit non-zero (invented fixtures) or throw
  * (real-archive provenance). Pure predicates are exported for unit
  * sensors; assert* helpers are what seed scripts call at write time.
@@ -77,7 +77,7 @@ const BIO_BLOCKED_PATTERNS = BIO_BLOCKED_NAMES.map((name) => ({
   pattern: companyNamePattern(name),
 }));
 
-/** Repo-relative path of the real-content seed-data manifest (#1469). */
+/** Repo-relative path of the real-content seed-data manifest. */
 export const REAL_CONTENT_MANIFEST_REL =
   "src/lib/seed-real-content-manifest.json";
 
@@ -87,8 +87,8 @@ const GUARD_DIR = path.dirname(fileURLToPath(import.meta.url));
 const REPO_ROOT = path.resolve(GUARD_DIR, "../..");
 
 /**
- * Canonical string contract shared with the .mjs twin: nullish → empty,
- * otherwise `String(...).trim()`. Callers may pass non-strings; both
+ * Canonical string contract shared with the.mjs twin: nullish → empty,
+ * otherwise `String(...).trim`. Callers may pass non-strings; both
  * modules must agree rather than one throwing and one coercing.
  *
  * Used for path keys and allowlist lookups — not for archive value
@@ -234,7 +234,7 @@ export function seedTextContainsRealCompany(
 }
 
 /**
- * A ticket type is purchasable for #1425 when either:
+ * A ticket type is purchasable for  when either:
  * - `price > 0`, or
  * - it has an open or not-yet-closed sale window relative to `now`.
  *
@@ -297,7 +297,7 @@ export function listRealContentSourcePaths(): string[] {
  * provided, refuse real-employer mentions in the text as well.
  *
  * Invented fixtures only (Space Jam, Orbital Summit, demo shop-window,
- * invented 2027). Must not be used for sourced archive content (#1469).
+ * invented 2027). Must not be used for sourced archive content.
  */
 export function assertSeedSpeakerCompanyAllowed(
   company: string | null | undefined,

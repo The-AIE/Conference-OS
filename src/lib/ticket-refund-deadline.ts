@@ -4,7 +4,7 @@
  */
 
 /**
- * Ticket refund / transfer deadline (#1129).
+ * Ticket refund / transfer deadline.
  *
  * Computed, never stored: always the event's local start calendar date minus
  * one week, in `Event.timezone`. Organizers do not edit this date; a hardcoded
@@ -28,7 +28,7 @@
  * formatting a UTC-midnight Date through the event zone), so the same calendar
  * day is shown regardless of the server's TZ.
  *
- * Date library: the repo already uses `date-fns` for naive `format()` and
+ * Date library: the repo already uses `date-fns` for naive `format` and
  * `Intl.DateTimeFormat` for timezone-aware display (`src/lib/format-time.ts`).
  * This helper uses Intl + Y/M/D math and does not add a dependency.
  */
@@ -312,7 +312,7 @@ export function findLegalMustacheTokens(body: string): string[] {
  * Tokens present in `body` that have no non-empty substitution.
  * `{{REFUND_DEADLINE}}` is resolvable only when `resolved.REFUND_DEADLINE`
  * is a non-empty string (the computed date). Any other `{{TOKEN}}` is
- * unresolved until a later lane teaches the renderer about it (#1112).
+ * unresolved until a later lane teaches the renderer about it.
  */
 export function unresolvedLegalTemplateTokens(
   body: string,

@@ -4,7 +4,7 @@
  */
 
 /**
- * Message-ID dedupe helpers for inbound webhook replays (#877).
+ * Message-ID dedupe helpers for inbound webhook replays.
  * Resend (and SMTP generally) may redeliver the same email; UNIQUE
  * SupportCaseMessage.messageId is the durable guard — these helpers
  * normalize the id and classify conflict outcomes for pure unit tests.

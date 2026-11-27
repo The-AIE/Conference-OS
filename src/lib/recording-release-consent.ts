@@ -4,7 +4,7 @@
  */
 
 /**
- * Recording & photo release at the point of commitment (#795).
+ * Recording & photo release at the point of commitment.
  *
  * Speakers (CFP) and volunteers grant release when they submit — stronger
  * evidence than a chase-down form later. Reuses AttendeeConsent as the

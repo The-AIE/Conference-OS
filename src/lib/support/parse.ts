@@ -4,14 +4,14 @@
  */
 
 /**
- * Pure parsing helpers for inbound email metadata (#877).
+ * Pure parsing helpers for inbound email metadata.
  * Free of Prisma / network so unit tests need no I/O.
  */
 
 /**
  * Normalize an email address for storage and comparison.
  *
- * Bare address only (#924): rejects CR/LF (before trim so edge control
+ * Bare address only: rejects CR/LF (before trim so edge control
  * chars cannot be hidden), commas, angle-bracket display-name forms, and
  * anything that is not `local-part@domain.tld`. Callers treat null as invalid.
  * Display-name parsing belongs in `parseFromHeader`, not here.

@@ -37,7 +37,7 @@ export function isTransferTokenShape(token: string): boolean {
  *
  * The cutoff instant is the last millisecond of the advertised day
  * (23:59:59.999 event-local). Copy promises transfers "through" that date,
- * so that millisecond is inside the window, not past it (#1129). Availability,
+ * so that millisecond is inside the window, not past it. Availability,
  * token issue lifetime, and token-expiry checks must share this predicate
  * so a link issued at the cutoff is not already expired.
  */

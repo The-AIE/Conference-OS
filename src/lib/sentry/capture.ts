@@ -20,7 +20,7 @@ export async function captureException(
 ): Promise<void> {
   if (!isSentryConfigured()) return;
   try {
-    // Browser: the SDK is initialized lazily (#2299); wait for it so the
+    // Browser: the SDK is initialized lazily; wait for it so the
     // event is not captured against an uninitialized client and dropped.
     const ready = deferredSentryReady();
     if (ready && !(await ready)) return;

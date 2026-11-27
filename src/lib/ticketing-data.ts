@@ -39,7 +39,7 @@ export interface RegistrationListRow {
   phoneVerifiedAt: Date | null;
   phone: string | null;
   smsConsent: boolean | null;
-  /** #792: true when this row was created by media-credential approval. */
+  /**  true when this row was created by media-credential approval. */
   isMediaCredential: boolean;
 }
 

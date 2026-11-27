@@ -4,7 +4,7 @@
  */
 
 /**
- * Idempotent seed of curated Playbook templates (#973).
+ * Idempotent seed of curated Playbook templates.
  * Safe to call from page load / actions — upserts by stable id.
  */
 

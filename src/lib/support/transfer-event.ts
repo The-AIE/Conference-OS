@@ -6,7 +6,7 @@
 import 'server-only';
 
 /**
- * #1745 Cross-event SupportCase transfer.
+ *  Cross-event SupportCase transfer.
  *
  * Atomic: eventId + queueId + destination number change together inside one
  * transaction, with retry on the destination [eventId, number] unique

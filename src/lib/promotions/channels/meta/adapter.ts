@@ -4,8 +4,8 @@
  */
 
 /**
- * Meta Ads channel adapter (#438) — Marketing API via Graph REST.
- * Implements the shared AdChannelAdapter shape used by LinkedIn (#440).
+ * Meta Ads channel adapter  — Marketing API via Graph REST.
+ * Implements the shared AdChannelAdapter shape used by LinkedIn.
  */
 
 import type { AdAssetPackage, AdAssetVariant } from '../../types';

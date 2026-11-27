@@ -57,7 +57,7 @@ export function mapClerkUserToActor(user: ClerkUserLike): IdentityActor {
     primaryEmail?.verification?.status === "verified"
       ? primaryEmail.emailAddress
       : undefined;
-  // #2001: every address Clerk has verified, primary first. Unverified
+  //  every address Clerk has verified, primary first. Unverified
   // addresses are dropped here so no caller can link records through them.
   const verifiedEmails = normalizeVerifiedEmails([
     verifiedPrimaryEmail,
@@ -102,7 +102,7 @@ class ClerkIdentityUnknownError extends Error {
 }
 
 /**
- * Observable, non-secret report of an identity-resolution failure (#1964).
+ * Observable, non-secret report of an identity-resolution failure.
  * `captureException` never throws; extras are stage labels only.
  */
 function reportClerkIdentityFailure(error: unknown, stage: string): void {
@@ -126,8 +126,8 @@ async function withTimeout<T>(promise: Promise<T>, ms: number): Promise<T> {
 }
 
 /**
- * Resolve Clerk identity with the dedup-safe retry introduced by #920.
- * Attempt two uses the list-by-id endpoint because repeating currentUser()
+ * Resolve Clerk identity with the dedup-safe retry introduced by.
+ * Attempt two uses the list-by-id endpoint because repeating currentUser
  * can replay Next.js request memoization's cached rejection for attempt one.
  */
 async function resolveClerkIdentity(): Promise<IdentityResolution> {
@@ -175,13 +175,13 @@ async function resolveClerkIdentity(): Promise<IdentityResolution> {
   }
 }
 
-/** Clerk list page size for the verified-email account lookup (#2001 PR 2). */
+/** Clerk list page size for the verified-email account lookup. */
 export const VERIFIED_EMAIL_LOOKUP_PAGE_SIZE = 100;
 /** Pages read before the lookup stops and fails closed instead of guessing. */
 export const VERIFIED_EMAIL_LOOKUP_MAX_PAGES = 5;
 
 /**
- * Ids of the users on whom `email` is VERIFIED (#2001 PR 2). A user qualifies
+ * Ids of the users on whom `email` is VERIFIED. A user qualifies
  * only when the normalized address is one of the verified emails the actor
  * mapping keeps (mapClerkUserToActor): an unverified copy of the address, or a
  * different verified address, never counts. Unique ids, in input order.
@@ -201,7 +201,7 @@ export function selectUserIdsWithVerifiedEmail(
 }
 
 /**
- * Ask Clerk which accounts have verified this exact address (#2001 PR 2).
+ * Ask Clerk which accounts have verified this exact address.
  * Clerk's `emailAddress` filter only narrows the list;
  * selectUserIdsWithVerifiedEmail decides. Every page is read; when even the
  * last allowed page is full the list may be incomplete, so this throws rather

@@ -29,7 +29,7 @@ export type VenueBoothTemplate = {
   sizeLabel: string;
   geometry: unknown;
   displayOrder: number;
-  /** Venue-template lifecycle (#992). Archived templates never instantiate. */
+  /** Venue-template lifecycle. Archived templates never instantiate. */
   archived?: boolean;
 };
 
@@ -47,7 +47,7 @@ export type InstantiationPlan = {
   skippedAlreadyInstantiated: string[];
   /** Selected venue booth ids that were not in the layout template set. */
   skippedMissing: string[];
-  /** Selected archived templates — hard-excluded, never instantiated (#992). */
+  /** Selected archived templates — hard-excluded, never instantiated. */
   skippedArchived: string[];
 };
 
@@ -122,7 +122,7 @@ export function geometryFromFormFields(fields: {
 }
 
 /**
- * Floor-plan image URL: same-origin public asset paths (/…), or absolute HTTPS.
+ * Floor-plan image URL: same-origin public asset paths (…), or absolute HTTPS.
  */
 export function normalizeOptionalFloorPlanUrl(
   value: unknown,
@@ -157,7 +157,7 @@ export function normalizeOptionalFloorPlanUrl(
  * Plan which venue template booths should become event BoothSpace rows.
  * Skips booth numbers already on the event (unique constraint safe).
  * Dedupes selected ids while preserving first-seen order.
- * Archived templates are hard-excluded (#992): never instantiated, even if selected.
+ * Archived templates are hard-excluded: never instantiated, even if selected.
  */
 export function planVenueBoothInstantiation(args: {
   selectedVenueBoothIds: string[];

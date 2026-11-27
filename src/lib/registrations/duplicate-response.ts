@@ -4,7 +4,7 @@
  */
 
 /**
- * #2001: what a public caller sees when their registration hits an existing
+ *  what a public caller sees when their registration hits an existing
  * active one.
  *
  * Owner decision (Mark Hinkle, 2026-09-12): say it plainly and email the

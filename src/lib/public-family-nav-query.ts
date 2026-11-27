@@ -4,7 +4,7 @@
  */
 
 /**
- * #1983: server-only read of recent public event identities for the header.
+ *  server-only read of recent public event identities for the header.
  * Kept for event names during soft navigation, not automatic archive links.
  * Kept apart from `public-header-nav.ts` so the client shell never pulls
  * Prisma into the browser bundle.

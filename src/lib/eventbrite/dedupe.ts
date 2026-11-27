@@ -4,7 +4,7 @@
  */
 
 /**
- * Duplicate detection for EventBrite imports (#1142).
+ * Duplicate detection for EventBrite imports.
  *
  * Two independent keys (checked in this order):
  * 1. `eventbriteAttendeeId` uniqueness (stable EB id — primary idempotency key)

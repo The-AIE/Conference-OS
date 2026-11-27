@@ -10,7 +10,7 @@
  * - The `?demo` query param and demo role selection are UI-only. They never
  *   interact with Clerk sessions, JWTs, `publicMetadata.role`, cookies that
  *   carry identity, or auth tokens.
- * - Every demo read passes through `projectEventForDemoRole()` which returns
+ * - Every demo read passes through `projectEventForDemoRole` which returns
  *   only explicitly allowlisted, redacted fields. No raw Prisma objects
  *   reach the demo client.
  * - All mutations are rejected server-side via the guard in
@@ -21,8 +21,8 @@
  *   POST or Server Action that bypasses it, because the server checks the DB
  *   flag, not the request body or query string. The guard is wired into every
  *   public-facing mutation endpoint (Server Actions and API routes).
- *   Admin Server Actions gated by `requireAdmin()` and API routes gated by
- *   `validateApiKey()` are exempt because demo visitors cannot obtain Clerk
+ *   Admin Server Actions gated by `requireAdmin` and API routes gated by
+ *   `validateApiKey` are exempt because demo visitors cannot obtain Clerk
  *   admin sessions or API keys. Disabled buttons alone are insufficient.
  * - Demo role selection is event-scoped. Cross-event isolation is enforced
  *   by requiring an `eventSlug` on every projection call.
@@ -33,7 +33,7 @@ import type { Event } from '@prisma/client';
 // ─── Types ───────────────────────────────────────────────
 
 /**
- * Product personas previewable in Demo Mode (#741).
+ * Product personas previewable in Demo Mode.
  * Ordered for the role selector: organizer → staff → volunteer → sponsor → attendee.
  * (Replaces the earlier attendee/speaker/sponsor/reviewer/promoter set.)
  */
@@ -183,7 +183,7 @@ export function getDemoRoleNav(role: DemoRole): DemoRoleNav {
 }
 
 /**
- * Optional context for persona default-profile links (#1116).
+ * Optional context for persona default-profile links.
  * When a representative EventSponsor id is known (server-resolved), sponsor
  * previews deep-link straight into that company's portal; otherwise the
  * pure client path uses a resolver under `/demo/role`.
@@ -194,7 +194,7 @@ export type DemoDefaultProfileHrefOptions = {
 };
 
 /**
- * Score a demo EventSponsor for "most complete deliverables/benefits" (#1116).
+ * Score a demo EventSponsor for "most complete deliverables/benefits".
  * Prefer paid / presenting tiers with the densest benefit checklist + booth.
  * Pure — safe for unit tests without Prisma.
  */
@@ -246,7 +246,7 @@ export function scoreDemoEventSponsorCompleteness(row: {
 }
 
 /**
- * Deep link into each persona's default home experience for Demo Mode (#741, #1116).
+ * Deep link into each persona's default home experience for Demo Mode.
  * Pure / UI-only — never grants auth. Callers that need the demo session
  * cookie (organizer/staff backend) should call {@link setDemoSessionClient}
  * before navigation.
@@ -290,7 +290,7 @@ export function getDemoDefaultProfileHref(
     default:
       // Attendee post-sign-in home (ROLE_HOME_PATHS.attendee). Demo mode does
       // not mint a Clerk session — unsigned visitors still hit the real
-      // sign-in wall (documented gap for #1116).
+      // sign-in wall (documented gap for ).
       return '/profile';
   }
 }
@@ -616,7 +616,7 @@ export function clearDemoSessionClient(): void {
 }
 
 
-// ── Deep-link interstitial (#1068) ──────────────────────────────────────────
+// ── Deep-link interstitial  ──────────────────────────────────────────
 
 /**
  * Path of the public demo-preview interstitial (no Clerk, no organizer shell).
@@ -653,7 +653,7 @@ export function isEventScopedOrganizerPath(
  * Validate a post-interstitial return path. Must be a same-origin relative
  * path under an allowed demo-preview destination (open redirect defense).
  *
- * Allowed (#1068, #1116):
+ * Allowed:
  * - event-scoped organizer workspace for the given event
  * - cross-event organizer home (`/organizer`, `/organizer/events`)
  * - staff check-in home (`/checkin`, `/checkin/:slug`)

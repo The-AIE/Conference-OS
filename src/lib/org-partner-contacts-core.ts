@@ -4,7 +4,7 @@
  */
 
 /**
- * Pure helpers for #1221 multi-contact sponsors / community partners.
+ * Pure helpers for  multi-contact sponsors / community partners.
  * No Prisma, no I/O — backfill planning and primary-enforcement live here
  * so the focused suite can run without a database.
  */

@@ -45,7 +45,7 @@ export interface ReportFilter {
    * - `select` (default): value must match a catalog option.
    * - `date`: ISO date; applied by runners, not row cells.
    * - `segment`: SavedSegment id; options are event-scoped and filled by the
-   *   library UI; existence is validated server-side against the event (#474).
+   *   library UI; existence is validated server-side against the event.
    */
   type?: "select" | "date" | "segment";
   /** Discrete select options; the empty value means "no filter". */

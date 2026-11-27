@@ -4,7 +4,7 @@
  */
 
 /**
- * #1293 payment-state machine for external Stripe refunds and disputes.
+ *  payment-state machine for external Stripe refunds and disputes.
  *
  * Invariants (spec-gate formal-invariant rung — binding AC):
  *   I1 No valid ticket without held money
@@ -88,7 +88,7 @@ export type CanonicalRefund = {
   payment_intent: string | { id: string } | null;
   charge: string | { id: string } | null;
   metadata?: Record<string, string> | null;
-  /** #1584: surfaced on the durable "manual refund required" signal. */
+  /**  surfaced on the durable "manual refund required" signal. */
   failure_reason?: string | null;
 };
 
@@ -156,7 +156,7 @@ export type PaymentStateStore = {
     stripeRefundId?: string;
     stripeDisputeId?: string;
   }): Promise<PaymentAuditRecord[]>;
-  /** #1584: the reject-and-refund (#1583) reconciliation record, if any. */
+  /**  the reject-and-refund  reconciliation record, if any. */
   findPendingRefund(
     stripeRefundId: string
   ): Promise<PendingRefundRecord | null>;
@@ -172,7 +172,7 @@ export type PaymentStateStore = {
   }): Promise<boolean>;
 };
 
-/** #1584: mirrors the `PendingRefund` Prisma model's shape. */
+/**  mirrors the `PendingRefund` Prisma model's shape. */
 export type PendingRefundRecord = {
   stripeRefundId: string;
   subjectKind: 'REGISTRATION' | 'GROUP_ORDER';
@@ -732,12 +732,12 @@ async function restoreIfThisRefundCancelled(
 }
 
 /**
- * #1584: close out a reject-and-refund (#1583) reconciliation record.
+ *  close out a reject-and-refund  reconciliation record.
  * This is a clean, independent addition -- it returns before ANY of
  * applyRefundState's existing LIVE_PAID / restoreIfThisRefundCancelled
- * logic (I1-I7) ever runs, because a #1583-initiated refund's registration
+ * logic (I1-I7) ever runs, because a -initiated refund's registration
  * is already CANCELLED by the time this event arrives and would otherwise
- * be invisible to all of that logic (see the #1584 schema comment).
+ * be invisible to all of that logic (see the  schema comment).
  */
 async function resolvePendingRefundIfNeeded(
   ctx: ApplyContext,

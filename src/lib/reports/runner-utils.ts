@@ -46,7 +46,7 @@ export class ReportSegmentError extends Error {
 /**
  * Load an event-scoped SavedSegment and compile it to a Registration where
  * clause. Missing / cross-event ids fail closed with a clear error — never
- * silently dump the full population (#474).
+ * silently dump the full population.
  *
  * Returns `null` when no segment filter is requested.
  */

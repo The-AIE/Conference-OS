@@ -4,7 +4,7 @@
  */
 
 /*
- * Client-safe URL field guard (#1209).
+ * Client-safe URL field guard.
  *
  * Pure helpers only — no DB, no server-only imports. Organizer forms call
  * these before invoking a server action so a multi-MB inlined `data:` image
@@ -44,7 +44,7 @@ export type UrlFieldSpec<K extends string = string> = {
 /**
  * True when `value` looks like a schemeless host + optional path that we can
  * safely promote to `https://` (e.g. `www.facebook.com/exampleconf`,
- * `facebook.com/exampleconf`). Used by #1115: operators paste social URLs the
+ * `facebook.com/exampleconf`). Used by: operators paste social URLs the
  * way a browser displays them (no scheme).
  *
  * Rejects values that already carry a scheme, site-relative paths, protocol-
@@ -87,7 +87,7 @@ export function isSchemelessBareDomain(value: string): boolean {
 /**
  * Prepend `https://` to a schemeless bare domain; leave everything else as-is
  * (after trim). Pair with {@link isValidUrlOrPath} so validation and storage
- * agree (#1115).
+ * agree.
  */
 export function normalizeSchemelessBareDomain(value: string): string {
   const trimmed = value.trim();
@@ -99,7 +99,7 @@ export function normalizeSchemelessBareDomain(value: string): string {
 
 /**
  * True for an absolute http(s) URL, optionally a site-relative path, a
- * schemeless bare domain (#1115), or empty (optional fields).
+ * schemeless bare domain, or empty (optional fields).
  */
 export function isValidUrlOrPath(
   value: string,
@@ -120,7 +120,7 @@ export function isValidUrlOrPath(
     const parsed = new URL(trimmed);
     return parsed.protocol === 'http:' || parsed.protocol === 'https:';
   } catch {
-    // #1115: schemeless bare domains pass shape validation; save normalizes
+    //  schemeless bare domains pass shape validation; save normalizes
     // them to https:// via normalizeSchemelessBareDomain.
     return isSchemelessBareDomain(trimmed);
   }
@@ -143,7 +143,7 @@ function overLengthMessage(
 }
 
 /**
- * Field-level URL check with specific, actionable messages (#1209).
+ * Field-level URL check with specific, actionable messages.
  *
  * Returns undefined when valid/empty. Pure — safe to call on the client before
  * invoking a server action so a multi-megabyte data URI never leaves the
@@ -194,7 +194,7 @@ export function urlFieldError(
  *
  * Do **not** treat "Failed to find Server Action" as body-size: that also
  * fires on a stale client / deployment mismatch with no image field involved.
- * Shared by every organizer form that posts URL columns (#1209).
+ * Shared by every organizer form that posts URL columns.
  */
 const SERVER_ACTION_BODY_SIZE_ERROR_RE =
   /\b413\b|body exceeded|(?:body|payload).{0,20}too large/i;

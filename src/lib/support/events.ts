@@ -4,7 +4,7 @@
  */
 
 /**
- * Inngest event names + payload shapes for support desk workflows (#879).
+ * Inngest event names + payload shapes for support desk workflows.
  */
 
 import type { AutoAckHeaderInput } from '@/lib/support/rules';

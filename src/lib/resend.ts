@@ -106,11 +106,11 @@ export async function sendEmail({
   from?: string;
   /** Optional Reply-To (#48 audience routing). Omitted when unset. */
   replyTo?: string | string[];
-  /** #892 optional Cc list for support reply-all. */
+  /**  optional Cc list for support reply-all. */
   cc?: string | string[];
   /**
    * Custom RFC 5322 headers (e.g. In-Reply-To / References / Message-ID for
-   * support-desk threading #878). Passed through to Resend as-is.
+   * support-desk threading ). Passed through to Resend as-is.
    */
   headers?: Record<string, string>;
   idempotencyKey?: string;
@@ -146,7 +146,7 @@ export async function sendEmail({
     );
 
   try {
-    // Shared team-wide pacer (#1607). After the !apiKey no-op so we do not
+    // Shared team-wide pacer. After the !apiKey no-op so we do not
     // spend a slot on a send that will not go out.
     await waitForResendSendSlot();
     const result = await new Resend(apiKey).emails.send(

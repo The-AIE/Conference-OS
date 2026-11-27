@@ -204,8 +204,8 @@ const benefitInputSchema = z.object({
 
 /**
  * Base add-on fields without Zod defaults. Used for true partial updates so
- * omitted keys are not rewritten (Zod 4 applies `.default()` on missing keys
- * even under `.partial()` — that was clobbering displayOrder/isActive on edit).
+ * omitted keys are not rewritten (Zod 4 applies `.default` on missing keys
+ * even under `.partial` — that was clobbering displayOrder/isActive on edit).
  */
 const addOnFieldsSchema = z.object({
   name: z.string().min(1).max(120),
@@ -1208,7 +1208,7 @@ export async function setSponsorPaid(eventId: string, eventSponsorId: string, pa
 }
 
 /**
- * Set or clear EventSponsor.logoUrl (#1220). Empty/null clears the
+ * Set or clear EventSponsor.logoUrl. Empty/null clears the
  * event-scoped override; the company Sponsor.logoUrl is left untouched.
  * data: URIs and other non-HTTPS schemes fail closed via the shared
  * image-URL normalizer.
@@ -1641,7 +1641,7 @@ export async function claimCompTicket(input: ClaimCompTicketInput): Promise<{
       );
       if (!validation.ok) throw new Error(`CLAIM:${validation.error}`);
 
-      // #2001: already registered on this email → AlreadyRegisteredError
+      //  already registered on this email → AlreadyRegisteredError
       // propagates with its plain message; the pass stays unclaimed.
       await assertNoActiveRegistration(seat.eventId, email, tx);
 

@@ -4,9 +4,9 @@
  */
 
 /**
- * LinkedIn Ads analytics spend provider (#441).
+ * LinkedIn Ads analytics spend provider.
  *
- * Connection + campaign CRUD live under promotions/channels/linkedin (#440).
+ * Connection + campaign CRUD live under promotions/channels/linkedin.
  * Analytics (spend/clicks/impressions) are a separate insights surface; this
  * provider degrades when OAuth is missing or analytics are not wired yet.
  */

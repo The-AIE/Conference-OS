@@ -4,15 +4,15 @@
  */
 
 /**
- * Per-queue support workflow configuration (#879).
+ * Per-queue support workflow configuration.
  *
- * SupportQueue has no JSON settings column yet (schema frozen for this PR).
+ * SupportQueue has no JSON settings column yet.
  * Config is stored as non-secret `EventIntegration` rows:
  *   integrationId = "support-workflows"
  *   config = SupportWorkflowsConfig
  *
  * When the row is missing, `resolveQueueWorkflowConfig` applies the defaults
- * below (and documents them so #878 settings UI can surface the same shape).
+ * below (and documents them so  settings UI can surface the same shape).
  */
 
 export const SUPPORT_WORKFLOWS_INTEGRATION_ID = 'support-workflows' as const;
@@ -64,7 +64,7 @@ export type SupportWorkflowQueueConfig = {
    */
   keywordTriggers?: KeywordTriggerRule[];
   /**
-   * #893 CSAT: send one-tap satisfaction email when a case is RESOLVED.
+   *  CSAT: send one-tap satisfaction email when a case is RESOLVED.
    * Default **false** until an organizer enables it per queue.
    */
   csatEnabled?: boolean;
@@ -88,7 +88,7 @@ export const DEFAULT_IDLE_AUTO_CLOSE_DAYS = 14;
 
 /**
  * Default keyword trigger DATA (not hard-coded switch logic).
- * Organizers override via EventIntegration config / future settings UI (#878).
+ * Organizers override via EventIntegration config / future settings UI.
  */
 export const DEFAULT_KEYWORD_TRIGGERS: readonly KeywordTriggerRule[] = [
   {
@@ -129,7 +129,7 @@ export function priorityRank(p: SupportCasePriorityName): number {
 }
 
 /**
- * #1601 Resolve a new case's INITIAL priority from its queue's
+ *  Resolve a new case's INITIAL priority from its queue's
  * `defaultPriority` (SupportQueue.defaultPriority). Null/undefined —
  * no queue-level default configured — falls back to NORMAL. Pure; the
  * DB read lives in queues.ts:getNewCasePriorityForQueue. Never called
@@ -253,7 +253,7 @@ export type ResolvedQueueWorkflowConfig = {
   idleNudgeDays: number;
   idleAutoCloseDays: number | null;
   keywordTriggers: KeywordTriggerRule[];
-  /** #893 — default false (opt-in per queue). */
+  /**  — default false (opt-in per queue). */
   csatEnabled: boolean;
 };
 

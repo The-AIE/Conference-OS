@@ -4,10 +4,10 @@
  */
 
 /**
- * #2283: shared site-footer read and replace-all write.
+ *  shared site-footer read and replace-all write.
  *
  * This module is not a server action. `nav-items-actions.ts` calls it after
- * `requireAdmin()`. The MCP handlers call it after their own API-key check.
+ * `requireAdmin`. The MCP handlers call it after their own API-key check.
  * Href and label rules are `validateNavHref` plus the same label cap the
  * footer materializer uses — there is no second validator.
  *
@@ -629,7 +629,7 @@ async function insertItems(
 }
 
 /**
- * Public paths the site-footer editor already refreshes (#2282), plus the
+ * Public paths the site-footer editor already refreshes, plus the
  * organization branding cache when blurb or region line was part of the write.
  */
 export function revalidateSiteFooterPaths(): void {

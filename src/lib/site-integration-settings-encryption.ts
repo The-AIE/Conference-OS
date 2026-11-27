@@ -5,7 +5,7 @@
 import "server-only";
 
 /**
- * Server-only seal/open for SiteIntegrationSettings.webinarApiKey (#658).
+ * Server-only seal/open for SiteIntegrationSettings.webinarApiKey.
  * Same AES-256-GCM wire format and dual-read/dual-write as OAuth tokens
  * and EventSponsor.contractUrl (`field-encryption` / #95).
  *

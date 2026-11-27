@@ -4,7 +4,7 @@
  */
 
 /**
- * Shared HMAC signing-secret resolution (#852).
+ * Shared HMAC signing-secret resolution.
  *
  * Walk env keys in order; use a public dev-only fallback outside production
  * auth environments; fail closed in production when nothing is set.
@@ -182,7 +182,7 @@ export function verifySignature(input: VerifySignatureInput): boolean {
   } = input;
 
   // Fail closed: an unconfigured secret or absent signature can never verify.
-  // Require real strings (so a non-string secret can't throw on `.trim()`
+  // Require real strings (so a non-string secret can't throw on `.trim`
   // below), reject an empty signature, and reject a whitespace-only secret —
   // `resolveSigningSecret` treats blank as unset, so accepting it here would
   // turn a blank config into a predictable HMAC key that verifies forgeries.

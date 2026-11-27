@@ -4,7 +4,7 @@
  */
 
 /**
- * Pure CFP / program report row assembly (issue #461).
+ * Pure CFP / program report row assembly.
  * No Prisma / server imports — runners load data and call these builders.
  */
 

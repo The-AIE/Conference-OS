@@ -4,7 +4,7 @@
  */
 
 /**
- * Speaker Card Studio (#1049) — QA and export selection for the existing
+ * Speaker Card Studio  — QA and export selection for the existing
  * night-sky renderer at `/api/og/speaker-card`.
  *
  * Cards stay keyed by Session.id (the schema-free speaker identity the OG
@@ -20,10 +20,10 @@ import {
   speakerCardTalkTitleFontSize,
 } from '@/lib/speaker-share';
 
-/** Matches `speakerCardNameFontSize()` when the name fits the default size. */
+/** Matches `speakerCardNameFontSize` when the name fits the default size. */
 export const SPEAKER_CARD_NAME_SIZE_DEFAULT = 32;
 
-/** Matches `speakerCardTalkTitleFontSize()` when the title fits the default. */
+/** Matches `speakerCardTalkTitleFontSize` when the title fits the default. */
 export const SPEAKER_CARD_TALK_TITLE_SIZE_DEFAULT = 38;
 
 /**

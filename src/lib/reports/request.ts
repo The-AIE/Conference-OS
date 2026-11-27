@@ -29,7 +29,7 @@ function isIsoDate(value: string): boolean {
   return !Number.isNaN(parsed.getTime()) && parsed.toISOString().slice(0, 10) === value;
 }
 
-/** Prisma cuid() ids are non-empty, URL-safe strings without path separators. */
+/** Prisma cuid ids are non-empty, URL-safe strings without path separators. */
 function isSavedSegmentId(value: string): boolean {
   return /^[a-z][a-z0-9]{7,63}$/i.test(value);
 }

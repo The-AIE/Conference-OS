@@ -4,7 +4,7 @@
  */
 
 /**
- * Stub spend provider (#441).
+ * Stub spend provider.
  *
  * Returns empty performance so the attribution UI/report always work when
  * live Meta/Google/LinkedIn insights APIs are not wired. Callers may also

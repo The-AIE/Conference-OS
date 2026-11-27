@@ -4,11 +4,11 @@
  */
 
 /**
- * Public Partners page presentation (#736).
+ * Public Partners page presentation.
  *
  * Maps community-partner-tier EventSponsor rows (from
  * `listPublicCommunityPartners`) through the same logo guard as the
- * sponsors wall (#718) so DiceBear geometric placeholders never render.
+ * sponsors wall  so DiceBear geometric placeholders never render.
  */
 
 import { resolvePublicSponsorLogoUrl } from '@/lib/sponsor-logo';
@@ -28,7 +28,7 @@ export type PublicPartnerView = {
   website: string | null;
 };
 
-/** Apply #718 logo resolution to each community partner row. */
+/** Apply  logo resolution to each community partner row. */
 export function mapPartnersForPublicPage(
   partners: PublicPartnerSource[]
 ): PublicPartnerView[] {

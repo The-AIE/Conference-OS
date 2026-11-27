@@ -4,7 +4,7 @@
  */
 
 /**
- * #1956: the single write path for EventPageConfig content + travel content.
+ *  the single write path for EventPageConfig content + travel content.
  *
  * Both the organizer admin server actions
  * (`src/app/(admin)/organizer/events/[slug]/settings/actions/{event-page,travel}.ts`)
@@ -25,7 +25,7 @@ import {
 const HEX_COLOR_RE = /^#[0-9a-fA-F]{6}$/;
 
 /**
- * #1213 / #1267: optimistic-concurrency failure when another tab/request
+ *  optimistic-concurrency failure when another tab/request
  * advanced EventPageConfig.updatedAt between the client's read and this write.
  * Same family of updateMany-with-guard as booth device bind / project-task
  * reminder claims — surface the conflict rather than silently overwriting.
@@ -34,7 +34,7 @@ export const EVENT_PAGE_SECTIONS_CONFLICT_MESSAGE =
   'Public page sections were updated elsewhere. Reload and try again.';
 
 /**
- * #1956 round 2: a read-merge-write caller (the MCP PATCH tool) must not be
+ *  a read-merge-write caller (the MCP PATCH tool) must not be
  * able to resurrect a field another writer just changed. Same guard family as
  * above, scoped to the travel JSON.
  */
@@ -80,7 +80,7 @@ export type EventPageConfigContentInput = {
   heroPosterUrl?: string | null;
   accentColor?: string | null;
   /**
-   * #917: per-event sizzle reel lives on Event, not EventPageConfig. Omitted
+   *  per-event sizzle reel lives on Event, not EventPageConfig. Omitted
    * keys leave the existing Event values untouched; present keys (including
    * null) are written.
    */
@@ -197,7 +197,7 @@ export function normalizeEventPageConfigFields(
     label: 'Hero image URL',
     kind: 'image',
   });
-  // #1182: hero background video + poster. Allow site-relative asset paths
+  //  hero background video + poster. Allow site-relative asset paths
   // (e.g. /events/slug/hero.mp4) the same way the sizzle fields do, so seeded
   // assets are saveable; absolute values go through the SSRF-safe normalizer.
   const heroVideoUrl = normalizeOptionalUrlOrSitePath(
@@ -211,7 +211,7 @@ export function normalizeEventPageConfigFields(
     'image'
   );
 
-  // #917: only touch Event sizzle columns the caller actually sent.
+  //  only touch Event sizzle columns the caller actually sent.
   const eventFields: EventSizzleFieldData = {};
   if (data.sizzleVideoUrl !== undefined) {
     eventFields.sizzleVideoUrl = normalizeOptionalUrlOrSitePath(
@@ -363,7 +363,7 @@ export async function writeEventPageSectionsAtomically(args: {
  *   conditioned on `EventPageConfig.updatedAt` still matching, inside one
  *   transaction. A read-merge-write caller (the MCP PATCH tool) MUST use this
  *   mode: without it, two concurrent partial edits both succeed and the later
- *   one restores the earlier one's omitted field to its old value (#1956 r2).
+ *   one restores the earlier one's omitted field to its old value ( r2).
  */
 export async function writeEventTravelContent(
   eventId: string,

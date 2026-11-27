@@ -80,7 +80,7 @@ function invalidJsonResponse(envelope: ParseEnvelope): Response {
 }
 
 /**
- * Next.js control-flow errors (`redirect()`, `notFound()`) must be rethrown
+ * Next.js control-flow errors (`redirect`, `notFound`) must be rethrown
  * from route try/catch wrappers or they become a 500.
  */
 export function isNextControlFlowError(error: unknown): boolean {
@@ -126,7 +126,7 @@ export function parseQuery<T extends z.ZodType>(
   const envelope = options.envelope ?? "default";
   const url = new URL(request.url);
   const raw: Record<string, string> = {};
-  // First-value-wins matches URLSearchParams.get() / the pre-Batch-A
+  // First-value-wins matches URLSearchParams.get / the pre-Batch-A
   // handlers. forEach without this guard would take the last duplicate.
   url.searchParams.forEach((value, key) => {
     if (!Object.prototype.hasOwnProperty.call(raw, key)) {

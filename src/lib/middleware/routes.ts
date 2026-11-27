@@ -61,8 +61,8 @@ const PROTECTED_ROUTE_PATTERNS = [
   // /api/mcp is intentionally NOT here: the route performs dual auth
   // (API key cos_… OR Clerk session/JWT with mcpAdmin). Middleware protect
   // would block machine API keys that have no Clerk session (#59).
-  // Exactly `/api/inngest` skips this when isInngestServeRequest() holds
-  // (signing key set, not dev mode); serve() then requires a valid signature.
+  // Exactly `/api/inngest` skips this when isInngestServeRequest holds
+  // (signing key set, not dev mode); serve then requires a valid signature.
   "/api/inngest",
   "/api/inngest/(.*)",
 ];
@@ -104,14 +104,14 @@ export function isCronBearerRequest(req: NextRequest): boolean {
 }
 
 /**
- * Inngest calls its serve endpoint with no Clerk session (#1990). Exactly
+ * Inngest calls its serve endpoint with no Clerk session. Exactly
  * `/api/inngest` skips Clerk protection, but only when the SDK will enforce
  * signatures: a non-blank INNGEST_SIGNING_KEY and INNGEST_DEV unset or empty.
  * The SDK treats INNGEST_DEV values `"0"` and `"false"` as cloud mode, but
  * this middleware deliberately fails closed on every non-empty INNGEST_DEV
  * value.
  *
- * Known limit: middleware does not verify the Inngest signature. serve() in
+ * Known limit: middleware does not verify the Inngest signature. serve in
  * src/app/api/inngest/route.ts does, for every method, because it sets
  * enableUnauthedSync: false.
  */
@@ -161,7 +161,7 @@ export const PUBLIC_ROUTE_PATTERNS = [
   "/events",
   "/events/:eventSlug",
   // Next.js generates hashed icon paths like /events/slug/icon-9d2qa4 (#389)
-  // and apple-icon-… / multi-size icon ids (#746).
+  // and apple-icon-… / multi-size icon ids.
   "/events/:eventSlug/icon(.*)",
   "/events/:eventSlug/apple-icon(.*)",
   "/events/:eventSlug/tickets",
@@ -241,7 +241,7 @@ export function isPublicRouteFallback(pathname: string): boolean {
 }
 
 /**
- * Protected routes reachable with an active UI-only demo session cookie (#387, #1116).
+ * Protected routes reachable with an active UI-only demo session cookie (#387).
  * Page-level gates still require Event.demoMode (or a representative demo
  * EventSponsor) — the cookie alone never authorizes non-demo data or mutations.
  *

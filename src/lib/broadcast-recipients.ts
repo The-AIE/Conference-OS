@@ -2,7 +2,7 @@
  * Copyright (c) 2026 Mark R. Hinkle
  * SPDX-License-Identifier: AGPL-3.0-or-later
  *
- * Server-side audience resolution for messaging (#450). Never ship the full
+ * Server-side audience resolution for messaging. Never ship the full
  * registration table to the client for filter/sort.
  */
 import 'server-only';
@@ -93,7 +93,7 @@ export async function listTicketTypesWithCounts(
 }
 
 /**
- * Server-side audience counts for the composer preview (#450).
+ * Server-side audience counts for the composer preview.
  * Multi-source segment audiences (#178) sum registration + sponsor + volunteer
  * counts. Email-overlap across sources is rare; the send path still dedupes
  * for real delivery. SMS-eligible is always registration-only (sponsors /

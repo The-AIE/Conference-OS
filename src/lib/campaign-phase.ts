@@ -4,7 +4,7 @@
  */
 
 /**
- * Pure campaign-phase resolution (#1868).
+ * Pure campaign-phase resolution.
  *
  * The resolver deliberately selects a whole phase. A newer phase whose
  * primary CTA is incomplete or not locally ready is skipped instead of

@@ -4,7 +4,7 @@
  */
 
 /**
- * Google Ads spend provider stub (#441 / #439).
+ * Google Ads spend provider stub.
  *
  * Extends cleanly when the Google Ads channel adapter lands — same contract
  * as Meta/LinkedIn providers.

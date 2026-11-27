@@ -4,7 +4,7 @@
  */
 
 /**
- * #1352 SpeakerApplicant backfill: one person row per normalized CFP email,
+ *  SpeakerApplicant backfill: one person row per normalized CFP email,
  * plus sessionId repair for ACCEPTED submissions with an unambiguous
  * same-event title match.
  *
@@ -18,7 +18,7 @@
 
 export const DEFAULT_BACKFILL_BATCH_SIZE = 200;
 
-/** Status that means the talk was accepted into the program (#1352). */
+/** Status that means the talk was accepted into the program. */
 export const CFP_ACCEPTED_STATUS = "ACCEPTED" as const;
 
 /** Stable AuditLog action — the durable, queryable completion receipt. */

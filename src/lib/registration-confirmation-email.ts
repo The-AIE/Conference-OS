@@ -57,7 +57,7 @@ export function buildRegistrationConfirmationEmailContent(input: {
   const name = `${input.firstName} ${input.lastName}`.trim() || 'there';
   // Event date and refund deadline must be expressed in the same zone: with
   // the date in server-local time and the deadline in event-local time, a
-  // cross-midnight event reads as an eight-day window (#1129).
+  // cross-midnight event reads as an eight-day window.
   const eventDate =
     (input.eventTimezone
       ? formatEventDateInTimeZone(input.eventStartDate, input.eventTimezone)
@@ -165,7 +165,7 @@ export async function sendRegistrationConfirmationEmail(
 }
 
 /**
- * #2001: sent to an existing registrant when someone tried to register the
+ *  sent to an existing registrant when someone tried to register the
  * same email again without proving they own it. Same sender and signed
  * confirmation link as the confirmation email.
  */

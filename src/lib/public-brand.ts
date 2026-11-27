@@ -46,7 +46,7 @@ import { viewerHoldsEventTicket } from '@/lib/workshop-access-server';
 export type PublicBrandPayload = {
   /**
    * Route key: event slug when on `/events/{slug}/…`, or `''` for site-level
-   * pages. Clients match this against `useParams().eventSlug` so a soft-nav
+   * pages. Clients match this against `useParams.eventSlug` so a soft-nav
    * that has not yet received the next RSC payload does not paint the wrong
    * mark.
    */
@@ -54,22 +54,22 @@ export type PublicBrandPayload = {
   name: string | null;
   logoUrl: string | null;
   /**
-   * Header ticket CTA destination + label (#784 / #1231).
+   * Header ticket CTA destination + label.
    * `label` is "Buy Tickets" for native sales-open, "Register" for external.
    */
   registerCta: { href: string; external: boolean; label: string } | null;
   externalTicketUrl: string | null;
   showRegisterCta: boolean;
-  /** #851: when true, Participate includes Submit a Talk. */
+  /**  when true, Participate includes Submit a Talk. */
   cfpOpen: boolean;
-  /** #661: Orbit | Broadside — drives header/nav/footer structure. */
+  /**  Orbit | Broadside — drives header/nav/footer structure. */
   visualTemplate: VisualTemplateId;
-  /** #832: site-level payload only — organizer-configured header links. */
+  /**  site-level payload only — organizer-configured header links. */
   siteNav?: NavEntry[];
-  /** #832: event-level payload only. Null = no override, use publicEventNav(). */
+  /**  event-level payload only. Null = no override, use publicEventNav. */
   eventNavOverride?: NavEntry[] | null;
   /**
-   * #1983: parent bar + events bar. Set only when the caller asked for it and
+   *  parent bar + events bar. Set only when the caller asked for it and
    * Organization.parentSiteUrl is a valid https URL; absent = single header.
    */
   family?: PublicFamilyNav;
@@ -79,14 +79,14 @@ export type PublicBrandPayload = {
 export type GetPublicBrandOptions = {
   /**
    * When true, hide the register/buy CTA if the signed-in viewer already has a
-   * non-cancelled Registration for this event (#1231 / #1211).
+   * non-cancelled Registration for this event.
    *
    * Only the SSR public layout should pass this. The public JSON brand API is
    * cached (`public, max-age=5`) and must not embed per-viewer state.
    */
   respectViewerRegistration?: boolean;
   /**
-   * #1983: load the parent-site bar and events bar. SSR layout only: the JSON
+   *  load the parent-site bar and events bar. SSR layout only: the JSON
    * brand API keeps its shape, and its 60s site-level cache must not carry the
    * featured event's live ticket state.
    */
@@ -129,7 +129,7 @@ export function emptyPublicBrand(eventSlug: string): PublicBrandPayload {
  * @param eventSlug empty string → Organization singleton (site header)
  * @param options.respectViewerRegistration SSR-only per-viewer hide for the
  *        ticket CTA (see {@link GetPublicBrandOptions})
- * @param options.includeFamilyNav SSR-only parent bar + events bar (#1983)
+ * @param options.includeFamilyNav SSR-only parent bar + events bar
  * @returns payload, or `null` when a non-empty slug does not match any Event
  *          (API maps null → 404; layout maps null → emptyPublicBrand).
  */
@@ -144,8 +144,8 @@ export async function getPublicBrand(
       prisma.organization
         .findFirst({ select: { name: true, markSvgUrl: true, logoUrl: true } })
         .catch(() => null),
-      // #832: organizer-configured site header links, falling back to the
-      // shipped defaults (News, About) inside getSiteHeaderNav() itself.
+      //  organizer-configured site header links, falling back to the
+      // shipped defaults (News, About) inside getSiteHeaderNav itself.
       getSiteHeaderNav(),
     ]);
 
@@ -179,7 +179,7 @@ export async function getPublicBrand(
 }
 
 /**
- * #1983: the family payload on its own, for a route whose brand did not load
+ *  the family payload on its own, for a route whose brand did not load
  * (an unknown event slug), so a tenant with a parent site keeps both bars.
  */
 export function getPublicFamilyNav(
@@ -191,7 +191,7 @@ export function getPublicFamilyNav(
 type LoadedEventBrand = { payload: PublicBrandPayload; event: PublicFamilyEvent };
 
 /**
- * #1983: parent bar + events bar for tenants with a parent site. Null (the
+ *  parent bar + events bar for tenants with a parent site. Null (the
  * single header) when the organization has no valid parent URL or its read
  * fails, e.g. before the migration is applied.
  *
@@ -270,7 +270,7 @@ async function loadEventBrand(
       timezone: true,
       venue: { select: { city: true } },
       features: true,
-      // #851: gate Participate → Submit a Talk on the public nav.
+      //  gate Participate → Submit a Talk on the public nav.
       cfpOpen: true,
     },
   });
@@ -289,8 +289,8 @@ async function loadEventBrand(
     endDate: event.endDate,
   });
 
-  // #1231: native path only — sold-out is meaningless for external ticketing.
-  // #1231/#1211: already-registered only when the SSR layout asks for it
+  //  native path only — sold-out is meaningless for external ticketing.
+  // /: already-registered only when the SSR layout asks for it
   // (never on the publicly cached brand API).
   const [allSellableTicketsSoldOut, alreadyRegistered, eventNavOverride] =
     await Promise.all([
@@ -310,9 +310,9 @@ async function loadEventBrand(
       preliminaryCta.kind !== 'hidden'
         ? viewerHoldsEventTicket(event.id)
         : Promise.resolve(false),
-      // #832: organizer override for this event's header nav. Null when the
+      //  organizer override for this event's header nav. Null when the
       // organizer hasn't configured any rows — the client falls back to the
-      // computed publicEventNav() in that case, unchanged from before #832.
+      // computed publicEventNav in that case, unchanged from before.
       getEventHeaderNavOverride(event.id),
     ]);
 
@@ -332,7 +332,7 @@ async function loadEventBrand(
     eventSlug: event.slug,
     name: event.name,
     logoUrl: event.logoUrl,
-    // #784 / #1231: public header ticket CTA destination, label, visibility.
+    //  public header ticket CTA destination, label, visibility.
     registerCta:
       ticketCta.kind === 'hidden' || !label
         ? null
@@ -347,9 +347,9 @@ async function loadEventBrand(
         ? readExternalTicketUrl(event.externalTicketUrl)
         : null,
     showRegisterCta: ticketCta.kind !== 'hidden',
-    // #851: client publicEventNav omits Submit a Talk unless true.
+    //  client publicEventNav omits Submit a Talk unless true.
     cfpOpen: event.cfpOpen === true,
-    // #661: public header/nav must be template-aware.
+    //  public header/nav must be template-aware.
     visualTemplate: resolveVisualTemplate(event.features),
     eventNavOverride,
   };

@@ -4,7 +4,7 @@
  */
 
 /**
- * Row-level seed provenance for organizer UI and the publish gate (#1425).
+ * Row-level seed provenance for organizer UI and the publish gate.
  *
  * A non-null `seedBatch` means the row was created by a seed/fixture
  * writer. Null is unmarked — provenance unknown — and is never treated
@@ -42,7 +42,7 @@ export const SEEDED_BATCH_WHERE = { seedBatch: { not: null } } as const;
  * True for any non-null seedBatch, including "". Only null/undefined are
  * unmarked. A safety gate must never treat an ambiguous stamp (empty string)
  * as "definitely not seeded" — that direction of mistake is the one that
- * matters (#1540-style: "cannot evaluate" is never "is correct"). No
+ * matters (-style: "cannot evaluate" is never "is correct"). No
  * first-party writer produces "" (`makeSeedBatch` throws on anything that
  * doesn't match the canonical `id:timestamp:entropy` shape), so this only
  * changes behavior for a stamp some other future writer got wrong.

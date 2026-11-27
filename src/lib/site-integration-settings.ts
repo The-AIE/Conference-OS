@@ -5,7 +5,7 @@
 import "server-only";
 
 /**
- * Deployment-wide SiteIntegrationSettings singleton (#658).
+ * Deployment-wide SiteIntegrationSettings singleton.
  *
  * Migrates Event.espProvider / espListId / espEnabled / webinarApiKey into
  * one site-level row. Event columns remain on the schema (deprecated) until
@@ -282,7 +282,7 @@ async function findSiteEspBindingRow(
  * Deliberately does NOT call `ensureSiteIntegrationSettings`: that
  * function can scan every `Event` row and INSERT the singleton, which is
  * safe from admin surfaces but not from hot/unauthenticated runtime paths
- * (ESP sync, the public `/api/subscribe` route) — see #658 code review.
+ * (ESP sync and the public `/api/subscribe` route).
  *
  * Never opens or returns webinarApiKey.
  */
@@ -393,7 +393,7 @@ export async function openSiteWebinarApiKeyForServer(
 }
 
 /**
- * Deployment-wide paid-ad channel toggles (#1219).
+ * Deployment-wide paid-ad channel toggles.
  * Settings row authoritative; absent row → all channels enabled (env fallback).
  * Never returns credentials or raw account ids.
  */

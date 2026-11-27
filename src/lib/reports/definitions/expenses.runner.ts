@@ -15,7 +15,7 @@ import type { ReportRunner } from "../runner-types";
 const runner: ReportRunner = async ({ eventId, filters }) => {
   // Fetch only; rollups come from computeExpenseSummary via buildExpenseReportRows
   // so this export cannot diverge from the Budget tab (issue #260).
-  // Nested select for report columns only — avoid full ExpenseItem blobs (#449).
+  // Nested select for report columns only — avoid full ExpenseItem blobs.
   const categories = await prisma.expenseCategory.findMany({
     where: { eventId },
     orderBy: [{ displayOrder: "asc" }, { createdAt: "asc" }],

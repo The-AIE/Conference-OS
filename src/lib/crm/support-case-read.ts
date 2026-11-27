@@ -9,7 +9,7 @@ import { prisma } from "@/lib/db";
 
 /**
  * Support desk cases by queue/status. Degrades gracefully when SupportCase
- * models are not present (Phase 2 / #877 not yet deployed).
+ * models are not present (Phase 2 /  not yet deployed).
  */
 export async function listSupportCases(input?: {
   /** Required for event-scoped MCP/API callers — never omit in multi-tenant paths. */

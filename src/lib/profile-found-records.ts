@@ -4,7 +4,7 @@
  */
 
 /**
- * "What we found for you" on /profile (#2001): a plain summary of the records
+ * "What we found for you" on /profile: a plain summary of the records
  * linked to the signed-in account. Pure so the page and tests share it.
  */
 

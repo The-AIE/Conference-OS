@@ -4,14 +4,14 @@
  */
 
 /**
- * #832: organizer-configurable public navigation — the pure, client-safe
+ *  organizer-configurable public navigation — the pure, client-safe
  * half. Types, shipped defaults, and tree-building are plain data/logic
  * with no server-only dependency, so this file can be imported from a
  * Client Component (`src/app/(public)/layout.tsx` imports
  * `DEFAULT_SITE_HEADER_LINKS` from here) without pulling Prisma's `pg`
  * driver into the browser bundle.
  *
- * The Prisma-backed fetchers (`getSiteHeaderNav()` and friends) live in
+ * The Prisma-backed fetchers (`getSiteHeaderNav` and friends) live in
  * `nav-items-query.ts` instead — a separate module specifically so this one
  * never imports `@/lib/db`. Mutations live in `nav-items-actions.ts`
  * ('use server', its own bundle already).
@@ -52,7 +52,7 @@ export const DEFAULT_SITE_FOOTER_LEGAL_LINKS: readonly NavLink[] = [
 ];
 
 /**
- * Footer "Events" column. The listing lives on `/` itself (#657), so these
+ * Footer "Events" column. The listing lives on `/` itself, so these
  * are in-page anchors rather than links to `/events`, which 308s there.
  */
 export const DEFAULT_SITE_FOOTER_EVENTS_LINKS: readonly NavLink[] = [
@@ -140,7 +140,7 @@ export function hasRenderedNavHref(
   return flattenToLinks(buildNavTree(rows)).some((link) => link.href === href);
 }
 
-// ─── #1223 / #1232: editor preview of code-derived event defaults ──────────
+// ───: editor preview of code-derived event defaults ──────────
 
 /**
  * Synthetic id prefix for rows the event navigation/footer editors show when
@@ -228,7 +228,7 @@ export function defaultEventFooterFlatLinks(eventSlug: string): NavLink[] {
 }
 
 /**
- * #1232: code-derived default footer columns for the event footer editor.
+ *  code-derived default footer columns for the event footer editor.
  * Split loosely from `defaultEventFooterFlatLinks` into Conference /
  * Community / Connect groups so the first save materializes a multi-column
  * structure instead of a flat list.

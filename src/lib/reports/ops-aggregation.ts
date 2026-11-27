@@ -4,7 +4,7 @@
  */
 
 /**
- * Pure ops-report aggregation for issue #459 (no-shows, check-in flow,
+ * Pure ops-report aggregation for  (no-shows, check-in flow,
  * special-needs roster). No Prisma / server imports — unit-testable.
  */
 

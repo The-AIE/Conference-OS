@@ -81,7 +81,7 @@ export interface RevenueDashboardInput {
   sponsorship: Omit<StreamSource, "key" | "label">;
   /** Event-level ticket totals (source of truth for the tickets stream). */
   tickets: Omit<StreamSource, "key" | "label">;
-  /** Per-ticket-type breakdown rows (Day 1 training, Day 2 GA, ...). */
+  /** Per-ticket-type breakdown rows (Day 1 training, Day 2 GA,...). */
   ticketTypes: Array<{
     ticketTypeId: string;
     label: string;

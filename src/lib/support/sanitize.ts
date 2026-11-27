@@ -5,7 +5,7 @@
 
 /**
  * ──────────────────────────────────────────────────────────────────────────
- * SECURITY BOUNDARY — inbound support email HTML (#877)
+ * SECURITY BOUNDARY — inbound support email HTML
  * ──────────────────────────────────────────────────────────────────────────
  * ALL inbound HTML MUST pass through `sanitizeInboundEmailHtml` before:
  *   - persistence in SupportCaseMessage.bodyHtmlSanitized

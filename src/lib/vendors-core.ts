@@ -25,7 +25,7 @@ export function dollarsToCents(value: string): number | null {
   return Math.round(parsed * 100);
 }
 
-/** Format cents for a money input (strip trailing .00). Empty when null. */
+/** Format cents for a money input (strip trailing.00). Empty when null. */
 export function centsToInput(cents: number | null | undefined): string {
   if (cents == null) return "";
   return (cents / 100).toFixed(2).replace(/\.00$/, "");

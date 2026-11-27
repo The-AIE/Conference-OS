@@ -10,7 +10,7 @@
  * snapshot (`TERMS_OF_SERVICE_TEMPLATE_TEXT`) both render from
  * `TERMS_TEMPLATE_SECTIONS`. Acceptance rows must store a permanent copy of
  * exactly what the registrant agreed to — not a live reference to the source
- * page (#20, #1408).
+ * page (#20).
  */
 
 /** Calendar date shown as "Last updated" on the public template fallback. */

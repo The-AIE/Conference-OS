@@ -94,7 +94,7 @@ type SpeakerSnapshotRow = {
 };
 
 /**
- * #2001: the profile header's fields. The first session is the snapshot; a
+ *  the profile header's fields. The first session is the snapshot; a
  * linked account's UserProfile wins field by field — but only an account that
  * is this person:
  * - by session id: only that session's own linked account (its row is then
@@ -156,7 +156,7 @@ function personOnSession(
 }
 
 /**
- * #2001 for a resolved person. By session id, only that session's own link
+ *  for a resolved person. By session id, only that session's own link
  * counts (the first SessionSpeaker row when the session has rows, otherwise
  * Session.speakerClerkUserId). By name, soleLinkedAccount across the person's
  * sessions: two different accounts show the snapshot only.
@@ -178,7 +178,7 @@ async function resolvePersonDisplay(
     : soleLinkedAccount(appearances.map((person) => person.clerkUserId));
   // By session id the requested session is always the snapshot source; a
   // missing linked account on that row must not fall through to an earlier
-  // appearance's fields (Codex review, #2258 round 1).
+  // appearance's fields.
   const primary = own ?? appearances[0];
   const snapshot = speakerSnapshot({
     photo: primary?.photo ?? null,

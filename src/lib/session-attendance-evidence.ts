@@ -5,9 +5,9 @@
 import 'server-only';
 
 /**
- * #520 session attendance evidence — append-only facts, virtual derivation,
+ *  session attendance evidence — append-only facts, virtual derivation,
  * and correction chains. Eligible instructional minutes are NOT stored here;
- * #521 evaluates the active (non-superseded) chain.
+ *  evaluates the active (non-superseded) chain.
  *
  * Design invariants (schema-batch-plan):
  * 1. No per-session attendance summary table.
@@ -333,7 +333,7 @@ export type DeriveVirtualResult = {
 
 /**
  * Derive VirtualRegistration join/leave/watch telemetry into the shared
- * SessionAttendanceEvidence table so #521 evaluates one shape for in-person
+ * SessionAttendanceEvidence table so  evaluates one shape for in-person
  * and virtual. Does NOT invent rows for VirtualRegistration without a linked
  * COS registrationId (guest-only webinar rows).
  */

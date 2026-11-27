@@ -4,7 +4,7 @@
  */
 
 /**
- * Pure outbound support-desk helpers (#878) — safe for unit tests (no server-only).
+ * Pure outbound support-desk helpers  — safe for unit tests (no server-only).
  */
 
 import {

@@ -4,7 +4,7 @@
  */
 
 /**
- * Session agenda reminders (#422 / #1047) — pure helpers + event name constants.
+ * Session agenda reminders (#422) — pure helpers + event name constants.
  *
  * Scheduling / cancel side-effects live in session-reminders-dispatch.ts
  * (Inngest + Prisma) so unit tests can import this module without a DB.
@@ -257,7 +257,7 @@ export function buildReminderPushPayload(input: {
 }
 
 /**
- * Build a short SMS body for the session reminder (#1047).
+ * Build a short SMS body for the session reminder.
  * Keeps the payload under ~320 chars so a single GSM segment is typical;
  * hard-caps at 480 to match morning-brief SMS hygiene.
  */

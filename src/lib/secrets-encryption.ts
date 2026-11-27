@@ -4,7 +4,7 @@
  */
 
 /**
- * AES-256-GCM encrypt-at-rest for per-tenant integration secrets (#502).
+ * AES-256-GCM encrypt-at-rest for per-tenant integration secrets.
  *
  * Key: `SECRETS_ENCRYPTION_KEY` — base64-encoded 32-byte key
  * (`openssl rand -base64 32`). Required in production (bootstrap); optional
@@ -22,7 +22,7 @@
  * context so a blob cannot be swapped between columns without detection.
  *
  * Dual-read: values that do not carry the `enc:v1:` prefix are treated as
- * legacy plaintext (pre-#502 rows). Always write sealed (encrypted) values
+ * legacy plaintext rows. Always write sealed (encrypted) values
  * when the key is configured.
  */
 

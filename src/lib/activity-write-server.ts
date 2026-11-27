@@ -36,7 +36,7 @@ function isUniqueViolation(error: unknown): boolean {
  * - With `idempotencyKey`, retries return the same row (`created: false`).
  * - Prefer `ACTIVITY_EVENT_NAMES` for `name` so the feed category filters work.
  *
- * This is the only recommended write path for product activity (#789 / C1).
+ * This is the only recommended write path for product activity (C1).
  * CrmActivity remains the per-subject CRM timeline (notes/tasks) and is
  * intentionally separate.
  */
@@ -93,7 +93,7 @@ export async function reconcileActivityRow(
     return { id: input.id, created: false };
   }
 
-  // Do not use create()+catch(P2002) here. In PostgreSQL, the unique
+  // Do not use create+catch(P2002) here. In PostgreSQL, the unique
   // violation aborts the surrounding interactive transaction, so no query in
   // the catch block can recover it. createMany(skipDuplicates) maps the race
   // to count=0 without poisoning the transaction.
@@ -218,7 +218,7 @@ export async function recordActivity(
 }
 
 /**
- * Record feed-visible activity for a VirtualRegistration create/update (#788).
+ * Record feed-visible activity for a VirtualRegistration create/update.
  * Fail-soft — never throws; callers must not gate registration I/O on this.
  */
 export async function recordVirtualRegistrationActivity(

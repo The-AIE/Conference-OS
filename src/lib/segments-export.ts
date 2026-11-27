@@ -4,7 +4,7 @@
  */
 
 /**
- * Export SavedSegment membership as formula-safe CSV (#475).
+ * Export SavedSegment membership as formula-safe CSV.
  * Compiles the stored definition server-side via #423 (`buildSegmentRegistrationWhere`)
  * and reuses the report library's RFC-4180 + formula neutralization helpers.
  */

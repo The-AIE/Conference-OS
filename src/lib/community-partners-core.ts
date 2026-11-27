@@ -21,7 +21,7 @@ export const COMMUNITY_PARTNER_TIER_NAME = 'Community Partner';
 const COMMUNITY_PARTNER_MARKER = 'cos:communityPartner';
 
 /**
- * Partner kinds (#836).
+ * Partner kinds.
  *
  * A partner is a free (price 0) LEVEL tier whose name identifies the kind.
  * Media partners joined community partners here, and the pair is modelled as
@@ -71,7 +71,7 @@ export type CommunityPartnerTierLike = {
 export function partnerKindForTier(
   tier: CommunityPartnerTierLike
 ): PartnerKind | null {
-  // #1248: MEDIA-kind tiers are always media partners (Logo / Email program).
+  //  MEDIA-kind tiers are always media partners (Logo / Email program).
   if (tier.kind === 'MEDIA') return 'media';
   if (tier.price !== 0) return null;
   if (tier.kind != null && tier.kind !== 'LEVEL') return null;

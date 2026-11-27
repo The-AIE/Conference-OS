@@ -4,10 +4,10 @@
  */
 
 /**
- * Shared types for the promotions module foundation (#436 / B44).
+ * Shared types for the promotions module foundation (B44).
  *
  * The export package shape is intentionally stable so channel adapters
- * (Meta #438, Google/LinkedIn later) and the skills library (#437) can
+ * (Meta, Google/LinkedIn later) and the skills library  can
  * consume stored assets without re-deriving copy or UTMs.
  */
 
@@ -30,7 +30,7 @@ const LANDING_TARGETS = ['register', 'cfp', 'event'] as const;
 export type LandingTarget = (typeof LANDING_TARGETS)[number];
 
 /**
- * Soft channel packaging hint for copy/UTM shape (#1219).
+ * Soft channel packaging hint for copy/UTM shape.
  * Selecting a hint does not create or push campaigns on Meta/Google/LinkedIn.
  * The promotions page produces downloadable ad asset packages only — organizers
  * paste them into the ad platform tools themselves.
@@ -106,9 +106,9 @@ export interface EventAdContext {
   ticketSummary?: string | null;
   venueCity?: string | null;
   venueState?: string | null;
-  /** Optional program tracks for track-spotlight playbooks (#437). */
+  /** Optional program tracks for track-spotlight playbooks. */
   tracks?: Array<{ name: string; description?: string | null }>;
-  /** Optional sponsors for sponsor thank-you playbooks (#437). */
+  /** Optional sponsors for sponsor thank-you playbooks. */
   sponsors?: Array<{ companyName: string; tierName?: string | null }>;
   ticketSaleOpen?: boolean | null;
   cfpOpen?: boolean | null;

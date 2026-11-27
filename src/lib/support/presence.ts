@@ -4,7 +4,7 @@
  */
 
 /**
- * Support case collision presence (#894).
+ * Support case collision presence.
  * DB heartbeat + polling — no websockets.
  */
 

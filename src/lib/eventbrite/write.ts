@@ -4,7 +4,7 @@
  */
 
 /**
- * Per-attendee EventBrite import writes (#1446).
+ * Per-attendee EventBrite import writes.
  *
  * Registration create + answer upserts + ticket sold increment run inside
  * one `prisma.$transaction`. A mid-attendee failure rolls back so a re-run

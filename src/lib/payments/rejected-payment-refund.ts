@@ -40,7 +40,7 @@ export function rejectedActivityKey(
 }
 
 /**
- * #1569 (Codex #1574 finding): when a captured payment is rejected — a demo-mode
+ * When a captured payment is rejected before fulfillment, including in demo mode,
  * event, or an order already CANCELLED/EXPIRED — the money has already moved, so
  * cancelling fulfillment without refunding leaves a real charge with nothing
  * delivered. Initiate a refund of the captured PaymentIntent. Idempotent under
@@ -49,7 +49,7 @@ export function rejectedActivityKey(
  * the legacy row scope. A different PaymentIntent uses that scope plus its id,
  * so the second refund is not rejected for reusing the first key.
  *
- * Returns the refund's true lifecycle status, not a boolean (Codex #1583 review):
+ * Returns the refund's true lifecycle status, not a boolean:
  *  - 'succeeded'  — money is back.
  *  - 'pending'    — Stripe accepted the refund and will settle it asynchronously
  *                   (e.g. insufficient balance holds a card refund as pending, or
@@ -61,13 +61,13 @@ export function rejectedActivityKey(
  *
  * A synchronous webhook cannot durably confirm a `pending` refund's eventual
  * outcome — that needs a `charge.refund.updated` reconciliation handler, tracked
- * as follow-up (see PR #1583 description). This function no longer over-claims a
+ * as follow-up (see  description). This function no longer over-claims a
  * created refund as confirmed, and the caller never returns a non-2xx retry loop
  * (which Stripe's idempotency cache can turn into a replayed failure).
  */
 export type RefundOutcome = 'succeeded' | 'pending' | 'failed';
 
-/** #1584: reconciliation subject for a reject-and-refund call. */
+/**  reconciliation subject for a reject-and-refund call. */
 export type RefundReconciliationSubject = {
   kind: 'REGISTRATION' | 'GROUP_ORDER';
   id: string;
@@ -75,7 +75,7 @@ export type RefundReconciliationSubject = {
 };
 
 /**
- * #1584: durable, idempotent tracking row for a refund that did not resolve
+ *  durable, idempotent tracking row for a refund that did not resolve
  * to 'succeeded' synchronously. `stripeRefundId` is the natural key --
  * `refunds.create`'s own idempotency key (below) guarantees a redelivered
  * webhook gets back the SAME Stripe refund id, so `update: {}` here means
@@ -96,7 +96,7 @@ function sleep(ms: number): Promise<void> {
 }
 
 /**
- * Round-2 review finding: the original version of this function swallowed
+ * the original version of this function swallowed
  * EVERY upsert failure on the first attempt, permanently losing the
  * reconciliation record with no trace at all (not even a row for the 48h
  * sweep to flag) on a transient DB blip. Bounded retry closes the common
@@ -155,7 +155,7 @@ async function persistPendingRefund(input: {
 }
 
 /**
- * Round-2 review finding: Stripe does not guarantee webhook ordering. The
+ * Stripe does not guarantee webhook ordering. The
  * refund.updated/refund.failed webhook for THIS SAME refund could already
  * have been delivered and processed (registration-payment-state.ts,
  * resolvePendingRefundIfNeeded) BEFORE persistPendingRefund's insert above
@@ -250,7 +250,7 @@ export async function refundCapturedPayment(
     });
     if (outcome === 'pending') {
       // A 'succeeded' outcome here needs no tracking row -- nothing left to
-      // reconcile. See docs/runbooks or #1584 for the refund.updated
+      // reconcile. See docs/runbooks or  for the refund.updated
       // handler (registration-payment-state.ts) that closes this out.
       await persistPendingRefund({
         stripeRefundId: refund.id,
@@ -271,7 +271,7 @@ export async function refundCapturedPayment(
     // stripe.refunds.create itself threw -- no refund object/id exists to
     // track. There is nothing for a future refund.updated/refund.failed
     // event to ever match against, so there is no PendingRefund row to
-    // create; the log line above (and #1583's existing activity-log entry)
+    // create; the log line above and existing activity-log entry
     // is the durable record of this terminal failure.
     return 'failed';
   }

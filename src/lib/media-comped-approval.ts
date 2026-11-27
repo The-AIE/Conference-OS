@@ -4,7 +4,7 @@
  */
 
 /**
- * #792: approve a media application into a comped Registration, or deny
+ *  approve a media application into a comped Registration, or deny
  * with a decline email and no registration. Called from the organizer
  * media server actions.
  */
@@ -119,7 +119,7 @@ export async function approveMediaApplication(
         throw new IneligibleMediaTicketTypeError(liveEligible.error);
       }
 
-      // #2001: no second ticket for someone already registered on this email.
+      //  no second ticket for someone already registered on this email.
       await assertNoActiveRegistration(application.eventId, application.email, tx);
 
       const reg = await createRegistrationInInventoryTransaction(tx, {
@@ -268,9 +268,9 @@ export async function approveMediaApplication(
 }
 
 /**
- * Denial: courteous decline email, no Registration created (#792 AC).
+ * Denial: courteous decline email, no Registration created ( AC).
  * Atomic compare-and-set on SUBMITTED so a concurrent approve cannot also
- * win last-writer-wins (#791).
+ * win last-writer-wins.
  */
 export async function denyMediaApplication(
   application: MediaApplicationWithEvent,

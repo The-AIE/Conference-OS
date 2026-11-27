@@ -4,7 +4,7 @@
  */
 
 /**
- * Tokenized press-kit helpers for #793. Access is a per-registrant
+ * Tokenized press-kit helpers for. Access is a per-registrant
  * `MediaRegistration.accessToken` (plain unique cuid, matching GroupOrder /
  * TicketInvoice). The public page is a benefit of APPROVED + un-revoked;
  * every other token state is indistinguishable not-found.

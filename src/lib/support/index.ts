@@ -4,7 +4,7 @@
  */
 
 /**
- * Support-desk library (#877 inbound + #878 UI helpers + #879 workflows).
+ * Support-desk library ( inbound +  UI helpers +  workflows).
  * Cases are SupportCase (never "ticket").
  */
 

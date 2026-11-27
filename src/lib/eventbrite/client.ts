@@ -4,7 +4,7 @@
  */
 
 /**
- * EventBrite API explorer (Phase 1 of #1142).
+ * EventBrite API explorer (Phase 1 of ).
  *
  * Thin REST client for:
  * - organization events list
@@ -37,7 +37,7 @@ export type FetchLike = (
   statusText: string;
   json(): Promise<unknown>;
   text(): Promise<string>;
-  /** Real fetch() Response objects already have this — needed to read
+  /** Real fetch Response objects already have this — needed to read
    * `x-rate-limit` on a 429. Optional so pre-existing test mocks that
    * don't set it keep compiling; treated as "no header available." */
   headers?: { get(name: string): string | null };
@@ -52,7 +52,7 @@ export interface EventbriteClientOptions {
   /**
    * Max retry attempts on a 429 response before giving up (default 3).
    * Only covers short, transient bursts — EventBrite's real quota window
-   * (`x-rate-limit: ... reset=<seconds>`) can run into the tens of minutes,
+   * (`x-rate-limit:... reset=<seconds>`) can run into the tens of minutes,
    * which no in-process backoff can bridge. See EventbriteRateLimitError.
    */
   maxRateLimitRetries?: number;
@@ -144,16 +144,16 @@ export class EventbriteClient {
   }
 
   /**
-   * On a 429, retries with exponential backoff (2s, 4s, 8s, ...) up to
+   * On a 429, retries with exponential backoff (2s, 4s, 8s,...) up to
    * `maxRateLimitRetries` times — this only helps a short, transient burst.
    * If EventBrite's quota is genuinely exhausted (observed: a reset window
    * of ~33 minutes against a 2000-request budget), retrying within a
    * single run cannot bridge it; after retries are exhausted this throws
    * EventbriteRateLimitError with the parsed reset window so the caller
    * can report something actionable instead of a bare stack trace.
-   * Non-429 errors (401, 404, 400, ...) throw immediately — retrying those
+   * Non-429 errors (401, 404, 400,...) throw immediately — retrying those
    * would never succeed and previously-correct fail-fast behavior for
-   * genuine errors (e.g. #1142's page_size 400) must not change.
+   * genuine errors (e.g. the prior page_size 400) must not change.
    */
   private async request<T>(path: string, query?: Record<string, string>): Promise<T> {
     const url = new URL(`${this.baseUrl}${path.startsWith("/") ? path : `/${path}`}`);
@@ -229,7 +229,7 @@ export class EventbriteClient {
         // `page_size` is not a valid parameter on this endpoint — EventBrite
         // returns 400 ARGUMENTS_ERROR ("Unknown parameter") if it's sent.
         // The API paginates at a fixed 50/page regardless; confirmed live
-        // against a real event on 2026-08-08 while running #1142's import
+        // against a real event on 2026-08-08 while running the prior import
         // for the first time (fixture-only tests never caught this).
         // Expand profile + answers when the token permits.
         expand: "answers",

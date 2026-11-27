@@ -10,7 +10,7 @@ import { PrismaPg } from "@prisma/adapter-pg";
  *
  * Prisma 7 dropped the Rust engine and with it the ability to read the
  * connection string from the schema — every client now needs a driver
- * adapter, so `new PrismaClient()` on its own can no longer connect. This is
+ * adapter, so `new PrismaClient` on its own can no longer connect. This is
  * the one place that boilerplate lives for one-shot Node processes.
  *
  * Deliberately NOT the app's client: `src/lib/db.ts` is `server-only`, caches

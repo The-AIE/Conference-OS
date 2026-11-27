@@ -43,7 +43,7 @@ export interface ApiAuthResult {
 }
 
 /**
- * #688: throttle failed API-key attempts per client IP (credential stuffing).
+ *  throttle failed API-key attempts per client IP (credential stuffing).
  * Fail closed on limiter backend errors. Does not consume budget on success.
  */
 async function assertApiKeyFailureBudget(

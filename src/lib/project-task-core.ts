@@ -4,13 +4,13 @@
  */
 
 /**
- * Pure Production Hub (#969 schema / #970 MVP) helpers: board grouping,
+ * Pure Production Hub ( schema /  MVP) helpers: board grouping,
  * sortOrder placement, and status-derived fields. No Prisma import — mirrors
  * the enum string unions directly (same pattern as {@link EVENT_MEMBER_ROLES}
  * in `authz.ts`) so this module stays free of `@prisma/client` generate-order
  * coupling for pure unit tests.
  *
- * Deliberately ALSO free of any `zod` import (a fourth cross-vendor review
+ * Deliberately ALSO free of any `zod` import (a fourth
  * round measured zod adding ~64KB gzip to the client bundle once this module
  * is imported from a Client Component) — form validation lives in the
  * server-only `project-task-forms.ts` instead. This file is imported by both
@@ -190,7 +190,7 @@ export function rebalanceSortOrders(
 // ─── Status-derived fields ──────────────────────────────────────────────
 
 /**
- * `completedAt` derivation for a task status transition (#970 AC: "Set when
+ * `completedAt` derivation for a task status transition ( AC: "Set when
  * status transitions to DONE; cleared if reopened."). Idempotent: staying
  * DONE across an unrelated edit keeps the original timestamp rather than
  * bumping it every save.
@@ -254,7 +254,7 @@ export function formatMilestoneOffset(
   return days > 0 ? `T+${days}` : `T-${Math.abs(days)}`;
 }
 
-// ─── Assignee eligibility (#969: "assignees validated against ACTIVE
+// ─── Assignee eligibility (: "assignees validated against ACTIVE
 //     EventMember rows at the application layer") ─────────────────────────
 
 export function isEligibleAssignee(

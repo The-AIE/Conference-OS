@@ -4,7 +4,7 @@
  */
 
 /**
- * Side-effectful session-reminder dispatch (#422 / #1047).
+ * Side-effectful session-reminder dispatch (#422).
  * Pure helpers live in session-reminders.ts.
  *
  * Schedules the Inngest `session-signup/reminder.requested` event. Channel

@@ -4,7 +4,7 @@
  */
 
 /**
- * Virtual sessions — link-only mode (#786).
+ * Virtual sessions — link-only mode.
  *
  * Product decision (1.0 / workstream B): virtual is a **link plus an import**,
  * not an in-app player. The public session page shows one clear external
@@ -79,7 +79,7 @@ export function isVirtualLinkOnlyMode(
 }
 
 /**
- * Closed / past event signal aligned with #745 assumptions:
+ * Closed / past event signal aligned with  assumptions:
  * - status COMPLETED or CANCELLED, or
  * - calendar endDate is in the past (end of that instant).
  *

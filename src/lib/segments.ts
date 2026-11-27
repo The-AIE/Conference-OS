@@ -569,7 +569,7 @@ export function normalizeSegmentName(name: unknown): string | null {
 }
 
 // ---------------------------------------------------------------------------
-// People-query list pagination (#471)
+// People-query list pagination
 // ---------------------------------------------------------------------------
 
 /**

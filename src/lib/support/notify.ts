@@ -6,12 +6,12 @@
 import 'server-only';
 
 /**
- * Support-desk channel + owner email notifications (#879).
+ * Support-desk channel + owner email notifications.
  *
  * Reuses SlackDelivery / DiscordDelivery claim tables for idempotency.
  *
  * Schema note: SlackTrigger / DiscordTrigger enums do not yet include a
- * SUPPORT_* value (schema frozen for this PR). Deliveries are stored with
+ * SUPPORT_* value. Deliveries are stored with
  * trigger ANNOUNCEMENT so the enum column is valid; the claim key is always
  * support-scoped (`support-case-new:…`, `support-sla-breach:…`). Delivery
  * runs when the integration is **enabled**, without requiring ANNOUNCEMENT

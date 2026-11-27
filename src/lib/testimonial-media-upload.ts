@@ -4,7 +4,7 @@
  */
 
 /**
- * Pure validation for testimonial video and caption uploads (#1854 Packet A).
+ * Pure validation for testimonial video and caption uploads ( Packet A).
  *
  * UploadThing's route declaration is an early provider-side boundary, but its
  * callback fields are still untrusted input. Keep the MIME and byte rules in

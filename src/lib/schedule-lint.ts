@@ -351,7 +351,7 @@ export function lintSchedule(input: ScheduleLintInput): ScheduleLintFinding[] {
         findings.push({
           id: `speaker-overlap:${key}:${encodeURIComponent(speaker)}`,
           code: 'speaker-overlap',
-          // Hard conflict at save (#743); lint severity matches room-overlap.
+          // Hard conflict at save; lint severity matches room-overlap.
           severity: 'error',
           message: `${displayName} is double-booked across ${titles}.`,
           ...details,

@@ -18,10 +18,10 @@
  *     in THIS isolation-derived set. Note this is not the migrate-deploy
  *     apply decision: the migrate-deploy policy unions this set with every
  *     install's production fingerprint and so ALSO refuses demo at
- *     Vercel-build time (#1420, Option A). See
+ *     Vercel-build time (Option A). See
  *     scripts/migrate-deploy-policy.mjs resolveBuildApplyRefusedHosts.
  *
- * The DATABASE_URL env guard (src/lib/database-url.ts, #1470) does not
+ * The DATABASE_URL env guard (src/lib/database-url.ts) does not
  * use this migrate-deploy set as its default. It treats EVERY install's
  * `neon.production.endpointFingerprint` as production — including
  * `pinBranch: null` — and fails closed on any host that cannot be proven
@@ -33,7 +33,7 @@
  *
  * PROTECTED_DATABASE_HOSTS, when set, is UNIONed with that derived set.
  * It may only add hosts — never replace — so omitting ATA from the var must
- * not unprotect it (#1405 round-3 residual A).
+ * not unprotect it.
  *
  * Mirrors scripts/protected-database-hosts.mjs; both read the same map and
  * must produce the identical default set.
@@ -174,7 +174,7 @@ export const PRODUCTION_DATABASE_HOST_MARKER: string =
  *
  * PROTECTED_DATABASE_HOSTS, when set, is UNIONed with the derived
  * canonical+pinBranch set. It may only add hosts — never replace — so
- * omitting ATA from the var cannot unprotect it (#1405 round-3 residual A).
+ * omitting ATA from the var cannot unprotect it.
  * Blank entries are ignored; a value of only separators falls back to
  * defaults rather than silently protecting nothing.
  */
@@ -221,7 +221,7 @@ export function matchesProtectedDatabaseHost(
 
 /**
  * Percent-decode, lowercase, strip one trailing dot, strip IPv6 brackets.
- * No IDNA — the proven-safe allowlist must see this pre-IDNA form (#1483).
+ * No IDNA — the proven-safe allowlist must see this pre-IDNA form.
  */
 function shapeDatabaseHost(
   host: string | null | undefined,
@@ -249,7 +249,7 @@ function shapeDatabaseHost(
  *
  * Percent-decode, lowercase, strip one trailing dot, strip surrounding
  * IPv6 brackets, then apply IDNA (`domainToASCII`) so a homoglyph of a
- * production endpoint compares equal to the ASCII fingerprint (#1483).
+ * production endpoint compares equal to the ASCII fingerprint.
  * Returns `null` when percent-decoding throws or IDNA yields empty —
  * callers must treat that as "cannot prove equal / cannot prove safe"
  * (fail closed). Empty or missing input returns `""`.
@@ -297,7 +297,7 @@ export function isLocalDatabaseHost(hostname: string): boolean {
 
 /**
  * Documented preview / nonprod Neon fingerprints that the env guard may
- * treat as proven-safe (#1470 fail-closed allowlist).
+ * treat as proven-safe ( fail-closed allowlist).
  *
  * Source: docs/DEPLOYMENT.md (conference-os-nonprod and
  * conference-os-demo-staging). Not an allowlist of production hosts.
@@ -309,9 +309,9 @@ const DOCUMENTED_SAFE_NEON_FINGERPRINTS: readonly string[] = Object.freeze([
 
 /**
  * Every install's production endpoint fingerprint, including
- * `pinBranch: null` demo production (#1470). Distinct from
+ * `pinBranch: null` demo production. Distinct from
  * {@link deriveProtectedDatabaseHosts}, which still omits demo so
- * migrate-deploy can apply there (#1365).
+ * migrate-deploy can apply there.
  */
 export function deriveAllProductionEndpointFingerprints(
   map: InstallDatabaseMap,
@@ -405,7 +405,7 @@ export type ProvenSafeDatabaseHostOptions = {
    * Only for values that arrived from a Neon selector field
    * (`options=endpoint=` / `options=project=`). Authority and driver
    * hosts must not set this — a single-label DNS name equal to a
-   * fingerprint is not a Neon-controlled FQDN (#1483).
+   * fingerprint is not a Neon-controlled FQDN.
    */
   allowBareEndpointId?: boolean;
 };
@@ -423,7 +423,7 @@ export type ProvenSafeDatabaseHostOptions = {
  * Neon selector field (`options=endpoint=` / `options=project=`).
  * Callers must thread that provenance; authority hostnames and
  * driver hosts must not set it. A single-label DNS name equal to a
- * fingerprint is not a Neon-controlled FQDN (#1483).
+ * fingerprint is not a Neon-controlled FQDN.
  *
  * IDNA must not manufacture an allowlist match: if the pre-IDNA
  * shaped host is not already its ASCII form, the host is not
@@ -432,9 +432,9 @@ export type ProvenSafeDatabaseHostOptions = {
  *
  * Substring matching is intentionally not used here: an allowlist that
  * merely `includes(fingerprint)` would treat
- * `ep-<id>-anything.us-east-1.aws.neon.tech` as proven-safe (#1470 4b),
+ * `ep-<id>-anything.us-east-1.aws.neon.tech` as proven-safe ( 4b),
  * and a leftmost-label-only check would treat
- * `ep-<id>.attacker.example.neon.tech` as proven-safe (#1470 round 3).
+ * `ep-<id>.attacker.example.neon.tech` as proven-safe.
  * (`matchesProtectedDatabaseHost` keeps `includes` — there substring
  * matching is the fail-closed direction.)
  */

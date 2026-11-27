@@ -4,9 +4,9 @@
  */
 
 /**
- * Shared fixed-window rate limiter for public POST / mutation surfaces (#94, #688).
+ * Shared fixed-window rate limiter for public POST / mutation surfaces (#94).
  *
- * Backend selection (#688):
+ * Backend selection:
  * - Production (`VERCEL_ENV=production` or `NEXT_PUBLIC_APP_ENV=production`)
  *   uses the durable Neon/Postgres bucket store. It never silently falls back
  *   to the in-memory soft limiter.
@@ -21,7 +21,7 @@
  * - analytics / low-cost publicTrack: fail open on backend errors (allow)
  *   while still logging the limiter error.
  * - authenticated machine API (MCP principal, etc.): fail open on backend
- *   errors — the caller already passed auth and is revocable (#1264).
+ *   errors — the caller already passed auth and is revocable.
  *
  * Trusted client IP (Vercel):
  * Prefer `x-vercel-forwarded-for` (platform-set), then the left-most hop of
@@ -30,7 +30,7 @@
  *
  * Env gate: rate limiting is ON unless RATE_LIMIT_DISABLED=true or
  * RATE_LIMIT_ENABLED=false. Tests can disable via env or call
- * `_resetRateLimitForTests()` for isolation.
+ * `_resetRateLimitForTests` for isolation.
  *
  * Named presets (requests per 60s window unless noted):
  * - publicForm: 10/min — registration, CFP, volunteer, reviews, group order,
@@ -43,7 +43,7 @@
  * - aiSpend: 15/min — support chat / spend-bearing AI
  * - authenticatedApi: 60/min — authenticated machine API (MCP principal);
  *   fail-open on backend error (principal is identified and revocable; a
- *   monitoring-layer outage must not become a total API outage — #1264)
+ *   monitoring-layer outage must not become a total API outage — )
  *
  * Explicitly NOT covered here (keep domain-specific or skip):
  * - Webhooks (stripe, twilio) — signature-verified; 429 breaks payments/SMS
@@ -233,11 +233,11 @@ export function resolveRateLimitBackend(
 }
 
 /**
- * Bucket/subject separator (#1257).
+ * Bucket/subject separator.
  *
  * MUST NOT be NUL: Postgres cannot store 0x00 in a UTF8 text/varchar value and
  * rejects the parameter outright ("invalid byte sequence for encoding UTF8:
- * 0x00"), so every dbHit() threw and every fail-closed caller 429'd. The
+ * 0x00"), so every dbHit threw and every fail-closed caller 429'd. The
  * in-memory Map accepted it, which is why only production broke. U+001F (unit
  * separator) is legal UTF8 and just as unlikely to appear in a bucket name or
  * client IP.
@@ -254,7 +254,7 @@ const MAX_KEY_LENGTH = 240;
 const MAX_READABLE_BUCKET_LENGTH = 160;
 
 /**
- * Namespace tags (#1257 review round 2).
+ * Namespace tags.
  *
  * Readable and hashed ids MUST live in disjoint namespaces. Without a tag,
  * a caller passing the literal subject `h:<digest>` produced byte-for-byte
@@ -305,7 +305,7 @@ function tupleDigest(bucket: string, subject: string): string {
  * carrying a character that cannot be stored verbatim, is replaced by a digest
  * of the full tuple rather than being sanitized in place: deleting characters
  * or truncating a digest makes the mapping non-injective, which would let one
- * caller's counter be charged to another (#1257 review).
+ * caller's counter be charged to another.
  *
  * The subject is NOT defaulted anywhere in this module. `checkRateLimit`
  * passes the caller's key through verbatim; substituting "unknown" for an
@@ -477,7 +477,7 @@ function backendFailureResult(
 
   // Fire-and-forget Sentry when configured — never block the request path.
   // Include bucket so fail-open on mcp:principal is distinguishable from
-  // fail-closed on publicForm (#1264 / follow-up #1265 alerting).
+  // fail-closed on publicForm (follow-up  alerting).
   void import('@/lib/sentry/capture')
     .then(({ captureException }) =>
       captureException(err, {
@@ -493,7 +493,7 @@ function backendFailureResult(
 
   if (failOpen) {
     // Loud, greppable signal independent of Sentry — stable field names for
-    // synthetic-monitoring alerting (#1265). Do not rename without updating
+    // synthetic-monitoring alerting. Do not rename without updating
     // the follow-up alert.
     logWarn('rate limiter backend failure — failing open', {
       scope: 'rate-limit',
@@ -548,7 +548,7 @@ export async function checkRateLimit(
 
   // Pass the key through verbatim. Substituting "unknown" for an empty key
   // here would put an anonymous caller in the same bucket as one whose IP
-  // literally resolved to the string "unknown" (#1257 review round 3).
+  // literally resolved to the string "unknown".
   // clientIpFromRequest / clientIpFromHeaders already return "unknown"
   // explicitly when they cannot determine an IP.
   const id = compositeKey(opts.bucket, opts.key);
@@ -643,20 +643,20 @@ export async function clientIpFromHeaders(): Promise<string> {
 const DEFAULT_429_MESSAGE = 'Too many requests. Try again in a minute.';
 
 /**
- * Message for a denial the caller did nothing to earn (#1263). The limiter
+ * Message for a denial the caller did nothing to earn. The limiter
  * backend failed and the route fails closed, so this is our fault, not theirs.
  */
 const LIMITER_UNAVAILABLE_MESSAGE =
   'Rate limiter temporarily unavailable. Try again shortly.';
 
 /**
- * HTTP status for a rate-limit denial (#1263).
+ * HTTP status for a rate-limit denial.
  *
  * 429 means "you sent too many requests" — a statement about the caller. When
  * `backendError` is set the caller did nothing wrong: the durable limiter threw
  * and a fail-closed route denied on its behalf. That is a server fault and must
  * be 5xx, or clients (and agents especially) read it as "back off and retry"
- * and spin forever against an outage, while 5xx dashboards stay green. #1257
+ * and spin forever against an outage, while 5xx dashboards stay green.
  * was invisible for exactly this reason.
  */
 export function rateLimitStatus(result: RateLimitResult): 429 | 503 {

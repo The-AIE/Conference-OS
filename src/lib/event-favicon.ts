@@ -4,14 +4,13 @@
  */
 
 /**
- * Per-event favicon helpers (#746, #843).
+ * Per-event favicon helpers.
  *
  * No schema: the favicon is derived from Event.logoUrl at request time via
  * `icon.tsx` / `apple-icon.tsx` ImageResponse routes. When logo is unset,
  * fall back to a letter mark. Site-wide Organization.faviconUrl is separate
  * (homepage / root layout) and must be **overridden** on event segments —
- * Next only applies leaf file-based icons when no ancestor set `metadata.icons`
- * (#843).
+ * Next only applies leaf file-based icons when no ancestor set `metadata.icons`.
  */
 
 /** Browser tab favicon size. */
@@ -48,7 +47,7 @@ export type EventIconDescriptor = {
  * Those files live at `src/app/events/[eventSlug]/`, outside any `(group)`,
  * because Next suffixes metadata routes with a parent-path hash when a route
  * group is in the tree (`icon-9d2qa4`). The Branding preview and this helper
- * both emit the unhashed URLs; keep the files where those URLs resolve (#1752).
+ * both emit the unhashed URLs; keep the files where those URLs resolve.
  */
 export function buildEventSegmentIcons(eventSlug: string): {
   icon: EventIconDescriptor[];

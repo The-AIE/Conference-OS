@@ -4,7 +4,7 @@
  */
 
 /**
- * Curated Production Hub Playbook templates (#973).
+ * Curated Production Hub Playbook templates.
  *
  * Stable string ids so `ensureDefaultProjectTemplates` can upsert without
  * duplicates across deploys. itemsJson matches {@link ProjectTemplateItem}.

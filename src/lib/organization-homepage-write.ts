@@ -4,7 +4,7 @@
  */
 
 /**
- * #1970: validated PATCH writer for the Organization's homepage fields
+ *  validated PATCH writer for the Organization's homepage fields
  * (hero copy, sizzle reel, hero background media, featured event, curated
  * past speakers). The MCP tool `update_organization_homepage` is its caller.
  *
@@ -33,7 +33,7 @@ export const ORGANIZATION_HOMEPAGE_TEXT_FIELDS = [
   'heroBackgroundImageUrl',
   'heroBackgroundVideoUrl',
   'heroBackgroundPosterUrl',
-  // #1983: parent brand site for the two-bar public header.
+  //  parent brand site for the two-bar public header.
   'parentSiteUrl',
   'parentSiteName',
 ] as const satisfies readonly OrganizationTextField[];
@@ -133,12 +133,12 @@ export function buildOrganizationHomepageData(
     const asForm = value ?? '';
     // Every supplied URL value goes through the form's validator, blanks
     // included: it accepts an empty field but rejects an oversized one, so a
-    // whitespace payload can never silently clear a stored URL (Codex r1).
+    // whitespace payload can never silently clear a stored URL.
     if (urlFields.has(field)) {
       const message = organizationUrlFieldError(asForm);
       if (message) errors[field] = message;
     }
-    // #1983: same https-only check and name cap as the organizer form.
+    //  same https-only check and name cap as the organizer form.
     if (field === 'parentSiteUrl' || field === 'parentSiteName') {
       const message = organizationParentSiteFieldError(field, asForm);
       if (message) errors[field] = message;
