@@ -6,9 +6,8 @@
  */
 
 /**
- * MCP access page controls (#24): the sign-in lifetime form and the per-row
- * Revoke / Sign out everywhere buttons. Destructive actions take an inline
- * confirm step. The page refreshes through revalidatePath in the actions.
+ * Require inline confirmation for MCP connection revocation and global sign-out. Lifetime and
+ * connection actions revalidate the page so controls reflect saved state.
  */
 
 import { useId, useState, useTransition } from "react";

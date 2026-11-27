@@ -22,9 +22,8 @@ const SOURCE_LABEL: Record<AccessTokenTtlSource, string> = {
 };
 
 /**
- * Sign-in lifetime setting and the sign-ins on file (#24). A connector signs
- * in once and stays signed in for the lifetime below; turning off someone's
- * MCP access, or revoking here, stops it on the next call.
+ * Show the configured connector lifetime and current sign-ins. Revocation or disabling MCP access
+ * stops connector calls through the access check.
  */
 export function McpConnections({
   connections,

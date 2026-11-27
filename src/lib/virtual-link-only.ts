@@ -4,17 +4,10 @@
  */
 
 /**
- * Virtual sessions — link-only mode (#786).
- *
- * Product decision (1.0 / workstream B): virtual is a **link plus an import**,
- * not an in-app player. The public session page shows one clear external
- * registration/join CTA (or a recording CTA when the session/event is over).
- * No embedded player, no in-app registration form, no attendance widgets.
- *
- * Storage: Event.features JSON (no schema). Flag key `virtual_link_only`.
- * **Default ON** when the flag is missing — opt out by setting it to false.
- * That inverts the usual Event.features "missing = off" rule on purpose:
- * shipping link-only is the privacy- and product-safe default for 1.0.
+ * Default virtual sessions to link-only mode: one external registration or join action, or a
+ * recording after the session ends, with no embedded player, in-app registration, or attendance
+ * widgets. Store the opt-out flag as Event.features.virtual_link_only; a missing value remains
+ * enabled for privacy-safe compatibility.
  */
 
 import {
@@ -79,11 +72,8 @@ export function isVirtualLinkOnlyMode(
 }
 
 /**
- * Closed / past event signal aligned with #745 assumptions:
- * - status COMPLETED or CANCELLED, or
- * - calendar endDate is in the past (end of that instant).
- *
- * `ticketSaleOpen === false` alone does **not** close the event (sales pause).
+ * Treat COMPLETED or CANCELLED status, or an elapsed endDate, as closed. A paused ticket sale alone
+ * does not close the event.
  */
 export function isEventClosedForPublic(
   event: Pick<VirtualLinkOnlyEvent, 'endDate' | 'status'> | null | undefined,

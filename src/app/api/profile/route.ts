@@ -86,9 +86,8 @@ export async function PUT(req: NextRequest) {
       create: { clerkUserId: user.id, ...parsed.data },
     });
 
-    // Best-effort karma (#54): one-time profile_complete when the profile
-    // looks complete enough, and one-time profile_photo once an avatar is
-    // set. Never blocks the save. Then evaluate badges.
+    // Award profile_complete and profile_photo once when their criteria are met, then evaluate badges.
+    // Keep these awards best effort so they cannot block saving the profile.
     if (isProfileCompleteEnough(profile)) {
       await tryAwardKarma(user.id, "profile_complete", {
         metadata: { source: "profile_put" },

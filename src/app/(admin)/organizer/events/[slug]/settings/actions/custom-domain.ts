@@ -117,4 +117,4 @@ export async function verifyAndSetCustomDomain(
   return { success: true, customDomain: domain };
 }
 
-// ─── EMBEDS (#137) ─────────────────────────────────────────
+// Keep embed settings separate from custom-domain actions.

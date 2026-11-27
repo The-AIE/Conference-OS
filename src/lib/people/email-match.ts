@@ -4,14 +4,9 @@
  */
 
 /**
- * #2001: literal email matching.
- *
- * Prisma compiles `{ equals, mode: 'insensitive' }` to an unescaped ILIKE, so
- * `_` and `%` in an email act as wildcards. This compares the stored email,
- * lowercased and trimmed of exactly the spaces, tabs and line breaks
- * JavaScript's trim removes (normalizedEmailSql), with normalized inputs using
- * `=`, with the emails bound as one text[] parameter. Table names come only
- * from the allowlist.
+ * Compare normalized stored email with normalized inputs using literal equality and a bound text
+ * array because Prisma's case-insensitive equals compiles to ILIKE, where underscores and percent
+ * signs act as wildcards. Column names come only from an allowlist.
  */
 
 import { Prisma } from '@prisma/client';

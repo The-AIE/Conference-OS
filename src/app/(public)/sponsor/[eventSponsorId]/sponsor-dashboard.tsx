@@ -98,19 +98,19 @@ type TicketTypeOption = {
 
 interface Props {
   eventSponsor: EventSponsorFull;
-  /** #73 prebuilt sponsor success checklist from page-level state. */
+  /** Receive the sponsor success checklist assembled from page-level state. */
   successChecklist?: SuccessChecklist | null;
   myBooth: BoothSpace | null;
   pickableBooths: PickableBooth[];
   addOns: AddOnWithPurchases[];
-  /** Tier ∪ add-on-granted entitlements (#285). */
+  /** Combine tier entitlements with benefits granted by add-ons. */
   effectiveBenefits: EffectiveBenefitSource[];
   /**
    * Private passes inventory — loaded server-side for the owning sponsor only.
    * Never render this on the public booth page.
    */
   passesPanel: CompPassesPanel;
-  /** Allotment + claimed/remaining (#139). */
+  /** Track the comp allotment alongside claimed and remaining counts. */
   compUsage: CompUsageView;
   ticketTypes: TicketTypeOption[];
 }
@@ -238,7 +238,7 @@ export default function SponsorDashboard({
         </div>
       )}
 
-      {/* ── Consent-gated attendee list (#201) ─────────── */}
+      {/* Show only attendees who consented to sponsor data sharing. */}
       <section className="mt-10 rounded-lg border border-gray-200 bg-white p-5">
         <h2 className="flex items-center gap-2 text-lg font-semibold text-gray-900">
           <ShieldCheck className="h-5 w-5 text-[#0055FF]" /> Consented attendee list

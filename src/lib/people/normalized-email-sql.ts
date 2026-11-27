@@ -4,14 +4,9 @@
  */
 
 /**
- * #2001: the stored-side twin of normalizeEmail, shared by every literal email
- * match (people/email-match.ts and identity/verified-email-match.ts).
- *
- * `lower(btrim(<column>, $chars::text))` trims exactly EMAIL_TRIM_CHARACTERS,
- * the characters JavaScript's trim removes. Plain `btrim(x)` strips only
- * ordinary spaces, so a stored "\tJane@Example.com\r\n" would never match.
- * The characters are bound as one parameter; the column comes from a fixed
- * allowlist, never from input.
+ * Build the stored-side email normalization shared by literal matching. Trim the same spaces, tabs,
+ * and line breaks as JavaScript, bind the trim characters as a parameter, and accept column names
+ * only from a fixed allowlist.
  */
 
 import { Prisma } from '@prisma/client';
@@ -19,7 +14,7 @@ import { EMAIL_TRIM_CHARACTERS } from '@/lib/people/normalize';
 
 const EMAIL_COLUMNS = {
   email: Prisma.raw('"email"'),
-  // #2001 PR 2: SpeakerApplicant stores its address in emailNorm.
+  // SpeakerApplicant stores its normalized address in emailNorm.
   emailNorm: Prisma.raw('"emailNorm"'),
 } as const;
 
