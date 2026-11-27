@@ -52,7 +52,7 @@ export default async function SponsorsPage({
 
   if (!event) notFound();
 
-  // #735: public wall shows COMMITTED + PAID only; PROSPECTs stay organizer-only.
+  // Show committed and paid sponsors publicly while keeping prospects organizer-only.
   const publicSponsors = filterPublicEventSponsors(event.sponsors);
   const paidSponsors = publicSponsors.filter((es) => !isCommunityPartnerTier(es.tier));
   const communityPartners = publicSponsors.filter((es) => isCommunityPartnerTier(es.tier));

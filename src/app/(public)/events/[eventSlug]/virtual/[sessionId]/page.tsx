@@ -94,8 +94,8 @@ export default async function VirtualSessionPage({ params }: VirtualSessionPageP
 
   const linkOnly = isVirtualLinkOnlyMode(session.event);
 
-  // Soft explainer for signed-out visitors (#386) — never a bare /sign-in
-  // bounce with no context. Skip in link-only mode: join is on the provider.
+  // Explain sign-in benefits to signed-out visitors instead of redirecting to /sign-in without
+  // context. Skip this notice in link-only mode because joining happens at the provider.
   const signInUrl = buildSignInUrl(returnPath);
   const signedOutBanner =
     !user && !linkOnly ? (

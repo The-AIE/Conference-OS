@@ -29,22 +29,21 @@ export async function generateMetadata({ params }: Props) {
 }
 
 /**
- * Public event-scoped speaker profile (#393).
- * `speakerId` may be a Session.id or a slugify(name) key.
- * Stays inside the event microsite — not the global /speakers directory.
+ * Resolve an event-scoped speaker profile from a Session ID or slugified name. Keep it within the
+ * event microsite rather than the global /speakers directory.
  */
 export default async function EventSpeakerProfilePage({ params }: Props) {
   const { eventSlug, speakerId } = await params;
   const profile = await findPublicEventSpeaker(eventSlug, speakerId);
   if (!profile) notFound();
 
-  // #2001: a linked speaker's own profile fields first, then the snapshot.
+  // Prefer the linked speaker's own profile fields, falling back to the session snapshot.
   const display = profile.display;
   const subtitle = [display.jobTitle, display.company]
     .filter(Boolean)
     .join(' at ');
 
-  // #167: published pull-quote cards for this speaker's sessions.
+  // Load only published pull quotes from this speaker's sessions in the current event.
   const sessionIds = profile.sessions.map((s) => s.id);
   const publishedQuotes = sessionIds.length
     ? await prisma.sessionPullQuote.findMany({
