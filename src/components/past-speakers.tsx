@@ -11,7 +11,7 @@
  * When eventSlug is present, tiles link to that event's schedule (no session
  * fragment — past schedule pages may not expose live #session-* ids, and the
  * public link crawler rejects dangling fragments). SpeakerCard keeps the
- * deeper schedule#session-* links for in-event surfaces (#833).
+ * deeper schedule#session-* links for in-event surfaces.
  */
 
 import Link from 'next/link';
@@ -34,7 +34,7 @@ export interface PastSpeaker {
 /**
  * Same-origin and remote portraits share one <img> path so we do not need
  * a per-tenant remotePatterns allowlist (and do not special-case legacy
- * conference brand hosts). #918: homepage tiles use the bleed trading-card
+ * conference brand hosts).: homepage tiles use the bleed trading-card
  * frame, not circular crops.
  */
 function isSameOriginPhoto(photo: string): boolean {
@@ -54,7 +54,7 @@ export function isUsableSpeakerPhoto(photo: string): boolean {
     // CSP img-src decide whether the browser will load it. This check does
     // not special-case a host.
     // DiceBear robots are seed placeholders, not portraits. Current seeds
-    // ship painted assets under public/avatars/ (#717), but a database
+    // ship painted assets under public/avatars/, but a database
     // seeded before that still carries these URLs — degrade to initials
     // (grid) / drop (marquee) rather than advertising placeholder bots
     // (2026-07-27, Mark).
@@ -80,7 +80,7 @@ export function PastSpeakers({ speakers }: { speakers: PastSpeaker[] }) {
         // Link to the event schedule (not #session-…) — past-event schedule
         // rows may not expose the same session element ids the crawler checks
         // on live schedule pages, and homepage past tiles must not introduce
-        // dangling fragments (#833 + internal-links e2e).
+        // dangling fragments ( + internal-links e2e).
         const href = speaker.eventSlug
           ? `/events/${speaker.eventSlug}/schedule`
           : null;

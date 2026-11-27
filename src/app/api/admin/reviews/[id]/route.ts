@@ -30,8 +30,8 @@ const patchReviewFieldsSchema = z
   })
   .passthrough();
 
-// Old handler did `const body = await req.json()` then read fields off it.
-// JSON primitives/arrays therefore no-op'd (no .status / .isHighlighted).
+// Old handler did `const body = await req.json` then read fields off it.
+// JSON primitives/arrays therefore no-op'd (no.status.isHighlighted).
 // JSON null is different: `body.status` threw TypeError on origin/main.
 const patchReviewBodySchema = z.preprocess((value) => {
   if (value === null) {

@@ -21,7 +21,7 @@ export type SizzleReelProps = {
 /**
  * Click-to-play sizzle reel that plays inline — only the poster loads until
  * the click, so the film never competes with LCP. Matches the org homepage pattern in
- * `src/app/(public)/page.tsx`; reusable for per-event pages (#917).
+ * `src/app/(public)/page.tsx`; reusable for per-event pages.
  *
  * Returns null when videoUrl is empty so callers can pass optional data
  * without a separate guard.

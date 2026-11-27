@@ -376,7 +376,7 @@ async function querySessionLibrary(
     ],
     // Flat ceiling, not a tight take of the visible card limit. The
     // pipeline filters ineligible rows (non-YouTube URLs, malformed
-    // tracks, blank titles, ...) and re-sorts via comparePreparedSessions
+    // tracks, blank titles,...) and re-sorts via comparePreparedSessions
     // before slicing, so take:limit would drop eligible cards that sit
     // after ineligible ones in DB order. Every request for a given
     // eventSlug therefore fetches the same MAX_SESSION_LIBRARY_LIMIT

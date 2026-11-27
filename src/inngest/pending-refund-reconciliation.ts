@@ -4,10 +4,10 @@
  */
 
 /**
- * #1584 durable refund reconciliation sweep.
+ * Durable refund reconciliation sweep.
  *
- * PendingRefund rows are created by the reject-and-refund path (#1583,
- * src/app/api/webhooks/stripe/route.ts) when a refund doesn't resolve to
+ * PendingRefund rows are created by the reject-and-refund path in
+ * src/app/api/webhooks/stripe/route.ts when a refund doesn't resolve to
  * 'succeeded' synchronously, and closed out by the refund.updated/
  * refund.failed handler (registration-payment-state.ts,
  * resolvePendingRefundIfNeeded) as Stripe's eventual status arrives.
@@ -18,7 +18,7 @@
  * side, or (more concerning) the closing webhook was never delivered.
  * Making that visible is the entire job here; auto-resolving by re-querying
  * Stripe directly is a reasonable future enhancement, deliberately out of
- * scope for #1584.
+ * scope here.
  */
 
 import { inngest } from '@/inngest/client';
@@ -46,7 +46,7 @@ export type StuckPendingRefund = {
 /**
  * Find every PendingRefund still PENDING past the threshold and log each
  * one loudly (the same `code:`-tagged, grep/query-able signal convention
- * #1583/#1584 already use for a definitively FAILED refund). Returns the
+ * / already use for a definitively FAILED refund). Returns the
  * full list so the caller (the Inngest function, whose return value is
  * inspectable in the run history/dashboard) has a durable report of what
  * this run found -- this function performs no writes.

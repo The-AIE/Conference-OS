@@ -11,7 +11,7 @@ import {
 } from "@/lib/mcp-oauth";
 
 /**
- * Path-inserted Protected Resource Metadata for `/api/mcp` (#1190).
+ * Path-inserted Protected Resource Metadata for `/api/mcp`.
  * MCP clients probe `/.well-known/oauth-protected-resource/api/mcp` first
  * when the resource is not at the origin root (RFC 9728 path insertion).
  */

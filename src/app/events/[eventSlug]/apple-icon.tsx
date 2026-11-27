@@ -4,7 +4,7 @@
  */
 
 /**
- * Per-event Apple touch icon (180×180) (#746 / #1752).
+ * Per-event Apple touch icon (180×180).
  * Same logo → square-crop pipeline as icon.tsx; separate file so Next injects
  * rel="apple-touch-icon" on public event pages.
  *

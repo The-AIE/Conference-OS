@@ -47,7 +47,7 @@ const log = createLogger('public-contact');
 /**
  * POST /api/public/contact
  *
- * Public contact form (#1123/#1216). Persists into the featured event's
+ * Public contact form. Persists into the featured event's
  * support desk before attempting a best-effort organizer notification.
  *
  * Protection mirrors /api/subscribe conventions:

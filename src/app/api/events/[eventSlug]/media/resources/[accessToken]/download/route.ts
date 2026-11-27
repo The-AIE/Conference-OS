@@ -25,7 +25,7 @@ import {
 export const dynamic = 'force-dynamic';
 
 /**
- * Asset download for the tokenized press kit (#793).
+ * Asset download for the tokenized press kit.
  *
  * Granularity: one activity row per click of a Download control — event
  * logo/banner, a speaker headshot, or an organizer-uploaded file. Viewing

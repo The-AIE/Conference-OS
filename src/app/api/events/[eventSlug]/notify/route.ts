@@ -88,8 +88,7 @@ export async function POST(
       return NextResponse.json({ success: true });
     }
 
-    // #963 item 4 / #965 finding 3: additive bot classification, checked
-    // before any DB read/write.
+    // Classify bots before any database read or write.
     const bot = await assertNotBot();
     if (!bot.ok) {
       return errorResponse("ERR_AUTH_002", { message: bot.error });

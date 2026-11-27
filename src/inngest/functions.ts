@@ -92,26 +92,26 @@ export const functions = [
   webinarRegistrantPush,
   webinarRegistrantReconcile,
   webinarRegistrantDailyReconcile,
-  // #1584 durable refund reconciliation sweep
+  //  durable refund reconciliation sweep
   pendingRefundReconcile,
   pendingRefundDailyReconcile,
   outboundLinkCheckWeekly,
   notFoundSpikeHourly,
-  // #1265 MCP authenticated tools/list synthetic probe
+  //  MCP authenticated tools/list synthetic probe
   mcpSyntheticCheck,
-  // #879 support desk workflows
+  //  support desk workflows
   supportCaseInboundWorkflows,
   supportSlaBreachCron,
   supportIdleCaseCron,
-  // #972 Production Hub due-date reminders
+  //  Production Hub due-date reminders
   projectTaskDueReminderCron,
-  // #1779 reminder-claim watchdog (exhausted-retry recovery)
+  //  reminder-claim watchdog (exhausted-retry recovery)
   projectTaskReminderWatchdogCron,
   // #9 hotel booking-deadline reminders
   hotelDeadlineReminderCron,
-  // #1608 stale DataSubjectRequest PROCESSING watchdog
+  //  stale DataSubjectRequest PROCESSING watchdog
   dataSubjectRequestWatchdog,
-  // #1608 Finding 1 organizer broadcast delivery + stuck-SENDING watchdog
+// Organizer broadcast delivery and the stuck-SENDING watchdog.
   broadcastDelivery,
   broadcastChunkDelivery,
   broadcastStuckSendingReconcile,

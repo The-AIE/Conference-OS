@@ -73,7 +73,7 @@ export async function GET(request: NextRequest) {
     )
       return fail("Group order not found");
 
-    // #1425: demoMode events must never open a Stripe Checkout Session.
+    //  demoMode events must never open a Stripe Checkout Session.
     // Read the persisted Event.demoMode flag (already loaded with the order),
     // not a client-supplied parameter. Already-paid orders can still land on
     // the group order page; pending paid demo tickets are refused here.
@@ -86,7 +86,7 @@ export async function GET(request: NextRequest) {
       return fail("Mutations are not permitted in Demo Mode.");
     }
 
-    // #784: refuse native group Stripe checkout when third-party ticketing is on.
+    //  refuse native group Stripe checkout when third-party ticketing is on.
     if (hasExternalTicketConfigured(order.event.externalTicketUrl)) {
       const external = readExternalTicketUrl(order.event.externalTicketUrl);
       if (external) {

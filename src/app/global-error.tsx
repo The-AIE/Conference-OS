@@ -9,7 +9,7 @@ import { captureException } from "@/lib/sentry/capture";
 import { ERROR_CODES, formatErrorForUser } from "@/lib/errors";
 
 /**
- * Root App Router error boundary. Reports to Sentry when configured (#589).
+ * Root App Router error boundary. Reports to Sentry when configured.
  * Must render its own <html>/<body> — replaces the root layout on failure.
  */
 export default function GlobalError({

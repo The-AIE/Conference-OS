@@ -5,7 +5,7 @@
  */
 
 /**
- * The Triangle, lit (#1983, #2098): one light per town. Sector chips filter
+ * The Triangle, lit: one light per town. Sector chips filter
  * the towns. The town list is the accessible control — native <details>, so
  * every organization is in the server markup and opens without JavaScript.
  * The SVG is a pointer mirror: lights are not tab stops.

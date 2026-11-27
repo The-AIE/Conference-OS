@@ -26,7 +26,7 @@ export interface NextEventPayload {
 }
 
 /**
- * Tickets when the public ticket CTA resolves (#784: hidden / native
+ * Tickets when the public ticket CTA resolves (: hidden / native
  * /register / external), otherwise the owner's configured hero CTA from the
  * event page (e.g. a save-the-date page before sales open). The bar never
  * needs inventory detail: /register itself explains sold-out states.

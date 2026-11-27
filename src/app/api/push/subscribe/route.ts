@@ -106,8 +106,8 @@ export async function POST(request: NextRequest) {
       return errorResponse('ERR_INT_001', { message: 'Web push is not configured' });
     }
 
-    // #963 item 4 / #965 finding 3: additive bot classification, checked
-    // before any identity resolution or DB write. DELETE is not gated here —
+    // Classify bots before any identity resolution or database write. DELETE
+    // is not gated here —
     // it already requires the same identity check plus row ownership, which
     // a bot without valid credentials cannot clear anyway.
     const bot = await assertNotBot();

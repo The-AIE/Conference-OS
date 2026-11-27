@@ -4,7 +4,7 @@
  */
 
 /*
- * Homepage section renderers (#1846 lane B1). Each function is the matching
+ * Homepage section renderers ( lane B1). Each function is the matching
  * block from `src/app/(public)/page.tsx`, lifted out as a function of
  * HomeRenderContext instead of a closure over Home's locals. Guards and JSX
  * are copied as they read in the page; this module does not load data.
@@ -72,7 +72,7 @@ export interface HomeFeaturedEvent {
   timezone?: string | null;
   slug: string;
   scheduleStatus: 'DRAFT' | 'PUBLISHED' | null;
-  /** Event row status. Calendar chips hide when this is DRAFT (#2104). */
+  /** Event row status. Calendar chips hide when this is DRAFT. */
   status?: string | null;
   /** Passed through to calendar links so they match the save-the-date page. */
   updatedAt?: Date | null;
@@ -110,13 +110,13 @@ export interface HomeRenderContext {
   /**
    * Where the hero's primary button goes when no campaign phase supplies a
    * CTA. On `/` it is the featured event's page; on that event's own page
-   * (#1973) it is the event's registration destination, or null to omit the
+   *  it is the event's registration destination, or null to omit the
    * button — the same gate the standard event hero applies. Never the
    * current page.
    */
   featuredEventCta: { href: string; external: boolean; label?: string | null } | null;
   /**
-   * True when this context renders on the featured event's own page (#1973):
+   * True when this context renders on the featured event's own page:
    * links that would point back at that page (the countdown title) render as
    * text instead.
    */
@@ -355,8 +355,8 @@ export const RENDERERS: Readonly<Record<RenderableSectionType, HomeRenderer>> = 
           </div>
         </div>
 
-        {/* #832: organizer-configurable (was 3 literal links). The listing
-            lives on this page now (#657), so the shipped defaults are
+        {/*: organizer-configurable (was 3 literal links). The listing
+            lives on this page now, so the shipped defaults are
             in-page anchors rather than links to /events, which 308s here. */}
         {eventsColumnLinks.length > 0 && (
         <div>
@@ -402,7 +402,7 @@ export const RENDERERS: Readonly<Record<RenderableSectionType, HomeRenderer>> = 
         </div>
         )}
 
-        {/* #832: organizer-configurable (was the literal LEGAL_LINKS array). */}
+        {/*: organizer-configurable (was the literal LEGAL_LINKS array). */}
         {ctx.legalLinks.length > 0 && (
         <div>
           <h4 className="mb-4 text-[11px] font-bold uppercase tracking-[0.14em] text-white">Legal</h4>

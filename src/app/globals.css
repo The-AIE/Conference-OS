@@ -237,9 +237,9 @@
 /* Company-logo/speaker-portrait marquee ticker. Duration comes from the
    --marquee-duration custom property set inline by CompanyMarquee's
    speedSeconds prop (default 220s — up from 150s, per Mark's 2026-08-08
-   follow-up after #1176 shipped bigger, full-color logos: slower reads
+   follow-up after  shipped bigger, full-color logos: slower reads
    better at the larger size). The 220s fallback here only covers a caller
-   that renders .public-ticker-track without going through the component. */
+   that renders.public-ticker-track without going through the component. */
 .public-ticker-track {
   animation: public-ticker var(--marquee-duration, 220s) linear infinite;
   will-change: transform;
@@ -257,7 +257,7 @@
   100% { transform: translateX(-50%); }
 }
 
-/* ─── Visual templates (#661): Orbit / Broadside ───────────────────────────
+/* ─── Visual templates: Orbit / Broadside ───────────────────────────
  * Structure is selected by [data-visual-template]. Brand colors still flow
  * through [data-event-theme] CSS variables from Event.theme*.
  */

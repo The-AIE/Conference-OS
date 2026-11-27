@@ -22,7 +22,7 @@ type State = {
 };
 
 /**
- * Client error boundary (#516). Logs ERR_CLI_001 with context and shows a
+ * Client error boundary. Logs ERR_CLI_001 with context and shows a
  * recoverable UI. Wrap interactive subtrees; the root layout uses
  * AppErrorBoundary around children.
  */

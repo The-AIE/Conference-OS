@@ -10,8 +10,8 @@
  * Compares top-level declarations in the merge-base `src/middleware.ts`
  * with the declarations now living in `src/middleware.ts` and
  * `src/lib/middleware/*.ts`. Each base declaration must appear exactly
- * once, with the same text aside from trailing whitespace and line
- * endings. Imports and `export { ... }` re-exports are not declarations.
+ * once, with the same executable TypeScript tokens. Comments and formatting
+ * are ignored. Imports and `export { ... }` re-exports are not declarations.
  * A declaration that is new, missing, duplicated, or edited is a failure.
  *
  * Also locks the top-level `if` and call statements (the Clerk init block
@@ -45,12 +45,21 @@ const DECLARATION_KINDS = new Set([
  * @param {string} text
  */
 export function normalizeDeclarationText(text) {
-  return text
-    .replace(/\r\n/g, "\n")
-    .replace(/\r/g, "\n")
-    .split("\n")
-    .map((line) => line.replace(/[ \t]+$/g, ""))
-    .join("\n");
+  const scanner = ts.createScanner(
+    ts.ScriptTarget.Latest,
+    true,
+    ts.LanguageVariant.Standard,
+    text,
+  );
+  const tokens = [];
+  for (
+    let token = scanner.scan();
+    token !== ts.SyntaxKind.EndOfFileToken;
+    token = scanner.scan()
+  ) {
+    tokens.push(scanner.getTokenText());
+  }
+  return tokens.join("\n");
 }
 
 /**

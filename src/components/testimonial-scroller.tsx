@@ -107,7 +107,7 @@ function ScrollerCard({
 }
 
 /**
- * Horizontal scroller for highlighted EventTestimonial rows (#917).
+ * Horizontal scroller for highlighted EventTestimonial rows.
  * Distinct from SessionReview (per-talk feedback) and from the always-on
  * TestimonialsSection cross-event strip.
  *

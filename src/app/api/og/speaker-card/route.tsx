@@ -20,9 +20,9 @@ export const runtime = 'edge';
  * GET /api/og/speaker-card?eventSlug=<slug>&sessionId=<id>
  *
  * Generates a 1200×630 OG image for a speaker's "I'm speaking at" social
- * share card in the night-sky template (#706): deterministic nebula +
- * star field + one traced constellation on #050710, a glow-ringed avatar
- * (same-origin portrait when available — Space Jam painted cast in #725 —
+ * share card in the night-sky template: deterministic nebula +
+ * star field + one traced constellation on, a glow-ringed avatar
+ * (same-origin portrait when available — Space Jam painted cast in  —
  * else initials), and the monospace "I'm speaking at" treatment. Uses
  * @vercel/og (built into next/og) — no extra package needed.
  *
@@ -196,7 +196,7 @@ export async function GET(req: NextRequest) {
   // The correct static-weight TTF twins of the site's woff2 webfonts —
   // Satori cannot decode woff2. Fonts degrade gracefully: any that fail to
   // load simply fall out of the list and Satori substitutes what it has.
-  // Portrait load is same-origin only (#725); external photos become initials.
+  // Portrait load is same-origin only; external photos become initials.
   const [mono500, mono700, sans400, sans600, portraitUrl] = await Promise.all([
     loadFont(configuredOrigin, '/fonts/jetbrains-mono-500.ttf'),
     loadFont(configuredOrigin, '/fonts/jetbrains-mono-700.ttf'),

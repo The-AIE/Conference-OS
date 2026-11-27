@@ -4,7 +4,7 @@
  */
 import Link from "next/link";
 
-// Shared placeholder for the role portals (/speaker, /sponsor, /reviewer,
+// Shared placeholder for the role portals (speaker, /sponsor, /reviewer,
 // /promoter) that /dashboard fans out to. Server-component-safe: no hooks,
 // no client APIs. Full dashboards are intentionally NOT built yet.
 interface RoleStubProps {

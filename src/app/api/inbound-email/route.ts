@@ -4,7 +4,7 @@
  */
 
 /**
- * Resend inbound email webhook (#877).
+ * Resend inbound email webhook.
  *
  * Operator configures MX on a support subdomain and points Resend's
  * `email.received` webhook here. Signature-verified via the same

@@ -5,7 +5,7 @@
  */
 
 /**
- * QA walkthrough right-side panel (#1059 thin slice, #1302 sheet + auto
+ * QA walkthrough right-side panel ( thin slice,  sheet + auto
  * status + GitHub mirror extension).
  *
  * Visible only when the QA-mode cookie is active (fail-closed). Grouped,
@@ -15,7 +15,7 @@
  * the existing BugReport pipeline — no new schema), and inline visibility
  * into feedback already filed for the current leaf.
  *
- * Import-free by design (#1302 reusability extraction): every
+ * Import-free by design ( reusability extraction): every
  * ConferenceOS-specific dependency is a prop with a default, so this
  * component is copyable into another app by passing its own pageTree and
  * onSubmitFeedback.

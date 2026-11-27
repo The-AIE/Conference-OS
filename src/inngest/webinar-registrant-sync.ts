@@ -4,7 +4,7 @@
  */
 
 /**
- * Inngest jobs for VirtualRegistration ↔ Beehiiv webinar registrant sync (#469).
+ * Inngest jobs for VirtualRegistration ↔ Beehiiv webinar registrant sync.
  *
  * - Push: event-driven, idempotent per virtualRegistrationId, retries on error.
  * - Reconcile: event-driven (single session or all) + daily cron.

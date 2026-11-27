@@ -280,7 +280,7 @@ export async function POST(
     }
 
     const normalizedEmail = normalizeEmail(email) ?? email;
-    // #2001: one active registration per (event, email). CANCELLED imports
+    //  one active registration per (event, email). CANCELLED imports
     // are history rather than a ticket, so they skip the check.
     if (
       registrationStatus !== RegistrationStatus.CANCELLED &&
@@ -296,7 +296,7 @@ export async function POST(
     const registrationData: Prisma.RegistrationUncheckedCreateInput = {
       eventId: event.id,
       ticketTypeId,
-      // #2001: never store an email as the owner id; null rows are claimed
+      //  never store an email as the owner id; null rows are claimed
       // on first verified sign-in.
       clerkUserId:
         typeof clerkUserId === "string" && clerkUserId ? clerkUserId : null,
@@ -320,7 +320,7 @@ export async function POST(
         })
       : await prisma.registration.create({ data: registrationData });
 
-    // #876: link registration to org CrmContact (same identity as CSV prospects).
+    //  link registration to org CrmContact (same identity as CSV prospects).
     try {
       const { linkSubjectToContactByEmail } = await import(
         '@/lib/crm/contact-spine'
