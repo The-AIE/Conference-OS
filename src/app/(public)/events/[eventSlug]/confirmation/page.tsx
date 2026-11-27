@@ -216,7 +216,7 @@ export default async function ConfirmationPage({
 
   const ticketPrice = registration.ticketType.price;
   // Receipt total through the shared rounding authority so it equals the amount
-  // actually charged at checkout. The former percentage math here did
+  // actually charged at checkout (#1329). The former percentage math here did
   // not floor, so the receipt could show a sub-cent total that disagreed with
   // the charge. The savings line is derived from the true charge so
   // subtotal − discount = total exactly.
@@ -224,7 +224,7 @@ export default async function ConfirmationPage({
   const discountAmount = ticketPrice - finalPrice;
   // Format the event date in the EVENT's timezone, matching the deadline
   // below. Mixing server-local and event-local dates made the gap between
-  // them read as eight days instead of seven.
+  // them read as eight days instead of seven (#1129).
   const eventStartDate =
     formatEventDateInTimeZone(
       registration.event.startDate,

@@ -373,7 +373,7 @@ export async function getVenueLayoutsForEventAction(
       };
     }
     const layouts = await venueBoothLayouts.listLayoutsForVenue(event.venueId);
-    // Archived templates are never offered for event instantiation.
+    // Archived templates are never offered for event instantiation (#992).
     return {
       success: true,
       layouts: layouts.map((layout) => ({
@@ -648,7 +648,7 @@ export async function revokeCompTicketAction(
   }
 }
 
-// ─── Sponsor contacts  ─────────────────────────────
+// ─── Sponsor contacts (#1221) ─────────────────────────────
 
 export interface ContactActionResult {
   success: boolean;

@@ -75,7 +75,7 @@ export default function AdminLayout({ children }: AdminLayoutProps) {
       </a>
 
       {/*
-        Sitewide horizontal top menu (#274), split into two rows.
+        Sitewide horizontal top menu (#274), split into two rows (#654).
         Everything used to share one 56px row: brand, eight nav items, search,
         the workspace context label, help and the avatar. Below ~1500px they
         overlapped rather than reflowing. Utility controls now sit on their own
@@ -105,7 +105,7 @@ export default function AdminLayout({ children }: AdminLayoutProps) {
             className="inline-flex shrink-0 items-center rounded-md focus-visible:outline focus-visible:outline-2 focus-visible:outline-offset-2 focus-visible:outline-blue-500"
           >
             {/*
-              Product mark: self-hosted under public/brand. Empty alt —
+              Product mark (#842): self-hosted under public/brand. Empty alt —
               the link aria-label is the accessible name. SITE ADMIN stays as
               the context label beside the mark.
             */}

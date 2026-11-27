@@ -5,7 +5,7 @@
  */
 
 /**
- * Form + live letter preview for. No network calls, no persistence, no
+ * Form + live letter preview for #1062. No network calls, no persistence, no
  * email capture — everything happens in the browser against the pure composer.
  */
 

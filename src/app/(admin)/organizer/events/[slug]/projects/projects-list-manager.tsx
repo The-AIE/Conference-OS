@@ -41,7 +41,7 @@ export default function ProjectsListManager({
   readOnly: boolean;
   canAccessTeamPage: boolean;
   projects: ProjectRow[];
-  /** Curated + custom Playbook templates. */
+  /** Curated + custom Playbook templates (#973). */
   templates?: PlaybookTemplateOption[];
   /** YYYY-MM-DD event start for T-offset preview; null if unset. */
   eventStartDate?: string | null;

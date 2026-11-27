@@ -26,7 +26,7 @@ import PublicLayoutClient from './public-layout-client';
  * Resolves the header brand on the server from middleware `x-pathname` so
  * the first HTML payload already carries the event/org logo. The previous
  * client-only `useEffect` → `/api/public/brand` path painted the ConferenceOS
- * product mark until the fetch resolved ( logo flash).
+ * product mark until the fetch resolved (#1127 logo flash).
  *
  * Interactive chrome (mobile menu, nav active state) lives in
  * `public-layout-client.tsx` and receives the seeded brand as a prop.
@@ -45,13 +45,13 @@ export default async function PublicLayout({
   const eventSlug = eventSlugFromPathname(pathname);
   const isHomepage = pathname === '/';
   const installChrome = loadSiteChrome();
-  //  SSR path respects the signed-in viewer's registration so
+  // #1231 / #1211: SSR path respects the signed-in viewer's registration so
   // the header ticket CTA hides once they already hold a seat. The JSON brand
   // API does not pass this flag (public cache must stay viewer-agnostic).
   const siteFooterLegalPromise = resolveSiteFooterLegalLinks(installChrome.footer.variant);
   const [resolvedBrand, homepageCampaignState, announcement, siteFooterColumns, siteFooterLegal, orgBranding] =
     await Promise.all([
-      //  only the SSR shell asks for the parent bar + events bar.
+      // #1983: only the SSR shell asks for the parent bar + events bar.
       getPublicBrand(eventSlug, {
         respectViewerRegistration: true,
         includeFamilyNav: true,
@@ -64,7 +64,7 @@ export default async function PublicLayout({
       getCachedOrgRootBranding(),
     ]);
   const brand = resolvedBrand ?? emptyPublicBrand(eventSlug);
-  //  an unknown event slug still seeds the family bars, so a tenant with
+  // #1983: an unknown event slug still seeds the family bars, so a tenant with
   // a parent site never drops to the single header for the rest of the visit.
   if (!resolvedBrand && eventSlug) {
     const family = await getPublicFamilyNav({ respectViewerRegistration: true });

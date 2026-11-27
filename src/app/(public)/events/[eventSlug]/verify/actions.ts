@@ -33,7 +33,7 @@ function validId(value: string): boolean {
 /**
  * Event.slug has no format or length constraint at the schema/API level
  * (the public `/api/v1/events` create route only checks truthy, and the
- * Prisma column is an unrestricted `String`) — unlike `validId`'s
+ * Prisma column is an unrestricted `String`) — unlike `validId()`'s
  * `[A-Za-z0-9_-]{1,100}` shape, which fits `registrationId` (a cuid) but
  * is narrower than real-world slugs can be. `2048` here is not a business
  * rule, just a generic URL-length sanity ceiling to reject pathological
@@ -159,7 +159,7 @@ export async function verifyEmailTokenAction(input: {
    * Only set for 'ok' / 'already_verified' outcomes — never minted for an
    * expired or reused token, even though `applyEmailVerification` still
    * returns a `registrationId` for those (its own pre-existing behavior,
-   * unrelated to this action). Built here, not in
+   * unrelated to this action; see #965 review notes). Built here, not in
    * the client, so the HMAC signing in `@/lib/confirmation-token` (which
    * imports `node:crypto`) never has to be bundled into a Client
    * Component.

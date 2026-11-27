@@ -40,14 +40,14 @@ export async function createMilestoneAction(
   input: MilestoneFormInput
 ): Promise<ActionResult<{ id: string }>> {
   try {
-    // Event-scoped authorization: the
+    // Event-scoped authorization (#972 round 5 review, HIGH finding): the
     // page already grants edit controls to event OWNER/ADMIN via
     // requireEventScopedPageAccess (readOnly: false), and the board/timeline
     // UI renders these milestone controls for that same readOnly flag —
     // this action must accept the same authority, not just site-global
     // admins, or an event OWNER sees a button that then rejects them. Same
     // pattern already applied to the sibling task/project actions in
-    // actions.ts; requireEventMemberAction treats a
+    // actions.ts (round 3 review); requireEventMemberAction treats a
     // site-global admin as an implicit OWNER-equivalent allow (see
     // eventMemberAllows in src/lib/event-member.ts), so this is not a
     // narrowing of who could act before. Membership is checked before the
@@ -104,7 +104,7 @@ export async function updateMilestoneAction(
   input: MilestoneFormInput
 ): Promise<ActionResult> {
   try {
-    // Event-scoped authorization  — see
+    // Event-scoped authorization (#972 round 5 review, HIGH finding) — see
     // createMilestoneAction above for the full rationale. Membership is
     // checked before the slug lookup.
     const access = await requireEventMemberAction(eventId, 'tasks:manage');
@@ -157,7 +157,7 @@ export async function deleteMilestoneAction(
   milestoneId: string
 ): Promise<ActionResult> {
   try {
-    // Event-scoped authorization  — see
+    // Event-scoped authorization (#972 round 5 review, HIGH finding) — see
     // createMilestoneAction above for the full rationale. Membership is
     // checked before the slug lookup.
     const access = await requireEventMemberAction(eventId, 'tasks:manage');
@@ -206,7 +206,7 @@ export async function rescheduleTaskDatesAction(
   dueAt: string | null
 ): Promise<ActionResult> {
   try {
-    // Event-scoped authorization  — see
+    // Event-scoped authorization (#972 round 5 review, HIGH finding) — see
     // createMilestoneAction above for the full rationale. Membership is
     // checked before the slug lookup.
     const access = await requireEventMemberAction(eventId, 'tasks:manage');

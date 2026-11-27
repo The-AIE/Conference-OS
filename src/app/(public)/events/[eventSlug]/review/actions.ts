@@ -53,7 +53,7 @@ export async function submitEventReview(
   );
   if (!rl.ok) return { success: false, error: rl.error };
 
-  //  additive bot classification, checked before any DB write.
+  // #960: additive bot classification, checked before any DB write.
   const bot = await assertNotBot();
   if (!bot.ok) return { success: false, error: bot.error };
 

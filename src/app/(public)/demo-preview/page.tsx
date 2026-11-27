@@ -21,7 +21,7 @@ export const metadata = {
 };
 
 /**
- * Public interstitial for shared organizer deep links on demoMode events.
+ * Public interstitial for shared organizer deep links on demoMode events (#1068).
  * Explicit click-through sets cos-demo-session; never auto-grants (#387).
  */
 export default async function DemoPreviewPage({

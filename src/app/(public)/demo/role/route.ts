@@ -23,7 +23,7 @@ import {
 /**
  * GET /demo/role?role=sponsor&event=ai-space-jam
  *
- * Resolves Demo Mode persona homes that need a DB lookup, stamps the
+ * Resolves Demo Mode persona homes that need a DB lookup (#1116), stamps the
  * UI-only demo session cookie, and redirects to the real role home. Never
  * grants access on non-demo events.
  */

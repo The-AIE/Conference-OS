@@ -86,7 +86,7 @@ export default async function GroupRegistrationPage({
   });
   if (!event) notFound();
 
-  //  demoMode events do not sell tickets. Hide the group-purchase form
+  // #1425: demoMode events do not sell tickets. Hide the group-purchase form
   // for new orders; existing accessToken views remain so an in-flight order
   // is not orphaned. Purchase enforcement is the server action + checkout
   // route — this is the matching page-level gate.
@@ -100,7 +100,7 @@ export default async function GroupRegistrationPage({
     );
   }
 
-  //  block new native group checkout when third-party ticketing is on.
+  // #784: block new native group checkout when third-party ticketing is on.
   // Existing orders (accessToken) remain manageable so in-flight purchases
   // are not orphaned if the organizer flips the switch mid-sale.
   if (!accessToken && hasExternalTicketConfigured(event.externalTicketUrl)) {

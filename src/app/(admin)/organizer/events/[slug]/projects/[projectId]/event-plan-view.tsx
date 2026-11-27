@@ -53,7 +53,7 @@ export default function EventPlanView({
   );
   const [isPending, startTransition] = useTransition();
 
-  // Sticky expiry for stored rejections: merely
+  // Sticky expiry for stored rejections (round-2/round-3 review): merely
   // gating a stale rejection at render is not enough -- if the value
   // later cycles back to wasValue/liveValue (room deactivated then
   // reactivated at old capacity), a suppressed-but-retained entry would

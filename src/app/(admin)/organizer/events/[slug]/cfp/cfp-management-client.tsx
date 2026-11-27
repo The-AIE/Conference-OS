@@ -100,7 +100,7 @@ interface CfpManagementClientProps {
   reviewers: CfpReviewerRow[];
   communicationSettings: CfpCommunicationSettingsInput;
   readOnly?: boolean;
-  /** Server-side offset page. */
+  /** Server-side offset page (#450). */
   page?: number;
   pageSize?: number;
   total?: number;

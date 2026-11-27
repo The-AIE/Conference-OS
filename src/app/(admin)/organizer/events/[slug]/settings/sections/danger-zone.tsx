@@ -11,7 +11,7 @@ import { deleteEvent } from '../actions';
 import { toast } from 'sonner';
 import { useRouter } from 'next/navigation';
 import { AlertTriangle } from 'lucide-react';
-// Reused destructive-action confirmation: ConfirmDialog is the
+// Reused destructive-action confirmation (#1751): ConfirmDialog is the
 // existing structured confirm primitive (schedule-builder, settings
 // attendee-organizations / event-details, Production Hub). Importing it
 // here is reuse so the second delete step gets Radix focus-trap, Escape,
@@ -63,7 +63,7 @@ export default function DangerZoneSection({ event }: DangerZoneSectionProps) {
 
   const dismissFinalConfirm = () => {
     // Keep the already-typed event name. Canceling the second step aborts
-    // only the commit; it must not re-trigger the retype requirement.
+    // only the commit; it must not re-trigger the retype requirement (#1751).
     setShowFinalConfirm(false);
   };
 

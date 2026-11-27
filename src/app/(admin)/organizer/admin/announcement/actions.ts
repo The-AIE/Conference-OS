@@ -13,7 +13,7 @@ export type SaveAnnouncementResult =
   | { ok: false; error: string };
 
 /**
- * Save the site-wide announcement strip. `requireSiteAdmin` first, then the same
+ * Save the site-wide announcement strip. `requireSiteAdmin()` first, then the same
  * validator and writer the MCP tool uses. Every field is sent, so the form is
  * the source of truth for what is stored.
  */

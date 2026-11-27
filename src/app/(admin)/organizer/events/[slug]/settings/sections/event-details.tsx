@@ -25,7 +25,7 @@ import {
 } from '@/lib/seed-provenance';
 import { toast } from 'sonner';
 import { EventImageUploadButton } from './event-image-upload';
-// Reused destructive-action confirmation pattern (#322): ConfirmDialog
+// Reused destructive-action confirmation pattern (#322 / #1193): ConfirmDialog
 // is the only structured confirm dialog in this codebase (schedule-builder,
 // attendee-organizations, task-collab-panel). Import across the settings/
 // schedule boundary is reuse, not a new pattern.
@@ -39,12 +39,12 @@ export type LegalGoLiveWarning = {
 interface EventDetailsSectionProps {
   event: Event;
   /**
-   *  warn (do not block) when Status is Published but required legal
+   * #1131: warn (do not block) when Status is Published but required legal
    * documents are still the template or contain `[PLACEHOLDER]` tokens.
    */
   legalGoLive?: LegalGoLiveWarning;
   /**
-   *  seeded Event/Session/SessionSpeaker/TicketType/Sponsor/FaqItem
+   * #1425: seeded Event/Session/SessionSpeaker/TicketType/Sponsor/FaqItem
    * rows for this event. Same query as the publish gate.
    */
   seededRows?: SeededEventRow[];
@@ -105,7 +105,7 @@ export default function EventDetailsSection({
     xHandle: event.xHandle || '',
     linkedinUrl: event.linkedinUrl || '',
     hashtag: event.hashtag || '',
-    /**  event-wide default for session seat reservations. */
+    /** #726: event-wide default for session seat reservations. */
     sessionSignupsEnabled: event.sessionSignupsEnabled === true,
   });
 
@@ -152,7 +152,7 @@ export default function EventDetailsSection({
   });
 
   /**
-   * Client-side first: a multi-MB data: URI in Banner URL exceeds
+   * Client-side first (#1209): a multi-MB data: URI in Banner URL exceeds
    * Next's default 1MB server-action body limit, so updateEventDetails never
    * runs and the organizer only saw a generic failure. Reject here with the
    * shared pure URL-field guard before any network write.
@@ -218,7 +218,7 @@ export default function EventDetailsSection({
     } catch (error) {
       const message = error instanceof Error ? error.message : '';
       // Shared matcher: only genuine body-size signals — not stale-deployment
-      // "Failed to find Server Action".
+      // "Failed to find Server Action" (#1209).
       if (isServerActionBodySizeError(message)) {
         toast.error(
           'One of the URL fields is too large to save. Use an https:// URL, not an inlined image.'
@@ -716,7 +716,7 @@ export default function EventDetailsSection({
         </div>
       </form>
 
-      {/*: only shown when the server reports dates are changing AND
+      {/* #1193: only shown when the server reports dates are changing AND
           sessions already exist. Keep is the safe default; clear is the
           secondary destructive path. Cancel aborts with no write. */}
       <ConfirmDialog

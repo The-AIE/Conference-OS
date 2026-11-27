@@ -183,7 +183,7 @@ export default function EspDashboard({
         </div>
       )}
 
-      {/* Deployment binding — read-only  */}
+      {/* Deployment binding — read-only (#658) */}
       <div className="rounded-lg border border-slate-700 bg-slate-800/40 p-6">
         <div className="mb-4 flex flex-col gap-3 sm:flex-row sm:items-start sm:justify-between">
           <div>
@@ -281,7 +281,7 @@ export default function EspDashboard({
         initialMappings={initialFieldMappings}
         // Mappings are stored regardless of provider (so switching TO
         // Beehiiv later doesn't lose earlier setup), but only actually
-        // applied by syncRegistration while Beehiiv is selected — surface
+        // applied by syncRegistration() while Beehiiv is selected — surface
         // that plainly rather than let "saved" look like "active" for
         // Kit/Mailchimp events (#80 code review).
         isActiveProvider={event.espProvider === "BEEHIIV"}

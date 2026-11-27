@@ -10,7 +10,7 @@ import { NavItemEditor } from '@/components/organizer/nav-item-editor';
 import { EventFooterEditor } from '@/components/organizer/event-footer-editor';
 
 /**
- *  site-level navigation editor — the header links shown on
+ * #832 / #2282: site-level navigation editor — the header links shown on
  * every non-event page, the site footer columns, plus the two literal
  * footer columns ("Legal" and "Events") on the homepage's site-directory
  * section.

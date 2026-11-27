@@ -9,7 +9,7 @@ import { revalidatePath } from 'next/cache';
 import { requireAuthorized } from '@/lib/authz';
 import { parseHomepageSectionConfig } from '@/lib/homepage-config-schema';
 import { HOMEPAGE_SECTION_TYPES, isHomepageSectionType } from '@/lib/homepage-sections';
-//  the guarded transactions are shared with the MCP system tools.
+// #1970: the guarded transactions are shared with the MCP system tools.
 import {
   addHomepageSectionByKey,
   HomepageWriteFailure,

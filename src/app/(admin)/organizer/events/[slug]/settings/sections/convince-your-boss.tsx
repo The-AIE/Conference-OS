@@ -5,7 +5,7 @@
  */
 
 /**
- * Organizer editor for the "Convince Your Boss" letter.
+ * Organizer editor for the "Convince Your Boss" letter (#1062).
  *
  * Only persuasion copy is editable here. The letter's facts — dates, venue,
  * ticket price, early-bird deadline — come from Event/TicketType at render

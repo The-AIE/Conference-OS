@@ -19,7 +19,7 @@
 import { requireEventPermission } from '@/lib/event-permission';
 import { prisma } from '@/lib/db';
 import { revalidatePath } from 'next/cache';
-//  shared with the update_event_travel_content MCP tool.
+// #1956: shared with the update_event_travel_content MCP tool.
 import { writeEventTravelContent } from '@/lib/event-page-config-write';
 
 export async function updateEventTravelContent(
@@ -54,7 +54,7 @@ export async function updateEventTravelContent(
 
   revalidatePath(`/organizer/events/${event.slug}/settings`);
   // Travel content renders as a section on the event landing page itself
-  //, so revalidating
+  // (no standalone /travel route — see round-2 review fix), so revalidating
   // the event page is sufficient.
   revalidatePath(`/events/${event.slug}`);
 

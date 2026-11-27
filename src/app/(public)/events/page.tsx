@@ -6,7 +6,7 @@
 import { permanentRedirect } from 'next/navigation';
 
 /**
- * The events directory moved to the root page: `/` is the site home and
+ * The events directory moved to the root page (#657): `/` is the site home and
  * leads with the listing, while each event keeps its own home at
  * `/events/[eventSlug]`.
  *

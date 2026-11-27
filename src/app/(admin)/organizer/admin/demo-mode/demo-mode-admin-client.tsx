@@ -46,7 +46,7 @@ export default function DemoModeAdminClient({
           row.id === event.id ? { ...row, demoMode: next } : row
         )
       );
-      //  after disabling, drop any client-held preview cookie and
+      // #1210: after disabling, drop any client-held preview cookie and
       // refresh server layouts so the sitewide banner re-resolves immediately.
       if (!next) {
         clearDemoSessionClient();
@@ -141,7 +141,7 @@ export default function DemoModeAdminClient({
                             href={link.href}
                             onClick={() => {
                               // All persona homes that sit behind auth gates
-                              // need the UI-only demo session.
+                              // need the UI-only demo session (#1116).
                               setDemoSessionClient(event.slug);
                             }}
                             className="rounded-md border border-gray-600 bg-gray-900/60 px-2.5 py-1 text-xs font-medium text-gray-200 transition-colors hover:border-blue-500/50 hover:text-white"

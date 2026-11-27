@@ -68,7 +68,7 @@ export default async function SettingsPage({ params, searchParams }: SettingsPag
       },
       pageConfig: true,
       justificationConfig: true,
-      //  public landing section order + visibility for the Public page tab.
+      // #1213: public landing section order + visibility for the Public page tab.
       pageSections: {
         orderBy: [{ position: 'asc' }, { sectionKey: 'asc' }],
         select: {

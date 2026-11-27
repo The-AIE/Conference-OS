@@ -15,17 +15,17 @@ type Outcome =
   | { ok: false; error: string };
 
 /**
- *  link this session's speaker to the account behind an exact email, so
+ * #2001: link this session's speaker to the account behind an exact email, so
  * that person's own profile details show on public speaker pages.
  *
  * Controlled: the linked account lives in the schedule builder's session list,
  * and every successful Link or Unlink reports back through `onLinkedChange`,
  * so the status stays right after the modal is closed and reopened without
- * saving. Reporting back never touches the session form's draft.
+ * saving. Reporting back never touches the session form's draft (round 3).
  *
  * Link and Unlink send what the organizer saw: the saved speaker name and, for
  * Unlink, the linked account. The server rejects either when the session has
- * changed since.
+ * changed since (round 3).
  */
 export default function SpeakerAccountLinkField({
   sessionId,

@@ -177,8 +177,8 @@ export default async function AttendeeHomePage({
       eventId: event.id,
       metadata: { source: 'attendee_home' },
     });
-    // `score` was queried before this award, so a first-render
-    // profile_complete grant showed a stale
+    // CodeRabbit review, #1134/#1297: `score` was queried before this
+    // award, so a first-render profile_complete grant showed a stale
     // total until the next request. Re-fetch on award so the card
     // reflects it immediately.
     if (awarded?.awarded) {

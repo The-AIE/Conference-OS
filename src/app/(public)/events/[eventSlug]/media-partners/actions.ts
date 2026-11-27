@@ -40,7 +40,7 @@ import {
 const log = createLogger('media-partner-application');
 
 /**
- * Public media partner application.
+ * Public media partner application (#1248).
  * Rate-limited, honeypot + bot gate, no email in logs (PII #95).
  */
 // server-action-guard: public — public page /events/[eventSlug]/media-partners/apply creates the caller's own application after assertPublicActionRateLimit('public:media-partner-application-submit') and assertNotBot
@@ -71,7 +71,7 @@ export async function submitMediaPartnerApplication(
     return { success: true };
   }
 
-  //  return the normal action-result shape rather than letting the
+  // #1666: return the normal action-result shape rather than letting the
   // error propagate — a Server Action masks an uncaught throw to a generic
   // 500 with no useful message for the caller.
   try {

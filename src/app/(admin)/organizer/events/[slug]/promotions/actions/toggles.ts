@@ -14,7 +14,7 @@ export type SetAdsChannelToggleResult =
   | { success: false; error: string };
 
 /**
- * Flip a deployment-wide paid-ad channel toggle.
+ * Flip a deployment-wide paid-ad channel toggle (#1219).
  * Requires organizer access to the event context the UI is acting from.
  * Does not return credentials or account ids.
  */

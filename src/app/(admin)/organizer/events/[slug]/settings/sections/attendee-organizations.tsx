@@ -16,11 +16,11 @@ import {
   updateAttendeeOrganization,
   type AttendeeOrganizationDto,
 } from '../actions';
-// Reuse the destructive-action confirmation pattern. Remove was a one-click
-// hard delete with no confirmation or undo.
+// Reused destructive-action confirmation pattern (#322 round-1 fix, Codex
+// MEDIUM): Remove was a one-click hard delete with no confirmation or undo.
 // ConfirmDialog is the only existing structured confirm dialog component in
 // this codebase (schedule-builder.tsx and the Production Hub's
-// task-collab-panel.tsx, see, both already reuse it for attachment/
+// task-collab-panel.tsx, see #972, both already reuse it for attachment/
 // task deletion) — importing it here across the settings/schedule feature
 // boundary is reuse, not inventing a new pattern.
 import ConfirmDialog from '../../schedule/components/confirm-dialog';
@@ -34,7 +34,7 @@ interface AttendeeOrganizationsSectionProps {
  * #322: organizer CRUD for the public event hero logo marquee.
  * Empty list → marquee omitted on the public page (no placeholders).
  *
- *  the logo uses the shared HostedImageField  — upload a file
+ * #2280: the logo uses the shared HostedImageField (#1220) — upload a file
  * through the existing UploadThing `eventImage` route (kind `logo`) or paste
  * an https URL. Either way it lands in the same `logoUrl String?` column, so
  * no schema change; the URL guard below still runs before the server action.
@@ -84,7 +84,7 @@ export default function AttendeeOrganizationsSection({
       toast.error('Organization name is required');
       return;
     }
-    //  shared client-safe URL guard before the server action.
+    // #1209: shared client-safe URL guard before the server action.
     const logoError = urlFieldError(newLogoUrl, {
       label: 'Organization logo URL',
       allowSiteRelativePath: false,

@@ -956,7 +956,7 @@ export default function ScheduleBuilder({
         onCreate={handleCreateSession}
         onUpdate={handleUpdateSession}
         onDelete={requestSessionDeletion}
-        //  the link status reads the session list, and a Link or
+        // #2001 round 3: the link status reads the session list, and a Link or
         // Unlink updates only that list. Replacing `sessionModal.session` here
         // would re-seed the modal's form (useResettableState) and discard unsaved edits.
         speakerClerkUserId={modalSpeakerAccountId(sessions, sessionModal.session)}
@@ -965,7 +965,7 @@ export default function ScheduleBuilder({
             prev.map((s) => withSpeakerAccountLink(s, sessionId, clerkUserId))
           );
         }}
-        //  the materials editor reads the session list, and adding or
+        // #2001: the materials editor reads the session list, and adding or
         // removing a material updates only that list, for the same reason.
         workshopMaterials={modalWorkshopMaterials(sessions, sessionModal.session)}
         onWorkshopMaterialsChange={(sessionId, materials) => {

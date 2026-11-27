@@ -55,11 +55,11 @@ export default function TravelSection({
   const [hotels, setHotels] = useState<TravelHotelBlock[]>(initial.hotels);
   const [transitInfo, setTransitInfo] = useState(initial.transitInfo ?? '');
   const [isSaving, setIsSaving] = useState(false);
-  // tracks unsaved edits so the
+  // #9 round 2 review, blocking finding 4: tracks unsaved edits so the
   // Venue & Rooms handoff (a full navigation, since settings tabs live in
   // the URL's `?tab=`) can warn before silently discarding them.
   const [isDirty, setIsDirty] = useState(false);
-  // inputs stay enabled during a
+  // #9 round 3 review, blocking finding 1: inputs stay enabled during a
   // save, so a mutation can land WHILE a request is in flight. The naive
   // `setIsDirty(false)` on success would clear that edit's dirty flag even
   // though it was never part of the submitted payload. `savingRef` marks
@@ -156,13 +156,13 @@ export default function TravelSection({
         })),
         transitInfo: transitInfo.trim() || null,
       });
-      // do NOT overwrite local state
+      // #9 round 2 review, blocking finding 4: do NOT overwrite local state
       // from the server's response here — inputs stay enabled during the
       // save, so a keystroke made mid-flight would otherwise be silently
       // discarded when the (now-stale) response lands. What's on screen is
       // exactly what was just validated and submitted.
       //
-      // only clear `isDirty` when
+      // #9 round 3 review, blocking finding 1: only clear `isDirty` when
       // nothing mutated state during this save's in-flight window — an
       // edit typed after Save was clicked was never part of the payload
       // above and must still be treated (and warned about) as unsaved.

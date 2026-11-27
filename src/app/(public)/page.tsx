@@ -14,10 +14,10 @@
  * Absence is a first-class state. On a fresh install there is no Organization
  * row, no events, no posts and no sizzle reel — every section below hides
  * itself rather than rendering an empty shell, and the page still returns 200.
- * `loadHomepageData` swallows database errors for the same reason: a missing
+ * `loadHomepageData()` swallows database errors for the same reason: a missing
  * table must degrade, not 500.
  *
- * Section order (2026-07-27, revised for ):
+ * Section order (2026-07-27, revised for #657):
  *   hero → events directory → sizzle reel → sponsor marquee →
  *   past speakers → news → newsletter → contact → site directory
  *
@@ -28,14 +28,14 @@
  * and the community Meetup feed from one shared implementation, so `/` and
  * any future listing surface cannot drift apart.
  *
- * Chrome comes from the (public) layout: this page moved INTO the
+ * Chrome comes from the (public) layout (#657): this page moved INTO the
  * route group, so the sticky header (brand, inline search, help, account),
  * the skip link, `main#main-content` and the attribution footer are all
  * layout-owned. The page must NOT render its own skip link, `<main>`, nav
  * or copyright bar — that would duplicate landmarks and ids. The old
  * HomeNav header and footer bottom bar were deleted with this move.
  *
- *  the render context is built by `buildHomeRenderContext`, shared with
+ * #1973: the render context is built by `buildHomeRenderContext`, shared with
  * the featured event's landing page, which renders this same registry plan.
  * Nothing identity- or data-shaped is assembled in this file.
  */
@@ -57,7 +57,7 @@ import {
 import { publicAppUrl, resolvePublicAppOrigin } from '@/lib/public-app-url';
 import { HomepageCampaignPhaseBridge } from './homepage-campaign-phase-client';
 
-/** Self-referencing canonical for the site home. */
+/** Self-referencing canonical for the site home (#2187). */
 export const metadata = { alternates: { canonical: publicAppUrl('/') } };
 
 export default async function Home({

@@ -81,7 +81,7 @@ interface CreateRegistrationInput {
   /** Optional sponsor data-sharing opt-in (#200). Unchecked by default. */
   sponsorDataSharingConsent?: boolean;
   /**
-   * Optional community / Beehiiv community invite opt-in.
+   * Optional community / Beehiiv community invite opt-in (#579).
    * Unchecked by default — only true writes CommPreference email×community.
    */
   communityInviteConsent?: boolean;
@@ -112,7 +112,7 @@ async function resolveTermsRequestMeta(): Promise<{
     const raw = requestHeaders.get('user-agent')?.trim();
     if (raw) userAgent = raw.slice(0, 1024);
   } catch {
-    // headers unavailable outside a request context (e.g. some tests).
+    // headers() unavailable outside a request context (e.g. some tests).
   }
   return { ip, userAgent };
 }
@@ -181,7 +181,7 @@ async function createRegistrationAndAnswers(
       answers
     );
     if (!validation.ok) throw new Error(`REGISTRATION_ANSWERS:${validation.error}`);
-    //  after answer validation, so a missing answer gets its own error
+    // #2001: after answer validation, so a missing answer gets its own error
     // whether or not the email is registered. Same serializable tx as the
     // create, so a double submit can't produce two active registrations.
     await assertNoActiveRegistration(input.data.eventId, input.data.email, tx);
@@ -230,7 +230,7 @@ function discountedPrice(
   price: number,
   discount: Pick<DiscountCode, 'discountPercent' | 'discountAmount'> | null
 ) {
-  // Single rounding authority for quote/charge/receipt. This is the
+  // Single rounding authority for quote/charge/receipt (#1329). This is the
   // former inline body, verbatim, now shared via ticket-price.ts.
   return applyDiscountCents(price, discount);
 }
@@ -293,14 +293,14 @@ export async function createRegistration(
   );
   if (!rl.ok) return { error: rl.error };
 
-  //  additive bot classification, checked before any DB write.
+  // #951: additive bot classification, checked before any DB write.
   const bot = await assertNotBot();
   if (!bot.ok) return { error: bot.error };
 
   // Demo Mode: reject all mutations against demo-enabled events before any
   // DB write. The check reads the server-side `demoMode` flag — not any
   // client-supplied parameter — so it cannot be forged.
-  //  a Server Action cannot carry a custom HTTP status for a thrown
+  // #1666: a Server Action cannot carry a custom HTTP status for a thrown
   // error — Next.js masks an uncaught throw to a generic 500 that never
   // reaches the caller with a useful message, so this returns the normal
   // action-result shape instead of letting it propagate.
@@ -327,7 +327,7 @@ export async function createRegistration(
       return { error: termsGate.error };
     }
 
-    //  public paid/free catalog registration is native checkout — refuse
+    // #784: public paid/free catalog registration is native checkout — refuse
     // when the event sells tickets on a third-party page. Comped admin paths
     // (media, staff, volunteers) do not call this action.
     const eventGate = await prisma.event.findUnique({
@@ -451,7 +451,7 @@ export async function createRegistration(
       throw error;
     }
 
-    //  CRM contact spine — after the inventory transaction commits.
+    // #1313: CRM contact spine — after the inventory transaction commits.
     // Best-effort; a CRM failure must never fail or retry payment.
     try {
       const { linkPublicRegistrationToCrmSafe } = await import(
@@ -473,7 +473,7 @@ export async function createRegistration(
       );
     }
 
-    //  after a successful native create, attach any unowned imported
+    // #1180: after a successful native create, attach any unowned imported
     // history for this signed-in user's verified email (no-op when anon).
     try {
       await claimImportedRegistrationsForCurrentUser();
@@ -491,7 +491,7 @@ export async function createRegistration(
         sourceKey: `registration:${registration.id}`,
       });
 
-      //  free registration completion → organizer activity feed.
+      // #789: free registration completion → organizer activity feed.
       // recordActivity never throws; retries are idempotent on registration id.
       const regName = `${registration.firstName} ${registration.lastName}`.trim();
       await recordActivity({
@@ -529,7 +529,7 @@ export async function createRegistration(
         log.error('Referral conversion attribution failed (registration still complete):', referralError instanceof Error ? referralError.name : 'unknown');
       }
 
-      //  virtual ticket → auto-enroll Beehiiv webinars + enqueue push.
+      // #469: virtual ticket → auto-enroll Beehiiv webinars + enqueue push.
       // Await so serverless cannot freeze before inngest.send; never fails registration.
       try {
         await onRegistrationConfirmedForWebinarSync(registration.id);
@@ -564,7 +564,7 @@ export async function createRegistration(
       sponsorTierIds: tierScope,
     });
 
-    //  community invite opt-in (explicit CommPreference; never fails reg).
+    // #579: community invite opt-in (explicit CommPreference; never fails reg).
     await captureCommunityOptInAfterRegistration({
       attendeeEmail: email,
       communityInviteConsent: input.communityInviteConsent === true,
@@ -613,7 +613,7 @@ export async function createRegistration(
         id: registration.id,
         status: registration.status,
         confirmationToken,
-        // The karma step  is account-scoped; anonymous registrants go
+        // The karma step (#1066) is account-scoped; anonymous registrants go
         // straight to confirmation (see postRegistrationPath).
         offerKarmaStep: currentUser !== null,
       },
@@ -644,7 +644,7 @@ export async function requestInvoiceRegistration(
   );
   if (!rl.ok) return { error: rl.error };
 
-  //  additive bot classification, checked before any DB write — this
+  // #963: additive bot classification, checked before any DB write — this
   // action's sibling createRegistration already has this; it was missing
   // here, leaving invoice registration (which also creates an order,
   // invoice, and reserves inventory) unprotected despite `/register`
@@ -653,7 +653,7 @@ export async function requestInvoiceRegistration(
   if (!bot.ok) return { error: bot.error };
 
   // Demo Mode: reject all mutations against demo-enabled events.
-  //  return the normal action-result shape rather than letting the
+  // #1666: return the normal action-result shape rather than letting the
   // error propagate — a Server Action masks an uncaught throw to a generic
   // 500 with no useful message for the caller.
   try {
@@ -688,7 +688,7 @@ export async function requestInvoiceRegistration(
       return { error: termsGate.error };
     }
 
-    //  invoice checkout is native paid path — refuse when external tickets.
+    // #784: invoice checkout is native paid path — refuse when external tickets.
     const eventGate = await prisma.event.findUnique({
       where: { id: input.eventId },
       select: { externalTicketUrl: true },
@@ -754,7 +754,7 @@ export async function requestInvoiceRegistration(
     const termsRequestMeta = await resolveTermsRequestMeta();
 
     const create = () => runInventoryTransaction(async (tx) => {
-      //  a concurrent retry with this requestKey may have committed
+      // #2001: a concurrent retry with this requestKey may have committed
       // since the pre-check; replay it before the duplicate guard sees its
       // registration and refuses.
       const replay = await findInvoiceReplay(tx, input.requestKey, input.eventId);
@@ -783,7 +783,7 @@ export async function requestInvoiceRegistration(
         input.answers ?? {}
       );
       if (!validation.ok) throw new Error(`REGISTRATION_ANSWERS:${validation.error}`);
-      //  after answer validation, matching createRegistration.
+      // #2001: after answer validation, matching createRegistration.
       await assertNoActiveRegistration(input.eventId, email, tx);
       const order = await tx.ticketOrder.create({
         data: {
@@ -803,7 +803,7 @@ export async function requestInvoiceRegistration(
           invoice: {
             create: {
               number: invoiceNumber,
-              // Crypto-random URL secret; do not rely on cuid default.
+              // Crypto-random URL secret (#507); do not rely on cuid() default.
               accessToken: generateAccessToken(),
               amountCents,
               dueAt,
@@ -884,7 +884,7 @@ export async function requestInvoiceRegistration(
       }
     }
 
-    //  CRM link after the invoice inventory transaction commits.
+    // #1313: CRM link after the invoice inventory transaction commits.
     if (createdFresh && result.registrationId) {
       try {
         const { linkPublicRegistrationToCrmSafe } = await import(
@@ -927,7 +927,7 @@ export async function requestInvoiceRegistration(
         sponsorTierIds: tierScope,
       });
 
-      //  community invite opt-in on first create only.
+      // #579: community invite opt-in on first create only.
       await captureCommunityOptInAfterRegistration({
         attendeeEmail: email,
         communityInviteConsent: input.communityInviteConsent === true,

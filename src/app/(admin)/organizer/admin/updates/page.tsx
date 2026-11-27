@@ -18,7 +18,7 @@ export const metadata: Metadata = {
 };
 
 /**
- * Admin-only Updates panel.
+ * Admin-only Updates panel (#1096).
  *
  * Novice path for pinned customer installs: show running vs blessed
  * version, skew, changelog, and a single Update action that reuses the

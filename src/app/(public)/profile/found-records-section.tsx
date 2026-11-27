@@ -16,7 +16,7 @@ const FOUND_INTRO =
 const NOTHING_FOUND =
   "We haven't found registrations or CFP submissions for the emails on your account yet.";
 
-/** "What we found for you". Weights stay at or below 500. */
+/** "What we found for you" (#2001). Weights stay at or below 500. */
 export function ProfileFoundRecordsSection({
   records,
 }: {

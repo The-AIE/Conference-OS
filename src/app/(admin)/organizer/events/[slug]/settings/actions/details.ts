@@ -39,7 +39,7 @@ export type UpdateEventDetailsResult =
     }
   | {
       /**
-       *  a blocked-publish decision must be a return value, not a
+       * #1425: a blocked-publish decision must be a return value, not a
        * thrown error — Next.js redacts thrown Server Action error messages
        * to a generic string in production, so a client-side check of the
        * message text (`isSeededPublishBlockedMessage`) would never match
@@ -68,7 +68,7 @@ export async function updateEventDetails(
     xHandle: string | null;
     linkedinUrl: string | null;
     hashtag: string | null;
-    /**  event-wide default for attendee session seat reservations. */
+    /** #726: event-wide default for attendee session seat reservations. */
     sessionSignupsEnabled?: boolean;
   },
   options?: {
@@ -165,7 +165,7 @@ export async function updateEventDetails(
   const { shouldClearSchedule } = plan;
 
   const result = await withSerializableRetry(async (tx) => {
-    //  check inside a SERIALIZABLE transaction, against a status read
+    // #1425: check inside a SERIALIZABLE transaction, against a status read
     // from `tx`, not before it and not under the default Read Committed
     // isolation — checking on the pre-transaction `existing` snapshot (or a
     // Read Committed transaction) leaves a window where a concurrent

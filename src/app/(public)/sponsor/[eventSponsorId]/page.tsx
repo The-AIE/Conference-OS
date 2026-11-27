@@ -51,7 +51,7 @@ export default async function SponsorshipDetailPage({
   const { leadsPage: leadsPageRaw } = await searchParams;
   const returnPath = `/sponsor/${eventSponsorId}`;
   // Demo Mode sponsor role preview may open a representative EventSponsor
-  // without a Clerk session when the event is demoMode.
+  // without a Clerk session when the event is demoMode (#1116).
   const access = await requireAuthOrDemoEventSponsor(eventSponsorId, returnPath);
   const demoPreview = access.mode === "demo";
   const user = demoPreview ? null : await getCurrentUser();
@@ -182,10 +182,10 @@ export default async function SponsorshipDetailPage({
     benefitsCompletedCount,
   });
 
-  //  leads scoped strictly by this EventSponsor id ( boundary).
+  // #1250: leads scoped strictly by this EventSponsor id (#1249 boundary).
   //
   // Demo Mode reaches this page WITHOUT proving sponsor identity — the
-  // ownership check above is skipped for `demoPreview`. That is
+  // ownership check above is skipped for `demoPreview` (#1116). That is
   // acceptable for sponsorship/benefit display, but captured leads carry
   // attendee names and email addresses, so they must not ride through the
   // same bypass. A demo visitor gets no leads at all.

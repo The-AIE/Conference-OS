@@ -50,7 +50,7 @@ export async function generateMetadata(props: EspPageProps) {
 }
 
 /**
- * Per-event ESP sync dashboard.
+ * Per-event ESP sync dashboard (#728 / #658).
  *
  * Platform credentials are env-gated (global). Provider/list binding is
  * deployment-wide on SiteIntegrationSettings — this page shows that binding
@@ -141,7 +141,7 @@ export default async function EspPage(props: EspPageProps) {
       select: { config: true },
     }),
   ]);
-  // Permanently disabled  — see
+  // Permanently disabled (issue #989) — see
   // CUSTOM_QUESTION_MAPPING_ENABLED's doc comment in field-mapping.ts.
   const sourceFields = buildSourceFieldCatalog(
     CUSTOM_QUESTION_MAPPING_ENABLED ? questions : [],

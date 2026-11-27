@@ -119,7 +119,7 @@ export default function BrandingSection({ event, siteIcons }: BrandingSectionPro
       }
     }
 
-    //  reject data:/over-length logo URLs client-side before the action
+    // #1209: reject data:/over-length logo URLs client-side before the action
     // (same shared guard as org settings + event details banner).
     const logoUrlError = urlFieldError(logoUrl, {
       label: 'Logo URL',
@@ -187,7 +187,7 @@ export default function BrandingSection({ event, siteIcons }: BrandingSectionPro
     }
   };
 
-  // Same URLs the public event <head> uses — never hand-roll a second path.
+  // Same URLs the public event <head> uses — never hand-roll a second path (#1752).
   const segmentIcons = buildEventSegmentIcons(event.slug);
   const iconPreviewSrc = segmentIcons.shortcut[0].url;
   const applePreviewSrc = segmentIcons.apple[0].url;
@@ -241,7 +241,7 @@ export default function BrandingSection({ event, siteIcons }: BrandingSectionPro
           />
         </div>
       ) : (
-      /* Favicon  — generated from logo; no schema field */
+      /* Favicon (#746) — generated from logo; no schema field */
       <div className="rounded-lg border border-gray-700 bg-gray-800/50 p-4">
         <h3 className="text-sm font-medium text-gray-200">Favicon / tab icon</h3>
         <p className="mt-1 text-xs text-gray-500">
@@ -343,7 +343,7 @@ export default function BrandingSection({ event, siteIcons }: BrandingSectionPro
 
       )}
 
-      {/*  visual template chooser — structural art direction, not colors. */}
+      {/* #661 visual template chooser — structural art direction, not colors. */}
       <div>
         <h3 className="text-sm font-medium text-gray-300">Visual template</h3>
         <p className="mt-1 text-xs text-gray-500">

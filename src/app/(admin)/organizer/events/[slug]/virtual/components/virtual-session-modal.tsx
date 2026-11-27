@@ -91,7 +91,7 @@ export function VirtualSessionModal({
                 </select>
               </div>
 
-              {/* Beehiiv: create/link + manual URL overrides  */}
+              {/* Beehiiv: create/link + manual URL overrides (#468) */}
               {formData.provider === 'BEEHIIV' && (
                 <>
                   <div

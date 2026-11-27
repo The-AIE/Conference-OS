@@ -11,7 +11,7 @@ import {
 } from "@/lib/hardening";
 
 /**
- * On-demand hardening pass for site admins.
+ * On-demand hardening pass for site admins (issue #667).
  * Never applies auto-fixes from the UI (operators own host env consoles).
  * Report contains names/states only — no secret values.
  */

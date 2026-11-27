@@ -5,10 +5,10 @@
  */
 
 /**
- * Server Actions for admin-only Test Mode.
+ * Server Actions for admin-only Test Mode (#742).
  *
- * Both actions call `requireSiteAdmin` themselves — never rely on the caller
- * (page-level gating) alone. `requireSiteAdmin` redirects a non-admin before
+ * Both actions call `requireSiteAdmin()` themselves — never rely on the caller
+ * (page-level gating) alone. `requireSiteAdmin()` redirects a non-admin before
  * returning, so an unauthenticated/non-admin invocation never reaches the
  * cookie-write or audit-log code below (server-side, fail-closed).
  */
@@ -49,7 +49,7 @@ export type ActivateTestModeResult =
 
 /**
  * Activate Test Mode as a fabricated persona. Fails closed:
- * - Non-admin: `requireSiteAdmin` redirects before any cookie/audit write.
+ * - Non-admin: `requireSiteAdmin()` redirects before any cookie/audit write.
  * - Feature disabled for this env (production, or `TEST_MODE_ENABLED`
  *   unset): returns an error, writes nothing.
  * - Unknown persona key: returns an error, writes nothing.
@@ -75,13 +75,13 @@ export async function activateTestMode(
     return { ok: false, error: "Could not issue a Test Mode session." };
   }
 
-  // Write the audit record BEFORE either cookie.
-  // Next.js applies `cookies.set` to the outgoing response headers
+  // Write the audit record BEFORE either cookie (#978 round-1 finding 2).
+  // Next.js applies `cookies().set()` to the outgoing response headers
   // immediately, so if the DB write happened after and failed, the browser
   // could still end up holding a valid, active bypass cookie despite the
   // action reporting an error. Fail the whole activation — no cookie is
   // ever issued — when the required audit entry cannot be recorded.
-  // Action names: `test_mode.enter` / `test_mode.exit` ( hard gate).
+  // Action names: `test_mode.enter` / `test_mode.exit` (issue #742 hard gate).
   try {
     await prisma.auditLog.create({
       data: {
@@ -117,9 +117,9 @@ export async function activateTestMode(
     maxAge: maxAgeSec,
   });
   // UI-only companion cookie — no identity, never authorization (module doc
-  // in./test-mode.ts). Attribute policy (path/samesite/secure/max-age) is
-  // unit-tested via buildTestModeUiCookieWrite in./test-mode.ts; applied
-  // here through the Next.js cookies API directly.
+  // in ./test-mode.ts). Attribute policy (path/samesite/secure/max-age) is
+  // unit-tested via buildTestModeUiCookieWrite in ./test-mode.ts; applied
+  // here through the Next.js cookies() API directly.
   store.set({
     name: TEST_MODE_UI_COOKIE,
     value: personaKey,

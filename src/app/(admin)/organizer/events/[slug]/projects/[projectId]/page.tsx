@@ -32,7 +32,7 @@ export default async function ProjectPage({ params, searchParams }: ProjectPageP
   });
   if (!event) notFound();
 
-  // Event-scoped gate: the site-global
+  // Event-scoped gate (cross-vendor review, #972 round 2): the site-global
   // admin|demo-only requireAdminOrDemoEvent blocked event OWNER/ADMIN members
   // even though the drawer's own server actions already enforce event-scoped
   // tasks:view / tasks:manage — this let a legitimate member pass the event
@@ -101,7 +101,7 @@ export default async function ProjectPage({ params, searchParams }: ProjectPageP
     loadResolvedEventPlan({ eventId: event.id, projectId: project.id }),
   ]);
 
-  //  re-anchoring: for a Playbook-generated project, detect incomplete
+  // #973 re-anchoring: for a Playbook-generated project, detect incomplete
   // provenance-tagged items whose dates no longer match the template offsets
   // under the event's current start date (i.e. the event date changed after
   // generation / last shift). The banner offers an explicit shift-or-keep

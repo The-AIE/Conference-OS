@@ -5,7 +5,7 @@
  */
 
 /**
- * "New from Playbook" modal: pick a template, preview T-offset dates
+ * "New from Playbook" modal (#973): pick a template, preview T-offset dates
  * against the event start, confirm create N tasks / M milestones.
  *
  * Preview loads from event handlers only (template change / explicit refresh)

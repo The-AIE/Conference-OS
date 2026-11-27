@@ -59,8 +59,8 @@ function valueMapToText(valueMap: Record<string, string> | undefined): string {
  * hit `Object.prototype`'s exotic accessor setter instead of becoming a
  * genuine own property, silently vanishing (a syntactically valid
  * "__proto__=something" line would pass `findMalformedValueMapLines`
- * but then disappear with no error, saving fewer entries than typed.
- * `Object.fromEntries` uses
+ * but then disappear with no error, saving fewer entries than typed —
+ * #80 code review round 7). `Object.fromEntries` uses
  * `CreateDataPropertyOrThrow` internally, immune to that setter.
  */
 export function textToValueMap(text: string): Record<string, string> {
@@ -82,7 +82,7 @@ export function textToValueMap(text: string): Record<string, string> {
  * pairs. Previously `textToValueMap` silently dropped these before the
  * payload was ever built, so a typo (e.g. "No declined" instead of
  * "No=declined") saved successfully with fewer entries than typed and no
- * feedback at all. Call this before submitting
+ * feedback at all (#80 code review round 6). Call this before submitting
  * and block the save with a specific error instead.
  */
 export function findMalformedValueMapLines(text: string): number[] {

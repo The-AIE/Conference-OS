@@ -194,7 +194,7 @@ export async function saveEventIntegrationConfigAction(
     // fields, matching this action's existing intended semantics for its
     // own concern) — anything not explicitly recognized by either known
     // source is always dropped, a positive allowlist rather than a
-    // "doesn't look secret" guess (an earlier blocklist-shaped
+    // "doesn't look secret" guess (round 5: an earlier blocklist-shaped
     // version of this fix missed several secret-name variants and any
     // nested-object bypass entirely).
     // The read + merge + write happens inside one SERIALIZABLE transaction

@@ -32,7 +32,7 @@ export default function TeamManager({
    * Passed down from the server page rather than imported here — `@/lib/authz`
    * pulls in `@/lib/auth` (Clerk server SDK, Prisma via `@/lib/db`), so
    * importing it directly from this Client Component would leak all of that
-   * into the browser bundle (matches the  "Client Component imported
+   * into the browser bundle (matches the #966 "Client Component imported
    * server-only modules" lesson).
    */
   roles: readonly string[];

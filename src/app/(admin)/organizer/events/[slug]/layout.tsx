@@ -19,7 +19,7 @@ interface EventLayoutProps {
  * sidebar can label the workspace and offer a back path to sitewide Events.
  * Nav tabs remain auto-discovered via organizer/_nav ( #254 / #306 ).
  *
- * Auth: global admin / demoMode (existing) OR EventMember. Pure
+ * Auth (#446): global admin / demoMode (existing) OR EventMember. Pure
  * REVIEWER members are redirected off non-CFP organizer paths to /reviewer.
  * Child pages still use requireAdminOrDemoEvent (admin|demo only) — the shell
  * hides unreachable member nav so tabs never dead-end. Reviewer scoring is
@@ -65,7 +65,7 @@ export default async function EventLayout({ children, params }: EventLayoutProps
 
   return (
     <>
-      {/* Demo banner on demoMode event backend pages.
+      {/* Demo banner on demoMode event backend pages (#1067).
           Key off demoMode alone — not access.mode === 'demo' — so admins
           and EventMembers also see the bar. shouldSuppressSitewideDemoBar
           already assumes this layout renders DemoRoleSelector here. */}

@@ -79,7 +79,7 @@ export default async function BugReportsTriagePage({ searchParams }: PageProps) 
     ]);
   } else {
     // Source is derived from pageContext, not a DB column, so filter the
-    // Filter by status and type before paginating so page counts stay accurate.
+    // full status/type-filtered set in memory before paginating (#1073 review).
     const all = await prisma.bugReport.findMany({
       where: whereClause,
       orderBy: { createdAt: 'desc' },

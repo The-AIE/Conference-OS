@@ -42,8 +42,8 @@ export async function submitVolunteerSignup(
   );
   if (!rl.ok) return { success: false, error: rl.error };
 
-  //  additive bot classification, checked before any DB write (Phase 2
-  // of  — volunteer signup was one of the three lower-stakes flows
+  // #960: additive bot classification, checked before any DB write (Phase 2
+  // of #951 — volunteer signup was one of the three lower-stakes flows
   // deferred out of Phase 1 there).
   const bot = await assertNotBot();
   if (!bot.ok) return { success: false, error: bot.error };
@@ -130,7 +130,7 @@ export async function submitVolunteerSignup(
       select: { id: true },
     });
 
-    //  evidence row for recording/photo release at commitment.
+    // #795: evidence row for recording/photo release at commitment.
     try {
       await recordRecordingPhotoRelease(prisma, {
         eventId: event.id,
@@ -150,7 +150,7 @@ export async function submitVolunteerSignup(
 
     return { success: true, id: signup.id };
   } catch (error) {
-    //  surface the real Demo Mode reason instead of the generic
+    // #1666: surface the real Demo Mode reason instead of the generic
     // fallback message below — this path already resolves rather than
     // throwing, but was masking the useful error.
     if (error instanceof DemoModeMutationError) {

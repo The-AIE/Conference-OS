@@ -4,7 +4,7 @@
  */
 
 /**
- * "Convince Your Boss" — per-event manager-approval letter generator.
+ * "Convince Your Boss" — per-event manager-approval letter generator (#1062).
  *
  * Server-rendered and indexable: "how do I convince my boss to send me to
  * <conference>" is a real query and an answer-engine surface, so the letter and

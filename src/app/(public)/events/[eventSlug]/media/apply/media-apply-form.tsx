@@ -36,7 +36,7 @@ export default function MediaApplyForm({ eventSlug }: { eventSlug: string }) {
   });
 
   // Wires each field's validation error into the accessibility tree
-  // Errors previously rendered visually but
+  // (#791 round 2 MEDIUM finding — errors previously rendered visually but
   // were never announced or connected via aria-invalid/error ids).
   const fieldErrorId = (field: string) => `media-${field}-error`;
   const describedBy = (
@@ -57,7 +57,8 @@ export default function MediaApplyForm({ eventSlug }: { eventSlug: string }) {
 
       if (result.success && result.applicationId) {
         // emailSent flows through as a non-PII boolean so the confirmation
-        // page never claims delivery succeeded when it didn't.
+        // page never claims delivery succeeded when it didn't (#791 round 2
+        // HIGH finding — sendEmail() failures were previously ignored).
         const params = new URLSearchParams({ id: result.applicationId });
         if (result.emailSent === false) {
           params.set('emailSent', '0');
@@ -103,7 +104,7 @@ export default function MediaApplyForm({ eventSlug }: { eventSlug: string }) {
           ) : null}
 
           <form onSubmit={handleSubmit(onSubmit)} className="space-y-6" noValidate>
-            {/* Honeypot — hidden from humans. */}
+            {/* Honeypot — hidden from humans (#499) */}
             <div
               className="absolute -left-[9999px] h-0 w-0 overflow-hidden opacity-0"
               aria-hidden="true"

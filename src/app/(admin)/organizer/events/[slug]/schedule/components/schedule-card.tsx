@@ -48,7 +48,7 @@ export function ScheduleCard({
   // Shown at every card height regardless of title length: a badge inside a
   // `truncate` span can be clipped by a long title, and the speaker line
   // (which used to carry the seeded-speaker indicator) only renders when
-  // height >= 2 slots.  requires seeded rows to be visibly marked, not
+  // height >= 2 slots. #1425 requires seeded rows to be visibly marked, not
   // "marked when the title happens to be short and the card happens to be
   // tall".
   const isSeeded = Boolean(seededBadgeLabel(session.seedBatch)) || hasSeededSpeaker;

@@ -131,7 +131,7 @@ export async function updateEventTicketConfig(
     externalTicketUrl: string | null;
     ticketTransfersEnabled: boolean;
     /**
-     *  accepted so a crafted POST cannot 400 on the old field, but
+     * #1399: accepted so a crafted POST cannot 400 on the old field, but
      * never written. Enforcement uses refundTransferDeadlineInstant.
      */
     ticketTransferCutoffAt?: Date | null;
@@ -148,7 +148,7 @@ export async function updateEventTicketConfig(
     );
   }
 
-  //  ticketTransferCutoffAt is inert. Do not persist it even when
+  // #1399: ticketTransferCutoffAt is inert. Do not persist it even when
   // present on the payload — the form is not a security boundary.
   const updated = await prisma.event.update({
     where: { id: eventId },

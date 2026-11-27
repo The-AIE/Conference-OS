@@ -67,9 +67,9 @@ interface ScheduleClientProps {
   timezone: string;
   tracks: Track[];
   sessions: SessionItem[];
-  /** When true, show a link to the attendee directory. */
+  /** When true, show a link to the attendee directory (#453). */
   directoryEnabled?: boolean;
-  /**  Orbit dense grid/table vs Broadside timeline column. */
+  /** #661: Orbit dense grid/table vs Broadside timeline column. */
   visualTemplate?: 'orbit' | 'broadside';
 }
 
@@ -488,7 +488,7 @@ export default function ScheduleClient({
   visualTemplate = 'orbit',
 }: ScheduleClientProps) {
   const [selectedTrackId, setSelectedTrackId] = useState<string | null>(null);
-  //  schedule renders as a sortable table by default; board remains opt-in.
+  // #721: schedule renders as a sortable table by default; board remains opt-in.
   // Broadside prefers the timeline column and hides the dense grid toggle.
   const isBroadside = visualTemplate === 'broadside';
   const [viewMode, setViewMode] = useState<ScheduleViewMode>('table');

@@ -97,8 +97,8 @@ export async function pushAssetSetToLinkedIn(input: {
     return { success: false, error: 'Asset set not found.' };
   }
 
-  // Skill packs  nest the ad package under `assets`; unwrap so
-  // LinkedIn  always receives a plain AdAssetPackage.
+  // Skill packs (#437) nest the ad package under `assets`; unwrap so
+  // LinkedIn (#440) always receives a plain AdAssetPackage.
   let pkg: AdAssetPackage | null = adPackageFromStoredJson(set.packageJson);
   if (!pkg) {
     pkg = buildAdAssetPackage({
@@ -291,4 +291,4 @@ export async function testLinkedInAdsConnection(): Promise<
   };
 }
 
-// ───  Meta Ads channel ───────────────────────────────────────────────
+// ─── #438 Meta Ads channel ───────────────────────────────────────────────

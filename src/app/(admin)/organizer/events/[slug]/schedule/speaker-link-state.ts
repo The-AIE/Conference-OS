@@ -4,7 +4,7 @@
  */
 
 /**
- *  the schedule builder keeps sessions in client state, so a
+ * #2001 round 2: the schedule builder keeps sessions in client state, so a
  * Link or Unlink in the session modal must update that state. Otherwise
  * closing and reopening the modal without saving shows the old link status.
  * Returns the same object when the session isn't the one that changed.
@@ -16,7 +16,7 @@ export function withSpeakerAccountLink<
 }
 
 /**
- *  the linked account the session modal shows, read from the
+ * #2001 round 3: the linked account the session modal shows, read from the
  * builder's session list rather than the modal's own `session` object. A Link
  * or Unlink updates only the list, so the modal's form draft is never
  * re-initialized. Falls back to the modal's session when the list no longer

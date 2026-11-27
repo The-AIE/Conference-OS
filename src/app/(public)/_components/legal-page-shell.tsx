@@ -13,7 +13,7 @@ export interface LegalPageShellProps {
   lastUpdated?: string;
   /**
    * When true (default), show the template notice and placeholder legend.
-   * Must be false for published install-specific documents  so a
+   * Must be false for published install-specific documents (#1108) so a
    * customer site never emits "this is a template" language.
    */
   showTemplateNotice?: boolean;

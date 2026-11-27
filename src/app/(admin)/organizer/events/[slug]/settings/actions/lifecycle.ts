@@ -100,8 +100,9 @@ export async function deleteEvent(eventId: string): Promise<DeleteEventResult> {
 
   // Collect every attachment's fileKey across every task under every
   // project under this event BEFORE the cascade removes those rows, so the
-  // provider-side files can be cleaned up too. This closes the same orphan
-  // risk already handled by `deleteTaskAction`. ProjectTaskAttachment ->
+  // provider-side files can be cleaned up too (#972 round 3 review,
+  // BLOCKER — this was the exact orphan risk `deleteTaskAction` already
+  // fixed in round 2, just unhandled here). ProjectTaskAttachment ->
   // ProjectTask carries `eventId` directly (see prisma/schema.prisma), so a
   // single join covers every project/task under the event without walking
   // Project rows individually.
@@ -116,7 +117,7 @@ export async function deleteEvent(eventId: string): Promise<DeleteEventResult> {
   // side for retry, so the key list this transaction commits with is
   // always the true, final set.
   //
-  //  this transaction has no explicit
+  // #972 round 10 review, HIGH finding: this transaction has no explicit
   // `timeout`, so it inherited Prisma's 5000ms interactive-transaction
   // default. `tx.event.delete` here fires the FULL cascade delete for the
   // event — every Project, ProjectTask, ProjectTaskNote,
@@ -222,7 +223,7 @@ async function sweepOpenDemoCheckoutSessions(eventId: string) {
       data: { status: 'CANCELLED' },
     });
     if (cancelled.count === 0) continue;
-    // Surface a failed expiration loudly, matching the group sweep.
+    // Codex #1583 (parity with the group sweep): surface a failed expire loudly.
     try {
       await stripe.checkout.sessions.expire(sessionId);
     } catch (err) {
@@ -241,7 +242,7 @@ async function sweepOpenDemoCheckoutSessions(eventId: string) {
 }
 
 /**
- *  group-order twin of sweepOpenDemoCheckoutSessions. When demo mode turns
+ * #1569: group-order twin of sweepOpenDemoCheckoutSessions. When demo mode turns
  * on, expire+cancel any open GROUP-order checkout session for the event so a
  * pre-toggle group Checkout URL can never be paid after the toggle (the exact race
  * this issue is about). Same race-safe ordering as the single sweep: transition the
@@ -265,7 +266,7 @@ async function sweepOpenDemoGroupCheckoutSessions(eventId: string) {
   for (const order of pending) {
     const sessionId = order.stripeCheckoutSessionId;
     if (!sessionId) continue;
-    // The order cancellation and its seat cancellation must be atomic. As two
+    // Codex #1583: the order-cancel and its seat-cancel must be ATOMIC. As two
     // autocommit writes, a throw (or process death) between them left the order
     // CANCELLED with seats stuck PENDING and no way to re-sweep (findMany scans
     // PENDING orders only). One transaction: both commit or neither. The write-
@@ -292,7 +293,7 @@ async function sweepOpenDemoGroupCheckoutSessions(eventId: string) {
       return res.count;
     });
     if (cancelledCount === 0) continue;
-    // A failed expiration must be loud, not silently swallowed. The database
+    // Codex #1583: a failed expire must be LOUD, not silently swallowed. The DB
     // order is already CANCELLED, so a subsequent sweep (which scans PENDING)
     // won't retry this session — the webhook already-cancelled backstop refunds
     // any payment that still lands on it, but an operator needs the signal.
@@ -314,12 +315,12 @@ async function sweepOpenDemoGroupCheckoutSessions(eventId: string) {
 }
 
 /**
- * Toggle Event.demoMode. Admin-only — the control lives under Site
+ * Toggle Event.demoMode (#741). Admin-only — the control lives under Site
  * Administration (`/organizer/admin/demo-mode`), not organizer event settings.
  * Flag stays per-event (no schema change); public demo discovery and mutation
  * guards still read this column.
  *
- *  turning demo mode OFF ends any active preview session that depended
+ * #1210: turning demo mode OFF ends any active preview session that depended
  * on this event (matching event-slug cookie, or a slug-less session when no
  * other demoMode events remain). Banner + readers share that invalidation
  * via clearDemoSessionCookiesServer / readDemoSessionCookies.

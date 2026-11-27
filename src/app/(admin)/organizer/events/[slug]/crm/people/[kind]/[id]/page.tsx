@@ -38,10 +38,10 @@ interface CrmSubjectPageProps {
 export default async function CrmSubjectPage({ params }: CrmSubjectPageProps) {
   const { slug, kind, id } = await params;
   // Demo Mode may open this page without a Clerk admin session when the
-  // event is demoMode. That is fine for the CRM UI shell, but
+  // event is demoMode (#1116). That is fine for the CRM UI shell, but
   // contact enrichment is derived personal data (company, title, LinkedIn)
   // and must not ride through the same auth bypass — same posture as the
-  // sponsor leads page.
+  // sponsor leads page (#1250).
   const access = await requireAdminOrDemoEvent(slug);
   const demoPreview = access.mode === 'demo';
 
@@ -59,7 +59,7 @@ export default async function CrmSubjectPage({ params }: CrmSubjectPageProps) {
       ? await resolveEmailsForEventSponsor(event.id, detail.id, detail.email)
       : [detail.email];
 
-  //  resolve org-scoped CrmContact for entered-vs-enriched panel.
+  // #1250: resolve org-scoped CrmContact for entered-vs-enriched panel.
   // PARTNER subjects are the contact id itself; other kinds match by email.
   // Skip resolution entirely in demo mode so we never touch enrichment rows.
   const resolvedContactId =

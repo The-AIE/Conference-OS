@@ -34,7 +34,7 @@ interface SaveBeehiivCfpSubmissionTagsResult {
 }
 
 /**
- * Save the Beehiiv tags applied to a new CFP submitter.
+ * Save the Beehiiv tags applied to a new CFP submitter (#2309).
  *
  * `tagsText` is comma-separated. Blank, or a list that parses to nothing,
  * deletes `cfpSubmissionTags` so runtime uses the year default. Sibling

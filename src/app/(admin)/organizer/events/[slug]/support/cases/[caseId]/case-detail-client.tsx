@@ -140,7 +140,7 @@ export default function CaseDetailClient({
   const memberLabel = (clerkId: string) =>
     members.find((m) => m.userId === clerkId)?.email ?? clerkId;
 
-  //  presence heartbeat
+  // #894 presence heartbeat
   useEffect(() => {
     let cancelled = false;
     const tick = async () => {

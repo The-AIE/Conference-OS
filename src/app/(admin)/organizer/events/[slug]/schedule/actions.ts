@@ -192,9 +192,9 @@ export async function scheduleAcceptedTalkOnSchedule(input: unknown) {
   }
 }
 
-// ─── SPEAKER ACCOUNT LINK  ──────────────────
+// ─── SPEAKER ACCOUNT LINK (#2001) ──────────────────
 
-//  the speaker (and, for unlink, the account) the organizer saw
+// #2001 round 3: the speaker (and, for unlink, the account) the organizer saw
 // in the modal. Checked under the Session lock, so a stale Link or Unlink for a
 // replaced speaker writes nothing.
 const expectedSpeakerNameSchema = z.string().max(500);
@@ -275,7 +275,7 @@ export async function createSession(
     startTime: string | Date;
     endTime: string | Date;
     capacityOverride?: number | null;
-    /**  null inherits event default; true/false force on/off. */
+    /** #726: null inherits event default; true/false force on/off. */
     signupsEnabled?: boolean | null;
     sessionType: SessionType;
     trackId?: string | null;
@@ -414,7 +414,7 @@ export async function updateSession(
     startTime: string | Date;
     endTime: string | Date;
     capacityOverride: number | null;
-    /**  null inherits event default; true/false force on/off. */
+    /** #726: null inherits event default; true/false force on/off. */
     signupsEnabled: boolean | null;
     sessionType: SessionType;
     trackId: string | null;
@@ -576,7 +576,7 @@ export async function updateSession(
     }
   };
 
-  //  replacing the speaker clears the account link in the same
+  // #2001 round 2: replacing the speaker clears the account link in the same
   // locked write; a case or spacing edit keeps it. A lineup change without a
   // name write still takes the same Session lock so it serializes with links.
   if (coSpeakers && data.speakerName === undefined) {

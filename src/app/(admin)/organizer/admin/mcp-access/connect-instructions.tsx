@@ -4,7 +4,7 @@
  */
 
 /**
- * "How to connect" panel for the MCP access page.
+ * "How to connect" panel for the MCP access page (#1119).
  *
  * The toggle above this panel grants access; nothing on the page previously
  * said what to do with it, so an organizer who enabled the flag still had no

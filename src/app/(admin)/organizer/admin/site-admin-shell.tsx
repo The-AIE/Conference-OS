@@ -33,7 +33,7 @@ export type SiteAdminToolNavItem = {
   icon: ComponentType<{ className?: string; 'aria-hidden'?: boolean }>;
 };
 
-/** The 14 tools nested under `/organizer/admin/*`. Titles match the index cards. */
+/** The 14 tools nested under `/organizer/admin/*` (#1729). Titles match the index cards. */
 export const SITE_ADMIN_TOOL_NAV: readonly SiteAdminToolNavItem[] = [
   { href: '/organizer/admin/karma', title: 'Karma activities', icon: Sparkles },
   { href: '/organizer/admin/badges', title: 'Achievement badges', icon: Award },

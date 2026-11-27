@@ -57,7 +57,7 @@ import { EventImageUploadButton } from './event-image-upload';
 interface PublicPageSectionProps {
   event: Event;
   pageConfig: EventPageConfig | null;
-  /**  EventPageSection rows when present (canonical order/visibility). */
+  /** #1213: EventPageSection rows when present (canonical order/visibility). */
   pageSections?: EventPageSectionDto[];
   /** #322: curated orgs for the public hero marquee. */
   attendeeOrganizations?: AttendeeOrganizationDto[];
@@ -201,7 +201,7 @@ export default function PublicPageSection({
 }: PublicPageSectionProps) {
   const [isLoading, setIsLoading] = useState(false);
   const [sectionsPending, setSectionsPending] = useState(false);
-  //  OCC token for EventPageConfig.updatedAt — advanced after every
+  // #1267: OCC token for EventPageConfig.updatedAt — advanced after every
   // successful sections write so a stale full-form save cannot clobber a
   // newer reorder (and vice versa across tabs once the server re-checks).
   const [configUpdatedAt, setConfigUpdatedAt] = useState<string | null>(() =>
@@ -229,21 +229,21 @@ export default function PublicPageSection({
   const [heroImageUrl, setHeroImageUrl] = useState(
     pageConfig?.heroImageUrl ?? event.bannerUrl ?? ''
   );
-  //  optional hero BACKGROUND video + poster (EventPageConfig columns).
+  // #1182: optional hero BACKGROUND video + poster (EventPageConfig columns).
   const [heroVideoUrl, setHeroVideoUrl] = useState(
     pageConfig?.heroVideoUrl ?? ''
   );
   const [heroPosterUrl, setHeroPosterUrl] = useState(
     pageConfig?.heroPosterUrl ?? ''
   );
-  //  Event.themeAccentColor is canonical; pageConfig.accentColor is legacy.
+  // #661: Event.themeAccentColor is canonical; pageConfig.accentColor is legacy.
   const [accentColor, setAccentColor] = useState(
     event.themeAccentColor ??
       pageConfig?.accentColor ??
       event.themePrimaryColor ??
       ''
   );
-  //  per-event sizzle reel (Event columns, not EventPageConfig).
+  // #917: per-event sizzle reel (Event columns, not EventPageConfig).
   const [sizzleVideoUrl, setSizzleVideoUrl] = useState(
     event.sizzleVideoUrl ?? ''
   );
@@ -398,7 +398,7 @@ export default function PublicPageSection({
       toast.error('Accent color must be a hex value like #ef8b39');
       return;
     }
-    //  shared client-safe URL guard — data:/over-length must not leave
+    // #1209: shared client-safe URL guard — data:/over-length must not leave
     // the browser (Next server-action body limit). Server still validates.
     // Cover every URL column this form posts (logo, hero image, CTA href).
     const logoError = urlFieldError(logoUrl, {
@@ -426,7 +426,7 @@ export default function PublicPageSection({
       toast.error(ctaError);
       return;
     }
-    //  sizzle media — site-relative seeded paths or https.
+    // #917: sizzle media — site-relative seeded paths or https.
     const sizzleVideoError = urlFieldError(sizzleVideoUrl, {
       label: 'Sizzle reel URL',
       allowSiteRelativePath: true,
@@ -443,7 +443,7 @@ export default function PublicPageSection({
       toast.error(sizzlePosterError);
       return;
     }
-    //  hero background video + poster — site-relative seeded paths or https.
+    // #1182: hero background video + poster — site-relative seeded paths or https.
     const heroVideoError = urlFieldError(heroVideoUrl, {
       label: 'Hero background video URL',
       allowSiteRelativePath: true,
@@ -460,7 +460,7 @@ export default function PublicPageSection({
       toast.error(heroPosterError);
       return;
     }
-    //  do not start a full-form save while section mutations are in flight.
+    // #1267: do not start a full-form save while section mutations are in flight.
     if (!beginMutation()) return;
     setIsLoading(true);
     try {
@@ -523,7 +523,7 @@ export default function PublicPageSection({
         </a>
       </div>
 
-      {/* Sections order + visibility  */}
+      {/* Sections order + visibility (#1213) */}
       <div>
         <div className="mb-3 flex items-center justify-between gap-3">
           <div>
@@ -743,7 +743,7 @@ export default function PublicPageSection({
         </p>
       </div>
 
-      {/*: Sizzle reel (Event.sizzleVideoUrl / sizzlePosterUrl) */}
+      {/* #917: Sizzle reel (Event.sizzleVideoUrl / sizzlePosterUrl) */}
       <div className="space-y-4">
         <div>
           <h3 className="text-sm font-semibold uppercase tracking-wide text-gray-400">
@@ -874,7 +874,7 @@ export default function PublicPageSection({
             Upload a PNG, JPG, or WebP (max 8MB), or paste an image URL.
           </p>
         </div>
-        {/*: optional hero BACKGROUND video (autoplay muted loop) + poster */}
+        {/* #1182: optional hero BACKGROUND video (autoplay muted loop) + poster */}
         <div>
           <label
             htmlFor="public-hero-video-url"

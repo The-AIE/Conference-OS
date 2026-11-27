@@ -16,7 +16,7 @@ export const metadata = {
 /**
  * CHECKIN-role event picker (#5). Admins may also use this kiosk entry.
  * Does not open the general organizer workspace.
- * Demo Mode staff preview lands here as the staff home.
+ * Demo Mode staff preview lands here as the staff home (#1116).
  */
 export default async function CheckinIndexPage() {
   const access = await requireCheckinAdminOrDemoSession('/checkin');

@@ -57,7 +57,7 @@ interface EventPublicLayoutProps {
 /**
  * Private events are never indexable (#116).
  *
- * Explicitly set icons. Preserve per-event icons: root layout injects
+ * Explicitly set icons (#843). Preserve per-event icons: root layout injects
  * Organization.faviconUrl into metadata.icons, and Next only applies leaf
  * `icon.tsx` when no ancestor set icons — so without this override every
  * event tab shows the site mark.
@@ -119,10 +119,10 @@ export default async function EventPublicLayout({
   });
 
   if (!event) {
-    // the parent (public)/layout.tsx no longer wraps event
+    // #322 round-1 fix: the parent (public)/layout.tsx no longer wraps event
     // routes in <main> (see comment there) — this layout owns that landmark
     // for every event-route response, including this early-exit path (e.g.
-    // an unknown slug that page.tsx will resolve via notFound).
+    // an unknown slug that page.tsx will resolve via notFound()).
     return (
       <main id="main-content" tabIndex={-1} className="flex-1 outline-none">
         {children}
@@ -132,7 +132,7 @@ export default async function EventPublicLayout({
 
   const visualTemplate = resolveVisualTemplate(event.features);
   const chrome = loadSiteChrome();
-  //  null → hardcoded flat links; array → organizer footer columns.
+  // #1232: null → hardcoded flat links; array → organizer footer columns.
   const footerNav = chrome.footer.useOnEventPages ? null : await getEventFooterOverride(event.id);
   const siteFooter = chrome.footer.useOnEventPages
     ? await Promise.all([
@@ -163,9 +163,9 @@ export default async function EventPublicLayout({
     : { active: false, eventSlug: null as string | null };
   const showFullDemoBar = event.demoMode === true && demoSession.active;
 
-  //  resolve the event → organization → fallback identity cascade so an
+  // #1451: resolve the event → organization → fallback identity cascade so an
   // org-level brand reaches public event pages even when the Event row itself
-  // sets nothing. `resolveEventThemeCss` wraps the single resolver; the
+  // sets nothing. `resolveEventThemeCss` wraps the single resolver (#1049); the
   // layout never reads raw Event theme columns for styling any more.
   const organization = await getOrganization();
   const { css: themeCss, fontKey } = resolveEventThemeCss(organization, event);
@@ -175,7 +175,7 @@ export default async function EventPublicLayout({
   const eventAnalytics = buildPublicAnalyticsPlan(
     publicAnalyticsInputForEvent(event),
   );
-  // Middleware-issued CSP nonce  so analytics next/script tags match
+  // Middleware-issued CSP nonce (#505) so analytics next/script tags match
   // script-src 'nonce-…' (Next also stamps its own boot scripts from the
   // request CSP header).
   const nonce = (await headers()).get(CSP_NONCE_HEADER) ?? undefined;
@@ -206,7 +206,7 @@ export default async function EventPublicLayout({
   const eventNeedsConsentBanner = eventHoldsTrackers && !siteHasTrackers();
 
   // Broadside prefers a serif display face when no organizer font is in effect.
-  //  keyed off the RESOLVED font, so an org-level font (inherited by an
+  // #1451: keyed off the RESOLVED font, so an org-level font (inherited by an
   // event that sets none) suppresses the Lora substitution just as an
   // event-level font does — the resolver's cascade wins over the template
   // default. `geist` is the product fallback (launchpad preset), i.e. "unset".
@@ -255,7 +255,7 @@ export default async function EventPublicLayout({
         <DemoOptInBanner eventSlug={eventSlug} />
       ) : null}
 
-      {/* <main> now lives here (not in the parent
+      {/* #322 round-1 fix: <main> now lives here (not in the parent
           (public)/layout.tsx) and wraps only the page content, so
           EventPublicFooter below is a true sibling of <main> and keeps its
           implicit `contentinfo` landmark instead of being nested inside

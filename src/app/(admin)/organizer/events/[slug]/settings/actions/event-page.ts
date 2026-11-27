@@ -7,7 +7,7 @@
 import { requireEventPermission } from "@/lib/event-permission";
 import { prisma } from "@/lib/db";
 import { revalidatePath } from "next/cache";
-//  validation + the concurrency-guarded writer live in a shared module so
+// #1956: validation + the concurrency-guarded writer live in a shared module so
 // the MCP tools and this server action can never drift from one another.
 import {
   EVENT_PAGE_SECTIONS_CONFLICT_MESSAGE,
@@ -30,7 +30,7 @@ export type EventPageConfigUpdateInput = {
   logoUrl: string | null;
   heroImageUrl: string | null;
   /**
-   *  optional hero background video + poster (site-path or https).
+   * #1182: optional hero background video + poster (site-path or https).
    * Optional on the wire so older callers that predate these columns compile;
    * when omitted they normalize to null (image-only hero).
    */
@@ -38,7 +38,7 @@ export type EventPageConfigUpdateInput = {
   heroPosterUrl?: string | null;
   accentColor: string | null;
   /**
-   *  per-event sizzle reel. Stored on Event (not EventPageConfig) so the
+   * #917: per-event sizzle reel. Stored on Event (not EventPageConfig) so the
    * public page can omit the section when empty. Optional on the wire so older
    * callers that only touch page-config fields leave existing sizzle values
    * alone; when present (including null), Event is updated.
@@ -59,12 +59,12 @@ export type EventPageSectionsWriteResult = {
 };
 
 /**
- * Upsert the per-event public landing page configuration (#318).
+ * Upsert the per-event public landing page configuration (#318 / #1213).
  * One EventPageConfig row per event; section order/visibility also written as
  * EventPageSection rows (canonical) in the same transaction. Requires admin.
- * Rejects stale writes via expectedUpdatedAt.
+ * Rejects stale writes via expectedUpdatedAt (#1267).
  *
- *  when sizzleVideoUrl / sizzlePosterUrl are present on the input, also
+ * #917: when sizzleVideoUrl / sizzlePosterUrl are present on the input, also
  * updates Event (fields live on Event, not EventPageConfig). Omitted keys
  * leave existing Event sizzle values unchanged.
  */
@@ -92,7 +92,7 @@ export async function updateEventPageConfig(
     event.eventType
   );
 
-  //  identical validation to the MCP tools (shared module).
+  // #1956: identical validation to the MCP tools (shared module).
   const { configFields, eventFields } = normalizeEventPageConfigFields(data);
 
   const { config } = await writeEventPageSectionsAtomically({
@@ -109,12 +109,12 @@ export async function updateEventPageConfig(
 }
 
 /**
- * Reorder public landing sections for an event.
+ * Reorder public landing sections for an event (#1213).
  * `orderedKeys` is the full list of known section keys in the desired order.
  * Unknown keys are rejected. Materializes rows from defaults/JSON if none exist.
  * Requires admin (same gate as neighbouring settings actions).
  * Visibility is re-read inside the write transaction; expectedUpdatedAt closes
- * the multi-tab stale-write window.
+ * the multi-tab stale-write window (#1267).
  */
 
 export async function reorderEventPageSections(
@@ -202,10 +202,10 @@ export async function reorderEventPageSections(
 }
 
 /**
- * Toggle visibility of one public landing section. Materializes the
+ * Toggle visibility of one public landing section (#1213). Materializes the
  * full section set if no rows exist yet. Unknown keys are rejected.
  * Requires admin (same gate as neighbouring settings actions).
- * expectedUpdatedAt closes the multi-tab stale-write window.
+ * expectedUpdatedAt closes the multi-tab stale-write window (#1267).
  */
 
 export async function setEventPageSectionVisibility(

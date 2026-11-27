@@ -74,7 +74,7 @@ export type SendToGitHubResult =
 
 async function isDemoSessionActive(): Promise<boolean> {
   try {
-    // Same pairing as the banner: cookie + Event.demoMode (#387).
+    // Same pairing as the banner: cookie + Event.demoMode (#1210 / #387).
     const session = await readDemoSessionCookies();
     return session.active;
   } catch {
@@ -84,7 +84,7 @@ async function isDemoSessionActive(): Promise<boolean> {
 
 /**
  * Signed-in users and demo sessions. Fail closed otherwise.
- * Signed-out visitors use POST /api/public/bug-reports, which is
+ * Signed-out visitors use POST /api/public/bug-reports (#2341), which is
  * rate-limited. Do not open this action to anonymous callers — it has no
  * per-IP limit and can mirror admin QA reports to GitHub.
  */
@@ -164,7 +164,7 @@ export async function submitBugReportAction(
 
     revalidatePath(TRIAGE_PATH);
 
-    // Admin-authored QA reports: auto-mirror to GitHub immediately.
+    // Admin-authored QA reports (#1302): auto-mirror to GitHub immediately.
     // The QA cookie/context is client-writable UI state, so it cannot grant
     // publication authority. Non-admin reports remain safely persisted in
     // the internal BugReport inbox for normal triage. FEEDBACK -> enhancement;
@@ -337,7 +337,7 @@ export type QaPageFeedbackEntry = {
 
 /**
  * Existing QA-walkthrough feedback, keyed by pageContext.qaPageKey. Drives
- * the panel's derived green/red status  and the inline "already
+ * the panel's derived green/red status (#1302) and the inline "already
  * reported" list. Titles, reporter names, and issue URLs are shared QA
  * triage data, so this read is admin-only; the client-writable QA cookie is
  * never an authorization signal.

@@ -4,7 +4,7 @@
  */
 
 /*
- * Site-wide legal documents.
+ * Site-wide legal documents (#1108).
  *
  * Admin-level (requireSiteAdmin), not event-scoped — same posture as
  * /organizer/organization. Public routes fall back to templates until a

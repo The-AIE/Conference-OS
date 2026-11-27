@@ -15,7 +15,7 @@ export const metadata = {
 };
 
 /**
- * Event-scoped CFP review queue for assigned reviewers.
+ * Event-scoped CFP review queue for assigned reviewers (#448).
  * Accessible via Clerk assignment or magic-link session cookie.
  * Approval remains organizer-only (this surface only scores).
  */

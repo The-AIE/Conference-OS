@@ -20,7 +20,7 @@ export interface ReportLibrarySegmentOption {
 
 interface ReportLibraryProps {
   slug: string;
-  /** Event-scoped SavedSegments for attendee report filters. */
+  /** Event-scoped SavedSegments for attendee report filters (#474). */
   savedSegments?: ReportLibrarySegmentOption[];
 }
 

@@ -5,9 +5,9 @@
  */
 
 /**
- * Server Actions for admin QA walkthrough mode.
+ * Server Actions for admin QA walkthrough mode (#1059).
  *
- * Cookie is UI-only (never authorization). Both actions call requireSiteAdmin
+ * Cookie is UI-only (never authorization). Both actions call requireSiteAdmin()
  * themselves so non-admins never reach cookie writes.
  */
 

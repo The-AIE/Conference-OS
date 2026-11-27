@@ -527,7 +527,7 @@ export function SponsorsTab({
                                   : null;
                                 if (!draft.ticketTypeId || !Number.isFinite(count) || count < 1)
                                   return;
-                                // Capture fresh links before run refreshes
+                                // Capture fresh links before run() refreshes
                                 void (async () => {
                                   const result = await allocateCompTicketsAction(slug, es.id, {
                                     ticketTypeId: draft.ticketTypeId,

@@ -92,7 +92,7 @@ export default async function RegisterPage({
     notFound();
   }
 
-  //  when a third-party ticket URL is configured, native /register is not
+  // #784: when a third-party ticket URL is configured, native /register is not
   // reachable. Prefer an external redirect when the URL is still valid HTTPS.
   if (hasExternalTicketConfigured(event.externalTicketUrl)) {
     const external = readExternalTicketUrl(event.externalTicketUrl);
@@ -135,7 +135,7 @@ export default async function RegisterPage({
     0
   );
 
-  //  past/completed/cancelled events cannot take native registrations even
+  // #745: past/completed/cancelled events cannot take native registrations even
   // if ticketSaleOpen was left true in organizer settings.
   if (
     isEventRegistrationClosed({

@@ -12,7 +12,7 @@ import { Award, Building2, Calendar, ClipboardCheck, Eye, FileText, FlaskConical
  * Whole-site Administration landing (#274).
  * Scaffold entry for org/site-level tools. Individual tools are follow-ups;
  * access remains admin-gated until RBAC #233 refines site vs event roles.
- * POC (#419): gated via authorize / organizer:admin.
+ * POC (#419): gated via authorize() / organizer:admin.
  */
 export default async function SiteAdminPage() {
   await requireAuthorized('organizer:admin');

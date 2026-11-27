@@ -23,10 +23,10 @@ export default async function TermsOfServicePage() {
   // (getOrganization singleton). Used only for template-fallback substitution;
   // published overrides never emit this template.
   //
-  // Failure-tolerant on purpose: getOrganization swallows P2021 (table
+  // Failure-tolerant on purpose: getOrganization() swallows P2021 (table
   // missing) and P2022 (column missing) and re-throws connection-level
   // errors (P1001/ECONNREFUSED), but this page must
-  // keep the same degrade-to-template behavior getPublishedLegalDocument
+  // keep the same degrade-to-template behavior getPublishedLegalDocument()
   // guarantees — a DB outage renders the generic template (placeholder name),
   // never a 500 on the public terms page.
   let legalEntityName: string | null = null;
@@ -45,7 +45,7 @@ export default async function TermsOfServicePage() {
       // Force majeure, assumption-of-risk, and arbitration clauses added
       // 2026-08-10 — the template's revision date must reflect material
       // changes, not inherit the shell's older default. Same constant as
-      // TERMS_TEMPLATE_DOCUMENT_UPDATED_AT.
+      // TERMS_TEMPLATE_DOCUMENT_UPDATED_AT (#1408).
       fallbackLastUpdated={TERMS_TEMPLATE_LAST_UPDATED}
       fallback={<TermsTemplateFallback legalEntityName={legalEntityName} />}
     />

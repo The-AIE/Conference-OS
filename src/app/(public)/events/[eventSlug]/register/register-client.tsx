@@ -118,7 +118,7 @@ export default function RegisterClient({
   /** Sponsor data-sharing opt-in (#200) — unchecked by default. */
   const [sponsorDataSharingConsent, setSponsorDataSharingConsent] =
     useState(false);
-  /** Community / Beehiiv invite opt-in  — unchecked by default. */
+  /** Community / Beehiiv invite opt-in (#579) — unchecked by default. */
   const [communityInviteConsent, setCommunityInviteConsent] = useState(false);
   /** #20: Terms of Service clickwrap — unchecked by default; required to register. */
   const [termsAccepted, setTermsAccepted] = useState(false);
@@ -142,7 +142,7 @@ export default function RegisterClient({
   const capacityAvailability = getCapacityAvailabilityMessage({
     capacity: totalCapacity,
     occupied: registrationCount,
-    //  same closed predicate as hero label / ticket CTAs.
+    // #745: same closed predicate as hero label / ticket CTAs.
     registrationClosed: isEventRegistrationClosed({
       status: event.status,
       endDate: event.endDate,
@@ -153,7 +153,7 @@ export default function RegisterClient({
     if (!selectedTicketType) return 0;
 
     // Shared rounding authority so this displayed price is exactly what the
-    // checkout will charge and the receipt will show.
+    // checkout will charge and the receipt will show (#1329).
     return applyDiscountCents(selectedTicketType.price, appliedDiscount);
   }, [selectedTicketType, appliedDiscount]);
 
@@ -285,7 +285,7 @@ export default function RegisterClient({
     } else if (result.data) {
       if (result.data.status === 'CONFIRMED') {
         // Free ticket — no payment needed. Account holders get the karma
-        // community step, which skips itself when no actions are
+        // community step (#1066), which skips itself when no actions are
         // enabled; anonymous registrants go straight to confirmation.
         setSuccessMessage('Registration confirmed! Redirecting...');
         const confirmed = result.data;

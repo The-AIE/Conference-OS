@@ -389,7 +389,7 @@ export default function TaskDrawer({
           </div>
         </div>
 
-        {/* Collaboration: notes, attachments, activity — existing tasks only  */}
+        {/* Collaboration: notes, attachments, activity — existing tasks only (#972) */}
         {task && (
           <TaskCollabPanel
             slug={slug}

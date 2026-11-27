@@ -64,7 +64,7 @@ export type TestBeehiivConnectionActionResult = BeehiivConnectionResult & {
 };
 
 /**
- * @deprecated  Provider binding moved to SiteIntegrationSettings.
+ * @deprecated (#658) Provider binding moved to SiteIntegrationSettings.
  * Event-level writes are rejected — use Site Admin → ESP
  * (`updateSiteEspConfigAction`). Kept so stale clients get a clear error
  * instead of silently writing deprecated Event columns.
@@ -246,7 +246,7 @@ export async function getBeehiivFieldMappingConfigAction(
       }),
     ]);
 
-    // Permanently disabled  — see
+    // Permanently disabled (issue #989) — see
     // CUSTOM_QUESTION_MAPPING_ENABLED's doc comment in field-mapping.ts.
     const sourceFields = buildSourceFieldCatalog(
       CUSTOM_QUESTION_MAPPING_ENABLED ? questions : [],
@@ -304,7 +304,7 @@ export async function saveBeehiivFieldMappingsAction(
       where: { eventId: event.id, active: true },
       select: { id: true, label: true },
     });
-    // Permanently disabled  — see
+    // Permanently disabled (issue #989) — see
     // CUSTOM_QUESTION_MAPPING_ENABLED's doc comment in field-mapping.ts.
     const sourceFields = buildSourceFieldCatalog(
       CUSTOM_QUESTION_MAPPING_ENABLED ? questions : [],
@@ -321,7 +321,7 @@ export async function saveBeehiivFieldMappingsAction(
     // save (integrations/actions.ts) both read-modify-write the SAME
     // EventIntegration.config column; without this, a concurrent save
     // from either action could silently discard the other's newer data
-    // This prevents a lost update when two writers save concurrently.
+    // (#80 code review, "lost update" finding).
     await withSerializableRetry(async (tx) => {
       const existing = await tx.eventIntegration.findUnique({
         where: {
@@ -337,7 +337,7 @@ export async function saveBeehiivFieldMappingsAction(
       // OTHER action in integrations/actions.ts) is preserved via the
       // SAME positive-allowlist logic that action uses, keyed off what
       // this codebase explicitly knows is legitimate for "beehiiv"
-      // An earlier version of this fix
+      // (#80 code review rounds 3 and 5: an earlier version of this fix
       // spread `existingConfig` wholesale, then a blocklist-shaped
       // version still missed several secret-name variants and any
       // nested-object bypass entirely).
@@ -730,7 +730,7 @@ export async function saveBeehiivSignupRoutingAction(
   }
 }
 
-//. The implementation lives in./actions/cfp-submission-tags so this file
+// #2309. The implementation lives in ./actions/cfp-submission-tags so this file
 // stays under the 800-line actions budget. "use server" files may not
 // re-export, so this is a local async wrapper.
 export async function saveBeehiivCfpSubmissionTagsAction(

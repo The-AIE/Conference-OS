@@ -15,9 +15,9 @@ export default async function AdminRootLayout({
   children: ReactNode;
 }) {
   // UI-only: show compact Demo Mode bar on sitewide backend pages
-  // (organizer, /organizer/venues, /organizer/reviews, …) when the visitor
+  // (/organizer, /organizer/venues, /organizer/reviews, …) when the visitor
   // previously entered a demo session AND Event.demoMode still enables
-  // preview for that session. Cookie alone is never enough (#387).
+  // preview for that session (#1210). Cookie alone is never enough (#387).
   // Never used for auth decisions.
   const demoSession = await readDemoSessionCookies();
 

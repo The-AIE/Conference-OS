@@ -495,7 +495,7 @@ export async function setPipelineStageAction(
       transitionRequestId,
     );
 
-    //  organizer feed (DomainEvent). Separate from CrmActivity subject timeline.
+    // #789: organizer feed (DomainEvent). Separate from CrmActivity subject timeline.
     await recordActivity({
       eventId: event.id,
       name: ACTIVITY_EVENT_NAMES.sponsorStageChanged,
@@ -526,7 +526,7 @@ export async function setPipelineStageAction(
 }
 
 /**
- *  Dry-run prospect CSV import. Never writes. Flags collisions for review.
+ * #876 Dry-run prospect CSV import. Never writes. Flags collisions for review.
  */
 const MAX_PROSPECT_CSV_CHARS = 2_000_000;
 
@@ -602,8 +602,8 @@ export async function previewProspectCsvAction(
 }
 
 /**
- *  Apply prospect CSV after dry-run. Collision rows persist a full
- * payload at apply time  and never auto-merge. Per-row failures
+ * #876 Apply prospect CSV after dry-run. Collision rows persist a full
+ * payload at apply time (#1313) and never auto-merge. Per-row failures
  * do not abort the batch.
  */
 export async function applyProspectCsvAction(
@@ -804,7 +804,7 @@ export async function applyProspectCsvAction(
 }
 
 /**
- *  Accept a stored collision: replay the incoming payload into
+ * #1313 Accept a stored collision: replay the incoming payload into
  * CrmContact + CrmContactLink, then mark accepted. Not a merge/split.
  */
 export async function acceptCrmContactCollisionAction(
@@ -819,7 +819,7 @@ export async function acceptCrmContactCollisionAction(
     if (!collisionId || typeof collisionId !== 'string') {
       return { success: false, error: 'Collision id required' };
     }
-    // Required at this boundary too —
+    // #1598 review round 3 (Codex, High #1): required at this boundary too —
     // a client that omits it must not silently fall through to a decision
     // made on whatever the server happens to read right now.
     if (!expectedSnapshotFingerprint || !expectedSnapshotFingerprint.trim()) {
@@ -853,7 +853,7 @@ export async function acceptCrmContactCollisionAction(
 }
 
 /**
- *  Reject a stored collision: record the decision only. The system
+ * #1313 Reject a stored collision: record the decision only. The system
  * cannot represent two people sharing one email beyond this flag.
  */
 export async function rejectCrmContactCollisionAction(
@@ -892,7 +892,7 @@ export async function rejectCrmContactCollisionAction(
 }
 
 /**
- *  Third explicit choice on the merge/collision modal: defer. Never
+ * #1598 Third explicit choice on the merge/collision modal: defer. Never
  * merges or splits identity — only records who deferred and when, so a
  * click here is never confused with a silently-ignored collision.
  */
@@ -941,14 +941,14 @@ export type CrmCollisionReviewRow = {
   incomingLastName: string | null;
   incomingCompanyName: string | null;
   incomingJobTitle: string | null;
-  /**  shown in the modal since accept applies it. */
+  /** #1598 review round 4: shown in the modal since accept applies it. */
   incomingPhone: string | null;
   incomingTags: string[];
   incomingRoleHints: string[];
   existingFirstName: string | null;
   existingLastName: string | null;
   createdAt: string;
-  /**  pass back unchanged on accept/reject/skip so the
+  /** #1598 review round 1: pass back unchanged on accept/reject/skip so the
    * server can refuse to act on a payload the admin never actually saw. */
   snapshotFingerprint: string;
 };
@@ -956,11 +956,11 @@ export type CrmCollisionReviewRow = {
 const CRM_COLLISION_QUEUE_CEILING = 5_000;
 
 /**
- *  Merge/Collision Resolution screen data. Org-scoped (contact spine is
+ * #1598 Merge/Collision Resolution screen data. Org-scoped (contact spine is
  * one-org-per-deployment), not event-scoped — a collision recorded against
  * one event's registration still belongs to the same review queue.
  *
- * The original `take: 500` with no
+ * #1598 review round 1 (Codex, Medium #4): the original `take: 500` with no
  * signal meant a >500-row backlog could resolve down to "No collisions
  * waiting for review" while unresolved rows remained. Raised the ceiling and
  * added a loud `truncated` flag (same pattern as listCrmPeople) instead.
@@ -978,7 +978,7 @@ export async function listCrmContactCollisionsAction(
     const organizationId = await getSiteOrganizationId();
     if (!organizationId) return { success: true, rows: [], truncated: false };
 
-    // Take ceiling+1 and slice, so a
+    // #1598 review round 2 (Codex note): take ceiling+1 and slice, so a
     // queue that lands EXACTLY at the ceiling doesn't produce a false
     // "truncated" banner — only a queue that genuinely exceeds it does.
     const fetched = await prisma.crmContactCollision.findMany({
@@ -1033,7 +1033,7 @@ export async function listCrmContactCollisionsAction(
   }
 }
 
-// ──  CRM contact enrichment ───────────────────────────────────────
+// ── #1250 CRM contact enrichment ───────────────────────────────────────
 
 /**
  * Organizer-triggered manual re-enrich. Replaces the 1:1 enrichment row;
@@ -1079,7 +1079,7 @@ export async function reEnrichCrmContactAction(
     // Never return raw exception text to the client — it can carry query
     // fragments, connection detail, or provider internals. Log server-side
     // only (no email / PII in either channel). Matches deliverable actions.
-    // eslint-disable-next-line no-console -- spy-tested
+    // eslint-disable-next-line no-console -- spy-tested (#1322)
     console.error('reEnrichCrmContactAction failed:', error);
     return {
       success: false,
@@ -1088,7 +1088,7 @@ export async function reEnrichCrmContactAction(
   }
 }
 
-// ──  CrmDeliverable ────────────────────────────────────────────────
+// ── #895 CrmDeliverable ────────────────────────────────────────────────
 
 function refreshCrmSubject(slug: string, kind: string, id: string) {
   revalidatePath(`/organizer/events/${slug}/crm`);
@@ -1116,7 +1116,7 @@ export async function createCrmDeliverableAction(
       select: { id: true },
     });
     if (!event) return { success: false, error: 'Event not found' };
-    //  subject must belong to this event (same gate as other CRM actions)
+    // #924: subject must belong to this event (same gate as other CRM actions)
     const subject = await assertSubject(
       event.id,
       input.subjectKind,
@@ -1137,7 +1137,7 @@ export async function createCrmDeliverableAction(
     refreshCrmSubject(slug, input.subjectKind, input.subjectId);
     return { success: true, id: row.id };
   } catch (error) {
-    // eslint-disable-next-line no-console -- spy-tested
+    // eslint-disable-next-line no-console -- spy-tested (#1322)
     console.error('createCrmDeliverableAction failed:', error);
     return { success: false, error: 'Failed to create deliverable' };
   }
@@ -1189,7 +1189,7 @@ export async function applySpeakerPackTemplateAction(
       select: { id: true },
     });
     if (!event) return { success: false, error: 'Event not found' };
-    //  subject must belong to this event before materializing checklist
+    // #924: subject must belong to this event before materializing checklist
     const subject = await assertSubject(event.id, subjectKind, subjectId);
     if (!subject.ok) return { success: false, error: subject.error };
     const {
@@ -1232,7 +1232,7 @@ export async function applySpeakerPackTemplateAction(
       message: `Applied speaker pack (${result.created} items)`,
     };
   } catch (error) {
-    // eslint-disable-next-line no-console -- spy-tested
+    // eslint-disable-next-line no-console -- spy-tested (#1322)
     console.error('applySpeakerPackTemplateAction failed:', error);
     return { success: false, error: 'Failed to apply template' };
   }
@@ -1249,7 +1249,7 @@ export async function generateSponsorDeliverablesAction(
       select: { id: true },
     });
     if (!event) return { success: false, error: 'Event not found' };
-    //  event-sponsor subject must belong to this event
+    // #924: event-sponsor subject must belong to this event
     const subject = await assertSubject(
       event.id,
       'EVENT_SPONSOR',
@@ -1269,7 +1269,7 @@ export async function generateSponsorDeliverablesAction(
       message: `Generated ${result.created} deliverable(s) from ${result.templates} template(s)`,
     };
   } catch (error) {
-    // eslint-disable-next-line no-console -- spy-tested
+    // eslint-disable-next-line no-console -- spy-tested (#1322)
     console.error('generateSponsorDeliverablesAction failed:', error);
     return { success: false, error: 'Failed to generate deliverables' };
   }

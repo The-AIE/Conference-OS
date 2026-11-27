@@ -116,11 +116,11 @@ export async function deleteFaqItem(faqItemId: string) {
 }
 
 /**
- *  best-effort expire+cancel of open single-ticket checkout sessions
- * when demo mode turns on. Group-order seats are excluded (see ).
+ * #1464: best-effort expire+cancel of open single-ticket checkout sessions
+ * when demo mode turns on. Group-order seats are excluded (see #1569).
  *
  * Cancel each registration BEFORE expiring its Stripe session, and only
- * expire when the cancel actually took effect:
+ * expire when the cancel actually took effect (round-4 review finding):
  * re-checking demoMode at write time (not the value this call started
  * with) stops a concurrent toggle-OFF from cancelling a registration
  * that is legitimately PENDING again, but the two calls are still

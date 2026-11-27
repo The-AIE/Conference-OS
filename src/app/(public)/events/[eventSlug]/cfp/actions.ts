@@ -55,7 +55,7 @@ function hasPrismaCode(error: unknown, code: string): boolean {
 }
 
 /**
- *  people legitimately send several talks, so a repeat email is
+ * #2001: people legitimately send several talks, so a repeat email is
  * accepted — this only builds a non-blocking notice. Shown only to a caller
  * signed in with that email verified, so nobody learns another person's
  * proposal count. Null on zero, not the owner, or failure.
@@ -87,8 +87,8 @@ export async function submitCfpProposal(
   const rl = await assertPublicActionRateLimit('public:cfp', 'publicForm');
   if (!rl.ok) return { success: false, error: rl.error };
 
-  //  additive bot classification, checked before any DB write (Phase 2
-  // of  — CFP submission was one of the three lower-stakes flows
+  // #960: additive bot classification, checked before any DB write (Phase 2
+  // of #951 — CFP submission was one of the three lower-stakes flows
   // deferred out of Phase 1 there).
   const bot = await assertNotBot();
   if (!bot.ok) return { success: false, error: bot.error };
@@ -249,8 +249,8 @@ export async function submitCfpProposal(
         });
         createdThisRequest = true;
 
-        //  schedule the Beehiiv push after the response so two provider
-        // round trips cannot hold the speaker's submit. Only `after`
+        // #2309: schedule the Beehiiv push after the response so two provider
+        // round trips cannot hold the speaker's submit. Only `after()`
         // registration is caught here; the helper never throws. This line
         // runs only after create succeeded, so a replay never schedules it.
         try {
@@ -269,7 +269,7 @@ export async function submitCfpProposal(
           });
         }
 
-        //  evidence row for recording/photo release at CFP commit.
+        // #795: evidence row for recording/photo release at CFP commit.
         try {
           await recordRecordingPhotoRelease(prisma, {
             eventId: event.id,
@@ -303,7 +303,7 @@ export async function submitCfpProposal(
       }
     }
 
-    //  event-scoped organizer copy with a deterministic delivery claim.
+    // #739: event-scoped organizer copy with a deterministic delivery claim.
     // Email/provider failure never rolls back or disguises the committed CFP.
     await notifyCfpReceived({
       submissionId: submission.id,
@@ -355,7 +355,7 @@ export async function submitCfpProposal(
         });
       }
 
-      //  feed-visible CFP submission (only on true creates, not request-id replay).
+      // #789: feed-visible CFP submission (only on true creates, not request-id replay).
       const speakerName =
         `${submission.firstName} ${submission.lastName}`.trim();
       await recordActivity({
@@ -406,7 +406,7 @@ export async function submitCfpProposal(
       },
     };
   } catch (error) {
-    //  a Server Action cannot carry a custom HTTP status for a thrown
+    // #1666: a Server Action cannot carry a custom HTTP status for a thrown
     // error — Next.js masks it to a generic 500, so the caller never sees the
     // real reason. Return the normal action-result shape instead, matching
     // schedule/actions.ts's existing pattern for this same guard.
@@ -616,7 +616,7 @@ export async function updateCfpSubmissionStatus(
       },
     });
 
-    //  feed-visible CFP decision (accept / decline / waitlist / other).
+    // #789: feed-visible CFP decision (accept / decline / waitlist / other).
     // Idempotent per (submission, status) so re-saves do not duplicate rows.
     if (
       status === 'ACCEPTED' ||

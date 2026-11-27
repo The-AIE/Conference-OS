@@ -126,7 +126,7 @@ async function resolveTermsRequestMeta(): Promise<{
     const raw = requestHeaders.get("user-agent")?.trim();
     if (raw) userAgent = raw.slice(0, 1024);
   } catch {
-    // headers unavailable outside a request context (e.g. some tests).
+    // headers() unavailable outside a request context (e.g. some tests).
   }
   return { ip, userAgent };
 }
@@ -139,14 +139,14 @@ export async function createGroupOrder(input: CreateGroupOrderInput) {
   );
   if (!rl.ok) return { error: rl.error };
 
-  //  additive bot classification, checked before any DB write.
+  // #951: additive bot classification, checked before any DB write.
   const bot = await assertNotBot();
   if (!bot.ok) return { error: bot.error };
 
   // Demo Mode: reject group purchases against demo-enabled events before
   // any inventory write or Stripe Checkout Session. Reads the server-side
   // `demoMode` flag — not a client-supplied parameter.
-  //  return the normal action-result shape rather than letting the
+  // #1666: return the normal action-result shape rather than letting the
   // error propagate — a Server Action masks an uncaught throw to a generic
   // 500 with no useful message for the caller.
   try {
@@ -181,7 +181,7 @@ export async function createGroupOrder(input: CreateGroupOrderInput) {
       return { error: "Company and billing address are required for invoices" };
     }
 
-    //  refuse new native group orders when third-party ticketing is on.
+    // #784: refuse new native group orders when third-party ticketing is on.
     const eventGate = await prisma.event.findUnique({
       where: { id: input.eventId },
       select: { externalTicketUrl: true },
@@ -290,7 +290,7 @@ export async function createGroupOrder(input: CreateGroupOrderInput) {
       const groupOrder = await tx.groupOrder.create({
         data: {
           requestKey: input.requestKey,
-          // Crypto-random URL secret; do not rely on cuid default.
+          // Crypto-random URL secret (#507); do not rely on cuid() default.
           accessToken: generateAccessToken(),
           eventId: input.eventId,
           ticketTypeId: input.ticketTypeId,
@@ -328,7 +328,7 @@ export async function createGroupOrder(input: CreateGroupOrderInput) {
             invoice: {
               create: {
                 number: invoiceNumber,
-                // Crypto-random URL secret; do not rely on cuid default.
+                // Crypto-random URL secret (#507); do not rely on cuid() default.
                 accessToken: generateAccessToken(),
                 amountCents,
                 dueAt: inventoryExpiresAt,
@@ -392,7 +392,7 @@ export async function createGroupOrder(input: CreateGroupOrderInput) {
         registrationIds: termsAcceptanceRows.map((row) => row.registrationId),
       };
     });
-    //  after the group inventory transaction commits. One contact
+    // #1313: after the group inventory transaction commits. One contact
     // per purchaser email; mixed attendee names in the same order are
     // not collisions.
     try {
@@ -470,7 +470,7 @@ export async function claimGroupSeat(
     /** Optional sponsor data-sharing opt-in (#200). Unchecked by default. */
     sponsorDataSharingConsent?: boolean;
     /**
-     * Optional community / Beehiiv community invite opt-in.
+     * Optional community / Beehiiv community invite opt-in (#579).
      * Unchecked by default — only true writes CommPreference email×community.
      */
     communityInviteConsent?: boolean;
@@ -482,7 +482,7 @@ export async function claimGroupSeat(
   );
   if (!rl.ok) return { error: rl.error };
 
-  //  additive bot classification, checked before any DB write.
+  // #951: additive bot classification, checked before any DB write.
   const bot = await assertNotBot();
   if (!bot.ok) return { error: bot.error };
 
@@ -508,7 +508,7 @@ export async function claimGroupSeat(
         throw new Error("SEAT:This group order is not ready for claims");
       if (seat.groupOrder.claimExpiresAt <= new Date())
         throw new Error("SEAT:This claim link has expired");
-      //  the claimant already holds a ticket on this email. The seat's
+      // #2001: the claimant already holds a ticket on this email. The seat's
       // own unclaimed placeholder is excluded by the guard.
       await assertNoActiveRegistration(seat.groupOrder.eventId, email, tx);
       const questions = await tx.registrationQuestion.findMany({
@@ -579,7 +579,7 @@ export async function claimGroupSeat(
       sponsorTierIds: tierScope,
     });
 
-    //  community invite opt-in after successful claim; never fails seat.
+    // #579: community invite opt-in after successful claim; never fails seat.
     await captureCommunityOptInAfterRegistration({
       attendeeEmail: email,
       communityInviteConsent: input.communityInviteConsent === true,
@@ -605,7 +605,7 @@ export async function claimGroupSeat(
     if (error instanceof Error && error.message.startsWith("SEAT:"))
       return { error: error.message.slice(5) };
     if (error instanceof AlreadyRegisteredError) {
-      //  a claim token doesn't prove the typed email is the caller's.
+      // #2001: a claim token doesn't prove the typed email is the caller's.
       // Plain message plus the recovery email; claiming a seat never needs
       // ownership of the existing registration, so no claim runs here.
       const actor = await getCurrentUserOrTestIdentity().catch(() => null);
@@ -630,7 +630,7 @@ export async function updateGroupSeat(
   );
   if (!rl.ok) return { error: rl.error };
 
-  //  additive bot classification, checked before any DB write — this
+  // #963: additive bot classification, checked before any DB write — this
   // action (revoke/restore/resend a group seat, incl. sending an invite
   // email on resend) had neither rate-limiting nor a bot check at all,
   // unlike its siblings createGroupOrder/claimGroupSeat in this same file.
