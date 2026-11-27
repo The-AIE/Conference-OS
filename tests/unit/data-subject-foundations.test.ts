@@ -8,11 +8,12 @@ import { afterEach, describe, expect, it, vi } from 'vitest';
 import {
   anonymizeEmail, claimSubjectLedger, erasureKeyBytes, freshErasedCapability,
   isAnonymizedEmail, isErasedCapability, legacyAnonymizeEmail, normalizeSubjectEmail,
-  subjectEmailLookupValues, subjectLedgerKey, volunteerErasedAlias,
+  subjectEmailLookupValues, subjectLedgerKey, volunteerErasedAlias, parseErasedAlias,
 } from '@/lib/data-subject-rights/alias';
 import { PHONE_COLUMNS, phoneMatchClauses, phoneDigits, phoneValueMatches, subjectPhoneDigits } from '@/lib/data-subject-rights/phone-lookup';
 import { redactString, rewriteReceiptEmails, valueMentionsSubject } from '@/lib/data-subject-rights/redact';
 import { createErasureRequest, DSAR_STALE_PROCESSING_MS } from '@/lib/data-subject-rights/requests';
+import { flagStaleProcessingDataSubjectRequests, type DsarWatchdogDb } from '@/inngest/data-subject-request-watchdog';
 import type { DataSubjectTransactionalDb } from '@/lib/data-subject-rights/subject';
 
 const EMAIL = 'ada@example.com';
@@ -43,11 +44,28 @@ describe('unwired data-subject foundations', () => {
     expect(subjectPhoneDigits('-----')).toBeNull();
   });
 
-  it.each(['', 'short', ' '.repeat(40)])('fails closed for an unusable key %j', (key) => {
+  it.each(['', 'short', ' '.repeat(40), 'ab'.repeat(16), 'a'.repeat(63), 'é'.repeat(15)])('fails closed for an unusable key %j', (key) => {
     vi.stubEnv('DATA_SUBJECT_ERASURE_KEY', key);
     expect(erasureKeyBytes).toThrow(/DATA_SUBJECT_ERASURE_KEY/);
     expect(() => anonymizeEmail(EMAIL)).toThrow(/DATA_SUBJECT_ERASURE_KEY/);
     expect(() => subjectLedgerKey(EMAIL)).toThrow(/DATA_SUBJECT_ERASURE_KEY/);
+  });
+
+  it.each([
+    ['ab'.repeat(32), Buffer.from('ab'.repeat(32), 'hex')],
+    ['ab'.repeat(40), Buffer.from('ab'.repeat(40), 'hex')],
+    ['k'.repeat(32), Buffer.from('k'.repeat(32), 'utf8')],
+    ['é'.repeat(16), Buffer.from('é'.repeat(16), 'utf8')],
+  ])('decodes a usable key to at least 32 bytes', (key, expected) => {
+    vi.stubEnv('DATA_SUBJECT_ERASURE_KEY', key);
+    expect(erasureKeyBytes()).toEqual(expected);
+    expect(erasureKeyBytes().length).toBeGreaterThanOrEqual(32);
+  });
+
+  it('distinguishes keyed, legacy, and profile-derived erased aliases', () => {
+    expect(parseErasedAlias(anonymizeEmail(EMAIL))).toEqual({ kind: 'keyed', hash: anonymizeEmail(EMAIL).slice(7, 39) });
+    expect(parseErasedAlias(legacyAnonymizeEmail(EMAIL))?.kind).toBe('legacy');
+    expect(parseErasedAlias(volunteerErasedAlias(EMAIL, 'profile-1'))?.kind).toBe('derived');
   });
 
   it('generates fresh capabilities instead of deriving them from a record id', () => {
@@ -59,6 +77,10 @@ describe('unwired data-subject foundations', () => {
 
   it.each([
     'ada@example.com', '<ADA@EXAMPLE.COM>', '**ada@example.com**.',
+    'other/ada@example.com', 'other&ada@example.com', 'other=ada@example.com', 'other?ada@example.com',
+    '?email=ada@example.com', '/ada@example.com', 'https://example.org/ada@example.com', 'mailto:ada@example.com',
+    '_ada@example.com_', '~ada@example.com~', '|ada@example.com|', '{ada@example.com}',
+    'contact **ada@example.com**', "'ada@example.com'", '`ada@example.com`',
     '(ada@example.com)...', '+1 (555) 123-4567', 'actor=user_ada', 'record: reg_ada',
   ])('matches a complete identifier in %s', (value) => {
     expect(valueMentionsSubject(value, [EMAIL], [PHONE], ['user_ada', 'reg_ada'])).toBe(true);
@@ -66,12 +88,29 @@ describe('unwired data-subject foundations', () => {
   });
 
   it.each([
-    'other/ada@example.com', 'other&ada@example.com', 'other=ada@example.com', 'other?ada@example.com',
-    'email=ada@example.com', '/ada@example.com', 'https://example.org/ada@example.com',
+    '?email=not-ada@example.com', '/ada@example.com.evil', '&x_ada@example.com',
     'not-ada@example.com', "not'ada@example.com", 'ada@example.com.evil',
+    '_ada@example.com', '~ada@example.com', '|ada@example.com',
+    'contact _ada@example.com', 'contact ~ada@example.com', 'contact |ada@example.com',
+    '_ada@example.com~', 'x_ada@example.com_',
     'ada@example.com-extra', '+155512345678', 'user_ada_extra', 'reg_ada_extra', 'Ada Lovelace',
   ])('preserves a different person or longer token in %s', (value) => {
     expect(valueMentionsSubject(value, [EMAIL], [PHONE], ['user_ada', 'reg_ada'])).toBe(false);
+    expect(redactString(value, bag)).toBe(value);
+  });
+
+  it.each([
+    ['Call 1-555-123-4567. 2 guests', 'Call [redacted]. 2 guests'],
+    ['1-555-123-4567 2 guests', '[redacted] 2 guests'],
+    ['Ref 7 1-555-123-4567', 'Ref 7 [redacted]'],
+    ['Ref 7. 1-555-123-4567. 2 guests', 'Ref 7. [redacted]. 2 guests'],
+  ])('matches a phone beside independent numbers: %s', (value, expected) => {
+    expect(valueMentionsSubject(value, [], [PHONE])).toBe(true);
+    expect(redactString(value, bag)).toBe(expected);
+  });
+
+  it.each(['915551234567', '1-555-123-45678', '91-555-123-4567'])('rejects digit substrings of a longer phone: %s', (value) => {
+    expect(valueMentionsSubject(value, [], [PHONE])).toBe(false);
     expect(redactString(value, bag)).toBe(value);
   });
 
@@ -160,6 +199,12 @@ function requestDb(rows: RequestRow[]) {
   const dataSubjectRequest = {
     findMany: vi.fn(async ({ where }: { where: { id?: { in: string[] } } }) =>
       rows.filter((row) => !where.id || where.id.in.includes(row.id)).map((row) => ({ ...row }))),
+    updateMany: vi.fn(async ({ where, data }: { where: { id: string }; data: object }) => {
+      const row = rows.find((row) => row.id === where.id);
+      if (!row) return { count: 0 };
+      Object.assign(row, data);
+      return { count: 1 };
+    }),
     update: vi.fn(async ({ where, data }: { where: { id: string }; data: object }) => {
       const row = rows.find((row) => row.id === where.id)!;
       Object.assign(row, data);
@@ -179,6 +224,17 @@ function requestDb(rows: RequestRow[]) {
 
 describe('unwired active erasure admission', () => {
   const input = { subjectEmail: EMAIL, requestedByClerkId: 'admin' };
+
+  it('releases a watchdog-failed claim so a retry can be admitted', async () => {
+    const key = subjectLedgerKey(EMAIL);
+    const old = new Date(Date.now() - DSAR_STALE_PROCESSING_MS - 1000);
+    const row = { id: 'old', subjectEmail: key, type: 'ERASURE', status: 'PROCESSING', activeErasureKey: key, requestedAt: old, updatedAt: old };
+    const state = requestDb([row]);
+    await flagStaleProcessingDataSubjectRequests(new Date(), { db: state.db as unknown as DsarWatchdogDb });
+    expect(row).toMatchObject({ status: 'FAILED', activeErasureKey: null });
+    await createErasureRequest(state.db, input);
+    expect(state.rows[1]).toMatchObject({ status: 'PROCESSING', activeErasureKey: key });
+  });
 
   it('stores a keyed processing claim and translates unique-claim conflicts', async () => {
     const { db, rows, dataSubjectRequest } = requestDb([]);

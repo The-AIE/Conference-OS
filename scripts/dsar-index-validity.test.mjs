@@ -4,9 +4,10 @@
  */
 import assert from 'node:assert/strict';
 import { test } from 'node:test';
+import { fileURLToPath } from 'node:url';
 import { dsarIndexNames, verifyDsarIndexes } from './dsar-index-validity.mjs';
 
-const migrationsDir = new URL('../prisma/migrations/', import.meta.url).pathname;
+const migrationsDir = fileURLToPath(new URL('../prisma/migrations/', import.meta.url));
 
 test('checks every committed DSAR index, including ordinary and expression indexes', () => {
   const names = dsarIndexNames(migrationsDir);
@@ -22,11 +23,11 @@ for (const invalid of [[], [{ name: 'CrmContact_email_lower_idx' }]]) {
     class Client {
       async connect() { calls.push('connect'); }
       async query(sql, params) {
-        assert.match(sql, /NOT i.indisvalid/);
+        assert.match(sql, /i.indisvalid AS valid/);
         assert.match(sql, /n.nspname = \$2/);
         assert.ok(params[0].includes('CrmContact_email_lower_idx'));
         assert.equal(params[1], 'tenant');
-        return { rows: invalid };
+        return { rows: params[0].map((name) => ({ name, valid: !invalid.some((row) => row.name === name) })) };
       }
       async end() { calls.push('end'); }
     }
@@ -52,3 +53,22 @@ test('catalog failures fail closed, redact credentials, and close the connection
   });
   assert.equal(ended, true);
 });
+
+for (const missingAll of [false, true]) {
+  test(`rejects ${missingAll ? 'all' : 'one'} missing expected DSAR indexes`, async () => {
+    const missing = 'CrmContact_email_lower_idx';
+    class Client {
+      async connect() {}
+      async query(sql, [names]) {
+        const present = missingAll ? [] : names.filter((name) => name !== missing);
+        // PostgreSQL returns no invalid rows even when an expected index is absent.
+        return { rows: sql.includes('NOT i.indisvalid') ? [] : present.map((name) => ({ name, valid: true })) };
+      }
+      async end() {}
+    }
+    await assert.rejects(
+      verifyDsarIndexes('postgresql://unit:unit@localhost/unit', migrationsDir, { Client }),
+      /Missing DSAR indexes: .*CrmContact_email_lower_idx/,
+    );
+  });
+}

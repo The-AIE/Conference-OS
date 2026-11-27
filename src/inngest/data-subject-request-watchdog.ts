@@ -78,7 +78,7 @@ export async function flagStaleProcessingDataSubjectRequests(
   const rows = await deps.db.dataSubjectRequest.findMany({
     where: {
       status: 'PROCESSING',
-      requestedAt: { lt: cutoff },
+      updatedAt: { lt: cutoff },
     },
     select: {
       id: true,
@@ -88,13 +88,13 @@ export async function flagStaleProcessingDataSubjectRequests(
       requestedAt: true,
       updatedAt: true,
     },
-    orderBy: { requestedAt: 'asc' },
+    orderBy: { updatedAt: 'asc' },
   });
 
   let flagged = 0;
   for (const row of rows) {
     const ageMinutes = Math.round(
-      (now.getTime() - row.requestedAt.getTime()) / 60_000
+      (now.getTime() - row.updatedAt.getTime()) / 60_000
     );
 
     // Round-2 review: the FAILED transition and its audit record must be
@@ -104,11 +104,13 @@ export async function flagStaleProcessingDataSubjectRequests(
     // record would never be created. Atomic: both persist or neither.
     const claimed = await deps.db.$transaction(async (tx) => {
       // Compare-and-swap: never overwrite a row that left PROCESSING (a
-      // concurrent admin re-trigger completing, or an overlapping run).
+      // concurrent admin re-trigger completing, or an overlapping run),
+      // or whose progress clock advanced after discovery.
       const cas = await tx.dataSubjectRequest.updateMany({
-        where: { id: row.id, status: 'PROCESSING' },
+        where: { id: row.id, status: 'PROCESSING', updatedAt: row.updatedAt },
         data: {
           status: 'FAILED',
+          activeErasureKey: null,
           completedAt: now,
           notes: `ERR_JOB_004: watchdog flagged stale PROCESSING after ${ageMinutes} minute(s). Admin may re-trigger; erasure is skip-if-redacted idempotent. Watchdog never marks COMPLETED.`,
         },

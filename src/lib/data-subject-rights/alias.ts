@@ -47,9 +47,13 @@ export function erasureKeyRejection(value: string | undefined): string | null {
     return `${DATA_SUBJECT_ERASURE_KEY_ENV} is not set; erasure cannot run`;
   }
   const key = value.trim();
-  if (/^[0-9a-fA-F]{64}$/.test(key)) return null;
-  if (Buffer.byteLength(key, 'utf8') < MIN_KEY_BYTES) {
-    return `${DATA_SUBJECT_ERASURE_KEY_ENV} is shorter than ${MIN_KEY_BYTES} bytes; erasure cannot run`;
+  const hex = /^[0-9a-fA-F]+$/.test(key);
+  const bytes = hex ? Math.floor(key.length / 2) : Buffer.byteLength(key, 'utf8');
+  if (bytes < MIN_KEY_BYTES) {
+    return `${DATA_SUBJECT_ERASURE_KEY_ENV} is shorter than ${MIN_KEY_BYTES} bytes (${hex ? 'decoded hex' : 'UTF-8'}); use at least 64 hex characters or 32 UTF-8 bytes; erasure cannot run`;
+  }
+  if (hex && key.length % 2 !== 0) {
+    return `${DATA_SUBJECT_ERASURE_KEY_ENV} must contain complete hex byte pairs; erasure cannot run`;
   }
   return null;
 }
@@ -63,7 +67,7 @@ export function erasureKeyBytes(): Buffer {
   const problem = erasureKeyRejection(raw);
   if (problem) throw new Error(problem);
   const key = (raw ?? '').trim();
-  if (/^[0-9a-fA-F]{64}$/.test(key)) return Buffer.from(key, 'hex');
+  if (/^[0-9a-fA-F]+$/.test(key)) return Buffer.from(key, 'hex');
   return Buffer.from(key, 'utf8');
 }
 
@@ -119,11 +123,11 @@ export function isAnonymizedEmail(email: string): boolean {
 
 export function parseErasedAlias(
   email: string,
-): { kind: 'legacy' | 'derived'; hash: string } | null {
+): { kind: 'legacy' | 'keyed' | 'derived'; hash: string } | null {
   const match = ERASED_ALIAS.exec(normalizeSubjectEmail(email));
   if (!match?.[1]) return null;
   if (match[2]) return { kind: 'derived', hash: match[1] };
-  return { kind: 'legacy', hash: match[1] };
+  return { kind: match[1].length === HMAC_LOCAL_HEX ? 'keyed' : 'legacy', hash: match[1] };
 }
 
 /** Subject prefix embedded in `anonymizeEmail` (keyed, 32 hex). */

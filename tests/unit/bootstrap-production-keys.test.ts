@@ -125,6 +125,12 @@ describe('bootstrap production key validation', () => {
     expectStatus(bytes, 'DATA_SUBJECT_ERASURE_KEY', '✓');
   });
 
+  it('rejects a 32-hex erasure key as only 16 decoded bytes', () => {
+    const shortHex = runDoctor([], { DATA_SUBJECT_ERASURE_KEY: 'ab'.repeat(16) });
+    expectStatus(shortHex, 'DATA_SUBJECT_ERASURE_KEY', '✗ INVALID');
+    expect(shortHex).toContain('decoded hex');
+  });
+
   it('counts an erasure-key placeholder as a hard failure', () => {
     const baseline = runDoctor([], {});
     const placeholder = runDoctorResult([], { DATA_SUBJECT_ERASURE_KEY: 'abcxxx' });

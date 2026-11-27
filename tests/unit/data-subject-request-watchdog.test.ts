@@ -138,15 +138,16 @@ describe('flagStaleProcessingDataSubjectRequests', () => {
       expect.objectContaining({
         where: {
           status: 'PROCESSING',
-          requestedAt: { lt: new Date(NOW.getTime() - DSAR_STALE_PROCESSING_MS) },
+          updatedAt: { lt: new Date(NOW.getTime() - DSAR_STALE_PROCESSING_MS) },
         },
       })
     );
     expect(updateMany).toHaveBeenCalledWith(
       expect.objectContaining({
-        where: { id: 'dsr_stale', status: 'PROCESSING' },
+        where: { id: 'dsr_stale', status: 'PROCESSING', updatedAt: stale.updatedAt },
         data: expect.objectContaining({
           status: 'FAILED',
+          activeErasureKey: null,
           completedAt: NOW,
         }),
       })
@@ -177,6 +178,18 @@ describe('flagStaleProcessingDataSubjectRequests', () => {
     expect(logged.code).toBe('ERR_JOB_004');
   });
 
+  it('keeps an old request active when its progress clock was recently refreshed', async () => {
+    const row = makeRow({ id: 'recent-progress', updatedAt: NOW });
+    const { db, findMany, updateMany } = makeDb([row]);
+    findMany.mockImplementation(async ({ where }) => {
+      const filter = where as { requestedAt?: { lt: Date }; updatedAt?: { lt: Date } };
+      const field = filter.updatedAt ? 'updatedAt' : 'requestedAt';
+      return row[field] < filter[field]!.lt ? [row] : [];
+    });
+    expect(await flagStaleProcessingDataSubjectRequests(NOW, { db })).toEqual({ scanned: 0, flagged: 0 });
+    expect(updateMany).not.toHaveBeenCalled();
+  });
+
   it('never writes COMPLETED and never touches COMPLETED or recent PROCESSING rows', async () => {
     const { db, findMany, updateMany, auditCreate } = makeDb([]);
 
@@ -187,7 +200,7 @@ describe('flagStaleProcessingDataSubjectRequests', () => {
       expect.objectContaining({
         where: {
           status: 'PROCESSING',
-          requestedAt: { lt: new Date(NOW.getTime() - DSAR_STALE_PROCESSING_MS) },
+          updatedAt: { lt: new Date(NOW.getTime() - DSAR_STALE_PROCESSING_MS) },
         },
       })
     );

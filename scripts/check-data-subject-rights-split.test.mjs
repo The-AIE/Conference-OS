@@ -234,11 +234,15 @@ test("no after files cannot match", () => {
 // merge-base. A missing blob still fails the test.
 const SPLIT_BASE_SHA = "9b00d21f8ccb1622334d1146b2f8059b45c7f120";
 
-test("the existing erasure and export declarations still match the base-sha file", () => {
+test("existing declarations match the base plus four terminal claim releases", () => {
   const repo = path.resolve(path.dirname(fileURLToPath(import.meta.url)), "..");
   const before = readBeforeFromGit(repo, undefined, SPLIT_BASE_SHA);
-  // Foundations are intentionally unwired. Keep the body-equivalence assertion
-  // for every existing module while allowing the separate new helper modules.
+  // #409 round 2 requires the existing terminal writers to release the new
+  // claim. Add only those four exact writes to the expected baseline; every
+  // other declaration and statement remains subject to body equivalence.
+  const terminalWrite = /(data: \{\n)(\s+)(status: '(?:COMPLETED|FAILED)',)/g;
+  assert.equal([...before.text.matchAll(terminalWrite)].length, 4);
+  const expected = before.text.replace(terminalWrite, '$1$2activeErasureKey: null,\n$2$3');
   const existing = new Set(["erase.ts", "export.ts", "index.ts", "subject.ts", "volunteers.ts"]);
   const after = readAfterDirectory(path.join(repo, "src/lib/data-subject-rights"))
     .filter((file) => existing.has(file.name))
@@ -250,7 +254,7 @@ test("the existing erasure and export declarations still match the base-sha file
       const helper = helpers[0];
       return { ...file, text: file.text.slice(0, helper.start) + file.text.slice(helper.end) };
     });
-  const result = compareDeclarations(before.text, after);
+  const result = compareDeclarations(expected, after);
   assert.equal(result.ok, true, formatReport(result, before.sha));
   assert.equal(result.declarationCount > 0, true);
 });

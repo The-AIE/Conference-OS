@@ -1306,6 +1306,7 @@ describe('exportDataSubject', () => {
     const request = db._state.requests[0];
     expect(request.type).toBe('EXPORT');
     expect(request.status).toBe('COMPLETED');
+    expect(request.activeErasureKey).toBeNull();
     expect(db._state.audits[0].action).toBe('data_subject.export');
   });
 });
@@ -1425,6 +1426,7 @@ describe('eraseDataSubject', () => {
     const request = db._state.requests[0];
     expect(request.type).toBe('ERASURE');
     expect(request.status).toBe('COMPLETED');
+    expect(request.activeErasureKey).toBeNull();
 
     const audit = db._state.audits[0];
     expect(audit.action).toBe('data_subject.erasure');
@@ -1578,6 +1580,7 @@ describe('eraseDataSubject', () => {
 
     const request = db._state.requests[0];
     expect(request.status).toBe('FAILED');
+    expect(request.activeErasureKey).toBeNull();
     expect(request.notes).toMatch(/mid-erasure boom/);
 
     const requestUpdate = db.dataSubjectRequest.update as unknown as ReturnType<

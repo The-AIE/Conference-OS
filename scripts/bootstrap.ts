@@ -171,7 +171,7 @@ const CHECKS: Check[] = [
     validate: v => v.length >= 32 ? null : 'use at least 32 chars' },
   { key: 'SECRETS_ENCRYPTION_KEY', level: 'required-prod', hint: 'openssl rand -base64 32 — encrypts integration secrets + sensitive fields at rest (#502/#95).' },
   { key: 'DATA_SUBJECT_ERASURE_KEY', level: 'feature', feature: 'Data-subject erasure aliases',
-    hint: 'openssl rand -hex 32. Keyed HMAC for erased mailboxes and the ledger reference (#409). Erasure and export throw when this is unset or shorter than 32 bytes.',
+    hint: 'openssl rand -hex 32. Keyed HMAC for erased mailboxes and the ledger reference (#409). Erasure and export require at least 32 decoded bytes: 64 hex characters (complete byte pairs), or 32 UTF-8 bytes for a non-hex key.',
     validate: (value) => {
       const problem = erasureKeyRejection(value);
       if (!problem || value.trim().length === 0) return null;

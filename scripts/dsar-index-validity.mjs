@@ -36,15 +36,21 @@ export async function verifyDsarIndexes(databaseUrl, migrationsDir, options = {}
   try {
     await client.connect();
     const { rows } = await client.query(`
-      SELECT c.relname AS name
+      SELECT c.relname AS name, i.indisvalid AS valid
       FROM pg_index i
       JOIN pg_class c ON c.oid = i.indexrelid
       JOIN pg_namespace n ON n.oid = c.relnamespace
-      WHERE c.relname = ANY($1::text[]) AND n.nspname = $2 AND NOT i.indisvalid
+      WHERE c.relname = ANY($1::text[]) AND n.nspname = $2
       ORDER BY c.relname
     `, [names, schema]);
-    if (rows.length) {
-      throw new Error(`Invalid DSAR indexes: ${rows.map((row) => row.name).join(', ')}. Repair the failed concurrent index builds before retrying migrations.`);
+    const present = new Set(rows.map((row) => row.name));
+    const missing = names.filter((name) => !present.has(name));
+    if (missing.length) {
+      throw new Error(`Missing DSAR indexes: ${missing.join(', ')}. Restore the missing indexes before retrying migrations.`);
+    }
+    const invalid = rows.filter((row) => !row.valid);
+    if (invalid.length) {
+      throw new Error(`Invalid DSAR indexes: ${invalid.map((row) => row.name).join(', ')}. Repair the failed concurrent index builds before retrying migrations.`);
     }
   } catch (error) {
     throw new Error(`DSAR index verification failed: ${redactDatabaseCredentials(error instanceof Error ? error.message : String(error), databaseUrl)}`);

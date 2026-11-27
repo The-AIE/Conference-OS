@@ -9,10 +9,8 @@ import {
 import { phoneDigits } from './phone-lookup';
 
 const REDACTED_TEXT = '[redacted]';
-// Treat path/query delimiters as local-part characters too: ambiguous text such
-// as email=ada@example.com or /ada@example.com must not rewrite another mailbox.
-// Structured email values and explicit wrappers remain supported.
-const ADDRESS_ATOM = /[A-Za-z0-9!#$%&'*+=?\^_`{|}~.\/-]/;
+// URL path/query delimiters also bound addresses in free text.
+const ADDRESS_ATOM = /[A-Za-z0-9!#$%'*+\^_`{|}~.-]/;
 const DOMAIN_ATOM = /[A-Za-z0-9.-]/;
 const EMAIL_WRAPPER = /['`{}*_~|]/;
 /** Glue that would make a digit run part of a longer token. */
@@ -74,7 +72,11 @@ function tokenRanges(value: string, needle: string, atom: RegExp, emailBoundary 
     if (emailBoundary) {
       // Quotes, braces, and Markdown wrap addresses, but may also occur inside a
       // different local part: not'ada@example.com must remain a different person.
-      while (beforeAt >= 0 && EMAIL_WRAPPER.test(value[beforeAt]!)) beforeAt -= 1;
+      let wrapperStart = beforeAt;
+      while (wrapperStart >= 0 && EMAIL_WRAPPER.test(value[wrapperStart]!)) wrapperStart -= 1;
+      const opening = value.slice(wrapperStart + 1, at);
+      const closing = [...opening].reverse().map((char) => char === '{' ? '}' : char === '}' ? '{' : char).join('');
+      if (opening && value.startsWith(closing, afterAt)) beforeAt = wrapperStart;
       // A run of final dots is punctuation only if no domain continuation follows.
       while (value[boundaryAfter] === '.') boundaryAfter += 1;
     }
@@ -91,54 +93,33 @@ function tokenRanges(value: string, needle: string, atom: RegExp, emailBoundary 
 
 type PhoneSpan = { start: number; end: number; digits: string };
 
-/** Maximal phone spans. A shorter digit run cannot match inside a longer number. */
-function phoneSpans(value: string): PhoneSpan[] {
+/** Try complete phone-sized spans; spaces and periods may separate unrelated numbers. */
+function phoneSpans(value: string, digitCount: number): PhoneSpan[] {
   const spans: PhoneSpan[] = [];
-  const length = value.length;
-  let index = 0;
-  while (index < length) {
-    if (value[index] !== '+' && !isDigit(value[index]!)) {
-      index += 1;
-      continue;
-    }
-    let cursor = index;
+  for (let start = 0; start < value.length; start += 1) {
+    if (value[start] !== '+' && !isDigit(value[start]!)) continue;
+    if (!isOutside(value[start - 1], PHONE_GLUE)) continue;
+    // A hyphen or parenthesis within a number is not a boundary for a suffix.
+    let before = start - 1;
+    while (before >= 0 && /[()-]/.test(value[before]!)) before -= 1;
+    if (before < start - 1 && before >= 0 && isDigit(value[before]!)) continue;
+    let cursor = start + (value[start] === '+' ? 1 : 0);
     let digits = '';
-    let end = index;
-    let seenDigit = false;
-    if (value[cursor] === '+') cursor += 1;
-    while (cursor < length) {
+    while (cursor < value.length && digits.length < digitCount) {
       const char = value[cursor]!;
-      if (isDigit(char)) {
-        digits += char;
-        seenDigit = true;
-        end = cursor + 1;
-        cursor += 1;
-        continue;
-      }
-      if (seenDigit && PHONE_SEPARATOR.test(char)) {
-        let ahead = cursor;
-        while (ahead < length && PHONE_SEPARATOR.test(value[ahead]!)) ahead += 1;
-        if (ahead < length && isDigit(value[ahead]!)) {
-          cursor = ahead;
-          continue;
-        }
-        break;
-      }
-      break;
+      if (isDigit(char)) digits += char;
+      else if (!digits.length || !PHONE_SEPARATOR.test(char)) break;
+      cursor += 1;
     }
-    if (!seenDigit) {
-      index += 1;
-      continue;
-    }
-    const before = index === 0 ? undefined : value[index - 1];
-    const after = end >= length ? undefined : value[end];
-    if (isOutside(before, PHONE_GLUE) && isOutside(after, PHONE_GLUE)) {
-      spans.push({ start: index, end, digits });
-    }
-    index = end;
+    if (digits.length !== digitCount || !isOutside(value[cursor], PHONE_GLUE)) continue;
+    let after = cursor;
+    while (after < value.length && /[()-]/.test(value[after]!)) after += 1;
+    if (after > cursor && after < value.length && isDigit(value[after]!)) continue;
+    spans.push({ start, end: cursor, digits });
   }
   return spans;
 }
+
 function emailRanges(value: string, email: string): Array<[number, number]> {
   return tokenRanges(value, normalizeSubjectEmail(email), ADDRESS_ATOM, true);
 }
@@ -152,10 +133,9 @@ function stringMentionsSubject(
   value: string, emails: readonly string[], phones: Iterable<string>, ids: readonly string[],
 ): boolean {
   if (emails.some((email) => emailRanges(value, email).length > 0)) return true;
-  const spans = phoneSpans(value);
   for (const phone of phones) {
     const digits = phoneDigits(phone);
-    if (digits.length > 0 && spans.some((span) => span.digits === digits)) return true;
+    if (digits.length > 0 && phoneSpans(value, digits.length).some((span) => span.digits === digits)) return true;
   }
   return ids.some((id) => id.length > 0 && tokenRanges(value, id, ID_ATOM).length > 0);
 }
@@ -203,11 +183,10 @@ function replaceSubjectTokens(
       ranges.push({ start, end, text: alias });
     }
   }
-  const spans = phoneSpans(value);
   for (const phone of phones) {
     const digits = phoneDigits(phone);
     if (digits.length === 0) continue;
-    for (const span of spans) {
+    for (const span of phoneSpans(value, digits.length)) {
       if (span.digits === digits) ranges.push({ start: span.start, end: span.end, text: REDACTED_TEXT });
     }
   }
