@@ -184,7 +184,7 @@ function makeScholarship(overrides: Record<string, unknown> = {}) {
  * Watchdog adapter over the same in-memory DataSubjectRequest rows the
  * erasure mock owns. Reuses flagStaleProcessingDataSubjectRequests (the
  * same entry the watchdog test file calls) rather than re-deriving the
- * PROCESSING / requestedAt predicate.
+ * PROCESSING / updatedAt predicate.
  */
 function watchdogDbFromRequests(
   requests: Array<Record<string, unknown>>
@@ -194,9 +194,9 @@ function watchdogDbFromRequests(
       findMany: async (args) => {
         const where = args.where as {
           status?: string;
-          requestedAt?: { lt?: Date };
+          updatedAt?: { lt?: Date };
         };
-        const cutoff = where.requestedAt?.lt;
+        const cutoff = where.updatedAt?.lt;
         return requests
           .filter((row) => {
             if (where.status !== undefined && row.status !== where.status) {
@@ -204,8 +204,8 @@ function watchdogDbFromRequests(
             }
             if (
               cutoff instanceof Date &&
-              row.requestedAt instanceof Date &&
-              !(row.requestedAt < cutoff)
+              row.updatedAt instanceof Date &&
+              !(row.updatedAt < cutoff)
             ) {
               return false;
             }
@@ -1306,6 +1306,7 @@ describe('exportDataSubject', () => {
     const request = db._state.requests[0];
     expect(request.type).toBe('EXPORT');
     expect(request.status).toBe('COMPLETED');
+    expect(request.activeErasureKey).toBeNull();
     expect(db._state.audits[0].action).toBe('data_subject.export');
   });
 });
@@ -1425,6 +1426,7 @@ describe('eraseDataSubject', () => {
     const request = db._state.requests[0];
     expect(request.type).toBe('ERASURE');
     expect(request.status).toBe('COMPLETED');
+    expect(request.activeErasureKey).toBeNull();
 
     const audit = db._state.audits[0];
     expect(audit.action).toBe('data_subject.erasure');
@@ -1578,6 +1580,7 @@ describe('eraseDataSubject', () => {
 
     const request = db._state.requests[0];
     expect(request.status).toBe('FAILED');
+    expect(request.activeErasureKey).toBeNull();
     expect(request.notes).toMatch(/mid-erasure boom/);
 
     const requestUpdate = db.dataSubjectRequest.update as unknown as ReturnType<
@@ -1615,6 +1618,28 @@ describe('eraseDataSubject', () => {
 
 describe('eraseDataSubject crash-resume (#1725)', () => {
   const WATCHDOG_NOW = new Date('2026-08-30T12:00:00.000Z');
+
+  it('watchdog does not select an old request with fresh progress', async () => {
+    const requests: Array<Record<string, unknown>> = [{
+      id: 'fresh_processing_request',
+      type: 'ERASURE',
+      status: 'PROCESSING',
+      subjectEmail: 'ada@example.com',
+      requestedAt: new Date(
+        WATCHDOG_NOW.getTime() - DSAR_STALE_PROCESSING_MS - 60_000
+      ),
+      updatedAt: WATCHDOG_NOW,
+    }];
+    const before = structuredClone(requests);
+
+    const result = await flagStaleProcessingDataSubjectRequests(
+      WATCHDOG_NOW,
+      { db: watchdogDbFromRequests(requests) }
+    );
+
+    expect(result).toEqual({ scanned: 0, flagged: 0 });
+    expect(requests).toEqual(before);
+  });
 
   it('mid-transaction crash rolls back fully, leaves PROCESSING for the watchdog, and resume erases exactly once', async () => {
     const db = createMockDb({
@@ -1698,10 +1723,10 @@ describe('eraseDataSubject crash-resume (#1725)', () => {
     expect(db._state.audits).toHaveLength(0);
 
     // Age past DSAR_STALE_PROCESSING_MS so the row matches the watchdog
-    // query (status PROCESSING, requestedAt < cutoff). Then call the
+    // query (status PROCESSING, updatedAt < cutoff). Then call the
     // same flagStaleProcessingDataSubjectRequests entry the watchdog
     // test file uses — do not re-implement the flip.
-    crashed.requestedAt = new Date(
+    crashed.updatedAt = new Date(
       WATCHDOG_NOW.getTime() - DSAR_STALE_PROCESSING_MS - 60_000
     );
     const watchdogResult = await flagStaleProcessingDataSubjectRequests(

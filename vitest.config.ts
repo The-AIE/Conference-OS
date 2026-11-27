@@ -51,6 +51,8 @@ export default defineConfig({
   test: {
     env: {
       TZ: 'UTC',
+      // Test harness only. Production erasure throws when this is unset.
+      DATA_SUBJECT_ERASURE_KEY: 'test-only-data-subject-erasure-key-0123456789', // gitleaks:allow
     },
     include: ['tests/unit/**/*.test.ts', 'tests/unit/**/*.test.mjs', 'tests/spec/**/*.spec.ts'],
     // Default stays node so action/lib suites do not pick up a DOM. Component

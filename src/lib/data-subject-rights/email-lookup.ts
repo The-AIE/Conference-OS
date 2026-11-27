@@ -1,0 +1,138 @@
+/**
+ * Copyright (c) 2026 Mark R. Hinkle
+ * SPDX-License-Identifier: AGPL-3.0-or-later
+ */
+
+import { Prisma } from '@prisma/client';
+
+/**
+ * Index-served email discovery. `lower(column) = ANY($1)` matches
+ * `CREATE INDEX ... (lower(column))`. Identifiers come from this allowlist.
+ * A client without `$queryRaw` returns null so unit mocks keep their findMany.
+ */
+export const EMAIL_COLUMNS = {
+  AffiliateOrganization: ['contactEmail'], AttendeeConsent: ['attendeeEmail'], BroadcastRecipient: ['email'], BugReport: ['reporterEmail'], CeProgramRole: ['email'], CfpReviewer: ['email'],
+  CfpSubmission: ['email'], CommPreference: ['email'], CrmContact: ['email'], DataSubjectRequest: ['subjectEmail'], EulaAcceptance: ['acceptedByEmail'], EventMember: ['email'],
+  GroupOrder: ['purchaserEmail'], GroupSeat: ['inviteEmail'], Invitee: ['email'], Lead: ['email'], MediaPartnerApplication: ['contactEmail'], MediaRegistration: ['email'],
+  NewsletterSubscriber: ['email'], OrgPartnerContact: ['email'], PartnerOnboardingInvite: ['email'], PushSubscription: ['email'], Registration: ['email'], ScholarshipApplication: ['email'],
+  SessionSignup: ['email'], SpeakerApplicant: ['emailNorm'], SpeakerComm: ['recipientEmail'], Sponsor: ['contactEmail'], SponsorCompTicket: ['claimedByEmail'], SupportCase: ['fromEmail'],
+  SupportCaseParticipant: ['email'], SupportChat: ['visitorEmail'], TicketOrder: ['purchaserEmail', 'billingEmail'], Vendor: ['contactEmail'], VirtualRegistration: ['email'],
+  VolunteerProfile: ['email', 'emailNormalized'], VolunteerSignup: ['email'],
+} as const;
+
+export type EmailLookupTable = keyof typeof EMAIL_COLUMNS;
+
+type RawClient = {
+  $queryRaw?: (query: Prisma.Sql) => Promise<unknown>;
+};
+
+function rawClient(db: object): RawClient {
+  return db as RawClient;
+}
+
+function columnSql(table: EmailLookupTable, column: string): Prisma.Sql {
+  const columns = EMAIL_COLUMNS[table] as readonly string[];
+  if (!columns.includes(column)) {
+    throw new Error(`unsupported email column ${table}.${column}`);
+  }
+  return Prisma.raw(`"${column}"`);
+}
+
+function tableSql(table: EmailLookupTable): Prisma.Sql {
+  if (!Object.hasOwn(EMAIL_COLUMNS, table)) {
+    throw new Error(`unsupported email table ${table}`);
+  }
+  return Prisma.raw(`"${table}"`);
+}
+
+function normalizedValues(emails: readonly string[]): string[] {
+  return [...new Set(emails.map((email) => email.trim().toLowerCase()).filter((email) => email.length > 0))];
+}
+
+/** `lower("column") = ANY($1::text[])` for an allowlisted table and column. */
+export function lowerEmailIdsSql(
+  table: EmailLookupTable, column: string, emails: readonly string[],
+): Prisma.Sql {
+  return Prisma.sql`SELECT "id" FROM ${tableSql(table)} WHERE lower(${columnSql(table, column)}) = ANY(${[...emails]}::text[])`;
+}
+
+/** Exclusive upper bound so `lower(col) >= prefix AND lower(col) < end` is a left-anchored range. */
+export function emailPrefixUpperBound(prefix: string): string {
+  const chars = [...prefix];
+  const last = chars.pop();
+  if (!last) throw new Error('empty email prefix');
+  const code = last.codePointAt(0);
+  if (code === undefined || code >= 0x10ffff) throw new Error('email prefix has no upper bound');
+  chars.push(String.fromCodePoint(code + 1));
+  return chars.join('');
+}
+
+export function lowerEmailPrefixIdsSql(
+  table: EmailLookupTable, column: string, prefix: string,
+): Prisma.Sql {
+  return Prisma.sql`SELECT "id" FROM ${tableSql(table)} WHERE lower(${columnSql(table, column)}) COLLATE "C" >= ${prefix} AND lower(${columnSql(table, column)}) COLLATE "C" < ${emailPrefixUpperBound(prefix)}`;
+}
+
+async function readIds(db: object, query: Prisma.Sql, label: string): Promise<string[]> {
+  const raw = rawClient(db).$queryRaw;
+  if (typeof raw !== 'function') return [];
+  const rows = await raw.call(db, query);
+  if (!Array.isArray(rows)) throw new Error(`${label} email lookup did not return a list`);
+  return rows.map((row) => {
+    if (!row || typeof row.id !== 'string' || row.id.length === 0) {
+      throw new Error(`${label} email lookup returned a row with no id`);
+    }
+    return row.id;
+  });
+}
+
+/**
+ * Ids whose stored email lowercases to one of `emails`. Null when the client
+ * has no `$queryRaw` (unit mocks). Empty input does not query.
+ */
+export async function findIdsByLowerEmail(
+  db: object, table: EmailLookupTable, column: string, emails: readonly string[],
+): Promise<string[] | null> {
+  if (typeof rawClient(db).$queryRaw !== 'function') return null;
+  const values = normalizedValues(emails);
+  if (values.length === 0) return [];
+  return readIds(db, lowerEmailIdsSql(table, column, values), `${table}.${column}`);
+}
+
+export async function findIdsByLowerPrefix(
+  db: object, table: EmailLookupTable, column: string, prefixes: readonly string[],
+): Promise<string[] | null> {
+  if (typeof rawClient(db).$queryRaw !== 'function') return null;
+  const ids = new Set<string>();
+  for (const prefix of prefixes) {
+    if (prefix.length === 0) continue;
+    for (const id of await readIds(
+      db,
+      lowerEmailPrefixIdsSql(table, column, prefix.toLowerCase()),
+      `${table}.${column}`,
+    )) {
+      ids.add(id);
+    }
+  }
+  return [...ids];
+}
+
+/** OR of raw id matches, or insensitive equals when the client cannot run raw SQL. */
+export async function emailMatchWhere(
+  db: object, table: EmailLookupTable, columns: readonly string[], emails: readonly string[], extra: readonly Record<string, unknown>[] = [],
+): Promise<Record<string, unknown> | null> {
+  const or: Record<string, unknown>[] = [...extra];
+  const first = await findIdsByLowerEmail(db, table, columns[0] ?? 'email', emails);
+  if (first === null) {
+    for (const column of columns) {
+      for (const email of emails) or.push({ [column]: { equals: email, mode: 'insensitive' } });
+    }
+  } else {
+    const ids = new Set(first);
+    for (const column of columns.slice(1)) {
+      for (const id of (await findIdsByLowerEmail(db, table, column, emails)) ?? []) ids.add(id);
+    }
+    if (ids.size > 0) or.push({ id: { in: [...ids] } });
+  }
+  return or.length === 0 ? null : { OR: or };
+}

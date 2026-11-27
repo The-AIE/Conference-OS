@@ -312,6 +312,7 @@ export async function exportDataSubject(
     await db.dataSubjectRequest.update({
       where: { id: request.id },
       data: {
+        activeErasureKey: null,
         status: 'COMPLETED',
         completedAt,
         notes: `Export completed: ${scopedRegs.length} registration(s), ${scholarshipApplications.length} scholarship app(s), ${virtualRegistrations.length} virtual reg(s), ${ticketOrders.length} order(s), ${cfpSubmissions.length} CFP submission(s), ${scopedVolunteerProfiles.length} volunteer profile(s), ${scopedVolunteerGrants.length} volunteer benefit grant(s), ${scopedVolunteerAcceptances.length} volunteer waiver acceptance(s).`,
@@ -362,6 +363,7 @@ export async function exportDataSubject(
     await db.dataSubjectRequest.update({
       where: { id: request.id },
       data: {
+        activeErasureKey: null,
         status: 'FAILED',
         notes: err instanceof Error ? err.message : 'Export failed',
         completedAt: new Date(),

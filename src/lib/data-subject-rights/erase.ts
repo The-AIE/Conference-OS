@@ -411,6 +411,7 @@ export async function eraseDataSubject(
         await tx.dataSubjectRequest.update({
           where: { id: request.id },
           data: {
+            activeErasureKey: null,
             status: 'COMPLETED',
             completedAt,
             notes: noopSuccess
@@ -480,6 +481,7 @@ export async function eraseDataSubject(
     await db.dataSubjectRequest.update({
       where: { id: request.id },
       data: {
+        activeErasureKey: null,
         status: 'FAILED',
         notes: err instanceof Error ? err.message : 'Erasure failed',
         completedAt: new Date(),
