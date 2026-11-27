@@ -299,8 +299,8 @@ export async function submitCfpProposal(
       }
     }
 
-    // Notify this event's organizers using a deterministic delivery claim. Provider failures must
-    // neither roll back nor obscure the committed CFP submission.
+    // Email the submitter a CFP-received confirmation using a deterministic delivery claim. Provider
+    // failures must neither roll back nor obscure the committed CFP submission.
     await notifyCfpReceived({
       submissionId: submission.id,
       eventId: event.id,

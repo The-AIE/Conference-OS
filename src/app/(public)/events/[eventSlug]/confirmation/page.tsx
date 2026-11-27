@@ -215,8 +215,8 @@ export default async function ConfirmationPage({
   }
 
   const ticketPrice = registration.ticketType.price;
-  // Use the shared discount rounding helper so the receipt matches the charge in whole cents. Derive
-  // savings from that total to keep subtotal minus discount equal to the amount charged.
+  // Use the shared discount helper to round the recalculated receipt total to cents. Derive savings
+  // from that total so subtotal minus discount equals the displayed total.
   const finalPrice = applyDiscountCents(ticketPrice, registration.discountCode);
   const discountAmount = ticketPrice - finalPrice;
   // Format the event date and refund deadline in the same event timezone so their displayed interval

@@ -102,8 +102,8 @@ export async function updateEventPageConfig(
 
 /**
  * Require a complete known section ordering under event-management authorization, materializing
- * defaults when no rows exist. Re-read visibility inside the transaction and check
- * expectedUpdatedAt so simultaneous editor tabs cannot overwrite newer changes.
+ * defaults when no rows exist. Preserve visibility from the earlier event read, and reject stale
+ * expectedUpdatedAt values in the atomic writer so concurrent edits cannot overwrite newer changes.
  */
 
 export async function reorderEventPageSections(

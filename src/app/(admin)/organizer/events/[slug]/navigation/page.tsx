@@ -22,9 +22,9 @@ interface EventNavigationPageProps {
 }
 
 /**
- * Seed empty header and footer editors from the same defaults the public renderers use. Persist the
- * full visible working set on first save so touching one item cannot replace the public navigation
- * with a partial override.
+ * Seed an empty header editor from the public navigation defaults and an empty footer editor from
+ * code-derived columns. Until footer rows are saved, the public footer keeps its built-in flat link
+ * list; the first save persists the full visible editor set.
  */
 export default async function EventNavigationPage({
   params,
