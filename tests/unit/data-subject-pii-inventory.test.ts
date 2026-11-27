@@ -179,7 +179,8 @@ function classify(schemaText: string, live = false): void {
     const expectedDelegate = spec.model[0]!.toLowerCase() + spec.model.slice(1);
     if (spec.delegate !== expectedDelegate) throw new Error(`${spec.model} has an invalid delegate ${spec.delegate}`);
     const selectors = [...(spec.email ?? []), ...(spec.phone ?? []), ...(spec.emailList ?? [])];
-    for (const [field, , kindField] of spec.id ?? []) {
+    for (const [field, , kindField, kindValue] of spec.id ?? []) {
+      if ((kindField !== undefined || kindValue !== undefined) && (!kindField?.trim() || !kindValue?.trim())) throw new Error(`${spec.model} kind selector requires a column and value`);
       selectors.push(field);
       if (kindField) selectors.push(kindField);
     }
@@ -466,12 +467,12 @@ describe('data-subject PII inventory', () => {
 const SELECTOR_EXEMPTIONS: Readonly<Record<string, string>> = {
   'Sponsor.clerkUserId': PII_EXEMPTIONS.Sponsor!,
 };
-it('every cleared owned identifier has a selector for that same column', () => {
+function missingOwnedSelectors(models: readonly (typeof COVERAGE_MODELS)[number][]): string[] {
   const missing: string[] = [];
-  for (const spec of COVERAGE_MODELS.filter((item) => item.ownership === 'owned')) {
+  for (const spec of models.filter((item) => item.ownership === 'owned')) {
     for (const [field, op] of Object.entries(spec.redact)) {
       const key = `${spec.model}.${field}`;
-      const phone = /phone$/i.test(field);
+      const phone = /phones?(?:numbers?)?$/i.test(field);
       const clerk = /clerk.*id$/i.test(field) || (spec.model === 'EventMember' && field === 'userId');
       const email = /email(?:norm|normalized|list)?$/i.test(field) || ['alias', 'aliasAny', 'aliasRow', 'emails'].includes(op);
       const selects = phone
@@ -481,8 +482,11 @@ it('every cleared owned identifier has a selector for that same column', () => {
       if (!selects && !SELECTOR_EXEMPTIONS[key]) missing.push(key);
     }
   }
+  return missing;
+}
+it('every cleared owned identifier has a selector for that same column', () => {
   for (const reason of Object.values(SELECTOR_EXEMPTIONS)) expect(KNOWN_LIMITS).toContain(reason);
-  expect(missing).toEqual([]);
+  expect(missingOwnedSelectors(COVERAGE_MODELS)).toEqual([]);
 });
 
 // There is one write-field contract, not a second hand-maintained pending list.
@@ -508,8 +512,8 @@ it('keeps primary field lists aligned with existing layer-1 payload helpers', as
 // Until layer 3 extracts the remaining payload builders, inspect the AST of the
 // inline write contract. Exact key equality rejects missing and extra fields.
 // Replace this backstop with runtime payload-key checks when those builders land.
-it('matches every inline primary write payload to the catalog field lists', () => {
-  const source = ts.createSourceFile('erase.ts', readFileSync(path.resolve('src/lib/data-subject-rights/erase.ts'), 'utf8'), ts.ScriptTarget.Latest, true);
+function assertPrimaryWritePayloads(text: string) {
+  const source = ts.createSourceFile('erase.ts', text, ts.ScriptTarget.Latest, true);
   const delegates = new Map(ERASE_MODELS.map((model, i) => [ERASE_DELEGATES[i], model]));
   const found = new Map<string, string[]>();
   const unwrap = (node: ts.Node): ts.Node => ts.isParenthesizedExpression(node) ? unwrap(node.expression) : node;
@@ -523,7 +527,13 @@ it('matches every inline primary write payload to the catalog field lists', () =
     const model = delegates.get(delegate as (typeof ERASE_DELEGATES)[number]);
     if (!model || !payload) throw new Error('unrecognized primary write contract');
     const value = unwrap(payload);
-    if (ts.isCallExpression(value) && ['Registration', 'VolunteerProfile'].includes(model)) return; // Tested through their real helpers above.
+    if (ts.isCallExpression(value) && ['Registration', 'VolunteerProfile'].includes(model)) {
+      const expected = model === 'Registration' ? 'registrationErasureUpdate' : 'volunteerProfileErasureUpdate';
+      if (!ts.isIdentifier(value.expression) || value.expression.text !== expected) throw new Error(`${model} must call ${expected}`);
+      if (found.has(model)) throw new Error(`${model} has multiple write payloads`);
+      found.set(model, [...PRIMARY_WRITE_FIELDS[model]]);
+      return;
+    }
     if (!ts.isObjectLiteralExpression(value)) throw new Error(`${model} payload is no longer an inline object; update the contract guard`);
     const keys = value.properties.map((prop) => {
       if (!ts.isPropertyAssignment(prop) || !ts.isIdentifier(prop.name)) throw new Error(`${model} has an unsupported payload property`);
@@ -554,7 +564,14 @@ it('matches every inline primary write payload to the catalog field lists', () =
     ts.forEachChild(node, visit);
   };
   visit(source);
-  expect([...found.keys()].sort()).toEqual(ERASE_MODELS.filter((model) => !['Registration', 'VolunteerProfile'].includes(model)).sort());
+  expect([...found.keys()].sort()).toEqual([...ERASE_MODELS].sort());
+}
+it('matches every primary write payload and helper to the catalog field lists', () => {
+  assertPrimaryWritePayloads(readFileSync(path.resolve('src/lib/data-subject-rights/erase.ts'), 'utf8'));
+});
+it.each(['registrationErasureUpdate', 'volunteerProfileErasureUpdate'])('rejects replacing the primary write helper %s', (helper) => {
+  const text = readFileSync(path.resolve('src/lib/data-subject-rights/erase.ts'), 'utf8');
+  expect(() => assertPrimaryWritePayloads(text.replaceAll(helper + '(', 'unrelatedHelper('))).toThrow(/must call/);
 });
 
 it('rejects misspelled selectors and delegates against the live schema', () => {
@@ -614,4 +631,10 @@ it('detects a Clerk id documented on a preceding ordinary comment', () => {
 
 it('rejects a new unclassified person reference on an exempt model', () => {
   expect(() => classify('model Post {\n id String @id\n newReviewedBy String\n}')).toThrow(/Post.newReviewedBy.*unclassified person reference/);
+});
+
+it('detects a cleared PhoneNumber without its same-column selector', () => {
+  const spec = { ...COVERAGE_MODELS.find(s => s.model === 'BroadcastRecipient')!, redact: { alternatePhoneNumber: 'null' as const } };
+  expect(missingOwnedSelectors([spec])).toEqual(['BroadcastRecipient.alternatePhoneNumber']);
+  expect(missingOwnedSelectors([{ ...spec, phone: ['alternatePhoneNumber'] }])).toEqual([]);
 });

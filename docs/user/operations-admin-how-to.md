@@ -184,12 +184,21 @@ supported privacy requests.
 5. Record completion evidence without putting exported personal data into an
    issue, chat, screenshot, or public log.
 
+Subject email intake accepts at most 254 UTF-8 bytes in total and 64 bytes
+before `@`. Receipt discovery recognizes email addresses next to Unicode prose.
+For a mailbox containing no ASCII letters or digits, discovery checks only
+privacy process receipts; this can take longer than the indexed token lookup.
+
 When supplying a phone for subject discovery, use a verified number with at
 least seven digits after normalization. Punctuation does not count toward the
 minimum; an invalid supplied phone rejects discovery instead of being silently
 ignored. Equivalent formats are stored once as canonical digits. International
 `+44…` and `0044…` forms match; local country codes and trunk prefixes are not
 inferred. A shared or recycled number can identify more than one person, so review the matched records before proceeding.
+
+Phone redaction checks complete digit sequences, including digits separated by
+spaces, periods, hyphens, or parentheses. Ambiguous adjacent numeric prose is
+left unchanged rather than partially redacting a longer number.
 
 The staged coverage catalog distinguishes a shared record from the subject's
 own columns. For a session linked to the subject's verified Clerk account,

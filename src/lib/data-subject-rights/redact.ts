@@ -10,8 +10,8 @@ import { phoneDigits } from './phone-lookup';
 
 const REDACTED_TEXT = '[redacted]';
 // URL path/query delimiters also bound addresses in free text.
-const ADDRESS_ATOM = /[\p{L}\p{N}!#$%'*+\^_`{|}~.-]/u;
-const DOMAIN_ATOM = /[\p{L}\p{N}.-]/u;
+const ADDRESS_ATOM = /[A-Za-z0-9!#$%'*+\^_`{|}~.-]/u;
+const DOMAIN_ATOM = /[A-Za-z0-9.-]/u;
 const EMAIL_WRAPPER = /['`{}*_~|]/;
 /** Glue that would make a digit run part of a longer token. */
 const PHONE_GLUE = /[A-Za-z0-9!#$%'*+\^_`{|}~]/;
@@ -100,36 +100,30 @@ function tokenRanges(value: string, needle: string, atom: RegExp, emailBoundary 
 
 type PhoneSpan = { start: number; end: number; digits: string };
 
-/** Try complete phone-sized spans; spaces and periods may separate unrelated numbers. */
-function phoneSpans(value: string, digitCount: number): PhoneSpan[] {
+/** Scan each complete digit run once, including all accepted separators. */
+function matchingPhoneSpans(value: string, subjectDigits: string): PhoneSpan[] {
   const spans: PhoneSpan[] = [];
   for (let start = 0; start < value.length; start += 1) {
     if (value[start] !== '+' && !isDigit(value[start]!)) continue;
-    if (!isOutside(value[start - 1], PHONE_GLUE)) continue;
-    // A hyphen or parenthesis within a number is not a boundary for a suffix.
-    let before = start - 1;
-    while (before >= 0 && /[()-]/.test(value[before]!)) before -= 1;
-    if (before < start - 1 && before >= 0 && isDigit(value[before]!)) continue;
+    const boundary = isOutside(value[start - 1], PHONE_GLUE);
     let cursor = start + (value[start] === '+' ? 1 : 0);
+    let end = cursor;
     let digits = '';
-    while (cursor < value.length && digits.length < digitCount) {
+    while (cursor < value.length) {
       const char = value[cursor]!;
-      if (isDigit(char)) digits += char;
-      else if (!digits.length || !PHONE_SEPARATOR.test(char)) break;
+      if (isDigit(char)) {
+        digits += char;
+        end = cursor + 1;
+      } else if (!digits.length || !PHONE_SEPARATOR.test(char)) break;
       cursor += 1;
     }
-    if (digits.length !== digitCount || !isOutside(value[cursor], PHONE_GLUE)) continue;
-    let after = cursor;
-    while (after < value.length && /[()-]/.test(value[after]!)) after += 1;
-    if (after > cursor && after < value.length && isDigit(value[after]!)) continue;
-    spans.push({ start, end: cursor, digits });
+    if (boundary && digits && isOutside(value[end], PHONE_GLUE) && phoneDigits(digits) === subjectDigits) {
+      spans.push({ start, end, digits });
+    }
+    // Never reconsider the suffix of a longer number as a separate phone.
+    start = Math.max(start, end - 1);
   }
   return spans;
-}
-
-function matchingPhoneSpans(value: string, digits: string): PhoneSpan[] {
-  return [digits, `00${digits}`].flatMap((form) =>
-    phoneSpans(value, form.length).filter((span) => span.digits === form));
 }
 
 function emailRanges(value: string, email: string): Array<[number, number]> {

@@ -6,7 +6,7 @@ import { Prisma } from '@prisma/client';
 
 /** Canonical international digits shared by lookup and token redaction. */
 export function phoneDigits(value: string): string {
-  return value.replace(/[^0-9]/g, '').replace(/^00/, '');
+  return value.replace(/[^0-9]/g, '').replace(/^(?:00)+/, '');
 }
 
 /** Require at least seven digits; punctuation must never satisfy the minimum. */

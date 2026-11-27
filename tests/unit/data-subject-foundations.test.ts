@@ -99,14 +99,14 @@ describe('unwired data-subject foundations', () => {
     expect(redactString(value, bag)).toBe(value);
   });
 
+  // All accepted phone separators can continue a longer number. Ambiguous
+  // adjacent numeric prose must not cause a partial redaction.
   it.each([
-    ['Call 1-555-123-4567. 2 guests', 'Call [redacted]. 2 guests'],
-    ['1-555-123-4567 2 guests', '[redacted] 2 guests'],
-    ['Ref 7 1-555-123-4567', 'Ref 7 [redacted]'],
-    ['Ref 7. 1-555-123-4567. 2 guests', 'Ref 7. [redacted]. 2 guests'],
-  ])('matches a phone beside independent numbers: %s', (value, expected) => {
-    expect(valueMentionsSubject(value, [], [PHONE])).toBe(true);
-    expect(redactString(value, bag)).toBe(expected);
+    'Call 1-555-123-4567. 2 guests', '1-555-123-4567 2 guests',
+    'Ref 7 1-555-123-4567', 'Ref 7. 1-555-123-4567. 2 guests',
+  ])('rejects ambiguous adjacent numeric prose: %s', (value) => {
+    expect(valueMentionsSubject(value, [], [PHONE])).toBe(false);
+    expect(redactString(value, bag)).toBe(value);
   });
 
   it.each(['915551234567', '1-555-123-45678', '91-555-123-4567'])('rejects digit substrings of a longer phone: %s', (value) => {
@@ -292,11 +292,35 @@ it.each([
   expect(redactString('Call +44 20 7946 0959.', subject)).toBe('Call +44 20 7946 0959.');
 });
 
-it('does not rewrite an ASCII mailbox embedded in a different Unicode mailbox', () => {
-  for (const other of ['éada@example.com', 'ada@example.comé', '𐐀ada@example.com', 'ada@example.com𐐀']) {
-    expect(rewriteReceiptEmails(other, EMAIL)).toBe(other);
-    expect(redactString(other, bag)).toBe(other);
-    expect(valueMentionsSubject(other, [EMAIL], [])).toBe(false);
+// Free-text boundaries deliberately permit adjacent non-ASCII prose. Whole-column
+// ownership still requires exact normalized equality.
+it.each(['请联系', '連絡先', '연락처', 'संपर्क', 'é', '𐐀'])('redacts email adjoining Unicode prose: %s', (prose) => {
+  const text = `${prose}${EMAIL}${prose}`;
+  expect(rewriteReceiptEmails(text, EMAIL)).toBe(`${prose}${subjectLedgerKey(EMAIL)}${prose}`);
+  expect(redactString(text, bag)).toBe(`${prose}${anonymizeEmail(EMAIL)}${prose}`);
+  expect(valueMentionsSubject(text, [EMAIL], [])).toBe(true);
+});
+it.each(['0000 1234 5678', '00000012345678', '00012345678'])('canonicalizes repeated international prefixes idempotently: %s', (input) => {
+  expect(phoneDigits(phoneDigits(input))).toBe(phoneDigits(input));
+});
+it.each(['.', '-', ' ', '(', ')'])('rejects phone prefix ending inside a longer number across %s', (separator) => {
+  const text = `00442079460958${separator}123`;
+  const subject = { ...bag, phones: new Set(['442079460958']) };
+  expect(valueMentionsSubject(text, [], subject.phones)).toBe(false);
+  expect(redactString(text, subject)).toBe(text);
+  expect(redactString('00442079460958. Done.', subject)).toBe('[redacted]. Done.');
+});
+it('enforces RFC byte limits in both DSAR intake validators', async () => {
+  const validators = [
+    (await import('@/lib/data-subject-rights/alias')).isValidSubjectEmail,
+    (await import('@/lib/data-subject-rights/subject')).isValidSubjectEmail,
+  ];
+  for (const valid of validators) {
+    expect(valid(`${'a'.repeat(64)}@example.com`)).toBe(true);
+    expect(valid(`${'a'.repeat(65)}@example.com`)).toBe(false);
+    expect(valid(`${'值'.repeat(22)}@example.com`)).toBe(false);
+    expect(valid(`a@${'b'.repeat(248)}.com`)).toBe(true);
+    expect(valid(`a@${'b'.repeat(249)}.com`)).toBe(false);
+    expect(valid('值@例.中国')).toBe(true);
   }
-  expect(rewriteReceiptEmails('请联系 值@例.中国。', '值@例.中国')).toBe(`请联系 ${subjectLedgerKey('值@例.中国')}。`);
 });

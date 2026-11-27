@@ -134,6 +134,12 @@ export const DATA_SUBJECT_PROCESS_ACTIONS = [
   'data_subject.erasure', 'data_subject.export', 'data_subject.watchdog_failed', 'data_subject.erasure_verified',
 ] as const;
 
+const RECEIPT_PREFIXES = ['', 'b', 'f', 'n', 'r', 't', ...Array.from({ length: 32 }, (_, code) => `u${code.toString(16).padStart(4, '0')}`)];
+// Fixed literals let generic plans prove the partial-index predicates.
+const RECEIPT_PREDICATES = Object.fromEntries(['action', 'name'].map(column => [column,
+  Prisma.raw(`"${column}" IN (${DATA_SUBJECT_PROCESS_ACTIONS.map(value => `'${value}'`).join(', ')})`),
+]));
+
 /** GIN candidate search across legacy receipt fields; exact token ownership is rechecked. */
 export async function findReceiptIds(
   db: object, table: 'AuditLog' | 'DomainEvent', email: string,
@@ -146,17 +152,23 @@ export async function findReceiptIds(
     : `"payload"::text || ' ' || coalesce("eventId", '')`;
   const action = table === 'AuditLog' ? 'action' : 'name';
   // Fixed literals let generic plans prove the partial-index predicate. Never interpolate input here.
-  const receiptPredicate = Prisma.raw(`"${action}" IN (${DATA_SUBJECT_PROCESS_ACTIONS.map((value) => `'${value}'`).join(', ')})`);
-  const expression = Prisma.raw(`regexp_split_to_array(lower(${fields}), '[^[:alnum:]]+')`);
+  const receiptPredicate = RECEIPT_PREDICATES[action]!;
+  // ASCII tokens are locale-independent and at most 254 bytes, below GIN's
+  // entry limit even for arbitrary historical receipt payloads.
+  const expression = Prisma.raw(`regexp_split_to_array(regexp_replace(lower(${fields}) COLLATE "C", '[a-z0-9]{255,}', ' ', 'g'), '[^a-z0-9]+')`);
+  // Unicode-only mailboxes have no ASCII token. Scan only process receipts and
+  // let the same exact ownership check decide; never silently return no rows.
+  if (!/[a-z0-9]/i.test(email)) {
+    return readIds(db, Prisma.sql`SELECT "id" FROM ${Prisma.raw(`"${table}"`)} WHERE ${receiptPredicate}`, table);
+  }
   // JSON serialization can join a preceding control escape to the first email
   // token ("\\nada" -> "nada"). Accept those prefixes as candidates too; the
   // remaining tokens and the final whole-email check still enforce ownership.
-  const prefixes = ['', 'b', 'f', 'n', 'r', 't', ...Array.from({ length: 32 }, (_, code) => `u${code.toString(16).padStart(4, '0')}`)];
   return readIds(db, Prisma.sql`
-    WITH needle AS (SELECT array_remove(regexp_split_to_array(lower(${email}), '[^[:alnum:]]+'), '') AS tokens)
+    WITH needle AS (SELECT array_remove(regexp_split_to_array(lower(${email}), '[^a-z0-9]+'), '') AS tokens)
     SELECT "id" FROM ${Prisma.raw(`"${table}"`)}, needle
     WHERE ${receiptPredicate}
       AND ${expression} @> tokens[2:]
-      AND ${expression} && ARRAY(SELECT prefix || tokens[1] FROM unnest(${prefixes}::text[]) AS prefix)
+      AND ${expression} && ARRAY(SELECT prefix || tokens[1] FROM unnest(${RECEIPT_PREFIXES}::text[]) AS prefix)
   `, table);
 }

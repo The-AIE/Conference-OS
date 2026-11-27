@@ -8,18 +8,18 @@
  * Refuses other targets; creates and removes only synthetic fix4-* receipts.
  */
 import assert from 'node:assert/strict';
+import { createHash } from 'node:crypto';
 import { PrismaClient } from '../../src/generated/prisma/client';
 import { PrismaPg } from '@prisma/adapter-pg';
 import pg from 'pg';
 import { harvestSubjectCoverage, subjectCoverageContext } from '../../src/lib/data-subject-rights/coverage';
 import { COVERAGE_MODELS } from '../../src/lib/data-subject-rights/coverage-models';
-import { findReceiptIds } from '../../src/lib/data-subject-rights/email-lookup';
+import { EMAIL_COLUMNS, findReceiptIds } from '../../src/lib/data-subject-rights/email-lookup';
 import { findIdsByPhone, PHONE_COLUMNS } from '../../src/lib/data-subject-rights/phone-lookup';
 import { verifyDsarIndexes } from '../../scripts/dsar-index-validity.mjs';
+import { proofTarget, runProof } from './data-subject-proof-helpers';
 const url = process.env.DATABASE_URL ?? '';
-const target = new URL(url);
-assert.equal(target.hostname, '127.0.0.1', 'Use disposable loopback PostgreSQL');
-assert.equal(target.pathname, '/dsar_coverage_proof', 'Use the dedicated proof database');
+proofTarget(url);
 process.env.DATA_SUBJECT_ERASURE_KEY = 'a'.repeat(64);
 const db = new PrismaClient({ adapter: new PrismaPg({ connectionString: url, max: 1, connectionTimeoutMillis: 5000 }) });
 const sql = new pg.Client({ connectionString: url });
@@ -27,6 +27,29 @@ const email = 'synthetic-ada@example.invalid';
 async function main() {
   await sql.connect();
   await verifyDsarIndexes(url, 'prisma/migrations');
+  // Validate the live catalog after the entire migration history, not historical
+  // CREATE statements which might be undone by a subsequent DROP INDEX.
+  const indexes = await sql.query<{ table: string; expressions: string[] }>(`
+    SELECT t.relname AS table, ARRAY(SELECT pg_get_indexdef(i.indexrelid, n, true)
+      FROM generate_series(1, i.indnkeyatts) n) AS expressions
+    FROM pg_index i JOIN pg_class t ON t.oid = i.indrelid
+    JOIN pg_namespace ns ON ns.oid = t.relnamespace
+    WHERE ns.nspname = 'public' AND i.indisvalid AND i.indpred IS NULL`);
+  const leading = (table: string, expression: string) => indexes.rows.some(row =>
+    row.table === table && row.expressions[0]?.replace(/::text/g, '') === expression);
+  for (const spec of COVERAGE_MODELS.filter(s => s.ownership === 'owned')) {
+    for (const field of [...(spec.id ?? []).map(([field]) => field), ...(spec.actor ? ['actorId'] : [])]) {
+      assert.ok(leading(spec.model, /[A-Z]/.test(field) ? `"${field}"` : field), `${spec.model}.${field} needs a live leading index`);
+    }
+  }
+  for (const [table, columns] of Object.entries(EMAIL_COLUMNS)) for (const column of columns) {
+    const field = /[A-Z]/.test(column) ? `"${column}"` : column;
+    assert.ok(leading(table, `lower(${field})`), `${table}.${column} needs a live email index`);
+  }
+  for (const [table, columns] of Object.entries(PHONE_COLUMNS)) for (const column of columns) {
+    const field = /[A-Z]/.test(column) ? `"${column}"` : column;
+    assert.ok(leading(table, `regexp_replace(${field}, '[^0-9]', '', 'g')`), `${table}.${column} needs a live phone index`);
+  }
   await sql.query('SET enable_seqscan = off');
   await sql.query('SET plan_cache_mode = force_generic_plan');
   for (const table of ['AuditLog', 'DomainEvent'] as const) {
@@ -45,20 +68,25 @@ async function main() {
       return [];
     } }, table as keyof typeof PHONE_COLUMNS, columns[0], ['0044 20 7946 0958']);
   }
-  const cases = [email, `Contact ${email}.`, `\n${email}`, `\t${email}`, `\u0001${email}`, `\n\t${email}`, { [email]: 'identity in key' }];
+  const cases = [email, `Contact ${email}.`, `\n${email}`, `\t${email}`, `\u0001${email}`, `\n\t${email}`, `请联系${email}获取`, `連絡先${email}です`, { [email]: 'identity in key' }];
   for (let i = 0; i < cases.length; i++) {
     await db.auditLog.create({ data: { id: `fix4-audit-${i}`, actorType: 'SYSTEM', actorId: 'staff', action: 'data_subject.export', entityType: 'DataSubjectRequest', entityId: 'synthetic', diff: { nested: [cases[i]!] } } });
     await db.domainEvent.create({ data: { id: `fix4-domain-${i}`, actorType: 'SYSTEM', actorId: 'staff', name: 'data_subject.export', payload: { nested: [cases[i]!] } } });
   }
-  for (const [id, value] of [['neighbor', 'grace@example.invalid'], ['token-collision', 'synthetic ada example invalid'], ['unicode-prefix', `é${email}`], ['unicode-suffix', `${email}𐐀`]] as const) {
+  for (const [id, value] of [['neighbor', 'grace@example.invalid'], ['token-collision', 'synthetic ada example invalid']] as const) {
     await db.auditLog.create({ data: { id: `fix4-${id}`, actorType: 'SYSTEM', actorId: 'staff', action: 'data_subject.export', entityType: 'DataSubjectRequest', entityId: 'synthetic', diff: { email: value } } });
   }
-  // Ordinary writes must bypass receipt tokenization, including tokens above GIN's item limit.
-  const longToken = 'a'.repeat(10000);
+  // Receipt and ordinary writes must tolerate tokens above GIN's entry limit.
+  // Distinct hashes resist index compression; repeated 'a' can hide the GIN limit.
+  const longToken = Array.from({ length: 157 }, (_, n) => createHash('sha256').update(String(n)).digest('hex')).join('').slice(0, 10000);
   await db.auditLog.create({ data: { id: 'fix4-long-audit', actorType: 'SYSTEM', actorId: 'staff', action: 'ordinary.update', entityType: 'Synthetic', entityId: 'synthetic', diff: { longToken } } });
   await db.domainEvent.create({ data: { id: 'fix4-long-domain', actorType: 'SYSTEM', actorId: 'staff', name: 'ordinary.update', payload: { longToken } } });
   assert.deepEqual((await db.auditLog.findUniqueOrThrow({ where: { id: 'fix4-long-audit' } })).diff, { longToken });
   assert.deepEqual((await db.domainEvent.findUniqueOrThrow({ where: { id: 'fix4-long-domain' } })).payload, { longToken });
+  await db.auditLog.create({ data: { id: 'fix4-long-receipt-audit', actorType: 'SYSTEM', actorId: 'staff', action: 'data_subject.export', entityType: 'Synthetic', entityId: 'synthetic', ip: longToken, diff: { longToken } } });
+  await db.domainEvent.create({ data: { id: 'fix4-long-receipt-domain', actorType: 'SYSTEM', actorId: 'staff', name: 'data_subject.export', payload: { longToken } } });
+  assert.deepEqual((await db.auditLog.findUniqueOrThrow({ where: { id: 'fix4-long-receipt-audit' } })).diff, { longToken });
+  assert.deepEqual((await db.domainEvent.findUniqueOrThrow({ where: { id: 'fix4-long-receipt-domain' } })).payload, { longToken });
   const before = await db.auditLog.findMany({ orderBy: { id: 'asc' } });
   const models = COVERAGE_MODELS.filter(s => ['AuditLog', 'DomainEvent'].includes(s.model));
   const harvest = await harvestSubjectCoverage(db, subjectCoverageContext({ subjectEmail: email }), { models });
@@ -66,13 +94,13 @@ async function main() {
   assert.equal(harvest.idsByDelegate.domainEvent.length, cases.length, JSON.stringify(harvest));
   assert.deepEqual(await db.auditLog.findMany({ orderBy: { id: 'asc' } }), before);
   const unicodeEmail = '值@例.中国';
-  await db.domainEvent.create({ data: { id: 'fix4-unicode', actorType: 'SYSTEM', actorId: 'staff', name: 'data_subject.export', payload: { note: `请联系 ${unicodeEmail}。` } } });
+  await db.domainEvent.create({ data: { id: 'fix4-unicode', actorType: 'SYSTEM', actorId: 'staff', name: 'data_subject.export', payload: { note: `请联系${unicodeEmail}。` } } });
   const unicodeHarvest = await harvestSubjectCoverage(db, subjectCoverageContext({ subjectEmail: unicodeEmail }), { models });
   assert.deepEqual(unicodeHarvest.idsByDelegate.domainEvent, ['fix4-unicode']);
-  console.log('PASS: 11 index plans (receipt generic plans use partial GIN); ordinary 10KB token writes; nested/key/control-character and Unicode receipts; neighbor and token-collision exclusion; stored rows unchanged.');
+  console.log('PASS: 11 index plans (receipt generic plans use partial GIN); receipt and ordinary 10KB token writes; all selector indexes survive replay; nested/key/control-character and Unicode receipts; neighbor and token-collision exclusion; stored rows unchanged.');
 }
-main().finally(async () => {
-  await db.auditLog.deleteMany({ where: { id: { startsWith: 'fix4-' } } });
-  await db.domainEvent.deleteMany({ where: { id: { startsWith: 'fix4-' } } });
-  await db.$disconnect(); await sql.end();
-}).catch(e => { console.error(e); process.exitCode = 1; });
+runProof(main, [
+  () => db.auditLog.deleteMany({ where: { id: { startsWith: 'fix4-' } } }),
+  () => db.domainEvent.deleteMany({ where: { id: { startsWith: 'fix4-' } } }),
+], [() => db.$disconnect(), () => sql.end()])
+  .catch(e => { console.error(e); process.exitCode = 1; });

@@ -407,9 +407,10 @@ describe.each(ADDED_SELECTORS)('owned selector %s.%s (%s)', (delegate, field, ki
   }
   it('discovers only the matching subject without changing either row', async () => {
     const { db, tables, own, other } = seed();
+    const before = structuredClone([own, other]);
     const harvest = await harvestSubjectCoverage(db, CTX);
     expect(harvest.idsByDelegate[delegate]).toEqual(['own']);
-    expect(tables.get(delegate)).toEqual([own, other]);
+    expect(tables.get(delegate)).toEqual(before);
   });
 });
 
@@ -419,9 +420,10 @@ describe('read-only subject discovery', () => {
       const own = fill(spec, 'ada');
       const other = fill(spec, 'grace');
       const { db, tables, calls } = dbFor({ ...parents(spec), [spec.delegate]: [own, other] });
+      const before = structuredClone([own, other]);
       const harvest = await harvestSubjectCoverage(db, CTX);
       expect(harvest.idsByDelegate[spec.delegate], spec.model).toEqual([own.id]);
-      expect(tables.get(spec.delegate), spec.model).toEqual([own, other]);
+      expect(tables.get(spec.delegate), spec.model).toEqual(before);
       for (const config of COVERAGE_MODELS.filter((item) => item.ownership === 'config')) {
         expect(calls.has(config.delegate), config.model).toBe(false);
       }
@@ -673,7 +675,7 @@ it('completes discovery with a one-connection pool, including nested lookups', a
   expect(completed).toBeGreaterThanOrEqual(10);
 });
 it('limits configured discovery concurrency across models', async () => {
-  const models = COVERAGE_MODELS.filter((spec) => spec.ownership !== 'config' && (spec.email?.length ?? 0) > 0 && spec.delegate !== 'crmContact').slice(0, 8);
+  const models = COVERAGE_MODELS.filter((spec) => spec.ownership !== 'config' && (spec.email?.length ?? 0) > 0 && spec.delegate !== 'crmContact' && !spec.phone?.length).slice(0, 8);
   const started: string[] = [];
   let release!: () => void;
   const gate = new Promise<void>((resolve) => { release = resolve; });
@@ -750,4 +752,70 @@ it('does not derive another alias merely to validate the erasure key', async () 
     expect(harvest.emails).toEqual([email]);
     expect(derive).not.toHaveBeenCalled();
   } finally { derive.mockRestore(); }
+});
+
+it('fails closed when phone discovery cannot compare formatted stored values', async () => {
+  const spec = COVERAGE_MODELS.find(s => s.model === 'BroadcastRecipient')!;
+  const findMany = vi.fn(async () => []);
+  await expect(harvestSubjectCoverage({ broadcastRecipient: { findMany } }, CTX, { models: [spec] }))
+    .rejects.toThrow(/phone discovery requires indexed SQL/i);
+  expect(findMany).not.toHaveBeenCalled();
+});
+it('stops workers pulling more models after a discovery failure and drains active work', async () => {
+  const models = COVERAGE_MODELS.filter(s => ['Invitee', 'EventMember', 'Lead'].includes(s.model));
+  let release!: () => void;
+  const blocked = new Promise<void>(resolve => { release = resolve; });
+  const started: string[] = [];
+  const failure = new Error('first failure');
+  const db = Object.fromEntries(models.map((s, index) => [s.delegate, { findMany: async () => {
+    started.push(s.model);
+    if (index === 0) throw failure;
+    await blocked;
+    return [];
+  } }]));
+  let finished = false;
+  const result = harvestSubjectCoverage(db, CTX, { models, concurrency: 2 }).catch(e => { finished = true; return e; });
+  await new Promise(resolve => setTimeout(resolve, 20));
+  expect(finished).toBe(false);
+  release();
+  expect(await result).toBe(failure);
+  expect(started).toEqual(models.slice(0, 2).map(s => s.model));
+});
+it('rejects incomplete kind-qualified selectors before discovery', async () => {
+  const original = COVERAGE_MODELS.find(s => s.model === 'EventMember')!;
+  for (const tuple of [['id', 'clerk', 'kind'], ['id', 'clerk', undefined, 'PERSON'], ['id', 'clerk', 'kind', '']] as const) {
+    await expect(harvestSubjectCoverage({ eventMember: { findMany: async () => [] } }, CTX,
+      { models: [{ ...original, id: [tuple] }] })).rejects.toThrow(/kind.*value/i);
+  }
+});
+it('keeps multi-prefix lookup within one connection and deduplicates results', async () => {
+  const { findIdsByLowerPrefix } = await import('../../src/lib/data-subject-rights/email-lookup');
+  let active = 0;
+  const seen: unknown[] = [];
+  const ids = await findIdsByLowerPrefix({ $queryRaw: async (query: { values: unknown[] }) => {
+    expect(++active).toBe(1);
+    seen.push(query.values[0]);
+    await new Promise(resolve => setTimeout(resolve, 1));
+    active--;
+    return [{ id: 'shared' }, { id: String(query.values[0]) }];
+  } }, 'VolunteerProfile', 'email', ['ERASED+FIRST.', '', 'ERASED+SECOND.']);
+  expect(seen).toEqual(['erased+first.', 'erased+second.']);
+  expect(ids).toEqual(['shared', 'erased+first.', 'erased+second.']);
+});
+
+it('keeps both receipt migration action lists equal to the runtime action catalog', async () => {
+  const { DATA_SUBJECT_PROCESS_ACTIONS } = await import('../../src/lib/data-subject-rights/email-lookup');
+  const root = resolve('prisma/migrations');
+  const names = readdirSync(root).filter(name => name.includes('_dsar_receipt_tokens_'));
+  expect(names).toHaveLength(2);
+  for (const name of names) {
+    const sql = readFileSync(resolve(root, name, 'migration.sql'), 'utf8');
+    const predicate = /WHERE "(?:action|name)" IN \(([^)]+)\)/.exec(sql)![1]!;
+    expect([...predicate.matchAll(/'([^']+)'/g)].map(match => match[1])).toEqual([...DATA_SUBJECT_PROCESS_ACTIONS]);
+  }
+});
+it('accepts the canonical context produced from repeated international prefixes', async () => {
+  const ctx = subjectCoverageContext({ subjectEmail: ADA, phones: ['0000 1234 5678', '+12345678'] });
+  expect(ctx.phones).toEqual(['12345678']);
+  expect((await harvestSubjectCoverage({}, ctx, { models: [] })).phones).toEqual(['12345678']);
 });

@@ -127,6 +127,11 @@ function requireDelegate(db: object, name: string): Delegate {
 
 function preflight(db: object, models: readonly CoverageModel[]) {
   for (const spec of models) {
+    for (const [, , kindField, kindValue] of spec.id ?? []) {
+      if ((kindField !== undefined || kindValue !== undefined) && (!kindField?.trim() || !kindValue?.trim())) {
+        throw new Error(`${spec.model} kind selector requires both a kind column and value`);
+      }
+    }
     const fields = (spec.id ?? []).filter(([, anchor]) => RECORD_ANCHORS.has(anchor)).map(([field]) => field);
     if (fields.some((field) => !spec.ownedVia?.includes(field)) ||
         spec.ownedVia?.some((field) => !fields.includes(field))) {
@@ -272,11 +277,8 @@ function whereFor(
   } else if (emailIds.length > 0) {
     or.push({ id: { in: emailIds } });
   }
-  if (phoneIds === null) {
-    for (const field of spec.phone ?? []) {
-      for (const phone of bag.phones) or.push({ [field]: { equals: phone } });
-    }
-  } else if (phoneIds.length > 0) or.push({ id: { in: phoneIds } });
+  if (phoneIds === null) throw new Error(`${spec.model} phone discovery requires indexed SQL lookup`);
+  if (phoneIds.length > 0) or.push({ id: { in: phoneIds } });
   for (const field of spec.emailList ?? []) {
     for (const email of bag.emails) or.push({ [field]: { has: email } });
   }
@@ -344,15 +346,26 @@ async function discover(
 ): Promise<void> {
   await seedContact(db, ready, bag, seen);
   const queue = ready.values();
+  let aborted = false;
+  let failure: unknown;
   await Promise.all(Array.from({ length: Math.min(concurrency, ready.length) }, async () => {
-    for (const { spec, del } of queue) {
+    while (!aborted) {
+      const next = queue.next();
+      if (next.done) break;
+      const { spec, del } = next.value;
       if (spec.delegate === 'crmContact' && seen.has(spec.delegate)) continue;
-      const rows = await load(db, del, spec, bag);
-      const ids = seen.get(spec.delegate) ?? new Set<string>();
-      if (!seen.has(spec.delegate)) seen.set(spec.delegate, ids);
-      for (const row of rows) ids.add(row.id);
+      try {
+        const rows = await load(db, del, spec, bag);
+        const ids = seen.get(spec.delegate) ?? new Set<string>();
+        if (!seen.has(spec.delegate)) seen.set(spec.delegate, ids);
+        for (const row of rows) ids.add(row.id);
+      } catch (error) {
+        if (!aborted) failure = error;
+        aborted = true;
+      }
     }
   }));
+  if (aborted) throw failure;
 }
 function snapshotHarvest(bag: Bag, seen: Map<string, Set<string>>): CoverageHarvest {
   const anchors = {} as Record<AnchorName, string[]>;
