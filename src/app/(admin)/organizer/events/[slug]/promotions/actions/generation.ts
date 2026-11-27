@@ -203,7 +203,7 @@ export async function generatePromotionAssets(input: {
 }
 
 /**
- * Run a prebuilt promotion playbook (#437). Produces a skill asset pack
+ * Run a prebuilt promotion playbook. Produces a skill asset pack
  * (copy + creative + targeting + schedule) and persists the nested
  * ad-asset package for channel adapters.
  */
@@ -487,4 +487,4 @@ export async function exportPromotionAssetSet(input: {
   };
 }
 
-// ─── #440 LinkedIn Ads channel ───────────────────────────────────────────
+// ───  LinkedIn Ads channel ───────────────────────────────────────────

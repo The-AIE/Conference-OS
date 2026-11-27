@@ -20,7 +20,7 @@ interface ConfirmDialogProps {
   cancelLabel?: string;
   /**
    * Optional second affirmative action for two-choice decisions (e.g. keep
-   * schedule vs clear schedule on event date change — #1193). When set with
+   * schedule vs clear schedule on event date change — ). When set with
    * onSecondary, renders between Cancel and the primary Confirm button.
    */
   secondaryLabel?: string;

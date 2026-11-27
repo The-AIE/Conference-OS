@@ -100,7 +100,7 @@ export async function getAnalyticsData(eventId: string): Promise<AnalyticsData> 
   await requireEventPermission('event:manage', { eventId });
 
   try {
-    // #450: aggregate on the server — never load the full registration table.
+    //  aggregate on the server — never load the full registration table.
     const [
       byStatus,
       byTicketType,

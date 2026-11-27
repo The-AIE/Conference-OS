@@ -30,7 +30,7 @@ export type FeaturedSession = {
   virtualSession: { id: string } | null;
 };
 
-/** #917 keynotes section card (isFeatured sessions). */
+/**  keynotes section card (isFeatured sessions). */
 
 export type KeynoteCard = {
   id: string;
@@ -83,12 +83,12 @@ export type EventLandingSectionsProps = {
   venue: LandingVenue;
   capacityAvailability: CapacityAvailabilityMessage | null;
   /**
-   * #745: past endDate / COMPLETED / CANCELLED — hide hero share and keep
+   *  past endDate / COMPLETED / CANCELLED — hide hero share and keep
    * capacity label consistent with ticket CTAs (`isEventRegistrationClosed`).
    */
   registrationClosed?: boolean;
   /**
-   * The event has a public calendar export (/calendar.ics; not DRAFT). Gates
+   * The event has a public calendar export (calendar.ics; not DRAFT). Gates
    * the hero "Add to calendar" link. Omitted/false → link hidden.
    */
   calendarExportAvailable?: boolean;
@@ -104,7 +104,7 @@ export type EventLandingSectionsProps = {
   };
   ticketSaleOpen: boolean;
   /**
-   * #784: when external, public ticket CTAs open this HTTPS URL in a new tab.
+   *  when external, public ticket CTAs open this HTTPS URL in a new tab.
    * When null/omitted with ticketSaleOpen, CTAs use native /register.
    * Parent should pass a CTA already gated for closed/past events.
    */
@@ -143,17 +143,17 @@ export type EventLandingSectionsProps = {
   tracks: TrackCard[];
   tracksSectionTitle: string;
   formatSessionTime: (startTime: Date) => string;
-  /** #661 visual template — structural art direction for hero/speakers. */
+  /**  visual template — structural art direction for hero/speakers. */
   visualTemplate?: 'orbit' | 'broadside';
   /**
-   * #917 sizzle reel from Event.sizzleVideoUrl / sizzlePosterUrl.
+   *  sizzle reel from Event.sizzleVideoUrl / sizzlePosterUrl.
    * Empty/omitted → section omitted via data availability (no org fallback).
    */
   sizzleVideoUrl?: string | null;
   sizzlePosterUrl?: string | null;
-  /** #917 curated isFeatured sessions (already ordered). */
+  /**  curated isFeatured sessions (already ordered). */
   keynotes?: KeynoteCard[];
-  /** #917 highlighted EventTestimonial cards. */
+  /**  highlighted EventTestimonial cards. */
   highlightedTestimonials?: TestimonialCard[];
   /** Event.reviewIcon for the reviews scroller. */
   reviewIcon?: string | null;
@@ -186,10 +186,10 @@ export function PrimaryCta({
   children: ReactNode;
   resolved: ResolvedEventPageConfig;
   className?: string;
-  /** #784: third-party ticket URLs open in a new tab with rel=noopener. */
+  /**  third-party ticket URLs open in a new tab with rel=noopener. */
   external?: boolean;
   /**
-   * #9 round 2 review: override the accessible name when `children` alone
+   * override the accessible name when `children` alone
    * would be ambiguous — e.g. a repeated "Book now" across several hotel
    * cards. Leaves the visible label untouched.
    */

@@ -82,7 +82,7 @@ export async function addSupportCaseParticipantAction(
     if (isAutomatedSenderAddress(em)) {
       return { success: false, error: 'Automation addresses cannot be participants' };
     }
-    // #924: reject the event support mailbox and ALL queue inbound addresses
+    //  reject the event support mailbox and ALL queue inbound addresses
     // for this event (not just one queue) — they would mail-loop on reply-all.
     const [eventRow, queueRows] = await Promise.all([
       prisma.event.findUnique({
@@ -195,7 +195,7 @@ export async function updateSupportCaseStatusAction(
       },
     });
 
-    // #893 CSAT one-shot on resolve (default-off per queue)
+    //  CSAT one-shot on resolve (default-off per queue)
     if (status === 'RESOLVED' && existing.status !== 'RESOLVED') {
       const { maybeSendCsatOnResolve } = await import('@/lib/support/csat');
       void maybeSendCsatOnResolve({
@@ -262,7 +262,7 @@ export async function updateSupportCaseAssigneeAction(
       data: { assigneeClerkId: next },
     });
 
-    // #890: email assignee when newly assigned (never the actor)
+    //  email assignee when newly assigned (never the actor)
     if (next && next !== existing.assigneeClerkId) {
       const { notifyCaseCollaborator } = await import(
         '@/lib/support/case-notifications'
@@ -343,7 +343,7 @@ export async function addSupportCaseNoteAction(
     });
 
     // Fan out mention emails (internal organizers only)
-    // #924: scope the idempotency key to this specific note (not just
+    //  scope the idempotency key to this specific note (not just
     // case+recipient) so a second @mention of the same person in a later
     // note on the same case isn't silently deduped by Resend as a repeat
     // of the first mention's email.
@@ -372,7 +372,7 @@ export async function addSupportCaseNoteAction(
   }
 }
 
-/** #894 presence heartbeat — one upsert per viewer. */
+/**  presence heartbeat — one upsert per viewer. */
 export async function heartbeatSupportCasePresenceAction(
   slug: string,
   caseId: string,

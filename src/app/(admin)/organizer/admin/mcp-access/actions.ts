@@ -9,8 +9,8 @@
  * MCP access page server actions (#24): the site-wide connector sign-in
  * lifetime, revoking one sign-in, and signing a person out everywhere.
  *
- * Every export runs requireSiteAdmin() first, the same recognized gate as
- * Users & roles, then requireAdminApi() inside authorize(), and returns
+ * Every export runs requireSiteAdmin first, the same recognized gate as
+ * Users & roles, then requireAdminApi inside authorize, and returns
  * "Forbidden" before touching the database. Lifetime changes
  * apply to sign-ins minted afterwards; revocations apply on the next call.
  */
@@ -58,7 +58,7 @@ function plural(n: number, word: string): string {
 export async function saveMcpSignInLifetimeAction(input: {
   days: number | null;
 }): Promise<McpAccessActionResult> {
-  // requireAdminApi inside authorize() is not a recognized guard: it returns
+  // requireAdminApi inside authorize is not a recognized guard: it returns
   // a response the caller can ignore. requireSiteAdmin is the site-admin gate
   // the other organizer/admin actions use, and it runs before that helper.
   const siteAdminId = await requireSiteAdmin().catch(() => null);

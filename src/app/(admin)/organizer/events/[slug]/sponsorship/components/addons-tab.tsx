@@ -63,7 +63,7 @@ export function AddOnsTab({
     }
     const input: AddOnInput = parsed.value;
     // Keep the form open until the server action succeeds so validation/server
-    // errors stay visible next to the fields (#734).
+    // errors stay visible next to the fields.
     run(
       () =>
         editing

@@ -75,12 +75,12 @@ interface SettingsPageClientProps {
   embedConfigs: EmbedConfigDto[];
   /** #322: curated attendee orgs for the public hero marquee. */
   attendeeOrganizations?: AttendeeOrganizationDto[];
-  /** #1213: public landing section order + visibility rows. */
+  /**  public landing section order + visibility rows. */
   pageSections?: EventPageSectionDto[];
   initialTab?: string;
-  /** #1131: warn on Published when required legal docs are not go-live ready. */
+  /**  warn on Published when required legal docs are not go-live ready. */
   legalGoLive?: LegalGoLiveWarning;
-  /** #1425: seeded rows for this event (same query as the publish gate). */
+  /**  seeded rows for this event (same query as the publish gate). */
   seededRows?: SeededEventRow[];
 }
 
@@ -119,7 +119,7 @@ const SECTIONS: { id: SectionTab; label: string }[] = [
   { id: 'tickets', label: 'Tickets' },
   { id: 'cfp', label: 'CFP Config' },
   { id: 'policies', label: 'Policies' },
-  // ESP moved to Site Admin (#728) — not an organizer settings tab.
+  // ESP moved to Site Admin  — not an organizer settings tab.
   { id: 'slack', label: 'Slack' },
   { id: 'embeds', label: 'Embeds' },
   { id: 'discord', label: 'Discord' },
@@ -127,7 +127,7 @@ const SECTIONS: { id: SectionTab; label: string }[] = [
   { id: 'agent', label: 'AI Agent' },
   { id: 'knowledge', label: 'Knowledge Base' },
   { id: 'reviews', label: 'Reviews' },
-  // Demo Mode moved to Site Admin (#741) — not an organizer settings tab.
+  // Demo Mode moved to Site Admin  — not an organizer settings tab.
   { id: 'danger-zone', label: 'Danger Zone' },
 ];
 

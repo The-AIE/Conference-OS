@@ -29,13 +29,13 @@ export default async function ProjectsPage({ params }: ProjectsPageProps) {
 
   // Team page is gated by requireAdminOrDemoEvent (site-global admin OR
   // demo-preview), not event-scoped membership. Hide the in-page Team
-  // link for viewers who would bounce to /unauthorized (#1907).
+  // link for viewers who would bounce to /unauthorized.
   const adminRole = await resolveClerkAdminRole();
   const canAccessTeamPage =
     (adminRole.status === 'ok' && adminRole.role === 'admin') ||
     (await hasDemoPreviewViewAccess(event.id));
 
-  // Event-scoped gate (cross-vendor review, #972 round 2) — see the sibling
+  // Event-scoped gate  — see the sibling
   // [projectId]/page.tsx comment: OWNER/ADMIN EventMembers must be able to
   // load this list, not only site-global admin/demo.
   const access = await requireEventScopedPageAccess(
@@ -59,9 +59,8 @@ export default async function ProjectsPage({ params }: ProjectsPageProps) {
     },
   });
 
-  // Filter to DONE in the query itself — a fourth cross-vendor review round
-  // pointed out the original groupBy aggregated every status and then threw
-  // away everything except DONE in JS, doing needless DB work.
+  // Filter to DONE in the query itself so groupBy does not aggregate every
+  // status only to discard the other results in JavaScript.
   const doneCounts = await prisma.projectTask.groupBy({
     by: ['projectId'],
     where: { projectId: { in: projects.map((p) => p.id) }, status: 'DONE' },
@@ -71,7 +70,7 @@ export default async function ProjectsPage({ params }: ProjectsPageProps) {
     doneCounts.map((row) => [row.projectId, row._count._all])
   );
 
-  // Curated Playbooks (#973) — upsert defaults, then list for the picker.
+  // Curated Playbooks  — upsert defaults, then list for the picker.
   const templates = await ensureAndListProjectTemplates();
 
   return (

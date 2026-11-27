@@ -109,4 +109,4 @@ export function KeynotesSection(props: EventLandingSectionsProps) {
   );
 }
 
-/** #917: highlighted EventTestimonial scroller (not SessionReview). */
+/**  highlighted EventTestimonial scroller (not SessionReview). */

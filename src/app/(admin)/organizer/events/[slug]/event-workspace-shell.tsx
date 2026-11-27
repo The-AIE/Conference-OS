@@ -77,7 +77,7 @@ const GROUP_STATE_KEY = 'cos.organizer.navGroups';
 
 /**
  * Whatever the visitor last left open. A nav that re-collapses on every click
- * is worse than the flat list it replaced (#655).
+ * is worse than the flat list it replaced.
  */
 function storedOpenGroups(): Record<string, boolean> {
   if (typeof window === 'undefined') return {};
@@ -202,7 +202,7 @@ interface EventWorkspaceShellProps {
   /** EventMember role when workspaceMode is 'member' (nav reachability). */
   eventMemberRole?: EventMemberNavRole | null;
   /**
-   * Pure EventMember REVIEWER (#446): client fallback redirect off non-CFP
+   * Pure EventMember REVIEWER: client fallback redirect off non-CFP
    * organizer paths. Server already redirects when pathname is known.
    * Nav visibility uses workspaceMode + filterOrganizerNavForWorkspaceAccess
    * (not "CFP only") so tabs cannot dead-end at /unauthorized.
@@ -239,7 +239,7 @@ export default function EventWorkspaceShell({
   const mobileDrawerRef = useRef<HTMLElement>(null);
   const mobileCloseRef = useRef<HTMLButtonElement>(null);
 
-  // #446: pure REVIEWER cannot linger on non-CFP organizer surfaces even if
+  //  pure REVIEWER cannot linger on non-CFP organizer surfaces even if
   // the server layout lacked a reliable pathname header this request.
   useEffect(() => {
     if (!reviewerOnly) return;
@@ -298,7 +298,7 @@ export default function EventWorkspaceShell({
   // Overview tab, on an exact base match) plus any declared matchSegments.
   // #117: filter/relabel tabs by eventType (e.g. Dinner hides CFP/Sponsors;
   // Cohort renames Schedule → Meetings).
-  // #446/#233: mode:'member' only keeps segments whose page gates admit
+  // /#233: mode:'member' only keeps segments whose page gates admit
   // EventMembers. Prevents role-specific navigation from advertising a
   // route that will dead-end at /unauthorized.
   const navItems: NavItem[] = filterOrganizerNavForWorkspaceAccess(

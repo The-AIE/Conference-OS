@@ -34,7 +34,7 @@ const GENERIC_ERROR_MESSAGE =
 const NO_TOKEN_MESSAGE = 'This verification link is invalid.';
 
 /**
- * #965 finding 1 — moves the actual verification mutation off the
+ * Moves the actual verification mutation off the
  * GET-triggered page-render path (where an email security scanner or
  * link-preview bot fetching the link could mark a registration verified
  * without a human ever seeing the page) onto a client-side call made
@@ -70,7 +70,7 @@ export default function VerifyEmailClient({
   useEffect(() => {
     // A missing token is always invalid regardless of the event — no
     // need to spend a rate-limit slot or a BotID check on a request that
-    // can never succeed (round-2 cross-vendor review finding).
+    // can never succeed.
     if (!token) return;
     let cancelled = false;
     verifyEmailTokenAction({ eventSlug, token })

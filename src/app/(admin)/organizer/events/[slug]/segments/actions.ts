@@ -48,7 +48,7 @@ export interface PushSegmentToCrmActionResult {
   result?: CrmBulkSyncResult;
 }
 
-/** One row in the people-query match list (#471). */
+/** One row in the people-query match list. */
 export type SegmentMatchRow = {
   id: string;
   email: string;
@@ -86,9 +86,9 @@ function refresh(slug: string) {
 }
 
 /**
- * Next.js uses thrown errors for redirect() / notFound(). A catch that
+ * Next.js uses thrown errors for redirect / notFound. A catch that
  * returns error.message turns that into the literal banner text
- * "NEXT_REDIRECT" (#2307). Re-throw those before any application handling.
+ * "NEXT_REDIRECT". Re-throw those before any application handling.
  */
 function segmentActionFailure(
   error: unknown,
@@ -300,7 +300,7 @@ export async function previewSegmentCountAction(
 }
 
 /**
- * #476: Push a SavedSegment's current membership to the configured CRM
+ *  Push a SavedSegment's current membership to the configured CRM
  * (Monday first). Membership is compiled at push time; CrmSync rows record
  * per-registration outcome. Provider unconfigured → clear error, not a 500.
  */
@@ -350,7 +350,7 @@ export async function pushSegmentToCrmAction(
 }
 
 /**
- * #471 people-query: server-side paginated list of registrations matching a
+ *  people-query: server-side paginated list of registrations matching a
  * (saved or unsaved) filter definition. Uses compileSegmentFilter via
  * buildSegmentRegistrationWhere — never loads the full table client-side.
  * Always event-scoped; requires organizer/admin.

@@ -13,7 +13,7 @@ import {
 } from '../actions';
 
 /**
- * #1598 CSV Import Wizard — 4 explicit steps per the Phase 1 wireframe:
+ *  CSV Import Wizard — 4 explicit steps per the Phase 1 wireframe:
  *   1. Upload + a batch role hint + tags
  *   2. Column mapping (auto-suggested, always reviewable/overridable)
  *   3. Dry-run preview (new / match / conflict, never auto-merged)

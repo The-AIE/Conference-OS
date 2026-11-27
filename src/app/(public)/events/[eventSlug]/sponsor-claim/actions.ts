@@ -41,7 +41,7 @@ export async function claimSponsorCompTicketAction(input: {
   );
   if (!rl.ok) return { error: rl.error };
 
-  // #951: additive bot classification, checked before any DB write.
+  //  additive bot classification, checked before any DB write.
   const bot = await assertNotBot();
   if (!bot.ok) return { error: bot.error };
 
@@ -62,7 +62,7 @@ export async function claimSponsorCompTicketAction(input: {
     };
   } catch (error) {
     if (error instanceof AlreadyRegisteredError) {
-      // #2001: plain message plus the recovery email to the stored address.
+      //  plain message plus the recovery email to the stored address.
       const actor = await getCurrentUserOrTestIdentity().catch(() => null);
       const { error: message, code } = respondToDuplicateRegistration(error, actor, input.email);
       return { error: message, code };

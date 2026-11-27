@@ -33,7 +33,7 @@ export async function registerForVirtualSession(
   );
   if (!rl.ok) return { success: false, error: rl.error };
 
-  // #963: additive bot classification, checked before any DB read/write.
+  //  additive bot classification, checked before any DB read/write.
   const bot = await assertNotBot();
   if (!bot.ok) return { success: false, error: bot.error };
 
@@ -51,7 +51,7 @@ export async function registerForVirtualSession(
     },
   });
   if (virtualSession?.session?.eventId) {
-    // #1666: return the normal action-result shape rather than letting the
+    //  return the normal action-result shape rather than letting the
     // error propagate — a Server Action masks an uncaught throw to a
     // generic 500 with no useful message for the caller.
     try {
@@ -64,7 +64,7 @@ export async function registerForVirtualSession(
     }
   }
 
-  // #786: link-only events have no in-app registration path.
+  //  link-only events have no in-app registration path.
   if (isVirtualLinkOnlyMode(virtualSession?.session?.event ?? null)) {
     return {
       success: false,
@@ -83,7 +83,7 @@ export async function registerForVirtualSession(
     });
 
     if (existingReg) {
-      // Re-enqueue push if a prior Beehiiv sync never completed (#469).
+      // Re-enqueue push if a prior Beehiiv sync never completed.
       if (!existingReg.espSynced) {
         void enqueueBeehiivRegistrantPush(existingReg.id);
       }
@@ -119,7 +119,7 @@ export async function registerForVirtualSession(
       },
     });
 
-    // #788: feed-visible webinar registration activity (fail-soft).
+    //  feed-visible webinar registration activity (fail-soft).
     const eventId =
       registration.virtualSession?.session?.eventId ??
       registration.virtualSession?.session?.event?.id;
@@ -140,7 +140,7 @@ export async function registerForVirtualSession(
       });
     }
 
-    // #469: fire-and-forget Beehiiv webinar registrant push (never fails UX).
+    //  fire-and-forget Beehiiv webinar registrant push (never fails UX).
     void enqueueBeehiivRegistrantPush(registration.id);
 
     return {

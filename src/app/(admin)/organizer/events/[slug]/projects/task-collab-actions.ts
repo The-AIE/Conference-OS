@@ -41,7 +41,7 @@ function refreshBoard(slug: string, projectId: string) {
 }
 
 /**
- * Initial-page size for task notes (round 2 review, lower priority):
+ * Initial-page size for task notes:
  * matches the system-activity page size already used a few lines below in
  * {@link listTaskCollabAction}.
  */
@@ -95,10 +95,10 @@ export async function addTaskNoteAction(
     });
 
     // The note is persisted — from here on the action MUST report success
-    // (review finding 12): a retry after a bookkeeping hiccup would create a
+    //  a retry after a bookkeeping hiccup would create a
     // duplicate note and re-send mentions. Activity is retry-safe via the
     // note-id idempotency key, mention fan-out is best-effort with per-note
-    // idempotent send keys, and (round 2 review, MEDIUM finding) every
+    // idempotent send keys, and  every
     // post-persistence step — including `revalidatePath` below — is now
     // caught and LOGGED rather than silently discarded, so a lost activity
     // record is at least diagnosable from logs even though there is no
@@ -113,7 +113,7 @@ export async function addTaskNoteAction(
       actorId,
       idempotencyKey: `project-task-note-added-${note.id}`,
     }).catch((error) => {
-      // eslint-disable-next-line no-console -- spy-tested (#1322)
+      // eslint-disable-next-line no-console -- spy-tested
       console.error(
         'Task note activity record lost (note already saved, no retry queue exists):',
         note.id,
@@ -145,10 +145,10 @@ export async function addTaskNoteAction(
 
     try {
       // revalidatePath must never turn an already-persisted note into a
-      // reported action failure (round 2 review, MEDIUM finding).
+      // reported action failure.
       refreshBoard(slug, task.projectId);
     } catch (error) {
-      // eslint-disable-next-line no-console -- spy-tested (#1322)
+      // eslint-disable-next-line no-console -- spy-tested
       console.error(
         'refreshBoard (revalidatePath) failed after note persisted:',
         note.id,
@@ -193,9 +193,7 @@ export async function deleteTaskAttachmentAction(
       return { success: false, error: 'Attachment not found for this event' };
     }
 
-    // #972 round 5 review, HIGH — round 7's re-review explicitly ruled this
-    // ACCEPTABLE TO DEFER (see PR #1026 review comments): this hard-delete
-    // removes the ONLY record
+    // This hard-delete removes the only record
     // (`fileKey`, unique-indexed) the upload callback's idempotency check
     // (src/app/api/uploadthing/core.ts, `existingByKey` lookup) uses to
     // detect a replayed/retried `onUploadComplete` webhook. If UploadThing
@@ -209,16 +207,16 @@ export async function deleteTaskAttachmentAction(
     // `deletedFileKeys` table, or soft-delete via a `deletedAt` column) so a
     // replayed callback for a deliberately-deleted key is recognized and
     // rejected instead of recreated — that's a schema change and is
-    // explicitly out of this round's authorized surface; it should go
-    // through the normal additive-schema-PR process, not be improvised here.
+    // outside this endpoint's scope and belongs in a separate additive schema
+    // change.
     await prisma.projectTaskAttachment.delete({ where: { id: attachment.id } });
 
-    // Delete the provider copy too (review finding 2) — best-effort with a
+    // Delete the provider copy too  — best-effort with a
     // logged failure; the DB row is already gone either way.
     await deleteUploadThingFiles([attachment.fileKey]).catch(() => undefined);
 
-    // #972 round 3 review, MEDIUM finding: apply the same logged-not-
-    // silently-discarded pattern round 2 already applied to note activity
+    //  apply the same logged-not-
+    // silently-discarded pattern  already applied to note activity
     // above — a lost activity record here (attachment already deleted, no
     // retry queue exists) must at least be diagnosable from logs.
     await recordActivity({
@@ -235,7 +233,7 @@ export async function deleteTaskAttachmentAction(
       actorId,
       idempotencyKey: `project-task-attachment-removed-${attachment.id}`,
     }).catch((error) => {
-      // eslint-disable-next-line no-console -- spy-tested (#1322)
+      // eslint-disable-next-line no-console -- spy-tested
       console.error(
         'Task attachment-removed activity record lost (attachment already deleted, no retry queue exists):',
         attachment.id,
@@ -307,7 +305,7 @@ export async function listTaskCollabAction(
         where: { taskId },
         orderBy: { createdAt: 'desc' },
         // Cap the initial page instead of returning every note unbounded
-        // (round 2 review, lower priority) — 40 matches this same
+        //  — 40 matches this same
         // function's system-activity page size just below.
         take: TASK_COLLAB_NOTES_PAGE_SIZE,
         select: {
@@ -331,7 +329,7 @@ export async function listTaskCollabAction(
           createdAt: true,
         },
       }),
-      // Filter by THIS task in the database (review finding 7): the previous
+      // Filter by THIS task in the database: the previous
       // shape took the event's newest 40 rows and filtered afterwards, so a
       // busy event's unrelated activity silently displaced this task's trail.
       prisma.domainEvent.findMany({

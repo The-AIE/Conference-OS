@@ -66,7 +66,7 @@ export type SupportSavedViewSort = {
 
 /**
  * Runtime shape-check for SupportSavedView.filtersJson before any field is
- * applied as a filter string (avoids e.g. `{ tag: {} }` → `.toLowerCase()` 500).
+ * applied as a filter string (avoids e.g. `{ tag: {} }` → `.toLowerCase` 500).
  * Returns null when the payload is not a plain object of optional string fields.
  */
 export function parseSupportSavedViewFilters(
@@ -247,7 +247,7 @@ export default async function SupportDeskPage({
         : undefined,
   });
 
-  // #894 subtle presence: case ids with a fresh viewer (any clerk)
+  //  subtle presence: case ids with a fresh viewer (any clerk)
   const caseIds = cases.map((c) => c.id);
   const presenceCutoff = new Date(now.getTime() - PRESENCE_STALE_MS);
   const activeViewers =

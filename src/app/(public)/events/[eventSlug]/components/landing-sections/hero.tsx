@@ -39,7 +39,7 @@ export function HeroSection(props: EventLandingSectionsProps) {
     visualTemplate = 'orbit',
   } = props;
 
-  // #322 / #784: availability-conditional CTAs — no dead buttons.
+  // #322: availability-conditional CTAs — no dead buttons.
   // Organizer custom CTA (label + href) still wins when both are set;
   // label is forced to "Get Tickets" so the hero stays focused.
   const customHeroCta = Boolean(resolved.heroCtaLabel && resolved.heroCtaHref);
@@ -197,7 +197,7 @@ export function HeroSection(props: EventLandingSectionsProps) {
   // Orbit — full-bleed layered mission-control hero.
   return (
     <>
-      {/* #1182: the banner renders only when a STILL is resolvable
+      {/*: the banner renders only when a STILL is resolvable
           (heroPosterUrl already falls back poster → hero image → event banner).
           That guarantees the video, which is motion-/mobile-/network-gated, is
           never left as an empty band when it is suppressed; a video configured
@@ -323,7 +323,7 @@ export function HeroSection(props: EventLandingSectionsProps) {
             </div>
           )}
 
-          {/* #745: share only makes sense while the event is still open. */}
+          {/*: share only makes sense while the event is still open. */}
           {!registrationClosed ? (
             <div className="mb-2 flex flex-col items-center gap-3">
               <ShareButtons

@@ -22,7 +22,7 @@ export const metadata = {
 };
 
 /**
- * Site-admin hub for QA walkthrough mode (#1059).
+ * Site-admin hub for QA walkthrough mode.
  *
  * Starts / stops the UI-only cos-qa-mode cookie for this browser so human
  * reviewers can open the top-drop panel without hunting for ?qa=1. Progress

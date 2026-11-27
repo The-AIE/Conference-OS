@@ -19,4 +19,4 @@ export function SizzleSection(props: EventLandingSectionsProps) {
   );
 }
 
-/** #917: featured (isFeatured) talks grid with highlight/recording video. */
+/**  featured (isFeatured) talks grid with highlight/recording video. */

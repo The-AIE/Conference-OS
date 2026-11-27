@@ -131,7 +131,7 @@ describe("Demo Mode not reachable from organizer settings (#741)", () => {
     );
     expect(source).not.toMatch(/DemoModeSection/);
     expect(source).not.toMatch(/id: 'demo-mode'/);
-    expect(source).toMatch(/Demo Mode moved to Site Admin \(#741\)/);
+    expect(source).toMatch(/Demo Mode moved to Site Admin\s+— not an organizer settings tab/);
   });
 
   it("site admin landing links to Demo Mode hub", async () => {

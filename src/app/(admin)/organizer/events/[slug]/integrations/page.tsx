@@ -22,7 +22,7 @@ interface IntegrationsPageProps {
 }
 
 /**
- * Per-event integrations inventory (#730). Platform admin only — not in the
+ * Per-event integrations inventory. Platform admin only — not in the
  * organizer Operations sidebar. Entry point: Site Admin → Integrations.
  * Per-event Slack/Discord/ESP settings stay under Settings / ESP; this page
  * is the admin inventory + non-secret config toggles for the event.
@@ -74,9 +74,9 @@ export default async function IntegrationsPage({
   });
 
   // `EventIntegration.integrationId` is an unconstrained DB string —
-  // `buildKeyedMap()` (not a `{}` literal + bracket-assignment loop) is
+  // `buildKeyedMap` (not a `{}` literal + bracket-assignment loop) is
   // required here to stay safe against a `"__proto__"`-shaped one; see its
-  // own doc comment for the full reasoning (PR #1012, rounds 2-3).
+  // own doc comment for the full reasoning.
   const enabledMap: Record<string, boolean> = buildKeyedMap(
     event.integrations,
     (row) => row.integrationId,

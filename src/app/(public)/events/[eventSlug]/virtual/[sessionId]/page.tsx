@@ -117,7 +117,7 @@ export default async function VirtualSessionPage({ params }: VirtualSessionPageP
     startTime: session.startTime.toISOString(),
     endTime: session.endTime.toISOString(),
     createdAt: session.createdAt.toISOString(),
-    // Guaranteed non-null: the guard above calls notFound() when absent.
+    // Guaranteed non-null: the guard above calls notFound when absent.
     virtualSession: {
       ...session.virtualSession!,
       createdAt: session.virtualSession!.createdAt.toISOString(),

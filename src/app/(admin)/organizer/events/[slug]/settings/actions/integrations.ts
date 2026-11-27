@@ -70,7 +70,7 @@ export async function updateSlackIntegration(
   });
   const suppliedUrl = data.webhookUrl?.trim() ?? '';
 
-  // Persist AES-256-GCM ciphertext when SECRETS_ENCRYPTION_KEY is set (#502).
+  // Persist AES-256-GCM ciphertext when SECRETS_ENCRYPTION_KEY is set.
   // Re-saving without a new URL keeps the existing sealed value; opportunistic
   // upgrade seals legacy plaintext rows when the key is configured.
   let webhookUrlAtRest: string | null = null;
@@ -245,7 +245,7 @@ export async function updateDiscordIntegration(
   });
   const suppliedUrl = data.webhookUrl?.trim() ?? '';
 
-  // Persist AES-256-GCM ciphertext when SECRETS_ENCRYPTION_KEY is set (#502).
+  // Persist AES-256-GCM ciphertext when SECRETS_ENCRYPTION_KEY is set.
   // Re-saving without a new URL keeps the existing sealed value; opportunistic
   // upgrade seals legacy plaintext rows when the key is configured.
   let webhookUrlAtRest: string | null = null;

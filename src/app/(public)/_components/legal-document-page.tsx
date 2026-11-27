@@ -40,7 +40,7 @@ export interface LegalDocumentPageProps {
 }
 
 /**
- * Public legal route body (#1108).
+ * Public legal route body.
  *
  * Loads the Organization singleton's document for `docType`. When present and
  * published, renders sanitized markdown and never emits template language.

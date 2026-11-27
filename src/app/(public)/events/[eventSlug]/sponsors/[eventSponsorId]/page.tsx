@@ -53,7 +53,7 @@ async function resolveEventSponsor(eventSlug: string, segment: string) {
         },
       },
     });
-    // #735: PROSPECT deals are not public booth pages.
+    // Prospect deals are not public booth pages.
     if (
       byId &&
       byId.event.slug === eventSlug &&
@@ -94,7 +94,7 @@ async function resolveEventSponsor(eventSlug: string, segment: string) {
     },
   });
 
-  // #735: only COMMITTED/PAID sponsors resolve publicly.
+  // Only committed or paid sponsors resolve publicly.
   return (
     candidates.find(
       (es) =>

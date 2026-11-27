@@ -18,8 +18,8 @@ interface FaqPageProps {
 
 /**
  * FaqItem rows are organizer-editable under Event → Settings → Knowledge Base
- * (#662). This page is the attendee view; attendees reach it from Event Info → FAQ
- * in the public event nav (#740), as well as via search and the support agent.
+ *. This page is the attendee view; attendees reach it from Event Info → FAQ
+ * in the public event nav, as well as via search and the support agent.
  */
 async function loadFaq(eventSlug: string) {
   const event = await prisma.event.findUnique({

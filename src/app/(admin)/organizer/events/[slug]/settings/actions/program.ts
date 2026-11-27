@@ -187,6 +187,6 @@ export async function deleteCustomPolicy(policyId: string) {
 }
 
 /**
- * @deprecated (#658) ESP binding is deployment-wide on SiteIntegrationSettings.
+ * @deprecated  ESP binding is deployment-wide on SiteIntegrationSettings.
  * Rejects writes so stale clients cannot mutate deprecated Event columns.
  */

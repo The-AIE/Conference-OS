@@ -6,7 +6,7 @@ import type { ReactNode } from 'react';
 import SiteAdminShell from './site-admin-shell';
 
 /**
- * Persistent second-level nav for Site Administration (#1729).
+ * Persistent second-level nav for Site Administration.
  *
  * Nav chrome only — this layout must not call requireAuthorized or
  * requireAdmin. Each child page keeps its own existing gate (the 12 tools

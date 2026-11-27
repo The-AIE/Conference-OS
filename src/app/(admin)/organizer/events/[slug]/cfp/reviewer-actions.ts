@@ -188,7 +188,7 @@ export async function addCfpReviewer(
       emailSkipped = true;
     }
 
-    // Dual-model bridge (#446): keep EventMember REVIEWER in sync so route
+    // Dual-model bridge: keep EventMember REVIEWER in sync so route
     // guards and authorizeEventMember see the same invite.
     try {
       await upsertEventMemberReviewer({

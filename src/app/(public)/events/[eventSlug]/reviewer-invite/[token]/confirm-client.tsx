@@ -9,7 +9,7 @@ import { useRouter } from 'next/navigation';
 import { claimCfpReviewerInviteAction } from '../actions';
 
 /**
- * #963 item 2 / #965 fix — moves the reviewer-invite claim off the
+ *  item 2 /  fix — moves the reviewer-invite claim off the
  * GET-triggered page-render path (which let an email security scanner or
  * link-preview bot burn the single-use token just by the link being
  * opened) onto an explicit, human-initiated confirmation. The claim

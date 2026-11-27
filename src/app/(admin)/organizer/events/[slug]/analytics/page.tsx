@@ -47,7 +47,7 @@ async function loadPnlSummary(eventId: string): Promise<AnalyticsPnlSummary> {
 
 /** Page-local analytics KPIs so demo read-only visitors never hit requireAdmin actions. */
 async function loadAnalyticsData(eventId: string): Promise<AnalyticsData> {
-  // #450: aggregate on the server — never load the full registration table.
+  //  aggregate on the server — never load the full registration table.
   const [
     byStatus,
     byTicketType,

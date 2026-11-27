@@ -51,7 +51,7 @@ const scholarshipFormSchema = z.object({
   selfIdRaceEthnicity: z.string().optional(),
   selfIdDisability: z.string().optional(),
   employmentStatus: z.string().optional(),
-  // Honeypot — bots fill this; humans never see it (#499)
+  // Honeypot — bots fill this; humans never see it
   website: z.string().optional(),
 });
 
@@ -129,7 +129,7 @@ export default function ScholarshipApplyForm({
           )}
 
           <form onSubmit={handleSubmit(onSubmit)} className="space-y-6">
-            {/* Honeypot — hidden from humans, bots fill it in (#499) */}
+            {/* Honeypot — hidden from humans, bots fill it in  */}
             <div
               className="absolute -left-[9999px] h-0 w-0 overflow-hidden opacity-0"
               aria-hidden="true"

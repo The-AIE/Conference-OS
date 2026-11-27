@@ -16,7 +16,7 @@ export const metadata = {
 };
 
 /**
- * Site-admin hub for Demo Mode (#741).
+ * Site-admin hub for Demo Mode.
  *
  * Model:
  * - Enable/disable is platform-admin only (`requireSiteAdmin`), not an organizer

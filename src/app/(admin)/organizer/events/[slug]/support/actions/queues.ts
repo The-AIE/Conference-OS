@@ -331,7 +331,7 @@ export async function setQueueCsatEnabledAction(
   }
 }
 
-// ── #891 tags / snooze / saved views / auto-ack settings ───────────────
+// ──  tags / snooze / saved views / auto-ack settings ───────────────
 
 async function patchQueueWorkflowConfig(
   eventId: string,

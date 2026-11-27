@@ -19,7 +19,7 @@ import { toast } from 'sonner';
 import { EmptyState, ErrorBanner, LoadingBlock } from '@/components/organizer';
 
 interface AnalyticsDashboardProps {
-  /** #450: KPIs come from aggregates — never pass a full registration array. */
+  /**  KPIs come from aggregates — never pass a full registration array. */
   event: Pick<Event, 'id' | 'name' | 'slug'>;
   /** Server-fetched Budget/P&L snapshot (#272). */
   pnl: AnalyticsPnlSummary;

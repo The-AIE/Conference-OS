@@ -289,4 +289,4 @@ export async function testMetaAdsConnection(): Promise<
   };
 }
 
-// ─── #439 Google Ads channel ─────────────────────────────────────────────
+// ───  Google Ads channel ─────────────────────────────────────────────

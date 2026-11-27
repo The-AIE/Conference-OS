@@ -17,7 +17,7 @@ interface Props {
 }
 
 /**
- * #1598 Merge/Collision Resolution screen. Same email, materially different
+ *  Merge/Collision Resolution screen. Same email, materially different
  * name/company on either side — never auto-merged. Every row here needs one
  * of exactly three explicit human decisions: same person (merge the link),
  * different person (keep separate), or skip for now (defer, recorded).

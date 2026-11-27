@@ -17,13 +17,13 @@ import {
 /* eslint-disable @next/next/no-img-element */
 
 /**
- * Public Partners page (#736).
+ * Public Partners page.
  *
  * Lists free-tier partner EventSponsors managed by organizers under
  * `/organizer/events/[slug]/community-partners`. Styling matches the Community
  * Partners section on the sponsors page (logo + name/link cards).
  *
- * #836: renders every registered partner kind — Media first, then Community —
+ *  renders every registered partner kind — Media first, then Community —
  * each as its own labelled section, and each hidden when empty. A heading over
  * an empty list reads as a broken page rather than a small partner roster.
  */

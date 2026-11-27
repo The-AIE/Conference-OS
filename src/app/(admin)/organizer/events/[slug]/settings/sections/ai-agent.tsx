@@ -28,7 +28,7 @@ export default function AiAgentSection({ event }: AiAgentSectionProps) {
   const [supportEmail, setSupportEmail] = useState(event.supportEmail || '');
 
   const handleSaveAiAgent = async () => {
-    // #1209: shared client-safe URL guard before the server action.
+    //  shared client-safe URL guard before the server action.
     const avatarError = urlFieldError(agentAvatarUrl, {
       label: 'Avatar Image URL',
       allowSiteRelativePath: false,

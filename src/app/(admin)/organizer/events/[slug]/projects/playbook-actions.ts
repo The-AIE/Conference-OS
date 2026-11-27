@@ -5,7 +5,7 @@
  */
 
 /**
- * Production Hub Playbook (#973): create a project + milestones + tasks
+ * Production Hub Playbook: create a project + milestones + tasks
  * from a ProjectTemplate in one transaction, anchored to the event start.
  */
 
@@ -352,7 +352,7 @@ export async function createProjectFromPlaybookAction(
 }
 
 /**
- * Save-as-template from an existing project (#1443, reverse direction).
+ * Save an existing project as a reusable template.
  *
  * Derives portable T-offset template items from a project's current tasks +
  * milestones (relative to the event start date), validates them through the
@@ -593,7 +593,7 @@ export async function previewPlaybookAction(
   }
 }
 
-// ─── Re-anchoring (#973 AC: explicit user choice, no silent moves) ─────────
+// ─── Re-anchoring ( AC: explicit user choice, no silent moves) ─────────
 
 export type ReanchorPreviewData = {
   eventStartDate: string;

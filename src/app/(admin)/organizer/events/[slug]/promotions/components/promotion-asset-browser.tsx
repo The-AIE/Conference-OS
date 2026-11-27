@@ -35,7 +35,7 @@ export function PromotionAssetBrowser({
   assetSets: AssetSetRow[];
   selected: AssetSetRow | null;
   isPending: boolean;
-  /** Channels whose toggle is on AND connection is live (#1684). */
+  /** Channels whose toggle is on AND connection is live. */
   launchChannels: { meta: boolean; linkedin: boolean; google: boolean };
   defaultDailyBudget: string;
   onSelect: (assetSetId: string) => void;

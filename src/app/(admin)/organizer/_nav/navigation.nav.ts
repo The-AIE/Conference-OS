@@ -10,11 +10,8 @@ const registration: OrganizerNavRegistration = {
   segment: 'navigation',
   name: 'Navigation',
   icon: Signpost,
-  // 170, not 165: #970's Projects tab (projects.nav.ts, PR #1019) also uses
-  // 165. Two tabs sharing an order value breaks the registry's
-  // strictly-ascending invariant in tests/unit/organizer-nav-registry.test.ts,
-  // and neither PR's CI can catch it alone — each is only ever tested against
-  // a main that lacks the other.
+  // Projects already uses 165. Keep this at 170 so the registry's ordering
+  // remains strictly ascending.
   order: 170,
   group: 'operations',
 };
