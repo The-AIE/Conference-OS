@@ -90,7 +90,7 @@ function dbFor(seed: Record<string, Row[]>) {
     const column = /(?:lower|regexp_replace)\("([^"]+)"/.exec(query.sql)?.[1];
     const values = query.values[0]!;
     return rows.filter((row) => {
-      if (query.sql.includes(' @> ')) return Array.isArray(query.values[1]) && query.values[1].includes(String(row.action ?? row.name)) && JSON.stringify(row).toLowerCase().includes(String(values));
+      if (query.sql.includes(' @> ')) return ['data_subject.erasure', 'data_subject.export', 'data_subject.watchdog_failed', 'data_subject.erasure_verified'].includes(String(row.action ?? row.name)) && JSON.stringify(row).toLowerCase().includes(String(values));
       const value = String(row[column ?? ''] ?? '');
       if (typeof values === 'string') return value.toLowerCase() >= values && value.toLowerCase() < String(query.values[1]);
       return values.includes(query.sql.includes('regexp_replace') ? value.replace(/[^0-9]/g, '') : value.toLowerCase());
@@ -549,7 +549,7 @@ it('backs every non-email selector with a leading index column or exact phone ex
     }
   }
   for (const [table, columns] of Object.entries(PHONE_COLUMNS)) for (const column of columns) {
-    expect(sql, `${table}.${column}`).toContain(`ON "${table}" (regexp_replace(regexp_replace("${column}", '[^0-9]', '', 'g'), '^00', '', ''));`);
+    expect(sql, `${table}.${column}`).toContain(`ON "${table}" (regexp_replace("${column}", '[^0-9]', '', 'g'));`);
   }
 });
 
@@ -646,23 +646,48 @@ it('starts independent model reads concurrently after contact seeding', async ()
     await gate;
     return [];
   } }]));
-  const harvest = harvestSubjectCoverage(db, CTX, { models });
+  const harvest = harvestSubjectCoverage(db, CTX, { models, concurrency: 2 });
   await vi.waitFor(() => expect(started).toHaveLength(2), { timeout: 100 }).finally(release);
   await harvest;
 });
-it('starts independent phone, email and prefix lookups concurrently', async () => {
-  const spec = COVERAGE_MODELS.find((item) => item.delegate === 'volunteerSignup')!;
-  const queries: string[] = [];
+it('completes discovery with a one-connection pool, including nested lookups', async () => {
+  const models = COVERAGE_MODELS.filter((spec) => ['crmContact', 'volunteerSignup', 'auditLog', 'domainEvent'].includes(spec.delegate));
+  let busy = false;
+  let completed = 0;
+  // Scale a 5-second acquire timeout / 10-second query to milliseconds.
+  const query = async () => {
+    if (busy) {
+      await new Promise((resolve) => setTimeout(resolve, 5));
+      if (busy) throw new Error('pool acquisition timed out');
+    }
+    busy = true;
+    try {
+      await new Promise((resolve) => setTimeout(resolve, 10));
+      completed += 1;
+      return [];
+    } finally { busy = false; }
+  };
+  const db = { ...Object.fromEntries(models.map((spec) => [spec.delegate, { findMany: query }])), $queryRaw: query };
+  const harvest = await harvestSubjectCoverage(db, CTX, { models });
+  expect(harvest.idsByDelegate).toEqual({ crmContact: [], volunteerSignup: [], auditLog: [], domainEvent: [] });
+  expect(completed).toBeGreaterThanOrEqual(10);
+});
+it('limits configured discovery concurrency across models', async () => {
+  const models = COVERAGE_MODELS.filter((spec) => spec.ownership !== 'config' && (spec.email?.length ?? 0) > 0 && spec.delegate !== 'crmContact').slice(0, 8);
+  const started: string[] = [];
   let release!: () => void;
   const gate = new Promise<void>((resolve) => { release = resolve; });
-  const db = { volunteerSignup: { findMany: async () => [] }, $queryRaw: async (query: { sql: string }) => {
-    queries.push(query.sql);
+  const db = Object.fromEntries(models.map((spec) => [spec.delegate, { findMany: async () => {
+    started.push(spec.delegate);
     await gate;
     return [];
-  } };
-  const harvest = harvestSubjectCoverage(db, CTX, { models: [spec] });
-  await vi.waitFor(() => expect(queries).toHaveLength(4), { timeout: 100 }).finally(release);
-  await harvest;
+  } }]));
+  const harvest = harvestSubjectCoverage(db, CTX, { models, concurrency: 4 });
+  await vi.waitFor(() => expect(started).toHaveLength(4), { timeout: 100 }).finally(release);
+  expect(Object.keys((await harvest).idsByDelegate)).toHaveLength(8);
+});
+it.each([0, -1, 1.5, 5, NaN, Infinity])('rejects invalid discovery concurrency %s', async (concurrency) => {
+  await expect(harvestSubjectCoverage({}, CTX, { models: [], concurrency })).rejects.toThrow(/concurrency/);
 });
 it('checks a retained receipt once and never loads unrelated receipts', async () => {
   const spec = COVERAGE_MODELS.find((item) => item.delegate === 'auditLog')!;
@@ -706,12 +731,14 @@ it.each(['AuditLog', 'DomainEvent'] as const)('uses a matching GIN expression to
   const sql = readdirSync(root).filter((name) => name.includes('_dsar_receipt_tokens_')).map((name) => readFileSync(resolve(root, name, 'migration.sql'), 'utf8')).join('\n');
   const rows = await findReceiptIds({ $queryRaw: async (query: { sql: string; values: unknown[] }) => {
     const expression = query.sql.split('AND ')[1]!.split(' @> ')[0]!;
-    expect(sql).toContain(`ON "${table}" USING GIN (${expression});`);
+    const predicate = query.sql.split('WHERE ')[1]!.split(/\n\s*AND /)[0]!;
+    const action = table === 'AuditLog' ? 'action' : 'name';
+    expect(predicate).toBe(`"${action}" IN ('data_subject.erasure', 'data_subject.export', 'data_subject.watchdog_failed', 'data_subject.erasure_verified')`);
+    expect(sql).toContain(`ON "${table}" USING GIN (${expression}) WHERE ${predicate};`);
     expect(query.values[0]).toBe('ada@example.com');
-    expect(query.values[1]).toEqual(['data_subject.export']);
-    expect(query.values[2]).toEqual(expect.arrayContaining(['', 'n', 't', 'u0001']));
+    expect(query.values[1]).toEqual(expect.arrayContaining(['', 'n', 't', 'u0001']));
     return [{ id: 'candidate' }];
-  } }, table, ADA, ['data_subject.export']);
+  } }, table, ADA);
   expect(rows).toEqual(['candidate']);
 });
 

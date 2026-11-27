@@ -1,2 +1,2 @@
 -- Indexed candidates for nested legacy receipt email tokens; exact matches are rechecked.
-CREATE INDEX CONCURRENTLY IF NOT EXISTS "AuditLog_dsar_receipt_tokens_idx" ON "AuditLog" USING GIN (regexp_split_to_array(lower(coalesce("diff"::text, '') || ' ' || "entityId" || ' ' || "entityType" || ' ' || coalesce("ip", '')), '[^[:alnum:]]+'));
+CREATE INDEX CONCURRENTLY IF NOT EXISTS "AuditLog_dsar_receipt_tokens_idx" ON "AuditLog" USING GIN (regexp_split_to_array(lower(coalesce("diff"::text, '') || ' ' || "entityId" || ' ' || "entityType" || ' ' || coalesce("ip", '')), '[^[:alnum:]]+')) WHERE "action" IN ('data_subject.erasure', 'data_subject.export', 'data_subject.watchdog_failed', 'data_subject.erasure_verified');

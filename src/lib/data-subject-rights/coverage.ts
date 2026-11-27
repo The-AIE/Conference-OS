@@ -13,7 +13,7 @@ import {
   type CoverageModel,
 } from './coverage-models';
 import type { AnchorName } from './inventory';
-import { findIdsByLowerEmail, findIdsByLowerPrefix, findReceiptIds, type EmailLookupTable } from './email-lookup';
+import { DATA_SUBJECT_PROCESS_ACTIONS, findIdsByLowerEmail, findIdsByLowerPrefix, findReceiptIds, type EmailLookupTable } from './email-lookup';
 import {
   emailValueMatches,
   rewriteReceiptEmails,
@@ -56,6 +56,8 @@ const ANCHORS: readonly AnchorName[] = [
 type CoverageOptions = {
   /** Catalog to walk. Defaults to COVERAGE_MODELS. Selection does not depend on its order. */
   models?: readonly CoverageModel[];
+  /** Queries in flight, 1–4. Default 1 suits serverless single-connection pools. */
+  concurrency?: number;
 };
 export type CoverageHarvest = {
   subjectEmail: string;
@@ -158,12 +160,10 @@ function recordAnchorApplies(spec: CoverageModel, field: string, anchor: AnchorN
   return spec.ownedVia?.includes(field) ?? false;
 }
 // Retain the process receipts, including when the operator is the subject.
-const DATA_SUBJECT_PROCESS_ACTIONS = new Set([
-  'data_subject.erasure', 'data_subject.export', 'data_subject.watchdog_failed', 'data_subject.erasure_verified',
-]);
+const PROCESS_ACTIONS = new Set<string>(DATA_SUBJECT_PROCESS_ACTIONS);
 function isProcessReceipt(spec: CoverageModel, row: Row): boolean {
   const action = spec.model === 'AuditLog' ? row.action : spec.model === 'DomainEvent' ? row.name : undefined;
-  return typeof action === 'string' && DATA_SUBJECT_PROCESS_ACTIONS.has(action);
+  return typeof action === 'string' && PROCESS_ACTIONS.has(action);
 }
 function receiptData(row: Row, bag: Bag): Record<string, unknown> | null {
   const data: Record<string, unknown> = {};
@@ -249,11 +249,13 @@ async function matchedEmailIds(
   if (fields.length === 0) return [];
   const table = spec.model as EmailLookupTable;
   const prefixes = emails.filter(isAnonymizedEmail).map((email) => email.slice(0, email.indexOf('@')) + '.');
-  const results = await Promise.all([
-    ...fields.map((field) => findIdsByLowerEmail(db, table, field, emails)),
-    ...fields.filter((field) => emails.length > 1 && spec.redact[field] === 'aliasRow')
-      .map((field) => findIdsByLowerPrefix(db, table, field, prefixes)),
-  ]);
+  const results: (string[] | null)[] = [];
+  for (const field of fields) {
+    results.push(await findIdsByLowerEmail(db, table, field, emails));
+    if (emails.length > 1 && spec.redact[field] === 'aliasRow') {
+      results.push(await findIdsByLowerPrefix(db, table, field, prefixes));
+    }
+  }
   return results.some((ids) => ids === null) ? null : [...new Set(results.flatMap((ids) => ids ?? []))];
 }
 function whereFor(
@@ -292,13 +294,14 @@ function whereFor(
   return or.length === 0 ? null : { OR: or };
 }
 async function load(db: object, del: Delegate, spec: CoverageModel, bag: Bag): Promise<Row[]> {
-  const [emailIds, phoneResults, receiptIds] = await Promise.all([
-    matchedEmailIds(db, spec, bag.emails),
-    Promise.all((spec.phone ?? []).map((field) =>
-      findIdsByPhone(db, spec.model as PhoneLookupTable, field, [...bag.phones]))),
-    spec.model === 'AuditLog' || spec.model === 'DomainEvent'
-      ? findReceiptIds(db, spec.model, bag.subjectEmail, [...DATA_SUBJECT_PROCESS_ACTIONS]) : [],
-  ]);
+  // Each model worker issues one query at a time, including nested selectors.
+  const emailIds = await matchedEmailIds(db, spec, bag.emails);
+  const phoneResults: (string[] | null)[] = [];
+  for (const field of spec.phone ?? []) {
+    phoneResults.push(await findIdsByPhone(db, spec.model as PhoneLookupTable, field, [...bag.phones]));
+  }
+  const receiptIds = spec.model === 'AuditLog' || spec.model === 'DomainEvent'
+    ? await findReceiptIds(db, spec.model, bag.subjectEmail) : [];
   const phoneIds = phoneResults.some((ids) => ids === null) ? null : [...new Set(phoneResults.flatMap((ids) => ids ?? []))];
   const where = whereFor(spec, bag, emailIds, phoneIds, receiptIds);
   if (where === null) return [];
@@ -337,16 +340,17 @@ async function seedContact(
 }
 async function discover(
   db: object, ready: ReturnType<typeof preflight>, bag: Bag,
-  seen: Map<string, Set<string>>,
+  seen: Map<string, Set<string>>, concurrency: number,
 ): Promise<void> {
   await seedContact(db, ready, bag, seen);
-  await Promise.all(ready.map(async ({ spec, del }) => {
-    if (spec.delegate === 'crmContact' && seen.has(spec.delegate)) return;
-    const rows = await load(db, del, spec, bag);
-    const ids = seen.get(spec.delegate) ?? new Set<string>();
-    if (!seen.has(spec.delegate)) seen.set(spec.delegate, ids);
-    for (const row of rows) {
-      ids.add(row.id);
+  const queue = ready.values();
+  await Promise.all(Array.from({ length: Math.min(concurrency, ready.length) }, async () => {
+    for (const { spec, del } of queue) {
+      if (spec.delegate === 'crmContact' && seen.has(spec.delegate)) continue;
+      const rows = await load(db, del, spec, bag);
+      const ids = seen.get(spec.delegate) ?? new Set<string>();
+      if (!seen.has(spec.delegate)) seen.set(spec.delegate, ids);
+      for (const row of rows) ids.add(row.id);
     }
   }));
 }
@@ -363,10 +367,14 @@ function snapshotHarvest(bag: Bag, seen: Map<string, Set<string>>): CoverageHarv
 export async function harvestSubjectCoverage(
   db: object, ctx: CoverageContext, options?: CoverageOptions,
 ): Promise<CoverageHarvest> {
+  const concurrency = options?.concurrency ?? 1;
+  if (!Number.isInteger(concurrency) || concurrency < 1 || concurrency > 4) {
+    throw new Error('Discovery concurrency must be an integer from 1 to 4');
+  }
   erasureKeyBytes();
   const models = subjectModels(modelsOf(options));
   const bag = bagFrom(ctx);
   const seen = new Map<string, Set<string>>();
-  await discover(db, preflight(db, models), bag, seen);
+  await discover(db, preflight(db, models), bag, seen, concurrency);
   return snapshotHarvest(bag, seen);
 }

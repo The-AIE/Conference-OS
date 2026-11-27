@@ -15,7 +15,8 @@ test('checks every committed DSAR index, including ordinary and expression index
   assert.ok(names.includes('AuditLog_actorId_idx'));
   assert.ok(names.includes('SessionSignup_clerkUserId_idx'));
   assert.ok(names.includes('EventReview_registrationId_idx'));
-  assert.ok(names.includes('CrmContact_phone_international_idx'));
+  assert.ok(names.includes('CrmContact_phone_digits_idx'));
+  assert.ok(!names.some((name) => name.endsWith('_international_idx')));
   assert.ok(names.includes('CrmContact_email_lower_idx'));
   assert.ok(names.includes('DataSubjectRequest_activeErasureKey_key'));
 });
@@ -78,7 +79,7 @@ for (const missingAll of [false, true]) {
 
 for (const missing of [true, false]) {
   test(`rejects ${missing ? 'missing' : 'invalid'} coverage selector indexes`, async () => {
-    const broken = ['AttendeeConsent_clerkUserId_idx', 'SessionReview_registrationId_idx', 'CrmContact_phone_international_idx'];
+    const broken = ['AttendeeConsent_clerkUserId_idx', 'SessionReview_registrationId_idx', 'CrmContact_phone_digits_idx'];
     class Client {
       async connect() {}
       async query(sql, [names]) {
