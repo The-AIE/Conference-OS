@@ -20,9 +20,9 @@ import {
 } from '../../src/lib/data-subject-rights/inventory';
 
 const PII_NAME =
-  /^(?:email|emailNorm|emailNormalized|phone|phoneNumber|firstName|lastName|fullName)$|(?:Email|EmailNorm|EmailNormalized|Phone|FirstName|LastName|FullName)$|^(?:name|displayName|typedName|bio|xHandle|userId)$|^(?:photo|avatar|linkedin|twitter)|(?:clerk.*id|UserId|Name)$/i;
+  /^(?:emails?|emailNorm|emailNormalized|phones?|phoneNumbers?|firstName|lastName|fullName)$|(?:Emails?|EmailNorm|EmailNormalized|Phones?|PhoneNumbers|FirstName|LastName|FullName)$|^(?:name|displayName|typedName|bio|xHandle|userIds?)$|^(?:photo|avatar|linkedin|twitter)|(?:clerk.*ids?|UserIds?|Name)$/i;
 
-const PERSON_REFERENCE_NAME = /(?:clerk.*id|userId|registrationId|By(?:Id)?)$/i;
+const PERSON_REFERENCE_NAME = /(?:clerk.*ids?|userIds?|registrationIds?|By(?:Id)?)$/i;
 export type SchemaField = { name: string; type: string; optional: boolean; pii: boolean; personReference: boolean };
 
 /**
@@ -323,6 +323,26 @@ describe('data-subject PII inventory', () => {
         }
       `),
     ).not.toThrow();
+  });
+
+  it.each([
+    'emails', 'phones', 'phoneNumbers', 'attendeeEmails', 'attendeePhones',
+    'clerkUserIds', 'memberClerkIds', 'userIds', 'registrationIds',
+  ])('requires a model containing only the %s identifier list to be classified', (field) => {
+    expect(() => classify(`model Unclassified {\n id String @id\n ${field} String[]\n}`))
+      .toThrow(/Unclassified stores personal data/);
+  });
+
+  it.each(['memberClerkIds', 'userIds', 'registrationIds'])(
+    'requires the %s person-reference list on an exempt model to be classified', (field) => {
+      expect(() => classify(`model Post {\n id String @id\n ${field} String[]\n}`))
+        .toThrow(`Post.${field}: unclassified person reference`);
+    },
+  );
+
+  it('ignores an unrelated identifier list', () => {
+    expect(() => classify('model Unclassified {\n id String @id\n tagIds String[]\n}'))
+      .not.toThrow();
   });
 
   it('requires a @pii json column to be classified', () => {
