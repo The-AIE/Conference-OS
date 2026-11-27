@@ -166,6 +166,7 @@ const eslintConfig = defineConfig([
     ".agents/**",
     "plugins/**",
     // Local scratch
+    ".audit/**",
     "uiux_*.mjs",
   ]),
 ]);
