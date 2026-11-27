@@ -4,10 +4,10 @@
  */
 
 /**
- * Vercel BotID `protect` path list — Phase 1
+ * Vercel BotID (#951, #960, #963, #965) `protect` path list — Phase 1
  * highest-risk public flows through Phase 5's remaining pre-auth API
  * routes. Split into its own module (no side effects, safe to import from
- * a test) so `instrumentation-client.ts`'s `initBotId({ protect:... })`
+ * a test) so `instrumentation-client.ts`'s `initBotId({ protect: ... })`
  * call and the route-contract test in
  * `tests/unit/bot-protection-paths.test.ts` share exactly one source of
  * truth instead of two hand-maintained lists that could silently drift
@@ -23,7 +23,7 @@
  * list means BotID's client-side challenge CAN attach for at least some
  * callers of that path/method. It does not guarantee every caller gets
  * checked server-side — `/api/subscribe` specifically enforces
- * `assertNotBot` conditionally (same-origin only; see its own file-level
+ * `assertNotBot()` conditionally (same-origin only; see its own file-level
  * comment and this file's Phase 5 section below for why). Don't assume
  * every entry below means "always enforced" without checking the calling
  * route's own logic.
@@ -76,8 +76,10 @@ export const BOTID_PROTECTED_PATHS: BotIdProtectedPath[] = [
   { path: "/events/*/sponsor-claim/*", method: "POST" },
   { path: "/sponsor-claim/*", method: "POST" }, // custom-domain short path
 
-  // --- Phase 2 — lower fraud/cost stakes than Phase 1: no per-call
-  // spend, ticket-inventory, or money-path exposure.
+  // --- Phase 2 (#960) — lower fraud/cost stakes than Phase 1: no per-call
+  // spend, no ticket-inventory or money-path exposure. Deferred out of
+  // #951 per that issue's own acceptance criteria, not because they don't
+  // need protection.
   // CFP submission.
   { path: "/events/*/cfp", method: "POST" },
   { path: "/cfp", method: "POST" }, // custom-domain short path
@@ -88,7 +90,8 @@ export const BOTID_PROTECTED_PATHS: BotIdProtectedPath[] = [
   { path: "/events/*/review", method: "POST" },
   { path: "/review", method: "POST" }, // custom-domain short path
 
-  // --- Phase 3 — remaining pre-auth public writers.
+  // --- Phase 3 (#963) — remaining pre-auth public writers surfaced by
+  // #960's cross-vendor review, outside that PR's own 3-flow scope.
   // Scholarship application.
   { path: "/events/*/scholarships/apply", method: "POST" },
   { path: "/scholarships/apply", method: "POST" }, // custom-domain short path
@@ -104,9 +107,10 @@ export const BOTID_PROTECTED_PATHS: BotIdProtectedPath[] = [
   { path: "/events/*/confirmation", method: "POST" },
   { path: "/confirmation", method: "POST" }, // custom-domain short path
 
-  // --- Phase 4 — GET-mutation reliability bugs (token
+  // --- Phase 4 (#963 item 2, #965) — GET-mutation reliability bugs (token
   // consumption / verification moved off page-render onto an explicit
-  // client-initiated call) plus another pre-auth writer.
+  // client-initiated call) plus one more pre-auth writer #965's review
+  // surfaced.
   // CFP reviewer-invite claim — moved off GET-triggered page render.
   { path: "/events/*/reviewer-invite/*", method: "POST" },
   { path: "/reviewer-invite/*", method: "POST" }, // custom-domain short path
@@ -118,13 +122,13 @@ export const BOTID_PROTECTED_PATHS: BotIdProtectedPath[] = [
   // so it is not custom-domain reachable and needs no short-path pair.
   { path: "/preferences", method: "POST", exemptFromCustomDomainVariant: true },
 
-  // --- Phase 5 — API-route protection.
+  // --- Phase 5 (#963 item 4, #965 finding 3) — the API-route decision.
   // All four entries below are API routes, never rewritten by the
   // custom-domain middleware (same exemption class as /api/support/chat).
   // The first three (notify, csat, push/subscribe) have only
   // same-origin-confirmed callers, so BotID's client-side challenge
   // reliably attaches and the server-side check is unconditional. The
-  // fourth (api/subscribe) is DIFFERENT: it also has a real external
+  // fourth (/api/subscribe) is DIFFERENT: it also has a real external
   // cross-origin caller (the separate conferenceos.io marketing site) that
   // can never carry the challenge signal regardless — its server-side
   // check is conditional on Origin. See that route's own file-level
@@ -137,7 +141,7 @@ export const BOTID_PROTECTED_PATHS: BotIdProtectedPath[] = [
   { path: "/api/support/csat/*", method: "POST", exemptFromCustomDomainVariant: true },
   // Web-push subscription capture (DELETE requires the same identity check
   // as POST plus row ownership, so it is lower-priority; not added here to
-  // keep this scope bounded).
+  // keep this PR scoped to the finding as written).
   { path: "/api/push/subscribe", method: "POST", exemptFromCustomDomainVariant: true },
   // Newsletter subscribe. Protected for same-origin calls only
   // (newsletter-signup-form.tsx) — the route itself carries an
@@ -148,14 +152,14 @@ export const BOTID_PROTECTED_PATHS: BotIdProtectedPath[] = [
   // leg's challenge signal regardless. See that route's own file-level
   // comment for the full reasoning.
   { path: "/api/subscribe", method: "POST", exemptFromCustomDomainVariant: true },
-  // Public contact form  — same-origin only (contact-form.tsx).
+  // Public contact form (#1123) — same-origin only (contact-form.tsx).
   // Email-send-only path; rate-limited + honeypot + assertNotBot.
   {
     path: "/api/public/contact",
     method: "POST",
     exemptFromCustomDomainVariant: true,
   },
-  // Public bug / feedback widget. Same-origin fetch from
+  // Public bug / feedback widget (#2341). Same-origin fetch from
   // BugReporter. Signed-in and demo submissions use a server action and
   // do not depend on this entry.
   {
@@ -164,8 +168,8 @@ export const BOTID_PROTECTED_PATHS: BotIdProtectedPath[] = [
     exemptFromCustomDomainVariant: true,
   },
 
-  // --- Phase 6  — media credentials
-  // application. submitMediaRegistration already calls assertNotBot
+  // --- Phase 6 (#791 round 2 review, MEDIUM finding) — media credentials
+  // application. submitMediaRegistration() already calls assertNotBot()
   // server-side, but this route was never added to the `protect` list, so
   // BotID's client-side challenge was never wired up for it — either a
   // false block of real applicants (if the server check is later tightened
@@ -173,7 +177,7 @@ export const BOTID_PROTECTED_PATHS: BotIdProtectedPath[] = [
   { path: "/events/*/media/apply", method: "POST" },
   { path: "/media/apply", method: "POST" }, // custom-domain short path
 
-  // ---  media partner organization application ---
+  // --- #1248 media partner organization application ---
   { path: "/events/*/media-partners/apply", method: "POST" },
   { path: "/media-partners/apply", method: "POST" },
 ];

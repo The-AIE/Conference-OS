@@ -4,13 +4,13 @@
  */
 
 /**
- * Pure config resolver for the public event landing page (#318).
+ * Pure config resolver for the public event landing page (#318 / #1213).
  *
  * Merges EventPageConfig over a polished default template. Unconfigured or
  * partially-configured events always fall back per field so the page never
  * renders broken/empty. Sections with no backing data are omitted.
  *
- * Section order + visibility: EventPageSection rows  are canonical when
+ * Section order + visibility: EventPageSection rows (#1213) are canonical when
  * present; EventPageConfig.sections JSON is the legacy fallback; type-aware
  * defaults apply when neither is set. Unknown section keys are ignored.
  */
@@ -66,7 +66,7 @@ export type SectionConfigEntry = {
 };
 
 /**
- * DB row shape for EventPageSection. Kept structural (not Prisma-
+ * DB row shape for EventPageSection (#1213). Kept structural (not Prisma-
  * imported) so pure unit tests and edge runtimes can use it without the client.
  */
 export type EventPageSectionRow = {
@@ -120,9 +120,9 @@ export type ResolvedEventPageConfig = {
   aboutBody: string | null;
   logoUrl: string | null;
   heroImageUrl: string | null;
-  /**  optional hero background video (autoplay muted loop, motion-gated). */
+  /** #1182: optional hero background video (autoplay muted loop, motion-gated). */
   heroVideoUrl: string | null;
-  /**  still shown under reduced-motion / before video load; falls back to heroImageUrl. */
+  /** #1182: still shown under reduced-motion / before video load; falls back to heroImageUrl. */
   heroPosterUrl: string | null;
   /** Valid #rrggbb accent or null. */
   accentColor: string | null;
@@ -238,7 +238,7 @@ export function sectionRowsToConfig(
 
 /**
  * Resolve the effective section order + visibility for an event.
- * Prefer EventPageSection rows; fall back to EventPageConfig.sections
+ * Prefer EventPageSection rows (#1213); fall back to EventPageConfig.sections
  * JSON (#318); then type-aware defaults.
  */
 export function resolveSectionEntries(
@@ -259,7 +259,7 @@ export function resolveSectionEntries(
  * Pass `eventType` so unconfigured events get type-sensible section defaults
  * (Dinner hides CFP/tracks/sponsors; Cohort hides expo/CFP; etc.).
  *
- * Pass `pageSectionRows`  when available — they override legacy
+ * Pass `pageSectionRows` (#1213) when available — they override legacy
  * EventPageConfig.sections JSON for order and visibility.
  */
 export function resolveEventPageConfig(
@@ -305,14 +305,14 @@ export function resolveEventPageConfig(
   const heroImageUrl =
     nonEmpty(config?.heroImageUrl) ?? nonEmpty(fallback.bannerUrl);
 
-  //  hero background video is opt-in (no event-level fallback). The
+  // #1182: hero background video is opt-in (no event-level fallback). The
   // poster is the reduced-motion / pre-load still; when the organizer leaves
   // it blank it falls back to the resolved hero image so a video hero always
   // has a legible frame to show when motion is suppressed.
   const heroVideoUrl = nonEmpty(config?.heroVideoUrl);
   const heroPosterUrl = nonEmpty(config?.heroPosterUrl) ?? heroImageUrl;
 
-  //  accent authority: Event.themeAccentColor is canonical;
+  // #661 accent authority: Event.themeAccentColor is canonical;
   // EventPageConfig.accentColor is legacy fallback only when Event is null.
   const accentColor = resolveCanonicalAccent({
     themeAccentColor: fallback.themeAccentColor,
@@ -354,13 +354,13 @@ export function buildEventPageDataAvailability(flags: {
   scholarshipOpen?: boolean;
   hasTracks?: boolean;
   /**
-   *  per-event sizzle reel URL (Event.sizzleVideoUrl). Pass true only
+   * #917: per-event sizzle reel URL (Event.sizzleVideoUrl). Pass true only
    * when a real video URL is set — no Organization fallback.
    */
   hasSizzleVideo?: boolean;
-  /**  at least one published Session with isFeatured=true. */
+  /** #917: at least one published Session with isFeatured=true. */
   hasFeaturedKeynotes?: boolean;
-  /**  at least one APPROVED + isHighlighted EventTestimonial. */
+  /** #917: at least one APPROVED + isHighlighted EventTestimonial. */
   hasHighlightedReviews?: boolean;
   isCompleted?: boolean;
   /**

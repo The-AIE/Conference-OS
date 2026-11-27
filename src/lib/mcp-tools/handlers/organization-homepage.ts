@@ -15,7 +15,7 @@ import { optTextOrNull } from "./page-config";
 /**
  * Best-effort ISR invalidation for the surfaces that render Organization
  * homepage fields: the root page, the organizer form, and the featured
- * event's page (which renders the composed homepage plan) — both the
+ * event's page (which renders the composed homepage plan, #1973) — both the
  * new and the previous featured event, since the old one stops composing.
  */
 async function revalidateOrganizationHomepage(

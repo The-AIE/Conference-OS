@@ -17,7 +17,7 @@ export type IdentityActor = {
   email: string | undefined;
   /**
    * Every email the provider marks verified (primary included), trimmed,
-   * lowercased, and de-duplicated. Unverified addresses never appear.
+   * lowercased, and de-duplicated (#2001). Unverified addresses never appear.
    * Used to link records a person created under any of their own addresses.
    */
   verifiedEmails: string[];
@@ -49,13 +49,13 @@ export interface IdentityProvider {
   /**
    * Cheap subject lookup. `string` is a confirmed session, `null` is a
    * confirmed anonymous visitor. Must not convert an infrastructure or
-   * programmer failure into `null` — throw (or let `resolveActor`
+   * programmer failure into `null` — throw (or let `resolveActor()`
    * return `transient_error`) so authorization gates can fail closed.
    */
   getSubject(): Promise<string | null>;
   getActor(): Promise<IdentityActor | null>;
   /**
-   * Ids of the accounts on which this exact address is verified.
+   * Ids of the accounts on which this exact address is verified (#2001 PR 2).
    * Unverified copies never count. Throws when the provider can't answer
    * completely, so callers fail closed.
    */

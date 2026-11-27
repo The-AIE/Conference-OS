@@ -14,7 +14,7 @@ import {
 } from '@/lib/demo-mode';
 
 export type DemoSessionState = {
-  /** True only when cookie is present AND Event.demoMode still enables preview. */
+  /** True only when cookie is present AND Event.demoMode still enables preview (#1210). */
   active: boolean;
   eventSlug: string | null;
 };
@@ -55,7 +55,7 @@ export async function clearDemoSessionCookiesServer(): Promise<void> {
     store.delete(DEMO_SESSION_COOKIE);
     store.delete(DEMO_EVENT_SLUG_COOKIE);
   } catch {
-    // cookies can throw outside a request context (tests / build).
+    // cookies() can throw outside a request context (tests / build).
   }
 }
 
@@ -67,7 +67,7 @@ export async function clearDemoSessionCookiesServer(): Promise<void> {
  * cookie alone never grants access to non-demo events and never authorizes
  * mutations.
  *
- *  when the cookie is present but demo mode is no longer enabled for
+ * #1210: when the cookie is present but demo mode is no longer enabled for
  * the relevant scope, clear the cookies and report inactive so the banner and
  * every other reader of this function agree.
  */
@@ -98,7 +98,7 @@ export async function readDemoSessionCookies(): Promise<DemoSessionState> {
   if (!stillEnabled) {
     // Stale cookie after demo mode was turned off — invalidate so other
     // paths (client indicator, middleware bypass chrome) stop treating it
-    // as an active preview.
+    // as an active preview (#1210).
     try {
       store.delete(DEMO_SESSION_COOKIE);
       store.delete(DEMO_EVENT_SLUG_COOKIE);

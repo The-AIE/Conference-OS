@@ -63,7 +63,7 @@ export const FIELD_AAD = {
   // ── Contracts (I-14) ──
   EVENT_SPONSOR_CONTRACT_URL: 'EventSponsor.contractUrl',
 
-  // ── Site-level integration settings  ──
+  // ── Site-level integration settings (#658) ──
   SITE_WEBINAR_API_KEY: 'SiteIntegrationSettings.webinarApiKey',
 
   // ── CE / professional PII (schema comment → #95) ──
@@ -75,14 +75,14 @@ export const FIELD_AAD = {
   REGISTRATION_ANSWER_SENSITIVE: 'RegistrationAnswer.value.sensitive',
 
   // ── Lead-capture / booth staff (I-14) ──
-  //  stores BoothStaffToken credentials as one-way SHA-256 (tokenHash),
+  // #1249 stores BoothStaffToken credentials as one-way SHA-256 (tokenHash),
   // not sealField. Keep these AAD reservations for a future reversible secret
   // in this area (e.g. admin-readable webhook/API material) — do not repurpose
   // or delete; do not use for the bearer scanning token itself.
   BOOTH_STAFF_TOKEN: 'BoothStaffToken.token',
   LEAD_CAPTURE_TOKEN: 'LeadCapture.token',
 
-  // ── Lead contact PII (F-39) ──
+  // ── Lead contact PII (#1120 / F-39) ──
   // Captured attendee contact fields. Not lookup keys: Lead is never queried
   // by these columns (dedup is capturedByTokenId+idempotencyKey; listing
   // orders by capturedAt). CrmContact.email stays plaintext and out of scope.

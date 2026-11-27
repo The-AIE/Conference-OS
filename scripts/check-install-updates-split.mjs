@@ -11,8 +11,8 @@
  * `git show <pinned-sha>:src/lib/install-updates.ts` with the declarations
  * now living in `src/lib/install-updates.ts` and, once the split starts,
  * `src/lib/install-updates/*.ts`. Each base declaration must appear exactly
- * once. Executable TypeScript tokens must match; comments and formatting are
- * ignored. Imports and `export { ... } from "..."` re-exports are
+ * once. Text must match after normalizing line endings and trailing
+ * whitespace only. Imports and `export { ... } from "..."` re-exports are
  * not declarations. A local `export { Name }` is a bridge for a private
  * helper whose declaration text stays unexported, not a new declaration.
  *
@@ -40,17 +40,12 @@ export const LINE_CAP = 500;
  * @returns {string}
  */
 export function normalizeDeclarationText(text) {
-  const sourceFile = ts.createSourceFile(
-    "declaration.ts",
-    String(text),
-    ts.ScriptTarget.Latest,
-    true,
-    ts.ScriptKind.TS,
-  );
-  return ts
-    .createPrinter({ removeComments: true, newLine: ts.NewLineKind.LineFeed })
-    .printFile(sourceFile)
-    .trim();
+  return String(text)
+    .replace(/\r\n/g, "\n")
+    .replace(/\r/g, "\n")
+    .split("\n")
+    .map((line) => line.replace(/[ \t]+$/g, ""))
+    .join("\n");
 }
 
 /**

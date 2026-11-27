@@ -4,7 +4,7 @@
  */
 
 /**
- * Post-registration "Grow your karma" step helpers.
+ * Post-registration "Grow your karma" step helpers (#1066).
  *
  * Renders active CLICK_OUT / IN_APP catalog rows (sortOrder). Newsletter
  * rows require explicit consent + a successful Beehiiv call before award.
@@ -278,7 +278,7 @@ export type NewsletterSubscribeKarmaResult =
     };
 
 /**
- * Consent-backed newsletter subscribe + karma award ( constraint 3).
+ * Consent-backed newsletter subscribe + karma award (#1066 constraint 3).
  * Consent must be explicitly true; logs AttendeeConsent; awards only after
  * a successful Beehiiv call (or local-only when Beehiiv is unconfigured —
  * unconfigured does NOT award, so points never imply a real subscription).

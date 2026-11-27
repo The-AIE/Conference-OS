@@ -8,7 +8,7 @@
  *
  * Badges are DB-driven definitions with JSON criteria. Evaluation supports:
  *   - { "minKarma": N }  — user karma score >= N
- *   - { "role": "speaker" | "sponsor" |... } — user holds that role
+ *   - { "role": "speaker" | "sponsor" | ... } — user holds that role
  *
  * Award pass is idempotent via UserBadge @@unique([clerkUserId, badgeId]).
  * Deactivating a badge stops new awards; existing UserBadge rows remain.

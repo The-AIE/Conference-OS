@@ -4,7 +4,7 @@
  */
 
 /**
- * Pure helpers for  prospect CSV import.
+ * Pure helpers for #876 prospect CSV import.
  * Column mapper, dry-run planning, collision flags — no Prisma.
  */
 
@@ -98,7 +98,7 @@ const DEFAULT_ALIASES: Record<
   lastName: ["last name", "lastname", "last", "surname", "family name"],
   fullName: ["name", "full name", "fullname", "contact name"],
   companyName: ["company", "organization", "org", "company name", "account"],
-  //  "role" is NOT a jobTitle alias — it collided with roleHint's own
+  // #1598: "role" is NOT a jobTitle alias — it collided with roleHint's own
   // "role" alias, and because jobTitle is checked first in this object's
   // iteration order, a bare "role" column (exactly what the import wizard's
   // own placeholder recommends) silently mapped to job title instead of the
@@ -278,7 +278,7 @@ export function planProspectCsvImport(input: {
   mapping?: ProspectCsvColumnMapping | null;
   existingByEmail: Map<string, ExistingContactForImport>;
   /**
-   *  wizard step 1: a batch-level role hint / tags the organizer picks
+   * #1598 wizard step 1: a batch-level role hint / tags the organizer picks
    * once for the whole upload (sponsor/partner/speaker prospect + tags).
    * Applied only to rows whose own mapped column didn't already supply a
    * value — a per-row "role" column always wins over the batch default.
@@ -336,7 +336,7 @@ export function planProspectCsvImport(input: {
     if (prospect.roleHints.length === 0 && defaultRoleHints.length > 0) {
       prospect.roleHints = defaultRoleHints;
     }
-    // Must match defaultRoleHint's
+    // #1598 review round 1 (Codex, Medium #3): must match defaultRoleHint's
     // only-when-empty contract exactly — a row with its own tags keeps ONLY
     // its own tags. Unioning in the batch default here overrode a stated
     // fallback semantic with an unrequested merge semantic.

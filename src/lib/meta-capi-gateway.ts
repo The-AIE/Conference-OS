@@ -4,7 +4,7 @@
  */
 
 /**
- * META_CAPI_GATEWAY_HOSTS parsing, shared by the CSP builder and the
+ * META_CAPI_GATEWAY_HOSTS parsing (#2293), shared by the CSP builder and the
  * bootstrap doctor so they can never disagree about what is valid.
  *
  * Accepts only exact DNS hostnames whose last label starts with a letter, so

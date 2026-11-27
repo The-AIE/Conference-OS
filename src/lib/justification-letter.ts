@@ -4,7 +4,7 @@
  */
 
 /**
- * "Convince Your Boss" letter composer.
+ * "Convince Your Boss" letter composer (#1062).
  *
  * Pure, dependency-light, no I/O — the entire letter is deterministic template
  * composition. Deliberately NOT an LLM call: the letter must be free per

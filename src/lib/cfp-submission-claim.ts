@@ -14,7 +14,7 @@ const log = createLogger("cfp-submission-claim");
 
 /**
  * Link unowned CFP submissions to the CURRENTLY SIGNED-IN account by any of
- * its verified emails.
+ * its verified emails (#2001).
  *
  * - The email match is literal (see verified-email-match.ts), never ILIKE.
  * - Writes only rows whose clerkUserId is null, in one conditional update, so
@@ -23,7 +23,7 @@ const log = createLogger("cfp-submission-claim");
  * - Never accepts an email parameter; emails come from the session actor.
  *
  * SpeakerApplicant has no account column (only emailNorm), so applicants are
- * not linked here; adding one requires a migration.
+ * not linked here; adding one needs a migration (tracked for PR 2 of #2001).
  */
 export async function claimCfpSubmissionsForCurrentUser(): Promise<{
   linked: number;
@@ -58,12 +58,12 @@ export const PROFILE_CFP_SUBMISSION_SELECT = {
 export type ProfileCfpSubmissionsInput = {
   clerkUserId: string;
   verifiedEmails: readonly string[];
-  /** True when claimCfpSubmissionsForCurrentUser completed on this render. */
+  /** True when claimCfpSubmissionsForCurrentUser() completed on this render. */
   linkSucceeded: boolean;
 };
 
 /**
- * Read filter for "my CFP submissions" on /profile.
+ * Read filter for "my CFP submissions" on /profile (#2001).
  *
  * Returns only rows this account owns. When the link step failed on this
  * render, it also returns unowned rows (clerkUserId null) whose stored email

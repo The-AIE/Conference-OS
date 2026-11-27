@@ -856,7 +856,7 @@ export interface PushSavedSegmentToCrmResult {
 }
 
 /**
- *  Resolve a SavedSegment's membership with compileSegmentFilter at
+ * #476: Resolve a SavedSegment's membership with compileSegmentFilter at
  * push time (snapshot of who matches **now**), then push each registration
  * through the CRM adapter. Event-scoped only — segment and registrations
  * must belong to the same event. Writes CrmSync rows per record via

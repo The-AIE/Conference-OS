@@ -4,7 +4,7 @@
  */
 
 /**
- * Pure validation + status-lifecycle helpers for  media credential
+ * Pure validation + status-lifecycle helpers for #791 media credential
  * applications. Mirrors the scholarship form boundary (zod schema shared by
  * client form and server action) without inventory/affiliate concerns.
  */
@@ -23,7 +23,7 @@ export type MediaRegistrationStatus = (typeof MEDIA_REGISTRATION_STATUSES)[numbe
 
 /**
  * Allowed transitions. Terminal states (APPROVED, DENIED) cannot move
- * further; conversion to a comped Registration happens on APPROVED.
+ * further; conversion to a comped Registration happens on APPROVED (#792).
  */
 const ALLOWED_TRANSITIONS: Record<
   MediaRegistrationStatus,
@@ -113,8 +113,8 @@ export const mediaRegistrationFormSchema = z.object({
     .max(2000, 'Please keep coverage plans under 2000 characters'),
   datesAttending: trimmedRequired('Dates attending', 2, 500),
   /**
-   *  optional media-partner EventSponsor id for a sponsored
-   * press-credential slot. Empty/omitted = independent  flow.
+   * #1248 optional media-partner EventSponsor id for a sponsored
+   * press-credential slot. Empty/omitted = independent #791 flow.
    */
   sponsoringEventSponsorId: z
     .string()
@@ -144,7 +144,7 @@ export type MediaRegistrationDecision = z.infer<
 >;
 
 /**
- *  the ticket type a media approval draws from must be a $0, comped
+ * #792: the ticket type a media approval draws from must be a $0, comped
  * type belonging to the same event. Revenue reports exclude by
  * `TicketType.isComped` (not a per-registration flag), so approving against
  * a paid type would silently count as revenue.

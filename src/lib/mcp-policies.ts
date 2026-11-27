@@ -4,7 +4,7 @@
  */
 
 /**
- * MCP legal / policy tools.
+ * MCP legal / policy tools (#2084).
  *
  * Event policies are plain text (public pages use whitespace-pre-wrap).
  * OrganizationLegalDocument bodies are markdown. Neither tool deletes rows

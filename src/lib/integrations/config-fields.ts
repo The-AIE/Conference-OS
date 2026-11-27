@@ -126,7 +126,7 @@ export const INTEGRATION_CONFIG_FIELDS: Readonly<
         "Optional board for sponsor / deal pushes. Falls back to the default board.",
     },
   ],
-  // Twenty CRM export valve: object name mapping only.
+  // Twenty CRM export valve (#881): object name mapping only.
   // TWENTY_API_KEY + TWENTY_BASE_URL stay in deployment env (Tier C decision
   // pending for per-event encrypted storage — see ADR-002).
   twenty: [
@@ -179,10 +179,11 @@ export const GENERIC_CONFIG_FIELDS: readonly IntegrationConfigField[] = [
  * `"toString"` would otherwise resolve to an INHERITED `Object.prototype`
  * member (e.g. the `Object` constructor function itself) instead of
  * `undefined` — and the caller's `?? GENERIC_CONFIG_FIELDS` fallback never
- * triggers for a non-nullish value, so a `.map` a few lines up the call
- * stack would throw on that inherited, non-array value. This is reachable
- * from a manually corrupted or future-writer row on the read path, not just
- * the existing write-time check.
+ * triggers for a non-nullish value, so a `.map()` a few lines up the call
+ * stack would throw on that inherited, non-array value. Found by cross-
+ * vendor review (#988 PR #1012, round 1) after this function became
+ * reachable from a manually-corrupted or future-writer row on the read
+ * path this PR added, not just the previously-existing write-time check.
  */
 export function getConfigFieldsForIntegration(
   integrationId: string,
@@ -204,7 +205,7 @@ export function getAllowlistedConfigKeys(integrationId: string): ReadonlySet<str
  * present on a smuggled payload. Checked case-insensitively against the
  * full key and common substrings.
  *
- * Includes a bare `token` match: the original
+ * Includes a bare `token` match (#80 code review round 4): the original
  * pattern only caught specific compounds (authToken, accessToken,
  * refreshToken), missing "token" on its own and other common compounds
  * like apiToken/sessionToken/idToken that don't share one of those exact
@@ -214,7 +215,7 @@ export function getAllowlistedConfigKeys(integrationId: string): ReadonlySet<str
  * regardless of this pattern. `partitionExistingConfig` (#80) is a NEW
  * caller that intentionally preserves non-allowlisted ("foreign") keys —
  * this pattern is its ONLY defense for those, so the gap became directly
- * exploitable through it specifically.
+ * exploitable through it specifically. Reproduced and confirmed by Codex.
  */
 const SECRET_KEY_PATTERN =
   /(?:api[_-]?key|token|secret|password|passwd|private[_-]?key|webhook[_-]?url|account[_-]?sid|client[_-]?secret|bearer|credential)/i;
@@ -292,13 +293,13 @@ export function getIntegrationEnvStatusMessage(
 }
 
 /**
- * A "canonicalize" parser, not a boolean predicate: returns a fresh, minimal
- * reconstruction of `value` containing
+ * A "canonicalize" parser, not a boolean predicate (#80 code review
+ * round 7): returns a FRESH, minimal reconstruction of `value` containing
  * only the fields this codebase actually recognizes, or `undefined` if
  * `value` isn't the expected shape at all. A boolean-returning validator
  * that then preserves the ORIGINAL input verbatim is a bypass waiting to
- * happen —  closed "an array of arbitrary objects" (the outer
- * shape passed, contents didn't matter), and  found even a
+ * happen — round 6 closed "an array of arbitrary objects" (the outer
+ * shape passed, contents didn't matter), and round 7 found even a
  * per-element boolean shape-check still let an EXTRA, unrelated property
  * ride along on an otherwise-valid element, since "has all the required
  * fields, correctly typed" doesn't mean "has ONLY those fields." Parse-
@@ -316,8 +317,9 @@ type ForeignConfigKeyParser = (value: unknown) => unknown | undefined;
  * writing structured (non-scalar, or otherwise not describable by
  * `INTEGRATION_CONFIG_FIELDS`) data onto an existing EventIntegration row.
  *
- * Deliberately a closed allowlist, not a blocklist: a blocklist can only catch
- * secret names it happens to
+ * Deliberately a closed allowlist, not a blocklist (#80 code review round
+ * 5, replacing an earlier "preserve everything except secret-looking"
+ * design): a blocklist can only ever catch secret NAMES it happens to
  * recognize, and a naive blocklist checks the top-level key only — a
  * secret nested inside an unrecognized wrapper object
  * (`{ settings: { databaseUrl: "..." } }`) sails through untouched
@@ -336,7 +338,7 @@ const KNOWN_FOREIGN_CONFIG_KEYS: Readonly<
     // integration id's own generic config form. Returns a freshly
     // reconstructed array (every element rebuilt from only its known
     // fields — see reconstructPlausibleFieldMappingsArray's own doc
-    // comment for the  and 7 bypasses this closes), or
+    // comment for the round 6 and 7 bypasses this closes), or
     // `null` (falsy) if anything doesn't fit.
     fieldMappings: (value) =>
       reconstructPlausibleFieldMappingsArray(value) ?? undefined,
@@ -346,7 +348,7 @@ const KNOWN_FOREIGN_CONFIG_KEYS: Readonly<
     // integration row alongside the ESP-config form and the field-mapping
     // engine above. Same reconstruct-not-preserve discipline.
     signupRouting: (value) => reconstructSignupRoutingConfig(value),
-    //  tags applied when a new CFP submission is pushed to Beehiiv,
+    // #2309: tags applied when a new CFP submission is pushed to Beehiiv,
     // written by saveBeehiivCfpSubmissionTagsAction on this same row.
     // Same reconstruct-not-preserve discipline: a non-array or an array
     // that is not entirely strings is dropped rather than stored raw.
@@ -372,7 +374,7 @@ function isValidScalarConfigValue(value: unknown): boolean {
  *
  * The caller spreads the result ahead of its own fresh write so a save
  * from one feature's form doesn't wholesale-replace the whole JSON
- * column and silently delete another feature's data.
+ * column and silently delete another feature's data (#80 code review).
  * This is a POSITIVE allowlist across both known-legitimate sources —
  * any key not recognized by either is always dropped, and a
  * secret-looking KEY NAME is dropped even if it happens to be
@@ -397,7 +399,7 @@ export function preserveKnownConfigKeys(
 
   const existing = existingConfigRaw as Record<string, unknown>;
   const scalarAllowlist = getAllowlistedConfigKeys(integrationId);
-  // Own-property guard (same reason as getConfigFieldsForIntegration
+  // Own-property guard (same reason as getConfigFieldsForIntegration()
   // above): `integrationId` is unconstrained, so a bare bracket lookup on
   // KNOWN_FOREIGN_CONFIG_KEYS for e.g. "constructor" would resolve to an
   // inherited Object.prototype member instead of undefined.
@@ -421,8 +423,8 @@ export function preserveKnownConfigKeys(
     // an inherited, CALLABLE Object.prototype member and get treated as a
     // "registered parser" (garbage output, closed-allowlist violation);
     // "hasOwnProperty" or "__proto__" would throw instead (a fail-open ->
-    // fail-crash flip, still a real bug). Found by
-    // while auditing the prior sibling lookups.
+    // fail-crash flip, still a real bug). Found by cross-vendor review
+    // while auditing #988's sibling lookups (PR #1012 round 2).
     if (!Object.hasOwn(foreignRegistry, key)) continue;
     const parseForeignValue = foreignRegistry[key];
     if (parseForeignValue) {
@@ -440,7 +442,7 @@ export function preserveKnownConfigKeys(
  * for any read path (Resend/CRM adapter resolution, the admin inventory
  * page) that needs the saved values back out.
  *
- * `integrationId` is REQUIRED  and enforced with the same defense
+ * `integrationId` is REQUIRED (#988) and enforced with the same defense
  * -in-depth this file's own write-side choke point (`sanitizeIntegrationConfig`)
  * already applies: a key is dropped if it's secret-looking (regardless of
  * allowlist membership) OR not on that integration's own allowlist. Nothing
@@ -492,17 +494,17 @@ export function parseStoredIntegrationConfig(
  * explicitly rejects a null-prototype object as Client Component props
  * ("Classes or null prototypes are not supported"), so a null-proto map
  * would crash the render the moment it's passed as a prop, regardless of
- * whether any row's key actually collided. `Object.fromEntries` is safe
+ * whether any row's key actually collided. `Object.fromEntries()` is safe
  * on both counts: it builds a normal `Object.prototype`-based object via
  * `CreateDataProperty` (not `[[Set]]`/bracket assignment), so a
  * `"__proto__"`-named row becomes a genuine own property AND the result
  * still passes the serializer's plain-object check. Same reasoning
- * `reconstructPlausibleRule` (src/lib/esp/field-mapping.ts) already
+ * `reconstructPlausibleRule()` (src/lib/esp/field-mapping.ts) already
  * documents for the identical class of write. Found by cross-vendor
- * review auditing the prior own unconstrained-integrationId threat model for
- * the render path that consumes `parseStoredIntegrationConfig`'s output
- * (the first attempted fix used
- * `Object.create(null)` and was itself caught wrong by ).
+ * review auditing #988's own unconstrained-integrationId threat model for
+ * the render path that consumes `parseStoredIntegrationConfig()`'s output
+ * (PR #1012, rounds 2-3 — round 2's first attempted fix used
+ * `Object.create(null)` and was itself caught wrong by round 3).
  */
 export function buildKeyedMap<Row, Value>(
   rows: readonly Row[],

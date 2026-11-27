@@ -4,10 +4,10 @@
  */
 
 /**
- * Home and featured-event surfaces.
+ * Home and featured-event surfaces (#1983).
  *
  * One organization's HomepageSection rows feed two public pages: the site
- * root and the featured event's page. A row whose key starts with
+ * root and the featured event's page (#1973). A row whose key starts with
  * `home-` belongs to the root only. While at least one such row is in the
  * effective plan, the root renders only those rows and the featured event
  * page renders only the others. With none, both pages render the same plan

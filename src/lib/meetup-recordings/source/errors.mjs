@@ -3,7 +3,7 @@
  * SPDX-License-Identifier: AGPL-3.0-or-later
  */
 // The only error type the recordings sync raises on purpose.
-// Conference-os-specific orchestration lives in../index.ts.
+// Conference-os-specific orchestration lives in ../index.ts.
 /**
  * errors.mjs — the only error type the content syncs raise on purpose.
  *

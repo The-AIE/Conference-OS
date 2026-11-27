@@ -48,7 +48,7 @@ function subscribe(callback: () => void) {
  * the server, so server-rendered HTML never contains a stale clock).
  *
  * useSyncExternalStore requires getSnapshot to return a referentially stable
- * value when nothing has actually changed — getRemaining builds a fresh
+ * value when nothing has actually changed — getRemaining() builds a fresh
  * object every call, which (without this cache) makes React think the store
  * changes on every single check and spin into an infinite render loop (React
  * error #185, "Maximum update depth exceeded"). This only surfaced in a real

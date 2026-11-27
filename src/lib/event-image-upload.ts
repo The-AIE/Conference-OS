@@ -4,10 +4,10 @@
  */
 
 /**
- * Pure helpers for organizer event image uploads:
+ * Pure helpers for organizer event image uploads (#1099):
  * banner / logo / hero via UploadThing.
  *
- * Security notes (mirrors  Production Hub attachment discipline):
+ * Security notes (mirrors #972 Production Hub attachment discipline):
  * - Exact MIME allowlist only (no `image/*`, no SVG — XSS vector).
  * - Per-kind byte caps enforced before presign and again in onUploadComplete.
  * - URL provenance is checked with {@link isAllowedUploadThingUrl}.
@@ -85,7 +85,7 @@ export type EventImageCandidateFile = {
 };
 
 /**
- * Fields `upload_event_image` may set. Distinct from
+ * Fields `upload_event_image` may set (#2278). Distinct from
  * {@link EventImageKind}, which is the organizer presign route's
  * banner|logo|hero set. hero / heroPoster / banner / sizzlePoster share
  * the 8MB cap; logo stays at 4MB.

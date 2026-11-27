@@ -11,7 +11,7 @@
  * unknown role, unknown action, or missing matrix entry → denied.
  *
  * Existing requireAdmin / requireRole call sites are not mass-migrated; new
- * code should prefer authorize (and requireAuthorized when a page/action
+ * code should prefer authorize() (and requireAuthorized when a page/action
  * needs the Clerk gate + redirect). A few read-only pages use this as POC.
  */
 
@@ -56,16 +56,16 @@ export const AUTH_ACTIONS = [
   "checkin:kiosk",
   /** Attendee home / profile hub. */
   "attendee:home",
-  /** Event-scoped: score CFP submissions (not approve).  */
+  /** Event-scoped: score CFP submissions (not approve). #446 */
   "cfp:review",
-  /** Event-scoped: accept/decline/waitlist CFP (admin/owner only).  */
+  /** Event-scoped: accept/decline/waitlist CFP (admin/owner only). #446 */
   "cfp:approve",
-  /** Event-scoped: full organizer event workspace (not pure REVIEWER).  */
+  /** Event-scoped: full organizer event workspace (not pure REVIEWER). #446 */
   "event:manage",
-  /** Event-scoped: view the Production Hub project/task board.  */
+  /** Event-scoped: view the Production Hub project/task board. #970 */
   "tasks:view",
   /** Event-scoped: create/edit/move/assign Production Hub tasks + manage
-   *  team members (OWNER/ADMIN only, same as event:manage).  */
+   *  team members (OWNER/ADMIN only, same as event:manage). #970 */
   "tasks:manage",
 ] as const;
 
@@ -86,7 +86,7 @@ const ADMIN_ACTIONS: readonly AuthzAction[] = AUTH_ACTIONS;
 
 /**
  * Explicit allow-lists per role. Admin gets every action. Roles only receive
- * the portals/actions they need; anything omitted is denied by authorize.
+ * the portals/actions they need; anything omitted is denied by authorize().
  */
 export const PERMISSION_MATRIX: Readonly<
   Record<UserRole, readonly AuthzAction[]>
@@ -110,7 +110,7 @@ const USER_ROLES: readonly UserRole[] = [
   "checkin",
 ];
 
-// ─── Event-scoped membership roles  ──────────────────────────────────
+// ─── Event-scoped membership roles (#446) ──────────────────────────────────
 
 /**
  * EventMember.role values. Mirrors Prisma `EventMemberRole` without importing
@@ -208,7 +208,7 @@ export function authorize(
 }
 
 /**
- * Fail-closed event-membership authorization.
+ * Fail-closed event-membership authorization (#446).
  *
  * Uses the same action catalog as {@link authorize} so there is one ACL
  * vocabulary. Unknown EventMember role or action → denied.

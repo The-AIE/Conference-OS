@@ -4,7 +4,7 @@
  */
 
 /**
- *  post-event thank-you email listing accepted media partners.
+ * #1248 post-event thank-you email listing accepted media partners.
  *
  * Targets:
  *   (a) Registration rows for the event (attendees)

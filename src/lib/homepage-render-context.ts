@@ -22,7 +22,7 @@ import {
 } from '@/lib/nav-items-query';
 
 /**
- * The one builder of `HomeRenderContext`. The root homepage and the
+ * The one builder of `HomeRenderContext` (#1973). The root homepage and the
  * featured event's landing page both render the organization's composed
  * section plan; they must compute identical context values, so neither page
  * is allowed to assemble the context itself.
@@ -37,7 +37,7 @@ export interface BuildHomeRenderContextOptions {
    * Override for the hero's no-campaign-phase primary CTA. `/` omits this and
    * links to the featured event's page; the featured event's own page passes
    * its registration destination (or null to omit) so the hero never links to
-   * the page it is on.
+   * the page it is on (#1973).
    */
   readonly featuredEventCta?: {
     href: string;
@@ -70,7 +70,7 @@ export async function buildHomeRenderContext(
     posts,
   } = await loadHomepageData();
 
-  //  organizer-configurable footer columns, falling back to the
+  // #832: organizer-configurable footer columns, falling back to the
   // shipped defaults (unchanged content) inside each getter itself.
   const [legalLinks, eventsColumnLinks] = await Promise.all([
     getSiteFooterLegalLinks(),
@@ -101,7 +101,7 @@ export async function buildHomeRenderContext(
     .map((s) => ({
       name: s.companyName.trim().replace(/\s+/g, ' '),
       // DiceBear URLs are seed placeholders, not marks — a database seeded
-      // before / may still carry them. Drop, never render.
+      // before #718/#822 may still carry them. Drop, never render.
       imageUrl: s.logoUrl && !s.logoUrl.includes('dicebear.com') ? s.logoUrl : null,
       kind: 'company' as const,
     }))
@@ -142,7 +142,7 @@ export async function buildHomeRenderContext(
 
   const reelUrl = org?.sizzleVideoUrl ?? null;
 
-  //  optional organizer-configured hero BACKGROUND media. When set it
+  // #1182: optional organizer-configured hero BACKGROUND media. When set it
   // replaces the default animated starfield behind the hero content; when all
   // three are null the hero renders exactly as before (SpaceHeroBg).
   const heroBgImageUrl = org?.heroBackgroundImageUrl ?? null;
@@ -152,7 +152,7 @@ export async function buildHomeRenderContext(
     heroBgImageUrl || heroBgVideoUrl || heroBgPosterUrl
   );
 
-  //  the featured event's page draws every row except the root's own
+  // #1983: the featured event's page draws every row except the root's own
   // `home-` rows, and its section data must follow the same plan.
   const plan = options.onFeaturedEventPage ? campaignState.eventPlan : campaignState.plan;
   const sectionData = await loadHomepageSectionData(plan, {

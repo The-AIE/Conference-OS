@@ -4,7 +4,7 @@
  */
 
 /**
- * Ephemeral Clerk profiles for bulk-imported attendees.
+ * Ephemeral Clerk profiles for bulk-imported attendees (#1144).
  *
  * EventBrite (and similar) imports need a non-null Registration.clerkUserId.
  * For each imported email we either link an existing Clerk user or create an

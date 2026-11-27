@@ -8,8 +8,8 @@ import { randomBytes } from 'node:crypto';
 /**
  * Public URL secrets for TicketInvoice.accessToken and GroupOrder.accessToken.
  *
- * These gate PII/billing data; do not use cuid (timestamp + counter, not a
- * secret). Matches PromoterReport.token generation.
+ * These gate PII/billing data; do not use cuid() (timestamp + counter, not a
+ * secret). Matches PromoterReport.token generation (#507).
  *
  * 32 bytes → 64 hex chars → 256 bits of entropy.
  */

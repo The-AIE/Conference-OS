@@ -4,7 +4,7 @@
  */
 
 /**
- * Reviewed Meetup history for this deployment.
+ * Reviewed Meetup history for this deployment (#1983).
  *
  * The shipped list is empty. A deployment adds rows for its own group.
  * scripts/extract-meetup-history.mjs regenerates the file; classification

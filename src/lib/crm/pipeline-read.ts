@@ -30,7 +30,7 @@ export interface CrmOrgRow {
   tierName: string;
   stage: CrmPipelineStageValue;
   paid: boolean;
-  /**  deal amount for RevenueTarget forecast. */
+  /** #876 deal amount for RevenueTarget forecast. */
   amountCents: number | null;
   expectedCloseAt: string | null;
   tags: string[];

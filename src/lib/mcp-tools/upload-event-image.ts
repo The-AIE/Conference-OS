@@ -4,7 +4,7 @@
  */
 
 /**
- *  MCP tool `upload_event_image`.
+ * #2278 MCP tool `upload_event_image`.
  *
  * Limits (real, and out of scope to widen here):
  * - Organization homepage images are not accepted. An event-scoped key

@@ -4,7 +4,7 @@
  */
 
 /**
- * Shared OrganizationLegalDocument write checks.
+ * Shared OrganizationLegalDocument write checks (#2084).
  *
  * `saveLegalDocument` still inlines its own (weaker) checks — the organizer
  * form is intentionally unchanged in this change. MCP calls this function.

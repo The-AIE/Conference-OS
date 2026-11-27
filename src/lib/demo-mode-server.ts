@@ -58,8 +58,8 @@ export async function isEventDemoEnabled(eventSlug: string): Promise<boolean> {
 }
 
 /**
- * Pick the representative EventSponsor for a demo event's sponsor-role home.
- * Prefers an upcoming event's most complete sponsorship row.
+ * Pick the representative EventSponsor for a demo event's sponsor-role home
+ * (#1116). Prefers an upcoming event's most complete sponsorship row.
  * When `eventSlug` is provided, scopes to that event (must be demoMode).
  * When omitted, chooses across all demoMode events with a future/recent end.
  */

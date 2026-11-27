@@ -4,7 +4,7 @@
  */
 
 /**
- * Code-adjacent API surface catalog.
+ * Code-adjacent API surface catalog (issue #724).
  *
  * Single source of truth for which HTTP handlers exist under `src/app/api`.
  * Every entry's `source` path must resolve to a real `route.ts` / `route.tsx`.
@@ -75,7 +75,7 @@ export interface ApiRouteEntry {
   operations: ApiOperation[];
   /**
    * When true, HTTP method exports may be re-exported rather than declared
-   * with `export async function METHOD` (e.g. Inngest `serve`).
+   * with `export async function METHOD` (e.g. Inngest `serve()`).
    */
   reexportedMethods?: boolean;
 }
@@ -116,7 +116,7 @@ export const API_SURFACE: readonly ApiRouteEntry[] = [
     ],
   },
 
-  // ── Booth lead capture ( F-39) ─────────────────────────────────
+  // ── Booth lead capture (#1249 F-39) ─────────────────────────────────
   {
     path: "/api/booth/leads",
     source: "src/app/api/booth/leads/route.ts",
@@ -262,7 +262,7 @@ export const API_SURFACE: readonly ApiRouteEntry[] = [
     ],
   },
 
-  // ── Support inbound email  ────────────────────────────────────
+  // ── Support inbound email (#877) ────────────────────────────────────
   {
     path: "/api/inbound-email",
     source: "src/app/api/inbound-email/route.ts",
@@ -472,7 +472,7 @@ export const API_SURFACE: readonly ApiRouteEntry[] = [
     ],
   },
 
-  // ── OAuth (MCP connector discovery) ─────────────────────────
+  // ── OAuth (MCP connector discovery, #1190) ─────────────────────────
   {
     path: "/api/oauth/authorize",
     source: "src/app/api/oauth/authorize/route.ts",

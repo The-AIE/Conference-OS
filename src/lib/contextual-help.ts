@@ -595,7 +595,7 @@ const CONTEXTUAL_HELP_ROUTES: readonly ContextualHelpRoute[] = [
     section: "promoter-overview",
   }),
   route(/^\/profile(?:\/|$)/, {
-    //  the profile is where past-event records link to an account.
+    // #2001: the profile is where past-event records link to an account.
     feature: "profile-past-event-records",
     title: "Past event records help",
     guide: "past-event-records",
@@ -665,7 +665,7 @@ const CONTEXTUAL_HELP_ALIASES: readonly ContextualHelpEntry[] = [
     section: "understand-how-the-program-workflow-works",
   },
   {
-    //  feature-only for now; add a route entry (above the /crm
+    // #2001: feature-only for now; add a route entry (above the /crm
     // catch-all) when the Possible duplicates view ships.
     feature: "organizer-duplicate-people-checks",
     title: "Duplicate people checks help",

@@ -7,7 +7,7 @@
  * Event date changes, shared by the organizer Event Details action
  * (`updateEventDetails`) and the MCP `update_event` tool.
  *
- *  moving an event to other calendar days while it has sessions must
+ * #1193: moving an event to other calendar days while it has sessions must
  * never silently strand or silently purge the schedule. Both callers use the
  * same plan (a change is detected by UTC calendar day; a schedule at risk
  * needs an explicit keep/clear decision), and the purge runs inside the
@@ -48,7 +48,7 @@ export function planEventDateChange(
     calendarDayUtc(existing.startDate) !== calendarDayUtc(next.startDate) ||
     calendarDayUtc(existing.endDate) !== calendarDayUtc(next.endDate);
   // Only prompt when there is session data at risk — zero sessions stays a
-  // silent one-step save ( guardrail).
+  // silent one-step save (issue #1193 guardrail).
   const needsScheduleConfirmation = datesChanging && existing.sessionCount > 0;
   return {
     sessionCount: existing.sessionCount,
@@ -108,7 +108,7 @@ function readIsoDate(value: unknown, field: string): Date | undefined {
       `${field} must be an ISO date (YYYY-MM-DD) or a date-time with Z or an offset`,
     );
   }
-  // new Date rolls impossible days forward ("2027-04-31" becomes May 1), so
+  // new Date() rolls impossible days forward ("2027-04-31" becomes May 1), so
   // the calendar parts must survive a round trip before the value is used.
   const [year, month, day] = [Number(match[1]), Number(match[2]), Number(match[3])];
   const calendar = new Date(Date.UTC(year, month - 1, day));

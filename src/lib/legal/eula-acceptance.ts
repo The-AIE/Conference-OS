@@ -43,7 +43,7 @@ async function resolveClientIpAddress(): Promise<string | undefined> {
     const realIp = requestHeaders.get("x-real-ip")?.trim();
     if (realIp) return realIp;
   } catch {
-    // headers unavailable outside a request context (e.g. some tests).
+    // headers() unavailable outside a request context (e.g. some tests).
   }
   return undefined;
 }

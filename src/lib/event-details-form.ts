@@ -7,7 +7,7 @@
  * Event Details form validation — pure helpers only (no DB).
  *
  * Client-safe pre-check for /organizer/events/[slug]/settings Event Details
- * before updateEventDetails runs. Server still validates with
+ * before updateEventDetails runs (#1209). Server still validates with
  * normalizeOptionalHttpUrl; this module exists so a multi-MB data: banner
  * never hits Next's ~1MB server-action body limit.
  *
@@ -32,7 +32,7 @@ export type EventDetailsFieldErrors = Partial<Record<EventDetailsUrlField, strin
 
 /**
  * URL columns posted by the Event Details section. Banner is the field the
- * owner screenshotted in  (inlined base64); website/linkedin share the
+ * owner screenshotted in #1209 (inlined base64); website/linkedin share the
  * same transport limit if someone pastes a huge value.
  */
 export const EVENT_DETAILS_URL_FIELDS: readonly UrlFieldSpec<EventDetailsUrlField>[] = [

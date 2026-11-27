@@ -4,7 +4,7 @@
  */
 
 /**
- * MCP expense/budget tool handlers.
+ * MCP expense/budget tool handlers (#1188).
  *
  * Lets end-user agents populate an event budget conversationally. Semantics
  * mirror scripts/seed-expenses.ts:
@@ -507,7 +507,7 @@ export async function updateExpenseItemTool(
   }
   if ("vendor" in params) {
     // null = explicitly clear; string = set; any other type rejects (do not
-    // silently wipe via str → undefined → null).
+    // silently wipe via str() → undefined → null).
     if (params.vendor === null) {
       patch.vendor = null;
     } else if (typeof params.vendor === "string") {
@@ -535,7 +535,7 @@ export async function updateExpenseItemTool(
   }
   if ("notes" in params) {
     // null = explicitly clear; string = set; any other type rejects (do not
-    // silently wipe via str → undefined → null).
+    // silently wipe via str() → undefined → null).
     if (params.notes === null) {
       patch.notes = null;
     } else if (typeof params.notes === "string") {

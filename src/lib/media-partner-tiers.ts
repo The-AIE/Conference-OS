@@ -4,7 +4,7 @@
  */
 
 /**
- *  media partner program — ensure Logo + Email MEDIA tiers exist per
+ * #1248 media partner program — ensure Logo + Email MEDIA tiers exist per
  * event (organizer-editable thereafter via the normal sponsor-tier UI).
  *
  * Seed is authorized-only (organizer queue / ensure action). Public GET

@@ -22,7 +22,7 @@ import {
 } from '@/lib/list-pagination';
 
 /**
- * Keyset page of organizer activity for one event.
+ * Keyset page of organizer activity for one event (#790).
  *
  * Reads `DomainEvent` rows scoped to the conference. Categories the organizer
  * has hidden are excluded at query time so pagination stays correct at scale.

@@ -4,7 +4,7 @@
  */
 
 /*
- * Server-only loaders for OrganizationLegalDocument.
+ * Server-only loaders for OrganizationLegalDocument (#1108).
  * Keep Prisma/db imports out of src/lib/legal-documents.ts so client
  * components can import pure helpers without bundling pg/prisma.
  */

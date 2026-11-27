@@ -46,7 +46,7 @@ export async function updateSpeaker(params: Record<string, unknown>, ctx: McpAut
   const patch = buildPatch(params, SPEAKER_FIELDS);
   if (Object.keys(patch).length === 0) throw new Error("No speaker fields provided to update");
 
-  //  a different speaker clears the account link, atomically.
+  // #2001 round 2: a different speaker clears the account link, atomically.
   // #159: the primary's lineup row follows in the same locked transaction.
   const updated = await writeSessionPrimaryWithLineupSync(
     sessionId,

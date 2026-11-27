@@ -682,7 +682,7 @@ async function fetchUpcomingMeetupEvents(
 }
 
 export interface MeetupSyncResult {
-  /** Hosted history rows inserted this run; 0 once the backfill is complete. */
+  /** Hosted history rows inserted this run (#1983); 0 once the backfill is complete. */
   backfilled: number;
   upserted: number;
   total: number;

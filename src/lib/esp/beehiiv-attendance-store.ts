@@ -4,7 +4,7 @@
  */
 
 /**
- * Prisma-backed store for Beehiiv attendance sync.
+ * Prisma-backed store for Beehiiv attendance sync (#470).
  */
 
 import type { VirtualSessionStatus } from "@prisma/client";

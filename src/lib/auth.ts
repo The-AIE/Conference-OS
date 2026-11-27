@@ -115,12 +115,12 @@ async function requireOkIdentity(
       await redirectToSignIn(returnPath);
       break;
   }
-  // redirect / redirectToSignIn throw; keep the return type honest.
+  // redirect() / redirectToSignIn() throw; keep the return type honest.
   throw new Error("identity fail-closed redirect did not throw");
 }
 
 /**
- * Subject-only page gate. A configured provider's
+ * Subject-only page gate (#1964). A configured provider's
  * {@link IdentityProvider.getSubject} answer is enough: a live subject is
  * returned without a profile lookup, a clean null goes to sign-in, and a
  * thrown subject lookup is identity-unknown. Role and profile gates stay
@@ -155,7 +155,7 @@ export async function requireAuth(returnPath?: string) {
 
 /**
  * One full actor resolution for a page that needs the actor, not only
- * the subject. Confirmed anonymous goes to sign-in, unconfigured
+ * the subject (#1964). Confirmed anonymous goes to sign-in, unconfigured
  * to /setup-required, and a transient auth or profile failure to
  * /auth-retry. An `ok` resolution whose actor is missing or does not
  * match the subject fails closed to /unauthorized. Do not follow this
@@ -180,7 +180,7 @@ export async function requireRole(role: UserRole, returnPath?: string) {
   // sessionClaims.metadata — the latter only exists if the Clerk
   // instance's session token has been manually customized (Dashboard →
   // Sessions → Customize session token → add {"metadata":
-  // "{{user.public_metadata}}"}). Reading via currentUser works
+  // "{{user.public_metadata}}"}). Reading via currentUser() works
   // out of the box with zero dashboard configuration required.
   const userRole = actorFromResolution(result)?.role;
   if (userRole !== role && userRole !== "admin") {
@@ -216,7 +216,7 @@ export async function requireCheckinOrAdmin(returnPath?: string) {
 }
 
 /**
- * Staff check-in home gate with Demo Mode preview.
+ * Staff check-in home gate with Demo Mode preview (#1116).
  * Real checkin/admin users get full access; demo-session visitors may view
  * when at least one demoMode event exists (read-only index of demo events).
  * Never authorizes check-in mutations.
@@ -260,8 +260,8 @@ export async function requireCheckinAdminOrDemoSession(
     redirect("/setup-required");
   }
   // Identity-unknown is not a confirmed anonymous visitor — /sign-in can
-  // loop if a live session exists. Confirmed signed-in non-staff
-  // still go to /unauthorized.
+  // loop if a live session exists (#1964). Confirmed signed-in non-staff
+  // still go to /unauthorized (#1175).
   if (identityResult?.status === "transient_error") {
     redirectToAuthRetry(returnPath);
   }
@@ -274,7 +274,7 @@ export async function requireCheckinAdminOrDemoSession(
 }
 
 /**
- * Sitewide organizer events list gate with Demo Mode preview.
+ * Sitewide organizer events list gate with Demo Mode preview (#1116).
  * Admins get the full catalog; demo-session visitors see only demoMode events.
  */
 export async function requireAdminOrDemoSessionForOrganizerHome(): Promise<{
@@ -316,8 +316,8 @@ export async function requireAdminOrDemoSessionForOrganizerHome(): Promise<{
     redirect("/setup-required");
   }
   // Identity-unknown is not a confirmed anonymous visitor — /sign-in can
-  // loop if a live session exists. Confirmed signed-in non-admin
-  // still go to /unauthorized.
+  // loop if a live session exists (#1964). Confirmed signed-in non-admin
+  // still go to /unauthorized (#1174).
   if (identityResult?.status === "transient_error") {
     redirectToAuthRetry("/organizer/events");
   }
@@ -329,7 +329,7 @@ export async function requireAdminOrDemoSessionForOrganizerHome(): Promise<{
 }
 
 /**
- * Sponsor portal gate with Demo Mode preview.
+ * Sponsor portal gate with Demo Mode preview (#1116).
  * Linked sponsors / admins keep full access; demo-session visitors may view
  * only EventSponsors whose event has demoMode === true (read-only).
  */
@@ -406,7 +406,7 @@ export async function requireCheckinOrAdminApi(): Promise<NextResponse | null> {
  * Discriminated result of resolving the current user's admin role via
  * Clerk. `"ok"` is a real, trustworthy authorization answer (including a
  * null/non-admin role — that is NOT an error, it's "definitely not an
- * admin"). `"unauthenticated"` means `auth` (local JWT verification, no
+ * admin"). `"unauthenticated"` means `auth()` (local JWT verification, no
  * network call) found no session at all. `"transient_error"` means we could
  * not get a real answer from Clerk's backend API after retrying via a
  * genuinely different endpoint (see below) — callers must still fail
@@ -424,39 +424,40 @@ export type ClerkAdminRoleResult =
  * backend `User` object (not just role) so callers that need more than
  * `publicMetadata.role` — e.g. {@link getEventMemberAccess}'s email lookup —
  * get the same dedup-safe retry instead of duplicating it with their own
- * unprotected `currentUser` call.
+ * unprotected `currentUser()` call.
  */
 export type ClerkCurrentUserResult = IdentityResolution;
 
 /**
- * `auth` (local JWT check) + a resilient fetch of the signed-in user's
- * full Clerk profile.
+ * `auth()` (local JWT check) + a resilient fetch of the signed-in user's
+ * full Clerk profile (#920).
  *
  * ## Why a naive retry doesn't work
  *
- * Retrying by calling `currentUser` a second time on a thrown error is
- * ineffective in production because `currentUser` calls `fetch` internally,
+ * A first fix attempt (PR #944) retried by calling `currentUser()` a second
+ * time on a thrown error. Cross-vendor review caught that this is
+ * ineffective in production: `currentUser()` calls `fetch()` internally,
  * and Next.js's Request Memoization
  * (`next/dist/esm/server/lib/dedupe-fetch.js`) caches the **promise
  * itself**, keyed by exact request method + headers + mode + redirect +
  * credentials + referrer/referrerPolicy + integrity for a given URL
  * (confirmed by reading that file directly — it deliberately excludes only
  * the `cache` option from the key, so an explicit `no-store` fetch would
- * NOT bypass it either). A second call to `currentUser` within the same
+ * NOT bypass it either). A second call to `currentUser()` within the same
  * render reuses the exact same URL + headers as the first, so it replays
  * the FIRST call's cached rejection instead of issuing a fresh network
  * request — the retry never actually reaches Clerk again.
  *
- * Retrying via `clerkClient.users.getUser(userId)` would not help either:
- * reading `@clerk/nextjs`'s own `currentUser` source
+ * Retrying via `clerkClient().users.getUser(userId)` would not help either:
+ * reading `@clerk/nextjs`'s own `currentUser()` source
  * (`node_modules/@clerk/nextjs/dist/esm/app-router/server/currentUser.js`)
- * shows it literally calls `clerkClient.users.getUser(userId)` under the
+ * shows it literally calls `clerkClient().users.getUser(userId)` under the
  * hood — same endpoint (`GET /v1/users/{userId}`), same cache key, same
  * dedup collision.
  *
  * ## The actual fix
  *
- * The retry instead calls `clerkClient.users.getUserList({ userId: [id],
+ * The retry instead calls `clerkClient().users.getUserList({ userId: [id],
  * limit: 1 })` — a genuinely different Clerk Backend API endpoint
  * (`GET /v1/users?user_id[]=...`, a list-filtered-by-id call, vs.
  * `GET /v1/users/{userId}`, a get-by-id call). Next's dedup cache is keyed
@@ -480,7 +481,7 @@ export async function resolveClerkCurrentUser(): Promise<ClerkCurrentUserResult>
 }
 
 /**
- * `resolveClerkCurrentUser` narrowed to just `publicMetadata.role` — the
+ * `resolveClerkCurrentUser()` narrowed to just `publicMetadata.role` — the
  * shape the admin/demo/event-member gates below actually need.
  */
 export async function resolveClerkAdminRole(): Promise<ClerkAdminRoleResult> {
@@ -496,7 +497,7 @@ export async function resolveClerkAdminRole(): Promise<ClerkAdminRoleResult> {
 /**
  * Shared fail-closed redirect for the admin/demo/event-member gates below.
  * `transientError` distinguishes "Clerk's API genuinely could not be
- * reached after a real retry"  from "we got a clean answer and it
+ * reached after a real retry" (#920) from "we got a clean answer and it
  * wasn't admin" — the former sends the visitor to `/auth-retry` (a
  * "temporary hiccup, try again" page) instead of `/unauthorized`, so a
  * legitimate admin hitting a transient blip isn't told they lack access.
@@ -512,8 +513,8 @@ export async function redirectFailClosed(
   if (transientError) {
     redirectToAuthRetry(returnPath);
   }
-  // Re-resolve rather than treating getSubject's null as anonymous:
-  // null cannot distinguish a clean visitor from an outage.
+  // Re-resolve rather than treating getSubject()'s null as anonymous:
+  // null cannot distinguish a clean visitor from an outage (#1964).
   const result = await identity.resolveActor();
   if (result.status === "unconfigured") {
     redirect("/setup-required");
@@ -529,7 +530,7 @@ export async function redirectFailClosed(
 
 
 /**
- * Best-effort organizer return path for the demo-preview interstitial.
+ * Best-effort organizer return path for the demo-preview interstitial (#1068).
  * Prefers an explicit path, then request headers; falls back to the event root.
  */
 async function resolveDemoPreviewReturnPath(
@@ -549,7 +550,7 @@ async function resolveDemoPreviewReturnPath(
 
 /**
  * Cold visitor on a confirmed demoMode event: send them to the explicit
- * click-through interstitial instead of Clerk sign-in. Never grants
+ * click-through interstitial instead of Clerk sign-in (#1068). Never grants
  * access here — the cookie is set only after the visitor clicks Continue.
  */
 export async function redirectToDemoPreviewInterstitial(
@@ -594,7 +595,7 @@ export async function requireAdminOrDemoEvent(
   // presence of demoMode — that exposed the organizer workspace to every
   // anonymous visitor on the demo event (#387).
   // Cold visitors on a confirmed demoMode event go to the public interstitial
-  //  instead of Clerk sign-in — still no access until click-through.
+  // (#1068) instead of Clerk sign-in — still no access until click-through.
   let demoModeConfirmed = false;
   try {
     const { prisma } = await import("@/lib/db");
@@ -621,7 +622,7 @@ export async function requireAdminOrDemoEvent(
 
   // Fail closed — identical outcomes to requireAdmin on failure, except a
   // transient identity-provider failure lands on /auth-retry instead of
-  // /unauthorized.
+  // /unauthorized (#920).
   if (!isIdentityProviderConfigured()) {
     redirect("/setup-required");
   }
@@ -629,7 +630,7 @@ export async function requireAdminOrDemoEvent(
 }
 
 /**
- * Route Handler variant. next/navigation's redirect has no render
+ * Route Handler variant. next/navigation's redirect() has no render
  * boundary to catch it inside an API route, so it won't produce a real
  * HTTP redirect there — Route Handlers need a response-returning check
  * instead. Returns null when authorized; otherwise the NextResponse to
@@ -665,7 +666,7 @@ export async function requireAuthenticatedActorApi(): Promise<
 /**
  * Thrown by {@link getCurrentSubject} when identity is unknown. Distinct
  * from a confirmed anonymous `null` so callers cannot collapse an outage
- * into unauthenticated state.
+ * into unauthenticated state (#1964).
  */
 export class IdentityUnknownError extends Error {
   constructor() {
@@ -676,9 +677,9 @@ export class IdentityUnknownError extends Error {
 
 /**
  * Confirmed subject, or `null` when the provider is unconfigured or
- * `auth` returned a clean `{ userId: null }`.
+ * `auth()` returned a clean `{ userId: null }`.
  *
- * Subject lookup does not fetch a profile. A live `auth` session still
+ * Subject lookup does not fetch a profile. A live `auth()` session still
  * returns its subject when the profile lookup would fail. A throw from
  * {@link IdentityProvider.getSubject} is an auth-infrastructure failure
  * and becomes {@link IdentityUnknownError}. Role and profile gates stay

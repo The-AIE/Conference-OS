@@ -160,7 +160,7 @@ function withEventEspState(
   const enabledForEvent = selected && event.espEnabled;
   const eventIncomplete = enabledForEvent && !event.espListId?.trim();
   const status = eventIncomplete ? "error" : card.status;
-  //  ESP binding is deployment-wide; event inventory shows status only.
+  // #658: ESP binding is deployment-wide; event inventory shows status only.
   const eventDetail = selected
     ? enabledForEvent
       ? " This provider is the deployment ESP binding (enabled)."
@@ -306,7 +306,7 @@ export function buildIntegrationCatalog({
     toggle: deploymentCapability("Event toggle on this page"),
   });
 
-  //  Twenty CRM export valve (REST + Bearer). AGPL — API only, never bundle.
+  // #881: Twenty CRM export valve (REST + Bearer). AGPL — API only, never bundle.
   const twenty = envCard({
     id: "twenty",
     name: "Twenty CRM",
@@ -421,7 +421,7 @@ export function buildIntegrationCatalog({
 }
 
 /**
- *  LinkedIn Ads (Campaign Manager / Marketing API).
+ * #440 LinkedIn Ads (Campaign Manager / Marketing API).
  * Env-gated OAuth app; connect/disconnect from promotions module.
  */
 function linkedInAdsCard({
@@ -500,7 +500,7 @@ function linkedInAdsCard({
 }
 
 /**
- *  Meta Ads (Marketing API / Graph).
+ * #438 Meta Ads (Marketing API / Graph).
  * Env-gated OAuth app; connect/disconnect from promotions module.
  */
 function metaAdsCard({
@@ -585,7 +585,7 @@ function metaAdsCard({
 }
 
 /**
- *  Google Ads (Google Ads API + OAuth).
+ * #439 Google Ads (Google Ads API + OAuth).
  * Env-gated OAuth app + developer token; connect/disconnect from promotions.
  */
 function googleAdsCard({

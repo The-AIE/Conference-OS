@@ -4,9 +4,9 @@
  */
 
 /**
- *  attendee directory browse + search (read surface).
+ * #453: attendee directory browse + search (read surface).
  *
- * Builds on DirectoryProfile: only `visible === true` profiles, and
+ * Builds on DirectoryProfile (#442): only `visible === true` profiles, and
  * search/filter runs against **projected** public fields so hidden name /
  * company / interests never match or leak into HTML/JSON/search.
  */

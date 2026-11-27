@@ -236,7 +236,7 @@ export async function enrichCrmContact(
 }
 
 /**
- * Maximum wait for enrichment on the contact-create path.
+ * Max wait for enrichment on the contact-create path (#1250 follow-up).
  *
  * 3s is long enough for a well-behaved provider HTTP round-trip, short enough
  * that a hung provider cannot stall registration / transaction contact
@@ -395,7 +395,7 @@ export type SponsorLeadEnrichmentResult =
  * Sponsor-facing enrichment for one captured lead.
  *
  * Authorization boundary is Lead.eventSponsorId — reuses
- * `getLeadForEventSponsor` from the prior booth-lead-capture module. A lead
+ * `getLeadForEventSponsor` from #1249's booth-lead-capture module. A lead
  * belonging to a different eventSponsorId is denied (forbidden), not
  * silently empty.
  *
@@ -643,7 +643,7 @@ function mapContactToEnrichmentParts(contact: {
 }
 
 /**
- * Batched sponsor enrichment avoids one query per already-scoped lead.
+ * Batched sponsor enrichment for a page of already-scoped leads (#1250 N+1 fix).
  *
  * Authorization: only leads whose `eventSponsorId` matches the caller's
  * `eventSponsorId` are included. Any foreign lead is dropped before email

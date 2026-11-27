@@ -4,7 +4,7 @@
  */
 
 /**
- * Classified locations that can hold a Clerk user id ( slice 1a).
+ * Classified locations that can hold a Clerk user id (#2095 slice 1a).
  * Data only — nothing here reads or writes the database. A later slice
  * plans the merge from this registry.
  *

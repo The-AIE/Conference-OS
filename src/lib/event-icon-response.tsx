@@ -5,7 +5,7 @@
 
 /**
  * Shared logo → square-crop icon pipeline behind the per-event `icon` and
- * `apple-icon` routes: theme colours, logo preflight, and the letter-mark
+ * `apple-icon` routes (#746): theme colours, logo preflight, and the letter-mark
  * fallback live here so both routes stay a size declaration plus one call.
  */
 

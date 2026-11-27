@@ -4,10 +4,10 @@
  */
 
 /**
- * Vercel BotID bot-classification guardrail.
+ * Vercel BotID bot-classification guardrail (#951).
  *
  * Additive on top of existing rate-limiting (`src/lib/rate-limit.ts`) and
- * honeypot fields — never a replacement. `checkBotId` reads the
+ * honeypot fields — never a replacement. `checkBotId()` reads the
  * classification signal BotID's client-side challenge (wired in
  * `instrumentation-client.ts` via `initBotId({ protect: [...] })`) attaches
  * to matching requests.
@@ -29,7 +29,7 @@
  *
  * Fails OPEN on any classification error (unconfigured deploy, non-Vercel
  * host, local dev without `developmentOptions`, or a request-context
- * unavailable in a build/test environment): the acceptance bar for  is
+ * unavailable in a build/test environment): the acceptance bar for #951 is
  * "no false-positive lockout for legitimate users," and this must never
  * become the sole gate on a flow — the existing rate limiter's
  * fail-closed/fail-open-by-route-class policy already covers abuse defense
@@ -60,9 +60,9 @@ export type AssertNotBotOptions = {
   /**
    * When the check cannot be evaluated, reject instead of allowing.
    * That is a thrown `checkBotId`, or a resolved value whose `isBot` is
-   * not exactly boolean true or false. Default false preserves:
+   * not exactly boolean true or false. Default false preserves #951:
    * BotID is additive and must not lock out a legitimate user when the
-   * classifier itself errors. Anonymous bug reports pass true:
+   * classifier itself errors. Anonymous bug reports pass true (#2341):
    * an unevaluable check must not allow the write.
    */
   failClosedOnError?: boolean;

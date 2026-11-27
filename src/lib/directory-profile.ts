@@ -4,7 +4,7 @@
  */
 
 /**
- *  attendee directory profile — load/update helpers and privacy projection.
+ * #442: attendee directory profile — load/update helpers and privacy projection.
  *
  * Privacy-first defaults:
  * - visible = false (not listed)
@@ -263,7 +263,7 @@ export type ContactDecision =
 
 /**
  * Decide whether a sender may create a peer message to this recipient.
- * Call before any AttendeeMessage create ( and messaging follow-ups).
+ * Call before any AttendeeMessage create (#444 and messaging follow-ups).
  *
  * - Non-visible profiles: never contactable via directory
  * - NOBODY: always deny
@@ -407,7 +407,7 @@ export function projectPublicDirectoryCard(
 
 /**
  * Directory listing query filter: only opted-in visible profiles for an event.
- * Compose into Prisma `where` for directory browse.
+ * Compose into Prisma `where` for directory browse (#453).
  */
 export function directoryListingWhere(eventId: string) {
   return {

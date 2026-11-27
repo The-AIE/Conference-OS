@@ -13,7 +13,7 @@ import {
 
 const log = createLogger("lib-db");
 
-// Fail fast on TLS gaps, legacy-alias-only env (#229), and
+// Fail fast on TLS gaps (#503), legacy-alias-only env (#229), and
 // Production host leaking into non-Production Vercel envs (#229 / #88).
 // Escape hatches: ALLOW_INSECURE_DATABASE_URL=1,
 // ALLOW_PRODUCTION_DATABASE_URL=1 (never on Preview/Dev).
@@ -94,7 +94,7 @@ const POOL_CONNECTION_TIMEOUT_MS = 5_000;
  *
  * Rejects anything that is not a plain positive integer: empty, `0`, negative,
  * whitespace, non-numeric, exponent form (`1e3` → 1000), and decimals (`2.7`).
- * Multiple occurrences must agree; `URLSearchParams.get` silently returns the
+ * Multiple occurrences must agree; `URLSearchParams.get()` silently returns the
  * first, so `?connection_limit=nope&connection_limit=1` previously uncapped the
  * pool entirely.
  */

@@ -4,7 +4,7 @@
  */
 
 /**
- *  QR / deep-link contact exchange for directory profiles.
+ * #444: QR / deep-link contact exchange for directory profiles.
  *
  * Opaque tokens (random, no PII) resolve to visibility-projected directory
  * cards. Tokens are event-scoped and regenerable without touching

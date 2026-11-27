@@ -4,7 +4,7 @@
  */
 
 /**
- * Client-safe constants split out of `attendee-messages.ts`.
+ * Client-safe constants split out of `attendee-messages.ts` (#1607).
  *
  * `attendee-messages.ts` imports `sendEmail` (`@/lib/resend`), which now
  * transitively reaches `@/lib/rate-limit` for the shared send pacer.

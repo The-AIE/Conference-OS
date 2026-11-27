@@ -12,7 +12,7 @@ import {
 } from "@/lib/people/normalized-email-sql";
 
 /**
- * Literal verified-email matching.
+ * Literal verified-email matching (#2001).
  *
  * Prisma's case-insensitive `equals` filter compiles to `email ILIKE $n` with
  * the value unescaped, so `_` and `%` in an address act as wildcards: verifying
@@ -37,7 +37,7 @@ import {
 const EMAIL_MATCH_TABLES = {
   registration: { table: Prisma.sql`"Registration"`, column: "email" },
   cfpSubmission: { table: Prisma.sql`"CfpSubmission"`, column: "email" },
-  //  applicants store the address in emailNorm.
+  // #2001 PR 2: applicants store the address in emailNorm.
   speakerApplicant: { table: Prisma.sql`"SpeakerApplicant"`, column: "emailNorm" },
 } as const satisfies Record<
   string,

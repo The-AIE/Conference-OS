@@ -4,7 +4,7 @@
  */
 
 /**
- * Server-only EventPlan load/materialize.
+ * Server-only EventPlan load/materialize (#1363).
  * Auth is the caller's job — this module never opens a default-allow path.
  */
 

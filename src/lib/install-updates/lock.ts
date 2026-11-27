@@ -89,7 +89,7 @@ async function defaultPromoteLock(): Promise<PromoteLockPort> {
       const staleBefore = new Date(claimedAt.getTime() - PROMOTE_LOCK_TTL_MS);
       // The stored requestHash is holder+fence, not holder alone: holder is
       // actor+target only (identical across a caller's own retries), so it
-      // cannot fence a stale caller's later release against a DIFFERENT
+      // cannot fence a stale caller's later release() against a DIFFERENT
       // acquisition that reclaimed the same installKey+holder in the
       // meantime. Only the exact holder+fence pair returned from a
       // successful acquire may release it.

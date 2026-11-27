@@ -15,7 +15,7 @@
  * `format(..., 'MMM d, yyyy')`): date-fns in the server process timezone,
  * which is UTC on Vercel and in tests (vitest sets TZ=UTC). That is the UTC
  * calendar day — `calendarDayUtc`, the same key the Event Details date-only
- * inputs use — so the.ics, the save-the-date label and the Google/Outlook
+ * inputs use — so the .ics, the save-the-date label and the Google/Outlook
  * links always agree with the dates the site shows. The end is made exclusive
  * (the day after the last day) as RFC 5545 §3.6.1, Google Calendar and
  * Outlook all expect for all-day events.

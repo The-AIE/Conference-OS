@@ -4,7 +4,7 @@
  */
 
 /**
- * Fire-and-forget Inngest dispatch for Beehiiv webinar registrant sync.
+ * Fire-and-forget Inngest dispatch for Beehiiv webinar registrant sync (#469).
  * Never throws — registration/UX paths stay green when Inngest is down.
  */
 

@@ -128,7 +128,7 @@ export type PromoteLockPort = {
     holder: string,
   ): Promise<{ ok: true; fence: string } | { ok: false; holder: string | null }>;
   /**
-   * The fence stops a stale caller's release from clobbering a later
+   * The fence stops a stale caller's release() from clobbering a later
    * acquisition, but that alone does not stop the stale caller ITSELF from
    * proceeding to write: a caller that stalls past the TTL is never told
    * it lost ownership. Call this immediately before the irreversible write

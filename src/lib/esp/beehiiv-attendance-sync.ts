@@ -5,9 +5,9 @@
 
 /**
  * Pull Beehiiv webinar attendance + recording into VirtualSession /
- * VirtualRegistration.
+ * VirtualRegistration (#470).
  *
- * Depends on VirtualSession.provider = BEEHIIV and externalId set ( maps
+ * Depends on VirtualSession.provider = BEEHIIV and externalId set (#468 maps
  * sessions to webinars). Degrades cleanly when credentials or attendance
  * endpoints are missing — never throws for not_configured / not_supported.
  */
@@ -247,7 +247,7 @@ export function matchRegistration(
 /**
  * Build per-registration patches from attendance rows. Prefer externalId,
  * fall back to email. Does not invent rows for unmatched Beehiiv attendees
- * (registrant create/sync is ).
+ * (registrant create/sync is #469).
  */
 export function buildRegistrationUpdates(
   registrations: VirtualRegistrationAttendanceRow[],

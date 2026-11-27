@@ -4,7 +4,7 @@
  */
 
 /**
- * Beehiiv Webinars API client (foundation for EPIC #77).
+ * Beehiiv Webinars API client (foundation for EPIC #77 / issue #467).
  *
  * Env-gated on `BEEHIIV_API_KEY` + `BEEHIIV_PUBLICATION_ID` (same contract as
  * the ESP provider and connection helpers). Never logs or returns the API key.
@@ -20,7 +20,7 @@
  *      Beehiiv's existing resource style).
  *   2. Returns `not_supported` for every webinar operation under the default
  *      capability matrix (no speculative live HTTP against unknown routes).
- *   3. Keeps a real HTTP request path + typed DTOs so later issues (–)
+ *   3. Keeps a real HTTP request path + typed DTOs so later issues (#468–#470)
  *      can flip capabilities and call the network the moment Beehiiv ships
  *      (or private) webinar endpoints — without re-implementing auth/result
  *      shapes.
@@ -172,7 +172,7 @@ export function isBeehiivWebinarOperationSupported(
 }
 
 // ---------------------------------------------------------------------------
-// DTOs (stable shapes for – regardless of upstream payload churn)
+// DTOs (stable shapes for #468–#470 regardless of upstream payload churn)
 // ---------------------------------------------------------------------------
 
 export interface BeehiivWebinar {

@@ -41,12 +41,12 @@ export interface ResolvedCampaignState {
   /**
    * True only when the organization has explicit HomepageSection rows. False
    * for the zero-row DEFAULT_SECTION_ORDER fallback and for a registry read
-   * that failed (: the featured event's page composes only an adopted
+   * that failed (#1973: the featured event's page composes only an adopted
    * registry, never the compatibility default).
    */
   readonly adopted: boolean;
   readonly phase: ResolvedCampaignPhase | null;
-  /** What `/` renders: the `home-` rows when any are planned, else every row. */
+  /** What `/` renders: the `home-` rows when any are planned, else every row (#1983). */
   readonly plan: readonly HomepageCampaignPlanEntry[];
   /** What the featured event's composed page renders: every row except `home-` rows. */
   readonly eventPlan: readonly HomepageCampaignPlanEntry[];
@@ -109,7 +109,7 @@ export async function resolveHomepageCampaignState(): Promise<ResolvedCampaignSt
   const phase = await loadCampaignPhase({
     eventId: organization?.featuredEventId ?? null,
     isHomepageAnchorReady: ({ href, phase: candidate }) => {
-      //  the phase CTA renders on both / and the featured event page,
+      // #1983: the phase CTA renders on both / and the featured event page,
       // so its fragment must exist on each surface, not just somewhere in
       // the combined plan. Without home- rows both surfaces are the same plan.
       const surfaces = splitHomepagePlanBySurface(effectivePlan(snapshot, candidate));

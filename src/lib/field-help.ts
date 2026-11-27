@@ -36,7 +36,7 @@ export interface FieldHelpEntry {
 
 /**
  * Registry of field help. Phase 1–2 cover event settings proof fields, tickets,
- * CFP, scholarships, and public register. Phase 3  sweeps remaining
+ * CFP, scholarships, and public register. Phase 3 (#723) sweeps remaining
  * always-on form help into the same "?" popover pattern.
  */
 export const FIELD_HELP = {
@@ -106,7 +106,7 @@ export const FIELD_HELP = {
     learnMoreKey: 'event-settings',
   },
 
-  // --- Activity feed  ---
+  // --- Activity feed (#790) ---
   'activity.categories': {
     hint: 'Hide noisy categories so the feed shows only the work you care about. Your choices stick for you across sessions.',
     learnMoreKey: 'event-activity',
@@ -146,7 +146,7 @@ export const FIELD_HELP = {
     learnMoreKey: 'event-operations',
   },
 
-  // --- Virtual sessions ( link-only) ---
+  // --- Virtual sessions (#786 link-only) ---
   'virtual.linkOnly': {
     hint: 'When on (1.0 default), the public session page is one Register / Join button to your provider — no in-app player or form.',
     learnMoreKey: 'event-virtual',
@@ -236,7 +236,7 @@ export const FIELD_HELP = {
     learnMoreKey: 'event-operations',
   },
 
-  // --- Media registration  ---
+  // --- Media registration (#791) ---
   'media.firstName': {
     hint: 'First name for your media badge and correspondence. Use the name you publish under.',
     learnMoreKey: 'event-operations',
@@ -294,7 +294,7 @@ export const FIELD_HELP = {
     learnMoreKey: 'event-operations',
   },
 
-  // --- Media partner program  ---
+  // --- Media partner program (#1248) ---
   'media-partner.orgName': {
     hint: 'Publication, network, or company name shown on the public media-partner page and thank-you email.',
     learnMoreKey: 'event-operations',
@@ -432,7 +432,7 @@ export const FIELD_HELP = {
     learnMoreKey: 'attendee-account',
   },
 
-  // --- Support desk  ---
+  // --- Support desk (#878) ---
   'support-desk.csatEnabled': {
     hint:
       'When enabled, resolving a case emails the requester one-tap Great/Okay/Bad rating links. Default off per queue.',

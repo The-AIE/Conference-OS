@@ -175,7 +175,7 @@ export const EVENT_METADATA_SELECT = {
 
 /**
  * Metadata for an event subpage (`/events/{slug}/{subpath}`): canonical, OG and
- * Twitter tags plus the shared `Section — Event` title.
+ * Twitter tags plus the shared `Section — Event` title (#2186, #2187).
  * `description` replaces the generic event blurb when the page has its own.
  */
 export function eventSubpageMetadata(

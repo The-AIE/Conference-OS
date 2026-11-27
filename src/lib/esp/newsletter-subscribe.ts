@@ -4,7 +4,7 @@
  */
 
 /**
- * Public newsletter / "stay in the loop" subscribe helpers.
+ * Public newsletter / "stay in the loop" subscribe helpers (#720 / #658).
  *
  * Reuses the existing Beehiiv ESP provider. Publication resolution is
  * env-gated and binding-aware:

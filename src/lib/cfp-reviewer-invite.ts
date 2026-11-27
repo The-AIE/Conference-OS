@@ -4,7 +4,7 @@
  */
 
 /**
- *  CFP external-reviewer magic-link invites.
+ * #448 CFP external-reviewer magic-link invites.
  *
  * Invite tokens and post-claim session cookies use the repo's HMAC-signed
  * pattern (createHmac sha256 + base64url body.sig, timingSafeEqual verify),

@@ -25,7 +25,7 @@
  *   - eventId null → the key is system-wide. Only cos_admin keys should be
  *                    minted this way; they may act across events.
  *
- * Clerk UserRole authorize (src/lib/authz.ts / #419) is the human-session
+ * Clerk UserRole authorize() (src/lib/authz.ts / #419) is the human-session
  * spine; this module is the API-key spine for MCP. They are complementary,
  * not interchangeable.
  */
@@ -52,7 +52,7 @@ export type McpAccessMode = "read" | "write";
 export type McpPermission = "mcp";
 
 /**
- * Distinct scope for expense/budget write tools.
+ * Distinct scope for expense/budget write tools (#1188).
  * Granting schedule / event write must NOT confer P&L write.
  * Not included in DEFAULT_SCOPES_FOR_ROLE — mint keys with this scope
  * explicitly when an agent is allowed to populate budgets.
@@ -60,7 +60,7 @@ export type McpPermission = "mcp";
 export const MCP_SCOPE_EXPENSES_WRITE = "expenses:write";
 
 /**
- * Distinct scope for legal-document and event-policy writes.
+ * Distinct scope for legal-document and event-policy writes (#2084).
  * Granting event_admin or expenses:write must NOT confer legal text write.
  * Not included in DEFAULT_SCOPES_FOR_ROLE — mint it explicitly, or obtain
  * it by being a Clerk MCP admin (see CLERK_MCP_ADMIN_SCOPES).
@@ -228,7 +228,7 @@ export type AuthorizeResult =
  */
 export interface AuthorizeToolCallOptions {
   /**
-   * Event-tier role, no event target ( org-wide legal tools).
+   * Event-tier role, no event target (#2084 org-wide legal tools).
    * Does not relax step 4 for callers that leave this unset.
    * A system-wide principal (ctx.eventId === null) may omit eventId; the
    * authorized event id is null even if the client passed one. A principal
@@ -409,7 +409,7 @@ export interface McpToolAcl {
   minRole: McpMinRole;
   /**
    * Additional ApiKey scopes required beyond `requiredPermission` / role tier.
-   * Used for financial writes: tools may require `expenses:write`.
+   * Used for financial writes (#1188): tools may require `expenses:write`.
    * Enforced at tools/call via principalHasScopes (fail closed).
    */
   requiredScopes?: readonly string[];
@@ -475,7 +475,7 @@ export function describeMcpAcl(acl: McpToolAcl): string {
  * someone registers a handler. Content-admin surface only (FEATURE-BACKLOG B17 / #59).
  * Covers shell/file/deploy/secret/schema/billing/role/config — never code or infra.
  *
- * `promote_install` (mcp-install-updates.ts) is a deliberate, narrow
+ * `promote_install` (#1096, mcp-install-updates.ts) is a deliberate, narrow
  * exception to "never deploy" — it does not fast-forward the canonical
  * `release` branch or touch `main` (the thing "deploy"/"trigger_deploy"
  * exist to block); it advances only a customer install's own

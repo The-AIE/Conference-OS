@@ -2,7 +2,7 @@
  * Copyright (c) 2026 Mark R. Hinkle
  * SPDX-License-Identifier: AGPL-3.0-or-later
  */
-// Recordings-sync helper. Callers in../index.ts own deployment configuration.
+// Recordings-sync helper. Callers in ../index.ts own deployment configuration.
 /**
  * xml.mjs — a tag-stack check that a document is well-formed XML.
  *
@@ -22,7 +22,7 @@
  */
 export class XmlWellFormedError extends Error {
   /**
-   * @param {string} reason short token: mismatch, unclosed, entity, attribute,...
+   * @param {string} reason short token: mismatch, unclosed, entity, attribute, ...
    */
   constructor(reason) {
     super(reason);
@@ -345,7 +345,7 @@ export function codePointOfCharRef(body) {
   }
   const significant = digits.replace(/^0+/, "") || "0";
   // 0x10FFFF is 7 decimal digits and 6 hex digits. Anything longer cannot be a
-  // Char, and Number would round it instead of rejecting it.
+  // Char, and Number() would round it instead of rejecting it.
   if (significant.length > (radix === 16 ? 6 : 7)) return null;
   const cp = radix === 16 ? parseInt(significant, 16) : Number(significant);
   return isXmlChar(cp) ? cp : null;

@@ -5,7 +5,7 @@
 
 /**
  * Server-side booth lead-capture: issue / list / revoke tokens and capture
- * leads with device binding + idempotent offline replay ( F-39).
+ * leads with device binding + idempotent offline replay (#1249 F-39).
  *
  * Token storage is SHA-256 only — never log or persist the raw token.
  */
@@ -315,7 +315,7 @@ function leadPublicFields(lead: Lead, eventSponsorId: string): LeadPublicFields 
 }
 
 /**
- *  authorization boundary: a lead belongs to a sponsor iff
+ * #1249 authorization boundary: a lead belongs to a sponsor iff
  * `Lead.eventSponsorId` matches. Always filter by eventSponsorId — never
  * trust a bare leadId from a request without this scope.
  */
@@ -334,7 +334,7 @@ export async function getLeadForEventSponsor(input: {
 }
 
 /**
- * Default page size for sponsor lead lists.
+ * Default page size for sponsor lead lists (#1250).
  *
  * 50 is large enough for a busy booth half-day without an unbounded DOM,
  * small enough that one page + one contact batch stays a fixed query budget.
@@ -411,7 +411,7 @@ export async function captureBoothLead(
     return { ok: false, status: 400, error: "Invalid idempotency key." };
   }
 
-  // Untrusted capture input must never take the ciphertext path.
+  // Finding 1: untrusted capture input must never take the ciphertext path.
   // Reject submitted contact fields that look like enc:v1: before any decrypt.
   if (leadContactContainsCiphertextInput(input.contact)) {
     return { ok: false, status: 400, error: "Invalid contact field." };

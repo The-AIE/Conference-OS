@@ -4,7 +4,7 @@
  */
 
 /**
- * Declarative hardening check registry.
+ * Declarative hardening check registry (issue #667).
  *
  * Each check wraps an existing pure validator — definitions live in the guard
  * modules, not here. This file only registers severity, self-fixability, and
@@ -42,7 +42,7 @@ import type {
 
 const PRODUCTION_SETUP = "docs/runbooks/production-setup.md";
 
-/** Headers every install must emit via next.config → buildSecurityHeaders. */
+/** Headers every install must emit via next.config → buildSecurityHeaders(). */
 export const REQUIRED_SECURITY_HEADER_KEYS = [
   "X-Content-Type-Options",
   "Referrer-Policy",
@@ -348,7 +348,7 @@ function isProductionDatabaseBindingContext(ctx: HardeningContext): boolean {
 
 /**
  * Assert the resolved DATABASE_URL host matches the declared
- * EXPECTED_DATABASE_HOST. Does not read the
+ * EXPECTED_DATABASE_HOST (issue #1374 / #1384). Does not read the
  * protected-host list — declaration is independent of database-env-isolation.
  * Semantics match scripts/hardening-pass.mjs evaluateProductionDatabaseBinding.
  */
@@ -627,7 +627,7 @@ function checkSecurityHeaders(
     );
   }
 
-  // Dual CSP from next.config is forbidden.
+  // Dual CSP from next.config is forbidden (#505).
   if (keys.has("Content-Security-Policy")) {
     return baseResult(
       meta,

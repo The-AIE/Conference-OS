@@ -7,7 +7,7 @@ import { normalizeOptionalDate } from '@/lib/optional-date';
 
 /**
  * One eligibility rule for the speakers page, the public CFP page, and
- * the submit action. `now` is injected. Close and end are instant
+ * the submit action (#2079). `now` is injected. Close and end are instant
  * comparisons (`now <= instant`); there is no calendar-day shift.
  *
  * A terminal status wins over the deadline so a cancelled or completed

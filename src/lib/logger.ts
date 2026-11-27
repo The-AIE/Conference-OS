@@ -4,7 +4,7 @@
  */
 
 /**
- * Lightweight structured logging.
+ * Lightweight structured logging (#516).
  *
  * No Winston/Pino dependency — logs are JSON lines on console so they work
  * in Vercel, local Node, and (via the client shim) the browser. Every log

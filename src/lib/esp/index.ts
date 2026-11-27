@@ -46,7 +46,7 @@ export interface EspProviderInterface {
 export async function getEspProvider(
   provider: string,
   /**
-   * Resolved list/publication id ( SiteIntegrationSettings, dual-read
+   * Resolved list/publication id (#658 SiteIntegrationSettings, dual-read
    * Event fallback). When omitted, each provider falls back to its own
    * env var — callers that already resolved a binding (sync.ts) MUST pass
    * it through here, or the provider silently reads the legacy env var

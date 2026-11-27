@@ -4,7 +4,7 @@
  */
 
 /**
- *  — re-host externally hosted install imagery (and slide decks) onto
+ * #1106 — re-host externally hosted install imagery (and slide decks) onto
  * the install's own UploadThing storage.
  *
  * A portable install is database + install-owned storage. URL columns that
@@ -70,9 +70,9 @@ export type AssetSource = {
 
 /**
  * Install-owned imagery + slide-deck URL columns. Speakers/sponsors/events
- * are the  list; Session.speakerPhoto is the denormalized twin of
+ * are the #1106 list; Session.speakerPhoto is the denormalized twin of
  * SessionSpeaker.imageUrl; EventAttendeeOrganization is the public org
- * marquee; Session/CfpSubmission slide columns cover  item 3 (the
+ * marquee; Session/CfpSubmission slide columns cover #1101 item 3 (the
  * dying Vercel Blob store).
  */
 export const ASSET_SOURCES: readonly AssetSource[] = [
@@ -705,7 +705,7 @@ function sniffContentType(bytes: Uint8Array): string | null {
     // Real ZIP record signatures: local file header (03 04), empty archive
     // (05 06), or spanned archive (07 08). A bare 2-byte 'PK' prefix (the
     // prior check) matches any garbage starting with those two bytes --
-    //  found this let a "PKnot-a-zip" body pass as a
+    // round-4 review found this let a "PKnot-a-zip" body pass as a
     // verified ZIP.
     ((bytes[2] === 0x03 && bytes[3] === 0x04) ||
       (bytes[2] === 0x05 && bytes[3] === 0x06) ||
@@ -725,10 +725,10 @@ function sniffContentType(bytes: Uint8Array): string | null {
     bytes[7] === 0xe1
   ) {
     // OLE/Compound File Binary signature -- the legacy container format
-    // used by pre-OOXML.ppt/.doc/.xls. Not a real IANA content type;
+    // used by pre-OOXML .ppt/.doc/.xls. Not a real IANA content type;
     // exists only so resolveContentType can confirm a declared legacy
     // application/vnd.ms-powerpoint header against real bytes, the same
-    // way application/zip confirms a declared.pptx header.
+    // way application/zip confirms a declared .pptx header.
     return 'application/x-ole-storage';
   }
   return null;
@@ -789,7 +789,7 @@ function redactUrlForDisplay(url: string): string {
     parsed.password = '';
     return parsed.href;
   } catch {
-    // Not well-formed enough for the URL parser (
+    // Not well-formed enough for the URL parser (round-4 review's example:
     // an invalid host like https://[bad]/deck?token=SECRET) -- still strip
     // anything that looks like embedded credentials or a query/fragment
     // before it reaches a diagnostic, rather than passing the raw string
@@ -848,8 +848,8 @@ function resolveContentType(args: {
 
   // Every declared container-format header below is checked against its
   // OWN matching signature and returned immediately -- BEFORE the generic
-  // sniffed-sentinel/extension-fallback chain runs at all. This ensures (1) a
-  // declared-but-unverified
+  // sniffed-sentinel/extension-fallback chain runs at all. This closes two
+  // related bugs found across review rounds: (1) a declared-but-unverified
   // header (an error page served with a lying Content-Type) must never be
   // trusted on the header alone; (2) a declared-and-VERIFIED specific type
   // (real PPTX/legacy-PPT bytes) must keep its specific MIME even at an

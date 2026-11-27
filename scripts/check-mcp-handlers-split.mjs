@@ -14,8 +14,8 @@
  *
  * Every top-level function, const/let/var, type, interface, class, and enum
  * in the before file must appear exactly once in `handlers.ts` plus
- * `handlers/*.ts`, with the same executable TypeScript tokens. Comments and
- * formatting are ignored. Imports and `export { Name }` lists are not declarations.
+ * `handlers/*.ts`, with the same text aside from trailing whitespace and
+ * newline style. Imports and `export { Name }` lists are not declarations.
  * `export *` and renamed exports fail closed: their names cannot be checked.
  *
  * A git failure, a parse error, a missing diagnostic list, an empty before
@@ -24,8 +24,9 @@
  * A real difference, an import cycle, or a module over 500 lines exits 1.
  * Neither path exits 0.
  *
- * Comments do not fail this comparison. Behavior lives in the executable
- * declaration tokens, which are compared.
+ * Limit: a `//` comment that is not JSDoc is not part of the declaration
+ * text TypeScript returns, so editing only that comment does not fail this
+ * comparison. Behavior lives in the declaration text, which is compared.
  * The trailing `// ─── Tool Registry` banner from the base file is one such
  * comment and is not carried into the barrel.
  * The CLI 500-line cap applies to files under `handlers/`, not to the barrel.
@@ -58,17 +59,12 @@ const DECLARATION_KINDS = new Set([
  * @param {string} text
  */
 export function normalizeDeclarationText(text) {
-  const sourceFile = ts.createSourceFile(
-    "declaration.ts",
-    String(text),
-    ts.ScriptTarget.Latest,
-    true,
-    ts.ScriptKind.TS,
-  );
-  return ts
-    .createPrinter({ removeComments: true, newLine: ts.NewLineKind.LineFeed })
-    .printFile(sourceFile)
-    .trim();
+  return String(text)
+    .replace(/\r\n/g, "\n")
+    .replace(/\r/g, "\n")
+    .split("\n")
+    .map((line) => line.replace(/[ \t]+$/g, ""))
+    .join("\n");
 }
 
 /**

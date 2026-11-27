@@ -100,7 +100,7 @@ function buildCfpSubmissionSchema(profileRequired: boolean) {
     travelDetails: optionalText(5_000),
     avNeeds: optionalText(5_000),
     shirtSize: optionalEnum(['XS', 'S', 'M', 'L', 'XL', 'XXL']),
-    /**  required recording/photo release at CFP commit. */
+    /** #795: required recording/photo release at CFP commit. */
     recordingRelease: z.literal(true, {
       error: () => RECORDING_RELEASE_REQUIRED_MESSAGE,
     }),

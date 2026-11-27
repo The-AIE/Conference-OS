@@ -45,7 +45,7 @@ export function meetupIcalUrl(slug: string): string {
   return `https://www.meetup.com/${requireMeetupGroupSlug(slug)}/events/ical/`;
 }
 
-// Kept here instead of meetup-member-link.ts, which has top-level
+// #1066 review fix: moved from meetup-member-link.ts, which has top-level
 // server-only imports (prisma, @clerk/backend, @/lib/auth). A client
 // component only needing this key string was importing the whole
 // server-only module and breaking the Next.js build.

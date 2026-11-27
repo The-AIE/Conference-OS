@@ -4,9 +4,9 @@
  */
 
 /**
- * Pure helpers for in-widget bug-report screenshot uploads.
+ * Pure helpers for in-widget bug-report screenshot uploads (#1191).
  *
- * Security notes (mirrors  event-image and  task-attachment discipline):
+ * Security notes (mirrors #1099 event-image and #972 task-attachment discipline):
  * - Exact MIME allowlist only (no `image/*`, no SVG — XSS vector).
  * - Size cap enforced before presign and again in onUploadComplete.
  * - URL provenance is checked with {@link isAllowedUploadThingUrl}.

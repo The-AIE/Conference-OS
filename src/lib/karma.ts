@@ -4,14 +4,14 @@
  */
 
 /**
- * Karma award service (#54 / #244).
+ * Karma award service (#54 / #244 / #1066).
  *
  * Award points from a DB-driven KarmaActivity catalog into an append-only
  * KarmaLedgerEntry ledger. Score = SUM(ledger.points) per clerkUserId.
  *
  * One-time activities are idempotent: a second award for the same
  * clerkUserId + activityKey is a no-op. `isOneTime` is a column on
- * KarmaActivity; {@link ONE_TIME_ACTIVITY_KEYS} remains only as the
+ * KarmaActivity (#1066); {@link ONE_TIME_ACTIVITY_KEYS} remains only as the
  * seed-default set for catalog bootstrap.
  *
  * Multi-award activities always append a new ledger row.
@@ -80,7 +80,7 @@ function isPrismaUniqueConstraintError(error: unknown): boolean {
   );
 }
 
-/** Seed row shape for default + community signup catalog. */
+/** Seed row shape for default + community signup catalog (#1066). */
 export type DefaultKarmaActivitySeed = {
   key: string;
   label: string;
@@ -102,7 +102,7 @@ export type DefaultKarmaActivitySeed = {
 
 /**
  * Default catalog used by seed + admin "ensure defaults". Upsert by key.
- * Community signup actions  ship as seed rows with generic shape —
+ * Community signup actions (#1066) ship as seed rows with generic shape —
  * organizers set targetUrl / providerConfig / incentiveCopy per tenant.
  */
 export const DEFAULT_KARMA_ACTIVITIES: ReadonlyArray<DefaultKarmaActivitySeed> =
@@ -206,7 +206,7 @@ export const DEFAULT_KARMA_ACTIVITIES: ReadonlyArray<DefaultKarmaActivitySeed> =
       category: 'community',
       sortOrder: 7,
     },
-    // ──  community signup actions (tenant-neutral seeds) ──────────
+    // ── #1066 community signup actions (tenant-neutral seeds) ──────────
     {
       key: 'follow_x',
       label: 'Follow on X',
@@ -343,7 +343,7 @@ export function isProfileCompleteEnough(profile: {
  * Look up the active activity, optionally short-circuit one-time awards, and
  * write a ledger row snapshotting the activity's current points.
  *
- * One-time behavior reads KarmaActivity.isOneTime. Falls back to the
+ * One-time behavior reads KarmaActivity.isOneTime (#1066). Falls back to the
  * seed-default set only when the column is missing from the selected row
  * (should not happen after migration).
  */

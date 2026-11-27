@@ -10,7 +10,7 @@
  * (`@@unique` insert as the atomic lock; FAILED reclaimable; success
  * terminal) into a domain-agnostic helper any mutation path can call:
  *
- *   await withIdempotency({ scope, key, payload }, async  => {... });
+ *   await withIdempotency({ scope, key, payload }, async () => { ... });
  *
  * Contract (design doc §3 — all seven are implemented, not just @@unique):
  * 1. Operation scope — uniqueness is (scope, key), never the key alone.
@@ -19,12 +19,12 @@
  * 4. Replay response — COMPLETED returns stored result, no re-execution.
  * 5. Retryable vs terminal — FAILED reclaims; COMPLETED never re-runs.
  * 6. Stored result — JSON column generic enough for any consumer.
- * 7. Retention — IDEMPOTENCY_RETENTION_DAYS + pruneIdempotencyClaims.
+ * 7. Retention — IDEMPOTENCY_RETENTION_DAYS + pruneIdempotencyClaims().
  *
  * Do NOT migrate Slack/Discord onto this yet. Per-domain adoption is
  * separate, later work per the design doc estimate / §5 sequencing.
  *
- * `payload` and the wrapped fn's result (`T`) must be plain
+ * `payload` and the wrapped fn()'s result (`T`) must be plain
  * JSON-compatible values: objects, arrays, strings, numbers, booleans,
  * null/undefined, Date, and bigint are all canonicalized. Map, Set, class
  * instances, and other non-plain-object/array container types are NOT
@@ -111,7 +111,7 @@ export class IdempotencyInProgressError extends Error {
 /**
  * Sentinel prefix marking a canonicalized non-string value that would
  * otherwise render as plain text indistinguishable from a real string
- * payload of the same content (`{amount:
+ * payload of the same content (Codex review, #F-4 §3 MUST-FIX: `{amount:
  * 1n}` and `{amount: "1"}` — and `{n: NaN}` vs `{n: "NaN"}` — previously
  * hashed identically, silently breaking the documented payload-binding
  * contract). A leading NUL byte can't occur in any of this codebase's real
@@ -124,10 +124,10 @@ export class IdempotencyInProgressError extends Error {
  * This tag -- and the raw NUL byte it contains -- must NEVER end up in a
  * stored/replayed value. It exists only inside stableStringify's output,
  * which feeds hashIdempotencyPayload's SHA-256 input and is never parsed
- * back into JSON or persisted. Storing a wrapped fn *result* uses the
+ * back into JSON or persisted. Storing a wrapped fn() *result* uses the
  * separate toStorableJson/toJsonValue path below, which does not use this
- * tagging at all. An earlier version reused stableStringify for both hashing
- * and result storage, and a
+ * tagging at all (correctness lens, re-review: an earlier version of this
+ * fix reused stableStringify for both hashing and result-storage, and a
  * NESTED `undefined` inside a result leaked this sentinel -- including the
  * NUL byte, which Postgres jsonb rejects outright -- into stored data).
  */
@@ -135,7 +135,8 @@ const IDEMPOTENCY_TAG_PREFIX = "\u0000idempotency:";
 
 /**
  * Wraps every scalar LEAF value's canonical form behind the SAME fixed
- * type-tag prefix uniformly, including ordinary strings. An earlier version
+ * type-tag prefix, uniformly -- including ordinary strings (Codex
+ * cross-vendor review, re-review round 2: an earlier version of this fix
  * only tagged the non-string types that needed disambiguating, which left
  * ordinary strings untagged/bare. That meant a caller-supplied string
  * equal to another type's tagged text -- e.g. `{coupon: "\u0000idempotency:undefined"}`,
@@ -176,8 +177,8 @@ export function stableStringify(value: unknown): string {
     // Array.from (not .map) so a sparse array's holes hash as the
     // `undefined` tag instead of being silently skipped -- .map()'s spec
     // leaves unset indices untouched, so e.g. `[,]` and `[]` would
-    // otherwise canonicalize identically. Payload/result values are expected
-    // to come from
+    // otherwise canonicalize identically (Codex cross-vendor review,
+    // round 3). Payload/result values are expected to come from
     // JSON.parse'd HTTP bodies or plain application data, which never
     // produce sparse arrays or Map/Set instances -- those (and other
     // non-plain-object container types) are simply unsupported inputs,
@@ -288,14 +289,15 @@ function isUniqueConstraintError(error: unknown): boolean {
 }
 
 /**
- * Recursively canonicalizes a wrapped fn result for storage, separately from
- * stableStringify. Reusing stableStringify's NUL-prefixed hash-collision
- * sentinel for stored results only special-cases the top-level value, so a nested
+ * Recursively canonicalizes a wrapped fn() result for storage — separate
+ * from stableStringify (correctness lens, re-review: reusing
+ * stableStringify's NUL-prefixed hash-collision sentinel for stored
+ * *results* only special-cased the top-level value, so a NESTED
  * `undefined` — e.g. `{ chargeId: "ch_1", receiptUrl: undefined }` —
  * fell through to the tagged-string branch and leaked the internal
  * sentinel, including a raw NUL byte, into the stored/replayed value;
  * Postgres jsonb rejects an embedded NUL outright, so this could even
- * throw on writes. Results don't need collision protection against a
+ * throw on writes). Results don't need collision protection against a
  * caller-supplied payload the way hashed request inputs do — they just
  * need a sane, recursive, always-JSON-safe coercion. `undefined`
  * (anywhere in the structure) canonicalizes to `null`, matching the
@@ -312,21 +314,21 @@ function toStorableJson(value: unknown): unknown {
   if (t === "bigint") return (value as bigint).toString();
   if (value instanceof Date) return value.toISOString();
   if (Array.isArray(value)) {
-    // Array.from (not.map) so a sparse array's holes canonicalize to
+    // Array.from (not .map) so a sparse array's holes canonicalize to
     // null instead of being silently skipped and preserved as holes —
-    // map's spec explicitly leaves unset indices untouched, so a
-    // hole in fn's result would otherwise survive into the value
-    // handed to Prisma.
+    // .map()'s spec explicitly leaves unset indices untouched, so a
+    // hole in fn()'s result would otherwise survive into the value
+    // handed to Prisma (Codex cross-vendor review, round 3).
     return Array.from(value, (item) => toStorableJson(item));
   }
   if (t === "object") {
     const obj = value as Record<string, unknown>;
-    // Object.fromEntries (not `out[k] =...`) so a legitimately-JSON-parsed
+    // Object.fromEntries (not `out[k] = ...`) so a legitimately-JSON-parsed
     // key literally named "__proto__" becomes an ordinary own property
     // instead of reassigning the accumulator's prototype — plain bracket
     // assignment on a fresh `{}` triggers Object.prototype's __proto__
     // SETTER the first time that key is written, corrupting the object
-    // instead of storing the value.
+    // instead of storing the value (Codex cross-vendor review, round 3).
     return Object.fromEntries(
       Object.keys(obj).map((k) => [k, toStorableJson(obj[k])])
     );
@@ -346,10 +348,10 @@ function errorMessage(error: unknown): string {
   if (error instanceof Error) return error.message;
   if (typeof error === "string") return error;
   try {
-    // JSON.stringify returns `undefined` (not a
+    // CodeRabbit review: JSON.stringify returns `undefined` (not a
     // string, and doesn't throw) for `undefined`, symbols, and
     // functions -- e.g. `throw undefined`. Without the fallback,
-    // store.fail's `.slice` call on this value throws, and that
+    // store.fail's `.slice()` call on this value throws, and that
     // TypeError gets swallowed by withIdempotency's own
     // bookkeeping-must-not-mask-the-original-failure catch, leaving the
     // row stuck CLAIMED instead of FAILED until staleClaimMs elapses.
@@ -449,7 +451,7 @@ export const prismaIdempotencyStore: IdempotencyStore = {
       },
     });
     if (result.count !== 1) return null;
-    // without the claimedAt
+    // Codex cross-vendor review, round 3 MUST-FIX: without the claimedAt
     // filter here, an implausible-but-possible pause between this
     // caller's own updateMany succeeding and this read (long enough to
     // exceed staleClaimMs) could let a DIFFERENT caller reclaim the row
@@ -506,8 +508,8 @@ export const prismaIdempotencyStore: IdempotencyStore = {
   async deleteOlderThan(olderThan) {
     // A reclaimed row keeps its ORIGINAL createdAt forever — reclaim only
     // refreshes claimedAt/attempts/status — so pruning on createdAt alone
-    // can delete a row that is actively CLAIMED right now. A stale FAILED row
-    // can be reclaimed and become
+    // can delete a row that is actively CLAIMED right now (Codex review,
+    // #F-4 §3 MUST-FIX: a 31-day-old FAILED row gets reclaimed and becomes
     // freshly CLAIMED, but a concurrent prune sweep still deletes it on its
     // stale createdAt; the eventual completion then silently matches zero
     // rows via the fencing where-clause, and the next retry re-runs the
@@ -556,7 +558,7 @@ export type WithIdempotencyOptions = {
    * Must be set well above the wrapped operation's worst-case legitimate
    * duration: the fencing token (`claimedAt`) prevents a premature reclaim
    * from corrupting stored replay state, but does not cancel or prevent a
-   * second `fn` execution if a still-running call is reclaimed.
+   * second `fn()` execution if a still-running call is reclaimed.
    */
   staleClaimMs?: number;
   /** Clock override for tests. */
@@ -742,16 +744,16 @@ export async function withIdempotency<T>(
   // complete/fail are fenced by claimedAt so a reclaim cannot be clobbered
   // by a slow prior holder that later finishes.
   //
-  // fn and store.complete are deliberately NOT in the same try/catch
-  //  if fn succeeds but the subsequent
-  // store.complete throws (DB blip, connection drop), that is a
+  // fn() and store.complete() are deliberately NOT in the same try/catch
+  // (Codex review, #F-4 §3 MUST-FIX): if fn() succeeds but the subsequent
+  // store.complete() throws (DB blip, connection drop), that is a
   // persistence failure, not a mutation failure — it must never be
   // reported as FAILED. Marking FAILED here would make an immediate
-  // same-payload retry reclaim and re-run fn, duplicating a side effect
-  // (e.g. a Stripe charge) that already succeeded. A complete-persistence
+  // same-payload retry reclaim and re-run fn(), duplicating a side effect
+  // (e.g. a Stripe charge) that already succeeded. A complete()-persistence
   // failure instead leaves the row CLAIMED, so a retry within staleClaimMs
-  // polls/waits rather than re-executing; a crash between fn and
-  // complete is still ambiguous once staleClaimMs elapses, which is why
+  // polls/waits rather than re-executing; a crash between fn() and
+  // complete() is still ambiguous once staleClaimMs elapses, which is why
   // nontransactional external effects (Stripe, consent writes) still need
   // their own downstream idempotency — this primitive protects the ledger,
   // not the external side effect itself.
@@ -771,9 +773,9 @@ export async function withIdempotency<T>(
     throw error;
   }
 
-  // Canonicalize on the execute path too, not just before storing. Without
-  // this, the first caller got
-  // fn's raw return value (possibly containing a Date/bigint/nested
+  // Canonicalize on the EXECUTE path too, not just before storing (Codex
+  // cross-vendor review, round 3): without this, the first caller got
+  // fn()'s raw return value (possibly containing a Date/bigint/nested
   // undefined) while every later replay got the already-canonicalized
   // stored form (ISO string/decimal string/null) -- same declared type T,
   // different actual shape depending on whether this call executed or

@@ -4,7 +4,7 @@
  */
 
 /**
- * MCP karma activity tools.
+ * MCP karma activity tools (#1066).
  *
  * list_ / create_ / update_karma_activity let an agent define a full
  * community-action set for a tenant. Write tools are system-tier (catalog

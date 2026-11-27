@@ -4,7 +4,7 @@
  */
 
 /**
- *  sponsored press-credential slot quota.
+ * #1248 sponsored press-credential slot quota.
  *
  * Quota = sum of SponsorBenefit.quantity for press-credential benefit lines
  * in the EventSponsor's *effective* benefit set (tier ∪ add-on grants).
@@ -187,14 +187,14 @@ export type PressSlotClaimResult =
 
 /**
  * Assert a new sponsored MediaRegistration can be linked to this partner.
- * When eventSponsorId is null/undefined, always ok (independent  flow).
+ * When eventSponsorId is null/undefined, always ok (independent #791 flow).
  * Read-only check — production writes must use {@link claimSponsoredPressSlot}.
  */
 export async function assertSponsoredPressSlotAvailable(
   eventSponsorId: string | null | undefined
 ): Promise<PressSlotClaimResult> {
   if (!eventSponsorId) {
-    // Independent  journalist flow — no partner quota applies.
+    // Independent #791 journalist flow — no partner quota applies.
     return { ok: true, remaining: Number.MAX_SAFE_INTEGER };
   }
 

@@ -4,7 +4,7 @@
  */
 
 /**
- * VirtualRegistration ↔ Beehiiv webinar registrant sync.
+ * VirtualRegistration ↔ Beehiiv webinar registrant sync (#469).
  *
  * Direction rules (documented for PR / operators):
  *
@@ -342,7 +342,7 @@ export async function pushVirtualRegistrationToBeehiiv(
       status: "FAILED",
       errorMessage: result.message,
     });
-    //  failed Beehiiv pushes must surface in the organizer feed, not only EspSync.
+    // #788: failed Beehiiv pushes must surface in the organizer feed, not only EspSync.
     await recordVirtualRegistrationActivity({
       eventId,
       action: "updated",
@@ -551,7 +551,7 @@ export async function pullBeehiivRegistrantsForSession(
 
 /**
  * Upsert a Beehiiv registrant into VirtualRegistration by
- * (virtualSessionId, normalized email). Uses the  unique constraint:
+ * (virtualSessionId, normalized email). Uses the #578 unique constraint:
  * findUnique + create with P2002 recovery, then fill-empty update.
  */
 async function upsertFromBeehiivRegistrant(
@@ -813,7 +813,7 @@ export async function autoEnrollVirtualRegistrationsForRegistration(
   const email = normalizeEmail(registration.email);
 
   for (const virtualSessionId of targetSessionIds) {
-    //  upsert on @@unique([virtualSessionId, email]). Find first for the
+    // #578: upsert on @@unique([virtualSessionId, email]). Find first for the
     // common path; create with P2002 recovery closes the concurrent gap with
     // Beehiiv reconcile.
     const found = await prisma.virtualRegistration.findUnique({

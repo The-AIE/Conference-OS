@@ -114,7 +114,8 @@ export function toAccessAccount(user: ClerkUserShape): AccessAccount {
  * `created_at`, and each request after the first filters with
  * `createdAtAfter` (milliseconds) one millisecond before the newest account
  * already read. Deleting or adding accounts mid-scan cannot shift an unread
- * account past the next page, which offset paging could ( * P1-A). A page that breaks the paging invariants, or reaching `maxPages`,
+ * account past the next page, which offset paging could (#2015 review,
+ * P1-A). A page that breaks the paging invariants, or reaching `maxPages`,
  * returns `incomplete`, which callers must show as an error. So does running
  * past the time budget (default SITE_ACCESS_SCAN_TIME_BUDGET_MS). Clerk
  * failures throw. `timeBudgetMs` and `now` are injectable for tests.

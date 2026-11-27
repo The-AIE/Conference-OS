@@ -4,7 +4,7 @@
  */
 
 /*
- * homepage-compose: the homepage page-walk, lifted out of
+ * homepage-compose (#1846 / #1823): the homepage page-walk, lifted out of
  * page.tsx so "the page renders from the registry" is a tested property.
  *
  * planHomepage keeps the resolver's order and drops types this build cannot

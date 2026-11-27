@@ -4,7 +4,7 @@
  */
 
 /**
- * Map Beehiiv Webinar DTOs onto VirtualSession fields.
+ * Map Beehiiv Webinar DTOs onto VirtualSession fields (issue #468).
  *
  * Pure helpers — no network, no Prisma. Server actions own create/link and
  * persist; the public page keeps using resolveVirtualSessionJoinUrl /

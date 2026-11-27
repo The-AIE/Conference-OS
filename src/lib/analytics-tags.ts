@@ -25,7 +25,7 @@ import { marketingTrackersLive } from "@/lib/tracker-hosts";
  *
  * The plan builds tags. AnalyticsSnippets does not emit any of them until
  * the visitor's consent is "granted". Meta and LinkedIn are also omitted
- * from the plan unless marketingTrackersLive is true.
+ * from the plan unless marketingTrackersLive() is true.
  */
 
 export type AnalyticsSnippet = { id: string; src?: string; code?: string };

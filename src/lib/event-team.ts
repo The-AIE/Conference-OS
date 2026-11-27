@@ -6,7 +6,7 @@
 /**
  * Shared event-team writes.
  *
- * The event Team page (`/organizer/events/[slug]/projects/team`) and
+ * The event Team page (`/organizer/events/[slug]/projects/team`, #970) and
  * Site Admin → Users & roles both call these functions, so validation, the
  * (eventId, normalized email) upsert, and the activity entry cannot drift
  * between the two surfaces. Authorization is the caller's job: both callers

@@ -6,7 +6,7 @@
 import { THEME_PRESETS, isValidIdentityToken } from '@/lib/theme';
 
 /**
- * Resolved visual identity for an event.
+ * Resolved visual identity for an event (#1049).
  *
  * One organization runs many events, and every event needs the same brand
  * unless it deliberately differs. Before this, `Event.theme*` was the only
@@ -23,7 +23,7 @@ import { THEME_PRESETS, isValidIdentityToken } from '@/lib/theme';
  * value beneath it. That makes consistency the default and divergence
  * the thing an organizer has to ask for.
  *
- * This mirrors `resolvePublicHeaderLogo`, which already cascades
+ * This mirrors `resolvePublicHeaderLogo` (#834), which already cascades
  * event logo → org logo → product mark for exactly the same reason: so the
  * two never drift. Speaker cards, and anything else that renders event brand,
  * read the resolved token set from here and never a raw `Event` column —

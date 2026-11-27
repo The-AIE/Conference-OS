@@ -55,7 +55,7 @@ export async function getSiteOrganizationId(): Promise<string | null> {
 }
 
 /**
- * Lets a caller run this write
+ * #1598 review round 3 (Codex, High #2): lets a caller run this write
  * inside its own `prisma.$transaction`, so a claim + contact upsert + link
  * creation commit or roll back as one atomic unit instead of three
  * independent statements that can be interrupted between them.
@@ -231,7 +231,7 @@ export async function ensureCrmContact(
     ) {
       return collisionResult(row, { ...input, email });
     }
-    //  never do external enrichment I/O while a
+    // #1598 review round 3: never do external enrichment I/O while a
     // caller-owned transaction is open — they enrich themselves post-commit.
     if (!input.skipEnrichment) {
       await enrichCrmContactSafe(row.id);
@@ -345,7 +345,7 @@ export async function ensureCrmContactLink(input: {
   subjectKind: CrmSubjectKind;
   subjectId: string;
   dryRun?: boolean;
-  /**  run inside a caller-owned transaction. */
+  /** #1598 review round 3: run inside a caller-owned transaction. */
   db?: DbClient;
 }): Promise<"created" | "existing"> {
   const db = input.db ?? prisma;
@@ -572,10 +572,10 @@ type CollisionSnapshotRow = {
   incomingLastName: string | null;
   incomingCompanyName: string | null;
   incomingJobTitle: string | null;
-  /** Must be in the claim predicate —
+  /** #1598 review round 4 (Codex, High): must be in the claim predicate —
    * accept reads this field AFTER the claim to build the CrmContact upsert. */
   incomingPhone: string | null;
-  /** Not part of sourceFingerprint,
+  /** #1598 self-audit ahead of review round 5: not part of sourceFingerprint,
    * and recordCrmContactCollision's upsert can update it on a re-run — same
    * gap class as incomingPhone. Accept reads it after the claim for the
    * link's eventId and PARTNER subjectId derivation. */
@@ -589,7 +589,7 @@ type CollisionSnapshotRow = {
 };
 
 /**
- * The atomic claim below proves
+ * #1598 review round 3 (Codex, High #1): the atomic claim below proves
  * nothing changed between the SERVER's read and its write — it says
  * nothing about whether what the server just read is what a HUMAN actually
  * reviewed a moment earlier in the browser. `expectedSnapshotFingerprint`
@@ -621,10 +621,11 @@ function checkSnapshotFreshness(
 }
 
 /**
- * The actual concurrency
+ * #1598 review round 2 (Codex, High #1 + #2 + #3): the actual concurrency
  * guard. Every reviewable field the modal displays becomes part of the
  * WHERE clause of the SAME atomic UPDATE that performs the status
- * transition — not a separate pre-check. This prevents three races:
+ * transition — not a separate pre-check. This closes all three round-2
+ * findings at once:
  *   - runs BEFORE any CrmContact/CrmContactLink side effect (claim-first),
  *     so a lost race never creates a link for a collision that ends up
  *     "rejected" (High #1);
@@ -674,7 +675,7 @@ class CrmCollisionAbort extends Error {
 export async function acceptCrmContactCollision(input: {
   collisionId: string;
   resolvedByUserId: string;
-  /**  required — see checkSnapshotFreshness. */
+  /** #1598 review round 3: required — see checkSnapshotFreshness. */
   expectedSnapshotFingerprint: string;
 }): Promise<
   | { ok: true; contactId: string; linkStatus: "created" | "existing" }
@@ -684,7 +685,7 @@ export async function acceptCrmContactCollision(input: {
     where: { id: input.collisionId },
   });
   if (!row) return { ok: false, error: "Collision not found" };
-  //  "skipped" is a deferral, not a decision — accept must still be
+  // #1598: "skipped" is a deferral, not a decision — accept must still be
   // reachable afterward. Only accepted/rejected are terminal.
   if (!(CRM_COLLISION_RESOLVABLE_STATUSES as readonly string[]).includes(row.status)) {
     return { ok: false, error: `Collision is already ${row.status}` };
@@ -701,7 +702,7 @@ export async function acceptCrmContactCollision(input: {
     : row.incomingSubjectKind;
 
   try {
-    // Claim, contact upsert, and link
+    // #1598 review round 3 (Codex, High #2): claim + contact upsert + link
     // creation are now ONE database transaction. If anything after the
     // claim throws — invalid email, a dropped connection, the process
     // dying — Postgres rolls back the claim along with it, so a collision
@@ -782,7 +783,7 @@ export async function rejectCrmContactCollision(input: {
     where: { id: input.collisionId },
   });
   if (!row) return { ok: false, error: "Collision not found" };
-  //  "skipped" is a deferral, not a decision — reject must still be
+  // #1598: "skipped" is a deferral, not a decision — reject must still be
   // reachable afterward. Only accepted/rejected are terminal.
   if (!(CRM_COLLISION_RESOLVABLE_STATUSES as readonly string[]).includes(row.status)) {
     return { ok: false, error: `Collision is already ${row.status}` };
@@ -805,13 +806,13 @@ export async function rejectCrmContactCollision(input: {
 }
 
 /**
- *  Explicit third choice on the collision review modal: "skip for now".
+ * #1598 Explicit third choice on the collision review modal: "skip for now".
  * Never merges, never rejects — just stamps who deferred the decision and
  * when, so the incoming row keeps flagging for review (idempotent re-runs of
  * the same source keep refreshing the snapshot via recordCrmContactCollision)
  * without a silent, unrecorded no-op standing in for a real decision.
  *
- * Skip must never overwrite a
+ * #1598 review round 2 (Codex, High #1/#2/#3): skip must never overwrite a
  * row whose status OR content moved since it was read — `resolvableClaimWhere`
  * enforces both, atomically, unconditionally.
  */

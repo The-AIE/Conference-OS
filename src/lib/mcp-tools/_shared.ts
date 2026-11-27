@@ -37,7 +37,7 @@ export interface McpInputSchema {
   /**
    * `type` may be a JSON Schema type array (e.g. `["string", "null"]`) so a
    * schema-validating client accepts the null-to-clear inputs the handlers
-   * document.
+   * document (#1956 review round 3).
    */
   properties: Record<
     string,
@@ -80,7 +80,7 @@ export interface ToolDescriptor {
    */
   requiredScopes?: readonly string[];
   /**
-   * Event-tier tool with no event target. authorizeToolCall allows
+   * Event-tier tool with no event target (#2084). authorizeToolCall allows
    * a system-wide principal to omit eventId and refuses a non-null
    * ctx.eventId before the handler. Unset for every other tool.
    */
@@ -130,7 +130,7 @@ export function buildPatch(
 }
 
 /**
- * AuditLog row shape shared by the root-client `audit` helper and by
+ * AuditLog row shape shared by the root-client `audit()` helper and by
  * writers that insert the row on their own transaction client. One shape:
  * a hand-built twin drifts, and a drift is how an audit failure stops
  * rolling the entity write back. `actorType` comes from `mcpAuditActor`.

@@ -4,7 +4,7 @@
  */
 
 /**
- * EventBrite REST API v3 shapes used by the  bulk attendee loader.
+ * EventBrite REST API v3 shapes used by the #1142 bulk attendee loader.
  *
  * These mirror EventBrite's documented public response fields (platform API
  * docs). The loader is built and tested against fixtures of this shape —

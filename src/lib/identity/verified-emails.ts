@@ -4,7 +4,7 @@
  */
 
 /**
- * Verified-email helpers for the identity actor.
+ * Verified-email helpers for the identity actor (#2001).
  *
  * Provider-neutral and dependency-free so identity adapters, claim helpers,
  * pages, and unit tests share one normalization rule: trimmed, lowercased,

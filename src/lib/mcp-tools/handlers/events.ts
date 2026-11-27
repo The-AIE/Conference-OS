@@ -74,7 +74,7 @@ export async function updateEvent(
         next,
         "keep"
       );
-      // Same  gate as the Event Details form: moving days under an
+      // Same #1193 gate as the Event Details form: moving days under an
       // existing schedule needs an explicit answer. plan.shouldClearSchedule
       // is always false here because only "keep" is accepted above.
       if (plan.needsScheduleConfirmation && scheduleOnDateChange !== "keep") {

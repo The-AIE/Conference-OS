@@ -4,7 +4,7 @@
  */
 
 /**
- * Pure presentation helpers for public EventCard surfaces.
+ * Pure presentation helpers for public EventCard surfaces (#831).
  * Keeps type-chip / location / primary-CTA decisions out of React so unit
  * tests can exercise SHIPPED logic without mounting components.
  */
@@ -57,7 +57,7 @@ export function eventCardLocationLabel(
  * Visible primary action label on the card footer.
  * - Pre-platform imports (empty native data + external website) → View Recap
  * - Upcoming native events → type-aware register CTA (Register / RSVP / …)
- * - Past / archive with session replays → Watch replays
+ * - Past / archive with session replays → Watch replays (#915)
  * - Past / archive → View Event
  */
 export function eventCardPrimaryActionLabel(input: {
@@ -65,7 +65,7 @@ export function eventCardPrimaryActionLabel(input: {
   isUpcoming: boolean;
   eventType: string | null | undefined;
   isPast?: boolean;
-  /**  past event has at least one published session with a recording URL. */
+  /** #915: past event has at least one published session with a recording URL. */
   hasReplays?: boolean;
 }): string {
   if (input.isPreplatformImport) return 'View Recap';
@@ -78,7 +78,7 @@ export function eventCardPrimaryActionLabel(input: {
 }
 
 /**
- *  — true when a past archive card should surface the "Watch replays"
+ * #915 — true when a past archive card should surface the "Watch replays"
  * badge/CTA. Requires at least one published session with a non-empty
  * recording URL (Session.recordingUrl and/or VirtualSession.recordingUrl).
  */
@@ -97,7 +97,7 @@ export const CACHEABLE_EVENT_BANNER_DATA_URI =
   /^data:(image\/(?:png|jpe?g|webp|gif|avif));base64,([A-Za-z0-9+/=\s]+)$/i;
 
 /**
- *  — homepage / directory cards render Event.bannerUrl as the per-event
+ * #918 — homepage / directory cards render Event.bannerUrl as the per-event
  * feature image. Blank or whitespace-only values fall through to the
  * typographic placeholder in the card.
  *

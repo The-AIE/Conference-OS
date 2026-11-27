@@ -4,12 +4,12 @@
  */
 
 /**
- * Shared hosted-image field helpers.
+ * Shared hosted-image field helpers (#1220).
  *
  * Upload itself goes through the existing UploadThing `eventImage` route
  * (png/jpeg/webp, SVG excluded, logo cap 4MB). These helpers only guard
  * the *paste* path so a data: URI cannot land in the controlled URL field
- * — the  bug class.
+ * — the #1209 bug class.
  */
 
 import {

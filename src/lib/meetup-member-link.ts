@@ -41,7 +41,7 @@ const MEETUP_LINK_META_KEY = "meetupLink" as const;
 /**
  * Karma activity keys for Meetup (seeded in DEFAULT_KARMA_ACTIVITIES).
  * Re-exported for existing callers of this module - the canonical
- * definition moved to meetup-shared.ts so a client
+ * definition moved to meetup-shared.ts (#1066 review fix) so a client
  * component needing just the key string doesn't pull in this file's
  * server-only imports (prisma, @clerk/backend, @/lib/auth).
  */
@@ -359,7 +359,7 @@ export async function refreshMeetupLinkState(
     // Offline / Pro unconfigured: keep a user-supplied profile URL for
     // display only. Never assert membership and never invent attendance —
     // karma must not be awardable from self-reported member ids (adversarial
-    // residual after ).
+    // residual after #825).
     if (next.memberId && next.linkBasis === "user_provided") {
       next.profileUrl =
         next.profileUrl ?? meetupMemberProfileUrl(next.memberId);
@@ -447,7 +447,7 @@ export async function refreshMeetupLinkState(
  * Idempotent via karma one-time rules and ledger metadata.meetupEventId.
  *
  * **No awards when Meetup Pro is unconfigured** — self-reported profile URLs
- * must not mint karma (adversarial residual after ).
+ * must not mint karma (adversarial residual after #825).
  */
 export async function awardMeetupKarmaForState(
   clerkUserId: string,

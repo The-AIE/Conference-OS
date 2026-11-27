@@ -4,7 +4,7 @@
  */
 
 /**
- * Event-scoped BoothSpace availability.
+ * Event-scoped BoothSpace availability (#992).
  *
  * RETIRED booths stay in the database so the number is reserved, but they
  * are not sellable inventory: exclude them from assignment counts/lists.

@@ -4,19 +4,19 @@
  */
 
 /**
- * Tenant design contract.
+ * Tenant design contract (#1152).
  *
  * Renders the resolved visual identity of an organization or event as an
  * agent-readable DESIGN.md-format document: YAML frontmatter carrying the
  * tokens plus prose an agent can follow when styling a tenant surface
  * (speaker cards, emails, landing pages, social assets).
  *
- * Contract boundary (per the  research packet):
- *   - Deterministic read-only PROJECTION of `resolveEventIdentity` —
+ * Contract boundary (per the #1152 research packet):
+ *   - Deterministic read-only PROJECTION of `resolveEventIdentity()` —
  *     never a second stored copy of branding truth. Values are computed at
  *     generation time from the stored branding via the resolver's
  *     documented cascade. The resolver is consumed by public event pages
- *     via `resolveEventThemeCss`; some visual templates
+ *     via `resolveEventThemeCss` (#1451/#1585); some visual templates
  *     still substitute their own display font, so the rendered document
  *     carries an explicit fidelity note instead of claiming pixel
  *     equivalence.
@@ -89,11 +89,11 @@ export interface SanitizedIdentity {
 
 /**
  * Project resolver skip-metadata into the contract's `degradedTokens`
- * list. The resolver now validates inside `pick` and always returns a
+ * list. The resolver now validates inside `pick()` and always returns a
  * valid identity, so this is a pure reporting guard — it does not
  * re-enter the cascade or inspect resolved values. `resolvedSource` is
  * `'organization' | 'fallback'` by construction: if `invalidLevels`
- * includes `'event'`, `pick` already moved past it.
+ * includes `'event'`, `pick()` already moved past it.
  */
 export function sanitizeIdentityForContract(
   identity: ResolvedEventIdentity

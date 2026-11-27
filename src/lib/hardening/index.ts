@@ -4,7 +4,7 @@
  */
 
 /**
- * Site hardening public API.
+ * Site hardening public API (issue #667).
  *
  * Security counterpart to `npm run bootstrap` (services doctor):
  * this module answers "is this install secure?" with graded checks,

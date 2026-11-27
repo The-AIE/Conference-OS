@@ -445,7 +445,7 @@ export class MondayAdapter implements CrmAdapter {
 
 /**
  * Resolve a CRM adapter by provider id. Returns null for unknown providers.
- * Missing credentials do not throw — the adapter reports `isConfigured === false`.
+ * Missing credentials do not throw — the adapter reports `isConfigured() === false`.
  */
 export async function getCrmAdapter(
   provider: string,

@@ -11,9 +11,9 @@
  *
  * Shared by:
  * - Signed-in / demo-session BugReporter (#291)
- * - Signed-out public route POST /api/public/bug-reports
+ * - Signed-out public route POST /api/public/bug-reports (#2341)
  * - Report-a-problem widget + error boundary (#46a)
- * - QA walkthrough panel  — marks pageContext.qaWalkthrough
+ * - QA walkthrough panel (#1059) — marks pageContext.qaWalkthrough
  */
 
 import {
@@ -197,7 +197,7 @@ export type BugReportPageContext = {
   viewport?: { width: number; height: number };
   userAgent?: string;
   capturedAt?: string;
-  /** Set by QA walkthrough panel. */
+  /** Set by QA walkthrough panel (#1059). */
   qaWalkthrough?: boolean;
   /** Registry key from src/lib/qa/page-tree.ts when submitted from QA mode. */
   qaPageKey?: string;
@@ -313,7 +313,7 @@ export function normalizePageContext(
     }
   }
 
-  // QA walkthrough  — must survive storage so triage can filter.
+  // QA walkthrough (#1059) — must survive storage so triage can filter.
   if (src.qaWalkthrough === true) {
     out.qaWalkthrough = true;
   }
@@ -443,8 +443,8 @@ export function normalizeCreateBugReportInput(
   }
 
   // Default BUG when omitted so existing callers stay valid (#291 → #292).
-  // reject non-string input outright rather than coercing via
-  // String — String(["FEEDBACK"]) === "FEEDBACK", which would otherwise
+  // Codex review: reject non-string input outright rather than coercing via
+  // String() — String(["FEEDBACK"]) === "FEEDBACK", which would otherwise
   // let an array/object slip past validation as if it were a plain string.
   let type: BugReportType = 'BUG';
   if (input.type != null) {

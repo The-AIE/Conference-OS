@@ -7,7 +7,7 @@ import "server-only";
 /**
  * Server-only seal/open for EventSponsor.contractUrl (#95 / I-14).
  * Same AES-256-GCM wire format and dual-read/dual-write as OAuth tokens
- * and sensitive registration answers (`field-encryption`).
+ * and sensitive registration answers (`field-encryption` / #1087).
  */
 
 import {

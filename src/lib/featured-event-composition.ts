@@ -4,7 +4,7 @@
  */
 
 /**
- *  when does an event's public landing page render the organization's
+ * #1973: when does an event's public landing page render the organization's
  * composed homepage section plan instead of the fixed event landing page?
  *
  * All three must hold:
@@ -33,7 +33,7 @@ export interface ComposedHeroCta {
 }
 
 /**
- * The composed hero's primary button on the featured event's page:
+ * The composed hero's primary button on the featured event's page (#1973):
  * the registration destination whenever the standard hero's gate allows it
  * (hidden → none, external → the external URL, native → /register with
  * purchasable inventory); otherwise the owner's configured hero CTA from

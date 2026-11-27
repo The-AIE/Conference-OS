@@ -3,7 +3,7 @@
  * SPDX-License-Identifier: AGPL-3.0-or-later
  */
 
-/* eslint-disable no-console -- injectable warning sink defaults to console */
+/* eslint-disable no-console -- #1322: injectable warn sink defaults to console (#1322 follow-up) */
 /**
  * Production Clerk key hard-assert (issue #120).
  *
@@ -25,8 +25,8 @@
  * Escape hatch: `ALLOW_CLERK_TEST_KEYS=1` — temporary pre-launch break-glass
  * matching `ALLOW_PRODUCTION_DATABASE_URL` / `ALLOW_MISSING_SECRETS_ENCRYPTION_KEY`.
  * When set, the hard throw is suppressed but a loud multi-line warning is
- * emitted whenever production actually has test-key prefixes. Remove the
- * override and install live keys before launch.
+ * emitted whenever production actually has test-key prefixes. Tracked by
+ * issue #644 (remove override + install live keys before launch).
  *
  * Build-time twin: `scripts/clerk-production-keys.mjs` (used by
  * `scripts/build.mjs` on Vercel Production). Keep the prefix rules in sync.
@@ -55,7 +55,7 @@ export function isProductionAuthEnvironment(
 }
 
 /**
- * Temporary pre-launch escape hatch.
+ * Temporary pre-launch escape hatch (issue #644).
  * Same shape as ALLOW_PRODUCTION_DATABASE_URL / ALLOW_MISSING_SECRETS_ENCRYPTION_KEY.
  */
 export function isClerkTestKeysOverrideEnabled(
@@ -152,7 +152,7 @@ export function validateClerkProductionKeys(
     return null;
   }
 
-  // Temporary pre-launch break-glass only.
+  // Temporary pre-launch break-glass only — see issue #644.
   // assertClerkProductionKeys still emits a loud warning when test keys
   // are actually present under this override.
   if (isClerkTestKeysOverrideEnabled(env)) {

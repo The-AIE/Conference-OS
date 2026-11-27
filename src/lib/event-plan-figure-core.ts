@@ -4,7 +4,7 @@
  */
 
 /**
- * Production Hub plan-of-record derived figures.
+ * Production Hub plan-of-record derived figures (#1363).
  *
  * Pure resolvers for bindings against Room / TicketType / Event snapshots.
  * No Prisma / zod — unit-tested and safe to import from client display code.
@@ -407,7 +407,7 @@ export function presentFigureCard(
  * A client-held "value changed while you were reviewing" rejection can
  * outlive the condition that produced it -- e.g. another operator removes
  * the last matching room, or the value moves again, between the rejection
- * and a later server refresh.
+ * and a later server refresh (round-2 review finding, #1642).
  *
  * Pure render-time derivation, deliberately not an effect: a rejection is
  * only coherent while the figure is available AND the server-provided

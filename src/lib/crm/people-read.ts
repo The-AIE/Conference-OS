@@ -23,7 +23,7 @@ export interface CrmPersonRow {
   /** All kinds when the same email appears as multiple roles. */
   kinds: CrmPersonKind[];
   id: string;
-  /** Org-scoped contact spine id when known. */
+  /** Org-scoped contact spine id when known (#876). */
   contactId: string | null;
   name: string;
   email: string | null;
