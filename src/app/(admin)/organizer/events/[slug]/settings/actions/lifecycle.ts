@@ -400,5 +400,3 @@ export async function updateEventVisibility(
     slug: updated.slug,
   };
 }
-
-// Custom-domain configuration is managed by the dedicated domain actions.

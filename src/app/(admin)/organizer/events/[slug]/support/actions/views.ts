@@ -96,9 +96,9 @@ export async function saveSupportViewAction(
       };
     }
 
-    // Group the owner-scoped count and create in one transaction to apply the saved-view cap.
-    // Concurrent creates must also respect that cap; the default transaction isolation alone does not
-    // serialize their count snapshots.
+    // Check the owner-scoped saved-view count before creating in the same transaction. Default
+    // isolation does not serialize concurrent counts: two creates at 24 can both pass the 25-view
+    // limit and leave 26 views.
     const outcome = await prisma.$transaction(async (tx) => {
       const existingCount = await tx.supportSavedView.count({
         where: { eventId: event.id, ownerClerkId: clerkUserId },

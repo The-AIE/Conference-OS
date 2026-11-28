@@ -6,8 +6,8 @@
 
 /**
  * Require an explicit shift-or-keep decision when incomplete generated dates drift from the event
- * start. Remember keep by project and proposal identity, including applied anchor and write set, so
- * later date cycles cannot hide fresh drift.
+ * start. Remember keep by project and proposal identity, including the current event start date,
+ * applied anchor, and write set, so later date cycles cannot hide fresh drift.
  */
 
 import { useCallback, useState, useSyncExternalStore, useTransition } from 'react';

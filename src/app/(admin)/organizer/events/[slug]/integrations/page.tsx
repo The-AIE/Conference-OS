@@ -22,16 +22,16 @@ interface IntegrationsPageProps {
 }
 
 /**
- * Restrict the per-event integration inventory and non-secret toggles to platform admins entering
- * through Site Admin. Event Slack, Discord, and ESP configuration remains on its dedicated settings
- * surfaces.
+ * Gate the per-event integration inventory and non-secret toggles with event:manage permission.
+ * Site Admin provides the navigation link; access does not depend on that entry path. Event Slack,
+ * Discord, and ESP configuration remains on its dedicated settings surfaces.
  */
 export default async function IntegrationsPage({
   params,
 }: IntegrationsPageProps) {
   const { slug } = await params;
-  // Fail closed for non-admins (including EventMember organizers and demo
-  // preview). Mutations authorize through resolveEventForAdmin.
+  // Require event:manage independently of the navigation entry point.
+  // Mutations authorize through resolveEventForAdmin.
   await requireEventPermission("event:manage", { eventSlug: slug });
 
   const event = await prisma.event.findUnique({

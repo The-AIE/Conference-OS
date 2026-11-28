@@ -18,5 +18,3 @@ export function SizzleSection(props: EventLandingSectionsProps) {
     />
   );
 }
-
-/** The featured talks grid in keynotes.tsx supplies highlight or recording video links. */

@@ -378,7 +378,7 @@ export async function revokeMediaRegistrationAccess(
 
 /**
  * Restrict application approval and denial to administrators. Approval creates a comped
- * registration using the selected free or isComped ticket type.
+ * registration using a selected ticket type that is both zero-price and isComped.
  */
 export async function updateMediaRegistrationStatus(
   applicationId: string,

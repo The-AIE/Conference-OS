@@ -108,8 +108,3 @@ export function KeynotesSection(props: EventLandingSectionsProps) {
     </section>
   );
 }
-
-/**
- * The highlighted EventTestimonial scroller is defined in reviews.tsx; these keynote cards use
- * session data.
- */

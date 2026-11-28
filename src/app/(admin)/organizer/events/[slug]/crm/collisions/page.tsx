@@ -17,8 +17,9 @@ interface Props {
 }
 
 /**
- * Require an explicit accept, reject, or recorded deferral for same-email collisions with
- * materially different identity details. Never merge these records automatically.
+ * Require an explicit same-person decision to merge the link, different-person decision to keep
+ * records separate, or skip to record a deferral for same-email collisions with materially different
+ * identity details. Never merge these records automatically.
  */
 export default async function CrmCollisionsPage({ params }: Props) {
   const { slug } = await params;

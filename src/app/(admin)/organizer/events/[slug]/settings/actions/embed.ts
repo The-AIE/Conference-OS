@@ -153,5 +153,3 @@ export async function rotateEmbedToken(
   revalidatePath(`/organizer/events/${existing.event.slug}/settings`);
   return { success: true, config: toEmbedConfigDto(config) };
 }
-
-// Configure the Convince Your Boss justification letter for the event.

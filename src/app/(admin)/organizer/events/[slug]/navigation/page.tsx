@@ -88,7 +88,7 @@ export default async function EventNavigationPage({
         );
   const showingSeededDefaults = dbRows.length === 0;
 
-  // Seed empty footer storage from the code-derived default columns.
+  // Seed the empty footer editor from code-derived columns; storage changes only on save.
   const footerRows =
     footerDbRows.length > 0
       ? footerDbRows

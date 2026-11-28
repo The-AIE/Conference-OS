@@ -114,10 +114,3 @@ export async function deleteFaqItem(faqItemId: string) {
   revalidatePath(`/organizer/events/${faqItem.event.slug}/settings`);
   return faqItem;
 }
-
-/**
- * The lifecycle action cancels single-ticket registrations before expiring Stripe sessions,
- * rechecking demoMode at the database write and excluding group seats for their separate sweep.
- * Only a successful cancellation may trigger expiration so a concurrent toggle-off cannot
- * invalidate a legitimately pending checkout.
- */

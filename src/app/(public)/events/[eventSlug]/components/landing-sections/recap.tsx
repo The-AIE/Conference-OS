@@ -19,5 +19,3 @@ export function RecapSection(props: EventLandingSectionsProps) {
     />
   );
 }
-
-/** The per-event sizzle section in sizzle.tsx reuses the homepage click-to-play player. */

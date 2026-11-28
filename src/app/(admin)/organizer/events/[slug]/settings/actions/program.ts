@@ -185,8 +185,3 @@ export async function deleteCustomPolicy(policyId: string) {
   revalidatePath(`/organizer/events/${policy.event.slug}/settings`);
   return policy;
 }
-
-/**
- * @deprecated Keep ESP provider binding in SiteIntegrationSettings and reject stale event-level
- * writes so obsolete columns cannot be mutated.
- */

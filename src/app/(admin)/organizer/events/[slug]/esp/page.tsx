@@ -50,9 +50,10 @@ export async function generateMetadata(props: EspPageProps) {
 }
 
 /**
- * Display the env-gated deployment binding read-only while managing event field mappings, signup
- * routing, and bulk sync here. Require event-management permission before exposing these
- * integration controls.
+ * Display the resolved provider/list binding read-only, preferring deployment-wide
+ * SiteIntegrationSettings with legacy event fields as fallback. Platform credentials are env-gated
+ * separately. Manage event field mappings, signup routing, and bulk sync here, requiring
+ * event-management permission before exposing these integration controls.
  */
 export default async function EspPage(props: EspPageProps) {
   const params = await props.params;
