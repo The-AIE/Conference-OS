@@ -18,7 +18,6 @@ import {
 import { prisma } from '@/lib/db';
 import {
   asPushSubscriptionDb,
-  deletePushSubscriptionByEndpoint,
   upsertPushSubscription,
 } from '@/lib/push-subscriptions';
 import { isWebPushConfigured } from '@/lib/web-push';
@@ -47,13 +46,6 @@ const pushBodySchema = z
     registrationId: z.unknown().optional(),
   })
   .passthrough();
-
-function concealedNoOpResponse() {
-  return NextResponse.json(
-    { ok: true, removed: 0 },
-    { status: 200, headers: { 'Cache-Control': 'no-store' } }
-  );
-}
 
 async function resolveIdentity(input: {
   email?: string;
@@ -198,37 +190,20 @@ export async function DELETE(request: NextRequest) {
       return errorResponse('ERR_API_001', { message: 'endpoint is required' });
     }
 
-    // Require a positive ownership match. Email is only a fallback for legacy
-    // rows that have no Clerk owner; missing identity fields never authorize
-    // deletion based on knowledge of the endpoint alone.
-    const existing = await prisma.pushSubscription.findUnique({
-      where: { endpoint },
-      select: { email: true, clerkUserId: true },
+    // Bind ownership to the write so a concurrent owner change cannot race a
+    // separate authorization read. Email only authorizes legacy unowned rows.
+    const owners = identity.clerkUserId
+      ? [
+          { clerkUserId: identity.clerkUserId },
+          { clerkUserId: null, email: identity.email },
+        ]
+      : [{ clerkUserId: null, email: identity.email }];
+    const result = await prisma.pushSubscription.deleteMany({
+      where: { endpoint, OR: owners },
     });
-    if (!existing) {
-      return concealedNoOpResponse();
-    }
-    const clerkUserIdMatches = Boolean(
-      existing.clerkUserId &&
-      identity.clerkUserId &&
-      existing.clerkUserId === identity.clerkUserId
-    );
-    const legacyEmailMatches = Boolean(
-      existing.clerkUserId === null &&
-      existing.email?.trim() &&
-      normalizeCommEmail(existing.email) === identity.email
-    );
-    if (!clerkUserIdMatches && !legacyEmailMatches) {
-      return concealedNoOpResponse();
-    }
-
-    const removed = await deletePushSubscriptionByEndpoint(
-      endpoint,
-      asPushSubscriptionDb(prisma)
-    );
 
     return NextResponse.json(
-      { ok: true, removed },
+      { ok: true, removed: result.count },
       { headers: { 'Cache-Control': 'no-store' } }
     );
   } catch (err) {

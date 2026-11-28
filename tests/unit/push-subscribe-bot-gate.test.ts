@@ -24,10 +24,8 @@ const mocks = vi.hoisted(() => ({
   isValidCommEmail: vi.fn(() => true),
   normalizeCommEmail: vi.fn((e: string) => e.trim().toLowerCase()),
   upsertPushSubscription: vi.fn(),
-  deletePushSubscriptionByEndpoint: vi.fn(),
   asPushSubscriptionDb: vi.fn((db: unknown) => db),
   assertNotBot: vi.fn(),
-  findUniquePushSubscription: vi.fn(),
   deleteManyPushSubscriptions: vi.fn(),
 }));
 
@@ -52,7 +50,6 @@ vi.mock('@/lib/comm-preferences', () => ({
 vi.mock('@/lib/db', () => ({
   prisma: {
     pushSubscription: {
-      findUnique: mocks.findUniquePushSubscription,
       deleteMany: mocks.deleteManyPushSubscriptions,
     },
   },
@@ -60,7 +57,6 @@ vi.mock('@/lib/db', () => ({
 
 vi.mock('@/lib/push-subscriptions', () => ({
   upsertPushSubscription: mocks.upsertPushSubscription,
-  deletePushSubscriptionByEndpoint: mocks.deletePushSubscriptionByEndpoint,
   asPushSubscriptionDb: mocks.asPushSubscriptionDb,
 }));
 
@@ -182,38 +178,28 @@ describe('DELETE /api/push/subscribe ownership (#472)', () => {
     mocks.assertNotBot.mockResolvedValue({ ok: true });
     mocks.getCurrentUser.mockResolvedValue(null);
     mocks.verifyPreferenceToken.mockReturnValue({ email: 'owner@example.com' });
-    mocks.deletePushSubscriptionByEndpoint.mockResolvedValue(1);
+    mocks.deleteManyPushSubscriptions.mockResolvedValue({ count: 0 });
   });
 
   it('conceals an email ownership mismatch as a no-op', async () => {
     mocks.verifyPreferenceToken.mockReturnValue({ email: 'attacker@example.com' });
-    mocks.findUniquePushSubscription.mockResolvedValue({
-      email: 'owner@example.com',
-      clerkUserId: null,
-    });
-
     const response = await DELETE(
       makeDeleteRequest({ endpoint: 'https://push.example/owner', token: 'attacker-token' })
     );
 
     expect(response.status).toBe(200);
     expect(await response.json()).toEqual({ ok: true, removed: 0 });
-    expect(mocks.deletePushSubscriptionByEndpoint).not.toHaveBeenCalled();
+    expect(mocks.deleteManyPushSubscriptions).toHaveBeenCalledTimes(1);
   });
 
   it('conceals an empty stored email as a no-op', async () => {
-    mocks.findUniquePushSubscription.mockResolvedValue({
-      email: '',
-      clerkUserId: null,
-    });
-
     const response = await DELETE(
       makeDeleteRequest({ endpoint: 'https://push.example/unowned', token: 'owner-token' })
     );
 
     expect(response.status).toBe(200);
     expect(await response.json()).toEqual({ ok: true, removed: 0 });
-    expect(mocks.deletePushSubscriptionByEndpoint).not.toHaveBeenCalled();
+    expect(mocks.deleteManyPushSubscriptions).toHaveBeenCalledTimes(1);
   });
 
   it('conceals a Clerk ownership mismatch as a no-op', async () => {
@@ -222,18 +208,13 @@ describe('DELETE /api/push/subscribe ownership (#472)', () => {
       email: 'shared@example.com',
     });
     mocks.verifyPreferenceToken.mockReturnValue(null);
-    mocks.findUniquePushSubscription.mockResolvedValue({
-      email: 'shared@example.com',
-      clerkUserId: 'user_owner',
-    });
-
     const response = await DELETE(
       makeDeleteRequest({ endpoint: 'https://push.example/owner' })
     );
 
     expect(response.status).toBe(200);
     expect(await response.json()).toEqual({ ok: true, removed: 0 });
-    expect(mocks.deletePushSubscriptionByEndpoint).not.toHaveBeenCalled();
+    expect(mocks.deleteManyPushSubscriptions).toHaveBeenCalledTimes(1);
   });
 
   it('does not treat an endpoint alone as deletion authorization', async () => {
@@ -244,8 +225,7 @@ describe('DELETE /api/push/subscribe ownership (#472)', () => {
     );
 
     expect(response.status).toBe(401);
-    expect(mocks.findUniquePushSubscription).not.toHaveBeenCalled();
-    expect(mocks.deletePushSubscriptionByEndpoint).not.toHaveBeenCalled();
+    expect(mocks.deleteManyPushSubscriptions).not.toHaveBeenCalled();
   });
 
   it('allows the owner with the same non-null Clerk id', async () => {
@@ -254,10 +234,7 @@ describe('DELETE /api/push/subscribe ownership (#472)', () => {
       email: 'current@example.com',
     });
     mocks.verifyPreferenceToken.mockReturnValue(null);
-    mocks.findUniquePushSubscription.mockResolvedValue({
-      email: 'old@example.com',
-      clerkUserId: 'user_owner',
-    });
+    mocks.deleteManyPushSubscriptions.mockResolvedValue({ count: 1 });
 
     const response = await DELETE(
       makeDeleteRequest({ endpoint: 'https://push.example/owner' })
@@ -265,17 +242,19 @@ describe('DELETE /api/push/subscribe ownership (#472)', () => {
 
     expect(response.status).toBe(200);
     expect(await response.json()).toEqual({ ok: true, removed: 1 });
-    expect(mocks.deletePushSubscriptionByEndpoint).toHaveBeenCalledWith(
-      'https://push.example/owner',
-      expect.anything()
-    );
+    expect(mocks.deleteManyPushSubscriptions).toHaveBeenCalledWith({
+      where: {
+        endpoint: 'https://push.example/owner',
+        OR: [
+          { clerkUserId: 'user_owner' },
+          { clerkUserId: null, email: 'current@example.com' },
+        ],
+      },
+    });
   });
 
   it('allows the same verified email when the stored row has no Clerk id', async () => {
-    mocks.findUniquePushSubscription.mockResolvedValue({
-      email: ' Owner@Example.com ',
-      clerkUserId: null,
-    });
+    mocks.deleteManyPushSubscriptions.mockResolvedValue({ count: 1 });
 
     const response = await DELETE(
       makeDeleteRequest({ endpoint: 'https://push.example/owner', token: 'owner-token' })
@@ -283,28 +262,28 @@ describe('DELETE /api/push/subscribe ownership (#472)', () => {
 
     expect(response.status).toBe(200);
     expect(await response.json()).toEqual({ ok: true, removed: 1 });
-    expect(mocks.deletePushSubscriptionByEndpoint).toHaveBeenCalledTimes(1);
+    expect(mocks.deleteManyPushSubscriptions).toHaveBeenCalledWith({
+      where: {
+        endpoint: 'https://push.example/owner',
+        OR: [{ clerkUserId: null, email: 'owner@example.com' }],
+      },
+    });
   });
 
   it('returns the same no-op response when the endpoint does not exist', async () => {
-    mocks.findUniquePushSubscription.mockResolvedValue(null);
-
     const response = await DELETE(
       makeDeleteRequest({ endpoint: 'https://push.example/missing', token: 'owner-token' })
     );
 
     expect(response.status).toBe(200);
     expect(await response.json()).toEqual({ ok: true, removed: 0 });
-    expect(mocks.deletePushSubscriptionByEndpoint).not.toHaveBeenCalled();
+    expect(mocks.deleteManyPushSubscriptions).toHaveBeenCalledTimes(1);
   });
 
   it('does not delete when ownership changes before the conditional write', async () => {
-    mocks.findUniquePushSubscription.mockResolvedValue({
-      email: 'owner@example.com',
-      clerkUserId: null,
-    });
-    // A concurrent update transfers the endpoint after the ownership read.
-    // The ownership-scoped delete therefore matches no rows.
+    // This is what the former ownership read would have observed. A
+    // concurrent update transfers the endpoint before the conditional write,
+    // so the ownership-scoped delete matches no rows.
     mocks.deleteManyPushSubscriptions.mockResolvedValue({ count: 0 });
 
     const response = await DELETE(
@@ -336,10 +315,6 @@ describe('DELETE /api/push/subscribe ownership (#472)', () => {
       ok: false,
       reason: 'not_owner',
     });
-    mocks.findUniquePushSubscription.mockResolvedValue({
-      email: 'victim@example.com',
-      clerkUserId: 'user_victim',
-    });
 
     const postResponse = await POST(
       makeRequest({
@@ -355,6 +330,6 @@ describe('DELETE /api/push/subscribe ownership (#472)', () => {
     expect(await postResponse.json()).toEqual({ ok: true });
     expect(deleteResponse.status).toBe(200);
     expect(await deleteResponse.json()).toEqual({ ok: true, removed: 0 });
-    expect(mocks.deletePushSubscriptionByEndpoint).not.toHaveBeenCalled();
+    expect(mocks.deleteManyPushSubscriptions).toHaveBeenCalledTimes(1);
   });
 });
