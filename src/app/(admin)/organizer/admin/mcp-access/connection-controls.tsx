@@ -6,8 +6,9 @@
  */
 
 /**
- * Require inline confirmation for MCP connection revocation and global sign-out. Lifetime and
- * connection actions revalidate the page so controls reflect saved state.
+ * Require inline confirmation for MCP connection revocation and one person’s sign-out from every
+ * MCP connection. Lifetime and connection actions revalidate the page so controls reflect saved
+ * state.
  */
 
 import { useId, useState, useTransition } from "react";

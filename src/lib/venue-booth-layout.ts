@@ -45,7 +45,7 @@ export type InstantiationPlan = {
   skippedAlreadyInstantiated: string[];
   /** Selected venue booth ids that were not in the layout template set. */
   skippedMissing: string[];
-  /** Never instantiate an archived template, even when selected. */
+  /** Selected template IDs skipped because the templates are archived. */
   skippedArchived: string[];
 };
 

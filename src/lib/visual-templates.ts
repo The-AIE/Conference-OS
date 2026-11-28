@@ -141,7 +141,7 @@ export function visualTemplateDataAttr(id: VisualTemplateId): string {
 
 /**
  * Use Event.themeAccentColor as the canonical accent, EventPageConfig.accentColor only as a legacy
- * fallback, and themePrimaryColor only when neither accent exists.
+ * fallback, and themePrimaryColor only when neither accent is a valid hex value.
  */
 export function resolveCanonicalAccent(input: {
   themeAccentColor?: string | null;

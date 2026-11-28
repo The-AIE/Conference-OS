@@ -6,7 +6,7 @@
 /**
  * Compare normalized stored email with normalized inputs using literal equality and a bound text
  * array because Prisma's case-insensitive equals compiles to ILIKE, where underscores and percent
- * signs act as wildcards. Column names come only from an allowlist.
+ * signs act as wildcards. Table names passed to Prisma.raw come only from EMAIL_MATCH_TABLES.
  */
 
 import { Prisma } from '@prisma/client';

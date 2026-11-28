@@ -34,7 +34,7 @@ export interface AdChannelConnectionState {
   accountLabel?: string | null;
   missingEnv?: string[];
   /**
-   * Require channel creation and management to honor the deployment toggle even when credentials
+   * Require channel offering, creation, and management to honor the deployment toggle even when credentials
    * exist. Omitted values default to enabled for compatibility with earlier callers.
    */
   enabled?: boolean;
