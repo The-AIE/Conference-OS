@@ -1,0 +1,284 @@
+/**
+ * Copyright (c) 2026 Mark R. Hinkle
+ * SPDX-License-Identifier: AGPL-3.0-or-later
+ */
+
+import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
+import { Prisma } from "@prisma/client";
+import { anonymizeEmail, legacyAnonymizeEmail, volunteerErasedAlias } from "@/lib/data-subject-rights/alias";
+import { subjectCoverageContext } from "@/lib/data-subject-rights/coverage";
+import { COVERAGE_MODELS } from "@/lib/data-subject-rights/coverage-models";
+import { PRIMARY_WRITE_FIELDS } from "@/lib/data-subject-rights/inventory";
+import { PRIMARY_MODELS } from "@/lib/data-subject-rights/primary-models";
+import { ERASURE_TOKEN, planErasure, type ErasurePolicy } from "@/lib/data-subject-rights/erasure-plan";
+
+const email = "ada@example.test";
+const foreign = "bob@example.test";
+const owned = { owned: true } as const;
+const subject = subjectCoverageContext({ subjectEmail: email, phones: ["5551234567"], clerkIds: ["user_Ada"] });
+const token = `erased.${"a".repeat(64)}`;
+type Row = Record<string, unknown> & { id: string };
+type Oracle = { model: keyof typeof PRIMARY_WRITE_FIELDS; dirty: Record<string, unknown>; terminal: Record<string, unknown> };
+
+// Literal payloads are independent of the catalog and planner, including all expiry columns.
+function oracles(): Oracle[] {
+  const alias = anonymizeEmail(email);
+  const rowAlias = volunteerErasedAlias(email, "row-1");
+  return [
+    { model: "Registration", dirty: {
+      firstName: "Ada", lastName: "Example", email, phone: "5551234567", emailVerifyTokenHash: "verify",
+      emailVerifyExpiresAt: new Date(0), phoneVerifyCodeHash: "code", phoneVerifyExpiresAt: new Date(0),
+      transferTokenHash: "transfer", transferTokenExpiresAt: new Date(0),
+    }, terminal: {
+      firstName: "Redacted", lastName: "Redacted", email: alias, phone: null, emailVerifyTokenHash: null,
+      emailVerifyExpiresAt: null, phoneVerifyCodeHash: null, phoneVerifyExpiresAt: null,
+      transferTokenHash: null, transferTokenExpiresAt: null,
+    } },
+    { model: "RegistrationAnswer", dirty: { value: "My answer" }, terminal: { value: "[redacted]" } },
+    { model: "ScholarshipApplication", dirty: {
+      firstName: "Ada", lastName: "Example", email, phone: "5551234567", organization: "Example",
+      linkedinUrl: "https://example.test/ada", xHandle: "ada", referredBy: "A friend", categoryDetail: "Detail",
+      careerSituation: "Career", whyAttending: "Learning",
+    }, terminal: {
+      firstName: "Redacted", lastName: "Redacted", email: alias, phone: null, organization: null,
+      linkedinUrl: null, xHandle: null, referredBy: null, categoryDetail: null,
+      careerSituation: "[redacted]", whyAttending: "[redacted]",
+    } },
+    { model: "VirtualRegistration", dirty: { firstName: "Ada", lastName: "Example", email, organization: "Example" },
+      terminal: { firstName: "Redacted", lastName: "Redacted", email: alias, organization: null } },
+    { model: "TicketOrder", dirty: {
+      purchaserFirstName: "Ada", purchaserLastName: "Example", purchaserEmail: email, billingCompany: "Company",
+      billingContactName: "Ada Example", billingEmail: email, billingAddress: "1 Example St", taxId: "Tax",
+    }, terminal: {
+      purchaserFirstName: "Redacted", purchaserLastName: "Redacted", purchaserEmail: alias, billingCompany: "Redacted",
+      billingContactName: "Redacted", billingEmail: alias, billingAddress: "[redacted]", taxId: null,
+    } },
+    { model: "GroupSeat", dirty: { inviteEmail: email }, terminal: { inviteEmail: alias } },
+    { model: "CfpSubmission", dirty: {
+      firstName: "Ada", lastName: "Example", email, bio: "Bio", photoUrl: "photo", organization: "Example",
+      jobTitle: "Engineer", linkedinUrl: "linkedin", xHandle: "ada", youtubeUrl: "youtube", websiteUrl: "website",
+      speakerNotes: "Notes", travelDetails: "Travel", avNeeds: "AV", shirtSize: "M",
+    }, terminal: {
+      firstName: "Redacted", lastName: "Redacted", email: alias, bio: "[redacted]", photoUrl: null, organization: null,
+      jobTitle: null, linkedinUrl: null, xHandle: null, youtubeUrl: null, websiteUrl: null,
+      speakerNotes: null, travelDetails: null, avNeeds: null, shirtSize: null,
+    } },
+    { model: "SpeakerComm", dirty: { recipientName: "Ada", recipientEmail: email, body: "Hello", subject: "Welcome" },
+      terminal: { recipientName: "Redacted", recipientEmail: alias, body: "[redacted]", subject: "[redacted]" } },
+    { model: "VolunteerProfile", dirty: {
+      name: "Ada", email, emailNormalized: email, phone: "5551234567", interests: ["Setup"], availability: "Friday",
+      skills: "AV", otherHelp: "Anything", internalNotes: "Notes", status: "APPROVED",
+      statusUpdatedAt: new Date(0), statusUpdatedById: "operator",
+    }, terminal: {
+      name: "Redacted", email: rowAlias, emailNormalized: rowAlias, phone: null, interests: [], availability: "",
+      skills: "", otherHelp: "", internalNotes: "", status: "WITHDRAWN", statusUpdatedAt: null, statusUpdatedById: null,
+    } },
+    { model: "VolunteerBenefitGrant", dirty: { labelSnapshot: "Travel", conditionsSnapshot: "Contact Ada" },
+      terminal: { labelSnapshot: "[redacted]", conditionsSnapshot: "[redacted]" } },
+  ];
+}
+
+function primary(model: string): ErasurePolicy {
+  const spec = PRIMARY_MODELS.find((item) => item.model === model);
+  if (!spec) throw new Error(`missing primary policy ${model}`);
+  return spec;
+}
+function coverage(model: string): ErasurePolicy {
+  const spec = COVERAGE_MODELS.find((item) => item.model === model);
+  if (!spec) throw new Error(`missing coverage policy ${model}`);
+  return spec;
+}
+function plan(spec: ErasurePolicy, row: Row) { return planErasure(spec, row, owned, subject); }
+
+beforeEach(() => { vi.stubEnv("DATA_SUBJECT_ERASURE_KEY", "71".repeat(32)); });
+afterEach(() => { vi.unstubAllEnvs(); });
+
+describe("primary erasure field oracle", () => {
+  it("declares exactly ten disjoint primary models and exactly the inventory fields", () => {
+    expect(PRIMARY_MODELS.map((spec) => spec.model).sort()).toEqual(Object.keys(PRIMARY_WRITE_FIELDS).sort());
+    for (const oracle of oracles()) {
+      const spec = primary(oracle.model);
+      expect(COVERAGE_MODELS.some((item) => item.model === oracle.model)).toBe(false);
+      expect(Object.keys(spec.redact).sort()).toEqual([...PRIMARY_WRITE_FIELDS[oracle.model]].sort());
+      expect(Object.keys(spec.redact).sort()).toEqual(Object.keys(oracle.terminal).sort());
+      expect(spec.delegate).toBe(oracle.model[0]!.toLowerCase() + oracle.model.slice(1));
+    }
+  });
+
+  for (const model of Object.keys(PRIMARY_WRITE_FIELDS) as Array<keyof typeof PRIMARY_WRITE_FIELDS>) {
+    it(`${model}: emits the independent complete payload and preserves retained data`, () => {
+      const oracle = oracles().find((item) => item.model === model)!;
+      const row = { id: "row-1", ...oracle.dirty, retained: { amount: 123, operator: foreign } };
+      const before = structuredClone(row);
+      expect(plan(primary(model), row)).toEqual(oracle.terminal);
+      expect(row).toEqual(before);
+      Object.assign(row, plan(primary(model), row));
+      expect(row).toEqual({ ...before, ...oracle.terminal });
+      expect(plan(primary(model), row)).toEqual({});
+      row.retained = { amount: 456, operator: "another@example.test" };
+      expect(plan(primary(model), row)).toEqual({});
+    });
+    for (const field of PRIMARY_WRITE_FIELDS[model]) {
+      it(`${model}.${field}: one dirty field is both pending and the only write`, () => {
+        const oracle = oracles().find((item) => item.model === model)!;
+        const row = { id: "row-1", ...oracle.terminal, [field]: oracle.dirty[field] };
+        const delta = plan(primary(model), row);
+        expect(delta).toEqual({ [field]: oracle.terminal[field] });
+        Object.assign(row, delta);
+        expect(row).toEqual({ id: "row-1", ...oracle.terminal });
+        expect(plan(primary(model), row)).toEqual({});
+        // A writer omitting this field leaves a real pending delta; a predicate
+        // omitting it would contradict the literal singleton assertion above.
+        expect(plan(primary(model), { ...row, [field]: oracle.dirty[field] })).not.toEqual({});
+      });
+    }
+  }
+
+  it.each([[true, false], [false, true], [true, true], [false, false]])(
+    "TicketOrder preserves all non-owned columns (purchaser=%s, billing=%s)", (purchaserOwned, billingOwned) => {
+      const oracle = oracles().find((item) => item.model === "TicketOrder")!;
+      const row = { id: "row-1", ...oracle.dirty, purchaserEmail: purchaserOwned ? email : foreign,
+        billingEmail: billingOwned ? email : foreign, amountCents: 12345, paymentStatus: "PAID", stripePaymentId: "payment" };
+      const expected = {
+        ...(purchaserOwned ? { purchaserFirstName: "Redacted", purchaserLastName: "Redacted", purchaserEmail: anonymizeEmail(email) } : {}),
+        ...(billingOwned ? { billingCompany: "Redacted", billingContactName: "Redacted", billingEmail: anonymizeEmail(email), billingAddress: "[redacted]", taxId: null } : {}),
+      };
+      const delta = plan(primary("TicketOrder"), row);
+      expect(delta).toEqual(expected);
+      expect({ ...row, ...delta }).toEqual({ ...row, ...expected });
+      expect(plan(primary("TicketOrder"), { ...row, ...delta })).toEqual({});
+    },
+  );
+
+  it.each([null, ""])("preserves optional empty text, names, and billing company (%s)", (value) => {
+    expect(plan(primary("SpeakerComm"), { id: "row-1", recipientEmail: anonymizeEmail(email), recipientName: null, body: "", subject: value })).toEqual({});
+    const oracle = oracles().find((item) => item.model === "TicketOrder")!;
+    expect(plan(primary("TicketOrder"), { id: "row-1", ...oracle.terminal, billingCompany: value })).toEqual({});
+  });
+  it("uses fixed grant/answer terminals even for empty values and empty volunteer overrides", () => {
+    expect(plan(primary("RegistrationAnswer"), { id: "row-1", value: "" })).toEqual({ value: "[redacted]" });
+    expect(plan(primary("VolunteerBenefitGrant"), { id: "row-1", labelSnapshot: "", conditionsSnapshot: "" }))
+      .toEqual({ labelSnapshot: "[redacted]", conditionsSnapshot: "[redacted]" });
+    const oracle = oracles().find((item) => item.model === "VolunteerProfile")!;
+    expect(plan(primary("VolunteerProfile"), { id: "row-1", ...oracle.terminal, otherHelp: null, internalNotes: null }))
+      .toEqual({ otherHelp: "", internalNotes: "" });
+  });
+});
+
+describe("exact generic operations", () => {
+  it.each(["Registration", "ScholarshipApplication", "CfpSubmission"])("%s erases an alternate mailbox after independent ownership", (model) => {
+    const oracle = oracles().find((item) => item.model === model)!;
+    expect(plan(primary(model), { id: "row-1", ...oracle.terminal, email: foreign })).toEqual({ email: anonymizeEmail(email) });
+  });
+  it("never infers virtual or invitation mailbox ownership from the supplied row proof", () => {
+    expect(plan(primary("GroupSeat"), { id: "row-1", inviteEmail: foreign, registrationId: "owned" })).toEqual({});
+    const oracle = oracles().find((item) => item.model === "VirtualRegistration")!;
+    expect(plan(primary("VirtualRegistration"), { id: "row-1", ...oracle.dirty, email: foreign, registrationId: "owned" })).toEqual({});
+  });
+  it("upgrades matching legacy aliases and keeps alias-shaped foreign mailboxes out of side ownership", () => {
+    expect(plan(primary("GroupSeat"), { id: "row-1", inviteEmail: legacyAnonymizeEmail(email) })).toEqual({ inviteEmail: anonymizeEmail(email) });
+    expect(plan(primary("GroupSeat"), { id: "row-1", inviteEmail: "erased+not-a-hash@erased.invalid" })).toEqual({});
+    expect(plan(primary("GroupSeat"), { id: "row-1", inviteEmail: volunteerErasedAlias(foreign, "row-1") })).toEqual({});
+  });
+  it("does not hash an alias input again or broaden it to another derived mailbox", () => {
+    const alias = volunteerErasedAlias(email, "row-1");
+    const exact = subjectCoverageContext({ subjectEmail: alias });
+    expect(planErasure(primary("GroupSeat"), { id: "row-1", inviteEmail: alias }, owned, exact)).toEqual({});
+    expect(planErasure(primary("GroupSeat"), { id: "row-1", inviteEmail: volunteerErasedAlias(email, "row-2") }, owned, exact)).toEqual({});
+  });
+  it("pairs volunteer mailboxes and keeps keyed per-row aliases stable", () => {
+    const oracle = oracles().find((item) => item.model === "VolunteerProfile")!;
+    const keyed = volunteerErasedAlias(email, "retained-profile");
+    expect(plan(primary("VolunteerProfile"), { id: "row-1", ...oracle.terminal, email: keyed, emailNormalized: keyed })).toEqual({});
+    expect(plan(primary("VolunteerProfile"), { id: "row-1", ...oracle.terminal, email: legacyAnonymizeEmail(email), emailNormalized: legacyAnonymizeEmail(email) }))
+      .toEqual({ email: volunteerErasedAlias(email, "row-1"), emailNormalized: volunteerErasedAlias(email, "row-1") });
+  });
+  it.each(["SessionSignup", "AttendeeConsent"])("%s aliasAny is explicit and preserves null", (model) => {
+    const spec = coverage(model);
+    const field = model === "SessionSignup" ? "email" : "attendeeEmail";
+    const row = { id: "row-1", name: null, clerkUserId: null, sourceIp: null, [field]: foreign };
+    expect(plan(spec, row)).toEqual({ [field]: anonymizeEmail(email) });
+    expect(plan(spec, { ...row, [field]: null })).toEqual({});
+  });
+  it("aliasRow preserves keyed forms, upgrades legacy, and replaces live alternate mailboxes", () => {
+    const spec = coverage("EventMember");
+    for (const value of [foreign, legacyAnonymizeEmail(email)]) {
+      expect(plan(spec, { id: "row-1", email: value, userId: null })).toEqual({ email: volunteerErasedAlias(email, "row-1") });
+    }
+    for (const value of [null, anonymizeEmail(email), volunteerErasedAlias(email, "row-1")]) {
+      expect(plan(spec, { id: "row-1", email: value, userId: null })).toEqual({});
+    }
+  });
+  it("token and off have exact fixed points without generating random values", () => {
+    const spec = coverage("DirectoryConnectToken");
+    for (const value of ["live", null, "erased.invalid", `erased.${"a".repeat(63)}`]) {
+      expect(plan(spec, { id: "row-1", token: value, active: true })).toEqual({ token: ERASURE_TOKEN, active: false });
+    }
+    expect(plan(spec, { id: "row-1", token, active: false })).toEqual({});
+  });
+  it("redacts JSON keys, strings, numeric phones and collisions without collapsing distinct payloads", () => {
+    const spec = coverage("KarmaLedgerEntry");
+    const alias = anonymizeEmail(email);
+    const first = { [email]: { text: email, phone: 5551234567, foreign }, [alias]: ["keep"], keep: [true, null, 12] };
+    const second = { [email]: { text: email, phone: 5551234567, foreign: "other@example.test" }, [alias]: ["keep"], keep: [true, null, 12] };
+    const expected = { [alias]: [{ text: alias, phone: "[redacted]", foreign }, ["keep"]], keep: [true, null, 12] };
+    const row = { id: "row-1", clerkUserId: token, metadata: first };
+    const delta = plan(spec, row);
+    expect(delta).toEqual({ metadata: expected });
+    expect(plan(spec, { ...row, metadata: second })).not.toEqual(delta);
+    expect(first[email]).toEqual({ text: email, phone: 5551234567, foreign });
+    expect(plan(spec, { ...row, ...delta })).toEqual({});
+    expect(plan(spec, { ...row, metadata: null })).toEqual({});
+    first.keep.push(false);
+    expect(delta).toEqual({ metadata: expected });
+  });
+  it("ordinary actor redaction preserves fixed keyed aliases and case-sensitive foreign IDs", () => {
+    const spec = coverage("AuditLog");
+    expect(plan(spec, { id: "row-1", actorId: "user_Ada", diff: null, ip: null })).toEqual({ actorId: "[redacted]" });
+    for (const actorId of [anonymizeEmail(email), "user_ada", "[redacted]"]) {
+      expect(plan(spec, { id: "row-1", actorId, diff: null, ip: null })).toEqual({});
+    }
+  });
+  it("config, retained columns and empty redact maps cannot make a target pending", () => {
+    for (const model of ["Event", "Organization", "QueueRoutingRule", "CrmContactLink", "DirectoryConnection", "MessageBlock"]) {
+      expect(plan(coverage(model), { id: "row-1", retained: email })).toEqual({});
+    }
+  });
+  it("declared column exceptions preserve shared session text", () => {
+    const spec = coverage("Session");
+    const row = { id: "row-1", ...Object.fromEntries(Object.keys(spec.redact).map((key) => [key, null])), title: email, speakerBlurb: email };
+    expect(plan(spec, row)).toEqual({});
+  });
+});
+
+describe("fail closed", () => {
+  it.each([undefined, {}, { owned: undefined }, { owned: false }, { owned: "yes" }])("rejects unproved ownership %j", (proof) => {
+    expect(() => planErasure(primary("GroupSeat"), { id: "row-1", inviteEmail: email }, proof as typeof owned, subject)).toThrow();
+  });
+  it("rejects unknown models, fields, operations and out-of-partition columns", () => {
+    const spec = primary("GroupSeat");
+    for (const invalid of [
+      { ...spec, model: "Unknown" }, { ...spec, delegate: "unknown" },
+      { ...spec, redact: { stranger: "null" } }, { ...spec, redact: { inviteEmail: "unknown" } },
+      { ...coverage("Session"), redact: { title: "text" } },
+    ]) expect(() => plan(invalid as ErasurePolicy, { id: "row-1", inviteEmail: email, stranger: "x", title: "shared" })).toThrow();
+  });
+  it("rejects every omitted/undefined selected primary field, including a terminal row", () => {
+    for (const oracle of oracles()) for (const field of Object.keys(oracle.terminal)) {
+      const row: Row = { id: "row-1", ...oracle.terminal };
+      delete row[field];
+      expect(() => plan(primary(oracle.model), row), `${oracle.model}.${field} omitted`).toThrow();
+      row[field] = undefined;
+      expect(() => plan(primary(oracle.model), row), `${oracle.model}.${field} undefined`).toThrow();
+    }
+  });
+  it("rejects Prisma omission sentinels, malformed scalars, nested undefined and non-JSON objects", () => {
+    for (const inviteEmail of [Prisma.skip, 12, {}, []]) {
+      expect(() => plan(primary("GroupSeat"), { id: "row-1", inviteEmail })).toThrow();
+    }
+    for (const metadata of [{ hidden: undefined }, [Prisma.skip], { hidden: NaN }, new Date(), new Map()]) {
+      expect(() => plan(coverage("KarmaLedgerEntry"), { id: "row-1", clerkUserId: token, metadata })).toThrow();
+    }
+    expect(() => plan(primary("GroupSeat"), { id: "", inviteEmail: email })).toThrow();
+  });
+});
