@@ -62,8 +62,8 @@ export async function claimSponsorCompTicketAction(input: {
     };
   } catch (error) {
     if (error instanceof AlreadyRegisteredError) {
-      // Return the ownership-aware duplicate response and send recovery guidance only to the stored email
-      // address.
+      // Every caller gets the same duplicate response and recovery guidance goes only to the stored
+      // email address. The helper computes verifiedOwner, but this flow intentionally discards it.
       const actor = await getCurrentUserOrTestIdentity().catch(() => null);
       const { error: message, code } = respondToDuplicateRegistration(error, actor, input.email);
       return { error: message, code };

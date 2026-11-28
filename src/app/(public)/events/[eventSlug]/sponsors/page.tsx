@@ -52,7 +52,8 @@ export default async function SponsorsPage({
 
   if (!event) notFound();
 
-  // Show committed and paid sponsors publicly while keeping prospects organizer-only.
+  // Show explicitly committed or paid sponsors publicly. The paid flag overrides pipeline stage,
+  // so even a paid PROSPECT is public; only unpaid prospects remain organizer-only.
   const publicSponsors = filterPublicEventSponsors(event.sponsors);
   const paidSponsors = publicSponsors.filter((es) => !isCommunityPartnerTier(es.tier));
   const communityPartners = publicSponsors.filter((es) => isCommunityPartnerTier(es.tier));

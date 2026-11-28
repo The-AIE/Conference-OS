@@ -128,7 +128,8 @@ export async function submitVolunteerSignup(
       select: { id: true },
     });
 
-    // Record evidence of recording and photo consent when the volunteer commits.
+    // Best-effort: record recording/photo consent after signup. A failed write is logged, but the
+    // volunteer signup still succeeds.
     try {
       await recordRecordingPhotoRelease(prisma, {
         eventId: event.id,
