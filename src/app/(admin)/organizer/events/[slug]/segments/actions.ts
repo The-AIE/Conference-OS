@@ -350,7 +350,8 @@ export async function pushSegmentToCrmAction(
 
 /**
  * Page event-scoped registration matches through the canonical segment compiler on the server.
- * Preserve the organizer/demo read gate without transferring the full table to the client.
+ * The read gate admits platform admins or an active demo preview, not event organizers, without
+ * transferring the full table to the client.
  */
 export async function querySegmentMatchesAction(
   slug: string,

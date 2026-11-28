@@ -24,9 +24,9 @@ interface MediaPageProps {
 }
 
 /**
- * Require real event-management permission without a demo bypass because the queue exposes
- * applicant email and narrative personal data. Turning a real event into demo mode must not publish
- * its applicants.
+ * Require platform-admin access before reading applicant email and narrative personal data. The
+ * phase-1 requireEventPermission ignores the action and event reference and delegates to
+ * requireAdmin, so event organizers and demo preview do not satisfy this gate.
  */
 export default async function MediaRegistrationsPage({
   params,

@@ -394,8 +394,8 @@ export function usePromotionsController({
     });
   };
 
-  // Confirm the exact budget the operator sees before activating spend. Match the server's 25.00
-  // fallback so confirmation cannot authorize a different amount.
+  // Confirm the budget displayed by this client before activating spend. The server compares the
+  // returned amount only with the stored campaign budget, using 25.00 when that value is null.
   const confirmSpend = (
     dailyBudgetAmount: string | null | undefined,
     channelLabel: string,
