@@ -361,7 +361,7 @@ it.each([
 it.each([
   ['single zero groups', '0 '.repeat(5000)],
   ['double zero groups', '00 '.repeat(3334)],
-  ['mixed digit groups', '0 12 003 4 567 89 '.repeat(625).slice(0, 10000)],
+  ['zero prefix before nonmatching suffix', '00 '.repeat(3330) + '5551234568'],
 ])('bounds phone matching time for %s', (_label, text) => {
   const subject = { ...bag, phones: new Set(['5551234567']) };
   const redactionStart = performance.now();
@@ -375,7 +375,7 @@ it.each([
   expect.soft(redactionMs).toBeLessThan(250);
   expect.soft(discoveryMs).toBeLessThan(250);
 });
-it.each(['+44 555 123 4567', '0044 555 123 4567', '%2B44 555 123 4567', '+1 555 123 4567'])(
+it.each(['+44 555 123 4567', '%2B44 555 123 4567', '%2b44 555 123 4567', '+1 555 123 4567'])(
   'preserves the explicit country code in %s', (text) => {
     const subject = { ...bag, phones: new Set(['5551234567']) };
     expect(valueMentionsSubject(text, [], subject.phones)).toBe(false);
@@ -408,4 +408,50 @@ it('enforces RFC byte limits in both DSAR intake validators', async () => {
     expect(valid(`a@${'b'.repeat(249)}.com`)).toBe(false);
     expect(valid('值@例.中国')).toBe(true);
   }
+});
+
+// Round 10: only explicit plus prefixes suppress suffix matches, and only
+// through a plausible E.164 span (at most 15 raw digits from that prefix).
+it.each([
+  ['Phones: +1 555 987 6543 555-123-4567', 'Phones: +1 555 987 6543 [redacted]'],
+  ['Phones: +15559876543 5551234567', 'Phones: +15559876543 [redacted]'],
+  ['+1 (555) 987-6543 (555) 123-4567', '+1 (555) 987-6543 [redacted]'],
+  ['Agent 007 555-123-4567', 'Agent 007 [redacted]'],
+  ['Ticket 0042 555 123 4567', 'Ticket 0042 [redacted]'],
+  ['Ref 12 0044 555 123 4567', 'Ref 12 0044 [redacted]'],
+  ['0044 555 123 4567', '0044 [redacted]'],
+  ['+123456 555 123 4567', '+123456 [redacted]'],
+  ['%2b15559876543 5551234567', '%2b15559876543 [redacted]'],
+])('discovers and redacts a separate phone in %s', (text, expected) => {
+  const subject = { ...bag, phones: new Set(['5551234567']) };
+  expect(valueMentionsSubject(text, [], subject.phones)).toBe(true);
+  expect(valueMentionsSubject({ nested: [{ [text]: 'unrelated' }] }, [], subject.phones)).toBe(true);
+  expect(redactString(text, subject)).toBe(expected);
+});
+it.each(['+12345 555 123 4567', '+123456-555-123-4567', '+123456.555.123.4567'])(
+  'preserves E.164 suffixes and uninterrupted continuations in %s', (text) => {
+    const subject = { ...bag, phones: new Set(['5551234567']) };
+    expect(valueMentionsSubject(text, [], subject.phones)).toBe(false);
+    expect(redactString(text, subject)).toBe(text);
+  },
+);
+it.each(['+44 (0) 20 7946 0958', '+44 20 7946 0958', '0044 20 7946 0958', '%2B44 (0) 20 7946 0958'])(
+  'matches an international phone with an optional explicit trunk group: %s', (text) => {
+    const subject = { ...bag, phones: new Set(['442079460958']) };
+    expect(valueMentionsSubject({ nested: [text] }, [], subject.phones)).toBe(true);
+    expect(redactString(text, subject)).toBe('[redacted]');
+  },
+);
+it.each(['+44 0 20 7946 0958', '+44 (00) 20 7946 0958', '+44 20 (0) 7946 0958'])(
+  'does not skip zero groups outside the explicit trunk position: %s', (text) => {
+    const subject = { ...bag, phones: new Set(['442079460958']) };
+    expect(valueMentionsSubject(text, [], subject.phones)).toBe(false);
+    expect(redactString(text, subject)).toBe(text);
+  },
+);
+it('reuses phone groups while matching multiple subject numbers', () => {
+  const subject = { ...bag, phones: new Set(['442079460958', '5551234567', '15551230000']) };
+  const text = '+44 (0) 20 7946 0958; +1 555 987 6543 555-123-4567; +1 555 123 0000';
+  expect(valueMentionsSubject(text, [], subject.phones)).toBe(true);
+  expect(redactString(text, subject)).toBe('[redacted]; +1 555 987 6543 [redacted]; [redacted]');
 });

@@ -206,6 +206,19 @@ punctuation also bound numbers. A digit group never splits, and a direct hyphen
 or period continuation cannot be cut off: `0958.123` remains one number.
 Letter-digit labels such as `v1.` before a phone do not extend that phone.
 
+Only an explicit `+` or `%2B`/`%2b` marks a country-code start in free text
+or JSON. It blocks later starts while the digits from that prefix through the
+candidate's end total at most 15 (one plausible E.164 number). Beyond 15 digits,
+starts after whitespace or parentheses are allowed again: in
+`+1 555 987 6543 555-123-4567`, the second number can match `5551234567`.
+Leading `00` is still canonicalized within a tested span, but does not block
+later starts. This deliberately favors erasure recall: for subject `5551234567`,
+`0044 555 123 4567` becomes `0044 [redacted]`, while `+44 555 123 4567`
+stays unchanged. A literal `(0)` group directly after an explicit country-code
+group is skipped for matching, so `+44 (0) 20 7946 0958` matches subject
+`442079460958`. This trunk-prefix exception applies to free text and JSON;
+whole-column phone lookup continues to require exact canonical digits.
+
 The staged coverage catalog distinguishes a shared record from the subject's
 own columns. For a session linked to the subject's verified Clerk account,
 only the primary speaker's name, title, company, bio, photo, X handle and

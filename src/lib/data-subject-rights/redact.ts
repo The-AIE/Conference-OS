@@ -99,7 +99,14 @@ function tokenRanges(value: string, needle: string, atom: RegExp, emailBoundary 
 }
 
 type PhoneSpan = { start: number; end: number };
-type PhoneGroup = PhoneSpan & { digits: string; leadingZeros: number; international: boolean };
+type PhoneGroup = PhoneSpan & {
+  digits: string;
+  leadingZeros: number;
+  international: boolean;
+  /** Raw digits from the beginning of this run through this group. */
+  rawEnd: number;
+  trunk: boolean;
+};
 
 /** Tokenize maximal runs without splitting a digit group or absorbing encoded +. */
 function phoneRuns(value: string): PhoneGroup[][] {
@@ -118,24 +125,28 @@ function phoneRuns(value: string): PhoneGroup[][] {
     }
     if (run.length === 0) runs.push(run);
     const digits = match[0].replace(/^(?:\+|%2[bB])/, '');
+    const prior = run.at(-1);
     run.push({
       start, end, digits, leadingZeros: /^0*/.exec(digits)![0].length,
-      international: /^(?:\+|%2[bB]|00)/.test(match[0]),
+      international: /^(?:\+|%2[bB])/.test(match[0]),
+      rawEnd: (prior?.rawEnd ?? 0) + digits.length,
+      trunk: digits === '0' && prior?.international === true &&
+        /^[\t\p{Zs}]*\($/u.test(value.slice(prior.end, start)) && value[end] === ')',
     });
   }
   return runs;
 }
 
 /** Consider contiguous whole-group spans; discovery and redaction share this matcher. */
-function matchingPhoneSpans(value: string, subjectDigits: string): PhoneSpan[] {
+function matchingPhoneSpans(value: string, subjectDigits: string, runs: PhoneGroup[][]): PhoneSpan[] {
   const spans: PhoneSpan[] = [];
-  for (const groups of phoneRuns(value)) {
+  for (const groups of runs) {
     const continuesAt = (index: number): boolean => index > 0 && index < groups.length &&
       PHONE_CONTINUATION.test(value.slice(groups[index - 1]!.end, groups[index]!.start));
-    // An explicit country code belongs to the subscriber; never drop it to
-    // match a local-number suffix. Unmarked numeric prose permits later starts.
-    const starts = groups[0]!.international ? 1 : groups.length;
-    for (let first = 0; first < starts; first += 1) {
+    // Explicit plus prefixes begin new runs. Suppress their local suffixes only
+    // through 15 raw digits; longer runs can contain a separate subject phone.
+    const international = groups[0]!.international;
+    for (let first = 0; first < groups.length; first += 1) {
       if (continuesAt(first)) continue;
       // Allow the initial group's repeated 00 prefix and one split 00 pair.
       // Raw digits AND groups stay bounded even when every group is zero.
@@ -145,6 +156,9 @@ function matchingPhoneSpans(value: string, subjectDigits: string): PhoneSpan[] {
       let inPrefix = true;
       for (let last = first; last < groups.length && last - first < maxDigits; last += 1) {
         const group = groups[last]!;
+        // Only a literal (0) immediately after an explicit country-code group
+        // is a trunk prefix. It remains inside the eventual replacement span.
+        if (last === first + 1 && group.trunk) continue;
         if (digits.length + group.digits.length > maxDigits) break;
         digits += group.digits;
         if (inPrefix) {
@@ -155,7 +169,8 @@ function matchingPhoneSpans(value: string, subjectDigits: string): PhoneSpan[] {
         const canonicalLength = digits.length - prefixLength;
         if (canonicalLength > subjectDigits.length) break;
         const end = groups[last]!.end;
-        if (canonicalLength === subjectDigits.length && digits.slice(prefixLength) === subjectDigits &&
+        if (!(international && first > 0 && group.rawEnd <= 15) &&
+            canonicalLength === subjectDigits.length && digits.slice(prefixLength) === subjectDigits &&
             !continuesAt(last + 1) && isOutside(value[end], PHONE_GLUE)) {
           let start = groups[first]!.start;
           // Include the opening half of an area-code pair consumed by the span.
@@ -192,9 +207,10 @@ function stringMentionsSubject(
   value: string, emails: readonly string[], phones: Iterable<string>, ids: readonly string[],
 ): boolean {
   if (emails.some((email) => emailRanges(value, email).length > 0)) return true;
+  let runs: PhoneGroup[][] | undefined;
   for (const phone of phones) {
     const digits = phoneDigits(phone);
-    if (digits.length > 0 && matchingPhoneSpans(value, digits).length > 0) return true;
+    if (digits.length > 0 && matchingPhoneSpans(value, digits, runs ??= phoneRuns(value)).length > 0) return true;
   }
   return ids.some((id) => id.length > 0 && tokenRanges(value, id, ID_ATOM).length > 0);
 }
@@ -242,10 +258,11 @@ function replaceSubjectTokens(
       ranges.push({ start, end, text: alias });
     }
   }
+  let runs: PhoneGroup[][] | undefined;
   for (const phone of phones) {
     const digits = phoneDigits(phone);
     if (digits.length === 0) continue;
-    for (const span of matchingPhoneSpans(value, digits)) {
+    for (const span of matchingPhoneSpans(value, digits, runs ??= phoneRuns(value))) {
       ranges.push({ start: span.start, end: span.end, text: REDACTED_TEXT });
     }
   }
