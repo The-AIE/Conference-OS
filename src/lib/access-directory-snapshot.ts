@@ -5,9 +5,10 @@
 
 /**
  * Bound snapshot age per instance using the scan's start time, awaiting a refresh when expired and
- * explicitly returning stale data on failure or an overlong scan. Invalidation also prevents
- * in-flight pre-write scans from becoming fresh; background revalidation could silently preserve an
- * old complete result during identity-provider outages.
+ * explicitly returning stale data on failure or an overlong scan. Invalidation prevents a stored
+ * snapshot from an older generation from being reused as fresh. A read already awaiting a scan can
+ * still return that scan as `kind: "fresh"` if invalidation happens while it waits; later reads will
+ * rescan instead of treating that stored result as fresh.
  */
 
 import type { SiteAccessScanResult } from "./access-directory";

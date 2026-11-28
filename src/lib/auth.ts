@@ -315,8 +315,9 @@ export async function requireAdminOrDemoSessionForOrganizerHome(): Promise<{
 }
 
 /**
- * Allow linked sponsors and admins full portal access, with read-only preview for verified demo
- * sessions only when the sponsor's event enables demoMode.
+ * Authenticate signed-in portal users, with read-only preview for verified demo sessions only when
+ * the sponsor's event enables demoMode. Any resolved subject returns writable user mode; callers
+ * remain responsible for checking sponsor linkage or admin authorization.
  */
 export async function requireAuthOrDemoEventSponsor(
   eventSponsorId: string,
