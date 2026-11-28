@@ -349,8 +349,9 @@ export async function requireEventWorkspaceAccess(
     return redirectToDemoPreviewInterstitial(eventSlug, pathname);
   }
 
-  // Use the shared fail-closed redirect without repeating identity and event lookups already
-  // performed here. Duplicate retries would unnecessarily extend transient-failure rendering latency.
+  // Use the shared fail-closed redirect to avoid repeating the event lookup and full admin gate.
+  // Known transient failures redirect immediately; otherwise it re-resolves the actor to distinguish
+  // an unauthenticated visitor from an identity-provider failure.
   if (!isIdentityProviderConfigured()) {
     redirect("/setup-required");
   }
