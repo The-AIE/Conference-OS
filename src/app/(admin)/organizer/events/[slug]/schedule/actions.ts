@@ -49,8 +49,8 @@ const SESSION_SPEAKERS_INCLUDE = {
 const log = createLogger("slug-schedule-actions");
 
 /**
- * Format-normalize then optional live HEAD check for outbound content URLs (#14).
- * Clear 404/410 fail closed; network timeouts soft-pass.
+ * Normalize outbound URLs before an optional live HEAD check. Reject definite 404 or 410 responses
+ * while allowing network timeouts to soft-pass.
  */
 async function normalizeAndLiveCheckUrl(
   value: unknown,
@@ -192,11 +192,10 @@ export async function scheduleAcceptedTalkOnSchedule(input: unknown) {
   }
 }
 
-// ─── SPEAKER ACCOUNT LINK (#2001) ──────────────────
+// Validate speaker-account linking inputs before locked session updates.
 
-// #2001 round 3: the speaker (and, for unlink, the account) the organizer saw
-// in the modal. Checked under the Session lock, so a stale Link or Unlink for a
-// replaced speaker writes nothing.
+// Carry the speaker identity and, for unlinking, the account the organizer reviewed. Compare them
+// under the Session lock so decisions about a replaced speaker write nothing.
 const expectedSpeakerNameSchema = z.string().max(500);
 const speakerAccountLinkSchema = z.object({
   sessionId: scheduleIdentifierSchema,
@@ -275,7 +274,7 @@ export async function createSession(
     startTime: string | Date;
     endTime: string | Date;
     capacityOverride?: number | null;
-    /** #726: null inherits event default; true/false force on/off. */
+    /** Inherit the event signup default with null; true or false explicitly overrides it. */
     signupsEnabled?: boolean | null;
     sessionType: SessionType;
     trackId?: string | null;
@@ -414,7 +413,7 @@ export async function updateSession(
     startTime: string | Date;
     endTime: string | Date;
     capacityOverride: number | null;
-    /** #726: null inherits event default; true/false force on/off. */
+    /** Inherit the event signup default with null; true or false explicitly overrides it. */
     signupsEnabled: boolean | null;
     sessionType: SessionType;
     trackId: string | null;
@@ -576,9 +575,9 @@ export async function updateSession(
     }
   };
 
-  // #2001 round 2: replacing the speaker clears the account link in the same
-  // locked write; a case or spacing edit keeps it. A lineup change without a
-  // name write still takes the same Session lock so it serializes with links.
+  // Clear the account link atomically when replacing the speaker, retaining it for casing or spacing
+  // edits. Lock the Session for lineup changes even without a name write so they serialize with
+  // account linking.
   if (coSpeakers && data.speakerName === undefined) {
     await prisma.$transaction(async (tx) => {
       await tx.$queryRaw(lockSessionForSpeakerLinkSql(parsedSessionId));

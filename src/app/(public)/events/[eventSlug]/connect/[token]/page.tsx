@@ -51,7 +51,7 @@ export default async function ConnectPage({ params }: ConnectPageProps) {
     notFound();
   }
 
-  // Feature flag gates the entire connect surface (#444 / #442).
+  // Gate the entire attendee connect surface on the directory feature flag.
   if (!isFeatureEnabled(event, ATTENDEE_DIRECTORY_FLAG)) {
     notFound();
   }
