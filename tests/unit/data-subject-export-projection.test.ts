@@ -342,6 +342,16 @@ describe("round-three literal regressions", () => {
     for (const value of values) expect(project(model, { [field]: value })[field]).toBe(value);
     expect(() => project(model, { [field]: "Bob Brown" })).toThrow("EXPORT_PROJECTION_INVALID");
   });
+  it.each([
+    ["4156283471", "+41 56 28 34 71", "[redacted]"],
+    ["4156283471", "+1 415 628 3471", "4156283471"],
+    ["+45 20 25 55 01", "+1 4520255501", "[redacted]"],
+    ["+45 20 25 55 01", "14520255501", "[redacted]"],
+    ["+45 20 25 55 01", "+45 20.25.55.01", "4520255501"],
+    ["+45 20 25 55 01", "0045 20.25.55.01", "4520255501"],
+  ])("keeps the country of subject phone %s when matching %s", (ownPhone, value, expected) => {
+    expect(maskExportJson(value, { ...subject, phones: [ownPhone] })).toBe(expected);
+  });
   it("applies the verbatim limit to exact subject account identifiers too", () => {
     const clerkId = "user_" + "a".repeat(16_380);
     expect(() => maskExportJson(clerkId, { ...subject, clerkUserIds: [clerkId] })).toThrow("EXPORT_PROJECTION_INVALID");

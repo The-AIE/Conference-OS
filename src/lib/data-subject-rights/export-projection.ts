@@ -6,7 +6,7 @@ import { isSealedJsonField } from "@/lib/field-encryption";
 import { openRegistrationAnswerValue } from "@/lib/registration-answer-encryption";
 import { isValidSubjectEmail, normalizeSubjectEmail } from "./alias";
 import { emailValueMatches } from "./redact";
-import { phoneDigits, phoneDigitVariants, phoneValueMatches } from "./phone-lookup";
+import { phoneDigits, phoneValueMatches } from "./phone-lookup";
 import { EXPORT_POLICIES, validateExportPolicy } from "./export-fields";
 import type { FieldTreatment } from "./export-fields";
 
@@ -42,9 +42,17 @@ function matchingPhone(value: string, identity: ExportIdentity): string | undefi
   if (!/^[\t\p{Zs}]*(?:\+|00)?[0-9\t\p{Zs}().-]+$/u.test(value)) return undefined;
   // Inspect the prefix before phoneDigits removes international access zeros.
   const international = value.includes("+") || value.replace(/[^0-9]/g, "").startsWith("00");
-  return identity.phones.find(phone => international
-    ? phoneDigitVariants(phone).filter(digits => digits.length >= phoneDigits(phone).length).includes(phoneDigits(value))
-    : phoneValueMatches(value, [phone]));
+  const digits = phoneDigits(value);
+  return identity.phones.find(phone => {
+    const ownDigits = phoneDigits(phone);
+    const ownInternational = phone.includes("+") || /^\s*%2b/i.test(phone) || phone.replace(/[^0-9]/g, "").startsWith("00");
+    // The shared lookup expands every ten-digit value as NANP. Here an explicit
+    // country code must stay fixed; only bare ten-digit subject numbers imply +1.
+    if (international) return digits === (!ownInternational && ownDigits.length === 10 ? `1${ownDigits}` : ownDigits);
+    if (ownInternational) return digits === ownDigits ||
+      (ownDigits.length === 11 && ownDigits.startsWith("1") && digits === ownDigits.slice(1));
+    return phoneValueMatches(value, [phone]);
+  });
 }
 function verbatim(value: string): string {
   if (value.length > EXPORT_PROJECTION_LIMITS.text || isSealedJsonField(value)) invalid();
