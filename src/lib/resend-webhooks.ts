@@ -6,7 +6,8 @@
 /**
  * Handle Resend bounces and complaints by case-insensitive recipient email when provider message
  * IDs are unavailable. Suppress future non-transactional mail while keeping receipt and security
- * categories enabled, and mark recent sends bounced after hard failures.
+ * categories enabled under CAN-SPAM’s transactional/service-message exception, and mark recent
+ * sends bounced after hard failures.
  */
 
 import { Resend } from 'resend';

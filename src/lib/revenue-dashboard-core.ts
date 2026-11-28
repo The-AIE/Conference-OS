@@ -17,7 +17,12 @@ export function ticketTypeStreamKey(ticketTypeId: string): string {
   return `ticket-type:${ticketTypeId}`;
 }
 
-/** Build the Prisma filter for paid individual registrations at an as-of timestamp. */
+/**
+ * Build the as-of filter for paid individual registrations using createdAt as a cash-date proxy:
+ * Registration has no paidAt or confirmedAt. Rows are created at Checkout start, so the timestamp
+ * approximates payment completion rather than proving it. Revenue queries also require
+ * stripePaymentId and paidAmountCents. Use real paidAt via paidOrderCashAsOfWhere for orders.
+ */
 export function singleRegistrationCashAsOfWhere(
   asOf?: Date
 ): { createdAt: { lte: Date } } | Record<string, never> {
