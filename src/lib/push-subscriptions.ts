@@ -10,7 +10,7 @@
  * email and optional clerkUserId / registrationId for targeting.
  */
 
-import type { PrismaClient } from '@prisma/client';
+import { Prisma, type PrismaClient } from '@prisma/client';
 import {
   canSend,
   normalizeCommEmail,
@@ -18,6 +18,7 @@ import {
   type CommPreferenceDb,
 } from '@/lib/comm-preferences';
 import { HttpUrlValidationError, normalizeOptionalHttpUrl } from '@/lib/url-validation';
+import { EMAIL_TRIM_CHARACTERS } from '@/lib/people/normalize';
 import {
   sendWebPush,
   type PushSubscriptionLike,
@@ -83,6 +84,20 @@ export type PushSubscriptionDb = {
     >;
     delete: (args: { where: { endpoint: string } }) => Promise<unknown>;
   };
+  updateManyByNormalizedEmail: (args: {
+    endpoint: string;
+    email: string;
+    requireUnlinked: boolean;
+    data: {
+      p256dh: string;
+      auth: string;
+      email: string | null;
+      clerkUserId?: string | null;
+      registrationId: string | null;
+      userAgent: string | null;
+      expirationTime: bigint | null;
+    };
+  }) => Promise<{ count: number }>;
 };
 
 const ENDPOINT_MAX = 2048;
@@ -160,18 +175,62 @@ export async function upsertPushSubscription(
     userAgent: input.userAgent?.slice(0, 512) ?? null,
     expirationTime,
   };
-  const owners: Array<Record<string, unknown>> = [];
-  if (input.clerkUserId) owners.push({ clerkUserId: input.clerkUserId });
-  if (email) owners.push({ email });
+  const dataWithoutClerkUserId = {
+    p256dh,
+    auth,
+    email,
+    registrationId: input.registrationId ?? null,
+    userAgent: input.userAgent?.slice(0, 512) ?? null,
+    expirationTime,
+  };
 
-  // Keep the ownership predicate in the write itself. A separate read then
-  // upsert would let two callers that both observed a legacy row race to
-  // assign different Clerk owners.
-  const updateOwned = () =>
-    db.pushSubscription.updateMany({
-      where: { endpoint, OR: owners },
-      data,
-    });
+  // Each ordered write authorizes itself. Clerk ownership wins first. An
+  // email owner may claim only an unlinked row; the final email refresh never
+  // changes a non-null Clerk owner (including when a signed-in caller follows
+  // someone else's forwarded preferences link).
+  const updateOwned = async () => {
+    if (input.clerkUserId) {
+      const clerkOwned = await db.pushSubscription.updateMany({
+        where: { endpoint, clerkUserId: input.clerkUserId },
+        data,
+      });
+      if (clerkOwned.count > 0) return clerkOwned;
+    }
+
+    if (email) {
+      const unlinkedEmailOwned = await db.pushSubscription.updateMany({
+        where: { endpoint, email, clerkUserId: null },
+        data,
+      });
+      if (unlinkedEmailOwned.count > 0) return unlinkedEmailOwned;
+
+      const emailOwned = await db.pushSubscription.updateMany({
+        where: { endpoint, email },
+        data: dataWithoutClerkUserId,
+      });
+      if (emailOwned.count > 0) return emailOwned;
+
+      // Legacy/directly-written rows may not have normalized stored email.
+      // Preserve the same two ownership rules with a literal lower(trim())
+      // predicate; every fallback remains one conditional write.
+      const unlinkedNormalizedEmailOwned = await db.updateManyByNormalizedEmail({
+        endpoint,
+        email,
+        requireUnlinked: true,
+        data,
+      });
+      if (unlinkedNormalizedEmailOwned.count > 0) return unlinkedNormalizedEmailOwned;
+
+      return db.updateManyByNormalizedEmail({
+        endpoint,
+        email,
+        requireUnlinked: false,
+        data: dataWithoutClerkUserId,
+      });
+    }
+
+    return { count: 0 };
+  };
 
   const updated = await updateOwned();
   if (updated.count > 0) return { ok: true };
@@ -271,5 +330,37 @@ export async function sendPushToEmail(
 export function asPushSubscriptionDb(
   prisma: PrismaClient
 ): PushSubscriptionDb {
-  return prisma as unknown as PushSubscriptionDb;
+  return {
+    pushSubscription: prisma.pushSubscription,
+    updateManyByNormalizedEmail: async (
+      {
+        endpoint,
+        email,
+        requireUnlinked,
+        data,
+      }: Parameters<PushSubscriptionDb['updateManyByNormalizedEmail']>[0]
+    ) => {
+      const clerkAssignment = Object.hasOwn(data, 'clerkUserId')
+        ? Prisma.sql`, "clerkUserId" = ${data.clerkUserId ?? null}`
+        : Prisma.empty;
+      const unlinkedGuard = requireUnlinked
+        ? Prisma.sql`AND "clerkUserId" IS NULL`
+        : Prisma.empty;
+      const count = await prisma.$executeRaw(Prisma.sql`
+        UPDATE "PushSubscription"
+        SET "p256dh" = ${data.p256dh},
+            "auth" = ${data.auth},
+            "email" = ${data.email},
+            "registrationId" = ${data.registrationId},
+            "userAgent" = ${data.userAgent},
+            "expirationTime" = ${data.expirationTime}
+            ${clerkAssignment},
+            "updatedAt" = CURRENT_TIMESTAMP
+        WHERE "endpoint" = ${endpoint}
+          AND lower(btrim("email", ${EMAIL_TRIM_CHARACTERS}::text)) = ${email}
+          ${unlinkedGuard}
+      `);
+      return { count };
+    },
+  } as unknown as PushSubscriptionDb;
 }

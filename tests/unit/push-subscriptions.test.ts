@@ -62,7 +62,7 @@ function makeDb() {
           Object.entries(owner).every(([key, value]) => {
             if (key === 'endpoint') return existing?.endpoint === value;
             if (key === 'email') {
-              return existing?.email?.trim().toLowerCase() === String(value).trim().toLowerCase();
+              return existing?.email === value;
             }
             return existing?.[key as 'clerkUserId'] === value;
           })
@@ -94,6 +94,21 @@ function makeDb() {
         rows.delete(where.endpoint);
       }),
     },
+    updateManyByNormalizedEmail: vi.fn(async ({ endpoint, email, requireUnlinked, data }) => {
+      const existing = rows.get(endpoint);
+      const owns =
+        existing?.email?.trim().toLowerCase() === email.trim().toLowerCase() &&
+        (!requireUnlinked || existing?.clerkUserId === null);
+      if (!existing || !owns) return { count: 0 };
+      rows.set(endpoint, {
+        ...existing,
+        p256dh: data.p256dh,
+        auth: data.auth,
+        email: data.email,
+        ...(data.clerkUserId !== undefined ? { clerkUserId: data.clerkUserId } : {}),
+      });
+      return { count: 1 };
+    }),
   };
 
   return { db, rows };

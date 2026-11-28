@@ -5,6 +5,7 @@
 
 import type { NextRequest } from 'next/server';
 import { NextResponse } from 'next/server';
+import { Prisma } from '@prisma/client';
 import { z } from 'zod';
 import { isNextControlFlowError, parseBody } from '@/lib/api-validation';
 import { getCurrentUser } from '@/lib/auth';
@@ -16,6 +17,7 @@ import {
   verifyPreferenceToken,
 } from '@/lib/comm-preferences';
 import { prisma } from '@/lib/db';
+import { EMAIL_TRIM_CHARACTERS } from '@/lib/people/normalize';
 import {
   asPushSubscriptionDb,
   upsertPushSubscription,
@@ -193,18 +195,20 @@ export async function DELETE(request: NextRequest) {
     // Bind ownership to the write so a concurrent owner change cannot race a
     // separate authorization read. A verified, normalized email owns a row
     // with that same non-empty email even when the row is Clerk-linked.
-    const owners = identity.clerkUserId
-      ? [
-          { clerkUserId: identity.clerkUserId },
-          { email: identity.email },
-        ]
-      : [{ email: identity.email }];
-    const result = await prisma.pushSubscription.deleteMany({
-      where: { endpoint, OR: owners },
-    });
+    const clerkOwner = identity.clerkUserId
+      ? Prisma.sql`"clerkUserId" = ${identity.clerkUserId}`
+      : Prisma.sql`FALSE`;
+    const removed = await prisma.$executeRaw(Prisma.sql`
+      DELETE FROM "PushSubscription"
+      WHERE "endpoint" = ${endpoint}
+        AND (
+          ${clerkOwner}
+          OR lower(btrim("email", ${EMAIL_TRIM_CHARACTERS}::text)) = ${identity.email}
+        )
+    `);
 
     return NextResponse.json(
-      { ok: true, removed: result.count },
+      { ok: true, removed },
       { headers: { 'Cache-Control': 'no-store' } }
     );
   } catch (err) {

@@ -26,7 +26,7 @@ const mocks = vi.hoisted(() => ({
   upsertPushSubscription: vi.fn(),
   asPushSubscriptionDb: vi.fn((db: unknown) => db),
   assertNotBot: vi.fn(),
-  deleteManyPushSubscriptions: vi.fn(),
+  executeRawPushSubscriptions: vi.fn(),
 }));
 
 const deleteRows = new Map<
@@ -54,9 +54,7 @@ vi.mock('@/lib/comm-preferences', () => ({
 
 vi.mock('@/lib/db', () => ({
   prisma: {
-    pushSubscription: {
-      deleteMany: mocks.deleteManyPushSubscriptions,
-    },
+    $executeRaw: mocks.executeRawPushSubscriptions,
   },
 }));
 
@@ -204,14 +202,19 @@ describe('DELETE /api/push/subscribe ownership (#472)', () => {
       email: 'victim@example.com',
       clerkUserId: 'user_victim',
     });
-    mocks.deleteManyPushSubscriptions.mockImplementation(async ({ where }) => {
-      const row = deleteRows.get(where.endpoint);
-      const owns = row && where.OR.some((owner: Record<string, unknown>) =>
-        Object.entries(owner).every(([key, value]) => row[key as 'email' | 'clerkUserId'] === value)
+    mocks.executeRawPushSubscriptions.mockImplementation(async (query) => {
+      const values = query.values as unknown[];
+      const endpoint = String(values[0]);
+      const row = deleteRows.get(endpoint);
+      const clerkUserId = values.length === 4 ? String(values[1]) : null;
+      const email = String(values.at(-1));
+      const owns = row && (
+        (clerkUserId !== null && row.clerkUserId === clerkUserId) ||
+        row.email?.trim().toLowerCase() === email.trim().toLowerCase()
       );
-      if (!row || !owns) return { count: 0 };
-      deleteRows.delete(where.endpoint);
-      return { count: 1 };
+      if (!row || !owns) return 0;
+      deleteRows.delete(endpoint);
+      return 1;
     });
   });
 
@@ -223,7 +226,7 @@ describe('DELETE /api/push/subscribe ownership (#472)', () => {
 
     expect(response.status).toBe(200);
     expect(await response.json()).toEqual({ ok: true, removed: 0 });
-    expect(mocks.deleteManyPushSubscriptions).toHaveBeenCalledTimes(1);
+    expect(mocks.executeRawPushSubscriptions).toHaveBeenCalledTimes(1);
     expect(deleteRows.has('https://push.example/owner')).toBe(true);
   });
 
@@ -234,7 +237,7 @@ describe('DELETE /api/push/subscribe ownership (#472)', () => {
 
     expect(response.status).toBe(200);
     expect(await response.json()).toEqual({ ok: true, removed: 0 });
-    expect(mocks.deleteManyPushSubscriptions).toHaveBeenCalledTimes(1);
+    expect(mocks.executeRawPushSubscriptions).toHaveBeenCalledTimes(1);
     expect(deleteRows.has('https://push.example/unowned')).toBe(true);
   });
 
@@ -250,7 +253,7 @@ describe('DELETE /api/push/subscribe ownership (#472)', () => {
 
     expect(response.status).toBe(200);
     expect(await response.json()).toEqual({ ok: true, removed: 0 });
-    expect(mocks.deleteManyPushSubscriptions).toHaveBeenCalledTimes(1);
+    expect(mocks.executeRawPushSubscriptions).toHaveBeenCalledTimes(1);
     expect(deleteRows.has('https://push.example/owner')).toBe(true);
   });
 
@@ -262,7 +265,7 @@ describe('DELETE /api/push/subscribe ownership (#472)', () => {
     );
 
     expect(response.status).toBe(401);
-    expect(mocks.deleteManyPushSubscriptions).not.toHaveBeenCalled();
+    expect(mocks.executeRawPushSubscriptions).not.toHaveBeenCalled();
   });
 
   it('allows the owner with the same non-null Clerk id', async () => {
@@ -278,15 +281,7 @@ describe('DELETE /api/push/subscribe ownership (#472)', () => {
     expect(response.status).toBe(200);
     expect(await response.json()).toEqual({ ok: true, removed: 1 });
     expect(deleteRows.has('https://push.example/owner')).toBe(false);
-    expect(mocks.deleteManyPushSubscriptions).toHaveBeenCalledWith({
-      where: {
-        endpoint: 'https://push.example/owner',
-        OR: [
-          { clerkUserId: 'user_owner' },
-          { email: 'current@example.com' },
-        ],
-      },
-    });
+    expect(mocks.executeRawPushSubscriptions).toHaveBeenCalledTimes(1);
   });
 
   it('allows a preference token to delete a Clerk-linked row with the same email', async () => {
@@ -297,12 +292,7 @@ describe('DELETE /api/push/subscribe ownership (#472)', () => {
     expect(response.status).toBe(200);
     expect(await response.json()).toEqual({ ok: true, removed: 1 });
     expect(deleteRows.has('https://push.example/owner')).toBe(false);
-    expect(mocks.deleteManyPushSubscriptions).toHaveBeenCalledWith({
-      where: {
-        endpoint: 'https://push.example/owner',
-        OR: [{ email: 'owner@example.com' }],
-      },
-    });
+    expect(mocks.executeRawPushSubscriptions).toHaveBeenCalledTimes(1);
   });
 
   it('returns the same no-op response when the endpoint does not exist', async () => {
@@ -312,7 +302,7 @@ describe('DELETE /api/push/subscribe ownership (#472)', () => {
 
     expect(response.status).toBe(200);
     expect(await response.json()).toEqual({ ok: true, removed: 0 });
-    expect(mocks.deleteManyPushSubscriptions).toHaveBeenCalledTimes(1);
+    expect(mocks.executeRawPushSubscriptions).toHaveBeenCalledTimes(1);
     expect(deleteRows.has('https://push.example/missing')).toBe(false);
   });
 
@@ -327,16 +317,7 @@ describe('DELETE /api/push/subscribe ownership (#472)', () => {
     expect(response.status).toBe(200);
     expect(await response.json()).toEqual({ ok: true, removed: 0 });
     expect(deleteRows.has('https://push.example/raced')).toBe(true);
-    expect(mocks.deleteManyPushSubscriptions).toHaveBeenCalledWith({
-      where: {
-        endpoint: 'https://push.example/raced',
-        OR: [
-          {
-            email: 'owner@example.com',
-          },
-        ],
-      },
-    });
+    expect(mocks.executeRawPushSubscriptions).toHaveBeenCalledTimes(1);
   });
 
   it('blocks the POST takeover and the attacker still cannot DELETE the victim row', async () => {
@@ -364,7 +345,7 @@ describe('DELETE /api/push/subscribe ownership (#472)', () => {
     expect(await postResponse.json()).toEqual({ ok: true });
     expect(deleteResponse.status).toBe(200);
     expect(await deleteResponse.json()).toEqual({ ok: true, removed: 0 });
-    expect(mocks.deleteManyPushSubscriptions).toHaveBeenCalledTimes(1);
+    expect(mocks.executeRawPushSubscriptions).toHaveBeenCalledTimes(1);
     expect(deleteRows.has('https://push.example/victim')).toBe(true);
   });
 
