@@ -852,3 +852,16 @@ it.each(['AuditLog', 'DomainEvent'])('chunks Unicode-only receipt ids without lo
   expect([...batches.values()].flat()).toEqual(rows.map(row => row.id));
   expect(result.idsByDelegate[spec.delegate]).toEqual(rows.filter((_, index) => index % 2 === 0).map(row => row.id));
 });
+
+it.each(['5551234567', '15551234567', '%2B15551234567'])(
+  'expands both NANP digit forms for every indexed phone selector: %s', async phone => {
+    for (const [table, columns] of Object.entries(PHONE_COLUMNS)) {
+      await findIdsByPhone({ $queryRaw: async (query: { sql: string; values: unknown[] }) => {
+        expect(query.sql).toContain(`regexp_replace("${columns[0]}", '[^0-9]', '', 'g') = ANY`);
+        expect(query.values[0]).toEqual(expect.arrayContaining(['5551234567', '15551234567', '005551234567', '0015551234567']));
+        expect(query.values[1]).toEqual(expect.arrayContaining(['5551234567', '15551234567']));
+        return [];
+      } }, table as keyof typeof PHONE_COLUMNS, columns[0], [phone]);
+    }
+  },
+);

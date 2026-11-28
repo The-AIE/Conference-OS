@@ -344,8 +344,6 @@ it.each([
 it.each([
   ['442079460958', '+44 20 7946 0958.123'],
   ['5551234567', '555-123-45670'],
-  ['5551234567', '1-555-123-4567'],
-  ['5551234567', '1.555-123-4567'],
   ['5551234567', '555-123-4567-1'],
   ['5551234567', '555-123-4568'],
   ['442079460958', '+44 20 7946 0959'],
@@ -375,7 +373,7 @@ it.each([
   expect.soft(redactionMs).toBeLessThan(250);
   expect.soft(discoveryMs).toBeLessThan(250);
 });
-it.each(['+44 555 123 4567', '%2B44 555 123 4567', '%2b44 555 123 4567', '+1 555 123 4567'])(
+it.each(['+44 555 123 4567', '%2B44 555 123 4567', '%2b44 555 123 4567'])(
   'preserves the explicit country code in %s', (text) => {
     const subject = { ...bag, phones: new Set(['5551234567']) };
     expect(valueMentionsSubject(text, [], subject.phones)).toBe(false);
@@ -455,4 +453,35 @@ it('reuses phone groups while matching multiple subject numbers', () => {
   const text = '+44 (0) 20 7946 0958; +1 555 987 6543 555-123-4567; +1 555 123 0000';
   expect(valueMentionsSubject(text, [], subject.phones)).toBe(true);
   expect(redactString(text, subject)).toBe('[redacted]; +1 555 987 6543 [redacted]; [redacted]');
+});
+
+// Round 14 explicitly supersedes the round-10 exclusion for country/trunk 1 only.
+const nanpForms = [
+  '+1 555 123 4567', '+15551234567', '1-555-123-4567', '1 555 123 4567',
+  '1 (555) 123-4567', '%2B15551234567', '%2b15551234567', '1.555-123-4567',
+  '0015551234567', '000015551234567',
+];
+const nationalForms = ['5551234567', '555-123-4567', '(555) 123-4567'];
+it.each(nanpForms.flatMap(international => nationalForms.flatMap(national => [
+  [national, international], [international, national],
+])))('matches NANP national/country forms in both directions: %s => %s', (phone, text) => {
+  const subject = { ...bag, phones: new Set([phone]) };
+  expect.soft(redactString(`Call ${text}.`, subject)).toBe('Call [redacted].');
+  expect.soft(valueMentionsSubject(text, [], subject.phones)).toBe(true);
+  expect.soft(valueMentionsSubject({ nested: [{ [text]: 'unrelated' }] }, [], subject.phones)).toBe(true);
+  expect.soft(phoneValueMatches(text, [phone])).toBe(true);
+  expect.soft(phoneValueMatches(text, new Set([phoneDigits(phone)]))).toBe(true);
+  expect.soft(valueMentionsSubject(Number(phoneDigits(text)), [], subject.phones)).toBe(true);
+});
+it.each(['5551234567', '15551234567'])('preserves non-NANP prefixes and longer tokens for %s', phone => {
+  const subject = { ...bag, phones: new Set([phone]) };
+  for (const text of [
+    '+44 555 123 4567', '%2B44 555 123 4567', '+2 555 123 4567',
+    '+11 555 123 4567', '2-555-123-4567', '11-555-123-4567',
+    '155512345678', '555-123-4567-1', 'v15551234567', '15551234567x',
+  ]) {
+    expect.soft(redactString(text, subject), text).toBe(text);
+    expect.soft(valueMentionsSubject(text, [], subject.phones), text).toBe(false);
+    if (!/[vx]/.test(text)) expect.soft(phoneValueMatches(text, [phone]), text).toBe(false);
+  }
 });

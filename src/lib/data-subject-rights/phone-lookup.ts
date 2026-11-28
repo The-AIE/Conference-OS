@@ -4,9 +4,16 @@
  */
 import { Prisma } from '@prisma/client';
 
-/** Canonical international digits shared by lookup and token redaction. */
+/** Normalized digits shared by lookup and token redaction, before NANP expansion. */
 export function phoneDigits(value: string): string {
-  return value.replace(/[^0-9]/g, '').replace(/^(?:00)+/, '');
+  return value.replace(/^\s*%2b/i, '').replace(/[^0-9]/g, '').replace(/^(?:00)+/, '');
+}
+
+/** Only NANP's leading 1 is equivalent to a national form; never infer other codes. */
+export function phoneDigitVariants(digits: string): string[] {
+  if (digits.length === 10) return [digits, `1${digits}`];
+  if (digits.length === 11 && digits.startsWith('1')) return [digits, digits.slice(1)];
+  return [digits];
 }
 
 /** Require at least seven digits; punctuation must never satisfy the minimum. */
@@ -19,9 +26,9 @@ export function subjectPhoneDigits(value: unknown): string | null {
 /** Arrays accept input formats; sets contain canonical digits from the coverage context. */
 export function phoneValueMatches(value: unknown, phones: readonly string[] | ReadonlySet<string>): boolean {
   const digits = typeof value === 'string' ? phoneDigits(value) : '';
-  return digits.length > 0 && (Array.isArray(phones)
-    ? phones.some((phone) => subjectPhoneDigits(phone) === digits)
-    : (phones as ReadonlySet<string>).has(digits));
+  return digits.length > 0 && phoneDigitVariants(digits).some((variant) => Array.isArray(phones)
+    ? phones.some((phone) => subjectPhoneDigits(phone) === variant)
+    : (phones as ReadonlySet<string>).has(variant));
 }
 
 export const PHONE_COLUMNS = {
@@ -38,8 +45,8 @@ export async function findIdsByPhone(
   if (!Object.hasOwn(PHONE_COLUMNS, table) || !(PHONE_COLUMNS[table] as readonly string[]).includes(column)) {
     throw new Error(`unsupported phone column ${table}.${column}`);
   }
-  const digits = [...new Set(phones.map(subjectPhoneDigits).filter((value): value is string => value !== null))];
-  // Expand query values, not the indexed expression: both + and 00 storage forms.
+  const digits = [...new Set(phones.map(subjectPhoneDigits).filter((value): value is string => value !== null).flatMap(phoneDigitVariants))];
+  // Expand query values, not the indexed expression: NANP variants and 00 prefixes.
   const values = digits.flatMap((value) => [value, `00${value}`]);
   if (values.length === 0) return [];
   const raw = (db as { $queryRaw?: (query: Prisma.Sql) => Promise<unknown> }).$queryRaw;
@@ -47,8 +54,17 @@ export async function findIdsByPhone(
   // Preserve the existing digits index for both ordinary forms and malformed
   // repeated 00 prefixes. The bounded range contains every 0000... value;
   // the canonical equality excludes unrelated numbers inside that range.
+  // Encoded plus contributes a literal 2 to the existing digits index. Require
+  // its actual prefix too, so an unrelated number beginning with 2 cannot match.
+  const encodedValues = values.map((value) => `2${value}`);
+  const columnName = Prisma.raw(`"${column}"`);
   const stored = Prisma.raw(`regexp_replace("${column}", '[^0-9]', '', 'g')`);
-  const rows = await raw.call(db, Prisma.sql`SELECT "id" FROM ${Prisma.raw(`"${table}"`)} WHERE ${stored} = ANY(${values}::text[]) OR (${stored} >= '0000' AND ${stored} < '0001' AND regexp_replace(${stored}, '^(00)+', '') = ANY(${digits}::text[]))`);
+  const rows = await raw.call(db, Prisma.sql`SELECT "id" FROM ${Prisma.raw(`"${table}"`)} WHERE ${stored} = ANY(${values}::text[])
+    AND ${columnName} !~ '^[[:space:]]*%2[bB]'
+    OR (${stored} >= '0000' AND ${stored} < '0001' AND regexp_replace(${stored}, '^(00)+', '') = ANY(${digits}::text[]))
+    OR ((${stored} = ANY(${encodedValues}::text[])
+      OR (${stored} >= '20000' AND ${stored} < '20001' AND regexp_replace(${stored}, '^2(00)+', '') = ANY(${digits}::text[])))
+      AND ${columnName} ~ '^[[:space:]]*%2[bB]')`);
   if (!Array.isArray(rows) || rows.some((row) => typeof row?.id !== 'string' || !row.id)) {
     throw new Error(`${table} phone lookup returned invalid ids`);
   }

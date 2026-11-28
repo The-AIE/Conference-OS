@@ -194,9 +194,11 @@ This fallback applies only to receipt lookup. Ordinary email selectors still run
 When supplying a phone for subject discovery, use a verified number with at
 least seven digits after normalization. Punctuation does not count toward the
 minimum; an invalid supplied phone rejects discovery instead of being silently
-ignored. Equivalent formats are stored once as canonical digits. International
-`+44…` and `0044…` forms match; local country codes and trunk prefixes are not
-inferred. A shared or recycled number can identify more than one person, so review the matched records before proceeding.
+ignored. Punctuation and `00` variants normalize to the same digits. International
+`+44…` and `0044…` forms match. A 10-digit NANP national number and the
+same number prefixed with `1` match in both directions, including indexed
+whole-column lookup. Leading `%2B`/`%2b` is decoded as plus. Other country
+codes and trunk prefixes are not inferred. A shared or recycled number can identify more than one person, so review the matched records before proceeding.
 
 Phone redaction and discovery compare spans of whole digit groups, joined by
 hyphens, periods, parentheses, or horizontal whitespace (including repeated
@@ -216,10 +218,17 @@ starts after whitespace or parentheses are allowed again: in
 Leading `00` is still canonicalized within a tested span, but does not block
 later starts. This deliberately favors erasure recall: for subject `5551234567`,
 `0044 555 123 4567` becomes `0044 [redacted]`, while `+44 555 123 4567`
-stays unchanged. A literal `(0)` group directly after an explicit country-code
+stays unchanged. NANP leading `1` is the exception: subject `5551234567`
+matches all of `+1 555 123 4567`, `+15551234567`, `1-555-123-4567`,
+`1 555 123 4567`, `1 (555) 123-4567`, and `%2B15551234567`, replacing the
+entire number with `[redacted]`. Conversely, subject `15551234567` matches
+`555-123-4567`. This equivalence applies to redaction and discovery, including
+JSON values and keys. It never strips any other country code or splits a longer
+digit group. A literal `(0)` group directly after an explicit country-code
 group is skipped for matching, so `+44 (0) 20 7946 0958` matches subject
 `442079460958`. This trunk-prefix exception applies to free text and JSON;
-whole-column phone lookup continues to require exact canonical digits.
+whole-column phone lookup compares canonical digits with the same NANP leading-1
+equivalence.
 
 The staged coverage catalog distinguishes a shared record from the subject's
 own columns. For a session linked to the subject's verified Clerk account,

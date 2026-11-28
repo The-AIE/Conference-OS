@@ -63,11 +63,11 @@ async function main() {
     } }, table, email);
   }
   for (const [table, columns] of Object.entries(PHONE_COLUMNS)) {
-    await findIdsByPhone({ $queryRaw: async (query: { text: string; values: unknown[] }) => {
+    for (const phone of ['0044 20 7946 0958', '5551234567', '15551234567']) await findIdsByPhone({ $queryRaw: async (query: { text: string; values: unknown[] }) => {
       const plan = await sql.query(`EXPLAIN (FORMAT JSON) ${query.text}`, query.values);
       assert.match(JSON.stringify(plan.rows), new RegExp(`${table}_${columns[0]}_digits_idx`));
       return [];
-    } }, table as keyof typeof PHONE_COLUMNS, columns[0], ['0044 20 7946 0958']);
+    } }, table as keyof typeof PHONE_COLUMNS, columns[0], [phone]);
   }
   const phoneForms = ['+44 20 7946 0958', '0044 20 7946 0958', '0000 44 20 7946 0958', '000000442079460958'];
   for (const [index, phone] of [...phoneForms, '000000442079460959'].entries()) {
@@ -79,6 +79,24 @@ async function main() {
       { models: COVERAGE_MODELS.filter(s => s.model === 'CommPreference') });
     assert.deepEqual(found.idsByDelegate.commPreference.sort(), phoneForms.map((_, index) => `fix4-phone-${index}`));
   }
+  const nanpForms = [
+    '5551234567', '555-123-4567', '(555) 123-4567', '+1 555 123 4567', '+15551234567',
+    '1-555-123-4567', '1 555 123 4567', '1 (555) 123-4567', '%2B15551234567',
+    '%2b15551234567', '%2B000015551234567', '0015551234567', '000015551234567', '005551234567',
+  ];
+  const nonNanpForms = ['+44 555 123 4567', '+2 555 123 4567', '215551234567',
+    '+11 555 123 4567', '155512345678', '5551234568', '%2B445551234567'];
+  for (const [index, phone] of [...nanpForms, ...nonNanpForms].entries()) {
+    await db.commPreference.create({ data: { id: `fix4-phone-nanp-${index}`, email: `nanp-${index}@example.invalid`, phone, channel: 'sms', category: 'transactional' } });
+  }
+  const expectedNanpIds = nanpForms.map((_, index) => `fix4-phone-nanp-${index}`).sort();
+  for (const phone of nanpForms) {
+    assert.deepEqual((await findIdsByPhone(db, 'CommPreference', 'phone', [phone]))?.sort(), expectedNanpIds, phone);
+    const found = await harvestSubjectCoverage(db, subjectCoverageContext({ subjectEmail: email, phones: [phone] }),
+      { models: COVERAGE_MODELS.filter(s => s.model === 'CommPreference') });
+    assert.deepEqual(found.idsByDelegate.commPreference.sort(), expectedNanpIds, phone);
+  }
+  assert.deepEqual(await findIdsByPhone(db, 'CommPreference', 'phone', ['215551234567']), [`fix4-phone-nanp-${nanpForms.length + 2}`]);
   const cases = [email, `Contact ${email}.`, `\n${email}`, `\t${email}`, `\u0001${email}`, `\n\t${email}`, `请联系${email}获取`, `連絡先${email}です`, { [email]: 'identity in key' }];
   for (let i = 0; i < cases.length; i++) {
     await db.auditLog.create({ data: { id: `fix4-audit-${i}`, actorType: 'SYSTEM', actorId: 'staff', action: 'data_subject.export', entityType: 'DataSubjectRequest', entityId: 'synthetic', diff: { nested: [cases[i]!] } } });
@@ -141,7 +159,7 @@ async function main() {
   await db.domainEvent.create({ data: { id: 'fix4-unicode', actorType: 'SYSTEM', actorId: 'staff', name: 'data_subject.export', payload: { note: `请联系${unicodeEmail}。` } } });
   const unicodeHarvest = await harvestSubjectCoverage(db, subjectCoverageContext({ subjectEmail: unicodeEmail }), { models });
   assert.deepEqual(unicodeHarvest.idsByDelegate.domainEvent, ['fix4-unicode']);
-  console.log(`PASS head=${execFileSync('git', ['rev-parse', 'HEAD'], { encoding: 'utf8' }).trim()}: repeated-00 phone discovery; 11 index plans (receipt generic plans use partial GIN); receipt and ordinary 10KB token writes; 65-byte local-part erasure/export receipt writes and ASCII-I lookup; 254-byte mailboxes with all JSON control escapes and literal escape prefixes; all selector indexes survive replay; nested/key/control-character and Unicode receipts; neighbor and token-collision exclusion; stored rows unchanged.`);
+  console.log(`PASS head=${execFileSync('git', ['rev-parse', 'HEAD'], { encoding: 'utf8' }).trim()}: bidirectional NANP national/country/encoded-plus and repeated-00 phone discovery; 29 index plans (receipt generic plans use partial GIN); receipt and ordinary 10KB token writes; 65-byte local-part erasure/export receipt writes and ASCII-I lookup; 254-byte mailboxes with all JSON control escapes and literal escape prefixes; all selector indexes survive replay; nested/key/control-character and Unicode receipts; neighbor and token-collision exclusion; stored rows unchanged.`);
 }
 runProof(main, [
   () => db.commPreference.deleteMany({ where: { id: { startsWith: 'fix4-phone-' } } }),

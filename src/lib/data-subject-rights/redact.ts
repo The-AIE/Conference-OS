@@ -6,7 +6,7 @@
 import {
   anonymizeEmail, normalizeSubjectEmail, subjectLedgerKey,
 } from './alias';
-import { phoneDigits } from './phone-lookup';
+import { phoneDigits, phoneDigitVariants } from './phone-lookup';
 
 const REDACTED_TEXT = '[redacted]';
 // URL path/query delimiters also bound addresses in free text.
@@ -139,6 +139,11 @@ function phoneRuns(value: string): PhoneGroup[][] {
 
 /** Consider contiguous whole-group spans; discovery and redaction share this matcher. */
 function matchingPhoneSpans(value: string, subjectDigits: string, runs: PhoneGroup[][]): PhoneSpan[] {
+  return phoneDigitVariants(subjectDigits).flatMap((digits) => exactPhoneSpans(value, digits, runs));
+}
+
+/** Match one digit form while preserving country-code and whole-group boundaries. */
+function exactPhoneSpans(value: string, subjectDigits: string, runs: PhoneGroup[][]): PhoneSpan[] {
   const spans: PhoneSpan[] = [];
   for (const groups of runs) {
     const continuesAt = (index: number): boolean => index > 0 && index < groups.length &&
@@ -223,7 +228,7 @@ export function valueMentionsSubject(
     const digits = String(Math.abs(value));
     for (const phone of phones) {
       const needle = phoneDigits(phone);
-      if (needle.length > 0 && needle === digits) return true;
+      if (needle.length > 0 && phoneDigitVariants(needle).includes(digits)) return true;
     }
     return false;
   }
