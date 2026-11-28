@@ -110,22 +110,52 @@ export default async function SponsorshipDetailPage({
     await getEffectiveBenefitsForEventSponsor(es.event.id, es.id);
 
   // Private passes inventory — scoped to this eventSponsor only. Never passed
-  // to the public booth page.
+  // to the public booth page. Demo preview proves no sponsor ownership, so it
+  // may receive pass counts/statuses but must not even select claimed-attendee
+  // identity from the database (#476).
   const rawPasses = await prisma.sponsorCompTicket.findMany({
     where: { eventSponsorId: es.id },
     orderBy: { createdAt: "asc" },
-    select: {
-      id: true,
-      status: true,
-      claimedByEmail: true,
-      claimedByRegistrationId: true,
-      ticketTypeId: true,
-    },
+    select: demoPreview
+      ? {
+          id: true,
+          status: true,
+          ticketTypeId: true,
+        }
+      : {
+          id: true,
+          status: true,
+          claimedByEmail: true,
+          claimedByRegistrationId: true,
+          ticketTypeId: true,
+        },
   });
+
+  // Normalize the two query shapes into the private dashboard view model.
+  // The explicit demo nulls are defense in depth for tests or future data
+  // sources that return fields beyond the Prisma select above.
+  const passes = rawPasses.map((pass) => ({
+    id: pass.id,
+    status: pass.status,
+    claimedByEmail:
+      !demoPreview &&
+      "claimedByEmail" in pass &&
+      (typeof pass.claimedByEmail === "string" || pass.claimedByEmail === null)
+        ? pass.claimedByEmail
+        : null,
+    claimedByRegistrationId:
+      !demoPreview &&
+      "claimedByRegistrationId" in pass &&
+      (typeof pass.claimedByRegistrationId === "string" ||
+        pass.claimedByRegistrationId === null)
+        ? pass.claimedByRegistrationId
+        : null,
+    ticketTypeId: pass.ticketTypeId,
+  }));
 
   const registrationIds = [
     ...new Set(
-      rawPasses
+      passes
         .map((t) => t.claimedByRegistrationId)
         .filter((id): id is string => Boolean(id))
     ),
@@ -150,7 +180,7 @@ export default async function SponsorshipDetailPage({
     registrations.map((r) => [r.id, `${r.firstName} ${r.lastName}`.trim()])
   );
   const ticketTypeNames = new Map(eventTicketTypes.map((t) => [t.id, t.name]));
-  const passesPanel = shapeCompPasses(rawPasses, registrationNames, ticketTypeNames);
+  const passesPanel = shapeCompPasses(passes, registrationNames, ticketTypeNames);
 
   // Allotment: tier.ticketsIncluded, overridable via customBenefits.
   const allotment = resolveCompAllotment({

@@ -91,9 +91,12 @@ function pageProps() {
   };
 }
 
-function passesFrom(page: ReactElement): CompPassesPanel {
-  const children = page.props.children as ReactElement[];
-  return children[0].props.passesPanel as CompPassesPanel;
+type SponsorPageElement = ReactElement<{
+  children: Array<ReactElement<{ passesPanel: CompPassesPanel }>>;
+}>;
+
+function passesFrom(page: SponsorPageElement): CompPassesPanel {
+  return page.props.children[0].props.passesPanel;
 }
 
 describe("sponsor dashboard demo comp-pass privacy (#476)", () => {
@@ -158,7 +161,7 @@ describe("sponsor dashboard demo comp-pass privacy (#476)", () => {
   it("omits real claimed-attendee identity for a demo-session viewer", async () => {
     mocks.access.mockResolvedValue({ mode: "demo", readOnly: true, userId: null });
 
-    const page = (await SponsorshipDetailPage(pageProps())) as ReactElement;
+    const page = (await SponsorshipDetailPage(pageProps())) as SponsorPageElement;
     const passes = passesFrom(page);
 
     expect(passes.summaryLabel).toBe("1 of 1 pass claimed");
@@ -171,13 +174,22 @@ describe("sponsor dashboard demo comp-pass privacy (#476)", () => {
         claimedAttendeeName: null,
       }),
     ]);
+    expect(mocks.compTicketFindMany).toHaveBeenCalledWith(
+      expect.objectContaining({
+        select: {
+          id: true,
+          status: true,
+          ticketTypeId: true,
+        },
+      }),
+    );
     expect(mocks.registrationFindMany).not.toHaveBeenCalled();
   });
 
   it("keeps claimed-attendee identity visible to the owning sponsor", async () => {
     mocks.access.mockResolvedValue({ mode: "user", readOnly: false, userId: "owner-user" });
 
-    const page = (await SponsorshipDetailPage(pageProps())) as ReactElement;
+    const page = (await SponsorshipDetailPage(pageProps())) as SponsorPageElement;
     const passes = passesFrom(page);
 
     expect(passes.rows[0]).toEqual(
@@ -185,6 +197,14 @@ describe("sponsor dashboard demo comp-pass privacy (#476)", () => {
         claimedByEmail: ATTENDEE_EMAIL,
         claimedByRegistrationId: "registration-real",
         claimedAttendeeName: ATTENDEE_NAME,
+      }),
+    );
+    expect(mocks.compTicketFindMany).toHaveBeenCalledWith(
+      expect.objectContaining({
+        select: expect.objectContaining({
+          claimedByEmail: true,
+          claimedByRegistrationId: true,
+        }),
       }),
     );
     expect(mocks.registrationFindMany).toHaveBeenCalledWith({
