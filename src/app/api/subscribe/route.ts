@@ -119,9 +119,9 @@ export async function POST(request: NextRequest) {
       return json(request, { success: true });
     }
 
-    // Classify requests before database work unless they come from an explicitly allowed external
-    // marketing origin that cannot carry this app's BotID signal. Those requests still pass the rate
-    // limit and honeypot checks.
+    // After rate limiting, body parsing, and the honeypot check, classify requests before newsletter
+    // and event database access unless they come from an explicitly allowed external marketing origin
+    // that cannot carry this app's BotID signal.
     const origin = request.headers.get('origin') ?? '';
     if (!EXTERNAL_MARKETING_ORIGINS.has(origin)) {
       const bot = await assertNotBot();
