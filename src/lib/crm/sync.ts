@@ -856,14 +856,9 @@ export interface PushSavedSegmentToCrmResult {
 }
 
 /**
- * #476: Resolve a SavedSegment's membership with compileSegmentFilter at
- * push time (snapshot of who matches **now**), then push each registration
- * through the CRM adapter. Event-scoped only — segment and registrations
- * must belong to the same event. Writes CrmSync rows per record via
- * `pushRegistrationToCrm` (SUCCESS / FAILED; unconfigured soft-skips).
- *
- * Provider unconfigured or integration disabled → clear organizer error,
- * no 500, no silent partial success.
+ * Resolve segment membership at push time and push only registrations belonging to the same event,
+ * recording each outcome through pushRegistrationToCrm. Return a clear organizer error when the
+ * provider is unconfigured or disabled instead of claiming partial success.
  */
 export async function pushSavedSegmentToCrm(
   eventSlug: string,
@@ -1005,7 +1000,7 @@ export async function pushSavedSegmentToCrm(
     };
   }
 
-  // Snapshot membership at push time via the #423 compiler (event-scoped).
+  // Compile the event-scoped segment filter to snapshot current membership at push time.
   const where = buildSegmentRegistrationWhere(event.id, parsed.value);
   const members = await prisma.registration.findMany({
     where,

@@ -4,11 +4,8 @@
  */
 
 /**
- * #453: attendee directory browse + search (read surface).
- *
- * Builds on DirectoryProfile (#442): only `visible === true` profiles, and
- * search/filter runs against **projected** public fields so hidden name /
- * company / interests never match or leak into HTML/JSON/search.
+ * Browse only visible directory profiles and search only their projected public fields. Hidden
+ * names, companies, and interests must neither match searches nor leak into HTML or JSON.
  */
 
 import {

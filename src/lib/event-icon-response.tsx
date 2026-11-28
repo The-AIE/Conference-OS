@@ -4,9 +4,8 @@
  */
 
 /**
- * Shared logo → square-crop icon pipeline behind the per-event `icon` and
- * `apple-icon` routes (#746): theme colours, logo preflight, and the letter-mark
- * fallback live here so both routes stay a size declaration plus one call.
+ * Share theme colors, logo preflight, square cropping, and letter fallback between icon and
+ * apple-icon routes. Each route then only selects its output size.
  */
 
 import { ImageResponse } from 'next/og';
