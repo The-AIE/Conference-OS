@@ -94,7 +94,7 @@ async function resolveEventSponsor(eventSlug: string, segment: string) {
     },
   });
 
-  // Allow public resolution only for committed or paid sponsors.
+  // Resolve paid deals publicly regardless of stage; unpaid deals require COMMITTED or PAID.
   return (
     candidates.find(
       (es) =>

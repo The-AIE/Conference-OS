@@ -602,8 +602,8 @@ export async function claimGroupSeat(
     if (error instanceof Error && error.message.startsWith("SEAT:"))
       return { error: error.message.slice(5) };
     if (error instanceof AlreadyRegisteredError) {
-      // A seat token does not prove ownership of the entered email. Use the ownership-aware duplicate
-      // response and recovery email; do not claim the existing registration here.
+      // Every caller gets the same duplicate response, and recovery guidance goes only to the stored
+      // email address. The helper computes verifiedOwner, but this flow intentionally discards it.
       const actor = await getCurrentUserOrTestIdentity().catch(() => null);
       const { error: message, code } = respondToDuplicateRegistration(error, actor, input.email);
       return { error: message, code };

@@ -97,8 +97,7 @@ export async function submitScholarshipApplication(
     return { success: false, error: bot.error };
   }
 
-  // A filled hidden honeypot returns success without an applicationId; a stored submission returns
-  // success with its applicationId.
+  // Treat a filled hidden honeypot as a decoy success and stop before persistence or email delivery.
   if (typeof data.website === 'string' && data.website.length > 0) {
     return { success: true };
   }

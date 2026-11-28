@@ -505,9 +505,9 @@ export default function PublicLayoutClient({
   const pathname = usePathname() || '';
   const eventSlug = (params?.eventSlug as string) || '';
   /**
-   * Measure the open panel on resize and scroll because the non-sticky parent bar changes its
-   * viewport position. Store that top position plus the one-pixel border in a CSS variable for
-   * max-height without triggering React renders.
+   * Measure the panel when it opens, when the event slug changes while open, and on window resize or
+   * scroll because the non-sticky parent bar changes its viewport position. Store that top position
+   * plus the one-pixel border in a CSS variable for max-height without triggering React renders.
    */
   useLayoutEffect(() => {
     if (!sidebarOpen || !mobileMenuRef.current) return;
