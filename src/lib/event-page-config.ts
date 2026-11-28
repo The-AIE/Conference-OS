@@ -295,8 +295,8 @@ export function resolveEventPageConfig(
   const heroVideoUrl = nonEmpty(config?.heroVideoUrl);
   const heroPosterUrl = nonEmpty(config?.heroPosterUrl) ?? heroImageUrl;
 
-  // Treat Event.themeAccentColor as canonical and page-config accent as a legacy fallback only when
-  // the event accent is absent.
+  // Prefer a valid Event.themeAccentColor. When it is absent or invalid, fall back to a valid
+  // page-config accent and then to the primary theme color.
   const accentColor = resolveCanonicalAccent({
     themeAccentColor: fallback.themeAccentColor,
     pageConfigAccentColor: config?.accentColor,
