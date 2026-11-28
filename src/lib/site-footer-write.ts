@@ -4,15 +4,9 @@
  */
 
 /**
- * #2283: shared site-footer read and replace-all write.
- *
- * This module is not a server action. `nav-items-actions.ts` calls it after
- * `requireAdmin()`. The MCP handlers call it after their own API-key check.
- * Href and label rules are `validateNavHref` plus the same label cap the
- * footer materializer uses — there is no second validator.
- *
- * "Powered by ConferenceOS" is not a field here. It stays a fixed anchor in
- * `ParentSiteFooter`.
+ * Read and replace the complete site footer through a shared server module after the caller
+ * authorizes admin or API-key access. Reuse canonical link and label validation, and keep the fixed
+ * Powered by ConferenceOS anchor outside organizer configuration.
  */
 
 import { revalidatePath, revalidateTag } from 'next/cache';
@@ -629,8 +623,9 @@ async function insertItems(
 }
 
 /**
- * Public paths the site-footer editor already refreshes (#2282), plus the
- * organization branding cache when blurb or region line was part of the write.
+ * Revalidate the home and event layouts that render the site footer, plus the organizer navigation
+ * editor. commitSiteFooterReplacement invalidates organization branding separately when it writes
+ * shared blurb or region content.
  */
 export function revalidateSiteFooterPaths(): void {
   revalidatePath('/');
