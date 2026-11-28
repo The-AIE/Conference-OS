@@ -19,7 +19,7 @@ import {
   rewriteReceiptEmails,
 } from './redact';
 
-import { findIdsByPhone, phoneValueMatches, subjectPhoneDigits, type PhoneLookupTable } from './phone-lookup';
+import { findIdsByPhone, phoneValueMatches, subjectPhoneDigits, phoneDigitVariants, type PhoneLookupTable } from './phone-lookup';
 
 const PAGE = 100;
 const RECEIPT_ID_BATCH = 1000;
@@ -100,10 +100,10 @@ export function subjectCoverageContext(input: {
   cfpIds?: readonly string[];
   volunteerIds?: readonly string[];
 }): CoverageContext {
-  const phones = [...new Set((input.phones ?? []).map((phone) => {
+  const phones = [...new Set((input.phones ?? []).flatMap((phone) => {
     const digits = subjectPhoneDigits(phone);
     if (digits === null) throw new Error('Subject phone must contain at least seven digits after normalization');
-    return digits;
+    return phoneDigitVariants(phone);
   }))];
   return {
     subjectEmail: input.subjectEmail, registrationIds: uniqueIds(input.registrationIds), clerkIds: uniqueIds(input.clerkIds), cfpIds: uniqueIds(input.cfpIds),

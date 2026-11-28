@@ -195,9 +195,11 @@ When supplying a phone for subject discovery, use a verified number with at
 least seven digits after normalization. Punctuation does not count toward the
 minimum; an invalid supplied phone rejects discovery instead of being silently
 ignored. Punctuation and `00` variants normalize to the same digits. International
-`+44…` and `0044…` forms match. A 10-digit NANP national number and the
-same number prefixed with `1` match in both directions, including indexed
-whole-column lookup. Leading `%2B`/`%2b` is decoded as plus. Other country
+`+44…` and `0044…` forms match. A 10-digit subject matches the same number prefixed with `1`.
+Only an 11-digit subject explicitly supplied with `+1` or `%2B1` also
+matches its 10-digit national form. A bare 11-digit subject starting with
+`1` is never reduced: `13812345678` does not match `3812345678`. This
+directional rule also applies to indexed whole-column lookup. Leading `%2B`/`%2b` is decoded as plus. Other country
 codes and trunk prefixes are not inferred. A shared or recycled number can identify more than one person, so review the matched records before proceeding.
 
 Phone redaction and discovery compare spans of whole digit groups, joined by
@@ -221,8 +223,8 @@ later starts. This deliberately favors erasure recall: for subject `5551234567`,
 stays unchanged. NANP leading `1` is the exception: subject `5551234567`
 matches all of `+1 555 123 4567`, `+15551234567`, `1-555-123-4567`,
 `1 555 123 4567`, `1 (555) 123-4567`, and `%2B15551234567`, replacing the
-entire number with `[redacted]`. Conversely, subject `15551234567` matches
-`555-123-4567`. This equivalence applies to redaction and discovery, including
+entire number with `[redacted]`. Conversely, subject `+15551234567` or `%2B15551234567` matches
+`555-123-4567`; bare subject `15551234567` does not. This equivalence applies to redaction and discovery, including
 JSON values and keys. It never strips any other country code or splits a longer
 digit group. A literal `(0)` group directly after an explicit country-code
 group is skipped for matching, so `+44 (0) 20 7946 0958` matches subject

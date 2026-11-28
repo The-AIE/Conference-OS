@@ -29,13 +29,15 @@ const LEGACY_PII_NAME = /(?:emails?|emailNorm|emailNormalized|emailList|emailAdd
 // may precede or follow a personal-data token.
 function piiNameTokens(name: string): string[] {
   return name.replace(/([a-zA-Z])([0-9])/g, '$1 $2').replace(/([0-9])([a-zA-Z])/g, '$1 $2')
-    .replace(/([eE])Mail/g, '$1mail').replace(/([A-Z]+)([A-Z][a-z])/g, '$1 $2')
+    .replace(/EMail/g, 'Email').replace(/(^|[^a-z])eMail/g, '$1email').replace(/([A-Z]+)([A-Z][a-z])/g, '$1 $2')
     .replace(/([a-z0-9])([A-Z])/g, '$1 $2')
     .toLowerCase().split(/[^a-z0-9]+/).flatMap(token => token.endsWith('s') ? [token, token.slice(0, -1)] : [token]);
 }
 function isPiiFieldName(name: string): boolean {
   const tokens = piiNameTokens(name);
-  return LEGACY_PII_NAME.test(name) || tokens.some(token => ['email', 'emailaddress', 'phone', 'telephone', 'tel', 'cellphone', 'mobile', 'msisdn', 'name', 'username', 'surname', 'nickname', 'clerk', 'handle', 'twitter', 'linkedin', 'instagram', 'bio', 'photo', 'photograph', 'avatar'].includes(token)) ||
+  return LEGACY_PII_NAME.test(name) || tokens.some(token => ['mail', 'cell', 'sms', 'fax', 'whatsapp', 'headshot', 'dob', 'birthdate', 'address', 'email', 'emailaddress', 'phone', 'telephone', 'tel', 'cellphone', 'mobile', 'msisdn', 'name', 'username', 'surname', 'nickname', 'clerk', 'handle', 'twitter', 'linkedin', 'instagram', 'bio', 'photo', 'photograph', 'avatar'].includes(token)) ||
+    (tokens.includes('profile') && tokens.includes('image')) ||
+    (tokens.includes('date') && tokens.includes('birth')) ||
     (tokens.includes('user') && tokens.some(token => ['id', 'identifier'].includes(token))) ||
     tokens.some((token, index) => token === 'linked' && tokens[index + 1] === 'in');
 }
@@ -561,6 +563,38 @@ function assertPrimaryWritePayloads(text: string, overrides: Readonly<Record<str
     return [filename, ts.createSourceFile(filename,
       name === 'erase' ? text : overrides[name] ?? readFileSync(filename, 'utf8'), ts.ScriptTarget.Latest, true)];
   }));
+  // The client-bearing module closure is deliberately closed. A new value
+  // dependency (including a renamed/re-exported database client) needs review.
+  const allowedImports: Record<string, readonly string[]> = {
+    erase: ['@prisma/client', './subject', './volunteers'],
+    subject: ['node:crypto', '@prisma/client'],
+    volunteers: ['./subject'],
+  };
+  const forbidden = new Set(['arguments', 'eval', 'Function', 'globalThis', 'require']);
+  for (const [filename, module] of sources) {
+    const inspect = (node: ts.Node): void => {
+      if (ts.isIdentifier(node) && forbidden.has(node.text)) throw new Error(`forbidden primary write capability: ${node.text}`);
+      if (ts.isCallExpression(node) && node.expression.kind === ts.SyntaxKind.ImportKeyword) throw new Error('dynamic import cannot prove the write contract');
+      if (ts.isImportEqualsDeclaration(node) || (ts.isExportDeclaration(node) && node.moduleSpecifier && !node.isTypeOnly)) {
+        throw new Error('unapproved value import cannot prove the write contract');
+      }
+      if (ts.isImportDeclaration(node)) {
+        const clause = node.importClause;
+        const named = clause?.namedBindings;
+        const onlyTypes = clause?.isTypeOnly || (!clause?.name && named && ts.isNamedImports(named) && named.elements.every(item => item.isTypeOnly));
+        if (!onlyTypes) {
+          const specifier = ts.isStringLiteral(node.moduleSpecifier) ? node.moduleSpecifier.text : '';
+          if (!allowedImports[path.basename(filename, '.ts')]?.includes(specifier) ||
+              (specifier === '@prisma/client' && (clause?.name || !named || !ts.isNamedImports(named) ||
+                named.elements.some(item => !item.isTypeOnly && (item.propertyName ?? item.name).text !== 'Prisma')))) {
+            throw new Error('unapproved value import cannot prove the write contract');
+          }
+        }
+      }
+      ts.forEachChild(node, inspect);
+    };
+    inspect(module);
+  }
   const host = ts.createCompilerHost({});
   host.getSourceFile = filename => sources.get(filename);
   host.resolveModuleNames = (names, containing) => names.map(name => {
@@ -649,15 +683,27 @@ function assertPrimaryWritePayloads(text: string, overrides: Readonly<Record<str
   }
   const isClient = (node: ts.Node): node is ts.Identifier => ts.isIdentifier(node) &&
     clientSymbols.has(symbolOf(node)!);
-  const delegateOf = (call: ts.CallExpression): string | undefined => {
-    if (transactions.has(call)) return;
+  const clientAccess = (expression: ts.Node) => {
     const members: (string | undefined)[] = [];
-    let receiver = unwrap(call.expression);
+    let receiver = unwrap(expression);
+    let computed = false;
     while (ts.isPropertyAccessExpression(receiver) || ts.isElementAccessExpression(receiver)) {
-      members.unshift(ts.isPropertyAccessExpression(receiver) ? receiver.name.text : undefined);
+      computed ||= ts.isElementAccessExpression(receiver);
+      members.unshift(ts.isPropertyAccessExpression(receiver) ? receiver.name.text :
+        ts.isStringLiteralLike(receiver.argumentExpression) ? receiver.argumentExpression.text : undefined);
       receiver = unwrap(receiver.expression);
     }
-    if (!isClient(receiver)) return;
+    if (!isClient(receiver) && members.some(member => member &&
+        (schemaDelegates.has(member) || /^\$(?:transaction|executeRaw.*|queryRaw.*)$/.test(member)))) {
+      throw new Error('unrecognized client receiver cannot prove the write contract');
+    }
+    return { receiver, members, computed };
+  };
+  const delegateOf = (call: ts.CallExpression): string | undefined => {
+    if (transactions.has(call)) return;
+    const { receiver, members, computed } = clientAccess(call.expression);
+    if (!isClient(receiver)) return; // Only non-database calls can reach this return.
+    if (computed) throw new Error('computed or raw transaction call cannot prove the write contract');
     const [delegate, method] = members;
     if (!delegate || !method) throw new Error('computed or raw transaction call cannot prove the write contract');
     if (members.length !== 2 || call.questionDotToken) throw new Error('indirect primary call cannot prove the write contract');
@@ -732,6 +778,7 @@ function assertPrimaryWritePayloads(text: string, overrides: Readonly<Record<str
     expect(keys.sort(), model).toEqual([...PRIMARY_WRITE_FIELDS[model]].sort());
   };
   const visit = (node: ts.Node): void => {
+    if (ts.isTaggedTemplateExpression(node)) clientAccess(node.tag);
     if (ts.isCallExpression(node)) {
       if (isHelper(node.expression, 'writeErasureGroups')) {
         const [writer, grouping] = node.arguments;
@@ -883,20 +930,20 @@ it.each([
 });
 
 it.each([
-  ['spread before data', '{ ...overrides, data: { value: "[redacted]" } }'],
-  ['spread after data', '{ data: { value: "[redacted]" }, ...overrides }'],
-  ['duplicate data', '{ data: { value: "[redacted]" }, data: {} }'],
-  ['computed data', '{ data: { value: "[redacted]" }, [key]: {} }'],
-  ['quoted data', '{ data: { value: "[redacted]" }, "data": {} }'],
-  ['getter data', '{ data: { value: "[redacted]" }, get data() { return {}; } }'],
-  ['Object.assign', 'Object.assign({ data: { value: "[redacted]" } }, overrides)'],
-  ['outer argument', 'externalArgs'],
-  ['extra argument', '{ data: { value: "[redacted]" } }, overrides'],
-])('rejects unchecked write arguments: %s', (_label, args) => {
+  ['spread before data', '{ ...overrides, data: { value: "[redacted]" } }', 'registrationAnswer has an unsupported or duplicate write argument property'],
+  ['spread after data', '{ data: { value: "[redacted]" }, ...overrides }', 'registrationAnswer has an unsupported or duplicate write argument property'],
+  ['duplicate data', '{ data: { value: "[redacted]" }, data: {} }', 'registrationAnswer has an unsupported or duplicate write argument property'],
+  ['computed data', '{ data: { value: "[redacted]" }, [key]: {} }', 'registrationAnswer has an unsupported or duplicate write argument property'],
+  ['quoted data', '{ data: { value: "[redacted]" }, "data": {} }', 'registrationAnswer has an unsupported or duplicate write argument property'],
+  ['getter data', '{ data: { value: "[redacted]" }, get data() { return {}; } }', 'registrationAnswer has an unsupported or duplicate write argument property'],
+  ['Object.assign', 'Object.assign({ data: { value: "[redacted]" } }, overrides)', 'registrationAnswer write requires one inline argument object'],
+  ['outer argument', 'externalArgs', 'registrationAnswer write requires one inline argument object'],
+  ['extra argument', '{ data: { value: "[redacted]" } }, overrides', 'registrationAnswer write requires one inline argument object'],
+])('rejects unchecked write arguments: %s', (_label, args, message) => {
   const text = readFileSync(path.resolve('src/lib/data-subject-rights/erase.ts'), 'utf8');
   const original = /tx\.registrationAnswer\.updateMany\(\{[\s\S]*?data: \{ value: '\[redacted\]' \},\s*\}\)/;
   expect(text).toMatch(original);
-  expect(() => assertPrimaryWritePayloads(text.replace(original, `tx.registrationAnswer.updateMany(${args})`))).toThrow(/registrationAnswer (write requires one inline argument object|has an unsupported or duplicate write argument property)/);
+  expect(() => assertPrimaryWritePayloads(text.replace(original, `tx.registrationAnswer.updateMany(${args})`))).toThrow(new Error(message));
 });
 it.each([
   'tx.registration.updateMany({ ...args, data: {} })',
@@ -948,15 +995,15 @@ it.each(['externalArgs', 'Object.assign({ data: { value: "[redacted]" } }, overr
   expect(() => assertPrimaryWritePayloads(text.replace('const emails =', `tx.registrationAnswer.updateMany(${args});\nconst emails =`))).toThrow(/inline argument/);
 });
 it.each([
-  '(tx.registrationAnswer).updateMany(externalArgs)',
-  '(tx as Client).registrationAnswer.updateMany(externalArgs)',
-  '(tx.registrationAnswer.updateMany)(externalArgs)',
-  'tx.registrationAnswer.updateMany.call(null, externalArgs)',
-  'tx.registrationAnswer.updateMany.apply(null, [externalArgs])',
-  'tx.registrationAnswer.updateMany.bind(null, externalArgs)()',
-])('rejects wrapped or indirect writes: %s', (write) => {
+  ['(tx.registrationAnswer).updateMany(externalArgs)', 'registrationAnswer write requires one inline argument object'],
+  ['(tx as Client).registrationAnswer.updateMany(externalArgs)', 'registrationAnswer write requires one inline argument object'],
+  ['(tx.registrationAnswer.updateMany)(externalArgs)', 'registrationAnswer write requires one inline argument object'],
+  ['tx.registrationAnswer.updateMany.call(null, externalArgs)', 'indirect primary call cannot prove the write contract'],
+  ['tx.registrationAnswer.updateMany.apply(null, [externalArgs])', 'indirect primary call cannot prove the write contract'],
+  ['tx.registrationAnswer.updateMany.bind(null, externalArgs)()', 'indirect primary call cannot prove the write contract'],
+])('rejects wrapped or indirect writes: %s', (write, message) => {
   const text = readFileSync(path.resolve('src/lib/data-subject-rights/erase.ts'), 'utf8');
-  expect(() => assertPrimaryWritePayloads(text.replace('const emails =', `${write};\nconst emails =`))).toThrow(/inline argument|indirect primary/);
+  expect(() => assertPrimaryWritePayloads(text.replace('const emails =', `${write};\nconst emails =`))).toThrow(new Error(message));
 });
 it.each([
   ['registrationErasureUpdate(reg.email)', 'registrationErasureUpdate(reg.email, overrides)'],
@@ -975,35 +1022,35 @@ it.each(['create', 'createMany', 'createManyAndReturn', 'updateManyAndReturn', '
 });
 
 it.each([
-  '(0, tx.registrationAnswer.updateMany)({ data: {} });',
-  'const ra = tx.registrationAnswer; ra.updateMany({ data: {} });',
-  'const { registrationAnswer } = tx; registrationAnswer.updateMany({ data: {} });',
-  'const f = tx.registrationAnswer.updateMany; f({ data: {} });',
-  'Reflect.apply(tx.registrationAnswer.updateMany, null, [{ data: {} }]);',
-  'tx.registrationAnswer.updateMany.call(null, { data: {} });',
-  'tx.registrationAnswer.updateMany.bind(null)({ data: {} });',
-  'const t2 = tx; t2.registrationAnswer.updateMany({ data: {} });',
-  'tx.$executeRaw`UPDATE "RegistrationAnswer" SET value = NULL`;',
-  'tx.$executeRawUnsafe("UPDATE RegistrationAnswer SET value = NULL");',
-  'tx.$queryRaw`DELETE FROM "RegistrationAnswer" RETURNING *`;',
-  'tx.$queryRawUnsafe("DELETE FROM RegistrationAnswer RETURNING *");',
-  'unknownHelper(tx);',
-  'const box = { tx };',
-  'tx.unknownDelegate.updateMany({ data: {} });',
-])('rejects every unproven transaction reference: %s', (route) => {
+  ['(0, tx.registrationAnswer.updateMany)({ data: {} });', 'unproven transaction reference: computed or indirect primary access, alias, raw query or unapproved helper'],
+  ['const ra = tx.registrationAnswer; ra.updateMany({ data: {} });', 'unproven transaction reference: computed or indirect primary access, alias, raw query or unapproved helper'],
+  ['const { registrationAnswer } = tx; registrationAnswer.updateMany({ data: {} });', 'unproven transaction reference: computed or indirect primary access, alias, raw query or unapproved helper'],
+  ['const f = tx.registrationAnswer.updateMany; f({ data: {} });', 'unproven transaction reference: computed or indirect primary access, alias, raw query or unapproved helper'],
+  ['Reflect.apply(tx.registrationAnswer.updateMany, null, [{ data: {} }]);', 'unproven transaction reference: computed or indirect primary access, alias, raw query or unapproved helper'],
+  ['tx.registrationAnswer.updateMany.call(null, { data: {} });', 'indirect primary call cannot prove the write contract'],
+  ['tx.registrationAnswer.updateMany.bind(null)({ data: {} });', 'indirect primary call cannot prove the write contract'],
+  ['const t2 = tx; t2.registrationAnswer.updateMany({ data: {} });', 'unrecognized client receiver cannot prove the write contract'],
+  ['tx.$executeRaw`UPDATE "RegistrationAnswer" SET value = NULL`;', 'unproven transaction reference: computed or indirect primary access, alias, raw query or unapproved helper'],
+  ['tx.$executeRawUnsafe("UPDATE RegistrationAnswer SET value = NULL");', 'computed or raw transaction call cannot prove the write contract'],
+  ['tx.$queryRaw`DELETE FROM "RegistrationAnswer" RETURNING *`;', 'unproven transaction reference: computed or indirect primary access, alias, raw query or unapproved helper'],
+  ['tx.$queryRawUnsafe("DELETE FROM RegistrationAnswer RETURNING *");', 'computed or raw transaction call cannot prove the write contract'],
+  ['unknownHelper(tx);', 'unproven transaction reference: computed or indirect primary access, alias, raw query or unapproved helper'],
+  ['const box = { tx };', 'unproven transaction reference: computed or indirect primary access, alias, raw query or unapproved helper'],
+  ['tx.unknownDelegate.updateMany({ data: {} });', 'unknown transaction delegate'],
+])('rejects every unproven transaction reference: %s', (route, message) => {
   const text = readFileSync(path.resolve('src/lib/data-subject-rights/erase.ts'), 'utf8');
   // Preserve all legitimate writes: duplicate/missing payload checks cannot
   // accidentally make these regressions pass.
-  expect(() => assertPrimaryWritePayloads(text.replace('const emails =', `${route}\nconst emails =`))).toThrow(/unproven transaction reference|indirect primary call|computed or raw transaction call|unknown transaction delegate/);
+  expect(() => assertPrimaryWritePayloads(text.replace('const emails =', `${route}\nconst emails =`))).toThrow(new Error(message));
 });
 it.each([
-  'const registrationErasureUpdate = (_email: string) => ({});',
-  'const findSubjectRegistrations = async (_db: unknown, _email: string) => ({ registrations: [] });',
-  'const writeErasureGroups = async (_write: unknown, _groups: unknown) => 0;',
-  'const groupByErasurePayload = (_rows: unknown, _factory: unknown) => [];',
-])('rejects a shadowed trusted helper: %s', (shadow) => {
+  ['const registrationErasureUpdate = (_email: string) => ({});', 'Registration must call registrationErasureUpdate'],
+  ['const findSubjectRegistrations = async (_db: unknown, _email: string) => ({ registrations: [] });', 'unproven transaction reference: computed or indirect primary access, alias, raw query or unapproved helper'],
+  ['const writeErasureGroups = async (_write: unknown, _groups: unknown) => 0;', 'registration write requires one inline argument object'],
+  ['const groupByErasurePayload = (_rows: unknown, _factory: unknown) => [];', 'unrecognized payload grouping'],
+])('rejects a shadowed trusted helper: %s', (shadow, message) => {
   const text = readFileSync(path.resolve('src/lib/data-subject-rights/erase.ts'), 'utf8');
-  expect(() => assertPrimaryWritePayloads(text.replace('async (tx) => {', `async (tx) => {\n${shadow}`))).toThrow(/Registration must call registrationErasureUpdate|unproven transaction reference|primary write model inventory does not match erase models|unrecognized payload grouping|registration write requires one inline argument object/);
+  expect(() => assertPrimaryWritePayloads(text.replace('async (tx) => {', `async (tx) => {\n${shadow}`))).toThrow(new Error(message));
 });
 it.each([
   'emailLists', 'alternateEmailLists', 'phoneNorm', 'phoneNormalized', 'phoneE164',
@@ -1013,7 +1060,7 @@ it.each([
   expect(readSchemaModels(`model Probe {\n ${field} String[]\n}`).get('Probe')?.[0]?.pii).toBe(true);
 });
 const tokenNames = ['', 'alternate', 'speaker', 'emergency'].flatMap(prefix =>
-  ['email', 'phone', 'mobile', 'msisdn', 'firstName', 'lastName', 'fullName', 'displayName', 'legalName', 'preferredName', 'clerk', 'userId', 'userIdentifier', 'xHandle', 'twitter', 'linkedin', 'instagram', 'username', 'surname', 'nickname', 'telephone', 'tel', 'cellphone', 'photo', 'photograph', 'avatar', 'emailaddress', 'eMail'].flatMap(root =>
+  ['mail', 'cell', 'sms', 'fax', 'whatsapp', 'headshot', 'profileImage', 'profilePhoto', 'dateOfBirth', 'dob', 'birthdate', 'address', 'email', 'phone', 'mobile', 'msisdn', 'firstName', 'lastName', 'fullName', 'displayName', 'legalName', 'preferredName', 'clerk', 'userId', 'userIdentifier', 'xHandle', 'twitter', 'linkedin', 'instagram', 'username', 'surname', 'nickname', 'telephone', 'tel', 'cellphone', 'photo', 'photograph', 'avatar', 'emailaddress', 'eMail'].flatMap(root =>
     ['', 'Norm', 'Normalized', 'E164', 'Number', 'Address', 'List', 'Archive', '1', '2', '2Archive'].flatMap(suffix =>
       ['', 's'].map(plural => `${prefix}${prefix ? root[0]!.toUpperCase() + root.slice(1) : root}${suffix}${plural}`))));
 it('detects generated prefix × root × suffix × plural personal fields', () => {
@@ -1026,17 +1073,17 @@ it.each(['subject', 'volunteers'])('rejects transaction escapes inside approved 
   const text = readFileSync(path.resolve('src/lib/data-subject-rights/erase.ts'), 'utf8');
   const original = readFileSync(path.resolve(`src/lib/data-subject-rights/${module}.ts`), 'utf8');
   const anchor = module === 'subject' ? 'const byEmail = await' : 'const rows = await';
-  for (const route of [
-    'const alias = db;',
-    'const { registration } = db;',
-    'const fn = db.registration.updateMany;',
-    '(0, db.registration.updateMany)({ data: {} });',
-    'db.registration.updateMany({ data: {} });',
-    'db.$executeRawUnsafe("DELETE FROM Registration");',
-    'unknownHelper(db);',
+  for (const [route, message] of [
+    ['const alias = db;', 'unproven transaction reference: computed or indirect primary access, alias, raw query or unapproved helper'],
+    ['const { registration } = db;', 'unproven transaction reference: computed or indirect primary access, alias, raw query or unapproved helper'],
+    ['const fn = db.registration.updateMany;', 'unproven transaction reference: computed or indirect primary access, alias, raw query or unapproved helper'],
+    ['(0, db.registration.updateMany)({ data: {} });', 'unproven transaction reference: computed or indirect primary access, alias, raw query or unapproved helper'],
+    ['db.registration.updateMany({ data: {} });', 'read-only helper contains a transaction mutation'],
+    ['db.$executeRawUnsafe("DELETE FROM Registration");', 'computed or raw transaction call cannot prove the write contract'],
+    ['unknownHelper(db);', 'unproven transaction reference: computed or indirect primary access, alias, raw query or unapproved helper'],
   ]) {
     expect(original).toContain(anchor);
-    expect(() => assertPrimaryWritePayloads(text, { [module]: original.replace(anchor, `${route}\n${anchor}`) }), route).toThrow(/unproven transaction reference|read-only helper contains a transaction mutation|computed or raw transaction call/);
+    expect(() => assertPrimaryWritePayloads(text, { [module]: original.replace(anchor, `${route}\n${anchor}`) }), route).toThrow(new Error(message));
   }
 });
 it('accepts renamed imports by resolved identity', () => {
@@ -1070,6 +1117,14 @@ it('classifies the complete live-schema delta introduced by token detection', ()
     fields.filter(field => /^String(?:\?|\[\])?$/.test(field.type) && isPiiFieldName(field.name) && !previous.test(field.name))
       .map(field => `${model}.${field.name}`)).sort();
   const classifications: Record<string, string> = {
+    'Broadcast.smsBody': 'LINKED',
+    'EulaAcceptance.ipAddress': 'OWNED/cleared',
+    'OffsiteEvent.address': 'CONFIG',
+    'Registration.smsConsentSource': 'OWNED/retained-provenance',
+    'SessionReview.smsMessageId': 'OWNED/retained-provenance',
+    'SupportQueue.inboundAddress': 'CONFIG',
+    'TicketOrder.billingAddress': 'OWNED',
+    'Venue.address': 'CONFIG',
     'Event.agentAvatarUrl': 'CONFIG',
     'Organization.instagramUrl': 'CONFIG',
     'Registration.emailVerifyTokenHash': 'OWNED',
@@ -1100,7 +1155,7 @@ it.each([
 it.each([
   ['db.registrationAnswer.updateMany({ data: {} });', /outer client only permits explicit ledger writes/],
   ['db.$executeRawUnsafe("DELETE FROM RegistrationAnswer");', /computed or raw transaction call/],
-  ['const outer = db; outer.registrationAnswer.updateMany({ data: {} });', /unproven transaction reference/],
+  ['const outer = db; outer.registrationAnswer.updateMany({ data: {} });', /^unrecognized client receiver cannot prove the write contract$/],
   ['unknownHelper(db);', /unproven transaction reference/],
   ['findSubjectRegistrations(db, subjectEmail);', /unproven transaction reference/],
   ['db.dataSubjectRequest.deleteMany({});', /outer client only permits explicit ledger writes/],
@@ -1168,10 +1223,10 @@ it('never loses an old-regex match across generated names including digit suffix
   expect(lost.filter(name => !exceptions[name])).toEqual([]);
 });
 
-it('does not confuse a shadowed tx object with the bound client', () => {
+it('rejects a schema delegate on a shadowed unbound tx object', () => {
   const text = readFileSync(path.resolve('src/lib/data-subject-rights/erase.ts'), 'utf8');
   expect(() => assertPrimaryWritePayloads(text.replace('const emails =',
-    '{ const tx = { registrationAnswer: { updateMany: () => 0 } }; tx.registrationAnswer.updateMany(); }\nconst emails ='))).not.toThrow();
+    '{ const tx = { registrationAnswer: { updateMany: () => 0 } }; tx.registrationAnswer.updateMany(); }\nconst emails ='))).toThrow(new Error('unrecognized client receiver cannot prove the write contract'));
 });
 it.each([
   ["status: 'PROCESSING'", "status: 'COMPLETED'"],
@@ -1188,3 +1243,57 @@ it('rejects a duplicate approved outer ledger call', () => {
   expect(() => assertPrimaryWritePayloads(text.replace('const anonymizedEmail =', `${extra}\nconst anonymizedEmail =`)))
     .toThrow(/outer ledger create must occur exactly once/);
 });
+
+const unboundClientRoutes = [
+  ['prisma.registrationAnswer.updateMany({ data: {} });', 'unrecognized client receiver cannot prove the write contract'],
+  ['unknown.registrationAnswer.findMany({});', 'unrecognized client receiver cannot prove the write contract'],
+  ['unknown["registrationAnswer"].updateMany({ data: {} });', 'unrecognized client receiver cannot prove the write contract'],
+  ['unknown.$transaction(async t => {});', 'unrecognized transaction reference'],
+  ...['$executeRaw', '$executeRawUnsafe', '$queryRaw', '$queryRawUnsafe'].map(method =>
+    [`unknown.${method}("DELETE FROM RegistrationAnswer");`, 'unrecognized client receiver cannot prove the write contract']),
+  ['unknown.$executeRaw`DELETE FROM "RegistrationAnswer"`;', 'unrecognized client receiver cannot prove the write contract'],
+  ['unknown.$queryRaw`DELETE FROM "RegistrationAnswer" RETURNING *`;', 'unrecognized client receiver cannot prove the write contract'],
+  ['unknown["$queryRaw"]`DELETE FROM "RegistrationAnswer" RETURNING *`;', 'unrecognized client receiver cannot prove the write contract'],
+  ['arguments[0].x.updateMany({ data: {} });', 'forbidden primary write capability: arguments'],
+  ['(globalThis as any).prisma.registrationAnswer.updateMany({ data: {} });', 'forbidden primary write capability: globalThis'],
+  ["(await import('@/lib/db')).prisma.registrationAnswer.updateMany({ data: {} });", 'dynamic import cannot prove the write contract'],
+  ["eval('db').registrationAnswer.updateMany({ data: {} });", 'forbidden primary write capability: eval'],
+  ['new Function("return db")().registrationAnswer.updateMany({ data: {} });', 'forbidden primary write capability: Function'],
+];
+it.each(['erase outer', 'erase callback', 'subject', 'volunteers'].flatMap(location =>
+  unboundClientRoutes.map(([route, message]) => [location, route, message])))(
+  'rejects unbound capability in %s: %s', (location, route, message) => {
+    const text = readFileSync(path.resolve('src/lib/data-subject-rights/erase.ts'), 'utf8');
+    const moduleName = location.startsWith('erase') ? 'erase' : location;
+    const original = moduleName === 'erase' ? text : readFileSync(path.resolve(`src/lib/data-subject-rights/${moduleName}.ts`), 'utf8');
+    const anchor = location === 'erase outer' ? 'const anonymizedEmail =' : location === 'erase callback' ? 'const emails =' : moduleName === 'subject' ? 'const byEmail = await' : 'const rows = await';
+    expect(original).toContain(anchor);
+    const changed = original.replace(anchor, `${route}
+${anchor}`);
+    expect(() => assertPrimaryWritePayloads(moduleName === 'erase' ? changed : text, moduleName === 'erase' ? {} : { [moduleName]: changed }))
+      .toThrow(new Error(message));
+  },
+);
+it.each(['erase', 'subject', 'volunteers'].flatMap(module =>
+  ["import { prisma } from '@/lib/db';", "import { prisma as client } from '../db';",
+    "import * as database from '@/lib/db';", "import { client } from './client-exporter';",
+    "import { PrismaClient } from '@prisma/client';"].map(statement => [module, statement])))(
+  'rejects unapproved value imports in %s: %s', (module, statement) => {
+    const text = readFileSync(path.resolve('src/lib/data-subject-rights/erase.ts'), 'utf8');
+    const original = module === 'erase' ? text : readFileSync(path.resolve(`src/lib/data-subject-rights/${module}.ts`), 'utf8');
+    const changed = `${statement}
+${original}`;
+    expect(() => assertPrimaryWritePayloads(module === 'erase' ? changed : text, module === 'erase' ? {} : { [module]: changed }))
+      .toThrow(new Error('unapproved value import cannot prove the write contract'));
+  },
+);
+it.each(['mail', 'e_mail', 'mailAddress', 'contactMail', 'cell', 'cellNumber', 'sms', 'fax',
+  'whatsapp', 'headshot', 'profileImage', 'profilePhoto', 'dateOfBirth', 'dob', 'birthdate', 'address', 'ipAddress'])(
+  'detects round-16 personal root %s in every scalar shape', field => {
+    for (const type of ['String', 'String?', 'String[]']) {
+      expect(readSchemaModels(`model Probe {
+ ${field} ${type}
+}`).get('Probe')?.[0]?.pii).toBe(true);
+    }
+  },
+);

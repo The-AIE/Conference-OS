@@ -853,7 +853,7 @@ it.each(['AuditLog', 'DomainEvent'])('chunks Unicode-only receipt ids without lo
   expect(result.idsByDelegate[spec.delegate]).toEqual(rows.filter((_, index) => index % 2 === 0).map(row => row.id));
 });
 
-it.each(['5551234567', '15551234567', '%2B15551234567'])(
+it.each(['5551234567', '+15551234567', '%2B15551234567'])(
   'expands both NANP digit forms for every indexed phone selector: %s', async phone => {
     for (const [table, columns] of Object.entries(PHONE_COLUMNS)) {
       await findIdsByPhone({ $queryRaw: async (query: { sql: string; values: unknown[] }) => {
@@ -865,3 +865,19 @@ it.each(['5551234567', '15551234567', '%2B15551234567'])(
     }
   },
 );
+
+it.each([
+  ['13812345678', ['13812345678']],
+  ['+15551234567', ['15551234567', '5551234567']],
+  ['%2B15551234567', ['15551234567', '5551234567']],
+  ['15551234567', ['15551234567']],
+])('retains subject phone intent through coverage and SQL: %s', async (phone, expected) => {
+  const ctx = subjectCoverageContext({ subjectEmail: ADA, phones: [phone] });
+  for (const [table, columns] of Object.entries(PHONE_COLUMNS)) {
+    await findIdsByPhone({ $queryRaw: async (query: { values: unknown[] }) => {
+      expect(query.values[1]).toEqual(expected);
+      return [];
+    } }, table as keyof typeof PHONE_COLUMNS, columns[0], ctx.phones);
+  }
+  expect(phoneValueMatches('555-123-4567', new Set(ctx.phones))).toBe(expected.includes('5551234567'));
+});

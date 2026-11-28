@@ -89,13 +89,24 @@ async function main() {
   for (const [index, phone] of [...nanpForms, ...nonNanpForms].entries()) {
     await db.commPreference.create({ data: { id: `fix4-phone-nanp-${index}`, email: `nanp-${index}@example.invalid`, phone, channel: 'sms', category: 'transactional' } });
   }
-  const expectedNanpIds = nanpForms.map((_, index) => `fix4-phone-nanp-${index}`).sort();
-  for (const phone of nanpForms) {
+  for (const [subjectIndex, phone] of nanpForms.entries()) {
+    // National inputs and explicit +1 subjects select both forms. Bare/00
+    // eleven-digit subjects select only stored eleven-digit canonical values.
+    const expands = [0, 1, 2, 3, 4, 8, 9, 13].includes(subjectIndex);
+    const expectedNanpIds = nanpForms.flatMap((_, index) =>
+      expands || ![0, 1, 2, 13].includes(index) ? [`fix4-phone-nanp-${index}`] : []).sort();
     assert.deepEqual((await findIdsByPhone(db, 'CommPreference', 'phone', [phone]))?.sort(), expectedNanpIds, phone);
     const found = await harvestSubjectCoverage(db, subjectCoverageContext({ subjectEmail: email, phones: [phone] }),
       { models: COVERAGE_MODELS.filter(s => s.model === 'CommPreference') });
     assert.deepEqual(found.idsByDelegate.commPreference.sort(), expectedNanpIds, phone);
   }
+  for (const phone of ['13812345678', '3812345678']) {
+    await db.commPreference.create({ data: { id: `fix4-phone-direction-${phone}`, email: `direction-${phone}@example.invalid`, phone, channel: 'sms', category: 'transactional' } });
+  }
+  assert.deepEqual(await findIdsByPhone(db, 'CommPreference', 'phone', ['13812345678']), ['fix4-phone-direction-13812345678']);
+  const direction = await harvestSubjectCoverage(db, subjectCoverageContext({ subjectEmail: email, phones: ['13812345678'] }),
+    { models: COVERAGE_MODELS.filter(s => s.model === 'CommPreference') });
+  assert.deepEqual(direction.idsByDelegate.commPreference, ['fix4-phone-direction-13812345678']);
   assert.deepEqual(await findIdsByPhone(db, 'CommPreference', 'phone', ['215551234567']), [`fix4-phone-nanp-${nanpForms.length + 2}`]);
   const cases = [email, `Contact ${email}.`, `\n${email}`, `\t${email}`, `\u0001${email}`, `\n\t${email}`, `请联系${email}获取`, `連絡先${email}です`, { [email]: 'identity in key' }];
   for (let i = 0; i < cases.length; i++) {
@@ -159,7 +170,7 @@ async function main() {
   await db.domainEvent.create({ data: { id: 'fix4-unicode', actorType: 'SYSTEM', actorId: 'staff', name: 'data_subject.export', payload: { note: `请联系${unicodeEmail}。` } } });
   const unicodeHarvest = await harvestSubjectCoverage(db, subjectCoverageContext({ subjectEmail: unicodeEmail }), { models });
   assert.deepEqual(unicodeHarvest.idsByDelegate.domainEvent, ['fix4-unicode']);
-  console.log(`PASS head=${execFileSync('git', ['rev-parse', 'HEAD'], { encoding: 'utf8' }).trim()}: bidirectional NANP national/country/encoded-plus and repeated-00 phone discovery; 29 index plans (receipt generic plans use partial GIN); receipt and ordinary 10KB token writes; 65-byte local-part erasure/export receipt writes and ASCII-I lookup; 254-byte mailboxes with all JSON control escapes and literal escape prefixes; all selector indexes survive replay; nested/key/control-character and Unicode receipts; neighbor and token-collision exclusion; stored rows unchanged.`);
+  console.log(`PASS head=${execFileSync('git', ['rev-parse', 'HEAD'], { encoding: 'utf8' }).trim()}: directional NANP national/explicit-+1/encoded-plus and repeated-00 discovery, bare 11-digit isolation; 29 index plans (receipt generic plans use partial GIN); receipt and ordinary 10KB token writes; 65-byte local-part erasure/export receipt writes and ASCII-I lookup; 254-byte mailboxes with all JSON control escapes and literal escape prefixes; all selector indexes survive replay; nested/key/control-character and Unicode receipts; neighbor and token-collision exclusion; stored rows unchanged.`);
 }
 runProof(main, [
   () => db.commPreference.deleteMany({ where: { id: { startsWith: 'fix4-phone-' } } }),

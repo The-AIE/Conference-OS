@@ -138,8 +138,8 @@ function phoneRuns(value: string): PhoneGroup[][] {
 }
 
 /** Consider contiguous whole-group spans; discovery and redaction share this matcher. */
-function matchingPhoneSpans(value: string, subjectDigits: string, runs: PhoneGroup[][]): PhoneSpan[] {
-  return phoneDigitVariants(subjectDigits).flatMap((digits) => exactPhoneSpans(value, digits, runs));
+function matchingPhoneSpans(value: string, subjectPhone: string, runs: PhoneGroup[][]): PhoneSpan[] {
+  return phoneDigitVariants(subjectPhone).flatMap((digits) => exactPhoneSpans(value, digits, runs));
 }
 
 /** Match one digit form while preserving country-code and whole-group boundaries. */
@@ -215,7 +215,7 @@ function stringMentionsSubject(
   let runs: PhoneGroup[][] | undefined;
   for (const phone of phones) {
     const digits = phoneDigits(phone);
-    if (digits.length > 0 && matchingPhoneSpans(value, digits, runs ??= phoneRuns(value)).length > 0) return true;
+    if (digits.length > 0 && matchingPhoneSpans(value, phone, runs ??= phoneRuns(value)).length > 0) return true;
   }
   return ids.some((id) => id.length > 0 && tokenRanges(value, id, ID_ATOM).length > 0);
 }
@@ -228,7 +228,7 @@ export function valueMentionsSubject(
     const digits = String(Math.abs(value));
     for (const phone of phones) {
       const needle = phoneDigits(phone);
-      if (needle.length > 0 && phoneDigitVariants(needle).includes(digits)) return true;
+      if (needle.length > 0 && phoneDigitVariants(phone).includes(digits)) return true;
     }
     return false;
   }
@@ -267,7 +267,7 @@ function replaceSubjectTokens(
   for (const phone of phones) {
     const digits = phoneDigits(phone);
     if (digits.length === 0) continue;
-    for (const span of matchingPhoneSpans(value, digits, runs ??= phoneRuns(value))) {
+    for (const span of matchingPhoneSpans(value, phone, runs ??= phoneRuns(value))) {
       ranges.push({ start: span.start, end: span.end, text: REDACTED_TEXT });
     }
   }

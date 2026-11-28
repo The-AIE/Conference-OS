@@ -9,10 +9,11 @@ export function phoneDigits(value: string): string {
   return value.replace(/^\s*%2b/i, '').replace(/[^0-9]/g, '').replace(/^(?:00)+/, '');
 }
 
-/** Only NANP's leading 1 is equivalent to a national form; never infer other codes. */
-export function phoneDigitVariants(digits: string): string[] {
+/** Subject-side variants: only an explicit +1 authorizes dropping the country code. */
+export function phoneDigitVariants(value: string): string[] {
+  const digits = phoneDigits(value);
   if (digits.length === 10) return [digits, `1${digits}`];
-  if (digits.length === 11 && digits.startsWith('1')) return [digits, digits.slice(1)];
+  if (digits.length === 11 && /^(?:\+1|%2b1)/i.test(value.trimStart())) return [digits, digits.slice(1)];
   return [digits];
 }
 
@@ -23,12 +24,11 @@ export function subjectPhoneDigits(value: unknown): string | null {
   return digits.length >= 7 ? digits : null;
 }
 
-/** Arrays accept input formats; sets contain canonical digits from the coverage context. */
+/** Expand subject values, never the stored value: NANP equivalence is directional. */
 export function phoneValueMatches(value: unknown, phones: readonly string[] | ReadonlySet<string>): boolean {
   const digits = typeof value === 'string' ? phoneDigits(value) : '';
-  return digits.length > 0 && phoneDigitVariants(digits).some((variant) => Array.isArray(phones)
-    ? phones.some((phone) => subjectPhoneDigits(phone) === variant)
-    : (phones as ReadonlySet<string>).has(variant));
+  return digits.length > 0 && [...phones].some(phone =>
+    subjectPhoneDigits(phone) !== null && phoneDigitVariants(phone).includes(digits));
 }
 
 export const PHONE_COLUMNS = {
@@ -45,7 +45,7 @@ export async function findIdsByPhone(
   if (!Object.hasOwn(PHONE_COLUMNS, table) || !(PHONE_COLUMNS[table] as readonly string[]).includes(column)) {
     throw new Error(`unsupported phone column ${table}.${column}`);
   }
-  const digits = [...new Set(phones.map(subjectPhoneDigits).filter((value): value is string => value !== null).flatMap(phoneDigitVariants))];
+  const digits = [...new Set(phones.filter(phone => subjectPhoneDigits(phone) !== null).flatMap(phoneDigitVariants))];
   // Expand query values, not the indexed expression: NANP variants and 00 prefixes.
   const values = digits.flatMap((value) => [value, `00${value}`]);
   if (values.length === 0) return [];

@@ -463,15 +463,15 @@ const nanpForms = [
 ];
 const nationalForms = ['5551234567', '555-123-4567', '(555) 123-4567'];
 it.each(nanpForms.flatMap(international => nationalForms.flatMap(national => [
-  [national, international], [international, national],
-])))('matches NANP national/country forms in both directions: %s => %s', (phone, text) => {
+  [national, international, true] as const, [international, national, /^(?:\+1|%2b1)/i.test(international)] as const,
+])))('matches NANP forms with subject-side intent: %s => %s (%s)', (phone, text, matches) => {
   const subject = { ...bag, phones: new Set([phone]) };
-  expect.soft(redactString(`Call ${text}.`, subject)).toBe('Call [redacted].');
-  expect.soft(valueMentionsSubject(text, [], subject.phones)).toBe(true);
-  expect.soft(valueMentionsSubject({ nested: [{ [text]: 'unrelated' }] }, [], subject.phones)).toBe(true);
-  expect.soft(phoneValueMatches(text, [phone])).toBe(true);
-  expect.soft(phoneValueMatches(text, new Set([phoneDigits(phone)]))).toBe(true);
-  expect.soft(valueMentionsSubject(Number(phoneDigits(text)), [], subject.phones)).toBe(true);
+  expect.soft(redactString(`Call ${text}.`, subject)).toBe(matches ? 'Call [redacted].' : `Call ${text}.`);
+  expect.soft(valueMentionsSubject(text, [], subject.phones)).toBe(matches);
+  expect.soft(valueMentionsSubject({ nested: [{ [text]: 'unrelated' }] }, [], subject.phones)).toBe(matches);
+  expect.soft(phoneValueMatches(text, [phone])).toBe(matches);
+  expect.soft(phoneValueMatches(text, new Set([phone]))).toBe(matches);
+  expect.soft(valueMentionsSubject(Number(phoneDigits(text)), [], subject.phones)).toBe(matches);
 });
 it.each(['5551234567', '15551234567'])('preserves non-NANP prefixes and longer tokens for %s', phone => {
   const subject = { ...bag, phones: new Set([phone]) };
@@ -484,4 +484,25 @@ it.each(['5551234567', '15551234567'])('preserves non-NANP prefixes and longer t
     expect.soft(valueMentionsSubject(text, [], subject.phones), text).toBe(false);
     if (!/[vx]/.test(text)) expect.soft(phoneValueMatches(text, [phone]), text).toBe(false);
   }
+});
+
+// Round 16: only an explicitly supplied +1 authorizes national-form expansion.
+it.each([
+  ['13812345678', '3812345678', false],
+  ['15551234567', '555-123-4567', false],
+  ['1-555-123-4567', '555-123-4567', false],
+  ['0015551234567', '555-123-4567', false],
+  ['%2B0015551234567', '555-123-4567', false],
+  ['+15551234567', '555-123-4567', true],
+  ['%2B15551234567', '555-123-4567', true],
+  ['5551234567', '1-555-123-4567', true],
+  ['15551234567', '+1 555 123 4567', true],
+])('preserves supplied country-code intent: %s => %s (%s)', (phone, text, matches) => {
+  const subject = { ...bag, phones: new Set([phone]) };
+  expect(redactString(text, subject)).toBe(matches ? '[redacted]' : text);
+  expect(valueMentionsSubject(text, [], subject.phones)).toBe(matches);
+  expect(valueMentionsSubject({ [text]: text }, [], subject.phones)).toBe(matches);
+  expect(valueMentionsSubject(Number(phoneDigits(text)), [], subject.phones)).toBe(matches);
+  expect(phoneValueMatches(text, [phone])).toBe(matches);
+  expect(phoneValueMatches(text, subject.phones)).toBe(matches);
 });
