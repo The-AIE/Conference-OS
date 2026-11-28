@@ -180,7 +180,12 @@ export async function upsertPushSubscription(
     where: { endpoint },
     select: { email: true, clerkUserId: true },
   });
-  if (existing) return { ok: false, reason: 'not_owner' };
+  if (existing) {
+    const racedUpdate = await updateOwned();
+    return racedUpdate.count > 0
+      ? { ok: true }
+      : { ok: false, reason: 'not_owner' };
+  }
 
   try {
     await db.pushSubscription.create({
@@ -197,16 +202,6 @@ export async function upsertPushSubscription(
       ? { ok: true }
       : { ok: false, reason: 'not_owner' };
   }
-}
-
-export async function deletePushSubscriptionByEndpoint(
-  endpoint: string,
-  db: PushSubscriptionDb
-): Promise<number> {
-  const result = await db.pushSubscription.deleteMany({
-    where: { endpoint: endpoint.trim() },
-  });
-  return result.count;
 }
 
 /**

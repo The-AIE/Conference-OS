@@ -5,7 +5,6 @@
 
 import { beforeEach, describe, expect, it, vi } from 'vitest';
 import {
-  deletePushSubscriptionByEndpoint,
   sendPushToEmail,
   upsertPushSubscription,
   validatePushSubscriptionInput,
@@ -261,23 +260,6 @@ describe('push-subscriptions (#74)', () => {
       email: 'victim@example.com',
       clerkUserId: 'user_victim',
     });
-  });
-
-  it('deletes by endpoint', async () => {
-    const { db } = makeDb();
-    await upsertPushSubscription(
-      {
-        endpoint: 'https://push.example/b',
-        keys: { p256dh: 'p', auth: 'a' },
-        email: 'a@b.com',
-      },
-      db
-    );
-    const count = await deletePushSubscriptionByEndpoint(
-      'https://push.example/b',
-      db
-    );
-    expect(count).toBe(1);
   });
 });
 
