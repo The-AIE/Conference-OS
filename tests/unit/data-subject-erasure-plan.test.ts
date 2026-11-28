@@ -4,7 +4,7 @@
  */
 
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
-import { Prisma } from "@prisma/client";
+import { skip } from "@prisma/client/runtime/client";
 import { anonymizeEmail, legacyAnonymizeEmail, volunteerErasedAlias } from "@/lib/data-subject-rights/alias";
 import { subjectCoverageContext } from "@/lib/data-subject-rights/coverage";
 import { COVERAGE_MODELS } from "@/lib/data-subject-rights/coverage-models";
@@ -298,10 +298,10 @@ describe("fail closed", () => {
     }
   });
   it("rejects Prisma omission sentinels, malformed scalars, nested undefined and non-JSON objects", () => {
-    for (const inviteEmail of [Prisma.skip, 12, {}, []]) {
+    for (const inviteEmail of [skip, 12, {}, []]) {
       expect(() => plan(primary("GroupSeat"), { id: "row-1", inviteEmail })).toThrow();
     }
-    for (const metadata of [{ hidden: undefined }, [Prisma.skip], { hidden: NaN }, new Date(), new Map()]) {
+    for (const metadata of [{ hidden: undefined }, [skip], { hidden: NaN }, new Date(), new Map()]) {
       expect(() => plan(coverage("KarmaLedgerEntry"), { id: "row-1", clerkUserId: token, metadata })).toThrow();
     }
     expect(() => plan(primary("GroupSeat"), { id: "", inviteEmail: email })).toThrow();
