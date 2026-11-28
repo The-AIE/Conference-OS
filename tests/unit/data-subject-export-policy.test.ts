@@ -6,7 +6,7 @@ import { readFileSync } from "node:fs";
 import { describe, expect, it } from "vitest";
 import { readSchemaModels } from "./data-subject-pii-inventory.test";
 import { EXPORT_POLICIES, validateExportPolicy } from "@/lib/data-subject-rights/export-fields";
-import { PRIMARY_EXPORT_POLICIES } from "@/lib/data-subject-rights/primary-export";
+import { PRIMARY_EXPORT_POLICIES, type ExportPolicy } from "@/lib/data-subject-rights/export-fields";
 import { COVERAGE_MODELS } from "@/lib/data-subject-rights/coverage-models";
 import { ERASE_DELEGATES, ERASE_MODELS } from "@/lib/data-subject-rights/inventory";
 
@@ -22,6 +22,58 @@ const schemaType: Record<string, string[]> = {
 };
 
 describe("export policy schema and drift guards", () => {
+  it("requires explicit authorship and a reason on every text, string-list and JSON field", () => {
+    for (const policy of EXPORT_POLICIES) for (const [name, treatment] of Object.entries(policy.fields)) {
+      const type = typeof treatment === "string" ? treatment : "kind" in treatment ? treatment.kind : "enum";
+      if (!["text", "strings", "json", "answer"].includes(type.replace(/\?$/, ""))) continue;
+      expect(treatment, `${policy.model}.${name}`).toEqual(expect.objectContaining({
+        authored: expect.stringMatching(/^(subject|other)$/), reason: expect.stringMatching(/\S/),
+      }));
+      if (typeof treatment !== "object" || !("authored" in treatment)) throw new Error("Missing authorship");
+      if (policy.shared) expect(treatment.authored).toBe("other");
+      const { authored: _authored, ...missing } = treatment;
+      expect(() => validateExportPolicy({ ...policy, fields: { ...policy.fields, [name]: missing } } as ExportPolicy)).toThrow();
+      expect(() => validateExportPolicy({ ...policy, fields: { ...policy.fields, [name]: { ...treatment, authored: treatment.authored === "subject" ? "other" : "subject" } } })).toThrow();
+    }
+  });
+  it("pins the full reviewed subject-authored field list", () => {
+    const fields = EXPORT_POLICIES.flatMap(policy => Object.entries(policy.fields).flatMap(([name, treatment]) =>
+      typeof treatment === "object" && "authored" in treatment && treatment.authored === "subject" ? [`${policy.model}.${name}`] : []));
+    expect(fields.sort()).toEqual([
+      "CeParticipantProfile.jurisdiction", "CeParticipantProfile.licenseIdsJson", "CeParticipantProfile.profession",
+      "CeParticipantProfile.requestedBodies", "CfpSubmission.avNeeds", "CfpSubmission.bio",
+      "CfpSubmission.firstName", "CfpSubmission.jobTitle", "CfpSubmission.lastName",
+      "CfpSubmission.linkedinUrl", "CfpSubmission.organization", "CfpSubmission.photoUrl",
+      "CfpSubmission.shirtSize", "CfpSubmission.slidesUrl", "CfpSubmission.speakerNotes",
+      "CfpSubmission.talkAbstract", "CfpSubmission.talkTitle", "CfpSubmission.trackPreference",
+      "CfpSubmission.travelDetails", "CfpSubmission.videoUrl", "CfpSubmission.websiteUrl",
+      "CfpSubmission.xHandle", "CfpSubmission.youtubeUrl", "DirectoryProfile.bio",
+      "DirectoryProfile.fieldVisibility", "DirectoryProfile.githubUrl", "DirectoryProfile.interests",
+      "DirectoryProfile.linkedinUrl", "DirectoryProfile.photoUrl", "DirectoryProfile.websiteUrl",
+      "DirectoryProfile.xHandle", "EventReview.attendeeName", "EventReview.comment",
+      "GroupOrder.purchaserFirstName", "GroupOrder.purchaserLastName", "MediaRegistration.coverageIntent",
+      "MediaRegistration.datesAttending", "MediaRegistration.firstName", "MediaRegistration.lastName",
+      "MediaRegistration.outlet", "MediaRegistration.portfolioUrl", "MediaRegistration.roleTitle",
+      "Registration.firstName", "Registration.jobTitle", "Registration.lastName",
+      "Registration.organization", "RegistrationAnswer.value", "ScholarshipApplication.careerSituation",
+      "ScholarshipApplication.categoryDetail", "ScholarshipApplication.employmentStatus", "ScholarshipApplication.firstName",
+      "ScholarshipApplication.homeState", "ScholarshipApplication.lastName", "ScholarshipApplication.linkedinUrl",
+      "ScholarshipApplication.organization", "ScholarshipApplication.referredBy", "ScholarshipApplication.selfIdDisability",
+      "ScholarshipApplication.selfIdGender", "ScholarshipApplication.selfIdRaceEthnicity", "ScholarshipApplication.whyAttending",
+      "ScholarshipApplication.xHandle", "SessionReview.attendeeName", "SessionReview.comment",
+      "SessionSignup.name", "TicketOrder.billingAddress", "TicketOrder.billingCompany",
+      "TicketOrder.billingContactName", "TicketOrder.purchaserFirstName", "TicketOrder.purchaserLastName",
+      "TicketOrder.taxId", "UserProfile.avatarUrl", "UserProfile.bio",
+      "UserProfile.city", "UserProfile.githubUrl", "UserProfile.jobTitle",
+      "UserProfile.linkedinUrl", "UserProfile.state", "UserProfile.websiteUrl",
+      "UserProfile.workplace", "UserProfile.xHandle", "UserProfile.youtubeUrl",
+      "VirtualRegistration.firstName", "VirtualRegistration.lastName", "VirtualRegistration.organization",
+      "VolunteerProfile.availability", "VolunteerProfile.interests", "VolunteerProfile.name",
+      "VolunteerProfile.otherHelp", "VolunteerProfile.skills", "VolunteerSignup.name",
+      "VolunteerSignup.notes",
+    ]);
+  });
+
   it.each(EXPORT_POLICIES)("validates every $model field type and nullable/enum contract against the schema", policy => {
     validateExportPolicy(policy);
     const fields = models.get(policy.model);
@@ -29,12 +81,13 @@ describe("export policy schema and drift guards", () => {
     for (const [name, treatment] of Object.entries(policy.fields)) {
       const field = fields!.find(item => item.name === name);
       expect(field, `${policy.model}.${name}`).toBeDefined();
-      const nullable = typeof treatment === "string" ? treatment.endsWith("?") : Boolean(treatment.nullable);
+      const type = typeof treatment === "string" ? treatment : "kind" in treatment ? treatment.kind : "enum";
+      const nullable = type.endsWith("?") || (typeof treatment === "object" && "values" in treatment && Boolean(treatment.nullable));
       expect(nullable, `${policy.model}.${name}`).toBe(field!.optional);
-      if (typeof treatment === "object") {
+      if (typeof treatment === "object" && "values" in treatment) {
         expect([...treatment.values].sort()).toEqual(enums.get(field!.type.replace(/\?$/, ""))?.slice().sort());
       } else {
-        const kind = treatment.replace(/\?$/, "");
+        const kind = type.replace(/\?$/, "");
         expect(schemaType[kind], kind).toContain(field!.type.replace(/\?$/, ""));
       }
       expect(name).not.toMatch(/token|secret|hash|password|challenge|clerk|endpoint|p256dh|^auth$|(?:registration|contact|profile|event|actor|entity)Id/i);

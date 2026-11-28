@@ -214,7 +214,7 @@ describe('data-subject-rights public exports', () => {
 const SPLIT_DIR = path.resolve('src/lib/data-subject-rights');
 const SPLIT_MODULES = [
   'alias.ts', 'coverage-models.ts', 'coverage.ts', 'email-lookup.ts', 'erase.ts', 'export-fields.ts', 'export-projection.ts', 'export.ts', 'index.ts', 'inventory.ts',
-  'phone-lookup.ts', 'primary-export.ts', 'redact.ts', 'requests.ts', 'subject.ts', 'volunteers.ts',
+  'phone-lookup.ts', 'redact.ts', 'requests.ts', 'subject.ts', 'volunteers.ts',
 ] as const;
 const MODULE_LINE_CAP = 500;
 
@@ -230,9 +230,8 @@ const ALLOWED_SIBLINGS: Record<(typeof SPLIT_MODULES)[number], ReadonlySet<strin
   'requests.ts': new Set(['alias.ts', 'subject.ts']),
   'subject.ts': new Set(),
   'volunteers.ts': new Set(['subject.ts']),
-  'export-fields.ts': new Set(['coverage-models.ts', 'primary-export.ts']),
-  'export-projection.ts': new Set(['alias.ts', 'redact.ts', 'phone-lookup.ts', 'export-fields.ts', 'primary-export.ts']),
-  'primary-export.ts': new Set(),
+  'export-fields.ts': new Set(['coverage-models.ts']),
+  'export-projection.ts': new Set(['alias.ts', 'redact.ts', 'phone-lookup.ts', 'export-fields.ts']),
   'export.ts': new Set(['subject.ts', 'volunteers.ts']),
   'erase.ts': new Set(['subject.ts', 'volunteers.ts']),
   'index.ts': new Set(['subject.ts', 'volunteers.ts', 'export.ts', 'erase.ts']),
