@@ -6,7 +6,7 @@ import { Prisma } from '@prisma/client';
 
 /** Normalized digits shared by lookup and token redaction, before NANP expansion. */
 export function phoneDigits(value: string): string {
-  return value.replace(/^\s*%2b/i, '').replace(/[^0-9]/g, '').replace(/^(?:00)+/, '');
+  return value.replace(/^[ \t\n\r\f\v]*%2b/i, '').replace(/[^0-9]/g, '').replace(/^(?:00)+/, '');
 }
 
 /** Subject-side variants: only an explicit +1 authorizes dropping the country code. */
@@ -60,11 +60,11 @@ export async function findIdsByPhone(
   const columnName = Prisma.raw(`"${column}"`);
   const stored = Prisma.raw(`regexp_replace("${column}", '[^0-9]', '', 'g')`);
   const rows = await raw.call(db, Prisma.sql`SELECT "id" FROM ${Prisma.raw(`"${table}"`)} WHERE ${stored} = ANY(${values}::text[])
-    AND ${columnName} !~ '^[[:space:]]*%2[bB]'
+    AND ${columnName} !~ '^[ \t\n\r\f\v]*%2[bB]'
     OR (${stored} >= '0000' AND ${stored} < '0001' AND regexp_replace(${stored}, '^(00)+', '') = ANY(${digits}::text[]))
     OR ((${stored} = ANY(${encodedValues}::text[])
       OR (${stored} >= '20000' AND ${stored} < '20001' AND regexp_replace(${stored}, '^2(00)+', '') = ANY(${digits}::text[])))
-      AND ${columnName} ~ '^[[:space:]]*%2[bB]')`);
+      AND ${columnName} ~ '^[ \t\n\r\f\v]*%2[bB]')`);
   if (!Array.isArray(rows) || rows.some((row) => typeof row?.id !== 'string' || !row.id)) {
     throw new Error(`${table} phone lookup returned invalid ids`);
   }

@@ -16,7 +16,7 @@ import pg from 'pg';
 import { harvestSubjectCoverage, subjectCoverageContext } from '../../src/lib/data-subject-rights/coverage';
 import { COVERAGE_MODELS } from '../../src/lib/data-subject-rights/coverage-models';
 import { EMAIL_COLUMNS, findReceiptIds } from '../../src/lib/data-subject-rights/email-lookup';
-import { findIdsByPhone, PHONE_COLUMNS } from '../../src/lib/data-subject-rights/phone-lookup';
+import { findIdsByPhone, phoneValueMatches, PHONE_COLUMNS } from '../../src/lib/data-subject-rights/phone-lookup';
 import { verifyDsarIndexes } from '../../scripts/dsar-index-validity.mjs';
 import { proofTarget, runProof } from './data-subject-proof-helpers';
 const url = process.env.DATABASE_URL ?? '';
@@ -108,6 +108,24 @@ async function main() {
     { models: COVERAGE_MODELS.filter(s => s.model === 'CommPreference') });
   assert.deepEqual(direction.idsByDelegate.commPreference, ['fix4-phone-direction-13812345678']);
   assert.deepEqual(await findIdsByPhone(db, 'CommPreference', 'phone', ['215551234567']), [`fix4-phone-nanp-${nanpForms.length + 2}`]);
+  // Explicit ASCII whitespace must have the same meaning in JS and PostgreSQL,
+  // including when the database uses a non-C locale. NBSP/BOM retain the 2.
+  const whitespacePhones = [' ', '\t', '\n', '\r', '\f', '\v', '\u00a0', '\ufeff'].flatMap((prefix) =>
+    ['%2B', '%2b'].map((plus) => `${prefix}${plus}442033334444`));
+  for (const [index, phone] of whitespacePhones.entries()) {
+    await db.commPreference.create({ data: { id: `fix4-phone-whitespace-${index}`, email: `whitespace-${index}@example.invalid`, phone, channel: 'sms', category: 'transactional' } });
+  }
+  for (const phone of ['+442033334444', '2442033334444', ...whitespacePhones]) {
+    const asciiSubject = phone === '+442033334444' || whitespacePhones.slice(0, 12).includes(phone);
+    const expected = whitespacePhones.flatMap((_, index) =>
+      (index < 12) === asciiSubject ? [`fix4-phone-whitespace-${index}`] : []).sort();
+    assert.deepEqual((await findIdsByPhone(db, 'CommPreference', 'phone', [phone]))?.sort(), expected, JSON.stringify(phone));
+    assert.deepEqual(whitespacePhones.flatMap((stored, index) =>
+      phoneValueMatches(stored, [phone]) ? [`fix4-phone-whitespace-${index}`] : []).sort(), expected, JSON.stringify(phone));
+    const found = await harvestSubjectCoverage(db, subjectCoverageContext({ subjectEmail: email, phones: [phone] }),
+      { models: COVERAGE_MODELS.filter(s => s.model === 'CommPreference') });
+    assert.deepEqual(found.idsByDelegate.commPreference.sort(), expected, JSON.stringify(phone));
+  }
   const cases = [email, `Contact ${email}.`, `\n${email}`, `\t${email}`, `\u0001${email}`, `\n\t${email}`, `请联系${email}获取`, `連絡先${email}です`, { [email]: 'identity in key' }];
   for (let i = 0; i < cases.length; i++) {
     await db.auditLog.create({ data: { id: `fix4-audit-${i}`, actorType: 'SYSTEM', actorId: 'staff', action: 'data_subject.export', entityType: 'DataSubjectRequest', entityId: 'synthetic', diff: { nested: [cases[i]!] } } });
@@ -170,7 +188,7 @@ async function main() {
   await db.domainEvent.create({ data: { id: 'fix4-unicode', actorType: 'SYSTEM', actorId: 'staff', name: 'data_subject.export', payload: { note: `请联系${unicodeEmail}。` } } });
   const unicodeHarvest = await harvestSubjectCoverage(db, subjectCoverageContext({ subjectEmail: unicodeEmail }), { models });
   assert.deepEqual(unicodeHarvest.idsByDelegate.domainEvent, ['fix4-unicode']);
-  console.log(`PASS head=${execFileSync('git', ['rev-parse', 'HEAD'], { encoding: 'utf8' }).trim()}: directional NANP national/explicit-+1/encoded-plus and repeated-00 discovery, bare 11-digit isolation; 29 index plans (receipt generic plans use partial GIN); receipt and ordinary 10KB token writes; 65-byte local-part erasure/export receipt writes and ASCII-I lookup; 254-byte mailboxes with all JSON control escapes and literal escape prefixes; all selector indexes survive replay; nested/key/control-character and Unicode receipts; neighbor and token-collision exclusion; stored rows unchanged.`);
+  console.log(`PASS head=${execFileSync('git', ['rev-parse', 'HEAD'], { encoding: 'utf8' }).trim()}: directional NANP national/explicit-+1/encoded-plus and repeated-00 discovery, bare 11-digit isolation; ASCII whitespace and NBSP/U+FEFF encoded-plus JS/SQL parity; 29 index plans (receipt generic plans use partial GIN); receipt and ordinary 10KB token writes; 65-byte local-part erasure/export receipt writes and ASCII-I lookup; 254-byte mailboxes with all JSON control escapes and literal escape prefixes; all selector indexes survive replay; nested/key/control-character and Unicode receipts; neighbor and token-collision exclusion; stored rows unchanged.`);
 }
 runProof(main, [
   () => db.commPreference.deleteMany({ where: { id: { startsWith: 'fix4-phone-' } } }),

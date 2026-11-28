@@ -340,7 +340,6 @@ function subjectModels(models: readonly CoverageModel[]): CoverageModel[] {
 async function seedContact(
   db: object, ready: ReturnType<typeof preflight>, bag: Bag, seen: Map<string, Set<string>>,
 ): Promise<void> {
-  if (bag.contact.size > 0) return;
   const found = ready.find((item) => item.spec.delegate === 'crmContact');
   if (!found) return;
   const rows = await load(db, found.del, found.spec, bag);

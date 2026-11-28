@@ -44,6 +44,17 @@ describe('unwired data-subject foundations', () => {
     expect(subjectPhoneDigits('-----')).toBeNull();
   });
 
+  it.each([' ', '\t', '\n', '\r', '\f', '\v'])('recognizes ASCII whitespace %j before encoded plus', (prefix) => {
+    expect(phoneDigits(`${prefix}%2B442033334444`)).toBe('442033334444');
+    expect(phoneValueMatches(`${prefix}%2b442033334444`, ['+442033334444'])).toBe(true);
+  });
+
+  it.each(['\u00a0', '\ufeff'])('preserves the encoded digit after non-ASCII whitespace %j', (prefix) => {
+    expect(phoneDigits(`${prefix}%2B442033334444`)).toBe('2442033334444');
+    expect(phoneValueMatches(`${prefix}%2b442033334444`, ['+442033334444'])).toBe(false);
+    expect(phoneValueMatches(`${prefix}%2b442033334444`, ['2442033334444'])).toBe(true);
+  });
+
   it.each(['', 'short', ' '.repeat(40), 'ab'.repeat(16), 'a'.repeat(63), 'é'.repeat(15)])('fails closed for an unusable key %j', (key) => {
     vi.stubEnv('DATA_SUBJECT_ERASURE_KEY', key);
     expect(erasureKeyBytes).toThrow(/DATA_SUBJECT_ERASURE_KEY/);
