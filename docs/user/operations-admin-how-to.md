@@ -276,7 +276,7 @@ coverage, email, phone, and receipt indexes. Reconcile Prisma separately:
 | --- | --- |
 | Failed | Repair the cause and index as above, then mark only that failed migration rolled back with `npx prisma migrate resolve --rolled-back <migration-directory>` and run `npx prisma migrate deploy`. The committed `IF NOT EXISTS` statement can safely skip the repaired, valid index. |
 | Successfully recorded as applied | Execute the missing index's exact committed creation statement manually (or drop and recreate an invalid index). `migrate deploy` will not replay an applied migration. Do not mark it rolled back or edit its migration record. |
-| Not yet recorded | Run `npx prisma migrate deploy` to apply it; if the runner's presence check blocks deployment, restore the missing index using its exact committed creation statement first, then retry. |
+| Not yet recorded | Run `npx prisma migrate deploy` to apply it. The runner checks index presence after migrations have been applied; a missing index fails the run at that point, rather than blocking migration deployment. Restore the missing index using its exact committed creation statement, then retry the runner. |
 
 Retry the normal migration runner so its DSAR presence and validity check passes
 for every expected index. An empty Prisma schema diff alone does not prove

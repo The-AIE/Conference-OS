@@ -15,12 +15,26 @@ import {
   KNOWN_LIMITS,
   LEDGER_MODELS,
   PII_EXEMPTIONS,
+  PII_FIELD_CLASSIFICATIONS,
   PRIMARY_WRITE_FIELDS,
   PERSON_REFERENCE_EXEMPTIONS,
 } from '../../src/lib/data-subject-rights/inventory';
 
-const PII_NAME =
-  /(?:emails?|emailNorm|emailNormalized|emailList|emailAddress(?:es)?|phones?|phoneNumbers?|names?|clerk.*ids?|userIds?)$|^(?:bio|xHandle)$|^(?:photo|avatar|linkedin|twitter)/i;
+// Token boundaries, rather than suffix variants, keep new normalized/list/
+// archive forms visible. Singularize token plurals without constraining what
+// may precede or follow a personal-data token.
+function piiNameTokens(name: string): string[] {
+  return name.replace(/([A-Z]+)([A-Z][a-z])/g, '$1 $2')
+    .replace(/([a-z0-9])([A-Z])/g, '$1 $2')
+    .toLowerCase().split(/[^a-z0-9]+/).map(token => token.endsWith('s') ? token.slice(0, -1) : token);
+}
+function isPiiFieldName(name: string): boolean {
+  const tokens = piiNameTokens(name);
+  return tokens.some(token => ['email', 'phone', 'mobile', 'msisdn', 'name', 'clerk', 'handle', 'twitter', 'linkedin', 'instagram', 'bio', 'photo', 'avatar'].includes(token)) ||
+    (tokens.includes('user') && tokens.some(token => ['id', 'identifier'].includes(token))) ||
+    tokens.some((token, index) => token === 'linked' && tokens[index + 1] === 'in');
+}
+
 
 const PERSON_REFERENCE_NAME = /(?:clerk.*ids?|userIds?|registrationIds?|By(?:Id)?)$/i;
 export type SchemaField = { name: string; type: string; optional: boolean; pii: boolean; personReference: boolean };
@@ -72,7 +86,7 @@ export function readSchemaModels(schemaText: string): Map<string, SchemaField[]>
     if (field?.[1] && field[2] && !trimmed.startsWith('@@')) {
       const type = field[2];
       const optional = type.endsWith('?');
-      const named = PII_NAME.test(field[1]) && /^String(?:\?|\[\])?$/.test(type);
+      const named = isPiiFieldName(field[1]) && /^String(?:\?|\[\])?$/.test(type);
       const marked = docs.some((doc) => /(^|\s)@pii\b/.test(doc));
       const comment = [...docs, unquoted.match(/\/\/.*$/)?.[0] ?? ''].join(' ');
       const personReference = /^String(?:\?|\[\])?$/.test(type) &&
@@ -128,7 +142,7 @@ function classify(schemaText: string, live = false): void {
     }
   }
   for (const [model, fields] of models) {
-    const hits = fields.filter((field) => field.pii).map((field) => field.name);
+    const hits = fields.filter((field) => field.pii && !PII_FIELD_CLASSIFICATIONS[`${model}.${field.name}`]?.startsWith('CONFIG:')).map((field) => field.name);
     if (hits.length === 0) continue;
     const places = [covered.has(model), erased.has(model), ledger.has(model), exempt.has(model)];
     const count = places.filter(Boolean).length;
@@ -166,6 +180,16 @@ function classify(schemaText: string, live = false): void {
     }
     if (reason.length < 40 || /\b(todo|later|tbd|fixme)\b/i.test(reason)) {
       throw new Error(`${key} needs a real classification reason`);
+    }
+  }
+  for (const [key, reason] of Object.entries(PII_FIELD_CLASSIFICATIONS)) {
+    const [model, column] = key.split('.');
+    if (!models.get(model!)?.some(field => field.name === column && isPiiFieldName(column!))) throw new Error(`${key} is not a token-detected schema field`);
+    if (!/^(OWNED|LINKED|CONFIG)(:|\/)/.test(reason) || reason.length < 40 || /\b(todo|later|tbd|fixme)\b/i.test(reason)) throw new Error(`${key} needs an explicit ownership classification reason`);
+    if (reason.startsWith('OWNED:')) {
+      const spec = COVERAGE_MODELS.find(spec => spec.model === model);
+      const primary = (PRIMARY_WRITE_FIELDS as Record<string, readonly string[]>)[model!] ?? [];
+      if (!primary.includes(column!) && (!spec?.ownedColumns?.includes(column!) || !(column! in spec.redact) || !spec.exportFields.includes(column!))) throw new Error(`${key} is not covered by its owned field policy`);
     }
   }
   for (const spec of COVERAGE_MODELS) {
@@ -521,13 +545,76 @@ it('keeps primary field lists aligned with existing layer-1 payload helpers', as
 // Until layer 3 extracts the remaining payload builders, inspect the AST of the
 // inline write contract. Exact key equality rejects missing and extra fields.
 // Replace this backstop with runtime payload-key checks when those builders land.
-function assertPrimaryWritePayloads(text: string) {
-  const source = ts.createSourceFile('erase.ts', text, ts.ScriptTarget.Latest, true);
+function assertPrimaryWritePayloads(text: string, overrides: Readonly<Record<string, string>> = {}) {
+  // Resolve symbols against the actual modules without loading the application's
+  // entire type graph for each mutation. These three files contain all approved
+  // callees; imports outside this closed set cannot acquire trusted identity.
+  const directory = path.resolve('src/lib/data-subject-rights');
+  const sources = new Map(['erase', 'subject', 'volunteers'].map(name => {
+    const filename = path.join(directory, `${name}.ts`);
+    return [filename, ts.createSourceFile(filename,
+      name === 'erase' ? text : overrides[name] ?? readFileSync(filename, 'utf8'), ts.ScriptTarget.Latest, true)];
+  }));
+  const host = ts.createCompilerHost({});
+  host.getSourceFile = filename => sources.get(filename);
+  host.resolveModuleNames = (names, containing) => names.map(name => {
+    const filename = path.resolve(path.dirname(containing), `${name}.ts`);
+    return sources.has(filename) ? { resolvedFileName: filename } : undefined;
+  });
+  const program = ts.createProgram([...sources.keys()], { noLib: true, noResolve: false }, host);
+  const checker = program.getTypeChecker();
+  const source = sources.get(path.join(directory, 'erase.ts'))!;
+  const symbolOf = (node: ts.Node): ts.Symbol | undefined => {
+    const symbol = checker.getSymbolAtLocation(node);
+    return symbol && symbol.flags & ts.SymbolFlags.Alias ? checker.getAliasedSymbol(symbol) : symbol;
+  };
+  const trusted = (module: string, name: string): ts.FunctionDeclaration => {
+    const declaration = sources.get(path.join(directory, `${module}.ts`))!.statements.find(
+      (node): node is ts.FunctionDeclaration => ts.isFunctionDeclaration(node) && node.name?.text === name,
+    );
+    if (!declaration?.name || !declaration.body) throw new Error(`missing trusted helper ${module}.${name}`);
+    return declaration;
+  };
+  const helpers = new Map([
+    ['findSubjectRegistrations', trusted('subject', 'findSubjectRegistrations')],
+    ['findSubjectVolunteerProfiles', trusted('volunteers', 'findSubjectVolunteerProfiles')],
+    ['findSubjectVolunteerEvidence', trusted('volunteers', 'findSubjectVolunteerEvidence')],
+    ...['registrationErasureUpdate', 'volunteerProfileErasureUpdate', 'writeErasureGroups', 'groupByErasurePayload']
+      .map(name => [name, trusted('subject', name)] as const),
+  ]);
+  const isHelper = (node: ts.Node, name: string) => symbolOf(node) === symbolOf(helpers.get(name)!.name!);
+  const readHelpers = [...helpers.entries()].filter(([name]) => name.startsWith('findSubject'));
+  const readMethods = new Set(['findUnique', 'findUniqueOrThrow', 'findFirst', 'findFirstOrThrow', 'findMany', 'count', 'aggregate', 'groupBy']);
   const delegates = new Map(ERASE_MODELS.map((model, i) => [ERASE_DELEGATES[i], model]));
+  const schemaDelegates = new Set([...readSchemaModels(schemaFile()).keys()].map(name => name[0]!.toLowerCase() + name.slice(1)));
   const found = new Map<string, string[]>();
   const unwrap = (node: ts.Node): ts.Node =>
     ts.isParenthesizedExpression(node) || ts.isAsExpression(node) || ts.isTypeAssertionExpression(node) || ts.isNonNullExpression(node) || ts.isSatisfiesExpression(node) ? unwrap(node.expression) : node;
   const groupedWriters = new Set<ts.CallExpression>();
+  const approvedReferences = new Set<ts.Identifier>();
+  const bindings = new Set<ts.Identifier>();
+  const clientSymbols = new Set<ts.Symbol>();
+  const readOnlySymbols = new Set<ts.Symbol>();
+  const bind = (parameter: ts.ParameterDeclaration, readOnly: boolean) => {
+    if (!ts.isIdentifier(parameter.name)) throw new Error('transaction client parameter must be a direct binding');
+    const symbol = symbolOf(parameter.name);
+    if (!symbol) throw new Error('transaction client has no symbol');
+    bindings.add(parameter.name);
+    clientSymbols.add(symbol);
+    if (readOnly) readOnlySymbols.add(symbol);
+  };
+  const bindTransaction = (node: ts.Node): void => {
+    if (ts.isCallExpression(node) && ts.isPropertyAccessExpression(node.expression) && node.expression.name.text === '$transaction') {
+      const callback = node.arguments[0];
+      if (!callback || !ts.isArrowFunction(callback) || callback.parameters.length !== 1) throw new Error('unrecognized transaction callback');
+      bind(callback.parameters[0]!, false);
+    }
+    ts.forEachChild(node, bindTransaction);
+  };
+  bindTransaction(source);
+  for (const [, helper] of readHelpers) bind(helper.parameters[0]!, true);
+  const isClient = (node: ts.Node): node is ts.Identifier => ts.isIdentifier(node) &&
+    (node.text === 'tx' || clientSymbols.has(symbolOf(node)!));
   const delegateOf = (call: ts.CallExpression): string | undefined => {
     const members: (string | undefined)[] = [];
     let receiver = unwrap(call.expression);
@@ -535,14 +622,41 @@ function assertPrimaryWritePayloads(text: string) {
       members.unshift(ts.isPropertyAccessExpression(receiver) ? receiver.name.text : undefined);
       receiver = unwrap(receiver.expression);
     }
-    if (!ts.isIdentifier(receiver) || receiver.text !== 'tx' || members.length < 2) return;
+    if (!isClient(receiver)) return;
     const [delegate, method] = members;
-    if (!delegate) throw new Error('computed transaction delegate cannot prove the write contract');
-    if (!delegates.has(delegate as (typeof ERASE_DELEGATES)[number])) return;
-    if (!method) throw new Error('computed primary write method cannot prove the write contract');
-    if (members.length !== 2) throw new Error('indirect primary call cannot prove the write contract');
-    if (['update', 'updateMany'].includes(method)) return delegate;
-    if (!['findUnique', 'findUniqueOrThrow', 'findFirst', 'findFirstOrThrow', 'findMany', 'count', 'aggregate', 'groupBy'].includes(method)) throw new Error('unsupported primary method cannot prove the write contract');
+    if (!delegate || !method) throw new Error('computed or raw transaction call cannot prove the write contract');
+    if (members.length !== 2 || call.questionDotToken) throw new Error('indirect primary call cannot prove the write contract');
+    if (!schemaDelegates.has(delegate)) throw new Error('unknown transaction delegate');
+    approvedReferences.add(receiver);
+    if (readMethods.has(method)) return;
+    if (readOnlySymbols.has(symbolOf(receiver)!)) throw new Error('read-only helper contains a transaction mutation');
+    if (delegates.has(delegate as (typeof ERASE_DELEGATES)[number]) && ['update', 'updateMany'].includes(method)) return delegate;
+    // Ledger writes are not primary erasure payloads, but must also have an
+    // explicit contract rather than silently falling outside the guard.
+    const ledgerKeys = delegate === 'dataSubjectRequest' && method === 'update'
+      ? ['activeErasureKey', 'status', 'completedAt', 'notes']
+      : delegate === 'auditLog' && method === 'create'
+        ? ['actorType', 'actorId', 'action', 'entityType', 'entityId', 'diff'] : undefined;
+    if (!ledgerKeys) throw new Error('unsupported primary method or transaction delegate cannot prove the write contract');
+    const payload = writeData(call, delegate);
+    if (!ts.isObjectLiteralExpression(payload)) throw new Error('ledger payload must be inline');
+    const keys = payload.properties.map(prop => {
+      if ((!ts.isPropertyAssignment(prop) && !ts.isShorthandPropertyAssignment(prop)) || !ts.isIdentifier(prop.name)) throw new Error('unsupported ledger payload property');
+      return prop.name.text;
+    });
+    expect(keys.sort(), delegate).toEqual(ledgerKeys.sort());
+  };
+  const writeData = (call: ts.CallExpression, delegate: string): ts.Expression => {
+    const args = call.arguments[0];
+    if (call.arguments.length !== 1 || !args || !ts.isObjectLiteralExpression(args)) throw new Error(`${delegate} write requires one inline argument object`);
+    const properties = new Map<string, ts.Expression>();
+    for (const prop of args.properties) {
+      if (!ts.isPropertyAssignment(prop) || !ts.isIdentifier(prop.name) || properties.has(prop.name.text)) throw new Error(`${delegate} has an unsupported or duplicate write argument property`);
+      properties.set(prop.name.text, prop.initializer);
+    }
+    const data = properties.get('data');
+    if (!data) throw new Error(`${delegate} write has no data`);
+    return data;
   };
   const record = (delegate: string | undefined, payload: ts.Node | undefined) => {
     const model = delegates.get(delegate as (typeof ERASE_DELEGATES)[number]);
@@ -550,7 +664,7 @@ function assertPrimaryWritePayloads(text: string) {
     const value = unwrap(payload);
     if (ts.isCallExpression(value) && ['Registration', 'VolunteerProfile'].includes(model)) {
       const expected = model === 'Registration' ? 'registrationErasureUpdate' : 'volunteerProfileErasureUpdate';
-      if (!ts.isIdentifier(value.expression) || value.expression.text !== expected) throw new Error(`${model} must call ${expected}`);
+      if (!isHelper(value.expression, expected)) throw new Error(`${model} must call ${expected}`);
       if (value.arguments.length !== (model === 'Registration' ? 1 : 2) || value.arguments.some(ts.isSpreadElement)) throw new Error(`${model} has unsupported helper arguments`);
       if (found.has(model)) throw new Error(`${model} has multiple write payloads`);
       found.set(model, [...PRIMARY_WRITE_FIELDS[model]]);
@@ -567,13 +681,13 @@ function assertPrimaryWritePayloads(text: string) {
   };
   const visit = (node: ts.Node): void => {
     if (ts.isCallExpression(node)) {
-      if (ts.isIdentifier(node.expression) && node.expression.text === 'writeErasureGroups') {
+      if (isHelper(node.expression, 'writeErasureGroups')) {
         const [writer, grouping] = node.arguments;
         if (node.arguments.length !== 2 || !writer || !ts.isArrowFunction(writer) || !ts.isCallExpression(writer.body) || !grouping || !ts.isCallExpression(grouping)) throw new Error('unrecognized grouped write');
         const parameter = writer.parameters[0];
         const forwarded = writer.body.arguments[0];
         if (writer.parameters.length !== 1 || !parameter || !ts.isIdentifier(parameter.name) || parameter.initializer || parameter.dotDotDotToken || writer.body.arguments.length !== 1 || !forwarded || !ts.isIdentifier(forwarded) || forwarded.text !== parameter.name.text) throw new Error('grouped writer must forward its sole argument unchanged');
-        if (!ts.isIdentifier(grouping.expression) || grouping.expression.text !== 'groupByErasurePayload' || grouping.arguments.length !== 2 || grouping.arguments.some(ts.isSpreadElement)) throw new Error('unrecognized payload grouping');
+        if (!isHelper(grouping.expression, 'groupByErasurePayload') || grouping.arguments.length !== 2 || grouping.arguments.some(ts.isSpreadElement)) throw new Error('unrecognized payload grouping');
         const factory = grouping.arguments[1];
         if (!factory || !ts.isArrowFunction(factory)) throw new Error('missing payload factory');
         record(delegateOf(writer.body), factory.body);
@@ -581,22 +695,28 @@ function assertPrimaryWritePayloads(text: string) {
       } else if (!groupedWriters.has(node)) {
         const delegate = delegateOf(node);
         if (delegate && delegates.has(delegate as (typeof ERASE_DELEGATES)[number])) {
-          const args = node.arguments[0];
-          if (node.arguments.length !== 1 || !args || !ts.isObjectLiteralExpression(args)) throw new Error(`${delegate} write requires one inline argument object`);
-          const properties = new Map<string, ts.Expression>();
-          for (const prop of args.properties) {
-            if (!ts.isPropertyAssignment(prop) || !ts.isIdentifier(prop.name) || properties.has(prop.name.text)) throw new Error(`${delegate} has an unsupported or duplicate write argument property`);
-            properties.set(prop.name.text, prop.initializer);
-          }
-          const data = properties.get('data');
-          if (!data) throw new Error(`${delegate} write has no data`);
-          record(delegate, data);
+          record(delegate, writeData(node, delegate));
         }
       }
     }
     ts.forEachChild(node, visit);
   };
+  // Inspect each approved callee's client parameter as well. An allowlisted
+  // reader cannot hide a write, alias, raw query, or forwarding to another helper.
+  for (const [, helper] of readHelpers) visit(helper.body!);
   visit(source);
+  const checkReferences = (node: ts.Node): void => {
+    if (isClient(node) && !bindings.has(node) && !approvedReferences.has(node)) {
+      const parent = node.parent;
+      const reader = ts.isCallExpression(parent) && parent.arguments[0] === node &&
+        parent.arguments.length === 2 && !parent.arguments.some(ts.isSpreadElement) &&
+        readHelpers.some(([name]) => isHelper(parent.expression, name));
+      if (!reader) throw new Error('unproven transaction reference: computed or indirect primary access, alias, raw query or unapproved helper');
+    }
+    ts.forEachChild(node, checkReferences);
+  };
+  checkReferences(source);
+  for (const [, helper] of readHelpers) checkReferences(helper);
   expect([...found.keys()].sort()).toEqual([...ERASE_MODELS].sort());
 }
 it('matches every primary write payload and helper to the catalog field lists', () => {
@@ -797,4 +917,116 @@ it.each([
 it.each(['create', 'createMany', 'createManyAndReturn', 'updateManyAndReturn', 'upsert', 'delete', 'deleteMany'])('rejects unrecognized primary mutation %s', (method) => {
   const text = readFileSync(path.resolve('src/lib/data-subject-rights/erase.ts'), 'utf8');
   expect(() => assertPrimaryWritePayloads(`${text}\ntx.registrationAnswer.${method}(externalArgs);`)).toThrow(/unsupported primary method/);
+});
+
+it.each([
+  '(0, tx.registrationAnswer.updateMany)({ data: {} });',
+  'const ra = tx.registrationAnswer; ra.updateMany({ data: {} });',
+  'const { registrationAnswer } = tx; registrationAnswer.updateMany({ data: {} });',
+  'const f = tx.registrationAnswer.updateMany; f({ data: {} });',
+  'Reflect.apply(tx.registrationAnswer.updateMany, null, [{ data: {} }]);',
+  'tx.registrationAnswer.updateMany.call(null, { data: {} });',
+  'tx.registrationAnswer.updateMany.bind(null)({ data: {} });',
+  'const t2 = tx; t2.registrationAnswer.updateMany({ data: {} });',
+  'tx.$executeRaw`UPDATE "RegistrationAnswer" SET value = NULL`;',
+  'tx.$executeRawUnsafe("UPDATE RegistrationAnswer SET value = NULL");',
+  'tx.$queryRaw`DELETE FROM "RegistrationAnswer" RETURNING *`;',
+  'tx.$queryRawUnsafe("DELETE FROM RegistrationAnswer RETURNING *");',
+  'unknownHelper(tx);',
+  'const box = { tx };',
+  'tx.unknownDelegate.updateMany({ data: {} });',
+])('rejects every unproven transaction reference: %s', (route) => {
+  const text = readFileSync(path.resolve('src/lib/data-subject-rights/erase.ts'), 'utf8');
+  // Preserve all legitimate writes: duplicate/missing payload checks cannot
+  // accidentally make these regressions pass.
+  expect(() => assertPrimaryWritePayloads(text.replace('const emails =', `${route}\nconst emails =`))).toThrow();
+});
+it.each([
+  'const registrationErasureUpdate = (_email: string) => ({});',
+  'const findSubjectRegistrations = async (_db: unknown, _email: string) => ({ registrations: [] });',
+  'const writeErasureGroups = async (_write: unknown, _groups: unknown) => 0;',
+  'const groupByErasurePayload = (_rows: unknown, _factory: unknown) => [];',
+])('rejects a shadowed trusted helper: %s', (shadow) => {
+  const text = readFileSync(path.resolve('src/lib/data-subject-rights/erase.ts'), 'utf8');
+  expect(() => assertPrimaryWritePayloads(text.replace('async (tx) => {', `async (tx) => {\n${shadow}`))).toThrow();
+});
+it.each([
+  'emailLists', 'alternateEmailLists', 'phoneNorm', 'phoneNormalized', 'phoneE164',
+  'phoneNumberE164', 'phoneList', 'emailAddressList', 'userIdList', 'clerkIdList',
+  'emailNorms', 'mobileNumber', 'clerkUserIdentifier', 'speakerXHandle',
+])('detects reviewer token example %s', (field) => {
+  expect(readSchemaModels(`model Probe {\n ${field} String[]\n}`).get('Probe')?.[0]?.pii).toBe(true);
+});
+const tokenNames = ['', 'alternate', 'speaker', 'emergency'].flatMap(prefix =>
+  ['email', 'phone', 'mobile', 'msisdn', 'firstName', 'lastName', 'fullName', 'displayName', 'legalName', 'preferredName', 'clerk', 'userId', 'userIdentifier', 'xHandle', 'twitter', 'linkedin', 'instagram'].flatMap(root =>
+    ['', 'Norm', 'Normalized', 'E164', 'Number', 'Address', 'List', 'Archive'].flatMap(suffix =>
+      ['', 's'].map(plural => `${prefix}${prefix ? root[0]!.toUpperCase() + root.slice(1) : root}${suffix}${plural}`))));
+it('detects generated prefix × root × suffix × plural personal fields', () => {
+  for (const field of tokenNames) for (const type of ['String', 'String?', 'String[]']) {
+    expect(readSchemaModels(`model Probe {\n ${field} ${type}\n}`).get('Probe')?.[0]?.pii, `${field}: ${type}`).toBe(true);
+  }
+});
+
+it.each(['subject', 'volunteers'])('rejects transaction escapes inside approved reader module %s', (module) => {
+  const text = readFileSync(path.resolve('src/lib/data-subject-rights/erase.ts'), 'utf8');
+  const original = readFileSync(path.resolve(`src/lib/data-subject-rights/${module}.ts`), 'utf8');
+  const anchor = module === 'subject' ? 'const byEmail = await' : 'const rows = await';
+  for (const route of [
+    'const alias = db;',
+    'const { registration } = db;',
+    'const fn = db.registration.updateMany;',
+    '(0, db.registration.updateMany)({ data: {} });',
+    'db.registration.updateMany({ data: {} });',
+    'db.$executeRawUnsafe("DELETE FROM Registration");',
+    'unknownHelper(db);',
+  ]) {
+    expect(original).toContain(anchor);
+    expect(() => assertPrimaryWritePayloads(text, { [module]: original.replace(anchor, `${route}\n${anchor}`) }), route).toThrow();
+  }
+});
+it('accepts renamed imports by resolved identity', () => {
+  const text = readFileSync(path.resolve('src/lib/data-subject-rights/erase.ts'), 'utf8');
+  expect(() => assertPrimaryWritePayloads(text
+    .replace('registrationErasureUpdate, subjectEmailLookupValues', 'registrationErasureUpdate as primaryPayload, subjectEmailLookupValues')
+    .replaceAll('registrationErasureUpdate(', 'primaryPayload('))).not.toThrow();
+});
+
+// Do not globally exempt a suffix: even a Body/Source or token-looking field
+// in a new model needs its own decision. The live hash/message-id decisions
+// below exempt those fields from being mistaken for email/phone columns, not
+// from ownership classification or the erasure contract.
+it.each(['TokenHash', 'VerifyCodeHash', 'MessageId', 'Body', 'Source'])(
+  'requires explicit classification of unknown personal-token %s forms', ending => {
+    for (const prefix of ['email', 'alternateEmail', 'phone', 'mobile']) {
+      expect(() => classify(`model Probe {\n ${prefix}${ending} String?\n}`)).toThrow(/stores personal data/);
+    }
+  },
+);
+it('keeps configuration name exemptions scoped to individual live fields', () => {
+  expect(PII_FIELD_CLASSIFICATIONS['WebhookSubscription.eventNames']).toMatch(/^CONFIG:/);
+  expect(() => classify('model Unknown {\n eventNames String[]\n}')).toThrow(/stores personal data/);
+  expect(() => classify('model Unknown {\n name String\n}')).toThrow(/stores personal data/);
+});
+it('classifies the complete live-schema delta introduced by token detection', () => {
+  // This is the replaced detector, used only to calculate the regression delta.
+  // Production detection above must not consult or extend it.
+  const previous = /(?:emails?|emailNorm|emailNormalized|emailList|emailAddress(?:es)?|phones?|phoneNumbers?|names?|clerk.*ids?|userIds?)$|^(?:bio|xHandle)$|^(?:photo|avatar|linkedin|twitter)/i;
+  const detected = [...readSchemaModels(schemaFile())].flatMap(([model, fields]) =>
+    fields.filter(field => /^String(?:\?|\[\])?$/.test(field.type) && isPiiFieldName(field.name) && !previous.test(field.name))
+      .map(field => `${model}.${field.name}`)).sort();
+  const classifications: Record<string, string> = {
+    'Event.agentAvatarUrl': 'CONFIG',
+    'Organization.instagramUrl': 'CONFIG',
+    'Registration.emailVerifyTokenHash': 'OWNED',
+    'Registration.phoneVerifyCodeHash': 'OWNED',
+    'Session.speakerBio': 'OWNED',
+    'Session.speakerPhoto': 'OWNED',
+    'Session.speakerXHandle': 'OWNED',
+    'Session.speakerLinkedin': 'OWNED',
+    'SupportCaseMessage.resendEmailId': 'LINKED',
+  };
+  expect(detected).toEqual(Object.keys(classifications).sort());
+  for (const [field, kind] of Object.entries(classifications)) {
+    expect(PII_FIELD_CLASSIFICATIONS[field]?.split(':')[0], field).toBe(kind);
+  }
 });

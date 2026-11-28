@@ -319,6 +319,55 @@ export const PII_EXEMPTIONS: Readonly<Record<string, string>> = {
   ),
 };
 
+/** Field-level decisions for token detection; new fields do not inherit these exceptions. */
+export const PII_FIELD_CLASSIFICATIONS: Readonly<Record<string, string>> = {
+  'Venue.name': PII_EXEMPTIONS.Venue!,
+  'Room.name': PII_EXEMPTIONS.Room!,
+  'TicketType.name': PII_EXEMPTIONS.TicketType!,
+  'Track.name': PII_EXEMPTIONS.Track!,
+  'SponsorTier.name': PII_EXEMPTIONS.SponsorTier!,
+  'SponsorBenefit.name': PII_EXEMPTIONS.SponsorBenefit!,
+  'SponsorAddOn.name': PII_EXEMPTIONS.SponsorAddOn!,
+  'ApiKey.name': PII_EXEMPTIONS.ApiKey!,
+  'WebhookSubscription.eventNames': PII_EXEMPTIONS.WebhookSubscription!,
+  'ExpenseCategory.name': PII_EXEMPTIONS.ExpenseCategory!,
+  'VenueBoothLayout.name': PII_EXEMPTIONS.VenueBoothLayout!,
+  'Badge.name': PII_EXEMPTIONS.Badge!,
+  'InviteList.name': PII_EXEMPTIONS.InviteList!,
+  'SavedSegment.name': PII_EXEMPTIONS.SavedSegment!,
+  'OffsiteEvent.locationName': PII_EXEMPTIONS.OffsiteEvent!,
+  'CrmPipeline.name': PII_EXEMPTIONS.CrmPipeline!,
+  'CrmPipelineStageDef.name': PII_EXEMPTIONS.CrmPipelineStageDef!,
+  'CrmTag.name': PII_EXEMPTIONS.CrmTag!,
+  'LinkedInAdCampaign.name': PII_EXEMPTIONS.LinkedInAdCampaign!,
+  'MetaAdCampaign.name': PII_EXEMPTIONS.MetaAdCampaign!,
+  'GoogleAdsCampaign.name': PII_EXEMPTIONS.GoogleAdsCampaign!,
+  'GoogleAdsAdGroup.name': PII_EXEMPTIONS.GoogleAdsAdGroup!,
+  'CeProgram.name': PII_EXEMPTIONS.CeProgram!,
+  'CeProviderApproval.bodyName': PII_EXEMPTIONS.CeProviderApproval!,
+  'CeProviderApproval.providerLegalName': PII_EXEMPTIONS.CeProviderApproval!,
+  'SupportQueue.name': PII_EXEMPTIONS.SupportQueue!,
+  'SupportSavedView.name': PII_EXEMPTIONS.SupportSavedView!,
+  'CrmDeliverableTemplate.name': PII_EXEMPTIONS.CrmDeliverableTemplate!,
+  'ProjectTemplate.name': PII_EXEMPTIONS.ProjectTemplate!,
+  'EventAttendeeOrganization.name': PII_EXEMPTIONS.EventAttendeeOrganization!,
+  'McpOAuthClient.clientName': PII_EXEMPTIONS.McpOAuthClient!,
+  'Event.name': 'CONFIG: The event title describes shared event configuration, not a person.',
+  'Event.agentName': 'CONFIG: The support assistant persona is event branding, not an attendee identity.',
+  'Event.agentAvatarUrl': 'CONFIG: The support assistant image is event branding, not a person profile photo.',
+  'Organization.name': 'CONFIG: The installation organization name describes the shared business, not a contact.',
+  'Organization.legalEntityName': 'CONFIG: The legal entity name identifies the shared business, not an individual contact.',
+  'Organization.instagramUrl': 'CONFIG: This social profile belongs to the installation organization; subject erasure must preserve shared branding.',
+  'Registration.emailVerifyTokenHash': 'OWNED: This subject verification-token digest is not an email address; the primary registration write policy clears it and it is never exported.',
+  'Registration.phoneVerifyCodeHash': 'OWNED: This subject verification-code digest is not a phone number; the primary registration write policy clears it and it is never exported.',
+  'Session.speakerBio': 'OWNED: The verified primary speaker owns this profile column within a LINKED session; the column policy clears and exports it without touching shared program content.',
+  'Session.speakerPhoto': 'OWNED: The verified primary speaker owns this profile image within a LINKED session; the column policy clears and exports it without touching shared program content.',
+  'Session.speakerXHandle': 'OWNED: The verified primary speaker owns this social handle within a LINKED session; the column policy clears and exports it without touching shared program content.',
+  'Session.speakerLinkedin': 'OWNED: The verified primary speaker owns this social profile within a LINKED session; the column policy clears and exports it without touching shared program content.',
+  'SupportCaseMessage.resendEmailId': 'LINKED: This provider message identifier belongs to a shared support conversation, not a mailbox address; it is retained with the message and excluded from subject export.',
+};
+
+
 /** Retained person references and broad-detector false positives, classified per column. */
 export const PERSON_REFERENCE_EXEMPTIONS: Readonly<Record<string, string>> = {
   // Explicit columns inherit the whole-row LINKED or CONFIG reason; new columns still fail the guard.
