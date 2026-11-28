@@ -358,6 +358,43 @@ it.each([
   expect(valueMentionsSubject(text, [], subject.phones)).toBe(false);
   expect(redactString(text, subject)).toBe(text);
 });
+it.each([
+  ['single zero groups', '0 '.repeat(5000)],
+  ['double zero groups', '00 '.repeat(3334)],
+  ['mixed digit groups', '0 12 003 4 567 89 '.repeat(625).slice(0, 10000)],
+])('bounds phone matching time for %s', (_label, text) => {
+  const subject = { ...bag, phones: new Set(['5551234567']) };
+  const redactionStart = performance.now();
+  const redacted = redactString(text, subject);
+  const redactionMs = performance.now() - redactionStart;
+  const discoveryStart = performance.now();
+  const mentions = valueMentionsSubject(text, [], subject.phones);
+  const discoveryMs = performance.now() - discoveryStart;
+  expect(redacted).toBe(text);
+  expect(mentions).toBe(false);
+  expect.soft(redactionMs).toBeLessThan(250);
+  expect.soft(discoveryMs).toBeLessThan(250);
+});
+it.each(['+44 555 123 4567', '0044 555 123 4567', '%2B44 555 123 4567', '+1 555 123 4567'])(
+  'preserves the explicit country code in %s', (text) => {
+    const subject = { ...bag, phones: new Set(['5551234567']) };
+    expect(valueMentionsSubject(text, [], subject.phones)).toBe(false);
+    expect(redactString(text, subject)).toBe(text);
+  },
+);
+it('redacts only the separate local phone after an international phone', () => {
+  const subject = { ...bag, phones: new Set(['5551234567']) };
+  const text = 'Call +44 555 123 4567 or 555-123-4567';
+  expect(valueMentionsSubject(text, [], subject.phones)).toBe(true);
+  expect(redactString(text, subject)).toBe('Call +44 555 123 4567 or [redacted]');
+});
+it.each(['(555)123-4567', '(555) 123-4567'])(
+  'includes the balanced area-code parenthesis in %s', (text) => {
+    const subject = { ...bag, phones: new Set(['5551234567']) };
+    expect(valueMentionsSubject(text, [], subject.phones)).toBe(true);
+    expect(redactString(text, subject)).toBe('[redacted]');
+  },
+);
 it('enforces RFC byte limits in both DSAR intake validators', async () => {
   const validators = [
     (await import('@/lib/data-subject-rights/alias')).isValidSubjectEmail,

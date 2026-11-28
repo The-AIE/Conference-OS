@@ -99,7 +99,7 @@ function tokenRanges(value: string, needle: string, atom: RegExp, emailBoundary 
 }
 
 type PhoneSpan = { start: number; end: number };
-type PhoneGroup = PhoneSpan & { digits: string };
+type PhoneGroup = PhoneSpan & { digits: string; leadingZeros: number; international: boolean };
 
 /** Tokenize maximal runs without splitting a digit group or absorbing encoded +. */
 function phoneRuns(value: string): PhoneGroup[][] {
@@ -117,7 +117,11 @@ function phoneRuns(value: string): PhoneGroup[][] {
       continue;
     }
     if (run.length === 0) runs.push(run);
-    run.push({ start, end, digits: match[0].replace(/^(?:\+|%2[bB])/, '') });
+    const digits = match[0].replace(/^(?:\+|%2[bB])/, '');
+    run.push({
+      start, end, digits, leadingZeros: /^0*/.exec(digits)![0].length,
+      international: /^(?:\+|%2[bB]|00)/.test(match[0]),
+    });
   }
   return runs;
 }
@@ -128,18 +132,46 @@ function matchingPhoneSpans(value: string, subjectDigits: string): PhoneSpan[] {
   for (const groups of phoneRuns(value)) {
     const continuesAt = (index: number): boolean => index > 0 && index < groups.length &&
       PHONE_CONTINUATION.test(value.slice(groups[index - 1]!.end, groups[index]!.start));
-    for (let first = 0; first < groups.length; first += 1) {
+    // An explicit country code belongs to the subscriber; never drop it to
+    // match a local-number suffix. Unmarked numeric prose permits later starts.
+    const starts = groups[0]!.international ? 1 : groups.length;
+    for (let first = 0; first < starts; first += 1) {
       if (continuesAt(first)) continue;
+      // Allow the initial group's repeated 00 prefix and one split 00 pair.
+      // Raw digits AND groups stay bounded even when every group is zero.
+      const maxDigits = subjectDigits.length + Math.max(2, groups[first]!.leadingZeros);
       let digits = '';
-      for (let last = first; last < groups.length; last += 1) {
-        digits += groups[last]!.digits;
-        const canonical = phoneDigits(digits);
-        // Adding groups cannot shorten canonical digits once a nonzero digit
-        // has appeared, so longer candidates need no further comparisons.
-        if (canonical.length > subjectDigits.length) break;
+      let leadingZeros = 0;
+      let inPrefix = true;
+      for (let last = first; last < groups.length && last - first < maxDigits; last += 1) {
+        const group = groups[last]!;
+        if (digits.length + group.digits.length > maxDigits) break;
+        digits += group.digits;
+        if (inPrefix) {
+          leadingZeros += group.leadingZeros;
+          inPrefix = group.leadingZeros === group.digits.length;
+        }
+        const prefixLength = leadingZeros - leadingZeros % 2;
+        const canonicalLength = digits.length - prefixLength;
+        if (canonicalLength > subjectDigits.length) break;
         const end = groups[last]!.end;
-        if (canonical === subjectDigits && !continuesAt(last + 1) && isOutside(value[end], PHONE_GLUE)) {
-          spans.push({ start: groups[first]!.start, end });
+        if (canonicalLength === subjectDigits.length && digits.slice(prefixLength) === subjectDigits &&
+            !continuesAt(last + 1) && isOutside(value[end], PHONE_GLUE)) {
+          let start = groups[first]!.start;
+          // Include the opening half of an area-code pair consumed by the span.
+          // A parenthesis wrapping the entire phone stays outside both ends.
+          if (value[start - 1] === '(') {
+            let balance = 1;
+            for (let at = start; at < end; at += 1) {
+              if (value[at] === '(') balance += 1;
+              if (value[at] === ')') balance -= 1;
+              if (balance === 0) {
+                start -= 1;
+                break;
+              }
+            }
+          }
+          spans.push({ start, end });
         }
       }
     }
