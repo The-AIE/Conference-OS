@@ -162,7 +162,7 @@ export async function upsertPushSubscription(
   };
   const owners: Array<Record<string, unknown>> = [];
   if (input.clerkUserId) owners.push({ clerkUserId: input.clerkUserId });
-  if (email) owners.push({ clerkUserId: null, email });
+  if (email) owners.push({ email });
 
   // Keep the ownership predicate in the write itself. A separate read then
   // upsert would let two callers that both observed a legacy row race to

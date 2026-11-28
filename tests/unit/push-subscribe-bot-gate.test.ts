@@ -247,7 +247,7 @@ describe('DELETE /api/push/subscribe ownership (#472)', () => {
         endpoint: 'https://push.example/owner',
         OR: [
           { clerkUserId: 'user_owner' },
-          { clerkUserId: null, email: 'current@example.com' },
+          { email: 'current@example.com' },
         ],
       },
     });

@@ -191,13 +191,14 @@ export async function DELETE(request: NextRequest) {
     }
 
     // Bind ownership to the write so a concurrent owner change cannot race a
-    // separate authorization read. Email only authorizes legacy unowned rows.
+    // separate authorization read. A verified, normalized email owns a row
+    // with that same non-empty email even when the row is Clerk-linked.
     const owners = identity.clerkUserId
       ? [
           { clerkUserId: identity.clerkUserId },
-          { clerkUserId: null, email: identity.email },
+          { email: identity.email },
         ]
-      : [{ clerkUserId: null, email: identity.email }];
+      : [{ email: identity.email }];
     const result = await prisma.pushSubscription.deleteMany({
       where: { endpoint, OR: owners },
     });
