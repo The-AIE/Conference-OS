@@ -155,6 +155,58 @@ describe("pure catalog export projection", () => {
 
 describe("foreign contact tokens in owned text", () => {
   it.each([
+    ["jose\u0301@example.com", "[redacted]"],
+    ["संपर्क@डाटामेल.भारत", "[redacted]"],
+    ["bob@exa\u0301mple.com", "[redacted]"],
+    ["email=bob%40example.com", "email=[redacted]"],
+    ['"bob smith"@example.com', "[redacted]"],
+    ["bob\u00ad@example.com", "[redacted]"],
+    ["bob\u200b@example.com", "[redacted]"],
+    ["bob@exam\u200dple.com", "[redacted]"],
+    ["bob=tag@example.com", "[redacted]"],
+  ])("masks complete Unicode, encoded and quoted mailboxes: %s", (input, expected) => {
+    expect(maskExportText(input, subject)).toBe(expected);
+  });
+  it("canonicalizes subject email across NFC/NFD in text, typed fields and shared JSON", () => {
+    for (const email of ["josé@example.com", "jose\u0301@example.com"]) {
+      const identity = { ...subject, emails: [email] };
+      expect(maskExportText("JOSÉ@example.com; jose\u0301@example.com", identity)).toBe("josé@example.com; josé@example.com");
+      expect(maskExportJson("jose\u0301@example.com", identity)).toBe("josé@example.com");
+      const policy = EXPORT_POLICIES.find(p => p.model === "Registration")!;
+      expect(projectExportRow("Registration", { ...fixture(policy), email: "jose\u0301@example.com" }, identity, 1).email).toBe("josé@example.com");
+    }
+    expect(maskExportText("email=ADA%40example.com", subject)).toBe("email=ada@example.com");
+  });
+  it.each([
+    "202/555/0198", "202_555_0198", "202,555,0198", "202–555–0198", "202—555—0198",
+    "202‑555‑0198", "202‒555‒0198", "202\t555\t0198", "202\u00a0555\u00a00198",
+    "202\u2003555\u20030198", "202\n5550198", "202\r\n5550198",
+    "٢٠٢٥٥٥٠١٩٨", "۲۰۲۵۵۵۰۱۹۸", "２０２５５５０１９８", "２０２／５５５／０１９８", "0000123",
+  ])("masks the export phone vocabulary: %s", input => {
+    expect(maskExportText(`call ${input} please`, subject)).toBe("call [redacted] please");
+  });
+  it.each([
+    "born 1990-01-02 at 10:30", "born 1990/01/02 at 10:30:45", "1990-01-02T10:30:45.000Z",
+    "1990/01/02 10:30", "address 192.168.100.200", "short 123456", "202\n\n555019",
+  ])("preserves excluded dates, times, IPv4 and short or separate runs: %s", input => {
+    expect(maskExportText(input, subject)).toBe(input);
+  });
+  it("does not let excluded dates or IPs hide adjacent phones", () => {
+    expect(maskExportText("2025550198 1990-01-02 202/555/0198", subject)).toBe("[redacted] 1990-01-02 [redacted]");
+    expect(maskExportText("192.168.100.200 202_555_0198", subject)).toBe("192.168.100.200 [redacted]");
+    expect(maskExportText("999.999.999.999", subject)).toBe("[redacted]");
+  });
+  it("recognizes subject phones after Unicode normalization and export separators", () => {
+    expect(maskExportText("+١٤١٥٦٢٨٣٤٧١; ＋１（４１５）６２８－３４７１; 415/628/3471", subject)).toBe("14156283471; 14156283471; 14156283471");
+  });
+  it.each([
+    ["ref 1234567ab89 202 555 0198", "ref [redacted] [redacted]"],
+    ["ticket 20261128A1 (202) 555-0198", "ticket [redacted] [redacted]"],
+    ["+14156283471a1.202.555.0198", "[redacted].[redacted]"],
+  ])("rescans after consumed alphanumeric tails: %s", (input, expected) => {
+    expect(maskExportText(input, subject)).toBe(expected);
+  });
+  it.each([
     "bob@example.com", "BOB@EXAMPLE.COM", "notada@example.com", "ada@example.com.evil", "bob+tag@example.com",
     "2025550198", "202-555-0198", "+ 44 555 123 4567", "%2B442079460958", "555.123.4567.8901",
     "415 628 3471 962", "#2025550198", "phone_2025550198", "2025550198x2", "0000442079460958",
@@ -171,6 +223,49 @@ describe("foreign contact tokens in owned text", () => {
     expect(maskExportText("+44 415 628 3471", subject)).toBe("[redacted]");
     expect(maskExportText("14156283471", { ...subject, phones: ["4156283471"] })).toBe("4156283471");
     expect(maskExportText("4156283471", { ...subject, phones: ["14156283471"] })).toBe("[redacted]");
+  });
+});
+
+describe("owned answers, lists and JSON", () => {
+  it.each([["RegistrationAnswer", "value"], ["VolunteerProfile", "interests"], ["DirectoryProfile", "interests"], ["CrmContact", "tags"], ["CrmContact", "roleHints"]])(
+    "retains the subject's strings in %s.%s", (model, field) => {
+      expect(project(model, { [field]: ["vegetarian", "Ada met Bob Brown", "call bob@example.com or 202/555/0198", "ADA@example.com"] })[field])
+        .toEqual(["vegetarian", "Ada met Bob Brown", "call [redacted] or [redacted]", "ada@example.com"]);
+    },
+  );
+  it.each([["DirectoryProfile", "fieldVisibility"], ["AttendeeConsent", "scope"], ["CeParticipantProfile", "requestedBodies"], ["CeParticipantProfile", "licenseIdsJson"]])(
+    "retains owned %s.%s values and non-identifier keys", (model, field) => {
+      const input = { preference: "vegetarian", enabled: true, count: 3, unset: null, recipients: { "bob@example.com": "call 202_555_0198", "ADA@example.com": "Ada" } };
+      const before = structuredClone(input);
+      expect(project(model, { [field]: input })[field]).toEqual({ entries: [
+        { key: "preference", value: "vegetarian" }, { key: "enabled", value: true },
+        { key: "count", value: 3 }, { key: "unset", value: null },
+        { key: "recipients", value: { entries: [
+          { key: "[redacted]", value: "call [redacted]" }, { key: "ada@example.com", value: "Ada" },
+        ] } },
+      ] });
+      expect(input).toEqual(before);
+    },
+  );
+  it("preserves owned JSON collisions and masks contact-shaped keys", () => {
+    expect(project("AttendeeConsent", { scope: null }).scope).toBe(null);
+    expect(project("AttendeeConsent", { scope: { "bob@example.com": "one", "eve@example.com": "two", "202/555/0198": "three" } }).scope)
+      .toEqual({ entries: [{ key: "[redacted]", value: "one" }, { key: "[redacted]", value: "two" }, { key: "[redacted]", value: "three" }] });
+  });
+  it("masks phone-shaped numeric owned JSON values", () => {
+    expect(project("AttendeeConsent", { scope: [2025550198, 1234567, 3, true, null] }).scope)
+      .toEqual(["[redacted]", "[redacted]", 3, true, null]);
+  });
+  it("charges decrypted answer strings and arrays to the row's limits", () => {
+    vi.stubEnv("SECRETS_ENCRYPTION_KEY", randomBytes(32).toString("base64"));
+    const seal = (value: unknown) => sealJsonField(value, FIELD_AAD.REGISTRATION_ANSWER_SENSITIVE);
+    expect(project("RegistrationAnswer", { value: seal(["vegetarian", "bob@example.com"]) }).value).toEqual(["vegetarian", "[redacted]"]);
+    expect(() => project("RegistrationAnswer", { value: seal("a".repeat(EXPORT_PROJECTION_LIMITS.text)) })).not.toThrow();
+    expect(() => project("RegistrationAnswer", { value: seal("a".repeat(EXPORT_PROJECTION_LIMITS.text + 1)) })).toThrow("EXPORT_PROJECTION_INVALID");
+    expect(() => project("RegistrationAnswer", { value: seal(Array(EXPORT_PROJECTION_LIMITS.nodes - 4).fill("a")) })).not.toThrow();
+    expect(() => project("RegistrationAnswer", { value: seal(Array(EXPORT_PROJECTION_LIMITS.nodes - 3).fill("a")) })).toThrow("EXPORT_PROJECTION_INVALID");
+    const leaf = "a".repeat(EXPORT_PROJECTION_LIMITS.text);
+    expect(() => project("RegistrationAnswer", { value: seal(Array(16).fill(leaf)) })).toThrow("EXPORT_PROJECTION_INVALID");
   });
 });
 
@@ -243,7 +338,9 @@ describe("shared JSON keys and leaves", () => {
     vi.stubEnv("SECRETS_ENCRYPTION_KEY", randomBytes(32).toString("base64"));
     const value = { [bob]: "Unknown Third", ["ADA@example.com"]: "ada@example.com" };
     const sealed = sealJsonField(value, FIELD_AAD.REGISTRATION_ANSWER_SENSITIVE);
-    expect(project("RegistrationAnswer", { value: sealed }).value).toEqual(maskExportJson(value, subject));
+    expect(project("RegistrationAnswer", { value: sealed }).value).toEqual({ entries: [
+      { key: "[redacted]", value: "Unknown Third" }, { key: "ada@example.com", value: "ada@example.com" },
+    ] });
     const plain = "My dietary answer; call bob@example.com";
     expect(project("RegistrationAnswer", { value: sealJsonField(plain, FIELD_AAD.REGISTRATION_ANSWER_SENSITIVE) }).value).toBe("My dietary answer; call [redacted]");
     vi.stubEnv("SECRETS_ENCRYPTION_KEY", randomBytes(32).toString("base64"));
