@@ -42,30 +42,37 @@ function makeDb() {
   const db: PushSubscriptionDb = {
     pushSubscription: {
       findUnique: vi.fn(async ({ where }) => rows.get(where.endpoint) ?? null),
-      upsert: vi.fn(async ({ where, create, update }) => {
-        const existing = rows.get(where.endpoint);
-        if (existing) {
-          const next = {
-            ...existing,
-            p256dh: update.p256dh,
-            auth: update.auth,
-            email: update.email ?? existing.email,
-            clerkUserId: update.clerkUserId ?? existing.clerkUserId,
-          };
-          rows.set(where.endpoint, next);
-          return { id: next.id, endpoint: next.endpoint };
-        }
+      create: vi.fn(async ({ data }) => {
         const id = `ps_${rows.size + 1}`;
         const row = {
           id,
-          endpoint: create.endpoint,
-          p256dh: create.p256dh,
-          auth: create.auth,
-          email: create.email ?? null,
-          clerkUserId: create.clerkUserId ?? null,
+          endpoint: data.endpoint,
+          p256dh: data.p256dh,
+          auth: data.auth,
+          email: data.email ?? null,
+          clerkUserId: data.clerkUserId ?? null,
         };
-        rows.set(create.endpoint, row);
-        return { id, endpoint: create.endpoint };
+        rows.set(data.endpoint, row);
+        return { id, endpoint: data.endpoint };
+      }),
+      updateMany: vi.fn(async ({ where, data }) => {
+        const endpoint = where.endpoint as string;
+        const existing = rows.get(endpoint);
+        const owners = (where.OR as Array<Record<string, unknown>>) ?? [];
+        const owns = owners.some((owner) =>
+          Object.entries(owner).every(
+            ([key, value]) => existing?.[key as 'email' | 'clerkUserId'] === value
+          )
+        );
+        if (!existing || !owns) return { count: 0 };
+        rows.set(endpoint, {
+          ...existing,
+          p256dh: data.p256dh,
+          auth: data.auth,
+          email: data.email ?? null,
+          clerkUserId: data.clerkUserId ?? null,
+        });
+        return { count: 1 };
       }),
       deleteMany: vi.fn(async ({ where }) => {
         if (where.endpoint && rows.has(where.endpoint)) {
@@ -181,6 +188,39 @@ describe('push-subscriptions (#74)', () => {
 
     expect(result).toEqual({ ok: false, reason: 'not_owner' });
     expect(rows.get('https://push.example/owned')).toMatchObject({
+      p256dh: 'victim-p256dh',
+      auth: 'victim-auth',
+      email: 'victim@example.com',
+      clerkUserId: 'user_victim',
+    });
+  });
+
+  it('does not overwrite another owner that wins a concurrent create', async () => {
+    const { db, rows } = makeDb();
+    vi.mocked(db.pushSubscription.create).mockImplementationOnce(async ({ data }) => {
+      rows.set(data.endpoint, {
+        id: 'ps_victim',
+        endpoint: data.endpoint,
+        p256dh: 'victim-p256dh',
+        auth: 'victim-auth',
+        email: 'victim@example.com',
+        clerkUserId: 'user_victim',
+      });
+      throw { code: 'P2002' };
+    });
+
+    const result = await upsertPushSubscription(
+      {
+        endpoint: 'https://push.example/raced',
+        keys: { p256dh: 'attacker-p256dh', auth: 'attacker-auth' },
+        email: 'attacker@example.com',
+        clerkUserId: 'user_attacker',
+      },
+      db
+    );
+
+    expect(result).toEqual({ ok: false, reason: 'not_owner' });
+    expect(rows.get('https://push.example/raced')).toMatchObject({
       p256dh: 'victim-p256dh',
       auth: 'victim-auth',
       email: 'victim@example.com',

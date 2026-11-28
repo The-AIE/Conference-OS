@@ -48,6 +48,13 @@ const pushBodySchema = z
   })
   .passthrough();
 
+function concealedNoOpResponse() {
+  return NextResponse.json(
+    { ok: true, removed: 0 },
+    { status: 200, headers: { 'Cache-Control': 'no-store' } }
+  );
+}
+
 async function resolveIdentity(input: {
   email?: string;
   token?: string;
@@ -147,11 +154,17 @@ export async function POST(request: NextRequest) {
     );
 
     if (!result.ok) {
+      if ('reason' in result && result.reason === 'not_owner') {
+        return NextResponse.json(
+          { ok: true },
+          { status: 200, headers: { 'Cache-Control': 'no-store' } }
+        );
+      }
       return errorResponse('ERR_API_001', { message: result.error });
     }
 
     return NextResponse.json(
-      { ok: true, id: result.id },
+      { ok: true },
       { status: 200, headers: { 'Cache-Control': 'no-store' } }
     );
   } catch (err) {
@@ -193,7 +206,7 @@ export async function DELETE(request: NextRequest) {
       select: { email: true, clerkUserId: true },
     });
     if (!existing) {
-      return NextResponse.json({ ok: true, removed: 0 });
+      return concealedNoOpResponse();
     }
     const clerkUserIdMatches = Boolean(
       existing.clerkUserId &&
@@ -206,7 +219,7 @@ export async function DELETE(request: NextRequest) {
       normalizeCommEmail(existing.email) === identity.email
     );
     if (!clerkUserIdMatches && !legacyEmailMatches) {
-      return errorResponse('ERR_AUTH_002', { message: 'Forbidden' });
+      return concealedNoOpResponse();
     }
 
     const removed = await deletePushSubscriptionByEndpoint(

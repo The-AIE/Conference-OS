@@ -37,9 +37,12 @@ export type PushSubscriptionInput = {
 
 export type PushSubscriptionDb = {
   pushSubscription: {
-    upsert: (args: {
+    findUnique: (args: {
       where: { endpoint: string };
-      create: {
+      select: { email: true; clerkUserId: true };
+    }) => Promise<{ email: string | null; clerkUserId: string | null } | null>;
+    create: (args: {
+      data: {
         endpoint: string;
         p256dh: string;
         auth: string;
@@ -49,7 +52,10 @@ export type PushSubscriptionDb = {
         userAgent?: string | null;
         expirationTime?: bigint | null;
       };
-      update: {
+    }) => Promise<{ id: string; endpoint: string }>;
+    updateMany: (args: {
+      where: Record<string, unknown>;
+      data: {
         p256dh: string;
         auth: string;
         email?: string | null;
@@ -58,7 +64,7 @@ export type PushSubscriptionDb = {
         userAgent?: string | null;
         expirationTime?: bigint | null;
       };
-    }) => Promise<{ id: string; endpoint: string }>;
+    }) => Promise<{ count: number }>;
     deleteMany: (args: {
       where: { endpoint?: string; email?: string; clerkUserId?: string };
     }) => Promise<{ count: number }>;
@@ -128,7 +134,11 @@ export function validatePushSubscriptionInput(
 export async function upsertPushSubscription(
   input: PushSubscriptionInput,
   db: PushSubscriptionDb
-): Promise<{ ok: true; id: string } | { ok: false; error: string }> {
+): Promise<
+  | { ok: true }
+  | { ok: false; error: string }
+  | { ok: false; reason: 'not_owner' }
+> {
   const valid = validatePushSubscriptionInput(input);
   if (!valid.ok) return valid;
 
@@ -141,30 +151,52 @@ export async function upsertPushSubscription(
       ? BigInt(Math.trunc(input.expirationTime))
       : null;
 
-  const row = await db.pushSubscription.upsert({
-    where: { endpoint },
-    create: {
-      endpoint,
-      p256dh,
-      auth,
-      email,
-      clerkUserId: input.clerkUserId ?? null,
-      registrationId: input.registrationId ?? null,
-      userAgent: input.userAgent?.slice(0, 512) ?? null,
-      expirationTime,
-    },
-    update: {
-      p256dh,
-      auth,
-      email,
-      clerkUserId: input.clerkUserId ?? null,
-      registrationId: input.registrationId ?? null,
-      userAgent: input.userAgent?.slice(0, 512) ?? null,
-      expirationTime,
-    },
-  });
+  const data = {
+    p256dh,
+    auth,
+    email,
+    clerkUserId: input.clerkUserId ?? null,
+    registrationId: input.registrationId ?? null,
+    userAgent: input.userAgent?.slice(0, 512) ?? null,
+    expirationTime,
+  };
+  const owners: Array<Record<string, unknown>> = [];
+  if (input.clerkUserId) owners.push({ clerkUserId: input.clerkUserId });
+  if (email) owners.push({ clerkUserId: null, email });
 
-  return { ok: true, id: row.id };
+  // Keep the ownership predicate in the write itself. A separate read then
+  // upsert would let two callers that both observed a legacy row race to
+  // assign different Clerk owners.
+  const updateOwned = () =>
+    db.pushSubscription.updateMany({
+      where: { endpoint, OR: owners },
+      data,
+    });
+
+  const updated = await updateOwned();
+  if (updated.count > 0) return { ok: true };
+
+  const existing = await db.pushSubscription.findUnique({
+    where: { endpoint },
+    select: { email: true, clerkUserId: true },
+  });
+  if (existing) return { ok: false, reason: 'not_owner' };
+
+  try {
+    await db.pushSubscription.create({
+      data: {
+        endpoint,
+        ...data,
+      },
+    });
+    return { ok: true };
+  } catch (error) {
+    if ((error as { code?: unknown })?.code !== 'P2002') throw error;
+    const racedUpdate = await updateOwned();
+    return racedUpdate.count > 0
+      ? { ok: true }
+      : { ok: false, reason: 'not_owner' };
+  }
 }
 
 export async function deletePushSubscriptionByEndpoint(
