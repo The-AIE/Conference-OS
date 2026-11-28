@@ -321,6 +321,11 @@ export const PII_EXEMPTIONS: Readonly<Record<string, string>> = {
 
 /** Field-level decisions for token detection; new fields do not inherit these exceptions. */
 export const PII_FIELD_CLASSIFICATIONS: Readonly<Record<string, string>> = {
+  'Registration.emailVerifiedAt': 'OWNED/retained-provenance: The registration retains the email verification timestamp as verification evidence; erasure clears the mailbox and verification capability, not this timestamp.',
+  'Registration.emailVerifyExpiresAt': 'OWNED: The primary registration write clears the email verification expiry together with the subject verification token hash.',
+  'Registration.phoneVerifiedAt': 'OWNED/retained-provenance: The registration retains the phone verification timestamp as verification evidence; erasure clears the phone and verification capability, not this timestamp.',
+  'Registration.phoneVerifyExpiresAt': 'OWNED: The primary registration write clears the phone verification expiry together with the subject verification code hash.',
+  'Registration.smsConsentAt': 'OWNED/retained-provenance: The registration retains the SMS consent timestamp as consent evidence alongside its acquisition source; it is not a phone ownership selector.',
   'Broadcast.smsBody': 'LINKED: Broadcast content is shared across recipients and can mention other people; recipient erasure retains this message body.',
   'EulaAcceptance.ipAddress': 'OWNED/cleared: The subject acceptance record clears its IP address under the existing coverage policy and includes the field in export.',
   'OffsiteEvent.address': 'CONFIG: This is the shared event location address, not an attendee address; subject erasure and export leave it unchanged.',
