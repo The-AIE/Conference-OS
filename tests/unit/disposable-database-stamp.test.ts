@@ -12,6 +12,7 @@
 import { readFileSync } from "node:fs";
 import { resolve } from "node:path";
 import { afterEach, describe, expect, it, vi } from "vitest";
+import type * as PrismaFactory from "@/lib/prisma-factory";
 import {
   DISPOSABLE_STAMP_ID,
   disposableStampTarget,
@@ -530,6 +531,7 @@ describe("existing-data stamp override", () => {
     db.rows.push({ id: DISPOSABLE_STAMP_ID, target: "stale", stampedBy: "before", createdAt: new Date(0) });
     const before = structuredClone(db.rows);
     const observed = observeDb(db);
+    if ("PROTECTED_DATABASE_HOSTS" in env) vi.stubEnv("PROTECTED_DATABASE_HOSTS", env.PROTECTED_DATABASE_HOSTS);
     const host = env.DATABASE_URL.startsWith("postgresql:") ? new URL(env.DATABASE_URL).hostname : DEV_HOST;
     const sink = io();
     expect(await runStampCommand(["--existing-data", "--confirm-target", host], env, db, sink.io)).toBe(1);
@@ -599,7 +601,10 @@ describe("existing-data stamp override", () => {
     vi.stubEnv("DATABASE_URL", DEV_URL);
     vi.stubEnv("VERCEL_ENV", "development");
     vi.stubEnv("PROTECTED_DATABASE_HOSTS", "");
-    vi.doMock("@/lib/prisma-factory", () => ({ createPrismaClient: () => db }));
+    vi.doMock("@/lib/prisma-factory", async (importOriginal) => ({
+      ...await importOriginal<typeof PrismaFactory>(),
+      createPrismaClient: () => db,
+    }));
     try {
       process.argv = [process.execPath, resolve("scripts/stamp-disposable-database.ts"), "--existing-data", "--confirm-target", confirmation];
       vi.resetModules();
