@@ -4,8 +4,8 @@
  */
 
 /**
- * Google Ads channel adapter (#439) — campaigns, ad groups, and ads via REST.
- * Mirrors the shared AdChannelAdapter shape LinkedIn (#440) / Meta use.
+ * Implement Google Ads campaign, ad-group, and ad operations through the shared paid-channel
+ * adapter interface.
  */
 
 import type { AdAssetPackage, AdAssetVariant } from '../../types';

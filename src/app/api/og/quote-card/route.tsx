@@ -27,10 +27,8 @@ function safeHex(value: string | null | undefined, fallback: string): string {
 }
 
 /**
- * GET /api/og/quote-card?eventSlug=<slug>&quoteId=<id>
- *
- * Branded 1200×630 pull-quote card. Reuses the speaker-card ImageResponse
- * pattern (#58) — no new image-generation dependency.
+ * Serve a branded 1200×630 pull-quote card at GET /api/og/quote-card?eventSlug=<slug>&quoteId=<id>,
+ * reusing the speaker-card ImageResponse pattern without another image-generation dependency.
  */
 export async function GET(req: NextRequest) {
   const { searchParams } = new URL(req.url);

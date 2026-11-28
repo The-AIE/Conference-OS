@@ -4,15 +4,10 @@
  */
 
 /**
- * Inngest: role-aware morning brief fan-out (#68 / B27).
- *
- * Hourly cron finds published events whose local day is within the event
- * window and whose local hour matches MORNING_BRIEF_LOCAL_HOUR (default 7).
- * Fans out one `morning-brief/recipient.send` event per recipient (chunked),
- * reusing the same durable queue pattern as session reminders (B26).
- *
- * Delivery respects quiet hours, CommPreference event_updates, Resend, and
- * optional Twilio SMS (+ smsConsent for attendees).
+ * Run hourly to find published events within their local date window at MORNING_BRIEF_LOCAL_HOUR
+ * (default 7), then enqueue chunked morning-brief/recipient.send events through the durable
+ * reminder pattern. Delivery respects quiet hours and event_updates preferences, using Resend and
+ * optional Twilio with attendee smsConsent required.
  */
 
 import { createLogger } from "@/lib/logger";

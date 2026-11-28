@@ -19,10 +19,9 @@ interface ActionResult {
 }
 
 /**
- * #261: bind the target to the route's event. The client-supplied `eventId`
- * must match the event resolved from the route `slug`, and a
- * `ticket-type:<id>` stream must reference a ticket type that belongs to that
- * event — otherwise an admin of one event could write a target onto another.
+ * Require the supplied eventId to match the route slug and any ticket-type:<id> stream to belong to
+ * that event. Otherwise an administrator of one event could overwrite another event's revenue
+ * target.
  */
 export async function setRevenueTargetAction(
   slug: string,

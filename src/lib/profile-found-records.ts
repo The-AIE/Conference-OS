@@ -4,8 +4,8 @@
  */
 
 /**
- * "What we found for you" on /profile (#2001): a plain summary of the records
- * linked to the signed-in account. Pure so the page and tests share it.
+ * Summarize records linked to the signed-in account for the What we found for you section on
+ * /profile. Keep this helper pure so the page and tests share the same rules.
  */
 
 /** Contextual-help feature id for the past-event records article. */

@@ -59,9 +59,9 @@ export default function GroupRegistrationClient({
   event: EventData;
   groupOrder: OrderData | null;
   /**
-   * #20: TERMS version this page loaded — published `updatedAt` ISO, or
-   * `"template"` for the in-repo fallback. Only required on the purchase form
-   * (groupOrder null); manage-seats view omits the checkbox.
+   * Carry the loaded TERMS version as the published updatedAt ISO value or template for the
+   * repository fallback. Require acceptance only on the purchase form; the manage-seats view omits
+   * the checkbox.
    */
   termsDocumentUpdatedAt?: string;
 }) {
@@ -74,7 +74,7 @@ export default function GroupRegistrationClient({
   const [loading, setLoading] = useState(false);
   const [requestKey] = useState(() => crypto.randomUUID());
   const [inviteEmails, setInviteEmails] = useState<Record<string, string>>({});
-  /** #20: Terms of Service clickwrap — unchecked by default; buyer accepts once. */
+  /** Leave Terms of Service acceptance unchecked until the buyer explicitly accepts. */
   const [termsAccepted, setTermsAccepted] = useState(false);
 
   if (groupOrder) {
