@@ -4,10 +4,8 @@
  */
 
 /**
- * Server-side booth lead-capture: issue / list / revoke tokens and capture
- * leads with device binding + idempotent offline replay (#1249 F-39).
- *
- * Token storage is SHA-256 only — never log or persist the raw token.
+ * Issue and revoke device-bound booth credentials and capture leads with idempotent offline replay.
+ * Store only SHA-256 token hashes and never persist or log raw credentials.
  */
 
 import "server-only";
@@ -315,9 +313,8 @@ function leadPublicFields(lead: Lead, eventSponsorId: string): LeadPublicFields 
 }
 
 /**
- * #1249 authorization boundary: a lead belongs to a sponsor iff
- * `Lead.eventSponsorId` matches. Always filter by eventSponsorId — never
- * trust a bare leadId from a request without this scope.
+ * Scope every lead lookup by Lead.eventSponsorId because that field establishes sponsor ownership.
+ * A client-supplied leadId alone is not authorization.
  */
 export async function getLeadForEventSponsor(input: {
   leadId: string;
@@ -334,11 +331,8 @@ export async function getLeadForEventSponsor(input: {
 }
 
 /**
- * Default page size for sponsor lead lists (#1250).
- *
- * 50 is large enough for a busy booth half-day without an unbounded DOM,
- * small enough that one page + one contact batch stays a fixed query budget.
- * Callers may request up to {@link SPONSOR_LEADS_MAX_PAGE_SIZE}.
+ * Default sponsor lead pages to 50 rows to bound both rendered items and contact-batch queries.
+ * Callers may request up to SPONSOR_LEADS_MAX_PAGE_SIZE.
  */
 export const SPONSOR_LEADS_DEFAULT_PAGE_SIZE = 50;
 
