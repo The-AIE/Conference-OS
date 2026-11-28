@@ -196,9 +196,11 @@ ignored. Equivalent formats are stored once as canonical digits. International
 `+44…` and `0044…` forms match; local country codes and trunk prefixes are not
 inferred. A shared or recycled number can identify more than one person, so review the matched records before proceeding.
 
-Phone redaction checks complete digit sequences, including digits separated by
-spaces, periods, hyphens, or parentheses. Ambiguous adjacent numeric prose is
-left unchanged rather than partially redacting a longer number.
+Phone redaction joins digits across hyphens and parentheses, a single space
+before a group of at least two digits (optionally parenthesized), or a period
+directly followed by digits. Newlines, commas, and a period followed by a space
+end the number, so adjacent list numbers, addresses, and sentence counts remain
+separate. A match cannot stop inside a longer number, including `0958.123`.
 
 The staged coverage catalog distinguishes a shared record from the subject's
 own columns. For a session linked to the subject's verified Clerk account,

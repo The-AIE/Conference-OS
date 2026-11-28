@@ -10,7 +10,7 @@ import {
   isAnonymizedEmail, isErasedCapability, legacyAnonymizeEmail, normalizeSubjectEmail,
   subjectEmailLookupValues, subjectLedgerKey, volunteerErasedAlias, parseErasedAlias,
 } from '@/lib/data-subject-rights/alias';
-import { PHONE_COLUMNS, phoneMatchClauses, phoneDigits, phoneValueMatches, subjectPhoneDigits } from '@/lib/data-subject-rights/phone-lookup';
+import { PHONE_COLUMNS, findIdsByPhone, phoneDigits, phoneValueMatches, subjectPhoneDigits } from '@/lib/data-subject-rights/phone-lookup';
 import { redactString, rewriteReceiptEmails, valueMentionsSubject } from '@/lib/data-subject-rights/redact';
 import { createErasureRequest, DSAR_STALE_PROCESSING_MS } from '@/lib/data-subject-rights/requests';
 import { flagStaleProcessingDataSubjectRequests, type DsarWatchdogDb } from '@/inngest/data-subject-request-watchdog';
@@ -99,14 +99,19 @@ describe('unwired data-subject foundations', () => {
     expect(redactString(value, bag)).toBe(value);
   });
 
-  // All accepted phone separators can continue a longer number. Ambiguous
-  // adjacent numeric prose must not cause a partial redaction.
   it.each([
-    'Call 1-555-123-4567. 2 guests', '1-555-123-4567 2 guests',
-    'Ref 7 1-555-123-4567', 'Ref 7. 1-555-123-4567. 2 guests',
-  ])('rejects ambiguous adjacent numeric prose: %s', (value) => {
-    expect(valueMentionsSubject(value, [], [PHONE])).toBe(false);
-    expect(redactString(value, bag)).toBe(value);
+    ['Call 1-555-123-4567. 2 guests', 'Call [redacted]. 2 guests'],
+    ['1-555-123-4567 2 guests', '[redacted] 2 guests'],
+    ['Ref 7 1-555-123-4567', 'Ref 7 [redacted]'],
+    ['Ref 7. 1-555-123-4567. 2 guests', 'Ref 7. [redacted]. 2 guests'],
+    ['Phones: 1-555-123-4567 1-555-987-6543', 'Phones: [redacted] 1-555-987-6543'],
+    ['1. 1-555-123-4567', '1. [redacted]'],
+    ['Tel 1-555-123-4567\n12 Main St', 'Tel [redacted]\n12 Main St'],
+    ['1-555-123-4567, 123', '[redacted], 123'],
+    ['1-555-123-4567. 123', '[redacted]. 123'],
+  ])('redacts the subject phone beside numeric prose: %s', (value, expected) => {
+    expect(valueMentionsSubject(value, [], [PHONE])).toBe(true);
+    expect(redactString(value, bag)).toBe(expected);
   });
 
   it.each(['915551234567', '1-555-123-45678', '91-555-123-4567'])('rejects digit substrings of a longer phone: %s', (value) => {
@@ -175,10 +180,10 @@ describe('unwired data-subject foundations', () => {
 
   it.each(Object.keys(PHONE_COLUMNS) as Array<keyof typeof PHONE_COLUMNS>)('uses the mapped phone column for %s', async (table) => {
     const column = PHONE_COLUMNS[table][0];
-    expect(await phoneMatchClauses({}, table, [PHONE])).toEqual([{ [column]: { equals: PHONE } }]);
+    expect(await findIdsByPhone({}, table, column, [PHONE])).toBeNull();
     let sql = '';
     const db = { $queryRaw: async (query: { sql: string }) => { sql = query.sql; return [{ id: 'match' }]; } };
-    expect(await phoneMatchClauses(db, table, [PHONE])).toEqual([{ id: { in: ['match'] } }]);
+    expect(await findIdsByPhone(db, table, column, [PHONE])).toEqual(['match']);
     expect(sql).toContain(`regexp_replace("${column}"`);
   });
 

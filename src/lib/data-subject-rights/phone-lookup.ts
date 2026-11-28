@@ -44,18 +44,13 @@ export async function findIdsByPhone(
   if (values.length === 0) return [];
   const raw = (db as { $queryRaw?: (query: Prisma.Sql) => Promise<unknown> }).$queryRaw;
   if (!raw) return null; // Delegate-only unit doubles; real Prisma clients use SQL.
-  const rows = await raw.call(db, Prisma.sql`SELECT "id" FROM ${Prisma.raw(`"${table}"`)} WHERE regexp_replace(${Prisma.raw(`"${column}"`)}, '[^0-9]', '', 'g') = ANY(${values}::text[])`);
+  // Preserve the existing digits index for both ordinary forms and malformed
+  // repeated 00 prefixes. The bounded range contains every 0000... value;
+  // the canonical equality excludes unrelated numbers inside that range.
+  const stored = Prisma.raw(`regexp_replace("${column}", '[^0-9]', '', 'g')`);
+  const rows = await raw.call(db, Prisma.sql`SELECT "id" FROM ${Prisma.raw(`"${table}"`)} WHERE ${stored} = ANY(${values}::text[]) OR (${stored} >= '0000' AND ${stored} < '0001' AND regexp_replace(${stored}, '^(00)+', '') = ANY(${digits}::text[]))`);
   if (!Array.isArray(rows) || rows.some((row) => typeof row?.id !== 'string' || !row.id)) {
     throw new Error(`${table} phone lookup returned invalid ids`);
   }
   return rows.map((row) => row.id);
-}
-
-
-/** Combine with existing email/Clerk predicates during read-only discovery. */
-export async function phoneMatchClauses(db: object, table: PhoneLookupTable, phones: readonly string[]) {
-  const column = PHONE_COLUMNS[table]?.[0];
-  const ids = await findIdsByPhone(db, table, column, phones);
-  if (ids === null) return phones.filter((phone) => subjectPhoneDigits(phone) !== null).map((phone) => ({ [column]: { equals: phone } }));
-  return ids.length ? [{ id: { in: ids } }] : [];
 }

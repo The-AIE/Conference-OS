@@ -22,6 +22,7 @@ import {
 import { findIdsByPhone, phoneValueMatches, subjectPhoneDigits, type PhoneLookupTable } from './phone-lookup';
 
 const PAGE = 100;
+const RECEIPT_ID_BATCH = 1000;
 
 export type CoverageContext = {
   subjectEmail: string;
@@ -305,9 +306,7 @@ async function load(db: object, del: Delegate, spec: CoverageModel, bag: Bag): P
   const receiptIds = spec.model === 'AuditLog' || spec.model === 'DomainEvent'
     ? await findReceiptIds(db, spec.model, bag.subjectEmail) : [];
   const phoneIds = phoneResults.some((ids) => ids === null) ? null : [...new Set(phoneResults.flatMap((ids) => ids ?? []))];
-  const where = whereFor(spec, bag, emailIds, phoneIds, receiptIds);
-  if (where === null) return [];
-  return readAll(del, spec, where, (row) => {
+  const retain = (row: Row): boolean => {
     if (rowMatches(spec, row, bag)) return true;
     // Indexed receipt and alias-prefix queries return candidates; exact ownership
     // is established here once. Other selectors must return only subject rows.
@@ -318,7 +317,17 @@ async function load(db: object, del: Delegate, spec: CoverageModel, bag: Bag): P
         normalizeSubjectEmail(row[field] as string).startsWith(alias.slice(0, alias.indexOf('@')) + '.')));
     if (prefixCandidate) return false;
     throw new Error(`${spec.model} query returned row ${row.id}, which is not this subject`);
-  });
+  };
+  const rows = new Map<string, Row>();
+  // Unicode-only receipt lookup can return every process-receipt id. Bound each
+  // hydration query, including its cursor pages, instead of one enormous IN.
+  for (let offset = 0; offset < Math.max(1, receiptIds.length); offset += RECEIPT_ID_BATCH) {
+    const ids = receiptIds.slice(offset, offset + RECEIPT_ID_BATCH);
+    const where = offset === 0 ? whereFor(spec, bag, emailIds, phoneIds, ids) : { id: { in: ids } };
+    if (where === null) continue;
+    for (const row of await readAll(del, spec, where, retain)) rows.set(row.id, row);
+  }
+  return [...rows.values()];
 }
 
 function modelsOf(options: CoverageOptions | undefined): readonly CoverageModel[] {

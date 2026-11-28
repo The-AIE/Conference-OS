@@ -819,3 +819,29 @@ it('accepts the canonical context produced from repeated international prefixes'
   expect(ctx.phones).toEqual(['12345678']);
   expect((await harvestSubjectCoverage({}, ctx, { models: [] })).phones).toEqual(['12345678']);
 });
+
+it.each(['AuditLog', 'DomainEvent'])('chunks Unicode-only receipt ids without losing owned rows: %s', async (model) => {
+  const spec = COVERAGE_MODELS.find(s => s.model === model)!;
+  const email = '值@例.中国';
+  const rows = Array.from({ length: 2505 }, (_, index) => ({
+    id: `receipt-${String(index).padStart(4, '0')}`, actorId: index === 0 ? email : 'staff',
+    ...(model === 'AuditLog'
+      ? { action: 'data_subject.export', entityType: 'DataSubjectRequest', entityId: 'synthetic', diff: { email: index % 2 ? GRACE : email } }
+      : { name: 'data_subject.export', payload: { email: index % 2 ? GRACE : email } }),
+  }));
+  const batches = new Map<number, string[]>();
+  const db = {
+    $queryRaw: async () => rows.map(({ id }) => ({ id })),
+    [spec.delegate]: { findMany: async (args: { where: { OR?: Array<{ id?: { in: string[] } }>; id?: { in: string[] } }; take: number; cursor?: { id: string }; skip?: number }) => {
+      const ids = args.where.id?.in ?? args.where.OR?.find(clause => clause.id)?.id?.in ?? [];
+      expect(ids.length).toBeGreaterThan(0);
+      expect(ids.length).toBeLessThanOrEqual(1000);
+      if (!args.cursor) batches.set(batches.size, ids);
+      return page(rows, args);
+    } },
+  };
+  const result = await harvestSubjectCoverage(db, subjectCoverageContext({ subjectEmail: email }), { models: [spec] });
+  expect([...batches.values()].map(ids => ids.length)).toEqual([1000, 1000, 505]);
+  expect([...batches.values()].flat()).toEqual(rows.map(row => row.id));
+  expect(result.idsByDelegate[spec.delegate]).toEqual(rows.filter((_, index) => index % 2 === 0).map(row => row.id));
+});

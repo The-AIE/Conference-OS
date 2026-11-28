@@ -8,6 +8,7 @@
  * Refuses other targets; creates and removes only synthetic fix4-* receipts.
  */
 import assert from 'node:assert/strict';
+import { execFileSync } from 'node:child_process';
 import { createHash } from 'node:crypto';
 import { PrismaClient } from '../../src/generated/prisma/client';
 import { PrismaPg } from '@prisma/adapter-pg';
@@ -68,6 +69,16 @@ async function main() {
       return [];
     } }, table as keyof typeof PHONE_COLUMNS, columns[0], ['0044 20 7946 0958']);
   }
+  const phoneForms = ['+44 20 7946 0958', '0044 20 7946 0958', '0000 44 20 7946 0958', '000000442079460958'];
+  for (const [index, phone] of [...phoneForms, '000000442079460959'].entries()) {
+    await db.commPreference.create({ data: { id: `fix4-phone-${index}`, email: `phone-${index}@example.invalid`, phone, channel: 'sms', category: 'transactional' } });
+  }
+  for (const phone of phoneForms) {
+    assert.deepEqual((await findIdsByPhone(db, 'CommPreference', 'phone', [phone]))?.sort(), phoneForms.map((_, index) => `fix4-phone-${index}`));
+    const found = await harvestSubjectCoverage(db, subjectCoverageContext({ subjectEmail: email, phones: [phone] }),
+      { models: COVERAGE_MODELS.filter(s => s.model === 'CommPreference') });
+    assert.deepEqual(found.idsByDelegate.commPreference.sort(), phoneForms.map((_, index) => `fix4-phone-${index}`));
+  }
   const cases = [email, `Contact ${email}.`, `\n${email}`, `\t${email}`, `\u0001${email}`, `\n\t${email}`, `请联系${email}获取`, `連絡先${email}です`, { [email]: 'identity in key' }];
   for (let i = 0; i < cases.length; i++) {
     await db.auditLog.create({ data: { id: `fix4-audit-${i}`, actorType: 'SYSTEM', actorId: 'staff', action: 'data_subject.export', entityType: 'DataSubjectRequest', entityId: 'synthetic', diff: { nested: [cases[i]!] } } });
@@ -97,9 +108,10 @@ async function main() {
   await db.domainEvent.create({ data: { id: 'fix4-unicode', actorType: 'SYSTEM', actorId: 'staff', name: 'data_subject.export', payload: { note: `请联系${unicodeEmail}。` } } });
   const unicodeHarvest = await harvestSubjectCoverage(db, subjectCoverageContext({ subjectEmail: unicodeEmail }), { models });
   assert.deepEqual(unicodeHarvest.idsByDelegate.domainEvent, ['fix4-unicode']);
-  console.log('PASS: 11 index plans (receipt generic plans use partial GIN); receipt and ordinary 10KB token writes; all selector indexes survive replay; nested/key/control-character and Unicode receipts; neighbor and token-collision exclusion; stored rows unchanged.');
+  console.log(`PASS head=${execFileSync('git', ['rev-parse', 'HEAD'], { encoding: 'utf8' }).trim()}: repeated-00 phone discovery; 11 index plans (receipt generic plans use partial GIN); receipt and ordinary 10KB token writes; all selector indexes survive replay; nested/key/control-character and Unicode receipts; neighbor and token-collision exclusion; stored rows unchanged.`);
 }
 runProof(main, [
+  () => db.commPreference.deleteMany({ where: { id: { startsWith: 'fix4-phone-' } } }),
   () => db.auditLog.deleteMany({ where: { id: { startsWith: 'fix4-' } } }),
   () => db.domainEvent.deleteMany({ where: { id: { startsWith: 'fix4-' } } }),
 ], [() => db.$disconnect(), () => sql.end()])

@@ -16,7 +16,16 @@ const EMAIL_WRAPPER = /['`{}*_~|]/;
 /** Glue that would make a digit run part of a longer token. */
 const PHONE_GLUE = /[A-Za-z0-9!#$%'*+\^_`{|}~]/;
 const ID_ATOM = /[A-Za-z0-9_-]/;
-const PHONE_SEPARATOR = /[().\-\s]/;
+/** Spaces join multi-digit groups (optionally parenthesized), not single prose digits.
+ * Periods join digits directly; sentence punctuation and newlines end a number. */
+function phoneSeparatorAt(value: string, at: number): boolean {
+  const char = value[at];
+  if (char === '-' || char === '(' || char === ')') return true;
+  if (char === '.') return isDigit(value[at + 1] ?? '');
+  if (char !== ' ') return false;
+  const next = at + (value[at + 1] === '(' ? 2 : 1);
+  return isDigit(value[next] ?? '') && isDigit(value[next + 1] ?? '');
+}
 type RedactSubject = {
   subjectEmail: string;
   emails: readonly string[];
@@ -114,7 +123,7 @@ function matchingPhoneSpans(value: string, subjectDigits: string): PhoneSpan[] {
       if (isDigit(char)) {
         digits += char;
         end = cursor + 1;
-      } else if (!digits.length || !PHONE_SEPARATOR.test(char)) break;
+      } else if (!digits.length || !phoneSeparatorAt(value, cursor)) break;
       cursor += 1;
     }
     if (boundary && digits && isOutside(value[end], PHONE_GLUE) && phoneDigits(digits) === subjectDigits) {
