@@ -4,14 +4,9 @@
  */
 
 /**
- * Public system status / readiness probes for #10.
- *
- * Live checks use existing models only (DB + DomainEvent heartbeat from the
- * hourly Inngest `app-health-heartbeat` function). Key third-party services
- * are reported as configured/not_configured from env presence so the public
- * endpoint never calls vendor APIs or leaks secrets.
- *
- * See docs/runbooks/uptime-status.md.
+ * Report public readiness from the database and the hourly health heartbeat, while exposing
+ * third-party integrations only as configured or not configured from environment presence. Never
+ * call vendor APIs or reveal secrets from the status endpoint.
  */
 
 import { prisma } from "@/lib/db";
@@ -134,11 +129,9 @@ export function resolveStatusVersion(env: StatusEnv = process.env): string | nul
 }
 
 /**
- * Read-only snapshot of *this* deployment for the site-admin System page (#1125).
- * Reuses {@link resolveStatusVersion}; never compares against upstream releases.
- *
- * Vercel does not expose a commit timestamp as a system env var, so that field
- * is omitted rather than invented.
+ * Read-only snapshot of this deployment for the site-admin System page. Reuse
+ * resolveStatusVersion and never compare against upstream releases. Omit the commit timestamp
+ * because Vercel does not expose it as a system environment variable.
  */
 export type DeploymentSnapshot = {
   /** Short version id: 7-char SHA when on Vercel, else package version if set. */

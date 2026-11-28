@@ -185,8 +185,3 @@ export async function deleteCustomPolicy(policyId: string) {
   revalidatePath(`/organizer/events/${policy.event.slug}/settings`);
   return policy;
 }
-
-/**
- * @deprecated (#658) ESP binding is deployment-wide on SiteIntegrationSettings.
- * Rejects writes so stale clients cannot mutate deprecated Event columns.
- */

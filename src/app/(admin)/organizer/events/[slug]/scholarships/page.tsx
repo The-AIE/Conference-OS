@@ -145,8 +145,8 @@ export default async function ScholarshipsPage({
     approvedCount: o._count.scholarshipApplications,
   }));
 
-  // Aggregate self-ID / employment for organizer reporting only (#27).
-  // Uses full event set (not the current page filter) so counts stay stable.
+  // Aggregate optional self-ID and employment only for organizer reporting, using the full event set
+  // so filters do not change the totals.
   const selfIdRows = await prisma.scholarshipApplication.findMany({
     where: { eventId: event.id },
     select: {

@@ -163,10 +163,9 @@ export async function validateSessionRelations(
 }
 
 /**
- * Hard-block room and speaker double-bookings for create/edit session actions
- * (#390 room, #743 speaker). Unassigned sessions (null roomId) still enforce
- * speaker time conflicts; room checks run only when a room is selected.
- * Throws ScheduleMutationError INVALID_PLACEMENT with a clear conflict message.
+ * Block room and speaker double-bookings for session creation and edits. Unassigned sessions
+ * still enforce speaker conflicts; check rooms only when selected. Throw ScheduleMutationError
+ * INVALID_PLACEMENT with the conflict message.
  */
 export async function assertSessionRoomPlacement(input: {
   eventId: string;
@@ -264,7 +263,7 @@ export async function moveScheduledSession(
       );
     }
 
-    // Room overlaps when assigned; speaker overlaps always (#743).
+    // Check room overlap when a room is assigned and speaker overlap for every placement.
     const guards = input.target.roomId
       ? await (async () => {
           const { room, sessions } = await placementContext(

@@ -4,10 +4,7 @@
  */
 import 'server-only';
 
-/**
- * #520 AttendanceException queue — persist detector findings, resolve /
- * dismiss with actor + reason (audit).
- */
+/** Persist attendance exceptions with actor and reason for resolution or dismissal auditing. */
 
 import type { AttendanceException, Prisma } from '@prisma/client';
 import { prisma } from '@/lib/db';

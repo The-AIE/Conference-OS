@@ -4,39 +4,12 @@
  */
 
 /**
- * Canonical resolver for protected database hosts (application/TypeScript side).
- *
- * A "protected" host is one that a NON-production environment must never point
- * at. The default list is derived from config/install-database-map.json — the
- * single source of truth:
- *
- *   - the canonical install (`slug === "canonical"`) is always included
- *   - every other install with a non-empty `pinBranch` is included
- *     (those have a controlled production-migrate path; build-time apply
- *     must refuse them)
- *   - installs with `pinBranch: null` (today: conference-os-demo) are NOT
- *     in THIS isolation-derived set. Note this is not the migrate-deploy
- *     apply decision: the migrate-deploy policy unions this set with every
- *     install's production fingerprint and so ALSO refuses demo at
- *     Vercel-build time (#1420, Option A). See
- *     scripts/migrate-deploy-policy.mjs resolveBuildApplyRefusedHosts.
- *
- * The DATABASE_URL env guard (src/lib/database-url.ts, #1470) does not
- * use this migrate-deploy set as its default. It treats EVERY install's
- * `neon.production.endpointFingerprint` as production — including
- * `pinBranch: null` — and fails closed on any host that cannot be proven
- * non-production (loopback or a documented preview/nonprod fingerprint),
- * unless the caller opts into build-isolation mode.
- *
- * The value used is `neon.production.endpointFingerprint`. The guard is
- * offline: it never resolves Neon project ids over the network.
- *
- * PROTECTED_DATABASE_HOSTS, when set, is UNIONed with that derived set.
- * It may only add hosts — never replace — so omitting ATA from the var must
- * not unprotect it (#1405 round-3 residual A).
- *
- * Mirrors scripts/protected-database-hosts.mjs; both read the same map and
- * must produce the identical default set.
+ * Derive protected production database hosts offline from config/install-database-map.json: always
+ * include the canonical install and installs with a production pinBranch, then union
+ * operator-supplied hosts without allowing them to replace defaults. Build-apply policy separately
+ * refuses every production fingerprint, including demo, while the runtime DATABASE_URL guard fails
+ * closed unless a host is proven loopback or documented non-production; keep the TypeScript and
+ * script implementations identical.
  */
 
 import { domainToASCII } from "node:url";
@@ -170,13 +143,9 @@ export const PRODUCTION_DATABASE_HOST_MARKER: string =
   canonicalProductionEndpointFingerprint(installDatabaseMap);
 
 /**
- * Resolve the protected host list for this environment.
- *
- * PROTECTED_DATABASE_HOSTS, when set, is UNIONed with the derived
- * canonical+pinBranch set. It may only add hosts — never replace — so
- * omitting ATA from the var cannot unprotect it (#1405 round-3 residual A).
- * Blank entries are ignored; a value of only separators falls back to
- * defaults rather than silently protecting nothing.
+ * Resolve protected hosts by trimming nonblank PROTECTED_DATABASE_HOSTS entries and unioning them
+ * with derived defaults. De-duplicate case-insensitively while preserving each first spelling; this
+ * function does not validate hostname syntax. Empty or separator-only input retains every default.
  */
 export function resolveProtectedDatabaseHosts(
   env: NodeJS.ProcessEnv | Record<string, string | undefined> = process.env,
@@ -220,8 +189,8 @@ export function matchesProtectedDatabaseHost(
 }
 
 /**
- * Percent-decode, lowercase, strip one trailing dot, strip IPv6 brackets.
- * No IDNA — the proven-safe allowlist must see this pre-IDNA form (#1483).
+ * Shape a host by percent-decoding, lowercasing, removing one trailing dot, and stripping IPv6
+ * brackets. Do not apply IDNA on this proven-safe allowlist path.
  */
 function shapeDatabaseHost(
   host: string | null | undefined,
@@ -245,21 +214,10 @@ function shapeDatabaseHost(
 }
 
 /**
- * Normalize a connection-string host for equality and denylist checks.
- *
- * Percent-decode, lowercase, strip one trailing dot, strip surrounding
- * IPv6 brackets, then apply IDNA (`domainToASCII`) so a homoglyph of a
- * production endpoint compares equal to the ASCII fingerprint (#1483).
- * Returns `null` when percent-decoding throws or IDNA yields empty —
- * callers must treat that as "cannot prove equal / cannot prove safe"
- * (fail closed). Empty or missing input returns `""`.
- *
- * IPv6 literals (a `:` after bracket stripping) skip IDNA:
- * `domainToASCII("::1")` is empty, and loopback must remain allowed.
- *
- * IDNA belongs only on the denylist / equality path, where it makes the
- * guard stricter. {@link isProvenSafeDatabaseHost} must not treat an
- * IDNA-derived form as proven-safe.
+ * Normalize hosts for equality and denylist checks by shaping them and applying IDNA to non-IPv6
+ * names so Unicode homographs compare with ASCII production fingerprints. Return null on invalid
+ * decoding or IDNA and require callers to fail closed; keep IDNA-derived forms out of the
+ * proven-safe allowlist path.
  */
 export function normalizeDatabaseHost(
   host: string | null | undefined,
@@ -296,11 +254,8 @@ export function isLocalDatabaseHost(hostname: string): boolean {
 }
 
 /**
- * Documented preview / nonprod Neon fingerprints that the env guard may
- * treat as proven-safe (#1470 fail-closed allowlist).
- *
- * Source: docs/DEPLOYMENT.md (conference-os-nonprod and
- * conference-os-demo-staging). Not an allowlist of production hosts.
+ * Allow only the documented preview and non-production Neon endpoint fingerprints as proven-safe.
+ * These values come from docs/DEPLOYMENT.md and never include production hosts.
  */
 const DOCUMENTED_SAFE_NEON_FINGERPRINTS: readonly string[] = Object.freeze([
   "ep-little-sound-avxpucoh",
@@ -308,10 +263,9 @@ const DOCUMENTED_SAFE_NEON_FINGERPRINTS: readonly string[] = Object.freeze([
 ]);
 
 /**
- * Every install's production endpoint fingerprint, including
- * `pinBranch: null` demo production (#1470). Distinct from
- * {@link deriveProtectedDatabaseHosts}, which still omits demo so
- * migrate-deploy can apply there (#1365).
+ * Derive every install's production endpoint fingerprint, including demo installs without a
+ * pinBranch, for runtime production detection. This set is intentionally broader than the
+ * build-isolation set used by deriveProtectedDatabaseHosts.
  */
 export function deriveAllProductionEndpointFingerprints(
   map: InstallDatabaseMap,
@@ -401,42 +355,19 @@ export const SAFE_DATABASE_HOST_FINGERPRINTS: readonly string[] = Object.freeze(
 
 export type ProvenSafeDatabaseHostOptions = {
   /**
-   * When true, a needle that equals a safe fingerprint is proven-safe.
-   * Only for values that arrived from a Neon selector field
-   * (`options=endpoint=` / `options=project=`). Authority and driver
-   * hosts must not set this — a single-label DNS name equal to a
-   * fingerprint is not a Neon-controlled FQDN (#1483).
+   * Allow equality with a bare safe endpoint fingerprint only when the value came from a Neon
+   * endpoint or project selector. Authority and driver hosts must never opt in because an identical
+   * single-label DNS name is not proven Neon-controlled.
    */
   allowBareEndpointId?: boolean;
 };
 
 /**
- * True when `host` is loopback or a documented preview/nonprod Neon
- * fingerprint. Hostnames must be
- * `{fingerprint}[-pooler].{c-N.}?{region}.{aws|azure|gcp}.neon.tech`
- * — the fingerprint label sits directly beneath the Neon cloud zone
- * (optional compute id `c-N`, then region + cloud), not at arbitrary
- * depth under `*.neon.tech`.
- *
- * The `needle === fingerprint` equality branch is opt-in via
- * `allowBareEndpointId` and is only for values that arrived from a
- * Neon selector field (`options=endpoint=` / `options=project=`).
- * Callers must thread that provenance; authority hostnames and
- * driver hosts must not set it. A single-label DNS name equal to a
- * fingerprint is not a Neon-controlled FQDN (#1483).
- *
- * IDNA must not manufacture an allowlist match: if the pre-IDNA
- * shaped host is not already its ASCII form, the host is not
- * proven-safe. IPv6 literals skip that check (`domainToASCII("::1")`
- * is empty; loopback must remain allowed).
- *
- * Substring matching is intentionally not used here: an allowlist that
- * merely `includes(fingerprint)` would treat
- * `ep-<id>-anything.us-east-1.aws.neon.tech` as proven-safe (#1470 4b),
- * and a leftmost-label-only check would treat
- * `ep-<id>.attacker.example.neon.tech` as proven-safe (#1470 round 3).
- * (`matchesProtectedDatabaseHost` keeps `includes` — there substring
- * matching is the fail-closed direction.)
+ * Prove a database host safe only when it is loopback or exactly matches a documented
+ * non-production Neon hostname shape, with the fingerprint directly beneath the expected compute,
+ * region, cloud, and neon.tech labels. Bare fingerprint equality requires selector provenance,
+ * Unicode forms cannot gain safety through IDNA, and substring or arbitrary-depth matches are
+ * forbidden; denylist matching may remain broader because false positives fail closed.
  */
 export function isProvenSafeDatabaseHost(
   host: string | null | undefined,

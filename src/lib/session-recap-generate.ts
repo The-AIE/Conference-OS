@@ -3,12 +3,7 @@
  * SPDX-License-Identifier: AGPL-3.0-or-later
  */
 
-/**
- * Anthropic-backed session recap generation (#166).
- *
- * Isolated from pure helpers in session-recap.ts so unit tests can cover
- * prompt/parse/voice without loading the SDK.
- */
+/** Keep provider-backed recap generation separate from pure prompt, parsing, and voice helpers. */
 
 import Anthropic from '@anthropic-ai/sdk';
 import {
@@ -27,10 +22,7 @@ export type GenerateSessionRecapResult =
   | { ok: true; recap: GeneratedSessionRecap; model: string }
   | { ok: false; error: string };
 
-/**
- * Call Claude to draft recap + newsletter summary for one session.
- * Does not write to the database and does not publish.
- */
+/** Draft a recap and newsletter summary without writing to the database or publishing. */
 export async function generateSessionRecapDraft(
   source: SessionRecapSource,
   options?: { apiKey?: string; model?: string }

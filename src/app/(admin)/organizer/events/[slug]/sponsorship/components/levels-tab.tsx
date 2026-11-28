@@ -355,7 +355,7 @@ export function LevelsTab({
   );
 }
 
-/** Accessible add/edit benefit dialog with add-on multi-select (#285). */
+/** Use an accessible add/edit benefit dialog with add-on multi-selection. */
 
 function BenefitDialog({
   open,

@@ -15,8 +15,8 @@ import { errorResponseFromUnknown } from "@/lib/errors";
 const log = createLogger("meetup-member-sync-route");
 
 /**
- * Idempotent Meetup member-link + attendance sync (#279).
- * Gated by admin session or CRON_SECRET (same pattern as /api/meetup/sync).
+ * Sync Meetup member links and attendance idempotently, requiring an admin session or CRON_SECRET
+ * as on /api/meetup/sync.
  */
 function verifyCronSecret(
   provided: string | null,

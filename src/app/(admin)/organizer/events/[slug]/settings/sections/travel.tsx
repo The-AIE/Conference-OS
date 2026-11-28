@@ -5,10 +5,8 @@
  */
 
 /**
- * #9: organizer editor for the public Travel section. Add/edit/remove hotel
- * blocks, set free-text transit info. Parking is read-only here — it stays
- * owned by Venue.parkingInfo (Venue & Rooms tab) so there is exactly one
- * place to edit it.
+ * Edit public travel hotel blocks and transit information here. Keep parking read-only because
+ * Venue.parkingInfo in Venue & Rooms is its single writable source.
  */
 
 import { useRef, useState, type MouseEvent } from 'react';
@@ -55,17 +53,11 @@ export default function TravelSection({
   const [hotels, setHotels] = useState<TravelHotelBlock[]>(initial.hotels);
   const [transitInfo, setTransitInfo] = useState(initial.transitInfo ?? '');
   const [isSaving, setIsSaving] = useState(false);
-  // #9 round 2 review, blocking finding 4: tracks unsaved edits so the
-  // Venue & Rooms handoff (a full navigation, since settings tabs live in
-  // the URL's `?tab=`) can warn before silently discarding them.
+  // Track unsaved travel changes before the full navigation to Venue & Rooms so the handoff cannot
+  // silently discard them.
   const [isDirty, setIsDirty] = useState(false);
-  // #9 round 3 review, blocking finding 1: inputs stay enabled during a
-  // save, so a mutation can land WHILE a request is in flight. The naive
-  // `setIsDirty(false)` on success would clear that edit's dirty flag even
-  // though it was never part of the submitted payload. `savingRef` marks
-  // the in-flight window; `editedDuringSaveRef` records whether a mutation
-  // happened inside it, so a successful save only clears `isDirty` when
-  // nothing changed since the request was sent.
+  // Track edits made during an in-flight save because inputs remain enabled. Clear dirty state on
+  // success only when no edit occurred after the submitted snapshot.
   const savingRef = useRef(false);
   const editedDuringSaveRef = useRef(false);
 
@@ -156,16 +148,9 @@ export default function TravelSection({
         })),
         transitInfo: transitInfo.trim() || null,
       });
-      // #9 round 2 review, blocking finding 4: do NOT overwrite local state
-      // from the server's response here — inputs stay enabled during the
-      // save, so a keystroke made mid-flight would otherwise be silently
-      // discarded when the (now-stale) response lands. What's on screen is
-      // exactly what was just validated and submitted.
-      //
-      // #9 round 3 review, blocking finding 1: only clear `isDirty` when
-      // nothing mutated state during this save's in-flight window — an
-      // edit typed after Save was clicked was never part of the payload
-      // above and must still be treated (and warned about) as unsaved.
+      // Preserve local input after saving because a response may arrive after the visitor has typed newer
+      // values. Keep dirty state when any edit occurred during the request so those unsent changes still
+      // trigger navigation warnings.
       setIsDirty(editedDuringSaveRef.current);
       toast.success('Travel settings saved');
     } catch (error) {

@@ -61,7 +61,7 @@ export default async function DirectorySettingsPage({
     notFound();
   }
 
-  // Feature flag gates the settings surface (#442). Off = 404, not a teaser.
+  // Return 404 for directory settings when the feature is disabled; do not expose a teaser surface.
   if (!isFeatureEnabled(event, ATTENDEE_DIRECTORY_FLAG)) {
     notFound();
   }

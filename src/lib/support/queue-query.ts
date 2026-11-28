@@ -3,9 +3,7 @@
  * SPDX-License-Identifier: AGPL-3.0-or-later
  */
 
-/**
- * Server-side sort + filter helpers for the support case queue (#891).
- */
+/** Sort and filter the support-case queue on the server. */
 
 import {
   SUPPORT_CASE_STATUS_LABELS,

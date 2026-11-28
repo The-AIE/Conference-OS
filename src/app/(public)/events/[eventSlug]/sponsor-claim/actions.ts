@@ -41,7 +41,7 @@ export async function claimSponsorCompTicketAction(input: {
   );
   if (!rl.ok) return { error: rl.error };
 
-  // #951: additive bot classification, checked before any DB write.
+  // Classify bots before writing a sponsor comp claim.
   const bot = await assertNotBot();
   if (!bot.ok) return { error: bot.error };
 
@@ -62,7 +62,8 @@ export async function claimSponsorCompTicketAction(input: {
     };
   } catch (error) {
     if (error instanceof AlreadyRegisteredError) {
-      // #2001: plain message plus the recovery email to the stored address.
+      // Every caller gets the same duplicate response and recovery guidance goes only to the stored
+      // email address. The helper computes verifiedOwner, but this flow intentionally discards it.
       const actor = await getCurrentUserOrTestIdentity().catch(() => null);
       const { error: message, code } = respondToDuplicateRegistration(error, actor, input.email);
       return { error: message, code };

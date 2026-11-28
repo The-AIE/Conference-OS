@@ -9,21 +9,11 @@ import { strictSpeakerNameKey } from "@/lib/speaker-display";
 import { normalizeOptionalHttpUrl } from "@/lib/url-validation";
 
 /**
- * Panels and co-presented talks: more than one speaker on a session.
- *
- * Session.speaker* holds the primary speaker (a panel's moderator or a talk's
- * lead). SessionSpeaker rows, when any exist, are the session's full ordered
- * lineup, and every public surface renders them instead of the flat fields
- * (public-speaker-people.ts, schedule/session-detail.tsx). So once a session
- * has co-speakers, row 0 mirrors the primary and rows 1..n are the
- * co-speakers in the organizer's order.
- *
- * With no co-speakers, extra rows are removed and a lone row for the primary
- * (from an import or seed) is kept and refreshed.
- *
- * Account links (#2001) belong to people: a row keeps its clerkUserId while
- * its name keeps the same strict key, and loses it when renamed to someone
- * else. The primary's link follows Session.speakerClerkUserId.
+ * When SessionSpeaker rows exist, treat them as the complete ordered public lineup: row zero
+ * mirrors the flat primary speaker and later rows are co-speakers; without co-speakers, remove
+ * extras while retaining and refreshing a lone imported primary row. Preserve a row account link
+ * only while its strict person key is unchanged, clear it on a rename to another person, and keep
+ * the primary link synchronized with Session.speakerClerkUserId.
  */
 
 export const MAX_CO_SPEAKERS = 20;

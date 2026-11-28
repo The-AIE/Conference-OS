@@ -114,22 +114,3 @@ export async function deleteFaqItem(faqItemId: string) {
   revalidatePath(`/organizer/events/${faqItem.event.slug}/settings`);
   return faqItem;
 }
-
-/**
- * #1464: best-effort expire+cancel of open single-ticket checkout sessions
- * when demo mode turns on. Group-order seats are excluded (see #1569).
- *
- * Cancel each registration BEFORE expiring its Stripe session, and only
- * expire when the cancel actually took effect (round-4 review finding):
- * re-checking demoMode at write time (not the value this call started
- * with) stops a concurrent toggle-OFF from cancelling a registration
- * that is legitimately PENDING again, but the two calls are still
- * separate requests — doing the DB transition FIRST and gating the
- * Stripe call on its result means a toggle-OFF that lands between the
- * findMany and here leaves BOTH the registration PENDING and its
- * checkout session untouched, instead of leaving the registration
- * correctly PENDING but its still-valid session irreversibly expired.
- *
- * Not exported: "use server" modules may only export async functions, and
- * this is an internal step of updateDemoMode, not an action.
- */

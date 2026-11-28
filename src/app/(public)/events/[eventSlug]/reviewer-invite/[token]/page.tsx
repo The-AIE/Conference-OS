@@ -24,12 +24,9 @@ function isInviteTokenExpired(expiresAt: Date | string): boolean {
 }
 
 /**
- * Magic-link claim landing for external CFP reviewers (#448).
- *
- * Verifies HMAC-signed, expiring, single-use token. On success, grants a
- * scoped session cookie (no full account required) and redirects to the
- * event review queue. Optional Clerk sign-in is offered after claim for
- * accountability, but is not required to start scoring.
+ * Validate the signed, expiring reviewer invite before showing confirmation. An explicit claim
+ * grants an event-scoped session without requiring a full account; Clerk sign-in remains optional
+ * for accountability.
  */
 export default async function CfpReviewerInviteClaimPage({
   params,
@@ -168,11 +165,8 @@ export default async function CfpReviewerInviteClaimPage({
     );
   }
 
-  // Valid, unused invite: render a client confirmation step instead of
-  // claiming (consuming the single-use token) on this GET render. #963
-  // item 2 / #965 — a mere link-preview bot or email security scanner
-  // fetching this page must never burn the token; only an explicit,
-  // human-initiated click (handled client-side) does.
+  // Render confirmation for a valid unused token without consuming it on GET. Only the client
+  // confirmation action should claim it, so automated link fetches remain harmless.
   return (
     <ReviewerInviteConfirmClient
       eventSlug={event.slug}

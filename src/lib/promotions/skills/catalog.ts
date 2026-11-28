@@ -4,11 +4,8 @@
  */
 
 /**
- * Starter promotion playbooks (#437). Conference-agnostic; driven by
- * SkillEventContext (dates, speakers, tickets, tracks, sponsors).
- *
- * To add a skill: define a PromotionSkill object and append it to
- * STARTER_PROMOTION_SKILLS — no changes to the runner shell required.
+ * Define conference-agnostic promotion playbooks from SkillEventContext. Add a playbook by
+ * appending one PromotionSkill to STARTER_PROMOTION_SKILLS without changing the runner.
  */
 
 import type { PromotionSkill, SkillEventContext } from './types';
@@ -176,7 +173,7 @@ export const lastChanceSkill: PromotionSkill = {
   buildSchedule: lastChanceSchedule,
 };
 
-/** Built-in playbooks shipped with #437. Order is UI display order. */
+/** List built-in promotion playbooks in user-interface display order. */
 export const STARTER_PROMOTION_SKILLS: PromotionSkill[] = [
   earlyBirdSkill,
   speakerAnnouncementSkill,

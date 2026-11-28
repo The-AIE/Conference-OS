@@ -4,15 +4,10 @@
  */
 
 /**
- * Resend delivery webhooks (#97).
- *
- * Subscribes (operator-configured) to email.bounced / email.complained /
- * email.suppressed. Verifies Svix signature, suppresses non-transactional
- * email preferences, and marks matching BroadcastRecipient / SpeakerComm rows
- * as BOUNCED.
- *
- * Graceful when RESEND_WEBHOOK_SECRET is unset: returns 503 so the operator
- * notices misconfiguration without silently accepting forged events.
+ * Verify Svix signatures on operator-configured Resend bounce, complaint, and suppression events
+ * before suppressing nontransactional email preferences and marking matching BroadcastRecipient or
+ * SpeakerComm rows BOUNCED. Return 503 when RESEND_WEBHOOK_SECRET is absent so misconfiguration is
+ * visible and forged events are not accepted.
  */
 
 import { createLogger } from "@/lib/logger";

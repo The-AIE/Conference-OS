@@ -34,21 +34,9 @@ const GENERIC_ERROR_MESSAGE =
 const NO_TOKEN_MESSAGE = 'This verification link is invalid.';
 
 /**
- * #965 finding 1 — moves the actual verification mutation off the
- * GET-triggered page-render path (where an email security scanner or
- * link-preview bot fetching the link could mark a registration verified
- * without a human ever seeing the page) onto a client-side call made
- * after hydration, through the already-rate-limited, now BotID-protected
- * `verifyEmailTokenAction`. A plain HTTP GET (no JS execution) never
- * mutates anything; only a real browser running this component's effect
- * does.
- *
- * Deliberately imports `VerifyOutcome` as a type-only import (erased at
- * compile time) and never imports `verifyOutcomeMessage` or
- * `buildConfirmationUrl` at runtime — both pull in `node:crypto` via
- * `@/lib/registration-verify` / `@/lib/confirmation-token`, which a
- * Client Component must never bundle. The server action already returns
- * a ready-to-render `message` and (when applicable) `confirmationUrl`.
+ * Verify through the protected Server Action after hydration so a plain GET from a link scanner
+ * cannot mutate registration state. Import VerifyOutcome only as a type and use the action's
+ * ready-made message and confirmation URL to keep node:crypto out of the client bundle.
  */
 export default function VerifyEmailClient({
   eventSlug,
@@ -68,9 +56,8 @@ export default function VerifyEmailClient({
   );
 
   useEffect(() => {
-    // A missing token is always invalid regardless of the event — no
-    // need to spend a rate-limit slot or a BotID check on a request that
-    // can never succeed (round-2 cross-vendor review finding).
+    // Skip requests with no token: they cannot succeed and should not consume a rate-limit slot or
+    // BotID check.
     if (!token) return;
     let cancelled = false;
     verifyEmailTokenAction({ eventSlug, token })

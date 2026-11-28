@@ -338,17 +338,13 @@ function resolveRefundAmountCents(registration: {
 }
 
 /**
- * #20 proactive chargeback defense: issue Stripe refunds for selected
- * registrations. Partial failure is intentional — one bad refund must not
- * block the rest of the batch.
+ * Proactively defend against chargebacks by refunding selected registrations. Look up the
+ * PaymentIntent in Registration.stripePaymentId, written by the checkout.session.completed webhook.
+ * Allow independent failures so one failed refund does not stop the batch.
  *
- * Lookup: `Registration.stripePaymentId` (PaymentIntent id written by the
- * checkout.session.completed webhook). No schema change required.
- *
- * Group orders stamp the SAME PaymentIntent on every seat. Refunds always
- * pass an explicit `amount` when known; shared-PI seats without a reliable
- * per-seat amount are refused (manual Stripe handling) instead of a full
- * PaymentIntent refund that would wipe sibling tickets.
+ * Supply an explicit amount when known. Group seats share a PaymentIntent, so refuse shared-PI
+ * seats without a reliable per-seat amount for manual handling instead of refunding sibling tickets.
+ * A unique-PI seat with an unknown amount still receives a full refund.
  */
 
 export async function bulkRefundRegistrations(input: {

@@ -4,11 +4,7 @@
  */
 import 'server-only';
 
-/**
- * #520 session roster + CSV export for reconciliation.
- * Reconstructs entry/exit from the active evidence chain. Does not store
- * eligible minutes (those are computed by #521).
- */
+/** Reconstruct roster entry and exit from active evidence and compute eligible minutes elsewhere. */
 
 import type { AttendanceEvidenceKind } from '@prisma/client';
 import { prisma } from '@/lib/db';

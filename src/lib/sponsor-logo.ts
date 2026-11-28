@@ -4,15 +4,10 @@
  */
 
 /**
- * Public sponsor-logo resolution (#718).
- *
- * Seeded demo data (and some stale EventSponsor rows) store DiceBear
- * "shapes" geometric placeholders as logoUrl. Those must never reach the
- * public sponsors wall or event-landing strip — fall back to a hand-designed
- * Space Jam mark when we have one, otherwise the clean company-name
- * wordmark treatment already used when logoUrl is null.
- *
- * Real uploaded / self-hosted logos pass through unchanged. No schema.
+ * Filter seeded or stale DiceBear shapes placeholders out of public sponsor walls and landing
+ * strips, using the owned Space Jam mark where applicable and otherwise the existing company-name
+ * wordmark fallback. Pass real uploaded or self-hosted logos through unchanged without schema
+ * changes.
  */
 
 /** Hand-designed SVG lockups under public/sponsors/space-jam/ (AI Space Jam). */
