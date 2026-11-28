@@ -187,6 +187,48 @@ describe("primary erasure field oracle", () => {
 });
 
 describe("exact generic operations", () => {
+  it("TicketOrder does not grant billing ownership for another subject's keyed alias", () => {
+    const oracle = oracles().find((item) => item.model === "TicketOrder")!;
+    const row = { id: "row-1", ...oracle.dirty, billingEmail: anonymizeEmail(foreign) };
+    expect(plan(primary("TicketOrder"), row)).toEqual({
+      purchaserFirstName: "Redacted", purchaserLastName: "Redacted", purchaserEmail: anonymizeEmail(email),
+    });
+  });
+  it.each(["Registration", "ScholarshipApplication", "CfpSubmission"])("%s upgrades a legacy email on an otherwise terminal row", (model) => {
+    const oracle = oracles().find((item) => item.model === model)!;
+    expect(plan(primary(model), { id: "row-1", ...oracle.terminal, email: legacyAnonymizeEmail(email) }))
+      .toEqual({ email: anonymizeEmail(email) });
+  });
+  it.each(["Registration", "ScholarshipApplication", "CfpSubmission", "SessionSignup", "AttendeeConsent"])(
+    "%s aliasAny preserves another subject's keyed aliases after independent ownership", (model) => {
+      const oracle = oracles().find((item) => item.model === model);
+      const spec = oracle ? primary(model) : coverage(model);
+      const field = model === "AttendeeConsent" ? "attendeeEmail" : "email";
+      const terminal = oracle?.terminal ?? { name: null, clerkUserId: null, sourceIp: null };
+      for (const alias of [anonymizeEmail(foreign), volunteerErasedAlias(foreign, "row-1")]) {
+        const row: Row = { id: "row-1", ...terminal, [field]: alias };
+        expect(plan(spec, row)).toEqual({});
+        expect(row[field]).toBe(alias);
+      }
+      expect(plan(spec, { id: "row-1", ...terminal, [field]: volunteerErasedAlias(email, "row-1") }))
+        .toEqual({ [field]: anonymizeEmail(email) });
+    },
+  );
+  it("uses the exact alias-shaped subject for live EventMember and VolunteerProfile mailboxes", () => {
+    const oracle = oracles().find((item) => item.model === "VolunteerProfile")!;
+    for (const alias of [anonymizeEmail(email), volunteerErasedAlias(email, "other-row"), legacyAnonymizeEmail(email)]) {
+      const exact = subjectCoverageContext({ subjectEmail: alias });
+      expect(planErasure(coverage("EventMember"), { id: "row-1", email: foreign, userId: null }, owned, exact))
+        .toEqual({ email: alias });
+      const row = { id: "row-1", ...oracle.terminal, email: foreign, emailNormalized: foreign };
+      expect(planErasure(primary("VolunteerProfile"), row, owned, exact))
+        .toEqual({ email: alias, emailNormalized: alias });
+    }
+  });
+  it("canonicalizes a GroupSeat invitation matching this row's derived subject alias", () => {
+    expect(plan(primary("GroupSeat"), { id: "row-1", inviteEmail: volunteerErasedAlias(email, "row-1") }))
+      .toEqual({ inviteEmail: anonymizeEmail(email) });
+  });
   it.each(["Registration", "ScholarshipApplication", "CfpSubmission"])("%s erases an alternate mailbox after independent ownership", (model) => {
     const oracle = oracles().find((item) => item.model === model)!;
     expect(plan(primary(model), { id: "row-1", ...oracle.terminal, email: foreign })).toEqual({ email: anonymizeEmail(email) });
@@ -283,6 +325,15 @@ describe("exact generic operations", () => {
 });
 
 describe("fail closed", () => {
+  it("rejects inherited ownership even when the inherited value is true", () => {
+    expect(() => planErasure(primary("GroupSeat"), { id: "row-1", inviteEmail: email },
+      Object.create({ owned: true }), subject)).toThrow("Invalid erasure planning observation");
+  });
+  it("validates undefined fields even when neither TicketOrder partition is owned", () => {
+    const oracle = oracles().find((item) => item.model === "TicketOrder")!;
+    const row = { id: "row-1", ...oracle.dirty, purchaserEmail: foreign, billingEmail: foreign, taxId: undefined };
+    expect(() => plan(primary("TicketOrder"), row)).toThrow("Invalid erasure planning observation");
+  });
   it("rejects mutations of the exported catalog itself, not just modified policy copies", () => {
     const spec = primary("TicketOrder");
     const original = spec.mailboxPartitions;

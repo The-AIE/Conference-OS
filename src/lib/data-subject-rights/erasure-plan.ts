@@ -106,7 +106,13 @@ function terminal(
       const email = scalar(value);
       return emailValueMatches(email, bag.emails) ? alias : email;
     }
-    case "aliasAny": return scalar(value) === null ? null : alias;
+    case "aliasAny": {
+      const email = scalar(value);
+      if (email === null) return null;
+      // Independent row ownership does not make another subject's keyed alias ours.
+      if (keyed(email) && !emailValueMatches(email, bag.emails)) return normalizeSubjectEmail(email);
+      return alias;
+    }
     case "aliasRow": {
       const email = scalar(value);
       if (email === null) return null;
@@ -116,9 +122,6 @@ function terminal(
     case "empty":
       if (!Array.isArray(value)) fail();
       return [];
-    case "emails":
-      if (!Array.isArray(value) || value.some((item) => typeof item !== "string")) fail();
-      return value.map((item) => emailValueMatches(item, bag.emails) ? alias : item);
     case "json": return redactJson(value, bag);
     case "token": {
       const text = scalar(value);
@@ -139,7 +142,8 @@ function terminal(
 export function planErasure(
   spec: ErasurePolicy, row: Row, ownership: ErasureOwnership, subject: CoverageContext,
 ): ErasureDelta {
-  if (ownership?.owned !== true || !row || typeof row.id !== "string" || row.id.length === 0) fail();
+  if (ownership?.owned !== true || !Object.hasOwn(ownership, "owned") ||
+      !row || typeof row.id !== "string" || row.id.length === 0) fail();
   const declared = DECLARED_POLICIES.find((item) => item.model === spec.model);
   if (!declared || !isDeepStrictEqual(spec, declared)) fail();
   for (const field of Object.keys(spec.redact)) {
