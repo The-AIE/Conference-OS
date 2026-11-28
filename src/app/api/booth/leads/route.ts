@@ -4,11 +4,9 @@
  */
 
 /**
- * POST /api/booth/leads — token-authenticated booth lead capture (#1249 F-39).
- *
- * Auth: Bearer raw token (or X-Booth-Staff-Token) + X-Device-Fingerprint.
- * Rate limit: per token id (not IP — conference NAT), 30/min.
- * Never logs the raw token.
+ * Authenticate POST /api/booth/leads with a Bearer token or X-Booth-Staff-Token plus
+ * X-Device-Fingerprint, and never log the raw token. Limit each token to 30 requests per minute
+ * rather than sharing an IP limit across conference NAT users.
  */
 
 import type { NextRequest } from "next/server";

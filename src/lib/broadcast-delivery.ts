@@ -4,38 +4,12 @@
  */
 
 /**
- * Organizer broadcast fan-out (#1608 Finding 1, round 5).
- *
- * The request path persists Broadcast + PENDING BroadcastRecipient rows, then
- * enqueues `broadcast/send.requested` with a deterministic event `id`
- * (`broadcast-send-${broadcast.id}`). Inngest deduplicates that id for 24h, so
- * a P2002 retry of `sendBroadcast` can safely re-send the same event if the
- * first enqueue never reached Inngest.
- *
- * The orchestrator lists PENDING ids and `step.sendEvent`s one
- * `broadcast/chunk.deliver` per bounded chunk. The chunk function splits
- * per-recipient work into two memoized steps (claim, then send+mark) and
- * finalizes if nothing remains unresolved.
- *
- * Correctness is the atomic per-row claim (PENDING → in-flight), not Inngest
- * concurrency/singleton. Two overlapping runs may both be in progress; the
- * loser of `updateMany` (count === 0) skips the provider call unless the
- * same run-scoped ownership token already owns the row (uncheckpointed
- * self-retry of that function run). A different function run cannot
- * self-recognize another run's claim.
- *
- * Claim and send are separate Inngest steps so a crash after the claim
- * commits retries only the send. The send step re-reads live ownership
- * immediately before the provider call: Inngest "Rerun from step" can
- * restore a memoized `claimed=true` without re-running the claim, so the
- * send must not trust that boolean alone. Residual window: a crash after
- * the provider accepts a send and before markRecipient commits can
- * double-send that one row on retry (documented at-least-once). Exhausted
- * send retries mark THIS run's still-claimed rows FAILED via onFailure
- * (scoped to `claimedByStepId` prefix `${originalFailedRunId}:`) rather
- * than leaving them SCHEDULED or terminalizing another run's claim. The
- * stuck-SENDING watchdog is the safety net for a broadcast that never
- * finalizes.
+ * Persist pending recipients before deterministic event enqueueing, which Inngest deduplicates for
+ * 24 hours, and deliver bounded chunks through separate memoized claim and send steps; atomic
+ * run-scoped claims, live ownership checks before sending, and conditional finalization provide
+ * correctness when runs overlap or replay. Provider acceptance before markRecipient commits can
+ * still duplicate delivery after a crash, so delivery is at least once; exhausted retries fail only
+ * the original run's remaining claims and the watchdog exposes broadcasts that never finalize.
  */
 
 import 'server-only';

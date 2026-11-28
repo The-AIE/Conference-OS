@@ -120,8 +120,8 @@ async function writeAudit(
 
 function afterWrite(extraPaths: readonly string[] = []): void {
   invalidateSiteAccessCache();
-  // #24: role and MCP access changes reach connector sign-ins on this
-  // instance immediately; other instances within the cache window.
+  // Invalidate connector access locally so role changes take effect immediately on this instance.
+  // Other instances observe them within the cache window.
   forgetMcpConnectorAccess();
   revalidatePath(USERS_AND_ROLES_PATH);
   for (const path of extraPaths) revalidatePath(path);

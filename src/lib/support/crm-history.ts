@@ -3,11 +3,7 @@
  * SPDX-License-Identifier: AGPL-3.0-or-later
  */
 
-/**
- * CRM → support reverse lookup (#888).
- * Cases matched by subjectKind/subjectId and/or normalized fromEmail.
- * Never unbounded: hard cap + open/total counts for the full match set.
- */
+/** Bound CRM-to-support reverse lookups while reporting full open and total counts. */
 
 import type { CrmSubjectKind, SupportCaseStatus } from '@prisma/client';
 import { prisma } from '@/lib/db';

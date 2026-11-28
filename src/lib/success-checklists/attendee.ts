@@ -67,8 +67,8 @@ function confirmationHref(
 }
 
 /**
- * Build the attendee success checklist from registration, profile, directory,
- * prefs, and review state. Supersets #53 onboarding signals with during/after.
+ * Build the attendee success checklist from real registration, profile, directory,
+ * communication-preference, and review state across the event lifecycle.
  */
 export function buildAttendeeSuccessChecklist(
   input: AttendeeSuccessInput

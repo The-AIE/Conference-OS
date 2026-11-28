@@ -4,11 +4,8 @@
  */
 
 /**
- * Demo Mode — server-only query functions (issue #236).
- *
- * These functions touch Prisma and must never be imported from a client
- * component. The pure types, constants, projection, and validation live in
- * `./demo-mode` (client-safe, no Prisma import).
+ * Keep Prisma-backed demo queries server-only. Client components must use the pure types,
+ * constants, projection, and validation in ./demo-mode instead.
  */
 
 import { prisma } from '@/lib/db';
@@ -58,10 +55,9 @@ export async function isEventDemoEnabled(eventSlug: string): Promise<boolean> {
 }
 
 /**
- * Pick the representative EventSponsor for a demo event's sponsor-role home
- * (#1116). Prefers an upcoming event's most complete sponsorship row.
- * When `eventSlug` is provided, scopes to that event (must be demoMode).
- * When omitted, chooses across all demoMode events with a future/recent end.
+ * Choose a representative demo sponsor by preferring upcoming events and complete sponsorship
+ * records. Scope to the supplied demo event, or search eligible future/recent demo events when no
+ * slug is supplied.
  */
 export async function resolveRepresentativeDemoEventSponsor(
   eventSlug?: string | null

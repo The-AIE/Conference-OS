@@ -9,10 +9,8 @@ import { requireAuthorized } from '@/lib/authz';
 import { Award, Building2, Calendar, ClipboardCheck, Eye, FileText, FlaskConical, Globe, KeyRound, Mail, Megaphone, MapPin, Palette, Plug, RefreshCw, Server, ShieldCheck, Signpost, Sparkles, Users } from 'lucide-react';
 
 /**
- * Whole-site Administration landing (#274).
- * Scaffold entry for org/site-level tools. Individual tools are follow-ups;
- * access remains admin-gated until RBAC #233 refines site vs event roles.
- * POC (#419): gated via authorize() / organizer:admin.
+ * Require organizer:admin before showing the site administration tools and planned organization
+ * settings.
  */
 export default async function SiteAdminPage() {
   await requireAuthorized('organizer:admin');

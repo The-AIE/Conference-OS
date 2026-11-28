@@ -3,10 +3,7 @@
  * SPDX-License-Identifier: AGPL-3.0-or-later
  */
 
-/**
- * Pure aggregation for communications reports (#463).
- * No Prisma / server-only imports — unit-testable.
- */
+/** Aggregate communications report rows with pure helpers and no Prisma or server-only imports. */
 
 import {
   CATEGORY_LABELS,

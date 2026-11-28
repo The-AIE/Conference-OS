@@ -28,17 +28,9 @@ function isUniqueViolation(error: unknown): boolean {
 }
 
 /**
- * Record one organizer-visible activity row on `DomainEvent`.
- *
- * Contract:
- * - Never throws — failures are logged and returned as `{ ok: false }`.
- * - Originating business operations must not fail because of activity I/O.
- * - With `idempotencyKey`, retries return the same row (`created: false`).
- * - Prefer `ACTIVITY_EVENT_NAMES` for `name` so the feed category filters work.
- *
- * This is the only recommended write path for product activity (#789 / C1).
- * CrmActivity remains the per-subject CRM timeline (notes/tasks) and is
- * intentionally separate.
+ * Write product activity through this DomainEvent path with canonical event names, logging and
+ * returning failures rather than interrupting business operations; an idempotency key returns the
+ * existing row on retries. Keep the per-subject CrmActivity timeline separate.
  */
 /** Store that can write a DomainEvent row (global prisma or a tx client). */
 export type ActivityWriteStore = {
@@ -217,10 +209,7 @@ export async function recordActivity(
   }
 }
 
-/**
- * Record feed-visible activity for a VirtualRegistration create/update (#788).
- * Fail-soft — never throws; callers must not gate registration I/O on this.
- */
+/** Record virtual-registration activity without throwing so feed I/O cannot block registration. */
 export async function recordVirtualRegistrationActivity(
   params: VirtualRegistrationActivityParams
 ): Promise<RecordActivityResult> {

@@ -4,15 +4,8 @@
  */
 
 /*
- * Organization form validation — pure helpers only (no DB).
- *
- * Split from organization.ts so the organizer client can pre-validate before
- * calling the server action (#1209) without pulling prisma / server-only into
- * the browser bundle. organization.ts re-exports these for server callers and
- * existing unit tests.
- *
- * URL-field shape checks live in url-field-guard.ts so the same client-safe
- * guard is shared with event settings and any future form that posts a URL.
+ * Validate organization forms with pure client-safe helpers; database writes remain in
+ * organization.ts.
  */
 
 import {
@@ -78,11 +71,8 @@ export const ORGANIZATION_URL_FIELDS: readonly OrganizationTextField[] = [
 ];
 
 /**
- * Image URL columns that organizers sometimes paste as inlined `data:` URIs
- * (issue #1209). These are URL fields — not file storage — so inlined base64
- * must be rejected with a specific message, and never posted through a server
- * action (a multi-MB WebP exceeds Next's default 1MB body limit and the save
- * fails with a generic client catch, not a field error).
+ * Reject data URIs in organization image URL fields before submission. These fields store URLs, not
+ * inline file data.
  */
 export const ORGANIZATION_IMAGE_URL_FIELDS: readonly OrganizationTextField[] = [
   'logoUrl',
@@ -103,7 +93,7 @@ export const ORGANIZATION_URL_MAX_LENGTH = URL_FIELD_MAX_LENGTH;
 
 export type OrganizationFormInput = Partial<Record<OrganizationTextField, string>> & {
   featuredEventId?: string | null;
-  /** #1745: distinct from featuredEventId. Empty string means unset. */
+  /** This field is distinct from featuredEventId; an empty string unsets it. */
   sponsorshipInboxEventId?: string | null;
 };
 
@@ -112,11 +102,7 @@ export type OrganizationFieldErrors = Partial<Record<OrganizationTextField, stri
 /** Re-export shared path/URL shape check (site-relative paths allowed). */
 export { isValidUrlOrPath };
 
-/**
- * Field-level URL check with specific, actionable messages (#1209).
- * Thin wrapper over the shared client-safe guard; keeps site-relative paths
- * valid for seeded brand defaults.
- */
+/** Return actionable URL validation errors while allowing seeded site-relative brand paths. */
 export function organizationUrlFieldError(value: string): string | undefined {
   return urlFieldError(value, {
     maxLength: ORGANIZATION_URL_MAX_LENGTH,
@@ -124,15 +110,12 @@ export function organizationUrlFieldError(value: string): string | undefined {
   });
 }
 
-/** #1983: the parent bar label is a short brand name, never a sentence. */
+/** Limit the parent-bar label to a short brand name rather than a sentence. */
 export const ORGANIZATION_PARENT_SITE_NAME_MAX_LENGTH = 80;
 
 /**
- * #1983: parent-site fields. The URL must be an absolute https URL: it is an
- * off-site destination on every public page, so a site path or http:// link
- * is always a mistake. Shape and length go through the shared URL guard, then
- * https through the navigation editor's external-link validator. A schemeless
- * bare domain passes and is promoted to https:// on save, like other URL fields.
+ * Validate parent-site fields as absolute HTTPS URLs. Promote a valid bare domain to HTTPS on save,
+ * consistent with other URL fields.
  */
 export function organizationParentSiteFieldError(
   field: 'parentSiteUrl' | 'parentSiteName',
@@ -163,13 +146,9 @@ export function isValidEmail(value: string): boolean {
 }
 
 /**
- * Validate a submitted form. Returns field-level errors rather than throwing,
- * so the UI can mark the offending input instead of showing one opaque banner.
- * An empty object means valid.
- *
- * Safe to run on the client (pure). Call it before the server action so
- * oversized/inlined image values are rejected without hitting the 1MB body
- * limit (#1209).
+ * Validate organization form submissions into field-level errors without throwing so the client can
+ * mark each control. Run this pure check before the server action to reject oversized inline image
+ * data before Next.js request limits.
  */
 export function validateOrganizationInput(
   input: OrganizationFormInput
@@ -202,10 +181,8 @@ export function validateOrganizationInput(
 }
 
 /**
- * Normalise for storage: trim everything, store empty strings as null, and
- * promote schemeless bare domains on URL fields to `https://…` (#1115).
- * Site-relative paths (`/brand/…`) and already-schemed http(s) URLs are
- * left unchanged.
+ * Trim submitted organization fields, store blank strings as null, and promote valid bare domains
+ * to HTTPS. Preserve allowed site-relative paths and already-schemed HTTP or HTTPS URLs.
  */
 export function normalizeOrganizationInput(
   input: OrganizationFormInput

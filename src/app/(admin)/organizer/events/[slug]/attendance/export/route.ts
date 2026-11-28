@@ -13,8 +13,8 @@ import {
 } from '@/lib/session-attendance-roster';
 
 /**
- * Session attendance roster CSV for reconciliation (#520).
- * GET /organizer/events/[slug]/attendance/export?sessionId=...
+ * Export a session attendance roster for reconciliation from GET
+ * /organizer/events/[slug]/attendance/export?sessionId=... .
  */
 export async function GET(
   request: NextRequest,

@@ -4,7 +4,8 @@
  */
 
 /**
- * Pure 404 sampling + aggregation helpers (#15). No Prisma / server-only.
+ * Sample and aggregate not-found paths with pure helpers that have no Prisma or server-only
+ * dependencies.
  */
 
 export const NOT_FOUND_EVENT_NAME = 'http.not_found';

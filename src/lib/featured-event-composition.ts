@@ -4,19 +4,9 @@
  */
 
 /**
- * #1973: when does an event's public landing page render the organization's
- * composed homepage section plan instead of the fixed event landing page?
- *
- * All three must hold:
- * 1. The organization has ADOPTED the section registry (explicit
- *    HomepageSection rows). The zero-row DEFAULT_SECTION_ORDER fallback is a
- *    root-page compatibility shape, not an owner-composed page, so it never
- *    replaces an event's own landing page.
- * 2. The event is the organization's featured event.
- * 3. No demo-role projection is active — that path projects the event through
- *    the demo allowlist and renders the standard sections read-only.
- *
- * Pure so it can be unit-tested without the page's data loading.
+ * Use the composed homepage only for the organization's featured event after explicit
+ * section-registry adoption and without a demo-role projection. The zero-row default is not an
+ * adopted plan, and demo views retain standard allowlisted sections.
  */
 export interface FeaturedEventCompositionInput {
   readonly adopted: boolean;
@@ -33,13 +23,9 @@ export interface ComposedHeroCta {
 }
 
 /**
- * The composed hero's primary button on the featured event's page (#1973):
- * the registration destination whenever the standard hero's gate allows it
- * (hidden → none, external → the external URL, native → /register with
- * purchasable inventory); otherwise the owner's configured hero CTA from
- * EventPageConfig (e.g. "Get the announcements" → the save-the-date page),
- * which the event page writer already validated as https or site-relative.
- * Never the page itself.
+ * Prefer the registration destination when the standard hero availability gate allows it, requiring
+ * purchasable inventory for native checkout. Otherwise use the validated configured pre-sale CTA,
+ * never the page itself.
  */
 export function resolveComposedHeroCta(input: {
   readonly showRegister: boolean;

@@ -5,12 +5,8 @@
  */
 
 /**
- * Server Actions for admin-only Test Mode (#742).
- *
- * Both actions call `requireSiteAdmin()` themselves — never rely on the caller
- * (page-level gating) alone. `requireSiteAdmin()` redirects a non-admin before
- * returning, so an unauthenticated/non-admin invocation never reaches the
- * cookie-write or audit-log code below (server-side, fail-closed).
+ * Each Test Mode action requires site-admin access before writing cookies or audit records.
+ * Page-level authorization alone cannot protect direct action calls.
  */
 
 import { createLogger } from "@/lib/logger";
@@ -75,13 +71,9 @@ export async function activateTestMode(
     return { ok: false, error: "Could not issue a Test Mode session." };
   }
 
-  // Write the audit record BEFORE either cookie (#978 round-1 finding 2).
-  // Next.js applies `cookies().set()` to the outgoing response headers
-  // immediately, so if the DB write happened after and failed, the browser
-  // could still end up holding a valid, active bypass cookie despite the
-  // action reporting an error. Fail the whole activation — no cookie is
-  // ever issued — when the required audit entry cannot be recorded.
-  // Action names: `test_mode.enter` / `test_mode.exit` (issue #742 hard gate).
+  // Persist the test_mode.enter audit entry before setting either cookie, because Next.js updates
+  // response headers immediately. If the audit write fails, activation must issue no bypass cookie;
+  // deactivation uses test_mode.exit.
   try {
     await prisma.auditLog.create({
       data: {

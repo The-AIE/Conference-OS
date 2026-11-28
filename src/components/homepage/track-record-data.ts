@@ -4,9 +4,8 @@
  */
 
 /**
- * TRACK_RECORD counting and week bucketing (#1983). Pure: the loader passes
- * the MeetupEvent and Event rows and the committed Meetup history in, so every
- * rule here is testable without a database.
+ * Count and bucket supplied Meetup, conference, and committed-history rows without database access
+ * so the calendar rules can be tested directly.
  */
 
 import type { MeetupHistoryEntry } from '@/lib/meetup-history';

@@ -4,11 +4,8 @@
  */
 
 /**
- * Verified-email helpers for the identity actor (#2001).
- *
- * Provider-neutral and dependency-free so identity adapters, claim helpers,
- * pages, and unit tests share one normalization rule: trimmed, lowercased,
- * de-duplicated, first occurrence wins the order.
+ * Share provider-neutral email normalization across identity adapters, claims, pages, and tests.
+ * Trim, lowercase, and deduplicate while preserving first-occurrence order.
  */
 
 /** The actor fields that carry verified email addresses. */

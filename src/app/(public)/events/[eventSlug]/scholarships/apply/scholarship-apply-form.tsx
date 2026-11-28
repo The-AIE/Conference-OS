@@ -46,12 +46,12 @@ const scholarshipFormSchema = z.object({
   linkedinUrl: httpUrlOrEmptySchema('LinkedIn URL'),
   xHandle: z.string().optional(),
   referredBy: z.string().optional(),
-  // #27 — optional, never required
+  // Keep self-identification and employment fields optional.
   selfIdGender: z.string().optional(),
   selfIdRaceEthnicity: z.string().optional(),
   selfIdDisability: z.string().optional(),
   employmentStatus: z.string().optional(),
-  // Honeypot — bots fill this; humans never see it (#499)
+  // Keep the honeypot available to bots but hidden from human applicants.
   website: z.string().optional(),
 });
 
@@ -129,7 +129,10 @@ export default function ScholarshipApplyForm({
           )}
 
           <form onSubmit={handleSubmit(onSubmit)} className="space-y-6">
-            {/* Honeypot — hidden from humans, bots fill it in (#499) */}
+            {/*
+             * Hide the honeypot from human applicants and assistive technology while leaving it available to
+             * bots.
+             */}
             <div
               className="absolute -left-[9999px] h-0 w-0 overflow-hidden opacity-0"
               aria-hidden="true"
@@ -408,7 +411,7 @@ export default function ScholarshipApplyForm({
               />
             </div>
 
-            {/* Optional self-ID + employment (#27) — reporting only */}
+            {/* Collect optional self-identification and employment details for reporting only. */}
             <fieldset className="rounded-lg border border-slate-200 dark:border-slate-600 p-4 space-y-4">
               <legend className="px-1 text-sm font-semibold text-slate-900 dark:text-white">
                 Optional demographics

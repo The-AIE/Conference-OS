@@ -26,10 +26,8 @@ export interface NextEventPayload {
 }
 
 /**
- * Tickets when the public ticket CTA resolves (#784: hidden / native
- * /register / external), otherwise the owner's configured hero CTA from the
- * event page (e.g. a save-the-date page before sales open). The bar never
- * needs inventory detail: /register itself explains sold-out states.
+ * Prefer the resolved public ticket CTA, otherwise use the event's configured hero CTA. Leave
+ * inventory details to /register so the countdown bar also works before sales open.
  */
 function resolveBarCta(event: {
   slug: string;
@@ -74,7 +72,7 @@ export async function GET() {
       where: {
         status: 'PUBLISHED',
         startDate: { gte: new Date() },
-        // #116: private events are unlisted (countdown bar is public marketing).
+        // Exclude private events because the countdown bar is public marketing.
         OR: [{ visibility: null }, { visibility: 'PUBLIC' }],
       },
       orderBy: { startDate: 'asc' },

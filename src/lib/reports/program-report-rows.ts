@@ -3,10 +3,7 @@
  * SPDX-License-Identifier: AGPL-3.0-or-later
  */
 
-/**
- * Pure CFP / program report row assembly (issue #461).
- * No Prisma / server imports — runners load data and call these builders.
- */
+/** Build CFP and program report rows without Prisma; runners load data and call these pure helpers. */
 
 import { presentText } from "@/lib/success-checklists/types";
 import type { ReportRow } from "./types";

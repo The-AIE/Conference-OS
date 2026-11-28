@@ -4,9 +4,8 @@
  */
 
 /**
- * Ranking for sitewide search (#12). Lower is better:
- * 0 = exact match, 1 = starts-with, 2 = contains.
- * Pure helpers — no Prisma, no side effects.
+ * Rank exact matches before prefix matches and prefix matches before contains matches, without
+ * Prisma or side effects.
  */
 
 export type MatchRank = 0 | 1 | 2;

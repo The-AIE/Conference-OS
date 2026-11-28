@@ -10,10 +10,8 @@ export type CfpStep = 1 | 2 | 3;
 export type CfpFieldName = keyof CfpSubmissionFormInput;
 
 /**
- * Which schema fields live on which step of the public CFP form. The form
- * validates a step's fields before advancing (#2115) and, on a failed submit,
- * jumps back to the first step that owns an error — so every registered field
- * must appear here exactly once.
+ * Map every registered CFP field to exactly one step so validation can block advancement and return
+ * failed submissions to the first affected step.
  */
 export const CFP_STEP_FIELDS: Record<CfpStep, readonly CfpFieldName[]> = {
   1: [

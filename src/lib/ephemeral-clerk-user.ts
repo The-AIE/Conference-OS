@@ -4,16 +4,9 @@
  */
 
 /**
- * Ephemeral Clerk profiles for bulk-imported attendees (#1144).
- *
- * EventBrite (and similar) imports need a non-null Registration.clerkUserId.
- * For each imported email we either link an existing Clerk user or create an
- * "ephemeral" one stamped with publicMetadata.importedFrom so a later real
- * sign-in can claim those registrations (see registration-claim.ts).
- *
- * Side effects: live mode calls the Clerk Backend Admin API (createUser).
- * Dry-run may call getUserList (read-only) to report create vs link, but never
- * createUser. Unit tests inject a mock client — never hit real Clerk.
+ * Link imported attendee emails to existing Clerk users or create profiles marked with importedFrom
+ * so later verified sign-in can claim registrations through registration-claim.ts. Live mode may
+ * create users; dry runs may only read, and unit tests must use injected mocks.
  */
 
 import { createClerkClient } from "@clerk/backend";

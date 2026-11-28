@@ -81,9 +81,8 @@ export const ROUTE_AUTH_GUARD_MARKERS: Record<
     { text: "embedConfig.findUnique", call: true },
     { text: "ticketInvoice.findUnique", call: true },
     { text: "groupOrder.findUnique", call: true },
-    // #793: the real check lives in resolveMediaResourcesAccess (token
-    // shape + existence + event match + APPROVED + not revoked), called
-    // directly in the route file, not inlined as a raw Prisma call here.
+    // Resolve media-resource access through the shared token validator, which checks token shape,
+    // existence, event ownership, approval, and revocation.
     { text: "resolveMediaResourcesAccess", call: true },
   ],
   event_password: [{ text: "requirePublicEventAccess", call: true }],
@@ -293,24 +292,12 @@ function escapeRegExp(value: string): string {
   return value.replace(/[.*+?^${}()|[\]\\]/g, "\\$&");
 }
 
-// SCOPE: this is a drift-catcher for accidental route misclassification via
-// regex-based guard detection, not a full static analyzer. It strips
-// string-literal / template-literal *static* text first, then comments,
-// before matching (interpolation expressions stay intact) and knows the
-// guard-call vocabulary listed in PUBLIC_FORBIDDEN_CALLS above. A
-// sufficiently adversarial rename, re-export, or call-through-a-variable
-// could still evade it -- closing that completely requires real AST
-// CallExpression analysis, which is out of scope for this batch. Known
-// residual gaps, accepted 2026-08-13 (#1327 rounds 3-5): call-expression
-// aliasing (e.g. `const guard = requireAdminApi; guard()`); optional-
-// chaining calls (`requireAdminApi?.()`); regex literals; computed
-// member access (`prisma["embedConfig"].findUnique()`); unmatched quotes
-// inside comments pairing with a later string; identifier-adjacent quotes
-// treated as non-string (e.g. `void"requireAdminApi("`) and non-ASCII
-// possessives (e.g. `José's`) escaping the possessive-apostrophe check.
-// Cross-vendor review confirmed no live route currently exploits any of
-// these (all protected routes have real matching calls; all public routes
-// have no forbidden calls) -- closed as a documented residual, not a bug.
+// Use this regex-based inventory only as a drift detector for accidental route misclassification:
+// it strips static string and template text, then comments, while retaining interpolation
+// expressions and matching the known guard vocabulary. It is not a full CallExpression analyzer and
+// can miss aliases, optional calls, regexes, computed access, and adversarial quoting; current
+// routes were checked separately, so these documented gaps must not be mistaken for proof of
+// authorization.
 export function sourceHasMarker(
   source: string,
   marker: RouteAuthMarker

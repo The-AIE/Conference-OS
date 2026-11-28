@@ -4,11 +4,9 @@
  */
 
 /**
- * META_CAPI_GATEWAY_HOSTS parsing (#2293), shared by the CSP builder and the
- * bootstrap doctor so they can never disagree about what is valid.
- *
- * Accepts only exact DNS hostnames whose last label starts with a letter, so
- * wildcards, IP literals in any form, schemes, ports and paths are rejected.
+ * Share META_CAPI_GATEWAY_HOSTS validation between the CSP builder and bootstrap doctor. Accept
+ * exact DNS hostnames whose final label begins with a letter, rejecting wildcards, IP literals,
+ * schemes, ports, and paths.
  */
 const GATEWAY_HOSTNAME_RE =
   /^(?=.{1,253}$)(?:[a-z0-9](?:[a-z0-9-]{0,61}[a-z0-9])?\.)+[a-z](?:[a-z0-9-]{0,61}[a-z0-9])?$/;

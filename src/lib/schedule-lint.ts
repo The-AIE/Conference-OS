@@ -351,7 +351,7 @@ export function lintSchedule(input: ScheduleLintInput): ScheduleLintFinding[] {
         findings.push({
           id: `speaker-overlap:${key}:${encodeURIComponent(speaker)}`,
           code: 'speaker-overlap',
-          // Hard conflict at save (#743); lint severity matches room-overlap.
+          // Report speaker overlaps with the same hard-conflict severity as room overlaps.
           severity: 'error',
           message: `${displayName} is double-booked across ${titles}.`,
           ...details,
@@ -370,7 +370,7 @@ export function lintSchedule(input: ScheduleLintInput): ScheduleLintFinding[] {
         });
       }
 
-      // Measured popular-track collision across different tracks (grafted from #168).
+      // Report measured collisions between popular tracks.
       const leftTrack = left.trackId ? tracks.get(left.trackId) : undefined;
       const rightTrack = right.trackId ? tracks.get(right.trackId) : undefined;
       const measuredPopularCollision =

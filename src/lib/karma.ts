@@ -4,20 +4,10 @@
  */
 
 /**
- * Karma award service (#54 / #244 / #1066).
- *
- * Award points from a DB-driven KarmaActivity catalog into an append-only
- * KarmaLedgerEntry ledger. Score = SUM(ledger.points) per clerkUserId.
- *
- * One-time activities are idempotent: a second award for the same
- * clerkUserId + activityKey is a no-op. `isOneTime` is a column on
- * KarmaActivity (#1066); {@link ONE_TIME_ACTIVITY_KEYS} remains only as the
- * seed-default set for catalog bootstrap.
- *
- * Multi-award activities always append a new ledger row.
- *
- * Best-effort: call {@link tryAwardKarma} from parent flows so a karma failure
- * never blocks registration, CFP, review, etc.
+ * Append point snapshots from the active database catalog and sum them per account, using isOneTime
+ * to deduplicate account/activity awards while repeatable activities append new rows. Seed keys are
+ * defaults only, and parent flows should call tryAwardKarma so award failures cannot block their
+ * main work.
  */
 
 import { createLogger } from "@/lib/logger";
@@ -80,7 +70,7 @@ function isPrismaUniqueConstraintError(error: unknown): boolean {
   );
 }
 
-/** Seed row shape for default + community signup catalog (#1066). */
+/** Seed shape for default and community signup activities. */
 export type DefaultKarmaActivitySeed = {
   key: string;
   label: string;
@@ -101,9 +91,8 @@ export type DefaultKarmaActivitySeed = {
 };
 
 /**
- * Default catalog used by seed + admin "ensure defaults". Upsert by key.
- * Community signup actions (#1066) ship as seed rows with generic shape —
- * organizers set targetUrl / providerConfig / incentiveCopy per tenant.
+ * Upsert default catalog entries by key. Leave community destinations, provider settings, and
+ * incentive copy configurable per tenant.
  */
 export const DEFAULT_KARMA_ACTIVITIES: ReadonlyArray<DefaultKarmaActivitySeed> =
   [
@@ -206,7 +195,7 @@ export const DEFAULT_KARMA_ACTIVITIES: ReadonlyArray<DefaultKarmaActivitySeed> =
       category: 'community',
       sortOrder: 7,
     },
-    // ── #1066 community signup actions (tenant-neutral seeds) ──────────
+    // Seed tenant-neutral community signup activities.
     {
       key: 'follow_x',
       label: 'Follow on X',
@@ -340,12 +329,8 @@ export function isProfileCompleteEnough(profile: {
 }
 
 /**
- * Look up the active activity, optionally short-circuit one-time awards, and
- * write a ledger row snapshotting the activity's current points.
- *
- * One-time behavior reads KarmaActivity.isOneTime (#1066). Falls back to the
- * seed-default set only when the column is missing from the selected row
- * (should not happen after migration).
+ * Award from the active catalog and snapshot current points into the ledger. Read one-time behavior
+ * from the database column, falling back to seed defaults only when that field is absent.
  */
 export async function awardKarma(
   clerkUserId: string,

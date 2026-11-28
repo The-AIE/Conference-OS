@@ -46,8 +46,8 @@ export type MintApiKeyResult =
 export async function mintApiKey(input: MintApiKeyInput): Promise<MintApiKeyResult> {
   const name = (input.name ?? "").trim();
   if (!name) return { ok: false, error: "name is required" };
-  // #24: this prefix marks connector sign-ins, which get the per-call access
-  // check and can be revoked from the MCP access page. Reserve it.
+  // Reserve the connector sign-in name prefix because it triggers per-call access checks and
+  // revocation controls on the MCP access page.
   if (name.startsWith(MCP_OAUTH_KEY_NAME_PREFIX.trim())) {
     return { ok: false, error: `name must not start with "${MCP_OAUTH_KEY_NAME_PREFIX.trim()}"` };
   }

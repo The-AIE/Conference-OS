@@ -156,8 +156,8 @@ const SENSITIVE_ACCESSIBILITY =
   /\b(accessib\w*|ada\b|wheelchair|mobility|asl|accommodat\w*|assistive|service\s*animal|hearing|vision)\b/i;
 
 /**
- * True when a registration question label collects dietary or accessibility
- * special-needs data that must be encrypted at rest (#95 / I-14).
+ * Classify dietary and accessibility registration answers as sensitive data that must be encrypted
+ * at rest.
  */
 export function isSensitiveRegistrationQuestionLabel(
   label: string | null | undefined

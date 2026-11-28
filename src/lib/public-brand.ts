@@ -54,23 +54,23 @@ export type PublicBrandPayload = {
   name: string | null;
   logoUrl: string | null;
   /**
-   * Header ticket CTA destination + label (#784 / #1231).
-   * `label` is "Buy Tickets" for native sales-open, "Register" for external.
+   * Describe the public ticket action: Buy Tickets for open native sales and Register for external
+   * ticketing.
    */
   registerCta: { href: string; external: boolean; label: string } | null;
   externalTicketUrl: string | null;
   showRegisterCta: boolean;
-  /** #851: when true, Participate includes Submit a Talk. */
+  /** Include Submit a Talk in Participate only while the CFP is open. */
   cfpOpen: boolean;
-  /** #661: Orbit | Broadside — drives header/nav/footer structure. */
+  /** Choose Orbit or Broadside to drive public header, navigation, and footer structure. */
   visualTemplate: VisualTemplateId;
-  /** #832: site-level payload only — organizer-configured header links. */
+  /** Site-level payload containing organizer-configured header links. */
   siteNav?: NavEntry[];
-  /** #832: event-level payload only. Null = no override, use publicEventNav(). */
+  /** Event-level header override; null uses publicEventNav(). */
   eventNavOverride?: NavEntry[] | null;
   /**
-   * #1983: parent bar + events bar. Set only when the caller asked for it and
-   * Organization.parentSiteUrl is a valid https URL; absent = single header.
+   * Include the parent and events bars only when requested and Organization.parentSiteUrl is valid
+   * HTTPS; otherwise use one header.
    */
   family?: PublicFamilyNav;
 };
@@ -78,17 +78,13 @@ export type PublicBrandPayload = {
 /** Options for {@link getPublicBrand}. */
 export type GetPublicBrandOptions = {
   /**
-   * When true, hide the register/buy CTA if the signed-in viewer already has a
-   * non-cancelled Registration for this event (#1231 / #1211).
-   *
-   * Only the SSR public layout should pass this. The public JSON brand API is
-   * cached (`public, max-age=5`) and must not embed per-viewer state.
+   * Allow only the SSR public layout to hide the ticket action for a viewer with a non-cancelled
+   * registration. Never embed per-viewer state in the publicly cached JSON brand response.
    */
   respectViewerRegistration?: boolean;
   /**
-   * #1983: load the parent-site bar and events bar. SSR layout only: the JSON
-   * brand API keeps its shape, and its 60s site-level cache must not carry the
-   * featured event's live ticket state.
+   * Load the parent and events bars only for SSR layouts. Keep the cached JSON brand API free of
+   * featured-event ticket state.
    */
   includeFamilyNav?: boolean;
 };
@@ -124,14 +120,9 @@ export function emptyPublicBrand(eventSlug: string): PublicBrandPayload {
 }
 
 /**
- * Load the brand payload for the public shell.
- *
- * @param eventSlug empty string → Organization singleton (site header)
- * @param options.respectViewerRegistration SSR-only per-viewer hide for the
- *        ticket CTA (see {@link GetPublicBrandOptions})
- * @param options.includeFamilyNav SSR-only parent bar + events bar (#1983)
- * @returns payload, or `null` when a non-empty slug does not match any Event
- *          (API maps null → 404; layout maps null → emptyPublicBrand).
+ * Load the site or event public brand, with optional SSR-only viewer and family-navigation state.
+ * Return null for an unknown event so the API can return 404 and the layout can use its empty brand
+ * fallback.
  */
 export async function getPublicBrand(
   eventSlug: string,
@@ -144,8 +135,7 @@ export async function getPublicBrand(
       prisma.organization
         .findFirst({ select: { name: true, markSvgUrl: true, logoUrl: true } })
         .catch(() => null),
-      // #832: organizer-configured site header links, falling back to the
-      // shipped defaults (News, About) inside getSiteHeaderNav() itself.
+      // Load organizer-configured site header links, falling back to the shipped News and About defaults.
       getSiteHeaderNav(),
     ]);
 
@@ -179,8 +169,8 @@ export async function getPublicBrand(
 }
 
 /**
- * #1983: the family payload on its own, for a route whose brand did not load
- * (an unknown event slug), so a tenant with a parent site keeps both bars.
+ * Load the family navigation independently when a route brand is unavailable, so an unknown event
+ * still retains the tenant bars.
  */
 export function getPublicFamilyNav(
   options: GetPublicBrandOptions = {}
@@ -191,12 +181,9 @@ export function getPublicFamilyNav(
 type LoadedEventBrand = { payload: PublicBrandPayload; event: PublicFamilyEvent };
 
 /**
- * #1983: parent bar + events bar for tenants with a parent site. Null (the
- * single header) when the organization has no valid parent URL or its read
- * fails, e.g. before the migration is applied.
- *
- * Route-independent on purpose: Next keeps the public layout and this seed
- * across soft navigations, so the featured event's bar ships on every route.
+ * Return parent and events bars for tenants with a valid parent site, independent of the current
+ * route because Next preserves the public layout across soft navigation. Return null for a single
+ * header when the parent URL is absent, invalid, or unreadable.
  */
 async function loadFamilyNav(
   route: LoadedEventBrand | null,
@@ -270,7 +257,7 @@ async function loadEventBrand(
       timezone: true,
       venue: { select: { city: true } },
       features: true,
-      // #851: gate Participate → Submit a Talk on the public nav.
+      // Show Submit a Talk in public navigation only while the CFP is open.
       cfpOpen: true,
     },
   });
@@ -289,9 +276,8 @@ async function loadEventBrand(
     endDate: event.endDate,
   });
 
-  // #1231: native path only — sold-out is meaningless for external ticketing.
-  // #1231/#1211: already-registered only when the SSR layout asks for it
-  // (never on the publicly cached brand API).
+  // Check sold-out state only for native ticketing, and check viewer registration only for the SSR
+  // layout. Never put viewer state in the public brand cache.
   const [allSellableTicketsSoldOut, alreadyRegistered, eventNavOverride] =
     await Promise.all([
       preliminaryCta.kind === 'native'
@@ -310,9 +296,8 @@ async function loadEventBrand(
       preliminaryCta.kind !== 'hidden'
         ? viewerHoldsEventTicket(event.id)
         : Promise.resolve(false),
-      // #832: organizer override for this event's header nav. Null when the
-      // organizer hasn't configured any rows — the client falls back to the
-      // computed publicEventNav() in that case, unchanged from before #832.
+      // Load this event's organizer header override. Null means no saved rows, so the client uses
+      // publicEventNav().
       getEventHeaderNavOverride(event.id),
     ]);
 
@@ -332,7 +317,7 @@ async function loadEventBrand(
     eventSlug: event.slug,
     name: event.name,
     logoUrl: event.logoUrl,
-    // #784 / #1231: public header ticket CTA destination, label, visibility.
+    // Resolve the public header ticket action, label, and visibility.
     registerCta:
       ticketCta.kind === 'hidden' || !label
         ? null
@@ -347,9 +332,9 @@ async function loadEventBrand(
         ? readExternalTicketUrl(event.externalTicketUrl)
         : null,
     showRegisterCta: ticketCta.kind !== 'hidden',
-    // #851: client publicEventNav omits Submit a Talk unless true.
+    // Tell publicEventNav whether the CFP is open so it can omit unavailable submission links.
     cfpOpen: event.cfpOpen === true,
-    // #661: public header/nav must be template-aware.
+    // Resolve public header and navigation structure from the selected visual template.
     visualTemplate: resolveVisualTemplate(event.features),
     eventNavOverride,
   };

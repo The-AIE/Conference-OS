@@ -17,13 +17,8 @@ type ThemeRecord = Parameters<typeof identityInputFromRecord>[0];
 
 export interface ResolvedEventTheme {
   /**
-   * Scoped theme CSS built from the RESOLVED identity — the
-   * event → organization → ConferenceOS-fallback cascade (#1049), not the raw
-   * Event columns. This is the fix for #1451: before, the public event layout
-   * called `buildThemeCss(event)` on the Event row alone, so an org-level brand
-   * (colour/font set in organization settings) never reached public event pages
-   * unless it was copied onto the event. Resolving first means org defaults
-   * apply wherever the event does not override.
+   * Build scoped CSS from resolved event, organization, and product identity. This lets organization
+   * defaults reach events without copying values into raw Event columns.
    */
   css: string;
   /** The resolved font key (`THEME_FONTS` key). The layout uses it both to load
@@ -35,12 +30,8 @@ export interface ResolvedEventTheme {
 }
 
 /**
- * Resolve an event's effective theme and render its CSS in one place, so the
- * layout (and any other theme consumer) reads the same cascade the design
- * contract projects — never a second, forked implementation (#1451).
- *
- * Pure: takes plain records rather than Prisma models so it is unit-testable
- * without a database.
+ * Resolve effective identity and render theme CSS together so layouts and design contracts use one
+ * cascade. Accept plain records to keep the helper pure and testable without a database.
  */
 export function resolveEventThemeCss(
   organization?: ThemeRecord,
@@ -51,16 +42,10 @@ export function resolveEventThemeCss(
     identityInputFromRecord(event)
   );
 
-  // Emit a token ONLY when an actual layer (event or organization) configured
-  // it. A token that fell through to the product fallback is left unset so the
-  // page keeps inheriting the global palette exactly as it did before #1451.
-  // This matters: `buildThemeCss` re-shades each base hex with darken()/lighten()
-  // into scoped variables that are NOT byte-identical to globals.css (e.g. the
-  // launchpad accent #ef8b39 vs the global --color-rocket-500 #ec7723), so
-  // emitting the fallback palette would visibly shift every unbranded event.
-  // #1451 must change branded rendering only. `fontKey` is still returned
-  // resolved (fallback = 'geist') for the layout's font <link> and broadside
-  // decision, which behave identically to the pre-change code at the fallback.
+  // Emit scoped tokens only for configured event or organization values, preserving the global
+  // palette for unbranded events because reshading the launchpad #ef8b39 accent differs from global
+  // --color-rocket-500 #ec7723. Still return the resolved fontKey, including geist fallback, for
+  // stylesheet and template font decisions.
   const configured = (key: IdentityTokenKey): string | null =>
     identity.sources[key] === 'fallback' ? null : identity[key];
 

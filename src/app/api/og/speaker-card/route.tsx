@@ -17,18 +17,9 @@ import {
 export const runtime = 'edge';
 
 /**
- * GET /api/og/speaker-card?eventSlug=<slug>&sessionId=<id>
- *
- * Generates a 1200×630 OG image for a speaker's "I'm speaking at" social
- * share card in the night-sky template (#706): deterministic nebula +
- * star field + one traced constellation on #050710, a glow-ringed avatar
- * (same-origin portrait when available — Space Jam painted cast in #725 —
- * else initials), and the monospace "I'm speaking at" treatment. Uses
- * @vercel/og (built into next/og) — no extra package needed.
- *
- * Query params:
- *   eventSlug  — required; binds the card to its owning event
- *   sessionId  — required; the Session.id
+ * Generate a deterministic 1200×630 speaker share card with next/og: nebula, stars, and a
+ * constellation on #050710, plus a same-origin portrait or initials. GET /api/og/speaker-card
+ * requires eventSlug and sessionId so the card remains bound to its event and session.
  */
 
 const CARD_W = 1200;
@@ -193,10 +184,8 @@ export async function GET(req: NextRequest) {
   const nameSize = speakerCardNameFontSize(speakerName);
   const displayHost = new URL(configuredOrigin).host;
 
-  // The correct static-weight TTF twins of the site's woff2 webfonts —
-  // Satori cannot decode woff2. Fonts degrade gracefully: any that fail to
-  // load simply fall out of the list and Satori substitutes what it has.
-  // Portrait load is same-origin only (#725); external photos become initials.
+  // Load static TTF fonts because Satori cannot decode woff2, falling back to the remaining fonts
+  // when a load fails. Accept only same-origin portraits and use initials for external photos.
   const [mono500, mono700, sans400, sans600, portraitUrl] = await Promise.all([
     loadFont(configuredOrigin, '/fonts/jetbrains-mono-500.ttf'),
     loadFont(configuredOrigin, '/fonts/jetbrains-mono-700.ttf'),

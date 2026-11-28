@@ -3,19 +3,9 @@
  * SPDX-License-Identifier: AGPL-3.0-or-later
  */
 
-/**
- * Pure parsing helpers for inbound email metadata (#877).
- * Free of Prisma / network so unit tests need no I/O.
- */
+/** Parse inbound email metadata without Prisma or network access. */
 
-/**
- * Normalize an email address for storage and comparison.
- *
- * Bare address only (#924): rejects CR/LF (before trim so edge control
- * chars cannot be hidden), commas, angle-bracket display-name forms, and
- * anything that is not `local-part@domain.tld`. Callers treat null as invalid.
- * Display-name parsing belongs in `parseFromHeader`, not here.
- */
+/** Normalize only bare email addresses and reject controls, comma lists, and display-name forms. */
 export function normalizeEmail(raw: string | null | undefined): string | null {
   if (raw == null) return null;
   // CR/LF before trim — trimming must not hide control chars at the edges.

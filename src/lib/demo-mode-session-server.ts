@@ -14,19 +14,15 @@ import {
 } from '@/lib/demo-mode';
 
 export type DemoSessionState = {
-  /** True only when cookie is present AND Event.demoMode still enables preview (#1210). */
+  /** Active only when the cookie is present and the database still enables demo preview for its scope. */
   active: boolean;
   eventSlug: string | null;
 };
 
 /**
- * Whether a demo-preview session cookie is still valid against the DB flag.
- *
- * - Cookie with event slug → that event must have `demoMode === true`.
- * - Cookie without slug → at least one event must still have demoMode on.
- *
- * Pure decision inputs come from the DB; never trusts client claims about
- * demoMode. Does not grant access by itself (#387).
+ * Validate demo cookies against the database: a scoped cookie requires that event's demoMode flag,
+ * while an unscoped cookie requires at least one demo event. Client claims never establish the flag
+ * or grant access by themselves.
  */
 export async function isDemoPreviewStillEnabled(
   eventSlug: string | null
@@ -60,16 +56,9 @@ export async function clearDemoSessionCookiesServer(): Promise<void> {
 }
 
 /**
- * Read the UI-only demo session cookies on the server, paired with Event.demoMode.
- *
- * Presence of the session cookie is the explicit "demo-preview opt-in" signal
- * used by requireAdminOrDemoEvent together with Event.demoMode (#387). The
- * cookie alone never grants access to non-demo events and never authorizes
- * mutations.
- *
- * #1210: when the cookie is present but demo mode is no longer enabled for
- * the relevant scope, clear the cookies and report inactive so the banner and
- * every other reader of this function agree.
+ * Combine the explicit opt-in cookie with database demoMode state; the cookie alone never grants
+ * non-demo access or authorizes mutations. Clear stale cookies and report inactive when the
+ * relevant demo scope is disabled so all readers agree.
  */
 export async function readDemoSessionCookies(): Promise<DemoSessionState> {
   const store = await cookies();
@@ -96,9 +85,8 @@ export async function readDemoSessionCookies(): Promise<DemoSessionState> {
   }
 
   if (!stillEnabled) {
-    // Stale cookie after demo mode was turned off — invalidate so other
-    // paths (client indicator, middleware bypass chrome) stop treating it
-    // as an active preview (#1210).
+    // Invalidate stale cookies when demo mode is disabled so the banner and other preview readers stop
+    // treating the session as active.
     try {
       store.delete(DEMO_SESSION_COOKIE);
       store.delete(DEMO_EVENT_SLUG_COOKIE);

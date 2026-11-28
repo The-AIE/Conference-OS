@@ -20,9 +20,8 @@ import {
 const log = createLogger("lib-pull-quotes-server");
 
 /**
- * Extract 2–3 (up to 6) pull-quote candidates. Uses Claude Haiku when
- * ANTHROPIC_API_KEY is set; always falls back to pure heuristics so the
- * organizer flow never hard-depends on the provider.
+ * Extract a bounded set of pull-quote candidates with Claude Haiku when configured, and always
+ * retain the heuristic fallback so the organizer flow does not depend on the provider.
  */
 export async function extractPullQuoteCandidates(input: {
   transcript: string;

@@ -4,36 +4,10 @@
  */
 
 /**
- * Shared Resend send pacer (#1607).
- *
- * Resend's 10 req/s cap is team-wide, not per caller. Every outbound send
- * already converges on `sendEmail()` in `resend.ts` (Inngest functions and
- * plain server actions alike), so pacing lives here rather than in per-
- * function Inngest `rateLimit` config — that would silently miss any
- * caller that never goes through Inngest.
- *
- * This module is a pacer, not a rejector. Over-limit calls wait for the
- * next window; they are never dropped. Backend errors and exhausted
- * retries fail open (proceed with the send). A slow reminder is
- * acceptable; a lost one is not.
- *
- * Reuses `dbHit` / `RateLimitBucket` from `rate-limit.ts` (no schema
- * change). Does not join that module's public 429 API.
- *
- * Backend selection mirrors `rate-limit.ts`:
- * - Production (`VERCEL_ENV=production` or `NEXT_PUBLIC_APP_ENV=production`)
- *   uses the durable Postgres counter.
- * - Local / test / preview default to an in-memory per-process counter
- *   unless `RESEND_RATE_LIMIT_BACKEND=db` is set.
- *
- * `dbHit`/`isRateLimitProductionRuntime` are loaded via a DYNAMIC import,
- * never a static top-level one. `rate-limit.ts` has its own top-level
- * `import 'server-only'`/`next/headers` — a static import of anything from
- * it pulls that whole module into the bundle graph of every consumer of
- * `sendEmail()` (26+ files), which broke the Turbopack build the moment a
- * caller was reachable from a Pages Router/Client Component path. This is
- * exactly the hazard `rate-limit.ts`'s own `dbHit()` already works around
- * for `@/lib/db` -- same pattern, one module up.
+ * Pace every Resend send against the team-wide 10 requests-per-second limit at the shared sendEmail
+ * boundary. Over-limit calls wait rather than drop, backend failure fails open, production uses the
+ * durable database counter, and other environments default to memory; dynamically import rate-limit
+ * internals to avoid pulling server-only Next and database modules into client-reachable bundles.
  */
 
 import type { RateLimitBackend, RateLimitEnv } from '@/lib/rate-limit';

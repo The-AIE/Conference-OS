@@ -4,36 +4,10 @@
  */
 
 /*
- * homepage-sections (#1823): resolves WHICH blocks the public homepage renders
- * and in WHAT ORDER, from data instead of from source.
- *
- * `src/app/(public)/page.tsx` fixed both in its JSX. Every new marketing block
- * meant editing that one file, for every tenant, with names and stats compiled
- * in as string literals.
- *
- * Three rules this module exists to keep.
- *
- * 1. Backwards compatibility. An install with no rows resolves to
- *    DEFAULT_SECTION_ORDER, which is the page as it renders today, so adopting
- *    the registry is opt-in per tenant and shipping this changes nothing.
- *
- * 2. Absence is a first-class state. A missing table, a database error, an
- *    unrecognised type or an unusable config degrades to "render less", never
- *    to a 500 and never to an empty shell.
- *
- * 3. Failures must not invert. The dangerous bug here is not an exception, it
- *    is a fallback that fires when a tenant HAS configured the page — because
- *    "something went slightly wrong" then means "show the full default
- *    homepage instead of theirs". Two states are kept apart deliberately:
- *
- *      no rows at all    -> not adopted        -> DEFAULT_SECTION_ORDER
- *      rows, none usable -> adopted, empty     -> render nothing
- *
- * `type` is a validated string rather than a Postgres enum, which is why the
- * unrecognised-type check below is real rather than decorative: Prisma throws
- * while deserialising an unknown enum value, so a guard downstream of the
- * query would never execute, and one new value on a mixed-version database
- * would send an adopted tenant back to the default page.
+ * Resolve homepage blocks from data, using DEFAULT_SECTION_ORDER only when no rows exist; adopted
+ * rows with no usable sections must render nothing rather than restore the default page. Treat
+ * missing data, invalid config, and unknown string types as reduced output instead of a crash,
+ * avoiding enum deserialization failures before validation can run.
  */
 
 import { createLogger } from '@/lib/logger';

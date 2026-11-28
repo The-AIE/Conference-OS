@@ -6,17 +6,10 @@
 import 'server-only';
 
 /**
- * Support-desk channel + owner email notifications (#879).
- *
- * Reuses SlackDelivery / DiscordDelivery claim tables for idempotency.
- *
- * Schema note: SlackTrigger / DiscordTrigger enums do not yet include a
- * SUPPORT_* value (schema frozen for this PR). Deliveries are stored with
- * trigger ANNOUNCEMENT so the enum column is valid; the claim key is always
- * support-scoped (`support-case-new:…`, `support-sla-breach:…`). Delivery
- * runs when the integration is **enabled**, without requiring ANNOUNCEMENT
- * to be checked in the organizer trigger list — support ops alerts should
- * not depend on marketing announcement settings.
+ * Claim Slack and Discord support notifications idempotently with support-scoped keys while storing
+ * ANNOUNCEMENT only because the current trigger enums lack SUPPORT values. Deliver operational
+ * support alerts whenever the integration is enabled, without requiring the organizer's marketing
+ * ANNOUNCEMENT trigger setting, and keep owner-email notification behavior separate.
  */
 
 import type { DiscordTrigger, SlackTrigger } from '@prisma/client';

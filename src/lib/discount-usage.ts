@@ -1,24 +1,15 @@
 /**
  * Copyright (c) 2026 Mark R. Hinkle
  * SPDX-License-Identifier: AGPL-3.0-or-later
- *
- * Discount-code cap (#410).
- *
- * Rule: each occupying registration linked to the code counts as one use.
- * Occupancy is the ticket-capacity predicate (`occupyingInventoryWhere`):
- * GROUP_RESERVED, CONFIRMED, CHECKED_IN, DISPUTED, and unexpired PENDING.
- * Cancelled rows and expired PENDING holds do not count. A single
- * registration consumes 1. A group order consumes one use per seat because
- * each seat is its own occupying registration with this `discountCodeId`.
- * Reject when `occupied + seats > maxUses` for a positive integer cap.
- *
- * `maxUses == null` means the organizer did not set a cap. A non-null cap
- * that is not a positive integer is rejected (fail closed): a limit that
- * cannot be applied must not be treated as unlimited.
- *
- * Call this inside the same serializable transaction that inserts the
- * registration or group order, before that insert. A read outside the
- * transaction is only a fast rejection; it is not the cap.
+ */
+
+/**
+ * Count each registration matching occupyingInventoryWhere as one discount use,
+ * including every group seat: GROUP_RESERVED, CONFIRMED, CHECKED_IN, DISPUTED,
+ * and unexpired PENDING count, while cancelled and expired holds do not.
+ * Before inserting within the same serializable transaction, reject when
+ * occupied + seats exceeds a positive maxUses; null means unlimited, invalid
+ * non-null caps fail closed, and an outside read is only an early rejection.
  */
 import type { Prisma } from '@prisma/client';
 import { occupyingInventoryWhere } from '@/app/(public)/events/[eventSlug]/register/inventory-core';

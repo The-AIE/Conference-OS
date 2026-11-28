@@ -100,7 +100,8 @@ export function normalizeSubjectEmail(email: string): string {
 export function isValidSubjectEmail(email: string): boolean {
   const normalized = normalizeSubjectEmail(email);
   // Practical DSAR gate — not a full RFC parser.
-  return /^[^\s@]+@[^\s@]+\.[^\s@]+$/.test(normalized);
+  return Buffer.byteLength(normalized, 'utf8') <= 254 &&
+    /^[^\s@]+@[^\s@]+\.[^\s@]+$/.test(normalized);
 }
 
 /** Non-reversible anonymized mailbox for an erased subject. */

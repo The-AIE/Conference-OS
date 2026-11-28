@@ -94,13 +94,9 @@ type SpeakerSnapshotRow = {
 };
 
 /**
- * #2001: the profile header's fields. The first session is the snapshot; a
- * linked account's UserProfile wins field by field — but only an account that
- * is this person:
- * - by session id: only that session's own linked account (its row is then
- *   the snapshot), never a same-name peer's;
- * - by name: only when every linked session in the group is the same account.
- *   Two different accounts under one name show snapshots only.
+ * Resolve a speaker header from its snapshot, then apply UserProfile fields only for an unambiguous
+ * linked account. A session lookup trusts only that session's link; a name lookup requires every
+ * linked appearance to use the same account.
  */
 async function resolvePublicSpeakerDisplay(
   sessions: readonly SpeakerSnapshotRow[],
@@ -156,10 +152,8 @@ function personOnSession(
 }
 
 /**
- * #2001 for a resolved person. By session id, only that session's own link
- * counts (the first SessionSpeaker row when the session has rows, otherwise
- * Session.speakerClerkUserId). By name, soleLinkedAccount across the person's
- * sessions: two different accounts show the snapshot only.
+ * Resolve linked-account precedence for one person. A session lookup uses only that session's
+ * person link; a name lookup requires one account across all appearances.
  */
 async function resolvePersonDisplay(
   sessions: readonly (PublicSpeakerSessionSource & { id: string })[],
@@ -176,9 +170,10 @@ async function resolvePersonDisplay(
   const linkedId = ownSessionId
     ? (own?.clerkUserId ?? null)
     : soleLinkedAccount(appearances.map((person) => person.clerkUserId));
-  // By session id the requested session is always the snapshot source; a
-  // missing linked account on that row must not fall through to an earlier
-  // appearance's fields (Codex review, #2258 round 1).
+  // For a session lookup, use the requested session as the snapshot source when it remains among the
+  // visible peers; otherwise fall back to the earliest visible appearance. Only the requested
+  // session’s own link may enable a profile override, so a missing or excluded appearance never
+  // borrows another appearance’s account.
   const primary = own ?? appearances[0];
   const snapshot = speakerSnapshot({
     photo: primary?.photo ?? null,

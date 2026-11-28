@@ -4,18 +4,11 @@
  */
 
 /**
- * Phase-1 event permission gate (The-AIE/Conference-OS#348).
- *
- * `requireSiteAdmin` and `requireEventPermission` admit exactly the
- * callers `requireAdmin` admits. They return its promise unchanged.
- * They do not read the database and they do not branch on the action
- * or the event reference, so a missing reference is not access and is
- * not a new denial either.
- *
- * Known limit: phase 2 (event OWNER/ADMIN, #59–#63) must resolve a
- * child id itself. This module will not. `UNPARSED_EVENT_REF` means
- * the call site had no id yet; it is not an event id and must not be
- * treated as a wildcard.
+ * Delegate requireSiteAdmin and requireEventPermission directly to requireAdmin without querying
+ * the database or branching on actions or event references. This gate does not resolve child ids;
+ * UNPARSED_EVENT_REF marks an unavailable reference and must never be treated as an event id or
+ * wildcard. Callers needing event-level permission must resolve the event ID from child IDs
+ * themselves; this module will not perform that resolution.
  */
 
 import { requireAdmin } from "@/lib/auth";

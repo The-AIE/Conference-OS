@@ -32,10 +32,8 @@ export type EventPublicFooterProps = {
   visualTemplate?: VisualTemplateId | 'orbit' | 'broadside' | null;
   features?: unknown;
   /**
-   * #1232: organizer EVENT FOOTER override from `getEventFooterOverride`.
-   * - `null` / omitted → hardcoded flat links (`defaultEventFooterFlatLinks`)
-   * - array (possibly empty) → DB-driven columns; groups render as columns,
-   *   top-level links fall into a flat list when no columns are present
+   * Use default flat links when footerNav is null or omitted. An array, including an empty one,
+   * selects database-driven columns or flat top-level links.
    */
   footerNav?: NavEntry[] | null;
 };
@@ -67,12 +65,9 @@ function LinkItem({
 }
 
 /**
- * Site-wide footer for every public event page (#322 / #1232).
- * Rendered from the event layout so schedule/speakers/sponsors/etc. share it.
- * Socials live here (not the hero). Empty socials/logo degrade gracefully.
- *
- * Only the middle link-columns area is organizer-configurable. Branding,
- * socials, "Powered by ConferenceOS", and the copyright line stay fixed.
+ * Share the footer across public event pages, including socials and graceful handling of missing
+ * images or links. Organizer overrides affect only the middle link area; branding, socials,
+ * attribution, and copyright remain fixed.
  */
 export function EventPublicFooter({
   eventSlug,

@@ -56,8 +56,8 @@ export async function GET(req: NextRequest) {
         speakerName: session.speakerName,
         speakerTitle: session.speakerTitle,
         speakerCompany: session.speakerCompany,
-        // Public schedule already surfaces this; the OG speaker-card route uses
-        // it for same-origin portrait compositing (#725) and ignores untrusted hosts.
+        // Expose the already-public speaker photo for same-origin OG portrait compositing; the image
+        // renderer rejects untrusted hosts.
         speakerPhoto: session.speakerPhoto,
         startTime: session.startTime?.toISOString() ?? null,
         eventName: session.event.name,

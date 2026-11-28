@@ -156,13 +156,8 @@ export async function verifyEmailTokenAction(input: {
   outcome: VerifyOutcome;
   message: string;
   /**
-   * Only set for 'ok' / 'already_verified' outcomes — never minted for an
-   * expired or reused token, even though `applyEmailVerification` still
-   * returns a `registrationId` for those (its own pre-existing behavior,
-   * unrelated to this action; see #965 review notes). Built here, not in
-   * the client, so the HMAC signing in `@/lib/confirmation-token` (which
-   * imports `node:crypto`) never has to be bundled into a Client
-   * Component.
+   * Mint confirmation URLs only for ok or already_verified outcomes, even if other outcomes carry a
+   * registration ID. Sign them on the server so node:crypto never enters the client bundle.
    */
   confirmationUrl?: string;
 }> {

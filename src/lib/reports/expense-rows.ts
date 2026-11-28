@@ -4,9 +4,8 @@
  */
 
 /**
- * Pure expense-report row assembly for the reports registry (issue #260).
- * Reuses computeExpenseSummary / formatUsd from expenses-core so export
- * totals cannot diverge from the Budget tab. No Prisma / server imports.
+ * Build expense report rows with shared summary and currency helpers so export totals match the
+ * Budget tab.
  */
 
 import {

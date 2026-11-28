@@ -35,9 +35,8 @@ export const SESSION_TYPES = [
 export interface McpInputSchema {
   type: "object";
   /**
-   * `type` may be a JSON Schema type array (e.g. `["string", "null"]`) so a
-   * schema-validating client accepts the null-to-clear inputs the handlers
-   * document (#1956 review round 3).
+   * Allow JSON Schema type arrays such as ["string", "null"] so validating clients accept the
+   * documented null-to-clear inputs.
    */
   properties: Record<
     string,
@@ -80,15 +79,14 @@ export interface ToolDescriptor {
    */
   requiredScopes?: readonly string[];
   /**
-   * Event-tier tool with no event target (#2084). authorizeToolCall allows
-   * a system-wide principal to omit eventId and refuses a non-null
-   * ctx.eventId before the handler. Unset for every other tool.
+   * Allow event-tier tools without an event target only for system-wide principals. authorizeToolCall
+   * rejects non-null ctx.eventId before the handler; leave this unset for ordinary tools.
    */
   noEventTarget?: boolean;
   /**
-   * Site content tool (#21). The tool keeps its own tier for API keys, but a
-   * system-wide event-tier principal holding this scope may also call it as
-   * an organization-wide tool. See canUseSiteContentTool in mcp-acl.ts.
+   * Allow a system-wide event-tier principal holding this scope to call a site-content tool
+   * organization-wide, while retaining the tool tier for API keys. Consult canUseSiteContentTool in
+   * mcp-acl.ts for the authorization rule.
    */
   siteContentScope?: string;
   handler: ToolHandler;

@@ -73,10 +73,8 @@ export async function GET(request: NextRequest) {
     )
       return fail("Group order not found");
 
-    // #1425: demoMode events must never open a Stripe Checkout Session.
-    // Read the persisted Event.demoMode flag (already loaded with the order),
-    // not a client-supplied parameter. Already-paid orders can still land on
-    // the group order page; pending paid demo tickets are refused here.
+    // Use the persisted Event.demoMode flag to prevent demo orders from opening Stripe Checkout
+    // Sessions. Already-paid orders may still return to the group order page.
     if (order.event.demoMode === true) {
       if (order.paymentStatus === "PAID") {
         return NextResponse.redirect(
@@ -86,7 +84,7 @@ export async function GET(request: NextRequest) {
       return fail("Mutations are not permitted in Demo Mode.");
     }
 
-    // #784: refuse native group Stripe checkout when third-party ticketing is on.
+    // Refuse native group checkout when the event uses external ticketing.
     if (hasExternalTicketConfigured(order.event.externalTicketUrl)) {
       const external = readExternalTicketUrl(order.event.externalTicketUrl);
       if (external) {
@@ -159,8 +157,8 @@ export async function GET(request: NextRequest) {
       mode: "payment",
       payment_method_types: ["card"],
       customer_email: order.purchaserEmail,
-      // #20: Stripe Tax capability. Jurisdiction registration is a per-organizer
-      // go-live action (same pattern as #92), not configured in application code.
+      // Enable Stripe Tax calculation; each organizer must register the applicable jurisdictions before
+      // going live.
       automatic_tax: { enabled: true },
       line_items: [
         {
@@ -178,7 +176,8 @@ export async function GET(request: NextRequest) {
       ],
       metadata: { groupOrderId: order.id, eventId: order.eventId },
       payment_intent_data: {
-        // TODO(#20): set statement_descriptor from Organization.statementDescriptor once that field lands
+        // TODO: Supply a custom statement descriptor from Organization.statementDescriptor, which
+        // exists but is not yet wired into payment_intent_data.
         metadata: { groupOrderId: order.id, eventId: order.eventId },
       },
       expires_at: expiresAt,

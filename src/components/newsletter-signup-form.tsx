@@ -5,14 +5,9 @@
 'use client';
 
 /*
- * NewsletterSignupForm: pill email input + button, honeypot spam guard,
- * posts to /api/subscribe.
- *
- * Optional eventSlug scopes the capture to an event and lets the API push
- * to that event's Beehiiv publication when configured (#720).
- *
- * #841: adopts the shared public form error contract (aria-invalid,
- * describedby, role=alert, double-submit guard, error classification).
+ * Submit newsletter signup to /api/subscribe with a honeypot and shared accessible errors, focus
+ * handling, and duplicate-submit protection. Optional eventSlug scopes capture and any configured
+ * Beehiiv publication sync to that event.
  */
 
 import { useState } from 'react';
@@ -65,7 +60,7 @@ export function NewsletterSignupForm({
     if (!trimmed) {
       setEmailInvalid(true);
       setErrorMessage('Email is required.');
-      // Focus the invalid field (#841 focus management).
+      // Focus the invalid email field so the visitor can correct it immediately.
       if (typeof document !== 'undefined') {
         document.getElementById(`${idPrefix}-email`)?.focus();
       }
@@ -103,13 +98,8 @@ export function NewsletterSignupForm({
       setSubmitted(true);
       setEmail('');
 
-      // #79: an event that configured a Beehiiv signup flow for this entry
-      // point sends back a redirect target — the server has already
-      // validated it (normalizeOptionalHttpUrl, public HTTPS hostname
-      // only), so navigate there instead of showing the inline
-      // confirmation. `warning` (sync temporarily unavailable) always
-      // wins over a redirect since it means Beehiiv itself is unreachable
-      // right now, not something the signup flow could act on anyway.
+      // Follow a server-validated public HTTPS signup-flow redirect after successful sync. A sync warning
+      // takes precedence because an unreachable provider cannot continue its onboarding flow.
       if (
         !result.warning &&
         typeof result.redirectUrl === 'string' &&

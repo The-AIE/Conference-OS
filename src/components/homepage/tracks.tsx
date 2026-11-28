@@ -84,8 +84,8 @@ export const loadTracksData: SectionDataLoader = async ({
   if (!featuredEventId) return { tracks: [] };
 
   const tracks = await prisma.track.findMany({
-    // #1983: unlisted rows (keynotes and other session formats) stay on the
-    // schedule but are not tracks to choose between.
+    // Select only listed tracks; keynotes and other session formats stay on the schedule without
+    // becoming track choices.
     where: { eventId: featuredEventId, listed: true },
     orderBy: [{ orderIndex: 'asc' }, { name: 'asc' }, { id: 'asc' }],
     select: {
