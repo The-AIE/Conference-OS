@@ -266,6 +266,8 @@ export function listRealContentSourcePaths(): string[] {
 /**
  * Allow invented fixture speaker companies only from the fictional allowlist, and reject
  * real-employer mentions in fixture biographies.
+ * Null or empty company means no attribution and is allowed. Do not use this for
+ * sourced real-archive content; use assertRealArchiveCompanyAllowed instead.
  */
 export function assertSeedSpeakerCompanyAllowed(
   company: string | null | undefined,

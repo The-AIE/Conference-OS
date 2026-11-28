@@ -3,13 +3,56 @@
  * SPDX-License-Identifier: AGPL-3.0-or-later
  */
 
-import { sourceComments } from './source-comment-policy.mjs';
+import ts from 'typescript';
+import { parseSource, sourceCommentRanges } from './source-comment-policy.mjs';
+
+// Tool directives affect compilation, linting, coverage, formatting or bundling.
+// Match individual comments so adjacent explanatory prose can still be rewritten.
+const CONTROL_COMMENT = /(?:^\/\/\/\s*<reference\b)|^(?:\/\/|\/\*)\s*\*?\s*(?:\beslint\b|\b(?:global|globals|exported|jshint|jslint)\b|@ts-|\b(?:istanbul|c8|v8)\s+ignore\b|\bprettier-ignore\b|\bwebpack\w*\b|[@#]__(?:PURE|NO_SIDE_EFFECTS)__|@(?:vite-ignore|jsx\w*|flow|noflow)\b|\b(?:biome-ignore|deno-lint-ignore|oxlint|noinspection)\b|[#@]\s*source(?:Mapping)?URL\s*=)/;
 
 /** Preserve control comments verbatim when split guards normalize explanatory prose. */
 export function declarationDirectives(file, source) {
-  const directives = [];
-  for (const comment of sourceComments(file, source)) {
-    if (/(?:\beslint-|@ts-)/.test(comment.text)) directives.push(comment.text);
-  }
-  return directives;
+  return sourceCommentRanges(parseSource(file, source))
+    .filter((comment) => CONTROL_COMMENT.test(comment.text)).map((comment) => comment.text);
+}
+
+/** Include leading line trivia and same-line trailing directives in both split guards. */
+export function declarationSourceText(tree, node) {
+  const leading = ts.getLeadingCommentRanges(tree.text, node.getFullStart()) ?? [];
+  const trailing = ts.getTrailingCommentRanges(tree.text, node.getEnd()) ?? [];
+  return tree.text.slice(leading[0]?.pos ?? node.getStart(tree), trailing.at(-1)?.end ?? node.getEnd());
+}
+
+/** Parse once, ignoring prose while pinning each control comment to its neighboring tokens. */
+export function normalizeDeclarationText(text) {
+  const tree = parseSource('declaration.ts', String(text));
+  const tokens = [];
+  const visit = (node) => {
+    // JSDoc has its own token-like nodes, which are not executable anchors.
+    if (ts.isJSDoc(node)) return;
+    if (node.kind >= ts.SyntaxKind.FirstToken && node.kind <= ts.SyntaxKind.LastToken) {
+      if (node.kind !== ts.SyntaxKind.EndOfFileToken) tokens.push(node);
+      return;
+    }
+    for (const child of node.getChildren(tree)) visit(child);
+  };
+  visit(tree);
+  const line = (position) => tree.getLineAndCharacterOfPosition(position).line;
+  const directives = sourceCommentRanges(tree).filter((comment) => CONTROL_COMMENT.test(comment.text)).map((comment) => {
+    const index = tokens.findIndex((token) => token.getStart(tree) >= comment.end);
+    const beforeToken = index === -1 ? tokens.length : index;
+    const previous = tokens[beforeToken - 1];
+    const next = tokens[beforeToken];
+    return {
+      text: comment.text,
+      beforeToken,
+      // Inline/next-line controls can change meaning without crossing a token.
+      previousLineGap: previous ? line(comment.pos) - line(previous.end - 1) : null,
+      nextLineGap: next ? line(next.getStart(tree)) - line(comment.end - 1) : null,
+    };
+  });
+  return JSON.stringify({
+    code: ts.createPrinter({ removeComments: true, newLine: ts.NewLineKind.LineFeed }).printFile(tree),
+    directives,
+  });
 }

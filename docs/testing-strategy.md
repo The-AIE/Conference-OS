@@ -203,13 +203,19 @@ the checkout test to Stripe.
   this repository; foreign `owner/repo#N` references and review narration fail.
   Lookups are deduplicated across files, limited to four concurrent requests,
   and retry transient failures twice before failing closed.
+  The issues endpoint accepts PR numbers with `issues: read`; permission-denied
+  HTTP 403 responses fail closed with that guidance. Rate-limit 403, 429 and 5xx
+  responses retry with backoff and honor retry headers. HTTP 301 and 410 prove
+  the reference existed, without following a transfer or treating it as missing.
   Cleanup branches also run `--mode cleanup` for malformed prose, full untracked
   file scope, and TypeScript-parser comment-strip equivalence. Always pass
   `--base`; add `--head` for committed comparisons, for example:
   `node scripts/check-source-comments.mjs --base origin/main --head HEAD --mode cleanup`.
-  Both split guards additionally require every `eslint-*` and `@ts-*` comment
-  inside moved declarations to remain verbatim. Their shared directive guard
-  has a mutation proof in `scripts/source-comment-policy.test.mjs`.
+  Both split guards preserve control comments (ESLint, TypeScript, coverage,
+  Prettier, bundler magic comments and pure annotations), including leading and
+  trailing trivia. The shared normalizer parses once and compares each directive's
+  verbatim text, token position and line attachment. Regression and mutation
+  coverage lives in `scripts/source-comment-directive-guard.test.mjs`.
   Four exact DSAR comments are temporarily listed in `DSAR_HISTORY_BASELINE`:
   `src/inngest/data-subject-request-watchdog.ts:6,100`,
   `src/lib/data-subject-rights/subject.ts:75`, and

@@ -13,8 +13,9 @@ export function parseSource(file, source) {
   return tree;
 }
 
-export function sourceComments(file, source) {
-  const tree = parseSource(file, source);
+/** Individual comment ranges from an already parsed source, without merging line comments. */
+export function sourceCommentRanges(tree) {
+  const source = tree.text;
   const ranges = new Map();
   const jsxText = [];
   const findJsxText = (node) => {
@@ -39,8 +40,14 @@ export function sourceComments(file, source) {
     for (const child of node.getChildren(tree)) visit(child);
   };
   visit(tree);
+  return [...ranges.values()].sort((a, b) => a.pos - b.pos)
+    .map((range) => ({ ...range, text: source.slice(range.pos, range.end), line: tree.getLineAndCharacterOfPosition(range.pos).line + 1 }));
+}
+
+export function sourceComments(file, source) {
+  const tree = parseSource(file, source);
   const groups = [];
-  for (const range of [...ranges.values()].sort((a, b) => a.pos - b.pos)) {
+  for (const range of sourceCommentRanges(tree)) {
     const text = source.slice(range.pos, range.end);
     const previous = groups.at(-1);
     if (previous?.text.startsWith('//') && text.startsWith('//') &&

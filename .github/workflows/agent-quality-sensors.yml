@@ -9,6 +9,8 @@ on:
 
 permissions:
   contents: read
+  # GET /repos/{repo}/issues/{number} accepts issues: read, including PR numbers.
+  # The history sensor fails closed with permission guidance on HTTP 403.
   issues: read
 
 concurrency:

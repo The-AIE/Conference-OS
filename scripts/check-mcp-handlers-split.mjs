@@ -25,8 +25,8 @@
  * Neither path exits 0.
  *
  * The TypeScript printer removes comments before comparing declarations, so
- * explanatory rewrites preserve the executable comparison. Every eslint-* and @ts-*
- * control comment inside a declaration must also remain verbatim.
+ * explanatory rewrites preserve the executable comparison. Control comments,
+ * including leading and trailing trivia, must retain their text and token attachment.
  * The CLI 500-line cap applies to files under `handlers/`, not to the barrel.
  * The final-state test in check-mcp-handlers-split.test.mjs additionally
  * requires the barrel to be declaration-free and at most 500 lines.
@@ -37,8 +37,8 @@ import { readdirSync, readFileSync } from "node:fs";
 import path from "node:path";
 import ts from "typescript";
 import { isMainModule } from "./lib/is-main.mjs";
-import { stripComments } from "./source-comment-policy.mjs";
-import { declarationDirectives } from "./source-comment-directive-guard.mjs";
+import { declarationSourceText, normalizeDeclarationText } from "./source-comment-directive-guard.mjs";
+export { normalizeDeclarationText } from "./source-comment-directive-guard.mjs";
 
 export const BARREL_PATH = "src/lib/mcp-tools/handlers.ts";
 export const MODULE_DIR = "src/lib/mcp-tools/handlers";
@@ -54,17 +54,6 @@ const DECLARATION_KINDS = new Set([
   "class",
   "enum",
 ]);
-
-/**
- * @param {string} text
- */
-export function normalizeDeclarationText(text) {
-  const source = String(text);
-  return JSON.stringify({
-    code: stripComments("handler-declaration.ts", source),
-    directives: declarationDirectives("handler-declaration.ts", source),
-  });
-}
 
 /**
  * @param {string} text
@@ -96,10 +85,7 @@ function hasModifier(node, kind) {
  * @param {import("typescript").Node} node
  */
 function declarationText(sourceFile, node) {
-  let start = node.getStart(sourceFile, false);
-  const docs = "jsDoc" in node && Array.isArray(node.jsDoc) ? node.jsDoc : [];
-  if (docs.length > 0) start = docs[0].getStart(sourceFile);
-  return normalizeDeclarationText(sourceFile.text.slice(start, node.getEnd()));
+  return normalizeDeclarationText(declarationSourceText(sourceFile, node));
 }
 
 /**

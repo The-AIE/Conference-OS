@@ -106,7 +106,8 @@ export function isValidUrlOrPath(
     const parsed = new URL(trimmed);
     return parsed.protocol === 'http:' || parsed.protocol === 'https:';
   } catch {
-    // Normalize accepted bare domains to HTTPS before storage.
+    // Validation accepts bare domains; the save path must normalize them with
+    // normalizeSchemelessBareDomain before storage.
     return isSchemelessBareDomain(trimmed);
   }
 }
@@ -168,7 +169,10 @@ export function urlFieldError(
   return undefined;
 }
 
-/** Keep URL validation client-safe and free of server dependencies. */
+/**
+ * Match HTTP 413 and body/payload-too-large messages. "Failed to find Server Action"
+ * must not match: stale clients or deployment mismatch can also produce that error.
+ */
 const SERVER_ACTION_BODY_SIZE_ERROR_RE =
   /\b413\b|body exceeded|(?:body|payload).{0,20}too large/i;
 

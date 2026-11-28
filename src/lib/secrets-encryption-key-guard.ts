@@ -8,6 +8,8 @@
  * sealField can never fall back to plaintext; detect production from VERCEL_ENV or
  * NEXT_PUBLIC_APP_ENV rather than NODE_ENV. ALLOW_MISSING_SECRETS_ENCRYPTION_KEY=1 is emergency
  * break-glass only, and errors must never return, log, or interpolate key material.
+ * This is the TypeScript twin of scripts/secrets-encryption-key-guard.mjs;
+ * production detection must also match scripts/bootstrap.ts.
  */
 
 /** AES-256 key size in bytes (openssl rand -base64 32). */

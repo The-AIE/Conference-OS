@@ -24,7 +24,7 @@ export async function githubIssueExists(number, {
       response = await fetchImpl(`https://api.github.com/repos/${repository}/issues/${number}`, {
         headers: { Accept: 'application/vnd.github+json', ...(token ? { Authorization: `Bearer ${token}` } : {}) },
         signal: AbortSignal.timeout(15_000),
-        redirect: 'error',
+        redirect: 'manual',
       });
     } catch (error) {
       if (attempt === 2 || !['TimeoutError', 'AbortError', 'TypeError'].includes(error.name)) throw error;
@@ -32,11 +32,34 @@ export async function githubIssueExists(number, {
       continue;
     }
     if (response.status === 404) return false;
+    // Gone and transferred issues prove the original number existed. Do not follow
+    // a transfer with our token or misreport historical references as invented.
+    if (response.status === 301 || response.status === 410) {
+      await response.body?.cancel();
+      return true;
+    }
     if (!response.ok) {
-      if (attempt < 2 && (response.status === 429 || response.status >= 500)) {
-        await response.body?.cancel();
-        await delay(100 * 2 ** attempt);
+      const body = await response.text();
+      const retryAfter = response.headers.get('retry-after');
+      const rateLimited = response.status === 429 || (response.status === 403 && (
+        retryAfter !== null || response.headers.get('x-ratelimit-remaining') === '0' ||
+        /secondary rate limit|rate limit exceeded|abuse detection/i.test(body)
+      ));
+      if (attempt < 2 && (rateLimited || response.status >= 500)) {
+        const retryMs = retryAfter === null ? 0 : /^\d+$/.test(retryAfter)
+          ? Number(retryAfter) * 1000 : Date.parse(retryAfter) - Date.now();
+        const resetMs = response.headers.get('x-ratelimit-remaining') === '0'
+          ? Number(response.headers.get('x-ratelimit-reset')) * 1000 - Date.now() : 0;
+        const waitMs = Math.max(
+          Number.isFinite(retryMs) ? retryMs : 0,
+          Number.isFinite(resetMs) ? resetMs : 0,
+          rateLimited ? (retryMs > 0 ? retryMs : 60_000) * 2 ** attempt : 100 * 2 ** attempt,
+        );
+        await delay(waitMs);
         continue;
+      }
+      if (response.status === 403 && !rateLimited) {
+        throw new Error('GitHub issue lookup failed with HTTP 403: token cannot read repository issues; verify repository access and issues: read permission');
       }
       throw new Error(`GitHub issue lookup failed with HTTP ${response.status}`);
     }

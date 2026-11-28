@@ -112,7 +112,7 @@ test('GitHub lookup accepts issues and PRs, rejects missing references, and fail
   }
   assert.equal(await githubIssueExists(42, { repository, fetchImpl: async () => new Response('', { status: 404 }) }), false);
   for (const status of [401, 403, 429, 500]) {
-    await assert.rejects(githubIssueExists(42, { repository, fetchImpl: async () => new Response('', { status }) }), new RegExp(`HTTP ${status}`));
+    await assert.rejects(githubIssueExists(42, { repository, delay: async () => {}, fetchImpl: async () => new Response('', { status }) }), new RegExp(`HTTP ${status}`));
   }
   await assert.rejects(githubIssueExists(42, { repository, fetchImpl: async () => new Response('{}') }), /unexpected response/);
 });
@@ -205,6 +205,50 @@ test('GitHub lookups retry transient errors and still fail closed after exhausti
   assert.equal(calls, 3);
 });
 
+
+test('deleted and transferred issues remain existing references without following redirects', async () => {
+  for (const status of [301, 410]) {
+    const exists = (number) => githubIssueExists(number, {
+      repository: 'The-AIE/Conference-OS',
+      fetchImpl: async (_url, options) => {
+        assert.equal(options.redirect, 'manual');
+        return new Response('', { status });
+      },
+    });
+    assert.equal(await exists(42), true);
+    const findings = await checkHistory(comments('// Round-2 review: issue #42\nconst x=1;'), exists);
+    assert.deepEqual(findings.map((f) => f.message), ['review-round or agent narration']);
+  }
+});
+
+test('permission denial fails closed with actionable permissions guidance', async () => {
+  let calls = 0;
+  await assert.rejects(githubIssueExists(42, {
+    repository: 'The-AIE/Conference-OS',
+    fetchImpl: async () => { calls++; return new Response('{"message":"Resource not accessible by integration"}', { status: 403 }); },
+  }), /HTTP 403.*issues: read/);
+  assert.equal(calls, 1);
+});
+
+test('rate limits and server failures back off, honor Retry-After, and fail closed after three attempts', async () => {
+  for (const [status, body, headers, expected] of [
+    [403, '{"message":"You have exceeded a secondary rate limit."}', {}, [60000, 120000]],
+    [403, '', { 'retry-after': '2' }, [2000, 4000]],
+    [403, '', { 'x-ratelimit-remaining': '0' }, [60000, 120000]],
+    [429, '', {}, [60000, 120000]],
+    [503, '', {}, [100, 200]],
+  ]) {
+    const waits = [];
+    let calls = 0;
+    await assert.rejects(githubIssueExists(42, {
+      repository: 'The-AIE/Conference-OS',
+      delay: async (ms) => { waits.push(ms); },
+      fetchImpl: async () => { calls++; return new Response(body, { status, headers }); },
+    }), new RegExp(`HTTP ${status}`));
+    assert.equal(calls, 3);
+    assert.deepEqual(waits, expected);
+  }
+});
 
 test('directive guard preserves text and never reads directive-like string contents as comments', () => {
   const directive = '// @ts-expect-error -- deliberate test';

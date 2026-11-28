@@ -10,8 +10,9 @@
  * Compares top-level declarations in the merge-base `src/middleware.ts`
  * with the declarations now living in `src/middleware.ts` and
  * `src/lib/middleware/*.ts`. Each base declaration must appear exactly
- * once, with identical executable printer output and verbatim eslint-* and
- * @ts-* directives. Imports and `export { ... }` re-exports are not declarations.
+ * once, with identical executable printer output and control comments whose
+ * text and token attachment are unchanged, including leading and trailing trivia.
+ * Imports and `export { ... }` re-exports are not declarations.
  * A declaration that is new, missing, duplicated, or edited is a failure.
  *
  * Also locks the top-level `if` and call statements (the Clerk init block
@@ -29,8 +30,8 @@ import path from "node:path";
 import { fileURLToPath } from "node:url";
 import ts from "typescript";
 import { isMainModule } from "./lib/is-main.mjs";
-import { stripComments } from "./source-comment-policy.mjs";
-import { declarationDirectives } from "./source-comment-directive-guard.mjs";
+import { declarationSourceText, normalizeDeclarationText } from "./source-comment-directive-guard.mjs";
+export { normalizeDeclarationText } from "./source-comment-directive-guard.mjs";
 
 const DECLARATION_KINDS = new Set([
   "function",
@@ -42,17 +43,6 @@ const DECLARATION_KINDS = new Set([
   "class",
   "enum",
 ]);
-
-/**
- * @param {string} text
- */
-export function normalizeDeclarationText(text) {
-  const source = String(text);
-  return JSON.stringify({
-    code: stripComments("middleware-declaration.ts", source),
-    directives: declarationDirectives("middleware-declaration.ts", source),
-  });
-}
 
 /**
  * @param {string} fileName
@@ -98,7 +88,7 @@ export function parseTopLevel(fileName, source) {
       declarations.push({
         name: stmt.name.text,
         kind: "function",
-        text: stmt.getText(sf),
+        text: declarationSourceText(sf, stmt),
       });
       continue;
     }
@@ -126,7 +116,7 @@ export function parseTopLevel(fileName, source) {
       declarations.push({
         name: decl.name.text,
         kind,
-        text: stmt.getText(sf),
+        text: declarationSourceText(sf, stmt),
       });
       continue;
     }
@@ -134,7 +124,7 @@ export function parseTopLevel(fileName, source) {
       declarations.push({
         name: stmt.name.text,
         kind: "type",
-        text: stmt.getText(sf),
+        text: declarationSourceText(sf, stmt),
       });
       continue;
     }
@@ -142,7 +132,7 @@ export function parseTopLevel(fileName, source) {
       declarations.push({
         name: stmt.name.text,
         kind: "interface",
-        text: stmt.getText(sf),
+        text: declarationSourceText(sf, stmt),
       });
       continue;
     }
@@ -153,7 +143,7 @@ export function parseTopLevel(fileName, source) {
       declarations.push({
         name: stmt.name.text,
         kind: "class",
-        text: stmt.getText(sf),
+        text: declarationSourceText(sf, stmt),
       });
       continue;
     }
@@ -161,7 +151,7 @@ export function parseTopLevel(fileName, source) {
       declarations.push({
         name: stmt.name.text,
         kind: "enum",
-        text: stmt.getText(sf),
+        text: declarationSourceText(sf, stmt),
       });
       continue;
     }
@@ -174,12 +164,12 @@ export function parseTopLevel(fileName, source) {
           error: `${fileName}: expression statement is not a plain call (${text.slice(0, 40)})`,
         };
       }
-      anchored.push({ name: `call:${call[1]}`, text });
+      anchored.push({ name: `call:${call[1]}`, text: declarationSourceText(sf, stmt) });
       continue;
     }
     if (ts.isIfStatement(stmt)) {
       const condition = stmt.expression.getText(sf).replace(/\s+/g, " ").trim();
-      anchored.push({ name: `if:${condition}`, text: stmt.getText(sf) });
+      anchored.push({ name: `if:${condition}`, text: declarationSourceText(sf, stmt) });
       continue;
     }
     return {
