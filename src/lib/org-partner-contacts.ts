@@ -4,12 +4,8 @@
  */
 
 /**
- * #1221 Sponsor / community-partner contacts.
- *
- * Dual-read: prefer the primary row on OrgPartnerContact; fall back to the
- * parent's embedded contactName/contactEmail so pre-backfill (zero-contact)
- * parents keep working. Dual-write: creating or promoting a primary also
- * refreshes the embedded columns so old readers stay consistent.
+ * Prefer the primary OrgPartnerContact, falling back to embedded legacy contact fields; primary
+ * writes also refresh those fields for old readers.
  */
 
 import type { OrgPartnerContact, Prisma } from "@prisma/client";

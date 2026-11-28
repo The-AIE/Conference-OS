@@ -4,14 +4,8 @@
  */
 
 /**
- * Pure parsing/grouping helpers for the Raleigh Convention Center booth
- * inventory seed (#287). Free of Prisma so unit tests need no database;
- * `scripts/seed-rcc-booths.ts` is the only caller that touches the DB.
- *
- * Source: prisma/seed-data/rcc-booth-inventory.csv (columns
- * booth,floor,zone,status,note) derived from the real RCC 2025 expo floor
- * plan. Reuses the same quoted-field CSV splitter as organizer invite
- * import (`splitCsvLine`) rather than a new parser.
+ * Parse and group Raleigh Convention Center booth inventory without Prisma. The seed script is the
+ * only database caller.
  */
 
 import { splitCsvLine } from '@/lib/invite-lists';
@@ -227,7 +221,10 @@ export function rccBoothNotes(row: RccBoothRow): string {
   return row.note ? `${row.zone} — ${row.note}` : row.zone;
 }
 
-/** Same unknown-size fallback `planVenueBoothInstantiation` uses. Size data is #992 Gap 1, out of scope. */
+/**
+ * Use the same unknown-size fallback as planVenueBoothInstantiation until booth dimensions are
+ * available.
+ */
 export const RCC_UNKNOWN_SIZE_LABEL = '10x10';
 
 export type RccBoothSpaceStatus = 'AVAILABLE' | 'RETIRED';

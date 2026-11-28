@@ -4,21 +4,11 @@
  */
 
 /**
- * #1293 payment-state machine for external Stripe refunds and disputes.
- *
- * Invariants (spec-gate formal-invariant rung — binding AC):
- *   I1 No valid ticket without held money
- *   I2 Partial refunds never silently degrade
- *   I3 Dispute freezes, never deletes
- *   I4 Idempotent replay (keyed on Stripe event id)
- *   I5 Out-of-order safety (fetch current Stripe object)
- *   I6 Unknown events are ignored loudly
- *   I7 Every transition writes an audit with the Stripe event id
- *
- * Full refunds land CANCELLED — that is the existing refund-equivalent
- * status used by the in-app bulk refund tool. DISPUTED is the additive
- * freeze state: inventory stays occupied, check-in/transfer/outbound
- * ticket actions are refused, and closure restores or finalizes.
+ * Keep ticket validity tied to held money: full refunds cancel, partial refunds never silently
+ * degrade, and disputes freeze check-in, transfer, and outbound ticket actions while retaining
+ * inventory until closure restores or finalizes the ticket. Deduplicate by Stripe event ID, fetch
+ * the current Stripe object for out-of-order safety, log unknown events, and audit every transition
+ * with its Stripe event ID.
  */
 
 import type { Prisma, RegistrationStatus } from '@prisma/client';
@@ -88,7 +78,7 @@ export type CanonicalRefund = {
   payment_intent: string | { id: string } | null;
   charge: string | { id: string } | null;
   metadata?: Record<string, string> | null;
-  /** #1584: surfaced on the durable "manual refund required" signal. */
+  /** Expose the durable manual-refund-required state. */
   failure_reason?: string | null;
 };
 
@@ -156,7 +146,7 @@ export type PaymentStateStore = {
     stripeRefundId?: string;
     stripeDisputeId?: string;
   }): Promise<PaymentAuditRecord[]>;
-  /** #1584: the reject-and-refund (#1583) reconciliation record, if any. */
+  /** Load the reject-and-refund reconciliation record when present. */
   findPendingRefund(
     stripeRefundId: string
   ): Promise<PendingRefundRecord | null>;
@@ -172,7 +162,7 @@ export type PaymentStateStore = {
   }): Promise<boolean>;
 };
 
-/** #1584: mirrors the `PendingRefund` Prisma model's shape. */
+/** Mirror the PendingRefund database shape without importing Prisma. */
 export type PendingRefundRecord = {
   stripeRefundId: string;
   subjectKind: 'REGISTRATION' | 'GROUP_ORDER';
@@ -732,12 +722,8 @@ async function restoreIfThisRefundCancelled(
 }
 
 /**
- * #1584: close out a reject-and-refund (#1583) reconciliation record.
- * This is a clean, independent addition -- it returns before ANY of
- * applyRefundState's existing LIVE_PAID / restoreIfThisRefundCancelled
- * logic (I1-I7) ever runs, because a #1583-initiated refund's registration
- * is already CANCELLED by the time this event arrives and would otherwise
- * be invisible to all of that logic (see the #1584 schema comment).
+ * Resolve a reject-and-refund reconciliation record before ordinary refund-state handling because
+ * its registration is already cancelled.
  */
 async function resolvePendingRefundIfNeeded(
   ctx: ApplyContext,

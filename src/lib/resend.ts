@@ -104,14 +104,11 @@ export async function sendEmail({
   html: string;
   text?: string;
   from?: string;
-  /** Optional Reply-To (#48 audience routing). Omitted when unset. */
+  /** Add the configured role-based Reply-To address when present. */
   replyTo?: string | string[];
-  /** #892 optional Cc list for support reply-all. */
+  /** Add optional Cc recipients for support reply-all messages. */
   cc?: string | string[];
-  /**
-   * Custom RFC 5322 headers (e.g. In-Reply-To / References / Message-ID for
-   * support-desk threading #878). Passed through to Resend as-is.
-   */
+  /** Pass custom RFC 5322 threading headers through to Resend unchanged. */
   headers?: Record<string, string>;
   idempotencyKey?: string;
 }) {
@@ -146,8 +143,7 @@ export async function sendEmail({
     );
 
   try {
-    // Shared team-wide pacer (#1607). After the !apiKey no-op so we do not
-    // spend a slot on a send that will not go out.
+    // Pace configured sends through the shared team-wide limiter after the missing-key no-op.
     await waitForResendSendSlot();
     const result = await new Resend(apiKey).emails.send(
       {
