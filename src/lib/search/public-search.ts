@@ -275,7 +275,7 @@ export async function searchPublicContent(
     db.eventSponsor.findMany({
       where: {
         event: publicEventFilter,
-        // Exclude prospective sponsor deals from public search.
+        // Keep only paid or COMMITTED/PAID-stage sponsors in public search.
         ...publicEventSponsorWhere(),
         OR: [
           { sponsor: { companyName: contains(q) } },

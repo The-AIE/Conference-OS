@@ -181,10 +181,11 @@ export function buildFabricatedIdentity(persona: TestPersonaKey): IdentityActor 
 /**
  * Only public form actions that explicitly call getCurrentUserOrTestIdentity may honor Test Mode;
  * shared identity and authorization primitives remain untouched. An absent raw cookie, or a failure
- * while reading headers or the cookie store, returns the real identity. Once raw-header presence is
- * retained, an empty, expired, tampered, disabled, misbound, or non-admin token returns null rather
- * than the real identity. In particular, a cookies().get() exception reaches the outer catch, clears
- * the presence flag, and follows the real-identity fallback.
+ * while reading headers or the cookie store, returns the real identity. A cookie-store read can fail
+ * after the raw header proves the cookie name is present; the outer catch clears that state, so this
+ * is a fail-open path on a read failure. Once raw-header presence and the parsed read are retained, an
+ * empty, expired, tampered, disabled, or misbound token, or a non-admin real session, returns null
+ * rather than the real identity.
  */
 export async function getCurrentUserOrTestIdentity(): Promise<IdentityActor | null> {
   // Test Mode is structurally impossible in production. Ignore any stray or
@@ -212,10 +213,9 @@ export async function getCurrentUserOrTestIdentity(): Promise<IdentityActor | nu
       raw = store.get(TEST_MODE_SESSION_COOKIE)?.value ?? "";
     }
   } catch {
-    // Could not read headers/cookies at all — indistinguishable from "no
-    // cookie sent"; only reachable when NOTHING about this request's cookie
-    // state is known, so falling back to the real identity here is the
-    // normal, not the fail-closed, path.
+    // A header or cookie-store read failed. This can happen before any cookie state is known or after
+    // the raw header detected the cookie name; clearing the flag makes either read failure fail open
+    // to the real identity.
     cookieNamePresent = false;
   }
 
@@ -234,8 +234,7 @@ export async function getCurrentUserOrTestIdentity(): Promise<IdentityActor | nu
     if (!persona) return null;
     return buildFabricatedIdentity(persona);
   } catch {
-    // A Test Mode cookie was present but something failed while evaluating
-    // it — fail closed to `null`, never the real identity (see docstring).
+    // A Test Mode cookie was present, but an unexpected evaluation error returns null.
     return null;
   }
 }
