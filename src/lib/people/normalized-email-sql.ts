@@ -4,9 +4,10 @@
  */
 
 /**
- * Build the stored-side email normalization shared by literal matching. Trim the same spaces, tabs,
- * and line breaks as JavaScript, bind the trim characters as a parameter, and accept column names
- * only from a fixed allowlist.
+ * Build the stored-side email normalization shared by people/email-match.ts and
+ * identity/verified-email-match.ts. Plain btrim(x) strips only ordinary spaces, so a stored
+ * "\tJane@Example.com\r\n" would never match. Bind EMAIL_TRIM_CHARACTERS as one parameter to trim
+ * exactly the characters JavaScript trims, and accept column names only from a fixed allowlist.
  */
 
 import { Prisma } from '@prisma/client';

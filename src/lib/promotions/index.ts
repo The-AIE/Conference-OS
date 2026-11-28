@@ -6,6 +6,8 @@
 /**
  * Export the promotions foundation so channel adapters and promotion skills share UTM, copy,
  * package, and attribution rules instead of reimplementing them.
+ * Export pure helpers only: import server DB helpers from ./attribution-server directly,
+ * never through this client-reachable barrel.
  */
 
 export * from './types';

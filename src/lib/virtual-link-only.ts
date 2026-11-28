@@ -6,8 +6,9 @@
 /**
  * Default virtual sessions to link-only mode: one external registration or join action, or a
  * recording after the session ends, with no embedded player, in-app registration, or attendance
- * widgets. Store the opt-out flag as Event.features.virtual_link_only; a missing value remains
- * enabled for privacy-safe compatibility.
+ * widgets. Store the opt-out flag as Event.features.virtual_link_only. Missing means enabled,
+ * deliberately reversing the usual Event.features "missing = off" rule for a privacy-safe default;
+ * only explicit false opts out.
  */
 
 import {

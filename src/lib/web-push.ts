@@ -5,8 +5,8 @@
 
 /**
  * Send Web Push with built-in Node cryptography for VAPID JWT and RFC 8291 aes128gcm. When VAPID
- * configuration is absent, return a skipped result rather than throwing; DATABASE_URL remains the
- * only required integration setting. Configure VAPID_PUBLIC_KEY and VAPID_PRIVATE_KEY as URL-safe
+ * configuration is absent, return a skipped result rather than throwing. VAPID is optional; only
+ * DATABASE_URL is required to run the app. Configure VAPID_PUBLIC_KEY and VAPID_PRIVATE_KEY as URL-safe
  * base64 values; VAPID_SUBJECT defaults to mailto:ops@localhost.
  */
 

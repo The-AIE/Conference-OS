@@ -4,8 +4,8 @@
  */
 
 /**
- * Organizer chrome uses the committed ConferenceOS assets under public/brand. Public product
- * fallbacks should reuse these paths when they adopt the same branding.
+ * Organizer chrome and public product fallbacks use the committed ConferenceOS assets under
+ * public/brand/. Reuse these paths; do not add a second asset or hotlink conferenceos.io.
  */
 
 /** Self-hosted ConferenceOS product mark (SVG, transparent outside the tile). */

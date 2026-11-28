@@ -22,8 +22,9 @@ const SOURCE_LABEL: Record<AccessTokenTtlSource, string> = {
 };
 
 /**
- * Show the configured connector lifetime and current sign-ins. Revocation or disabling MCP access
- * stops connector calls through the access check.
+ * Show the configured connector lifetime and current sign-ins. A connector signs in once and stays
+ * signed in for that lifetime. Revocation or disabling MCP access stops it on its next call,
+ * even before the sign-in lifetime ends.
  */
 export function McpConnections({
   connections,

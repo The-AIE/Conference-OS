@@ -338,11 +338,13 @@ function resolveRefundAmountCents(registration: {
 }
 
 /**
- * Proactively defend against chargebacks by refunding selected registrations using
- * Registration.stripePaymentId, allowing independent failures
- * so one failed refund does not stop the batch. Group seats share a PaymentIntent, so supply
- * explicit per-seat amounts and refuse seats without a reliable amount for manual handling instead
- * of refunding sibling tickets.
+ * Proactively defend against chargebacks by refunding selected registrations. Look up the
+ * PaymentIntent in Registration.stripePaymentId, written by the checkout.session.completed webhook.
+ * Allow independent failures so one failed refund does not stop the batch.
+ *
+ * Supply an explicit amount when known. Group seats share a PaymentIntent, so refuse shared-PI
+ * seats without a reliable per-seat amount for manual handling instead of refunding sibling tickets.
+ * A unique-PI seat with an unknown amount still receives a full refund.
  */
 
 export async function bulkRefundRegistrations(input: {
