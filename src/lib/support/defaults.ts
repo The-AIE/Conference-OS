@@ -6,8 +6,8 @@
 import type { SupportCasePriorityName } from '@/lib/support/workflow-config';
 
 /**
- * Default support-desk queues seeded per event (#877).
- * Naming: these feed SupportCase (never "ticket").
+ * Define the stable default support queues created for each event; these contain SupportCase
+ * records, never ticket records.
  */
 
 export type DefaultSupportQueueDef = {
@@ -20,10 +20,8 @@ export type DefaultSupportQueueDef = {
   /** Suggested first-response SLA (minutes); null = unset. */
   slaMinutes: number | null;
   /**
-   * #1601 owner decision: initial SupportCase.priority for new cases landing
-   * in this queue. Undefined = no queue-level default (falls back to NORMAL
-   * at read time, see getNewCasePriorityForQueue in queues.ts). Mutable per
-   * case afterward — this only seeds the INITIAL value.
+   * Use the queue default only for a case's initial priority, falling back to NORMAL when absent;
+   * later organizer changes to the case remain authoritative.
    */
   defaultPriority?: SupportCasePriorityName;
 };
@@ -40,7 +38,7 @@ export const DEFAULT_SUPPORT_QUEUES: readonly DefaultSupportQueueDef[] = [
     isDefault: false,
     sortOrder: 10,
     slaMinutes: 240,
-    // #1601 owner decision: all inbound Sponsors-queue cases start HIGH.
+    // Start inbound cases routed to the Sponsors queue at HIGH priority.
     defaultPriority: 'HIGH',
   },
   {
@@ -75,5 +73,5 @@ export const DEFAULT_SUPPORT_QUEUES: readonly DefaultSupportQueueDef[] = [
 
 export const DEFAULT_SUPPORT_QUEUE_SLUG = 'general';
 
-/** Stable slug for the per-event Sponsors queue (#1601 / #1745). */
+/** Use a stable per-event slug for the Sponsors queue. */
 export const SPONSORS_QUEUE_SLUG = 'sponsors';

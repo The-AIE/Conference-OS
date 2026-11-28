@@ -15,18 +15,11 @@ import {
 import { strictSpeakerNameKey } from "@/lib/speaker-display";
 
 /**
- * Speaker ↔ account links (#2001 PR 2).
- *
- * - The organizer lookup proves email ownership through the identity provider
- *   (Clerk, in identity/clerk.ts; this file never imports a Clerk SDK): only
- *   an account that has VERIFIED that exact address qualifies. Stored records
- *   (registrations, CFP submissions, applicants) never do.
- * - Emails in our tables match literally (verified-email-match.ts), never ILIKE.
- * - Speaker rows match by name: exact first, a middle-initial fallback only
- *   when exactly one row qualifies. Anything ambiguous links nothing.
- * - Link and unlink each run in one transaction that first locks the Session
- *   row, so they serialize per session and parent and child stay consistent.
- * - A link to a different account is never re-pointed; unlink comes first.
+ * Link speakers only to an identity-provider account that has verified the exact email; stored
+ * registrations, CFP submissions, and applicants are never proof, and database email matching is
+ * literal rather than ILIKE. Resolve the person by exact name or one unambiguous middle-initial
+ * fallback, serialize link and unlink under the Session lock, keep parent and child rows
+ * consistent, and never repoint a link owned by another account without unlinking first.
  */
 
 const ACCEPTED_CFP_STATUSES = ["ACCEPTED", "CONFIRMED"] as const;
@@ -90,10 +83,9 @@ type LockedSession = {
 };
 
 /**
- * The account a primary-speaker write must unlink (#2001 round 2): the
- * session's current link, when the next speaker name has a different strict
- * key. Null when the name isn't written, nothing is linked, or only letter
- * case or spacing changed.
+ * Return the currently linked account that a primary-speaker write must unlink when the next
+ * name has a different strict key. Return null when no name is written, no account is linked, or
+ * only letter case or spacing changes.
  */
 export function accountUnlinkedBySpeakerNameChange(
   current: Pick<LockedSession, "speakerName" | "speakerClerkUserId">,
@@ -110,16 +102,11 @@ export function accountUnlinkedBySpeakerNameChange(
 export type SpeakerLinkClear = { speakerClerkUserId?: null };
 
 /**
- * Every write that can change a session's primary speaker goes through here
- * (#2001 round 2). A speaker link belongs to a person, not to the session: when
- * an organizer replaces Ada with Grace, Ada's profile must not show on Grace's
- * page.
- *
- * With `nextSpeakerName` set, one transaction takes the same Session row lock
- * as link and unlink, then runs `write` with `{ speakerClerkUserId: null }`
- * when the strict name key changes (spread it into the Session data), and
- * clears every speaker row linked to that account. A pure formatting change
- * keeps the link. Without a name, `write` runs as before, with no lock.
+ * Treat a speaker link as belonging to the person rather than the session: under the same Session
+ * lock used by link and unlink, clear the primary and matching row links whenever the strict name
+ * key changes so the former speaker profile cannot appear for the replacement. Pure formatting
+ * changes preserve the link, and writes without a speaker name retain the existing unlocked
+ * behavior.
  */
 export async function writeSessionWithSpeakerLinkGuard<T>(
   sessionId: string,
@@ -146,9 +133,9 @@ export async function writeSessionWithSpeakerLinkGuard<T>(
 }
 
 /**
- * #2001 round 3: is the session's current primary speaker still the person
- * the caller saw? Strict key on both sides (trim, collapse whitespace,
- * lowercase), so a case or spacing edit still counts as the same person.
+ * Check whether the current primary speaker is still the person the caller saw. Compare strict
+ * keys after trimming, collapsing whitespace, and lowercasing, so case and spacing edits
+ * preserve identity.
  */
 export function speakerNameStillMatches(
   currentSpeakerName: string | null | undefined,
@@ -348,12 +335,10 @@ async function sessionEventSlug(sessionId: string): Promise<string | null> {
 }
 
 /**
- * Organizer link: the session's speaker and its one matching speaker row.
- *
- * `expectedSpeakerName` is the speaker the organizer saw in the modal (#2001
- * round 3). The Clerk lookup runs first, with no lock held across the network
- * call; then, under the Session lock, a speaker replaced in the meantime (Ada
- * → Grace) links nothing, so Ada's account never lands on Grace's session.
+ * Link the session speaker and its matching speaker row to the verified account. Look up Clerk
+ * before taking the Session lock; under that lock, require expectedSpeakerName to still match
+ * the speaker shown in the organizer modal, so a concurrent replacement cannot receive the
+ * former speaker’s account.
  */
 export async function linkSessionSpeakerByEmail(
   sessionId: string,
@@ -407,12 +392,9 @@ export async function linkSessionSpeakerByEmail(
 }
 
 /**
- * Organizer unlink: clears the session and every row linked to its account.
- *
- * `expected` is what the organizer saw (#2001 round 3): the speaker name and
- * the linked account. Under the Session lock, a different speaker or a
- * different account writes nothing, so a stale Unlink never clears a link
- * made for a new speaker.
+ * Unlink the session and every row linked to its account. Under the Session lock, require both
+ * the speaker name and linked account to match the organizer’s expected snapshot; a stale unlink
+ * must never clear a replacement speaker’s link.
  */
 export async function unlinkSessionSpeaker(
   sessionId: string,

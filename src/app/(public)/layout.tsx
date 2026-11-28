@@ -21,15 +21,9 @@ import { loadSiteChrome } from '@/lib/site-chrome-load';
 import PublicLayoutClient from './public-layout-client';
 
 /**
- * Public route-group layout — Server Component.
- *
- * Resolves the header brand on the server from middleware `x-pathname` so
- * the first HTML payload already carries the event/org logo. The previous
- * client-only `useEffect` → `/api/public/brand` path painted the ConferenceOS
- * product mark until the fetch resolved (#1127 logo flash).
- *
- * Interactive chrome (mobile menu, nav active state) lives in
- * `public-layout-client.tsx` and receives the seeded brand as a prop.
+ * Resolve event or organization branding on the server using the middleware pathname so the first
+ * HTML already shows the correct logo. Seed public-layout-client.tsx with that brand while it
+ * handles interactive navigation.
  */
 export default async function PublicLayout({
   children,
@@ -45,13 +39,12 @@ export default async function PublicLayout({
   const eventSlug = eventSlugFromPathname(pathname);
   const isHomepage = pathname === '/';
   const installChrome = loadSiteChrome();
-  // #1231 / #1211: SSR path respects the signed-in viewer's registration so
-  // the header ticket CTA hides once they already hold a seat. The JSON brand
-  // API does not pass this flag (public cache must stay viewer-agnostic).
+  // Hide the SSR ticket CTA when the viewer already holds a seat. Keep the public JSON brand API
+  // viewer-agnostic so its cache cannot leak personalized state.
   const siteFooterLegalPromise = resolveSiteFooterLegalLinks(installChrome.footer.variant);
   const [resolvedBrand, homepageCampaignState, announcement, siteFooterColumns, siteFooterLegal, orgBranding] =
     await Promise.all([
-      // #1983: only the SSR shell asks for the parent bar + events bar.
+      // Request the parent and events navigation bars only for the SSR shell.
       getPublicBrand(eventSlug, {
         respectViewerRegistration: true,
         includeFamilyNav: true,
@@ -64,8 +57,8 @@ export default async function PublicLayout({
       getCachedOrgRootBranding(),
     ]);
   const brand = resolvedBrand ?? emptyPublicBrand(eventSlug);
-  // #1983: an unknown event slug still seeds the family bars, so a tenant with
-  // a parent site never drops to the single header for the rest of the visit.
+  // Seed family navigation even for an unknown event slug so the tenant's parent-site header remains
+  // available through later navigation.
   if (!resolvedBrand && eventSlug) {
     const family = await getPublicFamilyNav({ respectViewerRegistration: true });
     if (family) brand.family = family;

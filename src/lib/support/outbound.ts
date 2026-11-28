@@ -6,11 +6,8 @@
 import 'server-only';
 
 /**
- * Outbound support-desk replies (#878).
- *
- * Sends via Resend with In-Reply-To / References + [CASE-nnn] subject token so
- * the contact's mail client threads correctly and inbound can re-attach.
- * Stores OUTBOUND SupportCaseMessage and stamps firstResponseAt on first send.
+ * Send threaded support replies through Resend, persist the outbound message, and stamp
+ * firstResponseAt only for the first human response.
  */
 
 import { randomBytes } from 'node:crypto';
@@ -34,14 +31,11 @@ export type OutboundReplyInput = {
   actorClerkId: string;
   /** Optional override of From display; defaults use queue inbound address. */
   fromName?: string | null;
-  /**
-   * #894 Stale-send guard: latest SupportCaseMessage.id the client had when
-   * drafting. If a newer message exists, reject so the client can refresh.
-   */
+  /** Reject an outbound draft when a newer case message exists than the client last observed. */
   expectedLastMessageId?: string | null;
   /**
-   * #892 Reply-all (default true): To = requester, Cc = other participants.
-   * false → To = requester only.
+   * Send reply-all to the requester and eligible participants by default; requester-only mode omits
+   * Cc.
    */
   replyAll?: boolean;
 };
@@ -125,7 +119,7 @@ export async function sendSupportCaseReply(
     return { ok: false, error: 'Case not found.', code: 'not_found' };
   }
 
-  // #894 stale-send guard
+  // Reject a stale outbound draft before sending.
   if (input.expectedLastMessageId !== undefined) {
     const latest = supportCase.messages[supportCase.messages.length - 1] as
       | { id?: string }
@@ -151,9 +145,8 @@ export async function sendSupportCaseReply(
     };
   }
 
-  // #892 reply-all recipients
-  // #924: re-filter against current queue inbounds + event support email +
-  // automation-sender guard (participant rows can go stale after capture).
+  // Recompute reply-all recipients against current queue addresses, support addresses, and
+  // automation-sender exclusions before sending.
   const replyAll = input.replyAll !== false;
   const [participants, queueRows, eventRow] = await Promise.all([
     prisma.supportCaseParticipant.findMany({
