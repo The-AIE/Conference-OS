@@ -159,6 +159,9 @@ describe("primary erasure field oracle", () => {
     expect(plan(primary("RegistrationAnswer"), { id: "row-1", value: "" })).toEqual({ value: "[redacted]" });
     expect(plan(primary("VolunteerBenefitGrant"), { id: "row-1", labelSnapshot: "", conditionsSnapshot: "" }))
       .toEqual({ labelSnapshot: "[redacted]", conditionsSnapshot: "[redacted]" });
+    const order = oracles().find((item) => item.model === "TicketOrder")!;
+    expect(plan(primary("TicketOrder"), { id: "row-1", ...order.terminal, billingAddress: "" }))
+      .toEqual({ billingAddress: "[redacted]" });
     const oracle = oracles().find((item) => item.model === "VolunteerProfile")!;
     expect(plan(primary("VolunteerProfile"), { id: "row-1", ...oracle.terminal, otherHelp: null, internalNotes: null }))
       .toEqual({ otherHelp: "", internalNotes: "" });
@@ -185,6 +188,7 @@ describe("exact generic operations", () => {
     const exact = subjectCoverageContext({ subjectEmail: alias });
     expect(planErasure(primary("GroupSeat"), { id: "row-1", inviteEmail: alias }, owned, exact)).toEqual({});
     expect(planErasure(primary("GroupSeat"), { id: "row-1", inviteEmail: volunteerErasedAlias(email, "row-2") }, owned, exact)).toEqual({});
+    expect(planErasure(coverage("AuditLog"), { id: "row-1", actorId: alias, diff: { [alias]: alias }, ip: null }, owned, exact)).toEqual({});
   });
   it("pairs volunteer mailboxes and keeps keyed per-row aliases stable", () => {
     const oracle = oracles().find((item) => item.model === "VolunteerProfile")!;
@@ -235,9 +239,18 @@ describe("exact generic operations", () => {
   it("ordinary actor redaction preserves fixed keyed aliases and case-sensitive foreign IDs", () => {
     const spec = coverage("AuditLog");
     expect(plan(spec, { id: "row-1", actorId: "user_Ada", diff: null, ip: null })).toEqual({ actorId: "[redacted]" });
-    for (const actorId of [anonymizeEmail(email), "user_ada", "[redacted]"]) {
+    for (const actorId of [anonymizeEmail(email), volunteerErasedAlias(email, "row-1"), "user_ada", "[redacted]"]) {
       expect(plan(spec, { id: "row-1", actorId, diff: null, ip: null })).toEqual({});
     }
+  });
+  it("handles optional scalar branches without touching foreign mailbox columns", () => {
+    expect(plan(coverage("GroupOrder"), { id: "row-1", purchaserFirstName: null, purchaserLastName: "", purchaserEmail: foreign, accessToken: token }))
+      .toEqual({ purchaserLastName: "Redacted" });
+    expect(plan(coverage("NewsletterSubscriber"), { id: "row-1", email: null })).toEqual({});
+    expect(plan(coverage("NewsletterSubscriber"), { id: "row-1", email: "  ADA@EXAMPLE.TEST  " }))
+      .toEqual({ email: anonymizeEmail(email) });
+    expect(plan(coverage("EventMember"), { id: "row-1", email: legacyAnonymizeEmail(email).replace("@", ".0123456789abcdef@"), userId: null }))
+      .toEqual({ email: volunteerErasedAlias(email, "row-1") });
   });
   it("config, retained columns and empty redact maps cannot make a target pending", () => {
     for (const model of ["Event", "Organization", "QueueRoutingRule", "CrmContactLink", "DirectoryConnection", "MessageBlock"]) {
@@ -252,6 +265,17 @@ describe("exact generic operations", () => {
 });
 
 describe("fail closed", () => {
+  it("rejects mutations of the exported catalog itself, not just modified policy copies", () => {
+    const spec = primary("TicketOrder");
+    const original = spec.mailboxPartitions;
+    const oracle = oracles().find((item) => item.model === "TicketOrder")!;
+    try {
+      spec.mailboxPartitions = [];
+      expect(() => plan(spec, { id: "row-1", ...oracle.dirty, billingEmail: foreign })).toThrow();
+    } finally {
+      spec.mailboxPartitions = original;
+    }
+  });
   it.each([undefined, {}, { owned: undefined }, { owned: false }, { owned: "yes" }])("rejects unproved ownership %j", (proof) => {
     expect(() => planErasure(primary("GroupSeat"), { id: "row-1", inviteEmail: email }, proof as typeof owned, subject)).toThrow();
   });
@@ -260,6 +284,7 @@ describe("fail closed", () => {
     for (const invalid of [
       { ...spec, model: "Unknown" }, { ...spec, delegate: "unknown" },
       { ...spec, redact: { stranger: "null" } }, { ...spec, redact: { inviteEmail: "unknown" } },
+      { ...spec, redact: {} }, { ...spec, mailboxPartitions: [] },
       { ...coverage("Session"), redact: { title: "text" } },
     ]) expect(() => plan(invalid as ErasurePolicy, { id: "row-1", inviteEmail: email, stranger: "x", title: "shared" })).toThrow();
   });
