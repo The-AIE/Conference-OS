@@ -22,15 +22,16 @@ interface IntegrationsPageProps {
 }
 
 /**
- * Gate the per-event integration inventory and non-secret toggles with event:manage permission.
- * Site Admin provides the navigation link; access does not depend on that entry path. Event Slack,
- * Discord, and ESP configuration remains on its dedicated settings surfaces.
+ * Keep the per-event integration inventory and non-secret toggles platform-admin only:
+ * phase-1 requireEventPermission delegates to requireAdmin. The Site Admin navigation link
+ * does not grant access. Event Slack, Discord, and ESP configuration remains on its dedicated
+ * settings surfaces.
  */
 export default async function IntegrationsPage({
   params,
 }: IntegrationsPageProps) {
   const { slug } = await params;
-  // Require event:manage independently of the navigation entry point.
+  // Fail closed for non-admins (including EventMember organizers and demo preview).
   // Mutations authorize through resolveEventForAdmin.
   await requireEventPermission("event:manage", { eventSlug: slug });
 

@@ -157,6 +157,12 @@ export async function deleteEvent(eventId: string): Promise<DeleteEventResult> {
   return { ok: true };
 }
 
+/**
+ * When demo mode is enabled, cancel pending single-ticket registrations before expiring their
+ * Stripe sessions. Recheck demoMode in the write predicate and expire a session only after a
+ * successful cancellation so a concurrent toggle-off cannot invalidate a legitimate checkout.
+ * Exclude group seats; the group-order sweep handles them separately.
+ */
 async function sweepOpenDemoCheckoutSessions(eventId: string) {
   const pending = await prisma.registration.findMany({
     where: {
