@@ -75,12 +75,9 @@ export default function AdminLayout({ children }: AdminLayoutProps) {
       </a>
 
       {/*
-        Sitewide horizontal top menu (#274), split into two rows (#654).
-        Everything used to share one 56px row: brand, eight nav items, search,
-        the workspace context label, help and the avatar. Below ~1500px they
-        overlapped rather than reflowing. Utility controls now sit on their own
-        row above, so the nav gets the full width.
-      */}
+       * Keep utilities on their own row so the navigation has enough width to avoid overlapping below
+       * 1500px.
+       */}
       <header className="sticky top-0 z-40 border-b border-gray-700 bg-gray-800">
         {/* Row 1 — identity and utilities */}
         <div className="flex h-14 items-center gap-3 px-4 sm:px-6">
@@ -105,10 +102,9 @@ export default function AdminLayout({ children }: AdminLayoutProps) {
             className="inline-flex shrink-0 items-center rounded-md focus-visible:outline focus-visible:outline-2 focus-visible:outline-offset-2 focus-visible:outline-blue-500"
           >
             {/*
-              Product mark (#842): self-hosted under public/brand. Empty alt —
-              the link aria-label is the accessible name. SITE ADMIN stays as
-              the context label beside the mark.
-            */}
+             * The self-hosted mark uses empty alt text because the link already has an accessible name. Keep
+             * SITE ADMIN beside it to identify the workspace.
+             */}
             {/* eslint-disable-next-line @next/next/no-img-element -- static brand SVG from public/ */}
             <img
               src={CONFERENCEOS_MARK_PATH}
@@ -147,7 +143,7 @@ export default function AdminLayout({ children }: AdminLayoutProps) {
               </Link>
             )}
             <ContextualHelpPanel />
-            {/* Shared role-aware account menu from #307 */}
+            {/* Use the shared account menu so available actions follow the signed-in user's role. */}
             <ConditionalUserButton />
           </div>
         </div>
