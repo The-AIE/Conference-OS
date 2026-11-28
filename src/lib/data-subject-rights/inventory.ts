@@ -201,6 +201,7 @@ function linkedRow(because: string): string {
 }
 
 export const PII_EXEMPTIONS: Readonly<Record<string, string>> = {
+  WebhookSubscription: 'CONFIG: eventNames lists subscribed domain-event types, not personal names; the endpoint and signing secret configure shared delivery and are excluded from subject erasure and export.',
   DirectoryConnection: linkedRow('A directed edge links two people. Only the initiating subject side (source and createdAt) is exported via fromRegistrationId; peer identity and incoming edges are excluded. Erasure preserves the edge because removing it changes shared contact access.'),
   MessageBlock: linkedRow('A private block links two people. Only the blocker subject side (createdAt) is exported via blockerRegistrationId; blocked identity and incoming blocks are excluded. Erasure preserves this safety preference so it cannot restore unwanted inbound messages.'),
   SponsorBenefitStatus: 'CONFIG/operator-audit: completedBy records the staff or sponsor operator completing a shared entitlement; it is administrative provenance, not subject profile data.',

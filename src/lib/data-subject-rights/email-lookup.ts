@@ -153,9 +153,14 @@ export async function findReceiptIds(
   const action = table === 'AuditLog' ? 'action' : 'name';
   // Fixed literals let generic plans prove the partial-index predicate. Never interpolate input here.
   const receiptPredicate = RECEIPT_PREDICATES[action]!;
-  // ASCII tokens are locale-independent and at most 254 bytes, below GIN's
-  // entry limit even for arbitrary historical receipt payloads.
-  const expression = Prisma.raw(`regexp_split_to_array(regexp_replace(lower((${fields}) COLLATE "C"), '[a-z0-9]{255,}', ' ', 'g'), '[^a-z0-9]+')`);
+  // Split JSON control escapes before filtering long tokens: u0001 + a valid
+  // 250-byte local part would otherwise exceed the cap. Keep the literal stream
+  // too, since an escape-looking prefix can itself be part of the mailbox.
+  // Both streams have locale-independent ASCII tokens of at most 254 bytes.
+  const folded = `lower((${fields}) COLLATE "C")`;
+  const separated = String.raw`regexp_replace(${folded}, '\\(?:[bfnrt]|u00[01][0-9a-f])', ' ', 'g')`;
+  const bounded = (value: string) => `regexp_split_to_array(regexp_replace(${value}, '[a-z0-9]{255,}', ' ', 'g'), '[^a-z0-9]+')`;
+  const expression = Prisma.raw(`(${bounded(folded)} || ${bounded(separated)})`);
   // Unicode-only mailboxes have no ASCII token. Scan only process receipts and
   // let the same exact ownership check decide; never silently return no rows.
   if (!/[a-z0-9]/i.test(email)) {

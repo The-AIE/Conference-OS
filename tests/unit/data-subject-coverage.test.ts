@@ -740,7 +740,9 @@ it.each(['AuditLog', 'DomainEvent'] as const)('uses a matching GIN expression to
     const fields = table === 'AuditLog'
       ? `coalesce("diff"::text, '') || ' ' || "entityId" || ' ' || "entityType" || ' ' || coalesce("ip", '')`
       : `"payload"::text || ' ' || coalesce("eventId", '')`;
-    expect(expression).toBe(`regexp_split_to_array(regexp_replace(lower((${fields}) COLLATE "C"), '[a-z0-9]{255,}', ' ', 'g'), '[^a-z0-9]+')`);
+    const literal = `regexp_split_to_array(regexp_replace(lower((${fields}) COLLATE "C"), '[a-z0-9]{255,}', ' ', 'g'), '[^a-z0-9]+')`;
+    const separated = String.raw`regexp_split_to_array(regexp_replace(regexp_replace(lower((${fields}) COLLATE "C"), '\\(?:[bfnrt]|u00[01][0-9a-f])', ' ', 'g'), '[a-z0-9]{255,}', ' ', 'g'), '[^a-z0-9]+')`;
+    expect(expression).toBe(`(${literal} || ${separated})`);
     expect(query.sql).toContain(`lower(?::text COLLATE "C")`);
     expect(query.values[0]).toBe('ada@example.com');
     expect(query.values[1]).toEqual(expect.arrayContaining(['', 'n', 't', 'u0001']));

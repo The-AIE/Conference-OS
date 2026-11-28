@@ -20,7 +20,7 @@ import {
 } from '../../src/lib/data-subject-rights/inventory';
 
 const PII_NAME =
-  /^(?:emails?|emailNorm|emailNormalized|phones?|phoneNumbers?|firstName|lastName|fullName)$|(?:Emails?|EmailNorm|EmailNormalized|Phones?|PhoneNumbers|FirstName|LastName|FullName)$|^(?:name|displayName|typedName|bio|xHandle|userIds?)$|^(?:photo|avatar|linkedin|twitter)|(?:clerk.*ids?|UserIds?|Name)$/i;
+  /(?:emails?|emailNorm|emailNormalized|emailList|emailAddress(?:es)?|phones?|phoneNumbers?|names?|clerk.*ids?|userIds?)$|^(?:bio|xHandle)$|^(?:photo|avatar|linkedin|twitter)/i;
 
 const PERSON_REFERENCE_NAME = /(?:clerk.*ids?|userIds?|registrationIds?|By(?:Id)?)$/i;
 export type SchemaField = { name: string; type: string; optional: boolean; pii: boolean; personReference: boolean };
@@ -191,6 +191,9 @@ function classify(schemaText: string, live = false): void {
     if (spec.actor) selectors.push('actorId');
     for (const column of selectors) {
       if (!byName.has(column)) throw new Error(`${spec.model}.${column} selector is not a schema field`);
+    }
+    for (const column of [...(spec.email ?? []), ...(spec.phone ?? []), ...(spec.id ?? []).flatMap(([field, , kindField]) => kindField ? [field, kindField] : [field]), ...(spec.actor ? ['actorId'] : [])]) {
+      if (!/^String\??$/.test(byName.get(column)?.type ?? '')) throw new Error(`${spec.model}.${column} selector is not a string scalar`);
     }
     for (const column of spec.emailList ?? []) {
       if (byName.get(column)?.type !== 'String[]') throw new Error(`${spec.model}.${column} selector is not a string list`);
@@ -471,18 +474,20 @@ describe('data-subject PII inventory', () => {
 const SELECTOR_EXEMPTIONS: Readonly<Record<string, string>> = {
   'Sponsor.clerkUserId': PII_EXEMPTIONS.Sponsor!,
 };
-function missingOwnedSelectors(models: readonly (typeof COVERAGE_MODELS)[number][]): string[] {
+function missingOwnedSelectors(models: readonly (typeof COVERAGE_MODELS)[number][], schema = readSchemaModels(schemaFile())): string[] {
   const missing: string[] = [];
   for (const spec of models.filter((item) => item.ownership === 'owned')) {
     for (const [field, op] of Object.entries(spec.redact)) {
       const key = `${spec.model}.${field}`;
       const phone = /phones?(?:numbers?)?$/i.test(field);
       const clerk = /(?:clerk.*ids?|userIds?)$/i.test(field);
-      const email = /email(?:s|norm|normalized|list)?$/i.test(field) || ['alias', 'aliasAny', 'aliasRow', 'emails'].includes(op);
+      const email = /email(?:s|norm|normalized|list|address(?:es)?)?$/i.test(field) || ['alias', 'aliasAny', 'aliasRow', 'emails'].includes(op);
+      const type = schema.get(spec.model)?.find(item => item.name === field)?.type;
+      const scalar = /^String\??$/.test(type ?? '');
       const selects = phone
-        ? spec.phone?.includes(field)
-        : clerk ? spec.id?.some(([column, anchor]) => column === field && anchor === 'clerk')
-        : email ? spec.email?.includes(field) || spec.emailList?.includes(field) : true;
+        ? scalar && spec.phone?.includes(field)
+        : clerk ? scalar && spec.id?.some(([column, anchor]) => column === field && anchor === 'clerk')
+        : email ? (scalar && spec.email?.includes(field)) || (type === 'String[]' && spec.emailList?.includes(field)) : true;
       if (!selects && !SELECTOR_EXEMPTIONS[key]) missing.push(key);
     }
   }
@@ -520,12 +525,24 @@ function assertPrimaryWritePayloads(text: string) {
   const source = ts.createSourceFile('erase.ts', text, ts.ScriptTarget.Latest, true);
   const delegates = new Map(ERASE_MODELS.map((model, i) => [ERASE_DELEGATES[i], model]));
   const found = new Map<string, string[]>();
-  const unwrap = (node: ts.Node): ts.Node => ts.isParenthesizedExpression(node) ? unwrap(node.expression) : node;
+  const unwrap = (node: ts.Node): ts.Node =>
+    ts.isParenthesizedExpression(node) || ts.isAsExpression(node) || ts.isTypeAssertionExpression(node) || ts.isNonNullExpression(node) || ts.isSatisfiesExpression(node) ? unwrap(node.expression) : node;
+  const groupedWriters = new Set<ts.CallExpression>();
   const delegateOf = (call: ts.CallExpression): string | undefined => {
-    const method = call.expression;
-    if (!ts.isPropertyAccessExpression(method) || !['update', 'updateMany'].includes(method.name.text)) return;
-    const receiver = method.expression;
-    if (ts.isPropertyAccessExpression(receiver) && ts.isIdentifier(receiver.expression) && receiver.expression.text === 'tx') return receiver.name.text;
+    const members: (string | undefined)[] = [];
+    let receiver = unwrap(call.expression);
+    while (ts.isPropertyAccessExpression(receiver) || ts.isElementAccessExpression(receiver)) {
+      members.unshift(ts.isPropertyAccessExpression(receiver) ? receiver.name.text : undefined);
+      receiver = unwrap(receiver.expression);
+    }
+    if (!ts.isIdentifier(receiver) || receiver.text !== 'tx' || members.length < 2) return;
+    const [delegate, method] = members;
+    if (!delegate) throw new Error('computed transaction delegate cannot prove the write contract');
+    if (!delegates.has(delegate as (typeof ERASE_DELEGATES)[number])) return;
+    if (!method) throw new Error('computed primary write method cannot prove the write contract');
+    if (members.length !== 2) throw new Error('indirect primary call cannot prove the write contract');
+    if (['update', 'updateMany'].includes(method)) return delegate;
+    if (!['findUnique', 'findUniqueOrThrow', 'findFirst', 'findFirstOrThrow', 'findMany', 'count', 'aggregate', 'groupBy'].includes(method)) throw new Error('unsupported primary method cannot prove the write contract');
   };
   const record = (delegate: string | undefined, payload: ts.Node | undefined) => {
     const model = delegates.get(delegate as (typeof ERASE_DELEGATES)[number]);
@@ -534,6 +551,7 @@ function assertPrimaryWritePayloads(text: string) {
     if (ts.isCallExpression(value) && ['Registration', 'VolunteerProfile'].includes(model)) {
       const expected = model === 'Registration' ? 'registrationErasureUpdate' : 'volunteerProfileErasureUpdate';
       if (!ts.isIdentifier(value.expression) || value.expression.text !== expected) throw new Error(`${model} must call ${expected}`);
+      if (value.arguments.length !== (model === 'Registration' ? 1 : 2) || value.arguments.some(ts.isSpreadElement)) throw new Error(`${model} has unsupported helper arguments`);
       if (found.has(model)) throw new Error(`${model} has multiple write payloads`);
       found.set(model, [...PRIMARY_WRITE_FIELDS[model]]);
       return;
@@ -551,17 +569,28 @@ function assertPrimaryWritePayloads(text: string) {
     if (ts.isCallExpression(node)) {
       if (ts.isIdentifier(node.expression) && node.expression.text === 'writeErasureGroups') {
         const [writer, grouping] = node.arguments;
-        if (!writer || !ts.isArrowFunction(writer) || !ts.isCallExpression(writer.body) || !grouping || !ts.isCallExpression(grouping)) throw new Error('unrecognized grouped write');
+        if (node.arguments.length !== 2 || !writer || !ts.isArrowFunction(writer) || !ts.isCallExpression(writer.body) || !grouping || !ts.isCallExpression(grouping)) throw new Error('unrecognized grouped write');
+        const parameter = writer.parameters[0];
+        const forwarded = writer.body.arguments[0];
+        if (writer.parameters.length !== 1 || !parameter || !ts.isIdentifier(parameter.name) || parameter.initializer || parameter.dotDotDotToken || writer.body.arguments.length !== 1 || !forwarded || !ts.isIdentifier(forwarded) || forwarded.text !== parameter.name.text) throw new Error('grouped writer must forward its sole argument unchanged');
+        if (!ts.isIdentifier(grouping.expression) || grouping.expression.text !== 'groupByErasurePayload' || grouping.arguments.length !== 2 || grouping.arguments.some(ts.isSpreadElement)) throw new Error('unrecognized payload grouping');
         const factory = grouping.arguments[1];
         if (!factory || !ts.isArrowFunction(factory)) throw new Error('missing payload factory');
         record(delegateOf(writer.body), factory.body);
-      } else {
+        groupedWriters.add(writer.body);
+      } else if (!groupedWriters.has(node)) {
         const delegate = delegateOf(node);
-        const args = node.arguments[0];
-        if (delegate && delegates.has(delegate as (typeof ERASE_DELEGATES)[number]) && args && ts.isObjectLiteralExpression(args)) {
-          const data = args.properties.find((prop) => ts.isPropertyAssignment(prop) && ts.isIdentifier(prop.name) && prop.name.text === 'data');
-          if (!data || !ts.isPropertyAssignment(data)) throw new Error(`${delegate} write has no data`);
-          record(delegate, data.initializer);
+        if (delegate && delegates.has(delegate as (typeof ERASE_DELEGATES)[number])) {
+          const args = node.arguments[0];
+          if (node.arguments.length !== 1 || !args || !ts.isObjectLiteralExpression(args)) throw new Error(`${delegate} write requires one inline argument object`);
+          const properties = new Map<string, ts.Expression>();
+          for (const prop of args.properties) {
+            if (!ts.isPropertyAssignment(prop) || !ts.isIdentifier(prop.name) || properties.has(prop.name.text)) throw new Error(`${delegate} has an unsupported or duplicate write argument property`);
+            properties.set(prop.name.text, prop.initializer);
+          }
+          const data = properties.get('data');
+          if (!data) throw new Error(`${delegate} write has no data`);
+          record(delegate, data);
         }
       }
     }
@@ -640,7 +669,8 @@ it('rejects a new unclassified person reference on an exempt model', () => {
 it('detects a cleared PhoneNumber without its same-column selector', () => {
   const spec = { ...COVERAGE_MODELS.find(s => s.model === 'BroadcastRecipient')!, redact: { alternatePhoneNumber: 'null' as const } };
   expect(missingOwnedSelectors([spec])).toEqual(['BroadcastRecipient.alternatePhoneNumber']);
-  expect(missingOwnedSelectors([{ ...spec, phone: ['alternatePhoneNumber'] }])).toEqual([]);
+  const schema = readSchemaModels('model BroadcastRecipient {\n alternatePhoneNumber String?\n}');
+  expect(missingOwnedSelectors([{ ...spec, phone: ['alternatePhoneNumber'] }], schema)).toEqual([]);
 });
 
 it.each([
@@ -656,13 +686,115 @@ it.each(['attendeeEmails', 'attendeePhones', 'attendeePhoneNumbers', 'memberCler
     const spec = { ...COVERAGE_MODELS.find(s => s.model === 'BroadcastRecipient')!, redact: { [field]: 'empty' as const } };
     const parsed = readSchemaModels(`model BroadcastRecipient {\n id String @id\n ${field} String[]\n}`);
     expect(parsed.get('BroadcastRecipient')?.find(item => item.name === field)?.pii).toBe(true);
-    expect(missingOwnedSelectors([spec])).toEqual([`BroadcastRecipient.${field}`]);
+    expect(missingOwnedSelectors([spec], parsed)).toEqual([`BroadcastRecipient.${field}`]);
     if (/Emails$/.test(field)) {
-      expect(missingOwnedSelectors([{ ...spec, emailList: [field] }])).toEqual([]);
+      expect(missingOwnedSelectors([{ ...spec, emailList: [field] }], parsed)).toEqual([]);
     } else if (/Phones$|PhoneNumbers$/.test(field)) {
-      expect(missingOwnedSelectors([{ ...spec, phone: [field] }])).toEqual([]);
+      expect(missingOwnedSelectors([{ ...spec, phone: [field] }], parsed)).toEqual([`BroadcastRecipient.${field}`]);
     } else {
-      expect(missingOwnedSelectors([{ ...spec, id: [[field, 'clerk']] }])).toEqual([]);
+      expect(missingOwnedSelectors([{ ...spec, id: [[field, 'clerk']] }], parsed)).toEqual([`BroadcastRecipient.${field}`]);
     }
   },
 );
+
+// The schema detector and selector guard must agree across naming variants.
+it.each([
+  ...['email', 'emails', 'emailNorm', 'emailNormalized', 'emailList', 'emailAddress', 'emailAddresses', 'phone', 'phones', 'phoneNumber', 'phoneNumbers', 'name', 'names', 'firstName', 'firstNames', 'lastName', 'lastNames', 'fullName', 'fullNames', 'displayName', 'displayNames', 'clerkId', 'clerkIds', 'clerkUserId', 'clerkUserIds', 'userId', 'userIds'].flatMap(suffix => [suffix, `alternate${suffix[0]!.toUpperCase()}${suffix.slice(1)}`]),
+])('detects personal scalar, optional and list variants of %s', (field) => {
+  for (const type of ['String', 'String?', 'String[]']) {
+    expect(readSchemaModels(`model Probe {\n ${field} ${type}\n}`).get('Probe')?.[0]?.pii, `${field}: ${type}`).toBe(true);
+  }
+  expect(readSchemaModels(`model Probe {\n ${field} Int\n}`).get('Probe')?.[0]?.pii).toBe(false);
+});
+
+it.each([
+  ['spread before data', '{ ...overrides, data: { value: "[redacted]" } }'],
+  ['spread after data', '{ data: { value: "[redacted]" }, ...overrides }'],
+  ['duplicate data', '{ data: { value: "[redacted]" }, data: {} }'],
+  ['computed data', '{ data: { value: "[redacted]" }, [key]: {} }'],
+  ['quoted data', '{ data: { value: "[redacted]" }, "data": {} }'],
+  ['getter data', '{ data: { value: "[redacted]" }, get data() { return {}; } }'],
+  ['Object.assign', 'Object.assign({ data: { value: "[redacted]" } }, overrides)'],
+  ['outer argument', 'externalArgs'],
+  ['extra argument', '{ data: { value: "[redacted]" } }, overrides'],
+])('rejects unchecked write arguments: %s', (_label, args) => {
+  const text = readFileSync(path.resolve('src/lib/data-subject-rights/erase.ts'), 'utf8');
+  const original = /tx\.registrationAnswer\.updateMany\(\{[\s\S]*?data: \{ value: '\[redacted\]' \},\s*\}\)/;
+  expect(text).toMatch(original);
+  expect(() => assertPrimaryWritePayloads(text.replace(original, `tx.registrationAnswer.updateMany(${args})`))).toThrow();
+});
+it.each([
+  'tx.registration.updateMany({ ...args, data: {} })',
+  'tx.registration.updateMany(Object.assign(args, { data: {} }))',
+  'tx.registration.updateMany(otherArgs)',
+  'tx.registration.updateMany(args, overrides)',
+])('rejects grouped writer overrides: %s', (writer) => {
+  const text = readFileSync(path.resolve('src/lib/data-subject-rights/erase.ts'), 'utf8');
+  expect(() => assertPrimaryWritePayloads(text.replace('tx.registration.updateMany(args)', writer))).toThrow();
+});
+
+it.each(['clerkId', 'memberClerkIds', 'userIds'])('rejects scalar ID discovery for a list: %s', (field) => {
+  const spec = { ...COVERAGE_MODELS.find(s => s.model === 'BroadcastRecipient')!, redact: { [field]: 'empty' as const }, id: [[field, 'clerk']] as const };
+  const parsed = readSchemaModels(`model BroadcastRecipient {\n ${field} String[]\n}`);
+  expect(missingOwnedSelectors([spec], parsed)).toEqual([`BroadcastRecipient.${field}`]);
+  const scalar = { ...spec, redact: { [field]: 'null' as const } };
+  expect(missingOwnedSelectors([scalar], readSchemaModels(`model BroadcastRecipient {\n ${field} String?\n}`))).toEqual([]);
+});
+
+it.each([
+  'tx["registrationAnswer"].updateMany({ data: {} })',
+  'tx[delegate].updateMany({ data: {} })',
+  'tx.registrationAnswer["updateMany"]({ data: {} })',
+  'tx.registrationAnswer[method]({ data: {} })',
+])('rejects computed write routes: %s', (write) => {
+  const text = readFileSync(path.resolve('src/lib/data-subject-rights/erase.ts'), 'utf8');
+  expect(() => assertPrimaryWritePayloads(`${text}\n${write};`)).toThrow(/computed/);
+});
+it.each([
+  'otherGrouping(liveRegs, (reg) => registrationErasureUpdate(reg.email))',
+  'groupByErasurePayload(liveRegs, (reg) => registrationErasureUpdate(reg.email), overrides)',
+])('rejects unchecked grouped factories: %s', (grouping) => {
+  const text = readFileSync(path.resolve('src/lib/data-subject-rights/erase.ts'), 'utf8');
+  expect(() => assertPrimaryWritePayloads(text.replace(/groupByErasurePayload\(liveRegs, \(reg\) =>\s*registrationErasureUpdate\(reg.email\)\s*\)/, grouping))).toThrow(/grouping/);
+});
+it.each(['id', 'email', 'phone'] as const)('rejects a %s scalar selector targeting a schema list', (kind) => {
+  const original = COVERAGE_MODELS.find(s => s.model === 'BroadcastRecipient')!;
+  const changed = original as { id?: typeof original.id; email?: typeof original.email; phone?: typeof original.phone };
+  const saved = { id: original.id, email: original.email, phone: original.phone };
+  try {
+    if (kind === 'id') changed.id = [['tags', 'clerk']];
+    else changed[kind] = ['tags'];
+    expect(() => classify(schemaFile().replace('model BroadcastRecipient {', 'model BroadcastRecipient {\n  tags String[]'), true)).toThrow(/BroadcastRecipient.tags selector is not a string scalar/);
+  } finally { Object.assign(changed, saved); }
+});
+
+it.each(['externalArgs', 'Object.assign({ data: { value: "[redacted]" } }, overrides)'])('rejects an extra opaque write: %s', (args) => {
+  const text = readFileSync(path.resolve('src/lib/data-subject-rights/erase.ts'), 'utf8');
+  expect(() => assertPrimaryWritePayloads(`${text}\ntx.registrationAnswer.updateMany(${args});`)).toThrow(/inline argument/);
+});
+it.each([
+  '(tx.registrationAnswer).updateMany(externalArgs)',
+  '(tx as Client).registrationAnswer.updateMany(externalArgs)',
+  '(tx.registrationAnswer.updateMany)(externalArgs)',
+  'tx.registrationAnswer.updateMany.call(null, externalArgs)',
+  'tx.registrationAnswer.updateMany.apply(null, [externalArgs])',
+  'tx.registrationAnswer.updateMany.bind(null, externalArgs)()',
+])('rejects wrapped or indirect writes: %s', (write) => {
+  const text = readFileSync(path.resolve('src/lib/data-subject-rights/erase.ts'), 'utf8');
+  expect(() => assertPrimaryWritePayloads(`${text}\n${write};`)).toThrow(/inline argument|indirect primary/);
+});
+it.each([
+  ['registrationErasureUpdate(reg.email)', 'registrationErasureUpdate(reg.email, overrides)'],
+  ['registrationErasureUpdate(reg.email)', 'registrationErasureUpdate(...args)'],
+  ['volunteerProfileErasureUpdate(subjectEmail, {', 'volunteerProfileErasureUpdate(...args, {'],
+  ['volunteerProfileErasureUpdate(subjectEmail, {', 'volunteerProfileErasureUpdate(subjectEmail, overrides, {'],
+])('rejects unchecked arguments to %s', (before, after) => {
+  const text = readFileSync(path.resolve('src/lib/data-subject-rights/erase.ts'), 'utf8');
+  expect(text).toContain(before);
+  expect(() => assertPrimaryWritePayloads(text.replace(before, after))).toThrow(/helper arguments/);
+});
+
+it.each(['create', 'createMany', 'createManyAndReturn', 'updateManyAndReturn', 'upsert', 'delete', 'deleteMany'])('rejects unrecognized primary mutation %s', (method) => {
+  const text = readFileSync(path.resolve('src/lib/data-subject-rights/erase.ts'), 'utf8');
+  expect(() => assertPrimaryWritePayloads(`${text}\ntx.registrationAnswer.${method}(externalArgs);`)).toThrow(/unsupported primary method/);
+});

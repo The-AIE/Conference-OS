@@ -243,17 +243,19 @@ Identity verification, legal deadlines, exceptions, and destructive production
 operations remain owner/operator responsibilities. A UI action is not legal
 advice.
 
-### Recover an invalid DSAR index
+### Recover a missing or invalid DSAR index
 
 The migration runner checks DSAR index presence and `pg_index.indisvalid` through
 `scripts/dsar-index-validity.mjs`. A failed or interrupted concurrent build can
 leave an invalid index behind. `CREATE INDEX CONCURRENTLY IF NOT EXISTS` does
 not repair it: PostgreSQL skips the existing name, even when the index is invalid.
+If a recovery stopped after `DROP INDEX CONCURRENTLY` succeeded but before
+`CREATE INDEX CONCURRENTLY` started, the checker reports **missing**, not invalid.
+Both states need repair, even if Prisma already recorded the migration as applied.
 
-For each index reported as invalid, confirm its schema and name, then use a
-direct database connection to drop that invalid index and re-run its committed
-`CREATE INDEX CONCURRENTLY` statement. Run each statement separately, outside a
-transaction. For example, for `20261127132345_dsar_coverage_indexes_1`:
+Confirm the reported index's schema and name, then use a direct database
+connection and its exact committed definition. Run each statement separately,
+outside a transaction. For example, `20261127132345_dsar_coverage_indexes_1`:
 
 ```sql
 DROP INDEX CONCURRENTLY IF EXISTS "public"."AttendeeConsent_clerkUserId_idx";
@@ -261,13 +263,24 @@ CREATE INDEX CONCURRENTLY IF NOT EXISTS "AttendeeConsent_clerkUserId_idx"
   ON "public"."AttendeeConsent"("clerkUserId");
 ```
 
+| Index state | Recovery action |
+| --- | --- |
+| Present but invalid | Fix the cause of the failed build, drop the invalid index concurrently, then execute the exact committed `CREATE INDEX CONCURRENTLY` statement. |
+| Missing, including interruption after the drop | Resume at the exact committed `CREATE INDEX CONCURRENTLY` statement. There is no invalid index left to drop. |
+| Present and valid | No index repair is needed; check Prisma's migration state below. |
+
 Use the corresponding migration's exact index name and definition for sibling
-coverage, email, phone, and receipt indexes. If Prisma recorded that migration
-as failed, after repairing the cause mark that failed migration rolled back
-with `npx prisma migrate resolve --rolled-back <migration-directory>` and re-run
-`npx prisma migrate deploy`. Do not mark a successful migration rolled back.
-Retry the normal migration runner so its DSAR validity check passes; an empty
-Prisma schema diff alone does not prove expression indexes are valid.
+coverage, email, phone, and receipt indexes. Reconcile Prisma separately:
+
+| Prisma migration state | Recovery action |
+| --- | --- |
+| Failed | Repair the cause and index as above, then mark only that failed migration rolled back with `npx prisma migrate resolve --rolled-back <migration-directory>` and run `npx prisma migrate deploy`. The committed `IF NOT EXISTS` statement can safely skip the repaired, valid index. |
+| Successfully recorded as applied | Execute the missing index's exact committed creation statement manually (or drop and recreate an invalid index). `migrate deploy` will not replay an applied migration. Do not mark it rolled back or edit its migration record. |
+| Not yet recorded | Run `npx prisma migrate deploy` to apply it; if the runner's presence check blocks deployment, restore the missing index using its exact committed creation statement first, then retry. |
+
+Retry the normal migration runner so its DSAR presence and validity check passes
+for every expected index. An empty Prisma schema diff alone does not prove
+expression indexes are present or valid.
 
 
 ## Configure site identity and organization settings

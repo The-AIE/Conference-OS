@@ -120,11 +120,28 @@ async function main() {
     assert.deepEqual(found.idsByDelegate.auditLog.sort(), expected);
     assert.deepEqual(found.idsByDelegate.domainEvent.sort(), expected);
   }
+  // A JSON escape must not push a valid 254-byte mailbox over the token cap.
+  // Include literal escape-looking mailbox prefixes: splitting escaped text
+  // must not sacrifice literal matches while recovering control-prefixed ones.
+  for (const [caseIndex, local] of ['a'.repeat(250), 'u0001' + 'a'.repeat(245), 'n' + 'a'.repeat(249)].entries()) {
+    const cappedEmail = `${local}@b.c`;
+    assert.equal(Buffer.byteLength(cappedEmail), 254);
+    const values = [cappedEmail, ...Array.from({ length: 31 }, (_, code) => String.fromCharCode(code + 1) + cappedEmail), `\\${cappedEmail}`];
+    for (const [index, value] of values.entries()) {
+      const id = `fix4-cap-${caseIndex}-${index}`;
+      await db.auditLog.create({ data: { id, actorType: 'SYSTEM', actorId: 'staff', action: 'data_subject.erasure', entityType: 'DataSubjectRequest', entityId: 'synthetic', diff: { nested: [value], [value]: 'key' } } });
+      await db.domainEvent.create({ data: { id, actorType: 'SYSTEM', actorId: 'staff', name: 'data_subject.erasure', payload: { nested: [value], [value]: 'key' } } });
+    }
+    const found = await harvestSubjectCoverage(db, subjectCoverageContext({ subjectEmail: cappedEmail }), { models });
+    const expected = values.map((_, index) => `fix4-cap-${caseIndex}-${index}`).sort();
+    assert.deepEqual(found.idsByDelegate.auditLog.sort(), expected);
+    assert.deepEqual(found.idsByDelegate.domainEvent.sort(), expected);
+  }
   const unicodeEmail = '值@例.中国';
   await db.domainEvent.create({ data: { id: 'fix4-unicode', actorType: 'SYSTEM', actorId: 'staff', name: 'data_subject.export', payload: { note: `请联系${unicodeEmail}。` } } });
   const unicodeHarvest = await harvestSubjectCoverage(db, subjectCoverageContext({ subjectEmail: unicodeEmail }), { models });
   assert.deepEqual(unicodeHarvest.idsByDelegate.domainEvent, ['fix4-unicode']);
-  console.log(`PASS head=${execFileSync('git', ['rev-parse', 'HEAD'], { encoding: 'utf8' }).trim()}: repeated-00 phone discovery; 11 index plans (receipt generic plans use partial GIN); receipt and ordinary 10KB token writes; 65-byte local-part erasure/export receipt writes and ASCII-I lookup; all selector indexes survive replay; nested/key/control-character and Unicode receipts; neighbor and token-collision exclusion; stored rows unchanged.`);
+  console.log(`PASS head=${execFileSync('git', ['rev-parse', 'HEAD'], { encoding: 'utf8' }).trim()}: repeated-00 phone discovery; 11 index plans (receipt generic plans use partial GIN); receipt and ordinary 10KB token writes; 65-byte local-part erasure/export receipt writes and ASCII-I lookup; 254-byte mailboxes with all JSON control escapes and literal escape prefixes; all selector indexes survive replay; nested/key/control-character and Unicode receipts; neighbor and token-collision exclusion; stored rows unchanged.`);
 }
 runProof(main, [
   () => db.commPreference.deleteMany({ where: { id: { startsWith: 'fix4-phone-' } } }),
