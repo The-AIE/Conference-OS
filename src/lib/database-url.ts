@@ -8,7 +8,7 @@
  * environments from production Neon targets using driver-aware host, hostaddr, endpoint, and
  * project resolution. ALLOW_INSECURE_DATABASE_URL permits deliberate TLS exceptions and
  * ALLOW_PRODUCTION_DATABASE_URL permits deliberate local doctor/bootstrap access, never
- * Preview/Dev; see docs/runbooks/issue-229-neon-marketplace-restrict-and-rotate.md.
+ * Preview/Dev; see the Neon marketplace access-restriction and credential-rotation runbook.
  */
 
 import { parse as parsePgConnectionString } from "pg-connection-string";

@@ -151,7 +151,8 @@ export function newsletterSourceForEvent(eventSlug: string): NewsletterSubscribe
  * Resolve an optional signup-flow redirect without failing subscription when the API, flow, or
  * validated URL is unavailable. Bound public-request work with a 2.5-second timeout, one-minute URL
  * memo, and in-flight deduplication because flow configuration is shared rather than
- * subscriber-specific.
+ * subscriber-specific. On this public unauthenticated path, normalizeOptionalHttpUrl rejects
+ * unsafe step URLs to prevent SSRF and open redirects; rejection falls back to plain confirmation.
  */
 const REDIRECT_TIMEOUT_MS = 2_500;
 const REDIRECT_CACHE_TTL_MS = 60_000;

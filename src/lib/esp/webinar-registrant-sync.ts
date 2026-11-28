@@ -8,7 +8,8 @@
  * through canSend, recording typed EspSync outcomes, and saving externalId plus espSynced on
  * success. Pull idempotently by session and normalized email, updating provider IDs and sync status
  * while filling only empty ConferenceOS-owned names, organization, registration linkage, and
- * attendance fields.
+ * attendance fields. With no email/event_updates preference row, consent defaults to opted-in,
+ * matching canSend; an explicit opt-out always skips the push.
  */
 
 import { createLogger } from "@/lib/logger";
