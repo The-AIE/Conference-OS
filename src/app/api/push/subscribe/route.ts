@@ -185,7 +185,9 @@ export async function DELETE(request: NextRequest) {
       return errorResponse('ERR_API_001', { message: 'endpoint is required' });
     }
 
-    // Only delete if the row belongs to this identity (or has no email yet).
+    // Require a positive ownership match. Email is only a fallback for legacy
+    // rows that have no Clerk owner; missing identity fields never authorize
+    // deletion based on knowledge of the endpoint alone.
     const existing = await prisma.pushSubscription.findUnique({
       where: { endpoint },
       select: { email: true, clerkUserId: true },
@@ -193,11 +195,17 @@ export async function DELETE(request: NextRequest) {
     if (!existing) {
       return NextResponse.json({ ok: true, removed: 0 });
     }
-    if (
-      existing.email &&
-      normalizeCommEmail(existing.email) !== identity.email &&
-      existing.clerkUserId !== identity.clerkUserId
-    ) {
+    const clerkUserIdMatches = Boolean(
+      existing.clerkUserId &&
+      identity.clerkUserId &&
+      existing.clerkUserId === identity.clerkUserId
+    );
+    const legacyEmailMatches = Boolean(
+      existing.clerkUserId === null &&
+      existing.email?.trim() &&
+      normalizeCommEmail(existing.email) === identity.email
+    );
+    if (!clerkUserIdMatches && !legacyEmailMatches) {
       return errorResponse('ERR_AUTH_002', { message: 'Forbidden' });
     }
 
