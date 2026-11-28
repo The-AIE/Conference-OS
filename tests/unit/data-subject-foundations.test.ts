@@ -566,6 +566,28 @@ it.each([
     expect.soft(redactString(text, subject)).toBe(expected);
   },
 );
+it.each([..."ABCDEFGHIJKLMNOPQRSTUVWXYZabcdefghijklmnopqrstuvwxyz0123456789!$%'*+^`{|}~", 'é', '中', '١', '𝟙', '𐐀'].flatMap(glue =>
+  ['+ ', '%2B '].flatMap(prefix => [
+    ['5551234567', '555-123-4567'], ['5551234567', '1 555 123 4567'], ['442079460958', '44 20 7946 0958'],
+  ].map(([phone, formatted]) => [phone!, `x${glue}${prefix}${formatted}`, `x${glue}${prefix}[redacted]`]))))(
+  'redacts subject %s after every phone glue and spaced plus: %s', (phone, text, expected) => {
+    const subject = { ...bag, phones: new Set([phone]) };
+    expect.soft(valueMentionsSubject(text, [], subject.phones)).toBe(true);
+    expect.soft(valueMentionsSubject({ [text]: null }, [], subject.phones)).toBe(true);
+    expect.soft(redactString(text, subject)).toBe(expected);
+  },
+);
+it.each([
+  ['5551234567', 'Save 100%+ 555-123-4567', 'Save 100%+ [redacted]'],
+  ['5551234567', "rock'n'+ 555 123 4567", "rock'n'+ [redacted]"],
+  ['442079460958', 'x%+ 44 20 7946 0958', 'x%+ [redacted]'],
+  ['5551234567', 'x!+ 1 555 123 4567', 'x!+ [redacted]'],
+  ['5551234567', 'Café+ 12 555 123 4567', 'Café+ 12 [redacted]'],
+])('redacts subject %s after prose punctuation or Unicode letters: %s', (phone, text, expected) => {
+  const subject = { ...bag, phones: new Set([phone]) };
+  expect.soft(valueMentionsSubject(text, [], subject.phones)).toBe(true);
+  expect.soft(redactString(text, subject)).toBe(expected);
+});
 it('merges a phone span overlapping a subject email without leaving its domain', () => {
   const subject = { ...bag, emails: ['1234@example.com'], phones: new Set(['4155551234']) };
   const text = '415 555 1234@example.com';

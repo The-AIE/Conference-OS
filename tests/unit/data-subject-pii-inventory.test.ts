@@ -53,7 +53,7 @@ function isClerkId(name: string, comment = ''): boolean {
   return tokens.includes('clerk') ||
     (tokens.includes('user') && tokens.some(token => ['id', 'identifier'].includes(token))) ||
     /(?:clerk.*ids?|userIds?)$/i.test(name) || commentTokens.some((token, index, tokens) => token === 'clerk' &&
-      ['id', 'ids', 'identifier', 'identifiers'].includes(tokens[index + (tokens[index + 1] === 'user' ? 2 : 1)] ?? ''));
+      ['id', 'ids', 'identifier', 'identifiers', 'identity', 'identities'].includes(tokens[index + (tokens[index + 1] === 'user' ? 2 : 1)] ?? ''));
 }
 
 const PERSON_REFERENCE_NAME = /(?:clerk.*ids?|userIds?|registrationIds?|By(?:Id)?)$/i;
@@ -871,7 +871,7 @@ function assertPrimaryWritePayloads(text: string, overrides: Readonly<Record<str
         if ((ts.isIdentifier(expression) && expression.text === 'undefined') || ts.isVoidExpression(expression) ||
             (ts.isPropertyAccessExpression(expression) && isPrismaImport(unwrap(expression.expression)) && expression.name.text === 'skip') ||
             (ts.isElementAccessExpression(expression) && isPrismaImport(unwrap(expression.expression)) &&
-              ts.isStringLiteral(expression.argumentExpression) && expression.argumentExpression.text === 'skip')) {
+              ts.isStringLiteralLike(expression.argumentExpression) && expression.argumentExpression.text === 'skip')) {
           throw new Error(`${model} has an explicit omission payload value`);
         }
         if (ts.isIdentifier(expression)) {
@@ -1537,7 +1537,7 @@ it('does not require a Clerk selector for a Registration relation scalar', () =>
   expect(missingOwnedSelectors([spec], schema)).toEqual([]);
 });
 
-it.each(['Prisma.skip', 'undefined', '(Prisma.skip)', '(undefined as string)', 'void 0', 'Prisma["skip"]'])(
+it.each(['Prisma.skip', 'undefined', '(Prisma.skip)', '(undefined as string)', 'void 0', 'Prisma["skip"]', 'Prisma[`skip`]'])(
   'rejects explicit inline erasure omissions: %s', value => {
     const text = readFileSync(path.resolve('src/lib/data-subject-rights/erase.ts'), 'utf8');
     expect(text).toContain("data: { value: '[redacted]' }");
@@ -1590,7 +1590,7 @@ it.each(['Clerk userId', 'clerk_user_id'])(
     expect(readSchemaModels(`model Probe {\n operator String @default("${comment}")\n}`).get('Probe')?.[0]?.clerkId).toBe(false);
   },
 );
-it.each(['Clerk id', 'Clerk IDs', 'Clerk identifier', 'Clerk identifiers',
+it.each(['Clerk id', 'Clerk IDs', 'Clerk identifier', 'Clerk identifiers', 'Clerk identity', 'Clerk identities',
   'Clerk user id', 'Clerk user IDs', 'clerk user ids of reviewers', 'Clerk user identifier', 'Clerk user identifiers'])(
   'detects singular and plural Clerk comment identifiers: %s', comment => {
     for (const type of ['String', 'String[]']) {
@@ -1649,6 +1649,7 @@ it.each(['remove', 'duplicate'])('requires exactly one transaction completion si
 it.each([
   ['import { Prisma as P } from "@prisma/client";', 'P.skip'],
   ['import { Prisma as P } from "@prisma/client";', 'P["skip"]'],
+  ['import { Prisma as P } from "@prisma/client";', 'P[`skip`]'],
   ['const omitted = undefined;', 'omitted'],
   ['const omitted = undefined; const forwarded = omitted;', 'forwarded'],
 ])('rejects symbol-resolved omission values: %s %s', (declaration, value) => {
