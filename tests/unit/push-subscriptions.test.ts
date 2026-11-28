@@ -195,6 +195,41 @@ describe('push-subscriptions (#74)', () => {
     });
   });
 
+  it('updates a same-owner endpoint created before the ownership lookup', async () => {
+    const { db, rows } = makeDb();
+    vi.mocked(db.pushSubscription.findUnique).mockImplementationOnce(
+      async ({ where }) => {
+        rows.set(where.endpoint, {
+          id: 'ps_same_owner',
+          endpoint: where.endpoint,
+          p256dh: 'stale-p256dh',
+          auth: 'stale-auth',
+          email: 'attendee@example.com',
+          clerkUserId: 'user_attendee',
+        });
+        return rows.get(where.endpoint) ?? null;
+      }
+    );
+
+    const result = await upsertPushSubscription(
+      {
+        endpoint: 'https://push.example/raced-before-lookup',
+        keys: { p256dh: 'fresh-p256dh', auth: 'fresh-auth' },
+        email: 'attendee@example.com',
+        clerkUserId: 'user_attendee',
+      },
+      db
+    );
+
+    expect(result).toEqual({ ok: true });
+    expect(rows.get('https://push.example/raced-before-lookup')).toMatchObject({
+      p256dh: 'fresh-p256dh',
+      auth: 'fresh-auth',
+      email: 'attendee@example.com',
+      clerkUserId: 'user_attendee',
+    });
+  });
+
   it('does not overwrite another owner that wins a concurrent create', async () => {
     const { db, rows } = makeDb();
     vi.mocked(db.pushSubscription.create).mockImplementationOnce(async ({ data }) => {
