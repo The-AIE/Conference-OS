@@ -93,8 +93,9 @@ export function sessionRequiresSignup(
 }
 
 /**
- * Resolve session-signup enablement from the per-session override or event default, failing closed
- * when neither explicitly enables it.
+ * Resolve session-signup enablement from the per-session override whenever it is non-null,
+ * including an explicit false. Otherwise inherit Event.sessionSignupsEnabled; a missing, null,
+ * or false event default keeps signups off.
  */
 export function isSessionSignupsEnabled(
   eventSessionSignupsEnabled: boolean | null | undefined,

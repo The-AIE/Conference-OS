@@ -112,7 +112,11 @@ export function strictSpeakerNameKey(name: string | null | undefined): string {
   return (name ?? "").trim().toLowerCase().split(/\s+/u).filter(Boolean).join(" ");
 }
 
-/** Return the stored snapshot when no unambiguous linked profile exists. */
+/**
+ * Return the one account referenced by every linked record in a speaker group. Return null when
+ * nothing is linked or links point to different accounts, in which case the group must show
+ * stored snapshots only.
+ */
 export function soleLinkedAccount(
   clerkUserIds: Iterable<string | null | undefined>,
 ): string | null {

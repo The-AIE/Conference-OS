@@ -4,8 +4,8 @@
  */
 
 /**
- * Enforce the SupportCase lifecycle from OPEN through PENDING, RESOLVED, and CLOSED, allowing
- * policy-approved reopening to OPEN.
+ * SupportCase lifecycle helpers for OPEN → PENDING → RESOLVED → CLOSED. RESOLVED and CLOSED may
+ * reopen to OPEN, and PENDING may return to OPEN.
  */
 
 export const SUPPORT_CASE_STATUSES = [

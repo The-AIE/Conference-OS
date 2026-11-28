@@ -4,7 +4,12 @@
  */
 import "server-only";
 
-/** Seal secret site-integration settings with field-specific authenticated encryption. */
+/**
+ * Seal and open SiteIntegrationSettings.webinarApiKey only on the server, using the same
+ * AES-256-GCM wire format and dual-read/dual-write behavior as field-encryption. Never log an
+ * opened value. Never seal an empty string; sealField passes null and empty values through
+ * unsealed.
+ */
 
 import {
   FIELD_AAD,

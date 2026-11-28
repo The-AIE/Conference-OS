@@ -3,7 +3,11 @@
  * SPDX-License-Identifier: AGPL-3.0-or-later
  */
 
-/** Build a stable public speaker-session link from the event slug and session identity. */
+/**
+ * Use one public session deep-link for speaker cards, directories, and past-speaker grids so
+ * layouts cannot drift. Link to the schedule page with the #session-<id> hash honored by its
+ * board and table.
+ */
 export function speakerSessionHref(
   eventSlug: string,
   sessionId: string,

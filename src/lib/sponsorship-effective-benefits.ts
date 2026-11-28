@@ -16,7 +16,11 @@ export type EffectiveBenefitSource = {
   alsoGrantedByAddOnIds: string[];
 };
 
-/** Calculate effective sponsorship benefits from committed tier and add-on state. */
+/**
+ * Return the union of tier benefitItems and benefits granted by purchased alsoGrantedByAddOnIds.
+ * Deduplicate by benefit ID and sort by displayOrder, then name, then ID. Tests must cover
+ * tier-only, add-on-granted, duplicate, and unpurchased-add-on cases.
+ */
 export function computeEffectiveBenefits(
   tierBenefits: EffectiveBenefitSource[],
   /** Event-wide candidates that may be granted via add-on purchase. */

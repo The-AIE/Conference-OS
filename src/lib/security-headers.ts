@@ -9,9 +9,9 @@ import { parseMetaCapiGatewayHosts } from "./meta-capi-gateway";
 import { trackerCspSources } from "./tracker-hosts";
 
 /**
- * Set standard allowlist-based security headers for known ConferenceOS dependencies without
- * unsafe-eval. Use the per-request middleware nonce for script-src instead of unsafe-inline so Next
- * boot and next/script work while untrusted inline scripts remain blocked.
+ * Set allowlist-based security headers for known ConferenceOS dependencies without unsafe-eval
+ * in production. Use the per-request middleware nonce for script-src instead of unsafe-inline so
+ * Next boot scripts and next/script work while untrusted inline scripts remain blocked.
  */
 
 export type SecurityHeader = { key: string; value: string };
@@ -29,9 +29,9 @@ export type ContentSecurityPolicyOptions = {
 };
 
 /**
- * Reject IPv4 literals in Edge code without node:net, including ambiguous leading-zero octets that
- * URL implementations may interpret differently. Define this check early because module-load Clerk
- * host derivation also depends on it.
+ * Detect IPv4 literals in Edge code without node:net, treating leading-zero octets as IP-like
+ * because URL implementations disagree on their interpretation. Callers reject these ambiguous
+ * hosts. Define the check early because module-load Clerk host derivation also uses it.
  */
 function isIPv4Literal(host: string): boolean {
   const parts = host.split(".");
@@ -180,7 +180,11 @@ const UPLOADTHING_FILE_HOST = resolveUploadThingFileHost(
 const SENTRY_INGEST_HOSTNAME_RE =
   /^(?=.{1,253}$)(?:[a-z0-9](?:[a-z0-9-]{0,61}[a-z0-9])?\.)+[a-z]{2,63}$/;
 
-/** Allow only the exact configured Sentry DSN host for browser envelopes. */
+/**
+ * Return only the exact configured Sentry DSN hostname for browser envelopes, never a wildcard.
+ * Return null when the DSN is absent or is not a plain HTTPS URL with a DNS hostname, leaving an
+ * unconfigured installation’s policy unchanged.
+ */
 export function resolveSentryIngestHost(dsn: string | undefined): string | null {
   if (typeof dsn !== "string" || !dsn.trim()) return null;
   try {
@@ -800,7 +804,11 @@ export function buildContentSecurityPolicy(
 const PERMISSIONS_POLICY =
   "accelerometer=(), camera=(), geolocation=(), gyroscope=(), magnetometer=(), microphone=(), payment=(), usb=(), interest-cohort=()";
 
-/** Generate security headers from the same CSP source model used by middleware. */
+/**
+ * Apply static transport headers through next.config headers(). Omit Content-Security-Policy
+ * here: browsers enforce every CSP, so adding a second policy would break the nonce-only
+ * script-src set per request by middleware.
+ */
 /**
  * Parse META_CAPI_GATEWAY_HOSTS as an install-specific comma-separated list of exact hostnames used
  * by browser gateway posts. Drop wildcards, IPs, schemes, ports, and paths so customer-hosted

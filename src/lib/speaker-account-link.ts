@@ -82,7 +82,11 @@ type LockedSession = {
   speakerClerkUserId: string | null;
 };
 
-/** Reject account linking when the normalized speaker name maps to more than one person. */
+/**
+ * Return the currently linked account that a primary-speaker write must unlink when the next
+ * name has a different strict key. Return null when no name is written, no account is linked, or
+ * only letter case or spacing changes.
+ */
 export function accountUnlinkedBySpeakerNameChange(
   current: Pick<LockedSession, "speakerName" | "speakerClerkUserId">,
   nextSpeakerName: string | null | undefined,
@@ -128,7 +132,11 @@ export async function writeSessionWithSpeakerLinkGuard<T>(
   });
 }
 
-/** Update flat and lineup speaker links consistently within one transaction. */
+/**
+ * Check whether the current primary speaker is still the person the caller saw. Compare strict
+ * keys after trimming, collapsing whitespace, and lowercasing, so case and spacing edits
+ * preserve identity.
+ */
 export function speakerNameStillMatches(
   currentSpeakerName: string | null | undefined,
   expectedSpeakerName: string | null | undefined,
@@ -326,7 +334,12 @@ async function sessionEventSlug(sessionId: string): Promise<string | null> {
   return session?.event.slug ?? null;
 }
 
-/** Unlink only the requested speaker identity without disturbing same-name peers. */
+/**
+ * Link the session speaker and its matching speaker row to the verified account. Look up Clerk
+ * before taking the Session lock; under that lock, require expectedSpeakerName to still match
+ * the speaker shown in the organizer modal, so a concurrent replacement cannot receive the
+ * former speaker’s account.
+ */
 export async function linkSessionSpeakerByEmail(
   sessionId: string,
   email: string,
@@ -378,7 +391,11 @@ export async function linkSessionSpeakerByEmail(
   }
 }
 
-/** Normalize speaker names consistently across account-linking operations. */
+/**
+ * Unlink the session and every row linked to its account. Under the Session lock, require both
+ * the speaker name and linked account to match the organizer’s expected snapshot; a stale unlink
+ * must never clear a replacement speaker’s link.
+ */
 export async function unlinkSessionSpeaker(
   sessionId: string,
   expected: { speakerName: string; clerkUserId: string },

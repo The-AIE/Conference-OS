@@ -5,8 +5,11 @@
 import 'server-only';
 
 /**
- * Store append-only attendance facts and correction chains without persisting derived eligible
- * minutes or converting check-ins and signups into evidence.
+ * Store append-only session-attendance evidence and correction chains without a per-session
+ * summary table or persisted eligible minutes. Derive virtual evidence from VirtualRegistration
+ * and preserve virtualRegistrationId provenance. Registration.checkInAt and SessionSignup are
+ * detector inputs only, never evidence rows; evaluate eligible minutes from the active,
+ * non-superseded chain elsewhere.
  */
 
 import type {

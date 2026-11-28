@@ -10,7 +10,10 @@ import {
   type LinkedSpeakerProfile,
 } from "@/lib/speaker-display";
 
-/** Load linked speaker profiles in one bounded query keyed by Clerk user ID. */
+/**
+ * Load UserProfiles for a page’s linked speaker accounts in one batched read. Do not query when
+ * no accounts are linked.
+ */
 export async function loadLinkedSpeakerProfiles(
   clerkUserIds: Iterable<string | null | undefined>,
 ): Promise<Map<string, LinkedSpeakerProfile>> {

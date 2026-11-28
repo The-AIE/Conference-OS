@@ -4,8 +4,9 @@
  */
 
 /**
- * Issue sponsor comp tickets through the restricted allotment and claim-link flow, never through
- * public sales.
+ * Pure sponsor comp-ticket allotment, claim-token, and claimed/remaining helpers; no Prisma
+ * access. SponsorTier.ticketsIncluded supplies the default allotment, overridden by
+ * EventSponsor.customBenefits.compTicketAllotment.
  */
 
 import { createHash, randomBytes } from "node:crypto";

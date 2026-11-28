@@ -3,7 +3,10 @@
  * SPDX-License-Identifier: AGPL-3.0-or-later
  */
 
-/** Validate sponsorship add-on form inputs without database access. */
+/**
+ * Parse organizer sponsorship add-on form amounts from dollars to integer cents. Keep the helper
+ * free of Prisma and server-only imports so clients and tests share the same money math.
+ */
 
 export type ParsedAddOnInput = {
   name: string;

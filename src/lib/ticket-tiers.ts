@@ -4,8 +4,9 @@
  */
 
 /**
- * Evaluate sequential ticket ladders with sale windows, inventory, and progression rules while
- * preserving transaction-time purchase checks.
+ * Pure sequential ticket-ladder validation shared by canonical Tickets and legacy organizer
+ * settings. Purchase eligibility uses authoritative occupied inventory—confirmed/sold statuses
+ * plus active unexpired holds—rather than the stale TicketType.sold counter.
  */
 
 export const TIER_PROGRESSION_RULES = [

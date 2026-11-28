@@ -4,8 +4,11 @@
  */
 
 /**
- * Keep reminder construction pure. Enforce channel preferences at send time, require explicit SMS
- * consent, and skip unconfigured providers without throwing.
+ * Keep session-reminder construction pure; scheduling and cancellation live in
+ * session-reminders-dispatch.ts. Reminders use event_updates preferences on email, SMS, and
+ * push, enforced by the Inngest worker at send time. TCPA additionally requires
+ * Registration.smsConsent === true; session signup alone never implies SMS consent. Log and skip
+ * unconfigured providers without throwing.
  */
 
 /** Inngest event: schedule (or re-schedule) a session reminder. */
@@ -246,7 +249,10 @@ export function buildReminderPushPayload(input: {
   return { title, body, url, tag: `session-reminder-${input.signupId}` };
 }
 
-/** Build a bounded SMS reminder body suitable for normal provider limits. */
+/**
+ * Build the session-reminder SMS body with a target below roughly 320 characters and a hard cap
+ * of 480, matching morning-brief SMS hygiene.
+ */
 export function buildReminderSmsBody(input: {
   sessionTitle: string;
   eventName: string;

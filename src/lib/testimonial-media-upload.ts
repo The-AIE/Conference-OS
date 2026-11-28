@@ -3,7 +3,12 @@
  * SPDX-License-Identifier: AGPL-3.0-or-later
  */
 
-/** Validate testimonial media uploads by exact type, size, and trusted hosted URL. */
+/**
+ * Validate testimonial video and caption uploads by shared MIME, byte, and hosted-URL rules.
+ * UploadThing’s route declaration is only an early boundary: callback fields remain untrusted.
+ * Middleware validates before presign, and the completion callback applies the same policy
+ * before returning a hosted URL.
+ */
 
 import { isAllowedUploadThingUrl } from '@/lib/project-collab-core';
 

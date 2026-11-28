@@ -380,7 +380,12 @@ export type DiscloseSponsorAttendeesResult = {
   disclosedAt: string;
 };
 
-/** Require explicit sponsor consent before committing the related action. */
+/**
+ * Load confirmed event registrations and disclose only attendees with active, unwithdrawn
+ * sponsor-data-sharing consent. Callers must authorize with requireAdmin or owning-sponsor
+ * access before invoking. Write an AuditLog entry recording who accessed attendee emails and
+ * when.
+ */
 export async function discloseConsenteeAttendees(
   db: SponsorConsentDb,
   input: DiscloseSponsorAttendeesInput

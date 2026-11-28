@@ -3,7 +3,10 @@
  * SPDX-License-Identifier: AGPL-3.0-or-later
  */
 
-/** Represent ticket prices as integer cents and format them consistently across purchase surfaces. */
+/**
+ * Store TicketType.price as integer cents and use the shared converters for dollar-valued forms
+ * and display. Saving raw dollars into the cents column would price tickets 100 times too low.
+ */
 
 /** Dollars (possibly fractional / NaN from an input) → integer cents. */
 export function dollarsToCents(dollars: number): number {

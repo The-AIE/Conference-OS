@@ -378,7 +378,11 @@ export async function openSiteWebinarApiKeyForServer(
   return openSiteWebinarApiKey(row?.webinarApiKey);
 }
 
-/** Validate integration account identifiers separately from secrets. */
+/**
+ * Resolve deployment-wide paid-ad channel toggles from the authoritative settings row. If the
+ * row is absent, enable all channels for environment fallback. Never return credentials or raw
+ * account IDs.
+ */
 export async function resolveAdsChannelToggles(
   db: DbClient = prisma,
 ): Promise<AdsChannelToggles> {

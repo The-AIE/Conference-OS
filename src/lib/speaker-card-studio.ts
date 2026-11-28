@@ -3,7 +3,11 @@
  * SPDX-License-Identifier: AGPL-3.0-or-later
  */
 
-/** Build speaker-card studio state without publishing or mutating source profile data. */
+/**
+ * Select and assess Speaker Card Studio exports for the existing night-sky renderer at
+ * /api/og/speaker-card. Cards remain keyed by Session.id. This module flags cards likely to
+ * render badly and chooses selected cards for bulk export; it does not render pixels.
+ */
 
 import { slugify } from '@/lib/slug';
 import {

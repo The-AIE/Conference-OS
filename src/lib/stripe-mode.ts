@@ -3,7 +3,10 @@
  * SPDX-License-Identifier: AGPL-3.0-or-later
  */
 
-/** Keep Stripe test and live resources separated and reject cross-mode identifiers. */
+/**
+ * Derive Stripe test mode solely from the publishable-key pk_test_ prefix. Checkout uses
+ * configured Stripe test keys directly; there is no separate fake-payment path or database flag.
+ */
 
 /** Stripe's public testing docs (canonical test cards + behaviours). */
 export const STRIPE_TESTING_DOCS_URL = 'https://docs.stripe.com/testing';

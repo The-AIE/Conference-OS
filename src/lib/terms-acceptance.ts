@@ -227,7 +227,11 @@ export type CreateTermsAcceptanceInput = {
   docType?: LegalDocType;
   ip?: string | null;
   userAgent?: string | null;
-  /** Persist immutable acceptance evidence without exposing internal document state. */
+  /**
+   * Stripe Checkout Session ID, null at acceptance because registration is created before
+   * /api/checkout starts the session. Backfilling from checkout for chargeback evidence remains
+   * optional future work; this clickwrap writer does not perform that backfill.
+   */
   stripeSessionId?: string | null;
 };
 

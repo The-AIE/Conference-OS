@@ -287,7 +287,11 @@ export function findLegalMustacheTokens(body: string): string[] {
   return [...names];
 }
 
-/** Return no refund deadline when policy configuration cannot produce a valid date. */
+/**
+ * Return tokens in body that have no non-empty substitution. Resolve {{REFUND_DEADLINE}} only
+ * when resolved.REFUND_DEADLINE is a non-empty computed-date string; every other {{TOKEN}}
+ * remains unresolved until the renderer supports it.
+ */
 export function unresolvedLegalTemplateTokens(
   body: string,
   resolved: Readonly<Record<string, string | null | undefined>>

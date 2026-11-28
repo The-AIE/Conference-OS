@@ -5,7 +5,7 @@
 
 /**
  * Keep Test Mode signing, cookie handling, and identity override server-only, using the existing
- * HMAC secret chain with an optional TEST_MODE_SECRET override and the versioned base64url payload
+ * HMAC secret chain with an optional TEST_MODE_SECRET override and the base64url payload
  * plus HMAC format. Client-safe persona definitions remain in test-mode.ts, and no new deployment
  * secret is required.
  */
@@ -183,7 +183,8 @@ export function buildFabricatedIdentity(persona: TestPersonaKey): IdentityActor 
  * shared identity and authorization primitives remain untouched. Distinguish a truly absent raw
  * cookie, which returns the real identity, from any present but empty, undecodable, expired,
  * tampered, disabled, misbound, non-admin, or unexpectedly failing cookie, which must return null
- * rather than fail open to full admin privilege.
+ * rather than fail open to full admin privilege. Otherwise an invalid persona cookie could run a
+ * sponsor action through its real-admin shortcut while the banner still shows a restricted persona.
  */
 export async function getCurrentUserOrTestIdentity(): Promise<IdentityActor | null> {
   // Test Mode is structurally impossible in production. Ignore any stray or
@@ -206,7 +207,9 @@ export async function getCurrentUserOrTestIdentity(): Promise<IdentityActor | nu
     ).test(rawHeader);
     if (cookieNamePresent) {
       const store = await cookies();
-      // Expose only the minimum test-mode state required by server-rendered organizer surfaces.
+      // The cookie accessor may return an empty value, return undefined, or throw on decode failure.
+      // Pass an empty string into the strict validation path in every such case; verifyTestModeToken
+      // already rejects empty and malformed tokens.
       raw = store.get(TEST_MODE_SESSION_COOKIE)?.value ?? "";
     }
   } catch {

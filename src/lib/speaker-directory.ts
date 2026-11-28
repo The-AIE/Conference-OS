@@ -49,8 +49,8 @@ export interface DirectorySessionInput {
   speakerName: string | null;
   speakerPhoto: string | null;
   /**
-   * Apply linked UserProfile fields to directory speakers only when the account mapping is
-   * unambiguous.
+   * Linked account whose non-empty valid UserProfile fields take precedence over the stored
+   * snapshot.
    */
   speakerClerkUserId?: string | null;
   sessionType: string;
@@ -144,7 +144,8 @@ export function buildDirectorySpeakers(
     speaker.totalAppearances++;
   }
 
-  // Preserve stored speaker snapshots when multiple linked accounts share a normalized name.
+  // Linked profile fields win only when every linked session under the normalized name refers to
+// the same account; otherwise preserve stored snapshots.
   for (const [key, ids] of linkedIdsByKey) {
     const profile = linkedSpeakerProfile(profiles, soleLinkedAccount(ids));
     const speaker = speakerMap.get(key)!;
@@ -179,13 +180,16 @@ export function buildDirectorySpeakers(
  * Fetch every published speaker session across all events whose schedule
  * is public (null scheduleStatus treated as published for legacy rows).
  */
-/** Keep directory queries bounded and ordered for stable public rendering. */
+/**
+ * Hard cap for directory materialization; paginate by event beyond this limit.
+ */
 const SPEAKER_DIRECTORY_SESSION_CAP = 2_000;
 
 export async function fetchAllPublishedSpeakerSessions(): Promise<
   DirectorySessionInput[]
 > {
-  // Include only sessions and speakers eligible for the public directory.
+  // Select only required fields, respect the schedule publish gate, and exclude out-of-window talks
+// so directory cards cannot deep-link to sessions omitted from public schedule and session lists.
   const rows = await prisma.session.findMany({
     where: {
       isPublished: true,

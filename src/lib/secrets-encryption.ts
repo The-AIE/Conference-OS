@@ -4,11 +4,11 @@
  */
 
 /**
- * Encrypt integration secrets with AES-256-GCM using a base64 32-byte key, a 12-byte nonce, a
- * 16-byte authentication tag, and versioned enc:v1 wire format; optional field AAD prevents
- * ciphertext from being swapped between columns. Legacy unprefixed values remain readable as
- * plaintext, configured environments always write sealed values, and the shared field-encryption
- * layer uses the same key and format.
+ * Encrypt integration secrets with AES-256-GCM using SECRETS_ENCRYPTION_KEY, a base64-encoded
+ * 32-byte key required in production and optional in local development. The enc:v1 wire format
+ * carries a 12-byte nonce and 16-byte authentication tag. Optional field AAD prevents ciphertext
+ * swaps between columns. Read legacy unprefixed plaintext and always seal writes when
+ * configured; field-encryption shares the same key and format.
  */
 
 import { createCipheriv, createDecipheriv, randomBytes, timingSafeEqual } from 'node:crypto';

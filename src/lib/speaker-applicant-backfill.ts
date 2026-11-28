@@ -12,7 +12,9 @@
 
 export const DEFAULT_BACKFILL_BATCH_SIZE = 200;
 
-/** Backfill applicant normalized email values in bounded batches. */
+/**
+ * CFP status indicating that a talk was accepted into the program.
+ */
 export const CFP_ACCEPTED_STATUS = "ACCEPTED" as const;
 
 /** Stable AuditLog action — the durable, queryable completion receipt. */

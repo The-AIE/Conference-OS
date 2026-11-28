@@ -4,8 +4,10 @@
  */
 
 /**
- * Initialize Sentry only when configured. Disable automatic user identity and request-body
- * collection, preserve sensitive-key scrubbing, and remove emails from user objects.
+ * Initialize Sentry only when SENTRY_DSN or NEXT_PUBLIC_SENTRY_DSN is configured; otherwise
+ * leave the SDK inactive. DSNs are public by design; never put a Sentry auth token in client
+ * code. Disable automatic user identity and request/response-body collection, preserve
+ * sensitive-key scrubbing, and remove emails from user objects.
  */
 
 /** Minimal surface used by unit tests (mock the real SDK). */

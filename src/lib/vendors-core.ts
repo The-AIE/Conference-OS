@@ -4,8 +4,8 @@
  */
 
 /**
- * Provide pure vendor display and money helpers shared by organizer UI, expenses, actions, and
- * tests.
+ * Pure vendor helpers shared by organizer UI, expense display, server actions, and tests. All
+ * money values are integer cents.
  */
 
 import { z } from "zod";

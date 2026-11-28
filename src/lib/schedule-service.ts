@@ -162,7 +162,11 @@ export async function validateSessionRelations(
   }
 }
 
-/** Save schedule changes through one service that applies overlap guards before database writes. */
+/**
+ * Block room and speaker double-bookings for session creation and edits. Unassigned sessions
+ * still enforce speaker conflicts; check rooms only when selected. Throw ScheduleMutationError
+ * INVALID_PLACEMENT with the conflict message.
+ */
 export async function assertSessionRoomPlacement(input: {
   eventId: string;
   /** Existing session id, or a temporary id for creates. */

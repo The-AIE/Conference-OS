@@ -128,7 +128,11 @@ export function resolveStatusVersion(env: StatusEnv = process.env): string | nul
   return pkg || null;
 }
 
-/** Map internal status values to stable public and organizer labels. */
+/**
+ * Read-only snapshot of this deployment for the site-admin System page. Reuse
+ * resolveStatusVersion and never compare against upstream releases. Omit the commit timestamp
+ * because Vercel does not expose it as a system environment variable.
+ */
 export type DeploymentSnapshot = {
   /** Short version id: 7-char SHA when on Vercel, else package version if set. */
   version: string | null;

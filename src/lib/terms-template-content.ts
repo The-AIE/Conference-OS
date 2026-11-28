@@ -3,7 +3,11 @@
  * SPDX-License-Identifier: AGPL-3.0-or-later
  */
 
-/** Render organizer terms templates with only allowlisted placeholders and stable fallback content. */
+/**
+ * Keep the public TermsTemplateFallback and stored TERMS_OF_SERVICE_TEMPLATE_TEXT on the same
+ * TERMS_TEMPLATE_SECTIONS source. Acceptance rows store a permanent copy of exactly what the
+ * registrant agreed to, never a live reference to the public page.
+ */
 
 /** Calendar date shown as "Last updated" on the public template fallback. */
 export const TERMS_TEMPLATE_LAST_UPDATED = '2026-08-10';

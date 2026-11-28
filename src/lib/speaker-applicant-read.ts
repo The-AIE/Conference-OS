@@ -4,8 +4,9 @@
  */
 
 /**
- * Read SpeakerApplicant rows through compatibility helpers while normalized-email backfill is
- * incomplete.
+ * Read one SpeakerApplicant’s history: yearly applications and outcomes, years since the last
+ * application, and current disposition. This is not a bulk export; return organizer-facing
+ * identity fields already shown in CFP admin, without abstracts or bios.
  */
 
 import type { CfpSubmissionStatus } from "@/lib/speaker-applicant-backfill";

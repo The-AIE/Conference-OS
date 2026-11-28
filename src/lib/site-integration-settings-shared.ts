@@ -3,7 +3,10 @@
  * SPDX-License-Identifier: AGPL-3.0-or-later
  */
 
-/** Define the client-safe shape of site integration settings without exposing encrypted values. */
+/**
+ * Keep site-integration backfill and divergence helpers pure for scripts and unit tests: no
+ * server-only dependency, Prisma access, or opening secrets.
+ */
 
 import type { EspProvider } from "@prisma/client";
 

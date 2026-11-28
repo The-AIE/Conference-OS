@@ -3,7 +3,11 @@
  * SPDX-License-Identifier: AGPL-3.0-or-later
  */
 
-/** Keep scholarship self-identification optional and separate from eligibility decisions. */
+/**
+ * Scholarship self-identification and employment fields are optional free strings and never gate
+ * eligibility. Keep an explicit prefer-not-to-say answer distinct from a skipped blank. Show
+ * these only in reviewer/organizer details and aggregate counts, never publicly.
+ */
 
 export const PREFER_NOT_TO_SAY = 'prefer_not_to_say';
 
