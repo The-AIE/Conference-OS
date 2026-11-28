@@ -253,7 +253,7 @@ describe('DELETE /api/push/subscribe ownership (#472)', () => {
     });
   });
 
-  it('allows the same verified email when the stored row has no Clerk id', async () => {
+  it('allows a preference token to delete a Clerk-linked row with the same email', async () => {
     mocks.deleteManyPushSubscriptions.mockResolvedValue({ count: 1 });
 
     const response = await DELETE(
@@ -265,7 +265,7 @@ describe('DELETE /api/push/subscribe ownership (#472)', () => {
     expect(mocks.deleteManyPushSubscriptions).toHaveBeenCalledWith({
       where: {
         endpoint: 'https://push.example/owner',
-        OR: [{ clerkUserId: null, email: 'owner@example.com' }],
+        OR: [{ email: 'owner@example.com' }],
       },
     });
   });
@@ -297,7 +297,6 @@ describe('DELETE /api/push/subscribe ownership (#472)', () => {
         endpoint: 'https://push.example/raced',
         OR: [
           {
-            clerkUserId: null,
             email: 'owner@example.com',
           },
         ],

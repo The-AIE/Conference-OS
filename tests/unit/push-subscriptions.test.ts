@@ -194,6 +194,93 @@ describe('push-subscriptions (#74)', () => {
     });
   });
 
+  it('lets a preference-token identity refresh a Clerk-linked endpoint with the same email', async () => {
+    const { db, rows } = makeDb();
+    rows.set('https://push.example/clerk-linked', {
+      id: 'ps_clerk_linked',
+      endpoint: 'https://push.example/clerk-linked',
+      p256dh: 'stale-p256dh',
+      auth: 'stale-auth',
+      email: 'owner@example.com',
+      clerkUserId: 'user_owner',
+    });
+
+    const result = await upsertPushSubscription(
+      {
+        endpoint: 'https://push.example/clerk-linked',
+        keys: { p256dh: 'fresh-p256dh', auth: 'fresh-auth' },
+        email: 'OWNER@example.com',
+      },
+      db
+    );
+
+    expect(result).toEqual({ ok: true });
+    expect(rows.get('https://push.example/clerk-linked')).toMatchObject({
+      p256dh: 'fresh-p256dh',
+      auth: 'fresh-auth',
+      email: 'owner@example.com',
+    });
+  });
+
+  it('refuses a preference-token identity with a different email', async () => {
+    const { db, rows } = makeDb();
+    rows.set('https://push.example/clerk-linked', {
+      id: 'ps_clerk_linked',
+      endpoint: 'https://push.example/clerk-linked',
+      p256dh: 'owner-p256dh',
+      auth: 'owner-auth',
+      email: 'owner@example.com',
+      clerkUserId: 'user_owner',
+    });
+
+    const result = await upsertPushSubscription(
+      {
+        endpoint: 'https://push.example/clerk-linked',
+        keys: { p256dh: 'attacker-p256dh', auth: 'attacker-auth' },
+        email: 'attacker@example.com',
+      },
+      db
+    );
+
+    expect(result).toEqual({ ok: false, reason: 'not_owner' });
+    expect(rows.get('https://push.example/clerk-linked')).toMatchObject({
+      p256dh: 'owner-p256dh',
+      auth: 'owner-auth',
+      email: 'owner@example.com',
+      clerkUserId: 'user_owner',
+    });
+  });
+
+  it.each([
+    ['null', null],
+    ['empty', ''],
+  ])('does not treat a %s email or the endpoint alone as ownership', async (_label, email) => {
+    const { db, rows } = makeDb();
+    rows.set('https://push.example/no-email-owner', {
+      id: 'ps_no_email_owner',
+      endpoint: 'https://push.example/no-email-owner',
+      p256dh: 'owner-p256dh',
+      auth: 'owner-auth',
+      email,
+      clerkUserId: null,
+    });
+
+    const result = await upsertPushSubscription(
+      {
+        endpoint: 'https://push.example/no-email-owner',
+        keys: { p256dh: 'replacement-p256dh', auth: 'replacement-auth' },
+      },
+      db
+    );
+
+    expect(result).toEqual({ ok: false, reason: 'not_owner' });
+    expect(rows.get('https://push.example/no-email-owner')).toMatchObject({
+      p256dh: 'owner-p256dh',
+      auth: 'owner-auth',
+      clerkUserId: null,
+    });
+  });
+
   it('updates a same-owner endpoint created before the ownership lookup', async () => {
     const { db, rows } = makeDb();
     vi.mocked(db.pushSubscription.findUnique).mockImplementationOnce(
