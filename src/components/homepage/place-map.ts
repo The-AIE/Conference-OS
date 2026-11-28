@@ -4,10 +4,8 @@
  */
 
 /**
- * Geography for the PLACE map (#1983, #2098): the towns an organization can be
- * placed in, projected from real coordinates into the map's SVG space. One
- * light per town. Pure at render time, so the server and every browser put
- * each light at exactly the same point.
+ * Project real town coordinates into SVG space with one light per town. Keep projection pure so the
+ * server and every browser render identical positions.
  */
 
 export interface TriangleTown {

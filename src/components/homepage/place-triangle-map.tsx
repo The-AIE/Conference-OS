@@ -5,16 +5,10 @@
  */
 
 /**
- * The Triangle, lit (#1983, #2098): one light per town. Sector chips filter
- * the towns. The town list is the accessible control — native <details>, so
- * every organization is in the server markup and opens without JavaScript.
- * The SVG is a pointer mirror: lights are not tab stops.
- *
- * The first time the map is seen, each town's path draws to the venue, then
- * the venue lands. The server markup is that settled state, so with reduced
- * motion, or without IntersectionObserver or Web Animations, nothing moves.
- * The open town is chosen during render, not in an effect, so the first paint
- * matches the server HTML.
+ * Use native details in the town list as the accessible control, retaining every organization in
+ * server markup while SVG lights remain pointer-only mirrors. Render the settled map and choose the
+ * open town during render so hydration agrees and reduced motion or missing animation APIs leave a
+ * complete static view.
  */
 
 import { useEffect, useId, useRef, useState, type SyntheticEvent } from 'react';

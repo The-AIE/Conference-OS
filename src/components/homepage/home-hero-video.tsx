@@ -6,10 +6,8 @@
 'use client';
 
 /*
- * HOME_HERO background video (#1983). The server renders the poster; this
- * mounts the video over it only after hydration, only when the viewer allows
- * motion and the viewport is wide enough, and starts playback from script
- * instead of the `autoplay` attribute. Under reduced motion nothing mounts.
+ * Keep the server-rendered poster until hydration, then mount and start video only when motion
+ * preferences and viewport width permit it. Reduced motion leaves the video unmounted.
  */
 
 import { Pause, Play } from 'lucide-react';

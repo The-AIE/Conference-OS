@@ -694,10 +694,8 @@ export function SpaceJamLockup({
             style={{
               fontFamily:
                 "var(--font-public-sans), Montserrat, system-ui, sans-serif",
-              // Matches public/brand/space-jam-lockup.svg and the event logo
-              // (#665): Montserrat 800 with wide positive tracking. Keep the
-              // three in step — 5.5px at 35px is 0.157em, so the ratio holds
-              // at any size.
+              // Keep Montserrat 800 and tracking aligned with public/brand/space-jam-lockup.svg and the event
+              // logo. The 0.157em ratio preserves 5.5px tracking at 35px across sizes.
               fontWeight: 800,
               textTransform: "uppercase",
               letterSpacing: "0.157em",

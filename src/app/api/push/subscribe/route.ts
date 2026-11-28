@@ -106,10 +106,7 @@ export async function POST(request: NextRequest) {
       return errorResponse('ERR_INT_001', { message: 'Web push is not configured' });
     }
 
-    // #963 item 4 / #965 finding 3: additive bot classification, checked
-    // before any identity resolution or DB write. DELETE is not gated here —
-    // it already requires the same identity check plus row ownership, which
-    // a bot without valid credentials cannot clear anyway.
+    // Classify bots before identity resolution or writes on subscription creation.
     const bot = await assertNotBot();
     if (!bot.ok) {
       return errorResponse('ERR_AUTH_002', { message: bot.error });
@@ -185,7 +182,10 @@ export async function DELETE(request: NextRequest) {
       return errorResponse('ERR_API_001', { message: 'endpoint is required' });
     }
 
-    // Only delete if the row belongs to this identity (or has no email yet).
+    // DELETE does not run BotID. It resolves identity, then rejects only when a stored email differs
+    // and the stored and resolved Clerk IDs differ. Two null Clerk IDs compare equal, and a missing
+    // stored email skips the rejection, so either case can reach the endpoint-only delete below. A
+    // follow-up tightens ownership matching before deletion.
     const existing = await prisma.pushSubscription.findUnique({
       where: { endpoint },
       select: { email: true, clerkUserId: true },

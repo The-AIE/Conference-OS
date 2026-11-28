@@ -4,20 +4,10 @@
  */
 
 /**
- * Hotel booking-deadline reminders (#9) — daily cron.
- *
- * Unlike session reminders (one Inngest sleep per signup), a hotel deadline
- * is organizer content shared by every registered attendee of an event, so
- * this runs as a daily scan: for every non-cancelled/completed event with
- * travel content, find hotel blocks whose deadline is exactly
- * `resolveHotelReminderDaysBefore()` days away today, then email every
- * non-cancelled registration that is opted into `event_updates` email
- * (`canSend`, the same gate session/project-task reminders use).
- *
- * A deadline matches on exactly one calendar day, so re-running the same day
- * (retry, overlapping cron) cannot re-select it tomorrow; the per-recipient
- * `sendEmail` idempotency key is the belt-and-suspenders guard against a
- * same-day double-send. No extra "already sent" tracking table is needed.
+ * Scan hotel deadlines daily because each deadline is shared organizer content, selecting the
+ * configured calendar-day offset and non-cancelled registrations allowed event_updates email. A
+ * deadline matches one day only, and per-recipient sendEmail idempotency keys prevent duplicate
+ * delivery on same-day retries.
  */
 
 import { createLogger } from '@/lib/logger';
@@ -111,13 +101,9 @@ export type HotelReminderNotifyResult = {
 };
 
 /**
- * Reasons that mean "this recipient/day will never succeed" — never worth
- * an Inngest retry. Anything NOT in this set (a provider failure, in
- * practice) is treated as transient by `runHotelDeadlineReminderScan`,
- * which throws after the scan so the whole cron run retries rather than
- * silently losing the reminder (#9 round 2 review, blocking finding 3 —
- * eligibility matches exactly one calendar day, so a swallowed transient
- * failure could never be recovered tomorrow).
+ * Treat these recipient/day outcomes as terminal skips and retry other failures after the scan.
+ * Swallowing a provider error would lose the reminder because the deadline will no longer match
+ * tomorrow.
  */
 const TERMINAL_SKIP_REASONS = new Set<HotelReminderNotifyResult['reason']>([
   'no_email',
@@ -157,12 +143,8 @@ export async function sendHotelDeadlineReminderEmail(
     return { sent: false, reason: 'no_email' };
   }
 
-  // #9 round 2 review, blocking finding 2: the scan's registration query
-  // runs once per page, but sends happen sequentially afterward — a
-  // registration cancelled between that read and this send would otherwise
-  // still get emailed. Re-check fresh, immediately before sending, the same
-  // way session-reminders' email leg re-fetches its own signup row rather
-  // than trusting the caller's earlier snapshot.
+  // Re-fetch registration status immediately before delivery because cancellation may occur after the
+  // paged scan. A stale scan snapshot must not authorize an email.
   const registration = await (
     prisma as unknown as {
       registration: {
@@ -257,26 +239,12 @@ export async function runHotelDeadlineReminderScan(
     db: HotelReminderScanDb;
     notify: HotelReminderNotifier;
     /**
-     * Delay between consecutive send attempts. Resend's default limit is 10
-     * requests/second (team-wide), so without a floor here a big
-     * due-hotel fan-out (sent sequentially) can burst well past that on
-     * its own and start getting 429s (#9 round 2 review, blocking finding
-     * 3). Defaults to 0 (no delay) when the caller injects its own deps —
-     * tests intentionally opt out of the wait.
-     *
-     * Known limit (#9 round 3 review, non-blocking note — the 5 req/s
-     * figure in an earlier version of this comment and in the linked
-     * issue was stale; corrected here to Resend's documented 10 req/s):
-     * that cap is team-wide, shared with every other Resend caller in the
-     * app (session-reminders, morning-brief, attendee messages, etc.),
-     * none of which coordinate a rate limit with each other today. This
-     * throttle only bounds THIS function's own loop, so concurrent sends
-     * elsewhere in the app can still collectively exceed the team limit.
-     * A real fix needs one shared, cross-function limiter in front of
-     * every Resend caller — a distinct, pre-existing infrastructure gap
-     * this feature inherits rather than introduces. Tracked as a
-     * follow-up rather than solved inline here (out of proportion for a
-     * Tier A minimal-scope feature): The-AIE/conference-os#1607.
+     * Throttle this loop's send attempts against Resend's team-wide 10 requests/second limit,
+     * defaulting to no delay for injected test dependencies. This delay is local to the loop.
+     * Each send through sendEmail also awaits the shared waitForResendSendSlot() pacer, which
+     * fails open on backend errors and after its retry limit; the aggregate cap is best-effort. Strict
+     * cross-function enforcement remains deferred because it requires coordinated pacing that does
+     * not fail open across concurrent workers.
      */
     throttleMs?: number;
   } = {

@@ -5,9 +5,8 @@
  */
 
 /**
- * "Grow your karma" checklist (#1066) — used on the post-registration step
- * and re-surfaced on the attendee profile. Renders whatever ready active
- * rows the server passed; no action types are hardcoded.
+ * Reuse the karma checklist after registration and on the attendee profile. Render the ready active
+ * rows supplied by the server without hardcoding action types.
  */
 
 import { useState, useTransition, type ReactNode } from 'react';
@@ -21,9 +20,8 @@ import {
 import { MeetupLinkCard, type MeetupLinkCardInitial } from '@/components/meetup-link-card';
 import type { SignupKarmaActivity } from '@/lib/karma-signup';
 import { normalizeKarmaTargetUrl } from '@/lib/karma-url';
-// Import from the client-safe constants file, not meetup-member-link.ts,
-// which has top-level server-only imports (prisma, @clerk/backend,
-// @/lib/auth) that would break this client component's build (#1066 review fix).
+// Import the client-safe constant so this component does not pull in the Prisma, Clerk backend, or
+// auth dependencies of meetup-member-link.ts.
 import { MEETUP_MEMBER_KARMA_KEY } from '@/lib/meetup-shared';
 
 export type KarmaGrowActionResult =

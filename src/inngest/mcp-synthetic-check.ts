@@ -11,18 +11,9 @@ import { runMcpSyntheticCheck } from "@/lib/mcp-synthetic-check";
 const jobLog = createLogger("inngest-mcp-synthetic-check");
 
 /**
- * Periodic authenticated MCP tools/list probe (#1265).
- *
- * Every 5 minutes so a total /api/mcp outage pages within minutes rather than
- * never. When MCP_SYNTHETIC_CHECK_API_KEY is unset the pure check returns a
- * skipped result and this function does not throw (inert until provisioned).
- *
- * retries: 0 — availability probes need a fast failure signal. Inngest's
- * default (several retries with backoff) would delay the terminal failed-run
- * state past the next cron tick and obscure the outage window.
- *
- * Failure path mirrors link-check.ts: map → jobLog.appError → rethrow so the
- * Inngest run is marked failed.
+ * Probe authenticated MCP tools/list every five minutes, staying inert when
+ * MCP_SYNTHETIC_CHECK_API_KEY is unset. Disable retries and log then rethrow failures so the
+ * terminal outage signal is not delayed beyond the next probe.
  */
 export const mcpSyntheticCheck = inngest.createFunction(
   {

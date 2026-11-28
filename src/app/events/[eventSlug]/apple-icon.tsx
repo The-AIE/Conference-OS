@@ -4,15 +4,9 @@
  */
 
 /**
- * Per-event Apple touch icon (180×180) (#746 / #1752).
- * Same logo → square-crop pipeline as icon.tsx; separate file so Next injects
- * rel="apple-touch-icon" on public event pages.
- *
- * Colocated with icon.tsx outside `(public)` so the served path stays
- * `/events/{slug}/apple-icon` (not `apple-icon-9d2qa4`). See icon.tsx.
- *
- * Node, not Edge: shares `renderEventIconResponse`, which queries Postgres
- * through Prisma's `pg` adapter.
+ * Render the 180×180 Apple touch icon through the shared square-crop pipeline using Node because
+ * Prisma's pg adapter requires it. Keep this file beside icon.tsx outside the public route group so
+ * Next serves /events/{slug}/apple-icon without a hashed suffix.
  */
 export const runtime = 'nodejs';
 
