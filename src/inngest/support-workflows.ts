@@ -5,12 +5,14 @@
 
 /**
  * Inbound support/case.inbound runs use event.data.workflowIdempotencyKey, built as caseId:messageId,
- * with three retries and claim-keyed side effects. SLA scans run every 15 minutes and claim the
- * support.sla_breach.alerted DomainEvent per case plus support-sla-breach:{caseId} delivery keys;
- * alerts are best-effort and do not mutate cases. Daily 14:00 UTC idle scans use support.idle_nudge.sent
- * and support.idle_autoclose DomainEvents, with support-idle-nudge:{caseId} and its :close key;
- * auto-close intentionally changes case status. Keep no-reply, bounce, and Auto-Submitted loop
- * prevention in src/lib/support/rules.ts under its RFC 3834 rules.
+ * with three retries and claim-keyed side effects. SLA scans run every 15 minutes with best-effort
+ * support.sla_breach.alerted DomainEvent records; that check/create is not transactionally unique.
+ * Slack/Discord use support-sla-breach:{caseId} delivery keys; alerts do not mutate cases.
+ * Daily 14:00 UTC idle scans record support.idle_nudge.sent and support.idle_autoclose DomainEvents
+ * with payload keys support-idle-nudge:{caseId} and support-idle-nudge:{caseId}:close respectively.
+ * Nudge channel delivery uses support-idle-nudge:{caseId}; auto-close intentionally changes status.
+ * Keep no-reply, bounce, and Auto-Submitted loop prevention in src/lib/support/rules.ts under its
+ * RFC 3834 rules.
  */
 
 import { inngest } from '@/inngest/client';
