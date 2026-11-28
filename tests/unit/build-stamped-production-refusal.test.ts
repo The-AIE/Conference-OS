@@ -5,9 +5,10 @@
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 import { runVercelBuild } from "../../scripts/build.mjs";
 import { connectAndApplyLedgerRenames } from "../../scripts/migration-ledger-renames.mjs";
+import type * as LedgerRenames from "../../scripts/migration-ledger-renames.mjs";
 
 vi.mock("../../scripts/migration-ledger-renames.mjs", async (importOriginal) => ({
-  ...await importOriginal<typeof import("../../scripts/migration-ledger-renames.mjs")>(),
+  ...await importOriginal<typeof LedgerRenames>(),
   connectAndApplyLedgerRenames: vi.fn().mockResolvedValue([]),
 }));
 
@@ -15,15 +16,17 @@ const databaseUrl = "postgresql://stamp_user:stamp_password@localhost:5432/stamp
 const originalExitCode = process.exitCode;
 
 function fixture(rows: object[] = []) {
-  const query = vi.fn().mockResolvedValue(rows);
+  const query = vi.fn().mockResolvedValue(rows[0] ?? null);
+  const rawQuery = vi.fn().mockResolvedValue([]);
   const disconnect = vi.fn().mockResolvedValue(undefined);
   const createStampClient = vi.fn().mockResolvedValue({
-    $queryRaw: query,
+    disposableDatabaseStamp: { findFirst: query },
+    $queryRaw: rawQuery,
     $disconnect: disconnect,
   });
   const runCommand = vi.fn().mockResolvedValue({ code: 0, stdout: "", stderr: "" });
   const renameLedger = vi.mocked(connectAndApplyLedgerRenames).mockClear();
-  return { query, disconnect, createStampClient, runCommand, renameLedger };
+  return { query, rawQuery, disconnect, createStampClient, runCommand, renameLedger };
 }
 
 beforeEach(() => {
@@ -75,19 +78,27 @@ describe("production disposable-stamp build refusal", () => {
   it("reads the stamp table without filtering by connection target or row content", async () => {
     const f = fixture();
     await runVercelBuild(f);
-    const [parts, ...parameters] = f.query.mock.calls[0];
-    expect(parts.join("")).toBe('SELECT 1 FROM "DisposableDatabaseStamp" LIMIT 1');
-    expect(parameters).toEqual([]);
+    expect(f.query).toHaveBeenCalledWith({ select: { id: true } });
     expect(process.exitCode).toBe(0);
     expect(f.disconnect).toHaveBeenCalledOnce();
     expect(f.runCommand).toHaveBeenCalledWith(expect.any(String), ["run", "build"], databaseUrl);
     expect(console.log).toHaveBeenCalledWith("[disposable-stamp] Production database has no disposable stamp.");
   });
 
+  it("uses the Prisma model when a raw query would resolve an unstamped search_path", async () => {
+    const f = fixture([{ id: "stamp" }]);
+    await runVercelBuild(f);
+    expect(process.exitCode).toBe(1);
+    expect(f.rawQuery).not.toHaveBeenCalled();
+    expect(f.query).toHaveBeenCalledOnce();
+    expect(f.disconnect).toHaveBeenCalledOnce();
+    expect(f.runCommand).not.toHaveBeenCalled();
+  });
+
   it.each([
     { code: "42P01" },
     { code: "P2010", meta: { code: "42P01" } },
-    { code: "P2010", meta: { driverAdapterError: { cause: { originalCode: "42P01" } } } },
+    { code: "P2021", meta: { driverAdapterError: { cause: { originalCode: "42P01" } } } },
   ])("silently continues when PostgreSQL reports a missing table: %j", async (error) => {
     const f = fixture();
     f.query.mockRejectedValue(Object.assign(new Error("relation does not exist"), error));
