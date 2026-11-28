@@ -61,7 +61,7 @@ type EventSponsorDashboardView = {
   addOns: Array<{
     id: string;
     addOnId: string;
-    paid: boolean;
+    paid?: boolean;
     addOn: { name: string; description: string | null; price: number };
   }>;
   virtualBooth: {
@@ -137,7 +137,7 @@ type CompUsageView = {
   remaining: number;
   summaryLabel: string;
   tierTicketsIncluded: number;
-  overrideAllotment: number | null;
+  overrideAllotment?: number | null;
 };
 
 type TicketTypeOption = {
@@ -437,7 +437,12 @@ export default function SponsorDashboard({
                   {p.addOn.description && <p className="text-sm text-gray-600">{p.addOn.description}</p>}
                 </div>
                 <span className="text-sm font-medium text-gray-700">
-                  {dollars(p.addOn.price)} {p.paid ? '· paid' : '· invoiced'}
+                  {dollars(p.addOn.price)}
+                  {p.paid !== undefined
+                    ? p.paid
+                      ? ' · paid'
+                      : ' · invoiced'
+                    : ''}
                 </span>
               </li>
             ))}

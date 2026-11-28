@@ -363,13 +363,22 @@ describe("sponsor dashboard demo comp-pass privacy (#476)", () => {
       where: { id: { in: ["registration-real"] } },
       select: { id: true, firstName: true, lastName: true },
     });
-    expect(dashboardPropsFrom(page).eventSponsor).toEqual(
+    const props = dashboardPropsFrom(page);
+    expect(props.eventSponsor).toEqual(
       expect.objectContaining({
         id: EVENT_SPONSOR_ID,
         paid: true,
         sponsor: expect.objectContaining({ companyName: "Real Sponsor" }),
         tier: expect.objectContaining({ name: "Gold" }),
+        addOns: [expect.objectContaining({ paid: true })],
+        virtualBooth: expect.objectContaining({
+          headline: DRAFT_BOOTH_HEADLINE,
+          isPublished: false,
+        }),
       }),
+    );
+    expect(props.compUsage).toEqual(
+      expect.objectContaining({ overrideAllotment: OVERRIDE_ALLOTMENT }),
     );
   });
 });

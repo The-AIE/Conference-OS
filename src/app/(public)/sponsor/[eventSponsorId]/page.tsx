@@ -340,9 +340,10 @@ export default async function SponsorshipDetailPage({
   }
 
   // Client boundary: project only fields SponsorDashboard renders. Demo
-  // preview does not prove sponsor ownership, so even the rendered payment
-  // state is omitted there. Organizer-only contract, payment-provider, notes,
-  // and pipeline fields are never selected above or serialized here.
+  // preview does not prove sponsor ownership, so payment state, unpublished
+  // virtual-booth drafts, and the custom comp override are omitted there.
+  // Organizer-only contract, payment-provider, notes, and pipeline fields are
+  // never selected above or serialized here.
   const dashboardEventSponsor = {
     id: es.id,
     ...(!demoPreview ? { paid: es.paid } : {}),
@@ -361,14 +362,17 @@ export default async function SponsorshipDetailPage({
     addOns: es.addOns.map((purchase) => ({
       id: purchase.id,
       addOnId: purchase.addOnId,
-      paid: purchase.paid,
+      ...(!demoPreview ? { paid: purchase.paid } : {}),
       addOn: {
         name: purchase.addOn.name,
         description: purchase.addOn.description,
         price: purchase.addOn.price,
       },
     })),
-    virtualBooth: es.virtualBooth,
+    virtualBooth:
+      demoPreview && es.virtualBooth && !es.virtualBooth.isPublished
+        ? null
+        : es.virtualBooth,
   };
 
   const dashboardBooth = myBooth
@@ -421,7 +425,9 @@ export default async function SponsorshipDetailPage({
           remaining: compUsage.remaining,
           summaryLabel: compUsage.summaryLabel,
           tierTicketsIncluded: compUsage.tierTicketsIncluded,
-          overrideAllotment: compUsage.overrideAllotment,
+          ...(!demoPreview
+            ? { overrideAllotment: compUsage.overrideAllotment }
+            : {}),
         }}
         ticketTypes={eventTicketTypes.map((ticketType) => ({
           id: ticketType.id,
