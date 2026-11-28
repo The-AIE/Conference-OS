@@ -34,13 +34,13 @@ import { saveBeehiivCfpSubmissionTagsAction as saveBeehiivCfpSubmissionTagsImpl 
 
 const log = createLogger("slug-esp-actions");
 
-/** Only Beehiiv has a configurable field-mapping engine today (#80). */
+/** Use Beehiiv as the supported configurable field-mapping provider. */
 const FIELD_MAPPING_INTEGRATION_ID = "beehiiv";
 
 /** This action's own EventIntegration.config key, excluded from what it preserves from elsewhere (it writes this one itself). */
 const FIELD_MAPPING_OWN_KEYS: ReadonlySet<string> = new Set(["fieldMappings"]);
 
-/** Only Beehiiv has signup flows / subscribe forms (#79). Same integration row as field-mapping. */
+/** Store Beehiiv signup routing in the same integration row as field mappings. */
 const SIGNUP_ROUTING_INTEGRATION_ID = "beehiiv";
 
 /** This action's own EventIntegration.config key, excluded from what it preserves from elsewhere. */
@@ -64,10 +64,9 @@ export type TestBeehiivConnectionActionResult = BeehiivConnectionResult & {
 };
 
 /**
- * @deprecated (#658) Provider binding moved to SiteIntegrationSettings.
- * Event-level writes are rejected — use Site Admin → ESP
- * (`updateSiteEspConfigAction`). Kept so stale clients get a clear error
- * instead of silently writing deprecated Event columns.
+ * @deprecated Manage deployment-wide provider binding through SiteIntegrationSettings and
+ * updateSiteEspConfigAction. Keep this action to reject stale event-level clients clearly instead
+ * of writing obsolete event fields.
  */
 export async function updateEspConfigAction(
   _formData: FormData,
@@ -207,10 +206,9 @@ interface GetBeehiivFieldMappingConfigResult {
 }
 
 /**
- * Read the event's source-field catalog (static fields + its own active
- * custom registration questions) and its currently-saved Beehiiv field
- * mappings (#80). Malformed/stale stored rules are dropped defensively,
- * never thrown — see `parseStoredFieldMappings`.
+ * Read the event's source-field catalog and saved Beehiiv mappings, defensively dropping malformed
+ * or stale rules through parseStoredFieldMappings. Invalid stored rules must not make the editor
+ * fail to load.
  */
 export async function getBeehiivFieldMappingConfigAction(
   eventSlug: string,
@@ -246,8 +244,8 @@ export async function getBeehiivFieldMappingConfigAction(
       }),
     ]);
 
-    // Permanently disabled (issue #989) — see
-    // CUSTOM_QUESTION_MAPPING_ENABLED's doc comment in field-mapping.ts.
+    // Keep custom-question mapping disabled as documented by CUSTOM_QUESTION_MAPPING_ENABLED in
+    // field-mapping.ts.
     const sourceFields = buildSourceFieldCatalog(
       CUSTOM_QUESTION_MAPPING_ENABLED ? questions : [],
     );
@@ -277,10 +275,9 @@ interface SaveBeehiivFieldMappingsResult {
 }
 
 /**
- * Save the event's Beehiiv field mappings (#80). Validates against the
- * event's CURRENT source-field catalog (its active custom questions may
- * have changed since the editor loaded) and rejects the whole save with a
- * specific error on any invalid row, rather than silently dropping rows.
+ * Validate every mapping against a fresh event source-field catalog because active questions may
+ * change after the editor loads. Reject the whole save with a specific error rather than silently
+ * discarding invalid rows.
  */
 export async function saveBeehiivFieldMappingsAction(
   eventSlug: string,
@@ -304,8 +301,8 @@ export async function saveBeehiivFieldMappingsAction(
       where: { eventId: event.id, active: true },
       select: { id: true, label: true },
     });
-    // Permanently disabled (issue #989) — see
-    // CUSTOM_QUESTION_MAPPING_ENABLED's doc comment in field-mapping.ts.
+    // Keep custom-question mapping disabled as documented by CUSTOM_QUESTION_MAPPING_ENABLED in
+    // field-mapping.ts.
     const sourceFields = buildSourceFieldCatalog(
       CUSTOM_QUESTION_MAPPING_ENABLED ? questions : [],
     );
@@ -316,12 +313,9 @@ export async function saveBeehiivFieldMappingsAction(
       return { success: false, error: validation.error };
     }
 
-    // Read + merge + write inside one SERIALIZABLE transaction (retried
-    // on conflict) — this and the generic per-event integration config
-    // save (integrations/actions.ts) both read-modify-write the SAME
-    // EventIntegration.config column; without this, a concurrent save
-    // from either action could silently discard the other's newer data
-    // (#80 code review, "lost update" finding).
+    // Read, merge, and write EventIntegration.config inside a retried SERIALIZABLE transaction. The
+    // generic integration editor updates the same column, so an external read would let concurrent
+    // saves discard each other's data.
     await withSerializableRetry(async (tx) => {
       const existing = await tx.eventIntegration.findUnique({
         where: {
@@ -332,15 +326,9 @@ export async function saveBeehiivFieldMappingsAction(
         },
         select: { config: true },
       });
-      // This action owns only `fieldMappings` on this row — everything
-      // else (e.g. Beehiiv's OWN generic `notes` field, owned by the
-      // OTHER action in integrations/actions.ts) is preserved via the
-      // SAME positive-allowlist logic that action uses, keyed off what
-      // this codebase explicitly knows is legitimate for "beehiiv"
-      // (#80 code review rounds 3 and 5: an earlier version of this fix
-      // spread `existingConfig` wholesale, then a blocklist-shaped
-      // version still missed several secret-name variants and any
-      // nested-object bypass entirely).
+      // Own only fieldMappings and preserve other explicitly allowed Beehiiv configuration through the
+      // shared positive allowlist. Spreading arbitrary stored objects or filtering secret names by
+      // blocklist could retain nested or newly named secrets.
       const preserved = preserveKnownConfigKeys(
         existing?.config,
         FIELD_MAPPING_INTEGRATION_ID,
@@ -396,7 +384,7 @@ interface GetBeehiivSignupRoutingConfigResult {
    * shows it as an unresolved selection rather than silently dropping it).
    */
   selectedFlowId?: string | null;
-  /** Registration → ESP sync signup-flow id (#79 registration entry point). */
+  /** Select the signup-flow ID used when registration syncs to the ESP. */
   selectedRegistrationFlowId?: string | null;
   /** Best-effort: set when the flow list itself couldn't be fetched (network/API error), while the save UI still renders. */
   flowsError?: string;
@@ -404,9 +392,8 @@ interface GetBeehiivSignupRoutingConfigResult {
 }
 
 /**
- * Read the event's resolvable Beehiiv publication (same target the public
- * newsletter box actually pushes to — `resolveBeehiivSubscribeTarget`),
- * its live signup flows, and the currently-saved routing choice (#79).
+ * Load live signup flows and saved routing from the same resolved Beehiiv publication used by the
+ * public newsletter form.
  */
 export async function getBeehiivSignupRoutingConfigAction(
   eventSlug: string,
@@ -525,13 +512,9 @@ interface SaveBeehiivSignupRoutingResult {
 }
 
 /**
- * Save Beehiiv signup-flow routing for newsletter box and/or registration
- * (#79). Either field may be null to clear. Re-validates any non-null id
- * against a FRESH fetch of live signup flows so a stale/removed flow can
- * never be saved. Clearing always works even when Beehiiv is disconnected.
- *
- * Backward-compat: a bare `string | null` second argument is treated as
- * newsletter-box only (preserves any existing registration flow id).
+ * Validate non-null signup-flow IDs against a fresh provider fetch, while allowing clearing even
+ * when Beehiiv is disconnected. Treat legacy string-or-null input as newsletter-only and preserve
+ * the registration choice when omitted.
  */
 export async function saveBeehiivSignupRoutingAction(
   eventSlug: string,
@@ -565,15 +548,9 @@ export async function saveBeehiivSignupRoutingAction(
       },
     });
 
-    // Determine what the caller actually wants to change. Fields the caller
-    // OMITS must be preserved from a FRESH read taken INSIDE the atomic
-    // transaction below, never from a pre-transaction snapshot — otherwise
-    // two concurrent partial saves (one touching only the newsletter field,
-    // one touching only the registration field) can each read a stale copy
-    // of the field they're not changing and clobber the other's newer write
-    // on commit. This is exactly the "lost update" class `withSerializableRetry`
-    // exists to prevent (see its docstring, #80 code review) — but only if
-    // the merge-worthy read happens inside `fn`, where a retry re-runs it.
+    // Track which fields the caller supplied and read omitted fields afresh inside the serializable
+    // transaction. A pre-transaction snapshot would let simultaneous newsletter-only and
+    // registration-only saves overwrite each other's updates despite retries.
     let newsletterSupplied = false;
     let newsletterValue: string | null = null;
     let registrationSupplied = false;
@@ -730,9 +707,8 @@ export async function saveBeehiivSignupRoutingAction(
   }
 }
 
-// #2309. The implementation lives in ./actions/cfp-submission-tags so this file
-// stays under the 800-line actions budget. "use server" files may not
-// re-export, so this is a local async wrapper.
+// Keep the implementation in ./actions/cfp-submission-tags to bound this server-action module's
+// size. Use a local async wrapper because use-server modules cannot re-export it directly.
 export async function saveBeehiivCfpSubmissionTagsAction(
   eventSlug: string,
   tagsText: string,

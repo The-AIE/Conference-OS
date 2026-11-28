@@ -29,11 +29,8 @@ export default function TeamManager({
   readOnly: boolean;
   members: TeamMemberRow[];
   /**
-   * Passed down from the server page rather than imported here — `@/lib/authz`
-   * pulls in `@/lib/auth` (Clerk server SDK, Prisma via `@/lib/db`), so
-   * importing it directly from this Client Component would leak all of that
-   * into the browser bundle (matches the #966 "Client Component imported
-   * server-only modules" lesson).
+   * Pass role data from the server rather than importing authz into this client component. Its auth
+   * dependency would pull Clerk server code and Prisma into the browser bundle.
    */
   roles: readonly string[];
 }) {

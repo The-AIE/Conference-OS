@@ -62,8 +62,8 @@ export function AddOnsTab({
       return;
     }
     const input: AddOnInput = parsed.value;
-    // Keep the form open until the server action succeeds so validation/server
-    // errors stay visible next to the fields (#734).
+    // Close the add-on form only after a successful save so validation and server errors remain beside
+    // the editable fields.
     run(
       () =>
         editing

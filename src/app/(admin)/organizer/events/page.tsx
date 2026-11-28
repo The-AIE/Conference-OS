@@ -31,8 +31,8 @@ const statusLabels: Record<EventStatus, string> = {
 };
 
 export default async function EventsPage() {
-  // Demo Mode role preview may land organizers on this cross-event home
-  // (#1116). Demo visitors only see demoMode events and never Create Event.
+  // Demo role previews can land on the cross-event home. Restrict demo visitors to demoMode events
+  // and hide Create Event.
   const access = await requireAdminOrDemoSessionForOrganizerHome();
   const demoOnly = access.mode === 'demo';
 

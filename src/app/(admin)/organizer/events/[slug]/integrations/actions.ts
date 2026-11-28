@@ -181,25 +181,10 @@ export async function saveEventIntegrationConfigAction(
       rawConfig,
     );
 
-    // Preserve any EXISTING config keys this codebase explicitly knows
-    // are legitimate for this integration id (its own scalar allowlist,
-    // plus anything registered as a cross-feature "foreign" key in
-    // KNOWN_FOREIGN_CONFIG_KEYS — e.g. Beehiiv's `fieldMappings`, written
-    // by a different feature/action against the SAME EventIntegration
-    // row). Before this fix, `update: { config }` replaced the whole
-    // JSON column wholesale, so saving this generic form for an
-    // integration that ALSO has foreign structured data would silently
-    // wipe it. Excludes THIS integration id's own allowlist from what's
-    // preserved (`sanitizedConfig` below fully replaces/clears those
-    // fields, matching this action's existing intended semantics for its
-    // own concern) — anything not explicitly recognized by either known
-    // source is always dropped, a positive allowlist rather than a
-    // "doesn't look secret" guess (round 5: an earlier blocklist-shaped
-    // version of this fix missed several secret-name variants and any
-    // nested-object bypass entirely).
-    // The read + merge + write happens inside one SERIALIZABLE transaction
-    // (retried on conflict) so a concurrent save from the OTHER action
-    // touching this same column can't silently lose either write.
+    // Preserve only explicitly allowlisted foreign configuration while replacing this integration's own
+    // sanitized fields, preventing both cross-feature data loss and retention of unrecognized secrets.
+    // Read, merge, and write inside a retried SERIALIZABLE transaction so concurrent editors of the
+    // same JSON column cannot overwrite each other.
     const ownAllowlist = getAllowlistedConfigKeys(idResult.id);
     const row = await withSerializableRetry(async (tx) => {
       const existing = await tx.eventIntegration.findUnique({
@@ -249,12 +234,8 @@ export async function saveEventIntegrationConfigAction(
 
     revalidateIntegrations(resolved.slug);
 
-    // Return exactly this save's own sanitized fields — never re-derive
-    // from the merged row, which also carries foreign keys another
-    // feature owns (#80 code review: a naive re-parse of the merged
-    // column could re-expose a secret-looking value that predated this
-    // sanitizer, even though it was correctly excluded from what got
-    // preserved/written).
+    // Return only the fields sanitized by this save. Re-parsing merged storage could expose foreign
+    // configuration or old secret-bearing values outside this action's ownership.
     return {
       success: true,
       config: sanitizedConfig,

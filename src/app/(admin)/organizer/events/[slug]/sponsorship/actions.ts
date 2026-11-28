@@ -129,7 +129,7 @@ export interface BenefitInput {
   description: string;
   quantity?: number | null;
   displayOrder?: number;
-  /** SponsorAddOn ids that also grant this benefit when purchased (#285). */
+  /** Include add-on IDs whose purchases also grant this benefit. */
   alsoGrantedByAddOnIds?: string[];
 }
 
@@ -373,7 +373,7 @@ export async function getVenueLayoutsForEventAction(
       };
     }
     const layouts = await venueBoothLayouts.listLayoutsForVenue(event.venueId);
-    // Archived templates are never offered for event instantiation (#992).
+    // Exclude archived booth templates when instantiating event layouts.
     return {
       success: true,
       layouts: layouts.map((layout) => ({
@@ -562,7 +562,7 @@ export async function setProspectusAvailabilityAction(
   }
 }
 
-// ─── Comp tickets (#139) ──────────────────────────────────
+// Manage sponsor comp-ticket allotments and claims.
 
 /**
  * Override this EventSponsor's comp allotment (stored in customBenefits).
@@ -648,7 +648,7 @@ export async function revokeCompTicketAction(
   }
 }
 
-// ─── Sponsor contacts (#1221) ─────────────────────────────
+// Manage contacts only after resolving the sponsor on the current event.
 
 export interface ContactActionResult {
   success: boolean;
