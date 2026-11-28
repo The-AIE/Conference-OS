@@ -28,6 +28,7 @@ const mocks = vi.hoisted(() => ({
   asPushSubscriptionDb: vi.fn((db: unknown) => db),
   assertNotBot: vi.fn(),
   findUniquePushSubscription: vi.fn(),
+  deleteManyPushSubscriptions: vi.fn(),
 }));
 
 vi.mock('@/lib/rate-limit', () => ({
@@ -52,6 +53,7 @@ vi.mock('@/lib/db', () => ({
   prisma: {
     pushSubscription: {
       findUnique: mocks.findUniquePushSubscription,
+      deleteMany: mocks.deleteManyPushSubscriptions,
     },
   },
 }));
@@ -294,6 +296,34 @@ describe('DELETE /api/push/subscribe ownership (#472)', () => {
     expect(response.status).toBe(200);
     expect(await response.json()).toEqual({ ok: true, removed: 0 });
     expect(mocks.deletePushSubscriptionByEndpoint).not.toHaveBeenCalled();
+  });
+
+  it('does not delete when ownership changes before the conditional write', async () => {
+    mocks.findUniquePushSubscription.mockResolvedValue({
+      email: 'owner@example.com',
+      clerkUserId: null,
+    });
+    // A concurrent update transfers the endpoint after the ownership read.
+    // The ownership-scoped delete therefore matches no rows.
+    mocks.deleteManyPushSubscriptions.mockResolvedValue({ count: 0 });
+
+    const response = await DELETE(
+      makeDeleteRequest({ endpoint: 'https://push.example/raced', token: 'owner-token' })
+    );
+
+    expect(response.status).toBe(200);
+    expect(await response.json()).toEqual({ ok: true, removed: 0 });
+    expect(mocks.deleteManyPushSubscriptions).toHaveBeenCalledWith({
+      where: {
+        endpoint: 'https://push.example/raced',
+        OR: [
+          {
+            clerkUserId: null,
+            email: 'owner@example.com',
+          },
+        ],
+      },
+    });
   });
 
   it('blocks the POST takeover and the attacker still cannot DELETE the victim row', async () => {
