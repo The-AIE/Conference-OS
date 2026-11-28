@@ -80,7 +80,7 @@ export async function GET(
     }
 
     // Use the shared discount calculation so quotes, charges, and receipts agree in integer cents.
-    // Percentage discounts must floor rather than round up.
+    // Percentage discounts floor, matching the charge path; do not round here.
     const discountedPrice = applyDiscountCents(ticketType.price, discount);
     let label = "";
     if (discount.discountPercent) {

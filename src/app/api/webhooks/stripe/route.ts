@@ -702,7 +702,8 @@ export async function POST(request: NextRequest) {
 
         if (confirmation.demoModeRejected) {
           // Refund captured payments after the rejection commits, whether caused by demo mode or an ordinary
-          // cancellation. Reuse the registration's refund idempotency key across webhook retries.
+          // cancellation. Use the rejected payment's refund scope: stable for retries and suffixed with a
+          // distinct PaymentIntent so a later payment cannot deduplicate against the first refund.
           const rejectedPayment =
             'rejectedPayment' in confirmation
               ? confirmation.rejectedPayment

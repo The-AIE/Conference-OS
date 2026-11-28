@@ -73,8 +73,8 @@ export function resolveHostedHistory(
 
 /**
  * Load the deployment's hosted Meetup history and conference weeks for the last 52 weeks plus
- * upcoming events. Render no section when reviewed history, event rows, or the required hosted
- * class are missing.
+ * upcoming events. Render no section when the assembled data is empty, or when reviewed history
+ * exists but MEETUP_HOSTED_CLASS does not name a valid hosted class.
  */
 export const loadTrackRecordData: SectionDataLoader = async () => {
   const now = new Date();
