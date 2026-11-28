@@ -73,7 +73,8 @@ export async function ensureDefaultSupportQueues(
         sortOrder: def.sortOrder,
         slaMinutes: def.slaMinutes,
         inboundAddress,
-        // Seed initial queue priority only when the stored value is null.
+        // Seed a new queue's initial priority from its definition. Only existing-row reconciliation
+        // above is conditional on a stored null value.
         defaultPriority: def.defaultPriority ?? null,
       },
       select: { id: true, slug: true },

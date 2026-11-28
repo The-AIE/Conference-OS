@@ -34,7 +34,7 @@ export interface RegistrationListRow {
   amountPaidCents: number | null;
   createdAt: Date;
   checkInAt: Date | null;
-  /** Use null when ticket verification has never occurred. */
+  /** Use null when the registration email has never been verified. */
   emailVerifiedAt: Date | null;
   phoneVerifiedAt: Date | null;
   phone: string | null;

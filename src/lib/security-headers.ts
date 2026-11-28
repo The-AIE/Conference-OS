@@ -805,11 +805,6 @@ const PERMISSIONS_POLICY =
   "accelerometer=(), camera=(), geolocation=(), gyroscope=(), magnetometer=(), microphone=(), payment=(), usb=(), interest-cohort=()";
 
 /**
- * Apply static transport headers through next.config headers(). Omit Content-Security-Policy
- * here: browsers enforce every CSP, so adding a second policy would break the nonce-only
- * script-src set per request by middleware.
- */
-/**
  * Parse META_CAPI_GATEWAY_HOSTS as an install-specific comma-separated list of exact hostnames used
  * by browser gateway posts. Drop wildcards, IPs, schemes, ports, and paths so customer-hosted
  * run.app or on.aws endpoints cannot widen CSP beyond the named hosts.
@@ -821,10 +816,10 @@ export function metaCapiGatewayHostSources(
 }
 
 /**
- * Apply IMAGE_REMOTE_HOSTS to both the Next image optimizer and CSP img-src because server-side
- * fetch permission does not grant browser render permission. Mirror the build-time hostname
- * validation with an Edge-safe lowercase hostname check that rejects bare IPv4 and, through the
- * hostname character set, IPv6, without importing node:net into middleware.
+ * Return CSP img-src sources from IMAGE_REMOTE_HOSTS. next.config.ts independently applies the same
+ * setting to the Next image optimizer. Mirror its hostname validation with an Edge-safe lowercase
+ * check that rejects bare IPv4 and, through the hostname character set, IPv6, without importing
+ * node:net into middleware.
  */
 export function imageRemoteHostSources(
   raw: string | undefined = process.env.IMAGE_REMOTE_HOSTS
@@ -839,6 +834,11 @@ export function imageRemoteHostSources(
     .map((h) => `https://${h}`);
 }
 
+/**
+ * Apply static transport headers through next.config headers(). Omit Content-Security-Policy
+ * here: browsers enforce every CSP, so adding a second policy would break the nonce-only
+ * script-src set per request by middleware.
+ */
 export function buildSecurityHeaders(): SecurityHeader[] {
   return [
     {

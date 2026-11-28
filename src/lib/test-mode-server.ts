@@ -180,11 +180,11 @@ export function buildFabricatedIdentity(persona: TestPersonaKey): IdentityActor 
 
 /**
  * Only public form actions that explicitly call getCurrentUserOrTestIdentity may honor Test Mode;
- * shared identity and authorization primitives remain untouched. Distinguish a truly absent raw
- * cookie, which returns the real identity, from any present but empty, undecodable, expired,
- * tampered, disabled, misbound, non-admin, or unexpectedly failing cookie, which must return null
- * rather than fail open to full admin privilege. Otherwise an invalid persona cookie could run a
- * sponsor action through its real-admin shortcut while the banner still shows a restricted persona.
+ * shared identity and authorization primitives remain untouched. An absent raw cookie, or a failure
+ * while reading headers or the cookie store, returns the real identity. Once raw-header presence is
+ * retained, an empty, expired, tampered, disabled, misbound, or non-admin token returns null rather
+ * than the real identity. In particular, a cookies().get() exception reaches the outer catch, clears
+ * the presence flag, and follows the real-identity fallback.
  */
 export async function getCurrentUserOrTestIdentity(): Promise<IdentityActor | null> {
   // Test Mode is structurally impossible in production. Ignore any stray or
@@ -207,9 +207,8 @@ export async function getCurrentUserOrTestIdentity(): Promise<IdentityActor | nu
     ).test(rawHeader);
     if (cookieNamePresent) {
       const store = await cookies();
-      // The cookie accessor may return an empty value, return undefined, or throw on decode failure.
-      // Pass an empty string into the strict validation path in every such case; verifyTestModeToken
-      // already rejects empty and malformed tokens.
+      // Convert an empty or missing parsed value to the strict validation path's empty input. If the
+      // accessor throws, the outer catch clears cookieNamePresent and uses the real-identity fallback.
       raw = store.get(TEST_MODE_SESSION_COOKIE)?.value ?? "";
     }
   } catch {

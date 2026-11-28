@@ -91,7 +91,7 @@ export interface SendSmsResult {
   skipped?: boolean;
   sid?: string;
   error?: string;
-  /** Return the provider registry error code when a Twilio operation is unsuccessful. */
+  /** ConferenceOS ERR_SMS registry code for configuration, validation, or delivery failure. */
   code?: string;
 }
 

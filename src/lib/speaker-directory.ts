@@ -145,7 +145,7 @@ export function buildDirectorySpeakers(
   }
 
   // Linked profile fields win only when every linked session under the normalized name refers to
-// the same account; otherwise preserve stored snapshots.
+  // the same account; otherwise preserve stored snapshots.
   for (const [key, ids] of linkedIdsByKey) {
     const profile = linkedSpeakerProfile(profiles, soleLinkedAccount(ids));
     const speaker = speakerMap.get(key)!;
@@ -189,7 +189,7 @@ export async function fetchAllPublishedSpeakerSessions(): Promise<
   DirectorySessionInput[]
 > {
   // Select only required fields, respect the schedule publish gate, and exclude out-of-window talks
-// so directory cards cannot deep-link to sessions omitted from public schedule and session lists.
+  // so directory cards cannot deep-link to sessions omitted from public schedule and session lists.
   const rows = await prisma.session.findMany({
     where: {
       isPublished: true,

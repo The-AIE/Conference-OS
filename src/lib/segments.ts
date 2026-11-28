@@ -563,7 +563,7 @@ export function normalizeSegmentName(name: unknown): string | null {
   return trimmed;
 }
 
-// Paginate people-query results with stable list boundaries.
+// Bound and normalize people-query page calculations.
 
 /**
  * Server-side page size for the organizer people-query match list.

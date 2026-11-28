@@ -623,8 +623,9 @@ async function insertItems(
 }
 
 /**
- * Revalidate every public path that renders the site footer and invalidate organization branding
- * when footer writes change shared blurb or region content.
+ * Revalidate the home and event layouts that render the site footer, plus the organizer navigation
+ * editor. commitSiteFooterReplacement invalidates organization branding separately when it writes
+ * shared blurb or region content.
  */
 export function revalidateSiteFooterPaths(): void {
   revalidatePath('/');

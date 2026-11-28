@@ -143,9 +143,9 @@ export const PRODUCTION_DATABASE_HOST_MARKER: string =
   canonicalProductionEndpointFingerprint(installDatabaseMap);
 
 /**
- * Resolve protected hosts by unioning valid PROTECTED_DATABASE_HOSTS entries with the derived
- * defaults. Ignore blanks, and let an empty or separator-only value retain all defaults so
- * configuration can add protection but never remove it.
+ * Resolve protected hosts by trimming nonblank PROTECTED_DATABASE_HOSTS entries and unioning them
+ * with derived defaults. De-duplicate case-insensitively while preserving each first spelling; this
+ * function does not validate hostname syntax. Empty or separator-only input retains every default.
  */
 export function resolveProtectedDatabaseHosts(
   env: NodeJS.ProcessEnv | Record<string, string | undefined> = process.env,
