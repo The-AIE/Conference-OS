@@ -12,6 +12,7 @@ import { buildSignInUrl } from "@/lib/auth-redirect";
 import { prisma } from "@/lib/db";
 import {
   sponsorForUser,
+  computeCompAllotmentUsage,
   getEffectiveBenefitsForEventSponsor,
   resolveCompAllotment,
 } from "@/lib/services/sponsorship";
@@ -250,11 +251,15 @@ export default async function SponsorshipDetailPage({
     })),
   };
 
-  // Allotment: tier.ticketsIncluded, overridable via customBenefits.
+  // Demo viewers receive only the published tier default; sponsor owners may
+  // receive their negotiated custom allotment.
   const allotment = resolveCompAllotment({
     tierTicketsIncluded: es.tier.ticketsIncluded,
-    customBenefits: es.customBenefits,
+    customBenefits: demoPreview ? null : es.customBenefits,
   });
+  const dashboardCompUsage = demoPreview
+    ? computeCompAllotmentUsage(allotment, passes)
+    : compUsage;
 
   const benefitsCompletedCount = effectiveBenefits.filter((b) =>
     effectiveStatuses.some((s) => s.benefitId === b.id && s.completed)
@@ -340,8 +345,8 @@ export default async function SponsorshipDetailPage({
   }
 
   // Client boundary: project only fields SponsorDashboard renders. Demo
-  // preview does not prove sponsor ownership, so payment state, unpublished
-  // virtual-booth drafts, and the custom comp override are omitted there.
+  // preview does not prove sponsor ownership, so payment state and unpublished
+  // virtual-booth drafts are omitted; comp usage uses only the tier default.
   // Organizer-only contract, payment-provider, notes, and pipeline fields are
   // never selected above or serialized here.
   const dashboardEventSponsor = {
@@ -420,11 +425,11 @@ export default async function SponsorshipDetailPage({
         passesPanel={dashboardPassesPanel}
         compUsage={{
           allotment,
-          claimed: compUsage.claimed,
-          open: compUsage.open,
-          remaining: compUsage.remaining,
-          summaryLabel: compUsage.summaryLabel,
-          tierTicketsIncluded: compUsage.tierTicketsIncluded,
+          claimed: dashboardCompUsage.claimed,
+          open: dashboardCompUsage.open,
+          remaining: dashboardCompUsage.remaining,
+          summaryLabel: dashboardCompUsage.summaryLabel,
+          tierTicketsIncluded: es.tier.ticketsIncluded,
           ...(!demoPreview
             ? { overrideAllotment: compUsage.overrideAllotment }
             : {}),

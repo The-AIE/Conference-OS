@@ -16,7 +16,6 @@ const mocks = vi.hoisted(() => ({
   sponsorForUser: vi.fn(),
   effectiveBenefits: vi.fn(),
   listBooths: vi.fn(),
-  compUsage: vi.fn(),
 }));
 
 vi.mock("@/lib/auth", () => ({
@@ -33,17 +32,30 @@ vi.mock("@/lib/db", () => ({
   },
 }));
 
-vi.mock("@/lib/services/sponsorship", () => ({
-  sponsorForUser: mocks.sponsorForUser,
-  getEffectiveBenefitsForEventSponsor: mocks.effectiveBenefits,
-  resolveCompAllotment: vi.fn(() => 1),
-}));
+vi.mock("@/lib/services/sponsorship", async () => {
+  const { computeCompAllotmentUsage, resolveCompAllotment } = await vi.importActual<
+    typeof import("@/lib/sponsor-comp-tickets")
+  >("@/lib/sponsor-comp-tickets");
 
-vi.mock("@/lib/services/sponsorship-read", () => ({
-  activeBoothFor: vi.fn(() => null),
-  listBoothsForSponsor: mocks.listBooths,
-  getCompTicketUsage: mocks.compUsage,
-}));
+  return {
+    sponsorForUser: mocks.sponsorForUser,
+    computeCompAllotmentUsage,
+    getEffectiveBenefitsForEventSponsor: mocks.effectiveBenefits,
+    resolveCompAllotment,
+  };
+});
+
+vi.mock("@/lib/services/sponsorship-read", async (importOriginal) => {
+  const actual = await importOriginal<
+    typeof import("@/lib/services/sponsorship-read")
+  >();
+
+  return {
+    ...actual,
+    activeBoothFor: vi.fn(() => null),
+    listBoothsForSponsor: mocks.listBooths,
+  };
+});
 
 vi.mock("@/lib/booth-lead-capture", () => ({
   SPONSOR_LEADS_DEFAULT_PAGE_SIZE: 25,
@@ -135,7 +147,7 @@ describe("sponsor dashboard demo comp-pass privacy (#476)", () => {
       id: EVENT_SPONSOR_ID,
       eventId: "event-demo",
       sponsorId: "sponsor-real",
-      customBenefits: null,
+      customBenefits: { compTicketAllotment: OVERRIDE_ALLOTMENT },
       logoUrl: null,
       event: {
         id: "event-demo",
@@ -197,6 +209,7 @@ describe("sponsor dashboard demo comp-pass privacy (#476)", () => {
         benefitItems: [],
       },
       benefitStatuses: [],
+      compTickets: [{ status: "CLAIMED" }],
       addOns: [
         {
           id: OWN_SPONSOR_PURCHASE_ID,
@@ -236,15 +249,6 @@ describe("sponsor dashboard demo comp-pass privacy (#476)", () => {
     mocks.ticketTypeFindMany.mockResolvedValue([
       { id: "ticket-real", name: "Sponsor pass", isComped: true, price: 0 },
     ]);
-    mocks.compUsage.mockResolvedValue({
-      claimed: 1,
-      open: 0,
-      remaining: 0,
-      used: 1,
-      summaryLabel: "1 of 1 passes claimed",
-      tierTicketsIncluded: 1,
-      overrideAllotment: OVERRIDE_ALLOTMENT,
-    });
   });
 
   it("omits real claimed-attendee identity for a demo-session viewer", async () => {
@@ -309,6 +313,14 @@ describe("sponsor dashboard demo comp-pass privacy (#476)", () => {
       }),
     );
     expect(props.compUsage).not.toHaveProperty("overrideAllotment");
+    expect(props.compUsage).toEqual({
+      allotment: 1,
+      claimed: 1,
+      open: 0,
+      remaining: 0,
+      summaryLabel: "1 claimed · 0 of 1 remaining",
+      tierTicketsIncluded: 1,
+    });
     expect(props.addOns).toEqual([
       expect.objectContaining({ id: "addon-real", purchaseCount: 2 }),
     ]);
@@ -378,7 +390,13 @@ describe("sponsor dashboard demo comp-pass privacy (#476)", () => {
       }),
     );
     expect(props.compUsage).toEqual(
-      expect.objectContaining({ overrideAllotment: OVERRIDE_ALLOTMENT }),
+      expect.objectContaining({
+        allotment: OVERRIDE_ALLOTMENT,
+        remaining: OVERRIDE_ALLOTMENT - 1,
+        summaryLabel: `1 claimed · ${OVERRIDE_ALLOTMENT - 1} of ${OVERRIDE_ALLOTMENT} remaining`,
+        tierTicketsIncluded: 1,
+        overrideAllotment: OVERRIDE_ALLOTMENT,
+      }),
     );
   });
 });
