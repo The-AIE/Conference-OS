@@ -4,8 +4,8 @@
  */
 
 /**
- * Pure helpers for #520 (no DB / server-only). Shared by unit tests and the
- * server module.
+ * Provide attendance-evidence helpers without database or server-only dependencies for shared
+ * server use and unit tests.
  */
 
 export function isActiveEvidence(

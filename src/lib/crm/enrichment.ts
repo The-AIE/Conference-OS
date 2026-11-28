@@ -236,12 +236,8 @@ export async function enrichCrmContact(
 }
 
 /**
- * Max wait for enrichment on the contact-create path (#1250 follow-up).
- *
- * 3s is long enough for a well-behaved provider HTTP round-trip, short enough
- * that a hung provider cannot stall registration / transaction contact
- * creation past a user-noticeable hang. Contact creation must return even
- * when enrichment never settles — see {@link enrichCrmContactSafe}.
+ * Bound enrichment waits to three seconds so a hung provider cannot stall contact creation.
+ * enrichCrmContactSafe abandons the wait while preserving the committed contact.
  */
 export const ENRICHMENT_SAFE_TIMEOUT_MS = 3_000;
 
@@ -392,15 +388,9 @@ export type SponsorLeadEnrichmentResult =
   | { ok: false; error: "forbidden" | "not_found"; message: string };
 
 /**
- * Sponsor-facing enrichment for one captured lead.
- *
- * Authorization boundary is Lead.eventSponsorId — reuses
- * `getLeadForEventSponsor` from #1249's booth-lead-capture module. A lead
- * belonging to a different eventSponsorId is denied (forbidden), not
- * silently empty.
- *
- * Matching: lowercase+trim Lead.email → CrmContact via (organizationId, email).
- * Null/blank email → empty state (no error, no name/company fallback).
+ * Authorize the lead against the caller's EventSponsor through getLeadForEventSponsor, rejecting
+ * foreign leads rather than returning an empty result. Match normalized email within the
+ * organization; a blank email has no name or company fallback.
  */
 export async function getLeadEnrichmentForSponsor(input: {
   leadId: string;
@@ -643,19 +633,9 @@ function mapContactToEnrichmentParts(contact: {
 }
 
 /**
- * Batched sponsor enrichment for a page of already-scoped leads (#1250 N+1 fix).
- *
- * Authorization: only leads whose `eventSponsorId` matches the caller's
- * `eventSponsorId` are included. Any foreign lead is dropped before email
- * collection — the contact query never sees emails from other sponsors'
- * leads. Emails for the batch `IN (...)` come exclusively from that
- * filtered set.
- *
- * Query budget (constant in lead count on the page):
- *   1. organization findFirst (site singleton)
- *   2. crmContact findMany with enrichment include for emails on this page
- *
- * Per-lead {@link getLeadEnrichmentForSponsor} remains for single-lead use.
+ * Drop foreign EventSponsor leads before collecting any email for batch enrichment. Use one
+ * organization lookup and one contact query per page to keep query count constant, reserving
+ * getLeadEnrichmentForSponsor for single-lead requests.
  */
 export async function getLeadsEnrichmentForSponsor(input: {
   eventSponsorId: string;

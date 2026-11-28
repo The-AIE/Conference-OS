@@ -4,18 +4,9 @@
  */
 
 /**
- * Public sponsor visibility (#735, tightened after adversarial residual).
- *
- * Organizer deal board shows every EventSponsor pipeline stage. The public
- * sponsors wall / detail / search only show deals that have **explicitly**
- * committed or paid:
- * - `paid: true` → public (money received)
- * - `pipelineStage: COMMITTED | PAID` → public
- * - unpaid + null stage or PROSPECT → **organizer-only** (no silent
- *   COMMITTED inference on public marketing surfaces)
- *
- * CRM `resolvePipelineStage` may still treat unpaid+null as COMMITTED for
- * organizer views; public surfaces intentionally require an explicit stage.
+ * Expose sponsors publicly only when paid is true or pipelineStage is explicitly COMMITTED or PAID.
+ * Unpaid records with a missing stage or PROSPECT remain organizer-only, regardless of CRM fallback
+ * behavior.
  */
 
 import type { Prisma } from '@prisma/client';

@@ -10,8 +10,8 @@ import { TokenFlowState } from "@/components/token-flow-state";
 export const dynamic = "force-dynamic";
 
 /**
- * Bare group claim entry. Accepts `?token=` as an alias for the path-token
- * form used in emails; otherwise shows a helper instead of a site 404 (#384).
+ * Accept ?token= as an alias for the group-claim path used in email. Show a recovery helper when
+ * absent instead of a site 404.
  */
 export default async function GroupClaimIndexPage({
   params,

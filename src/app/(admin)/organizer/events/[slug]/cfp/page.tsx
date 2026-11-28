@@ -16,7 +16,7 @@ interface CfpManagementPageProps {
   searchParams?: Promise<{ page?: string | string[] }>;
 }
 
-/** Bounded page size for CFP organizer list (#450). */
+/** Bound each organizer CFP page to keep submission queries and payloads manageable. */
 const CFP_PAGE_SIZE = 100;
 
 export default async function CfpManagementPage({
@@ -41,11 +41,9 @@ export default async function CfpManagementPage({
     notFound();
   }
 
-  // Explicit select so the management console always receives abstract +
-  // speaker fields needed by the Details panel and CSV export. Full scores
-  // (including notes + reviewer id) for organizer aggregate — organizers
-  // only; reviewers never see this surface.
-  // #450: bounded take + offset via searchParams (never unbounded findMany).
+  // Select the abstract and speaker fields needed by Details and CSV export, plus full scores for
+  // organizer-only aggregates. Bound the query with the requested offset and page size; reviewer
+  // identities and notes must not reach reviewer-facing pages.
   const [submissionTotal, submissions, reviewers, communicationSettings] = await Promise.all([
     prisma.cfpSubmission.count({ where: { eventId: event.id } }),
     prisma.cfpSubmission.findMany({

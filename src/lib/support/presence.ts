@@ -3,10 +3,7 @@
  * SPDX-License-Identifier: AGPL-3.0-or-later
  */
 
-/**
- * Support case collision presence (#894).
- * DB heartbeat + polling — no websockets.
- */
+/** Track support-case editing presence with database heartbeats and polling rather than WebSockets. */
 
 export const PRESENCE_HEARTBEAT_MS = 20_000;
 export const PRESENCE_STALE_MS = 60_000;

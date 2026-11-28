@@ -40,18 +40,9 @@ export async function createMilestoneAction(
   input: MilestoneFormInput
 ): Promise<ActionResult<{ id: string }>> {
   try {
-    // Event-scoped authorization (#972 round 5 review, HIGH finding): the
-    // page already grants edit controls to event OWNER/ADMIN via
-    // requireEventScopedPageAccess (readOnly: false), and the board/timeline
-    // UI renders these milestone controls for that same readOnly flag —
-    // this action must accept the same authority, not just site-global
-    // admins, or an event OWNER sees a button that then rejects them. Same
-    // pattern already applied to the sibling task/project actions in
-    // actions.ts (round 3 review); requireEventMemberAction treats a
-    // site-global admin as an implicit OWNER-equivalent allow (see
-    // eventMemberAllows in src/lib/event-member.ts), so this is not a
-    // narrowing of who could act before. Membership is checked before the
-    // slug lookup.
+    // Authorize event-scoped tasks:manage before slug resolution so milestone actions accept the same
+    // OWNER/ADMIN authority as the board controls. The helper also permits site-global admins through
+    // owner-equivalent access.
     const access = await requireEventMemberAction(eventId, 'tasks:manage');
     if (!access) return { success: false, error: 'Not authorized for this event' };
     const event = await resolveEventBySlug(slug);
@@ -104,9 +95,7 @@ export async function updateMilestoneAction(
   input: MilestoneFormInput
 ): Promise<ActionResult> {
   try {
-    // Event-scoped authorization (#972 round 5 review, HIGH finding) — see
-    // createMilestoneAction above for the full rationale. Membership is
-    // checked before the slug lookup.
+    // Check tasks:manage membership before resolving the event slug, matching createMilestoneAction.
     const access = await requireEventMemberAction(eventId, 'tasks:manage');
     if (!access) return { success: false, error: 'Not authorized for this event' };
     const event = await resolveEventBySlug(slug);
@@ -157,9 +146,7 @@ export async function deleteMilestoneAction(
   milestoneId: string
 ): Promise<ActionResult> {
   try {
-    // Event-scoped authorization (#972 round 5 review, HIGH finding) — see
-    // createMilestoneAction above for the full rationale. Membership is
-    // checked before the slug lookup.
+    // Check tasks:manage membership before resolving the event slug, matching createMilestoneAction.
     const access = await requireEventMemberAction(eventId, 'tasks:manage');
     if (!access) return { success: false, error: 'Not authorized for this event' };
     const event = await resolveEventBySlug(slug);
@@ -206,9 +193,7 @@ export async function rescheduleTaskDatesAction(
   dueAt: string | null
 ): Promise<ActionResult> {
   try {
-    // Event-scoped authorization (#972 round 5 review, HIGH finding) — see
-    // createMilestoneAction above for the full rationale. Membership is
-    // checked before the slug lookup.
+    // Check tasks:manage membership before resolving the event slug, matching createMilestoneAction.
     const access = await requireEventMemberAction(eventId, 'tasks:manage');
     if (!access) return { success: false, error: 'Not authorized for this event' };
     const event = await resolveEventBySlug(slug);

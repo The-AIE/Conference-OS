@@ -7,19 +7,6 @@
 import { useState, useTransition } from 'react';
 import { useRouter } from 'next/navigation';
 import Link from 'next/link';
-import type {
-  EventSponsor,
-  Sponsor,
-  SponsorTier,
-  SponsorBenefit,
-  SponsorBenefitStatus,
-  SponsorAddOn,
-  EventSponsorAddOn,
-  BoothSpace,
-  VirtualBooth,
-  VirtualBoothOffer,
-  VirtualBoothAsset,
-} from '@prisma/client';
 import { boothStatusLabel } from '@/lib/booth-display-labels';
 import {
   CheckSquare,
@@ -35,8 +22,6 @@ import {
   Ticket,
   ShieldCheck,
 } from 'lucide-react';
-import type { EffectiveBenefitSource } from '@/lib/sponsorship-effective-benefits';
-import type { CompPassesPanel } from '@/lib/sponsor-comp-passes';
 import { shapeClaimedBenefits } from '@/lib/sponsor-comp-passes';
 import { publicSponsorPath } from '@/lib/sponsor-public-path';
 import type { SuccessChecklist } from '@/lib/success-checklists';
@@ -58,59 +43,124 @@ import {
 } from './actions';
 import type { DisclosableAttendee } from '@/lib/sponsor-consent';
 
-type EventSponsorFull = EventSponsor & {
+type EventSponsorDashboardView = {
+  id: string;
+  paid?: boolean;
   event: {
-    id: string;
     name: string;
     slug: string;
-    startDate: Date;
-    endDate: Date;
   };
-  sponsor: Sponsor;
-  tier: SponsorTier & { benefitItems: SponsorBenefit[] };
-  benefitStatuses: SponsorBenefitStatus[];
-  addOns: (EventSponsorAddOn & { addOn: SponsorAddOn })[];
-  booths: BoothSpace[];
-  virtualBooth: (VirtualBooth & { offers: VirtualBoothOffer[]; assets: VirtualBoothAsset[] }) | null;
+  sponsor: { companyName: string };
+  tier: {
+    name: string;
+    boothIncluded: boolean;
+    boothSizeOptions: string[];
+    benefitItems: Array<{ id: string }>;
+  };
+  benefitStatuses: Array<{ benefitId: string; completed: boolean }>;
+  addOns: Array<{
+    id: string;
+    addOnId: string;
+    paid?: boolean;
+    addOn: { name: string; description: string | null; price: number };
+  }>;
+  virtualBooth: {
+    headline: string | null;
+    body: string | null;
+    videoUrl: string | null;
+    isPublished: boolean;
+    offers: Array<{
+      id: string;
+      title: string;
+      description: string | null;
+      url: string;
+      ctaLabel: string;
+    }>;
+    assets: Array<{
+      id: string;
+      kind: string;
+      title: string | null;
+      url: string;
+    }>;
+  } | null;
 };
 
-type AddOnWithPurchases = SponsorAddOn & { purchases: EventSponsorAddOn[] };
+type AddOnView = {
+  id: string;
+  name: string;
+  description: string | null;
+  price: number;
+  inventory: number;
+  purchaseCount: number;
+};
 
-type PickableBooth = BoothSpace & { isFree: boolean };
+type DashboardBooth = {
+  id: string;
+  boothNumber: string;
+  sizeLabel: string;
+  status: string;
+  heldUntil: Date | null;
+};
+
+type PickableBooth = DashboardBooth & {
+  price: number | null;
+  isFree: boolean;
+};
+
+type DashboardBenefit = {
+  id: string;
+  name: string;
+  description: string;
+  quantity: number | null;
+};
+
+type DashboardPassesPanel = {
+  total: number;
+  claimed: number;
+  allocated: number;
+  revoked: number;
+  summaryLabel: string;
+  rows: Array<{
+    id: string;
+    status: string;
+    claimedByEmail: string | null;
+    claimedAttendeeName: string | null;
+    ticketTypeName: string | null;
+    isClaimed: boolean;
+  }>;
+};
 
 type CompUsageView = {
   allotment: number;
   claimed: number;
   open: number;
   remaining: number;
-  used: number;
   summaryLabel: string;
   tierTicketsIncluded: number;
-  overrideAllotment: number | null;
+  overrideAllotment?: number | null;
 };
 
 type TicketTypeOption = {
   id: string;
   name: string;
   isComped: boolean;
-  price: number;
 };
 
 interface Props {
-  eventSponsor: EventSponsorFull;
-  /** #73 prebuilt sponsor success checklist from page-level state. */
+  eventSponsor: EventSponsorDashboardView;
+  /** Receive the sponsor success checklist assembled from page-level state. */
   successChecklist?: SuccessChecklist | null;
-  myBooth: BoothSpace | null;
+  myBooth: DashboardBooth | null;
   pickableBooths: PickableBooth[];
-  addOns: AddOnWithPurchases[];
-  /** Tier ∪ add-on-granted entitlements (#285). */
-  effectiveBenefits: EffectiveBenefitSource[];
+  addOns: AddOnView[];
+  /** Combine tier entitlements with benefits granted by add-ons. */
+  effectiveBenefits: DashboardBenefit[];
   /**
    * Private passes inventory — loaded server-side for the owning sponsor only.
    * Never render this on the public booth page.
    */
-  passesPanel: CompPassesPanel;
-  /** Allotment + claimed/remaining (#139). */
+  passesPanel: DashboardPassesPanel;
+  /** Track the comp allotment alongside claimed and remaining counts. */
   compUsage: CompUsageView;
   ticketTypes: TicketTypeOption[];
 }
@@ -212,11 +262,11 @@ export default function SponsorDashboard({
       <div className="mt-2 flex flex-wrap items-center gap-3">
         <h1 className="text-3xl font-bold tracking-tight text-gray-900">{es.event.name}</h1>
         <span className="rounded-full bg-blue-100 px-3 py-1 text-sm font-medium text-blue-800">{es.tier.name} sponsor</span>
-        {es.paid ? (
+        {es.paid === true ? (
           <span className="rounded-full bg-emerald-100 px-3 py-1 text-sm font-medium text-emerald-800">Paid</span>
-        ) : (
+        ) : es.paid === false ? (
           <span className="rounded-full bg-orange-100 px-3 py-1 text-sm font-medium text-orange-800">Payment pending</span>
-        )}
+        ) : null}
       </div>
       <p className="mt-1 text-sm text-gray-600">
         {es.sponsor.companyName} · benefits used: {done}/{effectiveBenefits.length}
@@ -387,7 +437,12 @@ export default function SponsorDashboard({
                   {p.addOn.description && <p className="text-sm text-gray-600">{p.addOn.description}</p>}
                 </div>
                 <span className="text-sm font-medium text-gray-700">
-                  {dollars(p.addOn.price)} {p.paid ? '· paid' : '· invoiced'}
+                  {dollars(p.addOn.price)}
+                  {p.paid !== undefined
+                    ? p.paid
+                      ? ' · paid'
+                      : ' · invoiced'
+                    : ''}
                 </span>
               </li>
             ))}
@@ -395,7 +450,7 @@ export default function SponsorDashboard({
         )}
         {(() => {
           const available = addOns.filter(
-            (a) => !es.addOns.some((p) => p.addOnId === a.id) && a.purchases.length < a.inventory
+            (a) => !es.addOns.some((p) => p.addOnId === a.id) && a.purchaseCount < a.inventory
           );
           if (available.length === 0) return es.addOns.length === 0 ? (
             <p className="mt-3 text-sm text-gray-500">All add-on sponsorships are currently taken.</p>
@@ -823,7 +878,7 @@ function VirtualBoothEditor({
   isPending,
   inputClass,
 }: {
-  es: EventSponsorFull;
+  es: EventSponsorDashboardView;
   run: (fn: () => Promise<{ success: boolean; error?: string }>) => void;
   isPending: boolean;
   inputClass: string;

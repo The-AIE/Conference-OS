@@ -5,12 +5,10 @@
 import "server-only";
 
 /**
- * Server-only seal/open for SiteIntegrationSettings.webinarApiKey (#658).
- * Same AES-256-GCM wire format and dual-read/dual-write as OAuth tokens
- * and EventSponsor.contractUrl (`field-encryption` / #95).
- *
- * Never log an opened value. Never seal empty string (sealField already
- * passes null/'' through unsealed).
+ * Seal and open SiteIntegrationSettings.webinarApiKey only on the server, using the same
+ * AES-256-GCM wire format and dual-read/dual-write behavior as field-encryption. Never log an
+ * opened value. Never seal an empty string; sealField passes null and empty values through
+ * unsealed.
  */
 
 import {

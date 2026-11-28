@@ -6,16 +6,10 @@
 import 'server-only';
 
 /**
- * Per-queue auto-ack on first inbound (#879).
- *
- * Loop-guard policy is documented in `rules.ts` (RFC 3834). This module only
- * performs the side effects after pure eligibility returns ok.
- *
- * Idempotency: SupportCaseMessage.messageId = `support-auto-ack/{caseId}`
- * (UNIQUE). Concurrent sends collide on P2002 and treat as already-sent.
- *
- * Does NOT stamp firstResponseAt — that field is reserved for a human
- * organizer's first OUTBOUND reply (SLA clock).
+ * Send a queue auto-ack only after the pure RFC 3834 eligibility and loop guards pass, using the
+ * unique support-auto-ack/{caseId} message ID so concurrent P2002 collisions count as already sent.
+ * Do not stamp firstResponseAt because that SLA timestamp is reserved for the first human organizer
+ * reply.
  */
 
 import { prisma } from '@/lib/db';

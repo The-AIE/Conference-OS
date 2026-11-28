@@ -4,10 +4,8 @@
  */
 
 /**
- * Prisma-backed morning brief assembly (#68 / B27).
- *
- * Loads existing domain rows and feeds pure builders in morning-brief.ts.
- * No schema changes.
+ * Load existing domain records with Prisma and pass them to the pure morning-brief builders. This
+ * assembly adds no schema.
  */
 
 import { prisma } from '@/lib/db';

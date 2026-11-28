@@ -3,10 +3,7 @@
  * SPDX-License-Identifier: AGPL-3.0-or-later
  */
 
-/**
- * Pure ops-report aggregation for issue #459 (no-shows, check-in flow,
- * special-needs roster). No Prisma / server imports — unit-testable.
- */
+/** Aggregate no-shows, check-in flow, and special-needs operations reports without Prisma. */
 
 import type { ReportRow } from "./types";
 

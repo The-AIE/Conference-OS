@@ -4,8 +4,7 @@
  */
 
 /**
- * Pure visibility predicates for public search (#12).
- * Keep these free of Prisma so unit tests can assert draft/private exclusion
+ * Keep public-search visibility predicates pure so draft and private exclusions can be tested
  * without a database.
  */
 
@@ -22,9 +21,7 @@ export function isPublicEventStatus(
   );
 }
 
-/**
- * #116: PRIVATE events are unlisted. Null/PUBLIC = listed (today's default).
- */
+/** Treat private events as unlisted; missing or public visibility remains listed for compatibility. */
 export function isPrivateEventVisibility(
   visibility: string | null | undefined
 ): boolean {

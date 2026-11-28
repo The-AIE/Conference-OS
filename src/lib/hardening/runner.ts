@@ -4,10 +4,8 @@
  */
 
 /**
- * Hardening pass runner (issue #667).
- *
- * Evaluates the declarative registry, optionally applies self-owned fixes,
- * and produces a graded report. Never logs secret values.
+ * Evaluate registered hardening checks and optional self-owned fixes into a graded report. Never
+ * log secret values.
  */
 
 import { HARDENING_CHECKS } from "./checks";

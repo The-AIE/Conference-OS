@@ -120,11 +120,9 @@ async function enqueueBroadcastSend(broadcastId: string, eventId: string) {
 }
 
 /**
- * Resolved broadcast recipient (#178).
- * Attendees keep registrationId; sponsors/volunteers denormalize name/email/phone
- * with registrationId null. smsConsent is only true when the source model has an
- * explicit opt-in (registrations); Sponsor / VolunteerSignup have no consent flag
- * so they are email-only — never silent SMS.
+ * Retain registrationId for attendees and denormalized contact details with a null registrationId
+ * for sponsors and volunteers. Only explicit source consent enables SMS; sponsors and volunteers
+ * lack that flag and remain email-only.
  */
 interface ResolvedRecipient {
   /** Stable key for this resolution (registration id or source-prefixed id). */
@@ -298,9 +296,8 @@ async function resolveVolunteerRecipients(
 }
 
 /**
- * Source-aware recipient resolution (#178).
- * Unions attendees (existing path) with event-scoped sponsors / volunteers,
- * then dedups by normalized email (prefer attendee when emails collide).
+ * Combine event-scoped attendee, sponsor, and volunteer recipients, deduplicating normalized emails
+ * with attendees taking precedence.
  */
 async function resolveRecipients(
   eventId: string,
@@ -490,8 +487,8 @@ export async function sendBroadcast(
     };
   }
 
-  // #50: respect CommPreference opt-outs for non-transactional broadcasts.
-  // Organizer group sends map to event_updates (not transactional/service).
+  // Honor CommPreference opt-outs because organizer broadcasts use the nontransactional event_updates
+  // category.
   const prefDb = prisma as unknown as CommPreferenceDb;
   const recipientEmails = recipients.map((r) => r.email);
   const [emailOptedOut, smsOptedOut] = await Promise.all([

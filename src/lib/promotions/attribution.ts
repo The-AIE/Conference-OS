@@ -4,13 +4,9 @@
  */
 
 /**
- * Paid-promo attribution helpers (#441).
- *
- * Joins UTM-tagged registrations (from #141 first/last-touch capture and the
- * #436 promotions UTM contract) with channel spend snapshots so organizers
- * can see cost-per-registration per channel/campaign.
- *
- * Pure functions only — DB access lives in attribution-server.ts.
+ * Combine UTM-attributed registrations with channel spend snapshots to calculate channel and
+ * campaign cost per registration. Keep these helpers pure; database access belongs in
+ * attribution-server.ts.
  */
 
 import {

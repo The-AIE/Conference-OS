@@ -4,10 +4,8 @@
  */
 
 /**
- * Event-scoped BoothSpace availability (#992).
- *
- * RETIRED booths stay in the database so the number is reserved, but they
- * are not sellable inventory: exclude them from assignment counts/lists.
+ * Keep RETIRED booth rows to reserve their numbers, but exclude them from sellable inventory and
+ * assignment counts.
  */
 
 export function effectiveBoothStatus(

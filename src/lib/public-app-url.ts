@@ -6,16 +6,8 @@
 import { configuredPublicOrigin } from "@/lib/speaker-share";
 
 /**
- * Canonical production host when no env origin is configured.
- *
- * This is a last-resort fallback: `NEXT_PUBLIC_APP_URL` and the Vercel-provided
- * hosts are both preferred below. It matters anyway, because whatever lands
- * here ends up in robots.txt, the sitemap, canonical tags and OG URLs on any
- * deploy where the env var is missing — so it must never be a host we don't
- * intend crawlers to index (#99).
- *
- * The app is served at `demo.conferenceos.io`. The apex `conferenceos.io` is a
- * separate marketing deployment and deliberately NOT this value.
+ * Use demo.conferenceos.io only as the final public-origin fallback. The apex conferenceos.io hosts
+ * a separate marketing deployment.
  */
 export const DEFAULT_PUBLIC_APP_ORIGIN = "https://demo.conferenceos.io";
 

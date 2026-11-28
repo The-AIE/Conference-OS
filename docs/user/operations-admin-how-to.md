@@ -184,9 +184,118 @@ supported privacy requests.
 5. Record completion evidence without putting exported personal data into an
    issue, chat, screenshot, or public log.
 
+Subject email intake accepts at most 254 UTF-8 bytes in total, including stored
+addresses with more than 64 bytes before `@`. Receipt discovery recognizes email
+addresses next to Unicode prose.
+For a mailbox containing no ASCII letters or digits, receipt lookup scans only
+privacy process receipts; this can take longer than the indexed token lookup.
+This fallback applies only to receipt lookup. Ordinary email selectors still run.
+
+When supplying a phone for subject discovery, use a verified number with at
+least seven digits after normalization. Punctuation does not count toward the
+minimum; an invalid supplied phone rejects discovery instead of being silently
+ignored. Punctuation and `00` variants normalize to the same digits. International
+`+44…` and `0044…` forms match. Repeated `00` prefixes also normalize across
+separators: `00 00 44 20 7946 0958` is fully redacted for subject `442079460958`. A 10-digit subject matches the same number prefixed with `1`.
+Only an 11-digit subject explicitly supplied with `+1` or `%2B1` also
+matches its 10-digit national form when that form stays unchanged by normalization.
+For example, `+10055512345` does not expand to `0055512345` or `55512345`.
+A bare 11-digit subject starting with
+`1` is never reduced: `13812345678` does not match `3812345678`. This
+directional rule also applies to indexed whole-column lookup. Leading `%2B`/`%2b` is decoded as plus. Other country
+codes and trunk prefixes are not inferred. A shared or recycled number can identify more than one person, so review the matched records before proceeding.
+
+Phone redaction and discovery compare spans of whole digit groups, joined by
+hyphens, periods, parentheses, or horizontal whitespace (including repeated
+spaces, tabs, nonbreaking spaces, narrow nonbreaking spaces, and other Unicode
+space separators). Leading `+`, URL-encoded `%2B`/`%2b`, and international `00`
+prefixes use the same canonical digits. Adjacent numbers separated by whitespace
+or parentheses remain independent candidates; commas, newlines, and sentence
+punctuation also bound numbers. A digit group never splits, and a direct hyphen
+or period continuation cannot be cut off: `0958.123` remains one number.
+Letter-digit labels such as `v1.` before a phone do not extend that phone.
+
+Only an explicit `+` or `%2B`/`%2b` marks a country-code start in free text
+or JSON. It blocks later starts while the digits from that prefix through the
+candidate's end total at most 15 (one plausible E.164 number). Beyond 15 digits,
+starts after whitespace or parentheses are allowed again: in
+`+1 555 987 6543 555-123-4567`, the second number can match `5551234567`.
+Leading `00` is still canonicalized within a tested span, but does not block
+later starts. This deliberately favors erasure recall: for subject `5551234567`,
+`0044 555 123 4567` becomes `0044 [redacted]`, while `+44 555 123 4567`
+stays unchanged. NANP leading `1` is the exception: subject `5551234567`
+matches all of `+1 555 123 4567`, `+15551234567`, `1-555-123-4567`,
+`1 555 123 4567`, `1 (555) 123-4567`, and `%2B15551234567`, replacing the
+entire number with `[redacted]`. Conversely, subject `+15551234567` or `%2B15551234567` matches
+`555-123-4567`; bare subject `15551234567` does not. This equivalence applies to redaction and discovery, including
+JSON values and keys. It never strips any other country code or splits a longer
+digit group. A literal `(0)` group directly after an explicit country-code
+group is skipped for matching, so `+44 (0) 20 7946 0958` matches subject
+`442079460958`. This trunk-prefix exception applies to free text and JSON;
+whole-column phone lookup compares canonical digits with the same NANP leading-1
+equivalence.
+
+The staged coverage catalog distinguishes a shared record from the subject's
+own columns. For a session linked to the subject's verified Clerk account,
+only the primary speaker's name, title, company, bio, photo, X handle and
+LinkedIn URL are in the export policy; erasure also clears that account link.
+Session titles, descriptions, organizer-authored blurbs and other speakers
+remain outside that policy. For support cases matched by requester email,
+the policy includes the requester's satisfaction score and comment, clears
+the comment, and replaces the rating token without exporting it.
+
+Connections and message blocks remain shared records. The export policy
+includes only outgoing connection source/date and the subject's own block
+creation dates. It excludes peer identifiers and incoming connections or
+blocks. Erasure preserves those edges so it does not change shared contact
+access or restore unwanted messages. Staff creator, reviewer, approver and
+updater identifiers remain operator audit evidence, separate from subject
+profile data. These are catalog policies in layer 2; their erasure and export
+execution is delivered in layers 3 and 4.
+
 Identity verification, legal deadlines, exceptions, and destructive production
 operations remain owner/operator responsibilities. A UI action is not legal
 advice.
+
+### Recover a missing or invalid DSAR index
+
+The migration runner checks DSAR index presence and `pg_index.indisvalid` through
+`scripts/dsar-index-validity.mjs`. A failed or interrupted concurrent build can
+leave an invalid index behind. `CREATE INDEX CONCURRENTLY IF NOT EXISTS` does
+not repair it: PostgreSQL skips the existing name, even when the index is invalid.
+If a recovery stopped after `DROP INDEX CONCURRENTLY` succeeded but before
+`CREATE INDEX CONCURRENTLY` started, the checker reports **missing**, not invalid.
+Both states need repair, even if Prisma already recorded the migration as applied.
+
+Confirm the reported index's schema and name, then use a direct database
+connection and its exact committed definition. Run each statement separately,
+outside a transaction. For example, `20261127132345_dsar_coverage_indexes_1`:
+
+```sql
+DROP INDEX CONCURRENTLY IF EXISTS "public"."AttendeeConsent_clerkUserId_idx";
+CREATE INDEX CONCURRENTLY IF NOT EXISTS "AttendeeConsent_clerkUserId_idx"
+  ON "public"."AttendeeConsent"("clerkUserId");
+```
+
+| Index state | Recovery action |
+| --- | --- |
+| Present but invalid | Fix the cause of the failed build, drop the invalid index concurrently, then execute the exact committed `CREATE INDEX CONCURRENTLY` statement. |
+| Missing, including interruption after the drop | Resume at the exact committed `CREATE INDEX CONCURRENTLY` statement. There is no invalid index left to drop. |
+| Present and valid | No index repair is needed; check Prisma's migration state below. |
+
+Use the corresponding migration's exact index name and definition for sibling
+coverage, email, phone, and receipt indexes. Reconcile Prisma separately:
+
+| Prisma migration state | Recovery action |
+| --- | --- |
+| Failed | Repair the cause and index as above, then mark only that failed migration rolled back with `npx prisma migrate resolve --rolled-back <migration-directory>` and run `npx prisma migrate deploy`. The committed `IF NOT EXISTS` statement can safely skip the repaired, valid index. |
+| Successfully recorded as applied | Execute the missing index's exact committed creation statement manually (or drop and recreate an invalid index). `migrate deploy` will not replay an applied migration. Do not mark it rolled back or edit its migration record. |
+| Not yet recorded | Run `npx prisma migrate deploy` to apply it. The runner checks index presence after migrations have been applied; a missing index fails the run at that point, rather than blocking migration deployment. Restore the missing index using its exact committed creation statement, then retry the runner. |
+
+Retry the normal migration runner so its DSAR presence and validity check passes
+for every expected index. An empty Prisma schema diff alone does not prove
+expression indexes are present or valid.
+
 
 ## Configure site identity and organization settings
 

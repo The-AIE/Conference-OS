@@ -161,13 +161,10 @@ function serializationCandidate(error: object): {
 }
 
 /**
- * Serializable inventory transactions must retry a conflict. Prisma 7's pg
- * adapter reports Postgres 40001 and 40P01 as DriverAdapterError
- * "TransactionWriteConflict" and, when wrapped, as P2034 ("write conflict
- * or a deadlock"). A conflict that is not retried leaves the loser with a
- * driver error instead of the cap check on the next attempt (#410).
- * Deadlocks share that adapter kind, so they retry too, bounded by
- * MAX_SERIALIZATION_ATTEMPTS. Other errors do not match.
+ * Retry serializable inventory conflicts and deadlocks so the losing transaction rechecks capacity
+ * instead of surfacing a driver error. Recognize PostgreSQL 40001/40P01 through Prisma 7
+ * DriverAdapterError TransactionWriteConflict or wrapped P2034, bound retries by
+ * MAX_SERIALIZATION_ATTEMPTS, and exclude unrelated errors.
  */
 export function isInventorySerializationFailure(error: unknown): boolean {
   const seen = new Set<unknown>();
@@ -263,9 +260,8 @@ export async function createRegistrationInInventoryTransaction(
   const eventId = input.data.eventId;
   const ticketTypeId = input.data.ticketTypeId;
 
-  // #410: cap the discount before any inventory write in this transaction.
-  // Dynamic import avoids a cycle: discount-usage imports the occupancy
-  // predicate from this module. A failed import rejects the transaction.
+  // Enforce discount capacity before inventory writes. Import discount-usage dynamically to avoid its
+  // occupancy-predicate cycle with this module, letting import failures reject the transaction.
   const discountCodeId = input.data.discountCodeId;
   if (typeof discountCodeId === 'string' && discountCodeId.trim()) {
     const { assertDiscountUsable } = await import('@/lib/discount-usage');
@@ -340,8 +336,8 @@ export async function createRegistrationInInventoryTransaction(
     );
   }
 
-  // #198: sequential ladders — reject locked tiers inside the serializable txn
-  // so concurrent last-seat rollover and direct posts cannot bypass display.
+  // Reject locked ladder tiers inside the serializable transaction so concurrent last-seat rollover
+  // and direct requests cannot bypass availability rules.
   if (ticketType.tierGroup) {
     const ladderMembers = await tx.ticketType.findMany({
       where: { eventId, tierGroup: ticketType.tierGroup },

@@ -213,7 +213,7 @@ describe('data-subject-rights public exports', () => {
 
 const SPLIT_DIR = path.resolve('src/lib/data-subject-rights');
 const SPLIT_MODULES = [
-  'alias.ts', 'email-lookup.ts', 'erase.ts', 'export.ts', 'index.ts',
+  'alias.ts', 'coverage-models.ts', 'coverage.ts', 'email-lookup.ts', 'erase.ts', 'export.ts', 'index.ts', 'inventory.ts',
   'phone-lookup.ts', 'redact.ts', 'requests.ts', 'subject.ts', 'volunteers.ts',
 ] as const;
 const MODULE_LINE_CAP = 500;
@@ -221,6 +221,9 @@ const MODULE_LINE_CAP = 500;
 /** Sibling a file may name. index is the barrel; erase and export stay apart. */
 const ALLOWED_SIBLINGS: Record<(typeof SPLIT_MODULES)[number], ReadonlySet<string>> = {
   'alias.ts': new Set(['email-lookup.ts']),
+  'coverage-models.ts': new Set(['inventory.ts']),
+  'coverage.ts': new Set(['alias.ts', 'coverage-models.ts', 'inventory.ts', 'email-lookup.ts', 'redact.ts', 'phone-lookup.ts']),
+  'inventory.ts': new Set(),
   'email-lookup.ts': new Set(),
   'phone-lookup.ts': new Set(),
   'redact.ts': new Set(['alias.ts', 'phone-lookup.ts']),

@@ -142,7 +142,7 @@ export default async function AboutPage() {
         )}
 
         <div className="mt-10 flex flex-wrap gap-4">
-          {/* `/` is the events directory now (#657); /events 308s here. */}
+          {/* Link directly to the events directory at `/`; /events redirects there with status 308. */}
           <Link
             href="/"
             className="inline-flex min-h-11 items-center rounded-full bg-[#66AAFF] px-6 py-3 font-semibold text-[#07101f] transition hover:bg-[#8bc0ff] focus-visible:outline focus-visible:outline-2 focus-visible:outline-offset-4 focus-visible:outline-[#66AAFF]"

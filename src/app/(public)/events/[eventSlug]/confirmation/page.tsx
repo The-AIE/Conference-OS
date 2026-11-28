@@ -109,8 +109,8 @@ export default async function ConfirmationPage({
     where: { slug: eventSlug },
     select: { name: true, supportEmail: true, slug: true },
   });
-  // Unknown event → real 404. Unknown order for a known event → friendly
-  // empty state (#383) so checkout return links never look like a broken site.
+  // Return a real 404 for an unknown event. For a known event with an unknown order, show a recovery
+  // state so checkout returns do not look like a broken route.
   if (!eventMeta) {
     notFound();
   }
@@ -215,16 +215,12 @@ export default async function ConfirmationPage({
   }
 
   const ticketPrice = registration.ticketType.price;
-  // Receipt total through the shared rounding authority so it equals the amount
-  // actually charged at checkout (#1329). The former percentage math here did
-  // not floor, so the receipt could show a sub-cent total that disagreed with
-  // the charge. The savings line is derived from the true charge so
-  // subtotal − discount = total exactly.
+  // Use the shared discount helper to round the recalculated receipt total to cents. Derive savings
+  // from that total so subtotal minus discount equals the displayed total.
   const finalPrice = applyDiscountCents(ticketPrice, registration.discountCode);
   const discountAmount = ticketPrice - finalPrice;
-  // Format the event date in the EVENT's timezone, matching the deadline
-  // below. Mixing server-local and event-local dates made the gap between
-  // them read as eight days instead of seven (#1129).
+  // Format the event date and refund deadline in the same event timezone so their displayed interval
+  // stays consistent.
   const eventStartDate =
     formatEventDateInTimeZone(
       registration.event.startDate,
@@ -395,7 +391,7 @@ export default async function ConfirmationPage({
           </div>
         </div>
 
-        {/* Action Buttons — post-registration home (#53) is the primary CTA */}
+        {/* Make the attendee's event home the primary post-registration action. */}
         <div className="flex flex-col sm:flex-row gap-4 justify-center">
           <Link
             href={`/events/${eventSlug}/me`}
@@ -444,7 +440,7 @@ export default async function ConfirmationPage({
           />
         )}
 
-        {/* Help Text + refund policy (#20 chargeback defense) */}
+        {/* Show ticket delivery guidance and the refund policy to clarify the purchase terms. */}
         <div className="mt-12 text-center">
           <p className="text-gray-600">
             A confirmation email has been sent to{' '}

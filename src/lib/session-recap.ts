@@ -4,15 +4,10 @@
  */
 
 /**
- * AI session recap + newsletter summary helpers (#166).
- *
- * Extends #165 recording intake: generation reads session metadata,
- * description, approved reviews, and recording URL presence. Transcript
- * storage (#165 full intake) is out of scope here — when a future
- * transcript field lands, callers can pass it via `transcriptExcerpt`.
- *
- * Never auto-publishes. Callers must keep recapPublished false on write
- * unless the organizer explicitly toggles publish.
+ * Build recap and newsletter content from session metadata, description, approved reviews,
+ * recording presence, and an optional caller-supplied transcript excerpt; transcript persistence
+ * remains outside this module. Never auto-publish, and keep recapPublished false unless the
+ * organizer explicitly enables it.
  */
 
 import {
@@ -39,7 +34,7 @@ export type SessionRecapSource = {
   speakerCompany?: string | null;
   sessionType?: string | null;
   recordingUrl?: string | null;
-  /** Optional transcript excerpt when intake (#165) has stored one. */
+  /** Accept an optional transcript excerpt when recording intake has stored one. */
   transcriptExcerpt?: string | null;
   reviews?: Array<{
     rating: number;

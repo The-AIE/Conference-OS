@@ -16,8 +16,8 @@ import {
 } from "@/lib/identity/verified-emails";
 import { captureException } from "@/lib/sentry/capture";
 
-// Production hard-assert: refuse Clerk development keys (issue #120).
-// No-op for local/preview/staging. See docs/runbooks/issue-120-clerk-production-keys.md.
+// Reject Clerk development keys in production while allowing local, preview, and staging use. See
+// docs/runbooks/issue-120-clerk-production-keys.md.
 assertClerkProductionKeys();
 
 type ClerkEmailLike = {
@@ -57,8 +57,8 @@ export function mapClerkUserToActor(user: ClerkUserLike): IdentityActor {
     primaryEmail?.verification?.status === "verified"
       ? primaryEmail.emailAddress
       : undefined;
-  // #2001: every address Clerk has verified, primary first. Unverified
-  // addresses are dropped here so no caller can link records through them.
+  // Collect all verified Clerk addresses with the primary address first. Drop unverified addresses so
+  // downstream record linking cannot treat them as ownership proof.
   const verifiedEmails = normalizeVerifiedEmails([
     verifiedPrimaryEmail,
     ...(user.emailAddresses ?? [])
@@ -102,8 +102,8 @@ class ClerkIdentityUnknownError extends Error {
 }
 
 /**
- * Observable, non-secret report of an identity-resolution failure (#1964).
- * `captureException` never throws; extras are stage labels only.
+ * Report identity failures with stage labels and no secret extras. captureException must not throw
+ * into identity resolution.
  */
 function reportClerkIdentityFailure(error: unknown, stage: string): void {
   void captureException(error, {
@@ -126,9 +126,8 @@ async function withTimeout<T>(promise: Promise<T>, ms: number): Promise<T> {
 }
 
 /**
- * Resolve Clerk identity with the dedup-safe retry introduced by #920.
- * Attempt two uses the list-by-id endpoint because repeating currentUser()
- * can replay Next.js request memoization's cached rejection for attempt one.
+ * Retry identity through list-by-id on the second attempt. Repeating currentUser() could replay
+ * Next.js request memoization's cached rejection.
  */
 async function resolveClerkIdentity(): Promise<IdentityResolution> {
   if (!isClerkIdentityConfigured()) return { status: "unconfigured" };
@@ -175,16 +174,14 @@ async function resolveClerkIdentity(): Promise<IdentityResolution> {
   }
 }
 
-/** Clerk list page size for the verified-email account lookup (#2001 PR 2). */
+/** Bound each page of the verified-email account lookup. */
 export const VERIFIED_EMAIL_LOOKUP_PAGE_SIZE = 100;
 /** Pages read before the lookup stops and fails closed instead of guessing. */
 export const VERIFIED_EMAIL_LOOKUP_MAX_PAGES = 5;
 
 /**
- * Ids of the users on whom `email` is VERIFIED (#2001 PR 2). A user qualifies
- * only when the normalized address is one of the verified emails the actor
- * mapping keeps (mapClerkUserToActor): an unverified copy of the address, or a
- * different verified address, never counts. Unique ids, in input order.
+ * Return unique user IDs in input order only when the exact normalized address appears among
+ * verified actor emails. Unverified copies or a different verified address do not prove ownership.
  */
 export function selectUserIdsWithVerifiedEmail(
   users: readonly ClerkUserLike[],
@@ -201,12 +198,9 @@ export function selectUserIdsWithVerifiedEmail(
 }
 
 /**
- * Ask Clerk which accounts have verified this exact address (#2001 PR 2).
- * Clerk's `emailAddress` filter only narrows the list;
- * selectUserIdsWithVerifiedEmail decides. Every page is read; when even the
- * last allowed page is full the list may be incomplete, so this throws rather
- * than choose from part of it. Clerk errors and an unconfigured Clerk throw
- * too, so callers fail closed.
+ * Use Clerk's email filter only to narrow candidates, then verify exact ownership locally across
+ * every page. Fail closed on provider errors, missing configuration, or a full last permitted page
+ * that could hide more matches.
  */
 export async function findUserIdsWithVerifiedEmail(
   email: string

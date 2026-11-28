@@ -4,12 +4,9 @@
  */
 
 /*
- * Site-wide legal documents (#1108).
- *
- * OrganizationLegalDocument rows override the in-repo template pages at
- * /terms, /privacy, /cookies, /code-of-conduct, /accessibility, and /refunds.
- * Pure helpers live here so unit tests cover the fallback-vs-override branch
- * and docType uniqueness/lookup without a database.
+ * Resolve organization legal overrides for /terms, /privacy, /cookies, /code-of-conduct,
+ * /accessibility, and /refunds. Keep fallback and document-type logic pure so it can be tested
+ * without a database.
  */
 
 import type { OrganizationLegalDocument } from '@prisma/client';
@@ -85,15 +82,11 @@ export function isPublishedLegalDocument(
 }
 
 /**
- * Document types that must be published and placeholder-free before an
- * organizer takes real registrations or payments (#1131).
- *
- * Required (gates taking money / collecting registrant PII):
- * - TERMS — clickwrap contract on every paid/free registration path
- * - PRIVACY — PII collection disclosure at signup
- * - REFUNDS — cancellation/refund disclosure when taking payment
- *
- * Recommended, not required: CODE_OF_CONDUCT, COOKIE, ACCESSIBILITY.
+ * Require published, placeholder-free terms, privacy, and refund documents before collecting real
+ * registrations or payments. Code of conduct, cookie, and accessibility documents remain
+ * recommended rather than required. TERMS supplies the clickwrap contract for paid and free
+ * registrations; PRIVACY discloses PII collection at signup; REFUNDS discloses cancellation and
+ * refund policy when taking payment.
  */
 export const REQUIRED_GO_LIVE_LEGAL_DOC_TYPES = [
   'TERMS',
@@ -126,25 +119,11 @@ export type LegalDocumentReadiness = {
 };
 
 /**
- * Unreplaced legal tokens: `[ORGANISATION NAME]`, `[JURISDICTION]`, etc.
- *
- * Two passes, unioned in first-appearance order:
- * 1. Known starter-template tokens, matched even when used as a markdown
- *    link label (`[ORGANISATION NAME](/about)`), reference (`[JURISDICTION][law]`),
- *    or definition (`[TBD]: …`).
- * 2. Generic ALL-CAPS bracket tokens, excluding markdown inline-link labels
- *    (`[GDPR](/gdpr)`, `[FAQ](/faq)`), reference links (`[GDPR][ref]`), and
- *    CommonMark link definitions at line start with up to three leading
- *    spaces *and a destination* (`[GDPR]: https://...`). A bare `[TOKEN]:`
- *    with only whitespace after it on that line is not a definition and is
- *    still a placeholder (#1419). Mid-sentence `[TOKEN]:` is still a
- *    placeholder — CommonMark does not recognise a definition there (#1410).
- *
- * Stricter than CommonMark, deliberately: a 4-space-indented definition
- * (indented code), a definition inside a fenced code block, and a
- * destination that starts on the next line are all reported. Flagging a
- * placeholder that turns out to be code costs an operator one glance;
- * missing a real one ships it.
+ * Find known starter tokens even in Markdown links such as [ORGANISATION NAME](/about), then
+ * generic uppercase bracket tokens except valid inline links such as [GDPR](/gdpr) and [FAQ](/faq),
+ * references, and line-start definitions with same-line destinations. Report bare or mid-sentence
+ * token colons, indented or fenced definitions, and next-line destinations conservatively:
+ * overlooking a real legal placeholder is worse than asking an operator to inspect a code example.
  */
 const LEGAL_BRACKET_PLACEHOLDER_RE =
   /\[([A-Z][A-Z0-9]+(?:[ _-][A-Z0-9]+)*)\](?!\(|\[|(?<=(?:^|\n) {0,3}\[[A-Z][A-Z0-9]+(?:[ _-][A-Z0-9]+)*\]):(?=[ \t]*\S))/g;

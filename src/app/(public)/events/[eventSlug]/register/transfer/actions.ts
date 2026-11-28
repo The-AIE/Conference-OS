@@ -87,9 +87,7 @@ export async function requestTicketTransferLink(
   );
   if (!rl.ok) return { error: rl.error };
 
-  // #963: additive bot classification, checked before any DB read/write —
-  // this action's sibling transferTicket (the claim side) already has
-  // this; the requester side was missing it.
+  // Classify bots before transfer-link requests read or write database records.
   const bot = await assertNotBot();
   if (!bot.ok) return { error: bot.error };
 
@@ -97,10 +95,8 @@ export async function requestTicketTransferLink(
     return { data: { message: GENERIC_LINK_MESSAGE } };
   }
 
-  // Demo Mode: reject all mutations against demo-enabled events.
-  // #1666: return the normal action-result shape rather than letting the
-  // error propagate — a Server Action masks an uncaught throw to a generic
-  // 500 with no useful message for the caller.
+  // Reject demo-event mutations and return their reason through the normal action-result shape.
+  // Uncaught Server Action errors would be masked as generic server failures.
   try {
     await assertNotDemoEventBySlug(input.eventSlug);
   } catch (error) {
@@ -128,9 +124,8 @@ export async function requestTicketTransferLink(
     });
     if (!registration) return { data: { message: GENERIC_LINK_MESSAGE } };
 
-    // Eligibility runs off the same computed one-week deadline the attendee was
-    // shown, not an organizer-editable stored cutoff. Two sources of truth let
-    // the advertised and enforced dates disagree in both directions (#1129).
+    // Enforce the same computed one-week deadline shown to attendees. An independently editable cutoff
+    // could disagree with the advertised transfer policy.
     const transferDeadline = refundTransferDeadlineInstant(
       registration.event.startDate,
       registration.event.timezone
@@ -354,7 +349,7 @@ export async function transferTicket(
   );
   if (!rl.ok) return { error: rl.error };
 
-  // #951: additive bot classification, checked before any DB write.
+  // Classify bots before transfer writes.
   const bot = await assertNotBot();
   if (!bot.ok) return { error: bot.error };
 
@@ -362,10 +357,8 @@ export async function transferTicket(
     return { error: 'This transfer link is invalid or has expired' };
   }
 
-  // Demo Mode: reject all mutations against demo-enabled events.
-  // #1666: return the normal action-result shape rather than letting the
-  // error propagate — a Server Action masks an uncaught throw to a generic
-  // 500 with no useful message for the caller.
+  // Reject demo-event mutations and return their reason through the normal action-result shape.
+  // Uncaught Server Action errors would be masked as generic server failures.
   try {
     await assertNotDemoEventBySlug(input.eventSlug);
   } catch (error) {

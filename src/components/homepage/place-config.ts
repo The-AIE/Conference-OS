@@ -26,7 +26,7 @@ export interface PlaceOrganization {
   name: string;
   sourceLabel: string;
   sourceHref: string;
-  /** A town on the Triangle map (#1983); present only when it names a known town. */
+  /** Include a Triangle town only when its key names a known town. */
   town?: TriangleTownKey;
   /** What the organization does here; its source is `sourceHref`. */
   description?: string;

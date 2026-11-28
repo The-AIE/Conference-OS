@@ -1280,6 +1280,19 @@ describe('data-subject pure helpers', () => {
   });
 });
 
+it('exports and erases a stored address with a 65-byte local part', async () => {
+  const subjectEmail = `${'a'.repeat(65)}@example.com`;
+  const db = createMockDb({ registrations: [makeReg({ email: subjectEmail }), makeOtherReg()] });
+  const exported = await exportDataSubject(db, { subjectEmail, requestedByClerkId: 'admin_1' });
+  expect(exported.status).toBe('COMPLETED');
+  expect((exported.bundle.registrations as Array<{ email: string }>).map(row => row.email)).toEqual([subjectEmail]);
+  const erased = await eraseDataSubject(db, { ...ERASE_INPUT, subjectEmail });
+  expect(erased.status).toBe('COMPLETED');
+  expect(db._state.registrations[0]?.email).toBe(anonymizeEmail(subjectEmail));
+  expect(db._state.registrations[1]?.email).toBe('grace@example.com');
+  expect(db._state.audits.map(row => row.action)).toEqual(['data_subject.export', 'data_subject.erasure']);
+});
+
 describe('exportDataSubject', () => {
   it('returns the subject registrations and NOT other subjects', async () => {
     const db = createMockDb({

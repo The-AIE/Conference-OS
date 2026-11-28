@@ -385,7 +385,7 @@ export async function recordAttendance(
       },
     });
 
-    // #788: native organizer-recorded webinar registration → activity feed.
+    // Record organizer-created webinar registrations in the activity feed.
     const vs = await prisma.virtualSession.findUnique({
       where: { id: virtualSessionId },
       select: {
@@ -447,9 +447,7 @@ export async function deleteVirtualSession(virtualSessionId: string) {
   }
 }
 
-// ---------------------------------------------------------------------------
-// Beehiiv webinar create / link (#468)
-// ---------------------------------------------------------------------------
+// Create or link Beehiiv webinars through the configured provider.
 
 /**
  * Passive Beehiiv webinars status for the organizer virtual UI.
@@ -734,9 +732,8 @@ function validateBeehiivFieldUrls(
 }
 
 /**
- * #786: event-level link-only mode (default ON). Stores on Event.features —
- * no schema change. When enabled, the public virtual page is a single
- * external CTA (no in-app player or registration form).
+ * Store event-level link-only mode in Event.features, enabled by default. In this mode the public
+ * virtual page shows a single external CTA without an in-app player or registration form.
  */
 export async function setVirtualLinkOnlyMode(
   eventId: string,

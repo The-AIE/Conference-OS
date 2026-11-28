@@ -115,11 +115,9 @@ export async function GET(request: NextRequest) {
       return fail('ERR_REG_001', 'Registration does not match this event.');
     }
 
-    // #1457: demoMode events must never open a Stripe Checkout Session.
-    // Read the persisted Event.demoMode flag (already loaded with the
-    // registration), not a client-supplied parameter. Already-confirmed
-    // registrations still land on the confirmation page; pending demo
-    // tickets are refused here.
+    // Use the persisted Event.demoMode flag to prevent demo registrations from opening Stripe Checkout
+    // Sessions. Confirmed registrations may still reach their confirmation page after capability
+    // validation.
     if (registration.event.demoMode === true) {
       if (registration.status === 'CONFIRMED') {
         if (
@@ -137,7 +135,7 @@ export async function GET(request: NextRequest) {
       );
     }
 
-    // #784: refuse native Stripe checkout when third-party ticketing is on.
+    // Refuse native checkout when the event uses external ticketing.
     if (hasExternalTicketConfigured(registration.event.externalTicketUrl)) {
       const external = readExternalTicketUrl(registration.event.externalTicketUrl);
       if (external) {
@@ -201,8 +199,8 @@ export async function GET(request: NextRequest) {
       );
     }
 
-    // Calculate final price with discount. Shared rounding authority so this
-    // charged `unit_amount` matches the quote and the receipt exactly (#1329).
+    // Apply the shared discount rounding rule so the charged unit_amount exactly matches the quote and
+    // receipt.
     const finalPrice = applyDiscountCents(
       registration.ticketType.price,
       registration.discountCode
@@ -224,8 +222,8 @@ export async function GET(request: NextRequest) {
       payment_method_types: ['card'],
       mode: 'payment',
       customer_email: registration.email,
-      // #20: Stripe Tax capability. Jurisdiction registration is a per-organizer
-      // go-live action (same pattern as #92), not configured in application code.
+      // Enable Stripe Tax calculation; each organizer must register the applicable jurisdictions before
+      // going live.
       automatic_tax: { enabled: true },
       line_items: [
         {
@@ -247,7 +245,8 @@ export async function GET(request: NextRequest) {
         eventId: registration.eventId,
       },
       payment_intent_data: {
-        // TODO(#20): set statement_descriptor from Organization.statementDescriptor once that field lands
+        // TODO: Supply a custom statement descriptor from Organization.statementDescriptor, which
+        // exists but is not yet wired into payment_intent_data.
         metadata: {
           registrationId: registration.id,
           eventId: registration.eventId,

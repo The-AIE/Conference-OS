@@ -94,9 +94,8 @@ export async function loadHomepageData() {
         truncated: false,
       })),
 
-      // Past speakers, from the database rather than a hardcoded roster.
-      // Only speakers with a photo — a grid of blank tiles reads as broken.
-      // Bound at 12/13 (#1698); the homepage consumer must not .slice() again.
+      // Load photographed past speakers from the database to avoid blank tiles. The loader owns the 12/13
+      // preview bound, so consumers must not slice again.
       loadPastSpeakerSessionsPreview(
         organization?.featuredSpeakerNames ?? []
       ).catch(() => []),
@@ -113,8 +112,8 @@ export async function loadHomepageData() {
         }),
     ]);
 
-    // TODO(#1698 follow-up): wire a load-more control on the homepage
-    // upcoming/archive lists using upcomingPage.nextCursor / pastEventsPage.nextCursor.
+    // TODO: connect homepage upcoming and archive load-more controls to upcomingPage.nextCursor and
+    // pastEventsPage.nextCursor.
     return {
       events: upcomingPage.items.map((event) =>
         isSchedulePublished(event.scheduleStatus)
@@ -134,7 +133,7 @@ export async function loadHomepageData() {
       posts,
     };
   } catch (error) {
-    // eslint-disable-next-line no-console -- spy-tested (#1322)
+    // eslint-disable-next-line no-console -- report homepage fallback failures
     console.error(
       `[homepage] Database query failed (${databaseErrorCode(error)}); rendering static fallback.`
     );

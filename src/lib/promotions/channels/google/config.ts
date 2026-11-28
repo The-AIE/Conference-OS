@@ -9,12 +9,9 @@ import {
 } from '../env';
 
 /**
- * Env-gated Google Ads API configuration (#439).
- *
- * Required for OAuth app: GOOGLE_ADS_CLIENT_ID + GOOGLE_ADS_CLIENT_SECRET
- *   + GOOGLE_ADS_DEVELOPER_TOKEN.
- * Optional service-token shortcut: GOOGLE_ADS_REFRESH_TOKEN (or ACCESS_TOKEN)
- *   + GOOGLE_ADS_CUSTOMER_ID.
+ * Read Google Ads configuration from environment variables. OAuth requires the client ID, client
+ * secret, and developer token; service-token access additionally uses a refresh or access token and
+ * customer ID.
  */
 
 export const GOOGLE_OAUTH_AUTHORIZE_URL =

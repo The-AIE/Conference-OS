@@ -38,7 +38,7 @@ export default function ClaimSeatClient({ seat }: { seat: SeatData }) {
   const [loading, setLoading] = useState(false);
   const [sponsorDataSharingConsent, setSponsorDataSharingConsent] =
     useState(false);
-  /** Community / Beehiiv invite opt-in (#579) — unchecked by default. */
+  /** Keep community invitation consent unchecked until the claimant explicitly opts in. */
   const [communityInviteConsent, setCommunityInviteConsent] = useState(false);
   const unavailable = seat.claimedAt
     ? "This seat has already been claimed."

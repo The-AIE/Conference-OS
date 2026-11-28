@@ -21,7 +21,7 @@ export type EventMetadataSource = {
   startDate?: Date | string | null;
   endDate?: Date | string | null;
   websiteUrl?: string | null;
-  /** #3: when set, canonical/OG URLs use https://{customDomain}. */
+  /** Use https://{customDomain} for canonical and Open Graph URLs when configured. */
   customDomain?: string | null;
   venue?: {
     city?: string | null;
@@ -174,9 +174,8 @@ export const EVENT_METADATA_SELECT = {
 } as const;
 
 /**
- * Metadata for an event subpage (`/events/{slug}/{subpath}`): canonical, OG and
- * Twitter tags plus the shared `Section — Event` title (#2186, #2187).
- * `description` replaces the generic event blurb when the page has its own.
+ * Build canonical, Open Graph, and Twitter metadata for /events/{slug}/{subpath} with the shared
+ * Section — Event title. A supplied description replaces the generic event blurb.
  */
 export function eventSubpageMetadata(
   event: EventMetadataSource,

@@ -4,11 +4,9 @@
  */
 
 /**
- * Shared, role-aware account menu for Clerk UserButton menus across the
- * marketing homepage, admin layout, and public event layout (#307).
- *
- * Pure config — no React — so unit tests can assert labels/hrefs without
- * mounting Clerk. Partner role is intentionally omitted (product decision).
+ * Share pure, role-aware Clerk account-menu configuration across the homepage, admin layout, and
+ * public event layout so labels and links can be tested without mounting Clerk. Omit the partner
+ * role by product design.
  */
 
 export type AccountMenuItem = {

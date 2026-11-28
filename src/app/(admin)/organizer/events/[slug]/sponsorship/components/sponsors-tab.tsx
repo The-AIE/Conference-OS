@@ -98,7 +98,7 @@ export function SponsorsTab({
     Record<string, Array<{ id: string; claimUrl: string }>>
   >({});
 
-  // Event-wide benefit catalog for add-on-granted entitlement union (#285).
+  // Build the event-wide benefit catalog to combine tier and purchased add-on entitlements.
   const eventBenefits = useMemo(
     () =>
       tiers.flatMap((t) =>
@@ -380,7 +380,7 @@ export function SponsorsTab({
                         : 'Not set up yet — the sponsor builds this in their portal.'}
                     </p>
                   </div>
-                  {/* Comp tickets (#139) */}
+                  {/* Show the sponsor's comp-ticket allotment and usage. */}
                   {(() => {
                     const usage = compUsageBySponsor[es.id] ?? {
                       allotment: es.tier.ticketsIncluded,

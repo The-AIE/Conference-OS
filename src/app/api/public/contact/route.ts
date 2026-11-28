@@ -45,15 +45,9 @@ const contactBodySchema = z
 const log = createLogger('public-contact');
 
 /**
- * POST /api/public/contact
- *
- * Public contact form (#1123/#1216). Persists into the featured event's
- * support desk before attempting a best-effort organizer notification.
- *
- * Protection mirrors /api/subscribe conventions:
- * - publicSensitive rate limit (5/min)
- * - honeypot (`website`)
- * - assertNotBot (same-origin only; path is in BOTID_PROTECTED_PATHS)
+ * Persist POST /api/public/contact in the featured event's support desk before attempting organizer
+ * notification. Apply the /api/subscribe protections: publicSensitive rate limiting, a website
+ * honeypot, and same-origin BotID classification.
  */
 export async function POST(request: NextRequest) {
   try {

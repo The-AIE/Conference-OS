@@ -10,15 +10,8 @@ function nonBlank(value: string | null | undefined): string | null {
 }
 
 /**
- * Resolve the public header mark for event vs site-level surfaces (#834).
- *
- * Priority:
- * 1. Event logo when the header is rendering an event surface
- * 2. Organization logo on site-level pages (or when the event has no mark)
- *
- * Returns null when neither is set: the ConferenceOS product mark belongs to
- * the organizer backend only and never appears on public pages, so the header
- * falls back to the event or organization name as text.
+ * Prefer the event logo, then the organization logo. Return null when neither exists so public
+ * pages use a text name rather than the backend ConferenceOS product mark.
  */
 export function resolvePublicHeaderLogo(input: {
   eventLogo?: string | null;

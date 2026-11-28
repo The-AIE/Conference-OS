@@ -5,20 +5,10 @@
 import "server-only";
 
 /**
- * Server-only seal/open for Lead contact PII (#1120).
- * Same AES-256-GCM wire format as EventSponsor.contractUrl
- * (`field-encryption` / #95).
- *
- * Untrusted capture input is sealed with encryptField (always-plaintext
- * input). Never sealSecret / sealField — those treat `enc:v1:` as existing
- * ciphertext, decrypt, and re-encrypt (cross-tenant decryption oracle).
- *
- * AAD is `${FIELD_AAD.LEAD_*}:${eventSponsorId}` via bindLeadFieldAad.
- * Field-only / event-id AAD was never used in production (operator
- * backfill has not run); open does not fall back to those strings.
- *
- * Callers must normalize (trim, email lowercase) BEFORE sealing so the
- * decrypted value is the normalized form CRM matching depends on.
+ * Normalize lead contact input before encryptField, which always treats it as plaintext; sealField
+ * or sealSecret would interpret enc:v1: input and create a cross-tenant decryption oracle. Bind
+ * AES-256-GCM authenticated data to both field and EventSponsor ID, with no field-only or event-ID
+ * fallback.
  */
 
 import {

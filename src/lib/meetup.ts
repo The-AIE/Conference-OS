@@ -3,18 +3,10 @@
  * SPDX-License-Identifier: AGPL-3.0-or-later
  */
 /**
- * Meetup.com integration.
- *
- * **Events (public iCal):** the group's unauthenticated iCal feed powers
- * `MeetupEvent` sync — no auth required. See `syncMeetupEvents`.
- * Feed: https://www.meetup.com/<group>/events/ical/
- *
- * **Members / attendance (#279):** Meetup Pro OAuth GraphQL (`gql-ext`) is
- * env-gated via `MEETUP_ACCESS_TOKEN`. When unconfigured, membership and
- * attendance helpers degrade gracefully (no network). Never log the token.
- *
- * RSVP→registration ingestion and event publishing remain out of scope
- * (see #22 / #279 rescope).
+ * Sync public Meetup events from the unauthenticated group iCal feed at
+ * https://www.meetup.com/<group>/events/ical/ through syncMeetupEvents. Gate Pro OAuth GraphQL
+ * membership and attendance calls on MEETUP_ACCESS_TOKEN, skip network access when absent, never
+ * log the token, and leave RSVP ingestion and event publishing outside this integration.
  */
 import { createLogger } from "@/lib/logger";
 import { prisma } from "./db";
@@ -682,7 +674,7 @@ async function fetchUpcomingMeetupEvents(
 }
 
 export interface MeetupSyncResult {
-  /** Hosted history rows inserted this run (#1983); 0 once the backfill is complete. */
+  /** Count hosted history rows inserted in this run; return zero after backfill completes. */
   backfilled: number;
   upserted: number;
   total: number;

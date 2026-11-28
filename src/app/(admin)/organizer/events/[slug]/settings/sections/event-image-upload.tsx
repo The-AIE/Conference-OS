@@ -18,9 +18,8 @@ type EventImageUploadButtonProps = {
 };
 
 /**
- * UploadThing button that populates an existing controlled image-URL input
- * (#1099). Manual paste into the URL field continues to work unchanged —
- * this only *writes* the hosted URL into parent state on success.
+ * Populate the controlled URL field only after a successful hosted upload. Manual URL entry remains
+ * available through the same parent state.
  */
 export function EventImageUploadButton({
   eventId,

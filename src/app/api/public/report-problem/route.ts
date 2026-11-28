@@ -39,13 +39,9 @@ const MAX_PATH_LENGTH = 300;
 const MAX_DESCRIPTION_LENGTH = 2000;
 const MAX_USER_AGENT_LENGTH = 300;
 
-// Same character class src/lib/moderation.ts strips before matching
-// (zero-width / bidi-override / soft-hyphen, commonly used to smuggle
-// blocked words past a filter or spoof displayed text direction). Applied
-// here to path/userAgent too — round 1 of the #984 fix-forward review
-// correctly caught that stripControlChars alone does NOT remove these
-// (they're not C0/C1 controls), even though an earlier version of this
-// file's comments claimed it did.
+// Strip zero-width, bidi-override, and soft-hyphen characters from paths and user agents to prevent
+// spoofing and filter evasion. Match moderation.ts because stripControlChars only removes C0/C1
+// controls.
 const BIDI_AND_ZERO_WIDTH_RE = /[\u200b-\u200f\u202a-\u202e\u2060-\u2064\ufeff\u00ad]/g;
 
 function stripBidiAndZeroWidth(value: string): string {
@@ -61,19 +57,9 @@ function normalizePath(raw: string): string {
 }
 
 /**
- * Bearer-token-bearing route prefixes reachable by the root `AppErrorBoundary`
- * (`src/app/layout.tsx`) — a single-use magic-link/claim/invite token lives in
- * the path itself, not a header or cookie, on each of these. Retroactive
- * cross-vendor review of #982 (Codex, post-merge) found the original
- * implementation stored `window.location.pathname` verbatim: an anonymous
- * visitor reporting an error from, say, a transfer-claim page would copy a
- * live single-use credential into `BugReport`, server logs, and any mirrored
- * GitHub issue. Redact the token segment before it ever leaves the client's
- * captured path. This is an explicit allowlist of known token routes (not a
- * generic high-entropy-string heuristic) — deliberately, so it never
- * false-positives on a legitimate slug; the tradeoff is that a *new*
- * token-bearing route added later needs a matching entry here too (tracked
- * as a residual limitation, not silently assumed complete).
+ * Redact credentials in known token-bearing paths before captured URLs reach BugReport, logs, or
+ * mirrored issues. Keep this explicit route list current when adding token routes; matching known
+ * prefixes avoids mistaking ordinary slugs for secrets.
  */
 const SENSITIVE_PATH_PATTERNS: RegExp[] = [
   /^(\/embed\/)[^/]+/,
@@ -103,16 +89,9 @@ function redactSensitivePathSegments(path: string): string {
 }
 
 /**
- * POST /api/public/report-problem
- *
- * Anonymous-safe "Report a problem" path (#46a): the in-app bug reporter
- * (#291, `BugReport` model + /organizer/bug-reports triage) is deliberately
- * gated to demo-session or signed-in callers (a `'use server'` action has
- * no per-IP rate limit of its own). This route is the rate-limited public
- * counterpart for a genuinely anonymous visitor — e.g. someone hitting a
- * broken registration flow before signing in — writing into the SAME
- * `BugReport` table so it shows up in the existing triage view with no new
- * schema and no second parallel reporting system.
+ * Give anonymous visitors a rate-limited POST /api/public/report-problem endpoint that writes the
+ * same BugReport rows shown at /organizer/bug-reports. The server action remains restricted to
+ * signed-in or demo users because it has no per-IP limiter.
  */
 export async function POST(request: NextRequest) {
   try {

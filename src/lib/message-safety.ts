@@ -4,15 +4,9 @@
  */
 
 /**
- * #454: peer messaging safety — block, report, rate limits, moderation actions.
- *
- * Content profanity/hate gating stays in `@/lib/moderation` (already applied
- * on send via assertClean). This module owns interpersonal safety rails:
- *   - MessageBlock: one-way suppress (blocker cannot be messaged by blocked)
- *   - per-sender daily cap on new outbound peer messages
- *   - MessageReport + organizer actions (dismiss / warn / disable / remove)
- *
- * All checks are meant to run server-side inside sendPeerMessage.
+ * Apply interpersonal safety checks server-side in sendPeerMessage: one-way blocking, per-sender
+ * daily outbound caps, and report moderation actions. Keep profanity and hate checks in
+ * @/lib/moderation through assertClean.
  */
 
 import { InputSecurityError, sanitizeFreeText } from '@/lib/input-security';

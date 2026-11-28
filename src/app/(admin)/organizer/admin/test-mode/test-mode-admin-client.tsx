@@ -82,12 +82,11 @@ export default function TestModeAdminClient({
             </p>
           </div>
         </div>
-        {/* Deactivation never depends on the feature being enabled — the
-            resolver itself refuses to grant the override while disabled, so
-            this control is purely for cleanup: if the flag was turned off
-            (or live Clerk keys were detected) while a session cookie was
-            still sitting in the browser, clearing it is always safe and
-            should always be reachable (#978 round-3 finding 2). */}
+        {/*
+         * Keep deactivation available when the feature is disabled or live Clerk keys are detected. The
+         * resolver already refuses the override, but the browser may still hold a cookie that needs
+         * clearing.
+         */}
         <button
           type="button"
           onClick={handleDeactivate}

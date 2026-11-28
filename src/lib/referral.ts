@@ -4,15 +4,10 @@
  */
 
 /**
- * Referral links (#246) + social-share karma (#247) + click karma (#1134).
- *
- * - Lazy-create a `Referral` row per signed-in user / event / channel.
- * - Share intents award `share_content` karma (idempotent per channel+UTC day).
- * - Landing `?ref=CODE` increments clicks (light browser dedupe) and awards
- *   `refer_click` to the referrer for unique signed-in visitors (ledger-deduped
- *   per code+visitor, capped at 10 per referrer per event, self-referral blocked).
- * - Registration conversion increments conversions + awards `refer_signup`
- *   once per registration (self-referral blocked).
+ * Create referral links per signed-in user, event, and channel; award share karma once per channel
+ * and UTC day, unique signed-in visitor click karma once per code and visitor with a ten-per-event
+ * referrer cap, and signup karma once per registration. Block self-referrals, use browser
+ * deduplication only for click counting, and rely on the durable ledger for karma deduplication.
  */
 
 import { createLogger } from "@/lib/logger";
@@ -51,8 +46,8 @@ export {
 } from '@/lib/referral-core';
 
 /**
- * Generate a short unique referral code (collision handled by caller).
- * Uses node:crypto randomBytes only — no Math.random fallback (#510).
+ * Generate referral codes with cryptographic randomBytes and let the caller handle collisions;
+ * never fall back to Math.random.
  */
 export function generateReferralCode(length = 8): string {
   const len = Math.min(Math.max(length, 6), 16);
@@ -279,7 +274,7 @@ async function awardShareContentKarmaIfNeeded(input: {
   return result?.awarded === true;
 }
 
-/** Max `refer_click` awards per referrer per event (#1134). */
+/** Cap refer_click karma awards per referrer and event. */
 export const REFER_CLICK_CAP_PER_EVENT = 10;
 
 export type RecordClickResult =
@@ -383,11 +378,8 @@ async function awardReferClickKarmaIfNeeded(input: {
 
   const eventId = input.eventId ?? null;
 
-  // Dedup lookup, cap count, and the award insert must observe a single
-  // consistent snapshot — otherwise two concurrent clicks from the same
-  // visitor (or two clicks landing on the cap boundary) can each read
-  // "not yet awarded" / "under cap" and both insert, over-awarding karma
-  // (Codex review, #1134: confirmed raceable under concurrent requests).
+  // Perform referral deduplication, cap enforcement, and award insertion in one consistent
+  // transaction so concurrent clicks cannot over-award karma.
   try {
     return await withSerializableRetry(async (tx) => {
       const prior = await tx.karmaLedgerEntry.findFirst({

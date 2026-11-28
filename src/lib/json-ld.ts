@@ -4,16 +4,9 @@
  */
 
 /**
- * schema.org JSON-LD builders for public pages (#2007).
- *
- * Absence is a first-class state: builders return `null` rather than emitting
- * placeholder fields, and callers skip the `<script>` tag entirely. Required
- * properties for an `Event` (name, startDate, location) are all-or-nothing —
- * an incomplete block is a Rich Results error, not a neutral no-op.
- *
- * `stringifyJsonLd` matches the FAQ page's XSS escape: JSON.stringify does
- * not escape `<`, so an organizer-authored string containing `</script>`
- * would close the tag early. Replace `<` with the JSON unicode escape.
+ * Return null for incomplete structured data rather than placeholders, requiring event name,
+ * startDate, and location together. Escape less-than signs in serialized JSON because organizer
+ * text containing a closing script tag must not terminate the JSON-LD element.
  */
 
 const SCHEMA_ORG = "https://schema.org";
@@ -56,16 +49,9 @@ function nonEmpty(value: string | null | undefined): string | undefined {
 }
 
 /**
- * schema.org Event.startDate/endDate accept a full ISO 8601 datetime.
- * Emit the stored instant as-is. Round 1 tried date-only YYYY-MM-DD to
- * avoid midnight-UTC displaying as the prior evening in negative-offset
- * zones; round 2 showed that is unsafe — the organizer form uses
- * datetime-local and MCP accepts full datetimes, and there is no stored
- * signal distinguishing a bare date from a real time that lands on UTC
- * midnight (a NY evening can store as the next UTC calendar day). Dropping
- * the time can pick the wrong day. A startTimeKnown flag is a data-model
- * change, out of scope. The host-timezone display quirk is pre-existing on
- * the human-facing page.
+ * Emit full ISO instants for event dates because no stored flag distinguishes a bare date from a
+ * real time at UTC midnight. Dropping the time could move an evening event to the wrong calendar
+ * day.
  */
 function asIsoInstant(
   value: Date | string | null | undefined

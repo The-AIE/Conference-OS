@@ -4,20 +4,9 @@
  */
 
 /**
- * Field-level contextual help registry (docs-as-data).
- *
- * Keyed by form/section + field id (`form.field` or `form.section.field`).
- * Adding help for a field = adding one entry here; components only render
- * `<FieldHelp fieldKey="..." />` and wire `aria-describedby`.
- *
- * Help is hidden by default and revealed only via the field-level "?"
- * popover (`FieldHelp`). Copy is written for the person using the form —
- * organizers or attendees — not developers.
- *
- * `learnMoreKey` is a feature id from `getContextualHelpByFeature`. "Learn
- * more" deep-links into the central manual at
- * `/help/{guide}#{section}` (via `getFieldHelpLearnMoreHref`) and also opens
- * the existing contextual-help panel (#219) for in-context reading.
+ * Key user-facing field help by form and field, with components rendering the hidden-by-default
+ * FieldHelp popover and wiring aria-describedby. Resolve learnMoreKey through contextual help to
+ * both /help/{guide}#{section} and the in-app reading panel.
  */
 
 import { getManualHrefForFeature } from '@/lib/contextual-help';
@@ -35,9 +24,8 @@ export interface FieldHelpEntry {
 }
 
 /**
- * Registry of field help. Phase 1–2 cover event settings proof fields, tickets,
- * CFP, scholarships, and public register. Phase 3 (#723) sweeps remaining
- * always-on form help into the same "?" popover pattern.
+ * Centralize field help for organizer and attendee forms in the same optional question-mark popover
+ * pattern.
  */
 export const FIELD_HELP = {
   // --- Event details / settings ---
@@ -106,7 +94,7 @@ export const FIELD_HELP = {
     learnMoreKey: 'event-settings',
   },
 
-  // --- Activity feed (#790) ---
+  // Help for activity-feed filtering.
   'activity.categories': {
     hint: 'Hide noisy categories so the feed shows only the work you care about. Your choices stick for you across sessions.',
     learnMoreKey: 'event-activity',
@@ -146,7 +134,7 @@ export const FIELD_HELP = {
     learnMoreKey: 'event-operations',
   },
 
-  // --- Virtual sessions (#786 link-only) ---
+  // Help for link-only virtual sessions and their destinations.
   'virtual.linkOnly': {
     hint: 'When on (1.0 default), the public session page is one Register / Join button to your provider — no in-app player or form.',
     learnMoreKey: 'event-virtual',
@@ -236,7 +224,7 @@ export const FIELD_HELP = {
     learnMoreKey: 'event-operations',
   },
 
-  // --- Media registration (#791) ---
+  // Help for media credential applications.
   'media.firstName': {
     hint: 'First name for your media badge and correspondence. Use the name you publish under.',
     learnMoreKey: 'event-operations',
@@ -294,7 +282,7 @@ export const FIELD_HELP = {
     learnMoreKey: 'event-operations',
   },
 
-  // --- Media partner program (#1248) ---
+  // Help for the media partner program.
   'media-partner.orgName': {
     hint: 'Publication, network, or company name shown on the public media-partner page and thank-you email.',
     learnMoreKey: 'event-operations',
@@ -432,7 +420,7 @@ export const FIELD_HELP = {
     learnMoreKey: 'attendee-account',
   },
 
-  // --- Support desk (#878) ---
+  // Help for support-desk configuration.
   'support-desk.csatEnabled': {
     hint:
       'When enabled, resolving a case emails the requester one-tap Great/Okay/Bad rating links. Default off per queue.',

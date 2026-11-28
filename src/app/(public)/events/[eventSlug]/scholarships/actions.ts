@@ -65,7 +65,7 @@ const scholarshipFormSchema = z.object({
   linkedinUrl: httpUrlOrEmptySchema('LinkedIn URL'),
   xHandle: z.string().optional(),
   referredBy: z.string().optional(),
-  // #27 — optional self-ID / employment; never required for submission
+  // Keep self-identification and employment fields optional for submission.
   selfIdGender: optionalSelfIdSchema,
   selfIdRaceEthnicity: optionalSelfIdSchema,
   selfIdDisability: optionalSelfIdSchema,
@@ -81,8 +81,8 @@ export async function submitScholarshipApplication(
   eventSlug: string,
   data: ScholarshipFormData
 ): Promise<{ success: boolean; applicationId?: string; error?: string }> {
-  // Rate limit before any DB/email work — blocks email-bombing via attacker-
-  // controlled recipient (#499 / #94).
+  // Rate-limit before database or email work to prevent email bombing through attacker-supplied
+  // recipients.
   const rl = await assertPublicActionRateLimit(
     'public:scholarship-submit',
     'publicBurst'
@@ -91,22 +91,19 @@ export async function submitScholarshipApplication(
     return { success: false, error: rl.error };
   }
 
-  // #963: additive bot classification, checked before any DB/email write.
+  // Classify bots before database writes or email delivery.
   const bot = await assertNotBot();
   if (!bot.ok) {
     return { success: false, error: bot.error };
   }
 
-  // Honeypot — a hidden field bots fill in but humans never see. Pretend
-  // success so bots don't learn the honeypot rejected them. (#499)
+  // Treat a filled hidden honeypot as a decoy success and stop before persistence or email delivery.
   if (typeof data.website === 'string' && data.website.length > 0) {
     return { success: true };
   }
 
-  // Demo Mode: reject all mutations against demo-enabled events.
-  // #1666: return the normal action-result shape rather than letting the
-  // error propagate — a Server Action masks an uncaught throw to a generic
-  // 500 with no useful message for the caller.
+  // Reject demo-event mutations and return their reason through the normal action-result shape.
+  // Uncaught Server Action errors would be masked as generic server failures.
   try {
     await assertNotDemoEventBySlug(eventSlug);
   } catch (error) {
@@ -275,7 +272,7 @@ async function approveApplication(
         }
       }
 
-      // #2001: no second ticket for someone already registered on this email.
+      // Reject a second active ticket for an applicant already registered with this email.
       await assertNoActiveRegistration(application.eventId, application.email, tx);
 
       const reg = await createRegistrationInInventoryTransaction(tx, {

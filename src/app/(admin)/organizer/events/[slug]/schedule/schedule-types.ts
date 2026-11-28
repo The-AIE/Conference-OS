@@ -39,7 +39,7 @@ export type ScheduleSession = Omit<
   seedBatch?: string | null;
   /** Optional during additive-schema rollout; absent and null both mean no copy. */
   speakerBlurb?: string | null;
-  /** #2001: optional during additive-schema rollout; absent and null both mean unlinked. */
+  /** Treat absent and null speakerClerkUserId as unlinked for additive-schema compatibility. */
   speakerClerkUserId?: string | null;
   track: Track | null;
   room: Room | null;

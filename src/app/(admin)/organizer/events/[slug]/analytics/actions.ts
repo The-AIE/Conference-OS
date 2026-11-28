@@ -76,8 +76,8 @@ function toPnlSummary(
 }
 
 /**
- * Server-side Budget/P&L summary for the event analytics dashboard (#272).
- * Reuses getEventPnl + getRevenueDashboard — no parallel money math.
+ * Build the analytics P&L summary with getEventPnl and getRevenueDashboard so the dashboard shares
+ * the canonical money calculations.
  */
 export async function getAnalyticsPnlSummary(
   eventId: string
@@ -100,7 +100,7 @@ export async function getAnalyticsData(eventId: string): Promise<AnalyticsData> 
   await requireEventPermission('event:manage', { eventId });
 
   try {
-    // #450: aggregate on the server — never load the full registration table.
+    // Compute aggregates in the database to avoid loading every registration into memory.
     const [
       byStatus,
       byTicketType,
