@@ -200,7 +200,7 @@ describe("exact generic operations", () => {
       .toEqual({ email: anonymizeEmail(email) });
   });
   it.each(["Registration", "ScholarshipApplication", "CfpSubmission", "SessionSignup", "AttendeeConsent"])(
-    "%s aliasAny preserves another subject's keyed aliases after independent ownership", (model) => {
+    "%s aliasAny preserves another subject's keyed aliases and upgrades legacy aliases after independent ownership", (model) => {
       const oracle = oracles().find((item) => item.model === model);
       const spec = oracle ? primary(model) : coverage(model);
       const field = model === "AttendeeConsent" ? "attendeeEmail" : "email";
@@ -212,6 +212,8 @@ describe("exact generic operations", () => {
       }
       expect(plan(spec, { id: "row-1", ...terminal, [field]: volunteerErasedAlias(email, "row-1") }))
         .toEqual({ [field]: anonymizeEmail(email) });
+      expect(plan(spec, { id: "row-1", ...terminal, [field]: legacyAnonymizeEmail(foreign) }))
+        .toEqual({ [field]: "erased+b57f5b95ce8ff6a6cee95487d3d5096c@erased.invalid" });
     },
   );
   it("uses the exact alias-shaped subject for live EventMember and VolunteerProfile mailboxes", () => {
