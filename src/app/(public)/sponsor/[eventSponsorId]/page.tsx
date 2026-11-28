@@ -51,8 +51,8 @@ export default async function SponsorshipDetailPage({
   const { eventSponsorId } = await params;
   const { leadsPage: leadsPageRaw } = await searchParams;
   const returnPath = `/sponsor/${eventSponsorId}`;
-  // Demo Mode sponsor role preview may open a representative EventSponsor
-  // without a Clerk session when the event is demoMode (#1116).
+  // Allow a sponsor demo preview without Clerk authentication only when the associated event is
+  // demo-enabled.
   const access = await requireAuthOrDemoEventSponsor(eventSponsorId, returnPath);
   const demoPreview = access.mode === "demo";
   const user = demoPreview ? null : await getCurrentUser();
@@ -159,7 +159,7 @@ export default async function SponsorshipDetailPage({
 
   const pickableBooths = await listBoothsForSponsor(es.id);
   const myBooth = activeBoothFor(es.booths) ?? null;
-  // Ensure checklist status rows exist for tier ∪ add-on-granted union (#285).
+  // Ensure checklist status rows cover the union of tier benefits and add-on grants.
   const { benefits: effectiveBenefits, statuses: effectiveStatuses } =
     await getEffectiveBenefitsForEventSponsor(es.event.id, es.id);
 
@@ -285,16 +285,9 @@ export default async function SponsorshipDetailPage({
     benefitsCompletedCount,
   });
 
-  // #1250: leads scoped strictly by this EventSponsor id (#1249 boundary).
-  //
-  // Demo Mode reaches this page WITHOUT proving sponsor identity — the
-  // ownership check above is skipped for `demoPreview` (#1116). That is
-  // acceptable for sponsorship/benefit display, but captured leads carry
-  // attendee names and email addresses, so they must not ride through the
-  // same bypass. A demo visitor gets no leads at all.
-  //
-  // Pagination + batch enrichment keep the query budget O(1) in lead count
-  // for a single page (list page + count + org + one contact IN-batch).
+  // Scope leads to this EventSponsor and return none in demo mode because its identity bypass must
+  // never expose attendee names or email. Paginate and enrich in batches so each page uses a fixed
+  // number of queries regardless of lead count.
   const pageSize = SPONSOR_LEADS_DEFAULT_PAGE_SIZE;
   const requestedPage = Math.max(
     1,

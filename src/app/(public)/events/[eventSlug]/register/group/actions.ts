@@ -103,13 +103,13 @@ export interface CreateGroupOrderInput {
   billingAddress?: string;
   purchaseOrderNumber?: string;
   /**
-   * #20: required Terms of Service clickwrap. Group buyers accept once for
-   * the order (F-31); evidence is snapshotted onto every seat registration.
+   * Require the group buyer to accept terms once for the order. Snapshot that evidence onto each seat
+   * registration.
    */
   termsAccepted: boolean;
   /**
-   * #20: version binding from form load — published TERMS `updatedAt` ISO, or
-   * the literal `"template"` when the page rendered the in-repo fallback.
+   * Bind acceptance to the published TERMS updatedAt ISO value, or template when the form rendered
+   * the fallback document.
    */
   termsDocumentUpdatedAt: string;
   attribution?: UtmTouchInput;
@@ -139,16 +139,13 @@ export async function createGroupOrder(input: CreateGroupOrderInput) {
   );
   if (!rl.ok) return { error: rl.error };
 
-  // #951: additive bot classification, checked before any DB write.
+  // Classify bots before database writes.
   const bot = await assertNotBot();
   if (!bot.ok) return { error: bot.error };
 
-  // Demo Mode: reject group purchases against demo-enabled events before
-  // any inventory write or Stripe Checkout Session. Reads the server-side
-  // `demoMode` flag — not a client-supplied parameter.
-  // #1666: return the normal action-result shape rather than letting the
-  // error propagate — a Server Action masks an uncaught throw to a generic
-  // 500 with no useful message for the caller.
+  // Reject group purchases for demo events before inventory writes or Stripe session creation, using
+  // the server-side flag. Return the reason through the normal action-result shape so Next.js does
+  // not mask it as a generic server error.
   try {
     await assertNotDemoEvent(input.eventId);
   } catch (error) {
@@ -164,7 +161,7 @@ export async function createGroupOrder(input: CreateGroupOrderInput) {
     const email = input.purchaserEmail.trim().toLowerCase();
     if (!firstName || !lastName || !EMAIL.test(email))
       return { error: "Enter a valid purchaser name and email" };
-    // #20: Terms of Service clickwrap — same message as single-ticket register.
+    // Require Terms of Service acceptance with the same message as single-ticket registration.
     const termsGate = assertTermsAccepted(input.termsAccepted);
     if (!termsGate.ok) return { error: termsGate.error };
     const sizeError = validateGroupOrderSize(
@@ -181,7 +178,7 @@ export async function createGroupOrder(input: CreateGroupOrderInput) {
       return { error: "Company and billing address are required for invoices" };
     }
 
-    // #784: refuse new native group orders when third-party ticketing is on.
+    // Reject new native group orders while third-party ticketing is enabled.
     const eventGate = await prisma.event.findUnique({
       where: { id: input.eventId },
       select: { externalTicketUrl: true },
@@ -218,8 +215,8 @@ export async function createGroupOrder(input: CreateGroupOrderInput) {
     if (!ticket) return { error: "Ticket type not found" };
 
     const codeText = input.discountCode?.trim().toUpperCase() || "";
-    // Advisory price read. Each seat counts as one use (`seats: quantity`).
-    // The transaction below re-checks before the order insert (#410).
+    // Count each seat as one discount use for the quoted price. Recheck eligibility inside the
+    // transaction before creating the order.
     let discount: UsableDiscount | null = null;
     if (codeText) {
       try {
@@ -264,9 +261,8 @@ export async function createGroupOrder(input: CreateGroupOrderInput) {
         : new Date(now.getTime() + DAY);
 
     const result = await runInventoryTransaction(async (tx) => {
-      // #410: each seat occupies one use. Reject the whole order before any
-      // insert when occupied + quantity exceeds maxUses. Per-seat checks
-      // inside createRegistrationInInventoryTransaction repeat the cap.
+      // Reject the entire order before inserts if occupied uses plus seat quantity exceeds maxUses. Each
+      // registration write also repeats the discount-cap check.
       if (codeText) {
         const reserved = await assertDiscountUsable(tx, {
           eventId: input.eventId,
@@ -281,8 +277,8 @@ export async function createGroupOrder(input: CreateGroupOrderInput) {
           );
         }
       }
-      // #20: one TERMS snapshot for the whole group purchase (buyer accepts once).
-      // Bound to the version the form loaded; mismatch rejects (stale tab).
+      // Snapshot the buyer's accepted terms once for the group purchase. Reject when the current document
+      // differs from the version loaded by the form.
       const termsSnapshot = await resolveTermsSnapshot(
         tx,
         input.termsDocumentUpdatedAt,
@@ -290,7 +286,7 @@ export async function createGroupOrder(input: CreateGroupOrderInput) {
       const groupOrder = await tx.groupOrder.create({
         data: {
           requestKey: input.requestKey,
-          // Crypto-random URL secret (#507); do not rely on cuid() default.
+          // Generate a cryptographically random URL secret rather than relying on the cuid() default.
           accessToken: generateAccessToken(),
           eventId: input.eventId,
           ticketTypeId: input.ticketTypeId,
@@ -328,7 +324,7 @@ export async function createGroupOrder(input: CreateGroupOrderInput) {
             invoice: {
               create: {
                 number: invoiceNumber,
-                // Crypto-random URL secret (#507); do not rely on cuid() default.
+                // Generate a cryptographically random URL secret rather than relying on the cuid() default.
                 accessToken: generateAccessToken(),
                 amountCents,
                 dueAt: inventoryExpiresAt,
@@ -392,9 +388,8 @@ export async function createGroupOrder(input: CreateGroupOrderInput) {
         registrationIds: termsAcceptanceRows.map((row) => row.registrationId),
       };
     });
-    // #1313: after the group inventory transaction commits. One contact
-    // per purchaser email; mixed attendee names in the same order are
-    // not collisions.
+    // Link CRM after the group inventory transaction commits. Use one contact for the purchaser email;
+    // different attendee names within the order are not contact collisions.
     try {
       const { linkGroupOrderRegistrationsToCrmSafe } = await import(
         "@/lib/crm/contact-spine"
@@ -467,11 +462,11 @@ export async function claimGroupSeat(
     lastName: string;
     email: string;
     answers?: RegistrationAnswerInput;
-    /** Optional sponsor data-sharing opt-in (#200). Unchecked by default. */
+    /** Optional sponsor data-sharing consent starts unchecked. */
     sponsorDataSharingConsent?: boolean;
     /**
-     * Optional community / Beehiiv community invite opt-in (#579).
-     * Unchecked by default — only true writes CommPreference email×community.
+     * Optional community invitation consent starts unchecked. Only explicit true records the
+     * email-by-community CommPreference.
      */
     communityInviteConsent?: boolean;
   },
@@ -482,7 +477,7 @@ export async function claimGroupSeat(
   );
   if (!rl.ok) return { error: rl.error };
 
-  // #951: additive bot classification, checked before any DB write.
+  // Classify bots before database writes.
   const bot = await assertNotBot();
   if (!bot.ok) return { error: bot.error };
 
@@ -508,8 +503,8 @@ export async function claimGroupSeat(
         throw new Error("SEAT:This group order is not ready for claims");
       if (seat.groupOrder.claimExpiresAt <= new Date())
         throw new Error("SEAT:This claim link has expired");
-      // #2001: the claimant already holds a ticket on this email. The seat's
-      // own unclaimed placeholder is excluded by the guard.
+      // Reject a claimant who already has an active registration for the email. The guard excludes the
+      // seat's unclaimed placeholder.
       await assertNoActiveRegistration(seat.groupOrder.eventId, email, tx);
       const questions = await tx.registrationQuestion.findMany({
         where: { eventId: seat.groupOrder.eventId, active: true },
@@ -564,7 +559,8 @@ export async function claimGroupSeat(
       };
     });
 
-    // #200: consent evidence after successful claim; never fails the seat.
+    // Capture sponsor consent after the seat claim succeeds; evidence-capture failures must not
+    // invalidate the seat.
     const eventForConsent = await prisma.event.findUnique({
       where: { id: result.eventId },
       select: { name: true },
@@ -579,7 +575,8 @@ export async function claimGroupSeat(
       sponsorTierIds: tierScope,
     });
 
-    // #579: community invite opt-in after successful claim; never fails seat.
+    // Capture community invitation consent after a successful claim without making the seat depend on
+    // invitation delivery.
     await captureCommunityOptInAfterRegistration({
       attendeeEmail: email,
       communityInviteConsent: input.communityInviteConsent === true,
@@ -605,9 +602,8 @@ export async function claimGroupSeat(
     if (error instanceof Error && error.message.startsWith("SEAT:"))
       return { error: error.message.slice(5) };
     if (error instanceof AlreadyRegisteredError) {
-      // #2001: a claim token doesn't prove the typed email is the caller's.
-      // Plain message plus the recovery email; claiming a seat never needs
-      // ownership of the existing registration, so no claim runs here.
+      // Every caller gets the same duplicate response, and recovery guidance goes only to the stored
+      // email address. The helper computes verifiedOwner, but this flow intentionally discards it.
       const actor = await getCurrentUserOrTestIdentity().catch(() => null);
       const { error: message, code } = respondToDuplicateRegistration(error, actor, input.email);
       return { error: message, code };
@@ -630,10 +626,8 @@ export async function updateGroupSeat(
   );
   if (!rl.ok) return { error: rl.error };
 
-  // #963: additive bot classification, checked before any DB write — this
-  // action (revoke/restore/resend a group seat, incl. sending an invite
-  // email on resend) had neither rate-limiting nor a bot check at all,
-  // unlike its siblings createGroupOrder/claimGroupSeat in this same file.
+  // Classify bots before seat mutations or invite resends, alongside the rate limit used by this
+  // public action.
   const bot = await assertNotBot();
   if (!bot.ok) return { error: bot.error };
 
