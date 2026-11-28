@@ -103,18 +103,11 @@ export async function findIdsByLowerPrefix(
   db: object, table: EmailLookupTable, column: string, prefixes: readonly string[],
 ): Promise<string[] | null> {
   if (typeof rawClient(db).$queryRaw !== 'function') return null;
-  const ids = new Set<string>();
-  for (const prefix of prefixes) {
-    if (prefix.length === 0) continue;
-    for (const id of await readIds(
-      db,
-      lowerEmailPrefixIdsSql(table, column, prefix.toLowerCase()),
-      `${table}.${column}`,
-    )) {
-      ids.add(id);
-    }
+  const results: string[][] = [];
+  for (const prefix of prefixes.filter((prefix) => prefix.length > 0)) {
+    results.push(await readIds(db, lowerEmailPrefixIdsSql(table, column, prefix.toLowerCase()), `${table}.${column}`));
   }
-  return [...ids];
+  return [...new Set(results.flat())];
 }
 
 /** OR of raw id matches, or insensitive equals when the client cannot run raw SQL. */
@@ -135,4 +128,52 @@ export async function emailMatchWhere(
     if (ids.size > 0) or.push({ id: { in: [...ids] } });
   }
   return or.length === 0 ? null : { OR: or };
+}
+
+export const DATA_SUBJECT_PROCESS_ACTIONS = [
+  'data_subject.erasure', 'data_subject.export', 'data_subject.watchdog_failed', 'data_subject.erasure_verified',
+] as const;
+
+const RECEIPT_PREFIXES = ['', 'b', 'f', 'n', 'r', 't', ...Array.from({ length: 32 }, (_, code) => `u${code.toString(16).padStart(4, '0')}`)];
+// Fixed literals let generic plans prove the partial-index predicates.
+const RECEIPT_PREDICATES = Object.fromEntries(['action', 'name'].map(column => [column,
+  Prisma.raw(`"${column}" IN (${DATA_SUBJECT_PROCESS_ACTIONS.map(value => `'${value}'`).join(', ')})`),
+]));
+
+/** GIN candidate search across legacy receipt fields; exact token ownership is rechecked. */
+export async function findReceiptIds(
+  db: object, table: 'AuditLog' | 'DomainEvent', email: string,
+): Promise<string[]> {
+  if (table !== 'AuditLog' && table !== 'DomainEvent') throw new Error('Unsupported receipt table');
+  if (!/[\p{L}\p{N}]/u.test(email)) throw new Error('Receipt email must contain a letter or digit');
+  if (typeof rawClient(db).$queryRaw !== 'function') throw new Error('Receipt discovery requires indexed SQL lookup');
+  const fields = table === 'AuditLog'
+    ? `coalesce("diff"::text, '') || ' ' || "entityId" || ' ' || "entityType" || ' ' || coalesce("ip", '')`
+    : `"payload"::text || ' ' || coalesce("eventId", '')`;
+  const action = table === 'AuditLog' ? 'action' : 'name';
+  // Fixed literals let generic plans prove the partial-index predicate. Never interpolate input here.
+  const receiptPredicate = RECEIPT_PREDICATES[action]!;
+  // Split JSON control escapes before filtering long tokens: u0001 + a valid
+  // 250-byte local part would otherwise exceed the cap. Keep the literal stream
+  // too, since an escape-looking prefix can itself be part of the mailbox.
+  // Both streams have locale-independent ASCII tokens of at most 254 bytes.
+  const folded = `lower((${fields}) COLLATE "C")`;
+  const separated = String.raw`regexp_replace(${folded}, '\\(?:[bfnrt]|u00[01][0-9a-f])', ' ', 'g')`;
+  const bounded = (value: string) => `regexp_split_to_array(regexp_replace(${value}, '[a-z0-9]{255,}', ' ', 'g'), '[^a-z0-9]+')`;
+  const expression = Prisma.raw(`(${bounded(folded)} || ${bounded(separated)})`);
+  // Unicode-only mailboxes have no ASCII token. Scan only process receipts and
+  // let the same exact ownership check decide; never silently return no rows.
+  if (!/[a-z0-9]/i.test(email)) {
+    return readIds(db, Prisma.sql`SELECT "id" FROM ${Prisma.raw(`"${table}"`)} WHERE ${receiptPredicate}`, table);
+  }
+  // JSON serialization can join a preceding control escape to the first email
+  // token ("\\nada" -> "nada"). Accept those prefixes as candidates too; the
+  // remaining tokens and the final whole-email check still enforce ownership.
+  return readIds(db, Prisma.sql`
+    WITH needle AS (SELECT array_remove(regexp_split_to_array(lower(${email}::text COLLATE "C"), '[^a-z0-9]+'), '') AS tokens)
+    SELECT "id" FROM ${Prisma.raw(`"${table}"`)}, needle
+    WHERE ${receiptPredicate}
+      AND ${expression} @> tokens[2:]
+      AND ${expression} && ARRAY(SELECT prefix || tokens[1] FROM unnest(${RECEIPT_PREFIXES}::text[]) AS prefix)
+  `, table);
 }
