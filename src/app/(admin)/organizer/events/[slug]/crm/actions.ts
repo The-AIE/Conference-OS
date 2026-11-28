@@ -945,8 +945,9 @@ export type CrmCollisionReviewRow = {
   existingLastName: string | null;
   createdAt: string;
   /**
-   * Return this fingerprint unchanged with accept, reject, or skip so the server can reject decisions
-   * about a payload the administrator has not seen.
+   * Return this fingerprint unchanged on same-person, different-person, or skip decisions for the
+   * server freshness check. The listing omits incomingEventId, so a stored event ID can cause a
+   * mismatch even when the displayed collision has not changed.
    */
   snapshotFingerprint: string;
 };
@@ -1067,8 +1068,8 @@ export async function reEnrichCrmContactAction(
       message: result.created ? 'Enrichment created' : 'Enrichment refreshed',
     };
   } catch (error) {
-    // Log enrichment failures on the server and return a generic client error because raw exceptions
-    // can expose queries or provider details. Keep email and other PII out of both channels.
+    // Exceptions reaching this catch are logged raw and return a generic client error. Provider
+    // errors returned by enrichCrmContact above reach the client unchanged; neither path scrubs PII.
     // eslint-disable-next-line no-console -- spy-tested
     console.error('reEnrichCrmContactAction failed:', error);
     return {
