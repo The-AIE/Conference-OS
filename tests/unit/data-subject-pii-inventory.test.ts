@@ -46,8 +46,15 @@ function isPiiFieldName(name: string): boolean {
 }
 
 
+function isClerkId(name: string, comment = ''): boolean {
+  const tokens = piiNameTokens(name);
+  return tokens.includes('clerk') ||
+    (tokens.includes('user') && tokens.some(token => ['id', 'identifier'].includes(token))) ||
+    /(?:clerk.*ids?|userIds?)$/i.test(name) || /clerk[ -]+(?:user[ -]+)?id/i.test(comment);
+}
+
 const PERSON_REFERENCE_NAME = /(?:clerk.*ids?|userIds?|registrationIds?|By(?:Id)?)$/i;
-export type SchemaField = { name: string; type: string; optional: boolean; pii: boolean; personReference: boolean };
+export type SchemaField = { name: string; type: string; optional: boolean; pii: boolean; personReference: boolean; clerkId: boolean };
 
 /**
  * Fail closed. An empty file, an unclosed model, or a model with no field
@@ -62,7 +69,14 @@ export function readSchemaModels(schemaText: string): Map<string, SchemaField[]>
   let depth = 0;
   let docs: string[] = [];
   const registrationScalars = new Map<string, Set<string>>();
-  const lines = schemaText.split('\n');
+  // Consume strings and line comments first, so their block markers are inert.
+  // Preserve newlines while removing block comments across model/field lines.
+  const uncommented = schemaText.replace(/"(?:\\.|[^"\\])*"|\/\/[^\n]*|\/\*[\s\S]*?(?:\*\/|$)/g, token => {
+    if (!token.startsWith('/*')) return token;
+    if (!token.endsWith('*/')) throw new Error('schema block comment was not closed');
+    return token.replace(/[^\n]/g, ' ');
+  });
+  const lines = uncommented.split('\n');
   for (const line of lines) {
     // Match strings before looking for a comment; preserve a real comment's
     // full text, including any quoted Clerk-id marker inside it.
@@ -96,11 +110,11 @@ export function readSchemaModels(schemaText: string): Map<string, SchemaField[]>
     if (field?.[1] && field[2] && !trimmed.startsWith('@@')) {
       const type = field[2];
       const optional = type.endsWith('?');
-      const named = isPiiFieldName(field[1]) && /^(?:String(?:\?|\[\])?|(?:DateTime|Json)\??)$/.test(type);
+      const named = isPiiFieldName(field[1]) && /^(?:String(?:\?|\[\])?|(?:DateTime|Json|Int|BigInt|Float|Decimal)\??)$/.test(type);
       const marked = docs.some((doc) => /(^|\s)@pii\b/.test(doc));
       const comment = [...docs, unquoted.match(/\/\/.*$/)?.[0] ?? ''].join(' ');
-      const personReference = /^String(?:\?|\[\])?$/.test(type) &&
-        (PERSON_REFERENCE_NAME.test(field[1]) || /clerk[ -]+(?:user[ -]+)?id/i.test(comment));
+      const clerkId = /^String(?:\?|\[\])?$/.test(type) && isClerkId(field[1], comment);
+      const personReference = clerkId || (/^String(?:\?|\[\])?$/.test(type) && PERSON_REFERENCE_NAME.test(field[1]));
       if (/^Registration\??$/.test(type)) {
         const scalars = /fields:\s*\[([^\]]+)\]/.exec(structural)?.[1];
         if (scalars) {
@@ -115,6 +129,7 @@ export function readSchemaModels(schemaText: string): Map<string, SchemaField[]>
         optional,
         pii: named || marked || personReference,
         personReference,
+        clerkId,
       });
     }
     docs = [];
@@ -552,9 +567,10 @@ function missingOwnedSelectors(models: readonly (typeof COVERAGE_MODELS)[number]
       if (NON_CONTACT_FIELDS[key]) continue;
       const tokens = piiNameTokens(field);
       const phone = tokens.some(token => PHONE_PII_TOKENS.includes(token)) || /phones?(?:numbers?)?$/i.test(field);
-      const clerk = tokens.includes('clerk') || (tokens.includes('user') && tokens.some(token => ['id', 'identifier'].includes(token))) || /(?:clerk.*ids?|userIds?)$/i.test(field);
+      const schemaField = schema.get(spec.model)?.find(item => item.name === field);
+      const clerk = isClerkId(field) || schemaField?.clerkId;
       const email = tokens.some(token => EMAIL_PII_TOKENS.includes(token)) || /email(?:s|norm|normalized|list|address(?:es)?)?$/i.test(field) || ['alias', 'aliasAny', 'aliasRow', 'emails'].includes(op);
-      const type = schema.get(spec.model)?.find(item => item.name === field)?.type;
+      const type = schemaField?.type;
       const scalar = /^String\??$/.test(type ?? '');
       const selects = phone
         ? scalar && spec.phone?.includes(field)
@@ -813,6 +829,21 @@ function assertPrimaryWritePayloads(text: string, overrides: Readonly<Record<str
     if (!ts.isObjectLiteralExpression(value)) throw new Error(`${model} payload is no longer an inline object; update the contract guard`);
     const keys = value.properties.map((prop) => {
       if (!ts.isPropertyAssignment(prop) || !ts.isIdentifier(prop.name)) throw new Error(`${model} has an unsupported payload property`);
+      // Exact keys alone cannot prove a write: Prisma omits skip/undefined.
+      // Inspect nested expressions too (conditionals and object spreads).
+      const rejectOmissions = (node: ts.Node): void => {
+        const expression = unwrap(node);
+        if ((ts.isIdentifier(expression) && expression.text === 'undefined') || ts.isVoidExpression(expression) ||
+            (ts.isPropertyAccessExpression(expression) && ts.isIdentifier(unwrap(expression.expression)) &&
+              unwrap(expression.expression).getText(source) === 'Prisma' && expression.name.text === 'skip') ||
+            (ts.isElementAccessExpression(expression) && ts.isIdentifier(unwrap(expression.expression)) &&
+              unwrap(expression.expression).getText(source) === 'Prisma' &&
+              ts.isStringLiteral(expression.argumentExpression) && expression.argumentExpression.text === 'skip')) {
+          throw new Error(`${model} has an explicit omission payload value`);
+        }
+        ts.forEachChild(expression, rejectOmissions);
+      };
+      rejectOmissions(prop.initializer);
       return prop.name.text;
     });
     if (found.has(model)) throw new Error(`${model} has multiple write payloads; update the contract guard`);
@@ -1010,7 +1041,7 @@ it.each([
   for (const type of ['String', 'String?', 'String[]']) {
     expect(readSchemaModels(`model Probe {\n ${field} ${type}\n}`).get('Probe')?.[0]?.pii, `${field}: ${type}`).toBe(true);
   }
-  expect(readSchemaModels(`model Probe {\n ${field} Int\n}`).get('Probe')?.[0]?.pii).toBe(false);
+  expect(readSchemaModels(`model Probe {\n ${field} Int\n}`).get('Probe')?.[0]?.pii).toBe(true);
 });
 
 it.each([
@@ -1208,6 +1239,9 @@ it('classifies the complete live-schema delta introduced by token detection', ()
     'Registration.phoneVerifyExpiresAt': 'OWNED',
     'Registration.smsConsentAt': 'OWNED/retained-provenance',
     'Broadcast.smsBody': 'LINKED',
+    'Broadcast.emailSent': 'CONFIG',
+    'Broadcast.smsSent': 'CONFIG',
+    'SponsorTier.emailMailings': 'CONFIG',
     'EulaAcceptance.ipAddress': 'OWNED/cleared',
     'OffsiteEvent.address': 'CONFIG',
     'Registration.smsConsentSource': 'OWNED/retained-provenance',
@@ -1420,3 +1454,62 @@ it.each(['dateOfBirth', 'address', 'birthday', 'birthYear', 'profilePicture'])(
     }
   },
 );
+
+// Round 20: comment contents cannot end a model or invent fields.
+it.each(['/* } */', '/* start\n }\n */', '/* } */ label String @default("/* } //") // }'])(
+  'ignores block-comment braces before a personal field: %s', comment => {
+    expect(() => classify(`model Unclassified {\n ${comment}\n email String\n}`)).toThrow(/stores personal data/);
+  },
+);
+it('ignores model and field syntax inside block comments', () => {
+  const schema = '/* model Fake {\n email String\n} */\nmodel Probe {\n /* email String\n } */\n count Int\n}';
+  expect([...readSchemaModels(schema).keys()]).toEqual(['Probe']);
+  expect(readSchemaModels(schema).get('Probe')?.map(field => field.name)).toEqual(['count']);
+  expect(() => classify(schema)).not.toThrow();
+});
+
+it.each(['birthYear', 'phone', 'mobileNumber', 'dateOfBirth', 'ipAddress'])(
+  'detects numeric personal roots: %s', field => {
+    for (const type of ['Int', 'Int?', 'BigInt', 'BigInt?', 'Float', 'Float?', 'Decimal', 'Decimal?']) {
+      expect(() => classify(`model Unclassified {\n ${field} ${type}\n}`)).toThrow(/stores personal data/);
+    }
+  },
+);
+it.each(['count', 'capacity', 'sortOrder'])(
+  'does not classify unrelated numeric fields: %s', field => {
+    expect(() => classify(`model Unclassified {\n ${field} Int?\n}`)).not.toThrow();
+  },
+);
+
+it.each(['reviewerId String? // Clerk user id', '// Clerk user id\n reviewerId String?', '/// Clerk user id\n reviewerId String?'])(
+  'requires an owned selector for a comment-derived Clerk id: %s', field => {
+    const spec = { ...COVERAGE_MODELS.find(s => s.model === 'BroadcastRecipient')!, redact: { reviewerId: 'null' as const } };
+    const schema = readSchemaModels(`model BroadcastRecipient {\n ${field}\n}`);
+    expect(missingOwnedSelectors([spec], schema)).toEqual(['BroadcastRecipient.reviewerId']);
+    expect(missingOwnedSelectors([{ ...spec, id: [['reviewerId', 'clerk']] }], schema)).toEqual([]);
+    expect(missingOwnedSelectors([{ ...spec, id: [['reviewerId', 'registration']] }], schema)).toEqual(['BroadcastRecipient.reviewerId']);
+  },
+);
+it('does not require a Clerk selector for a Registration relation scalar', () => {
+  const spec = { ...COVERAGE_MODELS.find(s => s.model === 'BroadcastRecipient')!, redact: { owner: 'null' as const }, id: [['owner', 'registration']] as const };
+  const schema = readSchemaModels('model BroadcastRecipient {\n owner String?\n person Registration? @relation(fields: [owner], references: [id])\n}');
+  expect(schema.get('BroadcastRecipient')?.[0]?.personReference).toBe(true);
+  expect(missingOwnedSelectors([spec], schema)).toEqual([]);
+});
+
+it.each(['Prisma.skip', 'undefined', '(Prisma.skip)', '(undefined as string)', 'void 0', 'Prisma["skip"]'])(
+  'rejects explicit inline erasure omissions: %s', value => {
+    const text = readFileSync(path.resolve('src/lib/data-subject-rights/erase.ts'), 'utf8');
+    expect(text).toContain("data: { value: '[redacted]' }");
+    expect(() => assertPrimaryWritePayloads(text.replace("data: { value: '[redacted]' }", `data: { value: ${value} }`)))
+      .toThrow(new Error('RegistrationAnswer has an explicit omission payload value'));
+  },
+);
+it('rejects spread of undefined in an inline erasure payload', () => {
+  const text = readFileSync(path.resolve('src/lib/data-subject-rights/erase.ts'), 'utf8');
+  expect(() => assertPrimaryWritePayloads(text.replace("data: { value: '[redacted]' }", 'data: { ...undefined }')))
+    .toThrow(new Error('RegistrationAnswer has an unsupported payload property'));
+});
+it('accepts an explicit inline redaction value', () => {
+  expect(() => assertPrimaryWritePayloads(readFileSync(path.resolve('src/lib/data-subject-rights/erase.ts'), 'utf8'))).not.toThrow();
+});

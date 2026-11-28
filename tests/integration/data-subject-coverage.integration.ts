@@ -69,7 +69,7 @@ async function main() {
       return [];
     } }, table as keyof typeof PHONE_COLUMNS, columns[0], [phone]);
   }
-  const phoneForms = ['+44 20 7946 0958', '0044 20 7946 0958', '0000 44 20 7946 0958', '000000442079460958'];
+  const phoneForms = ['+44 20 7946 0958', '0044 20 7946 0958', '0000 44 20 7946 0958', '000000442079460958', '00 00 44 20 7946 0958', '0 0 0 0 44 20 7946 0958', '00 000044 20 7946 0958', '0 00044 20 7946 0958'];
   for (const [index, phone] of [...phoneForms, '000000442079460959'].entries()) {
     await db.commPreference.create({ data: { id: `fix4-phone-${index}`, email: `phone-${index}@example.invalid`, phone, channel: 'sms', category: 'transactional' } });
   }

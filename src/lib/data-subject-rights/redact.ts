@@ -151,15 +151,25 @@ function exactPhoneSpans(value: string, subjectDigits: string, runs: PhoneGroup[
     // Explicit plus prefixes begin new runs. Suppress their local suffixes only
     // through 15 raw digits; longer runs can contain a separate subject phone.
     const international = groups[0]!.international;
+    // Jump over zero-only groups in constant time per start. Their parity is
+    // enough to normalize arbitrarily many split 00 pairs without rescanning.
+    const nextNonzero = new Array<number>(groups.length + 1);
+    nextNonzero[groups.length] = groups.length;
+    for (let index = groups.length - 1; index >= 0; index -= 1) {
+      nextNonzero[index] = groups[index]!.leadingZeros === groups[index]!.digits.length
+        ? nextNonzero[index + 1]! : index;
+    }
     for (let first = 0; first < groups.length; first += 1) {
       if (continuesAt(first)) continue;
-      // Allow the initial group's repeated 00 prefix and one split 00 pair.
-      // Raw digits AND groups stay bounded even when every group is zero.
-      const maxDigits = subjectDigits.length + Math.max(2, groups[first]!.leadingZeros);
-      let digits = '';
-      let leadingZeros = 0;
+      // Keep the final zero-only group so odd zero prefixes remain significant.
+      const begin = Math.max(first, nextNonzero[first]! - 1);
+      const skippedZeros = (groups[begin - 1]?.rawEnd ?? 0) - (groups[first - 1]?.rawEnd ?? 0);
+      const joinedZeros = nextNonzero[first]! > begin ? (groups[nextNonzero[first]!]?.leadingZeros ?? 0) : 0;
+      const maxDigits = subjectDigits.length + Math.max(2, groups[begin]!.leadingZeros) + joinedZeros + skippedZeros % 2;
+      let digits = '0'.repeat(skippedZeros % 2);
+      let leadingZeros = digits.length;
       let inPrefix = true;
-      for (let last = first; last < groups.length && last - first < maxDigits; last += 1) {
+      for (let last = begin; last < groups.length && last - begin < maxDigits; last += 1) {
         const group = groups[last]!;
         // Only a literal (0) immediately after an explicit country-code group
         // is a trunk prefix. It remains inside the eventual replacement span.

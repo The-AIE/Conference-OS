@@ -321,6 +321,9 @@ export const PII_EXEMPTIONS: Readonly<Record<string, string>> = {
 
 /** Field-level decisions for token detection; new fields do not inherit these exceptions. */
 export const PII_FIELD_CLASSIFICATIONS: Readonly<Record<string, string>> = {
+  'Broadcast.emailSent': 'CONFIG: Aggregate email delivery count for the broadcast, with no individual recipient identity.',
+  'Broadcast.smsSent': 'CONFIG: Aggregate SMS delivery count for the broadcast, with no individual recipient identity.',
+  'SponsorTier.emailMailings': 'CONFIG: Number of promotional mailings included in a sponsorship tier, not recipient contact data.',
   'Registration.emailVerifiedAt': 'OWNED/retained-provenance: The registration retains the email verification timestamp as verification evidence; erasure clears the mailbox and verification capability, not this timestamp.',
   'Registration.emailVerifyExpiresAt': 'OWNED: The primary registration write clears the email verification expiry together with the subject verification token hash.',
   'Registration.phoneVerifiedAt': 'OWNED/retained-provenance: The registration retains the phone verification timestamp as verification evidence; erasure clears the phone and verification capability, not this timestamp.',

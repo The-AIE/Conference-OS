@@ -195,7 +195,8 @@ When supplying a phone for subject discovery, use a verified number with at
 least seven digits after normalization. Punctuation does not count toward the
 minimum; an invalid supplied phone rejects discovery instead of being silently
 ignored. Punctuation and `00` variants normalize to the same digits. International
-`+44…` and `0044…` forms match. A 10-digit subject matches the same number prefixed with `1`.
+`+44…` and `0044…` forms match. Repeated `00` prefixes also normalize across
+separators: `00 00 44 20 7946 0958` is fully redacted for subject `442079460958`. A 10-digit subject matches the same number prefixed with `1`.
 Only an 11-digit subject explicitly supplied with `+1` or `%2B1` also
 matches its 10-digit national form when that form stays unchanged by normalization.
 For example, `+10055512345` does not expand to `0055512345` or `55512345`.
