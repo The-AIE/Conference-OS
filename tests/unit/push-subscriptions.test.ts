@@ -41,6 +41,7 @@ function makeDb() {
 
   const db: PushSubscriptionDb = {
     pushSubscription: {
+      findUnique: vi.fn(async ({ where }) => rows.get(where.endpoint) ?? null),
       upsert: vi.fn(async ({ where, create, update }) => {
         const existing = rows.get(where.endpoint);
         if (existing) {
@@ -154,6 +155,37 @@ describe('push-subscriptions (#74)', () => {
     expect(second.ok).toBe(true);
     expect(rows.size).toBe(1);
     expect([...rows.values()][0].p256dh).toBe('p2');
+  });
+
+  it('does not let another Clerk user take over an existing endpoint', async () => {
+    const { db, rows } = makeDb();
+    await upsertPushSubscription(
+      {
+        endpoint: 'https://push.example/owned',
+        keys: { p256dh: 'victim-p256dh', auth: 'victim-auth' },
+        email: 'victim@example.com',
+        clerkUserId: 'user_victim',
+      },
+      db
+    );
+
+    const result = await upsertPushSubscription(
+      {
+        endpoint: 'https://push.example/owned',
+        keys: { p256dh: 'attacker-p256dh', auth: 'attacker-auth' },
+        email: 'attacker@example.com',
+        clerkUserId: 'user_attacker',
+      },
+      db
+    );
+
+    expect(result).toEqual({ ok: false, reason: 'not_owner' });
+    expect(rows.get('https://push.example/owned')).toMatchObject({
+      p256dh: 'victim-p256dh',
+      auth: 'victim-auth',
+      email: 'victim@example.com',
+      clerkUserId: 'user_victim',
+    });
   });
 
   it('deletes by endpoint', async () => {
