@@ -84,7 +84,9 @@ export function isPublishedLegalDocument(
 /**
  * Require published, placeholder-free terms, privacy, and refund documents before collecting real
  * registrations or payments. Code of conduct, cookie, and accessibility documents remain
- * recommended rather than required.
+ * recommended rather than required. TERMS supplies the clickwrap contract for paid and free
+ * registrations; PRIVACY discloses PII collection at signup; REFUNDS discloses cancellation and
+ * refund policy when taking payment.
  */
 export const REQUIRED_GO_LIVE_LEGAL_DOC_TYPES = [
   'TERMS',

@@ -4,9 +4,9 @@
  */
 
 /**
- * Guard pasted image URLs against data URIs so oversized inline content cannot enter controlled
- * fields. File uploads use the existing UploadThing eventImage route with PNG/JPEG/WebP
- * restrictions, no SVG, and a 4MB logo cap.
+ * Reject every data: URI pasted into a controlled image URL field, regardless of its size. File
+ * uploads use the existing UploadThing eventImage route with PNG/JPEG/WebP restrictions, no SVG,
+ * and a 4MB logo cap.
  */
 
 import {

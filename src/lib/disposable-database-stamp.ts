@@ -4,10 +4,12 @@
  */
 
 /**
- * Allow destructive seed and purge scripts to recognize a fresh disposable database only when its
- * stamp matches the current connection target and the host guard finds no protected host, ambiguous
- * authority, parse error, or unknown hostaddr. A stamp cannot override PROTECTED_DATABASE_HOSTS or
- * survive copying to a different target, and operators create it with npm run db:stamp-disposable.
+ * Allow destructive seed and purge scripts to recognize a fresh disposable database only when
+ * its stamp matches the current connection target and the relaxed host guard finds no protected
+ * host, authority/driver disagreement, parse error, or unknown hostaddr. Seed/purge otherwise
+ * refuse any target the strict host guard cannot prove non-production; a matching stamp uses the
+ * relaxed guard. A stamp cannot override PROTECTED_DATABASE_HOSTS or survive copying to a
+ * different target, and operators create it with npm run db:stamp-disposable.
  */
 
 import { parse as parsePgConnectionString } from "pg-connection-string";

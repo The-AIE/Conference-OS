@@ -5,9 +5,10 @@
 
 /**
  * Provide RFC 8414/9728 discovery, RFC 7591 registration, and authorization-code exchange with
- * PKCE, minting existing cos_ keys only after the shared mcp-admin-metadata.ts gate with the
- * deliberate Clerk MCP admin scopes, including expenses:write and legal:write. Existing keys retain
- * their stored scopes until reauthorization; new lifetimes resolve from the site setting, then
+ * PKCE, minting new keys of the existing cos_ API-key type only after the shared
+ * mcp-admin-metadata.ts gate with the deliberate Clerk MCP admin scopes, including
+ * expenses:write and legal:write. Existing keys retain their stored scopes until
+ * reauthorization; new lifetimes resolve from the site setting, then
  * MCP_OAUTH_ACCESS_TOKEN_TTL_HOURS, then the 365-day default in mcp-oauth-ttl.ts.
  */
 

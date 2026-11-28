@@ -5,10 +5,10 @@
 
 /**
  * Seal sensitive fields with secrets-encryption's AES-256-GCM primitives, enc:v1: format, and
- * SECRETS_ENCRYPTION_KEY so database backups alone cannot reveal ciphertext; authorization still
- * controls who may open values. Read legacy plaintext for compatibility and seal non-empty writes
- * when configured, preserving null and empty strings for disconnect semantics without hardcoding
- * key material.
+ * SECRETS_ENCRYPTION_KEY so database dumps or backups alone cannot reveal sealed plaintext;
+ * authorization still controls who may open values. Read legacy plaintext for compatibility and
+ * seal non-empty writes when configured, preserving null and empty strings for disconnect
+ * semantics without hardcoding key material.
  */
 
 import {

@@ -7,7 +7,8 @@
  * Delegate requireSiteAdmin and requireEventPermission directly to requireAdmin without querying
  * the database or branching on actions or event references. This gate does not resolve child ids;
  * UNPARSED_EVENT_REF marks an unavailable reference and must never be treated as an event id or
- * wildcard.
+ * wildcard. Callers needing event-level permission must resolve the event ID from child IDs
+ * themselves; this module will not perform that resolution.
  */
 
 import { requireAdmin } from "@/lib/auth";

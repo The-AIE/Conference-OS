@@ -7,7 +7,9 @@
  * MCP capabilities increase from speaker_admin through event_admin to cos_admin, with missing roles
  * remaining read-only and ApiKey.eventId independently limiting the event scope. Human authorize()
  * permissions in src/lib/authz.ts complement this API-key policy and must not be treated as
- * interchangeable.
+ * interchangeable. Each tier is a strict superset: mint speaker_admin and event_admin keys with
+ * eventId set, and reserve system-wide keys with eventId null for cos_admin. Keys without a role
+ * remain read-only so existing public keys keep working.
  */
 
 import { SITE_ADMIN_ROLE } from "./access-directory";

@@ -5,9 +5,10 @@
 
 /**
  * Classify potential Clerk account references as data without reading or writing the database.
- * Completeness checks detect only named string fields and explicit actor names, so manually
- * register embedded IDs such as KarmaLedgerEntry.oneTimeKey and do not assume unrelated names or
- * no-identity JSON are covered.
+ * Completeness checks detect String/String[] columns whose names contain clerk or end in
+ * By/UserId/ActorId/OwnerId/AssigneeId/ReviewerId/AuthorId, case-insensitively, plus explicit actor
+ * names. Register embedded IDs such as KarmaLedgerEntry.oneTimeKey manually; unrelated names and
+ * no-identity JSON are not automatically covered.
  */
 
 export const ACCOUNT_REFERENCE_POLICIES = [

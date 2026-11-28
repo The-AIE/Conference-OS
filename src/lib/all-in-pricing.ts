@@ -4,7 +4,8 @@
  */
 
 /**
- * Do not add platform or service fees above displayed ticket prices. When Stripe automatic tax is
+ * Follow the FTC all-in pricing rule: do not add platform or service fees above displayed ticket
+ * prices. When Stripe automatic tax is
  * enabled, any excess charge must be attributable to tax disclosed on the Checkout Session through
  * total_details.amount_tax or total_tax_amounts.
  */

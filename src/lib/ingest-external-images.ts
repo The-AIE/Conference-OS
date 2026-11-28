@@ -6,7 +6,9 @@
 /**
  * Default asset migration to a report-only dry run, and in live mode replace URLs by
  * compare-and-swap only after durable upload to this install's storage, retaining originals and
- * skipping already-owned assets. Reject unsafe schemes, credentials, internal hosts, IP literals,
+ * skipping only assets owned by this install; foreign *.ufs.sh apps remain external and migrate.
+ * A mid-row interruption leaves the original URL intact. Reject unsafe schemes, credentials,
+ * internal hosts, IP literals,
  * and private DNS results before fetch, then pin connections to validated addresses to prevent
  * rebinding; scripts/ingest-external-images.mjs is the CLI entry.
  */

@@ -166,7 +166,8 @@ export function writeHomepageSectionConfig(
 
 /**
  * Expose HomepageWriteFailure messages for expected refusals such as invalid keys, limits, and
- * conflicts. Unexpected error messages must not be echoed to callers.
+ * conflicts. Unexpected error messages must not be echoed to callers. Deliberately retain
+ * name === "Error" so existing callers and MCP clients see unchanged error output.
  */
 export class HomepageWriteFailure extends Error {}
 

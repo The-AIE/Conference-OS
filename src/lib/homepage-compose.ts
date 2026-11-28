@@ -5,8 +5,8 @@
 
 /*
  * Render registry sections in resolver order using keyed Fragments so composition adds no DOM
- * wrapper. Skip unsupported types or missing renderers without substituting content; inability to
- * render is not evidence of correctness.
+ * wrapper. Use the resolver key on each Fragment, never a DOM wrapper. Skip unsupported types or
+ * missing renderers without throwing, logging, placeholders, or fallback content.
  */
 
 import { createElement, Fragment } from 'react';
