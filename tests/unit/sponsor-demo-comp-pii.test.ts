@@ -83,6 +83,15 @@ import type { CompPassesPanel } from "@/lib/sponsor-comp-passes";
 const EVENT_SPONSOR_ID = "event-sponsor-real";
 const ATTENDEE_EMAIL = "real.attendee@example.com";
 const ATTENDEE_NAME = "Real Attendee";
+const SPONSOR_CONTACT_NAME = "Private Sponsor Contact";
+const SPONSOR_CONTACT_EMAIL = "private.sponsor@example.com";
+const SPONSOR_CONTACT_PHONE = "+1-555-0109";
+const SPONSOR_CLERK_USER_ID = "user_private_sponsor";
+const STRIPE_PAYMENT_ID = "pi_private_sponsor_payment";
+const CONTRACT_URL = "https://contracts.example/private-sponsor.pdf";
+const SPONSOR_NOTES = "Private organizer notes for this sponsor";
+const PIPELINE_AMOUNT_CENTS = 9876543;
+const OTHER_SPONSOR_PURCHASE_ID = "purchase-other-sponsor-private";
 
 function pageProps() {
   return {
@@ -91,12 +100,22 @@ function pageProps() {
   };
 }
 
+type DashboardProps = {
+  eventSponsor: Record<string, unknown>;
+  passesPanel: CompPassesPanel;
+  addOns: Array<Record<string, unknown>>;
+};
+
 type SponsorPageElement = ReactElement<{
-  children: Array<ReactElement<{ passesPanel: CompPassesPanel }>>;
+  children: Array<ReactElement<DashboardProps>>;
 }>;
 
+function dashboardPropsFrom(page: SponsorPageElement): DashboardProps {
+  return page.props.children[0].props;
+}
+
 function passesFrom(page: SponsorPageElement): CompPassesPanel {
-  return page.props.children[0].props.passesPanel;
+  return dashboardPropsFrom(page).passesPanel;
 }
 
 describe("sponsor dashboard demo comp-pass privacy (#476)", () => {
@@ -121,10 +140,57 @@ describe("sponsor dashboard demo comp-pass privacy (#476)", () => {
         startDate: new Date("2026-12-01T00:00:00Z"),
         endDate: new Date("2026-12-02T00:00:00Z"),
         demoMode: true,
-        sponsorAddOns: [],
+        sponsorAddOns: [
+          {
+            id: "addon-real",
+            eventId: "event-demo",
+            name: "Reception",
+            description: "Reception sponsor",
+            price: 250000,
+            inventory: 3,
+            displayOrder: 0,
+            isActive: true,
+            purchases: [
+              {
+                id: "purchase-own-sponsor",
+                eventSponsorId: EVENT_SPONSOR_ID,
+                addOnId: "addon-real",
+                paid: true,
+                createdAt: new Date("2026-01-01T00:00:00Z"),
+              },
+              {
+                id: OTHER_SPONSOR_PURCHASE_ID,
+                eventSponsorId: "event-sponsor-other",
+                addOnId: "addon-real",
+                paid: false,
+                createdAt: new Date("2026-01-02T00:00:00Z"),
+              },
+            ],
+          },
+        ],
       },
-      sponsor: { id: "sponsor-real", companyName: "Real Sponsor", logoUrl: null },
-      tier: { ticketsIncluded: 1, benefitItems: [] },
+      sponsor: {
+        id: "sponsor-real",
+        companyName: "Real Sponsor",
+        logoUrl: null,
+        contactName: SPONSOR_CONTACT_NAME,
+        contactEmail: SPONSOR_CONTACT_EMAIL,
+        contactPhone: SPONSOR_CONTACT_PHONE,
+        clerkUserId: SPONSOR_CLERK_USER_ID,
+      },
+      paid: true,
+      stripePaymentId: STRIPE_PAYMENT_ID,
+      contractUrl: CONTRACT_URL,
+      notes: SPONSOR_NOTES,
+      pipelineAmountCents: PIPELINE_AMOUNT_CENTS,
+      tier: {
+        id: "tier-real",
+        name: "Gold",
+        ticketsIncluded: 1,
+        boothIncluded: false,
+        boothSizeOptions: [],
+        benefitItems: [],
+      },
       benefitStatuses: [],
       addOns: [],
       booths: [],
@@ -186,6 +252,34 @@ describe("sponsor dashboard demo comp-pass privacy (#476)", () => {
     expect(mocks.registrationFindMany).not.toHaveBeenCalled();
   });
 
+  it("serializes only the demo-safe dashboard projection", async () => {
+    mocks.access.mockResolvedValue({ mode: "demo", readOnly: true, userId: null });
+
+    const page = (await SponsorshipDetailPage(pageProps())) as SponsorPageElement;
+    const props = dashboardPropsFrom(page);
+    const serialized = JSON.stringify(props);
+
+    for (const privateValue of [
+      SPONSOR_CONTACT_NAME,
+      SPONSOR_CONTACT_EMAIL,
+      SPONSOR_CONTACT_PHONE,
+      SPONSOR_CLERK_USER_ID,
+      STRIPE_PAYMENT_ID,
+      CONTRACT_URL,
+      SPONSOR_NOTES,
+      String(PIPELINE_AMOUNT_CENTS),
+      OTHER_SPONSOR_PURCHASE_ID,
+      ATTENDEE_EMAIL,
+      ATTENDEE_NAME,
+    ]) {
+      expect(serialized).not.toContain(privateValue);
+    }
+    expect(props.eventSponsor).not.toHaveProperty("paid");
+    expect(props.addOns).toEqual([
+      expect.objectContaining({ id: "addon-real", purchaseCount: 2 }),
+    ]);
+  });
+
   it("keeps claimed-attendee identity visible to the owning sponsor", async () => {
     mocks.access.mockResolvedValue({ mode: "user", readOnly: false, userId: "owner-user" });
 
@@ -211,5 +305,13 @@ describe("sponsor dashboard demo comp-pass privacy (#476)", () => {
       where: { id: { in: ["registration-real"] } },
       select: { id: true, firstName: true, lastName: true },
     });
+    expect(dashboardPropsFrom(page).eventSponsor).toEqual(
+      expect.objectContaining({
+        id: EVENT_SPONSOR_ID,
+        paid: true,
+        sponsor: expect.objectContaining({ companyName: "Real Sponsor" }),
+        tier: expect.objectContaining({ name: "Gold" }),
+      }),
+    );
   });
 });
