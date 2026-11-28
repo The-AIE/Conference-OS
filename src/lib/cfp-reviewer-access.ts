@@ -20,9 +20,10 @@ export type CfpReviewerAccess =
     };
 
 /**
- * Fail closed unless the caller is a Clerk admin, a non-removed linked reviewer, an active event
- * member allowed cfp:review, or a reviewer magic-link session scoped to this event. Auto-link
- * verified invitations and use a synthetic reviewer subject for cookie-only scoring uniqueness.
+ * Fail closed unless the caller is a Clerk admin, has a non-removed reviewer invitation for this
+ * event matching their Clerk user ID or email, is an active event member allowed cfp:review, or has
+ * a reviewer magic-link session scoped to this event. Auto-link verified invitations and use a
+ * synthetic reviewer subject for cookie-only scoring uniqueness.
  */
 export async function getEventCfpReviewerAccess(
   eventId: string
