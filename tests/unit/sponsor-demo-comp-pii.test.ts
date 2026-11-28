@@ -92,6 +92,9 @@ const CONTRACT_URL = "https://contracts.example/private-sponsor.pdf";
 const SPONSOR_NOTES = "Private organizer notes for this sponsor";
 const PIPELINE_AMOUNT_CENTS = 9876543;
 const OTHER_SPONSOR_PURCHASE_ID = "purchase-other-sponsor-private";
+const OWN_SPONSOR_PURCHASE_ID = "purchase-own-sponsor";
+const DRAFT_BOOTH_HEADLINE = "Confidential launch draft";
+const OVERRIDE_ALLOTMENT = 8675309;
 
 function pageProps() {
   return {
@@ -104,6 +107,7 @@ type DashboardProps = {
   eventSponsor: Record<string, unknown>;
   passesPanel: CompPassesPanel;
   addOns: Array<Record<string, unknown>>;
+  compUsage: Record<string, unknown>;
 };
 
 type SponsorPageElement = ReactElement<{
@@ -193,9 +197,27 @@ describe("sponsor dashboard demo comp-pass privacy (#476)", () => {
         benefitItems: [],
       },
       benefitStatuses: [],
-      addOns: [],
+      addOns: [
+        {
+          id: OWN_SPONSOR_PURCHASE_ID,
+          addOnId: "addon-real",
+          paid: true,
+          addOn: {
+            name: "Reception",
+            description: "Reception sponsor",
+            price: 250000,
+          },
+        },
+      ],
       booths: [],
-      virtualBooth: null,
+      virtualBooth: {
+        headline: DRAFT_BOOTH_HEADLINE,
+        body: "Unpublished booth copy",
+        videoUrl: "https://video.example/private-draft",
+        isPublished: false,
+        offers: [],
+        assets: [],
+      },
     });
     mocks.listBooths.mockResolvedValue([]);
     mocks.effectiveBenefits.mockResolvedValue({ benefits: [], statuses: [] });
@@ -221,7 +243,7 @@ describe("sponsor dashboard demo comp-pass privacy (#476)", () => {
       used: 1,
       summaryLabel: "1 of 1 passes claimed",
       tierTicketsIncluded: 1,
-      overrideAllotment: null,
+      overrideAllotment: OVERRIDE_ALLOTMENT,
     });
   });
 
@@ -270,12 +292,23 @@ describe("sponsor dashboard demo comp-pass privacy (#476)", () => {
       SPONSOR_NOTES,
       String(PIPELINE_AMOUNT_CENTS),
       OTHER_SPONSOR_PURCHASE_ID,
+      DRAFT_BOOTH_HEADLINE,
+      String(OVERRIDE_ALLOTMENT),
       ATTENDEE_EMAIL,
       ATTENDEE_NAME,
     ]) {
       expect(serialized).not.toContain(privateValue);
     }
     expect(props.eventSponsor).not.toHaveProperty("paid");
+    expect(props.eventSponsor).toEqual(
+      expect.objectContaining({
+        addOns: [
+          expect.not.objectContaining({ paid: expect.anything() }),
+        ],
+        virtualBooth: null,
+      }),
+    );
+    expect(props.compUsage).not.toHaveProperty("overrideAllotment");
     expect(props.addOns).toEqual([
       expect.objectContaining({ id: "addon-real", purchaseCount: 2 }),
     ]);
