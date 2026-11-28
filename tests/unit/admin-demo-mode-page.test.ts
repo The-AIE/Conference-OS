@@ -130,6 +130,7 @@ describe("Demo Mode not reachable from organizer settings (#741)", () => {
       "src/app/(admin)/organizer/events/[slug]/settings/settings-client.tsx",
       "utf8"
     );
+    expect(source).toContain("// Keep Demo Mode controls in Site Admin rather than event settings.");
     expect(source).not.toMatch(/DemoModeSection/);
     expect(source).not.toMatch(/id: 'demo-mode'/);
 

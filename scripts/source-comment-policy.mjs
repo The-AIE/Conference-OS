@@ -87,6 +87,9 @@ function isColor(text, match) {
   const token = match[0];
   const context = text.slice(Math.max(0, match.index - 60), match.index);
   const issueLabel = /\b(?:issue|PR|widget|path|error boundary|AppErrorBoundary|metadata|lives on|decision on|depends on)\s*\(?$/i.test(context);
+  const colorContext = /\b(?:color|colour|bg|background|foreground|fill|stroke|border(?:-color)?|outline(?:-color)?|box-shadow)\s*[:=]?[^;{}]*$/i.test(context) ||
+    /^\s+on\s+(?:white|black|red|green|blue|gray|grey|#[\da-f]{3,8})\b/i.test(text.slice(match.index + token.length));
+  if (/^#\d{3}$/.test(token)) return !issueLabel && colorContext;
   return !issueLabel && (/^#(?:[\da-f]{3}|[\da-f]{4}|[\da-f]{6}|[\da-f]{8})$/i.test(token)) &&
     (/[a-f]/i.test(token) || /^#0/.test(token) || /^#\d{6}(?:\d{2})?$/.test(token) || /\b(?:color|colour|bg|background)\s*[:=]?\s*\(?$/i.test(context));
 }
@@ -128,15 +131,15 @@ export function historyReferences(comment) {
   const issues = new Set();
   const foreignReferences = new Set();
   for (const pattern of [
-    /(?<![\w/.:~-])([A-Za-z0-9_.-]+\/[A-Za-z0-9_.-]+)#(\d+)\b/g,
+    /(?<![\w/.:~-])((?:[A-Za-z0-9_.-]+\/)?[A-Za-z0-9_.-]+)#(\d+)\b/g,
     /https?:\/\/github\.com\/([A-Za-z0-9_.-]+\/[A-Za-z0-9_.-]+)\/(?:issues|pull)\/(\d+)\b/gi,
   ]) {
     for (const match of body.matchAll(pattern)) {
-      if (match[1].toLowerCase() === 'the-aie/conference-os') issues.add(Number(match[2]));
+      if (['the-aie/conference-os', 'conference-os'].includes(match[1].toLowerCase())) issues.add(Number(match[2]));
       else foreignReferences.add(`${match[1]}#${match[2]}`);
     }
   }
-  for (const match of body.matchAll(/\b(?:issue|PR|pull request)\s+#?(\d+)\b/gi)) issues.add(Number(match[1]));
+  for (const match of body.matchAll(/\b(?:(?:issue|PR|pull request)\s+#?|GH-)(\d+)\b/gi)) issues.add(Number(match[1]));
   for (const match of body.matchAll(/(?<![\w/#])#(\d+)\b/g)) {
     const context = body.slice(Math.max(0, match.index - 70), match.index);
     if (isColor(body, match) || /\b(?:React error|XML|character reference(?: body)?|selector|CSS id)\s*(?:\(\s*)?`?$/i.test(context)) continue;

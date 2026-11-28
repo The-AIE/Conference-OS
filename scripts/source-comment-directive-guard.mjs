@@ -7,8 +7,9 @@ import ts from 'typescript';
 import { parseSource, sourceCommentRanges } from './source-comment-policy.mjs';
 
 // Tool directives affect compilation, linting, coverage, formatting or bundling.
-// Match individual comments so adjacent explanatory prose can still be rewritten.
-const CONTROL_COMMENT = /(?:^\/\/\/\s*<reference\b)|^(?:\/\/|\/\*)\s*\*?\s*(?:\beslint\b|\b(?:global|globals|exported|jshint|jslint)\b|@ts-|\b(?:istanbul|c8|v8)\s+ignore\b|\bprettier-ignore\b|\bwebpack\w*\b|[@#]__(?:PURE|NO_SIDE_EFFECTS)__|@(?:vite-ignore|jsx\w*|flow|noflow)\b|\b(?:biome-ignore|deno-lint-ignore|oxlint|noinspection)\b|[#@]\s*source(?:Mapping)?URL\s*=)/;
+// Match anywhere in each comment, including block/JSDoc continuation lines.
+// Unknown directive-like tokens fail closed; adjacent ordinary prose can still change.
+const CONTROL_COMMENT = /(?:\/\/\/\s*<reference\b)|\beslint\b|\b(?:global|globals|exported|jshint|jslint)\b|@ts-|\b(?:istanbul|c8|v8)\s+ignore\b|\bprettier-ignore\b|\b(?:webpack|turbopack)\w*\b|[@#]__(?:PURE|NO_SIDE_EFFECTS)__|@(?:vite-ignore|next\/|jsx\w*\b|flow\b|noflow\b)|\b(?:biome-ignore|deno-lint-ignore|oxlint|noinspection)\b|[#@]\s*source(?:Mapping)?URL\s*=|\bgitleaks:allow\b|\b(?:deepcode|snyk)\s+ignore\b|\b[\w@#/-]*(?:ignore|allow|disable|enable|nocheck|expect-error|nolint|nosemgrep|noqa|pragma)\b/i;
 
 /** Preserve control comments verbatim when split guards normalize explanatory prose. */
 export function declarationDirectives(file, source) {

@@ -79,7 +79,7 @@ if (isClerkConfigured) {
           !isCronBearerRequest(request) &&
           !isInngestServeRequest(request)
         ) {
-          // Allow explicit demo-preview sessions into event organizer pages only while
+          // Explicit demo-preview sessions can reach event organizer pages only while
           // requireAdminOrDemoEvent still checks Event.demoMode. Send signed-out deep-link visitors through
           // /demo-preview, which rechecks demo eligibility and grants a cookie only after an explicit click.
           const returnPath =

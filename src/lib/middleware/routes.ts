@@ -99,7 +99,7 @@ export function isCronBearerRequest(req: NextRequest): boolean {
 }
 
 /**
- * Allow exactly /api/inngest to bypass Clerk only with a nonblank INNGEST_SIGNING_KEY and unset or
+ * Exactly /api/inngest bypasses Clerk only with a nonblank INNGEST_SIGNING_KEY and unset or
  * empty INNGEST_DEV, deliberately rejecting nonempty values including 0 and false. Middleware does
  * not verify signatures itself; serve() in src/app/api/inngest/route.ts does so for every method
  * with enableUnauthedSync=false.
@@ -150,7 +150,7 @@ export const PUBLIC_ROUTE_PATTERNS = [
   "/reports/(.*)",
   "/events",
   "/events/:eventSlug",
-  // Allow Next.js hashed icon paths such as /events/slug/icon-9d2qa4, apple-icon variants, and
+  // Serve Next.js hashed icon paths such as /events/slug/icon-9d2qa4, apple-icon variants, and
   // multi-size icon ids.
   "/events/:eventSlug/icon(.*)",
   "/events/:eventSlug/apple-icon(.*)",
@@ -167,7 +167,7 @@ export const PUBLIC_ROUTE_PATTERNS = [
   "/events/:eventSlug/speakers/directory",
   "/events/:eventSlug/speakers/:speakerId",
   "/events/:eventSlug/speakers/:speakerId/share",
-  // Allow public save-the-date and pre-CFP speaker-interest entry points.
+  // Keep save-the-date and pre-CFP speaker-interest entry points public.
   "/events/:eventSlug/save-the-date",
   "/events/:eventSlug/calendar.ics",
   "/events/:eventSlug/speak",
@@ -186,7 +186,7 @@ export const PUBLIC_ROUTE_PATTERNS = [
   // Keep tokens intact through optional sign-in for guest claim and verification flows.
   "/events/:eventSlug/sponsor-claim(.*)",
   "/events/:eventSlug/verify(.*)",
-  // Allow signed-out explainers on these pages with redirect_url preserved for sign-in.
+  // Render signed-out explainers on these pages with redirect_url preserved for sign-in.
   "/events/:eventSlug/virtual(.*)",
   "/events/:eventSlug/review(.*)",
   "/help",
@@ -223,7 +223,7 @@ export function isProtectedRouteFallback(pathname: string): boolean {
 }
 
 /**
- * Allow unknown paths through so Next.js can render not-found; only known protected surfaces
+ * Unknown paths pass through so Next.js can render not-found; only known protected surfaces
  * require the fallback gate.
  */
 export function isPublicRouteFallback(pathname: string): boolean {
@@ -231,7 +231,7 @@ export function isPublicRouteFallback(pathname: string): boolean {
 }
 
 /**
- * Allow active UI-only demo sessions to reach event organizer pages, /organizer and
+ * Active UI-only demo sessions can reach event organizer pages, /organizer and
  * /organizer/events lists, /checkin and /checkin/:slug, and /sponsor and /sponsor/:id. Page-level
  * checks still require Event.demoMode or a representative demo EventSponsor, so the cookie never
  * authorizes real data or mutations.

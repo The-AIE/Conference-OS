@@ -14,8 +14,9 @@ import {
 import { nextWithCsp, withCspHeader } from "./request-id";
 
 /**
- * Allow framing only by configured ancestors for /embed/*, replacing the global frame-ancestors
- * none policy. Clear X-Frame-Options DENY so CSP controls framing.
+ * Embed routes (#137): allow framing only for configured ancestors.
+ * Global CSP uses frame-ancestors 'none'; we replace it for /embed/*.
+ * X-Frame-Options DENY from next.config is cleared so CSP can control framing.
  */
 function applyEmbedSecurityHeaders(
   response: NextResponse,

@@ -13,11 +13,22 @@ import { addedComments, checkHistory, garbleFailures, isKnownHistoryBaseline, so
 const SOURCE = /^src\/.*\.(?:ts|tsx|js|mjs)$/;
 const git = (...args) => execFileSync('git', args, { encoding: 'utf8', maxBuffer: 32 * 1024 * 1024 });
 
+// Bound total retry sleeps across the scan below the ten-minute CI job timeout.
+const RETRY_WAIT_BUDGET_MS = 180_000;
+
 export async function githubIssueExists(number, {
   repository, token, fetchImpl = fetch,
+  retryBudget = { remainingMs: RETRY_WAIT_BUDGET_MS },
   delay = (ms) => new Promise((resolve) => setTimeout(resolve, ms)),
 }) {
   if (!/^[A-Za-z0-9_.-]+\/[A-Za-z0-9_.-]+$/.test(repository)) throw new Error('Invalid GitHub repository');
+  const wait = async (ms) => {
+    if (ms > retryBudget.remainingMs) {
+      throw new Error(`GitHub issue lookup retry wait budget exhausted (${RETRY_WAIT_BUDGET_MS}ms total); refusing to wait past the job timeout`);
+    }
+    retryBudget.remainingMs -= ms;
+    await delay(ms);
+  };
   for (let attempt = 0; attempt < 3; attempt++) {
     let response;
     try {
@@ -28,7 +39,7 @@ export async function githubIssueExists(number, {
       });
     } catch (error) {
       if (attempt === 2 || !['TimeoutError', 'AbortError', 'TypeError'].includes(error.name)) throw error;
-      await delay(100 * 2 ** attempt);
+      await wait(100 * 2 ** attempt);
       continue;
     }
     if (response.status === 404) return false;
@@ -55,11 +66,11 @@ export async function githubIssueExists(number, {
           Number.isFinite(resetMs) ? resetMs : 0,
           rateLimited ? (retryMs > 0 ? retryMs : 60_000) * 2 ** attempt : 100 * 2 ** attempt,
         );
-        await delay(waitMs);
+        await wait(waitMs);
         continue;
       }
       if (response.status === 403 && !rateLimited) {
-        throw new Error('GitHub issue lookup failed with HTTP 403: token cannot read repository issues; verify repository access and issues: read permission');
+        throw new Error('GitHub issue lookup failed with HTTP 403: token cannot read repository issues; verify repository access and issues: read and pull-requests: read permissions');
       }
       throw new Error(`GitHub issue lookup failed with HTTP ${response.status}`);
     }
@@ -95,8 +106,9 @@ export async function main(args = process.argv.slice(2)) {
   ].filter(Boolean))];
   const repository = process.env.GITHUB_REPOSITORY ?? 'The-AIE/Conference-OS';
   const cache = new Map();
+  const retryBudget = { remainingMs: RETRY_WAIT_BUDGET_MS };
   const exists = async (number) => {
-    if (!cache.has(number)) cache.set(number, githubIssueExists(number, { repository, token: process.env.GITHUB_TOKEN }));
+    if (!cache.has(number)) cache.set(number, githubIssueExists(number, { repository, token: process.env.GITHUB_TOKEN, retryBudget }));
     return cache.get(number);
   };
   const failures = [];

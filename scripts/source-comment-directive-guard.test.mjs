@@ -16,11 +16,21 @@ const directives = [
   '// @ts-expect-error', '// @ts-ignore', '// @ts-check', '// @ts-nocheck',
   '/* istanbul ignore next */', '/* c8 ignore next */', '/* v8 ignore next */',
   '// prettier-ignore', '/* webpackChunkName: "part" */', '/* webpackIgnore: true */',
-  '/* @__PURE__ */', '/*#__PURE__*/',
+  '/* @__PURE__ */', '/*#__PURE__*/', '/* @__NO_SIDE_EFFECTS__ */',
+  '/* turbopackIgnore: true */', '/* turbopackChunkName: "part" */',
+  '// gitleaks:allow', '// nosemgrep', '// deepcode ignore Example',
+  '// snyk ignore Example', '// noqa', '// nolint', '// biome-ignore lint',
+  '// @vite-ignore', '// @next/codemod',
+  '// custom-ignore', '// custom-allow', '// custom-disable', '// custom-enable',
+  '// custom-nocheck', '// custom-expect-error', '// custom-nolint',
+  '// custom-nosemgrep', '// custom-noqa', '// custom-pragma',
 ];
 
 for (const [name, evaluate] of [['MCP', mcp], ['middleware', middleware]]) {
-  for (const directive of directives) {
+  for (const directive of directives.flatMap((comment) => {
+    const body = comment.replace(/^\/\/ ?|^\/\* ?| ?\*\/$/g, '');
+    return [comment, `// Explanation before ${body}`, `/* Explanation\n * ${body} */`, `/** Explanation\n * ${body}\n */`];
+  })) {
     test(`${name} rejects added, removed, edited and moved ${directive}`, () => {
       const plain = 'function alpha() {\n  first();\n  second();\n}\nfunction beta() {}\n';
       const leading = `${directive}\n${plain}`;

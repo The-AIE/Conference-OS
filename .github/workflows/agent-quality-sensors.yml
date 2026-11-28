@@ -9,9 +9,6 @@ on:
 
 permissions:
   contents: read
-  # GET /repos/{repo}/issues/{number} accepts issues: read, including PR numbers.
-  # The history sensor fails closed with permission guidance on HTTP 403.
-  issues: read
 
 concurrency:
   group: agent-quality-sensors-${{ github.event.pull_request.number }}
@@ -22,6 +19,11 @@ jobs:
     name: Agent quality sensors (spec todo + test integrity)
     runs-on: ubuntu-24.04
     timeout-minutes: 10
+    permissions:
+      contents: read
+      # The history sensor resolves both issue and pull request references.
+      issues: read
+      pull-requests: read
     steps:
       - name: Check out trusted base analyzer
         uses: actions/checkout@v7

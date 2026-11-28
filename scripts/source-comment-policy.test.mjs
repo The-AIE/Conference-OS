@@ -226,7 +226,7 @@ test('permission denial fails closed with actionable permissions guidance', asyn
   await assert.rejects(githubIssueExists(42, {
     repository: 'The-AIE/Conference-OS',
     fetchImpl: async () => { calls++; return new Response('{"message":"Resource not accessible by integration"}', { status: 403 }); },
-  }), /HTTP 403.*issues: read/);
+  }), /HTTP 403.*issues: read.*pull-requests: read/);
   assert.equal(calls, 1);
 });
 
@@ -275,4 +275,71 @@ test('non-GitHub URL fragments and local path anchors are not repository referen
   for (const ref of ['https://example.com/path#123', '/docs/section#123']) {
     assert.deepEqual(historyReferences(comments(`// See ${ref}.\nconst x=1;`)[0]), { narration: false, issues: [] });
   }
+});
+
+
+test('bare repository and GH issue references cannot evade history checks', async () => {
+  for (const ref of ['cos#1348', 'conference-os-private#12', 'the-gibson#517']) {
+    const findings = await checkHistory(comments(`// See ${ref}.\nconst x=1;`), async () => { throw new Error('foreign lookup'); });
+    assert.deepEqual(findings.map((f) => f.message), [`cross-repository issue/PR reference ${ref}`]);
+  }
+  for (const [ref, number] of [['Conference-OS#12', 12], ['GH-1234', 1234]]) {
+    assert.deepEqual(historyReferences(comments(`// See ${ref}.\nconst x=1;`)[0]).issues, [number]);
+    const findings = await checkHistory(comments(`// See ${ref}.\nconst x=1;`), async () => false);
+    assert.deepEqual(findings.map((f) => f.message), [`issue/PR #${number} does not exist in this repository`]);
+  }
+});
+
+test('three-digit numeric colors need color or CSS context', () => {
+  for (const body of ['color #999', 'colour #999', 'background: #999', 'border: 1px solid #999', '#999 on white']) {
+    assert.deepEqual(historyReferences(comments(`// ${body}\nconst x=1;`)[0]).issues, [], body);
+    assert.deepEqual(garbles(`// ${body}\nconst x=1;`, '// Clear explanation.\nconst x=1;'), ['removed color #999'], body);
+  }
+  for (const body of ['See #999', 'See #012', 'issue #999 on white']) {
+    assert.deepEqual(historyReferences(comments(`// ${body}\nconst x=1;`)[0]).issues, [Number(body.match(/#(\d+)/)[1])], body);
+  }
+});
+
+test('transfer to a different repository proves existence without forwarding credentials', async () => {
+  let calls = 0;
+  assert.equal(await githubIssueExists(42, {
+    repository: 'The-AIE/Conference-OS', token: 'fixture-token',
+    fetchImpl: async (url, options) => {
+      calls++;
+      assert.equal(url, 'https://api.github.com/repos/The-AIE/Conference-OS/issues/42');
+      assert.equal(options.redirect, 'manual');
+      return new Response('', { status: 301, headers: { location: 'https://api.github.com/repos/other/repository/issues/99' } });
+    },
+  }), true);
+  assert.equal(calls, 1);
+});
+
+test('excessive Retry-After and reset waits fail before sleeping', async () => {
+  for (const headers of [
+    { 'retry-after': '3600' },
+    { 'retry-after': new Date(Date.now() + 3_600_000).toUTCString() },
+    { 'x-ratelimit-remaining': '0', 'x-ratelimit-reset': String(Math.ceil(Date.now() / 1000) + 3600) },
+  ]) {
+    const waits = [];
+    await assert.rejects(githubIssueExists(42, {
+      repository: 'The-AIE/Conference-OS',
+      delay: async (ms) => { waits.push(ms); },
+      fetchImpl: async () => new Response('', { status: 429, headers }),
+    }), /GitHub issue lookup retry wait budget exhausted.*180000ms.*job timeout/);
+    assert.deepEqual(waits, []);
+  }
+});
+
+test('total retry wait budget is shared across issue lookups', async () => {
+  const retryBudget = { remainingMs: 180_000 };
+  const waits = [];
+  const options = {
+    repository: 'The-AIE/Conference-OS', retryBudget,
+    delay: async (ms) => { waits.push(ms); },
+    fetchImpl: async () => new Response('', { status: 429, headers: { 'retry-after': '100' } }),
+  };
+  await assert.rejects(githubIssueExists(42, options), /retry wait budget exhausted/);
+  await assert.rejects(githubIssueExists(43, options), /retry wait budget exhausted/);
+  assert.deepEqual(waits, [100_000]);
+  assert.equal(retryBudget.remainingMs, 80_000);
 });

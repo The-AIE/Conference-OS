@@ -12,17 +12,21 @@ import { fileURLToPath } from 'node:url';
 import test from 'node:test';
 import { DSAR_HISTORY_BASELINE } from './source-comment-policy.mjs';
 
+// Isolate fixture Git operations even when invoked from a Git hook.
+const gitEnv = { ...process.env };
+for (const key of Object.keys(gitEnv)) if (key.startsWith('GIT_')) delete gitEnv[key];
+
 const script = fileURLToPath(new URL('./check-source-comments.mjs', import.meta.url));
 
 test('CLI checks real git diffs, untracked source, ADR scope, committed heads, and failure exits', () => {
   const root = mkdtempSync(path.join(tmpdir(), 'cos-source-comments-'));
-  const git = (...args) => execFileSync('git', args, { cwd: root, encoding: 'utf8', stdio: ['ignore', 'pipe', 'pipe'] }).trim();
+  const git = (...args) => execFileSync('git', args, { cwd: root, encoding: 'utf8', env: gitEnv, stdio: ['ignore', 'pipe', 'pipe'] }).trim();
   const write = (file, content) => {
     mkdirSync(path.dirname(path.join(root, file)), { recursive: true });
     writeFileSync(path.join(root, file), content);
   };
   const run = (...args) => spawnSync(process.execPath, [script, ...args], {
-    cwd: root, encoding: 'utf8', env: { ...process.env, GITHUB_TOKEN: '' },
+    cwd: root, encoding: 'utf8', env: { ...gitEnv, GITHUB_TOKEN: '' },
   });
   const commit = () => {
     git('add', '.');
@@ -93,7 +97,7 @@ test('CLI checks real git diffs, untracked source, ADR scope, committed heads, a
 
 test('CLI compares with the merge-base when the base branch advances independently', () => {
   const root = mkdtempSync(path.join(tmpdir(), 'cos-comment-merge-base-'));
-  const git = (...args) => execFileSync('git', args, { cwd: root, encoding: 'utf8', stdio: ['ignore', 'pipe', 'pipe'] }).trim();
+  const git = (...args) => execFileSync('git', args, { cwd: root, encoding: 'utf8', env: gitEnv, stdio: ['ignore', 'pipe', 'pipe'] }).trim();
   const commit = () => {
     git('add', '.');
     git('commit', '-s', '-m', 'test: isolated comment comparison', '--trailer', 'Agent-Vendor: codex');
@@ -112,7 +116,7 @@ test('CLI compares with the merge-base when the base branch advances independent
     git('checkout', '-b', 'advanced-base', common);
     writeFileSync(file, '// Independent base change.\nexport const value = 2;\n');
     const advanced = commit();
-    const run = (...args) => spawnSync(process.execPath, [script, '--base', advanced, '--mode', 'cleanup', ...args], { cwd: root, encoding: 'utf8' });
+    const run = (...args) => spawnSync(process.execPath, [script, '--base', advanced, '--mode', 'cleanup', ...args], { cwd: root, encoding: 'utf8', env: gitEnv });
     let result = run('--head', head);
     assert.equal(result.status, 0, result.stderr);
     git('checkout', 'topic');
