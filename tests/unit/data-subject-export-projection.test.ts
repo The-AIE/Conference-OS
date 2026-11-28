@@ -46,12 +46,6 @@ function project(model: string, overrides: Record<string, unknown> = {}, ordinal
   const policy = EXPORT_POLICIES.find(p => p.model === model)!;
   return projectExportRow(model, { ...fixture(policy), ...overrides }, subject, ordinal);
 }
-function assertNoForeignContacts(value: unknown) {
-  const serialized = JSON.stringify(value);
-  expect(serialized).not.toContain(bob);
-  expect(serialized).not.toContain(phone);
-  expect(serialized).not.toContain("202) 555-0198");
-}
 afterEach(() => vi.unstubAllEnvs());
 
 describe("pure catalog export projection", () => {
@@ -65,7 +59,7 @@ describe("pure catalog export projection", () => {
   it.each(Object.entries(expectedPrimary))("projects exact primary keys: %s", (model, keys) => {
     expect(Object.keys(project(model)).sort()).toEqual(keys.split(" ").sort());
   });
-  it.each(EXPORT_POLICIES)("projects $model without raw ids, extras or source writes", policy => {
+  it.each(EXPORT_POLICIES.map(policy => [policy.model, policy] as const))("projects %s without raw ids, extras or source writes", (_model, policy) => {
     const input = { ...fixture(policy), claimToken: "secret-token", actorId: "foreign-account", relation: { email: bob } };
     const before = structuredClone(input);
     const output = projectExportRow(policy.model, input, subject, 3);
@@ -77,7 +71,7 @@ describe("pure catalog export projection", () => {
     if (policy.exportFields.includes("id")) expect(output.id).toBe("row-3");
     for (const [field, treatment] of Object.entries(policy.fields)) {
       if (typeof treatment === "object" && "kind" in treatment && treatment.kind.startsWith("text")) {
-        expect(output[field], `${policy.model}.${field}`).toBe(treatment.authored === "subject" ? mixed : "[redacted]");
+        expect(output[field], `${policy.model}.${field}`).toBe(treatment.authored !== "other" ? mixed : "[redacted]");
       }
     }
   });
@@ -122,30 +116,34 @@ describe("pure catalog export projection", () => {
     expect(project("Registration", { phone: "(415) 628-3471" }).phone).toBe("14156283471");
     expect(subject).toEqual({ emails: ["ada@example.com"], phones: ["+14156283471"], clerkUserIds: ["user_ada"] });
   });
-  it.each(["purchaser", "billing", "both"])("checks TicketOrder %s ownership independently", direction => {
-    const purchaser = direction !== "billing";
-    const billing = direction !== "purchaser";
-    const output = project("TicketOrder", {
-      currency: "usd",
-      purchaserEmail: purchaser ? "ada@example.com" : bob,
-      purchaserFirstName: purchaser ? "Ada" : "Bob Brown", purchaserLastName: purchaser ? "Lovelace" : "Brown",
-      billingEmail: billing ? "ADA@example.com" : bob,
-      billingCompany: billing ? "Ada Inc" : "Bob Brown", billingContactName: billing ? "Ada" : "Bob Brown",
-      billingAddress: billing ? "Ada address" : "Bob Brown", taxId: billing ? "subject-tax" : "Bob Brown",
+  it.each([
+    ["purchaser only", "ada@example.com", "bob@example.com", true, false],
+    ["billing only", "bob@example.com", "ada@example.com", false, true],
+    ["both", "ada@example.com", "ADA@example.com", true, true],
+    ["neither", "bob@example.com", "carol@example.com", false, false],
+  ] as const)("checks TicketOrder %s ownership", (_label, purchaserEmail, billingEmail, purchaser, billing) => {
+    const overrides = { purchaserEmail, billingEmail, purchaserFirstName: "Ada", purchaserLastName: "Lovelace",
+      billingCompany: "Bob Inc", billingContactName: "Bob Brown", billingAddress: "Bob's address", taxId: "Bob-tax" };
+    if (!purchaser && !billing) {
+      expect(() => project("TicketOrder", overrides)).toThrow("EXPORT_PROJECTION_INVALID");
+      return;
+    }
+    expect(project("TicketOrder", overrides)).toMatchObject({
+      purchaserFirstName: purchaser ? "Ada" : "[redacted]", purchaserLastName: purchaser ? "Lovelace" : "[redacted]",
+      purchaserEmail: purchaser ? "ada@example.com" : "[redacted]", billingEmail: billing ? "ada@example.com" : "[redacted]",
+      billingCompany: purchaser ? "Bob Inc" : "[redacted]", billingContactName: purchaser ? "Bob Brown" : "[redacted]",
+      billingAddress: purchaser ? "Bob's address" : "[redacted]", taxId: purchaser ? "Bob-tax" : "[redacted]", amountCents: 12,
     });
-    expect(output.purchaserFirstName).toBe(purchaser ? "Ada" : "[redacted]");
-    expect(output.billingContactName).toBe(billing ? "Ada" : "[redacted]");
-    expect(output.taxId).toBe(billing ? "subject-tax" : "[redacted]");
-    expect(output.amountCents).toBe(12);
-    expect(JSON.stringify(output)).not.toContain("Bob Brown");
-    assertNoForeignContacts(output);
   });
-  it("rejects a TicketOrder with neither party owned", () => {
-    expect(() => project("TicketOrder", { purchaserEmail: bob, billingEmail: bob })).toThrow();
+  it("retains only exact subject identifiers in billing text for a billing-only subject", () => {
+    expect(project("TicketOrder", { purchaserEmail: bob, billingEmail: "ada@example.com",
+      billingContactName: " ADA@EXAMPLE.COM ", taxId: "user_ada" })).toMatchObject({
+      billingContactName: "ada@example.com", taxId: "user_ada", billingCompany: "[redacted]",
+    });
   });
   it("states exactly the coordinator disclosure", () => {
     expect(EXPORT_PROJECTION_KNOWN_LIMITS).toEqual([
-      "subject-authored fields are exported as written, including any third-party details the subject typed there; all other free text and payloads are masked except exact subject identifiers and typed/enumerated values; name-only matching is not attempted.",
+      "Identity attributes and subject-authored text are exported as stored, entered by the subject or on their behalf, including any third-party details in subject-authored text. Billing details are exported only to the purchaser; for billing-contact-only subjects, billing text retains only exact subject identifiers. Other free text and payloads are masked except exact subject identifiers and typed/enumerated values; name-only matching is not attempted. Sealed values require a field-specific opener and otherwise are never emitted.",
     ]);
   });
   it("charges decrypted answer strings and arrays to the row's limits", () => {
@@ -226,7 +224,7 @@ describe("shared JSON keys and leaves", () => {
     expect(() => maskExportJson(Array(EXPORT_PROJECTION_LIMITS.nodes).fill(null), subject)).toThrow();
     expect(project("CfpSubmission", { bio: "a".repeat(EXPORT_PROJECTION_LIMITS.text) }).bio).toHaveLength(EXPORT_PROJECTION_LIMITS.text);
     expect(() => project("CfpSubmission", { bio: "a".repeat(EXPORT_PROJECTION_LIMITS.text + 1) })).toThrow();
-    expect(() => maskExportJson({ ["a".repeat(EXPORT_PROJECTION_LIMITS.text + 1)]: null }, subject)).toThrow();
+    expect(maskExportJson({ ["a".repeat(EXPORT_PROJECTION_LIMITS.text + 1)]: null }, subject)).toEqual({ entries: [{ key: "_redacted_1", value: "[redacted]" }] });
   });
   it("decrypts answers before projection and never emits ciphertext or decryption errors", () => {
     vi.stubEnv("SECRETS_ENCRYPTION_KEY", randomBytes(32).toString("base64"));
@@ -252,8 +250,8 @@ describe("coordinator authorship rules", () => {
   });
   const authoredFields = EXPORT_POLICIES.flatMap(policy => Object.entries(policy.fields).flatMap(([field, treatment]) =>
     typeof treatment === "object" && "authored" in treatment ? [{ model: policy.model, field, treatment }] : []));
-  it.each(authoredFields.filter(({ treatment }) => treatment.authored === "other"))(
-    "strictly projects other-authored $model.$field", ({ model, field, treatment }) => {
+  it.each(authoredFields.filter(({ treatment }) => treatment.authored === "other").map(item => [`${item.model}.${item.field}`, item] as const))(
+    "strictly projects other-authored %s", (_label, { model, field, treatment }) => {
       const foreign = ["bob@example.com", "Bob Brown", "2025550198", "+1 (202) 555-0198", "202/555/0198", "+45 20.25.55.01", "2025-55-01 98"];
       for (const value of foreign) {
         const input = treatment.kind.startsWith("json") ? { [value]: value }
@@ -265,15 +263,15 @@ describe("coordinator authorship rules", () => {
         // Replace subject-authored fixture content before checking the entire serialized row.
         const policy = EXPORT_POLICIES.find(p => p.model === model)!;
         const clean = Object.fromEntries(Object.entries(fixture(policy)).map(([name, original]) => [name,
-          typeof policy.fields[name] === "object" && "authored" in policy.fields[name] && policy.fields[name].authored === "subject"
+          typeof policy.fields[name] === "object" && "authored" in policy.fields[name] && policy.fields[name].authored !== "other"
             ? (Array.isArray(original) ? ["own"] : "own") : original]));
         const serialized = JSON.stringify(projectExportRow(model, { ...clean, [field]: input }, subject, 1));
         for (const token of foreign) expect(serialized).not.toContain(token);
       }
     },
   );
-  it.each(authoredFields.filter(({ treatment }) => treatment.authored === "subject"))(
-    "round-trips subject-authored $model.$field", ({ model, field, treatment }) => {
+  it.each(authoredFields.filter(({ treatment }) => treatment.authored !== "other").map(item => [`${item.treatment.authored} ${item.model}.${item.field}`, item] as const))(
+    "round-trips %s", (_label, { model, field, treatment }) => {
       const text = '$1,250,000; born 1990-01-02. "Bob said hello." bob@example.com +45 20.25.55.01 e\u0301\r\n';
       const value = treatment.kind === "strings" ? [text, "ADA@example.com"]
         : treatment.kind.startsWith("json") ? { [text]: [text, true, 2025550198, null] } : text;
@@ -292,5 +290,66 @@ describe("coordinator authorship rules", () => {
       .toEqual(["ada@example.com", "14156283471", "user_ada", "[redacted]"]);
     expect(maskExportJson({ " ADA@EXAMPLE.COM ": "(415) 628-3471" }, subject))
       .toEqual({ entries: [{ key: "ada@example.com", value: "14156283471" }] });
+  });
+});
+
+
+describe("round-three literal regressions", () => {
+  it("masks organizer-editable volunteer text and unopened CE licenses", () => {
+    expect(project("VolunteerProfile", { name: "Ada", interests: ["Bob Brown"], availability: "Bob's schedule",
+      skills: "Bob's skills", otherHelp: "Bob's help" })).toMatchObject({ name: "Ada", interests: ["[redacted]"],
+      availability: "[redacted]", skills: "[redacted]", otherHelp: "[redacted]" });
+    expect(project("CeParticipantProfile", { licenseIdsJson: "enc:v1:sealed-license" }).licenseIdsJson).toBe("[redacted]");
+  });
+  const verbatimFields = EXPORT_POLICIES.flatMap(policy => Object.entries(policy.fields).flatMap(([field, treatment]) =>
+    typeof treatment === "object" && "authored" in treatment && treatment.authored !== "other" ? [{ model: policy.model, field, treatment }] : []));
+  it.each(verbatimFields.map(item => [`${item.model}.${item.field}`, item] as const))("never emits sealed values in %s", (_label, { model, field, treatment }) => {
+    const sealed = "enc:v1:sealed-private-value";
+    const value = treatment.kind === "strings" ? [sealed] : treatment.kind.startsWith("json") ? { nested: sealed } : sealed;
+    expect(() => project(model, { [field]: value })).toThrow("EXPORT_PROJECTION_INVALID");
+    if (treatment.kind.startsWith("json")) expect(() => project(model, { [field]: { [sealed]: "value" } })).toThrow("EXPORT_PROJECTION_INVALID");
+  });
+  it("limits only verbatim strings individually while charging all input to the total budget", () => {
+    const long = "x".repeat(16_385);
+    expect(project("VolunteerProfile", { internalNotes: long }).internalNotes).toBe("[redacted]");
+    expect(project("VolunteerProfile", { interests: [long] }).interests).toEqual(["[redacted]"]);
+    expect(project("TicketOrder", { purchaserEmail: bob, billingCompany: long }).billingCompany).toBe("[redacted]");
+    expect(maskExportJson([long], subject)).toEqual(["[redacted]"]);
+    expect(() => project("Registration", { firstName: long })).toThrow("EXPORT_PROJECTION_INVALID");
+    expect(() => project("TicketOrder", { billingCompany: long })).toThrow("EXPORT_PROJECTION_INVALID");
+    expect(() => maskExportJson(["x".repeat(262_145)], subject)).toThrow("EXPORT_PROJECTION_INVALID");
+  });
+  it.each([
+    ["(415) 628-3471", "14156283471"], ["+1 (415) 628-3471", "14156283471"],
+    ["001 415 628 3471", "14156283471"], ["415.628-3471", "14156283471"],
+    ["Bob Brown (415) 628-3471", "[redacted]"], ["+41 56 28 34 71", "[redacted]"],
+    ["0041 56 28 34 71", "[redacted]"], ["(0041) 56 28 34 71", "[redacted]"],
+    ["0.0.41.56.28.34.71", "[redacted]"], ["415/628/3471", "[redacted]"],
+    ["415\n6283471", "[redacted]"], ["415+6283471", "[redacted]"],
+    [" ADA@EXAMPLE.COM ", "ada@example.com"], ["Bob <ada@example.com>", "[redacted]"],
+    ["Call ada@example.com", "[redacted]"], ["ada@example.com.evil", "[redacted]"],
+  ])("matches only a whole identifier leaf: %s", (value, expected) => {
+    expect(project("VolunteerProfile", { internalNotes: value }).internalNotes).toBe(expected);
+    expect(maskExportJson({ [value]: value }, subject)).toEqual({ entries: [{ key: expected === "[redacted]" ? "_redacted_1" : expected, value: expected }] });
+  });
+  it.each([
+    ["CommPreference", "channel", ["email", "sms", "push"]],
+    ["CommPreference", "category", ["transactional", "marketing", "event_updates", "community"]],
+    ["AttendeeConsent", "purpose", ["sponsor_data_sharing", "recording_photo_release"]],
+    ["Invitee", "status", ["INVITED", "OPENED", "REGISTERED", "SUPPRESSED"]],
+    ["BugReport", "status", ["OPEN", "TRIAGED", "CLOSED"]],
+  ] as const)("exports code-owned vocabulary %s.%s", (model, field, values) => {
+    for (const value of values) expect(project(model, { [field]: value })[field]).toBe(value);
+    expect(() => project(model, { [field]: "Bob Brown" })).toThrow("EXPORT_PROJECTION_INVALID");
+  });
+  it("applies the verbatim limit to exact subject account identifiers too", () => {
+    const clerkId = "user_" + "a".repeat(16_380);
+    expect(() => maskExportJson(clerkId, { ...subject, clerkUserIds: [clerkId] })).toThrow("EXPORT_PROJECTION_INVALID");
+  });
+  it("keeps currency and statuses without a closed vocabulary masked", () => {
+    expect(project("TicketOrder", { currency: "usd" }).currency).toBe("[redacted]");
+    expect(project("GroupOrder", { currency: "usd" }).currency).toBe("[redacted]");
+    expect(project("CfpReviewer", { status: "ACTIVE" }).status).toBe("[redacted]");
+    expect(project("EventMember", { status: "ACTIVE" }).status).toBe("[redacted]");
   });
 });

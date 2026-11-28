@@ -2,10 +2,11 @@
  * Copyright (c) 2026 Mark R. Hinkle
  * SPDX-License-Identifier: AGPL-3.0-or-later
  */
+import { isSealedJsonField } from "@/lib/field-encryption";
 import { openRegistrationAnswerValue } from "@/lib/registration-answer-encryption";
 import { isValidSubjectEmail, normalizeSubjectEmail } from "./alias";
 import { emailValueMatches } from "./redact";
-import { phoneDigits, phoneValueMatches } from "./phone-lookup";
+import { phoneDigits, phoneDigitVariants, phoneValueMatches } from "./phone-lookup";
 import { EXPORT_POLICIES, validateExportPolicy } from "./export-fields";
 import type { FieldTreatment } from "./export-fields";
 
@@ -16,7 +17,7 @@ export type ExportIdentity = {
 };
 export const EXPORT_PROJECTION_LIMITS = Object.freeze({ depth: 32, nodes: 10_000, text: 16_384, totalText: 262_144 });
 export const EXPORT_PROJECTION_KNOWN_LIMITS = Object.freeze([
-  "subject-authored fields are exported as written, including any third-party details the subject typed there; all other free text and payloads are masked except exact subject identifiers and typed/enumerated values; name-only matching is not attempted.",
+  "Identity attributes and subject-authored text are exported as stored, entered by the subject or on their behalf, including any third-party details in subject-authored text. Billing details are exported only to the purchaser; for billing-contact-only subjects, billing text retains only exact subject identifiers. Other free text and payloads are masked except exact subject identifiers and typed/enumerated values; name-only matching is not attempted. Sealed values require a field-specific opener and otherwise are never emitted.",
 ]);
 const REDACTED = "[redacted]";
 function invalid(): never { throw new Error("EXPORT_PROJECTION_INVALID"); }
@@ -32,19 +33,28 @@ function identitySnapshot(identity: ExportIdentity): ExportIdentity {
 }
 function exactIdentifier(value: string, identity: ExportIdentity): string | undefined {
   if (emailValueMatches(value, identity.emails)) return normalizeSubjectEmail(value);
-  const phone = identity.phones.find(item => phoneValueMatches(value, [item]));
+  const phone = matchingPhone(value, identity);
   if (phone !== undefined) return phoneDigits(phone);
-  return identity.clerkUserIds.includes(value) ? value : undefined;
+  return identity.clerkUserIds.includes(value) ? verbatim(value) : undefined;
 }
-function checkedText(value: string): void {
-  if (value.length > EXPORT_PROJECTION_LIMITS.text) invalid();
+/** A whole leaf must use the layer-2 separators; explicit country codes cannot be dropped. */
+function matchingPhone(value: string, identity: ExportIdentity): string | undefined {
+  if (!/^[\t\p{Zs}]*(?:\+|00)?[0-9\t\p{Zs}().-]+$/u.test(value)) return undefined;
+  // Inspect the prefix before phoneDigits removes international access zeros.
+  const international = value.includes("+") || value.replace(/[^0-9]/g, "").startsWith("00");
+  return identity.phones.find(phone => international
+    ? phoneDigitVariants(phone).filter(digits => digits.length >= phoneDigits(phone).length).includes(phoneDigits(value))
+    : phoneValueMatches(value, [phone]));
+}
+function verbatim(value: string): string {
+  if (value.length > EXPORT_PROJECTION_LIMITS.text || isSealedJsonField(value)) invalid();
+  return value;
 }
 
 type Budget = { nodes: number; text: number; seen: Set<object> };
 function charge(value: unknown, budget: Budget, depth: number): void {
   if (++budget.nodes > EXPORT_PROJECTION_LIMITS.nodes || depth > EXPORT_PROJECTION_LIMITS.depth) invalid();
   if (typeof value === "string") {
-    checkedText(value);
     budget.text += value.length;
     if (budget.text > EXPORT_PROJECTION_LIMITS.totalText) invalid();
   }
@@ -64,16 +74,16 @@ function contextValue(key: string | undefined, value: string): string | undefine
   // only JSON context vocabulary currently retained is canonical ISO time.
   if (key && dateKeys.has(key)) {
     const date = new Date(value);
-    if (Number.isFinite(date.getTime()) && date.toISOString() === value) return value;
+    if (Number.isFinite(date.getTime()) && date.toISOString() === value) return verbatim(value);
   }
   return undefined;
 }
-function jsonValue(value: unknown, identity: ExportIdentity, budget: Budget, depth = 0, key?: string, subjectAuthored = false): unknown {
+function jsonValue(value: unknown, identity: ExportIdentity, budget: Budget, depth = 0, key?: string, emitVerbatim = false): unknown {
   charge(value, budget, depth);
-  if (typeof value === "string") return subjectAuthored ? value
+  if (typeof value === "string") return emitVerbatim ? verbatim(value)
     : exactIdentifier(value, identity) ?? contextValue(key, value) ?? REDACTED;
   if (value === null || typeof value === "boolean" || (typeof value === "number" && Number.isFinite(value))) {
-    return subjectAuthored ? value : REDACTED;
+    return emitVerbatim ? value : REDACTED;
   }
   if (!value || typeof value !== "object" || budget.seen.has(value)) invalid();
   budget.seen.add(value);
@@ -86,19 +96,18 @@ function jsonValue(value: unknown, identity: ExportIdentity, budget: Budget, dep
       return Array.from({ length: value.length }, (_, index) => {
         const entry = props[String(index)];
         if (!entry) invalid();
-        return jsonValue(entry.value, identity, budget, depth + 1, undefined, subjectAuthored);
+        return jsonValue(entry.value, identity, budget, depth + 1, undefined, emitVerbatim);
       });
     }
     const entries = Object.entries(props).map(([rawKey, entry], index) => {
       // Keys have their own text charge without changing the node-depth contract.
-      checkedText(rawKey);
       budget.text += rawKey.length;
       if (budget.text > EXPORT_PROJECTION_LIMITS.totalText) invalid();
-      const safeKey = subjectAuthored ? rawKey
+      const safeKey = emitVerbatim ? verbatim(rawKey)
         : exactIdentifier(rawKey, identity) ?? (contextKeys.has(rawKey) ? rawKey : `_redacted_${index + 1}`);
-      return { key: safeKey, value: jsonValue(entry.value, identity, budget, depth + 1, rawKey, subjectAuthored) };
+      return { key: safeKey, value: jsonValue(entry.value, identity, budget, depth + 1, rawKey, emitVerbatim) };
     });
-    return subjectAuthored ? Object.fromEntries(entries.map(({ key, value }) => [key, value])) : { entries };
+    return emitVerbatim ? Object.fromEntries(entries.map(({ key, value }) => [key, value])) : { entries };
   } finally {
     budget.seen.delete(value);
   }
@@ -108,23 +117,21 @@ export function maskExportJson(value: unknown, identity: ExportIdentity): unknow
   return jsonValue(value, identitySnapshot(identity), budget());
 }
 
-const orderParties: Readonly<Record<string, string>> = Object.freeze({
-  purchaserFirstName: "purchaserEmail", purchaserLastName: "purchaserEmail", purchaserEmail: "purchaserEmail",
-  billingCompany: "billingEmail", billingContactName: "billingEmail", billingEmail: "billingEmail",
-  billingAddress: "billingEmail", taxId: "billingEmail",
-});
+const purchaserFields = new Set([
+  "purchaserFirstName", "purchaserLastName", "billingCompany", "billingContactName", "billingAddress", "taxId",
+]);
 function fieldValue(value: unknown, treatment: FieldTreatment, identity: ExportIdentity, rowNumber: number, limits: Budget): unknown {
   const type = typeof treatment === "string" ? treatment : "kind" in treatment ? treatment.kind : "enum";
   const nullable = type.endsWith("?") || (typeof treatment === "object" && "values" in treatment && treatment.nullable);
   const kind = type.replace(/\?$/, "");
-  const subjectAuthored = typeof treatment === "object" && "authored" in treatment && treatment.authored === "subject";
-  if (value === null && nullable) return kind === "json" && !subjectAuthored ? REDACTED : null;
+  const emitVerbatim = typeof treatment === "object" && "authored" in treatment && treatment.authored !== "other";
+  if (value === null && nullable) return kind === "json" && !emitVerbatim ? REDACTED : null;
   if (kind === "answer") {
     if (value === undefined) invalid();
     let opened: unknown;
     try { opened = openRegistrationAnswerValue(value); }
     catch { return invalid(); } // Decryption details must never reach an artifact or receipt.
-    return jsonValue(opened, identity, limits, 0, undefined, subjectAuthored);
+    return jsonValue(opened, identity, limits, 0, undefined, emitVerbatim);
   }
   if (kind === "json" || kind === "strings") {
     if (kind === "strings") {
@@ -132,7 +139,7 @@ function fieldValue(value: unknown, treatment: FieldTreatment, identity: ExportI
       const props = descriptors(value, true);
       if (Object.entries(props).some(([key, entry]) => key !== "length" && typeof entry.value !== "string")) invalid();
     }
-    return jsonValue(value, identity, limits, 0, undefined, subjectAuthored);
+    return jsonValue(value, identity, limits, 0, undefined, emitVerbatim);
   }
   charge(value, limits, 0);
   if (kind === "date") {
@@ -149,14 +156,14 @@ function fieldValue(value: unknown, treatment: FieldTreatment, identity: ExportI
   if (kind === "handle") { if (!value) invalid(); return `row-${rowNumber}`; }
   if (kind === "enum" && typeof treatment === "object" && "values" in treatment) {
     if (!treatment.values.includes(value)) invalid();
-    return value;
+    return verbatim(value);
   }
   if (kind === "email") return emailValueMatches(normalizeSubjectEmail(value), identity.emails) ? normalizeSubjectEmail(value) : REDACTED;
   if (kind === "phone") {
-    const phone = identity.phones.find(item => phoneValueMatches(value, [item]));
+    const phone = matchingPhone(value, identity);
     return phone === undefined ? REDACTED : phoneDigits(phone);
   }
-  if (kind === "text") return subjectAuthored ? value : exactIdentifier(value, identity) ?? REDACTED;
+  if (kind === "text") return emitVerbatim ? verbatim(value) : exactIdentifier(value, identity) ?? REDACTED;
   return invalid();
 }
 
@@ -176,8 +183,12 @@ export function projectExportRow(model: string, row: Record<string, unknown>, id
   if (model === "TicketOrder" && !partyMatches("purchaserEmail") && !partyMatches("billingEmail")) invalid();
   const limits = budget();
   return Object.fromEntries(policy.exportFields.map(field => {
-    const party = model === "TicketOrder" ? orderParties[field] : undefined;
-    const value = fieldValue(props[field]!.value, policy.fields[field]!, fixed, rowNumber, limits);
-    return [field, party && !partyMatches(party) ? REDACTED : value];
+    const declared = policy.fields[field]!;
+    // Authorship is purchaser-relative, not billing-email-relative. Downgrade
+    // before traversal so masked billing text has only the aggregate text limit.
+    const treatment = model === "TicketOrder" && purchaserFields.has(field) && !partyMatches("purchaserEmail") &&
+      typeof declared === "object" && "authored" in declared
+      ? { ...declared, authored: "other" as const } : declared;
+    return [field, fieldValue(props[field]!.value, treatment, fixed, rowNumber, limits)];
   }));
 }

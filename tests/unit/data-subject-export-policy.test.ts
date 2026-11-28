@@ -21,13 +21,21 @@ const schemaType: Record<string, string[]> = {
   integer: ["Int"], number: ["Float"], boolean: ["Boolean"], date: ["DateTime"],
 };
 
+const stringVocabularies: Record<string, string[]> = {
+  "CommPreference.channel": ["email", "sms", "push"],
+  "CommPreference.category": ["transactional", "marketing", "event_updates", "community"],
+  "AttendeeConsent.purpose": ["sponsor_data_sharing", "recording_photo_release"],
+  "Invitee.status": ["INVITED", "OPENED", "REGISTERED", "SUPPRESSED"],
+  "BugReport.status": ["OPEN", "TRIAGED", "CLOSED"],
+};
+
 describe("export policy schema and drift guards", () => {
   it("requires explicit authorship and a reason on every text, string-list and JSON field", () => {
     for (const policy of EXPORT_POLICIES) for (const [name, treatment] of Object.entries(policy.fields)) {
       const type = typeof treatment === "string" ? treatment : "kind" in treatment ? treatment.kind : "enum";
       if (!["text", "strings", "json", "answer"].includes(type.replace(/\?$/, ""))) continue;
       expect(treatment, `${policy.model}.${name}`).toEqual(expect.objectContaining({
-        authored: expect.stringMatching(/^(subject|other)$/), reason: expect.stringMatching(/\S/),
+        authored: expect.stringMatching(/^(subject|identity|other)$/), reason: expect.stringMatching(/\S/),
       }));
       if (typeof treatment !== "object" || !("authored" in treatment)) throw new Error("Missing authorship");
       if (policy.shared) expect(treatment.authored).toBe("other");
@@ -40,41 +48,60 @@ describe("export policy schema and drift guards", () => {
     const fields = EXPORT_POLICIES.flatMap(policy => Object.entries(policy.fields).flatMap(([name, treatment]) =>
       typeof treatment === "object" && "authored" in treatment && treatment.authored === "subject" ? [`${policy.model}.${name}`] : []));
     expect(fields.sort()).toEqual([
-      "CeParticipantProfile.jurisdiction", "CeParticipantProfile.licenseIdsJson", "CeParticipantProfile.profession",
-      "CeParticipantProfile.requestedBodies", "CfpSubmission.avNeeds", "CfpSubmission.bio",
-      "CfpSubmission.firstName", "CfpSubmission.jobTitle", "CfpSubmission.lastName",
-      "CfpSubmission.linkedinUrl", "CfpSubmission.organization", "CfpSubmission.photoUrl",
-      "CfpSubmission.shirtSize", "CfpSubmission.slidesUrl", "CfpSubmission.speakerNotes",
-      "CfpSubmission.talkAbstract", "CfpSubmission.talkTitle", "CfpSubmission.trackPreference",
-      "CfpSubmission.travelDetails", "CfpSubmission.videoUrl", "CfpSubmission.websiteUrl",
-      "CfpSubmission.xHandle", "CfpSubmission.youtubeUrl", "DirectoryProfile.bio",
-      "DirectoryProfile.fieldVisibility", "DirectoryProfile.githubUrl", "DirectoryProfile.interests",
-      "DirectoryProfile.linkedinUrl", "DirectoryProfile.photoUrl", "DirectoryProfile.websiteUrl",
-      "DirectoryProfile.xHandle", "EventReview.attendeeName", "EventReview.comment",
-      "GroupOrder.purchaserFirstName", "GroupOrder.purchaserLastName", "MediaRegistration.coverageIntent",
-      "MediaRegistration.datesAttending", "MediaRegistration.firstName", "MediaRegistration.lastName",
-      "MediaRegistration.outlet", "MediaRegistration.portfolioUrl", "MediaRegistration.roleTitle",
-      "Registration.firstName", "Registration.jobTitle", "Registration.lastName",
-      "Registration.organization", "RegistrationAnswer.value", "ScholarshipApplication.careerSituation",
-      "ScholarshipApplication.categoryDetail", "ScholarshipApplication.employmentStatus", "ScholarshipApplication.firstName",
-      "ScholarshipApplication.homeState", "ScholarshipApplication.lastName", "ScholarshipApplication.linkedinUrl",
-      "ScholarshipApplication.organization", "ScholarshipApplication.referredBy", "ScholarshipApplication.selfIdDisability",
-      "ScholarshipApplication.selfIdGender", "ScholarshipApplication.selfIdRaceEthnicity", "ScholarshipApplication.whyAttending",
-      "ScholarshipApplication.xHandle", "SessionReview.attendeeName", "SessionReview.comment",
-      "SessionSignup.name", "TicketOrder.billingAddress", "TicketOrder.billingCompany",
-      "TicketOrder.billingContactName", "TicketOrder.purchaserFirstName", "TicketOrder.purchaserLastName",
-      "TicketOrder.taxId", "UserProfile.avatarUrl", "UserProfile.bio",
-      "UserProfile.city", "UserProfile.githubUrl", "UserProfile.jobTitle",
+      "CeParticipantProfile.jurisdiction", "CeParticipantProfile.profession", "CeParticipantProfile.requestedBodies",
+      "CfpSubmission.avNeeds", "CfpSubmission.bio", "CfpSubmission.linkedinUrl",
+      "CfpSubmission.photoUrl", "CfpSubmission.shirtSize", "CfpSubmission.slidesUrl",
+      "CfpSubmission.speakerNotes", "CfpSubmission.talkAbstract", "CfpSubmission.talkTitle",
+      "CfpSubmission.trackPreference", "CfpSubmission.travelDetails", "CfpSubmission.videoUrl",
+      "CfpSubmission.websiteUrl", "CfpSubmission.xHandle", "CfpSubmission.youtubeUrl",
+      "DirectoryProfile.bio", "DirectoryProfile.fieldVisibility", "DirectoryProfile.githubUrl",
+      "DirectoryProfile.interests", "DirectoryProfile.linkedinUrl", "DirectoryProfile.photoUrl",
+      "DirectoryProfile.websiteUrl", "DirectoryProfile.xHandle", "EventReview.comment",
+      "MediaRegistration.coverageIntent", "MediaRegistration.datesAttending", "MediaRegistration.portfolioUrl",
+      "RegistrationAnswer.value", "ScholarshipApplication.careerSituation", "ScholarshipApplication.categoryDetail",
+      "ScholarshipApplication.employmentStatus", "ScholarshipApplication.homeState", "ScholarshipApplication.linkedinUrl",
+      "ScholarshipApplication.referredBy", "ScholarshipApplication.selfIdDisability", "ScholarshipApplication.selfIdGender",
+      "ScholarshipApplication.selfIdRaceEthnicity", "ScholarshipApplication.whyAttending", "ScholarshipApplication.xHandle",
+      "SessionReview.comment", "TicketOrder.billingAddress", "TicketOrder.billingCompany",
+      "TicketOrder.billingContactName", "TicketOrder.taxId", "UserProfile.avatarUrl",
+      "UserProfile.bio", "UserProfile.city", "UserProfile.githubUrl",
       "UserProfile.linkedinUrl", "UserProfile.state", "UserProfile.websiteUrl",
-      "UserProfile.workplace", "UserProfile.xHandle", "UserProfile.youtubeUrl",
-      "VirtualRegistration.firstName", "VirtualRegistration.lastName", "VirtualRegistration.organization",
-      "VolunteerProfile.availability", "VolunteerProfile.interests", "VolunteerProfile.name",
-      "VolunteerProfile.otherHelp", "VolunteerProfile.skills", "VolunteerSignup.name",
-      "VolunteerSignup.notes",
+      "UserProfile.xHandle", "UserProfile.youtubeUrl", "VolunteerSignup.notes",
     ]);
   });
 
-  it.each(EXPORT_POLICIES)("validates every $model field type and nullable/enum contract against the schema", policy => {
+  it("pins the full reviewed row-owner identity field list and literal reason", () => {
+    const fields = EXPORT_POLICIES.flatMap(policy => Object.entries(policy.fields).flatMap(([name, treatment]) =>
+      typeof treatment === "object" && "authored" in treatment && treatment.authored === "identity" ? [`${policy.model}.${name}`] : []));
+    expect(fields.sort()).toEqual([
+      "BroadcastRecipient.name", "CeProgramRole.name", "CfpReviewer.name",
+      "CfpSubmission.firstName", "CfpSubmission.jobTitle", "CfpSubmission.lastName",
+      "CfpSubmission.organization", "CrmContact.companyName", "CrmContact.firstName",
+      "CrmContact.jobTitle", "CrmContact.lastName", "CrmContactEnrichment.companyName",
+      "CrmContactEnrichment.jobTitle", "EventReview.attendeeName", "GroupOrder.purchaserFirstName",
+      "GroupOrder.purchaserLastName", "Invitee.name", "Lead.companyName",
+      "Lead.firstName", "Lead.jobTitle", "Lead.lastName",
+      "MediaRegistration.firstName", "MediaRegistration.lastName", "MediaRegistration.outlet",
+      "MediaRegistration.roleTitle", "OrgPartnerContact.name", "Registration.firstName",
+      "Registration.jobTitle", "Registration.lastName", "Registration.organization",
+      "ScholarshipApplication.firstName", "ScholarshipApplication.lastName", "ScholarshipApplication.organization",
+      "SessionReview.attendeeName", "SessionSignup.name", "SessionSpeaker.company",
+      "SessionSpeaker.name", "SessionSpeaker.title", "SpeakerApplicant.firstName",
+      "SpeakerApplicant.jobTitle", "SpeakerApplicant.lastName", "SpeakerApplicant.organization",
+      "SpeakerComm.recipientName",
+      "SupportChat.visitorName", "TicketOrder.purchaserFirstName", "TicketOrder.purchaserLastName",
+      "UserProfile.jobTitle", "UserProfile.workplace", "VirtualRegistration.firstName",
+      "VirtualRegistration.lastName", "VirtualRegistration.organization", "VolunteerProfile.name",
+      "VolunteerSignup.name",
+    ]);
+    for (const policy of EXPORT_POLICIES) for (const treatment of Object.values(policy.fields)) {
+      if (typeof treatment === "object" && "authored" in treatment && treatment.authored === "identity") {
+        expect(treatment.reason).toBe("Identity attribute of the row owner, entered by the subject or on their behalf (imports, organizer entry, transfer).");
+      }
+    }
+  });
+
+  it.each(EXPORT_POLICIES.map(policy => [policy.model, policy] as const))("validates every %s field type and nullable/enum contract against the schema", (_model, policy) => {
     validateExportPolicy(policy);
     const fields = models.get(policy.model);
     expect(fields, policy.model).toBeDefined();
@@ -85,7 +112,8 @@ describe("export policy schema and drift guards", () => {
       const nullable = type.endsWith("?") || (typeof treatment === "object" && "values" in treatment && Boolean(treatment.nullable));
       expect(nullable, `${policy.model}.${name}`).toBe(field!.optional);
       if (typeof treatment === "object" && "values" in treatment) {
-        expect([...treatment.values].sort()).toEqual(enums.get(field!.type.replace(/\?$/, ""))?.slice().sort());
+        const declared = field!.type === "String" ? stringVocabularies[`${policy.model}.${name}`] : enums.get(field!.type.replace(/\?$/, ""));
+        expect([...treatment.values].sort()).toEqual(declared?.slice().sort());
       } else {
         const kind = type.replace(/\?$/, "");
         expect(schemaType[kind], kind).toContain(field!.type.replace(/\?$/, ""));
