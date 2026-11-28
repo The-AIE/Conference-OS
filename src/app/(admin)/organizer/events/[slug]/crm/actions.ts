@@ -802,8 +802,9 @@ export async function applyProspectCsvAction(
 }
 
 /**
- * Accept a stored collision by applying its incoming payload to CrmContact and CrmContactLink
- * before recording acceptance. This operation does not merge or split identities.
+ * Accept a stored collision by recording its accepted status before updating the contact and
+ * creating the link in one transaction; all three changes commit or roll back together. This
+ * operation does not merge or split identities.
  */
 export async function acceptCrmContactCollisionAction(
   slug: string,

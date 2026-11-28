@@ -78,8 +78,8 @@ export default async function BugReportsTriagePage({ searchParams }: PageProps) 
       }),
     ]);
   } else {
-    // Derive source from pageContext and filter the full status/type result before pagination. Source
-    // is not a database column.
+    // Classify source from pageContext, title, and description, then filter the full status/type
+    // result before pagination. Source is not a database column.
     const all = await prisma.bugReport.findMany({
       where: whereClause,
       orderBy: { createdAt: 'desc' },
