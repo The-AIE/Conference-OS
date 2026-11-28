@@ -53,7 +53,7 @@ async function resolveEventSponsor(eventSlug: string, segment: string) {
         },
       },
     });
-    // Resolve only public sponsor statuses; prospect deals must not expose booth pages.
+    // Resolve paid deals publicly regardless of stage; unpaid deals require COMMITTED or PAID.
     if (
       byId &&
       byId.event.slug === eventSlug &&
