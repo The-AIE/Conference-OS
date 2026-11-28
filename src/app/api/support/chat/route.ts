@@ -227,8 +227,8 @@ export async function POST(request: NextRequest) {
       );
     }
 
-    // Classify bots in addition to rate limiting before database or agent work because every LLM call
-    // incurs a cost.
+    // Classify bots after the event lookup and rate limiting, before session lookup, chat writes,
+    // or agent calls because every LLM call incurs a cost.
     const bot = await assertNotBot();
     if (!bot.ok) {
       return errorResponse("ERR_AUTH_002", {

@@ -196,8 +196,8 @@ export async function POST(
       website,
     } = parsed;
 
-    // Return apparent success for a filled honeypot without creating an application so bots cannot
-    // distinguish rejection.
+    // Return apparent success for a filled honeypot without creating an application. This response
+    // contains only success: true; a real application's response includes its fields and id.
     if (typeof website === "string" && website.length > 0) {
       return apiResponse({ success: true }, { created: true });
     }

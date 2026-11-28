@@ -176,8 +176,8 @@ export async function GET(request: NextRequest) {
       ],
       metadata: { groupOrderId: order.id, eventId: order.eventId },
       payment_intent_data: {
-        // A custom statement descriptor requires an Organization.statementDescriptor field before it can be
-        // supplied here.
+        // TODO: Add Organization.statementDescriptor before supplying a custom statement descriptor
+        // in the payment intent.
         metadata: { groupOrderId: order.id, eventId: order.eventId },
       },
       expires_at: expiresAt,

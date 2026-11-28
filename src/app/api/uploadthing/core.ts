@@ -72,9 +72,10 @@ const PROFILE_AVATAR_UPLOADTHING_ROUTES = {
 } as const;
 
 /**
- * Re-check database ownership immediately before deleting a rejected provider file, because a
- * concurrent callback may have committed an attachment for the same fileKey. Skip owned keys and
- * keep cleanup failures from masking the rejection result.
+ * Check ProjectTaskAttachment ownership before deleting a rejected provider file, because another
+ * callback may have committed an attachment for the same fileKey. Skip keys found in that table;
+ * references from other tables and writes after this check are not protected. Keep cleanup failures
+ * from masking the rejection result.
  */
 async function rejectUploadedFile<T extends { ok: false; error: string }>(
   fileKey: string | null | undefined,
@@ -96,8 +97,8 @@ async function rejectUploadedFile<T extends { ok: false; error: string }>(
 /**
  * Require event-scoped tasks:manage authorization and exact MIME, size, and cap validation before
  * presigning task attachments. Persist only URL metadata and fileKey, enforce the per-task cap in a
- * SERIALIZABLE completion transaction, and clean up rejected provider objects only when the
- * database does not own them.
+ * SERIALIZABLE completion transaction, and skip rejected provider-object cleanup when a
+ * ProjectTaskAttachment row already owns the fileKey at the cleanup check.
  */
 export const ourFileRouter = {
   projectTaskAttachment: f(PROJECT_ATTACHMENT_UPLOADTHING_ROUTES)
@@ -282,9 +283,9 @@ export const ourFileRouter = {
           } else {
             // Vanishingly unlikely: the winner's row was itself removed
             // between the conflict and this read. Fall through to the
-            // ordinary failure path — `rejectUploadedFile` re-checks
-            // existence immediately before any delete, so it still will not
-            // remove a file some other row now owns.
+            // ordinary failure path — rejectUploadedFile checks for a
+            // ProjectTaskAttachment row before deletion. That lookup does
+            // not protect references in other tables or subsequent writes.
             rejection = 'Failed to store attachment';
           }
         } else {
@@ -339,7 +340,7 @@ export const ourFileRouter = {
   /**
    * Require event:manage for organizer imagery and accept only PNG, JPEG, or WebP, with an 8MB
    * banner/hero cap and a 4MB logo cap checked before and after upload. Return the hosted URL for the
-   * settings action to persist; rejected uploads use cleanup that preserves database-owned keys.
+   * settings action to persist; cleanup skips keys found in ProjectTaskAttachment only.
    */
   eventImage: f(EVENT_IMAGE_UPLOADTHING_ROUTES)
     .input(
@@ -518,7 +519,7 @@ export const ourFileRouter = {
 
   /**
    * Require a signed-in user and one PNG, JPEG, or WebP avatar up to 4MB. Return the hosted URL for
-   * PUT /api/profile to persist and clean up rejected uploads without deleting database-owned keys.
+   * PUT /api/profile to persist; rejection cleanup skips keys found in ProjectTaskAttachment only.
    */
   profileAvatar: f(PROFILE_AVATAR_UPLOADTHING_ROUTES)
     .middleware(async ({ files }) => {
@@ -590,7 +591,7 @@ export const ourFileRouter = {
    * Use the CFP identity resolver for speaker headshots so test identities can upload wherever they
    * can submit, and deny missing Clerk configuration, resolver failures, or empty user IDs. Accept
    * one PNG, JPEG, or WebP up to 4MB and return its URL for the owned submission; rejection cleanup
-   * preserves any database-owned fileKey.
+   * skips fileKeys found in ProjectTaskAttachment only, not CFP or speaker references.
    */
   speakerHeadshot: f(PROFILE_AVATAR_UPLOADTHING_ROUTES)
     .middleware(async ({ files }) => {

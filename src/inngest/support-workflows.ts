@@ -4,10 +4,13 @@
  */
 
 /**
- * Process inbound support events with claim-keyed retryable effects, scan SLA breaches every 15
- * minutes for best-effort alerts without mutating cases, and run daily idle-case nudges and
- * intentional auto-close at 14:00 UTC. Keep no-reply, bounce, and Auto-Submitted loop prevention in
- * src/lib/support/rules.ts under its RFC 3834 rules.
+ * Inbound support/case.inbound runs use event.data.workflowIdempotencyKey, built as caseId:messageId,
+ * with three retries and claim-keyed side effects. SLA scans run every 15 minutes and claim the
+ * support.sla_breach.alerted DomainEvent per case plus support-sla-breach:{caseId} delivery keys;
+ * alerts are best-effort and do not mutate cases. Daily 14:00 UTC idle scans use support.idle_nudge.sent
+ * and support.idle_autoclose DomainEvents, with support-idle-nudge:{caseId} and its :close key;
+ * auto-close intentionally changes case status. Keep no-reply, bounce, and Auto-Submitted loop
+ * prevention in src/lib/support/rules.ts under its RFC 3834 rules.
  */
 
 import { inngest } from '@/inngest/client';

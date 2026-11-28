@@ -5,8 +5,9 @@
  */
 
 /**
- * Read the display-only cos-test-mode-active cookie during render so SPA navigation refreshes the
- * persistent sitewide indicator. It carries no identity or authorization; keep overridden sessions
+ * Read the display-only cos-test-mode-active cookie when this component renders. The root layout
+ * persists across SPA navigation, so navigation alone does not refresh the indicator; a full page
+ * load renders it again. The cookie carries no identity or authorization. Keep overridden sessions
  * visibly distinct as described in src/lib/test-mode.ts.
  */
 

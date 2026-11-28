@@ -245,8 +245,8 @@ export async function GET(request: NextRequest) {
         eventId: registration.eventId,
       },
       payment_intent_data: {
-        // A custom statement descriptor requires an Organization.statementDescriptor field before it can be
-        // supplied here.
+        // TODO: Add Organization.statementDescriptor before supplying a custom statement descriptor
+        // in the payment intent.
         metadata: {
           registrationId: registration.id,
           eventId: registration.eventId,

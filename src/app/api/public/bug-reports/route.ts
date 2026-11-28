@@ -158,9 +158,11 @@ function publicPageContext(
 
 /**
  * Persist anonymous feedback in BugReport with fail-closed IP, rate-limit, and BotID checks,
- * bounded validated fields, and no screenshot upload or automatic GitHub publication. A filled
- * honeypot returns the ordinary success shape without writing, while retaining abuse checks, size
- * caps, and invalid type/severity string rejection.
+ * bounded validated fields, and no screenshot upload or automatic GitHub publication. Missing IP
+ * returns 503 before rate limiting. With an empty website honeypot, present non-string type,
+ * severity, pageUrl, reporterName, or reporterEmail returns 422 before normalization. A filled
+ * honeypot skips those five checks and returns camouflage 201 without writing; abuse checks, size
+ * caps, and invalid type/severity string rejection still apply on both paths.
  */
 export async function POST(request: NextRequest) {
   try {
