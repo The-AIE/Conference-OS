@@ -1513,3 +1513,84 @@ it('rejects spread of undefined in an inline erasure payload', () => {
 it('accepts an explicit inline redaction value', () => {
   expect(() => assertPrimaryWritePayloads(readFileSync(path.resolve('src/lib/data-subject-rights/erase.ts'), 'utf8'))).not.toThrow();
 });
+
+
+it.each(['CrmContact', 'VolunteerProfile', 'CfpSubmission', 'TicketOrder', 'SpeakerApplicant'])(
+  'classifies foreign keys to a person anchor: %s', model => {
+    expect(() => classify(`model VolunteerShiftNote {\n profileId String\n note String\n person ${model} @relation(fields: [profileId], references: [id])\n}`))
+      .toThrow(/VolunteerShiftNote stores personal data/);
+  },
+);
+it.each(['birthYears', 'phone', 'profilePicture', 'whatsAppNumber'])(
+  'detects personal scalar and list fields: %s', field => {
+    for (const type of ['Int[]', 'BigInt[]', 'Float[]', 'Decimal[]', 'Bytes', 'Bytes?', 'Bytes[]', 'String[]']) {
+      expect(() => classify(`model Probe {\n ${field} ${type}\n}`), `${field}: ${type}`).toThrow(/stores personal data/);
+    }
+  },
+);
+it.each(['count Int[]', 'capacity BigInt[]', 'checksum Bytes?', 'appVersion String', 'whatsNew String'])(
+  'does not classify unrelated scalar or list fields: %s', field => {
+    expect(() => classify(`model Probe {\n ${field}\n}`)).not.toThrow();
+  },
+);
+it.each(['Clerk userId', 'clerk_user_id'])(
+  'reads Clerk annotations with token boundaries: %s', comment => {
+    const schema = readSchemaModels(`model Probe {\n operator String // ${comment}\n}`);
+    expect(schema.get('Probe')?.[0]?.clerkId).toBe(true);
+    expect(readSchemaModels(`model Probe {\n operator String @default("${comment}")\n}`).get('Probe')?.[0]?.clerkId).toBe(false);
+  },
+);
+it.each(['email', 'phone', 'emailList', 'actor', 'kind'])(
+  'requires every linked selector to stay inside ownedColumns: %s', selector => {
+    const spec = COVERAGE_MODELS.find(item => item.model === 'Session')!;
+    const saved = { ...spec };
+    try {
+      Object.assign(spec, selector === 'actor' ? { actor: true } : selector === 'kind'
+        ? { id: [['speakerClerkUserId', 'clerk', 'foreignKind', 'PERSON']] }
+        : { [selector]: ['foreignColumn'] });
+      expect(() => classify(schemaFile(), true)).toThrow(/Session\.(foreignColumn|foreignKind|actorId) exceeds owned columns/);
+    } finally {
+      for (const key of Object.keys(spec)) if (!(key in saved)) delete (spec as unknown as Record<string, unknown>)[key];
+      Object.assign(spec, saved);
+    }
+  },
+);
+it.each([['cleared', 'text'], ['redacted', 'null'], ['redacted', 'off']])(
+  'binds the %s classification to its declared operation, rejecting %s', (action, op) => {
+    const spec = COVERAGE_MODELS.find(item => item.model === 'EulaAcceptance')!;
+    const classifications = PII_FIELD_CLASSIFICATIONS as Record<string, string>;
+    const reason = classifications['EulaAcceptance.ipAddress']!;
+    const saved = spec.redact;
+    try {
+      classifications['EulaAcceptance.ipAddress'] = reason.replace('OWNED/cleared:', `OWNED/${action}:`);
+      Object.assign(spec, { redact: { ...saved, ipAddress: op } });
+      expect(() => classify(schemaFile(), true)).toThrow(/EulaAcceptance.ipAddress is not covered by its owned field policy/);
+    } finally {
+      classifications['EulaAcceptance.ipAddress'] = reason;
+      Object.assign(spec, { redact: saved });
+    }
+  },
+);
+it.each(['const first = emails[0];', 'const row = { process: true }; const flag = row.process;'])(
+  'permits ordinary data references without database capabilities: %s', code => {
+    const text = readFileSync(path.resolve('src/lib/data-subject-rights/erase.ts'), 'utf8');
+    expect(() => assertPrimaryWritePayloads(text.replace('const emails =', `${code}\nconst emails =`))).not.toThrow();
+  },
+);
+it.each(['remove', 'duplicate'])('requires exactly one transaction completion site: %s', mutation => {
+  const text = readFileSync(path.resolve('src/lib/data-subject-rights/erase.ts'), 'utf8');
+  const call = /await tx\.dataSubjectRequest\.update\([\s\S]*?\n        \}\);/.exec(text)?.[0];
+  expect(call).toBeTruthy();
+  expect(() => assertPrimaryWritePayloads(text.replace(call!, mutation === 'remove' ? '' : `${call}\n${call}`)))
+    .toThrow(new Error('transaction ledger completion must occur exactly once'));
+});
+it.each([
+  ['import { Prisma as P } from "@prisma/client";', 'P.skip'],
+  ['import { Prisma as P } from "@prisma/client";', 'P["skip"]'],
+  ['const omitted = undefined;', 'omitted'],
+  ['const omitted = undefined; const forwarded = omitted;', 'forwarded'],
+])('rejects symbol-resolved omission values: %s %s', (declaration, value) => {
+  const text = readFileSync(path.resolve('src/lib/data-subject-rights/erase.ts'), 'utf8');
+  expect(() => assertPrimaryWritePayloads(`${declaration}\n` + text.replace("data: { value: '[redacted]' }", `data: { value: ${value} }`)))
+    .toThrow(new Error('RegistrationAnswer has an explicit omission payload value'));
+});

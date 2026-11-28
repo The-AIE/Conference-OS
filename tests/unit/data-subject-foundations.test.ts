@@ -63,7 +63,7 @@ describe('unwired data-subject foundations', () => {
     expect(phoneValueMatches(`${prefix}%2b442033334444`, ['+442033334444'])).toBe(true);
   });
 
-  it.each(['\u00a0', '\ufeff'])('preserves the encoded digit after non-ASCII whitespace %j', (prefix) => {
+  it.each(['\u00a0', '\ufeff', '\u2003'])('preserves the encoded digit after non-ASCII whitespace %j', (prefix) => {
     expect(phoneDigits(`${prefix}%2B442033334444`)).toBe('2442033334444');
     expect(phoneValueMatches(`${prefix}%2b442033334444`, ['+442033334444'])).toBe(false);
     expect(phoneValueMatches(`${prefix}%2b442033334444`, ['2442033334444'])).toBe(true);
@@ -533,3 +533,60 @@ it.each([
   expect(phoneValueMatches(text, [phone])).toBe(matches);
   expect(phoneValueMatches(text, subject.phones)).toBe(matches);
 });
+
+
+it('shares the exact email identity functions across existing public entry points', async () => {
+  const alias = await import('@/lib/data-subject-rights/alias');
+  const subject = await import('@/lib/data-subject-rights/subject');
+  const publicApi = await import('@/lib/data-subject-rights');
+  expect(alias.normalizeSubjectEmail).toBe(subject.normalizeSubjectEmail);
+  expect(alias.isValidSubjectEmail).toBe(subject.isValidSubjectEmail);
+  expect(publicApi.normalizeSubjectEmail).toBe(alias.normalizeSubjectEmail);
+  expect(publicApi.isValidSubjectEmail).toBe(alias.isValidSubjectEmail);
+});
+it.each(['+ 44 555 123 4567', '+\t44 555 123 4567', '%2B 44 555 123 4567', '+\u200344 555 123 4567'])(
+  'keeps a spaced international prefix attached: %s', text => {
+    const subject = { ...bag, phones: new Set(['5551234567']) };
+    expect(valueMentionsSubject(text, [], subject.phones)).toBe(false);
+    expect(redactString(text, subject)).toBe(text);
+  },
+);
+it.each([
+  ['555-123-4567x2', '[redacted]x2'], ['5551234567ext23', '[redacted]ext23'],
+  ['5551234567ext.23', '[redacted]ext.23'], ['#5551234567', '#[redacted]'],
+  ['phone_5551234567', 'phone_[redacted]'], ['5551234567_cell', '[redacted]_cell'],
+])('redacts a complete phone at a label or extension boundary: %s', (text, expected) => {
+  const subject = { ...bag, phones: new Set(['5551234567']) };
+  expect(valueMentionsSubject({ [text]: text }, [], subject.phones)).toBe(true);
+  expect(redactString(text, subject)).toBe(expected);
+});
+it.each(['a5551234567', '5551234567x', '5551234567ext', '5551234567x2abc',
+  '55512345678_cell', '#95551234567', '+ 44 5551234567x2', '555.123.4567.8901'])(
+  'preserves foreign or incomplete phone tokens at label boundaries: %s', text => {
+    const subject = { ...bag, phones: new Set(['5551234567']) };
+    expect(valueMentionsSubject(text, [], subject.phones)).toBe(false);
+    expect(redactString(text, subject)).toBe(text);
+  },
+);
+it('merges overlapping accepted phone spans and reaches a fixed point', () => {
+  const subject = { ...bag, phones: new Set(['4156283471', '6283471962']) };
+  const text = 'Call 415 628 3471 962 today';
+  expect(valueMentionsSubject(text, [], subject.phones)).toBe(true);
+  const redacted = redactString(text, subject);
+  expect(redacted).toBe('Call [redacted] today');
+  expect(redactString(redacted, subject)).toBe(redacted);
+});
+it('scans nested parentheses once across matching zero-prefix starts', () => {
+  const text = '(00 '.repeat(20000) + '5551234567' + ')'.repeat(20000);
+  const subject = { ...bag, phones: new Set(['5551234567']) };
+  const start = performance.now();
+  expect(redactString(text, subject)).toBe('([redacted]' + ')'.repeat(20000));
+  expect(performance.now() - start).toBeLessThan(1000);
+});
+it.each(['+1 (555) 123-4567', '0044 20 7946 0958', '%2B15551234567', '15551234567'])(
+  'normalizes array and Set subject phones identically: %s', phone => {
+    for (const stored of ['5551234567', '15551234567', '442079460958', '2442079460958', '123456']) {
+      expect(phoneValueMatches(stored, [phone])).toBe(phoneValueMatches(stored, new Set([phone])));
+    }
+  },
+);
