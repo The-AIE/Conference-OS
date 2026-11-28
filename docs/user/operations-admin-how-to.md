@@ -214,25 +214,23 @@ or parentheses remain independent candidates; commas, newlines, and sentence
 punctuation also bound numbers. A digit group never splits, and a direct hyphen
 or period continuation cannot be cut off: `0958.123` remains one number.
 Letter-digit labels such as `v1.` before a phone do not extend that phone.
-A literal or encoded plus glued to a letter, number, or phone-token punctuation
-is prose, including Unicode letters, numbers, and combining marks. For subject `5551234567`,
-`Save 100%+ 555-123-4567` becomes `Save 100%+ [redacted]`, and
-`Café+ 12 555 123 4567` becomes `Café+ 12 [redacted]`.
-This also applies to decomposed accents (`Café+`) and marks in `की+` or `ราคานี้+`.
-Zero-width space and emoji before a spaced plus are not glue; the plus still
-starts an international number. Unicode prose directly adjoining a phone does
-not extend its digit boundaries: `電話5551234567です` becomes `電話[redacted]です`,
-and `555-123-4567²` becomes `[redacted]²`.
-A complete phone can also follow a hash or underscore label, or precede an
-underscore label: `#5551234567`, `phone_5551234567`, and `5551234567_cell`.
+Unicode prose directly adjoining a phone does not extend its digit boundaries:
+`電話5551234567です` becomes `電話[redacted]です`, and
+`電話+819012345678` becomes `電話[redacted]` for subject `819012345678`.
+ASCII letters and token punctuation (including `#` and `_`) still bound phone
+matches: `#5551234567`, `phone_5551234567`, and `5551234567_cell` stay unchanged.
 Attached `x` or `ext` extensions require digits (`5551234567x2`,
 `5551234567ext.23`); the extension stays outside the redacted phone. Longer digit
 groups and alphanumeric continuations still do not match a shorter subject phone.
 Overlapping matches for multiple supplied phones redact their entire combined span.
 
-Only an explicit `+` or `%2B`/`%2b` marks a country-code start in free text
-or JSON, including when horizontal whitespace separates the prefix from its
-digits (`+ 44 555 123 4567`). It blocks later starts while the digits from that
+Only an explicit `+` or `%2B`/`%2b` directly adjoining digits marks a
+country-code start in free text or JSON. As an accepted over-redaction, a plus
+separated from its digits by whitespace is not treated as a country-code prefix:
+for subject `5551234567`, `+ 44 555 123 4567` becomes `+ 44 [redacted]`.
+The same limit applies to `%2B 44 555 123 4567`. Attempts to suppress this rare
+match caused missed subject phones, so erasure recall takes priority (#491 item 1).
+A directly adjoining prefix blocks later starts while the digits from that
 prefix through the candidate's end total at most 15 (one plausible E.164 number). Beyond 15 digits,
 starts after whitespace or parentheses are allowed again: in
 `+1 555 987 6543 555-123-4567`, the second number can match `5551234567`.

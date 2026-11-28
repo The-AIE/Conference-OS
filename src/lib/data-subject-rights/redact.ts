@@ -13,10 +13,8 @@ const REDACTED_TEXT = '[redacted]';
 const ADDRESS_ATOM = /[A-Za-z0-9!#$%'*+\^_`{|}~.-]/u;
 const DOMAIN_ATOM = /[A-Za-z0-9.-]/u;
 const EMAIL_WRAPPER = /['`{}*_~|]/;
-/** ASCII glue that would make a digit run part of a longer token. */
-const PHONE_GLUE = /[A-Za-z0-9!$%'*+\^`{|}~]/;
-/** Unicode prose also makes a following plus prose, without changing digit boundaries. */
-const PLUS_GLUE = new RegExp(String.raw`(?:${PHONE_GLUE.source}|[\p{L}\p{N}\p{M}])`, 'u');
+/** Glue that would make a digit run part of a longer token. */
+const PHONE_GLUE = /[A-Za-z0-9!#$%'*+\^_`{|}~]/;
 const ID_ATOM = /[A-Za-z0-9_-]/;
 /** Horizontal whitespace and punctuation can join complete digit groups. */
 const PHONE_SEPARATOR = /^[\t\p{Zs}().-]+$/u;
@@ -116,10 +114,7 @@ function phoneRuns(value: string): PhoneGroup[][] {
     if (value[at] === '(') opens.push(at);
     else if (value[at] === ')' && opens.length) closes.set(opens.pop()!, at);
   }
-  // A literal or encoded plus after PLUS_GLUE (including Unicode letters,
-  // numbers, and combining marks) is prose. Digit boundaries stay ASCII-only.
-  const groups = new RegExp(String.raw`(?:(?<!${PLUS_GLUE.source})(?:\+|%2[bB])[\t\p{Zs}]*)?[0-9]+`, 'gu');
-  for (const match of value.matchAll(groups)) {
+  for (const match of value.matchAll(/(?:\+|%2[bB])?[0-9]+/g)) {
     const start = match.index;
     const end = start + match[0].length;
     const previous = run.at(-1);
@@ -131,7 +126,7 @@ function phoneRuns(value: string): PhoneGroup[][] {
       continue;
     }
     if (run.length === 0) runs.push(run);
-    const digits = match[0].replace(/^(?:\+|%2[bB])[\t\p{Zs}]*/u, '');
+    const digits = match[0].replace(/^(?:\+|%2[bB])/, '');
     const prior = run.at(-1);
     run.push({
       start, end, digits, areaClose: closes.get(start - 1) ?? Infinity, leadingZeros: /^0*/.exec(digits)![0].length,

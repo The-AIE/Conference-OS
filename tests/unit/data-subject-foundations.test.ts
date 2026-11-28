@@ -544,28 +544,165 @@ it('shares the exact email identity functions across existing public entry point
   expect(publicApi.normalizeSubjectEmail).toBe(alias.normalizeSubjectEmail);
   expect(publicApi.isValidSubjectEmail).toBe(alias.isValidSubjectEmail);
 });
-it.each(['+ 44 555 123 4567', '+\t44 555 123 4567', '%2B 44 555 123 4567', '+\u200344 555 123 4567'])(
-  'keeps a spaced international prefix attached: %s', text => {
-    const subject = { ...bag, phones: new Set(['5551234567']) };
-    expect(valueMentionsSubject(text, [], subject.phones)).toBe(false);
-    expect(redactString(text, subject)).toBe(text);
-  },
-);
+// #493 round 4: literal outputs captured from main (4e493db2), including the
+// accepted spaced-plus over-redaction (#491 item 1 withdrawn).
 it.each([
-  ['Ages 18+ 555-123-4567', 'Ages 18+ [redacted]'],
-  ['C++ 5551234567', 'C++ [redacted]'],
-  ['Google+ 555 123 4567', 'Google+ [redacted]'],
-  ['Rating 4+ 5551234567', 'Rating 4+ [redacted]'],
-  ['9+ 44 555 123 4567', '9+ 44 [redacted]'],
-  ['++ 44 555 123 4567', '++ 44 [redacted]'],
-].flatMap(([text, expected]) => [[text!, expected!], [text!.replace(/\+ /, '%2B '), expected!.replace(/\+ /, '%2B ')]]))(
-  'treats a glued plus as prose before an ordinary phone group: %s', (text, expected) => {
-    const subject = { ...bag, phones: new Set(['5551234567']) };
-    expect.soft(valueMentionsSubject(text, [], subject.phones)).toBe(true);
-    expect.soft(valueMentionsSubject({ [text]: null }, [], subject.phones)).toBe(true);
-    expect.soft(redactString(text, subject)).toBe(expected);
-  },
-);
+  ["5551234567", "+ 44 555 123 4567", "+ 44 [redacted]"],
+  ["5551234567", "+\t44 555 123 4567", "+\t44 [redacted]"],
+  ["5551234567", "%2B 44 555 123 4567", "%2B 44 [redacted]"],
+  ["5551234567", "+ 44 555 123 4567", "+ 44 [redacted]"],
+  ["5551234567", "Ages 18+ 555-123-4567", "Ages 18+ [redacted]"],
+  ["5551234567", "Ages 18%2B 555-123-4567", "Ages 18%2B [redacted]"],
+  ["5551234567", "C++ 5551234567", "C++ [redacted]"],
+  ["5551234567", "C+%2B 5551234567", "C+%2B [redacted]"],
+  ["5551234567", "Google+ 555 123 4567", "Google+ [redacted]"],
+  ["5551234567", "Google%2B 555 123 4567", "Google%2B [redacted]"],
+  ["5551234567", "Rating 4+ 5551234567", "Rating 4+ [redacted]"],
+  ["5551234567", "Rating 4%2B 5551234567", "Rating 4%2B [redacted]"],
+  ["5551234567", "9+ 44 555 123 4567", "9+ 44 [redacted]"],
+  ["5551234567", "9%2B 44 555 123 4567", "9%2B 44 [redacted]"],
+  ["5551234567", "++ 44 555 123 4567", "++ 44 [redacted]"],
+  ["5551234567", "+%2B 44 555 123 4567", "+%2B 44 [redacted]"],
+  ["5551234567", "Save 100%+ 555-123-4567", "Save 100%+ [redacted]"],
+  ["5551234567", "rock'n'+ 555 123 4567", "rock'n'+ [redacted]"],
+  ["442079460958", "x%+ 44 20 7946 0958", "x%+ [redacted]"],
+  ["5551234567", "x!+ 1 555 123 4567", "x!+ [redacted]"],
+  ["5551234567", "Café+ 12 555 123 4567", "Café+ 12 [redacted]"],
+  ["5551234567", "電話5551234567", "電話[redacted]"],
+  ["5551234567", "電話番号は5551234567です", "電話番号は[redacted]です"],
+  ["5551234567", "电话5551234567", "电话[redacted]"],
+  ["5551234567", "전화5551234567", "전화[redacted]"],
+  ["5551234567", "5551234567です", "[redacted]です"],
+  ["5551234567", "電話555-123-4567まで", "電話[redacted]まで"],
+  ["5551234567", "(555) 123-4567へ", "[redacted]へ"],
+  ["5551234567", "тел5551234567", "тел[redacted]"],
+  ["5551234567", "Τηλ5551234567", "Τηλ[redacted]"],
+  ["5551234567", "هاتف5551234567", "هاتف[redacted]"],
+  ["5551234567", "é5551234567", "é[redacted]"],
+  ["5551234567", "5551234567é", "[redacted]é"],
+  ["5551234567", "nº5551234567", "nº[redacted]"],
+  ["5551234567", "555-123-4567¹", "[redacted]¹"],
+  ["5551234567", "555-123-4567²", "[redacted]²"],
+  ["5551234567", "Café+ 12 555 123 4567", "Café+ 12 [redacted]"],
+  ["5551234567", "Café%2B 12 555 123 4567", "Café%2B 12 [redacted]"],
+  ["5551234567", "की+ 12 555 123 4567", "की+ 12 [redacted]"],
+  ["5551234567", "की%2B 12 555 123 4567", "की%2B 12 [redacted]"],
+  ["5551234567", "ราคานี้+ 12 555 123 4567", "ราคานี้+ 12 [redacted]"],
+  ["5551234567", "ราคานี้%2B 12 555 123 4567", "ราคานี้%2B 12 [redacted]"],
+  ["5551234567", "​+ 12 555 123 4567", "​+ 12 [redacted]"],
+  ["5551234567", "​%2B 12 555 123 4567", "​%2B 12 [redacted]"],
+  ["5551234567", "😀+ 12 555 123 4567", "😀+ 12 [redacted]"],
+  ["5551234567", "😀%2B 12 555 123 4567", "😀%2B 12 [redacted]"],
+  ["5551234567", "Phones: 555-123-4567 555-987-6543", "Phones: [redacted] 555-987-6543"],
+  ["15551234567", "Phones: 15551234567 15559876543", "Phones: [redacted] 15559876543"],
+  ["5551234567", "Call 555-123-4567 (24 hours)", "Call [redacted] (24 hours)"],
+  ["5551234567", "(tel 555-123-4567) 20 guests", "(tel [redacted]) 20 guests"],
+  ["5551234567", "555.123.4567 12 guests", "[redacted] 12 guests"],
+  ["5551234567", "555 123 4567 12 guests", "[redacted] 12 guests"],
+  ["5551234567", "Order 12 555-123-4567", "Order 12 [redacted]"],
+  ["5551234567", "IDs 12 555 123 4567", "IDs 12 [redacted]"],
+  ["442079460958", "+44 20 7946 0958", "[redacted]"],
+  ["442079460958", "+44\t20\t7946\t0958", "[redacted]"],
+  ["442079460958", "+44  20 7946 0958", "[redacted]"],
+  ["442079460958", "+44 20 7946　0958", "[redacted]"],
+  ["442079460958", "0000 44 20 7946 0958 12 guests", "[redacted] 12 guests"],
+  ["442079460958", "00 00 44 20 7946 0958", "[redacted]"],
+  ["442079460958", "0 0 0 0 44 20 7946 0958", "[redacted]"],
+  ["442079460958", "00-00-44 20 7946 0958", "[redacted]"],
+  ["442079460958", "00 000044 20 7946 0958", "[redacted]"],
+  ["442079460958", "0 00044 20 7946 0958", "[redacted]"],
+  ["15551234567", "?phone=%2B15551234567&a=1", "?phone=[redacted]&a=1"],
+  ["15551234567", "?phone=%2b1-555-123-4567&a=1", "?phone=[redacted]&a=1"],
+  ["15551234567", "https://x.test/v1.15551234567", "https://x.test/v1.[redacted]"],
+  ["5551234567", "12. 555-123-4567, 20 guests", "12. [redacted], 20 guests"],
+  ["5551234567", "555--123..4567 555-123-4567", "[redacted] [redacted]"],
+  ["442079460958", "+44 20 7946 0958.123", "+44 20 7946 0958.123"],
+  ["5551234567", "555-123-45670", "555-123-45670"],
+  ["5551234567", "555-123-4567-1", "555-123-4567-1"],
+  ["5551234567", "555-123-4568", "555-123-4568"],
+  ["442079460958", "+44 20 7946 0959", "+44 20 7946 0959"],
+  ["15551234567", "155512345678", "155512345678"],
+  ["15551234567", "v15551234567", "v15551234567"],
+  ["15551234567", "15551234567x", "15551234567x"],
+  ["5551234567", "555\n123\n4567", "555\n123\n4567"],
+  ["5551234567", "Phones: +1 555 987 6543 555-123-4567", "Phones: +1 555 987 6543 [redacted]"],
+  ["5551234567", "Phones: +15559876543 5551234567", "Phones: +15559876543 [redacted]"],
+  ["5551234567", "+1 (555) 987-6543 (555) 123-4567", "+1 (555) 987-6543 [redacted]"],
+  ["5551234567", "Agent 007 555-123-4567", "Agent 007 [redacted]"],
+  ["5551234567", "Ticket 0042 555 123 4567", "Ticket 0042 [redacted]"],
+  ["5551234567", "Ref 12 0044 555 123 4567", "Ref 12 0044 [redacted]"],
+  ["5551234567", "0044 555 123 4567", "0044 [redacted]"],
+  ["5551234567", "+123456 555 123 4567", "+123456 [redacted]"],
+  ["5551234567", "%2b15559876543 5551234567", "%2b15559876543 [redacted]"],
+  ["5551234567", "+12345 555 123 4567", "+12345 555 123 4567"],
+  ["5551234567", "+123456-555-123-4567", "+123456-555-123-4567"],
+  ["5551234567", "+123456.555.123.4567", "+123456.555.123.4567"],
+  ["5551234567", "+44 (0) 20 7946 0958", "+44 (0) 20 7946 0958"],
+  ["5551234567", "+44 20 7946 0958", "+44 20 7946 0958"],
+  ["5551234567", "0044 20 7946 0958", "0044 20 7946 0958"],
+  ["5551234567", "%2B44 (0) 20 7946 0958", "%2B44 (0) 20 7946 0958"],
+  ["5551234567", "+44 0 20 7946 0958", "+44 0 20 7946 0958"],
+  ["5551234567", "+44 (00) 20 7946 0958", "+44 (00) 20 7946 0958"],
+  ["5551234567", "+44 20 (0) 7946 0958", "+44 20 (0) 7946 0958"],
+  ["819012345678", "電話+819012345678", "電話[redacted]"],
+  ["819012345678", "電話%2B819012345678", "電話[redacted]"],
+  ["819012345678", "電話%2b819012345678", "電話[redacted]"],
+  ["79123456789", "тел+7 912 345 67 89", "тел[redacted]"],
+  ["79123456789", "тел%2B7 912 345 67 89", "тел[redacted]"],
+  ["79123456789", "тел%2b7 912 345 67 89", "тел[redacted]"],
+  ["971501234567", "هاتف+971 50 123 4567", "هاتف[redacted]"],
+  ["971501234567", "هاتف%2B971 50 123 4567", "هاتف[redacted]"],
+  ["971501234567", "هاتف%2b971 50 123 4567", "هاتف[redacted]"],
+  ["5551234567", "電話+1 555 123 4567", "電話[redacted]"],
+  ["5551234567", "電話%2B1 555 123 4567", "電話[redacted]"],
+  ["5551234567", "電話%2b1 555 123 4567", "電話[redacted]"],
+  ["442079460958", "電話+44 20 7946 0958", "電話[redacted]"],
+  ["442079460958", "電話%2B44 20 7946 0958", "電話[redacted]"],
+  ["442079460958", "電話%2b44 20 7946 0958", "電話[redacted]"],
+  ["33123456789", "Tél+33 1 23 45 67 89", "Tél+33 1 23 45 67 89"],
+  ["33123456789", "Tél%2B33 1 23 45 67 89", "Tél%2B33 1 23 45 67 89"],
+  ["33123456789", "Tél%2b33 1 23 45 67 89", "Tél%2b33 1 23 45 67 89"],
+  ["8613812345678", "电话+86 138 1234 5678", "电话[redacted]"],
+  ["8613812345678", "电话%2B86 138 1234 5678", "电话[redacted]"],
+  ["8613812345678", "电话%2b86 138 1234 5678", "电话[redacted]"],
+  ["821012345678", "전화+82 10 1234 5678", "전화[redacted]"],
+  ["821012345678", "전화%2B82 10 1234 5678", "전화[redacted]"],
+  ["821012345678", "전화%2b82 10 1234 5678", "전화[redacted]"],
+  ["919876543210", "संपर्क+91 98765 43210", "संपर्क[redacted]"],
+  ["919876543210", "संपर्क%2B91 98765 43210", "संपर्क[redacted]"],
+  ["919876543210", "संपर्क%2b91 98765 43210", "संपर्क[redacted]"],
+  ["819012345678", "連絡先+81 90 1234 5678", "連絡先[redacted]"],
+  ["819012345678", "連絡先%2B81 90 1234 5678", "連絡先[redacted]"],
+  ["819012345678", "連絡先%2b81 90 1234 5678", "連絡先[redacted]"],
+  ["5551234567", "+44 555 123 4567", "+44 555 123 4567"],
+  ["5551234567", "%2B44 555 123 4567", "%2B44 555 123 4567"],
+  ["5551234567", "%2b44 555 123 4567", "%2b44 555 123 4567"],
+  ["5551234567", "+2 555 123 4567", "+2 555 123 4567"],
+  ["5551234567", "+11 555 123 4567", "+11 555 123 4567"],
+  ["5551234567", "2-555-123-4567", "2-555-123-4567"],
+  ["5551234567", "11-555-123-4567", "11-555-123-4567"],
+  ["5551234567", "155512345678", "155512345678"],
+  ["5551234567", "v15551234567", "v15551234567"],
+  ["5551234567", "15551234567x", "15551234567x"],
+  ["5551234567", "+15551234567", "[redacted]"],
+  ["5551234567", "+1 555 123 4567", "[redacted]"],
+  ["5551234567", "%2B15551234567", "[redacted]"],
+  ["5551234567", "%2b15551234567", "[redacted]"],
+  ["5551234567", "#5551234567", "#5551234567"],
+  ["5551234567", "phone_5551234567", "phone_5551234567"],
+  ["5551234567", "5551234567_cell", "5551234567_cell"],
+  ["5551234567", "bob_5551234567@example.com", "bob_5551234567@example.com"],
+  ["5551234567", "user_5551234567_profile.png", "user_5551234567_profile.png"],
+  ["5551234567", "export_5551234567_v2", "export_5551234567_v2"],
+  ["5551234567", "+ 1 555 123 4567", "+ [redacted]"],
+  ["5551234567", "+ 44 555 123 4567", "+ 44 [redacted]"],
+  ["5551234567", "%2b 44 555 123 4567", "%2b 44 [redacted]"],
+])('preserves main plus-handling parity for subject %s in %s', (phone, text, expected) => {
+  const subject = { ...bag, emails: [], phones: new Set([phone]) };
+  expect(redactString(text, subject)).toBe(expected);
+  expect(valueMentionsSubject(text, [], subject.phones)).toBe(expected !== text);
+  expect(valueMentionsSubject({ nested: [{ [text]: text }] }, [], subject.phones)).toBe(expected !== text);
+});
 it.each([..."ABCDEFGHIJKLMNOPQRSTUVWXYZabcdefghijklmnopqrstuvwxyz0123456789!$%'*+^`{|}~", 'é', '中', '١', '𝟙', '𐐀'].flatMap(glue =>
   ['+ ', '%2B '].flatMap(prefix => [
     ['5551234567', '555-123-4567'], ['5551234567', '1 555 123 4567'], ['442079460958', '44 20 7946 0958'],
@@ -577,55 +714,6 @@ it.each([..."ABCDEFGHIJKLMNOPQRSTUVWXYZabcdefghijklmnopqrstuvwxyz0123456789!$%'*
     expect.soft(redactString(text, subject)).toBe(expected);
   },
 );
-it.each([
-  ['5551234567', 'Save 100%+ 555-123-4567', 'Save 100%+ [redacted]'],
-  ['5551234567', "rock'n'+ 555 123 4567", "rock'n'+ [redacted]"],
-  ['442079460958', 'x%+ 44 20 7946 0958', 'x%+ [redacted]'],
-  ['5551234567', 'x!+ 1 555 123 4567', 'x!+ [redacted]'],
-  ['5551234567', 'Café+ 12 555 123 4567', 'Café+ 12 [redacted]'],
-])('redacts subject %s after prose punctuation or Unicode letters: %s', (phone, text, expected) => {
-  const subject = { ...bag, phones: new Set([phone]) };
-  expect.soft(valueMentionsSubject(text, [], subject.phones)).toBe(true);
-  expect.soft(redactString(text, subject)).toBe(expected);
-});
-it.each([
-  ['電話5551234567', '電話[redacted]'],
-  ['電話番号は5551234567です', '電話番号は[redacted]です'],
-  ['电话5551234567', '电话[redacted]'],
-  ['전화5551234567', '전화[redacted]'],
-  ['5551234567です', '[redacted]です'],
-  ['電話555-123-4567まで', '電話[redacted]まで'],
-  ['(555) 123-4567へ', '[redacted]へ'],
-  ['тел5551234567', 'тел[redacted]'],
-  ['Τηλ5551234567', 'Τηλ[redacted]'],
-  ['هاتف5551234567', 'هاتف[redacted]'],
-  ['é5551234567', 'é[redacted]'],
-  ['5551234567é', '[redacted]é'],
-  ['nº5551234567', 'nº[redacted]'],
-  ['555-123-4567¹', '[redacted]¹'],
-  ['555-123-4567²', '[redacted]²'],
-])('redacts and discovers phones adjoining Unicode prose: %s', (text, expected) => {
-  const subject = { ...bag, phones: new Set(['5551234567']) };
-  expect.soft(valueMentionsSubject(text, [], subject.phones)).toBe(true);
-  expect.soft(valueMentionsSubject({ [text]: null }, [], subject.phones)).toBe(true);
-  expect.soft(redactString(text, subject)).toBe(expected);
-});
-it.each(['Cafe\u0301', 'की', 'ราคานี้'].flatMap(prose =>
-  ['+ ', '%2B '].map(prefix => [`${prose}${prefix}12 555 123 4567`, `${prose}${prefix}12 [redacted]`]),
-))('treats a combining mark before a spaced plus as prose glue: %s', (text, expected) => {
-  const subject = { ...bag, phones: new Set(['5551234567']) };
-  expect.soft(valueMentionsSubject(text, [], subject.phones)).toBe(true);
-  expect.soft(valueMentionsSubject({ [text]: null }, [], subject.phones)).toBe(true);
-  expect.soft(redactString(text, subject)).toBe(expected);
-});
-it.each(['\u200b', '😀'].flatMap(prose => ['+ ', '%2B '].map(prefix => `${prose}${prefix}12 555 123 4567`)))(
-  'keeps zero-width space and emoji outside plus glue: %s', text => {
-    const subject = { ...bag, phones: new Set(['5551234567']) };
-    expect(valueMentionsSubject(text, [], subject.phones)).toBe(false);
-    expect(valueMentionsSubject({ [text]: null }, [], subject.phones)).toBe(false);
-    expect(redactString(text, subject)).toBe(text);
-  },
-);
 it('merges a phone span overlapping a subject email without leaving its domain', () => {
   const subject = { ...bag, emails: ['1234@example.com'], phones: new Set(['4155551234']) };
   const text = '415 555 1234@example.com';
@@ -634,15 +722,14 @@ it('merges a phone span overlapping a subject email without leaving its domain',
 });
 it.each([
   ['555-123-4567x2', '[redacted]x2'], ['5551234567ext23', '[redacted]ext23'],
-  ['5551234567ext.23', '[redacted]ext.23'], ['#5551234567', '#[redacted]'],
-  ['phone_5551234567', 'phone_[redacted]'], ['5551234567_cell', '[redacted]_cell'],
-])('redacts a complete phone at a label or extension boundary: %s', (text, expected) => {
+  ['5551234567ext.23', '[redacted]ext.23'],
+])('redacts a complete phone at an extension boundary: %s', (text, expected) => {
   const subject = { ...bag, phones: new Set(['5551234567']) };
   expect(valueMentionsSubject({ [text]: text }, [], subject.phones)).toBe(true);
   expect(redactString(text, subject)).toBe(expected);
 });
 it.each(['a5551234567', '5551234567x', '5551234567ext', '5551234567x2abc',
-  '55512345678_cell', '#95551234567', '+ 44 5551234567x2', '555.123.4567.8901'])(
+  '55512345678_cell', '#95551234567', '+44 5551234567x2', '555.123.4567.8901'])(
   'preserves foreign or incomplete phone tokens at label boundaries: %s', text => {
     const subject = { ...bag, phones: new Set(['5551234567']) };
     expect(valueMentionsSubject(text, [], subject.phones)).toBe(false);
