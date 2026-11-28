@@ -107,10 +107,7 @@ export async function POST(request: NextRequest) {
       return errorResponse('ERR_INT_001', { message: 'Web push is not configured' });
     }
 
-    // #963 item 4 / #965 finding 3: additive bot classification, checked
-    // before any identity resolution or DB write. DELETE is not gated here —
-    // it already requires the same identity check plus row ownership, which
-    // a bot without valid credentials cannot clear anyway.
+    // Classify bots before identity resolution or writes on subscription creation.
     const bot = await assertNotBot();
     if (!bot.ok) {
       return errorResponse('ERR_AUTH_002', { message: bot.error });
@@ -192,9 +189,9 @@ export async function DELETE(request: NextRequest) {
       return errorResponse('ERR_API_001', { message: 'endpoint is required' });
     }
 
-    // Bind ownership to the write so a concurrent owner change cannot race a
-    // separate authorization read. A verified, normalized email owns a row
-    // with that same non-empty email even when the row is Clerk-linked.
+    // Delete in one ownership-scoped statement so a concurrent owner change
+    // cannot race a separate authorization read. A verified, normalized email
+    // owns a row with that same non-empty email even when the row is Clerk-linked.
     const clerkOwner = identity.clerkUserId
       ? Prisma.sql`"clerkUserId" = ${identity.clerkUserId}`
       : Prisma.sql`FALSE`;

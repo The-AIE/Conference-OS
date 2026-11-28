@@ -4,9 +4,8 @@
  */
 
 /**
- * Post-purchase registration confirmation email (#20 chargeback defense).
- * Includes event name, date, and a refund-policy link. Delivery is best-effort:
- * callers must not fail the Stripe webhook on email errors.
+ * Send best-effort post-purchase confirmation with event details and the refund-policy link. Email
+ * failure must never fail the Stripe webhook.
  */
 
 import { format } from 'date-fns';
@@ -55,9 +54,8 @@ export function buildRegistrationConfirmationEmailContent(input: {
   confirmationUrl: string;
 }): { subject: string; html: string; text: string } {
   const name = `${input.firstName} ${input.lastName}`.trim() || 'there';
-  // Event date and refund deadline must be expressed in the same zone: with
-  // the date in server-local time and the deadline in event-local time, a
-  // cross-midnight event reads as an eight-day window (#1129).
+  // Format the event date and refund deadline in the same event timezone so cross-midnight dates
+  // cannot imply the wrong refund window.
   const eventDate =
     (input.eventTimezone
       ? formatEventDateInTimeZone(input.eventStartDate, input.eventTimezone)
@@ -165,9 +163,8 @@ export async function sendRegistrationConfirmationEmail(
 }
 
 /**
- * #2001: sent to an existing registrant when someone tried to register the
- * same email again without proving they own it. Same sender and signed
- * confirmation link as the confirmation email.
+ * Send this recovery message to an existing registrant when another person tries to register the
+ * same email without proving ownership.
  */
 export function buildRegistrationRecoveryEmailContent(input: {
   firstName: string;

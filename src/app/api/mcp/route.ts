@@ -16,13 +16,13 @@ import {
 import { isNextControlFlowError, parseValue } from "@/lib/api-validation";
 import { errorResponseFromUnknown } from "@/lib/errors";
 
-/** Authenticated machine API preset — single source of truth (#1264). */
+/** Use the shared authenticated-machine preset so MCP limits follow the central policy. */
 const MCP_RATE_PRESET = "authenticatedApi" as const;
 const MCP_RATE_LIMIT = RATE_LIMIT_PRESETS[MCP_RATE_PRESET].limit;
 
 export async function POST(req: NextRequest) {
   try {
-    // Dual auth: API key (cos_…) or Clerk session/JWT with mcpAdmin (#59).
+    // Accept a cos_ API key or a Clerk session/JWT with the mcpAdmin grant.
     const authResult = await resolveMcpAuth(req);
     if (authResult instanceof NextResponse) {
       return authResult;
@@ -30,10 +30,9 @@ export async function POST(req: NextRequest) {
 
     const ctx: McpAuthContext = authResult;
 
-    // Durable per-principal limit (#688) — shared across serverless instances.
-    // Fail-open on backend error: auth already ran, principal is revocable
-    // (#1264). Do not fail closed here — that turned a limiter outage into a
-    // total MCP API outage (#1257).
+    // Share the durable per-principal limit across serverless instances. Fail open on store errors
+    // because authentication has already established a revocable principal, avoiding a total MCP outage
+    // when the limiter fails.
     const rl = await checkRateLimitPreset(
       "mcp:principal",
       ctx.keyId,
@@ -46,10 +45,8 @@ export async function POST(req: NextRequest) {
     };
 
     if (!rl.allowed) {
-      // #1263: separate "you sent too much" from "our limiter is down". A
-      // fail-closed denial caused by a limiter-backend error is a server fault;
-      // returning 429 tells an agent to back off and retry, so it spins against
-      // an outage forever while 5xx dashboards stay green (#1257).
+      // Distinguish backend failure from client overuse so agents receive a server fault during an outage
+      // instead of repeatedly backing off on misleading 429 responses.
       const limiterDown = rl.backendError === true;
       return NextResponse.json(
         {

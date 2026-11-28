@@ -4,12 +4,8 @@
  */
 
 /**
- * Pure campaign-phase resolution (#1868).
- *
- * The resolver deliberately selects a whole phase. A newer phase whose
- * primary CTA is incomplete or not locally ready is skipped instead of
- * borrowing an older CTA while applying newer copy or visibility overrides.
- * That keeps one dated campaign decision atomic and fail-closed.
+ * Select a complete campaign phase atomically, skipping newer phases whose primary CTA is
+ * incomplete or unavailable. Never combine newer copy or visibility with a borrowed older CTA.
  */
 
 import { resolvePublicTicketCta } from '@/lib/external-ticket';

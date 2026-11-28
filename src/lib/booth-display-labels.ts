@@ -4,18 +4,9 @@
  */
 
 /**
- * Viewer-facing labels for the `BoothStatus` enum (#1600).
- *
- * The organizer booth-inventory admin and the public sponsor booth picker
- * both need to show a booth's claimed/available state as a badge. Rather
- * than surface the raw enum value, map it to plain language once here so
- * both surfaces stay in sync. Values stay as stored; only display strings
- * change.
- *
- * `HELD` (a sponsor has a temporary hold while confirming) and `ASSIGNED`
- * (a sponsor has confirmed the booth) both read as "Claimed" to an outside
- * viewer — the distinction is an internal workflow detail, not something a
- * sponsor picking a booth needs to reason about.
+ * Share plain-language booth labels between inventory administration and sponsor selection without
+ * changing stored enums. Display both HELD and ASSIGNED as Claimed because the
+ * temporary-versus-confirmed workflow distinction is internal.
  */
 
 /**

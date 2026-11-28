@@ -4,10 +4,8 @@
  */
 
 /**
- * #74 B33: persist and look up Web Push subscriptions.
- *
- * Subscriptions are keyed by push endpoint (browser-unique). Linked to an
- * email and optional clerkUserId / registrationId for targeting.
+ * Store Web Push subscriptions by their browser-unique endpoint, with email and optional account or
+ * registration identifiers for targeting.
  */
 
 import { Prisma, type PrismaClient } from '@prisma/client';

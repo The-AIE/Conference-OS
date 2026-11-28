@@ -29,14 +29,9 @@ const authorizeQuerySchema = z.object({
 });
 
 /**
- * OAuth 2.1 authorization endpoint for MCP (#1190).
- *
- * Flow:
- * 1. Validate client_id, redirect_uri, PKCE challenge.
- * 2. If unsigned-in → redirect to Clerk sign-in, then back here.
- * 3. If signed-in without publicMetadata.mcpAdmin → OAuth error (same gate
- *    as mcp-auth.ts Clerk path).
- * 4. If mcpAdmin → issue short-lived code and redirect to client.
+ * Validate the client, redirect URI, and PKCE challenge before asking unsigned-in users to sign in.
+ * Issue a short-lived code only to users with publicMetadata.mcpAdmin, matching MCP session
+ * authorization.
  */
 export async function GET(req: NextRequest) {
   try {

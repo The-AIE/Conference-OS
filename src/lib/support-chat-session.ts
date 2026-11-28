@@ -4,22 +4,11 @@
  */
 
 /**
- * Support-chat session ownership (#508).
- *
- * The public `/api/support/chat` endpoint accepts a client-supplied
- * `sessionId` so multi-turn chats can resume. Matching `eventId` alone is not
- * enough: anyone who guesses/enumerates another visitor's `SupportChat.id`
- * could read and continue that chat.
- *
- * Fix: bind each session to an httpOnly cookie holding an HMAC-signed list of
- * session ids the browser is allowed to resume. Signature algorithm matches
- * the repo's OAuth-state pattern:
- *   createHmac('sha256', secret).update(body).digest('base64url')
- * verified with timingSafeEqual.
- *
- * Anonymous visitors get the signed cookie only. Authenticated (Clerk) users
- * use the same cookie path — the chat widget is public and does not require
- * sign-in; the cookie is the ownership proof for both.
+ * Bind each resumable public support-chat session to an HTTP-only cookie containing an HMAC-SHA256
+ * signed list of session IDs and verify signatures with timingSafeEqual; matching eventId alone
+ * cannot prevent a guessed SupportChat ID from exposing another visitor's conversation. The public
+ * widget uses this cookie as ownership proof for both anonymous and signed-in visitors, so Clerk
+ * authentication does not bypass the session binding.
  */
 
 import { createHmac, timingSafeEqual } from 'node:crypto';

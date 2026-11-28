@@ -4,13 +4,9 @@
  */
 
 /**
- * Inngest jobs for VirtualRegistration ↔ Beehiiv webinar registrant sync (#469).
- *
- * - Push: event-driven, idempotent per virtualRegistrationId, retries on error.
- * - Reconcile: event-driven (single session or all) + daily cron.
- *
- * Failures write EspSync FAILED rows (organizer-visible) and never bubble as
- * user-facing 500s on registration paths (dispatch is fire-and-forget).
+ * Push webinar registrations idempotently per virtualRegistrationId with retries, and reconcile on
+ * demand or daily. Record failures in organizer-visible EspSync rows while keeping provider
+ * failures out of user-facing registration responses.
  */
 
 import { inngest } from "@/inngest/client";

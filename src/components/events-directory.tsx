@@ -4,13 +4,9 @@
  */
 
 /**
- * The multi-event directory: upcoming conferences, community meetups, and the
- * archive of what came before.
- *
- * Extracted from the old /events page (#657) so the root page can lead with it
- * without a second implementation drifting out of sync. /events now redirects
- * here. Renders sections only — the surrounding page owns the heading and
- * chrome, because the root page and a standalone listing want different framing.
+ * Share directory sections for upcoming conferences, meetups, and archives so the root listing and
+ * /events redirect have one implementation. Let each host page supply its own heading and
+ * surrounding chrome.
  */
 
 import { prisma } from '@/lib/db';
@@ -37,7 +33,7 @@ export async function EventsDirectory({ mode = 'all' }: { mode?: 'all' | 'upcomi
   const events = await prisma.event.findMany({
     where: {
       status: { in: ['PUBLISHED', 'COMPLETED'] },
-      // #116: private events are unlisted (link-only).
+      // Exclude private events so they remain accessible only by link.
       OR: [{ visibility: null }, { visibility: 'PUBLIC' }],
       ...(mode === 'upcoming' ? { status: 'PUBLISHED' as const, endDate: { gte: now } } : {}),
       ...(mode === 'past' ? { AND: [{ OR: [
@@ -48,7 +44,7 @@ export async function EventsDirectory({ mode = 'all' }: { mode?: 'all' | 'upcomi
     include: {
       venue: true,
       _count: { select: { registrations: true, sessions: true, tracks: true } },
-      // #915: existence check for public session recordings (recap surface).
+      // Check for published session recordings before offering the recap surface.
       sessions: {
         where: {
           isPublished: true,
@@ -74,9 +70,8 @@ export async function EventsDirectory({ mode = 'all' }: { mode?: 'all' | 'upcomi
   });
 
   const meetupEvents = mode === 'past' ? [] : await fetchDisplayMeetupEvents();
-  // endDate, not startDate: an in-progress multi-day conference is the single
-  // most important thing on the site home — it must stay in Upcoming until it
-  // actually ends, not slide into the archive on day one (PR #830 review).
+  // Classify upcoming events by endDate so a multi-day conference stays visible throughout its run
+  // instead of entering the archive on its first day.
   const upcoming = events
     .filter((e) => e.status === 'PUBLISHED' && e.endDate >= now)
     .sort((a, b) => a.startDate.getTime() - b.startDate.getTime());
@@ -109,7 +104,7 @@ export async function EventsDirectory({ mode = 'all' }: { mode?: 'all' | 'upcomi
         });
     const isPreplatformImport =
       event._count.sessions === 0 && event._count.registrations === 0 && !!event.websiteUrl && !isUpcoming;
-    // #915: past cards with real recording URLs deep-link to /recap.
+    // Link past cards to /recap only when actual session recording URLs exist.
     const hasReplays =
       !recordingId &&
       !showRegisterCta &&
@@ -144,10 +139,9 @@ export async function EventsDirectory({ mode = 'all' }: { mode?: 'all' | 'upcomi
       eventCardFeatureImageUrl(event) ?? (recordingId ? youtubeThumbnailUrl(recordingId) : null);
     const presenter = recordingId ? event.sessions[0]?.speakerName?.trim() || null : null;
 
-    // A full event navigation loads the matching public-layout brand seed.
-    // #2037: no aria-label. `${primaryCta}: ${event.name}` hid the chip, date,
-    // location, and CTA from the accessible name (WCAG 2.5.3). Name comes from
-    // the wrapping Link's visible contents; href / target / rel stay as below.
+    // Use a full navigation to load the event's brand seed, and derive the accessible name from visible
+    // card contents. A replacement aria-label would hide the chip, date, location, and CTA from
+    // assistive technology.
     return (
       <a
         href={href}
@@ -160,7 +154,7 @@ export async function EventsDirectory({ mode = 'all' }: { mode?: 'all' | 'upcomi
             <img
               src={featureImageUrl}
               alt=""
-              // #2292: cards sit below the hero; eager loads cost ~1.2 MB on first paint.
+              // Lazy-load cards below the hero to avoid spending first-paint bandwidth on their images.
               loading="lazy"
               decoding="async"
               className="h-full w-full object-cover transition-transform duration-500 group-hover:scale-[1.03] motion-reduce:transform-none motion-reduce:transition-none"
@@ -249,10 +243,10 @@ export async function EventsDirectory({ mode = 'all' }: { mode?: 'all' | 'upcomi
 
   return (
     <>
-        {/* No heading of its own: the hosting page already titles this block
-            ("Upcoming Events" on the site home). A second "Upcoming" h2 here
-            read twice in a row to screen readers (PR #830 review). Meetups
-            and Archive keep theirs — the page doesn't title those. */}
+        {/*
+         * Let the host page provide the Upcoming Events heading so screen readers do not announce it twice.
+         * Keep local headings for Meetups and Archive because the host does not supply those.
+         */}
         {mode !== 'past' && <section aria-label="Upcoming events">
           {mode === 'all' && <nav aria-label="Event listings" className="mb-6 flex flex-wrap gap-6 text-sm font-medium">
             <Link href="/upcoming-events" className="inline-flex min-h-11 items-center text-nebula-300 underline-offset-4 hover:underline">Upcoming events</Link>
@@ -320,8 +314,7 @@ export async function EventsDirectory({ mode = 'all' }: { mode?: 'all' | 'upcomi
         )}
 
         {mode !== 'upcoming' && (past.length > 0 || mode === 'past') && (
-          /* id="past" so links that used to reach the archive at
-             /events?filter=past have a target now that /events 308s to / (#657). */
+          /* Keep id=past as the archive target after /events?filter=past redirects to the root listing. */
           <section id="past" aria-label="Past events" className={mode === 'all' ? 'mt-16' : undefined}>
             {mode === 'all' && <div className="mb-6 flex items-center gap-2">
               <Archive className="h-5 w-5 text-gray-500" />

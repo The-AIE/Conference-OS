@@ -4,18 +4,10 @@
  */
 
 /**
- * Event date changes, shared by the organizer Event Details action
- * (`updateEventDetails`) and the MCP `update_event` tool.
- *
- * #1193: moving an event to other calendar days while it has sessions must
- * never silently strand or silently purge the schedule. Both callers use the
- * same plan (a change is detected by UTC calendar day; a schedule at risk
- * needs an explicit keep/clear decision), and the purge runs inside the
- * caller's transaction with an audit of the previous dates.
- *
- * Project task re-anchoring is not a write-time side effect: the project page
- * derives drift from `Event.startDate` on render (`buildReanchorProposal`)
- * and an organizer confirms it, so either caller surfaces it the same way.
+ * Share calendar-day change planning across organizer and MCP writes, requiring an explicit
+ * keep/clear decision for at-risk schedules and auditing any purge within the caller's transaction.
+ * Project tasks are re-anchored only after the page derives drift from Event.startDate and an
+ * organizer confirms the proposal.
  */
 
 import type { Prisma } from '@prisma/client';
@@ -47,8 +39,8 @@ export function planEventDateChange(
   const datesChanging =
     calendarDayUtc(existing.startDate) !== calendarDayUtc(next.startDate) ||
     calendarDayUtc(existing.endDate) !== calendarDayUtc(next.endDate);
-  // Only prompt when there is session data at risk — zero sessions stays a
-  // silent one-step save (issue #1193 guardrail).
+  // Request confirmation only when changed dates put existing sessions at risk. With no sessions,
+  // retain a one-step save.
   const needsScheduleConfirmation = datesChanging && existing.sessionCount > 0;
   return {
     sessionCount: existing.sessionCount,

@@ -74,7 +74,7 @@ export type SendToGitHubResult =
 
 async function isDemoSessionActive(): Promise<boolean> {
   try {
-    // Same pairing as the banner: cookie + Event.demoMode (#1210 / #387).
+    // Require both the demo cookie and Event.demoMode, matching the banner's server-side session check.
     const session = await readDemoSessionCookies();
     return session.active;
   } catch {
@@ -83,10 +83,9 @@ async function isDemoSessionActive(): Promise<boolean> {
 }
 
 /**
- * Signed-in users and demo sessions. Fail closed otherwise.
- * Signed-out visitors use POST /api/public/bug-reports (#2341), which is
- * rate-limited. Do not open this action to anonymous callers — it has no
- * per-IP limit and can mirror admin QA reports to GitHub.
+ * Allow authenticated users and verified demo sessions; send anonymous submissions to the
+ * rate-limited POST /api/public/bug-reports route. This action has no per-IP limit and can mirror
+ * admin QA reports to GitHub, so it must refuse anonymous callers.
  */
 async function assertCanSubmitBugReport(): Promise<{
   clerkId: string | null;
@@ -164,16 +163,10 @@ export async function submitBugReportAction(
 
     revalidatePath(TRIAGE_PATH);
 
-    // Admin-authored QA reports (#1302): auto-mirror to GitHub immediately.
-    // The QA cookie/context is client-writable UI state, so it cannot grant
-    // publication authority. Non-admin reports remain safely persisted in
-    // the internal BugReport inbox for normal triage. FEEDBACK -> enhancement;
-    // BUG -> bug + needs-verification (unverified click-through report,
-    // confirm before treating as an accepted defect). Public bug-reporter
-    // widget submissions are untouched — still manually triaged first via
-    // sendBugReportToGitHubAction, still label 'feedback'/'bug'. Never lets
-    // a GitHub failure fail the submission — the BugReport row already
-    // exists and is the source of truth regardless of mirror status.
+    // Only admin-authored QA reports may be mirrored automatically; client-writable QA context cannot
+    // grant publication authority, and other reports require triage. The persisted BugReport remains
+    // authoritative if GitHub fails, with QA feedback labeled enhancement and unverified bugs labeled
+    // bug plus needs-verification.
     if (
       isQaWalkthroughContext(normalized.pageContext) &&
       isGitHubBugReportConfigured() &&
@@ -336,11 +329,9 @@ export type QaPageFeedbackEntry = {
 };
 
 /**
- * Existing QA-walkthrough feedback, keyed by pageContext.qaPageKey. Drives
- * the panel's derived green/red status (#1302) and the inline "already
- * reported" list. Titles, reporter names, and issue URLs are shared QA
- * triage data, so this read is admin-only; the client-writable QA cookie is
- * never an authorization signal.
+ * Load pageContext.qaPageKey feedback for the panel's status and existing-report list. Titles,
+ * reporter names, and issue URLs are shared triage data, so require admin access rather than
+ * trusting the QA cookie.
  */
 export async function getQaPageFeedbackAction(
   pageKeys: string[],

@@ -28,11 +28,8 @@ export type PostRegistrationPathInput = {
 };
 
 /**
- * The karma step (#1066) is account-scoped — score, activities, and the
- * Meetup link all need a signed-in user — and its page redirects anonymous
- * visitors to confirmation. Sending an anonymous registrant through it costs
- * a whole extra App Router navigation (RSC fetch, commit, client redirect)
- * before confirmation renders, so go straight to confirmation instead.
+ * Send anonymous registrants directly to confirmation because the account-scoped karma step would
+ * only redirect them after an extra navigation.
  */
 export function postRegistrationPath({
   eventSlug,

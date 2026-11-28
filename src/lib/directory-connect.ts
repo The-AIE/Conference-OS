@@ -4,12 +4,9 @@
  */
 
 /**
- * #444: QR / deep-link contact exchange for directory profiles.
- *
- * Opaque tokens (random, no PII) resolve to visibility-projected directory
- * cards. Tokens are event-scoped and regenerable without touching
- * AttendeeMessage history. Mutual connections (A→B and B→A) unlock
- * MUTUAL_ONLY contact policy for peer messaging.
+ * Resolve random, non-PII contact tokens to privacy-projected directory cards scoped to one event,
+ * allowing token regeneration without altering message history. Connections in both directions
+ * enable MUTUAL_ONLY peer messaging.
  */
 
 import { randomBytes } from 'node:crypto';

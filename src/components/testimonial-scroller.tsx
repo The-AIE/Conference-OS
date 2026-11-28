@@ -107,12 +107,9 @@ function ScrollerCard({
 }
 
 /**
- * Horizontal scroller for highlighted EventTestimonial rows (#917).
- * Distinct from SessionReview (per-talk feedback) and from the always-on
- * TestimonialsSection cross-event strip.
- *
- * Returns null when there is nothing to show so the page-builder no-data
- * path stays empty rather than rendering a blank band.
+ * Show highlighted EventTestimonial rows separately from per-talk reviews and the cross-event
+ * testimonial strip. Return nothing for empty data so the page builder does not render a blank
+ * band.
  */
 export function TestimonialScroller({
   items,

@@ -3,10 +3,7 @@
  * SPDX-License-Identifier: AGPL-3.0-or-later
  */
 
-/**
- * Pure helpers for #83 B42 local CRM + #876 contact spine.
- * Free of Prisma so unit tests need no DB.
- */
+/** Keep local CRM and contact helpers independent of Prisma so unit tests need no database. */
 
 import { invokePipelineStageTransition } from "@/lib/crm/pipeline-hooks";
 import { toPipelineStageKey } from "@/lib/crm/registry";
@@ -24,7 +21,7 @@ export const CRM_SUBJECT_KINDS = [
 
 export type CrmSubjectKindValue = (typeof CRM_SUBJECT_KINDS)[number];
 
-/** Generalized deal-board stages (#876). Order is board column order. */
+/** List generalized pipeline stages in board-column order. */
 export const CRM_PIPELINE_STAGES = [
   "LEAD",
   "PROSPECT",
@@ -46,9 +43,8 @@ export const CRM_PIPELINE_FORECAST_STAGES: readonly CrmPipelineStageValue[] = [
 ];
 
 /**
- * #1745 "open sponsorship deal" = forecast stages, not closed-won (PAID) or
- * closed-lost (LOST). Same exclusion list expenses.ts / sumPipelineForecastCents
- * already use for plan-vs-actuals. Effective stage via resolvePipelineStage.
+ * Treat only forecast stages as open sponsorship deals, excluding paid and lost outcomes. Resolve
+ * the effective stage consistently with plan-versus-actual forecasting.
  */
 export function isOpenSponsorshipDeal(input: {
   paid: boolean;
@@ -136,12 +132,9 @@ export function normalizeCrmEmail(raw: string | null | undefined): string | null
 }
 
 /**
- * Collision check for backfill / import / live registration: same email but
- * materially different names → flag for manual review; never auto-merge.
- *
- * Canonical algorithm (#1313 / Phase 1.1): comparison is case-insensitive
- * and trimmed. Blank incoming names flag when the existing contact has a
- * last name (decision 2026-08-11: flag, not pass-through).
+ * Flag materially different names sharing an email for manual review rather than automatically
+ * merging. Compare trimmed names case-insensitively and flag blank incoming names when the existing
+ * contact has a last name.
  */
 export function crmNameCollision(
   existing: {
@@ -179,15 +172,9 @@ export function crmCollisionSourceFingerprint(input: {
 }
 
 /**
- * #1598 review round 1 (Codex, High): the collision review modal reads a
- * snapshot the client may hold onto for a while. If a re-run of the same
- * source (backfill/import) refreshes an open collision's incoming payload
- * in between, an admin approving what they SAW must not silently approve
- * whatever the row now contains. Not cryptographic — just a deterministic
- * fingerprint over every field the modal actually displays, so a decision
- * action can require it to still match at write time and fail closed
- * (asking the admin to refresh) instead of resolving a payload nobody
- * reviewed.
+ * Fingerprint the reviewed collision snapshot so a refreshed import cannot substitute unreviewed
+ * data before approval. This deterministic, non-cryptographic comparison must still match at write
+ * time or the decision fails closed and requires a refresh.
  */
 export function crmCollisionSnapshotFingerprint(input: {
   incomingEmail: string;
@@ -195,23 +182,22 @@ export function crmCollisionSnapshotFingerprint(input: {
   incomingLastName?: string | null;
   incomingCompanyName?: string | null;
   incomingJobTitle?: string | null;
-  /** #1598 review round 4 (Codex, High): accept applies this AFTER the
-   * claim (ensureCrmContact reads row.incomingPhone) — it must be part of
-   * the compare-and-set or a concurrent phone-only refresh commits stale
-   * data under a fingerprint that still "matches". */
+  /**
+   * Include the phone in compare-and-set because acceptance reads it after claiming the row.
+   * Otherwise a concurrent phone-only refresh could apply data the reviewer never saw.
+   */
   incomingPhone?: string | null;
-  /** #1598 self-audit ahead of review round 5: unlike incomingSubjectKind /
-   * incomingSubjectId (both baked into sourceFingerprint, so they cannot
-   * drift for a given collision row), incomingEventId is NOT part of that
-   * key and recordCrmContactCollision's upsert CAN update it on a re-run.
-   * accept reads it after the claim for ensureCrmContactLink's eventId and
-   * for PARTNER subjectId derivation — same class of gap as incomingPhone. */
+  /**
+   * Include incomingEventId because an upsert can change it without changing sourceFingerprint.
+   * Acceptance uses it for contact links and PARTNER subject derivation, so it must be covered by the
+   * stale-snapshot check.
+   */
   incomingEventId?: string | null;
   incomingTags: string[];
   incomingRoleHints: string[];
   existingFirstName?: string | null;
   existingLastName?: string | null;
-  /** #1598 review round 2 (Codex note): both are shown in the modal too. */
+  /** Include source and sourceLabel because both are displayed in the review modal. */
   source?: string;
   sourceLabel?: string | null;
 }): string {

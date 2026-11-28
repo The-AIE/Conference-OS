@@ -4,28 +4,11 @@
  */
 
 /**
- * Demo Mode — read-only persona simulation (issue #236).
- *
- * SECURITY MODEL:
- * - The `?demo` query param and demo role selection are UI-only. They never
- *   interact with Clerk sessions, JWTs, `publicMetadata.role`, cookies that
- *   carry identity, or auth tokens.
- * - Every demo read passes through `projectEventForDemoRole()` which returns
- *   only explicitly allowlisted, redacted fields. No raw Prisma objects
- *   reach the demo client.
- * - All mutations are rejected server-side via the guard in
- *   `./demo-mode-guard.ts` (`assertNotDemoEvent` / `assertNotDemoEventBySlug` /
- *   `checkDemoEvent` / `checkDemoEventBySlug`), which reads the event's
- *   `demoMode` column directly from the database — NOT any client-supplied
- *   parameter. This makes the guard unforggeable: an attacker cannot craft a
- *   POST or Server Action that bypasses it, because the server checks the DB
- *   flag, not the request body or query string. The guard is wired into every
- *   public-facing mutation endpoint (Server Actions and API routes).
- *   Admin Server Actions gated by `requireAdmin()` and API routes gated by
- *   `validateApiKey()` are exempt because demo visitors cannot obtain Clerk
- *   admin sessions or API keys. Disabled buttons alone are insufficient.
- * - Demo role selection is event-scoped. Cross-event isolation is enforced
- *   by requiring an `eventSlug` on every projection call.
+ * Keep demo persona selection UI-only and event-scoped, exposing only allowlisted, redacted
+ * projections rather than raw Prisma objects or changed identity credentials. Enforce public
+ * mutation rejection through database-backed guards in ./demo-mode-guard.ts; authenticated
+ * administrator and API-key paths have separate gates, and disabled controls alone provide no
+ * protection.
  */
 
 import type { Event } from '@prisma/client';
@@ -33,9 +16,8 @@ import type { Event } from '@prisma/client';
 // ─── Types ───────────────────────────────────────────────
 
 /**
- * Product personas previewable in Demo Mode (#741).
- * Ordered for the role selector: organizer → staff → volunteer → sponsor → attendee.
- * (Replaces the earlier attendee/speaker/sponsor/reviewer/promoter set.)
+ * List supported demo personas in selector order: organizer, staff, volunteer, sponsor, then
+ * attendee.
  */
 export const DEMO_ROLES = [
   'organizer',
@@ -183,10 +165,8 @@ export function getDemoRoleNav(role: DemoRole): DemoRoleNav {
 }
 
 /**
- * Optional context for persona default-profile links (#1116).
- * When a representative EventSponsor id is known (server-resolved), sponsor
- * previews deep-link straight into that company's portal; otherwise the
- * pure client path uses a resolver under `/demo/role`.
+ * Use a server-resolved EventSponsor ID to link directly to the representative sponsor portal.
+ * Otherwise resolve the destination through /demo/role.
  */
 export type DemoDefaultProfileHrefOptions = {
   /** Representative EventSponsor id for the sponsor portal home. */
@@ -194,9 +174,8 @@ export type DemoDefaultProfileHrefOptions = {
 };
 
 /**
- * Score a demo EventSponsor for "most complete deliverables/benefits" (#1116).
- * Prefer paid / presenting tiers with the densest benefit checklist + booth.
- * Pure — safe for unit tests without Prisma.
+ * Score representative demo sponsors by upcoming-event relevance, paid or presenting tiers, benefit
+ * coverage, and booth completeness. Keep scoring pure so it needs no database.
  */
 export function scoreDemoEventSponsorCompleteness(row: {
   paid: boolean;
@@ -246,17 +225,10 @@ export function scoreDemoEventSponsorCompleteness(row: {
 }
 
 /**
- * Deep link into each persona's default home experience for Demo Mode (#741, #1116).
- * Pure / UI-only — never grants auth. Callers that need the demo session
- * cookie (organizer/staff backend) should call {@link setDemoSessionClient}
- * before navigation.
- *
- * Destinations are each role's real product home where one exists:
- * - organizer → cross-event organizer console (`/organizer`)
- * - staff → check-in staff home (`/checkin`), not a single tool page
- * - volunteer → event volunteer shifts surface (no personal volunteer portal yet)
- * - sponsor → that sponsor's portal (`/sponsor/[eventSponsorId]`) when resolved
- * - attendee → private profile (`/profile`); requires a real session today
+ * Resolve each persona's real product home without granting authentication; callers needing demo
+ * cookies must call setDemoSessionClient before navigation. Organizer and staff use /organizer and
+ * /checkin, volunteers use event shifts, sponsors use the resolved portal, and attendees use
+ * /profile with real sign-in required.
  */
 export function getDemoDefaultProfileHref(
   role: DemoRole,
@@ -288,9 +260,8 @@ export function getDemoDefaultProfileHref(
     }
     case 'attendee':
     default:
-      // Attendee post-sign-in home (ROLE_HOME_PATHS.attendee). Demo mode does
-      // not mint a Clerk session — unsigned visitors still hit the real
-      // sign-in wall (documented gap for #1116).
+      // Use the attendee post-sign-in home without minting a Clerk session. Signed-out visitors must
+      // still authenticate to view /profile.
       return '/profile';
   }
 }
@@ -616,7 +587,7 @@ export function clearDemoSessionClient(): void {
 }
 
 
-// ── Deep-link interstitial (#1068) ──────────────────────────────────────────
+// Validate and route shared demo links through the opt-in interstitial.
 
 /**
  * Path of the public demo-preview interstitial (no Clerk, no organizer shell).
@@ -650,16 +621,10 @@ export function isEventScopedOrganizerPath(
 }
 
 /**
- * Validate a post-interstitial return path. Must be a same-origin relative
- * path under an allowed demo-preview destination (open redirect defense).
- *
- * Allowed (#1068, #1116):
- * - event-scoped organizer workspace for the given event
- * - cross-event organizer home (`/organizer`, `/organizer/events`)
- * - staff check-in home (`/checkin`, `/checkin/:slug`)
- * - sponsor portal (`/sponsor`, `/sponsor/:id`)
- * - attendee profile (`/profile`)
- * - volunteer public shifts for the same event
+ * Allow only same-origin relative return paths under recognized demo destinations to prevent open
+ * redirects. Event organizer and volunteer paths must match the demo event; supported homes also
+ * include /organizer, /organizer/events, /checkin, /checkin/:slug, /sponsor, /sponsor/:id, and
+ * /profile.
  */
 export function isSafeDemoPreviewNextPath(
   next: string | null | undefined,

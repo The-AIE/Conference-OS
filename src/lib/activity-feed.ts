@@ -4,10 +4,8 @@
  */
 
 /**
- * Organizer activity feed taxonomy + pure helpers (#790 / C2).
- *
- * Backed by `DomainEvent` (C1 write path). Category filters hide noisy
- * streams; preferences persist per organizer in localStorage (no schema).
+ * Define shared DomainEvent categories and pure feed helpers. Organizers can hide noisy categories
+ * using localStorage preferences without changing stored events.
  */
 
 export const ACTIVITY_CATEGORIES = [
@@ -323,7 +321,8 @@ export function buildActivityHref(
       return `${base}/virtual`;
     }
     case 'media':
-      // Media room UI lands with #771; until then surface the feed itself.
+      // Use the activity feed as the media event destination when no dedicated media-room target is
+      // available.
       return `${base}/activity`;
     case 'sponsor': {
       const sponsorId = stringField(

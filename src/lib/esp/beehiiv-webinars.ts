@@ -4,28 +4,11 @@
  */
 
 /**
- * Beehiiv Webinars API client (foundation for EPIC #77 / issue #467).
- *
- * Env-gated on `BEEHIIV_API_KEY` + `BEEHIIV_PUBLICATION_ID` (same contract as
- * the ESP provider and connection helpers). Never logs or returns the API key.
- * When credentials are absent every method returns a typed `not_configured`
- * result without throwing or calling the network.
- *
- * Official Beehiiv API v2 (developers.beehiiv.com OpenAPI, audited 2026-07-23)
- * does **not** expose webinar, registrant, attendance, or recording resources.
- * The product surface (Beehiiv Webinars) is real in
- * the product UI, but programmatic control is not in public API v2 yet. This
- * client therefore:
- *   1. Documents the intended REST surface (publication-scoped paths mirroring
- *      Beehiiv's existing resource style).
- *   2. Returns `not_supported` for every webinar operation under the default
- *      capability matrix (no speculative live HTTP against unknown routes).
- *   3. Keeps a real HTTP request path + typed DTOs so later issues (#468–#470)
- *      can flip capabilities and call the network the moment Beehiiv ships
- *      (or private) webinar endpoints — without re-implementing auth/result
- *      shapes.
- *
- * See also: `docs/runbooks/beehiiv-webinars-api.md`.
+ * Gate the Beehiiv webinar client on BEEHIIV_API_KEY and BEEHIIV_PUBLICATION_ID without exposing
+ * the key, returning not_configured without network access when absent. Default capabilities return
+ * not_supported rather than probing speculative endpoints; retain typed DTOs and the authenticated
+ * request path for explicitly supported integrations, as documented in
+ * docs/runbooks/beehiiv-webinars-api.md.
  */
 
 import { type BeehiivConnectionStatus } from "@/lib/esp/beehiiv-connection";
@@ -171,9 +154,7 @@ export function isBeehiivWebinarOperationSupported(
   return capabilities[operation]?.supported === true;
 }
 
-// ---------------------------------------------------------------------------
-// DTOs (stable shapes for #468–#470 regardless of upstream payload churn)
-// ---------------------------------------------------------------------------
+// Keep webinar DTOs stable for callers despite changes in upstream payloads.
 
 export interface BeehiivWebinar {
   id: string;

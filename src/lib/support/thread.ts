@@ -4,15 +4,10 @@
  */
 
 /**
- * Thread-match helpers for support-desk inbound (#877).
- *
- * Matching order (callers compose):
- *  1. In-Reply-To / References → known SupportCaseMessage.messageId
- *  2. Subject token [CASE-nnn] → SupportCase.number within event
- *  3. Else: new case (routing rules → General fallback)
- *
- * Reopen rule: when a matched case is RESOLVED, an inbound reply reopens
- * it to OPEN (CLOSED stays closed unless product policy changes later).
+ * Match inbound support threads first through In-Reply-To or References against stored message IDs,
+ * then through an event-scoped CASE number token, otherwise create a newly routed case. Reopen
+ * RESOLVED cases on inbound replies while CLOSED remains closed until product policy says
+ * otherwise.
  */
 
 import {

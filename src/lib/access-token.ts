@@ -6,12 +6,9 @@
 import { randomBytes } from 'node:crypto';
 
 /**
- * Public URL secrets for TicketInvoice.accessToken and GroupOrder.accessToken.
- *
- * These gate PII/billing data; do not use cuid() (timestamp + counter, not a
- * secret). Matches PromoterReport.token generation (#507).
- *
- * 32 bytes → 64 hex chars → 256 bits of entropy.
+ * Protect public invoice and group-order URLs with 32 cryptographically random bytes, yielding 64
+ * hex characters and 256 bits of entropy. These tokens gate billing and personal data, so
+ * timestamp/counter-based cuid values are unsuitable.
  */
 const ACCESS_TOKEN_BYTES = 32;
 export const ACCESS_TOKEN_HEX_LENGTH = ACCESS_TOKEN_BYTES * 2;

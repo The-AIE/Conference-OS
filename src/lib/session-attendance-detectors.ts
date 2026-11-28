@@ -4,11 +4,8 @@
  */
 
 /**
- * #520 anomaly detectors over the active SessionAttendanceEvidence chain.
- * Registration.checkInAt and SessionSignup are inputs only — never evidence.
- *
- * Exception kinds: OVERLAP | DUPLICATE | SCAN_AND_LEAVE | LATE_ENTRY |
- * EARLY_EXIT | IMPOSSIBLE | SIGNUP_NO_SCAN (signup without session evidence).
+ * Detect attendance anomalies only from active evidence chains; registration check-in and session
+ * signup are inputs, never evidence.
  */
 
 import type {

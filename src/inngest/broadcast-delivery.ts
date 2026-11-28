@@ -4,29 +4,10 @@
  */
 
 /**
- * #1608 Finding 1 — durable organizer broadcast delivery + stuck-SENDING
- * watchdog.
- *
- * Orchestrator (`broadcast/send.requested`): load context, list PENDING
- * recipient ids, fan out one `broadcast/chunk.deliver` event per chunk via
- * a single `step.sendEvent` array. Does not send per-recipient steps, so a
- * 950-row broadcast stays well under Inngest's 1,000-step ceiling.
- *
- * Chunk worker (`broadcast/chunk.deliver`): two memoized `step.run`s per
- * recipient — claim, then send+mark. After its own rows, it counts
- * unresolved rows across the whole broadcast and finalizes if none remain.
- * Two chunks finishing together are serialized by `updateMany` where
- * Broadcast.status is still SENDING. Send-step retries are Inngest's; the
- * claim outcome is durable. The send step re-verifies live ownership
- * before the provider (memoized `claimed=true` is not enough). Exhausted
- * retries mark THIS run's remaining claimed rows FAILED via `onFailure`
- * rather than leaving them SCHEDULED or failing another run's claims.
- *
- * `singleton` / `concurrency` on these functions are belt-and-suspenders
- * (less redundant work). Correctness is the per-row claim, not these locks.
- *
- * Watchdog: flags Broadcast rows still SENDING past the threshold. It does
- * not auto-restart; making the stall visible is the entire job here.
+ * Fan out bounded recipient chunks to stay under Inngest's step limit, then memoize claim and send
+ * steps while rechecking live claim ownership before provider calls. Per-row claims and conditional
+ * finalization provide correctness beyond concurrency settings; exhausted retries fail only this
+ * run's claims, and the watchdog reports stalled SENDING broadcasts without restarting them.
  */
 
 import { inngest } from '@/inngest/client';

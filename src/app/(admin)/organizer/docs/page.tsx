@@ -145,7 +145,7 @@ function CapabilityGroup({
 }
 
 export default async function OrganizerDocsPage() {
-  // POC (#419): authorize() spine for a read-only admin surface.
+  // Require organizer:docs before exposing the administration capability reference.
   await requireAuthorized("organizer:docs");
 
   const capabilities = listMcpCapabilities();

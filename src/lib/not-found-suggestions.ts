@@ -4,8 +4,8 @@
  */
 
 /**
- * Pure fuzzy path suggestions for smart 404 pages (#15).
- * No DB / network — candidates come from the caller (known routes, live events).
+ * Rank fuzzy smart-404 suggestions from caller-provided known routes and live events without
+ * database or network access.
  */
 
 export type PathSuggestion = {
@@ -70,7 +70,8 @@ export const LEGACY_PATH_REDIRECTS: ReadonlyArray<{
     destination: '/events/:eventSlug/schedule',
     permanent: true,
   },
-  // #719: Sessions (and talks) fold into Schedule.
+  // Suggest Schedule for legacy Sessions and Talks paths because those listings now share one
+  // destination.
   {
     source: '/events/:eventSlug/sessions',
     destination: '/events/:eventSlug/schedule',

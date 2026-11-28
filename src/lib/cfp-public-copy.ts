@@ -7,17 +7,10 @@ import { resolveCfpEligibility } from '@/lib/cfp-eligibility';
 import { normalizeOptionalDate } from '@/lib/optional-date';
 
 /**
- * Public CFP page copy (#1367, #2079).
- *
- * Event.cfpOpen is a flag, not a tense. A closed flag with a future
- * close date means the call has not opened yet — never that it already
- * closed. An open flag does not override an expired deadline, a terminal
- * status, or an event that has already ended: those share
- * resolveCfpEligibility.
- *
- * `now` is injected. Instant comparison against cfpCloseDate (no
- * calendar-day shift). Format the close date in UTC so a date-only
- * midnight-UTC value does not render as the previous local day.
+ * Derive CFP tense from shared eligibility rather than treating cfpOpen as a date: a closed flag
+ * before its future deadline means not yet open, while deadlines and terminal events override an
+ * open flag. Compare injected instants directly and format close dates in UTC to avoid shifting
+ * midnight values into the previous local day.
  */
 
 /**
@@ -63,7 +56,7 @@ export function resolveCfpPublicCopy(input: {
   cfpOpen: boolean;
   cfpCloseDate: Date | string | null | undefined;
   now: Date;
-  /** Omitted status / end date stay eligible-neutral (#2079). */
+  /** Treat omitted status and end date as neutral when resolving eligibility. */
   status?: string | null;
   endDate?: Date | string | null;
 }): CfpPublicCopy {
@@ -124,11 +117,9 @@ export type CfpInvitationCopy = {
 };
 
 /**
- * Speakers-page invitation (#2079). Both phrases use one reference instant,
- * lastAccepted = `cfpCloseDate - 1ms`, in the event timezone. "through
- * {month year}" is that instant's calendar month. Selections begin the next
- * civil day after that instant's civil day ("the first of the year" when
- * that day is 1 January). Neither phrase hardcodes a tenant or a year.
+ * Build both invitation phrases from cfpCloseDate minus one millisecond in the event timezone. Use
+ * that civil month for the through-date and the next civil day for selections, without hardcoding a
+ * year or tenant.
  */
 export function buildCfpInvitationCopy(input: {
   eventName: string;

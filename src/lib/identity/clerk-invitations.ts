@@ -4,11 +4,9 @@
  */
 
 /**
- * Clerk Backend API adapter for #1222 partner onboarding.
- *
- * Application invitations (new users) and sign-in tokens (existing users)
- * are the credentials. This module is the only new Clerk SDK import for
- * the feature — product code talks to these functions, not @clerk/*.
+ * Keep partner-onboarding Clerk calls behind this adapter. Use application invitations for new
+ * users and sign-in tokens for existing users rather than importing Clerk SDKs throughout product
+ * code.
  */
 
 import { createClerkClient } from "@clerk/backend";

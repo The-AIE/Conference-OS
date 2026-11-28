@@ -1848,6 +1848,8 @@ model SessionReview {
   // signed-in user per session). Logged in BACKLOG decisions 2026-07-17.
   clerkUserId    String?
   createdAt      DateTime     @default(now())
+  @@index([registrationId])
+  @@index([clerkUserId])
 }
 
 enum ReviewStatus {
@@ -2498,6 +2500,7 @@ model SessionSignup {
   // #449 B29: personal agenda / "my signups" by registration.
   @@index([registrationId, sessionId])
   @@index([registrationId, status])
+  @@index([clerkUserId])
 }
 
 enum SessionSignupStatus {
@@ -2734,6 +2737,8 @@ model EventReview {
 
   @@index([eventId])
   @@index([eventId, status])
+  @@index([registrationId])
+  @@index([clerkUserId])
 }
 
 /// #48: audience class for a ticket type, used to route reply-to addresses
@@ -3024,6 +3029,7 @@ model AttendeeConsent {
   @@index([attendeeEmail])
   @@index([eventId])
   @@index([purpose])
+  @@index([clerkUserId])
 }
 
 /// #50: per-channel/per-category messaging opt-in preference (CAN-SPAM/TCPA).

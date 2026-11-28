@@ -10,7 +10,7 @@ import {
   isAnonymizedEmail, isErasedCapability, legacyAnonymizeEmail, normalizeSubjectEmail,
   subjectEmailLookupValues, subjectLedgerKey, volunteerErasedAlias, parseErasedAlias,
 } from '@/lib/data-subject-rights/alias';
-import { PHONE_COLUMNS, phoneMatchClauses, phoneDigits, phoneValueMatches, subjectPhoneDigits } from '@/lib/data-subject-rights/phone-lookup';
+import { PHONE_COLUMNS, findIdsByPhone, phoneDigits, phoneDigitVariants, phoneValueMatches, subjectPhoneDigits } from '@/lib/data-subject-rights/phone-lookup';
 import { redactString, rewriteReceiptEmails, valueMentionsSubject } from '@/lib/data-subject-rights/redact';
 import { createErasureRequest, DSAR_STALE_PROCESSING_MS } from '@/lib/data-subject-rights/requests';
 import { flagStaleProcessingDataSubjectRequests, type DsarWatchdogDb } from '@/inngest/data-subject-request-watchdog';
@@ -18,6 +18,20 @@ import type { DataSubjectTransactionalDb } from '@/lib/data-subject-rights/subje
 
 const EMAIL = 'ada@example.com';
 const PHONE = '+15551234567';
+it('emits only fixed-point phone variants across generated national prefixes', () => {
+  const failures: string[] = [];
+  for (let prefix = 0; prefix < 1000; prefix++) {
+    const national = `${String(prefix).padStart(3, '0')}5551234`;
+    for (const value of [national, `+1${national}`, `%2B1${national}`, `001${national}`]) {
+      for (const variant of phoneDigitVariants(value)) {
+        if (variant.length < 7 || phoneDigits(variant) !== variant) failures.push(`${value}: ${variant}`);
+      }
+    }
+  }
+  expect(failures).toEqual([]);
+  expect(phoneDigitVariants('+10055512345')).toEqual(['10055512345']);
+  expect(phoneDigitVariants('+15551234567')).toEqual(['15551234567', '5551234567']);
+});
 const bag = { subjectEmail: EMAIL, emails: [EMAIL], phones: new Set([PHONE]), clerk: new Set(['user_ada']), ids: ['reg_ada'] };
 
 afterEach(() => vi.unstubAllEnvs());
@@ -42,6 +56,17 @@ describe('unwired data-subject foundations', () => {
     expect(phoneValueMatches('+1 (555) 123-4567', [PHONE])).toBe(true);
     expect(subjectPhoneDigits('1234')).toBeNull();
     expect(subjectPhoneDigits('-----')).toBeNull();
+  });
+
+  it.each([' ', '\t', '\n', '\r', '\f', '\v'])('recognizes ASCII whitespace %j before encoded plus', (prefix) => {
+    expect(phoneDigits(`${prefix}%2B442033334444`)).toBe('442033334444');
+    expect(phoneValueMatches(`${prefix}%2b442033334444`, ['+442033334444'])).toBe(true);
+  });
+
+  it.each(['\u00a0', '\ufeff'])('preserves the encoded digit after non-ASCII whitespace %j', (prefix) => {
+    expect(phoneDigits(`${prefix}%2B442033334444`)).toBe('2442033334444');
+    expect(phoneValueMatches(`${prefix}%2b442033334444`, ['+442033334444'])).toBe(false);
+    expect(phoneValueMatches(`${prefix}%2b442033334444`, ['2442033334444'])).toBe(true);
   });
 
   it.each(['', 'short', ' '.repeat(40), 'ab'.repeat(16), 'a'.repeat(63), 'é'.repeat(15)])('fails closed for an unusable key %j', (key) => {
@@ -104,7 +129,12 @@ describe('unwired data-subject foundations', () => {
     ['1-555-123-4567 2 guests', '[redacted] 2 guests'],
     ['Ref 7 1-555-123-4567', 'Ref 7 [redacted]'],
     ['Ref 7. 1-555-123-4567. 2 guests', 'Ref 7. [redacted]. 2 guests'],
-  ])('matches a phone beside independent numbers: %s', (value, expected) => {
+    ['Phones: 1-555-123-4567 1-555-987-6543', 'Phones: [redacted] 1-555-987-6543'],
+    ['1. 1-555-123-4567', '1. [redacted]'],
+    ['Tel 1-555-123-4567\n12 Main St', 'Tel [redacted]\n12 Main St'],
+    ['1-555-123-4567, 123', '[redacted], 123'],
+    ['1-555-123-4567. 123', '[redacted]. 123'],
+  ])('redacts the subject phone beside numeric prose: %s', (value, expected) => {
     expect(valueMentionsSubject(value, [], [PHONE])).toBe(true);
     expect(redactString(value, bag)).toBe(expected);
   });
@@ -175,10 +205,10 @@ describe('unwired data-subject foundations', () => {
 
   it.each(Object.keys(PHONE_COLUMNS) as Array<keyof typeof PHONE_COLUMNS>)('uses the mapped phone column for %s', async (table) => {
     const column = PHONE_COLUMNS[table][0];
-    expect(await phoneMatchClauses({}, table, [PHONE])).toEqual([{ [column]: { equals: PHONE } }]);
+    expect(await findIdsByPhone({}, table, column, [PHONE])).toBeNull();
     let sql = '';
     const db = { $queryRaw: async (query: { sql: string }) => { sql = query.sql; return [{ id: 'match' }]; } };
-    expect(await phoneMatchClauses(db, table, [PHONE])).toEqual([{ id: { in: ['match'] } }]);
+    expect(await findIdsByPhone(db, table, column, [PHONE])).toEqual(['match']);
     expect(sql).toContain(`regexp_replace("${column}"`);
   });
 
@@ -278,4 +308,228 @@ describe('unwired active erasure admission', () => {
     expect(state.rows).toHaveLength(1);
     expect(state.receipts).toEqual([]);
   });
+});
+
+it.each([
+  ['0044 20 7946 0958', '+44 20 7946 0958'],
+  ['+44 20 7946 0958', '0044 20 7946 0958'],
+])('shares international phone normalization for lookup and text/JSON: %s', (phone, stored) => {
+  const subject = { ...bag, phones: new Set([phone]) };
+  expect(phoneValueMatches(stored, [phone])).toBe(true);
+  expect(valueMentionsSubject({ nested: [`Call ${stored}.`] }, [], [phone])).toBe(true);
+  expect(redactString(`Call ${stored}.`, subject)).toBe('Call [redacted].');
+  expect(valueMentionsSubject({ number: 442079460958 }, [], [phone])).toBe(true);
+  expect(redactString('Call +44 20 7946 0959.', subject)).toBe('Call +44 20 7946 0959.');
+});
+
+// Free-text boundaries deliberately permit adjacent non-ASCII prose. Whole-column
+// ownership still requires exact normalized equality.
+it.each(['请联系', '連絡先', '연락처', 'संपर्क', 'é', '𐐀'])('redacts email adjoining Unicode prose: %s', (prose) => {
+  const text = `${prose}${EMAIL}${prose}`;
+  expect(rewriteReceiptEmails(text, EMAIL)).toBe(`${prose}${subjectLedgerKey(EMAIL)}${prose}`);
+  expect(redactString(text, bag)).toBe(`${prose}${anonymizeEmail(EMAIL)}${prose}`);
+  expect(valueMentionsSubject(text, [EMAIL], [])).toBe(true);
+});
+it.each(['0000 1234 5678', '00000012345678', '00012345678'])('canonicalizes repeated international prefixes idempotently: %s', (input) => {
+  expect(phoneDigits(phoneDigits(input))).toBe(phoneDigits(input));
+});
+it.each(['.', '-', ' ', '(', ')'])('distinguishes number continuation from a separate group across %s', (separator) => {
+  const text = `00442079460958${separator}123`;
+  const subject = { ...bag, phones: new Set(['442079460958']) };
+  const continues = separator === '.' || separator === '-';
+  expect(valueMentionsSubject(text, [], subject.phones)).toBe(!continues);
+  expect(redactString(text, subject)).toBe(continues ? text : `[redacted]${separator}123`);
+  expect(redactString('00442079460958. Done.', subject)).toBe('[redacted]. Done.');
+});
+it.each([
+  ['5551234567', 'Phones: 555-123-4567 555-987-6543', 'Phones: [redacted] 555-987-6543'],
+  ['15551234567', 'Phones: 15551234567 15559876543', 'Phones: [redacted] 15559876543'],
+  ['5551234567', 'Call 555-123-4567 (24 hours)', 'Call [redacted] (24 hours)'],
+  ['5551234567', '(tel 555-123-4567) 20 guests', '(tel [redacted]) 20 guests'],
+  ['5551234567', '555.123.4567 12 guests', '[redacted] 12 guests'],
+  ['5551234567', '555 123 4567 12 guests', '[redacted] 12 guests'],
+  ['5551234567', 'Order 12 555-123-4567', 'Order 12 [redacted]'],
+  ['5551234567', 'IDs 12 555 123 4567', 'IDs 12 [redacted]'],
+  ['442079460958', '+44\u00a020\u00a07946\u00a00958', '[redacted]'],
+  ['442079460958', '+44\t20\t7946\t0958', '[redacted]'],
+  ['442079460958', '+44  20 7946 0958', '[redacted]'],
+  ['442079460958', '+44\u202f20\u20037946\u30000958', '[redacted]'],
+  ['442079460958', '0000 44 20 7946 0958 12 guests', '[redacted] 12 guests'],
+  ...['00 00 ', '0 0 0 0 ', '00-00-', '00 0000', '0 000', '00 '.repeat(3330)].map(prefix =>
+    ['442079460958', `${prefix}44 20 7946 0958`, '[redacted]']),
+  ['15551234567', '?phone=%2B15551234567&a=1', '?phone=[redacted]&a=1'],
+  ['15551234567', '?phone=%2b1-555-123-4567&a=1', '?phone=[redacted]&a=1'],
+  ['15551234567', 'https://x.test/v1.15551234567', 'https://x.test/v1.[redacted]'],
+  ['5551234567', '12. 555-123-4567, 20 guests', '12. [redacted], 20 guests'],
+  ['5551234567', '555--123..4567 555-123-4567', '[redacted] [redacted]'],
+])('matches whole phone groups for %s in %s', (phone, text, expected) => {
+  const subject = { ...bag, phones: new Set([phone]) };
+  expect(valueMentionsSubject(text, [], subject.phones)).toBe(true);
+  expect(valueMentionsSubject({ nested: [{ [text]: 'unrelated' }] }, [], subject.phones)).toBe(true);
+  expect(redactString(text, subject)).toBe(expected);
+});
+it.each([
+  ['442079460958', '+44 20 7946 0958.123'],
+  ['5551234567', '555-123-45670'],
+  ['5551234567', '555-123-4567-1'],
+  ['5551234567', '555-123-4568'],
+  ['442079460958', '+44 20 7946 0959'],
+  ['15551234567', '155512345678'],
+  ['15551234567', 'v15551234567'],
+  ['15551234567', '15551234567x'],
+  ['5551234567', '555\n123\n4567'],
+])('preserves non-subject whole groups for %s in %s', (phone, text) => {
+  const subject = { ...bag, phones: new Set([phone]) };
+  expect(valueMentionsSubject(text, [], subject.phones)).toBe(false);
+  expect(redactString(text, subject)).toBe(text);
+});
+it.each([
+  ['single zero groups', '0 '.repeat(5000)],
+  ['double zero groups', '00 '.repeat(3334)],
+  ['zero prefix before nonmatching suffix', '00 '.repeat(3330) + '5551234568'],
+])('bounds phone matching time for %s', (_label, text) => {
+  const subject = { ...bag, phones: new Set(['5551234567']) };
+  const redactionStart = performance.now();
+  const redacted = redactString(text, subject);
+  const redactionMs = performance.now() - redactionStart;
+  const discoveryStart = performance.now();
+  const mentions = valueMentionsSubject(text, [], subject.phones);
+  const discoveryMs = performance.now() - discoveryStart;
+  expect(redacted).toBe(text);
+  expect(mentions).toBe(false);
+  expect.soft(redactionMs).toBeLessThan(250);
+  expect.soft(discoveryMs).toBeLessThan(250);
+});
+it.each(['+44 555 123 4567', '%2B44 555 123 4567', '%2b44 555 123 4567'])(
+  'preserves the explicit country code in %s', (text) => {
+    const subject = { ...bag, phones: new Set(['5551234567']) };
+    expect(valueMentionsSubject(text, [], subject.phones)).toBe(false);
+    expect(redactString(text, subject)).toBe(text);
+  },
+);
+it('redacts only the separate local phone after an international phone', () => {
+  const subject = { ...bag, phones: new Set(['5551234567']) };
+  const text = 'Call +44 555 123 4567 or 555-123-4567';
+  expect(valueMentionsSubject(text, [], subject.phones)).toBe(true);
+  expect(redactString(text, subject)).toBe('Call +44 555 123 4567 or [redacted]');
+});
+it.each(['(555)123-4567', '(555) 123-4567'])(
+  'includes the balanced area-code parenthesis in %s', (text) => {
+    const subject = { ...bag, phones: new Set(['5551234567']) };
+    expect(valueMentionsSubject(text, [], subject.phones)).toBe(true);
+    expect(redactString(text, subject)).toBe('[redacted]');
+  },
+);
+it('accepts stored long local parts while enforcing the total UTF-8 byte cap', async () => {
+  const validators = [
+    (await import('@/lib/data-subject-rights/alias')).isValidSubjectEmail,
+    (await import('@/lib/data-subject-rights/subject')).isValidSubjectEmail,
+  ];
+  for (const valid of validators) {
+    expect(valid(`${'a'.repeat(64)}@example.com`)).toBe(true);
+    expect(valid(`${'a'.repeat(65)}@example.com`)).toBe(true);
+    expect(valid(`${'值'.repeat(22)}@example.com`)).toBe(true);
+    expect(valid(`${'值'.repeat(81)}@example.com`)).toBe(false);
+    expect(valid(`a@${'b'.repeat(248)}.com`)).toBe(true);
+    expect(valid(`a@${'b'.repeat(249)}.com`)).toBe(false);
+    expect(valid('值@例.中国')).toBe(true);
+  }
+});
+
+// Round 10: only explicit plus prefixes suppress suffix matches, and only
+// through a plausible E.164 span (at most 15 raw digits from that prefix).
+it.each([
+  ['Phones: +1 555 987 6543 555-123-4567', 'Phones: +1 555 987 6543 [redacted]'],
+  ['Phones: +15559876543 5551234567', 'Phones: +15559876543 [redacted]'],
+  ['+1 (555) 987-6543 (555) 123-4567', '+1 (555) 987-6543 [redacted]'],
+  ['Agent 007 555-123-4567', 'Agent 007 [redacted]'],
+  ['Ticket 0042 555 123 4567', 'Ticket 0042 [redacted]'],
+  ['Ref 12 0044 555 123 4567', 'Ref 12 0044 [redacted]'],
+  ['0044 555 123 4567', '0044 [redacted]'],
+  ['+123456 555 123 4567', '+123456 [redacted]'],
+  ['%2b15559876543 5551234567', '%2b15559876543 [redacted]'],
+])('discovers and redacts a separate phone in %s', (text, expected) => {
+  const subject = { ...bag, phones: new Set(['5551234567']) };
+  expect(valueMentionsSubject(text, [], subject.phones)).toBe(true);
+  expect(valueMentionsSubject({ nested: [{ [text]: 'unrelated' }] }, [], subject.phones)).toBe(true);
+  expect(redactString(text, subject)).toBe(expected);
+});
+it.each(['+12345 555 123 4567', '+123456-555-123-4567', '+123456.555.123.4567'])(
+  'preserves E.164 suffixes and uninterrupted continuations in %s', (text) => {
+    const subject = { ...bag, phones: new Set(['5551234567']) };
+    expect(valueMentionsSubject(text, [], subject.phones)).toBe(false);
+    expect(redactString(text, subject)).toBe(text);
+  },
+);
+it.each(['+44 (0) 20 7946 0958', '+44 20 7946 0958', '0044 20 7946 0958', '%2B44 (0) 20 7946 0958'])(
+  'matches an international phone with an optional explicit trunk group: %s', (text) => {
+    const subject = { ...bag, phones: new Set(['442079460958']) };
+    expect(valueMentionsSubject({ nested: [text] }, [], subject.phones)).toBe(true);
+    expect(redactString(text, subject)).toBe('[redacted]');
+  },
+);
+it.each(['+44 0 20 7946 0958', '+44 (00) 20 7946 0958', '+44 20 (0) 7946 0958'])(
+  'does not skip zero groups outside the explicit trunk position: %s', (text) => {
+    const subject = { ...bag, phones: new Set(['442079460958']) };
+    expect(valueMentionsSubject(text, [], subject.phones)).toBe(false);
+    expect(redactString(text, subject)).toBe(text);
+  },
+);
+it('reuses phone groups while matching multiple subject numbers', () => {
+  const subject = { ...bag, phones: new Set(['442079460958', '5551234567', '15551230000']) };
+  const text = '+44 (0) 20 7946 0958; +1 555 987 6543 555-123-4567; +1 555 123 0000';
+  expect(valueMentionsSubject(text, [], subject.phones)).toBe(true);
+  expect(redactString(text, subject)).toBe('[redacted]; +1 555 987 6543 [redacted]; [redacted]');
+});
+
+// Round 14 explicitly supersedes the round-10 exclusion for country/trunk 1 only.
+const nanpForms = [
+  '+1 555 123 4567', '+15551234567', '1-555-123-4567', '1 555 123 4567',
+  '1 (555) 123-4567', '%2B15551234567', '%2b15551234567', '1.555-123-4567',
+  '0015551234567', '000015551234567',
+];
+const nationalForms = ['5551234567', '555-123-4567', '(555) 123-4567'];
+it.each(nanpForms.flatMap(international => nationalForms.flatMap(national => [
+  [national, international, true] as const, [international, national, /^(?:\+1|%2b1)/i.test(international)] as const,
+])))('matches NANP forms with subject-side intent: %s => %s (%s)', (phone, text, matches) => {
+  const subject = { ...bag, phones: new Set([phone]) };
+  expect.soft(redactString(`Call ${text}.`, subject)).toBe(matches ? 'Call [redacted].' : `Call ${text}.`);
+  expect.soft(valueMentionsSubject(text, [], subject.phones)).toBe(matches);
+  expect.soft(valueMentionsSubject({ nested: [{ [text]: 'unrelated' }] }, [], subject.phones)).toBe(matches);
+  expect.soft(phoneValueMatches(text, [phone])).toBe(matches);
+  expect.soft(phoneValueMatches(text, new Set([phone]))).toBe(matches);
+  expect.soft(valueMentionsSubject(Number(phoneDigits(text)), [], subject.phones)).toBe(matches);
+});
+it.each(['5551234567', '15551234567'])('preserves non-NANP prefixes and longer tokens for %s', phone => {
+  const subject = { ...bag, phones: new Set([phone]) };
+  for (const text of [
+    '+44 555 123 4567', '%2B44 555 123 4567', '+2 555 123 4567',
+    '+11 555 123 4567', '2-555-123-4567', '11-555-123-4567',
+    '155512345678', '555-123-4567-1', 'v15551234567', '15551234567x',
+  ]) {
+    expect.soft(redactString(text, subject), text).toBe(text);
+    expect.soft(valueMentionsSubject(text, [], subject.phones), text).toBe(false);
+    if (!/[vx]/.test(text)) expect.soft(phoneValueMatches(text, [phone]), text).toBe(false);
+  }
+});
+
+// Round 16: only an explicitly supplied +1 authorizes national-form expansion.
+it.each([
+  ['13812345678', '3812345678', false],
+  ['15551234567', '555-123-4567', false],
+  ['1-555-123-4567', '555-123-4567', false],
+  ['0015551234567', '555-123-4567', false],
+  ['%2B0015551234567', '555-123-4567', false],
+  ['+15551234567', '555-123-4567', true],
+  ['%2B15551234567', '555-123-4567', true],
+  ['5551234567', '1-555-123-4567', true],
+  ['15551234567', '+1 555 123 4567', true],
+])('preserves supplied country-code intent: %s => %s (%s)', (phone, text, matches) => {
+  const subject = { ...bag, phones: new Set([phone]) };
+  expect(redactString(text, subject)).toBe(matches ? '[redacted]' : text);
+  expect(valueMentionsSubject(text, [], subject.phones)).toBe(matches);
+  expect(valueMentionsSubject({ [text]: text }, [], subject.phones)).toBe(matches);
+  expect(valueMentionsSubject(Number(phoneDigits(text)), [], subject.phones)).toBe(matches);
+  expect(phoneValueMatches(text, [phone])).toBe(matches);
+  expect(phoneValueMatches(text, subject.phones)).toBe(matches);
 });

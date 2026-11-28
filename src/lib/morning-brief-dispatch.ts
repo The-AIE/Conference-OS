@@ -4,13 +4,9 @@
  */
 
 /**
- * Morning brief delivery (#68 / B27).
- *
- * Email via Resend (CommPreference email × event_updates).
- * Optional SMS via Twilio (smsConsent + CommPreference sms × event_updates).
- * Optional web push (#74 B33 — CommPreference push × event_updates), a
- * bonus channel that never replaces the email/SMS fallback.
- * Providers unconfigured → log + skip (never throw for config).
+ * Deliver morning briefs through preference-gated email, optional consent-gated SMS, and optional
+ * preference-gated Web Push. Push supplements rather than replaces email or SMS, and unconfigured
+ * providers log and skip without throwing.
  */
 
 import {

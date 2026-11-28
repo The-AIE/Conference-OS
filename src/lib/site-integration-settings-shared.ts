@@ -4,8 +4,8 @@
  */
 
 /**
- * Pure helpers for SiteIntegrationSettings backfill / divergence (#658).
- * Safe for scripts and unit tests (no server-only, no prisma, no secrets open).
+ * Keep site-integration backfill and divergence helpers pure for scripts and unit tests: no
+ * server-only dependency, Prisma access, or opening secrets.
  */
 
 import type { EspProvider } from "@prisma/client";

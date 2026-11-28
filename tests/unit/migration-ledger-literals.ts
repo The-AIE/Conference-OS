@@ -536,4 +536,12 @@ export const EXPECTED_MIGRATION_DIRECTORIES = [
   "20261127013952_dsar_identifier_indexes_29",
   "20261127030712_dsar_active_erasure_claim",
   "20261127030713_dsar_active_erasure_claim_2",
+  "20261127132345_dsar_coverage_indexes_1",
+  "20261127132346_dsar_coverage_indexes_2",
+  "20261127132347_dsar_coverage_indexes_3",
+  "20261127132348_dsar_coverage_indexes_4",
+  "20261127132349_dsar_coverage_indexes_5",
+  "20261127132350_dsar_coverage_indexes_6",
+  "20261127191001_dsar_receipt_tokens_1",
+  "20261127191002_dsar_receipt_tokens_2",
 ] as const;

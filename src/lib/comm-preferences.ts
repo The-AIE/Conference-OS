@@ -4,11 +4,10 @@
  */
 
 /**
- * #50: per-channel × per-category messaging opt-in (CAN-SPAM/TCPA).
- *
- * Defaults: contacts are opted in unless a CommPreference row says otherwise.
- * Transactional (service) messages are always allowed.
- * Marketing / event_updates / community respect opt-outs.
+ * Apply channel/category preferences to marketing, event updates, and community messages,
+ * as required by CAN-SPAM (email) and TCPA (SMS), defaulting to allowed when no preference row
+ * exists. Transactional service messages remain permitted; explicit consent requirements are
+ * enforced by their calling flows.
  */
 
 import { createHmac, timingSafeEqual } from 'node:crypto';
@@ -355,9 +354,8 @@ const STOP_KEYWORDS = new Set([
 ]);
 
 /**
- * START / UNSTOP re-subscribe keywords. YES is intentionally excluded:
- * owner decision on #1610 cut the "text YES to confirm" opt-in flow, and
- * treating YES as START would reintroduce that confirmation path.
+ * Recognize START and UNSTOP as resubscribe keywords. Exclude YES because accepting it would create
+ * a separate confirmation-based opt-in flow.
  */
 const START_KEYWORDS = new Set(['start', 'unstop']);
 

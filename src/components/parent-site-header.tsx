@@ -4,9 +4,8 @@
  */
 
 /**
- * The one parent bar (#1983). Slots are the tenant fields documented in
- * `parent-site-chrome.ts`: URL, name, logo, and the rows passed in as
- * `desktopEntries`. There is no second bar and no compile-time menu.
+ * Render one parent bar from the tenant URL, name, logo, and desktopEntries described by
+ * parent-site-chrome.ts. Keep menus driven by those fields rather than compile-time entries.
  */
 
 import type { ReactNode } from 'react';

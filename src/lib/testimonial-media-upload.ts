@@ -4,12 +4,10 @@
  */
 
 /**
- * Pure validation for testimonial video and caption uploads (#1854 Packet A).
- *
- * UploadThing's route declaration is an early provider-side boundary, but its
- * callback fields are still untrusted input. Keep the MIME and byte rules in
- * one server-safe helper so middleware validates before presign and the
- * completion callback applies the same policy before returning a hosted URL.
+ * Validate testimonial video and caption uploads by shared MIME, byte, and hosted-URL rules.
+ * UploadThing’s route declaration is only an early boundary: callback fields remain untrusted.
+ * Middleware validates before presign, and the completion callback applies the same policy
+ * before returning a hosted URL.
  */
 
 import { isAllowedUploadThingUrl } from '@/lib/project-collab-core';

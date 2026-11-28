@@ -11,8 +11,8 @@ import {
 } from "@/lib/mcp-oauth";
 
 /**
- * RFC 9728 Protected Resource Metadata for the MCP endpoint (#1190).
- * Root well-known URI: `/.well-known/oauth-protected-resource`.
+ * Publish RFC 9728 metadata for the MCP endpoint at the root discovery URI
+ * `/.well-known/oauth-protected-resource`.
  */
 export async function GET(req: NextRequest) {
   const origin = resolveMcpOAuthOrigin(req.url);

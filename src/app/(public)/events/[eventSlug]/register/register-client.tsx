@@ -79,9 +79,8 @@ interface RegisterClientProps {
   totalCapacity: number;
   questions: PublicRegistrationQuestion[];
   /**
-   * #20: TERMS version this page loaded — published `updatedAt` ISO, or
-   * `"template"` for the in-repo fallback. Submitted with the clickwrap so
-   * accept-time can reject a stale tab.
+   * Submit the loaded TERMS updatedAt ISO value, or template for fallback terms, with clickwrap
+   * acceptance. The server uses it to reject a stale tab.
    */
   termsDocumentUpdatedAt: string;
 }
@@ -115,12 +114,12 @@ export default function RegisterClient({
   const [email, setEmail] = useState('');
   const [phone, setPhone] = useState('');
   const [smsConsent, setSmsConsent] = useState(false);
-  /** Sponsor data-sharing opt-in (#200) — unchecked by default. */
+  /** Keep optional sponsor data-sharing consent unchecked until explicitly selected. */
   const [sponsorDataSharingConsent, setSponsorDataSharingConsent] =
     useState(false);
-  /** Community / Beehiiv invite opt-in (#579) — unchecked by default. */
+  /** Keep optional community invitation consent unchecked until explicitly selected. */
   const [communityInviteConsent, setCommunityInviteConsent] = useState(false);
-  /** #20: Terms of Service clickwrap — unchecked by default; required to register. */
+  /** Terms acceptance is required to register and starts unchecked. */
   const [termsAccepted, setTermsAccepted] = useState(false);
   const [paymentMethod, setPaymentMethod] = useState<'card' | 'invoice'>('card');
   const [billingCompany, setBillingCompany] = useState('');
@@ -142,7 +141,7 @@ export default function RegisterClient({
   const capacityAvailability = getCapacityAvailabilityMessage({
     capacity: totalCapacity,
     occupied: registrationCount,
-    // #745: same closed predicate as hero label / ticket CTAs.
+    // Use the same registration-closed predicate as hero copy and ticket actions.
     registrationClosed: isEventRegistrationClosed({
       status: event.status,
       endDate: event.endDate,
@@ -152,8 +151,7 @@ export default function RegisterClient({
   const calculatePrice = useMemo(() => {
     if (!selectedTicketType) return 0;
 
-    // Shared rounding authority so this displayed price is exactly what the
-    // checkout will charge and the receipt will show (#1329).
+    // Use the shared rounding helper so the displayed price matches checkout and the receipt.
     return applyDiscountCents(selectedTicketType.price, appliedDiscount);
   }, [selectedTicketType, appliedDiscount]);
 
@@ -284,9 +282,8 @@ export default function RegisterClient({
       setError(result.error);
     } else if (result.data) {
       if (result.data.status === 'CONFIRMED') {
-        // Free ticket — no payment needed. Account holders get the karma
-        // community step (#1066), which skips itself when no actions are
-        // enabled; anonymous registrants go straight to confirmation.
+        // Free tickets proceed without payment. Signed-in registrants may visit the karma step, which skips
+        // itself when no actions are enabled; anonymous registrants go to confirmation.
         setSuccessMessage('Registration confirmed! Redirecting...');
         const confirmed = result.data;
         setTimeout(() => {

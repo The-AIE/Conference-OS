@@ -13,17 +13,9 @@ import { createLogger } from "@/lib/logger";
 const log = createLogger("cfp-submission-claim");
 
 /**
- * Link unowned CFP submissions to the CURRENTLY SIGNED-IN account by any of
- * its verified emails (#2001).
- *
- * - The email match is literal (see verified-email-match.ts), never ILIKE.
- * - Writes only rows whose clerkUserId is null, in one conditional update, so
- *   a submission another account already owns is never re-pointed.
- * - Idempotent: once linked, a row no longer matches `clerkUserId: null`.
- * - Never accepts an email parameter; emails come from the session actor.
- *
- * SpeakerApplicant has no account column (only emailNorm), so applicants are
- * not linked here; adding one needs a migration (tracked for PR 2 of #2001).
+ * Claim only unowned CFP submissions whose emails literally match verified emails from the current
+ * session, using one conditional update that cannot transfer another account's ownership.
+ * SpeakerApplicant has no account column and requires a schema addition before it can participate.
  */
 export async function claimCfpSubmissionsForCurrentUser(): Promise<{
   linked: number;
@@ -63,13 +55,9 @@ export type ProfileCfpSubmissionsInput = {
 };
 
 /**
- * Read filter for "my CFP submissions" on /profile (#2001).
- *
- * Returns only rows this account owns. When the link step failed on this
- * render, it also returns unowned rows (clerkUserId null) whose stored email
- * literally matches a verified email, so the person still sees what the link
- * would have attached. A row owned by any other account, real or synthetic,
- * is never returned, even when its email matches.
+ * Return this account's CFP submissions, adding only unowned literal verified-email matches when
+ * linking failed during the render. Never expose another real or synthetic account's owned row even
+ * if its email matches.
  */
 export async function profileCfpSubmissionsWhere(
   input: ProfileCfpSubmissionsInput,

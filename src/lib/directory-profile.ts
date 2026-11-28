@@ -4,13 +4,8 @@
  */
 
 /**
- * #442: attendee directory profile — load/update helpers and privacy projection.
- *
- * Privacy-first defaults:
- * - visible = false (not listed)
- * - every fieldVisibility key = false (hidden)
- * - contactPolicy = NOBODY
- * - email/phone are never directory fields and never appear in projections
+ * Default directory profiles to invisible, with every field hidden and contact policy NOBODY. Email
+ * and phone are never directory fields and must never appear in projections.
  */
 
 import { resolveAvatarUrl } from '@/lib/person-avatar';
@@ -262,15 +257,9 @@ export type ContactDecision =
   | { allowed: false; reason: string };
 
 /**
- * Decide whether a sender may create a peer message to this recipient.
- * Call before any AttendeeMessage create (#444 and messaging follow-ups).
- *
- * - Non-visible profiles: never contactable via directory
- * - NOBODY: always deny
- * - EVERYONE: allow (caller still must enforce rate limits / blocks)
- * - MUTUAL_ONLY: allow only when `areMutual === true`
- *
- * Email/phone are never consulted or returned.
+ * Evaluate contact policy before creating a peer message: hidden profiles and NOBODY deny access,
+ * EVERYONE allows it, and MUTUAL_ONLY requires mutual connections. Callers must still enforce rate
+ * limits and blocks; email and phone are neither consulted nor returned.
  */
 export function evaluateContactPolicy(
   profile: {
@@ -405,10 +394,7 @@ export function projectPublicDirectoryCard(
   };
 }
 
-/**
- * Directory listing query filter: only opted-in visible profiles for an event.
- * Compose into Prisma `where` for directory browse (#453).
- */
+/** Restrict directory queries to visible, opted-in profiles within the requested event. */
 export function directoryListingWhere(eventId: string) {
   return {
     eventId,

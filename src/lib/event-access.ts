@@ -4,15 +4,10 @@
  */
 
 /**
- * #116: Event visibility (PUBLIC | PRIVATE) and optional shared access password.
- *
- * - PUBLIC / null → listed, crawlable, no gate (today's behavior).
- * - PRIVATE + no password → unlisted but reachable by link.
- * - PRIVATE + password hash → gate public event pages; correct password issues
- *   a short-lived HMAC-signed httpOnly cookie scoped to the event slug.
- *
- * Password hashing uses bcryptjs (same as API keys). Cookie signing matches
- * the repo HMAC pattern (createHmac sha256 + base64url + timingSafeEqual).
+ * Leave PUBLIC or null visibility listed and ungated, and make PRIVATE events unlisted but
+ * link-accessible unless a password is configured. Password-protected events use bcrypt hashes and
+ * short-lived event-slug-scoped httpOnly cookies signed with HMAC-SHA256, base64url encoding, and
+ * timing-safe verification.
  */
 
 import { createHmac, timingSafeEqual } from 'node:crypto';

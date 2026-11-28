@@ -16,8 +16,8 @@ import {
 } from '@/app/(public)/events/[eventSlug]/register/karma/actions';
 
 /**
- * Re-reachable grow-karma checklist on /profile (#1066).
- * Uses the same server actions as the registration step.
+ * Make the registration karma checklist reachable again from /profile using the same server
+ * actions.
  */
 export function ProfileKarmaGrow({
   activities,

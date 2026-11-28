@@ -4,9 +4,8 @@
  */
 
 /**
- * Outbound URL reachability probe (#14).
- * Fail-closed on private hosts (via normalizeOptionalHttpUrl) and SSRF-ish
- * schemes. Prefer HEAD; fall back to GET when HEAD is rejected.
+ * Reject private hosts and unsafe schemes through normalizeOptionalHttpUrl before probing outbound
+ * links. Prefer HEAD and fall back to GET when HEAD is rejected.
  */
 
 import {

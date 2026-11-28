@@ -4,13 +4,9 @@
  */
 
 /**
- * Duplicate detection for EventBrite imports (#1142).
- *
- * Two independent keys (checked in this order):
- * 1. `eventbriteAttendeeId` uniqueness (stable EB id — primary idempotency key)
- * 2. `(email, eventId)` — same person already registered natively or via prior import
- *
- * Pure: callers supply the existing registration index; no DB here.
+ * Deduplicate first by stable Eventbrite attendee ID, then by normalized email within the event to
+ * catch prior native or imported registrations. Keep the decision pure by accepting an
+ * existing-registration index from the caller.
  */
 
 import type { DedupeDecision, NormalizedEventbriteAttendee } from "./types";
