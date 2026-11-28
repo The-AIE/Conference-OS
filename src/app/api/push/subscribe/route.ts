@@ -106,9 +106,7 @@ export async function POST(request: NextRequest) {
       return errorResponse('ERR_INT_001', { message: 'Web push is not configured' });
     }
 
-    // Classify bots before identity resolution or writes on subscription creation. DELETE resolves
-    // identity but its ownership comparison also accepts equal null Clerk IDs for different emails,
-    // so it does not reliably restrict deletion to the subscription owner.
+    // Classify bots before identity resolution or writes on subscription creation.
     const bot = await assertNotBot();
     if (!bot.ok) {
       return errorResponse('ERR_AUTH_002', { message: bot.error });
@@ -184,8 +182,9 @@ export async function DELETE(request: NextRequest) {
       return errorResponse('ERR_API_001', { message: 'endpoint is required' });
     }
 
-    // Reject only when a stored email differs and Clerk IDs differ. Equal null Clerk IDs or a
-    // missing stored email pass this check; deletion below uses the endpoint alone.
+    // DELETE does not run BotID. It resolves identity, then rejects only when a stored email differs
+    // and Clerk IDs differ. Equal null Clerk IDs or a missing stored email pass this check; deletion
+    // below uses the endpoint alone. Strengthening this ownership check is tracked separately.
     const existing = await prisma.pushSubscription.findUnique({
       where: { endpoint },
       select: { email: true, clerkUserId: true },

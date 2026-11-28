@@ -48,8 +48,8 @@ const log = createLogger('stripe-webhook');
 
 /**
  * Log charged totals above the displayed subtotal plus disclosed Stripe tax without interrupting
- * payment confirmation. TODO: Persist session.amount_subtotal and total_details.amount_tax once
- * a suitable registration field or adjacent storage exists.
+ * payment confirmation. Persisting session.amount_subtotal and total_details.amount_tax is deferred
+ * until an additive schema change provides a suitable registration field or adjacent storage.
  */
 function observeAllInPricingAndTaxSnapshot(
   session: Stripe.Checkout.Session,

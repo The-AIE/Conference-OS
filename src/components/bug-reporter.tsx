@@ -71,11 +71,11 @@ export function canAttachBugReportScreenshot(input: {
 }
 
 /**
- * Submit authenticated and demo reports through the action, retrying unauthorized demo submissions
- * once on the public route without a screenshot and disclosing its omission. After successful
- * public submission, remount under a new generation to clear form state and reject late upload or
- * fetch results; failed submissions retain state, reopening recaptures page context, and signed-in
- * users retain Clerk prefill.
+ * Submit authenticated and demo reports through the action, retrying unauthorized signed-in or demo
+ * submissions once on the public route without a screenshot and disclosing its omission. After
+ * successful public submission, remount under a new generation to clear form state and reject late
+ * upload or fetch results; failed submissions retain state, reopening recaptures page context, and
+ * signed-in users retain Clerk prefill.
  */
 export function BugReporter() {
   if (isClerkConfigured) {

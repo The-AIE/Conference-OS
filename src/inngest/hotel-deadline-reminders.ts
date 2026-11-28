@@ -242,7 +242,9 @@ export async function runHotelDeadlineReminderScan(
      * Throttle this loop's send attempts against Resend's team-wide 10 requests/second limit,
      * defaulting to no delay for injected test dependencies. This delay is local to the loop.
      * Each send through sendEmail also awaits the shared waitForResendSendSlot() pacer, which
-     * fails open on backend errors and after its retry limit; the aggregate cap is best-effort.
+     * fails open on backend errors and after its retry limit; the aggregate cap is best-effort. Strict
+     * cross-function enforcement remains deferred because it requires coordinated pacing that does
+     * not fail open across concurrent workers.
      */
     throttleMs?: number;
   } = {

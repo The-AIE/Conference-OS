@@ -75,7 +75,8 @@ const PROFILE_AVATAR_UPLOADTHING_ROUTES = {
  * Check ProjectTaskAttachment ownership before deleting a rejected provider file, because another
  * callback may have committed an attachment for the same fileKey. Skip keys found in that table;
  * references from other tables and writes after this check are not protected. Keep cleanup failures
- * from masking the rejection result.
+ * from masking the rejection result. Expanding ownership checks to every upload route and handling
+ * missing keys without provider deletion are tracked separately.
  */
 async function rejectUploadedFile<T extends { ok: false; error: string }>(
   fileKey: string | null | undefined,
@@ -204,8 +205,8 @@ export const ourFileRouter = {
         row = await withSerializableRetry(async (tx) => {
           // Treat an existing fileKey as a no-op replay so a repeated callback cannot consume capacity or
           // delete an accepted file. Hard-deleting an attachment removes this replay protection: a later
-          // callback can recreate a dangling link, so fully preventing resurrection requires a durable
-          // deletion tombstone or soft-delete field.
+          // callback can recreate a dangling link. Prevention is deferred to an additive schema change
+          // that introduces a durable deletion tombstone or soft-delete field.
           const existingByKey = await tx.projectTaskAttachment.findUnique({
             where: { fileKey: file.key },
             select: {

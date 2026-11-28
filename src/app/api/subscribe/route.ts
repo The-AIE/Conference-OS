@@ -32,12 +32,10 @@ const subscribeBodySchema = z
   })
   .passthrough();
 
-/**
- * Apply BotID to this app's same-origin subscription traffic; the separate conferenceos.io
- * marketing deployment cannot supply this app's SDK challenge signal. Explicitly exempt known
- * external marketing origins from classification while retaining rate limits and the honeypot, so
- * legitimate cross-origin forms remain usable.
- */
+// Apply BotID to this app's same-origin subscription traffic; the separate conferenceos.io
+// marketing deployment cannot supply this app's SDK challenge signal. Explicitly exempt known
+// external marketing origins from classification while retaining rate limits and the honeypot, so
+// legitimate cross-origin forms remain usable.
 const EMAIL_RE = /^[^\s@]+@[^\s@]+\.[^\s@]+$/;
 
 /** Marketing-site origins allowed to POST here (static conferenceos.io lead magnets). */

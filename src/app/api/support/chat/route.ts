@@ -245,8 +245,8 @@ export async function POST(request: NextRequest) {
       SUPPORT_CHAT_OWNERSHIP_COOKIE
     )?.value;
 
-    // Resolve the chat before logging flagged attempts. Resuming a session requires both event
-    // ownership and a valid signed ownership cookie for that sessionId.
+    // Resolve the chat before logging flagged attempts. Resuming a session requires both an eventId
+    // match and a valid signed ownership cookie for that sessionId.
     let supportChat: { id: string } | null = null;
     let isNewChat = false;
     let ownershipToken: string | null = null;
