@@ -5,7 +5,7 @@
  */
 
 import { spawn } from "node:child_process";
-import { fileURLToPath } from "node:url";
+import { fileURLToPath, pathToFileURL } from "node:url";
 import fs from "node:fs";
 import path from "node:path";
 import {
@@ -27,6 +27,7 @@ import {
 import { assertBuildHardeningPass } from "./hardening-pass.mjs";
 import { assignNextPublicAppUrl } from "./build-app-url.mjs";
 import { connectAndApplyLedgerRenames } from "./migration-ledger-renames.mjs";
+import { assertProductionDatabaseNotStamped } from "./build-disposable-stamp.mjs";
 
 /**
  * A fail-closed gate has to be diagnosable, or it stops being a gate and
@@ -123,10 +124,10 @@ function describeTransientRetry(error) {
   return "database connection unavailable";
 }
 
-async function readSchemaDiff(databaseUrl) {
+async function readSchemaDiff(databaseUrl, runCommand) {
   return retryTransientDatabaseOperation(
     () =>
-      run(
+      runCommand(
         prismaExecutable,
         // Prisma 7 flag names: --from-url is gone (the live database is read
         // through the config file's datasource, which prisma.config.ts fills
@@ -152,7 +153,10 @@ async function readSchemaDiff(databaseUrl) {
   );
 }
 
-async function main() {
+async function main({
+  createStampClient,
+  runCommand = run,
+} = {}) {
   const vercelEnvironment = process.env.VERCEL_ENV;
   const databaseUrl = process.env.DATABASE_URL;
 
@@ -190,6 +194,10 @@ async function main() {
     throw new Error("DATABASE_URL is not a valid URL.");
   }
 
+  if (vercelEnvironment === "production") {
+    await assertProductionDatabaseNotStamped(databaseUrl, createStampClient);
+  }
+
   console.log(
     `[schema] Checking ${vercelEnvironment} database drift on ${databaseHost}.`
   );
@@ -214,7 +222,7 @@ async function main() {
     `[schema] Scanned ${migrationInspection.scanned.length} migration(s); no destructive SQL.`
   );
 
-  const diffResult = await readSchemaDiff(databaseUrl);
+  const diffResult = await readSchemaDiff(databaseUrl, runCommand);
   const inspection = inspectSchemaDiff(diffResult.stdout);
 
   if (!inspection.safe) {
@@ -300,7 +308,7 @@ async function main() {
     await connectAndApplyLedgerRenames(databaseUrl);
 
     const deployResult = await retryTransientDatabaseOperation(
-      () => run(prismaExecutable, ["migrate", "deploy"], databaseUrl),
+      () => runCommand(prismaExecutable, ["migrate", "deploy"], databaseUrl),
       {
         delaysMs: MIGRATE_DEPLOY_RETRY_DELAYS_MS,
         onRetry: ({ nextAttempt, maxAttempts, delayMs, error }) => {
@@ -313,7 +321,7 @@ async function main() {
     printCommandOutput(deployResult);
 
     const verification = inspectSchemaDiff(
-      (await readSchemaDiff(databaseUrl)).stdout
+      (await readSchemaDiff(databaseUrl, runCommand)).stdout
     );
     if (verification.approved.length > 0 || verification.rejected.length > 0) {
       throw new Error(
@@ -326,7 +334,7 @@ async function main() {
   }
 
   console.log("[build] Starting Next.js production build.");
-  const buildResult = await run(
+  const buildResult = await runCommand(
     npmExecutable,
     ["run", "build"],
     databaseUrl
@@ -334,10 +342,18 @@ async function main() {
   printCommandOutput(buildResult);
 }
 
-main().catch((error) => {
-  if (error?.result) {
-    printCommandOutput(error.result);
+export async function runVercelBuild(options) {
+  try {
+    await main(options);
+  } catch (error) {
+    if (error?.result) {
+      printCommandOutput(error.result);
+    }
+    console.error(error instanceof Error ? error.message : error);
+    process.exitCode = 1;
   }
-  console.error(error instanceof Error ? error.message : error);
-  process.exitCode = 1;
-});
+}
+
+if (process.argv[1] && import.meta.url === pathToFileURL(process.argv[1]).href) {
+  await runVercelBuild();
+}

@@ -72,6 +72,44 @@ see [`docs/runbooks/pinned-install-promotion.md`](./runbooks/pinned-install-prom
   resource reconnect or rotation.
 - Production's Prisma `_prisma_migrations` table was reconciled with `prisma/migrations/` on 2026-07-22 (issue #89, closed — verified via a rehearsed `migrate resolve --applied` walk on a Neon COW clone of prod first). Schema ships via `prisma migrate deploy` with full migration history. Production apply is the post-release workflow `.github/workflows/production-migrate.yml` (`scripts/apply-production-migrations.mjs`, #1290); the production Vercel build keeps the read-only drift CHECK in `scripts/build.mjs` but does not apply. Preview/Development still apply inside the Vercel build when drift is pending (#678). The historical `db push` apply path was retired and must never be reintroduced.
 
+### Production refuses disposable databases (#295)
+
+In a recognized Vercel build, `scripts/build.mjs` checks for a
+`DisposableDatabaseStamp` row when `VERCEL_ENV=production`, after validating
+`DATABASE_URL` and before schema-diff inspection and `next build`. Any row
+refuses the build, including a stamp copied from a different connection target.
+There is no exemption variable. Preview and Development skip this check, and
+local `npm run build` does not run this script. The env-only hardening report
+does not perform this database read.
+
+No row permits the build to continue and logs
+`[disposable-stamp] Production database has no disposable stamp.` A missing
+table (PostgreSQL `42P01`) proceeds silently. Other read errors log a
+`[disposable-stamp] Warning: database-read failure` warning and proceed to the
+existing schema-diff check; that check can still fail the build.
+
+If the target is still disposable, repoint Production to an unstamped database
+and update `EXPECTED_DATABASE_HOST`. Only after the owner confirms that the
+target is intended for production, remove its stamp against that database:
+
+```bash
+DATABASE_URL=<target-database-url> npm run db:stamp-disposable -- --remove
+```
+
+Replace the placeholder privately, then redeploy. The build never removes a
+stamp automatically. If this gate blocks the canonical Production build,
+rollback is the immediate mitigation; removing a stamp is an owner-approved
+data-safety operation, not an automatic rollback step.
+
+The recorded nonproduction binding above must be resolved by the owner before
+merge (#325): retarget `the-aie` / `conference-os-vercel` / **Production** to a
+database that will not be stamped, before stamping the nonproduction database.
+Tier C review must approve the no-exemption rule, exact refusal/warning text,
+and Production database configuration. After release promotion, watch that
+project's Production build for the exact release SHA and the no-stamp log
+marker above. A missing-table or unreadable-table result is not evidence of a
+successful no-stamp read.
+
 ### Declared database binding (`EXPECTED_DATABASE_HOST`)
 
 The build-time hardening check `production-database-binding` (issue #1374)

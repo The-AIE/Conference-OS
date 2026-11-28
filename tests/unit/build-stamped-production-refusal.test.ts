@@ -4,6 +4,12 @@
  */
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 import { runVercelBuild } from "../../scripts/build.mjs";
+import { connectAndApplyLedgerRenames } from "../../scripts/migration-ledger-renames.mjs";
+
+vi.mock("../../scripts/migration-ledger-renames.mjs", async (importOriginal) => ({
+  ...await importOriginal<typeof import("../../scripts/migration-ledger-renames.mjs")>(),
+  connectAndApplyLedgerRenames: vi.fn().mockResolvedValue([]),
+}));
 
 const databaseUrl = "postgresql://stamp_user:stamp_password@localhost:5432/stamp_test";
 const originalExitCode = process.exitCode;
@@ -16,7 +22,7 @@ function fixture(rows: object[] = []) {
     $disconnect: disconnect,
   });
   const runCommand = vi.fn().mockResolvedValue({ code: 0, stdout: "", stderr: "" });
-  const renameLedger = vi.fn().mockResolvedValue([]);
+  const renameLedger = vi.mocked(connectAndApplyLedgerRenames).mockClear();
   return { query, disconnect, createStampClient, runCommand, renameLedger };
 }
 

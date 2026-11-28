@@ -93,8 +93,9 @@ npm run db:stamp-disposable -- --remove  # take the stamp off
 
 - The stamp is a row in the database itself, bound to the host you stamped it
   through. A copy of the database (a restore or a Neon branch) has a different
-  host, so the copied stamp does not count. Seed with the same host form you
-  stamped with (a Neon pooler host and its direct host are different hosts).
+  host, so the copied stamp does not authorize seeding. Seed with the same host
+  form you stamped with (a Neon pooler host and its direct host are different
+  hosts).
 - Stamping refuses a host listed in `PROTECTED_DATABASE_HOSTS`, a known
   production host, an ambiguous connection string, `VERCEL_ENV=production`, or
   a database that already holds events, registrations, ticket orders,
@@ -105,6 +106,26 @@ npm run db:stamp-disposable -- --remove  # take the stamp off
   delete everything in it.
 - `SEED_FORCE=1` still overrides every check for one run. Use it only when you
   are certain the target is disposable.
+
+Vercel Production builds (`VERCEL=1`, `VERCEL_ENV=production`) refuse any
+`DisposableDatabaseStamp` row before `next build`, even when its target differs
+from the current URL. There is no exemption variable. Preview and Development
+skip the stamp check; local `npm run build` does not run it. No row or a missing
+stamp table permits the build to continue. Other stamp-read failures produce a
+warning and leave the existing schema-diff check to decide whether to proceed.
+
+For a disposable target, repoint Production to an unstamped database and update
+`EXPECTED_DATABASE_HOST`. If the owner has confirmed that the stamped database
+is the intended production target, remove its stamp against that database and
+redeploy:
+
+```bash
+DATABASE_URL=<target-database-url> npm run db:stamp-disposable -- --remove
+```
+
+Replace the placeholder privately. The build never removes a stamp for you.
+Rollback is the immediate mitigation for a blocked production deployment;
+stamp removal requires owner approval and is not an automatic rollback step.
 
 ## Authentication and roles
 
