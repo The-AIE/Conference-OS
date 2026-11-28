@@ -308,12 +308,55 @@ it.each(['请联系', '連絡先', '연락처', 'संपर्क', 'é', '�
 it.each(['0000 1234 5678', '00000012345678', '00012345678'])('canonicalizes repeated international prefixes idempotently: %s', (input) => {
   expect(phoneDigits(phoneDigits(input))).toBe(phoneDigits(input));
 });
-it.each(['.', '-', ' ', '(', ')'])('rejects phone prefix ending inside a longer number across %s', (separator) => {
+it.each(['.', '-', ' ', '(', ')'])('distinguishes number continuation from a separate group across %s', (separator) => {
   const text = `00442079460958${separator}123`;
   const subject = { ...bag, phones: new Set(['442079460958']) };
+  const continues = separator === '.' || separator === '-';
+  expect(valueMentionsSubject(text, [], subject.phones)).toBe(!continues);
+  expect(redactString(text, subject)).toBe(continues ? text : `[redacted]${separator}123`);
+  expect(redactString('00442079460958. Done.', subject)).toBe('[redacted]. Done.');
+});
+it.each([
+  ['5551234567', 'Phones: 555-123-4567 555-987-6543', 'Phones: [redacted] 555-987-6543'],
+  ['15551234567', 'Phones: 15551234567 15559876543', 'Phones: [redacted] 15559876543'],
+  ['5551234567', 'Call 555-123-4567 (24 hours)', 'Call [redacted] (24 hours)'],
+  ['5551234567', '(tel 555-123-4567) 20 guests', '(tel [redacted]) 20 guests'],
+  ['5551234567', '555.123.4567 12 guests', '[redacted] 12 guests'],
+  ['5551234567', '555 123 4567 12 guests', '[redacted] 12 guests'],
+  ['5551234567', 'Order 12 555-123-4567', 'Order 12 [redacted]'],
+  ['5551234567', 'IDs 12 555 123 4567', 'IDs 12 [redacted]'],
+  ['442079460958', '+44\u00a020\u00a07946\u00a00958', '[redacted]'],
+  ['442079460958', '+44\t20\t7946\t0958', '[redacted]'],
+  ['442079460958', '+44  20 7946 0958', '[redacted]'],
+  ['442079460958', '+44\u202f20\u20037946\u30000958', '[redacted]'],
+  ['442079460958', '0000 44 20 7946 0958 12 guests', '[redacted] 12 guests'],
+  ['15551234567', '?phone=%2B15551234567&a=1', '?phone=[redacted]&a=1'],
+  ['15551234567', '?phone=%2b1-555-123-4567&a=1', '?phone=[redacted]&a=1'],
+  ['15551234567', 'https://x.test/v1.15551234567', 'https://x.test/v1.[redacted]'],
+  ['5551234567', '12. 555-123-4567, 20 guests', '12. [redacted], 20 guests'],
+  ['5551234567', '555--123..4567 555-123-4567', '[redacted] [redacted]'],
+])('matches whole phone groups for %s in %s', (phone, text, expected) => {
+  const subject = { ...bag, phones: new Set([phone]) };
+  expect(valueMentionsSubject(text, [], subject.phones)).toBe(true);
+  expect(valueMentionsSubject({ nested: [{ [text]: 'unrelated' }] }, [], subject.phones)).toBe(true);
+  expect(redactString(text, subject)).toBe(expected);
+});
+it.each([
+  ['442079460958', '+44 20 7946 0958.123'],
+  ['5551234567', '555-123-45670'],
+  ['5551234567', '1-555-123-4567'],
+  ['5551234567', '1.555-123-4567'],
+  ['5551234567', '555-123-4567-1'],
+  ['5551234567', '555-123-4568'],
+  ['442079460958', '+44 20 7946 0959'],
+  ['15551234567', '155512345678'],
+  ['15551234567', 'v15551234567'],
+  ['15551234567', '15551234567x'],
+  ['5551234567', '555\n123\n4567'],
+])('preserves non-subject whole groups for %s in %s', (phone, text) => {
+  const subject = { ...bag, phones: new Set([phone]) };
   expect(valueMentionsSubject(text, [], subject.phones)).toBe(false);
   expect(redactString(text, subject)).toBe(text);
-  expect(redactString('00442079460958. Done.', subject)).toBe('[redacted]. Done.');
 });
 it('enforces RFC byte limits in both DSAR intake validators', async () => {
   const validators = [

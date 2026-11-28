@@ -16,16 +16,10 @@ const EMAIL_WRAPPER = /['`{}*_~|]/;
 /** Glue that would make a digit run part of a longer token. */
 const PHONE_GLUE = /[A-Za-z0-9!#$%'*+\^_`{|}~]/;
 const ID_ATOM = /[A-Za-z0-9_-]/;
-/** Spaces join multi-digit groups (optionally parenthesized), not single prose digits.
- * Periods join digits directly; sentence punctuation and newlines end a number. */
-function phoneSeparatorAt(value: string, at: number): boolean {
-  const char = value[at];
-  if (char === '-' || char === '(' || char === ')') return true;
-  if (char === '.') return isDigit(value[at + 1] ?? '');
-  if (char !== ' ') return false;
-  const next = at + (value[at + 1] === '(' ? 2 : 1);
-  return isDigit(value[next] ?? '') && isDigit(value[next + 1] ?? '');
-}
+/** Horizontal whitespace and punctuation can join complete digit groups. */
+const PHONE_SEPARATOR = /^[\t\p{Zs}().-]+$/u;
+/** Only an uninterrupted hyphen/period join makes adjacent groups one number. */
+const PHONE_CONTINUATION = /^[.-]+$/;
 type RedactSubject = {
   subjectEmail: string;
   emails: readonly string[];
@@ -34,9 +28,6 @@ type RedactSubject = {
   /** Exact record ids already tied to the subject (registration, contact, …). */
   ids?: readonly string[];
 };
-function isDigit(char: string): boolean {
-  return char >= '0' && char <= '9';
-}
 function isOutside(char: string | undefined, atom: RegExp): boolean {
   return char === undefined || !atom.test(char);
 }
@@ -107,30 +98,51 @@ function tokenRanges(value: string, needle: string, atom: RegExp, emailBoundary 
   return ranges;
 }
 
-type PhoneSpan = { start: number; end: number; digits: string };
+type PhoneSpan = { start: number; end: number };
+type PhoneGroup = PhoneSpan & { digits: string };
 
-/** Scan each complete digit run once, including all accepted separators. */
+/** Tokenize maximal runs without splitting a digit group or absorbing encoded +. */
+function phoneRuns(value: string): PhoneGroup[][] {
+  const runs: PhoneGroup[][] = [];
+  let run: PhoneGroup[] = [];
+  for (const match of value.matchAll(/(?:\+|%2[bB])?[0-9]+/g)) {
+    const start = match.index;
+    const end = start + match[0].length;
+    const previous = run.at(-1);
+    if (!previous || /^[+%]/.test(match[0]) || !PHONE_SEPARATOR.test(value.slice(previous.end, start))) run = [];
+    // A letter-digit token such as v1 is not a phone group. The next group
+    // starts a fresh run, allowing v1.15551234567 without matching inside v1.
+    if (!isOutside(value[start - 1], PHONE_GLUE)) {
+      run = [];
+      continue;
+    }
+    if (run.length === 0) runs.push(run);
+    run.push({ start, end, digits: match[0].replace(/^(?:\+|%2[bB])/, '') });
+  }
+  return runs;
+}
+
+/** Consider contiguous whole-group spans; discovery and redaction share this matcher. */
 function matchingPhoneSpans(value: string, subjectDigits: string): PhoneSpan[] {
   const spans: PhoneSpan[] = [];
-  for (let start = 0; start < value.length; start += 1) {
-    if (value[start] !== '+' && !isDigit(value[start]!)) continue;
-    const boundary = isOutside(value[start - 1], PHONE_GLUE);
-    let cursor = start + (value[start] === '+' ? 1 : 0);
-    let end = cursor;
-    let digits = '';
-    while (cursor < value.length) {
-      const char = value[cursor]!;
-      if (isDigit(char)) {
-        digits += char;
-        end = cursor + 1;
-      } else if (!digits.length || !phoneSeparatorAt(value, cursor)) break;
-      cursor += 1;
+  for (const groups of phoneRuns(value)) {
+    const continuesAt = (index: number): boolean => index > 0 && index < groups.length &&
+      PHONE_CONTINUATION.test(value.slice(groups[index - 1]!.end, groups[index]!.start));
+    for (let first = 0; first < groups.length; first += 1) {
+      if (continuesAt(first)) continue;
+      let digits = '';
+      for (let last = first; last < groups.length; last += 1) {
+        digits += groups[last]!.digits;
+        const canonical = phoneDigits(digits);
+        // Adding groups cannot shorten canonical digits once a nonzero digit
+        // has appeared, so longer candidates need no further comparisons.
+        if (canonical.length > subjectDigits.length) break;
+        const end = groups[last]!.end;
+        if (canonical === subjectDigits && !continuesAt(last + 1) && isOutside(value[end], PHONE_GLUE)) {
+          spans.push({ start: groups[first]!.start, end });
+        }
+      }
     }
-    if (boundary && digits && isOutside(value[end], PHONE_GLUE) && phoneDigits(digits) === subjectDigits) {
-      spans.push({ start, end, digits });
-    }
-    // Never reconsider the suffix of a longer number as a separate phone.
-    start = Math.max(start, end - 1);
   }
   return spans;
 }
