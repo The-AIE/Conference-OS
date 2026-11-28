@@ -315,7 +315,7 @@ const REGISTRY: ToolDescriptor[] = [
       true
     ),
   },
-  // Session lineup: add or remove one speaker row (#159).
+  // Register tools that add or remove individual speakers from a session lineup.
   ...MCP_SESSION_SPEAKER_TOOLS,
 
   // ── event admin ──
@@ -783,7 +783,7 @@ const REGISTRY: ToolDescriptor[] = [
     ),
   },
 
-  // ── Site-wide footer (#2283) — cos_admin only ──
+  // Require cos_admin for sitewide footer tools.
   ...MCP_SITE_FOOTER_TOOLS.map((t) => ({
     tier: t.tier,
     write: t.write,
@@ -815,7 +815,7 @@ const REGISTRY: ToolDescriptor[] = [
     ),
   })),
 
-  // ── CRM (#880) — thin wrappers over src/lib/crm/local.ts ──
+  // Register thin CRM wrappers over src/lib/crm/local.ts.
   ...MCP_CRM_TOOLS.map((t) => ({
     tier: t.tier,
     write: t.write,
@@ -830,7 +830,7 @@ const REGISTRY: ToolDescriptor[] = [
     ),
   })),
 
-  // ── Legal / policies (#2084) — event policies + org-wide legal docs ──
+  // Register event-policy and organization-wide legal-document tools.
   ...MCP_POLICY_TOOLS.map((t) => ({
     tier: t.tier,
     write: t.write,
@@ -848,7 +848,7 @@ const REGISTRY: ToolDescriptor[] = [
     ),
   })),
 
-  // ── Expenses / budget (#1188) — agents populate event P&L ──
+  // Register expense tools for populating event budgets.
   ...MCP_EXPENSE_TOOLS.map((t) => ({
     tier: t.tier,
     write: t.write,
@@ -865,7 +865,7 @@ const REGISTRY: ToolDescriptor[] = [
     ),
   })),
 
-  // ── Karma catalog (#1066) — agent-fulfillable community actions ──
+  // Register karma catalog tools for community actions.
   ...MCP_KARMA_TOOLS.map((t) => ({
     tier: t.tier,
     write: t.write,
@@ -880,7 +880,7 @@ const REGISTRY: ToolDescriptor[] = [
     ),
   })),
 
-  // ── Tenant design contract (#1152) — read-only resolved identity ──
+  // Expose the resolved tenant identity through read-only design-contract tools.
   ...MCP_DESIGN_TOOLS.map((t) => ({
     tier: t.tier,
     write: t.write,
@@ -895,7 +895,7 @@ const REGISTRY: ToolDescriptor[] = [
     ),
   })),
 
-  // ── Pinned-install updates (#1096) — status + promote, cos_admin only ──
+  // Require cos_admin for pinned-install status and promotion tools.
   ...MCP_INSTALL_TOOLS.map((t) => ({
     tier: t.tier,
     write: t.write,
@@ -926,9 +926,8 @@ export function toolsForRole(role: McpAuthContext["role"]): McpToolDefinition[] 
 }
 
 /**
- * The tools one principal may see and call: everything its role reaches,
- * plus any site content tool it can call with a scope (#21). Used by
- * tools/list so the list matches what tools/call allows.
+ * List tools reachable by the principal role or an authorized site-content scope so tools/list
+ * agrees with tools/call.
  */
 export function toolsForPrincipal(ctx: McpAuthContext): McpToolDefinition[] {
   return REGISTRY.filter(

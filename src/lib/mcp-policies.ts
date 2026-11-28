@@ -4,32 +4,13 @@
  */
 
 /**
- * MCP legal / policy tools (#2084).
- *
- * Event policies are plain text (public pages use whitespace-pre-wrap).
- * OrganizationLegalDocument bodies are markdown. Neither tool deletes rows
- * or versions OrganizationLegalDocument — acceptance snapshots stay in
- * TermsAcceptance.
- *
- * dryRun defaults on. Only boolean false or the string "false" commits.
- * confirm=true is not a bypass (and is rejected as an unknown parameter).
- *
- * Org-wide tools are event-tier plus legal:write, with noEventTarget so a
- * system-wide principal needs no eventId. An event-scoped principal is
- * refused by the router before the handler. Organization id always comes
- * from the singleton row, never from a parameter. A passed eventId is
- * ignored so a dummy id cannot become the target.
- *
- * Whitespace-only built-in policy strings are stored as null. That is
- * stricter than the organizer UI's `value || null`, which keeps a
- * whitespace-only string because it is truthy.
- *
- * OAuth access tokens minted before legal:write keep their old scopes until
- * the client re-authorizes (24h by default; see mcp-oauth-ttl.ts). This module does not rewrite them.
- *
- * revalidatePath is the same call the organizer actions make. Public policy
- * and legal routes are force-dynamic, so that call is not evidence the live
- * page changed.
+ * Store event policies as plain text and organization legal documents as markdown without deleting
+ * rows or versioning documents; acceptance snapshots remain in TermsAcceptance, and whitespace-only
+ * built-in policies become null. Writes require dryRun=false (boolean or string), reject confirm,
+ * and require event-tier legal:write; organization tools reject event-scoped principals, use the
+ * singleton organization rather than client targets, preserve existing token scopes until
+ * reauthorization, and revalidate paths without claiming that dynamic public pages have been
+ * observed.
  */
 
 import type { Prisma } from "@prisma/client";

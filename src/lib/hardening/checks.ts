@@ -4,11 +4,8 @@
  */
 
 /**
- * Declarative hardening check registry (issue #667).
- *
- * Each check wraps an existing pure validator — definitions live in the guard
- * modules, not here. This file only registers severity, self-fixability, and
- * remediation text so setup / admin / CLI / build share one surface.
+ * Register severity and remediation around existing pure validators rather than duplicating their
+ * logic. Setup, administration, CLI, and build checks share this registry.
  */
 
 import {
@@ -347,10 +344,8 @@ function isProductionDatabaseBindingContext(ctx: HardeningContext): boolean {
 }
 
 /**
- * Assert the resolved DATABASE_URL host matches the declared
- * EXPECTED_DATABASE_HOST (issue #1374 / #1384). Does not read the
- * protected-host list — declaration is independent of database-env-isolation.
- * Semantics match scripts/hardening-pass.mjs evaluateProductionDatabaseBinding.
+ * Compare the resolved database host with EXPECTED_DATABASE_HOST independently of the
+ * protected-host isolation list. Match scripts/hardening-pass.mjs production-binding semantics.
  */
 function checkProductionDatabaseBinding(
   ctx: HardeningContext,
@@ -627,7 +622,7 @@ function checkSecurityHeaders(
     );
   }
 
-  // Dual CSP from next.config is forbidden (#505).
+  // Reject CSP headers from next.config because middleware owns the nonce-based policy.
   if (keys.has("Content-Security-Policy")) {
     return baseResult(
       meta,

@@ -4,21 +4,10 @@
  */
 
 /**
- * Clerk Backend API adapter for Site Admin → Users & roles and MCP access.
- *
- * Site admin is `publicMetadata.role === "admin"`; MCP access is
- * `publicMetadata.mcpAdmin === true` (#59). Both live on Clerk, and Clerk's
- * user list cannot filter on metadata server-side, so finding every site admin
- * means reading every account page (scanSiteAccessAccounts). That scan reads
- * all pages or reports itself incomplete — it never returns a silent subset.
- *
- * Every metadata write goes through updateUserMetadata, which deep-merges:
- * only the key being changed is sent (null deletes it), so every other
- * publicMetadata key is preserved.
- *
- * This file is on the Clerk import allowlist
- * (scripts/clerk-import-boundary.mjs). Product code calls these functions
- * instead of importing Clerk.
+ * Keep Clerk account administration behind this allowlisted adapter, scanning all pages for
+ * site-admin role or mcpAdmin metadata because server-side metadata filters are unavailable. Report
+ * incomplete scans and deep-merge only the metadata key being changed so unrelated access flags
+ * survive.
  */
 
 import { createClerkClient } from "@clerk/backend";
@@ -108,17 +97,10 @@ export function toAccessAccount(user: ClerkUserShape): AccessAccount {
 }
 
 /**
- * Read EVERY Clerk account and keep the site admins and MCP users.
- *
- * Pages by creation time, not offset (scanByCreatedAt): ascending
- * `created_at`, and each request after the first filters with
- * `createdAtAfter` (milliseconds) one millisecond before the newest account
- * already read. Deleting or adding accounts mid-scan cannot shift an unread
- * account past the next page, which offset paging could (#2015 review,
- * P1-A). A page that breaks the paging invariants, or reaching `maxPages`,
- * returns `incomplete`, which callers must show as an error. So does running
- * past the time budget (default SITE_ACCESS_SCAN_TIME_BUDGET_MS). Clerk
- * failures throw. `timeBudgetMs` and `now` are injectable for tests.
+ * Scan accounts by creation-time cursor with a one-millisecond overlap so additions or deletions
+ * cannot shift unread accounts past an offset boundary. Report incomplete results for broken
+ * pagination, page limits, or time-budget exhaustion, and propagate Clerk failures instead of
+ * returning a silent subset.
  */
 export async function scanSiteAccessAccounts(
   options: {

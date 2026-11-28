@@ -14,10 +14,9 @@ import {
 import { auditLogCreateData, makeDef, type ToolDescriptor } from "./_shared";
 
 /**
- * MCP create_speaker and unlink_speaker_from_session (#159): put a person on a
- * session's lineup, or take one off, at the speaker tier. Thin wrappers over
- * src/lib/session-speaker-service.ts; errors start with a stable code
- * (not_found, invalid_input, conflict, internal_error).
+ * Keep create_speaker and unlink_speaker_from_session as speaker-tier wrappers over
+ * src/lib/session-speaker-service.ts. Errors retain stable not_found, invalid_input, conflict, or
+ * internal_error codes.
  */
 
 const FIELD_KEYS = ["name", "title", "company", "imageUrl", "linkedinUrl", "bio"] as const;

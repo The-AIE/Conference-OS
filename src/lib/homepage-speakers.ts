@@ -183,9 +183,8 @@ function firstN<T>(list: readonly T[], count: number): T[] {
 }
 
 /**
- * Trimmed, whitespace-collapsed, lowercased. The one shared speaker-name key
- * (#2001 round 3): the homepage account-conflict check in
- * public-preview-queries.ts groups with this same function.
+ * Share trimmed, whitespace-collapsed, lowercase speaker keys with public-preview-queries.ts
+ * account-conflict grouping.
  */
 const speakerNameKey = strictSpeakerNameKey;
 

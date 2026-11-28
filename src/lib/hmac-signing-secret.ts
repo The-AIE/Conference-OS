@@ -4,16 +4,10 @@
  */
 
 /**
- * Shared HMAC signing-secret resolution (#852).
- *
- * Walk env keys in order; use a public dev-only fallback outside production
- * auth environments; fail closed in production when nothing is set.
- *
- * Production detection matches Clerk / secrets guards:
- *   VERCEL_ENV === "production" || NEXT_PUBLIC_APP_ENV === "production"
- * NODE_ENV alone is not enough (local `next build` / CI set it).
- *
- * Never log or include secret values in errors.
+ * Resolve signing keys in preference order, allowing a public development fallback only outside
+ * production auth environments and otherwise failing closed. Determine production through
+ * VERCEL_ENV or NEXT_PUBLIC_APP_ENV rather than NODE_ENV alone, and never expose secret values in
+ * errors or logs.
  */
 
 import { createHmac, timingSafeEqual } from "node:crypto";

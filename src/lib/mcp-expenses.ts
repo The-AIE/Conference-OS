@@ -4,17 +4,9 @@
  */
 
 /**
- * MCP expense/budget tool handlers (#1188).
- *
- * Lets end-user agents populate an event budget conversationally. Semantics
- * mirror scripts/seed-expenses.ts:
- *   - dryRun defaults TRUE on every write
- *   - idempotent skip-by-name (categories) / skip-by-description (items)
- *   - integer cents only; missing amounts seed at 0 (never invent numbers)
- *
- * ACL: read tools are tier `read` + event-scoped. Write tools are tier
- * `event` AND require the distinct `expenses:write` scope (enforced in
- * handleMcpRequest via tool.requiredScopes / principalHasScopes).
+ * Default expense writes to dry-run, skipping existing category names or item descriptions and
+ * using integer cents with missing amounts set to zero. Reads require read tier and event scope;
+ * writes require event tier plus expenses:write, enforced by handleMcpRequest.
  */
 
 import type { Prisma } from "@prisma/client";

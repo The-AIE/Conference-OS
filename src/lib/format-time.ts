@@ -31,8 +31,8 @@ export function timezoneAbbreviation(
 }
 
 /**
- * Time with zone abbreviation, e.g. "3:15 PM EDT".
- * Use on public schedule / session / volunteer surfaces (#391).
+ * Include the time-zone abbreviation, such as 3:15 PM EDT, on public schedule, session, and
+ * volunteer surfaces.
  */
 export function tzTimeWithZone(date: Date | string, timeZone: string): string {
   return `${tzTime(date, timeZone)} ${timezoneAbbreviation(date, timeZone)}`;

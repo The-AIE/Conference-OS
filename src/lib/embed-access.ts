@@ -4,17 +4,9 @@
  */
 
 /**
- * Server-side allowlist gate for embeddable widgets (#137).
- *
- * Fail-closed rules:
- * - disabled config → deny
- * - empty allowedDomains AND empty allowedCidrs → deny
- * - domain check: Referer/Origin host must match an exact host or `*.example.com`
- * - CIDR check (optional complement): client IP must fall in an allowed range
- * - if only domains are set, IP alone is not enough; if only CIDRs are set,
- *   Origin/Referer may be absent (non-browser) but IP must match
- * - if both are set, the request must satisfy domain OR cidr (either allowlist
- *   path is sufficient once configured)
+ * Deny disabled embeds and configurations with neither domain nor CIDR allowlists. Accept exact or
+ * wildcard Origin/Referer hosts or permitted client-IP ranges, requiring the configured kind when
+ * only one exists and accepting either when both exist.
  */
 
 export type EmbedAccessInput = {

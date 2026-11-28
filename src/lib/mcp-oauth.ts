@@ -4,27 +4,12 @@
  */
 
 /**
- * MCP OAuth authorization-server surface (#1190).
- *
- * Discovery (RFC 8414 / 9728) + dynamic client registration (RFC 7591) +
- * authorization-code + PKCE so MCP clients can one-click connect.
- *
- * Does NOT invent a new credential type: token exchange mints a short-lived
- * ConferenceOS API key (`cos_…`) with the same role and deliberate scopes the
- * Clerk mcpAdmin path already grants (`event_admin` + `mcp` + `expenses:write`
- * + `legal:write`). Keys are minted only after the authorize-time mcpAdmin
- * gate; ordinary API keys still omit `expenses:write` and `legal:write`
- * (not in DEFAULT_SCOPES_FOR_ROLE). The existing `resolveMcpAuth` path accepts
- * that token unchanged.
- *
- * Tokens already minted keep their stored scopes until the client
- * re-authorizes. Access tokens last 365 days by default (#24): the MCP access
- * page setting, then MCP_OAUTH_ACCESS_TOKEN_TTL_HOURS, then mcp-oauth-ttl.ts.
- * This module does not rewrite existing ApiKey rows.
- *
- * The mcpAdmin gate is the shared helper from `mcp-admin-metadata.ts` —
- * the same check `mcp-auth.ts` applies on the Clerk JWT path. Do not
- * reimplement that boolean elsewhere.
+ * Provide RFC 8414/9728 discovery, RFC 7591 registration, and authorization-code exchange with
+ * PKCE, minting new keys of the existing cos_ API-key type only after the shared
+ * mcp-admin-metadata.ts gate with the deliberate Clerk MCP admin scopes, including
+ * expenses:write and legal:write. Existing keys retain their stored scopes until
+ * reauthorization; new lifetimes resolve from the site setting, then
+ * MCP_OAUTH_ACCESS_TOKEN_TTL_HOURS, then the 365-day default in mcp-oauth-ttl.ts.
  */
 
 import { createHash, randomBytes, timingSafeEqual } from "node:crypto";
@@ -493,18 +478,11 @@ export type TokenResult =
     };
 
 /**
- * Mint a short-lived cos_ API key with the same capability surface as a
- * Clerk mcpAdmin human: role event_admin, eventId null, scopes
- * CLERK_MCP_ADMIN_SCOPES (mcp, expenses:write, legal:write). Callers must
- * have already passed mcpAdmin=true at authorize time — that gate is the
- * deliberate-grant bar for write. Reuses the same hashing/prefix scheme as
- * mintApiKey. Does not expand DEFAULT_SCOPES_FOR_ROLE (ordinary API keys
- * still omit expenses:write and legal:write). Existing keys are not
- * rewritten; they keep minted scopes until the client re-authorizes
- * (access tokens last 365 days by default; see currentMcpOAuthAccessTokenTtl).
- *
- * `scopes` overrides the default grant; the token endpoint passes the result
- * of oauthGrantScopes, which adds homepage:write for a site admin (#21).
+ * Mint cos_ keys with the existing hash/prefix scheme, event_admin role, no event restriction, and
+ * deliberate CLERK_MCP_ADMIN_SCOPES only after callers pass the authorize-time mcpAdmin gate;
+ * ordinary API-key defaults and existing keys remain unchanged. The token endpoint supplies
+ * oauthGrantScopes to add homepage:write for site admins, and currentMcpOAuthAccessTokenTtl
+ * determines lifetime with a 365-day default.
  */
 export async function mintMcpOAuthAccessToken(input: {
   clerkUserId: string;
@@ -720,10 +698,9 @@ export async function exchangeAuthorizationCode(
 }
 
 /**
- * The connector sign-in lifetime new tokens get, and where it came from
- * (#24): the site setting, then MCP_OAUTH_ACCESS_TOKEN_TTL_HOURS, then the
- * default. A failed settings read throws: minting then fails with a
- * retryable server_error rather than silently exceeding a shorter setting.
+ * Resolve new connector token lifetime from the site setting, then
+ * MCP_OAUTH_ACCESS_TOKEN_TTL_HOURS, then the default. Propagate settings-read failures as retryable
+ * server_error so minting cannot silently exceed a shorter configured lifetime.
  */
 export async function currentMcpOAuthAccessTokenTtl(): Promise<{
   ms: number;
@@ -742,10 +719,9 @@ export async function currentMcpOAuthAccessTokenTtl(): Promise<{
 }
 
 /**
- * Scopes for an OAuth access token: the Clerk MCP admin set, plus
- * homepage:write when the person's site role is admin at exchange time
- * (#21), the same rule as the session path in mcp-auth.ts. Without Clerk
- * configured, or when the lookup fails, it grants the base set only.
+ * Add homepage:write to the Clerk MCP admin scopes only when the account is a site admin at
+ * exchange time, matching mcp-auth.ts. Without Clerk configuration or a successful lookup, grant
+ * only the base set.
  */
 export async function oauthGrantScopes(clerkUserId: string): Promise<string[]> {
   if (!process.env.CLERK_SECRET_KEY) return [...CLERK_MCP_ADMIN_SCOPES];
