@@ -195,6 +195,19 @@ the checkout test to Stripe.
 - CI guard scripts under `scripts/` are themselves tested with `node:test`
   (`scripts/*.test.mjs`, run in the `quality` job). Adversarial fixtures for
   the sensors and Neon rehearsal workflows live in `tests/fixtures/`.
+- `scripts/check-source-comments.mjs` parses comments from changed
+  `src/**/*.{ts,tsx,js,mjs}` files. The trusted `pull_request_target` workflow
+  runs history mode with explicit immutable base/head SHAs and `GITHUB_TOKEN`;
+  new local issue or PR references must resolve in `The-AIE/Conference-OS`,
+  and review-round or agent narration is rejected. Cleanup branches also run
+  `--mode cleanup` locally to combine malformed-comment checks with
+  TypeScript-parser comment-strip equivalence. Always pass `--base`; add
+  `--head` for committed comparisons, for example:
+  `node scripts/check-source-comments.mjs --base origin/main --head HEAD --mode cleanup`.
+  Parser equivalence verifies executable syntax, not the effect of compiler,
+  bundler, or linter directives in comments. Preserve those directives and
+  review any intentional directive change separately; the split guards also
+  use this parser comparison.
 
 ### Where CI runs each layer
 

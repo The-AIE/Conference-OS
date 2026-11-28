@@ -4,16 +4,10 @@
  */
 
 /*
- * Client-safe URL field guard (#1209).
- *
- * Pure helpers only — no DB, no server-only imports. Organizer forms call
- * these before invoking a server action so a multi-MB inlined `data:` image
- * never leaves the browser (Next's default server-action body limit is ~1MB
- * and fails with no field context when the payload is oversized).
- *
- * Server-side validation remains authoritative (normalizeOptionalHttpUrl /
- * form-specific validators). This module is the transport-limit pre-check
- * shared by every form that posts a user-supplied URL column.
+ * Pre-check user-supplied URL fields in client-safe pure helpers so multi-megabyte data images
+ * never cross the browser-to-action boundary and fail Next's request limit without field context.
+ * Server normalization remains authoritative; this shared guard protects transport limits without
+ * importing database or server-only code.
  */
 
 /** Matches `DEFAULT_HTTP_URL_MAX_LENGTH` in url-validation.ts. */
@@ -42,13 +36,9 @@ export type UrlFieldSpec<K extends string = string> = {
 };
 
 /**
- * True when `value` looks like a schemeless host + optional path that we can
- * safely promote to `https://` (e.g. `www.facebook.com/exampleconf`,
- * `facebook.com/exampleconf`). Used by #1115: operators paste social URLs the
- * way a browser displays them (no scheme).
- *
- * Rejects values that already carry a scheme, site-relative paths, protocol-
- * relative URLs, whitespace, and anything that is not a plausible DNS host.
+ * Recognize only plausible schemeless DNS hosts with optional paths for HTTPS promotion, matching
+ * how organizers paste social URLs. Reject existing schemes, site-relative and protocol-relative
+ * paths, whitespace, and values that are not credible DNS names.
  */
 export function isSchemelessBareDomain(value: string): boolean {
   const trimmed = value.trim();
@@ -84,11 +74,7 @@ export function isSchemelessBareDomain(value: string): boolean {
   }
 }
 
-/**
- * Prepend `https://` to a schemeless bare domain; leave everything else as-is
- * (after trim). Pair with {@link isValidUrlOrPath} so validation and storage
- * agree (#1115).
- */
+/** Prepend HTTPS to a valid schemeless bare domain and leave other trimmed values unchanged. */
 export function normalizeSchemelessBareDomain(value: string): string {
   const trimmed = value.trim();
   if (isSchemelessBareDomain(trimmed)) {
@@ -98,8 +84,8 @@ export function normalizeSchemelessBareDomain(value: string): string {
 }
 
 /**
- * True for an absolute http(s) URL, optionally a site-relative path, a
- * schemeless bare domain (#1115), or empty (optional fields).
+ * Accept optional empty values, HTTP or HTTPS URLs, allowed site-relative paths, and valid
+ * schemeless bare domains.
  */
 export function isValidUrlOrPath(
   value: string,
@@ -120,8 +106,7 @@ export function isValidUrlOrPath(
     const parsed = new URL(trimmed);
     return parsed.protocol === 'http:' || parsed.protocol === 'https:';
   } catch {
-    // #1115: schemeless bare domains pass shape validation; save normalizes
-    // them to https:// via normalizeSchemelessBareDomain.
+    // Normalize accepted bare domains to HTTPS before storage.
     return isSchemelessBareDomain(trimmed);
   }
 }
@@ -143,15 +128,10 @@ function overLengthMessage(
 }
 
 /**
- * Field-level URL check with specific, actionable messages (#1209).
- *
- * Returns undefined when valid/empty. Pure — safe to call on the client before
- * invoking a server action so a multi-megabyte data URI never leaves the
- * browser (where Next would reject the body with no field context).
- *
- * Length is checked on the **raw** value (not the trimmed form). Forms submit
- * the field as typed; a short URL padded with megabytes of whitespace must not
- * pass the guard while the wire payload still exceeds Next's body limit.
+ * Return actionable field-level URL errors and undefined for valid or empty input, allowing the
+ * client to reject oversized data URIs before a server action loses field context. Enforce the
+ * length cap on the raw untrimmed value so megabytes of whitespace cannot pass validation while
+ * still exceeding the transport limit.
  */
 export function urlFieldError(
   value: string,
@@ -188,14 +168,7 @@ export function urlFieldError(
   return undefined;
 }
 
-/**
- * True when a thrown server-action error message indicates the request body
- * exceeded Next's transport limit (genuine oversized payload).
- *
- * Do **not** treat "Failed to find Server Action" as body-size: that also
- * fires on a stale client / deployment mismatch with no image field involved.
- * Shared by every organizer form that posts URL columns (#1209).
- */
+/** Keep URL validation client-safe and free of server dependencies. */
 const SERVER_ACTION_BODY_SIZE_ERROR_RE =
   /\b413\b|body exceeded|(?:body|payload).{0,20}too large/i;
 

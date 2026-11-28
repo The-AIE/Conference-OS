@@ -21,6 +21,41 @@ test("identical declarations pass, including trailing whitespace and CRLF", () =
   assert.deepEqual(result.names, ["alpha"]);
 });
 
+test("comment-only declaration edits pass while executable edits still fail", () => {
+  const base = `function compilePattern() {
+  // Historical explanation.
+  return 1;
+}
+`;
+  const commentOnly = `function compilePattern() {
+  // Explain the current invariant.
+  return 1;
+}
+`;
+  const same = evaluateSources(base, [
+    { name: "src/lib/middleware/routes.ts", source: commentOnly },
+  ]);
+  assert.equal(same.status, "ok");
+
+  const changed = evaluateSources(base, [
+    {
+      name: "src/lib/middleware/routes.ts",
+      source: commentOnly.replace("return 1", "return 2"),
+    },
+  ]);
+  assert.equal(changed.status, "mismatch");
+
+  for (const [before, after] of [
+    ["function value() { return /a\\/\\/b/; }", "function value() { return /a\\/\\/c/; }"],
+    ["function value() { return `a ${1} // first`; }", "function value() { return `a ${1} // second`; }"],
+  ]) {
+    const result = evaluateSources(before, [
+      { name: "src/lib/middleware/routes.ts", source: after },
+    ]);
+    assert.equal(result.status, "mismatch");
+  }
+});
+
 test("a one-character body change names the declaration and does not pass", () => {
   const base = "function compilePattern() {\n  return 1;\n}\n";
   const after = "function compilePattern() {\n  return 2;\n}\n";

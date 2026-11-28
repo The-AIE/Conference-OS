@@ -1,0 +1,149 @@
+/**
+ * Copyright (c) 2026 Mark R. Hinkle
+ * SPDX-License-Identifier: AGPL-3.0-or-later
+ */
+
+import assert from 'node:assert/strict';
+import test from 'node:test';
+import { addedComments, checkHistory, garbleFailures, historyReferences, sourceComments, stripComments } from './source-comment-policy.mjs';
+import { githubIssueExists } from './check-source-comments.mjs';
+
+const comments = (text, file = 'src/example.ts') => sourceComments(file, text);
+const garbles = (before, after) => garbleFailures(comments(before), comments(after)).map((f) => f.message);
+
+test('parser distinguishes comments from URLs, regex literals, templates, and JSX text', () => {
+  const source = 'const url = "https://example.com/#9999";\n' +
+    'const regex = /https?:\\/\\/example/;\n' +
+    'const template = `value ${url} // Codex #9999`;\n' +
+    'const element = <div>round-2 review finding{/* Real comment. */}</div>;';
+  assert.deepEqual(comments(source, 'src/example.tsx').map((c) => c.text), ['/* Real comment. */']);
+});
+
+test('parser rejects malformed source instead of silently skipping comments', () => {
+  assert.throws(() => comments('const = ;'), /Cannot parse/);
+});
+
+test('comment stripping ignores prose but detects executable regex and template changes', () => {
+  assert.equal(stripComments('x.ts', '/** Old. */ const x = 1;'), stripComments('x.ts', '/** New. */ const x = 1;'));
+  for (const [before, after] of [
+    ['const x = /a\\/\\/b/;', 'const x = /a\\/\\/c/;'],
+    ['const x = `a ${1} // first`;', 'const x = `a ${1} // second`;'],
+    ['const x = 1;', 'const x = 2;'],
+  ]) assert.notEqual(stripComments('x.ts', before), stripComments('x.ts', after));
+});
+
+test('existing comments are exempt but a newly duplicated comment is checked', () => {
+  const before = comments('// issue #9999\nconst x = 1;');
+  const after = comments('// issue #9999\nconst x = 1;\n// issue #9999\nconst y = 2;');
+  assert.equal(addedComments(before, after).length, 1);
+  assert.equal(addedComments(before, before).length, 0);
+});
+
+test('history check resolves issue existence and fails on unknown numbers', async () => {
+  const lookedUp = [];
+  const result = await checkHistory(comments('// issue #123 and PR #9999\nconst x=1;'), async (number) => {
+    lookedUp.push(number);
+    return number === 123;
+  });
+  assert.deepEqual(lookedUp, [123, 9999]);
+  assert.deepEqual(result.map((f) => f.message), ['issue/PR #9999 does not exist in this repository']);
+});
+
+test('history check preserves lookup failures instead of claiming success', async () => {
+  await assert.rejects(checkHistory(comments('// issue #123\nconst x=1;'), async () => { throw new Error('offline'); }), /offline/);
+});
+
+test('history check recognizes narration split over lines and agent labels', () => {
+  for (const text of ['// round-2 review', '// round 3\n// review finding', '// Codex #123', '// Devin review\n// finding', '/* CodeRabbit review: fix */', '/* Codex MEDIUM */', '// Gemini review: fix', '// Copilot review: fix', '// AI agent review: fix', '// Codex r1: fix']) {
+    assert.equal(historyReferences(comments(text + '\nconst x=1;')[0]).narration, true, text);
+  }
+});
+
+test('provider names, colors, paths, anchors, and real code references are not history', () => {
+  for (const text of [
+    '// Call Claude to generate a summary.',
+    '// React error #185 means Maximum update depth exceeded.',
+    '// XML character reference `#86`.',
+    '// Code point of a numeric character reference body (`#86` or `#x56`).',
+    '// Use background #123456 and bg #050710 with #fff.',
+    '// Draw a constellation on #050710.',
+    '// CSS selector #123 matches the element.',
+    '// See https://example.com/#123 or /docs/#456.',
+  ]) assert.deepEqual(historyReferences(comments(text + '\nconst x=1;')[0]), { narration: false, issues: [] }, text);
+});
+
+test('garble checks cover malformed additions without flagging unchanged legacy prose', () => {
+  for (const [text, expected] of [
+    ['//  Reason.', 'double space after comment marker'],
+    ['/**  Reason. */', 'double space after comment marker'],
+    ['// Reason ().', 'empty parentheses'],
+    ['//, broken', 'comment starts with punctuation'],
+    ['/**. */', 'comment starts with punctuation'],
+    ['// Reason (missing', 'unclosed parenthesis'],
+    ['// Invariant — see', 'dangling see reference'],
+    ['// For details see', 'dangling see reference'],
+    ['/** Reason\n * see\n */', 'dangling see reference'],
+  ]) {
+    const source = text + '\nconst x=1;';
+    assert.ok(garbles('const x=1;', source).includes(expected), text);
+    assert.deepEqual(garbles(source, source), [], text);
+  }
+});
+
+test('complete multi-line parentheses and executable examples remain valid', () => {
+  assert.deepEqual(garbles('', '// Keep the reason (including\n// this detail) with foo() and onConfirm={() => confirm()}.\nconst x=1;'), []);
+  assert.deepEqual(garbles('', '// Reject stale tokens rather than storing text the buyer did not see.\nconst x=1;'), []);
+});
+
+test('garble check catches lost path slashes and real colors but permits issue removal', () => {
+  assert.deepEqual(garbles('// Use /api/og/quote-card.\nconst x=1;', '// Use api/og/quote-card.\nconst x=1;'), ['path lost leading slash: /api/og/quote-card.']);
+  assert.deepEqual(garbles('// Draw on #050710.\nconst x=1;', '// Draw the stars.\nconst x=1;'), ['removed color #050710']);
+  for (const color of ['#050710', '#fff', '#abcd', '#0B1426', '#123456']) {
+    assert.deepEqual(garbles(`// Use bg ${color}.\nconst x=1;`, '// Use the background.\nconst x=1;'), [`removed color ${color}`]);
+  }
+  assert.deepEqual(garbles('// issue #123 and PR #456\nconst x=1;', '// Keep the invariant.\nconst x=1;'), []);
+});
+
+test('GitHub lookup accepts issues and PRs, rejects missing references, and fails closed on service errors', async () => {
+  const repository = 'The-AIE/Conference-OS';
+  for (const kind of ['issues', 'pull']) {
+    assert.equal(await githubIssueExists(42, { repository, fetchImpl: async () => new Response(JSON.stringify({ number: 42, html_url: `https://github.com/${repository}/${kind}/42` })) }), true);
+  }
+  assert.equal(await githubIssueExists(42, { repository, fetchImpl: async () => new Response('', { status: 404 }) }), false);
+  for (const status of [401, 403, 429, 500]) {
+    await assert.rejects(githubIssueExists(42, { repository, fetchImpl: async () => new Response('', { status }) }), new RegExp(`HTTP ${status}`));
+  }
+  await assert.rejects(githubIssueExists(42, { repository, fetchImpl: async () => new Response('{}') }), /unexpected response/);
+});
+
+
+test('qualified and explicit issue references cannot bypass lookup or masquerade as colors', () => {
+  for (const text of ['// The-AIE/Conference-OS#999999', '// issue 999999', '// PR 999999', '// Depends on #999999', '// https://github.com/The-AIE/Conference-OS/pull/999999']) {
+    assert.deepEqual(historyReferences(comments(text + '\nconst x=1;')[0]).issues, [999999]);
+  }
+  assert.deepEqual(historyReferences(comments('// Depends on #123\nconst x=1;')[0]).issues, [123]);
+  assert.equal(historyReferences(comments('// Claude review: preserve this\nconst x=1;')[0]).narration, true);
+});
+
+test('removing one repeated color occurrence still fails preservation', () => {
+  assert.ok(garbles('// bg #fff\nconst a=1;\n// bg #fff\nconst b=2;', '// bg #fff\nconst a=1;\n// Background.\nconst b=2;').includes('removed color #fff'));
+});
+
+
+test('single-segment routes retain their leading slash', () => {
+  assert.ok(garbles('// Allow /speaker and /sponsor.\nconst x=1;', '// Allow speaker and /sponsor.\nconst x=1;').some((message) => message.includes('path lost leading slash: /speaker')));
+  for (const route of ['/404', '/_next', '/.well-known', '/[eventSlug]']) {
+    assert.ok(garbles(`// Route ${route}.\nconst x=1;`, `// Route ${route.slice(1)}.\nconst x=1;`).some((message) => message.includes(`path lost leading slash: ${route}`)));
+  }
+  assert.deepEqual(garbles('// See `./confirmation-token.ts` and </button>.\nconst x=1;', '// See confirmation-token.ts and button.\nconst x=1;'), []);
+});
+
+test('whitespace-only comment damage is not hidden by history normalization', () => {
+  assert.deepEqual(garbles('// Reason.\nconst x=1;', '//  Reason.\nconst x=1;'), ['double space after comment marker']);
+});
+
+test('zero-valued issue references are checked rather than silently ignored', async () => {
+  assert.deepEqual(historyReferences(comments('// issue #0 and PR 0\nconst x=1;')[0]).issues, [0]);
+  const result = await checkHistory(comments('// See #0.\nconst x=1;'), async () => false);
+  assert.deepEqual(result.map((finding) => finding.message), ['issue/PR #0 does not exist in this repository']);
+});

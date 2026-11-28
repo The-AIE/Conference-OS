@@ -100,6 +100,42 @@ test("identical declarations pass, including trailing whitespace and CRLF", () =
   assert.deepEqual(result.names, ["alpha"]);
 });
 
+test("comment-only declaration edits pass while executable edits still fail", () => {
+  const base = `function compilePattern() {
+  // Historical explanation.
+  return 1;
+}
+`;
+  const commentOnly = `function compilePattern() {
+  // Explain the current invariant.
+  return 1;
+}
+`;
+  const same = evaluateSources(base, [
+    { name: "src/lib/mcp-tools/handlers/reads.ts", source: commentOnly },
+  ]);
+  assert.equal(same.status, "ok");
+
+  const changed = evaluateSources(base, [
+    {
+      name: "src/lib/mcp-tools/handlers/reads.ts",
+      source: commentOnly.replace("return 1", "return 2"),
+    },
+  ]);
+  assert.equal(changed.status, "mismatch");
+
+  for (const [before, after] of [
+    ["function value() { return\n1; }", "function value() { return 1; }"],
+    ["function value() { return /a\\/\\/b/; }", "function value() { return /a\\/\\/c/; }"],
+    ["function value() { return `a ${1} // first`; }", "function value() { return `a ${1} // second`; }"],
+  ]) {
+    const result = evaluateSources(before, [
+      { name: "src/lib/mcp-tools/handlers/reads.ts", source: after },
+    ]);
+    assert.equal(result.status, "mismatch");
+  }
+});
+
 test("a one-character body change names the declaration and still parses", () => {
   const base = "function compilePattern() {\n  return 1;\n}\n";
   const after = "function compilePattern() {\n  return 2;\n}\n";
@@ -112,29 +148,31 @@ test("a one-character body change names the declaration and still parses", () =>
   assert.ok(!result.problems.some((problem) => problem.includes("CANNOT EVALUATE")));
 });
 
-test("an internal space changes the declaration and trailing space does not", () => {
+test("formatting spaces preserve declarations but string contents still differ", () => {
   const base = "function alpha() {\n  return 1;\n}\n";
   const spaced = evaluateSources(base, [
     { name: "a.ts", source: "function alpha() {\n  return  1;\n}\n" },
   ]);
-  assert.equal(spaced.status, "mismatch");
+  assert.equal(spaced.status, "ok");
+  const literal = evaluateSources('function alpha() { return "a b"; }', [
+    { name: "a.ts", source: 'function alpha() { return "a  b"; }' },
+  ]);
+  assert.equal(literal.status, "mismatch");
   const trailing = evaluateSources(base, [
     { name: "a.ts", source: "function alpha() {  \n  return 1;\t\n}\n" },
   ]);
   assert.equal(trailing.status, "ok");
 });
 
-test("a JSDoc edit is a mismatch and a non-JSDoc line comment is not", () => {
+test("JSDoc and line-comment edits preserve executable declarations", () => {
   const base = "/** secret */\nfunction alpha() {\n  return 1;\n}\n";
   const editedDoc = "/** secrex */\nfunction alpha() {\n  return 1;\n}\n";
   const parsed = parseTopLevel("a.ts", editedDoc);
   assert.equal(parsed.ok, true, parsed.error);
   const docResult = evaluateSources(base, [{ name: "a.ts", source: editedDoc }]);
-  assert.equal(docResult.status, "mismatch");
-  assert.ok(docResult.problems.some((problem) => problem.includes("alpha")));
+  assert.equal(docResult.status, "ok");
 
-  // Limit: a // comment is not part of the declaration text this checker
-  // compares. Behavior is in the declaration, which is still compared.
+  // Both comment forms are excluded from the executable comparison.
   const commented = evaluateSources(base, [
     { name: "a.ts", source: "// banner\n/** secret */\nfunction alpha() {\n  return 1;\n}\n" },
   ]);
@@ -529,8 +567,8 @@ test("a one-character change to the real whoami declaration is a mismatch and st
     base,
     files.map((file) => (file.name === target.name ? { ...file, source: docSource } : file)),
   );
-  assert.equal(docResult.status, "mismatch");
-  assert.ok(docResult.problems.some((problem) => problem.startsWith("mismatch: whoami ")));
+  assert.notEqual(docSource, target.source);
+  assert.equal(docResult.status, "ok");
 
   const trailingSource = target.source.replace("Date.now()) / 1000))", "Date.now()) / 1000))  ");
   const trailing = evaluateSources(

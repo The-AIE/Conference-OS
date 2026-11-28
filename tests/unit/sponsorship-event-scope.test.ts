@@ -520,6 +520,6 @@ describe("sponsorship export census (#411)", () => {
     expect(exported).toHaveLength(40);
     expect(source).toContain("eventId: z.string().min(1)");
     expect(source).toContain("where: { claimTokenHash: tokenHash, eventId: event.id }");
-    expect(source).toContain("Not event-scoped (#411)");
+    expect(source).toContain("Not event-scoped:");
   });
 });

@@ -29,6 +29,7 @@ import path from "node:path";
 import { fileURLToPath } from "node:url";
 import ts from "typescript";
 import { isMainModule } from "./lib/is-main.mjs";
+import { stripComments } from "./source-comment-policy.mjs";
 
 const DECLARATION_KINDS = new Set([
   "function",
@@ -45,7 +46,7 @@ const DECLARATION_KINDS = new Set([
  * @param {string} text
  */
 export function normalizeDeclarationText(text) {
-  return text
+  return stripComments("middleware-declaration.ts", text)
     .replace(/\r\n/g, "\n")
     .replace(/\r/g, "\n")
     .split("\n")

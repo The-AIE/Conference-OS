@@ -9,6 +9,7 @@ on:
 
 permissions:
   contents: read
+  issues: read
 
 concurrency:
   group: agent-quality-sensors-${{ github.event.pull_request.number }}
@@ -80,6 +81,14 @@ jobs:
       - name: Install trusted analyzer dependencies
         working-directory: trusted-base
         run: npm ci --ignore-scripts
+
+      - name: Source comment history
+        working-directory: trusted-base
+        env:
+          BASE_SHA: ${{ github.event.pull_request.base.sha }}
+          HEAD_SHA: ${{ github.event.pull_request.head.sha }}
+          GITHUB_TOKEN: ${{ github.token }}
+        run: node scripts/check-source-comments.mjs --base "$BASE_SHA" --head "$HEAD_SHA" --mode history
 
       - name: Changed-code test ratchet (report)
         if: >-
