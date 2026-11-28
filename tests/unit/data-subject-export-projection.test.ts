@@ -128,6 +128,7 @@ describe("pure catalog export projection", () => {
     const purchaser = direction !== "billing";
     const billing = direction !== "purchaser";
     const output = project("TicketOrder", {
+      currency: "usd",
       purchaserEmail: purchaser ? "ada@example.com" : bob,
       purchaserFirstName: purchaser ? "Ada" : "Bob Brown", purchaserLastName: purchaser ? "Lovelace" : "Brown",
       billingEmail: billing ? "ADA@example.com" : bob,
@@ -159,6 +160,11 @@ describe("foreign contact tokens in owned text", () => {
     "415 628 3471 962", "#2025550198", "phone_2025550198", "2025550198x2", "0000442079460958",
   ])("redacts the whole foreign token %s", token => {
     expect(maskExportText(`before ${token} after`, subject)).toBe("before [redacted] after");
+  });
+  it("does not split a numeric mailbox into a phone token", () => {
+    const numeric = { ...subject, emails: ["2025550198@example.com"] };
+    expect(maskExportText("Contact 2025550198@example.com", numeric)).toBe("Contact 2025550198@example.com");
+    expect(maskExportText("2025550198 123@example.com", subject)).toBe("[redacted] [redacted]");
   });
   it("keeps exact subject tokens but never a subject suffix in a different phone", () => {
     expect(maskExportText("ADA@example.com and +1 (415) 628-3471", subject)).toBe("ada@example.com and 14156283471");
@@ -200,11 +206,26 @@ describe("shared JSON keys and leaves", () => {
       { key: "type", value: { entries: [{ key: "_redacted_1", value: "ada@example.com" }] } },
     ] });
   });
+  it("masks nullable JSON and rejects answer/list accessors before evaluating them", () => {
+    expect(project("AuditLog", { diff: null }).diff).toBe("[redacted]");
+    expect(() => project("RegistrationAnswer", { value: undefined })).toThrow("EXPORT_PROJECTION_INVALID");
+    let reads = 0;
+    const values = ["Ada"];
+    Object.defineProperty(values, "0", { enumerable: true, get() { reads += 1; return bob; } });
+    expect(() => project("VolunteerProfile", { interests: values })).toThrow("EXPORT_PROJECTION_INVALID");
+    expect(reads).toBe(0);
+  });
+  it("bounds aggregate JSON text as well as individual leaves", () => {
+    const leaf = "a".repeat(EXPORT_PROJECTION_LIMITS.text);
+    const count = EXPORT_PROJECTION_LIMITS.totalText / leaf.length;
+    expect(() => maskExportJson(Array(count).fill(leaf), subject)).not.toThrow();
+    expect(() => maskExportJson([...Array(count).fill(leaf), "a"], subject)).toThrow("EXPORT_PROJECTION_INVALID");
+  });
   it("rejects unsupported shapes, cycles, accessors and sparse/custom arrays", () => {
     const cyclic: unknown[] = []; cyclic.push(cyclic);
     const accessor = Object.defineProperty({}, "name", { enumerable: true, get() { throw new Error("accessor executed"); } });
     const custom = Object.assign(["ada@example.com"], { secret: bob });
-    for (const value of [cyclic, accessor, custom, new Array(2), new Date(), new Map(), new Set(), /x/, undefined, 1n, Symbol(), () => 1, { value: Infinity }]) {
+    for (const value of [cyclic, accessor, custom, new Array(2), new Date(), new Map(), new Set(), /x/, undefined, BigInt(1), Symbol(), () => 1, { value: Infinity }]) {
       expect(() => maskExportJson(value, subject)).toThrow("EXPORT_PROJECTION_INVALID");
     }
   });
