@@ -53,21 +53,21 @@ function redactTokens(value: string, bag: Bag): string {
 }
 
 /** JSON null is represented as null here; Prisma null sentinels belong at the write adapter. */
-function redactJson(value: unknown, bag: Bag): unknown {
+function redactJson(value: unknown, bag: Bag, redact = true): unknown {
   if (value === null || typeof value === "boolean") return value;
-  if (typeof value === "string") return redactTokens(value, bag);
+  if (typeof value === "string") return redact ? redactTokens(value, bag) : value;
   if (typeof value === "number") {
     if (!Number.isFinite(value)) fail();
-    return valueMentionsSubject(value, bag.emails, bag.phones) ? "[redacted]" : value;
+    return redact && valueMentionsSubject(value, bag.emails, bag.phones) ? "[redacted]" : value;
   }
-  if (Array.isArray(value)) return Array.from(value, (item) => redactJson(item, bag));
+  if (Array.isArray(value)) return Array.from(value, (item) => redactJson(item, bag, redact));
   if (!value || typeof value !== "object" || Object.getPrototypeOf(value) !== Object.prototype) fail();
   // Match the shared redactor's collision grouping: preserve each entry in insertion order.
   const groups = new Map<string, unknown[]>();
   for (const [key, item] of Object.entries(value)) {
-    const nextKey = redactTokens(key, bag);
+    const nextKey = redact ? redactTokens(key, bag) : key;
     const group = groups.get(nextKey) ?? [];
-    group.push(redactJson(item, bag));
+    group.push(redactJson(item, bag, redact));
     groups.set(nextKey, group);
   }
   return Object.fromEntries([...groups].map(([key, items]) => [key, items.length === 1 ? items[0] : items]));
@@ -78,7 +78,8 @@ function terminal(
 ): unknown {
   if (typeof op === "object" && op !== null) {
     if (op.op === "literal") {
-      const text = scalar(value);
+      // Fixed JSON terminals validate the complete input without token rewriting.
+      const text = op.input === "json" ? redactJson(value, bag, false) : scalar(value);
       if (typeof op.value !== "string") fail();
       return op.preserveEmpty && (text === null || text === "") ? text : op.value;
     }

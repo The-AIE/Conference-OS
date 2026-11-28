@@ -6,7 +6,7 @@
 import type { CoverageModel, RedactOp } from "./inventory";
 
 export type PrimaryOperation = RedactOp
-  | { readonly op: "literal"; readonly value: string; readonly preserveEmpty?: boolean }
+  | { readonly op: "literal"; readonly value: string; readonly preserveEmpty?: boolean; readonly input?: "json" }
   | { readonly op: "pairedAlias"; readonly fields: readonly string[] };
 
 export type PrimaryModel = Omit<CoverageModel, "redact"> & {
@@ -33,7 +33,7 @@ export const PRIMARY_MODELS: readonly PrimaryModel[] = [
     delegate: "registrationAnswer", model: "RegistrationAnswer", ownership: "owned", exportFields: [],
     id: [["registrationId", "registration"]], ownedVia: ["registrationId"],
     ownershipJustification: "The current parent registration must belong to the subject before planning an answer write.",
-    redact: { value: redacted },
+    redact: { value: { ...redacted, input: "json" } },
   },
   {
     delegate: "scholarshipApplication", model: "ScholarshipApplication", ownership: "owned", exportFields: [],
