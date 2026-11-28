@@ -48,9 +48,12 @@ function isPiiFieldName(name: string): boolean {
 
 function isClerkId(name: string, comment = ''): boolean {
   const tokens = piiNameTokens(name);
+  // Preserve the plural acronym before camel-case splitting would turn IDs into I/Ds.
+  const commentTokens = piiNameTokens(comment.replace(/\bIDs\b/g, 'ids'));
   return tokens.includes('clerk') ||
     (tokens.includes('user') && tokens.some(token => ['id', 'identifier'].includes(token))) ||
-    /(?:clerk.*ids?|userIds?)$/i.test(name) || piiNameTokens(comment).some((token, index, tokens) => token === 'clerk' && (tokens[index + 1] === 'id' || (tokens[index + 1] === 'user' && tokens[index + 2] === 'id')));
+    /(?:clerk.*ids?|userIds?)$/i.test(name) || commentTokens.some((token, index, tokens) => token === 'clerk' &&
+      ['id', 'ids', 'identifier', 'identifiers'].includes(tokens[index + (tokens[index + 1] === 'user' ? 2 : 1)] ?? ''));
 }
 
 const PERSON_REFERENCE_NAME = /(?:clerk.*ids?|userIds?|registrationIds?|By(?:Id)?)$/i;
@@ -637,7 +640,7 @@ function assertPrimaryWritePayloads(text: string, overrides: Readonly<Record<str
       if (ts.isIdentifier(node) && forbidden.has(node.text) && (!propertyName || node.text === 'constructor')) {
         throw new Error(`forbidden primary write capability: ${node.text}`);
       }
-      if (ts.isElementAccessExpression(node) && ts.isStringLiteral(node.argumentExpression) && node.argumentExpression.text === 'constructor') {
+      if (ts.isElementAccessExpression(node) && ts.isStringLiteralLike(node.argumentExpression) && node.argumentExpression.text === 'constructor') {
         throw new Error('forbidden primary write capability: constructor');
       }
       if (ts.isCallExpression(node) && node.expression.kind === ts.SyntaxKind.ImportKeyword) throw new Error('dynamic import cannot prove the write contract');
@@ -662,10 +665,15 @@ function assertPrimaryWritePayloads(text: string, overrides: Readonly<Record<str
     };
     inspect(module);
   }
+  // Give the external Prisma namespace a distinct symbol without loading the
+  // generated client's type graph; aliases and local re-exports resolve to it.
+  const prismaFile = path.join(directory, '__prisma_contract__.d.ts');
+  sources.set(prismaFile, ts.createSourceFile(prismaFile,
+    'export declare namespace Prisma { const skip: unique symbol; }', ts.ScriptTarget.Latest, true));
   const host = ts.createCompilerHost({});
   host.getSourceFile = filename => sources.get(filename);
   host.resolveModuleNames = (names, containing) => names.map(name => {
-    const filename = path.resolve(path.dirname(containing), `${name}.ts`);
+    const filename = name === '@prisma/client' ? prismaFile : path.resolve(path.dirname(containing), `${name}.ts`);
     return sources.has(filename) ? { resolvedFileName: filename } : undefined;
   });
   const program = ts.createProgram([...sources.keys()], { noLib: true, noResolve: false }, host);
@@ -847,7 +855,11 @@ function assertPrimaryWritePayloads(text: string, overrides: Readonly<Record<str
       const visited = new Set<ts.Node>();
       const isPrismaImport = (node: ts.Node): boolean => {
         if (!ts.isIdentifier(node)) return false;
-        return checker.getSymbolAtLocation(node)?.declarations?.some(declaration =>
+        const symbol = checker.getSymbolAtLocation(node);
+        const resolved = symbol && symbol.flags & ts.SymbolFlags.Alias ? checker.getAliasedSymbol(symbol) : symbol;
+        if (resolved?.declarations?.some(declaration => declaration.getSourceFile().fileName === prismaFile &&
+            ts.isModuleDeclaration(declaration) && declaration.name.text === 'Prisma')) return true;
+        return symbol?.declarations?.some(declaration =>
           ts.isImportSpecifier(declaration) && (declaration.propertyName ?? declaration.name).text === 'Prisma' &&
           ts.isStringLiteral(declaration.parent.parent.parent.moduleSpecifier) &&
           declaration.parent.parent.parent.moduleSpecifier.text === '@prisma/client') ?? false;
@@ -1426,6 +1438,7 @@ const unboundClientRoutes = [
   ["g['pri'+'sma']['registration'+'Answer'].updateMany({ data: {} });", 'unrecognized client receiver cannot prove the write contract'],
   ["prisma['$execute'+'RawUnsafe']('DELETE FROM RegistrationAnswer');", 'unrecognized client receiver cannot prove the write contract'],
   ["(() => 0).constructor('return globalThis.prisma')();", 'forbidden primary write capability: constructor'],
+  ["o[`constructor`]('return globalThis.prisma')();", 'forbidden primary write capability: constructor'],
   ["process.getBuiltinModule('module').createRequire('/tmp/probe.js')('database');", 'forbidden primary write capability: process'],
   ...['module', 'self', 'window'].map(root => [`${root}.prisma[k].updateMany({ data: {} });`, `forbidden primary write capability: ${root}`]),
   ['const ra = unbound.prisma.registrationAnswer; ra.updateMany({ data: {} });', 'unrecognized client receiver cannot prove the write contract'],
@@ -1537,6 +1550,16 @@ it('rejects spread of undefined in an inline erasure payload', () => {
   expect(() => assertPrimaryWritePayloads(text.replace("data: { value: '[redacted]' }", 'data: { ...undefined }')))
     .toThrow(new Error('RegistrationAnswer has an unsupported payload property'));
 });
+it.each(['@prisma/client', './subject'].flatMap(module => ['Prisma', 'P'].map(name => [module, name])))(
+  'rejects Prisma.skip imported through %s as %s', (module, name) => {
+    const text = readFileSync(path.resolve('src/lib/data-subject-rights/erase.ts'), 'utf8');
+    const subject = readFileSync(path.resolve('src/lib/data-subject-rights/subject.ts'), 'utf8');
+    const changed = text.replace("import { Prisma } from '@prisma/client';", `import { Prisma${name === 'P' ? ' as P' : ''} } from '${module}';`)
+      .replace("data: { value: '[redacted]' }", `data: { value: ${name}.skip }`);
+    expect(() => assertPrimaryWritePayloads(changed, { subject: `${subject}\nexport { Prisma };\n` }))
+      .toThrow(new Error('RegistrationAnswer has an explicit omission payload value'));
+  },
+);
 it('accepts an explicit inline redaction value', () => {
   expect(() => assertPrimaryWritePayloads(readFileSync(path.resolve('src/lib/data-subject-rights/erase.ts'), 'utf8'))).not.toThrow();
 });
@@ -1565,6 +1588,18 @@ it.each(['Clerk userId', 'clerk_user_id'])(
     const schema = readSchemaModels(`model Probe {\n operator String // ${comment}\n}`);
     expect(schema.get('Probe')?.[0]?.clerkId).toBe(true);
     expect(readSchemaModels(`model Probe {\n operator String @default("${comment}")\n}`).get('Probe')?.[0]?.clerkId).toBe(false);
+  },
+);
+it.each(['Clerk id', 'Clerk IDs', 'Clerk identifier', 'Clerk identifiers',
+  'Clerk user id', 'Clerk user IDs', 'clerk user ids of reviewers', 'Clerk user identifier', 'Clerk user identifiers'])(
+  'detects singular and plural Clerk comment identifiers: %s', comment => {
+    for (const type of ['String', 'String[]']) {
+      for (const marker of ['//', '///']) {
+        const text = `model Probe {\n operator ${type} ${marker} ${comment}\n}`;
+        expect.soft(readSchemaModels(text).get('Probe')?.[0]?.clerkId, `${type} ${marker} ${comment}`).toBe(true);
+        expect.soft(() => classify(text)).toThrow(/stores personal data/);
+      }
+    }
   },
 );
 it.each(['email', 'phone', 'emailList', 'actor', 'kind'])(

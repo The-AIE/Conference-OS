@@ -114,7 +114,9 @@ function phoneRuns(value: string): PhoneGroup[][] {
     if (value[at] === '(') opens.push(at);
     else if (value[at] === ')' && opens.length) closes.set(opens.pop()!, at);
   }
-  for (const match of value.matchAll(/(?:(?:\+|%2[bB])[\t\p{Zs}]*)?[0-9]+/gu)) {
+  // A plus glued to prose is ordinary text; leave the following digit group
+  // available to the same boundary rules as any other unprefixed number.
+  for (const match of value.matchAll(/(?:(?<![A-Za-z0-9+])(?:\+|%2[bB])[\t\p{Zs}]*)?[0-9]+/gu)) {
     const start = match.index;
     const end = start + match[0].length;
     const previous = run.at(-1);
@@ -256,7 +258,11 @@ function applyReplacements(value: string, ranges: readonly Replacement[]): strin
   let out = '';
   let cursor = 0;
   for (const range of ordered) {
-    if (range.start < cursor) continue;
+    if (range.start < cursor) {
+      // Keep the first replacement, but consume every overlapping token's tail.
+      cursor = Math.max(cursor, range.end);
+      continue;
+    }
     out += value.slice(cursor, range.start) + range.text;
     cursor = range.end;
   }

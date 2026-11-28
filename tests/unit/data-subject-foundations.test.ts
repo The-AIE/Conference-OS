@@ -552,6 +552,27 @@ it.each(['+ 44 555 123 4567', '+\t44 555 123 4567', '%2B 44 555 123 4567', '+\u2
   },
 );
 it.each([
+  ['Ages 18+ 555-123-4567', 'Ages 18+ [redacted]'],
+  ['C++ 5551234567', 'C++ [redacted]'],
+  ['Google+ 555 123 4567', 'Google+ [redacted]'],
+  ['Rating 4+ 5551234567', 'Rating 4+ [redacted]'],
+  ['9+ 44 555 123 4567', '9+ 44 [redacted]'],
+  ['++ 44 555 123 4567', '++ 44 [redacted]'],
+].flatMap(([text, expected]) => [[text!, expected!], [text!.replace(/\+ /, '%2B '), expected!.replace(/\+ /, '%2B ')]]))(
+  'treats a glued plus as prose before an ordinary phone group: %s', (text, expected) => {
+    const subject = { ...bag, phones: new Set(['5551234567']) };
+    expect.soft(valueMentionsSubject(text, [], subject.phones)).toBe(true);
+    expect.soft(valueMentionsSubject({ [text]: null }, [], subject.phones)).toBe(true);
+    expect.soft(redactString(text, subject)).toBe(expected);
+  },
+);
+it('merges a phone span overlapping a subject email without leaving its domain', () => {
+  const subject = { ...bag, emails: ['1234@example.com'], phones: new Set(['4155551234']) };
+  const text = '415 555 1234@example.com';
+  expect(valueMentionsSubject(text, subject.emails, subject.phones)).toBe(true);
+  expect(redactString(text, subject)).toBe('[redacted]');
+});
+it.each([
   ['555-123-4567x2', '[redacted]x2'], ['5551234567ext23', '[redacted]ext23'],
   ['5551234567ext.23', '[redacted]ext.23'], ['#5551234567', '#[redacted]'],
   ['phone_5551234567', 'phone_[redacted]'], ['5551234567_cell', '[redacted]_cell'],
