@@ -170,8 +170,10 @@ async function resolvePersonDisplay(
   const linkedId = ownSessionId
     ? (own?.clerkUserId ?? null)
     : soleLinkedAccount(appearances.map((person) => person.clerkUserId));
-  // For a session lookup, always use the requested session as the snapshot source. A missing link
-  // there must not fall through to an earlier appearance.
+  // For a session lookup, use the requested session as the snapshot source when it remains among the
+  // visible peers; otherwise fall back to the earliest visible appearance. Only the requested
+  // session’s own link may enable a profile override, so a missing or excluded appearance never
+  // borrows another appearance’s account.
   const primary = own ?? appearances[0];
   const snapshot = speakerSnapshot({
     photo: primary?.photo ?? null,

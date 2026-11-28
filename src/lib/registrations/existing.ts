@@ -3,7 +3,12 @@
  * SPDX-License-Identifier: AGPL-3.0-or-later
  */
 
-/** Use the same active-registration duplicate guard on every path that creates a registration. */
+/**
+ * No database unique constraint enforces event/email uniqueness, so a standalone duplicate check
+ * cannot prevent concurrent registrations. Every creation path must run this guard and create
+ * through the same transaction client under SERIALIZABLE isolation so duplicate creations cannot
+ * both commit.
+ */
 
 import { RegistrationStatus, type Prisma } from '@prisma/client';
 import { prisma } from '@/lib/db';

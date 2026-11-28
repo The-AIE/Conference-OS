@@ -105,7 +105,8 @@ export function toPublicSponsorBoothView(
     url: o.url,
     ctaLabel: o.ctaLabel,
   }));
-  // Use the EventSponsor media-partner call to action only when the virtual booth has no offers.
+  // Use the EventSponsor media-partner call to action when the published virtual booth contributes no
+  // offers.
   if (
     boothOffers.length === 0 &&
     es.ctaUrl &&

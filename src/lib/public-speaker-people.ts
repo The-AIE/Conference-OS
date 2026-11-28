@@ -6,10 +6,9 @@
 import { strictSpeakerNameKey } from "@/lib/speaker-display";
 
 /**
- * Resolve public speaker people from named SessionSpeaker rows, deduplicated by
- * strictSpeakerNameKey and display order; use the flat session speaker only when no named rows
- * exist, and never let one panelist inherit another panelist's snapshot fields. Linked-account
- * precedence is applied by the caller.
+ * Use named speaker rows in display order, deduplicated by strict name key, and fall back to the
+ * flat speaker when no named rows exist. A row may inherit flat snapshot fields when its key owns
+ * those fields or no named row owns them.
  */
 
 export type PublicSessionSpeakerRow = {

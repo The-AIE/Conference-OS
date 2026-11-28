@@ -34,7 +34,7 @@ export type ProjectTemplateItem = {
 
 export type ProjectTemplateItemsJson = ProjectTemplateItem[];
 
-/** Allow up to 200 template items so large organizer playbooks validate. */
+/** Allow up to 500 template items so large organizer playbooks validate. */
 export const MAX_PROJECT_TEMPLATE_ITEMS = 500;
 const MAX_ITEMS = MAX_PROJECT_TEMPLATE_ITEMS;
 const MAX_TITLE = 200;
