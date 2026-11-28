@@ -101,7 +101,6 @@ export function isValidSubjectEmail(email: string): boolean {
   const normalized = normalizeSubjectEmail(email);
   // Practical DSAR gate — not a full RFC parser.
   return Buffer.byteLength(normalized, 'utf8') <= 254 &&
-    Buffer.byteLength(normalized.split('@')[0] ?? '', 'utf8') <= 64 &&
     /^[^\s@]+@[^\s@]+\.[^\s@]+$/.test(normalized);
 }
 

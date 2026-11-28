@@ -242,12 +242,12 @@ test("existing declarations match the base plus terminal claim releases and boun
   // other declaration and statement remains subject to body equivalence.
   const terminalWrite = /(data: \{\n)(\s+)(status: '(?:COMPLETED|FAILED)',)/g;
   assert.equal([...before.text.matchAll(terminalWrite)].length, 4);
-  // #426 fix round 6 explicitly bounds both existing DSAR intake validators.
+  // #426 fix round 11 retains only the total-byte cap for stored DSAR addresses.
   // Keep exact body comparison: only this specific validator delta is allowed.
   const emailReturn = String.raw`  return /^[^\s@]+@[^\s@]+\.[^\s@]+$/.test(normalized);`;
   assert.equal(before.text.split(emailReturn).length - 1, 1);
   const expected = before.text.replace(terminalWrite, '$1$2activeErasureKey: null,\n$2$3')
-    .replace(emailReturn, "  return Buffer.byteLength(normalized, 'utf8') <= 254 &&\n    Buffer.byteLength(normalized.split('@')[0] ?? '', 'utf8') <= 64 &&\n" + emailReturn.replace('  return ', '    '));
+    .replace(emailReturn, "  return Buffer.byteLength(normalized, 'utf8') <= 254 &&\n" + emailReturn.replace('  return ', '    '));
   const existing = new Set(["erase.ts", "export.ts", "index.ts", "subject.ts", "volunteers.ts"]);
   const after = readAfterDirectory(path.join(repo, "src/lib/data-subject-rights"))
     .filter((file) => existing.has(file.name))

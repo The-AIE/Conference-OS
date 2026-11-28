@@ -737,6 +737,11 @@ it.each(['AuditLog', 'DomainEvent'] as const)('uses a matching GIN expression to
     const action = table === 'AuditLog' ? 'action' : 'name';
     expect(predicate).toBe(`"${action}" IN ('data_subject.erasure', 'data_subject.export', 'data_subject.watchdog_failed', 'data_subject.erasure_verified')`);
     expect(sql).toContain(`ON "${table}" USING GIN (${expression}) WHERE ${predicate};`);
+    const fields = table === 'AuditLog'
+      ? `coalesce("diff"::text, '') || ' ' || "entityId" || ' ' || "entityType" || ' ' || coalesce("ip", '')`
+      : `"payload"::text || ' ' || coalesce("eventId", '')`;
+    expect(expression).toBe(`regexp_split_to_array(regexp_replace(lower((${fields}) COLLATE "C"), '[a-z0-9]{255,}', ' ', 'g'), '[^a-z0-9]+')`);
+    expect(query.sql).toContain(`lower(?::text COLLATE "C")`);
     expect(query.values[0]).toBe('ada@example.com');
     expect(query.values[1]).toEqual(expect.arrayContaining(['', 'n', 't', 'u0001']));
     return [{ id: 'candidate' }];

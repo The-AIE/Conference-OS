@@ -104,11 +104,27 @@ async function main() {
   assert.equal(harvest.idsByDelegate.auditLog.length, cases.length, JSON.stringify(harvest));
   assert.equal(harvest.idsByDelegate.domainEvent.length, cases.length, JSON.stringify(harvest));
   assert.deepEqual(await db.auditLog.findMany({ orderBy: { id: 'asc' } }), before);
+  // Stored long local parts remain eligible for either request and writable in
+  // both receipt indexes. Include uppercase I to exercise ASCII case folding.
+  const longEmail = `${'a'.repeat(65)}@example.com`;
+  for (const [index, receiptEmail] of [longEmail, 'INDIGO@EXAMPLE.INVALID'].entries()) {
+    for (const action of ['data_subject.erasure', 'data_subject.export']) {
+      const id = `fix4-address-${index}-${action}`;
+      await db.auditLog.create({ data: { id, actorType: 'SYSTEM', actorId: 'staff', action, entityType: 'DataSubjectRequest', entityId: 'synthetic', diff: { email: receiptEmail } } });
+      await db.domainEvent.create({ data: { id, actorType: 'SYSTEM', actorId: 'staff', name: action, payload: { email: receiptEmail } } });
+      assert.deepEqual((await db.auditLog.findUniqueOrThrow({ where: { id } })).diff, { email: receiptEmail });
+      assert.deepEqual((await db.domainEvent.findUniqueOrThrow({ where: { id } })).payload, { email: receiptEmail });
+    }
+    const found = await harvestSubjectCoverage(db, subjectCoverageContext({ subjectEmail: receiptEmail.toLowerCase() }), { models });
+    const expected = ['data_subject.erasure', 'data_subject.export'].map(action => `fix4-address-${index}-${action}`).sort();
+    assert.deepEqual(found.idsByDelegate.auditLog.sort(), expected);
+    assert.deepEqual(found.idsByDelegate.domainEvent.sort(), expected);
+  }
   const unicodeEmail = '值@例.中国';
   await db.domainEvent.create({ data: { id: 'fix4-unicode', actorType: 'SYSTEM', actorId: 'staff', name: 'data_subject.export', payload: { note: `请联系${unicodeEmail}。` } } });
   const unicodeHarvest = await harvestSubjectCoverage(db, subjectCoverageContext({ subjectEmail: unicodeEmail }), { models });
   assert.deepEqual(unicodeHarvest.idsByDelegate.domainEvent, ['fix4-unicode']);
-  console.log(`PASS head=${execFileSync('git', ['rev-parse', 'HEAD'], { encoding: 'utf8' }).trim()}: repeated-00 phone discovery; 11 index plans (receipt generic plans use partial GIN); receipt and ordinary 10KB token writes; all selector indexes survive replay; nested/key/control-character and Unicode receipts; neighbor and token-collision exclusion; stored rows unchanged.`);
+  console.log(`PASS head=${execFileSync('git', ['rev-parse', 'HEAD'], { encoding: 'utf8' }).trim()}: repeated-00 phone discovery; 11 index plans (receipt generic plans use partial GIN); receipt and ordinary 10KB token writes; 65-byte local-part erasure/export receipt writes and ASCII-I lookup; all selector indexes survive replay; nested/key/control-character and Unicode receipts; neighbor and token-collision exclusion; stored rows unchanged.`);
 }
 runProof(main, [
   () => db.commPreference.deleteMany({ where: { id: { startsWith: 'fix4-phone-' } } }),

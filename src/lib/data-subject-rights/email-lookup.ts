@@ -155,7 +155,7 @@ export async function findReceiptIds(
   const receiptPredicate = RECEIPT_PREDICATES[action]!;
   // ASCII tokens are locale-independent and at most 254 bytes, below GIN's
   // entry limit even for arbitrary historical receipt payloads.
-  const expression = Prisma.raw(`regexp_split_to_array(regexp_replace(lower(${fields}) COLLATE "C", '[a-z0-9]{255,}', ' ', 'g'), '[^a-z0-9]+')`);
+  const expression = Prisma.raw(`regexp_split_to_array(regexp_replace(lower((${fields}) COLLATE "C"), '[a-z0-9]{255,}', ' ', 'g'), '[^a-z0-9]+')`);
   // Unicode-only mailboxes have no ASCII token. Scan only process receipts and
   // let the same exact ownership check decide; never silently return no rows.
   if (!/[a-z0-9]/i.test(email)) {
@@ -165,7 +165,7 @@ export async function findReceiptIds(
   // token ("\\nada" -> "nada"). Accept those prefixes as candidates too; the
   // remaining tokens and the final whole-email check still enforce ownership.
   return readIds(db, Prisma.sql`
-    WITH needle AS (SELECT array_remove(regexp_split_to_array(lower(${email}), '[^a-z0-9]+'), '') AS tokens)
+    WITH needle AS (SELECT array_remove(regexp_split_to_array(lower(${email}::text COLLATE "C"), '[^a-z0-9]+'), '') AS tokens)
     SELECT "id" FROM ${Prisma.raw(`"${table}"`)}, needle
     WHERE ${receiptPredicate}
       AND ${expression} @> tokens[2:]

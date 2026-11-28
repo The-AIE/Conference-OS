@@ -184,10 +184,12 @@ supported privacy requests.
 5. Record completion evidence without putting exported personal data into an
    issue, chat, screenshot, or public log.
 
-Subject email intake accepts at most 254 UTF-8 bytes in total and 64 bytes
-before `@`. Receipt discovery recognizes email addresses next to Unicode prose.
-For a mailbox containing no ASCII letters or digits, discovery checks only
+Subject email intake accepts at most 254 UTF-8 bytes in total, including stored
+addresses with more than 64 bytes before `@`. Receipt discovery recognizes email
+addresses next to Unicode prose.
+For a mailbox containing no ASCII letters or digits, receipt lookup scans only
 privacy process receipts; this can take longer than the indexed token lookup.
+This fallback applies only to receipt lookup. Ordinary email selectors still run.
 
 When supplying a phone for subject discovery, use a verified number with at
 least seven digits after normalization. Punctuation does not count toward the
@@ -240,6 +242,33 @@ execution is delivered in layers 3 and 4.
 Identity verification, legal deadlines, exceptions, and destructive production
 operations remain owner/operator responsibilities. A UI action is not legal
 advice.
+
+### Recover an invalid DSAR index
+
+The migration runner checks DSAR index presence and `pg_index.indisvalid` through
+`scripts/dsar-index-validity.mjs`. A failed or interrupted concurrent build can
+leave an invalid index behind. `CREATE INDEX CONCURRENTLY IF NOT EXISTS` does
+not repair it: PostgreSQL skips the existing name, even when the index is invalid.
+
+For each index reported as invalid, confirm its schema and name, then use a
+direct database connection to drop that invalid index and re-run its committed
+`CREATE INDEX CONCURRENTLY` statement. Run each statement separately, outside a
+transaction. For example, for `20261127132345_dsar_coverage_indexes_1`:
+
+```sql
+DROP INDEX CONCURRENTLY IF EXISTS "public"."AttendeeConsent_clerkUserId_idx";
+CREATE INDEX CONCURRENTLY IF NOT EXISTS "AttendeeConsent_clerkUserId_idx"
+  ON "public"."AttendeeConsent"("clerkUserId");
+```
+
+Use the corresponding migration's exact index name and definition for sibling
+coverage, email, phone, and receipt indexes. If Prisma recorded that migration
+as failed, after repairing the cause mark that failed migration rolled back
+with `npx prisma migrate resolve --rolled-back <migration-directory>` and re-run
+`npx prisma migrate deploy`. Do not mark a successful migration rolled back.
+Retry the normal migration runner so its DSAR validity check passes; an empty
+Prisma schema diff alone does not prove expression indexes are valid.
+
 
 ## Configure site identity and organization settings
 

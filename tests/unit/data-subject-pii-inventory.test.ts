@@ -40,7 +40,11 @@ export function readSchemaModels(schemaText: string): Map<string, SchemaField[]>
   const registrationScalars = new Map<string, Set<string>>();
   const lines = schemaText.split('\n');
   for (const line of lines) {
-    const structural = line.replace(/"(?:\\.|[^"\\])*"/g, '""').replace(/\/\/.*$/, '');
+    // Match strings before looking for a comment; preserve a real comment's
+    // full text, including any quoted Clerk-id marker inside it.
+    const unquoted = line.replace(/"(?:\\.|[^"\\])*"|(\/\/.*$)/g,
+      (_match, comment: string | undefined) => comment ?? '""');
+    const structural = unquoted.replace(/\/\/.*$/, '');
     const trimmed = line.trim();
     if (current === null) {
       if (trimmed.startsWith('//') || trimmed.startsWith('///')) continue;
@@ -70,7 +74,7 @@ export function readSchemaModels(schemaText: string): Map<string, SchemaField[]>
       const optional = type.endsWith('?');
       const named = PII_NAME.test(field[1]) && /^String(?:\?|\[\])?$/.test(type);
       const marked = docs.some((doc) => /(^|\s)@pii\b/.test(doc));
-      const comment = [...docs, line.match(/\/\/.*$/)?.[0] ?? ''].join(' ');
+      const comment = [...docs, unquoted.match(/\/\/.*$/)?.[0] ?? ''].join(' ');
       const personReference = /^String(?:\?|\[\])?$/.test(type) &&
         (PERSON_REFERENCE_NAME.test(field[1]) || /clerk[ -]+(?:user[ -]+)?id/i.test(comment));
       if (/^Registration\??$/.test(type)) {
@@ -473,8 +477,8 @@ function missingOwnedSelectors(models: readonly (typeof COVERAGE_MODELS)[number]
     for (const [field, op] of Object.entries(spec.redact)) {
       const key = `${spec.model}.${field}`;
       const phone = /phones?(?:numbers?)?$/i.test(field);
-      const clerk = /clerk.*id$/i.test(field) || (spec.model === 'EventMember' && field === 'userId');
-      const email = /email(?:norm|normalized|list)?$/i.test(field) || ['alias', 'aliasAny', 'aliasRow', 'emails'].includes(op);
+      const clerk = /(?:clerk.*ids?|userIds?)$/i.test(field);
+      const email = /email(?:s|norm|normalized|list)?$/i.test(field) || ['alias', 'aliasAny', 'aliasRow', 'emails'].includes(op);
       const selects = phone
         ? spec.phone?.includes(field)
         : clerk ? spec.id?.some(([column, anchor]) => column === field && anchor === 'clerk')
@@ -604,7 +608,7 @@ it('rejects misspelled selectors and delegates against the live schema', () => {
 it.each(['fromRegistrationId', 'toRegistrationId', 'blockerRegistrationId', 'blockedRegistrationId', 'completedBy', 'updatedBy', 'createdById', 'approvedById'])('detects person reference %s', (field) => {
   expect(() => classify(`model Unclassified {\n id String @id\n ${field} String\n}`)).toThrow(/stores personal data/);
 });
-it.each(['// Clerk user id', '/// Clerk user id'])('detects a Clerk id documented with %s', (comment) => {
+it.each(['// Clerk user id', '/// Clerk user id', '// "Clerk user id"'])('detects a Clerk id documented with %s', (comment) => {
   const field = comment.startsWith('///') ? `${comment}\n operator String` : `operator String ${comment}`;
   expect(() => classify(`model Unclassified {\n id String @id\n ${field}\n}`)).toThrow(/stores personal data/);
 });
@@ -638,3 +642,27 @@ it('detects a cleared PhoneNumber without its same-column selector', () => {
   expect(missingOwnedSelectors([spec])).toEqual(['BroadcastRecipient.alternatePhoneNumber']);
   expect(missingOwnedSelectors([{ ...spec, phone: ['alternatePhoneNumber'] }])).toEqual([]);
 });
+
+it.each([
+  '"https://example.invalid/Clerk user id"',
+  String.raw`"quoted \" // Clerk user id"`,
+])('ignores Clerk-id text inside a quoted default: %s', (value) => {
+  expect(() => classify(`model Unclassified {\n id String @id\n label String @default(${value})\n}`)).not.toThrow();
+  expect(() => classify(`model Unclassified {\n id String @id\n operator String @default(${value}) // Clerk user id\n}`)).toThrow(/stores personal data/);
+});
+
+it.each(['attendeeEmails', 'attendeePhones', 'attendeePhoneNumbers', 'memberClerkIds', 'userIds'])(
+  'requires a selector for a cleared plural identifier: %s', (field) => {
+    const spec = { ...COVERAGE_MODELS.find(s => s.model === 'BroadcastRecipient')!, redact: { [field]: 'empty' as const } };
+    const parsed = readSchemaModels(`model BroadcastRecipient {\n id String @id\n ${field} String[]\n}`);
+    expect(parsed.get('BroadcastRecipient')?.find(item => item.name === field)?.pii).toBe(true);
+    expect(missingOwnedSelectors([spec])).toEqual([`BroadcastRecipient.${field}`]);
+    if (/Emails$/.test(field)) {
+      expect(missingOwnedSelectors([{ ...spec, emailList: [field] }])).toEqual([]);
+    } else if (/Phones$|PhoneNumbers$/.test(field)) {
+      expect(missingOwnedSelectors([{ ...spec, phone: [field] }])).toEqual([]);
+    } else {
+      expect(missingOwnedSelectors([{ ...spec, id: [[field, 'clerk']] }])).toEqual([]);
+    }
+  },
+);

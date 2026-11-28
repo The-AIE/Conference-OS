@@ -395,15 +395,16 @@ it.each(['(555)123-4567', '(555) 123-4567'])(
     expect(redactString(text, subject)).toBe('[redacted]');
   },
 );
-it('enforces RFC byte limits in both DSAR intake validators', async () => {
+it('accepts stored long local parts while enforcing the total UTF-8 byte cap', async () => {
   const validators = [
     (await import('@/lib/data-subject-rights/alias')).isValidSubjectEmail,
     (await import('@/lib/data-subject-rights/subject')).isValidSubjectEmail,
   ];
   for (const valid of validators) {
     expect(valid(`${'a'.repeat(64)}@example.com`)).toBe(true);
-    expect(valid(`${'a'.repeat(65)}@example.com`)).toBe(false);
-    expect(valid(`${'值'.repeat(22)}@example.com`)).toBe(false);
+    expect(valid(`${'a'.repeat(65)}@example.com`)).toBe(true);
+    expect(valid(`${'值'.repeat(22)}@example.com`)).toBe(true);
+    expect(valid(`${'值'.repeat(81)}@example.com`)).toBe(false);
     expect(valid(`a@${'b'.repeat(248)}.com`)).toBe(true);
     expect(valid(`a@${'b'.repeat(249)}.com`)).toBe(false);
     expect(valid('值@例.中国')).toBe(true);
