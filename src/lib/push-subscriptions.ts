@@ -182,9 +182,12 @@ export async function upsertPushSubscription(
   });
   if (existing) {
     const racedUpdate = await updateOwned();
-    return racedUpdate.count > 0
-      ? { ok: true }
-      : { ok: false, reason: 'not_owner' };
+    if (racedUpdate.count > 0) return { ok: true };
+    const remaining = await db.pushSubscription.findUnique({
+      where: { endpoint },
+      select: { email: true, clerkUserId: true },
+    });
+    if (remaining) return { ok: false, reason: 'not_owner' };
   }
 
   try {
