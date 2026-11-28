@@ -150,6 +150,7 @@ describe("sponsor dashboard demo comp-pass privacy (#476)", () => {
             inventory: 3,
             displayOrder: 0,
             isActive: true,
+            _count: { purchases: 2 },
             purchases: [
               {
                 id: "purchase-own-sponsor",
@@ -236,10 +237,10 @@ describe("sponsor dashboard demo comp-pass privacy (#476)", () => {
         id: "comp-real",
         status: "CLAIMED",
         claimedByEmail: null,
-        claimedByRegistrationId: null,
         claimedAttendeeName: null,
       }),
     ]);
+    expect(passes.rows[0]).not.toHaveProperty("claimedByRegistrationId");
     expect(mocks.compTicketFindMany).toHaveBeenCalledWith(
       expect.objectContaining({
         select: {
@@ -278,6 +279,30 @@ describe("sponsor dashboard demo comp-pass privacy (#476)", () => {
     expect(props.addOns).toEqual([
       expect.objectContaining({ id: "addon-real", purchaseCount: 2 }),
     ]);
+    const query = mocks.eventSponsorFindUnique.mock.calls[0]?.[0];
+    expect(query).toEqual(
+      expect.objectContaining({
+        select: expect.objectContaining({
+          sponsor: { select: { companyName: true, logoUrl: true } },
+          event: expect.objectContaining({
+            select: expect.objectContaining({
+              sponsorAddOns: expect.objectContaining({
+                select: expect.objectContaining({
+                  _count: { select: { purchases: true } },
+                }),
+              }),
+            }),
+          }),
+        }),
+      }),
+    );
+    expect(query.select).not.toHaveProperty("contractUrl");
+    expect(query.select).not.toHaveProperty("stripePaymentId");
+    expect(query.select).not.toHaveProperty("notes");
+    expect(query.select).not.toHaveProperty("pipelineAmountCents");
+    expect(
+      query.select.event.select.sponsorAddOns.select,
+    ).not.toHaveProperty("purchases");
   });
 
   it("keeps claimed-attendee identity visible to the owning sponsor", async () => {
@@ -289,10 +314,10 @@ describe("sponsor dashboard demo comp-pass privacy (#476)", () => {
     expect(passes.rows[0]).toEqual(
       expect.objectContaining({
         claimedByEmail: ATTENDEE_EMAIL,
-        claimedByRegistrationId: "registration-real",
         claimedAttendeeName: ATTENDEE_NAME,
       }),
     );
+    expect(passes.rows[0]).not.toHaveProperty("claimedByRegistrationId");
     expect(mocks.compTicketFindMany).toHaveBeenCalledWith(
       expect.objectContaining({
         select: expect.objectContaining({

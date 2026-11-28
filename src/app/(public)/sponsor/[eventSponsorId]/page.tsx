@@ -59,31 +59,84 @@ export default async function SponsorshipDetailPage({
 
   const es = await prisma.eventSponsor.findUnique({
     where: { id: eventSponsorId },
-    include: {
+    select: {
+      id: true,
+      eventId: true,
+      sponsorId: true,
+      customBenefits: true,
+      logoUrl: true,
+      paid: true,
       event: {
         select: {
           id: true,
           name: true,
           slug: true,
-          startDate: true,
-          endDate: true,
-          demoMode: true,
           sponsorAddOns: {
             where: { isActive: true },
             orderBy: { displayOrder: "asc" },
-            include: { purchases: true },
+            select: {
+              id: true,
+              name: true,
+              description: true,
+              price: true,
+              inventory: true,
+              _count: { select: { purchases: true } },
+            },
           },
         },
       },
-      sponsor: true,
-      tier: { include: { benefitItems: { orderBy: { displayOrder: "asc" } } } },
-      benefitStatuses: true,
-      addOns: { include: { addOn: true } },
-      booths: true,
+      sponsor: { select: { companyName: true, logoUrl: true } },
+      tier: {
+        select: {
+          name: true,
+          ticketsIncluded: true,
+          boothIncluded: true,
+          boothSizeOptions: true,
+          benefitItems: {
+            orderBy: { displayOrder: "asc" },
+            select: { id: true },
+          },
+        },
+      },
+      addOns: {
+        select: {
+          id: true,
+          addOnId: true,
+          paid: true,
+          addOn: {
+            select: { name: true, description: true, price: true },
+          },
+        },
+      },
+      booths: {
+        select: {
+          id: true,
+          boothNumber: true,
+          sizeLabel: true,
+          status: true,
+          heldUntil: true,
+        },
+      },
       virtualBooth: {
-        include: {
-          offers: { orderBy: { displayOrder: "asc" } },
-          assets: { orderBy: { displayOrder: "asc" } },
+        select: {
+          headline: true,
+          body: true,
+          videoUrl: true,
+          isPublished: true,
+          offers: {
+            orderBy: { displayOrder: "asc" },
+            select: {
+              id: true,
+              title: true,
+              description: true,
+              url: true,
+              ctaLabel: true,
+            },
+          },
+          assets: {
+            orderBy: { displayOrder: "asc" },
+            select: { id: true, kind: true, title: true, url: true },
+          },
         },
       },
     },
@@ -181,6 +234,21 @@ export default async function SponsorshipDetailPage({
   );
   const ticketTypeNames = new Map(eventTicketTypes.map((t) => [t.id, t.name]));
   const passesPanel = shapeCompPasses(passes, registrationNames, ticketTypeNames);
+  const dashboardPassesPanel = {
+    total: passesPanel.total,
+    claimed: passesPanel.claimed,
+    allocated: passesPanel.allocated,
+    revoked: passesPanel.revoked,
+    summaryLabel: passesPanel.summaryLabel,
+    rows: passesPanel.rows.map((pass) => ({
+      id: pass.id,
+      status: pass.status,
+      claimedByEmail: pass.claimedByEmail,
+      claimedAttendeeName: pass.claimedAttendeeName,
+      ticketTypeName: pass.ticketTypeName,
+      isClaimed: pass.isClaimed,
+    })),
+  };
 
   // Allotment: tier.ticketsIncluded, overridable via customBenefits.
   const allotment = resolveCompAllotment({
@@ -271,26 +339,95 @@ export default async function SponsorshipDetailPage({
     }));
   }
 
+  // Client boundary: project only fields SponsorDashboard renders. Demo
+  // preview does not prove sponsor ownership, so even the rendered payment
+  // state is omitted there. Organizer-only contract, payment-provider, notes,
+  // and pipeline fields are never selected above or serialized here.
+  const dashboardEventSponsor = {
+    id: es.id,
+    ...(!demoPreview ? { paid: es.paid } : {}),
+    event: { name: es.event.name, slug: es.event.slug },
+    sponsor: { companyName: es.sponsor.companyName },
+    tier: {
+      name: es.tier.name,
+      boothIncluded: es.tier.boothIncluded,
+      boothSizeOptions: es.tier.boothSizeOptions,
+      benefitItems: es.tier.benefitItems.map((benefit) => ({ id: benefit.id })),
+    },
+    benefitStatuses: effectiveStatuses.map((status) => ({
+      benefitId: status.benefitId,
+      completed: status.completed,
+    })),
+    addOns: es.addOns.map((purchase) => ({
+      id: purchase.id,
+      addOnId: purchase.addOnId,
+      paid: purchase.paid,
+      addOn: {
+        name: purchase.addOn.name,
+        description: purchase.addOn.description,
+        price: purchase.addOn.price,
+      },
+    })),
+    virtualBooth: es.virtualBooth,
+  };
+
+  const dashboardBooth = myBooth
+    ? {
+        id: myBooth.id,
+        boothNumber: myBooth.boothNumber,
+        sizeLabel: myBooth.sizeLabel,
+        status: myBooth.status,
+        heldUntil: myBooth.heldUntil,
+      }
+    : null;
+
+  const dashboardPickableBooths = pickableBooths.map((booth) => ({
+    id: booth.id,
+    boothNumber: booth.boothNumber,
+    sizeLabel: booth.sizeLabel,
+    status: booth.status,
+    heldUntil: booth.heldUntil,
+    price: booth.price,
+    isFree: booth.isFree,
+  }));
+
+  const dashboardAddOns = es.event.sponsorAddOns.map((addOn) => ({
+    id: addOn.id,
+    name: addOn.name,
+    description: addOn.description,
+    price: addOn.price,
+    inventory: addOn.inventory,
+    purchaseCount: addOn._count.purchases,
+  }));
+
   return (
     <>
       <SponsorDashboard
-        eventSponsor={{ ...es, benefitStatuses: effectiveStatuses }}
-        myBooth={myBooth}
-        pickableBooths={pickableBooths}
-        addOns={es.event.sponsorAddOns}
-        effectiveBenefits={effectiveBenefits}
-        passesPanel={passesPanel}
+        eventSponsor={dashboardEventSponsor}
+        myBooth={dashboardBooth}
+        pickableBooths={dashboardPickableBooths}
+        addOns={dashboardAddOns}
+        effectiveBenefits={effectiveBenefits.map((benefit) => ({
+          id: benefit.id,
+          name: benefit.name,
+          description: benefit.description,
+          quantity: benefit.quantity,
+        }))}
+        passesPanel={dashboardPassesPanel}
         compUsage={{
           allotment,
           claimed: compUsage.claimed,
           open: compUsage.open,
           remaining: compUsage.remaining,
-          used: compUsage.used,
           summaryLabel: compUsage.summaryLabel,
           tierTicketsIncluded: compUsage.tierTicketsIncluded,
           overrideAllotment: compUsage.overrideAllotment,
         }}
-        ticketTypes={eventTicketTypes}
+        ticketTypes={eventTicketTypes.map((ticketType) => ({
+          id: ticketType.id,
+          name: ticketType.name,
+          isComped: ticketType.isComped,
+        }))}
         successChecklist={successChecklist}
       />
       <div className="mx-auto w-full max-w-4xl px-4 pb-12 sm:px-6">
