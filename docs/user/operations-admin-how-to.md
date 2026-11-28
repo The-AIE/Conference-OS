@@ -215,9 +215,14 @@ punctuation also bound numbers. A digit group never splits, and a direct hyphen
 or period continuation cannot be cut off: `0958.123` remains one number.
 Letter-digit labels such as `v1.` before a phone do not extend that phone.
 A literal or encoded plus glued to a letter, number, or phone-token punctuation
-is prose, including Unicode letters and numbers. For subject `5551234567`,
+is prose, including Unicode letters, numbers, and combining marks. For subject `5551234567`,
 `Save 100%+ 555-123-4567` becomes `Save 100%+ [redacted]`, and
 `Café+ 12 555 123 4567` becomes `Café+ 12 [redacted]`.
+This also applies to decomposed accents (`Café+`) and marks in `की+` or `ราคานี้+`.
+Zero-width space and emoji before a spaced plus are not glue; the plus still
+starts an international number. Unicode prose directly adjoining a phone does
+not extend its digit boundaries: `電話5551234567です` becomes `電話[redacted]です`,
+and `555-123-4567²` becomes `[redacted]²`.
 A complete phone can also follow a hash or underscore label, or precede an
 underscore label: `#5551234567`, `phone_5551234567`, and `5551234567_cell`.
 Attached `x` or `ext` extensions require digits (`5551234567x2`,

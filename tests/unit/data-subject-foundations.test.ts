@@ -588,6 +588,44 @@ it.each([
   expect.soft(valueMentionsSubject(text, [], subject.phones)).toBe(true);
   expect.soft(redactString(text, subject)).toBe(expected);
 });
+it.each([
+  ['電話5551234567', '電話[redacted]'],
+  ['電話番号は5551234567です', '電話番号は[redacted]です'],
+  ['电话5551234567', '电话[redacted]'],
+  ['전화5551234567', '전화[redacted]'],
+  ['5551234567です', '[redacted]です'],
+  ['電話555-123-4567まで', '電話[redacted]まで'],
+  ['(555) 123-4567へ', '[redacted]へ'],
+  ['тел5551234567', 'тел[redacted]'],
+  ['Τηλ5551234567', 'Τηλ[redacted]'],
+  ['هاتف5551234567', 'هاتف[redacted]'],
+  ['é5551234567', 'é[redacted]'],
+  ['5551234567é', '[redacted]é'],
+  ['nº5551234567', 'nº[redacted]'],
+  ['555-123-4567¹', '[redacted]¹'],
+  ['555-123-4567²', '[redacted]²'],
+])('redacts and discovers phones adjoining Unicode prose: %s', (text, expected) => {
+  const subject = { ...bag, phones: new Set(['5551234567']) };
+  expect.soft(valueMentionsSubject(text, [], subject.phones)).toBe(true);
+  expect.soft(valueMentionsSubject({ [text]: null }, [], subject.phones)).toBe(true);
+  expect.soft(redactString(text, subject)).toBe(expected);
+});
+it.each(['Cafe\u0301', 'की', 'ราคานี้'].flatMap(prose =>
+  ['+ ', '%2B '].map(prefix => [`${prose}${prefix}12 555 123 4567`, `${prose}${prefix}12 [redacted]`]),
+))('treats a combining mark before a spaced plus as prose glue: %s', (text, expected) => {
+  const subject = { ...bag, phones: new Set(['5551234567']) };
+  expect.soft(valueMentionsSubject(text, [], subject.phones)).toBe(true);
+  expect.soft(valueMentionsSubject({ [text]: null }, [], subject.phones)).toBe(true);
+  expect.soft(redactString(text, subject)).toBe(expected);
+});
+it.each(['\u200b', '😀'].flatMap(prose => ['+ ', '%2B '].map(prefix => `${prose}${prefix}12 555 123 4567`)))(
+  'keeps zero-width space and emoji outside plus glue: %s', text => {
+    const subject = { ...bag, phones: new Set(['5551234567']) };
+    expect(valueMentionsSubject(text, [], subject.phones)).toBe(false);
+    expect(valueMentionsSubject({ [text]: null }, [], subject.phones)).toBe(false);
+    expect(redactString(text, subject)).toBe(text);
+  },
+);
 it('merges a phone span overlapping a subject email without leaving its domain', () => {
   const subject = { ...bag, emails: ['1234@example.com'], phones: new Set(['4155551234']) };
   const text = '415 555 1234@example.com';
