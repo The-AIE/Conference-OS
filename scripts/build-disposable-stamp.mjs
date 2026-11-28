@@ -13,10 +13,10 @@ async function createStampClient(databaseUrl) {
  * table from other read errors and refuse even a stamp copied from another URL.
  * @param {string} databaseUrl
  * @param {(url: string) => Promise<{
- *   $queryRaw: (query: TemplateStringsArray) => Promise<unknown[]>,
+ *   disposableDatabaseStamp: { findFirst: (args: { select: { id: true } }) => Promise<{ id: string } | null> },
  *   $disconnect: () => Promise<void>,
  * }> | {
- *   $queryRaw: (query: TemplateStringsArray) => Promise<unknown[]>,
+ *   disposableDatabaseStamp: { findFirst: (args: { select: { id: true } }) => Promise<{ id: string } | null> },
  *   $disconnect: () => Promise<void>,
  * }} [createClient]
  */
@@ -25,12 +25,13 @@ export async function assertProductionDatabaseNotStamped(
   createClient = createStampClient,
 ) {
   let client;
-  let rows;
+  let stamp;
   try {
     client = await createClient(databaseUrl);
-    rows = await client.$queryRaw`SELECT 1 FROM "DisposableDatabaseStamp" LIMIT 1`;
+    // Use the model's mapped schema even if the URL overrides search_path.
+    stamp = await client.disposableDatabaseStamp.findFirst({ select: { id: true } });
   } catch (error) {
-    // Prisma raw-query errors wrap the PostgreSQL SQLSTATE in metadata.
+    // Prisma errors wrap the PostgreSQL SQLSTATE in metadata.
     const code = error?.meta?.driverAdapterError?.cause?.originalCode
       ?? error?.meta?.code ?? error?.code;
     if (code !== "42P01") {
@@ -51,7 +52,7 @@ export async function assertProductionDatabaseNotStamped(
     }
   }
 
-  if (rows.length > 0) {
+  if (stamp !== null) {
     throw new Error(
       "[disposable-stamp] Refusing build: the production database is stamped disposable. " +
       "After owner approval that this is the intended production database, remove its stamp with " +
