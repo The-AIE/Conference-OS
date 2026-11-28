@@ -168,3 +168,15 @@ test("the repo tree matches the pre-split middleware declarations", () => {
   assert.equal(names.length, count);
   assert.equal(new Set(names).size, count);
 });
+
+
+test("moved declarations preserve every eslint and TypeScript directive verbatim", () => {
+  for (const directive of ["// eslint-disable-next-line no-console -- reason", "/* eslint-disable no-console */", "// eslint-disable-line no-console", "/* eslint-enable no-console */", "// @ts-ignore -- reason", "// @ts-expect-error -- reason", "// @ts-check", "// @ts-nocheck"]) {
+    const plain = "function alpha() {\n  return 1;\n}\n";
+    const guarded = `function alpha() {\n  ${directive}\n  return 1;\n}\n`;
+    assert.equal(evaluateSources(guarded, [{ name: "part.ts", source: guarded }]).status, "ok");
+    assert.equal(evaluateSources(guarded, [{ name: "part.ts", source: plain }]).status, "mismatch", `removed ${directive}`);
+    assert.equal(evaluateSources(plain, [{ name: "part.ts", source: guarded }]).status, "mismatch", `added ${directive}`);
+    if (directive.includes("reason")) assert.equal(evaluateSources(guarded, [{ name: "part.ts", source: guarded.replace("reason", "changed reason") }]).status, "mismatch", "directive explanation changed");
+  }
+});

@@ -5,13 +5,13 @@
  */
 
 /**
- * Verbatim check for the middleware split (The-AIE/Conference-OS#373).
+ * Parser-based check for the middleware split.
  *
  * Compares top-level declarations in the merge-base `src/middleware.ts`
  * with the declarations now living in `src/middleware.ts` and
  * `src/lib/middleware/*.ts`. Each base declaration must appear exactly
- * once, with the same text aside from trailing whitespace and line
- * endings. Imports and `export { ... }` re-exports are not declarations.
+ * once, with identical executable printer output and verbatim eslint-* and
+ * @ts-* directives. Imports and `export { ... }` re-exports are not declarations.
  * A declaration that is new, missing, duplicated, or edited is a failure.
  *
  * Also locks the top-level `if` and call statements (the Clerk init block
@@ -30,6 +30,7 @@ import { fileURLToPath } from "node:url";
 import ts from "typescript";
 import { isMainModule } from "./lib/is-main.mjs";
 import { stripComments } from "./source-comment-policy.mjs";
+import { declarationDirectives } from "./source-comment-directive-guard.mjs";
 
 const DECLARATION_KINDS = new Set([
   "function",
@@ -46,12 +47,11 @@ const DECLARATION_KINDS = new Set([
  * @param {string} text
  */
 export function normalizeDeclarationText(text) {
-  return stripComments("middleware-declaration.ts", text)
-    .replace(/\r\n/g, "\n")
-    .replace(/\r/g, "\n")
-    .split("\n")
-    .map((line) => line.replace(/[ \t]+$/g, ""))
-    .join("\n");
+  const source = String(text);
+  return JSON.stringify({
+    code: stripComments("middleware-declaration.ts", source),
+    directives: declarationDirectives("middleware-declaration.ts", source),
+  });
 }
 
 /**

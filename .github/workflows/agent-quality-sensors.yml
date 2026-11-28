@@ -82,14 +82,6 @@ jobs:
         working-directory: trusted-base
         run: npm ci --ignore-scripts
 
-      - name: Source comment history
-        working-directory: trusted-base
-        env:
-          BASE_SHA: ${{ github.event.pull_request.base.sha }}
-          HEAD_SHA: ${{ github.event.pull_request.head.sha }}
-          GITHUB_TOKEN: ${{ github.token }}
-        run: node scripts/check-source-comments.mjs --base "$BASE_SHA" --head "$HEAD_SHA" --mode history
-
       - name: Changed-code test ratchet (report)
         if: >-
           (github.base_ref == 'main' || github.base_ref == 'release') &&
@@ -131,3 +123,11 @@ jobs:
           BASE_SHA: ${{ github.event.pull_request.base.sha }}
           HEAD_SHA: ${{ github.event.pull_request.head.sha }}
         run: node scripts/agent-archive-data.mjs --base "$BASE_SHA" --head "$HEAD_SHA" --event "$GITHUB_EVENT_PATH"
+
+      - name: Source comment history
+        working-directory: trusted-base
+        env:
+          BASE_SHA: ${{ github.event.pull_request.base.sha }}
+          HEAD_SHA: ${{ github.event.pull_request.head.sha }}
+          GITHUB_TOKEN: ${{ github.token }}
+        run: node scripts/check-source-comments.mjs --base "$BASE_SHA" --head "$HEAD_SHA" --mode history

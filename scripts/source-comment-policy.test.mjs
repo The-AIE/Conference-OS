@@ -5,8 +5,9 @@
 
 import assert from 'node:assert/strict';
 import test from 'node:test';
-import { addedComments, checkHistory, garbleFailures, historyReferences, sourceComments, stripComments } from './source-comment-policy.mjs';
+import { addedComments, checkHistory, DSAR_HISTORY_BASELINE, garbleFailures, historyReferences, isKnownHistoryBaseline, sourceComments, stripComments } from './source-comment-policy.mjs';
 import { githubIssueExists } from './check-source-comments.mjs';
+import { declarationDirectives } from './source-comment-directive-guard.mjs';
 
 const comments = (text, file = 'src/example.ts') => sourceComments(file, text);
 const garbles = (before, after) => garbleFailures(comments(before), comments(after)).map((f) => f.message);
@@ -146,4 +147,88 @@ test('zero-valued issue references are checked rather than silently ignored', as
   assert.deepEqual(historyReferences(comments('// issue #0 and PR 0\nconst x=1;')[0]).issues, [0]);
   const result = await checkHistory(comments('// See #0.\nconst x=1;'), async () => false);
   assert.deepEqual(result.map((finding) => finding.message), ['issue/PR #0 does not exist in this repository']);
+});
+
+test('cross-repository references are rejected without treating their number as local', async () => {
+  for (const ref of ['owner/repo#123', 'The-AIE/conference-os-private#123', 'https://github.com/owner/repo/issues/123']) {
+    const calls = [];
+    const result = await checkHistory(comments(`// See ${ref}.\nconst x=1;`), async (n) => { calls.push(n); return true; });
+    assert.ok(result.some((f) => /cross-repository/.test(f.message)), ref);
+    assert.deepEqual(calls, [], ref);
+  }
+});
+
+test('numeric hex colors and ordinary round or review-queue language are not history', () => {
+  for (const body of ['Use #999999.', 'Use #123456.', 'round 2 decimal places', 'Round 1 seats', 'The agent review queue is empty.']) {
+    assert.deepEqual(historyReferences(comments(`// ${body}\nconst x=1;`)[0]), { narration: false, issues: [] }, body);
+  }
+  for (const body of ['round-2: preserve the invariant', 'Round 2 review finding', 'round 3: fix the guard']) {
+    assert.equal(historyReferences(comments(`// ${body}\nconst x=1;`)[0]).narration, true, body);
+  }
+});
+
+test('JSX display text is excluded even at adjacent token boundaries', () => {
+  const source = 'const el = <div>/* issue #999999 */<span />// round-2 review{/* Real comment. */}</div>;';
+  assert.deepEqual(comments(source, 'src/example.tsx').map((c) => c.text), ['/* Real comment. */']);
+});
+
+test('CRLF continuation prose and indented malformed markers are handled', () => {
+  assert.deepEqual(garbles('', '// Keep the reason (including\r\n// this detail).\r\nconst x=1;'), []);
+  assert.ok(garbles('', 'function f() {\n  // First.\n  //  Second.\n  return 1;\n}').includes('double space after comment marker'));
+  assert.ok(garbles('', 'function f() {\n  // First.\n  //, broken\n  return 1;\n}').includes('comment starts with punctuation'));
+});
+
+test('history lookups are deduplicated and bounded but concurrent', async () => {
+  let active = 0; let peak = 0; const calls = [];
+  const result = await checkHistory(comments('// issue #1 #2 #3 #4 #5 #6 #1\nconst x=1;'), async (number) => {
+    calls.push(number); active++; peak = Math.max(peak, active);
+    await new Promise((resolve) => setTimeout(resolve, 5));
+    active--; return true;
+  });
+  assert.deepEqual(result, []);
+  assert.deepEqual(calls.sort((a, b) => a - b), [1, 2, 3, 4, 5, 6]);
+  assert.ok(peak > 1 && peak <= 4, `concurrency ${peak}`);
+});
+
+test('GitHub lookups retry transient errors and still fail closed after exhaustion', async () => {
+  const repository = 'The-AIE/Conference-OS'; let calls = 0;
+  const options = { repository, delay: async () => {}, fetchImpl: async () => {
+    calls++;
+    if (calls === 1) throw new DOMException('timed out', 'TimeoutError');
+    if (calls === 2) return new Response('', { status: 503 });
+    return new Response(JSON.stringify({ number: 42, html_url: `https://github.com/${repository}/issues/42` }));
+  } };
+  assert.equal(await githubIssueExists(42, options), true);
+  assert.equal(calls, 3);
+  calls = 0;
+  await assert.rejects(githubIssueExists(42, { ...options, fetchImpl: async () => { calls++; return new Response('', { status: 503 }); } }), /HTTP 503/);
+  assert.equal(calls, 3);
+});
+
+
+test('directive guard preserves text and never reads directive-like string contents as comments', () => {
+  const directive = '// @ts-expect-error -- deliberate test';
+  assert.deepEqual(declarationDirectives('x.ts', `function f() {\n  ${directive}\n  return 1;\n}`), [directive]);
+  assert.deepEqual(declarationDirectives('x.ts', 'const text = "// @ts-ignore"; // ordinary reason'), []);
+});
+
+test('only the four exact deferred DSAR comments qualify for the baseline', () => {
+  assert.deepEqual(DSAR_HISTORY_BASELINE.map(({ file, line }) => [file, line]), [
+    ['src/inngest/data-subject-request-watchdog.ts', 6],
+    ['src/inngest/data-subject-request-watchdog.ts', 100],
+    ['src/lib/data-subject-rights/subject.ts', 75],
+    ['src/lib/data-subject-rights/index.ts', 6],
+  ]);
+  for (const entry of DSAR_HISTORY_BASELINE) {
+    assert.equal(isKnownHistoryBaseline(entry.file, entry), true);
+    assert.equal(isKnownHistoryBaseline('src/other.ts', entry), false);
+    assert.equal(isKnownHistoryBaseline(entry.file, { ...entry, line: entry.line + 1 }), false);
+    assert.equal(isKnownHistoryBaseline(entry.file, { ...entry, text: entry.text + ' changed' }), false);
+  }
+});
+
+test('non-GitHub URL fragments and local path anchors are not repository references', () => {
+  for (const ref of ['https://example.com/path#123', '/docs/section#123']) {
+    assert.deepEqual(historyReferences(comments(`// See ${ref}.\nconst x=1;`)[0]), { narration: false, issues: [] });
+  }
 });

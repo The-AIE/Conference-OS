@@ -5,7 +5,7 @@
  */
 
 /**
- * Parser-based check for the MCP handler split (The-AIE/Conference-OS#386).
+ * Parser-based check for the MCP handler split.
  *
  * The caller passes `--base <40-character sha>`. The before text is always
  * `git show <that sha>:src/lib/mcp-tools/handlers.ts`. This script has no
@@ -25,7 +25,8 @@
  * Neither path exits 0.
  *
  * The TypeScript printer removes comments before comparing declarations, so
- * explanatory rewrites preserve the executable comparison.
+ * explanatory rewrites preserve the executable comparison. Every eslint-* and @ts-*
+ * control comment inside a declaration must also remain verbatim.
  * The CLI 500-line cap applies to files under `handlers/`, not to the barrel.
  * The final-state test in check-mcp-handlers-split.test.mjs additionally
  * requires the barrel to be declaration-free and at most 500 lines.
@@ -37,6 +38,7 @@ import path from "node:path";
 import ts from "typescript";
 import { isMainModule } from "./lib/is-main.mjs";
 import { stripComments } from "./source-comment-policy.mjs";
+import { declarationDirectives } from "./source-comment-directive-guard.mjs";
 
 export const BARREL_PATH = "src/lib/mcp-tools/handlers.ts";
 export const MODULE_DIR = "src/lib/mcp-tools/handlers";
@@ -57,12 +59,11 @@ const DECLARATION_KINDS = new Set([
  * @param {string} text
  */
 export function normalizeDeclarationText(text) {
-  return stripComments("handler-declaration.ts", String(text))
-    .replace(/\r\n/g, "\n")
-    .replace(/\r/g, "\n")
-    .split("\n")
-    .map((line) => line.replace(/[ \t]+$/g, ""))
-    .join("\n");
+  const source = String(text);
+  return JSON.stringify({
+    code: stripComments("handler-declaration.ts", source),
+    directives: declarationDirectives("handler-declaration.ts", source),
+  });
 }
 
 /**

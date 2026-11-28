@@ -10,6 +10,7 @@ import { tmpdir } from 'node:os';
 import path from 'node:path';
 import { fileURLToPath } from 'node:url';
 import test from 'node:test';
+import { DSAR_HISTORY_BASELINE } from './source-comment-policy.mjs';
 
 const script = fileURLToPath(new URL('./check-source-comments.mjs', import.meta.url));
 
@@ -45,6 +46,9 @@ test('CLI checks real git diffs, untracked source, ADR scope, committed heads, a
     assert.equal(run('--base', base, '--mode', 'cleanup').status, 0);
 
     write('scripts/change.mjs', 'export const changed = true;\n');
+    result = run('--base', base, '--mode', 'cleanup');
+    assert.equal(result.status, 1);
+    assert.match(result.stderr, /outside cleanup source scope/);
     git('add', 'scripts');
     result = run('--base', base, '--mode', 'cleanup');
     assert.equal(result.status, 1);
@@ -57,6 +61,17 @@ test('CLI checks real git diffs, untracked source, ADR scope, committed heads, a
     assert.equal(result.status, 1);
     assert.match(result.stderr, /src\/untracked.ts:1: review-round or agent narration/);
     rmSync(path.join(root, 'src/untracked.ts'));
+
+    const baseline = DSAR_HISTORY_BASELINE[1];
+    const deferred = (text) => '\n'.repeat(baseline.line - 1) + text + '\nexport const deferred = 1;\n';
+    write(baseline.file, deferred(baseline.text));
+    result = run('--base', base, '--mode', 'history');
+    assert.equal(result.status, 0, result.stderr);
+    write(baseline.file, deferred(baseline.text + ' Additional review history.'));
+    result = run('--base', base, '--mode', 'history');
+    assert.equal(result.status, 1);
+    assert.match(result.stderr, /review-round or agent narration/);
+    rmSync(path.join(root, 'src/inngest'), { recursive: true });
 
     const head = commit();
     write('src/example.ts', '// Clearer reason.\nexport const value = 2;\n');
@@ -74,4 +89,34 @@ test('CLI checks real git diffs, untracked source, ADR scope, committed heads, a
   } finally {
     rmSync(root, { recursive: true, force: true });
   }
+});
+
+test('CLI compares with the merge-base when the base branch advances independently', () => {
+  const root = mkdtempSync(path.join(tmpdir(), 'cos-comment-merge-base-'));
+  const git = (...args) => execFileSync('git', args, { cwd: root, encoding: 'utf8', stdio: ['ignore', 'pipe', 'pipe'] }).trim();
+  const commit = () => {
+    git('add', '.');
+    git('commit', '-s', '-m', 'test: isolated comment comparison', '--trailer', 'Agent-Vendor: codex');
+    return git('rev-parse', 'HEAD');
+  };
+  try {
+    git('init'); git('config', 'user.name', 'Comment Sensor Test');
+    git('config', 'user.email', 'comment-sensor@example.invalid'); git('config', 'commit.gpgsign', 'false');
+    mkdirSync(path.join(root, 'src'));
+    const file = path.join(root, 'src/example.ts');
+    writeFileSync(file, '// Initial reason.\nexport const value = 1;\n');
+    const common = commit();
+    git('checkout', '-b', 'topic');
+    writeFileSync(file, '// Clearer reason.\nexport const value = 1;\n');
+    const head = commit();
+    git('checkout', '-b', 'advanced-base', common);
+    writeFileSync(file, '// Independent base change.\nexport const value = 2;\n');
+    const advanced = commit();
+    const run = (...args) => spawnSync(process.execPath, [script, '--base', advanced, '--mode', 'cleanup', ...args], { cwd: root, encoding: 'utf8' });
+    let result = run('--head', head);
+    assert.equal(result.status, 0, result.stderr);
+    git('checkout', 'topic');
+    result = run();
+    assert.equal(result.status, 0, result.stderr);
+  } finally { rmSync(root, { recursive: true, force: true }); }
 });

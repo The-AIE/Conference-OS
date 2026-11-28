@@ -661,3 +661,15 @@ test("the barrel keeps no implementation declarations and every module is at mos
   assert.equal(graph.ok, true, graph.error);
   assert.deepEqual(graph.cycles, []);
 });
+
+
+test("moved declarations preserve every eslint and TypeScript directive verbatim", () => {
+  for (const directive of ["// eslint-disable-next-line no-console -- reason", "/* eslint-disable no-console */", "// eslint-disable-line no-console", "/* eslint-enable no-console */", "// @ts-ignore -- reason", "// @ts-expect-error -- reason", "// @ts-check", "// @ts-nocheck"]) {
+    const plain = "function alpha() {\n  return 1;\n}\n";
+    const guarded = `function alpha() {\n  ${directive}\n  return 1;\n}\n`;
+    assert.equal(evaluateSources(guarded, [{ name: "part.ts", source: guarded }]).status, "ok");
+    assert.equal(evaluateSources(guarded, [{ name: "part.ts", source: plain }]).status, "mismatch", `removed ${directive}`);
+    assert.equal(evaluateSources(plain, [{ name: "part.ts", source: guarded }]).status, "mismatch", `added ${directive}`);
+    if (directive.includes("reason")) assert.equal(evaluateSources(guarded, [{ name: "part.ts", source: guarded.replace("reason", "changed reason") }]).status, "mismatch", "directive explanation changed");
+  }
+});

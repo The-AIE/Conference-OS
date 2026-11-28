@@ -197,17 +197,25 @@ the checkout test to Stripe.
   the sensors and Neon rehearsal workflows live in `tests/fixtures/`.
 - `scripts/check-source-comments.mjs` parses comments from changed
   `src/**/*.{ts,tsx,js,mjs}` files. The trusted `pull_request_target` workflow
-  runs history mode with explicit immutable base/head SHAs and `GITHUB_TOKEN`;
-  new local issue or PR references must resolve in `The-AIE/Conference-OS`,
-  and review-round or agent narration is rejected. Cleanup branches also run
-  `--mode cleanup` locally to combine malformed-comment checks with
-  TypeScript-parser comment-strip equivalence. Always pass `--base`; add
-  `--head` for committed comparisons, for example:
+  runs history mode after the existing sensors, with immutable base/head SHAs
+  and `GITHUB_TOKEN`. Comparison uses their merge-base, including when the base
+  branch has advanced independently. New issue/PR references must resolve in
+  this repository; foreign `owner/repo#N` references and review narration fail.
+  Lookups are deduplicated across files, limited to four concurrent requests,
+  and retry transient failures twice before failing closed.
+  Cleanup branches also run `--mode cleanup` for malformed prose, full untracked
+  file scope, and TypeScript-parser comment-strip equivalence. Always pass
+  `--base`; add `--head` for committed comparisons, for example:
   `node scripts/check-source-comments.mjs --base origin/main --head HEAD --mode cleanup`.
-  Parser equivalence verifies executable syntax, not the effect of compiler,
-  bundler, or linter directives in comments. Preserve those directives and
-  review any intentional directive change separately; the split guards also
-  use this parser comparison.
+  Both split guards additionally require every `eslint-*` and `@ts-*` comment
+  inside moved declarations to remain verbatim. Their shared directive guard
+  has a mutation proof in `scripts/source-comment-policy.test.mjs`.
+  Four exact DSAR comments are temporarily listed in `DSAR_HISTORY_BASELINE`:
+  `src/inngest/data-subject-request-watchdog.ts:6,100`,
+  `src/lib/data-subject-rights/subject.ts:75`, and
+  `src/lib/data-subject-rights/index.ts:6`. The coordinator's follow-up belongs
+  to the #409 stack; #413 remains open. The exception matches file, line, and
+  complete comment text, so edits or additional history are not exempt.
 
 ### Where CI runs each layer
 
