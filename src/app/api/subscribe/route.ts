@@ -36,6 +36,7 @@ const subscribeBodySchema = z
 // marketing deployment cannot supply this app's SDK challenge signal. Explicitly exempt known
 // external marketing origins from classification while retaining rate limits and the honeypot, so
 // legitimate cross-origin forms remain usable.
+
 const EMAIL_RE = /^[^\s@]+@[^\s@]+\.[^\s@]+$/;
 
 /** Marketing-site origins allowed to POST here (static conferenceos.io lead magnets). */
@@ -114,7 +115,7 @@ export async function POST(request: NextRequest) {
 
     // Honeypot — a hidden field bots fill in but humans never see.
     if (typeof website === 'string' && website.length > 0) {
-      // Pretend success so bots don't learn the honeypot rejected them.
+      // The filled-honeypot branch mirrors the success envelope.
       return json(request, { success: true });
     }
 
