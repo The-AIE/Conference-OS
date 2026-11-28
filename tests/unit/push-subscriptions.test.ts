@@ -57,19 +57,23 @@ function makeDb() {
       updateMany: vi.fn(async ({ where, data }) => {
         const endpoint = where.endpoint as string;
         const existing = rows.get(endpoint);
-        const owners = (where.OR as Array<Record<string, unknown>>) ?? [];
+        const owners = (where.OR as Array<Record<string, unknown>>) ?? [where];
         const owns = owners.some((owner) =>
-          Object.entries(owner).every(
-            ([key, value]) => existing?.[key as 'email' | 'clerkUserId'] === value
-          )
+          Object.entries(owner).every(([key, value]) => {
+            if (key === 'endpoint') return existing?.endpoint === value;
+            if (key === 'email') {
+              return existing?.email?.trim().toLowerCase() === String(value).trim().toLowerCase();
+            }
+            return existing?.[key as 'clerkUserId'] === value;
+          })
         );
         if (!existing || !owns) return { count: 0 };
         rows.set(endpoint, {
           ...existing,
           p256dh: data.p256dh,
           auth: data.auth,
-          email: data.email ?? null,
-          clerkUserId: data.clerkUserId ?? null,
+          ...(data.email !== undefined ? { email: data.email } : {}),
+          ...(data.clerkUserId !== undefined ? { clerkUserId: data.clerkUserId } : {}),
         });
         return { count: 1 };
       }),
@@ -219,6 +223,65 @@ describe('push-subscriptions (#74)', () => {
       p256dh: 'fresh-p256dh',
       auth: 'fresh-auth',
       email: 'owner@example.com',
+      clerkUserId: 'user_owner',
+    });
+  });
+
+  it('does not rebind a Clerk-linked endpoint through another user with its email token', async () => {
+    const { db, rows } = makeDb();
+    rows.set('https://push.example/forwarded-token', {
+      id: 'ps_forwarded_token',
+      endpoint: 'https://push.example/forwarded-token',
+      p256dh: 'stale-p256dh',
+      auth: 'stale-auth',
+      email: 'contact-c@example.com',
+      clerkUserId: 'user_c',
+    });
+
+    const result = await upsertPushSubscription(
+      {
+        endpoint: 'https://push.example/forwarded-token',
+        keys: { p256dh: 'fresh-p256dh', auth: 'fresh-auth' },
+        email: 'contact-c@example.com',
+        clerkUserId: 'user_a',
+      },
+      db
+    );
+
+    expect(result).toEqual({ ok: true });
+    expect(rows.get('https://push.example/forwarded-token')).toMatchObject({
+      p256dh: 'fresh-p256dh',
+      auth: 'fresh-auth',
+      email: 'contact-c@example.com',
+      clerkUserId: 'user_c',
+    });
+  });
+
+  it('matches a stored owner email case- and whitespace-insensitively', async () => {
+    const { db, rows } = makeDb();
+    rows.set('https://push.example/legacy-email', {
+      id: 'ps_legacy_email',
+      endpoint: 'https://push.example/legacy-email',
+      p256dh: 'stale-p256dh',
+      auth: 'stale-auth',
+      email: ' Owner@Example.com',
+      clerkUserId: 'user_owner',
+    });
+
+    const result = await upsertPushSubscription(
+      {
+        endpoint: 'https://push.example/legacy-email',
+        keys: { p256dh: 'fresh-p256dh', auth: 'fresh-auth' },
+        email: 'owner@example.com',
+      },
+      db
+    );
+
+    expect(result).toEqual({ ok: true });
+    expect(rows.get('https://push.example/legacy-email')).toMatchObject({
+      p256dh: 'fresh-p256dh',
+      auth: 'fresh-auth',
+      clerkUserId: 'user_owner',
     });
   });
 

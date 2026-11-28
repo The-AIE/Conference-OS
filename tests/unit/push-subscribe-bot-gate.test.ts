@@ -29,6 +29,11 @@ const mocks = vi.hoisted(() => ({
   deleteManyPushSubscriptions: vi.fn(),
 }));
 
+const deleteRows = new Map<
+  string,
+  { endpoint: string; email: string | null; clerkUserId: string | null }
+>();
+
 vi.mock('@/lib/rate-limit', () => ({
   checkRateLimitPreset: mocks.checkRateLimitPreset,
   clientIpFromRequest: mocks.clientIpFromRequest,
@@ -178,7 +183,36 @@ describe('DELETE /api/push/subscribe ownership (#472)', () => {
     mocks.assertNotBot.mockResolvedValue({ ok: true });
     mocks.getCurrentUser.mockResolvedValue(null);
     mocks.verifyPreferenceToken.mockReturnValue({ email: 'owner@example.com' });
-    mocks.deleteManyPushSubscriptions.mockResolvedValue({ count: 0 });
+    deleteRows.clear();
+    deleteRows.set('https://push.example/owner', {
+      endpoint: 'https://push.example/owner',
+      email: 'owner@example.com',
+      clerkUserId: 'user_owner',
+    });
+    deleteRows.set('https://push.example/unowned', {
+      endpoint: 'https://push.example/unowned',
+      email: '',
+      clerkUserId: null,
+    });
+    deleteRows.set('https://push.example/raced', {
+      endpoint: 'https://push.example/raced',
+      email: 'new-owner@example.com',
+      clerkUserId: 'user_new_owner',
+    });
+    deleteRows.set('https://push.example/victim', {
+      endpoint: 'https://push.example/victim',
+      email: 'victim@example.com',
+      clerkUserId: 'user_victim',
+    });
+    mocks.deleteManyPushSubscriptions.mockImplementation(async ({ where }) => {
+      const row = deleteRows.get(where.endpoint);
+      const owns = row && where.OR.some((owner: Record<string, unknown>) =>
+        Object.entries(owner).every(([key, value]) => row[key as 'email' | 'clerkUserId'] === value)
+      );
+      if (!row || !owns) return { count: 0 };
+      deleteRows.delete(where.endpoint);
+      return { count: 1 };
+    });
   });
 
   it('conceals an email ownership mismatch as a no-op', async () => {
@@ -190,6 +224,7 @@ describe('DELETE /api/push/subscribe ownership (#472)', () => {
     expect(response.status).toBe(200);
     expect(await response.json()).toEqual({ ok: true, removed: 0 });
     expect(mocks.deleteManyPushSubscriptions).toHaveBeenCalledTimes(1);
+    expect(deleteRows.has('https://push.example/owner')).toBe(true);
   });
 
   it('conceals an empty stored email as a no-op', async () => {
@@ -200,6 +235,7 @@ describe('DELETE /api/push/subscribe ownership (#472)', () => {
     expect(response.status).toBe(200);
     expect(await response.json()).toEqual({ ok: true, removed: 0 });
     expect(mocks.deleteManyPushSubscriptions).toHaveBeenCalledTimes(1);
+    expect(deleteRows.has('https://push.example/unowned')).toBe(true);
   });
 
   it('conceals a Clerk ownership mismatch as a no-op', async () => {
@@ -215,6 +251,7 @@ describe('DELETE /api/push/subscribe ownership (#472)', () => {
     expect(response.status).toBe(200);
     expect(await response.json()).toEqual({ ok: true, removed: 0 });
     expect(mocks.deleteManyPushSubscriptions).toHaveBeenCalledTimes(1);
+    expect(deleteRows.has('https://push.example/owner')).toBe(true);
   });
 
   it('does not treat an endpoint alone as deletion authorization', async () => {
@@ -234,14 +271,13 @@ describe('DELETE /api/push/subscribe ownership (#472)', () => {
       email: 'current@example.com',
     });
     mocks.verifyPreferenceToken.mockReturnValue(null);
-    mocks.deleteManyPushSubscriptions.mockResolvedValue({ count: 1 });
-
     const response = await DELETE(
       makeDeleteRequest({ endpoint: 'https://push.example/owner' })
     );
 
     expect(response.status).toBe(200);
     expect(await response.json()).toEqual({ ok: true, removed: 1 });
+    expect(deleteRows.has('https://push.example/owner')).toBe(false);
     expect(mocks.deleteManyPushSubscriptions).toHaveBeenCalledWith({
       where: {
         endpoint: 'https://push.example/owner',
@@ -254,14 +290,13 @@ describe('DELETE /api/push/subscribe ownership (#472)', () => {
   });
 
   it('allows a preference token to delete a Clerk-linked row with the same email', async () => {
-    mocks.deleteManyPushSubscriptions.mockResolvedValue({ count: 1 });
-
     const response = await DELETE(
       makeDeleteRequest({ endpoint: 'https://push.example/owner', token: 'owner-token' })
     );
 
     expect(response.status).toBe(200);
     expect(await response.json()).toEqual({ ok: true, removed: 1 });
+    expect(deleteRows.has('https://push.example/owner')).toBe(false);
     expect(mocks.deleteManyPushSubscriptions).toHaveBeenCalledWith({
       where: {
         endpoint: 'https://push.example/owner',
@@ -278,20 +313,20 @@ describe('DELETE /api/push/subscribe ownership (#472)', () => {
     expect(response.status).toBe(200);
     expect(await response.json()).toEqual({ ok: true, removed: 0 });
     expect(mocks.deleteManyPushSubscriptions).toHaveBeenCalledTimes(1);
+    expect(deleteRows.has('https://push.example/missing')).toBe(false);
   });
 
   it('does not delete when ownership changes before the conditional write', async () => {
     // This is what the former ownership read would have observed. A
     // concurrent update transfers the endpoint before the conditional write,
     // so the ownership-scoped delete matches no rows.
-    mocks.deleteManyPushSubscriptions.mockResolvedValue({ count: 0 });
-
     const response = await DELETE(
       makeDeleteRequest({ endpoint: 'https://push.example/raced', token: 'owner-token' })
     );
 
     expect(response.status).toBe(200);
     expect(await response.json()).toEqual({ ok: true, removed: 0 });
+    expect(deleteRows.has('https://push.example/raced')).toBe(true);
     expect(mocks.deleteManyPushSubscriptions).toHaveBeenCalledWith({
       where: {
         endpoint: 'https://push.example/raced',
@@ -330,5 +365,22 @@ describe('DELETE /api/push/subscribe ownership (#472)', () => {
     expect(deleteResponse.status).toBe(200);
     expect(await deleteResponse.json()).toEqual({ ok: true, removed: 0 });
     expect(mocks.deleteManyPushSubscriptions).toHaveBeenCalledTimes(1);
+    expect(deleteRows.has('https://push.example/victim')).toBe(true);
+  });
+
+  it('deletes a stored owner email case- and whitespace-insensitively', async () => {
+    deleteRows.set('https://push.example/legacy-email', {
+      endpoint: 'https://push.example/legacy-email',
+      email: ' Owner@Example.com',
+      clerkUserId: 'user_owner',
+    });
+
+    const response = await DELETE(
+      makeDeleteRequest({ endpoint: 'https://push.example/legacy-email', token: 'owner-token' })
+    );
+
+    expect(response.status).toBe(200);
+    expect(await response.json()).toEqual({ ok: true, removed: 1 });
+    expect(deleteRows.has('https://push.example/legacy-email')).toBe(false);
   });
 });
