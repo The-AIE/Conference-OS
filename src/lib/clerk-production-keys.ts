@@ -6,8 +6,8 @@
 /* eslint-disable no-console -- the injectable warning sink defaults to console. */
 /**
  * Reject Clerk test-key prefixes when VERCEL_ENV or NEXT_PUBLIC_APP_ENV identifies Production,
- * since NODE_ENV alone also covers legitimate local builds; missing configuration separately fails
- * closed to /setup-required. Keep prefix checks aligned with scripts/clerk-production-keys.mjs, and
+ * to avoid dev-instance usage limits and session refresh redirect loops. NODE_ENV alone also covers
+ * legitimate local builds; missing configuration separately fails closed to /setup-required. Keep prefix checks aligned with scripts/clerk-production-keys.mjs, and
  * treat ALLOW_CLERK_TEST_KEYS only as a temporary pre-launch override that still emits a warning
  * until live keys are installed.
  */

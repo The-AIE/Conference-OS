@@ -5,8 +5,9 @@
 
 /**
  * Apply channel/category preferences to marketing, event updates, and community messages,
- * defaulting to allowed when no preference row exists. Transactional service messages remain
- * permitted; explicit consent requirements are enforced by their calling flows.
+ * as required by CAN-SPAM (email) and TCPA (SMS), defaulting to allowed when no preference row
+ * exists. Transactional service messages remain permitted; explicit consent requirements are
+ * enforced by their calling flows.
  */
 
 import { createHmac, timingSafeEqual } from 'node:crypto';

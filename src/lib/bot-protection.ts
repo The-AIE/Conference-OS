@@ -4,9 +4,10 @@
  */
 
 /**
- * Add BotID classification to rate limits and honeypots, ensuring every caller has canonical and
- * custom-domain protect entries so missing production challenge signals do not falsely block
- * legitimate users. Classification errors fail open by default because BotID is supplemental;
+ * Supplement rate limits and honeypots with BotID classification. Every caller must have matching
+ * canonical and custom-domain protect entries in instrumentation-client.ts so missing production
+ * challenge signals do not falsely block legitimate users. Classification errors fail open by
+ * default because BotID is supplemental;
  * routes requiring strict handling explicitly opt into failClosedOnError.
  */
 
