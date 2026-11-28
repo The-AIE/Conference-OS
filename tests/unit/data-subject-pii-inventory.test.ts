@@ -20,17 +20,22 @@ import {
   PERSON_REFERENCE_EXEMPTIONS,
 } from '../../src/lib/data-subject-rights/inventory';
 
+// Preserve the pre-token detector's substring/suffix coverage (including
+// username, eMail, and photograph). Token detection extends this baseline;
+// it must never silently narrow the inventory when naming conventions vary.
+const LEGACY_PII_NAME = /(?:emails?|emailNorm|emailNormalized|emailList|emailAddress(?:es)?|phones?|phoneNumbers?|names?|clerk.*ids?|userIds?)$|^(?:bio|xHandle)$|^(?:photo|avatar|linkedin|twitter)/i;
 // Token boundaries, rather than suffix variants, keep new normalized/list/
 // archive forms visible. Singularize token plurals without constraining what
 // may precede or follow a personal-data token.
 function piiNameTokens(name: string): string[] {
-  return name.replace(/([A-Z]+)([A-Z][a-z])/g, '$1 $2')
+  return name.replace(/([a-zA-Z])([0-9])/g, '$1 $2').replace(/([0-9])([a-zA-Z])/g, '$1 $2')
+    .replace(/([eE])Mail/g, '$1mail').replace(/([A-Z]+)([A-Z][a-z])/g, '$1 $2')
     .replace(/([a-z0-9])([A-Z])/g, '$1 $2')
-    .toLowerCase().split(/[^a-z0-9]+/).map(token => token.endsWith('s') ? token.slice(0, -1) : token);
+    .toLowerCase().split(/[^a-z0-9]+/).flatMap(token => token.endsWith('s') ? [token, token.slice(0, -1)] : [token]);
 }
 function isPiiFieldName(name: string): boolean {
   const tokens = piiNameTokens(name);
-  return tokens.some(token => ['email', 'phone', 'mobile', 'msisdn', 'name', 'clerk', 'handle', 'twitter', 'linkedin', 'instagram', 'bio', 'photo', 'avatar'].includes(token)) ||
+  return LEGACY_PII_NAME.test(name) || tokens.some(token => ['email', 'emailaddress', 'phone', 'telephone', 'tel', 'cellphone', 'mobile', 'msisdn', 'name', 'username', 'surname', 'nickname', 'clerk', 'handle', 'twitter', 'linkedin', 'instagram', 'bio', 'photo', 'photograph', 'avatar'].includes(token)) ||
     (tokens.includes('user') && tokens.some(token => ['id', 'identifier'].includes(token))) ||
     tokens.some((token, index) => token === 'linked' && tokens[index + 1] === 'in');
 }
@@ -142,7 +147,8 @@ function classify(schemaText: string, live = false): void {
     }
   }
   for (const [model, fields] of models) {
-    const hits = fields.filter((field) => field.pii && !PII_FIELD_CLASSIFICATIONS[`${model}.${field.name}`]?.startsWith('CONFIG:')).map((field) => field.name);
+    // A field's CONFIG classification does not classify its model or person references.
+    const hits = fields.filter((field) => field.pii).map((field) => field.name);
     if (hits.length === 0) continue;
     const places = [covered.has(model), erased.has(model), ledger.has(model), exempt.has(model)];
     const count = places.filter(Boolean).length;
@@ -565,7 +571,9 @@ function assertPrimaryWritePayloads(text: string, overrides: Readonly<Record<str
   const checker = program.getTypeChecker();
   const source = sources.get(path.join(directory, 'erase.ts'))!;
   const symbolOf = (node: ts.Node): ts.Symbol | undefined => {
-    const symbol = checker.getSymbolAtLocation(node);
+    const symbol = ts.isShorthandPropertyAssignment(node.parent) && node.parent.name === node
+      ? checker.getShorthandAssignmentValueSymbol(node.parent)
+      : checker.getSymbolAtLocation(node);
     return symbol && symbol.flags & ts.SymbolFlags.Alias ? checker.getAliasedSymbol(symbol) : symbol;
   };
   const trusted = (module: string, name: string): ts.FunctionDeclaration => {
@@ -595,27 +603,54 @@ function assertPrimaryWritePayloads(text: string, overrides: Readonly<Record<str
   const bindings = new Set<ts.Identifier>();
   const clientSymbols = new Set<ts.Symbol>();
   const readOnlySymbols = new Set<ts.Symbol>();
+  const outerLedgerCalls = new Map<string, number>();
   const bind = (parameter: ts.ParameterDeclaration, readOnly: boolean) => {
-    if (!ts.isIdentifier(parameter.name)) throw new Error('transaction client parameter must be a direct binding');
+    if (!ts.isIdentifier(parameter.name) || parameter.initializer || parameter.dotDotDotToken) throw new Error('transaction client parameter must be a direct binding');
     const symbol = symbolOf(parameter.name);
     if (!symbol) throw new Error('transaction client has no symbol');
     bindings.add(parameter.name);
     clientSymbols.add(symbol);
     if (readOnly) readOnlySymbols.add(symbol);
   };
+  // The injected outer client is a capability too. Resolve it by declaration,
+  // so renames work and a shadowed db cannot inherit its ledger permissions.
+  const outerParameter = trusted('erase', 'eraseDataSubject').parameters[0]!;
+  bind(outerParameter, false);
+  const outerSymbol = symbolOf(outerParameter.name)!;
+  const transactions = new Set<ts.CallExpression>();
+  const transactionReferences = new Set<ts.PropertyAccessExpression>();
   const bindTransaction = (node: ts.Node): void => {
-    if (ts.isCallExpression(node) && ts.isPropertyAccessExpression(node.expression) && node.expression.name.text === '$transaction') {
+    if (ts.isCallExpression(node) && !node.questionDotToken &&
+        ts.isPropertyAccessExpression(node.expression) && !node.expression.questionDotToken &&
+        node.expression.name.text === '$transaction' && ts.isIdentifier(node.expression.expression) &&
+        symbolOf(node.expression.expression) === outerSymbol) {
       const callback = node.arguments[0];
-      if (!callback || !ts.isArrowFunction(callback) || callback.parameters.length !== 1) throw new Error('unrecognized transaction callback');
+      if (!callback || !ts.isArrowFunction(callback) || callback.parameters.length !== 1 ||
+          node.arguments.length > 2 || node.arguments.some(ts.isSpreadElement)) throw new Error('unrecognized transaction callback');
       bind(callback.parameters[0]!, false);
+      transactions.add(node);
+      transactionReferences.add(node.expression);
+      approvedReferences.add(node.expression.expression);
     }
     ts.forEachChild(node, bindTransaction);
   };
   bindTransaction(source);
-  for (const [, helper] of readHelpers) bind(helper.parameters[0]!, true);
+  const checkTransactions = (node: ts.Node): void => {
+    if ((ts.isPropertyAccessExpression(node) && node.name.text === '$transaction' && !transactionReferences.has(node)) ||
+        (ts.isElementAccessExpression(node) && ts.isStringLiteralLike(node.argumentExpression) && node.argumentExpression.text === '$transaction')) {
+      throw new Error('unrecognized transaction reference');
+    }
+    ts.forEachChild(node, checkTransactions);
+  };
+  checkTransactions(source);
+  for (const [, helper] of readHelpers) {
+    bind(helper.parameters[0]!, true);
+    checkTransactions(helper);
+  }
   const isClient = (node: ts.Node): node is ts.Identifier => ts.isIdentifier(node) &&
-    (node.text === 'tx' || clientSymbols.has(symbolOf(node)!));
+    clientSymbols.has(symbolOf(node)!);
   const delegateOf = (call: ts.CallExpression): string | undefined => {
+    if (transactions.has(call)) return;
     const members: (string | undefined)[] = [];
     let receiver = unwrap(call.expression);
     while (ts.isPropertyAccessExpression(receiver) || ts.isElementAccessExpression(receiver)) {
@@ -628,12 +663,20 @@ function assertPrimaryWritePayloads(text: string, overrides: Readonly<Record<str
     if (members.length !== 2 || call.questionDotToken) throw new Error('indirect primary call cannot prove the write contract');
     if (!schemaDelegates.has(delegate)) throw new Error('unknown transaction delegate');
     approvedReferences.add(receiver);
+    const outer = symbolOf(receiver) === outerSymbol;
+    if (outer && !(delegate === 'dataSubjectRequest' && ['create', 'update'].includes(method))) {
+      throw new Error('outer client only permits explicit ledger writes');
+    }
     if (readMethods.has(method)) return;
     if (readOnlySymbols.has(symbolOf(receiver)!)) throw new Error('read-only helper contains a transaction mutation');
     if (delegates.has(delegate as (typeof ERASE_DELEGATES)[number]) && ['update', 'updateMany'].includes(method)) return delegate;
     // Ledger writes are not primary erasure payloads, but must also have an
     // explicit contract rather than silently falling outside the guard.
-    const ledgerKeys = delegate === 'dataSubjectRequest' && method === 'update'
+    // Only the outer PROCESSING create / FAILED update, transaction COMPLETED
+    // update and audit create are allowed. No other ledger operation is trusted.
+    const ledgerKeys = outer && delegate === 'dataSubjectRequest' && method === 'create'
+      ? ['type', 'subjectEmail', 'status', 'requestedByClerkId', 'eventId', 'notes']
+      : delegate === 'dataSubjectRequest' && method === 'update'
       ? ['activeErasureKey', 'status', 'completedAt', 'notes']
       : delegate === 'auditLog' && method === 'create'
         ? ['actorType', 'actorId', 'action', 'entityType', 'entityId', 'diff'] : undefined;
@@ -645,6 +688,15 @@ function assertPrimaryWritePayloads(text: string, overrides: Readonly<Record<str
       return prop.name.text;
     });
     expect(keys.sort(), delegate).toEqual(ledgerKeys.sort());
+    if (outer) {
+      const literal = (key: string): string | undefined => {
+        const property = payload.properties.find(prop => ts.isPropertyAssignment(prop) && ts.isIdentifier(prop.name) && prop.name.text === key);
+        return property && ts.isPropertyAssignment(property) && ts.isStringLiteral(property.initializer) ? property.initializer.text : undefined;
+      };
+      if (literal('status') !== (method === 'create' ? 'PROCESSING' : 'FAILED') ||
+          (method === 'create' && literal('type') !== 'ERASURE')) throw new Error('outer ledger lifecycle must be explicit');
+      outerLedgerCalls.set(method, (outerLedgerCalls.get(method) ?? 0) + 1);
+    }
   };
   const writeData = (call: ts.CallExpression, delegate: string): ts.Expression => {
     const args = call.arguments[0];
@@ -708,7 +760,7 @@ function assertPrimaryWritePayloads(text: string, overrides: Readonly<Record<str
   const checkReferences = (node: ts.Node): void => {
     if (isClient(node) && !bindings.has(node) && !approvedReferences.has(node)) {
       const parent = node.parent;
-      const reader = ts.isCallExpression(parent) && parent.arguments[0] === node &&
+      const reader = symbolOf(node) !== outerSymbol && ts.isCallExpression(parent) && parent.arguments[0] === node &&
         parent.arguments.length === 2 && !parent.arguments.some(ts.isSpreadElement) &&
         readHelpers.some(([name]) => isHelper(parent.expression, name));
       if (!reader) throw new Error('unproven transaction reference: computed or indirect primary access, alias, raw query or unapproved helper');
@@ -717,7 +769,10 @@ function assertPrimaryWritePayloads(text: string, overrides: Readonly<Record<str
   };
   checkReferences(source);
   for (const [, helper] of readHelpers) checkReferences(helper);
-  expect([...found.keys()].sort()).toEqual([...ERASE_MODELS].sort());
+  for (const method of ['create', 'update']) {
+    if (outerLedgerCalls.get(method) !== 1) throw new Error(`outer ledger ${method} must occur exactly once`);
+  }
+  if (JSON.stringify([...found.keys()].sort()) !== JSON.stringify([...ERASE_MODELS].sort())) throw new Error('primary write model inventory does not match erase models');
 }
 it('matches every primary write payload and helper to the catalog field lists', () => {
   assertPrimaryWritePayloads(readFileSync(path.resolve('src/lib/data-subject-rights/erase.ts'), 'utf8'));
@@ -841,7 +896,7 @@ it.each([
   const text = readFileSync(path.resolve('src/lib/data-subject-rights/erase.ts'), 'utf8');
   const original = /tx\.registrationAnswer\.updateMany\(\{[\s\S]*?data: \{ value: '\[redacted\]' \},\s*\}\)/;
   expect(text).toMatch(original);
-  expect(() => assertPrimaryWritePayloads(text.replace(original, `tx.registrationAnswer.updateMany(${args})`))).toThrow();
+  expect(() => assertPrimaryWritePayloads(text.replace(original, `tx.registrationAnswer.updateMany(${args})`))).toThrow(/registrationAnswer (write requires one inline argument object|has an unsupported or duplicate write argument property)/);
 });
 it.each([
   'tx.registration.updateMany({ ...args, data: {} })',
@@ -850,7 +905,7 @@ it.each([
   'tx.registration.updateMany(args, overrides)',
 ])('rejects grouped writer overrides: %s', (writer) => {
   const text = readFileSync(path.resolve('src/lib/data-subject-rights/erase.ts'), 'utf8');
-  expect(() => assertPrimaryWritePayloads(text.replace('tx.registration.updateMany(args)', writer))).toThrow();
+  expect(() => assertPrimaryWritePayloads(text.replace('tx.registration.updateMany(args)', writer))).toThrow(/grouped writer must forward its sole argument unchanged/);
 });
 
 it.each(['clerkId', 'memberClerkIds', 'userIds'])('rejects scalar ID discovery for a list: %s', (field) => {
@@ -868,7 +923,7 @@ it.each([
   'tx.registrationAnswer[method]({ data: {} })',
 ])('rejects computed write routes: %s', (write) => {
   const text = readFileSync(path.resolve('src/lib/data-subject-rights/erase.ts'), 'utf8');
-  expect(() => assertPrimaryWritePayloads(`${text}\n${write};`)).toThrow(/computed/);
+  expect(() => assertPrimaryWritePayloads(text.replace('const emails =', `${write};\nconst emails =`))).toThrow(/computed/);
 });
 it.each([
   'otherGrouping(liveRegs, (reg) => registrationErasureUpdate(reg.email))',
@@ -890,7 +945,7 @@ it.each(['id', 'email', 'phone'] as const)('rejects a %s scalar selector targeti
 
 it.each(['externalArgs', 'Object.assign({ data: { value: "[redacted]" } }, overrides)'])('rejects an extra opaque write: %s', (args) => {
   const text = readFileSync(path.resolve('src/lib/data-subject-rights/erase.ts'), 'utf8');
-  expect(() => assertPrimaryWritePayloads(`${text}\ntx.registrationAnswer.updateMany(${args});`)).toThrow(/inline argument/);
+  expect(() => assertPrimaryWritePayloads(text.replace('const emails =', `tx.registrationAnswer.updateMany(${args});\nconst emails =`))).toThrow(/inline argument/);
 });
 it.each([
   '(tx.registrationAnswer).updateMany(externalArgs)',
@@ -901,7 +956,7 @@ it.each([
   'tx.registrationAnswer.updateMany.bind(null, externalArgs)()',
 ])('rejects wrapped or indirect writes: %s', (write) => {
   const text = readFileSync(path.resolve('src/lib/data-subject-rights/erase.ts'), 'utf8');
-  expect(() => assertPrimaryWritePayloads(`${text}\n${write};`)).toThrow(/inline argument|indirect primary/);
+  expect(() => assertPrimaryWritePayloads(text.replace('const emails =', `${write};\nconst emails =`))).toThrow(/inline argument|indirect primary/);
 });
 it.each([
   ['registrationErasureUpdate(reg.email)', 'registrationErasureUpdate(reg.email, overrides)'],
@@ -916,7 +971,7 @@ it.each([
 
 it.each(['create', 'createMany', 'createManyAndReturn', 'updateManyAndReturn', 'upsert', 'delete', 'deleteMany'])('rejects unrecognized primary mutation %s', (method) => {
   const text = readFileSync(path.resolve('src/lib/data-subject-rights/erase.ts'), 'utf8');
-  expect(() => assertPrimaryWritePayloads(`${text}\ntx.registrationAnswer.${method}(externalArgs);`)).toThrow(/unsupported primary method/);
+  expect(() => assertPrimaryWritePayloads(text.replace('const emails =', `tx.registrationAnswer.${method}(externalArgs);\nconst emails =`))).toThrow(/unsupported primary method/);
 });
 
 it.each([
@@ -939,7 +994,7 @@ it.each([
   const text = readFileSync(path.resolve('src/lib/data-subject-rights/erase.ts'), 'utf8');
   // Preserve all legitimate writes: duplicate/missing payload checks cannot
   // accidentally make these regressions pass.
-  expect(() => assertPrimaryWritePayloads(text.replace('const emails =', `${route}\nconst emails =`))).toThrow();
+  expect(() => assertPrimaryWritePayloads(text.replace('const emails =', `${route}\nconst emails =`))).toThrow(/unproven transaction reference|indirect primary call|computed or raw transaction call|unknown transaction delegate/);
 });
 it.each([
   'const registrationErasureUpdate = (_email: string) => ({});',
@@ -948,7 +1003,7 @@ it.each([
   'const groupByErasurePayload = (_rows: unknown, _factory: unknown) => [];',
 ])('rejects a shadowed trusted helper: %s', (shadow) => {
   const text = readFileSync(path.resolve('src/lib/data-subject-rights/erase.ts'), 'utf8');
-  expect(() => assertPrimaryWritePayloads(text.replace('async (tx) => {', `async (tx) => {\n${shadow}`))).toThrow();
+  expect(() => assertPrimaryWritePayloads(text.replace('async (tx) => {', `async (tx) => {\n${shadow}`))).toThrow(/Registration must call registrationErasureUpdate|unproven transaction reference|primary write model inventory does not match erase models|unrecognized payload grouping|registration write requires one inline argument object/);
 });
 it.each([
   'emailLists', 'alternateEmailLists', 'phoneNorm', 'phoneNormalized', 'phoneE164',
@@ -958,8 +1013,8 @@ it.each([
   expect(readSchemaModels(`model Probe {\n ${field} String[]\n}`).get('Probe')?.[0]?.pii).toBe(true);
 });
 const tokenNames = ['', 'alternate', 'speaker', 'emergency'].flatMap(prefix =>
-  ['email', 'phone', 'mobile', 'msisdn', 'firstName', 'lastName', 'fullName', 'displayName', 'legalName', 'preferredName', 'clerk', 'userId', 'userIdentifier', 'xHandle', 'twitter', 'linkedin', 'instagram'].flatMap(root =>
-    ['', 'Norm', 'Normalized', 'E164', 'Number', 'Address', 'List', 'Archive'].flatMap(suffix =>
+  ['email', 'phone', 'mobile', 'msisdn', 'firstName', 'lastName', 'fullName', 'displayName', 'legalName', 'preferredName', 'clerk', 'userId', 'userIdentifier', 'xHandle', 'twitter', 'linkedin', 'instagram', 'username', 'surname', 'nickname', 'telephone', 'tel', 'cellphone', 'photo', 'photograph', 'avatar', 'emailaddress', 'eMail'].flatMap(root =>
+    ['', 'Norm', 'Normalized', 'E164', 'Number', 'Address', 'List', 'Archive', '1', '2', '2Archive'].flatMap(suffix =>
       ['', 's'].map(plural => `${prefix}${prefix ? root[0]!.toUpperCase() + root.slice(1) : root}${suffix}${plural}`))));
 it('detects generated prefix × root × suffix × plural personal fields', () => {
   for (const field of tokenNames) for (const type of ['String', 'String?', 'String[]']) {
@@ -981,7 +1036,7 @@ it.each(['subject', 'volunteers'])('rejects transaction escapes inside approved 
     'unknownHelper(db);',
   ]) {
     expect(original).toContain(anchor);
-    expect(() => assertPrimaryWritePayloads(text, { [module]: original.replace(anchor, `${route}\n${anchor}`) }), route).toThrow();
+    expect(() => assertPrimaryWritePayloads(text, { [module]: original.replace(anchor, `${route}\n${anchor}`) }), route).toThrow(/unproven transaction reference|read-only helper contains a transaction mutation|computed or raw transaction call/);
   }
 });
 it('accepts renamed imports by resolved identity', () => {
@@ -1009,7 +1064,7 @@ it('keeps configuration name exemptions scoped to individual live fields', () =>
 });
 it('classifies the complete live-schema delta introduced by token detection', () => {
   // This is the replaced detector, used only to calculate the regression delta.
-  // Production detection above must not consult or extend it.
+  // Keep this copy frozen to measure additions beyond the legacy baseline.
   const previous = /(?:emails?|emailNorm|emailNormalized|emailList|emailAddress(?:es)?|phones?|phoneNumbers?|names?|clerk.*ids?|userIds?)$|^(?:bio|xHandle)$|^(?:photo|avatar|linkedin|twitter)/i;
   const detected = [...readSchemaModels(schemaFile())].flatMap(([model, fields]) =>
     fields.filter(field => /^String(?:\?|\[\])?$/.test(field.type) && isPiiFieldName(field.name) && !previous.test(field.name))
@@ -1029,4 +1084,107 @@ it('classifies the complete live-schema delta introduced by token detection', ()
   for (const [field, kind] of Object.entries(classifications)) {
     expect(PII_FIELD_CLASSIFICATIONS[field]?.split(':')[0], field).toBe(kind);
   }
+});
+
+// Round 15: preserve the legitimate source writes while probing client escapes.
+it.each([
+  'db["$transaction"](async (t) => t.registrationAnswer.updateMany({ data: {} }));',
+  '(0, db.$transaction)(async (t) => t.registrationAnswer.updateMany({ data: {} }));',
+  'const transaction = db.$transaction; transaction(async (t) => t.registrationAnswer.updateMany({ data: {} }));',
+  'db.$transaction.call(db, async (t) => t.registrationAnswer.updateMany({ data: {} }));',
+])('rejects an unrecognized transaction reference: %s', route => {
+  const text = readFileSync(path.resolve('src/lib/data-subject-rights/erase.ts'), 'utf8');
+  expect(() => assertPrimaryWritePayloads(text.replace('const anonymizedEmail =', `${route}\nconst anonymizedEmail =`)))
+    .toThrow(/unrecognized transaction reference/);
+});
+it.each([
+  ['db.registrationAnswer.updateMany({ data: {} });', /outer client only permits explicit ledger writes/],
+  ['db.$executeRawUnsafe("DELETE FROM RegistrationAnswer");', /computed or raw transaction call/],
+  ['const outer = db; outer.registrationAnswer.updateMany({ data: {} });', /unproven transaction reference/],
+  ['unknownHelper(db);', /unproven transaction reference/],
+  ['findSubjectRegistrations(db, subjectEmail);', /unproven transaction reference/],
+  ['db.dataSubjectRequest.deleteMany({});', /outer client only permits explicit ledger writes/],
+  ['db.auditLog.create({ data: {} });', /outer client only permits explicit ledger writes/],
+  ['db.registrationAnswer.findMany({});', /outer client only permits explicit ledger writes/],
+  ['const { registrationAnswer } = db;', /unproven transaction reference/],
+  ['db.$executeRaw`DELETE FROM "RegistrationAnswer"`;', /unproven transaction reference/],
+])('rejects an outer-client escape: %s', (route, message) => {
+  const text = readFileSync(path.resolve('src/lib/data-subject-rights/erase.ts'), 'utf8');
+  expect(() => assertPrimaryWritePayloads(text.replace('const anonymizedEmail =', `${route}\nconst anonymizedEmail =`)))
+    .toThrow(message);
+});
+it('binds renamed transaction and outer clients by symbol', () => {
+  const text = readFileSync(path.resolve('src/lib/data-subject-rights/erase.ts'), 'utf8')
+    .replace(/\btx\b/g, 'transactionClient').replace(/\bdb\b/g, 'outerClient');
+  expect(() => assertPrimaryWritePayloads(text)).not.toThrow();
+  expect(() => assertPrimaryWritePayloads(text.replace('const emails =', 'unknownHelper(transactionClient);\nconst emails =')))
+    .toThrow(/unproven transaction reference/);
+  expect(() => assertPrimaryWritePayloads(text.replace('const emails =', 'outerClient.registrationAnswer.updateMany({ data: {} });\nconst emails =')))
+    .toThrow(/outer client only permits explicit ledger writes/);
+});
+it('does not approve a shadowed outer client ledger write', () => {
+  const text = readFileSync(path.resolve('src/lib/data-subject-rights/erase.ts'), 'utf8');
+  expect(() => assertPrimaryWritePayloads(text.replace('const emails =',
+    'db.$transaction(async (db) => { await db.dataSubjectRequest.create({ data: {} }); });\nconst emails =')))
+    .toThrow(/unsupported primary method or transaction delegate/);
+});
+it.each(['Unclassified', 'Post'])('CONFIG fields still enforce placement and person references on %s', model => {
+  const key = `${model}.reviewerClerkId`;
+  const classifications = PII_FIELD_CLASSIFICATIONS as Record<string, string>;
+  const saved = classifications[key];
+  try {
+    classifications[key] = 'CONFIG: Administrative provenance belongs to shared configuration and needs an explicit person-reference decision.';
+    expect(() => classify(`model ${model} {\n reviewerClerkId String\n}`))
+      .toThrow(model === 'Unclassified' ? /Unclassified stores personal data/ : /Post.reviewerClerkId: unclassified person reference/);
+  } finally {
+    if (saved === undefined) delete classifications[key];
+    else classifications[key] = saved;
+  }
+});
+it.each(['username', 'surname', 'nickname', 'telephone', 'telephoneNumber', 'tel', 'cellphone',
+  'emailaddress', 'eMail', 'githubUsername', 'photograph', 'email2', 'phone1', 'secondaryEmail2',
+  'secondary2Email', 'alternateTelephone2', 'speakerPhotographArchive', 'secondaryAvatar2'])
+('detects round-15 personal name %s', field => {
+  expect(isPiiFieldName(field), field).toBe(true);
+});
+it('never loses an old-regex match across generated names including digit suffixes', () => {
+  // Frozen pre-token detector; keep this independent of the detector above.
+  const old = /(?:emails?|emailNorm|emailNormalized|emailList|emailAddress(?:es)?|phones?|phoneNumbers?|names?|clerk.*ids?|userIds?)$|^(?:bio|xHandle)$|^(?:photo|avatar|linkedin|twitter)/i;
+  const exceptions: Record<string, string> = {}; // No legacy matches may be lost.
+  const names = new Set(['', 'secondary', 'github', 'user', 'sur', 'nick', 'cell', 'tele', '2'].flatMap(prefix =>
+    ['email', 'emailaddress', 'eMail', 'phone', 'telephone', 'name', 'username', 'surname', 'nickname',
+      'clerkOwnerId', 'userId', 'bio', 'xHandle', 'photo', 'photograph', 'avatar', 'linkedin', 'twitter'].flatMap(root =>
+      ['', 's', 'Norm', 'Normalized', 'List', 'Number', 'Address', 'Archive', '1', '2', '2Archive'].flatMap(suffix => {
+        const name = `${prefix}${root}${suffix}`;
+        const camel = `${prefix}${prefix ? root[0]!.toUpperCase() + root.slice(1) : root}${suffix}`;
+        return [name, camel, name.toUpperCase()];
+      }))));
+  expect(names.size).toBeGreaterThan(4000);
+  const lost = [...names].filter(name => old.test(name) && !isPiiFieldName(name));
+  for (const [name, reason] of Object.entries(exceptions)) {
+    expect(names.has(name) && old.test(name), name).toBe(true);
+    expect(reason.trim().length, name).toBeGreaterThan(40);
+  }
+  expect(lost.filter(name => !exceptions[name])).toEqual([]);
+});
+
+it('does not confuse a shadowed tx object with the bound client', () => {
+  const text = readFileSync(path.resolve('src/lib/data-subject-rights/erase.ts'), 'utf8');
+  expect(() => assertPrimaryWritePayloads(text.replace('const emails =',
+    '{ const tx = { registrationAnswer: { updateMany: () => 0 } }; tx.registrationAnswer.updateMany(); }\nconst emails ='))).not.toThrow();
+});
+it.each([
+  ["status: 'PROCESSING'", "status: 'COMPLETED'"],
+  ["status: 'FAILED'", "status: 'COMPLETED'"],
+  ["type: 'ERASURE'", "type: 'EXPORT'"],
+])('rejects an outer ledger lifecycle change from %s to %s', (before, after) => {
+  const text = readFileSync(path.resolve('src/lib/data-subject-rights/erase.ts'), 'utf8');
+  expect(text).toContain(before);
+  expect(() => assertPrimaryWritePayloads(text.replace(before, after))).toThrow(/outer ledger lifecycle must be explicit/);
+});
+it('rejects a duplicate approved outer ledger call', () => {
+  const text = readFileSync(path.resolve('src/lib/data-subject-rights/erase.ts'), 'utf8');
+  const extra = 'await db.dataSubjectRequest.create({ data: { type: "ERASURE", subjectEmail, status: "PROCESSING", requestedByClerkId: null, eventId: null, notes: "extra" } });';
+  expect(() => assertPrimaryWritePayloads(text.replace('const anonymizedEmail =', `${extra}\nconst anonymizedEmail =`)))
+    .toThrow(/outer ledger create must occur exactly once/);
 });
