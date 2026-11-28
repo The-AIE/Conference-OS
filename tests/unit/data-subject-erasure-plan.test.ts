@@ -166,6 +166,24 @@ describe("primary erasure field oracle", () => {
     expect(plan(primary("VolunteerProfile"), { id: "row-1", ...oracle.terminal, otherHelp: null, internalNotes: null }))
       .toEqual({ otherHelp: "", internalNotes: "" });
   });
+  it.each([null, false, 42, ["Setup", "AV"], { choices: ["Setup"], details: { contact: email } }].map((value) => ({ value })))(
+    "replaces a JSON registration answer with its fixed terminal ($value)", ({ value }) => {
+      const row = { id: "row-1", value };
+      const before = structuredClone(row);
+      const delta = plan(primary("RegistrationAnswer"), row);
+      expect(delta).toEqual({ value: "[redacted]" });
+      expect(row).toEqual(before);
+      expect(plan(primary("RegistrationAnswer"), { ...row, ...delta })).toEqual({});
+    },
+  );
+  it("rejects invalid JSON answers and nonscalar scalar literals", () => {
+    for (const value of [{ nested: undefined }, [skip], NaN, new Date(), new Map()]) {
+      expect(() => plan(primary("RegistrationAnswer"), { id: "row-1", value })).toThrow();
+    }
+    expect(() => plan(primary("VolunteerBenefitGrant"), {
+      id: "row-1", labelSnapshot: { nested: "not a string" }, conditionsSnapshot: "[redacted]",
+    })).toThrow();
+  });
 });
 
 describe("exact generic operations", () => {
