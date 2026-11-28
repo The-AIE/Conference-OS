@@ -154,7 +154,7 @@ export async function POST(request: NextRequest) {
     );
 
     if (!result.ok) {
-      if ('reason' in result && result.reason === 'not_owner') {
+      if ('reason' in result) {
         return NextResponse.json(
           { ok: true },
           { status: 200, headers: { 'Cache-Control': 'no-store' } }
