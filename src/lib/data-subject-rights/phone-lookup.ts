@@ -13,7 +13,9 @@ export function phoneDigits(value: string): string {
 export function phoneDigitVariants(value: string): string[] {
   const digits = phoneDigits(value);
   if (digits.length === 10) return [digits, `1${digits}`];
-  if (digits.length === 11 && /^(?:\+1|%2b1)/i.test(value.trimStart())) return [digits, digits.slice(1)];
+  const national = digits.slice(1);
+  if (digits.length === 11 && /^(?:\+1|%2b1)/i.test(value.trimStart()) &&
+      national.length >= 7 && phoneDigits(national) === national) return [digits, national];
   return [digits];
 }
 

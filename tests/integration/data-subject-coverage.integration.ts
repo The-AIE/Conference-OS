@@ -100,6 +100,19 @@ async function main() {
       { models: COVERAGE_MODELS.filter(s => s.model === 'CommPreference') });
     assert.deepEqual(found.idsByDelegate.commPreference.sort(), expectedNanpIds, phone);
   }
+  // A stripped national variant must remain canonical, or SQL can select a
+  // row that the ownership recheck rejects (and abort the whole discovery).
+  const fixedPointPhones = ['+10055512345', '0055512345', '55512345'];
+  for (const [index, phone] of fixedPointPhones.entries()) {
+    await db.commPreference.create({ data: { id: `fix4-phone-fixed-${index}`, email: `fixed-${index}@example.invalid`, phone, channel: 'sms', category: 'transactional' } });
+  }
+  for (const phone of ['+10055512345', '%2B10055512345']) {
+    assert.deepEqual(await findIdsByPhone(db, 'CommPreference', 'phone', [phone]), ['fix4-phone-fixed-0']);
+    const found = await harvestSubjectCoverage(db, subjectCoverageContext({ subjectEmail: email, phones: [phone] }),
+      { models: COVERAGE_MODELS.filter(s => s.model === 'CommPreference') });
+    assert.deepEqual(found.idsByDelegate.commPreference, ['fix4-phone-fixed-0']);
+    assert.deepEqual(fixedPointPhones.map(stored => phoneValueMatches(stored, [phone])), [true, false, false]);
+  }
   for (const phone of ['13812345678', '3812345678']) {
     await db.commPreference.create({ data: { id: `fix4-phone-direction-${phone}`, email: `direction-${phone}@example.invalid`, phone, channel: 'sms', category: 'transactional' } });
   }

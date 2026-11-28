@@ -10,7 +10,7 @@ import {
   isAnonymizedEmail, isErasedCapability, legacyAnonymizeEmail, normalizeSubjectEmail,
   subjectEmailLookupValues, subjectLedgerKey, volunteerErasedAlias, parseErasedAlias,
 } from '@/lib/data-subject-rights/alias';
-import { PHONE_COLUMNS, findIdsByPhone, phoneDigits, phoneValueMatches, subjectPhoneDigits } from '@/lib/data-subject-rights/phone-lookup';
+import { PHONE_COLUMNS, findIdsByPhone, phoneDigits, phoneDigitVariants, phoneValueMatches, subjectPhoneDigits } from '@/lib/data-subject-rights/phone-lookup';
 import { redactString, rewriteReceiptEmails, valueMentionsSubject } from '@/lib/data-subject-rights/redact';
 import { createErasureRequest, DSAR_STALE_PROCESSING_MS } from '@/lib/data-subject-rights/requests';
 import { flagStaleProcessingDataSubjectRequests, type DsarWatchdogDb } from '@/inngest/data-subject-request-watchdog';
@@ -18,6 +18,20 @@ import type { DataSubjectTransactionalDb } from '@/lib/data-subject-rights/subje
 
 const EMAIL = 'ada@example.com';
 const PHONE = '+15551234567';
+it('emits only fixed-point phone variants across generated national prefixes', () => {
+  const failures: string[] = [];
+  for (let prefix = 0; prefix < 1000; prefix++) {
+    const national = `${String(prefix).padStart(3, '0')}5551234`;
+    for (const value of [national, `+1${national}`, `%2B1${national}`, `001${national}`]) {
+      for (const variant of phoneDigitVariants(value)) {
+        if (variant.length < 7 || phoneDigits(variant) !== variant) failures.push(`${value}: ${variant}`);
+      }
+    }
+  }
+  expect(failures).toEqual([]);
+  expect(phoneDigitVariants('+10055512345')).toEqual(['10055512345']);
+  expect(phoneDigitVariants('+15551234567')).toEqual(['15551234567', '5551234567']);
+});
 const bag = { subjectEmail: EMAIL, emails: [EMAIL], phones: new Set([PHONE]), clerk: new Set(['user_ada']), ids: ['reg_ada'] };
 
 afterEach(() => vi.unstubAllEnvs());

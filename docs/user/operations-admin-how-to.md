@@ -197,7 +197,9 @@ minimum; an invalid supplied phone rejects discovery instead of being silently
 ignored. Punctuation and `00` variants normalize to the same digits. International
 `+44…` and `0044…` forms match. A 10-digit subject matches the same number prefixed with `1`.
 Only an 11-digit subject explicitly supplied with `+1` or `%2B1` also
-matches its 10-digit national form. A bare 11-digit subject starting with
+matches its 10-digit national form when that form stays unchanged by normalization.
+For example, `+10055512345` does not expand to `0055512345` or `55512345`.
+A bare 11-digit subject starting with
 `1` is never reduced: `13812345678` does not match `3812345678`. This
 directional rule also applies to indexed whole-column lookup. Leading `%2B`/`%2b` is decoded as plus. Other country
 codes and trunk prefixes are not inferred. A shared or recycled number can identify more than one person, so review the matched records before proceeding.

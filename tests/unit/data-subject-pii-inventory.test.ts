@@ -33,9 +33,11 @@ function piiNameTokens(name: string): string[] {
     .replace(/([a-z0-9])([A-Z])/g, '$1 $2')
     .toLowerCase().split(/[^a-z0-9]+/).flatMap(token => token.endsWith('s') ? [token, token.slice(0, -1)] : [token]);
 }
+const PHONE_PII_TOKENS = ['cell', 'sms', 'fax', 'whatsapp', 'phone', 'telephone', 'tel', 'cellphone', 'mobile', 'msisdn'];
+const EMAIL_PII_TOKENS = ['mail', 'email', 'emailaddress'];
 function isPiiFieldName(name: string): boolean {
   const tokens = piiNameTokens(name);
-  return LEGACY_PII_NAME.test(name) || tokens.some(token => ['mail', 'cell', 'sms', 'fax', 'whatsapp', 'headshot', 'dob', 'birthdate', 'birthday', 'address', 'email', 'emailaddress', 'phone', 'telephone', 'tel', 'cellphone', 'mobile', 'msisdn', 'name', 'username', 'surname', 'nickname', 'clerk', 'handle', 'twitter', 'linkedin', 'instagram', 'bio', 'photo', 'photograph', 'avatar'].includes(token)) ||
+  return LEGACY_PII_NAME.test(name) || tokens.some(token => [...PHONE_PII_TOKENS, ...EMAIL_PII_TOKENS, 'headshot', 'dob', 'birthdate', 'birthday', 'address', 'name', 'username', 'surname', 'nickname', 'clerk', 'handle', 'twitter', 'linkedin', 'instagram', 'bio', 'photo', 'photograph', 'avatar'].includes(token)) ||
     (tokens.includes('profile') && tokens.some(token => ['image', 'picture'].includes(token))) ||
     (tokens.includes('birth') && tokens.includes('year')) ||
     (tokens.includes('date') && tokens.includes('birth')) ||
@@ -194,11 +196,17 @@ function classify(schemaText: string, live = false): void {
   for (const [key, reason] of Object.entries(PII_FIELD_CLASSIFICATIONS)) {
     const [model, column] = key.split('.');
     if (!models.get(model!)?.some(field => field.name === column && isPiiFieldName(column!))) throw new Error(`${key} is not a token-detected schema field`);
-    if (!/^(OWNED|LINKED|CONFIG)(:|\/)/.test(reason) || reason.length < 40 || /\b(todo|later|tbd|fixme)\b/i.test(reason)) throw new Error(`${key} needs an explicit ownership classification reason`);
-    if (reason.startsWith('OWNED:')) {
+    const classification = /^(OWNED|LINKED|CONFIG)(?:\/(cleared|redacted|exported|retained-provenance))?:\s+\S/.exec(reason);
+    if (!classification || (classification[2] && classification[1] !== 'OWNED') ||
+        reason.length < 40 || /\b(todo|later|tbd|fixme)\b/i.test(reason)) throw new Error(`${key} needs an explicit ownership classification reason`);
+    const [, category, action] = classification;
+    if (category === 'OWNED' && action !== 'retained-provenance') {
       const spec = COVERAGE_MODELS.find(spec => spec.model === model);
       const primary = (PRIMARY_WRITE_FIELDS as Record<string, readonly string[]>)[model!] ?? [];
-      if (!primary.includes(column!) && (!spec?.ownedColumns?.includes(column!) || !(column! in spec.redact) || !spec.exportFields.includes(column!))) throw new Error(`${key} is not covered by its owned field policy`);
+      const covered = spec?.ownership === 'owned' &&
+        (!spec.ownedColumns || spec.ownedColumns.includes(column!)) &&
+        (action === 'exported' || column! in spec.redact) && spec.exportFields.includes(column!);
+      if (!(action !== 'exported' && primary.includes(column!)) && !covered) throw new Error(`${key} is not covered by its owned field policy`);
     }
   }
   for (const spec of COVERAGE_MODELS) {
@@ -502,8 +510,37 @@ describe('data-subject PII inventory', () => {
 });
 
 
-// No owned identifier omissions are currently accepted. Any future exception
-// must give its reason here AND verbatim in KNOWN_LIMITS.
+it.each([
+  ...['phone', 'telephone', 'tel', 'cellphone', 'mobile', 'msisdn', 'cell', 'sms', 'fax', 'whatsapp'].map(root => [root, 'phone'] as const),
+  ...['email', 'emailaddress', 'eMail', 'mail'].map(root => [root, 'email'] as const),
+  ...['clerkId', 'userId'].map(root => [root, 'id'] as const),
+].flatMap(([root, kind]) => ['', '1', '2', '2Archive'].flatMap(suffix =>
+  ['', 'secondary'].map(prefix => [`${prefix}${prefix ? root[0]!.toUpperCase() + root.slice(1) : root}${suffix}`, kind] as const))))(
+  'requires the matching selector for detected identifier %s', (field, kind) => {
+    const spec = { ...COVERAGE_MODELS.find(s => s.model === 'BroadcastRecipient')!, email: [], phone: [], id: [], emailList: [], redact: { [field]: 'null' as const } };
+    const schema = readSchemaModels(`model BroadcastRecipient {\n ${field} String?\n}`);
+    expect(schema.get('BroadcastRecipient')?.[0]?.pii).toBe(true);
+    expect(missingOwnedSelectors([spec], schema)).toEqual([`BroadcastRecipient.${field}`]);
+    const selected = kind === 'id' ? { ...spec, id: [[field, 'clerk']] as const } : { ...spec, [kind]: [field] };
+    expect(missingOwnedSelectors([selected], schema)).toEqual([]);
+  },
+);
+it.each(['emailVerifyTokenHash', 'phoneVerifyCodeHash'])('keeps the explicit Registration.%s non-identifier decision', field => {
+  const spec = { ...COVERAGE_MODELS.find(s => s.model === 'CommPreference')!, model: 'Registration', redact: { [field]: 'null' as const } };
+  const schema = readSchemaModels(`model Registration {\n ${field} String?\n}`);
+  expect(schema.get('Registration')?.[0]?.pii).toBe(true);
+  expect(missingOwnedSelectors([spec], schema)).toEqual([]);
+  const unknown = { ...spec, model: 'CommPreference' };
+  expect(missingOwnedSelectors([unknown], readSchemaModels(`model CommPreference {\n ${field} String?\n}`)))
+    .toEqual([`CommPreference.${field}`]);
+});
+// These digests contain personal data but cannot identify a subject by contact
+// value. Scope exceptions to the classified field, never a global Hash suffix.
+const NON_CONTACT_FIELDS: Readonly<Record<string, string>> = {
+  'Registration.emailVerifyTokenHash': PII_FIELD_CLASSIFICATIONS['Registration.emailVerifyTokenHash']!,
+  'Registration.phoneVerifyCodeHash': PII_FIELD_CLASSIFICATIONS['Registration.phoneVerifyCodeHash']!,
+};
+// Identifier omissions must give their reason here AND verbatim in KNOWN_LIMITS.
 const SELECTOR_EXEMPTIONS: Readonly<Record<string, string>> = {
   'Sponsor.clerkUserId': PII_EXEMPTIONS.Sponsor!,
 };
@@ -512,9 +549,11 @@ function missingOwnedSelectors(models: readonly (typeof COVERAGE_MODELS)[number]
   for (const spec of models.filter((item) => item.ownership === 'owned')) {
     for (const [field, op] of Object.entries(spec.redact)) {
       const key = `${spec.model}.${field}`;
-      const phone = /phones?(?:numbers?)?$/i.test(field);
-      const clerk = /(?:clerk.*ids?|userIds?)$/i.test(field);
-      const email = /email(?:s|norm|normalized|list|address(?:es)?)?$/i.test(field) || ['alias', 'aliasAny', 'aliasRow', 'emails'].includes(op);
+      if (NON_CONTACT_FIELDS[key]) continue;
+      const tokens = piiNameTokens(field);
+      const phone = tokens.some(token => PHONE_PII_TOKENS.includes(token)) || /phones?(?:numbers?)?$/i.test(field);
+      const clerk = tokens.includes('clerk') || (tokens.includes('user') && tokens.some(token => ['id', 'identifier'].includes(token))) || /(?:clerk.*ids?|userIds?)$/i.test(field);
+      const email = tokens.some(token => EMAIL_PII_TOKENS.includes(token)) || /email(?:s|norm|normalized|list|address(?:es)?)?$/i.test(field) || ['alias', 'aliasAny', 'aliasRow', 'emails'].includes(op);
       const type = schema.get(spec.model)?.find(item => item.name === field)?.type;
       const scalar = /^String\??$/.test(type ?? '');
       const selects = phone
@@ -735,14 +774,16 @@ function assertPrimaryWritePayloads(text: string, overrides: Readonly<Record<str
       return prop.name.text;
     });
     expect(keys.sort(), delegate).toEqual(ledgerKeys.sort());
+    const literal = (key: string): string | undefined => {
+      const property = payload.properties.find(prop => ts.isPropertyAssignment(prop) && ts.isIdentifier(prop.name) && prop.name.text === key);
+      return property && ts.isPropertyAssignment(property) && ts.isStringLiteral(property.initializer) ? property.initializer.text : undefined;
+    };
     if (outer) {
-      const literal = (key: string): string | undefined => {
-        const property = payload.properties.find(prop => ts.isPropertyAssignment(prop) && ts.isIdentifier(prop.name) && prop.name.text === key);
-        return property && ts.isPropertyAssignment(property) && ts.isStringLiteral(property.initializer) ? property.initializer.text : undefined;
-      };
       if (literal('status') !== (method === 'create' ? 'PROCESSING' : 'FAILED') ||
           (method === 'create' && literal('type') !== 'ERASURE')) throw new Error('outer ledger lifecycle must be explicit');
       outerLedgerCalls.set(method, (outerLedgerCalls.get(method) ?? 0) + 1);
+    } else if (delegate === 'dataSubjectRequest' && literal('status') !== 'COMPLETED') {
+      throw new Error('transaction ledger lifecycle must be explicit');
     }
   };
   const writeData = (call: ts.CallExpression, delegate: string): ts.Expression => {
@@ -877,6 +918,42 @@ it('rejects a new unclassified person reference on an already covered model', ()
   expect(() => classify(`model CrmContact {\n id String @id\n newReviewedBy String\n}`)).toThrow(/CrmContact.newReviewedBy.*unclassified person reference/);
 });
 
+it.each(['cleared', 'redacted', 'exported'].flatMap(action =>
+  (action === 'exported' ? ['exportFields'] : ['redact', 'exportFields']).map(policy => [action, policy])))
+('checks %s classification against EulaAcceptance %s', (action, policy) => {
+  const spec = COVERAGE_MODELS.find(item => item.model === 'EulaAcceptance')!;
+  const classifications = PII_FIELD_CLASSIFICATIONS as Record<string, string>;
+  const reason = classifications['EulaAcceptance.ipAddress']!;
+  const savedRedact = spec.redact;
+  const savedExport = spec.exportFields;
+  try {
+    classifications['EulaAcceptance.ipAddress'] = reason.replace('OWNED/cleared:', `OWNED/${action}:`);
+    if (policy === 'redact') {
+      const redact = { ...savedRedact };
+      delete redact.ipAddress;
+      (spec as { redact: typeof redact }).redact = redact;
+    } else {
+      (spec as { exportFields: readonly string[] }).exportFields = savedExport.filter(field => field !== 'ipAddress');
+    }
+    expect(() => classify(schemaFile(), true)).toThrow(/EulaAcceptance.ipAddress is not covered by its owned field policy/);
+  } finally {
+    classifications['EulaAcceptance.ipAddress'] = reason;
+    (spec as { redact: typeof savedRedact }).redact = savedRedact;
+    (spec as { exportFields: readonly string[] }).exportFields = savedExport;
+  }
+});
+it.each(['LINKED/cleared', 'CONFIG/redacted', 'LINKED/exported', 'OWNED/unknown', 'OWNED/cleared/extra'])(
+  'rejects invalid classification category/action %s', classification => {
+    const classifications = PII_FIELD_CLASSIFICATIONS as Record<string, string>;
+    const reason = classifications['EulaAcceptance.ipAddress']!;
+    try {
+      classifications['EulaAcceptance.ipAddress'] = reason.replace('OWNED/cleared', classification);
+      expect(() => classify(schemaFile(), true)).toThrow(/needs an explicit ownership classification reason/);
+    } finally {
+      classifications['EulaAcceptance.ipAddress'] = reason;
+    }
+  },
+);
 it('rejects shared columns added to the primary-speaker policy', () => {
   const spec = COVERAGE_MODELS.find((item) => item.model === 'Session')!;
   const saved = spec.exportFields;
@@ -1250,6 +1327,15 @@ it.each([
   expect(text).toContain(before);
   expect(() => assertPrimaryWritePayloads(text.replace(before, after))).toThrow(new Error('outer ledger lifecycle must be explicit'));
 });
+it.each(["'FAILED'", "'PROCESSING'", 'nextStatus', 'undefined'])(
+  'rejects a transaction ledger completion changed to %s', status => {
+    const text = readFileSync(path.resolve('src/lib/data-subject-rights/erase.ts'), 'utf8');
+    const anchor = "status: 'COMPLETED',\n            completedAt,";
+    expect(text).toContain(anchor);
+    expect(() => assertPrimaryWritePayloads(text.replace(anchor, `status: ${status},\n            completedAt,`)))
+      .toThrow(new Error('transaction ledger lifecycle must be explicit'));
+  },
+);
 it('rejects a duplicate approved outer ledger call', () => {
   const text = readFileSync(path.resolve('src/lib/data-subject-rights/erase.ts'), 'utf8');
   const extra = 'await db.dataSubjectRequest.create({ data: { type: "ERASURE", subjectEmail, status: "PROCESSING", requestedByClerkId: null, eventId: null, notes: "extra" } });';
