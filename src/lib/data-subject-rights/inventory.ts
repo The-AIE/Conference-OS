@@ -201,6 +201,7 @@ function linkedRow(because: string): string {
 }
 
 export const PII_EXEMPTIONS: Readonly<Record<string, string>> = {
+  TicketInvoice: 'LINKED: invoice sequence and issue metadata belong to retained financial evidence. A ticket order can contain different purchaser and billing parties; its relation alone does not establish single-person ownership.',
   WebhookSubscription: 'CONFIG: eventNames lists subscribed domain-event types, not personal names; the endpoint and signing secret configure shared delivery and are excluded from subject erasure and export.',
   DirectoryConnection: linkedRow('A directed edge links two people. Only the initiating subject side (source and createdAt) is exported via fromRegistrationId; peer identity and incoming edges are excluded. Erasure preserves the edge because removing it changes shared contact access.'),
   MessageBlock: linkedRow('A private block links two people. Only the blocker subject side (createdAt) is exported via blockerRegistrationId; blocked identity and incoming blocks are excluded. Erasure preserves this safety preference so it cannot restore unwanted inbound messages.'),
@@ -386,6 +387,19 @@ export const PII_FIELD_CLASSIFICATIONS: Readonly<Record<string, string>> = {
 
 /** Retained person references and broad-detector false positives, classified per column. */
 export const PERSON_REFERENCE_EXEMPTIONS: Readonly<Record<string, string>> = {
+  'Registration.ticketOrderId': 'OWNED/retained-link: registration keeps its purchase association; the order can include a different billing party and is not an identity anchor.',
+  'GroupOrder.ticketOrderId': 'OWNED/retained-link: group purchase retains its payment order association for accounting; the relation does not expand person ownership.',
+  'TicketInvoice.ticketOrderId': PII_EXEMPTIONS.TicketInvoice!,
+  'SpeakerApplicant.mergedIntoId': 'OWNED/retained-link: applicant merge history points to another applicant row and does not authorize following that row as a person identifier.',
+  'CfpSubmission.applicantId': 'OWNED/retained-link: submission keeps its applicant association while declared contact fields are erased; this is not a discovery selector.',
+  'CfpSubmissionNote.submissionId': PII_EXEMPTIONS.CfpSubmissionNote!,
+  'CfpScore.submissionId': PII_EXEMPTIONS.CfpScore!,
+  'CfpReviewRecusal.submissionId': PII_EXEMPTIONS.CfpReviewRecusal!,
+  'SpeakerComm.cfpSubmissionId': 'OWNED/retained-link: recipient email establishes communication ownership; the related submission is retained and cannot widen the subject.',
+  'VolunteerWaiverAcceptance.profileId': PII_EXEMPTIONS.VolunteerWaiverAcceptance!,
+  'VolunteerWaiverAcceptance.eventId': 'LINKED: eventId is the event component of the composite volunteer-profile relation; it preserves waiver evidence scope and cannot identify a person.',
+  'VolunteerBenefitGrant.profileId': 'OWNED/retained-link: the grant keeps its volunteer-profile association while primary erasure clears only the two declared snapshots.',
+  'CrmContactCollision.contactId': PII_EXEMPTIONS.CrmContactCollision!,
   // Explicit columns inherit the whole-row LINKED or CONFIG reason; new columns still fail the guard.
   'CfpSubmissionNote.authorClerkId': PII_EXEMPTIONS.CfpSubmissionNote!,
   'CfpCommunicationSettings.updatedByClerkId': PII_EXEMPTIONS.CfpCommunicationSettings!,

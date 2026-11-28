@@ -29,7 +29,7 @@ const LEGACY_PII_NAME = /(?:emails?|emailNorm|emailNormalized|emailList|emailAdd
 // may precede or follow a personal-data token.
 function piiNameTokens(name: string): string[] {
   return name.replace(/([a-zA-Z])([0-9])/g, '$1 $2').replace(/([0-9])([a-zA-Z])/g, '$1 $2')
-    .replace(/EMail/g, 'Email').replace(/(^|[^a-z])eMail/g, '$1email').replace(/([A-Z]+)([A-Z][a-z])/g, '$1 $2')
+    .replace(/whatsApp/g, 'whatsapp').replace(/WhatsApp/g, 'Whatsapp').replace(/EMail/g, 'Email').replace(/(^|[^a-z])eMail/g, '$1email').replace(/([A-Z]+)([A-Z][a-z])/g, '$1 $2')
     .replace(/([a-z0-9])([A-Z])/g, '$1 $2')
     .toLowerCase().split(/[^a-z0-9]+/).flatMap(token => token.endsWith('s') ? [token, token.slice(0, -1)] : [token]);
 }
@@ -50,7 +50,7 @@ function isClerkId(name: string, comment = ''): boolean {
   const tokens = piiNameTokens(name);
   return tokens.includes('clerk') ||
     (tokens.includes('user') && tokens.some(token => ['id', 'identifier'].includes(token))) ||
-    /(?:clerk.*ids?|userIds?)$/i.test(name) || /clerk[ -]+(?:user[ -]+)?id/i.test(comment);
+    /(?:clerk.*ids?|userIds?)$/i.test(name) || piiNameTokens(comment).some((token, index, tokens) => token === 'clerk' && (tokens[index + 1] === 'id' || (tokens[index + 1] === 'user' && tokens[index + 2] === 'id')));
 }
 
 const PERSON_REFERENCE_NAME = /(?:clerk.*ids?|userIds?|registrationIds?|By(?:Id)?)$/i;
@@ -68,7 +68,7 @@ export function readSchemaModels(schemaText: string): Map<string, SchemaField[]>
   let current: string | null = null;
   let depth = 0;
   let docs: string[] = [];
-  const registrationScalars = new Map<string, Set<string>>();
+  const personScalars = new Map<string, Set<string>>();
   // Consume strings and line comments first, so their block markers are inert.
   // Preserve newlines while removing block comments across model/field lines.
   const uncommented = schemaText.replace(/"(?:\\.|[^"\\])*"|\/\/[^\n]*|\/\*[\s\S]*?(?:\*\/|$)/g, token => {
@@ -110,17 +110,17 @@ export function readSchemaModels(schemaText: string): Map<string, SchemaField[]>
     if (field?.[1] && field[2] && !trimmed.startsWith('@@')) {
       const type = field[2];
       const optional = type.endsWith('?');
-      const named = isPiiFieldName(field[1]) && /^(?:String(?:\?|\[\])?|(?:DateTime|Json|Int|BigInt|Float|Decimal)\??)$/.test(type);
+      const named = isPiiFieldName(field[1]) && /^(?:String|DateTime|Json|Int|BigInt|Float|Decimal|Bytes)(?:\?|\[\])?$/.test(type);
       const marked = docs.some((doc) => /(^|\s)@pii\b/.test(doc));
       const comment = [...docs, unquoted.match(/\/\/.*$/)?.[0] ?? ''].join(' ');
       const clerkId = /^String(?:\?|\[\])?$/.test(type) && isClerkId(field[1], comment);
       const personReference = clerkId || (/^String(?:\?|\[\])?$/.test(type) && PERSON_REFERENCE_NAME.test(field[1]));
-      if (/^Registration\??$/.test(type)) {
+      if (/^(?:Registration|CrmContact|VolunteerProfile|CfpSubmission|TicketOrder|SpeakerApplicant)\??$/.test(type)) {
         const scalars = /fields:\s*\[([^\]]+)\]/.exec(structural)?.[1];
         if (scalars) {
-          const names = registrationScalars.get(current) ?? new Set<string>();
+          const names = personScalars.get(current) ?? new Set<string>();
           for (const name of scalars.split(',')) names.add(name.trim());
-          registrationScalars.set(current, names);
+          personScalars.set(current, names);
         }
       }
       models.get(current)?.push({
@@ -142,7 +142,7 @@ export function readSchemaModels(schemaText: string): Map<string, SchemaField[]>
   if (models.size === 0) {
     throw new Error('schema has no models; cannot evaluate PII models');
   }
-  for (const [model, names] of registrationScalars) {
+  for (const [model, names] of personScalars) {
     for (const field of models.get(model) ?? []) if (names.has(field.name)) {
       field.pii = true;
       field.personReference = true;
@@ -220,7 +220,9 @@ function classify(schemaText: string, live = false): void {
       const primary = (PRIMARY_WRITE_FIELDS as Record<string, readonly string[]>)[model!] ?? [];
       const covered = spec?.ownership === 'owned' &&
         (!spec.ownedColumns || spec.ownedColumns.includes(column!)) &&
-        (action === 'exported' || column! in spec.redact) && spec.exportFields.includes(column!);
+        (action === 'exported' || column! in spec.redact) && spec.exportFields.includes(column!) &&
+        (action !== 'cleared' || spec.redact[column!] === 'null') &&
+        (action !== 'redacted' || ['alias', 'aliasAny', 'aliasRow', 'name', 'text', 'json', 'emails', 'token'].includes(spec.redact[column!]!));
       if (!(action !== 'exported' && primary.includes(column!)) && !covered) throw new Error(`${key} is not covered by its owned field policy`);
     }
   }
@@ -232,7 +234,7 @@ function classify(schemaText: string, live = false): void {
       if (!PII_EXEMPTIONS[spec.model] || !spec.ownershipJustification || spec.ownership !== 'owned') {
         throw new Error(`${spec.model} column ownership must justify a narrow exception to a LINKED row`);
       }
-      for (const column of [...Object.keys(spec.redact), ...spec.exportFields, ...(spec.id ?? []).map(([field]) => field)]) {
+      for (const column of [...Object.keys(spec.redact), ...spec.exportFields, ...(spec.email ?? []), ...(spec.phone ?? []), ...(spec.emailList ?? []), ...(spec.actor ? ['actorId'] : []), ...(spec.id ?? []).flatMap(([field, , kind]) => kind ? [field, kind] : [field])]) {
         if (!spec.ownedColumns.includes(column)) throw new Error(`${spec.model}.${column} exceeds owned columns`);
       }
     }
@@ -623,15 +625,24 @@ function assertPrimaryWritePayloads(text: string, overrides: Readonly<Record<str
   // dependency (including a renamed/re-exported database client) needs review.
   const allowedImports: Record<string, readonly string[]> = {
     erase: ['@prisma/client', './subject', './volunteers'],
-    subject: ['node:crypto', '@prisma/client'],
+    subject: ['node:crypto', '@prisma/client', './email-identity'],
     volunteers: ['./subject'],
   };
   const forbidden = new Set(['arguments', 'eval', 'Function', 'constructor', 'globalThis', 'global', 'process', 'module', 'self', 'window', 'require']);
   for (const [filename, module] of sources) {
     const inspect = (node: ts.Node): void => {
-      if (ts.isIdentifier(node) && forbidden.has(node.text)) throw new Error(`forbidden primary write capability: ${node.text}`);
+      const propertyName = ts.isIdentifier(node) &&
+        ((ts.isPropertyAccessExpression(node.parent) && node.parent.name === node) ||
+          (ts.isPropertyAssignment(node.parent) && node.parent.name === node));
+      if (ts.isIdentifier(node) && forbidden.has(node.text) && (!propertyName || node.text === 'constructor')) {
+        throw new Error(`forbidden primary write capability: ${node.text}`);
+      }
+      if (ts.isElementAccessExpression(node) && ts.isStringLiteral(node.argumentExpression) && node.argumentExpression.text === 'constructor') {
+        throw new Error('forbidden primary write capability: constructor');
+      }
       if (ts.isCallExpression(node) && node.expression.kind === ts.SyntaxKind.ImportKeyword) throw new Error('dynamic import cannot prove the write contract');
-      if (ts.isImportEqualsDeclaration(node) || (ts.isExportDeclaration(node) && node.moduleSpecifier && !node.isTypeOnly)) {
+      if (ts.isImportEqualsDeclaration(node) || (ts.isExportDeclaration(node) && node.moduleSpecifier && !node.isTypeOnly &&
+          !(path.basename(filename) === 'subject.ts' && ts.isStringLiteral(node.moduleSpecifier) && node.moduleSpecifier.text === './email-identity'))) {
         throw new Error('unapproved value import cannot prove the write contract');
       }
       if (ts.isImportDeclaration(node)) {
@@ -694,6 +705,7 @@ function assertPrimaryWritePayloads(text: string, overrides: Readonly<Record<str
   const clientSymbols = new Set<ts.Symbol>();
   const readOnlySymbols = new Set<ts.Symbol>();
   const outerLedgerCalls = new Map<string, number>();
+  let transactionCompletions = 0;
   const bind = (parameter: ts.ParameterDeclaration, readOnly: boolean) => {
     if (!ts.isIdentifier(parameter.name) || parameter.initializer || parameter.dotDotDotToken) throw new Error('transaction client parameter must be a direct binding');
     const symbol = symbolOf(parameter.name);
@@ -746,7 +758,7 @@ function assertPrimaryWritePayloads(text: string, overrides: Readonly<Record<str
     while (ts.isPropertyAccessExpression(receiver) || ts.isElementAccessExpression(receiver)) {
       computed ||= ts.isElementAccessExpression(receiver);
       members.unshift(ts.isPropertyAccessExpression(receiver) ? receiver.name.text :
-        ts.isStringLiteralLike(receiver.argumentExpression) ? receiver.argumentExpression.text : undefined);
+        ts.isStringLiteralLike(receiver.argumentExpression) || ts.isNumericLiteral(receiver.argumentExpression) ? receiver.argumentExpression.text : undefined);
       receiver = unwrap(receiver.expression);
     }
     if (!isClient(receiver) && members.some(member => member === undefined ||
@@ -798,8 +810,9 @@ function assertPrimaryWritePayloads(text: string, overrides: Readonly<Record<str
       if (literal('status') !== (method === 'create' ? 'PROCESSING' : 'FAILED') ||
           (method === 'create' && literal('type') !== 'ERASURE')) throw new Error('outer ledger lifecycle must be explicit');
       outerLedgerCalls.set(method, (outerLedgerCalls.get(method) ?? 0) + 1);
-    } else if (delegate === 'dataSubjectRequest' && literal('status') !== 'COMPLETED') {
-      throw new Error('transaction ledger lifecycle must be explicit');
+    } else if (delegate === 'dataSubjectRequest') {
+      if (literal('status') !== 'COMPLETED') throw new Error('transaction ledger lifecycle must be explicit');
+      transactionCompletions += 1;
     }
   };
   const writeData = (call: ts.CallExpression, delegate: string): ts.Expression => {
@@ -831,15 +844,28 @@ function assertPrimaryWritePayloads(text: string, overrides: Readonly<Record<str
       if (!ts.isPropertyAssignment(prop) || !ts.isIdentifier(prop.name)) throw new Error(`${model} has an unsupported payload property`);
       // Exact keys alone cannot prove a write: Prisma omits skip/undefined.
       // Inspect nested expressions too (conditionals and object spreads).
+      const visited = new Set<ts.Node>();
+      const isPrismaImport = (node: ts.Node): boolean => {
+        if (!ts.isIdentifier(node)) return false;
+        return checker.getSymbolAtLocation(node)?.declarations?.some(declaration =>
+          ts.isImportSpecifier(declaration) && (declaration.propertyName ?? declaration.name).text === 'Prisma' &&
+          ts.isStringLiteral(declaration.parent.parent.parent.moduleSpecifier) &&
+          declaration.parent.parent.parent.moduleSpecifier.text === '@prisma/client') ?? false;
+      };
       const rejectOmissions = (node: ts.Node): void => {
+        if (visited.has(node)) return;
+        visited.add(node);
         const expression = unwrap(node);
         if ((ts.isIdentifier(expression) && expression.text === 'undefined') || ts.isVoidExpression(expression) ||
-            (ts.isPropertyAccessExpression(expression) && ts.isIdentifier(unwrap(expression.expression)) &&
-              unwrap(expression.expression).getText(source) === 'Prisma' && expression.name.text === 'skip') ||
-            (ts.isElementAccessExpression(expression) && ts.isIdentifier(unwrap(expression.expression)) &&
-              unwrap(expression.expression).getText(source) === 'Prisma' &&
+            (ts.isPropertyAccessExpression(expression) && isPrismaImport(unwrap(expression.expression)) && expression.name.text === 'skip') ||
+            (ts.isElementAccessExpression(expression) && isPrismaImport(unwrap(expression.expression)) &&
               ts.isStringLiteral(expression.argumentExpression) && expression.argumentExpression.text === 'skip')) {
           throw new Error(`${model} has an explicit omission payload value`);
+        }
+        if (ts.isIdentifier(expression)) {
+          for (const declaration of symbolOf(expression)?.declarations ?? []) {
+            if (ts.isVariableDeclaration(declaration) && declaration.initializer) rejectOmissions(declaration.initializer);
+          }
         }
         ts.forEachChild(expression, rejectOmissions);
       };
@@ -898,6 +924,7 @@ function assertPrimaryWritePayloads(text: string, overrides: Readonly<Record<str
   for (const method of ['create', 'update']) {
     if (outerLedgerCalls.get(method) !== 1) throw new Error(`outer ledger ${method} must occur exactly once`);
   }
+  if (transactionCompletions !== 1) throw new Error('transaction ledger completion must occur exactly once');
   if (JSON.stringify([...found.keys()].sort()) !== JSON.stringify([...ERASE_MODELS].sort())) throw new Error('primary write model inventory does not match erase models');
 }
 it('matches every primary write payload and helper to the catalog field lists', () => {

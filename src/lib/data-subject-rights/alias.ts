@@ -4,6 +4,8 @@
  */
 
 import { createHash, createHmac, randomBytes } from 'node:crypto';
+import { normalizeSubjectEmail } from './email-identity';
+export { normalizeSubjectEmail, isValidSubjectEmail } from './email-identity';
 
 import { findIdsByLowerEmail } from './email-lookup';
 
@@ -26,17 +28,6 @@ const MIN_KEY_BYTES = 32;
 
 const ERASED_ALIAS =
   /^erased\+([0-9a-f]{12}|[0-9a-f]{32})(?:\.([0-9a-f]{16}))?@erased\.invalid$/;
-
-export function normalizeSubjectEmail(email: string): string {
-  return email.trim().toLowerCase();
-}
-
-export function isValidSubjectEmail(email: string): boolean {
-  const normalized = normalizeSubjectEmail(email);
-  // Practical DSAR gate — not a full RFC parser.
-  return Buffer.byteLength(normalized, 'utf8') <= 254 &&
-    /^[^\s@]+@[^\s@]+\.[^\s@]+$/.test(normalized);
-}
 
 /**
  * Why `value` cannot be the erasure key. Null means the trimmed value is

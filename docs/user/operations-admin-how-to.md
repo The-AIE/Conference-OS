@@ -214,10 +214,17 @@ or parentheses remain independent candidates; commas, newlines, and sentence
 punctuation also bound numbers. A digit group never splits, and a direct hyphen
 or period continuation cannot be cut off: `0958.123` remains one number.
 Letter-digit labels such as `v1.` before a phone do not extend that phone.
+A complete phone can also follow a hash or underscore label, or precede an
+underscore label: `#5551234567`, `phone_5551234567`, and `5551234567_cell`.
+Attached `x` or `ext` extensions require digits (`5551234567x2`,
+`5551234567ext.23`); the extension stays outside the redacted phone. Longer digit
+groups and alphanumeric continuations still do not match a shorter subject phone.
+Overlapping matches for multiple supplied phones redact their entire combined span.
 
 Only an explicit `+` or `%2B`/`%2b` marks a country-code start in free text
-or JSON. It blocks later starts while the digits from that prefix through the
-candidate's end total at most 15 (one plausible E.164 number). Beyond 15 digits,
+or JSON, including when horizontal whitespace separates the prefix from its
+digits (`+ 44 555 123 4567`). It blocks later starts while the digits from that
+prefix through the candidate's end total at most 15 (one plausible E.164 number). Beyond 15 digits,
 starts after whitespace or parentheses are allowed again: in
 `+1 555 987 6543 555-123-4567`, the second number can match `5551234567`.
 Leading `00` is still canonicalized within a tested span, but does not block

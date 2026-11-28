@@ -4,6 +4,7 @@
  */
 
 import assert from "node:assert/strict";
+import { execFileSync } from "node:child_process";
 import { mkdtempSync, mkdirSync, writeFileSync } from "node:fs";
 import { tmpdir } from "node:os";
 import path from "node:path";
@@ -14,7 +15,6 @@ import {
   compareDeclarations,
   formatReport,
   publicSurface,
-  parseTopLevel,
   readAfterDirectory,
   readBeforeFromGit,
 } from "./check-data-subject-rights-split.mjs";
@@ -234,32 +234,21 @@ test("no after files cannot match", () => {
 // merge-base. A missing blob still fails the test.
 const SPLIT_BASE_SHA = "9b00d21f8ccb1622334d1146b2f8059b45c7f120";
 
-test("existing declarations match the base plus terminal claim releases and bounded DSAR email intake", () => {
+// Freeze the actual split tree. Live code evolves under the runtime, public
+// export and module-boundary tests; this proof remains strict body equivalence.
+const SPLIT_AFTER_SHA = "18240aee1d1db5758ef173f10f8324e6ffbf4ce1";
+test("the historical split preserves every declaration from its base", () => {
   const repo = path.resolve(path.dirname(fileURLToPath(import.meta.url)), "..");
   const before = readBeforeFromGit(repo, undefined, SPLIT_BASE_SHA);
-  // #409 round 2 requires the existing terminal writers to release the new
-  // claim. Add only those four exact writes to the expected baseline; every
-  // other declaration and statement remains subject to body equivalence.
-  const terminalWrite = /(data: \{\n)(\s+)(status: '(?:COMPLETED|FAILED)',)/g;
-  assert.equal([...before.text.matchAll(terminalWrite)].length, 4);
-  // #426 fix round 11 retains only the total-byte cap for stored DSAR addresses.
-  // Keep exact body comparison: only this specific validator delta is allowed.
-  const emailReturn = String.raw`  return /^[^\s@]+@[^\s@]+\.[^\s@]+$/.test(normalized);`;
-  assert.equal(before.text.split(emailReturn).length - 1, 1);
-  const expected = before.text.replace(terminalWrite, '$1$2activeErasureKey: null,\n$2$3')
-    .replace(emailReturn, "  return Buffer.byteLength(normalized, 'utf8') <= 254 &&\n" + emailReturn.replace('  return ', '    '));
-  const existing = new Set(["erase.ts", "export.ts", "index.ts", "subject.ts", "volunteers.ts"]);
-  const after = readAfterDirectory(path.join(repo, "src/lib/data-subject-rights"))
-    .filter((file) => existing.has(file.name))
-    .map((file) => {
-      if (file.name !== "subject.ts") return file;
-      const helpers = parseTopLevel(file.text, file.name).declarations
-        .filter((item) => item.name === "runErasureTransaction");
-      assert.equal(helpers.length, 1, "only the new transaction helper is exempted");
-      const helper = helpers[0];
-      return { ...file, text: file.text.slice(0, helper.start) + file.text.slice(helper.end) };
-    });
-  const result = compareDeclarations(expected, after);
+  const directory = "src/lib/data-subject-rights";
+  const names = execFileSync("git", ["ls-tree", "--name-only", `${SPLIT_AFTER_SHA}:${directory}`], {
+    cwd: repo, encoding: "utf8",
+  }).trim().split("\n");
+  assert.deepEqual(names, ["erase.ts", "export.ts", "index.ts", "subject.ts", "volunteers.ts"]);
+  const after = names.map(name => ({ name, text: execFileSync("git", ["show", `${SPLIT_AFTER_SHA}:${directory}/${name}`], {
+    cwd: repo, encoding: "utf8", maxBuffer: 32 * 1024 * 1024,
+  }) }));
+  const result = compareDeclarations(before.text, after);
   assert.equal(result.ok, true, formatReport(result, before.sha));
   assert.equal(result.declarationCount > 0, true);
 });
