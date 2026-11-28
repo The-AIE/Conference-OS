@@ -74,9 +74,10 @@ const PROFILE_AVATAR_UPLOADTHING_ROUTES = {
 /**
  * Check ProjectTaskAttachment ownership before deleting a rejected provider file, because another
  * callback may have committed an attachment for the same fileKey. Skip keys found in that table;
- * references from other tables and writes after this check are not protected. Keep cleanup failures
- * from masking the rejection result. Expanding ownership checks to every upload route and handling
- * missing keys without provider deletion are tracked separately.
+ * references from other tables and writes after this check are not protected. A replay rejected after
+ * another route saves its URL can therefore delete that route's referenced provider file. Keep cleanup
+ * failures from masking the rejection result. A follow-up expands ownership checks to every upload
+ * route and avoids provider deletion when the key is missing.
  */
 async function rejectUploadedFile<T extends { ok: false; error: string }>(
   fileKey: string | null | undefined,

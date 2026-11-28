@@ -11,9 +11,8 @@ import { wrapProviderHandler } from "@/lib/api-validation";
 const handlers = serve({
   client: inngest,
   functions,
-  // isInngestServeRequest skips Clerk only with a non-blank INNGEST_SIGNING_KEY and INNGEST_DEV
-  // unset or empty. Keep SDK signature checks enabled for every method, including sync, so unsigned
-  // sync cannot register a request-derived URL when middleware takes that bypass.
+  // isInngestServeRequest can bypass Clerk for provider traffic. Keep SDK signature checks enabled
+  // for every method, including sync, so that bypass cannot register an unsigned request-derived URL.
   enableUnauthedSync: false,
 });
 

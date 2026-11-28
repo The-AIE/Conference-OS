@@ -28,7 +28,6 @@ export interface PastSpeaker {
 
 /**
  * Accept same-origin and remote portraits through one image path without per-tenant remotePatterns.
- * The rectangular trading-card frame preserves artwork that circular crops would hide.
  */
 function isSameOriginPhoto(photo: string): boolean {
   return photo.startsWith('/') && !photo.startsWith('//');

@@ -75,7 +75,10 @@ export function SpeakerPortraitFrame({
   );
 }
 
-/** Shared name-plate overlay used by trading-card speaker surfaces. */
+/**
+ * Shared name-plate overlay used by trading-card speaker surfaces. The rectangular frame preserves
+ * artwork that circular crops would hide.
+ */
 export function SpeakerTradingCardFace({
   name,
   photo,

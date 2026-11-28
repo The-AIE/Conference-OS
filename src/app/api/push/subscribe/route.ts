@@ -183,8 +183,9 @@ export async function DELETE(request: NextRequest) {
     }
 
     // DELETE does not run BotID. It resolves identity, then rejects only when a stored email differs
-    // and Clerk IDs differ. Equal null Clerk IDs or a missing stored email pass this check; deletion
-    // below uses the endpoint alone. Strengthening this ownership check is tracked separately.
+    // and the stored and resolved Clerk IDs differ. Two null Clerk IDs compare equal, and a missing
+    // stored email skips the rejection, so either case can reach the endpoint-only delete below. A
+    // follow-up tightens ownership matching before deletion.
     const existing = await prisma.pushSubscription.findUnique({
       where: { endpoint },
       select: { email: true, clerkUserId: true },

@@ -163,7 +163,7 @@ export default async function sitemap(): Promise<MetadataRoute.Sitemap> {
 
     return [...staticPages, ...eventPages];
   } catch {
-    // eslint-disable-next-line no-console -- the fallback log is asserted by tests.
+    // eslint-disable-next-line no-console -- the failure log is asserted by tests.
     console.error(
       "[sitemap] Database query failed; returning static routes only."
     );

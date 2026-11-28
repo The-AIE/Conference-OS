@@ -5,9 +5,10 @@
  */
 
 /**
- * Read the display-only cos-test-mode-active cookie when this component renders. The root layout
- * persists across SPA navigation, so navigation alone does not refresh the indicator; a full page
- * load renders it again. The cookie carries no identity or authorization. Keep overridden sessions
+ * Read the display-only cos-test-mode-active cookie when this component renders. The server render
+ * cannot read the cookie and emits no banner, while the first client render can emit one and create a
+ * hydration mismatch. The root layout also persists across SPA navigation, so navigation alone does
+ * not re-read the cookie. The cookie carries no identity or authorization. Keep overridden sessions
  * visibly distinct as described in src/lib/test-mode.ts.
  */
 

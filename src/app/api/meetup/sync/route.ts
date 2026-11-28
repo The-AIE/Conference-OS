@@ -61,7 +61,7 @@ async function handleSync(req: NextRequest): Promise<NextResponse> {
     if (isNextControlFlowError(err)) throw err;
     // Log the full failure only on the server; returning err.message could expose internal URLs or
     // credentials.
-    // eslint-disable-next-line no-console -- spy-tested
+    // eslint-disable-next-line no-console -- the failure log is asserted by tests.
     console.error("Meetup sync failed", err);
     return NextResponse.json(
       { success: false, error: "Meetup sync failed" },
