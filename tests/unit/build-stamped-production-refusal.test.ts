@@ -164,6 +164,30 @@ describe("production disposable-stamp build refusal", () => {
     expect(output).not.toContain("certificate rejected");
   });
 
+  it("fails closed as a TLS error when DATABASE_URL TLS policy is ambiguous", async () => {
+    const ambiguousUrl =
+      "postgresql://stamp_user:stamp_password@localhost:5432/stamp_test?host=database.example";
+    vi.stubEnv("DATABASE_URL", ambiguousUrl);
+    vi.stubEnv("EXPECTED_DATABASE_HOST", "database.example");
+    const f = fixture();
+    const loadPrismaClient = vi.fn().mockResolvedValue({ createPrismaClient: vi.fn() });
+    f.createStampClient.mockImplementation((url) => createDefaultStampClient(url, {
+      loadPrismaClient,
+    }));
+
+    await runVercelBuild(f);
+
+    expect(process.exitCode).toBe(1);
+    expect(f.runCommand).not.toHaveBeenCalled();
+    expect(console.warn).not.toHaveBeenCalledWith(expect.stringContaining("database-read failure"));
+    expect(console.error).toHaveBeenCalledWith(expect.stringContaining(
+      "TLS failed while reading the disposable stamp",
+    ));
+    const output = JSON.stringify(vi.mocked(console.error).mock.calls);
+    expect(output).not.toContain(ambiguousUrl);
+    expect(output).not.toContain("stamp_password");
+  });
+
   it("retries a transient stamp read and refuses when the retry finds a stamp", async () => {
     vi.useFakeTimers();
     const f = fixture();

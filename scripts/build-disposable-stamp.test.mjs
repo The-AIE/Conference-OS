@@ -43,29 +43,90 @@ function tlsSummary(ssl) {
 
 test("stamp and ledger clients use the effective host and requested TLS policy", async (t) => {
   const cases = [
+    ["explicit hostname defaults to TLS", "postgresql://user:password@database.example:5432/app", "database.example", { rejectUnauthorized: false, hostnameValidation: true }],
     ["require encrypts without certificate validation", "postgresql://user:password@database.example:5432/app?sslmode=require", "database.example", { rejectUnauthorized: false, hostnameValidation: true }],
+    ["Neon-style require encrypts without certificate validation", "postgresql://user:password@ep-example.neon.tech/neondb?sslmode=require", "ep-example.neon.tech", { rejectUnauthorized: false, hostnameValidation: true }],
     ["prefer encrypts without certificate validation", "postgresql://user:password@database.example:5432/app?sslmode=prefer", "database.example", { rejectUnauthorized: false, hostnameValidation: true }],
     ["verify-ca validates certificates", "postgresql://user:password@database.example:5432/app?sslmode=verify-ca", "database.example", { rejectUnauthorized: true, hostnameValidation: false }],
     ["verify-full validates certificates and hostnames", "postgresql://user:password@database.example:5432/app?sslmode=verify-full", "database.example", { rejectUnauthorized: true, hostnameValidation: true }],
     ["disable stays non-TLS", "postgresql://user:password@database.example:5432/app?sslmode=disable", "database.example", false],
-    ["localhost stays non-TLS", "postgresql://user:password@localhost:5432/app?sslmode=require", "localhost", false],
-    ["IPv4 loopback stays non-TLS", "postgresql://user:password@127.0.0.1:5432/app?sslmode=require", "127.0.0.1", false],
-    ["IPv6 loopback stays non-TLS", "postgresql://user:password@[::1]:5432/app?sslmode=require", "::1", false],
-    ["remote query host override keeps TLS", "postgresql://user:password@localhost:5432/app?host=database.example&sslmode=require", "database.example", { rejectUnauthorized: false, hostnameValidation: true }],
+    ["plain localhost stays non-TLS", "postgresql://user:password@localhost:5432/app", "localhost", false],
+    ["plain IPv4 loopback stays non-TLS", "postgresql://user:password@127.0.0.1:5432/app", "127.0.0.1", false],
+    ["plain IPv6 loopback stays non-TLS", "postgresql://user:password@[::1]:5432/app", "::1", false],
+    ["matching query host is accepted", "postgresql://user:password@database.example:5432/app?host=database.example&sslmode=require", "database.example", { rejectUnauthorized: false, hostnameValidation: true }],
+    ["matching query hostaddr is accepted", "postgresql://user:password@127.0.0.1:5432/app?hostaddr=127.0.0.1&sslmode=require", "127.0.0.1", false],
   ];
 
-  for (const [name, databaseUrl, host, ssl] of cases) {
-    await t.test(name, async () => {
-      const ledgerConfig = effectiveLedgerConfig(databaseUrl);
-      const stampConfig = await effectiveDefaultStampConfig(databaseUrl);
-      assert.deepEqual({ host: ledgerConfig.host, ssl: tlsSummary(ledgerConfig.ssl) }, { host, ssl });
-      assert.deepEqual(
-        { host: stampConfig.host, ssl: tlsSummary(stampConfig.ssl) },
-        { host: ledgerConfig.host, ssl: tlsSummary(ledgerConfig.ssl) },
-      );
-      assert.equal(stampConfig.poolOptions.connectionTimeoutMillis, 10_000);
-      assert.equal(stampConfig.poolOptions.statement_timeout, 10_000);
-      assert.equal(stampConfig.poolOptions.query_timeout, 10_000);
+  const originalPgHost = process.env.PGHOST;
+  const originalPgHostaddr = process.env.PGHOSTADDR;
+  delete process.env.PGHOST;
+  delete process.env.PGHOSTADDR;
+  try {
+    for (const [name, databaseUrl, host, ssl] of cases) {
+      await t.test(name, async () => {
+        const ledgerConfig = effectiveLedgerConfig(databaseUrl);
+        const stampConfig = await effectiveDefaultStampConfig(databaseUrl);
+        assert.deepEqual({ host: ledgerConfig.host, ssl: tlsSummary(ledgerConfig.ssl) }, { host, ssl });
+        assert.deepEqual(
+          { host: stampConfig.host, ssl: tlsSummary(stampConfig.ssl) },
+          { host: ledgerConfig.host, ssl: tlsSummary(ledgerConfig.ssl) },
+        );
+        assert.equal(stampConfig.poolOptions.connectionTimeoutMillis, 10_000);
+        assert.equal(stampConfig.poolOptions.statement_timeout, 10_000);
+        assert.equal(stampConfig.poolOptions.query_timeout, 10_000);
+      });
+    }
+  } finally {
+    if (originalPgHost === undefined) delete process.env.PGHOST;
+    else process.env.PGHOST = originalPgHost;
+    if (originalPgHostaddr === undefined) delete process.env.PGHOSTADDR;
+    else process.env.PGHOSTADDR = originalPgHostaddr;
+  }
+});
+
+test("ambiguous database URL TLS inputs fail closed without exposing credentials", async (t) => {
+  const cases = [
+    ["socket query host", "postgresql://user:password@/app?host=database.example", "host"],
+    ["socket PGHOST", "postgresql://user:password@/app", "PGHOST", { PGHOST: "database.example" }],
+    ["socket verified query host", "postgresql://user:password@/app?host=database.example&sslmode=verify-full", "host"],
+    ["socket query hostaddr", "postgresql://user:password@/app?hostaddr=192.0.2.1", "hostaddr"],
+    ["socket PGHOSTADDR", "postgresql://user:password@/app", "PGHOSTADDR", { PGHOSTADDR: "192.0.2.1" }],
+    ["different query host", "postgresql://user:password@localhost/app?host=database.example&sslmode=require", "host"],
+    ["different query hostaddr", "postgresql://user:password@database.example/app?hostaddr=192.0.2.1&sslmode=require", "hostaddr"],
+    ["ssl after verified sslmode", "postgresql://user:password@database.example/app?sslmode=verify-full&ssl=0", "ssl"],
+    ["ssl before verified sslmode", "postgresql://user:password@database.example/app?ssl=0&sslmode=verify-full", "ssl"],
+    ["ssl false", "postgresql://user:password@database.example/app?ssl=false", "ssl"],
+    ["sslcert", "postgresql://user:password@database.example/app?sslcert=client.crt", "sslcert"],
+    ["sslkey", "postgresql://user:password@database.example/app?sslkey=client.key", "sslkey"],
+    ["sslpassword", "postgresql://user:password@database.example/app?sslpassword=secret", "sslpassword"],
+    ["repeated sslmode", "postgresql://user:password@database.example/app?sslmode=require&sslmode=verify-full", "sslmode"],
+    ["repeated identical sslmode", "postgresql://user:password@database.example/app?sslmode=require&sslmode=require", "sslmode"],
+    ["unknown sslmode", "postgresql://user:password@database.example/app?sslmode=allow", "sslmode"],
+  ];
+
+  for (const [name, databaseUrl, parameter, environment = {}] of cases) {
+    await t.test(name, () => {
+      const originalPgHost = process.env.PGHOST;
+      const originalPgHostaddr = process.env.PGHOSTADDR;
+      delete process.env.PGHOST;
+      delete process.env.PGHOSTADDR;
+      Object.assign(process.env, environment);
+      try {
+        assert.throws(
+          () => pgConfigForDatabaseUrl(databaseUrl),
+          (error) => {
+            assert.equal(error.code, "DATABASE_URL_TLS_AMBIGUOUS");
+            assert.match(error.message, new RegExp(`\\b${parameter}\\b`, "i"));
+            assert.doesNotMatch(error.message, /user|password|database\\.example|192\\.0\\.2\\.1|secret/);
+            return true;
+          },
+        );
+      } finally {
+        if (originalPgHost === undefined) delete process.env.PGHOST;
+        else process.env.PGHOST = originalPgHost;
+        if (originalPgHostaddr === undefined) delete process.env.PGHOSTADDR;
+        else process.env.PGHOSTADDR = originalPgHostaddr;
+      }
     });
   }
 });
