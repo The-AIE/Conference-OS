@@ -209,7 +209,10 @@ Two verified addresses of one account share an active claim. A claim with no
 progress for more than 15 minutes is eligible for admission or watchdog retirement with failure
 evidence; retirement never verifies completion. Drain older erasure and export
 workers before rollout because their address-only claims cannot provide this
-account-wide exclusion. Historical ledger housekeeping never changes PROCESSING
+account-wide exclusion. If another currently verified address on the account
+still holds an address-only PROCESSING claim, admission refuses the new request
+until that claim is released. Provider lookup failures also refuse admission.
+Historical ledger housekeeping never changes PROCESSING
 rows. For other rows it preserves the progress timestamp, keys legacy plaintext
 subject values, and invalidates old export pointers without deleting external
 files. It scrubs notes on legacy plaintext rows and replaces notes outside the

@@ -3,10 +3,13 @@
  * SPDX-License-Identifier: AGPL-3.0-or-later
  */
 
-vi.mock('@/lib/identity/provider', () => ({ findUserIdsWithVerifiedEmail: vi.fn(async () => ['user_subject']) }));
+vi.mock('@/lib/identity/provider', () => ({ findUserIdsWithVerifiedEmail: vi.fn(async () => ['user_subject']), findVerifiedEmailsForUser: vi.fn() }));
 import { beforeEach, describe, expect, it, vi } from 'vitest';
-import { findUserIdsWithVerifiedEmail } from '@/lib/identity/provider';
-beforeEach(() => vi.mocked(findUserIdsWithVerifiedEmail).mockResolvedValue(['user_subject']));
+import { findUserIdsWithVerifiedEmail, findVerifiedEmailsForUser } from '@/lib/identity/provider';
+beforeEach(() => {
+  vi.mocked(findUserIdsWithVerifiedEmail).mockResolvedValue(['user_subject']);
+  vi.mocked(findVerifiedEmailsForUser).mockResolvedValue(subjectEmailLookupValues('ada@example.com').concat('nobody@example.com'));
+});
 
 vi.mock('@/lib/db', () => ({ prisma: {} }));
 vi.mock('@/inngest/client', () => ({
@@ -1295,6 +1298,7 @@ describe('data-subject pure helpers', () => {
 
 it('exports and erases a stored address with a 65-byte local part', async () => {
   const subjectEmail = `${'a'.repeat(65)}@example.com`;
+  vi.mocked(findVerifiedEmailsForUser).mockResolvedValue([subjectEmail]);
   const db = createMockDb({ registrations: [makeReg({ email: subjectEmail }), makeOtherReg()] });
   const exported = await exportDataSubject(db, { subjectEmail, requestedByClerkId: 'admin_1' });
   expect(exported.status).toBe('COMPLETED');

@@ -3,8 +3,8 @@
  * SPDX-License-Identifier: AGPL-3.0-or-later
  */
 import { afterEach, beforeEach, expect, it, vi } from 'vitest';
-vi.mock('@/lib/identity/provider', () => ({ findUserIdsWithVerifiedEmail: vi.fn() }));
-import { findUserIdsWithVerifiedEmail } from '@/lib/identity/provider';
+vi.mock('@/lib/identity/provider', () => ({ findUserIdsWithVerifiedEmail: vi.fn(), findVerifiedEmailsForUser: vi.fn() }));
+import { findUserIdsWithVerifiedEmail, findVerifiedEmailsForUser } from '@/lib/identity/provider';
 import { createErasureRequest, DSAR_STALE_PROCESSING_MS } from '@/lib/data-subject-rights/requests';
 import { rewriteDiscoveredLedger, subjectLedgerKey } from '@/lib/data-subject-rights/alias';
 import type { DataSubjectTransactionalDb } from '@/lib/data-subject-rights/subject';
@@ -53,7 +53,10 @@ function ledger() {
     } };
   return { db: db as unknown as DataSubjectTransactionalDb, dataSubjectRequest, rows, receipts, before: (fn: () => void) => { beforeTransaction = fn; } };
 }
-beforeEach(() => vi.mocked(findUserIdsWithVerifiedEmail).mockResolvedValue(['user_subject']));
+beforeEach(async () => {
+  vi.mocked(findUserIdsWithVerifiedEmail).mockResolvedValue(['user_subject']);
+  vi.mocked(findVerifiedEmailsForUser).mockResolvedValue([email, 'other@example.com', (await import('@/lib/data-subject-rights/alias')).anonymizeEmail(email)]);
+});
 afterEach(() => vi.unstubAllEnvs());
 it('two verified addresses contend on one account claim', async () => {
   const state = ledger();
@@ -73,6 +76,32 @@ it.each([{ owners: [] }, { owners: ['user_one', 'user_two'] }])('handles authori
     await expect(createErasureRequest(state.db, input)).rejects.toThrow();
     expect(state.rows).toEqual([]);
   }
+});
+it.each(['PROCESSING', 'COMPLETED', 'UNRELATED'])('checks an earlier address claim after provider verification changes: %s', async status => {
+  const state = ledger();
+  vi.mocked(findUserIdsWithVerifiedEmail).mockResolvedValueOnce([]);
+  await createErasureRequest(state.db, input);
+  expect(state.rows[0].activeErasureKey).toBe(subjectLedgerKey(email));
+  if (status === 'COMPLETED') Object.assign(state.rows[0], { status, activeErasureKey: null });
+  if (status === 'UNRELATED') vi.mocked(findVerifiedEmailsForUser).mockResolvedValue(['other@example.com']);
+  const before = structuredClone(state.rows);
+  const second = createErasureRequest(state.db, { ...input, subjectEmail: 'other@example.com' });
+  if (status === 'PROCESSING') {
+    await expect(second).rejects.toThrow('An erasure request is already processing for this subject');
+    expect(state.rows).toEqual(before);
+    expect(state.receipts).toEqual([]);
+  } else {
+    await second;
+    expect(state.rows).toHaveLength(2);
+    expect(state.rows[1].activeErasureKey).toMatch(/^dsa1\./);
+  }
+});
+it.each([null, [], ['other@example.com'], ['not-an-email']])('refuses unverifiable account mailboxes before admission: %s', async addresses => {
+  const state = ledger();
+  vi.mocked(findVerifiedEmailsForUser).mockResolvedValue(addresses as string[]);
+  await expect(createErasureRequest(state.db, input)).rejects.toThrow('Invalid verified subject ownership');
+  expect(state.rows).toEqual([]);
+  expect(state.receipts).toEqual([]);
 });
 it('missing key, provider failure and invalid actor write nothing', async () => {
   const state = ledger();

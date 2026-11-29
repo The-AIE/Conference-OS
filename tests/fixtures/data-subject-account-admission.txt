@@ -19,6 +19,15 @@ export async function createErasureRequest(
   const accountClaim = verifiedClerkIds.length ? accountErasureKey(verifiedClerkIds[0]) : undefined;
   const accountClaimRefusalReason = accountClaim === null ? 'UNSUPPORTED_ACCOUNT_ID_ADDRESS_ONLY' as const : undefined;
   const claim = accountClaim ?? key;
+  if (accountClaim) {
+    const addresses = await findVerifiedEmailsForUser(verifiedClerkIds[0]);
+    if (!Array.isArray(addresses) || addresses.some(address => typeof address !== 'string' || !isValidSubjectEmail(address)) ||
+        !addresses.includes(email)) throw new Error('Invalid verified subject ownership');
+    // A previously unverified mailbox may still hold its own address claim.
+    const addressClaims = addresses.filter(address => address !== email).map(subjectLedgerKey);
+    const activeAddresses = await db.dataSubjectRequest.findMany({ where: { type: 'ERASURE', status: 'PROCESSING', activeErasureKey: { in: addressClaims } } });
+    if (activeAddresses.length) throw new Error(ACTIVE_ERASURE);
+  }
   const ids = await discoverLedgerIds(db, email);
   const claimed = await db.dataSubjectRequest.findUnique({ where: { activeErasureKey: claim } });
   if (claimed) ids.push(claimed.id);

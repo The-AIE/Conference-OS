@@ -2,7 +2,7 @@
  * Copyright (c) 2026 Mark R. Hinkle
  * SPDX-License-Identifier: AGPL-3.0-or-later
  */
-import { findUserIdsWithVerifiedEmail } from '@/lib/identity/provider';
+import { findUserIdsWithVerifiedEmail, findVerifiedEmailsForUser } from '@/lib/identity/provider';
 import { WATCHDOG_PROCESS_ACTION, processReceipt, processActor } from './receipts';
 import { accountErasureKey, historicalProcessActor, discoverLedgerIds, erasureKeyBytes, isAnonymizedEmail, isLedgerKey, isValidSubjectEmail, normalizeSubjectEmail, rewriteDiscoveredLedger, subjectLedgerKey } from './alias';
 import { runErasureTransaction, type DataSubjectDb, type DataSubjectTransactionalDb } from './subject';
@@ -29,6 +29,15 @@ export async function createErasureRequest(
   const accountClaim = verifiedClerkIds.length ? accountErasureKey(verifiedClerkIds[0]) : undefined;
   const accountClaimRefusalReason = accountClaim === null ? 'UNSUPPORTED_ACCOUNT_ID_ADDRESS_ONLY' as const : undefined;
   const claim = accountClaim ?? key;
+  if (accountClaim) {
+    const addresses = await findVerifiedEmailsForUser(verifiedClerkIds[0]);
+    if (!Array.isArray(addresses) || addresses.some(address => typeof address !== 'string' || !isValidSubjectEmail(address)) ||
+        !addresses.includes(email)) throw new Error('Invalid verified subject ownership');
+    // A previously unverified mailbox may still hold its own address claim.
+    const addressClaims = addresses.filter(address => address !== email).map(subjectLedgerKey);
+    const activeAddresses = await db.dataSubjectRequest.findMany({ where: { type: 'ERASURE', status: 'PROCESSING', activeErasureKey: { in: addressClaims } } });
+    if (activeAddresses.length) throw new Error(ACTIVE_ERASURE);
+  }
   const ids = await discoverLedgerIds(db, email);
   const claimed = await db.dataSubjectRequest.findUnique({ where: { activeErasureKey: claim } });
   if (claimed) ids.push(claimed.id);

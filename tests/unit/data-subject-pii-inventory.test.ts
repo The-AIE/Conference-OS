@@ -655,7 +655,7 @@ function assertPrimaryWritePayloads(text: string, overrides: Readonly<Record<str
     receipts: { zod: ['z'], 'node:util': ['isDeepStrictEqual'] },
     requests: {
       './receipts': ['WATCHDOG_PROCESS_ACTION', 'processReceipt', 'processActor'],
-      '@/lib/identity/provider': ['findUserIdsWithVerifiedEmail'],
+      '@/lib/identity/provider': ['findUserIdsWithVerifiedEmail', 'findVerifiedEmailsForUser'],
     },
   };
   const selectedReExports: Record<string, Readonly<Record<string, readonly string[]>>> = {
@@ -1919,7 +1919,7 @@ it.each([
   ['subject', "export { anonymizeEmail, isAnonymizedEmail, subjectEmailLookupValues, volunteerErasedAlias } from './alias';", 'alias'],
   ['receipts', "import { z } from 'zod';", 'receipts'],
   ['requests', "import { WATCHDOG_PROCESS_ACTION, processReceipt, processActor } from './receipts';", 'receipts'],
-  ['requests', "import { findUserIdsWithVerifiedEmail } from '@/lib/identity/provider';", 'requests'],
+  ['requests', "import { findUserIdsWithVerifiedEmail, findVerifiedEmailsForUser } from '@/lib/identity/provider';", 'requests'],
   ['receipts', "import { isDeepStrictEqual } from 'node:util';", 'receipts'],
   ['receipts', "export { processActor } from './alias';", 'alias'],
 ])('keeps the reviewed %s dependency closure free of forbidden capabilities', (module, statement, dependency) => {
