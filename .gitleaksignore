@@ -181,3 +181,5 @@ tests/unit/migration-ledger-literals.ts:generic-api-key:405
 # only these exact fingerprints because full-history scanning sees old commits.
 57ee7adba2b982cf6abfb8b8c64ae8887ccb56f1:scripts/check-data-subject-rights-split.test.mjs:generic-api-key:278
 ce61986244339293df2cbc4ddbb8b5998d331763:scripts/check-data-subject-rights-split.test.mjs:generic-api-key:299
+# The stacked account-claim branch pins another public revision at the same site.
+ee1926e0fbfa762e18c05c8456f9ba97b2e7be51:scripts/check-data-subject-rights-split.test.mjs:generic-api-key:299
