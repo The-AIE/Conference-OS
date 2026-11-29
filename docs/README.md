@@ -39,7 +39,8 @@ tracker are unrelated items. New references point at this repository.
 ### If you are a person setting this up
 | Goal | Read |
 |---|---|
-| Run it locally, first event | [`../GETTING_STARTED.md`](../GETTING_STARTED.md) |
+| Run the app locally | [Local setup](../GETTING_STARTED.md) |
+| Prepare and rehearse your first conference | [First conference walkthrough](user/first-conference.md) |
 | How the code is structured | [`../ARCHITECTURE.md`](../ARCHITECTURE.md) |
 | What the product does | [`../FEATURES.md`](../FEATURES.md) |
 | How ConferenceOS was designed and built with AI | [`BUILDING-CONFERENCEOS-CASE-STUDY.md`](./BUILDING-CONFERENCEOS-CASE-STUDY.md) |

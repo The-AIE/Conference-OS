@@ -1,95 +1,66 @@
 # ConferenceOS
 
-ConferenceOS is an open-source system for running a conference. One
-deployment hosts an organization's events: the public site, registration
-and ticketing, the program, sponsor operations, and an HTTP API that
-authorized AI clients call with the Model Context Protocol (MCP).
+**Run your conference from the first proposal to the last check-in.**
 
-## Features
+ConferenceOS brings event sites, calls for proposals, review, multi-track scheduling, registration, sponsorships and onsite operations into one organizer workspace. Attendees use the published event site to find sessions, speakers and tickets. One installation can host multiple events for the same organization.
 
-### Organizers
+[Try the organizer demo](https://demo.conferenceos.io/demo-preview?event=ai-space-jam) · [Run your first conference](docs/user/first-conference.md) · [Self-host ConferenceOS](docs/user/self-hosting.md) · [Browse the docs](docs/README.md)
 
-The organizer workspace is `/organizer`, implemented under
-`src/app/(admin)/organizer/`. It includes the event list, schedule,
-ticketing, people and sponsor records, the call-for-proposals review
-queue, support cases, venues, and reports.
+## Watch the proposal review and schedule workflow
 
-### Attendees
+[![Organizer schedule board with sessions arranged by time and room. Select to open the 69-second narrated demo.](public/help/images/1.0/organizer-schedule.jpg)](docs/demo/conferenceos-demo.mp4)
 
-Public pages live under `src/app/(public)/`. An attendee can open an
-event site, read the schedule and speaker directory, register, and use
-the signed-in profile at `/profile`.
+[Open or download the narrated demo (69 seconds)](docs/demo/conferenceos-demo.mp4?raw=1) · [Read the transcript](docs/demo/conferenceos-demo-transcript.md) · [Get WebVTT captions](docs/demo/conferenceos-demo.vtt)
 
-### Sponsors
+The recording uses fictional AI Space Jam data in read-only Demo Mode. It follows the proposal queue and blind review, then shows the organizer schedule check and the published agenda. The video includes English narration and captions.
 
-The sponsor portal is `/sponsor`, implemented under
-`src/app/(public)/sponsor/`. It includes sponsor onboarding and the
-lead list for a sponsor assignment.
+## What you can do
 
-### AI agents via MCP
+| Before the event | During the event | After the event |
+| --- | --- | --- |
+| Publish a branded event site, review proposals against a rubric, build the program, open registration and manage sponsor benefits. | Keep the published agenda current, look up registrations, check attendees in by QR or by name, and track attendance. | Reconcile attendance, review reports and sponsor deliverables, and publish an event recap. |
 
-Clients send JSON-RPC to `POST /api/mcp`, handled by
-`src/app/api/mcp/route.ts`. `resolveMcpAuth` in `src/lib/mcp-auth.ts`
-accepts an API key or a Clerk session. Tool access is decided in
-`src/lib/mcp-acl.ts`. A key whose `mcpRole` is null can call read-tier
-tools. The mintable roles are `speaker_admin`, `event_admin`, and
-`cos_admin`. `eventInScope` in that file allows any event when the
-key's `eventId` is null, and otherwise requires the entity's event to
-match. A Clerk caller with `mcpAdmin` is capped at the `event_admin`
-role (`CLERK_MCP_ADMIN_ROLE`). The `tools/list` result for that caller
-is the tool list that applies. Access rules are written up in
-[MCP access](docs/MCP-RBAC.md) and
-[using agents](docs/user/using-agents.md).
+### Blind review and the attendee agenda
 
-## Screenshot
+| Reviewer workspace | Published schedule |
+| --- | --- |
+| ![Blind review queue showing proposals and reviewer progress](public/help/images/1.0/reviewer-blind-queue.jpg) | ![Attendee schedule listing session times, rooms and tracks](public/help/images/1.0/public-schedule.jpg) |
+| [Configure the CFP and assign reviewers](docs/user/program-how-to.md#configure-and-open-the-cfp) | [Build, check and publish the program](docs/user/program-how-to.md#build-the-schedule) |
 
-![Public ConferenceOS event home](public/help/images/1.0/public-event-home.jpg)
+## Get started
 
-Captured public event page, reused from `public/help/images/1.0/`.
+| If you want to… | Start here |
+| --- | --- |
+| Evaluate the product | [Preview the organizer workspace](https://demo.conferenceos.io/demo-preview?event=ai-space-jam) and select **Continue to read-only demo**. You can also [browse the sample as an attendee](https://demo.conferenceos.io/events/ai-space-jam). The demo is read-only and uses fictional data. |
+| Set up a conference | Follow the [first conference walkthrough](docs/user/first-conference.md), then use the [organizer handbook](docs/user/organizer.md) as a reference. |
+| Find a guide for your role | The [user handbook](docs/user/README.md) links to guides for reviewers, speakers, attendees, sponsors, staff, volunteers and promoters. |
+| Install or upgrade an instance | Read the [self-hosting guide](docs/user/self-hosting.md), [local setup](GETTING_STARTED.md) and [deployment runbook](docs/DEPLOYMENT.md). |
+| Integrate your own tooling | See the [REST API guide](docs/api/README.md), [MCP operator guide](docs/user/using-agents.md) and [MCP role and scope reference](docs/MCP-RBAC.md). |
+| Work on the code | Start with [contributing](CONTRIBUTING.md), [repository instructions](AGENTS.md) and the [documentation index](docs/README.md). |
 
-## Run it locally
+## Use the console or connect an assistant
 
-Use Node.js 22, the version pinned in `.github/workflows/ci.yml`, npm,
-and a non-production Postgres database. `npm run dev` starts Next.js
-on port 3111 (`package.json`).
+Organizers can run the event in the web console. A compatible assistant connects through MCP to read event data and perform supported writes, such as updating selected session fields. Tools are filtered by the credential's role and scope. Sponsor-record, expense and policy writes preview by default before confirmation. Discover the actions your credential may perform with `tools/list` and follow the [MCP operator guide](docs/user/using-agents.md). Keep ticketing, check-in and broadcast sends in the organizer workflows.
+
+## Run locally
+
+Use Node.js 22 and a PostgreSQL database dedicated to development. Start with [local setup](GETTING_STARTED.md) and the [self-hosting guide](docs/user/self-hosting.md). Configure `DATABASE_URL` and `NEXT_PUBLIC_APP_URL` in the local environment file before running the migrations. Sign-in for organizer work requires Clerk. Payments, email and other integrations require their own provider settings.
 
 ```bash
 npm ci
 cp .env.example .env
-npx prisma generate
+# Set the local environment values before continuing.
 npx prisma migrate deploy
+npm run bootstrap
 npm run dev
 ```
 
-In `.env`, set the two keys the app requires in order to boot. Both
-are in `.env.example`:
+Open [http://localhost:3111](http://localhost:3111). The application uses Next.js, React and Prisma on PostgreSQL. The hosted demo is for evaluation. Check [deployment status and requirements](docs/DEPLOYMENT.md) before relying on an instance for a live event.
 
-- `DATABASE_URL` — Postgres connection string (`sslmode=require` on Neon)
-- `NEXT_PUBLIC_APP_URL` — `http://localhost:3111` for this dev server
+## Ownership and license
 
-Signed-in pages also need Clerk. Without
-`NEXT_PUBLIC_CLERK_PUBLISHABLE_KEY` and `CLERK_SECRET_KEY`, protected
-routes redirect to `/setup-required` (`src/middleware.ts`).
+Copyright (c) 2026 Mark R. Hinkle. ConferenceOS is licensed under the [GNU Affero General Public License v3.0 or later](LICENSE) (`AGPL-3.0-or-later`).
 
-`npx prisma migrate deploy` applies the committed files in
-`prisma/migrations/`. `npm run bootstrap` checks the env catalog in
-`scripts/bootstrap.ts`.
+If you modify the software and let people use your modified version over a network, the license requires you to offer those users the corresponding modified source under the same license (AGPL section 13). Set `NEXT_PUBLIC_SOURCE_CODE_URL` at build time to point the application's public source link at your repository.
 
-Open http://localhost:3111.
-
-## Deploy
-
-[Deployment](docs/DEPLOYMENT.md) is the operator document. A push to
-`main` deploys the Integration Preview on Vercel. Production tracks
-the `release` branch. Setup steps, including environment keys, are in
-[production setup](docs/runbooks/production-setup.md).
-
-## Project docs
-
-- [Architecture](ARCHITECTURE.md) — stack, request path, authorization, payments, jobs, tests
-- [Contributing](CONTRIBUTING.md)
-- [Security](SECURITY.md)
-- [License](LICENSE) — GNU AGPL-3.0-or-later
-- [Trademarks](TRADEMARKS.md)
-
-Copyright (c) 2026 Mark R. Hinkle.
+Contributions follow the [Developer Certificate of Origin](CONTRIBUTING.md) and the [Code of Conduct](CODE_OF_CONDUCT.md). See [trademark policy](TRADEMARKS.md), [third-party notices](NOTICE) and the [operator terms](docs/EULA.md).
