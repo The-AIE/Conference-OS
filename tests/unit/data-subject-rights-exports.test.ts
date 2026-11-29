@@ -238,7 +238,8 @@ const ALLOWED_SIBLINGS: Record<(typeof SPLIT_MODULES)[number], ReadonlySet<strin
   'subject.ts': new Set(['email-identity.ts', 'alias.ts']),
   'volunteers.ts': new Set(['subject.ts', 'alias.ts']),
   'export.ts': new Set(['subject.ts', 'volunteers.ts', 'alias.ts', 'receipts.ts']),
-  'erase.ts': new Set(['subject.ts', 'volunteers.ts', 'alias.ts', 'receipts.ts', 'requests.ts']),
+  // P5 public entry delegates only to the reviewed catalog orchestration.
+  'erase.ts': new Set(['erasure-orchestration.ts']),
   'erasure-orchestration.ts': new Set(['subject.ts', 'alias.ts', 'receipts.ts', 'requests.ts', 'coverage.ts', 'phone-lookup.ts', 'erasure-discovery.ts', 'erasure-pass.ts', 'erasure-verification.ts']),
   'erasure-verification.ts': new Set(['alias.ts', 'requests.ts', 'erasure-discovery.ts', 'erasure-adapters.ts', 'subject.ts']),
   'export-fields.ts': new Set(['coverage-models.ts']),
@@ -397,14 +398,18 @@ describe('data-subject-rights split layout', () => {
   it.each([
     ['subject.ts', 'alias'], ['volunteers.ts', 'alias'],
     ['export.ts', 'alias'], ['export.ts', 'receipts'],
-    ['erase.ts', 'alias'], ['erase.ts', 'receipts'],
+    ['erase.ts', 'erasure-orchestration'],
     ['erasure-orchestration.ts', 'alias'], ['erasure-orchestration.ts', 'receipts'],
     ['requests.ts', 'receipts'], ['receipts.ts', 'alias'], ['receipts.ts', 'email-lookup'],
-    ['receipts.ts', 'redact'], ['erase.ts', 'requests'], ['erasure-orchestration.ts', 'requests'],
+    ['receipts.ts', 'redact'], ['erasure-orchestration.ts', 'requests'],
   ] as const)('%s permits %s while still rejecting an unlisted sibling', (file, permitted) => {
     const source = `import { allowed } from './${permitted}';`;
     expect(() => assertAllowedSiblingEdges(file, source)).not.toThrow();
     expect(() => assertAllowedSiblingEdges(file, `${source}\nimport { unlisted } from './inventory';`)).toThrow(`${file} -> inventory.ts is not allowed`);
+  });
+
+  it.each(['subject', 'volunteers', 'alias', 'receipts', 'requests'])('rejects former inline erasure dependency %s', module => {
+    expect(() => assertAllowedSiblingEdges('erase.ts', `import { old } from './${module}';`)).toThrow(`erase.ts -> ${module}.ts is not allowed`);
   });
 
   it('keeps every module at or under 500 lines and the allowed import edges', () => {

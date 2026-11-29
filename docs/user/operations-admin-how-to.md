@@ -195,22 +195,49 @@ rows. Preserve the key to keep historical aliases discoverable.
 
 The admin data-requests table shows the keyed ledger value (`dsr1.<hex>`) for
 new rows, not an email. Use the request ID to correlate operational evidence.
-This change covers process evidence and the existing erasure models, not full
-catalog erasure or post-commit verification.
+Erasure now applies the declared owned-field policies across the coverage catalog.
+Each pass rechecks ownership and volunteer waiver evidence in a Serializable
+transaction before changing product data. Passes have a 60-second timeout,
+three attempts on serialization conflicts, and a default limit of 5,000 discovered
+rows, including ledger rows and receipts. Exceeding that limit fails closed with
+`ERASURE_ROW_LIMIT_EXCEEDED`; an operator must investigate before retrying.
+
+After each committed pass, a read-only RepeatableRead snapshot rediscovers product
+rows, answers under erased registrations, and attributable historical evidence.
+Completion requires every declared field and receipt to have reached its terminal
+form. A pending snapshot triggers another pass, up to three cycles. A dirty third
+snapshot records `ERASURE_VERIFICATION_INCOMPLETE` and FAILED; earlier committed
+passes remain applied. Missing reads, changed ownership, and lost claims cannot
+produce a successful verification.
+
+A separate ledger transaction commits COMPLETED with `data_subject.erasure_verified`
+audit and domain evidence, including the verification time and pass number. Receipt
+failure rolls back completion. This attests the verified snapshot: it does not block
+later product submissions. Retrying performs fresh discovery; a clean rerun leaves
+product aliases, capability tokens and timestamps unchanged while recording a new
+request and receipts. A crash before a pass commit rolls back that pass. A crash
+after it leaves the committed changes for the next authorized retry to verify.
+
+Financial values and relationship links are retained. Orders erase purchaser and
+billing fields independently. Shared and configuration rows remain unchanged except
+for the catalog's explicit owned-column policies. Waiver evidence requires manual
+review. Selector-less rows are checked against committed projections during the run;
+a restart cannot attribute newly reintroduced data on rows whose only selector was
+removed. External processor deletion and name-only matching are outside this path.
 Export content itself remains subject data and needs the handling described above.
 
 Erasure admission checks provider-verified email ownership and requires a recognized operator ID; unavailable or ambiguous ownership refuses admission.
 An unsupported provider ID permits an address-only claim with `UNSUPPORTED_ACCOUNT_ID_ADDRESS_ONLY`; verify the account before retrying.
 Verified addresses on one account share an active claim. Existing PROCESSING claims for any verified mailbox, including legacy null-key rows, block another mailbox's admission.
-Ownership refresh, conflict checks, eligible retirement, and insertion share one Serializable transaction with a 30-second timeout; exhausted serialization retries return the fixed active-erasure refusal.
+Ownership refresh, conflict checks, eligible retirement, and insertion share one Serializable transaction with a 60-second timeout; exhausted serialization retries return the fixed active-erasure refusal.
 Claims with no progress for over 15 minutes are eligible for admission or watchdog retirement with failure evidence, which never verifies completion. Drain older erasure/export workers before rollout; their address-only claims cannot enforce account-wide exclusion.
 
 Housekeeping leaves PROCESSING rows unchanged. For other rows it preserves progress timestamps, keys plaintext subjects, and invalidates export pointers without deleting external files; unrecognized historical requester IDs become `unknown`.
 Legacy plaintext notes and notes outside the fixed allowlist become “Historical request evidence retained; personal details removed.” Already-keyed rows preserve known notes, including waiver failures, completion counts, and retirement reasons.
 
 `UNVERIFIED_LINKED_ACCOUNT_ROWS_RETAINED` means an address-matched registration or CFP submission linked to an account not verified for this request. Address-matched data was erased; account-keyed rows under other addresses were retained. The code appears in request notes, the audit receipt, and the completion result.
-Ask the subject to verify that address on the account that owns the retained rows in the identity provider, then submit the erasure as the operator for a verified address of that account. Retrying the same unverified address returns UNVERIFIED_LINKED_ACCOUNT_ROWS_RETAINED and retains those rows. Signing in alone does not establish ownership in this operator flow. With a supported account identifier, the verified retry selects registrations and CFP submissions by that account ID, including rows under other addresses. This applies to the existing erasure models, not full catalog erasure. Completion of the address-only request does not claim those retained rows were erased.
-Historical receipt canonicalization is available for the forthcoming catalog executor; this intermediate writer does not yet rewrite all historical receipts.
+Ask the subject to verify that address on the account that owns the retained rows in the identity provider, then submit the erasure as the operator for a verified address of that account. Retrying the same unverified address returns UNVERIFIED_LINKED_ACCOUNT_ROWS_RETAINED and retains those rows. Signing in alone does not establish ownership in this operator flow. With a supported account identifier, the verified retry selects registrations and CFP submissions by that account ID, including rows under other addresses. Verified account IDs also select the catalog's declared account-owned rows. Completion of the address-only request does not claim those retained rows were erased.
+The pass canonicalizes attributable historical process receipts and terminal ledger rows; unknown or ambiguous evidence refuses completion.
 
 Subject email intake accepts at most 254 UTF-8 bytes in total, including stored
 addresses with more than 64 bytes before `@`. Receipt discovery recognizes email
@@ -307,8 +334,8 @@ creation dates. It excludes peer identifiers and incoming connections or
 blocks. Erasure preserves those edges so it does not change shared contact
 access or restore unwanted messages. Staff creator, reviewer, approver and
 updater identifiers remain operator audit evidence, separate from subject
-profile data. These are catalog policies in layer 2; their erasure and export
-execution is delivered in layers 3 and 4.
+profile data. Erasure executes these policies; export content coverage is being
+delivered separately.
 
 Identity verification, legal deadlines, exceptions, and destructive production
 operations remain owner/operator responsibilities. A UI action is not legal
