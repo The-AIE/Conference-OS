@@ -26,6 +26,7 @@ import {
   shapeClaimedBenefits,
   type CompPassPartnerStatus,
 } from '@/lib/sponsor-comp-passes';
+import type { PartnerDiscountCodeView } from '@/lib/partner-discount-code';
 import { publicSponsorPath } from '@/lib/sponsor-public-path';
 import type { SuccessChecklist } from '@/lib/success-checklists';
 import { SuccessChecklistPanel } from '@/components/success-checklist-panel';
@@ -45,6 +46,7 @@ import {
   discloseConsenteeAttendeesAction,
 } from './actions';
 import type { DisclosableAttendee } from '@/lib/sponsor-consent';
+import PartnerDiscountCodePanel from './partner-discount-code-panel';
 
 type EventSponsorDashboardView = {
   id: string;
@@ -170,6 +172,7 @@ interface Props {
   /** Track the comp allotment alongside claimed and remaining counts. */
   compUsage: CompUsageView;
   ticketTypes: TicketTypeOption[];
+  partnerDiscount?: PartnerDiscountCodeView | null;
 }
 
 const dollars = (cents: number) =>
@@ -185,6 +188,7 @@ export default function SponsorDashboard({
   passesPanel,
   compUsage,
   ticketTypes,
+  partnerDiscount = null,
 }: Props) {
   const router = useRouter();
   const [error, setError] = useState<string | null>(null);
@@ -279,6 +283,8 @@ export default function SponsorDashboard({
         {es.sponsor.companyName} · benefits used: {done}/{effectiveBenefits.length}
         {myBooth ? ` · booth ${myBooth.boothNumber} (${myBooth.sizeLabel})` : ''}
       </p>
+
+      {partnerDiscount ? <PartnerDiscountCodePanel discount={partnerDiscount} /> : null}
 
       {successChecklist ? (
         <div className="mt-8">

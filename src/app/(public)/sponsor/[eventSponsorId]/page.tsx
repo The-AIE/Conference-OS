@@ -28,6 +28,7 @@ import {
   SPONSOR_LEADS_DEFAULT_PAGE_SIZE,
 } from "@/lib/booth-lead-capture";
 import { getLeadsEnrichmentForSponsor } from "@/lib/crm/enrichment";
+import { loadPartnerDiscountCodeView } from "@/lib/partner-discount-code-server";
 import { notFound, redirect } from "next/navigation";
 import SponsorDashboard from "./sponsor-dashboard";
 import SponsorLeadsPanel, {
@@ -209,7 +210,7 @@ export default async function SponsorshipDetailPage({
     ),
   ];
 
-  const [registrations, eventTicketTypes, compUsage] = await Promise.all([
+  const [registrations, eventTicketTypes, compUsage, partnerDiscount] = await Promise.all([
     registrationIds.length > 0
       ? prisma.registration.findMany({
           where: { id: { in: registrationIds }, eventId: es.eventId },
@@ -236,6 +237,7 @@ export default async function SponsorshipDetailPage({
       select: { id: true, name: true, isComped: true, price: true },
     }),
     getCompTicketUsage(es.id),
+    loadPartnerDiscountCodeView(es, { maskCode: demoPreview }),
   ]);
 
   const registrationFacts = new Map(
@@ -454,6 +456,7 @@ export default async function SponsorshipDetailPage({
           isComped: ticketType.isComped,
         }))}
         successChecklist={successChecklist}
+        partnerDiscount={partnerDiscount}
       />
       <div className="mx-auto w-full max-w-4xl px-4 pb-12 sm:px-6">
         <SponsorLeadsPanel
