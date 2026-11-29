@@ -159,6 +159,14 @@ describe("version-matched help corpus", () => {
     expect(html).not.toContain("| Role or task");
   });
 
+  it("links the first conference guide to the narrated walkthrough on this installation", async () => {
+    const guide = await readHelpGuide("first-conference");
+    const html = renderToStaticMarkup(
+      createElement(HelpDocument, { content: guide?.content ?? "" }),
+    );
+    expect(html).toContain('href="/help/media/1.0/conferenceos-demo.mp4"');
+  });
+
   it("renders fenced commands and preserves underscored identifiers", async () => {
     const selfHosting = await readHelpGuide("self-hosting");
     const selfHostingHtml = renderToStaticMarkup(

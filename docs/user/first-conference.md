@@ -1,6 +1,6 @@
 # Run your first conference in ConferenceOS
 
-This walkthrough takes one fictional talk from submission to the published agenda, then checks the registration and event-day handoff. First browse [AI Space Jam in Demo Mode](https://demo.conferenceos.io/demo-preview?event=ai-space-jam) or [watch the narrated walkthrough](../demo/conferenceos-demo.mp4). To practice saving changes, use a signed-in organizer on a test installation you control. [Set up an instance](self-hosting.md) if you need one.
+This walkthrough takes one fictional talk from submission to the published agenda, then checks the registration and event-day handoff. First browse [AI Space Jam in Demo Mode](https://demo.conferenceos.io/demo-preview?event=ai-space-jam) or [watch the narrated walkthrough](../../public/help/media/1.0/conferenceos-demo.mp4). To practice saving changes, use a signed-in organizer on a test installation you control. [Set up an instance](self-hosting.md) if you need one.
 
 ## 1. Create a draft event
 

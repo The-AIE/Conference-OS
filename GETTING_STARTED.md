@@ -162,11 +162,7 @@ see [Seeding a database you control](docs/user/self-hosting.md#seeding-a-databas
 
 ## 3. Environment Variables
 
-Copy the example env file and fill in your values:
-
-```bash
-cp .env.example .env
-```
+If you followed the [local quickstart](README.md#install-locally), keep your existing `.env`. Add the settings for each integration you enable to that file. For a new installation, create `.env` with the two local settings in the quickstart and use `.env.example` as a reference.
 
 **`.env.example` is the canonical list, and `scripts/bootstrap.ts` is the
 machine-readable registry behind it.** The tables below are a convenience copy;

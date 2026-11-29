@@ -2,7 +2,7 @@
 
 ConferenceOS is a self-hosted application for teams that run conferences. It gives the people choosing talks, selling tickets and working the door one place to run the event. Attendees get a public site with the program, speakers and registration. One installation can host several events for the same organization.
 
-[Watch the 69-second tour](docs/demo/conferenceos-demo.mp4?raw=1) · [Try the read-only organizer demo](https://demo.conferenceos.io/demo-preview?event=ai-space-jam) · [Install locally](#install-locally) · [Run your first conference](docs/user/first-conference.md)
+[Watch the 69-second tour](public/help/media/1.0/conferenceos-demo.mp4?raw=1) · [Try the read-only organizer demo](https://demo.conferenceos.io/demo-preview?event=ai-space-jam) · [Install locally](#install-locally) · [Run your first conference](docs/user/first-conference.md)
 
 ## Why ConferenceOS exists
 
@@ -12,9 +12,9 @@ The project is preparing for its 1.0 open-source release under the AGPL. Mark de
 
 ## Watch the proposal review and schedule workflow
 
-[![Organizer schedule board with sessions arranged by time and room. Select to open the 69-second narrated demo.](public/help/images/1.0/organizer-schedule.jpg)](docs/demo/conferenceos-demo.mp4)
+[![Organizer schedule board with sessions arranged by time and room. Select to open the 69-second narrated demo.](public/help/images/1.0/organizer-schedule.jpg)](public/help/media/1.0/conferenceos-demo.mp4)
 
-[Open or download the narrated demo (69 seconds)](docs/demo/conferenceos-demo.mp4?raw=1) · [Read the transcript](docs/demo/conferenceos-demo-transcript.md) · [Get WebVTT captions](docs/demo/conferenceos-demo.vtt)
+[Open or download the narrated demo (69 seconds)](public/help/media/1.0/conferenceos-demo.mp4?raw=1) · [Read the transcript](docs/demo/conferenceos-demo-transcript.md) · [Get WebVTT captions](docs/demo/conferenceos-demo.vtt)
 
 The recording uses fictional AI Space Jam data in read-only Demo Mode. It follows the proposal queue and blind review, then shows the organizer schedule check and the published agenda. The video includes English narration and captions.
 

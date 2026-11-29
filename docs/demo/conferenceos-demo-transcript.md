@@ -1,6 +1,6 @@
 # ConferenceOS demo transcript
 
-[Watch the narrated walkthrough](conferenceos-demo.mp4) · [WebVTT captions](conferenceos-demo.vtt) · [First conference walkthrough](../user/first-conference.md)
+[Watch the narrated walkthrough](../../public/help/media/1.0/conferenceos-demo.mp4) · [WebVTT captions](conferenceos-demo.vtt) · [First conference walkthrough](../user/first-conference.md)
 
 This 69-second walkthrough shows the fictional AI Space Jam sample in read-only Demo Mode. The screen recordings show the proposal queue, organizer schedule and published attendee agenda. The narration is synthesized English.
 
