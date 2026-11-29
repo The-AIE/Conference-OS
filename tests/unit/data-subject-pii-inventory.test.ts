@@ -631,9 +631,15 @@ function assertPrimaryWritePayloads(text: string, overrides: Readonly<Record<str
   // The client-bearing module closure is deliberately closed. A new value
   // dependency (including a renamed/re-exported database client) needs review.
   const allowedImports: Record<string, readonly string[]> = {
-    erase: ['@prisma/client', './subject', './volunteers'],
-    subject: ['node:crypto', '@prisma/client', './email-identity'],
-    volunteers: ['./subject'],
+    erase: ['@prisma/client', './subject', './volunteers', './alias', './receipts', './requests'],
+    subject: ['node:crypto', '@prisma/client', './email-identity', './alias', './receipts', './requests'],
+    volunteers: ['./subject', './alias', './receipts', './requests'],
+    alias: ['node:crypto', './email-identity', './email-lookup'],
+    receipts: ['@prisma/client', './alias', './email-lookup', './redact'],
+    requests: ['./alias', './subject'],
+    'email-lookup': ['@prisma/client', './email-identity'],
+    redact: ['./alias', './phone-lookup'],
+    'phone-lookup': ['@prisma/client'],
     'email-identity': [],
   };
   const forbidden = new Set(['arguments', 'eval', 'Function', 'constructor', 'globalThis', 'global', 'process', 'module', 'self', 'window', 'require']);
@@ -642,7 +648,12 @@ function assertPrimaryWritePayloads(text: string, overrides: Readonly<Record<str
       const propertyName = ts.isIdentifier(node) &&
         ((ts.isPropertyAccessExpression(node.parent) && node.parent.name === node) ||
           (ts.isPropertyAssignment(node.parent) && node.parent.name === node));
-      if (ts.isIdentifier(node) && forbidden.has(node.text) && (!propertyName || node.text !== 'process')) {
+      // The alias key reader needs this one environment value, not ambient capabilities.
+      const erasureKeyRead = ts.isIdentifier(node) && node.text === 'process' &&
+        path.basename(filename) === 'alias.ts' && ts.isPropertyAccessExpression(node.parent) &&
+        ts.isElementAccessExpression(node.parent.parent) &&
+        node.parent.parent.getText(module) === 'process.env[DATA_SUBJECT_ERASURE_KEY_ENV]';
+      if (ts.isIdentifier(node) && forbidden.has(node.text) && !erasureKeyRead && (!propertyName || node.text !== 'process')) {
         throw new Error(`forbidden primary write capability: ${node.text}`);
       }
       if (ts.isElementAccessExpression(node) && ts.isStringLiteralLike(node.argumentExpression) && node.argumentExpression.text === 'constructor') {
@@ -650,7 +661,7 @@ function assertPrimaryWritePayloads(text: string, overrides: Readonly<Record<str
       }
       if (ts.isCallExpression(node) && node.expression.kind === ts.SyntaxKind.ImportKeyword) throw new Error('dynamic import cannot prove the write contract');
       if (ts.isImportEqualsDeclaration(node) || (ts.isExportDeclaration(node) && node.moduleSpecifier && !node.isTypeOnly &&
-          !(path.basename(filename) === 'subject.ts' && ts.isStringLiteral(node.moduleSpecifier) && node.moduleSpecifier.text === './email-identity' &&
+          !(['subject.ts', 'alias.ts'].includes(path.basename(filename)) && ts.isStringLiteral(node.moduleSpecifier) && node.moduleSpecifier.text === './email-identity' &&
             node.exportClause && ts.isNamedExports(node.exportClause) && node.exportClause.elements.length > 0 &&
             node.exportClause.elements.every(item => !item.propertyName &&
               ['normalizeSubjectEmail', 'isValidSubjectEmail'].includes(item.name.text))))) {
@@ -666,6 +677,14 @@ function assertPrimaryWritePayloads(text: string, overrides: Readonly<Record<str
               (specifier === '@prisma/client' && (clause?.name || !named || !ts.isNamedImports(named) ||
                 named.elements.some(item => !item.isTypeOnly && (item.propertyName ?? item.name).text !== 'Prisma')))) {
             throw new Error('unapproved value import cannot prove the write contract');
+          }
+          if (specifier.startsWith('./')) {
+            const name = specifier.slice(2);
+            const dependency = path.join(directory, `${name}.ts`);
+            if (!sources.has(dependency)) {
+              sources.set(dependency, ts.createSourceFile(dependency,
+                overrides[name] ?? readFileSync(dependency, 'utf8'), ts.ScriptTarget.Latest, true));
+            }
           }
         }
       }
