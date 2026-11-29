@@ -54,7 +54,7 @@ async function resolveIdentity(input: {
 }): Promise<
   | {
       ok: true;
-      email: string;
+      email: string | undefined;
       clerkUserId: string | null;
       claimUnlinkedClerkId: boolean;
     }
@@ -101,6 +101,18 @@ async function resolveIdentity(input: {
       ok: true,
       email: tokenEmail,
       clerkUserId: null,
+      claimUnlinkedClerkId: false,
+    };
+  }
+
+  if (user?.id) {
+    // No verified primary email. Keep the Clerk id so this caller can
+    // refresh and delete rows they already own. Leave email undefined so
+    // it cannot match a null or empty stored email.
+    return {
+      ok: true,
+      email: undefined,
+      clerkUserId: user.id,
       claimUnlinkedClerkId: false,
     };
   }

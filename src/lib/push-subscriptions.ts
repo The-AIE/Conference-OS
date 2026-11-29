@@ -209,9 +209,11 @@ export async function upsertPushSubscription(
     input.claimUnlinkedClerkId && input.clerkUserId ? data : dataWithoutClerkUserId;
   const updateOwned = async () => {
     if (input.clerkUserId) {
+      // A caller with no email is refreshing keys, not clearing a stored address.
+      const { email: _storedEmail, ...keysOnly } = data;
       const clerkOwned = await db.pushSubscription.updateMany({
         where: { endpoint, clerkUserId: input.clerkUserId },
-        data,
+        data: email ? data : keysOnly,
       });
       if (clerkOwned.count > 0) return clerkOwned;
     }
@@ -251,43 +253,69 @@ export async function upsertPushSubscription(
     return { count: 0 };
   };
 
-  const updated = await updateOwned();
-  if (updated.count > 0) return { ok: true };
-
-  const existing = await db.pushSubscription.findUnique({
-    where: { endpoint },
-    select: { email: true, clerkUserId: true },
-  });
-  if (existing) {
-    const racedUpdate = await updateOwned();
-    if (racedUpdate.count > 0) return { ok: true };
-    const remaining = await db.pushSubscription.findUnique({
+  const callerOwnsRow = (row: {
+    email: string | null;
+    clerkUserId: string | null;
+  }): boolean => {
+    if (input.clerkUserId && row.clerkUserId === input.clerkUserId) return true;
+    if (!email || !row.email) return false;
+    return normalizeCommEmail(row.email) === email;
+  };
+  const readOwner = () =>
+    db.pushSubscription.findUnique({
       where: { endpoint },
       select: { email: true, clerkUserId: true },
     });
-    if (remaining) return { ok: false, reason: 'not_owner' };
+  // A forwarded token may create an email-owned row, but must not be born
+  // with the signed-in Clerk id. A caller with no email is creating their
+  // own row and keeps the id. Absent the flag, callers that pass a Clerk
+  // id are creating their own subscription and keep today's behavior.
+  const createData =
+    input.claimUnlinkedClerkId === false && email ? dataWithoutClerkUserId : data;
+
+  // One bounded cycle. A same-owner row can appear after create and before
+  // the next lookup; a P2002 conflict can vanish before the retry. Either
+  // case must refresh or create, not report not_owner. If the cycle is still
+  // unresolved, this is a real failure: POST must not answer success when
+  // nothing was stored for a caller who owns or could own the row. A
+  // confirmed foreign owner still returns not_owner and writes nothing.
+  const MAX_ATTEMPTS = 3;
+  for (let attempt = 0; attempt < MAX_ATTEMPTS; attempt++) {
+    const updated = await updateOwned();
+    if (updated.count > 0) return { ok: true };
+
+    const existing = await readOwner();
+    if (existing) {
+      if (callerOwnsRow(existing)) {
+        const refreshed = await updateOwned();
+        if (refreshed.count > 0) return { ok: true };
+        continue;
+      }
+      const racedUpdate = await updateOwned();
+      if (racedUpdate.count > 0) return { ok: true };
+      const remaining = await readOwner();
+      if (remaining && callerOwnsRow(remaining)) {
+        const refreshed = await updateOwned();
+        if (refreshed.count > 0) return { ok: true };
+        continue;
+      }
+      if (remaining) return { ok: false, reason: 'not_owner' };
+    }
+
+    try {
+      await db.pushSubscription.create({
+        data: {
+          endpoint,
+          ...createData,
+        },
+      });
+      return { ok: true };
+    } catch (error) {
+      if ((error as { code?: unknown })?.code !== 'P2002') throw error;
+    }
   }
 
-  try {
-    // A forwarded token may create an email-owned row, but must not be born
-    // with the signed-in Clerk id. Absent the flag, callers that pass a Clerk
-    // id are creating their own subscription and keep today's behavior.
-    const createData =
-      input.claimUnlinkedClerkId === false ? dataWithoutClerkUserId : data;
-    await db.pushSubscription.create({
-      data: {
-        endpoint,
-        ...createData,
-      },
-    });
-    return { ok: true };
-  } catch (error) {
-    if ((error as { code?: unknown })?.code !== 'P2002') throw error;
-    const racedUpdate = await updateOwned();
-    return racedUpdate.count > 0
-      ? { ok: true }
-      : { ok: false, reason: 'not_owner' };
-  }
+  return { ok: false, error: 'Push subscription could not be saved' };
 }
 
 /**
@@ -354,21 +382,29 @@ export async function sendPushToEmail(
  * Delete one endpoint only when the caller owns it. One conditional statement,
  * so a concurrent owner change cannot race a separate authorization read.
  * A verified normalized email owns a non-empty stored email even when the row
- * is Clerk-linked. Missing and unowned endpoints both remove zero rows.
+ * is Clerk-linked. A missing or empty caller email is not an owner and does
+ * not match a null or empty stored email. Missing and unowned endpoints both
+ * remove zero rows.
  */
 export async function deleteOwnedPushSubscription(
   prisma: Pick<PrismaClient, '$executeRaw'>,
-  input: { endpoint: string; email: string; clerkUserId: string | null }
+  input: { endpoint: string; email?: string | null; clerkUserId: string | null }
 ): Promise<number> {
   const clerkOwner = input.clerkUserId
     ? Prisma.sql`"clerkUserId" = ${input.clerkUserId}`
     : Prisma.sql`FALSE`;
+  // Missing, empty, and whitespace-only emails are not owners. Undefined must
+  // not compare equal to a null or empty stored email.
+  const emailOwner =
+    input.email && input.email.trim()
+      ? Prisma.sql`${normalizedEmailSql('email')} = ${input.email}`
+      : Prisma.sql`FALSE`;
   return prisma.$executeRaw(Prisma.sql`
     DELETE FROM "PushSubscription"
     WHERE "endpoint" = ${input.endpoint}
       AND (
         ${clerkOwner}
-        OR ${normalizedEmailSql('email')} = ${input.email}
+        OR ${emailOwner}
       )
   `);
 }

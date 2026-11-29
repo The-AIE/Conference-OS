@@ -217,6 +217,20 @@ describe('POST /api/push/subscribe (#963 item 4 / #965 finding 3 bot gate)', () 
     expect(await response.json()).toEqual({ ok: true });
   });
 
+  it('does not report success when a subscribe write stays unresolved', async () => {
+    mocks.upsertPushSubscription.mockResolvedValue({
+      ok: false,
+      error: 'Push subscription could not be saved',
+    });
+
+    const response = await POST(makeRequest(VALID_BODY));
+    const body = await response.json();
+
+    expect(response.status).not.toBe(200);
+    expect(body).not.toEqual({ ok: true });
+    expect(body.ok).toBeUndefined();
+  });
+
   it('still returns 503 (web push not configured) before ever reaching the bot gate', async () => {
     mocks.isWebPushConfigured.mockReturnValue(false);
 
