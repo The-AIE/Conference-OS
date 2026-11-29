@@ -20,8 +20,8 @@ type VolunteerLookup =
   | { kind: 'subject'; email: string; emails: string[]; hashes: string[]; prefixes: string[] };
 
 /**
- * Original-email lookup expands to the legacy canonical alias and to
- * derived aliases with that exact subject hash. An already-anonymized
+ * Original-email lookup expands to both keyed and legacy canonical aliases
+ * and derived aliases with either exact subject hash. An already-anonymized
  * request stays on that exact mailbox: it is not hashed again, and it does
  * not expand to other aliases.
  */
@@ -114,8 +114,8 @@ type VolunteerAcceptanceRow = {
 
 /**
  * Volunteer profiles for this subject. An original email matches that
- * mailbox, the legacy canonical alias, and derived aliases whose full
- * subject hash and suffix shape match. An already-anonymized request
+ * mailbox, both keyed and legacy canonical aliases, and derived aliases
+ * whose full subject hash and suffix shape match. An already-anonymized request
  * matches that exact mailbox only. Organizer actor ids are never subject
  * identities. `eventId` on the request is a label only; it does not narrow
  * this query.

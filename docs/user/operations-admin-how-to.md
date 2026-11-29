@@ -186,9 +186,17 @@ supported privacy requests.
 
 New export and erasure bookkeeping stores keyed subject references, bounded counts,
 and fixed failure reasons. It does not store the submitted email or raw exception
-text. Configure `DATA_SUBJECT_ERASURE_KEY` before either operation; preserve the
-key to keep historical aliases discoverable. This change covers process evidence
-and the existing erasure models, not full catalog erasure or post-commit verification.
+text. `DATA_SUBJECT_ERASURE_KEY` is REQUIRED for erasure and export in every
+environment before deployment. Without a usable key, both fail closed before
+writing anything. The app can still boot; bootstrap classifies the key as a
+feature requirement for erasure and export. The watchdog skips legacy plaintext
+rows with reason `ERASURE_KEY_UNAVAILABLE` and continues recovering already-keyed
+rows. Preserve the key to keep historical aliases discoverable.
+
+The admin data-requests table shows the keyed ledger value (`dsr1.<hex>`) for
+new rows, not an email. Use the request ID to correlate operational evidence.
+This change covers process evidence and the existing erasure models, not full
+catalog erasure or post-commit verification.
 Export content itself remains subject data and needs the handling described above.
 
 Erasure admission checks verified email ownership through the identity provider.

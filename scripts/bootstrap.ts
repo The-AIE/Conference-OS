@@ -170,8 +170,8 @@ const CHECKS: Check[] = [
   { key: 'CRON_SECRET', level: 'required-prod', hint: 'openssl rand -hex 32 — protects cron endpoints.',
     validate: v => v.length >= 32 ? null : 'use at least 32 chars' },
   { key: 'SECRETS_ENCRYPTION_KEY', level: 'required-prod', hint: 'openssl rand -base64 32 — encrypts integration secrets + sensitive fields at rest (#502/#95).' },
-  { key: 'DATA_SUBJECT_ERASURE_KEY', level: 'feature', feature: 'Data-subject erasure aliases',
-    hint: 'openssl rand -hex 32. Keyed HMAC for erased mailboxes and the ledger reference (#409). Erasure and export require at least 32 decoded bytes: 64 hex characters (complete byte pairs), or 32 UTF-8 bytes for a non-hex key.',
+  { key: 'DATA_SUBJECT_ERASURE_KEY', level: 'feature', feature: 'Data-subject erasure and export',
+    hint: 'openssl rand -hex 32. REQUIRED for erasure and export; unset or invalid means both fail closed before writing. App boot remains available. Watchdog skips legacy plaintext rows with ERASURE_KEY_UNAVAILABLE and continues keyed rows. Keyed HMAC for erased mailboxes and the ledger reference (#409). Use at least 32 decoded bytes: 64 hex characters (complete byte pairs), or 32 UTF-8 bytes for a non-hex key.',
     validate: (value) => {
       const problem = erasureKeyRejection(value);
       if (!problem || value.trim().length === 0) return null;

@@ -4,8 +4,9 @@
  */
 
 import assert from "node:assert/strict";
+import { createHash } from "node:crypto";
 import { execFileSync } from "node:child_process";
-import { mkdtempSync, mkdirSync, writeFileSync } from "node:fs";
+import { mkdtempSync, mkdirSync, readFileSync, writeFileSync } from "node:fs";
 import { tmpdir } from "node:os";
 import path from "node:path";
 import test from "node:test";
@@ -235,10 +236,11 @@ test("no after files cannot match", () => {
 // merge-base. A missing blob still fails the test.
 const SPLIT_BASE_SHA = "9b00d21f8ccb1622334d1146b2f8059b45c7f120";
 
-// Freeze the actual split tree for historical equivalence. The live check
-// below protects all declarations against the reviewed keyed-writer baseline.
+// All historical pins are ancestors of main; live declarations use the
+// checked-in pre-keyed snapshot so deleted PR branches are never required.
 const SPLIT_AFTER_SHA = "18240aee1d1db5758ef173f10f8324e6ffbf4ce1";
-test("the historical split preserves every declaration from its base", () => {
+test("the historical split preserves every declaration from its base", (t) => {
+  if (isShallow()) return t.skip("historical proof needs full history");
   const repo = path.resolve(path.dirname(fileURLToPath(import.meta.url)), "..");
   const before = readBeforeFromGit(repo, undefined, SPLIT_BASE_SHA);
   const directory = "src/lib/data-subject-rights";
@@ -254,7 +256,8 @@ test("the historical split preserves every declaration from its base", () => {
   assert.equal(result.declarationCount > 0, true);
 });
 
-test("the pre-keyed writer snapshot preserves the documented split deltas", () => {
+test("the pre-keyed writer snapshot preserves the documented split deltas", (t) => {
+  if (isShallow()) return t.skip("historical proof needs full history");
   const repo = path.resolve(path.dirname(fileURLToPath(import.meta.url)), "..");
   const before = readBeforeFromGit(repo, undefined, SPLIT_BASE_SHA);
   // #409 round 2 requires the existing terminal writers to release the new
@@ -270,15 +273,9 @@ test("the pre-keyed writer snapshot preserves the documented split deltas", () =
     .replace(emailReturn, "  return Buffer.byteLength(normalized, 'utf8') <= 254 &&\n" + emailReturn.replace('  return ', '    '))
     // The moved first declaration now owns the new file's required header.
     .replace("export function normalizeSubjectEmail", "/**\n * Copyright (c) 2026 Mark R. Hinkle\n * SPDX-License-Identifier: AGPL-3.0-or-later\n */\n\nexport function normalizeSubjectEmail");
-  // #489 moves the two email helpers unchanged into email-identity.ts. Include
-  // that live file so their bodies remain subject to the same comparison.
-  const existing = new Set(["erase.ts", "export.ts", "index.ts", "subject.ts", "volunteers.ts", "email-identity.ts"]);
-  // P3 intentionally changes writer behavior. Preserve this historical proof
-  // against its reviewed parent instead of exempting changed declarations.
-  const previousWriterSha = "f774db46a01c27b3e60c14aebafa3199dea5fcda";
-  const after = [...existing].map(name => ({ name, text: execFileSync("git", ["show", `${previousWriterSha}:src/lib/data-subject-rights/${name}`], {
-    cwd: repo, encoding: "utf8", maxBuffer: 32 * 1024 * 1024,
-  }) }))
+  // Captured from the pre-keyed implementation, byte-identical to its squash
+  // on main (#493). Stored declarations survive deletion of the original branch.
+  const after = PRE_KEYED.map(file => ({ name: file.name, text: file.declarations.map(item => item.text).join("\n\n") + (file.bridges.length ? `\nexport { ${file.bridges.join(", ")} };` : "\n// No local export bridges.") }))
     .map((file) => {
       if (file.name !== "subject.ts") return file;
       const helpers = parseTopLevel(file.text, file.name).declarations
@@ -292,27 +289,127 @@ test("the pre-keyed writer snapshot preserves the documented split deltas", () =
   assert.equal(result.declarationCount > 0, true);
 });
 
-test("live split declarations match the reviewed account-claim baseline", () => {
-  const repo = path.resolve(path.dirname(fileURLToPath(import.meta.url)), "..");
-  // #489 P3b intentionally adds account claims to the keyed writers. Pin that change,
-  // then compare every live declaration, including the unaffected helpers.
-  const writerBaselineSha = "7bac37422b182265e18923a0d9a24b3838b9e43d";
-  const existing = new Set(["erase.ts", "export.ts", "index.ts", "subject.ts", "volunteers.ts", "email-identity.ts"]);
-  const files = readAfterDirectory(path.join(repo, "src/lib/data-subject-rights"))
-    .filter(file => existing.has(file.name));
-  assert.equal(files.length, existing.size);
-  const contract = (text, name) => {
-    const parsed = parseTopLevel(text, name);
-    return {
-      declarations: parsed.declarations.map(({ name, kind, text, exported }) => ({ name, kind, text, exported })),
-      bridges: parsed.bridges,
-      bridgeErrors: parsed.bridgeErrors,
-    };
-  };
+const REPO = path.resolve(path.dirname(fileURLToPath(import.meta.url)), "..");
+const SNAPSHOT_SOURCE_SHA = "315e20aea01399fdbb86d102e7cc82a0f2dc362a";
+const PRE_KEYED = JSON.parse(readFileSync(path.join(REPO, "scripts/fixtures/data-subject-pre-keyed.json"), "utf8"));
+
+function isShallow() {
+  return execFileSync("git", ["rev-parse", "--is-shallow-repository"], { cwd: REPO, encoding: "utf8" }).trim() === "true";
+}
+
+test("every historical SHA pinned by this sensor is an ancestor of the merge target", (t) => {
+  if (isShallow()) return t.skip("ancestry proof needs full history");
+  // Discover pins from this source so adding another literal cannot evade the check.
+  const source = readFileSync(fileURLToPath(import.meta.url), "utf8");
+  const pins = [...source.matchAll(/"([0-9a-f]{40})"/g)].map(match => match[1]);
+  assert.deepEqual(pins, [SPLIT_BASE_SHA, SPLIT_AFTER_SHA, SNAPSHOT_SOURCE_SHA]);
+  for (const sha of pins) execFileSync("git", ["merge-base", "--is-ancestor", sha, "origin/main"], { cwd: REPO });
+});
+
+test("the pre-keyed fixture matches its main-ancestor source including the transaction helper", (t) => {
+  if (isShallow()) return t.skip("snapshot provenance proof needs full history");
+  for (const file of PRE_KEYED) {
+    const source = execFileSync("git", ["show", `${SNAPSHOT_SOURCE_SHA}:src/lib/data-subject-rights/${file.name}`], { cwd: REPO, encoding: "utf8" });
+    const parsed = parseTopLevel(source, file.name);
+    assert.deepEqual(parsed.bridges, file.bridges, file.name);
+    assert.deepEqual(parsed.declarations.map(({ name, kind, text, exported }) => ({ name, kind, text, exported })), file.declarations, file.name);
+  }
+});
+
+// Exact replacement digests constrain approved body changes; null means removal.
+// Every other declaration must still equal the pre-PR text, including comments.
+const INTENDED_DECLARATION_CHANGES = {
+  // P3b adds verified-account admission and claim checks to bounded keyed bookkeeping.
+  "erase.ts:eraseDataSubject": "df35c851128c40450511e959c7c07b9348e5b86d4cba8a558fdd76235804bf3d",
+  // P3b rewrites discovered ledger history and commits export receipts atomically.
+  "export.ts:exportDataSubject": "2f4bb5e962bbbb6fd817a8a6ad4b499e0153119a4b88009e6f82f5f50fd58326",
+  // Use the canonical alias module instead of the local unsalted implementation.
+  "subject.ts:ERASED_EMAIL_DOMAIN": null,
+  // Describe the existing bounded writer without referring to superseded orchestration work.
+  "subject.ts:ERASE_DATA_SUBJECT_TX_TIMEOUT_MS": "1fa2c282f9e1a04a681e168f8c4b39e8951d36eea110d34d69261ce7cf416547",
+  // Re-export the keyed alias implementation from alias.ts.
+  "subject.ts:anonymizeEmail": null,
+  // Re-export the canonical alias recognizer from alias.ts.
+  "subject.ts:isAnonymizedEmail": null,
+  // Re-export lookup expansion covering keyed and legacy aliases.
+  "subject.ts:subjectEmailLookupValues": null,
+  // Use the canonical alias module for per-profile suffixes.
+  "subject.ts:VOLUNTEER_ALIAS_SUFFIX_LENGTH": null,
+  // Use the canonical alias parser for legacy mailboxes.
+  "subject.ts:LEGACY_ERASED_ALIAS": null,
+  // Use the canonical alias parser for both derived mailbox generations.
+  "subject.ts:DERIVED_ERASED_ALIAS": null,
+  // Import the canonical keyed subject hash from alias.ts.
+  "subject.ts:subjectErasureHash": null,
+  // Import the canonical parser covering both alias generations.
+  "subject.ts:parseErasedAlias": null,
+  // Re-export the keyed per-profile alias implementation.
+  "subject.ts:volunteerErasedAlias": null,
+  // Track both keyed and legacy subject hashes and derived prefixes.
+  "volunteers.ts:VolunteerLookup": "5dd6ef7ce3553392f59f8d9e12c49b9da24e176627deca7f98d113896b02d81d",
+  // Expand original mailboxes to both generations and keep alias inputs exact.
+  "volunteers.ts:volunteerLookup": "088b8fb14b4f1c8d1febf879340d0af81a0e292a4497d3995e87da1b09b4a0c2",
+  // Match derived aliases against either complete subject hash.
+  "volunteers.ts:volunteerFieldMatches": "deffaf22098cd55dca158e0b86c4d4e34e292b63f54cda858c6de62f00926c0c",
+  // Query exact aliases and derived prefixes for both generations.
+  "volunteers.ts:volunteerProfileWhere": "8065c297ec9e3aae99dec2822e71ad54dac349ba3f5ea5bca94aa2391c430afb",
+  // Document both canonical alias generations accurately.
+  "volunteers.ts:findSubjectVolunteerProfiles": "2aff00a0f3593da70e65a82716851539a6c6b956843a2f9f42f2c30ff1d033b3",
+};
+
+function assertLiveDeclarations(files) {
+  assert.deepEqual(files.map(file => file.name).sort(), PRE_KEYED.map(file => file.name).sort());
+  const seen = new Set();
   for (const file of files) {
-    const before = execFileSync("git", ["show", `${writerBaselineSha}:src/lib/data-subject-rights/${file.name}`], {
-      cwd: repo, encoding: "utf8", maxBuffer: 32 * 1024 * 1024,
-    });
-    assert.deepEqual(contract(file.text, file.name), contract(before, file.name), file.name);
+    const baseline = PRE_KEYED.find(item => item.name === file.name);
+    const parsed = parseTopLevel(file.text, file.name);
+    // These two former local helpers now come from alias.ts but retain the
+    // existing local export bridge; TypeScript validates the imported binding.
+    const importedBridges = file.name === "subject.ts" ? ["parseErasedAlias", "subjectErasureHash"] : [];
+    assert.deepEqual(parsed.bridgeErrors, importedBridges.map(name => `${file.name} export list names ${name}, which is not declared in that file`), file.name);
+    assert.deepEqual(parsed.bridges, baseline.bridges, file.name);
+    const after = new Map(parsed.declarations.map(item => [item.name, item]));
+    for (const before of baseline.declarations) {
+      const id = `${file.name}:${before.name}`;
+      const current = after.get(before.name);
+      if (Object.hasOwn(INTENDED_DECLARATION_CHANGES, id)) {
+        seen.add(id);
+        const expected = INTENDED_DECLARATION_CHANGES[id];
+        if (expected === null) assert.equal(current, undefined, id);
+        else {
+          assert.ok(current, id);
+          assert.equal(current.kind, before.kind, id);
+          assert.equal(current.exported, before.exported, id);
+          assert.equal(createHash("sha256").update(current.text).digest("hex"), expected, id);
+        }
+      } else {
+        assert.ok(current, id);
+        const { name, kind, text, exported } = current;
+        assert.deepEqual({ name, kind, text, exported }, before, id);
+      }
+      after.delete(before.name);
+    }
+    assert.deepEqual([...after.keys()], [], `${file.name}: unexpected declarations`);
+  }
+  assert.deepEqual([...seen].sort(), Object.keys(INTENDED_DECLARATION_CHANGES).sort());
+}
+
+function liveFiles() {
+  const existing = new Set(PRE_KEYED.map(file => file.name));
+  return readAfterDirectory(path.join(REPO, "src/lib/data-subject-rights")).filter(file => existing.has(file.name));
+}
+
+test("live split declarations preserve the pre-keyed baseline except explicit reviewed changes", () => {
+  assertLiveDeclarations(liveFiles());
+});
+
+test("the live guard rejects drift in unchanged and intentionally changed declarations", () => {
+  for (const [fileName, oldText, newText] of [
+    ["subject.ts", "const ERASE_SERIALIZABLE_ATTEMPTS = 3", "const ERASE_SERIALIZABLE_ATTEMPTS = 4"],
+    ["export.ts", "Export in progress", "Different export note"],
+  ]) {
+    const files = liveFiles().map(file => file.name === fileName ? { ...file, text: file.text.replace(oldText, newText) } : file);
+    assert.ok(files.find(file => file.name === fileName).text.includes(newText));
+    assert.throws(() => assertLiveDeclarations(files), undefined, fileName);
   }
 });
