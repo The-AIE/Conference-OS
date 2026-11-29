@@ -620,7 +620,7 @@ describe('asPushSubscriptionDb normalized email fallback', () => {
       },
     });
 
-    const calls = executeRaw.mock.calls as Array<[{ strings: string[] }]>;
+    const calls = executeRaw.mock.calls as unknown as Array<[{ strings: string[] }]>;
     expect(calls).toHaveLength(1);
     const text = calls[0][0].strings.join(' ');
     expect(text).toContain("(now() AT TIME ZONE 'UTC')");
