@@ -15,7 +15,7 @@ type AuthoredKind = "text" | "strings" | "json" | "answer";
 type ScalarKind = Exclude<FieldKind, AuthoredKind>;
 export type FieldTreatment = ScalarKind | `${ScalarKind}?`
   | { readonly kind: AuthoredKind | `${AuthoredKind}?`; readonly authored: "subject" | "identity" | "other"; readonly reason: string; readonly ownerEmailField?: string }
-  | { readonly values: readonly string[]; readonly nullable?: boolean };
+  | { readonly values: readonly string[]; readonly nullable?: boolean; readonly unknown?: "redact" };
 export type ExportPolicy = {
   readonly model: string;
   readonly delegate: string;
@@ -28,6 +28,10 @@ const OTHER_REASON = "Untrusted free text or payload; only whole subject identif
 const SUBJECT_REASON = "Declared subject content; exported as stored, including third-party details, only with email or Clerk ownership (directly or through an authorized parent) and no pre-transfer child restriction. Phone-only and pre-transfer ownership use the strict allowlist.";
 const IDENTITY_REASON = "Declared identity attribute; exported as stored only with email or Clerk ownership (directly or through an authorized parent) and no pre-transfer child restriction. Phone-only and pre-transfer ownership use the strict allowlist; purchaser fields also require purchaser ownership.";
 
+const BILLING_REASON = "Billing details may include third-party content; exported as stored only with purchaser ownership by email or Clerk id (directly or through an authorized parent) and no pre-transfer child restriction. Billing-contact-only, phone-only and pre-transfer ownership use the strict allowlist.";
+const VOLUNTEER_REASON = "Organizer-editable volunteer profile text; only exact subject identifiers are retained.";
+const LEAD_REASON = "May contain sealed lead details; no field-specific opener is available to this projection. Only exact subject identifiers are retained from plaintext.";
+const SPEAKER_REASON = "Organizer-editable session speaker content; Clerk ownership does not prove subject authorship. Only exact subject identifiers are retained.";
 function defineExportPolicy(
   model: string, delegate: string, fields: Record<string, FieldTreatment>,
 ): ExportPolicy {
@@ -64,8 +68,8 @@ export const PRIMARY_EXPORT_POLICIES: readonly ExportPolicy[] = Object.freeze([
   }),
   defineExportPolicy("TicketOrder", "ticketOrder", {
     id: "handle", purchaserFirstName: { kind: "text", authored: "identity", ownerEmailField: "purchaserEmail", reason: IDENTITY_REASON }, purchaserLastName: { kind: "text", authored: "identity", ownerEmailField: "purchaserEmail", reason: IDENTITY_REASON }, purchaserEmail: "email",
-    billingCompany: { kind: "text", authored: "subject", ownerEmailField: "purchaserEmail", reason: "Billing details may include third-party content; exported as stored only with purchaser ownership by email or Clerk id (directly or through an authorized parent) and no pre-transfer child restriction. Billing-contact-only, phone-only and pre-transfer ownership use the strict allowlist." }, billingContactName: { kind: "text", authored: "subject", ownerEmailField: "purchaserEmail", reason: "Billing details may include third-party content; exported as stored only with purchaser ownership by email or Clerk id (directly or through an authorized parent) and no pre-transfer child restriction. Billing-contact-only, phone-only and pre-transfer ownership use the strict allowlist." }, billingEmail: "email",
-    billingAddress: { kind: "text", authored: "subject", ownerEmailField: "purchaserEmail", reason: "Billing details may include third-party content; exported as stored only with purchaser ownership by email or Clerk id (directly or through an authorized parent) and no pre-transfer child restriction. Billing-contact-only, phone-only and pre-transfer ownership use the strict allowlist." }, taxId: { kind: "text?", authored: "subject", ownerEmailField: "purchaserEmail", reason: "Billing details may include third-party content; exported as stored only with purchaser ownership by email or Clerk id (directly or through an authorized parent) and no pre-transfer child restriction. Billing-contact-only, phone-only and pre-transfer ownership use the strict allowlist." }, amountCents: "integer", currency: { kind: "text", authored: "other", reason: OTHER_REASON },
+    billingCompany: { kind: "text", authored: "subject", ownerEmailField: "purchaserEmail", reason: BILLING_REASON }, billingContactName: { kind: "text", authored: "subject", ownerEmailField: "purchaserEmail", reason: BILLING_REASON }, billingEmail: "email",
+    billingAddress: { kind: "text", authored: "subject", ownerEmailField: "purchaserEmail", reason: BILLING_REASON }, taxId: { kind: "text?", authored: "subject", ownerEmailField: "purchaserEmail", reason: BILLING_REASON }, amountCents: "integer", currency: { kind: "text", authored: "other", reason: OTHER_REASON },
     paymentMethod: { values: ["INVOICE", "STRIPE"] }, paymentStatus: { values: ["PENDING", "PAID", "CANCELLED", "EXPIRED"] }, dueAt: "date", paidAt: "date?", createdAt: "date", updatedAt: "date",
   }),
   defineExportPolicy("GroupSeat", "groupSeat", {
@@ -88,8 +92,8 @@ export const PRIMARY_EXPORT_POLICIES: readonly ExportPolicy[] = Object.freeze([
     sentAt: "date?", openedAt: "date?", scheduledFor: "date?", createdAt: "date",
   }),
   defineExportPolicy("VolunteerProfile", "volunteerProfile", {
-    id: "handle", email: "email", emailNormalized: "email", name: { kind: "text", authored: "identity", reason: IDENTITY_REASON }, phone: "phone?", interests: { kind: "strings", authored: "other", reason: "Organizer-editable volunteer profile text; only exact subject identifiers are retained." },
-    availability: { kind: "text", authored: "other", reason: "Organizer-editable volunteer profile text; only exact subject identifiers are retained." }, skills: { kind: "text", authored: "other", reason: "Organizer-editable volunteer profile text; only exact subject identifiers are retained." }, otherHelp: { kind: "text", authored: "other", reason: "Organizer-editable volunteer profile text; only exact subject identifiers are retained." },
+    id: "handle", email: "email", emailNormalized: "email", name: { kind: "text", authored: "identity", reason: IDENTITY_REASON }, phone: "phone?", interests: { kind: "strings", authored: "other", reason: VOLUNTEER_REASON },
+    availability: { kind: "text", authored: "other", reason: VOLUNTEER_REASON }, skills: { kind: "text", authored: "other", reason: VOLUNTEER_REASON }, otherHelp: { kind: "text", authored: "other", reason: VOLUNTEER_REASON },
     internalNotes: { kind: "text", authored: "other", reason: OTHER_REASON }, status: { values: ["INTERESTED", "CONTACTED", "APPROVED", "DECLINED", "WITHDRAWN"] }, statusUpdatedAt: "date?", createdAt: "date", updatedAt: "date",
   }),
   defineExportPolicy("VolunteerBenefitGrant", "volunteerBenefitGrant", {
@@ -107,13 +111,13 @@ const COVERAGE_FIELDS: Readonly<Record<string, Readonly<Record<string, FieldTrea
     createdAt: "date",
   },
   Session: {
-    speakerName: { kind: "text?", authored: "other", reason: OTHER_REASON }, speakerTitle: { kind: "text?", authored: "other", reason: OTHER_REASON }, speakerCompany: { kind: "text?", authored: "other", reason: OTHER_REASON },
-    speakerBio: { kind: "text?", authored: "other", reason: OTHER_REASON }, speakerPhoto: { kind: "text?", authored: "other", reason: OTHER_REASON }, speakerXHandle: { kind: "text?", authored: "other", reason: OTHER_REASON },
-    speakerLinkedin: { kind: "text?", authored: "other", reason: OTHER_REASON },
+    speakerName: { kind: "text?", authored: "other", reason: SPEAKER_REASON }, speakerTitle: { kind: "text?", authored: "other", reason: SPEAKER_REASON }, speakerCompany: { kind: "text?", authored: "other", reason: SPEAKER_REASON },
+    speakerBio: { kind: "text?", authored: "other", reason: SPEAKER_REASON }, speakerPhoto: { kind: "text?", authored: "other", reason: SPEAKER_REASON }, speakerXHandle: { kind: "text?", authored: "other", reason: SPEAKER_REASON },
+    speakerLinkedin: { kind: "text?", authored: "other", reason: SPEAKER_REASON },
   },
   SessionSpeaker: {
     id: "handle", name: { kind: "text", authored: "identity", reason: IDENTITY_REASON }, title: { kind: "text?", authored: "identity", reason: IDENTITY_REASON }, company: { kind: "text?", authored: "identity", reason: IDENTITY_REASON },
-    imageUrl: { kind: "text?", authored: "other", reason: OTHER_REASON }, linkedinUrl: { kind: "text?", authored: "other", reason: OTHER_REASON }, bio: { kind: "text?", authored: "other", reason: OTHER_REASON }, displayOrder: "integer",
+    imageUrl: { kind: "text?", authored: "other", reason: SPEAKER_REASON }, linkedinUrl: { kind: "text?", authored: "other", reason: SPEAKER_REASON }, bio: { kind: "text?", authored: "other", reason: SPEAKER_REASON }, displayOrder: "integer",
   },
   UserBadge: {
     id: "handle", awardedAt: "date",
@@ -163,7 +167,7 @@ const COVERAGE_FIELDS: Readonly<Record<string, Readonly<Record<string, FieldTrea
   },
   BugReport: {
     id: "handle", title: { kind: "text", authored: "other", reason: OTHER_REASON }, description: { kind: "text", authored: "other", reason: OTHER_REASON }, pageContext: { kind: "json?", authored: "other", reason: OTHER_REASON },
-    reporterName: { kind: "text?", authored: "other", reason: OTHER_REASON }, reporterEmail: "email?", status: { values: BUG_REPORT_STATUSES }, type: { kind: "text", authored: "other", reason: OTHER_REASON },
+    reporterName: { kind: "text?", authored: "other", reason: OTHER_REASON }, reporterEmail: "email?", status: { values: BUG_REPORT_STATUSES, unknown: "redact" }, type: { kind: "text", authored: "other", reason: OTHER_REASON },
     severity: { kind: "text?", authored: "other", reason: OTHER_REASON }, createdAt: "date", updatedAt: "date",
   },
   AttendeeConsent: {
@@ -171,10 +175,10 @@ const COVERAGE_FIELDS: Readonly<Record<string, Readonly<Record<string, FieldTrea
     granted: "boolean", scope: { kind: "json?", authored: "other", reason: OTHER_REASON }, sourceIp: { kind: "text?", authored: "other", reason: OTHER_REASON }, grantedAt: "date", withdrawnAt: "date?", createdAt: "date", updatedAt: "date",
   },
   CommPreference: {
-    id: "handle", email: "email", phone: "phone?", channel: { values: COMM_CHANNELS }, category: { values: COMM_CATEGORIES }, optedIn: "boolean", createdAt: "date", updatedAt: "date",
+    id: "handle", email: "email", phone: "phone?", channel: { values: COMM_CHANNELS, unknown: "redact" }, category: { values: COMM_CATEGORIES, unknown: "redact" }, optedIn: "boolean", createdAt: "date", updatedAt: "date",
   },
   Invitee: {
-    id: "handle", email: "email", name: { kind: "text?", authored: "identity", reason: IDENTITY_REASON }, status: { values: INVITEE_STATUSES }, invitedAt: "date?", openedAt: "date?",
+    id: "handle", email: "email", name: { kind: "text?", authored: "identity", reason: IDENTITY_REASON }, status: { values: INVITEE_STATUSES, unknown: "redact" }, invitedAt: "date?", openedAt: "date?",
     registeredAt: "date?", suppressed: "boolean", createdAt: "date", updatedAt: "date",
   },
   CrmContact: {
@@ -212,8 +216,8 @@ const COVERAGE_FIELDS: Readonly<Record<string, Readonly<Record<string, FieldTrea
     reviewNotes: { kind: "text?", authored: "other", reason: OTHER_REASON }, revokedAt: "date?", createdAt: "date", updatedAt: "date",
   },
   Lead: {
-    id: "handle", source: { values: ["BOOTH_SCAN", "VIRTUAL_BOOTH"] }, firstName: { kind: "text?", authored: "other", reason: "May contain sealed lead details; no field-specific opener is available to this projection. Only exact subject identifiers are retained from plaintext." }, lastName: { kind: "text?", authored: "other", reason: "May contain sealed lead details; no field-specific opener is available to this projection. Only exact subject identifiers are retained from plaintext." }, email: "email?",
-    companyName: { kind: "text?", authored: "other", reason: "May contain sealed lead details; no field-specific opener is available to this projection. Only exact subject identifiers are retained from plaintext." }, jobTitle: { kind: "text?", authored: "other", reason: "May contain sealed lead details; no field-specific opener is available to this projection. Only exact subject identifiers are retained from plaintext." }, capturedAt: "date",
+    id: "handle", source: { values: ["BOOTH_SCAN", "VIRTUAL_BOOTH"] }, firstName: { kind: "text?", authored: "other", reason: LEAD_REASON }, lastName: { kind: "text?", authored: "other", reason: LEAD_REASON }, email: "email?",
+    companyName: { kind: "text?", authored: "other", reason: LEAD_REASON }, jobTitle: { kind: "text?", authored: "other", reason: LEAD_REASON }, capturedAt: "date",
   },
   OrgPartnerContact: {
     id: "handle", name: { kind: "text", authored: "identity", reason: IDENTITY_REASON }, email: "email", role: { values: ["BILLING", "SIGNATORY", "MARKETING", "ONSITE", "OTHER"] }, isPrimary: "boolean", createdAt: "date", updatedAt: "date",

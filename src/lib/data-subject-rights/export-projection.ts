@@ -6,7 +6,7 @@ import { isSealedJsonField } from "@/lib/field-encryption";
 import { openRegistrationAnswerValue } from "@/lib/registration-answer-encryption";
 import { isValidSubjectEmail, normalizeSubjectEmail } from "./alias";
 import { emailValueMatches } from "./redact";
-import { phoneDigits, phoneValueMatches } from "./phone-lookup";
+import { phoneDigits, phoneValueMatches, subjectPhoneDigits } from "./phone-lookup";
 import { EXPORT_POLICIES } from "./export-fields";
 import type { FieldTreatment } from "./export-fields";
 
@@ -24,31 +24,31 @@ export type ExportProvenance = {
 );
 export const EXPORT_PROJECTION_LIMITS = Object.freeze({ depth: 32, nodes: 10_000, text: 16_384, totalText: 262_144 });
 export const EXPORT_PROJECTION_KNOWN_LIMITS = Object.freeze([
-  "Subject and identity fields are exported as stored only when caller-supplied provenance establishes ownership by email or Clerk id, directly or through an authorized parent, and the row is not a pre-transfer child. Such content may include third-party details. Phone-only matches and rows created at or before a parent transfer (or with unknown creation time after a transfer) use the strict allowlist for those fields. Billing text is exported as stored only to the purchaser under those ownership rules; billing-contact-only subjects receive the strict allowlist. Other free text and payloads retain only whole subject identifiers and canonical four-digit-year ISO timestamps under JSON date keys; other JSON scalars are masked. Declared scalar and enum fields use their separate allowlists, and nullable text may remain null; name-only matching is not attempted. Sealed values require a field-specific opener and otherwise are never emitted. Unsealed scalar text exceeding the per-string limit or starting with the sealed prefix is masked; structured payload, decryption, and aggregate-limit failures reject the row.",
+  "Subject and identity fields are exported as stored only when caller-supplied provenance establishes ownership by email or Clerk id, directly or through an authorized parent, and the row is not a pre-transfer child. Such content may include third-party details. Phone-only matches and rows created at or before a parent transfer (or with unknown creation time after a transfer) use the strict allowlist for those fields. Billing text is exported as stored only to the purchaser under those ownership rules; billing-contact-only subjects receive the strict allowlist. TicketOrder requires a matching purchaser or billing email regardless of provenance. Other free text and payloads retain only whole subject identifiers and canonical four-digit-year ISO timestamps under JSON date keys; other JSON scalars are masked. Declared scalar and enum fields use their separate allowlists, and nullable text may remain null; name-only matching is not attempted. Sealed values require a field-specific opener and otherwise are never emitted. Unsealed scalar text exceeding the per-string limit or starting with the sealed prefix is masked; structured payload, decryption, and aggregate-limit failures reject the row.",
 ]);
 const REDACTED = "[redacted]";
 function invalid(): never { throw new Error("EXPORT_PROJECTION_INVALID"); }
 const contextKeys = new Set(["type", "action", "entityType", "createdAt", "updatedAt", "timestamp"]);
 const dateKeys = new Set(["createdAt", "updatedAt", "timestamp"]);
 function identitySnapshot(identity: ExportIdentity): ExportIdentity {
-  if (!Array.isArray(identity.emails) || !identity.emails.length || !Array.isArray(identity.phones) ||
+  if (!Array.isArray(identity.emails) || !Array.isArray(identity.phones) ||
       !Array.isArray(identity.clerkUserIds) ||
       identity.emails.some(value => typeof value !== "string" || !isValidSubjectEmail(value)) ||
-      identity.phones.some(value => typeof value !== "string" || phoneDigits(value).length < 7 || phoneDigits(value).length > 15) ||
+      identity.phones.some(value => typeof value !== "string") ||
       identity.clerkUserIds.some(value => typeof value !== "string" || !/^user_[A-Za-z0-9]+$/.test(value))) invalid();
-  return { emails: identity.emails.map(normalizeSubjectEmail), phones: [...identity.phones], clerkUserIds: [...identity.clerkUserIds] };
+  return { emails: identity.emails.map(normalizeSubjectEmail), phones: identity.phones.filter(value => subjectPhoneDigits(value) !== null), clerkUserIds: [...identity.clerkUserIds] };
 }
 function exactIdentifier(value: string, identity: ExportIdentity): string | undefined {
   if (emailValueMatches(value, identity.emails)) return verbatim(normalizeSubjectEmail(value));
   const phone = matchingPhone(value, identity);
-  if (phone !== undefined) return phoneDigits(phone);
+  if (phone !== undefined) return verbatim(phoneDigits(phone));
   return identity.clerkUserIds.includes(value) ? verbatim(value) : undefined;
 }
-/** A whole leaf must use the layer-2 separators; explicit country codes cannot be dropped. */
-function matchingPhone(value: string, identity: ExportIdentity): string | undefined {
+/** Free-text leaves require phone-only syntax; phone columns use lookup normalization. */
+function matchingPhone(value: string, identity: ExportIdentity, phoneColumn = false): string | undefined {
   // Consume leading whitespace once so overlapping repetitions cannot backtrack quadratically.
-  value = value.replace(/^[\t\p{Zs}]+/u, "");
-  if (!/^(?:\+|00)?[0-9\t\p{Zs}().-]+$/u.test(value)) return undefined;
+  value = value.replace(/^[\t\p{Zs}]+/u, "").replace(/^%2b/i, "+");
+  if (!phoneColumn && !/^(?:\+|00)?[0-9\t\p{Zs}().-]+$/u.test(value)) return undefined;
   // Inspect the prefix before phoneDigits removes international access zeros.
   const international = value.includes("+") || value.replace(/[^0-9]/g, "").startsWith("00");
   const digits = phoneDigits(value);
@@ -173,6 +173,20 @@ function fieldValue(value: unknown, treatment: FieldTreatment, identity: ExportI
     }
     return jsonValue(value, identity, limits, 0, undefined, emitVerbatim);
   }
+  if (kind === "enum" && typeof treatment === "object" && "values" in treatment) {
+    if (typeof value !== "string") invalid();
+    const known = treatment.values.includes(value);
+    if (!known && treatment.unknown !== "redact") invalid();
+    const emitted = known ? verbatim(value) : REDACTED;
+    charge(emitted, limits, 0);
+    return emitted;
+  }
+  // Withheld scalar prose contributes only its emitted marker to the text budget.
+  if (kind === "text" && typeof value === "string" &&
+      (value.length > EXPORT_PROJECTION_LIMITS.text || isSealedJsonField(value))) {
+    charge(REDACTED, limits, 0);
+    return REDACTED;
+  }
   charge(value, limits, 0);
   if (kind === "date") {
     if (!(value instanceof Date) || Object.getPrototypeOf(value) !== Date.prototype ||
@@ -186,19 +200,13 @@ function fieldValue(value: unknown, treatment: FieldTreatment, identity: ExportI
   }
   if (typeof value !== "string") invalid();
   if (kind === "handle") { if (!value) invalid(); return `row-${rowNumber}`; }
-  if (kind === "enum" && typeof treatment === "object" && "values" in treatment) {
-    if (!treatment.values.includes(value)) invalid();
-    return verbatim(value);
-  }
   if (kind === "email") return emailValueMatches(normalizeSubjectEmail(value), identity.emails) ? verbatim(normalizeSubjectEmail(value)) : REDACTED;
   if (kind === "phone") {
-    const phone = matchingPhone(value, identity);
-    return phone === undefined ? REDACTED : phoneDigits(phone);
+    const phone = matchingPhone(value, identity, true);
+    return phone === undefined ? REDACTED : verbatim(phoneDigits(phone));
   }
   if (kind === "text") {
-    // Unsealed scalar prose can be withheld without losing the rest of the row.
-    // Aggregate limits, structured payloads, and answer decryption still fail closed.
-    if (emitVerbatim) return value.length > EXPORT_PROJECTION_LIMITS.text || isSealedJsonField(value) ? REDACTED : verbatim(value);
+    if (emitVerbatim) return verbatim(value);
     return exactIdentifier(value, identity) ?? REDACTED;
   }
   return invalid();
