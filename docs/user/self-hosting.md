@@ -172,7 +172,7 @@ is the intended production target, remove its stamp against that database and
 redeploy:
 
 ```bash
-DATABASE_URL=<target-database-url> npm run db:stamp-disposable -- --remove
+DATABASE_URL='<target-database-url>' npm run db:stamp-disposable -- --remove
 ```
 
 Replace the placeholder privately. The build never removes a stamp for you.

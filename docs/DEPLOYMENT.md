@@ -103,7 +103,7 @@ and update `EXPECTED_DATABASE_HOST`. Only after the owner confirms that the
 target is intended for production, remove its stamp against that database:
 
 ```bash
-DATABASE_URL=<target-database-url> npm run db:stamp-disposable -- --remove
+DATABASE_URL='<target-database-url>' npm run db:stamp-disposable -- --remove
 ```
 
 Replace the placeholder privately, then redeploy. The build never removes a

@@ -107,9 +107,12 @@ test("verified real pg clients load a private sslrootcert CA", async (t) => {
 });
 
 test("sslrootcert fails closed when it cannot be used safely", async (t) => {
+  const unreadablePath = await mkdtemp(path.join(tmpdir(), "conference-os-unreadable-ca-"));
+  t.after(() => rm(unreadablePath, { recursive: true, force: true }));
   const cases = [
     ["missing verify-ca file", "verify-ca", "/missing/private-ca.pem"],
     ["missing verify-full file", "verify-full", "/missing/private-ca.pem"],
+    ["unreadable verify-full path", "verify-full", unreadablePath],
     ["require mode", "require", "/private/ca.pem"],
     ["prefer mode", "prefer", "/private/ca.pem"],
     ["disable mode", "disable", "/private/ca.pem"],

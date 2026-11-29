@@ -15,6 +15,7 @@
  * the old names.
  */
 
+import { readFileSync } from "node:fs";
 import pg from "pg";
 import { redactDatabaseCredentials } from "./schema-diff-guard.mjs";
 
@@ -300,6 +301,24 @@ export function sslForDatabaseUrl(databaseUrl) {
 export function pgConfigForDatabaseUrl(databaseUrl, options = {}) {
   const parsed = parsedTlsDatabaseUrl(databaseUrl);
   const ssl = sslForParsedDatabaseUrl(parsed);
+  const sslrootcerts = parsed.searchParams.getAll("sslrootcert");
+  if (sslrootcerts.length > 1) throw databaseUrlTlsAmbiguous("sslrootcert");
+  if (sslrootcerts.length === 1) {
+    const sslmode = parsed.searchParams.get("sslmode")?.toLowerCase();
+    if (
+      ssl === false
+      || (sslmode !== "verify-ca" && sslmode !== "verify-full")
+    ) {
+      throw databaseUrlTlsAmbiguous("sslrootcert");
+    }
+    if (sslrootcerts[0] !== "system") {
+      try {
+        ssl.ca = readFileSync(sslrootcerts[0], "utf8");
+      } catch {
+        throw databaseUrlTlsAmbiguous("sslrootcert");
+      }
+    }
+  }
   for (const parameter of tlsOverrideParameters) {
     parsed.searchParams.delete(parameter);
   }
