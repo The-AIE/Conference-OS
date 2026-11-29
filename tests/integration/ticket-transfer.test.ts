@@ -75,6 +75,14 @@ async function fixture() {
     eventId: event.id, fromRegistrationId: other.id, toRegistrationId: registration.id, body: 'Old private conversation',
   } });
   await db.crmNote.create({ data: { eventId: event.id, subjectKind: 'REGISTRATION', subjectId: registration.id, body: 'Private holder note' } });
+  await db.espSync.create({ data: {
+    eventId: event.id, provider: 'BEEHIIV', direction: 'OUTBOUND', recordType: 'REGISTRATION',
+    recordId: registration.id, espContactId: 'old-provider-contact', status: 'SUCCESS',
+  } });
+  await db.crmSync.create({ data: {
+    eventId: event.id, provider: 'monday', direction: 'push', recordType: 'registration',
+    recordId: registration.id, crmRecordId: 'old-crm-contact', status: 'SUCCESS',
+  } });
   return { registration, other, event, token };
 }
 
@@ -94,6 +102,8 @@ it('commits the new identity with empty answers/profile and removes private mess
   expect(recipient.firstTouchClickIds).toBeNull();
   expect(recipient.clerkUserId).not.toBe(registration.clerkUserId);
   expect(await db.crmNote.count({ where: { subjectId: registration.id } })).toBe(0);
+  expect(await db.espSync.count({ where: { recordId: registration.id } })).toBe(0);
+  expect(await db.crmSync.count({ where: { recordId: registration.id } })).toBe(0);
   expect(await db.registrationAnswer.findMany({ where: { registrationId: other.id } })).toHaveLength(1);
   expect(await db.directoryProfile.findUnique({ where: { registrationId: other.id } })).toMatchObject({ bio: 'Other biography' });
   await db.registrationAnswer.create({ data: { registrationId: registration.id, questionId: event.registrationQuestions[0].id, value: 'New dietary answer' } });

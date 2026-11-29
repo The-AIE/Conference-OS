@@ -98,6 +98,8 @@ beforeEach(() => {
     userBadge: [{ id: 'badge', clerkUserId: 'old-clerk' }],
     supportCase: [{ id: 'case', subjectId: 'reg', subjectKind: 'REGISTRATION', fromEmail: 'old@example.com' }],
     crmContactCollision: [{ id: 'collision', incomingSubjectId: 'reg', incomingSubjectKind: 'REGISTRATION' }],
+    espSync: [{ recordId: 'reg', recordType: 'REGISTRATION', espContactId: 'old-contact' }, { recordId: 'other', recordType: 'REGISTRATION' }],
+    crmSync: [{ recordId: 'reg', recordType: 'registration', crmRecordId: 'old-contact' }, { recordId: 'reg', recordType: 'sponsor' }],
   };
   for (const model of directDeletes) {
     state[model] = [
@@ -178,6 +180,12 @@ describe('transfer holder privacy', () => {
     }
     expect(state.crmContactCollision).toEqual([]);
     expect(state.supportCase[0]).toMatchObject({ subjectId: null, subjectKind: null, subjectKindKey: null, fromEmail: 'old@example.com' });
+  });
+
+  it('removes previous holder sync links without clearing other people or record types', async () => {
+    expect(await transferTicket(input)).toMatchObject({ data: { completed: true } });
+    expect(state.espSync).toEqual([{ recordId: 'other', recordType: 'REGISTRATION' }]);
+    expect(state.crmSync).toEqual([{ recordId: 'reg', recordType: 'sponsor' }]);
   });
 
   it('rolls the identity, all deletes and audit back if any cleanup write fails', async () => {

@@ -383,6 +383,14 @@ async function performTransfer(input: TransferTicketInput) {
             where: crmSubject, data: { subjectId: null, subjectKind: null, subjectKindKey: null },
           });
 
+          // Prior sync success must not identify or suppress syncing the replacement holder.
+          const syncedRegistration = {
+            recordId: registration.id,
+            OR: [{ recordType: 'REGISTRATION' }, { recordType: 'registration' }],
+          };
+          await tx.espSync.deleteMany({ where: syncedRegistration });
+          await tx.crmSync.deleteMany({ where: syncedRegistration });
+
           await tx.auditLog.create({
             data: {
               actorType: 'HUMAN',

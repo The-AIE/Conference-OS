@@ -8,7 +8,7 @@ returns success without running cleanup again.
 ## Data inventory and decisions
 
 This inventory covers the registration fields, every schema field ending in
-`RegistrationId` or named `registrationId`, and the CRM polymorphic subject links.
+`RegistrationId` or named `registrationId`, and the CRM/sync polymorphic links.
 “Delete” below means rows matching the transferred registration; other registrations
 are outside those predicates. These decisions apply to new transfer acceptance.
 
@@ -56,6 +56,11 @@ are outside those predicates. These decisions apply to new transfer acceptance.
 | CommPreference | Keep under its existing email/Clerk identity: unsubscribes and channel choices belong to that identity. |
 | KarmaLedgerEntry and UserBadge | Keep under the original Clerk identity: karma and achievement badges are not registration-owned. |
 | CrmContact and CrmContactEnrichment | Keep under their original contact identity after removing registration links. |
+| EspSync | Delete registration-record links: old provider contact IDs and error text must not attach to the recipient. |
+| CrmSync | Delete registration-record links: old success receipts must not suppress syncing the replacement holder. |
+| DomainEvent | Keep historical product/payment event snapshots under their original actor and event: these are eventing/audit evidence, not recipient profile input. |
+| IdempotencyClaim and SlackDelivery/DiscordDelivery | Keep operation/delivery receipts: their keys prevent replaying completed side effects, including original registration operations. |
+| Lead | Keep under the captured email identity: booth leads have no registration link to reassign. |
 
 Deleting TermsAcceptance and MessageReport removes legal/moderation evidence.
 The current schema cannot detach those required registration references. This is

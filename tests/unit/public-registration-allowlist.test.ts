@@ -963,7 +963,7 @@ describe('transfer allowlist', () => {
       'attendeeMessage', 'directoryConnection', 'groupSeat', 'sponsorCompTicket',
       'scholarshipApplication', 'mediaRegistration', 'invitee', 'crmContactLink',
       'crmNote', 'crmTask', 'crmTagAssignment', 'crmActivity', 'crmDeliverable',
-      'crmContactCollision', 'supportCase',
+      'crmContactCollision', 'supportCase', 'espSync', 'crmSync',
     ].map((model) => [model, {
       deleteMany: async () => ({ count: 0 }),
       updateMany: async () => ({ count: 0 }),
