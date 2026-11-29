@@ -104,6 +104,18 @@ export type PushSubscriptionDb = {
   }) => Promise<{ count: number }>;
 };
 
+/**
+ * Methods `sendPushToEmail` actually calls. Send-only callers must not be
+ * typed as `PushSubscriptionDb`: that type also requires the normalized-email
+ * update, which a bare Prisma client cast does not provide.
+ */
+export type PushSubscriptionSendDb = {
+  pushSubscription: Pick<
+    PushSubscriptionDb['pushSubscription'],
+    'findMany' | 'deleteMany'
+  >;
+};
+
 const ENDPOINT_MAX = 2048;
 const KEY_MAX = 256;
 
@@ -287,7 +299,7 @@ export async function sendPushToEmail(
   email: string,
   payload: WebPushPayload,
   deps: {
-    pushDb: PushSubscriptionDb;
+    pushDb: PushSubscriptionSendDb;
     prefDb: CommPreferenceDb;
     category?: 'transactional' | 'marketing' | 'event_updates' | 'community';
   }

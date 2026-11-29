@@ -22,7 +22,7 @@ import {
   type MessageSafetyDb,
   unblockPeer,
 } from '@/lib/message-safety';
-import type { PushSubscriptionDb } from '@/lib/push-subscriptions';
+import type { PushSubscriptionSendDb } from '@/lib/push-subscriptions';
 
 const log = createLogger("me-messages-actions");
 
@@ -119,7 +119,7 @@ export async function sendAttendeeMessageAction(input: {
         body: input.body,
         inReplyToId: input.inReplyToId ?? null,
       },
-      prisma as unknown as PushSubscriptionDb
+      prisma as unknown as PushSubscriptionSendDb
     );
 
     if (result.ok) {
