@@ -839,9 +839,8 @@ describe('push-subscriptions (#74)', () => {
 
     expect(result).toEqual({
       ok: false,
-      error: 'Push subscription could not be saved',
+      reason: 'persistence_failure',
     });
-    expect(result).not.toHaveProperty('reason');
     expect(db.pushSubscription.create).toHaveBeenCalledTimes(3);
     expect(rows.has(endpoint)).toBe(false);
   });

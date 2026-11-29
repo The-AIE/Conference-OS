@@ -205,6 +205,32 @@ describe('POST /api/push/subscribe (#963 item 4 / #965 finding 3 bot gate)', () 
     );
   });
 
+  it('keeps Clerk ownership when a Clerk-only caller uses a token for another email', async () => {
+    mocks.getCurrentUser.mockResolvedValue({
+      id: 'user_owner',
+      email: undefined,
+    });
+    mocks.verifyPreferenceToken.mockReturnValue({ email: 'forwarded@example.com' });
+
+    const response = await POST(
+      makeRequest({
+        endpoint: 'https://push.example/clerk-token',
+        keys: { p256dh: 'fresh-p256dh', auth: 'fresh-auth' },
+        token: 'forwarded-token',
+      })
+    );
+
+    expect(response.status).toBe(200);
+    expect(mocks.upsertPushSubscription).toHaveBeenCalledWith(
+      expect.objectContaining({
+        email: 'forwarded@example.com',
+        clerkUserId: 'user_owner',
+        claimUnlinkedClerkId: false,
+      }),
+      expect.anything()
+    );
+  });
+
   it('conceals an ownership refusal behind the normal success response', async () => {
     mocks.upsertPushSubscription.mockResolvedValue({
       ok: false,
@@ -220,24 +246,26 @@ describe('POST /api/push/subscribe (#963 item 4 / #965 finding 3 bot gate)', () 
   it('does not report success when a subscribe write stays unresolved', async () => {
     mocks.upsertPushSubscription.mockResolvedValue({
       ok: false,
-      error: 'Push subscription could not be saved',
+      reason: 'persistence_failure',
     });
 
     const response = await POST(makeRequest(VALID_BODY));
     const body = await response.json();
 
-    expect(response.status).not.toBe(200);
-    expect(body).not.toEqual({ ok: true });
-    expect(body.ok).toBeUndefined();
+    expect(response.status).toBe(500);
+    expect(body).toMatchObject({
+      code: 'ERR_API_004',
+      error: 'Internal server error',
+    });
   });
 
   it.each([
     ['POST', () => POST(makeRequest({ ...VALID_BODY, endpoint: 123 }))],
     ['DELETE', () => DELETE(makeDeleteRequest({ endpoint: 123, token: 'tok-1' }))],
-  ])('returns 400 for a non-string endpoint on %s', async (_method, request) => {
+  ])('returns 422 for a non-string endpoint on %s', async (_method, request) => {
     const response = await request();
 
-    expect(response.status).toBe(400);
+    expect(response.status).toBe(422);
     expect(mocks.upsertPushSubscription).not.toHaveBeenCalled();
     expect(mocks.executeRawPushSubscriptions).not.toHaveBeenCalled();
   });
@@ -373,6 +401,40 @@ describe('DELETE /api/push/subscribe ownership (#472)', () => {
     expect(await response.json()).toEqual({ ok: true, removed: 1 });
     expect(deleteRows.has('https://push.example/owner')).toBe(false);
     expect(mocks.executeRawPushSubscriptions).toHaveBeenCalledTimes(1);
+  });
+
+  it('keeps Clerk delete ownership when a Clerk-only caller uses a token for another email', async () => {
+    mocks.getCurrentUser.mockResolvedValue({
+      id: 'user_owner',
+      email: undefined,
+    });
+    mocks.verifyPreferenceToken.mockReturnValue({ email: 'forwarded@example.com' });
+
+    const response = await DELETE(
+      makeDeleteRequest({
+        endpoint: 'https://push.example/owner',
+        token: 'forwarded-token',
+      })
+    );
+
+    expect(response.status).toBe(200);
+    expect(await response.json()).toEqual({ ok: true, removed: 1 });
+    expect(deleteRows.has('https://push.example/owner')).toBe(false);
+  });
+
+  it('ignores unrelated invalid fields when deleting an owned endpoint', async () => {
+    const response = await DELETE(
+      makeDeleteRequest({
+        endpoint: 'https://push.example/owner',
+        token: 'owner-token',
+        registrationId: 123,
+        keys: 'unused',
+      })
+    );
+
+    expect(response.status).toBe(200);
+    expect(await response.json()).toEqual({ ok: true, removed: 1 });
+    expect(deleteRows.has('https://push.example/owner')).toBe(false);
   });
 
   it('allows a preference token to delete a Clerk-linked row with the same email', async () => {
