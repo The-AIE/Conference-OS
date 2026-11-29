@@ -80,7 +80,8 @@ function tokenRanges(value: string, needle: string, atom: RegExp, emailBoundary 
       // A run of final dots is punctuation only if no domain continuation follows.
       while (value[boundaryAfter] === '.') boundaryAfter += 1;
     }
-    // All boundary atoms are ASCII; either UTF-16 unit of a surrogate is outside.
+    // ASCII boundaries preserve Unicode prose adjacency, but also permit matches
+    // inside a different SMTPUTF8 mailbox (see KNOWN_LIMITS).
     if (isOutside(value[beforeAt], atom) &&
         isOutside(value[boundaryAfter], emailBoundary ? DOMAIN_ATOM : atom)) {
       ranges.push([at, afterAt]);

@@ -85,7 +85,7 @@ other database counts only after you stamp it:
 ```bash
 # DATABASE_URL points at a new, empty database you own
 npx prisma migrate deploy
-npm run db:stamp-disposable              # refuses if the database already has data
+npm run db:stamp-disposable              # refuses if any counted table has rows
 npm run seed                             # now allowed for this database
 npm run db:stamp-disposable -- --status  # check
 npm run db:stamp-disposable -- --remove  # take the stamp off
@@ -98,13 +98,55 @@ npm run db:stamp-disposable -- --remove  # take the stamp off
 - Stamping refuses a host listed in `PROTECTED_DATABASE_HOSTS`, a known
   production host, an ambiguous connection string, `VERCEL_ENV=production`, or
   a database that already holds events, registrations, ticket orders,
-  virtual registrations, or CRM contacts. Stamp before you seed, not after.
+  virtual registrations, or CRM contacts. Only the existing-data override below
+  bypasses the row-count refusal. Prefer stamping before seeding.
 - `PROTECTED_DATABASE_HOSTS` only ever adds protection. Nothing in the
   environment can mark a database disposable.
 - Never stamp a database you will run production on. A stamp lets the seed
   delete everything in it.
 - `SEED_FORCE=1` still overrides every check for one run. Use it only when you
   are certain the target is disposable.
+
+#### Existing fixture databases (operator only)
+
+An operator may stamp an already-seeded nonproduction fixture database with
+`--existing-data` and `--confirm-target <host>` (or `--confirm-target=<host>`). Never stamp a database you will
+run production on. This override permits future seed and purge runs to delete data;
+it does not bypass production, protected-host, or ambiguous-URL checks.
+
+First verify `DATABASE_URL` identifies the intended fixture database and record
+its host, database name, and `--status` output in an operator-controlled run log.
+Use the exact normalized host printed by the command when confirmation is
+missing. Confirmation is the host only; the operator must check the database
+name in the printed target before running. Confirmation-mismatch refusals,
+existing-row-count refusals, and successful stamps print the serialized full
+target. The full target still comes from the existing `DATABASE_URL` parser,
+including its `PGPORT` fallback. The port,
+database, and selectors remain part of the persisted stamp target.
+For example, for a fixture database whose normalized host is `fixtures.example`:
+
+```bash
+npm run db:stamp-disposable -- --existing-data --confirm-target fixtures.example
+npm run db:stamp-disposable -- --status
+```
+
+The confirmation is compared byte-for-byte: added spaces, case changes, a port,
+a URL, or the serialized target tuple are not accepted. Both flags may appear
+only once and cannot be combined with `--status` or `--remove`. Unknown arguments
+are refused. `--confirm-target` alone is refused. Environment variables such as
+`SEED_FORCE=1` or `STAMP_EXISTING_DATA=1` do not enable this stamping override.
+
+On success the command prints nonzero counts for events, registrations, ticket
+orders, virtual registrations, and CRM contacts (or reports no rows in those
+tables). It records the operator with an `(existing-data)` suffix, or just
+`(existing-data)` when no operator name is available. `--status` displays that
+persisted value. Stamping again replaces the singleton stamp's target, operator,
+and timestamp, including a stale stamp copied from another target.
+
+Reverting the CLI change does not revoke stamps already written. To roll back,
+use each exact database recorded in the run log, run
+`npm run db:stamp-disposable -- --remove`, and verify that
+`npm run db:stamp-disposable -- --status` reports `Not stamped` for each one.
 
 ## Authentication and roles
 

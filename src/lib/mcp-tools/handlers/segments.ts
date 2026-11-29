@@ -48,10 +48,9 @@ export async function listSavedSegments(
 }
 
 /**
- * Evaluate a SavedSegment (or inline dry-run definition) via #423's
- * buildSegmentRegistrationWhere / compileSegmentFilter only. Always returns
- * match count; sample is clamped to MAX_SEGMENT_SAMPLE (≤50) so agents cannot
- * dump large PII sets in one call.
+ * Evaluate saved segments and inline dry-run definitions only through buildSegmentRegistrationWhere
+ * and compileSegmentFilter. Return a match count with samples capped by MAX_SEGMENT_SAMPLE at 50 to
+ * prevent bulk PII extraction in one call.
  */
 
 export async function evaluateSavedSegment(

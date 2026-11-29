@@ -5,12 +5,9 @@
  */
 
 /**
- * Backward-compatible server-action entry for the organizer check-in
- * route. Implementation lives in `@/lib/checkin-staff-actions` so the
- * CHECKIN-role kiosk can share the same auth-gated mutations (#5).
- *
- * Note: Next.js does not reliably re-export server actions via
- * `export { … } from`; each function is re-declared as a local action.
+ * Keep organizer check-in actions as local wrappers around @/lib/checkin-staff-actions so the
+ * CHECKIN kiosk shares authorized mutations. Redeclare each action locally because Next.js does not
+ * reliably expose server actions through re-export syntax.
  */
 
 import { requireCheckinOrAdmin } from '@/lib/auth';

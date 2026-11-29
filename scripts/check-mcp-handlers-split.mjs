@@ -5,7 +5,7 @@
  */
 
 /**
- * Verbatim check for the MCP handler split (The-AIE/Conference-OS#386).
+ * Parser-based check for the MCP handler split.
  *
  * The caller passes `--base <40-character sha>`. The before text is always
  * `git show <that sha>:src/lib/mcp-tools/handlers.ts`. This script has no
@@ -14,8 +14,8 @@
  *
  * Every top-level function, const/let/var, type, interface, class, and enum
  * in the before file must appear exactly once in `handlers.ts` plus
- * `handlers/*.ts`, with the same text aside from trailing whitespace and
- * newline style. Imports and `export { Name }` lists are not declarations.
+ * `handlers/*.ts`, with identical TypeScript-printer output after removing
+ * comments. Imports and `export { Name }` lists are not declarations.
  * `export *` and renamed exports fail closed: their names cannot be checked.
  *
  * A git failure, a parse error, a missing diagnostic list, an empty before
@@ -24,11 +24,9 @@
  * A real difference, an import cycle, or a module over 500 lines exits 1.
  * Neither path exits 0.
  *
- * Limit: a `//` comment that is not JSDoc is not part of the declaration
- * text TypeScript returns, so editing only that comment does not fail this
- * comparison. Behavior lives in the declaration text, which is compared.
- * The trailing `// ─── Tool Registry` banner from the base file is one such
- * comment and is not carried into the barrel.
+ * The TypeScript printer removes comments before comparing declarations, so
+ * explanatory rewrites preserve the executable comparison. Control comments,
+ * including leading and trailing trivia, must retain their text and token attachment.
  * The CLI 500-line cap applies to files under `handlers/`, not to the barrel.
  * The final-state test in check-mcp-handlers-split.test.mjs additionally
  * requires the barrel to be declaration-free and at most 500 lines.
@@ -39,6 +37,8 @@ import { readdirSync, readFileSync } from "node:fs";
 import path from "node:path";
 import ts from "typescript";
 import { isMainModule } from "./lib/is-main.mjs";
+import { declarationSourceText, normalizeDeclarationText } from "./source-comment-directive-guard.mjs";
+export { normalizeDeclarationText } from "./source-comment-directive-guard.mjs";
 
 export const BARREL_PATH = "src/lib/mcp-tools/handlers.ts";
 export const MODULE_DIR = "src/lib/mcp-tools/handlers";
@@ -54,18 +54,6 @@ const DECLARATION_KINDS = new Set([
   "class",
   "enum",
 ]);
-
-/**
- * @param {string} text
- */
-export function normalizeDeclarationText(text) {
-  return String(text)
-    .replace(/\r\n/g, "\n")
-    .replace(/\r/g, "\n")
-    .split("\n")
-    .map((line) => line.replace(/[ \t]+$/g, ""))
-    .join("\n");
-}
 
 /**
  * @param {string} text
@@ -97,10 +85,7 @@ function hasModifier(node, kind) {
  * @param {import("typescript").Node} node
  */
 function declarationText(sourceFile, node) {
-  let start = node.getStart(sourceFile, false);
-  const docs = "jsDoc" in node && Array.isArray(node.jsDoc) ? node.jsDoc : [];
-  if (docs.length > 0) start = docs[0].getStart(sourceFile);
-  return normalizeDeclarationText(sourceFile.text.slice(start, node.getEnd()));
+  return normalizeDeclarationText(declarationSourceText(sourceFile, node));
 }
 
 /**

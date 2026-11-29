@@ -235,21 +235,17 @@ Letter-digit labels such as `v1.` before a phone do not extend that phone.
 Unicode prose directly adjoining a phone does not extend its digit boundaries:
 `電話5551234567です` becomes `電話[redacted]です`, and
 `電話+819012345678` becomes `電話[redacted]` for subject `819012345678`.
-ASCII letters and token punctuation (including `#` and `_`) still bound phone
-matches: `#5551234567`, `phone_5551234567`, and `5551234567_cell` stay unchanged.
+ASCII letters and token punctuation (including `#` and `_`) still block a phone match: `#5551234567`, `phone_5551234567`, and `5551234567_cell` stay unchanged.
 Attached `x` or `ext` extensions require digits (`5551234567x2`,
-`5551234567ext.23`); the complete phone and extension are redacted together, so
-an extension cannot retain another copy of a subject phone. This syntax is
+`5551234567ext.23`); in free text and JSON, the complete attached phone and
+extension are redacted together. Spaced extensions are not consumed:
+`555-123-4567 x5551234567` becomes `[redacted] x5551234567`, retaining the
+second copy. Whole-column lookup does not recognize extensions:
+`555-123-4567x2` does not match subject `5551234567`. This syntax is
 ambiguous in free text: a product code such as `SKU 1234567x2` is also redacted
 for subject phone `1234567`. Longer digit
 groups and alphanumeric continuations still do not match a shorter subject phone.
 Overlapping matches for multiple supplied phones redact their entire combined span.
-
-Invoice links remain valid after subject erasure. `TicketInvoice.accessToken`
-is retained with shared financial evidence because the purchaser, billing party,
-and link holder may differ; erasure does not revoke their invoice access. The
-link resolves the current retained invoice and billing data. Tokens are excluded
-from subject export; invoice-access revocation is a separate authorized action.
 
 Only an explicit `+` or `%2B`/`%2b` directly adjoining digits marks a
 country-code start in free text or JSON. As an accepted over-redaction, a plus
@@ -275,6 +271,16 @@ group is skipped for matching, so `+44 (0) 20 7946 0958` matches subject
 `442079460958`. This trunk-prefix exception applies to free text and JSON;
 whole-column phone lookup compares canonical digits with the same NANP leading-1
 equivalence.
+
+### Invoice links after erasure
+
+Invoice links remain valid after subject erasure. `TicketInvoice.accessToken`
+is retained with shared financial evidence because the purchaser, billing party,
+and link holder may differ; erasure does not revoke their invoice access. The
+link resolves the current retained invoice and billing data. Tokens are excluded
+from subject export; invoice-access revocation is a separate authorized action.
+
+### Coverage policies
 
 The staged coverage catalog distinguishes a shared record from the subject's
 own columns. For a session linked to the subject's verified Clerk account,

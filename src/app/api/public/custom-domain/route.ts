@@ -21,8 +21,8 @@ const customDomainQuerySchema = z.object({
 export const dynamic = "force-dynamic";
 
 /**
- * Resolve a custom Host header to an event slug for middleware rewrites (#3).
- * Public, cacheable briefly; returns 404 when no mapping exists.
+ * Resolve a custom Host header to an event slug for middleware rewrites through a briefly cacheable
+ * public lookup. Return 404 when no mapping exists.
  */
 export async function GET(request: Request) {
   try {

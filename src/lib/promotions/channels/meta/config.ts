@@ -9,12 +9,9 @@ import {
 } from '../env';
 
 /**
- * Env-gated Meta Marketing API configuration (#438).
- *
- * Required for OAuth app: META_APP_ID + META_APP_SECRET.
- * Optional service-token shortcut (no interactive OAuth): META_ADS_ACCESS_TOKEN.
- * Ad account: META_ADS_AD_ACCOUNT_ID (act_… or bare digits).
- * Page for link ads: META_ADS_PAGE_ID (or selected after OAuth).
+ * Read Meta Marketing configuration from environment variables. OAuth requires app ID and secret; a
+ * service-token connection may use an ads access token, with ad account and page identifiers
+ * supplied by configuration or OAuth selection.
  */
 
 export const META_GRAPH_API_VERSION = 'v21.0';

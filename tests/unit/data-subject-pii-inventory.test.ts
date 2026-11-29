@@ -123,7 +123,10 @@ export function readSchemaModels(schemaText: string): Map<string, SchemaField[]>
         const scalars = /fields:\s*\[([^\]]+)\]/.exec(structural)?.[1];
         if (scalars) {
           const names = personScalars.get(current) ?? new Set<string>();
-          for (const name of scalars.split(',')) names.add(name.trim());
+          const references = /references:\s*\[([^\]]+)\]/.exec(structural)?.[1]?.split(',').map(name => name.trim());
+          for (const [index, name] of scalars.split(',').entries()) {
+            if (!references || references[index] === 'id') names.add(name.trim());
+          }
           personScalars.set(current, names);
         }
       }
@@ -628,10 +631,34 @@ function assertPrimaryWritePayloads(text: string, overrides: Readonly<Record<str
   // The client-bearing module closure is deliberately closed. A new value
   // dependency (including a renamed/re-exported database client) needs review.
   const allowedImports: Record<string, readonly string[]> = {
-    erase: ['@prisma/client', './subject', './volunteers'],
-    subject: ['node:crypto', '@prisma/client', './email-identity'],
-    volunteers: ['./subject'],
+    erase: ['@prisma/client', './subject', './volunteers', './alias', './receipts', './requests'],
+    subject: ['node:crypto', '@prisma/client', './email-identity', './alias', './receipts', './requests'],
+    volunteers: ['./subject', './alias', './receipts', './requests'],
+    alias: ['node:crypto', './email-identity', './email-lookup'],
+    receipts: ['@prisma/client', './alias', './email-lookup', './redact', 'zod'],
+    requests: ['./alias', './subject', './receipts'],
+    'email-lookup': ['@prisma/client', './email-identity'],
+    redact: ['./alias', './phone-lookup'],
+    'phone-lookup': ['@prisma/client'],
     'email-identity': [],
+  };
+  const selectedImports: Record<string, Readonly<Record<string, readonly string[]>>> = {
+    receipts: { zod: ['z'] },
+    requests: { './receipts': ['WATCHDOG_PROCESS_ACTION', 'processReceipt'] },
+  };
+  const selectedReExports: Record<string, Readonly<Record<string, readonly string[]>>> = {
+    subject: {
+      './email-identity': ['normalizeSubjectEmail', 'isValidSubjectEmail'],
+      './alias': ['anonymizeEmail', 'isAnonymizedEmail', 'subjectEmailLookupValues', 'volunteerErasedAlias'],
+    },
+    alias: { './email-identity': ['normalizeSubjectEmail', 'isValidSubjectEmail'] },
+  };
+  const includeDependency = (specifier: string) => {
+    if (!specifier.startsWith('./')) return;
+    const name = specifier.slice(2);
+    const dependency = path.join(directory, `${name}.ts`);
+    if (!sources.has(dependency)) sources.set(dependency, ts.createSourceFile(dependency,
+      overrides[name] ?? readFileSync(dependency, 'utf8'), ts.ScriptTarget.Latest, true));
   };
   const forbidden = new Set(['arguments', 'eval', 'Function', 'constructor', 'globalThis', 'global', 'process', 'module', 'self', 'window', 'require']);
   for (const [filename, module] of sources) {
@@ -639,19 +666,29 @@ function assertPrimaryWritePayloads(text: string, overrides: Readonly<Record<str
       const propertyName = ts.isIdentifier(node) &&
         ((ts.isPropertyAccessExpression(node.parent) && node.parent.name === node) ||
           (ts.isPropertyAssignment(node.parent) && node.parent.name === node));
-      if (ts.isIdentifier(node) && forbidden.has(node.text) && (!propertyName || node.text === 'constructor')) {
+      // The alias key reader needs this one environment value, not ambient capabilities.
+      const erasureKeyRead = ts.isIdentifier(node) && node.text === 'process' &&
+        path.basename(filename) === 'alias.ts' && ts.isPropertyAccessExpression(node.parent) &&
+        ts.isElementAccessExpression(node.parent.parent) &&
+        node.parent.parent.getText(module) === 'process.env[DATA_SUBJECT_ERASURE_KEY_ENV]';
+      if (ts.isIdentifier(node) && forbidden.has(node.text) && !erasureKeyRead && (!propertyName || node.text !== 'process')) {
         throw new Error(`forbidden primary write capability: ${node.text}`);
       }
       if (ts.isElementAccessExpression(node) && ts.isStringLiteralLike(node.argumentExpression) && node.argumentExpression.text === 'constructor') {
         throw new Error('forbidden primary write capability: constructor');
       }
       if (ts.isCallExpression(node) && node.expression.kind === ts.SyntaxKind.ImportKeyword) throw new Error('dynamic import cannot prove the write contract');
-      if (ts.isImportEqualsDeclaration(node) || (ts.isExportDeclaration(node) && node.moduleSpecifier && !node.isTypeOnly &&
-          !(path.basename(filename) === 'subject.ts' && ts.isStringLiteral(node.moduleSpecifier) && node.moduleSpecifier.text === './email-identity' &&
-            node.exportClause && ts.isNamedExports(node.exportClause) && node.exportClause.elements.length > 0 &&
-            node.exportClause.elements.every(item => !item.propertyName &&
-              ['normalizeSubjectEmail', 'isValidSubjectEmail'].includes(item.name.text))))) {
+      if (ts.isImportEqualsDeclaration(node)) {
         throw new Error('unapproved value import cannot prove the write contract');
+      }
+      if (ts.isExportDeclaration(node) && node.moduleSpecifier && !node.isTypeOnly) {
+        const specifier = ts.isStringLiteral(node.moduleSpecifier) ? node.moduleSpecifier.text : '';
+        const allowed = selectedReExports[path.basename(filename, '.ts')]?.[specifier];
+        if (!allowed || !node.exportClause || !ts.isNamedExports(node.exportClause) || !node.exportClause.elements.length ||
+            node.exportClause.elements.some(item => item.propertyName || !allowed.includes(item.name.text))) {
+          throw new Error('unapproved value import cannot prove the write contract');
+        }
+        includeDependency(specifier);
       }
       if (ts.isImportDeclaration(node)) {
         const clause = node.importClause;
@@ -659,11 +696,15 @@ function assertPrimaryWritePayloads(text: string, overrides: Readonly<Record<str
         const onlyTypes = clause?.isTypeOnly || (!clause?.name && named && ts.isNamedImports(named) && named.elements.every(item => item.isTypeOnly));
         if (!onlyTypes) {
           const specifier = ts.isStringLiteral(node.moduleSpecifier) ? node.moduleSpecifier.text : '';
+          const selected = selectedImports[path.basename(filename, '.ts')]?.[specifier];
           if (!allowedImports[path.basename(filename, '.ts')]?.includes(specifier) ||
+              (selected && (clause?.name || !named || !ts.isNamedImports(named) ||
+                named.elements.some(item => !item.isTypeOnly && !selected.includes((item.propertyName ?? item.name).text)))) ||
               (specifier === '@prisma/client' && (clause?.name || !named || !ts.isNamedImports(named) ||
                 named.elements.some(item => !item.isTypeOnly && (item.propertyName ?? item.name).text !== 'Prisma')))) {
             throw new Error('unapproved value import cannot prove the write contract');
           }
+          includeDependency(specifier);
         }
       }
       ts.forEachChild(node, inspect);
@@ -1711,3 +1752,80 @@ it.each(['export *', 'export { other }', 'export { normalizeSubjectEmail as othe
       .toThrow(new Error('unapproved value import cannot prove the write contract'));
   },
 );
+
+// PR #493 thread round: member access must not bypass capability checks.
+it.each(['require', 'globalThis', 'eval', 'Function', 'module', 'self', 'window', 'global', 'arguments'])(
+  'rejects forbidden member capability %s', name => {
+    const text = readFileSync(path.resolve('src/lib/data-subject-rights/erase.ts'), 'utf8');
+    expect(() => assertPrimaryWritePayloads(`${text}\nholder.${name};`))
+      .toThrow(new Error(`forbidden primary write capability: ${name}`));
+  },
+);
+it.each([
+  ['owner, eventId', 'id, eventId'],
+  ['eventId, owner', 'eventId, id'],
+])('only treats the anchor id component as personal: %s -> %s', (fields, references) => {
+  const schema = readSchemaModels(`model Probe {\n owner String\n eventId String\n person VolunteerProfile @relation(fields: [${fields}], references: [${references}])\n}`);
+  expect(schema.get('Probe')?.find(field => field.name === 'owner'))
+    .toMatchObject({ pii: true, personReference: true });
+  expect(schema.get('Probe')?.find(field => field.name === 'eventId'))
+    .toMatchObject({ pii: false, personReference: false });
+});
+
+const receiptModuleFixture = "import { subjectLedgerKey } from './alias'; export const receiptKey = subjectLedgerKey;";
+it.each(['alias', 'receipts', 'requests'])(
+  'permits reviewed erasure value import %s and still inspects its capabilities', module => {
+    const text = readFileSync(path.resolve('src/lib/data-subject-rights/erase.ts'), 'utf8');
+    const imported = `import * as reviewedHelper from './${module}';\n${text}`;
+    const original = module === 'receipts' ? receiptModuleFixture : readFileSync(path.resolve(`src/lib/data-subject-rights/${module}.ts`), 'utf8');
+    expect(() => assertPrimaryWritePayloads(imported, { [module]: original })).not.toThrow();
+    expect(() => assertPrimaryWritePayloads(imported, { [module]: `${original}\nholder.eval('code');` }))
+      .toThrow(new Error('forbidden primary write capability: eval'));
+    expect(() => assertPrimaryWritePayloads(imported, { [module]: `import { client } from './unlisted';\n${original}` }))
+      .toThrow(new Error('unapproved value import cannot prove the write contract'));
+  },
+);
+it('still rejects an unlisted erasure value import', () => {
+  const text = readFileSync(path.resolve('src/lib/data-subject-rights/erase.ts'), 'utf8');
+  expect(() => assertPrimaryWritePayloads(`import { client } from './unlisted';\n${text}`))
+    .toThrow(new Error('unapproved value import cannot prove the write contract'));
+});
+it('does not exempt arbitrary process capabilities in an imported alias helper', () => {
+  const text = `import { subjectLedgerKey } from './alias';\n${readFileSync(path.resolve('src/lib/data-subject-rights/erase.ts'), 'utf8')}`;
+  const alias = readFileSync(path.resolve('src/lib/data-subject-rights/alias.ts'), 'utf8');
+  expect(() => assertPrimaryWritePayloads(text, { alias: `${alias}\nprocess.getBuiltinModule('module');` }))
+    .toThrow(new Error('forbidden primary write capability: process'));
+});
+
+it.each([
+  ['subject', "export { anonymizeEmail, isAnonymizedEmail, subjectEmailLookupValues, volunteerErasedAlias } from './alias';", 'alias'],
+  ['receipts', "import { z } from 'zod';", 'receipts'],
+  ['requests', "import { WATCHDOG_PROCESS_ACTION, processReceipt } from './receipts';", 'receipts'],
+])('keeps the reviewed %s dependency closure free of forbidden capabilities', (module, statement, dependency) => {
+  const text = `import * as reviewedHelper from './${module}';\n${readFileSync(path.resolve('src/lib/data-subject-rights/erase.ts'), 'utf8')}`;
+  const original = readFileSync(path.resolve(`src/lib/data-subject-rights/${module}.ts`), 'utf8');
+  expect(original).toContain(statement);
+  expect(() => assertPrimaryWritePayloads(text)).not.toThrow();
+  const source = readFileSync(path.resolve(`src/lib/data-subject-rights/${dependency}.ts`), 'utf8');
+  expect(() => assertPrimaryWritePayloads(text, { [dependency]: `${source}\nholder.eval('code');` }))
+    .toThrow(new Error('forbidden primary write capability: eval'));
+});
+it.each([
+  ['subject', "export { other } from './alias';"],
+  ['subject', "export * from './alias';"],
+  ['subject', "export { anonymizeEmail as other } from './alias';"],
+  ['subject', "export { anonymizeEmail } from './unlisted';"],
+  ['receipts', "import { other } from 'zod';"],
+  ['receipts', "import * as schema from 'zod';"],
+  ['receipts', "import schema from 'zod';"],
+  ['receipts', "import { z } from './unlisted';"],
+  ['requests', "import { other } from './receipts';"],
+  ['requests', "import * as evidence from './receipts';"],
+  ['requests', "import evidence from './receipts';"],
+  ['requests', "import { processReceipt } from './unlisted';"],
+])('rejects an unreviewed P3a dependency in %s: %s', (module, statement) => {
+  const text = `import * as reviewedHelper from './${module}';\n${readFileSync(path.resolve('src/lib/data-subject-rights/erase.ts'), 'utf8')}`;
+  const original = readFileSync(path.resolve(`src/lib/data-subject-rights/${module}.ts`), 'utf8');
+  expect(() => assertPrimaryWritePayloads(text, { [module]: `${statement}\n${original}` }))
+    .toThrow(new Error('unapproved value import cannot prove the write contract'));
+});

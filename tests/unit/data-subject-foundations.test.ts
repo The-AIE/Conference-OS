@@ -5,6 +5,8 @@
 
 vi.mock('@/lib/identity/provider', () => ({ findUserIdsWithVerifiedEmail: vi.fn(async () => []) }));
 import { createHmac } from 'node:crypto';
+import { readFileSync } from 'node:fs';
+import { KNOWN_LIMITS } from '@/lib/data-subject-rights/inventory';
 import { afterEach, describe, expect, it, vi } from 'vitest';
 import {
   anonymizeEmail, claimSubjectLedger, erasureKeyBytes, freshErasedCapability,
@@ -803,3 +805,30 @@ it.each(['+1 (555) 123-4567', '0044 20 7946 0958', '%2B15551234567', '1555123456
     }
   },
 );
+
+it('documents the difference between attached free-text extensions and whole-column lookup', () => {
+  const subject = { ...bag, phones: new Set(['5551234567']) };
+  expect(redactString('555-123-4567x2', subject)).toBe('[redacted]');
+  expect(phoneValueMatches('555-123-4567x2', subject.phones)).toBe(false);
+  expect(KNOWN_LIMITS.join(' ')).toContain('Whole-column phone lookup does not recognize extensions');
+});
+it('documents that spaced extensions can retain subject digits', () => {
+  const subject = { ...bag, phones: new Set(['5551234567']) };
+  expect(redactString('555-123-4567 x5551234567', subject)).toBe('[redacted] x5551234567');
+  expect(KNOWN_LIMITS.join(' ')).toContain('Spaced extensions are not consumed');
+  const guide = readFileSync('docs/user/operations-admin-how-to.md', 'utf8');
+  expect(guide).toContain('Spaced extensions are not consumed');
+  expect(guide).not.toContain('an extension cannot retain another copy');
+});
+it('documents ASCII-subject collisions with internationalized mailbox local parts', () => {
+  vi.stubEnv('DATA_SUBJECT_ERASURE_KEY', 'a'.repeat(64));
+  expect(redactString('李ada@example.com', bag)).toBe(`李${anonymizeEmail(EMAIL)}`);
+  expect(valueMentionsSubject('李ada@example.com', [EMAIL], new Set())).toBe(true);
+  expect(KNOWN_LIMITS.join(' ')).toContain('An ASCII subject can match inside a different SMTPUTF8 mailbox');
+});
+it('keeps invoice retention separate from phone matching guidance', () => {
+  const guide = readFileSync('docs/user/operations-admin-how-to.md', 'utf8');
+  expect(guide).toContain('still block a phone match');
+  expect(guide).toContain('### Invoice links after erasure');
+  expect(guide.indexOf('### Invoice links after erasure')).toBeGreaterThan(guide.indexOf('whole-column phone lookup compares canonical digits'));
+});

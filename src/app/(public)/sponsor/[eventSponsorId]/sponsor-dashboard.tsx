@@ -148,19 +148,19 @@ type TicketTypeOption = {
 
 interface Props {
   eventSponsor: EventSponsorDashboardView;
-  /** #73 prebuilt sponsor success checklist from page-level state. */
+  /** Receive the sponsor success checklist assembled from page-level state. */
   successChecklist?: SuccessChecklist | null;
   myBooth: DashboardBooth | null;
   pickableBooths: PickableBooth[];
   addOns: AddOnView[];
-  /** Tier ∪ add-on-granted entitlements (#285). */
+  /** Combine tier entitlements with benefits granted by add-ons. */
   effectiveBenefits: DashboardBenefit[];
   /**
    * Private passes inventory — loaded server-side for the owning sponsor only.
    * Never render this on the public booth page.
    */
   passesPanel: DashboardPassesPanel;
-  /** Allotment + claimed/remaining (#139). */
+  /** Track the comp allotment alongside claimed and remaining counts. */
   compUsage: CompUsageView;
   ticketTypes: TicketTypeOption[];
 }

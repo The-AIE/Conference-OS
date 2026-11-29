@@ -9,7 +9,10 @@ import { invalidatePublicTicketRemainingCounts } from '@/lib/public-ticket-remai
 
 export const log = createLogger("slug-tickets-actions");
 
-/** Revalidate organizer tickets UI by slug (not eventId cuid). See #301. */
+/**
+ * Resolve the event slug before revalidating the organizer tickets route; its path does not use the
+ * event id.
+ */
 
 export async function revalidateEventTickets(eventId: string) {
   invalidatePublicTicketRemainingCounts();
