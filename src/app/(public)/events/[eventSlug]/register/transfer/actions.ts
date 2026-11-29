@@ -256,6 +256,7 @@ async function performTransfer(input: TransferTicketInput) {
           const updated = await tx.registration.updateMany({
             where: {
               id: registration.id,
+              eventId: registration.eventId,
               transferTokenHash: tokenHash,
               transferTokenExpiresAt: { gte: now },
               status: 'CONFIRMED',
@@ -313,32 +314,33 @@ async function performTransfer(input: TransferTicketInput) {
 
           // These rows describe the holder, not the transferable admission entitlement.
           const where = { registrationId: registration.id };
+          const eventWhere = { ...where, eventId: registration.eventId };
           await tx.registrationAnswer.deleteMany({ where });
-          await tx.directoryProfile.deleteMany({ where });
-          await tx.sessionSignup.deleteMany({ where });
+          await tx.directoryProfile.deleteMany({ where: eventWhere });
+          await tx.sessionSignup.deleteMany({ where: eventWhere });
           await tx.virtualRegistration.deleteMany({ where });
           await tx.sessionReview.deleteMany({ where });
-          await tx.eventReview.deleteMany({ where });
+          await tx.eventReview.deleteMany({ where: eventWhere });
           await tx.broadcastRecipient.deleteMany({ where });
           await tx.pushSubscription.deleteMany({ where });
-          await tx.directoryConnectToken.deleteMany({ where });
-          await tx.ceParticipantProfile.deleteMany({ where });
-          await tx.sessionAttendanceEvidence.deleteMany({ where });
-          await tx.attendanceException.deleteMany({ where });
+          await tx.directoryConnectToken.deleteMany({ where: eventWhere });
+          await tx.ceParticipantProfile.deleteMany({ where: eventWhere });
+          await tx.sessionAttendanceEvidence.deleteMany({ where: eventWhere });
+          await tx.attendanceException.deleteMany({ where: eventWhere });
           await tx.termsAcceptance.deleteMany({ where });
           await tx.messageReport.deleteMany({
-            where: { OR: [
+            where: { eventId: registration.eventId, OR: [
               { reporterRegistrationId: registration.id },
               { reportedRegistrationId: registration.id },
             ] },
           });
           await tx.messageBlock.deleteMany({
-            where: { OR: [
+            where: { eventId: registration.eventId, OR: [
               { blockerRegistrationId: registration.id },
               { blockedRegistrationId: registration.id },
             ] },
           });
-          const eitherParty = { OR: [
+          const eitherParty = { eventId: registration.eventId, OR: [
             { fromRegistrationId: registration.id },
             { toRegistrationId: registration.id },
           ] };
@@ -350,18 +352,19 @@ async function performTransfer(input: TransferTicketInput) {
             where, data: { inviteEmail: null, claimToken: nanoid(32) },
           });
           await tx.sponsorCompTicket.updateMany({
-            where: { claimedByRegistrationId: registration.id },
+            where: { claimedByRegistrationId: registration.id, eventId: registration.eventId },
             data: { claimedByEmail: null, claimTokenHash: hashTransferToken(nanoid(32)), claimTokenExpiresAt: now },
           });
           // Applications remain attributable to their own applicant identity, not the new holder.
-          await tx.scholarshipApplication.updateMany({ where, data: { registrationId: null } });
-          await tx.mediaRegistration.updateMany({ where, data: { registrationId: null, revokedAt: now } });
+          await tx.scholarshipApplication.updateMany({ where: eventWhere, data: { registrationId: null } });
+          await tx.mediaRegistration.updateMany({ where: eventWhere, data: { registrationId: null, revokedAt: now } });
           await tx.invitee.updateMany({
             where, data: { registrationId: null, claimTokenHash: null, claimTokenExpiresAt: null },
           });
 
           // CRM uses polymorphic subject ids rather than registrationId foreign keys.
           const crmSubject = {
+            eventId: registration.eventId,
             subjectId: registration.id,
             OR: [{ subjectKind: 'REGISTRATION' as const }, { subjectKindKey: 'registration' }],
           };
@@ -383,6 +386,7 @@ async function performTransfer(input: TransferTicketInput) {
 
           // Prior sync success must not identify or suppress syncing the replacement holder.
           const syncedRegistration = {
+            eventId: registration.eventId,
             recordId: registration.id,
             OR: [{ recordType: 'REGISTRATION' }, { recordType: 'registration' }],
           };
@@ -424,7 +428,7 @@ async function performTransfer(input: TransferTicketInput) {
             nextTransferExpiresAt: next.expiresAt,
           };
         },
-        { isolationLevel: Prisma.TransactionIsolationLevel.Serializable },
+        { isolationLevel: Prisma.TransactionIsolationLevel.Serializable, timeout: 15_000 },
       );
     } catch (error) {
       if (
