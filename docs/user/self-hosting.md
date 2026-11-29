@@ -24,16 +24,9 @@ real payments.
 
 ## Install locally
 
-1. Use the repository-supported Node.js version.
-2. Create a PostgreSQL database that is isolated from Preview and production.
-3. Copy the documented environment template and set only local values.
-4. Run `npm ci`.
-5. Run `npx prisma generate`.
-6. Apply committed migrations using the repository's approved local procedure.
-7. Optionally run `npm run seed:demo` only against the isolated local database.
-   If that database is not on `localhost`, stamp it first while it is still
-   empty (see [Seeding a database you control](#seeding-a-database-you-control)).
-8. Run `npm run dev` and open `http://localhost:3111`.
+Follow [Install locally](https://github.com/The-AIE/Conference-OS#install-locally) for the commands to create a dedicated PostgreSQL database, configure the two local settings, apply the migrations and check that the app is running. A fresh installation starts with an empty event directory.
+
+For fictional sample data, use a disposable local database and read [Seeding a database you control](#seeding-a-database-you-control) before running `npm run seed:demo`. The [first conference walkthrough](first-conference.md) starts from a signed-in organizer account on a test installation.
 
 Demo Mode can be opened with `/?demo=1` when the database contains a demo-mode
 event. It provides fictional, read-only role previews and is useful for

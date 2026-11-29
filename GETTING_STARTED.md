@@ -23,6 +23,8 @@
 
 Conference OS is a full-stack, open source conference management platform, licensed under the GNU AGPL-3.0-or-later. This guide walks you through setting up the project locally and creating your first event.
 
+For a first installation, follow the [local quickstart](README.md#install-locally) from an empty database to a running public site. Return here when you need an integration or a development account.
+
 ## Prerequisites
 
 - **Node.js** 22 (what CI runs — `.github/workflows/ci.yml` pins `node-version: 22`)
@@ -33,11 +35,9 @@ Conference OS is a full-stack, open source conference management platform, licen
 
 Conference OS integrates with several services. Here's every account organized by priority.
 
-### Required (App Won't Run Without These)
+### Database for a local installation
 
-| Service | Purpose | Sign Up | Free Tier? | Cost |
-|---------|---------|---------|------------|------|
-| **[Neon](https://neon.tech)** | PostgreSQL database hosting (all environments) | neon.tech | Yes | Free → paid tiers |
+A PostgreSQL 16 server on your machine is sufficient. Neon is a hosted option for operators who need a remote database.
 
 Only `DATABASE_URL` and `NEXT_PUBLIC_APP_URL` are level `required` to boot
 (`.env.example` lines 20–32; `scripts/bootstrap.ts` CHECKS for those keys at
@@ -134,9 +134,9 @@ openssl rand -base64 32   # Use for SECRETS_ENCRYPTION_KEY
 ## 1. Clone and Install
 
 ```bash
-git clone https://github.com/The-AIE/conference-os.git
-cd conference-os
-npm install
+git clone https://github.com/The-AIE/Conference-OS.git
+cd Conference-OS
+npm ci
 ```
 
 `postinstall` runs `prisma generate` and installs the repo's git hooks
@@ -145,7 +145,7 @@ with a plain `npm ci` on Node 22.
 
 ## 2. Set Up Your Database
 
-ConferenceOS runs on **Neon Postgres**. Create a project at
+For a local PostgreSQL server, use the [README database setup](README.md#install-locally). If you use **Neon Postgres** for a dedicated development database, select that database at
 [neon.tech](https://neon.tech) and copy the **pooled** connection string — the
 host must contain `-pooler` and the URL must carry `sslmode=require`:
 
@@ -174,8 +174,7 @@ when they disagree with `.env.example`, `.env.example` wins. Validate whatever
 you set with:
 
 ```bash
-npm run bootstrap            # dev/preview rules
-npm run bootstrap -- --prod  # adds production rules (live key prefixes)
+node --env-file=.env --import tsx scripts/bootstrap.ts  # loads your local settings
 ```
 
 ### Required to boot (level `required`)
@@ -184,7 +183,7 @@ Exactly two. With just these, the app starts and public pages render.
 
 | Variable | Service | Where to Find |
 |----------|---------|---------------|
-| `DATABASE_URL` | Neon | Console > your project > Connection string (**pooled**, `sslmode=require`) |
+| `DATABASE_URL` | PostgreSQL | Dedicated local database, or the pooled TLS connection for your isolated Neon database |
 | `NEXT_PUBLIC_APP_URL` | — | `http://localhost:3111` (local) or your deployment URL, no trailing slash |
 
 ### Required to sign in and do organizer work
@@ -345,7 +344,7 @@ Before publishing, create at least one ticket type:
    - **Scholarship Open** — enables scholarship applications
 4. Save changes
 
-Your event is now live at `http://localhost:3111/[your-slug]`.
+Your event is now live at `http://localhost:3111/events/<event-slug>`.
 
 ## 10. Set Up Stripe Webhooks (Required for Payments)
 
