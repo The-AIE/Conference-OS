@@ -87,7 +87,11 @@ No row permits the build to continue and logs
 table (PostgreSQL `42P01`, Prisma `P2021`, or the adapter's
 `TableDoesNotExist` cause) proceeds silently. A TLS or handshake failure, or a
 certificate failure when `sslmode=verify-ca` or `verify-full`, refuses the build
-with `STAMP_TLS_READ_FAILED` before schema-diff inspection. Other read errors
+with `STAMP_TLS_READ_FAILED` before schema-diff inspection. Ambiguous connection
+settings also refuse a Vercel Production build with `STAMP_TLS_READ_FAILED`:
+a host override that differs from the URL authority, repeated or unsupported
+`sslmode`, or an `ssl`, `sslcert`, `sslkey`, or `sslpassword` parameter. The
+refusal never logs the connection URL or parameter value. Other read errors
 log a `[disposable-stamp] Warning: database-read failure` warning and proceed
 to the existing schema-diff check; that check can
 still fail the build. Connection and query attempts have 10-second driver

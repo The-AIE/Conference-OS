@@ -155,7 +155,11 @@ from the current URL. There is no exemption variable. Preview and Development
 skip the stamp check; local `npm run build` does not run it. No row or a missing
 stamp table permits the build to continue. A TLS or handshake failure, or a
 certificate failure when `sslmode=verify-ca` or `verify-full`, refuses the build
-with `STAMP_TLS_READ_FAILED` before the schema-diff check. Other stamp-read
+with `STAMP_TLS_READ_FAILED` before the schema-diff check. Ambiguous connection
+settings also refuse a Vercel Production build with `STAMP_TLS_READ_FAILED`:
+a host override that differs from the URL authority, repeated or unsupported
+`sslmode`, or an `ssl`, `sslcert`, `sslkey`, or `sslpassword` parameter. The
+refusal never logs the URL or parameter value. Other stamp-read
 failures produce a warning and leave the existing schema-diff check to decide
 whether to proceed. This includes a stamp-read
 timeout: each read attempt has a 15-second deadline, followed by up to one

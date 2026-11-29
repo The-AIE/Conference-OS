@@ -55,6 +55,8 @@ test("stamp and ledger clients use the effective host and requested TLS policy",
     ["plain IPv6 loopback stays non-TLS", "postgresql://user:password@[::1]:5432/app", "::1", false],
     ["matching query host is accepted", "postgresql://user:password@database.example:5432/app?host=database.example&sslmode=require", "database.example", { rejectUnauthorized: false, hostnameValidation: true }],
     ["matching query hostaddr is accepted", "postgresql://user:password@127.0.0.1:5432/app?hostaddr=127.0.0.1&sslmode=require", "127.0.0.1", false],
+    ["sslrootcert cannot override explicit TLS", "postgresql://user:password@database.example:5432/app?sslmode=require&sslrootcert=/missing/ca.pem", "database.example", { rejectUnauthorized: false, hostnameValidation: true }],
+    ["sslnegotiation cannot override disabled TLS", "postgresql://user:password@database.example:5432/app?sslmode=disable&sslnegotiation=direct", "database.example", false],
   ];
 
   const originalPgHost = process.env.PGHOST;
@@ -117,7 +119,7 @@ test("ambiguous database URL TLS inputs fail closed without exposing credentials
           (error) => {
             assert.equal(error.code, "DATABASE_URL_TLS_AMBIGUOUS");
             assert.match(error.message, new RegExp(`\\b${parameter}\\b`, "i"));
-            assert.doesNotMatch(error.message, /user|password|database\\.example|192\\.0\\.2\\.1|secret/);
+            assert.doesNotMatch(error.message, /user:password|database\.example|192\.0\.2\.1|=secret/);
             return true;
           },
         );

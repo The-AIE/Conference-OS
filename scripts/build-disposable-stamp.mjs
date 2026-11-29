@@ -3,7 +3,10 @@
  * SPDX-License-Identifier: AGPL-3.0-or-later
  */
 
-import { pgConfigForDatabaseUrl } from "./migration-ledger-renames.mjs";
+import {
+  isDatabaseUrlTlsAmbiguous,
+  pgConfigForDatabaseUrl,
+} from "./migration-ledger-renames.mjs";
 
 const stampClientLoadFailureCode = "STAMP_CLIENT_LOAD_FAILED";
 const stampTlsReadFailureCode = "STAMP_TLS_READ_FAILED";
@@ -11,16 +14,17 @@ const stampedDatabaseRefusalCode = "STAMPED_DATABASE_REFUSAL";
 
 export async function createDefaultStampClient(databaseUrl, options = {}) {
   try {
-    const loadPrismaClient = options.loadPrismaClient
-      ?? (() => import("./lib/prisma-client.mjs"));
-    const { createPrismaClient } = await loadPrismaClient();
     const { connectionString, ...connectionOptions } = pgConfigForDatabaseUrl(databaseUrl, {
       connectionTimeoutMillis: 10_000,
       statement_timeout: 10_000,
       query_timeout: 10_000,
     });
+    const loadPrismaClient = options.loadPrismaClient
+      ?? (() => import("./lib/prisma-client.mjs"));
+    const { createPrismaClient } = await loadPrismaClient();
     return createPrismaClient(connectionString, connectionOptions);
-  } catch {
+  } catch (cause) {
+    if (isDatabaseUrlTlsAmbiguous(cause)) throw cause;
     const error = new Error(
       "[disposable-stamp] Refusing build because the disposable-stamp client could not be loaded. " +
       "Verify Vercel installed project dependencies and npm postinstall generated the Prisma client before the build command.",
@@ -119,7 +123,7 @@ export async function assertProductionDatabaseNotStamped(
     ) {
       return;
     }
-    if (isTlsHandshakeError(error)) {
+    if (isTlsHandshakeError(error) || isDatabaseUrlTlsAmbiguous(error)) {
       const tlsError = new Error(
         "[disposable-stamp] Refusing build because TLS failed while reading the disposable stamp. " +
         "Verify the production database URL and certificate settings, then redeploy.",
