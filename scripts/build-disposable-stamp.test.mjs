@@ -9,30 +9,36 @@ import pg from "pg";
 import { createDefaultStampClient } from "./build-disposable-stamp.mjs";
 import { pgConfigForDatabaseUrl } from "./migration-ledger-renames.mjs";
 
-async function effectiveDefaultStampTls(databaseUrl) {
+async function effectiveDefaultStampConfig(databaseUrl) {
   const prisma = await createDefaultStampClient(databaseUrl);
   const adapter = await prisma._engineConfig.adapter.connect();
   try {
     const pool = adapter.underlyingDriver();
-    return new pool.Client(pool.options).ssl;
+    return {
+      poolOptions: pool.options,
+      ssl: new pool.Client(pool.options).ssl,
+    };
   } finally {
     await adapter.dispose();
     await prisma.$disconnect();
   }
 }
 
-test("default stamp client matches effective build-time database TLS", async () => {
+test("default stamp client matches effective build-time database TLS and timeout settings", async () => {
   const remoteUrl = "postgresql://user:password@database.example:5432/app?sslmode=require";
   const ledgerClient = new pg.Client(pgConfigForDatabaseUrl(remoteUrl, {
     connectionTimeoutMillis: 10_000,
   }));
 
-  const stampTls = await effectiveDefaultStampTls(remoteUrl);
-  assert.deepEqual(stampTls, ledgerClient.ssl);
-  assert.deepEqual(stampTls, { rejectUnauthorized: false });
+  const stampConfig = await effectiveDefaultStampConfig(remoteUrl);
+  assert.equal(stampConfig.poolOptions.connectionTimeoutMillis, 10_000);
+  assert.equal(stampConfig.poolOptions.statement_timeout, 10_000);
+  assert.equal(stampConfig.poolOptions.query_timeout, 10_000);
+  assert.deepEqual(stampConfig.ssl, ledgerClient.ssl);
+  assert.deepEqual(stampConfig.ssl, { rejectUnauthorized: false });
 
   const localUrl = "postgresql://user:password@localhost:5432/app?sslmode=require";
-  assert.equal(await effectiveDefaultStampTls(localUrl), false);
+  assert.equal((await effectiveDefaultStampConfig(localUrl)).ssl, false);
 });
 
 test("default stamp client reports dependency loading failures without leaking details", async () => {
