@@ -82,6 +82,21 @@ export async function countExistingData(
   return found;
 }
 
+function stampFailureDetail(error: unknown): string {
+  if (!(error instanceof Error)) return "Unknown error";
+
+  const message = error.message.trim();
+  if (message && !/postgres(?:ql)?:\/\/\S+/i.test(message)) return message;
+
+  const safeToken = (value: unknown): string | undefined => {
+    const token = typeof value === "string" ? value.trim() : "";
+    return /^[A-Za-z][A-Za-z0-9_.-]{0,63}$/.test(token) ? token : undefined;
+  };
+  const name = safeToken(error.name) ?? "Error";
+  const code = safeToken((error as Error & { code?: unknown }).code);
+  return code ? `${name} (${code})` : name;
+}
+
 export async function runStampCommand(
   argv: string[],
   env: Record<string, string | undefined>,
@@ -100,30 +115,36 @@ export async function runStampCommand(
   const target = disposableStampTarget(databaseUrl, env);
   const existingData = argv.includes("--existing-data");
   let confirmTarget: string | undefined;
+  let missingConfirmTarget = false;
   const seen = new Set<string>();
   let invalidArguments = false;
   for (let index = 0; index < argv.length; index += 1) {
     const arg = argv[index];
-    if (arg === "--existing-data" || arg === "--confirm-target") {
+    if (
+      arg === "--existing-data" ||
+      arg === "--confirm-target" ||
+      arg === "--status" ||
+      arg === "--remove"
+    ) {
       if (seen.has(arg)) invalidArguments = true;
       seen.add(arg);
       if (arg === "--confirm-target") {
         const value = argv[index + 1];
-        if (value === undefined || value.startsWith("-")) invalidArguments = true;
+        if (value === undefined || value.startsWith("-")) missingConfirmTarget = true;
         else confirmTarget = argv[++index];
       }
-    } else if (arg !== "--status" && arg !== "--remove") {
+    } else {
       invalidArguments = true;
     }
   }
   if (
     invalidArguments ||
+    (status && remove) ||
     ((existingData || seen.has("--confirm-target")) && (status || remove)) ||
     (seen.has("--confirm-target") && !existingData)
   ) {
     io.error(
-      "Invalid arguments. Use no flags, --status, --remove, or --existing-data --confirm-target <host>." +
-        (existingData && target !== null ? ` Expected --confirm-target ${JSON.parse(target)[0]}.` : ""),
+      "Invalid arguments. Use no flags, --status, --remove, or --existing-data --confirm-target <host>.",
     );
     return 1;
   }
@@ -172,8 +193,11 @@ export async function runStampCommand(
     return 1;
   }
 
-  if (existingData && confirmTarget !== JSON.parse(target)[0]) {
-    io.error(`Refusing to stamp: --existing-data requires --confirm-target ${JSON.parse(target)[0]} (exact host).`);
+  const expectedHost = (JSON.parse(target) as [string, ...unknown[]])[0];
+  if (existingData && (missingConfirmTarget || confirmTarget !== expectedHost)) {
+    io.error(
+      `Refusing to stamp: --existing-data requires --confirm-target ${expectedHost} (exact host).`,
+    );
     return 1;
   }
 
@@ -208,9 +232,9 @@ export async function runStampCommand(
         "through this same DATABASE_URL host. Remove it with `npm run db:stamp-disposable -- --remove`.",
     );
     return 0;
-  } catch {
+  } catch (error: unknown) {
     // A failed count or atomic upsert must never be reported as a successful stamp.
-    io.error("Failed to stamp disposable database: a row count or stamp write failed.");
+    io.error(`Failed to stamp disposable database: ${stampFailureDetail(error)}`);
     return 1;
   }
 }

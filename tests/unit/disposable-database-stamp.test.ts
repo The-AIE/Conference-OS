@@ -487,7 +487,6 @@ describe("existing-data stamp override", () => {
     ["--confirm-target", DEV_HOST.toUpperCase()], ["--confirm-target", `${DEV_HOST}.`],
     ["--confirm-target", ` ${DEV_HOST}`], ["--confirm-target", `${DEV_HOST}:5432`],
     ["--confirm-target", DEV_URL], ["--confirm-target", disposableStampTarget(DEV_URL)!],
-    ["--confirm-target", "--status"],
   ])("rejects invalid confirmation %j before counts or writes and prints the expected host", async (...confirmation) => {
     const db = fakeDb({ event: 1 });
     const observed = observeDb(db);
@@ -499,6 +498,8 @@ describe("existing-data stamp override", () => {
   });
 
   it.each([
+    ["--status", "--remove"],
+    ["--remove", "--status"],
     ["--existing-data", "--status"], ["--existing-data", "--remove"],
     [...EXISTING_ARGS, "--status"], [...EXISTING_ARGS, "--remove"],
     ["--confirm-target", DEV_HOST, "--status"], ["--confirm-target", DEV_HOST, "--remove"],
@@ -514,6 +515,30 @@ describe("existing-data stamp override", () => {
     expectNoCountsOrWrites(observed);
     expect(observed.read).not.toHaveBeenCalled();
     expect(db.rows).toEqual(before);
+  });
+
+  it.each([
+    [{ DATABASE_URL: DEV_URL, VERCEL_ENV: "production" }, /VERCEL_ENV is production/],
+    [{ DATABASE_URL: PROD_URL }, /known production host/],
+    [
+      { DATABASE_URL: SELF_HOSTED_PROD_URL, PROTECTED_DATABASE_HOSTS: "db.acme-events.example" },
+      /known production host/,
+    ],
+  ])("refuses unsafe target %j before printing a confirmation hint", async (env, refusal) => {
+    const db = fakeDb();
+    const observed = observeDb(db);
+    if ("PROTECTED_DATABASE_HOSTS" in env) {
+      vi.stubEnv("PROTECTED_DATABASE_HOSTS", env.PROTECTED_DATABASE_HOSTS);
+    }
+    const sink = io();
+    expect(
+      await runStampCommand(["--existing-data", "--confirm-target"], env, db, sink.io),
+    ).toBe(1);
+    expect(sink.err).toHaveLength(1);
+    expect(sink.err[0]).toMatch(refusal);
+    expect(sink.err[0]).not.toContain("--confirm-target");
+    expectNoCountsOrWrites(observed);
+    expect(observed.read).not.toHaveBeenCalled();
   });
 
   it.each([
@@ -586,6 +611,28 @@ describe("existing-data stamp override", () => {
     expect(db.rows).toEqual(before);
     expect(observed.upsert).toHaveBeenCalledTimes(failure === "upsert" ? 1 : 0);
     expect(observed.remove).not.toHaveBeenCalled();
+  });
+
+  it("includes a safe underlying failure message", async () => {
+    const db = fakeDb();
+    vi.spyOn(db.event, "count").mockRejectedValue(new Error("count service unavailable"));
+    const sink = io();
+    expect(await runStampCommand(EXISTING_ARGS, { DATABASE_URL: DEV_URL }, db, sink.io)).toBe(1);
+    expect(sink.err).toEqual(["Failed to stamp disposable database: count service unavailable"]);
+  });
+
+  it("redacts a connection string from an underlying failure", async () => {
+    const db = fakeDb();
+    const failure = Object.assign(
+      new Error("cannot connect to postgresql://operator:secret@db.example/fixture"),
+      { code: "P1001" },
+    );
+    vi.spyOn(db.event, "count").mockRejectedValue(failure);
+    const sink = io();
+    expect(await runStampCommand(EXISTING_ARGS, { DATABASE_URL: DEV_URL }, db, sink.io)).toBe(1);
+    expect(sink.err).toEqual(["Failed to stamp disposable database: Error (P1001)"]);
+    expect(sink.err.join("\n")).not.toContain("operator");
+    expect(sink.err.join("\n")).not.toContain("secret");
   });
 
   it.each([DEV_HOST, DEV_HOST.toUpperCase()])("forwards npm entry-point flags unchanged (confirmation %s)", async (confirmation) => {
