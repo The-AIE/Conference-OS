@@ -51,12 +51,16 @@ function authzMatrixTerminalStep(doc) {
   return { job, step, steps };
 }
 
-test("preflight accepts configured non-placeholder keys", () => {
+function testPublishableKey() {
+  return `pk_test_${Buffer.from("clerk.example$").toString("base64url")}`;
+}
+
+test("preflight accepts valid Clerk test-key shapes", () => {
   assert.deepEqual(
     evaluateClerkAuthzPreflight({
       AUTHZ_REQUIRE_REAL_CLERK: "1",
       CLERK_SECRET_KEY: "sk_test_ci_only",
-      NEXT_PUBLIC_CLERK_PUBLISHABLE_KEY: "pk_test_ci_only",
+      NEXT_PUBLIC_CLERK_PUBLISHABLE_KEY: testPublishableKey(),
     }),
     { ok: true }
   );
@@ -73,7 +77,7 @@ test("preflight fails require mode when keys missing (no secret values)", () => 
   assert.doesNotMatch(result.message, /sk_live_|pk_live_/);
 });
 
-test("preflight treats placeholder substring as missing", () => {
+test("preflight rejects placeholder and malformed key shapes", () => {
   // No sk_test_/pk_test_ prefix here on purpose: this checks the literal
   // "placeholder" substring match, not key shape, and a Stripe-token-shaped
   // string here previously false-positived the gitleaks secrets scan.
@@ -83,7 +87,17 @@ test("preflight treats placeholder substring as missing", () => {
     NEXT_PUBLIC_CLERK_PUBLISHABLE_KEY: "placeholder-value",
   });
   assert.equal(result.ok, false);
-  assert.match(result.message, /Missing or placeholder/);
+  assert.match(result.message, /Missing, placeholder, or invalid test key/);
+
+  const malformed = evaluateClerkAuthzPreflight({
+    AUTHZ_REQUIRE_REAL_CLERK: "1",
+    CLERK_SECRET_KEY: "sk_test_placeholder",
+    NEXT_PUBLIC_CLERK_PUBLISHABLE_KEY: "pk_test_not_base64",
+  });
+  assert.equal(malformed.ok, false);
+  assert.match(malformed.message, /CLERK_SECRET_KEY/);
+  assert.match(malformed.message, /NEXT_PUBLIC_CLERK_PUBLISHABLE_KEY/);
+  assert.doesNotMatch(malformed.message, /sk_test_placeholder|not_base64/);
 });
 
 test("main exits 0 only when require mode has real keys", () => {
@@ -94,7 +108,7 @@ test("main exits 0 only when require mode has real keys", () => {
       {
         AUTHZ_REQUIRE_REAL_CLERK: "1",
         CLERK_SECRET_KEY: "sk_test_ci",
-        NEXT_PUBLIC_CLERK_PUBLISHABLE_KEY: "pk_test_ci",
+        NEXT_PUBLIC_CLERK_PUBLISHABLE_KEY: testPublishableKey(),
       },
       { log: (s) => logs.push(s), error: (s) => errors.push(s) }
     ),
@@ -138,6 +152,15 @@ test("protected workflow wires require mode, environment, and preflight", () => 
   );
   assert.doesNotMatch(workflow, /echo\s+.*\$\{\{\s*secrets\./);
   assert.doesNotMatch(workflow, /echo\s+"?\$CLERK_SECRET_KEY/);
+
+  const { steps } = authzMatrixTerminalStep(load(workflow));
+  const boot = steps.find((entry) => entry.name === "Boot app");
+  assert.ok(boot, "missing Boot app step");
+  assert.match(String(boot.run ?? ""), /api\/health/);
+  assert.match(String(boot.run ?? ""), /deadline=\$\(\(SECONDS \+ 30\)\)/);
+  assert.match(String(boot.run ?? ""), /while \(\( SECONDS < deadline \)\)/);
+  assert.match(String(boot.run ?? ""), /tail -n 200 \/tmp\/server\.log/);
+  assert.doesNotMatch(String(boot.run ?? ""), /\bnpx wait-on\b/);
 });
 
 test("preflight script is the one referenced by workflow", () => {

@@ -17,6 +17,29 @@ import { isMainModule } from "./lib/is-main.mjs";
 
 const REQUIRE_ENV = "AUTHZ_REQUIRE_REAL_CLERK";
 
+function isClerkTestSecretKey(value) {
+  return (
+    /^sk_test_[A-Za-z0-9_-]+$/.test(value ?? "") &&
+    !value.toLowerCase().includes("placeholder")
+  );
+}
+
+function isClerkTestPublishableKey(value) {
+  if (!/^pk_test_[A-Za-z0-9+/]+$/.test(value ?? "")) return false;
+  const encoded = value.split("_")[2];
+  try {
+    const decoded = Buffer.from(encoded, "base64url").toString("utf8");
+    const frontendApi = decoded.slice(0, -1);
+    return (
+      decoded.endsWith("$") &&
+      !frontendApi.includes("$") &&
+      frontendApi.includes(".")
+    );
+  } catch {
+    return false;
+  }
+}
+
 /**
  * @param {NodeJS.ProcessEnv} [env]
  * @returns {{ ok: true } | { ok: false, message: string }}
@@ -25,12 +48,8 @@ export function evaluateClerkAuthzPreflight(env = process.env) {
   const requireMode = env[REQUIRE_ENV] === "1";
   const secret = env.CLERK_SECRET_KEY;
   const publishable = env.NEXT_PUBLIC_CLERK_PUBLISHABLE_KEY;
-  const configured = Boolean(
-    secret &&
-      publishable &&
-      !secret.includes("placeholder") &&
-      !publishable.includes("placeholder")
-  );
+  const configured =
+    isClerkTestSecretKey(secret) && isClerkTestPublishableKey(publishable);
 
   if (configured) {
     return { ok: true };
@@ -46,10 +65,10 @@ export function evaluateClerkAuthzPreflight(env = process.env) {
   }
 
   const missing = [];
-  if (!secret || secret.includes("placeholder")) {
+  if (!isClerkTestSecretKey(secret)) {
     missing.push("CLERK_SECRET_KEY");
   }
-  if (!publishable || publishable.includes("placeholder")) {
+  if (!isClerkTestPublishableKey(publishable)) {
     missing.push("NEXT_PUBLIC_CLERK_PUBLISHABLE_KEY");
   }
 
@@ -57,7 +76,7 @@ export function evaluateClerkAuthzPreflight(env = process.env) {
     ok: false,
     message:
       `${REQUIRE_ENV}=1 requires isolated Clerk test credentials on the ` +
-      `clerk-authz-ci GitHub Environment. Missing or placeholder: ${missing.join(", ")}. ` +
+      `clerk-authz-ci GitHub Environment. Missing, placeholder, or invalid test key: ${missing.join(", ")}. ` +
       "Do not reuse Production credentials. Values are never logged. " +
       "See docs/runbooks/clerk-authz-ci.md.",
   };
@@ -73,7 +92,7 @@ export function main(env = process.env, io = {}) {
   const result = evaluateClerkAuthzPreflight(env);
   if (result.ok) {
     log(
-      "Clerk authz preflight OK (keys present and non-placeholder; values not logged)."
+      "Clerk authz preflight OK (valid test-key shapes; values not logged)."
     );
     return 0;
   }
