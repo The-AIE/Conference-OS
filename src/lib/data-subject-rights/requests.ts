@@ -87,7 +87,7 @@ export async function createErasureRequest(
       return { ...request, activeErasureKey: claim, accountClaimRefusalReason, verifiedClerkIds: isAnonymizedEmail(email) || !accountClaim ? [] : verifiedClerkIds };
     });
   } catch (error) {
-    if (error && typeof error === 'object' && 'code' in error && ['P2002', 'P2025'].includes(String(error.code))) throw new Error(ACTIVE_ERASURE);
+    if (error && typeof error === 'object' && 'code' in error && ['P2002', 'P2025', 'P2034'].includes(String(error.code))) throw new Error(ACTIVE_ERASURE);
     throw error;
   }
 }

@@ -199,41 +199,18 @@ This change covers process evidence and the existing erasure models, not full
 catalog erasure or post-commit verification.
 Export content itself remains subject data and needs the handling described above.
 
-Erasure admission checks verified email ownership through the identity provider.
-An unavailable provider or ambiguous ownership refuses before creating a request.
-An unsupported provider account ID permits only an address claim and reports
-`UNSUPPORTED_ACCOUNT_ID_ADDRESS_ONLY`; verify that account with the operator
-before retrying. When rewriting history, unrecognized requester IDs become
-`unknown`; new requests still require a recognized operator ID.
-Two verified addresses of one account share an active claim. A claim with no
-progress for more than 15 minutes is eligible for admission or watchdog retirement with failure
-evidence; retirement never verifies completion. Drain older erasure and export
-workers before rollout because their address-only claims cannot provide this
-account-wide exclusion. If another currently verified address on the account
-still holds an address-only PROCESSING claim, admission refuses the new request
-until that claim is released. Admission refreshes provider ownership and checks
-both account and address claims in the same serializable transaction as the
-insert, including when verification changes during admission. Provider lookup
-failures also refuse admission; these calls share the transaction's 30-second timeout.
-Historical ledger housekeeping never changes PROCESSING
-rows. For other rows it preserves the progress timestamp, keys legacy plaintext
-subject values, and invalidates old export pointers without deleting external
-files. It scrubs notes on legacy plaintext rows and replaces notes outside the
-closed fixed-format allowlist with “Historical request evidence retained;
-personal details removed.” Already-keyed rows retain known fixed notes, including
-waiver manual-review failures, completion counts, and retirement reasons.
-A completed erasure marked `UNVERIFIED_LINKED_ACCOUNT_ROWS_RETAINED` means a
-registration linked to an account whose ownership was not verified for this
-request. Address-matched data was erased, but account-keyed rows (such as CFP
-submissions under another email) were retained. To reach those account-keyed rows,
-submit the request for an address the identity provider confirms is verified for
-that account at admission. Signing in alone does not establish ownership for this
-operator flow: retrying the same unverified address returns the same retention
-reason. The code appears in the request notes
-and completion result; completion does not claim those retained rows were erased.
+Erasure admission checks provider-verified email ownership and requires a recognized operator ID; unavailable or ambiguous ownership refuses admission.
+An unsupported provider ID permits an address-only claim with `UNSUPPORTED_ACCOUNT_ID_ADDRESS_ONLY`; verify the account before retrying.
+Verified addresses on one account share an active claim. Existing PROCESSING claims for any verified mailbox, including legacy null-key rows, block another mailbox's admission.
+Ownership refresh, conflict checks, eligible retirement, and insertion share one Serializable transaction with a 30-second timeout; exhausted serialization retries return the fixed active-erasure refusal.
+Claims with no progress for over 15 minutes are eligible for admission or watchdog retirement with failure evidence, which never verifies completion. Drain older erasure/export workers before rollout; their address-only claims cannot enforce account-wide exclusion.
 
-Historical receipt canonicalization is available to the forthcoming catalog
-executor; this intermediate writer does not yet rewrite all historical receipts.
+Housekeeping leaves PROCESSING rows unchanged. For other rows it preserves progress timestamps, keys plaintext subjects, and invalidates export pointers without deleting external files; unrecognized historical requester IDs become `unknown`.
+Legacy plaintext notes and notes outside the fixed allowlist become “Historical request evidence retained; personal details removed.” Already-keyed rows preserve known notes, including waiver failures, completion counts, and retirement reasons.
+
+`UNVERIFIED_LINKED_ACCOUNT_ROWS_RETAINED` means an address-matched registration or CFP submission linked to an account not verified for this request. Address-matched data was erased; account-keyed rows under other addresses were retained. The code appears in request notes, the audit receipt, and the completion result.
+To reach retained rows, submit an address the provider verifies for that account at admission. Signing in alone does not establish ownership in this operator flow; retrying the same unverified address retains those rows and the same reason. Completion does not claim those rows were erased.
+Historical receipt canonicalization is available for the forthcoming catalog executor; this intermediate writer does not yet rewrite all historical receipts.
 
 Subject email intake accepts at most 254 UTF-8 bytes in total, including stored
 addresses with more than 64 bytes before `@`. Receipt discovery recognizes email

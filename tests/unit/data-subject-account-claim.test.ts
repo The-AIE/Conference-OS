@@ -3,6 +3,7 @@
  * SPDX-License-Identifier: AGPL-3.0-or-later
  */
 import { afterEach, beforeEach, expect, it, vi } from 'vitest';
+import { Prisma } from '@prisma/client';
 vi.mock('@/lib/identity/provider', () => ({ findUserIdsWithVerifiedEmail: vi.fn(), findVerifiedEmailsForUser: vi.fn() }));
 import { findUserIdsWithVerifiedEmail, findVerifiedEmailsForUser } from '@/lib/identity/provider';
 import { createErasureRequest, DSAR_STALE_PROCESSING_MS } from '@/lib/data-subject-rights/requests';
@@ -445,4 +446,21 @@ it('export retains its legacy registration-linked attribution until layer 4 PR 2
   const { exportDataSubject } = await import('@/lib/data-subject-rights');
   const result = await exportDataSubject(state.db, input);
   expect(result.bundle.registrations).toEqual([expect.objectContaining({ id: 'reg_1' }), expect.objectContaining({ id: 'reg_2' })]);
+});
+
+it.each([false, true])('bounds admission serialization retries and scrubs exhausted conflicts: %s', async exhausted => {
+  const state = ledger();
+  const insert = state.dataSubjectRequest.create;
+  let attempts = 0;
+  vi.spyOn(state.dataSubjectRequest, 'create').mockImplementation(async args => {
+    const row = await insert(args);
+    if (++attempts < 3 || exhausted) throw new Prisma.PrismaClientKnownRequestError('private Prisma admission details', { code: 'P2034', clientVersion: 'test' });
+    return row;
+  });
+  const admission = createErasureRequest(state.db, input);
+  if (exhausted) await expect(admission).rejects.toThrow('An erasure request is already processing for this subject');
+  else await expect(admission).resolves.toMatchObject({ status: 'PROCESSING' });
+  expect(attempts).toBe(3);
+  expect(state.rows).toHaveLength(exhausted ? 0 : 1);
+  expect(state.receipts).toEqual([]);
 });
