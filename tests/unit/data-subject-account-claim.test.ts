@@ -84,17 +84,18 @@ it.each([{ owners: [] }, { owners: ['user_one', 'user_two'] }])('handles authori
     expect(state.rows).toEqual([]);
   }
 });
-it.each(['PROCESSING', 'COMPLETED', 'UNRELATED'])('checks an earlier address claim after provider verification changes: %s', async status => {
+it.each(['PROCESSING', 'COMPLETED', 'UNRELATED', 'LEGACY', 'LEGACY_KEYED', 'LEGACY_RELEASED', 'LEGACY_UNRELATED'])('checks an earlier address claim after provider verification changes: %s', async status => {
   const state = ledger();
   vi.mocked(findUserIdsWithVerifiedEmail).mockResolvedValue([]);
   await createErasureRequest(state.db, input);
   vi.mocked(findUserIdsWithVerifiedEmail).mockResolvedValue(['user_subject']);
   expect(state.rows[0].activeErasureKey).toBe(subjectLedgerKey(email));
-  if (status === 'COMPLETED') Object.assign(state.rows[0], { status, activeErasureKey: null });
-  if (status === 'UNRELATED') vi.mocked(findVerifiedEmailsForUser).mockResolvedValue(['other@example.com']);
+  if (status.startsWith('LEGACY')) Object.assign(state.rows[0], { subjectEmail: status === 'LEGACY_KEYED' ? subjectLedgerKey(email) : '  ADA@EXAMPLE.COM  ', activeErasureKey: null });
+  if (status === 'COMPLETED' || status === 'LEGACY_RELEASED') Object.assign(state.rows[0], { status: 'COMPLETED', activeErasureKey: null });
+  if (status === 'UNRELATED' || status === 'LEGACY_UNRELATED') vi.mocked(findVerifiedEmailsForUser).mockResolvedValue(['other@example.com']);
   const before = structuredClone(state.rows);
   const second = createErasureRequest(state.db, { ...input, subjectEmail: 'other@example.com' });
-  if (status === 'PROCESSING') {
+  if (['PROCESSING', 'LEGACY', 'LEGACY_KEYED'].includes(status)) {
     await expect(second).rejects.toThrow('An erasure request is already processing for this subject');
     expect(state.rows).toEqual(before);
     expect(state.receipts).toEqual([]);
