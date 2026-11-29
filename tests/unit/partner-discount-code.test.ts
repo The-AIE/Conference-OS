@@ -22,7 +22,7 @@ const mocks = vi.hoisted(() => ({
   eventSponsorUpdate: vi.fn(),
   sponsorCompTicketFindMany: vi.fn(),
   registrationFindMany: vi.fn(),
-  requireAdmin: vi.fn(),
+  requireEventPermission: vi.fn(),
   requireAuthOrDemoEventSponsor: vi.fn(),
   getCurrentUser: vi.fn(),
   sponsorForUser: vi.fn(),
@@ -56,9 +56,12 @@ vi.mock("@/lib/db", () => ({
 }));
 
 vi.mock("@/lib/auth", () => ({
-  requireAdmin: mocks.requireAdmin,
   requireAuthOrDemoEventSponsor: mocks.requireAuthOrDemoEventSponsor,
   getCurrentUser: mocks.getCurrentUser,
+}));
+
+vi.mock("@/lib/event-permission", () => ({
+  requireEventPermission: mocks.requireEventPermission,
 }));
 
 vi.mock("next/cache", () => ({ revalidatePath: mocks.revalidatePath }));
@@ -72,6 +75,13 @@ vi.mock("@/lib/services/sponsorship", () => ({
   getEffectiveBenefitsForEventSponsor: vi.fn(async () => ({
     benefits: [],
     statuses: [],
+  })),
+  computeCompAllotmentUsage: vi.fn(() => ({
+    claimed: 0,
+    open: 0,
+    remaining: 0,
+    used: 0,
+    summaryLabel: "",
   })),
   resolveCompAllotment: vi.fn(() => 0),
 }));
@@ -135,7 +145,7 @@ const code25 = {
 
 beforeEach(() => {
   vi.clearAllMocks();
-  mocks.requireAdmin.mockResolvedValue("admin_1");
+  mocks.requireEventPermission.mockResolvedValue({ user: { id: "admin_1" } });
   mocks.eventFindUnique.mockImplementation(async (args: { where: { slug?: string; id?: string } }) =>
     args.where.slug
       ? { id: "event_1", slug: "ata-2027" }
@@ -428,7 +438,7 @@ describe("setPartnerDiscountCode (organizer link)", () => {
 });
 
 describe("setPartnerDiscountCodeAction (organizer server action)", () => {
-  it("requires admin and scopes to the slug's event", async () => {
+  it("requires event management permission and scopes to the slug's event", async () => {
     mocks.eventSponsorFindFirst
       .mockResolvedValueOnce({ id: "es_1", customBenefits: null, tier: COMMUNITY_TIER })
       .mockResolvedValueOnce(null);
@@ -437,13 +447,15 @@ describe("setPartnerDiscountCodeAction (organizer server action)", () => {
     const result = await setPartnerDiscountCodeAction("ata-2027", "es_1", "dc_1");
 
     expect(result).toEqual({ success: true, id: "es_1" });
-    expect(mocks.requireAdmin).toHaveBeenCalledOnce();
+    expect(mocks.requireEventPermission).toHaveBeenCalledWith("event:manage", {
+      eventSlug: "ata-2027",
+    });
     expect(mocks.eventSponsorFindFirst.mock.calls[0][0].where).toEqual({ id: "es_1", eventId: "event_1" });
     expect(mocks.revalidatePath).toHaveBeenCalledWith("/sponsor/es_1");
   });
 
-  it("does nothing when the caller is not an admin", async () => {
-    mocks.requireAdmin.mockRejectedValue(new Error("Unauthorized"));
+  it("does nothing when the caller lacks event management permission", async () => {
+    mocks.requireEventPermission.mockRejectedValue(new Error("Unauthorized"));
     const result = await setPartnerDiscountCodeAction("ata-2027", "es_1", "dc_1");
     expect(result.success).toBe(false);
     expect(result.error).toBe("Failed to update the partner discount code");

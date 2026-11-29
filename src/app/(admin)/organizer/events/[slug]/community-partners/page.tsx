@@ -8,6 +8,7 @@ import { notFound } from 'next/navigation';
 import { requireAdminOrDemoEvent } from '@/lib/auth';
 import { prisma } from '@/lib/db';
 import { listCommunityPartners } from '@/lib/community-partners';
+import { listLinkableDiscountCodes } from '@/lib/partner-discount-code-server';
 import CommunityPartnersManager from './community-partners-manager';
 
 interface CommunityPartnersPageProps {
@@ -29,7 +30,10 @@ export default async function CommunityPartnersPage({
     notFound();
   }
 
-  const partners = await listCommunityPartners(event.id);
+  const [partners, discountCodes] = await Promise.all([
+    listCommunityPartners(event.id),
+    listLinkableDiscountCodes(event.id),
+  ]);
 
   return (
     <CommunityPartnersManager
@@ -37,6 +41,7 @@ export default async function CommunityPartnersPage({
       slug={event.slug}
       eventName={event.name}
       partners={partners}
+      discountCodes={discountCodes}
     />
   );
 }
