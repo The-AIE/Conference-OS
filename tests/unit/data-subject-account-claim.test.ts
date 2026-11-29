@@ -15,6 +15,8 @@ type Row = Record<string, unknown> & { id: string; subjectEmail: string; status:
 function ledger() {
   const rows: Row[] = [];
   const receipts: object[] = [];
+  let transactions = Promise.resolve();
+  let inTransaction = false;
   let beforeTransaction = () => {};
   const matches = (row: Row, where: Record<string, unknown>): boolean => Object.entries(where).every(([key, value]) => {
     if (key === 'AND') return (value as Record<string, unknown>[]).every(item => matches(row, item));
@@ -45,13 +47,19 @@ function ledger() {
     },
   };
   const db = { dataSubjectRequest, auditLog: { create: async ({ data }: { data: object }) => { receipts.push(data); } },
-    $transaction: async (fn: (tx: unknown) => unknown) => {
-      beforeTransaction();
-      const snapshot = structuredClone(rows);
-      const receiptCount = receipts.length;
-      try { return await fn(db); } catch (error) { rows.splice(0, rows.length, ...snapshot); receipts.splice(receiptCount); throw error; }
+    $transaction: (fn: (tx: unknown) => unknown) => {
+      const result = transactions.then(async () => {
+        beforeTransaction();
+        const snapshot = structuredClone(rows);
+        const receiptCount = receipts.length;
+        inTransaction = true;
+        try { return await fn(db); } catch (error) { rows.splice(0, rows.length, ...snapshot); receipts.splice(receiptCount); throw error; }
+        finally { inTransaction = false; }
+      });
+      transactions = result.then(() => {}, () => {});
+      return result;
     } };
-  return { db: db as unknown as DataSubjectTransactionalDb, dataSubjectRequest, rows, receipts, before: (fn: () => void) => { beforeTransaction = fn; } };
+  return { db: db as unknown as DataSubjectTransactionalDb, dataSubjectRequest, rows, receipts, inTransaction: () => inTransaction, before: (fn: () => void) => { beforeTransaction = fn; } };
 }
 beforeEach(async () => {
   vi.mocked(findUserIdsWithVerifiedEmail).mockResolvedValue(['user_subject']);
@@ -101,6 +109,42 @@ it.each([null, [], ['other@example.com'], ['not-an-email']])('refuses unverifiab
   vi.mocked(findVerifiedEmailsForUser).mockResolvedValue(addresses as string[]);
   await expect(createErasureRequest(state.db, input)).rejects.toThrow('Invalid verified subject ownership');
   expect(state.rows).toEqual([]);
+  expect(state.receipts).toEqual([]);
+});
+it('checks the pre-verification address claim in the admission transaction', async () => {
+  const state = ledger();
+  vi.mocked(findUserIdsWithVerifiedEmail).mockResolvedValue([]);
+  await createErasureRequest(state.db, input);
+  vi.mocked(findUserIdsWithVerifiedEmail).mockResolvedValue(['user_subject']);
+  const checks: boolean[] = [];
+  const read = state.dataSubjectRequest.findMany;
+  vi.spyOn(state.dataSubjectRequest, 'findMany').mockImplementation(args => {
+    if (args.where.status === 'PROCESSING') checks.push(state.inTransaction());
+    return read(args);
+  });
+  await expect(createErasureRequest(state.db, { ...input, subjectEmail: 'other@example.com' })).rejects.toThrow('An erasure request is already processing for this subject');
+  expect(checks.length).toBeGreaterThan(0);
+  expect(checks.every(Boolean)).toBe(true);
+  expect(state.rows).toHaveLength(1);
+});
+it.each([false, true])('rechecks an account admitted before a delayed address admission: completed=%s', async completed => {
+  const state = ledger();
+  vi.mocked(findUserIdsWithVerifiedEmail).mockImplementationOnce(async () => {
+    // A's unverified lookup is in flight when verification changes and B wins admission.
+    await createErasureRequest(state.db, { ...input, subjectEmail: 'other@example.com' });
+    if (completed) Object.assign(state.rows[0], { status: 'COMPLETED', activeErasureKey: null });
+    return [];
+  });
+  const delayed = createErasureRequest(state.db, input);
+  if (completed) {
+    await delayed;
+    expect(state.rows).toHaveLength(2);
+    expect(state.rows[1].activeErasureKey).toBe(subjectLedgerKey(email));
+  } else {
+    await expect(delayed).rejects.toThrow('An erasure request is already processing for this subject');
+    expect(state.rows).toHaveLength(1);
+    expect(state.rows[0].activeErasureKey).toMatch(/^dsa1\./);
+  }
   expect(state.receipts).toEqual([]);
 });
 it('missing key, provider failure and invalid actor write nothing', async () => {
