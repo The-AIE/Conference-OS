@@ -396,6 +396,17 @@ describe("db:stamp-disposable command", () => {
     expect(await isStampedDisposableDatabase(DEV_URL, db)).toBe(false);
   });
 
+  it("redacts credentials when removing a stamp fails", async () => {
+    const db = fakeDb();
+    vi.spyOn(db.disposableDatabaseStamp, "deleteMany").mockRejectedValue(
+      new Error("remove failed: host=db.example password=remove-secret user=operator"),
+    );
+    const sink = io();
+    expect(await runStampCommand(["--remove"], { DATABASE_URL: DEV_URL }, db, sink.io)).toBe(1);
+    expect(sink.err.join("\n")).toContain("remove failed: host=db.example");
+    expect(sink.err.join("\n")).not.toContain("remove-secret");
+  });
+
   it("reports status without changing anything", async () => {
     const db = fakeDb();
     const first = io();
@@ -474,11 +485,23 @@ describe("existing-data stamp override", () => {
     const sink = io();
     expect(await runStampCommand([], { DATABASE_URL: DEV_URL, [name]: "1" }, db, sink.io)).toBe(1);
     expect(db.rows).toEqual([]);
-    expect(sink.err).toEqual([
-      "Refusing to stamp: this database already holds 3 registrations, 12 CRM contacts. " +
-      "Stamp a new, empty database before seeding it. If you are certain this one is disposable, " +
-      "run the script once with SEED_FORCE=1 instead.",
-    ]);
+    expect(sink.err.join("\n")).toContain(
+      `--existing-data --confirm-target ${DEV_HOST}`,
+    );
+  });
+
+  it("accepts the equals form of the target confirmation", async () => {
+    const db = fakeDb({ event: 1 });
+    const sink = io();
+    expect(
+      await runStampCommand(
+        ["--existing-data", `--confirm-target=${DEV_HOST}`],
+        { DATABASE_URL: DEV_URL },
+        db,
+        sink.io,
+      ),
+    ).toBe(0);
+    expect(db.rows).toHaveLength(1);
   });
 
   it.each([
@@ -574,6 +597,25 @@ describe("existing-data stamp override", () => {
     expect(db.rows[0].target).toBe(expectedTarget);
   });
 
+  it("prints the database name in confirmation guidance and successful output", async () => {
+    const refusal = io();
+    expect(
+      await runStampCommand(
+        ["--existing-data", "--confirm-target", "wrong.example"],
+        { DATABASE_URL: DEV_URL },
+        fakeDb({ event: 1 }),
+        refusal.io,
+      ),
+    ).toBe(1);
+    expect(refusal.err.join("\n")).toContain("neondb");
+
+    const success = io();
+    expect(
+      await runStampCommand(EXISTING_ARGS, { DATABASE_URL: DEV_URL }, fakeDb({ event: 1 }), success.io),
+    ).toBe(0);
+    expect(success.out.join("\n")).toContain("neondb");
+  });
+
   it.each([DEV_URL, OTHER_DEV_URL])("refreshes the singleton stamp previously made for %s", async (oldUrl) => {
     const db = fakeDb({ event: 1 });
     db.rows.push({ id: DISPOSABLE_STAMP_ID, target: disposableStampTarget(oldUrl)!, stampedBy: "before", createdAt: new Date(0) });
@@ -633,6 +675,32 @@ describe("existing-data stamp override", () => {
     expect(sink.err).toEqual(["Failed to stamp disposable database: Error (P1001)"]);
     expect(sink.err.join("\n")).not.toContain("operator");
     expect(sink.err.join("\n")).not.toContain("secret");
+  });
+
+  it.each([
+    "connection failed: host=db.example user=operator password=key-value-secret dbname=fixture",
+    "request failed: prisma://accelerate.prisma-data.net/?api_key=prisma-secret&connection_limit=5",
+  ])("redacts non-URL database credentials while preserving diagnostics: %s", async (message) => {
+    const db = fakeDb();
+    vi.spyOn(db.event, "count").mockRejectedValue(new Error(message));
+    const sink = io();
+    expect(await runStampCommand(EXISTING_ARGS, { DATABASE_URL: DEV_URL }, db, sink.io)).toBe(1);
+    expect(sink.err.join("\n")).toContain("failed:");
+    expect(sink.err.join("\n")).not.toMatch(/key-value-secret|prisma-secret/);
+  });
+
+  it("does not report a successful write as a failed stamp when output logging fails", async () => {
+    const db = fakeDb({ event: 1 });
+    const error = vi.fn();
+    const outputFailure = new Error("stdout closed");
+    await expect(
+      runStampCommand(EXISTING_ARGS, { DATABASE_URL: DEV_URL }, db, {
+        log: () => { throw outputFailure; },
+        error,
+      }),
+    ).rejects.toBe(outputFailure);
+    expect(db.rows).toHaveLength(1);
+    expect(error).not.toHaveBeenCalled();
   });
 
   it.each([DEV_HOST, DEV_HOST.toUpperCase()])("forwards npm entry-point flags unchanged (confirmation %s)", async (confirmation) => {
