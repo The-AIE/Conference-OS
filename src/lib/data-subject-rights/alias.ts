@@ -240,7 +240,7 @@ type LedgerDb = {
   dataSubjectRequest: {
     findMany: (args: { where: LedgerWhere }) => Promise<LedgerRow[]>;
     update?: (args: {
-      where: { id: string; updatedAt: Date; subjectEmail: string };
+      where: { id: string; updatedAt: Date; subjectEmail: string; status: string };
       data: { subjectEmail: string; updatedAt?: Date; notes: string; resultUrl: null; requestedByClerkId: string };
     }) => Promise<unknown>;
   };
@@ -336,7 +336,7 @@ export async function rewriteDiscoveredLedger(
       }
       try {
         await update({
-          where: { id: row.id, updatedAt: row.updatedAt, subjectEmail: row.subjectEmail },
+          where: { id: row.id, updatedAt: row.updatedAt, subjectEmail: row.subjectEmail, status: row.status },
           data: { subjectEmail: key, updatedAt: row.updatedAt, notes, resultUrl: null, requestedByClerkId },
         });
         kept.push({ ...row, subjectEmail: key, notes, resultUrl: null, requestedByClerkId });

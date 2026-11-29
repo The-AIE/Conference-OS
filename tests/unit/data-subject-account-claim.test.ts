@@ -323,3 +323,14 @@ it.each(['data_subject.erasure', 'data_subject.export'])('legacy %s receipts ret
   const clean = canonicalReceiptDelta('AuditLog', { ...row, diff: { subjectEmail: email } }, context);
   expect(clean).toMatchObject({ diff: { status: 'COMPLETED' } });
 });
+it('housekeeping CAS refuses a row that becomes processing without a new timestamp', async () => {
+  const state = ledger();
+  state.rows.push({ id: 'old', subjectEmail: email, type: 'EXPORT', status: 'COMPLETED', updatedAt: new Date(), notes: email });
+  const original = state.dataSubjectRequest.update;
+  vi.spyOn(state.dataSubjectRequest, 'update').mockImplementationOnce(async args => {
+    state.rows[0].status = 'PROCESSING';
+    return original(args);
+  });
+  await rewriteDiscoveredLedger(state.db, email, ['old']);
+  expect(state.rows[0]).toMatchObject({ subjectEmail: email, status: 'PROCESSING', notes: email });
+});
