@@ -263,13 +263,20 @@ describe('DELETE /api/push/subscribe ownership (#472)', () => {
     });
     mocks.executeRawPushSubscriptions.mockImplementation(async (query) => {
       const values = query.values as unknown[];
+      const text = (query.strings as string[]).join(' ');
       const endpoint = String(values[0]);
       const row = deleteRows.get(endpoint);
-      const clerkUserId = values.length === 4 ? String(values[1]) : null;
-      const email = String(values.at(-1));
-      const owns = row && (
-        (clerkUserId !== null && row.clerkUserId === clerkUserId) ||
-        row.email?.trim().toLowerCase() === email.trim().toLowerCase()
+      const clerkCompared = text.includes('"clerkUserId" =');
+      const emailCompared = text.includes('lower(btrim');
+      const clerkUserId = clerkCompared ? String(values[1]) : null;
+      const email = emailCompared ? String(values.at(-1)) : null;
+      const owns = Boolean(row) && (
+        (clerkUserId !== null && clerkUserId !== '' && row.clerkUserId === clerkUserId) ||
+        (
+          email !== null &&
+          email.trim() !== '' &&
+          row.email?.trim().toLowerCase() === email.trim().toLowerCase()
+        )
       );
       if (!row || !owns) return 0;
       deleteRows.delete(endpoint);
@@ -422,5 +429,87 @@ describe('DELETE /api/push/subscribe ownership (#472)', () => {
     expect(response.status).toBe(200);
     expect(await response.json()).toEqual({ ok: true, removed: 1 });
     expect(deleteRows.has('https://push.example/legacy-email')).toBe(false);
+  });
+
+  it('lets a Clerk-only owner delete and refresh their own subscription', async () => {
+    deleteRows.set('https://push.example/clerk-only', {
+      endpoint: 'https://push.example/clerk-only',
+      email: 'stored@example.com',
+      clerkUserId: 'user_clerk_only',
+    });
+    mocks.getCurrentUser.mockResolvedValue({
+      id: 'user_clerk_only',
+      email: undefined,
+    });
+    mocks.verifyPreferenceToken.mockReturnValue(null);
+
+    const refresh = await POST(
+      makeRequest({
+        endpoint: 'https://push.example/clerk-only',
+        keys: { p256dh: 'fresh-p256dh', auth: 'fresh-auth' },
+      })
+    );
+    expect(refresh.status).toBe(200);
+    expect(mocks.upsertPushSubscription).toHaveBeenCalledWith(
+      expect.objectContaining({
+        email: undefined,
+        clerkUserId: 'user_clerk_only',
+        claimUnlinkedClerkId: false,
+      }),
+      expect.anything()
+    );
+
+    const response = await DELETE(
+      makeDeleteRequest({ endpoint: 'https://push.example/clerk-only' })
+    );
+
+    expect(response.status).toBe(200);
+    expect(await response.json()).toEqual({ ok: true, removed: 1 });
+    expect(deleteRows.has('https://push.example/clerk-only')).toBe(false);
+    const query = mocks.executeRawPushSubscriptions.mock.calls[0][0] as {
+      strings: string[];
+    };
+    expect(query.strings.join(' ')).not.toContain('lower(btrim');
+    expect(query.strings.join(' ')).toContain('"clerkUserId" =');
+  });
+
+  it('does not let a Clerk-only caller delete another id or an email-only row', async () => {
+    deleteRows.set('https://push.example/other-clerk', {
+      endpoint: 'https://push.example/other-clerk',
+      email: null,
+      clerkUserId: 'user_other',
+    });
+    deleteRows.set('https://push.example/email-only', {
+      endpoint: 'https://push.example/email-only',
+      email: 'owner@example.com',
+      clerkUserId: null,
+    });
+    deleteRows.set('https://push.example/empty-email', {
+      endpoint: 'https://push.example/empty-email',
+      email: '',
+      clerkUserId: null,
+    });
+    deleteRows.set('https://push.example/null-email', {
+      endpoint: 'https://push.example/null-email',
+      email: null,
+      clerkUserId: null,
+    });
+    mocks.getCurrentUser.mockResolvedValue({
+      id: 'user_clerk_only',
+      email: undefined,
+    });
+    mocks.verifyPreferenceToken.mockReturnValue(null);
+
+    for (const endpoint of [
+      'https://push.example/other-clerk',
+      'https://push.example/email-only',
+      'https://push.example/empty-email',
+      'https://push.example/null-email',
+    ]) {
+      const response = await DELETE(makeDeleteRequest({ endpoint }));
+      expect(response.status).toBe(200);
+      expect(await response.json()).toEqual({ ok: true, removed: 0 });
+      expect(deleteRows.has(endpoint)).toBe(true);
+    }
   });
 });

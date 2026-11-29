@@ -384,6 +384,78 @@ describe('push-subscriptions (#74)', () => {
     });
   });
 
+  it('keeps a Clerk id on a row created by a caller with no email', async () => {
+    const { db, rows } = makeDb();
+
+    const result = await upsertPushSubscription(
+      {
+        endpoint: 'https://push.example/clerk-only-create',
+        keys: { p256dh: 'fresh-p256dh', auth: 'fresh-auth' },
+        clerkUserId: 'user_clerk_only',
+        claimUnlinkedClerkId: false,
+      },
+      db
+    );
+
+    expect(result).toEqual({ ok: true });
+    expect(rows.get('https://push.example/clerk-only-create')).toMatchObject({
+      email: null,
+      clerkUserId: 'user_clerk_only',
+    });
+  });
+
+  it('refreshes a Clerk-owned row without an email and does not clear or match an empty email', async () => {
+    const { db, rows } = makeDb();
+    rows.set('https://push.example/clerk-only-refresh', {
+      id: 'ps_clerk_only_refresh',
+      endpoint: 'https://push.example/clerk-only-refresh',
+      p256dh: 'stale-p256dh',
+      auth: 'stale-auth',
+      email: 'stored@example.com',
+      clerkUserId: 'user_clerk_only',
+    });
+    rows.set('https://push.example/empty-email-row', {
+      id: 'ps_empty_email_row',
+      endpoint: 'https://push.example/empty-email-row',
+      p256dh: 'owner-p256dh',
+      auth: 'owner-auth',
+      email: '',
+      clerkUserId: null,
+    });
+
+    const refreshed = await upsertPushSubscription(
+      {
+        endpoint: 'https://push.example/clerk-only-refresh',
+        keys: { p256dh: 'fresh-p256dh', auth: 'fresh-auth' },
+        clerkUserId: 'user_clerk_only',
+      },
+      db
+    );
+    const empty = await upsertPushSubscription(
+      {
+        endpoint: 'https://push.example/empty-email-row',
+        keys: { p256dh: 'fresh-p256dh', auth: 'fresh-auth' },
+        clerkUserId: 'user_clerk_only',
+      },
+      db
+    );
+
+    expect(refreshed).toEqual({ ok: true });
+    expect(rows.get('https://push.example/clerk-only-refresh')).toMatchObject({
+      p256dh: 'fresh-p256dh',
+      auth: 'fresh-auth',
+      email: 'stored@example.com',
+      clerkUserId: 'user_clerk_only',
+    });
+    expect(empty).toEqual({ ok: false, reason: 'not_owner' });
+    expect(rows.get('https://push.example/empty-email-row')).toMatchObject({
+      p256dh: 'owner-p256dh',
+      auth: 'owner-auth',
+      email: '',
+      clerkUserId: null,
+    });
+  });
+
   it('does not store a forwarded-token Clerk id on a newly created row', async () => {
     const { db, rows } = makeDb();
 
@@ -595,6 +667,115 @@ describe('push-subscriptions (#74)', () => {
       email: 'victim@example.com',
       clerkUserId: 'user_victim',
     });
+  });
+
+  it('refreshes keys when a same-owner row appears between create and the second lookup', async () => {
+    const { db, rows } = makeDb();
+    const endpoint = 'https://push.example/same-owner-after-create';
+    let createAttempted = false;
+
+    vi.mocked(db.pushSubscription.findUnique).mockImplementation(async ({ where }) => {
+      if (!createAttempted) return null;
+      if (!rows.has(where.endpoint)) {
+        rows.set(where.endpoint, {
+          id: 'ps_same_owner_late',
+          endpoint: where.endpoint,
+          p256dh: 'stale-p256dh',
+          auth: 'stale-auth',
+          email: 'attendee@example.com',
+          clerkUserId: 'user_attendee',
+        });
+      }
+      return rows.get(where.endpoint) ?? null;
+    });
+    vi.mocked(db.pushSubscription.create).mockImplementation(async () => {
+      createAttempted = true;
+      throw { code: 'P2002' };
+    });
+
+    const result = await upsertPushSubscription(
+      {
+        endpoint,
+        keys: { p256dh: 'fresh-p256dh', auth: 'fresh-auth' },
+        email: 'attendee@example.com',
+        clerkUserId: 'user_attendee',
+      },
+      db
+    );
+
+    expect(result).toEqual({ ok: true });
+    expect(rows.get(endpoint)).toMatchObject({
+      p256dh: 'fresh-p256dh',
+      auth: 'fresh-auth',
+      email: 'attendee@example.com',
+      clerkUserId: 'user_attendee',
+    });
+  });
+
+  it('retries create when the P2002 conflict row has vanished', async () => {
+    const { db, rows } = makeDb();
+    const endpoint = 'https://push.example/p2002-vanished';
+    let creates = 0;
+    vi.mocked(db.pushSubscription.create).mockImplementation(async ({ data }) => {
+      creates += 1;
+      if (creates === 1) throw { code: 'P2002' };
+      const row = {
+        id: 'ps_retried',
+        endpoint: data.endpoint,
+        p256dh: data.p256dh,
+        auth: data.auth,
+        email: data.email ?? null,
+        clerkUserId: data.clerkUserId ?? null,
+      };
+      rows.set(data.endpoint, row);
+      return { id: row.id, endpoint: data.endpoint };
+    });
+
+    const result = await upsertPushSubscription(
+      {
+        endpoint,
+        keys: { p256dh: 'fresh-p256dh', auth: 'fresh-auth' },
+        email: 'attendee@example.com',
+        clerkUserId: 'user_attendee',
+      },
+      db
+    );
+
+    expect(result).toEqual({ ok: true });
+    expect(creates).toBe(2);
+    expect(rows.get(endpoint)).toMatchObject({
+      p256dh: 'fresh-p256dh',
+      auth: 'fresh-auth',
+      email: 'attendee@example.com',
+      clerkUserId: 'user_attendee',
+    });
+  });
+
+  it('returns a real failure when a create conflict stays unresolved', async () => {
+    const { db, rows } = makeDb();
+    const endpoint = 'https://push.example/unresolved-create';
+    vi.mocked(db.pushSubscription.create).mockImplementation(async () => {
+      throw { code: 'P2002' };
+    });
+    vi.mocked(db.pushSubscription.findUnique).mockResolvedValue(null);
+
+    const result = await upsertPushSubscription(
+      {
+        endpoint,
+        keys: { p256dh: 'fresh-p256dh', auth: 'fresh-auth' },
+        email: 'attendee@example.com',
+        clerkUserId: 'user_attendee',
+      },
+      db
+    );
+
+    expect(result).toEqual({
+      ok: false,
+      error: 'Push subscription could not be saved',
+    });
+    expect(result).not.toHaveProperty('reason');
+    expect(db.pushSubscription.create).toHaveBeenCalledTimes(3);
+    expect(rows.has(endpoint)).toBe(false);
   });
 });
 
