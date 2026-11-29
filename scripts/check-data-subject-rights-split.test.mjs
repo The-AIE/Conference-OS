@@ -4,6 +4,7 @@
  */
 
 import assert from "node:assert/strict";
+import { execFileSync } from "node:child_process";
 import { mkdtempSync, mkdirSync, writeFileSync } from "node:fs";
 import { tmpdir } from "node:os";
 import path from "node:path";
@@ -234,6 +235,25 @@ test("no after files cannot match", () => {
 // merge-base. A missing blob still fails the test.
 const SPLIT_BASE_SHA = "9b00d21f8ccb1622334d1146b2f8059b45c7f120";
 
+// Freeze the actual split tree for historical equivalence. The live check
+// below independently protects existing declarations against working-tree drift.
+const SPLIT_AFTER_SHA = "18240aee1d1db5758ef173f10f8324e6ffbf4ce1";
+test("the historical split preserves every declaration from its base", () => {
+  const repo = path.resolve(path.dirname(fileURLToPath(import.meta.url)), "..");
+  const before = readBeforeFromGit(repo, undefined, SPLIT_BASE_SHA);
+  const directory = "src/lib/data-subject-rights";
+  const names = execFileSync("git", ["ls-tree", "--name-only", `${SPLIT_AFTER_SHA}:${directory}`], {
+    cwd: repo, encoding: "utf8",
+  }).trim().split("\n");
+  assert.deepEqual(names, ["erase.ts", "export.ts", "index.ts", "subject.ts", "volunteers.ts"]);
+  const after = names.map(name => ({ name, text: execFileSync("git", ["show", `${SPLIT_AFTER_SHA}:${directory}/${name}`], {
+    cwd: repo, encoding: "utf8", maxBuffer: 32 * 1024 * 1024,
+  }) }));
+  const result = compareDeclarations(before.text, after);
+  assert.equal(result.ok, true, formatReport(result, before.sha));
+  assert.equal(result.declarationCount > 0, true);
+});
+
 test("existing declarations match the base plus terminal claim releases and bounded DSAR email intake", () => {
   const repo = path.resolve(path.dirname(fileURLToPath(import.meta.url)), "..");
   const before = readBeforeFromGit(repo, undefined, SPLIT_BASE_SHA);
@@ -247,8 +267,12 @@ test("existing declarations match the base plus terminal claim releases and boun
   const emailReturn = String.raw`  return /^[^\s@]+@[^\s@]+\.[^\s@]+$/.test(normalized);`;
   assert.equal(before.text.split(emailReturn).length - 1, 1);
   const expected = before.text.replace(terminalWrite, '$1$2activeErasureKey: null,\n$2$3')
-    .replace(emailReturn, "  return Buffer.byteLength(normalized, 'utf8') <= 254 &&\n" + emailReturn.replace('  return ', '    '));
-  const existing = new Set(["erase.ts", "export.ts", "index.ts", "subject.ts", "volunteers.ts"]);
+    .replace(emailReturn, "  return Buffer.byteLength(normalized, 'utf8') <= 254 &&\n" + emailReturn.replace('  return ', '    '))
+    // The moved first declaration now owns the new file's required header.
+    .replace("export function normalizeSubjectEmail", "/**\n * Copyright (c) 2026 Mark R. Hinkle\n * SPDX-License-Identifier: AGPL-3.0-or-later\n */\n\nexport function normalizeSubjectEmail");
+  // #489 moves the two email helpers unchanged into email-identity.ts. Include
+  // that live file so their bodies remain subject to the same comparison.
+  const existing = new Set(["erase.ts", "export.ts", "index.ts", "subject.ts", "volunteers.ts", "email-identity.ts"]);
   const after = readAfterDirectory(path.join(repo, "src/lib/data-subject-rights"))
     .filter((file) => existing.has(file.name))
     .map((file) => {

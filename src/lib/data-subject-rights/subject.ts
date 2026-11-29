@@ -6,6 +6,8 @@
 import { createHash } from 'node:crypto';
 import { Prisma } from '@prisma/client';
 import type { PrismaClient } from '@prisma/client';
+import { normalizeSubjectEmail } from './email-identity';
+export { normalizeSubjectEmail, isValidSubjectEmail } from './email-identity';
 
 export const REDACTED_NAME = 'Redacted';
 
@@ -92,17 +94,6 @@ export type DataSubjectTransactionalDb = DataSubjectDb &
 export const ERASE_DATA_SUBJECT_TX_TIMEOUT_MS = 30_000;
 
 export const ERASE_DATA_SUBJECT_TX_MAX_WAIT_MS = 10_000;
-
-export function normalizeSubjectEmail(email: string): string {
-  return email.trim().toLowerCase();
-}
-
-export function isValidSubjectEmail(email: string): boolean {
-  const normalized = normalizeSubjectEmail(email);
-  // Practical DSAR gate — not a full RFC parser.
-  return Buffer.byteLength(normalized, 'utf8') <= 254 &&
-    /^[^\s@]+@[^\s@]+\.[^\s@]+$/.test(normalized);
-}
 
 /** Non-reversible anonymized mailbox for an erased subject. */
 export function anonymizeEmail(email: string): string {
