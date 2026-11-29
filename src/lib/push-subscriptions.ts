@@ -367,7 +367,7 @@ export function asPushSubscriptionDb(
             "userAgent" = ${data.userAgent},
             "expirationTime" = ${data.expirationTime}
             ${clerkAssignment},
-            "updatedAt" = CURRENT_TIMESTAMP
+            "updatedAt" = (now() AT TIME ZONE 'UTC')
         WHERE "endpoint" = ${endpoint}
           AND lower(btrim("email", ${EMAIL_TRIM_CHARACTERS}::text)) = ${email}
           ${unlinkedGuard}
