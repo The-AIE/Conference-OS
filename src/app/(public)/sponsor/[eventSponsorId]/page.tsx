@@ -72,6 +72,7 @@ export default async function SponsorshipDetailPage({
           id: true,
           name: true,
           slug: true,
+          timezone: true,
           sponsorAddOns: {
             where: { isActive: true },
             orderBy: { displayOrder: "asc" },
@@ -179,7 +180,6 @@ export default async function SponsorshipDetailPage({
       : {
           id: true,
           status: true,
-          claimedByEmail: true,
           claimedByRegistrationId: true,
           ticketTypeId: true,
         },
@@ -191,12 +191,6 @@ export default async function SponsorshipDetailPage({
   const passes = rawPasses.map((pass) => ({
     id: pass.id,
     status: pass.status,
-    claimedByEmail:
-      !demoPreview &&
-      "claimedByEmail" in pass &&
-      (typeof pass.claimedByEmail === "string" || pass.claimedByEmail === null)
-        ? pass.claimedByEmail
-        : null,
     claimedByRegistrationId:
       !demoPreview &&
       "claimedByRegistrationId" in pass &&
@@ -218,10 +212,24 @@ export default async function SponsorshipDetailPage({
   const [registrations, eventTicketTypes, compUsage] = await Promise.all([
     registrationIds.length > 0
       ? prisma.registration.findMany({
-          where: { id: { in: registrationIds } },
-          select: { id: true, firstName: true, lastName: true },
+          where: { id: { in: registrationIds }, eventId: es.eventId },
+          select: {
+            id: true,
+            firstName: true,
+            lastName: true,
+            status: true,
+            checkInAt: true,
+          },
         })
-      : Promise.resolve([] as Array<{ id: string; firstName: string; lastName: string }>),
+      : Promise.resolve(
+          [] as Array<{
+            id: string;
+            firstName: string;
+            lastName: string;
+            status: string;
+            checkInAt: Date | null;
+          }>
+        ),
     prisma.ticketType.findMany({
       where: { eventId: es.eventId },
       orderBy: [{ price: "asc" }, { name: "asc" }],
@@ -230,24 +238,37 @@ export default async function SponsorshipDetailPage({
     getCompTicketUsage(es.id),
   ]);
 
-  const registrationNames = new Map(
-    registrations.map((r) => [r.id, `${r.firstName} ${r.lastName}`.trim()])
+  const registrationFacts = new Map(
+    registrations.map((registration) => [
+      registration.id,
+      {
+        name: `${registration.firstName} ${registration.lastName}`.trim(),
+        status: registration.status,
+        checkInAt: registration.checkInAt,
+      },
+    ])
   );
   const ticketTypeNames = new Map(eventTicketTypes.map((t) => [t.id, t.name]));
-  const passesPanel = shapeCompPasses(passes, registrationNames, ticketTypeNames);
+  const passesPanel = shapeCompPasses(passes, registrationFacts, ticketTypeNames, {
+    timeZone: es.event.timezone,
+  });
   const dashboardPassesPanel = {
-    total: passesPanel.total,
+    issued: passesPanel.issued,
     claimed: passesPanel.claimed,
-    allocated: passesPanel.allocated,
+    checkedIn: passesPanel.checkedIn,
+    cancelled: passesPanel.cancelled,
+    unclaimed: passesPanel.unclaimed,
     revoked: passesPanel.revoked,
+    unknown: passesPanel.unknown,
     summaryLabel: passesPanel.summaryLabel,
     rows: passesPanel.rows.map((pass) => ({
       id: pass.id,
-      status: pass.status,
-      claimedByEmail: pass.claimedByEmail,
-      claimedAttendeeName: pass.claimedAttendeeName,
       ticketTypeName: pass.ticketTypeName,
-      isClaimed: pass.isClaimed,
+      partnerStatus: pass.partnerStatus,
+      attendeeName: pass.attendeeName,
+      checkInAt: pass.checkInAt,
+      checkInLabel: pass.checkInLabel,
+      canRevoke: pass.canRevoke,
     })),
   };
 
