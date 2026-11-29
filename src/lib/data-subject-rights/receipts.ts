@@ -6,7 +6,7 @@ import { isDeepStrictEqual } from 'node:util';
 import { rewriteReceiptEmails } from './redact';
 import { subjectEmailLookupValues } from './alias';
 import { z } from 'zod';
-import { subjectLedgerKey } from './alias';
+import { subjectLedgerKey, processActor } from './alias';
 import { DATA_SUBJECT_PROCESS_ACTIONS } from './email-lookup';
 
 export const [ERASURE_PROCESS_ACTION, EXPORT_PROCESS_ACTION, WATCHDOG_PROCESS_ACTION, VERIFIED_PROCESS_ACTION] = DATA_SUBJECT_PROCESS_ACTIONS;
@@ -36,11 +36,7 @@ export function processReceipt(input: ReceiptInput) {
   return receiptSchema.parse({ ...evidence, subjectKey: subjectLedgerKey(subjectEmail) });
 }
 
-/** Provider IDs are operator evidence; mailboxes and free-form display names are not. */
-export function processActor(value: string | null): string {
-  if (value === null) return 'unknown';
-  return z.string().max(128).regex(/^(?:user_[A-Za-z0-9_-]+|admin(?:_[A-Za-z0-9_-]+)?|unknown)$/).parse(value);
-}
+export { processActor } from './alias';
 
 type ReceiptRow = Record<string, unknown>;
 type ReceiptContext = { subjectEmail: string; requestIds: readonly string[] };

@@ -183,6 +183,15 @@ export function accountErasureKey(clerkId: string): string {
   return `dsa1.${keyedHex('active-account', clerkId)}`;
 }
 
+/** Provider IDs and fixed operator sentinels are evidence; display names are not. */
+export function processActor(value: string | null): string {
+  if (value === null) return 'unknown';
+  if (typeof value !== 'string' || value.length > 128 || !/^(?:user_[A-Za-z0-9_-]+|admin(?:_[A-Za-z0-9_-]+)?|unknown)$/.test(value)) {
+    throw new Error('Invalid process operator identifier');
+  }
+  return value;
+}
+
 type LedgerRow = {
   id: string;
   subjectEmail: string;
@@ -191,6 +200,7 @@ type LedgerRow = {
   updatedAt?: Date;
   notes?: string | null;
   resultUrl?: string | null;
+  requestedByClerkId?: string | null;
 };
 
 type LedgerEmailMatch =
@@ -233,6 +243,7 @@ function assertLedgerRow(row: LedgerRow): void {
       'DataSubjectRequest row has no id or subjectEmail; refusing to continue',
     );
   }
+  if (row.requestedByClerkId !== undefined) processActor(row.requestedByClerkId);
 }
 
 /**
