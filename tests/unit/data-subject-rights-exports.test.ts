@@ -213,7 +213,7 @@ describe('data-subject-rights public exports', () => {
 
 const SPLIT_DIR = path.resolve('src/lib/data-subject-rights');
 const SPLIT_MODULES = [
-  'alias.ts', 'coverage-models.ts', 'coverage.ts', 'email-identity.ts', 'email-lookup.ts', 'erase.ts', 'erasure-adapters.ts', 'erasure-discovery.ts', 'erasure-orchestration.ts', 'erasure-pass.ts', 'erasure-plan.ts', 'erasure-verification.ts', 'export-fields.ts', 'export-projection.ts', 'export.ts', 'index.ts', 'inventory.ts',
+  'alias.ts', 'coverage-models.ts', 'coverage.ts', 'email-identity.ts', 'email-lookup.ts', 'erase.ts', 'erasure-adapters.ts', 'erasure-discovery.ts', 'erasure-orchestration.ts', 'erasure-pass.ts', 'erasure-plan.ts', 'erasure-verification.ts', 'export-fields.ts', 'export-projection.ts', 'export-read.ts', 'export.ts', 'index.ts', 'inventory.ts',
   'phone-lookup.ts', 'primary-models.ts', 'receipts.ts', 'redact.ts', 'requests.ts', 'subject.ts', 'volunteers.ts',
 ] as const;
 const MODULE_LINE_CAP = 500;
@@ -243,6 +243,7 @@ const ALLOWED_SIBLINGS: Record<(typeof SPLIT_MODULES)[number], ReadonlySet<strin
   'erasure-orchestration.ts': new Set(['subject.ts', 'alias.ts', 'receipts.ts', 'requests.ts', 'coverage.ts', 'phone-lookup.ts', 'erasure-discovery.ts', 'erasure-pass.ts', 'erasure-verification.ts']),
   'erasure-verification.ts': new Set(['alias.ts', 'requests.ts', 'erasure-discovery.ts', 'erasure-adapters.ts', 'subject.ts']),
   'export-fields.ts': new Set(['coverage-models.ts']),
+  'export-read.ts': new Set(['alias.ts', 'coverage.ts', 'erasure-discovery.ts', 'email-lookup.ts', 'export-fields.ts', 'export-projection.ts', 'subject.ts', 'primary-models.ts', 'erasure-adapters.ts']),
   'export-projection.ts': new Set(['alias.ts', 'redact.ts', 'phone-lookup.ts', 'export-fields.ts']),
   'index.ts': new Set(['subject.ts', 'volunteers.ts', 'export.ts', 'erase.ts']),
 };
@@ -388,7 +389,7 @@ function assertAllowedSiblingEdges(fileName: keyof typeof ALLOWED_SIBLINGS, text
 }
 
 describe('data-subject-rights split layout', () => {
-  it.each((['coverage.ts', 'erasure-adapters.ts', 'erasure-discovery.ts', 'erasure-pass.ts'] as const).flatMap(file =>
+  it.each((['coverage.ts', 'erasure-adapters.ts', 'erasure-discovery.ts', 'erasure-pass.ts', 'export-read.ts'] as const).flatMap(file =>
     [...ALLOWED_SIBLINGS[file]].map(permitted => ({ file, permitted }))))('$file permits $permitted but never the public eraser', ({ file, permitted }) => {
     const source = `import { allowed } from './${permitted}';`;
     expect(() => assertAllowedSiblingEdges(file, source)).not.toThrow();

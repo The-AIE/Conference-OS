@@ -38,7 +38,7 @@ function guard(files: Record<string, string>) {
     const parent = node.parent;
     if (ts.isParameter(parent) && parent.name === node) return;
     if (ts.isCallExpression(parent) && parent.arguments[0] === node && ts.isIdentifier(parent.expression)) {
-     const helpers = name === "erasure-discovery" ? ["harvestSubjectCoverage", "discoverLedgerIds", "findReceiptIds", "readErasureRows"] : ["runErasureTransaction", "assertErasureClaim", "progressErasureRequest", "inspectErasureObservation", "applyErasureDelta", "rewriteDiscoveredLedger"];
+     const helpers = name === "erasure-discovery" ? ["harvestSubjectCoverage", "discoverLedgerIds", "findReceiptIds", "readErasureRows", "discoverSubjectRows", "readSubjectRows"] : ["runErasureTransaction", "assertErasureClaim", "progressErasureRequest", "inspectErasureObservation", "applyErasureDelta", "rewriteDiscoveredLedger"];
      if (helpers.includes(parent.expression.text) && !parent.arguments.some(ts.isSpreadElement)) return;
     }
     if (!ts.isPropertyAccessExpression(parent) || parent.expression !== node || !ts.isPropertyAccessExpression(parent.parent) || parent.parent.expression !== parent || !ts.isCallExpression(parent.parent.parent) || parent.parent.parent.expression !== parent.parent) throw new Error("Unapproved client reference");

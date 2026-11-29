@@ -15,12 +15,12 @@ export type ExportIdentity = {
   readonly phones: readonly string[];
   readonly clerkUserIds: readonly string[];
 };
-/** Caller-verified ownership; parent ownership must trace to email or Clerk id. */
+/** Caller-verified ownership; actor, receipt and unverified-parent proofs cannot grant authored text. */
 export type ExportProvenance = {
   readonly rowCreatedAt?: Date | null;
 } & (
   | { readonly by: "parent"; readonly parentTransferredAt: Date | null }
-  | { readonly by: "email" | "clerk" | "phone-only"; readonly parentTransferredAt?: Date | null }
+  | { readonly by: "email" | "clerk" | "phone-only" | "actor" | "receipt" | "unverified-parent"; readonly parentTransferredAt?: Date | null }
 );
 export const EXPORT_PROJECTION_LIMITS = Object.freeze({ depth: 32, nodes: 10_000, text: 16_384, totalText: 262_144 });
 export const EXPORT_PROJECTION_KNOWN_LIMITS = Object.freeze([
@@ -93,7 +93,7 @@ function restrictOwnership(provenance: ExportProvenance): boolean {
   if (!provenance || typeof provenance !== "object") invalid();
   const props = descriptors(provenance);
   const by = props.by?.value;
-  if (!["email", "clerk", "parent", "phone-only"].includes(by) ||
+  if (!["email", "clerk", "parent", "phone-only", "actor", "receipt", "unverified-parent"].includes(by) ||
       Object.keys(props).some(key => !["by", "parentTransferredAt", "rowCreatedAt"].includes(key))) invalid();
   const transferred = props.parentTransferredAt?.value;
   const created = props.rowCreatedAt?.value;
@@ -102,7 +102,8 @@ function restrictOwnership(provenance: ExportProvenance): boolean {
     if (date != null && (!(date instanceof Date) || Object.getPrototypeOf(date) !== Date.prototype ||
         Reflect.ownKeys(date).length || !Number.isFinite(date.getTime()))) invalid();
   }
-  return by === "phone-only" || (transferred != null && (created == null || created <= transferred));
+  return ["phone-only", "actor", "receipt", "unverified-parent"].includes(by) ||
+    (transferred != null && (created == null || created <= transferred));
 }
 function contextValue(key: string | undefined, value: string): string | undefined {
   // No arbitrary string is accepted as an enum solely because of its key. The
@@ -227,6 +228,8 @@ export function projectExportRow(model: string, row: Record<string, unknown>, id
   const fixed = identitySnapshot(identity);
   const props = descriptors(row);
   if (policy.exportFields.some(field => !Object.hasOwn(props, field))) invalid();
+  if (provenance.rowCreatedAt != null && Object.hasOwn(props, "createdAt") &&
+      (!(props.createdAt.value instanceof Date) || props.createdAt.value.getTime() !== provenance.rowCreatedAt.getTime())) invalid();
   const partyMatches = (field: string) => typeof props[field]?.value === "string" &&
     emailValueMatches(normalizeSubjectEmail(props[field]!.value), fixed.emails);
   if (model === "TicketOrder" && !partyMatches("purchaserEmail") && !partyMatches("billingEmail")) invalid();

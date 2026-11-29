@@ -383,8 +383,8 @@ describe("round-four ownership provenance", () => {
   });
   it.each([undefined, null, new Date("2026-01-01T00:00:00.000Z"), date])("masks pre-transfer children with createdAt %s", rowCreatedAt => {
     const provenance: ExportProvenance = { by: "parent", parentTransferredAt: date, rowCreatedAt };
-    expect(project("RegistrationAnswer", { value: "Bob's private answer" }, 1, provenance).value).toBe("[redacted]");
-    expect(project("DirectoryProfile", { fieldVisibility: { bio: true }, bio: "Bob Brown", interests: ["Bob's interests"],
+    expect(project("RegistrationAnswer", { value: "Bob's private answer", ...(rowCreatedAt ? { createdAt: rowCreatedAt } : {}) }, 1, provenance).value).toBe("[redacted]");
+    expect(project("DirectoryProfile", { ...(rowCreatedAt ? { createdAt: rowCreatedAt } : {}), fieldVisibility: { bio: true }, bio: "Bob Brown", interests: ["Bob's interests"],
       photoUrl: "Bob's photo", xHandle: "Bob", linkedinUrl: "Bob's LinkedIn", websiteUrl: "Bob's site", githubUrl: "Bob's GitHub" }, 1, provenance))
       .toMatchObject({ fieldVisibility: { entries: [{ key: "_redacted_1", value: "[redacted]" }] }, bio: "[redacted]",
         interests: ["[redacted]"], photoUrl: "[redacted]", xHandle: "[redacted]", linkedinUrl: "[redacted]", websiteUrl: "[redacted]", githubUrl: "[redacted]" });
@@ -393,7 +393,7 @@ describe("round-four ownership provenance", () => {
     { by: "clerk" }, { by: "parent", parentTransferredAt: null },
     { by: "parent", parentTransferredAt: date, rowCreatedAt: new Date("2026-01-03T00:00:00.000Z") },
   ] satisfies ExportProvenance[])("preserves answers for proven current ownership: %j", provenance => {
-    expect(project("RegistrationAnswer", { value: "Ada's answer mentions Bob" }, 1, provenance).value).toBe("Ada's answer mentions Bob");
+    expect(project("RegistrationAnswer", { value: "Ada's answer mentions Bob", ...("rowCreatedAt" in provenance ? { createdAt: provenance.rowCreatedAt } : {}) }, 1, provenance).value).toBe("Ada's answer mentions Bob");
   });
   it.each([undefined, null, {}, { by: "unknown" }, { by: "parent" },
     { by: "parent", parentTransferredAt: undefined }, { by: "email", unexpected: true }, { by: "parent", parentTransferredAt: "2026-01-01" },
@@ -409,7 +409,7 @@ describe("round-four ownership provenance", () => {
       .toEqual(["[redacted]", "ada@example.com"]);
     expect(project("RegistrationAnswer", { value }, 1, { by: "parent", parentTransferredAt: date, rowCreatedAt: date }).value)
       .toEqual(["[redacted]", "ada@example.com"]);
-    expect(project("RegistrationAnswer", { value }, 1, { by: "parent", parentTransferredAt: date, rowCreatedAt: new Date(date.getTime() + 1) }).value)
+    expect(project("RegistrationAnswer", { value, createdAt: new Date(date.getTime() + 1) }, 1, { by: "parent", parentTransferredAt: date, rowCreatedAt: new Date(date.getTime() + 1) }).value)
       .toEqual(["Bob Brown", "ada@example.com"]);
   });
   it("rejects provenance accessors without executing them", () => {
@@ -470,10 +470,10 @@ describe("round-four fixed phone identity", () => {
 describe("thread-round provenance and answer regressions", () => {
   it.each(["email", "clerk", "parent", "phone-only"] as const)("restricts transferred rows for %s provenance", by => {
     for (const rowCreatedAt of [undefined, null, new Date(date.getTime() - 1), date]) {
-      expect(project("Registration", { firstName: "Bob", organization: "Bob Inc" }, 1,
+      expect(project("Registration", { firstName: "Bob", organization: "Bob Inc", ...(rowCreatedAt ? { createdAt: rowCreatedAt } : {}) }, 1,
         { by, parentTransferredAt: date, rowCreatedAt })).toMatchObject({ firstName: "[redacted]", organization: "[redacted]" });
     }
-    expect(project("Registration", { firstName: "Ada" }, 1,
+    expect(project("Registration", { firstName: "Ada", createdAt: new Date(date.getTime() + 1) }, 1,
       { by, parentTransferredAt: date, rowCreatedAt: new Date(date.getTime() + 1) }).firstName)
       .toBe(by === "phone-only" ? "[redacted]" : "Ada");
   });
@@ -571,4 +571,12 @@ it("enforces the per-string limit on canonical phone identifiers", () => {
   expect(() => projectExportRow("CrmContact", { ...fixture(policy), phone: value }, identity, 1, { by: "phone-only" }))
     .toThrow("EXPORT_PROJECTION_INVALID");
   expect(() => maskExportJson(value, identity)).toThrow("EXPORT_PROJECTION_INVALID");
+});
+
+it("rejects creation timestamps forged independently of the source row", () => {
+  expect(() => project("RegistrationAnswer", { value: "old owner" }, 1,
+    { by: "parent", parentTransferredAt: date, rowCreatedAt: new Date(date.getTime() + 1) })).toThrow("EXPORT_PROJECTION_INVALID");
+});
+it.each(["actor", "receipt", "unverified-parent"])("never grants authored prose to %s provenance", by => {
+  expect(project("Registration", { firstName: "foreign name" }, 1, { by } as ExportProvenance).firstName).toBe("[redacted]");
 });

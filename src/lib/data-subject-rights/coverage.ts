@@ -241,6 +241,7 @@ async function readAll(
   retain: (row: Row) => boolean = () => true,
 ): Promise<Row[]> {
   const rows: Row[] = [];
+  const seen = new Set<string>();
   let cursor: string | undefined;
   for (;;) {
     const args: Record<string, unknown> = { orderBy: { id: 'asc' }, take: PAGE };
@@ -253,7 +254,6 @@ async function readAll(
     if (!Array.isArray(page)) {
       throw new Error(`${spec.model} findMany did not return a list; refusing to continue`);
     }
-    const seen = new Set<string>();
     for (const row of page) {
       if (!row || typeof row.id !== 'string' || row.id.length === 0) {
         throw new Error(`${spec.model} row has no id; refusing to continue`);

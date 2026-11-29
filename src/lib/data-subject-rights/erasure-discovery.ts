@@ -27,8 +27,8 @@ function freeze<T>(value: T): T {
   if (value && typeof value === "object") { Object.values(value).forEach(freeze); Object.freeze(value); }
   return value;
 }
-/** Indexed candidate discovery is read-only. The write pass never trusts its payloads. */
-export async function discoverErasure(db: DataSubjectDb, input: CoverageContext, retained: readonly RetainedErasureRow[] = []): Promise<ErasureObservation> {
+/** Shared indexed discovery for fixed-identity erasure and export. */
+export async function discoverSubjectRows(db: DataSubjectDb, input: CoverageContext) {
   const subject = subjectCoverageContext({ subjectEmail: input.subjectEmail, phones: input.phones, clerkIds: input.clerkIds });
   const primary = await harvestSubjectCoverage(db, subject, { models: PRIMARY_MODELS.filter(s => !s.ownedVia) });
   subject.registrationIds = primary.idsByDelegate.registration ?? [];
@@ -36,6 +36,11 @@ export async function discoverErasure(db: DataSubjectDb, input: CoverageContext,
   subject.volunteerIds = primary.idsByDelegate.volunteerProfile ?? [];
   const rest = await harvestSubjectCoverage(db, subject, { models: [...PRIMARY_MODELS.filter(s => s.ownedVia), ...COVERAGE_MODELS] });
   const ids = Object.fromEntries(ERASURE_POLICIES.map(s => [s.model, [...primary.idsByDelegate[s.delegate] ?? [], ...rest.idsByDelegate[s.delegate] ?? []]]));
+  return { subject, ids };
+}
+/** Indexed candidate discovery is read-only. The write pass never trusts its payloads. */
+export async function discoverErasure(db: DataSubjectDb, input: CoverageContext, retained: readonly RetainedErasureRow[] = []): Promise<ErasureObservation> {
+  const { subject, ids } = await discoverSubjectRows(db, input);
   for (const row of retained) {
     if (!ERASURE_POLICIES.some(s => s.model === row.model)) throw new Error("Unknown retained erasure model");
     ids[row.model].push(row.id);
@@ -70,7 +75,7 @@ export function erasureRowCount(observation: ErasureObservation): number {
   return observation.ledgerIds.length + Object.values(observation.ids).reduce((sum, ids) => sum + ids.length, 0);
 }
 /** ID-only reads with the same exact ownership predicate used by discovery. */
-export async function inspectErasureObservation(db: DataSubjectDb, observation: ErasureObservation): Promise<ErasureTarget[]> {
+export async function readSubjectRows(db: DataSubjectDb, observation: Pick<ErasureObservation, "subject" | "ids">) {
   const current = new Map<string, ErasureRow[]>();
   for (const model of Object.keys(observation.ids).sort()) {
     if (!ERASURE_POLICIES.some(s => s.model === model)) throw new Error("Unknown erasure model");
@@ -84,13 +89,17 @@ export async function inspectErasureObservation(db: DataSubjectDb, observation: 
     if (model === "Registration") context.registrationIds.push(row.id);
     if (model === "CfpSubmission") context.cfpIds.push(row.id);
     if (model === "CrmContact" && contactOwnsDependents(row, context)) contacts.push(row.id);
-    if (model === "VolunteerProfile") {
-      context.volunteerIds.push(row.id);
-      if (!Array.isArray(row.waiverAcceptances) || row.waiverAcceptances.some(r => !r || typeof r.id !== "string")) throw new Error("Unverifiable waiver evidence");
-      const evidence = await readErasureRows(db, "VolunteerWaiverAcceptance", row.waiverAcceptances.map(r => r.id));
-      if (evidence.length !== row.waiverAcceptances.length || evidence.some(r => r.profileId !== row.id || r.eventId !== row.eventId)) throw new Error("Unverifiable waiver evidence");
-      if (evidence.length) throw new VolunteerWaiverErasureManualReviewError();
-    }
+    if (model === "VolunteerProfile") context.volunteerIds.push(row.id);
+  }
+  return { current, context, contacts };
+}
+export async function inspectErasureObservation(db: DataSubjectDb, observation: ErasureObservation): Promise<ErasureTarget[]> {
+  const { current, context, contacts } = await readSubjectRows(db, observation);
+  for (const row of current.get("VolunteerProfile") ?? []) {
+    if (!Array.isArray(row.waiverAcceptances) || row.waiverAcceptances.some(r => !r || typeof r.id !== "string")) throw new Error("Unverifiable waiver evidence");
+    const evidence = await readErasureRows(db, "VolunteerWaiverAcceptance", row.waiverAcceptances.map(r => r.id));
+    if (evidence.length !== row.waiverAcceptances.length || evidence.some(r => r.profileId !== row.id || r.eventId !== row.eventId)) throw new Error("Unverifiable waiver evidence");
+    if (evidence.length) throw new VolunteerWaiverErasureManualReviewError();
   }
   const targets: ErasureTarget[] = [];
   for (const spec of ERASURE_POLICIES) for (const row of current.get(spec.model) ?? []) {
