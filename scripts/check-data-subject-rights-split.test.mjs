@@ -236,7 +236,7 @@ test("no after files cannot match", () => {
 // merge-base. A missing blob still fails the test.
 const SPLIT_BASE_SHA = "9b00d21f8ccb1622334d1146b2f8059b45c7f120";
 
-// Both historical pins are ancestors of main; live declarations use the
+// All historical pins are ancestors of main; live declarations use the
 // checked-in pre-keyed snapshot so deleted PR branches are never required.
 const SPLIT_AFTER_SHA = "18240aee1d1db5758ef173f10f8324e6ffbf4ce1";
 test("the historical split preserves every declaration from its base", (t) => {
@@ -290,6 +290,7 @@ test("the pre-keyed writer snapshot preserves the documented split deltas", (t) 
 });
 
 const REPO = path.resolve(path.dirname(fileURLToPath(import.meta.url)), "..");
+const SNAPSHOT_SOURCE_SHA = "315e20aea01399fdbb86d102e7cc82a0f2dc362a";
 const PRE_KEYED = JSON.parse(readFileSync(path.join(REPO, "scripts/fixtures/data-subject-pre-keyed.json"), "utf8"));
 
 function isShallow() {
@@ -301,8 +302,18 @@ test("every historical SHA pinned by this sensor is an ancestor of the merge tar
   // Discover pins from this source so adding another literal cannot evade the check.
   const source = readFileSync(fileURLToPath(import.meta.url), "utf8");
   const pins = [...source.matchAll(/"([0-9a-f]{40})"/g)].map(match => match[1]);
-  assert.deepEqual(pins, [SPLIT_BASE_SHA, SPLIT_AFTER_SHA]);
+  assert.deepEqual(pins, [SPLIT_BASE_SHA, SPLIT_AFTER_SHA, SNAPSHOT_SOURCE_SHA]);
   for (const sha of pins) execFileSync("git", ["merge-base", "--is-ancestor", sha, "origin/main"], { cwd: REPO });
+});
+
+test("the pre-keyed fixture matches its main-ancestor source including the transaction helper", (t) => {
+  if (isShallow()) return t.skip("snapshot provenance proof needs full history");
+  for (const file of PRE_KEYED) {
+    const source = execFileSync("git", ["show", `${SNAPSHOT_SOURCE_SHA}:src/lib/data-subject-rights/${file.name}`], { cwd: REPO, encoding: "utf8" });
+    const parsed = parseTopLevel(source, file.name);
+    assert.deepEqual(parsed.bridges, file.bridges, file.name);
+    assert.deepEqual(parsed.declarations.map(({ name, kind, text, exported }) => ({ name, kind, text, exported })), file.declarations, file.name);
+  }
 });
 
 // Exact replacement digests constrain approved body changes; null means removal.
