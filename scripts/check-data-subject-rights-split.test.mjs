@@ -319,14 +319,16 @@ test("the pre-keyed fixture matches its main-ancestor source including the trans
 // Exact replacement digests constrain approved body changes; null means removal.
 // Every other declaration must still equal the pre-PR text, including comments.
 const INTENDED_DECLARATION_CHANGES = {
+  // P4 uses concrete Prisma delegates for every catalog adapter.
+  "subject.ts:DataSubjectDb": "5da2560d2f3a7d55b1585a9e561d75fca96d4b41a3308d4de659515d8ba84707",
   // P3b adds verified-account admission and claim checks to bounded keyed bookkeeping.
   "erase.ts:eraseDataSubject": "df35c851128c40450511e959c7c07b9348e5b86d4cba8a558fdd76235804bf3d",
   // P3b rewrites discovered ledger history and commits export receipts atomically.
   "export.ts:exportDataSubject": "2f4bb5e962bbbb6fd817a8a6ad4b499e0153119a4b88009e6f82f5f50fd58326",
   // Use the canonical alias module instead of the local unsalted implementation.
   "subject.ts:ERASED_EMAIL_DOMAIN": null,
-  // Describe the existing bounded writer without referring to superseded orchestration work.
-  "subject.ts:ERASE_DATA_SUBJECT_TX_TIMEOUT_MS": "1fa2c282f9e1a04a681e168f8c4b39e8951d36eea110d34d69261ce7cf416547",
+  // P4 gives each subject transaction a 60-second execution budget.
+  "subject.ts:ERASE_DATA_SUBJECT_TX_TIMEOUT_MS": "415a12f1413527b356a0e7959a85f543fb6b097721f8c28b94842850b6073c90",
   // Re-export the keyed alias implementation from alias.ts.
   "subject.ts:anonymizeEmail": null,
   // Re-export the canonical alias recognizer from alias.ts.
@@ -406,6 +408,8 @@ test("live split declarations preserve the pre-keyed baseline except explicit re
 test("the live guard rejects drift in unchanged and intentionally changed declarations", () => {
   for (const [fileName, oldText, newText] of [
     ["subject.ts", "const ERASE_SERIALIZABLE_ATTEMPTS = 3", "const ERASE_SERIALIZABLE_ATTEMPTS = 4"],
+    ["subject.ts", "  | 'newsletterSubscriber'", "  | 'sponsor'"],
+    ["subject.ts", "const ERASE_DATA_SUBJECT_TX_TIMEOUT_MS = 60_000", "const ERASE_DATA_SUBJECT_TX_TIMEOUT_MS = 30_000"],
     ["export.ts", "Export in progress", "Different export note"],
   ]) {
     const files = liveFiles().map(file => file.name === fileName ? { ...file, text: file.text.replace(oldText, newText) } : file);

@@ -162,6 +162,11 @@ export function volunteerErasedAlias(subjectEmail: string, profileId: string): s
   return `erased+${hash}.${suffix}@${ERASED_EMAIL_DOMAIN}`;
 }
 
+/** Distinct provenance prevents a phone-only contact from granting enrichment ownership. */
+export function phoneOnlyContactAlias(email: string, id: string): string {
+  return volunteerErasedAlias(email, `phone-only-contact:${id}`);
+}
+
 export function isLedgerKey(value: string): boolean {
   return /^dsr1\.[0-9a-f]{64}$/.test(normalizeSubjectEmail(value));
 }
