@@ -14,7 +14,10 @@ const stampedDatabaseRefusalCode = "STAMPED_DATABASE_REFUSAL";
 
 export async function createDefaultStampClient(databaseUrl, options = {}) {
   try {
-    const { connectionString, ...connectionOptions } = pgConfigForDatabaseUrl(databaseUrl, {
+    const stampDatabaseUrl = new URL(databaseUrl);
+    stampDatabaseUrl.searchParams.delete("query_timeout");
+    stampDatabaseUrl.searchParams.delete("statement_timeout");
+    const { connectionString, ...connectionOptions } = pgConfigForDatabaseUrl(stampDatabaseUrl.toString(), {
       connectionTimeoutMillis: 10_000,
       statement_timeout: 10_000,
       query_timeout: 10_000,

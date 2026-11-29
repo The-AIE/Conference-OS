@@ -21,7 +21,9 @@ async function effectiveDefaultStampConfig(databaseUrl) {
     return {
       poolOptions: pool.options,
       host: client.host,
+      queryTimeout: client.connectionParameters.query_timeout,
       ssl: client.ssl,
+      statementTimeout: client.connectionParameters.statement_timeout,
     };
   } finally {
     await adapter.dispose();
@@ -59,6 +61,7 @@ test("stamp and ledger clients use the effective host and requested TLS policy",
     ["matching query host is accepted", "postgresql://user:password@database.example:5432/app?host=database.example&sslmode=require", "database.example", { rejectUnauthorized: false, hostnameValidation: true }],
     ["matching query hostaddr is accepted", "postgresql://user:password@127.0.0.1:5432/app?hostaddr=127.0.0.1&sslmode=require", "127.0.0.1", false],
     ["sslnegotiation cannot override disabled TLS", "postgresql://user:password@database.example:5432/app?sslmode=disable&sslnegotiation=direct", "database.example", false],
+    ["URL timeouts cannot override stamp limits", "postgresql://user:password@database.example:5432/app?query_timeout=60000&statement_timeout=60000", "database.example", { rejectUnauthorized: false, hostnameValidation: true }],
   ];
 
   const originalPgHost = process.env.PGHOST;
@@ -78,6 +81,8 @@ test("stamp and ledger clients use the effective host and requested TLS policy",
         assert.equal(stampConfig.poolOptions.connectionTimeoutMillis, 10_000);
         assert.equal(stampConfig.poolOptions.statement_timeout, 10_000);
         assert.equal(stampConfig.poolOptions.query_timeout, 10_000);
+        assert.equal(Number(stampConfig.queryTimeout), 10_000);
+        assert.equal(Number(stampConfig.statementTimeout), 10_000);
       });
     }
   } finally {
