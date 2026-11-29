@@ -76,9 +76,9 @@ export async function setCompTicketAllotmentOverride(
   await updateEventSponsorCustomBenefits(
     eventId,
     eventSponsorId,
-    async ({ current }) => {
+    async ({ current, tx }) => {
       if (allotment != null) {
-        const usage = await getCompTicketUsage(eventSponsorId);
+        const usage = await getCompTicketUsage(eventSponsorId, tx);
         if (Math.floor(allotment) < usage.used) {
           throw new Error(
             `Cannot set allotment to ${Math.floor(allotment)}: ${usage.used} pass(es) already allocated.`,

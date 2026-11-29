@@ -21,12 +21,12 @@ const mocks = vi.hoisted(() => ({
   ticketTypeFindMany: vi.fn(),
   eventSponsorFindFirst: vi.fn(),
   eventSponsorFindUnique: vi.fn(),
+  txEventSponsorFindUnique: vi.fn(),
   eventSponsorFindFirstOrThrow: vi.fn(),
   eventSponsorUpdate: vi.fn(),
   registrationCount: vi.fn(),
   sponsorCompTicketFindMany: vi.fn(),
   registrationFindMany: vi.fn(),
-  getCompTicketUsage: vi.fn(),
   requireEventPermission: vi.fn(),
   requireAuthOrDemoEventSponsor: vi.fn(),
   requireAdminOrDemoEvent: vi.fn(),
@@ -101,11 +101,16 @@ vi.mock("@/lib/services/sponsorship", () => ({
   })),
   resolveCompAllotment: vi.fn(() => 0),
 }));
-vi.mock("@/lib/services/sponsorship-read", () => ({
-  activeBoothFor: vi.fn(() => null),
-  getCompTicketUsage: mocks.getCompTicketUsage,
-  listBoothsForSponsor: vi.fn(async () => []),
-}));
+vi.mock("@/lib/services/sponsorship-read", async (importOriginal) => {
+  const actual = await importOriginal<
+    typeof import("@/lib/services/sponsorship-read")
+  >();
+  return {
+    ...actual,
+    activeBoothFor: vi.fn(() => null),
+    listBoothsForSponsor: vi.fn(async () => []),
+  };
+});
 vi.mock("@/lib/success-checklists", () => ({
   buildSponsorSuccessChecklist: vi.fn(() => null),
 }));
@@ -159,14 +164,13 @@ const code25 = {
 
 beforeEach(() => {
   vi.clearAllMocks();
-  mocks.getCompTicketUsage.mockResolvedValue({
-    claimed: 0,
-    open: 0,
-    remaining: 0,
-    used: 0,
-    summaryLabel: "",
-    tierTicketsIncluded: 0,
-    overrideAllotment: null,
+  mocks.txEventSponsorFindUnique.mockResolvedValue({
+    id: "es_1",
+    eventId: "event_1",
+    customBenefits: null,
+    tier: { ticketsIncluded: 0 },
+    event: { slug: "ata-2027" },
+    compTickets: [],
   });
   mocks.requireEventPermission.mockResolvedValue({ user: { id: "admin_1" } });
   mocks.eventFindUnique.mockImplementation(async (args: { where: { slug?: string; id?: string } }) =>
@@ -186,6 +190,7 @@ beforeEach(() => {
     fn({
       eventSponsor: {
         findFirst: mocks.eventSponsorFindFirst,
+        findUnique: mocks.txEventSponsorFindUnique,
         update: mocks.eventSponsorUpdate,
       },
       discountCode: { findFirst: mocks.discountCodeFindFirst },
@@ -472,7 +477,51 @@ describe("shared customBenefits writer", () => {
       error: "Sponsorship not found for this event.",
     });
     expect(missing).toEqual(foreign);
-    expect(mocks.getCompTicketUsage).not.toHaveBeenCalled();
+    expect(mocks.txEventSponsorFindUnique).not.toHaveBeenCalled();
+  });
+
+  it("reads usage on the transaction client when the root pool is occupied", async () => {
+    let transactionOpen = false;
+    mocks.transaction.mockImplementationOnce(async (fn: (tx: unknown) => unknown) => {
+      transactionOpen = true;
+      try {
+        return await fn({
+          eventSponsor: {
+            findFirst: mocks.eventSponsorFindFirst,
+            findUnique: mocks.txEventSponsorFindUnique,
+            update: mocks.eventSponsorUpdate,
+          },
+        });
+      } finally {
+        transactionOpen = false;
+      }
+    });
+    mocks.eventSponsorFindFirst.mockResolvedValue({
+      id: "es_1",
+      customBenefits: null,
+      tier: COMMUNITY_TIER,
+    });
+    mocks.txEventSponsorFindUnique.mockResolvedValue({
+      id: "es_1",
+      eventId: "event_1",
+      customBenefits: null,
+      tier: { ticketsIncluded: 4 },
+      event: { slug: "ata-2027" },
+      compTickets: [{ status: "CLAIMED" }, { status: "SENT" }],
+    });
+    mocks.eventSponsorFindUnique.mockImplementation(async () => {
+      if (transactionOpen) {
+        throw new Error("root client queried while transaction holds the only connection");
+      }
+      return null;
+    });
+    mocks.eventSponsorFindFirstOrThrow.mockResolvedValue({ id: "es_1" });
+
+    await expect(
+      setCompTicketAllotmentOverride("event_1", "es_1", 3),
+    ).resolves.toEqual({ id: "es_1" });
+    expect(mocks.txEventSponsorFindUnique).toHaveBeenCalledTimes(1);
+    expect(mocks.eventSponsorFindUnique).not.toHaveBeenCalled();
   });
 
   async function runWriters(order: "allotment-first" | "discount-first") {
@@ -587,6 +636,7 @@ describe("partner portal page authz boundary (requireAuthOrDemoEventSponsor)", (
       },
       sponsor: { companyName: "echo", logoUrl: null },
       tier: { ...COMMUNITY_TIER, ticketsIncluded: 0, benefitItems: [] },
+      compTickets: [],
       benefitStatuses: [],
       addOns: [],
       booths: [],
