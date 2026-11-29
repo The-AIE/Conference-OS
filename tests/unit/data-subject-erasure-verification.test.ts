@@ -3,7 +3,7 @@
  * SPDX-License-Identifier: AGPL-3.0-or-later
  */
 import { afterEach, beforeEach, expect, it, vi } from "vitest";
-import { eraseDataSubject } from "@/lib/data-subject-rights/erasure-orchestration";
+import { eraseDataSubject } from "@/lib/data-subject-rights";
 import { database, email, fixture, fields as fieldsForOracle, policies } from "./erasure-pass-fixture";
 vi.mock("@/lib/identity/provider", async importOriginal => ({ ...await importOriginal<object>(),
   findUserIdsWithVerifiedEmail: vi.fn(async () => []), findVerifiedEmailsForUser: vi.fn(async () => [email]),
