@@ -744,6 +744,15 @@ function assertMutationProofStepDoesNotSetContinueOnError(workflowDoc) {
   }
 }
 
+test("history sensor job can read both issues and pull requests", () => {
+  const workflowDoc = load(readSensorWorkflowYaml());
+  assert.deepEqual(integrityJob(workflowDoc).permissions, {
+    contents: "read",
+    issues: "read",
+    "pull-requests": "read",
+  });
+});
+
 test("sensor workflow executes trusted base code and treats the PR head as data", () => {
   const workflow = readSensorWorkflowYaml();
   const workflowDoc = load(workflow);

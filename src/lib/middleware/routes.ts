@@ -11,17 +11,13 @@ import {
 } from "@/lib/demo-mode";
 
 /**
- * Routes that require authentication (Tier C). Everything else — including
- * unknown paths — falls through to Next.js so mistyped URLs return 404
- * instead of a silent bounce to /sign-in (#385).
- *
- * Do not list public content here. Event icons, health checks, tokenized
- * claim/transfer/verify links, and public event pages are intentionally
- * absent so they stay reachable without auth.
+ * Authenticate known protected routes while allowing unknown paths to reach Next.js and render 404
+ * instead of redirecting to /sign-in. Leave public content, event icons, health probes, and
+ * tokenized claim/transfer/verify links reachable without login.
  */
 const PROTECTED_ROUTE_PATTERNS = [
-  // Attendee / role portals — use exact + child segments so public
-  // `/speakers` (directory) is never matched by `/speaker(.*)` (#385).
+  // Match role portals by exact path or child segments so /speaker(.*) cannot accidentally protect
+  // the public /speakers directory.
   "/dashboard",
   "/dashboard/(.*)",
   "/profile",
@@ -40,8 +36,8 @@ const PROTECTED_ROUTE_PATTERNS = [
   "/sponsor/(.*)",
   // First-run setup wizard
   "/setup",
-  // Full organizer surface. Event-scoped demo preview is an explicit
-  // exception when the UI-only demo session cookie is active (#387).
+  // Protect the full organizer surface with an explicit exception for active UI-only demo preview
+  // sessions.
   "/organizer",
   "/organizer/(.*)",
   // Event-scoped authenticated attendee surfaces
@@ -58,11 +54,10 @@ const PROTECTED_ROUTE_PATTERNS = [
   "/api/profile/(.*)",
   "/api/meetup",
   "/api/meetup/(.*)",
-  // /api/mcp is intentionally NOT here: the route performs dual auth
-  // (API key cos_… OR Clerk session/JWT with mcpAdmin). Middleware protect
-  // would block machine API keys that have no Clerk session (#59).
-  // Exactly `/api/inngest` skips this when isInngestServeRequest() holds
-  // (signing key set, not dev mode); serve() then requires a valid signature.
+  // Let /api/mcp enforce its own cos_ API-key or Clerk mcpAdmin authentication because Clerk
+  // middleware would block machine callers. Exactly /api/inngest may bypass Clerk only when
+  // isInngestServeRequest() confirms signature-enforcing configuration, after which serve() verifies
+  // the signature.
   "/api/inngest",
   "/api/inngest/(.*)",
 ];
@@ -104,16 +99,10 @@ export function isCronBearerRequest(req: NextRequest): boolean {
 }
 
 /**
- * Inngest calls its serve endpoint with no Clerk session (#1990). Exactly
- * `/api/inngest` skips Clerk protection, but only when the SDK will enforce
- * signatures: a non-blank INNGEST_SIGNING_KEY and INNGEST_DEV unset or empty.
- * The SDK treats INNGEST_DEV values `"0"` and `"false"` as cloud mode, but
- * this middleware deliberately fails closed on every non-empty INNGEST_DEV
- * value.
- *
- * Known limit: middleware does not verify the Inngest signature. serve() in
- * src/app/api/inngest/route.ts does, for every method, because it sets
- * enableUnauthedSync: false.
+ * Exactly /api/inngest bypasses Clerk only with a nonblank INNGEST_SIGNING_KEY and unset or
+ * empty INNGEST_DEV, deliberately rejecting nonempty values including 0 and false. Middleware does
+ * not verify signatures itself; serve() in src/app/api/inngest/route.ts does so for every method
+ * with enableUnauthedSync=false.
  */
 export function isInngestServeRequest(req: NextRequest): boolean {
   if (req.nextUrl.pathname !== "/api/inngest") return false;
@@ -149,7 +138,8 @@ export const PUBLIC_ROUTE_PATTERNS = [
   "/api/og/quote-card",
   "/api/invoices/:token/pdf",
   "/api/v1/(.*)",
-  // Dual-auth MCP (API key or Clerk mcpAdmin) — route handler enforces auth (#59)
+  // Leave dual-auth MCP authorization to the route handler, which accepts API keys or Clerk mcpAdmin
+  // sessions.
   "/api/mcp",
   "/api/mcp/(.*)",
   "/api/docs",
@@ -160,8 +150,8 @@ export const PUBLIC_ROUTE_PATTERNS = [
   "/reports/(.*)",
   "/events",
   "/events/:eventSlug",
-  // Next.js generates hashed icon paths like /events/slug/icon-9d2qa4 (#389)
-  // and apple-icon-… / multi-size icon ids (#746).
+  // Serve Next.js hashed icon paths such as /events/slug/icon-9d2qa4, apple-icon variants, and
+  // multi-size icon ids.
   "/events/:eventSlug/icon(.*)",
   "/events/:eventSlug/apple-icon(.*)",
   "/events/:eventSlug/tickets",
@@ -171,13 +161,13 @@ export const PUBLIC_ROUTE_PATTERNS = [
   "/speakers",
   "/events/:eventSlug/tracks(.*)",
   "/events/:eventSlug/recap(.*)",
-  // Event speakers listing + public profiles + share kits (#393).
-  // Keep nested paths explicit so adjacent private sub-routes stay gated.
+  // List public event speaker profiles and share kits explicitly so adjacent private subroutes remain
+  // gated.
   "/events/:eventSlug/speakers",
   "/events/:eventSlug/speakers/directory",
   "/events/:eventSlug/speakers/:speakerId",
   "/events/:eventSlug/speakers/:speakerId/share",
-  // Pre-CFP marketing: save-the-date + call-for-speakers interest (#26)
+  // Keep save-the-date and pre-CFP speaker-interest entry points public.
   "/events/:eventSlug/save-the-date",
   "/events/:eventSlug/calendar.ics",
   "/events/:eventSlug/speak",
@@ -193,10 +183,10 @@ export const PUBLIC_ROUTE_PATTERNS = [
   "/events/:eventSlug/c/:pageSlug",
   "/events/:eventSlug/confirmation",
   "/events/:eventSlug/sponsors(.*)",
-  // Tokenized / guest flows that must keep tokens through optional sign-in (#384)
+  // Keep tokens intact through optional sign-in for guest claim and verification flows.
   "/events/:eventSlug/sponsor-claim(.*)",
   "/events/:eventSlug/verify(.*)",
-  // Soft-public: pages render signed-out explainers with redirect_url (#386)
+  // Render signed-out explainers on these pages with redirect_url preserved for sign-in.
   "/events/:eventSlug/virtual(.*)",
   "/events/:eventSlug/review(.*)",
   "/help",
@@ -233,23 +223,18 @@ export function isProtectedRouteFallback(pathname: string): boolean {
 }
 
 /**
- * True when the path is not a known protected surface. Unknown paths are
- * treated as public so Next can render not-found (#385).
+ * Unknown paths pass through so Next.js can render not-found; only known protected surfaces
+ * require the fallback gate.
  */
 export function isPublicRouteFallback(pathname: string): boolean {
   return !isProtectedRouteFallback(pathname);
 }
 
 /**
- * Protected routes reachable with an active UI-only demo session cookie (#387, #1116).
- * Page-level gates still require Event.demoMode (or a representative demo
- * EventSponsor) — the cookie alone never authorizes non-demo data or mutations.
- *
- * Includes:
- * - event-scoped organizer workspace
- * - cross-event organizer home (`/organizer`, `/organizer/events` list only)
- * - staff check-in home (`/checkin`, `/checkin/:slug`)
- * - sponsor portal (`/sponsor`, `/sponsor/:id`)
+ * Active UI-only demo sessions can reach event organizer pages, /organizer and
+ * /organizer/events lists, /checkin and /checkin/:slug, and /sponsor and /sponsor/:id. Page-level
+ * checks still require Event.demoMode or a representative demo EventSponsor, so the cookie never
+ * authorizes real data or mutations.
  */
 function isDemoOrganizerPreviewBypass(req: NextRequest): boolean {
   const session = req.cookies.get(DEMO_SESSION_COOKIE)?.value;
