@@ -108,10 +108,10 @@ it('refuses takeover when progress advances after stale discovery', async () => 
   expect(state.rows[0].status).toBe('PROCESSING');
   expect(state.receipts).toEqual([]);
 });
-it('housekeeping removes notes and export pointers without renewing progress', async () => {
+it('housekeeping removes legacy notes and export pointers without renewing progress', async () => {
   const state = ledger();
   const stamp = new Date('2026-01-01T00:00:00Z');
-  state.rows.push({ id: 'old', subjectEmail: email, type: 'EXPORT', status: 'PROCESSING', updatedAt: stamp, notes: 'Ada Lovelace +15551234567', resultUrl: 'https://example.com/ada@example.com' });
+  state.rows.push({ id: 'old', subjectEmail: email, type: 'EXPORT', status: 'COMPLETED', updatedAt: stamp, notes: 'Ada Lovelace +15551234567', resultUrl: 'https://example.com/ada@example.com' });
   await rewriteDiscoveredLedger(state.db, email, ['old']);
   expect(state.rows[0]).toMatchObject({ subjectEmail: subjectLedgerKey(email), updatedAt: stamp, resultUrl: null });
   expect(JSON.stringify(state.rows)).not.toContain('Ada Lovelace');
@@ -237,4 +237,32 @@ it('an alias request keeps mailbox ownership exact even when its account can be 
   const request = await createErasureRequest(state.db, { ...input, subjectEmail: anonymizeEmail(email) });
   expect(request.verifiedClerkIds).toEqual([]);
   expect(request.activeErasureKey).toMatch(/^dsa1\.[0-9a-f]{64}$/);
+});
+
+it('housekeeping never changes a processing row, including legacy notes and pointers', async () => {
+  const state = ledger();
+  state.rows.push({ id: 'busy', subjectEmail: email, type: 'EXPORT', status: 'PROCESSING', updatedAt: new Date(), notes: email, resultUrl: email });
+  const before = structuredClone(state.rows);
+  await rewriteDiscoveredLedger(state.db, email, ['busy']);
+  expect(state.rows).toEqual(before);
+});
+it('a keyed waiver failure survives export and subsequent stale retirement', async () => {
+  const state = ledger();
+  Object.assign(state.db, emptyProductTables());
+  const failed = { id: 'waiver', subjectEmail: subjectLedgerKey(email), type: 'ERASURE', status: 'FAILED', updatedAt: new Date(), notes: 'Volunteer waiver acceptance requires manual review before erasure', resultUrl: null };
+  state.rows.push({ ...failed });
+  const { exportDataSubject } = await import('@/lib/data-subject-rights');
+  await exportDataSubject(state.db, input);
+  expect(state.rows[0]).toEqual(failed);
+  await createErasureRequest(state.db, input);
+  state.rows[2].updatedAt = new Date(Date.now() - DSAR_STALE_PROCESSING_MS - 1000);
+  await createErasureRequest(state.db, input);
+  expect(state.rows[0]).toEqual(failed);
+  expect(state.rows[2].status).toBe('FAILED');
+});
+it.each([email, 'keyed'])('scrubs free-text email notes for legacy and keyed subjects: %s', async value => {
+  const state = ledger();
+  state.rows.push({ id: 'old', subjectEmail: value === 'keyed' ? subjectLedgerKey(email) : email, type: 'ERASURE', status: 'FAILED', updatedAt: new Date(), notes: `Contact ${email} for details` });
+  await rewriteDiscoveredLedger(state.db, email, ['old']);
+  expect(state.rows[0]).toMatchObject({ subjectEmail: subjectLedgerKey(email), notes: 'Historical request evidence retained; personal details removed.', resultUrl: null });
 });

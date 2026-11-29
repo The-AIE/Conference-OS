@@ -192,6 +192,24 @@ export function processActor(value: string | null): string {
   return value;
 }
 
+/** Closed note formats emitted by the ledger writers; numeric slots contain counts only. */
+export const FIXED_REQUEST_NOTES: readonly (string | RegExp)[] = [
+  'Historical request evidence retained; personal details removed.',
+  'Erasure in progress', 'Export in progress', 'ERASURE_FAILED', 'EXPORT_FAILED',
+  'Volunteer waiver acceptance requires manual review before erasure',
+  'Erasure completed (no matching records; no-op).',
+  'Erasure completed (already anonymized; idempotent no-op).',
+  'ERR_JOB_004: stale PROCESSING request retired before an admin retry; completion was not verified.',
+  /^Erasure completed: anonymized [0-9]+ registration\(s\), [0-9]+ scholarship app\(s\), [0-9]+ virtual reg\(s\), [0-9]+ order\(s\), [0-9]+ CFP submission\(s\), [0-9]+ volunteer profile\(s\), [0-9]+ volunteer benefit grant\(s\)\.$/,
+  /^Export completed: [0-9]+ registration\(s\), [0-9]+ scholarship app\(s\), [0-9]+ virtual reg\(s\), [0-9]+ order\(s\), [0-9]+ CFP submission\(s\), [0-9]+ volunteer profile\(s\), [0-9]+ volunteer benefit grant\(s\), [0-9]+ volunteer waiver acceptance\(s\)\.$/,
+  /^ERR_JOB_004: watchdog flagged stale PROCESSING after [0-9]+ minute\(s\). Admin may re-trigger; erasure is skip-if-redacted idempotent. Watchdog never marks COMPLETED\.$/,
+];
+
+export function isFixedRequestNote(value: string | null | undefined): value is string {
+  return typeof value === 'string' && FIXED_REQUEST_NOTES.some(note =>
+    typeof note === 'string' ? value === note : note.test(value));
+}
+
 type LedgerRow = {
   id: string;
   subjectEmail: string;
@@ -297,7 +315,10 @@ export async function rewriteDiscoveredLedger(
       if (!(row.updatedAt instanceof Date) || !Number.isFinite(row.updatedAt.getTime())) {
         throw new Error('DataSubjectRequest row has no valid updatedAt; refusing to rewrite');
       }
-      const notes = 'Historical request evidence retained; personal details removed.';
+      // An active worker owns all of its evidence, including its progress clock.
+      if (row.status === 'PROCESSING') { kept.push(row); break; }
+      const notes = row.subjectEmail === key && isFixedRequestNote(row.notes)
+        ? row.notes : 'Historical request evidence retained; personal details removed.';
       if (row.subjectEmail === key && row.notes === notes && row.resultUrl === null) {
         kept.push(row);
         break;
