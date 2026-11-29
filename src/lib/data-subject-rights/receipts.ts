@@ -90,12 +90,12 @@ export function canonicalReceiptDelta(model: 'AuditLog' | 'DomainEvent', row: Re
     if (!('subjectEmail' in evidence) && !('subjectKey' in evidence) && action !== WATCHDOG_PROCESS_ACTION) return fail();
     if (evidence.from !== undefined && evidence.from !== 'PROCESSING') return fail();
     if (evidence.to !== undefined && evidence.to !== 'FAILED') return fail();
-    if (evidence.code !== undefined && evidence.code !== 'ERR_JOB_004') return fail();
     if (evidence.type !== undefined && evidence.type !== 'ERASURE' && evidence.type !== 'EXPORT') return fail();
     const counts = Object.fromEntries(countNames.filter(name => evidence[name] !== undefined).map(name => [name, evidence[name]]));
+    const failed = action === WATCHDOG_PROCESS_ACTION || ['reason', 'detail', 'code'].some(field => Object.hasOwn(evidence, field));
     canonical = processReceipt({ subjectEmail: context.subjectEmail, requestId,
-      status: action === WATCHDOG_PROCESS_ACTION ? 'FAILED' : 'COMPLETED',
-      ...(action === WATCHDOG_PROCESS_ACTION ? { reason: 'ERR_JOB_004' as const } : {}), counts,
+      status: failed ? 'FAILED' : 'COMPLETED',
+      ...(failed ? { reason: action === WATCHDOG_PROCESS_ACTION ? 'ERR_JOB_004' as const : action === ERASURE_PROCESS_ACTION ? 'ERASURE_FAILED' as const : 'EXPORT_FAILED' as const } : {}), counts,
     });
   }
   const delta: Record<string, unknown> = {};

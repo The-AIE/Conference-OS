@@ -309,3 +309,17 @@ it('an unsupported provider ID refuses the account claim but permits address era
   expect(result).toMatchObject({ status: 'COMPLETED', reason: 'UNSUPPORTED_ACCOUNT_ID_ADDRESS_ONLY' });
   expect(other.rows[0]).toMatchObject({ status: 'COMPLETED', notes: result.reason });
 });
+it.each(['data_subject.erasure', 'data_subject.export'])('legacy %s receipts retain failure evidence', async action => {
+  const { canonicalReceiptDelta } = await import('@/lib/data-subject-rights/receipts');
+  const row = { id: 'audit_1', action, actorType: 'HUMAN', actorId: 'user_operator', entityType: 'DataSubjectRequest', entityId: 'request_1', createdAt: new Date() };
+  const context = { subjectEmail: email, requestIds: ['request_1'] };
+  for (const field of ['reason', 'detail', 'code']) {
+    for (const value of ['legacy failure text', null]) {
+      const delta = canonicalReceiptDelta('AuditLog', { ...row, diff: { subjectEmail: email, [field]: value } }, context);
+      expect(delta).toMatchObject({ diff: { status: 'FAILED', reason: action === 'data_subject.erasure' ? 'ERASURE_FAILED' : 'EXPORT_FAILED' } });
+      expect(JSON.stringify(delta)).not.toContain('legacy failure text');
+    }
+  }
+  const clean = canonicalReceiptDelta('AuditLog', { ...row, diff: { subjectEmail: email } }, context);
+  expect(clean).toMatchObject({ diff: { status: 'COMPLETED' } });
+});
