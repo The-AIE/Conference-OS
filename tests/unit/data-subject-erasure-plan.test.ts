@@ -335,6 +335,29 @@ describe("fail closed", () => {
     const row = { id: "row-1", ...oracle.dirty, purchaserEmail: foreign, billingEmail: foreign, taxId: undefined };
     expect(() => plan(primary("TicketOrder"), row)).toThrow("Invalid erasure planning observation");
   });
+  it("rejects nested undefined in an excluded TicketOrder taxId", () => {
+    const oracle = oracles().find((item) => item.model === "TicketOrder")!;
+    const row = { id: "row-1", ...oracle.dirty, purchaserEmail: foreign, billingEmail: foreign, taxId: { hidden: undefined } };
+    expect(() => plan(primary("TicketOrder"), row)).toThrow("Invalid erasure planning observation");
+  });
+  it("rejects an omission sentinel nested in volunteer interests", () => {
+    const oracle = oracles().find((item) => item.model === "VolunteerProfile")!;
+    const row = { id: "row-1", ...oracle.terminal, interests: [skip] };
+    expect(() => plan(primary("VolunteerProfile"), row)).toThrow("Invalid erasure planning observation");
+  });
+  it("rejects undefined inside an array nested in an excluded taxId", () => {
+    const oracle = oracles().find((item) => item.model === "TicketOrder")!;
+    const row = { id: "row-1", ...oracle.dirty, purchaserEmail: foreign, billingEmail: foreign, taxId: { hidden: [undefined] } };
+    expect(() => plan(primary("TicketOrder"), row)).toThrow("Invalid erasure planning observation");
+  });
+  it("accepts a Date expiry and null inside the observation", () => {
+    const oracle = oracles().find((item) => item.model === "Registration")!;
+    const expiry = new Date(0);
+    const row: Row = { id: "row-1", ...oracle.terminal, emailVerifyExpiresAt: expiry, phone: null };
+    expect(plan(primary("Registration"), row)).toEqual({ emailVerifyExpiresAt: null });
+    expect(row.emailVerifyExpiresAt).toBe(expiry);
+    expect(row.phone).toBeNull();
+  });
   it("rejects mutations of the exported catalog itself, not just modified policy copies", () => {
     const spec = primary("TicketOrder");
     const original = spec.mailboxPartitions;

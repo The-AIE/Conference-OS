@@ -25,13 +25,22 @@ type Bag = Parameters<typeof redactString>[1];
 const DECLARED_POLICIES = structuredClone([...PRIMARY_MODELS, ...COVERAGE_MODELS]);
 
 function fail(): never { throw new Error("Invalid erasure planning observation"); }
-function selected(row: Row, field: string): unknown {
-  if (!Object.hasOwn(row, field) || row[field] === undefined) fail();
-  const value = row[field];
+// Run before terminal conversion so an excluded partition cannot hide a malformed observation.
+function present(value: unknown): void {
+  if (value === undefined || ["symbol", "function"].includes(typeof value)) fail();
+  if (value === null || typeof value !== "object" || value instanceof Date) return;
+  if (Array.isArray(value)) {
+    for (const item of value) present(item);
+    return;
+  }
   // Prisma omission sentinels are class instances, not scalar database values.
-  if (value !== null && typeof value === "object" && !(value instanceof Date) &&
-      !Array.isArray(value) && Object.getPrototypeOf(value) !== Object.prototype) fail();
-  if (["symbol", "function"].includes(typeof value)) fail();
+  if (Object.getPrototypeOf(value) !== Object.prototype) fail();
+  for (const item of Object.values(value)) present(item);
+}
+function selected(row: Row, field: string): unknown {
+  if (!Object.hasOwn(row, field)) fail();
+  const value = row[field];
+  present(value);
   return value;
 }
 function scalar(value: unknown): string | null {
