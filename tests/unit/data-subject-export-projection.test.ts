@@ -562,3 +562,13 @@ describe("stored phone normalization", () => {
     expect(maskExportJson({ [value]: value }, identity)).toEqual({ entries: [{ key: "_redacted_1", value: "[redacted]" }] });
   });
 });
+
+
+it("enforces the per-string limit on canonical phone identifiers", () => {
+  const value = "1".repeat(EXPORT_PROJECTION_LIMITS.text + 1);
+  const identity = { ...subject, phones: [value] };
+  const policy = EXPORT_POLICIES.find(p => p.model === "CrmContact")!;
+  expect(() => projectExportRow("CrmContact", { ...fixture(policy), phone: value }, identity, 1, { by: "phone-only" }))
+    .toThrow("EXPORT_PROJECTION_INVALID");
+  expect(() => maskExportJson(value, identity)).toThrow("EXPORT_PROJECTION_INVALID");
+});
