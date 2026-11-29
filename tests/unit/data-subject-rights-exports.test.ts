@@ -214,7 +214,7 @@ describe('data-subject-rights public exports', () => {
 const SPLIT_DIR = path.resolve('src/lib/data-subject-rights');
 const SPLIT_MODULES = [
   'alias.ts', 'coverage-models.ts', 'coverage.ts', 'email-identity.ts', 'email-lookup.ts', 'erase.ts', 'export.ts', 'index.ts', 'inventory.ts',
-  'phone-lookup.ts', 'redact.ts', 'requests.ts', 'subject.ts', 'volunteers.ts',
+  'phone-lookup.ts', 'receipts.ts', 'redact.ts', 'requests.ts', 'subject.ts', 'volunteers.ts',
 ] as const;
 const MODULE_LINE_CAP = 500;
 
@@ -228,11 +228,12 @@ const ALLOWED_SIBLINGS: Record<(typeof SPLIT_MODULES)[number], ReadonlySet<strin
   'email-lookup.ts': new Set(['email-identity.ts']),
   'phone-lookup.ts': new Set(),
   'redact.ts': new Set(['alias.ts', 'phone-lookup.ts']),
-  'requests.ts': new Set(['alias.ts', 'subject.ts']),
-  'subject.ts': new Set(['email-identity.ts']),
-  'volunteers.ts': new Set(['subject.ts']),
-  'export.ts': new Set(['subject.ts', 'volunteers.ts']),
-  'erase.ts': new Set(['subject.ts', 'volunteers.ts']),
+  'requests.ts': new Set(['alias.ts', 'subject.ts', 'receipts.ts']),
+  'receipts.ts': new Set(['alias.ts', 'email-lookup.ts']),
+  'subject.ts': new Set(['email-identity.ts', 'alias.ts']),
+  'volunteers.ts': new Set(['subject.ts', 'alias.ts']),
+  'export.ts': new Set(['subject.ts', 'volunteers.ts', 'alias.ts', 'receipts.ts']),
+  'erase.ts': new Set(['subject.ts', 'volunteers.ts', 'alias.ts', 'receipts.ts']),
   'index.ts': new Set(['subject.ts', 'volunteers.ts', 'export.ts', 'erase.ts']),
 };
 
