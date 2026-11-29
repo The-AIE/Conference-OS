@@ -229,7 +229,7 @@ export default async function SponsorshipDetailPage({
       select: { id: true, name: true, isComped: true, price: true },
     }),
     getCompTicketUsage(es.id),
-    loadPartnerDiscountCodeView(es),
+    loadPartnerDiscountCodeView(es, { maskCode: demoPreview }),
   ]);
 
   const registrationNames = new Map(

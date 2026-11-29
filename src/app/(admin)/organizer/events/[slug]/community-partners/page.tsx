@@ -9,6 +9,7 @@ import { requireAdminOrDemoEvent } from '@/lib/auth';
 import { prisma } from '@/lib/db';
 import { listCommunityPartners } from '@/lib/community-partners';
 import { listLinkableDiscountCodes } from '@/lib/partner-discount-code-server';
+import { MASKED_DISCOUNT_CODE } from '@/lib/partner-discount-code';
 import CommunityPartnersManager from './community-partners-manager';
 
 interface CommunityPartnersPageProps {
@@ -19,7 +20,7 @@ export default async function CommunityPartnersPage({
   params,
 }: CommunityPartnersPageProps) {
   const { slug } = await params;
-  await requireAdminOrDemoEvent(slug);
+  const access = await requireAdminOrDemoEvent(slug);
 
   const event = await prisma.event.findUnique({
     where: { slug },
@@ -30,10 +31,21 @@ export default async function CommunityPartnersPage({
     notFound();
   }
 
-  const [partners, discountCodes] = await Promise.all([
-    listCommunityPartners(event.id),
-    listLinkableDiscountCodes(event.id),
-  ]);
+  const partners = await listCommunityPartners(event.id);
+  const discountCodes = access.mode === 'demo'
+    ? [
+        ...new Set(
+          partners
+            .map((partner) => partner.discountCodeId)
+            .filter((id): id is string => Boolean(id))
+        ),
+      ].map((id) => ({
+        id,
+        code: MASKED_DISCOUNT_CODE,
+        discountPercent: null,
+        discountAmount: null,
+      }))
+    : await listLinkableDiscountCodes(event.id);
 
   return (
     <CommunityPartnersManager

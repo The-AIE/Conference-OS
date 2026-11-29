@@ -137,7 +137,6 @@ vi.mock("../../src/app/(admin)/organizer/events/[slug]/community-partners/commun
 import {
   MASKED_DISCOUNT_CODE,
   PARTNER_DISCOUNT_CODE_KEY,
-  earliestPublicSaleStart,
   formatPartnerDiscount,
   mergePartnerDiscountCodeId,
   readPartnerDiscountCodeId,
@@ -173,8 +172,8 @@ beforeEach(() => {
       ? { id: "event_1", slug: "ata-2027" }
       : { timezone: "America/New_York", ticketSaleOpen: false }
   );
-  mocks.ticketTypeFindMany.mockResolvedValue([]);
   mocks.registrationCount.mockResolvedValue(0);
+  mocks.ticketTypeFindMany.mockResolvedValue([]);
   mocks.requireAdminOrDemoEvent.mockResolvedValue({ mode: "admin", readOnly: false });
   mocks.listCommunityPartners.mockResolvedValue([]);
   mocks.sponsorCompTicketFindMany.mockResolvedValue([]);
@@ -209,17 +208,15 @@ describe("customBenefits link helpers", () => {
 });
 
 describe("shapePartnerDiscountCode", () => {
-  const opts = { salesOpenAt: null, ticketSalesOpen: false, now: NOW, timeZone: "America/New_York" };
+  const opts = { ticketSalesOpen: false, now: NOW, timeZone: "America/New_York" };
 
   it("shows code, discount, validity window and redemptions before ticket sales open", () => {
-    const view = shapePartnerDiscountCode(code25, {
-      ...opts,
-      salesOpenAt: new Date("2027-02-01T14:00:00Z"),
-    });
+    const view = shapePartnerDiscountCode(code25, opts);
     expect(view).toEqual({
       code: "ECHO25",
+      isMasked: false,
       discountLabel: "25% off",
-      validFromLabel: "Feb 1, 2027",
+      validFromLabel: "When ticket sales open",
       validUntilLabel: "Apr 16, 2027",
       isActive: false,
       isExpired: false,
@@ -249,7 +246,6 @@ describe("shapePartnerDiscountCode", () => {
     const view = shapePartnerDiscountCode(code25, {
       ...opts,
       ticketSalesOpen: true,
-      salesOpenAt: new Date("2027-02-01T14:00:00Z"),
     })!;
     expect(view.validFromLabel).toBe("Now");
     expect(view.isBeforeSales).toBe(false);
@@ -261,16 +257,6 @@ describe("shapePartnerDiscountCode", () => {
     const html = renderToStaticMarkup(createElement(PartnerDiscountCodePanel, { discount: view }));
     expect(html).toContain("Available when ticket sales open");
     expect(html).not.toContain("Ready before tickets go on sale");
-  });
-
-  it("is active once sales are open and the start has passed", () => {
-    const view = shapePartnerDiscountCode(code25, {
-      ...opts,
-      ticketSalesOpen: true,
-      salesOpenAt: new Date("2027-01-01T00:00:00Z"),
-    })!;
-    expect(view.isBeforeSales).toBe(false);
-    expect(view.isActive).toBe(true);
   });
 
   it("flags expired and fully redeemed codes but still shows them", () => {
@@ -299,42 +285,6 @@ describe("shapePartnerDiscountCode", () => {
     expect(
       shapePartnerDiscountCode({ ...code25, discountPercent: null, discountAmount: null }, opts)
     ).toBeNull();
-  });
-});
-
-describe("earliestPublicSaleStart", () => {
-  it("takes the earliest start among public-catalog ticket types only", () => {
-    const start = earliestPublicSaleStart([
-      { saleStartsAt: new Date("2027-01-15T00:00:00Z"), quantity: 0, isComped: false, isScholarship: false },
-      { saleStartsAt: new Date("2027-01-20T00:00:00Z"), quantity: 10, isComped: true, isScholarship: false },
-      { saleStartsAt: new Date("2027-01-21T00:00:00Z"), quantity: 10, isComped: false, isScholarship: true },
-      { saleStartsAt: new Date("2027-03-01T00:00:00Z"), quantity: 100, isComped: false, isScholarship: false },
-      { saleStartsAt: new Date("2027-02-01T00:00:00Z"), quantity: 100, isComped: false, isScholarship: false },
-    ]);
-    expect(start?.toISOString()).toBe("2027-02-01T00:00:00.000Z");
-  });
-
-  it("is null when there are no eligible types", () => {
-    expect(earliestPublicSaleStart([])).toBeNull();
-  });
-
-  it("is null when any eligible type is undated (it sells as soon as sales are on)", () => {
-    expect(
-      earliestPublicSaleStart([
-        { saleStartsAt: new Date("2027-03-01T00:00:00Z"), quantity: 100, isComped: false, isScholarship: false },
-        { saleStartsAt: null, quantity: 100, isComped: false, isScholarship: false },
-      ])
-    ).toBeNull();
-  });
-
-  it("ignores undated comp / scholarship / zero-quantity types", () => {
-    const start = earliestPublicSaleStart([
-      { saleStartsAt: null, quantity: 10, isComped: true, isScholarship: false },
-      { saleStartsAt: null, quantity: 10, isComped: false, isScholarship: true },
-      { saleStartsAt: null, quantity: 0, isComped: false, isScholarship: false },
-      { saleStartsAt: new Date("2027-03-01T00:00:00Z"), quantity: 100, isComped: false, isScholarship: false },
-    ]);
-    expect(start?.toISOString()).toBe("2027-03-01T00:00:00.000Z");
   });
 });
 

@@ -9,17 +9,17 @@
  * link can be unit-tested without a database.
  *
  * Link storage (no schema change, same precedent as `compTicketAllotment`):
- *   EventSponsor.customBenefits.partnerDiscountCodeId = DiscountCode.id
+ * EventSponsor.customBenefits.partnerDiscountCodeId = DiscountCode.id.
  *
- * Validity window: DiscountCode has no start field and checkout does not
- * check one, so a code can only be redeemed once a ticket type is on sale.
- * The window shown is therefore "from ticket on-sale until expiresAt".
+ * Checkout accepts a code while Event.ticketSaleOpen is on, until its expiry
+ * or usage cap. Ticket-type saleStartsAt does not gate discount redemption.
  */
 
 import { formatCentsUsd } from "@/lib/ticket-price";
 
 /** Key stored inside EventSponsor.customBenefits. */
 export const PARTNER_DISCOUNT_CODE_KEY = "partnerDiscountCodeId" as const;
+export const MASKED_DISCOUNT_CODE = "••••••" as const;
 
 function asRecord(value: unknown): Record<string, unknown> | null {
   return value && typeof value === "object" && !Array.isArray(value)
@@ -62,38 +62,12 @@ export type PartnerDiscountCodeInput = {
   expiresAt: Date | null;
 };
 
-export type SaleWindowTicketType = {
-  saleStartsAt: Date | null;
-  quantity: number;
-  isComped: boolean;
-  isScholarship: boolean;
-};
-
-/**
- * Earliest on-sale moment across public-catalog ticket types (same filter as
- * `publicCatalogTicketTypeWhere`: quantity > 0, not comp, not scholarship).
- * Null when there is no eligible type, or when any eligible type is undated
- * (it sells as soon as Event.ticketSaleOpen is on).
- */
-export function earliestPublicSaleStart(
-  ticketTypes: readonly SaleWindowTicketType[],
-): Date | null {
-  let earliest: Date | null = null;
-  for (const t of ticketTypes) {
-    if (t.isComped || t.isScholarship || !(t.quantity > 0)) continue;
-    // An undated public type is purchasable as soon as sales are switched
-    // on, so no later dated start can be "the" opening date.
-    if (!t.saleStartsAt) return null;
-    if (!earliest || t.saleStartsAt < earliest) earliest = t.saleStartsAt;
-  }
-  return earliest;
-}
-
 export type PartnerDiscountCodeView = {
   code: string;
-  /** "25% off" or "$50 off". */
+  isMasked: boolean;
+  /** "25% off" or "$50.00 off". */
   discountLabel: string;
-  /** "Mar 2, 2027" or "When ticket sales open". */
+  /** "Now" or "When ticket sales open". */
   validFromLabel: string;
   /** "Apr 17, 2027" or "No expiry". */
   validUntilLabel: string;
@@ -158,33 +132,27 @@ function hasDiscount(input: {
  * discount (both fields empty) so the panel is omitted rather than showing
  * a code that does nothing.
  *
- * `ticketSalesOpen` is Event.ticketSaleOpen (the organizer's master switch);
- * `salesOpenAt` is the earliest public ticket-type saleStartsAt.
+ * `ticketSalesOpen` is Event.ticketSaleOpen, the gate checkout enforces.
  */
 export function shapePartnerDiscountCode(
   code: PartnerDiscountCodeInput,
   opts: {
-    salesOpenAt: Date | null;
     ticketSalesOpen: boolean;
     now: Date;
     timeZone: string;
   },
 ): PartnerDiscountCodeView | null {
   if (!hasDiscount(code)) return null;
-  const { salesOpenAt, ticketSalesOpen, now, timeZone } = opts;
+  const { ticketSalesOpen, now, timeZone } = opts;
   const isExpired = code.expiresAt != null && code.expiresAt < now;
-  const isBeforeSales =
-    !ticketSalesOpen || (salesOpenAt != null && salesOpenAt > now);
+  const isBeforeSales = !ticketSalesOpen;
   const uses = Math.max(0, code.uses);
   const isExhausted = code.maxUses != null && uses >= code.maxUses;
   return {
     code: code.code,
+    isMasked: code.code === MASKED_DISCOUNT_CODE,
     discountLabel: formatPartnerDiscount(code),
-    validFromLabel: salesOpenAt
-      ? formatDate(salesOpenAt, timeZone)
-      : ticketSalesOpen
-        ? "Now"
-        : "When ticket sales open",
+    validFromLabel: ticketSalesOpen ? "Now" : "When ticket sales open",
     validUntilLabel: code.expiresAt
       ? formatDate(code.expiresAt, timeZone)
       : "No expiry",

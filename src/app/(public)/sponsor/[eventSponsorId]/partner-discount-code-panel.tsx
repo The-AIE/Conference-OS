@@ -36,7 +36,7 @@ export default function PartnerDiscountCodePanel({
       ? { label: "Fully redeemed", className: "bg-amber-100 text-amber-900" }
       : discount.isBeforeSales
         ? {
-            label: "Ready before tickets go on sale",
+            label: "Available when ticket sales open",
             className: "bg-blue-100 text-blue-800",
           }
         : { label: "Active", className: "bg-emerald-100 text-emerald-800" };
@@ -72,14 +72,16 @@ export default function PartnerDiscountCodePanel({
         >
           {discount.code}
         </code>
-        <button
-          type="button"
-          onClick={copy}
-          aria-label="Copy discount code"
-          className="rounded-md bg-[#0055FF] px-3 py-2 text-sm font-semibold text-white hover:bg-[#0044CC]"
-        >
-          {copyStatus === "copied" ? "Copied" : "Copy"}
-        </button>
+        {!discount.isMasked && (
+          <button
+            type="button"
+            onClick={copy}
+            aria-label="Copy discount code"
+            className="rounded-md bg-[#0055FF] px-3 py-2 text-sm font-semibold text-white hover:bg-[#0044CC]"
+          >
+            {copyStatus === "copied" ? "Copied" : "Copy"}
+          </button>
+        )}
         <span
           role="status"
           aria-live="polite"

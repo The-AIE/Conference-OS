@@ -15,12 +15,15 @@
 import "server-only";
 import { Prisma } from "@prisma/client";
 import { prisma } from "@/lib/db";
-import { withSerializableRetry } from "@/lib/prisma-retry";
 import { isCommunityPartnerTier } from "@/lib/community-partners-core";
-import { publicCatalogTicketTypeWhere } from "@/lib/public-tickets";
+import { occupyingInventoryWhere } from "@/app/(public)/events/[eventSlug]/register/inventory-core";
 import {
+  EventSponsorCustomBenefitsNotFoundError,
+  updateEventSponsorCustomBenefits,
+} from "@/lib/event-sponsor-custom-benefits";
+import {
+  MASKED_DISCOUNT_CODE,
   PARTNER_DISCOUNT_CODE_KEY,
-  earliestPublicSaleStart,
   mergePartnerDiscountCodeId,
   readPartnerDiscountCodeId,
   shapePartnerDiscountCode,
@@ -34,12 +37,13 @@ import {
  */
 export async function loadPartnerDiscountCodeView(
   eventSponsor: { eventId: string; customBenefits: unknown },
-  opts: { now?: Date } = {},
+  opts: { now?: Date; maskCode?: boolean } = {},
 ): Promise<PartnerDiscountCodeView | null> {
   const codeId = readPartnerDiscountCodeId(eventSponsor.customBenefits);
   if (!codeId) return null;
+  const now = opts.now ?? new Date();
 
-  const [code, event, ticketTypes] = await Promise.all([
+  const [code, event, uses] = await Promise.all([
     prisma.discountCode.findFirst({
       where: { id: codeId, eventId: eventSponsor.eventId },
       select: {
@@ -47,7 +51,6 @@ export async function loadPartnerDiscountCodeView(
         discountPercent: true,
         discountAmount: true,
         maxUses: true,
-        uses: true,
         expiresAt: true,
       },
     }),
@@ -55,27 +58,27 @@ export async function loadPartnerDiscountCodeView(
       where: { id: eventSponsor.eventId },
       select: { timezone: true, ticketSaleOpen: true },
     }),
-    prisma.ticketType.findMany({
+    prisma.registration.count({
       where: {
-        eventId: eventSponsor.eventId,
-        ...publicCatalogTicketTypeWhere(),
-      },
-      select: {
-        saleStartsAt: true,
-        quantity: true,
-        isComped: true,
-        isScholarship: true,
+        discountCodeId: codeId,
+        ...occupyingInventoryWhere({}, now),
       },
     }),
   ]);
   if (!code) return null;
 
-  return shapePartnerDiscountCode(code, {
-    salesOpenAt: earliestPublicSaleStart(ticketTypes),
-    ticketSalesOpen: event?.ticketSaleOpen ?? false,
-    now: opts.now ?? new Date(),
-    timeZone: event?.timezone || "UTC",
-  });
+  return shapePartnerDiscountCode(
+    {
+      ...code,
+      code: opts.maskCode ? MASKED_DISCOUNT_CODE : code.code,
+      uses,
+    },
+    {
+      ticketSalesOpen: event?.ticketSaleOpen ?? false,
+      now,
+      timeZone: event?.timezone || "UTC",
+    },
+  );
 }
 
 export type LinkableDiscountCode = {
@@ -115,9 +118,8 @@ function isSerializationConflict(error: unknown): boolean {
  * EventSponsor. Both rows must belong to `eventId`; the sponsor must be on
  * the Community Partner tier; a code can be linked to only one partner.
  *
- * The uniqueness check and the read-merge-write of customBenefits run in
- * one Serializable transaction (`withSerializableRetry`, the same guard the
- * comp-allotment override uses on this column). Two organizers linking the
+ * The uniqueness check and customBenefits merge use the shared Serializable
+ * writer also used by comp-allotment overrides. Two organizers linking the
  * same code to different partners cannot both win: the loser retries, sees
  * the winner's link, and gets "already linked". A conflict that survives the
  * retries is reported as a validation error.
@@ -128,62 +130,54 @@ export async function setPartnerDiscountCode(
   discountCodeId: string | null,
 ): Promise<void> {
   try {
-    await withSerializableRetry(async (tx) => {
-      const es = await tx.eventSponsor.findFirst({
-        where: { id: eventSponsorId, eventId },
-        select: {
-          id: true,
-          customBenefits: true,
-          tier: { select: { name: true, price: true, kind: true } },
-        },
-      });
-      if (!es || !isCommunityPartnerTier(es.tier)) {
-        throw new PartnerDiscountLinkError(
-          "Community partner not found for this event.",
-        );
-      }
-
-      if (discountCodeId) {
-        const code = await tx.discountCode.findFirst({
-          where: { id: discountCodeId, eventId, isScholarship: false },
-          select: { id: true },
-        });
-        if (!code) {
+    await updateEventSponsorCustomBenefits(
+      eventId,
+      eventSponsorId,
+      async ({ current, eventSponsor: es, tx }) => {
+        if (!isCommunityPartnerTier(es.tier)) {
           throw new PartnerDiscountLinkError(
-            "Discount code not found for this event.",
+            "Community partner not found for this event.",
           );
         }
-        const holder = await tx.eventSponsor.findFirst({
-          where: {
-            eventId,
-            id: { not: es.id },
-            customBenefits: {
-              path: [PARTNER_DISCOUNT_CODE_KEY],
-              equals: discountCodeId,
+
+        if (discountCodeId) {
+          const code = await tx.discountCode.findFirst({
+            where: { id: discountCodeId, eventId, isScholarship: false },
+            select: { id: true },
+          });
+          if (!code) {
+            throw new PartnerDiscountLinkError(
+              "Discount code not found for this event.",
+            );
+          }
+          const holder = await tx.eventSponsor.findFirst({
+            where: {
+              eventId,
+              id: { not: es.id },
+              customBenefits: {
+                path: [PARTNER_DISCOUNT_CODE_KEY],
+                equals: discountCodeId,
+              },
             },
-          },
-          select: { id: true },
-        });
-        if (holder) {
-          throw new PartnerDiscountLinkError(
-            "That discount code is already linked to another partner.",
-          );
+            select: { id: true },
+          });
+          if (holder) {
+            throw new PartnerDiscountLinkError(
+              "That discount code is already linked to another partner.",
+            );
+          }
         }
-      }
 
-      const next = mergePartnerDiscountCodeId(
-        es.customBenefits,
-        discountCodeId,
-      );
-      await tx.eventSponsor.update({
-        where: { id: es.id },
-        data: {
-          customBenefits:
-            next === null ? Prisma.DbNull : (next as Prisma.InputJsonValue),
-        },
-      });
-    });
+        const next = mergePartnerDiscountCodeId(current, discountCodeId);
+        return { customBenefits: next, result: undefined };
+      },
+    );
   } catch (error) {
+    if (error instanceof EventSponsorCustomBenefitsNotFoundError) {
+      throw new PartnerDiscountLinkError(
+        "Community partner not found for this event.",
+      );
+    }
     if (isSerializationConflict(error)) {
       throw new PartnerDiscountLinkError(
         "Partner discount codes changed at the same time. Reload and try again.",
