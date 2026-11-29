@@ -235,8 +235,8 @@ test("no after files cannot match", () => {
 // merge-base. A missing blob still fails the test.
 const SPLIT_BASE_SHA = "9b00d21f8ccb1622334d1146b2f8059b45c7f120";
 
-// Freeze the actual split tree for historical equivalence. Current behavior
-// and public exports are exercised by the data-subject Vitest suites.
+// Freeze the actual split tree for historical equivalence. The live check
+// below protects all declarations against the reviewed keyed-writer baseline.
 const SPLIT_AFTER_SHA = "18240aee1d1db5758ef173f10f8324e6ffbf4ce1";
 test("the historical split preserves every declaration from its base", () => {
   const repo = path.resolve(path.dirname(fileURLToPath(import.meta.url)), "..");
@@ -290,4 +290,29 @@ test("the pre-keyed writer snapshot preserves the documented split deltas", () =
   const result = compareDeclarations(expected, after);
   assert.equal(result.ok, true, formatReport(result, before.sha));
   assert.equal(result.declarationCount > 0, true);
+});
+
+test("live split declarations match the reviewed keyed-receipt baseline", () => {
+  const repo = path.resolve(path.dirname(fileURLToPath(import.meta.url)), "..");
+  // #489 intentionally changes writers and aliases. Pin that reviewed change,
+  // then compare every live declaration, including the unaffected helpers.
+  const keyedWriterBase = "cedaa70f6460374d0d50876e2f5420cd375c529c";
+  const existing = new Set(["erase.ts", "export.ts", "index.ts", "subject.ts", "volunteers.ts", "email-identity.ts"]);
+  const files = readAfterDirectory(path.join(repo, "src/lib/data-subject-rights"))
+    .filter(file => existing.has(file.name));
+  assert.equal(files.length, existing.size);
+  const contract = (text, name) => {
+    const parsed = parseTopLevel(text, name);
+    return {
+      declarations: parsed.declarations.map(({ name, kind, text, exported }) => ({ name, kind, text, exported })),
+      bridges: parsed.bridges,
+      bridgeErrors: parsed.bridgeErrors,
+    };
+  };
+  for (const file of files) {
+    const before = execFileSync("git", ["show", `${keyedWriterBase}:src/lib/data-subject-rights/${file.name}`], {
+      cwd: repo, encoding: "utf8", maxBuffer: 32 * 1024 * 1024,
+    });
+    assert.deepEqual(contract(file.text, file.name), contract(before, file.name), file.name);
+  }
 });
