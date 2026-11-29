@@ -228,3 +228,10 @@ it('canonical ledger housekeeping is a write-free fixed point', async () => {
   await rewriteDiscoveredLedger(state.db, email, ['old']);
   expect(update).not.toHaveBeenCalled();
 });
+it('an alias request keeps mailbox ownership exact even when its account can be resolved', async () => {
+  const state = ledger();
+  const { anonymizeEmail } = await import('@/lib/data-subject-rights/alias');
+  const request = await createErasureRequest(state.db, { ...input, subjectEmail: anonymizeEmail(email) });
+  expect(request.verifiedClerkIds).toEqual([]);
+  expect(request.activeErasureKey).toMatch(/^dsa1\.[0-9a-f]{64}$/);
+});
