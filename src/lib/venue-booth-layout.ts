@@ -4,10 +4,8 @@
  */
 
 /**
- * Venue-level booth layout helpers (#276).
- *
- * Pure planning/validation — no Prisma. Server actions and services call
- * planVenueBoothInstantiation before writing event-scoped BoothSpace rows.
+ * Plan and validate venue booth layouts without Prisma before services create event-scoped
+ * BoothSpace rows.
  */
 
 import {
@@ -29,7 +27,7 @@ export type VenueBoothTemplate = {
   sizeLabel: string;
   geometry: unknown;
   displayOrder: number;
-  /** Venue-template lifecycle (#992). Archived templates never instantiate. */
+  /** Exclude archived venue templates from instantiation. */
   archived?: boolean;
 };
 
@@ -47,7 +45,7 @@ export type InstantiationPlan = {
   skippedAlreadyInstantiated: string[];
   /** Selected venue booth ids that were not in the layout template set. */
   skippedMissing: string[];
-  /** Selected archived templates — hard-excluded, never instantiated (#992). */
+  /** Booth numbers of selected templates skipped because they are archived. */
   skippedArchived: string[];
 };
 
@@ -154,10 +152,8 @@ export function normalizeOptionalFloorPlanUrl(
 }
 
 /**
- * Plan which venue template booths should become event BoothSpace rows.
- * Skips booth numbers already on the event (unique constraint safe).
- * Dedupes selected ids while preserving first-seen order.
- * Archived templates are hard-excluded (#992): never instantiated, even if selected.
+ * Plan event BoothSpace rows from selected active venue templates. Deduplicate template IDs in
+ * first-seen order and skip booth numbers already present on the event.
  */
 export function planVenueBoothInstantiation(args: {
   selectedVenueBoothIds: string[];

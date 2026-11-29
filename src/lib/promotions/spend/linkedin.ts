@@ -4,11 +4,8 @@
  */
 
 /**
- * LinkedIn Ads analytics spend provider (#441).
- *
- * Connection + campaign CRUD live under promotions/channels/linkedin (#440).
- * Analytics (spend/clicks/impressions) are a separate insights surface; this
- * provider degrades when OAuth is missing or analytics are not wired yet.
+ * Keep LinkedIn performance insights separate from campaign management and degrade cleanly when
+ * OAuth or analytics support is unavailable.
  */
 
 import type {

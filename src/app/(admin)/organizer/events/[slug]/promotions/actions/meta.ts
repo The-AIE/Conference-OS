@@ -289,4 +289,4 @@ export async function testMetaAdsConnection(): Promise<
   };
 }
 
-// ─── #439 Google Ads channel ─────────────────────────────────────────────
+// Google ad-channel actions live in the sibling google module.

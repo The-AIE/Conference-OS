@@ -20,9 +20,8 @@ interface CheckinEventPageProps {
 }
 
 /**
- * Kiosk-friendly onsite check-in for CHECKIN role (+ admin) (#5).
- * Reuses the organizer CheckInApp; page gate is checkin/admin only —
- * not requireAdmin, so general /organizer stays closed to checkin staff.
+ * Share the organizer CheckInApp with the onsite kiosk while restricting the page to CHECKIN staff
+ * and admins. This gate does not grant CHECKIN staff access to general /organizer pages.
  */
 export default async function CheckinEventPage({ params }: CheckinEventPageProps) {
   if (!isClerkConfigured) {

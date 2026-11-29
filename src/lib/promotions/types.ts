@@ -4,11 +4,8 @@
  */
 
 /**
- * Shared types for the promotions module foundation (#436 / B44).
- *
- * The export package shape is intentionally stable so channel adapters
- * (Meta #438, Google/LinkedIn later) and the skills library (#437) can
- * consume stored assets without re-deriving copy or UTMs.
+ * Keep the stored promotions package stable and versioned so adapters and skills consume assets
+ * without re-deriving copy or UTM destinations.
  */
 
 /** Prebuilt campaign intents organizers pick when generating assets. */
@@ -30,10 +27,8 @@ const LANDING_TARGETS = ['register', 'cfp', 'event'] as const;
 export type LandingTarget = (typeof LANDING_TARGETS)[number];
 
 /**
- * Soft channel packaging hint for copy/UTM shape (#1219).
- * Selecting a hint does not create or push campaigns on Meta/Google/LinkedIn.
- * The promotions page produces downloadable ad asset packages only — organizers
- * paste them into the ad platform tools themselves.
+ * Treat channel selection as a packaging hint only. It shapes copy and UTM output but does not
+ * create or publish campaigns; organizers may download and use the assets in external ad tools.
  */
 const CHANNEL_HINTS = ['meta', 'google', 'linkedin', 'generic'] as const;
 export type ChannelHint = (typeof CHANNEL_HINTS)[number];
@@ -106,9 +101,9 @@ export interface EventAdContext {
   ticketSummary?: string | null;
   venueCity?: string | null;
   venueState?: string | null;
-  /** Optional program tracks for track-spotlight playbooks (#437). */
+  /** Include optional program tracks for track-spotlight playbooks. */
   tracks?: Array<{ name: string; description?: string | null }>;
-  /** Optional sponsors for sponsor thank-you playbooks (#437). */
+  /** Include optional sponsors for sponsor thank-you playbooks. */
   sponsors?: Array<{ companyName: string; tierName?: string | null }>;
   ticketSaleOpen?: boolean | null;
   cfpOpen?: boolean | null;

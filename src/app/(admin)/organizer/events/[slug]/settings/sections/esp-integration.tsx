@@ -27,8 +27,8 @@ const espProviderLabels: Record<string, string> = {
 };
 
 /**
- * Read-only ESP status for the event settings tab (#658).
- * Provider / list / enablement live on SiteIntegrationSettings.
+ * Show event ESP status read-only because provider, list, and enablement are stored in
+ * SiteIntegrationSettings.
  */
 export default function EspIntegrationSection({
   binding,

@@ -5,9 +5,8 @@
  */
 
 /**
- * Onboarding entry-point routing editor (#79, backlog B38):
- * - Newsletter box → post-subscribe redirect to a Beehiiv signup flow
- * - Registration → ESP sync tags (`signup-flow:<id>`) for Beehiiv automations
+ * Route newsletter subscribers to a Beehiiv signup flow after subscribing, and attach
+ * signup-flow:<id> tags during registration ESP sync for Beehiiv automations.
  */
 
 import { useId, useState } from "react";

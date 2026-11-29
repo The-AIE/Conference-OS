@@ -353,7 +353,7 @@ export async function deleteRoom(roomId: string): Promise<ActionResult> {
   }
 }
 
-// ─── Venue booth layouts (#276) ───────────────────────────
+// Manage booth layouts within a venue.
 
 export interface LayoutInput {
   venueId: string;

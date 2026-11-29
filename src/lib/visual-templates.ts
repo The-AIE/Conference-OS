@@ -4,16 +4,9 @@
  */
 
 /**
- * Public-site visual templates (#661).
- *
- * Structure layer (nav weight, hero shape, type ramp, schedule/speaker layout)
- * lives here. Brand tokens stay on Event.theme* and content on EventPageConfig.
- *
- * Persistence without a schema migration: store the chosen id on
- * `Event.features.visual_template` as a string (`"orbit"` | `"broadside"`).
- * Missing / unknown → Orbit so every existing event is unchanged.
- * Feature-flag booleans on the same JSON map are preserved; `parseEventFeatures`
- * already ignores non-boolean values.
+ * Define public visual structure separately from event brand and content. Store orbit or broadside
+ * in Event.features.visual_template, default unknown or missing values to orbit, and preserve
+ * boolean feature flags in the same JSON object.
  */
 
 export const VISUAL_TEMPLATE_IDS = ['orbit', 'broadside'] as const;
@@ -147,10 +140,8 @@ export function visualTemplateDataAttr(id: VisualTemplateId): string {
 }
 
 /**
- * Accent authority (#661): Event.themeAccentColor is canonical.
- * EventPageConfig.accentColor is legacy fallback only when Event accent is null.
- * themePrimaryColor is last-resort branding, not a substitute for accent when
- * an Event accent exists.
+ * Use Event.themeAccentColor as the canonical accent, EventPageConfig.accentColor only as a legacy
+ * fallback, and themePrimaryColor only when neither accent is a valid hex value.
  */
 export function resolveCanonicalAccent(input: {
   themeAccentColor?: string | null;

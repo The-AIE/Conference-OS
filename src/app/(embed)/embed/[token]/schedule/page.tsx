@@ -71,9 +71,8 @@ export default async function EmbedSchedulePage({
     notFound();
   }
 
-  // #116 private-event interaction: serving via an enabled EmbedConfig with a
-  // non-empty allowlist is the organizer's explicit allow. Empty allowlist and
-  // disabled configs remain fail-closed below.
+  // Treat an enabled EmbedConfig with a nonempty allowlist as the organizer's explicit permission to
+  // embed a private event. Disabled configurations and empty allowlists fail closed.
 
   const headerStore = await headers();
   const requestHost = hostFromOriginOrReferer(
