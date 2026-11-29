@@ -74,9 +74,9 @@ export async function updateEvent(
         next,
         "keep"
       );
-      // Same #1193 gate as the Event Details form: moving days under an
-      // existing schedule needs an explicit answer. plan.shouldClearSchedule
-      // is always false here because only "keep" is accepted above.
+      // Require explicit confirmation when date changes move an existing schedule to different days,
+      // matching the Event Details form. Only keep is accepted here, so plan.shouldClearSchedule remains
+      // false.
       if (plan.needsScheduleConfirmation && scheduleOnDateChange !== "keep") {
         throw new Error(
           `This event has ${plan.sessionCount} sessions and the new dates move to different calendar days (UTC), which leaves the schedule on its current days. Send scheduleOnDateChange: "keep" to confirm.`

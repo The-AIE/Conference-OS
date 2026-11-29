@@ -23,10 +23,8 @@ import {
 function captureMarketingAttribution(req: NextRequest, response: NextResponse) {
   const currentTouch = utmTouchFromSearchParams(req.nextUrl.searchParams);
   const refCode = normalizeReferralCode(req.nextUrl.searchParams.get("ref"));
-  // Only write attribution cookies when there is something to attribute
-  // (UTM and/or referral). Bare event-page visits used to mint cos_vid on
-  // every hit, which forced Cache-Control: private/no-store and CDN MISS
-  // on every public event HTML request (#399).
+  // Write attribution cookies only when UTM or referral data is present. Minting cos_vid on bare
+  // event visits would force private/no-store responses and prevent public HTML cache hits.
   if (!hasUtmTouch(currentTouch) && !refCode) return response;
 
   const cookieOptions = {
@@ -60,8 +58,8 @@ function captureMarketingAttribution(req: NextRequest, response: NextResponse) {
     );
   }
 
-  // #246: persist inbound referral code for conversion attribution.
-  // Click counting happens in page/server helpers (not middleware — no DB).
+  // Persist inbound referral codes for conversion attribution. Count clicks in page/server helpers
+  // because middleware does not access the database.
   if (refCode) {
     response.cookies.set(REFERRAL_COOKIE, refCode, {
       ...cookieOptions,

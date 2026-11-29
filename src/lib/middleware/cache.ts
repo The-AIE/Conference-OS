@@ -70,15 +70,10 @@ export function applyPublicCacheHeaders(
   // route-level private,no-store (or default no shared cache).
   if (!isPublicCacheablePath(req.nextUrl.pathname)) return response;
 
-  // #1169: Per-request CSP nonces in HTML must never be share-cached with a
-  // CDN. Checked here, immediately before public-cache promotion — after the
-  // explicit private,no-store branches above, so a nonce never suppresses
-  // that stronger, more specific directive for access-gated/personalized
-  // responses. Check both: CSP_NONCE_HEADER (set explicitly on the response
-  // by the custom-domain rewrite path) and the Content-Security-Policy
-  // header's embedded 'nonce-…' directive (the default nextWithCsp() path
-  // only ever sets CSP_NONCE_HEADER on the *request*, not the response — the
-  // nonce is only visible on the response inside the CSP header string).
+  // Never promote nonce-bearing HTML into the shared CDN cache, checking both CSP_NONCE_HEADER on
+  // custom-domain responses and nonce directives embedded in Content-Security-Policy for
+  // nextWithCsp(). Run this check after explicit private/no-store branches so nonce handling cannot
+  // suppress stronger restrictions for personalized or gated responses.
   if (
     response.headers.get(CSP_NONCE_HEADER) ||
     response.headers.get("Content-Security-Policy")?.includes("'nonce-")
