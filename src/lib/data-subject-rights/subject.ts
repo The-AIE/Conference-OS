@@ -226,7 +226,7 @@ function isSerializationConflict(error: unknown): boolean {
 export type EraseDataSubjectResult = {
   requestId: string;
   status: 'COMPLETED';
-  reason?: 'UNVERIFIED_LINKED_ACCOUNT_ROWS_RETAINED' | 'UNSUPPORTED_ACCOUNT_ID_ADDRESS_ONLY';
+  reason?: 'UNVERIFIED_LINKED_ACCOUNT_ROWS_RETAINED' | 'UNSUPPORTED_ACCOUNT_ID_ADDRESS_ONLY' | 'UNVERIFIED_LINKED_ACCOUNT_ROWS_RETAINED; UNSUPPORTED_ACCOUNT_ID_ADDRESS_ONLY';
   alreadyErased: boolean;
   registrationsUpdated: number;
   scholarshipApplicationsUpdated: number;
@@ -274,7 +274,8 @@ function registrationInclude() {
 
 async function findSubjectRegistrations(
   db: DataSubjectDb,
-  subjectEmail: string
+  subjectEmail: string,
+  verifiedClerkIds?: readonly string[],
 ) {
   const emails = subjectEmailLookupValues(subjectEmail);
   const byEmail = await db.registration.findMany({
@@ -286,7 +287,8 @@ async function findSubjectRegistrations(
     include: registrationInclude(),
   });
 
-  const clerkUserIds = [
+  // Erasure supplies verified IDs; export retains its existing registration attribution.
+  const clerkUserIds = verifiedClerkIds ? [...verifiedClerkIds] : [
     ...new Set(
       byEmail
         .map((r) => r.clerkUserId)

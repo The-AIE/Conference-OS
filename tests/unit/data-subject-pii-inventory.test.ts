@@ -1030,7 +1030,7 @@ function assertPrimaryWritePayloads(text: string, overrides: Readonly<Record<str
     if (isClient(node) && !bindings.has(node) && !approvedReferences.has(node)) {
       const parent = node.parent;
       const reader = symbolOf(node) !== outerSymbol && ts.isCallExpression(parent) && parent.arguments[0] === node &&
-        parent.arguments.length === 2 && !parent.arguments.some(ts.isSpreadElement) &&
+        (parent.arguments.length === 2 || (parent.arguments.length === 3 && isHelper(parent.expression, 'findSubjectRegistrations'))) && !parent.arguments.some(ts.isSpreadElement) &&
         readHelpers.some(([name]) => isHelper(parent.expression, name));
       if (!reader) throw new Error('unproven transaction reference: computed or indirect primary access, alias, raw query or unapproved helper');
     }
@@ -1072,6 +1072,17 @@ function assertPrimaryWritePayloads(text: string, overrides: Readonly<Record<str
       !ts.isIdentifier(subjectSource.expression) || symbolOf(subjectSource.expression) !== symbolOf(eraser.parameters[1]!.name)) {
     throw new Error('claim admission must preserve the original subject and input');
   }
+  const checkRegistrationOwnership = (node: ts.Node): void => {
+    if (ts.isCallExpression(node) && isHelper(node.expression, 'findSubjectRegistrations')) {
+      const ids = node.arguments[2];
+      if (node.arguments.length !== 3 || !ids || !ts.isPropertyAccessExpression(ids) || ids.name.text !== 'verifiedClerkIds' ||
+          !ts.isIdentifier(ids.expression) || symbolOf(ids.expression) !== symbolOf(requestBinding.name)) {
+        throw new Error('registration lookup must use the admitted verified account IDs');
+      }
+    }
+    ts.forEachChild(node, checkRegistrationOwnership);
+  };
+  checkRegistrationOwnership(source);
   const claimCheck = claimChecks[0]!;
   const awaitedCheck = claimCheck.parent;
   const statement = awaitedCheck.parent;
@@ -2068,4 +2079,12 @@ it.each(["'victim@example.com'", 'otherInput.subjectEmail'])('rejects substituti
   expect(text).toContain(source);
   expect(() => assertPrimaryWritePayloads(text.replace(source, `normalizeSubjectEmail(${replacement})`)))
     .toThrow(new Error('claim admission must preserve the original subject and input'));
+});
+
+it.each(['', ', undefined', ', []', ', otherRequest.verifiedClerkIds', ', request.otherIds'])('requires verified registration ownership from admission: %s', argument => {
+  const text = readFileSync(path.resolve('src/lib/data-subject-rights/erase.ts'), 'utf8');
+  const call = 'findSubjectRegistrations(tx, subjectEmail, request.verifiedClerkIds)';
+  expect(text.split(call)).toHaveLength(2);
+  expect(() => assertPrimaryWritePayloads(text.replace(call, `findSubjectRegistrations(tx, subjectEmail${argument})`)))
+    .toThrow(new Error('registration lookup must use the admitted verified account IDs'));
 });

@@ -5,7 +5,7 @@
 
 /** Success toast copy. Volunteer counters stay visible when registrations are zero. */
 export function erasureSuccessToast(result: {
-  reason?: 'UNVERIFIED_LINKED_ACCOUNT_ROWS_RETAINED' | 'UNSUPPORTED_ACCOUNT_ID_ADDRESS_ONLY';
+  reason?: 'UNVERIFIED_LINKED_ACCOUNT_ROWS_RETAINED' | 'UNSUPPORTED_ACCOUNT_ID_ADDRESS_ONLY' | 'UNVERIFIED_LINKED_ACCOUNT_ROWS_RETAINED; UNSUPPORTED_ACCOUNT_ID_ADDRESS_ONLY';
   alreadyErased: boolean;
   registrationsUpdated: number;
   volunteerProfilesUpdated: number;

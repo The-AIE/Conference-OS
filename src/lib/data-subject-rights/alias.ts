@@ -202,6 +202,7 @@ export function historicalProcessActor(value: string | null | undefined): string
 export const FIXED_REQUEST_NOTES: readonly (string | RegExp)[] = [
   'Historical request evidence retained; personal details removed.',
   'UNVERIFIED_LINKED_ACCOUNT_ROWS_RETAINED', 'UNSUPPORTED_ACCOUNT_ID_ADDRESS_ONLY',
+  'UNVERIFIED_LINKED_ACCOUNT_ROWS_RETAINED; UNSUPPORTED_ACCOUNT_ID_ADDRESS_ONLY',
   'Erasure in progress', 'Export in progress', 'ERASURE_FAILED', 'EXPORT_FAILED',
   'Volunteer waiver acceptance requires manual review before erasure',
   'Erasure completed (no matching records; no-op).',

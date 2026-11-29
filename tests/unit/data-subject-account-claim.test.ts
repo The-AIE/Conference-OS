@@ -193,9 +193,16 @@ it.each([false, true])('registration-linked account is erased only with verified
   vi.mocked(findUserIdsWithVerifiedEmail).mockResolvedValue(verified ? ['user_foreign'] : []);
   const state = ledger();
   const registration = { id: 'reg_1', email, clerkUserId: 'user_foreign', firstName: 'Ada', lastName: 'Lovelace', phone: null, emailVerifyTokenHash: null, phoneVerifyCodeHash: null, answers: [] };
+  const neighbor = { ...registration, id: 'reg_neighbor', email: 'bob@example.com' };
   const foreign = { id: 'cfp_1', email: 'bob@example.com', clerkUserId: 'user_foreign', firstName: 'Bob', lastName: 'Neighbor' };
   Object.assign(state.db, emptyProductTables(), {
-    registration: { findMany: async () => [registration], updateMany: async ({ data }: { data: object }) => { Object.assign(registration, data); return { count: 1 }; } },
+    registration: {
+      findMany: async ({ where }: { where: { clerkUserId?: { in: string[] } } }) => where.clerkUserId ? [neighbor].filter(row => where.clerkUserId!.in.includes(row.clerkUserId)) : [registration],
+      updateMany: async ({ where, data }: { where: { id: { in: string[] } }; data: object }) => {
+        const rows = [registration, neighbor].filter(row => where.id.in.includes(row.id));
+        rows.forEach(row => Object.assign(row, data)); return { count: rows.length };
+      },
+    },
     cfpSubmission: {
       findMany: async ({ where }: { where: unknown }) => JSON.stringify(where).includes('user_foreign') || JSON.stringify(where).includes('user_operator') ? [foreign] : [],
       updateMany: async ({ data }: { data: object }) => { Object.assign(foreign, data); return { count: 1 }; },
@@ -203,7 +210,8 @@ it.each([false, true])('registration-linked account is erased only with verified
   });
   const { eraseDataSubject } = await import('@/lib/data-subject-rights');
   const result = await eraseDataSubject(state.db, { ...input, confirm: true });
-  expect(result.registrationsUpdated).toBe(1);
+  expect(result.registrationsUpdated).toBe(verified ? 2 : 1);
+  expect(neighbor.email).toBe(verified ? (await import('@/lib/data-subject-rights/alias')).anonymizeEmail('bob@example.com') : 'bob@example.com');
   expect(result.cfpSubmissionsUpdated).toBe(verified ? 1 : 0);
   expect(result.status).toBe('COMPLETED');
   if (verified) {
@@ -296,7 +304,7 @@ it('an unexpected historical requester does not block export or stale retirement
   expect(state.rows[0]).toMatchObject({ status: 'FAILED', requestedByClerkId: 'unknown', subjectEmail: subjectLedgerKey(email) });
   expect(state.rows[2].status).toBe('PROCESSING');
 });
-it('an unsupported provider ID refuses the account claim but permits address erasure', async () => {
+it.each([false, true])('an unsupported provider ID permits address erasure and retains every applicable reason: %s', async linked => {
   vi.mocked(findUserIdsWithVerifiedEmail).mockResolvedValue(['provider_subject']);
   const state = ledger();
   const request = await createErasureRequest(state.db, input);
@@ -304,9 +312,13 @@ it('an unsupported provider ID refuses the account claim but permits address era
   expect(state.rows[0].notes).toBe('UNSUPPORTED_ACCOUNT_ID_ADDRESS_ONLY');
   const other = ledger();
   Object.assign(other.db, emptyProductTables());
+  if (linked) Object.assign(other.db, { registration: {
+    findMany: async () => [{ id: 'reg_unsupported', email, clerkUserId: 'provider_subject', firstName: 'Ada', lastName: 'Lovelace', answers: [] }],
+    updateMany: async () => ({ count: 1 }),
+  } });
   const { eraseDataSubject } = await import('@/lib/data-subject-rights');
   const result = await eraseDataSubject(other.db, { ...input, confirm: true });
-  expect(result).toMatchObject({ status: 'COMPLETED', reason: 'UNSUPPORTED_ACCOUNT_ID_ADDRESS_ONLY' });
+  expect(result).toMatchObject({ status: 'COMPLETED', reason: linked ? 'UNVERIFIED_LINKED_ACCOUNT_ROWS_RETAINED; UNSUPPORTED_ACCOUNT_ID_ADDRESS_ONLY' : 'UNSUPPORTED_ACCOUNT_ID_ADDRESS_ONLY' });
   expect(other.rows[0]).toMatchObject({ status: 'COMPLETED', notes: result.reason });
 });
 it.each(['data_subject.erasure', 'data_subject.export'])('legacy %s receipts retain failure evidence', async action => {
@@ -333,4 +345,16 @@ it('housekeeping CAS refuses a row that becomes processing without a new timesta
   });
   await rewriteDiscoveredLedger(state.db, email, ['old']);
   expect(state.rows[0]).toMatchObject({ subjectEmail: email, status: 'PROCESSING', notes: email });
+});
+
+it('export retains its legacy registration-linked attribution until layer 4 PR 2', async () => {
+  const state = ledger();
+  const registration = { id: 'reg_1', email, clerkUserId: 'user_subject', firstName: 'Ada', lastName: 'Lovelace', createdAt: new Date('2026-01-01'), answers: [] };
+  const neighbor = { ...registration, id: 'reg_2', email: 'other@example.com' };
+  Object.assign(state.db, emptyProductTables(), { registration: {
+    findMany: async ({ where }: { where: { clerkUserId?: unknown } }) => where.clerkUserId ? [neighbor] : [registration],
+  } });
+  const { exportDataSubject } = await import('@/lib/data-subject-rights');
+  const result = await exportDataSubject(state.db, input);
+  expect(result.bundle.registrations.map(row => row.id)).toEqual(['reg_1', 'reg_2']);
 });
