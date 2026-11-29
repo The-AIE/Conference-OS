@@ -33,6 +33,13 @@ const pairedDeletes = {
 };
 const crmDeletes = ['crmContactLink', 'crmNote', 'crmTask', 'crmTagAssignment', 'crmActivity', 'crmDeliverable'];
 
+const eventScopedModels = [
+  'directoryProfile', 'sessionSignup', 'eventReview', 'directoryConnectToken',
+  'ceParticipantProfile', 'sessionAttendanceEvidence', 'attendanceException',
+  ...Object.keys(pairedDeletes), ...crmDeletes, 'sponsorCompTicket',
+  'scholarshipApplication', 'mediaRegistration', 'supportCase', 'espSync', 'crmSync',
+];
+
 function matches(row: Row, where: Row): boolean {
   return Object.entries(where).every(([key, value]) => {
     if (key === 'OR') return (value as Row[]).some((part) => matches(row, part));
@@ -73,7 +80,7 @@ beforeEach(() => {
   seam.failAt = '';
   state = {
     registration: [{
-      id: 'reg', firstName: 'Old', lastName: 'Holder', email: 'old@example.com',
+      id: 'reg', eventId: 'event', firstName: 'Old', lastName: 'Holder', email: 'old@example.com',
       clerkUserId: 'old-clerk', ticketTypeId: 'ticket', ticketType: { name: 'Pass' },
       event: { id: 'event', slug: input.eventSlug, name: 'Event', ticketTransfersEnabled: true,
         startDate: new Date('2027-03-01T00:00:00Z'), timezone: 'UTC' },
@@ -121,6 +128,9 @@ beforeEach(() => {
       { id: 'other-person', subjectId: 'other', subjectKind: 'REGISTRATION' },
       { id: 'other-kind', subjectId: 'reg', subjectKind: 'SPEAKER' },
     ];
+  }
+  for (const model of eventScopedModels) {
+    for (const row of state[model]) row.eventId = 'event';
   }
   Object.assign(seam.db, database(state), {
     $transaction: async (callback: (tx: ReturnType<typeof database>) => Promise<unknown>) => {
@@ -184,8 +194,21 @@ describe('transfer holder privacy', () => {
 
   it('removes previous holder sync links without clearing other people or record types', async () => {
     expect(await transferTicket(input)).toMatchObject({ data: { completed: true } });
-    expect(state.espSync).toEqual([{ recordId: 'other', recordType: 'REGISTRATION' }]);
-    expect(state.crmSync).toEqual([{ recordId: 'reg', recordType: 'sponsor' }]);
+    expect(state.espSync).toEqual([{ recordId: 'other', recordType: 'REGISTRATION', eventId: 'event' }]);
+    expect(state.crmSync).toEqual([{ recordId: 'reg', recordType: 'sponsor', eventId: 'event' }]);
+  });
+
+  it('scopes holder cleanup to the registration event on every model with an eventId', async () => {
+    const protectedRows = Object.fromEntries(eventScopedModels.map((model) => {
+      const row = { ...structuredClone(state[model][0]), id: `foreign-${model}`, eventId: 'other-event' };
+      state[model].push(row);
+      return [model, structuredClone(row)];
+    }));
+    expect(await transferTicket(input)).toMatchObject({ data: { completed: true } });
+    for (const model of eventScopedModels) {
+      expect(state[model].filter((row) => row.eventId === 'other-event'), model).toEqual([protectedRows[model]]);
+      expect(state[model].filter((row) => row.eventId === 'event' && row.registrationId === 'reg'), model).toEqual([]);
+    }
   });
 
   it('rolls the identity, all deletes and audit back if any cleanup write fails', async () => {
