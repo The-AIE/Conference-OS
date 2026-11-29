@@ -195,6 +195,7 @@ export function processActor(value: string | null): string {
 /** Closed note formats emitted by the ledger writers; numeric slots contain counts only. */
 export const FIXED_REQUEST_NOTES: readonly (string | RegExp)[] = [
   'Historical request evidence retained; personal details removed.',
+  'UNVERIFIED_LINKED_ACCOUNT_ROWS_RETAINED',
   'Erasure in progress', 'Export in progress', 'ERASURE_FAILED', 'EXPORT_FAILED',
   'Volunteer waiver acceptance requires manual review before erasure',
   'Erasure completed (no matching records; no-op).',

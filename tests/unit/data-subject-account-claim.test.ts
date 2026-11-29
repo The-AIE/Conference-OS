@@ -189,7 +189,8 @@ it('export completion and catch preserve a concurrently retired request', async 
   expect(state.rows[0]).toMatchObject({ status: 'FAILED', notes: 'retired' });
   expect(state.receipts).toEqual([]);
 });
-it('stored registration and operator IDs never widen CFP account ownership', async () => {
+it.each([false, true])('registration-linked account is erased only with verified ownership: %s', async verified => {
+  vi.mocked(findUserIdsWithVerifiedEmail).mockResolvedValue(verified ? ['user_foreign'] : []);
   const state = ledger();
   const registration = { id: 'reg_1', email, clerkUserId: 'user_foreign', firstName: 'Ada', lastName: 'Lovelace', phone: null, emailVerifyTokenHash: null, phoneVerifyCodeHash: null, answers: [] };
   const foreign = { id: 'cfp_1', email: 'bob@example.com', clerkUserId: 'user_foreign', firstName: 'Bob', lastName: 'Neighbor' };
@@ -203,8 +204,17 @@ it('stored registration and operator IDs never widen CFP account ownership', asy
   const { eraseDataSubject } = await import('@/lib/data-subject-rights');
   const result = await eraseDataSubject(state.db, { ...input, confirm: true });
   expect(result.registrationsUpdated).toBe(1);
-  expect(result.cfpSubmissionsUpdated).toBe(0);
-  expect(foreign).toEqual({ id: 'cfp_1', email: 'bob@example.com', clerkUserId: 'user_foreign', firstName: 'Bob', lastName: 'Neighbor' });
+  expect(result.cfpSubmissionsUpdated).toBe(verified ? 1 : 0);
+  expect(result.status).toBe('COMPLETED');
+  if (verified) {
+    expect(foreign.firstName).toBe('Redacted');
+    expect(result.reason).toBeUndefined();
+  } else {
+    expect(foreign).toEqual({ id: 'cfp_1', email: 'bob@example.com', clerkUserId: 'user_foreign', firstName: 'Bob', lastName: 'Neighbor' });
+    expect(result.reason).toBe('UNVERIFIED_LINKED_ACCOUNT_ROWS_RETAINED');
+    expect(state.rows[0]).toMatchObject({ status: 'COMPLETED', notes: result.reason });
+    expect(state.receipts[0]).toMatchObject({ diff: { status: 'COMPLETED', reason: result.reason } });
+  }
 });
 it('historical ledger housekeeping refuses an ambiguous operator before any rewrite', async () => {
   const state = ledger();

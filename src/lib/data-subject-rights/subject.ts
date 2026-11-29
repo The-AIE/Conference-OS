@@ -226,6 +226,7 @@ function isSerializationConflict(error: unknown): boolean {
 export type EraseDataSubjectResult = {
   requestId: string;
   status: 'COMPLETED';
+  reason?: 'UNVERIFIED_LINKED_ACCOUNT_ROWS_RETAINED';
   alreadyErased: boolean;
   registrationsUpdated: number;
   scholarshipApplicationsUpdated: number;

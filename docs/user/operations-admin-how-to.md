@@ -212,6 +212,13 @@ files. It scrubs notes on legacy plaintext rows and replaces notes outside the
 closed fixed-format allowlist with “Historical request evidence retained;
 personal details removed.” Already-keyed rows retain known fixed notes, including
 waiver manual-review failures, completion counts, and retirement reasons.
+A completed erasure marked `UNVERIFIED_LINKED_ACCOUNT_ROWS_RETAINED` means a
+registration linked to an account whose ownership was not verified for this
+request. Address-matched data was erased, but account-keyed rows (such as CFP
+submissions under another email) were retained. Ask the subject to make the
+request while signed in to that account. The code appears in the request notes
+and completion result; completion does not claim those retained rows were erased.
+
 Historical receipt canonicalization is available to the forthcoming catalog
 executor; this intermediate writer does not yet rewrite all historical receipts.
 

@@ -20,6 +20,10 @@ it.each(['alias', 'requests', 'erase', 'export', 'watchdog'])('enumerates every 
   };
   collect(source);
   const formats = (node: ts.Expression): string[] => {
+    if (ts.isParenthesizedExpression(node)) return formats(node.expression);
+    if (ts.isAsExpression(node)) return formats(node.expression);
+    if (ts.isIdentifier(node) && node.text === 'undefined') return [];
+    if (ts.isBinaryExpression(node) && node.operatorToken.kind === ts.SyntaxKind.QuestionQuestionToken) return [...formats(node.left), ...formats(node.right)];
     if (ts.isStringLiteralLike(node)) return [node.text];
     if (ts.isConditionalExpression(node)) return [...formats(node.whenTrue), ...formats(node.whenFalse)];
     if (ts.isTemplateExpression(node)) return [node.head.text + node.templateSpans.map(span => `0${span.literal.text}`).join('')];

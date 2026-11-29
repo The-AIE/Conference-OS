@@ -5,11 +5,15 @@
 
 /** Success toast copy. Volunteer counters stay visible when registrations are zero. */
 export function erasureSuccessToast(result: {
+  reason?: 'UNVERIFIED_LINKED_ACCOUNT_ROWS_RETAINED';
   alreadyErased: boolean;
   registrationsUpdated: number;
   volunteerProfilesUpdated: number;
   volunteerBenefitGrantsUpdated: number;
 }): string {
+  if (result.reason) {
+    return `Erasure completed. ${result.reason}: linked account rows were retained. Ask the subject to make the request while signed in to that account.`;
+  }
   if (result.alreadyErased) {
     return 'Erasure completed (already anonymized or no records — idempotent).';
   }

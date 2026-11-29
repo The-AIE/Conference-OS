@@ -82,6 +82,8 @@ export async function eraseDataSubject(
       async (tx) => {
         await assertErasureClaim(tx, request);
         const { registrations } = await findSubjectRegistrations(tx, subjectEmail);
+        const reason = registrations.some(row => row.clerkUserId && !request.verifiedClerkIds.includes(row.clerkUserId))
+          ? 'UNVERIFIED_LINKED_ACCOUNT_ROWS_RETAINED' as const : undefined;
         const emails = subjectEmailLookupValues(subjectEmail);
         const emailOr = emails.map((email) => ({
           email: { equals: email, mode: 'insensitive' as const },
@@ -402,11 +404,11 @@ export async function eraseDataSubject(
             activeErasureKey: null,
             status: 'COMPLETED',
             completedAt,
-            notes: noopSuccess
+            notes: reason ?? (noopSuccess
               ? 'Erasure completed (no matching records; no-op).'
               : alreadyErased
                 ? 'Erasure completed (already anonymized; idempotent no-op).'
-                : `Erasure completed: anonymized ${registrationsUpdated} registration(s), ${scholarshipApplicationsUpdated} scholarship app(s), ${virtualRegistrationsUpdated} virtual reg(s), ${ticketOrdersUpdated} order(s), ${cfpSubmissionsUpdated} CFP submission(s), ${volunteerProfilesUpdated} volunteer profile(s), ${volunteerBenefitGrantsUpdated} volunteer benefit grant(s).`,
+                : `Erasure completed: anonymized ${registrationsUpdated} registration(s), ${scholarshipApplicationsUpdated} scholarship app(s), ${virtualRegistrationsUpdated} virtual reg(s), ${ticketOrdersUpdated} order(s), ${cfpSubmissionsUpdated} CFP submission(s), ${volunteerProfilesUpdated} volunteer profile(s), ${volunteerBenefitGrantsUpdated} volunteer benefit grant(s).`),
           },
         });
 
@@ -418,7 +420,7 @@ export async function eraseDataSubject(
             entityType: 'DataSubjectRequest',
             entityId: request.id,
             diff: processReceipt({
-              subjectEmail, requestId: request.id, status: 'COMPLETED',
+              subjectEmail, requestId: request.id, status: 'COMPLETED', reason,
               counts: {
                 registrationsUpdated,
                 scholarshipApplicationsUpdated,
@@ -437,6 +439,7 @@ export async function eraseDataSubject(
         return {
           requestId: request.id,
           status: 'COMPLETED',
+          reason,
           alreadyErased,
           registrationsUpdated,
           scholarshipApplicationsUpdated,
