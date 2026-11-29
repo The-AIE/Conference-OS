@@ -199,6 +199,10 @@ export async function upsertPushSubscription(
     userAgent: input.userAgent?.slice(0, 512) ?? null,
     expirationTime,
   };
+  // Omitted preserves the original direct-caller behavior: a caller that
+  // supplies a Clerk id is asserting that the email is their own. Routes
+  // handling forwarded tokens must pass false explicitly.
+  const claimUnlinkedClerkId = input.claimUnlinkedClerkId !== false;
 
   // Each ordered write authorizes itself. Clerk ownership wins first. An
   // email owner may stamp clerkUserId only on an unlinked row, and only when
@@ -206,14 +210,16 @@ export async function upsertPushSubscription(
   // forwarded preferences token). The final email refresh never changes a
   // non-null Clerk owner.
   const unlinkedData =
-    input.claimUnlinkedClerkId && input.clerkUserId ? data : dataWithoutClerkUserId;
+    claimUnlinkedClerkId && input.clerkUserId ? data : dataWithoutClerkUserId;
   const updateOwned = async () => {
     if (input.clerkUserId) {
-      // A caller with no email is refreshing keys, not clearing a stored address.
+      // A caller with no email is refreshing keys, not clearing a stored
+      // address. A forwarded token may also refresh a Clerk-owned row, but
+      // its email must never replace that Clerk owner's stored address.
       const { email: _storedEmail, ...keysOnly } = data;
       const clerkOwned = await db.pushSubscription.updateMany({
         where: { endpoint, clerkUserId: input.clerkUserId },
-        data: email ? data : keysOnly,
+        data: email && claimUnlinkedClerkId ? data : keysOnly,
       });
       if (clerkOwned.count > 0) return clerkOwned;
     }
@@ -271,7 +277,7 @@ export async function upsertPushSubscription(
   // own row and keeps the id. Absent the flag, callers that pass a Clerk
   // id are creating their own subscription and keep today's behavior.
   const createData =
-    input.claimUnlinkedClerkId === false && email ? dataWithoutClerkUserId : data;
+    !claimUnlinkedClerkId && email ? dataWithoutClerkUserId : data;
 
   // One bounded cycle. A same-owner row can appear after create and before
   // the next lookup; a P2002 conflict can vanish before the retry. Either

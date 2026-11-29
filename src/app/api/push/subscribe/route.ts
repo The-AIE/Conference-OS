@@ -39,14 +39,29 @@ type Body = {
 
 const pushBodySchema = z
   .object({
-    endpoint: z.unknown().optional(),
-    keys: z.unknown().optional(),
-    expirationTime: z.unknown().optional(),
-    email: z.unknown().optional(),
-    token: z.unknown().optional(),
-    registrationId: z.unknown().optional(),
+    endpoint: z.string().optional(),
+    keys: z
+      .object({
+        p256dh: z.string().optional(),
+        auth: z.string().optional(),
+      })
+      .passthrough()
+      .optional(),
+    expirationTime: z.number().nullable().optional(),
+    email: z.string().optional(),
+    token: z.string().optional(),
+    registrationId: z.string().nullable().optional(),
   })
   .passthrough();
+
+async function parsePushBody(request: Request): Promise<Body | Response> {
+  const parsed = await parseBody(pushBodySchema, request);
+  if (!(parsed instanceof Response) || parsed.status !== 422) return parsed;
+  return new Response(parsed.body, {
+    status: 400,
+    headers: parsed.headers,
+  });
+}
 
 async function resolveIdentity(input: {
   email?: string;
@@ -147,7 +162,7 @@ export async function POST(request: NextRequest) {
       return errorResponse('ERR_AUTH_002', { message: bot.error });
     }
 
-    const parsed = await parseBody(pushBodySchema, request);
+    const parsed = await parsePushBody(request);
     if (parsed instanceof Response) return parsed;
     const body = parsed as Body;
 
@@ -204,7 +219,7 @@ export async function POST(request: NextRequest) {
  */
 export async function DELETE(request: NextRequest) {
   try {
-    const parsed = await parseBody(pushBodySchema, request);
+    const parsed = await parsePushBody(request);
     if (parsed instanceof Response) return parsed;
     const body = parsed as Body;
 

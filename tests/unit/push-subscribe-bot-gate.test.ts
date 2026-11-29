@@ -231,6 +231,17 @@ describe('POST /api/push/subscribe (#963 item 4 / #965 finding 3 bot gate)', () 
     expect(body.ok).toBeUndefined();
   });
 
+  it.each([
+    ['POST', () => POST(makeRequest({ ...VALID_BODY, endpoint: 123 }))],
+    ['DELETE', () => DELETE(makeDeleteRequest({ endpoint: 123, token: 'tok-1' }))],
+  ])('returns 400 for a non-string endpoint on %s', async (_method, request) => {
+    const response = await request();
+
+    expect(response.status).toBe(400);
+    expect(mocks.upsertPushSubscription).not.toHaveBeenCalled();
+    expect(mocks.executeRawPushSubscriptions).not.toHaveBeenCalled();
+  });
+
   it('still returns 503 (web push not configured) before ever reaching the bot gate', async () => {
     mocks.isWebPushConfigured.mockReturnValue(false);
 

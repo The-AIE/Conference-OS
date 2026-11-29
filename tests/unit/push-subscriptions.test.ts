@@ -273,6 +273,37 @@ describe('push-subscriptions (#74)', () => {
     });
   });
 
+  it('does not replace a Clerk-owned row email with a forwarded-token email', async () => {
+    const { db, rows } = makeDb();
+    rows.set('https://push.example/clerk-forwarded-token', {
+      id: 'ps_clerk_forwarded_token',
+      endpoint: 'https://push.example/clerk-forwarded-token',
+      p256dh: 'stale-p256dh',
+      auth: 'stale-auth',
+      email: 'owner@example.com',
+      clerkUserId: 'user_owner',
+    });
+
+    const result = await upsertPushSubscription(
+      {
+        endpoint: 'https://push.example/clerk-forwarded-token',
+        keys: { p256dh: 'fresh-p256dh', auth: 'fresh-auth' },
+        email: 'forwarded@example.com',
+        clerkUserId: 'user_owner',
+        claimUnlinkedClerkId: false,
+      },
+      db
+    );
+
+    expect(result).toEqual({ ok: true });
+    expect(rows.get('https://push.example/clerk-forwarded-token')).toMatchObject({
+      p256dh: 'fresh-p256dh',
+      auth: 'fresh-auth',
+      email: 'owner@example.com',
+      clerkUserId: 'user_owner',
+    });
+  });
+
   it('does not let a forwarded-token Clerk id claim an unlinked row and rewrite it later', async () => {
     const { db, rows } = makeDb();
     rows.set('https://push.example/unlinked-token', {
@@ -292,6 +323,7 @@ describe('push-subscriptions (#74)', () => {
         keys: { p256dh: 'attacker-p256dh', auth: 'attacker-auth' },
         email: 'victim@example.com',
         clerkUserId: 'user_attacker',
+        claimUnlinkedClerkId: false,
       },
       db
     );
@@ -340,6 +372,7 @@ describe('push-subscriptions (#74)', () => {
         keys: { p256dh: 'attacker-p256dh', auth: 'attacker-auth' },
         email: 'victim@example.com',
         clerkUserId: 'user_attacker',
+        claimUnlinkedClerkId: false,
       },
       db
     );
@@ -382,6 +415,41 @@ describe('push-subscriptions (#74)', () => {
       email: 'owner@example.com',
       clerkUserId: 'user_owner',
     });
+  });
+
+  it('uses the same claim default for an unlinked update and a create', async () => {
+    const { db, rows } = makeDb();
+    rows.set('https://push.example/default-update', {
+      id: 'ps_default_update',
+      endpoint: 'https://push.example/default-update',
+      p256dh: 'stale-p256dh',
+      auth: 'stale-auth',
+      email: 'owner@example.com',
+      clerkUserId: null,
+    });
+
+    const input = {
+      keys: { p256dh: 'fresh-p256dh', auth: 'fresh-auth' },
+      email: 'owner@example.com',
+      clerkUserId: 'user_owner',
+    };
+    const updated = await upsertPushSubscription(
+      { endpoint: 'https://push.example/default-update', ...input },
+      db
+    );
+    const created = await upsertPushSubscription(
+      { endpoint: 'https://push.example/default-create', ...input },
+      db
+    );
+
+    expect(updated).toEqual({ ok: true });
+    expect(created).toEqual({ ok: true });
+    expect(rows.get('https://push.example/default-update')?.clerkUserId).toBe(
+      'user_owner'
+    );
+    expect(rows.get('https://push.example/default-create')?.clerkUserId).toBe(
+      'user_owner'
+    );
   });
 
   it('keeps a Clerk id on a row created by a caller with no email', async () => {
