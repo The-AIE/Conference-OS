@@ -60,7 +60,7 @@ export async function createErasureRequest(
             !addresses.includes(email)) throw new Error('Invalid verified subject ownership');
         const conflicts = new Set([currentAccount, ...addresses.map(subjectLedgerKey)]);
         const verifiedSubjects = new Set(addresses.map(normalizeSubjectEmail));
-        if (processing.some(row => !owns(row) && (conflicts.has(row.activeErasureKey ?? row.subjectEmail) || verifiedSubjects.has(normalizeSubjectEmail(row.subjectEmail))))) throw new Error(ACTIVE_ERASURE);
+        if (processing.some(row => !owns(row) && ((row.activeErasureKey !== null && conflicts.has(row.activeErasureKey)) || conflicts.has(row.subjectEmail) || verifiedSubjects.has(normalizeSubjectEmail(row.subjectEmail))))) throw new Error(ACTIVE_ERASURE);
       }
       for (const row of processing.filter(owns)) {
         if (!(row.updatedAt instanceof Date) || !(row.updatedAt < cutoff)) throw new Error(ACTIVE_ERASURE);

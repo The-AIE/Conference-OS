@@ -4,6 +4,7 @@
  */
 
 import { existsSync, readFileSync } from 'node:fs';
+import { createHash } from 'node:crypto';
 import path from 'node:path';
 import { describe, expect, it } from 'vitest';
 import ts from 'typescript';
@@ -618,14 +619,9 @@ it('keeps primary field lists aligned with existing layer-1 payload helpers', as
 // Until layer 3 extracts the remaining payload builders, inspect the AST of the
 // inline write contract. Exact key equality rejects missing and extra fields.
 // Replace this backstop with runtime payload-key checks when those builders land.
-// Admission moved from erase.ts into this exact helper in P3b. Compare its
-// live AST as well as counting the call: trusting only its name would hide a
-// deleted/duplicated claim write or a new client escape inside the helper.
-// Checked-in declaration preserves the reviewed contract without requiring
-// pre-squash branch objects in fresh or shallow main checkouts.
-const claimBaseline = ts.createSourceFile('requests.ts', readFileSync(
-  path.resolve('tests/fixtures/data-subject-account-admission.txt'), 'utf8',
-), ts.ScriptTarget.Latest, true);
+// SHA-256 of the reviewed admission declaration printed by TypeScript with comments removed.
+// Pins every write and capability without duplicating the function in a fixture.
+const CLAIM_ADMISSION_DIGEST = '417c6a56cf1de05ee8834e0caea187c0b2c735264baf3af5c1accb18607b7710';
 
 function assertPrimaryWritePayloads(text: string, overrides: Readonly<Record<string, string>> = {}) {
   // Resolve symbols against the actual modules without loading the application's
@@ -763,12 +759,9 @@ function assertPrimaryWritePayloads(text: string, overrides: Readonly<Record<str
   const isHelper = (node: ts.Node, name: string) => symbolOf(node) === symbolOf(helpers.get(name)!.name!);
   const readHelpers = [...helpers.entries()].filter(([name]) => name.startsWith('findSubject') || name === 'assertErasureClaim');
   const admission = helpers.get('createErasureRequest')!;
-  const expectedAdmission = claimBaseline.statements.find(
-    (node): node is ts.FunctionDeclaration => ts.isFunctionDeclaration(node) && node.name?.text === 'createErasureRequest',
-  );
   const printer = ts.createPrinter({ removeComments: true });
-  if (!expectedAdmission || printer.printNode(ts.EmitHint.Unspecified, admission, admission.getSourceFile()) !==
-      printer.printNode(ts.EmitHint.Unspecified, expectedAdmission, claimBaseline)) {
+  const admissionText = printer.printNode(ts.EmitHint.Unspecified, admission, admission.getSourceFile());
+  if (createHash('sha256').update(admissionText).digest('hex') !== CLAIM_ADMISSION_DIGEST) {
     throw new Error('claim admission must match its exact reviewed write sites and capability contract');
   }
   const readMethods = new Set(['findUnique', 'findUniqueOrThrow', 'findFirst', 'findFirstOrThrow', 'findMany', 'count', 'aggregate', 'groupBy']);
@@ -1999,11 +1992,7 @@ it.each(['remove', 'duplicate'])('requires exactly one conditional failure site:
   expect(() => assertPrimaryWritePayloads(text.replace(call, mutation === 'remove' ? '' : `${call}\n${call}`)))
     .toThrow(new Error('outer ledger updateMany must occur exactly once'));
 });
-it.each([
-  "status: 'PROCESSING', ",
-  'activeErasureKey: request.activeErasureKey',
-  'id: request.id, ',
-])('rejects loss of a terminal claim predicate: %s', predicate => {
+it.each(["status: 'PROCESSING', ", 'activeErasureKey: request.activeErasureKey', 'id: request.id, '])('rejects loss of a terminal claim predicate: %s', predicate => {
   const text = readFileSync(path.resolve('src/lib/data-subject-rights/erase.ts'), 'utf8');
   const where = "where: { id: request.id, status: 'PROCESSING', activeErasureKey: request.activeErasureKey }";
   expect(text.split(where)).toHaveLength(3);
@@ -2024,11 +2013,7 @@ it.each(['tx.dataSubjectRequest.update', 'db.dataSubjectRequest.updateMany'])('r
   expect(() => assertPrimaryWritePayloads(mutated))
     .toThrow(new Error('terminal ledger write must reference the admitted request binding'));
 });
-it.each([
-  'await db.registration.updateMany({ data: {} });',
-  'await db.dataSubjectRequest.create({ data: {} });',
-  'await other(db);',
-])('rejects an added write or client escape in the moved admission helper: %s', code => {
+it.each(['await db.registration.updateMany({ data: {} });', 'await db.dataSubjectRequest.create({ data: {} });', 'await other(db);'])('rejects an added write or client escape in the moved admission helper: %s', code => {
   const text = readFileSync(path.resolve('src/lib/data-subject-rights/erase.ts'), 'utf8');
   const requests = readFileSync(path.resolve('src/lib/data-subject-rights/requests.ts'), 'utf8');
   expect(requests).toContain('  erasureKeyBytes();');

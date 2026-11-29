@@ -62,6 +62,22 @@ function ledger() {
     } };
   return { db: db as unknown as DataSubjectTransactionalDb, dataSubjectRequest, rows, receipts, inTransaction: () => inTransaction, before: (fn: () => void) => { beforeTransaction = fn; } };
 }
+type ProductRow = { id: string; email: string; clerkUserId: string | null; firstName: string; lastName: string };
+type Where = { OR?: Where[]; email?: { equals: string }; clerkUserId?: { in: string[] }; id?: { in?: string[]; notIn?: string[] } };
+const matches = (row: ProductRow, where: Where): boolean =>
+  (!where.OR || where.OR.some(clause => matches(row, clause))) &&
+  (!where.email || row.email.toLowerCase() === where.email.equals.toLowerCase()) &&
+  (!where.clerkUserId || row.clerkUserId !== null && where.clerkUserId.in.includes(row.clerkUserId)) &&
+  (!where.id?.in || where.id.in.includes(row.id)) &&
+  (!where.id?.notIn || !where.id.notIn.includes(row.id));
+const table = (rows: ProductRow[]) => ({
+  findMany: async ({ where }: { where: Where }) => rows.filter(row => matches(row, where)).map(row => structuredClone(row)),
+  updateMany: async ({ where, data }: { where: Where; data: object }) => {
+    const selected = rows.filter(row => matches(row, where));
+    selected.forEach(row => Object.assign(row, data));
+    return { count: selected.length };
+  },
+});
 beforeEach(async () => {
   vi.mocked(findUserIdsWithVerifiedEmail).mockResolvedValue(['user_subject']);
   vi.mocked(findVerifiedEmailsForUser).mockResolvedValue([email, 'other@example.com', (await import('@/lib/data-subject-rights/alias')).anonymizeEmail(email)]);
@@ -113,6 +129,22 @@ it.each([null, [], ['other@example.com'], ['not-an-email']])('refuses unverifiab
   await expect(createErasureRequest(state.db, input)).rejects.toThrow('Invalid verified subject ownership');
   expect(state.rows).toEqual([]);
   expect(state.receipts).toEqual([]);
+});
+it('blocks another mailbox after the processing subject moves to a different verified account', async () => {
+  const state = ledger();
+  await createErasureRequest(state.db, input);
+  const before = structuredClone(state.rows);
+  expect(before[0]).toMatchObject({ status: 'PROCESSING', subjectEmail: subjectLedgerKey(email) });
+  expect(before[0].activeErasureKey).toMatch(/^dsa1\./);
+  vi.mocked(findUserIdsWithVerifiedEmail).mockResolvedValue(['user_new_account']);
+  vi.mocked(findVerifiedEmailsForUser).mockResolvedValue([email, 'other@example.com']);
+  await expect(createErasureRequest(state.db, { ...input, subjectEmail: 'other@example.com' })).rejects.toThrow('An erasure request is already processing for this subject');
+  expect(state.rows).toEqual(before);
+  expect(state.receipts).toEqual([]);
+  Object.assign(state.rows[0], { status: 'COMPLETED', activeErasureKey: null });
+  await createErasureRequest(state.db, { ...input, subjectEmail: 'other@example.com' });
+  expect(state.rows).toHaveLength(2);
+  expect(state.rows[1].activeErasureKey).not.toBe(before[0].activeErasureKey);
 });
 it('checks the pre-verification address claim in the admission transaction', async () => {
   const state = ledger();
@@ -288,17 +320,7 @@ it.each([false, true])('registration-linked account is erased only with verified
   const neighbor = { ...registration, id: 'reg_neighbor', email: 'bob@example.com' };
   const foreign = { id: 'cfp_1', email: 'bob@example.com', clerkUserId: 'user_foreign', firstName: 'Bob', lastName: 'Neighbor' };
   Object.assign(state.db, emptyProductTables(), {
-    registration: {
-      findMany: async ({ where }: { where: { clerkUserId?: { in: string[] } } }) => where.clerkUserId ? [neighbor].filter(row => where.clerkUserId!.in.includes(row.clerkUserId)) : [registration],
-      updateMany: async ({ where, data }: { where: { id: { in: string[] } }; data: object }) => {
-        const rows = [registration, neighbor].filter(row => where.id.in.includes(row.id));
-        rows.forEach(row => Object.assign(row, data)); return { count: rows.length };
-      },
-    },
-    cfpSubmission: {
-      findMany: async ({ where }: { where: unknown }) => JSON.stringify(where).includes('user_foreign') || JSON.stringify(where).includes('user_operator') ? [foreign] : [],
-      updateMany: async ({ data }: { data: object }) => { Object.assign(foreign, data); return { count: 1 }; },
-    },
+    registration: table([registration, neighbor]), cfpSubmission: table([foreign]),
   });
   const { eraseDataSubject } = await import('@/lib/data-subject-rights');
   const result = await eraseDataSubject(state.db, { ...input, confirm: true });
@@ -327,22 +349,6 @@ it.each(['registration', 'cfpSubmission'].flatMap(link => [email, 'verified@exam
   const cfp = { ...base, id: 'retained_cfp', email: 'speaker@example.com', clerkUserId: 'user_subject' };
   const unrelated = { ...base, id: 'unrelated', email: 'unrelated@example.com', clerkUserId: 'user_other' };
   const untouched = structuredClone(unrelated);
-  type ProductRow = typeof linked;
-  type Where = { OR?: Where[]; email?: { equals: string }; clerkUserId?: { in: string[] }; id?: { in?: string[]; notIn?: string[] } };
-  const matches = (row: ProductRow, where: Where): boolean =>
-    (!where.OR || where.OR.some(clause => matches(row, clause))) &&
-    (!where.email || row.email.toLowerCase() === where.email.equals.toLowerCase()) &&
-    (!where.clerkUserId || where.clerkUserId.in.includes(row.clerkUserId)) &&
-    (!where.id?.in || where.id.in.includes(row.id)) &&
-    (!where.id?.notIn || !where.id.notIn.includes(row.id));
-  const table = (rows: ProductRow[]) => ({
-    findMany: async ({ where }: { where: Where }) => rows.filter(row => matches(row, where)).map(row => structuredClone(row)),
-    updateMany: async ({ where, data }: { where: Where; data: object }) => {
-      const selected = rows.filter(row => matches(row, where));
-      selected.forEach(row => Object.assign(row, data));
-      return { count: selected.length };
-    },
-  });
   Object.assign(state.db, emptyProductTables(), {
     registration: table([registration, unrelated, ...(link === 'registration' ? [linked] : [])]),
     cfpSubmission: table([cfp, ...(link === 'cfpSubmission' ? [linked] : [])]),
@@ -456,15 +462,29 @@ it.each([false, true])('an unsupported provider ID permits address erasure and r
   expect(request).toMatchObject({ activeErasureKey: subjectLedgerKey(email), verifiedClerkIds: [], accountClaimRefusalReason: 'UNSUPPORTED_ACCOUNT_ID_ADDRESS_ONLY' });
   expect(state.rows[0].notes).toBe('UNSUPPORTED_ACCOUNT_ID_ADDRESS_ONLY');
   const other = ledger();
-  Object.assign(other.db, emptyProductTables());
-  if (linked) Object.assign(other.db, { registration: {
-    findMany: async () => [{ id: 'reg_unsupported', email, clerkUserId: 'provider_subject', firstName: 'Ada', lastName: 'Lovelace', answers: [] }],
-    updateMany: async () => ({ count: 1 }),
-  } });
+  const base = { firstName: 'Ada', lastName: 'Lovelace', clerkUserId: 'provider_subject', answers: [] };
+  const addressRow = { ...base, id: 'address', email, clerkUserId: linked ? 'provider_subject' : null };
+  const registration = { ...base, id: 'retained_registration', email: 'registration@example.com' };
+  const cfp = { ...base, id: 'retained_cfp', email: 'speaker@example.com' };
+  const retained = structuredClone([registration, cfp]);
+  Object.assign(other.db, emptyProductTables(), { registration: table([addressRow, registration]), cfpSubmission: table([cfp]) });
   const { eraseDataSubject } = await import('@/lib/data-subject-rights');
-  const result = await eraseDataSubject(other.db, { ...input, confirm: true });
-  expect(result).toMatchObject({ status: 'COMPLETED', reason: linked ? 'UNVERIFIED_LINKED_ACCOUNT_ROWS_RETAINED; UNSUPPORTED_ACCOUNT_ID_ADDRESS_ONLY' : 'UNSUPPORTED_ACCOUNT_ID_ADDRESS_ONLY' });
-  expect(other.rows[0]).toMatchObject({ status: 'COMPLETED', notes: linked ? expect.stringContaining(`${result.reason}: Ask the subject to verify that address`) : result.reason });
+  const { anonymizeEmail, isFixedRequestNote } = await import('@/lib/data-subject-rights/alias');
+  const reason = linked ? 'UNVERIFIED_LINKED_ACCOUNT_ROWS_RETAINED; UNSUPPORTED_ACCOUNT_ID_ADDRESS_ONLY' : 'UNSUPPORTED_ACCOUNT_ID_ADDRESS_ONLY';
+  const instruction = linked
+    ? 'Account-keyed rows cannot be erased through this screen while the account identifier is unsupported. Resubmitting a verified address still retains those rows. Verify the account with the operator; account-wide erasure requires a supported account identifier or provider integration.'
+    : 'the identity provider returned an unsupported account identifier; verify the account with the operator before retrying.';
+  for (let attempt = 0; attempt < 2; attempt++) {
+    // Ownership is provider-verified on both attempts; the unsupported ID is unchanged.
+    const result = await eraseDataSubject(other.db, { ...input, confirm: true });
+    expect(result).toMatchObject({ status: 'COMPLETED', reason, registrationsUpdated: attempt === 0 ? 1 : 0, cfpSubmissionsUpdated: 0 });
+    expect(erasureSuccessToast(result)).toBe(`Erasure completed for this address only. ${reason}: ${instruction}`);
+    expect(other.rows[attempt]).toMatchObject({ status: 'COMPLETED', notes: `${reason}: ${instruction}` });
+    expect(isFixedRequestNote(other.rows[attempt].notes as string)).toBe(true);
+    expect(other.receipts[attempt]).toMatchObject({ diff: { status: 'COMPLETED', reason } });
+    expect(addressRow).toMatchObject({ email: anonymizeEmail(email), firstName: 'Redacted', lastName: 'Redacted' });
+    expect([registration, cfp]).toEqual(retained);
+  }
 });
 it.each(['data_subject.erasure', 'data_subject.export'])('legacy %s receipts retain failure evidence', async action => {
   const { canonicalReceiptDelta } = await import('@/lib/data-subject-rights/receipts');
