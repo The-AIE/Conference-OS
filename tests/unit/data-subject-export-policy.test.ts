@@ -24,7 +24,6 @@ const schemaType: Record<string, string[]> = {
 const stringVocabularies: Record<string, string[]> = {
   "CommPreference.channel": ["email", "sms", "push"],
   "CommPreference.category": ["transactional", "marketing", "event_updates", "community"],
-  "AttendeeConsent.purpose": ["sponsor_data_sharing", "recording_photo_release"],
   "Invitee.status": ["INVITED", "OPENED", "REGISTERED", "SUPPRESSED"],
   "BugReport.status": ["OPEN", "TRIAGED", "CLOSED"],
 };
@@ -79,8 +78,7 @@ describe("export policy schema and drift guards", () => {
       "CfpSubmission.organization", "CrmContact.companyName", "CrmContact.firstName",
       "CrmContact.jobTitle", "CrmContact.lastName", "CrmContactEnrichment.companyName",
       "CrmContactEnrichment.jobTitle", "EventReview.attendeeName", "GroupOrder.purchaserFirstName",
-      "GroupOrder.purchaserLastName", "Invitee.name", "Lead.companyName",
-      "Lead.firstName", "Lead.jobTitle", "Lead.lastName",
+      "GroupOrder.purchaserLastName", "Invitee.name",
       "MediaRegistration.firstName", "MediaRegistration.lastName", "MediaRegistration.outlet",
       "MediaRegistration.roleTitle", "OrgPartnerContact.name", "Registration.firstName",
       "Registration.jobTitle", "Registration.lastName", "Registration.organization",
@@ -96,7 +94,7 @@ describe("export policy schema and drift guards", () => {
     ]);
     for (const policy of EXPORT_POLICIES) for (const treatment of Object.values(policy.fields)) {
       if (typeof treatment === "object" && "authored" in treatment && treatment.authored === "identity") {
-        expect(treatment.reason).toBe("Identity attribute of the row owner, entered by the subject or on their behalf (imports, organizer entry, transfer).");
+        expect(treatment.reason).toBe("Declared identity attribute; exported as stored only with email or Clerk ownership (directly or through an authorized parent) and no pre-transfer child restriction. Phone-only and pre-transfer ownership use the strict allowlist; purchaser fields also require purchaser ownership.");
       }
     }
   });

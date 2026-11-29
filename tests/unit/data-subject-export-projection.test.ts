@@ -11,7 +11,7 @@ import { PRIMARY_EXPORT_POLICIES, type ExportPolicy } from "@/lib/data-subject-r
 import { EXPORT_POLICIES, validateExportPolicy } from "@/lib/data-subject-rights/export-fields";
 import {
   projectExportRow, maskExportJson, EXPORT_PROJECTION_LIMITS,
-  EXPORT_PROJECTION_KNOWN_LIMITS,
+  EXPORT_PROJECTION_KNOWN_LIMITS, type ExportProvenance,
 } from "@/lib/data-subject-rights/export-projection";
 
 const subject = { emails: ["ada@example.com"], phones: ["+14156283471"], clerkUserIds: ["user_ada"] };
@@ -42,9 +42,9 @@ function fixture(policy: ExportPolicy): Record<string, unknown> {
     return [key, value];
   }));
 }
-function project(model: string, overrides: Record<string, unknown> = {}, ordinal = 1) {
+function project(model: string, overrides: Record<string, unknown> = {}, ordinal = 1, provenance: ExportProvenance = { by: "email" }) {
   const policy = EXPORT_POLICIES.find(p => p.model === model)!;
-  return projectExportRow(model, { ...fixture(policy), ...overrides }, subject, ordinal);
+  return projectExportRow(model, { ...fixture(policy), ...overrides }, subject, ordinal, provenance);
 }
 afterEach(() => vi.unstubAllEnvs());
 
@@ -62,7 +62,7 @@ describe("pure catalog export projection", () => {
   it.each(EXPORT_POLICIES.map(policy => [policy.model, policy] as const))("projects %s without raw ids, extras or source writes", (_model, policy) => {
     const input = { ...fixture(policy), claimToken: "secret-token", actorId: "foreign-account", relation: { email: bob } };
     const before = structuredClone(input);
-    const output = projectExportRow(policy.model, input, subject, 3);
+    const output = projectExportRow(policy.model, input, subject, 3, { by: "email" });
     expect(Object.keys(output).sort()).toEqual([...policy.exportFields].sort());
     expect(input).toEqual(before);
     expect(output).not.toHaveProperty("claimToken");
@@ -76,7 +76,7 @@ describe("pure catalog export projection", () => {
     }
   });
   it.each(["Event", "Organization", "QueueRoutingRule", "VolunteerWaiverAcceptance", "Sponsor", "__proto__", "Unknown"])(
-    "rejects whole excluded or unknown model %s", model => expect(() => projectExportRow(model, {}, subject, 1)).toThrow("EXPORT_PROJECTION_INVALID"),
+    "rejects whole excluded or unknown model %s", model => expect(() => projectExportRow(model, {}, subject, 1, { by: "email" })).toThrow("EXPORT_PROJECTION_INVALID"),
   );
   it("limits linked rows to the explicitly owned columns", () => {
     expect(Object.keys(project("Session", { title: "Bob Brown", speakerBlurb: bob }))).toEqual([
@@ -89,9 +89,9 @@ describe("pure catalog export projection", () => {
     const policy = EXPORT_POLICIES.find(p => p.model === "Registration")!;
     const row = fixture(policy);
     delete row.firstName;
-    expect(() => projectExportRow("Registration", row, subject, 1)).toThrow("EXPORT_PROJECTION_INVALID");
+    expect(() => projectExportRow("Registration", row, subject, 1, { by: "email" })).toThrow("EXPORT_PROJECTION_INVALID");
     Object.defineProperty(row, "firstName", { get() { throw new Error("accessor executed"); } });
-    expect(() => projectExportRow("Registration", row, subject, 1)).toThrow("EXPORT_PROJECTION_INVALID");
+    expect(() => projectExportRow("Registration", row, subject, 1, { by: "email" })).toThrow("EXPORT_PROJECTION_INVALID");
     for (const ordinal of [0, -1, NaN, Infinity, 1.5]) expect(() => project("Registration", {}, ordinal)).toThrow();
     const fields = { ...policy.fields };
     delete fields.firstName;
@@ -143,7 +143,7 @@ describe("pure catalog export projection", () => {
   });
   it("states exactly the coordinator disclosure", () => {
     expect(EXPORT_PROJECTION_KNOWN_LIMITS).toEqual([
-      "Identity attributes and subject-authored text are exported as stored, entered by the subject or on their behalf, including any third-party details in subject-authored text. Billing details are exported only to the purchaser; for billing-contact-only subjects, billing text retains only exact subject identifiers. Other free text and payloads are masked except exact subject identifiers and typed/enumerated values; name-only matching is not attempted. Sealed values require a field-specific opener and otherwise are never emitted.",
+      "Subject and identity fields are exported as stored only when caller-supplied provenance establishes ownership by email or Clerk id, directly or through an authorized parent, and the row is not a pre-transfer child. Such content may include third-party details. Phone-only matches and parent-owned rows created before a transfer (or with unknown creation time after a transfer) use the strict allowlist for those fields. Billing text is exported as stored only to the purchaser under those ownership rules; billing-contact-only subjects receive the strict allowlist. Other free text and payloads retain only whole subject identifiers and canonical four-digit-year ISO timestamps under JSON date keys; other JSON scalars are masked. Declared scalar and enum fields use their separate allowlists, and nullable text may remain null; name-only matching is not attempted. Sealed values require a field-specific opener and otherwise are never emitted.",
     ]);
   });
   it("charges decrypted answer strings and arrays to the row's limits", () => {
@@ -265,7 +265,7 @@ describe("coordinator authorship rules", () => {
         const clean = Object.fromEntries(Object.entries(fixture(policy)).map(([name, original]) => [name,
           typeof policy.fields[name] === "object" && "authored" in policy.fields[name] && policy.fields[name].authored !== "other"
             ? (Array.isArray(original) ? ["own"] : "own") : original]));
-        const serialized = JSON.stringify(projectExportRow(model, { ...clean, [field]: input }, subject, 1));
+        const serialized = JSON.stringify(projectExportRow(model, { ...clean, [field]: input }, subject, 1, { by: "email" }));
         for (const token of foreign) expect(serialized).not.toContain(token);
       }
     },
@@ -335,7 +335,6 @@ describe("round-three literal regressions", () => {
   it.each([
     ["CommPreference", "channel", ["email", "sms", "push"]],
     ["CommPreference", "category", ["transactional", "marketing", "event_updates", "community"]],
-    ["AttendeeConsent", "purpose", ["sponsor_data_sharing", "recording_photo_release"]],
     ["Invitee", "status", ["INVITED", "OPENED", "REGISTERED", "SUPPRESSED"]],
     ["BugReport", "status", ["OPEN", "TRIAGED", "CLOSED"]],
   ] as const)("exports code-owned vocabulary %s.%s", (model, field, values) => {
@@ -361,5 +360,101 @@ describe("round-three literal regressions", () => {
     expect(project("GroupOrder", { currency: "usd" }).currency).toBe("[redacted]");
     expect(project("CfpReviewer", { status: "ACTIVE" }).status).toBe("[redacted]");
     expect(project("EventMember", { status: "ACTIVE" }).status).toBe("[redacted]");
+  });
+});
+
+
+describe("round-four ownership provenance", () => {
+  it.each([
+    ["CrmContact", { firstName: "Bob", lastName: "Brown", companyName: "Bob Inc", jobTitle: "CEO" },
+      { firstName: "[redacted]", lastName: "[redacted]", companyName: "[redacted]", jobTitle: "[redacted]" }],
+    ["VolunteerSignup", { name: "Bob Brown", notes: "Bob's private notes" }, { name: "[redacted]", notes: "[redacted]" }],
+    ["BroadcastRecipient", { name: "Bob Brown", error: "Bob's private error" }, { name: "[redacted]", error: "[redacted]" }],
+    ["CommPreference", {}, {}],
+  ] as const)("masks phone-only ownership in %s", (model, input, expected) => {
+    const output = project(model, { ...input, email: bob, phone: "(415) 628-3471" }, 1, { by: "phone-only" });
+    expect(output).toMatchObject({ ...expected, email: "[redacted]", phone: "14156283471" });
+    expect(JSON.stringify(output)).not.toContain("Bob");
+  });
+  it.each([undefined, null, new Date("2026-01-01T00:00:00.000Z")])("masks pre-transfer children with createdAt %s", rowCreatedAt => {
+    const provenance: ExportProvenance = { by: "parent", parentTransferredAt: date, rowCreatedAt };
+    expect(project("RegistrationAnswer", { value: "Bob's private answer" }, 1, provenance).value).toBe("[redacted]");
+    expect(project("DirectoryProfile", { fieldVisibility: { bio: true }, bio: "Bob Brown", interests: ["Bob's interests"],
+      photoUrl: "Bob's photo", xHandle: "Bob", linkedinUrl: "Bob's LinkedIn", websiteUrl: "Bob's site", githubUrl: "Bob's GitHub" }, 1, provenance))
+      .toMatchObject({ fieldVisibility: { entries: [{ key: "_redacted_1", value: "[redacted]" }] }, bio: "[redacted]",
+        interests: ["[redacted]"], photoUrl: "[redacted]", xHandle: "[redacted]", linkedinUrl: "[redacted]", websiteUrl: "[redacted]", githubUrl: "[redacted]" });
+  });
+  it.each([
+    { by: "email" }, { by: "clerk" }, { by: "parent" },
+    { by: "parent", parentTransferredAt: date, rowCreatedAt: date },
+    { by: "parent", parentTransferredAt: date, rowCreatedAt: new Date("2026-01-03T00:00:00.000Z") },
+  ] satisfies ExportProvenance[])("preserves answers for proven current ownership: %j", provenance => {
+    expect(project("RegistrationAnswer", { value: "Ada's answer mentions Bob" }, 1, provenance).value).toBe("Ada's answer mentions Bob");
+  });
+  it.each([undefined, null, {}, { by: "unknown" }, { by: "parent", parentTransferredAt: "2026-01-01" },
+    { by: "parent", parentTransferredAt: new Date(NaN) }, { by: "parent", rowCreatedAt: new Date(NaN) }])(
+    "rejects missing or invalid provenance: %j", provenance => {
+      const row = fixture(EXPORT_POLICIES.find(p => p.model === "Registration")!);
+      expect(() => projectExportRow("Registration", row, subject, 1, provenance as ExportProvenance)).toThrow("EXPORT_PROJECTION_INVALID");
+    });
+  it("decrypts transfer-owned answers before applying the ownership restriction", () => {
+    vi.stubEnv("SECRETS_ENCRYPTION_KEY", randomBytes(32).toString("base64"));
+    const value = sealJsonField(["Bob Brown", "ada@example.com"], FIELD_AAD.REGISTRATION_ANSWER_SENSITIVE);
+    expect(project("RegistrationAnswer", { value }, 1, { by: "parent", parentTransferredAt: date }).value)
+      .toEqual(["[redacted]", "ada@example.com"]);
+    expect(project("RegistrationAnswer", { value }, 1, { by: "parent", parentTransferredAt: date, rowCreatedAt: date }).value)
+      .toEqual(["Bob Brown", "ada@example.com"]);
+  });
+  it("rejects provenance accessors without executing them", () => {
+    let reads = 0;
+    const provenance = Object.defineProperty({}, "by", { enumerable: true, get() { reads++; return "email"; } });
+    expect(() => project("Registration", {}, 1, provenance as ExportProvenance)).toThrow("EXPORT_PROJECTION_INVALID");
+    expect(reads).toBe(0);
+  });
+  it("requires provenance even when omitted by an untyped caller", () => {
+    const row = fixture(EXPORT_POLICIES.find(p => p.model === "Registration")!);
+    // @ts-expect-error Provenance is required for every row.
+    expect(() => projectExportRow("Registration", row, subject, 1)).toThrow("EXPORT_PROJECTION_INVALID");
+  });
+});
+
+
+describe("round-four scalar regressions", () => {
+  it.each(["newsletter_karma:community", "sponsor_data_sharing", "recording_photo_release"])("masks open consent purpose %s", purpose => {
+    expect(project("AttendeeConsent", { purpose }).purpose).toBe("[redacted]");
+  });
+  it("masks sealed Lead identity fields without aborting the row", () => {
+    expect(project("Lead", { firstName: "enc:v1:sealed-first", lastName: "enc:v1:sealed-last",
+      companyName: "enc:v1:sealed-company", jobTitle: "enc:v1:sealed-title" })).toMatchObject({
+      firstName: "[redacted]", lastName: "[redacted]", companyName: "[redacted]", jobTitle: "[redacted]", email: "ada@example.com",
+    });
+  });
+  it("never emits an email-shaped sealed value even if supplied as a subject identifier", () => {
+    const email = "enc:v1:sealed@example.com";
+    const identity = { ...subject, emails: [email] };
+    const row = { ...fixture(EXPORT_POLICIES.find(p => p.model === "Registration")!), email };
+    expect(() => projectExportRow("Registration", row, identity, 1, { by: "email" })).toThrow("EXPORT_PROJECTION_INVALID");
+    expect(() => maskExportJson(email, identity)).toThrow("EXPORT_PROJECTION_INVALID");
+  });
+  it.each(["createdAt", "updatedAt", "timestamp"])("accepts only four-digit-year ISO timestamps in %s", key => {
+    for (const value of ["+012345-01-02T03:04:05.000Z", "-000001-01-02T03:04:05.000Z", "2026-02-30T03:04:05.000Z", "2026-01-02"]) {
+      expect(maskExportJson({ [key]: value }, subject)).toEqual({ entries: [{ key, value: "[redacted]" }] });
+    }
+    expect(maskExportJson({ [key]: "2026-01-02T03:04:05.000Z" }, subject)).toEqual({ entries: [{ key, value: "2026-01-02T03:04:05.000Z" }] });
+  });
+});
+
+
+describe("round-four fixed phone identity", () => {
+  it.each([
+    ["+14156283471", "14156283471"], ["4156283471", "4156283471"], ["+41 56 283 471", "[redacted]"],
+    ["0014156283471", "[redacted]"], ["14156283471", "[redacted]"],
+  ])("matches the whole national leaf for subject %s", (ownPhone, expected) => {
+    const identity = { ...subject, phones: [ownPhone] };
+    const row = { ...fixture(EXPORT_POLICIES.find(p => p.model === "CrmContact")!), phone: "(415) 628-3471" };
+    expect(projectExportRow("CrmContact", row, identity, 1, { by: "phone-only" }).phone).toBe(expected);
+    expect(maskExportJson({ "(415) 628-3471": "(415) 628-3471" }, identity)).toEqual({ entries: [
+      { key: expected === "[redacted]" ? "_redacted_1" : expected, value: expected },
+    ] });
   });
 });

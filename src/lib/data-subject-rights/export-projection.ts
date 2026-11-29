@@ -15,9 +15,15 @@ export type ExportIdentity = {
   readonly phones: readonly string[];
   readonly clerkUserIds: readonly string[];
 };
+/** Caller-verified ownership; parent ownership must trace to email or Clerk id. */
+export type ExportProvenance = {
+  readonly by: "email" | "clerk" | "parent" | "phone-only";
+  readonly parentTransferredAt?: Date | null;
+  readonly rowCreatedAt?: Date | null;
+};
 export const EXPORT_PROJECTION_LIMITS = Object.freeze({ depth: 32, nodes: 10_000, text: 16_384, totalText: 262_144 });
 export const EXPORT_PROJECTION_KNOWN_LIMITS = Object.freeze([
-  "Identity attributes and subject-authored text are exported as stored, entered by the subject or on their behalf, including any third-party details in subject-authored text. Billing details are exported only to the purchaser; for billing-contact-only subjects, billing text retains only exact subject identifiers. Other free text and payloads are masked except exact subject identifiers and typed/enumerated values; name-only matching is not attempted. Sealed values require a field-specific opener and otherwise are never emitted.",
+  "Subject and identity fields are exported as stored only when caller-supplied provenance establishes ownership by email or Clerk id, directly or through an authorized parent, and the row is not a pre-transfer child. Such content may include third-party details. Phone-only matches and parent-owned rows created before a transfer (or with unknown creation time after a transfer) use the strict allowlist for those fields. Billing text is exported as stored only to the purchaser under those ownership rules; billing-contact-only subjects receive the strict allowlist. Other free text and payloads retain only whole subject identifiers and canonical four-digit-year ISO timestamps under JSON date keys; other JSON scalars are masked. Declared scalar and enum fields use their separate allowlists, and nullable text may remain null; name-only matching is not attempted. Sealed values require a field-specific opener and otherwise are never emitted.",
 ]);
 const REDACTED = "[redacted]";
 function invalid(): never { throw new Error("EXPORT_PROJECTION_INVALID"); }
@@ -32,7 +38,7 @@ function identitySnapshot(identity: ExportIdentity): ExportIdentity {
   return { emails: identity.emails.map(normalizeSubjectEmail), phones: [...identity.phones], clerkUserIds: [...identity.clerkUserIds] };
 }
 function exactIdentifier(value: string, identity: ExportIdentity): string | undefined {
-  if (emailValueMatches(value, identity.emails)) return normalizeSubjectEmail(value);
+  if (emailValueMatches(value, identity.emails)) return verbatim(normalizeSubjectEmail(value));
   const phone = matchingPhone(value, identity);
   if (phone !== undefined) return phoneDigits(phone);
   return identity.clerkUserIds.includes(value) ? verbatim(value) : undefined;
@@ -44,14 +50,16 @@ function matchingPhone(value: string, identity: ExportIdentity): string | undefi
   const international = value.includes("+") || value.replace(/[^0-9]/g, "").startsWith("00");
   const digits = phoneDigits(value);
   return identity.phones.find(phone => {
+    // Layer 2 alone authorizes equivalence (notably only explicit +1 permits
+    // national forms). Projection may reject ambiguous country-code intent.
+    if (!phoneValueMatches(value, [phone])) return false;
     const ownDigits = phoneDigits(phone);
     const ownInternational = phone.includes("+") || /^\s*%2b/i.test(phone) || phone.replace(/[^0-9]/g, "").startsWith("00");
-    // The shared lookup expands every ten-digit value as NANP. Here an explicit
-    // country code must stay fixed; only bare ten-digit subject numbers imply +1.
+    // A ten-digit international number can collide with a bare NANP number.
+    // Require explicit intent on both sides for that ambiguous international case.
     if (international) return digits === (!ownInternational && ownDigits.length === 10 ? `1${ownDigits}` : ownDigits);
-    if (ownInternational) return digits === ownDigits ||
-      (ownDigits.length === 11 && ownDigits.startsWith("1") && digits === ownDigits.slice(1));
-    return phoneValueMatches(value, [phone]);
+    if (ownInternational && ownDigits.length === 10) return false;
+    return true;
   });
 }
 function verbatim(value: string): string {
@@ -77,10 +85,25 @@ function descriptors(value: object, array = false): Record<string, PropertyDescr
   }
   return entries;
 }
+/** Missing child creation time after a transfer cannot prove current ownership. */
+function restrictOwnership(provenance: ExportProvenance): boolean {
+  if (!provenance || typeof provenance !== "object") invalid();
+  const props = descriptors(provenance);
+  const by = props.by?.value;
+  if (!["email", "clerk", "parent", "phone-only"].includes(by) ||
+      Object.keys(props).some(key => !["by", "parentTransferredAt", "rowCreatedAt"].includes(key))) invalid();
+  const transferred = props.parentTransferredAt?.value;
+  const created = props.rowCreatedAt?.value;
+  for (const date of [transferred, created]) {
+    if (date != null && (!(date instanceof Date) || Object.getPrototypeOf(date) !== Date.prototype ||
+        Reflect.ownKeys(date).length || !Number.isFinite(date.getTime()))) invalid();
+  }
+  return by === "phone-only" || (by === "parent" && transferred != null && (created == null || created < transferred));
+}
 function contextValue(key: string | undefined, value: string): string | undefined {
   // No arbitrary string is accepted as an enum solely because of its key. The
   // only JSON context vocabulary currently retained is canonical ISO time.
-  if (key && dateKeys.has(key)) {
+  if (key && dateKeys.has(key) && /^\d{4}-\d{2}-\d{2}T\d{2}:\d{2}:\d{2}\.\d{3}Z$/.test(value)) {
     const date = new Date(value);
     if (Number.isFinite(date.getTime()) && date.toISOString() === value) return verbatim(value);
   }
@@ -166,7 +189,7 @@ function fieldValue(value: unknown, treatment: FieldTreatment, identity: ExportI
     if (!treatment.values.includes(value)) invalid();
     return verbatim(value);
   }
-  if (kind === "email") return emailValueMatches(normalizeSubjectEmail(value), identity.emails) ? normalizeSubjectEmail(value) : REDACTED;
+  if (kind === "email") return emailValueMatches(normalizeSubjectEmail(value), identity.emails) ? verbatim(normalizeSubjectEmail(value)) : REDACTED;
   if (kind === "phone") {
     const phone = matchingPhone(value, identity);
     return phone === undefined ? REDACTED : phoneDigits(phone);
@@ -177,9 +200,12 @@ function fieldValue(value: unknown, treatment: FieldTreatment, identity: ExportI
 
 /** Project an already authorized row; no discovery, identity expansion, or source writes.
  * Callers must supply a stable 1-based ordinal within each model/export; this
- * helper does not sort rows or verify that ordinals are unique.
+ * helper does not sort rows or verify that ordinals are unique. Provenance must
+ * reflect the selector that authorized this row and actual parent transfer time;
+ * a parent must itself be owned by email or Clerk id. This helper does not query ownership.
  */
-export function projectExportRow(model: string, row: Record<string, unknown>, identity: ExportIdentity, rowNumber: number): Record<string, unknown> {
+export function projectExportRow(model: string, row: Record<string, unknown>, identity: ExportIdentity, rowNumber: number, provenance: ExportProvenance): Record<string, unknown> {
+  const restricted = restrictOwnership(provenance);
   const policy = EXPORT_POLICIES.find(item => item.model === model);
   if (!policy || !Number.isSafeInteger(rowNumber) || rowNumber < 1 || !row || typeof row !== "object") invalid();
   validateExportPolicy(policy);
@@ -192,9 +218,8 @@ export function projectExportRow(model: string, row: Record<string, unknown>, id
   const limits = budget();
   return Object.fromEntries(policy.exportFields.map(field => {
     const declared = policy.fields[field]!;
-    // Authorship is purchaser-relative, not billing-email-relative. Downgrade
-    // before traversal so masked billing text has only the aggregate text limit.
-    const treatment = model === "TicketOrder" && purchaserFields.has(field) && !partyMatches("purchaserEmail") &&
+    // Downgrade before traversal; ambiguous ownership never authorizes prose.
+    const treatment = (restricted || (model === "TicketOrder" && purchaserFields.has(field) && !partyMatches("purchaserEmail"))) &&
       typeof declared === "object" && "authored" in declared
       ? { ...declared, authored: "other" as const } : declared;
     return [field, fieldValue(props[field]!.value, treatment, fixed, rowNumber, limits)];
