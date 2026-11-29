@@ -141,11 +141,12 @@ export async function applyLedgerRenames(client, options = {}) {
 }
 
 /**
- * Local and loopback URLs stay non-TLS. Anywhere else matches the rehearsal
- * helper: encrypt, and do not require a private CA bundle.
+ * Local and loopback targets stay non-TLS. Remote require/prefer targets use
+ * encryption without certificate validation; verify-ca and verify-full keep
+ * certificate validation, with hostname validation reserved for verify-full.
  *
  * @param {string} databaseUrl
- * @returns {false | { rejectUnauthorized: boolean }}
+ * @returns {false | import("node:tls").ConnectionOptions}
  */
 export function sslForDatabaseUrl(databaseUrl) {
   let parsed;
@@ -154,11 +155,22 @@ export function sslForDatabaseUrl(databaseUrl) {
   } catch {
     return false;
   }
-  const host = parsed.hostname;
+  const queryHost = parsed.searchParams.getAll("host").at(-1);
+  const host = (queryHost || parsed.hostname)
+    .replace(/^\[|\]$/g, "")
+    .toLowerCase();
   if (host === "localhost" || host === "127.0.0.1" || host === "::1") {
     return false;
   }
-  if (parsed.searchParams.get("sslmode") === "disable") return false;
+  const sslmode = parsed.searchParams.get("sslmode")?.toLowerCase();
+  if (sslmode === "disable") return false;
+  if (sslmode === "verify-ca") {
+    return {
+      rejectUnauthorized: true,
+      checkServerIdentity: () => undefined,
+    };
+  }
+  if (sslmode === "verify-full") return { rejectUnauthorized: true };
   return { rejectUnauthorized: false };
 }
 
@@ -186,7 +198,7 @@ export function pgConfigForDatabaseUrl(databaseUrl, options = {}) {
  * @param {string} databaseUrl
  * @param {{
  *   log?: (line: string) => void,
- *   Client?: new (config: { connectionString: string, ssl: false | { rejectUnauthorized: boolean }, connectionTimeoutMillis: number }) => {
+ *   Client?: new (config: { connectionString: string, ssl: false | import("node:tls").ConnectionOptions, connectionTimeoutMillis: number }) => {
  *     connect: () => Promise<void>,
  *     query: (sql: string, params?: readonly unknown[]) => Promise<{ rows?: readonly { migration_name?: string, rel?: unknown }[], rowCount?: number | null }>,
  *     end: () => Promise<void>,

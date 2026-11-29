@@ -85,10 +85,11 @@ does not perform this database read.
 No row permits the build to continue and logs
 `[disposable-stamp] Production database has no disposable stamp.` A missing
 table (PostgreSQL `42P01`, Prisma `P2021`, or the adapter's
-`TableDoesNotExist` cause) proceeds silently. A TLS, certificate, or handshake
-failure refuses the build with `STAMP_TLS_READ_FAILED` before schema-diff
-inspection. Other read errors log a `[disposable-stamp] Warning: database-read
-failure` warning and proceed to the existing schema-diff check; that check can
+`TableDoesNotExist` cause) proceeds silently. A TLS or handshake failure, or a
+certificate failure when `sslmode=verify-ca` or `verify-full`, refuses the build
+with `STAMP_TLS_READ_FAILED` before schema-diff inspection. Other read errors
+log a `[disposable-stamp] Warning: database-read failure` warning and proceed
+to the existing schema-diff check; that check can
 still fail the build. Connection and query attempts have 10-second driver
 limits, with a 15-second deadline for each stamp-read attempt and up to one
 second for cleanup. A timeout follows the warning and continuation behavior.

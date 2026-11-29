@@ -153,10 +153,11 @@ Vercel Production builds (`VERCEL=1`, `VERCEL_ENV=production`) refuse any
 `DisposableDatabaseStamp` row before `next build`, even when its target differs
 from the current URL. There is no exemption variable. Preview and Development
 skip the stamp check; local `npm run build` does not run it. No row or a missing
-stamp table permits the build to continue. A TLS, certificate, or handshake
-failure refuses the build with `STAMP_TLS_READ_FAILED` before the schema-diff
-check. Other stamp-read failures produce a warning and leave the existing
-schema-diff check to decide whether to proceed. This includes a stamp-read
+stamp table permits the build to continue. A TLS or handshake failure, or a
+certificate failure when `sslmode=verify-ca` or `verify-full`, refuses the build
+with `STAMP_TLS_READ_FAILED` before the schema-diff check. Other stamp-read
+failures produce a warning and leave the existing schema-diff check to decide
+whether to proceed. This includes a stamp-read
 timeout: each read attempt has a 15-second deadline, followed by up to one
 second for client cleanup. Transient Prisma `P1001` connection failures use the
 same bounded retry policy as schema-diff reads.
