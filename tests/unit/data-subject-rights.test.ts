@@ -945,9 +945,12 @@ function createMockDb(seed: {
             ),
           },
           dataSubjectRequest: {
-            findMany: vi.fn(async ({ where }: { where: { id: { in: string[] } } }) => t.requests.filter(row => where.id.in.includes(String(row.id)))),
+            findMany: vi.fn(async ({ where }: { where: { id?: { in: string[] }; type?: string; status?: string } }) => t.requests.filter(row => where.id ? where.id.in.includes(String(row.id)) : row.type === where.type && row.status === where.status)),
             findUnique: vi.fn(async ({ where }: { where: { id: string } }) => t.requests.find(row => row.id === where.id) ?? null),
-            create: db.dataSubjectRequest.create,
+            create: vi.fn(async ({ data }: { data: Row }) => {
+              const row = { ...data, id: `dsr_${++requestSeq}`, requestedAt: new Date(), updatedAt: new Date() };
+              t.requests.push(row); return row;
+            }),
             update: wrapUpdate('dataSubjectRequest.update', t.requests),
           },
           auditLog: {
@@ -2316,8 +2319,8 @@ describe('volunteer data-subject coverage', () => {
       volunteerErasedAlias('ada@example.com', 'vp_subject')
     );
     expect(db._state.volunteerProfiles[0]?.name).toBe(REDACTED_NAME);
-    expect(vi.mocked(db.$transaction).mock.calls).toHaveLength(2);
-    expect(vi.mocked(db.dataSubjectRequest.create).mock.calls).toHaveLength(1);
+    expect(vi.mocked(db.$transaction).mock.calls).toHaveLength(3); // admission plus two erasure attempts
+    expect(db._state.requests).toHaveLength(1);
     expect(db._state.requests.filter((row) => row.status === 'COMPLETED')).toHaveLength(1);
     expect(db._state.requests.some((row) => row.status === 'FAILED')).toBe(false);
     expect(db._state.audits).toHaveLength(1);
@@ -2332,12 +2335,12 @@ describe('volunteer data-subject coverage', () => {
       clientVersion: 'test',
     });
     const inner = vi.mocked(db.$transaction).getMockImplementation()!;
-    vi.mocked(db.$transaction).mockImplementation(async () => {
+    vi.mocked(db.$transaction).mockImplementationOnce(inner).mockImplementation(async () => {
       throw conflict;
     });
 
     await expect(eraseDataSubject(db, ERASE_INPUT)).rejects.toBe(conflict);
-    expect(vi.mocked(db.$transaction).mock.calls).toHaveLength(3);
+    expect(vi.mocked(db.$transaction).mock.calls).toHaveLength(4); // admission succeeds before erasure conflicts
     expect(db._state.volunteerProfiles[0]?.name).toBe('Ada Lovelace');
     expect(db._state.requests[0]?.status).toBe('FAILED');
     expect(db._state.requests[0]?.notes).toBe('ERASURE_FAILED');
@@ -3614,9 +3617,6 @@ describe('eraseDataSubject mixed-subject oracle', () => {
         'auditLog',
       ]) {
         for (const method of ['update', 'updateMany', 'create'] as const) {
-          // Request creation runs before the transaction. The tx object
-          // reuses that outer mock, so its call count is not an in-tx write.
-          if (model === 'dataSubjectRequest' && method === 'create') continue;
           const calls = tx[model]?.[method]?.mock.calls.length ?? 0;
           if (calls > 0) counts[`${model}.${method}`] = calls;
         }

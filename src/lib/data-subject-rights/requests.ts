@@ -20,7 +20,7 @@ export async function createErasureRequest(
   const email = normalizeSubjectEmail(input.subjectEmail);
   if (!isValidSubjectEmail(email)) throw new Error('Invalid subject email');
   if (processActor(input.requestedByClerkId) === 'unknown') throw new Error('Invalid process operator identifier');
-  // Provider calls are outside every database transaction. Missing configuration throws.
+  // Initial ownership limits product scope; admission refreshes exclusion evidence below.
   const verified = await findUserIdsWithVerifiedEmail(email);
   if (!Array.isArray(verified) || verified.some(id => typeof id !== 'string')) throw new Error('Invalid verified subject ownership');
   const verifiedClerkIds = [...new Set(verified)];
@@ -29,15 +29,6 @@ export async function createErasureRequest(
   const accountClaim = verifiedClerkIds.length ? accountErasureKey(verifiedClerkIds[0]) : undefined;
   const accountClaimRefusalReason = accountClaim === null ? 'UNSUPPORTED_ACCOUNT_ID_ADDRESS_ONLY' as const : undefined;
   const claim = accountClaim ?? key;
-  if (accountClaim) {
-    const addresses = await findVerifiedEmailsForUser(verifiedClerkIds[0]);
-    if (!Array.isArray(addresses) || addresses.some(address => typeof address !== 'string' || !isValidSubjectEmail(address)) ||
-        !addresses.includes(email)) throw new Error('Invalid verified subject ownership');
-    // A previously unverified mailbox may still hold its own address claim.
-    const addressClaims = addresses.filter(address => address !== email).map(subjectLedgerKey);
-    const activeAddresses = await db.dataSubjectRequest.findMany({ where: { type: 'ERASURE', status: 'PROCESSING', activeErasureKey: { in: addressClaims } } });
-    if (activeAddresses.length) throw new Error(ACTIVE_ERASURE);
-  }
   const ids = await discoverLedgerIds(db, email);
   const claimed = await db.dataSubjectRequest.findUnique({ where: { activeErasureKey: claim } });
   if (claimed) ids.push(claimed.id);
@@ -50,14 +41,27 @@ export async function createErasureRequest(
     if (!['ERASURE', 'EXPORT'].includes(row.type) || !['PENDING', 'PROCESSING', 'COMPLETED', 'FAILED'].includes(row.status) ||
         !(row.updatedAt instanceof Date) || !Number.isFinite(row.updatedAt.getTime())) throw new Error('Invalid historical request evidence');
   }
-  const active = history.filter(row => row.type === 'ERASURE' && row.status === 'PROCESSING' && owns(row));
   if (claimed && (claimed.type !== 'ERASURE' || claimed.status !== 'PROCESSING')) throw new Error('Invalid active erasure claim');
-  if (active.some(row => !(row.updatedAt instanceof Date) || !(row.updatedAt < cutoff))) throw new Error(ACTIVE_ERASURE);
-  if (active.length) {
-    await runErasureTransaction(db, async tx => {
-      const current = await tx.dataSubjectRequest.findMany({ where: { id: { in: active.map(row => row.id) } } });
-      for (const row of current) {
-        if (row.type !== 'ERASURE' || row.status !== 'PROCESSING' || !owns(row)) continue;
+  try {
+    return await runErasureTransaction(db, async tx => {
+      // Read all active claims before refreshing provider evidence. This symmetric
+      // predicate makes address/account inserts conflict under PostgreSQL SSI,
+      // even when one request began before verification. Retries refresh evidence.
+      const processing = await tx.dataSubjectRequest.findMany({ where: { type: 'ERASURE', status: 'PROCESSING' } });
+      const currentOwners = await findUserIdsWithVerifiedEmail(email);
+      if (!Array.isArray(currentOwners) || currentOwners.some(id => typeof id !== 'string') ||
+          new Set(currentOwners).size > 1 || (accountClaim && !currentOwners.includes(verifiedClerkIds[0]))) {
+        throw new Error('Invalid verified subject ownership');
+      }
+      const currentAccount = currentOwners.length ? accountErasureKey(currentOwners[0]) : null;
+      if (currentAccount) {
+        const addresses = await findVerifiedEmailsForUser(currentOwners[0]);
+        if (!Array.isArray(addresses) || addresses.some(address => typeof address !== 'string' || !isValidSubjectEmail(address)) ||
+            !addresses.includes(email)) throw new Error('Invalid verified subject ownership');
+        const conflicts = new Set([currentAccount, ...addresses.map(subjectLedgerKey)]);
+        if (processing.some(row => !owns(row) && row.activeErasureKey && conflicts.has(row.activeErasureKey))) throw new Error(ACTIVE_ERASURE);
+      }
+      for (const row of processing.filter(owns)) {
         if (!(row.updatedAt instanceof Date) || !(row.updatedAt < cutoff)) throw new Error(ACTIVE_ERASURE);
         // A foreign-address account claim must already have a keyed ledger reference.
         if (!isSubject(row.subjectEmail) && !isLedgerKey(row.subjectEmail)) throw new Error('Unverifiable historical claim');
@@ -73,21 +77,16 @@ export async function createErasureRequest(
           diff: processReceipt({ subjectEmail: subjectKey, requestId: row.id, status: 'FAILED', reason: 'ERR_JOB_004' }),
         } });
       }
-    }).catch(error => {
-      if (error && typeof error === 'object' && 'code' in error && error.code === 'P2025') throw new Error(ACTIVE_ERASURE);
-      throw error;
+      const request = await tx.dataSubjectRequest.create({ data: {
+        type: 'ERASURE', subjectEmail: key, activeErasureKey: claim, status: 'PROCESSING',
+        requestedByClerkId: input.requestedByClerkId, eventId: input.eventId ?? null, notes: accountClaimRefusalReason ?? 'Erasure in progress',
+      } });
+      // The verified account still serializes admission for an alias, but an
+      // alias input cannot expand product ownership beyond its exact mailbox.
+      return { ...request, activeErasureKey: claim, accountClaimRefusalReason, verifiedClerkIds: isAnonymizedEmail(email) || !accountClaim ? [] : verifiedClerkIds };
     });
-  }
-  try {
-    const request = await db.dataSubjectRequest.create({ data: {
-      type: 'ERASURE', subjectEmail: key, activeErasureKey: claim, status: 'PROCESSING',
-      requestedByClerkId: input.requestedByClerkId, eventId: input.eventId ?? null, notes: accountClaimRefusalReason ?? 'Erasure in progress',
-    } });
-    // The verified account still serializes admission for an alias, but an
-    // alias input cannot expand product ownership beyond its exact mailbox.
-    return { ...request, activeErasureKey: claim, accountClaimRefusalReason, verifiedClerkIds: isAnonymizedEmail(email) || !accountClaim ? [] : verifiedClerkIds };
   } catch (error) {
-    if (error && typeof error === 'object' && 'code' in error && error.code === 'P2002') throw new Error(ACTIVE_ERASURE);
+    if (error && typeof error === 'object' && 'code' in error && ['P2002', 'P2025'].includes(String(error.code))) throw new Error(ACTIVE_ERASURE);
     throw error;
   }
 }

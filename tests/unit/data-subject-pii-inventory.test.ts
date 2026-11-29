@@ -1979,7 +1979,7 @@ it.each(['remove', 'duplicate'])('requires the exact moved claim and retirement 
   const text = readFileSync(path.resolve('src/lib/data-subject-rights/erase.ts'), 'utf8');
   const requests = readFileSync(path.resolve('src/lib/data-subject-rights/requests.ts'), 'utf8');
   for (const pattern of [
-    /await db\.dataSubjectRequest\.create\([\s\S]*?\}\s*\}\)/,
+    /await tx\.dataSubjectRequest\.create\([\s\S]*?\}\s*\}\)/,
     /await tx\.dataSubjectRequest\.update\([\s\S]*?\}\s*\}\)/,
     /await tx\.auditLog\.create\([\s\S]*?\}\s*\}\)/,
   ]) {

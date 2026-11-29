@@ -211,7 +211,10 @@ evidence; retirement never verifies completion. Drain older erasure and export
 workers before rollout because their address-only claims cannot provide this
 account-wide exclusion. If another currently verified address on the account
 still holds an address-only PROCESSING claim, admission refuses the new request
-until that claim is released. Provider lookup failures also refuse admission.
+until that claim is released. Admission refreshes provider ownership and checks
+both account and address claims in the same serializable transaction as the
+insert, including when verification changes during admission. Provider lookup
+failures also refuse admission; these calls share the transaction's 30-second timeout.
 Historical ledger housekeeping never changes PROCESSING
 rows. For other rows it preserves the progress timestamp, keys legacy plaintext
 subject values, and invalidates old export pointers without deleting external

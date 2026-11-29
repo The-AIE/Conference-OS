@@ -8,7 +8,6 @@ import { findUserIdsWithVerifiedEmail, findVerifiedEmailsForUser } from '@/lib/i
 import { createErasureRequest, DSAR_STALE_PROCESSING_MS } from '@/lib/data-subject-rights/requests';
 import { rewriteDiscoveredLedger, subjectLedgerKey } from '@/lib/data-subject-rights/alias';
 import type { DataSubjectTransactionalDb } from '@/lib/data-subject-rights/subject';
-
 const email = 'ada@example.com';
 const input = { subjectEmail: email, requestedByClerkId: 'user_operator' };
 type Row = Record<string, unknown> & { id: string; subjectEmail: string; status: string; type: string; updatedAt: Date };
@@ -87,8 +86,9 @@ it.each([{ owners: [] }, { owners: ['user_one', 'user_two'] }])('handles authori
 });
 it.each(['PROCESSING', 'COMPLETED', 'UNRELATED'])('checks an earlier address claim after provider verification changes: %s', async status => {
   const state = ledger();
-  vi.mocked(findUserIdsWithVerifiedEmail).mockResolvedValueOnce([]);
+  vi.mocked(findUserIdsWithVerifiedEmail).mockResolvedValue([]);
   await createErasureRequest(state.db, input);
+  vi.mocked(findUserIdsWithVerifiedEmail).mockResolvedValue(['user_subject']);
   expect(state.rows[0].activeErasureKey).toBe(subjectLedgerKey(email));
   if (status === 'COMPLETED') Object.assign(state.rows[0], { status, activeErasureKey: null });
   if (status === 'UNRELATED') vi.mocked(findVerifiedEmailsForUser).mockResolvedValue(['other@example.com']);
@@ -224,7 +224,7 @@ it('canonicalizes attributable historical evidence and refuses foreign or unknow
 it('a retired worker neither writes product rows nor replaces retirement evidence in catch', async () => {
   const state = ledger();
   const retiredAt = new Date('2026-02-02T00:00:00Z');
-  state.before(() => Object.assign(state.rows[0], { status: 'FAILED', activeErasureKey: null, updatedAt: retiredAt, notes: 'retirement evidence' }));
+  state.before(() => { if (state.rows[0]) Object.assign(state.rows[0], { status: 'FAILED', activeErasureKey: null, updatedAt: retiredAt, notes: 'retirement evidence' }); });
   const { eraseDataSubject } = await import('@/lib/data-subject-rights');
   await expect(eraseDataSubject(state.db, { ...input, confirm: true })).rejects.toThrow(/claim/);
   expect(state.rows[0]).toMatchObject({ status: 'FAILED', activeErasureKey: null, updatedAt: retiredAt, notes: 'retirement evidence' });
@@ -256,7 +256,6 @@ it('refuses malformed historical claim evidence before admitting another request
   expect(state.rows).toHaveLength(1);
   expect(state.receipts).toEqual([]);
 });
-
 function emptyProductTables() {
   return Object.fromEntries(['registration', 'registrationAnswer', 'scholarshipApplication', 'virtualRegistration', 'ticketOrder', 'groupSeat', 'cfpSubmission', 'speakerComm', 'volunteerProfile', 'volunteerBenefitGrant', 'volunteerWaiverAcceptance']
     .map(key => [key, { findMany: async () => [], updateMany: async () => ({ count: 0 }) }]));
@@ -345,7 +344,6 @@ it('an alias request keeps mailbox ownership exact even when its account can be 
   expect(request.verifiedClerkIds).toEqual([]);
   expect(request.activeErasureKey).toMatch(/^dsa1\.[0-9a-f]{64}$/);
 });
-
 it('housekeeping never changes a processing row, including legacy notes and pointers', async () => {
   const state = ledger();
   state.rows.push({ id: 'busy', subjectEmail: email, type: 'EXPORT', status: 'PROCESSING', updatedAt: new Date(), notes: email, resultUrl: email });
@@ -383,7 +381,6 @@ it('a loser of the stale retirement CAS surfaces the fixed active-erasure messag
   expect(state.rows[0].status).toBe('PROCESSING');
   expect(state.receipts).toEqual([]);
 });
-
 it('an unexpected historical requester does not block export or stale retirement', async () => {
   const state = ledger();
   Object.assign(state.db, emptyProductTables());
