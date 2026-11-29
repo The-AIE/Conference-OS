@@ -51,7 +51,7 @@ function ledger() {
       const receiptCount = receipts.length;
       try { return await fn(db); } catch (error) { rows.splice(0, rows.length, ...snapshot); receipts.splice(receiptCount); throw error; }
     } };
-  return { db: db as unknown as DataSubjectTransactionalDb, rows, receipts, before: (fn: () => void) => { beforeTransaction = fn; } };
+  return { db: db as unknown as DataSubjectTransactionalDb, dataSubjectRequest, rows, receipts, before: (fn: () => void) => { beforeTransaction = fn; } };
 }
 beforeEach(() => vi.mocked(findUserIdsWithVerifiedEmail).mockResolvedValue(['user_subject']));
 afterEach(() => vi.unstubAllEnvs());
@@ -224,7 +224,7 @@ it('canonical ledger housekeeping is a write-free fixed point', async () => {
   const state = ledger();
   state.rows.push({ id: 'old', subjectEmail: email, type: 'EXPORT', status: 'COMPLETED', updatedAt: new Date() });
   await rewriteDiscoveredLedger(state.db, email, ['old']);
-  const update = vi.spyOn(state.db.dataSubjectRequest, 'update');
+  const update = vi.spyOn(state.dataSubjectRequest, 'update');
   await rewriteDiscoveredLedger(state.db, email, ['old']);
   expect(update).not.toHaveBeenCalled();
 });
