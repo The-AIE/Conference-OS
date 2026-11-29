@@ -181,7 +181,7 @@ function fieldValue(value: unknown, treatment: FieldTreatment, identity: ExportI
     charge(emitted, limits, 0);
     return emitted;
   }
-  // Withheld scalar prose contributes only its emitted marker to the text budget.
+  // Oversize or prefix-shaped scalar prose contributes only its emitted marker to the text budget.
   if (kind === "text" && typeof value === "string" &&
       (value.length > EXPORT_PROJECTION_LIMITS.text || isSealedJsonField(value))) {
     charge(REDACTED, limits, 0);
