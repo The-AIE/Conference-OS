@@ -6,6 +6,8 @@ import { randomUUID } from 'node:crypto';
 import { afterAll, beforeAll, expect, it, vi } from 'vitest';
 import type { PrismaClient } from '@prisma/client';
 import { describeWithPostgres } from '../helpers/postgres-harness';
+import { planImport, applyImport } from '@/lib/eventbrite/load';
+import { createPrismaWriter } from '@/lib/eventbrite/write';
 import { hashTransferToken } from '@/lib/ticket-transfer';
 
 const seam = vi.hoisted(() => ({ client: undefined as PrismaClient | undefined }));
@@ -94,6 +96,43 @@ describeWithPostgres('ticket transfer privacy', (getDb) => {
     expect(await transferTicket(request)).toEqual({ data: { completed: true } });
     expect(await db.registrationAnswer.findMany({ where: { registrationId: registration.id } })).toMatchObject([{ value: 'New dietary answer' }]);
     expect(await db.directoryProfile.findUnique({ where: { registrationId: registration.id } })).toMatchObject({ bio: 'New biography' });
+  });
+
+  it('deduplicates the original Eventbrite attendee after transfer without adding a row or increasing sold', async () => {
+    const { registration, event, token } = await fixture();
+    const attendee = {
+      id: `eb-${registration.id}`, order_id: 'original-order',
+      profile: { first_name: 'Old', last_name: 'Holder', email: registration.email },
+      barcodes: [{ barcode: `original-${registration.id}` }],
+    };
+    await db.registration.update({ where: { id: registration.id }, data: {
+      eventbriteAttendeeId: attendee.id, eventbriteOrderId: attendee.order_id,
+      eventbriteBarcode: attendee.barcodes[0].barcode,
+      qrCode: `eb:${attendee.barcodes[0].barcode}`, registrationSource: 'EVENTBRITE',
+    } });
+    await db.ticketType.update({ where: { id: registration.ticketTypeId }, data: { sold: 2 } });
+    expect(await transferTicket({ eventSlug: event.slug, token, firstName: 'New', lastName: 'Holder', email: 'new@example.com' }))
+      .toMatchObject({ data: { completed: true } });
+
+    const before = await db.registration.findMany({ where: { eventId: event.id } });
+    const plan = planImport({
+      attendees: [attendee], existingRegistrations: before, ticketTypes: event.ticketTypes,
+      fallbackTicketTypeId: registration.ticketTypeId,
+    });
+    const result = await applyImport({
+      eventId: event.id, actions: plan.actions, questions: event.registrationQuestions,
+      dryRun: false, writer: createPrismaWriter(db),
+      resolveClerkUser: async () => ({ clerkUserId: 'original-import-holder' }),
+    });
+    expect(await db.registration.count({ where: { eventId: event.id } })).toBe(before.length);
+    expect(await db.ticketType.findUnique({ where: { id: registration.ticketTypeId } })).toMatchObject({ sold: 2 });
+    expect(result).toMatchObject({ created: 0, skipped: 1, errors: 0, actions: [{
+      kind: 'skip', reason: 'duplicate:eventbriteAttendeeId', existingRegistrationId: registration.id,
+    }] });
+    expect(await db.registration.findUnique({ where: { id: registration.id } })).toMatchObject({
+      email: 'new@example.com', eventbriteAttendeeId: attendee.id,
+      eventbriteOrderId: attendee.order_id, eventbriteBarcode: null,
+    });
   });
 
   it('rolls back the real identity update and answer deletion when profile deletion fails', async () => {

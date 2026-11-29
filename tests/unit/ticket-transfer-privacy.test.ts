@@ -154,7 +154,7 @@ describe('transfer holder privacy', () => {
     expect(state.registration[0]).toMatchObject({
       emailVerifiedAt: null, emailVerifyTokenHash: null, emailVerifyExpiresAt: null,
       phoneVerifiedAt: null, phoneVerifyCodeHash: null, phoneVerifyExpiresAt: null,
-      eventbriteAttendeeId: null, eventbriteOrderId: null, eventbriteBarcode: null, attributionVisitorId: null,
+      eventbriteAttendeeId: 'old-eb-person', eventbriteOrderId: 'old-eb-order', eventbriteBarcode: null, attributionVisitorId: null,
       firstTouchUtmSource: null, peerMessagingDisabled: false, isScholarship: false,
       isMediaCredential: false, smsConsent: false, checkInAt: null,
       stripePaymentId: 'payment', paidAmountCents: 9900, ticketOrderId: 'order', transferCount: 1,
