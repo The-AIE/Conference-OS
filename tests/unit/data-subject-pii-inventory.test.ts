@@ -1711,3 +1711,22 @@ it.each(['export *', 'export { other }', 'export { normalizeSubjectEmail as othe
       .toThrow(new Error('unapproved value import cannot prove the write contract'));
   },
 );
+
+// PR #493 thread round: member access must not bypass capability checks.
+it.each(['require', 'globalThis', 'eval', 'Function', 'module', 'self', 'window', 'global', 'arguments'])(
+  'rejects forbidden member capability %s', name => {
+    const text = readFileSync(path.resolve('src/lib/data-subject-rights/erase.ts'), 'utf8');
+    expect(() => assertPrimaryWritePayloads(`${text}\nholder.${name};`))
+      .toThrow(new Error(`forbidden primary write capability: ${name}`));
+  },
+);
+it.each([
+  ['owner, eventId', 'id, eventId'],
+  ['eventId, owner', 'eventId, id'],
+])('only treats the anchor id component as personal: %s -> %s', (fields, references) => {
+  const schema = readSchemaModels(`model Probe {\n owner String\n eventId String\n person VolunteerProfile @relation(fields: [${fields}], references: [${references}])\n}`);
+  expect(schema.get('Probe')?.find(field => field.name === 'owner'))
+    .toMatchObject({ pii: true, personReference: true });
+  expect(schema.get('Probe')?.find(field => field.name === 'eventId'))
+    .toMatchObject({ pii: false, personReference: false });
+});
