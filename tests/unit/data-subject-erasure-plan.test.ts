@@ -105,34 +105,33 @@ describe("primary erasure field oracle", () => {
     }
   });
 
-  for (const model of Object.keys(PRIMARY_WRITE_FIELDS) as Array<keyof typeof PRIMARY_WRITE_FIELDS>) {
-    it(`${model}: emits the independent complete payload and preserves retained data`, () => {
+  const primaryModels = Object.keys(PRIMARY_WRITE_FIELDS) as Array<keyof typeof PRIMARY_WRITE_FIELDS>;
+  it.each(primaryModels)("%s: emits the independent complete payload and preserves retained data", (model) => {
+    const oracle = oracles().find((item) => item.model === model)!;
+    const row = { id: "row-1", ...oracle.dirty, retained: { amount: 123, operator: foreign } };
+    const before = structuredClone(row);
+    expect(plan(primary(model), row)).toEqual(oracle.terminal);
+    expect(row).toEqual(before);
+    Object.assign(row, plan(primary(model), row));
+    expect(row).toEqual({ ...before, ...oracle.terminal });
+    expect(plan(primary(model), row)).toEqual({});
+    row.retained = { amount: 456, operator: "another@example.test" };
+    expect(plan(primary(model), row)).toEqual({});
+  });
+  it.each(primaryModels.flatMap((model) => PRIMARY_WRITE_FIELDS[model].map((field) => [model, field] as const)))(
+    "%s.%s: one dirty field is both pending and the only write", (model, field) => {
       const oracle = oracles().find((item) => item.model === model)!;
-      const row = { id: "row-1", ...oracle.dirty, retained: { amount: 123, operator: foreign } };
-      const before = structuredClone(row);
-      expect(plan(primary(model), row)).toEqual(oracle.terminal);
-      expect(row).toEqual(before);
-      Object.assign(row, plan(primary(model), row));
-      expect(row).toEqual({ ...before, ...oracle.terminal });
+      const row = { id: "row-1", ...oracle.terminal, [field]: oracle.dirty[field] };
+      const delta = plan(primary(model), row);
+      expect(delta).toEqual({ [field]: oracle.terminal[field] });
+      Object.assign(row, delta);
+      expect(row).toEqual({ id: "row-1", ...oracle.terminal });
       expect(plan(primary(model), row)).toEqual({});
-      row.retained = { amount: 456, operator: "another@example.test" };
-      expect(plan(primary(model), row)).toEqual({});
-    });
-    for (const field of PRIMARY_WRITE_FIELDS[model]) {
-      it(`${model}.${field}: one dirty field is both pending and the only write`, () => {
-        const oracle = oracles().find((item) => item.model === model)!;
-        const row = { id: "row-1", ...oracle.terminal, [field]: oracle.dirty[field] };
-        const delta = plan(primary(model), row);
-        expect(delta).toEqual({ [field]: oracle.terminal[field] });
-        Object.assign(row, delta);
-        expect(row).toEqual({ id: "row-1", ...oracle.terminal });
-        expect(plan(primary(model), row)).toEqual({});
-        // A writer omitting this field leaves a real pending delta; a predicate
-        // omitting it would contradict the literal singleton assertion above.
-        expect(plan(primary(model), { ...row, [field]: oracle.dirty[field] })).not.toEqual({});
-      });
-    }
-  }
+      // A writer omitting this field leaves a real pending delta; a predicate
+      // omitting it would contradict the literal singleton assertion above.
+      expect(plan(primary(model), { ...row, [field]: oracle.dirty[field] })).not.toEqual({});
+    },
+  );
 
   it.each([[true, false], [false, true], [true, true], [false, false]])(
     "TicketOrder preserves all non-owned columns (purchaser=%s, billing=%s)", (purchaserOwned, billingOwned) => {
