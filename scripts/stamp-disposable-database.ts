@@ -82,19 +82,24 @@ export async function countExistingData(
   return found;
 }
 
-function stampFailureDetail(error: unknown): string {
+function stampFailureDetail(error: unknown, databaseUrl: string): string {
   if (!(error instanceof Error)) return "Unknown error";
 
   const message = error.message.trim();
-  if (message && !/postgres(?:ql)?:\/\/\S+/i.test(message)) return message;
+  if (!message) return "Error";
 
-  const safeToken = (value: unknown): string | undefined => {
-    const token = typeof value === "string" ? value.trim() : "";
-    return /^[A-Za-z][A-Za-z0-9_.-]{0,63}$/.test(token) ? token : undefined;
-  };
-  const name = safeToken(error.name) ?? "Error";
-  const code = safeToken((error as Error & { code?: unknown }).code);
-  return code ? `${name} (${code})` : name;
+  const exactRedacted = databaseUrl
+    ? message.split(databaseUrl).join("[REDACTED_DATABASE_URL]")
+    : message;
+  return exactRedacted
+    .replace(
+      /\b((?:postgres(?:ql)?|prisma):\/\/)([^@\s/]+)@/gi,
+      "$1[REDACTED]@",
+    )
+    .replace(
+      /(\b(?:password|pass|pwd|api_?key)\s*=\s*)(?:"[^"]*"|'[^']*'|[^\s;&]+)/gi,
+      "$1[REDACTED]",
+    );
 }
 
 export async function runStampCommand(
@@ -120,18 +125,25 @@ export async function runStampCommand(
   let invalidArguments = false;
   for (let index = 0; index < argv.length; index += 1) {
     const arg = argv[index];
+    const equalsConfirmation = arg.startsWith("--confirm-target=");
+    const flag = equalsConfirmation ? "--confirm-target" : arg;
     if (
-      arg === "--existing-data" ||
-      arg === "--confirm-target" ||
-      arg === "--status" ||
-      arg === "--remove"
+      flag === "--existing-data" ||
+      flag === "--confirm-target" ||
+      flag === "--status" ||
+      flag === "--remove"
     ) {
-      if (seen.has(arg)) invalidArguments = true;
-      seen.add(arg);
-      if (arg === "--confirm-target") {
-        const value = argv[index + 1];
-        if (value === undefined || value.startsWith("-")) missingConfirmTarget = true;
-        else confirmTarget = argv[++index];
+      if (seen.has(flag)) invalidArguments = true;
+      seen.add(flag);
+      if (flag === "--confirm-target") {
+        const value = equalsConfirmation ? arg.slice("--confirm-target=".length) : argv[index + 1];
+        if (value === undefined || (!equalsConfirmation && value.startsWith("-"))) {
+          missingConfirmTarget = true;
+        } else {
+          confirmTarget = value;
+          if (value === "") missingConfirmTarget = true;
+          if (!equalsConfirmation) index += 1;
+        }
       }
     } else {
       invalidArguments = true;
@@ -168,9 +180,15 @@ export async function runStampCommand(
   }
 
   if (remove) {
-    const { count } = await client.disposableDatabaseStamp.deleteMany({
-      where: { id: DISPOSABLE_STAMP_ID },
-    });
+    let count: number;
+    try {
+      ({ count } = await client.disposableDatabaseStamp.deleteMany({
+        where: { id: DISPOSABLE_STAMP_ID },
+      }));
+    } catch (error: unknown) {
+      io.error(`Failed to remove disposable database stamp: ${stampFailureDetail(error, databaseUrl)}`);
+      return 1;
+    }
     io.log(
       count > 0
         ? "Stamp removed. A stamp no longer allows seed or purge scripts here; " +
@@ -196,19 +214,21 @@ export async function runStampCommand(
   const expectedHost = (JSON.parse(target) as [string, ...unknown[]])[0];
   if (existingData && (missingConfirmTarget || confirmTarget !== expectedHost)) {
     io.error(
-      `Refusing to stamp: --existing-data requires --confirm-target ${expectedHost} (exact host).`,
+      `Refusing to stamp: --existing-data requires --confirm-target ${expectedHost} (exact host). Target: ${target}.`,
     );
     return 1;
   }
 
+  let existing: { label: string; count: number }[];
   try {
-    const existing = await countExistingData(client);
+    existing = await countExistingData(client);
     if (existing.length > 0 && !existingData) {
       const summary = existing.map((row) => `${row.count} ${row.label}`).join(", ");
       io.error(
         `Refusing to stamp: this database already holds ${summary}. ` +
-          "Stamp a new, empty database before seeding it. If you are certain this one is disposable, " +
-          "run the script once with SEED_FORCE=1 instead.",
+          "Stamp a new, empty database before seeding it. If this fixture database is disposable, " +
+          `verify target ${target} and rerun with --existing-data --confirm-target ${expectedHost}. ` +
+          "SEED_FORCE=1 authorizes only one destructive run and does not create a stamp.",
       );
       return 1;
     }
@@ -222,21 +242,22 @@ export async function runStampCommand(
       create: { id: DISPOSABLE_STAMP_ID, target, stampedBy },
       update: { target, stampedBy, createdAt: new Date() },
     });
-    if (existingData) {
-      io.log(existing.length > 0
-        ? `Existing data: ${existing.map((row) => `${row.count} ${row.label}`).join(", ")}.`
-        : "No rows found in the counted tables.");
-    }
-    io.log(
-      "Stamped disposable. Seed and purge scripts may now wipe this database when they connect " +
-        "through this same DATABASE_URL host. Remove it with `npm run db:stamp-disposable -- --remove`.",
-    );
-    return 0;
   } catch (error: unknown) {
     // A failed count or atomic upsert must never be reported as a successful stamp.
-    io.error(`Failed to stamp disposable database: ${stampFailureDetail(error)}`);
+    io.error(`Failed to stamp disposable database: ${stampFailureDetail(error, databaseUrl)}`);
     return 1;
   }
+
+  if (existingData) {
+    io.log(existing.length > 0
+      ? `Existing data: ${existing.map((row) => `${row.count} ${row.label}`).join(", ")}.`
+      : "No rows found in the counted tables.");
+  }
+  io.log(
+    `Stamped disposable target ${target}. Seed and purge scripts may now wipe this database when they connect ` +
+      "through this same DATABASE_URL target. Remove it with `npm run db:stamp-disposable -- --remove`.",
+  );
+  return 0;
 }
 
 if (isMainModule(import.meta.url)) {
@@ -247,7 +268,7 @@ if (isMainModule(import.meta.url)) {
       process.exit(code);
     })
     .catch(async (err: unknown) => {
-      console.error(err instanceof Error ? err.message : String(err));
+      console.error(stampFailureDetail(err, process.env.DATABASE_URL ?? ""));
       await client.$disconnect?.();
       process.exit(1);
     });

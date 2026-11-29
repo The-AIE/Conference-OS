@@ -110,7 +110,7 @@ npm run db:stamp-disposable -- --remove  # take the stamp off
 #### Existing fixture databases (operator only)
 
 An operator may stamp an already-seeded nonproduction fixture database with
-`--existing-data` and `--confirm-target <host>`. Never stamp a database you will
+`--existing-data` and `--confirm-target <host>` (or `--confirm-target=<host>`). Never stamp a database you will
 run production on. This override permits future seed and purge runs to delete data;
 it does not bypass production, protected-host, or ambiguous-URL checks.
 
@@ -118,7 +118,8 @@ First verify `DATABASE_URL` identifies the intended fixture database and record
 its host, database name, and `--status` output in an operator-controlled run log.
 Use the exact normalized host printed by the command when confirmation is
 missing. Confirmation is the host only; the operator must check the database
-name in the printed target before running. The full target still comes from the
+name in the printed target before running. Refusals and successful stamps print
+the serialized full target. The full target still comes from the
 existing `DATABASE_URL` parser, including its `PGPORT` fallback. The port,
 database, and selectors remain part of the persisted stamp target.
 For example, for a fixture database whose normalized host is `fixtures.example`:

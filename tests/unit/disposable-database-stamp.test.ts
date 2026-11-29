@@ -672,7 +672,7 @@ describe("existing-data stamp override", () => {
     vi.spyOn(db.event, "count").mockRejectedValue(failure);
     const sink = io();
     expect(await runStampCommand(EXISTING_ARGS, { DATABASE_URL: DEV_URL }, db, sink.io)).toBe(1);
-    expect(sink.err).toEqual(["Failed to stamp disposable database: Error (P1001)"]);
+    expect(sink.err.join("\n")).toContain("cannot connect to postgresql://[REDACTED]@db.example/fixture");
     expect(sink.err.join("\n")).not.toContain("operator");
     expect(sink.err.join("\n")).not.toContain("secret");
   });
