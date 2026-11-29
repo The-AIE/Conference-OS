@@ -23,9 +23,11 @@ function fixture() {
   );
   let fail = false;
   let conflicts = 0;
+  const transactionOptions = [];
   const db = {
     registration: { findMany: async ({ cursor }) => cursor ? [] : registrations.filter((r) => r.transferredAt).map(({ id }) => ({ id })) },
-    $transaction: async (callback) => {
+    $transaction: async (callback, options) => {
+      transactionOptions.push(options);
       if (conflicts-- > 0) throw Object.assign(new Error('retry'), { code: 'P2034' });
       const pending = structuredClone(stored);
       const tx = { registration: { findUnique: async ({ where }) => registrations.find((r) => r.id === where.id) } };
@@ -49,7 +51,13 @@ function fixture() {
     },
     $disconnect: async () => {},
   };
-  return { db, snapshot: () => structuredClone(stored), fail: () => { fail = true; }, conflict: (n) => { conflicts = n; } };
+  return {
+    db,
+    snapshot: () => structuredClone(stored),
+    fail: () => { fail = true; },
+    conflict: (n) => { conflicts = n; },
+    transactionOptions,
+  };
 }
 
 test('dry-run is default and preserves stored data; apply is idempotent and respects the creation cutoff', async () => {
@@ -68,26 +76,39 @@ test('a failure rolls back both tables; serialization conflicts retry within a b
   const f = fixture();
   const before = f.snapshot();
   f.fail();
-  await assert.rejects(cleanupTransferredRegistrationData(f.db, { apply: true }), /injected failure/);
+  await assert.rejects(cleanupTransferredRegistrationData(f.db, { apply: true }), {
+    name: 'Error', message: 'injected failure',
+  });
   assert.deepEqual(f.snapshot(), before);
   const retry = fixture();
   retry.conflict(2);
   assert.equal((await cleanupTransferredRegistrationData(retry.db, { apply: true })).answers, 1);
   const exhausted = fixture();
   exhausted.conflict(3);
-  await assert.rejects(cleanupTransferredRegistrationData(exhausted.db, { apply: true }), { code: 'P2034' });
+  await assert.rejects(cleanupTransferredRegistrationData(exhausted.db, { apply: true }), {
+    name: 'Error', message: 'retry', code: 'P2034',
+  });
   assert.deepEqual(exhausted.snapshot(), before);
 });
 
 test('rejects malformed arguments and unsafe targets before connecting, including in dry-run', async () => {
-  for (const target of [
-    undefined, ' ', 'not-a-url', `postgresql://u:p@${PRODUCTION_DATABASE_HOST_MARKER}.neon.tech/db`,
-    'postgresql://u:p@unknown.example/db', 'postgresql://u:p@localhost/db?host=unknown.example',
+  for (const [target, message] of [
+    [undefined, 'DATABASE_URL is required.'],
+    [' ', 'DATABASE_URL is required.'],
+    ['not-a-url', 'Refusing protected or unproven database target; owner override requires BACKFILL_FORCE=1.'],
+    [`postgresql://u:p@${PRODUCTION_DATABASE_HOST_MARKER}.neon.tech/db`, 'Refusing protected or unproven database target; owner override requires BACKFILL_FORCE=1.'],
+    ['postgresql://u:p@unknown.example/db', 'Refusing protected or unproven database target; owner override requires BACKFILL_FORCE=1.'],
+    ['postgresql://u:p@localhost/db?host=unknown.example', 'Refusing protected or unproven database target; owner override requires BACKFILL_FORCE=1.'],
   ]) {
+    const connectCalls = [];
+    const reportCalls = [];
     await assert.rejects(runCleanup({
       argv: [], env: { DATABASE_URL: target },
-      connect: () => assert.fail('must refuse before connecting'), report: () => assert.fail(),
-    }));
+      connect: async (...args) => { connectCalls.push(args); return fixture().db; },
+      report: (...args) => { reportCalls.push(args); },
+    }), { name: 'Error', message });
+    assert.equal(connectCalls.length, 0);
+    assert.equal(reportCalls.length, 0);
   }
   for (const argv of [['--apply', '--dry-run'], ['--aplly'], ['--force']]) {
     assert.throws(() => cleanupOptions(argv, env), /Use either/);
@@ -110,8 +131,19 @@ test('reports only counts and disconnects after a failed run', async () => {
   assert.equal(disconnected, true);
   disconnected = false;
   f.fail();
-  await assert.rejects(runCleanup({ argv: ['--apply'], env, connect: async () => f.db, report: () => assert.fail() }));
+  const reportCalls = [];
+  await assert.rejects(runCleanup({
+    argv: ['--apply'], env, connect: async () => f.db,
+    report: (...args) => { reportCalls.push(args); },
+  }), { name: 'Error', message: 'injected failure' });
+  assert.equal(reportCalls.length, 0);
   assert.equal(disconnected, true);
+});
+
+test('uses a serializable transaction with an explicit 15-second timeout', async () => {
+  const f = fixture();
+  await cleanupTransferredRegistrationData(f.db);
+  assert.deepEqual(f.transactionOptions, [{ isolationLevel: 'Serializable', timeout: 15000 }]);
 });
 
 test('only an explicit flag includes inherited profiles edited at or after transfer; newer profiles stay', async () => {

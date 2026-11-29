@@ -60,7 +60,7 @@ export async function cleanupTransferredRegistrationData(db, { apply = false, in
             const answers = await tx.registrationAnswer.deleteMany({ where });
             const profiles = await tx.directoryProfile.deleteMany({ where: profileWhere });
             return { answers: answers.count, profiles: profiles.count, profilesUpdatedSinceTransfer };
-          }, { isolationLevel: 'Serializable' });
+          }, { isolationLevel: 'Serializable', timeout: 15000 });
           break;
         } catch (error) {
           if (error?.code === 'P2034' && attempt < 2) continue;
