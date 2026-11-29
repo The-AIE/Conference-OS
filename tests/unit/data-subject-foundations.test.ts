@@ -724,12 +724,18 @@ it('merges a phone span overlapping a subject email without leaving its domain',
   expect(redactString(text, subject)).toBe('[redacted]');
 });
 it.each([
-  ['555-123-4567x2', '[redacted]x2'], ['5551234567ext23', '[redacted]ext23'],
-  ['5551234567ext.23', '[redacted]ext.23'],
+  ['555-123-4567x2', '[redacted]'], ['5551234567ext23', '[redacted]'],
+  ['5551234567ext.23', '[redacted]'], ['5551234567x5551234567', '[redacted]'],
+  ['5551234567ext.4155551234', '[redacted]'],
 ])('redacts a complete phone at an extension boundary: %s', (text, expected) => {
   const subject = { ...bag, phones: new Set(['5551234567']) };
   expect(valueMentionsSubject({ [text]: text }, [], subject.phones)).toBe(true);
   expect(redactString(text, subject)).toBe(expected);
+});
+it('documents syntax-only extension matching in product-code prose', () => {
+  const subject = { ...bag, emails: [], phones: new Set(['1234567']) };
+  expect(valueMentionsSubject('SKU 1234567x2', [], subject.phones)).toBe(true);
+  expect(redactString('SKU 1234567x2', subject)).toBe('SKU [redacted]');
 });
 it.each(['a5551234567', '5551234567x', '5551234567ext', '5551234567x2abc',
   '5551234567x2_', '5551234567ext.23#', 'id_5551234567x2', '#5551234567ext.23',
@@ -747,6 +753,23 @@ it('merges overlapping accepted phone spans and reaches a fixed point', () => {
   const redacted = redactString(text, subject);
   expect(redacted).toBe('Call [redacted] today');
   expect(redactString(redacted, subject)).toBe(redacted);
+});
+it.each([
+  ['no digit groups', 'ordinary text '.repeat(1000), false],
+  ['no parenthesis opener', 'ordinary text '.repeat(1000) + '5551234567', true],
+])('avoids a parenthesis walk when no digit group has an opener: %s', (_kind, text, mentions) => {
+  let reads = 0;
+  const counted = new Proxy(Object(text) as object, {
+    get(target, key) {
+      if (typeof key === 'string' && /^\d+$/.test(key)) reads += 1;
+      const value = Reflect.get(target, key);
+      return typeof value === 'function' ? value.bind(text) : value;
+    },
+  }) as unknown as string;
+  const subject = { ...bag, emails: [], phones: new Set(['5551234567']) };
+  const result = redactString(counted, subject);
+  expect(reads).toBeLessThan(20);
+  expect(result).toBe(mentions ? text.replace('5551234567', '[redacted]') : text);
 });
 it('scans nested parentheses once across matching zero-prefix starts', () => {
   const text = '(00 '.repeat(20000) + '5551234567' + ')'.repeat(20000);

@@ -107,13 +107,21 @@ type PhoneGroup = PhoneSpan & {
 function phoneRuns(value: string): PhoneGroup[][] {
   const runs: PhoneGroup[][] = [];
   let run: PhoneGroup[] = [];
-  // Pair parentheses once; a matching start then checks its closing offset in O(1).
-  const closes = new Map<number, number>();
-  const opens: number[] = [];
-  for (let at = 0; at < value.length; at += 1) {
-    if (value[at] === '(') opens.push(at);
-    else if (value[at] === ')' && opens.length) closes.set(opens.pop()!, at);
-  }
+  // Pair parentheses lazily: ordinary text and unparenthesized digit groups
+  // need no extra walk. Once needed, matching starts use O(1) closing lookups.
+  let closes: Map<number, number> | undefined;
+  const areaClose = (start: number): number => {
+    if (value[start - 1] !== '(') return Infinity;
+    if (!closes) {
+      closes = new Map<number, number>();
+      const opens: number[] = [];
+      for (let at = 0; at < value.length; at += 1) {
+        if (value[at] === '(') opens.push(at);
+        else if (value[at] === ')' && opens.length) closes.set(opens.pop()!, at);
+      }
+    }
+    return closes.get(start - 1) ?? Infinity;
+  };
   for (const match of value.matchAll(/(?:\+|%2[bB])?[0-9]+/g)) {
     const start = match.index;
     const end = start + match[0].length;
@@ -129,7 +137,7 @@ function phoneRuns(value: string): PhoneGroup[][] {
     const digits = match[0].replace(/^(?:\+|%2[bB])/, '');
     const prior = run.at(-1);
     run.push({
-      start, end, digits, areaClose: closes.get(start - 1) ?? Infinity, leadingZeros: /^0*/.exec(digits)![0].length,
+      start, end, digits, areaClose: areaClose(start), leadingZeros: /^0*/.exec(digits)![0].length,
       international: /^(?:\+|%2[bB])/.test(match[0]),
       rawEnd: (prior?.rawEnd ?? 0) + digits.length,
       trunk: digits === '0' && prior?.international === true &&
@@ -144,11 +152,12 @@ function matchingPhoneSpans(value: string, subjectPhone: string, runs: PhoneGrou
   return phoneDigitVariants(subjectPhone).flatMap((digits) => exactPhoneSpans(value, digits, runs));
 }
 
-/** Attached extensions terminate a complete phone only when followed by digits. */
-function phoneEndsAt(value: string, end: number): boolean {
-  if (isOutside(value[end], PHONE_GLUE)) return true;
+/** Include a numeric attached extension in the redacted phone token. */
+function phoneEnd(value: string, end: number): number | undefined {
+  if (isOutside(value[end], PHONE_GLUE)) return end;
   const extension = /^(?:x|ext\.?)[0-9]+/i.exec(value.slice(end));
-  return extension !== null && isOutside(value[end + extension[0].length], PHONE_GLUE);
+  return extension !== null && isOutside(value[end + extension[0].length], PHONE_GLUE)
+    ? end + extension[0].length : undefined;
 }
 
 /** Match one digit form while preserving country-code and whole-group boundaries. */
@@ -195,11 +204,13 @@ function exactPhoneSpans(value: string, subjectDigits: string, runs: PhoneGroup[
         const end = groups[last]!.end;
         if (!(international && first > 0 && group.rawEnd <= 15) &&
             canonicalLength === subjectDigits.length && digits.slice(prefixLength) === subjectDigits &&
-            !continuesAt(last + 1) && phoneEndsAt(value, end)) {
+            !continuesAt(last + 1)) {
+          const matchedEnd = phoneEnd(value, end);
+          if (matchedEnd === undefined) continue;
           const groupStart = groups[first]!;
           // Include a consumed area-code opener, but keep whole-phone wrappers.
           const start = groupStart.start - (groupStart.areaClose < end ? 1 : 0);
-          spans.push({ start, end });
+          spans.push({ start, end: matchedEnd });
         }
       }
     }

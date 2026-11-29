@@ -220,9 +220,18 @@ Unicode prose directly adjoining a phone does not extend its digit boundaries:
 ASCII letters and token punctuation (including `#` and `_`) still bound phone
 matches: `#5551234567`, `phone_5551234567`, and `5551234567_cell` stay unchanged.
 Attached `x` or `ext` extensions require digits (`5551234567x2`,
-`5551234567ext.23`); the extension stays outside the redacted phone. Longer digit
+`5551234567ext.23`); the complete phone and extension are redacted together, so
+an extension cannot retain another copy of a subject phone. This syntax is
+ambiguous in free text: a product code such as `SKU 1234567x2` is also redacted
+for subject phone `1234567`. Longer digit
 groups and alphanumeric continuations still do not match a shorter subject phone.
 Overlapping matches for multiple supplied phones redact their entire combined span.
+
+Invoice links remain valid after subject erasure. `TicketInvoice.accessToken`
+is retained with shared financial evidence because the purchaser, billing party,
+and link holder may differ; erasure does not revoke their invoice access. The
+link resolves the current retained invoice and billing data. Tokens are excluded
+from subject export; invoice-access revocation is a separate authorized action.
 
 Only an explicit `+` or `%2B`/`%2b` directly adjoining digits marks a
 country-code start in free text or JSON. As an accepted over-redaction, a plus
