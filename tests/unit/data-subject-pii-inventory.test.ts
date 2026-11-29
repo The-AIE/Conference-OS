@@ -29,7 +29,7 @@ const LEGACY_PII_NAME = /(?:emails?|emailNorm|emailNormalized|emailList|emailAdd
 // may precede or follow a personal-data token.
 function piiNameTokens(name: string): string[] {
   return name.replace(/([a-zA-Z])([0-9])/g, '$1 $2').replace(/([0-9])([a-zA-Z])/g, '$1 $2')
-    .replace(/EMail/g, 'Email').replace(/(^|[^a-z])eMail/g, '$1email').replace(/([A-Z]+)([A-Z][a-z])/g, '$1 $2')
+    .replace(/whatsApp/g, 'whatsapp').replace(/WhatsApp/g, 'Whatsapp').replace(/EMail/g, 'Email').replace(/(^|[^a-z])eMail/g, '$1email').replace(/([A-Z]+)([A-Z][a-z])/g, '$1 $2')
     .replace(/([a-z0-9])([A-Z])/g, '$1 $2')
     .toLowerCase().split(/[^a-z0-9]+/).flatMap(token => token.endsWith('s') ? [token, token.slice(0, -1)] : [token]);
 }
@@ -48,11 +48,15 @@ function isPiiFieldName(name: string): boolean {
 
 function isClerkId(name: string, comment = ''): boolean {
   const tokens = piiNameTokens(name);
+  // Preserve the plural acronym before camel-case splitting would turn IDs into I/Ds.
+  const commentTokens = piiNameTokens(comment.replace(/IDs\b/g, 'Ids'));
   return tokens.includes('clerk') ||
     (tokens.includes('user') && tokens.some(token => ['id', 'identifier'].includes(token))) ||
-    /(?:clerk.*ids?|userIds?)$/i.test(name) || /clerk[ -]+(?:user[ -]+)?id/i.test(comment);
+    /(?:clerk.*ids?|userIds?)$/i.test(name) || commentTokens.some((token, index, tokens) => token === 'clerk' &&
+      ['id', 'ids', 'identifier', 'identifiers', 'identity', 'identities'].includes(tokens[index + (tokens[index + 1] === 'user' ? 2 : 1)] ?? ''));
 }
 
+const PERSON_ANCHORS = new Set<string>([...ERASE_MODELS, 'CrmContact', 'SpeakerApplicant']);
 const PERSON_REFERENCE_NAME = /(?:clerk.*ids?|userIds?|registrationIds?|By(?:Id)?)$/i;
 export type SchemaField = { name: string; type: string; optional: boolean; pii: boolean; personReference: boolean; clerkId: boolean };
 
@@ -68,7 +72,7 @@ export function readSchemaModels(schemaText: string): Map<string, SchemaField[]>
   let current: string | null = null;
   let depth = 0;
   let docs: string[] = [];
-  const registrationScalars = new Map<string, Set<string>>();
+  const personScalars = new Map<string, Set<string>>();
   // Consume strings and line comments first, so their block markers are inert.
   // Preserve newlines while removing block comments across model/field lines.
   const uncommented = schemaText.replace(/"(?:\\.|[^"\\])*"|\/\/[^\n]*|\/\*[\s\S]*?(?:\*\/|$)/g, token => {
@@ -110,17 +114,20 @@ export function readSchemaModels(schemaText: string): Map<string, SchemaField[]>
     if (field?.[1] && field[2] && !trimmed.startsWith('@@')) {
       const type = field[2];
       const optional = type.endsWith('?');
-      const named = isPiiFieldName(field[1]) && /^(?:String(?:\?|\[\])?|(?:DateTime|Json|Int|BigInt|Float|Decimal)\??)$/.test(type);
+      const named = isPiiFieldName(field[1]) && /^(?:String|DateTime|Json|Int|BigInt|Float|Decimal|Bytes)(?:\?|\[\])?$/.test(type);
       const marked = docs.some((doc) => /(^|\s)@pii\b/.test(doc));
       const comment = [...docs, unquoted.match(/\/\/.*$/)?.[0] ?? ''].join(' ');
       const clerkId = /^String(?:\?|\[\])?$/.test(type) && isClerkId(field[1], comment);
       const personReference = clerkId || (/^String(?:\?|\[\])?$/.test(type) && PERSON_REFERENCE_NAME.test(field[1]));
-      if (/^Registration\??$/.test(type)) {
+      if (PERSON_ANCHORS.has(type.replace(/\?$/, ''))) {
         const scalars = /fields:\s*\[([^\]]+)\]/.exec(structural)?.[1];
         if (scalars) {
-          const names = registrationScalars.get(current) ?? new Set<string>();
-          for (const name of scalars.split(',')) names.add(name.trim());
-          registrationScalars.set(current, names);
+          const names = personScalars.get(current) ?? new Set<string>();
+          const references = /references:\s*\[([^\]]+)\]/.exec(structural)?.[1]?.split(',').map(name => name.trim());
+          for (const [index, name] of scalars.split(',').entries()) {
+            if (!references || references[index] === 'id') names.add(name.trim());
+          }
+          personScalars.set(current, names);
         }
       }
       models.get(current)?.push({
@@ -142,7 +149,7 @@ export function readSchemaModels(schemaText: string): Map<string, SchemaField[]>
   if (models.size === 0) {
     throw new Error('schema has no models; cannot evaluate PII models');
   }
-  for (const [model, names] of registrationScalars) {
+  for (const [model, names] of personScalars) {
     for (const field of models.get(model) ?? []) if (names.has(field.name)) {
       field.pii = true;
       field.personReference = true;
@@ -220,7 +227,9 @@ function classify(schemaText: string, live = false): void {
       const primary = (PRIMARY_WRITE_FIELDS as Record<string, readonly string[]>)[model!] ?? [];
       const covered = spec?.ownership === 'owned' &&
         (!spec.ownedColumns || spec.ownedColumns.includes(column!)) &&
-        (action === 'exported' || column! in spec.redact) && spec.exportFields.includes(column!);
+        (action === 'exported' || column! in spec.redact) && spec.exportFields.includes(column!) &&
+        (action !== 'cleared' || spec.redact[column!] === 'null') &&
+        (action !== 'redacted' || ['alias', 'aliasAny', 'aliasRow', 'name', 'text', 'json', 'emails', 'token'].includes(spec.redact[column!]!));
       if (!(action !== 'exported' && primary.includes(column!)) && !covered) throw new Error(`${key} is not covered by its owned field policy`);
     }
   }
@@ -232,7 +241,7 @@ function classify(schemaText: string, live = false): void {
       if (!PII_EXEMPTIONS[spec.model] || !spec.ownershipJustification || spec.ownership !== 'owned') {
         throw new Error(`${spec.model} column ownership must justify a narrow exception to a LINKED row`);
       }
-      for (const column of [...Object.keys(spec.redact), ...spec.exportFields, ...(spec.id ?? []).map(([field]) => field)]) {
+      for (const column of [...Object.keys(spec.redact), ...spec.exportFields, ...(spec.email ?? []), ...(spec.phone ?? []), ...(spec.emailList ?? []), ...(spec.actor ? ['actorId'] : []), ...(spec.id ?? []).flatMap(([field, , kind]) => kind ? [field, kind] : [field])]) {
         if (!spec.ownedColumns.includes(column)) throw new Error(`${spec.model}.${column} exceeds owned columns`);
       }
     }
@@ -611,10 +620,10 @@ it('keeps primary field lists aligned with existing layer-1 payload helpers', as
 // Replace this backstop with runtime payload-key checks when those builders land.
 function assertPrimaryWritePayloads(text: string, overrides: Readonly<Record<string, string>> = {}) {
   // Resolve symbols against the actual modules without loading the application's
-  // entire type graph for each mutation. These three files contain all approved
+  // entire type graph for each mutation. These files contain all approved
   // callees; imports outside this closed set cannot acquire trusted identity.
   const directory = path.resolve('src/lib/data-subject-rights');
-  const sources = new Map(['erase', 'subject', 'volunteers'].map(name => {
+  const sources = new Map(['erase', 'subject', 'volunteers', 'email-identity'].map(name => {
     const filename = path.join(directory, `${name}.ts`);
     return [filename, ts.createSourceFile(filename,
       name === 'erase' ? text : overrides[name] ?? readFileSync(filename, 'utf8'), ts.ScriptTarget.Latest, true)];
@@ -622,17 +631,64 @@ function assertPrimaryWritePayloads(text: string, overrides: Readonly<Record<str
   // The client-bearing module closure is deliberately closed. A new value
   // dependency (including a renamed/re-exported database client) needs review.
   const allowedImports: Record<string, readonly string[]> = {
-    erase: ['@prisma/client', './subject', './volunteers'],
-    subject: ['node:crypto', '@prisma/client'],
-    volunteers: ['./subject'],
+    erase: ['@prisma/client', './subject', './volunteers', './alias', './receipts', './requests'],
+    subject: ['node:crypto', '@prisma/client', './email-identity', './alias', './receipts', './requests'],
+    volunteers: ['./subject', './alias', './receipts', './requests'],
+    alias: ['node:crypto', './email-identity', './email-lookup'],
+    receipts: ['@prisma/client', './alias', './email-lookup', './redact', 'zod'],
+    requests: ['./alias', './subject', './receipts'],
+    'email-lookup': ['@prisma/client', './email-identity'],
+    redact: ['./alias', './phone-lookup'],
+    'phone-lookup': ['@prisma/client'],
+    'email-identity': [],
+  };
+  const selectedImports: Record<string, Readonly<Record<string, readonly string[]>>> = {
+    receipts: { zod: ['z'] },
+    requests: { './receipts': ['WATCHDOG_PROCESS_ACTION', 'processReceipt'] },
+  };
+  const selectedReExports: Record<string, Readonly<Record<string, readonly string[]>>> = {
+    subject: {
+      './email-identity': ['normalizeSubjectEmail', 'isValidSubjectEmail'],
+      './alias': ['anonymizeEmail', 'isAnonymizedEmail', 'subjectEmailLookupValues', 'volunteerErasedAlias'],
+    },
+    alias: { './email-identity': ['normalizeSubjectEmail', 'isValidSubjectEmail'] },
+  };
+  const includeDependency = (specifier: string) => {
+    if (!specifier.startsWith('./')) return;
+    const name = specifier.slice(2);
+    const dependency = path.join(directory, `${name}.ts`);
+    if (!sources.has(dependency)) sources.set(dependency, ts.createSourceFile(dependency,
+      overrides[name] ?? readFileSync(dependency, 'utf8'), ts.ScriptTarget.Latest, true));
   };
   const forbidden = new Set(['arguments', 'eval', 'Function', 'constructor', 'globalThis', 'global', 'process', 'module', 'self', 'window', 'require']);
   for (const [filename, module] of sources) {
     const inspect = (node: ts.Node): void => {
-      if (ts.isIdentifier(node) && forbidden.has(node.text)) throw new Error(`forbidden primary write capability: ${node.text}`);
+      const propertyName = ts.isIdentifier(node) &&
+        ((ts.isPropertyAccessExpression(node.parent) && node.parent.name === node) ||
+          (ts.isPropertyAssignment(node.parent) && node.parent.name === node));
+      // The alias key reader needs this one environment value, not ambient capabilities.
+      const erasureKeyRead = ts.isIdentifier(node) && node.text === 'process' &&
+        path.basename(filename) === 'alias.ts' && ts.isPropertyAccessExpression(node.parent) &&
+        ts.isElementAccessExpression(node.parent.parent) &&
+        node.parent.parent.getText(module) === 'process.env[DATA_SUBJECT_ERASURE_KEY_ENV]';
+      if (ts.isIdentifier(node) && forbidden.has(node.text) && !erasureKeyRead && (!propertyName || node.text !== 'process')) {
+        throw new Error(`forbidden primary write capability: ${node.text}`);
+      }
+      if (ts.isElementAccessExpression(node) && ts.isStringLiteralLike(node.argumentExpression) && node.argumentExpression.text === 'constructor') {
+        throw new Error('forbidden primary write capability: constructor');
+      }
       if (ts.isCallExpression(node) && node.expression.kind === ts.SyntaxKind.ImportKeyword) throw new Error('dynamic import cannot prove the write contract');
-      if (ts.isImportEqualsDeclaration(node) || (ts.isExportDeclaration(node) && node.moduleSpecifier && !node.isTypeOnly)) {
+      if (ts.isImportEqualsDeclaration(node)) {
         throw new Error('unapproved value import cannot prove the write contract');
+      }
+      if (ts.isExportDeclaration(node) && node.moduleSpecifier && !node.isTypeOnly) {
+        const specifier = ts.isStringLiteral(node.moduleSpecifier) ? node.moduleSpecifier.text : '';
+        const allowed = selectedReExports[path.basename(filename, '.ts')]?.[specifier];
+        if (!allowed || !node.exportClause || !ts.isNamedExports(node.exportClause) || !node.exportClause.elements.length ||
+            node.exportClause.elements.some(item => item.propertyName || !allowed.includes(item.name.text))) {
+          throw new Error('unapproved value import cannot prove the write contract');
+        }
+        includeDependency(specifier);
       }
       if (ts.isImportDeclaration(node)) {
         const clause = node.importClause;
@@ -640,21 +696,30 @@ function assertPrimaryWritePayloads(text: string, overrides: Readonly<Record<str
         const onlyTypes = clause?.isTypeOnly || (!clause?.name && named && ts.isNamedImports(named) && named.elements.every(item => item.isTypeOnly));
         if (!onlyTypes) {
           const specifier = ts.isStringLiteral(node.moduleSpecifier) ? node.moduleSpecifier.text : '';
+          const selected = selectedImports[path.basename(filename, '.ts')]?.[specifier];
           if (!allowedImports[path.basename(filename, '.ts')]?.includes(specifier) ||
+              (selected && (clause?.name || !named || !ts.isNamedImports(named) ||
+                named.elements.some(item => !item.isTypeOnly && !selected.includes((item.propertyName ?? item.name).text)))) ||
               (specifier === '@prisma/client' && (clause?.name || !named || !ts.isNamedImports(named) ||
                 named.elements.some(item => !item.isTypeOnly && (item.propertyName ?? item.name).text !== 'Prisma')))) {
             throw new Error('unapproved value import cannot prove the write contract');
           }
+          includeDependency(specifier);
         }
       }
       ts.forEachChild(node, inspect);
     };
     inspect(module);
   }
+  // Give the external Prisma namespace a distinct symbol without loading the
+  // generated client's type graph; aliases and local re-exports resolve to it.
+  const prismaFile = path.join(directory, '__prisma_contract__.d.ts');
+  sources.set(prismaFile, ts.createSourceFile(prismaFile,
+    'export declare namespace Prisma { const skip: unique symbol; }', ts.ScriptTarget.Latest, true));
   const host = ts.createCompilerHost({});
   host.getSourceFile = filename => sources.get(filename);
   host.resolveModuleNames = (names, containing) => names.map(name => {
-    const filename = path.resolve(path.dirname(containing), `${name}.ts`);
+    const filename = name === '@prisma/client' ? prismaFile : path.resolve(path.dirname(containing), `${name}.ts`);
     return sources.has(filename) ? { resolvedFileName: filename } : undefined;
   });
   const program = ts.createProgram([...sources.keys()], { noLib: true, noResolve: false }, host);
@@ -694,6 +759,7 @@ function assertPrimaryWritePayloads(text: string, overrides: Readonly<Record<str
   const clientSymbols = new Set<ts.Symbol>();
   const readOnlySymbols = new Set<ts.Symbol>();
   const outerLedgerCalls = new Map<string, number>();
+  let transactionCompletions = 0;
   const bind = (parameter: ts.ParameterDeclaration, readOnly: boolean) => {
     if (!ts.isIdentifier(parameter.name) || parameter.initializer || parameter.dotDotDotToken) throw new Error('transaction client parameter must be a direct binding');
     const symbol = symbolOf(parameter.name);
@@ -746,7 +812,7 @@ function assertPrimaryWritePayloads(text: string, overrides: Readonly<Record<str
     while (ts.isPropertyAccessExpression(receiver) || ts.isElementAccessExpression(receiver)) {
       computed ||= ts.isElementAccessExpression(receiver);
       members.unshift(ts.isPropertyAccessExpression(receiver) ? receiver.name.text :
-        ts.isStringLiteralLike(receiver.argumentExpression) ? receiver.argumentExpression.text : undefined);
+        ts.isStringLiteralLike(receiver.argumentExpression) || ts.isNumericLiteral(receiver.argumentExpression) ? receiver.argumentExpression.text : undefined);
       receiver = unwrap(receiver.expression);
     }
     if (!isClient(receiver) && members.some(member => member === undefined ||
@@ -798,8 +864,9 @@ function assertPrimaryWritePayloads(text: string, overrides: Readonly<Record<str
       if (literal('status') !== (method === 'create' ? 'PROCESSING' : 'FAILED') ||
           (method === 'create' && literal('type') !== 'ERASURE')) throw new Error('outer ledger lifecycle must be explicit');
       outerLedgerCalls.set(method, (outerLedgerCalls.get(method) ?? 0) + 1);
-    } else if (delegate === 'dataSubjectRequest' && literal('status') !== 'COMPLETED') {
-      throw new Error('transaction ledger lifecycle must be explicit');
+    } else if (delegate === 'dataSubjectRequest') {
+      if (literal('status') !== 'COMPLETED') throw new Error('transaction ledger lifecycle must be explicit');
+      transactionCompletions += 1;
     }
   };
   const writeData = (call: ts.CallExpression, delegate: string): ts.Expression => {
@@ -831,15 +898,46 @@ function assertPrimaryWritePayloads(text: string, overrides: Readonly<Record<str
       if (!ts.isPropertyAssignment(prop) || !ts.isIdentifier(prop.name)) throw new Error(`${model} has an unsupported payload property`);
       // Exact keys alone cannot prove a write: Prisma omits skip/undefined.
       // Inspect nested expressions too (conditionals and object spreads).
+      const visited = new Set<ts.Node>();
+      const isPrismaImport = (input: ts.Node, seen = new Set<ts.Node>()): boolean => {
+        const node = unwrap(input);
+        if (seen.has(node)) return false;
+        seen.add(node);
+        if (!ts.isIdentifier(node)) return false;
+        const symbol = checker.getSymbolAtLocation(node);
+        const resolved = symbol && symbol.flags & ts.SymbolFlags.Alias ? checker.getAliasedSymbol(symbol) : symbol;
+        if (resolved?.declarations?.some(declaration => declaration.getSourceFile().fileName === prismaFile &&
+            ts.isModuleDeclaration(declaration) && declaration.name.text === 'Prisma')) return true;
+        if (resolved?.declarations?.some(declaration => ts.isVariableDeclaration(declaration) &&
+            declaration.initializer && isPrismaImport(declaration.initializer, seen))) return true;
+        return symbol?.declarations?.some(declaration =>
+          ts.isImportSpecifier(declaration) && (declaration.propertyName ?? declaration.name).text === 'Prisma' &&
+          ts.isStringLiteral(declaration.parent.parent.parent.moduleSpecifier) &&
+          declaration.parent.parent.parent.moduleSpecifier.text === '@prisma/client') ?? false;
+      };
       const rejectOmissions = (node: ts.Node): void => {
+        if (visited.has(node)) return;
+        visited.add(node);
         const expression = unwrap(node);
         if ((ts.isIdentifier(expression) && expression.text === 'undefined') || ts.isVoidExpression(expression) ||
-            (ts.isPropertyAccessExpression(expression) && ts.isIdentifier(unwrap(expression.expression)) &&
-              unwrap(expression.expression).getText(source) === 'Prisma' && expression.name.text === 'skip') ||
-            (ts.isElementAccessExpression(expression) && ts.isIdentifier(unwrap(expression.expression)) &&
-              unwrap(expression.expression).getText(source) === 'Prisma' &&
-              ts.isStringLiteral(expression.argumentExpression) && expression.argumentExpression.text === 'skip')) {
+            (ts.isPropertyAccessExpression(expression) && isPrismaImport(unwrap(expression.expression)) && expression.name.text === 'skip') ||
+            (ts.isElementAccessExpression(expression) && isPrismaImport(unwrap(expression.expression)) &&
+              ts.isStringLiteralLike(expression.argumentExpression) && expression.argumentExpression.text === 'skip')) {
           throw new Error(`${model} has an explicit omission payload value`);
+        }
+        if (ts.isIdentifier(expression)) {
+          for (const declaration of symbolOf(expression)?.declarations ?? []) {
+            if (ts.isVariableDeclaration(declaration) && declaration.initializer) rejectOmissions(declaration.initializer);
+            if (ts.isBindingElement(declaration) && ts.isObjectBindingPattern(declaration.parent)) {
+              const binding = declaration.parent.parent;
+              const key = declaration.propertyName ?? declaration.name;
+              const name = ts.isComputedPropertyName(key) ? unwrap(key.expression) : key;
+              if ((ts.isIdentifier(name) || ts.isStringLiteralLike(name)) && name.text === 'skip' &&
+                  ts.isVariableDeclaration(binding) && binding.initializer && isPrismaImport(binding.initializer)) {
+                throw new Error(`${model} has an explicit omission payload value`);
+              }
+            }
+          }
         }
         ts.forEachChild(expression, rejectOmissions);
       };
@@ -898,6 +996,7 @@ function assertPrimaryWritePayloads(text: string, overrides: Readonly<Record<str
   for (const method of ['create', 'update']) {
     if (outerLedgerCalls.get(method) !== 1) throw new Error(`outer ledger ${method} must occur exactly once`);
   }
+  if (transactionCompletions !== 1) throw new Error('transaction ledger completion must occur exactly once');
   if (JSON.stringify([...found.keys()].sort()) !== JSON.stringify([...ERASE_MODELS].sort())) throw new Error('primary write model inventory does not match erase models');
 }
 it('matches every primary write payload and helper to the catalog field lists', () => {
@@ -1399,6 +1498,7 @@ const unboundClientRoutes = [
   ["g['pri'+'sma']['registration'+'Answer'].updateMany({ data: {} });", 'unrecognized client receiver cannot prove the write contract'],
   ["prisma['$execute'+'RawUnsafe']('DELETE FROM RegistrationAnswer');", 'unrecognized client receiver cannot prove the write contract'],
   ["(() => 0).constructor('return globalThis.prisma')();", 'forbidden primary write capability: constructor'],
+  ["o[`constructor`]('return globalThis.prisma')();", 'forbidden primary write capability: constructor'],
   ["process.getBuiltinModule('module').createRequire('/tmp/probe.js')('database');", 'forbidden primary write capability: process'],
   ...['module', 'self', 'window'].map(root => [`${root}.prisma[k].updateMany({ data: {} });`, `forbidden primary write capability: ${root}`]),
   ['const ra = unbound.prisma.registrationAnswer; ra.updateMany({ data: {} });', 'unrecognized client receiver cannot prove the write contract'],
@@ -1420,7 +1520,7 @@ ${anchor}`);
       .toThrow(new Error(message));
   },
 );
-it.each(['erase', 'subject', 'volunteers'].flatMap(module =>
+it.each(['erase', 'subject', 'volunteers', 'email-identity'].flatMap(module =>
   ["import { prisma } from '@/lib/db';", "import { prisma as client } from '../db';",
     "import * as database from '@/lib/db';", "import { client } from './client-exporter';",
     "import { PrismaClient } from '@prisma/client';"].map(statement => [module, statement])))(
@@ -1497,7 +1597,7 @@ it('does not require a Clerk selector for a Registration relation scalar', () =>
   expect(missingOwnedSelectors([spec], schema)).toEqual([]);
 });
 
-it.each(['Prisma.skip', 'undefined', '(Prisma.skip)', '(undefined as string)', 'void 0', 'Prisma["skip"]'])(
+it.each(['Prisma.skip', 'undefined', '(Prisma.skip)', '(undefined as string)', 'void 0', 'Prisma["skip"]', 'Prisma[`skip`]'])(
   'rejects explicit inline erasure omissions: %s', value => {
     const text = readFileSync(path.resolve('src/lib/data-subject-rights/erase.ts'), 'utf8');
     expect(text).toContain("data: { value: '[redacted]' }");
@@ -1510,6 +1610,222 @@ it('rejects spread of undefined in an inline erasure payload', () => {
   expect(() => assertPrimaryWritePayloads(text.replace("data: { value: '[redacted]' }", 'data: { ...undefined }')))
     .toThrow(new Error('RegistrationAnswer has an unsupported payload property'));
 });
+it.each(['@prisma/client', './subject'].flatMap(module => ['Prisma', 'P'].map(name => [module, name])))(
+  'rejects Prisma.skip imported through %s as %s', (module, name) => {
+    const text = readFileSync(path.resolve('src/lib/data-subject-rights/erase.ts'), 'utf8');
+    const subject = readFileSync(path.resolve('src/lib/data-subject-rights/subject.ts'), 'utf8');
+    const changed = text.replace("import { Prisma } from '@prisma/client';", `import { Prisma${name === 'P' ? ' as P' : ''} } from '${module}';`)
+      .replace("data: { value: '[redacted]' }", `data: { value: ${name}.skip }`);
+    expect(() => assertPrimaryWritePayloads(changed, { subject: `${subject}\nexport { Prisma };\n` }))
+      .toThrow(new Error('RegistrationAnswer has an explicit omission payload value'));
+  },
+);
 it('accepts an explicit inline redaction value', () => {
   expect(() => assertPrimaryWritePayloads(readFileSync(path.resolve('src/lib/data-subject-rights/erase.ts'), 'utf8'))).not.toThrow();
+});
+
+
+it.each([...ERASE_MODELS, 'CrmContact', 'SpeakerApplicant'])(
+  'classifies foreign keys to a person anchor: %s', model => {
+    expect(() => classify(`model VolunteerShiftNote {\n profileId String\n note String\n person ${model} @relation(fields: [profileId], references: [id])\n}`))
+      .toThrow(/VolunteerShiftNote stores personal data/);
+  },
+);
+it.each(['birthYears', 'phone', 'profilePicture', 'whatsAppNumber'])(
+  'detects personal scalar and list fields: %s', field => {
+    for (const type of ['Int[]', 'BigInt[]', 'Float[]', 'Decimal[]', 'Bytes', 'Bytes?', 'Bytes[]', 'String[]']) {
+      expect(() => classify(`model Probe {\n ${field} ${type}\n}`), `${field}: ${type}`).toThrow(/stores personal data/);
+    }
+  },
+);
+it.each(['count Int[]', 'capacity BigInt[]', 'checksum Bytes?', 'appVersion String', 'whatsNew String'])(
+  'does not classify unrelated scalar or list fields: %s', field => {
+    expect(() => classify(`model Probe {\n ${field}\n}`)).not.toThrow();
+  },
+);
+it.each(['Clerk userId', 'clerk_user_id'])(
+  'reads Clerk annotations with token boundaries: %s', comment => {
+    const schema = readSchemaModels(`model Probe {\n operator String // ${comment}\n}`);
+    expect(schema.get('Probe')?.[0]?.clerkId).toBe(true);
+    expect(readSchemaModels(`model Probe {\n operator String @default("${comment}")\n}`).get('Probe')?.[0]?.clerkId).toBe(false);
+  },
+);
+it.each(['Clerk id', 'Clerk IDs', 'Clerk identifier', 'Clerk identifiers', 'Clerk identity', 'Clerk identities',
+  'Clerk user id', 'Clerk user IDs', 'Clerk userIDs', 'ClerkUserIDs', 'clerk user ids of reviewers', 'Clerk user identifier', 'Clerk user identifiers'])(
+  'detects singular and plural Clerk comment identifiers: %s', comment => {
+    for (const type of ['String', 'String[]']) {
+      for (const marker of ['//', '///']) {
+        const text = `model Probe {\n operator ${type} ${marker} ${comment}\n}`;
+        expect.soft(readSchemaModels(text).get('Probe')?.[0]?.clerkId, `${type} ${marker} ${comment}`).toBe(true);
+        expect.soft(() => classify(text)).toThrow(/stores personal data/);
+      }
+    }
+  },
+);
+it.each(['email', 'phone', 'emailList', 'actor', 'kind'])(
+  'requires every linked selector to stay inside ownedColumns: %s', selector => {
+    const spec = COVERAGE_MODELS.find(item => item.model === 'Session')!;
+    const saved = { ...spec };
+    try {
+      Object.assign(spec, selector === 'actor' ? { actor: true } : selector === 'kind'
+        ? { id: [['speakerClerkUserId', 'clerk', 'foreignKind', 'PERSON']] }
+        : { [selector]: ['foreignColumn'] });
+      expect(() => classify(schemaFile(), true)).toThrow(/Session\.(foreignColumn|foreignKind|actorId) exceeds owned columns/);
+    } finally {
+      for (const key of Object.keys(spec)) if (!(key in saved)) delete (spec as unknown as Record<string, unknown>)[key];
+      Object.assign(spec, saved);
+    }
+  },
+);
+it.each([['cleared', 'text'], ['redacted', 'null'], ['redacted', 'off']])(
+  'binds the %s classification to its declared operation, rejecting %s', (action, op) => {
+    const spec = COVERAGE_MODELS.find(item => item.model === 'EulaAcceptance')!;
+    const classifications = PII_FIELD_CLASSIFICATIONS as Record<string, string>;
+    const reason = classifications['EulaAcceptance.ipAddress']!;
+    const saved = spec.redact;
+    try {
+      classifications['EulaAcceptance.ipAddress'] = reason.replace('OWNED/cleared:', `OWNED/${action}:`);
+      Object.assign(spec, { redact: { ...saved, ipAddress: op } });
+      expect(() => classify(schemaFile(), true)).toThrow(/EulaAcceptance.ipAddress is not covered by its owned field policy/);
+    } finally {
+      classifications['EulaAcceptance.ipAddress'] = reason;
+      Object.assign(spec, { redact: saved });
+    }
+  },
+);
+it.each(['const first = emails[0];', 'const row = { process: true }; const flag = row.process;'])(
+  'permits ordinary data references without database capabilities: %s', code => {
+    const text = readFileSync(path.resolve('src/lib/data-subject-rights/erase.ts'), 'utf8');
+    expect(() => assertPrimaryWritePayloads(text.replace('const emails =', `${code}\nconst emails =`))).not.toThrow();
+  },
+);
+it.each(['remove', 'duplicate'])('requires exactly one transaction completion site: %s', mutation => {
+  const text = readFileSync(path.resolve('src/lib/data-subject-rights/erase.ts'), 'utf8');
+  const call = /await tx\.dataSubjectRequest\.update\([\s\S]*?\n        \}\);/.exec(text)?.[0];
+  expect(call).toBeTruthy();
+  expect(() => assertPrimaryWritePayloads(text.replace(call!, mutation === 'remove' ? '' : `${call}\n${call}`)))
+    .toThrow(new Error('transaction ledger completion must occur exactly once'));
+});
+it.each([
+  ['import { Prisma as P } from "@prisma/client";', 'P.skip'],
+  ['import { Prisma as P } from "@prisma/client";', 'P["skip"]'],
+  ['import { Prisma as P } from "@prisma/client";', 'P[`skip`]'],
+  ['const omitted = undefined;', 'omitted'],
+  ['const omitted = undefined; const forwarded = omitted;', 'forwarded'],
+])('rejects symbol-resolved omission values: %s %s', (declaration, value) => {
+  const text = readFileSync(path.resolve('src/lib/data-subject-rights/erase.ts'), 'utf8');
+  expect(() => assertPrimaryWritePayloads(`${declaration}\n` + text.replace("data: { value: '[redacted]' }", `data: { value: ${value} }`)))
+    .toThrow(new Error('RegistrationAnswer has an explicit omission payload value'));
+});
+
+it.each([
+  ['const P = Prisma;', 'P.skip'],
+  ['const P = Prisma; const Q = P;', 'Q[`skip`]'],
+  ['const P = Prisma; { const Prisma = P; OMIT; }', 'Prisma.skip'],
+  ['const { skip } = Prisma;', 'skip'],
+  ['const { skip: omitted } = Prisma;', 'omitted'],
+  ['const P = Prisma; const { skip: omitted } = P;', 'omitted'],
+  ['const { ["skip"]: omitted } = Prisma;', 'omitted'],
+  ['const { [`skip`]: omitted } = Prisma;', 'omitted'],
+  ['const { skip: omitted } = Prisma; const forwarded = omitted;', 'forwarded'],
+])('rejects local namespace and binding omissions: %s %s', (declaration, value) => {
+  const text = readFileSync(path.resolve('src/lib/data-subject-rights/erase.ts'), 'utf8');
+  const call = /await tx\.registrationAnswer\.updateMany\(\{[\s\S]*?\n\s+\}\);/.exec(text)?.[0];
+  expect(call).toBeTruthy();
+  const write = call!.replace("value: '[redacted]'", `value: ${value}`);
+  const code = declaration.includes('OMIT') ? declaration.replace('OMIT', write) : `${declaration}\n${write}`;
+  const changed = text.replace(call!, code);
+  expect(() => assertPrimaryWritePayloads(changed))
+    .toThrow(new Error('RegistrationAnswer has an explicit omission payload value'));
+});
+it('inspects forbidden capabilities in the email identity helper', () => {
+  const text = readFileSync(path.resolve('src/lib/data-subject-rights/erase.ts'), 'utf8');
+  const helper = readFileSync(path.resolve('src/lib/data-subject-rights/email-identity.ts'), 'utf8');
+  expect(() => assertPrimaryWritePayloads(text, { 'email-identity': `${helper}\nglobalThis.prisma;` }))
+    .toThrow(new Error('forbidden primary write capability: globalThis'));
+});
+it.each(['export *', 'export { other }', 'export { normalizeSubjectEmail as other }'])(
+  'rejects unapproved email identity re-exports: %s', statement => {
+    const text = readFileSync(path.resolve('src/lib/data-subject-rights/erase.ts'), 'utf8');
+    const subject = readFileSync(path.resolve('src/lib/data-subject-rights/subject.ts'), 'utf8');
+    expect(() => assertPrimaryWritePayloads(text, { subject: `${subject}\n${statement} from './email-identity';` }))
+      .toThrow(new Error('unapproved value import cannot prove the write contract'));
+  },
+);
+
+// PR #493 thread round: member access must not bypass capability checks.
+it.each(['require', 'globalThis', 'eval', 'Function', 'module', 'self', 'window', 'global', 'arguments'])(
+  'rejects forbidden member capability %s', name => {
+    const text = readFileSync(path.resolve('src/lib/data-subject-rights/erase.ts'), 'utf8');
+    expect(() => assertPrimaryWritePayloads(`${text}\nholder.${name};`))
+      .toThrow(new Error(`forbidden primary write capability: ${name}`));
+  },
+);
+it.each([
+  ['owner, eventId', 'id, eventId'],
+  ['eventId, owner', 'eventId, id'],
+])('only treats the anchor id component as personal: %s -> %s', (fields, references) => {
+  const schema = readSchemaModels(`model Probe {\n owner String\n eventId String\n person VolunteerProfile @relation(fields: [${fields}], references: [${references}])\n}`);
+  expect(schema.get('Probe')?.find(field => field.name === 'owner'))
+    .toMatchObject({ pii: true, personReference: true });
+  expect(schema.get('Probe')?.find(field => field.name === 'eventId'))
+    .toMatchObject({ pii: false, personReference: false });
+});
+
+const receiptModuleFixture = "import { subjectLedgerKey } from './alias'; export const receiptKey = subjectLedgerKey;";
+it.each(['alias', 'receipts', 'requests'])(
+  'permits reviewed erasure value import %s and still inspects its capabilities', module => {
+    const text = readFileSync(path.resolve('src/lib/data-subject-rights/erase.ts'), 'utf8');
+    const imported = `import * as reviewedHelper from './${module}';\n${text}`;
+    const original = module === 'receipts' ? receiptModuleFixture : readFileSync(path.resolve(`src/lib/data-subject-rights/${module}.ts`), 'utf8');
+    expect(() => assertPrimaryWritePayloads(imported, { [module]: original })).not.toThrow();
+    expect(() => assertPrimaryWritePayloads(imported, { [module]: `${original}\nholder.eval('code');` }))
+      .toThrow(new Error('forbidden primary write capability: eval'));
+    expect(() => assertPrimaryWritePayloads(imported, { [module]: `import { client } from './unlisted';\n${original}` }))
+      .toThrow(new Error('unapproved value import cannot prove the write contract'));
+  },
+);
+it('still rejects an unlisted erasure value import', () => {
+  const text = readFileSync(path.resolve('src/lib/data-subject-rights/erase.ts'), 'utf8');
+  expect(() => assertPrimaryWritePayloads(`import { client } from './unlisted';\n${text}`))
+    .toThrow(new Error('unapproved value import cannot prove the write contract'));
+});
+it('does not exempt arbitrary process capabilities in an imported alias helper', () => {
+  const text = `import { subjectLedgerKey } from './alias';\n${readFileSync(path.resolve('src/lib/data-subject-rights/erase.ts'), 'utf8')}`;
+  const alias = readFileSync(path.resolve('src/lib/data-subject-rights/alias.ts'), 'utf8');
+  expect(() => assertPrimaryWritePayloads(text, { alias: `${alias}\nprocess.getBuiltinModule('module');` }))
+    .toThrow(new Error('forbidden primary write capability: process'));
+});
+
+it.each([
+  ['subject', "export { anonymizeEmail, isAnonymizedEmail, subjectEmailLookupValues, volunteerErasedAlias } from './alias';", 'alias'],
+  ['receipts', "import { z } from 'zod';", 'receipts'],
+  ['requests', "import { WATCHDOG_PROCESS_ACTION, processReceipt } from './receipts';", 'receipts'],
+])('keeps the reviewed %s dependency closure free of forbidden capabilities', (module, statement, dependency) => {
+  const text = `import * as reviewedHelper from './${module}';\n${readFileSync(path.resolve('src/lib/data-subject-rights/erase.ts'), 'utf8')}`;
+  const original = readFileSync(path.resolve(`src/lib/data-subject-rights/${module}.ts`), 'utf8');
+  expect(original).toContain(statement);
+  expect(() => assertPrimaryWritePayloads(text)).not.toThrow();
+  const source = readFileSync(path.resolve(`src/lib/data-subject-rights/${dependency}.ts`), 'utf8');
+  expect(() => assertPrimaryWritePayloads(text, { [dependency]: `${source}\nholder.eval('code');` }))
+    .toThrow(new Error('forbidden primary write capability: eval'));
+});
+it.each([
+  ['subject', "export { other } from './alias';"],
+  ['subject', "export * from './alias';"],
+  ['subject', "export { anonymizeEmail as other } from './alias';"],
+  ['subject', "export { anonymizeEmail } from './unlisted';"],
+  ['receipts', "import { other } from 'zod';"],
+  ['receipts', "import * as schema from 'zod';"],
+  ['receipts', "import schema from 'zod';"],
+  ['receipts', "import { z } from './unlisted';"],
+  ['requests', "import { other } from './receipts';"],
+  ['requests', "import * as evidence from './receipts';"],
+  ['requests', "import evidence from './receipts';"],
+  ['requests', "import { processReceipt } from './unlisted';"],
+])('rejects an unreviewed P3a dependency in %s: %s', (module, statement) => {
+  const text = `import * as reviewedHelper from './${module}';\n${readFileSync(path.resolve('src/lib/data-subject-rights/erase.ts'), 'utf8')}`;
+  const original = readFileSync(path.resolve(`src/lib/data-subject-rights/${module}.ts`), 'utf8');
+  expect(() => assertPrimaryWritePayloads(text, { [module]: `${statement}\n${original}` }))
+    .toThrow(new Error('unapproved value import cannot prove the write contract'));
 });

@@ -116,6 +116,8 @@ describe('bootstrap production key validation', () => {
 
     const unset = runDoctor([], {});
     expectStatus(unset, 'DATA_SUBJECT_ERASURE_KEY', '○ unset');
+    expect(unset).toContain('REQUIRED for erasure and export; unset or invalid means both fail closed before writing');
+    expect(unset).toContain('Data-subject erasure and export');
 
     const hex = 'ab'.repeat(32);
     const hexOut = runDoctor([], { DATA_SUBJECT_ERASURE_KEY: `  ${hex}  ` });

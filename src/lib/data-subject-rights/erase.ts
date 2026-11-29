@@ -3,6 +3,8 @@
  * SPDX-License-Identifier: AGPL-3.0-or-later
  */
 
+import { subjectLedgerKey, erasureKeyBytes } from './alias';
+import { ERASURE_PROCESS_ACTION, processReceipt, processActor } from './receipts';
 import { Prisma } from '@prisma/client';
 
 import type { DataSubjectTransactionalDb, EraseDataSubjectResult } from './subject';
@@ -49,12 +51,13 @@ export async function eraseDataSubject(
     throw new Error('Invalid subject email');
   }
 
-  const anonymizedEmail = anonymizeEmail(subjectEmail);
-
+  erasureKeyBytes();
+  const anonymizedEmail = isAnonymizedEmail(subjectEmail) ? subjectEmail : anonymizeEmail(subjectEmail);
+  const actorId = processActor(input.requestedByClerkId);
   const request = await db.dataSubjectRequest.create({
     data: {
       type: 'ERASURE',
-      subjectEmail,
+      subjectEmail: subjectLedgerKey(subjectEmail),
       status: 'PROCESSING',
       requestedByClerkId: input.requestedByClerkId,
       eventId: input.eventId ?? null,
@@ -425,26 +428,24 @@ export async function eraseDataSubject(
         await tx.auditLog.create({
           data: {
             actorType: 'HUMAN',
-            actorId: input.requestedByClerkId ?? 'unknown',
-            action: 'data_subject.erasure',
+            actorId,
+            action: ERASURE_PROCESS_ACTION,
             entityType: 'DataSubjectRequest',
             entityId: request.id,
-            diff: {
-              subjectEmail,
-              anonymizedEmail,
-              alreadyErased,
-              registrationsUpdated,
-              registrationIds: registrations.map((r) => r.id),
-              scholarshipApplicationsUpdated,
-              virtualRegistrationsUpdated,
-              ticketOrdersUpdated,
-              groupSeatsUpdated,
-              cfpSubmissionsUpdated,
-              speakerCommsUpdated,
-              volunteerProfilesUpdated,
-              volunteerProfileIds: volunteerProfiles.map((profile) => profile.id),
-              volunteerBenefitGrantsUpdated,
-            },
+            diff: processReceipt({
+              subjectEmail, requestId: request.id, status: 'COMPLETED',
+              counts: {
+                registrationsUpdated,
+                scholarshipApplicationsUpdated,
+                virtualRegistrationsUpdated,
+                ticketOrdersUpdated,
+                groupSeatsUpdated,
+                cfpSubmissionsUpdated,
+                speakerCommsUpdated,
+                volunteerProfilesUpdated,
+                volunteerBenefitGrantsUpdated,
+              },
+            }),
           },
         });
 
@@ -483,7 +484,7 @@ export async function eraseDataSubject(
       data: {
         activeErasureKey: null,
         status: 'FAILED',
-        notes: err instanceof Error ? err.message : 'Erasure failed',
+        notes: err instanceof VolunteerWaiverErasureManualReviewError ? 'Volunteer waiver acceptance requires manual review before erasure' : 'ERASURE_FAILED',
         completedAt: new Date(),
       },
     });

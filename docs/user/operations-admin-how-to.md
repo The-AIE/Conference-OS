@@ -184,6 +184,21 @@ supported privacy requests.
 5. Record completion evidence without putting exported personal data into an
    issue, chat, screenshot, or public log.
 
+New export and erasure bookkeeping stores keyed subject references, bounded counts,
+and fixed failure reasons. It does not store the submitted email or raw exception
+text. `DATA_SUBJECT_ERASURE_KEY` is REQUIRED for erasure and export in every
+environment before deployment. Without a usable key, both fail closed before
+writing anything. The app can still boot; bootstrap classifies the key as a
+feature requirement for erasure and export. The watchdog skips legacy plaintext
+rows with reason `ERASURE_KEY_UNAVAILABLE` and continues recovering already-keyed
+rows. Preserve the key to keep historical aliases discoverable.
+
+The admin data-requests table shows the keyed ledger value (`dsr1.<hex>`) for
+new rows, not an email. Use the request ID to correlate operational evidence.
+This change covers process evidence and the existing erasure models, not full
+catalog erasure or post-commit verification.
+Export content itself remains subject data and needs the handling described above.
+
 Subject email intake accepts at most 254 UTF-8 bytes in total, including stored
 addresses with more than 64 bytes before `@`. Receipt discovery recognizes email
 addresses next to Unicode prose.
@@ -214,10 +229,29 @@ or parentheses remain independent candidates; commas, newlines, and sentence
 punctuation also bound numbers. A digit group never splits, and a direct hyphen
 or period continuation cannot be cut off: `0958.123` remains one number.
 Letter-digit labels such as `v1.` before a phone do not extend that phone.
+Unicode prose directly adjoining a phone does not extend its digit boundaries:
+`電話5551234567です` becomes `電話[redacted]です`, and
+`電話+819012345678` becomes `電話[redacted]` for subject `819012345678`.
+ASCII letters and token punctuation (including `#` and `_`) still block a phone match: `#5551234567`, `phone_5551234567`, and `5551234567_cell` stay unchanged.
+Attached `x` or `ext` extensions require digits (`5551234567x2`,
+`5551234567ext.23`); in free text and JSON, the complete attached phone and
+extension are redacted together. Spaced extensions are not consumed:
+`555-123-4567 x5551234567` becomes `[redacted] x5551234567`, retaining the
+second copy. Whole-column lookup does not recognize extensions:
+`555-123-4567x2` does not match subject `5551234567`. This syntax is
+ambiguous in free text: a product code such as `SKU 1234567x2` is also redacted
+for subject phone `1234567`. Longer digit
+groups and alphanumeric continuations still do not match a shorter subject phone.
+Overlapping matches for multiple supplied phones redact their entire combined span.
 
-Only an explicit `+` or `%2B`/`%2b` marks a country-code start in free text
-or JSON. It blocks later starts while the digits from that prefix through the
-candidate's end total at most 15 (one plausible E.164 number). Beyond 15 digits,
+Only an explicit `+` or `%2B`/`%2b` directly adjoining digits marks a
+country-code start in free text or JSON. As an accepted over-redaction, a plus
+separated from its digits by whitespace is not treated as a country-code prefix:
+for subject `5551234567`, `+ 44 555 123 4567` becomes `+ 44 [redacted]`.
+The same limit applies to `%2B 44 555 123 4567`. Attempts to suppress this rare
+match caused missed subject phones, so erasure recall takes priority (#491 item 1).
+A directly adjoining prefix blocks later starts while the digits from that
+prefix through the candidate's end total at most 15 (one plausible E.164 number). Beyond 15 digits,
 starts after whitespace or parentheses are allowed again: in
 `+1 555 987 6543 555-123-4567`, the second number can match `5551234567`.
 Leading `00` is still canonicalized within a tested span, but does not block
@@ -234,6 +268,16 @@ group is skipped for matching, so `+44 (0) 20 7946 0958` matches subject
 `442079460958`. This trunk-prefix exception applies to free text and JSON;
 whole-column phone lookup compares canonical digits with the same NANP leading-1
 equivalence.
+
+### Invoice links after erasure
+
+Invoice links remain valid after subject erasure. `TicketInvoice.accessToken`
+is retained with shared financial evidence because the purchaser, billing party,
+and link holder may differ; erasure does not revoke their invoice access. The
+link resolves the current retained invoice and billing data. Tokens are excluded
+from subject export; invoice-access revocation is a separate authorized action.
+
+### Coverage policies
 
 The staged coverage catalog distinguishes a shared record from the subject's
 own columns. For a session linked to the subject's verified Clerk account,

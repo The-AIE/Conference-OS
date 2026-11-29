@@ -50,6 +50,19 @@ If ticket options are unavailable, check the published sale dates or contact
 the organizer. Repeated refreshes do not create inventory, and a registration
 is not confirmed until ConferenceOS shows a successful result.
 
+## Transfer a ticket
+
+When transfers are enabled and the ticket is eligible, use the transfer link sent
+to the current attendee email. Acceptance assigns the ticket to the recipient and
+replaces the QR credential. Checked-in tickets cannot be transferred.
+
+The recipient starts without the previous holder's registration answers, directory
+profile, session signups, messages, contact connections, or attendance evidence.
+Previous phone/email verification and SMS consent are cleared. Contact the
+organizer to provide your own dietary or accessibility requirements. Account-level
+karma, achievement badges, and communication preferences remain with their
+original identity.
+
 ## Use the schedule
 
 After publication, `/events/<event-slug>/schedule` lists public sessions. Use

@@ -213,25 +213,31 @@ describe('data-subject-rights public exports', () => {
 
 const SPLIT_DIR = path.resolve('src/lib/data-subject-rights');
 const SPLIT_MODULES = [
-  'alias.ts', 'coverage-models.ts', 'coverage.ts', 'email-lookup.ts', 'erase.ts', 'export.ts', 'index.ts', 'inventory.ts',
-  'phone-lookup.ts', 'redact.ts', 'requests.ts', 'subject.ts', 'volunteers.ts',
+  'alias.ts', 'coverage-models.ts', 'coverage.ts', 'email-identity.ts', 'email-lookup.ts', 'erase.ts', 'erasure-plan.ts', 'export-fields.ts', 'export-projection.ts', 'export.ts', 'index.ts', 'inventory.ts',
+  'phone-lookup.ts', 'primary-models.ts', 'receipts.ts', 'redact.ts', 'requests.ts', 'subject.ts', 'volunteers.ts',
 ] as const;
 const MODULE_LINE_CAP = 500;
 
 /** Sibling a file may name. index is the barrel; erase and export stay apart. */
 const ALLOWED_SIBLINGS: Record<(typeof SPLIT_MODULES)[number], ReadonlySet<string>> = {
-  'alias.ts': new Set(['email-lookup.ts']),
+  'alias.ts': new Set(['email-lookup.ts', 'email-identity.ts']),
   'coverage-models.ts': new Set(['inventory.ts']),
   'coverage.ts': new Set(['alias.ts', 'coverage-models.ts', 'inventory.ts', 'email-lookup.ts', 'redact.ts', 'phone-lookup.ts']),
   'inventory.ts': new Set(),
-  'email-lookup.ts': new Set(),
+  'email-identity.ts': new Set(),
+  'email-lookup.ts': new Set(['email-identity.ts']),
+  'erasure-plan.ts': new Set(['alias.ts', 'coverage.ts', 'coverage-models.ts', 'primary-models.ts', 'redact.ts', 'subject.ts']),
+  'primary-models.ts': new Set(['inventory.ts']),
   'phone-lookup.ts': new Set(),
   'redact.ts': new Set(['alias.ts', 'phone-lookup.ts']),
-  'requests.ts': new Set(['alias.ts', 'subject.ts']),
-  'subject.ts': new Set(),
-  'volunteers.ts': new Set(['subject.ts']),
-  'export.ts': new Set(['subject.ts', 'volunteers.ts']),
-  'erase.ts': new Set(['subject.ts', 'volunteers.ts']),
+  'requests.ts': new Set(['alias.ts', 'subject.ts', 'receipts.ts']),
+  'receipts.ts': new Set(['alias.ts', 'email-lookup.ts']),
+  'subject.ts': new Set(['email-identity.ts', 'alias.ts']),
+  'volunteers.ts': new Set(['subject.ts', 'alias.ts']),
+  'export.ts': new Set(['subject.ts', 'volunteers.ts', 'alias.ts', 'receipts.ts']),
+  'erase.ts': new Set(['subject.ts', 'volunteers.ts', 'alias.ts', 'receipts.ts']),
+  'export-fields.ts': new Set(['coverage-models.ts']),
+  'export-projection.ts': new Set(['alias.ts', 'redact.ts', 'phone-lookup.ts', 'export-fields.ts']),
   'index.ts': new Set(['subject.ts', 'volunteers.ts', 'export.ts', 'erase.ts']),
 };
 
@@ -367,7 +373,26 @@ function siblingEdges(fileName: string, text: string): Set<string> {
   return edges;
 }
 
+function assertAllowedSiblingEdges(fileName: keyof typeof ALLOWED_SIBLINGS, text: string): void {
+  const allowed = ALLOWED_SIBLINGS[fileName];
+  if (!allowed) throw new Error(`no import rule for ${fileName}; cannot evaluate the import graph`);
+  for (const edge of siblingEdges(fileName, text)) {
+    if (!allowed.has(edge)) throw new Error(`${fileName} -> ${edge} is not allowed`);
+  }
+}
+
 describe('data-subject-rights split layout', () => {
+  it.each([
+    ['subject.ts', 'alias'], ['volunteers.ts', 'alias'],
+    ['export.ts', 'alias'], ['export.ts', 'receipts'],
+    ['erase.ts', 'alias'], ['erase.ts', 'receipts'],
+    ['requests.ts', 'receipts'], ['receipts.ts', 'alias'], ['receipts.ts', 'email-lookup'],
+  ] as const)('%s permits %s while still rejecting an unlisted sibling', (file, permitted) => {
+    const source = `import { allowed } from './${permitted}';`;
+    expect(() => assertAllowedSiblingEdges(file, source)).not.toThrow();
+    expect(() => assertAllowedSiblingEdges(file, `${source}\nimport { unlisted } from './coverage';`)).toThrow(`${file} -> coverage.ts is not allowed`);
+  });
+
   it('keeps every module at or under 500 lines and the allowed import edges', () => {
     const files = splitModuleFiles();
     for (const fileName of files) {
@@ -381,14 +406,7 @@ describe('data-subject-rights split layout', () => {
       }
       const lines = moduleLineCount(text, fileName);
       expect(lines, fileName).toBeLessThanOrEqual(MODULE_LINE_CAP);
-      const edges = siblingEdges(fileName, text);
-      const allowed = ALLOWED_SIBLINGS[fileName as (typeof SPLIT_MODULES)[number]];
-      if (!allowed) {
-        throw new Error(`no import rule for ${fileName}; cannot evaluate the import graph`);
-      }
-      for (const edge of edges) {
-        expect(allowed.has(edge), `${fileName} -> ${edge}`).toBe(true);
-      }
+      assertAllowedSiblingEdges(fileName as keyof typeof ALLOWED_SIBLINGS, text);
     }
   });
 });

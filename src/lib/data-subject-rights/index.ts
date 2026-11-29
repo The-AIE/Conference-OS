@@ -4,7 +4,7 @@
  */
 
 /**
- * GDPR/CCPA data-subject rights (#140): export + erase/anonymize.
+ * GDPR/CCPA data-subject rights: export + erase/anonymize.
  *
  * Erasure anonymizes PII in place (no hard deletes) so financial/order
  * referential integrity is preserved. Export is scoped strictly to the

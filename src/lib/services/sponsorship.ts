@@ -198,7 +198,7 @@ const benefitInputSchema = z.object({
   description: z.string().min(1).max(2000),
   quantity: z.number().int().min(1).nullable().optional(),
   displayOrder: z.number().int().default(0),
-  /** SponsorAddOn ids that also grant this benefit when purchased (#285). */
+  /** Treat purchased sponsor add-ons as grants of their associated benefits. */
   alsoGrantedByAddOnIds: z.array(z.string().min(1)).default([]),
 });
 
@@ -807,7 +807,10 @@ export async function setAddOnPaid(
 
 // ─── Booth inventory & picker ─────────────────────────────
 
-/** Bulk-create booth inventory, e.g. 20 × 10x10 starting at #101. */
+/**
+ * Create sequential booth inventory in bulk, such as twenty 10x10 booths starting at booth number
+ * 101.
+ */
 export async function createBooths(eventId: string, input: z.input<typeof boothBulkInputSchema>) {
   requireEventId(eventId);
   const data = boothBulkInputSchema.parse(input);
@@ -1208,10 +1211,8 @@ export async function setSponsorPaid(eventId: string, eventSponsorId: string, pa
 }
 
 /**
- * Set or clear EventSponsor.logoUrl (#1220). Empty/null clears the
- * event-scoped override; the company Sponsor.logoUrl is left untouched.
- * data: URIs and other non-HTTPS schemes fail closed via the shared
- * image-URL normalizer.
+ * Set or clear the event-specific sponsor logo without changing the company logo, accepting only
+ * normalized HTTPS image URLs.
  */
 export async function setEventSponsorLogoUrl(
   eventId: string,
@@ -1242,9 +1243,8 @@ export async function setEventSponsorLogoUrl(
 }
 
 /**
- * Set or clear EventSponsor.contractUrl. The URL is sealed at rest under
- * FIELD_AAD.EVENT_SPONSOR_CONTRACT_URL (#95 / I-14). Empty/null clears.
- * Prefer this over raw prisma writes so dual-write sealing stays consistent.
+ * Seal sponsor contract URLs at rest with the EventSponsor contract field context; empty input
+ * clears the value.
  */
 export async function setEventSponsorContractUrl(
   eventId: string,
@@ -1291,15 +1291,10 @@ export async function removeSponsorFromEvent(eventId: string, eventSponsorId: st
 }
 
 /**
- * Portal access: the signed-in Clerk user may open an EventSponsor when
- * their Sponsor record is linked to their Clerk id, or their email matches
- * the sponsor contact email (which auto-links the account), or they're an
- * organizer/admin (checked by the caller).
- *
- * Not event-scoped (#411): Sponsor is a company record shared across events.
- * Linking clerkUserId is not an event write. There is no event row to put in
- * a where clause; requiring an eventId here would reject a first login that
- * has not named an event yet.
+ * Not event-scoped: Sponsor is a company record shared across events, and linking a Clerk account
+ * must work before the caller has chosen an event. Grant portal access through a linked account, a
+ * matching contact email that can establish the link, or organizer authorization checked by the
+ * caller.
  */
 export async function sponsorForUser(clerkUserId: string, email?: string | null) {
   let sponsor = await prisma.sponsor.findFirst({
@@ -1331,7 +1326,7 @@ export async function sponsorForUser(clerkUserId: string, email?: string | null)
   return sponsor;
 }
 
-// ─── #139 Comp tickets (allotment + claim links) ──────────
+// Issue sponsor comp-ticket allotments and claim links through the restricted sponsor flow.
 
 export {
   buildCompClaimPath,
@@ -1641,8 +1636,7 @@ export async function claimCompTicket(input: ClaimCompTicketInput): Promise<{
       );
       if (!validation.ok) throw new Error(`CLAIM:${validation.error}`);
 
-      // #2001: already registered on this email → AlreadyRegisteredError
-      // propagates with its plain message; the pass stays unclaimed.
+      // Leave a sponsor pass unclaimed when its email already owns a registration.
       await assertNoActiveRegistration(seat.eventId, email, tx);
 
       // Create real registration without payment; occupies inventory.

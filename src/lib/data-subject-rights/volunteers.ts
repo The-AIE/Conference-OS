@@ -7,20 +7,21 @@ import type { Prisma } from '@prisma/client';
 
 import type { DataSubjectDb, VolunteerProfilePiiSnapshot } from './subject';
 import {
-  anonymizeEmail,
+  legacyErasureHash,
+  subjectEmailLookupValues,
   isAnonymizedEmail,
   normalizeSubjectEmail,
   parseErasedAlias,
   subjectErasureHash,
-} from './subject';
+} from './alias';
 
 type VolunteerLookup =
   | { kind: 'exact'; email: string }
-  | { kind: 'subject'; email: string; legacy: string; hash: string; prefix: string };
+  | { kind: 'subject'; email: string; emails: string[]; hashes: string[]; prefixes: string[] };
 
 /**
- * Original-email lookup expands to the legacy canonical alias and to
- * derived aliases with that exact subject hash. An already-anonymized
+ * Original-email lookup expands to both keyed and legacy canonical aliases
+ * and derived aliases with either exact subject hash. An already-anonymized
  * request stays on that exact mailbox: it is not hashed again, and it does
  * not expand to other aliases.
  */
@@ -33,9 +34,9 @@ function volunteerLookup(subjectEmail: string): VolunteerLookup {
   return {
     kind: 'subject',
     email,
-    legacy: anonymizeEmail(email),
-    hash,
-    prefix: `erased+${hash}.`,
+    emails: subjectEmailLookupValues(email),
+    hashes: [hash, legacyErasureHash(email)],
+    prefixes: [hash, legacyErasureHash(email)].map(value => `erased+${value}.`),
   };
 }
 
@@ -46,9 +47,9 @@ function volunteerFieldMatches(
   if (!value) return false;
   const email = normalizeSubjectEmail(value);
   if (lookup.kind === 'exact') return email === lookup.email;
-  if (email === lookup.email || email === lookup.legacy) return true;
+  if (lookup.emails.includes(email)) return true;
   const parsed = parseErasedAlias(email);
-  return parsed?.kind === 'derived' && parsed.hash === lookup.hash;
+  return parsed?.kind === 'derived' && lookup.hashes.includes(parsed.hash);
 }
 
 function volunteerProfileWhere(lookup: VolunteerLookup): Prisma.VolunteerProfileWhereInput {
@@ -60,17 +61,17 @@ function volunteerProfileWhere(lookup: VolunteerLookup): Prisma.VolunteerProfile
       ],
     };
   }
-  const exact = [lookup.email, lookup.legacy];
+  const exact = lookup.emails;
   return {
     OR: [
       ...exact.flatMap((email) => [
         { emailNormalized: { equals: email, mode: 'insensitive' as const } },
         { email: { equals: email, mode: 'insensitive' as const } },
       ]),
-      {
-        emailNormalized: { startsWith: lookup.prefix, mode: 'insensitive' as const },
-      },
-      { email: { startsWith: lookup.prefix, mode: 'insensitive' as const } },
+      ...lookup.prefixes.flatMap(prefix => [
+        { emailNormalized: { startsWith: prefix, mode: 'insensitive' as const } },
+        { email: { startsWith: prefix, mode: 'insensitive' as const } },
+      ]),
     ],
   };
 }
@@ -113,8 +114,8 @@ type VolunteerAcceptanceRow = {
 
 /**
  * Volunteer profiles for this subject. An original email matches that
- * mailbox, the legacy canonical alias, and derived aliases whose full
- * subject hash and suffix shape match. An already-anonymized request
+ * mailbox, both keyed and legacy canonical aliases, and derived aliases
+ * whose full subject hash and suffix shape match. An already-anonymized request
  * matches that exact mailbox only. Organizer actor ids are never subject
  * identities. `eventId` on the request is a label only; it does not narrow
  * this query.

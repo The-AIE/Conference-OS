@@ -4,6 +4,7 @@
  */
 
 import { Prisma } from '@prisma/client';
+import { normalizeSubjectEmail } from './email-identity';
 
 /**
  * Index-served email discovery. `lower(column) = ANY($1)` matches
@@ -46,7 +47,7 @@ function tableSql(table: EmailLookupTable): Prisma.Sql {
 }
 
 function normalizedValues(emails: readonly string[]): string[] {
-  return [...new Set(emails.map((email) => email.trim().toLowerCase()).filter((email) => email.length > 0))];
+  return [...new Set(emails.map(normalizeSubjectEmail).filter((email) => email.length > 0))];
 }
 
 /** `lower("column") = ANY($1::text[])` for an allowlisted table and column. */
@@ -130,8 +131,12 @@ export async function emailMatchWhere(
   return or.length === 0 ? null : { OR: or };
 }
 
+export const ERASURE_PROCESS_ACTION = 'data_subject.erasure';
+export const EXPORT_PROCESS_ACTION = 'data_subject.export';
+export const WATCHDOG_PROCESS_ACTION = 'data_subject.watchdog_failed';
+
 export const DATA_SUBJECT_PROCESS_ACTIONS = [
-  'data_subject.erasure', 'data_subject.export', 'data_subject.watchdog_failed', 'data_subject.erasure_verified',
+  ERASURE_PROCESS_ACTION, EXPORT_PROCESS_ACTION, WATCHDOG_PROCESS_ACTION, 'data_subject.erasure_verified',
 ] as const;
 
 const RECEIPT_PREFIXES = ['', 'b', 'f', 'n', 'r', 't', ...Array.from({ length: 32 }, (_, code) => `u${code.toString(16).padStart(4, '0')}`)];
