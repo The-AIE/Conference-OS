@@ -123,7 +123,7 @@ async function main() {
   assert.deepEqual(await findIdsByPhone(db, 'CommPreference', 'phone', ['215551234567']), [`fix4-phone-nanp-${nanpForms.length + 2}`]);
   // Explicit ASCII whitespace must have the same meaning in JS and PostgreSQL,
   // including when the database uses a non-C locale. NBSP/BOM retain the 2.
-  const whitespacePhones = [' ', '\t', '\n', '\r', '\f', '\v', '\u00a0', '\ufeff'].flatMap((prefix) =>
+  const whitespacePhones = [' ', '\t', '\n', '\r', '\f', '\v', '\u00a0', '\ufeff', '\u2003'].flatMap((prefix) =>
     ['%2B', '%2b'].map((plus) => `${prefix}${plus}442033334444`));
   for (const [index, phone] of whitespacePhones.entries()) {
     await db.commPreference.create({ data: { id: `fix4-phone-whitespace-${index}`, email: `whitespace-${index}@example.invalid`, phone, channel: 'sms', category: 'transactional' } });
@@ -201,7 +201,7 @@ async function main() {
   await db.domainEvent.create({ data: { id: 'fix4-unicode', actorType: 'SYSTEM', actorId: 'staff', name: 'data_subject.export', payload: { note: `请联系${unicodeEmail}。` } } });
   const unicodeHarvest = await harvestSubjectCoverage(db, subjectCoverageContext({ subjectEmail: unicodeEmail }), { models });
   assert.deepEqual(unicodeHarvest.idsByDelegate.domainEvent, ['fix4-unicode']);
-  console.log(`PASS head=${execFileSync('git', ['rev-parse', 'HEAD'], { encoding: 'utf8' }).trim()}: directional NANP national/explicit-+1/encoded-plus and repeated-00 discovery, bare 11-digit isolation; ASCII whitespace and NBSP/U+FEFF encoded-plus JS/SQL parity; 29 index plans (receipt generic plans use partial GIN); receipt and ordinary 10KB token writes; 65-byte local-part erasure/export receipt writes and ASCII-I lookup; 254-byte mailboxes with all JSON control escapes and literal escape prefixes; all selector indexes survive replay; nested/key/control-character and Unicode receipts; neighbor and token-collision exclusion; stored rows unchanged.`);
+  console.log(`PASS head=${execFileSync('git', ['rev-parse', 'HEAD'], { encoding: 'utf8' }).trim()}: directional NANP national/explicit-+1/encoded-plus and repeated-00 discovery, bare 11-digit isolation; ASCII whitespace and NBSP/U+FEFF/U+2003 encoded-plus JS/SQL parity; 29 index plans (receipt generic plans use partial GIN); receipt and ordinary 10KB token writes; 65-byte local-part erasure/export receipt writes and ASCII-I lookup; 254-byte mailboxes with all JSON control escapes and literal escape prefixes; all selector indexes survive replay; nested/key/control-character and Unicode receipts; neighbor and token-collision exclusion; stored rows unchanged.`);
 }
 runProof(main, [
   () => db.commPreference.deleteMany({ where: { id: { startsWith: 'fix4-phone-' } } }),
