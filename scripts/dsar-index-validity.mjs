@@ -15,7 +15,7 @@ export function dsarIndexDefinitions(migrationsDir) {
   for (const entry of fs.readdirSync(migrationsDir, { withFileTypes: true }).sort((a, b) => a.name.localeCompare(b.name))) {
     if (!entry.isDirectory() || !entry.name.includes('_dsar_')) continue;
     const sql = fs.readFileSync(path.join(migrationsDir, entry.name, 'migration.sql'), 'utf8');
-    for (const match of sql.matchAll(/^CREATE (?:UNIQUE )?INDEX (?:CONCURRENTLY )?(?:IF NOT EXISTS )?"([^"]+)"[^;]*;/gm)) {
+    for (const match of sql.matchAll(/^CREATE (?:UNIQUE )?INDEX (?:CONCURRENTLY )?(?:IF NOT EXISTS )?"([^"]+)"[^;]*;?/gm)) {
       definitions.set(match[1], match[0]);
     }
   }
@@ -100,9 +100,11 @@ function normalizeDefinition(sql, schema) {
   const name = identifier();
   expect('on');
   let table = identifier();
-  const quotedSchema = /^[a-z_][a-z_0-9$]*$/.test(schema) ? schema : `"${schema.replaceAll('"', '""')}"`;
-  let namespace = quotedSchema;
-  if (accept('.')) { namespace = table; table = identifier(); }
+  let namespace = schema;
+  if (accept('.')) {
+    namespace = table.startsWith('"') ? table.slice(1, -1).replaceAll('""', '"') : table;
+    table = identifier();
+  }
   const method = accept('using') ? identifier() : 'btree';
   expect('(');
   const keys = list(')');

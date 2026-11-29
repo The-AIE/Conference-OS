@@ -108,11 +108,11 @@ const catalogReceipt = `CREATE INDEX receipt_idx ON public."AuditLog" USING gin
   ((regexp_split_to_array(lower((diff)::text COLLATE "C"), '[^a-z]+'::text) || ARRAY['x'::text]))
   WHERE (action = ANY (ARRAY['data_subject.erasure'::text, 'data_subject.export'::text]))`;
 
-async function withReceiptMigration(run) {
+async function withReceiptMigration(run, sql = receiptSql) {
   const dir = fs.mkdtempSync(path.join(os.tmpdir(), 'dsar-index-test-'));
   const migration = path.join(dir, '20261129000000_dsar_fixture');
   fs.mkdirSync(migration);
-  fs.writeFileSync(path.join(migration, 'migration.sql'), receiptSql);
+  fs.writeFileSync(path.join(migration, 'migration.sql'), sql);
   try { await run(dir); } finally { fs.rmSync(dir, { recursive: true, force: true }); }
 }
 
@@ -127,6 +127,29 @@ function catalogClient(definition, valid = true) {
 const fixtureUrl = new URL('postgresql://localhost/unit');
 fixtureUrl.username = 'unit';
 fixtureUrl.password = ['unit', 'password'].join('-');
+
+test('checks the last migration index when the file ends without a semicolon', async () => {
+  const sql = receiptSql.slice(0, -1);
+  await withReceiptMigration(async dir => {
+    assert.equal(dsarIndexDefinitions(dir).get('receipt_idx'), sql);
+    await assert.rejects(
+      verifyDsarIndexes(fixtureUrl.href, dir, { Client: catalogClient(catalogReceipt, false) }),
+      /Invalid DSAR indexes: receipt_idx/,
+    );
+  }, sql);
+});
+
+test('matches a quoted keyword schema by its exact PostgreSQL identifier', async () => {
+  const url = new URL(fixtureUrl);
+  url.searchParams.set('schema', 'where');
+  await withReceiptMigration(async dir => {
+    const check = schema => verifyDsarIndexes(url.href, dir, {
+      Client: catalogClient(catalogReceipt.replace('public.', schema + '.')),
+    });
+    await check('"where"');
+    await assert.rejects(check('"Where"'), /DSAR index definition mismatch: receipt_idx/);
+  });
+});
 
 for (const [label, definition] of [
   ['PostgreSQL deparser casts, grouping and ANY predicate', catalogReceipt],
