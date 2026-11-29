@@ -130,6 +130,7 @@ describe("export policy schema and drift guards", () => {
       const nullable = type.endsWith("?") || (typeof treatment === "object" && "values" in treatment && Boolean(treatment.nullable));
       expect(nullable, `${policy.model}.${name}`).toBe(field!.optional);
       if (typeof treatment === "object" && "values" in treatment) {
+        expect(treatment.unknown).toBe(field!.type === "String" ? "redact" : undefined);
         const declared = field!.type === "String" ? stringVocabularies[`${policy.model}.${name}`] : enums.get(field!.type.replace(/\?$/, ""));
         expect([...treatment.values].sort()).toEqual(declared?.slice().sort());
       } else {

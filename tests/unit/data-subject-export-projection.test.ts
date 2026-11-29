@@ -344,7 +344,7 @@ describe("round-three literal regressions", () => {
     ["BugReport", "status", ["OPEN", "TRIAGED", "CLOSED"]],
   ] as const)("exports code-owned vocabulary %s.%s", (model, field, values) => {
     for (const value of values) expect(project(model, { [field]: value })[field]).toBe(value);
-    expect(() => project(model, { [field]: "Bob Brown" })).toThrow("EXPORT_PROJECTION_INVALID");
+    expect(project(model, { [field]: "Bob Brown" })[field]).toBe("[redacted]");
   });
   it.each([
     ["4156283471", "+41 56 28 34 71", "[redacted]"],
@@ -539,7 +539,9 @@ describe("second thread-round regressions", () => {
   });
   it.each([["CommPreference", "channel"], ["CommPreference", "category"], ["Invitee", "status"], ["BugReport", "status"]])
     ("masks unknown string-backed vocabulary in %s.%s", (model, field) => {
-      expect(project(model, { [field]: "legacy-value bob@example.com" })).toMatchObject({ id: "row-1", [field]: "[redacted]" });
+      for (const value of ["legacy-value bob@example.com", "x".repeat(EXPORT_PROJECTION_LIMITS.totalText + 1)]) {
+        expect(project(model, { [field]: value })).toMatchObject({ id: "row-1", [field]: "[redacted]" });
+      }
     });
   it.each(["%2b14156283471", "  %2B1 (415) 628-3471"])("canonicalizes the whole encoded-plus identifier %s", value => {
     expect(project("CrmContact", { phone: value }).phone).toBe("14156283471");
