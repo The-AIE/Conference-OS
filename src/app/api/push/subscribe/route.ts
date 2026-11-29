@@ -54,13 +54,20 @@ const pushBodySchema = z
   })
   .passthrough();
 
+const deleteBodySchema = z
+  .object({
+    endpoint: z.string().optional(),
+    email: z.string().optional(),
+    token: z.string().optional(),
+  })
+  .passthrough();
+
 async function parsePushBody(request: Request): Promise<Body | Response> {
-  const parsed = await parseBody(pushBodySchema, request);
-  if (!(parsed instanceof Response) || parsed.status !== 422) return parsed;
-  return new Response(parsed.body, {
-    status: 400,
-    headers: parsed.headers,
-  });
+  return parseBody(pushBodySchema, request);
+}
+
+async function parseDeleteBody(request: Request): Promise<Body | Response> {
+  return parseBody(deleteBodySchema, request);
 }
 
 async function resolveIdentity(input: {
@@ -115,7 +122,7 @@ async function resolveIdentity(input: {
     return {
       ok: true,
       email: tokenEmail,
-      clerkUserId: null,
+      clerkUserId: user?.id ?? null,
       claimUnlinkedClerkId: false,
     };
   }
@@ -196,6 +203,9 @@ export async function POST(request: NextRequest) {
 
     if (!result.ok) {
       if ('reason' in result) {
+        if (result.reason === 'persistence_failure') {
+          return errorResponse('ERR_API_004');
+        }
         return NextResponse.json(
           { ok: true },
           { status: 200, headers: { 'Cache-Control': 'no-store' } }
@@ -219,7 +229,7 @@ export async function POST(request: NextRequest) {
  */
 export async function DELETE(request: NextRequest) {
   try {
-    const parsed = await parsePushBody(request);
+    const parsed = await parseDeleteBody(request);
     if (parsed instanceof Response) return parsed;
     const body = parsed as Body;
 

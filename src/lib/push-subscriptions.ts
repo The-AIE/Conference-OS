@@ -168,7 +168,7 @@ export async function upsertPushSubscription(
 ): Promise<
   | { ok: true }
   | { ok: false; error: string }
-  | { ok: false; reason: 'not_owner' }
+  | { ok: false; reason: 'not_owner' | 'persistence_failure' }
 > {
   const valid = validatePushSubscriptionInput(input);
   if (!valid.ok) return valid;
@@ -321,7 +321,7 @@ export async function upsertPushSubscription(
     }
   }
 
-  return { ok: false, error: 'Push subscription could not be saved' };
+  return { ok: false, reason: 'persistence_failure' };
 }
 
 /**
