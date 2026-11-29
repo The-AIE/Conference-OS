@@ -3,6 +3,8 @@
  * SPDX-License-Identifier: AGPL-3.0-or-later
  */
 
+import { subjectLedgerKey, erasureKeyBytes } from './alias';
+import { EXPORT_PROCESS_ACTION, processReceipt, processActor } from './receipts';
 import type { Prisma } from '@prisma/client';
 import { openRegistrationAnswerValue } from '@/lib/registration-answer-encryption';
 
@@ -163,10 +165,12 @@ export async function exportDataSubject(
     throw new Error('Invalid subject email');
   }
 
+  erasureKeyBytes();
+  const actorId = processActor(input.requestedByClerkId);
   const request = await db.dataSubjectRequest.create({
     data: {
       type: 'EXPORT',
-      subjectEmail,
+      subjectEmail: subjectLedgerKey(subjectEmail),
       status: 'PROCESSING',
       requestedByClerkId: input.requestedByClerkId,
       eventId: input.eventId ?? null,
@@ -323,23 +327,23 @@ export async function exportDataSubject(
     await db.auditLog.create({
       data: {
         actorType: 'HUMAN',
-        actorId: input.requestedByClerkId ?? 'unknown',
-        action: 'data_subject.export',
+        actorId,
+        action: EXPORT_PROCESS_ACTION,
         entityType: 'DataSubjectRequest',
         entityId: request.id,
-        diff: {
-          subjectEmail,
-          registrationIds: scopedRegs.map((r) => r.id),
-          registrationCount: scopedRegs.length,
-          scholarshipCount: scholarshipApplications.length,
-          virtualRegistrationCount: virtualRegistrations.length,
-          ticketOrderCount: ticketOrders.length,
-          cfpSubmissionCount: scopedCfp.length,
-          volunteerProfileCount: scopedVolunteerProfiles.length,
-          volunteerProfileIds: scopedVolunteerProfiles.map((profile) => profile.id),
-          volunteerBenefitGrantCount: scopedVolunteerGrants.length,
-          volunteerWaiverAcceptanceCount: scopedVolunteerAcceptances.length,
-        },
+        diff: processReceipt({
+          subjectEmail, requestId: request.id, status: 'COMPLETED',
+          counts: {
+            registrationCount: scopedRegs.length,
+            scholarshipCount: scholarshipApplications.length,
+            virtualRegistrationCount: virtualRegistrations.length,
+            ticketOrderCount: ticketOrders.length,
+            cfpSubmissionCount: scopedCfp.length,
+            volunteerProfileCount: scopedVolunteerProfiles.length,
+            volunteerBenefitGrantCount: scopedVolunteerGrants.length,
+            volunteerWaiverAcceptanceCount: scopedVolunteerAcceptances.length,
+          },
+        }),
       },
     });
 
@@ -365,7 +369,7 @@ export async function exportDataSubject(
       data: {
         activeErasureKey: null,
         status: 'FAILED',
-        notes: err instanceof Error ? err.message : 'Export failed',
+        notes: 'EXPORT_FAILED',
         completedAt: new Date(),
       },
     });

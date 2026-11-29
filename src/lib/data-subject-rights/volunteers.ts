@@ -7,16 +7,17 @@ import type { Prisma } from '@prisma/client';
 
 import type { DataSubjectDb, VolunteerProfilePiiSnapshot } from './subject';
 import {
-  anonymizeEmail,
+  legacyErasureHash,
+  subjectEmailLookupValues,
   isAnonymizedEmail,
   normalizeSubjectEmail,
   parseErasedAlias,
   subjectErasureHash,
-} from './subject';
+} from './alias';
 
 type VolunteerLookup =
   | { kind: 'exact'; email: string }
-  | { kind: 'subject'; email: string; legacy: string; hash: string; prefix: string };
+  | { kind: 'subject'; email: string; emails: string[]; hashes: string[]; prefixes: string[] };
 
 /**
  * Original-email lookup expands to the legacy canonical alias and to
@@ -33,9 +34,9 @@ function volunteerLookup(subjectEmail: string): VolunteerLookup {
   return {
     kind: 'subject',
     email,
-    legacy: anonymizeEmail(email),
-    hash,
-    prefix: `erased+${hash}.`,
+    emails: subjectEmailLookupValues(email),
+    hashes: [hash, legacyErasureHash(email)],
+    prefixes: [hash, legacyErasureHash(email)].map(value => `erased+${value}.`),
   };
 }
 
@@ -46,9 +47,9 @@ function volunteerFieldMatches(
   if (!value) return false;
   const email = normalizeSubjectEmail(value);
   if (lookup.kind === 'exact') return email === lookup.email;
-  if (email === lookup.email || email === lookup.legacy) return true;
+  if (lookup.emails.includes(email)) return true;
   const parsed = parseErasedAlias(email);
-  return parsed?.kind === 'derived' && parsed.hash === lookup.hash;
+  return parsed?.kind === 'derived' && lookup.hashes.includes(parsed.hash);
 }
 
 function volunteerProfileWhere(lookup: VolunteerLookup): Prisma.VolunteerProfileWhereInput {
@@ -60,17 +61,17 @@ function volunteerProfileWhere(lookup: VolunteerLookup): Prisma.VolunteerProfile
       ],
     };
   }
-  const exact = [lookup.email, lookup.legacy];
+  const exact = lookup.emails;
   return {
     OR: [
       ...exact.flatMap((email) => [
         { emailNormalized: { equals: email, mode: 'insensitive' as const } },
         { email: { equals: email, mode: 'insensitive' as const } },
       ]),
-      {
-        emailNormalized: { startsWith: lookup.prefix, mode: 'insensitive' as const },
-      },
-      { email: { startsWith: lookup.prefix, mode: 'insensitive' as const } },
+      ...lookup.prefixes.flatMap(prefix => [
+        { emailNormalized: { startsWith: prefix, mode: 'insensitive' as const } },
+        { email: { startsWith: prefix, mode: 'insensitive' as const } },
+      ]),
     ],
   };
 }

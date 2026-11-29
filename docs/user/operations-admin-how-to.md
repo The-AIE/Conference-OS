@@ -184,6 +184,13 @@ supported privacy requests.
 5. Record completion evidence without putting exported personal data into an
    issue, chat, screenshot, or public log.
 
+New export and erasure bookkeeping stores keyed subject references, bounded counts,
+and fixed failure reasons. It does not store the submitted email or raw exception
+text. Configure `DATA_SUBJECT_ERASURE_KEY` before either operation; preserve the
+key to keep historical aliases discoverable. This change covers process evidence
+and the existing erasure models, not full catalog erasure or post-commit verification.
+Export content itself remains subject data and needs the handling described above.
+
 Subject email intake accepts at most 254 UTF-8 bytes in total, including stored
 addresses with more than 64 bytes before `@`. Receipt discovery recognizes email
 addresses next to Unicode prose.

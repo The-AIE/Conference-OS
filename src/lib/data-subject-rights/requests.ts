@@ -3,6 +3,7 @@
  * SPDX-License-Identifier: AGPL-3.0-or-later
  */
 
+import { WATCHDOG_PROCESS_ACTION, processReceipt } from './receipts';
 import { discoverLedgerIds, normalizeSubjectEmail, subjectLedgerKey } from './alias';
 import { runErasureTransaction, type DataSubjectTransactionalDb } from './subject';
 
@@ -41,9 +42,9 @@ export async function createErasureRequest(
           notes: 'ERR_JOB_004: stale PROCESSING request retired before an admin retry; completion was not verified.',
         } });
         await tx.auditLog.create({ data: {
-          actorType: 'SYSTEM', actorId: 'data-subject-erasure', action: 'data_subject.watchdog_failed',
+          actorType: 'SYSTEM', actorId: 'data-subject-erasure', action: WATCHDOG_PROCESS_ACTION,
           entityType: 'DataSubjectRequest', entityId: row.id,
-          diff: { from: 'PROCESSING', to: 'FAILED', code: 'ERR_JOB_004', reason: 'Stale claim retired before an admin retry.' },
+          diff: processReceipt({ subjectEmail: row.subjectEmail, requestId: row.id, status: 'FAILED', reason: 'ERR_JOB_004' }),
         } });
       }
     });

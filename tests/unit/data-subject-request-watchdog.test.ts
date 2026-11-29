@@ -167,9 +167,8 @@ describe('flagStaleProcessingDataSubjectRequests', () => {
         entityType: 'DataSubjectRequest',
         entityId: 'dsr_stale',
         diff: expect.objectContaining({
-          from: 'PROCESSING',
-          to: 'FAILED',
-          code: 'ERR_JOB_004',
+          status: 'FAILED',
+          reason: 'ERR_JOB_004',
         }),
       }),
     });

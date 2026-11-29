@@ -4,7 +4,7 @@
  */
 
 /**
- * Stale DataSubjectRequest recovery (#1608).
+ * Stale DataSubjectRequest recovery.
  *
  * `eraseDataSubject` creates a PROCESSING row, then runs the erasure inside
  * an interactive transaction. A crash (or a thrown error whose FAILED
@@ -18,7 +18,9 @@
  * Re-running erasure after FAILED is safe: skip-if-redacted is idempotent.
  */
 
-import { createLogger, redactEmail } from '@/lib/logger';
+import { subjectLedgerKey } from '@/lib/data-subject-rights/alias';
+import { WATCHDOG_PROCESS_ACTION, processReceipt } from '@/lib/data-subject-rights/receipts';
+import { createLogger } from '@/lib/logger';
 import { inngest } from '@/inngest/client';
 import { prisma } from '@/lib/db';
 import { appError } from '@/lib/errors';
@@ -97,7 +99,7 @@ export async function flagStaleProcessingDataSubjectRequests(
       (now.getTime() - row.updatedAt.getTime()) / 60_000
     );
 
-    // Round-2 review: the FAILED transition and its audit record must be
+    // The FAILED transition and its audit record must be
     // one transaction. As separate autocommit writes, an audit-insert
     // failure after the status flip left a FAILED row whose retry is
     // filtered out by the PROCESSING predicate — the promised compliance
@@ -109,6 +111,7 @@ export async function flagStaleProcessingDataSubjectRequests(
       const cas = await tx.dataSubjectRequest.updateMany({
         where: { id: row.id, status: 'PROCESSING', updatedAt: row.updatedAt },
         data: {
+          subjectEmail: subjectLedgerKey(row.subjectEmail),
           status: 'FAILED',
           activeErasureKey: null,
           completedAt: now,
@@ -121,18 +124,10 @@ export async function flagStaleProcessingDataSubjectRequests(
         data: {
           actorType: 'SYSTEM',
           actorId: DSAR_WATCHDOG_CRON_ID,
-          action: 'data_subject.watchdog_failed',
+          action: WATCHDOG_PROCESS_ACTION,
           entityType: 'DataSubjectRequest',
           entityId: row.id,
-          diff: {
-            from: 'PROCESSING',
-            to: 'FAILED',
-            code: 'ERR_JOB_004',
-            type: row.type,
-            ageMinutes,
-            reason:
-              'stale PROCESSING — watchdog does not complete; admin re-trigger required',
-          },
+          diff: processReceipt({ subjectEmail: row.subjectEmail, requestId: row.id, status: 'FAILED', reason: 'ERR_JOB_004', counts: { ageMinutes } }),
         },
       });
       return true;
@@ -147,7 +142,7 @@ export async function flagStaleProcessingDataSubjectRequests(
       context: {
         requestId: row.id,
         type: row.type,
-        subjectEmail: redactEmail(row.subjectEmail),
+        subjectKey: subjectLedgerKey(row.subjectEmail),
         requestedAt: row.requestedAt.toISOString(),
         ageMinutes,
       },

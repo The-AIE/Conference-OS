@@ -235,8 +235,8 @@ test("no after files cannot match", () => {
 // merge-base. A missing blob still fails the test.
 const SPLIT_BASE_SHA = "9b00d21f8ccb1622334d1146b2f8059b45c7f120";
 
-// Freeze the actual split tree for historical equivalence. The live check
-// below independently protects existing declarations against working-tree drift.
+// Freeze the actual split tree for historical equivalence. Current behavior
+// and public exports are exercised by the data-subject Vitest suites.
 const SPLIT_AFTER_SHA = "18240aee1d1db5758ef173f10f8324e6ffbf4ce1";
 test("the historical split preserves every declaration from its base", () => {
   const repo = path.resolve(path.dirname(fileURLToPath(import.meta.url)), "..");
@@ -254,7 +254,7 @@ test("the historical split preserves every declaration from its base", () => {
   assert.equal(result.declarationCount > 0, true);
 });
 
-test("existing declarations match the base plus terminal claim releases and bounded DSAR email intake", () => {
+test("the pre-keyed writer snapshot preserves the documented split deltas", () => {
   const repo = path.resolve(path.dirname(fileURLToPath(import.meta.url)), "..");
   const before = readBeforeFromGit(repo, undefined, SPLIT_BASE_SHA);
   // #409 round 2 requires the existing terminal writers to release the new
@@ -273,8 +273,12 @@ test("existing declarations match the base plus terminal claim releases and boun
   // #489 moves the two email helpers unchanged into email-identity.ts. Include
   // that live file so their bodies remain subject to the same comparison.
   const existing = new Set(["erase.ts", "export.ts", "index.ts", "subject.ts", "volunteers.ts", "email-identity.ts"]);
-  const after = readAfterDirectory(path.join(repo, "src/lib/data-subject-rights"))
-    .filter((file) => existing.has(file.name))
+  // P3 intentionally changes writer behavior. Preserve this historical proof
+  // against its reviewed parent instead of exempting changed declarations.
+  const beforeKeyedWriters = "f774db46a01c27b3e60c14aebafa3199dea5fcda";
+  const after = [...existing].map(name => ({ name, text: execFileSync("git", ["show", `${beforeKeyedWriters}:src/lib/data-subject-rights/${name}`], {
+    cwd: repo, encoding: "utf8", maxBuffer: 32 * 1024 * 1024,
+  }) }))
     .map((file) => {
       if (file.name !== "subject.ts") return file;
       const helpers = parseTopLevel(file.text, file.name).declarations

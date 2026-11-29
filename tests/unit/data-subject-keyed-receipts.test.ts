@@ -51,7 +51,7 @@ describe('keyed process evidence', () => {
   it('uses the keyed public alias and recognizes both volunteer generations', async () => {
     const api = await import('@/lib/data-subject-rights');
     expect(api.anonymizeEmail(email)).toBe(anonymizeEmail(email));
-    const rows = [legacyAnonymizeEmail(email), anonymizeEmail(email)].map((value, i) => ({ id: `profile_${i}`, email: value, emailNormalized: value }));
+    const rows = [legacyAnonymizeEmail(email), anonymizeEmail(email), legacyAnonymizeEmail(email).replace('@', '.1234567890abcdef@'), anonymizeEmail(email).replace('@', '.1234567890abcdef@')].map((value, i) => ({ id: `profile_${i}`, email: value, emailNormalized: value }));
     const db = { volunteerProfile: { findMany: vi.fn(async () => rows) } };
     expect(await findSubjectVolunteerProfiles(db as never, email)).toEqual(rows);
   });
@@ -67,4 +67,24 @@ describe('keyed process evidence', () => {
     }
     expect(readFileSync('src/lib/data-subject-rights/email-lookup.ts', 'utf8')).toContain('DATA_SUBJECT_PROCESS_ACTIONS.map');
   });
+});
+
+it('rejects oversized receipt tokens, arbitrary evidence and invalid counts', async () => {
+  const { processReceipt, processActor } = await import('@/lib/data-subject-rights/receipts');
+  const input = { subjectEmail: email, requestId: 'request_1', status: 'COMPLETED' as const };
+  for (const requestId of ['x'.repeat(10_000), email, phone]) {
+    expect(() => processReceipt({ ...input, requestId })).toThrow();
+  }
+  expect(() => processReceipt({ ...input, name } as never)).toThrow();
+  expect(() => processReceipt({ ...input, counts: { registrationCount: -1 } })).toThrow();
+  for (const actor of [email, name, phone, 'user_' + 'x'.repeat(255)]) expect(() => processActor(actor)).toThrow();
+  const receipt = processReceipt({ ...input, counts: { registrationCount: 3 } });
+  expect(receipt).toEqual({ subjectKey: subjectLedgerKey(email), requestId: 'request_1', status: 'COMPLETED', counts: { registrationCount: 3 } });
+});
+
+it('keeps an alias input exact in the public erasure result', async () => {
+  const alias = anonymizeEmail(email);
+  const { db } = emptyDb();
+  const result = await eraseDataSubject(db, { subjectEmail: alias, requestedByClerkId: null, confirm: true });
+  expect(result.anonymizedEmail).toBe(alias);
 });
