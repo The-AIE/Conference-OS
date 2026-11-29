@@ -118,9 +118,10 @@ First verify `DATABASE_URL` identifies the intended fixture database and record
 its host, database name, and `--status` output in an operator-controlled run log.
 Use the exact normalized host printed by the command when confirmation is
 missing. Confirmation is the host only; the operator must check the database
-name in the printed target before running. Refusals and successful stamps print
-the serialized full target. The full target still comes from the
-existing `DATABASE_URL` parser, including its `PGPORT` fallback. The port,
+name in the printed target before running. Confirmation-mismatch refusals,
+existing-row-count refusals, and successful stamps print the serialized full
+target. The full target still comes from the existing `DATABASE_URL` parser,
+including its `PGPORT` fallback. The port,
 database, and selectors remain part of the persisted stamp target.
 For example, for a fixture database whose normalized host is `fixtures.example`:
 

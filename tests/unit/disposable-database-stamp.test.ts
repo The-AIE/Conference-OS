@@ -485,9 +485,13 @@ describe("existing-data stamp override", () => {
     const sink = io();
     expect(await runStampCommand([], { DATABASE_URL: DEV_URL, [name]: "1" }, db, sink.io)).toBe(1);
     expect(db.rows).toEqual([]);
-    expect(sink.err.join("\n")).toContain(
-      `--existing-data --confirm-target ${DEV_HOST}`,
-    );
+    expect(sink.err).toEqual([
+      "Refusing to stamp: this database already holds 3 registrations, 12 CRM contacts. " +
+      "Stamp a new, empty database before seeding it. If this fixture database is disposable, " +
+      `verify target ${disposableStampTarget(DEV_URL)!} and rerun with ` +
+      `--existing-data --confirm-target ${DEV_HOST}. ` +
+      "SEED_FORCE=1 authorizes only one destructive run and does not create a stamp.",
+    ]);
   });
 
   it("accepts the equals form of the target confirmation", async () => {
