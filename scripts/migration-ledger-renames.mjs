@@ -100,6 +100,16 @@ function parsedTlsDatabaseUrl(databaseUrl) {
     throw databaseUrlTlsAmbiguous("hostname");
   }
 
+  let decodedAuthorityHostname;
+  try {
+    decodedAuthorityHostname = decodeURIComponent(parsed.hostname);
+  } catch {
+    throw databaseUrlTlsAmbiguous("hostname");
+  }
+  if (decodedAuthorityHostname !== parsed.hostname) {
+    throw databaseUrlTlsAmbiguous("hostname");
+  }
+
   const authorityHost = normalizedHost(parsed.hostname);
   if (authorityHost.length === 0) {
     if (parsed.searchParams.has("host")) throw databaseUrlTlsAmbiguous("host");
@@ -113,7 +123,7 @@ function parsedTlsDatabaseUrl(databaseUrl) {
     if (
       parsed.searchParams
         .getAll(parameter)
-        .some((queryHost) => normalizedHost(queryHost) !== authorityHost)
+        .some((queryHost) => queryHost !== authorityHost)
     ) {
       throw databaseUrlTlsAmbiguous(parameter);
     }
