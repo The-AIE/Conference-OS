@@ -320,9 +320,9 @@ test("the pre-keyed fixture matches its main-ancestor source including the trans
 // Every other declaration must still equal the pre-PR text, including comments.
 const INTENDED_DECLARATION_CHANGES = {
   // M2 exposes the fixed retained-account reason in the operator result.
-  "subject.ts:EraseDataSubjectResult": "8846e483811dad7ddf2988acd24e0f8ba1a52b9c4872639c8d42aff4e0bc987d",
+  "subject.ts:EraseDataSubjectResult": "b2c1f9dd8ac6a95f42e8a2b2b278769a1fbe14144a5e3c3c6f8fd32f13430cef",
   // P3b adds verified-account admission and claim checks to bounded keyed bookkeeping.
-  "erase.ts:eraseDataSubject": "41f7aee5b41dc2b28e31c2ed5681badf6720ccf04c5c4d54cd4b79de10d42e6a",
+  "erase.ts:eraseDataSubject": "257855741114cafe0ee66f47dcb6496301bb4eb2495e212eab1f57f87fe871fe",
   // P3b rewrites discovered ledger history and commits export receipts atomically.
   "export.ts:exportDataSubject": "2f4bb5e962bbbb6fd817a8a6ad4b499e0153119a4b88009e6f82f5f50fd58326",
   // Use the canonical alias module instead of the local unsalted implementation.

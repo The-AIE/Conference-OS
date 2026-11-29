@@ -28,6 +28,7 @@ it.each(['alias', 'requests', 'erase', 'export', 'watchdog'])('enumerates every 
     if (ts.isConditionalExpression(node)) return [...formats(node.whenTrue), ...formats(node.whenFalse)];
     if (ts.isTemplateExpression(node)) return [node.head.text + node.templateSpans.map(span => `0${span.literal.text}`).join('')];
     if (ts.isIdentifier(node) && variables.has(node.text)) return formats(variables.get(node.text)!);
+    if (module === 'erase' && node.getText(source) === 'request.accountClaimRefusalReason') return ['UNSUPPORTED_ACCOUNT_ID_ADDRESS_ONLY'];
     // Housekeeping preserves only values already checked against this same set.
     if (module === 'alias' && node.getText(source) === 'row.notes') return [];
     throw new Error(`Unreviewed ledger note expression: ${node.getText(source)}`);

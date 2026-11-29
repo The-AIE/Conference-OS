@@ -83,7 +83,7 @@ export async function eraseDataSubject(
         await assertErasureClaim(tx, request);
         const { registrations } = await findSubjectRegistrations(tx, subjectEmail);
         const reason = registrations.some(row => row.clerkUserId && !request.verifiedClerkIds.includes(row.clerkUserId))
-          ? 'UNVERIFIED_LINKED_ACCOUNT_ROWS_RETAINED' as const : undefined;
+          ? 'UNVERIFIED_LINKED_ACCOUNT_ROWS_RETAINED' as const : request.accountClaimRefusalReason;
         const emails = subjectEmailLookupValues(subjectEmail);
         const emailOr = emails.map((email) => ({
           email: { equals: email, mode: 'insensitive' as const },

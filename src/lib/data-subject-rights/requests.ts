@@ -4,7 +4,7 @@
  */
 import { findUserIdsWithVerifiedEmail } from '@/lib/identity/provider';
 import { WATCHDOG_PROCESS_ACTION, processReceipt, processActor } from './receipts';
-import { accountErasureKey, discoverLedgerIds, erasureKeyBytes, isAnonymizedEmail, isLedgerKey, isValidSubjectEmail, normalizeSubjectEmail, rewriteDiscoveredLedger, subjectLedgerKey } from './alias';
+import { accountErasureKey, historicalProcessActor, discoverLedgerIds, erasureKeyBytes, isAnonymizedEmail, isLedgerKey, isValidSubjectEmail, normalizeSubjectEmail, rewriteDiscoveredLedger, subjectLedgerKey } from './alias';
 import { runErasureTransaction, type DataSubjectDb, type DataSubjectTransactionalDb } from './subject';
 
 /** Shared by admission and the hourly recovery job. */
@@ -26,7 +26,9 @@ export async function createErasureRequest(
   const verifiedClerkIds = [...new Set(verified)];
   if (verifiedClerkIds.length > 1) throw new Error('Ambiguous verified subject ownership');
   const key = subjectLedgerKey(email);
-  const claim = verifiedClerkIds.length ? accountErasureKey(verifiedClerkIds[0]) : key;
+  const accountClaim = verifiedClerkIds.length ? accountErasureKey(verifiedClerkIds[0]) : undefined;
+  const accountClaimRefusalReason = accountClaim === null ? 'UNSUPPORTED_ACCOUNT_ID_ADDRESS_ONLY' as const : undefined;
+  const claim = accountClaim ?? key;
   const ids = await discoverLedgerIds(db, email);
   const claimed = await db.dataSubjectRequest.findUnique({ where: { activeErasureKey: claim } });
   if (claimed) ids.push(claimed.id);
@@ -38,7 +40,6 @@ export async function createErasureRequest(
   for (const row of history) {
     if (!['ERASURE', 'EXPORT'].includes(row.type) || !['PENDING', 'PROCESSING', 'COMPLETED', 'FAILED'].includes(row.status) ||
         !(row.updatedAt instanceof Date) || !Number.isFinite(row.updatedAt.getTime())) throw new Error('Invalid historical request evidence');
-    processActor(row.requestedByClerkId ?? null);
   }
   const active = history.filter(row => row.type === 'ERASURE' && row.status === 'PROCESSING' && owns(row));
   if (claimed && (claimed.type !== 'ERASURE' || claimed.status !== 'PROCESSING')) throw new Error('Invalid active erasure claim');
@@ -49,13 +50,12 @@ export async function createErasureRequest(
       for (const row of current) {
         if (row.type !== 'ERASURE' || row.status !== 'PROCESSING' || !owns(row)) continue;
         if (!(row.updatedAt instanceof Date) || !(row.updatedAt < cutoff)) throw new Error(ACTIVE_ERASURE);
-        processActor(row.requestedByClerkId ?? null);
         // A foreign-address account claim must already have a keyed ledger reference.
         if (!isSubject(row.subjectEmail) && !isLedgerKey(row.subjectEmail)) throw new Error('Unverifiable historical claim');
         if (isSubject(row.subjectEmail)) await rewriteDiscoveredLedger(tx, email, [row.id]);
         const subjectKey = isSubject(row.subjectEmail) ? key : row.subjectEmail;
         await tx.dataSubjectRequest.update({ where: { id: row.id, status: 'PROCESSING', AND: [{ activeErasureKey: row.activeErasureKey }], updatedAt: row.updatedAt }, data: {
-          subjectEmail: subjectKey, status: 'FAILED', activeErasureKey: null, completedAt: now, resultUrl: null,
+          subjectEmail: subjectKey, requestedByClerkId: historicalProcessActor(row.requestedByClerkId), status: 'FAILED', activeErasureKey: null, completedAt: now, resultUrl: null,
           notes: 'ERR_JOB_004: stale PROCESSING request retired before an admin retry; completion was not verified.',
         } });
         await tx.auditLog.create({ data: {
@@ -72,11 +72,11 @@ export async function createErasureRequest(
   try {
     const request = await db.dataSubjectRequest.create({ data: {
       type: 'ERASURE', subjectEmail: key, activeErasureKey: claim, status: 'PROCESSING',
-      requestedByClerkId: input.requestedByClerkId, eventId: input.eventId ?? null, notes: 'Erasure in progress',
+      requestedByClerkId: input.requestedByClerkId, eventId: input.eventId ?? null, notes: accountClaimRefusalReason ?? 'Erasure in progress',
     } });
     // The verified account still serializes admission for an alias, but an
     // alias input cannot expand product ownership beyond its exact mailbox.
-    return { ...request, activeErasureKey: claim, verifiedClerkIds: isAnonymizedEmail(email) ? [] : verifiedClerkIds };
+    return { ...request, activeErasureKey: claim, accountClaimRefusalReason, verifiedClerkIds: isAnonymizedEmail(email) || !accountClaim ? [] : verifiedClerkIds };
   } catch (error) {
     if (error && typeof error === 'object' && 'code' in error && error.code === 'P2002') throw new Error(ACTIVE_ERASURE);
     throw error;

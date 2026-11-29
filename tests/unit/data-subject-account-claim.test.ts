@@ -216,12 +216,11 @@ it.each([false, true])('registration-linked account is erased only with verified
     expect(state.receipts[0]).toMatchObject({ diff: { status: 'COMPLETED', reason: result.reason } });
   }
 });
-it('historical ledger housekeeping refuses an ambiguous operator before any rewrite', async () => {
+it('historical ledger housekeeping maps an unknown requester to the canonical unknown actor', async () => {
   const state = ledger();
   state.rows.push({ id: 'old', subjectEmail: email, type: 'EXPORT', status: 'COMPLETED', updatedAt: new Date(), requestedByClerkId: email });
-  const before = structuredClone(state.rows);
-  await expect(rewriteDiscoveredLedger(state.db, email, ['old'])).rejects.toThrow(/operator/);
-  expect(state.rows).toEqual(before);
+  await rewriteDiscoveredLedger(state.db, email, ['old']);
+  expect(state.rows[0]).toMatchObject({ requestedByClerkId: 'unknown', subjectEmail: subjectLedgerKey(email) });
 });
 it('stale retirement and its receipt roll back together', async () => {
   const state = ledger();
@@ -285,4 +284,28 @@ it('a loser of the stale retirement CAS surfaces the fixed active-erasure messag
   expect(state.rows).toHaveLength(1);
   expect(state.rows[0].status).toBe('PROCESSING');
   expect(state.receipts).toEqual([]);
+});
+
+it('an unexpected historical requester does not block export or stale retirement', async () => {
+  const state = ledger();
+  Object.assign(state.db, emptyProductTables());
+  state.rows.push({ id: 'old', subjectEmail: email, type: 'ERASURE', status: 'PROCESSING', activeErasureKey: subjectLedgerKey(email), updatedAt: new Date(Date.now() - DSAR_STALE_PROCESSING_MS - 1000), requestedByClerkId: email });
+  const { exportDataSubject } = await import('@/lib/data-subject-rights');
+  await exportDataSubject(state.db, input);
+  await createErasureRequest(state.db, input);
+  expect(state.rows[0]).toMatchObject({ status: 'FAILED', requestedByClerkId: 'unknown', subjectEmail: subjectLedgerKey(email) });
+  expect(state.rows[2].status).toBe('PROCESSING');
+});
+it('an unsupported provider ID refuses the account claim but permits address erasure', async () => {
+  vi.mocked(findUserIdsWithVerifiedEmail).mockResolvedValue(['provider_subject']);
+  const state = ledger();
+  const request = await createErasureRequest(state.db, input);
+  expect(request).toMatchObject({ activeErasureKey: subjectLedgerKey(email), verifiedClerkIds: [], accountClaimRefusalReason: 'UNSUPPORTED_ACCOUNT_ID_ADDRESS_ONLY' });
+  expect(state.rows[0].notes).toBe('UNSUPPORTED_ACCOUNT_ID_ADDRESS_ONLY');
+  const other = ledger();
+  Object.assign(other.db, emptyProductTables());
+  const { eraseDataSubject } = await import('@/lib/data-subject-rights');
+  const result = await eraseDataSubject(other.db, { ...input, confirm: true });
+  expect(result).toMatchObject({ status: 'COMPLETED', reason: 'UNSUPPORTED_ACCOUNT_ID_ADDRESS_ONLY' });
+  expect(other.rows[0]).toMatchObject({ status: 'COMPLETED', notes: result.reason });
 });

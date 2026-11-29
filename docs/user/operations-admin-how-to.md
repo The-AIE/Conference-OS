@@ -201,6 +201,10 @@ Export content itself remains subject data and needs the handling described abov
 
 Erasure admission checks verified email ownership through the identity provider.
 An unavailable provider or ambiguous ownership refuses before creating a request.
+An unsupported provider account ID permits only an address claim and reports
+`UNSUPPORTED_ACCOUNT_ID_ADDRESS_ONLY`; verify that account with the operator
+before retrying. When rewriting history, unrecognized requester IDs become
+`unknown`; new requests still require a recognized operator ID.
 Two verified addresses of one account share an active claim. A claim with no
 progress for more than 15 minutes is eligible for admission or watchdog retirement with failure
 evidence; retirement never verifies completion. Drain older erasure and export

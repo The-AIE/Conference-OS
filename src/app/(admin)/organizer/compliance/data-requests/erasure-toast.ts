@@ -5,12 +5,13 @@
 
 /** Success toast copy. Volunteer counters stay visible when registrations are zero. */
 export function erasureSuccessToast(result: {
-  reason?: 'UNVERIFIED_LINKED_ACCOUNT_ROWS_RETAINED';
+  reason?: 'UNVERIFIED_LINKED_ACCOUNT_ROWS_RETAINED' | 'UNSUPPORTED_ACCOUNT_ID_ADDRESS_ONLY';
   alreadyErased: boolean;
   registrationsUpdated: number;
   volunteerProfilesUpdated: number;
   volunteerBenefitGrantsUpdated: number;
 }): string {
+  if (result.reason === 'UNSUPPORTED_ACCOUNT_ID_ADDRESS_ONLY') return `Erasure completed for this address only. ${result.reason}: the identity provider returned an unsupported account identifier; verify the account with the operator before retrying.`;
   if (result.reason) {
     return `Erasure completed. ${result.reason}: linked account rows were retained. Ask the subject to make the request while signed in to that account.`;
   }

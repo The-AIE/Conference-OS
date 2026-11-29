@@ -178,8 +178,8 @@ export function subjectLedgerKey(email: string): string {
 }
 
 /** Account claims deliberately cannot collide with address ledger references. */
-export function accountErasureKey(clerkId: string): string {
-  if (!/^user_[A-Za-z0-9_-]+$/.test(clerkId) || clerkId.length > 128) throw new Error('Invalid verified account identifier');
+export function accountErasureKey(clerkId: string): string | null {
+  if (!/^user_[A-Za-z0-9_-]+$/.test(clerkId) || clerkId.length > 128) return null;
   return `dsa1.${keyedHex('active-account', clerkId)}`;
 }
 
@@ -192,10 +192,16 @@ export function processActor(value: string | null): string {
   return value;
 }
 
+/** Historical malformed display names are scrubbed, never accepted as new operators. */
+export function historicalProcessActor(value: string | null | undefined): string {
+  try { return processActor(value ?? null); }
+  catch { return 'unknown'; } // Historical identity is unavailable; do not invent attribution.
+}
+
 /** Closed note formats emitted by the ledger writers; numeric slots contain counts only. */
 export const FIXED_REQUEST_NOTES: readonly (string | RegExp)[] = [
   'Historical request evidence retained; personal details removed.',
-  'UNVERIFIED_LINKED_ACCOUNT_ROWS_RETAINED',
+  'UNVERIFIED_LINKED_ACCOUNT_ROWS_RETAINED', 'UNSUPPORTED_ACCOUNT_ID_ADDRESS_ONLY',
   'Erasure in progress', 'Export in progress', 'ERASURE_FAILED', 'EXPORT_FAILED',
   'Volunteer waiver acceptance requires manual review before erasure',
   'Erasure completed (no matching records; no-op).',
@@ -235,7 +241,7 @@ type LedgerDb = {
     findMany: (args: { where: LedgerWhere }) => Promise<LedgerRow[]>;
     update?: (args: {
       where: { id: string; updatedAt: Date; subjectEmail: string };
-      data: { subjectEmail: string; updatedAt?: Date; notes: string; resultUrl: null };
+      data: { subjectEmail: string; updatedAt?: Date; notes: string; resultUrl: null; requestedByClerkId: string };
     }) => Promise<unknown>;
   };
 };
@@ -262,7 +268,6 @@ function assertLedgerRow(row: LedgerRow): void {
       'DataSubjectRequest row has no id or subjectEmail; refusing to continue',
     );
   }
-  if (row.requestedByClerkId !== undefined) processActor(row.requestedByClerkId);
 }
 
 /**
@@ -320,7 +325,9 @@ export async function rewriteDiscoveredLedger(
       if (row.status === 'PROCESSING') { kept.push(row); break; }
       const notes = row.subjectEmail === key && isFixedRequestNote(row.notes)
         ? row.notes : 'Historical request evidence retained; personal details removed.';
-      if (row.subjectEmail === key && row.notes === notes && row.resultUrl === null) {
+      const requestedByClerkId = historicalProcessActor(row.requestedByClerkId);
+      if (row.subjectEmail === key && row.notes === notes && row.resultUrl === null &&
+          (row.requestedByClerkId ?? 'unknown') === requestedByClerkId) {
         kept.push(row);
         break;
       }
@@ -330,9 +337,9 @@ export async function rewriteDiscoveredLedger(
       try {
         await update({
           where: { id: row.id, updatedAt: row.updatedAt, subjectEmail: row.subjectEmail },
-          data: { subjectEmail: key, updatedAt: row.updatedAt, notes, resultUrl: null },
+          data: { subjectEmail: key, updatedAt: row.updatedAt, notes, resultUrl: null, requestedByClerkId },
         });
-        kept.push({ ...row, subjectEmail: key, notes, resultUrl: null });
+        kept.push({ ...row, subjectEmail: key, notes, resultUrl: null, requestedByClerkId });
         break;
       } catch (error) {
         if (!error || typeof error !== 'object' || !('code' in error) || error.code !== 'P2025') throw error;
