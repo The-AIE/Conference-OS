@@ -11,8 +11,8 @@ import { buildSignInUrl } from "@/lib/auth-redirect";
 export const dynamic = "force-dynamic";
 
 /**
- * Bare transfer entry. Accepts `?token=` and preserves it through optional
- * sign-in via redirect_url on the path form (#384, #386).
+ * Accept ?token= at the transfer entry and preserve it through optional sign-in via redirect_url on
+ * the path form.
  */
 export default async function TransferIndexPage({
   params,

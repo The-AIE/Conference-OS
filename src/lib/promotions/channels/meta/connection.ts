@@ -4,9 +4,8 @@
  */
 
 /**
- * Persist and resolve Meta Marketing OAuth connection (#438).
- * Tokens live in MetaMarketingConnection (not EventIntegration.config).
- * Access tokens are sealed at rest with SECRETS_ENCRYPTION_KEY (#95).
+ * Persist Meta Marketing OAuth tokens in MetaMarketingConnection rather than
+ * EventIntegration.config, sealing access tokens with SECRETS_ENCRYPTION_KEY.
  */
 
 import 'server-only';
@@ -158,8 +157,8 @@ export async function resolveMetaAccessToken(
     }
   | { ok: false; error: string; credentialError: true | false }
 > {
-  // Organizer toggle is authoritative when the settings row exists (#1219).
-  // Off means the account is not used downstream — not merely hidden in UI.
+  // Treat a stored organizer toggle as authoritative. A disabled channel must not be used downstream,
+  // even when credentials remain configured.
   if (!(await isAdsChannelEnabledForSite('meta'))) {
     return {
       ok: false,

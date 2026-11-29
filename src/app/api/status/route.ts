@@ -12,11 +12,9 @@ import {
 } from "@/lib/status";
 
 /**
- * Public readiness endpoint for the status page and deeper monitors.
- *
- * Distinct from `/api/health` (cheap liveness, no DB). This route probes the
- * database, reads the DomainEvent job heartbeat, and reports whether key
- * services are configured. Never requires auth (#10, #385).
+ * Expose unauthenticated readiness information for the status page and deeper monitors, probing the
+ * database, job heartbeat, and configured services. Keep /api/health as the cheaper liveness check
+ * without database access.
  */
 export async function GET() {
   try {

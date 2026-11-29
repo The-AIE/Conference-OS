@@ -335,7 +335,7 @@ export async function deleteAssetAction(eventSponsorId: string, assetId: string)
   }
 }
 
-// ─── Comp tickets (#139) ──────────────────────────────────
+// Allocate comp tickets within the sponsorship allotment.
 
 export interface AllocateCompTicketsResult extends ActionResult {
   seats?: Array<{
@@ -451,7 +451,7 @@ export async function markCompTicketSentAction(
   }
 }
 
-// ─── Consent-gated attendee disclosure (#201) ─────────────
+// Disclose attendee details only with current sharing consent.
 
 export type DiscloseAttendeesResult = {
   success: boolean;

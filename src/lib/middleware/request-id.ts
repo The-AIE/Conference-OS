@@ -12,8 +12,8 @@ import {
 } from "@/lib/security-headers";
 
 /**
- * Correlation id for error logs + API error bodies (#516). Prefer a client-
- * or edge-provided value when present; otherwise mint a UUID.
+ * Correlate logs and API errors with a bounded client/edge request id when present, otherwise
+ * generate a UUID.
  */
 const REQUEST_ID_HEADER = "x-request-id";
 
@@ -31,9 +31,8 @@ function withRequestId(response: NextResponse, requestId: string): NextResponse 
 }
 
 /**
- * Continue the request with a per-request CSP nonce on both the request
- * (so Next.js can stamp framework scripts) and the response (#505).
- * Also injects x-request-id for error correlation (#516).
+ * Forward the per-request CSP nonce so Next.js can stamp framework scripts and attach the matching
+ * CSP to the response. Include x-request-id for error correlation.
  */
 function nextWithCsp(req: NextRequest): NextResponse {
   const nonce = createCspNonce();
@@ -44,7 +43,7 @@ function nextWithCsp(req: NextRequest): NextResponse {
   // Next reads CSP from the request during render to attach nonces.
   requestHeaders.set("Content-Security-Policy", csp);
   requestHeaders.set(REQUEST_ID_HEADER, requestId);
-  // Pathname for server layouts that need route-aware gating (#116 access page).
+  // Expose the pathname to server layouts that enforce route-aware access gates.
   requestHeaders.set("x-pathname", req.nextUrl.pathname);
 
   const response = NextResponse.next({

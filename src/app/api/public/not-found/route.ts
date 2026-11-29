@@ -26,8 +26,8 @@ const BOT_RE =
   /bot|crawler|spider|crawling|facebookexternalhit|preview|headless|lighthouse|pingdom|uptime/i;
 
 /**
- * POST /api/public/not-found
- * Browser beacon from smart 404 pages. Sampled DomainEvent persistence (#15).
+ * Accept browser beacons from smart 404 pages at POST /api/public/not-found and sample them into
+ * DomainEvent records.
  */
 export async function POST(request: NextRequest) {
   try {

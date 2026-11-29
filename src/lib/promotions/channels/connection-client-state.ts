@@ -4,8 +4,8 @@
  */
 
 /**
- * Prepare AdChannelConnectionState for organizer UI (#1219):
- * apply deployment-wide enable toggle + mask credentials-adjacent ids.
+ * Prepare organizer-facing channel state by applying the deployment toggle and masking
+ * credential-adjacent identifiers.
  */
 
 import {

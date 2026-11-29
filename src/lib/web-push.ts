@@ -4,19 +4,10 @@
  */
 
 /**
- * #74 B33: Web Push (VAPID) send path.
- *
- * Env-gated like every other integration — only DATABASE_URL is required to
- * run the app. When VAPID keys are missing, send degrades to
- * `{ success: false, skipped: true }` rather than throwing.
- *
- * Env:
- *   VAPID_PUBLIC_KEY   — URL-safe base64 application server public key
- *   VAPID_PRIVATE_KEY  — URL-safe base64 application server private key
- *   VAPID_SUBJECT      — optional contact (mailto: or https:); default mailto:ops@localhost
- *
- * No `web-push` npm dependency — VAPID JWT + RFC 8291 aes128gcm are implemented
- * with Node's built-in crypto (same posture as Twilio REST via fetch).
+ * Send Web Push with built-in Node cryptography for VAPID JWT and RFC 8291 aes128gcm. When VAPID
+ * configuration is absent, return a skipped result rather than throwing. VAPID is optional; only
+ * DATABASE_URL is required to run the app. Configure VAPID_PUBLIC_KEY and VAPID_PRIVATE_KEY as URL-safe
+ * base64 values; VAPID_SUBJECT defaults to mailto:ops@localhost.
  */
 
 import {
