@@ -876,6 +876,10 @@ function assertPrimaryWritePayloads(text: string, overrides: Readonly<Record<str
     });
     expect(keys.sort(), delegate).toEqual(ledgerKeys.sort());
     if (delegate === 'dataSubjectRequest') {
+      const claim = payload.properties.find(prop => ts.isPropertyAssignment(prop) && ts.isIdentifier(prop.name) && prop.name.text === 'activeErasureKey');
+      if (!claim || !ts.isPropertyAssignment(claim) || claim.initializer.kind !== ts.SyntaxKind.NullKeyword) {
+        throw new Error('terminal ledger payload must clear the active claim');
+      }
       const args = call.arguments[0];
       const where = args && ts.isObjectLiteralExpression(args) && args.properties.find(
         prop => ts.isPropertyAssignment(prop) && ts.isIdentifier(prop.name) && prop.name.text === 'where',
@@ -2001,6 +2005,16 @@ it.each(["status: 'PROCESSING', ", 'activeErasureKey: request.activeErasureKey',
     expect(() => assertPrimaryWritePayloads(mutated))
       .toThrow(new Error('terminal ledger write must select the current processing claim'));
   }
+});
+it.each(['tx.dataSubjectRequest.update', 'db.dataSubjectRequest.updateMany'])('rejects a terminal payload that retains the admitted claim: %s', method => {
+  const text = readFileSync(path.resolve('src/lib/data-subject-rights/erase.ts'), 'utf8');
+  const start = text.indexOf(`await ${method}({`);
+  expect(start).toBeGreaterThan(-1);
+  const tail = text.slice(start);
+  expect(tail).toContain('activeErasureKey: null');
+  const mutated = text.slice(0, start) + tail.replace('activeErasureKey: null', 'activeErasureKey: request.activeErasureKey');
+  expect(() => assertPrimaryWritePayloads(mutated))
+    .toThrow(new Error('terminal ledger payload must clear the active claim'));
 });
 it.each(['tx.dataSubjectRequest.update', 'db.dataSubjectRequest.updateMany'])('rejects a terminal write through a shadowed request: %s', method => {
   const text = readFileSync(path.resolve('src/lib/data-subject-rights/erase.ts'), 'utf8');

@@ -231,8 +231,10 @@ function requestDb(rows: RequestRow[]) {
   const receipts: object[] = [];
   const dataSubjectRequest = {
     findUnique: vi.fn(async ({ where }: { where: { activeErasureKey: string } }) => rows.find(row => row.activeErasureKey === where.activeErasureKey) ?? null),
-    findMany: vi.fn(async ({ where }: { where: { id?: { in: string[] } } }) =>
-      rows.filter((row) => !where.id || where.id.in.includes(row.id)).map((row) => ({ ...row }))),
+    findMany: vi.fn(async ({ where }: { where: { id?: { in: string[] }; type?: string; status?: string } }) =>
+      rows.filter((row) => (!where.id || where.id.in.includes(row.id)) &&
+        (!where.type || row.type === where.type) && (!where.status || row.status === where.status))
+        .map((row) => ({ ...row }))),
     updateMany: vi.fn(async ({ where, data }: { where: { id: string }; data: object }) => {
       const row = rows.find((row) => row.id === where.id);
       if (!row) return { count: 0 };
@@ -268,6 +270,7 @@ describe('unwired active erasure admission', () => {
     expect(row).toMatchObject({ status: 'FAILED', activeErasureKey: null });
     await createErasureRequest(state.db, input);
     expect(state.rows[1]).toMatchObject({ status: 'PROCESSING', activeErasureKey: key });
+    expect(state.receipts).toEqual([expect.objectContaining({ entityId: 'old', action: 'data_subject.watchdog_failed' })]);
   });
 
   it('stores a keyed processing claim and translates unique-claim conflicts', async () => {
