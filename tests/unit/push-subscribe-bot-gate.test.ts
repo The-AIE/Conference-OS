@@ -284,7 +284,7 @@ describe('DELETE /api/push/subscribe ownership (#472)', () => {
       const emailCompared = text.includes('lower(btrim');
       const clerkUserId = clerkCompared ? String(values[1]) : null;
       const email = emailCompared ? String(values.at(-1)) : null;
-      const owns = Boolean(row) && (
+      const owns = row != null && (
         (clerkUserId !== null && clerkUserId !== '' && row.clerkUserId === clerkUserId) ||
         (
           email !== null &&
