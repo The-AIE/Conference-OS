@@ -275,8 +275,8 @@ test("the pre-keyed writer snapshot preserves the documented split deltas", () =
   const existing = new Set(["erase.ts", "export.ts", "index.ts", "subject.ts", "volunteers.ts", "email-identity.ts"]);
   // P3 intentionally changes writer behavior. Preserve this historical proof
   // against its reviewed parent instead of exempting changed declarations.
-  const beforeKeyedWriters = "f774db46a01c27b3e60c14aebafa3199dea5fcda";
-  const after = [...existing].map(name => ({ name, text: execFileSync("git", ["show", `${beforeKeyedWriters}:src/lib/data-subject-rights/${name}`], {
+  const previousWriterSha = "f774db46a01c27b3e60c14aebafa3199dea5fcda";
+  const after = [...existing].map(name => ({ name, text: execFileSync("git", ["show", `${previousWriterSha}:src/lib/data-subject-rights/${name}`], {
     cwd: repo, encoding: "utf8", maxBuffer: 32 * 1024 * 1024,
   }) }))
     .map((file) => {
@@ -296,7 +296,7 @@ test("live split declarations match the reviewed account-claim baseline", () => 
   const repo = path.resolve(path.dirname(fileURLToPath(import.meta.url)), "..");
   // #489 P3b intentionally adds account claims to the keyed writers. Pin that change,
   // then compare every live declaration, including the unaffected helpers.
-  const keyedWriterBase = "7bac37422b182265e18923a0d9a24b3838b9e43d";
+  const writerBaselineSha = "7bac37422b182265e18923a0d9a24b3838b9e43d";
   const existing = new Set(["erase.ts", "export.ts", "index.ts", "subject.ts", "volunteers.ts", "email-identity.ts"]);
   const files = readAfterDirectory(path.join(repo, "src/lib/data-subject-rights"))
     .filter(file => existing.has(file.name));
@@ -310,7 +310,7 @@ test("live split declarations match the reviewed account-claim baseline", () => 
     };
   };
   for (const file of files) {
-    const before = execFileSync("git", ["show", `${keyedWriterBase}:src/lib/data-subject-rights/${file.name}`], {
+    const before = execFileSync("git", ["show", `${writerBaselineSha}:src/lib/data-subject-rights/${file.name}`], {
       cwd: repo, encoding: "utf8", maxBuffer: 32 * 1024 * 1024,
     });
     assert.deepEqual(contract(file.text, file.name), contract(before, file.name), file.name);

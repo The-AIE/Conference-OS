@@ -954,9 +954,24 @@ describe('transfer allowlist', () => {
       }
     );
     mocks.auditLogCreate.mockResolvedValue({ id: 'audit-1' });
+    // This allowlist fixture has no holder-owned child rows to clean up.
+    const emptyChildTables = Object.fromEntries([
+      'registrationAnswer', 'directoryProfile', 'sessionSignup', 'virtualRegistration',
+      'sessionReview', 'eventReview', 'broadcastRecipient', 'pushSubscription',
+      'directoryConnectToken', 'ceParticipantProfile', 'sessionAttendanceEvidence',
+      'attendanceException', 'termsAcceptance', 'messageReport', 'messageBlock',
+      'attendeeMessage', 'directoryConnection', 'groupSeat', 'sponsorCompTicket',
+      'scholarshipApplication', 'mediaRegistration', 'invitee', 'crmContactLink',
+      'crmNote', 'crmTask', 'crmTagAssignment', 'crmActivity', 'crmDeliverable',
+      'crmContactCollision', 'supportCase', 'espSync', 'crmSync',
+    ].map((model) => [model, {
+      deleteMany: async () => ({ count: 0 }),
+      updateMany: async () => ({ count: 0 }),
+    }]));
     mocks.transaction.mockImplementation(
       async (fn: (tx: unknown) => Promise<unknown>) =>
         fn({
+          ...emptyChildTables,
           registration: {
             findFirst: mocks.registrationFindFirst,
             updateMany: mocks.registrationUpdateMany,
