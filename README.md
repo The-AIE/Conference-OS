@@ -2,9 +2,11 @@
 
 **Run your conference from the first proposal to the last check-in.**
 
+We’re preparing ConferenceOS for public release under the AGPL. It’s built for the people who run conferences and the developers who want to help them.
+
 ConferenceOS brings event sites, calls for proposals, review, multi-track scheduling, registration, sponsorships and onsite operations into one organizer workspace. Attendees use the published event site to find sessions, speakers and tickets. One installation can host multiple events for the same organization.
 
-[Try the organizer demo](https://demo.conferenceos.io/demo-preview?event=ai-space-jam) · [Run your first conference](docs/user/first-conference.md) · [Self-host ConferenceOS](docs/user/self-hosting.md) · [Browse the docs](docs/README.md)
+[Try the organizer demo](https://demo.conferenceos.io/demo-preview?event=ai-space-jam) · [Run your first conference](docs/user/first-conference.md) · [Self-host ConferenceOS](docs/user/self-hosting.md) · [Browse the docs](docs/README.md) · [Contribute to ConferenceOS](CONTRIBUTING.md)
 
 ## Watch the proposal review and schedule workflow
 
