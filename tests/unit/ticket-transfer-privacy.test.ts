@@ -4,6 +4,7 @@
  */
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
 import { hashTransferToken } from '@/lib/ticket-transfer';
+import { Prisma } from '@prisma/client';
 
 const seam = vi.hoisted(() => ({ db: {} as Record<string, unknown>, failAt: '' }));
 vi.mock('@/lib/db', () => ({ prisma: seam.db }));
@@ -30,6 +31,7 @@ const pairedDeletes = {
   messageBlock: ['blockerRegistrationId', 'blockedRegistrationId'],
   messageReport: ['reporterRegistrationId', 'reportedRegistrationId'],
 };
+const crmDeletes = ['crmContactLink', 'crmNote', 'crmTask', 'crmTagAssignment', 'crmActivity', 'crmDeliverable'];
 
 function matches(row: Row, where: Row): boolean {
   return Object.entries(where).every(([key, value]) => {
@@ -50,7 +52,8 @@ function database(storage: State) {
     updateMany: async ({ where, data }: { where: Row; data: Row }) => {
       if (seam.failAt === model) throw new Error('Injected write failure');
       const rows = storage[model].filter((row) => matches(row, where));
-      rows.forEach((row) => Object.assign(row, data));
+      const stored = Object.fromEntries(Object.entries(data).map(([key, value]) => [key, value === Prisma.DbNull ? null : value]));
+      rows.forEach((row) => Object.assign(row, stored));
       return { count: rows.length };
     },
     deleteMany: async ({ where }: { where: Row }) => {
@@ -78,7 +81,7 @@ beforeEach(() => {
       transferTokenExpiresAt: new Date('2027-01-02T00:00:00Z'), transferCount: 0,
       qrCode: 'old-qr', emailVerifiedAt: now, emailVerifyTokenHash: 'old-email-token',
       emailVerifyExpiresAt: now, phoneVerifiedAt: now, phoneVerifyCodeHash: 'old-phone-code',
-      phoneVerifyExpiresAt: now, eventbriteAttendeeId: 'old-eb-person', eventbriteBarcode: 'old-eb-qr',
+      phoneVerifyExpiresAt: now, eventbriteAttendeeId: 'old-eb-person', eventbriteOrderId: 'old-eb-order', eventbriteBarcode: 'old-eb-qr',
       attributionVisitorId: 'old-browser', firstTouchUtmSource: 'old-source',
       peerMessagingDisabled: true, isScholarship: true, isMediaCredential: true,
       stripePaymentId: 'payment', paidAmountCents: 9900, ticketOrderId: 'order',
@@ -93,6 +96,8 @@ beforeEach(() => {
     commPreference: [{ id: 'pref', email: 'old@example.com', optedIn: false }],
     karmaLedgerEntry: [{ id: 'karma', clerkUserId: 'old-clerk', points: 10 }],
     userBadge: [{ id: 'badge', clerkUserId: 'old-clerk' }],
+    supportCase: [{ id: 'case', subjectId: 'reg', subjectKind: 'REGISTRATION', fromEmail: 'old@example.com' }],
+    crmContactCollision: [{ id: 'collision', incomingSubjectId: 'reg', incomingSubjectKind: 'REGISTRATION' }],
   };
   for (const model of directDeletes) {
     state[model] = [
@@ -105,6 +110,14 @@ beforeEach(() => {
       { id: `${model}-out`, [from]: 'reg', [to]: 'other' },
       { id: `${model}-in`, [from]: 'other', [to]: 'reg' },
       { id: `${model}-other`, [from]: 'other', [to]: 'third' },
+    ];
+  }
+  for (const model of crmDeletes) {
+    state[model] = [
+      { id: 'old', subjectId: 'reg', subjectKind: 'REGISTRATION' },
+      { id: 'key-only', subjectId: 'reg', subjectKindKey: 'registration', subjectKind: 'PARTNER' },
+      { id: 'other-person', subjectId: 'other', subjectKind: 'REGISTRATION' },
+      { id: 'other-kind', subjectId: 'reg', subjectKind: 'SPEAKER' },
     ];
   }
   Object.assign(seam.db, database(state), {
@@ -139,7 +152,7 @@ describe('transfer holder privacy', () => {
     expect(state.registration[0]).toMatchObject({
       emailVerifiedAt: null, emailVerifyTokenHash: null, emailVerifyExpiresAt: null,
       phoneVerifiedAt: null, phoneVerifyCodeHash: null, phoneVerifyExpiresAt: null,
-      eventbriteAttendeeId: null, eventbriteBarcode: null, attributionVisitorId: null,
+      eventbriteAttendeeId: null, eventbriteOrderId: null, eventbriteBarcode: null, attributionVisitorId: null,
       firstTouchUtmSource: null, peerMessagingDisabled: false, isScholarship: false,
       isMediaCredential: false, smsConsent: false, checkInAt: null,
       stripePaymentId: 'payment', paidAmountCents: 9900, ticketOrderId: 'order', transferCount: 1,
@@ -156,6 +169,15 @@ describe('transfer holder privacy', () => {
     expect(state.commPreference[0].optedIn).toBe(false);
     expect(state.karmaLedgerEntry[0].clerkUserId).toBe('old-clerk');
     expect(state.userBadge[0].clerkUserId).toBe('old-clerk');
+  });
+
+  it('removes CRM enrichment links and holder notes while detaching independently addressed support cases', async () => {
+    expect(await transferTicket(input)).toMatchObject({ data: { completed: true } });
+    for (const model of crmDeletes) {
+      expect(state[model].map((row) => row.id), model).toEqual(['other-person', 'other-kind']);
+    }
+    expect(state.crmContactCollision).toEqual([]);
+    expect(state.supportCase[0]).toMatchObject({ subjectId: null, subjectKind: null, subjectKindKey: null, fromEmail: 'old@example.com' });
   });
 
   it('rolls the identity, all deletes and audit back if any cleanup write fails', async () => {

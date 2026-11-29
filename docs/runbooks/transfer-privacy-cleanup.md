@@ -1,0 +1,112 @@
+# Ticket transfer privacy and historical cleanup (#498)
+
+Transfer acceptance removes holder-specific data in the same serializable
+transaction that changes the registration identity and writes the transfer audit.
+A cleanup failure rolls that transaction back. Replaying a completed transfer token
+returns success without running cleanup again.
+
+## Data inventory and decisions
+
+This inventory covers the registration fields, every schema field ending in
+`RegistrationId` or named `registrationId`, and the CRM polymorphic subject links.
+“Delete” below means rows matching the transferred registration; other registrations
+are outside those predicates. These decisions apply to new transfer acceptance.
+
+| Record or fields | Decision and reason |
+| --- | --- |
+| RegistrationAnswer | Delete: dietary, accessibility and other answers belong to the previous holder. |
+| DirectoryProfile | Delete: profile fields and visibility/contact choices require the recipient's own input. |
+| SessionSignup | Delete: session choices and contact details belong to the previous holder; deleting releases the signup. |
+| VirtualRegistration | Delete: identity and viewing telemetry must not become the recipient's history. |
+| SessionReview | Delete: rating, name and free text belong to the previous holder. |
+| EventReview | Delete: feedback must not be attributed to the recipient. |
+| BroadcastRecipient | Delete: stored delivery addresses and status describe the previous holder. |
+| PushSubscription | Delete: the previous holder's browser must not receive recipient notifications through this registration. |
+| AttendeeMessage | Delete in either direction: the recipient must not inherit private conversations. |
+| MessageReport | Delete in either direction, with additional reports cascading from deleted messages: reports describe the previous parties. |
+| MessageBlock | Delete in either direction: previous personal blocking relationships do not transfer. |
+| DirectoryConnectToken | Delete: revoke previous contact-exchange credentials. |
+| DirectoryConnection | Delete in either direction: the recipient has not made these connections. |
+| CeParticipantProfile | Delete: licenses, profession and credit preferences identify the previous holder. |
+| SessionAttendanceEvidence | Delete: the recipient did not earn the previous holder's attendance evidence. |
+| AttendanceException | Delete: attendance corrections and notes belong to the previous holder. |
+| TermsAcceptance | Delete: the previous holder's clickwrap, IP and user agent cannot be treated as recipient acceptance. |
+| GroupSeat | Reset invite email and rotate claim token; keep the registration link and claim/status timestamps so the occupied seat remains occupied. |
+| SponsorCompTicket | Reset claimed email and rotate/expire claim token; keep claimed registration and status so allocated capacity is not freed or reclaimed. |
+| ScholarshipApplication | Reset registration link; retain the independently email-addressed application and review history with its original applicant. |
+| MediaRegistration | Reset registration link and revoke press-kit token access; retain the independently email-addressed application. |
+| Invitee | Reset registration link and invite token/expiry; retain the original email-addressed invitation record. |
+| CrmContactLink | Delete registration-subject links: old contact identity and enrichment must not attach to the recipient. |
+| CrmContactCollision | Delete registration-subject collisions: incoming identity payloads describe the previous holder. |
+| CrmNote | Delete registration-subject notes: organizer free text can describe the previous holder. |
+| CrmTask | Delete registration-subject tasks: holder-specific work must not target the recipient. |
+| CrmTagAssignment | Delete registration-subject assignments: previous holder classifications do not transfer. |
+| CrmActivity | Delete registration-subject activity: summaries and payloads can contain previous holder data. |
+| CrmDeliverable | Delete registration-subject deliverables: obligations and descriptions can be personal. |
+| SupportCase | Reset registration-subject attachment; keep the case, messages and related records under the original sender email. |
+| Registration identity/contact fields | Replace name/email, rotate anonymous Clerk identity and QR, and clear avatar, organization, job title, social handles, phone and SMS consent. |
+| Registration verification fields | Reset email/phone verification timestamps, hashes and expiries: previous verification does not verify the recipient. |
+| Registration Eventbrite fields | Clear attendee ID, order ID and barcode: external identity and credentials must not follow the recipient; keep registrationSource as provenance. |
+| Registration attribution fields | Clear visitor ID, first/last-touch UTM and click-ID data: previous browser activity must not follow the recipient. |
+| Registration moderation/benefit flags | Reset peerMessagingDisabled, isScholarship and isMediaCredential: previous holder restrictions and personal qualifications do not transfer. |
+| Registration checkInAt and printed badge | Keep checkInAt null: acceptance rejects checked-in registrations; QR rotates, but already printed physical badges cannot be recalled by this transaction. |
+| Registration ticket/payment fields; TicketOrder; PendingRefund | Keep: these represent admission inventory, purchase and refund obligations; purchaser identity remains on the purchase record. |
+| AuditLog | Keep: historical actor, payment and transfer audit evidence remains an organizer audit record; the new transfer audit uses email/QR hashes. |
+| AttendeeConsent | Keep under its existing email/Clerk identity: it has no registration link and is not reassigned to the recipient. |
+| CommPreference | Keep under its existing email/Clerk identity: unsubscribes and channel choices belong to that identity. |
+| KarmaLedgerEntry and UserBadge | Keep under the original Clerk identity: karma and achievement badges are not registration-owned. |
+| CrmContact and CrmContactEnrichment | Keep under their original contact identity after removing registration links. |
+
+Deleting TermsAcceptance and MessageReport removes legal/moderation evidence.
+The current schema cannot detach those required registration references. This is
+an explicit privacy-first tradeoff for owner Tier C review, not an archival feature.
+The recipient has no inherited acceptance rows; this change does not add a new
+terms-acceptance screen. Clearing Eventbrite identifiers also removes import
+deduplication keys, so an owner should review imports before replaying old rosters.
+The transaction does not recall external provider records, sent email, printed
+badges, exports, or already queued work holding a copy of old data.
+
+## Owner-only historical cleanup
+
+The script repairs criterion 3 of #498: **RegistrationAnswer and DirectoryProfile
+rows created strictly before the registration's current `transferredAt`**. It does
+not repair other historical holder-linked records in the inventory above. Those
+require separate review because the latest transfer timestamp alone cannot safely
+identify ownership of every current field or external record.
+
+An answer/profile created before transfer is removed even if it was edited after
+transfer. Rows created exactly at or after the cutoff are retained. This preserves
+newly created recipient data, but can remove recipient edits to an inherited row;
+review a backup before applying. Registrations without `transferredAt` are ignored.
+
+The agent must not run this cleanup against a database. The owner workflow is:
+
+1. Deploy the transfer fix and take a restorable backup of the target database.
+2. Rehearse on a disposable copy. Supply `DATABASE_URL` through the environment;
+   the script does not load an env file. Run the default dry-run:
+   `npx tsx scripts/cleanup-transferred-registration-data.mjs`.
+3. Review the counts, then apply with
+   `npx tsx scripts/cleanup-transferred-registration-data.mjs --apply`.
+4. Rerun the dry-run; absent new qualifying writes, all three counts are zero.
+
+Both modes refuse protected or unproven database hosts using the repository's
+`isProductionDatabaseHost` guard. A production runtime is also refused. The owner
+can override with the existing `BACKFILL_FORCE=1` convention, after backup and
+rehearsal; the script still requires `--apply` to mutate. Output contains only mode
+and affected registration/answer/profile counts. Each registration is processed in
+a separate serializable transaction, with up to three attempts for serialization
+conflicts. A failed run can leave earlier registrations committed; rerun to finish.
+No API key, connection URL, identity, answer, or profile is printed by the script.
+
+## Verification
+
+- `npx vitest run tests/unit/ticket-transfer-privacy.test.ts --maxWorkers=3`
+  exercises the real action with transactional in-memory storage.
+- `node --test scripts/cleanup-transferred-registration-data.test.mjs`
+  tests cleanup against in-memory storage; it does not connect to a database.
+- For the action's PostgreSQL tests, create a disposable loopback database named
+  `cos_transfer_test`, set `DATABASE_URL` to it without query parameters, replay
+  migrations with `npx prisma migrate deploy`, then run
+  `npx vitest run --config tests/integration/ticket-transfer.config.ts`.
+  These tests exercise commit, replay and rollback against PostgreSQL and remove
+  their event fixtures. They do not invoke the historical cleanup script.
