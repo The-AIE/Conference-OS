@@ -7,7 +7,7 @@ import { openRegistrationAnswerValue } from "@/lib/registration-answer-encryptio
 import { isValidSubjectEmail, normalizeSubjectEmail } from "./alias";
 import { emailValueMatches } from "./redact";
 import { phoneDigits, phoneValueMatches } from "./phone-lookup";
-import { EXPORT_POLICIES, validateExportPolicy } from "./export-fields";
+import { EXPORT_POLICIES } from "./export-fields";
 import type { FieldTreatment } from "./export-fields";
 
 export type ExportIdentity = {
@@ -17,13 +17,14 @@ export type ExportIdentity = {
 };
 /** Caller-verified ownership; parent ownership must trace to email or Clerk id. */
 export type ExportProvenance = {
-  readonly by: "email" | "clerk" | "parent" | "phone-only";
-  readonly parentTransferredAt?: Date | null;
   readonly rowCreatedAt?: Date | null;
-};
+} & (
+  | { readonly by: "parent"; readonly parentTransferredAt: Date | null }
+  | { readonly by: "email" | "clerk" | "phone-only"; readonly parentTransferredAt?: Date | null }
+);
 export const EXPORT_PROJECTION_LIMITS = Object.freeze({ depth: 32, nodes: 10_000, text: 16_384, totalText: 262_144 });
 export const EXPORT_PROJECTION_KNOWN_LIMITS = Object.freeze([
-  "Subject and identity fields are exported as stored only when caller-supplied provenance establishes ownership by email or Clerk id, directly or through an authorized parent, and the row is not a pre-transfer child. Such content may include third-party details. Phone-only matches and parent-owned rows created before a transfer (or with unknown creation time after a transfer) use the strict allowlist for those fields. Billing text is exported as stored only to the purchaser under those ownership rules; billing-contact-only subjects receive the strict allowlist. Other free text and payloads retain only whole subject identifiers and canonical four-digit-year ISO timestamps under JSON date keys; other JSON scalars are masked. Declared scalar and enum fields use their separate allowlists, and nullable text may remain null; name-only matching is not attempted. Sealed values require a field-specific opener and otherwise are never emitted.",
+  "Subject and identity fields are exported as stored only when caller-supplied provenance establishes ownership by email or Clerk id, directly or through an authorized parent, and the row is not a pre-transfer child. Such content may include third-party details. Phone-only matches and rows created at or before a parent transfer (or with unknown creation time after a transfer) use the strict allowlist for those fields. Billing text is exported as stored only to the purchaser under those ownership rules; billing-contact-only subjects receive the strict allowlist. Other free text and payloads retain only whole subject identifiers and canonical four-digit-year ISO timestamps under JSON date keys; other JSON scalars are masked. Declared scalar and enum fields use their separate allowlists, and nullable text may remain null; name-only matching is not attempted. Sealed values require a field-specific opener and otherwise are never emitted.",
 ]);
 const REDACTED = "[redacted]";
 function invalid(): never { throw new Error("EXPORT_PROJECTION_INVALID"); }
@@ -45,7 +46,9 @@ function exactIdentifier(value: string, identity: ExportIdentity): string | unde
 }
 /** A whole leaf must use the layer-2 separators; explicit country codes cannot be dropped. */
 function matchingPhone(value: string, identity: ExportIdentity): string | undefined {
-  if (!/^[\t\p{Zs}]*(?:\+|00)?[0-9\t\p{Zs}().-]+$/u.test(value)) return undefined;
+  // Consume leading whitespace once so overlapping repetitions cannot backtrack quadratically.
+  value = value.replace(/^[\t\p{Zs}]+/u, "");
+  if (!/^(?:\+|00)?[0-9\t\p{Zs}().-]+$/u.test(value)) return undefined;
   // Inspect the prefix before phoneDigits removes international access zeros.
   const international = value.includes("+") || value.replace(/[^0-9]/g, "").startsWith("00");
   const digits = phoneDigits(value);
@@ -94,11 +97,12 @@ function restrictOwnership(provenance: ExportProvenance): boolean {
       Object.keys(props).some(key => !["by", "parentTransferredAt", "rowCreatedAt"].includes(key))) invalid();
   const transferred = props.parentTransferredAt?.value;
   const created = props.rowCreatedAt?.value;
+  if (by === "parent" && (!Object.hasOwn(props, "parentTransferredAt") || transferred === undefined)) invalid();
   for (const date of [transferred, created]) {
     if (date != null && (!(date instanceof Date) || Object.getPrototypeOf(date) !== Date.prototype ||
         Reflect.ownKeys(date).length || !Number.isFinite(date.getTime()))) invalid();
   }
-  return by === "phone-only" || (by === "parent" && transferred != null && (created == null || created < transferred));
+  return by === "phone-only" || (transferred != null && (created == null || created <= transferred));
 }
 function contextValue(key: string | undefined, value: string): string | undefined {
   // No arbitrary string is accepted as an enum solely because of its key. The
@@ -160,7 +164,7 @@ function fieldValue(value: unknown, treatment: FieldTreatment, identity: ExportI
   if (kind === "answer") {
     if (value === undefined) invalid();
     let opened: unknown;
-    try { opened = openRegistrationAnswerValue(value); }
+    try { opened = isSealedJsonField(value) ? openRegistrationAnswerValue(value) : value; }
     catch { return invalid(); } // Decryption details must never reach an artifact or receipt.
     return jsonValue(opened, identity, limits, 0, undefined, emitVerbatim);
   }
@@ -208,7 +212,8 @@ export function projectExportRow(model: string, row: Record<string, unknown>, id
   const restricted = restrictOwnership(provenance);
   const policy = EXPORT_POLICIES.find(item => item.model === model);
   if (!policy || !Number.isSafeInteger(rowNumber) || rowNumber < 1 || !row || typeof row !== "object") invalid();
-  validateExportPolicy(policy);
+  // Frozen catalog policies are validated once when their module loads.
+  if (provenance.by === "email" && !Object.values(policy.fields).some(field => field === "email" || field === "email?")) invalid();
   const fixed = identitySnapshot(identity);
   const props = descriptors(row);
   if (policy.exportFields.some(field => !Object.hasOwn(props, field))) invalid();
