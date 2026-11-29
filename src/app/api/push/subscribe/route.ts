@@ -53,18 +53,31 @@ async function resolveIdentity(input: {
   email?: string;
   token?: string;
 }): Promise<
-  | { ok: true; email: string; clerkUserId: string | null }
+  | {
+      ok: true;
+      email: string;
+      clerkUserId: string | null;
+      claimUnlinkedClerkId: boolean;
+    }
   | { ok: false; error: string; status: number }
 > {
   const user = await getCurrentUser();
-  const tokenEmail = input.token
+  const tokenEmailRaw = input.token
     ? verifyPreferenceToken(input.token)?.email
     : null;
+  const tokenEmail = tokenEmailRaw ? normalizeCommEmail(tokenEmailRaw) : null;
 
   if (user?.email && isValidCommEmail(user.email)) {
     const signedIn = normalizeCommEmail(user.email);
     if (tokenEmail) {
-      return { ok: true, email: tokenEmail, clerkUserId: user.id };
+      // A forwarded token authorizes that email. Bind this Clerk id onto an
+      // unlinked row only when the token email is the signed-in account's own.
+      return {
+        ok: true,
+        email: tokenEmail,
+        clerkUserId: user.id,
+        claimUnlinkedClerkId: tokenEmail === signedIn,
+      };
     }
     if (input.email && isValidCommEmail(input.email)) {
       const submitted = normalizeCommEmail(input.email);
@@ -76,11 +89,21 @@ async function resolveIdentity(input: {
         };
       }
     }
-    return { ok: true, email: signedIn, clerkUserId: user.id };
+    return {
+      ok: true,
+      email: signedIn,
+      clerkUserId: user.id,
+      claimUnlinkedClerkId: true,
+    };
   }
 
   if (tokenEmail) {
-    return { ok: true, email: tokenEmail, clerkUserId: null };
+    return {
+      ok: true,
+      email: tokenEmail,
+      clerkUserId: null,
+      claimUnlinkedClerkId: false,
+    };
   }
 
   return {
@@ -138,6 +161,7 @@ export async function POST(request: NextRequest) {
         expirationTime: body.expirationTime ?? null,
         email: identity.email,
         clerkUserId: identity.clerkUserId,
+        claimUnlinkedClerkId: identity.claimUnlinkedClerkId,
         registrationId: body.registrationId ?? null,
         userAgent: request.headers.get('user-agent'),
       },

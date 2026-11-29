@@ -322,6 +322,88 @@ describe('push-subscriptions (#74)', () => {
     });
   });
 
+  it('does not stamp a Clerk id onto an unlinked legacy email row', async () => {
+    const { db, rows } = makeDb();
+    rows.set('https://push.example/legacy-unlinked', {
+      id: 'ps_legacy_unlinked',
+      endpoint: 'https://push.example/legacy-unlinked',
+      p256dh: 'victim-p256dh',
+      auth: 'victim-auth',
+      email: ' Victim@Example.com',
+      clerkUserId: null,
+    });
+
+    const result = await upsertPushSubscription(
+      {
+        endpoint: 'https://push.example/legacy-unlinked',
+        keys: { p256dh: 'attacker-p256dh', auth: 'attacker-auth' },
+        email: 'victim@example.com',
+        clerkUserId: 'user_attacker',
+      },
+      db
+    );
+
+    expect(result).toEqual({ ok: true });
+    expect(rows.get('https://push.example/legacy-unlinked')).toMatchObject({
+      p256dh: 'attacker-p256dh',
+      auth: 'attacker-auth',
+      email: 'victim@example.com',
+      clerkUserId: null,
+    });
+  });
+
+  it('lets the signed-in owner claim an unlinked row, including a legacy email', async () => {
+    const { db, rows } = makeDb();
+    rows.set('https://push.example/own-unlinked', {
+      id: 'ps_own_unlinked',
+      endpoint: 'https://push.example/own-unlinked',
+      p256dh: 'stale-p256dh',
+      auth: 'stale-auth',
+      email: ' Owner@Example.com',
+      clerkUserId: null,
+    });
+
+    const result = await upsertPushSubscription(
+      {
+        endpoint: 'https://push.example/own-unlinked',
+        keys: { p256dh: 'fresh-p256dh', auth: 'fresh-auth' },
+        email: 'owner@example.com',
+        clerkUserId: 'user_owner',
+        claimUnlinkedClerkId: true,
+      },
+      db
+    );
+
+    expect(result).toEqual({ ok: true });
+    expect(rows.get('https://push.example/own-unlinked')).toMatchObject({
+      p256dh: 'fresh-p256dh',
+      auth: 'fresh-auth',
+      email: 'owner@example.com',
+      clerkUserId: 'user_owner',
+    });
+  });
+
+  it('does not store a forwarded-token Clerk id on a newly created row', async () => {
+    const { db, rows } = makeDb();
+
+    const result = await upsertPushSubscription(
+      {
+        endpoint: 'https://push.example/new-token',
+        keys: { p256dh: 'fresh-p256dh', auth: 'fresh-auth' },
+        email: 'victim@example.com',
+        clerkUserId: 'user_attacker',
+        claimUnlinkedClerkId: false,
+      },
+      db
+    );
+
+    expect(result).toEqual({ ok: true });
+    expect(rows.get('https://push.example/new-token')).toMatchObject({
+      email: 'victim@example.com',
+      clerkUserId: null,
+    });
+  });
+
   it('matches a stored owner email case- and whitespace-insensitively', async () => {
     const { db, rows } = makeDb();
     rows.set('https://push.example/legacy-email', {

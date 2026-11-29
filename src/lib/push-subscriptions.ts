@@ -30,6 +30,12 @@ export type PushSubscriptionInput = {
   expirationTime?: number | null;
   email?: string | null;
   clerkUserId?: string | null;
+  /**
+   * Set only when `email` is the signed-in caller's own verified email.
+   * A forwarded preferences token must leave this false so an email match
+   * can refresh keys without stamping that caller's Clerk id.
+   */
+  claimUnlinkedClerkId?: boolean;
   registrationId?: string | null;
   userAgent?: string | null;
 };
@@ -183,9 +189,12 @@ export async function upsertPushSubscription(
   };
 
   // Each ordered write authorizes itself. Clerk ownership wins first. An
-  // email owner may claim only an unlinked row; the final email refresh never
-  // changes a non-null Clerk owner (including when a signed-in caller follows
-  // someone else's forwarded preferences link).
+  // email owner may stamp clerkUserId only on an unlinked row, and only when
+  // the caller sets claimUnlinkedClerkId (their own verified email, never a
+  // forwarded preferences token). The final email refresh never changes a
+  // non-null Clerk owner.
+  const unlinkedData =
+    input.claimUnlinkedClerkId && input.clerkUserId ? data : dataWithoutClerkUserId;
   const updateOwned = async () => {
     if (input.clerkUserId) {
       const clerkOwned = await db.pushSubscription.updateMany({
@@ -198,7 +207,7 @@ export async function upsertPushSubscription(
     if (email) {
       const unlinkedEmailOwned = await db.pushSubscription.updateMany({
         where: { endpoint, email, clerkUserId: null },
-        data,
+        data: unlinkedData,
       });
       if (unlinkedEmailOwned.count > 0) return unlinkedEmailOwned;
 
@@ -215,7 +224,7 @@ export async function upsertPushSubscription(
         endpoint,
         email,
         requireUnlinked: true,
-        data,
+        data: unlinkedData,
       });
       if (unlinkedNormalizedEmailOwned.count > 0) return unlinkedNormalizedEmailOwned;
 
@@ -248,10 +257,15 @@ export async function upsertPushSubscription(
   }
 
   try {
+    // A forwarded token may create an email-owned row, but must not be born
+    // with the signed-in Clerk id. Absent the flag, callers that pass a Clerk
+    // id are creating their own subscription and keep today's behavior.
+    const createData =
+      input.claimUnlinkedClerkId === false ? dataWithoutClerkUserId : data;
     await db.pushSubscription.create({
       data: {
         endpoint,
-        ...data,
+        ...createData,
       },
     });
     return { ok: true };
