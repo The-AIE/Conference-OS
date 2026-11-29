@@ -214,32 +214,37 @@ export async function eraseDataSubject(
               ]),
             },
           });
-          const liveOrders = orders.filter((order) => {
+          // Each mailbox owns only its side, matching the P2 TicketOrder policy.
+          const liveOrders = orders.map((order) => ({
+            ...order,
+            purchaserMatches: emails.includes(normalizeSubjectEmail(order.purchaserEmail)),
+            billingMatches: emails.includes(normalizeSubjectEmail(order.billingEmail)),
+          })).filter((order) => {
             const purchaserDone =
               order.purchaserFirstName === REDACTED_NAME &&
               isAnonymizedEmail(order.purchaserEmail);
             const billingDone =
               order.billingContactName === REDACTED_NAME &&
               isAnonymizedEmail(order.billingEmail);
-            return !(purchaserDone && billingDone);
+            return (order.purchaserMatches && !purchaserDone) || (order.billingMatches && !billingDone);
           });
           ticketOrdersUpdated += await writeErasureGroups(
             (args) => tx.ticketOrder.updateMany(args),
             groupByErasurePayload(liveOrders, (order) => ({
-              purchaserFirstName: REDACTED_NAME,
-              purchaserLastName: REDACTED_NAME,
-              purchaserEmail: isAnonymizedEmail(order.purchaserEmail)
+              purchaserFirstName: order.purchaserMatches ? REDACTED_NAME : order.purchaserFirstName,
+              purchaserLastName: order.purchaserMatches ? REDACTED_NAME : order.purchaserLastName,
+              purchaserEmail: !order.purchaserMatches || isAnonymizedEmail(order.purchaserEmail)
                 ? order.purchaserEmail
                 : anonymizeEmail(order.purchaserEmail),
-              billingCompany: order.billingCompany
+              billingCompany: order.billingMatches && order.billingCompany
                 ? REDACTED_NAME
                 : order.billingCompany,
-              billingContactName: REDACTED_NAME,
-              billingEmail: isAnonymizedEmail(order.billingEmail)
+              billingContactName: order.billingMatches ? REDACTED_NAME : order.billingContactName,
+              billingEmail: !order.billingMatches || isAnonymizedEmail(order.billingEmail)
                 ? order.billingEmail
                 : anonymizeEmail(order.billingEmail),
-              billingAddress: '[redacted]',
-              taxId: null,
+              billingAddress: order.billingMatches ? '[redacted]' : order.billingAddress,
+              taxId: order.billingMatches ? null : order.taxId,
             }))
           );
 
