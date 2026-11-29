@@ -1545,13 +1545,13 @@ it('rejects a schema delegate on a shadowed unbound tx object', () => {
     '{ const tx = { registrationAnswer: { updateMany: () => 0 } }; tx.registrationAnswer.updateMany(); }\nconst emails ='))).toThrow(new Error('unrecognized client receiver cannot prove the write contract'));
 });
 it.each([
-  ["status: 'PROCESSING'", "status: 'COMPLETED'", 'requests'],
-  ["status: 'FAILED'", "status: 'COMPLETED'", 'erase'],
-  ["type: 'ERASURE'", "type: 'EXPORT'", 'requests'],
+  ["type: 'ERASURE', subjectEmail: key, activeErasureKey: claim, status: 'PROCESSING'", "type: 'ERASURE', subjectEmail: key, activeErasureKey: claim, status: 'COMPLETED'", 'requests'],
+  ["status: 'FAILED',\n        notes:", "status: 'COMPLETED',\n        notes:", 'erase'],
+  ["type: 'ERASURE', subjectEmail: key", "type: 'EXPORT', subjectEmail: key", 'requests'],
 ])('rejects an outer ledger lifecycle change from %s to %s', (before, after, module) => {
   const text = readFileSync(path.resolve('src/lib/data-subject-rights/erase.ts'), 'utf8');
   const source = readFileSync(path.resolve(`src/lib/data-subject-rights/${module}.ts`), 'utf8');
-  expect(source).toContain(before);
+  expect(source.split(before)).toHaveLength(2);
   expect(() => assertPrimaryWritePayloads(module === 'erase' ? text.replace(before, after) : text,
     module === 'requests' ? { requests: source.replace(before, after) } : {})).toThrow(new Error(module === 'requests'
       ? 'claim admission must match its exact reviewed write sites and capability contract' : 'outer ledger lifecycle must be explicit'));
