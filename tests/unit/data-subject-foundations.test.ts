@@ -296,6 +296,16 @@ describe('unwired active erasure admission', () => {
     expect(state.transaction).toHaveBeenCalledWith(expect.any(Function), expect.objectContaining({ isolationLevel: 'Serializable' }));
   });
 
+  it('rewrites a stale plaintext request and keeps every admission writer record free of the subject email', async () => {
+    const state = requestDb([{ id: 'legacy', subjectEmail: EMAIL, type: 'ERASURE', status: 'PROCESSING', activeErasureKey: null, updatedAt: new Date(Date.now() - DSAR_STALE_PROCESSING_MS - 1000) }]);
+    await createErasureRequest(state.db, input);
+    expect(state.rows[0]).toMatchObject({ subjectEmail: subjectLedgerKey(EMAIL), status: 'FAILED', activeErasureKey: null });
+    expect(state.rows[1]).toMatchObject({ subjectEmail: subjectLedgerKey(EMAIL), status: 'PROCESSING' });
+    const records = [...state.dataSubjectRequest.update.mock.calls, ...state.dataSubjectRequest.create.mock.calls].map(([args]) => args.data);
+    expect(JSON.stringify([...records, ...state.receipts])).not.toContain(EMAIL);
+    expect(state.receipts[0]).toMatchObject({ diff: { subjectKey: subjectLedgerKey(EMAIL) } });
+  });
+
   it('rechecks a stale request inside the transaction and preserves a newly refreshed claim', async () => {
     const key = subjectLedgerKey(EMAIL);
     const state = requestDb([{ id: 'old', subjectEmail: key, type: 'ERASURE', status: 'PROCESSING', activeErasureKey: key, updatedAt: new Date(Date.now() - DSAR_STALE_PROCESSING_MS - 1000) }]);
