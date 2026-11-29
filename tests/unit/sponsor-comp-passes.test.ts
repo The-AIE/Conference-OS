@@ -6,6 +6,7 @@ import { describe, expect, it } from "vitest";
 import {
   shapeClaimedBenefits,
   shapeCompPasses,
+  type CompPassRegistrationFacts,
   type CompPassTicketInput,
 } from "@/lib/sponsor-comp-passes";
 
@@ -13,61 +14,77 @@ function ticket(
   partial: Partial<CompPassTicketInput> & Pick<CompPassTicketInput, "id" | "status">
 ): CompPassTicketInput {
   return {
-    claimedByEmail: null,
     claimedByRegistrationId: null,
     ticketTypeId: null,
     ...partial,
   };
 }
 
+function reg(
+  name: string,
+  status: string,
+  checkInAt: Date | null = null
+): CompPassRegistrationFacts {
+  return { name, status, checkInAt };
+}
+
 describe("shapeCompPasses", () => {
-  it("returns empty summary when no passes are allocated", () => {
+  it("returns empty summary when no passes are issued", () => {
     const panel = shapeCompPasses([]);
-    expect(panel.total).toBe(0);
+    expect(panel.issued).toBe(0);
     expect(panel.claimed).toBe(0);
-    expect(panel.allocated).toBe(0);
+    expect(panel.checkedIn).toBe(0);
+    expect(panel.unclaimed).toBe(0);
     expect(panel.revoked).toBe(0);
-    expect(panel.summaryLabel).toBe("No passes allocated yet");
+    expect(panel.unknown).toBe(0);
+    expect(panel.summaryLabel).toBe("No passes issued yet");
     expect(panel.rows).toEqual([]);
   });
 
-  it("counts claimed vs allocated and builds X of Y summary", () => {
-    const panel = shapeCompPasses([
-      ticket({ id: "1", status: "ALLOCATED" }),
-      ticket({ id: "2", status: "SENT" }),
-      ticket({
-        id: "3",
-        status: "CLAIMED",
-        claimedByEmail: "ada@example.com",
-        claimedByRegistrationId: "reg-1",
-      }),
-      ticket({
-        id: "4",
-        status: "CLAIMED",
-        claimedByEmail: "grace@example.com",
-      }),
-    ]);
+  it("counts issued / claimed / checked in and builds the summary line", () => {
+    const panel = shapeCompPasses(
+      [
+        ticket({ id: "1", status: "ALLOCATED" }),
+        ticket({ id: "2", status: "SENT" }),
+        ticket({ id: "3", status: "CLAIMED", claimedByRegistrationId: "reg-1" }),
+        ticket({ id: "4", status: "CLAIMED", claimedByRegistrationId: "reg-2" }),
+      ],
+      new Map([
+        ["reg-1", reg("Ada Lovelace", "CONFIRMED")],
+        ["reg-2", reg("Grace Hopper", "CHECKED_IN", new Date("2027-04-16T13:42:00Z"))],
+      ])
+    );
 
-    expect(panel.total).toBe(4);
+    expect(panel.issued).toBe(4);
     expect(panel.claimed).toBe(2);
-    expect(panel.allocated).toBe(2);
+    expect(panel.checkedIn).toBe(1);
+    expect(panel.unclaimed).toBe(2);
     expect(panel.revoked).toBe(0);
-    expect(panel.summaryLabel).toBe("2 of 4 passes claimed");
+    expect(panel.summaryLabel).toBe("Issued 4 · Claimed 2 · Checked in 1");
+    expect(panel.rows.map((r) => r.partnerStatus)).toEqual([
+      "unclaimed",
+      "unclaimed",
+      "claimed",
+      "checked_in",
+    ]);
   });
 
-  it("excludes REVOKED from total and claimed counts", () => {
-    const panel = shapeCompPasses([
-      ticket({ id: "1", status: "CLAIMED", claimedByEmail: "a@x.com" }),
-      ticket({ id: "2", status: "ALLOCATED" }),
-      ticket({ id: "3", status: "REVOKED", claimedByEmail: "old@x.com" }),
-    ]);
+  it("excludes REVOKED from rows and every count", () => {
+    const panel = shapeCompPasses(
+      [
+        ticket({ id: "1", status: "CLAIMED", claimedByRegistrationId: "reg-1" }),
+        ticket({ id: "2", status: "REVOKED" }),
+        ticket({ id: "3", status: "SENT" }),
+      ],
+      new Map([["reg-1", reg("Ada Lovelace", "CONFIRMED")]])
+    );
 
-    expect(panel.total).toBe(2);
+    expect(panel.issued).toBe(2);
     expect(panel.claimed).toBe(1);
-    expect(panel.allocated).toBe(1);
+    expect(panel.unclaimed).toBe(1);
     expect(panel.revoked).toBe(1);
-    expect(panel.summaryLabel).toBe("1 of 2 passes claimed");
-    expect(panel.rows).toHaveLength(3);
+    expect(panel.rows.map((r) => r.id)).toEqual(["1", "3"]);
+    expect(panel.summaryLabel).toBe("Issued 2 · Claimed 1 · Checked in 0");
   });
 
   it("resolves attendee name and ticket type from lookup maps", () => {
@@ -76,45 +93,144 @@ describe("shapeCompPasses", () => {
         ticket({
           id: "1",
           status: "CLAIMED",
-          claimedByEmail: "ada@example.com",
-          claimedByRegistrationId: "reg-ada",
-          ticketTypeId: "tt-vip",
+          claimedByRegistrationId: "reg-1",
+          ticketTypeId: "tt-1",
         }),
-        ticket({ id: "2", status: "ALLOCATED", ticketTypeId: "tt-ga" }),
+        ticket({ id: "2", status: "ALLOCATED", ticketTypeId: "tt-1" }),
       ],
-      new Map([["reg-ada", "Ada Lovelace"]]),
-      new Map([
-        ["tt-vip", "VIP Comp"],
-        ["tt-ga", "General Admission"],
-      ])
+      new Map([["reg-1", reg("Ada Lovelace", "CONFIRMED")]]),
+      new Map([["tt-1", "Sponsor Pass"]])
     );
 
-    expect(panel.rows[0].claimedAttendeeName).toBe("Ada Lovelace");
-    expect(panel.rows[0].ticketTypeName).toBe("VIP Comp");
-    expect(panel.rows[0].isClaimed).toBe(true);
-    expect(panel.rows[1].claimedAttendeeName).toBeNull();
-    expect(panel.rows[1].ticketTypeName).toBe("General Admission");
-    expect(panel.rows[1].isClaimed).toBe(false);
+    expect(panel.rows[0].attendeeName).toBe("Ada Lovelace");
+    expect(panel.rows[0].ticketTypeName).toBe("Sponsor Pass");
+    expect(panel.rows[0].canRevoke).toBe(false);
+    expect(panel.rows[1].attendeeName).toBeNull();
+    expect(panel.rows[1].ticketTypeName).toBe("Sponsor Pass");
+    expect(panel.rows[1].canRevoke).toBe(true);
   });
 
-  it("uses singular 'pass' when total is 1", () => {
-    const panel = shapeCompPasses([
-      ticket({ id: "1", status: "CLAIMED", claimedByEmail: "a@x.com" }),
-    ]);
-    expect(panel.summaryLabel).toBe("1 of 1 pass claimed");
+  it("shows checked in with the check-in time in the event timezone", () => {
+    const at = new Date("2027-04-16T13:42:00Z");
+    const panel = shapeCompPasses(
+      [ticket({ id: "1", status: "CLAIMED", claimedByRegistrationId: "reg-1" })],
+      new Map([["reg-1", reg("Grace Hopper", "CHECKED_IN", at)]]),
+      new Map(),
+      { timeZone: "America/New_York" }
+    );
+    expect(panel.rows[0].partnerStatus).toBe("checked_in");
+    expect(panel.rows[0].checkInAt).toBe("2027-04-16T13:42:00.000Z");
+    expect(panel.rows[0].checkInLabel).toBe("Apr 16, 9:42 AM EDT");
   });
 
-  it("does not treat ALLOCATED rows as claimed even if email is set", () => {
-    const panel = shapeCompPasses([
-      ticket({
-        id: "1",
-        status: "ALLOCATED",
-        claimedByEmail: "pending@example.com",
-      }),
-    ]);
+  it("treats an undone check-in (CONFIRMED, checkInAt null) as claimed, not checked in", () => {
+    const panel = shapeCompPasses(
+      [ticket({ id: "1", status: "CLAIMED", claimedByRegistrationId: "reg-1" })],
+      new Map([["reg-1", reg("Grace Hopper", "CONFIRMED", null)]])
+    );
+    expect(panel.rows[0].partnerStatus).toBe("claimed");
+    expect(panel.rows[0].checkInAt).toBeNull();
+    expect(panel.rows[0].checkInLabel).toBeNull();
+    expect(panel.checkedIn).toBe(0);
+  });
+
+  it("does not count CHECKED_IN without a check-in time as checked in", () => {
+    const panel = shapeCompPasses(
+      [ticket({ id: "1", status: "CLAIMED", claimedByRegistrationId: "reg-1" })],
+      new Map([["reg-1", reg("Grace Hopper", "CHECKED_IN", null)]])
+    );
+    expect(panel.rows[0].partnerStatus).toBe("claimed");
+    expect(panel.checkedIn).toBe(0);
+    expect(panel.claimed).toBe(1);
+  });
+
+  it("marks a claimed pass whose registration was cancelled, and counts it as neither claimed nor checked in", () => {
+    const panel = shapeCompPasses(
+      [ticket({ id: "1", status: "CLAIMED", claimedByRegistrationId: "reg-1" })],
+      new Map([["reg-1", reg("Grace Hopper", "CANCELLED")]])
+    );
+    expect(panel.rows[0].partnerStatus).toBe("cancelled");
+    expect(panel.cancelled).toBe(1);
     expect(panel.claimed).toBe(0);
-    expect(panel.allocated).toBe(1);
-    expect(panel.rows[0].isClaimed).toBe(false);
+    expect(panel.checkedIn).toBe(0);
+    expect(panel.summaryLabel).toBe("Issued 1 · Claimed 0 · Checked in 0");
+  });
+
+  it("shows an unresolved registration (other event / deleted) as claimed with no name", () => {
+    const panel = shapeCompPasses(
+      [ticket({ id: "1", status: "CLAIMED", claimedByRegistrationId: "reg-gone" })],
+      new Map()
+    );
+    expect(panel.rows[0].partnerStatus).toBe("claimed");
+    expect(panel.rows[0].attendeeName).toBeNull();
+    expect(panel.claimed).toBe(1);
+  });
+
+  it("does not treat ALLOCATED rows as claimed even if a registration id is present", () => {
+    const panel = shapeCompPasses(
+      [ticket({ id: "1", status: "ALLOCATED", claimedByRegistrationId: "reg-1" })],
+      new Map([["reg-1", reg("Ada Lovelace", "CHECKED_IN", new Date())]])
+    );
+    expect(panel.claimed).toBe(0);
+    expect(panel.unclaimed).toBe(1);
+    expect(panel.rows[0].partnerStatus).toBe("unclaimed");
+    expect(panel.rows[0].attendeeName).toBeNull();
+  });
+
+  it("fails closed on an unknown lifecycle status: dropped, never shown as unclaimed", () => {
+    const panel = shapeCompPasses([
+      ticket({ id: "1", status: "MYSTERY", claimedByRegistrationId: "reg-1" }),
+      ticket({ id: "2", status: "SENT" }),
+    ]);
+    expect(panel.rows.map((r) => r.id)).toEqual(["2"]);
+    expect(panel.unknown).toBe(1);
+    expect(panel.issued).toBe(1);
+    expect(panel.unclaimed).toBe(1);
+  });
+
+  it("exposes only name + status to the partner: no email, registration id or other attendee fields", () => {
+    const panel = shapeCompPasses(
+      [
+        ticket({
+          id: "1",
+          status: "CLAIMED",
+          claimedByRegistrationId: "reg-1",
+          ticketTypeId: "tt-1",
+        }),
+      ],
+      new Map([
+        [
+          "reg-1",
+          // Extra fields a careless caller might pass must not leak through.
+          {
+            ...reg("Grace Hopper", "CHECKED_IN", new Date("2027-04-16T13:42:00Z")),
+            email: "grace@example.com",
+            phone: "+15555550100",
+            qrCode: "QR-SECRET",
+          } as CompPassRegistrationFacts,
+        ],
+      ]),
+      new Map([["tt-1", "Community Pass"]])
+    );
+
+    expect(Object.keys(panel.rows[0]).sort()).toEqual(
+      [
+        "attendeeName",
+        "canRevoke",
+        "checkInAt",
+        "checkInLabel",
+        "id",
+        "lifecycleStatus",
+        "partnerStatus",
+        "ticketTypeName",
+      ].sort()
+    );
+    const serialized = JSON.stringify(panel);
+    expect(serialized).not.toContain("grace@example.com");
+    expect(serialized).not.toContain("+15555550100");
+    expect(serialized).not.toContain("QR-SECRET");
+    expect(serialized).not.toContain("reg-1");
+    expect(serialized).not.toContain("tt-1");
   });
 });
 

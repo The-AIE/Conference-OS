@@ -22,7 +22,10 @@ import {
   Ticket,
   ShieldCheck,
 } from 'lucide-react';
-import { shapeClaimedBenefits } from '@/lib/sponsor-comp-passes';
+import {
+  shapeClaimedBenefits,
+  type CompPassPartnerStatus,
+} from '@/lib/sponsor-comp-passes';
 import { publicSponsorPath } from '@/lib/sponsor-public-path';
 import type { SuccessChecklist } from '@/lib/success-checklists';
 import { SuccessChecklistPanel } from '@/components/success-checklist-panel';
@@ -115,18 +118,23 @@ type DashboardBenefit = {
 };
 
 type DashboardPassesPanel = {
-  total: number;
+  issued: number;
   claimed: number;
-  allocated: number;
+  checkedIn: number;
+  cancelled: number;
+  unclaimed: number;
   revoked: number;
+  unknown: number;
   summaryLabel: string;
   rows: Array<{
     id: string;
-    status: string;
-    claimedByEmail: string | null;
-    claimedAttendeeName: string | null;
+    lifecycleStatus: string;
     ticketTypeName: string | null;
-    isClaimed: boolean;
+    partnerStatus: CompPassPartnerStatus;
+    attendeeName: string | null;
+    checkInAt: string | null;
+    checkInLabel: string | null;
+    canRevoke: boolean;
   }>;
 };
 
@@ -568,8 +576,8 @@ export default function SponsorDashboard({
           <ShieldCheck className="h-5 w-5 text-[#0055FF]" /> Your passes &amp; benefits
         </h2>
         <p className="mt-1 text-sm text-gray-600">
-          Private to you and the organizing team — registered complimentary passes and which sponsorship benefits
-          you&apos;ve marked as used. This never appears on your public booth page.
+          Private to you and the organizing team — claimed complimentary passes, venue check-in status, and which
+          sponsorship benefits you&apos;ve marked as used. This never appears on your public booth page.
         </p>
 
         <div className="mt-6 grid grid-cols-1 gap-6 lg:grid-cols-2">
@@ -684,38 +692,42 @@ export default function SponsorDashboard({
                   : 'No claim links generated yet. Use Generate above to create seats within your allotment.'}
               </p>
             ) : (
-              <ul className="mt-4 divide-y divide-gray-100">
-                {passesPanel.rows.map((pass) => (
-                  <li key={pass.id} className="flex flex-col gap-1 py-3 first:pt-0 last:pb-0 sm:flex-row sm:items-center sm:justify-between">
-                    <div className="min-w-0">
-                      <p className="text-sm font-medium text-gray-900">
-                        {pass.ticketTypeName || 'Event pass'}
-                        {pass.claimedAttendeeName ? (
-                          <span className="font-normal text-gray-600"> · {pass.claimedAttendeeName}</span>
-                        ) : null}
-                      </p>
-                      {pass.claimedByEmail ? (
-                        <p className="truncate text-xs text-gray-500">{pass.claimedByEmail}</p>
-                      ) : pass.isClaimed ? null : (
-                        <p className="text-xs text-gray-500">Not yet claimed</p>
-                      )}
-                    </div>
-                    <div className="flex shrink-0 items-center gap-2">
-                      <PassStatusBadge status={pass.status} />
-                      {(pass.status === 'ALLOCATED' || pass.status === 'SENT') && (
-                        <button
-                          type="button"
-                          disabled={isPending}
-                          onClick={() => run(() => revokeCompTicketAction(es.id, pass.id))}
-                          className="text-xs text-red-600 hover:underline disabled:opacity-50"
-                        >
-                          Revoke
-                        </button>
-                      )}
-                    </div>
-                  </li>
-                ))}
-              </ul>
+              <>
+                <p className="mt-4 text-sm font-medium text-gray-900" data-testid="comp-pass-summary">
+                  {passesPanel.summaryLabel}
+                </p>
+                <ul className="mt-2 divide-y divide-gray-100">
+                  {passesPanel.rows.map((pass) => (
+                    <li key={pass.id} className="flex flex-col gap-1 py-3 first:pt-0 last:pb-0 sm:flex-row sm:items-center sm:justify-between">
+                      <div className="min-w-0">
+                        <p className="text-sm font-medium text-gray-900">
+                          {pass.attendeeName ?? (pass.partnerStatus === 'unclaimed' ? 'Not yet claimed' : 'Registered attendee')}
+                        </p>
+                        <p className="text-xs text-gray-600">
+                          {pass.ticketTypeName || 'Event pass'}
+                          {pass.checkInLabel ? ` · checked in ${pass.checkInLabel}` : ''}
+                        </p>
+                      </div>
+                      <div className="flex shrink-0 items-center gap-2">
+                        <PartnerPassStatusBadge status={pass.partnerStatus} />
+                        {pass.canRevoke && (
+                          <button
+                            type="button"
+                            disabled={isPending}
+                            onClick={() => run(() => revokeCompTicketAction(es.id, pass.id))}
+                            className="text-xs text-red-600 hover:underline disabled:opacity-50"
+                          >
+                            Revoke
+                          </button>
+                        )}
+                      </div>
+                    </li>
+                  ))}
+                </ul>
+                <p className="mt-2 text-[11px] text-gray-500">
+                  Check-ins at the venue appear here after the page reloads.
+                </p>
+              </>
             )}
             {passesPanel.revoked > 0 && (
               <p className="mt-3 text-xs text-gray-500">
@@ -772,26 +784,22 @@ export default function SponsorDashboard({
   );
 }
 
-function PassStatusBadge({ status }: { status: string }) {
-  const styles: Record<string, string> = {
-    CLAIMED: 'bg-emerald-100 text-emerald-800',
-    SENT: 'bg-blue-100 text-blue-800',
-    ALLOCATED: 'bg-gray-100 text-gray-700',
-    REVOKED: 'bg-red-100 text-red-700',
+function PartnerPassStatusBadge({ status }: { status: CompPassPartnerStatus }) {
+  const styles: Record<CompPassPartnerStatus, string> = {
+    checked_in: 'bg-emerald-100 text-emerald-800',
+    claimed: 'bg-blue-100 text-blue-800',
+    unclaimed: 'bg-gray-100 text-gray-700',
+    cancelled: 'bg-red-100 text-red-700',
   };
-  const label: Record<string, string> = {
-    CLAIMED: 'Claimed',
-    SENT: 'Sent',
-    ALLOCATED: 'Allocated',
-    REVOKED: 'Revoked',
+  const label: Record<CompPassPartnerStatus, string> = {
+    checked_in: 'Checked in',
+    claimed: 'Claimed',
+    unclaimed: 'Unclaimed',
+    cancelled: 'Cancelled',
   };
   return (
-    <span
-      className={`shrink-0 rounded-full px-2.5 py-0.5 text-xs font-medium ${
-        styles[status] ?? 'bg-gray-100 text-gray-700'
-      }`}
-    >
-      {label[status] ?? status}
+    <span className={`shrink-0 rounded-full px-2.5 py-0.5 text-xs font-medium ${styles[status]}`}>
+      {label[status]}
     </span>
   );
 }

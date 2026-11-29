@@ -18,106 +18,195 @@ export type CompTicketStatusValue =
 export type CompPassTicketInput = {
   id: string;
   status: CompTicketStatusValue | string;
-  claimedByEmail: string | null;
   claimedByRegistrationId: string | null;
   ticketTypeId: string | null;
 };
 
+/**
+ * The only attendee facts a partner may see for a pass they issued:
+ * the claimant's name and their registration state. Never email, phone,
+ * organization, QR code or registration id.
+ */
+export type CompPassRegistrationFacts = {
+  name: string;
+  status: string;
+  checkInAt: Date | null;
+};
+
+/**
+ * Partner-facing state of one non-revoked pass.
+ * - unclaimed: link generated (ALLOCATED / SENT), nobody registered yet
+ * - claimed: registered (CLAIMED), not checked in at the venue
+ * - checked_in: the linked registration is CHECKED_IN with a check-in time
+ * - cancelled: claimed, but that registration was cancelled since
+ */
+export type CompPassPartnerStatus =
+  | "unclaimed"
+  | "claimed"
+  | "checked_in"
+  | "cancelled";
+
+/**
+ * Exactly what the client receives per pass. `id` / `lifecycleStatus` are the
+ * partner's own SponsorCompTicket handle (needed for revoke), not attendee data.
+ */
 export type CompPassDisplayRow = {
   id: string;
-  status: CompTicketStatusValue | string;
-  claimedByEmail: string | null;
-  claimedByRegistrationId: string | null;
-  /** "First Last" from Registration when claimedByRegistrationId resolves. */
-  claimedAttendeeName: string | null;
-  ticketTypeId: string | null;
+  lifecycleStatus: CompTicketStatusValue | string;
   ticketTypeName: string | null;
-  /** True when the pass has been claimed by an attendee. */
-  isClaimed: boolean;
+  partnerStatus: CompPassPartnerStatus;
+  /** Claimant's name; null while unclaimed or when the registration is gone. */
+  attendeeName: string | null;
+  /** ISO check-in time; null unless partnerStatus is "checked_in". */
+  checkInAt: string | null;
+  /** Check-in time in the event's timezone, e.g. "Apr 16, 9:42 AM EDT". */
+  checkInLabel: string | null;
+  /** Open link the partner may still revoke. */
+  canRevoke: boolean;
 };
 
 export type CompPassesPanel = {
-  /** All non-revoked passes count as inventory (Y in "X of Y claimed"). */
-  total: number;
-  /** Passes with status CLAIMED. */
+  /** Issued = every non-revoked pass. */
+  issued: number;
+  /** Registered passes, including those already checked in (cancelled excluded). */
   claimed: number;
-  /** Passes still open (ALLOCATED or SENT). */
-  allocated: number;
-  /** REVOKED passes — shown separately, excluded from total. */
+  /** Passes whose attendee checked in at the venue. */
+  checkedIn: number;
+  /** Claimed, then the registration was cancelled. */
+  cancelled: number;
+  /** Open links (ALLOCATED / SENT). */
+  unclaimed: number;
+  /** REVOKED passes — not listed, excluded from every count above. */
   revoked: number;
-  /** Human summary: "X of Y passes claimed". */
+  /** Rows with an unrecognised lifecycle status — dropped (fail closed). */
+  unknown: number;
+  /** "Issued N · Claimed N · Checked in N". */
   summaryLabel: string;
   rows: CompPassDisplayRow[];
 };
 
-function isClaimedStatus(status: string): boolean {
-  return status === "CLAIMED";
-}
-
-function isRevokedStatus(status: string): boolean {
-  return status === "REVOKED";
-}
-
-function isOpenStatus(status: string): boolean {
-  return status === "ALLOCATED" || status === "SENT";
+function formatCheckInTime(date: Date, timeZone: string): string {
+  const opts: Intl.DateTimeFormatOptions = {
+    month: "short",
+    day: "numeric",
+    hour: "numeric",
+    minute: "2-digit",
+    timeZoneName: "short",
+  };
+  try {
+    return new Intl.DateTimeFormat("en-US", { ...opts, timeZone }).format(date);
+  } catch {
+    return new Intl.DateTimeFormat("en-US", { ...opts, timeZone: "UTC" }).format(date);
+  }
 }
 
 /**
- * Shape raw SponsorCompTicket rows (+ optional registration / ticket-type
- * name maps) into a panel view model for the gated sponsor dashboard.
+ * Derive the partner-facing state. Precedence: open link → unclaimed;
+ * CLAIMED + cancelled registration → cancelled; CLAIMED + CHECKED_IN with a
+ * check-in time → checked_in; any other CLAIMED (incl. an unresolved
+ * registration) → claimed.
+ */
+const KNOWN_LIVE_STATUSES: ReadonlySet<string> = new Set([
+  "ALLOCATED",
+  "SENT",
+  "CLAIMED",
+]);
+
+export function partnerStatusFor(
+  lifecycleStatus: string,
+  registration: CompPassRegistrationFacts | undefined
+): CompPassPartnerStatus {
+  if (lifecycleStatus !== "CLAIMED") return "unclaimed";
+  if (!registration) return "claimed";
+  if (registration.status === "CANCELLED") return "cancelled";
+  if (registration.status === "CHECKED_IN" && registration.checkInAt) {
+    return "checked_in";
+  }
+  return "claimed";
+}
+
+export function compPassesSummaryLabel(counts: {
+  issued: number;
+  claimed: number;
+  checkedIn: number;
+}): string {
+  if (counts.issued === 0) return "No passes issued yet";
+  return `Issued ${counts.issued} · Claimed ${counts.claimed} · Checked in ${counts.checkedIn}`;
+}
+
+/**
+ * Shape raw SponsorCompTicket rows for the gated partner dashboard.
+ *
+ * `registrations` must already be scoped to this EventSponsor's claimed
+ * registrations within its own event (the page does that). Only name,
+ * status and check-in time are read from it, and only name + derived state
+ * leave this function.
  */
 export function shapeCompPasses(
   tickets: CompPassTicketInput[],
-  registrationNames: ReadonlyMap<string, string> = new Map(),
-  ticketTypeNames: ReadonlyMap<string, string> = new Map()
+  registrations: ReadonlyMap<string, CompPassRegistrationFacts> = new Map(),
+  ticketTypeNames: ReadonlyMap<string, string> = new Map(),
+  opts: { timeZone?: string } = {}
 ): CompPassesPanel {
-  const rows: CompPassDisplayRow[] = tickets.map((t) => {
-    const attendeeName = t.claimedByRegistrationId
-      ? registrationNames.get(t.claimedByRegistrationId) ?? null
-      : null;
-    return {
+  const timeZone = opts.timeZone || "UTC";
+  const rows: CompPassDisplayRow[] = [];
+  let revoked = 0;
+  let unclaimed = 0;
+  let claimed = 0;
+  let checkedIn = 0;
+  let cancelled = 0;
+  let unknown = 0;
+
+  for (const t of tickets) {
+    if (t.status === "REVOKED") {
+      revoked += 1;
+      continue;
+    }
+    // Fail closed: a lifecycle state this code does not know is never shown
+    // to the partner (and never mistaken for an open link).
+    if (!KNOWN_LIVE_STATUSES.has(t.status)) {
+      unknown += 1;
+      continue;
+    }
+    const registration = t.claimedByRegistrationId
+      ? registrations.get(t.claimedByRegistrationId)
+      : undefined;
+    const partnerStatus = partnerStatusFor(t.status, registration);
+    const checkInDate =
+      partnerStatus === "checked_in" ? registration?.checkInAt ?? null : null;
+
+    if (partnerStatus === "unclaimed") unclaimed += 1;
+    else if (partnerStatus === "cancelled") cancelled += 1;
+    else {
+      claimed += 1;
+      if (partnerStatus === "checked_in") checkedIn += 1;
+    }
+
+    rows.push({
       id: t.id,
-      status: t.status,
-      claimedByEmail: t.claimedByEmail,
-      claimedByRegistrationId: t.claimedByRegistrationId,
-      claimedAttendeeName: attendeeName,
-      ticketTypeId: t.ticketTypeId,
+      lifecycleStatus: t.status,
       ticketTypeName: t.ticketTypeId
         ? ticketTypeNames.get(t.ticketTypeId) ?? null
         : null,
-      // Counts use status only so ALLOCATED rows with stale email fields stay open.
-      isClaimed: isClaimedStatus(t.status),
-    };
-  });
-
-  let claimed = 0;
-  let allocated = 0;
-  let revoked = 0;
-  for (const row of rows) {
-    if (isRevokedStatus(row.status)) {
-      revoked += 1;
-    } else if (row.isClaimed) {
-      claimed += 1;
-    } else if (isOpenStatus(row.status)) {
-      allocated += 1;
-    } else {
-      // Unknown status — count toward inventory, not claimed.
-      allocated += 1;
-    }
+      partnerStatus,
+      attendeeName:
+        partnerStatus === "unclaimed" ? null : registration?.name.trim() || null,
+      checkInAt: checkInDate ? checkInDate.toISOString() : null,
+      checkInLabel: checkInDate ? formatCheckInTime(checkInDate, timeZone) : null,
+      canRevoke: t.status === "ALLOCATED" || t.status === "SENT",
+    });
   }
 
-  const total = claimed + allocated;
-  const summaryLabel =
-    total === 0
-      ? "No passes allocated yet"
-      : `${claimed} of ${total} pass${total === 1 ? "" : "es"} claimed`;
-
+  const issued = rows.length;
   return {
-    total,
+    issued,
     claimed,
-    allocated,
+    checkedIn,
+    cancelled,
+    unclaimed,
     revoked,
-    summaryLabel,
+    unknown,
+    summaryLabel: compPassesSummaryLabel({ issued, claimed, checkedIn }),
     rows,
   };
 }

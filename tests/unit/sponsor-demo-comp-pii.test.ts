@@ -153,6 +153,7 @@ describe("sponsor dashboard demo comp-pass privacy (#476)", () => {
         id: "event-demo",
         name: "Demo-enabled event with real data",
         slug: "demo-event",
+        timezone: "UTC",
         startDate: new Date("2026-12-01T00:00:00Z"),
         endDate: new Date("2026-12-02T00:00:00Z"),
         demoMode: true,
@@ -244,7 +245,13 @@ describe("sponsor dashboard demo comp-pass privacy (#476)", () => {
       },
     ]);
     mocks.registrationFindMany.mockResolvedValue([
-      { id: "registration-real", firstName: "Real", lastName: "Attendee" },
+      {
+        id: "registration-real",
+        firstName: "Real",
+        lastName: "Attendee",
+        status: "CONFIRMED",
+        checkInAt: null,
+      },
     ]);
     mocks.ticketTypeFindMany.mockResolvedValue([
       { id: "ticket-real", name: "Sponsor pass", isComped: true, price: 0 },
@@ -257,13 +264,13 @@ describe("sponsor dashboard demo comp-pass privacy (#476)", () => {
     const page = (await SponsorshipDetailPage(pageProps())) as SponsorPageElement;
     const passes = passesFrom(page);
 
-    expect(passes.summaryLabel).toBe("1 of 1 pass claimed");
+    expect(passes.summaryLabel).toBe("Issued 1 · Claimed 1 · Checked in 0");
     expect(passes.rows).toEqual([
       expect.objectContaining({
         id: "comp-real",
-        status: "CLAIMED",
-        claimedByEmail: null,
-        claimedAttendeeName: null,
+        lifecycleStatus: "CLAIMED",
+        partnerStatus: "claimed",
+        attendeeName: null,
       }),
     ]);
     expect(passes.rows[0]).not.toHaveProperty("claimedByRegistrationId");
@@ -350,7 +357,7 @@ describe("sponsor dashboard demo comp-pass privacy (#476)", () => {
     ).not.toHaveProperty("purchases");
   });
 
-  it("keeps claimed-attendee identity visible to the owning sponsor", async () => {
+  it("shows only the claimed attendee name to the owning sponsor", async () => {
     mocks.access.mockResolvedValue({ mode: "user", readOnly: false, userId: "owner-user" });
 
     const page = (await SponsorshipDetailPage(pageProps())) as SponsorPageElement;
@@ -358,22 +365,28 @@ describe("sponsor dashboard demo comp-pass privacy (#476)", () => {
 
     expect(passes.rows[0]).toEqual(
       expect.objectContaining({
-        claimedByEmail: ATTENDEE_EMAIL,
-        claimedAttendeeName: ATTENDEE_NAME,
+        attendeeName: ATTENDEE_NAME,
+        partnerStatus: "claimed",
       }),
     );
     expect(passes.rows[0]).not.toHaveProperty("claimedByRegistrationId");
     expect(mocks.compTicketFindMany).toHaveBeenCalledWith(
       expect.objectContaining({
-        select: expect.objectContaining({
-          claimedByEmail: true,
-          claimedByRegistrationId: true,
-        }),
+        select: expect.objectContaining({ claimedByRegistrationId: true }),
       }),
     );
+    expect(mocks.compTicketFindMany.mock.calls[0][0].select).not.toHaveProperty(
+      "claimedByEmail",
+    );
     expect(mocks.registrationFindMany).toHaveBeenCalledWith({
-      where: { id: { in: ["registration-real"] } },
-      select: { id: true, firstName: true, lastName: true },
+      where: { id: { in: ["registration-real"] }, eventId: "event-demo" },
+      select: {
+        id: true,
+        firstName: true,
+        lastName: true,
+        status: true,
+        checkInAt: true,
+      },
     });
     const props = dashboardPropsFrom(page);
     expect(props.eventSponsor).toEqual(

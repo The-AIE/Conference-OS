@@ -34,7 +34,7 @@ The portal can include:
 - company profile and public virtual booth content;
 - offers and booth assets;
 - physical booth selection when inventory is published;
-- complimentary-pass claim links and remaining allotment;
+- complimentary-pass claim links, remaining allotment, and venue check-in status;
 - captured leads and consented attendee-list access when enabled.
 
 Availability varies by sponsorship level and event configuration.
