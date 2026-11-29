@@ -1,0 +1,565 @@
+/**
+ * Copyright (c) 2026 Mark R. Hinkle
+ * SPDX-License-Identifier: AGPL-3.0-or-later
+ */
+
+/**
+ * Community partners community partners see their own discount code in the partner
+ * portal. Covers the pure helpers, the event-scoped server loader, the
+ * organizer link mutation, and the partner-page authz boundary.
+ */
+
+import { beforeEach, describe, expect, it, vi } from "vitest";
+import { Prisma } from "@prisma/client";
+
+const mocks = vi.hoisted(() => ({
+  discountCodeFindFirst: vi.fn(),
+  discountCodeFindMany: vi.fn(),
+  eventFindUnique: vi.fn(),
+  ticketTypeFindMany: vi.fn(),
+  eventSponsorFindFirst: vi.fn(),
+  eventSponsorFindUnique: vi.fn(),
+  eventSponsorUpdate: vi.fn(),
+  sponsorCompTicketFindMany: vi.fn(),
+  registrationFindMany: vi.fn(),
+  requireAdmin: vi.fn(),
+  requireAuthOrDemoEventSponsor: vi.fn(),
+  getCurrentUser: vi.fn(),
+  sponsorForUser: vi.fn(),
+  revalidatePath: vi.fn(),
+  transaction: vi.fn(),
+  redirect: vi.fn((to: string) => {
+    throw new Error(`REDIRECT:${to}`);
+  }),
+  notFound: vi.fn(() => {
+    throw new Error("NOT_FOUND");
+  }),
+}));
+
+vi.mock("@/lib/db", () => ({
+  prisma: {
+    discountCode: {
+      findFirst: mocks.discountCodeFindFirst,
+      findMany: mocks.discountCodeFindMany,
+    },
+    event: { findUnique: mocks.eventFindUnique },
+    ticketType: { findMany: mocks.ticketTypeFindMany },
+    eventSponsor: {
+      findFirst: mocks.eventSponsorFindFirst,
+      findUnique: mocks.eventSponsorFindUnique,
+      update: mocks.eventSponsorUpdate,
+    },
+    sponsorCompTicket: { findMany: mocks.sponsorCompTicketFindMany },
+    registration: { findMany: mocks.registrationFindMany },
+    $transaction: mocks.transaction,
+  },
+}));
+
+vi.mock("@/lib/auth", () => ({
+  requireAdmin: mocks.requireAdmin,
+  requireAuthOrDemoEventSponsor: mocks.requireAuthOrDemoEventSponsor,
+  getCurrentUser: mocks.getCurrentUser,
+}));
+
+vi.mock("next/cache", () => ({ revalidatePath: mocks.revalidatePath }));
+vi.mock("next/navigation", () => ({
+  redirect: mocks.redirect,
+  notFound: mocks.notFound,
+}));
+
+vi.mock("@/lib/services/sponsorship", () => ({
+  sponsorForUser: mocks.sponsorForUser,
+  getEffectiveBenefitsForEventSponsor: vi.fn(async () => ({
+    benefits: [],
+    statuses: [],
+  })),
+  resolveCompAllotment: vi.fn(() => 0),
+}));
+vi.mock("@/lib/services/sponsorship-read", () => ({
+  activeBoothFor: vi.fn(() => null),
+  getCompTicketUsage: vi.fn(async () => ({
+    claimed: 0,
+    open: 0,
+    remaining: 0,
+    used: 0,
+    summaryLabel: "",
+    tierTicketsIncluded: 0,
+    overrideAllotment: null,
+  })),
+  listBoothsForSponsor: vi.fn(async () => []),
+}));
+vi.mock("@/lib/success-checklists", () => ({
+  buildSponsorSuccessChecklist: vi.fn(() => null),
+}));
+vi.mock("@/lib/booth-lead-capture", () => ({
+  listLeadsForEventSponsor: vi.fn(async () => ({ leads: [], total: 0 })),
+  SPONSOR_LEADS_DEFAULT_PAGE_SIZE: 50,
+}));
+vi.mock("@/lib/crm/enrichment", () => ({
+  getLeadsEnrichmentForSponsor: vi.fn(async () => []),
+}));
+// Client components are irrelevant to the server boundary under test.
+vi.mock("../../src/app/(public)/sponsor/[eventSponsorId]/sponsor-dashboard", () => ({
+  default: () => null,
+}));
+vi.mock("../../src/app/(public)/sponsor/[eventSponsorId]/sponsor-leads-panel", () => ({
+  default: () => null,
+}));
+
+import {
+  PARTNER_DISCOUNT_CODE_KEY,
+  earliestPublicSaleStart,
+  formatPartnerDiscount,
+  mergePartnerDiscountCodeId,
+  readPartnerDiscountCodeId,
+  shapePartnerDiscountCode,
+} from "@/lib/partner-discount-code";
+import {
+  loadPartnerDiscountCodeView,
+  setPartnerDiscountCode,
+} from "@/lib/partner-discount-code-server";
+import { setPartnerDiscountCodeAction } from "../../src/app/(admin)/organizer/events/[slug]/community-partners/actions";
+import SponsorshipDetailPage from "../../src/app/(public)/sponsor/[eventSponsorId]/page";
+
+const NOW = new Date("2027-01-10T15:00:00Z");
+const COMMUNITY_TIER = { name: "Community Partner", price: 0, kind: "LEVEL" };
+
+const code25 = {
+  code: "ECHO25",
+  discountPercent: 25,
+  discountAmount: null,
+  maxUses: null,
+  uses: 3,
+  expiresAt: new Date("2027-04-17T03:59:00Z"),
+};
+
+beforeEach(() => {
+  vi.clearAllMocks();
+  mocks.requireAdmin.mockResolvedValue("admin_1");
+  mocks.eventFindUnique.mockImplementation(async (args: { where: { slug?: string; id?: string } }) =>
+    args.where.slug
+      ? { id: "event_1", slug: "ata-2027" }
+      : { timezone: "America/New_York", ticketSaleOpen: false }
+  );
+  mocks.ticketTypeFindMany.mockResolvedValue([]);
+  mocks.sponsorCompTicketFindMany.mockResolvedValue([]);
+  mocks.registrationFindMany.mockResolvedValue([]);
+  mocks.eventSponsorUpdate.mockResolvedValue({});
+  // Interactive transaction: run the callback against the same mocked client.
+  mocks.transaction.mockImplementation(async (fn: (tx: unknown) => unknown) =>
+    fn({
+      eventSponsor: {
+        findFirst: mocks.eventSponsorFindFirst,
+        update: mocks.eventSponsorUpdate,
+      },
+      discountCode: { findFirst: mocks.discountCodeFindFirst },
+    })
+  );
+});
+
+describe("customBenefits link helpers", () => {
+  it("reads the linked id and ignores malformed values", () => {
+    expect(readPartnerDiscountCodeId({ partnerDiscountCodeId: "dc_1" })).toBe("dc_1");
+    expect(readPartnerDiscountCodeId({ partnerDiscountCodeId: 42 })).toBeNull();
+    expect(readPartnerDiscountCodeId(["dc_1"])).toBeNull();
+    expect(readPartnerDiscountCodeId(null)).toBeNull();
+  });
+
+  it("sets and clears the link while preserving other customBenefits keys", () => {
+    const linked = mergePartnerDiscountCodeId({ compTicketAllotment: 5 }, "dc_1");
+    expect(linked).toEqual({ compTicketAllotment: 5, partnerDiscountCodeId: "dc_1" });
+    expect(mergePartnerDiscountCodeId(linked, null)).toEqual({ compTicketAllotment: 5 });
+    expect(mergePartnerDiscountCodeId({ partnerDiscountCodeId: "dc_1" }, null)).toBeNull();
+  });
+});
+
+describe("shapePartnerDiscountCode", () => {
+  const opts = { salesOpenAt: null, ticketSalesOpen: false, now: NOW, timeZone: "America/New_York" };
+
+  it("shows code, discount, validity window and redemptions before ticket sales open", () => {
+    const view = shapePartnerDiscountCode(code25, {
+      ...opts,
+      salesOpenAt: new Date("2027-02-01T14:00:00Z"),
+    });
+    expect(view).toEqual({
+      code: "ECHO25",
+      discountLabel: "25% off",
+      validFromLabel: "Feb 1, 2027",
+      validUntilLabel: "Apr 16, 2027",
+      isActive: false,
+      isExpired: false,
+      isExhausted: false,
+      isBeforeSales: true,
+      uses: 3,
+      maxUses: null,
+      redemptionLabel: "3 redeemed",
+    });
+  });
+
+  it("falls back to 'When ticket sales open' and 'No expiry'", () => {
+    const view = shapePartnerDiscountCode({ ...code25, expiresAt: null }, opts)!;
+    expect(view.validFromLabel).toBe("When ticket sales open");
+    expect(view.validUntilLabel).toBe("No expiry");
+    expect(view.isBeforeSales).toBe(true);
+  });
+
+  it("an open sale with no dated start reads 'Now' and is active", () => {
+    const view = shapePartnerDiscountCode(code25, { ...opts, ticketSalesOpen: true })!;
+    expect(view.validFromLabel).toBe("Now");
+    expect(view.isBeforeSales).toBe(false);
+    expect(view.isActive).toBe(true);
+  });
+
+  it("is active once sales are open and the start has passed", () => {
+    const view = shapePartnerDiscountCode(code25, {
+      ...opts,
+      ticketSalesOpen: true,
+      salesOpenAt: new Date("2027-01-01T00:00:00Z"),
+    })!;
+    expect(view.isBeforeSales).toBe(false);
+    expect(view.isActive).toBe(true);
+  });
+
+  it("flags expired and fully redeemed codes but still shows them", () => {
+    const expired = shapePartnerDiscountCode(
+      { ...code25, expiresAt: new Date("2027-01-01T00:00:00Z") },
+      { ...opts, ticketSalesOpen: true }
+    )!;
+    expect(expired.isExpired).toBe(true);
+    expect(expired.isActive).toBe(false);
+
+    const exhausted = shapePartnerDiscountCode(
+      { ...code25, maxUses: 3, uses: 3 },
+      { ...opts, ticketSalesOpen: true }
+    )!;
+    expect(exhausted.isExhausted).toBe(true);
+    expect(exhausted.isActive).toBe(false);
+    expect(exhausted.redemptionLabel).toBe("3 of 3 redeemed");
+  });
+
+  it("formats amount discounts in cents, percent wins when both are set", () => {
+    expect(formatPartnerDiscount({ discountPercent: null, discountAmount: 5000 })).toBe("$50.00 off");
+    expect(formatPartnerDiscount({ discountPercent: 25, discountAmount: 5000 })).toBe("25% off");
+  });
+
+  it("returns null for a code with no discount at all", () => {
+    expect(
+      shapePartnerDiscountCode({ ...code25, discountPercent: null, discountAmount: null }, opts)
+    ).toBeNull();
+  });
+});
+
+describe("earliestPublicSaleStart", () => {
+  it("takes the earliest start among public-catalog ticket types only", () => {
+    const start = earliestPublicSaleStart([
+      { saleStartsAt: new Date("2027-01-15T00:00:00Z"), quantity: 0, isComped: false, isScholarship: false },
+      { saleStartsAt: new Date("2027-01-20T00:00:00Z"), quantity: 10, isComped: true, isScholarship: false },
+      { saleStartsAt: new Date("2027-01-21T00:00:00Z"), quantity: 10, isComped: false, isScholarship: true },
+      { saleStartsAt: new Date("2027-03-01T00:00:00Z"), quantity: 100, isComped: false, isScholarship: false },
+      { saleStartsAt: new Date("2027-02-01T00:00:00Z"), quantity: 100, isComped: false, isScholarship: false },
+    ]);
+    expect(start?.toISOString()).toBe("2027-02-01T00:00:00.000Z");
+  });
+
+  it("is null when there are no eligible types", () => {
+    expect(earliestPublicSaleStart([])).toBeNull();
+  });
+
+  it("is null when any eligible type is undated (it sells as soon as sales are on)", () => {
+    expect(
+      earliestPublicSaleStart([
+        { saleStartsAt: new Date("2027-03-01T00:00:00Z"), quantity: 100, isComped: false, isScholarship: false },
+        { saleStartsAt: null, quantity: 100, isComped: false, isScholarship: false },
+      ])
+    ).toBeNull();
+  });
+
+  it("ignores undated comp / scholarship / zero-quantity types", () => {
+    const start = earliestPublicSaleStart([
+      { saleStartsAt: null, quantity: 10, isComped: true, isScholarship: false },
+      { saleStartsAt: null, quantity: 10, isComped: false, isScholarship: true },
+      { saleStartsAt: null, quantity: 0, isComped: false, isScholarship: false },
+      { saleStartsAt: new Date("2027-03-01T00:00:00Z"), quantity: 100, isComped: false, isScholarship: false },
+    ]);
+    expect(start?.toISOString()).toBe("2027-03-01T00:00:00.000Z");
+  });
+});
+
+describe("loadPartnerDiscountCodeView (event-scoped)", () => {
+  it("returns null without querying when nothing is linked", async () => {
+    const view = await loadPartnerDiscountCodeView({ eventId: "event_1", customBenefits: null });
+    expect(view).toBeNull();
+    expect(mocks.discountCodeFindFirst).not.toHaveBeenCalled();
+  });
+
+  it("looks the code up by id AND the sponsor's own event", async () => {
+    mocks.discountCodeFindFirst.mockResolvedValue(code25);
+    const view = await loadPartnerDiscountCodeView(
+      { eventId: "event_1", customBenefits: { partnerDiscountCodeId: "dc_1" } },
+      { now: NOW }
+    );
+    expect(mocks.discountCodeFindFirst).toHaveBeenCalledWith(
+      expect.objectContaining({ where: { id: "dc_1", eventId: "event_1" } })
+    );
+    expect(view?.code).toBe("ECHO25");
+    expect(view?.isBeforeSales).toBe(true);
+  });
+
+  it("renders nothing for a stale link (code deleted or in another event)", async () => {
+    mocks.discountCodeFindFirst.mockResolvedValue(null);
+    const view = await loadPartnerDiscountCodeView({
+      eventId: "event_1",
+      customBenefits: { partnerDiscountCodeId: "dc_other_event" },
+    });
+    expect(view).toBeNull();
+  });
+});
+
+describe("setPartnerDiscountCode (organizer link)", () => {
+  it("links a code of the same event to a community partner, preserving other keys", async () => {
+    mocks.eventSponsorFindFirst
+      .mockResolvedValueOnce({ id: "es_1", customBenefits: { compTicketAllotment: 4 }, tier: COMMUNITY_TIER })
+      .mockResolvedValueOnce(null);
+    mocks.discountCodeFindFirst.mockResolvedValue({ id: "dc_1" });
+
+    await setPartnerDiscountCode("event_1", "es_1", "dc_1");
+
+    expect(mocks.eventSponsorFindFirst.mock.calls[0][0].where).toEqual({ id: "es_1", eventId: "event_1" });
+    expect(mocks.discountCodeFindFirst.mock.calls[0][0].where).toEqual({
+      id: "dc_1",
+      eventId: "event_1",
+      isScholarship: false,
+    });
+    expect(mocks.eventSponsorUpdate).toHaveBeenCalledWith({
+      where: { id: "es_1" },
+      data: { customBenefits: { compTicketAllotment: 4, [PARTNER_DISCOUNT_CODE_KEY]: "dc_1" } },
+    });
+  });
+
+  it("rejects a sponsor that is not on the Community Partner tier", async () => {
+    mocks.eventSponsorFindFirst.mockResolvedValueOnce({
+      id: "es_gold",
+      customBenefits: null,
+      tier: { name: "Gold", price: 1000000, kind: "LEVEL" },
+    });
+    await expect(setPartnerDiscountCode("event_1", "es_gold", "dc_1")).rejects.toThrow(
+      "Community partner not found for this event."
+    );
+    expect(mocks.eventSponsorUpdate).not.toHaveBeenCalled();
+  });
+
+  it("rejects a code from another event", async () => {
+    mocks.eventSponsorFindFirst.mockResolvedValueOnce({ id: "es_1", customBenefits: null, tier: COMMUNITY_TIER });
+    mocks.discountCodeFindFirst.mockResolvedValue(null);
+    await expect(setPartnerDiscountCode("event_1", "es_1", "dc_elsewhere")).rejects.toThrow(
+      "Discount code not found for this event."
+    );
+    expect(mocks.eventSponsorUpdate).not.toHaveBeenCalled();
+  });
+
+  it("rejects a code already linked to a different partner", async () => {
+    mocks.eventSponsorFindFirst
+      .mockResolvedValueOnce({ id: "es_1", customBenefits: null, tier: COMMUNITY_TIER })
+      .mockResolvedValueOnce({ id: "es_2" });
+    mocks.discountCodeFindFirst.mockResolvedValue({ id: "dc_1" });
+    await expect(setPartnerDiscountCode("event_1", "es_1", "dc_1")).rejects.toThrow(
+      "That discount code is already linked to another partner."
+    );
+    expect(mocks.eventSponsorFindFirst.mock.calls[1][0].where).toEqual({
+      eventId: "event_1",
+      id: { not: "es_1" },
+      customBenefits: { path: [PARTNER_DISCOUNT_CODE_KEY], equals: "dc_1" },
+    });
+    expect(mocks.eventSponsorUpdate).not.toHaveBeenCalled();
+  });
+
+  it("runs the check and the write in one Serializable transaction", async () => {
+    mocks.eventSponsorFindFirst
+      .mockResolvedValueOnce({ id: "es_1", customBenefits: null, tier: COMMUNITY_TIER })
+      .mockResolvedValueOnce(null);
+    mocks.discountCodeFindFirst.mockResolvedValue({ id: "dc_1" });
+    await setPartnerDiscountCode("event_1", "es_1", "dc_1");
+    expect(mocks.transaction).toHaveBeenCalledWith(expect.any(Function), {
+      isolationLevel: Prisma.TransactionIsolationLevel.Serializable,
+    });
+  });
+
+  const conflict = () =>
+    new Prisma.PrismaClientKnownRequestError("write conflict", {
+      code: "P2034",
+      clientVersion: "test",
+    });
+
+  it("retries a concurrent-link conflict and then reports the winner's link", async () => {
+    // Attempt 1 loses the race; attempt 2 re-reads and sees es_2 holds the code.
+    mocks.transaction.mockRejectedValueOnce(conflict());
+    mocks.eventSponsorFindFirst
+      .mockResolvedValueOnce({ id: "es_1", customBenefits: null, tier: COMMUNITY_TIER })
+      .mockResolvedValueOnce({ id: "es_2" });
+    mocks.discountCodeFindFirst.mockResolvedValue({ id: "dc_1" });
+
+    await expect(setPartnerDiscountCode("event_1", "es_1", "dc_1")).rejects.toThrow(
+      "That discount code is already linked to another partner."
+    );
+    expect(mocks.transaction).toHaveBeenCalledTimes(2);
+    expect(mocks.eventSponsorUpdate).not.toHaveBeenCalled();
+  });
+
+  it("reports a conflict that survives every retry as a validation error", async () => {
+    mocks.transaction.mockRejectedValue(conflict());
+    await expect(setPartnerDiscountCode("event_1", "es_1", "dc_1")).rejects.toThrow(
+      "Partner discount codes changed at the same time. Reload and try again."
+    );
+    expect(mocks.transaction).toHaveBeenCalledTimes(3);
+  });
+
+  it("clearing the only key writes DbNull", async () => {
+    mocks.eventSponsorFindFirst.mockResolvedValueOnce({
+      id: "es_1",
+      customBenefits: { partnerDiscountCodeId: "dc_1" },
+      tier: COMMUNITY_TIER,
+    });
+    await setPartnerDiscountCode("event_1", "es_1", null);
+    expect(mocks.eventSponsorUpdate).toHaveBeenCalledWith({
+      where: { id: "es_1" },
+      data: { customBenefits: Prisma.DbNull },
+    });
+  });
+});
+
+describe("setPartnerDiscountCodeAction (organizer server action)", () => {
+  it("requires admin and scopes to the slug's event", async () => {
+    mocks.eventSponsorFindFirst
+      .mockResolvedValueOnce({ id: "es_1", customBenefits: null, tier: COMMUNITY_TIER })
+      .mockResolvedValueOnce(null);
+    mocks.discountCodeFindFirst.mockResolvedValue({ id: "dc_1" });
+
+    const result = await setPartnerDiscountCodeAction("ata-2027", "es_1", "dc_1");
+
+    expect(result).toEqual({ success: true, id: "es_1" });
+    expect(mocks.requireAdmin).toHaveBeenCalledOnce();
+    expect(mocks.eventSponsorFindFirst.mock.calls[0][0].where).toEqual({ id: "es_1", eventId: "event_1" });
+    expect(mocks.revalidatePath).toHaveBeenCalledWith("/sponsor/es_1");
+  });
+
+  it("does nothing when the caller is not an admin", async () => {
+    mocks.requireAdmin.mockRejectedValue(new Error("Unauthorized"));
+    const result = await setPartnerDiscountCodeAction("ata-2027", "es_1", "dc_1");
+    expect(result.success).toBe(false);
+    expect(result.error).toBe("Failed to update the partner discount code");
+    expect(mocks.eventSponsorUpdate).not.toHaveBeenCalled();
+  });
+
+  it("surfaces validation errors without writing", async () => {
+    mocks.eventSponsorFindFirst.mockResolvedValueOnce(null);
+    const result = await setPartnerDiscountCodeAction("ata-2027", "es_x", "dc_1");
+    expect(result).toEqual({
+      success: false,
+      error: "Community partner not found for this event.",
+    });
+    expect(mocks.eventSponsorUpdate).not.toHaveBeenCalled();
+  });
+});
+
+describe("partner portal page authz boundary (requireAuthOrDemoEventSponsor)", () => {
+  function eventSponsorRow(id: string, sponsorId: string, codeId: string | null) {
+    return {
+      id,
+      eventId: "event_1",
+      sponsorId,
+      customBenefits: codeId ? { partnerDiscountCodeId: codeId } : null,
+      logoUrl: null,
+      event: {
+        id: "event_1",
+        name: "All Things AI 2027",
+        slug: "ata-2027",
+        startDate: new Date("2027-04-15T12:00:00Z"),
+        endDate: new Date("2027-04-16T22:00:00Z"),
+        timezone: "America/New_York",
+        demoMode: false,
+        sponsorAddOns: [],
+      },
+      sponsor: { companyName: "echo", logoUrl: null },
+      tier: { ...COMMUNITY_TIER, ticketsIncluded: 0, benefitItems: [] },
+      benefitStatuses: [],
+      addOns: [],
+      booths: [],
+      virtualBooth: null,
+    };
+  }
+
+  async function render(eventSponsorId: string) {
+    const element = (await SponsorshipDetailPage({
+      params: Promise.resolve({ eventSponsorId }),
+      searchParams: Promise.resolve({}),
+    })) as { props: { children: Array<{ props: Record<string, unknown> }> } };
+    return element.props.children[0].props;
+  }
+
+  it("shows the owning partner exactly their own linked code", async () => {
+    mocks.requireAuthOrDemoEventSponsor.mockResolvedValue({ mode: "user", readOnly: false, userId: "u1" });
+    mocks.getCurrentUser.mockResolvedValue({ id: "u1", email: "lead@echo.org", role: "sponsor" });
+    mocks.sponsorForUser.mockResolvedValue({ id: "sp_echo" });
+    mocks.eventSponsorFindUnique.mockResolvedValue(eventSponsorRow("es_echo", "sp_echo", "dc_echo"));
+    mocks.discountCodeFindFirst.mockResolvedValue(code25);
+
+    const props = await render("es_echo");
+
+    expect(mocks.requireAuthOrDemoEventSponsor).toHaveBeenCalledWith("es_echo", "/sponsor/es_echo");
+    expect(mocks.discountCodeFindFirst).toHaveBeenCalledTimes(1);
+    expect(mocks.discountCodeFindFirst.mock.calls[0][0].where).toEqual({ id: "dc_echo", eventId: "event_1" });
+    expect((props.partnerDiscount as { code: string }).code).toBe("ECHO25");
+  });
+
+  it("redirects a signed-in user from a different partner before any code is read", async () => {
+    mocks.requireAuthOrDemoEventSponsor.mockResolvedValue({ mode: "user", readOnly: false, userId: "u2" });
+    mocks.getCurrentUser.mockResolvedValue({ id: "u2", email: "lead@other.org", role: "sponsor" });
+    mocks.sponsorForUser.mockResolvedValue({ id: "sp_other" });
+    mocks.eventSponsorFindUnique.mockResolvedValue(eventSponsorRow("es_echo", "sp_echo", "dc_echo"));
+
+    await expect(render("es_echo")).rejects.toThrow("REDIRECT:/sponsor");
+    expect(mocks.discountCodeFindFirst).not.toHaveBeenCalled();
+  });
+
+  it("redirects an anonymous visitor to sign-in when the gate passes no user", async () => {
+    mocks.requireAuthOrDemoEventSponsor.mockResolvedValue({ mode: "user", readOnly: false, userId: null });
+    mocks.getCurrentUser.mockResolvedValue(null);
+
+    await expect(render("es_echo")).rejects.toThrow(/REDIRECT:.*sign-in/);
+    expect(mocks.discountCodeFindFirst).not.toHaveBeenCalled();
+  });
+
+  it("lets an admin view any partner's page (organizer support)", async () => {
+    mocks.requireAuthOrDemoEventSponsor.mockResolvedValue({ mode: "user", readOnly: false, userId: "admin" });
+    mocks.getCurrentUser.mockResolvedValue({ id: "admin", email: "ops@ata.org", role: "admin" });
+    mocks.eventSponsorFindUnique.mockResolvedValue(eventSponsorRow("es_echo", "sp_echo", "dc_echo"));
+    mocks.discountCodeFindFirst.mockResolvedValue(code25);
+
+    const props = await render("es_echo");
+    expect(mocks.sponsorForUser).not.toHaveBeenCalled();
+    expect((props.partnerDiscount as { code: string }).code).toBe("ECHO25");
+  });
+
+  it("shows no code panel when the partner has nothing linked", async () => {
+    mocks.requireAuthOrDemoEventSponsor.mockResolvedValue({ mode: "user", readOnly: false, userId: "u1" });
+    mocks.getCurrentUser.mockResolvedValue({ id: "u1", email: "lead@echo.org", role: "sponsor" });
+    mocks.sponsorForUser.mockResolvedValue({ id: "sp_echo" });
+    mocks.eventSponsorFindUnique.mockResolvedValue(eventSponsorRow("es_echo", "sp_echo", null));
+
+    const props = await render("es_echo");
+    expect(props.partnerDiscount).toBeNull();
+    expect(mocks.discountCodeFindFirst).not.toHaveBeenCalled();
+  });
+
+  it("demo preview of a demoMode partner shows that demo partner's code", async () => {
+    mocks.requireAuthOrDemoEventSponsor.mockResolvedValue({ mode: "demo", readOnly: true, userId: null });
+    mocks.eventSponsorFindUnique.mockResolvedValue(eventSponsorRow("es_demo", "sp_demo", "dc_demo"));
+    mocks.discountCodeFindFirst.mockResolvedValue({ ...code25, code: "DEMO25" });
+
+    const props = await render("es_demo");
+    expect(mocks.getCurrentUser).not.toHaveBeenCalled();
+    expect(mocks.discountCodeFindFirst.mock.calls[0][0].where).toEqual({ id: "dc_demo", eventId: "event_1" });
+    expect((props.partnerDiscount as { code: string }).code).toBe("DEMO25");
+  });
+});
+
