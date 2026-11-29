@@ -46,7 +46,7 @@ are outside those predicates. These decisions apply to new transfer acceptance.
 | SupportCase | Reset registration-subject attachment; keep the case, messages and related records under the original sender email. |
 | Registration identity/contact fields | Replace name/email, rotate anonymous Clerk identity and QR, and clear avatar, organization, job title, social handles, phone and SMS consent. |
 | Registration verification fields | Reset email/phone verification timestamps, hashes and expiries: previous verification does not verify the recipient. |
-| Registration Eventbrite fields | Clear attendee ID, order ID and barcode: external identity and credentials must not follow the recipient; keep registrationSource as provenance. |
+| Registration Eventbrite fields | Keep attendee ID and order ID as organizer-only purchase/import provenance, like stripePaymentId; retaining the attendee ID prevents duplicate imports after an email change. Clear the barcode; keep registrationSource. |
 | Registration attribution fields | Clear visitor ID, first/last-touch UTM and click-ID data: previous browser activity must not follow the recipient. |
 | Registration moderation/benefit flags | Reset peerMessagingDisabled, isScholarship and isMediaCredential: previous holder restrictions and personal qualifications do not transfer. |
 | Registration checkInAt and printed badge | Keep checkInAt null: acceptance rejects checked-in registrations; QR rotates, but already printed physical badges cannot be recalled by this transaction. |
@@ -66,9 +66,9 @@ Deleting TermsAcceptance and MessageReport removes legal/moderation evidence.
 The current schema cannot detach those required registration references. This is
 an explicit privacy-first tradeoff for owner Tier C review, not an archival feature.
 The recipient has no inherited acceptance rows; this change does not add a new
-terms-acceptance screen. Clearing Eventbrite identifiers also removes import
-deduplication keys, so an owner should review imports before replaying old rosters.
-The transaction does not recall external provider records, sent email, printed
+terms-acceptance screen. Eventbrite attendee and order IDs remain organizer-only
+provenance; the attendee ID preserves import deduplication after transfer. The
+transaction does not recall external provider records, sent email, printed
 badges, exports, or already queued work holding a copy of old data.
 
 ## Owner-only historical cleanup
@@ -116,5 +116,5 @@ No API key, connection URL, identity, answer, or profile is printed by the scrip
   and stops the server and removes its data directory after the suite. It ignores
   ambient database URLs; no manually prepared database is required.
 - `tests/integration/ticket-transfer.integration.ts` exercises transfer commit,
-  replay and rollback against PostgreSQL. It does not invoke the historical
+  replay, rollback and Eventbrite import deduplication against PostgreSQL. It does not invoke the historical
   cleanup script. To run only this suite, append its path to the CI command above.

@@ -280,8 +280,6 @@ async function performTransfer(input: TransferTicketInput) {
               phoneVerifiedAt: null,
               phoneVerifyCodeHash: null,
               phoneVerifyExpiresAt: null,
-              eventbriteAttendeeId: null,
-              eventbriteOrderId: null,
               eventbriteBarcode: null,
               attributionVisitorId: null,
               firstTouchUtmSource: null,
