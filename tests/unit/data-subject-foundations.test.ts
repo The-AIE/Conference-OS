@@ -689,6 +689,9 @@ it.each([
   ["5551234567", "%2B15551234567", "[redacted]"],
   ["5551234567", "%2b15551234567", "[redacted]"],
   ["5551234567", "#5551234567", "#5551234567"],
+  ["5551234567", "id_5551234567", "id_5551234567"],
+  ["5551234567", "5551234567_x", "5551234567_x"],
+  ["5551234567", "order #555-123-4567", "order #555-123-4567"],
   ["5551234567", "phone_5551234567", "phone_5551234567"],
   ["5551234567", "5551234567_cell", "5551234567_cell"],
   ["5551234567", "bob_5551234567@example.com", "bob_5551234567@example.com"],
@@ -729,6 +732,7 @@ it.each([
   expect(redactString(text, subject)).toBe(expected);
 });
 it.each(['a5551234567', '5551234567x', '5551234567ext', '5551234567x2abc',
+  '5551234567x2_', '5551234567ext.23#', 'id_5551234567x2', '#5551234567ext.23',
   '55512345678_cell', '#95551234567', '+44 5551234567x2', '555.123.4567.8901'])(
   'preserves foreign or incomplete phone tokens at label boundaries: %s', text => {
     const subject = { ...bag, phones: new Set(['5551234567']) };
@@ -747,9 +751,25 @@ it('merges overlapping accepted phone spans and reaches a fixed point', () => {
 it('scans nested parentheses once across matching zero-prefix starts', () => {
   const text = '(00 '.repeat(20000) + '5551234567' + ')'.repeat(20000);
   const subject = { ...bag, phones: new Set(['5551234567']) };
-  const start = performance.now();
-  expect(redactString(text, subject)).toBe('([redacted]' + ')'.repeat(20000));
-  expect(performance.now() - start).toBeLessThan(1000);
+  // Count indexed character reads in the real scanner. Native string methods
+  // keep their normal receivers; only direct character access is instrumented.
+  // A repeated parenthesis scan is quadratic and exceeds this linear budget,
+  // regardless of worker scheduling or GC pauses.
+  let reads = 0;
+  const counted = new Proxy(Object(text) as object, {
+    get(target, key) {
+      if (typeof key === 'string' && /^\d+$/.test(key)) {
+        reads += 1;
+        if (reads >= text.length * 6) throw new Error('phone scan exceeded linear character-read budget');
+      }
+      const value = Reflect.get(target, key);
+      return typeof value === 'function' ? value.bind(text) : value;
+    },
+  }) as unknown as string;
+  const result = redactString(counted, subject);
+  expect(reads).toBeGreaterThan(text.length);
+  expect(reads).toBeLessThan(text.length * 6);
+  expect(result).toBe('([redacted]' + ')'.repeat(20000));
 });
 it.each(['+1 (555) 123-4567', '0044 20 7946 0958', '%2B15551234567', '15551234567'])(
   'normalizes array and Set subject phones identically: %s', phone => {

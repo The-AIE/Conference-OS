@@ -49,13 +49,14 @@ function isPiiFieldName(name: string): boolean {
 function isClerkId(name: string, comment = ''): boolean {
   const tokens = piiNameTokens(name);
   // Preserve the plural acronym before camel-case splitting would turn IDs into I/Ds.
-  const commentTokens = piiNameTokens(comment.replace(/\bIDs\b/g, 'ids'));
+  const commentTokens = piiNameTokens(comment.replace(/IDs\b/g, 'Ids'));
   return tokens.includes('clerk') ||
     (tokens.includes('user') && tokens.some(token => ['id', 'identifier'].includes(token))) ||
     /(?:clerk.*ids?|userIds?)$/i.test(name) || commentTokens.some((token, index, tokens) => token === 'clerk' &&
       ['id', 'ids', 'identifier', 'identifiers', 'identity', 'identities'].includes(tokens[index + (tokens[index + 1] === 'user' ? 2 : 1)] ?? ''));
 }
 
+const PERSON_ANCHORS = new Set<string>([...ERASE_MODELS, 'CrmContact', 'SpeakerApplicant']);
 const PERSON_REFERENCE_NAME = /(?:clerk.*ids?|userIds?|registrationIds?|By(?:Id)?)$/i;
 export type SchemaField = { name: string; type: string; optional: boolean; pii: boolean; personReference: boolean; clerkId: boolean };
 
@@ -118,7 +119,7 @@ export function readSchemaModels(schemaText: string): Map<string, SchemaField[]>
       const comment = [...docs, unquoted.match(/\/\/.*$/)?.[0] ?? ''].join(' ');
       const clerkId = /^String(?:\?|\[\])?$/.test(type) && isClerkId(field[1], comment);
       const personReference = clerkId || (/^String(?:\?|\[\])?$/.test(type) && PERSON_REFERENCE_NAME.test(field[1]));
-      if (/^(?:Registration|CrmContact|VolunteerProfile|CfpSubmission|TicketOrder|SpeakerApplicant)\??$/.test(type)) {
+      if (PERSON_ANCHORS.has(type.replace(/\?$/, ''))) {
         const scalars = /fields:\s*\[([^\]]+)\]/.exec(structural)?.[1];
         if (scalars) {
           const names = personScalars.get(current) ?? new Set<string>();
@@ -616,10 +617,10 @@ it('keeps primary field lists aligned with existing layer-1 payload helpers', as
 // Replace this backstop with runtime payload-key checks when those builders land.
 function assertPrimaryWritePayloads(text: string, overrides: Readonly<Record<string, string>> = {}) {
   // Resolve symbols against the actual modules without loading the application's
-  // entire type graph for each mutation. These three files contain all approved
+  // entire type graph for each mutation. These files contain all approved
   // callees; imports outside this closed set cannot acquire trusted identity.
   const directory = path.resolve('src/lib/data-subject-rights');
-  const sources = new Map(['erase', 'subject', 'volunteers'].map(name => {
+  const sources = new Map(['erase', 'subject', 'volunteers', 'email-identity'].map(name => {
     const filename = path.join(directory, `${name}.ts`);
     return [filename, ts.createSourceFile(filename,
       name === 'erase' ? text : overrides[name] ?? readFileSync(filename, 'utf8'), ts.ScriptTarget.Latest, true)];
@@ -630,6 +631,7 @@ function assertPrimaryWritePayloads(text: string, overrides: Readonly<Record<str
     erase: ['@prisma/client', './subject', './volunteers'],
     subject: ['node:crypto', '@prisma/client', './email-identity'],
     volunteers: ['./subject'],
+    'email-identity': [],
   };
   const forbidden = new Set(['arguments', 'eval', 'Function', 'constructor', 'globalThis', 'global', 'process', 'module', 'self', 'window', 'require']);
   for (const [filename, module] of sources) {
@@ -645,7 +647,10 @@ function assertPrimaryWritePayloads(text: string, overrides: Readonly<Record<str
       }
       if (ts.isCallExpression(node) && node.expression.kind === ts.SyntaxKind.ImportKeyword) throw new Error('dynamic import cannot prove the write contract');
       if (ts.isImportEqualsDeclaration(node) || (ts.isExportDeclaration(node) && node.moduleSpecifier && !node.isTypeOnly &&
-          !(path.basename(filename) === 'subject.ts' && ts.isStringLiteral(node.moduleSpecifier) && node.moduleSpecifier.text === './email-identity'))) {
+          !(path.basename(filename) === 'subject.ts' && ts.isStringLiteral(node.moduleSpecifier) && node.moduleSpecifier.text === './email-identity' &&
+            node.exportClause && ts.isNamedExports(node.exportClause) && node.exportClause.elements.length > 0 &&
+            node.exportClause.elements.every(item => !item.propertyName &&
+              ['normalizeSubjectEmail', 'isValidSubjectEmail'].includes(item.name.text))))) {
         throw new Error('unapproved value import cannot prove the write contract');
       }
       if (ts.isImportDeclaration(node)) {
@@ -853,12 +858,17 @@ function assertPrimaryWritePayloads(text: string, overrides: Readonly<Record<str
       // Exact keys alone cannot prove a write: Prisma omits skip/undefined.
       // Inspect nested expressions too (conditionals and object spreads).
       const visited = new Set<ts.Node>();
-      const isPrismaImport = (node: ts.Node): boolean => {
+      const isPrismaImport = (input: ts.Node, seen = new Set<ts.Node>()): boolean => {
+        const node = unwrap(input);
+        if (seen.has(node)) return false;
+        seen.add(node);
         if (!ts.isIdentifier(node)) return false;
         const symbol = checker.getSymbolAtLocation(node);
         const resolved = symbol && symbol.flags & ts.SymbolFlags.Alias ? checker.getAliasedSymbol(symbol) : symbol;
         if (resolved?.declarations?.some(declaration => declaration.getSourceFile().fileName === prismaFile &&
             ts.isModuleDeclaration(declaration) && declaration.name.text === 'Prisma')) return true;
+        if (resolved?.declarations?.some(declaration => ts.isVariableDeclaration(declaration) &&
+            declaration.initializer && isPrismaImport(declaration.initializer, seen))) return true;
         return symbol?.declarations?.some(declaration =>
           ts.isImportSpecifier(declaration) && (declaration.propertyName ?? declaration.name).text === 'Prisma' &&
           ts.isStringLiteral(declaration.parent.parent.parent.moduleSpecifier) &&
@@ -877,6 +887,15 @@ function assertPrimaryWritePayloads(text: string, overrides: Readonly<Record<str
         if (ts.isIdentifier(expression)) {
           for (const declaration of symbolOf(expression)?.declarations ?? []) {
             if (ts.isVariableDeclaration(declaration) && declaration.initializer) rejectOmissions(declaration.initializer);
+            if (ts.isBindingElement(declaration) && ts.isObjectBindingPattern(declaration.parent)) {
+              const binding = declaration.parent.parent;
+              const key = declaration.propertyName ?? declaration.name;
+              const name = ts.isComputedPropertyName(key) ? unwrap(key.expression) : key;
+              if ((ts.isIdentifier(name) || ts.isStringLiteralLike(name)) && name.text === 'skip' &&
+                  ts.isVariableDeclaration(binding) && binding.initializer && isPrismaImport(binding.initializer)) {
+                throw new Error(`${model} has an explicit omission payload value`);
+              }
+            }
           }
         }
         ts.forEachChild(expression, rejectOmissions);
@@ -1460,7 +1479,7 @@ ${anchor}`);
       .toThrow(new Error(message));
   },
 );
-it.each(['erase', 'subject', 'volunteers'].flatMap(module =>
+it.each(['erase', 'subject', 'volunteers', 'email-identity'].flatMap(module =>
   ["import { prisma } from '@/lib/db';", "import { prisma as client } from '../db';",
     "import * as database from '@/lib/db';", "import { client } from './client-exporter';",
     "import { PrismaClient } from '@prisma/client';"].map(statement => [module, statement])))(
@@ -1565,7 +1584,7 @@ it('accepts an explicit inline redaction value', () => {
 });
 
 
-it.each(['CrmContact', 'VolunteerProfile', 'CfpSubmission', 'TicketOrder', 'SpeakerApplicant'])(
+it.each([...ERASE_MODELS, 'CrmContact', 'SpeakerApplicant'])(
   'classifies foreign keys to a person anchor: %s', model => {
     expect(() => classify(`model VolunteerShiftNote {\n profileId String\n note String\n person ${model} @relation(fields: [profileId], references: [id])\n}`))
       .toThrow(/VolunteerShiftNote stores personal data/);
@@ -1591,7 +1610,7 @@ it.each(['Clerk userId', 'clerk_user_id'])(
   },
 );
 it.each(['Clerk id', 'Clerk IDs', 'Clerk identifier', 'Clerk identifiers', 'Clerk identity', 'Clerk identities',
-  'Clerk user id', 'Clerk user IDs', 'clerk user ids of reviewers', 'Clerk user identifier', 'Clerk user identifiers'])(
+  'Clerk user id', 'Clerk user IDs', 'Clerk userIDs', 'ClerkUserIDs', 'clerk user ids of reviewers', 'Clerk user identifier', 'Clerk user identifiers'])(
   'detects singular and plural Clerk comment identifiers: %s', comment => {
     for (const type of ['String', 'String[]']) {
       for (const marker of ['//', '///']) {
@@ -1657,3 +1676,38 @@ it.each([
   expect(() => assertPrimaryWritePayloads(`${declaration}\n` + text.replace("data: { value: '[redacted]' }", `data: { value: ${value} }`)))
     .toThrow(new Error('RegistrationAnswer has an explicit omission payload value'));
 });
+
+it.each([
+  ['const P = Prisma;', 'P.skip'],
+  ['const P = Prisma; const Q = P;', 'Q[`skip`]'],
+  ['const P = Prisma; { const Prisma = P; OMIT; }', 'Prisma.skip'],
+  ['const { skip } = Prisma;', 'skip'],
+  ['const { skip: omitted } = Prisma;', 'omitted'],
+  ['const P = Prisma; const { skip: omitted } = P;', 'omitted'],
+  ['const { ["skip"]: omitted } = Prisma;', 'omitted'],
+  ['const { [`skip`]: omitted } = Prisma;', 'omitted'],
+  ['const { skip: omitted } = Prisma; const forwarded = omitted;', 'forwarded'],
+])('rejects local namespace and binding omissions: %s %s', (declaration, value) => {
+  const text = readFileSync(path.resolve('src/lib/data-subject-rights/erase.ts'), 'utf8');
+  const call = /await tx\.registrationAnswer\.updateMany\(\{[\s\S]*?\n\s+\}\);/.exec(text)?.[0];
+  expect(call).toBeTruthy();
+  const write = call!.replace("value: '[redacted]'", `value: ${value}`);
+  const code = declaration.includes('OMIT') ? declaration.replace('OMIT', write) : `${declaration}\n${write}`;
+  const changed = text.replace(call!, code);
+  expect(() => assertPrimaryWritePayloads(changed))
+    .toThrow(new Error('RegistrationAnswer has an explicit omission payload value'));
+});
+it('inspects forbidden capabilities in the email identity helper', () => {
+  const text = readFileSync(path.resolve('src/lib/data-subject-rights/erase.ts'), 'utf8');
+  const helper = readFileSync(path.resolve('src/lib/data-subject-rights/email-identity.ts'), 'utf8');
+  expect(() => assertPrimaryWritePayloads(text, { 'email-identity': `${helper}\nglobalThis.prisma;` }))
+    .toThrow(new Error('forbidden primary write capability: globalThis'));
+});
+it.each(['export *', 'export { other }', 'export { normalizeSubjectEmail as other }'])(
+  'rejects unapproved email identity re-exports: %s', statement => {
+    const text = readFileSync(path.resolve('src/lib/data-subject-rights/erase.ts'), 'utf8');
+    const subject = readFileSync(path.resolve('src/lib/data-subject-rights/subject.ts'), 'utf8');
+    expect(() => assertPrimaryWritePayloads(text, { subject: `${subject}\n${statement} from './email-identity';` }))
+      .toThrow(new Error('unapproved value import cannot prove the write contract'));
+  },
+);

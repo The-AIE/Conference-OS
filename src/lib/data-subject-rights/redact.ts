@@ -276,22 +276,13 @@ function replaceSubjectTokens(
     }
   }
   let runs: PhoneGroup[][] | undefined;
-  const phoneSpans: PhoneSpan[] = [];
   for (const phone of phones) {
     const digits = phoneDigits(phone);
     if (digits.length === 0) continue;
     for (const span of matchingPhoneSpans(value, phone, runs ??= phoneRuns(value))) {
-      phoneSpans.push(span);
+      ranges.push({ ...span, text: REDACTED_TEXT });
     }
   }
-  // Merge the union before replacement so a later overlap cannot expose its tail.
-  const merged: PhoneSpan[] = [];
-  for (const span of phoneSpans.sort((a, b) => a.start - b.start || b.end - a.end)) {
-    const previous = merged.at(-1);
-    if (previous && span.start < previous.end) previous.end = Math.max(previous.end, span.end);
-    else merged.push({ ...span });
-  }
-  for (const span of merged) ranges.push({ ...span, text: REDACTED_TEXT });
   for (const id of ids) {
     for (const [start, end] of tokenRanges(value, id, ID_ATOM)) {
       ranges.push({ start, end, text: REDACTED_TEXT });
