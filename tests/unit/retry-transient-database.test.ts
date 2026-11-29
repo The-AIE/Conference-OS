@@ -29,6 +29,11 @@ describe("transient database retry", () => {
         commandError("Error: P3005\nThe database schema is not empty")
       )
     ).toBe(false);
+    expect(
+      isTransientDatabaseConnectionFailure(
+        Object.assign(new Error("Can't reach database server"), { code: "P1001" })
+      )
+    ).toBe(true);
   });
 
   it("recognizes Prisma P1002 migrate advisory lock timeouts", () => {

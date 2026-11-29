@@ -41,7 +41,7 @@ import { isMainModule } from "./lib/is-main.mjs";
 // Same ERE shape the workflow used to grep -qE. Anchored at start of path;
 // `$` inside an alternative is an exact-file match, otherwise a prefix.
 export const E2E_PATH_PATTERN =
-  /^(src\/|prisma\/|tests\/e2e\/|public\/|scripts\/build\.mjs$|scripts\/schema-diff-guard\.mjs$|scripts\/database-env-guard\.mjs$|scripts\/detect-e2e-paths\.mjs$|scripts\/playwright-ci-install\.sh$|vercel\.json$|playwright\.config\.|lighthouserc\.json$|next\.config\.|package\.json$|package-lock\.json$|tsconfig[^/]*\.json$|postcss\.config\.|tailwind\.config\.|components\.json$|\.github\/workflows\/ci\.yml$)/;
+  /^(src\/|prisma\/|tests\/e2e\/|public\/|scripts\/build\.mjs$|scripts\/build-disposable-stamp\.mjs$|scripts\/lib\/prisma-client\.mjs$|scripts\/schema-diff-guard\.mjs$|scripts\/database-env-guard\.mjs$|scripts\/detect-e2e-paths\.mjs$|scripts\/playwright-ci-install\.sh$|vercel\.json$|playwright\.config\.|lighthouserc\.json$|next\.config\.|package\.json$|package-lock\.json$|tsconfig[^/]*\.json$|postcss\.config\.|tailwind\.config\.|components\.json$|\.github\/workflows\/ci\.yml$)/;
 
 export const LIGHTHOUSE_PATH_PATTERN =
   /^(src\/|prisma\/|next\.config\.|package\.json$|package-lock\.json$|tsconfig[^/]*\.json$|postcss\.config\.|tailwind\.config\.|lighthouserc\.json$|public\/hero-)/;

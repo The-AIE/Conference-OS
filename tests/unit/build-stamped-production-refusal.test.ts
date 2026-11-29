@@ -4,6 +4,7 @@
  */
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 import { runVercelBuild } from "../../scripts/build.mjs";
+import { createDefaultStampClient } from "../../scripts/build-disposable-stamp.mjs";
 import { connectAndApplyLedgerRenames } from "../../scripts/migration-ledger-renames.mjs";
 import type * as LedgerRenames from "../../scripts/migration-ledger-renames.mjs";
 
@@ -88,7 +89,7 @@ describe("production disposable-stamp build refusal", () => {
     expect(console.log).toHaveBeenCalledWith("[disposable-stamp] Production database has no disposable stamp.");
   });
 
-  it("uses the Prisma model when a raw query would resolve an unstamped search_path", async () => {
+  it("uses the Prisma model instead of the available raw-query client method", async () => {
     const f = fixture([{ id: "stamp" }]);
     await runVercelBuild(f);
     expect(process.exitCode).toBe(1);
@@ -102,6 +103,8 @@ describe("production disposable-stamp build refusal", () => {
     { code: "42P01" },
     { code: "P2010", meta: { code: "42P01" } },
     { code: "P2021", meta: { driverAdapterError: { cause: { originalCode: "42P01" } } } },
+    { code: "P2021" },
+    { code: "P2010", meta: { driverAdapterError: { cause: { kind: "TableDoesNotExist" } } } },
   ])("silently continues when PostgreSQL reports a missing table: %j", async (error) => {
     const f = fixture();
     f.query.mockRejectedValue(Object.assign(new Error("relation does not exist"), error));
@@ -129,6 +132,48 @@ describe("production disposable-stamp build refusal", () => {
       "[disposable-stamp] Warning: database-read failure; disposable stamp could not be read. Continuing with the schema-diff check.",
     );
     expect(JSON.stringify(vi.mocked(console.warn).mock.calls)).not.toContain("stamp_password");
+  });
+
+  it("retries a transient stamp read and refuses when the retry finds a stamp", async () => {
+    vi.useFakeTimers();
+    const f = fixture();
+    f.query
+      .mockRejectedValueOnce(Object.assign(new Error("cold database"), { code: "P1001" }))
+      .mockResolvedValueOnce({ id: "stamp" });
+
+    const build = runVercelBuild(f);
+    await vi.runAllTimersAsync();
+    await build;
+
+    expect(f.query).toHaveBeenCalledTimes(2);
+    expect(process.exitCode).toBe(1);
+    expect(f.runCommand).not.toHaveBeenCalled();
+    expect(console.warn).toHaveBeenCalledWith(expect.stringContaining(
+      "retrying disposable-stamp check",
+    ));
+  });
+
+  it("warns and continues only after persistent transient read failures exhaust retries", async () => {
+    vi.useFakeTimers();
+    const f = fixture();
+    f.query.mockRejectedValue(
+      Object.assign(new Error("cold database"), { code: "P1001" }),
+    );
+
+    const build = runVercelBuild(f);
+    await vi.runAllTimersAsync();
+    await build;
+
+    expect(f.query).toHaveBeenCalledTimes(4);
+    expect(process.exitCode).toBe(0);
+    expect(f.runCommand).toHaveBeenCalledWith(
+      expect.any(String),
+      ["run", "build"],
+      databaseUrl,
+    );
+    expect(console.warn).toHaveBeenCalledWith(
+      "[disposable-stamp] Warning: database-read failure; disposable stamp could not be read. Continuing with the schema-diff check.",
+    );
   });
 
   it.each(["connect", "query"] as const)("bounds a never-resolving %s and continues after cleanup", async (operation) => {
@@ -210,6 +255,23 @@ describe("production disposable-stamp build refusal", () => {
     expect(process.exitCode).toBe(0);
     expect(console.warn).toHaveBeenCalledWith(expect.stringContaining("database-read failure"));
     expect(f.runCommand).toHaveBeenCalledWith(expect.any(String), ["run", "build"], databaseUrl);
+  });
+
+  it("fails closed with a clear message when the default Prisma client cannot load", async () => {
+    const f = fixture();
+    f.createStampClient.mockImplementation((url) => createDefaultStampClient(url, {
+      loadPrismaClient: vi.fn().mockRejectedValue(new Error("tsx missing")),
+    }));
+
+    await runVercelBuild(f);
+
+    expect(process.exitCode).toBe(1);
+    expect(f.runCommand).not.toHaveBeenCalled();
+    expect(console.warn).not.toHaveBeenCalledWith(expect.stringContaining("database-read failure"));
+    expect(console.error).toHaveBeenCalledWith(expect.stringContaining(
+      "disposable-stamp client could not be loaded",
+    ));
+    expect(JSON.stringify(vi.mocked(console.error).mock.calls)).not.toContain("tsx missing");
   });
 
   it.each([false, true])("cleanup failure cannot suppress a stamp refusal (stamped=%s)", async (stamped) => {

@@ -152,8 +152,9 @@ from the current URL. There is no exemption variable. Preview and Development
 skip the stamp check; local `npm run build` does not run it. No row or a missing
 stamp table permits the build to continue. Other stamp-read failures produce a
 warning and leave the existing schema-diff check to decide whether to proceed.
-This includes a stamp-read timeout: the read has a 15-second overall deadline,
-followed by up to one second for client cleanup.
+This includes a stamp-read timeout: each read attempt has a 15-second deadline,
+followed by up to one second for client cleanup. Transient Prisma `P1001`
+connection failures use the same bounded retry policy as schema-diff reads.
 
 For a disposable target, repoint Production to an unstamped database and update
 `EXPECTED_DATABASE_HOST`. If the owner has confirmed that the stamped database

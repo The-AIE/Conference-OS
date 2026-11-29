@@ -28,7 +28,11 @@ import {
 import { assertBuildHardeningPass } from "./hardening-pass.mjs";
 import { assignNextPublicAppUrl } from "./build-app-url.mjs";
 import { connectAndApplyLedgerRenames } from "./migration-ledger-renames.mjs";
-import { assertProductionDatabaseNotStamped } from "./build-disposable-stamp.mjs";
+import {
+  assertProductionDatabaseNotStamped,
+  isStampClientLoadFailure,
+  isStampedDatabaseRefusal,
+} from "./build-disposable-stamp.mjs";
 
 /**
  * A fail-closed gate has to be diagnosable, or it stops being a gate and
@@ -196,7 +200,26 @@ async function main({
   }
 
   if (vercelEnvironment === "production") {
-    await assertProductionDatabaseNotStamped(databaseUrl, createStampClient);
+    try {
+      await retryTransientDatabaseOperation(
+        () => assertProductionDatabaseNotStamped(databaseUrl, createStampClient),
+        {
+          onRetry: ({ nextAttempt, maxAttempts, delayMs, error }) => {
+            console.warn(
+              `[disposable-stamp] ${describeTransientRetry(error)}; retrying disposable-stamp check in ${delayMs / 1_000}s (attempt ${nextAttempt}/${maxAttempts}).`
+            );
+          },
+        },
+      );
+    } catch (error) {
+      if (isStampClientLoadFailure(error) || isStampedDatabaseRefusal(error)) {
+        throw error;
+      }
+      // Never log the raw client error: it can contain connection credentials.
+      console.warn(
+        "[disposable-stamp] Warning: database-read failure; disposable stamp could not be read. Continuing with the schema-diff check.",
+      );
+    }
   }
 
   console.log(

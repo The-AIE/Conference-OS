@@ -3,13 +3,30 @@
  * SPDX-License-Identifier: AGPL-3.0-or-later
  */
 
-async function createStampClient(databaseUrl) {
-  const { createPrismaClient } = await import("./lib/prisma-client.mjs");
-  return createPrismaClient(databaseUrl, {
-    connectionTimeoutMillis: 10_000,
-    statement_timeout: 10_000,
-    query_timeout: 10_000,
-  });
+import { sslForDatabaseUrl } from "./migration-ledger-renames.mjs";
+
+const stampClientLoadFailureCode = "STAMP_CLIENT_LOAD_FAILED";
+const stampedDatabaseRefusalCode = "STAMPED_DATABASE_REFUSAL";
+
+export async function createDefaultStampClient(databaseUrl, options = {}) {
+  try {
+    const loadPrismaClient = options.loadPrismaClient
+      ?? (() => import("./lib/prisma-client.mjs"));
+    const { createPrismaClient } = await loadPrismaClient();
+    return createPrismaClient(databaseUrl, {
+      connectionTimeoutMillis: 10_000,
+      statement_timeout: 10_000,
+      query_timeout: 10_000,
+      ssl: sslForDatabaseUrl(databaseUrl),
+    });
+  } catch {
+    const error = new Error(
+      "[disposable-stamp] Refusing build because the disposable-stamp client could not be loaded. " +
+      "Verify Vercel installed project dependencies and npm postinstall generated the Prisma client before the build command.",
+    );
+    error.code = stampClientLoadFailureCode;
+    throw error;
+  }
 }
 
 // The driver limits cover sockets and SQL; this deadline also covers client
@@ -54,7 +71,7 @@ async function disposeClient(client) {
  */
 export async function assertProductionDatabaseNotStamped(
   databaseUrl,
-  createClient = createStampClient,
+  createClient = createDefaultStampClient,
 ) {
   let client;
   let stamp;
@@ -75,27 +92,39 @@ export async function assertProductionDatabaseNotStamped(
     })(), 15_000);
   } catch (error) {
     // Prisma errors wrap the PostgreSQL SQLSTATE in metadata.
-    const code = error?.meta?.driverAdapterError?.cause?.originalCode
+    const adapterCause = error?.meta?.driverAdapterError?.cause;
+    const code = adapterCause?.originalCode
       ?? error?.meta?.code ?? error?.code;
-    if (code !== "42P01") {
-      // Never log the raw client error: it can contain connection credentials.
-      console.warn(
-        "[disposable-stamp] Warning: database-read failure; disposable stamp could not be read. Continuing with the schema-diff check.",
-      );
+    if (
+      code === "42P01"
+      || code === "P2021"
+      || adapterCause?.kind === "TableDoesNotExist"
+    ) {
+      return;
     }
-    return;
+    throw error;
   } finally {
     readFinished = true;
     if (client) await disposeClient(client);
   }
 
   if (stamp !== null) {
-    throw new Error(
+    const error = new Error(
       "[disposable-stamp] Refusing build: the production database is stamped disposable. " +
       "After owner approval that this is the intended production database, remove its stamp with " +
       "DATABASE_URL=<target-database-url> npm run db:stamp-disposable -- --remove, then redeploy. " +
       "If the target is still disposable, repoint Production to an unstamped database instead.",
     );
+    error.code = stampedDatabaseRefusalCode;
+    throw error;
   }
   console.log("[disposable-stamp] Production database has no disposable stamp.");
+}
+
+export function isStampClientLoadFailure(error) {
+  return error?.code === stampClientLoadFailureCode;
+}
+
+export function isStampedDatabaseRefusal(error) {
+  return error?.code === stampedDatabaseRefusalCode;
 }
