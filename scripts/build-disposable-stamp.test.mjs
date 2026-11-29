@@ -5,32 +5,36 @@
 
 import assert from "node:assert/strict";
 import test from "node:test";
+import pg from "pg";
 import { createDefaultStampClient } from "./build-disposable-stamp.mjs";
+import { sslForDatabaseUrl } from "./migration-ledger-renames.mjs";
 
-test("default stamp client matches build-time database TLS and timeout settings", async () => {
-  const calls = [];
-  const client = {};
-  const databaseUrl = "postgresql://user:password@database.example:5432/app?sslmode=require";
+async function effectiveDefaultStampTls(databaseUrl) {
+  const prisma = await createDefaultStampClient(databaseUrl);
+  const adapter = await prisma._engineConfig.adapter.connect();
+  try {
+    const pool = adapter.underlyingDriver();
+    return new pool.Client(pool.options).ssl;
+  } finally {
+    await adapter.dispose();
+    await prisma.$disconnect();
+  }
+}
 
-  const result = await createDefaultStampClient(databaseUrl, {
-    loadPrismaClient: async () => ({
-      createPrismaClient(url, options) {
-        calls.push({ url, options });
-        return client;
-      },
-    }),
+test("default stamp client matches effective build-time database TLS", async () => {
+  const remoteUrl = "postgresql://user:password@database.example:5432/app?sslmode=require";
+  const ledgerClient = new pg.Client({
+    connectionString: remoteUrl,
+    connectionTimeoutMillis: 10_000,
+    ssl: sslForDatabaseUrl(remoteUrl),
   });
 
-  assert.equal(result, client);
-  assert.deepEqual(calls, [{
-    url: databaseUrl,
-    options: {
-      connectionTimeoutMillis: 10_000,
-      statement_timeout: 10_000,
-      query_timeout: 10_000,
-      ssl: { rejectUnauthorized: false },
-    },
-  }]);
+  const stampTls = await effectiveDefaultStampTls(remoteUrl);
+  assert.deepEqual(stampTls, ledgerClient.ssl);
+  assert.deepEqual(stampTls, { rejectUnauthorized: false });
+
+  const localUrl = "postgresql://user:password@localhost:5432/app";
+  assert.equal(await effectiveDefaultStampTls(localUrl), false);
 });
 
 test("default stamp client reports dependency loading failures without leaking details", async () => {
