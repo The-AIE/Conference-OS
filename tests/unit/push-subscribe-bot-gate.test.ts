@@ -152,6 +152,23 @@ describe('POST /api/push/subscribe (#963 item 4 / #965 finding 3 bot gate)', () 
     expect(json).toEqual({ ok: true });
   });
 
+  it.each([
+    ['email', { ...VALID_BODY, email: null }],
+    ['token', { ...VALID_BODY, token: null }],
+  ])('treats a null %s as absent', async (field, body) => {
+    if (field === 'token') {
+      mocks.getCurrentUser.mockResolvedValue({
+        id: 'user_owner',
+        email: 'owner@example.com',
+      });
+    }
+
+    const response = await POST(makeRequest(body));
+
+    expect(response.status).toBe(200);
+    expect(mocks.upsertPushSubscription).toHaveBeenCalledTimes(1);
+  });
+
   it('lets a signed-in caller claim an unlinked row for their own email', async () => {
     mocks.getCurrentUser.mockResolvedValue({
       id: 'user_owner',
@@ -299,6 +316,11 @@ describe('DELETE /api/push/subscribe ownership (#472)', () => {
       email: 'owner@example.com',
       clerkUserId: 'user_owner',
     });
+    deleteRows.set('https://push.example/owner-secondary', {
+      endpoint: 'https://push.example/owner-secondary',
+      email: 'owner@example.com',
+      clerkUserId: 'user_owner',
+    });
     deleteRows.set('https://push.example/unowned', {
       endpoint: 'https://push.example/unowned',
       email: '',
@@ -317,6 +339,9 @@ describe('DELETE /api/push/subscribe ownership (#472)', () => {
     mocks.executeRawPushSubscriptions.mockImplementation(async (query) => {
       const values = query.values as unknown[];
       const text = (query.strings as string[]).join(' ');
+      if (!/WHERE\s+"endpoint"\s*=\s+AND\s*\(/.test(text)) {
+        throw new Error('DELETE must conjoin endpoint and ownership predicates');
+      }
       const endpoint = String(values[0]);
       const row = deleteRows.get(endpoint);
       const clerkCompared = text.includes('"clerkUserId" =');
@@ -401,6 +426,34 @@ describe('DELETE /api/push/subscribe ownership (#472)', () => {
     expect(await response.json()).toEqual({ ok: true, removed: 1 });
     expect(deleteRows.has('https://push.example/owner')).toBe(false);
     expect(mocks.executeRawPushSubscriptions).toHaveBeenCalledTimes(1);
+  });
+
+  it('deletes only the requested endpoint when one owner has two endpoints', async () => {
+    const response = await DELETE(
+      makeDeleteRequest({ endpoint: 'https://push.example/owner', token: 'owner-token' })
+    );
+
+    expect(response.status).toBe(200);
+    expect(await response.json()).toEqual({ ok: true, removed: 1 });
+    expect(deleteRows.has('https://push.example/owner')).toBe(false);
+    expect(deleteRows.has('https://push.example/owner-secondary')).toBe(true);
+  });
+
+  it.each([
+    ['email', { endpoint: 'https://push.example/owner', token: 'owner-token', email: null }],
+    ['token', { endpoint: 'https://push.example/owner', token: null }],
+  ])('treats a null %s as absent', async (field, body) => {
+    if (field === 'token') {
+      mocks.getCurrentUser.mockResolvedValue({
+        id: 'user_owner',
+        email: 'owner@example.com',
+      });
+    }
+
+    const response = await DELETE(makeDeleteRequest(body));
+
+    expect(response.status).toBe(200);
+    expect(await response.json()).toEqual({ ok: true, removed: 1 });
   });
 
   it('keeps Clerk delete ownership when a Clerk-only caller uses a token for another email', async () => {
