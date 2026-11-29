@@ -518,8 +518,13 @@ it('reports the same CRM observation used to seed dependent rows', async () => {
   expect(result.idsByDelegate.crmContactEnrichment).toEqual(['enrichment']);
   expect(result.idsByDelegate.crmContact).toEqual(['contact']);
 });
-it('requires seven digits, independent of punctuation', () => {
-  expect(() => subjectCoverageContext({ subjectEmail: ADA, phones: ['(1) 2', '+12-3456', '+1 (234) 567'] })).toThrow(/phone.*seven digits/i);
+it.each(['', '+1', '(1) 2', '1-23', '12 34', '+12-345', '+12-3456'])(
+  'rejects each phone below seven digits independently: %s', phone => {
+    expect(() => subjectCoverageContext({ subjectEmail: ADA, phones: [phone] })).toThrow(/phone.*seven digits/i);
+  },
+);
+it('accepts the seven-digit phone boundary', () => {
+  expect(subjectCoverageContext({ subjectEmail: ADA, phones: ['+1 (234) 567'] }).phones).toEqual(['1234567']);
 });
 it('models Prisma cursor inclusion and skip separately', () => {
   const rows = [{ id: 'a' }, { id: 'b' }];

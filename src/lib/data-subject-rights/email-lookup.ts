@@ -4,6 +4,7 @@
  */
 
 import { Prisma } from '@prisma/client';
+import { normalizeSubjectEmail } from './email-identity';
 
 /**
  * Index-served email discovery. `lower(column) = ANY($1)` matches
@@ -46,7 +47,7 @@ function tableSql(table: EmailLookupTable): Prisma.Sql {
 }
 
 function normalizedValues(emails: readonly string[]): string[] {
-  return [...new Set(emails.map((email) => email.trim().toLowerCase()).filter((email) => email.length > 0))];
+  return [...new Set(emails.map(normalizeSubjectEmail).filter((email) => email.length > 0))];
 }
 
 /** `lower("column") = ANY($1::text[])` for an allowlisted table and column. */
