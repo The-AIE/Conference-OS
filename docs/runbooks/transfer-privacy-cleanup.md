@@ -79,26 +79,34 @@ not repair other historical holder-linked records in the inventory above. Those
 require separate review because the latest transfer timestamp alone cannot safely
 identify ownership of every current field or external record.
 
-An answer/profile created before transfer is removed even if it was edited after
-transfer. Rows created exactly at or after the cutoff are retained. This preserves
-newly created recipient data, but can remove recipient edits to an inherited row;
-review a backup before applying. Registrations without `transferredAt` are ignored.
+Answers created before transfer are removed. Inherited directory profiles are
+removed only if both `createdAt` and `updatedAt` are strictly before the transfer.
+Profiles updated exactly at or after transfer are skipped by default because the
+current holder may have edited them. `--include-edited-profiles` explicitly allows
+deleting these inherited profiles too. Rows created at or after transfer always
+remain, even with this flag. Registrations without `transferredAt` are ignored.
 
-The agent must not run this cleanup against a database. The owner workflow is:
+The agent must not run cleanup against a database. The owner workflow is:
 
 1. Deploy the transfer fix and take a restorable backup of the target database.
 2. Rehearse on a disposable copy. Supply `DATABASE_URL` through the environment;
    the script does not load an env file. Run the default dry-run:
    `npx tsx scripts/cleanup-transferred-registration-data.mjs`.
-3. Review the counts, then apply with
+3. Review all four counts: `registrations`, `answers` and `profiles` count planned
+   deletions; `profilesUpdatedSinceTransfer` counts profiles with
+   `updatedAt >= transferredAt`, including newly created profiles. Apply with
    `npx tsx scripts/cleanup-transferred-registration-data.mjs --apply`.
-4. Rerun the dry-run; absent new qualifying writes, all three counts are zero.
+   Only after reviewing potentially edited inherited profiles, opt in with
+   `--include-edited-profiles` on both the dry-run and apply commands.
+4. Rerun dry-run with the same flags. Absent new qualifying writes, the first
+   three counts are zero. The fourth can remain nonzero because protected profiles
+   remain. On apply, it reports the count observed before deletion.
 
 Both modes refuse protected or unproven database hosts using the repository's
 `isProductionDatabaseHost` guard. A production runtime is also refused. The owner
 can override with the existing `BACKFILL_FORCE=1` convention, after backup and
 rehearsal; the script still requires `--apply` to mutate. Output contains only mode
-and affected registration/answer/profile counts. Each registration is processed in
+and the four counts described above. Each registration is processed in
 a separate serializable transaction, with up to three attempts for serialization
 conflicts. A failed run can leave earlier registrations committed; rerun to finish.
 No API key, connection URL, identity, answer, or profile is printed by the script.

@@ -6,16 +6,16 @@ import { isProductionDatabaseHost } from './database-env-guard.mjs';
 import { isMainModule } from './lib/is-main.mjs';
 
 export function cleanupOptions(argv, env) {
-  if (argv.some((arg) => !['--apply', '--dry-run'].includes(arg)) ||
+  if (argv.some((arg) => !['--apply', '--dry-run', '--include-edited-profiles'].includes(arg)) ||
       (argv.includes('--apply') && argv.includes('--dry-run'))) {
-    throw new Error('Use either --dry-run (default) or --apply.');
+    throw new Error('Use either --dry-run (default) or --apply, optionally with --include-edited-profiles.');
   }
   if (!env.DATABASE_URL?.trim()) throw new Error('DATABASE_URL is required.');
   if ((env.NODE_ENV === 'production' || env.VERCEL_ENV === 'production' ||
        isProductionDatabaseHost(env.DATABASE_URL)) && env.BACKFILL_FORCE !== '1') {
     throw new Error('Refusing protected or unproven database target; owner override requires BACKFILL_FORCE=1.');
   }
-  return { apply: argv.includes('--apply') };
+  return { apply: argv.includes('--apply'), includeEditedProfiles: argv.includes('--include-edited-profiles') };
 }
 
 /**
@@ -23,8 +23,8 @@ export function cleanupOptions(argv, env) {
  * Per-registration serializable transactions re-read the cutoff, so a failed
  * delete rolls both tables back. Reruns recover after a partially completed run.
  */
-export async function cleanupTransferredRegistrationData(db, { apply = false } = {}) {
-  const totals = { registrations: 0, answers: 0, profiles: 0 };
+export async function cleanupTransferredRegistrationData(db, { apply = false, includeEditedProfiles = false } = {}) {
+  const totals = { registrations: 0, answers: 0, profiles: 0, profilesUpdatedSinceTransfer: 0 };
   let cursor;
   for (;;) {
     const page = await db.registration.findMany({
@@ -41,17 +41,25 @@ export async function cleanupTransferredRegistrationData(db, { apply = false } =
             const registration = await tx.registration.findUnique({
               where: { id }, select: { transferredAt: true },
             });
-            if (!registration?.transferredAt) return { answers: 0, profiles: 0 };
+            if (!registration?.transferredAt) return { answers: 0, profiles: 0, profilesUpdatedSinceTransfer: 0 };
             const where = { registrationId: id, createdAt: { lt: registration.transferredAt } };
+            const profileWhere = {
+              ...where,
+              ...(!includeEditedProfiles ? { updatedAt: { lt: registration.transferredAt } } : {}),
+            };
+            const profilesUpdatedSinceTransfer = await tx.directoryProfile.count({
+              where: { registrationId: id, updatedAt: { gte: registration.transferredAt } },
+            });
             if (!apply) {
               return {
                 answers: await tx.registrationAnswer.count({ where }),
-                profiles: await tx.directoryProfile.count({ where }),
+                profiles: await tx.directoryProfile.count({ where: profileWhere }),
+                profilesUpdatedSinceTransfer,
               };
             }
             const answers = await tx.registrationAnswer.deleteMany({ where });
-            const profiles = await tx.directoryProfile.deleteMany({ where });
-            return { answers: answers.count, profiles: profiles.count };
+            const profiles = await tx.directoryProfile.deleteMany({ where: profileWhere });
+            return { answers: answers.count, profiles: profiles.count, profilesUpdatedSinceTransfer };
           }, { isolationLevel: 'Serializable' });
           break;
         } catch (error) {
@@ -62,6 +70,7 @@ export async function cleanupTransferredRegistrationData(db, { apply = false } =
       if (counts.answers || counts.profiles) totals.registrations++;
       totals.answers += counts.answers;
       totals.profiles += counts.profiles;
+      totals.profilesUpdatedSinceTransfer += counts.profilesUpdatedSinceTransfer;
     }
     cursor = page.at(-1).id;
   }
