@@ -73,22 +73,23 @@ export async function setCompTicketAllotmentOverride(
   if (allotment != null && (!Number.isFinite(allotment) || allotment < 0)) {
     throw new Error("Allotment must be a non-negative integer.");
   }
-  if (allotment != null) {
-    const usage = await getCompTicketUsage(eventSponsorId);
-    if (Math.floor(allotment) < usage.used) {
-      throw new Error(
-        `Cannot set allotment to ${Math.floor(allotment)}: ${usage.used} pass(es) already allocated.`,
-      );
-    }
-  }
-
   await updateEventSponsorCustomBenefits(
     eventId,
     eventSponsorId,
-    async ({ current }) => ({
-      customBenefits: mergeCompAllotmentOverride(current, allotment),
-      result: undefined,
-    }),
+    async ({ current }) => {
+      if (allotment != null) {
+        const usage = await getCompTicketUsage(eventSponsorId);
+        if (Math.floor(allotment) < usage.used) {
+          throw new Error(
+            `Cannot set allotment to ${Math.floor(allotment)}: ${usage.used} pass(es) already allocated.`,
+          );
+        }
+      }
+      return {
+        customBenefits: mergeCompAllotmentOverride(current, allotment),
+        result: undefined,
+      };
+    },
   );
   return prisma.eventSponsor.findFirstOrThrow({
     where: { id: eventSponsorId, eventId },
