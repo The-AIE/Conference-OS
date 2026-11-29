@@ -4,7 +4,6 @@
  */
 
 import { existsSync, readFileSync } from 'node:fs';
-import { execFileSync } from 'node:child_process';
 import path from 'node:path';
 import { describe, expect, it } from 'vitest';
 import ts from 'typescript';
@@ -622,10 +621,11 @@ it('keeps primary field lists aligned with existing layer-1 payload helpers', as
 // Admission moved from erase.ts into this exact helper in P3b. Compare its
 // live AST as well as counting the call: trusting only its name would hide a
 // deleted/duplicated claim write or a new client escape inside the helper.
-const claimBaselineRevision = 'b1dadd5a7ed42bc0d4403492046c281bdbd23216';
-const claimBaseline = ts.createSourceFile('requests.ts', execFileSync('git', [
-  'show', `${claimBaselineRevision}:src/lib/data-subject-rights/requests.ts`,
-], { encoding: 'utf8' }), ts.ScriptTarget.Latest, true);
+// Checked-in declaration preserves the reviewed contract without requiring
+// pre-squash branch objects in fresh or shallow main checkouts.
+const claimBaseline = ts.createSourceFile('requests.ts', readFileSync(
+  path.resolve('tests/fixtures/data-subject-account-admission.txt'), 'utf8',
+), ts.ScriptTarget.Latest, true);
 
 function assertPrimaryWritePayloads(text: string, overrides: Readonly<Record<string, string>> = {}) {
   // Resolve symbols against the actual modules without loading the application's

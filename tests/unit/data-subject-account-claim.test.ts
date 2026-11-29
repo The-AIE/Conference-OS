@@ -94,6 +94,9 @@ it('retires a stale account claim under another address and preserves its ledger
   expect(state.rows[0]).toMatchObject({ status: 'FAILED', activeErasureKey: null, subjectEmail: oldKey });
   expect(state.rows[1].activeErasureKey).not.toBeNull();
   expect(state.receipts).toHaveLength(1);
+  for (const identifier of [email, 'other@example.com', 'Ada Lovelace', '+15551234567']) {
+    expect(JSON.stringify([...state.rows, ...state.receipts])).not.toContain(identifier);
+  }
 });
 it('refuses takeover when progress advances after stale discovery', async () => {
   const state = ledger();

@@ -201,8 +201,8 @@ Export content itself remains subject data and needs the handling described abov
 
 Erasure admission checks verified email ownership through the identity provider.
 An unavailable provider or ambiguous ownership refuses before creating a request.
-Two verified addresses of one account share an active claim. After 15 minutes
-without progress, admission or the watchdog can retire that claim with failure
+Two verified addresses of one account share an active claim. A claim with no
+progress for more than 15 minutes is eligible for admission or watchdog retirement with failure
 evidence; retirement never verifies completion. Drain older erasure and export
 workers before rollout because their address-only claims cannot provide this
 account-wide exclusion. Historical ledger housekeeping preserves the progress
