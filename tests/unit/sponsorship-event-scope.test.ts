@@ -520,6 +520,11 @@ describe("sponsorship export census (#411)", () => {
     expect(exported).toHaveLength(40);
     expect(source).toContain("eventId: z.string().min(1)");
     expect(source).toContain("where: { claimTokenHash: tokenHash, eventId: event.id }");
-    expect(source).toContain("Not event-scoped (#411)");
+    expect(source).toContain(
+      "Not event-scoped: Sponsor is a company record shared across events, and linking a Clerk account\n" +
+        " * must work before the caller has chosen an event. Grant portal access through a linked account, a\n" +
+        " * matching contact email that can establish the link, or organizer authorization checked by the\n" +
+        " * caller."
+    );
   });
 });

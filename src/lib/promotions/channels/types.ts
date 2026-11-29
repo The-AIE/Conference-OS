@@ -4,11 +4,8 @@
  */
 
 /**
- * Shared ad-channel adapter interface for paid promotion channels
- * (Meta #438, LinkedIn #440, Google #439).
- *
- * Channel implementations consume the versioned AdAssetPackage from the
- * promotions foundation (#436) and must preserve UTM-tagged landing URLs.
+ * Define the shared paid-channel adapter contract. Implementations consume versioned asset packages
+ * and must preserve UTM-tagged landing URLs.
  */
 
 import type { AdAssetPackage } from '../types';
@@ -31,15 +28,14 @@ export interface AdChannelConnectionState {
   /** Human-readable credential / connection detail for organizers. */
   statusDetail: string;
   /**
-   * Non-secret account label for UI. Prefer a masked identifier — never ship
-   * full ad-account ids or tokens to the client (#1219).
+   * Return only a non-secret, preferably masked account label to client code. Never expose full
+   * ad-account identifiers or tokens.
    */
   accountLabel?: string | null;
   missingEnv?: string[];
   /**
-   * Organizer deployment-wide toggle (#1219). When false the channel must not
-   * be offered or used for campaign create/manage even if credentials exist.
-   * Defaults to true when omitted (pre-toggle clients / tests).
+   * Require channel offering, creation, and management to honor the deployment toggle even when credentials
+   * exist. Omitted values default to enabled for compatibility with earlier callers.
    */
   enabled?: boolean;
 }

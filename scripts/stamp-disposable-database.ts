@@ -10,6 +10,7 @@
  *   npm run db:stamp-disposable              # stamp (refuses if unsafe)
  *   npm run db:stamp-disposable -- --status  # report, change nothing
  *   npm run db:stamp-disposable -- --remove  # delete the stamp
+ *   npm run db:stamp-disposable -- --existing-data --confirm-target <host>
  *
  * Stamping refuses when:
  * - VERCEL_ENV is "production";
@@ -17,10 +18,10 @@
  *   PROTECTED_DATABASE_HOSTS) or is ambiguous (authority/driver
  *   disagreement, parse error, hostaddr override);
  * - the database already holds events, registrations, ticket orders,
- *   virtual registrations, or CRM contacts. A freshly migrated database
- *   has none.
+ *   virtual registrations, or CRM contacts, unless --existing-data and
+ *   --confirm-target <host> explicitly authorize stamping fixture data.
  *
- * Stamp a database while it is new and empty. Never stamp a database you
+ * Prefer stamping a database while it is new and empty. Never stamp a database you
  * will run production on: a stamp lets the seed delete everything in it.
  */
 
@@ -59,8 +60,8 @@ export type StampCommandIo = {
 };
 
 /**
- * Tables whose rows mean "someone's real data lives here". Seeded rows
- * count too: stamp before seeding, not after.
+ * Tables whose rows block the default stamp path. Seeded rows count too;
+ * stamping them requires the explicit existing-data override.
  */
 export const DATA_TABLES = [
   ["events", "event"],
@@ -97,9 +98,38 @@ export async function runStampCommand(
   }
 
   const target = disposableStampTarget(databaseUrl, env);
-  const stamp = await readDisposableStamp(client);
+  const existingData = argv.includes("--existing-data");
+  let confirmTarget: string | undefined;
+  const seen = new Set<string>();
+  let invalidArguments = false;
+  for (let index = 0; index < argv.length; index += 1) {
+    const arg = argv[index];
+    if (arg === "--existing-data" || arg === "--confirm-target") {
+      if (seen.has(arg)) invalidArguments = true;
+      seen.add(arg);
+      if (arg === "--confirm-target") {
+        const value = argv[index + 1];
+        if (value === undefined || value.startsWith("-")) invalidArguments = true;
+        else confirmTarget = argv[++index];
+      }
+    } else if (arg !== "--status" && arg !== "--remove") {
+      invalidArguments = true;
+    }
+  }
+  if (
+    invalidArguments ||
+    ((existingData || seen.has("--confirm-target")) && (status || remove)) ||
+    (seen.has("--confirm-target") && !existingData)
+  ) {
+    io.error(
+      "Invalid arguments. Use no flags, --status, --remove, or --existing-data --confirm-target <host>." +
+        (existingData && target !== null ? ` Expected --confirm-target ${JSON.parse(target)[0]}.` : ""),
+    );
+    return 1;
+  }
 
   if (status) {
+    const stamp = await readDisposableStamp(client);
     if (!stamp) {
       io.log("Not stamped. Seed and purge scripts treat this database as protected unless it is localhost.");
     } else if (target !== null && stamp.target === target) {
@@ -142,28 +172,47 @@ export async function runStampCommand(
     return 1;
   }
 
-  const existing = await countExistingData(client);
-  if (existing.length > 0) {
-    const summary = existing.map((row) => `${row.count} ${row.label}`).join(", ");
-    io.error(
-      `Refusing to stamp: this database already holds ${summary}. ` +
-        "Stamp a new, empty database before seeding it. If you are certain this one is disposable, " +
-        "run the script once with SEED_FORCE=1 instead.",
-    );
+  if (existingData && confirmTarget !== JSON.parse(target)[0]) {
+    io.error(`Refusing to stamp: --existing-data requires --confirm-target ${JSON.parse(target)[0]} (exact host).`);
     return 1;
   }
 
-  const stampedBy = String(env.USER ?? env.USERNAME ?? "").trim() || null;
-  await client.disposableDatabaseStamp.upsert({
-    where: { id: DISPOSABLE_STAMP_ID },
-    create: { id: DISPOSABLE_STAMP_ID, target, stampedBy },
-    update: { target, stampedBy, createdAt: new Date() },
-  });
-  io.log(
-    "Stamped disposable. Seed and purge scripts may now wipe this database when they connect " +
-      "through this same DATABASE_URL host. Remove it with `npm run db:stamp-disposable -- --remove`.",
-  );
-  return 0;
+  try {
+    const existing = await countExistingData(client);
+    if (existing.length > 0 && !existingData) {
+      const summary = existing.map((row) => `${row.count} ${row.label}`).join(", ");
+      io.error(
+        `Refusing to stamp: this database already holds ${summary}. ` +
+          "Stamp a new, empty database before seeding it. If you are certain this one is disposable, " +
+          "run the script once with SEED_FORCE=1 instead.",
+      );
+      return 1;
+    }
+
+    const operator = String(env.USER ?? env.USERNAME ?? "").trim();
+    const stampedBy = existingData
+      ? `${operator ? `${operator} ` : ""}(existing-data)`
+      : operator || null;
+    await client.disposableDatabaseStamp.upsert({
+      where: { id: DISPOSABLE_STAMP_ID },
+      create: { id: DISPOSABLE_STAMP_ID, target, stampedBy },
+      update: { target, stampedBy, createdAt: new Date() },
+    });
+    if (existingData) {
+      io.log(existing.length > 0
+        ? `Existing data: ${existing.map((row) => `${row.count} ${row.label}`).join(", ")}.`
+        : "No rows found in the counted tables.");
+    }
+    io.log(
+      "Stamped disposable. Seed and purge scripts may now wipe this database when they connect " +
+        "through this same DATABASE_URL host. Remove it with `npm run db:stamp-disposable -- --remove`.",
+    );
+    return 0;
+  } catch {
+    // A failed count or atomic upsert must never be reported as a successful stamp.
+    io.error("Failed to stamp disposable database: a row count or stamp write failed.");
+    return 1;
+  }
 }
 
 if (isMainModule(import.meta.url)) {
