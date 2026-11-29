@@ -6,12 +6,14 @@ import { randomBytes } from "node:crypto";
 import { sealJsonField, FIELD_AAD } from "@/lib/field-encryption";
 import { afterEach, beforeEach, expect, it, vi } from "vitest";
 import { collectSubjectExport } from "@/lib/data-subject-rights/export-read";
+import * as projection from "@/lib/data-subject-rights/export-projection";
+import { subjectEmailLookupValues, volunteerErasedAlias } from "@/lib/data-subject-rights/alias";
 import { EXPORT_POLICIES } from "@/lib/data-subject-rights/export-fields";
 import { exportDatabase, exportRow, specs, email, foreign, date } from "../helpers/data-subject-export-db";
 const provider = vi.hoisted(() => ({ find: vi.fn() }));
 vi.mock("@/lib/identity/provider", () => ({ findUserIdsWithVerifiedEmail: provider.find }));
 beforeEach(() => { vi.stubEnv("DATA_SUBJECT_ERASURE_KEY", "71".repeat(32)); provider.find.mockReset().mockResolvedValue(["user_Ada"]); });
-afterEach(() => vi.unstubAllEnvs());
+afterEach(() => { vi.unstubAllEnvs(); vi.restoreAllMocks(); });
 function setup(model?: string) {
   const selected = new Set([model]);
   const parents: Record<string, string> = { registration: "Registration", cfp: "CfpSubmission", volunteer: "VolunteerProfile", contact: "CrmContact" };
@@ -227,4 +229,26 @@ it("rejects ids repeated across nonadjacent full pages", async () => {
   };
   await expect(collectSubjectExport(state.db, { subjectEmail: email })).rejects.toThrow(/^EXPORT_COLLECTION_FAILED$/);
   expect(pages).toBe(3);
+});
+it.each(["actor", "receipt", "unverified-parent"])("derives explicit %s provenance instead of claiming a phone match", async by => {
+  const spy = vi.spyOn(projection, "projectExportRow");
+  const model = by === "unverified-parent" ? "SessionReview" : "AuditLog";
+  const row = exportRow(model);
+  if (by === "receipt") Object.assign(row, { actorId: "operator", action: "data_subject.export", diff: { subjectEmail: email } });
+  const delegate = specs.find(spec => spec.model === model)!.delegate;
+  const state = exportDatabase({ [delegate]: [row] });
+  const result = await collectSubjectExport(state.db, { subjectEmail: email });
+  expect(result.models[model]).toHaveLength(1);
+  expect(spy.mock.calls.find(args => args[0] === model)?.[4].by).toBe(by);
+  if (by === "unverified-parent") expect(result.models[model][0].comment).toBe("[redacted]");
+});
+it("keeps legacy/keyed aliases and per-row volunteer aliases within the fixed lookup set", async () => {
+  provider.find.mockResolvedValue([]);
+  for (const alias of subjectEmailLookupValues(email)) {
+    const state = exportDatabase({ registration: [{ ...exportRow("Registration"), email: alias, clerkUserId: null }] });
+    expect((await collectSubjectExport(state.db, { subjectEmail: email })).models.Registration).toHaveLength(1);
+  }
+  const alias = volunteerErasedAlias(email, "subject");
+  const state = exportDatabase({ volunteerProfile: [{ ...exportRow("VolunteerProfile"), email: alias, emailNormalized: alias }] });
+  expect((await collectSubjectExport(state.db, { subjectEmail: email })).models.VolunteerProfile).toHaveLength(1);
 });

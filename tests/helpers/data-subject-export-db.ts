@@ -12,13 +12,14 @@ export const specs = [...PRIMARY_MODELS, ...COVERAGE_MODELS];
 export type Row = Record<string, unknown> & { id: string };
 export function exportRow(model: string, neighbour = false): Row {
   const spec = specs.find(s => s.model === model)!;
+  const text = neighbour ? "Bob Brown" : "Ada's text";
   const row: Row = { id: neighbour ? "neighbor" : "subject", transferredAt: null, waiverAcceptances: [], forbidden: "never-export", relation: { claimToken: "never-export" } };
   for (const [field, treatment] of Object.entries(EXPORT_POLICIES.find(p => p.model === model)?.fields ?? {})) {
     const kind = (typeof treatment === "string" ? treatment : "kind" in treatment ? treatment.kind : "enum").replace(/\?$/, "");
     row[field] = typeof treatment === "object" && "values" in treatment ? treatment.values[0]
       : kind === "date" ? date : kind === "boolean" ? true : ["integer", "number"].includes(kind) ? 12
-      : kind === "json" || kind === "answer" ? (typeof treatment === "object" && "authored" in treatment && treatment.authored !== "other" ? { choice: "Ada's text" } : { [foreign]: "Bob Brown" })
-      : kind === "strings" ? ["Ada's text"] : kind === "handle" ? row.id : "Ada's text";
+      : kind === "json" || kind === "answer" ? (typeof treatment === "object" && "authored" in treatment && treatment.authored !== "other" ? { choice: text } : { [foreign]: "Bob Brown" })
+      : kind === "strings" ? [text] : kind === "handle" ? row.id : text;
   }
   for (const field of spec.email ?? []) row[field] = neighbour ? foreign : email;
   for (const field of spec.phone ?? []) row[field] = neighbour ? "2025550198" : "4156283471";

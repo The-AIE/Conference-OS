@@ -11,6 +11,7 @@ const imports: Record<string, readonly string[]> = {
   "./alias": ["erasureKeyBytes", "isAnonymizedEmail", "isValidSubjectEmail", "normalizeSubjectEmail", "subjectEmailLookupValues"],
   "./coverage": ["coverageRowMatches", "subjectCoverageContext"],
   "./erasure-discovery": ["discoverSubjectRows", "readSubjectRows", "ERASURE_POLICIES"],
+  "./email-lookup": ["DATA_SUBJECT_PROCESS_ACTIONS"],
   "./export-fields": ["EXPORT_POLICIES", "validateExportPolicy"],
   "./export-projection": ["projectExportRow"],
   "./subject": ["ERASE_DATA_SUBJECT_TX_MAX_WAIT_MS", "ERASE_DATA_SUBJECT_TX_TIMEOUT_MS"],

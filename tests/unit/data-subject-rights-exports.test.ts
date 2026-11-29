@@ -240,7 +240,7 @@ const ALLOWED_SIBLINGS: Record<(typeof SPLIT_MODULES)[number], ReadonlySet<strin
   'export.ts': new Set(['subject.ts', 'volunteers.ts', 'alias.ts', 'receipts.ts']),
   'erase.ts': new Set(['subject.ts', 'volunteers.ts', 'alias.ts', 'receipts.ts', 'requests.ts']),
   'export-fields.ts': new Set(['coverage-models.ts']),
-  'export-read.ts': new Set(['alias.ts', 'coverage.ts', 'erasure-discovery.ts', 'export-fields.ts', 'export-projection.ts', 'subject.ts', 'primary-models.ts', 'erasure-adapters.ts']),
+  'export-read.ts': new Set(['alias.ts', 'coverage.ts', 'erasure-discovery.ts', 'email-lookup.ts', 'export-fields.ts', 'export-projection.ts', 'subject.ts', 'primary-models.ts', 'erasure-adapters.ts']),
   'export-projection.ts': new Set(['alias.ts', 'redact.ts', 'phone-lookup.ts', 'export-fields.ts']),
   'index.ts': new Set(['subject.ts', 'volunteers.ts', 'export.ts', 'erase.ts']),
 };

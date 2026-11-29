@@ -6,6 +6,7 @@ import { findUserIdsWithVerifiedEmail } from "@/lib/identity/provider";
 import { erasureKeyBytes, isAnonymizedEmail, isValidSubjectEmail, normalizeSubjectEmail, subjectEmailLookupValues } from "./alias";
 import { coverageRowMatches, subjectCoverageContext } from "./coverage";
 import { discoverSubjectRows, readSubjectRows, ERASURE_POLICIES } from "./erasure-discovery";
+import { DATA_SUBJECT_PROCESS_ACTIONS } from "./email-lookup";
 import { EXPORT_POLICIES, validateExportPolicy } from "./export-fields";
 import { projectExportRow, type ExportProvenance } from "./export-projection";
 import { ERASE_DATA_SUBJECT_TX_MAX_WAIT_MS, ERASE_DATA_SUBJECT_TX_TIMEOUT_MS, type DataSubjectTransactionalDb } from "./subject";
@@ -44,18 +45,24 @@ function provenance(spec: PrimaryModel, row: ErasureRow, read: Read): ExportProv
   // Equality is restricted; an explicit post-transfer marker is deferred to #498.
   const parentTransferredAt = registration?.parent.transferredAt as Date | null | undefined;
   const timing = { rowCreatedAt, ...(registration ? { parentTransferredAt } : {}) };
-  const matches = (email: PrimaryModel["email"], id: PrimaryModel["id"]) => coverageRowMatches(
-    { ...spec, email, emailList: [], phone: [], id, actor: false }, row, read.context, read.contacts);
+  const matches = (email: PrimaryModel["email"], id: PrimaryModel["id"], phone: PrimaryModel["phone"] = []) => coverageRowMatches(
+    { ...spec, email, emailList: [], phone, id, actor: false }, row, read.context, read.contacts);
   // Log/receipt fields already use strict projection; receipt postfilters cannot prove authorship.
-  if (!spec.actor && !unknownParent) {
-    if (spec.email?.length && matches(spec.email, [])) return { by: "email", ...timing };
-    const clerk = spec.id?.filter(([, anchor]) => anchor === "clerk");
-    if (clerk?.length && matches([], clerk)) return { by: "clerk", ...timing };
-    if (parentEvidence.some(item => item && item.proof.by !== "phone-only")) {
-      return { by: "parent", rowCreatedAt, parentTransferredAt: parentTransferredAt ?? null };
-    }
+  if (spec.actor) {
+    const action = spec.model === "AuditLog" ? row.action : row.name;
+    return { by: DATA_SUBJECT_PROCESS_ACTIONS.some(value => value === action) ? "receipt" : "actor", ...timing };
   }
-  return { by: "phone-only", ...timing };
+  if (unknownParent) return { by: "unverified-parent", ...timing };
+  if (spec.email?.length && matches(spec.email, [])) return { by: "email", ...timing };
+  const clerk = spec.id?.filter(([, anchor]) => anchor === "clerk");
+  if (clerk?.length && matches([], clerk)) return { by: "clerk", ...timing };
+  if (parentEvidence.some(item => item && ["email", "clerk"].includes(item.proof.by))) {
+    return { by: "parent", rowCreatedAt, parentTransferredAt: parentTransferredAt ?? null };
+  }
+  if ((spec.phone?.length && matches([], [], spec.phone)) || parentEvidence.some(item => item?.proof.by === "phone-only")) {
+    return { by: "phone-only", ...timing };
+  }
+  return invalid();
 }
 
 /** Internal read-only collector. verifiedPhones must come from a trusted verification boundary.

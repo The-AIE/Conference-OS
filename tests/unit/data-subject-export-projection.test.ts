@@ -577,3 +577,6 @@ it("rejects creation timestamps forged independently of the source row", () => {
   expect(() => project("RegistrationAnswer", { value: "old owner" }, 1,
     { by: "parent", parentTransferredAt: date, rowCreatedAt: new Date(date.getTime() + 1) })).toThrow("EXPORT_PROJECTION_INVALID");
 });
+it.each(["actor", "receipt", "unverified-parent"])("never grants authored prose to %s provenance", by => {
+  expect(project("Registration", { firstName: "foreign name" }, 1, { by } as ExportProvenance).firstName).toBe("[redacted]");
+});
