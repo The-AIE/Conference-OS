@@ -12,11 +12,15 @@ const env = { DATABASE_URL: 'postgresql://user:password@localhost/disposable' };
 function fixture() {
   const registrations = [{ id: 'transferred', transferredAt: cutoff }, { id: 'untouched', transferredAt: null }];
   let stored = Object.fromEntries(['registrationAnswer', 'directoryProfile'].map((table) => [table, [
-    { id: 'old', registrationId: 'transferred', createdAt: new Date('2026-01-01'), updatedAt: new Date('2026-01-03') },
-    { id: 'at-cutoff', registrationId: 'transferred', createdAt: cutoff },
-    { id: 'new', registrationId: 'transferred', createdAt: new Date('2026-01-03') },
+    { id: 'old', registrationId: 'transferred', createdAt: new Date('2026-01-01'), updatedAt: new Date('2026-01-01') },
+    { id: 'at-cutoff', registrationId: 'transferred', createdAt: cutoff, updatedAt: cutoff },
+    { id: 'new', registrationId: 'transferred', createdAt: new Date('2026-01-03'), updatedAt: new Date('2026-01-03') },
     { id: 'other', registrationId: 'untouched', createdAt: new Date('2026-01-01') },
   ] ]));
+  stored.directoryProfile.push(
+    { id: 'edited-at', registrationId: 'transferred', createdAt: new Date('2026-01-01'), updatedAt: cutoff },
+    { id: 'edited-after', registrationId: 'transferred', createdAt: new Date('2026-01-01'), updatedAt: new Date('2026-01-03') },
+  );
   let fail = false;
   let conflicts = 0;
   const db = {
@@ -26,7 +30,9 @@ function fixture() {
       const pending = structuredClone(stored);
       const tx = { registration: { findUnique: async ({ where }) => registrations.find((r) => r.id === where.id) } };
       for (const table of Object.keys(pending)) {
-        const eligible = (row, where) => row.registrationId === where.registrationId && row.createdAt < where.createdAt.lt;
+        const eligible = (row, where) => row.registrationId === where.registrationId &&
+          (!where.createdAt || row.createdAt < where.createdAt.lt) &&
+          (!where.updatedAt || (where.updatedAt.lt ? row.updatedAt < where.updatedAt.lt : row.updatedAt >= where.updatedAt.gte));
         tx[table] = {
           count: async ({ where }) => pending[table].filter((row) => eligible(row, where)).length,
           deleteMany: async ({ where }) => {
@@ -50,11 +56,12 @@ test('dry-run is default and preserves stored data; apply is idempotent and resp
   const f = fixture();
   const before = f.snapshot();
   assert.equal(cleanupOptions([], env).apply, false);
-  assert.deepEqual(await cleanupTransferredRegistrationData(f.db), { registrations: 1, answers: 1, profiles: 1 });
+  assert.deepEqual(await cleanupTransferredRegistrationData(f.db), { registrations: 1, answers: 1, profiles: 1, profilesUpdatedSinceTransfer: 4 });
   assert.deepEqual(f.snapshot(), before);
-  assert.deepEqual(await cleanupTransferredRegistrationData(f.db, { apply: true }), { registrations: 1, answers: 1, profiles: 1 });
-  for (const rows of Object.values(f.snapshot())) assert.deepEqual(rows.map((r) => r.id), ['at-cutoff', 'new', 'other']);
-  assert.deepEqual(await cleanupTransferredRegistrationData(f.db, { apply: true }), { registrations: 0, answers: 0, profiles: 0 });
+  assert.deepEqual(await cleanupTransferredRegistrationData(f.db, { apply: true }), { registrations: 1, answers: 1, profiles: 1, profilesUpdatedSinceTransfer: 4 });
+  assert.deepEqual(f.snapshot().registrationAnswer.map((r) => r.id), ['at-cutoff', 'new', 'other']);
+  assert.deepEqual(f.snapshot().directoryProfile.map((r) => r.id), ['at-cutoff', 'new', 'other', 'edited-at', 'edited-after']);
+  assert.deepEqual(await cleanupTransferredRegistrationData(f.db, { apply: true }), { registrations: 0, answers: 0, profiles: 0, profilesUpdatedSinceTransfer: 4 });
 });
 
 test('a failure rolls back both tables; serialization conflicts retry within a bounded budget', async () => {
@@ -99,10 +106,23 @@ test('reports only counts and disconnects after a failed run', async () => {
   f.db.$disconnect = async () => { disconnected = true; };
   let summary;
   await runCleanup({ argv: [], env, connect: async () => f.db, report: (result) => { summary = result; } });
-  assert.deepEqual(summary, { mode: 'dry-run', registrations: 1, answers: 1, profiles: 1 });
+  assert.deepEqual(summary, { mode: 'dry-run', registrations: 1, answers: 1, profiles: 1, profilesUpdatedSinceTransfer: 4 });
   assert.equal(disconnected, true);
   disconnected = false;
   f.fail();
   await assert.rejects(runCleanup({ argv: ['--apply'], env, connect: async () => f.db, report: () => assert.fail() }));
   assert.equal(disconnected, true);
+});
+
+test('only an explicit flag includes inherited profiles edited at or after transfer; newer profiles stay', async () => {
+  const f = fixture();
+  const options = cleanupOptions(['--apply', '--include-edited-profiles'], env);
+  assert.equal(options.includeEditedProfiles, true);
+  assert.deepEqual(await cleanupTransferredRegistrationData(f.db, options), {
+    registrations: 1, answers: 1, profiles: 3, profilesUpdatedSinceTransfer: 4,
+  });
+  assert.deepEqual(f.snapshot().directoryProfile.map((r) => r.id), ['at-cutoff', 'new', 'other']);
+  assert.deepEqual(await cleanupTransferredRegistrationData(f.db, options), {
+    registrations: 0, answers: 0, profiles: 0, profilesUpdatedSinceTransfer: 2,
+  });
 });
