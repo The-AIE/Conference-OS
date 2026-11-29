@@ -227,7 +227,7 @@ describe("shared JSON keys and leaves", () => {
     expect(() => maskExportJson(Array(EXPORT_PROJECTION_LIMITS.nodes - 1).fill(null), subject)).not.toThrow();
     expect(() => maskExportJson(Array(EXPORT_PROJECTION_LIMITS.nodes).fill(null), subject)).toThrow();
     expect(project("CfpSubmission", { bio: "a".repeat(EXPORT_PROJECTION_LIMITS.text) }).bio).toHaveLength(EXPORT_PROJECTION_LIMITS.text);
-    expect(() => project("CfpSubmission", { bio: "a".repeat(EXPORT_PROJECTION_LIMITS.text + 1) })).toThrow();
+    expect(project("CfpSubmission", { bio: "a".repeat(EXPORT_PROJECTION_LIMITS.text + 1) }).bio).toBe("[redacted]");
     expect(maskExportJson({ ["a".repeat(EXPORT_PROJECTION_LIMITS.text + 1)]: null }, subject)).toEqual({ entries: [{ key: "_redacted_1", value: "[redacted]" }] });
   });
   it("decrypts answers before projection and never emits ciphertext or decryption errors", () => {
@@ -310,7 +310,8 @@ describe("round-three literal regressions", () => {
   it.each(verbatimFields.map(item => [`${item.model}.${item.field}`, item] as const))("never emits sealed values in %s", (_label, { model, field, treatment }) => {
     const sealed = "enc:v1:sealed-private-value";
     const value = treatment.kind === "strings" ? [sealed] : treatment.kind.startsWith("json") ? { nested: sealed } : sealed;
-    expect(() => project(model, { [field]: value })).toThrow("EXPORT_PROJECTION_INVALID");
+    if (treatment.kind.startsWith("text")) expect(project(model, { [field]: value })[field]).toBe("[redacted]");
+    else expect(() => project(model, { [field]: value })).toThrow("EXPORT_PROJECTION_INVALID");
     if (treatment.kind.startsWith("json")) expect(() => project(model, { [field]: { [sealed]: "value" } })).toThrow("EXPORT_PROJECTION_INVALID");
   });
   it("limits only verbatim strings individually while charging all input to the total budget", () => {
@@ -492,4 +493,18 @@ describe("thread-round provenance and answer regressions", () => {
     expect(maskExportJson({ [value]: value }, subject)).toEqual({ entries: [{ key: "_redacted_1", value: "[redacted]" }] });
     expect(performance.now() - started).toBeLessThan(500);
   });
+});
+
+
+describe("unsealed scalar field fallback", () => {
+  it.each([["Registration", "firstName"], ["CfpSubmission", "bio"], ["CfpSubmission", "talkAbstract"], ["EventReview", "comment"]])
+    ("keeps %s deliverable when %s cannot be emitted verbatim", (model, field) => {
+      for (const value of ["enc:v1:literal user text", "x".repeat(EXPORT_PROJECTION_LIMITS.text + 1)]) {
+        expect(project(model, { [field]: value })).toMatchObject({ id: "row-1", [field]: "[redacted]" });
+      }
+      expect(project(model, { [field]: "a".repeat(EXPORT_PROJECTION_LIMITS.text) })[field])
+        .toBe("a".repeat(EXPORT_PROJECTION_LIMITS.text));
+      expect(() => project(model, { [field]: "x".repeat(EXPORT_PROJECTION_LIMITS.totalText + 1) }))
+        .toThrow("EXPORT_PROJECTION_INVALID");
+    });
 });

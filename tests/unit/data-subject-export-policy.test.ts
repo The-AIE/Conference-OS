@@ -29,6 +29,16 @@ const stringVocabularies: Record<string, string[]> = {
 };
 
 describe("export policy schema and drift guards", () => {
+  it("declares the purchaser condition for every TicketOrder authored field", () => {
+    const policy = EXPORT_POLICIES.find(policy => policy.model === "TicketOrder")!;
+    const fields = Object.entries(policy.fields).filter(([, treatment]) =>
+      typeof treatment === "object" && "authored" in treatment && treatment.authored !== "other");
+    expect(fields.map(([name]) => name).sort()).toEqual([
+      "billingAddress", "billingCompany", "billingContactName", "purchaserFirstName", "purchaserLastName", "taxId",
+    ]);
+    for (const [, treatment] of fields) expect(treatment).toMatchObject({ ownerEmailField: "purchaserEmail" });
+  });
+
   it("requires explicit authorship and a reason on every text, string-list and JSON field", () => {
     for (const policy of EXPORT_POLICIES) for (const [name, treatment] of Object.entries(policy.fields)) {
       const type = typeof treatment === "string" ? treatment : "kind" in treatment ? treatment.kind : "enum";
