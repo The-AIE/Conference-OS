@@ -18,15 +18,17 @@ const originalExitCode = process.exitCode;
 function fixture(rows: object[] = []) {
   const query = vi.fn().mockResolvedValue(rows[0] ?? null);
   const rawQuery = vi.fn().mockResolvedValue([]);
+  const connect = vi.fn().mockResolvedValue(undefined);
   const disconnect = vi.fn().mockResolvedValue(undefined);
   const createStampClient = vi.fn().mockResolvedValue({
     disposableDatabaseStamp: { findFirst: query },
     $queryRaw: rawQuery,
+    $connect: connect,
     $disconnect: disconnect,
   });
   const runCommand = vi.fn().mockResolvedValue({ code: 0, stdout: "", stderr: "" });
   const renameLedger = vi.mocked(connectAndApplyLedgerRenames).mockClear();
-  return { query, rawQuery, disconnect, createStampClient, runCommand, renameLedger };
+  return { query, rawQuery, connect, disconnect, createStampClient, runCommand, renameLedger };
 }
 
 beforeEach(() => {
@@ -48,6 +50,7 @@ afterEach(() => {
   process.exitCode = originalExitCode;
   vi.unstubAllEnvs();
   vi.restoreAllMocks();
+  vi.useRealTimers();
 });
 
 describe("production disposable-stamp build refusal", () => {
@@ -126,6 +129,78 @@ describe("production disposable-stamp build refusal", () => {
       "[disposable-stamp] Warning: database-read failure; disposable stamp could not be read. Continuing with the schema-diff check.",
     );
     expect(JSON.stringify(vi.mocked(console.warn).mock.calls)).not.toContain("stamp_password");
+  });
+
+  it.each(["connect", "query"] as const)("bounds a never-resolving %s and continues after cleanup", async (operation) => {
+    vi.useFakeTimers();
+    const f = fixture();
+    f[operation].mockImplementation(() => new Promise(() => {}));
+    let finished = false;
+    const build = runVercelBuild(f).then(() => { finished = true; });
+    await vi.advanceTimersByTimeAsync(14_999);
+    expect(finished).toBe(false);
+    expect(f.runCommand).not.toHaveBeenCalled();
+    await vi.advanceTimersByTimeAsync(1);
+    expect(finished).toBe(true);
+    await build;
+    expect(process.exitCode).toBe(0);
+    expect(f.disconnect).toHaveBeenCalledOnce();
+    expect(console.warn).toHaveBeenCalledWith(expect.stringContaining("database-read failure"));
+    expect(f.runCommand).toHaveBeenCalledWith(expect.any(String), ["run", "build"], databaseUrl);
+    expect(vi.getTimerCount()).toBe(0);
+  });
+
+  it("disposes a client whose factory resolves after the overall deadline", async () => {
+    vi.useFakeTimers();
+    const f = fixture();
+    const client = await f.createStampClient();
+    let resolveClient!: (value: typeof client) => void;
+    f.createStampClient.mockImplementation(() => new Promise((resolve) => { resolveClient = resolve; }));
+    let finished = false;
+    const build = runVercelBuild(f).then(() => { finished = true; });
+    await vi.advanceTimersByTimeAsync(15_000);
+    expect(finished).toBe(true);
+    await build;
+    expect(console.warn).toHaveBeenCalledWith(expect.stringContaining("database-read failure"));
+    expect(f.runCommand).toHaveBeenCalledWith(expect.any(String), ["run", "build"], databaseUrl);
+    resolveClient(client);
+    await vi.advanceTimersByTimeAsync(0);
+    expect(f.disconnect).toHaveBeenCalledOnce();
+    expect(f.connect).not.toHaveBeenCalled();
+    expect(f.query).not.toHaveBeenCalled();
+    expect(vi.getTimerCount()).toBe(0);
+  });
+
+  it("does not start a query when connect resolves after its deadline", async () => {
+    vi.useFakeTimers();
+    const f = fixture();
+    let resolveConnect!: () => void;
+    f.connect.mockImplementation(() => new Promise<void>((resolve) => { resolveConnect = resolve; }));
+    const build = runVercelBuild(f);
+    await vi.advanceTimersByTimeAsync(15_000);
+    await build;
+    resolveConnect();
+    await vi.advanceTimersByTimeAsync(0);
+    expect(f.disconnect).toHaveBeenCalledOnce();
+    expect(f.query).not.toHaveBeenCalled();
+    expect(vi.getTimerCount()).toBe(0);
+  });
+
+  it.each([false, true])("bounds stuck cleanup without suppressing refusal (stamped=%s)", async (stamped) => {
+    vi.useFakeTimers();
+    const f = fixture(stamped ? [{}] : []);
+    f.disconnect.mockImplementation(() => new Promise(() => {}));
+    let finished = false;
+    const build = runVercelBuild(f).then(() => { finished = true; });
+    await vi.advanceTimersByTimeAsync(16_000);
+    expect(finished).toBe(true);
+    await build;
+    expect(f.disconnect).toHaveBeenCalledOnce();
+    expect(process.exitCode).toBe(stamped ? 1 : 0);
+    expect(console.warn).toHaveBeenCalledWith(expect.stringContaining("database-client cleanup failure"));
+    if (stamped) expect(f.runCommand).not.toHaveBeenCalled();
+    else expect(f.runCommand).toHaveBeenCalledWith(expect.any(String), ["run", "build"], databaseUrl);
+    expect(vi.getTimerCount()).toBe(0);
   });
 
   it("warns and continues if client creation fails", async () => {

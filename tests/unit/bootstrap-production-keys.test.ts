@@ -123,7 +123,7 @@ describe('bootstrap production key validation', () => {
 
     const bytes = runDoctor([], { DATA_SUBJECT_ERASURE_KEY: 'k'.repeat(32) });
     expectStatus(bytes, 'DATA_SUBJECT_ERASURE_KEY', '✓');
-  }, 30_000); // Five CLI launches can exceed the default five-second test budget.
+  });
 
   it('rejects a 32-hex erasure key as only 16 decoded bytes', () => {
     const shortHex = runDoctor([], { DATA_SUBJECT_ERASURE_KEY: 'ab'.repeat(16) });
@@ -283,7 +283,7 @@ describe('bootstrap production key validation', () => {
     expectStatus(output, 'DATABASE_URL', '✓');
     expect(result.status).toBe(1);
     expect(output).toContain('NOT READY');
-  }, 30_000); // The doctor also probes PostgreSQL; the child-process limit is 20 seconds.
+  });
 
   it('does not warn when both Clerk keys are valid for the mode', () => {
     const output = runDoctor([], {

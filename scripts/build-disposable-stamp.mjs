@@ -5,7 +5,37 @@
 
 async function createStampClient(databaseUrl) {
   const { createPrismaClient } = await import("./lib/prisma-client.mjs");
-  return createPrismaClient(databaseUrl);
+  return createPrismaClient(databaseUrl, {
+    connectionTimeoutMillis: 10_000,
+    statement_timeout: 10_000,
+    query_timeout: 10_000,
+  });
+}
+
+// The driver limits cover sockets and SQL; this deadline also covers client
+// initialization and adapters that fail to settle their promises.
+async function withTimeout(operation, milliseconds) {
+  let timer;
+  try {
+    return await Promise.race([
+      operation,
+      new Promise((_, reject) => {
+        timer = setTimeout(() => reject(new Error("Disposable-stamp deadline exceeded")), milliseconds);
+      }),
+    ]);
+  } finally {
+    clearTimeout(timer);
+  }
+}
+
+async function disposeClient(client) {
+  try {
+    // Prisma may wait for an outstanding query during disconnect. Always try
+    // disposal, but do not let cleanup defeat the read deadline or a refusal.
+    await withTimeout(client.$disconnect(), 1_000);
+  } catch {
+    console.warn("[disposable-stamp] Warning: database-client cleanup failure.");
+  }
 }
 
 /**
@@ -14,9 +44,11 @@ async function createStampClient(databaseUrl) {
  * @param {string} databaseUrl
  * @param {(url: string) => Promise<{
  *   disposableDatabaseStamp: { findFirst: (args: { select: { id: true } }) => Promise<{ id: string } | null> },
+ *   $connect: () => Promise<void>,
  *   $disconnect: () => Promise<void>,
  * }> | {
  *   disposableDatabaseStamp: { findFirst: (args: { select: { id: true } }) => Promise<{ id: string } | null> },
+ *   $connect: () => Promise<void>,
  *   $disconnect: () => Promise<void>,
  * }} [createClient]
  */
@@ -26,10 +58,21 @@ export async function assertProductionDatabaseNotStamped(
 ) {
   let client;
   let stamp;
+  let readFinished = false;
   try {
-    client = await createClient(databaseUrl);
-    // Use the model's mapped schema even if the URL overrides search_path.
-    stamp = await client.disposableDatabaseStamp.findFirst({ select: { id: true } });
+    stamp = await withTimeout((async () => {
+      const created = await createClient(databaseUrl);
+      if (readFinished) {
+        // A factory resolving after the deadline still owns a client to dispose.
+        await disposeClient(created);
+        return null;
+      }
+      client = created;
+      await client.$connect();
+      if (readFinished) return null;
+      // Use the model's mapped schema even if the URL overrides search_path.
+      return await client.disposableDatabaseStamp.findFirst({ select: { id: true } });
+    })(), 15_000);
   } catch (error) {
     // Prisma errors wrap the PostgreSQL SQLSTATE in metadata.
     const code = error?.meta?.driverAdapterError?.cause?.originalCode
@@ -42,14 +85,8 @@ export async function assertProductionDatabaseNotStamped(
     }
     return;
   } finally {
-    if (client) {
-      try {
-        await client.$disconnect();
-      } catch {
-        // Cleanup must not turn a confirmed stamp into an allowed deployment.
-        console.warn("[disposable-stamp] Warning: database-client cleanup failure.");
-      }
-    }
+    readFinished = true;
+    if (client) await disposeClient(client);
   }
 
   if (stamp !== null) {
