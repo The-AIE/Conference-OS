@@ -4,7 +4,7 @@
  */
 import { findUserIdsWithVerifiedEmail } from '@/lib/identity/provider';
 import { WATCHDOG_PROCESS_ACTION, processReceipt, processActor } from './receipts';
-import { accountErasureKey, discoverLedgerIds, erasureKeyBytes, isLedgerKey, isValidSubjectEmail, normalizeSubjectEmail, rewriteDiscoveredLedger, subjectLedgerKey } from './alias';
+import { accountErasureKey, discoverLedgerIds, erasureKeyBytes, isAnonymizedEmail, isLedgerKey, isValidSubjectEmail, normalizeSubjectEmail, rewriteDiscoveredLedger, subjectLedgerKey } from './alias';
 import { runErasureTransaction, type DataSubjectDb, type DataSubjectTransactionalDb } from './subject';
 
 /** Shared by admission and the hourly recovery job. */
@@ -71,7 +71,9 @@ export async function createErasureRequest(
       type: 'ERASURE', subjectEmail: key, activeErasureKey: claim, status: 'PROCESSING',
       requestedByClerkId: input.requestedByClerkId, eventId: input.eventId ?? null, notes: 'Erasure in progress',
     } });
-    return { ...request, activeErasureKey: claim, verifiedClerkIds };
+    // The verified account still serializes admission for an alias, but an
+    // alias input cannot expand product ownership beyond its exact mailbox.
+    return { ...request, activeErasureKey: claim, verifiedClerkIds: isAnonymizedEmail(email) ? [] : verifiedClerkIds };
   } catch (error) {
     if (error && typeof error === 'object' && 'code' in error && error.code === 'P2002') throw new Error(ACTIVE_ERASURE);
     throw error;
