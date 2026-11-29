@@ -343,3 +343,66 @@ test('total retry wait budget is shared across issue lookups', async () => {
   assert.deepEqual(waits, [100_000]);
   assert.equal(retryBudget.remainingMs, 80_000);
 });
+
+test('color context ends before a later sentence, line, or reference clause', async () => {
+  for (const separator of ['. ', '.\n// ', '\n// ', '; ', ', see ', ' and see ']) {
+    const source = `// Set background: #fff${separator}See #999.\nconst x = 1;`;
+    const lookedUp = [];
+    const findings = await checkHistory(comments(source), async (number) => { lookedUp.push(number); return false; });
+    assert.deepEqual(lookedUp, [999], separator);
+    assert.deepEqual(findings.map((finding) => finding.message), ['issue/PR #999 does not exist in this repository']);
+  }
+});
+
+test('GitHub body stream failures retry within the shared attempt and sleep budgets', async () => {
+  for (const status of [200, 503]) {
+    let calls = 0;
+    const waits = [];
+    const retryBudget = { remainingMs: 300 };
+    const found = await githubIssueExists(42, {
+      repository: 'The-AIE/Conference-OS', retryBudget,
+      delay: async (ms) => { waits.push(ms); },
+      fetchImpl: async () => {
+        calls++;
+        if (calls === 1) throw new TypeError('network disconnected');
+        if (calls === 2) return new Response(new ReadableStream({ start(controller) { controller.error(new TypeError('body disconnected')); } }), { status });
+        return Response.json({ number: 42, html_url: 'https://github.com/The-AIE/Conference-OS/issues/42' });
+      },
+    });
+    assert.equal(found, true);
+    assert.equal(calls, 3);
+    assert.deepEqual(waits, [100, 200]);
+    assert.equal(retryBudget.remainingMs, 0);
+  }
+});
+
+test('GitHub body stream failures exhaust retries and cannot exceed the sleep budget', async () => {
+  for (const remainingMs of [300, 100]) {
+    let calls = 0;
+    const waits = [];
+    await assert.rejects(githubIssueExists(42, {
+      repository: 'The-AIE/Conference-OS', retryBudget: { remainingMs },
+      delay: async (ms) => { waits.push(ms); },
+      fetchImpl: async () => {
+        calls++;
+        return new Response(new ReadableStream({ start(controller) { controller.error(new TypeError('body disconnected')); } }));
+      },
+    }), remainingMs === 300 ? /body disconnected/ : /retry wait budget exhausted/);
+    assert.equal(calls, remainingMs === 300 ? 3 : 2);
+    assert.deepEqual(waits, remainingMs === 300 ? [100, 200] : [100]);
+  }
+});
+
+test('malformed JSON and invalid issue responses are terminal without retrying', async () => {
+  for (const body of ['{', '{}']) {
+    let calls = 0;
+    const waits = [];
+    await assert.rejects(githubIssueExists(42, {
+      repository: 'The-AIE/Conference-OS',
+      delay: async (ms) => { waits.push(ms); },
+      fetchImpl: async () => { calls++; return new Response(body); },
+    }));
+    assert.equal(calls, 1);
+    assert.deepEqual(waits, []);
+  }
+});

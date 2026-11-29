@@ -49,6 +49,16 @@ test('CLI checks real git diffs, untracked source, ADR scope, committed heads, a
     git('add', 'docs');
     assert.equal(run('--base', base, '--mode', 'cleanup').status, 0);
 
+    git('mv', 'src/example.ts', 'docs/adr/moved-source.md');
+    result = run('--base', base, '--mode', 'cleanup');
+    assert.equal(result.status, 1);
+    assert.match(result.stderr, /src\/example.ts: executable content changed/);
+    const renamedHead = commit();
+    result = run('--base', base, '--head', renamedHead, '--mode', 'cleanup');
+    assert.equal(result.status, 1);
+    assert.match(result.stderr, /src\/example.ts: executable content changed/);
+    git('mv', 'docs/adr/moved-source.md', 'src/example.ts');
+
     write('scripts/change.mjs', 'export const changed = true;\n');
     result = run('--base', base, '--mode', 'cleanup');
     assert.equal(result.status, 1);

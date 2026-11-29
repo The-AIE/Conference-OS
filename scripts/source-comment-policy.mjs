@@ -87,8 +87,8 @@ function isColor(text, match) {
   const token = match[0];
   const context = text.slice(Math.max(0, match.index - 60), match.index);
   const issueLabel = /\b(?:issue|PR|widget|path|error boundary|AppErrorBoundary|metadata|lives on|decision on|depends on)\s*\(?$/i.test(context);
-  const colorContext = /\b(?:color|colour|bg|background|foreground|fill|stroke|border(?:-color)?|outline(?:-color)?|box-shadow)\s*[:=]?[^;{}]*$/i.test(context) ||
-    /^\s+on\s+(?:white|black|red|green|blue|gray|grey|#[\da-f]{3,8})\b/i.test(text.slice(match.index + token.length));
+  const colorContext = /\b(?:color|colour|bg|background|foreground|fill|stroke|border(?:-color)?|outline(?:-color)?|box-shadow)[ \t]*[:=]?[ \t]*(?:(?:\d+(?:\.\d+)?(?:px|em|rem|%)?|solid|dashed|dotted|double|inset|outset)[ \t]+)*$/i.test(context) ||
+    /^[ \t]+on[ \t]+(?:white|black|red|green|blue|gray|grey|#[\da-f]{3,8})\b/i.test(text.slice(match.index + token.length));
   if (/^#\d{3}$/.test(token)) return !issueLabel && colorContext;
   return !issueLabel && (/^#(?:[\da-f]{3}|[\da-f]{4}|[\da-f]{6}|[\da-f]{8})$/i.test(token)) &&
     (/[a-f]/i.test(token) || /^#0/.test(token) || /^#\d{6}(?:\d{2})?$/.test(token) || /\b(?:color|colour|bg|background)\s*[:=]?\s*\(?$/i.test(context));
@@ -126,8 +126,8 @@ export function garbleFailures(before, after) {
 }
 
 export function historyReferences(comment) {
-  const body = commentBody(comment.text).replace(/\s+/g, ' ');
-  const narration = /\b(?:round-\d+|round +\d+(?=\s*(?:$|:|—)|\s+(?:review|finding|fix|blocker|HIGH|MEDIUM|LOW)\b)|review[ -]+(?:round|finding)|(?:Codex|Devin|CodeRabbit|Claude|GLM|Kimi|Gemini|Copilot|AI agent|AI bot|agent|bot)\s+(?:review(?!\s+queue\b)|r\d+\b|#|HIGH\b|MEDIUM\b|LOW\b)|cross-vendor review)\b/i.test(body);
+  const body = commentBody(comment.text);
+  const narration = /\b(?:round-\d+|round +\d+(?=\s*(?:$|:|—)|\s+(?:review|finding|fix|blocker|HIGH|MEDIUM|LOW)\b)|review[ -]+(?:round|finding)|(?:Codex|Devin|CodeRabbit|Claude|GLM|Kimi|Gemini|Copilot|AI agent|AI bot|agent|bot)\s+(?:review(?!\s+queue\b)|r\d+\b|#|HIGH\b|MEDIUM\b|LOW\b)|cross-vendor review)\b/i.test(body.replace(/\s+/g, ' '));
   const issues = new Set();
   const foreignReferences = new Set();
   for (const pattern of [

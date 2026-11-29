@@ -19,11 +19,11 @@ const directives = [
   '/* @__PURE__ */', '/*#__PURE__*/', '/* @__NO_SIDE_EFFECTS__ */',
   '/* turbopackIgnore: true */', '/* turbopackChunkName: "part" */',
   '// gitleaks:allow', '// nosemgrep', '// deepcode ignore Example',
-  '// snyk ignore Example', '// noqa', '// nolint', '// biome-ignore lint',
+  '// snyk ignore Example', '// noqa', '// nolint', '// NOSONAR', '// biome-ignore lint',
   '// @vite-ignore', '// @next/codemod',
   '// custom-ignore', '// custom-allow', '// custom-disable', '// custom-enable',
   '// custom-nocheck', '// custom-expect-error', '// custom-nolint',
-  '// custom-nosemgrep', '// custom-noqa', '// custom-pragma',
+  '// custom-nosemgrep', '// custom-noqa', '// custom-pragma', '// custom:allow',
 ];
 
 for (const [name, evaluate] of [['MCP', mcp], ['middleware', middleware]]) {
@@ -57,6 +57,23 @@ for (const [name, evaluate] of [['MCP', mcp], ['middleware', middleware]]) {
     assert.equal(evaluate(guarded, [{ name: 'part.ts', source: moved }]).status, 'mismatch');
     const leading = '// @ts-expect-error\n' + plain;
     assert.equal(evaluate(leading, [{ name: 'part.ts', source: leading.replace('-error\n', '-error\n\n') }]).status, 'mismatch');
+  });
+  test(`${name} permits ordinary prose edits containing control verbs`, () => {
+    for (const prose of ['Allow retries.', 'Ignore stale results.', 'Disable retries.', 'Enable retries.', 'Use a pragma when necessary.']) {
+      const before = `// ${prose}\nfunction alpha() { return 1; }`;
+      const after = before.replace(prose, `${prose} Explain the reason.`);
+      assert.equal(evaluate(before, [{ name: 'part.ts', source: after }]).status, 'ok', prose);
+    }
+  });
+  test(`${name} pins following line controls to the preceding declaration when split`, () => {
+    for (const directive of ['// eslint-disable-next-line no-console', '// @ts-expect-error']) {
+      const alpha = 'const alpha = 1;';
+      const beta = `${directive}\nconst beta = 2;`;
+      const before = `${alpha}\n${beta}`;
+      assert.equal(evaluate(before, [{ name: 'part.ts', source: before }]).status, 'ok');
+      assert.equal(evaluate(before, [{ name: 'alpha.ts', source: alpha }, { name: 'beta.ts', source: beta }]).status, 'mismatch');
+      assert.equal(evaluate(before, [{ name: 'part.ts', source: `${beta}\n${alpha}` }]).status, 'mismatch');
+    }
   });
 }
 

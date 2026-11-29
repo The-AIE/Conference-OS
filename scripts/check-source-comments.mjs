@@ -31,12 +31,18 @@ export async function githubIssueExists(number, {
   };
   for (let attempt = 0; attempt < 3; attempt++) {
     let response;
+    let body;
+    let issue;
     try {
       response = await fetchImpl(`https://api.github.com/repos/${repository}/issues/${number}`, {
         headers: { Accept: 'application/vnd.github+json', ...(token ? { Authorization: `Bearer ${token}` } : {}) },
         signal: AbortSignal.timeout(15_000),
         redirect: 'manual',
       });
+      // Body reads can fail after headers arrive; they share the request's
+      // attempt and sleep budgets. JSON syntax errors remain terminal.
+      if (response.ok) issue = await response.json();
+      else if (![301, 404, 410].includes(response.status)) body = await response.text();
     } catch (error) {
       if (attempt === 2 || !['TimeoutError', 'AbortError', 'TypeError'].includes(error.name)) throw error;
       await wait(100 * 2 ** attempt);
@@ -50,7 +56,6 @@ export async function githubIssueExists(number, {
       return true;
     }
     if (!response.ok) {
-      const body = await response.text();
       const retryAfter = response.headers.get('retry-after');
       const rateLimited = response.status === 429 || (response.status === 403 && (
         retryAfter !== null || response.headers.get('x-ratelimit-remaining') === '0' ||
@@ -74,8 +79,7 @@ export async function githubIssueExists(number, {
       }
       throw new Error(`GitHub issue lookup failed with HTTP ${response.status}`);
     }
-    const issue = await response.json();
-    if (issue.number !== number || typeof issue.html_url !== 'string' ||
+    if (!issue || issue.number !== number || typeof issue.html_url !== 'string' ||
         !issue.html_url.startsWith(`https://github.com/${repository}/`)) {
       throw new Error('GitHub issue lookup returned an unexpected response');
     }
@@ -101,7 +105,7 @@ export async function main(args = process.argv.slice(2)) {
   const mode = values.get('--mode') ?? 'history';
   if (!['history', 'garble', 'cleanup'].includes(mode)) throw new Error('Unknown comment check mode');
   const paths = [...new Set([
-    ...git('diff', '--name-only', '-z', base, ...(head ? [head] : []), '--').split('\0'),
+    ...git('diff', '--name-only', ...(mode === 'cleanup' ? ['--no-renames'] : []), '-z', base, ...(head ? [head] : []), '--').split('\0'),
     ...(head ? [] : git('ls-files', '--others', '--exclude-standard', '-z', '--', ...(mode === 'cleanup' ? [] : ['src'])).split('\0')),
   ].filter(Boolean))];
   const repository = process.env.GITHUB_REPOSITORY ?? 'The-AIE/Conference-OS';

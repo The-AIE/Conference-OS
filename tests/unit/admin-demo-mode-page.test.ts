@@ -125,7 +125,7 @@ describe("Site Admin Demo Mode hub (#741)", () => {
 });
 
 describe("Demo Mode not reachable from organizer settings (#741)", () => {
-  it("settings client has no Demo Mode component or tab registration", async () => {
+  it("settings client has no Demo Mode tab", async () => {
     const source = await readFile(
       "src/app/(admin)/organizer/events/[slug]/settings/settings-client.tsx",
       "utf8"
