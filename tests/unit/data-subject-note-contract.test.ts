@@ -10,12 +10,12 @@ import { FIXED_REQUEST_NOTES, isFixedRequestNote } from '@/lib/data-subject-righ
 // Drift contract over every ledger note writer, including conditional branches.
 // The source determines formats, never the allowlist. Nonliteral slots are
 // sampled with a count; unknown free-text additions fail the closed allowlist.
-it.each(['alias', 'requests', 'erase', 'export', 'watchdog'])('enumerates every %s ledger note format', module => {
+it.each(['alias', 'requests', 'erase', 'erasure-orchestration', 'export', 'watchdog'])('enumerates every %s ledger note format', module => {
   const file = module === 'watchdog' ? 'src/inngest/data-subject-request-watchdog.ts' : `src/lib/data-subject-rights/${module}.ts`;
   const source = ts.createSourceFile(file, readFileSync(file, 'utf8'), ts.ScriptTarget.Latest, true);
   const variables = new Map<string, ts.Expression>();
   const collect = (node: ts.Node) => {
-    if (ts.isVariableDeclaration(node) && ts.isIdentifier(node.name) && node.initializer) variables.set(node.name.text, node.initializer);
+    if (ts.isVariableDeclaration(node) && ts.isIdentifier(node.name) && node.initializer && !variables.has(node.name.text)) variables.set(node.name.text, node.initializer);
     ts.forEachChild(node, collect);
   };
   collect(source);
@@ -28,9 +28,10 @@ it.each(['alias', 'requests', 'erase', 'export', 'watchdog'])('enumerates every 
     if (ts.isConditionalExpression(node)) return [...formats(node.whenTrue), ...formats(node.whenFalse)];
     if (ts.isTemplateExpression(node)) return [node.head.text + node.templateSpans.map(span => `0${span.literal.text}`).join('')];
     if (ts.isIdentifier(node) && variables.has(node.text)) return formats(variables.get(node.text)!);
-    if (module === 'erase' && node.getText(source) === 'request.accountClaimRefusalReason') return ['UNSUPPORTED_ACCOUNT_ID_ADDRESS_ONLY'];
+    if (['erase', 'erasure-orchestration'].includes(module) && node.getText(source) === 'request.accountClaimRefusalReason') return ['UNSUPPORTED_ACCOUNT_ID_ADDRESS_ONLY'];
     // Housekeeping preserves only values already checked against this same set.
     if (module === 'alias' && node.getText(source) === 'row.notes') return [];
+    if (module === 'requests' && ['evidence.notes', 'notes'].includes(node.getText(source))) return []; // Validated by the guarded completion/failure helpers.
     throw new Error(`Unreviewed ledger note expression: ${node.getText(source)}`);
   };
   const notes: string[] = [];

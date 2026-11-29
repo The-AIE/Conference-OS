@@ -3,7 +3,7 @@
  * SPDX-License-Identifier: AGPL-3.0-or-later
  */
 import { accountErasureKey, isAnonymizedEmail, rewriteDiscoveredLedger, subjectLedgerKey } from "./alias";
-import { assertErasureClaim } from "./requests";
+import { assertErasureClaim, progressErasureRequest } from "./requests";
 import { ERASURE_PROCESS_ACTION, processReceipt } from "./receipts";
 import { runErasureTransaction, type DataSubjectTransactionalDb } from "./subject";
 import { ERASURE_POLICIES, erasureRowCount, inspectErasureObservation, type ErasureObservation, type RetainedErasureRow } from "./erasure-discovery";
@@ -20,26 +20,27 @@ export async function executeErasurePass(db: DataSubjectTransactionalDb, observa
       (isAnonymizedEmail(observation.subject.subjectEmail) || accountErasureKey(clerkIds[0]) !== claim.activeErasureKey))) {
     throw new Error("Erasure claim account mismatch");
   }
-  const activeErasureKey = claim.activeErasureKey;
   return runErasureTransaction(db, async tx => {
     await assertErasureClaim(tx, claim);
     const targets = await inspectErasureObservation(tx, observation);
     const retained: RetainedErasureRow[] = [];
     let rowsUpdated = 0;
+    const counts: Record<string, number> = {};
+    const unverifiedAccountRowsRetained = targets.some(({ model, row }) => ["Registration", "CfpSubmission"].includes(model) && row.clerkUserId && !clerkIds.includes(String(row.clerkUserId)));
     for (const { model, row, delta } of targets) {
       const written = Object.keys(delta).length ? await applyErasureDelta(tx, model, row.id, delta) : {};
-      if (Object.keys(delta).length) rowsUpdated++;
+      if (Object.keys(delta).length) { rowsUpdated++; counts[model] = (counts[model] ?? 0) + 1; }
       const spec = ERASURE_POLICIES.find(s => s.model === model)!;
       const fields = [...new Set([...Object.keys(spec.redact), ...spec.email ?? [], ...spec.phone ?? [], ...(spec.id ?? []).map(([field]) => field)])];
       retained.push({ model, id: row.id, projection: Object.fromEntries(fields.map(field => [field, Object.hasOwn(written, field) ? written[field] : row[field]])) });
     }
     await rewriteDiscoveredLedger(tx, observation.subject.subjectEmail, observation.ledgerIds.filter(id => id !== claim.id));
-    await tx.dataSubjectRequest.update({ where: { id: claim.id, status: "PROCESSING", activeErasureKey }, data: { updatedAt: new Date() } });
+    await progressErasureRequest(tx, claim);
     await tx.auditLog.create({ data: { actorType: "SYSTEM", actorId: "data-subject-erasure", action: ERASURE_PROCESS_ACTION,
       entityType: "DataSubjectRequest", entityId: claim.id,
       diff: processReceipt({ subjectEmail: observation.subject.subjectEmail, requestId: claim.id, status: "PROCESSING", pass, counts: { rowsUpdated } }),
     } });
     // Only a committed transaction resolves this result; failed attempts share no mutable state.
-    return { rowsUpdated, retained };
+    return { rowsUpdated, retained, counts, unverifiedAccountRowsRetained };
   });
 }

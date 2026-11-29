@@ -11,7 +11,7 @@ import { DATA_SUBJECT_PROCESS_ACTIONS, findReceiptIds } from "./email-lookup";
 import { canonicalReceiptDelta } from "./receipts";
 import { planErasure, type ErasureDelta } from "./erasure-plan";
 import { readErasureRows, type ErasureRow } from "./erasure-adapters";
-import type { DataSubjectDb } from "./subject";
+import { VolunteerWaiverErasureManualReviewError, type DataSubjectDb } from "./subject";
 export const ERASURE_POLICIES = Object.freeze([...PRIMARY_MODELS, ...COVERAGE_MODELS].sort((a, b) => a.model.localeCompare(b.model)));
 export type RetainedErasureRow = { model: string; id: string; projection: Readonly<Record<string, unknown>> };
 export type ErasureObservation = {
@@ -89,7 +89,7 @@ export async function inspectErasureObservation(db: DataSubjectDb, observation: 
       if (!Array.isArray(row.waiverAcceptances) || row.waiverAcceptances.some(r => !r || typeof r.id !== "string")) throw new Error("Unverifiable waiver evidence");
       const evidence = await readErasureRows(db, "VolunteerWaiverAcceptance", row.waiverAcceptances.map(r => r.id));
       if (evidence.length !== row.waiverAcceptances.length || evidence.some(r => r.profileId !== row.id || r.eventId !== row.eventId)) throw new Error("Unverifiable waiver evidence");
-      if (evidence.length) throw new Error("Volunteer waiver evidence requires manual review");
+      if (evidence.length) throw new VolunteerWaiverErasureManualReviewError();
     }
   }
   const targets: ErasureTarget[] = [];

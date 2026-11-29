@@ -3,8 +3,8 @@
  * SPDX-License-Identifier: AGPL-3.0-or-later
  */
 import { findUserIdsWithVerifiedEmail, findVerifiedEmailsForUser } from '@/lib/identity/provider';
-import { WATCHDOG_PROCESS_ACTION, processReceipt, processActor } from './receipts';
-import { accountErasureKey, historicalProcessActor, discoverLedgerIds, erasureKeyBytes, isAnonymizedEmail, isLedgerKey, isValidSubjectEmail, normalizeSubjectEmail, rewriteDiscoveredLedger, subjectLedgerKey } from './alias';
+import { WATCHDOG_PROCESS_ACTION, ERASURE_VERIFIED_ACTION, processReceipt, processActor } from './receipts';
+import { accountErasureKey, historicalProcessActor, isFixedRequestNote, discoverLedgerIds, erasureKeyBytes, isAnonymizedEmail, isLedgerKey, isValidSubjectEmail, normalizeSubjectEmail, rewriteDiscoveredLedger, subjectLedgerKey } from './alias';
 import { runErasureTransaction, type DataSubjectDb, type DataSubjectTransactionalDb } from './subject';
 
 /** Shared by admission and the hourly recovery job. */
@@ -94,10 +94,48 @@ export async function createErasureRequest(
 
 type Claim = { id: string; subjectEmail: string; activeErasureKey: string | null };
 /** Read by ID within the subject transaction so retirement conflicts with progress. */
-export async function assertErasureClaim(db: DataSubjectDb, claim: Claim): Promise<void> {
+export async function assertErasureClaim(db: DataSubjectDb, claim: Claim): Promise<Date> {
   const row = await db.dataSubjectRequest.findUnique({ where: { id: claim.id } });
   if (!claim.activeErasureKey || !row || row.type !== 'ERASURE' || row.status !== 'PROCESSING' ||
       row.subjectEmail !== claim.subjectEmail || row.activeErasureKey !== claim.activeErasureKey) {
     throw new Error('Erasure claim is no longer active');
   }
+  if (!(row.updatedAt instanceof Date) || !Number.isFinite(row.updatedAt.getTime())) throw new Error('Invalid erasure progress');
+  return row.updatedAt;
+}
+
+/** Progress and product writes share the pass transaction. */
+export async function progressErasureRequest(tx: DataSubjectDb, claim: Claim) {
+  if (!claim.activeErasureKey) throw new Error('Erasure claim is no longer active');
+  await tx.dataSubjectRequest.update({ where: { id: claim.id, status: 'PROCESSING', activeErasureKey: claim.activeErasureKey }, data: { updatedAt: new Date() } });
+}
+
+/** Completion attests a read snapshot; later product writes remain possible. */
+export async function completeErasureRequest(db: DataSubjectTransactionalDb, claim: Claim, evidence: {
+  verifiedAt: Date; progress: Date; pass: number; notes: string; requestedByClerkId: string | null;
+  receipt: ReturnType<typeof processReceipt>;
+}) {
+  if (!claim.activeErasureKey) throw new Error('Erasure claim is no longer active');
+  const activeErasureKey = claim.activeErasureKey;
+  return runErasureTransaction(db, async tx => {
+    const progress = await assertErasureClaim(tx, claim);
+    if (!isFixedRequestNote(evidence.notes)) throw new Error('Invalid erasure completion note');
+    if (progress.getTime() !== evidence.progress.getTime()) throw new Error('Erasure progress changed');
+    await tx.dataSubjectRequest.update({
+      where: { id: claim.id, status: 'PROCESSING', activeErasureKey, updatedAt: evidence.progress },
+      data: { status: 'COMPLETED', activeErasureKey: null, completedAt: new Date(), notes: evidence.notes },
+    });
+    const receipt = processReceipt({ subjectEmail: claim.subjectEmail, requestId: claim.id, status: 'COMPLETED',
+      counts: evidence.receipt.counts, reason: evidence.receipt.reason, pass: evidence.pass, verifiedAt: evidence.verifiedAt.toISOString() });
+    await tx.auditLog.create({ data: { actorType: 'HUMAN', actorId: processActor(evidence.requestedByClerkId), action: ERASURE_VERIFIED_ACTION,
+      entityType: 'DataSubjectRequest', entityId: claim.id, diff: receipt } });
+    await tx.domainEvent.create({ data: { actorType: 'HUMAN', actorId: processActor(evidence.requestedByClerkId), name: ERASURE_VERIFIED_ACTION, payload: receipt } });
+  });
+}
+
+/** A retired worker must not overwrite the outcome of its replacement. */
+export async function failErasureRequest(db: DataSubjectDb, claim: Claim, notes: string) {
+  if (!['ERASURE_FAILED', 'ERASURE_VERIFICATION_INCOMPLETE', 'ERASURE_ROW_LIMIT_EXCEEDED', 'Volunteer waiver acceptance requires manual review before erasure'].includes(notes)) throw new Error('Invalid erasure failure note');
+  await db.dataSubjectRequest.updateMany({ where: { id: claim.id, status: 'PROCESSING', activeErasureKey: claim.activeErasureKey },
+    data: { status: 'FAILED', activeErasureKey: null, completedAt: new Date(), notes } });
 }

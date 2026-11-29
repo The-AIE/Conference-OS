@@ -654,7 +654,7 @@ function assertPrimaryWritePayloads(text: string, overrides: Readonly<Record<str
   const selectedImports: Record<string, Readonly<Record<string, readonly string[]>>> = {
     receipts: { zod: ['z'], 'node:util': ['isDeepStrictEqual'] },
     requests: {
-      './receipts': ['WATCHDOG_PROCESS_ACTION', 'processReceipt', 'processActor'],
+      './receipts': ['WATCHDOG_PROCESS_ACTION', 'ERASURE_VERIFIED_ACTION', 'processReceipt', 'processActor'],
       '@/lib/identity/provider': ['findUserIdsWithVerifiedEmail', 'findVerifiedEmailsForUser'],
     },
   };
@@ -1918,7 +1918,7 @@ it('does not exempt arbitrary process capabilities in an imported alias helper',
 it.each([
   ['subject', "export { anonymizeEmail, isAnonymizedEmail, subjectEmailLookupValues, volunteerErasedAlias } from './alias';", 'alias'],
   ['receipts', "import { z } from 'zod';", 'receipts'],
-  ['requests', "import { WATCHDOG_PROCESS_ACTION, processReceipt, processActor } from './receipts';", 'receipts'],
+  ['requests', "import { WATCHDOG_PROCESS_ACTION, ERASURE_VERIFIED_ACTION, processReceipt, processActor } from './receipts';", 'receipts'],
   ['requests', "import { findUserIdsWithVerifiedEmail, findVerifiedEmailsForUser } from '@/lib/identity/provider';", 'requests'],
   ['receipts', "import { isDeepStrictEqual } from 'node:util';", 'receipts'],
   ['receipts', "export { processActor } from './alias';", 'alias'],
@@ -1983,7 +1983,8 @@ it.each(['remove', 'duplicate'])('requires the exact moved claim and retirement 
     /await tx\.dataSubjectRequest\.update\([\s\S]*?\}\s*\}\)/,
     /await tx\.auditLog\.create\([\s\S]*?\}\s*\}\)/,
   ]) {
-    const calls = [...requests.matchAll(new RegExp(pattern, 'g'))];
+    const admission = requests.slice(0, requests.indexOf('type Claim ='));
+    const calls = [...admission.matchAll(new RegExp(pattern, 'g'))];
     expect(calls).toHaveLength(1);
     const call = calls[0][0];
     expect(() => assertPrimaryWritePayloads(text, { requests: requests.replace(call,

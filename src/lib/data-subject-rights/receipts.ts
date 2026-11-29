@@ -9,6 +9,7 @@ import { z } from 'zod';
 import { subjectLedgerKey, processActor } from './alias';
 import { DATA_SUBJECT_PROCESS_ACTIONS, ERASURE_PROCESS_ACTION, EXPORT_PROCESS_ACTION, WATCHDOG_PROCESS_ACTION } from './email-lookup';
 export { ERASURE_PROCESS_ACTION, EXPORT_PROCESS_ACTION, WATCHDOG_PROCESS_ACTION };
+export const ERASURE_VERIFIED_ACTION = DATA_SUBJECT_PROCESS_ACTIONS[3];
 // No caller-controlled token can approach the 254-byte indexed token limit.
 const token = z.string().max(128).regex(/^[a-zA-Z][a-zA-Z0-9_-]*$/);
 const countNames = [
@@ -22,10 +23,11 @@ const receiptSchema = z.object({
   subjectKey: z.string().regex(/^dsr1\.[0-9a-f]{64}$/),
   requestId: token,
   status: z.enum(['PROCESSING', 'COMPLETED', 'FAILED']),
+  verifiedAt: z.iso.datetime().optional(),
   pass: z.number().int().min(1).max(3).optional(),
   counts: z.partialRecord(z.enum(countNames), z.number().int().nonnegative().max(Number.MAX_SAFE_INTEGER)).default({}),
-  reason: z.enum(['ERR_JOB_004', 'ERASURE_FAILED', 'EXPORT_FAILED', 'UNVERIFIED_LINKED_ACCOUNT_ROWS_RETAINED', 'UNSUPPORTED_ACCOUNT_ID_ADDRESS_ONLY', 'UNVERIFIED_LINKED_ACCOUNT_ROWS_RETAINED; UNSUPPORTED_ACCOUNT_ID_ADDRESS_ONLY']).optional(),
-}).strict().refine(value => value.status === 'PROCESSING' ? value.pass !== undefined : value.pass === undefined);
+  reason: z.enum(['ERR_JOB_004', 'ERASURE_FAILED', 'ERASURE_VERIFICATION_INCOMPLETE', 'ERASURE_ROW_LIMIT_EXCEEDED', 'EXPORT_FAILED', 'UNVERIFIED_LINKED_ACCOUNT_ROWS_RETAINED', 'UNSUPPORTED_ACCOUNT_ID_ADDRESS_ONLY', 'UNVERIFIED_LINKED_ACCOUNT_ROWS_RETAINED; UNSUPPORTED_ACCOUNT_ID_ADDRESS_ONLY']).optional(),
+}).strict().refine(value => value.verifiedAt ? value.status === 'COMPLETED' && value.pass !== undefined : value.status === 'PROCESSING' ? value.pass !== undefined : value.pass === undefined);
 type ReceiptInput = Omit<z.input<typeof receiptSchema>, 'subjectKey'> & { subjectEmail: string };
 
 /** Only enumerated evidence reaches storage; no free text, snapshots or row-id arrays. */
