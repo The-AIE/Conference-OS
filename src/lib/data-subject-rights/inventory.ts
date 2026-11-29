@@ -397,7 +397,6 @@ export const PERSON_REFERENCE_EXEMPTIONS: Readonly<Record<string, string>> = {
   'CfpReviewRecusal.submissionId': PII_EXEMPTIONS.CfpReviewRecusal!,
   'SpeakerComm.cfpSubmissionId': 'OWNED/retained-link: recipient email establishes communication ownership; the related submission is retained and cannot widen the subject.',
   'VolunteerWaiverAcceptance.profileId': PII_EXEMPTIONS.VolunteerWaiverAcceptance!,
-  'VolunteerWaiverAcceptance.eventId': 'LINKED: eventId is the event component of the composite volunteer-profile relation; it preserves waiver evidence scope and cannot identify a person.',
   'VolunteerBenefitGrant.profileId': 'OWNED/retained-link: the grant keeps its volunteer-profile association while primary erasure clears only the two declared snapshots.',
   'CrmContactCollision.contactId': PII_EXEMPTIONS.CrmContactCollision!,
   // Explicit columns inherit the whole-row LINKED or CONFIG reason; new columns still fail the guard.

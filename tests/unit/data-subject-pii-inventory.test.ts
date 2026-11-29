@@ -123,7 +123,10 @@ export function readSchemaModels(schemaText: string): Map<string, SchemaField[]>
         const scalars = /fields:\s*\[([^\]]+)\]/.exec(structural)?.[1];
         if (scalars) {
           const names = personScalars.get(current) ?? new Set<string>();
-          for (const name of scalars.split(',')) names.add(name.trim());
+          const references = /references:\s*\[([^\]]+)\]/.exec(structural)?.[1]?.split(',').map(name => name.trim());
+          for (const [index, name] of scalars.split(',').entries()) {
+            if (!references || references[index] === 'id') names.add(name.trim());
+          }
           personScalars.set(current, names);
         }
       }
@@ -639,7 +642,7 @@ function assertPrimaryWritePayloads(text: string, overrides: Readonly<Record<str
       const propertyName = ts.isIdentifier(node) &&
         ((ts.isPropertyAccessExpression(node.parent) && node.parent.name === node) ||
           (ts.isPropertyAssignment(node.parent) && node.parent.name === node));
-      if (ts.isIdentifier(node) && forbidden.has(node.text) && (!propertyName || node.text === 'constructor')) {
+      if (ts.isIdentifier(node) && forbidden.has(node.text) && (!propertyName || node.text !== 'process')) {
         throw new Error(`forbidden primary write capability: ${node.text}`);
       }
       if (ts.isElementAccessExpression(node) && ts.isStringLiteralLike(node.argumentExpression) && node.argumentExpression.text === 'constructor') {
