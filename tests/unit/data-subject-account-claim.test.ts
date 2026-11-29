@@ -1,0 +1,143 @@
+/**
+ * Copyright (c) 2026 Mark R. Hinkle
+ * SPDX-License-Identifier: AGPL-3.0-or-later
+ */
+import { afterEach, beforeEach, expect, it, vi } from 'vitest';
+vi.mock('@/lib/identity/provider', () => ({ findUserIdsWithVerifiedEmail: vi.fn() }));
+import { findUserIdsWithVerifiedEmail } from '@/lib/identity/provider';
+import { createErasureRequest, DSAR_STALE_PROCESSING_MS } from '@/lib/data-subject-rights/requests';
+import { rewriteDiscoveredLedger, subjectLedgerKey } from '@/lib/data-subject-rights/alias';
+import type { DataSubjectTransactionalDb } from '@/lib/data-subject-rights/subject';
+
+const email = 'ada@example.com';
+const input = { subjectEmail: email, requestedByClerkId: 'user_operator' };
+type Row = Record<string, unknown> & { id: string; subjectEmail: string; status: string; type: string; updatedAt: Date };
+function ledger() {
+  const rows: Row[] = [];
+  const receipts: object[] = [];
+  let beforeTransaction = () => {};
+  const matches = (row: Row, where: Record<string, unknown>): boolean => Object.entries(where).every(([key, value]) => {
+    if (key === 'OR') return (value as Record<string, unknown>[]).some(item => matches(row, item));
+    if (value instanceof Date) return row[key] instanceof Date && (row[key] as Date).getTime() === value.getTime();
+    if (value && typeof value === 'object') {
+      const filter = value as { in?: string[]; equals?: string };
+      return filter.in ? filter.in.includes(String(row[key])) : String(row[key]).toLowerCase() === filter.equals?.toLowerCase();
+    }
+    return row[key] === value;
+  });
+  const dataSubjectRequest = {
+    findMany: async ({ where }: { where: Record<string, unknown> }) => rows.filter(row => matches(row, where)).map(row => ({ ...row })),
+    findUnique: async ({ where }: { where: Record<string, unknown> }) => rows.find(row => matches(row, where)) ?? null,
+    create: async ({ data }: { data: Row }) => {
+      if (data.activeErasureKey && rows.some(row => row.activeErasureKey === data.activeErasureKey)) throw { code: 'P2002' };
+      const row = { ...data, id: `request_${rows.length}`, requestedAt: new Date(), updatedAt: new Date() };
+      rows.push(row); return row;
+    },
+    update: async ({ where, data }: { where: Record<string, unknown>; data: object }) => {
+      const row = rows.find(row => matches(row, where));
+      if (!row) throw { code: 'P2025' };
+      Object.assign(row, { updatedAt: new Date() }, data); return row;
+    },
+    updateMany: async ({ where, data }: { where: Record<string, unknown>; data: object }) => {
+      const selected = rows.filter(row => matches(row, where));
+      selected.forEach(row => Object.assign(row, { updatedAt: new Date() }, data)); return { count: selected.length };
+    },
+  };
+  const db = { dataSubjectRequest, auditLog: { create: async ({ data }: { data: object }) => { receipts.push(data); } },
+    $transaction: async (fn: (tx: unknown) => unknown) => { beforeTransaction(); return fn(db); } };
+  return { db: db as unknown as DataSubjectTransactionalDb, rows, receipts, before: (fn: () => void) => { beforeTransaction = fn; } };
+}
+beforeEach(() => vi.mocked(findUserIdsWithVerifiedEmail).mockResolvedValue(['user_subject']));
+afterEach(() => vi.unstubAllEnvs());
+it('two verified addresses contend on one account claim', async () => {
+  const state = ledger();
+  const results = await Promise.allSettled([createErasureRequest(state.db, input), createErasureRequest(state.db, { ...input, subjectEmail: 'other@example.com' })]);
+  expect(results.filter(result => result.status === 'fulfilled')).toHaveLength(1);
+  expect(state.rows).toHaveLength(1);
+  expect(state.rows[0].activeErasureKey).not.toBe(state.rows[0].subjectEmail);
+  expect(JSON.stringify(state.rows)).not.toContain('user_subject');
+});
+it.each([{ owners: [] }, { owners: ['user_one', 'user_two'] }])('handles authoritative empty or ambiguous ownership: $owners', async ({ owners }) => {
+  vi.mocked(findUserIdsWithVerifiedEmail).mockResolvedValue(owners);
+  const state = ledger();
+  if (owners.length === 0) {
+    await createErasureRequest(state.db, input);
+    expect(state.rows[0].activeErasureKey).toBe(subjectLedgerKey(email));
+  } else {
+    await expect(createErasureRequest(state.db, input)).rejects.toThrow();
+    expect(state.rows).toEqual([]);
+  }
+});
+it('missing key, provider failure and invalid actor write nothing', async () => {
+  const state = ledger();
+  vi.stubEnv('DATA_SUBJECT_ERASURE_KEY', '');
+  await expect(createErasureRequest(state.db, input)).rejects.toThrow();
+  expect(state.rows).toEqual([]);
+  vi.unstubAllEnvs();
+  vi.mocked(findUserIdsWithVerifiedEmail).mockRejectedValueOnce(new Error('provider unavailable'));
+  await expect(createErasureRequest(state.db, input)).rejects.toThrow();
+  await expect(createErasureRequest(state.db, { ...input, requestedByClerkId: email })).rejects.toThrow();
+  expect(state.rows).toEqual([]);
+});
+it('retires a stale account claim under another address and preserves its ledger key', async () => {
+  const state = ledger();
+  await createErasureRequest(state.db, input);
+  const oldKey = state.rows[0].subjectEmail;
+  state.rows[0].updatedAt = new Date(Date.now() - DSAR_STALE_PROCESSING_MS - 1000);
+  await createErasureRequest(state.db, { ...input, subjectEmail: 'other@example.com' });
+  expect(state.rows[0]).toMatchObject({ status: 'FAILED', activeErasureKey: null, subjectEmail: oldKey });
+  expect(state.rows[1].activeErasureKey).not.toBeNull();
+  expect(state.receipts).toHaveLength(1);
+});
+it('refuses takeover when progress advances after stale discovery', async () => {
+  const state = ledger();
+  await createErasureRequest(state.db, input);
+  state.rows[0].updatedAt = new Date(Date.now() - DSAR_STALE_PROCESSING_MS - 1000);
+  state.before(() => { state.rows[0].updatedAt = new Date(); });
+  await expect(createErasureRequest(state.db, { ...input, subjectEmail: 'other@example.com' })).rejects.toThrow(/processing/);
+  expect(state.rows).toHaveLength(1);
+  expect(state.rows[0].status).toBe('PROCESSING');
+  expect(state.receipts).toEqual([]);
+});
+it('housekeeping removes notes and export pointers without renewing progress', async () => {
+  const state = ledger();
+  const stamp = new Date('2026-01-01T00:00:00Z');
+  state.rows.push({ id: 'old', subjectEmail: email, type: 'EXPORT', status: 'PROCESSING', updatedAt: stamp, notes: 'Ada Lovelace +15551234567', resultUrl: 'https://example.com/ada@example.com' });
+  await rewriteDiscoveredLedger(state.db, email, ['old']);
+  expect(state.rows[0]).toMatchObject({ subjectEmail: subjectLedgerKey(email), updatedAt: stamp, resultUrl: null });
+  expect(JSON.stringify(state.rows)).not.toContain('Ada Lovelace');
+  expect(JSON.stringify(state.rows)).not.toContain('+15551234567');
+});
+it('canonicalizes attributable historical evidence and refuses foreign or unknown shapes', async () => {
+  const { canonicalReceiptDelta } = await import('@/lib/data-subject-rights/receipts');
+  const context = { subjectEmail: email, requestIds: ['request_1'] };
+  const row = { id: 'audit_1', action: 'data_subject.erasure', actorType: 'HUMAN', actorId: 'user_operator', entityType: 'DataSubjectRequest', entityId: 'request_1', createdAt: new Date(), ip: '127.0.0.1', diff: { subjectEmail: email, registrationsUpdated: 2, detail: { [email]: 'Ada Lovelace +15551234567' } } };
+  const delta = canonicalReceiptDelta('AuditLog', row, context);
+  expect(delta).toMatchObject({ ip: null, diff: { subjectKey: subjectLedgerKey(email), requestId: 'request_1', counts: { registrationsUpdated: 2 } } });
+  expect(JSON.stringify(delta)).not.toContain(email);
+  expect(JSON.stringify(delta)).not.toContain('Ada Lovelace');
+  expect(canonicalReceiptDelta('AuditLog', { ...row, ...delta }, context)).toEqual({});
+  for (const diff of [{ ...row.diff, subjectEmail: 'bob@example.com' }, { ...row.diff, detail: { 'bob@example.com': 'neighbor' } }, { mystery: email }]) {
+    expect(() => canonicalReceiptDelta('AuditLog', { ...row, diff }, context)).toThrow();
+  }
+  expect(() => canonicalReceiptDelta('AuditLog', { ...row, actorId: email }, context)).toThrow();
+});
+it('a retired worker neither writes product rows nor replaces retirement evidence in catch', async () => {
+  const state = ledger();
+  const retiredAt = new Date('2026-02-02T00:00:00Z');
+  state.before(() => Object.assign(state.rows[0], { status: 'FAILED', activeErasureKey: null, updatedAt: retiredAt, notes: 'retirement evidence' }));
+  const { eraseDataSubject } = await import('@/lib/data-subject-rights');
+  await expect(eraseDataSubject(state.db, { ...input, confirm: true })).rejects.toThrow(/claim/);
+  expect(state.rows[0]).toMatchObject({ status: 'FAILED', activeErasureKey: null, updatedAt: retiredAt, notes: 'retirement evidence' });
+  expect(state.receipts).toEqual([]);
+});
+it('canonical DomainEvent evidence preserves dispatch state and refuses invalid timestamps', async () => {
+  const { canonicalReceiptDelta } = await import('@/lib/data-subject-rights/receipts');
+  const row = { id: 'event_1', name: 'data_subject.export', actorType: 'HUMAN', actorId: 'user_operator', createdAt: new Date(), dispatchedAt: new Date(), payload: { requestId: 'request_1', subjectEmail: email, name: 'Ada Lovelace', phone: '+15551234567', registrationCount: 1 } };
+  const context = { subjectEmail: email, requestIds: ['request_1'] };
+  const delta = canonicalReceiptDelta('DomainEvent', row, context);
+  expect(Object.keys(delta)).toEqual(['payload']);
+  expect(JSON.stringify(delta)).not.toContain('Ada Lovelace');
+  expect(canonicalReceiptDelta('DomainEvent', { ...row, ...delta }, context)).toEqual({});
+  expect(() => canonicalReceiptDelta('DomainEvent', { ...row, createdAt: new Date(NaN) }, context)).toThrow();
+});
