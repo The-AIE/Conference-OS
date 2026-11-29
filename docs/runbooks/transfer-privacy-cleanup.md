@@ -105,13 +105,16 @@ No API key, connection URL, identity, answer, or profile is printed by the scrip
 
 ## Verification
 
-- `npx vitest run tests/unit/ticket-transfer-privacy.test.ts --maxWorkers=3`
-  exercises the real action with transactional in-memory storage.
+- `npx vitest run tests/unit/ticket-transfer-privacy.test.ts --maxWorkers=2`
+  exercises the real action against transactional in-memory storage.
 - `node --test scripts/cleanup-transferred-registration-data.test.mjs`
-  tests cleanup against in-memory storage; it does not connect to a database.
-- For the action's PostgreSQL tests, create a disposable loopback database named
-  `cos_transfer_test`, set `DATABASE_URL` to it without query parameters, replay
-  migrations with `npx prisma migrate deploy`, then run
-  `npx vitest run --config tests/integration/ticket-transfer.config.ts`.
-  These tests exercise commit, replay and rollback against PostgreSQL and remove
-  their event fixtures. They do not invoke the historical cleanup script.
+  tests historical cleanup against in-memory storage without connecting to a database.
+- Run the PostgreSQL integration suite exactly as CI does:
+  `COS_REQUIRE_POSTGRES=1 npx vitest run --config vitest.integration.config.ts --reporter=verbose`.
+  PostgreSQL server binaries must be installed. The shared `describeWithPostgres`
+  harness creates an isolated loopback database, replays committed migrations,
+  and stops the server and removes its data directory after the suite. It ignores
+  ambient database URLs; no manually prepared database is required.
+- `tests/integration/ticket-transfer.integration.ts` exercises transfer commit,
+  replay and rollback against PostgreSQL. It does not invoke the historical
+  cleanup script. To run only this suite, append its path to the CI command above.
