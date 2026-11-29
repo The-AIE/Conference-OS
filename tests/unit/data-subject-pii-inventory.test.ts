@@ -1545,10 +1545,10 @@ it('rejects a schema delegate on a shadowed unbound tx object', () => {
     '{ const tx = { registrationAnswer: { updateMany: () => 0 } }; tx.registrationAnswer.updateMany(); }\nconst emails ='))).toThrow(new Error('unrecognized client receiver cannot prove the write contract'));
 });
 it.each([
-  ['requests', "status: 'PROCESSING'", "status: 'COMPLETED'"],
-  ['erase', "status: 'FAILED'", "status: 'COMPLETED'"],
-  ['requests', "type: 'ERASURE'", "type: 'EXPORT'"],
-])('rejects an outer ledger lifecycle change in %s from %s to %s', (module, before, after) => {
+  ["status: 'PROCESSING'", "status: 'COMPLETED'", 'requests'],
+  ["status: 'FAILED'", "status: 'COMPLETED'", 'erase'],
+  ["type: 'ERASURE'", "type: 'EXPORT'", 'requests'],
+])('rejects an outer ledger lifecycle change from %s to %s', (before, after, module) => {
   const text = readFileSync(path.resolve('src/lib/data-subject-rights/erase.ts'), 'utf8');
   const source = readFileSync(path.resolve(`src/lib/data-subject-rights/${module}.ts`), 'utf8');
   expect(source).toContain(before);
@@ -1935,7 +1935,7 @@ it.each([
   ['receipts', "export * from './alias';"],
   ['receipts', "export { processActor as other } from './alias';"],
   ['receipts', "export { processActor } from './unlisted';"],
-])('rejects an unreviewed P3 dependency in %s: %s', (module, statement) => {
+])('rejects an unreviewed P3a dependency in %s: %s', (module, statement) => {
   const text = `import * as reviewedHelper from './${module}';\n${readFileSync(path.resolve('src/lib/data-subject-rights/erase.ts'), 'utf8')}`;
   const original = readFileSync(path.resolve(`src/lib/data-subject-rights/${module}.ts`), 'utf8');
   expect(() => assertPrimaryWritePayloads(text, { [module]: `${statement}\n${original}` }))
