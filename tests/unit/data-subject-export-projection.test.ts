@@ -549,3 +549,16 @@ describe("second thread-round regressions", () => {
     expect(maskExportJson("%2b41 56 28 34 71", { ...subject, phones: ["4156283471"] })).toBe("[redacted]");
   });
 });
+
+
+describe("stored phone normalization", () => {
+  it("uses lookup normalization for a phone column while keeping prose and keys strict", () => {
+    const value = "+1 (415) 628-3471 ext. 23";
+    const identity = { ...subject, phones: ["+14156283471 ext. 23"] };
+    const policy = EXPORT_POLICIES.find(p => p.model === "CrmContact")!;
+    expect(projectExportRow("CrmContact", { ...fixture(policy), phone: value }, identity, 1, { by: "phone-only" }).phone)
+      .toBe("1415628347123");
+    expect(project("CrmContact", { phone: value }).phone).toBe("[redacted]");
+    expect(maskExportJson({ [value]: value }, identity)).toEqual({ entries: [{ key: "_redacted_1", value: "[redacted]" }] });
+  });
+});
