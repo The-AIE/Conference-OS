@@ -42,9 +42,13 @@ function fixture(policy: ExportPolicy): Record<string, unknown> {
     return [key, value];
   }));
 }
-function project(model: string, overrides: Record<string, unknown> = {}, ordinal = 1, provenance: ExportProvenance = { by: "email" }) {
+function fixtureProvenance(policy: ExportPolicy): ExportProvenance {
+  return Object.values(policy.fields).some(field => field === "email" || field === "email?")
+    ? { by: "email" } : { by: "parent", parentTransferredAt: null };
+}
+function project(model: string, overrides: Record<string, unknown> = {}, ordinal = 1, provenance?: ExportProvenance) {
   const policy = EXPORT_POLICIES.find(p => p.model === model)!;
-  return projectExportRow(model, { ...fixture(policy), ...overrides }, subject, ordinal, provenance);
+  return projectExportRow(model, { ...fixture(policy), ...overrides }, subject, ordinal, provenance ?? fixtureProvenance(policy));
 }
 afterEach(() => vi.unstubAllEnvs());
 
@@ -62,7 +66,7 @@ describe("pure catalog export projection", () => {
   it.each(EXPORT_POLICIES.map(policy => [policy.model, policy] as const))("projects %s without raw ids, extras or source writes", (_model, policy) => {
     const input = { ...fixture(policy), claimToken: "secret-token", actorId: "foreign-account", relation: { email: bob } };
     const before = structuredClone(input);
-    const output = projectExportRow(policy.model, input, subject, 3, { by: "email" });
+    const output = projectExportRow(policy.model, input, subject, 3, fixtureProvenance(policy));
     expect(Object.keys(output).sort()).toEqual([...policy.exportFields].sort());
     expect(input).toEqual(before);
     expect(output).not.toHaveProperty("claimToken");
@@ -265,7 +269,7 @@ describe("coordinator authorship rules", () => {
         const clean = Object.fromEntries(Object.entries(fixture(policy)).map(([name, original]) => [name,
           typeof policy.fields[name] === "object" && "authored" in policy.fields[name] && policy.fields[name].authored !== "other"
             ? (Array.isArray(original) ? ["own"] : "own") : original]));
-        const serialized = JSON.stringify(projectExportRow(model, { ...clean, [field]: input }, subject, 1, { by: "email" }));
+        const serialized = JSON.stringify(projectExportRow(model, { ...clean, [field]: input }, subject, 1, fixtureProvenance(policy)));
         for (const token of foreign) expect(serialized).not.toContain(token);
       }
     },
@@ -376,7 +380,7 @@ describe("round-four ownership provenance", () => {
     expect(output).toMatchObject({ ...expected, email: "[redacted]", phone: "14156283471" });
     expect(JSON.stringify(output)).not.toContain("Bob");
   });
-  it.each([undefined, null, new Date("2026-01-01T00:00:00.000Z")])("masks pre-transfer children with createdAt %s", rowCreatedAt => {
+  it.each([undefined, null, new Date("2026-01-01T00:00:00.000Z"), date])("masks pre-transfer children with createdAt %s", rowCreatedAt => {
     const provenance: ExportProvenance = { by: "parent", parentTransferredAt: date, rowCreatedAt };
     expect(project("RegistrationAnswer", { value: "Bob's private answer" }, 1, provenance).value).toBe("[redacted]");
     expect(project("DirectoryProfile", { fieldVisibility: { bio: true }, bio: "Bob Brown", interests: ["Bob's interests"],
@@ -385,13 +389,13 @@ describe("round-four ownership provenance", () => {
         interests: ["[redacted]"], photoUrl: "[redacted]", xHandle: "[redacted]", linkedinUrl: "[redacted]", websiteUrl: "[redacted]", githubUrl: "[redacted]" });
   });
   it.each([
-    { by: "email" }, { by: "clerk" }, { by: "parent" },
-    { by: "parent", parentTransferredAt: date, rowCreatedAt: date },
+    { by: "clerk" }, { by: "parent", parentTransferredAt: null },
     { by: "parent", parentTransferredAt: date, rowCreatedAt: new Date("2026-01-03T00:00:00.000Z") },
   ] satisfies ExportProvenance[])("preserves answers for proven current ownership: %j", provenance => {
     expect(project("RegistrationAnswer", { value: "Ada's answer mentions Bob" }, 1, provenance).value).toBe("Ada's answer mentions Bob");
   });
-  it.each([undefined, null, {}, { by: "unknown" }, { by: "parent", parentTransferredAt: "2026-01-01" },
+  it.each([undefined, null, {}, { by: "unknown" }, { by: "parent" },
+    { by: "parent", parentTransferredAt: undefined }, { by: "email", unexpected: true }, { by: "parent", parentTransferredAt: "2026-01-01" },
     { by: "parent", parentTransferredAt: new Date(NaN) }, { by: "parent", rowCreatedAt: new Date(NaN) }])(
     "rejects missing or invalid provenance: %j", provenance => {
       const row = fixture(EXPORT_POLICIES.find(p => p.model === "Registration")!);
@@ -403,6 +407,8 @@ describe("round-four ownership provenance", () => {
     expect(project("RegistrationAnswer", { value }, 1, { by: "parent", parentTransferredAt: date }).value)
       .toEqual(["[redacted]", "ada@example.com"]);
     expect(project("RegistrationAnswer", { value }, 1, { by: "parent", parentTransferredAt: date, rowCreatedAt: date }).value)
+      .toEqual(["[redacted]", "ada@example.com"]);
+    expect(project("RegistrationAnswer", { value }, 1, { by: "parent", parentTransferredAt: date, rowCreatedAt: new Date(date.getTime() + 1) }).value)
       .toEqual(["Bob Brown", "ada@example.com"]);
   });
   it("rejects provenance accessors without executing them", () => {
@@ -456,5 +462,34 @@ describe("round-four fixed phone identity", () => {
     expect(maskExportJson({ "(415) 628-3471": "(415) 628-3471" }, identity)).toEqual({ entries: [
       { key: expected === "[redacted]" ? "_redacted_1" : expected, value: expected },
     ] });
+  });
+});
+
+
+describe("thread-round provenance and answer regressions", () => {
+  it.each(["email", "clerk", "parent", "phone-only"] as const)("restricts transferred rows for %s provenance", by => {
+    for (const rowCreatedAt of [undefined, null, new Date(date.getTime() - 1), date]) {
+      expect(project("Registration", { firstName: "Bob", organization: "Bob Inc" }, 1,
+        { by, parentTransferredAt: date, rowCreatedAt })).toMatchObject({ firstName: "[redacted]", organization: "[redacted]" });
+    }
+    expect(project("Registration", { firstName: "Ada" }, 1,
+      { by, parentTransferredAt: date, rowCreatedAt: new Date(date.getTime() + 1) }).firstName)
+      .toBe(by === "phone-only" ? "[redacted]" : "Ada");
+  });
+  it.each(EXPORT_POLICIES.filter(policy => !Object.values(policy.fields).some(field => field === "email" || field === "email?")))
+    ("rejects email provenance without an email field on $model", policy => {
+      expect(() => projectExportRow(policy.model, fixture(policy), subject, 1, { by: "email" })).toThrow("EXPORT_PROJECTION_INVALID");
+    });
+  it.each(["12345678901234567", "true", "1e999", "null", '"Ada"', '["Ada"]', '{"name":"Ada"}'])
+    ("preserves the stored plain answer string %s", value => {
+      expect(project("RegistrationAnswer", { value }).value).toBe(value);
+      expect(project("RegistrationAnswer", { value }, 1, { by: "phone-only" }).value).toBe("[redacted]");
+    });
+  it("masks whitespace-led leaves and keys without stalling", () => {
+    const value = " \t".repeat(32_000) + "x";
+    const started = performance.now();
+    expect(project("SpeakerComm", { body: value }).body).toBe("[redacted]");
+    expect(maskExportJson({ [value]: value }, subject)).toEqual({ entries: [{ key: "_redacted_1", value: "[redacted]" }] });
+    expect(performance.now() - started).toBeLessThan(500);
   });
 });
