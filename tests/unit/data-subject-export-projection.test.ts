@@ -147,7 +147,7 @@ describe("pure catalog export projection", () => {
   });
   it("states exactly the coordinator disclosure", () => {
     expect(EXPORT_PROJECTION_KNOWN_LIMITS).toEqual([
-      "Subject and identity fields are exported as stored only when caller-supplied provenance establishes ownership by email or Clerk id, directly or through an authorized parent, and the row is not a pre-transfer child. Such content may include third-party details. Phone-only matches and rows created at or before a parent transfer (or with unknown creation time after a transfer) use the strict allowlist for those fields. Billing text is exported as stored only to the purchaser under those ownership rules; billing-contact-only subjects receive the strict allowlist. Other free text and payloads retain only whole subject identifiers and canonical four-digit-year ISO timestamps under JSON date keys; other JSON scalars are masked. Declared scalar and enum fields use their separate allowlists, and nullable text may remain null; name-only matching is not attempted. Sealed values require a field-specific opener and otherwise are never emitted.",
+      "Subject and identity fields are exported as stored only when caller-supplied provenance establishes ownership by email or Clerk id, directly or through an authorized parent, and the row is not a pre-transfer child. Such content may include third-party details. Phone-only matches and rows created at or before a parent transfer (or with unknown creation time after a transfer) use the strict allowlist for those fields. Billing text is exported as stored only to the purchaser under those ownership rules; billing-contact-only subjects receive the strict allowlist. Other free text and payloads retain only whole subject identifiers and canonical four-digit-year ISO timestamps under JSON date keys; other JSON scalars are masked. Declared scalar and enum fields use their separate allowlists, and nullable text may remain null; name-only matching is not attempted. Sealed values require a field-specific opener and otherwise are never emitted. Unsealed scalar text exceeding the per-string limit or starting with the sealed prefix is masked; structured payload, decryption, and aggregate-limit failures reject the row.",
     ]);
   });
   it("charges decrypted answer strings and arrays to the row's limits", () => {
@@ -320,8 +320,8 @@ describe("round-three literal regressions", () => {
     expect(project("VolunteerProfile", { interests: [long] }).interests).toEqual(["[redacted]"]);
     expect(project("TicketOrder", { purchaserEmail: bob, billingCompany: long }).billingCompany).toBe("[redacted]");
     expect(maskExportJson([long], subject)).toEqual(["[redacted]"]);
-    expect(() => project("Registration", { firstName: long })).toThrow("EXPORT_PROJECTION_INVALID");
-    expect(() => project("TicketOrder", { billingCompany: long })).toThrow("EXPORT_PROJECTION_INVALID");
+    expect(project("Registration", { firstName: long }).firstName).toBe("[redacted]");
+    expect(project("TicketOrder", { billingCompany: long }).billingCompany).toBe("[redacted]");
     expect(() => maskExportJson(["x".repeat(262_145)], subject)).toThrow("EXPORT_PROJECTION_INVALID");
   });
   it.each([

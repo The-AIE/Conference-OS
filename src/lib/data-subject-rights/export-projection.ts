@@ -24,7 +24,7 @@ export type ExportProvenance = {
 );
 export const EXPORT_PROJECTION_LIMITS = Object.freeze({ depth: 32, nodes: 10_000, text: 16_384, totalText: 262_144 });
 export const EXPORT_PROJECTION_KNOWN_LIMITS = Object.freeze([
-  "Subject and identity fields are exported as stored only when caller-supplied provenance establishes ownership by email or Clerk id, directly or through an authorized parent, and the row is not a pre-transfer child. Such content may include third-party details. Phone-only matches and rows created at or before a parent transfer (or with unknown creation time after a transfer) use the strict allowlist for those fields. Billing text is exported as stored only to the purchaser under those ownership rules; billing-contact-only subjects receive the strict allowlist. Other free text and payloads retain only whole subject identifiers and canonical four-digit-year ISO timestamps under JSON date keys; other JSON scalars are masked. Declared scalar and enum fields use their separate allowlists, and nullable text may remain null; name-only matching is not attempted. Sealed values require a field-specific opener and otherwise are never emitted.",
+  "Subject and identity fields are exported as stored only when caller-supplied provenance establishes ownership by email or Clerk id, directly or through an authorized parent, and the row is not a pre-transfer child. Such content may include third-party details. Phone-only matches and rows created at or before a parent transfer (or with unknown creation time after a transfer) use the strict allowlist for those fields. Billing text is exported as stored only to the purchaser under those ownership rules; billing-contact-only subjects receive the strict allowlist. Other free text and payloads retain only whole subject identifiers and canonical four-digit-year ISO timestamps under JSON date keys; other JSON scalars are masked. Declared scalar and enum fields use their separate allowlists, and nullable text may remain null; name-only matching is not attempted. Sealed values require a field-specific opener and otherwise are never emitted. Unsealed scalar text exceeding the per-string limit or starting with the sealed prefix is masked; structured payload, decryption, and aggregate-limit failures reject the row.",
 ]);
 const REDACTED = "[redacted]";
 function invalid(): never { throw new Error("EXPORT_PROJECTION_INVALID"); }
@@ -152,9 +152,6 @@ export function maskExportJson(value: unknown, identity: ExportIdentity): unknow
   return jsonValue(value, identitySnapshot(identity), budget());
 }
 
-const purchaserFields = new Set([
-  "purchaserFirstName", "purchaserLastName", "billingCompany", "billingContactName", "billingAddress", "taxId",
-]);
 function fieldValue(value: unknown, treatment: FieldTreatment, identity: ExportIdentity, rowNumber: number, limits: Budget): unknown {
   const type = typeof treatment === "string" ? treatment : "kind" in treatment ? treatment.kind : "enum";
   const nullable = type.endsWith("?") || (typeof treatment === "object" && "values" in treatment && treatment.nullable);
@@ -198,7 +195,12 @@ function fieldValue(value: unknown, treatment: FieldTreatment, identity: ExportI
     const phone = matchingPhone(value, identity);
     return phone === undefined ? REDACTED : phoneDigits(phone);
   }
-  if (kind === "text") return emitVerbatim ? verbatim(value) : exactIdentifier(value, identity) ?? REDACTED;
+  if (kind === "text") {
+    // Unsealed scalar prose can be withheld without losing the rest of the row.
+    // Aggregate limits, structured payloads, and answer decryption still fail closed.
+    if (emitVerbatim) return value.length > EXPORT_PROJECTION_LIMITS.text || isSealedJsonField(value) ? REDACTED : verbatim(value);
+    return exactIdentifier(value, identity) ?? REDACTED;
+  }
   return invalid();
 }
 
@@ -224,8 +226,8 @@ export function projectExportRow(model: string, row: Record<string, unknown>, id
   return Object.fromEntries(policy.exportFields.map(field => {
     const declared = policy.fields[field]!;
     // Downgrade before traversal; ambiguous ownership never authorizes prose.
-    const treatment = (restricted || (model === "TicketOrder" && purchaserFields.has(field) && !partyMatches("purchaserEmail"))) &&
-      typeof declared === "object" && "authored" in declared
+    const authored = typeof declared === "object" && "authored" in declared;
+    const treatment = authored && (restricted || (declared.ownerEmailField !== undefined && !partyMatches(declared.ownerEmailField)))
       ? { ...declared, authored: "other" as const } : declared;
     return [field, fieldValue(props[field]!.value, treatment, fixed, rowNumber, limits)];
   }));
