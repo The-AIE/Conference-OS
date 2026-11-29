@@ -203,3 +203,28 @@ it('stored registration and operator IDs never widen CFP account ownership', asy
   expect(result.cfpSubmissionsUpdated).toBe(0);
   expect(foreign).toEqual({ id: 'cfp_1', email: 'bob@example.com', clerkUserId: 'user_foreign', firstName: 'Bob', lastName: 'Neighbor' });
 });
+it('historical ledger housekeeping refuses an ambiguous operator before any rewrite', async () => {
+  const state = ledger();
+  state.rows.push({ id: 'old', subjectEmail: email, type: 'EXPORT', status: 'COMPLETED', updatedAt: new Date(), requestedByClerkId: email });
+  const before = structuredClone(state.rows);
+  await expect(rewriteDiscoveredLedger(state.db, email, ['old'])).rejects.toThrow(/operator/);
+  expect(state.rows).toEqual(before);
+});
+it('stale retirement and its receipt roll back together', async () => {
+  const state = ledger();
+  await createErasureRequest(state.db, input);
+  state.rows[0].updatedAt = new Date(Date.now() - DSAR_STALE_PROCESSING_MS - 1000);
+  const before = structuredClone(state.rows);
+  Object.assign(state.db, { auditLog: { create: async () => { throw new Error('receipt unavailable'); } } });
+  await expect(createErasureRequest(state.db, { ...input, subjectEmail: 'other@example.com' })).rejects.toThrow('receipt unavailable');
+  expect(state.rows).toEqual(before);
+  expect(state.receipts).toEqual([]);
+});
+it('canonical ledger housekeeping is a write-free fixed point', async () => {
+  const state = ledger();
+  state.rows.push({ id: 'old', subjectEmail: email, type: 'EXPORT', status: 'COMPLETED', updatedAt: new Date() });
+  await rewriteDiscoveredLedger(state.db, email, ['old']);
+  const update = vi.spyOn(state.db.dataSubjectRequest, 'update');
+  await rewriteDiscoveredLedger(state.db, email, ['old']);
+  expect(update).not.toHaveBeenCalled();
+});
