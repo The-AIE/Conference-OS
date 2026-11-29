@@ -118,7 +118,8 @@ export async function eraseDataSubject(
         let volunteerProfilesUpdated = 0;
         let volunteerBenefitGrantsUpdated = 0;
 
-        if (liveRegs.length > 0 || !allMatchedAlreadyErased) {
+        // Discover each table's live matches even when every registration is erased.
+        {
           // Group by the payload of registrationErasureUpdate(current email).
           if (liveRegs.length > 0) {
             registrationsUpdated += await writeErasureGroups(
@@ -336,8 +337,6 @@ export async function eraseDataSubject(
           );
         }
 
-        // Independent of the registration-centric skip above. An already
-        // erased registration must not leave a live volunteer profile in place.
         // Profiles stay per-row: the alias includes profile.id, so they do
         // not share a payload. Grants share one payload and are set-based.
         for (const profile of volunteerProfiles) {

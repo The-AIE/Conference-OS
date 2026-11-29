@@ -9,7 +9,7 @@ export async function createErasureRequest(
   erasureKeyBytes();
   const email = normalizeSubjectEmail(input.subjectEmail);
   if (!isValidSubjectEmail(email)) throw new Error('Invalid subject email');
-  processActor(input.requestedByClerkId);
+  if (processActor(input.requestedByClerkId) === 'unknown') throw new Error('Invalid process operator identifier');
   // Provider calls are outside every database transaction. Missing configuration throws.
   const verified = await findUserIdsWithVerifiedEmail(email);
   if (!Array.isArray(verified) || verified.some(id => typeof id !== 'string')) throw new Error('Invalid verified subject ownership');

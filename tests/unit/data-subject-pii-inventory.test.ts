@@ -786,6 +786,7 @@ function assertPrimaryWritePayloads(text: string, overrides: Readonly<Record<str
   let transactionCompletions = 0;
   const claimAdmissions: ts.CallExpression[] = [];
   const claimChecks: ts.CallExpression[] = [];
+  const terminalRequests: ts.Identifier[] = [];
   const bind = (parameter: ts.ParameterDeclaration, readOnly: boolean) => {
     if (!ts.isIdentifier(parameter.name) || parameter.initializer || parameter.dotDotDotToken) throw new Error('transaction client parameter must be a direct binding');
     const symbol = symbolOf(parameter.name);
@@ -891,6 +892,13 @@ function assertPrimaryWritePayloads(text: string, overrides: Readonly<Record<str
             "{id:request.id,status:'PROCESSING',activeErasureKey:request.activeErasureKey}") {
         throw new Error('terminal ledger write must select the current processing claim');
       }
+      const collectRequests = (node: ts.Node): void => {
+        if (ts.isPropertyAccessExpression(node) && ts.isIdentifier(node.expression) && node.expression.text === 'request') {
+          terminalRequests.push(node.expression);
+        }
+        ts.forEachChild(node, collectRequests);
+      };
+      collectRequests(where.initializer);
     }
     const literal = (key: string): string | undefined => {
       const property = payload.properties.find(prop => ts.isPropertyAssignment(prop) && ts.isIdentifier(prop.name) && prop.name.text === key);
@@ -1051,6 +1059,9 @@ function assertPrimaryWritePayloads(text: string, overrides: Readonly<Record<str
       !ts.isVariableStatement(requestBinding.parent.parent) ||
       requestBinding.parent.parent.parent !== trusted('erase', 'eraseDataSubject').body) {
     throw new Error('claim admission must directly bind the awaited request');
+  }
+  if (terminalRequests.some(node => symbolOf(node) !== symbolOf(requestBinding.name))) {
+    throw new Error('terminal ledger write must reference the admitted request binding');
   }
   const eraser = trusted('erase', 'eraseDataSubject');
   const subjectBinding = eraser.body!.statements.filter(ts.isVariableStatement)
@@ -2001,6 +2012,17 @@ it.each([
     expect(() => assertPrimaryWritePayloads(mutated))
       .toThrow(new Error('terminal ledger write must select the current processing claim'));
   }
+});
+it.each(['tx.dataSubjectRequest.update', 'db.dataSubjectRequest.updateMany'])('rejects a terminal write through a shadowed request: %s', method => {
+  const text = readFileSync(path.resolve('src/lib/data-subject-rights/erase.ts'), 'utf8');
+  const start = text.indexOf(`await ${method}({`);
+  // Match either indentation used by the transaction and catch write sites.
+  const call = text.slice(start).match(/^await [\s\S]*?\n\s*\}\);/)?.[0];
+  expect(start).toBeGreaterThan(-1);
+  expect(call).toBeDefined();
+  const mutated = text.replace(call!, `{ const request = { id: 'other', activeErasureKey: 'other' }; ${call} }`);
+  expect(() => assertPrimaryWritePayloads(mutated))
+    .toThrow(new Error('terminal ledger write must reference the admitted request binding'));
 });
 it.each([
   'await db.registration.updateMany({ data: {} });',

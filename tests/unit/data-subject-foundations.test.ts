@@ -187,7 +187,7 @@ describe('unwired data-subject foundations', () => {
     expect(db.dataSubjectRequest.findMany.mock.calls[1][0]).toEqual({ where: { id: { in: ['ada'] } } });
   });
 
-  it('retries completed-row housekeeping after a concurrent metadata update without restoring the stale timestamp', async () => {
+  it('retries a ledger rewrite after concurrent progress without restoring the stale timestamp', async () => {
     const old = new Date('2026-01-01');
     const current = new Date('2026-01-02');
     const row = { id: 'ada', subjectEmail: EMAIL, status: 'COMPLETED', type: 'ERASURE', updatedAt: old };

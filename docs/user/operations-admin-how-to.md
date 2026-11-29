@@ -219,8 +219,11 @@ waiver manual-review failures, completion counts, and retirement reasons.
 A completed erasure marked `UNVERIFIED_LINKED_ACCOUNT_ROWS_RETAINED` means a
 registration linked to an account whose ownership was not verified for this
 request. Address-matched data was erased, but account-keyed rows (such as CFP
-submissions under another email) were retained. Ask the subject to make the
-request while signed in to that account. The code appears in the request notes
+submissions under another email) were retained. To reach those account-keyed rows,
+submit the request for an address the identity provider confirms is verified for
+that account at admission. Signing in alone does not establish ownership for this
+operator flow: retrying the same unverified address returns the same retention
+reason. The code appears in the request notes
 and completion result; completion does not claim those retained rows were erased.
 
 Historical receipt canonicalization is available to the forthcoming catalog

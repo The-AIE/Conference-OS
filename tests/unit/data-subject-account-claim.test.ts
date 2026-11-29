@@ -85,6 +85,23 @@ it('missing key, provider failure and invalid actor write nothing', async () => 
   await expect(createErasureRequest(state.db, { ...input, requestedByClerkId: email })).rejects.toThrow();
   expect(state.rows).toEqual([]);
 });
+it.each([null, '', 'unknown'])('rejects an unavailable actor before new erasure admission: %s', async requestedByClerkId => {
+  const state = ledger();
+  state.rows.push({ id: 'old', subjectEmail: email, type: 'ERASURE', status: 'PROCESSING', activeErasureKey: null,
+    updatedAt: new Date(Date.now() - DSAR_STALE_PROCESSING_MS - 1000) });
+  const before = structuredClone(state.rows);
+  await expect(createErasureRequest(state.db, { ...input, requestedByClerkId })).rejects.toThrow('Invalid process operator identifier');
+  expect(state.rows).toEqual(before);
+  expect(state.receipts).toEqual([]);
+});
+it.each([null, '', 'unknown'])('preserves historical unknown-actor fallback during ledger rewrite: %s', async requestedByClerkId => {
+  const state = ledger();
+  state.rows.push({ id: 'old', subjectEmail: email, type: 'ERASURE', status: 'COMPLETED', updatedAt: new Date(), requestedByClerkId });
+  await rewriteDiscoveredLedger(state.db, email, ['old']);
+  expect(state.rows[0]).toMatchObject({ requestedByClerkId: 'unknown', subjectEmail: subjectLedgerKey(email) });
+  await createErasureRequest(state.db, input);
+  expect(state.rows[1]).toMatchObject({ requestedByClerkId: 'user_operator', status: 'PROCESSING' });
+});
 it('retires a stale account claim under another address and preserves its ledger key', async () => {
   const state = ledger();
   await createErasureRequest(state.db, input);

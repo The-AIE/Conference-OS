@@ -1822,6 +1822,33 @@ describe('eraseDataSubject crash-resume (#1725)', () => {
     expect(String(db._state.requests[0]?.notes)).toMatch(/no matching records/i);
   });
 
+  it.each([null, 'user_unverified'])('erases live address matches after registration erasure without verified accounts: %s', async clerkUserId => {
+    vi.mocked(findUserIdsWithVerifiedEmail).mockResolvedValue([]);
+    const email = 'ada@example.com';
+    const alias = anonymizeEmail(email);
+    const neighbor = 'grace@example.com';
+    const db = createMockDb({
+      registrations: [makeReg({ ...registrationErasureUpdate(email), clerkUserId }), makeOtherReg()],
+      scholarships: [makeScholarship(), makeScholarship({ id: 'sch_neighbor', email: neighbor })],
+      cfps: [email, neighbor].map((address, i) => ({ id: `cfp_${i}`, email: address, clerkUserId, firstName: 'Ada', lastName: 'Lovelace', bio: 'Private bio' })),
+      orders: [email, neighbor].map((address, i) => ({ id: `order_${i}`, purchaserEmail: address, billingEmail: address, purchaserFirstName: 'Ada', billingContactName: 'Ada Lovelace', billingAddress: 'Private address' })),
+    });
+    const before = structuredClone({ registrations: db._state.registrations, scholarships: db._state.scholarships, cfps: db._state.cfps, orders: db._state.orders });
+    expect(isRegistrationErased(piiSnapshot(before.registrations[0]))).toBe(true);
+    const result = await eraseDataSubject(db, ERASE_INPUT);
+    expect(result).toMatchObject({ status: 'COMPLETED', alreadyErased: false, registrationsUpdated: 0,
+      scholarshipApplicationsUpdated: 1, cfpSubmissionsUpdated: 1, ticketOrdersUpdated: 1 });
+    expect(db._state.registrations).toEqual(before.registrations);
+    expect(db._state.scholarships[0]).toMatchObject({ email: alias, firstName: REDACTED_NAME, careerSituation: '[redacted]' });
+    expect(db._state.cfps[0]).toMatchObject({ email: alias, firstName: REDACTED_NAME, bio: '[redacted]' });
+    expect(db._state.orders[0]).toMatchObject({ purchaserEmail: alias, billingEmail: alias, billingAddress: '[redacted]' });
+    for (const table of ['scholarships', 'cfps', 'orders'] as const) expect(db._state[table][1]).toEqual(before[table][1]);
+    expect(result.reason).toBe(clerkUserId ? 'UNVERIFIED_LINKED_ACCOUNT_ROWS_RETAINED' : undefined);
+    for (const evidence of [db._state.requests, db._state.audits]) {
+      expect(JSON.stringify(evidence).includes('UNVERIFIED_LINKED_ACCOUNT_ROWS_RETAINED')).toBe(clerkUserId !== null);
+    }
+  });
+
   it('already-erased matching registrations complete without rewriting the anonymized email', async () => {
     const erasedEmail = anonymizeEmail('ada@example.com');
     const db = createMockDb({
