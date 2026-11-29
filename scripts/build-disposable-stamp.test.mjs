@@ -4,6 +4,9 @@
  */
 
 import assert from "node:assert/strict";
+import { mkdtemp, rm, writeFile } from "node:fs/promises";
+import { tmpdir } from "node:os";
+import path from "node:path";
 import test from "node:test";
 import pg from "pg";
 import { createDefaultStampClient } from "./build-disposable-stamp.mjs";
@@ -55,7 +58,6 @@ test("stamp and ledger clients use the effective host and requested TLS policy",
     ["plain IPv6 loopback stays non-TLS", "postgresql://user:password@[::1]:5432/app", "::1", false],
     ["matching query host is accepted", "postgresql://user:password@database.example:5432/app?host=database.example&sslmode=require", "database.example", { rejectUnauthorized: false, hostnameValidation: true }],
     ["matching query hostaddr is accepted", "postgresql://user:password@127.0.0.1:5432/app?hostaddr=127.0.0.1&sslmode=require", "127.0.0.1", false],
-    ["sslrootcert cannot override explicit TLS", "postgresql://user:password@database.example:5432/app?sslmode=require&sslrootcert=/missing/ca.pem", "database.example", { rejectUnauthorized: false, hostnameValidation: true }],
     ["sslnegotiation cannot override disabled TLS", "postgresql://user:password@database.example:5432/app?sslmode=disable&sslnegotiation=direct", "database.example", false],
   ];
 
@@ -83,6 +85,64 @@ test("stamp and ledger clients use the effective host and requested TLS policy",
     else process.env.PGHOST = originalPgHost;
     if (originalPgHostaddr === undefined) delete process.env.PGHOSTADDR;
     else process.env.PGHOSTADDR = originalPgHostaddr;
+  }
+});
+
+test("verified real pg clients load a private sslrootcert CA", async (t) => {
+  const directory = await mkdtemp(path.join(tmpdir(), "conference-os-ca-"));
+  t.after(() => rm(directory, { recursive: true, force: true }));
+  const caPath = path.join(directory, "private-ca.pem");
+  const ca = "-----BEGIN CERTIFICATE-----\nprivate test CA\n-----END CERTIFICATE-----\n";
+  await writeFile(caPath, ca);
+
+  for (const sslmode of ["verify-ca", "verify-full"]) {
+    await t.test(sslmode, () => {
+      const databaseUrl = new URL("postgresql://user:password@database.example:5432/app");
+      databaseUrl.searchParams.set("sslmode", sslmode);
+      databaseUrl.searchParams.set("sslrootcert", caPath);
+      const client = new pg.Client(pgConfigForDatabaseUrl(databaseUrl.toString()));
+      assert.equal(client.ssl.ca, ca);
+    });
+  }
+});
+
+test("sslrootcert fails closed when it cannot be used safely", async (t) => {
+  const cases = [
+    ["missing verify-ca file", "verify-ca", "/missing/private-ca.pem"],
+    ["missing verify-full file", "verify-full", "/missing/private-ca.pem"],
+    ["require mode", "require", "/private/ca.pem"],
+    ["prefer mode", "prefer", "/private/ca.pem"],
+    ["disable mode", "disable", "/private/ca.pem"],
+  ];
+
+  for (const [name, sslmode, sslrootcert] of cases) {
+    await t.test(name, () => {
+      const databaseUrl = new URL("postgresql://user:password@database.example:5432/app");
+      databaseUrl.searchParams.set("sslmode", sslmode);
+      databaseUrl.searchParams.set("sslrootcert", sslrootcert);
+      assert.throws(
+        () => pgConfigForDatabaseUrl(databaseUrl.toString()),
+        (error) => {
+          assert.equal(error.code, "DATABASE_URL_TLS_AMBIGUOUS");
+          assert.equal(
+            error.message,
+            "DATABASE_URL TLS policy is ambiguous because of the sslrootcert parameter. Refusing to connect.",
+          );
+          assert.doesNotMatch(error.message, /missing|private|password|database\.example/i);
+          return true;
+        },
+      );
+    });
+  }
+});
+
+test("sslrootcert=system keeps the default trust store for verified real pg clients", () => {
+  for (const sslmode of ["verify-ca", "verify-full"]) {
+    const databaseUrl = new URL("postgresql://user:password@database.example:5432/app");
+    databaseUrl.searchParams.set("sslmode", sslmode);
+    databaseUrl.searchParams.set("sslrootcert", "system");
+    const client = new pg.Client(pgConfigForDatabaseUrl(databaseUrl.toString()));
+    assert.equal(client.ssl.ca, undefined);
   }
 });
 
