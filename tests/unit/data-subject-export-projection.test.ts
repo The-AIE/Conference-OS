@@ -147,7 +147,7 @@ describe("pure catalog export projection", () => {
   });
   it("states exactly the coordinator disclosure", () => {
     expect(EXPORT_PROJECTION_KNOWN_LIMITS).toEqual([
-      "Subject and identity fields are exported as stored only when caller-supplied provenance establishes ownership by email or Clerk id, directly or through an authorized parent, and the row is not a pre-transfer child. Such content may include third-party details. Phone-only matches and rows created at or before a parent transfer (or with unknown creation time after a transfer) use the strict allowlist for those fields. Billing text is exported as stored only to the purchaser under those ownership rules; billing-contact-only subjects receive the strict allowlist. Other free text and payloads retain only whole subject identifiers and canonical four-digit-year ISO timestamps under JSON date keys; other JSON scalars are masked. Declared scalar and enum fields use their separate allowlists, and nullable text may remain null; name-only matching is not attempted. Sealed values require a field-specific opener and otherwise are never emitted. Unsealed scalar text exceeding the per-string limit or starting with the sealed prefix is masked; structured payload, decryption, and aggregate-limit failures reject the row.",
+      "Subject and identity fields are exported as stored only when caller-supplied provenance establishes ownership by email or Clerk id, directly or through an authorized parent, and the row is not a pre-transfer child. Such content may include third-party details. Phone-only matches and rows created at or before a parent transfer (or with unknown creation time after a transfer) use the strict allowlist for those fields. Billing text is exported as stored only to the purchaser under those ownership rules; billing-contact-only subjects receive the strict allowlist. TicketOrder requires a matching purchaser or billing email regardless of provenance. Other free text and payloads retain only whole subject identifiers and canonical four-digit-year ISO timestamps under JSON date keys; other JSON scalars are masked. Declared scalar and enum fields use their separate allowlists, and nullable text may remain null; name-only matching is not attempted. Sealed values require a field-specific opener and otherwise are never emitted. Unsealed scalar text exceeding the per-string limit or starting with the sealed prefix is masked; structured payload, decryption, and aggregate-limit failures reject the row.",
     ]);
   });
   it("charges decrypted answer strings and arrays to the row's limits", () => {
@@ -314,7 +314,7 @@ describe("round-three literal regressions", () => {
     else expect(() => project(model, { [field]: value })).toThrow("EXPORT_PROJECTION_INVALID");
     if (treatment.kind.startsWith("json")) expect(() => project(model, { [field]: { [sealed]: "value" } })).toThrow("EXPORT_PROJECTION_INVALID");
   });
-  it("limits only verbatim strings individually while charging all input to the total budget", () => {
+  it("limits verbatim strings individually and charges structured input to the total budget", () => {
     const long = "x".repeat(16_385);
     expect(project("VolunteerProfile", { internalNotes: long }).internalNotes).toBe("[redacted]");
     expect(project("VolunteerProfile", { interests: [long] }).interests).toEqual(["[redacted]"]);
@@ -504,7 +504,46 @@ describe("unsealed scalar field fallback", () => {
       }
       expect(project(model, { [field]: "a".repeat(EXPORT_PROJECTION_LIMITS.text) })[field])
         .toBe("a".repeat(EXPORT_PROJECTION_LIMITS.text));
-      expect(() => project(model, { [field]: "x".repeat(EXPORT_PROJECTION_LIMITS.totalText + 1) }))
-        .toThrow("EXPORT_PROJECTION_INVALID");
+      expect(project(model, { [field]: "x".repeat(EXPORT_PROJECTION_LIMITS.totalText + 1) }))
+        .toMatchObject({ id: "row-1", [field]: "[redacted]" });
     });
+});
+
+
+describe("second thread-round regressions", () => {
+  it.each(["TermsAcceptance", "SpeakerComm", "CfpSubmission"])("masks oversized scalar prose before charging %s", model => {
+    const policy = EXPORT_POLICIES.find(p => p.model === model)!;
+    const prose = Object.entries(policy.fields).filter(([, field]) =>
+      typeof field === "object" && "kind" in field && field.kind.startsWith("text"));
+    const oversized = "x".repeat(EXPORT_PROJECTION_LIMITS.totalText + 1);
+    const overrides = Object.fromEntries(prose.map(([name]) => [name, oversized]));
+    expect(project(model, overrides)).toMatchObject({ id: "row-1", ...Object.fromEntries(prose.map(([name]) => [name, "[redacted]"])) });
+  });
+  it("still rejects aggregate overflow from scalar prose that would actually be emitted", () => {
+    const policy = EXPORT_POLICIES.find(p => p.model === "CfpSubmission")!;
+    const prose = Object.entries(policy.fields).filter(([, field]) =>
+      typeof field === "object" && "authored" in field && field.authored !== "other");
+    expect(prose.length).toBeGreaterThan(16);
+    expect(() => project("CfpSubmission", Object.fromEntries(prose.map(([name]) =>
+      [name, "x".repeat(EXPORT_PROJECTION_LIMITS.text)])))).toThrow("EXPORT_PROJECTION_INVALID");
+  });
+  it.each(["+14156283471", "1234567890123456"])("supports email-less phone-only identity %s and ignores short phones", ownPhone => {
+    const policy = EXPORT_POLICIES.find(p => p.model === "CrmContact")!;
+    const identity = { emails: [], phones: ["123", ownPhone], clerkUserIds: [] };
+    expect(projectExportRow("CrmContact", { ...fixture(policy), phone: ownPhone }, identity, 1, { by: "phone-only" }))
+      .toMatchObject({ id: "row-1", email: "[redacted]", firstName: "[redacted]", phone: ownPhone.replace("+", "") });
+    expect(maskExportJson("123", identity)).toBe("[redacted]");
+  });
+  it("keeps an email-owned export usable with a short phone in its fixed context", () => {
+    expect(maskExportJson("ADA@example.com", { ...subject, phones: ["12", ...subject.phones] })).toBe("ada@example.com");
+  });
+  it.each([["CommPreference", "channel"], ["CommPreference", "category"], ["Invitee", "status"], ["BugReport", "status"]])
+    ("masks unknown string-backed vocabulary in %s.%s", (model, field) => {
+      expect(project(model, { [field]: "legacy-value bob@example.com" })).toMatchObject({ id: "row-1", [field]: "[redacted]" });
+    });
+  it.each(["%2b14156283471", "  %2B1 (415) 628-3471"])("canonicalizes the whole encoded-plus identifier %s", value => {
+    expect(project("CrmContact", { phone: value }).phone).toBe("14156283471");
+    expect(maskExportJson({ [value]: value }, subject)).toEqual({ entries: [{ key: "14156283471", value: "14156283471" }] });
+    expect(maskExportJson("%2b41 56 28 34 71", { ...subject, phones: ["4156283471"] })).toBe("[redacted]");
+  });
 });

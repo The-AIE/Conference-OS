@@ -29,6 +29,16 @@ const stringVocabularies: Record<string, string[]> = {
 };
 
 describe("export policy schema and drift guards", () => {
+  it("explains organizer authorship for masked session speaker fields", () => {
+    for (const model of ["Session", "SessionSpeaker"]) {
+      const policy = EXPORT_POLICIES.find(policy => policy.model === model)!;
+      for (const treatment of Object.values(policy.fields)) {
+        if (typeof treatment === "object" && "authored" in treatment && treatment.authored === "other") {
+          expect(treatment.reason).toBe("Organizer-editable session speaker content; Clerk ownership does not prove subject authorship. Only exact subject identifiers are retained.");
+        }
+      }
+    }
+  });
   it("declares the purchaser condition for every TicketOrder authored field", () => {
     const policy = EXPORT_POLICIES.find(policy => policy.model === "TicketOrder")!;
     const fields = Object.entries(policy.fields).filter(([, treatment]) =>
