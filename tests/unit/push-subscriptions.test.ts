@@ -5,6 +5,7 @@
 
 import { beforeEach, describe, expect, it, vi } from 'vitest';
 import {
+  asPushSubscriptionDb,
   sendPushToEmail,
   upsertPushSubscription,
   validatePushSubscriptionInput,
@@ -594,6 +595,35 @@ describe('push-subscriptions (#74)', () => {
       email: 'victim@example.com',
       clerkUserId: 'user_victim',
     });
+  });
+});
+
+describe('asPushSubscriptionDb normalized email fallback', () => {
+  it('writes updatedAt in UTC, matching Prisma DateTime storage', async () => {
+    const executeRaw = vi.fn(async () => 1);
+    const db = asPushSubscriptionDb({
+      $executeRaw: executeRaw,
+      pushSubscription: {},
+    } as never);
+
+    await db.updateManyByNormalizedEmail({
+      endpoint: 'https://push.example/legacy',
+      email: 'owner@example.com',
+      requireUnlinked: false,
+      data: {
+        p256dh: 'p',
+        auth: 'a',
+        email: 'owner@example.com',
+        registrationId: null,
+        userAgent: null,
+        expirationTime: null,
+      },
+    });
+
+    const sql = executeRaw.mock.calls[0]?.[0] as { strings?: string[] };
+    const text = (sql.strings ?? []).join(' ');
+    expect(text).toContain("(now() AT TIME ZONE 'UTC')");
+    expect(text).not.toContain('CURRENT_TIMESTAMP');
   });
 });
 
