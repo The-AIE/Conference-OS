@@ -263,7 +263,6 @@ export default async function SponsorshipDetailPage({
     summaryLabel: passesPanel.summaryLabel,
     rows: passesPanel.rows.map((pass) => ({
       id: pass.id,
-      lifecycleStatus: pass.lifecycleStatus,
       ticketTypeName: pass.ticketTypeName,
       partnerStatus: pass.partnerStatus,
       attendeeName: pass.attendeeName,

@@ -220,7 +220,6 @@ describe("shapeCompPasses", () => {
         "checkInAt",
         "checkInLabel",
         "id",
-        "lifecycleStatus",
         "partnerStatus",
         "ticketTypeName",
       ].sort()

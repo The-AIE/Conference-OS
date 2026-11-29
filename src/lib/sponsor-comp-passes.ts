@@ -5,7 +5,7 @@
 
 /**
  * Pure shaping for the sponsor-portal "Your passes & benefits" panel.
- * Kept free of Prisma so unit tests can assert claimed/allocated counts
+ * Kept free of Prisma so unit tests can assert derived pass-status counts
  * without a database. Private data only — never import from the public booth.
  */
 
@@ -47,12 +47,11 @@ export type CompPassPartnerStatus =
   | "cancelled";
 
 /**
- * Exactly what the client receives per pass. `id` / `lifecycleStatus` are the
- * partner's own SponsorCompTicket handle (needed for revoke), not attendee data.
+ * Exactly what the client receives per pass. `id` is the partner's own
+ * SponsorCompTicket handle (needed for revoke), not attendee data.
  */
 export type CompPassDisplayRow = {
   id: string;
-  lifecycleStatus: CompTicketStatusValue | string;
   ticketTypeName: string | null;
   partnerStatus: CompPassPartnerStatus;
   /** Claimant's name; null while unclaimed or when the registration is gone. */
@@ -66,7 +65,7 @@ export type CompPassDisplayRow = {
 };
 
 export type CompPassesPanel = {
-  /** Issued = every non-revoked pass. */
+  /** Recognized, non-revoked passes shown in `rows`; unknown statuses are excluded. */
   issued: number;
   /** Registered passes, including those already checked in (cancelled excluded). */
   claimed: number;
@@ -80,7 +79,7 @@ export type CompPassesPanel = {
   revoked: number;
   /** Rows with an unrecognised lifecycle status — dropped (fail closed). */
   unknown: number;
-  /** "Issued N · Claimed N · Checked in N". */
+  /** "No passes issued yet" or "Issued N · Claimed N · Checked in N". */
   summaryLabel: string;
   rows: CompPassDisplayRow[];
 };
@@ -139,8 +138,9 @@ export function compPassesSummaryLabel(counts: {
  *
  * `registrations` must already be scoped to this EventSponsor's claimed
  * registrations within its own event (the page does that). Only name,
- * status and check-in time are read from it, and only name + derived state
- * leave this function.
+ * registration status and check-in time are read from it. The returned row
+ * contains the sponsor's pass handle, ticket type name, derived partner state,
+ * attendee name, derived check-in display values and revoke capability.
  */
 export function shapeCompPasses(
   tickets: CompPassTicketInput[],
@@ -184,7 +184,6 @@ export function shapeCompPasses(
 
     rows.push({
       id: t.id,
-      lifecycleStatus: t.status,
       ticketTypeName: t.ticketTypeId
         ? ticketTypeNames.get(t.ticketTypeId) ?? null
         : null,

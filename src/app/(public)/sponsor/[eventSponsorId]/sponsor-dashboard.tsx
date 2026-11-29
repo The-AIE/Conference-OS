@@ -128,7 +128,6 @@ type DashboardPassesPanel = {
   summaryLabel: string;
   rows: Array<{
     id: string;
-    lifecycleStatus: string;
     ticketTypeName: string | null;
     partnerStatus: CompPassPartnerStatus;
     attendeeName: string | null;

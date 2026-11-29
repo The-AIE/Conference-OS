@@ -268,7 +268,6 @@ describe("sponsor dashboard demo comp-pass privacy (#476)", () => {
     expect(passes.rows).toEqual([
       expect.objectContaining({
         id: "comp-real",
-        lifecycleStatus: "CLAIMED",
         partnerStatus: "claimed",
         attendeeName: null,
       }),
