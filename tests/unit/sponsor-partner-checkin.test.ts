@@ -154,7 +154,6 @@ beforeEach(() => {
     },
   ]);
 });
-
 async function renderProps() {
   const element = (await SponsorshipDetailPage({
     params: Promise.resolve({ eventSponsorId: "es_echo" }),
@@ -211,4 +210,3 @@ describe("partner portal: claimed / checked-in passes", () => {
     expect(mocks.registrationFindMany).not.toHaveBeenCalled();
   });
 });
-
