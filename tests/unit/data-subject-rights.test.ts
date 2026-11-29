@@ -669,12 +669,10 @@ function createMockDb(seed: {
     },
     ticketOrder: {
       findMany: vi.fn(async ({ where }: { where?: unknown }) => {
-        const emails = extractEmailCandidates(where);
-        return orders.filter(
-          (r) =>
-            matchesEmailInsensitive(r.purchaserEmail as string, emails) ||
-            matchesEmailInsensitive(r.billingEmail as string, emails)
-        );
+        const filters = (where as { OR?: Array<Record<string, { equals: string }>> })?.OR ?? [];
+        return orders.filter(row => filters.some(filter =>
+          Object.entries(filter).some(([column, value]) =>
+            matchesEmailInsensitive(row[column] as string, [value.equals]))));
       }),
       update: vi.fn(
         async ({
