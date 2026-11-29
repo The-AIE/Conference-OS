@@ -1,0 +1,70 @@
+/**
+ * Copyright (c) 2026 Mark R. Hinkle
+ * SPDX-License-Identifier: AGPL-3.0-or-later
+ */
+import { readFileSync } from 'node:fs';
+import { describe, expect, it, vi } from 'vitest';
+import { eraseDataSubject, exportDataSubject, type DataSubjectTransactionalDb } from '@/lib/data-subject-rights';
+import { anonymizeEmail, legacyAnonymizeEmail, subjectLedgerKey } from '@/lib/data-subject-rights/alias';
+import { DATA_SUBJECT_PROCESS_ACTIONS } from '@/lib/data-subject-rights/email-lookup';
+import { findSubjectVolunteerProfiles } from '@/lib/data-subject-rights/volunteers';
+
+const email = 'ada@example.com';
+const name = 'Ada Lovelace';
+const phone = '+15551234567';
+function emptyDb(failure = false) {
+  const records: object[] = [];
+  const delegate = { findMany: async () => [], updateMany: async () => ({ count: 0 }) };
+  const db = {
+    ...Object.fromEntries(['registration', 'registrationAnswer', 'scholarshipApplication', 'virtualRegistration', 'ticketOrder', 'groupSeat', 'cfpSubmission', 'speakerComm', 'volunteerProfile', 'volunteerBenefitGrant', 'volunteerWaiverAcceptance'].map(key => [key, delegate])),
+    dataSubjectRequest: {
+      findMany: async () => [],
+      create: async ({ data }: { data: object }) => { records.push(data); return { id: 'request_1', ...data }; },
+      update: async ({ data }: { data: object }) => { records.push(data); return data; },
+    },
+    auditLog: { create: async ({ data }: { data: object }) => { records.push(data); return data; } },
+    $transaction: async (fn: (tx: unknown) => unknown) => {
+      if (failure) throw new Error(`${email} ${name} ${phone}`);
+      return fn(db);
+    },
+  };
+  return { db: db as unknown as DataSubjectTransactionalDb, records };
+}
+
+describe('keyed process evidence', () => {
+  it.each(['erase', 'export'] as const)('%s never writes plaintext subject identifiers to bookkeeping', async operation => {
+    const { db, records } = emptyDb();
+    const input = { subjectEmail: email, requestedByClerkId: 'user_operator', confirm: true as const };
+    await (operation === 'erase' ? eraseDataSubject(db, input) : exportDataSubject(db, input));
+    expect(records.length).toBeGreaterThan(1);
+    for (const record of records) {
+      for (const identifier of [email, name, phone]) expect(JSON.stringify(record)).not.toContain(identifier);
+    }
+    expect(records[0]).toMatchObject({ subjectEmail: subjectLedgerKey(email) });
+  });
+  it('never copies a failed erasure error into the ledger', async () => {
+    const { db, records } = emptyDb(true);
+    await expect(eraseDataSubject(db, { subjectEmail: email, requestedByClerkId: null, confirm: true })).rejects.toThrow(name);
+    expect(JSON.stringify(records)).not.toContain(name);
+    expect(JSON.stringify(records)).not.toContain(phone);
+  });
+  it('uses the keyed public alias and recognizes both volunteer generations', async () => {
+    const api = await import('@/lib/data-subject-rights');
+    expect(api.anonymizeEmail(email)).toBe(anonymizeEmail(email));
+    const rows = [legacyAnonymizeEmail(email), anonymizeEmail(email)].map((value, i) => ({ id: `profile_${i}`, email: value, emailNormalized: value }));
+    const db = { volunteerProfile: { findMany: vi.fn(async () => rows) } };
+    expect(await findSubjectVolunteerProfiles(db as never, email)).toEqual(rows);
+  });
+  it('keeps writers, candidate query and both partial indexes on one action list', () => {
+    for (const file of ['src/lib/data-subject-rights/erase.ts', 'src/lib/data-subject-rights/export.ts', 'src/lib/data-subject-rights/requests.ts', 'src/inngest/data-subject-request-watchdog.ts']) {
+      const source = readFileSync(file, 'utf8');
+      expect(source).toContain('PROCESS_ACTION');
+      for (const action of DATA_SUBJECT_PROCESS_ACTIONS) expect(source).not.toContain(`'${action}'`);
+    }
+    for (const number of [1, 2]) {
+      const sql = readFileSync(`prisma/migrations/2026112719100${number}_dsar_receipt_tokens_${number}/migration.sql`, 'utf8');
+      expect([...sql.matchAll(/'data_subject\.[a-z_]+'/g)].map(match => match[0].slice(1, -1))).toEqual([...DATA_SUBJECT_PROCESS_ACTIONS]);
+    }
+    expect(readFileSync('src/lib/data-subject-rights/email-lookup.ts', 'utf8')).toContain('DATA_SUBJECT_PROCESS_ACTIONS.map');
+  });
+});
