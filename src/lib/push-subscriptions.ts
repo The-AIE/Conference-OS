@@ -16,7 +16,7 @@ import {
   type CommPreferenceDb,
 } from '@/lib/comm-preferences';
 import { HttpUrlValidationError, normalizeOptionalHttpUrl } from '@/lib/url-validation';
-import { EMAIL_TRIM_CHARACTERS } from '@/lib/people/normalize';
+import { normalizedEmailSql } from '@/lib/people/normalized-email-sql';
 import {
   sendWebPush,
   type PushSubscriptionLike,
@@ -338,6 +338,29 @@ export async function sendPushToEmail(
   return { attempted: rows.length, sent, results, skippedPreference: false };
 }
 
+/**
+ * Delete one endpoint only when the caller owns it. One conditional statement,
+ * so a concurrent owner change cannot race a separate authorization read.
+ * A verified normalized email owns a non-empty stored email even when the row
+ * is Clerk-linked. Missing and unowned endpoints both remove zero rows.
+ */
+export async function deleteOwnedPushSubscription(
+  prisma: Pick<PrismaClient, '$executeRaw'>,
+  input: { endpoint: string; email: string; clerkUserId: string | null }
+): Promise<number> {
+  const clerkOwner = input.clerkUserId
+    ? Prisma.sql`"clerkUserId" = ${input.clerkUserId}`
+    : Prisma.sql`FALSE`;
+  return prisma.$executeRaw(Prisma.sql`
+    DELETE FROM "PushSubscription"
+    WHERE "endpoint" = ${input.endpoint}
+      AND (
+        ${clerkOwner}
+        OR ${normalizedEmailSql('email')} = ${input.email}
+      )
+  `);
+}
+
 /** Narrow Prisma client for production wiring. */
 export function asPushSubscriptionDb(
   prisma: PrismaClient
@@ -369,7 +392,7 @@ export function asPushSubscriptionDb(
             ${clerkAssignment},
             "updatedAt" = (now() AT TIME ZONE 'UTC')
         WHERE "endpoint" = ${endpoint}
-          AND lower(btrim("email", ${EMAIL_TRIM_CHARACTERS}::text)) = ${email}
+          AND ${normalizedEmailSql('email')} = ${email}
           ${unlinkedGuard}
       `);
       return { count };

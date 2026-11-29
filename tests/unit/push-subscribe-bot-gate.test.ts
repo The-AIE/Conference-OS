@@ -58,10 +58,16 @@ vi.mock('@/lib/db', () => ({
   },
 }));
 
-vi.mock('@/lib/push-subscriptions', () => ({
-  upsertPushSubscription: mocks.upsertPushSubscription,
-  asPushSubscriptionDb: mocks.asPushSubscriptionDb,
-}));
+vi.mock('@/lib/push-subscriptions', async () => {
+  const actual = await vi.importActual<typeof import('@/lib/push-subscriptions')>(
+    '@/lib/push-subscriptions'
+  );
+  return {
+    upsertPushSubscription: mocks.upsertPushSubscription,
+    asPushSubscriptionDb: mocks.asPushSubscriptionDb,
+    deleteOwnedPushSubscription: actual.deleteOwnedPushSubscription,
+  };
+});
 
 vi.mock('@/lib/bot-protection', () => ({ assertNotBot: mocks.assertNotBot }));
 
