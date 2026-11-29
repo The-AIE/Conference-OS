@@ -4,21 +4,12 @@
  */
 
 /**
- * Production hard-assert for SECRETS_ENCRYPTION_KEY (issue #637).
- *
- * TypeScript twin of scripts/secrets-encryption-key-guard.mjs. Used at
- * runtime boot (instrumentation.ts) so production fails loudly if the key
- * is missing or invalid — sealSecret/sealField must not silently store
- * plaintext in production.
- *
- * Production detection matches scripts/bootstrap.ts:
- *   VERCEL_ENV === "production" || NEXT_PUBLIC_APP_ENV === "production"
- * NODE_ENV alone is NOT production (local `next build` sets it).
- *
- * Escape hatch: ALLOW_MISSING_SECRETS_ENCRYPTION_KEY=1 — emergency
- * break-glass only; never leave set on a real production deploy.
- *
- * NEVER return, log, or include key material in error messages.
+ * Fail production boot when SECRETS_ENCRYPTION_KEY is missing or invalid so sealSecret and
+ * sealField can never fall back to plaintext; detect production from VERCEL_ENV or
+ * NEXT_PUBLIC_APP_ENV rather than NODE_ENV. ALLOW_MISSING_SECRETS_ENCRYPTION_KEY=1 is emergency
+ * break-glass only, and errors must never return, log, or interpolate key material.
+ * This is the TypeScript twin of scripts/secrets-encryption-key-guard.mjs;
+ * production detection must also match scripts/bootstrap.ts.
  */
 
 /** AES-256 key size in bytes (openssl rand -base64 32). */

@@ -5,6 +5,7 @@
 
 import { readFile } from "node:fs/promises";
 import { renderToStaticMarkup } from "react-dom/server";
+import ts from "typescript";
 import { beforeEach, describe, expect, it, vi } from "vitest";
 
 const mocks = vi.hoisted(() => ({
@@ -129,9 +130,42 @@ describe("Demo Mode not reachable from organizer settings (#741)", () => {
       "src/app/(admin)/organizer/events/[slug]/settings/settings-client.tsx",
       "utf8"
     );
+    expect(source).toContain("// Keep Demo Mode controls in Site Admin rather than event settings.");
     expect(source).not.toMatch(/DemoModeSection/);
     expect(source).not.toMatch(/id: 'demo-mode'/);
-    expect(source).toMatch(/Demo Mode moved to Site Admin \(#741\)/);
+
+    const tree = ts.createSourceFile(
+      "settings-client.tsx",
+      source,
+      ts.ScriptTarget.Latest,
+      true,
+      ts.ScriptKind.TSX,
+    );
+    const sectionIds: string[] = [];
+    const visit = (node: ts.Node) => {
+      if (
+        ts.isVariableDeclaration(node) &&
+        ts.isIdentifier(node.name) &&
+        node.name.text === "SECTIONS" &&
+        node.initializer &&
+        ts.isArrayLiteralExpression(node.initializer)
+      ) {
+        for (const element of node.initializer.elements) {
+          if (!ts.isObjectLiteralExpression(element)) continue;
+          const id = element.properties.find(
+            (property): property is ts.PropertyAssignment =>
+              ts.isPropertyAssignment(property) &&
+              ts.isIdentifier(property.name) &&
+              property.name.text === "id",
+          );
+          if (id && ts.isStringLiteral(id.initializer)) sectionIds.push(id.initializer.text);
+        }
+      }
+      ts.forEachChild(node, visit);
+    };
+    visit(tree);
+    expect(sectionIds).toContain("danger-zone");
+    expect(sectionIds).not.toContain("demo-mode");
   });
 
   it("site admin landing links to Demo Mode hub", async () => {

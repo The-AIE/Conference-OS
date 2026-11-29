@@ -4,24 +4,12 @@
  */
 
 /**
- * Pinned-install Updates panel core (#1096).
- *
- * Status + promote share the existing fail-safe model from
- * docs/runbooks/pinned-install-promotion.md:
- *
- *   - Promotion is advancing `<install>/release` to a blessed `origin/release`
- *     ancestor that is a *strict forward* of what this Production install is
- *     currently serving (marker commit + confirmed pin write).
- *   - Vercel only swaps the Production alias on READY; a failed build leaves
- *     the previous version serving.
- *   - The one-button path refuses ANY migration delta. `scripts/build.mjs`
- *     deliberately does not `prisma migrate deploy` against an install's
- *     production database, so a schema-changing pin would ship code that
- *     expects an unapplied column. Schema-changing releases stay manual.
- *
- * In-progress / failed is recovered from GitHub pin refs + Vercel
- * deployments, so navigating away and back is accurate. Concurrent
- * promotes are serialized with a short-lived DB lease.
+ * Promote only a strict-forward blessed origin/release ancestor for this Production install,
+ * confirming the customer release pin and refusing all migration deltas because scripts/build.mjs
+ * does not apply production migrations. Recover status from GitHub pin refs and Vercel deployments,
+ * serialize promotions with a short-lived database lease, and rely on Vercel READY before the
+ * Production alias changes; schema-changing releases remain manual under
+ * docs/runbooks/pinned-install-promotion.md.
  */
 
 // Shared literals and the logger. Nothing here reads a port or decides a promotion.

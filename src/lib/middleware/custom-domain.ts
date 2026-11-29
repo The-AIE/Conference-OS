@@ -17,9 +17,7 @@ import {
 } from "@/lib/custom-domain-core";
 import { nextWithCsp, resolveRequestId, withRequestId } from "./request-id";
 
-/**
- * Host-based rewrite for Event.customDomain (#3). Platform hosts are ignored.
- */
+/** Rewrite Event.customDomain hosts while leaving platform hosts unchanged. */
 async function rewriteCustomDomainHost(
   req: NextRequest,
 ): Promise<NextResponse | null> {
