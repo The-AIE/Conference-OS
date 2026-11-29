@@ -26,6 +26,7 @@ const mocks = vi.hoisted(() => ({
   registrationCount: vi.fn(),
   sponsorCompTicketFindMany: vi.fn(),
   registrationFindMany: vi.fn(),
+  getCompTicketUsage: vi.fn(),
   requireEventPermission: vi.fn(),
   requireAuthOrDemoEventSponsor: vi.fn(),
   requireAdminOrDemoEvent: vi.fn(),
@@ -102,15 +103,7 @@ vi.mock("@/lib/services/sponsorship", () => ({
 }));
 vi.mock("@/lib/services/sponsorship-read", () => ({
   activeBoothFor: vi.fn(() => null),
-  getCompTicketUsage: vi.fn(async () => ({
-    claimed: 0,
-    open: 0,
-    remaining: 0,
-    used: 0,
-    summaryLabel: "",
-    tierTicketsIncluded: 0,
-    overrideAllotment: null,
-  })),
+  getCompTicketUsage: mocks.getCompTicketUsage,
   listBoothsForSponsor: vi.fn(async () => []),
 }));
 vi.mock("@/lib/success-checklists", () => ({
@@ -166,6 +159,15 @@ const code25 = {
 
 beforeEach(() => {
   vi.clearAllMocks();
+  mocks.getCompTicketUsage.mockResolvedValue({
+    claimed: 0,
+    open: 0,
+    remaining: 0,
+    used: 0,
+    summaryLabel: "",
+    tierTicketsIncluded: 0,
+    overrideAllotment: null,
+  });
   mocks.requireEventPermission.mockResolvedValue({ user: { id: "admin_1" } });
   mocks.eventFindUnique.mockImplementation(async (args: { where: { slug?: string; id?: string } }) =>
     args.where.slug
@@ -447,6 +449,32 @@ describe("setPartnerDiscountCode (organizer link)", () => {
 });
 
 describe("shared customBenefits writer", () => {
+  it("rejects foreign and missing sponsors identically before reading usage", async () => {
+    mocks.eventSponsorFindFirst.mockResolvedValue(null);
+
+    const responseFor = async (eventSponsorId: string) => {
+      try {
+        await setCompTicketAllotmentOverride("event_1", eventSponsorId, 1);
+        return { success: true };
+      } catch (error) {
+        return {
+          success: false,
+          error: error instanceof Error ? error.message : "Something went wrong",
+        };
+      }
+    };
+
+    const foreign = await responseFor("es_foreign");
+    const missing = await responseFor("es_missing");
+
+    expect(foreign).toEqual({
+      success: false,
+      error: "Sponsorship not found for this event.",
+    });
+    expect(missing).toEqual(foreign);
+    expect(mocks.getCompTicketUsage).not.toHaveBeenCalled();
+  });
+
   async function runWriters(order: "allotment-first" | "discount-first") {
     let customBenefits: Record<string, unknown> | null = null;
     mocks.eventSponsorFindFirst.mockImplementation(async (args: { where: Record<string, unknown> }) => {
