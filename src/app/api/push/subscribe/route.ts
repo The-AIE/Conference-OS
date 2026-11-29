@@ -32,8 +32,8 @@ type Body = {
   endpoint?: string;
   keys?: { p256dh?: string; auth?: string };
   expirationTime?: number | null;
-  email?: string;
-  token?: string;
+  email?: string | null;
+  token?: string | null;
   registrationId?: string | null;
 };
 
@@ -48,8 +48,8 @@ const pushBodySchema = z
       .passthrough()
       .optional(),
     expirationTime: z.number().nullable().optional(),
-    email: z.string().optional(),
-    token: z.string().optional(),
+    email: z.string().nullish(),
+    token: z.string().nullish(),
     registrationId: z.string().nullable().optional(),
   })
   .passthrough();
@@ -57,8 +57,8 @@ const pushBodySchema = z
 const deleteBodySchema = z
   .object({
     endpoint: z.string().optional(),
-    email: z.string().optional(),
-    token: z.string().optional(),
+    email: z.string().nullish(),
+    token: z.string().nullish(),
   })
   .passthrough();
 
@@ -71,8 +71,8 @@ async function parseDeleteBody(request: Request): Promise<Body | Response> {
 }
 
 async function resolveIdentity(input: {
-  email?: string;
-  token?: string;
+  email?: string | null;
+  token?: string | null;
 }): Promise<
   | {
       ok: true;
