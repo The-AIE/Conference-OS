@@ -1733,3 +1733,28 @@ it.each([
   expect(schema.get('Probe')?.find(field => field.name === 'eventId'))
     .toMatchObject({ pii: false, personReference: false });
 });
+
+const receiptModuleFixture = "import { subjectLedgerKey } from './alias'; export const receiptKey = subjectLedgerKey;";
+it.each(['alias', 'receipts', 'requests'])(
+  'permits reviewed erasure value import %s and still inspects its capabilities', module => {
+    const text = readFileSync(path.resolve('src/lib/data-subject-rights/erase.ts'), 'utf8');
+    const imported = `import * as reviewedHelper from './${module}';\n${text}`;
+    const original = module === 'receipts' ? receiptModuleFixture : readFileSync(path.resolve(`src/lib/data-subject-rights/${module}.ts`), 'utf8');
+    expect(() => assertPrimaryWritePayloads(imported, { [module]: original })).not.toThrow();
+    expect(() => assertPrimaryWritePayloads(imported, { [module]: `${original}\nholder.eval('code');` }))
+      .toThrow(new Error('forbidden primary write capability: eval'));
+    expect(() => assertPrimaryWritePayloads(imported, { [module]: `import { client } from './unlisted';\n${original}` }))
+      .toThrow(new Error('unapproved value import cannot prove the write contract'));
+  },
+);
+it('still rejects an unlisted erasure value import', () => {
+  const text = readFileSync(path.resolve('src/lib/data-subject-rights/erase.ts'), 'utf8');
+  expect(() => assertPrimaryWritePayloads(`import { client } from './unlisted';\n${text}`))
+    .toThrow(new Error('unapproved value import cannot prove the write contract'));
+});
+it('does not exempt arbitrary process capabilities in an imported alias helper', () => {
+  const text = `import { subjectLedgerKey } from './alias';\n${readFileSync(path.resolve('src/lib/data-subject-rights/erase.ts'), 'utf8')}`;
+  const alias = readFileSync(path.resolve('src/lib/data-subject-rights/alias.ts'), 'utf8');
+  expect(() => assertPrimaryWritePayloads(text, { alias: `${alias}\nprocess.getBuiltinModule('module');` }))
+    .toThrow(new Error('forbidden primary write capability: process'));
+});
