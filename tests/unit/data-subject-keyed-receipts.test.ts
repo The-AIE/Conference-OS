@@ -3,11 +3,24 @@
  * SPDX-License-Identifier: AGPL-3.0-or-later
  */
 import { readFileSync } from 'node:fs';
-import { describe, expect, it, vi } from 'vitest';
+import ts from 'typescript';
+import { afterEach, describe, expect, it, vi } from 'vitest';
 import { eraseDataSubject, exportDataSubject, type DataSubjectTransactionalDb } from '@/lib/data-subject-rights';
 import { anonymizeEmail, legacyAnonymizeEmail, subjectLedgerKey } from '@/lib/data-subject-rights/alias';
 import { DATA_SUBJECT_PROCESS_ACTIONS } from '@/lib/data-subject-rights/email-lookup';
 import { findSubjectVolunteerProfiles } from '@/lib/data-subject-rights/volunteers';
+
+afterEach(() => vi.unstubAllEnvs());
+
+function processActionLiterals(source: string): string[] {
+  const found: string[] = [];
+  const visit = (node: ts.Node) => {
+    if ((ts.isStringLiteral(node) || ts.isNoSubstitutionTemplateLiteral(node)) && (DATA_SUBJECT_PROCESS_ACTIONS as readonly string[]).includes(node.text)) found.push(node.text);
+    ts.forEachChild(node, visit);
+  };
+  visit(ts.createSourceFile('writer.ts', source, ts.ScriptTarget.Latest, true));
+  return found;
+}
 
 const email = 'ada@example.com';
 const name = 'Ada Lovelace';
@@ -59,7 +72,7 @@ describe('keyed process evidence', () => {
     for (const file of ['src/lib/data-subject-rights/erase.ts', 'src/lib/data-subject-rights/export.ts', 'src/lib/data-subject-rights/requests.ts', 'src/inngest/data-subject-request-watchdog.ts']) {
       const source = readFileSync(file, 'utf8');
       expect(source).toContain('PROCESS_ACTION');
-      for (const action of DATA_SUBJECT_PROCESS_ACTIONS) expect(source).not.toContain(`'${action}'`);
+      expect(processActionLiterals(source), file).toEqual([]);
     }
     for (const number of [1, 2]) {
       const sql = readFileSync(`prisma/migrations/2026112719100${number}_dsar_receipt_tokens_${number}/migration.sql`, 'utf8');
@@ -87,4 +100,38 @@ it('keeps an alias input exact in the public erasure result', async () => {
   const { db } = emptyDb();
   const result = await eraseDataSubject(db, { subjectEmail: alias, requestedByClerkId: null, confirm: true });
   expect(result.anonymizedEmail).toBe(alias);
+});
+
+
+it.each(["'", '"', '`'])('detects inline process action literals quoted with %s', quote => {
+  for (const action of DATA_SUBJECT_PROCESS_ACTIONS) expect(processActionLiterals(`const action = ${quote}${action}${quote};`)).toEqual([action]);
+});
+
+it('keeps failed export bookkeeping free of plaintext identifiers and raw errors', async () => {
+  const { db, records } = emptyDb();
+  db.registration.findMany = vi.fn().mockRejectedValue(new Error(`${email} ${name} ${phone}`));
+  await expect(exportDataSubject(db, { subjectEmail: email, requestedByClerkId: null })).rejects.toThrow(name);
+  expect(records).toEqual([
+    expect.objectContaining({ subjectEmail: subjectLedgerKey(email), status: 'PROCESSING' }),
+    expect.objectContaining({ status: 'FAILED', notes: 'EXPORT_FAILED' }),
+  ]);
+  for (const identifier of [email, name, phone]) expect(JSON.stringify(records)).not.toContain(identifier);
+});
+
+it.each(['erase', 'export'] as const)('%s fails before writing when the key is missing', async operation => {
+  vi.stubEnv('DATA_SUBJECT_ERASURE_KEY', '');
+  const { db, records } = emptyDb();
+  const input = { subjectEmail: email, requestedByClerkId: null, confirm: true as const };
+  await expect(operation === 'erase' ? eraseDataSubject(db, input) : exportDataSubject(db, input)).rejects.toThrow(/DATA_SUBJECT_ERASURE_KEY/);
+  expect(records).toEqual([]);
+});
+
+it.each([{ unknownCount: 1 }, { registrationCount: 1.5 }])('rejects unknown or noninteger counts %j', async counts => {
+  const { processReceipt } = await import('@/lib/data-subject-rights/receipts');
+  expect(() => processReceipt({ subjectEmail: email, requestId: 'request_1', status: 'COMPLETED', counts } as never)).toThrow();
+});
+
+it.each([{ status: 'PROCESSING' }, { pass: 1 }, { verifiedAt: '2026-11-29T00:00:00.000Z' }, { reason: 'VERIFIED' }])('rejects unused verification evidence %j', async evidence => {
+  const { processReceipt } = await import('@/lib/data-subject-rights/receipts');
+  expect(() => processReceipt({ subjectEmail: email, requestId: 'request_1', status: 'COMPLETED', ...evidence } as never)).toThrow();
 });

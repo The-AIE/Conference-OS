@@ -18,7 +18,7 @@
  * Re-running erasure after FAILED is safe: skip-if-redacted is idempotent.
  */
 
-import { subjectLedgerKey } from '@/lib/data-subject-rights/alias';
+import { DATA_SUBJECT_ERASURE_KEY_ENV, erasureKeyRejection, isLedgerKey, subjectLedgerKey } from '@/lib/data-subject-rights/alias';
 import { WATCHDOG_PROCESS_ACTION, processReceipt } from '@/lib/data-subject-rights/receipts';
 import { createLogger } from '@/lib/logger';
 import { inngest } from '@/inngest/client';
@@ -95,6 +95,11 @@ export async function flagStaleProcessingDataSubjectRequests(
 
   let flagged = 0;
   for (const row of rows) {
+    // Legacy plaintext needs the key; already-keyed rows can still recover.
+    if (!isLedgerKey(row.subjectEmail) && erasureKeyRejection(process.env[DATA_SUBJECT_ERASURE_KEY_ENV])) {
+      log.warn('Skipping stale data-subject request', { requestId: row.id, reason: 'ERASURE_KEY_UNAVAILABLE' });
+      continue;
+    }
     const ageMinutes = Math.round(
       (now.getTime() - row.updatedAt.getTime()) / 60_000
     );
@@ -142,7 +147,6 @@ export async function flagStaleProcessingDataSubjectRequests(
       context: {
         requestId: row.id,
         type: row.type,
-        subjectKey: subjectLedgerKey(row.subjectEmail),
         requestedAt: row.requestedAt.toISOString(),
         ageMinutes,
       },

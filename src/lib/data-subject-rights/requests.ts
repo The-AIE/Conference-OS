@@ -38,7 +38,7 @@ export async function createErasureRequest(
         // Serializable isolation protects this read from a concurrent progress write.
         if (!(row.updatedAt < cutoff)) throw new Error(ACTIVE_ERASURE);
         await tx.dataSubjectRequest.update({ where: { id: row.id }, data: {
-          status: 'FAILED', activeErasureKey: null, completedAt: now,
+          subjectEmail: key, status: 'FAILED', activeErasureKey: null, completedAt: now,
           notes: 'ERR_JOB_004: stale PROCESSING request retired before an admin retry; completion was not verified.',
         } });
         await tx.auditLog.create({ data: {
