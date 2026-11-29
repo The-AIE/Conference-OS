@@ -82,11 +82,7 @@ export async function eraseDataSubject(
       async (tx) => {
         await assertErasureClaim(tx, request);
         const { registrations } = await findSubjectRegistrations(tx, subjectEmail, request.verifiedClerkIds);
-        const reason = registrations.some(row => row.clerkUserId && !request.verifiedClerkIds.includes(row.clerkUserId))
-          ? request.accountClaimRefusalReason
-            ? 'UNVERIFIED_LINKED_ACCOUNT_ROWS_RETAINED; UNSUPPORTED_ACCOUNT_ID_ADDRESS_ONLY' as const
-            : 'UNVERIFIED_LINKED_ACCOUNT_ROWS_RETAINED' as const
-          : request.accountClaimRefusalReason;
+        let unverifiedAccountRowsRetained = registrations.some(row => row.clerkUserId && !request.verifiedClerkIds.includes(row.clerkUserId));
         const emails = subjectEmailLookupValues(subjectEmail);
         const emailOr = emails.map((email) => ({
           email: { equals: email, mode: 'insensitive' as const },
@@ -276,6 +272,7 @@ export async function eraseDataSubject(
               ],
             },
           });
+          unverifiedAccountRowsRetained ||= cfps.some(row => row.clerkUserId && !request.verifiedClerkIds.includes(row.clerkUserId));
           const liveCfps = cfps.filter(
             (row) =>
               !(
@@ -399,6 +396,11 @@ export async function eraseDataSubject(
               isAnonymizedEmail(subjectEmail) ||
               registrations.some((r) => isRegistrationErased(r))));
 
+        const reason = unverifiedAccountRowsRetained
+          ? request.accountClaimRefusalReason
+            ? 'UNVERIFIED_LINKED_ACCOUNT_ROWS_RETAINED; UNSUPPORTED_ACCOUNT_ID_ADDRESS_ONLY' as const
+            : 'UNVERIFIED_LINKED_ACCOUNT_ROWS_RETAINED' as const
+          : request.accountClaimRefusalReason;
         const completedAt = new Date();
         await tx.dataSubjectRequest.update({
           where: { id: request.id, status: 'PROCESSING', activeErasureKey: request.activeErasureKey },

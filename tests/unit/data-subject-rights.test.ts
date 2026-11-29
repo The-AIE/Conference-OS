@@ -1829,19 +1829,19 @@ describe('eraseDataSubject crash-resume (#1725)', () => {
     expect(String(db._state.requests[0]?.notes)).toMatch(/no matching records/i);
   });
 
-  it.each([null, 'user_unverified'])('erases live address matches after registration erasure without verified accounts: %s', async clerkUserId => {
+  it.each([null, 'user_unverified'].flatMap(clerkUserId => [false, true].map(noRegistration => ({ clerkUserId, noRegistration }))))('erases live address matches after registration erasure without verified accounts: %s', async ({ clerkUserId, noRegistration }) => {
     vi.mocked(findUserIdsWithVerifiedEmail).mockResolvedValue([]);
     const email = 'ada@example.com';
     const alias = anonymizeEmail(email);
     const neighbor = 'grace@example.com';
     const db = createMockDb({
-      registrations: [makeReg({ ...registrationErasureUpdate(email), clerkUserId }), makeOtherReg()],
+      registrations: noRegistration ? [] : [makeReg({ ...registrationErasureUpdate(email), clerkUserId }), makeOtherReg()],
       scholarships: [makeScholarship(), makeScholarship({ id: 'sch_neighbor', email: neighbor })],
       cfps: [email, neighbor].map((address, i) => ({ id: `cfp_${i}`, email: address, clerkUserId, firstName: 'Ada', lastName: 'Lovelace', bio: 'Private bio' })),
       orders: [email, neighbor].map((address, i) => ({ id: `order_${i}`, purchaserEmail: address, billingEmail: address, purchaserFirstName: 'Ada', billingContactName: 'Ada Lovelace', billingAddress: 'Private address' })),
     });
     const before = structuredClone({ registrations: db._state.registrations, scholarships: db._state.scholarships, cfps: db._state.cfps, orders: db._state.orders });
-    expect(isRegistrationErased(piiSnapshot(before.registrations[0]))).toBe(true);
+    if (!noRegistration) expect(isRegistrationErased(piiSnapshot(before.registrations[0]))).toBe(true);
     const result = await eraseDataSubject(db, ERASE_INPUT);
     expect(result).toMatchObject({ status: 'COMPLETED', alreadyErased: false, registrationsUpdated: 0,
       scholarshipApplicationsUpdated: 1, cfpSubmissionsUpdated: 1, ticketOrdersUpdated: 1 });
