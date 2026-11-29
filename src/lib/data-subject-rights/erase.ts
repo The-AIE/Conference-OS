@@ -3,7 +3,8 @@
  * SPDX-License-Identifier: AGPL-3.0-or-later
  */
 
-import { subjectLedgerKey, erasureKeyBytes } from './alias';
+import { erasureKeyBytes } from './alias';
+import { createErasureRequest, assertErasureClaim } from './requests';
 import { ERASURE_PROCESS_ACTION, processReceipt, processActor } from './receipts';
 import { Prisma } from '@prisma/client';
 
@@ -54,16 +55,7 @@ export async function eraseDataSubject(
   erasureKeyBytes();
   const anonymizedEmail = isAnonymizedEmail(subjectEmail) ? subjectEmail : anonymizeEmail(subjectEmail);
   const actorId = processActor(input.requestedByClerkId);
-  const request = await db.dataSubjectRequest.create({
-    data: {
-      type: 'ERASURE',
-      subjectEmail: subjectLedgerKey(subjectEmail),
-      status: 'PROCESSING',
-      requestedByClerkId: input.requestedByClerkId,
-      eventId: input.eventId ?? null,
-      notes: 'Erasure in progress',
-    },
-  });
+  const request = await createErasureRequest(db, { ...input, subjectEmail });
 
   try {
     // PROCESSING row is created OUTSIDE the transaction so a crash still
@@ -88,6 +80,7 @@ export async function eraseDataSubject(
       try {
         return await db.$transaction(
       async (tx) => {
+        await assertErasureClaim(tx, request);
         const { registrations } = await findSubjectRegistrations(tx, subjectEmail);
         const emails = subjectEmailLookupValues(subjectEmail);
         const emailOr = emails.map((email) => ({
@@ -266,15 +259,7 @@ export async function eraseDataSubject(
             }))
           );
 
-          const clerkUserIds = [
-            ...new Set(
-              registrations
-                .map((r) => r.clerkUserId)
-                .filter(
-                  (id): id is string => typeof id === "string" && id.length > 0,
-                ),
-            ),
-          ];
+          const clerkUserIds = request.verifiedClerkIds;
           const cfps = await tx.cfpSubmission.findMany({
             where: {
               OR: [
@@ -412,7 +397,7 @@ export async function eraseDataSubject(
 
         const completedAt = new Date();
         await tx.dataSubjectRequest.update({
-          where: { id: request.id },
+          where: { id: request.id, status: 'PROCESSING', activeErasureKey: request.activeErasureKey },
           data: {
             activeErasureKey: null,
             status: 'COMPLETED',
@@ -479,8 +464,8 @@ export async function eraseDataSubject(
     }
     throw new Error('Erasure serialization conflict');
   } catch (err) {
-    await db.dataSubjectRequest.update({
-      where: { id: request.id },
+    await db.dataSubjectRequest.updateMany({
+      where: { id: request.id, status: 'PROCESSING', activeErasureKey: request.activeErasureKey },
       data: {
         activeErasureKey: null,
         status: 'FAILED',

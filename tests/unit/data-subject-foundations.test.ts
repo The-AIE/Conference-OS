@@ -3,6 +3,7 @@
  * SPDX-License-Identifier: AGPL-3.0-or-later
  */
 
+vi.mock('@/lib/identity/provider', () => ({ findUserIdsWithVerifiedEmail: vi.fn(async () => []) }));
 import { createHmac } from 'node:crypto';
 import { afterEach, describe, expect, it, vi } from 'vitest';
 import {
@@ -227,6 +228,7 @@ type RequestRow = {
 function requestDb(rows: RequestRow[]) {
   const receipts: object[] = [];
   const dataSubjectRequest = {
+    findUnique: vi.fn(async ({ where }: { where: { activeErasureKey: string } }) => rows.find(row => row.activeErasureKey === where.activeErasureKey) ?? null),
     findMany: vi.fn(async ({ where }: { where: { id?: { in: string[] } } }) =>
       rows.filter((row) => !where.id || where.id.in.includes(row.id)).map((row) => ({ ...row }))),
     updateMany: vi.fn(async ({ where, data }: { where: { id: string }; data: object }) => {

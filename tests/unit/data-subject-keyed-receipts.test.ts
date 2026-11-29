@@ -2,6 +2,7 @@
  * Copyright (c) 2026 Mark R. Hinkle
  * SPDX-License-Identifier: AGPL-3.0-or-later
  */
+vi.mock('@/lib/identity/provider', () => ({ findUserIdsWithVerifiedEmail: vi.fn(async () => []) }));
 import { readFileSync } from 'node:fs';
 import { describe, expect, it, vi } from 'vitest';
 import { eraseDataSubject, exportDataSubject, type DataSubjectTransactionalDb } from '@/lib/data-subject-rights';
@@ -19,6 +20,8 @@ function emptyDb(failure = false) {
     ...Object.fromEntries(['registration', 'registrationAnswer', 'scholarshipApplication', 'virtualRegistration', 'ticketOrder', 'groupSeat', 'cfpSubmission', 'speakerComm', 'volunteerProfile', 'volunteerBenefitGrant', 'volunteerWaiverAcceptance'].map(key => [key, delegate])),
     dataSubjectRequest: {
       findMany: async () => [],
+      findUnique: async ({ where }: { where: { id?: string } }) => where.id ? { id: where.id, ...records[0] } : null,
+      updateMany: async ({ data }: { data: object }) => { records.push(data); return { count: 1 }; },
       create: async ({ data }: { data: object }) => { records.push(data); return { id: 'request_1', ...data }; },
       update: async ({ data }: { data: object }) => { records.push(data); return data; },
     },

@@ -17,6 +17,7 @@ function ledger() {
   const receipts: object[] = [];
   let beforeTransaction = () => {};
   const matches = (row: Row, where: Record<string, unknown>): boolean => Object.entries(where).every(([key, value]) => {
+    if (key === 'AND') return (value as Record<string, unknown>[]).every(item => matches(row, item));
     if (key === 'OR') return (value as Record<string, unknown>[]).some(item => matches(row, item));
     if (value instanceof Date) return row[key] instanceof Date && (row[key] as Date).getTime() === value.getTime();
     if (value && typeof value === 'object') {
@@ -44,7 +45,12 @@ function ledger() {
     },
   };
   const db = { dataSubjectRequest, auditLog: { create: async ({ data }: { data: object }) => { receipts.push(data); } },
-    $transaction: async (fn: (tx: unknown) => unknown) => { beforeTransaction(); return fn(db); } };
+    $transaction: async (fn: (tx: unknown) => unknown) => {
+      beforeTransaction();
+      const snapshot = structuredClone(rows);
+      const receiptCount = receipts.length;
+      try { return await fn(db); } catch (error) { rows.splice(0, rows.length, ...snapshot); receipts.splice(receiptCount); throw error; }
+    } };
   return { db: db as unknown as DataSubjectTransactionalDb, rows, receipts, before: (fn: () => void) => { beforeTransaction = fn; } };
 }
 beforeEach(() => vi.mocked(findUserIdsWithVerifiedEmail).mockResolvedValue(['user_subject']));
@@ -140,4 +146,60 @@ it('canonical DomainEvent evidence preserves dispatch state and refuses invalid 
   expect(JSON.stringify(delta)).not.toContain('Ada Lovelace');
   expect(canonicalReceiptDelta('DomainEvent', { ...row, ...delta }, context)).toEqual({});
   expect(() => canonicalReceiptDelta('DomainEvent', { ...row, createdAt: new Date(NaN) }, context)).toThrow();
+});
+it('missing key blocks both public operations without touching bookkeeping', async () => {
+  const state = ledger();
+  const { eraseDataSubject, exportDataSubject } = await import('@/lib/data-subject-rights');
+  vi.stubEnv('DATA_SUBJECT_ERASURE_KEY', '');
+  await expect(eraseDataSubject(state.db, { ...input, confirm: true })).rejects.toThrow(/DATA_SUBJECT_ERASURE_KEY/);
+  await expect(exportDataSubject(state.db, input)).rejects.toThrow(/DATA_SUBJECT_ERASURE_KEY/);
+  expect(state.rows).toEqual([]);
+  expect(state.receipts).toEqual([]);
+});
+it('refuses malformed historical claim evidence before admitting another request', async () => {
+  const state = ledger();
+  state.rows.push({ id: 'old', subjectEmail: email, type: 'UNKNOWN', status: 'PROCESSING', updatedAt: new Date(NaN) });
+  await expect(createErasureRequest(state.db, input)).rejects.toThrow(/historical/);
+  expect(state.rows).toHaveLength(1);
+  expect(state.receipts).toEqual([]);
+});
+
+function emptyProductTables() {
+  return Object.fromEntries(['registration', 'registrationAnswer', 'scholarshipApplication', 'virtualRegistration', 'ticketOrder', 'groupSeat', 'cfpSubmission', 'speakerComm', 'volunteerProfile', 'volunteerBenefitGrant', 'volunteerWaiverAcceptance']
+    .map(key => [key, { findMany: async () => [], updateMany: async () => ({ count: 0 }) }]));
+}
+it('export receipt failure rolls completion back and stores only a fixed failure reason', async () => {
+  const state = ledger();
+  Object.assign(state.db, emptyProductTables(), { auditLog: { create: async () => { throw new Error('Ada Lovelace +15551234567'); } } });
+  const { exportDataSubject } = await import('@/lib/data-subject-rights');
+  await expect(exportDataSubject(state.db, input)).rejects.toThrow('Ada Lovelace');
+  expect(state.rows[0]).toMatchObject({ status: 'FAILED', notes: 'EXPORT_FAILED' });
+  expect(JSON.stringify(state.rows)).not.toContain('Ada Lovelace');
+  expect(state.receipts).toEqual([]);
+});
+it('export completion and catch preserve a concurrently retired request', async () => {
+  const state = ledger();
+  Object.assign(state.db, emptyProductTables());
+  state.before(() => { if (state.rows[0]) Object.assign(state.rows[0], { status: 'FAILED', notes: 'retired', activeErasureKey: null }); });
+  const { exportDataSubject } = await import('@/lib/data-subject-rights');
+  await expect(exportDataSubject(state.db, input)).rejects.toMatchObject({ code: 'P2025' });
+  expect(state.rows[0]).toMatchObject({ status: 'FAILED', notes: 'retired' });
+  expect(state.receipts).toEqual([]);
+});
+it('stored registration and operator IDs never widen CFP account ownership', async () => {
+  const state = ledger();
+  const registration = { id: 'reg_1', email, clerkUserId: 'user_foreign', firstName: 'Ada', lastName: 'Lovelace', phone: null, emailVerifyTokenHash: null, phoneVerifyCodeHash: null, answers: [] };
+  const foreign = { id: 'cfp_1', email: 'bob@example.com', clerkUserId: 'user_foreign', firstName: 'Bob', lastName: 'Neighbor' };
+  Object.assign(state.db, emptyProductTables(), {
+    registration: { findMany: async () => [registration], updateMany: async ({ data }: { data: object }) => { Object.assign(registration, data); return { count: 1 }; } },
+    cfpSubmission: {
+      findMany: async ({ where }: { where: unknown }) => JSON.stringify(where).includes('user_foreign') || JSON.stringify(where).includes('user_operator') ? [foreign] : [],
+      updateMany: async ({ data }: { data: object }) => { Object.assign(foreign, data); return { count: 1 }; },
+    },
+  });
+  const { eraseDataSubject } = await import('@/lib/data-subject-rights');
+  const result = await eraseDataSubject(state.db, { ...input, confirm: true });
+  expect(result.registrationsUpdated).toBe(1);
+  expect(result.cfpSubmissionsUpdated).toBe(0);
+  expect(foreign).toEqual({ id: 'cfp_1', email: 'bob@example.com', clerkUserId: 'user_foreign', firstName: 'Bob', lastName: 'Neighbor' });
 });

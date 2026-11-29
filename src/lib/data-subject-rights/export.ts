@@ -3,12 +3,12 @@
  * SPDX-License-Identifier: AGPL-3.0-or-later
  */
 
-import { subjectLedgerKey, erasureKeyBytes } from './alias';
+import { subjectLedgerKey, erasureKeyBytes, discoverLedgerIds, rewriteDiscoveredLedger } from './alias';
 import { EXPORT_PROCESS_ACTION, processReceipt, processActor } from './receipts';
 import type { Prisma } from '@prisma/client';
 import { openRegistrationAnswerValue } from '@/lib/registration-answer-encryption';
 
-import type { DataSubjectDb } from './subject';
+import { runErasureTransaction, type DataSubjectTransactionalDb } from './subject';
 import {
   findSubjectRegistrations,
   isValidSubjectEmail,
@@ -153,7 +153,7 @@ function withOpenedRegistrationAnswers<T extends { answers?: Array<{ value: unkn
 }
 
 export async function exportDataSubject(
-  db: DataSubjectDb,
+  db: DataSubjectTransactionalDb,
   input: {
     subjectEmail: string;
     requestedByClerkId: string | null;
@@ -167,6 +167,8 @@ export async function exportDataSubject(
 
   erasureKeyBytes();
   const actorId = processActor(input.requestedByClerkId);
+  const ledgerIds = await discoverLedgerIds(db, subjectEmail);
+  await runErasureTransaction(db, tx => rewriteDiscoveredLedger(tx, subjectEmail, ledgerIds));
   const request = await db.dataSubjectRequest.create({
     data: {
       type: 'EXPORT',
@@ -312,39 +314,41 @@ export async function exportDataSubject(
     const json = JSON.stringify(bundle, null, 2);
     const csv = registrationsToCsv(scopedRegs);
 
-    const completedAt = new Date();
-    await db.dataSubjectRequest.update({
-      where: { id: request.id },
-      data: {
-        activeErasureKey: null,
-        status: 'COMPLETED',
-        completedAt,
-        notes: `Export completed: ${scopedRegs.length} registration(s), ${scholarshipApplications.length} scholarship app(s), ${virtualRegistrations.length} virtual reg(s), ${ticketOrders.length} order(s), ${cfpSubmissions.length} CFP submission(s), ${scopedVolunteerProfiles.length} volunteer profile(s), ${scopedVolunteerGrants.length} volunteer benefit grant(s), ${scopedVolunteerAcceptances.length} volunteer waiver acceptance(s).`,
-        resultUrl: null,
-      },
-    });
+    await runErasureTransaction(db, async tx => {
+      const completedAt = new Date();
+      await tx.dataSubjectRequest.update({
+        where: { id: request.id, status: 'PROCESSING' },
+        data: {
+          activeErasureKey: null,
+          status: 'COMPLETED',
+          completedAt,
+          notes: `Export completed: ${scopedRegs.length} registration(s), ${scholarshipApplications.length} scholarship app(s), ${virtualRegistrations.length} virtual reg(s), ${ticketOrders.length} order(s), ${cfpSubmissions.length} CFP submission(s), ${scopedVolunteerProfiles.length} volunteer profile(s), ${scopedVolunteerGrants.length} volunteer benefit grant(s), ${scopedVolunteerAcceptances.length} volunteer waiver acceptance(s).`,
+          resultUrl: null,
+        },
+      });
 
-    await db.auditLog.create({
-      data: {
-        actorType: 'HUMAN',
-        actorId,
-        action: EXPORT_PROCESS_ACTION,
-        entityType: 'DataSubjectRequest',
-        entityId: request.id,
-        diff: processReceipt({
-          subjectEmail, requestId: request.id, status: 'COMPLETED',
-          counts: {
-            registrationCount: scopedRegs.length,
-            scholarshipCount: scholarshipApplications.length,
-            virtualRegistrationCount: virtualRegistrations.length,
-            ticketOrderCount: ticketOrders.length,
-            cfpSubmissionCount: scopedCfp.length,
-            volunteerProfileCount: scopedVolunteerProfiles.length,
-            volunteerBenefitGrantCount: scopedVolunteerGrants.length,
-            volunteerWaiverAcceptanceCount: scopedVolunteerAcceptances.length,
-          },
-        }),
-      },
+      await tx.auditLog.create({
+        data: {
+          actorType: 'HUMAN',
+          actorId,
+          action: EXPORT_PROCESS_ACTION,
+          entityType: 'DataSubjectRequest',
+          entityId: request.id,
+          diff: processReceipt({
+            subjectEmail, requestId: request.id, status: 'COMPLETED',
+            counts: {
+              registrationCount: scopedRegs.length,
+              scholarshipCount: scholarshipApplications.length,
+              virtualRegistrationCount: virtualRegistrations.length,
+              ticketOrderCount: ticketOrders.length,
+              cfpSubmissionCount: scopedCfp.length,
+              volunteerProfileCount: scopedVolunteerProfiles.length,
+              volunteerBenefitGrantCount: scopedVolunteerGrants.length,
+              volunteerWaiverAcceptanceCount: scopedVolunteerAcceptances.length,
+            },
+          }),
+        },
+      });
     });
 
     return {
@@ -364,8 +368,8 @@ export async function exportDataSubject(
       csv,
     };
   } catch (err) {
-    await db.dataSubjectRequest.update({
-      where: { id: request.id },
+    await db.dataSubjectRequest.updateMany({
+      where: { id: request.id, status: 'PROCESSING' },
       data: {
         activeErasureKey: null,
         status: 'FAILED',

@@ -229,11 +229,11 @@ const ALLOWED_SIBLINGS: Record<(typeof SPLIT_MODULES)[number], ReadonlySet<strin
   'phone-lookup.ts': new Set(),
   'redact.ts': new Set(['alias.ts', 'phone-lookup.ts']),
   'requests.ts': new Set(['alias.ts', 'subject.ts', 'receipts.ts']),
-  'receipts.ts': new Set(['alias.ts', 'email-lookup.ts']),
+  'receipts.ts': new Set(['alias.ts', 'email-lookup.ts', 'redact.ts']),
   'subject.ts': new Set(['email-identity.ts', 'alias.ts']),
   'volunteers.ts': new Set(['subject.ts', 'alias.ts']),
   'export.ts': new Set(['subject.ts', 'volunteers.ts', 'alias.ts', 'receipts.ts']),
-  'erase.ts': new Set(['subject.ts', 'volunteers.ts', 'alias.ts', 'receipts.ts']),
+  'erase.ts': new Set(['subject.ts', 'volunteers.ts', 'alias.ts', 'receipts.ts', 'requests.ts']),
   'index.ts': new Set(['subject.ts', 'volunteers.ts', 'export.ts', 'erase.ts']),
 };
 

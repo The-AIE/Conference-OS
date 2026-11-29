@@ -3,7 +3,10 @@
  * SPDX-License-Identifier: AGPL-3.0-or-later
  */
 
-import { describe, expect, it, vi } from 'vitest';
+vi.mock('@/lib/identity/provider', () => ({ findUserIdsWithVerifiedEmail: vi.fn(async () => ['user_subject']) }));
+import { beforeEach, describe, expect, it, vi } from 'vitest';
+import { findUserIdsWithVerifiedEmail } from '@/lib/identity/provider';
+beforeEach(() => vi.mocked(findUserIdsWithVerifiedEmail).mockResolvedValue(['user_subject']));
 
 vi.mock('@/lib/db', () => ({ prisma: {} }));
 vi.mock('@/inngest/client', () => ({
@@ -760,6 +763,13 @@ function createMockDb(seed: {
       ),
     },
     dataSubjectRequest: {
+      findMany: vi.fn(async ({ where }: { where: { id?: { in: string[] }; OR?: Array<{ subjectEmail: string | { equals: string } }> } }) => requests.filter(row => where.id ? where.id.in.includes(String(row.id)) : where.OR?.some(part => String(row.subjectEmail).toLowerCase() === (typeof part.subjectEmail === 'string' ? part.subjectEmail : part.subjectEmail.equals).toLowerCase()))),
+      findUnique: vi.fn(async ({ where }: { where: { id?: string; activeErasureKey?: string } }) => requests.find(row => where.id ? row.id === where.id : row.activeErasureKey === where.activeErasureKey) ?? null),
+      updateMany: vi.fn(async ({ where, data }: { where: Row; data: Row }) => {
+        const selected = requests.filter(row => Object.entries(where).every(([key, value]) => row[key] === value));
+        selected.forEach(row => Object.assign(row, data));
+        return { count: selected.length };
+      }),
       create: vi.fn(async ({ data }: { data: Record<string, unknown> }) => {
         requestSeq += 1;
         const row = {
@@ -932,6 +942,8 @@ function createMockDb(seed: {
             ),
           },
           dataSubjectRequest: {
+            findMany: vi.fn(async ({ where }: { where: { id: { in: string[] } } }) => t.requests.filter(row => where.id.in.includes(String(row.id)))),
+            findUnique: vi.fn(async ({ where }: { where: { id: string } }) => t.requests.find(row => row.id === where.id) ?? null),
             create: db.dataSubjectRequest.create,
             update: wrapUpdate('dataSubjectRequest.update', t.requests),
           },
@@ -1672,7 +1684,7 @@ describe('eraseDataSubject crash-resume (#1725)', () => {
     type RequestUpdateFn = (
       args: RequestUpdateArgs
     ) => Promise<Record<string, unknown>>;
-    const requestUpdate = db.dataSubjectRequest.update as unknown as {
+    const requestUpdate = db.dataSubjectRequest.updateMany as unknown as {
       mockImplementation: (fn: RequestUpdateFn) => void;
       getMockImplementation: () => RequestUpdateFn | undefined;
     };
@@ -2531,6 +2543,7 @@ function cloneSubjectRows(db: ReturnType<typeof createMockDb>) {
 }
 
 describe('eraseDataSubject mixed-subject oracle', () => {
+  beforeEach(() => vi.mocked(findUserIdsWithVerifiedEmail).mockResolvedValue(['user_ada']));
   function mixedDb() {
     const adaErased = anonymizeEmail('ada@example.com');
     const digest = adaErased.slice('erased+'.length, adaErased.indexOf('@'));

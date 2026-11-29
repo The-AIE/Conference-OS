@@ -191,6 +191,17 @@ key to keep historical aliases discoverable. This change covers process evidence
 and the existing erasure models, not full catalog erasure or post-commit verification.
 Export content itself remains subject data and needs the handling described above.
 
+Erasure admission checks verified email ownership through the identity provider.
+An unavailable provider or ambiguous ownership refuses before creating a request.
+Two verified addresses of one account share an active claim. After 15 minutes
+without progress, admission or the watchdog can retire that claim with failure
+evidence; retirement never verifies completion. Drain older erasure and export
+workers before rollout because their address-only claims cannot provide this
+account-wide exclusion. Historical ledger housekeeping preserves the progress
+timestamp and invalidates old export pointers; it does not delete external files.
+Historical receipt canonicalization is available to the forthcoming catalog
+executor; this intermediate writer does not yet rewrite all historical receipts.
+
 Subject email intake accepts at most 254 UTF-8 bytes in total, including stored
 addresses with more than 64 bytes before `@`. Receipt discovery recognizes email
 addresses next to Unicode prose.

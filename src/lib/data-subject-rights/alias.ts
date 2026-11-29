@@ -177,12 +177,20 @@ export function subjectLedgerKey(email: string): string {
   return `${LEDGER_PREFIX}${keyedHex('ledger', normalized)}`;
 }
 
+/** Account claims deliberately cannot collide with address ledger references. */
+export function accountErasureKey(clerkId: string): string {
+  if (!/^user_[A-Za-z0-9_-]+$/.test(clerkId) || clerkId.length > 128) throw new Error('Invalid verified account identifier');
+  return `dsa1.${keyedHex('active-account', clerkId)}`;
+}
+
 type LedgerRow = {
   id: string;
   subjectEmail: string;
   status: string;
   type: string;
   updatedAt?: Date;
+  notes?: string | null;
+  resultUrl?: string | null;
 };
 
 type LedgerEmailMatch =
@@ -198,7 +206,7 @@ type LedgerDb = {
     findMany: (args: { where: LedgerWhere }) => Promise<LedgerRow[]>;
     update?: (args: {
       where: { id: string; updatedAt: Date; subjectEmail: string };
-      data: { subjectEmail: string; updatedAt?: Date };
+      data: { subjectEmail: string; updatedAt?: Date; notes: string; resultUrl: null };
     }) => Promise<unknown>;
   };
 };
@@ -247,13 +255,14 @@ export async function discoverLedgerIds(db: LedgerDb, email: string): Promise<st
 }
 
 /**
- * Rewrite plaintext ledger rows already discovered. Reads and updates by
+ * Key and scrub attributable ledger rows already discovered. Reads and updates by
  * primary key only. Comparison is trimmed and lowercased, so
  * `ADA@example.com` matches `ada@example.com`.
  */
 export async function rewriteDiscoveredLedger(
   db: LedgerDb, email: string, ids: readonly string[],
 ): Promise<LedgerRow[]> {
+  erasureKeyBytes();
   if (ids.length === 0) return [];
   const plain = normalizeSubjectEmail(email);
   const key = subjectLedgerKey(plain);
@@ -268,22 +277,29 @@ export async function rewriteDiscoveredLedger(
     // Re-read conflicts so the plaintext row is still rewritten; fail closed
     // under sustained contention rather than returning an unrewritten ledger.
     for (let attempt = 0; ; attempt += 1) {
-      if (normalizeSubjectEmail(row.subjectEmail) !== plain || isLedgerKey(row.subjectEmail)) {
+      if (normalizeSubjectEmail(row.subjectEmail) !== plain && row.subjectEmail !== key) {
+        throw new Error('DataSubjectRequest ownership changed; refusing to rewrite');
+      }
+      if (!['ERASURE', 'EXPORT'].includes(row.type) || !['PENDING', 'PROCESSING', 'COMPLETED', 'FAILED'].includes(row.status)) {
+        throw new Error('Invalid historical request evidence');
+      }
+      if (!(row.updatedAt instanceof Date) || !Number.isFinite(row.updatedAt.getTime())) {
+        throw new Error('DataSubjectRequest row has no valid updatedAt; refusing to rewrite');
+      }
+      const notes = 'Historical request evidence retained; personal details removed.';
+      if (row.subjectEmail === key && row.notes === notes && row.resultUrl === null) {
         kept.push(row);
         break;
       }
       if (typeof update !== 'function') {
         throw new Error('duplicate detection cannot rewrite a plaintext ledger row; refusing to continue');
       }
-      if (!(row.updatedAt instanceof Date) || !Number.isFinite(row.updatedAt.getTime())) {
-        throw new Error('DataSubjectRequest row has no valid updatedAt; refusing to rewrite');
-      }
       try {
         await update({
           where: { id: row.id, updatedAt: row.updatedAt, subjectEmail: row.subjectEmail },
-          data: { subjectEmail: key, updatedAt: row.updatedAt },
+          data: { subjectEmail: key, updatedAt: row.updatedAt, notes, resultUrl: null },
         });
-        kept.push({ ...row, subjectEmail: key });
+        kept.push({ ...row, subjectEmail: key, notes, resultUrl: null });
         break;
       } catch (error) {
         if (!error || typeof error !== 'object' || !('code' in error) || error.code !== 'P2025') throw error;
@@ -299,7 +315,7 @@ export async function rewriteDiscoveredLedger(
   return kept;
 }
 
-/** Discover ledger ids, then rewrite plaintext rows by primary key. */
+/** Discover ledger ids, then scrub attributable rows by primary key. */
 export async function claimSubjectLedger(
   db: LedgerDb, email: string,
 ): Promise<LedgerRow[]> {
