@@ -3,7 +3,7 @@
  * SPDX-License-Identifier: AGPL-3.0-or-later
  */
 
-import { beforeEach, describe, expect, it, vi } from 'vitest';
+import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
 
 const logMocks = vi.hoisted(() => ({
   debug: vi.fn(),
@@ -37,6 +37,10 @@ import {
   type DsarWatchdogDb,
   type StaleDataSubjectRequest,
 } from '@/inngest/data-subject-request-watchdog';
+
+import { subjectLedgerKey } from '@/lib/data-subject-rights/alias';
+
+afterEach(() => vi.unstubAllEnvs());
 
 const NOW = new Date('2026-08-29T12:00:00.000Z');
 
@@ -125,6 +129,7 @@ describe('flagStaleProcessingDataSubjectRequests', () => {
   beforeEach(() => {
     logMocks.appError.mockReset();
     logMocks.error.mockReset();
+    logMocks.warn.mockReset();
   });
 
   it('flags only PROCESSING rows past the 15-minute threshold as FAILED with an audit', async () => {
@@ -167,9 +172,8 @@ describe('flagStaleProcessingDataSubjectRequests', () => {
         entityType: 'DataSubjectRequest',
         entityId: 'dsr_stale',
         diff: expect.objectContaining({
-          from: 'PROCESSING',
-          to: 'FAILED',
-          code: 'ERR_JOB_004',
+          status: 'FAILED',
+          reason: 'ERR_JOB_004',
         }),
       }),
     });
@@ -247,4 +251,31 @@ describe('flagStaleProcessingDataSubjectRequests', () => {
     expect(committedStatusWrites).toEqual([]);
     expect(committedAudits).toEqual([]);
   });
+});
+
+
+it('keeps subject identifiers out of watchdog logs and writer records', async () => {
+  const row = makeRow({ id: 'legacy_request' });
+  const state = makeDb([row]);
+  await flagStaleProcessingDataSubjectRequests(NOW, { db: state.db });
+  const key = subjectLedgerKey(row.subjectEmail);
+  expect(state.committedStatusWrites[0].data).toMatchObject({ subjectEmail: key });
+  expect(state.committedAudits[0].data).toMatchObject({ diff: { subjectKey: key } });
+  expect(JSON.stringify([...state.committedStatusWrites, ...state.committedAudits])).not.toContain(row.subjectEmail);
+  const logged = logMocks.appError.mock.calls[0][0];
+  expect(logged.context.requestId).toBe(row.id);
+  expect(JSON.stringify(logged)).not.toContain(row.subjectEmail);
+  expect(JSON.stringify(logged)).not.toContain(key);
+});
+
+it.each(['', 'short'])('skips an unkeyable legacy row with a fixed reason and processes the next keyed row (%j)', async key => {
+  const keyed = subjectLedgerKey('other@example.com');
+  vi.stubEnv('DATA_SUBJECT_ERASURE_KEY', key);
+  const state = makeDb([makeRow({ id: 'legacy' }), makeRow({ id: 'keyed', subjectEmail: keyed })]);
+  await expect(flagStaleProcessingDataSubjectRequests(NOW, { db: state.db })).resolves.toEqual({ scanned: 2, flagged: 1 });
+  expect(state.committedStatusWrites).toHaveLength(1);
+  expect(state.committedStatusWrites[0]).toMatchObject({ where: { id: 'keyed' }, data: { subjectEmail: keyed, status: 'FAILED' } });
+  expect(state.committedAudits).toHaveLength(1);
+  expect(logMocks.warn).toHaveBeenCalledWith('Skipping stale data-subject request', { requestId: 'legacy', reason: 'ERASURE_KEY_UNAVAILABLE' });
+  expect(JSON.stringify(logMocks.warn.mock.calls)).not.toContain('ada@example.com');
 });

@@ -44,6 +44,7 @@ import {
   ERASE_DATA_SUBJECT_TX_MAX_WAIT_MS,
 } from '../../src/lib/data-subject-rights';
 import { Prisma } from '@prisma/client';
+import { anonymizeEmail as keyedAlias, subjectLedgerKey } from '@/lib/data-subject-rights/alias';
 import {
   DSAR_STALE_PROCESSING_MS,
   flagStaleProcessingDataSubjectRequests,
@@ -1202,10 +1203,10 @@ describe('data-subject pure helpers', () => {
     expect(normalizeSubjectEmail('  Ada@Example.COM ')).toBe('ada@example.com');
     const a = anonymizeEmail('ada@example.com');
     const b = anonymizeEmail('  ADA@example.com ');
-    expect(a).toBe('erased+b5fc85e55755@erased.invalid');
-    expect(b).toBe('erased+b5fc85e55755@erased.invalid');
+    expect(a).toBe(keyedAlias('ada@example.com'));
+    expect(b).toBe(keyedAlias('ada@example.com'));
     const other = anonymizeEmail('grace@example.com');
-    expect(other).toBe('erased+b533d4547eaa@erased.invalid');
+    expect(other).toBe(keyedAlias('grace@example.com'));
     expect(a).not.toBe(other);
     expect(isAnonymizedEmail(a)).toBe(true);
     expect(isAnonymizedEmail('ada@example.com')).toBe(false);
@@ -1215,7 +1216,7 @@ describe('data-subject pure helpers', () => {
     expect(firstProfile).not.toBe(secondProfile);
     expect(firstProfile).not.toBe(a);
     expect(firstProfile).toMatch(
-      /^erased\+b5fc85e55755\.[0-9a-f]{16}@erased\.invalid$/
+      /^erased\+[0-9a-f]{32}\.[0-9a-f]{16}@erased\.invalid$/
     );
   });
 
@@ -1594,7 +1595,7 @@ describe('eraseDataSubject', () => {
     const request = db._state.requests[0];
     expect(request.status).toBe('FAILED');
     expect(request.activeErasureKey).toBeNull();
-    expect(request.notes).toMatch(/mid-erasure boom/);
+    expect(request.notes).toBe('ERASURE_FAILED');
 
     const requestUpdate = db.dataSubjectRequest.update as unknown as ReturnType<
       typeof vi.fn
@@ -1731,7 +1732,7 @@ describe('eraseDataSubject crash-resume (#1725)', () => {
     const crashed = db._state.requests[0]!;
     expect(crashed.status).toBe('PROCESSING');
     expect(crashed.type).toBe('ERASURE');
-    expect(crashed.subjectEmail).toBe('ada@example.com');
+    expect(crashed.subjectEmail).toBe(subjectLedgerKey('ada@example.com'));
     expect(crashed.requestedAt).toBeInstanceOf(Date);
     expect(db._state.audits).toHaveLength(0);
 
@@ -2017,7 +2018,7 @@ describe('volunteer data-subject coverage', () => {
     expect(query).not.toContain('fulfilledById');
     expect(db._state.requests[0]?.eventId).toBe('evt_label_only');
     expect(db._state.requests[0]?.status).toBe('COMPLETED');
-    const diff = db._state.audits[0]?.diff as {
+    const diff = (db._state.audits[0]?.diff as { counts: unknown }).counts as {
       volunteerProfileCount: number;
       volunteerWaiverAcceptanceCount: number;
     };
@@ -2122,7 +2123,7 @@ describe('volunteer data-subject coverage', () => {
     expect(other.status).toBe('CONTACTED');
     expect(String(db._state.requests[0]?.notes)).not.toMatch(/no matching records/i);
     const erasureAudit = db._state.audits.find((row) => row.action === 'data_subject.erasure');
-    expect((erasureAudit?.diff as { volunteerProfilesUpdated: number }).volunteerProfilesUpdated).toBe(1);
+    expect((erasureAudit?.diff as { counts: { volunteerProfilesUpdated: number } }).counts.volunteerProfilesUpdated).toBe(1);
 
     const second = await eraseDataSubject(db, ERASE_INPUT);
     expect(second.alreadyErased).toBe(true);
@@ -2296,7 +2297,7 @@ describe('volunteer data-subject coverage', () => {
     expect(vi.mocked(db.$transaction).mock.calls).toHaveLength(3);
     expect(db._state.volunteerProfiles[0]?.name).toBe('Ada Lovelace');
     expect(db._state.requests[0]?.status).toBe('FAILED');
-    expect(String(db._state.requests[0]?.notes)).toMatch(/write conflict/);
+    expect(db._state.requests[0]?.notes).toBe('ERASURE_FAILED');
     expect(db._state.audits).toHaveLength(0);
     void inner;
   });
