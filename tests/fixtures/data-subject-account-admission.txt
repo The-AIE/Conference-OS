@@ -54,6 +54,9 @@ export async function createErasureRequest(
           diff: processReceipt({ subjectEmail: subjectKey, requestId: row.id, status: 'FAILED', reason: 'ERR_JOB_004' }),
         } });
       }
+    }).catch(error => {
+      if (error && typeof error === 'object' && 'code' in error && error.code === 'P2025') throw new Error(ACTIVE_ERASURE);
+      throw error;
     });
   }
   try {

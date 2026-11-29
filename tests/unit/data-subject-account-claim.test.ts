@@ -276,3 +276,13 @@ it.each([email, 'keyed'])('scrubs free-text email notes for legacy and keyed sub
   await rewriteDiscoveredLedger(state.db, email, ['old']);
   expect(state.rows[0]).toMatchObject({ subjectEmail: subjectLedgerKey(email), notes: 'Historical request evidence retained; personal details removed.', resultUrl: null });
 });
+it('a loser of the stale retirement CAS surfaces the fixed active-erasure message', async () => {
+  const state = ledger();
+  await createErasureRequest(state.db, input);
+  state.rows[0].updatedAt = new Date(Date.now() - DSAR_STALE_PROCESSING_MS - 1000);
+  vi.spyOn(state.dataSubjectRequest, 'update').mockRejectedValueOnce({ code: 'P2025' });
+  await expect(createErasureRequest(state.db, input)).rejects.toThrow('An erasure request is already processing for this subject');
+  expect(state.rows).toHaveLength(1);
+  expect(state.rows[0].status).toBe('PROCESSING');
+  expect(state.receipts).toEqual([]);
+});
