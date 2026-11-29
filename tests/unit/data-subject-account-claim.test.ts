@@ -356,5 +356,5 @@ it('export retains its legacy registration-linked attribution until layer 4 PR 2
   } });
   const { exportDataSubject } = await import('@/lib/data-subject-rights');
   const result = await exportDataSubject(state.db, input);
-  expect(result.bundle.registrations.map(row => row.id)).toEqual(['reg_1', 'reg_2']);
+  expect(result.bundle.registrations).toEqual([expect.objectContaining({ id: 'reg_1' }), expect.objectContaining({ id: 'reg_2' })]);
 });
