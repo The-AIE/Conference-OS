@@ -134,7 +134,7 @@ it.each([{ unknownCount: 1 }, { registrationCount: 1.5 }])('rejects unknown or n
   expect(() => processReceipt({ subjectEmail: email, requestId: 'request_1', status: 'COMPLETED', counts } as never)).toThrow();
 });
 
-it.each([{ status: 'PROCESSING' }, { pass: 1 }, { verifiedAt: '2026-11-29T00:00:00.000Z' }, { reason: 'VERIFIED' }])('rejects incomplete pass or unused verification evidence %j', async evidence => {
+it.each([{ status: 'PROCESSING' }, { pass: 1 }, { verifiedAt: '2026-11-29T00:00:00.000Z' }, { reason: 'VERIFIED' }])('rejects unused verification evidence %j', async evidence => {
   const { processReceipt } = await import('@/lib/data-subject-rights/receipts');
   expect(() => processReceipt({ subjectEmail: email, requestId: 'request_1', status: 'COMPLETED', ...evidence } as never)).toThrow();
 });

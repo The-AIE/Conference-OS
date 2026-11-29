@@ -271,3 +271,54 @@ it("rejects an unknown reader even when its ID list is empty", async () => {
  const state = setup();
  await expect(readErasureRows(state.db, "Unknown", [])).rejects.toThrow("Unknown erasure reader");
 });
+
+it("address-only claims retain account rows linked through an unverified registration", async () => {
+ const state = setup();
+ state.claim.activeErasureKey = state.claim.subjectEmail;
+ state.rows("dataSubjectRequest")[0].activeErasureKey = state.claim.activeErasureKey;
+ state.rows("registration")[0].clerkUserId = "user_Bob";
+ const addressOnly = subjectCoverageContext({ subjectEmail: email });
+ const before = JSON.stringify([state.rows("cfpSubmission")[1], state.rows("userProfile")]);
+ const observation = await discoverErasure(state.db, addressOnly);
+ expect(observation.subject.clerkIds).toEqual([]);
+ expect(observation.ids.UserProfile).toEqual([]);
+ expect(observation.ids.CfpSubmission).not.toContain("neighbor");
+ await executeErasurePass(state.db, observation, state.claim);
+ expect(state.rows("registration")[0]).toMatchObject(fixture("Registration").terminal);
+ expect(JSON.stringify([state.rows("cfpSubmission")[1], state.rows("userProfile")])).toBe(before);
+});
+it.each(["type", "subjectEmail", "activeErasureKey"])("rechecks current request %s before any product mutation", async field => {
+ const state = setup(), observation = await discoverErasure(state.db, subject);
+ state.rows("dataSubjectRequest")[0][field] = field === "type" ? "EXPORT" : "mismatched";
+ const before = JSON.stringify([state.rows("dataSubjectRequest"), ...policies.map(s => state.rows(s.delegate))]);
+ await expect(executeErasurePass(state.db, observation, state.claim)).rejects.toThrow("no longer active");
+ expect(JSON.stringify([state.rows("dataSubjectRequest"), ...policies.map(s => state.rows(s.delegate))])).toBe(before);
+ expect(state.calls.filter(c => c.transaction && !c.method.startsWith("find"))).toEqual([]);
+});
+it.each(["reason", "detail", "code"])("legacy %s evidence remains FAILED in both receipt stores after a pass", async field => {
+ const state = setup(), createdAt = new Date(1);
+ const base = { actorType: "HUMAN", actorId: "admin", createdAt, eventId: null };
+ const evidence = { subjectEmail: email, requestId: "request", [field]: null };
+ state.rows("auditLog").push({ ...base, id: "failedAudit", action: "data_subject.erasure", entityType: "DataSubjectRequest", entityId: "request", diff: evidence });
+ state.rows("domainEvent").push({ ...base, id: "failedEvent", name: "data_subject.erasure", dispatchedAt: createdAt, payload: evidence });
+ await executeErasurePass(state.db, await discoverErasure(state.db, subject), state.claim);
+ for (const delegate of ["auditLog", "domainEvent"]) {
+  const row = state.rows(delegate)[2];
+  expect(row.createdAt).toEqual(createdAt);
+  expect(row[delegate === "auditLog" ? "diff" : "payload"]).toEqual({ subjectKey: state.claim.subjectEmail, requestId: "request", status: "FAILED", reason: "ERASURE_FAILED", counts: {} });
+ }
+ expect(state.rows("domainEvent")[2].dispatchedAt).toEqual(createdAt);
+});
+it.each([
+ "UNVERIFIED_LINKED_ACCOUNT_ROWS_RETAINED",
+ "UNSUPPORTED_ACCOUNT_ID_ADDRESS_ONLY",
+ "UNVERIFIED_LINKED_ACCOUNT_ROWS_RETAINED; UNSUPPORTED_ACCOUNT_ID_ADDRESS_ONLY",
+])("preserves the fixed historical note and receipt reason %s", async reason => {
+ const state = setup(), createdAt = new Date(1);
+ state.rows("dataSubjectRequest").push({ id: "history", subjectEmail: state.claim.subjectEmail, type: "ERASURE", status: "COMPLETED", updatedAt: createdAt, notes: reason, requestedByClerkId: "admin" });
+ const diff = { subjectKey: state.claim.subjectEmail, requestId: "history", status: "COMPLETED", counts: {}, reason };
+ state.rows("auditLog").push({ id: "fixedReceipt", actorType: "HUMAN", actorId: "admin", createdAt, action: "data_subject.erasure", entityType: "DataSubjectRequest", entityId: "history", diff });
+ await executeErasurePass(state.db, await discoverErasure(state.db, subject), state.claim);
+ expect(state.rows("dataSubjectRequest")[1]).toMatchObject({ notes: reason, status: "COMPLETED", updatedAt: createdAt });
+ expect(state.rows("auditLog")[2].diff).toEqual(diff);
+});
