@@ -292,11 +292,11 @@ test("the pre-keyed writer snapshot preserves the documented split deltas", () =
   assert.equal(result.declarationCount > 0, true);
 });
 
-test("live split declarations match the reviewed keyed-receipt baseline", () => {
+test("live split declarations match the reviewed account-claim baseline", () => {
   const repo = path.resolve(path.dirname(fileURLToPath(import.meta.url)), "..");
-  // #489 intentionally changes writers and aliases. Pin that reviewed change,
+  // #489 P3b intentionally adds account claims to the keyed writers. Pin that change,
   // then compare every live declaration, including the unaffected helpers.
-  const keyedWriterBase = "cedaa70f6460374d0d50876e2f5420cd375c529c";
+  const keyedWriterBase = "7bac37422b182265e18923a0d9a24b3838b9e43d";
   const existing = new Set(["erase.ts", "export.ts", "index.ts", "subject.ts", "volunteers.ts", "email-identity.ts"]);
   const files = readAfterDirectory(path.join(repo, "src/lib/data-subject-rights"))
     .filter(file => existing.has(file.name));
