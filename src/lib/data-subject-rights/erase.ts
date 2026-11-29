@@ -408,7 +408,11 @@ export async function eraseDataSubject(
             activeErasureKey: null,
             status: 'COMPLETED',
             completedAt,
-            notes: reason ?? (noopSuccess
+            notes: reason === 'UNVERIFIED_LINKED_ACCOUNT_ROWS_RETAINED'
+              ? 'UNVERIFIED_LINKED_ACCOUNT_ROWS_RETAINED: Ask the subject to verify that address on the account that owns the retained rows in the identity provider, then submit the erasure as the operator for a verified address of that account. Retrying the same unverified address returns UNVERIFIED_LINKED_ACCOUNT_ROWS_RETAINED and retains those rows.'
+              : reason === 'UNVERIFIED_LINKED_ACCOUNT_ROWS_RETAINED; UNSUPPORTED_ACCOUNT_ID_ADDRESS_ONLY'
+                ? 'UNVERIFIED_LINKED_ACCOUNT_ROWS_RETAINED; UNSUPPORTED_ACCOUNT_ID_ADDRESS_ONLY: Ask the subject to verify that address on the account that owns the retained rows in the identity provider, then submit the erasure as the operator for a verified address of that account. Retrying the same unverified address returns UNVERIFIED_LINKED_ACCOUNT_ROWS_RETAINED and retains those rows.'
+                : reason ?? (noopSuccess
               ? 'Erasure completed (no matching records; no-op).'
               : alreadyErased
                 ? 'Erasure completed (already anonymized; idempotent no-op).'

@@ -13,7 +13,7 @@ export function erasureSuccessToast(result: {
 }): string {
   if (result.reason === 'UNSUPPORTED_ACCOUNT_ID_ADDRESS_ONLY') return `Erasure completed for this address only. ${result.reason}: the identity provider returned an unsupported account identifier; verify the account with the operator before retrying.`;
   if (result.reason) {
-    return `Erasure completed. ${result.reason}: linked account rows were retained. Ask the subject to make the request while signed in to that account.`;
+    return `Erasure completed. ${result.reason}: linked account rows were retained. Ask the subject to verify that address on the account that owns the retained rows in the identity provider, then submit the erasure as the operator for a verified address of that account. Retrying the same unverified address returns UNVERIFIED_LINKED_ACCOUNT_ROWS_RETAINED and retains those rows.`;
   }
   if (result.alreadyErased) {
     return 'Erasure completed (already anonymized or no records — idempotent).';
