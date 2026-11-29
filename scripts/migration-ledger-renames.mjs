@@ -163,6 +163,26 @@ export function sslForDatabaseUrl(databaseUrl) {
 }
 
 /**
+ * Build a pg configuration whose explicit TLS policy cannot be replaced when
+ * pg 8 parses sslmode from the connection string after the other options.
+ *
+ * @param {string} databaseUrl
+ * @param {import("pg").ClientConfig} [options]
+ * @returns {import("pg").ClientConfig & { connectionString: string }}
+ */
+export function pgConfigForDatabaseUrl(databaseUrl, options = {}) {
+  const ssl = sslForDatabaseUrl(databaseUrl);
+  let parsed;
+  try {
+    parsed = new URL(databaseUrl);
+  } catch {
+    return { ...options, connectionString: databaseUrl, ssl };
+  }
+  parsed.searchParams.delete("sslmode");
+  return { ...options, connectionString: parsed.toString(), ssl };
+}
+
+/**
  * @param {string} databaseUrl
  * @param {{
  *   log?: (line: string) => void,
@@ -179,11 +199,9 @@ export async function connectAndApplyLedgerRenames(databaseUrl, options = {}) {
     throw new Error("connectAndApplyLedgerRenames requires a database URL.");
   }
   const ClientImpl = options.Client ?? pg.Client;
-  const client = new ClientImpl({
-    connectionString: databaseUrl,
-    ssl: sslForDatabaseUrl(databaseUrl),
+  const client = new ClientImpl(pgConfigForDatabaseUrl(databaseUrl, {
     connectionTimeoutMillis: 10_000,
-  });
+  }));
   try {
     await client.connect();
     return await applyLedgerRenames(client, options);

@@ -7,7 +7,7 @@ import assert from "node:assert/strict";
 import test from "node:test";
 import pg from "pg";
 import { createDefaultStampClient } from "./build-disposable-stamp.mjs";
-import { sslForDatabaseUrl } from "./migration-ledger-renames.mjs";
+import { pgConfigForDatabaseUrl } from "./migration-ledger-renames.mjs";
 
 async function effectiveDefaultStampTls(databaseUrl) {
   const prisma = await createDefaultStampClient(databaseUrl);
@@ -23,17 +23,15 @@ async function effectiveDefaultStampTls(databaseUrl) {
 
 test("default stamp client matches effective build-time database TLS", async () => {
   const remoteUrl = "postgresql://user:password@database.example:5432/app?sslmode=require";
-  const ledgerClient = new pg.Client({
-    connectionString: remoteUrl,
+  const ledgerClient = new pg.Client(pgConfigForDatabaseUrl(remoteUrl, {
     connectionTimeoutMillis: 10_000,
-    ssl: sslForDatabaseUrl(remoteUrl),
-  });
+  }));
 
   const stampTls = await effectiveDefaultStampTls(remoteUrl);
   assert.deepEqual(stampTls, ledgerClient.ssl);
   assert.deepEqual(stampTls, { rejectUnauthorized: false });
 
-  const localUrl = "postgresql://user:password@localhost:5432/app";
+  const localUrl = "postgresql://user:password@localhost:5432/app?sslmode=require";
   assert.equal(await effectiveDefaultStampTls(localUrl), false);
 });
 

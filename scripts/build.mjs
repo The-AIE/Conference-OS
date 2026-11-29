@@ -31,6 +31,7 @@ import { connectAndApplyLedgerRenames } from "./migration-ledger-renames.mjs";
 import {
   assertProductionDatabaseNotStamped,
   isStampClientLoadFailure,
+  isStampTlsReadFailure,
   isStampedDatabaseRefusal,
 } from "./build-disposable-stamp.mjs";
 
@@ -212,7 +213,11 @@ async function main({
         },
       );
     } catch (error) {
-      if (isStampClientLoadFailure(error) || isStampedDatabaseRefusal(error)) {
+      if (
+        isStampClientLoadFailure(error)
+        || isStampTlsReadFailure(error)
+        || isStampedDatabaseRefusal(error)
+      ) {
         throw error;
       }
       // Never log the raw client error: it can contain connection credentials.

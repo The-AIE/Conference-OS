@@ -3,9 +3,10 @@
  * SPDX-License-Identifier: AGPL-3.0-or-later
  */
 
-import { sslForDatabaseUrl } from "./migration-ledger-renames.mjs";
+import { pgConfigForDatabaseUrl } from "./migration-ledger-renames.mjs";
 
 const stampClientLoadFailureCode = "STAMP_CLIENT_LOAD_FAILED";
+const stampTlsReadFailureCode = "STAMP_TLS_READ_FAILED";
 const stampedDatabaseRefusalCode = "STAMPED_DATABASE_REFUSAL";
 
 export async function createDefaultStampClient(databaseUrl, options = {}) {
@@ -13,12 +14,12 @@ export async function createDefaultStampClient(databaseUrl, options = {}) {
     const loadPrismaClient = options.loadPrismaClient
       ?? (() => import("./lib/prisma-client.mjs"));
     const { createPrismaClient } = await loadPrismaClient();
-    return createPrismaClient(databaseUrl, {
+    const { connectionString, ...connectionOptions } = pgConfigForDatabaseUrl(databaseUrl, {
       connectionTimeoutMillis: 10_000,
       statement_timeout: 10_000,
       query_timeout: 10_000,
-      ssl: sslForDatabaseUrl(databaseUrl),
     });
+    return createPrismaClient(connectionString, connectionOptions);
   } catch {
     const error = new Error(
       "[disposable-stamp] Refusing build because the disposable-stamp client could not be loaded. " +
@@ -53,6 +54,22 @@ async function disposeClient(client) {
   } catch {
     console.warn("[disposable-stamp] Warning: database-client cleanup failure.");
   }
+}
+
+function isTlsHandshakeError(error) {
+  const candidates = [
+    error,
+    error?.cause,
+    error?.meta?.driverAdapterError?.cause,
+  ];
+  return candidates.some((candidate) => {
+    const code = String(candidate?.code ?? candidate?.originalCode ?? "");
+    const kind = String(candidate?.kind ?? "");
+    const message = String(candidate?.message ?? candidate?.originalMessage ?? "");
+    return /^(?:ERR_(?:TLS|SSL)_|CERT_|DEPTH_ZERO_SELF_SIGNED_CERT|SELF_SIGNED_CERT_IN_CHAIN|UNABLE_TO_(?:GET_ISSUER_CERT(?:_LOCALLY)?|VERIFY_LEAF_SIGNATURE))/.test(code)
+      || /(?:tls|ssl|certificate)/i.test(kind)
+      || /(?:tls|ssl|certificate|self[- ]signed|secure connection|handshake)/i.test(message);
+  });
 }
 
 /**
@@ -102,6 +119,14 @@ export async function assertProductionDatabaseNotStamped(
     ) {
       return;
     }
+    if (isTlsHandshakeError(error)) {
+      const tlsError = new Error(
+        "[disposable-stamp] Refusing build because TLS failed while reading the disposable stamp. " +
+        "Verify the production database URL and certificate settings, then redeploy.",
+      );
+      tlsError.code = stampTlsReadFailureCode;
+      throw tlsError;
+    }
     throw error;
   } finally {
     readFinished = true;
@@ -123,6 +148,10 @@ export async function assertProductionDatabaseNotStamped(
 
 export function isStampClientLoadFailure(error) {
   return error?.code === stampClientLoadFailureCode;
+}
+
+export function isStampTlsReadFailure(error) {
+  return error?.code === stampTlsReadFailureCode;
 }
 
 export function isStampedDatabaseRefusal(error) {

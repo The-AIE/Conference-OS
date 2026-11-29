@@ -134,6 +134,36 @@ describe("production disposable-stamp build refusal", () => {
     expect(JSON.stringify(vi.mocked(console.warn).mock.calls)).not.toContain("stamp_password");
   });
 
+  it.each([
+    Object.assign(new Error("self-signed certificate"), { code: "DEPTH_ZERO_SELF_SIGNED_CERT" }),
+    Object.assign(new Error("socket failure"), { code: "ERR_TLS_CERT_ALTNAME_INVALID" }),
+    Object.assign(new Error("disconnected before secure TLS connection was established"), {
+      code: "ECONNRESET",
+    }),
+    Object.assign(new Error("adapter failure"), {
+      code: "P1001",
+      meta: {
+        driverAdapterError: {
+          cause: { kind: "TlsError", originalMessage: "certificate rejected" },
+        },
+      },
+    }),
+  ])("fails closed without leaking a TLS stamp-read error: %s", async (error) => {
+    const f = fixture();
+    f.query.mockRejectedValue(error);
+    await runVercelBuild(f);
+    expect(process.exitCode).toBe(1);
+    expect(f.disconnect).toHaveBeenCalledOnce();
+    expect(f.runCommand).not.toHaveBeenCalled();
+    expect(console.warn).not.toHaveBeenCalledWith(expect.stringContaining("database-read failure"));
+    expect(console.error).toHaveBeenCalledWith(expect.stringContaining(
+      "TLS failed while reading the disposable stamp",
+    ));
+    const output = JSON.stringify(vi.mocked(console.error).mock.calls);
+    expect(output).not.toContain(error.message);
+    expect(output).not.toContain("certificate rejected");
+  });
+
   it("retries a transient stamp read and refuses when the retry finds a stamp", async () => {
     vi.useFakeTimers();
     const f = fixture();
