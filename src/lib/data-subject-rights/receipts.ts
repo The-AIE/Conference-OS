@@ -24,7 +24,7 @@ const receiptSchema = z.object({
   status: z.enum(['PROCESSING', 'COMPLETED', 'FAILED']),
   pass: z.number().int().min(1).max(3).optional(),
   counts: z.partialRecord(z.enum(countNames), z.number().int().nonnegative().max(Number.MAX_SAFE_INTEGER)).default({}),
-  reason: z.enum(['ERR_JOB_004', 'ERASURE_FAILED', 'EXPORT_FAILED']).optional(),
+  reason: z.enum(['ERR_JOB_004', 'ERASURE_FAILED', 'EXPORT_FAILED', 'UNVERIFIED_LINKED_ACCOUNT_ROWS_RETAINED', 'UNSUPPORTED_ACCOUNT_ID_ADDRESS_ONLY', 'UNVERIFIED_LINKED_ACCOUNT_ROWS_RETAINED; UNSUPPORTED_ACCOUNT_ID_ADDRESS_ONLY']).optional(),
 }).strict().refine(value => value.status === 'PROCESSING' ? value.pass !== undefined : value.pass === undefined);
 type ReceiptInput = Omit<z.input<typeof receiptSchema>, 'subjectKey'> & { subjectEmail: string };
 
@@ -91,12 +91,12 @@ export function canonicalReceiptDelta(model: 'AuditLog' | 'DomainEvent', row: Re
     if (!('subjectEmail' in evidence) && !('subjectKey' in evidence) && action !== WATCHDOG_PROCESS_ACTION) return fail();
     if (evidence.from !== undefined && evidence.from !== 'PROCESSING') return fail();
     if (evidence.to !== undefined && evidence.to !== 'FAILED') return fail();
-    if (evidence.code !== undefined && evidence.code !== 'ERR_JOB_004') return fail();
     if (evidence.type !== undefined && evidence.type !== 'ERASURE' && evidence.type !== 'EXPORT') return fail();
     const counts = Object.fromEntries(countNames.filter(name => evidence[name] !== undefined).map(name => [name, evidence[name]]));
+    const failed = action === WATCHDOG_PROCESS_ACTION || ['reason', 'detail', 'code'].some(field => Object.hasOwn(evidence, field));
     canonical = processReceipt({ subjectEmail: context.subjectEmail, requestId,
-      status: action === WATCHDOG_PROCESS_ACTION ? 'FAILED' : 'COMPLETED',
-      ...(action === WATCHDOG_PROCESS_ACTION ? { reason: 'ERR_JOB_004' as const } : {}), counts,
+      status: failed ? 'FAILED' : 'COMPLETED',
+      ...(failed ? { reason: action === WATCHDOG_PROCESS_ACTION ? 'ERR_JOB_004' as const : action === ERASURE_PROCESS_ACTION ? 'ERASURE_FAILED' as const : 'EXPORT_FAILED' as const } : {}), counts,
     });
   }
   const delta: Record<string, unknown> = {};

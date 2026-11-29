@@ -3,10 +3,13 @@
  * SPDX-License-Identifier: AGPL-3.0-or-later
  */
 
-vi.mock('@/lib/identity/provider', () => ({ findUserIdsWithVerifiedEmail: vi.fn(async () => ['user_subject']) }));
+vi.mock('@/lib/identity/provider', () => ({ findUserIdsWithVerifiedEmail: vi.fn(async () => ['user_subject']), findVerifiedEmailsForUser: vi.fn() }));
 import { beforeEach, describe, expect, it, vi } from 'vitest';
-import { findUserIdsWithVerifiedEmail } from '@/lib/identity/provider';
-beforeEach(() => vi.mocked(findUserIdsWithVerifiedEmail).mockResolvedValue(['user_subject']));
+import { findUserIdsWithVerifiedEmail, findVerifiedEmailsForUser } from '@/lib/identity/provider';
+beforeEach(() => {
+  vi.mocked(findUserIdsWithVerifiedEmail).mockResolvedValue(['user_subject']);
+  vi.mocked(findVerifiedEmailsForUser).mockResolvedValue(subjectEmailLookupValues('ada@example.com').concat('nobody@example.com'));
+});
 
 vi.mock('@/lib/db', () => ({ prisma: {} }));
 vi.mock('@/inngest/client', () => ({
@@ -942,9 +945,12 @@ function createMockDb(seed: {
             ),
           },
           dataSubjectRequest: {
-            findMany: vi.fn(async ({ where }: { where: { id: { in: string[] } } }) => t.requests.filter(row => where.id.in.includes(String(row.id)))),
+            findMany: vi.fn(async ({ where }: { where: { id?: { in: string[] }; type?: string; status?: string } }) => t.requests.filter(row => where.id ? where.id.in.includes(String(row.id)) : row.type === where.type && row.status === where.status)),
             findUnique: vi.fn(async ({ where }: { where: { id: string } }) => t.requests.find(row => row.id === where.id) ?? null),
-            create: db.dataSubjectRequest.create,
+            create: vi.fn(async ({ data }: { data: Row }) => {
+              const row = { ...data, id: `dsr_${++requestSeq}`, requestedAt: new Date(), updatedAt: new Date() };
+              t.requests.push(row); return row;
+            }),
             update: wrapUpdate('dataSubjectRequest.update', t.requests),
           },
           auditLog: {
@@ -1295,6 +1301,7 @@ describe('data-subject pure helpers', () => {
 
 it('exports and erases a stored address with a 65-byte local part', async () => {
   const subjectEmail = `${'a'.repeat(65)}@example.com`;
+  vi.mocked(findVerifiedEmailsForUser).mockResolvedValue([subjectEmail]);
   const db = createMockDb({ registrations: [makeReg({ email: subjectEmail }), makeOtherReg()] });
   const exported = await exportDataSubject(db, { subjectEmail, requestedByClerkId: 'admin_1' });
   expect(exported.status).toBe('COMPLETED');
@@ -1822,6 +1829,33 @@ describe('eraseDataSubject crash-resume (#1725)', () => {
     expect(String(db._state.requests[0]?.notes)).toMatch(/no matching records/i);
   });
 
+  it.each([null, 'user_unverified'].flatMap(clerkUserId => [false, true].map(noRegistration => ({ clerkUserId, noRegistration }))))('erases live address matches after registration erasure without verified accounts: %s', async ({ clerkUserId, noRegistration }) => {
+    vi.mocked(findUserIdsWithVerifiedEmail).mockResolvedValue([]);
+    const email = 'ada@example.com';
+    const alias = anonymizeEmail(email);
+    const neighbor = 'grace@example.com';
+    const db = createMockDb({
+      registrations: noRegistration ? [] : [makeReg({ ...registrationErasureUpdate(email), clerkUserId }), makeOtherReg()],
+      scholarships: [makeScholarship(), makeScholarship({ id: 'sch_neighbor', email: neighbor })],
+      cfps: [email, neighbor].map((address, i) => ({ id: `cfp_${i}`, email: address, clerkUserId, firstName: 'Ada', lastName: 'Lovelace', bio: 'Private bio' })),
+      orders: [email, neighbor].map((address, i) => ({ id: `order_${i}`, purchaserEmail: address, billingEmail: address, purchaserFirstName: 'Ada', billingContactName: 'Ada Lovelace', billingAddress: 'Private address' })),
+    });
+    const before = structuredClone({ registrations: db._state.registrations, scholarships: db._state.scholarships, cfps: db._state.cfps, orders: db._state.orders });
+    if (!noRegistration) expect(isRegistrationErased(piiSnapshot(before.registrations[0]))).toBe(true);
+    const result = await eraseDataSubject(db, ERASE_INPUT);
+    expect(result).toMatchObject({ status: 'COMPLETED', alreadyErased: false, registrationsUpdated: 0,
+      scholarshipApplicationsUpdated: 1, cfpSubmissionsUpdated: 1, ticketOrdersUpdated: 1 });
+    expect(db._state.registrations).toEqual(before.registrations);
+    expect(db._state.scholarships[0]).toMatchObject({ email: alias, firstName: REDACTED_NAME, careerSituation: '[redacted]' });
+    expect(db._state.cfps[0]).toMatchObject({ email: alias, firstName: REDACTED_NAME, bio: '[redacted]' });
+    expect(db._state.orders[0]).toMatchObject({ purchaserEmail: alias, billingEmail: alias, billingAddress: '[redacted]' });
+    for (const table of ['scholarships', 'cfps', 'orders'] as const) expect(db._state[table][1]).toEqual(before[table][1]);
+    expect(result.reason).toBe(clerkUserId ? 'UNVERIFIED_LINKED_ACCOUNT_ROWS_RETAINED' : undefined);
+    for (const evidence of [db._state.requests, db._state.audits]) {
+      expect(JSON.stringify(evidence).includes('UNVERIFIED_LINKED_ACCOUNT_ROWS_RETAINED')).toBe(clerkUserId !== null);
+    }
+  });
+
   it('already-erased matching registrations complete without rewriting the anonymized email', async () => {
     const erasedEmail = anonymizeEmail('ada@example.com');
     const db = createMockDb({
@@ -2285,8 +2319,8 @@ describe('volunteer data-subject coverage', () => {
       volunteerErasedAlias('ada@example.com', 'vp_subject')
     );
     expect(db._state.volunteerProfiles[0]?.name).toBe(REDACTED_NAME);
-    expect(vi.mocked(db.$transaction).mock.calls).toHaveLength(2);
-    expect(vi.mocked(db.dataSubjectRequest.create).mock.calls).toHaveLength(1);
+    expect(vi.mocked(db.$transaction).mock.calls).toHaveLength(3); // admission plus two erasure attempts
+    expect(db._state.requests).toHaveLength(1);
     expect(db._state.requests.filter((row) => row.status === 'COMPLETED')).toHaveLength(1);
     expect(db._state.requests.some((row) => row.status === 'FAILED')).toBe(false);
     expect(db._state.audits).toHaveLength(1);
@@ -2301,12 +2335,12 @@ describe('volunteer data-subject coverage', () => {
       clientVersion: 'test',
     });
     const inner = vi.mocked(db.$transaction).getMockImplementation()!;
-    vi.mocked(db.$transaction).mockImplementation(async () => {
+    vi.mocked(db.$transaction).mockImplementationOnce(inner).mockImplementation(async () => {
       throw conflict;
     });
 
     await expect(eraseDataSubject(db, ERASE_INPUT)).rejects.toBe(conflict);
-    expect(vi.mocked(db.$transaction).mock.calls).toHaveLength(3);
+    expect(vi.mocked(db.$transaction).mock.calls).toHaveLength(4); // admission succeeds before erasure conflicts
     expect(db._state.volunteerProfiles[0]?.name).toBe('Ada Lovelace');
     expect(db._state.requests[0]?.status).toBe('FAILED');
     expect(db._state.requests[0]?.notes).toBe('ERASURE_FAILED');
@@ -3583,9 +3617,6 @@ describe('eraseDataSubject mixed-subject oracle', () => {
         'auditLog',
       ]) {
         for (const method of ['update', 'updateMany', 'create'] as const) {
-          // Request creation runs before the transaction. The tx object
-          // reuses that outer mock, so its call count is not an in-tx write.
-          if (model === 'dataSubjectRequest' && method === 'create') continue;
           const calls = tx[model]?.[method]?.mock.calls.length ?? 0;
           if (calls > 0) counts[`${model}.${method}`] = calls;
         }

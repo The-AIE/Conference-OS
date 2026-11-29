@@ -4,7 +4,6 @@
  */
 
 import { existsSync, readFileSync } from 'node:fs';
-import { execFileSync } from 'node:child_process';
 import path from 'node:path';
 import { describe, expect, it } from 'vitest';
 import ts from 'typescript';
@@ -622,10 +621,11 @@ it('keeps primary field lists aligned with existing layer-1 payload helpers', as
 // Admission moved from erase.ts into this exact helper in P3b. Compare its
 // live AST as well as counting the call: trusting only its name would hide a
 // deleted/duplicated claim write or a new client escape inside the helper.
-const claimBaselineRevision = 'b1dadd5a7ed42bc0d4403492046c281bdbd23216';
-const claimBaseline = ts.createSourceFile('requests.ts', execFileSync('git', [
-  'show', `${claimBaselineRevision}:src/lib/data-subject-rights/requests.ts`,
-], { encoding: 'utf8' }), ts.ScriptTarget.Latest, true);
+// Checked-in declaration preserves the reviewed contract without requiring
+// pre-squash branch objects in fresh or shallow main checkouts.
+const claimBaseline = ts.createSourceFile('requests.ts', readFileSync(
+  path.resolve('tests/fixtures/data-subject-account-admission.txt'), 'utf8',
+), ts.ScriptTarget.Latest, true);
 
 function assertPrimaryWritePayloads(text: string, overrides: Readonly<Record<string, string>> = {}) {
   // Resolve symbols against the actual modules without loading the application's
@@ -655,7 +655,7 @@ function assertPrimaryWritePayloads(text: string, overrides: Readonly<Record<str
     receipts: { zod: ['z'], 'node:util': ['isDeepStrictEqual'] },
     requests: {
       './receipts': ['WATCHDOG_PROCESS_ACTION', 'processReceipt', 'processActor'],
-      '@/lib/identity/provider': ['findUserIdsWithVerifiedEmail'],
+      '@/lib/identity/provider': ['findUserIdsWithVerifiedEmail', 'findVerifiedEmailsForUser'],
     },
   };
   const selectedReExports: Record<string, Readonly<Record<string, readonly string[]>>> = {
@@ -786,6 +786,7 @@ function assertPrimaryWritePayloads(text: string, overrides: Readonly<Record<str
   let transactionCompletions = 0;
   const claimAdmissions: ts.CallExpression[] = [];
   const claimChecks: ts.CallExpression[] = [];
+  const terminalRequests: ts.Identifier[] = [];
   const bind = (parameter: ts.ParameterDeclaration, readOnly: boolean) => {
     if (!ts.isIdentifier(parameter.name) || parameter.initializer || parameter.dotDotDotToken) throw new Error('transaction client parameter must be a direct binding');
     const symbol = symbolOf(parameter.name);
@@ -891,6 +892,13 @@ function assertPrimaryWritePayloads(text: string, overrides: Readonly<Record<str
             "{id:request.id,status:'PROCESSING',activeErasureKey:request.activeErasureKey}") {
         throw new Error('terminal ledger write must select the current processing claim');
       }
+      const collectRequests = (node: ts.Node): void => {
+        if (ts.isPropertyAccessExpression(node) && ts.isIdentifier(node.expression) && node.expression.text === 'request') {
+          terminalRequests.push(node.expression);
+        }
+        ts.forEachChild(node, collectRequests);
+      };
+      collectRequests(where.initializer);
     }
     const literal = (key: string): string | undefined => {
       const property = payload.properties.find(prop => ts.isPropertyAssignment(prop) && ts.isIdentifier(prop.name) && prop.name.text === key);
@@ -1030,7 +1038,7 @@ function assertPrimaryWritePayloads(text: string, overrides: Readonly<Record<str
     if (isClient(node) && !bindings.has(node) && !approvedReferences.has(node)) {
       const parent = node.parent;
       const reader = symbolOf(node) !== outerSymbol && ts.isCallExpression(parent) && parent.arguments[0] === node &&
-        parent.arguments.length === 2 && !parent.arguments.some(ts.isSpreadElement) &&
+        (parent.arguments.length === 2 || (parent.arguments.length === 3 && isHelper(parent.expression, 'findSubjectRegistrations'))) && !parent.arguments.some(ts.isSpreadElement) &&
         readHelpers.some(([name]) => isHelper(parent.expression, name));
       if (!reader) throw new Error('unproven transaction reference: computed or indirect primary access, alias, raw query or unapproved helper');
     }
@@ -1052,6 +1060,9 @@ function assertPrimaryWritePayloads(text: string, overrides: Readonly<Record<str
       requestBinding.parent.parent.parent !== trusted('erase', 'eraseDataSubject').body) {
     throw new Error('claim admission must directly bind the awaited request');
   }
+  if (terminalRequests.some(node => symbolOf(node) !== symbolOf(requestBinding.name))) {
+    throw new Error('terminal ledger write must reference the admitted request binding');
+  }
   const eraser = trusted('erase', 'eraseDataSubject');
   const subjectBinding = eraser.body!.statements.filter(ts.isVariableStatement)
     .flatMap(statement => [...statement.declarationList.declarations])
@@ -1072,6 +1083,17 @@ function assertPrimaryWritePayloads(text: string, overrides: Readonly<Record<str
       !ts.isIdentifier(subjectSource.expression) || symbolOf(subjectSource.expression) !== symbolOf(eraser.parameters[1]!.name)) {
     throw new Error('claim admission must preserve the original subject and input');
   }
+  const checkRegistrationOwnership = (node: ts.Node): void => {
+    if (ts.isCallExpression(node) && isHelper(node.expression, 'findSubjectRegistrations')) {
+      const ids = node.arguments[2];
+      if (node.arguments.length !== 3 || !ids || !ts.isPropertyAccessExpression(ids) || ids.name.text !== 'verifiedClerkIds' ||
+          !ts.isIdentifier(ids.expression) || symbolOf(ids.expression) !== symbolOf(requestBinding.name)) {
+        throw new Error('registration lookup must use the admitted verified account IDs');
+      }
+    }
+    ts.forEachChild(node, checkRegistrationOwnership);
+  };
+  checkRegistrationOwnership(source);
   const claimCheck = claimChecks[0]!;
   const awaitedCheck = claimCheck.parent;
   const statement = awaitedCheck.parent;
@@ -1545,13 +1567,13 @@ it('rejects a schema delegate on a shadowed unbound tx object', () => {
     '{ const tx = { registrationAnswer: { updateMany: () => 0 } }; tx.registrationAnswer.updateMany(); }\nconst emails ='))).toThrow(new Error('unrecognized client receiver cannot prove the write contract'));
 });
 it.each([
-  ["status: 'PROCESSING'", "status: 'COMPLETED'", 'requests'],
-  ["status: 'FAILED'", "status: 'COMPLETED'", 'erase'],
-  ["type: 'ERASURE'", "type: 'EXPORT'", 'requests'],
+  ["type: 'ERASURE', subjectEmail: key, activeErasureKey: claim, status: 'PROCESSING'", "type: 'ERASURE', subjectEmail: key, activeErasureKey: claim, status: 'COMPLETED'", 'requests'],
+  ["status: 'FAILED',\n        notes:", "status: 'COMPLETED',\n        notes:", 'erase'],
+  ["type: 'ERASURE', subjectEmail: key", "type: 'EXPORT', subjectEmail: key", 'requests'],
 ])('rejects an outer ledger lifecycle change from %s to %s', (before, after, module) => {
   const text = readFileSync(path.resolve('src/lib/data-subject-rights/erase.ts'), 'utf8');
   const source = readFileSync(path.resolve(`src/lib/data-subject-rights/${module}.ts`), 'utf8');
-  expect(source).toContain(before);
+  expect(source.split(before)).toHaveLength(2);
   expect(() => assertPrimaryWritePayloads(module === 'erase' ? text.replace(before, after) : text,
     module === 'requests' ? { requests: source.replace(before, after) } : {})).toThrow(new Error(module === 'requests'
       ? 'claim admission must match its exact reviewed write sites and capability contract' : 'outer ledger lifecycle must be explicit'));
@@ -1897,7 +1919,7 @@ it.each([
   ['subject', "export { anonymizeEmail, isAnonymizedEmail, subjectEmailLookupValues, volunteerErasedAlias } from './alias';", 'alias'],
   ['receipts', "import { z } from 'zod';", 'receipts'],
   ['requests', "import { WATCHDOG_PROCESS_ACTION, processReceipt, processActor } from './receipts';", 'receipts'],
-  ['requests', "import { findUserIdsWithVerifiedEmail } from '@/lib/identity/provider';", 'requests'],
+  ['requests', "import { findUserIdsWithVerifiedEmail, findVerifiedEmailsForUser } from '@/lib/identity/provider';", 'requests'],
   ['receipts', "import { isDeepStrictEqual } from 'node:util';", 'receipts'],
   ['receipts', "export { processActor } from './alias';", 'alias'],
 ])('keeps the reviewed %s dependency closure free of forbidden capabilities', (module, statement, dependency) => {
@@ -1957,7 +1979,7 @@ it.each(['remove', 'duplicate'])('requires the exact moved claim and retirement 
   const text = readFileSync(path.resolve('src/lib/data-subject-rights/erase.ts'), 'utf8');
   const requests = readFileSync(path.resolve('src/lib/data-subject-rights/requests.ts'), 'utf8');
   for (const pattern of [
-    /await db\.dataSubjectRequest\.create\([\s\S]*?\}\s*\}\)/,
+    /await tx\.dataSubjectRequest\.create\([\s\S]*?\}\s*\}\)/,
     /await tx\.dataSubjectRequest\.update\([\s\S]*?\}\s*\}\)/,
     /await tx\.auditLog\.create\([\s\S]*?\}\s*\}\)/,
   ]) {
@@ -1990,6 +2012,17 @@ it.each([
     expect(() => assertPrimaryWritePayloads(mutated))
       .toThrow(new Error('terminal ledger write must select the current processing claim'));
   }
+});
+it.each(['tx.dataSubjectRequest.update', 'db.dataSubjectRequest.updateMany'])('rejects a terminal write through a shadowed request: %s', method => {
+  const text = readFileSync(path.resolve('src/lib/data-subject-rights/erase.ts'), 'utf8');
+  const start = text.indexOf(`await ${method}({`);
+  // Match either indentation used by the transaction and catch write sites.
+  const call = text.slice(start).match(/^await [\s\S]*?\n\s*\}\);/)?.[0];
+  expect(start).toBeGreaterThan(-1);
+  expect(call).toBeDefined();
+  const mutated = text.replace(call!, `{ const request = { id: 'other', activeErasureKey: 'other' }; ${call} }`);
+  expect(() => assertPrimaryWritePayloads(mutated))
+    .toThrow(new Error('terminal ledger write must reference the admitted request binding'));
 });
 it.each([
   'await db.registration.updateMany({ data: {} });',
@@ -2068,4 +2101,12 @@ it.each(["'victim@example.com'", 'otherInput.subjectEmail'])('rejects substituti
   expect(text).toContain(source);
   expect(() => assertPrimaryWritePayloads(text.replace(source, `normalizeSubjectEmail(${replacement})`)))
     .toThrow(new Error('claim admission must preserve the original subject and input'));
+});
+
+it.each(['', ', undefined', ', []', ', otherRequest.verifiedClerkIds', ', request.otherIds'])('requires verified registration ownership from admission: %s', argument => {
+  const text = readFileSync(path.resolve('src/lib/data-subject-rights/erase.ts'), 'utf8');
+  const call = 'findSubjectRegistrations(tx, subjectEmail, request.verifiedClerkIds)';
+  expect(text.split(call)).toHaveLength(2);
+  expect(() => assertPrimaryWritePayloads(text.replace(call, `findSubjectRegistrations(tx, subjectEmail${argument})`)))
+    .toThrow(new Error('registration lookup must use the admitted verified account IDs'));
 });

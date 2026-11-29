@@ -321,8 +321,12 @@ test("the pre-keyed fixture matches its main-ancestor source including the trans
 const INTENDED_DECLARATION_CHANGES = {
   // P4 uses concrete Prisma delegates for every catalog adapter.
   "subject.ts:DataSubjectDb": "5da2560d2f3a7d55b1585a9e561d75fca96d4b41a3308d4de659515d8ba84707",
-  // P3b adds verified-account admission and claim checks to bounded keyed bookkeeping.
-  "erase.ts:eraseDataSubject": "df35c851128c40450511e959c7c07b9348e5b86d4cba8a558fdd76235804bf3d",
+  // Erasure uses verified account IDs; export retains legacy registration attribution.
+  "subject.ts:findSubjectRegistrations": "92851a37702340d85ddb60fc5cb9d8b83a836b7f69b80b55069d33b024dab9a3",
+  // M2 exposes the fixed retained-account reason in the operator result.
+  "subject.ts:EraseDataSubjectResult": "82f571268088a50e8eabbbd7ef0aad2971af12888ac53ba0e1febfe4c78629e8",
+  // P3b checks verified account claims; each table erases live address matches independently.
+  "erase.ts:eraseDataSubject": "27fc3f8c52fb8c647807006c2d40556126014d6092975bc433e62834def35d85",
   // P3b rewrites discovered ledger history and commits export receipts atomically.
   "export.ts:exportDataSubject": "2f4bb5e962bbbb6fd817a8a6ad4b499e0153119a4b88009e6f82f5f50fd58326",
   // Use the canonical alias module instead of the local unsalted implementation.
@@ -410,6 +414,7 @@ test("the live guard rejects drift in unchanged and intentionally changed declar
     ["subject.ts", "const ERASE_SERIALIZABLE_ATTEMPTS = 3", "const ERASE_SERIALIZABLE_ATTEMPTS = 4"],
     ["subject.ts", "  | 'newsletterSubscriber'", "  | 'sponsor'"],
     ["subject.ts", "const ERASE_DATA_SUBJECT_TX_TIMEOUT_MS = 60_000", "const ERASE_DATA_SUBJECT_TX_TIMEOUT_MS = 30_000"],
+    ["erase.ts", "Erasure completed (no matching records; no-op).", "Different erasure note"],
     ["export.ts", "Export in progress", "Different export note"],
   ]) {
     const files = liveFiles().map(file => file.name === fileName ? { ...file, text: file.text.replace(oldText, newText) } : file);

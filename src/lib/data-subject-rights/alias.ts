@@ -183,8 +183,8 @@ export function subjectLedgerKey(email: string): string {
 }
 
 /** Account claims deliberately cannot collide with address ledger references. */
-export function accountErasureKey(clerkId: string): string {
-  if (!/^user_[A-Za-z0-9_-]+$/.test(clerkId) || clerkId.length > 128) throw new Error('Invalid verified account identifier');
+export function accountErasureKey(clerkId: string): string | null {
+  if (!/^user_[A-Za-z0-9_-]+$/.test(clerkId) || clerkId.length > 128) return null;
   return `dsa1.${keyedHex('active-account', clerkId)}`;
 }
 
@@ -195,6 +195,34 @@ export function processActor(value: string | null): string {
     throw new Error('Invalid process operator identifier');
   }
   return value;
+}
+
+/** Historical malformed display names are scrubbed, never accepted as new operators. */
+export function historicalProcessActor(value: string | null | undefined): string {
+  try { return processActor(value ?? null); }
+  catch { return 'unknown'; } // Historical identity is unavailable; do not invent attribution.
+}
+
+/** Closed note formats emitted by the ledger writers; numeric slots contain counts only. */
+export const FIXED_REQUEST_NOTES: readonly (string | RegExp)[] = [
+  'Historical request evidence retained; personal details removed.',
+  'UNVERIFIED_LINKED_ACCOUNT_ROWS_RETAINED', 'UNSUPPORTED_ACCOUNT_ID_ADDRESS_ONLY',
+  'UNVERIFIED_LINKED_ACCOUNT_ROWS_RETAINED; UNSUPPORTED_ACCOUNT_ID_ADDRESS_ONLY',
+  'UNVERIFIED_LINKED_ACCOUNT_ROWS_RETAINED: Ask the subject to verify that address on the account that owns the retained rows in the identity provider, then submit the erasure as the operator for a verified address of that account. Retrying the same unverified address returns UNVERIFIED_LINKED_ACCOUNT_ROWS_RETAINED and retains those rows.',
+  'UNVERIFIED_LINKED_ACCOUNT_ROWS_RETAINED; UNSUPPORTED_ACCOUNT_ID_ADDRESS_ONLY: Ask the subject to verify that address on the account that owns the retained rows in the identity provider, then submit the erasure as the operator for a verified address of that account. Retrying the same unverified address returns UNVERIFIED_LINKED_ACCOUNT_ROWS_RETAINED and retains those rows.',
+  'Erasure in progress', 'Export in progress', 'ERASURE_FAILED', 'EXPORT_FAILED',
+  'Volunteer waiver acceptance requires manual review before erasure',
+  'Erasure completed (no matching records; no-op).',
+  'Erasure completed (already anonymized; idempotent no-op).',
+  'ERR_JOB_004: stale PROCESSING request retired before an admin retry; completion was not verified.',
+  /^Erasure completed: anonymized [0-9]+ registration\(s\), [0-9]+ scholarship app\(s\), [0-9]+ virtual reg\(s\), [0-9]+ order\(s\), [0-9]+ CFP submission\(s\), [0-9]+ volunteer profile\(s\), [0-9]+ volunteer benefit grant\(s\)\.$/,
+  /^Export completed: [0-9]+ registration\(s\), [0-9]+ scholarship app\(s\), [0-9]+ virtual reg\(s\), [0-9]+ order\(s\), [0-9]+ CFP submission\(s\), [0-9]+ volunteer profile\(s\), [0-9]+ volunteer benefit grant\(s\), [0-9]+ volunteer waiver acceptance\(s\)\.$/,
+  /^ERR_JOB_004: watchdog flagged stale PROCESSING after [0-9]+ minute\(s\). Admin may re-trigger; erasure is skip-if-redacted idempotent. Watchdog never marks COMPLETED\.$/,
+];
+
+export function isFixedRequestNote(value: string | null | undefined): value is string {
+  return typeof value === 'string' && FIXED_REQUEST_NOTES.some(note =>
+    typeof note === 'string' ? value === note : note.test(value));
 }
 
 type LedgerRow = {
@@ -220,8 +248,8 @@ type LedgerDb = {
   dataSubjectRequest: {
     findMany: (args: { where: LedgerWhere }) => Promise<LedgerRow[]>;
     update?: (args: {
-      where: { id: string; updatedAt: Date; subjectEmail: string };
-      data: { subjectEmail: string; updatedAt?: Date; notes: string; resultUrl: null };
+      where: { id: string; updatedAt: Date; subjectEmail: string; status: string };
+      data: { subjectEmail: string; updatedAt?: Date; notes: string; resultUrl: null; requestedByClerkId: string };
     }) => Promise<unknown>;
   };
 };
@@ -248,7 +276,6 @@ function assertLedgerRow(row: LedgerRow): void {
       'DataSubjectRequest row has no id or subjectEmail; refusing to continue',
     );
   }
-  if (row.requestedByClerkId !== undefined) processActor(row.requestedByClerkId);
 }
 
 /**
@@ -302,8 +329,13 @@ export async function rewriteDiscoveredLedger(
       if (!(row.updatedAt instanceof Date) || !Number.isFinite(row.updatedAt.getTime())) {
         throw new Error('DataSubjectRequest row has no valid updatedAt; refusing to rewrite');
       }
-      const notes = 'Historical request evidence retained; personal details removed.';
-      if (row.subjectEmail === key && row.notes === notes && row.resultUrl === null) {
+      // An active worker owns all of its evidence, including its progress clock.
+      if (row.status === 'PROCESSING') { kept.push(row); break; }
+      const notes = row.subjectEmail === key && isFixedRequestNote(row.notes)
+        ? row.notes : 'Historical request evidence retained; personal details removed.';
+      const requestedByClerkId = historicalProcessActor(row.requestedByClerkId);
+      if (row.subjectEmail === key && row.notes === notes && row.resultUrl === null &&
+          (row.requestedByClerkId ?? 'unknown') === requestedByClerkId) {
         kept.push(row);
         break;
       }
@@ -312,10 +344,10 @@ export async function rewriteDiscoveredLedger(
       }
       try {
         await update({
-          where: { id: row.id, updatedAt: row.updatedAt, subjectEmail: row.subjectEmail },
-          data: { subjectEmail: key, updatedAt: row.updatedAt, notes, resultUrl: null },
+          where: { id: row.id, updatedAt: row.updatedAt, subjectEmail: row.subjectEmail, status: row.status },
+          data: { subjectEmail: key, updatedAt: row.updatedAt, notes, resultUrl: null, requestedByClerkId },
         });
-        kept.push({ ...row, subjectEmail: key, notes, resultUrl: null });
+        kept.push({ ...row, subjectEmail: key, notes, resultUrl: null, requestedByClerkId });
         break;
       } catch (error) {
         if (!error || typeof error !== 'object' || !('code' in error) || error.code !== 'P2025') throw error;

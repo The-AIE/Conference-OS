@@ -58,4 +58,6 @@ export interface IdentityProvider {
    * provider cannot answer completely so callers fail closed.
    */
   findUserIdsWithVerifiedEmail(email: string): Promise<string[]>;
+  /** Complete normalized verified mailbox set; absent capability must fail closed. */
+  findVerifiedEmailsForUser?(userId: string): Promise<string[]>;
 }

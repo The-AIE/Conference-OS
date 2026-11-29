@@ -172,7 +172,7 @@ describe('unwired data-subject foundations', () => {
   it('rewrites only discovered plaintext ledger rows without advancing their progress clock', async () => {
     const updatedAt = new Date('2026-01-01');
     const rows = [
-      { id: 'ada', subjectEmail: ' ADA@EXAMPLE.COM ', status: 'PROCESSING', type: 'EXPORT', updatedAt },
+      { id: 'ada', subjectEmail: ' ADA@EXAMPLE.COM ', status: 'COMPLETED', type: 'EXPORT', updatedAt },
       { id: 'grace', subjectEmail: 'grace@example.com', status: 'COMPLETED', type: 'EXPORT', updatedAt },
     ];
     const db = { dataSubjectRequest: {
@@ -190,7 +190,7 @@ describe('unwired data-subject foundations', () => {
   it('retries a ledger rewrite after concurrent progress without restoring the stale timestamp', async () => {
     const old = new Date('2026-01-01');
     const current = new Date('2026-01-02');
-    const row = { id: 'ada', subjectEmail: EMAIL, status: 'PROCESSING', type: 'ERASURE', updatedAt: old };
+    const row = { id: 'ada', subjectEmail: EMAIL, status: 'COMPLETED', type: 'ERASURE', updatedAt: old };
     let raced = false;
     const db = { dataSubjectRequest: {
       findMany: async () => [{ ...row }],

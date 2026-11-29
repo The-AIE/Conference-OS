@@ -27,6 +27,12 @@ export function findUserIdsWithVerifiedEmail(email: string): Promise<string[]> {
   return getIdentityProvider().findUserIdsWithVerifiedEmail(email);
 }
 
+export function findVerifiedEmailsForUser(userId: string): Promise<string[]> {
+  const provider = getIdentityProvider();
+  if (!provider.findVerifiedEmailsForUser) throw new Error("Verified account addresses unavailable");
+  return provider.findVerifiedEmailsForUser(userId);
+}
+
 export function isIdentityProviderOverrideAllowed(
   env: Record<string, string | undefined>
 ): boolean {

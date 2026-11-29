@@ -96,3 +96,13 @@ describe('erase data-subject action counters', () => {
     expect(mocks.eraseDataSubject).not.toHaveBeenCalled();
   });
 });
+
+it('shows the retained-account reason to the operator even on an otherwise empty erasure', async () => {
+  mocks.requireAdmin.mockResolvedValue('admin_1');
+  mocks.eraseDataSubject.mockResolvedValue({ requestId: 'req_1', alreadyErased: true, reason: 'UNVERIFIED_LINKED_ACCOUNT_ROWS_RETAINED' });
+  const result = await eraseDataSubjectAction('ada@example.com', 'ERASE ada@example.com');
+  expect(result).toMatchObject({ success: true, reason: 'UNVERIFIED_LINKED_ACCOUNT_ROWS_RETAINED' });
+  if (!result.success) throw new Error('expected success');
+  expect(erasureSuccessToast(result)).toContain('UNVERIFIED_LINKED_ACCOUNT_ROWS_RETAINED');
+  expect(erasureSuccessToast(result)).toBe('Erasure completed. UNVERIFIED_LINKED_ACCOUNT_ROWS_RETAINED: linked account rows were retained. Ask the subject to verify that address on the account that owns the retained rows in the identity provider, then submit the erasure as the operator for a verified address of that account. Retrying the same unverified address returns UNVERIFIED_LINKED_ACCOUNT_ROWS_RETAINED and retains those rows.');
+});

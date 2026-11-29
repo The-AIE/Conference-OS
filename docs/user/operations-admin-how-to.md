@@ -199,16 +199,18 @@ This change covers process evidence and the existing erasure models, not full
 catalog erasure or post-commit verification.
 Export content itself remains subject data and needs the handling described above.
 
-Erasure admission checks verified email ownership through the identity provider.
-An unavailable provider or ambiguous ownership refuses before creating a request.
-Two verified addresses of one account share an active claim. After 15 minutes
-without progress, admission or the watchdog can retire that claim with failure
-evidence; retirement never verifies completion. Drain older erasure and export
-workers before rollout because their address-only claims cannot provide this
-account-wide exclusion. Historical ledger housekeeping preserves the progress
-timestamp and invalidates old export pointers; it does not delete external files.
-Historical receipt canonicalization is available to the forthcoming catalog
-executor; this intermediate writer does not yet rewrite all historical receipts.
+Erasure admission checks provider-verified email ownership and requires a recognized operator ID; unavailable or ambiguous ownership refuses admission.
+An unsupported provider ID permits an address-only claim with `UNSUPPORTED_ACCOUNT_ID_ADDRESS_ONLY`; verify the account before retrying.
+Verified addresses on one account share an active claim. Existing PROCESSING claims for any verified mailbox, including legacy null-key rows, block another mailbox's admission.
+Ownership refresh, conflict checks, eligible retirement, and insertion share one Serializable transaction with a 30-second timeout; exhausted serialization retries return the fixed active-erasure refusal.
+Claims with no progress for over 15 minutes are eligible for admission or watchdog retirement with failure evidence, which never verifies completion. Drain older erasure/export workers before rollout; their address-only claims cannot enforce account-wide exclusion.
+
+Housekeeping leaves PROCESSING rows unchanged. For other rows it preserves progress timestamps, keys plaintext subjects, and invalidates export pointers without deleting external files; unrecognized historical requester IDs become `unknown`.
+Legacy plaintext notes and notes outside the fixed allowlist become “Historical request evidence retained; personal details removed.” Already-keyed rows preserve known notes, including waiver failures, completion counts, and retirement reasons.
+
+`UNVERIFIED_LINKED_ACCOUNT_ROWS_RETAINED` means an address-matched registration or CFP submission linked to an account not verified for this request. Address-matched data was erased; account-keyed rows under other addresses were retained. The code appears in request notes, the audit receipt, and the completion result.
+Ask the subject to verify that address on the account that owns the retained rows in the identity provider, then submit the erasure as the operator for a verified address of that account. Retrying the same unverified address returns UNVERIFIED_LINKED_ACCOUNT_ROWS_RETAINED and retains those rows. Signing in alone does not establish ownership in this operator flow. With a supported account identifier, the verified retry selects registrations and CFP submissions by that account ID, including rows under other addresses. This applies to the existing erasure models, not full catalog erasure. Completion of the address-only request does not claim those retained rows were erased.
+Historical receipt canonicalization is available for the forthcoming catalog executor; this intermediate writer does not yet rewrite all historical receipts.
 
 Subject email intake accepts at most 254 UTF-8 bytes in total, including stored
 addresses with more than 64 bytes before `@`. Receipt discovery recognizes email

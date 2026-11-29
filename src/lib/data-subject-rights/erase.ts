@@ -81,7 +81,8 @@ export async function eraseDataSubject(
         return await db.$transaction(
       async (tx) => {
         await assertErasureClaim(tx, request);
-        const { registrations } = await findSubjectRegistrations(tx, subjectEmail);
+        const { registrations } = await findSubjectRegistrations(tx, subjectEmail, request.verifiedClerkIds);
+        let unverifiedAccountRowsRetained = registrations.some(row => row.clerkUserId && !request.verifiedClerkIds.includes(row.clerkUserId));
         const emails = subjectEmailLookupValues(subjectEmail);
         const emailOr = emails.map((email) => ({
           email: { equals: email, mode: 'insensitive' as const },
@@ -113,7 +114,8 @@ export async function eraseDataSubject(
         let volunteerProfilesUpdated = 0;
         let volunteerBenefitGrantsUpdated = 0;
 
-        if (liveRegs.length > 0 || !allMatchedAlreadyErased) {
+        // Discover each table's live matches even when every registration is erased.
+        {
           // Group by the payload of registrationErasureUpdate(current email).
           if (liveRegs.length > 0) {
             registrationsUpdated += await writeErasureGroups(
@@ -270,6 +272,7 @@ export async function eraseDataSubject(
               ],
             },
           });
+          unverifiedAccountRowsRetained ||= cfps.some(row => row.clerkUserId && !request.verifiedClerkIds.includes(row.clerkUserId));
           const liveCfps = cfps.filter(
             (row) =>
               !(
@@ -331,8 +334,6 @@ export async function eraseDataSubject(
           );
         }
 
-        // Independent of the registration-centric skip above. An already
-        // erased registration must not leave a live volunteer profile in place.
         // Profiles stay per-row: the alias includes profile.id, so they do
         // not share a payload. Grants share one payload and are set-based.
         for (const profile of volunteerProfiles) {
@@ -395,6 +396,11 @@ export async function eraseDataSubject(
               isAnonymizedEmail(subjectEmail) ||
               registrations.some((r) => isRegistrationErased(r))));
 
+        const reason = unverifiedAccountRowsRetained
+          ? request.accountClaimRefusalReason
+            ? 'UNVERIFIED_LINKED_ACCOUNT_ROWS_RETAINED; UNSUPPORTED_ACCOUNT_ID_ADDRESS_ONLY' as const
+            : 'UNVERIFIED_LINKED_ACCOUNT_ROWS_RETAINED' as const
+          : request.accountClaimRefusalReason;
         const completedAt = new Date();
         await tx.dataSubjectRequest.update({
           where: { id: request.id, status: 'PROCESSING', activeErasureKey: request.activeErasureKey },
@@ -402,11 +408,15 @@ export async function eraseDataSubject(
             activeErasureKey: null,
             status: 'COMPLETED',
             completedAt,
-            notes: noopSuccess
+            notes: reason === 'UNVERIFIED_LINKED_ACCOUNT_ROWS_RETAINED'
+              ? 'UNVERIFIED_LINKED_ACCOUNT_ROWS_RETAINED: Ask the subject to verify that address on the account that owns the retained rows in the identity provider, then submit the erasure as the operator for a verified address of that account. Retrying the same unverified address returns UNVERIFIED_LINKED_ACCOUNT_ROWS_RETAINED and retains those rows.'
+              : reason === 'UNVERIFIED_LINKED_ACCOUNT_ROWS_RETAINED; UNSUPPORTED_ACCOUNT_ID_ADDRESS_ONLY'
+                ? 'UNVERIFIED_LINKED_ACCOUNT_ROWS_RETAINED; UNSUPPORTED_ACCOUNT_ID_ADDRESS_ONLY: Ask the subject to verify that address on the account that owns the retained rows in the identity provider, then submit the erasure as the operator for a verified address of that account. Retrying the same unverified address returns UNVERIFIED_LINKED_ACCOUNT_ROWS_RETAINED and retains those rows.'
+                : reason ?? (noopSuccess
               ? 'Erasure completed (no matching records; no-op).'
               : alreadyErased
                 ? 'Erasure completed (already anonymized; idempotent no-op).'
-                : `Erasure completed: anonymized ${registrationsUpdated} registration(s), ${scholarshipApplicationsUpdated} scholarship app(s), ${virtualRegistrationsUpdated} virtual reg(s), ${ticketOrdersUpdated} order(s), ${cfpSubmissionsUpdated} CFP submission(s), ${volunteerProfilesUpdated} volunteer profile(s), ${volunteerBenefitGrantsUpdated} volunteer benefit grant(s).`,
+                : `Erasure completed: anonymized ${registrationsUpdated} registration(s), ${scholarshipApplicationsUpdated} scholarship app(s), ${virtualRegistrationsUpdated} virtual reg(s), ${ticketOrdersUpdated} order(s), ${cfpSubmissionsUpdated} CFP submission(s), ${volunteerProfilesUpdated} volunteer profile(s), ${volunteerBenefitGrantsUpdated} volunteer benefit grant(s).`),
           },
         });
 
@@ -418,7 +428,7 @@ export async function eraseDataSubject(
             entityType: 'DataSubjectRequest',
             entityId: request.id,
             diff: processReceipt({
-              subjectEmail, requestId: request.id, status: 'COMPLETED',
+              subjectEmail, requestId: request.id, status: 'COMPLETED', reason,
               counts: {
                 registrationsUpdated,
                 scholarshipApplicationsUpdated,
@@ -437,6 +447,7 @@ export async function eraseDataSubject(
         return {
           requestId: request.id,
           status: 'COMPLETED',
+          reason,
           alreadyErased,
           registrationsUpdated,
           scholarshipApplicationsUpdated,
