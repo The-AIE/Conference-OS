@@ -272,6 +272,56 @@ describe('push-subscriptions (#74)', () => {
     });
   });
 
+  it('does not let a forwarded-token Clerk id claim an unlinked row and rewrite it later', async () => {
+    const { db, rows } = makeDb();
+    rows.set('https://push.example/unlinked-token', {
+      id: 'ps_unlinked_token',
+      endpoint: 'https://push.example/unlinked-token',
+      p256dh: 'victim-p256dh',
+      auth: 'victim-auth',
+      email: 'victim@example.com',
+      clerkUserId: null,
+    });
+
+    // resolveIdentity pairs a forwarded token email with the signed-in Clerk
+    // id. Email ownership may refresh keys; it must not stamp that Clerk id.
+    const claimed = await upsertPushSubscription(
+      {
+        endpoint: 'https://push.example/unlinked-token',
+        keys: { p256dh: 'attacker-p256dh', auth: 'attacker-auth' },
+        email: 'victim@example.com',
+        clerkUserId: 'user_attacker',
+      },
+      db
+    );
+
+    expect(claimed).toEqual({ ok: true });
+    expect(rows.get('https://push.example/unlinked-token')).toMatchObject({
+      p256dh: 'attacker-p256dh',
+      auth: 'attacker-auth',
+      email: 'victim@example.com',
+      clerkUserId: null,
+    });
+
+    const rewritten = await upsertPushSubscription(
+      {
+        endpoint: 'https://push.example/unlinked-token',
+        keys: { p256dh: 'rewritten-p256dh', auth: 'rewritten-auth' },
+        email: 'attacker@example.com',
+        clerkUserId: 'user_attacker',
+      },
+      db
+    );
+
+    expect(rewritten).toEqual({ ok: false, reason: 'not_owner' });
+    expect(rows.get('https://push.example/unlinked-token')).toMatchObject({
+      p256dh: 'attacker-p256dh',
+      auth: 'attacker-auth',
+      email: 'victim@example.com',
+      clerkUserId: null,
+    });
+  });
+
   it('matches a stored owner email case- and whitespace-insensitively', async () => {
     const { db, rows } = makeDb();
     rows.set('https://push.example/legacy-email', {

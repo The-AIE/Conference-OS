@@ -146,6 +146,33 @@ describe('POST /api/push/subscribe (#963 item 4 / #965 finding 3 bot gate)', () 
     expect(json).toEqual({ ok: true });
   });
 
+  it('does not let a forwarded preferences token claim an unlinked row for the signed-in Clerk id', async () => {
+    mocks.getCurrentUser.mockResolvedValue({
+      id: 'user_attacker',
+      email: 'attacker@example.com',
+    });
+    mocks.verifyPreferenceToken.mockReturnValue({ email: 'victim@example.com' });
+
+    const response = await POST(
+      makeRequest({
+        endpoint: 'https://push.example/unlinked',
+        keys: { p256dh: 'attacker-p256dh', auth: 'attacker-auth' },
+        token: 'victim-token',
+      })
+    );
+
+    expect(response.status).toBe(200);
+    expect(await response.json()).toEqual({ ok: true });
+    expect(mocks.upsertPushSubscription).toHaveBeenCalledWith(
+      expect.objectContaining({
+        email: 'victim@example.com',
+        clerkUserId: 'user_attacker',
+        claimUnlinkedClerkId: false,
+      }),
+      expect.anything()
+    );
+  });
+
   it('conceals an ownership refusal behind the normal success response', async () => {
     mocks.upsertPushSubscription.mockResolvedValue({
       ok: false,
