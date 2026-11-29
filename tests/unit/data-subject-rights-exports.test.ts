@@ -373,7 +373,26 @@ function siblingEdges(fileName: string, text: string): Set<string> {
   return edges;
 }
 
+function assertAllowedSiblingEdges(fileName: keyof typeof ALLOWED_SIBLINGS, text: string): void {
+  const allowed = ALLOWED_SIBLINGS[fileName];
+  if (!allowed) throw new Error(`no import rule for ${fileName}; cannot evaluate the import graph`);
+  for (const edge of siblingEdges(fileName, text)) {
+    if (!allowed.has(edge)) throw new Error(`${fileName} -> ${edge} is not allowed`);
+  }
+}
+
 describe('data-subject-rights split layout', () => {
+  it.each([
+    ['subject.ts', 'alias'], ['volunteers.ts', 'alias'],
+    ['export.ts', 'alias'], ['export.ts', 'receipts'],
+    ['erase.ts', 'alias'], ['erase.ts', 'receipts'],
+    ['requests.ts', 'receipts'], ['receipts.ts', 'alias'], ['receipts.ts', 'email-lookup'],
+  ] as const)('%s permits %s while still rejecting an unlisted sibling', (file, permitted) => {
+    const source = `import { allowed } from './${permitted}';`;
+    expect(() => assertAllowedSiblingEdges(file, source)).not.toThrow();
+    expect(() => assertAllowedSiblingEdges(file, `${source}\nimport { unlisted } from './coverage';`)).toThrow(`${file} -> coverage.ts is not allowed`);
+  });
+
   it('keeps every module at or under 500 lines and the allowed import edges', () => {
     const files = splitModuleFiles();
     for (const fileName of files) {
@@ -387,14 +406,7 @@ describe('data-subject-rights split layout', () => {
       }
       const lines = moduleLineCount(text, fileName);
       expect(lines, fileName).toBeLessThanOrEqual(MODULE_LINE_CAP);
-      const edges = siblingEdges(fileName, text);
-      const allowed = ALLOWED_SIBLINGS[fileName as (typeof SPLIT_MODULES)[number]];
-      if (!allowed) {
-        throw new Error(`no import rule for ${fileName}; cannot evaluate the import graph`);
-      }
-      for (const edge of edges) {
-        expect(allowed.has(edge), `${fileName} -> ${edge}`).toBe(true);
-      }
+      assertAllowedSiblingEdges(fileName as keyof typeof ALLOWED_SIBLINGS, text);
     }
   });
 });
