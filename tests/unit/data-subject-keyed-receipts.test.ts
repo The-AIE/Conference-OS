@@ -40,7 +40,7 @@ function emptyDb(failure = false) {
     },
     auditLog: { create: async ({ data }: { data: object }) => { records.push(data); return data; } },
     $transaction: async (fn: (tx: unknown) => unknown) => {
-      if (failure) throw new Error(`${email} ${name} ${phone}`);
+      if (failure && records.length > 0) throw new Error(`${email} ${name} ${phone}`);
       return fn(db);
     },
   };
@@ -61,6 +61,7 @@ describe('keyed process evidence', () => {
   it('never copies a failed erasure error into the ledger', async () => {
     const { db, records } = emptyDb(true);
     await expect(eraseDataSubject(db, { subjectEmail: email, requestedByClerkId: 'user_operator', confirm: true })).rejects.toThrow(name);
+    expect(records).toEqual(expect.arrayContaining([expect.objectContaining({ status: 'FAILED', notes: 'ERASURE_FAILED' })]));
     expect(JSON.stringify(records)).not.toContain(name);
     expect(JSON.stringify(records)).not.toContain(phone);
   });

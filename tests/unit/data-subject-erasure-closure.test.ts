@@ -11,9 +11,9 @@ const specs = [...PRIMARY_MODELS, ...COVERAGE_MODELS];
 const sources = () => Object.fromEntries(["erasure-discovery", "erasure-pass", "erasure-adapters", "coverage"].map(name => [name, readFileSync(`src/lib/data-subject-rights/${name}.ts`, "utf8")]));
 const imports: Record<string, Record<string, string[]>> = {
  "erasure-discovery": { "node:util": ["isDeepStrictEqual"], "./alias": ["discoverLedgerIds", "subjectLedgerKey"], "./coverage": ["coverageRowMatches", "contactOwnsDependents", "harvestSubjectCoverage", "subjectCoverageContext"], "./coverage-models": ["COVERAGE_MODELS"], "./primary-models": ["PRIMARY_MODELS"], "./email-lookup": ["DATA_SUBJECT_PROCESS_ACTIONS", "findReceiptIds"], "./receipts": ["canonicalReceiptDelta"], "./erasure-plan": ["planErasure"], "./erasure-adapters": ["readErasureRows"], "./subject": ["VolunteerWaiverErasureManualReviewError"] },
- "erasure-pass": { "./alias": ["accountErasureKey", "isAnonymizedEmail", "rewriteDiscoveredLedger", "subjectLedgerKey"], "./requests": ["assertErasureClaim", "progressErasureRequest"], "./receipts": ["ERASURE_PROCESS_ACTION", "processReceipt"], "./subject": ["runErasureTransaction"], "./erasure-discovery": ["ERASURE_POLICIES", "erasureRowCount", "inspectErasureObservation"], "./erasure-adapters": ["applyErasureDelta"] },
- "erasure-adapters": { "./primary-models": ["PRIMARY_MODELS"], "./coverage-models": ["COVERAGE_MODELS"], "@prisma/client": ["Prisma"], "./erasure-plan": ["ERASURE_TOKEN"], "./alias": ["freshErasedCapability"] },
- coverage: { "./alias": ["erasureKeyBytes", "isAnonymizedEmail", "volunteerErasedAlias", "phoneOnlyContactAlias", "normalizeSubjectEmail", "subjectEmailLookupValues"], "./coverage-models": ["COVERAGE_MODELS"], "./email-lookup": ["DATA_SUBJECT_PROCESS_ACTIONS", "findIdsByLowerEmail", "findIdsByLowerPrefix", "findReceiptIds"], "./redact": ["emailValueMatches", "rewriteReceiptEmails"], "./phone-lookup": ["findIdsByPhone", "phoneValueMatches", "subjectPhoneDigits", "phoneDigitVariants"] },
+ "erasure-pass": { "./alias": ["PHONE_ONLY_RETENTION_NOTE", "accountErasureKey", "isAnonymizedEmail", "rewriteDiscoveredLedger", "subjectLedgerKey"], "./requests": ["assertErasureClaim", "progressErasureRequest"], "./receipts": ["ERASURE_PROCESS_ACTION", "processReceipt"], "./subject": ["runErasureTransaction"], "./erasure-discovery": ["ERASURE_POLICIES", "erasureRowCount", "inspectErasureObservation"], "./erasure-adapters": ["applyErasureDelta"] },
+ "erasure-adapters": { "./primary-models": ["PRIMARY_MODELS"], "./coverage-models": ["COVERAGE_MODELS"], "./erasure-plan": ["ERASURE_TOKEN"], "./alias": ["freshErasedCapability"] },
+ coverage: { "./alias": ["erasureKeyBytes", "isAnonymizedEmail", "volunteerErasedAlias", "normalizeSubjectEmail", "subjectEmailLookupValues"], "./coverage-models": ["COVERAGE_MODELS"], "./email-lookup": ["DATA_SUBJECT_PROCESS_ACTIONS", "findIdsByLowerEmail", "findIdsByLowerPrefix", "findReceiptIds"], "./redact": ["emailValueMatches", "rewriteReceiptEmails"], "./phone-lookup": ["findIdsByPhone", "phoneValueMatches", "subjectPhoneDigits", "phoneDigitVariants"] },
 };
 function guard(files: Record<string, string>) {
  const readers: string[] = [], writers: string[] = [];
@@ -64,6 +64,7 @@ it("guards the closed executor and discovery imports and concrete delegate route
 it.each([
  ["erasure-discovery", 'import { applyErasureDelta } from "./erasure-adapters";'],
  ["erasure-pass", 'import { db } from "@/lib/db";'],
+ ["erasure-pass", 'import { FIXED_REQUEST_NOTES } from "./alias";'],
  ["erasure-adapters", 'import { writeFileSync } from "node:fs";'],
  ["coverage", 'import { rewriteDiscoveredLedger } from "./alias";'],
 ])("rejects a new capability import into %s", (module, statement) => {

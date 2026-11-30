@@ -85,7 +85,7 @@ export const COVERAGE_MODELS: readonly CoverageModel[] = [
     [['clerkUserId', 'clerk']],
   ),
   model('supportChat', 'SupportChat', { visitorEmail: 'alias', visitorName: 'name' }, ['visitorEmail']),
-  model('newsletterSubscriber', 'NewsletterSubscriber', { email: 'alias' }, ['email']),
+  model('newsletterSubscriber', 'NewsletterSubscriber', { email: 'aliasRow' }, ['email']),
   model(
     'broadcastRecipient',
     'BroadcastRecipient',
@@ -153,7 +153,7 @@ export const COVERAGE_MODELS: readonly CoverageModel[] = [
     [['clerkUserId', 'clerk']],
     { phone: ['phone'] },
   ),
-  model('invitee', 'Invitee', { email: 'alias', name: 'name' }, ['email']),
+  model('invitee', 'Invitee', { email: 'aliasRow', name: 'name' }, ['email']),
   model(
     'crmContact',
     'CrmContact',
@@ -216,7 +216,7 @@ export const COVERAGE_MODELS: readonly CoverageModel[] = [
   model(
     'supportCaseParticipant',
     'SupportCaseParticipant',
-    { email: 'alias', name: 'name' },
+    { email: 'aliasRow', name: 'name' },
     ['email'],
   ),
   model(

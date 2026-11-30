@@ -5,6 +5,7 @@
 
 import "server-only";
 
+import { Prisma } from "@prisma/client";
 import { prisma } from "@/lib/db";
 import { withOpenedEventSponsorContractUrl } from "@/lib/event-sponsor-contract-encryption";
 import {
@@ -269,8 +270,9 @@ export type CompTicketUsageSummary = ReturnType<
 /** Load allotment + seat usage for one EventSponsor. */
 export async function getCompTicketUsage(
   eventSponsorId: string,
+  client: Pick<Prisma.TransactionClient, "eventSponsor"> = prisma,
 ): Promise<CompTicketUsageSummary> {
-  const eventSponsor = await prisma.eventSponsor.findUnique({
+  const eventSponsor = await client.eventSponsor.findUnique({
     where: { id: eventSponsorId },
     select: {
       id: true,

@@ -16,7 +16,10 @@ import {
   addPartnerContactAction,
   updatePartnerContactAction,
   deletePartnerContactAction,
+  setPartnerDiscountCodeAction,
 } from './actions';
+import type { LinkableDiscountCode } from '@/lib/partner-discount-code-server';
+import { formatPartnerDiscount } from '@/lib/partner-discount-code';
 import { HostedImageField } from '@/components/hosted-image-field';
 import OrgPartnerContactsPanel from '@/components/organizer/org-partner-contacts-panel';
 
@@ -73,11 +76,13 @@ export default function CommunityPartnersManager({
   slug,
   eventName,
   partners,
+  discountCodes = [],
 }: {
   eventId: string;
   slug: string;
   eventName: string;
   partners: CommunityPartnerRow[];
+  discountCodes?: LinkableDiscountCode[];
 }) {
   const router = useRouter();
   const [error, setError] = useState<string | null>(null);
@@ -138,6 +143,19 @@ export default function CommunityPartnersManager({
       const result = await deleteCommunityPartnerAction(slug, p.id);
       if (!result.success) {
         setError(result.error ?? 'Delete failed');
+        return;
+      }
+      router.refresh();
+    });
+  };
+
+  const handleDiscountCodeChange = (p: CommunityPartnerRow, value: string) => {
+    if (!p.eventSponsorId) return;
+    setError(null);
+    startTransition(async () => {
+      const result = await setPartnerDiscountCodeAction(slug, p.eventSponsorId, value || null);
+      if (!result.success) {
+        setError(result.error ?? 'Could not update the discount code');
         return;
       }
       router.refresh();
@@ -326,6 +344,9 @@ export default function CommunityPartnersManager({
                   Remaining
                 </th>
                 <th scope="col" className="px-4 py-3 text-left font-medium text-gray-300">
+                  Discount code
+                </th>
+                <th scope="col" className="px-4 py-3 text-left font-medium text-gray-300">
                   Primary contact
                 </th>
                 <th scope="col" className="px-4 py-3 text-right font-medium text-gray-300">
@@ -379,6 +400,25 @@ export default function CommunityPartnersManager({
                       {p.remaining}
                     </span>
                   </td>
+                  <td className="px-4 py-3">
+                    <select
+                      value={p.discountCodeId ?? ''}
+                      onChange={(event) => handleDiscountCodeChange(p, event.target.value)}
+                      disabled={isPending || !p.eventSponsorId}
+                      aria-label={`Discount code for ${p.name}`}
+                      className="w-full min-w-[9rem] rounded-md border border-gray-600 bg-gray-900 px-2 py-1.5 text-sm text-gray-100 focus:border-blue-500 focus:outline-none"
+                    >
+                      <option value="">None</option>
+                      {discountCodes.map((code) => (
+                        <option key={code.id} value={code.id}>
+                          {code.code} ({formatPartnerDiscount(code)})
+                        </option>
+                      ))}
+                    </select>
+                    {discountCodes.length === 0 && (
+                      <p className="mt-1 text-xs text-gray-500">Create a code under Discount codes first.</p>
+                    )}
+                  </td>
                   <td className="px-4 py-3 text-gray-300">
                     <div className="text-sm">{p.contactName || '—'}</div>
                     <div className="text-xs text-gray-500">{p.contactEmail || ''}</div>
@@ -419,7 +459,7 @@ export default function CommunityPartnersManager({
                 </tr>
                 {contactsOpenId === p.id && (
                   <tr>
-                    <td colSpan={6} className="bg-gray-950/50 px-4 py-4">
+                    <td colSpan={7} className="bg-gray-950/50 px-4 py-4">
                       <OrgPartnerContactsPanel
                         contacts={p.contacts}
                         embeddedName={p.contactName}

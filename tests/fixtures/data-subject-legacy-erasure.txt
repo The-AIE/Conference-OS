@@ -209,32 +209,37 @@ export async function eraseDataSubject(
               ]),
             },
           });
-          const liveOrders = orders.filter((order) => {
+          // Each mailbox owns only its side, matching the P2 TicketOrder policy.
+          const liveOrders = orders.map((order) => ({
+            ...order,
+            purchaserMatches: emails.includes(normalizeSubjectEmail(order.purchaserEmail)),
+            billingMatches: emails.includes(normalizeSubjectEmail(order.billingEmail)),
+          })).filter((order) => {
             const purchaserDone =
               order.purchaserFirstName === REDACTED_NAME &&
               isAnonymizedEmail(order.purchaserEmail);
             const billingDone =
               order.billingContactName === REDACTED_NAME &&
               isAnonymizedEmail(order.billingEmail);
-            return !(purchaserDone && billingDone);
+            return (order.purchaserMatches && !purchaserDone) || (order.billingMatches && !billingDone);
           });
           ticketOrdersUpdated += await writeErasureGroups(
             (args) => tx.ticketOrder.updateMany(args),
             groupByErasurePayload(liveOrders, (order) => ({
-              purchaserFirstName: REDACTED_NAME,
-              purchaserLastName: REDACTED_NAME,
-              purchaserEmail: isAnonymizedEmail(order.purchaserEmail)
+              purchaserFirstName: order.purchaserMatches ? REDACTED_NAME : order.purchaserFirstName,
+              purchaserLastName: order.purchaserMatches ? REDACTED_NAME : order.purchaserLastName,
+              purchaserEmail: !order.purchaserMatches || isAnonymizedEmail(order.purchaserEmail)
                 ? order.purchaserEmail
                 : anonymizeEmail(order.purchaserEmail),
-              billingCompany: order.billingCompany
+              billingCompany: order.billingMatches && order.billingCompany
                 ? REDACTED_NAME
                 : order.billingCompany,
-              billingContactName: REDACTED_NAME,
-              billingEmail: isAnonymizedEmail(order.billingEmail)
+              billingContactName: order.billingMatches ? REDACTED_NAME : order.billingContactName,
+              billingEmail: !order.billingMatches || isAnonymizedEmail(order.billingEmail)
                 ? order.billingEmail
                 : anonymizeEmail(order.billingEmail),
-              billingAddress: '[redacted]',
-              taxId: null,
+              billingAddress: order.billingMatches ? '[redacted]' : order.billingAddress,
+              taxId: order.billingMatches ? null : order.taxId,
             }))
           );
 
@@ -409,10 +414,10 @@ export async function eraseDataSubject(
             status: 'COMPLETED',
             completedAt,
             notes: reason === 'UNVERIFIED_LINKED_ACCOUNT_ROWS_RETAINED'
-              ? 'UNVERIFIED_LINKED_ACCOUNT_ROWS_RETAINED: Ask the subject to verify that address on the account that owns the retained rows in the identity provider, then submit the erasure as the operator for a verified address of that account. Retrying the same unverified address returns UNVERIFIED_LINKED_ACCOUNT_ROWS_RETAINED and retains those rows.'
+              ? 'UNVERIFIED_LINKED_ACCOUNT_ROWS_RETAINED: Submit the erasure as the operator for an accepted, verified mailbox of the linked account. An anonymized alias cannot be verified; use a real mailbox of that account. If no mailbox is verified, ask the subject to verify one in the identity provider first. If this screen rejects it, try another verified mailbox of the same account; if none is accepted, stop and escalate. Retrying an unverified address or alias leaves any account-keyed rows under other addresses outside scope.'
               : reason === 'UNVERIFIED_LINKED_ACCOUNT_ROWS_RETAINED; UNSUPPORTED_ACCOUNT_ID_ADDRESS_ONLY'
-                ? 'UNVERIFIED_LINKED_ACCOUNT_ROWS_RETAINED; UNSUPPORTED_ACCOUNT_ID_ADDRESS_ONLY: Ask the subject to verify that address on the account that owns the retained rows in the identity provider, then submit the erasure as the operator for a verified address of that account. Retrying the same unverified address returns UNVERIFIED_LINKED_ACCOUNT_ROWS_RETAINED and retains those rows.'
-                : reason ?? (noopSuccess
+                ? 'UNVERIFIED_LINKED_ACCOUNT_ROWS_RETAINED; UNSUPPORTED_ACCOUNT_ID_ADDRESS_ONLY: The identity provider returned an unsupported account identifier for the submitted address; erasing rows keyed to that identifier requires a supported account identifier or provider integration. Resubmitting a verified address with the same unsupported identifier still permits address-only erasure. Check whether any retained rows belong to a different linked account with a supported identifier. If so, submit the erasure as the operator for an accepted, verified mailbox of that account. If no mailbox is verified, ask the subject to verify one first; if this screen accepts none of its verified mailboxes, stop and escalate.'
+                : reason === 'UNSUPPORTED_ACCOUNT_ID_ADDRESS_ONLY' ? 'UNSUPPORTED_ACCOUNT_ID_ADDRESS_ONLY: the identity provider returned an unsupported account identifier; account-wide erasure requires a supported account identifier or provider integration. Resubmitting a verified address with the same unsupported identifier still permits address-only erasure.' : (noopSuccess
               ? 'Erasure completed (no matching records; no-op).'
               : alreadyErased
                 ? 'Erasure completed (already anonymized; idempotent no-op).'

@@ -24,6 +24,9 @@ import {
 import { computeEffectiveBenefits } from "@/lib/sponsorship-effective-benefits";
 import { ensurePrimaryFromEmbedded } from "@/lib/org-partner-contacts";
 import {
+  setCompTicketAllotmentOverride as setCompTicketAllotmentOverrideShared,
+} from "@/lib/event-sponsor-custom-benefits";
+import {
   isPlaceholderEmail,
   isPlaceholderUrl,
 } from "@/lib/placeholder-contact";
@@ -34,7 +37,6 @@ import {
   hashCompClaimToken,
   isCompClaimTokenShape,
   issueCompClaimToken,
-  mergeCompAllotmentOverride,
   resolveCompAllotment,
   compClaimUnavailableReason,
 } from "@/lib/sponsor-comp-tickets";
@@ -1359,41 +1361,13 @@ const allocateCompTicketsSchema = z.object({
 export async function setCompTicketAllotmentOverride(
   eventId: string,
   eventSponsorId: string,
-  allotment: number | null
+  allotment: number | null,
 ) {
-  requireEventId(eventId);
-  const es = await prisma.eventSponsor.findFirst({
-    where: { id: eventSponsorId, eventId },
-    select: { id: true, customBenefits: true },
-  });
-  if (!es) throw new Error("Sponsorship not found for this event.");
-
-  if (allotment != null && (!Number.isFinite(allotment) || allotment < 0)) {
-    throw new Error("Allotment must be a non-negative integer.");
-  }
-
-  // Refuse to drop allotment below seats already issued (non-revoked).
-  if (allotment != null) {
-    const usage = await getCompTicketUsage(eventSponsorId);
-    if (Math.floor(allotment) < usage.used) {
-      throw new Error(
-        `Cannot set allotment to ${Math.floor(allotment)}: ${usage.used} pass(es) already allocated.`
-      );
-    }
-  }
-
-  const next = mergeCompAllotmentOverride(es.customBenefits, allotment);
-  const updated = await prisma.eventSponsor.updateMany({
-    where: { id: eventSponsorId, eventId },
-    data: {
-      customBenefits:
-        next === null
-          ? Prisma.DbNull
-          : (next as Prisma.InputJsonValue),
-    },
-  });
-  if (updated.count !== 1) throw new Error("Sponsorship not found for this event.");
-  return prisma.eventSponsor.findFirstOrThrow({ where: { id: eventSponsorId, eventId } });
+  return setCompTicketAllotmentOverrideShared(
+    eventId,
+    eventSponsorId,
+    allotment,
+  );
 }
 
 export type AllocatedCompTicket = {

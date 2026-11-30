@@ -177,3 +177,76 @@ it.each([false, true])("stores the exact waiver refusal for committed pass = %s"
  expect(isFixedRequestNote(reason + " private detail")).toBe(false);
  expect(canonicalLedgerDelta({ ...state.rows("dataSubjectRequest")[0], subjectEmail: subjectLedgerKey(email) } as Parameters<typeof canonicalLedgerDelta>[0], email)).toEqual({});
 });
+
+it.each(["Registration", "ScholarshipApplication", "VolunteerProfile", "BroadcastRecipient", "VolunteerSignup", "CommPreference", "CrmContact"])("verifies %s phone-only neighbours without erasing or retaining their values in bookkeeping", async model => {
+ const spec = policies.find(p => p.model === model)!;
+ const neighbour = { ...fixture(model, true).row, phone: "5551234567" };
+ const state = database({ [spec.delegate]: [neighbour] });
+ const result = await eraseDataSubject(state.db, { ...input, subjectPhone: "5551234567" });
+ expect(state.rows(spec.delegate)).toEqual([neighbour]);
+ expect(result).toMatchObject({ status: "COMPLETED", reason: "PHONE_ONLY_ROWS_RETAINED", alreadyErased: true });
+ expect(state.rows("dataSubjectRequest")[0]).toMatchObject({ status: "COMPLETED", notes: "PHONE_ONLY_ROWS_RETAINED: Rows matched only by a supplied phone number were left unchanged. If these rows belong to the subject, resubmit with their address after the person verifies it." });
+ expect(state.rows("domainEvent")[0].payload).toMatchObject({ reason: "PHONE_ONLY_ROWS_RETAINED", pass: 1 });
+ const stored = JSON.stringify([result, state.rows("dataSubjectRequest"), state.rows("auditLog"), state.rows("domainEvent")]);
+ for (const value of [fixture(model, true).row.email, neighbour.phone]) expect(stored).not.toContain(value);
+ expect(stored).not.toContain('"projection"');
+ expect(stored).not.toContain('"retained"');
+ const { erasureSuccessToast } = await import("@/app/(admin)/organizer/compliance/data-requests/erasure-toast");
+ expect(erasureSuccessToast(result)).toBe("Erasure completed. PHONE_ONLY_ROWS_RETAINED: Rows matched only by a supplied phone number were left unchanged. If these rows belong to the subject, resubmit with their address after the person verifies it.");
+ await expect(eraseDataSubject(state.db, { ...input, subjectPhone: "5551234567" })).resolves.toMatchObject({ status: "COMPLETED", reason: "PHONE_ONLY_ROWS_RETAINED" });
+});
+it.each([2, 3, 4])("maps transaction timeout at attempt %s to a fixed failure without completion evidence", async attempt => {
+ const state = database({ newsletterSubscriber: [fixture("NewsletterSubscriber").row] });
+ state.control.onAttempt = current => { if (current === attempt) throw Object.assign(new Error("private transaction detail"), { code: "P2028" }); };
+ await expect(eraseDataSubject(state.db, input)).rejects.toThrow(new Error("ERASURE_TRANSACTION_TIMEOUT"));
+ expect(state.rows("dataSubjectRequest")[0]).toMatchObject({ status: "FAILED", notes: "ERASURE_TRANSACTION_TIMEOUT", activeErasureKey: null });
+ expect(state.rows("domainEvent")).toEqual([]);
+ expect(JSON.stringify(state.rows("dataSubjectRequest"))).not.toContain("private transaction detail");
+});
+it("keeps raw third-party retained projections solely in trusted memory", async () => {
+ const row = { ...fixture("TicketOrder").row, billingEmail: "third-party@example.net", billingContactName: "Third Party", billingAddress: "Private billing location" };
+ const state = database({ ticketOrder: [row] });
+ const result = await eraseDataSubject(state.db, input);
+ expect(state.rows("ticketOrder")[0]).toMatchObject({ billingEmail: row.billingEmail, billingContactName: row.billingContactName, billingAddress: row.billingAddress });
+ const stored = JSON.stringify([result, state.rows("dataSubjectRequest"), state.rows("auditLog"), state.rows("domainEvent")]);
+ for (const value of [row.billingEmail, row.billingContactName, row.billingAddress]) expect(stored).not.toContain(value);
+ expect(stored).not.toContain('"projection"');
+ expect(stored).not.toContain('"retained"');
+});
+
+it.each([
+ { linked: true, unsupported: false, reason: "PHONE_ONLY_ROWS_RETAINED; UNVERIFIED_LINKED_ACCOUNT_ROWS_RETAINED", notes: "PHONE_ONLY_ROWS_RETAINED: Rows matched only by a supplied phone number were left unchanged. If these rows belong to the subject, resubmit with their address after the person verifies it. UNVERIFIED_LINKED_ACCOUNT_ROWS_RETAINED: Submit the erasure as the operator for an accepted, verified mailbox of the linked account. An anonymized alias cannot be verified; use a real mailbox of that account. If no mailbox is verified, ask the subject to verify one in the identity provider first. If this screen rejects it, try another verified mailbox of the same account; if none is accepted, stop and escalate. Retrying an unverified address or alias leaves any account-keyed rows under other addresses outside scope.", toast: "Erasure completed. PHONE_ONLY_ROWS_RETAINED: Rows matched only by a supplied phone number were left unchanged. If these rows belong to the subject, resubmit with their address after the person verifies it. Erasure completed. UNVERIFIED_LINKED_ACCOUNT_ROWS_RETAINED: linked account rows under other addresses, if any, were outside the erasure scope. Submit the erasure as the operator for an accepted, verified mailbox of the linked account. An anonymized alias cannot be verified; use a real mailbox of that account. If no mailbox is verified, ask the subject to verify one in the identity provider first. If this screen rejects it, try another verified mailbox of the same account; if none is accepted, stop and escalate. Retrying an unverified address or alias leaves any account-keyed rows under other addresses outside scope." },
+ { linked: false, unsupported: true, reason: "PHONE_ONLY_ROWS_RETAINED; UNSUPPORTED_ACCOUNT_ID_ADDRESS_ONLY", notes: "PHONE_ONLY_ROWS_RETAINED: Rows matched only by a supplied phone number were left unchanged. If these rows belong to the subject, resubmit with their address after the person verifies it. UNSUPPORTED_ACCOUNT_ID_ADDRESS_ONLY: the identity provider returned an unsupported account identifier; account-wide erasure requires a supported account identifier or provider integration. Resubmitting a verified address with the same unsupported identifier still permits address-only erasure.", toast: "Erasure completed. PHONE_ONLY_ROWS_RETAINED: Rows matched only by a supplied phone number were left unchanged. If these rows belong to the subject, resubmit with their address after the person verifies it. Erasure completed for this address only. UNSUPPORTED_ACCOUNT_ID_ADDRESS_ONLY: the identity provider returned an unsupported account identifier; account-wide erasure requires a supported account identifier or provider integration. Resubmitting a verified address with the same unsupported identifier still permits address-only erasure." },
+ { linked: true, unsupported: true, reason: "PHONE_ONLY_ROWS_RETAINED; UNVERIFIED_LINKED_ACCOUNT_ROWS_RETAINED; UNSUPPORTED_ACCOUNT_ID_ADDRESS_ONLY", notes: "PHONE_ONLY_ROWS_RETAINED: Rows matched only by a supplied phone number were left unchanged. If these rows belong to the subject, resubmit with their address after the person verifies it. UNVERIFIED_LINKED_ACCOUNT_ROWS_RETAINED; UNSUPPORTED_ACCOUNT_ID_ADDRESS_ONLY: The identity provider returned an unsupported account identifier for the submitted address; erasing rows keyed to that identifier requires a supported account identifier or provider integration. Resubmitting a verified address with the same unsupported identifier still permits address-only erasure. Check whether any retained rows belong to a different linked account with a supported identifier. If so, submit the erasure as the operator for an accepted, verified mailbox of that account. If no mailbox is verified, ask the subject to verify one first; if this screen accepts none of its verified mailboxes, stop and escalate.", toast: "Erasure completed. PHONE_ONLY_ROWS_RETAINED: Rows matched only by a supplied phone number were left unchanged. If these rows belong to the subject, resubmit with their address after the person verifies it. Erasure completed for this address only. UNVERIFIED_LINKED_ACCOUNT_ROWS_RETAINED; UNSUPPORTED_ACCOUNT_ID_ADDRESS_ONLY: The identity provider returned an unsupported account identifier for the submitted address; erasing rows keyed to that identifier requires a supported account identifier or provider integration. Resubmitting a verified address with the same unsupported identifier still permits address-only erasure. Check whether any retained rows belong to a different linked account with a supported identifier. If so, submit the erasure as the operator for an accepted, verified mailbox of that account. If no mailbox is verified, ask the subject to verify one first; if this screen accepts none of its verified mailboxes, stop and escalate." },
+])("preserves combined phone/account retention: $reason", async ({ linked, unsupported, reason, notes, toast }) => {
+ const provider = await import("@/lib/identity/provider");
+ vi.mocked(provider.findUserIdsWithVerifiedEmail).mockResolvedValue(unsupported ? ["unsupported-provider-id"] : []);
+ try {
+  const neighbour = { ...fixture("Registration", true).row, phone: "5551234567" };
+  const owned = { ...fixture("Registration").row, clerkUserId: linked ? "user_unverified" : null };
+  const state = database({ registration: [owned, neighbour] });
+  const result = await eraseDataSubject(state.db, { ...input, subjectPhone: "5551234567" });
+  expect(result.reason).toBe(reason);
+  const { erasureSuccessToast } = await import("@/app/(admin)/organizer/compliance/data-requests/erasure-toast");
+  expect(erasureSuccessToast(result)).toBe(toast);
+  expect(state.rows("registration")[1]).toEqual(neighbour);
+  expect(state.rows("dataSubjectRequest")[0].notes).toBe(notes);
+  expect(state.rows("domainEvent")[0].payload).toMatchObject({ reason });
+  const { canonicalLedgerDelta } = await import("@/lib/data-subject-rights/alias");
+  expect(canonicalLedgerDelta(state.rows("dataSubjectRequest")[0] as Parameters<typeof canonicalLedgerDelta>[0], email)).toEqual({});
+  await expect(eraseDataSubject(state.db, { ...input, subjectPhone: "5551234567" })).resolves.toMatchObject({ status: "COMPLETED", reason });
+ } finally { vi.mocked(provider.findUserIdsWithVerifiedEmail).mockResolvedValue([]); }
+});
+it.each([
+ { linked: true, unsupported: false, reason: "UNVERIFIED_LINKED_ACCOUNT_ROWS_RETAINED" },
+ { linked: false, unsupported: true, reason: "UNSUPPORTED_ACCOUNT_ID_ADDRESS_ONLY" },
+ { linked: true, unsupported: true, reason: "UNVERIFIED_LINKED_ACCOUNT_ROWS_RETAINED; UNSUPPORTED_ACCOUNT_ID_ADDRESS_ONLY" },
+])("accepts a fresh erasure after verified account-retention evidence: $reason", async ({ linked, unsupported, reason }) => {
+ const provider = await import("@/lib/identity/provider");
+ vi.mocked(provider.findUserIdsWithVerifiedEmail).mockResolvedValue(unsupported ? ["unsupported-provider-id"] : []);
+ try {
+  const state = database({ registration: [{ ...fixture("Registration").row, clerkUserId: linked ? "user_unverified" : null }] });
+  for (let pass = 0; pass < 2; pass++) await expect(eraseDataSubject(state.db, input)).resolves.toMatchObject({ status: "COMPLETED", reason });
+  expect(state.rows("domainEvent")).toHaveLength(2);
+ } finally { vi.mocked(provider.findUserIdsWithVerifiedEmail).mockResolvedValue([]); }
+});

@@ -315,40 +315,40 @@ export async function exportDataSubject(
     const csv = registrationsToCsv(scopedRegs);
 
     await runErasureTransaction(db, async tx => {
-      const completedAt = new Date();
-      await tx.dataSubjectRequest.update({
-        where: { id: request.id, status: 'PROCESSING' },
-        data: {
-          activeErasureKey: null,
-          status: 'COMPLETED',
-          completedAt,
-          notes: `Export completed: ${scopedRegs.length} registration(s), ${scholarshipApplications.length} scholarship app(s), ${virtualRegistrations.length} virtual reg(s), ${ticketOrders.length} order(s), ${cfpSubmissions.length} CFP submission(s), ${scopedVolunteerProfiles.length} volunteer profile(s), ${scopedVolunteerGrants.length} volunteer benefit grant(s), ${scopedVolunteerAcceptances.length} volunteer waiver acceptance(s).`,
-          resultUrl: null,
-        },
-      });
+    const completedAt = new Date();
+    await tx.dataSubjectRequest.update({
+      where: { id: request.id, status: 'PROCESSING' },
+      data: {
+        activeErasureKey: null,
+        status: 'COMPLETED',
+        completedAt,
+        notes: `Export completed: ${scopedRegs.length} registration(s), ${scholarshipApplications.length} scholarship app(s), ${virtualRegistrations.length} virtual reg(s), ${ticketOrders.length} order(s), ${cfpSubmissions.length} CFP submission(s), ${scopedVolunteerProfiles.length} volunteer profile(s), ${scopedVolunteerGrants.length} volunteer benefit grant(s), ${scopedVolunteerAcceptances.length} volunteer waiver acceptance(s).`,
+        resultUrl: null,
+      },
+    });
 
-      await tx.auditLog.create({
-        data: {
-          actorType: 'HUMAN',
-          actorId,
-          action: EXPORT_PROCESS_ACTION,
-          entityType: 'DataSubjectRequest',
-          entityId: request.id,
-          diff: processReceipt({
-            subjectEmail, requestId: request.id, status: 'COMPLETED',
-            counts: {
-              registrationCount: scopedRegs.length,
-              scholarshipCount: scholarshipApplications.length,
-              virtualRegistrationCount: virtualRegistrations.length,
-              ticketOrderCount: ticketOrders.length,
-              cfpSubmissionCount: scopedCfp.length,
-              volunteerProfileCount: scopedVolunteerProfiles.length,
-              volunteerBenefitGrantCount: scopedVolunteerGrants.length,
-              volunteerWaiverAcceptanceCount: scopedVolunteerAcceptances.length,
-            },
-          }),
-        },
-      });
+    await tx.auditLog.create({
+      data: {
+        actorType: 'HUMAN',
+        actorId,
+        action: EXPORT_PROCESS_ACTION,
+        entityType: 'DataSubjectRequest',
+        entityId: request.id,
+        diff: processReceipt({
+          subjectEmail, requestId: request.id, status: 'COMPLETED',
+          counts: {
+            registrationCount: scopedRegs.length,
+            scholarshipCount: scholarshipApplications.length,
+            virtualRegistrationCount: virtualRegistrations.length,
+            ticketOrderCount: ticketOrders.length,
+            cfpSubmissionCount: scopedCfp.length,
+            volunteerProfileCount: scopedVolunteerProfiles.length,
+            volunteerBenefitGrantCount: scopedVolunteerGrants.length,
+            volunteerWaiverAcceptanceCount: scopedVolunteerAcceptances.length,
+          },
+        }),
+      },
+    });
     });
 
     return {

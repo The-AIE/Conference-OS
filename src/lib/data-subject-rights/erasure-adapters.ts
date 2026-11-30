@@ -2,7 +2,7 @@
  * Copyright (c) 2026 Mark R. Hinkle
  * SPDX-License-Identifier: AGPL-3.0-or-later
  */
-import { Prisma } from "@prisma/client";
+import type { Prisma } from "@prisma/client";
 import type { DataSubjectDb } from "./subject";
 import { ERASURE_TOKEN, type ErasureDelta } from "./erasure-plan";
 import { freshErasedCapability } from "./alias";
@@ -88,9 +88,11 @@ export async function readErasureRows(db: DataSubjectDb, model: string, ids: rea
   return rows;
 }
 /** The closed dispatch casts a planner-validated payload to each concrete Prisma input. */
-export async function applyErasureDelta(db: DataSubjectDb, model: string, id: string, delta: ErasureDelta): Promise<ErasureDelta> {
+export async function applyErasureDelta(db: DataSubjectDb, model: string, row: ErasureRow, delta: ErasureDelta): Promise<ErasureDelta> {
   const data = Object.fromEntries(Object.entries(delta).map(([field, value]) => [field, value === ERASURE_TOKEN ? freshErasedCapability() : value]));
-  const where = { id };
+  const spec = [...PRIMARY_MODELS, ...COVERAGE_MODELS].find(s => s.model === model);
+  const owning = [...spec?.email ?? [], ...(spec?.id ?? []).flatMap(([field, , kind]) => kind ? [field, kind] : [field]), ...(spec?.actor ? ["actorId"] : [])];
+  const where = { id: row.id, ...Object.fromEntries(owning.map(field => [field, row[field]])) };
   let result: { count: number };
   switch (model) {
     case "Registration": result = await db.registration.updateMany({ where, data: data as Prisma.RegistrationUpdateManyMutationInput }); break;
