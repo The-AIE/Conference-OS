@@ -205,10 +205,11 @@ it('follows default named star and transitive component value re-exports', () =>
 
 it('rejects every row-returning delegate and mapped types preserving private columns', () => {
   const types = [
-    ...['findUnique', 'findFirst', 'findMany', 'findUniqueOrThrow', 'findFirstOrThrow', 'create', 'createManyAndReturn', 'update', 'updateManyAndReturn', 'upsert', 'delete'].map(method => `Awaited<ReturnType<typeof prisma.event.${method}>>`),
+    ...['findUnique', 'findFirst', 'findMany', 'findUniqueOrThrow', 'findFirstOrThrow', 'create', 'createManyAndReturn', 'update', 'updateManyAndReturn', 'upsert', 'delete', 'groupBy'].map(method => `Awaited<ReturnType<typeof prisma.event.${method}>>`),
     '{ readonly [K in keyof Event]?: Event[K] }',
     'Readonly<Required<Partial<Event>>>',
     'Awaited<ReturnType<typeof rawRows>>',
+    'Awaited<ReturnType<typeof prisma.$queryRawUnsafe<Event[]>>>',
   ];
   const sources = Object.fromEntries(types.map((type, index) => [`shape-${index}.tsx`, `'use client'; import type { Event } from '@prisma/client'; import { prisma } from '@/lib/db'; declare function rawRows(): ReturnType<typeof prisma.$queryRaw<Event[]>>; export default function Client(props: { row: ${type} }) { return null; }`]));
   const scan = createGuard(Object.keys(sources), sources);
