@@ -30,6 +30,178 @@ const MAX_PAGE_REQUEST_ATTEMPTS = 3;
 const SECONDARY_RATE_LIMIT_RETRY_MS = 60 * 1000;
 const SERVER_ERROR_RETRY_MS = 1000;
 
+function resetGuidance(classification) {
+  if (!Number.isFinite(classification.resetAt)) return "";
+  return (
+    ` GitHub API primary rate limit resets at ${new Date(classification.resetAt).toISOString()}.` +
+    " Re-run after that time."
+  );
+}
+
+function terminalMessage(classification, reason = "") {
+  const response = classification.response;
+  const details = classification.details;
+  const failure =
+    `GitHub open pull request API request failed (${response.status} ${response.statusText}); ` +
+    `x-ratelimit-remaining=${details.remaining ?? "not provided"}; ` +
+    `x-ratelimit-reset=${details.reset ?? "not provided"}; ` +
+    `retry-after=${details.retryAfter ?? "not provided"}; ` +
+    `message=${JSON.stringify(details.message ?? "not provided")}.`;
+  return `${failure}${reason ? ` ${reason}` : ""}${resetGuidance(classification)}`;
+}
+
+function parsedResetAt(details) {
+  if (details.reset === null) return null;
+  const resetAt = Number(details.reset) * 1000;
+  return Number.isFinite(resetAt) ? resetAt : null;
+}
+
+/** Classify a normalized response without reading clocks or mutating retry state. */
+export function classify(response) {
+  if (response.ok) return { kind: "success", response: response.original };
+
+  const common = {
+    response,
+    details: response.details,
+    resetAt: parsedResetAt(response.details),
+  };
+  const isRateLimitStatus = response.status === 403 || response.status === 429;
+  if (isRateLimitStatus && response.details.retryAfter !== null) {
+    const seconds = Number(response.details.retryAfter);
+    return {
+      kind: "retry-after",
+      waitMs: Number.isFinite(seconds) ? Math.max(0, seconds * 1000) : Number.NaN,
+      ...common,
+    };
+  }
+  if (isRateLimitStatus && response.details.remaining === "0") {
+    return { kind: "primary", ...common };
+  }
+  if (
+    isRateLimitStatus &&
+    (response.status === 429 ||
+      /secondary rate limit|abuse detection/i.test(response.details.message ?? ""))
+  ) {
+    return { kind: "secondary", ...common };
+  }
+  if (response.status >= 500) {
+    return { kind: "server-error", ...common };
+  }
+  return { kind: "fatal", ...common };
+}
+
+/** Advance one response through the per-page retry state machine. */
+export function next(state, classification) {
+  if (classification.kind === "success") {
+    return { action: "return", response: classification.response, state };
+  }
+  if (classification.kind === "fatal") {
+    return { action: "fail", message: terminalMessage(classification), state };
+  }
+
+  const retriesUsed =
+    state.rateLimitRetries + Number(state.serverErrorRetried);
+  if (classification.kind === "server-error") {
+    if (state.serverErrorRetried) {
+      return {
+        action: "fail",
+        message: terminalMessage(
+          classification,
+          "Only one server-error retry is allowed per page request."
+        ),
+        state,
+      };
+    }
+    if (retriesUsed >= MAX_PAGE_REQUEST_ATTEMPTS - 1) {
+      return {
+        action: "fail",
+        message: terminalMessage(
+          classification,
+          `Retryable failure persisted through the ${MAX_PAGE_REQUEST_ATTEMPTS}-request page attempt budget.`
+        ),
+        state,
+      };
+    }
+    if (state.waitedMs + SERVER_ERROR_RETRY_MS > MAX_PAGE_RETRY_WAIT_MS) {
+      return {
+        action: "fail",
+        message: terminalMessage(
+          classification,
+          "Retry would exceed the 5-minute page wait budget."
+        ),
+        state,
+      };
+    }
+    return {
+      action: "wait",
+      waitMs: SERVER_ERROR_RETRY_MS,
+      state: {
+        ...state,
+        serverErrorRetried: true,
+        waitedMs: state.waitedMs + SERVER_ERROR_RETRY_MS,
+      },
+    };
+  }
+
+  if (retriesUsed >= MAX_PAGE_REQUEST_ATTEMPTS - 1) {
+    return {
+      action: "fail",
+      message: terminalMessage(
+        classification,
+        `Rate limit persisted through the ${MAX_PAGE_REQUEST_ATTEMPTS}-request page attempt budget.`
+      ),
+      state,
+    };
+  }
+
+  let waitMs;
+  if (classification.kind === "retry-after") {
+    waitMs = classification.waitMs;
+  } else if (classification.kind === "primary") {
+    if (!Number.isFinite(classification.resetAt)) {
+      return {
+        action: "fail",
+        message: terminalMessage(
+          classification,
+          "GitHub API primary rate limit is exhausted, but GitHub did not provide a valid reset time. Re-run after the quota resets."
+        ),
+        state,
+      };
+    }
+    waitMs = Math.max(0, classification.resetAt - state.nowMs);
+  } else {
+    waitMs =
+      SECONDARY_RATE_LIMIT_RETRY_MS * 2 ** state.secondaryBackoffStep;
+  }
+
+  if (
+    !Number.isFinite(waitMs) ||
+    waitMs < 0 ||
+    state.waitedMs + waitMs > MAX_PAGE_RETRY_WAIT_MS
+  ) {
+    return {
+      action: "fail",
+      message: terminalMessage(
+        classification,
+        "Retry would exceed the 5-minute page wait budget."
+      ),
+      state,
+    };
+  }
+
+  return {
+    action: "wait",
+    waitMs,
+    state: {
+      ...state,
+      rateLimitRetries: state.rateLimitRetries + 1,
+      secondaryBackoffStep:
+        state.secondaryBackoffStep + Number(classification.kind === "secondary"),
+      waitedMs: state.waitedMs + waitMs,
+    },
+  };
+}
+
 function normalizeField(value) {
   return value.trim().replace(/\s+/g, " ").toLowerCase();
 }
@@ -307,119 +479,54 @@ export async function fetchOpenPullRequests({
       retryAfter: header(response, "retry-after"),
     };
   };
-  const describeFailure = (response, details) =>
-    `GitHub open pull request API request failed (${response.status} ${response.statusText}); ` +
-    `x-ratelimit-remaining=${details.remaining ?? "not provided"}; ` +
-    `x-ratelimit-reset=${details.reset ?? "not provided"}; ` +
-    `retry-after=${details.retryAfter ?? "not provided"}; ` +
-    `message=${JSON.stringify(details.message ?? "not provided")}.`;
-  const rateLimitKind = (response, details) => {
-    if (response.status !== 403 && response.status !== 429) return null;
-    if (details.retryAfter !== null) return "retry-after";
-    if (details.remaining === "0") return "primary";
-    if (
-      response.status === 429 ||
-      /secondary rate limit|abuse detection/i.test(details.message ?? "")
-    ) {
-      return "secondary";
-    }
-    return null;
-  };
-  const rateLimitDelay = (details, attempt, kind) => {
-    const retryAfterSeconds = Number(details.retryAfter);
-    if (kind === "retry-after") {
-      return Number.isFinite(retryAfterSeconds)
-        ? Math.max(0, retryAfterSeconds * 1000)
-        : Number.NaN;
-    }
-    if (kind === "primary") {
-      const resetSeconds = Number(details.reset);
-      if (details.reset !== null && Number.isFinite(resetSeconds)) {
-        return Math.max(0, resetSeconds * 1000 - Number(nowImpl()));
-      }
-      return Number.NaN;
-    }
-    return SECONDARY_RATE_LIMIT_RETRY_MS * 2 ** (attempt - 1);
-  };
-  const primaryResetGuidance = (details) => {
-    if (details.remaining !== "0" || details.reset === null) return "";
-    const resetAt = new Date(Number(details.reset) * 1000);
-    if (!Number.isFinite(resetAt.getTime())) return "";
-    return (
-      ` GitHub API primary rate limit resets at ${resetAt.toISOString()}.` +
-      " Re-run after that time."
-    );
-  };
-  const rateLimitError = (failure, reason, details) =>
-    new Error(`${failure} ${reason}${primaryResetGuidance(details)}`);
-  const classifyResponse = async (response, attempt) => {
-    if (response.ok) return { type: "success", response };
-
-    const details = await errorDetails(response);
-    const failure = describeFailure(response, details);
-    const limitKind = rateLimitKind(response, details);
-    if (limitKind) {
-      const delay = rateLimitDelay(details, attempt, limitKind);
-      if (limitKind === "primary" && !Number.isFinite(delay)) {
-        return {
-          type: "fatal",
-          error: new Error(
-            `${failure} GitHub API primary rate limit is exhausted, but GitHub did not provide a valid reset time. Re-run after the quota resets.`
-          ),
-        };
-      }
-      return { type: "retryable", delay, details, failure, rateLimited: true };
-    }
-    if (response.status >= 500) {
-      return {
-        type: "retryable",
-        delay: SERVER_ERROR_RETRY_MS,
-        details,
-        failure,
-        rateLimited: false,
-      };
-    }
-    return { type: "fatal", error: new Error(failure) };
-  };
-
   const requestPage = async (url, options) => {
-    // Each page gets one shared budget: at most three total HTTP requests and
-    // at most five minutes of accumulated retry waits, regardless of cause.
-    let waitedMilliseconds = 0;
-    for (let attempt = 1; attempt <= MAX_PAGE_REQUEST_ATTEMPTS; attempt += 1) {
+    /*
+PAGE RETRY STATE TABLE
+| Sequence | Exact waits | Outcome |
+| --- | --- | --- |
+| 200 | none | success |
+| 503, 200 | 1 s | success |
+| 503, 503 | 1 s | fail: one 5xx retry |
+| 503, secondary, 200 | 1 s; 60 s | success |
+| secondary, secondary, 200 | 60 s; 120 s | success |
+| Retry-After: 2, 200 | 2 s | success |
+| Retry-After: 301 | none | fail: wait cap + reset guidance |
+| primary reset +60 s, 200 | 60 s | success |
+| primary reset +361 s | none | fail: wait cap + reset guidance |
+| secondary, secondary, primary exhausted | 60 s; 120 s | fail: request cap + reset guidance |
+| 403 without rate-limit evidence | none | fail immediately |
+| 401 | none | fail immediately |
+| 404 | none | fail immediately |
+| 503, Retry-After: 0, secondary | 1 s; 0 s | fail: shared request cap |
+| Retry-After: 300, 503 | 300 s | fail: shared wait cap |
+END PAGE RETRY STATE TABLE
+    */
+    let state = {
+      rateLimitRetries: 0,
+      secondaryBackoffStep: 0,
+      serverErrorRetried: false,
+      waitedMs: 0,
+      nowMs: Number(nowImpl()),
+    };
+    while (true) {
       const response = await fetchImpl(url, options);
-      const result = await classifyResponse(response, attempt);
-      if (result.type === "success") return result.response;
-      if (result.type === "fatal") throw result.error;
-
-      if (attempt === MAX_PAGE_REQUEST_ATTEMPTS) {
-        if (result.rateLimited) {
-          throw rateLimitError(
-            result.failure,
-            `Rate limit persisted through the ${MAX_PAGE_REQUEST_ATTEMPTS}-request page attempt budget.`,
-            result.details
-          );
-        }
-        throw new Error(
-          `${result.failure} Retryable failure persisted through the ${MAX_PAGE_REQUEST_ATTEMPTS}-request page attempt budget.`
-        );
-      }
-
-      if (
-        !Number.isFinite(result.delay) ||
-        result.delay < 0 ||
-        waitedMilliseconds + result.delay > MAX_PAGE_RETRY_WAIT_MS
-      ) {
-        const reason = "Retry would exceed the 5-minute page wait budget.";
-        if (result.rateLimited) {
-          throw rateLimitError(result.failure, reason, result.details);
-        }
-        throw new Error(`${result.failure} ${reason}`);
-      }
-      await sleepImpl(result.delay);
-      waitedMilliseconds += result.delay;
+      const details = response.ok ? null : await errorDetails(response);
+      const classification = classify({
+        original: response,
+        ok: response.ok,
+        status: response.status,
+        statusText: response.statusText,
+        details,
+      });
+      const transition = next(
+        { ...state, nowMs: Number(nowImpl()) },
+        classification
+      );
+      state = transition.state;
+      if (transition.action === "return") return transition.response;
+      if (transition.action === "fail") throw new Error(transition.message);
+      await sleepImpl(transition.waitMs);
     }
-    throw new Error("GitHub open pull request API retry loop ended unexpectedly.");
   };
 
   const pullRequests = [];

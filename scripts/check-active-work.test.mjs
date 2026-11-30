@@ -517,6 +517,19 @@ test("fetchOpenPullRequests follows the page retry state table", async (t) => {
         reason: pageBudget,
       }),
     },
+    {
+      sequenceLabel: "Retry-After: 300, 503",
+      waitsLabel: "300 s",
+      outcomeLabel: "fail: shared wait cap",
+      responses: [retryAfter(300), serverError("wait budget reached")],
+      waits: [300_000],
+      outcome: failure({
+        status: 503,
+        statusText: "Service Unavailable",
+        message: "wait budget reached",
+        reason: waitBudget,
+      }),
+    },
   ];
 
   for (const scenario of scenarios) {
@@ -734,7 +747,7 @@ test("fetchOpenPullRequests exhausts its attempt budget through mixed retries", 
       },
       sleepImpl: async (milliseconds) => sleeps.push(milliseconds),
     }),
-    /503 Service Unavailable.*last server failure.*3-request page attempt budget/
+    /503 Service Unavailable.*last server failure.*one server-error retry/i
   );
 
   assert.equal(requests, 3);
@@ -930,7 +943,7 @@ test("fetchOpenPullRequests retries one server error and then succeeds", async (
   assert.deepEqual(sleeps, [1_000]);
 });
 
-test("fetchOpenPullRequests stops after three server-error attempts", async () => {
+test("fetchOpenPullRequests stops after one server-error retry", async () => {
   let requests = 0;
   await assert.rejects(
     fetchOpenPullRequests({
@@ -948,7 +961,7 @@ test("fetchOpenPullRequests stops after three server-error attempts", async () =
     }),
     /503 Service Unavailable.*still unavailable/
   );
-  assert.equal(requests, 3);
+  assert.equal(requests, 2);
 });
 
 test("fetchOpenPullRequests fails closed without an API token", async () => {
