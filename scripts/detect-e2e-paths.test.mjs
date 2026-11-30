@@ -129,7 +129,7 @@ test("scripts/playwright-ci-install.sh triggers e2e (#1428)", () => {
 
 test("disposable-stamp build control and its direct client dependency trigger e2e", () => {
   for (const file of [
-    "scripts/build-disposable-stamp.mjs",
+    "scripts/build-disposable-stamp-guard.mjs",
     "scripts/lib/prisma-client.mjs",
   ]) {
     assert.equal(E2E_PATH_PATTERN.test(file), true, file);

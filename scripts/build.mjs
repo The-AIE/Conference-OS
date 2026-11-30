@@ -27,13 +27,10 @@ import {
 } from "./migrate-deploy-policy.mjs";
 import { assertBuildHardeningPass } from "./hardening-pass.mjs";
 import { assignNextPublicAppUrl } from "./build-app-url.mjs";
-import { connectAndApplyLedgerRenames, isDatabaseUrlTargetAmbiguous } from "./migration-ledger-renames.mjs";
+import { connectAndApplyLedgerRenames } from "./migration-ledger-renames.mjs";
 import {
   assertProductionDatabaseNotStamped,
-  isStampClientLoadFailure,
-  isStampTlsReadFailure,
-  isStampedDatabaseRefusal,
-} from "./build-disposable-stamp.mjs";
+} from "./build-disposable-stamp-guard.mjs";
 
 /**
  * A fail-closed gate has to be diagnosable, or it stops being a gate and
@@ -201,31 +198,7 @@ async function main({
   }
 
   if (vercelEnvironment === "production") {
-    try {
-      await retryTransientDatabaseOperation(
-        () => assertProductionDatabaseNotStamped(databaseUrl, createStampClient),
-        {
-          onRetry: ({ nextAttempt, maxAttempts, delayMs, error }) => {
-            console.warn(
-              `[disposable-stamp] ${describeTransientRetry(error)}; retrying disposable-stamp check in ${delayMs / 1_000}s (attempt ${nextAttempt}/${maxAttempts}).`
-            );
-          },
-        },
-      );
-    } catch (error) {
-      if (
-        isStampClientLoadFailure(error)
-        || isStampTlsReadFailure(error)
-        || isStampedDatabaseRefusal(error)
-        || isDatabaseUrlTargetAmbiguous(error)
-      ) {
-        throw error;
-      }
-      // Never log the raw client error: it can contain connection credentials.
-      console.warn(
-        "[disposable-stamp] Warning: database-read failure; disposable stamp could not be read. Continuing with the schema-diff check.",
-      );
-    }
+    await assertProductionDatabaseNotStamped(databaseUrl, createStampClient);
   }
 
   console.log(

@@ -93,33 +93,36 @@ There is no exemption variable. Preview and Development skip this database
 read, and local `npm run build` does not run this script. The env-only hardening
 report does not perform the read either.
 
-No row permits the build to continue and logs
-`[disposable-stamp] Production database has no disposable stamp.` A missing
-table (PostgreSQL `42P01`, Prisma `P2021`, or the adapter's
-`TableDoesNotExist` cause) proceeds silently. A TLS-specific error code,
-structured cause, or recognized TLS error message refuses the build with
-`STAMP_TLS_READ_FAILED` before schema-diff inspection. A TCP reset before TLS
-completes also refuses, even if Prisma drops the original error details. A URL that the
-stamp client's TLS parser rejects as ambiguous fails with the same code. That
-includes conflicting host or host-address sources, malformed or encoded
-authority hosts, repeated or unsupported `sslmode`, unsafe `sslrootcert`, or
-an `ssl`, `sslcert`, `sslkey`, or `sslpassword` parameter. The refusal never
-logs the connection URL or parameter value. A missing stamp-client dependency
-also refuses the build with a sanitized message.
+The production rule has three outcomes: a successful read with no stamp proceeds;
+a successful read with any stamp refuses; every other outcome refuses with a
+fixed, secret-free failure code. There is no warning-and-continue path and no
+stamp-read retry. A missing stamp table counts as fresh only when a catalog query
+confirms there are **no user tables in any non-system schema**. This includes
+ordinary, partitioned, and foreign tables, even tables the build role cannot
+select. A migration ledger or any other user table disproves freshness; a failed
+catalog query also refuses. Existing installations missing the stamp table must
+repair their schema before building.
 
-Before connecting, the stamp reader requires an explicit database path and
-consistent URL user and port sources. Missing paths (including `/`), conflicting
-sources, or environment variables supplying missing target fields refuse with
-`DATABASE_URL_TARGET_AMBIGUOUS`. Explicit URL fields take precedence over
-`PGDATABASE`, `PGUSER`, and `PGPORT`, matching the application's `pg` driver.
+Production requires an explicit database path and user, consistent host/user/port
+sources, the public schema, and explicit `sslmode=verify-full`. Weaker or omitted
+TLS modes refuse, including `require` and `verify-ca`. Certificate-chain and
+hostname checks also apply to loopback hosts. Private CA files must contain valid,
+nonempty PEM certificates; `sslrootcert=system` selects the default trust store.
+Unsupported or repeated URL parameters refuse. Ambient `PG*` variables and
+`NODE_TLS_REJECT_UNAUTHORIZED=0` refuse so the stamp reader cannot silently check
+a different target or trust policy from the application and migrations. Accepted
+connection targets use the application's `pg` parser.
 
-Other read errors—including timeouts, post-handshake disconnects, and non-TLS
-connection resets—log a
-`[disposable-stamp] Warning: database-read failure` warning and proceed to the
-existing schema-diff check; that check can still fail the build. Connection and
-query attempts have 10-second driver limits, with a 15-second deadline for each
-stamp-read attempt and up to one second for cleanup. Transient Prisma `P1001`
-failures use the bounded database retry policy before reaching that warning.
+Failures report only fixed codes: `STAMP_CONNECTION_FAILED`, `STAMP_TIMEOUT`,
+`STAMP_AUTH_FAILED`, `STAMP_PERMISSION_DENIED`, `STAMP_TLS_READ_FAILED`,
+`STAMP_PARAMETER_UNSUPPORTED`, `DATABASE_URL_TARGET_AMBIGUOUS`,
+`STAMP_TABLE_MISSING`, `STAMP_CLIENT_LOAD_FAILED`, or `STAMP_READ_FAILED`.
+A found stamp reports `STAMPED_DATABASE_REFUSAL`. Connection refusal, reset or
+clean closure at any stage, authentication, permission, certificate, and unknown
+read failures all stop before schema work. The attempt has 10-second driver
+limits and a 15-second overall deadline, followed by at most one second of
+cleanup. Only a conclusive unstamped result logs
+`[disposable-stamp] Production database has no disposable stamp.`
 
 A refusal caused by finding a stamp means that the Production binding or its
 stamp violates the policy; it is not a reason to exempt demo traffic. The owner
@@ -139,17 +142,17 @@ rollback is the immediate mitigation; stamp removal is an owner-approved
 data-safety operation, not an automatic rollback step. Before disposable work,
 the owner must reverify the staging target and its separation from Production.
 
-A TLS, ambiguous-URL, or dependency-load refusal does not establish whether a
-stamp exists. The owner corrects that configuration or dependency failure and
-reruns the build; only the no-stamp log marker records a successful empty read.
+Any refusal other than `STAMPED_DATABASE_REFUSAL` leaves stamp status unknown.
+Correct the reported failure and rerun the build; only the no-stamp log marker
+records a conclusive unstamped result (including a proven fresh database).
 
 The owner's 2026-11-30 note records the Production binding, its matching
 `EXPECTED_DATABASE_HOST`, and absence of a stamp. This PR remains in draft until
 the merge captain accepts that evidence and current-head checks and review pass.
 After release promotion, watch
 the Production build for the exact release SHA and the no-stamp log marker
-above. A missing-table or unreadable-table result is not evidence of a
-successful no-stamp read.
+above. A missing table alone or an unreadable table is not evidence of an
+unstamped database; the fresh-database exception requires a successful catalog check.
 
 ### DSAR index readiness before the #325 retarget
 

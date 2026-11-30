@@ -4,7 +4,7 @@
  */
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 import { runVercelBuild } from "../../scripts/build.mjs";
-import { createDefaultStampClient } from "../../scripts/build-disposable-stamp.mjs";
+import { createDefaultStampClient } from "../../scripts/build-disposable-stamp-guard.mjs";
 import { connectAndApplyLedgerRenames } from "../../scripts/migration-ledger-renames.mjs";
 import type * as LedgerRenames from "../../scripts/migration-ledger-renames.mjs";
 vi.mock("../../scripts/migration-ledger-renames.mjs", async (importOriginal) => ({

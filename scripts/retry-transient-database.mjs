@@ -33,10 +33,7 @@ function commandOutput(error) {
  * True when Prisma failed for a transient connection error (P1001).
  */
 export function isTransientDatabaseConnectionFailure(error) {
-  return (
-    error?.code === "P1001"
-    || /(?:^|\s)P1001(?:\s|$)/.test(commandOutput(error))
-  );
+  return /(?:^|\s)P1001(?:\s|$)/.test(commandOutput(error));
 }
 
 /**

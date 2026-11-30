@@ -296,11 +296,12 @@ export function sslForDatabaseUrl(databaseUrl) {
  *
  * @param {string} databaseUrl
  * @param {import("pg").ClientConfig} [options]
+ * @param {{ verifyFull?: boolean }} [policy]
  * @returns {import("pg").ClientConfig & { connectionString: string }}
  */
-export function pgConfigForDatabaseUrl(databaseUrl, options = {}) {
+export function pgConfigForDatabaseUrl(databaseUrl, options = {}, policy = {}) {
   const parsed = parsedTlsDatabaseUrl(databaseUrl);
-  const ssl = sslForParsedDatabaseUrl(parsed);
+  const ssl = policy.verifyFull ? { rejectUnauthorized: true } : sslForParsedDatabaseUrl(parsed);
   const sslrootcerts = parsed.searchParams.getAll("sslrootcert");
   if (sslrootcerts.length > 1) throw databaseUrlTlsAmbiguous("sslrootcert");
   if (sslrootcerts.length === 1) {

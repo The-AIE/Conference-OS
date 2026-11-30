@@ -9,7 +9,7 @@ import path from "node:path";
 import { rootCertificates } from "node:tls";
 import { test, beforeEach, afterEach } from "node:test";
 import pg from "pg";
-import { assertProductionDatabaseNotStamped, createDefaultStampClient } from "./build-disposable-stamp.mjs";
+import { assertProductionDatabaseNotStamped, createDefaultStampClient } from "./build-disposable-stamp-guard.mjs";
 import { pgConfigForDatabaseUrl } from "./migration-ledger-renames.mjs";
 const envNames = ["PGSSLNEGOTIATION", "PGSSLMODE", "PGSSLROOTCERT", "PGHOST", "PGHOSTADDR", "PGPORT", "PGDATABASE", "PGUSER", "PGSERVICE", "PGOPTIONS", "NODE_TLS_REJECT_UNAUTHORIZED"];
 let original;
@@ -53,8 +53,8 @@ test("production connection policy refuses every ambiguous input before client l
     ["ambiguous parameter", "reader@database.example/app?sslmode=verify-full&sslmode=verify-full", "STAMP_PARAMETER_UNSUPPORTED"],
     ["alternate schema", "reader@database.example/app?sslmode=verify-full&schema=shadow", "DATABASE_URL_TARGET_AMBIGUOUS"],
     ["conflicting host", "reader@localhost/app?sslmode=verify-full&host=database.example", "STAMP_TLS_READ_FAILED"],
-    ["encoded host", "%6c%6f%63%61%6c%68%6f%73%74/app?sslmode=verify-full", "STAMP_TLS_READ_FAILED"],
-    ["socket host", "reader@/app?sslmode=verify-full&host=database.example", "STAMP_TLS_READ_FAILED"],
+    ["encoded host", "reader@%6c%6f%63%61%6c%68%6f%73%74/app?sslmode=verify-full", "STAMP_TLS_READ_FAILED"],
+    ["socket host", "reader@/app?sslmode=verify-full&host=database.example", "DATABASE_URL_TARGET_AMBIGUOUS"],
     ["TLS override", "reader@database.example/app?sslmode=verify-full&ssl=0", "STAMP_PARAMETER_UNSUPPORTED"],
     ["invalid negotiation", "reader@database.example/app?sslmode=verify-full&sslnegotiation=invalid", "STAMP_TLS_READ_FAILED"],
   ]) await t.test(name, async () => {
@@ -99,7 +99,7 @@ test("verified real pg clients load a private sslrootcert CA", async (t) => {
 test("sslrootcert fails closed when it cannot be used safely", async (t) => {
   const directory = await mkdtemp(path.join(tmpdir(), "cos-ca-"));
   t.after(() => rm(directory, { recursive: true, force: true }));
-  for (const material of ["", "not a certificate"]) {
+  for (const material of ["", "not a certificate", rootCertificates[0] + "invalid trailing material"]) {
     const caPath = path.join(directory, "ca.pem"); await writeFile(caPath, material);
     const url = new URL(urlFor("reader@database.example/app")); url.searchParams.set("sslrootcert", caPath);
     await assert.rejects(createDefaultStampClient(url.toString()), { code: "STAMP_TLS_READ_FAILED" });
