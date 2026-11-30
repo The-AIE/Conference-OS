@@ -170,7 +170,11 @@ export default async function ConfirmationPage({
     },
   });
 
-  if (!registration || registration.event.slug !== eventSlug) {
+  if (
+    !registration ||
+    registration.event.slug !== eventSlug ||
+    (capability && (capability.tc ?? 0) !== (registration.transferCount ?? 0))
+  ) {
     return (
       <OrderNotFoundState
         eventSlug={eventSlug}
