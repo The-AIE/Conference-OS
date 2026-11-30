@@ -335,13 +335,14 @@ export async function getContactVerificationStatusAction(input: {
   const { registration } = owned;
   const { isResendConfigured } = await import('@/lib/resend');
   const { isTwilioConfigured } = await import('@/lib/twilio');
+  const phoneDigits = registration.phone?.replace(/\D/g, '') ?? '';
   return {
     data: {
       email: registration.email.includes('@')
         ? `${registration.email[0]}***@${registration.email.split('@').pop()}`
         : '***',
       phone: registration.phone
-        ? `***${registration.phone.replace(/\D/g, '').length > 4 ? registration.phone.replace(/\D/g, '').slice(-4) : ''}`
+        ? `***${phoneDigits.length > 4 ? phoneDigits.slice(-4) : ''}`
         : null,
       smsConsent: registration.smsConsent === true,
       emailVerified: Boolean(registration.emailVerifiedAt),

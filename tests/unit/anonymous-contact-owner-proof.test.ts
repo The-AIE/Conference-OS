@@ -12,6 +12,8 @@ const state = vi.hoisted(() => ({
   cookie: undefined as string | undefined,
   cookieThrows: false,
   owner: 'anon_attendee' as string | null,
+  email: 'attendee@example.test',
+  phone: '+15555550127' as string | null,
   writes: [] as string[],
   deliveries: [] as string[],
   findFirst: vi.fn(),
@@ -69,6 +71,8 @@ beforeEach(() => {
   _resetRateLimitForTests();
   state.actor = null;
   state.owner = 'anon_attendee';
+  state.email = 'attendee@example.test';
+  state.phone = '+15555550127';
   state.cookie = undefined;
   state.cookieThrows = false;
   state.writes = [];
@@ -76,7 +80,7 @@ beforeEach(() => {
   state.cookieGet.mockReset().mockImplementation(() => state.cookie ? { value: state.cookie } : undefined);
   state.findFirst.mockReset().mockImplementation(async () => ({
     id: base.registrationId, clerkUserId: state.owner,
-    email: 'attendee@example.test', phone: '+15555550127', smsConsent: true,
+    email: state.email, phone: state.phone, smsConsent: true,
     emailVerifiedAt: null, phoneVerifiedAt: null,
     status: 'CONFIRMED', checkInAt: null, transferCount: 0, transferTokenHash: null,
     event: { slug: base.eventSlug, name: 'Summit', ticketTransfersEnabled: true,
@@ -91,6 +95,16 @@ describe.each([null, 'anon_attendee'])('anonymous owner proof (#527), owner=%s',
     expect(canAccessRegistrationAsOwner({ registrationClerkUserId: owner, actorClerkUserId: null })).toBe(false);
   });
   describe.each(actions)('$name', ({ name, run, denied }) => {
+    it.each(['unsigned', 'expired', 'other event', 'other registration', 'tampered'])('rejects %s cookie proof without writes or delivery', async (kind) => {
+      state.cookie = kind === 'unsigned' ? base.registrationId
+        : kind === 'expired' ? token(undefined, undefined, -1)
+        : kind === 'other event' ? token(undefined, 'other-event')
+        : kind === 'other registration' ? token('other_registration')
+        : `${token()}.tampered`;
+      expect(await run()).toEqual(denied);
+      expect(state.writes).toEqual([]);
+      expect(state.deliveries).toEqual([]);
+    });
     it.each(['missing', 'unsigned', 'expired', 'other event', 'other registration', 'tampered', 'cookie failure'])('rejects %s proof without writes or delivery', async (kind) => {
       const proof = kind === 'missing' || kind === 'cookie failure' ? undefined
         : kind === 'unsigned' ? base.registrationId
@@ -129,6 +143,12 @@ describe.each([null, 'anon_attendee'])('anonymous owner proof (#527), owner=%s',
 });
 
 describe('signed-in ownership and resend throttling (#527)', () => {
+  it.each(actions)('$name requires sign-in for a Clerk-owned row even with anonymous proof', async ({ run, denied }) => {
+    state.owner = 'user_owner';
+    expect(await run(token())).toEqual(denied);
+    expect(state.writes).toEqual([]);
+    expect(state.deliveries).toEqual([]);
+  });
   it.each(actions)('$name rejects another Clerk owner even with anonymous proof', async ({ run, denied }) => {
     state.owner = 'user_owner';
     state.actor = { id: 'user_other' };
@@ -155,5 +175,32 @@ describe('signed-in ownership and resend throttling (#527)', () => {
     expect(result).toEqual({ error: 'Too many requests. Try again in a minute.' });
     expect(state.deliveries).toHaveLength(5);
     expect(state.writes).toHaveLength(5);
+  });
+  it('shares the resend limit between email and SMS', async () => {
+    vi.stubEnv('RATE_LIMIT_DISABLED', 'false');
+    _setRateLimitBackendForTests('memory');
+    const confirmationToken = token();
+    for (let i = 0; i < 5; i++) {
+      expect(await resendContactVerificationAction({ ...base, confirmationToken,
+        channel: i % 2 ? 'phone' : 'email',
+      })).not.toHaveProperty('error');
+    }
+    expect(await resendContactVerificationAction({ ...base, confirmationToken, channel: 'phone' }))
+      .toEqual({ error: 'Too many requests. Try again in a minute.' });
+    expect(state.deliveries).toEqual(['email', 'phone', 'email', 'phone', 'email']);
+    expect(state.writes).toEqual(state.deliveries);
+  });
+  it.each([
+    { email: 'attendee', phone: '1234', maskedEmail: '***', maskedPhone: '***' },
+    { email: 'a@example.test', phone: null, maskedEmail: 'a***@example.test', maskedPhone: null },
+    { email: 'attendee@example.test', phone: '+1 (555) 555-0127', maskedEmail: 'a***@example.test', maskedPhone: '***0127' },
+  ])('masks contact values for $email / $phone', async ({ email, phone, maskedEmail, maskedPhone }) => {
+    state.email = email;
+    state.phone = phone;
+    expect(await getContactVerificationStatusAction({ ...base, confirmationToken: token() })).toEqual({ data: {
+      email: maskedEmail, phone: maskedPhone, smsConsent: true,
+      emailVerified: false, phoneVerified: false, emailPending: true, phonePending: Boolean(phone),
+      resendConfigured: true, twilioConfigured: true,
+    } });
   });
 });

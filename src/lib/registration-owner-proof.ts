@@ -32,7 +32,7 @@ export async function readAnonymousOwnerProof(
       registrationId
     );
   } catch {
+    // Fail closed when request cookies cannot be read.
     return false;
   }
 }
-
