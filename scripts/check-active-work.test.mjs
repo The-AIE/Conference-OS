@@ -329,7 +329,6 @@ test("fetchOpenPullRequests fails when rate-limit reset exceeds the wait cap", a
           headers: {
             "x-ratelimit-remaining": "0",
             "x-ratelimit-reset": "1784550361",
-            "retry-after": "301",
           },
         }),
       nowImpl: () => 1_784_550_000_000,
@@ -339,7 +338,7 @@ test("fetchOpenPullRequests fails when rate-limit reset exceeds the wait cap", a
       assert.match(error.message, /429 Too Many Requests/);
       assert.match(error.message, /x-ratelimit-remaining=0/);
       assert.match(error.message, /x-ratelimit-reset=1784550361/);
-      assert.match(error.message, /retry-after=301/);
+      assert.match(error.message, /retry-after=not provided/);
       assert.match(error.message, /message="Please wait before retrying"/);
       assert.match(error.message, /5-minute total cap/);
       assert.doesNotMatch(error.message, new RegExp(sensitiveToken));

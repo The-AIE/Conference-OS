@@ -25,6 +25,9 @@ const ALLOWED_ISOLATION = new Map([
   ["dedicated worktree", "dedicated worktree"],
   ["isolated hosted checkout", "isolated hosted checkout"],
 ]);
+const MAX_RETRY_WAIT_MS = 5 * 60 * 1000;
+const MAX_RATE_LIMIT_ATTEMPTS = 3;
+const SERVER_ERROR_RETRY_MS = 1000;
 
 function normalizeField(value) {
   return value.trim().replace(/\s+/g, " ").toLowerCase();
@@ -264,6 +267,9 @@ export async function fetchOpenPullRequests({
   repository,
   token,
   fetchImpl = globalThis.fetch,
+  nowImpl = Date.now,
+  sleepImpl = (milliseconds) =>
+    new Promise((resolve) => setTimeout(resolve, milliseconds)),
 }) {
   if (!REPOSITORY_PATTERN.test(repository ?? "")) {
     throw new Error(
@@ -276,6 +282,101 @@ export async function fetchOpenPullRequests({
   if (typeof fetchImpl !== "function") {
     throw new Error("This Node runtime does not provide fetch.");
   }
+  if (typeof nowImpl !== "function" || typeof sleepImpl !== "function") {
+    throw new Error("The active-work API retry clock and sleep must be functions.");
+  }
+
+  const startedAt = Number(nowImpl());
+  if (!Number.isFinite(startedAt)) {
+    throw new Error("The active-work API retry clock returned an invalid time.");
+  }
+
+  const header = (response, name) => response.headers?.get?.(name) ?? null;
+  const errorDetails = async (response) => {
+    let message = null;
+    try {
+      const body = await response.json();
+      if (typeof body?.message === "string") message = body.message;
+    } catch {
+      // The status and selected rate-limit headers still explain the failure.
+    }
+    return {
+      message,
+      remaining: header(response, "x-ratelimit-remaining"),
+      reset: header(response, "x-ratelimit-reset"),
+      retryAfter: header(response, "retry-after"),
+    };
+  };
+  const describeFailure = (response, details) =>
+    `GitHub open pull request API request failed (${response.status} ${response.statusText}); ` +
+    `x-ratelimit-remaining=${details.remaining ?? "not provided"}; ` +
+    `x-ratelimit-reset=${details.reset ?? "not provided"}; ` +
+    `retry-after=${details.retryAfter ?? "not provided"}; ` +
+    `message=${JSON.stringify(details.message ?? "not provided")}.`;
+  const isRateLimit = (response, details) => {
+    if (response.status !== 403 && response.status !== 429) return false;
+    return (
+      response.status === 429 ||
+      details.remaining === "0" ||
+      details.retryAfter !== null ||
+      /secondary rate limit|abuse detection/i.test(details.message ?? "")
+    );
+  };
+  const rateLimitDelay = (details, attempt) => {
+    const retryAfterSeconds = Number(details.retryAfter);
+    if (details.retryAfter !== null && Number.isFinite(retryAfterSeconds)) {
+      return Math.max(0, retryAfterSeconds * 1000);
+    }
+    const resetSeconds = Number(details.reset);
+    if (details.reset !== null && Number.isFinite(resetSeconds)) {
+      return Math.max(0, resetSeconds * 1000 - Number(nowImpl()));
+    }
+    return 1000 * 2 ** (attempt - 1);
+  };
+  const waitToRetry = async (delay, failure) => {
+    const elapsed = Number(nowImpl()) - startedAt;
+    if (
+      !Number.isFinite(delay) ||
+      !Number.isFinite(elapsed) ||
+      elapsed < 0 ||
+      delay < 0 ||
+      elapsed + delay > MAX_RETRY_WAIT_MS
+    ) {
+      throw new Error(`${failure} Retry would exceed the 5-minute total cap.`);
+    }
+    await sleepImpl(delay);
+  };
+
+  const requestPage = async (url, options) => {
+    let rateLimitAttempts = 0;
+    let serverErrorRetried = false;
+    while (true) {
+      const response = await fetchImpl(url, options);
+      if (response.ok) return response;
+
+      const details = await errorDetails(response);
+      const failure = describeFailure(response, details);
+      if (isRateLimit(response, details)) {
+        rateLimitAttempts += 1;
+        if (rateLimitAttempts >= MAX_RATE_LIMIT_ATTEMPTS) {
+          throw new Error(
+            `${failure} Rate limit persisted after ${MAX_RATE_LIMIT_ATTEMPTS} attempts.`
+          );
+        }
+        await waitToRetry(
+          rateLimitDelay(details, rateLimitAttempts),
+          failure
+        );
+        continue;
+      }
+      if (response.status >= 500 && !serverErrorRetried) {
+        serverErrorRetried = true;
+        await waitToRetry(SERVER_ERROR_RETRY_MS, failure);
+        continue;
+      }
+      throw new Error(failure);
+    }
+  };
 
   const pullRequests = [];
   for (let page = 1; page <= 100; page += 1) {
@@ -286,19 +387,13 @@ export async function fetchOpenPullRequests({
     url.searchParams.set("per_page", "100");
     url.searchParams.set("page", String(page));
 
-    const response = await fetchImpl(url, {
+    const response = await requestPage(url, {
       headers: {
         Accept: "application/vnd.github+json",
         Authorization: `Bearer ${token}`,
         "X-GitHub-Api-Version": "2022-11-28",
       },
     });
-    if (!response.ok) {
-      throw new Error(
-        `GitHub open pull request API request failed (${response.status} ${response.statusText}).`
-      );
-    }
-
     const pagePullRequests = await response.json();
     if (!Array.isArray(pagePullRequests)) {
       throw new Error("GitHub's open pull request API response was not an array.");
