@@ -1,6 +1,6 @@
 {
   "declaration": "erase.ts:eraseDataSubject",
   "reason": "P5 replaces inline erasure with catalog passes and post-commit verification through the exact orchestration bridge.",
-  "sha256": "42cb26cbc6ef8abc8ffff933a7ac06d8a809cd8d5c94a15a2e6365a63f70366c",
+  "sha256": "0ed6975c9e21c8c4e3536e67c3bfa4dc7dc0ded23f3f3c73e7f29a915d8b008a",
   "entryText": "/**\n * Copyright (c) 2026 Mark R. Hinkle\n * SPDX-License-Identifier: AGPL-3.0-or-later\n */\nexport { eraseDataSubject } from './erasure-orchestration';\n"
 }
