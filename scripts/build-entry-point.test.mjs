@@ -4,7 +4,13 @@
  */
 import assert from "node:assert/strict";
 import { spawnSync } from "node:child_process";
-import { mkdtempSync, rmSync, symlinkSync } from "node:fs";
+import {
+  mkdtempSync,
+  readFileSync,
+  rmSync,
+  symlinkSync,
+  writeFileSync,
+} from "node:fs";
 import path from "node:path";
 import { fileURLToPath, pathToFileURL } from "node:url";
 import test from "node:test";
@@ -52,6 +58,33 @@ for (const failure of ["unreadable", "mismatched"]) {
     assert.match(result.stderr, /Unable to verify the build script entry point/);
   });
 }
+
+test("a direct build fails closed when import.meta.main is unavailable", (t) => {
+  const dir = mkdtempSync(path.join(scriptsDir, ".build-entry-old-node-"));
+  t.after(() => rmSync(dir, { recursive: true, force: true }));
+  const entry = path.join(dir, "build.mjs");
+  const source = readFileSync(buildPath, "utf8")
+    .replaceAll('from "./', 'from "../')
+    .replaceAll("import.meta.main", "undefined");
+  writeFileSync(entry, source);
+
+  const preload = `import fs from 'node:fs';
+    const original = fs.realpathSync;
+    fs.realpathSync = (...args) => {
+      if (new Error().stack.includes('at isMainModule (')) {
+        throw Object.assign(new Error('entry disappeared'), { code: 'ENOENT' });
+      }
+      return original(...args);
+    };`;
+  const result = run([
+    "--import",
+    `data:text/javascript,${encodeURIComponent(preload)}`,
+    entry,
+  ]);
+  assert.equal(result.error, undefined);
+  assert.equal(result.status, 1);
+  assert.match(result.stderr, /Unable to verify the build script entry point/);
+});
 
 test("importing the build runner does not start a build", () => {
   const result = run(["--input-type=module", "-e", `await import(${JSON.stringify(pathToFileURL(buildPath).href)});`]);
