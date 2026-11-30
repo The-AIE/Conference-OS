@@ -226,6 +226,13 @@ a restart cannot attribute newly reintroduced data on rows whose only selector w
 removed. External processor deletion and name-only matching are outside this path.
 Export content itself remains subject data and needs the handling described above.
 
+The internal catalog orchestrator (wired into the public entry by the activation
+change) distinguishes two fixed waiver failure notes. Before any erasure pass
+commits, it records "Volunteer waiver acceptance requires manual review before erasure".
+After a pass commits, it records "A volunteer waiver was found after erasure writes were committed; manual review required; erasure is partially applied."
+Both require manual review and leave the request FAILED, never COMPLETED. The
+second note means committed pass writes remain; failure does not undo them.
+
 Erasure admission checks provider-verified email ownership and requires a recognized operator ID; unavailable or ambiguous ownership refuses admission.
 An unsupported provider ID permits an address-only claim with `UNSUPPORTED_ACCOUNT_ID_ADDRESS_ONLY`; verify the account before retrying.
 Verified addresses on one account share an active claim. Existing PROCESSING claims for any verified mailbox, including legacy null-key rows, block another mailbox's admission.

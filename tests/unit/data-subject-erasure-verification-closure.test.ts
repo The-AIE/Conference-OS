@@ -11,15 +11,16 @@ const directory = "src/lib/data-subject-rights/";
 // Runtime tests independently prove their stored effects; changing a hash needs review.
 const contracts: Record<string, Record<string, string>> = {
  "erasure-orchestration": {
-  "eraseDataSubject": "8efc6e833049c064e164ab83eccf154b7a399564b6ae87c2019ed1767e0c664b"
+  "eraseDataSubject": "e95a6027fc2f5990757586971dc897f7a8f1dde4788f8f06a112fb7899f464e2"
  },
  "erasure-verification": {
   "verifyErasure": "63278fe62e4128c9d3e4b313ae654cd824ab9a6201badaa46d97178ca323cec1"
  },
  "requests": {
+  "assertErasureClaim": "455773c3cecd8f3f2ad95cab5925d36d9df5605a17657f8f997a38945364bb6f",
   "progressErasureRequest": "5b0d0e27af5a0f05634a1fce2ef72d63c049dbabf69fc664e8a7ae5a36405d33",
   "completeErasureRequest": "ab1b893cf88a20139e3f678892d002dcdba0b8292ff50aaf2e9830fbb07812ef",
-  "failErasureRequest": "1e7351068f69019b81c11a386ec45023883a235dafe9914b4f5bb16d11299c71"
+  "failErasureRequest": "0b5284b586d64518fc84665770edd1ebe8a1ade70793d21d48f2f98ccab58418"
  },
  "alias": {
   "canonicalLedgerDelta": "46d74b4c46f25ae5a24a23df1033a9e218a41d4664fbed95a1de23374952b2b5"
@@ -76,4 +77,12 @@ it.each(["remove", "duplicate"])("requires exactly one guarded completion and bo
 });
 it.each(Object.keys(imports))("rejects an added capability import or top-level execution in %s", module => {
  for (const extra of ['import { db } from "@/lib/db";', 'void fetch("https://example.test");']) expect(() => guard(module, source(module) + extra)).toThrow();
+});
+
+it("rejects a write added inside assertErasureClaim", () => {
+ const text = source("requests");
+ const before = "  return row.updatedAt;";
+ expect(text).toContain(before);
+ expect(() => guard("requests", text.replace(before,
+  "  await db.dataSubjectRequest.update({ where: { id: claim.id }, data: { status: 'COMPLETED' } });\n" + before))).toThrow();
 });
