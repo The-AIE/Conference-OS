@@ -2,6 +2,7 @@
  * Copyright (c) 2026 Mark R. Hinkle
  * SPDX-License-Identifier: AGPL-3.0-or-later
  */
+import pg from "pg";
 
 import {
   isDatabaseUrlTlsAmbiguous,
@@ -25,7 +26,25 @@ export async function createDefaultStampClient(databaseUrl, options = {}) {
     const loadPrismaClient = options.loadPrismaClient
       ?? (() => import("./lib/prisma-client.mjs"));
     const { createPrismaClient } = await loadPrismaClient();
-    return createPrismaClient(connectionString, connectionOptions);
+    // One stamp attempt owns this client; any handshake reset invalidates that attempt.
+    let tlsHandshakeReset = false;
+    // Prisma can reduce ECONNRESET to ConnectionClosed, losing the TLS phase.
+    // Observe each pool connection before the adapter maps its transport error.
+    class StampClient extends pg.Client {
+      constructor(config) {
+        super(config);
+        let secure = false;
+        this.connection.once("sslconnect", () => {
+          this.connection.stream.once("secureConnect", () => { secure = true; });
+        });
+        this.connection.prependListener("error", (error) => {
+          if (this.ssl && !secure && error.code === "ECONNRESET") tlsHandshakeReset = true;
+        });
+      }
+    }
+    const client = createPrismaClient(connectionString, { ...connectionOptions, Client: StampClient });
+    client.$stampTlsHandshakeFailed = () => tlsHandshakeReset;
+    return client;
   } catch (cause) {
     if (isDatabaseUrlTlsAmbiguous(cause)) throw cause;
     const error = new Error(
@@ -73,9 +92,10 @@ function isTlsHandshakeError(error) {
     const code = String(candidate?.code ?? candidate?.originalCode ?? "");
     const kind = String(candidate?.kind ?? "");
     const message = String(candidate?.message ?? candidate?.originalMessage ?? "");
-    return /^(?:ERR_(?:TLS|SSL)_|CERT_|DEPTH_ZERO_SELF_SIGNED_CERT|SELF_SIGNED_CERT_IN_CHAIN|UNABLE_TO_(?:GET_ISSUER_CERT(?:_LOCALLY)?|VERIFY_LEAF_SIGNATURE))/.test(code)
-      || /(?:tls|ssl|certificate)/i.test(kind)
-      || /(?:tls|ssl|certificate|self[- ]signed|secure connection|handshake)/i.test(message);
+    return code === "P1011"
+      || /^(?:ERR_(?:TLS|SSL)_|CERT_|DEPTH_ZERO_SELF_SIGNED_CERT|SELF_SIGNED_CERT_IN_CHAIN|UNABLE_TO_(?:GET_ISSUER_CERT(?:_LOCALLY)?|VERIFY_LEAF_SIGNATURE))/.test(code)
+      || ["TlsError", "TlsConnectionError"].includes(kind)
+      || /^(?:self[- ]signed certificate|certificate (?:has expired|is not yet valid)|(?:TLS|SSL) (?:handshake|connection|error)|(?:Client network socket )?disconnected before secure TLS connection was established|The server does not support SSL connections|There was an error establishing an SSL connection)(?:\b|$)/i.test(message);
   });
 }
 
@@ -126,7 +146,7 @@ export async function assertProductionDatabaseNotStamped(
     ) {
       return;
     }
-    if (isTlsHandshakeError(error) || isDatabaseUrlTlsAmbiguous(error)) {
+    if (client?.$stampTlsHandshakeFailed?.() || isTlsHandshakeError(error) || isDatabaseUrlTlsAmbiguous(error)) {
       const tlsError = new Error(
         "[disposable-stamp] Refusing build because TLS failed while reading the disposable stamp. " +
         "Verify the production database URL and certificate settings, then redeploy.",

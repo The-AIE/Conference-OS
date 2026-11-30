@@ -119,14 +119,18 @@ describe("production disposable-stamp build refusal", () => {
 
   it.each([
     Object.assign(new Error(`connection failed: ${databaseUrl}`), { code: "ECONNREFUSED" }),
+    Object.assign(new Error("Can't reach database server at ssl-db.example:5432"), { code: "P1001" }),
     Object.assign(new Error("permission denied"), { code: "42501" }),
     new Error("relation does not exist"),
   ])("warns and continues for other database-read failures: %s", async (error) => {
+    vi.useFakeTimers();
     const f = fixture();
     f.query.mockRejectedValue(error);
-    await runVercelBuild(f);
+    const build = runVercelBuild(f);
+    await vi.runAllTimersAsync();
+    await build;
     expect(process.exitCode).toBe(0);
-    expect(f.disconnect).toHaveBeenCalledOnce();
+    expect(f.disconnect).toHaveBeenCalledTimes("code" in error && error.code === "P1001" ? 4 : 1);
     expect(f.runCommand).toHaveBeenCalledWith(expect.any(String), ["run", "build"], databaseUrl);
     expect(console.warn).toHaveBeenCalledWith(
       "[disposable-stamp] Warning: database-read failure; disposable stamp could not be read. Continuing with the schema-diff check.",
@@ -135,6 +139,8 @@ describe("production disposable-stamp build refusal", () => {
   });
 
   it.each([
+    Object.assign(new Error("adapter failure"), { code: "P1011" }),
+    Object.assign(new Error("adapter failure"), { cause: { kind: "TlsConnectionError" } }),
     Object.assign(new Error("self-signed certificate"), { code: "DEPTH_ZERO_SELF_SIGNED_CERT" }),
     Object.assign(new Error("socket failure"), { code: "ERR_TLS_CERT_ALTNAME_INVALID" }),
     Object.assign(new Error("disconnected before secure TLS connection was established"), {
@@ -186,6 +192,29 @@ describe("production disposable-stamp build refusal", () => {
     const output = JSON.stringify(vi.mocked(console.error).mock.calls);
     expect(output).not.toContain(ambiguousUrl);
     expect(output).not.toContain("stamp_password");
+  });
+
+  it.each([true, false])("honors the transport TLS phase after Prisma maps a reset: %s", async (handshakeReset) => {
+    const f = fixture();
+    const client = await f.createStampClient();
+    Object.assign(client, { $stampTlsHandshakeFailed: () => handshakeReset });
+    f.query.mockRejectedValue(Object.assign(new Error("adapter failure"), {
+      meta: { driverAdapterError: { cause: { kind: "ConnectionClosed" } } },
+    }));
+    await runVercelBuild(f);
+    expect(process.exitCode).toBe(handshakeReset ? 1 : 0);
+    if (handshakeReset) {
+      expect(f.runCommand).not.toHaveBeenCalled();
+      expect(f.renameLedger).not.toHaveBeenCalled();
+      expect(console.error).toHaveBeenCalledWith(
+        "[disposable-stamp] Refusing build because TLS failed while reading the disposable stamp. Verify the production database URL and certificate settings, then redeploy.",
+      );
+    } else {
+      expect(f.runCommand).toHaveBeenCalledWith(expect.any(String), ["run", "build"], databaseUrl);
+      expect(console.warn).toHaveBeenCalledWith(
+        "[disposable-stamp] Warning: database-read failure; disposable stamp could not be read. Continuing with the schema-diff check.",
+      );
+    }
   });
 
   it("retries a transient stamp read and refuses when the retry finds a stamp", async () => {

@@ -319,10 +319,14 @@ export function pgConfigForDatabaseUrl(databaseUrl, options = {}) {
       }
     }
   }
+  const sslnegotiation = parsed.searchParams.get("sslnegotiation");
   for (const parameter of tlsOverrideParameters) {
     parsed.searchParams.delete(parameter);
   }
-  return { ...options, connectionString: parsed.toString(), ssl };
+  return {
+    ...options, connectionString: parsed.toString(), ssl,
+    ...(ssl !== false && sslnegotiation !== null ? { sslnegotiation } : {}),
+  };
 }
 
 /**

@@ -9,7 +9,7 @@ import { tmpdir } from "node:os";
 import path from "node:path";
 import test from "node:test";
 import pg from "pg";
-import { createDefaultStampClient } from "./build-disposable-stamp.mjs";
+import { assertProductionDatabaseNotStamped, createDefaultStampClient } from "./build-disposable-stamp.mjs";
 import { pgConfigForDatabaseUrl } from "./migration-ledger-renames.mjs";
 
 async function effectiveDefaultStampConfig(databaseUrl) {
@@ -23,6 +23,7 @@ async function effectiveDefaultStampConfig(databaseUrl) {
       host: client.host,
       queryTimeout: client.connectionParameters.query_timeout,
       ssl: client.ssl,
+      sslnegotiation: client.sslNegotiation,
       statementTimeout: client.connectionParameters.statement_timeout,
     };
   } finally {
@@ -35,7 +36,7 @@ function effectiveLedgerConfig(databaseUrl) {
   const client = new pg.Client(pgConfigForDatabaseUrl(databaseUrl, {
     connectionTimeoutMillis: 10_000,
   }));
-  return { host: client.host, ssl: client.ssl };
+  return { host: client.host, ssl: client.ssl, sslnegotiation: client.sslNegotiation };
 }
 
 function tlsSummary(ssl) {
@@ -45,6 +46,69 @@ function tlsSummary(ssl) {
     hostnameValidation: ssl.checkServerIdentity === undefined,
   };
 }
+
+test("stamp and ledger preserve TLS negotiation only for TLS connections", async () => {
+  for (const sslnegotiation of ["direct", "postgres"]) {
+    for (const [host, sslmode, expected] of [
+      ["database.example", "verify-full", sslnegotiation],
+      ["database.example", "disable", "postgres"],
+      ["localhost", "require", "postgres"],
+    ]) {
+      const url = new URL(`postgresql://${host}/app`);
+      url.searchParams.set("sslmode", sslmode);
+      url.searchParams.set("sslnegotiation", sslnegotiation);
+      assert.equal(Object.hasOwn(pgConfigForDatabaseUrl(url.toString()), "sslnegotiation"), host !== "localhost" && sslmode !== "disable");
+      assert.equal(effectiveLedgerConfig(url.toString()).sslnegotiation, expected);
+      assert.equal((await effectiveDefaultStampConfig(url.toString())).sslnegotiation, expected);
+    }
+  }
+});
+
+test("stamp reader distinguishes TLS handshake resets through the real Prisma adapter", async (t) => {
+  for (const [name, sslmode, secure, code, expected] of [
+    ["handshake reset", "require", false, "ECONNRESET", "STAMP_TLS_READ_FAILED"],
+    ["post-handshake reset", "require", true, "ECONNRESET", "ECONNRESET"],
+    ["non-TLS reset", "disable", false, "ECONNRESET", "ECONNRESET"],
+    ["handshake timeout", "require", false, "ETIMEDOUT", "ETIMEDOUT"],
+  ]) {
+    await t.test(name, async () => {
+      const createClient = (url) => createDefaultStampClient(url, {
+        loadPrismaClient: async () => {
+          const { createPrismaClient } = await import("./lib/prisma-client.mjs");
+          return {
+            createPrismaClient: (connectionString, config) => createPrismaClient(connectionString, {
+              ...config,
+              Client: class extends (config.Client ?? pg.Client) {
+                constructor(options) {
+                  super(options);
+                  this.connection.startup = () => {};
+                  // Inject at the transport boundary; real pg and Prisma propagate the error.
+                  this.connection.connect = () => queueMicrotask(() => {
+                    if (this.ssl) this.connection.emit("sslconnect");
+                    if (secure) this.connection.stream.emit("secureConnect");
+                    this.connection.emit("error", Object.assign(new Error("read failed"), { code }));
+                  });
+                }
+              },
+            }),
+          };
+        },
+      });
+      await assert.rejects(
+        assertProductionDatabaseNotStamped(`postgresql://database.example/app?sslmode=${sslmode}`, createClient),
+        (error) => {
+          if (expected === "STAMP_TLS_READ_FAILED") {
+            assert.equal(error.code, expected);
+            assert.equal(error.message, "[disposable-stamp] Refusing build because TLS failed while reading the disposable stamp. Verify the production database URL and certificate settings, then redeploy.");
+          } else {
+            assert.equal(error.code, expected);
+          }
+          return true;
+        },
+      );
+    });
+  }
+});
 
 test("stamp and ledger clients use the effective host and requested TLS policy", async (t) => {
   const cases = [

@@ -134,6 +134,8 @@ test("disposable-stamp build control and its direct client dependency trigger e2
   ]) {
     assert.equal(E2E_PATH_PATTERN.test(file), true, file);
     assert.equal(classifyChangedFiles([file]).e2e, true, file);
+    assert.equal(classifyChangedFiles([`${file}.bak`]).e2e, false);
+    assert.equal(classifyChangedFiles([file.replace(/\.mjs$/, ".test.mjs")]).e2e, false);
   }
 });
 

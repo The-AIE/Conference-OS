@@ -152,26 +152,29 @@ use each exact database recorded in the run log, run
 For the canonical project, the database bound to the Vercel **Production**
 environment is persistent and must never be stamped, including when it serves
 demo data. There is no demo exemption. Disposable seeds, purges, and rehearsals
-belong on a separate staging database that is never bound to Production. The
-owner provisions or selects that database, verifies its binding, applies its
-schema, and stamps it before disposable work. This is the required arrangement,
-not a claim that the staging database has already been provisioned or stamped.
+belong on a separate staging database that is never bound to Production.
+That database was provisioned and stamped by the owner on 2026-11-30, with its
+schema applied. The owner confirmed that it is not the Production binding and
+that the served database remains unstamped (PR #497, owner coordination note).
+No environment variable was changed. Reverify the target and its separation
+from Production before disposable work.
 
 Vercel Production builds (`VERCEL=1`, `VERCEL_ENV=production`) refuse any
 `DisposableDatabaseStamp` row before `next build`, even if its target differs
 from the current URL. There is no exemption variable. Preview and Development
 skip this database read; local `npm run build` does not run it. No row or a
-missing stamp table permits the build to continue. An error that retains a TLS,
-SSL, certificate, secure-connection, or handshake marker refuses the build with
-`STAMP_TLS_READ_FAILED` before the schema-diff check. A connection URL rejected
+missing stamp table permits the build to continue. A TLS-specific error code,
+structured cause, or recognized TLS error message refuses the build with
+`STAMP_TLS_READ_FAILED` before the schema-diff check. A TCP reset before TLS
+completes also refuses, even if Prisma drops the original error details. A URL rejected
 as ambiguous by the stamp client's TLS parser fails with the same code. Examples
 include conflicting host sources, malformed or encoded authority hosts,
 repeated or unsupported `sslmode`, unsafe `sslrootcert`, and `ssl`, `sslcert`,
 `sslkey`, or `sslpassword`. Refusals do not log the URL or parameter value, and
 a missing stamp-client dependency also refuses with a sanitized message.
 
-Other stamp-read failures—including timeouts and connection closures or resets
-that do not retain a TLS marker—produce a warning and leave the existing
+Other stamp-read failures—including timeouts, post-handshake disconnects, and
+non-TLS connection resets—produce a warning and leave the existing
 schema-diff check to decide whether to proceed. Each read attempt has a
 15-second deadline, followed by up to one second of client cleanup. Transient
 Prisma `P1001` connection failures use the same bounded retry policy as

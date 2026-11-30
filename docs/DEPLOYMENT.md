@@ -78,11 +78,12 @@ The database bound to the canonical Vercel project's **Production** environment
 is the served database. Under the #325 decision, that database remains
 persistent and must never carry a disposable stamp, including when it serves
 demo data; there is no demo exemption. Seeds, purges, and rehearsals instead
-belong on a separate staging database that is never bound to the Production
-environment. Provisioning or selecting that staging database, verifying its
-binding, and stamping it are owner actions. This describes the required
-arrangement; it does not assert that a staging database has been provisioned or
-stamped.
+belong on a separate staging database that is never bound to Production.
+That database was provisioned and stamped by the owner on 2026-11-30, with its
+schema applied. The owner confirmed that it is not the Production binding and
+that the served database remains unstamped (PR #497, owner coordination note).
+No environment variable was changed. Reverify the target and its separation
+from Production before disposable work.
 
 In a recognized Vercel build, `scripts/build.mjs` checks for a
 `DisposableDatabaseStamp` row when `VERCEL_ENV=production`, after validating
@@ -95,9 +96,10 @@ report does not perform the read either.
 No row permits the build to continue and logs
 `[disposable-stamp] Production database has no disposable stamp.` A missing
 table (PostgreSQL `42P01`, Prisma `P2021`, or the adapter's
-`TableDoesNotExist` cause) proceeds silently. An error that retains a TLS, SSL,
-certificate, secure-connection, or handshake marker refuses the build with
-`STAMP_TLS_READ_FAILED` before schema-diff inspection. A connection URL that the
+`TableDoesNotExist` cause) proceeds silently. A TLS-specific error code,
+structured cause, or recognized TLS error message refuses the build with
+`STAMP_TLS_READ_FAILED` before schema-diff inspection. A TCP reset before TLS
+completes also refuses, even if Prisma drops the original error details. A URL that the
 stamp client's TLS parser rejects as ambiguous fails with the same code. That
 includes conflicting host or host-address sources, malformed or encoded
 authority hosts, repeated or unsupported `sslmode`, unsafe `sslrootcert`, or
@@ -105,8 +107,8 @@ an `ssl`, `sslcert`, `sslkey`, or `sslpassword` parameter. The refusal never
 logs the connection URL or parameter value. A missing stamp-client dependency
 also refuses the build with a sanitized message.
 
-Other read errors—including timeouts and connection closures or resets that do
-not retain a TLS marker—log a
+Other read errors—including timeouts, post-handshake disconnects, and non-TLS
+connection resets—log a
 `[disposable-stamp] Warning: database-read failure` warning and proceed to the
 existing schema-diff check; that check can still fail the build. Connection and
 query attempts have 10-second driver limits, with a 15-second deadline for each
@@ -128,18 +130,17 @@ DATABASE_URL='<target-database-url>' npm run db:stamp-disposable -- --remove
 Replace the placeholder privately, then redeploy. The build never removes a
 stamp automatically. If this gate blocks the canonical Production build,
 rollback is the immediate mitigation; stamp removal is an owner-approved
-data-safety operation, not an automatic rollback step. The owner separately
-provisions or selects the staging target, proves it is not the Production
-binding, applies the required schema, and stamps it before any disposable
-operation.
+data-safety operation, not an automatic rollback step. Before disposable work,
+the owner must reverify the staging target and its separation from Production.
 
 A TLS, ambiguous-URL, or dependency-load refusal does not establish whether a
 stamp exists. The owner corrects that configuration or dependency failure and
 reruns the build; only the no-stamp log marker records a successful empty read.
 
-This PR remains in draft until the owner verifies the actual Production binding,
-its matching `EXPECTED_DATABASE_HOST`, and the absence of a stamp, and until
-current-head technical checks and review pass. After release promotion, watch
+The owner's 2026-11-30 note records the Production binding, its matching
+`EXPECTED_DATABASE_HOST`, and absence of a stamp. This PR remains in draft until
+the merge captain accepts that evidence and current-head checks and review pass.
+After release promotion, watch
 the Production build for the exact release SHA and the no-stamp log marker
 above. A missing-table or unreadable-table result is not evidence of a
 successful no-stamp read.
