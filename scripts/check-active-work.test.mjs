@@ -287,6 +287,8 @@ test("fetchOpenPullRequests follows the page retry state table", async (t) => {
   const initialNow = 1_784_550_000_000;
   const resetWithin = "1784550060";
   const resetBeyond = "1784550361";
+  const resetAfterOneDay = "1784636401";
+  const resetInPast = "1784549999";
   const resetAfterMixedRetries = "1784550240";
   const failure = ({
     status,
@@ -345,8 +347,8 @@ test("fetchOpenPullRequests follows the page retry state table", async (t) => {
         "retry-after": String(seconds),
       },
     });
-  const immediateFailure = (status, statusText, message) =>
-    apiResponse({ status, statusText, body: { message } });
+  const immediateFailure = (status, statusText, message, headers = {}) =>
+    apiResponse({ status, statusText, body: { message }, headers });
 
   const pageBudget = "Rate limit persisted through the 3-request page attempt budget.";
   const waitBudget = "Retry would exceed the 5-minute page wait budget.";
@@ -408,7 +410,7 @@ test("fetchOpenPullRequests follows the page retry state table", async (t) => {
     {
       sequenceLabel: "Retry-After: 301",
       waitsLabel: "none",
-      outcomeLabel: "fail: wait cap + reset guidance",
+      outcomeLabel: "fail: wait cap without reset guidance",
       responses: [retryAfter(301, resetWithin)],
       waits: [],
       outcome: failure({
@@ -419,7 +421,141 @@ test("fetchOpenPullRequests follows the page retry state table", async (t) => {
         retryAfter: "301",
         message: "Please wait before retrying",
         reason: waitBudget,
-        resetAt: "2026-07-20T12:21:00.000Z",
+      }),
+    },
+    {
+      sequenceLabel: "primary reset header missing",
+      waitsLabel: "none",
+      outcomeLabel: "fail: invalid reset header",
+      responses: [primary(null)],
+      waits: [],
+      outcome: failure({
+        status: 403,
+        statusText: "Forbidden",
+        remaining: "0",
+        message: "API rate limit exceeded",
+        reason:
+          "GitHub API primary rate limit is exhausted, but the x-ratelimit-reset header is missing or invalid; it must be one Unix timestamp in the future and no more than 24 hours away. Re-run after the quota resets.",
+      }),
+    },
+    {
+      sequenceLabel: "primary reset header empty",
+      waitsLabel: "none",
+      outcomeLabel: "fail: invalid reset header",
+      responses: [primary("")],
+      waits: [],
+      outcome: failure({
+        status: 403,
+        statusText: "Forbidden",
+        remaining: "0",
+        reset: "",
+        message: "API rate limit exceeded",
+        reason:
+          "GitHub API primary rate limit is exhausted, but the x-ratelimit-reset header is missing or invalid; it must be one Unix timestamp in the future and no more than 24 hours away. Re-run after the quota resets.",
+      }),
+    },
+    {
+      sequenceLabel: "primary reset header nonnumeric",
+      waitsLabel: "none",
+      outcomeLabel: "fail: invalid reset header",
+      responses: [primary("tomorrow")],
+      waits: [],
+      outcome: failure({
+        status: 403,
+        statusText: "Forbidden",
+        remaining: "0",
+        reset: "tomorrow",
+        message: "API rate limit exceeded",
+        reason:
+          "GitHub API primary rate limit is exhausted, but the x-ratelimit-reset header is missing or invalid; it must be one Unix timestamp in the future and no more than 24 hours away. Re-run after the quota resets.",
+      }),
+    },
+    {
+      sequenceLabel: "primary reset header zero",
+      waitsLabel: "none",
+      outcomeLabel: "fail: invalid reset header",
+      responses: [primary("0")],
+      waits: [],
+      outcome: failure({
+        status: 403,
+        statusText: "Forbidden",
+        remaining: "0",
+        reset: "0",
+        message: "API rate limit exceeded",
+        reason:
+          "GitHub API primary rate limit is exhausted, but the x-ratelimit-reset header is missing or invalid; it must be one Unix timestamp in the future and no more than 24 hours away. Re-run after the quota resets.",
+      }),
+    },
+    {
+      sequenceLabel: "primary reset header negative",
+      waitsLabel: "none",
+      outcomeLabel: "fail: invalid reset header",
+      responses: [primary("-1")],
+      waits: [],
+      outcome: failure({
+        status: 403,
+        statusText: "Forbidden",
+        remaining: "0",
+        reset: "-1",
+        message: "API rate limit exceeded",
+        reason:
+          "GitHub API primary rate limit is exhausted, but the x-ratelimit-reset header is missing or invalid; it must be one Unix timestamp in the future and no more than 24 hours away. Re-run after the quota resets.",
+      }),
+    },
+    {
+      sequenceLabel: "primary reset header in the past",
+      waitsLabel: "none",
+      outcomeLabel: "fail: invalid reset header",
+      responses: [primary(resetInPast)],
+      waits: [],
+      outcome: failure({
+        status: 403,
+        statusText: "Forbidden",
+        remaining: "0",
+        reset: resetInPast,
+        message: "API rate limit exceeded",
+        reason:
+          "GitHub API primary rate limit is exhausted, but the x-ratelimit-reset header is missing or invalid; it must be one Unix timestamp in the future and no more than 24 hours away. Re-run after the quota resets.",
+      }),
+    },
+    {
+      sequenceLabel: "primary reset header beyond 24 h",
+      waitsLabel: "none",
+      outcomeLabel: "fail: invalid reset header",
+      responses: [primary(resetAfterOneDay)],
+      waits: [],
+      outcome: failure({
+        status: 403,
+        statusText: "Forbidden",
+        remaining: "0",
+        reset: resetAfterOneDay,
+        message: "API rate limit exceeded",
+        reason:
+          "GitHub API primary rate limit is exhausted, but the x-ratelimit-reset header is missing or invalid; it must be one Unix timestamp in the future and no more than 24 hours away. Re-run after the quota resets.",
+      }),
+    },
+    {
+      sequenceLabel: "primary reset header with whitespace, 200",
+      waitsLabel: "60 s",
+      outcomeLabel: "success",
+      responses: [primary(`  ${resetWithin}  `), success()],
+      waits: [60_000],
+      outcome: "success",
+    },
+    {
+      sequenceLabel: "primary reset header with multiple values",
+      waitsLabel: "none",
+      outcomeLabel: "fail: invalid reset header",
+      responses: [primary(`${resetWithin}, ${resetBeyond}`)],
+      waits: [],
+      outcome: failure({
+        status: 403,
+        statusText: "Forbidden",
+        remaining: "0",
+        reset: `${resetWithin}, ${resetBeyond}`,
+        message: "API rate limit exceeded",
+        reason:
+          "GitHub API primary rate limit is exhausted, but the x-ratelimit-reset header is missing or invalid; it must be one Unix timestamp in the future and no more than 24 hours away. Re-run after the quota resets.",
       }),
     },
     {
@@ -481,14 +617,21 @@ test("fetchOpenPullRequests follows the page retry state table", async (t) => {
       }),
     },
     {
-      sequenceLabel: "401",
+      sequenceLabel: "401 with rate-limit headers",
       waitsLabel: "none",
-      outcomeLabel: "fail immediately",
-      responses: [immediateFailure(401, "Unauthorized", "Bad credentials")],
+      outcomeLabel: "fail immediately without reset guidance",
+      responses: [
+        immediateFailure(401, "Unauthorized", "Bad credentials", {
+          "x-ratelimit-remaining": "4999",
+          "x-ratelimit-reset": resetWithin,
+        }),
+      ],
       waits: [],
       outcome: failure({
         status: 401,
         statusText: "Unauthorized",
+        remaining: "4999",
+        reset: resetWithin,
         message: "Bad credentials",
       }),
     },

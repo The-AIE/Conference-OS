@@ -490,12 +490,21 @@ PAGE RETRY STATE TABLE
 | 503, secondary, 200 | 1 s; 60 s | success |
 | secondary, secondary, 200 | 60 s; 120 s | success |
 | Retry-After: 2, 200 | 2 s | success |
-| Retry-After: 301 | none | fail: wait cap + reset guidance |
+| Retry-After: 301 | none | fail: wait cap without reset guidance |
+| primary reset header missing | none | fail: invalid reset header |
+| primary reset header empty | none | fail: invalid reset header |
+| primary reset header nonnumeric | none | fail: invalid reset header |
+| primary reset header zero | none | fail: invalid reset header |
+| primary reset header negative | none | fail: invalid reset header |
+| primary reset header in the past | none | fail: invalid reset header |
+| primary reset header beyond 24 h | none | fail: invalid reset header |
+| primary reset header with whitespace, 200 | 60 s | success |
+| primary reset header with multiple values | none | fail: invalid reset header |
 | primary reset +60 s, 200 | 60 s | success |
 | primary reset +361 s | none | fail: wait cap + reset guidance |
 | secondary, secondary, primary exhausted | 60 s; 120 s | fail: request cap + reset guidance |
 | 403 without rate-limit evidence | none | fail immediately |
-| 401 | none | fail immediately |
+| 401 with rate-limit headers | none | fail immediately without reset guidance |
 | 404 | none | fail immediately |
 | 503, Retry-After: 0, secondary | 1 s; 0 s | fail: shared request cap |
 | Retry-After: 300, 503 | 300 s | fail: shared wait cap |
