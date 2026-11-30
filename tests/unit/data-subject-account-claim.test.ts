@@ -3,6 +3,7 @@
  * SPDX-License-Identifier: AGPL-3.0-or-later
  */
 import { afterEach, beforeEach, expect, it, vi } from 'vitest';
+import { exportRow } from '../helpers/data-subject-export-db';
 import { database, fields, policies } from './erasure-pass-fixture';
 import { Prisma } from '@prisma/client';
 vi.mock('@/lib/identity/provider', () => ({ findUserIdsWithVerifiedEmail: vi.fn(), findVerifiedEmailsForUser: vi.fn() }));
@@ -48,7 +49,7 @@ function ledger() {
       selected.forEach(row => Object.assign(row, { updatedAt: new Date() }, data)); return { count: selected.length };
     },
   };
-  const db = { dataSubjectRequest, auditLog: { create: async ({ data }: { data: object }) => { receipts.push(data); } },
+  const db = { dataSubjectRequest, auditLog: { findMany: async () => [], create: async ({ data }: { data: object }) => { receipts.push(data); } },
     $transaction: (fn: (tx: unknown) => unknown) => {
       const result = transactions.then(async () => {
         beforeTransaction();
@@ -270,14 +271,13 @@ it('refuses malformed historical claim evidence before admitting another request
   expect(state.receipts).toEqual([]);
 });
 function emptyProductTables() {
-  return Object.fromEntries(['registration', 'registrationAnswer', 'scholarshipApplication', 'virtualRegistration', 'ticketOrder', 'groupSeat', 'cfpSubmission', 'speakerComm', 'volunteerProfile', 'volunteerBenefitGrant', 'volunteerWaiverAcceptance']
-    .map(key => [key, { findMany: async () => [], updateMany: async () => ({ count: 0 }) }]));
+  return { $queryRaw: async () => [], ...Object.fromEntries(policies.filter(p => p.delegate !== 'auditLog').map(p => [p.delegate, { findMany: async () => [] }])) };
 }
 it('export receipt failure rolls completion back and stores only a fixed failure reason', async () => {
   const state = ledger();
-  Object.assign(state.db, emptyProductTables(), { auditLog: { create: async () => { throw new Error('Ada Lovelace +15551234567'); } } });
+  Object.assign(state.db, emptyProductTables(), { auditLog: { findMany: async () => [], create: async () => { throw new Error('Ada Lovelace +15551234567'); } } });
   const { exportDataSubject } = await import('@/lib/data-subject-rights');
-  await expect(exportDataSubject(state.db, input)).rejects.toThrow('Ada Lovelace');
+  await expect(exportDataSubject(state.db, input)).rejects.toThrow(/^EXPORT_FAILED$/);
   expect(state.rows[0]).toMatchObject({ status: 'FAILED', notes: 'EXPORT_FAILED' });
   expect(JSON.stringify(state.rows)).not.toContain('Ada Lovelace');
   expect(state.receipts).toEqual([]);
@@ -287,7 +287,7 @@ it('export completion and catch preserve a concurrently retired request', async 
   Object.assign(state.db, emptyProductTables());
   state.before(() => { if (state.rows[0]) Object.assign(state.rows[0], { status: 'FAILED', notes: 'retired', activeErasureKey: null }); });
   const { exportDataSubject } = await import('@/lib/data-subject-rights');
-  await expect(exportDataSubject(state.db, input)).rejects.toMatchObject({ code: 'P2025' });
+  await expect(exportDataSubject(state.db, input)).rejects.toThrow(/^EXPORT_FAILED$/);
   expect(state.rows[0]).toMatchObject({ status: 'FAILED', notes: 'retired' });
   expect(state.receipts).toEqual([]);
 });
@@ -360,7 +360,7 @@ it('stale retirement and its receipt roll back together', async () => {
   await createErasureRequest(state.db, input);
   state.rows[0].updatedAt = new Date(Date.now() - DSAR_STALE_PROCESSING_MS - 1000);
   const before = structuredClone(state.rows);
-  Object.assign(state.db, { auditLog: { create: async () => { throw new Error('receipt unavailable'); } } });
+  Object.assign(state.db, { auditLog: { findMany: async () => [], create: async () => { throw new Error('receipt unavailable'); } } });
   await expect(createErasureRequest(state.db, { ...input, subjectEmail: 'other@example.com' })).rejects.toThrow('receipt unavailable');
   expect(state.rows).toEqual(before);
   expect(state.receipts).toEqual([]);
@@ -469,16 +469,14 @@ it('housekeeping CAS refuses a row that becomes processing without a new timesta
   expect(state.rows[0]).toMatchObject({ subjectEmail: email, status: 'PROCESSING', notes: email });
 });
 
-it('export retains its legacy registration-linked attribution until layer 4 PR 2', async () => {
-  const state = ledger();
-  const registration = { id: 'reg_1', email, clerkUserId: 'user_subject', firstName: 'Ada', lastName: 'Lovelace', createdAt: new Date('2026-01-01'), answers: [] };
-  const neighbor = { ...registration, id: 'reg_2', email: 'other@example.com' };
-  Object.assign(state.db, emptyProductTables(), { registration: {
-    findMany: async ({ where }: { where: { clerkUserId?: unknown } }) => where.clerkUserId ? [neighbor] : [registration],
-  } });
+it('export uses verified account attribution after layer 4 activation', async () => {
+  vi.mocked(findUserIdsWithVerifiedEmail).mockResolvedValue([]);
+  const state = database({ registration: [{ ...exportRow('Registration'), email, clerkUserId: 'user_subject' },
+    { ...exportRow('Registration', true), clerkUserId: 'user_subject' }] });
   const { exportDataSubject } = await import('@/lib/data-subject-rights');
   const result = await exportDataSubject(state.db, input);
-  expect(result.bundle.registrations).toEqual([expect.objectContaining({ id: 'reg_1' }), expect.objectContaining({ id: 'reg_2' })]);
+  expect(result.bundle.registrations).toEqual([expect.objectContaining({ id: 'row-1', email })]);
+  expect(result.json).not.toContain('bob@example.test');
 });
 
 it.each([false, true])('bounds admission serialization retries and scrubs exhausted conflicts: %s', async exhausted => {

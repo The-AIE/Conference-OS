@@ -56,19 +56,18 @@ export async function exportDataSubjectAction(
     });
 
     revalidatePath(COMPLIANCE_PATH);
-    const safe = subjectEmail.replace(/[^a-z0-9._-]+/gi, '_').slice(0, 64);
     return {
       success: true,
       requestId: result.requestId,
       alreadyEmpty: result.alreadyEmpty,
       json: result.json,
       csv: result.csv,
-      filenameBase: `dsar-export-${safe}-${result.requestId.slice(0, 8)}`,
+      filenameBase: 'dsar-export',
     };
-  } catch (err) {
+  } catch {
     return {
       success: false,
-      error: err instanceof Error ? err.message : 'Export failed',
+      error: 'Export failed. No artifact was returned.',
     };
   }
 }

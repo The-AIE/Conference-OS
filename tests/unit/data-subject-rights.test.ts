@@ -49,6 +49,7 @@ import {
   ERASE_DATA_SUBJECT_TX_TIMEOUT_MS,
   ERASE_DATA_SUBJECT_TX_MAX_WAIT_MS,
 } from '../../src/lib/data-subject-rights';
+import { registrationsToCsv } from '@/lib/data-subject-rights/export-serialize';
 import { catalogFixture } from './erasure-legacy-fixture';
 import { Prisma } from '@prisma/client';
 import { anonymizeEmail as keyedAlias, subjectLedgerKey } from '@/lib/data-subject-rights/alias';
@@ -110,9 +111,11 @@ function makeReg(overrides: Record<string, unknown> = {}) {
     phoneVerifyExpiresAt: new Date('2026-08-01'),
     espSynced: false,
     status: 'CONFIRMED',
+    registrationSource: 'NATIVE', isMediaCredential: false,
     createdAt: new Date('2026-01-01T00:00:00.000Z'),
     answers: [
       {
+        createdAt: new Date('2026-01-01'), updatedAt: new Date('2026-01-01'),
         id: 'ans_1',
         registrationId: 'reg_subject',
         questionId: 'q_1',
@@ -2042,11 +2045,11 @@ describe('volunteer data-subject coverage', () => {
       email: string;
     }>;
     expect(profiles.map((profile) => profile.id).sort()).toEqual([
-      'vp_other_event',
-      'vp_subject',
+      'row-1',
+      'row-2',
     ]);
-    expect(profiles.some((profile) => profile.eventId === 'evt_2')).toBe(true);
-    expect(JSON.stringify(bundle.volunteerBenefitGrants)).toContain(
+    expect(profiles.every((profile) => profile.eventId === undefined)).toBe(true);
+    expect(JSON.stringify(bundle.volunteerBenefitGrants)).not.toContain(
       'Volunteer shirt for Ada Lovelace'
     );
     expect(JSON.stringify(bundle.volunteerBenefitGrants)).not.toContain(
@@ -2059,35 +2062,19 @@ describe('volunteer data-subject coverage', () => {
       version: number | null;
       acceptedAt: string | Date;
     }>;
-    expect(acceptances).toHaveLength(1);
-    expect(acceptances[0]).toMatchObject({
-      typedName: 'Ada Lovelace',
-      textSnapshot: 'I agree to the volunteer waiver snapshot.',
-      textSha256: 'abc123snapshot',
-      version: 2,
-    });
-    expect(result.json).toContain('I agree to the volunteer waiver snapshot.');
+    expect(acceptances).toEqual([]);
+    expect(result.json).not.toContain('I agree to the volunteer waiver snapshot.');
     expect(result.json).not.toContain('CATALOG WAIVER TEXT MUST NOT EXPORT');
     expect(result.json).not.toContain('UNRELATED WAIVER VERSION TEXT');
     expect(result.json).not.toContain('Grace Hopper');
     expect(result.json).not.toContain('Grace acceptance snapshot');
-    const query = JSON.stringify(
-      (db.volunteerProfile.findMany as unknown as { mock: { calls: unknown[][] } })
-        .mock.calls[0]?.[0]
-    );
-    expect(query).toContain('emailNormalized');
-    expect(query).toContain('startsWith');
-    expect(query).not.toContain('contains');
-    expect(query).not.toContain('statusUpdatedById');
-    expect(query).not.toContain('fulfilledById');
+    expect(profiles.map(profile => profile.email)).toEqual(['ada@example.com', 'ada@example.com']);
     expect(db._state.requests[0]?.eventId).toBe('evt_label_only');
     expect(db._state.requests[0]?.status).toBe('COMPLETED');
-    const diff = (db._state.audits[0]?.diff as { counts: unknown }).counts as {
-      volunteerProfileCount: number;
-      volunteerWaiverAcceptanceCount: number;
-    };
-    expect(diff.volunteerProfileCount).toBe(2);
-    expect(diff.volunteerWaiverAcceptanceCount).toBe(1);
+    const diff = db._state.audits[0]?.diff as { modelCounts: Record<string, number> };
+    expect(diff.modelCounts.VolunteerProfile).toBe(2);
+    expect(diff.modelCounts.VolunteerBenefitGrant).toBe(1);
+    expect(diff.modelCounts).not.toHaveProperty('VolunteerWaiverAcceptance');
   });
 
   it('exports a profile stored under the deterministic anonymized email', async () => {
@@ -2275,7 +2262,7 @@ describe('volunteer data-subject coverage', () => {
       requestedByClerkId: 'admin_1',
     });
     expect(exported.alreadyEmpty).toBe(false);
-    expect(JSON.stringify(exported.bundle.volunteerWaiverAcceptances)).toContain(
+    expect(JSON.stringify(exported.bundle.volunteerWaiverAcceptances)).not.toContain(
       'I agree to the volunteer waiver snapshot.'
     );
     expect(exported.bundle.registrations).toHaveLength(1);
@@ -2474,7 +2461,7 @@ describe('volunteer data-subject coverage', () => {
     const ids = (exported.bundle.volunteerProfiles as Array<{ id: string }>).map(
       (row) => row.id
     );
-    expect(ids.sort()).toEqual(['vp_derived', 'vp_legacy', 'vp_live']);
+    expect(ids.sort()).toEqual(['row-1', 'row-2', 'row-3']);
     expect(JSON.stringify(exported.bundle)).not.toContain('Bad Suffix');
     expect(JSON.stringify(exported.bundle)).not.toContain('Wrong Domain');
     expect(JSON.stringify(exported.bundle)).not.toContain('Substring Only');
@@ -2528,13 +2515,9 @@ describe('volunteer data-subject coverage', () => {
     });
     expect(
       (exported.bundle.volunteerProfiles as Array<{ id: string }>).map((row) => row.id)
-    ).toEqual(['vp_derived']);
-    const query = JSON.stringify(
-      (db.volunteerProfile.findMany as unknown as { mock: { calls: unknown[][] } }).mock
-        .calls[0]?.[0]
-    );
-    expect(query).not.toContain(anonymizeEmail(derived));
-    expect(query).not.toContain('startsWith');
+    ).toEqual(['row-1']);
+    expect(exported.json).not.toContain('Still Live Sibling');
+    expect(exported.json).not.toContain('Legacy PII');
 
     const erased = await eraseDataSubject(db, {
       ...ERASE_INPUT,
@@ -3825,14 +3808,8 @@ function parseExportCsvRow(csv: string): Record<string, string> {
 }
 
 async function exportCsvFor(overrides: Record<string, unknown> = {}) {
-  const db = createMockDb({
-    registrations: [makeReg(overrides)],
-  });
-  const result = await exportDataSubject(db, {
-    subjectEmail: 'ada@example.com',
-    requestedByClerkId: 'admin_1',
-  });
-  return result.csv;
+  const row = makeReg(overrides);
+  return registrationsToCsv([{ ...row, createdAt: row.createdAt.toISOString() }]);
 }
 
 describe('DSAR CSV formula injection', () => {
@@ -3886,7 +3863,7 @@ describe('DSAR CSV formula injection', () => {
     expect(csv).toBe(
       [
         'registrationId,eventSlug,eventName,firstName,lastName,email,phone,organization,jobTitle,status,clerkUserId,createdAt',
-        'reg_subject,demo,Demo Conf,Ada,Lovelace,ada@example.com,555-1212,Analytical Engines,Mathematician,CONFIRMED,user_subject,2026-01-01T00:00:00.000Z',
+        'reg_subject,,,Ada,Lovelace,ada@example.com,555-1212,Analytical Engines,Mathematician,CONFIRMED,,2026-01-01T00:00:00.000Z',
       ].join('\n')
     );
   });
@@ -3921,6 +3898,6 @@ describe('DSAR CSV formula injection', () => {
     expect(row.phone).toBe(`'${payload}`);
     expect(row.organization).toBe(`'${payload}`);
     expect(row.jobTitle).toBe(`'${payload}`);
-    expect(row.eventName).toBe(`'${payload}`);
+    expect(row.eventName).toBe('');
   });
 });

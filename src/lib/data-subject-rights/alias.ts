@@ -210,7 +210,7 @@ export const FIXED_REQUEST_NOTES: readonly (string | RegExp)[] = [
   'UNVERIFIED_LINKED_ACCOUNT_ROWS_RETAINED; UNSUPPORTED_ACCOUNT_ID_ADDRESS_ONLY',
   'UNVERIFIED_LINKED_ACCOUNT_ROWS_RETAINED: Ask the subject to verify that address on the account that owns the retained rows in the identity provider, then submit the erasure as the operator for a verified address of that account. Retrying the same unverified address returns UNVERIFIED_LINKED_ACCOUNT_ROWS_RETAINED and retains those rows.',
   'UNVERIFIED_LINKED_ACCOUNT_ROWS_RETAINED; UNSUPPORTED_ACCOUNT_ID_ADDRESS_ONLY: Ask the subject to verify that address on the account that owns the retained rows in the identity provider, then submit the erasure as the operator for a verified address of that account. Retrying the same unverified address returns UNVERIFIED_LINKED_ACCOUNT_ROWS_RETAINED and retains those rows.',
-  'Erasure in progress', 'Export in progress', 'ERASURE_FAILED', 'EXPORT_FAILED',
+  'Erasure in progress', 'Export in progress', 'Export completed.', 'ERASURE_FAILED', 'EXPORT_FAILED',
   'ERASURE_VERIFICATION_INCOMPLETE', 'ERASURE_ROW_LIMIT_EXCEEDED', 'Erasure completed after catalog verification.',
   'Volunteer waiver acceptance requires manual review before erasure',
   'Erasure completed (no matching records; no-op).',

@@ -334,8 +334,7 @@ creation dates. It excludes peer identifiers and incoming connections or
 blocks. Erasure preserves those edges so it does not change shared contact
 access or restore unwanted messages. Staff creator, reviewer, approver and
 updater identifiers remain operator audit evidence, separate from subject
-profile data. Erasure executes these policies; export content coverage is being
-delivered separately.
+profile data. Erasure and export execute these catalog policies.
 
 Identity verification, legal deadlines, exceptions, and destructive production
 operations remain owner/operator responsibilities. A UI action is not legal
@@ -627,3 +626,13 @@ credentials, change DNS, or suppress a failing check.
   not replace the key with site-admin access as a shortcut.
 - **A data request is ambiguous:** pause destructive work and obtain identity,
   scope, legal, or owner clarification.
+
+### Subject export artifacts
+
+JSON format version 2 contains all 52 personal model sections discovered for the fixed subject identity. The legacy top-level arrays are sanitized views of those sections. CSV keeps its header and contains registrations only; event and account columns are blank. Answers are in `models.RegistrationAnswer`. Row handles such as `row-1` are local to a model within the export. The compatibility `subjectClerkUserIds` array is empty.
+
+The collector resolves account ownership through verified provider email evidence; an account id found on an email-matched registration cannot expand export ownership. Source rows and historical requests remain unchanged. Processing starts with a keyed request; completion and its count-only audit evidence commit atomically after serialization. A failure returns no artifact and uses a fixed error. If failure bookkeeping is unavailable, the request remains processing for the watchdog.
+
+Subject-authored fields are preserved under the projection policy, including third-party details the subject supplied. Name-only mentions are not detected (tracked in #421). Other text and shared JSON use strict projection, including JSON keys. Phone-only Registration and ScholarshipApplication rows retain typed scalars but restrict authored fields; phone-only parents cannot authorize verbatim answers. Pre-transfer children, equal transfer/creation timestamps and unverifiable parent histories restrict authored content. App-clock transfer times and database-clock creation times can differ; an explicit post-transfer marker is pending #498. Billing text is available verbatim only to the purchaser; billing-contact-only exports receive strict projection.
+
+Signed VolunteerWaiverAcceptance contents are excluded; the compatibility array is empty. Linked and configuration exclusions are listed in the artifact's `knownLimits`, together with the explicit owned-column exceptions. Sealed answers are opened before projection; a decryption or collection failure aborts export. Downloads use the subject-free filename base `dsar-export`.
