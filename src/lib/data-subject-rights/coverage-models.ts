@@ -91,8 +91,8 @@ export const COVERAGE_MODELS: readonly CoverageModel[] = [
     'BroadcastRecipient',
     { name: 'name', email: 'aliasRow', phone: 'null' },
     ['email'],
-    undefined,
-    { phone: ['phone'] },
+    [['registrationId', 'registration']],
+    { phone: ['phone'], ownedVia: ['registrationId'], ownershipJustification: 'registrationId names the subject\'s owned registration; the recipient is owned only when its copied email matches the pre-erasure registration email.' },
   ),
   model(
     'volunteerSignup',
@@ -108,7 +108,7 @@ export const COVERAGE_MODELS: readonly CoverageModel[] = [
     { name: 'name', email: 'aliasAny', clerkUserId: 'null' },
     ['email'],
     [['clerkUserId', 'clerk'], ['registrationId', 'registration']],
-    { ownedVia: ['registrationId'], ownershipJustification: 'The signup belongs to the subject whose owned Registration its registrationId names.' },
+    { ownedVia: ['registrationId'], ownershipJustification: 'registrationId names the subject\'s owned registration and the signup email must match its pre-erasure email.' },
   ),
   model(
     'sponsorCompTicket',
@@ -125,9 +125,9 @@ export const COVERAGE_MODELS: readonly CoverageModel[] = [
     ['email'],
     [['clerkUserId', 'clerk']],
   ),
-  model('eulaAcceptance', 'EulaAcceptance', { acceptedByEmail: 'alias', ipAddress: 'null' }, [
+  model('eulaAcceptance', 'EulaAcceptance', { acceptedByEmail: 'aliasAny', ipAddress: 'null' }, [
     'acceptedByEmail',
-  ]),
+  ], [['acceptedByClerkId', 'clerk']]),
   model(
     'bugReport',
     'BugReport',
@@ -176,7 +176,7 @@ export const COVERAGE_MODELS: readonly CoverageModel[] = [
     [['contactId', 'contact']],
     {
       ownedVia: ['contactId'],
-      ownershipJustification: 'contactId comes only from a CrmContact matched by the subject\'s requested email, never by phone alone; the enrichment row is that person\'s provider profile and names no other person.',
+      ownershipJustification: 'contactId comes only from a CrmContact matched by the subject\'s requested email or an owned registration with the same copied email, never by phone alone; the enrichment row is that person\'s provider profile and names no other person.',
     },
   ),
   model(
@@ -187,7 +187,7 @@ export const COVERAGE_MODELS: readonly CoverageModel[] = [
     [['contactId', 'contact']],
     {
       ownedVia: ['contactId'],
-      ownershipJustification: 'contactId comes only from a CrmContact matched by the subject\'s requested email, never by phone alone; the link row is that person\'s role join and names no other person.',
+      ownershipJustification: 'contactId comes only from a CrmContact matched by the subject\'s requested email or an owned registration with the same copied email, never by phone alone; the link row is that person\'s role join and names no other person.',
     },
   ),
   model(
@@ -229,7 +229,7 @@ export const COVERAGE_MODELS: readonly CoverageModel[] = [
     },
     ['email'],
     [['registrationId', 'registration']],
-    { ownedVia: ['registrationId'], ownershipJustification: 'The media applicant is the subject whose owned Registration its registrationId names.' },
+    { ownedVia: ['registrationId'], ownershipJustification: 'registrationId names the subject\'s owned registration and the media email must match its pre-erasure email.' },
   ),
   model(
     'lead',
@@ -385,7 +385,7 @@ export const COVERAGE_MODELS: readonly CoverageModel[] = [
  * and must contain "linked/multi-person row — #421".
  */
 export const REMOVED_LINKED_MODELS = [
-  'Post', 'SessionPullQuote', 'DirectoryConnection', 'MessageBlock',
+  'PageView', 'Post', 'SessionPullQuote', 'DirectoryConnection', 'MessageBlock',
   'EventSponsor', 'AffiliateOrganization', 'Vendor', 'MediaPartnerApplication', 'Session', 'VolunteerWaiverAcceptance', 'MessageReport', 'SessionAttendanceEvidence', 'AttendanceException', 'SupportCaseViewer', 'CrmDeliverable', 'Project', 'ProjectMilestone', 'ProjectTask', 'ProjectTaskNote', 'ProjectTaskAttachment', 'EventPlan', 'EventPlanFigure', 'EventPlanDocument', 'BoothStaffToken',
   'AttendeeMessage',
   'Broadcast',

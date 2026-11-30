@@ -328,7 +328,7 @@ const INTENDED_DECLARATION_CHANGES = {
   // Historical guard still needs this helper; its comment now identifies the active collector.
   "subject.ts:findSubjectRegistrations": "c7a210f7149b3bf3e3e4d98b1f80a6f5191bbfab75e7653337313e9fad10ee2c",
   // M2 exposes the fixed retained-account reason in the operator result.
-  "subject.ts:EraseDataSubjectResult": "0e7626cce218eb5d4d44dc4318e3629675f3b4036b5cc4d396a7f5a5e64c426a",
+  "subject.ts:EraseDataSubjectResult": "58a252b4bb26a705367ffd124a20ab1a4089abd3d5a92e995697d38d847912bf",
   // P5 resolves the exact entry bridge to the live catalog orchestration body.
   "erase.ts:eraseDataSubject": ERASURE_ACTIVATION.sha256,
   // PR 3 activates projected exports with atomic completion and no history writes.
@@ -443,6 +443,7 @@ test("the live guard rejects drift in unchanged and intentionally changed declar
   for (const [fileName, oldText, newText] of [
     ["subject.ts", "catalog orchestrator, and public export uses the collector.", "legacy erasure, and public export uses the collector."],
     ["subject.ts", "reason?: 'PHONE_ONLY_ROWS_RETAINED'", "reason?: 'UNREVIEWED_RETAINED_CODE'"],
+    ["subject.ts", "'COPIED_IDENTITY_ROWS_RETAINED'", "'UNREVIEWED_COPIED_REASON'"],
     ["subject.ts", "const ERASE_SERIALIZABLE_ATTEMPTS = 3", "const ERASE_SERIALIZABLE_ATTEMPTS = 4"],
     ["subject.ts", "  | 'newsletterSubscriber'", "  | 'sponsor'"],
     ["subject.ts", "const ERASE_DATA_SUBJECT_TX_TIMEOUT_MS = 60_000", "const ERASE_DATA_SUBJECT_TX_TIMEOUT_MS = 30_000"],

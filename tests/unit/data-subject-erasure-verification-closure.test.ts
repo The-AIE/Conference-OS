@@ -10,10 +10,11 @@ const directory = "src/lib/data-subject-rights/";
 // Exact reviewed functions protect the claim, snapshot and terminal transition.
 // Runtime tests independently prove their stored effects; changing a hash needs review.
 const contracts: Record<string, Record<string, string>> = {
- "erasure-discovery": { "discoverSubjectRows": "9736dfc87810c484be50c8e25209edf3f605b21dad5c716cd40ada9f041bdcbd", "readSubjectRows": "454f578e41c6f523a6f74a3cde582a201dfba97319c2e11ffa40192a253f6f31", "discoverErasure": "54f3bd7f7d5d2069fdaf3c082eb78a646e45f3e849e117ffee9dcd56dbfe4a37", "inspectErasureObservation": "fb63bd034989a610b3acb4348409b0d01b60e19410908223dde03ab1931b1bef", "erasureRowCount": "62a403b15b3b9666194c3503569ace7d171257c368c9e43a17574e33857463bd" },
- "erasure-pass": { "executeErasurePass": "3e9b56c535c0454fc777e97c2fdb6006b4f9094f796f7001418fbb44ae8b8085" },
+ "copied-identity": {"copiedEmailMatches":"966c4d776ffb45422fa43eb229467c48954c53a8eff2a9a3d7f266d07fe3561f","parentIdentityEmail":"5210cd9efd5ac61f8b9fb74d676146fe373674d4b990fba260104fe4a1d4a9d8","readContactRegistrations":"cb0b028841423fc09f4420f8a5c19d0706446bdb31d05f8b0fc384fdd89b5a67"},
+ "erasure-discovery": { "discoverSubjectRows": "3751502ee0fffb108cd260e424cb627cd7427773f46b7988edf975e10d18859e", "readSubjectRows": "f11092311b0020994140ffa3be8be0020636b6af5c97b3570739c8220c99b4d5", "discoverErasure": "e0f1b749356653cb75be17fffde27517a4c23e5ebbd81c533694bea1d9826af7", "inspectErasureObservation": "fb63bd034989a610b3acb4348409b0d01b60e19410908223dde03ab1931b1bef", "erasureRowCount": "62a403b15b3b9666194c3503569ace7d171257c368c9e43a17574e33857463bd" },
+ "erasure-pass": { "executeErasurePass": "a36840f753b6895ec889a775a656b710f641fd705fa13a10b6be669371e340a9" },
  "erasure-orchestration": {
-"eraseDataSubject": "65646b8165c6d9ccc9f8901b2c0b7b452fa73307010cd3e3d23db11e33f9a296"
+"eraseDataSubject": "7389d0f874343924cd16bd21bc64dc821b101c9e60d12815e3bfb69cff73b4ff"
  },
  "erasure-verification": {
   "verifyErasure": "b27f490289c80c5e62908fb3694139a88d20d43e67c81f7b0fac8e40f463aca3"
@@ -29,7 +30,7 @@ const contracts: Record<string, Record<string, string>> = {
  }
 };
 const imports: Record<string, string[]> = {
- "erasure-orchestration": ["./alias:erasureKeyBytes", "./requests:createErasureRequest,completeErasureRequest,failErasureRequest", "./receipts:processReceipt", "./coverage:subjectCoverageContext", "./phone-lookup:subjectPhoneDigits", "./erasure-discovery:discoverErasure", "./erasure-pass:executeErasurePass", "./erasure-verification:verifyErasure", "./subject:anonymizeEmail,isAnonymizedEmail,isValidSubjectEmail,normalizeSubjectEmail,VolunteerWaiverErasureManualReviewError"],
+ "erasure-orchestration": ["./alias:erasureKeyBytes,COPIED_IDENTITY_RETENTION_NOTE", "./requests:createErasureRequest,completeErasureRequest,failErasureRequest", "./receipts:processReceipt", "./coverage:subjectCoverageContext", "./phone-lookup:subjectPhoneDigits", "./erasure-discovery:discoverErasure", "./erasure-pass:executeErasurePass", "./erasure-verification:verifyErasure", "./subject:anonymizeEmail,isAnonymizedEmail,isValidSubjectEmail,normalizeSubjectEmail,VolunteerWaiverErasureManualReviewError"],
  "erasure-verification": ["@prisma/client:Prisma", "./alias:canonicalLedgerDelta", "./requests:assertErasureClaim", "./erasure-discovery:discoverErasure,inspectErasureObservation", "./erasure-adapters:readErasureRows", "./subject:ERASE_DATA_SUBJECT_TX_MAX_WAIT_MS,ERASE_DATA_SUBJECT_TX_TIMEOUT_MS"],
 };
 function source(module: string) { return readFileSync(`${directory}${module}.ts`, "utf8"); }
@@ -53,6 +54,13 @@ function guard(module: string, text: string) {
 }
 it.each(Object.keys(contracts))("guards reviewed verification transitions in %s", module => guard(module, source(module)));
 it.each([
+ ["copied-identity", "normalizeSubjectEmail(email) === normalizeSubjectEmail(parentEmail)", "true"],
+ ["copied-identity", 'subjectKind: "REGISTRATION"', 'subjectKind: "SPEAKER"'],
+ ["copied-identity", "seen.size >= 5000", "false"],
+ ["copied-identity", "previous && isAnonymizedEmail(current)", "previous && true"],
+ ["erasure-discovery", "registrationEmails[row.id] = parentIdentityEmail", "registrationEmails[row.id] = unreviewedIdentity"],
+ ["erasure-pass", "identityEmail: observation.subject.registrationEmails?.[row.id]", "identityEmail: undefined"],
+ ["erasure-orchestration", "copiedIdentityRetained ||= observation.copiedIdentityRetained === true", "copiedIdentityRetained ||= false"],
  ["erasure-discovery", "throw new SubjectRowLimitError()", 'throw new Error("ERASURE_ROW_LIMIT_EXCEEDED")'],
  ["erasure-verification", '!observation.subject.clerkIds.includes(String(row.clerkUserId))', "true"],
  ["erasure-verification", '["Registration", "CfpSubmission"].includes(model)', 'model === "Registration"'],

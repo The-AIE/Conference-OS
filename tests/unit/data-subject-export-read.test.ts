@@ -56,7 +56,6 @@ it.each(["provenance", "clerkIds", "verifiedClerkIds", "registrationIds", "model
 it.each(["Registration", "ScholarshipApplication"])("excludes phone-only %s rows", async model => {
   const state = setup(model), delegate = specs.find(s => s.model === model)!.delegate;
   provider.find.mockResolvedValue([]); state.tables[delegate][0].email = foreign;
-  if (model === "ScholarshipApplication") state.tables[delegate][0].registrationId = null;
   const result = await collectSubjectExport(state.db, { subjectEmail: email, verifiedPhones: ["4156283471"] });
   expect(result.models[model]).toEqual([]);
 });
@@ -70,7 +69,6 @@ it("a phone-only parent cannot authorize verbatim answers", async () => {
 });
 it.each(specs.filter(spec => spec.phone?.length).map(spec => spec.model))("never exports a shared-phone %s neighbour or its dependents", async model => {
   const state = setup(model), spec = specs.find(candidate => candidate.model === model)!;
-  if (model === "ScholarshipApplication") state.tables.registration = [];
   const neighbour = state.tables[spec.delegate][1];
   for (const field of spec.phone ?? []) neighbour[field] = state.tables[spec.delegate][0][field];
   // Include all foreign dependents so a phone-only root cannot silently become an anchor.
@@ -79,7 +77,7 @@ it.each(specs.filter(spec => spec.phone?.length).map(spec => spec.model))("never
   }
   const before = structuredClone(state.tables);
   const result = await collectSubjectExport(state.db, { subjectEmail: email, verifiedPhones: ["4156283471"] });
-  expect(result.rowCount).toBe(1);
+  expect(result.rowCount).toBe(spec.ownedVia?.includes("registrationId") ? 2 : 1);
   expect(result.models[model]).toHaveLength(1);
   for (const candidate of specs.filter(candidate => candidate.ownedVia && candidate.model !== model)) expect(result.models[candidate.model]).toEqual([]);
   expect(JSON.stringify(result)).not.toContain(foreign);
@@ -102,6 +100,24 @@ it.each([-1, 0, 1])("checks real child creation time against transfer offset %s"
   state.tables.registrationAnswer[0].value = "answer text";
   const result = await collectSubjectExport(state.db, { subjectEmail: email });
   expect(result.models.RegistrationAnswer[0].value).toBe(offset > 0 ? "answer text" : "[redacted]");
+});
+it.each([-1, 0, 1])("inherits registration transfer restrictions through copied CRM ownership at offset %s", async offset => {
+  const state = exportDatabase({ registration: [exportRow("Registration")], crmContact: [exportRow("CrmContact")],
+    crmContactLink: [{ ...exportRow("CrmContactLink"), subjectId: "subject" }], crmContactEnrichment: [exportRow("CrmContactEnrichment")] });
+  state.tables.registration[0].email = foreign;
+  state.tables.registration[0].transferredAt = date;
+  state.tables.crmContact[0].email = foreign;
+  for (const delegate of ["crmContact", "crmContactEnrichment"]) {
+    state.tables[delegate][0].createdAt = new Date(date.getTime() + offset);
+    state.tables[delegate][0].jobTitle = "Private job title";
+  }
+  const before = structuredClone(state.tables);
+  const result = await collectSubjectExport(state.db, { subjectEmail: email });
+  for (const model of ["CrmContact", "CrmContactEnrichment"]) {
+    expect(result.models[model]).toHaveLength(1);
+    expect(result.models[model][0].jobTitle).toBe(offset > 0 ? "Private job title" : "[redacted]");
+  }
+  expect(state.tables).toEqual(before);
 });
 it("empty and coverage-only subjects need no registration", async () => {
   provider.find.mockResolvedValue([]);
@@ -214,15 +230,14 @@ it("applies a parent transfer restriction even when a review matches a verified 
   const result = await collectSubjectExport(state.db, { subjectEmail: email });
   expect(result.models.SessionReview[0].comment).toBe("[redacted]");
 });
-it("exports an owned virtual identity without selecting foreign invitations or case participants", async () => {
+it("does not let a shared case or a registration select foreign invitations and virtual rows", async () => {
   const state = setup("Registration");
   state.tables.supportCaseParticipant = [exportRow("SupportCaseParticipant"), { ...exportRow("SupportCaseParticipant", true), caseId: "same-case" }];
   state.tables.virtualRegistration = [{ ...exportRow("VirtualRegistration", true), registrationId: "subject" }];
   state.tables.groupSeat = [{ ...exportRow("GroupSeat", true), registrationId: "subject" }];
   const result = await collectSubjectExport(state.db, { subjectEmail: email });
   expect(result.models.SupportCaseParticipant).toHaveLength(1);
-  expect(result.models.VirtualRegistration).toHaveLength(1);
-  expect(result.models.VirtualRegistration[0].firstName).toBe("Bob Brown");
+  expect(result.models.VirtualRegistration).toEqual([]);
   expect(result.models.GroupSeat).toEqual([]);
 });
 it("retains subject-authored JSON as declared, including third-party details", async () => {
@@ -230,13 +245,6 @@ it("retains subject-authored JSON as declared, including third-party details", a
   state.tables.registrationAnswer[0].value = { [foreign]: "the subject typed Bob Brown" };
   expect((await collectSubjectExport(state.db, { subjectEmail: email })).models.RegistrationAnswer[0].value)
     .toEqual({ [foreign]: "the subject typed Bob Brown" });
-});
-it.each(["VirtualRegistration", "ScholarshipApplication", "SessionSignup", "MediaRegistration"])("exports directly owned %s identity without a registration link", async model => {
-  const state = setup(model), delegate = specs.find(s => s.model === model)!.delegate;
-  state.tables.registration = [];
-  state.tables[delegate][0].registrationId = null;
-  const field = model === "SessionSignup" ? "name" : "firstName";
-  expect((await collectSubjectExport(state.db, { subjectEmail: email })).models[model][0][field]).toBe(state.tables[delegate][0][field]);
 });
 it("rejects caller provenance accessors without executing them", async () => {
   const state = setup(); let reads = 0;
@@ -287,4 +295,12 @@ it("keeps legacy/keyed aliases and per-row volunteer aliases within the fixed lo
   const alias = volunteerErasedAlias(email, "subject");
   const state = exportDatabase({ volunteerProfile: [{ ...exportRow("VolunteerProfile"), email: alias, emailNormalized: alias }] });
   expect((await collectSubjectExport(state.db, { subjectEmail: email })).models.VolunteerProfile).toHaveLength(1);
+});
+
+it.each(["VirtualRegistration", "ScholarshipApplication", "SessionSignup", "MediaRegistration"])("exports directly owned %s identity without a registration link", async model => {
+  const state = setup(model), delegate = specs.find(s => s.model === model)!.delegate;
+  state.tables.registration = [];
+  state.tables[delegate][0].registrationId = null;
+  const field = model === "SessionSignup" ? "name" : "firstName";
+  expect((await collectSubjectExport(state.db, { subjectEmail: email })).models[model][0][field]).toBe(state.tables[delegate][0][field]);
 });

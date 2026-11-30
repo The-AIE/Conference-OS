@@ -685,13 +685,21 @@ Ticket-order erasure redacts only the purchaser or billing contact whose email m
 
 ### Internal catalog erasure pass (P4)
 
-The public erasure entry calls this pass through the catalog orchestrator, which owns completion and post-commit verification. Ownership requires the subject's address (case-insensitive, following the catalog) or a verified account bound to the claim. A supplied phone alone grants no ownership and never selects dependents. Owned rows still have their phone columns cleared. Virtual registrations, scholarship applications, session signups, and media registrations also belong to the subject when their registrationId names an owned registration. Their copied identity fields are erased even when their own mailbox differs; export discovers the same rows.
+The public erasure entry calls this pass through the catalog orchestrator, which owns completion and post-commit verification. Ownership requires the subject's address (case-insensitive, following the catalog) or a verified account bound to the claim. A supplied phone alone grants no ownership and never selects dependents. Owned rows still have their phone columns cleared. Copied identity ownership follows the parent-email matching rules below.
 
 `PHONE_ONLY_ROWS_RETAINED` means discovery found rows matched only by a supplied phone. Those rows were left unchanged while the pass processed owned rows. The pass returns the code and records it in its receipt and fixed request note. If the rows belong to the subject, the operator can resubmit with the address on those rows after the person verifies it.
 
 `ERASURE_TRANSACTION_TIMEOUT` during a pass means that transaction failed closed and committed no writes; earlier committed passes remain applied. The operator should investigate database load, then retry from fresh discovery with an active claim; if the timeout repeats, escalate for a smaller scoped processing design. A timeout does not verify completion.
 
 The pass accepts at most 5,000 candidate rows, checking the budget during discovery and again before writes. Event, Organization and QueueRoutingRule are configuration models: they are excluded from discovery, counts and writes, even if their configuration mentions the subject. Any owned volunteer profile with waiver acceptance evidence aborts the entire pass before writes and requires manual review; it does not merely retain the waiver while erasing other rows.
+
+### Copied identity ownership
+
+Catalog erasure, verification, and export use the same ownership selectors. VirtualRegistration, ScholarshipApplication, SessionSignup, MediaRegistration, and BroadcastRecipient can be reached through an owned registration only when their copied email matches that registration's email before erasure. A CrmContact can be reached through a registration link only with the same email match; its enrichment and link rows then follow the owned contact. SpeakerComm applies the same rule to its owned CFP submission and recipient email. These parent emails remain in memory during a run so verification can detect an unerased copy after its parent is anonymized; they are not stored as request bookkeeping or added as global email selectors.
+
+A purchaser's recipient/contact left on a claimed seat, or another attendee's virtual identity, remains unchanged when its email does not match the owned parent. `COPIED_IDENTITY_ROWS_RETAINED` reports those omitted copies alongside any other retention reasons. The fixed explanation is: “COPIED_IDENTITY_ROWS_RETAINED: Linked records whose copied email did not match the owned parent were left unchanged and excluded from export. A parent link alone does not prove that these records belong to the subject.” Direct requested-email or verified-account ownership remains valid independently of a parent link. EulaAcceptance is selected by its accepted email or verified account id; erasure anonymizes its email and clears its IP while retaining the account id as legal evidence.
+
+Export still applies its field projection rules: reaching an owned alternate-mailbox record does not make every field verbatim. PageView is shared browser telemetry; a registration's attribution visitor id does not prove exclusive personal ownership, so PageView is neither erased nor exported. The declared field contract also retains Registration organization/job title/avatar/social fields and ScholarshipApplication demographic fields; completion does not claim those fields were cleared.
 
 ### Subject export artifacts
 

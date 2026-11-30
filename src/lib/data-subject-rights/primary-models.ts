@@ -20,7 +20,7 @@ const redacted = { op: "literal", value: "[redacted]" } as const;
 const blank = { op: "literal", value: "" } as const;
 const pairedAlias = { op: "pairedAlias", fields: ["email", "emailNormalized"] } as const;
 
-/** Pure primary-field policies consumed by production erasure planning and verification. */
+/** Shared primary-field policies for catalog erasure, verification and export. */
 export const PRIMARY_MODELS: readonly PrimaryModel[] = [
   {
     delegate: "registration", model: "Registration", ownership: "owned", exportFields: [],
@@ -38,7 +38,7 @@ export const PRIMARY_MODELS: readonly PrimaryModel[] = [
   {
     delegate: "scholarshipApplication", model: "ScholarshipApplication", ownership: "owned", exportFields: [],
     email: ["email"], phone: ["phone"], id: [["registrationId", "registration"]], ownedVia: ["registrationId"],
-    ownershipJustification: "The application belongs to the subject whose owned Registration its registrationId names.",
+    ownershipJustification: "The application email must match its owned registration's pre-erasure email.",
     redact: { ...name, email: "aliasAny", phone: "null", organization: "null", linkedinUrl: "null", xHandle: "null",
       referredBy: "null", categoryDetail: "null", careerSituation: "text", whyAttending: "text" },
   },
@@ -46,7 +46,7 @@ export const PRIMARY_MODELS: readonly PrimaryModel[] = [
     delegate: "virtualRegistration", model: "VirtualRegistration", ownership: "owned", exportFields: [], email: ["email"],
     redact: { ...name, email: "aliasRow", organization: "null" },
     id: [["registrationId", "registration"]], ownedVia: ["registrationId"],
-    ownershipJustification: "The virtual attendee is the subject whose owned Registration its registrationId names, including an alternate mailbox.",
+    ownershipJustification: "The virtual attendee email must match its owned registration's pre-erasure email.",
   },
   {
     delegate: "ticketOrder", model: "TicketOrder", ownership: "owned", exportFields: [], email: ["purchaserEmail", "billingEmail"],
@@ -71,8 +71,9 @@ export const PRIMARY_MODELS: readonly PrimaryModel[] = [
   },
   {
     delegate: "speakerComm", model: "SpeakerComm", ownership: "owned", exportFields: [], email: ["recipientEmail"],
-    redact: { recipientName: "name", recipientEmail: "alias", body: "text", subject: "text" },
-    mailboxPartitions: [{ email: "recipientEmail", fields: ["recipientName", "recipientEmail", "body", "subject"] }],
+    redact: { recipientName: "name", recipientEmail: "aliasAny", body: "text", subject: "text" },
+    id: [["cfpSubmissionId", "cfp"]], ownedVia: ["cfpSubmissionId"],
+    ownershipJustification: "The communication recipient email must match its owned CFP submission's pre-erasure email.",
   },
   {
     delegate: "volunteerProfile", model: "VolunteerProfile", ownership: "owned", exportFields: [],

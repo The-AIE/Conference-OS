@@ -234,7 +234,7 @@ describe("exact generic operations", () => {
     const oracle = oracles().find((item) => item.model === model)!;
     expect(plan(primary(model), { id: "row-1", ...oracle.terminal, email: foreign })).toEqual({ email: anonymizeEmail(email) });
   });
-  it("erases a proven owned virtual identity but requires the invitation mailbox", () => {
+  it("erases an independently owned virtual identity and preserves an unrelated invitation", () => {
     expect(plan(primary("GroupSeat"), { id: "row-1", inviteEmail: foreign, registrationId: "owned" })).toEqual({});
     const oracle = oracles().find((item) => item.model === "VirtualRegistration")!;
     expect(plan(primary("VirtualRegistration"), { id: "row-1", ...oracle.dirty, email: foreign, registrationId: "owned" })).toEqual(oracle.terminal);
