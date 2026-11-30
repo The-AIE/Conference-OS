@@ -227,11 +227,21 @@ export async function findUserIdsWithVerifiedEmail(
   throw new Error("Too many Clerk users match that email to check them all");
 }
 
+export async function findVerifiedEmailsForUser(userId: string): Promise<string[]> {
+  if (!isClerkIdentityConfigured()) throw new Error("Verified account addresses unavailable");
+  const { clerkClient } = await import("@clerk/nextjs/server");
+  const client = await clerkClient();
+  const { data } = await client.users.getUserList({ userId: [userId], limit: 1 });
+  if (data.length !== 1 || data[0].id !== userId) throw new Error("Verified account addresses unavailable");
+  return mapClerkUserToActor(data[0]).verifiedEmails;
+}
+
 export const clerkIdentityProvider: IdentityProvider = {
   name: "clerk",
   isConfigured: () => isClerkIdentityConfigured(),
   resolveActor: resolveClerkIdentity,
   findUserIdsWithVerifiedEmail,
+  findVerifiedEmailsForUser,
   async getSubject() {
     if (!isClerkIdentityConfigured()) return null;
     const { auth } = await import("@clerk/nextjs/server");

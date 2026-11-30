@@ -177,12 +177,59 @@ export function subjectLedgerKey(email: string): string {
   return `${LEDGER_PREFIX}${keyedHex('ledger', normalized)}`;
 }
 
+/** Account claims deliberately cannot collide with address ledger references. */
+export function accountErasureKey(clerkId: string): string | null {
+  if (!/^user_[A-Za-z0-9_-]+$/.test(clerkId) || clerkId.length > 128) return null;
+  return `dsa1.${keyedHex('active-account', clerkId)}`;
+}
+
+/** Provider IDs and fixed operator sentinels are evidence; display names are not. */
+export function processActor(value: string | null): string {
+  if (value === null) return 'unknown';
+  if (typeof value !== 'string' || value.length > 128 || !/^(?:user_[A-Za-z0-9_-]+|admin(?:_[A-Za-z0-9_-]+)?|unknown)$/.test(value)) {
+    throw new Error('Invalid process operator identifier');
+  }
+  return value;
+}
+
+/** Historical malformed display names are scrubbed, never accepted as new operators. */
+export function historicalProcessActor(value: string | null | undefined): string {
+  try { return processActor(value ?? null); }
+  catch { return 'unknown'; } // Historical identity is unavailable; do not invent attribution.
+}
+
+/** Closed note formats emitted by the ledger writers; numeric slots contain counts only. */
+export const FIXED_REQUEST_NOTES: readonly (string | RegExp)[] = [
+  'Historical request evidence retained; personal details removed.',
+  'UNVERIFIED_LINKED_ACCOUNT_ROWS_RETAINED', 'UNSUPPORTED_ACCOUNT_ID_ADDRESS_ONLY',
+  'UNVERIFIED_LINKED_ACCOUNT_ROWS_RETAINED; UNSUPPORTED_ACCOUNT_ID_ADDRESS_ONLY',
+  'UNVERIFIED_LINKED_ACCOUNT_ROWS_RETAINED: Submit the erasure as the operator for an accepted, verified mailbox of the linked account. An anonymized alias cannot be verified; use a real mailbox of that account. If no mailbox is verified, ask the subject to verify one in the identity provider first. If this screen rejects it, try another verified mailbox of the same account; if none is accepted, stop and escalate. Retrying an unverified address or alias leaves any account-keyed rows under other addresses outside scope.',
+  'UNVERIFIED_LINKED_ACCOUNT_ROWS_RETAINED; UNSUPPORTED_ACCOUNT_ID_ADDRESS_ONLY: The identity provider returned an unsupported account identifier for the submitted address; erasing rows keyed to that identifier requires a supported account identifier or provider integration. Resubmitting a verified address with the same unsupported identifier still permits address-only erasure. Check whether any retained rows belong to a different linked account with a supported identifier. If so, submit the erasure as the operator for an accepted, verified mailbox of that account. If no mailbox is verified, ask the subject to verify one first; if this screen accepts none of its verified mailboxes, stop and escalate.',
+  'UNSUPPORTED_ACCOUNT_ID_ADDRESS_ONLY: the identity provider returned an unsupported account identifier; account-wide erasure requires a supported account identifier or provider integration. Resubmitting a verified address with the same unsupported identifier still permits address-only erasure.',
+  'Erasure in progress', 'Export in progress', 'ERASURE_FAILED', 'EXPORT_FAILED',
+  'Volunteer waiver acceptance requires manual review before erasure',
+  'Erasure completed (no matching records; no-op).',
+  'Erasure completed (already anonymized; idempotent no-op).',
+  'ERR_JOB_004: stale PROCESSING request retired before an admin retry; completion was not verified.',
+  /^Erasure completed: anonymized [0-9]+ registration\(s\), [0-9]+ scholarship app\(s\), [0-9]+ virtual reg\(s\), [0-9]+ order\(s\), [0-9]+ CFP submission\(s\), [0-9]+ volunteer profile\(s\), [0-9]+ volunteer benefit grant\(s\)\.$/,
+  /^Export completed: [0-9]+ registration\(s\), [0-9]+ scholarship app\(s\), [0-9]+ virtual reg\(s\), [0-9]+ order\(s\), [0-9]+ CFP submission\(s\), [0-9]+ volunteer profile\(s\), [0-9]+ volunteer benefit grant\(s\), [0-9]+ volunteer waiver acceptance\(s\)\.$/,
+  /^ERR_JOB_004: watchdog flagged stale PROCESSING after [0-9]+ minute\(s\). Admin may re-trigger; erasure is skip-if-redacted idempotent. Watchdog never marks COMPLETED\.$/,
+];
+
+export function isFixedRequestNote(value: string | null | undefined): value is string {
+  return typeof value === 'string' && FIXED_REQUEST_NOTES.some(note =>
+    typeof note === 'string' ? value === note : note.test(value));
+}
+
 type LedgerRow = {
   id: string;
   subjectEmail: string;
   status: string;
   type: string;
   updatedAt?: Date;
+  notes?: string | null;
+  resultUrl?: string | null;
+  requestedByClerkId?: string | null;
 };
 
 type LedgerEmailMatch =
@@ -197,8 +244,8 @@ type LedgerDb = {
   dataSubjectRequest: {
     findMany: (args: { where: LedgerWhere }) => Promise<LedgerRow[]>;
     update?: (args: {
-      where: { id: string; updatedAt: Date; subjectEmail: string };
-      data: { subjectEmail: string; updatedAt?: Date };
+      where: { id: string; updatedAt: Date; subjectEmail: string; status: string };
+      data: { subjectEmail: string; updatedAt?: Date; notes: string; resultUrl: null; requestedByClerkId: string };
     }) => Promise<unknown>;
   };
 };
@@ -247,13 +294,14 @@ export async function discoverLedgerIds(db: LedgerDb, email: string): Promise<st
 }
 
 /**
- * Rewrite plaintext ledger rows already discovered. Reads and updates by
+ * Key and scrub attributable ledger rows already discovered. Reads and updates by
  * primary key only. Comparison is trimmed and lowercased, so
  * `ADA@example.com` matches `ada@example.com`.
  */
 export async function rewriteDiscoveredLedger(
   db: LedgerDb, email: string, ids: readonly string[],
 ): Promise<LedgerRow[]> {
+  erasureKeyBytes();
   if (ids.length === 0) return [];
   const plain = normalizeSubjectEmail(email);
   const key = subjectLedgerKey(plain);
@@ -268,22 +316,34 @@ export async function rewriteDiscoveredLedger(
     // Re-read conflicts so the plaintext row is still rewritten; fail closed
     // under sustained contention rather than returning an unrewritten ledger.
     for (let attempt = 0; ; attempt += 1) {
-      if (normalizeSubjectEmail(row.subjectEmail) !== plain || isLedgerKey(row.subjectEmail)) {
+      if (normalizeSubjectEmail(row.subjectEmail) !== plain && row.subjectEmail !== key) {
+        throw new Error('DataSubjectRequest ownership changed; refusing to rewrite');
+      }
+      if (!['ERASURE', 'EXPORT'].includes(row.type) || !['PENDING', 'PROCESSING', 'COMPLETED', 'FAILED'].includes(row.status)) {
+        throw new Error('Invalid historical request evidence');
+      }
+      if (!(row.updatedAt instanceof Date) || !Number.isFinite(row.updatedAt.getTime())) {
+        throw new Error('DataSubjectRequest row has no valid updatedAt; refusing to rewrite');
+      }
+      // An active worker owns all of its evidence, including its progress clock.
+      if (row.status === 'PROCESSING') { kept.push(row); break; }
+      const notes = row.subjectEmail === key && isFixedRequestNote(row.notes)
+        ? row.notes : 'Historical request evidence retained; personal details removed.';
+      const requestedByClerkId = historicalProcessActor(row.requestedByClerkId);
+      if (row.subjectEmail === key && row.notes === notes && row.resultUrl === null &&
+          row.requestedByClerkId === requestedByClerkId) {
         kept.push(row);
         break;
       }
       if (typeof update !== 'function') {
         throw new Error('duplicate detection cannot rewrite a plaintext ledger row; refusing to continue');
       }
-      if (!(row.updatedAt instanceof Date) || !Number.isFinite(row.updatedAt.getTime())) {
-        throw new Error('DataSubjectRequest row has no valid updatedAt; refusing to rewrite');
-      }
       try {
         await update({
-          where: { id: row.id, updatedAt: row.updatedAt, subjectEmail: row.subjectEmail },
-          data: { subjectEmail: key, updatedAt: row.updatedAt },
+          where: { id: row.id, updatedAt: row.updatedAt, subjectEmail: row.subjectEmail, status: row.status },
+          data: { subjectEmail: key, updatedAt: row.updatedAt, notes, resultUrl: null, requestedByClerkId },
         });
-        kept.push({ ...row, subjectEmail: key });
+        kept.push({ ...row, subjectEmail: key, notes, resultUrl: null, requestedByClerkId });
         break;
       } catch (error) {
         if (!error || typeof error !== 'object' || !('code' in error) || error.code !== 'P2025') throw error;
@@ -299,7 +359,7 @@ export async function rewriteDiscoveredLedger(
   return kept;
 }
 
-/** Discover ledger ids, then rewrite plaintext rows by primary key. */
+/** Discover ledger ids, then scrub attributable rows by primary key. */
 export async function claimSubjectLedger(
   db: LedgerDb, email: string,
 ): Promise<LedgerRow[]> {
