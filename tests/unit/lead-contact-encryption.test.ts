@@ -15,6 +15,11 @@
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 import { randomBytes } from "node:crypto";
 
+vi.mock("node:crypto", async (importOriginal) => {
+  const actual = await importOriginal<typeof import("node:crypto")>();
+  return { ...actual, randomBytes: vi.fn(actual.randomBytes) };
+});
+
 const mocks = vi.hoisted(() => ({
   eventSponsorFindFirst: vi.fn(),
   boothStaffTokenCreate: vi.fn(),
@@ -359,7 +364,14 @@ describe("lead contact field encryption (#1120)", () => {
 
   describe("a. sealed at rest through the real capture write path", () => {
     it("stores enc:v1: for all five contact columns on prisma.lead.create", async () => {
-      setTestKey();
+      setTestKey(Buffer.alloc(32, 7));
+      // Fixed test-only key/IVs keep random base64 from spelling a short name.
+      // The real AES-GCM write path and every at-rest assertion remain active.
+      for (let byte = 1; byte <= 5; byte++) {
+        vi.mocked(randomBytes).mockImplementationOnce(
+          ((size: number) => Buffer.alloc(size, byte)) as typeof randomBytes,
+        );
+      }
       armCaptureAuth();
       const { stored } = bindStoredLeadEcho();
 
