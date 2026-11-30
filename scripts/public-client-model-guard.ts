@@ -4,8 +4,11 @@
  *
  * Resolves client prop declarations and component parameters with the project checker.
  * Follows structural properties, unions, arrays, tuples, promises and index signatures,
- * including imported aliases and inferred function returns. Rejects a type containing
+ * including imported aliases, generic constraints/defaults, inferred function returns
+ * and value re-exported component signatures. Rejects a type containing
  * every private column of a classified model, including optional versions of the row.
+ * NOT caught: server-parent prop spreads whose extra fields are hidden by a narrower
+ * client DTO, and children render-prop callback parameters/returns (callables are skipped).
  * Does not prove runtime serialization, detect individual private-field leaks or values
  * erased to explicit any/unknown. Unresolved names/imports in client modules fail closed;
  * the separate typecheck gate remains responsible for all other type errors.
@@ -50,6 +53,13 @@ export function createGuard(files: string[], overlays: Record<string, string> = 
   function containsRow(type: ts.Type, seen = new Set<ts.Type>()): string | undefined {
     if (seen.has(type)) return;
     seen.add(type);
+    if (type.flags & ts.TypeFlags.TypeParameter) {
+      for (const bound of [type.getConstraint(), type.getDefault()]) {
+        const model = bound && containsRow(bound, seen);
+        if (model) return model;
+      }
+      return;
+    }
     if (type.isUnion()) {
       for (const item of type.types) { const model = containsRow(item, seen); if (model) return model; }
       return;
@@ -99,7 +109,38 @@ export function createGuard(files: string[], overlays: Record<string, string> = 
       const model = rowModel(checker.getTypeAtLocation(node));
       if (model) found.add(`${relative(process.cwd(), resolve(file))}:${model}`);
     };
+    const inspectedExports = new Set<ts.Symbol>();
+    function inspectExport(symbol: ts.Symbol | undefined) {
+      if (!symbol || inspectedExports.has(symbol)) return;
+      inspectedExports.add(symbol);
+      if (symbol.flags & ts.SymbolFlags.Alias) return inspectExport(checker.getAliasedSymbol(symbol));
+      if (symbol.flags & ts.SymbolFlags.Module) {
+        for (const exported of checker.getExportsOfModule(symbol)) inspectExport(exported);
+      }
+      if (!(symbol.flags & ts.SymbolFlags.Value)) return;
+      const type = checker.getTypeOfSymbol(symbol);
+      for (const kind of [ts.SignatureKind.Call, ts.SignatureKind.Construct]) {
+        for (const signature of checker.getSignaturesOfType(type, kind)) {
+          const parameter = signature.parameters[0];
+          const model = parameter && rowModel(checker.getTypeOfSymbol(parameter));
+          if (model) found.add(`${relative(process.cwd(), resolve(file))}:${model}`);
+        }
+      }
+    }
     function visit(node: ts.Node) {
+      if (ts.isExportDeclaration(node) && !node.isTypeOnly) {
+        if (node.exportClause && ts.isNamedExports(node.exportClause)) {
+          for (const exported of node.exportClause.elements) {
+            if (!exported.isTypeOnly) inspectExport(checker.getSymbolAtLocation(exported.name));
+          }
+        } else if (node.moduleSpecifier) {
+          const exportModule = checker.getSymbolAtLocation(node.moduleSpecifier);
+          if (exportModule) for (const exported of checker.getExportsOfModule(exportModule)) {
+            // export * omits default; export * as Namespace includes it.
+            if (node.exportClause || exported.name !== 'default') inspectExport(exported);
+          }
+        }
+      }
       // Also check local DTO declarations: unused unsafe DTOs should not become future props.
       if (ts.isTypeAliasDeclaration(node) || ts.isInterfaceDeclaration(node) || ts.isClassDeclaration(node)) inspect(node);
       if (ts.isVariableDeclaration(node) || ts.isExportAssignment(node)) {

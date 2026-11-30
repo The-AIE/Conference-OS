@@ -14,6 +14,12 @@ it('distinguishes public DTOs from resolved namespace and throwing-delegate prop
     'safe.tsx': `'use client'; import type { Event } from '@prisma/client'; export default function Client(props: { row: Pick<Event, 'id' | 'name'> }) { return null; }`,
     'server.tsx': `import type { Event } from '@prisma/client'; export default function Server(props: { row: Event }) { return null; }`,
     'unresolved.tsx': `'use client'; interface Props { row: import('@prisma/client').Prisma.Event }`,
+    'constraint.tsx': `'use client'; import type { Event } from '@prisma/client'; export default function Client<T extends Event>(props: { row: T }) { return null; }`,
+    'default.tsx': `'use client'; import type { Event } from '@prisma/client'; export default function Client<T = Event>(props: { row: T }) { return null; }`,
+    'component.tsx': `import type { Event } from '@prisma/client'; export default function Client(props: { row: Event }) { return null; } export { Client };`,
+    'default-export.tsx': `'use client'; export { default } from './component';`,
+    'named-export.tsx': `'use client'; export { Client } from './component';`,
+    'star-export.tsx': `'use client'; export * from './component';`,
   };
   const scan = createGuard(Object.keys(sources), sources);
   expect(scan('namespace.tsx')).toEqual(['namespace.tsx:Event']);
@@ -21,4 +27,7 @@ it('distinguishes public DTOs from resolved namespace and throwing-delegate prop
   expect(scan('safe.tsx')).toEqual([]);
   expect(scan('server.tsx')).toEqual([]);
   expect(scan('unresolved.tsx')).toEqual(['unresolved.tsx:unresolved-type']);
+  for (const file of ['constraint', 'default', 'default-export', 'named-export', 'star-export']) {
+    expect(scan(`${file}.tsx`)).toEqual([`${file}.tsx:Event`]);
+  }
 }, 60_000);
