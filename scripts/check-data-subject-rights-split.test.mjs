@@ -441,7 +441,7 @@ test("the live guard rejects drift in unchanged and intentionally changed declar
     ["export.ts", "Export in progress", "Different export note"],
     ["erase.ts", "if (verification.pending)", "if (false && verification.pending)"],
     ["erase.ts", "error.code === 'P2028') throw new Error('ERASURE_TRANSACTION_TIMEOUT')", "error.code === 'P2028') throw new Error('ERASURE_FAILED')"],
-    ["erase.ts", "request, committed.receiptId)", "request, undefined)"],
+    ["erase.ts", "request, passReceiptIds)", "request, undefined)"],
   ]) {
     const files = liveFiles().map(file => file.name === fileName ? { ...file, text: file.text.replace(oldText, newText) } : file);
     assert.ok(files.find(file => file.name === fileName).text.includes(newText));

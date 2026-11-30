@@ -18,7 +18,7 @@ export const ERASURE_POLICIES = Object.freeze([...PRIMARY_MODELS, ...COVERAGE_MO
 export type RetainedErasureRow = { model: string; id: string; projection: Readonly<Record<string, unknown>> };
 export type ErasureObservation = {
   phoneOnlyRetained?: boolean;
-  passReceiptId?: string;
+  passReceiptIds?: readonly string[];
   discoveredIds?: Readonly<Record<string, readonly string[]>>;
   subject: CoverageContext; ids: Readonly<Record<string, readonly string[]>>; ledgerIds: readonly string[];
   retained: readonly RetainedErasureRow[];
@@ -33,13 +33,13 @@ function freeze<T>(value: T): T {
   return value;
 }
 /** Shared indexed discovery for fixed-identity erasure and export. */
-export async function discoverSubjectRows(db: DataSubjectDb, input: CoverageContext, maxRows = 5000, passReceiptId?: string) {
+export async function discoverSubjectRows(db: DataSubjectDb, input: CoverageContext, maxRows = 5000, passReceiptIds: readonly string[] = []) {
   const subject = subjectCoverageContext({ subjectEmail: input.subjectEmail, phones: input.phones, clerkIds: input.clerkIds });
   if (!Number.isSafeInteger(maxRows) || maxRows < 1 || maxRows > 5000) throw new Error("Invalid erasure pass budget");
   let phoneOnlyRetained = false;
   const candidates = new Set<string>();
   const onCandidate = (model: string, id: string) => {
-    if (model === "AuditLog" && id === passReceiptId) return;
+    if (model === "AuditLog" && passReceiptIds.includes(id)) return;
     candidates.add(`${model}:${id}`);
     if (candidates.size > maxRows) throw new Error("ERASURE_ROW_LIMIT_EXCEEDED");
   };
@@ -54,8 +54,8 @@ export async function discoverSubjectRows(db: DataSubjectDb, input: CoverageCont
 }
 /** Read-only discovery. The pass binds email/account to the claim and re-reads rows;
  * retained projections are trusted in-memory continuity evidence, never external input. */
-export async function discoverErasure(db: DataSubjectDb, input: CoverageContext, retained: readonly RetainedErasureRow[] = [], maxRows = 5000, options: { sameSnapshot?: boolean; passReceiptId?: string } = {}): Promise<ErasureObservation> {
-  const { subject, ids, phoneOnlyRetained, onCandidate } = await discoverSubjectRows(db, input, maxRows, options.passReceiptId);
+export async function discoverErasure(db: DataSubjectDb, input: CoverageContext, retained: readonly RetainedErasureRow[] = [], maxRows = 5000, options: { sameSnapshot?: boolean; passReceiptIds?: readonly string[] } = {}): Promise<ErasureObservation> {
+  const { subject, ids, phoneOnlyRetained, onCandidate } = await discoverSubjectRows(db, input, maxRows, options.passReceiptIds);
   const ledgerIds = [...new Set(await discoverLedgerIds(db, subject.subjectEmail))].sort();
   ledgerIds.forEach(id => onCandidate("DataSubjectRequest", id));
   const key = subjectLedgerKey(subject.subjectEmail);
@@ -92,11 +92,11 @@ export async function discoverErasure(db: DataSubjectDb, input: CoverageContext,
     onCandidate(row.model, row.id);
     ids[row.model].push(row.id);
   }
-  return freeze(structuredClone({ phoneOnlyRetained, passReceiptId: options.passReceiptId, discoveredIds, subject, ids: Object.fromEntries(Object.entries(ids).map(([model, values]) => [model, [...new Set(values)].sort()])), ledgerIds, retained }));
+  return freeze(structuredClone({ phoneOnlyRetained, passReceiptIds: options.passReceiptIds, discoveredIds, subject, ids: Object.fromEntries(Object.entries(ids).map(([model, values]) => [model, [...new Set(values)].sort()])), ledgerIds, retained }));
 }
 export function erasureRowCount(observation: ErasureObservation): number {
   return observation.ledgerIds.length + Object.values(observation.ids).reduce((sum, ids) => sum + ids.length, 0)
-    - (observation.passReceiptId && observation.ids.AuditLog?.includes(observation.passReceiptId) ? 1 : 0);
+    - (observation.ids.AuditLog?.filter(id => observation.passReceiptIds?.includes(id)).length ?? 0);
 }
 /** ID-only reads with the same exact ownership predicate used by discovery. */
 export async function readSubjectRows(db: DataSubjectDb, observation: Pick<ErasureObservation, "subject" | "ids">, requiredIds?: Readonly<Record<string, readonly string[]>>) {

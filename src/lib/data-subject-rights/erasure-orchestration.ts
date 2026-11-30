@@ -32,17 +32,19 @@ export async function eraseDataSubject(db: DataSubjectTransactionalDb, input: {
   }
   const subject = subjectCoverageContext({ subjectEmail, clerkIds: request.verifiedClerkIds, phones: input.subjectPhone ? [input.subjectPhone] : [] });
   const counts: Record<string, number> = {};
+  const passReceiptIds: string[] = [];
   let rowsUpdated = 0, unverifiedAccountRowsRetained = false, phoneOnlyRowsRetained = false, passCommitted = false;
   try {
     let observation = await discoverErasure(db, subject);
     for (let pass = 1; pass <= 3; pass++) {
       const committed = await executeErasurePass(db, observation, request, { pass });
       passCommitted = true;
+      passReceiptIds.push(committed.receiptId);
       phoneOnlyRowsRetained ||= committed.reason === "PHONE_ONLY_ROWS_RETAINED";
       rowsUpdated += committed.rowsUpdated;
       unverifiedAccountRowsRetained ||= committed.unverifiedAccountRowsRetained;
       for (const [model, count] of Object.entries(committed.counts)) counts[model] = (counts[model] ?? 0) + count;
-      const verification = await verifyErasure(db, subject, committed.retained, request, committed.receiptId);
+      const verification = await verifyErasure(db, subject, committed.retained, request, passReceiptIds);
       if (verification.pending) { observation = verification.observation; continue; }
       phoneOnlyRowsRetained ||= verification.observation.phoneOnlyRetained === true;
         const accountReason = unverifiedAccountRowsRetained
