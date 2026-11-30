@@ -201,6 +201,28 @@ it('rejects Prisma payload types with implicit whole rows and accepts explicit s
   expect(findings('fixture.tsx', source('{}'))).toHaveLength(1);
   expect(findings('fixture.tsx', source('{ include: { venue: true } }'))).toHaveLength(1);
   expect(findings('fixture.tsx', source('{ select: { id: true; name: true } }'))).toEqual([]);
+
+  const inline = (query: string) => `'use client'; type DTO = import('@prisma/client').Prisma.EventGetPayload<${query}>;`;
+  expect(findings('fixture.tsx', inline('{}'))).toHaveLength(1);
+  expect(findings('fixture.tsx', inline('{ include: { venue: true } }'))).toHaveLength(1);
+  expect(findings('fixture.tsx', inline('{ select: { id: true; name: true } }'))).toEqual([]);
+});
+
+it('rejects delegate return and Prisma Result helpers that imply whole rows', () => {
+  const delegate = (type: string) => `'use client'; import { prisma } from '@/lib/db'; import type { Prisma } from '@prisma/client'; type DTO = ${type};`;
+  expect(findings('fixture.tsx', delegate('Awaited<ReturnType<typeof prisma.event.findFirst>>'))).toHaveLength(1);
+  expect(findings('fixture.tsx', delegate("Prisma.Result<typeof prisma.event, {}, 'findFirst'>"))).toHaveLength(1);
+  expect(findings('fixture.tsx', delegate("Prisma.Result<typeof prisma.event, Prisma.Args<typeof prisma.event, 'findFirst'>, 'findFirst'>"))).toHaveLength(1);
+  expect(findings('fixture.tsx', delegate("Prisma.Result<typeof prisma.event, { select: { id: true; name: true } }, 'findFirst'>"))).toEqual([]);
+  // Prisma.Args describes query input rather than a returned row, so it is safe by itself.
+  expect(findings('fixture.tsx', delegate("Prisma.Args<typeof prisma.event, 'findFirst'>"))).toEqual([]);
+});
+
+it('rejects model arguments and wrappers that retain non-allowlisted columns', () => {
+  const source = (type: string) => `'use client'; import type { Event } from '@prisma/client'; type Envelope<T> = { data: T }; type DTO = ${type};`;
+  expect(findings('fixture.tsx', source('Envelope<Event>'))).toEqual(['fixture.tsx:Event']);
+  expect(findings('fixture.tsx', source("Pick<Event, 'id'> & Omit<Event, 'id'>"))).toEqual(['fixture.tsx:Event']);
+  expect(findings('fixture.tsx', source("Pick<Event, 'id' | 'name'> & { label: string }"))).toEqual([]);
 });
 
 it('rejects whole relations at every depth of an explicit Prisma select', () => {
