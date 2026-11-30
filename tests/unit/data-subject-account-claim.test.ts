@@ -321,12 +321,13 @@ it.each(['registration', 'cfpSubmission', 'alias'].flatMap(link => [email, 'veri
     registration: table([registration, unrelated, ...(link !== 'cfpSubmission' ? [linked] : [])]),
     cfpSubmission: table([cfp, ...(link === 'cfpSubmission' ? [linked] : [])]),
   });
-  const instruction = 'Submit the erasure as the operator for an accepted, verified mailbox of the linked account. An anonymized alias cannot be verified; use a real mailbox of that account. If no mailbox is verified, ask the subject to verify one in the identity provider first. If this screen rejects it, try another verified mailbox of the same account; if none is accepted, stop and escalate. Retrying an unverified address or alias leaves any account-keyed rows under other addresses outside scope.';
+  const retryInstruction = 'Submit the erasure as the operator for an accepted, verified mailbox of the linked account. An anonymized alias cannot be verified; use a real mailbox of that account. If no mailbox is verified, ask the subject to verify one in the identity provider first. If this screen rejects it, try another verified mailbox of the same account; if none is accepted, stop and escalate. Retrying an unverified address or alias leaves any account-keyed rows under other addresses outside scope.';
+  const observedInstruction = `This erasure observed an address-matched registration or CFP submission linked to an account not verified for this request. Address-matched data was erased. Account-keyed rows under other addresses, if any, were outside this erasure's scope. ${retryInstruction}`;
   for (let attempt = 0; attempt < 2; attempt++) {
     const result = await eraseDataSubject(state.db, { ...input, subjectEmail: link === 'alias' ? anonymizeEmail(email) : email, confirm: true });
     expect(result.reason).toBe('UNVERIFIED_LINKED_ACCOUNT_ROWS_RETAINED');
-    expect(erasureSuccessToast(result)).toBe(`Erasure completed. UNVERIFIED_LINKED_ACCOUNT_ROWS_RETAINED: linked account rows under other addresses, if any, were outside the erasure scope. ${instruction}`);
-    expect(state.rows[attempt].notes).toBe(`UNVERIFIED_LINKED_ACCOUNT_ROWS_RETAINED: ${instruction}`);
+    expect(erasureSuccessToast(result)).toBe(`Erasure completed. UNVERIFIED_LINKED_ACCOUNT_ROWS_RETAINED: ${observedInstruction}`);
+    expect(state.rows[attempt].notes).toBe(`UNVERIFIED_LINKED_ACCOUNT_ROWS_RETAINED: ${retryInstruction}`);
     expect(isFixedRequestNote(state.rows[attempt].notes as string)).toBe(true);
     expect(linked.email).toBe(anonymizeEmail(email));
     expect(registration).toMatchObject({ email: 'registration@example.com', firstName: 'Ada' });
@@ -522,4 +523,14 @@ it('records address-only refusal discovered during ownership refresh', async () 
   const request = await createErasureRequest(state.db, input);
   expect(request).toMatchObject({ activeErasureKey: subjectLedgerKey(email), verifiedClerkIds: [], accountClaimRefusalReason: 'UNSUPPORTED_ACCOUNT_ID_ADDRESS_ONLY' });
   expect(state.rows[0].notes).toBe('UNSUPPORTED_ACCOUNT_ID_ADDRESS_ONLY');
+});
+it.each(['AuditLog', 'DomainEvent'] as const)('binds verification evidence to the exact action in %s', model => {
+ const field = model === 'AuditLog' ? 'diff' : 'payload';
+ const row = { id: 'audit_1', actorType: 'HUMAN', actorId: 'user_operator', entityType: 'DataSubjectRequest', entityId: 'request_1', createdAt: new Date() };
+ const receipt = processReceipt({ subjectEmail: email, requestId: 'request_1', status: 'COMPLETED', pass: 1, verifiedAt: new Date(0).toISOString() });
+ const read = (action: string, evidence: object) => canonicalReceiptDelta(model, { ...row, action, name: action, [field]: evidence }, context);
+ expect(read('data_subject.erasure_verified', receipt)).toEqual({});
+ for (const action of ['data_subject.erasure', 'data_subject.export', 'data_subject.watchdog_failed']) expect(() => read(action, receipt)).toThrow(new Error('Unverifiable process evidence'));
+ for (const evidence of [processReceipt({ subjectEmail: email, requestId: 'request_1', status: 'COMPLETED' }), { ...receipt, verifiedAt: undefined }, { ...receipt, pass: undefined }, { ...receipt, status: 'FAILED' }])
+  expect(() => read('data_subject.erasure_verified', evidence)).toThrow(new Error('Unverifiable process evidence'));
 });
