@@ -147,7 +147,7 @@ describe("pure catalog export projection", () => {
   });
   it("states exactly the coordinator disclosure", () => {
     expect(EXPORT_PROJECTION_KNOWN_LIMITS).toEqual([
-      "Subject and identity fields are exported as stored only when caller-supplied provenance establishes ownership by email or Clerk id, directly or through an authorized parent, and the row is not a pre-transfer child. Such content may include third-party details. Phone-only matches and rows created at or before a parent transfer (or with unknown creation time after a transfer) use the strict allowlist for those fields. Billing text is exported as stored only to the purchaser under those ownership rules; billing-contact-only subjects receive the strict allowlist. TicketOrder requires a matching purchaser or billing email regardless of provenance. Other free text and payloads retain only whole subject identifiers and canonical four-digit-year ISO timestamps under JSON date keys; other JSON scalars are masked. Declared scalar and enum fields use their separate allowlists, and nullable text may remain null; name-only matching is not attempted. Sealed values require a field-specific opener and otherwise are never emitted. Unsealed scalar text exceeding the per-string limit or starting with the sealed prefix is masked; structured payload, decryption, and aggregate-limit failures reject the row.",
+      "Subject and identity fields are exported as stored only when caller-supplied provenance establishes ownership by email or Clerk id, directly or through an authorized parent, and the row is not a pre-transfer child. Such content may include third-party details. Phone-only matches and rows created at or before a parent transfer use the strict allowlist for those fields; rows with a createdAt field and missing or mismatched provenance creation time are rejected. Billing text is exported as stored only to the purchaser under those ownership rules; billing-contact-only subjects receive the strict allowlist. TicketOrder requires a matching purchaser or billing email regardless of provenance. Other free text and payloads retain only whole subject identifiers and canonical four-digit-year ISO timestamps under JSON date keys; other JSON scalars are masked. Declared scalar and enum fields use their separate allowlists, and nullable text may remain null; name-only matching is not attempted. Sealed values require a field-specific opener and otherwise are never emitted. Unsealed scalar text exceeding the per-string limit or starting with the sealed prefix is masked; structured payload, decryption, and aggregate-limit failures reject the row.",
     ]);
   });
   it("charges decrypted answer strings and arrays to the row's limits", () => {
@@ -601,4 +601,19 @@ it.each(["email", "clerk", "parent", "phone-only", "actor", "receipt", "unverifi
 );
 it.each(["actor", "receipt", "unverified-parent"])("never grants authored prose to %s provenance", by => {
   expect(project("Registration", { firstName: "foreign name" }, 1, { by, rowCreatedAt: date } as ExportProvenance).firstName).toBe("[redacted]");
+});
+
+
+it("documents strict transfer projection and rejection of missing or mismatched creation provenance", () => {
+  expect(EXPORT_PROJECTION_KNOWN_LIMITS.join(" ")).toContain("Phone-only matches and rows created at or before a parent transfer use the strict allowlist for those fields; rows with a createdAt field and missing or mismatched provenance creation time are rejected.");
+  for (const rowCreatedAt of [undefined, null, new Date(date.getTime() + 1)]) {
+    expect(() => project("RegistrationAnswer", { value: "private answer" }, 1,
+      { by: "parent", parentTransferredAt: date, rowCreatedAt })).toThrow("EXPORT_PROJECTION_INVALID");
+  }
+  for (const createdAt of [new Date(date.getTime() - 1), date]) {
+    expect(project("RegistrationAnswer", { value: "private answer", createdAt }, 1,
+      { by: "parent", parentTransferredAt: date, rowCreatedAt: createdAt }).value).toBe("[redacted]");
+  }
+  expect(project("RegistrationAnswer", { value: "private answer" }, 1,
+    { by: "phone-only", rowCreatedAt: date }).value).toBe("[redacted]");
 });
