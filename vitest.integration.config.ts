@@ -29,9 +29,10 @@ export default defineConfig({
     include: ["tests/integration/**/*.{test,integration}.ts"],
     exclude: [
       ...configDefaults.exclude,
-      // Standalone proof scripts, not Vitest suites. The coverage proof requires
-      // a loopback database named dsar_coverage_proof and is run with tsx.
+      // Standalone proof scripts, not Vitest suites. These proofs require
+      // a loopback database named dsar_coverage_proof and run explicitly with tsx.
       "tests/integration/data-subject-coverage.integration.ts",
+      "tests/integration/data-subject-erasure.integration.ts",
       // Importing any volunteer proof
       // calls process.exit(1) unless DATABASE_URL is that script's exact
       // disposable proof URL (user volunteer_dev, port 56327). Captured

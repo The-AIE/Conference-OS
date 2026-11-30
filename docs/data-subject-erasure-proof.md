@@ -1,8 +1,9 @@
 # PostgreSQL erasure proof
 
 The standalone proof exercises the public erasure entry and internal pass and
-verification boundaries against committed migrations. Vitest does not execute
-this integration entry; run it explicitly from the repository root:
+verification boundaries against committed migrations. The default Vitest config
+collects only unit/spec tests; `vitest.integration.config.ts` explicitly excludes
+this standalone entry. Run it explicitly with `tsx` from the repository root:
 
 ```sh
 npm ci

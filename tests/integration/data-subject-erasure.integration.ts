@@ -15,7 +15,7 @@ import { discoverErasure } from "../../src/lib/data-subject-rights/erasure-disco
 import { executeErasurePass } from "../../src/lib/data-subject-rights/erasure-pass";
 import { verifyErasure } from "../../src/lib/data-subject-rights/erasure-verification";
 import { subjectCoverageContext } from "../../src/lib/data-subject-rights/coverage";
-import { anonymizeEmail, volunteerErasedAlias, subjectLedgerKey } from "../../src/lib/data-subject-rights/alias";
+import { accountErasureKey, anonymizeEmail, volunteerErasedAlias, subjectLedgerKey } from "../../src/lib/data-subject-rights/alias";
 import { ERASURE_PROCESS_ACTION, ERASURE_VERIFIED_ACTION, EXPORT_PROCESS_ACTION } from "../../src/lib/data-subject-rights/receipts";
 
 const url = process.env.DATABASE_URL ?? "";
@@ -328,7 +328,8 @@ async function main() {
   });
   for (const sameAddress of [true, false]) await check(sameAddress ? "same-address concurrent admission keeps one claim" : "two verified mailboxes concurrently share one account claim", async () => {
     const first = f.email(`exclusive-${sameAddress}-a`), second = sameAddress ? first : f.email("exclusive-b");
-    if (!sameAddress) for (const email of [first, second]) f.verified.set(email, ["user_" + f.id("exclusive-account")]);
+    const verifiedAccount = "user_" + f.id("exclusive-account");
+    if (!sameAddress) for (const email of [first, second]) f.verified.set(email, [verifiedAccount]);
     const read = barrier(), committed = barrier();
     let arrivals = 0;
     const boundary = (secondClient: boolean) => ({ afterCommit: secondClient ? undefined : committed,
@@ -347,6 +348,11 @@ async function main() {
     assert.equal((results[1] as PromiseRejectedResult).reason.message, ACTIVE);
     const rows = await f.db.dataSubjectRequest.findMany({ where: { subjectEmail: { in: [subjectLedgerKey(first), subjectLedgerKey(second)] } } });
     assert.equal(rows.length, 1); assert.equal(rows[0].status, "PROCESSING"); assert.equal(rows[0].notes, "Erasure in progress");
+    if (!sameAddress) {
+      const expectedAccountKey = accountErasureKey(verifiedAccount);
+      assert.ok(expectedAccountKey?.startsWith("dsa1."));
+      assert.equal(rows[0].activeErasureKey, expectedAccountKey);
+    }
     const snapshot = rows[0]; await failed(admit(second), ACTIVE);
     assert.deepEqual(await f.db.dataSubjectRequest.findUniqueOrThrow({ where: { id: snapshot.id } }), snapshot);
     await finishClaim(first);
