@@ -81,7 +81,8 @@ test("stamp and ledger preserve TLS negotiation only for TLS connections", async
 test("stamp and ledger clients use the effective host and requested TLS policy", async () => {
   for (const host of ["database.example", "localhost", "127.0.0.1", "[::1]"]) {
     const config = await effectiveDefaultStampConfig(urlFor(`reader@${host}/app?query_timeout=60000&statement_timeout=60000`));
-    assert.deepEqual(config.ssl, { rejectUnauthorized: true });
+    assert.equal(config.ssl.rejectUnauthorized, true);
+    assert.equal(typeof config.ssl.checkServerIdentity, "function");
     for (const name of ["connectionTimeoutMillis", "statement_timeout", "query_timeout"]) assert.equal(config.poolOptions[name], 10_000);
     assert.equal(Number(config.statement_timeout), 10_000); assert.equal(Number(config.query_timeout), 10_000);
   }
@@ -109,7 +110,8 @@ test("sslrootcert fails closed when it cannot be used safely", async (t) => {
 });
 test("sslrootcert=system keeps the default trust store for verified real pg clients", async () => {
   const config = await effectiveDefaultStampConfig(urlFor("reader@database.example/app?sslrootcert=system"));
-  assert.deepEqual(config.ssl, { rejectUnauthorized: true });
+  assert.equal(config.ssl.rejectUnauthorized, true);
+    assert.equal(typeof config.ssl.checkServerIdentity, "function");
 });
 test("stamp reader refuses transport failures through the real Prisma adapter", async (t) => {
   for (const [name, secure, event, code, expected] of [
@@ -141,4 +143,15 @@ test("default stamp client reports dependency loading failures without leaking d
   await assert.rejects(createDefaultStampClient(urlFor("reader@localhost/app"), {
     loadPrismaClient: async () => { throw new Error("sensitive dependency location"); },
   }), (error) => error.code === "STAMP_CLIENT_LOAD_FAILED" && !/sensitive/.test(error.message));
+});
+
+test("certificate identity is checked against the actual host even for IP connections", async () => {
+  const certificate = { subject: { CN: "localhost" }, subjectaltname: "DNS:localhost" };
+  for (const host of ["localhost", "127.0.0.1", "[::1]"]) {
+    const { ssl } = await effectiveDefaultStampConfig(urlFor(`reader@${host}/app`));
+    // pg omits SNI for IP addresses; Node otherwise checks its default localhost.
+    const error = ssl.checkServerIdentity?.("localhost", certificate);
+    if (host === "localhost") assert.equal(error, undefined);
+    else assert.equal(error?.code, "ERR_TLS_CERT_ALTNAME_INVALID");
+  }
 });

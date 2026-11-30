@@ -3,6 +3,7 @@
  * SPDX-License-Identifier: AGPL-3.0-or-later
  */
 import { X509Certificate } from "node:crypto";
+import { checkServerIdentity } from "node:tls";
 import { pgConfigForDatabaseUrl } from "./migration-ledger-renames.mjs";
 
 // Only fixed errors cross the build boundary: no driver messages or values.
@@ -62,16 +63,20 @@ export async function createDefaultStampClient(databaseUrl, options = {}) {
     const { connectionString, ...config } = pgConfigForDatabaseUrl(parsed.toString(), {
       connectionTimeoutMillis: 10_000, statement_timeout: 10_000, query_timeout: 10_000,
     }, { verifyFull: true });
+    const host = new URL(connectionString).hostname.replace(/^\[|\]$/g, "");
+    // pg omits SNI for IP hosts. Pin identity checks to the actual target rather
+    // than letting Node verify its default "localhost" on an existing socket.
+    config.ssl.checkServerIdentity = (_servername, certificate) => checkServerIdentity(host, certificate);
     if (typeof config.ssl.ca === "string") {
       const certificates = config.ssl.ca.match(/-----BEGIN CERTIFICATE-----[\s\S]*?-----END CERTIFICATE-----/g);
       if (!certificates?.length || config.ssl.ca.replace(/-----BEGIN CERTIFICATE-----[\s\S]*?-----END CERTIFICATE-----/g, "").trim()) throw refusal("STAMP_TLS_READ_FAILED");
       try { certificates.forEach((pem) => new X509Certificate(pem)); }
       catch { throw refusal("STAMP_TLS_READ_FAILED"); }
     }
-    let module;
-    try { module = await (options.loadPrismaClient ?? (() => import("./lib/prisma-client.mjs")))(); }
+    let loadedModule;
+    try { loadedModule = await (options.loadPrismaClient ?? (() => import("./lib/prisma-client.mjs")))(); }
     catch { throw refusal("STAMP_CLIENT_LOAD_FAILED"); }
-    return module.createPrismaClient(connectionString, config);
+    return loadedModule.createPrismaClient(connectionString, config);
   } catch (error) { throw refusal(failureCode(error)); }
 }
 async function withTimeout(operation, milliseconds) {
