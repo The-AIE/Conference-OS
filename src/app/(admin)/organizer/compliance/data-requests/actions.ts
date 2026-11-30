@@ -32,7 +32,7 @@ export type EraseActionResult =
   | {
       success: true;
       requestId: string;
-      reason?: 'UNVERIFIED_LINKED_ACCOUNT_ROWS_RETAINED' | 'UNSUPPORTED_ACCOUNT_ID_ADDRESS_ONLY' | 'UNVERIFIED_LINKED_ACCOUNT_ROWS_RETAINED; UNSUPPORTED_ACCOUNT_ID_ADDRESS_ONLY';
+      reason?: Awaited<ReturnType<typeof eraseDataSubject>>['reason'];
       alreadyErased: boolean;
       anonymizedEmail: string;
       registrationsUpdated: number;

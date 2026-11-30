@@ -199,6 +199,23 @@ This change covers process evidence and the existing erasure models, not full
 catalog erasure or post-commit verification.
 Export content itself remains subject data and needs the handling described above.
 
+The internal catalog orchestrator is not yet wired into the public entry; a
+separate activation change is required. The internal path distinguishes two fixed waiver failure notes. Before any erasure pass
+commits, it records "Volunteer waiver acceptance requires manual review before erasure".
+After a pass commits, it records "A volunteer waiver was found after erasure writes were committed; manual review required; erasure is partially applied."
+Both require manual review and leave the request FAILED, never COMPLETED. The
+second note means committed pass writes remain; failure does not undo them.
+
+The internal path reports account links outside verified ownership if a committed
+pass or its clean verification snapshot observes them on a registration or CFP
+submission that still matches the subject. This includes a link added after the pass
+to a row anonymized for the same subject, because its anonymized mailbox still
+matches. A row keyed to another subject whose Clerk link changes to an unverified
+account no longer matches either subject anchor: the ownership check fails, the
+request ends `FAILED` with `ERASURE_FAILED`, and no completed account-retention
+result is recorded. Completion attests to its clean snapshot; later changes require
+a fresh request.
+
 Erasure admission checks provider-verified email ownership and requires a recognized operator ID; unavailable or ambiguous ownership refuses admission.
 An unsupported provider ID permits an address-only claim with `UNSUPPORTED_ACCOUNT_ID_ADDRESS_ONLY`. Verifying the account again does not change its identifier. Work with the operator to arrange a supported account identifier or provider integration before account-wide erasure; a verified-address retry remains address-only while the identifier is unsupported.
 Verified addresses on one account share an active claim. Existing PROCESSING claims for any verified mailbox, including legacy null-key rows, block another mailbox's admission.
