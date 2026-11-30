@@ -11,19 +11,19 @@ const directory = "src/lib/data-subject-rights/";
 // Runtime tests independently prove their stored effects; changing a hash needs review.
 const contracts: Record<string, Record<string, string>> = {
  "erasure-orchestration": {
-  "eraseDataSubject": "e95a6027fc2f5990757586971dc897f7a8f1dde4788f8f06a112fb7899f464e2"
+  "eraseDataSubject": "02d5ca1c678debe9c5516df35a1ed18e690252890e6892c31e255c7961b27143"
  },
  "erasure-verification": {
   "verifyErasure": "63278fe62e4128c9d3e4b313ae654cd824ab9a6201badaa46d97178ca323cec1"
  },
  "requests": {
   "assertErasureClaim": "455773c3cecd8f3f2ad95cab5925d36d9df5605a17657f8f997a38945364bb6f",
-  "progressErasureRequest": "5b0d0e27af5a0f05634a1fce2ef72d63c049dbabf69fc664e8a7ae5a36405d33",
+  "progressErasureRequest": "b98c4af523b616448291c53bb75245ecb7aa9ce510c561665177e1db2f2f08ad",
   "completeErasureRequest": "ab1b893cf88a20139e3f678892d002dcdba0b8292ff50aaf2e9830fbb07812ef",
-  "failErasureRequest": "0b5284b586d64518fc84665770edd1ebe8a1ade70793d21d48f2f98ccab58418"
+  "failErasureRequest": "85656fbd6a772f8d485b1239a30a862f53fe6993d44e4e7184498af4153c0f4c"
  },
  "alias": {
-  "canonicalLedgerDelta": "46d74b4c46f25ae5a24a23df1033a9e218a41d4664fbed95a1de23374952b2b5"
+  "canonicalLedgerDelta": "77afee32858a51bf37915045ad3aff57d2e3d813fcf4971d2a06a2ae0ad3031c"
  }
 };
 const imports: Record<string, string[]> = {
@@ -85,4 +85,12 @@ it("rejects a write added inside assertErasureClaim", () => {
  expect(text).toContain(before);
  expect(() => guard("requests", text.replace(before,
   "  await db.dataSubjectRequest.update({ where: { id: claim.id }, data: { status: 'COMPLETED' } });\n" + before))).toThrow();
+});
+it.each([
+ ["phoneOnlyRowsRetained ||= committed.reason", "phoneOnlyRowsRetained &&= committed.reason"],
+ ["verifiedAt: verification.verifiedAt, progress: verification.progress", "...verification"],
+ ["error.code === 'P2028'", "false"],
+])("rejects loss of the P4 safety contract: %s", (before, after) => {
+ const text = source("erasure-orchestration"); expect(text).toContain(before);
+ expect(() => guard("erasure-orchestration", text.replace(before, after))).toThrow();
 });

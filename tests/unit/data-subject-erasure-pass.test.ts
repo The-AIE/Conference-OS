@@ -39,7 +39,11 @@ it("commits one serializable pass and rechecks by ID only before writing", async
  const calls = state.calls.filter(c => c.transaction);
  expect(calls[0]).toMatchObject({ delegate: "dataSubjectRequest", method: "findUnique", args: { where: { id: "request" } } });
  for (const call of calls.filter(c => c.method === "findMany")) expect(Object.keys(call.args.where as object)).toEqual(["id"]);
- for (const call of calls.filter(c => c.method === "updateMany")) expect(call.args.where).toEqual({ id: "subject" });
+ for (const call of calls.filter(c => c.method === "updateMany")) {
+  const spec = policies.find(s => s.delegate === call.delegate)!, row = fixture(spec.model).row;
+  const selectors = [...spec.email ?? [], ...(spec.id ?? []).map(([field]) => field), ...(spec.actor ? ["actorId"] : [])];
+  expect(call.args.where).toEqual({ id: "subject", ...Object.fromEntries(selectors.map(field => [field, row[field]])) });
+ }
  expect(state.rows("dataSubjectRequest")[0].status).toBe("PROCESSING");
  const receipt = state.rows("auditLog").at(-1)!;
  expect(receipt.diff).toEqual({ subjectKey: state.claim.subjectEmail, requestId: "request", status: "PROCESSING", pass: 1, counts: { rowsUpdated: 49 } });
@@ -111,7 +115,7 @@ it("phone-only CRM ownership never acquires enrichment authority through an alia
  expect(verify.ids.CrmContactEnrichment).toEqual([]);
  expect((await executeErasurePass(state.db, verify, state.claim)).rowsUpdated).toBe(0);
  const restart = await discoverErasure(state.db, subject);
- expect(restart.ids.CrmContact).toEqual(["subject"]);
+ expect(restart.ids.CrmContact).toEqual([]);
  expect(restart.ids.CrmContactEnrichment).toEqual([]);
  expect((await executeErasurePass(state.db, restart, state.claim)).rowsUpdated).toBe(0);
  expect(JSON.stringify([state.rows("crmContactEnrichment"), state.rows("crmContactLink")])).toBe(before);
@@ -326,6 +330,7 @@ it.each(["reason", "detail", "code"])("legacy %s evidence remains FAILED in both
  expect(state.rows("domainEvent")[2].dispatchedAt).toEqual(createdAt);
 });
 it.each([
+ "PHONE_ONLY_ROWS_RETAINED",
  "UNVERIFIED_LINKED_ACCOUNT_ROWS_RETAINED",
  "UNSUPPORTED_ACCOUNT_ID_ADDRESS_ONLY",
  "UNVERIFIED_LINKED_ACCOUNT_ROWS_RETAINED; UNSUPPORTED_ACCOUNT_ID_ADDRESS_ONLY",
@@ -337,4 +342,64 @@ it.each([
  await executeErasurePass(state.db, await discoverErasure(state.db, subject), state.claim);
  expect(state.rows("dataSubjectRequest")[1]).toMatchObject({ notes: reason, status: "COMPLETED", updatedAt: createdAt });
  expect(state.rows("auditLog")[2].diff).toEqual(diff);
+});
+
+it.each(["Registration", "ScholarshipApplication", "VolunteerProfile", "BroadcastRecipient", "VolunteerSignup", "CommPreference", "CrmContact"])("%s shared-phone neighbour and all its dependents remain byte-for-byte unchanged", async model => {
+ const state = setup(), spec = policies.find(s => s.model === model)!;
+ state.rows(spec.delegate)[1].phone = "5551234567";
+ const before = JSON.stringify(policies.map(s => state.rows(s.delegate)[1]));
+ const result = await executeErasurePass(state.db, await discoverErasure(state.db, subject), state.claim);
+ expect(JSON.stringify(policies.map(s => state.rows(s.delegate)[1]))).toBe(before);
+ expect(state.rows(spec.delegate)[0].phone).toBeNull();
+ expect(result).toMatchObject({ reason: "PHONE_ONLY_ROWS_RETAINED" });
+ expect(state.rows("dataSubjectRequest")[0].notes).toBe("PHONE_ONLY_ROWS_RETAINED: Rows matched only by a supplied phone number were left unchanged. If these rows belong to the subject, resubmit with their address after the person verifies it.");
+ expect(state.rows("auditLog").at(-1)!.diff).toMatchObject({ reason: "PHONE_ONLY_ROWS_RETAINED" });
+});
+it("omits the phone retention reason when no phone-only candidates exist", async () => {
+ const state = setup();
+ expect(await executeErasurePass(state.db, await discoverErasure(state.db, subject), state.claim)).not.toHaveProperty("reason");
+ expect(state.rows("auditLog").at(-1)!.diff).not.toHaveProperty("reason");
+});
+it.each(["NewsletterSubscriber", "VirtualRegistration", "Invitee", "SupportCaseParticipant"])("%s can erase a new subscription and case variants without alias collisions", async model => {
+ const state = setup(model), spec = policies.find(s => s.model === model)!;
+ const original = structuredClone(state.rows(spec.delegate)[0]);
+ await executeErasurePass(state.db, await discoverErasure(state.db, subject), state.claim);
+ state.rows(spec.delegate).push({ ...original, id: "newRow" }, { ...original, id: "caseRow", email: email.toUpperCase() });
+ await executeErasurePass(state.db, await discoverErasure(state.db, subject), state.claim);
+ const rows = state.rows(spec.delegate).filter(r => r.id !== "neighbor");
+ expect(new Set(rows.map(r => r.email)).size).toBe(3);
+ expect(rows.every(r => String(r.email).endsWith("@erased.invalid"))).toBe(true);
+ expect((await discoverErasure(state.db, subject)).ids[model]).toEqual(["caseRow", "newRow", "subject"]);
+});
+it("rejects oversized budgets and stops discovery at the first overflowing page", async () => {
+ const state = setup("Registration");
+ for (let i = 0; i < 250; i++) state.rows("registration").push({ ...fixture("Registration").row, id: `extra${i}` });
+ await expect(discoverErasure(state.db, subject, [], 1)).rejects.toThrow("ERASURE_ROW_LIMIT_EXCEEDED");
+ expect(state.calls.filter(c => c.delegate === "registration" && c.method === "findMany")).toHaveLength(1);
+ await expect(discoverErasure(state.db, subject, [], 5001)).rejects.toThrow("Invalid erasure pass budget");
+ const empty = { subject, ids: {}, ledgerIds: [], retained: [] };
+ await expect(executeErasurePass(state.db, empty, state.claim, { maxRows: 5001 })).rejects.toThrow("Invalid erasure pass budget");
+ expect(state.attempts()).toBe(0);
+});
+it("adds current owning columns to write predicates", async () => {
+ const state = setup("RegistrationAnswer");
+ await executeErasurePass(state.db, await discoverErasure(state.db, subject), state.claim);
+ expect(state.calls.find(c => c.delegate === "registration" && c.method === "updateMany")!.args.where).toEqual({ id: "subject", email, clerkUserId: "user_Ada" });
+ expect(state.calls.find(c => c.delegate === "registrationAnswer" && c.method === "updateMany")!.args.where).toEqual({ id: "subject", registrationId: "subject" });
+});
+it("rejects a phone-only root injected into an observation before writing dependents", async () => {
+ const state = setup("RegistrationAnswer"), observation = await discoverErasure(state.db, subject);
+ state.rows("registration")[1].phone = "5551234567";
+ const forged = { ...observation, ids: { ...observation.ids, Registration: ["neighbor"], RegistrationAnswer: ["neighbor"] } };
+ await expect(executeErasurePass(state.db, forged, state.claim)).rejects.toThrow("ownership changed");
+ expect(state.calls.filter(c => c.transaction && !c.method.startsWith("find"))).toEqual([]);
+});
+it("rewrites historical ledger rows using at most 100 IDs per transaction read", async () => {
+ const state = setup("NewsletterSubscriber");
+ for (let i = 0; i < 201; i++) state.rows("dataSubjectRequest").push({ id: `history${i}`, type: "EXPORT", status: "COMPLETED", subjectEmail: email, updatedAt: new Date(0), notes: "private", requestedByClerkId: "admin" });
+ await executeErasurePass(state.db, await discoverErasure(state.db, subject), state.claim);
+ const reads = state.calls.filter(c => c.transaction && c.delegate === "dataSubjectRequest" && c.method === "findMany");
+ expect(reads.length).toBeGreaterThanOrEqual(3);
+ for (const read of reads) expect((read.args.where as { id: { in: string[] } }).id.in.length).toBeLessThanOrEqual(100);
+ expect(state.rows("dataSubjectRequest").slice(1).every(r => r.subjectEmail === state.claim.subjectEmail && r.notes === "Historical request evidence retained; personal details removed.")).toBe(true);
 });

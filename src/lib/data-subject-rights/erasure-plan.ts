@@ -6,7 +6,7 @@
 import { isDeepStrictEqual } from "node:util";
 import {
   anonymizeEmail, isAnonymizedEmail, isErasedCapability, normalizeSubjectEmail,
-  parseErasedAlias, subjectEmailLookupValues, volunteerErasedAlias, phoneOnlyContactAlias,
+  parseErasedAlias, subjectEmailLookupValues, volunteerErasedAlias,
 } from "./alias";
 import type { CoverageContext } from "./coverage";
 import { COVERAGE_MODELS } from "./coverage-models";
@@ -126,9 +126,6 @@ function terminal(
       const email = scalar(value);
       if (email === null) return null;
       if (keyed(email)) return normalizeSubjectEmail(email);
-      if (spec.model === "CrmContact" && !isAnonymizedEmail(bag.subjectEmail) && !emailValueMatches(email, bag.emails)) {
-        return phoneOnlyContactAlias(bag.subjectEmail, row.id);
-      }
       return isAnonymizedEmail(bag.subjectEmail) ? alias : volunteerErasedAlias(bag.subjectEmail, row.id);
     }
     case "empty":

@@ -325,11 +325,11 @@ const INTENDED_DECLARATION_CHANGES = {
   // Erasure uses verified account IDs; export retains legacy registration attribution.
   "subject.ts:findSubjectRegistrations": "92851a37702340d85ddb60fc5cb9d8b83a836b7f69b80b55069d33b024dab9a3",
   // M2 exposes the fixed retained-account reason in the operator result.
-  "subject.ts:EraseDataSubjectResult": "82f571268088a50e8eabbbd7ef0aad2971af12888ac53ba0e1febfe4c78629e8",
+  "subject.ts:EraseDataSubjectResult": "0e7626cce218eb5d4d44dc4318e3629675f3b4036b5cc4d396a7f5a5e64c426a",
   // P5 resolves the exact entry bridge to the live catalog orchestration body.
   "erase.ts:eraseDataSubject": ERASURE_ACTIVATION.sha256,
   // P3b rewrites discovered ledger history and commits export receipts atomically.
-  "export.ts:exportDataSubject": "2f4bb5e962bbbb6fd817a8a6ad4b499e0153119a4b88009e6f82f5f50fd58326",
+  "export.ts:exportDataSubject": "10d47d24ddc27295f3bf8f25c0560ea8131b13b50d876d2c38578d76a7f64374",
   // Use the canonical alias module instead of the local unsalted implementation.
   "subject.ts:ERASED_EMAIL_DOMAIN": null,
   // P4 gives each subject transaction a 60-second execution budget.
@@ -433,11 +433,13 @@ test("the live guard rejects unlisted declarations in unchanged and activated mo
 
 test("the live guard rejects drift in unchanged and intentionally changed declarations", () => {
   for (const [fileName, oldText, newText] of [
+    ["subject.ts", "reason?: 'PHONE_ONLY_ROWS_RETAINED'", "reason?: 'UNREVIEWED_RETAINED_CODE'"],
     ["subject.ts", "const ERASE_SERIALIZABLE_ATTEMPTS = 3", "const ERASE_SERIALIZABLE_ATTEMPTS = 4"],
     ["subject.ts", "  | 'newsletterSubscriber'", "  | 'sponsor'"],
     ["subject.ts", "const ERASE_DATA_SUBJECT_TX_TIMEOUT_MS = 60_000", "const ERASE_DATA_SUBJECT_TX_TIMEOUT_MS = 30_000"],
     ["erase.ts", "Erasure completed (no matching records; no-op).", "Different erasure note"],
     ["export.ts", "Export in progress", "Different export note"],
+    ["erase.ts", "if (verification.pending)", "if (false && verification.pending)"],
   ]) {
     const files = liveFiles().map(file => file.name === fileName ? { ...file, text: file.text.replace(oldText, newText) } : file);
     assert.ok(files.find(file => file.name === fileName).text.includes(newText));
