@@ -100,12 +100,12 @@ describe('quote-card-data API', () => {
     expect(res.status).toBe(404);
   });
 
-  it('returns payload for SELECTED quotes', async () => {
+  it('returns payload for PUBLISHED quotes', async () => {
     mocks.findFirst.mockResolvedValue({
       id: 'quote-one',
       quoteText: 'We must treat model evaluation as a product surface.',
       speakerName: null,
-      status: 'SELECTED',
+      status: 'PUBLISHED',
       session: {
         id: 'session-one',
         title: 'Eval as Product',
@@ -133,6 +133,7 @@ describe('quote-card-data API', () => {
     const body = await res.json();
     expect(body.speakerName).toBe('Alex Rivera');
     expect(body.eventSlug).toBe('event-one');
+    expect(body.status).toBe('PUBLISHED');
     expect(body.quoteText).toContain('model evaluation');
   });
 });

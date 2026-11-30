@@ -40,10 +40,6 @@ import {
   sanitizeAndNonceCustomHeadScripts,
 } from '@/lib/security-headers';
 import { isPrivateVisibility } from '@/lib/event-access';
-import {
-  isEventAccessPath,
-  resolveEventAccessGate,
-} from '@/lib/event-access-server';
 import { buildEventSegmentIcons } from '@/lib/event-favicon';
 import { withLegacySiteIcon } from '@/lib/site-favicon';
 import { buildPublicAnalyticsPlan } from '@/lib/analytics-tags';
@@ -135,18 +131,6 @@ export default async function EventPublicLayout({
         getCachedOrgRootBranding(),
       ])
     : null;
-
-  // Require an unlock cookie for password-protected private events across all public event pages.
-  const onAccessPath = await isEventAccessPath(eventSlug);
-  const gate = await resolveEventAccessGate({
-    visibility: event.visibility,
-    accessPasswordHash: event.accessPasswordHash,
-    eventSlug,
-    isAccessPath: onAccessPath,
-  });
-  if (!gate.allowed) {
-    redirect(`/events/${eventSlug}/access`);
-  }
 
   // Show the full demo role bar only after explicit opt-in through the UI-only cookie. Ordinary
   // public visits retain the attendee view and a compact opt-in notice.

@@ -260,3 +260,11 @@ and sponsor lists, speaker previews, testimonials, and demo discovery. Selecting
 a private event as the homepage feature does not publish it there. Public quote
 cards require a published quote and session; selected quotes are not public
 previews. Draft recap summaries are withheld from attendee page data.
+
+Password-protected event pages and downloads require an unlock cookie on each
+request. Changing the event password invalidates earlier unlock cookies. The
+access form allows ten attempts per event and client address in fifteen minutes
+when rate limiting is enabled. Production defaults to shared database buckets;
+local, test, and preview environments default to in-memory buckets.
+Configure `EVENT_ACCESS_SECRET` (or the existing `NEXTAUTH_SECRET` /
+`CLERK_SECRET_KEY` fallback) outside development to sign unlock cookies.

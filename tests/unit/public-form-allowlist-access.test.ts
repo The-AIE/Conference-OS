@@ -161,7 +161,7 @@ describe('verifyEventAccessPasswordAction public allowlist', () => {
     assertNoSecrets(logged);
     expect(state.verifyEventAccessPassword).toHaveBeenCalledWith('correct-horse', HASH);
     expect(state.setEventAccessCookie).toHaveBeenCalledTimes(1);
-    expect(state.setEventAccessCookie).toHaveBeenCalledWith(SLUG);
+    expect(state.setEventAccessCookie).toHaveBeenCalledWith(SLUG, HASH);
     expect(state.verifyEventAccessPassword.mock.invocationCallOrder[0]).toBeLessThan(
       state.setEventAccessCookie.mock.invocationCallOrder[0]
     );

@@ -55,7 +55,7 @@ export async function verifyEventAccessPasswordAction(input: {
   }
 
   const ip = await clientIpForEventAccess();
-  const rl = checkEventAccessRateLimit(`evt-access:${eventSlug}:${ip}`);
+  const rl = await checkEventAccessRateLimit(`evt-access:${eventSlug}:${ip}`);
   if (!rl.allowed) {
     return {
       ok: false,
@@ -90,6 +90,6 @@ export async function verifyEventAccessPasswordAction(input: {
     return { ok: false, error: 'Incorrect password.' };
   }
 
-  await setEventAccessCookie(eventSlug);
+  await setEventAccessCookie(eventSlug, event.accessPasswordHash!);
   return { ok: true, redirectTo: safeNextPath(eventSlug, input.nextPath) };
 }
