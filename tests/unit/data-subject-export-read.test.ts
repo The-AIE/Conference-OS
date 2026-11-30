@@ -158,7 +158,7 @@ it.each(["delegate", "raw", "provider", "ambiguous", "key", "input", "limit"])("
   if (failure === "key") vi.stubEnv("DATA_SUBJECT_ERASURE_KEY", "");
   if (failure === "limit") state.tables.newsletterSubscriber = Array.from({ length: 5001 }, (_, i) => ({ ...exportRow("NewsletterSubscriber"), id: String(i).padStart(5, "0") }));
   const before = structuredClone(state.tables);
-  await expect(collectSubjectExport(state.db, { subjectEmail: failure === "input" ? "invalid" : email })).rejects.toThrow(/^EXPORT_COLLECTION_FAILED$/);
+  await expect(collectSubjectExport(state.db, { subjectEmail: failure === "input" ? "invalid" : email })).rejects.toThrow(failure === "limit" ? /^EXPORT_ROW_LIMIT_EXCEEDED$/ : /^EXPORT_COLLECTION_FAILED$/);
   expect(state.tables).toEqual(before);
 });
 it("waiver evidence is excluded but does not prevent read-only volunteer export", async () => {

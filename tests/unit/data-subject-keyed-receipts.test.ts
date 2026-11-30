@@ -3,6 +3,7 @@
  * SPDX-License-Identifier: AGPL-3.0-or-later
  */
 vi.mock('@/lib/identity/provider', () => ({ findUserIdsWithVerifiedEmail: vi.fn(async () => []) }));
+import { specs as policies } from '../helpers/data-subject-export-db';
 import { readFileSync } from 'node:fs';
 import ts from 'typescript';
 import { afterEach, describe, expect, it, vi } from 'vitest';
@@ -30,7 +31,8 @@ function emptyDb(failure = false) {
   const records: object[] = [];
   const delegate = { findMany: async () => [], updateMany: async () => ({ count: 0 }) };
   const db = {
-    ...Object.fromEntries(['registration', 'registrationAnswer', 'scholarshipApplication', 'virtualRegistration', 'ticketOrder', 'groupSeat', 'cfpSubmission', 'speakerComm', 'volunteerProfile', 'volunteerBenefitGrant', 'volunteerWaiverAcceptance'].map(key => [key, delegate])),
+    ...Object.fromEntries(policies.map(p => [p.delegate, delegate])),
+    $queryRaw: async () => [],
     dataSubjectRequest: {
       findMany: async () => [],
       findUnique: async ({ where }: { where: { id?: string } }) => where.id ? { id: where.id, ...records[0] } : null,
@@ -38,7 +40,7 @@ function emptyDb(failure = false) {
       create: async ({ data }: { data: object }) => { records.push(data); return { id: 'request_1', ...data }; },
       update: async ({ data }: { data: object }) => { records.push(data); return data; },
     },
-    auditLog: { create: async ({ data }: { data: object }) => { records.push(data); return data; } },
+    auditLog: { findMany: async () => [], create: async ({ data }: { data: object }) => { records.push(data); return data; } },
     $transaction: async (fn: (tx: unknown) => unknown) => {
       if (failure && records.length > 0) throw new Error(`${email} ${name} ${phone}`);
       return fn(db);
@@ -113,8 +115,8 @@ it.each(["'", '"', '`'])('detects inline process action literals quoted with %s'
 
 it('keeps failed export bookkeeping free of plaintext identifiers and raw errors', async () => {
   const { db, records } = emptyDb();
-  db.registration.findMany = vi.fn().mockRejectedValue(new Error(`${email} ${name} ${phone}`));
-  await expect(exportDataSubject(db, { subjectEmail: email, requestedByClerkId: null })).rejects.toThrow(name);
+  (db as unknown as { $queryRaw: unknown }).$queryRaw = vi.fn().mockRejectedValue(new Error(`${email} ${name} ${phone}`));
+  await expect(exportDataSubject(db, { subjectEmail: email, requestedByClerkId: null })).rejects.toThrow(/^EXPORT_FAILED$/);
   expect(records).toEqual([
     expect.objectContaining({ subjectEmail: subjectLedgerKey(email), status: 'PROCESSING' }),
     expect.objectContaining({ status: 'FAILED', notes: 'EXPORT_FAILED' }),
