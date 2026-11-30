@@ -49,6 +49,24 @@ function validate(target, others = [], now = NOW) {
   });
 }
 
+function apiResponse({
+  status = 200,
+  statusText = status === 200 ? "OK" : "Error",
+  body = [],
+  headers = {},
+} = {}) {
+  const normalizedHeaders = new Map(
+    Object.entries(headers).map(([name, value]) => [name.toLowerCase(), value])
+  );
+  return {
+    ok: status >= 200 && status < 300,
+    status,
+    statusText,
+    headers: { get: (name) => normalizedHeaders.get(name.toLowerCase()) ?? null },
+    json: async () => body,
+  };
+}
+
 test("a PR with a valid GitHub-native claim passes", () => {
   const result = validate(pullRequest());
 
@@ -263,6 +281,114 @@ test("fetchOpenPullRequests authenticates and paginates GitHub REST results", as
   assert.match(requests[0].url, /per_page=100/);
   assert.match(requests[1].url, /page=2/);
   assert.equal(requests[0].options.headers.Authorization, "Bearer test-token");
+});
+
+test("fetchOpenPullRequests waits for a rate limit and then succeeds", async () => {
+  const responses = [
+    apiResponse({
+      status: 403,
+      statusText: "Forbidden",
+      body: { message: "API rate limit exceeded" },
+      headers: {
+        "x-ratelimit-remaining": "0",
+        "x-ratelimit-reset": "1784550060",
+        "retry-after": "2",
+      },
+    }),
+    apiResponse({ body: [pullRequest()] }),
+  ];
+  let now = 1_784_550_000_000;
+  const sleeps = [];
+
+  const result = await fetchOpenPullRequests({
+    repository: "mrhinkle/conference-os",
+    token: "test-token",
+    fetchImpl: async () => responses.shift(),
+    nowImpl: () => now,
+    sleepImpl: async (milliseconds) => {
+      sleeps.push(milliseconds);
+      now += milliseconds;
+    },
+  });
+
+  assert.equal(result.length, 1);
+  assert.deepEqual(sleeps, [2_000]);
+});
+
+test("fetchOpenPullRequests fails when rate-limit reset exceeds the wait cap", async () => {
+  const sensitiveToken = "sensitive-value";
+  await assert.rejects(
+    fetchOpenPullRequests({
+      repository: "mrhinkle/conference-os",
+      token: sensitiveToken,
+      fetchImpl: async () =>
+        apiResponse({
+          status: 429,
+          statusText: "Too Many Requests",
+          body: { message: "Please wait before retrying" },
+          headers: {
+            "x-ratelimit-remaining": "0",
+            "x-ratelimit-reset": "1784550361",
+            "retry-after": "301",
+          },
+        }),
+      nowImpl: () => 1_784_550_000_000,
+      sleepImpl: async () => assert.fail("must not wait past the cap"),
+    }),
+    (error) => {
+      assert.match(error.message, /429 Too Many Requests/);
+      assert.match(error.message, /x-ratelimit-remaining=0/);
+      assert.match(error.message, /x-ratelimit-reset=1784550361/);
+      assert.match(error.message, /retry-after=301/);
+      assert.match(error.message, /message="Please wait before retrying"/);
+      assert.match(error.message, /5-minute total cap/);
+      assert.doesNotMatch(error.message, new RegExp(sensitiveToken));
+      return true;
+    }
+  );
+});
+
+test("fetchOpenPullRequests does not retry a non-rate-limit 403", async () => {
+  let requests = 0;
+  await assert.rejects(
+    fetchOpenPullRequests({
+      repository: "mrhinkle/conference-os",
+      token: "test-token",
+      fetchImpl: async () => {
+        requests += 1;
+        return apiResponse({
+          status: 403,
+          statusText: "Forbidden",
+          body: { message: "Resource not accessible by integration" },
+        });
+      },
+      sleepImpl: async () => assert.fail("must not retry authorization errors"),
+    }),
+    /403 Forbidden.*Resource not accessible by integration/
+  );
+  assert.equal(requests, 1);
+});
+
+test("fetchOpenPullRequests retries one server error and then succeeds", async () => {
+  const responses = [
+    apiResponse({
+      status: 503,
+      statusText: "Service Unavailable",
+      body: { message: "temporarily unavailable" },
+    }),
+    apiResponse({ body: [pullRequest()] }),
+  ];
+  const sleeps = [];
+
+  const result = await fetchOpenPullRequests({
+    repository: "mrhinkle/conference-os",
+    token: "test-token",
+    fetchImpl: async () => responses.shift(),
+    sleepImpl: async (milliseconds) => sleeps.push(milliseconds),
+  });
+
+  assert.equal(result.length, 1);
+  assert.deepEqual(sleeps, [1_000]);
 });
 
 test("fetchOpenPullRequests fails closed without an API token", async () => {
