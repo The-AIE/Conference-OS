@@ -54,7 +54,12 @@ export async function createDefaultStampClient(databaseUrl, options = {}) {
       if (!allowed.has(key)) throw refusal("STAMP_PARAMETER_UNSUPPORTED");
       if (parsed.searchParams.getAll(key).length !== 1) throw refusal(["host", "hostaddr", "user", "port"].includes(key) ? "DATABASE_URL_TARGET_AMBIGUOUS" : "STAMP_PARAMETER_UNSUPPORTED");
     }
-    if (!parsed.username && !parsed.searchParams.get("user")) throw refusal("DATABASE_URL_TARGET_AMBIGUOUS");
+    try {
+      // pg uses decodeURI, Prisma CLI decodes reserved escapes as well. Never
+      // stamp one database and let migrations inspect another encoded name.
+      if (parsed.pathname.slice(1).includes("/") || decodeURI(parsed.pathname) !== decodeURIComponent(parsed.pathname)
+        || (!parsed.username && !parsed.searchParams.get("user"))) throw refusal("DATABASE_URL_TARGET_AMBIGUOUS");
+    } catch { throw refusal("DATABASE_URL_TARGET_AMBIGUOUS"); }
     if (parsed.searchParams.has("schema") && parsed.searchParams.get("schema") !== "public") throw refusal("DATABASE_URL_TARGET_AMBIGUOUS");
     if (parsed.searchParams.get("sslmode") !== "verify-full") throw refusal("STAMP_TLS_READ_FAILED");
     parsed.searchParams.delete("query_timeout"); parsed.searchParams.delete("statement_timeout");

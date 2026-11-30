@@ -33,7 +33,12 @@ test("connection target matches the application or refuses before client loading
     ["conflicting users", "authority@database.example/app?user=app", false],
     ["matching users", "reader@database.example/app?user=reader", true],
     ["query user only", "database.example/app?user=reader", true],
-    ["encoded names", "read%20role@database.example/app%20data%2Fpart?user=read%20role", true],
+    ["encoded names", "read%20role@database.example/app%20data?user=read%20role", true],
+    ["encoded slash differs across drivers", "reader@database.example/app%2Fpart", false],
+    ["encoded question mark differs across drivers", "reader@database.example/app%3Fpart", false],
+    ["encoded hash differs across drivers", "reader@database.example/app%23part", false],
+    ["multi-segment database path", "reader@database.example/app/part", false],
+    ["literal encoded slash name", "reader@database.example/app%252Fpart", true],
     ["conflicting ports", "reader@database.example:5432/app?port=6543", false],
     ["repeated users", "reader@database.example/app?user=other&user=reader", false],
   ]) await t.test(name, async () => {

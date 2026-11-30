@@ -196,7 +196,9 @@ nonempty PEM certificates; `sslrootcert=system` selects the default trust store.
 Unsupported or repeated URL parameters refuse. Ambient `PG*` variables and
 `NODE_TLS_REJECT_UNAUTHORIZED=0` refuse so the stamp reader cannot silently check
 a different target or trust policy from the application and migrations. Accepted
-connection targets use the application's `pg` parser.
+connection targets use the application's `pg` parser. Reserved escapes in the
+database path (such as `%2F`) and multi-segment paths refuse because application
+and migration parsers can disagree; ordinary encoded spaces remain supported.
 
 Failures report only fixed codes: `STAMP_CONNECTION_FAILED`, `STAMP_TIMEOUT`,
 `STAMP_AUTH_FAILED`, `STAMP_PERMISSION_DENIED`, `STAMP_TLS_READ_FAILED`,
