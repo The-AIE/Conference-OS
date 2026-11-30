@@ -46,8 +46,8 @@ export async function createErasureRequest(
   try {
     return await runErasureTransaction(db, async tx => {
       // Serializable predicate reads protect overlapping database admissions.
-      // Retries refresh provider evidence, but SSI cannot order provider changes
-      // after this refresh; real PostgreSQL/interleaving proof remains layer 3 P6.
+      // A mailbox linked only after this transaction reads provider ownership cannot be seen here.
+      // That external window needs the real-PostgreSQL proof and operator procedure in layer 3 P6.
       const processing = await tx.dataSubjectRequest.findMany({ where: { type: 'ERASURE', status: 'PROCESSING' } });
       const currentOwners = await findUserIdsWithVerifiedEmail(email);
       if (!Array.isArray(currentOwners) || currentOwners.some(id => typeof id !== 'string') ||
@@ -55,14 +55,15 @@ export async function createErasureRequest(
         throw new Error('Invalid verified subject ownership');
       }
       const currentAccount = currentOwners.length ? accountErasureKey(currentOwners[0]) : null;
-      if (currentAccount) {
+      const conflicts = new Set([claim, key, ...(currentAccount ? [currentAccount] : [])]);
+      const verifiedSubjects = new Set([email]);
+      if (currentOwners.length) {
         const addresses = await findVerifiedEmailsForUser(currentOwners[0]);
         if (!Array.isArray(addresses) || addresses.some(address => typeof address !== 'string' || Buffer.byteLength(address, 'utf8') > 254 || !/^(?:"(?:[^"\\\r\n]|\\[^\r\n])+"|[^\s"@]+)@[^\s@"<>]+\.[^\s@"<>]+$/.test(address)) ||
             !addresses.includes(email)) throw new Error('Invalid verified subject ownership');
-        const conflicts = new Set([currentAccount, ...addresses.map(subjectLedgerKey)]);
-        const verifiedSubjects = new Set(addresses.map(normalizeSubjectEmail));
-        if (processing.some(row => !owns(row) && ((row.activeErasureKey !== null && conflicts.has(row.activeErasureKey)) || conflicts.has(row.subjectEmail) || verifiedSubjects.has(normalizeSubjectEmail(row.subjectEmail))))) throw new Error(ACTIVE_ERASURE);
+        for (const address of addresses) { conflicts.add(subjectLedgerKey(address)); verifiedSubjects.add(normalizeSubjectEmail(address)); }
       }
+      if (processing.some(row => !owns(row) && ((row.activeErasureKey !== null && conflicts.has(row.activeErasureKey)) || conflicts.has(row.subjectEmail) || verifiedSubjects.has(normalizeSubjectEmail(row.subjectEmail))))) throw new Error(ACTIVE_ERASURE);
       for (const row of processing.filter(owns)) {
         if (!(row.updatedAt instanceof Date) || !(row.updatedAt < cutoff)) throw new Error(ACTIVE_ERASURE);
         // A foreign-address account claim must already have a keyed ledger reference.

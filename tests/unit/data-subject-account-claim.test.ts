@@ -17,23 +17,10 @@ const input = { subjectEmail: email, requestedByClerkId: 'user_operator' };
 const context = { subjectEmail: email, requestIds: ['request_1'] };
 type Row = Record<string, unknown> & { id: string; subjectEmail: string; status: string; type: string; updatedAt: Date };
 function ledger() {
-  const rows: Row[] = [];
-  const receipts: object[] = [];
+  const rows: Row[] = [], receipts: object[] = [];
   let transactions = Promise.resolve();
-  let inTransaction = false;
-  let beforeTransaction = () => {};
-  const matches = (row: Row, where: Record<string, unknown>): boolean => Object.entries(where).every(([key, value]) => {
-    if (key === 'AND') return (value as Record<string, unknown>[]).every(item => matches(row, item));
-    if (key === 'OR') return (value as Record<string, unknown>[]).some(item => matches(row, item));
-    if (value instanceof Date) return row[key] instanceof Date && (row[key] as Date).getTime() === value.getTime();
-    if (value && typeof value === 'object') {
-      const filter = value as { in?: string[]; equals?: string };
-      return filter.in ? filter.in.includes(String(row[key])) : String(row[key]).toLowerCase() === filter.equals?.toLowerCase();
-    }
-    return row[key] === value;
-  });
-  const dataSubjectRequest = {
-    findMany: async ({ where }: { where: Record<string, unknown> }) => rows.filter(row => matches(row, where)).map(row => ({ ...row })),
+  let inTransaction = false, beforeTransaction = () => {};
+  const dataSubjectRequest = { ...table(rows, true),
     findUnique: async ({ where }: { where: Record<string, unknown> }) => rows.find(row => matches(row, where)) ?? null,
     create: async ({ data }: { data: Row }) => {
       if (data.activeErasureKey && rows.some(row => row.activeErasureKey === data.activeErasureKey)) throw { code: 'P2002' };
@@ -45,19 +32,14 @@ function ledger() {
       if (!row) throw { code: 'P2025' };
       Object.assign(row, { updatedAt: new Date() }, data); return row;
     },
-    updateMany: async ({ where, data }: { where: Record<string, unknown>; data: object }) => {
-      const selected = rows.filter(row => matches(row, where));
-      selected.forEach(row => Object.assign(row, { updatedAt: new Date() }, data)); return { count: selected.length };
-    },
   };
   const db = { ...emptyProductTables(), dataSubjectRequest, auditLog: { create: async ({ data }: { data: object }) => { receipts.push(data); } },
     $transaction: (fn: (tx: unknown) => unknown) => {
       const result = transactions.then(async () => {
         beforeTransaction();
-        const snapshot = structuredClone(rows);
-        const receiptCount = receipts.length;
+        const snapshot = { rows: structuredClone(rows), receiptCount: receipts.length };
         inTransaction = true;
-        try { return await fn(db); } catch (error) { rows.splice(0, rows.length, ...snapshot); receipts.splice(receiptCount); throw error; }
+        try { return await fn(db); } catch (error) { rows.splice(0, rows.length, ...snapshot.rows); receipts.splice(snapshot.receiptCount); throw error; }
         finally { inTransaction = false; }
       });
       transactions = result.then(() => {}, () => {});
@@ -65,20 +47,22 @@ function ledger() {
     } };
   return { db: db as unknown as DataSubjectTransactionalDb, dataSubjectRequest, rows, receipts, inTransaction: () => inTransaction, before: (fn: () => void) => { beforeTransaction = fn; } };
 }
-type ProductRow = { id: string; email: string; clerkUserId: string | null; firstName: string; lastName: string };
-type Where = { OR?: Where[]; email?: { equals: string }; clerkUserId?: { in: string[] }; id?: { in?: string[]; notIn?: string[] } };
-const matches = (row: ProductRow, where: Where): boolean =>
-  (!where.OR || where.OR.some(clause => matches(row, clause))) &&
-  (!where.email || row.email.toLowerCase() === where.email.equals.toLowerCase()) &&
-  (!where.clerkUserId || row.clerkUserId !== null && where.clerkUserId.in.includes(row.clerkUserId)) &&
-  (!where.id?.in || where.id.in.includes(row.id)) &&
-  (!where.id?.notIn || !where.id.notIn.includes(row.id));
-const table = (rows: ProductRow[]) => ({
-  findMany: async ({ where }: { where: Where }) => rows.filter(row => matches(row, where)).map(row => structuredClone(row)),
-  updateMany: async ({ where, data }: { where: Where; data: object }) => {
+const matches = (row: Record<string, unknown>, where: Record<string, unknown>): boolean => Object.entries(where).every(([key, value]) => {
+  if (key === 'AND') return (value as Record<string, unknown>[]).every(item => matches(row, item));
+  if (key === 'OR') return (value as Record<string, unknown>[]).some(item => matches(row, item));
+  if (value instanceof Date) return row[key] instanceof Date && (row[key] as Date).getTime() === value.getTime();
+  if (value && typeof value === 'object') {
+    const filter = value as { in?: string[]; notIn?: string[]; equals?: string };
+    return (filter.in !== undefined || filter.notIn !== undefined || filter.equals !== undefined) && (!filter.in || filter.in.includes(String(row[key]))) && (!filter.notIn || !filter.notIn.includes(String(row[key]))) &&
+      (filter.equals === undefined || String(row[key]).toLowerCase() === filter.equals.toLowerCase());
+  }
+  return row[key] === value;
+});
+const table = (rows: Record<string, unknown>[], timestamp = false) => ({
+  findMany: async ({ where }: { where: Record<string, unknown> }) => rows.filter(row => matches(row, where)).map(row => structuredClone(row)),
+  updateMany: async ({ where, data }: { where: Record<string, unknown>; data: object }) => {
     const selected = rows.filter(row => matches(row, where));
-    selected.forEach(row => Object.assign(row, data));
-    return { count: selected.length };
+    selected.forEach(row => Object.assign(row, timestamp ? { updatedAt: new Date() } : {}, data)); return { count: selected.length };
   },
 });
 async function admitStaleClaim() {
@@ -89,6 +73,9 @@ function expectLedger(rows: number | unknown[]) {
   if (typeof rows === 'number') expect(state.rows).toHaveLength(rows);
   else expect(state.rows).toEqual(rows);
   expect(state.receipts).toEqual([]);
+}
+async function expectRefusal(request: Promise<unknown>, rows: number | unknown[], message: string | RegExp) {
+  await expect(request).rejects.toThrow(message); expectLedger(rows);
 }
 let state: ReturnType<typeof ledger>;
 beforeEach(() => {
@@ -105,6 +92,29 @@ it('two verified addresses contend on one account claim', async () => {
   expect(results[winner]).toMatchObject({ value: { activeErasureKey: accountErasureKey('user_subject'), verifiedClerkIds: ['user_subject'] } });
   expect(state.rows[0].subjectEmail).toBe(subjectLedgerKey(winner === 0 ? email : 'other@example.com'));
   expect(JSON.stringify(state.rows)).not.toContain('user_subject');
+});
+it.each([false, true].flatMap(reverse => ['PROCESSING', 'COMPLETED', 'UNRELATED'].map(status => ({ reverse, status }))))('checks committed mailbox claims without provider ownership: $reverse / $status', async ({ reverse, status }) => {
+  vi.mocked(findUserIdsWithVerifiedEmail).mockResolvedValue(reverse ? [] : ['user_subject']);
+  await createErasureRequest(state.db, input);
+  expect(state.rows[0]).toMatchObject({ subjectEmail: subjectLedgerKey(email), activeErasureKey: reverse ? subjectLedgerKey(email) : accountErasureKey('user_subject') });
+  if (status === 'COMPLETED') Object.assign(state.rows[0], { status, activeErasureKey: null });
+  vi.mocked(findUserIdsWithVerifiedEmail).mockResolvedValue(reverse ? ['user_subject'] : []);
+  if (status === 'UNRELATED') vi.mocked(findVerifiedEmailsForUser).mockResolvedValue(['other@example.com']);
+  const before = structuredClone(state.rows);
+  const admission = createErasureRequest(state.db, { ...input, subjectEmail: status === 'UNRELATED' ? 'other@example.com' : email });
+  const result = await admission.then(() => null, error => error);
+  expect(state.rows.filter(row => row.status === 'PROCESSING')).toHaveLength(status === 'UNRELATED' ? 2 : 1);
+  if (status === 'PROCESSING') { expect(result).toEqual(new Error('An erasure request is already processing for this subject')); expectLedger(before); }
+  else { expect(result).toBeNull(); expect(state.rows).toHaveLength(2); expect(state.rows[0]).toEqual(before[0]); }
+});
+it('checks verified mailbox overlap even when the provider account ID is unsupported', async () => {
+  await createErasureRequest(state.db, input);
+  const before = structuredClone(state.rows);
+  vi.mocked(findUserIdsWithVerifiedEmail).mockResolvedValue(['provider_subject']);
+  const result = await createErasureRequest(state.db, { ...input, subjectEmail: 'other@example.com' }).then(() => null, error => error);
+  expect(state.rows.filter(row => row.status === 'PROCESSING')).toHaveLength(1);
+  expect(result).toEqual(new Error('An erasure request is already processing for this subject'));
+  expectLedger(before);
 });
 it.each([{ owners: [] }, { owners: ['user_one', 'user_two'] }])('handles authoritative empty or ambiguous ownership: $owners', async ({ owners }) => {
   vi.mocked(findUserIdsWithVerifiedEmail).mockResolvedValue(owners);
@@ -127,8 +137,7 @@ it.each(['PROCESSING', 'COMPLETED', 'UNRELATED', 'LEGACY', 'LEGACY_KEYED', 'LEGA
   const before = structuredClone(state.rows);
   const second = createErasureRequest(state.db, { ...input, subjectEmail: 'other@example.com' });
   if (['PROCESSING', 'LEGACY', 'LEGACY_KEYED'].includes(status)) {
-    await expect(second).rejects.toThrow('An erasure request is already processing for this subject');
-    expectLedger(before);
+    await expectRefusal(second, before, 'An erasure request is already processing for this subject');
   } else {
     await second;
     expect(state.rows).toHaveLength(2);
@@ -137,8 +146,7 @@ it.each(['PROCESSING', 'COMPLETED', 'UNRELATED', 'LEGACY', 'LEGACY_KEYED', 'LEGA
 });
 it.each([{ addresses: null }, { addresses: [] }, { addresses: ['other@example.com'] }, { addresses: ['not-an-email'] }, ...['not-an-email', 'a@', '@example.com', 'a\r\n@example.com', `${'a'.repeat(250)}@example.com`].map(address => ({ addresses: [email, address] }))])('refuses unverifiable account mailboxes before admission: %s', async ({ addresses }) => {
   vi.mocked(findVerifiedEmailsForUser).mockResolvedValue(addresses as string[]);
-  await expect(createErasureRequest(state.db, input)).rejects.toThrow('Invalid verified subject ownership');
-  expectLedger([]);
+  await expectRefusal(createErasureRequest(state.db, input), [], 'Invalid verified subject ownership');
 });
 it('blocks another mailbox after the processing subject moves to a different verified account', async () => {
   await createErasureRequest(state.db, input);
@@ -147,8 +155,7 @@ it('blocks another mailbox after the processing subject moves to a different ver
   expect(before[0].activeErasureKey).toMatch(/^dsa1\./);
   vi.mocked(findUserIdsWithVerifiedEmail).mockResolvedValue(['user_new_account']);
   vi.mocked(findVerifiedEmailsForUser).mockResolvedValue([email, 'other@example.com']);
-  await expect(createErasureRequest(state.db, { ...input, subjectEmail: 'other@example.com' })).rejects.toThrow('An erasure request is already processing for this subject');
-  expectLedger(before);
+  await expectRefusal(createErasureRequest(state.db, { ...input, subjectEmail: 'other@example.com' }), before, 'An erasure request is already processing for this subject');
   Object.assign(state.rows[0], { status: 'COMPLETED', activeErasureKey: null });
   await createErasureRequest(state.db, { ...input, subjectEmail: 'other@example.com' });
   expect(state.rows).toHaveLength(2);
@@ -202,8 +209,7 @@ it.each([null, '', 'unknown'])('rejects an unavailable actor before new erasure 
   state.rows.push({ id: 'old', subjectEmail: email, type: 'ERASURE', status: 'PROCESSING', activeErasureKey: null,
     updatedAt: new Date(Date.now() - DSAR_STALE_PROCESSING_MS - 1000) });
   const before = structuredClone(state.rows);
-  await expect(createErasureRequest(state.db, { ...input, requestedByClerkId })).rejects.toThrow('Invalid process operator identifier');
-  expectLedger(before);
+  await expectRefusal(createErasureRequest(state.db, { ...input, requestedByClerkId }), before, 'Invalid process operator identifier');
 });
 it.each([null, '', 'unknown'].flatMap(requestedByClerkId => [false, true].map(keyed => ({ requestedByClerkId, keyed }))))('preserves historical unknown-actor fallback during ledger rewrite: %s', async ({ requestedByClerkId, keyed }) => {
   state.rows.push({ id: 'old', subjectEmail: keyed ? subjectLedgerKey(email) : email, notes: 'Erasure in progress', resultUrl: null, type: 'ERASURE', status: 'COMPLETED', updatedAt: new Date(), requestedByClerkId });
@@ -226,8 +232,7 @@ it('retires a stale account claim under another address and preserves its ledger
 it('refuses takeover when progress advances after stale discovery', async () => {
   await admitStaleClaim();
   state.before(() => { state.rows[0].updatedAt = new Date(); });
-  await expect(createErasureRequest(state.db, { ...input, subjectEmail: 'other@example.com' })).rejects.toThrow(/processing/);
-  expectLedger(1);
+  await expectRefusal(createErasureRequest(state.db, { ...input, subjectEmail: 'other@example.com' }), 1, /processing/);
   expect(state.rows[0].status).toBe('PROCESSING');
 });
 it('housekeeping removes legacy notes and export pointers without renewing progress', async () => {
@@ -268,18 +273,14 @@ it('canonical DomainEvent evidence preserves dispatch state and refuses invalid 
 it('missing key blocks both public operations without touching bookkeeping', async () => {
   vi.stubEnv('DATA_SUBJECT_ERASURE_KEY', '');
   await expect(eraseDataSubject(state.db, { ...input, confirm: true })).rejects.toThrow(/DATA_SUBJECT_ERASURE_KEY/);
-  await expect(exportDataSubject(state.db, input)).rejects.toThrow(/DATA_SUBJECT_ERASURE_KEY/);
-  expectLedger([]);
+  await expectRefusal(exportDataSubject(state.db, input), [], /DATA_SUBJECT_ERASURE_KEY/);
 });
 it('refuses malformed historical claim evidence before admitting another request', async () => {
   state.rows.push({ id: 'old', subjectEmail: email, type: 'UNKNOWN', status: 'PROCESSING', updatedAt: new Date(NaN) });
-  await expect(createErasureRequest(state.db, input)).rejects.toThrow(/historical/);
-  expectLedger(1);
+  await expectRefusal(createErasureRequest(state.db, input), 1, /historical/);
 });
-function emptyProductTables() {
-  return Object.fromEntries(['registration', 'registrationAnswer', 'scholarshipApplication', 'virtualRegistration', 'ticketOrder', 'groupSeat', 'cfpSubmission', 'speakerComm', 'volunteerProfile', 'volunteerBenefitGrant', 'volunteerWaiverAcceptance']
-    .map(key => [key, { findMany: async () => [], updateMany: async () => ({ count: 0 }) }]));
-}
+const emptyProductTables = () => Object.fromEntries(['registration', 'registrationAnswer', 'scholarshipApplication', 'virtualRegistration', 'ticketOrder', 'groupSeat', 'cfpSubmission', 'speakerComm', 'volunteerProfile', 'volunteerBenefitGrant', 'volunteerWaiverAcceptance']
+    .map(key => [key, table([])]));
 it('export receipt failure rolls completion back and stores only a fixed failure reason', async () => {
   Object.assign(state.db, { auditLog: { create: async () => { throw new Error('Ada Lovelace +15551234567'); } } });
   await expect(exportDataSubject(state.db, input)).rejects.toThrow('Ada Lovelace');
@@ -357,8 +358,7 @@ it('stale retirement and its receipt roll back together', async () => {
   await admitStaleClaim();
   const before = structuredClone(state.rows);
   Object.assign(state.db, { auditLog: { create: async () => { throw new Error('receipt unavailable'); } } });
-  await expect(createErasureRequest(state.db, { ...input, subjectEmail: 'other@example.com' })).rejects.toThrow('receipt unavailable');
-  expectLedger(before);
+  await expectRefusal(createErasureRequest(state.db, { ...input, subjectEmail: 'other@example.com' }), before, 'receipt unavailable');
 });
 it.each([false, true])('canonical ledger housekeeping is a write-free fixed point', async keyed => {
   state.rows.push({ id: 'old', subjectEmail: keyed ? subjectLedgerKey(email) : email, type: 'EXPORT', status: 'COMPLETED', updatedAt: new Date(), notes: 'Erasure in progress', resultUrl: null, requestedByClerkId: null });
@@ -398,8 +398,7 @@ it.each([email, 'keyed'])('scrubs free-text email notes for legacy and keyed sub
 it('a loser of the stale retirement CAS surfaces the fixed active-erasure message', async () => {
   await admitStaleClaim();
   vi.spyOn(state.dataSubjectRequest, 'update').mockRejectedValueOnce({ code: 'P2025' });
-  await expect(createErasureRequest(state.db, input)).rejects.toThrow('An erasure request is already processing for this subject');
-  expectLedger(1);
+  await expectRefusal(createErasureRequest(state.db, input), 1, 'An erasure request is already processing for this subject');
   expect(state.rows[0].status).toBe('PROCESSING');
 });
 it('an unexpected historical requester does not block export or stale retirement', async () => {

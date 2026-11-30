@@ -621,7 +621,7 @@ it('keeps primary field lists aligned with existing layer-1 payload helpers', as
 // Replace this backstop with runtime payload-key checks when those builders land.
 // SHA-256 of the reviewed admission declaration printed by TypeScript with comments removed.
 // Pins every write and capability without duplicating the function in a fixture.
-const CLAIM_ADMISSION_DIGEST = '4a7b5a69f2c5be076403eb4b5e029da71131844aad8adc4c36df6b31414a08eb';
+const CLAIM_ADMISSION_DIGEST = '263712166bc85d7bdb04789318f88007eaf23062c9500f100fd61328f71e63de';
 
 function assertPrimaryWritePayloads(text: string, overrides: Readonly<Record<string, string>> = {}) {
   // Resolve symbols against the actual modules without loading the application's
