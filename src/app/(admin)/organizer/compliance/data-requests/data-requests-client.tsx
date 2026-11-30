@@ -128,7 +128,7 @@ export function DataRequestsClient({ requests }: Props) {
         <p className="mt-2 max-w-2xl text-gray-400">
           GDPR/CCPA export and erase/anonymize for a person identified by email.
           Erasure redacts PII in place and keeps rows for financial integrity.
-          Exports never include other subjects&apos; data.
+          Exports apply catalog ownership and field policies. Subject-authored content may contain third-party details; review the artifact and its known limits before sharing.
         </p>
       </div>
 
@@ -141,8 +141,7 @@ export function DataRequestsClient({ requests }: Props) {
             Export (access request)
           </h2>
           <p className="mt-1 text-sm text-gray-400">
-            Download a machine-readable bundle of all data held for this email
-            (registrations, answers, scholarships, virtual regs, orders, CFP).
+            Download the catalog-projected JSON artifact and a registrations-only CSV. JSON includes model sections, exclusions and known limits.
           </p>
           <label className="mt-4 block text-sm text-gray-300" htmlFor="export-email">
             Subject email

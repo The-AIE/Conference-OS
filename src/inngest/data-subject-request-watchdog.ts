@@ -104,11 +104,8 @@ export async function flagStaleProcessingDataSubjectRequests(
       (now.getTime() - row.updatedAt.getTime()) / 60_000
     );
 
-    // The FAILED transition and its audit record must be
-    // one transaction. As separate autocommit writes, an audit-insert
-    // failure after the status flip left a FAILED row whose retry is
-    // filtered out by the PROCESSING predicate — the promised compliance
-    // record would never be created. Atomic: both persist or neither.
+    // Commit the FAILED transition and audit evidence atomically: an audit
+    // failure must leave the request eligible for a later watchdog attempt.
     const claimed = await deps.db.$transaction(async (tx) => {
       // Compare-and-swap: never overwrite a row that left PROCESSING (a
       // concurrent admin re-trigger completing, or an overlapping run),

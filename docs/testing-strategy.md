@@ -483,3 +483,12 @@ once. That coverage landed in #1725.
 | `src/inngest/hotel-deadline-reminders.ts` | N/A | One calendar-day match plus per-recipient `sendEmail` idempotency key; naturally no double-send. |
 | `src/inngest/session-reminders.ts` | N/A | One signup per function run; Inngest memoizes completed channel steps. |
 | `src/inngest/project-task-reminders.ts` | partial — catch-path release yes; process-death-before-catch no | Catch-path (`notify` throw restores `lastRemindedAt` from the stateful row; a retry sends once) is `tests/unit/project-task-reminders-scan.test.ts`. A true process death between the claim commit (~197–213) and the try/catch (~223–255) is not released. Inngest memoizes `stamp-now` (~271), so a retry with the same `now` is skipped by `maySendProjectReminder` until the next classification window. Tracked as #1755. |
+
+## Subject-export PostgreSQL proof
+
+`COS_REQUIRE_POSTGRES=1 npx vitest run --config vitest.integration.config.ts tests/integration/data-subject-export.test.ts --reporter=verbose`
+runs the public exporter against migrated PostgreSQL with a one-connection application pool and a separate control connection. The existing CI `integration` job discovers this suite; it is not a standalone script excluded from Vitest. The shared harness creates a disposable loopback server without reading ambient database URLs; the suite creates `dsar_coverage_proof` on that server and validates it with `proofTarget` before migration. PostgreSQL 16 binaries must be on `PATH`.
+
+The database proof covers direct email, verified account, owned-parent, outgoing-edge, ordinary actor and historical receipt paths with synthetic rows. It compares exact per-model counts, JSON/CSV output, stored source rows and new keyed receipts, repeats the export, and commits a transfer plus insertion between snapshot discovery and hydration. It also checks live DSAR index validity/definitions and both natural and forced index plans on an analyzed newsletter table. The unit parity suite exercises all 52 personal model policies; the PostgreSQL proof uses representative models and does not claim every model or database locale was tested. The identity provider is substituted with fixed verified account evidence; provider networking is outside this proof.
+
+Foreign rows and strict/shared fields must not contribute foreign identifiers. Subject-authored text and JSON follow the declared verbatim policy, so the tests do not establish universal absence of third-party details from authored content. The artifact and operator guide disclose this limit.
