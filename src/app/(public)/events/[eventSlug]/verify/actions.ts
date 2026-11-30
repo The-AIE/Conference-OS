@@ -4,14 +4,12 @@
  * SPDX-License-Identifier: AGPL-3.0-or-later
  */
 
-import { cookies } from 'next/headers';
 import { prisma } from '@/lib/db';
+import { readAnonymousOwnerProof } from '@/lib/registration-owner-proof';
 import { getCurrentUser } from '@/lib/auth';
 import { assertNotBot } from '@/lib/bot-protection';
 import {
   buildConfirmationUrl,
-  confirmationCapabilityCookieName,
-  confirmationTokenProvesRegistration,
 } from '@/lib/confirmation-token';
 import {
   canAccessRegistrationAsOwner,
@@ -46,53 +44,19 @@ function validEventSlug(value: string): boolean {
   return typeof value === 'string' && value.trim().length > 0 && value.length <= 2048;
 }
 
-async function readAnonymousOwnerProof(
-  eventSlug: string,
-  registrationId: string,
-  confirmationToken?: string | null
-): Promise<boolean> {
-  if (
-    confirmationTokenProvesRegistration(
-      confirmationToken,
-      eventSlug,
-      registrationId
-    )
-  ) {
-    return true;
-  }
-  try {
-    const store = await cookies();
-    const raw = store.get(
-      confirmationCapabilityCookieName(registrationId)
-    )?.value;
-    return confirmationTokenProvesRegistration(
-      raw,
-      eventSlug,
-      registrationId
-    );
-  } catch {
-    return false;
-  }
-}
-
 async function loadOwnedRegistration(
   eventSlug: string,
   registrationId: string,
   confirmationToken?: string | null
 ) {
   if (!validId(eventSlug) || !validId(registrationId)) return null;
-  // WHERE excludes other owners; the id is a capability only for null/anon_*
-  // rows. A signed-in actor may also match an anon_* row when this browser
-  // holds HMAC proof of that registration (confirmation cookie or token).
+  // Scope the lookup to eligible owners, then require signed confirmation
+  // proof for anonymous access. A registration id alone is never proof.
   const user = await getCurrentUser().catch(() => null);
   const actorId = user?.id?.trim() ?? '';
-  const hasAnonProof = actorId
-    ? await readAnonymousOwnerProof(
-        eventSlug,
-        registrationId,
-        confirmationToken
-      )
-    : false;
+  const hasAnonProof = await readAnonymousOwnerProof(
+    eventSlug, registrationId, confirmationToken
+  );
   const registration = await prisma.registration.findFirst({
     where: actorId
       ? hasAnonProof
@@ -141,6 +105,7 @@ async function loadOwnedRegistration(
       registrationClerkUserId: registration.clerkUserId,
       actorClerkUserId: user?.id ?? null,
       provenAnonymousOwnerId,
+      hasAnonymousOwnerProof: hasAnonProof,
     })
   ) {
     return null;
@@ -372,8 +337,12 @@ export async function getContactVerificationStatusAction(input: {
   const { isTwilioConfigured } = await import('@/lib/twilio');
   return {
     data: {
-      email: registration.email,
-      phone: registration.phone,
+      email: registration.email.includes('@')
+        ? `${registration.email[0]}***@${registration.email.split('@').pop()}`
+        : '***',
+      phone: registration.phone
+        ? `***${registration.phone.replace(/\D/g, '').length > 4 ? registration.phone.replace(/\D/g, '').slice(-4) : ''}`
+        : null,
       smsConsent: registration.smsConsent === true,
       emailVerified: Boolean(registration.emailVerifiedAt),
       phoneVerified: Boolean(registration.phoneVerifiedAt),

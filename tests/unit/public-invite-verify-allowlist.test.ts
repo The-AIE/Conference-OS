@@ -624,8 +624,8 @@ describe('public verify and invite action allowlists', () => {
       expect(result.error).toBeUndefined();
       expect(sortedKeys(result.data!)).toEqual([...STATUS_KEYS].sort());
       expect(result.data).toEqual({
-        email: 'ada@example.com',
-        phone: '+15555550199',
+        email: 'a***@example.com',
+        phone: '***0199',
         smsConsent: true,
         emailVerified: false,
         phoneVerified: false,
@@ -679,8 +679,8 @@ describe('public verify and invite action allowlists', () => {
       expect(mocks.bag.selectedRegistration?.id).toBe('reg_anon');
       expect(result.error).toBeUndefined();
       expect(result.data).toEqual({
-        email: 'anon@example.com',
-        phone: '+15555550177',
+        email: 'a***@example.com',
+        phone: '***0177',
         smsConsent: true,
         emailVerified: false,
         phoneVerified: false,

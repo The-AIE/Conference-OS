@@ -96,9 +96,8 @@ export function evaluatePhoneVerification(input: {
 
 /**
  * A signed-in attendee may only manage verification for their own registration.
- * Anonymous (unauthenticated) actors are allowed only when the registration was
- * created without a real Clerk user (anon_* clerkUserId) — the confirmation page
- * + unguessable registration id is the capability boundary in that case.
+ * Anonymous actors need signed confirmation proof for this registration and
+ * event, and the row must have no real Clerk owner (null or anon_*).
  *
  * A signed-in actor who later authenticates may still manage an `anon_*` row
  * when `provenAnonymousOwnerId` matches that row. That id must come from
@@ -114,6 +113,8 @@ export function canAccessRegistrationAsOwner(input: {
    * it preserves the signed-in exact-match rule.
    */
   provenAnonymousOwnerId?: string | null;
+  /** Result of readAnonymousOwnerProof for this exact registration and event. */
+  hasAnonymousOwnerProof?: boolean;
 }): boolean {
   const actor = input.actorClerkUserId?.trim() || null;
   const owner = input.registrationClerkUserId;
@@ -127,10 +128,8 @@ export function canAccessRegistrationAsOwner(input: {
       provenAnon === owner
     );
   }
-  // Allow unauthenticated confirmation only for registrations without a real Clerk owner; the
-  // unguessable registration ID is the capability boundary.
-  if (owner == null || owner === "") return true;
-  return owner.startsWith("anon_");
+  return input.hasAnonymousOwnerProof === true &&
+    (owner == null || owner.startsWith("anon_"));
 }
 
 export function buildEmailVerifyUrl(

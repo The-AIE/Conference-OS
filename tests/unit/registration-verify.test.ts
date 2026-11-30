@@ -204,6 +204,7 @@ describe('registration contact verification (#290)', () => {
         canAccessRegistrationAsOwner({
           registrationClerkUserId: 'anon_abc123',
           actorClerkUserId: null,
+          hasAnonymousOwnerProof: true,
         })
       ).toBe(true);
 
@@ -246,6 +247,7 @@ describe('registration contact verification (#290)', () => {
         canAccessRegistrationAsOwner({
           registrationClerkUserId: null,
           actorClerkUserId: null,
+          hasAnonymousOwnerProof: true,
         })
       ).toBe(true);
 

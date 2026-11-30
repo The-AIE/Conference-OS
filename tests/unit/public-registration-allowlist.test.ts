@@ -69,6 +69,9 @@ const mocks = vi.hoisted(() => ({
   onWebinar: vi.fn(),
 }));
 
+vi.mock('@/lib/auth', () => ({ getCurrentUser: async () => ({ id: 'user_owner' }) }));
+vi.mock('@/lib/registration-owner-proof', () => ({ readAnonymousOwnerProof: async () => false }));
+
 vi.mock('@/lib/bot-protection', () => ({
   assertNotBot: mocks.assertNotBot,
 }));
@@ -897,7 +900,7 @@ describe('transfer allowlist', () => {
   }
 
   it('requestTicketTransferLink returns only the generic message and updates the owned registration', async () => {
-    mocks.registrationFindFirst.mockResolvedValue(ownedRegistration());
+    mocks.registrationFindFirst.mockResolvedValue(ownedRegistration({ clerkUserId: 'user_owner' }));
     mocks.registrationUpdateMany.mockResolvedValue({ count: 1 });
 
     const result = await requestTicketTransferLink({

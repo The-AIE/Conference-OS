@@ -50,8 +50,20 @@ If ticket options are unavailable, check the published sale dates or contact
 the organizer. Repeated refreshes do not create inventory, and a registration
 is not confirmed until ConferenceOS shows a successful result.
 
+## Verify contact details
+
+Open your signed confirmation link to check verification status, resend an email
+or SMS, or submit a phone code. A registration ID alone does not authorize these
+actions. An anonymous registration can also use its signed confirmation cookie
+in the same browser. Signed-in attendees can manage their own registration.
+Verification status responses mask the email username and show only the last
+four phone digits. Resends are limited to five requests per minute per IP,
+shared between email and SMS.
+
 ## Transfer a ticket
 
+Request a transfer link from your signed confirmation page, or sign in as the
+registration owner. A registration ID alone cannot request a transfer email.
 When transfers are enabled and the ticket is eligible, use the transfer link sent
 to the current attendee email. Acceptance assigns the ticket to the recipient and
 replaces the QR credential. Checked-in tickets cannot be transferred.

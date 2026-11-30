@@ -9,6 +9,9 @@ import { headers } from 'next/headers';
 import { nanoid } from 'nanoid';
 import { Prisma } from '@prisma/client';
 import { prisma } from '@/lib/db';
+import { getCurrentUser } from '@/lib/auth';
+import { readAnonymousOwnerProof } from '@/lib/registration-owner-proof';
+import { canAccessRegistrationAsOwner } from '@/lib/registration-verify';
 import { assertNotBot } from '@/lib/bot-protection';
 import { assertNotDemoEventBySlug, DemoModeMutationError } from '@/lib/demo-mode-guard';
 import { sendEmail } from '@/lib/resend';
@@ -36,6 +39,8 @@ const GENERIC_LINK_MESSAGE =
 interface RequestTransferLinkInput {
   eventSlug: string;
   registrationId: string;
+  /** Signed confirmation capability, never a bare owner id. */
+  confirmationToken?: string | null;
 }
 
 interface TransferTicketInput extends TransferIdentityInput {
@@ -123,6 +128,18 @@ export async function requestTicketTransferLink(
       },
     });
     if (!registration) return { data: { message: GENERIC_LINK_MESSAGE } };
+
+    const user = await getCurrentUser().catch(() => null);
+    const hasAnonProof = await readAnonymousOwnerProof(
+      input.eventSlug, input.registrationId, input.confirmationToken
+    );
+    if (!canAccessRegistrationAsOwner({
+      registrationClerkUserId: registration.clerkUserId,
+      actorClerkUserId: user?.id,
+      hasAnonymousOwnerProof: hasAnonProof,
+      provenAnonymousOwnerId: hasAnonProof && registration.clerkUserId?.startsWith('anon_')
+        ? registration.clerkUserId : null,
+    })) return { data: { message: GENERIC_LINK_MESSAGE } };
 
     // Enforce the same computed one-week deadline shown to attendees. An independently editable cutoff
     // could disagree with the advertised transfer policy.

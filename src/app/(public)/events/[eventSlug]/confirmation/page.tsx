@@ -436,6 +436,7 @@ export default async function ConfirmationPage({
           <RequestTransferLink
             eventSlug={eventSlug}
             registrationId={registration.id}
+            confirmationToken={capability ? token?.trim() ?? null : null}
             cutoffLabel={transferCutoffLabel}
           />
         )}
