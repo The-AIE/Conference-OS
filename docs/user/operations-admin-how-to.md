@@ -199,6 +199,20 @@ This change covers process evidence and the existing erasure models, not full
 catalog erasure or post-commit verification.
 Export content itself remains subject data and needs the handling described above.
 
+Erasure admission checks provider-verified email ownership and requires a recognized operator ID; unavailable or ambiguous ownership refuses admission.
+An unsupported provider ID permits an address-only claim with `UNSUPPORTED_ACCOUNT_ID_ADDRESS_ONLY`. Verifying the account again does not change its identifier. Work with the operator to arrange a supported account identifier or provider integration before account-wide erasure; a verified-address retry remains address-only while the identifier is unsupported.
+Verified addresses on one account share an active claim. Existing PROCESSING claims for any verified mailbox, including legacy null-key rows, block another mailbox's admission.
+Ownership refresh, conflict checks, eligible retirement, and insertion share one Serializable transaction with a 30-second timeout; exhausted serialization retries return “Erasure admission is busy. Please try again later.” An active-claim refusal means a conflicting claim was observed. Provider changes after the final ownership refresh are not ordered by PostgreSQL isolation; the real-PostgreSQL interleaving proof remains a layer 3 P6 requirement.
+Claims with no progress for over 15 minutes are eligible for admission or watchdog retirement with failure evidence, which never verifies completion. Pause intake and drain older erasure/export workers before rollout; their address-only claims cannot enforce account-wide exclusion. Before rollback, pause new intake and drain new workers before restoring older writers.
+
+Housekeeping leaves PROCESSING rows unchanged. For other rows it preserves progress timestamps, keys plaintext subjects, and invalidates export pointers without deleting external files; unrecognized historical requester IDs become `unknown`.
+Legacy plaintext notes and notes outside the fixed allowlist become “Historical request evidence retained; personal details removed.” Already-keyed rows preserve known notes, including waiver failures, completion counts, and retirement reasons.
+
+`UNVERIFIED_LINKED_ACCOUNT_ROWS_RETAINED` on its own means an address-matched registration or CFP submission linked to an account not verified for this request. Address-matched data was erased; account-keyed rows under other addresses, if any existed, were outside this erasure's scope. The code does not establish whether such rows exist. It appears in request notes, the audit receipt, and the completion result.
+Submit the erasure as the operator for a mailbox verified for the linked account and accepted by this screen's email validation. Provider verification alone does not guarantee acceptance: a quoted mailbox containing spaces, for example, is rejected. If rejected, try another verified mailbox of the same account; if none passes, stop and escalate to the operator responsible for the provider integration. An anonymized alias cannot be verified; use a real mailbox of that account. If no mailbox is verified, ask the subject to verify one in the identity provider first. Retrying an unverified address or alias leaves any account-keyed rows under other addresses outside scope. Signing in alone does not establish ownership in this operator flow. With a supported account identifier, an accepted verified retry selects registrations and CFP submissions by that account ID, including rows under other addresses. This applies to the existing erasure models, not full catalog erasure. Completion of the address-only request does not claim that any account-keyed rows under other addresses were erased.
+For the combined reason `UNVERIFIED_LINKED_ACCOUNT_ROWS_RETAINED; UNSUPPORTED_ACCOUNT_ID_ADDRESS_ONLY`, rows keyed to the unsupported identifier require a supported account identifier or provider integration. Check whether any retained rows belong to a different linked account with a supported identifier; an accepted, verified mailbox of that account can select those rows. If necessary, ask the subject to verify a mailbox first; if the screen accepts none of that account’s verified mailboxes, stop and escalate.
+Historical receipt canonicalization is available for the forthcoming catalog executor; this intermediate writer does not yet rewrite all historical receipts.
+
 Subject email intake accepts at most 254 UTF-8 bytes in total, including stored
 addresses with more than 64 bytes before `@`. Receipt discovery recognizes email
 addresses next to Unicode prose.
@@ -613,3 +627,13 @@ credentials, change DNS, or suppress a failing check.
   scope, legal, or owner clarification.
 
 Ticket-order erasure redacts only the purchaser or billing contact whose email matches the subject. The other contact and neighbouring orders remain unchanged.
+
+### Internal catalog erasure pass (P4)
+
+The internal pass is not yet called by the public erasure entry; P5 owns completion and post-commit verification. Ownership requires the subject's address (case-insensitive, following the catalog) or a verified account bound to the claim. A supplied phone alone grants no ownership and never selects dependents. Owned rows still have their phone columns cleared.
+
+`PHONE_ONLY_ROWS_RETAINED` means discovery found rows matched only by a supplied phone. Those rows were left unchanged while the pass processed owned rows. The pass returns the code and records it in its receipt and fixed request note. If the rows belong to the subject, the operator can resubmit with the address on those rows after the person verifies it.
+
+`ERASURE_TRANSACTION_TIMEOUT` means the transaction failed closed and committed no pass writes. The operator should investigate database load, then retry from fresh discovery with an active claim; if the timeout repeats, escalate for a smaller scoped processing design. A timeout does not verify completion.
+
+The pass accepts at most 5,000 candidate rows, checking the budget during discovery and again before writes. Event, Organization and QueueRoutingRule are configuration models: they are excluded from discovery, counts and writes, even if their configuration mentions the subject. Any owned volunteer profile with waiver acceptance evidence aborts the entire pass before writes and requires manual review; it does not merely retain the waiver while erasing other rows.

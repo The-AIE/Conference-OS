@@ -2,6 +2,7 @@
  * Copyright (c) 2026 Mark R. Hinkle
  * SPDX-License-Identifier: AGPL-3.0-or-later
  */
+vi.mock('@/lib/identity/provider', () => ({ findUserIdsWithVerifiedEmail: vi.fn(async () => []) }));
 import { readFileSync } from 'node:fs';
 import ts from 'typescript';
 import { afterEach, describe, expect, it, vi } from 'vitest';
@@ -32,12 +33,14 @@ function emptyDb(failure = false) {
     ...Object.fromEntries(['registration', 'registrationAnswer', 'scholarshipApplication', 'virtualRegistration', 'ticketOrder', 'groupSeat', 'cfpSubmission', 'speakerComm', 'volunteerProfile', 'volunteerBenefitGrant', 'volunteerWaiverAcceptance'].map(key => [key, delegate])),
     dataSubjectRequest: {
       findMany: async () => [],
+      findUnique: async ({ where }: { where: { id?: string } }) => where.id ? { id: where.id, ...records[0] } : null,
+      updateMany: async ({ data }: { data: object }) => { records.push(data); return { count: 1 }; },
       create: async ({ data }: { data: object }) => { records.push(data); return { id: 'request_1', ...data }; },
       update: async ({ data }: { data: object }) => { records.push(data); return data; },
     },
     auditLog: { create: async ({ data }: { data: object }) => { records.push(data); return data; } },
     $transaction: async (fn: (tx: unknown) => unknown) => {
-      if (failure) throw new Error(`${email} ${name} ${phone}`);
+      if (failure && records.length > 0) throw new Error(`${email} ${name} ${phone}`);
       return fn(db);
     },
   };
@@ -57,7 +60,8 @@ describe('keyed process evidence', () => {
   });
   it('never copies a failed erasure error into the ledger', async () => {
     const { db, records } = emptyDb(true);
-    await expect(eraseDataSubject(db, { subjectEmail: email, requestedByClerkId: null, confirm: true })).rejects.toThrow(name);
+    await expect(eraseDataSubject(db, { subjectEmail: email, requestedByClerkId: 'user_operator', confirm: true })).rejects.toThrow(name);
+    expect(records).toEqual(expect.arrayContaining([expect.objectContaining({ status: 'FAILED', notes: 'ERASURE_FAILED' })]));
     expect(JSON.stringify(records)).not.toContain(name);
     expect(JSON.stringify(records)).not.toContain(phone);
   });
@@ -69,7 +73,7 @@ describe('keyed process evidence', () => {
     expect(await findSubjectVolunteerProfiles(db as never, email)).toEqual(rows);
   });
   it('keeps writers, candidate query and both partial indexes on one action list', () => {
-    for (const file of ['src/lib/data-subject-rights/erase.ts', 'src/lib/data-subject-rights/export.ts', 'src/lib/data-subject-rights/requests.ts', 'src/inngest/data-subject-request-watchdog.ts']) {
+    for (const file of ['src/lib/data-subject-rights/erase.ts', 'src/lib/data-subject-rights/export.ts', 'src/lib/data-subject-rights/requests.ts', 'src/lib/data-subject-rights/receipts.ts', 'src/inngest/data-subject-request-watchdog.ts']) {
       const source = readFileSync(file, 'utf8');
       expect(source).toContain('PROCESS_ACTION');
       expect(processActionLiterals(source), file).toEqual([]);
@@ -98,7 +102,7 @@ it('rejects oversized receipt tokens, arbitrary evidence and invalid counts', as
 it('keeps an alias input exact in the public erasure result', async () => {
   const alias = anonymizeEmail(email);
   const { db } = emptyDb();
-  const result = await eraseDataSubject(db, { subjectEmail: alias, requestedByClerkId: null, confirm: true });
+  const result = await eraseDataSubject(db, { subjectEmail: alias, requestedByClerkId: 'user_operator', confirm: true });
   expect(result.anonymizedEmail).toBe(alias);
 });
 

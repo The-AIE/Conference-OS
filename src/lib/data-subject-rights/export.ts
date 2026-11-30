@@ -3,12 +3,12 @@
  * SPDX-License-Identifier: AGPL-3.0-or-later
  */
 
-import { subjectLedgerKey, erasureKeyBytes } from './alias';
+import { subjectLedgerKey, erasureKeyBytes, discoverLedgerIds, rewriteDiscoveredLedger } from './alias';
 import { EXPORT_PROCESS_ACTION, processReceipt, processActor } from './receipts';
 import type { Prisma } from '@prisma/client';
 import { openRegistrationAnswerValue } from '@/lib/registration-answer-encryption';
 
-import type { DataSubjectDb } from './subject';
+import { runErasureTransaction, type DataSubjectTransactionalDb } from './subject';
 import {
   findSubjectRegistrations,
   isValidSubjectEmail,
@@ -153,7 +153,7 @@ function withOpenedRegistrationAnswers<T extends { answers?: Array<{ value: unkn
 }
 
 export async function exportDataSubject(
-  db: DataSubjectDb,
+  db: DataSubjectTransactionalDb,
   input: {
     subjectEmail: string;
     requestedByClerkId: string | null;
@@ -167,6 +167,8 @@ export async function exportDataSubject(
 
   erasureKeyBytes();
   const actorId = processActor(input.requestedByClerkId);
+  const ledgerIds = await discoverLedgerIds(db, subjectEmail);
+  await runErasureTransaction(db, tx => rewriteDiscoveredLedger(tx, subjectEmail, ledgerIds));
   const request = await db.dataSubjectRequest.create({
     data: {
       type: 'EXPORT',
@@ -312,9 +314,10 @@ export async function exportDataSubject(
     const json = JSON.stringify(bundle, null, 2);
     const csv = registrationsToCsv(scopedRegs);
 
+    await runErasureTransaction(db, async tx => {
     const completedAt = new Date();
-    await db.dataSubjectRequest.update({
-      where: { id: request.id },
+    await tx.dataSubjectRequest.update({
+      where: { id: request.id, status: 'PROCESSING' },
       data: {
         activeErasureKey: null,
         status: 'COMPLETED',
@@ -324,7 +327,7 @@ export async function exportDataSubject(
       },
     });
 
-    await db.auditLog.create({
+    await tx.auditLog.create({
       data: {
         actorType: 'HUMAN',
         actorId,
@@ -346,6 +349,7 @@ export async function exportDataSubject(
         }),
       },
     });
+    });
 
     return {
       requestId: request.id,
@@ -364,8 +368,8 @@ export async function exportDataSubject(
       csv,
     };
   } catch (err) {
-    await db.dataSubjectRequest.update({
-      where: { id: request.id },
+    await db.dataSubjectRequest.updateMany({
+      where: { id: request.id, status: 'PROCESSING' },
       data: {
         activeErasureKey: null,
         status: 'FAILED',

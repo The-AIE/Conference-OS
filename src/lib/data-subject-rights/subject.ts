@@ -65,6 +65,50 @@ export type DataSubjectDb = Pick<
   | 'volunteerWaiverAcceptance'
   | 'dataSubjectRequest'
   | 'auditLog'
+  | 'event'
+  | 'organization'
+  | 'groupOrder'
+  | 'speakerApplicant'
+  | 'supportChat'
+  | 'newsletterSubscriber'
+  | 'broadcastRecipient'
+  | 'volunteerSignup'
+  | 'sessionSignup'
+  | 'sponsorCompTicket'
+  | 'cfpReviewer'
+  | 'eulaAcceptance'
+  | 'bugReport'
+  | 'attendeeConsent'
+  | 'commPreference'
+  | 'invitee'
+  | 'crmContact'
+  | 'crmContactEnrichment'
+  | 'crmContactLink'
+  | 'pushSubscription'
+  | 'eventMember'
+  | 'ceProgramRole'
+  | 'supportCase'
+  | 'supportCaseParticipant'
+  | 'mediaRegistration'
+  | 'lead'
+  | 'orgPartnerContact'
+  | 'partnerOnboardingInvite'
+  | 'queueRoutingRule'
+  | 'directoryProfile'
+  | 'directoryConnectToken'
+  | 'userProfile'
+  | 'ceParticipantProfile'
+  | 'termsAcceptance'
+  | 'sessionReview'
+  | 'eventReview'
+  | 'directoryConnection'
+  | 'messageBlock'
+  | 'session'
+  | 'sessionSpeaker'
+  | 'userBadge'
+  | 'karmaLedgerEntry'
+  | 'mcpOAuthAuthorizationCode'
+  | 'domainEvent'
 >;
 
 /**
@@ -74,24 +118,8 @@ export type DataSubjectDb = Pick<
 export type DataSubjectTransactionalDb = DataSubjectDb &
   Pick<PrismaClient, '$transaction'>;
 
-/**
- * Interactive-transaction budget for one subject's erasure.
- *
- * Prisma's default interactive-transaction `timeout` is 5s. Erasure used to
- * issue one write per row for registrations, registration answers,
- * scholarship applications, virtual registrations, ticket orders, group
- * seats, CFP submissions, speaker comms, volunteer profiles, and volunteer
- * benefit grants. An earlier comment called that "seven" loops; that count
- * left out volunteer profiles and grants. Those writes are now one
- * `updateMany` per distinct erasure payload, except volunteer profiles,
- * which stay one `update` per profile because `volunteerProfileErasureUpdate`
- * derives the alias from `profile.id` (known limit: profile writes still
- * grow with the number of live profiles). Serializable isolation, this 30s
- * timeout, and the 10s maxWait bound the current writer. Bounded pass
- * orchestration is needed if distinct payload groups or the volunteer
- * profile count exceed this budget.
- */
-export const ERASE_DATA_SUBJECT_TX_TIMEOUT_MS = 30_000;
+/** Serializable subject transactions have a finite execution and acquisition budget. */
+export const ERASE_DATA_SUBJECT_TX_TIMEOUT_MS = 60_000;
 
 export const ERASE_DATA_SUBJECT_TX_MAX_WAIT_MS = 10_000;
 
@@ -226,6 +254,7 @@ function isSerializationConflict(error: unknown): boolean {
 export type EraseDataSubjectResult = {
   requestId: string;
   status: 'COMPLETED';
+  reason?: 'UNVERIFIED_LINKED_ACCOUNT_ROWS_RETAINED' | 'UNSUPPORTED_ACCOUNT_ID_ADDRESS_ONLY' | 'UNVERIFIED_LINKED_ACCOUNT_ROWS_RETAINED; UNSUPPORTED_ACCOUNT_ID_ADDRESS_ONLY';
   alreadyErased: boolean;
   registrationsUpdated: number;
   scholarshipApplicationsUpdated: number;
@@ -273,7 +302,8 @@ function registrationInclude() {
 
 async function findSubjectRegistrations(
   db: DataSubjectDb,
-  subjectEmail: string
+  subjectEmail: string,
+  verifiedClerkIds?: readonly string[],
 ) {
   const emails = subjectEmailLookupValues(subjectEmail);
   const byEmail = await db.registration.findMany({
@@ -285,7 +315,8 @@ async function findSubjectRegistrations(
     include: registrationInclude(),
   });
 
-  const clerkUserIds = [
+  // Erasure supplies verified IDs; export retains its existing registration attribution.
+  const clerkUserIds = verifiedClerkIds ? [...verifiedClerkIds] : [
     ...new Set(
       byEmail
         .map((r) => r.clerkUserId)

@@ -3,6 +3,7 @@
  * SPDX-License-Identifier: AGPL-3.0-or-later
  */
 
+vi.mock('@/lib/identity/provider', () => ({ findUserIdsWithVerifiedEmail: vi.fn(async () => []) }));
 import { createHmac } from 'node:crypto';
 import { readFileSync } from 'node:fs';
 import { KNOWN_LIMITS } from '@/lib/data-subject-rights/inventory';
@@ -171,7 +172,7 @@ describe('unwired data-subject foundations', () => {
   it('rewrites only discovered plaintext ledger rows without advancing their progress clock', async () => {
     const updatedAt = new Date('2026-01-01');
     const rows = [
-      { id: 'ada', subjectEmail: ' ADA@EXAMPLE.COM ', status: 'PROCESSING', type: 'EXPORT', updatedAt },
+      { id: 'ada', subjectEmail: ' ADA@EXAMPLE.COM ', status: 'COMPLETED', type: 'EXPORT', updatedAt },
       { id: 'grace', subjectEmail: 'grace@example.com', status: 'COMPLETED', type: 'EXPORT', updatedAt },
     ];
     const db = { dataSubjectRequest: {
@@ -189,7 +190,7 @@ describe('unwired data-subject foundations', () => {
   it('retries a ledger rewrite after concurrent progress without restoring the stale timestamp', async () => {
     const old = new Date('2026-01-01');
     const current = new Date('2026-01-02');
-    const row = { id: 'ada', subjectEmail: EMAIL, status: 'PROCESSING', type: 'ERASURE', updatedAt: old };
+    const row = { id: 'ada', subjectEmail: EMAIL, status: 'COMPLETED', type: 'ERASURE', updatedAt: old };
     let raced = false;
     const db = { dataSubjectRequest: {
       findMany: async () => [{ ...row }],
@@ -229,8 +230,11 @@ type RequestRow = {
 function requestDb(rows: RequestRow[]) {
   const receipts: object[] = [];
   const dataSubjectRequest = {
-    findMany: vi.fn(async ({ where }: { where: { id?: { in: string[] } } }) =>
-      rows.filter((row) => !where.id || where.id.in.includes(row.id)).map((row) => ({ ...row }))),
+    findUnique: vi.fn(async ({ where }: { where: { activeErasureKey: string } }) => rows.find(row => row.activeErasureKey === where.activeErasureKey) ?? null),
+    findMany: vi.fn(async ({ where }: { where: { id?: { in: string[] }; type?: string; status?: string } }) =>
+      rows.filter((row) => (!where.id || where.id.in.includes(row.id)) &&
+        (!where.type || row.type === where.type) && (!where.status || row.status === where.status))
+        .map((row) => ({ ...row }))),
     updateMany: vi.fn(async ({ where, data }: { where: { id: string }; data: object }) => {
       const row = rows.find((row) => row.id === where.id);
       if (!row) return { count: 0 };
@@ -266,6 +270,7 @@ describe('unwired active erasure admission', () => {
     expect(row).toMatchObject({ status: 'FAILED', activeErasureKey: null });
     await createErasureRequest(state.db, input);
     expect(state.rows[1]).toMatchObject({ status: 'PROCESSING', activeErasureKey: key });
+    expect(state.receipts).toEqual([expect.objectContaining({ entityId: 'old', action: 'data_subject.watchdog_failed' })]);
   });
 
   it('stores a keyed processing claim and translates unique-claim conflicts', async () => {
