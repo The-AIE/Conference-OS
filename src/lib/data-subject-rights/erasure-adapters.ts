@@ -10,6 +10,72 @@ import { PRIMARY_MODELS } from "./primary-models";
 import { COVERAGE_MODELS } from "./coverage-models";
 const readModels = new Set([...PRIMARY_MODELS, ...COVERAGE_MODELS].map(s => s.model).concat(["DataSubjectRequest", "VolunteerWaiverAcceptance"]));
 export type ErasureRow = Record<string, unknown> & { id: string };
+/** A short batch is safe only when each omitted primary key is confirmed absent. */
+async function assertErasureRowAbsent(db: DataSubjectDb, model: string, id: string): Promise<void> {
+  const args = { where: { id }, select: { id: true } };
+  let row: unknown;
+  switch (model) {
+    case "Registration": row = await db.registration.findUnique(args); break;
+    case "RegistrationAnswer": row = await db.registrationAnswer.findUnique(args); break;
+    case "ScholarshipApplication": row = await db.scholarshipApplication.findUnique(args); break;
+    case "VirtualRegistration": row = await db.virtualRegistration.findUnique(args); break;
+    case "TicketOrder": row = await db.ticketOrder.findUnique(args); break;
+    case "GroupSeat": row = await db.groupSeat.findUnique(args); break;
+    case "CfpSubmission": row = await db.cfpSubmission.findUnique(args); break;
+    case "SpeakerComm": row = await db.speakerComm.findUnique(args); break;
+    case "VolunteerProfile": row = await db.volunteerProfile.findUnique(args); break;
+    case "VolunteerBenefitGrant": row = await db.volunteerBenefitGrant.findUnique(args); break;
+    case "Event": row = await db.event.findUnique(args); break;
+    case "Organization": row = await db.organization.findUnique(args); break;
+    case "GroupOrder": row = await db.groupOrder.findUnique(args); break;
+    case "SpeakerApplicant": row = await db.speakerApplicant.findUnique(args); break;
+    case "SupportChat": row = await db.supportChat.findUnique(args); break;
+    case "NewsletterSubscriber": row = await db.newsletterSubscriber.findUnique(args); break;
+    case "BroadcastRecipient": row = await db.broadcastRecipient.findUnique(args); break;
+    case "VolunteerSignup": row = await db.volunteerSignup.findUnique(args); break;
+    case "SessionSignup": row = await db.sessionSignup.findUnique(args); break;
+    case "SponsorCompTicket": row = await db.sponsorCompTicket.findUnique(args); break;
+    case "CfpReviewer": row = await db.cfpReviewer.findUnique(args); break;
+    case "EulaAcceptance": row = await db.eulaAcceptance.findUnique(args); break;
+    case "BugReport": row = await db.bugReport.findUnique(args); break;
+    case "AttendeeConsent": row = await db.attendeeConsent.findUnique(args); break;
+    case "CommPreference": row = await db.commPreference.findUnique(args); break;
+    case "Invitee": row = await db.invitee.findUnique(args); break;
+    case "CrmContact": row = await db.crmContact.findUnique(args); break;
+    case "CrmContactEnrichment": row = await db.crmContactEnrichment.findUnique(args); break;
+    case "CrmContactLink": row = await db.crmContactLink.findUnique(args); break;
+    case "PushSubscription": row = await db.pushSubscription.findUnique(args); break;
+    case "EventMember": row = await db.eventMember.findUnique(args); break;
+    case "CeProgramRole": row = await db.ceProgramRole.findUnique(args); break;
+    case "SupportCase": row = await db.supportCase.findUnique(args); break;
+    case "SupportCaseParticipant": row = await db.supportCaseParticipant.findUnique(args); break;
+    case "MediaRegistration": row = await db.mediaRegistration.findUnique(args); break;
+    case "Lead": row = await db.lead.findUnique(args); break;
+    case "OrgPartnerContact": row = await db.orgPartnerContact.findUnique(args); break;
+    case "PartnerOnboardingInvite": row = await db.partnerOnboardingInvite.findUnique(args); break;
+    case "QueueRoutingRule": row = await db.queueRoutingRule.findUnique(args); break;
+    case "DirectoryProfile": row = await db.directoryProfile.findUnique(args); break;
+    case "DirectoryConnectToken": row = await db.directoryConnectToken.findUnique(args); break;
+    case "UserProfile": row = await db.userProfile.findUnique(args); break;
+    case "CeParticipantProfile": row = await db.ceParticipantProfile.findUnique(args); break;
+    case "TermsAcceptance": row = await db.termsAcceptance.findUnique(args); break;
+    case "SessionReview": row = await db.sessionReview.findUnique(args); break;
+    case "EventReview": row = await db.eventReview.findUnique(args); break;
+    case "DirectoryConnection": row = await db.directoryConnection.findUnique(args); break;
+    case "MessageBlock": row = await db.messageBlock.findUnique(args); break;
+    case "Session": row = await db.session.findUnique(args); break;
+    case "SessionSpeaker": row = await db.sessionSpeaker.findUnique(args); break;
+    case "UserBadge": row = await db.userBadge.findUnique(args); break;
+    case "KarmaLedgerEntry": row = await db.karmaLedgerEntry.findUnique(args); break;
+    case "McpOAuthAuthorizationCode": row = await db.mcpOAuthAuthorizationCode.findUnique(args); break;
+    case "DomainEvent": row = await db.domainEvent.findUnique(args); break;
+    case "AuditLog": row = await db.auditLog.findUnique(args); break;
+    case "DataSubjectRequest": row = await db.dataSubjectRequest.findUnique(args); break;
+    case "VolunteerWaiverAcceptance": row = await db.volunteerWaiverAcceptance.findUnique(args); break;
+    default: throw new Error("Unknown erasure reader");
+  }
+  if (row !== null) throw new Error("Incomplete erasure read");
+}
 export async function readErasureRows(db: DataSubjectDb, model: string, ids: readonly string[]): Promise<ErasureRow[]> {
   if (!readModels.has(model)) throw new Error("Unknown erasure reader");
   const rows: ErasureRow[] = [];
@@ -84,6 +150,7 @@ export async function readErasureRows(db: DataSubjectDb, model: string, ids: rea
       if (!row || typeof row.id !== "string" || !where.id.in.includes(row.id) || seen.has(row.id)) throw new Error("Invalid erasure row");
       seen.add(row.id); rows.push(row);
     }
+    for (const id of where.id.in) if (!seen.has(id)) await assertErasureRowAbsent(db, model, id);
   }
   return rows;
 }
