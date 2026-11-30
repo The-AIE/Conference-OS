@@ -4,6 +4,7 @@
  */
 import { Prisma, type Registration } from '@prisma/client';
 import {
+  inSaleWindow,
   isTicketTypePurchasableOnLadder,
   type LadderInventoryTicket,
   type TierProgressionRule,
@@ -306,6 +307,18 @@ export async function createRegistrationInInventoryTransaction(
     throw new TicketInventoryError(
       'SALES_CLOSED',
       'Ticket sales are not open for this event'
+    );
+  }
+  // Public purchases must recheck standalone dates at reservation time, including direct ticket IDs.
+  // Ladder tiers retain their progression rules below; administrative grants do not require sales open.
+  if (
+    input.requireTicketSalesOpen &&
+    !ticketType.tierGroup &&
+    !inSaleWindow(ticketType, now)
+  ) {
+    throw new TicketInventoryError(
+      'SALES_CLOSED',
+      'Ticket sales are not open for this ticket type'
     );
   }
 

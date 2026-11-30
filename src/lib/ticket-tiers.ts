@@ -193,7 +193,7 @@ export type LadderEvaluation = {
   remaining: number;
 };
 
-function inSaleWindow(
+export function inSaleWindow(
   ticket: Pick<LadderInventoryTicket, 'saleStartsAt' | 'saleEndsAt'>,
   now: Date
 ): boolean {
