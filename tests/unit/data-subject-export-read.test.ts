@@ -296,3 +296,11 @@ it("keeps legacy/keyed aliases and per-row volunteer aliases within the fixed lo
   const state = exportDatabase({ volunteerProfile: [{ ...exportRow("VolunteerProfile"), email: alias, emailNormalized: alias }] });
   expect((await collectSubjectExport(state.db, { subjectEmail: email })).models.VolunteerProfile).toHaveLength(1);
 });
+
+it.each(["VirtualRegistration", "ScholarshipApplication", "SessionSignup", "MediaRegistration"])("exports directly owned %s identity without a registration link", async model => {
+  const state = setup(model), delegate = specs.find(s => s.model === model)!.delegate;
+  state.tables.registration = [];
+  state.tables[delegate][0].registrationId = null;
+  const field = model === "SessionSignup" ? "name" : "firstName";
+  expect((await collectSubjectExport(state.db, { subjectEmail: email })).models[model][0][field]).toBe(state.tables[delegate][0][field]);
+});

@@ -391,3 +391,17 @@ it("rewrites historical ledger rows using at most 100 IDs per transaction read",
  for (const read of reads) expect((read.args.where as { id: { in: string[] } }).id.in.length).toBeLessThanOrEqual(100);
  expect(state.rows("dataSubjectRequest").slice(1).every(r => r.subjectEmail === state.claim.subjectEmail && r.notes === "Historical request evidence retained; personal details removed.")).toBe(true);
 });
+
+it.each(["VirtualRegistration", "ScholarshipApplication", "SessionSignup", "MediaRegistration"])("refuses %s after its owned registration link changes", async model => {
+ const state = setup(model), spec = policies.find(s => s.model === model)!;
+ const row = state.rows(spec.delegate)[0];
+ row.email = "alternate@example.test";
+ state.rows("registration")[0].email = row.email;
+ if ("clerkUserId" in row) row.clerkUserId = null;
+ const observation = await discoverErasure(state.db, subject);
+ expect(observation.ids[model]).toEqual(["subject"]);
+ row.registrationId = "neighbor";
+ const before = structuredClone(state.rows(spec.delegate));
+ await expect(executeErasurePass(state.db, observation, state.claim)).rejects.toThrow("ownership changed");
+ expect(state.rows(spec.delegate)).toEqual(before);
+});
