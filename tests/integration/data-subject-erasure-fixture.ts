@@ -33,16 +33,18 @@ export function barrier(parties = 2) {
 export function fixture(url: string) {
   proofTarget(url);
   const prefix = `ep${randomUUID().replaceAll("-", "")}`;
-  const clients: PrismaClient[] = [];
+  type ProofClient = PrismaClient<"query">;
+  const clients: ProofClient[] = [];
+  const metrics = { queries: 0, transactions: 0, conflicts: 0, maxTransactionMs: 0 };
   const makeClient = () => {
-    const client = new PrismaClient({ adapter: new PrismaPg({ connectionString: url, max: 1, connectionTimeoutMillis: 5000 }) });
+    const client = new PrismaClient({ adapter: new PrismaPg({ connectionString: url, max: 1, connectionTimeoutMillis: 5000 }), log: [{ emit: "event", level: "query" }] });
+    client.$on("query", () => { metrics.queries++; });
     clients.push(client);
     return client;
   };
   const db = makeClient(), rival = makeClient();
-  const metrics = { queries: 0, transactions: 0, conflicts: 0, maxTransactionMs: 0 };
   const hooks: Hooks = {};
-  function wrap(client: PrismaClient, boundary: Hooks = hooks): PrismaClient {
+  function wrap(client: ProofClient, boundary: Hooks = hooks): ProofClient {
     let active = false;
     const proxy = (target: object, tx: boolean): object => new Proxy(target, {
       get(object, key) {
@@ -71,7 +73,6 @@ export function fixture(url: string) {
         };
         const invoke = (model: string, method: string, owner: object, fn: (...args: unknown[]) => unknown) => async (...args: unknown[]) => {
           assert.ok(tx || !active, "Root-client query inside transaction callback");
-          metrics.queries++;
           const call = { tx, model, method, args, run: async () => Reflect.apply(fn, owner, args) };
           return boundary.query ? boundary.query(call) : call.run();
         };
@@ -85,7 +86,7 @@ export function fixture(url: string) {
         return value;
       },
     });
-    return proxy(client, false) as PrismaClient;
+    return proxy(client, false) as ProofClient;
   }
   const originalOwners = clerkIdentityProvider.findUserIdsWithVerifiedEmail;
   const originalAddresses = clerkIdentityProvider.findVerifiedEmailsForUser;

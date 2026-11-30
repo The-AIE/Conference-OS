@@ -23,12 +23,12 @@ key order and service-generated receipts linked to fixture requests, then checks
 for leftovers. Cleanup runs after success and failure; a failed assertion,
 cleanup, or disconnect produces a nonzero exit. Unexpected errors print source
 locations without their messages or database parameters. Output reports the head
-SHA, migration fingerprint, case names, pass/fail, instrumented service-query and transaction counts,
+SHA, migration fingerprint, case names, pass/fail, SQL-query and transaction counts,
 and timings; it does not print subject identifiers or keyed subject references.
 
 The fixture substitutes only the external identity provider's lookup methods.
 All discovery, erasure, receipt, ledger, and transaction operations use real
-Prisma clients. Each client has a one-connection pool. The wrapper rejects a root
+Prisma clients. Each client has a one-connection pool. Query events increment a counter without printing SQL or parameters. The wrapper rejects a root
 query during its transaction callback and bounds per-case queries and transaction
 duration. Coordinated competing writes use a second client. Serialization errors
 are PostgreSQL conflicts mapped by Prisma to P2034; the proof does not construct
