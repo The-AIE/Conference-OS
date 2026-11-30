@@ -10,7 +10,6 @@ import { tmpdir } from 'node:os';
 import path from 'node:path';
 import { fileURLToPath } from 'node:url';
 import test from 'node:test';
-import { DSAR_HISTORY_BASELINE } from './source-comment-policy.mjs';
 
 // Isolate fixture Git operations even when invoked from a Git hook.
 const gitEnv = { ...process.env };
@@ -76,11 +75,16 @@ test('CLI checks real git diffs, untracked source, ADR scope, committed heads, a
     assert.match(result.stderr, /src\/untracked.ts:1: review-round or agent narration/);
     rmSync(path.join(root, 'src/untracked.ts'));
 
-    const baseline = DSAR_HISTORY_BASELINE[1];
+    const baseline = {
+      file: 'src/inngest/data-subject-request-watchdog.ts',
+      line: 100,
+      text: '// Round-2 review: the FAILED transition and its audit record must be\n    // one transaction. As separate autocommit writes, an audit-insert\n    // failure after the status flip left a FAILED row whose retry is\n    // filtered out by the PROCESSING predicate — the promised compliance\n    // record would never be created. Atomic: both persist or neither.',
+    };
     const deferred = (text) => '\n'.repeat(baseline.line - 1) + text + '\nexport const deferred = 1;\n';
     write(baseline.file, deferred(baseline.text));
     result = run('--base', base, '--mode', 'history');
-    assert.equal(result.status, 0, result.stderr);
+    assert.equal(result.status, 1);
+    assert.match(result.stderr, /review-round or agent narration/);
     write(baseline.file, deferred(baseline.text + ' Additional review history.'));
     result = run('--base', base, '--mode', 'history');
     assert.equal(result.status, 1);

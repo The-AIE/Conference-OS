@@ -7,6 +7,7 @@
 import { revalidatePath } from 'next/cache';
 import { requireSiteAdmin } from '@/lib/event-permission';
 import { ExportRowLimitError } from '@/lib/data-subject-rights/export-read';
+import { SubjectExportError } from '@/lib/data-subject-rights/export-error';
 import { prisma } from '@/lib/db';
 import {
   eraseDataSubject,
@@ -26,7 +27,7 @@ export type ExportActionResult =
       csv: string;
       filenameBase: string;
     }
-  | { success: false; error: string; code?: 'EXPORT_ROW_LIMIT_EXCEEDED' };
+  | { success: false; error: string; code?: 'EXPORT_ROW_LIMIT_EXCEEDED'; requestId?: string };
 
 export type EraseActionResult =
   | {
@@ -70,9 +71,11 @@ export async function exportDataSubjectAction(
       success: false, code: 'EXPORT_ROW_LIMIT_EXCEEDED',
       error: 'The export exceeded the 5,000-row limit and nothing was exported; fulfil the request with a database-side extract under the same ownership rules, or contact the maintainers.',
     };
+    const requestId = error instanceof SubjectExportError ? error.requestId : undefined;
     return {
       success: false,
-      error: 'Export failed. No artifact was returned.',
+      error: `Export failed. No artifact was returned.${requestId ? ` Request ID: ${requestId}.` : ''}`,
+      ...(requestId ? { requestId } : {}),
     };
   }
 }

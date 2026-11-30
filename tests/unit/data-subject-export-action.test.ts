@@ -8,6 +8,7 @@ vi.mock('@/lib/event-permission', () => ({ requireSiteAdmin: vi.fn(async () => '
 vi.mock('@/lib/identity/provider', () => ({ findUserIdsWithVerifiedEmail: vi.fn(async () => []) }));
 vi.mock('@/lib/db', () => ({ prisma: {} }));
 vi.mock('@/lib/data-subject-rights', async original => ({ ...await original<object>(), exportDataSubject: vi.fn() }));
+import { SubjectExportError } from '@/lib/data-subject-rights/export-error';
 import { exportDataSubject } from '@/lib/data-subject-rights';
 import { exportDataSubject as realExport } from '@/lib/data-subject-rights/export';
 import { exportDatabase, exportRow, email } from '../helpers/data-subject-export-db';
@@ -62,7 +63,19 @@ it('does not mistake provider error text for a discovered row-limit failure', as
   vi.mocked(findUserIdsWithVerifiedEmail).mockRejectedValueOnce(new Error('ERASURE_ROW_LIMIT_EXCEEDED'));
   const state = exportDatabase();
   vi.mocked(exportDataSubject).mockImplementationOnce((_db, input) => realExport(state.db, input));
-  expect(await exportDataSubjectAction(email)).toEqual({ success: false, error: 'Export failed. No artifact was returned.' });
+  expect(await exportDataSubjectAction(email)).toEqual({ success: false, requestId: 'receipt0', error: 'Export failed. No artifact was returned. Request ID: receipt0.' });
   expect(state.rows('dataSubjectRequest')[0]).toMatchObject({ status: 'FAILED', notes: 'EXPORT_FAILED' });
   expect(state.rows('auditLog')).toEqual([]);
+});
+it('returns only the opaque request ID and fixed failure copy after a ledgered failure', async () => {
+  vi.mocked(exportDataSubject).mockRejectedValue(new SubjectExportError('request_1'));
+  expect(await exportDataSubjectAction('ada@example.test')).toEqual({
+    success: false, requestId: 'request_1', error: 'Export failed. No artifact was returned. Request ID: request_1.',
+  });
+});
+it('omits the request ID when no ledger row exists and ignores untrusted error properties', async () => {
+  for (const error of [new SubjectExportError(), Object.assign(new Error('private'), { requestId: 'bob@example.test' })]) {
+    vi.mocked(exportDataSubject).mockRejectedValue(error);
+    expect(await exportDataSubjectAction('ada@example.test')).toEqual({ success: false, error: 'Export failed. No artifact was returned.' });
+  }
 });
