@@ -90,8 +90,8 @@ Authorization codes retain their existing single-use exchange enforcement.
 
 System-tier tools reject event-scoped principals, including legacy `cos_admin`
 keys with an event id. New `cos_admin` keys must be system-wide; key minting
-rejects scope names outside the supported API scope list, including the explicitly
-supported MCP expense, legal, and homepage write scopes.
+rejects scope names outside the supported API scope list. The list includes the
+existing opt-in MCP expense, legal, and homepage write scopes.
 
 ### Connector sign-in lifetime and revocation (#24)
 

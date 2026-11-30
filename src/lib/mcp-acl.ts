@@ -246,12 +246,15 @@ export function authorizeToolCall(
     return { ok: true, eventId: null };
   }
 
-  // 2) System-tier tools are cross-event by nature; no event scoping.
+  // 2) Cross-event system tools require a system-wide principal.
   if (tier === "read" && ctx.eventId === null) {
     // system-wide read key: honor whatever event the caller named.
     return { ok: true, eventId: targetEventId };
   }
   if (tier === "system") {
+    if (ctx.eventId !== null) {
+      return { ok: false, code: -32003, message: "System-tier tools require a system-wide key (no eventId)." };
+    }
     return { ok: true, eventId: targetEventId };
   }
 

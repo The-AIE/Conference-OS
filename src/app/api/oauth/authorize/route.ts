@@ -155,7 +155,9 @@ function htmlResponse(html: string, status = 200) {
     headers: {
       "Content-Type": "text/html; charset=utf-8",
       "Cache-Control": "no-store",
-      "Content-Security-Policy": "default-src 'none'; style-src 'unsafe-inline'; form-action 'self'; base-uri 'none'; frame-ancestors 'none'",
+      // A form-action restriction also blocks the validated external OAuth redirect in Chromium.
+      // The form action is fixed on-origin, base URLs and scripts are disabled, and POST verifies HMAC.
+      "Content-Security-Policy": "default-src 'none'; style-src 'unsafe-inline'; base-uri 'none'; frame-ancestors 'none'",
       "X-Frame-Options": "DENY",
       "Referrer-Policy": "no-referrer",
     },

@@ -1,9 +1,9 @@
+// @vitest-environment jsdom
 /**
  * Copyright (c) 2026 Mark R. Hinkle
  * SPDX-License-Identifier: AGPL-3.0-or-later
  */
 import { randomBytes } from "node:crypto";
-import { JSDOM } from "jsdom";
 import { NextRequest } from "next/server";
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 
@@ -38,7 +38,7 @@ const params = () => new URLSearchParams({
 async function consent(query = params()) {
   const response = await authorize.GET(new NextRequest(`${endpoint}?${query}`));
   const html = await response.text();
-  const document = new JSDOM(html).window.document;
+  const document = new DOMParser().parseFromString(html, "text/html");
   const body = new URLSearchParams();
   for (const input of document.querySelectorAll("input")) body.set(input.name, input.value);
   body.set("decision", "approve");
@@ -59,7 +59,7 @@ beforeEach(() => {
     redirectUris: [redirectUri, "https://other.example/callback"],
   } : null);
   mocks.createCode.mockImplementation(async ({ data }) => {
-    mocks.findCode.mockResolvedValue({ ...data, id: "code_one", usedAt: null });
+    mocks.findCode.mockImplementation(async ({ where }) => where.codeHash === data.codeHash ? { ...data, id: "code_one", usedAt: null } : null);
     return data;
   });
   mocks.useCode.mockResolvedValue({ count: 1 });
@@ -77,7 +77,8 @@ describe("MCP OAuth consent (#518)", () => {
     expect(document.querySelector("script")).toBeNull();
     expect(document.body.textContent).toContain("client.example:8443");
     expect(document.body.textContent).toContain(redirectUri);
-    expect(document.body.textContent).toContain("Event Administrator across all events");
+    expect(document.body.textContent).toContain("Grant Event Administrator across all events with scopes: mcp, expenses:write, legal:write. This allows event content changes, including expense and legal changes, and does not grant system administration tools. If your account is a site administrator at token exchange, the token also receives homepage:write for site content changes. The requested scope does not narrow this grant.");
+    expect(document.body.textContent).toContain("Client names are supplied by the client and are not verified.");
     expect(document.body.textContent).toContain("mcp, expenses:write, legal:write");
     expect(document.body.textContent).toContain("homepage:write");
     expect(document.body.textContent).toContain("site administrator at token exchange");
@@ -108,11 +109,48 @@ describe("MCP OAuth consent (#518)", () => {
     expect(response.headers.get("location") ?? "").not.toMatch(/[?&]code=/);
     expect(mocks.createCode).not.toHaveBeenCalled();
   });
+  it("rejects a forged signature of the correct length", async () => {
+    const { body } = await consent();
+    const signed = body.get("csrf_token")!;
+    body.set("csrf_token", signed.slice(0, -1) + (signed.endsWith("a") ? "b" : "a"));
+    expect((await post(body)).status).toBe(403);
+    expect(mocks.createCode).not.toHaveBeenCalled();
+  });
+  it("rejects extending the expiry without a new signature", async () => {
+    const { body } = await consent();
+    const [expires, signature] = body.get("csrf_token")!.split(".");
+    body.set("csrf_token", `${Number(expires) + 60_000}.${signature}`);
+    expect((await post(body)).status).toBe(403);
+    expect(mocks.createCode).not.toHaveBeenCalled();
+  });
+  it("rejects removing an explicitly signed PKCE method even though S256 is the default", async () => {
+    const { body } = await consent(); body.delete("code_challenge_method");
+    expect((await post(body)).status).toBe(403);
+    expect(mocks.createCode).not.toHaveBeenCalled();
+  });
+  it("rejects duplicate fields and missing decisions", async () => {
+    const { body } = await consent(); body.append("client_id", "client_two");
+    expect((await post(body)).status).toBe(422);
+    body.delete("client_id"); body.set("client_id", "client_one"); body.delete("decision");
+    expect((await post(body)).status).toBe(422);
+    expect(mocks.createCode).not.toHaveBeenCalled();
+  });
+  it("requires sign-in and MCP admin on GET", async () => {
+    mocks.userId = "";
+    const signedOut = (await consent()).response;
+    expect(new URL(signedOut.headers.get("location")!).pathname).toBe("/sign-in");
+    mocks.userId = "user_admin"; mocks.metadata = { mcpAdmin: false };
+    const denied = (await consent()).response;
+    expect(new URL(denied.headers.get("location")!).searchParams.get("error")).toBe("access_denied");
+    expect(mocks.createCode).not.toHaveBeenCalled();
+  });
   it("rejects a form replayed after its ten-minute expiry", async () => {
     vi.useFakeTimers();
     const { body } = await consent();
     vi.advanceTimersByTime(10 * 60_000);
-    expect((await post(body)).status).toBe(403);
+    const response = await post(body);
+    expect(response.status).toBe(403);
+    expect((await response.json()).error).toBe("Consent expired or invalid. Start connecting again from your MCP client.");
     expect(mocks.createCode).not.toHaveBeenCalled();
   });
   it("rejects another signed-in admin using the first user's form", async () => {
