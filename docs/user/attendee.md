@@ -139,6 +139,10 @@ been transferred keep their existing expiry. If you receive a transferred ticket
 use a confirmation link issued for your current registration, rather than a link
 forwarded by the previous holder.
 
+After upgrading to this protection, older-format confirmation links for tickets
+that were already transferred also need replacement, even if held by the current
+attendee. Registration recovery emails provide a link for the current holder.
+
 ### Joining virtual sessions
 
 To open a live virtual session, register for the event and sign in with the

@@ -14,6 +14,7 @@
 
 import { beforeEach, describe, expect, it, vi } from 'vitest';
 import { verifyConfirmationToken } from '@/lib/confirmation-token';
+import type * as ConfirmationToken from '@/lib/confirmation-token';
 
 const mocks = vi.hoisted(() => ({
   assertNotBot: vi.fn(),
@@ -24,7 +25,7 @@ const mocks = vi.hoisted(() => ({
 vi.mock('@/lib/bot-protection', () => ({ assertNotBot: mocks.assertNotBot }));
 vi.mock('@/lib/auth', () => ({ getCurrentUser: vi.fn() }));
 vi.mock('@/lib/confirmation-token', async (importOriginal) => {
-  const actual = await importOriginal<typeof import('@/lib/confirmation-token')>();
+  const actual = await importOriginal<typeof ConfirmationToken>();
   mocks.buildConfirmationUrl.mockImplementation(actual.buildConfirmationUrl);
   return { ...actual, buildConfirmationUrl: mocks.buildConfirmationUrl };
 });

@@ -8,6 +8,7 @@ import { Prisma } from '@prisma/client';
 import React from 'react';
 import { issueConfirmationToken, verifyConfirmationToken } from '@/lib/confirmation-token';
 import { hashVerifySecret } from '@/lib/registration-verify';
+import type * as VerificationServer from '@/lib/registration-verify-server';
 import ConfirmationPage from '@/app/(public)/events/[eventSlug]/confirmation/page';
 import { getContactVerificationStatusAction, resendContactVerificationAction, verifyPhoneCodeAction, verifyEmailTokenAction } from '@/app/(public)/events/[eventSlug]/verify/actions';
 
@@ -18,7 +19,7 @@ vi.mock('@/lib/resend', () => ({ sendEmail: async () => ({ success: true }), isR
 vi.mock('@/lib/auth', () => ({ getCurrentUser: async () => seam.actor ? { id: seam.actor } : null, getCurrentSubject: async () => seam.actor }));
 vi.mock('next/headers', () => ({ cookies: async () => ({ get: () => ({ value: seam.cookie }) }) }));
 vi.mock('@/lib/registration-verify-server', async (importOriginal) => ({
-  ...await importOriginal<typeof import('@/lib/registration-verify-server')>(),
+  ...await importOriginal<typeof VerificationServer>(),
   issueAndSendContactVerification: async ({ channels }: { channels: string }) => { seam.deliveries.push(channels); return { email: 'sent', phone: 'sent' }; },
   applyPhoneVerification: async () => { seam.deliveries.push('verify-phone'); return { outcome: 'ok' }; },
 }));
