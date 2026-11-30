@@ -27,6 +27,7 @@ const ALLOWED_ISOLATION = new Map([
 ]);
 const MAX_RETRY_WAIT_MS = 5 * 60 * 1000;
 const MAX_RATE_LIMIT_ATTEMPTS = 3;
+const SECONDARY_RATE_LIMIT_RETRY_MS = 60 * 1000;
 const SERVER_ERROR_RETRY_MS = 1000;
 
 function normalizeField(value) {
@@ -313,28 +314,52 @@ export async function fetchOpenPullRequests({
     `x-ratelimit-reset=${details.reset ?? "not provided"}; ` +
     `retry-after=${details.retryAfter ?? "not provided"}; ` +
     `message=${JSON.stringify(details.message ?? "not provided")}.`;
-  const isRateLimit = (response, details) => {
+  const rateLimitKind = (response, details) => {
     if (response.status !== 403 && response.status !== 429) return false;
-    return (
+    if (details.retryAfter !== null) return "retry-after";
+    if (details.remaining === "0") return "primary";
+    if (
       response.status === 429 ||
-      details.remaining === "0" ||
-      details.retryAfter !== null ||
       /secondary rate limit|abuse detection/i.test(details.message ?? "")
-    );
+    ) {
+      return "secondary";
+    }
+    return null;
   };
-  const rateLimitDelay = (details, attempt) => {
+  const rateLimitDelay = (details, attempt, kind) => {
     const retryAfterSeconds = Number(details.retryAfter);
-    if (details.retryAfter !== null && Number.isFinite(retryAfterSeconds)) {
-      return Math.max(0, retryAfterSeconds * 1000);
+    if (kind === "retry-after") {
+      return Number.isFinite(retryAfterSeconds)
+        ? Math.max(0, retryAfterSeconds * 1000)
+        : Number.NaN;
     }
-    const resetSeconds = Number(details.reset);
-    if (details.reset !== null && Number.isFinite(resetSeconds)) {
-      return Math.max(0, resetSeconds * 1000 - Number(nowImpl()));
+    if (kind === "primary") {
+      const resetSeconds = Number(details.reset);
+      if (details.reset !== null && Number.isFinite(resetSeconds)) {
+        return Math.max(0, resetSeconds * 1000 - Number(nowImpl()));
+      }
+      return Number.NaN;
     }
-    return 1000 * 2 ** (attempt - 1);
+    return SECONDARY_RATE_LIMIT_RETRY_MS * 2 ** (attempt - 1);
   };
-  const waitToRetry = async (delay, failure) => {
+  const waitToRetry = async (delay, failure, kind, details) => {
     const elapsed = Number(nowImpl()) - startedAt;
+    if (kind === "primary" && !Number.isFinite(delay)) {
+      throw new Error(
+        `${failure} GitHub API primary rate limit is exhausted, but GitHub did not provide a valid reset time. Rerun after the quota resets.`
+      );
+    }
+    if (
+      kind === "primary" &&
+      Number.isFinite(elapsed) &&
+      elapsed >= 0 &&
+      elapsed + delay > MAX_RETRY_WAIT_MS
+    ) {
+      const resetAt = new Date(Number(details.reset) * 1000).toISOString();
+      throw new Error(
+        `${failure} GitHub API primary rate limit is exhausted and resets at ${resetAt}, beyond the 5-minute retry cap. Rerun this check after that time.`
+      );
+    }
     if (
       !Number.isFinite(delay) ||
       !Number.isFinite(elapsed) ||
@@ -356,7 +381,8 @@ export async function fetchOpenPullRequests({
 
       const details = await errorDetails(response);
       const failure = describeFailure(response, details);
-      if (isRateLimit(response, details)) {
+      const limitKind = rateLimitKind(response, details);
+      if (limitKind) {
         rateLimitAttempts += 1;
         if (rateLimitAttempts >= MAX_RATE_LIMIT_ATTEMPTS) {
           throw new Error(
@@ -364,8 +390,10 @@ export async function fetchOpenPullRequests({
           );
         }
         await waitToRetry(
-          rateLimitDelay(details, rateLimitAttempts),
-          failure
+          rateLimitDelay(details, rateLimitAttempts, limitKind),
+          failure,
+          limitKind,
+          details
         );
         continue;
       }
