@@ -325,7 +325,7 @@ const INTENDED_DECLARATION_CHANGES = {
   // P4 uses concrete Prisma delegates for every catalog adapter.
   "subject.ts:DataSubjectDb": "5da2560d2f3a7d55b1585a9e561d75fca96d4b41a3308d4de659515d8ba84707",
   // Historical guard still needs this helper; its comment now identifies the active collector.
-  "subject.ts:findSubjectRegistrations": "3696a4677e3616c6bf50cf67e73108ce1424d22fd90ee3a9745d718877867a61",
+  "subject.ts:findSubjectRegistrations": "5b5158e768ed0d44c6e43aa8859adf81e38d673916f0689750b9b32e2bfff62f",
   // M2 exposes the fixed retained-account reason in the operator result.
   "subject.ts:EraseDataSubjectResult": "82f571268088a50e8eabbbd7ef0aad2971af12888ac53ba0e1febfe4c78629e8",
   // P3b checks verified account claims; live address matches and order sides erase independently.
