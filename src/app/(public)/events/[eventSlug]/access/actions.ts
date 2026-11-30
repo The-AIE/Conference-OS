@@ -5,6 +5,7 @@
  */
 
 import { prisma } from '@/lib/db';
+import { slugParam } from '@/lib/schemas';
 import {
   checkEventAccessRateLimit,
   eventNeedsPasswordGate,
@@ -50,17 +51,8 @@ export async function verifyEventAccessPasswordAction(input: {
   const eventSlug = (input.eventSlug ?? '').trim();
   const password = input.password ?? '';
 
-  if (!eventSlug) {
+  if (!slugParam.safeParse(eventSlug).success) {
     return { ok: false, error: 'Invalid event.' };
-  }
-
-  const ip = await clientIpForEventAccess();
-  const rl = await checkEventAccessRateLimit(`evt-access:${eventSlug}:${ip}`);
-  if (!rl.allowed) {
-    return {
-      ok: false,
-      error: 'Too many attempts. Please wait a few minutes and try again.',
-    };
   }
 
   const event = await prisma.event.findUnique({
@@ -73,6 +65,16 @@ export async function verifyEventAccessPasswordAction(input: {
 
   if (!event) {
     return { ok: false, error: 'Event not found.' };
+  }
+
+  // Only real events allocate attempt buckets; random slugs cannot grow the durable store.
+  const ip = await clientIpForEventAccess();
+  const rl = await checkEventAccessRateLimit(`evt-access:${eventSlug}:${ip}`);
+  if (!rl.allowed) {
+    return {
+      ok: false,
+      error: 'Too many attempts. Please wait a few minutes and try again.',
+    };
   }
 
   if (!eventNeedsPasswordGate(event.visibility, event.accessPasswordHash)) {

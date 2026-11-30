@@ -24,6 +24,7 @@ import type { Metadata } from 'next';
 import Link from 'next/link';
 import { format } from 'date-fns';
 import { prisma } from '@/lib/db';
+import { isPubliclyListedVisibility } from '@/lib/event-access';
 
 export const revalidate = 60;
 
@@ -39,6 +40,7 @@ async function loadAboutData() {
         contactEmail: true,
         featuredEvent: {
           select: {
+            visibility: true,
             name: true,
             slug: true,
             startDate: true,
@@ -75,7 +77,8 @@ export async function generateMetadata(): Promise<Metadata> {
 
 export default async function AboutPage() {
   const org = await loadAboutData();
-  const event = org?.featuredEvent ?? null;
+  const event = isPubliclyListedVisibility(org?.featuredEvent?.visibility)
+    ? org?.featuredEvent ?? null : null;
 
   const eyebrow = org ? `About ${org.name}` : 'About ConferenceOS';
   const heading = org?.tagline ?? 'Events organized with clarity';

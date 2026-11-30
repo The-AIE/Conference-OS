@@ -2,7 +2,8 @@
  * Copyright (c) 2026 Mark R. Hinkle
  * SPDX-License-Identifier: AGPL-3.0-or-later
  */
-import { beforeEach, describe, expect, it, vi } from 'vitest';
+import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
+import { renderToStaticMarkup } from 'react-dom/server';
 
 const db = vi.hoisted(() => ({
   event: { findMany: vi.fn(), findFirst: vi.fn() },
@@ -14,11 +15,22 @@ const db = vi.hoisted(() => ({
   userProfile: { findMany: vi.fn() },
 }));
 vi.mock('@/lib/db', () => ({ prisma: db }));
+vi.mock('@/lib/auth', async (importOriginal) => ({
+  ...await importOriginal<typeof import('@/lib/auth')>(),
+  requireAdminOrDemoSessionForOrganizerHome: async () => ({ mode: 'demo', readOnly: true }),
+  requireCheckinAdminOrDemoSession: async () => ({ mode: 'demo', readOnly: true }),
+}));
+import DemoEventsPage from '@/app/(admin)/organizer/events/page';
+import DemoCheckinPage from '@/app/(public)/checkin/page';
+import { sponsorsInboxEventAccessWhere } from '@/lib/support/unrouted-inbound';
+import sitemap from '@/app/sitemap';
+import { GET as llmsFull } from '@/app/llms-full.txt/route';
+import { GET as nextEvent } from '@/app/api/public/next-event/route';
 import { fetchAllPublishedSpeakerSessions } from '@/lib/speaker-directory';
 import { loadLinkedSpeakerProfiles } from '@/lib/speaker-linked-profiles';
 import { loadTestimonialsData } from '@/lib/homepage-testimonials';
 import { loadCrossEventHighlightedTestimonials } from '@/lib/testimonials';
-import { getDemoEnabledEvents } from '@/lib/demo-mode-server';
+import { getDemoEnabledEvents, resolveRepresentativeDemoEventSponsor } from '@/lib/demo-mode-server';
 import { loadHomepageData } from '@/lib/homepage-data';
 import {
   loadPastEventsPage, loadPastSpeakerSessionsPreview,
@@ -48,6 +60,7 @@ const events = [null, 'PUBLIC', 'PRIVATE'].map((visibility, i) => ({
   id: `event-${i}`, slug: `event-${i}`, name: `Event ${i}`, visibility,
   status: 'COMPLETED', scheduleStatus: 'PUBLISHED',
   startDate: new Date('2026-01-01'), endDate: new Date('2026-01-03'),
+  _count: { faqItems: 0 },
 }));
 const sessions = events.map((event, i) => ({
   id: `talk-${i}`, title: `Talk ${i}`, event, eventId: event.id,
@@ -66,7 +79,43 @@ beforeEach(() => {
   db.sponsor.findMany.mockResolvedValue([]);
   db.userProfile.findMany.mockResolvedValue([]);
 });
+afterEach(() => { vi.unstubAllEnvs(); vi.unstubAllGlobals(); });
 describe('private events stay out of site-wide listings (#528)', () => {
+  it('keeps private events out of sitemap URLs while retaining public speakers and sessions links', async () => {
+    vi.stubEnv('NEXT_PUBLIC_APP_URL', 'https://events.example');
+    const urls = (await sitemap()).map((entry) => entry.url);
+    expect(urls.some((url) => url.includes('event-2'))).toBe(false);
+    for (const slug of ['event-0', 'event-1']) {
+      expect(urls).toContain(`https://events.example/events/${slug}/speakers`);
+      expect(urls).toContain(`https://events.example/events/${slug}/schedule`);
+    }
+  });
+  it('omits private content from llms-full and never fetches its pages', async () => {
+    vi.stubEnv('NEXT_PUBLIC_APP_URL', 'https://events.example');
+    const fetchPage = vi.fn(async () => new Response('<main>Published talk and quote</main>', {
+      headers: { 'content-type': 'text/html' },
+    }));
+    vi.stubGlobal('fetch', fetchPage);
+    const response = await llmsFull();
+    expect(response.status).toBe(200);
+    const text = await response.text();
+    expect(text).toContain('Event 0');
+    expect(text).toContain('Event 1');
+    expect(text).not.toContain('Event 2');
+    expect(text).toContain('Published talk and quote');
+    expect(JSON.stringify(fetchPage.mock.calls)).not.toContain('event-2');
+  });
+  it('keeps a private next event out of the public countdown API', async () => {
+    for (const event of events) {
+      db.event.findFirst.mockImplementation(async ({ where }) => {
+        const row = { ...event, status: 'PUBLISHED', eventType: 'CONFERENCE' };
+        return matches(row, where) ? row : null;
+      });
+      const payload = await (await nextEvent()).json();
+      if (event.visibility === 'PRIVATE') expect(payload).toBeNull();
+      else expect(payload.slug).toBe(event.slug);
+    }
+  });
   it('filters private testimonials from both cross-event quote loaders', async () => {
     db.eventTestimonial.findMany.mockImplementation(async ({ where }) => events.map((event, i) => ({
       id: `quote-${i}`, event, status: 'APPROVED', isHighlighted: true, consentedAt: new Date(),
@@ -75,6 +124,33 @@ describe('private events stay out of site-wide listings (#528)', () => {
     expect((await loadCrossEventHighlightedTestimonials()).map((q) => q.id)).toEqual(['quote-0', 'quote-1']);
     const data = await loadTestimonialsData({ orgId: 'org', featuredEventId: null, campaignPhase: null } as Parameters<typeof loadTestimonialsData>[0]);
     expect(data.testimonials?.map((q) => q.id)).toEqual(['quote-0', 'quote-1']);
+  });
+  it('omits private demos from organizer, checkin and sponsor-support cross-event listings', async () => {
+    const demoEvents = events.map((event) => ({ ...event, status: 'PUBLISHED', demoMode: true }));
+    db.event.findMany.mockImplementation(async ({ where }) => demoEvents.filter((event) => matches(event, where)));
+    for (const page of [DemoEventsPage, DemoCheckinPage]) {
+      const html = renderToStaticMarkup(await page());
+      expect(html).not.toContain('Event 2');
+      expect(html).toContain('Event 0');
+      expect(html).toContain('Event 1');
+    }
+    expect(demoEvents.filter((event) => matches(event, sponsorsInboxEventAccessWhere(true))).map((event) => event.id))
+      .toEqual(['event-0', 'event-1']);
+  });
+  it('does not select sponsors from a private demo event', async () => {
+    for (const event of events) {
+      db.event.findMany.mockImplementation(async ({ where }) => {
+        const row = { ...event, status: 'PUBLISHED', demoMode: true, sponsors: [{
+          id: 'demo-sponsor', sponsor: { companyName: 'Demo sponsor' }, tier: null, _count: { benefitStatuses: 0 },
+        }] };
+        return matches(row, where) ? [row] : [];
+      });
+      for (const slug of [undefined, event.slug]) {
+        const result = await resolveRepresentativeDemoEventSponsor(slug);
+        if (event.visibility === 'PRIVATE') expect(result).toBeNull();
+        else expect(result?.eventSlug).toBe(event.slug);
+      }
+    }
   });
   it('does not reveal private events through demo discovery', async () => {
     db.event.findMany.mockImplementation(async ({ where }) => events.map((e) => ({ ...e, status: 'PUBLISHED', demoMode: true })).filter((e) => matches(e, where)));

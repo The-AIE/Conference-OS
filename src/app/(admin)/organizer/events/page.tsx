@@ -6,6 +6,7 @@ export const dynamic = 'force-dynamic';
 
 import { requireAdminOrDemoSessionForOrganizerHome } from '@/lib/auth';
 import { prisma } from '@/lib/db';
+import { PUBLICLY_LISTED_VISIBILITY_WHERE } from '@/lib/event-access';
 import Link from 'next/link';
 import { ExternalLink, Plus } from 'lucide-react';
 import type { EventStatus } from '@prisma/client';
@@ -37,7 +38,7 @@ export default async function EventsPage() {
   const demoOnly = access.mode === 'demo';
 
   const events = await prisma.event.findMany({
-    where: demoOnly ? { demoMode: true } : undefined,
+    where: demoOnly ? { demoMode: true, ...PUBLICLY_LISTED_VISIBILITY_WHERE } : undefined,
     orderBy: { createdAt: 'desc' },
     select: {
       name: true,

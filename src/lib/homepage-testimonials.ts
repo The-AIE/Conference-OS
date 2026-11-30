@@ -82,7 +82,7 @@ export const loadTestimonialsData: SectionDataLoader = async ({ orgId }) => {
       where: {
         status: "APPROVED",
         isHighlighted: true,
-      event: PUBLICLY_LISTED_VISIBILITY_WHERE,
+        event: PUBLICLY_LISTED_VISIBILITY_WHERE,
         consentedAt: { not: null },
       },
       orderBy: [{ orderIndex: "asc" }, { createdAt: "asc" }, { id: "asc" }],

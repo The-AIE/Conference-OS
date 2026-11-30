@@ -15,6 +15,7 @@
  */
 
 import { prisma } from '@/lib/db';
+import { isPubliclyListedVisibility } from '@/lib/event-access';
 import {
   isEventSellableTicketsSoldOut,
   publicTicketCtaLabel,
@@ -199,7 +200,7 @@ async function loadFamilyNav(
         parentSiteUrl: true,
         parentSiteName: true,
         featuredEventId: true,
-        featuredEvent: { select: { slug: true } },
+        featuredEvent: { select: { slug: true, visibility: true } },
       },
     })
     .catch(() => null);
@@ -210,7 +211,8 @@ async function loadFamilyNav(
 
   // The featured event's identity, nav and ticket CTA, reusing the route's
   // own load when the route is the featured event.
-  const featuredSlug = organization.featuredEvent?.slug ?? null;
+  const featuredSlug = isPubliclyListedVisibility(organization.featuredEvent?.visibility)
+    ? organization.featuredEvent?.slug ?? null : null;
   const [parentBarNav, pastEvents, featured] = await Promise.all([
     getSiteParentBarNav(),
     loadPastEventsNav(organization.featuredEventId),

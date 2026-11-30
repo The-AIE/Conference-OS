@@ -8,7 +8,7 @@
  * constants, projection, and validation in ./demo-mode instead.
  */
 
-import { PUBLICLY_LISTED_VISIBILITY_WHERE } from "@/lib/event-access";
+import { PUBLICLY_LISTED_VISIBILITY_WHERE, isPubliclyListedVisibility } from "@/lib/event-access";
 import { prisma } from '@/lib/db';
 import { scoreDemoEventSponsorCompleteness } from '@/lib/demo-mode';
 
@@ -45,15 +45,15 @@ export async function getDemoEnabledEvents(): Promise<{
 }
 
 /**
- * Checks whether a specific event has Demo Mode enabled.
+ * Checks whether a publicly listed event has Demo Mode enabled.
  * Used by event pages to decide whether to show the role selector.
  */
 export async function isEventDemoEnabled(eventSlug: string): Promise<boolean> {
   const event = await prisma.event.findUnique({
     where: { slug: eventSlug },
-    select: { demoMode: true },
+    select: { demoMode: true, visibility: true },
   });
-  return event?.demoMode ?? false;
+  return event?.demoMode === true && isPubliclyListedVisibility(event.visibility);
 }
 
 /**
@@ -77,7 +77,7 @@ export async function resolveRepresentativeDemoEventSponsor(
       };
 
   const events = await prisma.event.findMany({
-    where: eventWhere,
+    where: { ...eventWhere, ...PUBLICLY_LISTED_VISIBILITY_WHERE },
     select: {
       id: true,
       slug: true,
@@ -135,7 +135,7 @@ export async function resolveRepresentativeDemoEventSponsor(
 }
 
 /**
- * True when this EventSponsor belongs to a demoMode event (for demo portal
+ * True when this EventSponsor belongs to a publicly listed demoMode event (for demo portal
  * read access). Never use for mutations.
  */
 export async function isDemoModeEventSponsor(
@@ -143,7 +143,7 @@ export async function isDemoModeEventSponsor(
 ): Promise<boolean> {
   const row = await prisma.eventSponsor.findUnique({
     where: { id: eventSponsorId },
-    select: { event: { select: { demoMode: true } } },
+    select: { event: { select: { demoMode: true, visibility: true } } },
   });
-  return row?.event.demoMode === true;
+  return row?.event.demoMode === true && isPubliclyListedVisibility(row.event.visibility);
 }

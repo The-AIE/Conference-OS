@@ -160,7 +160,7 @@ export const ROUTE_AUTH_INVENTORY: Record<string, RouteAuthGuardType> = {
   "src/app/api/og/speaker-card/route.tsx": "public",
   "src/app/api/profile/meetup/route.ts": "clerk_session",
   "src/app/api/profile/route.ts": "clerk_session",
-  "src/app/api/public/brand/route.ts": "public",
+  "src/app/api/public/brand/route.ts": "event_password",
   "src/app/api/public/bug-reports/route.ts": "public",
   "src/app/api/public/contact/route.ts": "public",
   "src/app/api/public/custom-domain/route.ts": "public",

@@ -48,7 +48,7 @@ function makeRequest(slug?: string) {
 }
 
 describe('GET /api/public/brand cache headers (#784 follow-up)', () => {
-  it('caches the event-slug branch briefly, not for a full minute', async () => {
+  it('does not cache the event-slug branch across visibility or password changes', async () => {
     mocks.eventFindUnique.mockResolvedValue({
       id: 'evt_1',
       name: 'Test Event',
@@ -66,13 +66,7 @@ describe('GET /api/public/brand cache headers (#784 follow-up)', () => {
     const response = await GET(makeRequest('test-event'));
     const cacheControl = response.headers.get('Cache-Control');
 
-    // Pin the exact directive set, not just a numeric ceiling: a bare
-    // max-age ceiling would silently pass if stale-while-revalidate were
-    // reintroduced (which extends the real worst case past max-age) or if
-    // `public` were dropped. The organizer-controlled register-CTA
-    // destination lives in this payload (externalTicketUrl/registerCta/
-    // showRegisterCta/cfpOpen), so its cache must stay short and exact.
-    expect(cacheControl).toBe('public, max-age=5');
+    expect(cacheControl).toBe('private, no-store');
 
     const body = await response.json();
     expect(body.externalTicketUrl).toBe('https://www.eventbrite.com/test-event');

@@ -18,7 +18,8 @@ test('private content never enters HTML or direct child RSC responses (#528)', a
       startTime: new Date('2026-01-02T10:00:00Z'), endTime: new Date('2026-01-02T11:00:00Z') } },
   } });
   try {
-    for (const headers of [{}, { RSC: '1', 'next-url': `/events/${slug}/access`, 'x-pathname': `/events/${slug}/access`, 'x-invoke-path': `/events/${slug}/access` }]) {
+    const scenarios: Record<string, string>[] = [{}, { RSC: '1', 'next-url': `/events/${slug}/access`, 'x-pathname': `/events/${slug}/access`, 'x-invoke-path': `/events/${slug}/access` }];
+    for (const headers of scenarios) {
       let url = `/events/${slug}/schedule`;
       let response = await request.get(url, { headers, maxRedirects: 0 });
       // Next 16 normalizes the RSC cache key before rendering. Follow only that

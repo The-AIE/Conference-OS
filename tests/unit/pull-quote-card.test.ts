@@ -192,6 +192,16 @@ describe('quote-card OG route', () => {
     expect(calledUrl).toContain('quoteId=quote-one');
   });
 
+  it('does not render private quote content when the data route denies access (#528)', async () => {
+    mocks.eventFindUnique.mockResolvedValue({ id: 'event-one', slug: 'event-one', visibility: 'PRIVATE', accessPasswordHash: 'stored-hash' });
+    mocks.fetch.mockImplementation(async (url: URL) => getQuoteCardData(new NextRequest(url)));
+    const response = await getQuoteCard(new NextRequest(
+      'https://events.example/api/og/quote-card?eventSlug=event-one&quoteId=quote-one',
+    ));
+    expect(response.status).toBe(502);
+    expect(await response.text()).toBe('Quote card data unavailable');
+  });
+
   it('never trusts request host for data fetch', async () => {
     mocks.fetch.mockResolvedValue(new Response('nope', { status: 404 }));
     await getQuoteCard(

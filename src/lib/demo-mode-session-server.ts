@@ -6,6 +6,7 @@
 import 'server-only';
 import { cookies } from 'next/headers';
 import { prisma } from '@/lib/db';
+import { PUBLICLY_LISTED_VISIBILITY_WHERE, isPubliclyListedVisibility } from '@/lib/event-access';
 import {
   DEMO_EVENT_SLUG_COOKIE,
   DEMO_SESSION_COOKIE,
@@ -20,8 +21,8 @@ export type DemoSessionState = {
 };
 
 /**
- * Validate demo cookies against the database: a scoped cookie requires that event's demoMode flag,
- * while an unscoped cookie requires at least one demo event. Client claims never establish the flag
+ * Validate demo cookies against the database: a scoped cookie requires that public event's demoMode flag,
+ * while an unscoped cookie requires at least one publicly listed demo event. Client claims never establish the flag
  * or grant access by themselves.
  */
 export async function isDemoPreviewStillEnabled(
@@ -30,12 +31,12 @@ export async function isDemoPreviewStillEnabled(
   if (eventSlug) {
     const event = await prisma.event.findUnique({
       where: { slug: eventSlug },
-      select: { demoMode: true },
+      select: { demoMode: true, visibility: true },
     });
-    return event?.demoMode === true;
+    return event?.demoMode === true && isPubliclyListedVisibility(event.visibility);
   }
   const anyDemo = await prisma.event.findFirst({
-    where: { demoMode: true },
+    where: { demoMode: true, ...PUBLICLY_LISTED_VISIBILITY_WHERE },
     select: { id: true },
   });
   return anyDemo != null;

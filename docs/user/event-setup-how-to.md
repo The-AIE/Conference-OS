@@ -257,7 +257,9 @@ Before announcing the event:
 
 Private events are excluded from site-wide speaker directories, homepage event
 and sponsor lists, speaker previews, testimonials, and demo discovery. Selecting
-a private event as the homepage feature does not publish it there. Public quote
+a private event as the homepage feature does not publish it there, on About, or
+in the shared featured-event navigation. Private events cannot be opened as
+anonymous demo previews. Public quote
 cards require a published quote and session; selected quotes are not public
 previews. Draft recap summaries are withheld from attendee page data.
 
