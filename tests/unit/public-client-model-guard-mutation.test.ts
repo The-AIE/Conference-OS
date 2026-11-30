@@ -3,7 +3,10 @@
  * SPDX-License-Identifier: AGPL-3.0-or-later
  */
 import { expect, it } from 'vitest';
+import { readFileSync } from 'node:fs';
+import { Prisma } from '@prisma/client';
 import { createGuard } from '../../scripts/public-client-model-guard';
+import { publicColumns } from '../../scripts/public-row-contract';
 
 // One Program keeps the CI mutation executor practical while exercising the same
 // generated Prisma types and tsconfig as the full guard regression suite.
@@ -30,5 +33,48 @@ it('distinguishes public DTOs from resolved namespace and throwing-delegate prop
   expect(scan('unresolved.tsx')).toEqual(['unresolved.tsx:unresolved-type']);
   for (const file of ['constraint', 'default', 'default-export', 'named-export', 'star-export', 'class-default']) {
     expect(scan(`${file}.tsx`)).toEqual([`${file}.tsx:Event`]);
+  }
+}, 60_000);
+
+it('denies every generated model without a public policy and each selected column', () => {
+  const models = Object.values(Prisma.ModelName).filter(model => !Object.hasOwn(publicColumns, model));
+  const sources = Object.fromEntries(models.flatMap(model => {
+    const fields = Object.keys(Prisma[`${model}ScalarFieldEnum` as keyof typeof Prisma]);
+    return ['Row', ...fields.map(field => `Pick<Row, '${field}'>`)].map((type, index) => [
+      `unlisted-${model}-${index}.tsx`, `'use client'; import type { ${model} as Row } from '@prisma/client'; interface Props { row: ${type} }`,
+    ]);
+  }));
+  const scan = createGuard(Object.keys(sources), sources);
+  for (const file of Object.keys(sources)) expect(scan(file), file).toEqual([`${file}:${file.split('-')[1]}`]);
+}, 120_000);
+
+it('discovers future models from generated metadata without a public policy entry', () => {
+  const metadata: Record<string, string> = Prisma.ModelName;
+  metadata.FutureBoundaryModel = 'FutureBoundaryModel';
+  try {
+    const sources = {
+      'src/shims/prisma-client.ts': readFileSync('src/shims/prisma-client.ts', 'utf8') + '\nexport type FutureBoundaryModel = { futurePrivateValue: string; futureCount: number };',
+      'future-row.tsx': "'use client'; interface Props { row: import('@prisma/client').FutureBoundaryModel }",
+      'future-column.tsx': "'use client'; interface Props { row: Pick<import('@prisma/client').FutureBoundaryModel, 'futureCount'> }",
+      'future-safe.tsx': "'use client'; interface Props { row: { label: string } }",
+    };
+    const scan = createGuard(Object.keys(sources), sources);
+    for (const file of ['future-row.tsx', 'future-column.tsx']) expect(scan(file)).toEqual([`${file}:FutureBoundaryModel`]);
+    expect(scan('future-safe.tsx')).toEqual([]);
+  } finally {
+    delete metadata.FutureBoundaryModel;
+  }
+}, 60_000);
+
+it('traverses every generic reference including callable containers and accepts public elements', () => {
+  const wrappers = ['Map<string, ROW>', 'Map<ROW, string>', 'ReadonlyMap<string, ROW>', 'Set<ROW>', 'ReadonlySet<ROW>',
+    'Record<string, ROW>', 'Promise<ROW>', 'ReadonlyArray<ROW>', 'Box<ROW>', 'Callable<ROW>', 'Map<string, Set<Box<ROW>>>'];
+  const sources = Object.fromEntries(wrappers.flatMap((wrapper, index) => ['unsafe', 'safe'].map(mode => [
+    `${mode}-${index}.tsx`, `'use client'; import type { Event } from '@prisma/client'; interface Box<T> { get(): T } interface Callable<T> { (): T } interface Props { rows: ${wrapper.replace('ROW', mode === 'unsafe' ? 'Event' : "Pick<Event, 'id' | 'name'>")} }`,
+  ])));
+  const scan = createGuard(Object.keys(sources), sources);
+  for (const [index, wrapper] of wrappers.entries()) {
+    expect(scan(`unsafe-${index}.tsx`), wrapper).toEqual([`unsafe-${index}.tsx:Event`]);
+    expect(scan(`safe-${index}.tsx`), wrapper).toEqual([]);
   }
 }, 60_000);
