@@ -64,18 +64,14 @@ test("ambient libpq settings cannot weaken TLS or redirect stamp clients", async
   await t.test("invalid effective negotiation refuses synchronously", () => {
     for (const value of ["prefer", "DIRECT", "", "direct"]) {
       process.env.PGSSLNEGOTIATION = value;
-      assert.throws(
-        () => pgConfigForDatabaseUrl(`postgresql://right@database.example/app?sslmode=${value === "direct" ? "disable" : "verify-full"}`),
-        (error) => error.code === "DATABASE_URL_TLS_AMBIGUOUS" && error.message === "DATABASE_URL TLS policy is ambiguous because of the sslnegotiation parameter. Refusing to connect.",
-      );
+      assert.throws(() => pgConfigForDatabaseUrl(`postgresql://right@database.example/app?sslmode=${value === "direct" ? "disable" : "verify-full"}`),
+        (error) => error.code === "DATABASE_URL_TLS_AMBIGUOUS" && error.message === "DATABASE_URL TLS policy is ambiguous because of the sslnegotiation parameter. Refusing to connect.");
     }
   });
   await t.test("ambient target and TLS values are pinned", async () => {
-    Object.assign(process.env, {
-      PGSSLNEGOTIATION: "postgres", PGSSLMODE: "disable", PGSSLROOTCERT: "/wrong/ca.pem",
-      PGHOST: "wrong.example", PGHOSTADDR: "192.0.2.9", PGPORT: "6543",
-      PGDATABASE: "wrong", PGUSER: "wrong", PGSERVICE: "wrong", PGOPTIONS: "-c search_path=shadow",
-    });
+    Object.assign(process.env, { PGSSLNEGOTIATION: "postgres", PGSSLMODE: "disable", PGSSLROOTCERT: "/wrong/ca.pem",
+      PGHOST: "wrong.example", PGHOSTADDR: "192.0.2.9", PGPORT: "6543", PGDATABASE: "wrong", PGUSER: "wrong",
+      PGSERVICE: "wrong", PGOPTIONS: "-c search_path=shadow" });
     const databaseUrl = "postgresql://right@database.example/app?sslmode=verify-full";
     const config = effectiveLedgerConfig(databaseUrl);
     const stamp = await effectiveDefaultStampConfig(databaseUrl);
@@ -89,8 +85,7 @@ test("ambient libpq settings cannot weaken TLS or redirect stamp clients", async
     assert.deepEqual({ database: defaults.database, user: defaults.user }, { database: pg.defaults.user, user: pg.defaults.user });
     const stampDefaults = await effectiveDefaultStampConfig("postgresql://database.example?sslmode=verify-full");
     assert.deepEqual({ database: stampDefaults.database, user: stampDefaults.user }, { database: pg.defaults.user, user: pg.defaults.user });
-    const defaultUser = pg.defaults.user;
-    pg.defaults.user = undefined;
+    const defaultUser = pg.defaults.user; pg.defaults.user = undefined;
     try {
       assert.throws(
         () => pgConfigForDatabaseUrl("postgresql://database.example?sslmode=verify-full"),
@@ -231,7 +226,6 @@ test("sslrootcert fails closed when it cannot be used safely", async (t) => {
     });
   }
 });
-
 test("sslrootcert=system keeps the default trust store for verified real pg clients", () => {
   for (const sslmode of ["verify-ca", "verify-full"]) {
     const databaseUrl = new URL("postgresql://user:password@database.example:5432/app");

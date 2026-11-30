@@ -343,7 +343,13 @@ export function pgConfigForDatabaseUrl(databaseUrl, options = {}) {
     parsed.searchParams.delete(parameter);
   }
   if (parsed.port === "") parsed.port = "5432";
-  if (parsed.username === "" && typeof pg.defaults.user === "string") {
+  if (parsed.username === "") {
+    if (typeof pg.defaults.user !== "string" || pg.defaults.user.length === 0) {
+      throw Object.assign(
+        new Error("DATABASE_URL target is ambiguous because no default user is available. Refusing to connect."),
+        { code: "DATABASE_URL_TARGET_AMBIGUOUS" },
+      );
+    }
     parsed.username = pg.defaults.user;
   }
   if ((parsed.pathname === "" || parsed.pathname === "/") && parsed.username !== "") {
