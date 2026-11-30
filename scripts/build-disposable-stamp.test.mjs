@@ -97,6 +97,44 @@ test("ambient libpq settings cannot weaken TLS or redirect stamp clients", async
     assert.equal(effectiveLedgerConfig("postgresql://right@database.example/app?sslmode=verify-full&sslnegotiation=postgres").sslnegotiation, "postgres");
   });
 });
+test("connection target matches the application or refuses before client loading", async (t) => {
+  const names = ["PGDATABASE", "PGUSER", "PGPORT"];
+  const original = Object.fromEntries(names.map((name) => [name, process.env[name]]));
+  t.after(() => names.forEach((name) => original[name] === undefined ? delete process.env[name] : process.env[name] = original[name]));
+  const target = ({ host, port, database, user }) => ({ host, port, database, user });
+  const cases = [
+    ["explicit path", "reader@database.example/app", {}, true],
+    ["absent path", "reader@database.example", {}, false],
+    ["root path", "reader@database.example/", {}, false],
+    ["conflicting users without path", "authority@database.example?user=app", {}, false],
+    ["conflicting users with path", "authority@database.example/app?user=app", {}, false],
+    ["matching users", "reader@database.example/app?user=reader", {}, true],
+    ["query user only", "database.example/app?user=reader", {}, true],
+    ["ambient database without path", "reader@database.example", { PGDATABASE: "ambient" }, false],
+    ["ambient user fallback", "database.example/app", { PGUSER: "ambient" }, false],
+    ["ambient port fallback", "reader@database.example/app", { PGPORT: "6543" }, false],
+    ["explicit target overrides environment", "reader@database.example:5432/app", { PGDATABASE: "ambient", PGUSER: "ambient", PGPORT: "6543" }, true],
+    ["encoded names", "read%20role@database.example/app%20data%2Fpart?user=read%20role", {}, true],
+    ["conflicting ports", "reader@database.example:5432/app?port=6543", {}, false],
+    ["repeated users", "reader@database.example/app?user=other&user=reader", {}, false],
+  ];
+  for (const [name, suffix, env, accepted] of cases) await t.test(name, async () => {
+    names.forEach((key) => delete process.env[key]); Object.assign(process.env, env);
+    const url = `postgresql://${suffix}`;
+    if (accepted) {
+      const expected = target(new pg.Client({ connectionString: url }));
+      assert.deepEqual(target(effectiveLedgerConfig(url)), expected);
+      assert.deepEqual(target(await effectiveDefaultStampConfig(url)), expected);
+      if (name === "encoded names") assert.deepEqual(expected, { host: "database.example", port: 5432, database: "app data%2Fpart", user: "read role" });
+    } else {
+      const refusal = { code: "DATABASE_URL_TARGET_AMBIGUOUS", message: "DATABASE_URL target is ambiguous. Use an explicit database path and consistent URL target fields without environment fallbacks. Refusing to connect." };
+      assert.throws(() => pgConfigForDatabaseUrl(url), refusal);
+      let loaded = false;
+      await assert.rejects(createDefaultStampClient(url, { loadPrismaClient: async () => { loaded = true; throw new Error("unexpected load"); } }), refusal);
+      assert.equal(loaded, false);
+    }
+  });
+});
 test("stamp reader distinguishes TLS handshake resets through the real Prisma adapter", async (t) => {
   for (const [name, sslmode, secure, code, expected] of [
     ["handshake reset", "require", false, "ECONNRESET", "STAMP_TLS_READ_FAILED"],
