@@ -1,0 +1,195 @@
+/**
+ * Copyright (c) 2026 Mark R. Hinkle
+ * SPDX-License-Identifier: AGPL-3.0-or-later
+ */
+import { randomUUID } from 'node:crypto';
+import { beforeAll, beforeEach, expect, it, vi } from 'vitest';
+import type { PrismaClient } from '@prisma/client';
+import { describeWithPostgres } from '../helpers/postgres-harness';
+
+const seam = vi.hoisted(() => ({ client: undefined as PrismaClient | undefined }));
+vi.mock('@/lib/db', () => ({ get prisma() { return seam.client; } }));
+vi.mock('@/lib/bot-protection', () => ({ assertNotBot: async () => ({ ok: true }) }));
+vi.mock('@/lib/rate-limit', () => ({ assertPublicActionRateLimit: async () => ({ ok: true }) }));
+vi.mock('@/lib/event-permission', () => ({ requireSiteAdmin: async () => 'organizer' }));
+vi.mock('next/cache', () => ({ revalidatePath: vi.fn() }));
+vi.mock('@/lib/sponsor-consent-server', () => ({
+  captureSponsorConsentAfterRegistration: vi.fn(), loadEventSponsorTierScope: vi.fn(),
+}));
+vi.mock('@/lib/community-opt-in', () => ({ captureCommunityOptInAfterRegistration: vi.fn() }));
+vi.mock('@/lib/confirmation-token', () => ({ issueConfirmationToken: () => 'confirmation' }));
+import { claimGroupSeat } from '@/app/(public)/events/[eventSlug]/register/group/actions';
+import { cancelRegistration } from '@/app/(admin)/organizer/events/[slug]/tickets/actions/registrations';
+import { handlePaymentLifecycleEvent, type CanonicalRefund, type StripeCanonicalReader } from '@/lib/registration-payment-state';
+import { createMemoryIdempotencyStore } from '@/lib/idempotency';
+
+let db: PrismaClient;
+const claimant = { firstName: 'New', lastName: 'Holder', email: 'new@example.com' };
+
+describeWithPostgres('group seat payment lifecycle (#519)', (getDb) => {
+  beforeAll(() => { db = getDb().client; });
+  beforeEach(() => { seam.client = db; });
+
+  async function fixture(quantity = 2) {
+    const future = new Date(Date.now() + 86400_000);
+    const event = await db.event.create({ data: {
+      name: 'Group lifecycle', slug: `group-${randomUUID()}`, startDate: future, endDate: future,
+      ticketTypes: { create: { name: 'Pass', price: 1000, quantity } },
+    }, include: { ticketTypes: true } });
+    const paymentId = `payment-${randomUUID()}`;
+    const order = await db.groupOrder.create({ data: {
+      requestKey: randomUUID(), eventId: event.id, ticketTypeId: event.ticketTypes[0].id,
+      purchaserFirstName: 'Group', purchaserLastName: 'Buyer', purchaserEmail: 'buyer@example.com',
+      quantity, unitPriceCents: 1000, amountCents: quantity * 1000, paymentMethod: 'STRIPE',
+      status: 'ACTIVE', paymentStatus: 'PAID', stripePaymentId: paymentId, claimExpiresAt: future,
+    } });
+    for (let index = 0; index < quantity; index++) {
+      const registration = await db.registration.create({ data: {
+        eventId: event.id, ticketTypeId: order.ticketTypeId, firstName: 'Group', lastName: 'Seat',
+        email: 'buyer@example.com', status: 'GROUP_RESERVED', paidAmountCents: 1000, stripePaymentId: paymentId,
+      } });
+      await db.groupSeat.create({ data: { groupOrderId: order.id, registrationId: registration.id } });
+    }
+    const seats = await db.groupSeat.findMany({ where: { groupOrderId: order.id }, orderBy: { id: 'asc' } });
+    const refund: CanonicalRefund = {
+      id: `refund-${randomUUID()}`, amount: quantity * 1000, status: 'succeeded',
+      payment_intent: paymentId, charge: 'charge',
+    };
+    let disputeStatus = 'needs_response';
+    let refunded = true;
+    const reader: StripeCanonicalReader = {
+      retrieveRefund: async () => refund,
+      retrieveCharge: async () => ({ id: 'charge', amount: quantity * 1000,
+        amount_refunded: refunded ? refund.amount : 0, refunded, payment_intent: paymentId, refunds: { data: [refund] } }),
+      retrieveDispute: async () => ({ id: 'dispute', amount: quantity * 1000,
+        status: disputeStatus, charge: 'charge', payment_intent: paymentId }),
+    };
+    const deliver = (type: string) => handlePaymentLifecycleEvent({
+      event: { id: randomUUID(), type, data: { object: { id: 'object' } } },
+      stripe: reader, idempotencyStore: createMemoryIdempotencyStore(),
+    });
+    return { order, seats, refund, deliver,
+      setRefunded(value: boolean) { refunded = value; },
+      setDispute(value: string) { disputeStatus = value; },
+    };
+  }
+
+  async function state(id: string) {
+    return db.groupOrder.findUniqueOrThrow({ where: { id }, include: { seats: { include: { registration: true } } } });
+  }
+
+  it('refuses claims after a full refund and cancels the order with revoked unclaimed seats', async () => {
+    const f = await fixture();
+    await f.deliver('charge.refunded');
+    const result = await claimGroupSeat(f.seats[0].claimToken, claimant);
+    expect(result).toEqual({ error: 'This claim link was revoked' });
+    const saved = await state(f.order.id);
+    expect(saved.status).toBe('CANCELLED');
+    for (const seat of saved.seats) {
+      expect(seat.revokedAt).not.toBeNull();
+      expect(seat.claimedAt).toBeNull();
+      expect(seat.registration?.status).toBe('CANCELLED');
+    }
+  });
+
+  it('refuses disputed claims and restores only dispute-owned revocations when won', async () => {
+    const f = await fixture();
+    f.setRefunded(false);
+    const manualRevocation = new Date('2026-01-01T00:00:00Z');
+    await db.groupSeat.update({ where: { id: f.seats[1].id }, data: { revokedAt: manualRevocation } });
+    await f.deliver('charge.dispute.created');
+    expect(await claimGroupSeat(f.seats[0].claimToken, claimant)).toEqual({ error: 'This claim link was revoked' });
+    expect((await state(f.order.id)).seats.every(s => s.registration?.status === 'DISPUTED')).toBe(true);
+    f.setDispute('won');
+    await f.deliver('charge.dispute.closed');
+    expect(await db.groupSeat.findUnique({ where: { id: f.seats[0].id } })).toMatchObject({ revokedAt: null });
+    expect(await db.groupSeat.findUnique({ where: { id: f.seats[1].id } })).toMatchObject({ revokedAt: manualRevocation });
+    expect(await claimGroupSeat(f.seats[0].claimToken, claimant)).toHaveProperty('data');
+  });
+
+  it('cancels the order when a dispute is lost', async () => {
+    const f = await fixture();
+    f.setRefunded(false);
+    await f.deliver('charge.dispute.created');
+    f.setDispute('lost');
+    await f.deliver('charge.dispute.closed');
+    expect((await state(f.order.id)).status).toBe('CANCELLED');
+    expect(await claimGroupSeat(f.seats[0].claimToken, claimant)).toEqual({ error: 'This claim link was revoked' });
+  });
+
+  it('refuses organizer-cancelled seats and closes the order only after its last live seat is cancelled', async () => {
+    const f = await fixture();
+    expect(await cancelRegistration(f.seats[0].registrationId!)).toHaveProperty('data');
+    expect(await claimGroupSeat(f.seats[0].claimToken, claimant)).toEqual({ error: 'This claim link was revoked' });
+    expect((await state(f.order.id)).status).toBe('ACTIVE');
+    expect(await cancelRegistration(f.seats[1].registrationId!)).toHaveProperty('data');
+    expect((await state(f.order.id)).status).toBe('CANCELLED');
+  });
+
+  it('restores exactly refund-owned revocations after a failed refund and reopens the order', async () => {
+    const f = await fixture(3);
+    const manualRevocation = new Date('2026-01-01T00:00:00Z');
+    await db.groupSeat.update({ where: { id: f.seats[1].id }, data: { revokedAt: manualRevocation } });
+    await cancelRegistration(f.seats[2].registrationId!);
+    await f.deliver('charge.refunded');
+    expect((await state(f.order.id)).status).toBe('CANCELLED');
+    f.refund.status = 'failed';
+    f.setRefunded(false);
+    await f.deliver('refund.failed');
+    expect((await state(f.order.id)).status).toBe('ACTIVE');
+    expect(await db.groupSeat.findUnique({ where: { id: f.seats[0].id } })).toMatchObject({ revokedAt: null });
+    expect(await db.groupSeat.findUnique({ where: { id: f.seats[1].id } })).toMatchObject({ revokedAt: manualRevocation });
+    expect(await db.registration.findUnique({ where: { id: f.seats[2].registrationId! } })).toMatchObject({ status: 'CANCELLED' });
+    expect(await claimGroupSeat(f.seats[0].claimToken, claimant)).toHaveProperty('data');
+  });
+
+  it('claims a normal reserved seat without increasing occupied inventory', async () => {
+    const f = await fixture();
+    expect(await claimGroupSeat(f.seats[0].claimToken, claimant)).toHaveProperty('data');
+    const seat = await db.groupSeat.findUniqueOrThrow({ where: { id: f.seats[0].id }, include: { registration: true } });
+    expect(seat.claimedAt).not.toBeNull();
+    expect(seat.registration).toMatchObject({ status: 'CONFIRMED', email: claimant.email });
+    expect(await db.registration.count({ where: { eventId: f.order.eventId } })).toBe(2);
+  });
+
+  it('refuses a stale unrevoked claim link when its registration is no longer reserved', async () => {
+    const f = await fixture();
+    await db.registration.update({ where: { id: f.seats[0].registrationId! }, data: { status: 'CANCELLED' } });
+    expect(await claimGroupSeat(f.seats[0].claimToken, claimant)).toEqual({ error: 'This seat is no longer available to claim' });
+    expect(await db.groupSeat.findUnique({ where: { id: f.seats[0].id } })).toMatchObject({ claimedAt: null });
+    expect(await db.registration.findUnique({ where: { id: f.seats[0].registrationId! } })).toMatchObject({ status: 'CANCELLED', email: 'buyer@example.com' });
+  });
+
+  it('rolls back registration, seat and order changes when the transition audit fails', async () => {
+    const f = await fixture(1);
+    seam.client = db.$extends({ query: { auditLog: { async create() { throw new Error('Injected audit failure'); } } } }) as unknown as PrismaClient;
+    await expect(f.deliver('charge.refunded')).rejects.toThrow('Injected audit failure');
+    const saved = await state(f.order.id);
+    expect(saved.status).toBe('ACTIVE');
+    expect(saved.seats[0]).toMatchObject({ revokedAt: null, registration: { status: 'GROUP_RESERVED' } });
+  });
+
+  it('keeps a concurrent claim and refund consistent when refund commits after the claim read', async () => {
+    const f = await fixture(1);
+    let arrived!: () => void;
+    let resume!: () => void;
+    const read = new Promise<void>(resolve => { arrived = resolve; });
+    const release = new Promise<void>(resolve => { resume = resolve; });
+    let paused = false;
+    seam.client = db.$extends({ query: { groupSeat: { async findUnique({ args, query }) {
+      const row = await query(args);
+      if ('claimToken' in args.where && !paused) { paused = true; arrived(); await release; }
+      return row;
+    } } } }) as unknown as PrismaClient;
+    const claim = claimGroupSeat(f.seats[0].claimToken, claimant);
+    try {
+      await read;
+      await f.deliver('charge.refunded');
+    } finally { resume(); }
+    expect(await claim).toEqual({ error: 'This claim link was revoked' });
+    const saved = await state(f.order.id);
+    expect(saved.status).toBe('CANCELLED');
+    expect(saved.seats[0]).toMatchObject({ claimedAt: null, registration: { status: 'CANCELLED' } });
+    expect(saved.seats[0].revokedAt).not.toBeNull();
+  });
+});
