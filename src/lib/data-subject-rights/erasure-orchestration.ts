@@ -31,11 +31,12 @@ export async function eraseDataSubject(db: DataSubjectTransactionalDb, input: {
   }
   const subject = subjectCoverageContext({ subjectEmail, clerkIds: request.verifiedClerkIds, phones: input.subjectPhone ? [input.subjectPhone] : [] });
   const counts: Record<string, number> = {};
-  let rowsUpdated = 0, unverifiedAccountRowsRetained = false;
+  let rowsUpdated = 0, unverifiedAccountRowsRetained = false, passCommitted = false;
   try {
     let observation = await discoverErasure(db, subject);
     for (let pass = 1; pass <= 3; pass++) {
       const committed = await executeErasurePass(db, observation, request, { pass });
+      passCommitted = true;
       rowsUpdated += committed.rowsUpdated;
       unverifiedAccountRowsRetained ||= committed.unverifiedAccountRowsRetained;
       for (const [model, count] of Object.entries(committed.counts)) counts[model] = (counts[model] ?? 0) + count;
@@ -72,11 +73,12 @@ export async function eraseDataSubject(db: DataSubjectTransactionalDb, input: {
     }
     throw new Error('ERASURE_VERIFICATION_INCOMPLETE');
   } catch (error) {
-    const reason = error instanceof VolunteerWaiverErasureManualReviewError ? error.message
+    const reason = error instanceof VolunteerWaiverErasureManualReviewError
+      ? passCommitted ? 'A volunteer waiver was found after erasure writes were committed; manual review required; erasure is partially applied.' : 'Volunteer waiver acceptance requires manual review before erasure'
       : error instanceof Error && ['ERASURE_VERIFICATION_INCOMPLETE', 'ERASURE_ROW_LIMIT_EXCEEDED'].includes(error.message) ? error.message : 'ERASURE_FAILED';
     try { await failErasureRequest(db, request, reason); }
     catch { throw new Error('ERASURE_FAILED'); } // Recovery may leave PROCESSING for the watchdog; never expose storage details.
-    if (error instanceof VolunteerWaiverErasureManualReviewError) throw error;
+    if (error instanceof VolunteerWaiverErasureManualReviewError && !passCommitted) throw new VolunteerWaiverErasureManualReviewError();
     throw new Error(reason);
   }
 }

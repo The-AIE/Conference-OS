@@ -9,7 +9,7 @@ import { runErasureTransaction, type DataSubjectTransactionalDb } from "./subjec
 import { ERASURE_POLICIES, erasureRowCount, inspectErasureObservation, type ErasureObservation, type RetainedErasureRow } from "./erasure-discovery";
 import { applyErasureDelta } from "./erasure-adapters";
 type Claim = { id: string; subjectEmail: string; activeErasureKey: string | null };
-/** Internal pass only: completion and post-commit verification belong to the public orchestrator. */
+/** Internal pass only: the orchestrator performs completion and post-commit verification; the activation change wires it into the public entry. */
 export async function executeErasurePass(db: DataSubjectTransactionalDb, observation: ErasureObservation, claim: Claim, options: { maxRows?: number; pass?: number } = {}) {
   const maxRows = options.maxRows ?? 5000, pass = options.pass ?? 1;
   if (!Number.isSafeInteger(maxRows) || maxRows < 1 || !Number.isInteger(pass) || pass < 1 || pass > 3) throw new Error("Invalid erasure pass budget");

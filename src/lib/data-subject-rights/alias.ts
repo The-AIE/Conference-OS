@@ -213,6 +213,7 @@ export const FIXED_REQUEST_NOTES: readonly (string | RegExp)[] = [
   'Erasure in progress', 'Export in progress', 'ERASURE_FAILED', 'EXPORT_FAILED',
   'ERASURE_VERIFICATION_INCOMPLETE', 'ERASURE_ROW_LIMIT_EXCEEDED', 'Erasure completed after catalog verification.',
   'Volunteer waiver acceptance requires manual review before erasure',
+  'A volunteer waiver was found after erasure writes were committed; manual review required; erasure is partially applied.',
   'Erasure completed (no matching records; no-op).',
   'Erasure completed (already anonymized; idempotent no-op).',
   'ERR_JOB_004: stale PROCESSING request retired before an admin retry; completion was not verified.',
