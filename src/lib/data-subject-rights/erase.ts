@@ -3,7 +3,8 @@
  * SPDX-License-Identifier: AGPL-3.0-or-later
  */
 
-import { subjectLedgerKey, erasureKeyBytes } from './alias';
+import { erasureKeyBytes } from './alias';
+import { createErasureRequest, assertErasureClaim } from './requests';
 import { ERASURE_PROCESS_ACTION, processReceipt, processActor } from './receipts';
 import { Prisma } from '@prisma/client';
 
@@ -54,16 +55,7 @@ export async function eraseDataSubject(
   erasureKeyBytes();
   const anonymizedEmail = isAnonymizedEmail(subjectEmail) ? subjectEmail : anonymizeEmail(subjectEmail);
   const actorId = processActor(input.requestedByClerkId);
-  const request = await db.dataSubjectRequest.create({
-    data: {
-      type: 'ERASURE',
-      subjectEmail: subjectLedgerKey(subjectEmail),
-      status: 'PROCESSING',
-      requestedByClerkId: input.requestedByClerkId,
-      eventId: input.eventId ?? null,
-      notes: 'Erasure in progress',
-    },
-  });
+  const request = await createErasureRequest(db, { ...input, subjectEmail });
 
   try {
     // PROCESSING row is created OUTSIDE the transaction so a crash still
@@ -88,7 +80,9 @@ export async function eraseDataSubject(
       try {
         return await db.$transaction(
       async (tx) => {
-        const { registrations } = await findSubjectRegistrations(tx, subjectEmail);
+        await assertErasureClaim(tx, request);
+        const { registrations } = await findSubjectRegistrations(tx, subjectEmail, request.verifiedClerkIds);
+        let unverifiedAccountRowsRetained = registrations.some(row => row.clerkUserId && !request.verifiedClerkIds.includes(row.clerkUserId));
         const emails = subjectEmailLookupValues(subjectEmail);
         const emailOr = emails.map((email) => ({
           email: { equals: email, mode: 'insensitive' as const },
@@ -120,7 +114,8 @@ export async function eraseDataSubject(
         let volunteerProfilesUpdated = 0;
         let volunteerBenefitGrantsUpdated = 0;
 
-        if (liveRegs.length > 0 || !allMatchedAlreadyErased) {
+        // Discover each table's live matches even when every registration is erased.
+        {
           // Group by the payload of registrationErasureUpdate(current email).
           if (liveRegs.length > 0) {
             registrationsUpdated += await writeErasureGroups(
@@ -271,15 +266,7 @@ export async function eraseDataSubject(
             }))
           );
 
-          const clerkUserIds = [
-            ...new Set(
-              registrations
-                .map((r) => r.clerkUserId)
-                .filter(
-                  (id): id is string => typeof id === "string" && id.length > 0,
-                ),
-            ),
-          ];
+          const clerkUserIds = request.verifiedClerkIds;
           const cfps = await tx.cfpSubmission.findMany({
             where: {
               OR: [
@@ -290,6 +277,7 @@ export async function eraseDataSubject(
               ],
             },
           });
+          unverifiedAccountRowsRetained ||= cfps.some(row => row.clerkUserId && !request.verifiedClerkIds.includes(row.clerkUserId));
           const liveCfps = cfps.filter(
             (row) =>
               !(
@@ -351,8 +339,6 @@ export async function eraseDataSubject(
           );
         }
 
-        // Independent of the registration-centric skip above. An already
-        // erased registration must not leave a live volunteer profile in place.
         // Profiles stay per-row: the alias includes profile.id, so they do
         // not share a payload. Grants share one payload and are set-based.
         for (const profile of volunteerProfiles) {
@@ -415,18 +401,27 @@ export async function eraseDataSubject(
               isAnonymizedEmail(subjectEmail) ||
               registrations.some((r) => isRegistrationErased(r))));
 
+        const reason = unverifiedAccountRowsRetained
+          ? request.accountClaimRefusalReason
+            ? 'UNVERIFIED_LINKED_ACCOUNT_ROWS_RETAINED; UNSUPPORTED_ACCOUNT_ID_ADDRESS_ONLY' as const
+            : 'UNVERIFIED_LINKED_ACCOUNT_ROWS_RETAINED' as const
+          : request.accountClaimRefusalReason;
         const completedAt = new Date();
         await tx.dataSubjectRequest.update({
-          where: { id: request.id },
+          where: { id: request.id, status: 'PROCESSING', activeErasureKey: request.activeErasureKey },
           data: {
             activeErasureKey: null,
             status: 'COMPLETED',
             completedAt,
-            notes: noopSuccess
+            notes: reason === 'UNVERIFIED_LINKED_ACCOUNT_ROWS_RETAINED'
+              ? 'UNVERIFIED_LINKED_ACCOUNT_ROWS_RETAINED: Submit the erasure as the operator for an accepted, verified mailbox of the linked account. An anonymized alias cannot be verified; use a real mailbox of that account. If no mailbox is verified, ask the subject to verify one in the identity provider first. If this screen rejects it, try another verified mailbox of the same account; if none is accepted, stop and escalate. Retrying an unverified address or alias leaves any account-keyed rows under other addresses outside scope.'
+              : reason === 'UNVERIFIED_LINKED_ACCOUNT_ROWS_RETAINED; UNSUPPORTED_ACCOUNT_ID_ADDRESS_ONLY'
+                ? 'UNVERIFIED_LINKED_ACCOUNT_ROWS_RETAINED; UNSUPPORTED_ACCOUNT_ID_ADDRESS_ONLY: The identity provider returned an unsupported account identifier for the submitted address; erasing rows keyed to that identifier requires a supported account identifier or provider integration. Resubmitting a verified address with the same unsupported identifier still permits address-only erasure. Check whether any retained rows belong to a different linked account with a supported identifier. If so, submit the erasure as the operator for an accepted, verified mailbox of that account. If no mailbox is verified, ask the subject to verify one first; if this screen accepts none of its verified mailboxes, stop and escalate.'
+                : reason === 'UNSUPPORTED_ACCOUNT_ID_ADDRESS_ONLY' ? 'UNSUPPORTED_ACCOUNT_ID_ADDRESS_ONLY: the identity provider returned an unsupported account identifier; account-wide erasure requires a supported account identifier or provider integration. Resubmitting a verified address with the same unsupported identifier still permits address-only erasure.' : (noopSuccess
               ? 'Erasure completed (no matching records; no-op).'
               : alreadyErased
                 ? 'Erasure completed (already anonymized; idempotent no-op).'
-                : `Erasure completed: anonymized ${registrationsUpdated} registration(s), ${scholarshipApplicationsUpdated} scholarship app(s), ${virtualRegistrationsUpdated} virtual reg(s), ${ticketOrdersUpdated} order(s), ${cfpSubmissionsUpdated} CFP submission(s), ${volunteerProfilesUpdated} volunteer profile(s), ${volunteerBenefitGrantsUpdated} volunteer benefit grant(s).`,
+                : `Erasure completed: anonymized ${registrationsUpdated} registration(s), ${scholarshipApplicationsUpdated} scholarship app(s), ${virtualRegistrationsUpdated} virtual reg(s), ${ticketOrdersUpdated} order(s), ${cfpSubmissionsUpdated} CFP submission(s), ${volunteerProfilesUpdated} volunteer profile(s), ${volunteerBenefitGrantsUpdated} volunteer benefit grant(s).`),
           },
         });
 
@@ -438,7 +433,7 @@ export async function eraseDataSubject(
             entityType: 'DataSubjectRequest',
             entityId: request.id,
             diff: processReceipt({
-              subjectEmail, requestId: request.id, status: 'COMPLETED',
+              subjectEmail, requestId: request.id, status: 'COMPLETED', reason,
               counts: {
                 registrationsUpdated,
                 scholarshipApplicationsUpdated,
@@ -457,6 +452,7 @@ export async function eraseDataSubject(
         return {
           requestId: request.id,
           status: 'COMPLETED',
+          reason,
           alreadyErased,
           registrationsUpdated,
           scholarshipApplicationsUpdated,
@@ -484,8 +480,8 @@ export async function eraseDataSubject(
     }
     throw new Error('Erasure serialization conflict');
   } catch (err) {
-    await db.dataSubjectRequest.update({
-      where: { id: request.id },
+    await db.dataSubjectRequest.updateMany({
+      where: { id: request.id, status: 'PROCESSING', activeErasureKey: request.activeErasureKey },
       data: {
         activeErasureKey: null,
         status: 'FAILED',

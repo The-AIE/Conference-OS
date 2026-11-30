@@ -117,6 +117,7 @@ export async function flagStaleProcessingDataSubjectRequests(
         where: { id: row.id, status: 'PROCESSING', updatedAt: row.updatedAt },
         data: {
           subjectEmail: subjectLedgerKey(row.subjectEmail),
+          resultUrl: null,
           status: 'FAILED',
           activeErasureKey: null,
           completedAt: now,
