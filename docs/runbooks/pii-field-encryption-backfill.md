@@ -93,6 +93,9 @@ export DATABASE_URL='postgresql://…'   # target or Neon branch
 export SECRETS_ENCRYPTION_KEY='…'      # must match app
 
 npx tsx scripts/backfill-field-encryption.ts
+
+# Protected or unstamped remote target, after explicit ops approval
+BACKFILL_FORCE=1 npx tsx scripts/backfill-field-encryption.ts
 ```
 
 Optional smaller pages:
@@ -137,6 +140,9 @@ production and the backup is confirmed.
 
 ```bash
 npx tsx scripts/backfill-field-encryption.ts --verify
+
+# Protected or unstamped remote target, after explicit ops approval
+BACKFILL_FORCE=1 npx tsx scripts/backfill-field-encryption.ts --verify
 ```
 
 Expect `verifyFail=0` and `ok` counts matching previously sealed + newly sealed
