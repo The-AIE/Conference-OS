@@ -18,12 +18,9 @@ async function effectiveDefaultStampConfig(databaseUrl) {
   try {
     const pool = adapter.underlyingDriver();
     const client = new pool.Client(pool.options);
-    return {
-      database: client.database, host: client.host, options: client.connectionParameters.options,
+    return { database: client.database, host: client.host, options: client.connectionParameters.options,
       poolOptions: pool.options, port: client.port, queryTimeout: client.connectionParameters.query_timeout,
-      ssl: client.ssl, sslnegotiation: client.sslNegotiation,
-      statementTimeout: client.connectionParameters.statement_timeout, user: client.user,
-    };
+      ssl: client.ssl, sslnegotiation: client.sslNegotiation, statementTimeout: client.connectionParameters.statement_timeout, user: client.user };
   } finally {
     await adapter.dispose();
     await prisma.$disconnect();
@@ -33,17 +30,12 @@ function effectiveLedgerConfig(databaseUrl) {
   const client = new pg.Client(pgConfigForDatabaseUrl(databaseUrl, {
     connectionTimeoutMillis: 10_000,
   }));
-  return {
-    database: client.database, host: client.host, options: client.connectionParameters.options,
-    port: client.port, ssl: client.ssl, sslnegotiation: client.sslNegotiation, user: client.user,
-  };
+  return { database: client.database, host: client.host, options: client.connectionParameters.options,
+    port: client.port, ssl: client.ssl, sslnegotiation: client.sslNegotiation, user: client.user };
 }
 function tlsSummary(ssl) {
   if (ssl === false) return false;
-  return {
-    rejectUnauthorized: ssl.rejectUnauthorized,
-    hostnameValidation: ssl.checkServerIdentity === undefined,
-  };
+  return { rejectUnauthorized: ssl.rejectUnauthorized, hostnameValidation: ssl.checkServerIdentity === undefined };
 }
 test("stamp and ledger preserve TLS negotiation only for TLS connections", async () => {
   for (const sslnegotiation of ["direct", "postgres"]) {
@@ -97,6 +89,14 @@ test("ambient libpq settings cannot weaken TLS or redirect stamp clients", async
     assert.deepEqual({ database: defaults.database, user: defaults.user }, { database: pg.defaults.user, user: pg.defaults.user });
     const stampDefaults = await effectiveDefaultStampConfig("postgresql://database.example?sslmode=verify-full");
     assert.deepEqual({ database: stampDefaults.database, user: stampDefaults.user }, { database: pg.defaults.user, user: pg.defaults.user });
+    const defaultUser = pg.defaults.user;
+    pg.defaults.user = undefined;
+    try {
+      assert.throws(
+        () => pgConfigForDatabaseUrl("postgresql://database.example?sslmode=verify-full"),
+        (error) => error.code === "DATABASE_URL_TARGET_AMBIGUOUS" && error.message === "DATABASE_URL target is ambiguous because no default user is available. Refusing to connect.",
+      );
+    } finally { pg.defaults.user = defaultUser; }
     process.env.PGSSLNEGOTIATION = "invalid";
     assert.equal(effectiveLedgerConfig("postgresql://right@database.example/app?sslmode=verify-full&sslnegotiation=postgres").sslnegotiation, "postgres");
   });
