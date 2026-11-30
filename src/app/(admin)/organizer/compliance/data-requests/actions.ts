@@ -6,6 +6,7 @@
 
 import { revalidatePath } from 'next/cache';
 import { requireSiteAdmin } from '@/lib/event-permission';
+import { ExportRowLimitError } from '@/lib/data-subject-rights/export-read';
 import { prisma } from '@/lib/db';
 import {
   eraseDataSubject,
@@ -25,7 +26,7 @@ export type ExportActionResult =
       csv: string;
       filenameBase: string;
     }
-  | { success: false; error: string };
+  | { success: false; error: string; code?: 'EXPORT_ROW_LIMIT_EXCEEDED' };
 
 export type EraseActionResult =
   | {
@@ -64,7 +65,11 @@ export async function exportDataSubjectAction(
       csv: result.csv,
       filenameBase: 'dsar-export',
     };
-  } catch {
+  } catch (error) {
+    if (error instanceof ExportRowLimitError) return {
+      success: false, code: 'EXPORT_ROW_LIMIT_EXCEEDED',
+      error: 'The export exceeded the 5,000-row limit and nothing was exported; fulfil the request with a database-side extract under the same ownership rules, or contact the maintainers.',
+    };
     return {
       success: false,
       error: 'Export failed. No artifact was returned.',

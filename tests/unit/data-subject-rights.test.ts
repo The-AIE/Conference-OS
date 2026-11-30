@@ -3842,6 +3842,7 @@ function parseCsvLine(line: string): string[] {
   const fields: string[] = [];
   let i = 0;
   while (i < line.length) {
+    if (line[i] === '\n') break;
     if (line[i] === '"') {
       let field = '';
       i += 1;
@@ -3861,7 +3862,11 @@ function parseCsvLine(line: string): string[] {
       fields.push(field);
       if (line[i] === ',') i += 1;
     } else {
-      const comma = line.indexOf(',', i);
+      const comma = line.indexOf(',', i), newline = line.indexOf('\n', i);
+      if (newline !== -1 && (comma === -1 || newline < comma)) {
+        fields.push(line.slice(i, newline));
+        break;
+      }
       if (comma === -1) {
         fields.push(line.slice(i));
         break;
@@ -3874,7 +3879,8 @@ function parseCsvLine(line: string): string[] {
 }
 
 function parseExportCsvRow(csv: string): Record<string, string> {
-  const [headerLine, dataLine] = csv.split('\n');
+  const boundary = csv.indexOf('\n');
+  const headerLine = csv.slice(0, boundary), dataLine = csv.slice(boundary + 1);
   const headers = parseCsvLine(headerLine ?? '');
   const values = parseCsvLine(dataLine ?? '');
   const row: Record<string, string> = {};
@@ -3890,12 +3896,13 @@ async function exportCsvFor(overrides: Record<string, unknown> = {}) {
 }
 
 describe('DSAR CSV formula injection', () => {
-  it.each(['=', '+', '-', '@', '\t', '\r', '＝', '＋', '－', '＠', ' =', ' \t=', ' \r＋', '   ＝'])('neutralizes CSV prefix %j while preserving subject JSON exactly', async prefix => {
+  it.each(['=', '+', '-', '@', '\t', '\r', '＝', '＋', '－', '＠', ' =', ' \t=', ' \r＋', '   ＝', '\n', '\n=', ' \n=', ' \n＋', ' +', ' -', ' @'])('neutralizes CSV prefix %j while preserving subject JSON exactly', async prefix => {
     const payload = `${prefix}subject,"text"`;
     const db = createMockDb({ registrations: [makeReg({ firstName: payload }), makeOtherReg()] });
     const result = await exportDataSubject(db, { subjectEmail: 'ada@example.com', requestedByClerkId: 'admin_1' });
     expect(parseExportCsvRow(result.csv).firstName).toBe(`'${payload}`);
     expect(JSON.parse(result.json).models.Registration[0].firstName).toBe(payload);
+    expect(result.json).toContain(`"firstName": ${JSON.stringify(payload)}`);
     expect(JSON.parse(result.json).registrations[0].firstName).toBe(payload);
     expect(db._state.registrations[0].firstName).toBe(payload);
     expect(result.json).not.toContain('grace@example.com');

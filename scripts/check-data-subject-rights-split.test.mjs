@@ -331,7 +331,7 @@ const INTENDED_DECLARATION_CHANGES = {
   // P3b checks verified account claims; live address matches and order sides erase independently.
   "erase.ts:eraseDataSubject": "ccb43fde1cb9a375c9c30aaac52d65b4343dc7bd83ee21e829e0e065e4edd39a",
   // PR 3 activates projected exports with atomic completion and no history writes.
-  "export.ts:exportDataSubject": "5b98b889ab1e2ad7f993cfaf3f6a886ec8a892909102e70d0ef5c98817f47189",
+  "export.ts:exportDataSubject": "7a0e0d599e3974e3183bdeaacb0f7f9905bc73514b9fbbdc2c6ead989dba4dd3",
   "export.ts:DataSubjectExportBundle": "611ea31c18a5ea4d4f55ff5054edde286aee612cb7ca3b125fe91f8a72f534af",
   // CSV now consumes sanitized scalars in export-serialize.ts; answers open in projection.
   "export.ts:filterExportRowsToSubject": "3fb35ae8496f332216e74da5503884848cd4989f5dcc4f3cba4496bbdbdc3208",
@@ -424,6 +424,7 @@ test("the live guard rejects drift in unchanged and intentionally changed declar
     ["subject.ts", "const ERASE_DATA_SUBJECT_TX_TIMEOUT_MS = 60_000", "const ERASE_DATA_SUBJECT_TX_TIMEOUT_MS = 30_000"],
     ["erase.ts", "Erasure completed (no matching records; no-op).", "Different erasure note"],
     ["export.ts", "Export in progress", "Different export note"],
+    ["export.ts", "EXPORT_ROW_LIMIT_EXCEEDED", "EXPORT_FAILED"],
     ["erase.ts", "purchaserMatches: emails.includes", "purchaserMatches: false && emails.includes"],
   ]) {
     const files = liveFiles().map(file => file.name === fileName ? { ...file, text: file.text.replace(oldText, newText) } : file);
