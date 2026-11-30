@@ -6,7 +6,7 @@
 
 import { spawn } from "node:child_process";
 import { fileURLToPath } from "node:url";
-import { isMainModule } from "./lib/is-main.mjs";
+import { getMainModuleStatus } from "./lib/is-main.mjs";
 import fs from "node:fs";
 import path from "node:path";
 import {
@@ -383,9 +383,10 @@ export async function runVercelBuild(options) {
   }
 }
 
-if (isMainModule(import.meta.url)) {
+const mainModuleStatus = getMainModuleStatus(import.meta.url);
+if (mainModuleStatus === "main") {
   await runVercelBuild();
-} else if (import.meta.main) {
+} else if (mainModuleStatus === "unknown") {
   // A directly executed build must never silently succeed if its entry path
   // disappears or cannot be verified. Imports remain safe for unit tests.
   console.error("[build] Unable to verify the build script entry point; refusing to skip the build.");

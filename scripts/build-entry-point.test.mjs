@@ -45,7 +45,11 @@ for (const failure of ["unreadable", "mismatched"]) {
       const original = fs.realpathSync;
       let reads = 0;
       fs.realpathSync = (...args) => {
-        if (new Error().stack.includes('at isMainModule (')) {
+        const stack = new Error().stack;
+        if (
+          stack.includes('at getMainModuleStatus (') ||
+          stack.includes('at isMainModule (')
+        ) {
           ${failure === "unreadable"
             ? "throw Object.assign(new Error('entry disappeared'), { code: 'ENOENT' });"
             : "return original(...args) + (++reads);"}
@@ -71,7 +75,11 @@ test("a direct build fails closed when import.meta.main is unavailable", (t) => 
   const preload = `import fs from 'node:fs';
     const original = fs.realpathSync;
     fs.realpathSync = (...args) => {
-      if (new Error().stack.includes('at isMainModule (')) {
+      const stack = new Error().stack;
+      if (
+        stack.includes('at getMainModuleStatus (') ||
+        stack.includes('at isMainModule (')
+      ) {
         throw Object.assign(new Error('entry disappeared'), { code: 'ENOENT' });
       }
       return original(...args);
