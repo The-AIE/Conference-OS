@@ -25,7 +25,7 @@ cells **in place**, with:
 | Key required | Unset/invalid `SECRETS_ENCRYPTION_KEY` → exit 1 |
 | Batched | Cursor pages (default 50); progress per batch |
 | Verify mode | `--verify` opens sealed values under expected AAD |
-| Prod host | Refuses production Neon host unless `BACKFILL_FORCE=1` |
+| Target guard | Accepts loopback or a matching disposable stamp; protected or unstamped remote targets require `BACKFILL_FORCE=1` |
 
 ### Columns covered (wired only)
 
@@ -122,7 +122,9 @@ Only after dry-run review and backup:
 npx tsx scripts/backfill-field-encryption.ts --apply
 ```
 
-A production Neon host from the install map (`neon.production.endpointFingerprint`) is refused unless:
+Loopback targets are accepted. A non-protected remote target must carry a
+matching disposable stamp; any protected or unstamped remote target is refused
+unless this single-run override is passed:
 
 ```bash
 BACKFILL_FORCE=1 npx tsx scripts/backfill-field-encryption.ts --apply

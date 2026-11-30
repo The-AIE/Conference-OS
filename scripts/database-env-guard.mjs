@@ -259,8 +259,8 @@ function normalizeProductionHostGuardOptions(markerOrOptions) {
  * unknown-host refusal. Production-fingerprint matching, disagreement
  * refusal, parse-error refusal, and unknown-`hostaddr` refusal stay in
  * force. Neon preview-branch endpoints are unknowable by construction,
- * so the build path must not treat "not on the two-entry
- * documented-safe list" as "this is production". That narrowing is
+ * so the build path must not treat "unknown remote hostname" as
+ * "this is production". That narrowing is
  * the single sanctioned exception in #1470 round 2 and is still
  * strictly more refusing than pre-#1478 (which did not inspect
  * `host=` / `hostaddr=` / `options=endpoint=` and failed open on

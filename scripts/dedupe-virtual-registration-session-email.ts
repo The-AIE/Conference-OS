@@ -30,9 +30,9 @@
  *   # Apply merges + deletes
  *   npx tsx scripts/dedupe-virtual-registration-session-email.ts --apply
  *
- * Protected hosts (config/protected-database-hosts.json, overridable with
- * PROTECTED_DATABASE_HOSTS) are refused unless
- * DEDUP_FORCE=1.
+ * Loopback targets and remote targets with a matching disposable stamp are
+ * accepted. Protected or unstamped remote targets are refused unless the
+ * single-run override DEDUP_FORCE=1 is set.
  */
 
 import { overriddenByDisposableStamp } from "@/lib/disposable-database-stamp";

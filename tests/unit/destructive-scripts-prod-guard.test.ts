@@ -131,7 +131,7 @@ function assertSharedGuardContract(script: GuardedScript) {
     expect(script.isForbidden("\n", undefined)).toBe(true);
   });
 
-  it("allows the proven-safe nonprod host", () => {
+  it("allows the loopback host", () => {
     expect(script.isForbidden(NONPROD_URL, undefined)).toBe(false);
     expect(script.isForbidden(NONPROD_URL, "1")).toBe(false);
   });

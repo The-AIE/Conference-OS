@@ -503,7 +503,7 @@ describe("database-url selector provenance and IDNA (#1483)", () => {
     ).toBeNull();
   });
 
-  it("refuses a full-width-dot form of a documented-safe FQDN in strict mode (#1483)", () => {
+  it("refuses a full-width-dot form of an unstamped remote FQDN in strict mode (#1483)", () => {
     expect(FULLWIDTH_DOT_SAFE_HOST.includes(".")).toBe(false);
     expect(isProductionDatabaseHost(FULLWIDTH_DOT_SAFE_URL)).toBe(true);
     expect(

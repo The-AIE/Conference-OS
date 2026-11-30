@@ -9,7 +9,7 @@
  *
  * NEVER point this at production: it writes probe rows, and it deliberately
  * submits a NUL byte. Usage:
- *   RATE_LIMIT_VERIFY_NONPROD=1 DATABASE_URL=<nonprod url> \
+ *   RATE_LIMIT_VERIFY_NONPROD=1 DATABASE_URL=<loopback or stamped disposable url> \
  *     node scripts/verify-rate-limit-key.mjs
  */
 
@@ -19,10 +19,9 @@ import { isMainModule } from "./lib/is-main.mjs";
 import { isProductionDatabaseHost } from "./database-env-guard.mjs";
 
 export async function main(createClient = createPrismaClient) {
-  // Executable guard, not just a comment (#1257 review). Three independent
-  // refusals: an explicit opt-in, a hard stop on any production runtime, and —
-  // because a laptop has no VERCEL_ENV — a check of the URL's own host against
-  // the repository's protected-host list.
+  // Executable guard, not just a comment (#1257 review). Independent refusals
+  // require explicit opt-in, reject every production runtime, and require a
+  // loopback target or matching disposable stamp for remote databases.
   if (process.env.RATE_LIMIT_VERIFY_NONPROD !== "1") {
     console.error(
       "Refusing to run: set RATE_LIMIT_VERIFY_NONPROD=1 and point DATABASE_URL at a nonprod database."

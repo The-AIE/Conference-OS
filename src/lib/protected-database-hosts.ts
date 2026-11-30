@@ -8,8 +8,8 @@
  * include the canonical install and installs with a production pinBranch, then union
  * operator-supplied hosts without allowing them to replace defaults. Build-apply policy separately
  * refuses every production fingerprint, including demo, while the runtime DATABASE_URL guard fails
- * closed unless a host is proven loopback or documented non-production; keep the TypeScript and
- * script implementations identical.
+ * closed unless the host is loopback; stamp-aware callers may separately authorize a matching
+ * disposable database. Keep the TypeScript and script implementations identical.
  */
 
 import { domainToASCII } from "node:url";

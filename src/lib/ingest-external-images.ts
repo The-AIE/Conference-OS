@@ -1373,8 +1373,8 @@ destination.
 --live / --apply       Download, upload to UploadThing, rewrite columns
                        with compare-and-swap after the new URL is durable.
 --json                 Print the report as JSON.
---allow-protected-db   Required with --live when DATABASE_URL points at a
-                       protected install/production host (owner-gated).
+--allow-protected-db   Single-run owner override required with --live for a
+                       protected or unstamped remote DATABASE_URL.
 
 Re-running is a no-op for already-migrated rows. The source object is never
 deleted. Per-row failures are logged and the rest of the batch continues.

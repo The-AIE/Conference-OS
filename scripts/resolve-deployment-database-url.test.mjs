@@ -156,7 +156,7 @@ test("isProtectedDatabaseUrl matches config markers", () => {
   assert.equal(isProtectedDatabaseUrl(nonprod), false);
 });
 
-test("isProtectedDatabaseUrl still leaves documented nonprod and loopback unprotected (#1483)", () => {
+test("isProtectedDatabaseUrl leaves fictional remote and loopback hosts outside the denylist (#1483)", () => {
   assert.equal(
     isProtectedDatabaseUrl(
       "postgresql://u:p@ep-example-nonprod-pooler.us-east-1.aws.neon.tech/db",
@@ -171,7 +171,7 @@ test("isProtectedDatabaseUrl still leaves documented nonprod and loopback unprot
     isProtectedDatabaseUrl("postgresql://u:p@127.0.0.1:5432/conference_os"),
     false,
   );
-  // A full-width-dot homoglyph of the documented nonprod host is not a
+  // A full-width-dot homoglyph of the fictional remote host is not a
   // production fingerprint (denylist stays quiet) but is also not
   // proven-safe: strict mode must refuse it. IDNA-on-allowlist accepted
   // this; the pre-IDNA allowlist does not.

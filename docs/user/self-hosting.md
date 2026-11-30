@@ -113,9 +113,11 @@ npm run db:stamp-disposable -- --remove  # take the stamp off
 The field-encryption, Slack-webhook-encryption, and site-integration-settings
 backfills, the virtual-registration deduplicator, live external-image ingestion,
 and the rate-limit-key verifier also accept a matching stamp. Missing,
-unreadable, or copied stamps do not authorize work. Their existing overrides
-remain `BACKFILL_FORCE=1`, `DEDUP_FORCE=1`, and `--allow-protected-db`, respectively.
-The rate-limit verifier still requires `RATE_LIMIT_VERIFY_NONPROD=1`, refuses
+unreadable, or copied stamps do not authorize work. The three backfills use
+`BACKFILL_FORCE=1`, the deduplicator uses `DEDUP_FORCE=1`, and live external-image
+ingestion uses `--allow-protected-db` as their single-run overrides. The
+rate-limit verifier has no host override: it still requires
+`RATE_LIMIT_VERIFY_NONPROD=1`, refuses
 production runtimes, and separately requires `RATE_LIMIT_VERIFY_SEEDED_DB=1`
 when Event rows exist; neither flag bypasses its host/stamp guard.
 

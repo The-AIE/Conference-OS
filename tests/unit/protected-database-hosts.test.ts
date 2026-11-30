@@ -605,7 +605,7 @@ describe("proven-safe provenance and IDNA (#1483)", () => {
     ).toBe(false);
   });
 
-  it("refuses a full-width-dot form of a documented-safe FQDN in strict mode (#1483)", async () => {
+  it("refuses a full-width-dot form of an unstamped remote FQDN in strict mode (#1483)", async () => {
     const nodeResolver = await import(
       "../../scripts/protected-database-hosts.mjs"
     );
@@ -671,6 +671,10 @@ it.each([
   [`postgresql://${DEMO_MARKER}.us-east-1.aws.neon.tech/db`, true],
   ["postgresql://db.example/db?host=other.example", true],
   ["postgresql://db.example/db?hostaddr=203.0.113.1", true],
+  [
+    "postgresql://ep-example-nonprod.us-east-1.aws.neon.tech/db?hostaddr=ep-example-nonprod.us-east-1.aws.neon.tech",
+    true,
+  ],
   ["not-a-url", true],
 ])("preserves relaxed-mode result for %s (#294)", async (url, refused) => {
   const node = await import("../../scripts/database-env-guard.mjs");

@@ -26,7 +26,7 @@
  *   # Dry-run (default): report what would change; mutate nothing
  *   npx tsx scripts/backfill-field-encryption.ts
  *
- *   # Apply seals (still refuses production host without BACKFILL_FORCE=1)
+ *   # Apply seals (remote targets require a matching stamp or BACKFILL_FORCE=1)
  *   npx tsx scripts/backfill-field-encryption.ts --apply
  *
  *   # Verify sealed values open with the correct AAD (no writes)
@@ -559,7 +559,7 @@ Options:
 Environment:
   SECRETS_ENCRYPTION_KEY   Required (base64 of 32 bytes)
   DATABASE_URL             Target database (operator-provided)
-  BACKFILL_FORCE=1         Required to point at production Neon host
+  BACKFILL_FORCE=1         Single-run override for protected or unstamped remote targets
 
 See docs/runbooks/pii-field-encryption-backfill.md
 `);

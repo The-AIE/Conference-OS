@@ -36,7 +36,7 @@ describe("prisma/seed.ts prod-host guard (#1481)", () => {
     expect(isForbiddenProductionHost(PROD_URL, "1")).toBe(false);
   });
 
-  it("isForbiddenProductionHost allows the proven-safe nonprod host", () => {
+  it("isForbiddenProductionHost allows the loopback host", () => {
     expect(isForbiddenProductionHost(NONPROD_URL, undefined)).toBe(false);
     expect(isForbiddenProductionHost(NONPROD_URL, "1")).toBe(false);
   });

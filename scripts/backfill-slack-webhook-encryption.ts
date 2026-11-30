@@ -10,7 +10,7 @@
  * Dual-read already works for mixed rows; this script migrates remaining
  * plaintext so a DB dump never contains live webhook URLs.
  *
- * Usage (non-production DATABASE_URL only unless BACKFILL_FORCE=1):
+ * Usage (loopback or matching stamped DATABASE_URL; otherwise BACKFILL_FORCE=1):
  *
  *   # Dry-run (default): list rows that would be sealed
  *   npx tsx scripts/backfill-slack-webhook-encryption.ts
