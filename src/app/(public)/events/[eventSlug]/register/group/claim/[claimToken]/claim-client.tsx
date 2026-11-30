@@ -3,6 +3,9 @@
  * SPDX-License-Identifier: AGPL-3.0-or-later
  */
 "use client";
+import { TokenFlowState } from "@/components/token-flow-state";
+import { buildSignInUrl } from "@/lib/auth-redirect";
+import { groupSeatClaimUnavailable } from "@/lib/registrations/group-seat-claim-state";
 import { useState } from "react";
 import { useRouter } from "next/navigation";
 import { claimGroupSeat } from "../../actions";
@@ -17,6 +20,7 @@ type SeatData = {
   claimToken: string;
   claimedAt: string | null;
   revokedAt: string | null;
+  registration: { status: string } | null;
   groupOrder: {
     status: string;
     paymentStatus: string;
@@ -40,22 +44,15 @@ export default function ClaimSeatClient({ seat }: { seat: SeatData }) {
     useState(false);
   /** Keep community invitation consent unchecked until the claimant explicitly opts in. */
   const [communityInviteConsent, setCommunityInviteConsent] = useState(false);
-  const unavailable = seat.claimedAt
-    ? "This seat has already been claimed."
-    : seat.revokedAt
-      ? "This claim link was revoked."
-      : seat.groupOrder.status !== "ACTIVE" ||
-          seat.groupOrder.paymentStatus !== "PAID"
-        ? "The group order is awaiting payment."
-        : new Date(seat.groupOrder.claimExpiresAt) <= new Date()
-          ? "This claim link has expired."
-          : null;
+  const unavailable = groupSeatClaimUnavailable(seat);
   if (unavailable)
     return (
-      <main className="mx-auto max-w-xl px-4 py-16 text-gray-900">
-        <h1 className="text-3xl font-bold">Seat unavailable</h1>
-        <p className="mt-3">{unavailable}</p>
-      </main>
+      <TokenFlowState
+        {...unavailable}
+        eventSlug={seat.groupOrder.event.slug}
+        eventName={seat.groupOrder.event.name}
+        signInHref={unavailable.tone === "used" ? buildSignInUrl(`/events/${seat.groupOrder.event.slug}/me`) : undefined}
+      />
     );
   const questions = seat.groupOrder.event.registrationQuestions;
   return (

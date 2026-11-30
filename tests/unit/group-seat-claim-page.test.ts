@@ -37,7 +37,7 @@ const unavailable = ["This seat is unavailable", "This seat is not available to 
 const expired = ["This claim link has expired", "Contact your group organizer to check whether this seat is still available."];
 
 it.each([
-  ["organizer revoked", fixture("GROUP_RESERVED", "ACTIVE", "PAID", true), ["This seat invitation was revoked", "Your group organizer revoked this invitation. Contact them if you still need access to this seat."]],
+  ["organizer revoked", fixture("GROUP_RESERVED", "ACTIVE", "PAID", true), ["This seat invitation was revoked", "This invitation has been revoked. Contact your group organizer for help with this seat."]],
   ["refunded", fixture("CANCELLED", "CANCELLED", "PAID", true), cancelled],
   ["legacy refund restored", fixture("CANCELLED", "CANCELLED", "PAID"), cancelled],
   ["partial refund", fixture("CANCELLED", "ACTIVE", "PAID", true), cancelled],

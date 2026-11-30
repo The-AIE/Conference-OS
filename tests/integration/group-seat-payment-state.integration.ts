@@ -169,11 +169,12 @@ describeWithPostgres("group seat payment lifecycle (#519)", (getDb) => {
     "purchaser Restore preserves the revocation created by %s",
     async (type) => {
       const f = await fixture();
+      if (type === "charge.dispute.created") f.setRefunded(false);
       await f.deliver(type);
       const before = await state(f.order.id);
       const result = await updateGroupSeat(f.order.accessToken, f.seats[0].id, "restore");
       expect(result).toEqual({
-        error: "Only an unclaimed reserved seat on an active, paid group order can be restored.",
+        error: "This seat cannot be restored by the group purchaser. Contact the event organizer for help.",
       });
       expect(await state(f.order.id)).toEqual(before);
       if (type === "charge.refunded") {
@@ -189,6 +190,45 @@ describeWithPostgres("group seat payment lifecycle (#519)", (getDb) => {
       expect(restored.seats.find((seat) => seat.id === f.seats[0].id)?.registration?.status).toBe("GROUP_RESERVED");
     },
   );
+
+  it.each(["charge.refunded", "charge.dispute.created"])("purchaser Restore preserves %s ownership even if another writer resets registration and order status", async (type) => {
+    const f = await fixture();
+    if (type === "charge.dispute.created") f.setRefunded(false);
+    await f.deliver(type);
+    await db.registration.update({ where: { id: f.seats[0].registrationId! }, data: { status: "GROUP_RESERVED" } });
+    await db.groupOrder.update({ where: { id: f.order.id }, data: { status: "ACTIVE", paymentStatus: "PAID" } });
+    const before = await state(f.order.id);
+    expect(await updateGroupSeat(f.order.accessToken, f.seats[0].id, "restore")).toEqual({
+      error: "This seat cannot be restored by the group purchaser. Contact the event organizer for help.",
+    });
+    expect(await state(f.order.id)).toEqual(before);
+  });
+
+  it.each([false, true])("Restore never clears a payment revocation created after its initial read (previously revoked: %s)", async (previouslyRevoked) => {
+    const f = await fixture(1);
+    if (previouslyRevoked) {
+      await db.groupSeat.update({ where: { id: f.seats[0].id }, data: { revokedAt: new Date("2026-01-01T00:00:00Z") } });
+    }
+    seam.client = db.$extends({ query: { groupOrder: {
+      async findUnique({ args, query }) {
+        const snapshot = await query(args);
+        // Replace the link state after the purchaser action's read, then simulate
+        // another writer restoring statuses without undoing the audited revocation.
+        await db.groupSeat.update({ where: { id: f.seats[0].id }, data: { revokedAt: null } });
+        await f.deliver("charge.refunded");
+        await db.registration.update({ where: { id: f.seats[0].registrationId! }, data: { status: "GROUP_RESERVED" } });
+        await db.groupOrder.update({ where: { id: f.order.id }, data: { status: "ACTIVE" } });
+        return snapshot;
+      },
+    } } }) as unknown as PrismaClient;
+    expect(await updateGroupSeat(f.order.accessToken, f.seats[0].id, "restore")).toEqual({
+      error: "This seat cannot be restored by the group purchaser. Contact the event organizer for help.",
+    });
+    const saved = await state(f.order.id);
+    expect(saved.seats[0].revokedAt).not.toBeNull();
+    const audit = await db.auditLog.findFirstOrThrow({ where: { entityId: f.seats[0].registrationId! } });
+    expect(audit.diff).toMatchObject({ groupSeatRevokedAt: saved.seats[0].revokedAt!.toISOString() });
+  });
 
   it("purchaser Restore clears an organizer revocation on an active paid reserved seat", async () => {
     const f = await fixture();
@@ -208,7 +248,7 @@ describeWithPostgres("group seat payment lifecycle (#519)", (getDb) => {
     await db.groupOrder.update({ where: { id: f.order.id }, data: { status, paymentStatus } });
     const before = await state(f.order.id);
     expect(await updateGroupSeat(f.order.accessToken, f.seats[0].id, "restore")).toEqual({
-      error: "Only an unclaimed reserved seat on an active, paid group order can be restored.",
+      error: "This seat cannot be restored by the group purchaser. Contact the event organizer for help.",
     });
     expect(await state(f.order.id)).toEqual(before);
   });
