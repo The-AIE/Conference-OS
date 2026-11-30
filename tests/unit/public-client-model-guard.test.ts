@@ -158,3 +158,59 @@ it('resolves contextual React component props without a named Props declaration'
   const scan = createGuard(Object.keys(overlays), overlays);
   for (const file of Object.keys(overlays)) expect(scan(file)).toEqual([`${file}:Event`]);
 });
+
+it('inspects generic constraints and defaults with cycle protection', () => {
+  const declarations = [
+    'function Client<T extends Event>(props: { row: T }) { return null; }',
+    'function Client<T = Event>(props: { row: T }) { return null; }',
+    "function Client<T extends Pick<Event, 'id'> = Event>(props: { row: T }) { return null; }",
+    'function Client<T extends U, U extends Event>(props: { row: T }) { return null; }',
+    'function Client<T extends { next?: T; row: Event }>(props: T) { return null; }',
+  ];
+  const sources = Object.fromEntries(declarations.map((declaration, index) => [`generic-${index}.tsx`, `'use client'; import type { Event } from '@prisma/client'; ${declaration}`]));
+  sources['generic-safe.tsx'] = `'use client'; import type { Event } from '@prisma/client'; export function Client<T extends Pick<Event, 'id' | 'name'> = Pick<Event, 'id'>>(props: { row: T }) { return null; }`;
+  sources['generic-cycle.tsx'] = `'use client'; export function Client<T extends { next?: T; id: string }>(props: T) { return null; }`;
+  const scan = createGuard(Object.keys(sources), sources);
+  for (let index = 0; index < declarations.length; index++) expect(scan(`generic-${index}.tsx`)).toEqual([`generic-${index}.tsx:Event`]);
+  expect(scan('generic-safe.tsx')).toEqual([]);
+  expect(scan('generic-cycle.tsx')).toEqual([]);
+});
+
+it('follows default named star and transitive component value re-exports', () => {
+  const exports = [
+    "export { default } from './component';",
+    "export { Named as Client } from './component';",
+    "export * from './component';",
+    "export { default } from './barrel';",
+    "import Client from './component'; export { Client };",
+    "export { ClassClient } from './component';",
+    "export { MemoClient } from './component';",
+    "export * as Components from './component';",
+  ];
+  const sources: Record<string, string> = {
+    'component.tsx': `import type { Event } from '@prisma/client'; import * as React from 'react'; export default function Client<T extends Event>(props: { row: T }) { return null; } export function Named(props: { row: Event }) { return null; } export class ClassClient extends React.Component<{ row: Event }> { render() { return null; } } export const MemoClient = React.memo(Named);`,
+    'barrel.ts': "export { default } from './component'; export * from './cycle';",
+    'cycle.ts': "export * from './barrel';",
+    'safe-component.tsx': `import type { Event } from '@prisma/client'; export default function Client(props: { row: Pick<Event, 'id' | 'name'> }) { return null; }`,
+    'safe-boundary.tsx': "'use client'; export { default } from './safe-component';",
+    'type-only.tsx': "'use client'; export type { default } from './component';",
+  };
+  for (const [index, statement] of exports.entries()) sources[`boundary-${index}.tsx`] = `'use client'; ${statement}`;
+  const scan = createGuard(Object.keys(sources), sources);
+  for (let index = 0; index < exports.length; index++) expect(scan(`boundary-${index}.tsx`)).toEqual([`boundary-${index}.tsx:Event`]);
+  expect(scan('safe-boundary.tsx')).toEqual([]);
+  expect(scan('type-only.tsx')).toEqual([]);
+  expect(scan('component.tsx')).toEqual([]);
+});
+
+it('rejects every row-returning delegate and mapped types preserving private columns', () => {
+  const types = [
+    ...['findUnique', 'findFirst', 'findMany', 'findUniqueOrThrow', 'findFirstOrThrow', 'create', 'createManyAndReturn', 'update', 'updateManyAndReturn', 'upsert', 'delete'].map(method => `Awaited<ReturnType<typeof prisma.event.${method}>>`),
+    '{ readonly [K in keyof Event]?: Event[K] }',
+    'Readonly<Required<Partial<Event>>>',
+    'Awaited<ReturnType<typeof rawRows>>',
+  ];
+  const sources = Object.fromEntries(types.map((type, index) => [`shape-${index}.tsx`, `'use client'; import type { Event } from '@prisma/client'; import { prisma } from '@/lib/db'; declare function rawRows(): ReturnType<typeof prisma.$queryRaw<Event[]>>; export default function Client(props: { row: ${type} }) { return null; }`]));
+  const scan = createGuard(Object.keys(sources), sources);
+  for (const [index, type] of types.entries()) expect(scan(`shape-${index}.tsx`), type).toEqual([`shape-${index}.tsx:Event`]);
+});
