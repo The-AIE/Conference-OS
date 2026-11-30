@@ -242,9 +242,10 @@ describe('site footer MCP registry (#2283)', () => {
     expect(write?.write).toBe(true);
     expect(write?.noEventTarget).toBe(true);
 
-    // System tier alone allows an event-scoped key. noEventTarget is what refuses it.
+    // System tier itself now rejects event-scoped keys, even without noEventTarget (#518).
     const systemOnly = authorizeToolCall('system', eventScopedCos, null);
-    expect(systemOnly.ok).toBe(true);
+    expect(systemOnly.ok).toBe(false);
+    if (!systemOnly.ok) expect(systemOnly.code).toBe(-32003);
     const refused = authorizeToolCall('system', eventScopedCos, 'evt_1', {
       noEventTarget: true,
     });

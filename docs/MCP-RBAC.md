@@ -64,6 +64,37 @@ refused.
   refuses a system-wide `event_admin` key, so an API key cannot take the
   site-admin path.
 
+### Connector consent and client registration (#518)
+
+Dynamic client registration remains open and rate-limited for public PKCE clients.
+Registration does not grant access. The registered name is client-supplied, not a
+verified identity. Redirects still require an exact registered URI match under
+the existing URI policy (HTTPS, loopback HTTP, and accepted application schemes).
+
+`GET /api/oauth/authorize` validates the request and requires a signed-in Clerk
+user with `publicMetadata.mcpAdmin === true`, then renders consent on this origin.
+It never issues an authorization code. The page shows the client name, redirect
+host and full URI, and the authority the token receives: `event_admin` across all
+events with `mcp`, `expenses:write`, and `legal:write`. `homepage:write` is added
+only for a site administrator at token exchange. The request's `scope` does not
+narrow that grant. System administration tools are not granted.
+
+Approve and Deny submit to the same-origin POST handler. It repeats validation
+and the MCP admin check, then verifies an HMAC binding the Clerk user id, session id, and all
+authorization parameters (including state, scope, resource, and PKCE method) with
+a ten-minute expiry. Signing uses `NEXTAUTH_SECRET`, then `CLERK_SECRET_KEY`,
+without a development fallback. Only approval issues a code; denial returns
+`error=access_denied` with state. Consent HTML is uncached and cannot be framed.
+Tokens are user/session/request-bound and expire; they are not single-use consent records.
+Missing session ids fail closed. A form from a previous session cannot be submitted
+after signing in again, even by the same user.
+Authorization codes retain their existing single-use exchange enforcement.
+
+System-tier tools reject event-scoped principals, including legacy `cos_admin`
+keys with an event id. New `cos_admin` keys must be system-wide; key minting
+rejects scope names outside the supported API scope list. The list includes the
+existing opt-in MCP expense, legal, and homepage write scopes.
+
 ### Connector sign-in lifetime and revocation (#24)
 
 A Claude or ChatGPT connector signs in once over OAuth and gets an access
