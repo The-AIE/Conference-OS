@@ -245,7 +245,7 @@ export async function resendContactVerificationAction(input: {
     };
   }
   if (status === 'skipped_unconfigured' || status === 'failed') {
-    // Issuance succeeded, but delivery was unavailable.
+    // Issuance or delivery was unavailable.
     return {
       data: {
         delivery: status,

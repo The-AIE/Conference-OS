@@ -5,7 +5,7 @@
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
 import { issueConfirmationToken } from '@/lib/confirmation-token';
 import { EMAIL_VERIFY_LIFETIME_MS, PHONE_VERIFY_LIFETIME_MS, VERIFY_RESEND_COOLDOWN_MS } from '@/lib/registration-verify';
-import { _resetRateLimitForTests, _setRateLimitBackendForTests } from '@/lib/rate-limit';
+import { _resetRateLimitForTests, _setRateLimitBackendForTests, _setRateLimitStoreForTests } from '@/lib/rate-limit';
 
 const state = vi.hoisted(() => ({
   ip: '192.0.2.1',
@@ -118,4 +118,19 @@ it('keeps channels independent for a single registration', async () => {
   expect(await resend('email')).toEqual(sent('email'));
   expect(await resend('phone')).toEqual(sent('phone'));
   expect(state.deliveries).toEqual(['email', 'phone']);
+});
+
+it.each(['email', 'phone'] as const)('reports %s backend failure as unavailable without issuing or delivering', async (channel) => {
+  _setRateLimitStoreForTests({ hit: async (id, windowMs, now) => {
+    if (id.includes('public:verify-issuance:')) throw new Error('Store unavailable');
+    return { count: 1, resetAt: now + windowMs };
+  } });
+  expect(await resend(channel)).toEqual({ data: {
+    delivery: 'failed',
+    message: channel === 'email'
+      ? 'Email verification is temporarily unavailable. Contact the event organizer if you need help confirming your address.'
+      : 'SMS verification is temporarily unavailable. Contact the event organizer if you need help confirming your phone number.',
+  } });
+  expect(state.writes).toBe(0);
+  expect(state.deliveries).toEqual([]);
 });

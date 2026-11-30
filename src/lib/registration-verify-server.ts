@@ -88,11 +88,11 @@ export async function issueAndSendContactVerification(input: {
 
   // Expiry minus the fixed lifetime is the stored issue time. Compare-and-set
   // prevents concurrent callers from replacing the same secret and both sending.
-  const reserve = async (channel: 'email' | 'phone', hash: string, expiresAt: Date) => {
+  const reserve = async (channel: 'email' | 'phone', hash: string, expiresAt: Date): Promise<'limited' | 'failed' | null> => {
     const email = channel === 'email';
     const previous = email ? registration.emailVerifyExpiresAt : registration.phoneVerifyExpiresAt;
     const lifetime = email ? EMAIL_VERIFY_LIFETIME_MS : PHONE_VERIFY_LIFETIME_MS;
-    if (previous && now.getTime() - (previous.getTime() - lifetime) < VERIFY_RESEND_COOLDOWN_MS) return false;
+    if (previous && now.getTime() - (previous.getTime() - lifetime) < VERIFY_RESEND_COOLDOWN_MS) return 'limited';
     const daily = await checkRateLimit({
       bucket: `public:verify-issuance:${channel}`,
       key: registration.id,
@@ -101,7 +101,7 @@ export async function issueAndSendContactVerification(input: {
       now: now.getTime(),
       failOpenOnBackendError: false,
     });
-    if (!daily.allowed) return false;
+    if (!daily.allowed) return daily.backendError ? 'failed' : 'limited';
     const updated = await prisma.registration.updateMany({
       where: {
         id: registration.id,
@@ -112,7 +112,7 @@ export async function issueAndSendContactVerification(input: {
       data: email ? { emailVerifyTokenHash: hash, emailVerifyExpiresAt: expiresAt }
         : { phoneVerifyCodeHash: hash, phoneVerifyExpiresAt: expiresAt },
     });
-    return updated.count === 1;
+    return updated.count === 1 ? null : 'limited';
   };
 
   const doEmail = channels === 'email' || channels === 'both';
@@ -123,8 +123,9 @@ export async function issueAndSendContactVerification(input: {
       result.email = 'already_verified';
     } else {
       const issued = issueEmailVerifyToken(now);
-      if (!await reserve('email', issued.tokenHash, issued.expiresAt)) {
-        result.email = 'limited';
+      const blocked = await reserve('email', issued.tokenHash, issued.expiresAt);
+      if (blocked) {
+        result.email = blocked;
       } else {
         result.emailExpiresAt = issued.expiresAt;
 
@@ -163,8 +164,9 @@ export async function issueAndSendContactVerification(input: {
       result.phone = 'already_verified';
     } else {
       const issued = issuePhoneVerifyCode(now);
-      if (!await reserve('phone', issued.codeHash, issued.expiresAt)) {
-        result.phone = 'limited';
+      const blocked = await reserve('phone', issued.codeHash, issued.expiresAt);
+      if (blocked) {
+        result.phone = blocked;
       } else {
         result.phoneExpiresAt = issued.expiresAt;
 
