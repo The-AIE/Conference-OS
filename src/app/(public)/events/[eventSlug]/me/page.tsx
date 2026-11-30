@@ -362,7 +362,7 @@ export default async function AttendeeHomePage({
             Privacy &amp; sponsor sharing
           </Link>
           <Link
-            href={buildConfirmationUrl(eventSlug, registration.id)}
+            href={buildConfirmationUrl(eventSlug, registration.id, { transferCount: registration.transferCount })}
             className="inline-flex items-center justify-center rounded-lg bg-nebula-500 px-6 py-3 text-sm font-semibold text-white hover:bg-nebula-600 focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-nebula-500 focus-visible:ring-offset-2"
           >
             View confirmation

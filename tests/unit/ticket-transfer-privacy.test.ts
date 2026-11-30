@@ -6,9 +6,10 @@ import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
 import { hashTransferToken } from '@/lib/ticket-transfer';
 import { Prisma } from '@prisma/client';
 import React from 'react';
-import { issueConfirmationToken } from '@/lib/confirmation-token';
+import { issueConfirmationToken, verifyConfirmationToken } from '@/lib/confirmation-token';
+import { hashVerifySecret } from '@/lib/registration-verify';
 import ConfirmationPage from '@/app/(public)/events/[eventSlug]/confirmation/page';
-import { getContactVerificationStatusAction, resendContactVerificationAction, verifyPhoneCodeAction } from '@/app/(public)/events/[eventSlug]/verify/actions';
+import { getContactVerificationStatusAction, resendContactVerificationAction, verifyPhoneCodeAction, verifyEmailTokenAction } from '@/app/(public)/events/[eventSlug]/verify/actions';
 
 const seam = vi.hoisted(() => ({ db: {} as Record<string, unknown>, failAt: '', cookie: '', actor: null as string | null, deliveries: [] as string[] }));
 vi.mock('@/lib/db', () => ({ prisma: seam.db }));
@@ -16,7 +17,8 @@ vi.mock('@/lib/bot-protection', () => ({ assertNotBot: async () => ({ ok: true }
 vi.mock('@/lib/resend', () => ({ sendEmail: async () => ({ success: true }), isResendConfigured: () => true }));
 vi.mock('@/lib/auth', () => ({ getCurrentUser: async () => seam.actor ? { id: seam.actor } : null, getCurrentSubject: async () => seam.actor }));
 vi.mock('next/headers', () => ({ cookies: async () => ({ get: () => ({ value: seam.cookie }) }) }));
-vi.mock('@/lib/registration-verify-server', () => ({
+vi.mock('@/lib/registration-verify-server', async (importOriginal) => ({
+  ...await importOriginal<typeof import('@/lib/registration-verify-server')>(),
   issueAndSendContactVerification: async ({ channels }: { channels: string }) => { seam.deliveries.push(channels); return { email: 'sent', phone: 'sent' }; },
   applyPhoneVerification: async () => { seam.deliveries.push('verify-phone'); return { outcome: 'ok' }; },
 }));
@@ -57,6 +59,7 @@ function matches(row: Row, where: Row): boolean {
       const filter = value as Row;
       if ('startsWith' in filter) return typeof row[key] === 'string' && (row[key] as string).startsWith(filter.startsWith as string);
       if ('gte' in filter) return (row[key] as Date) >= (filter.gte as Date);
+      if ('gt' in filter) return (row[key] as Date) > (filter.gt as Date);
       return matches(row[key] as Row, filter);
     }
     return row[key] === value;
@@ -184,6 +187,54 @@ describe('transfer holder privacy', () => {
       expect.soft(await verifyPhoneCodeAction({ ...request, code: '123456' })).toEqual({ outcome: 'invalid', message: 'You can only verify contact details for your own registration.', error: 'You can only verify contact details for your own registration.' });
     }
     expect(seam.deliveries).toEqual([]);
+  });
+
+  it('accepts the current holder token and cookie, then revokes both on a second transfer', async () => {
+    await transferTicket(input);
+    const currentToken = issueConfirmationToken('reg', input.eventSlug, undefined, undefined, undefined, 1)!;
+    const page = () => ConfirmationPage({ params: Promise.resolve({ eventSlug: input.eventSlug }), searchParams: Promise.resolve({ token: currentToken }) });
+    expect((await page()).type).not.toHaveProperty('name', 'OrderNotFoundState');
+    for (const proof of ['token', 'cookie']) {
+      seam.cookie = proof === 'cookie' ? currentToken : '';
+      const request = { eventSlug: input.eventSlug, registrationId: 'reg', confirmationToken: proof === 'token' ? currentToken : undefined };
+      expect((await getContactVerificationStatusAction(request)).data?.email).toBe('new@example.com');
+      expect(await resendContactVerificationAction({ ...request, channel: 'email' })).toEqual({ data: { delivery: 'sent', message: 'We sent a new verification link to your email.' } });
+    }
+    expect(seam.deliveries).toEqual(['email', 'email']);
+    // Reissue a known transfer capability so the real transfer action can run again.
+    state.registration[0].transferTokenHash = hashTransferToken(token);
+    state.auditLog = [];
+    expect(await transferTicket({ ...input, email: 'third@example.com' })).toMatchObject({ data: { completed: true } });
+    expect(state.registration[0].transferCount).toBe(2);
+    expect((await page()).type).toHaveProperty('name', 'OrderNotFoundState');
+    expect(await getContactVerificationStatusAction({ eventSlug: input.eventSlug, registrationId: 'reg' })).toEqual({ error: 'You can only view verification status for your own registration.' });
+  });
+
+  it.each([0, null])('preserves legacy links for never-transferred registrations with count %s', async (transferCount) => {
+    state.registration[0].transferCount = transferCount;
+    state.registration[0].clerkUserId = 'anon_original';
+    const token = issueConfirmationToken('reg', input.eventSlug)!;
+    expect(JSON.parse(Buffer.from(token.split('.')[0], 'base64url').toString())).not.toHaveProperty('tc');
+    const page = await ConfirmationPage({ params: Promise.resolve({ eventSlug: input.eventSlug }), searchParams: Promise.resolve({ token }) });
+    expect(page.type).not.toHaveProperty('name', 'OrderNotFoundState');
+    const request = { eventSlug: input.eventSlug, registrationId: 'reg' };
+    expect((await getContactVerificationStatusAction({ ...request, confirmationToken: token })).data?.email).toBe('old@example.com');
+    seam.cookie = token;
+    expect((await getContactVerificationStatusAction(request)).data?.email).toBe('old@example.com');
+  });
+
+  it('mints a current-generation confirmation link after the new holder verifies their email', async () => {
+    await transferTicket(input);
+    const emailToken = 'B'.repeat(43);
+    Object.assign(state.registration[0], {
+      emailVerifyTokenHash: hashVerifySecret(emailToken),
+      emailVerifyExpiresAt: new Date(now.getTime() + 60_000),
+    });
+    const result = await verifyEmailTokenAction({ eventSlug: input.eventSlug, token: emailToken });
+    expect(result.outcome).toBe('ok');
+    expect(state.registration[0].emailVerifiedAt).toEqual(now);
+    const confirmationToken = new URL(result.confirmationUrl!, 'https://example.com').searchParams.get('token')!;
+    expect(verifyConfirmationToken(confirmationToken, input.eventSlug)).toMatchObject({ rid: 'reg', tc: 1 });
   });
 
   it('leaves no pre-transfer answer or profile in the new holder registration', async () => {
