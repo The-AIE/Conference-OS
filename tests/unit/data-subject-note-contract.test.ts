@@ -38,17 +38,35 @@ function assertNoteFormats(module: string, text: string) {
       const declaration = symbol?.valueDeclaration;
       if (declaration && ts.isVariableDeclaration(declaration) && ts.isVariableDeclarationList(declaration.parent) && (declaration.parent.flags & ts.NodeFlags.Const) && declaration.initializer) return formats(declaration.initializer);
     }
-    if (module === 'erase' && node.getText(source) === 'request.accountClaimRefusalReason') return ['UNSUPPORTED_ACCOUNT_ID_ADDRESS_ONLY'];
+    if (['erase', 'erasure-orchestration'].includes(module) && node.getText(source) === 'request.accountClaimRefusalReason') return ['UNSUPPORTED_ACCOUNT_ID_ADDRESS_ONLY'];
     // Housekeeping preserves only values already checked against this same set.
     if (module === 'alias' && node.getText(source) === 'row.notes' && ts.isConditionalExpression(node.parent) &&
         node.parent.whenTrue === node && node.parent.condition.getText(source).replace(/\s/g, '') === 'row.subjectEmail===key&&isFixedRequestNote(row.notes)') return [];
+    let enclosing: ts.Node | undefined = node;
+    while (enclosing && !ts.isFunctionDeclaration(enclosing)) enclosing = enclosing.parent;
+    const helper = enclosing && ts.isFunctionDeclaration(enclosing) ? enclosing.name?.text : undefined;
+    // These exact helper bodies and validation predicates have independent digest guards.
+    if (module === 'requests' && node.getText(source) === 'evidence.notes' && helper === 'completeErasureRequest') return [];
+    if (module === 'requests' && ts.isIdentifier(node) && node.text === 'notes' && ['progressErasureRequest', 'failErasureRequest'].includes(helper ?? '')) {
+      const symbol = ts.isShorthandPropertyAssignment(node.parent) ? checker.getShorthandAssignmentValueSymbol(node.parent) : checker.getSymbolAtLocation(node);
+      if (symbol?.valueDeclaration && ts.isParameter(symbol.valueDeclaration)) return [];
+    }
+    if (module === 'alias' && ts.isIdentifier(node) && node.text === 'notes' && helper === 'rewriteDiscoveredLedger') {
+      const symbol = ts.isShorthandPropertyAssignment(node.parent) ? checker.getShorthandAssignmentValueSymbol(node.parent) : checker.getSymbolAtLocation(node);
+      const binding = symbol?.valueDeclaration;
+      if (binding && ts.isBindingElement(binding) && ts.isVariableDeclaration(binding.parent.parent) && binding.parent.parent.initializer?.getText(source) === 'delta') {
+        const initializer = binding.parent.parent.initializer;
+        const declaration = checker.getSymbolAtLocation(initializer)?.valueDeclaration;
+        if (declaration && ts.isVariableDeclaration(declaration) && declaration.initializer?.getText(source) === 'canonicalLedgerDelta(row, plain)') return [];
+      }
+    }
     throw new Error(`Unreviewed ledger note expression: ${node.getText(source)}`);
   };
   const notes = noteExpressions.flatMap(formats);
   expect(notes.length).toBeGreaterThan(0);
   for (const note of notes) expect(isFixedRequestNote(note), `${file}: ${note}`).toBe(true);
 }
-it.each(['alias', 'requests', 'erase', 'export', 'watchdog'])('enumerates every %s ledger note format', module =>
+it.each(['alias', 'requests', 'erase', 'erasure-orchestration', 'export', 'watchdog'])('enumerates every %s ledger note format', module =>
   assertNoteFormats(module, readFileSync(module === 'watchdog' ? 'src/inngest/data-subject-request-watchdog.ts' : `src/lib/data-subject-rights/${module}.ts`, 'utf8')));
 it.each(['notes', "'notes'", '"notes"', "['notes']", '["notes"]'])('rejects private text in the %s property', key => {
   expect(() => assertNoteFormats('requests', `const data = { notes: 'Erasure in progress', ${key}: 'ada@example.com' };`)).toThrow();
@@ -70,4 +88,8 @@ it('the closed set accepts no arbitrary suffix, prefix or personal text', () => 
     expect(isFixedRequestNote(`ada@example.com ${note}`)).toBe(false);
   }
   expect(isFixedRequestNote('Export completed: ada@example.com')).toBe(false);
+});
+
+it.each(['requests', 'alias'])('rejects unguarded note forwarding in %s', module => {
+  expect(() => assertNoteFormats(module, "const safe = { notes: 'Erasure in progress' }; function unrelated(notes: string) { write({ notes }); }")).toThrow();
 });
