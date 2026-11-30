@@ -461,8 +461,11 @@ test("the live guard rejects drift in unchanged and intentionally changed declar
 
 // The activated entry must keep both the committed-pass and clean-snapshot signals.
 test("the live guard rejects loss of verification account-retention evidence", () => {
-  const before = "unverifiedAccountRowsRetained ||= verification.unverifiedAccountRowsRetained";
-  for (const after of ["unverifiedAccountRowsRetained ||= false", "unverifiedAccountRowsRetained = verification.unverifiedAccountRowsRetained"]) {
+  for (const [before, after] of [
+    ["unverifiedAccountRowsRetained ||= verification.unverifiedAccountRowsRetained", "unverifiedAccountRowsRetained ||= false"],
+    ["unverifiedAccountRowsRetained ||= verification.unverifiedAccountRowsRetained", "unverifiedAccountRowsRetained = verification.unverifiedAccountRowsRetained"],
+    ["This erasure observed an address-matched registration or CFP submission linked to an account not verified for this request.", "Linked account rows under other addresses were retained."],
+  ]) {
     const files = liveFiles().map(file => file.name === "erase.ts" ? { ...file, text: file.text.replace(before, after) } : file);
     assert.ok(files.find(file => file.name === "erase.ts").text.includes(after));
     assert.throws(() => assertLiveDeclarations(files), /erase.ts:eraseDataSubject/);
