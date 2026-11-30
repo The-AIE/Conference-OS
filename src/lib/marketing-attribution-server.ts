@@ -7,8 +7,7 @@ import "server-only";
 import { cookies } from "next/headers";
 import { prisma } from "@/lib/db";
 import {
-  MARKETING_CONSENT_KEY,
-  parseMarketingConsent,
+  hasMarketingConsent,
   mergeClickIdsOntoAttribution,
   registrationAttributionDataFromCookies,
   type RegistrationAttributionData,
@@ -22,8 +21,7 @@ export async function registrationAttributionData(
   const cookieStore = await cookies();
   // Re-check at registration, even when a previous visit was consented.
   if (
-    parseMarketingConsent(cookieStore.get(MARKETING_CONSENT_KEY)?.value) !==
-    "granted"
+    !hasMarketingConsent((name) => cookieStore.get(name)?.value)
   ) {
     return {};
   }

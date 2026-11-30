@@ -16,6 +16,18 @@ export function parseMarketingConsent(
 export const ATTRIBUTION_FIRST_COOKIE = "cos_utm_first";
 export const ATTRIBUTION_LAST_COOKIE = "cos_utm_last";
 export const ATTRIBUTION_VISITOR_COOKIE = "cos_vid";
+export const TRACKING_COOKIE_NAMES = [
+  ATTRIBUTION_VISITOR_COOKIE,
+  ATTRIBUTION_FIRST_COOKIE,
+  ATTRIBUTION_LAST_COOKIE,
+] as const;
+
+export function hasMarketingConsent(
+  readCookie: (name: string) => string | null | undefined,
+): boolean {
+  return parseMarketingConsent(readCookie(MARKETING_CONSENT_KEY)) === "granted";
+}
+
 export const ATTRIBUTION_COOKIE_MAX_AGE = 90 * 24 * 60 * 60;
 export const ATTRIBUTION_COOKIE_MAX_LENGTH = 3_800;
 export const UTM_VALUE_MAX_LENGTH = 120;

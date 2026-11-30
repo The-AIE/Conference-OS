@@ -288,15 +288,10 @@ test("only the exact consent-gated attribution declaration is accepted (#529)", 
 }`;
   const after = `function captureMarketingAttribution(req: NextRequest, response: NextResponse) {
   const consentGranted =
-    parseMarketingConsent(req.cookies.get(MARKETING_CONSENT_KEY)?.value) ===
-    "granted";
+    hasMarketingConsent((name) => req.cookies.get(name)?.value);
   // Clear historic identifiers even on a bare navigation after withdrawal.
   if (!consentGranted) {
-    for (const name of [
-      ATTRIBUTION_VISITOR_COOKIE,
-      ATTRIBUTION_FIRST_COOKIE,
-      ATTRIBUTION_LAST_COOKIE,
-    ]) {
+    for (const name of TRACKING_COOKIE_NAMES) {
       if (req.cookies.has(name)) response.cookies.delete(name);
     }
   }
@@ -353,7 +348,8 @@ test("only the exact consent-gated attribution declaration is accepted (#529)", 
   const evaluate = (source, base = before) => evaluateSources(base, [{ name: "src/lib/middleware/attribution.ts", source }]);
   assert.equal(evaluate(after).status, "ok");
   for (const changed of [
-    after.replace('"granted"', '"denied"'),
+    after.replace("hasMarketingConsent((name) => req.cookies.get(name)?.value)", "true"),
+    after.replace("TRACKING_COOKIE_NAMES", "[]"),
     after.replace('if (!consentGranted)', 'if (consentGranted)'),
     after.replace('if (consentGranted)', 'if (true)'),
     after.replace('if (req.cookies.has(name)) response.cookies.delete(name);', ';'),

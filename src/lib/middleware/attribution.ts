@@ -5,8 +5,8 @@
 
 import type { NextRequest, NextResponse } from "next/server";
 import {
-  MARKETING_CONSENT_KEY,
-  parseMarketingConsent,
+  hasMarketingConsent,
+  TRACKING_COOKIE_NAMES,
   ATTRIBUTION_COOKIE_MAX_AGE,
   ATTRIBUTION_FIRST_COOKIE,
   ATTRIBUTION_LAST_COOKIE,
@@ -24,15 +24,10 @@ import {
 
 function captureMarketingAttribution(req: NextRequest, response: NextResponse) {
   const consentGranted =
-    parseMarketingConsent(req.cookies.get(MARKETING_CONSENT_KEY)?.value) ===
-    "granted";
+    hasMarketingConsent((name) => req.cookies.get(name)?.value);
   // Clear historic identifiers even on a bare navigation after withdrawal.
   if (!consentGranted) {
-    for (const name of [
-      ATTRIBUTION_VISITOR_COOKIE,
-      ATTRIBUTION_FIRST_COOKIE,
-      ATTRIBUTION_LAST_COOKIE,
-    ]) {
+    for (const name of TRACKING_COOKIE_NAMES) {
       if (req.cookies.has(name)) response.cookies.delete(name);
     }
   }

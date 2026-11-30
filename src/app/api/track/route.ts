@@ -8,8 +8,8 @@ import { z } from 'zod';
 import { isNextControlFlowError, parseBody } from '@/lib/api-validation';
 import { prisma } from '@/lib/db';
 import {
-  MARKETING_CONSENT_KEY,
-  parseMarketingConsent,
+  hasMarketingConsent,
+  TRACKING_COOKIE_NAMES,
   ATTRIBUTION_COOKIE_MAX_AGE,
   ATTRIBUTION_FIRST_COOKIE,
   ATTRIBUTION_LAST_COOKIE,
@@ -62,9 +62,10 @@ function clickIdsFromTrackBody(body: {
 export async function POST(request: NextRequest) {
   try {
     // No cookieless records: deny before reading the body or touching storage.
-    if (parseMarketingConsent(request.cookies.get(MARKETING_CONSENT_KEY)?.value) !== 'granted') {
+    if (!hasMarketingConsent((name) => request.cookies.get(name)?.value)) {
       const response = new NextResponse(null, { status: 204 });
-      for (const name of [ATTRIBUTION_VISITOR_COOKIE, ATTRIBUTION_FIRST_COOKIE, ATTRIBUTION_LAST_COOKIE]) {
+      // Keep the route safe when called directly, independently of middleware.
+      for (const name of TRACKING_COOKIE_NAMES) {
         if (request.cookies.has(name)) response.cookies.delete(name);
       }
       return response;

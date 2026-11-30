@@ -5,6 +5,8 @@
 import { describe, expect, it } from "vitest";
 import { NextResponse } from "next/server";
 import {
+  hasMarketingConsent,
+  TRACKING_COOKIE_NAMES,
   ATTRIBUTION_FIRST_COOKIE,
   ATTRIBUTION_COOKIE_MAX_LENGTH,
   ATTRIBUTION_LAST_COOKIE,
@@ -153,4 +155,15 @@ describe("attribution report date boundaries", () => {
       through: new Date("2026-11-02T05:00:00.000Z"),
     });
   });
+});
+
+
+it.each([undefined, null, "", "denied", "yes", "GRANTED", "granted"])(
+  "requires the exact marketing consent cookie value %s (#529)", (value) => {
+    expect(hasMarketingConsent((name) => name === "marketing-consent" ? value : "granted")).toBe(value === "granted");
+  },
+);
+
+it("lists every first-party attribution cookie for withdrawal (#529)", () => {
+  expect(TRACKING_COOKIE_NAMES).toEqual(["cos_vid", "cos_utm_first", "cos_utm_last"]);
 });
