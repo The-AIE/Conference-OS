@@ -3060,10 +3060,11 @@ describe('eraseDataSubject mixed-subject oracle', () => {
 
     expect(result).toMatchObject({
       status: 'COMPLETED',
+      reason: 'COPIED_IDENTITY_ROWS_RETAINED',
       alreadyErased: false,
       registrationsUpdated: 4,
       scholarshipApplicationsUpdated: 3,
-      virtualRegistrationsUpdated: 3,
+      virtualRegistrationsUpdated: 2,
       ticketOrdersUpdated: 5,
       groupSeatsUpdated: 1,
       cfpSubmissionsUpdated: 3,
@@ -3073,7 +3074,7 @@ describe('eraseDataSubject mixed-subject oracle', () => {
       anonymizedEmail: adaErased,
     });
     expect(db._state.requests[0]?.notes).toBe(
-      'Erasure completed after catalog verification.'
+      'Erasure completed after catalog verification. COPIED_IDENTITY_ROWS_RETAINED: Linked records whose copied email did not match the owned parent were left unchanged and excluded from export. A parent link alone does not prove that these records belong to the subject.'
     );
 
     const byId = (rows: Array<Record<string, unknown>>, id: string) => {
@@ -3173,7 +3174,7 @@ describe('eraseDataSubject mixed-subject oracle', () => {
       registrationId: 'reg_ada',
       eventId: 'evt_1',
     });
-    expect(byId(db._state.virtuals, 'virt_linked')).toEqual({ ...byId(before.virtuals, 'virt_linked'), firstName: REDACTED_NAME, lastName: REDACTED_NAME, email: volunteerErasedAlias('ada@example.com', 'virt_linked'), organization: null });
+    expect(byId(db._state.virtuals, 'virt_linked')).toEqual(byId(before.virtuals, 'virt_linked'));
     expect(byId(db._state.virtuals, 'virt_done')).toMatchObject({
       email: adaErased,
       organization: null,
@@ -3385,6 +3386,7 @@ describe('eraseDataSubject mixed-subject oracle', () => {
     const second = await eraseDataSubject(db, ERASE_INPUT);
     expect(second).toMatchObject({
       status: 'COMPLETED',
+      reason: 'COPIED_IDENTITY_ROWS_RETAINED',
       alreadyErased: true,
       registrationsUpdated: 0,
       scholarshipApplicationsUpdated: 0,
@@ -3401,7 +3403,7 @@ describe('eraseDataSubject mixed-subject oracle', () => {
     expect(db._lastTx?.dataSubjectRequest.update.mock.calls).toHaveLength(1);
     expect(db._lastTx?.auditLog.create.mock.calls).toHaveLength(1);
     expect(cloneSubjectRows(db)).toEqual(persisted);
-    expect(String(db._state.requests[1]?.notes)).toMatch(/already anonymized/i);
+    expect(db._state.requests[1]?.notes).toBe('Erasure completed (already anonymized; idempotent no-op). COPIED_IDENTITY_ROWS_RETAINED: Linked records whose copied email did not match the owned parent were left unchanged and excluded from export. A parent link alone does not prove that these records belong to the subject.');
   });
 
   it('writes each pending row once by its verified ID', async () => {
@@ -3445,7 +3447,7 @@ describe('eraseDataSubject mixed-subject oracle', () => {
     expect(dataFor('scholarshipApplication', 'sch_mixed').email).toBe(
       anonymizeEmail('ada@example.com')
     );
-    expect(groups('virtualRegistration')).toEqual([['virt_ada'], ['virt_done'], ['virt_linked']]);
+    expect(groups('virtualRegistration')).toEqual([['virt_ada'], ['virt_done']]);
     expect(groups('ticketOrder')).toEqual([
       ['ord_blank_company'],
       ['ord_company'], ['ord_done'],
