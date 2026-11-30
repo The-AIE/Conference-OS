@@ -20,6 +20,8 @@ import {
 } from '@/lib/activity-write';
 import { reconcileActivityRow } from '@/lib/activity-write-server';
 import { prisma } from '@/lib/db';
+import { runInventoryTransactionWithClient } from '@/app/(public)/events/[eventSlug]/register/inventory-core';
+import { syncGroupSeatStatus } from '@/lib/registrations/group-seat-state';
 import { stripe } from '@/lib/stripe';
 import { withIdempotency, type IdempotencyStore } from '@/lib/idempotency';
 import { createLogger } from '@/lib/logger';
@@ -121,6 +123,7 @@ export type LiveRegistration = {
 };
 
 export type PaymentAuditRecord = {
+  id?: string;
   action: string;
   entityId: string;
   diff: Record<string, unknown>;
@@ -131,15 +134,16 @@ export type PaymentStateStore = {
   updateStatus(id: string, status: RegistrationStatus): Promise<void>;
   createAudit(entry: PaymentAuditRecord): Promise<void>;
   /**
-   * Persist one status change and its audit row atomically. The live
-   * Prisma store wraps both writes in a single `$transaction([...])`.
+   * Persist the registration, group seat/order, and audit atomically in a
+   * serializable transaction, retrying conflicts with concurrent claims.
+   * Returns the committed previous status, or null if superseded.
    * Idempotency marking stays outside this call (mark-after-work).
    */
   applyTransition(input: {
     id: string;
     status: RegistrationStatus;
     audit: PaymentAuditRecord;
-  }): Promise<void>;
+  }): Promise<RegistrationStatus | null>;
   findAudits(query: {
     entityId?: string;
     stripeEventId?: string;
@@ -344,8 +348,12 @@ export function createMemoryPaymentStateStore(
       });
     },
     async applyTransition({ id, status, audit }) {
+      const current = registrations.find((row) => row.id === id);
+      if (!current) return null;
+      const previous = current.status;
       await this.createAudit(audit);
       await this.updateStatus(id, status);
+      return previous;
     },
     async findAudits(query) {
       return audits.filter((entry) => {
@@ -489,17 +497,36 @@ export function createPrismaPaymentStateStore(): PaymentStateStore {
       });
     },
     async applyTransition({ id, status, audit }) {
-      // Array form: both writes are known up front (no read-then-write).
-      // A crash or audit-create failure rolls the status update back with it.
-      await prisma.$transaction([
-        prisma.registration.update({
-          where: { id },
-          data: { status },
-        }),
-        prisma.auditLog.create({
-          data: auditLogCreateData(audit),
-        }),
-      ]);
+      return runInventoryTransactionWithClient(prisma, async (tx) => {
+        const current = await tx.registration.findUniqueOrThrow({ where: { id } });
+        const restoring = audit.action === 'registration.refund_failed' ||
+          (audit.action === 'registration.dispute_closed' && audit.diff.outcome === 'won');
+        let restore: Record<string, unknown> | undefined;
+        if (restoring) {
+          // A later organizer cancellation or payment transition takes precedence.
+          const history = await tx.auditLog.findMany({
+            where: { entityType: 'Registration', entityId: id },
+            orderBy: [{ createdAt: 'desc' }, { id: 'desc' }],
+          });
+          const latest = history.find((entry) => {
+            const diff = entry.diff as Record<string, unknown> | null;
+            // Frozen/partial-refund audit-only entries do not supersede a transition.
+            return typeof diff?.status === 'string' &&
+              (diff.previousStatus !== diff.status || entry.action === 'registration.cancel');
+          });
+          if (!latest || latest.id !== audit.diff.restoresAuditId ||
+              current.status !== audit.diff.previousStatus) return null;
+          restore = latest.diff as Record<string, unknown>;
+        } else if (!LIVE_PAID.has(current.status) || current.status === status) {
+          return null;
+        }
+        await tx.registration.update({ where: { id }, data: { status } });
+        const groupEvidence = await syncGroupSeatStatus(tx, id, status, restore);
+        await tx.auditLog.create({ data: auditLogCreateData({
+          ...audit, diff: { ...audit.diff, previousStatus: current.status, ...groupEvidence },
+        }) });
+        return current.status;
+      });
     },
     async findAudits(query) {
       const rows = await prisma.auditLog.findMany({
@@ -517,10 +544,11 @@ export function createPrismaPaymentStateStore(): PaymentStateStore {
             ],
           },
         },
-        select: { action: true, entityId: true, diff: true },
+        select: { id: true, action: true, entityId: true, diff: true },
       });
       return rows
         .map((row) => ({
+          id: row.id,
           action: row.action,
           entityId: row.entityId,
           diff:
@@ -638,12 +666,12 @@ async function transition(
   if (registration.status === to) {
     return;
   }
-  const from = registration.status;
-  await ctx.store.applyTransition({
+  const from = await ctx.store.applyTransition({
     id: registration.id,
     status: to,
     audit: auditRecord(ctx, { action, registration, to, extra }),
   });
+  if (from === null) return;
   registration.status = to;
   ctx.transitions.push({
     registrationId: registration.id,
@@ -714,6 +742,7 @@ async function restoreIfThisRefundCancelled(
     ).find((row) => row.id === entry.entityId);
     if (!current || current.status !== 'CANCELLED') continue;
     await transition(ctx, current, restoreTo, 'registration.refund_failed', {
+      restoresAuditId: entry.id,
       stripeRefundId: refund.id,
       refundStatus: refund.status,
       amountCents: refund.amount,
@@ -1018,6 +1047,7 @@ async function applyDisputeState(
           ? 'CONFIRMED'
           : previous;
       await transition(ctx, row, restoreTo, 'registration.dispute_closed', {
+        restoresAuditId: openedRow?.id,
         stripeDisputeId: dispute.id,
         stripeChargeId: charge?.id,
         disputeStatus: dispute.status,
