@@ -5,11 +5,21 @@
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
 import { hashTransferToken } from '@/lib/ticket-transfer';
 import { Prisma } from '@prisma/client';
+import React from 'react';
+import { issueConfirmationToken } from '@/lib/confirmation-token';
+import ConfirmationPage from '@/app/(public)/events/[eventSlug]/confirmation/page';
+import { getContactVerificationStatusAction, resendContactVerificationAction, verifyPhoneCodeAction } from '@/app/(public)/events/[eventSlug]/verify/actions';
 
-const seam = vi.hoisted(() => ({ db: {} as Record<string, unknown>, failAt: '' }));
+const seam = vi.hoisted(() => ({ db: {} as Record<string, unknown>, failAt: '', cookie: '', actor: null as string | null, deliveries: [] as string[] }));
 vi.mock('@/lib/db', () => ({ prisma: seam.db }));
 vi.mock('@/lib/bot-protection', () => ({ assertNotBot: async () => ({ ok: true }) }));
-vi.mock('@/lib/resend', () => ({ sendEmail: async () => ({ success: true }) }));
+vi.mock('@/lib/resend', () => ({ sendEmail: async () => ({ success: true }), isResendConfigured: () => true }));
+vi.mock('@/lib/auth', () => ({ getCurrentUser: async () => seam.actor ? { id: seam.actor } : null, getCurrentSubject: async () => seam.actor }));
+vi.mock('next/headers', () => ({ cookies: async () => ({ get: () => ({ value: seam.cookie }) }) }));
+vi.mock('@/lib/registration-verify-server', () => ({
+  issueAndSendContactVerification: async ({ channels }: { channels: string }) => { seam.deliveries.push(channels); return { email: 'sent', phone: 'sent' }; },
+  applyPhoneVerification: async () => { seam.deliveries.push('verify-phone'); return { outcome: 'ok' }; },
+}));
 vi.mock('@/lib/demo-mode-guard', () => ({ assertNotDemoEventBySlug: async () => {} }));
 import { transferTicket } from '@/app/(public)/events/[eventSlug]/register/transfer/actions';
 
@@ -45,6 +55,7 @@ function matches(row: Row, where: Row): boolean {
     if (key === 'OR') return (value as Row[]).some((part) => matches(row, part));
     if (value && typeof value === 'object' && !(value instanceof Date)) {
       const filter = value as Row;
+      if ('startsWith' in filter) return typeof row[key] === 'string' && (row[key] as string).startsWith(filter.startsWith as string);
       if ('gte' in filter) return (row[key] as Date) >= (filter.gte as Date);
       return matches(row[key] as Row, filter);
     }
@@ -55,6 +66,7 @@ function matches(row: Row, where: Row): boolean {
 // Transaction-local storage commits only when the real action callback succeeds.
 function database(storage: State) {
   return Object.fromEntries(Object.keys(storage).map((model) => [model, {
+    findUnique: async ({ where }: { where: Row }) => storage[model].find((row) => matches(row, where)) ?? null,
     findFirst: async ({ where }: { where: Row }) => storage[model].find((row) => matches(row, where)) ?? null,
     updateMany: async ({ where, data }: { where: Row; data: Row }) => {
       if (seam.failAt === model) throw new Error('Injected write failure');
@@ -77,7 +89,11 @@ beforeEach(() => {
   vi.useFakeTimers();
   vi.setSystemTime(now);
   vi.stubEnv('NEXT_PUBLIC_APP_URL', 'https://example.com');
+  vi.stubGlobal('React', React);
   seam.failAt = '';
+  seam.cookie = '';
+  seam.actor = null;
+  seam.deliveries = [];
   state = {
     registration: [{
       id: 'reg', eventId: 'event', firstName: 'Old', lastName: 'Holder', email: 'old@example.com',
@@ -93,6 +109,7 @@ beforeEach(() => {
       peerMessagingDisabled: true, isScholarship: true, isMediaCredential: true,
       stripePaymentId: 'payment', paidAmountCents: 9900, ticketOrderId: 'order',
     }],
+    event: [{ slug: input.eventSlug, name: 'Event', supportEmail: null }],
     auditLog: [],
     groupSeat: [{ id: 'seat', registrationId: 'reg', inviteEmail: 'old@example.com', claimToken: 'old-claim', claimedAt: now }],
     sponsorCompTicket: [{ id: 'comp', claimedByRegistrationId: 'reg', claimedByEmail: 'old@example.com', status: 'CLAIMED' }],
@@ -141,9 +158,34 @@ beforeEach(() => {
     },
   });
 });
-afterEach(() => { vi.useRealTimers(); vi.unstubAllEnvs(); });
+afterEach(() => { vi.useRealTimers(); vi.unstubAllEnvs(); vi.unstubAllGlobals(); });
 
 describe('transfer holder privacy', () => {
+  it('revokes the previous holder confirmation page after the real transfer commits', async () => {
+    const oldToken = issueConfirmationToken('reg', input.eventSlug)!;
+    const page = () => ConfirmationPage({ params: Promise.resolve({ eventSlug: input.eventSlug }), searchParams: Promise.resolve({ token: oldToken }) });
+    expect((await page()).type).not.toHaveProperty('name', 'OrderNotFoundState');
+    expect(await transferTicket(input)).toMatchObject({ data: { completed: true } });
+    expect((await page()).type).toHaveProperty('name', 'OrderNotFoundState');
+  });
+
+  it.each(['token', 'cookie', 'bare-id'])('revokes %s contact access and delivery after transfer for anonymous and signed-in callers', async (proof) => {
+    const oldToken = issueConfirmationToken('reg', input.eventSlug)!;
+    await transferTicket(input);
+    Object.assign(state.registration[0], { phone: '+15555550123', smsConsent: true });
+    if (proof === 'cookie') seam.cookie = oldToken;
+    const request = { eventSlug: input.eventSlug, registrationId: 'reg', ...(proof === 'token' ? { confirmationToken: oldToken } : {}) };
+    for (const actor of [null, 'old-clerk']) {
+      seam.actor = actor;
+      expect.soft(await getContactVerificationStatusAction(request)).toEqual({ error: 'You can only view verification status for your own registration.' });
+      for (const channel of ['email', 'phone'] as const) {
+        expect.soft(await resendContactVerificationAction({ ...request, channel })).toEqual({ error: 'You can only resend verification for your own registration.' });
+      }
+      expect.soft(await verifyPhoneCodeAction({ ...request, code: '123456' })).toEqual({ outcome: 'invalid', message: 'You can only verify contact details for your own registration.', error: 'You can only verify contact details for your own registration.' });
+    }
+    expect(seam.deliveries).toEqual([]);
+  });
+
   it('leaves no pre-transfer answer or profile in the new holder registration', async () => {
     expect(await transferTicket(input)).toMatchObject({ data: { completed: true } });
     const holder = state.registration.find((row) => row.email === input.email)!;
