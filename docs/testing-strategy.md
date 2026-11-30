@@ -216,11 +216,10 @@ the checkout test to Stripe.
   trailing trivia. The shared normalizer parses once and compares each directive's
   verbatim text, token position and line attachment. Regression and mutation
   coverage lives in `scripts/source-comment-directive-guard.test.mjs`.
-  `DSAR_HISTORY_BASELINE` is empty. The four retired DSAR comment exceptions
-  are covered by negative tests that reject exempting their exact text, path,
-  and line. The CLI test also rejects the retired watchdog review narration.
-  Other comments undergo the normal history checks. #413 closed on 2026-11-29
-  after this cleanup; these regression guards remain.
+  `DSAR_HISTORY_BASELINE` is empty. Negative tests require all four retired
+  DSAR comment exceptions to remain ineligible for exemption by exact text,
+  path, and line. The CLI test rejects the retired watchdog review narration.
+  All comments undergo the normal history checks.
 
 ### Where CI runs each layer
 
