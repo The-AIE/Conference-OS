@@ -50,6 +50,7 @@ import {
   ERASE_DATA_SUBJECT_TX_MAX_WAIT_MS,
 } from '../../src/lib/data-subject-rights';
 import { registrationsToCsv } from '@/lib/data-subject-rights/export-serialize';
+import { SubjectExportError } from '@/lib/data-subject-rights/export-error';
 import { exportDatabase } from '../helpers/data-subject-export-db';
 import { Prisma } from '@prisma/client';
 import { anonymizeEmail as keyedAlias, subjectLedgerKey } from '@/lib/data-subject-rights/alias';
@@ -1333,7 +1334,12 @@ it('fails closed without an artifact when provider lookup rejects a 65-byte loca
   });
   const db = createMockDb({ registrations: [makeReg({ email: subjectEmail }), makeOtherReg()] });
   const before = structuredClone(db._state.registrations);
-  await expect(exportDataSubject(db, { subjectEmail, requestedByClerkId: 'admin_1' })).rejects.toEqual(new Error('EXPORT_FAILED'));
+  const failure = await exportDataSubject(db, { subjectEmail, requestedByClerkId: 'admin_1' }).catch(error => error);
+  expect(failure).toBeInstanceOf(SubjectExportError);
+  expect(failure.message).toBe('EXPORT_FAILED');
+  expect(failure.requestId).toBe(db._state.requests[0].id);
+  expect(failure.cause).toBeUndefined();
+  expect(JSON.stringify(failure)).not.toContain(subjectEmail);
   expect(findUserIdsWithVerifiedEmail).toHaveBeenCalledWith(subjectEmail);
   expect(db._state.requests).toEqual([expect.objectContaining({ subjectEmail: subjectLedgerKey(subjectEmail), status: 'FAILED', notes: 'EXPORT_FAILED' })]);
   expect(db._state.audits).toEqual([]);
