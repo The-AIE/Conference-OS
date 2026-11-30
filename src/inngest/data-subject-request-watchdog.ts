@@ -30,9 +30,9 @@ const log = createLogger('inngest-data-subject-request-watchdog');
 export const DSAR_WATCHDOG_CRON_ID = 'data-subject-request-watchdog';
 
 /**
- * A PROCESSING request older than this is stuck: the interactive erasure
- * transaction times out at 30s, so 15 minutes is well past any live run
- * and well inside a 30-day DSAR SLA.
+ * Retire requests whose progress has been inactive for 15 minutes. Each
+ * Serializable erasure transaction has a 60-second timeout; a worker whose
+ * claim was retired must fail its next claim check.
  */
 export const DSAR_STALE_PROCESSING_MS = 15 * 60 * 1000;
 

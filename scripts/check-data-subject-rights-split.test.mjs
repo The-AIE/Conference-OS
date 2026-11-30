@@ -319,6 +319,8 @@ test("the pre-keyed fixture matches its main-ancestor source including the trans
 // Exact replacement digests constrain approved body changes; null means removal.
 // Every other declaration must still equal the pre-PR text, including comments.
 const INTENDED_DECLARATION_CHANGES = {
+  // P4 uses concrete Prisma delegates for every catalog adapter.
+  "subject.ts:DataSubjectDb": "5da2560d2f3a7d55b1585a9e561d75fca96d4b41a3308d4de659515d8ba84707",
   // Erasure uses verified account IDs; export retains legacy registration attribution.
   "subject.ts:findSubjectRegistrations": "92851a37702340d85ddb60fc5cb9d8b83a836b7f69b80b55069d33b024dab9a3",
   // M2 exposes the fixed retained-account reason in the operator result.
@@ -329,8 +331,8 @@ const INTENDED_DECLARATION_CHANGES = {
   "export.ts:exportDataSubject": "10d47d24ddc27295f3bf8f25c0560ea8131b13b50d876d2c38578d76a7f64374",
   // Use the canonical alias module instead of the local unsalted implementation.
   "subject.ts:ERASED_EMAIL_DOMAIN": null,
-  // Describe the existing bounded writer without referring to superseded orchestration work.
-  "subject.ts:ERASE_DATA_SUBJECT_TX_TIMEOUT_MS": "1fa2c282f9e1a04a681e168f8c4b39e8951d36eea110d34d69261ce7cf416547",
+  // P4 gives each subject transaction a 60-second execution budget.
+  "subject.ts:ERASE_DATA_SUBJECT_TX_TIMEOUT_MS": "415a12f1413527b356a0e7959a85f543fb6b097721f8c28b94842850b6073c90",
   // Re-export the keyed alias implementation from alias.ts.
   "subject.ts:anonymizeEmail": null,
   // Re-export the canonical alias recognizer from alias.ts.
@@ -410,6 +412,8 @@ test("live split declarations preserve the pre-keyed baseline except explicit re
 test("the live guard rejects drift in unchanged and intentionally changed declarations", () => {
   for (const [fileName, oldText, newText] of [
     ["subject.ts", "const ERASE_SERIALIZABLE_ATTEMPTS = 3", "const ERASE_SERIALIZABLE_ATTEMPTS = 4"],
+    ["subject.ts", "  | 'newsletterSubscriber'", "  | 'sponsor'"],
+    ["subject.ts", "const ERASE_DATA_SUBJECT_TX_TIMEOUT_MS = 60_000", "const ERASE_DATA_SUBJECT_TX_TIMEOUT_MS = 30_000"],
     ["erase.ts", "Erasure completed (no matching records; no-op).", "Different erasure note"],
     ["export.ts", "Export in progress", "Different export note"],
     ["erase.ts", "purchaserMatches: emails.includes", "purchaserMatches: false && emails.includes"],

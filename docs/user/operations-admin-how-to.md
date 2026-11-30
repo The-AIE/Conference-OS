@@ -627,3 +627,13 @@ credentials, change DNS, or suppress a failing check.
   scope, legal, or owner clarification.
 
 Ticket-order erasure redacts only the purchaser or billing contact whose email matches the subject. The other contact and neighbouring orders remain unchanged.
+
+### Internal catalog erasure pass (P4)
+
+The internal pass is not yet called by the public erasure entry; P5 owns completion and post-commit verification. Ownership requires the subject's address (case-insensitive, following the catalog) or a verified account bound to the claim. A supplied phone alone grants no ownership and never selects dependents. Owned rows still have their phone columns cleared.
+
+`PHONE_ONLY_ROWS_RETAINED` means discovery found rows matched only by a supplied phone. Those rows were left unchanged while the pass processed owned rows. The pass returns the code and records it in its receipt and fixed request note. If the rows belong to the subject, the operator can resubmit with the address on those rows after the person verifies it.
+
+`ERASURE_TRANSACTION_TIMEOUT` means the transaction failed closed and committed no pass writes. The operator should investigate database load, then retry from fresh discovery with an active claim; if the timeout repeats, escalate for a smaller scoped processing design. A timeout does not verify completion.
+
+The pass accepts at most 5,000 candidate rows, checking the budget during discovery and again before writes. Event, Organization and QueueRoutingRule are configuration models: they are excluded from discovery, counts and writes, even if their configuration mentions the subject. Any owned volunteer profile with waiver acceptance evidence aborts the entire pass before writes and requires manual review; it does not merely retain the waiver while erasing other rows.

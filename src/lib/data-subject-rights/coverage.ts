@@ -10,8 +10,8 @@ import {
 } from './alias';
 import {
   COVERAGE_MODELS,
-  type CoverageModel,
 } from './coverage-models';
+import type { PrimaryModel as CoverageModel } from './primary-models';
 import type { AnchorName } from './inventory';
 import { DATA_SUBJECT_PROCESS_ACTIONS, findIdsByLowerEmail, findIdsByLowerPrefix, findReceiptIds, type EmailLookupTable } from './email-lookup';
 import {
@@ -44,6 +44,7 @@ type Bag = Record<AnchorName, Set<string>> & {
   emails: string[];
   phones: Set<string>;
   aliasPrefixes: readonly string[];
+  options?: CoverageOptions;
 };
 const ANCHORS: readonly AnchorName[] = [
   'registration',
@@ -56,6 +57,10 @@ const ANCHORS: readonly AnchorName[] = [
   'subject',
 ];
 type CoverageOptions = {
+  /** Erasure requires address/account ownership; export must also exclude phone-only rows. */
+  excludePhoneOnly?: boolean;
+  onPhoneOnly?: () => void;
+  onCandidate?: (model: string, id: string) => void;
   /** Catalog to walk. Defaults to COVERAGE_MODELS. Selection does not depend on its order. */
   models?: readonly CoverageModel[];
   /** Queries in flight, 1–4. Default 1 suits serverless single-connection pools. */
@@ -184,11 +189,31 @@ function receiptData(row: Row, bag: Bag): Record<string, unknown> | null {
   }
   return Object.keys(data).length > 0 ? data : null;
 }
+function rowAliasField(spec: CoverageModel, field: string): boolean {
+  const op = spec.redact[field];
+  return op === 'aliasRow' || (typeof op === 'object' && op.op === 'pairedAlias');
+}
+/** Reuse the discovery ownership predicate on an ID re-read; no candidate query grants ownership. */
+export function coverageRowMatches(spec: CoverageModel, row: Row, ctx: CoverageContext, contactIds: readonly string[] = []): boolean {
+  const bag = bagFrom(ctx);
+  bag.contact = new Set(contactIds);
+  for (const field of [...spec.email ?? [], ...spec.phone ?? [], ...(spec.id ?? []).map(([field]) => field), ...(spec.actor ? ['actorId'] : [])]) {
+    if (!Object.hasOwn(row, field) || (row[field] !== null && typeof row[field] !== 'string')) throw new Error('Invalid ownership observation');
+  }
+  return rowMatches(spec, row, bag);
+}
+export function contactOwnsDependents(row: Row, ctx: CoverageContext): boolean {
+  const spec = COVERAGE_MODELS.find(item => item.model === 'CrmContact')!;
+  return contactMatches(row, bagFrom(ctx), spec);
+}
+function contactMatches(row: Row, bag: Bag, spec: CoverageModel): boolean {
+  return rowMatches({ ...spec, phone: [] }, row, bag);
+}
 function rowMatches(spec: CoverageModel, row: Row, bag: Bag): boolean {
   if (isProcessReceipt(spec, row)) return receiptData(row, bag) !== null;
   for (const field of spec.email ?? []) {
     if (emailValueMatches(row[field], bag.emails) ||
-      (spec.redact[field] === 'aliasRow' && !isAnonymizedEmail(bag.subjectEmail) &&
+      (rowAliasField(spec, field) && !isAnonymizedEmail(bag.subjectEmail) &&
         emailValueMatches(row[field], [volunteerErasedAlias(bag.subjectEmail, row.id)]))) return true;
   }
   for (const field of spec.phone ?? []) {
@@ -261,7 +286,7 @@ async function matchedEmailIds(
   const results: (string[] | null)[] = [];
   for (const field of fields) {
     results.push(await findIdsByLowerEmail(db, table, field, emails));
-    if (emails.length > 1 && spec.redact[field] === 'aliasRow') {
+    if (emails.length > 1 && rowAliasField(spec, field)) {
       results.push(await findIdsByLowerPrefix(db, table, field, aliasPrefixes));
     }
   }
@@ -275,7 +300,7 @@ function whereFor(
   if (emailIds === null) {
     for (const field of spec.email ?? []) {
       for (const email of bag.emails) or.push({ [field]: { equals: email, mode: 'insensitive' } });
-      if (spec.redact[field] === 'aliasRow' && bag.emails.length > 1) for (const prefix of bag.aliasPrefixes)
+      if (rowAliasField(spec, field) && bag.emails.length > 1) for (const prefix of bag.aliasPrefixes)
         or.push({ [field]: { startsWith: prefix, mode: 'insensitive' } });
     }
   } else if (emailIds.length > 0) {
@@ -310,12 +335,19 @@ async function load(db: object, del: Delegate, spec: CoverageModel, bag: Bag): P
     ? await findReceiptIds(db, spec.model, bag.subjectEmail) : [];
   const phoneIds = phoneResults.some((ids) => ids === null) ? null : [...new Set(phoneResults.flatMap((ids) => ids ?? []))];
   const retain = (row: Row): boolean => {
-    if (rowMatches(spec, row, bag)) return true;
+    bag.options?.onCandidate?.(spec.model, row.id);
+    if (rowMatches(spec, row, bag)) {
+      if (bag.options?.excludePhoneOnly && !rowMatches(spec, row, { ...bag, phones: new Set() })) {
+        bag.options.onPhoneOnly?.();
+        return false;
+      }
+      return true;
+    }
     // Indexed receipt and alias-prefix queries return candidates; exact ownership
     // is established here once. Other selectors must return only subject rows.
     if (isProcessReceipt(spec, row)) return false;
     const prefixCandidate = (spec.email ?? []).some((field) =>
-      spec.redact[field] === 'aliasRow' && typeof row[field] === 'string' &&
+      rowAliasField(spec, field) && typeof row[field] === 'string' &&
       bag.aliasPrefixes.some((prefix) =>
         normalizeSubjectEmail(row[field] as string).startsWith(prefix)));
     if (prefixCandidate) return false;
@@ -348,7 +380,7 @@ async function seedContact(
   const rows = await load(db, found.del, found.spec, bag);
   seen.set(found.spec.delegate, new Set(rows.map((row) => row.id)));
   for (const row of rows) {
-    if (rowMatches({ ...found.spec, phone: [] }, row, bag)) bag.contact.add(row.id);
+    if (contactMatches(row, bag, found.spec)) bag.contact.add(row.id);
   }
 }
 async function discover(
@@ -398,6 +430,7 @@ export async function harvestSubjectCoverage(
   erasureKeyBytes();
   const models = subjectModels(modelsOf(options));
   const bag = bagFrom(ctx);
+  bag.options = options;
   const seen = new Map<string, Set<string>>();
   await discover(db, preflight(db, models), bag, seen, concurrency);
   return snapshotHarvest(bag, seen);

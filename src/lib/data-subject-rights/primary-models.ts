@@ -25,7 +25,7 @@ export const PRIMARY_MODELS: readonly PrimaryModel[] = [
   {
     delegate: "registration", model: "Registration", ownership: "owned", exportFields: [],
     email: ["email"], phone: ["phone"], id: [["clerkUserId", "clerk"]],
-    // Verified account or supplied phone ownership also covers an alternate mailbox.
+    // Verified account ownership also covers an alternate mailbox.
     redact: { ...name, email: "aliasAny", phone: "null", emailVerifyTokenHash: "null", emailVerifyExpiresAt: "null",
       phoneVerifyCodeHash: "null", phoneVerifyExpiresAt: "null", transferTokenHash: "null", transferTokenExpiresAt: "null" },
   },
@@ -43,7 +43,7 @@ export const PRIMARY_MODELS: readonly PrimaryModel[] = [
   },
   {
     delegate: "virtualRegistration", model: "VirtualRegistration", ownership: "owned", exportFields: [], email: ["email"],
-    redact: { ...name, email: "alias", organization: "null" },
+    redact: { ...name, email: "aliasRow", organization: "null" },
     mailboxPartitions: [{ email: "email", fields: ["firstName", "lastName", "email", "organization"] }],
   },
   {

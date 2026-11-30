@@ -213,7 +213,7 @@ describe('data-subject-rights public exports', () => {
 
 const SPLIT_DIR = path.resolve('src/lib/data-subject-rights');
 const SPLIT_MODULES = [
-  'alias.ts', 'coverage-models.ts', 'coverage.ts', 'email-identity.ts', 'email-lookup.ts', 'erase.ts', 'erasure-plan.ts', 'export-fields.ts', 'export-projection.ts', 'export.ts', 'index.ts', 'inventory.ts',
+  'alias.ts', 'coverage-models.ts', 'coverage.ts', 'email-identity.ts', 'email-lookup.ts', 'erase.ts', 'erasure-adapters.ts', 'erasure-discovery.ts', 'erasure-pass.ts', 'erasure-plan.ts', 'export-fields.ts', 'export-projection.ts', 'export.ts', 'index.ts', 'inventory.ts',
   'phone-lookup.ts', 'primary-models.ts', 'receipts.ts', 'redact.ts', 'requests.ts', 'subject.ts', 'volunteers.ts',
 ] as const;
 const MODULE_LINE_CAP = 500;
@@ -222,10 +222,13 @@ const MODULE_LINE_CAP = 500;
 const ALLOWED_SIBLINGS: Record<(typeof SPLIT_MODULES)[number], ReadonlySet<string>> = {
   'alias.ts': new Set(['email-lookup.ts', 'email-identity.ts']),
   'coverage-models.ts': new Set(['inventory.ts']),
-  'coverage.ts': new Set(['alias.ts', 'coverage-models.ts', 'inventory.ts', 'email-lookup.ts', 'redact.ts', 'phone-lookup.ts']),
+  'coverage.ts': new Set(['primary-models.ts', 'alias.ts', 'coverage-models.ts', 'inventory.ts', 'email-lookup.ts', 'redact.ts', 'phone-lookup.ts']),
   'inventory.ts': new Set(),
   'email-identity.ts': new Set(),
   'email-lookup.ts': new Set(['email-identity.ts']),
+  'erasure-adapters.ts': new Set(['primary-models.ts', 'coverage-models.ts', 'subject.ts', 'erasure-plan.ts', 'alias.ts']),
+  'erasure-discovery.ts': new Set(['alias.ts', 'coverage.ts', 'coverage-models.ts', 'primary-models.ts', 'email-lookup.ts', 'receipts.ts', 'erasure-plan.ts', 'erasure-adapters.ts', 'subject.ts']),
+  'erasure-pass.ts': new Set(['alias.ts', 'requests.ts', 'receipts.ts', 'subject.ts', 'erasure-discovery.ts', 'erasure-adapters.ts']),
   'erasure-plan.ts': new Set(['alias.ts', 'coverage.ts', 'coverage-models.ts', 'primary-models.ts', 'redact.ts', 'subject.ts']),
   'primary-models.ts': new Set(['inventory.ts']),
   'phone-lookup.ts': new Set(),
@@ -382,6 +385,13 @@ function assertAllowedSiblingEdges(fileName: keyof typeof ALLOWED_SIBLINGS, text
 }
 
 describe('data-subject-rights split layout', () => {
+  it.each((['coverage.ts', 'erasure-adapters.ts', 'erasure-discovery.ts', 'erasure-pass.ts'] as const).flatMap(file =>
+    [...ALLOWED_SIBLINGS[file]].map(permitted => ({ file, permitted }))))('$file permits $permitted but never the public eraser', ({ file, permitted }) => {
+    const source = `import { allowed } from './${permitted}';`;
+    expect(() => assertAllowedSiblingEdges(file, source)).not.toThrow();
+    expect(() => assertAllowedSiblingEdges(file, `${source}\nimport { erase } from './erase';`)).toThrow(`${file} -> erase.ts is not allowed`);
+  });
+
   it.each([
     ['subject.ts', 'alias'], ['volunteers.ts', 'alias'],
     ['export.ts', 'alias'], ['export.ts', 'receipts'],
