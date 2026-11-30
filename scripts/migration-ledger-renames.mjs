@@ -328,13 +328,30 @@ export function pgConfigForDatabaseUrl(databaseUrl, options = {}) {
       }
     }
   }
-  const sslnegotiation = parsed.searchParams.get("sslnegotiation");
+  const urlSslNegotiation = parsed.searchParams.get("sslnegotiation");
+  const sslnegotiation = urlSslNegotiation
+    ?? (Object.hasOwn(process.env, "PGSSLNEGOTIATION")
+      ? process.env.PGSSLNEGOTIATION
+      : null);
+  if (
+    (sslnegotiation !== null && !acceptedSslNegotiations.has(sslnegotiation))
+    || (sslnegotiation === "direct" && ssl === false)
+  ) {
+    throw databaseUrlTlsAmbiguous("sslnegotiation");
+  }
   for (const parameter of tlsOverrideParameters) {
     parsed.searchParams.delete(parameter);
   }
+  if (parsed.port === "") parsed.port = "5432";
+  if (parsed.username === "" && typeof pg.defaults.user === "string") {
+    parsed.username = pg.defaults.user;
+  }
+  if ((parsed.pathname === "" || parsed.pathname === "/") && parsed.username !== "") {
+    parsed.pathname = `/${parsed.username}`;
+  }
   return {
     ...options, connectionString: parsed.toString(), ssl,
-    ...(ssl !== false && sslnegotiation !== null ? { sslnegotiation } : {}),
+    ...(sslnegotiation !== null ? { sslnegotiation } : {}),
   };
 }
 
