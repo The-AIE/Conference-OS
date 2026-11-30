@@ -62,8 +62,17 @@ export default async function RegisterPage({
 
   const event = await prisma.event.findUnique({
     where: { slug: eventSlug },
-    include: {
+    select: {
+      id: true, slug: true, name: true, startDate: true, endDate: true,
+      timezone: true, status: true, externalTicketUrl: true,
+      ticketSaleOpen: true, totalCapacity: true,
       ticketTypes: {
+        select: {
+          id: true, name: true, description: true, price: true, quantity: true,
+          publishRemainingCount: true, isComped: true, isScholarship: true,
+          saleStartsAt: true, saleEndsAt: true, tierGroup: true, tierOrder: true,
+          tierProgressionRule: true,
+        },
         // Include ladder siblings outside their sale windows so the UI can distinguish active, upcoming,
         // sold-out, and closed tiers.
         where: publicCatalogTicketTypeWhere(),
@@ -174,7 +183,10 @@ export default async function RegisterPage({
 
   return (
     <RegisterClient
-      event={event}
+      event={{
+        id: event.id, slug: event.slug, name: event.name, startDate: event.startDate,
+        endDate: event.endDate, timezone: event.timezone, status: event.status,
+      }}
       ticketTypes={catalogTicketTypes}
       questions={event.registrationQuestions}
       registrationCount={occupied}

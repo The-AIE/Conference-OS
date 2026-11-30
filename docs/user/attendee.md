@@ -129,3 +129,25 @@ Refund, transfer, accessibility, venue, code-of-conduct, and event-policy
 decisions belong to the organizer. Use contact information on the event site or
 in the confirmation message. Do not send payment details, passwords, or full
 identity documents through an unverified support channel.
+
+### Confirmation links after a ticket transfer
+
+Completing a ticket transfer invalidates confirmation links and confirmation cookies
+issued for earlier holders. Those links can no longer show the new holder's details
+or authorize contact verification. Confirmation links for tickets that have never
+been transferred keep their existing expiry. If you receive a transferred ticket,
+use a confirmation link issued for your current registration, rather than a link
+forwarded by the previous holder.
+
+After upgrading to this protection, older-format confirmation links for tickets
+that were already transferred also need replacement, even if held by the current
+attendee. Registration recovery emails provide a link for the current holder.
+
+### Joining virtual sessions
+
+To open a live virtual session, register for the event and sign in with the
+account linked to your confirmed registration. The session page loads your
+join link after checking that registration; event staff and site administrators
+can also join. An anonymous visit or a standalone webinar signup does not
+unlock the live room. Published recordings remain available after the session
+ends without requiring registration.

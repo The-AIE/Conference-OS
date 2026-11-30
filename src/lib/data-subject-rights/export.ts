@@ -6,6 +6,7 @@ import { subjectLedgerKey, erasureKeyBytes, normalizeSubjectEmail, isValidSubjec
 import { EXPORT_PROCESS_ACTION, processReceipt, processActor } from './receipts';
 import { runErasureTransaction, type DataSubjectTransactionalDb } from './subject';
 import { collectSubjectExport, ExportRowLimitError } from './export-read';
+import { SubjectExportError } from './export-error';
 import { serializeSubjectExport } from './export-serialize';
 
 /**
@@ -102,6 +103,6 @@ export async function exportDataSubject(
       } catch { /* Leave PROCESSING for the watchdog if failure bookkeeping is unavailable. */ }
     }
     if (error instanceof ExportRowLimitError) throw new ExportRowLimitError();
-    throw new Error('EXPORT_FAILED');
+    throw new SubjectExportError(requestId);
   }
 }

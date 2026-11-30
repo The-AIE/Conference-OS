@@ -571,7 +571,7 @@ export async function createRegistration(
     });
     const confirmationToken =
       eventSlugRow?.slug
-        ? issueConfirmationToken(registration.id, eventSlugRow.slug)
+        ? issueConfirmationToken(registration.id, eventSlugRow.slug, undefined, undefined, undefined, registration.transferCount)
         : null;
 
     if (confirmationToken) {
