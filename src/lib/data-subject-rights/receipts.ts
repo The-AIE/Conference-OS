@@ -96,6 +96,7 @@ export function canonicalReceiptDelta(model: 'AuditLog' | 'DomainEvent', row: Re
       ...(failed ? { reason: action === WATCHDOG_PROCESS_ACTION ? 'ERR_JOB_004' as const : action === ERASURE_PROCESS_ACTION ? 'ERASURE_FAILED' as const : 'EXPORT_FAILED' as const } : {}), counts,
     });
   }
+  if (action === WATCHDOG_PROCESS_ACTION && canonical.status !== 'FAILED') return fail();
   const delta: Record<string, unknown> = {};
   if (!isDeepStrictEqual(source, canonical)) delta[field] = canonical;
   if (model === 'AuditLog' && row.ip != null) delta.ip = null;

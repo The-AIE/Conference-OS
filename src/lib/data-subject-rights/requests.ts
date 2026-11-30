@@ -29,7 +29,6 @@ export async function createErasureRequest(
   if (verifiedClerkIds.length > 1) throw new Error('Ambiguous verified subject ownership');
   const key = subjectLedgerKey(email);
   const accountClaim = verifiedClerkIds.length ? accountErasureKey(verifiedClerkIds[0]) : undefined;
-  const accountClaimRefusalReason = accountClaim === null ? 'UNSUPPORTED_ACCOUNT_ID_ADDRESS_ONLY' as const : undefined;
   const claim = accountClaim ?? key;
   const ids = await discoverLedgerIds(db, email);
   const claimed = await db.dataSubjectRequest.findUnique({ where: { activeErasureKey: claim } });
@@ -80,6 +79,7 @@ export async function createErasureRequest(
           diff: processReceipt({ subjectEmail: subjectKey, requestId: row.id, status: 'FAILED', reason: 'ERR_JOB_004' }),
         } });
       }
+      const accountClaimRefusalReason = accountClaim === null || (currentOwners.length > 0 && currentAccount === null) ? 'UNSUPPORTED_ACCOUNT_ID_ADDRESS_ONLY' as const : undefined;
       const admittedClaim = currentAccount ?? claim;
       const request = await tx.dataSubjectRequest.create({ data: {
         type: 'ERASURE', subjectEmail: key, activeErasureKey: admittedClaim, status: 'PROCESSING',

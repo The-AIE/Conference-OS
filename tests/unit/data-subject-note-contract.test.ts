@@ -10,14 +10,14 @@ import { FIXED_REQUEST_NOTES, isFixedRequestNote } from '@/lib/data-subject-righ
 // Drift contract over every ledger note writer, including conditional branches.
 // The source determines formats, never the allowlist. Nonliteral slots are
 // sampled with a count; unknown free-text additions fail the closed allowlist.
-it.each(['alias', 'requests', 'erase', 'export', 'watchdog'])('enumerates every %s ledger note format', module => {
+function assertNoteFormats(module: string, text: string) {
   const file = module === 'watchdog' ? 'src/inngest/data-subject-request-watchdog.ts' : `src/lib/data-subject-rights/${module}.ts`;
-  const source = ts.createSourceFile(file, readFileSync(file, 'utf8'), ts.ScriptTarget.Latest, true);
+  const source = ts.createSourceFile(file, text, ts.ScriptTarget.Latest, true);
   const variables = new Map<string, ts.Expression>();
   const noteExpressions: ts.Expression[] = [];
   const collect = (node: ts.Node) => {
     if (ts.isVariableDeclaration(node) && ts.isIdentifier(node.name) && node.initializer) variables.set(node.name.text, node.initializer);
-    if (ts.isPropertyAssignment(node) && node.name.getText(source) === 'notes') noteExpressions.push(node.initializer);
+    if (ts.isPropertyAssignment(node) && (ts.isIdentifier(node.name) || ts.isStringLiteral(node.name)) && node.name.text === 'notes') noteExpressions.push(node.initializer);
     if (ts.isShorthandPropertyAssignment(node) && node.name.text === 'notes') noteExpressions.push(node.name);
     ts.forEachChild(node, collect);
   };
@@ -38,6 +38,11 @@ it.each(['alias', 'requests', 'erase', 'export', 'watchdog'])('enumerates every 
   const notes = noteExpressions.flatMap(formats);
   expect(notes.length).toBeGreaterThan(0);
   for (const note of notes) expect(isFixedRequestNote(note), `${file}: ${note}`).toBe(true);
+}
+it.each(['alias', 'requests', 'erase', 'export', 'watchdog'])('enumerates every %s ledger note format', module =>
+  assertNoteFormats(module, readFileSync(module === 'watchdog' ? 'src/inngest/data-subject-request-watchdog.ts' : `src/lib/data-subject-rights/${module}.ts`, 'utf8')));
+it.each(['notes', "'notes'", '"notes"'])('rejects private text in the %s property', key => {
+  expect(() => assertNoteFormats('requests', `const data = { notes: 'Erasure in progress', ${key}: 'ada@example.com' };`)).toThrow();
 });
 it('the closed set accepts no arbitrary suffix, prefix or personal text', () => {
   expect(FIXED_REQUEST_NOTES.length).toBeGreaterThan(0);
