@@ -250,6 +250,7 @@ export async function runInventoryTransactionWithClient<T>(
 export interface CreateRegistrationWithInventoryInput {
   data: Prisma.RegistrationUncheckedCreateInput;
   requireTicketSalesOpen?: boolean;
+  clock?: () => Date;
   now?: Date;
 }
 
@@ -257,7 +258,8 @@ export async function createRegistrationInInventoryTransaction(
   tx: Prisma.TransactionClient,
   input: CreateRegistrationWithInventoryInput
 ): Promise<Registration> {
-  const now = input.now ?? new Date();
+  const reservationAttemptNow = input.clock?.() ?? new Date();
+  const now = input.now ?? reservationAttemptNow;
   const eventId = input.data.eventId;
   const ticketTypeId = input.data.ticketTypeId;
 
@@ -314,7 +316,7 @@ export async function createRegistrationInInventoryTransaction(
   if (
     input.requireTicketSalesOpen &&
     !ticketType.tierGroup &&
-    !inSaleWindow(ticketType, now)
+    !inSaleWindow(ticketType, reservationAttemptNow)
   ) {
     throw new TicketInventoryError(
       'SALES_CLOSED',

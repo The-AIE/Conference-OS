@@ -829,7 +829,7 @@ describe('standalone sale windows (#523)', () => {
   ])('rejects a %s window with SALES_CLOSED before creating a hold', async (_, saleStartsAt, saleEndsAt) => {
     const { tx, create } = createTx({ ticket: generalTicket({ saleStartsAt, saleEndsAt }) });
     await expect(createRegistrationInInventoryTransaction(tx, {
-      now, requireTicketSalesOpen: true, data: pendingAda,
+      clock: () => now, now, requireTicketSalesOpen: true, data: pendingAda,
     })).rejects.toMatchObject({
       code: 'SALES_CLOSED',
       message: 'Ticket sales are not open for this ticket type',
@@ -845,7 +845,7 @@ describe('standalone sale windows (#523)', () => {
   ])('creates a hold for an eligible %s window', async (_, saleStartsAt, saleEndsAt) => {
     const { tx, create } = createTx({ ticket: generalTicket({ saleStartsAt, saleEndsAt }) });
     await createRegistrationInInventoryTransaction(tx, {
-      now, requireTicketSalesOpen: true, data: pendingAda,
+      clock: () => now, now, requireTicketSalesOpen: true, data: pendingAda,
     });
     expect(create).toHaveBeenCalledWith({ data: {
       ...pendingAda, inventoryExpiresAt: inventoryReservationExpiresAt(now),
@@ -857,7 +857,7 @@ describe('standalone sale windows (#523)', () => {
       saleStartsAt: after, saleEndsAt: before, event: { ticketSaleOpen: false },
     }) });
     await createRegistrationInInventoryTransaction(tx, {
-      now, requireTicketSalesOpen, data: { ...pendingAda, status: 'CONFIRMED' },
+      clock: () => now, now, requireTicketSalesOpen, data: { ...pendingAda, status: 'CONFIRMED' },
     });
     expect(create).toHaveBeenCalledWith({ data: {
       ...pendingAda, status: 'CONFIRMED', inventoryExpiresAt: null,
