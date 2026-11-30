@@ -14,14 +14,16 @@ it.each(['alias', 'requests', 'erase', 'export', 'watchdog'])('enumerates every 
   const file = module === 'watchdog' ? 'src/inngest/data-subject-request-watchdog.ts' : `src/lib/data-subject-rights/${module}.ts`;
   const source = ts.createSourceFile(file, readFileSync(file, 'utf8'), ts.ScriptTarget.Latest, true);
   const variables = new Map<string, ts.Expression>();
+  const noteExpressions: ts.Expression[] = [];
   const collect = (node: ts.Node) => {
     if (ts.isVariableDeclaration(node) && ts.isIdentifier(node.name) && node.initializer) variables.set(node.name.text, node.initializer);
+    if (ts.isPropertyAssignment(node) && node.name.getText(source) === 'notes') noteExpressions.push(node.initializer);
+    if (ts.isShorthandPropertyAssignment(node) && node.name.text === 'notes') noteExpressions.push(node.name);
     ts.forEachChild(node, collect);
   };
   collect(source);
   const formats = (node: ts.Expression): string[] => {
-    if (ts.isParenthesizedExpression(node)) return formats(node.expression);
-    if (ts.isAsExpression(node)) return formats(node.expression);
+    if (ts.isParenthesizedExpression(node) || ts.isAsExpression(node)) return formats(node.expression);
     if (ts.isIdentifier(node) && node.text === 'undefined') return [];
     if (ts.isBinaryExpression(node) && node.operatorToken.kind === ts.SyntaxKind.QuestionQuestionToken) return [...formats(node.left), ...formats(node.right)];
     if (ts.isStringLiteralLike(node)) return [node.text];
@@ -33,13 +35,7 @@ it.each(['alias', 'requests', 'erase', 'export', 'watchdog'])('enumerates every 
     if (module === 'alias' && node.getText(source) === 'row.notes') return [];
     throw new Error(`Unreviewed ledger note expression: ${node.getText(source)}`);
   };
-  const notes: string[] = [];
-  const visit = (node: ts.Node) => {
-    if (ts.isPropertyAssignment(node) && node.name.getText(source) === 'notes') notes.push(...formats(node.initializer));
-    if (ts.isShorthandPropertyAssignment(node) && node.name.text === 'notes') notes.push(...formats(node.name));
-    ts.forEachChild(node, visit);
-  };
-  visit(source);
+  const notes = noteExpressions.flatMap(formats);
   expect(notes.length).toBeGreaterThan(0);
   for (const note of notes) expect(isFixedRequestNote(note), `${file}: ${note}`).toBe(true);
 });

@@ -337,7 +337,7 @@ function createMockDb(seed: {
     requests: typeof requests;
     audits: typeof audits;
   };
-  let throwNext: { key: string; error: Error; observe?: (t: TableBag) => void } | null = null;
+  let throwNext: { key: string; error: Error | undefined; observe?: (t: TableBag) => void } | null = null;
   const updateById = (rows: Row[], id: string, data: Row) => {
     const idx = rows.findIndex((r) => r.id === id);
     if (idx < 0) throw new Error('not found');
@@ -807,7 +807,7 @@ function createMockDb(seed: {
     _lastTx: null as null | Record<string, unknown>,
     _throwNext(
       key: string,
-      error: Error,
+      error: Error | undefined,
       observe?: (tables: TableBag) => void
     ) {
       throwNext = { key, error, observe };
@@ -844,11 +844,12 @@ function createMockDb(seed: {
           const hook = throwNext;
           throwNext = null;
           hook.observe?.(t);
-          throw hook.error;
+          if (hook.error) throw hook.error;
         };
         const wrapUpdate = (key: string, table: Row[]) =>
-          vi.fn(async ({ where, data }: { where: { id: string }; data: Row }) => {
+          vi.fn(async ({ where, data }: { where: { id: string } & Row; data: Row }) => {
             touch(key);
+            if (!table.some(row => Object.entries(where).every(([field, value]) => row[field] === value))) throw { code: 'P2025' };
             return updateById(table, where.id, data);
           });
         const wrapUpdateMany = (key: string, table: Row[]) =>
@@ -1021,7 +1022,7 @@ function createMockDb(seed: {
       _lastTx: Record<string, Record<string, TxSpy>> | null;
       _throwNext: (
         key: string,
-        error: Error,
+        error: Error | undefined,
         observe?: (tables: TableBag) => void
       ) => void;
     };
@@ -3953,4 +3954,14 @@ describe('DSAR CSV formula injection', () => {
     expect(row.jobTitle).toBe(`'${payload}`);
     expect(row.eventName).toBe(`'${payload}`);
   });
+});
+
+it.each([{ status: 'FAILED' }, { activeErasureKey: 'changed-claim' }])('rejects completion when its claim changes after the barrier: %s', async changed => {
+  const db = createMockDb({ registrations: [makeReg()] });
+  const before = structuredClone(db._state.registrations);
+  db._throwNext('dataSubjectRequest.update', undefined, tables => Object.assign(tables.requests[0], changed));
+  await expect(eraseDataSubject(db, ERASE_INPUT)).rejects.toMatchObject({ code: 'P2025' });
+  expect(db._state.registrations).toEqual(before);
+  expect(db._state.requests[0]).toMatchObject({ status: 'FAILED', notes: 'ERASURE_FAILED' });
+  expect(db._state.audits).toEqual([]);
 });

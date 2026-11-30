@@ -104,5 +104,5 @@ it('shows the retained-account reason to the operator even on an otherwise empty
   expect(result).toMatchObject({ success: true, reason: 'UNVERIFIED_LINKED_ACCOUNT_ROWS_RETAINED' });
   if (!result.success) throw new Error('expected success');
   expect(erasureSuccessToast(result)).toContain('UNVERIFIED_LINKED_ACCOUNT_ROWS_RETAINED');
-  expect(erasureSuccessToast(result)).toBe('Erasure completed. UNVERIFIED_LINKED_ACCOUNT_ROWS_RETAINED: linked account rows were retained. Ask the subject to verify that address on the account that owns the retained rows in the identity provider, then submit the erasure as the operator for a verified address of that account. Retrying the same unverified address returns UNVERIFIED_LINKED_ACCOUNT_ROWS_RETAINED and retains those rows.');
+  expect(erasureSuccessToast(result)).toBe('Erasure completed. UNVERIFIED_LINKED_ACCOUNT_ROWS_RETAINED: linked account rows were retained. Submit the erasure as the operator for a verified mailbox of the account that owns the retained rows. An anonymized alias cannot be verified; use a real mailbox of that account. If no mailbox is verified, ask the subject to verify one in the identity provider first. Retrying an unverified address or alias retains those rows.');
 });

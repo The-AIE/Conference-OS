@@ -621,7 +621,7 @@ it('keeps primary field lists aligned with existing layer-1 payload helpers', as
 // Replace this backstop with runtime payload-key checks when those builders land.
 // SHA-256 of the reviewed admission declaration printed by TypeScript with comments removed.
 // Pins every write and capability without duplicating the function in a fixture.
-const CLAIM_ADMISSION_DIGEST = '417c6a56cf1de05ee8834e0caea187c0b2c735264baf3af5c1accb18607b7710';
+const CLAIM_ADMISSION_DIGEST = 'c9f51af8b1978f2bcf52cc1834932f97df6ba2aae26ef547dfccc95b24df8054';
 
 function assertPrimaryWritePayloads(text: string, overrides: Readonly<Record<string, string>> = {}) {
   // Resolve symbols against the actual modules without loading the application's
@@ -780,6 +780,7 @@ function assertPrimaryWritePayloads(text: string, overrides: Readonly<Record<str
   const claimAdmissions: ts.CallExpression[] = [];
   const claimChecks: ts.CallExpression[] = [];
   const terminalRequests: ts.Identifier[] = [];
+  const productWriteClients = new Set<ts.Symbol>();
   const bind = (parameter: ts.ParameterDeclaration, readOnly: boolean) => {
     if (!ts.isIdentifier(parameter.name) || parameter.initializer || parameter.dotDotDotToken) throw new Error('transaction client parameter must be a direct binding');
     const symbol = symbolOf(parameter.name);
@@ -857,7 +858,10 @@ function assertPrimaryWritePayloads(text: string, overrides: Readonly<Record<str
     }
     if (readMethods.has(method)) return;
     if (readOnlySymbols.has(symbolOf(receiver)!)) throw new Error('read-only helper contains a transaction mutation');
-    if (delegates.has(delegate as (typeof ERASE_DELEGATES)[number]) && ['update', 'updateMany'].includes(method)) return delegate;
+    if (delegates.has(delegate as (typeof ERASE_DELEGATES)[number]) && ['update', 'updateMany'].includes(method)) {
+      productWriteClients.add(symbolOf(receiver)!);
+      return delegate;
+    }
     // Ledger writes are not primary erasure payloads, but must also have an
     // explicit contract rather than silently falling outside the guard.
     // Admission is checked above in requests.ts. Here only the conditional
@@ -1082,6 +1086,9 @@ function assertPrimaryWritePayloads(text: string, overrides: Readonly<Record<str
   }
   const checkRegistrationOwnership = (node: ts.Node): void => {
     if (ts.isCallExpression(node) && isHelper(node.expression, 'findSubjectRegistrations')) {
+      const selectedSubject = node.arguments[1];
+      if (!selectedSubject || !ts.isIdentifier(selectedSubject) || symbolOf(selectedSubject) !== symbolOf(subjectBinding!.name))
+        throw new Error('registration lookup must use the admitted subject');
       const ids = node.arguments[2];
       if (node.arguments.length !== 3 || !ids || !ts.isPropertyAccessExpression(ids) || ids.name.text !== 'verifiedClerkIds' ||
           !ts.isIdentifier(ids.expression) || symbolOf(ids.expression) !== symbolOf(requestBinding.name)) {
@@ -1108,6 +1115,8 @@ function assertPrimaryWritePayloads(text: string, overrides: Readonly<Record<str
       !request || !ts.isIdentifier(request) || symbolOf(request) !== symbolOf(requestBinding.name)) {
     throw new Error('claim check must await the admitted request first in its transaction');
   }
+  if ([...productWriteClients].some(symbol => symbol !== symbolOf(callback.parameters[0]!.name)))
+    throw new Error('claim barrier and product writes must share a transaction');
   if (transactionCompletions !== 1) throw new Error('transaction ledger completion must occur exactly once');
   if (JSON.stringify([...found.keys()].sort()) !== JSON.stringify([...ERASE_MODELS].sort())) throw new Error('primary write model inventory does not match erase models');
 }
@@ -1564,7 +1573,7 @@ it('rejects a schema delegate on a shadowed unbound tx object', () => {
     '{ const tx = { registrationAnswer: { updateMany: () => 0 } }; tx.registrationAnswer.updateMany(); }\nconst emails ='))).toThrow(new Error('unrecognized client receiver cannot prove the write contract'));
 });
 it.each([
-  ["type: 'ERASURE', subjectEmail: key, activeErasureKey: claim, status: 'PROCESSING'", "type: 'ERASURE', subjectEmail: key, activeErasureKey: claim, status: 'COMPLETED'", 'requests'],
+  ["type: 'ERASURE', subjectEmail: key, activeErasureKey: admittedClaim, status: 'PROCESSING'", "type: 'ERASURE', subjectEmail: key, activeErasureKey: admittedClaim, status: 'COMPLETED'", 'requests'],
   ["status: 'FAILED',\n        notes:", "status: 'COMPLETED',\n        notes:", 'erase'],
   ["type: 'ERASURE', subjectEmail: key", "type: 'EXPORT', subjectEmail: key", 'requests'],
 ])('rejects an outer ledger lifecycle change from %s to %s', (before, after, module) => {
@@ -1941,18 +1950,12 @@ it.each([
   ['requests', "import * as evidence from './receipts';"],
   ['requests', "import evidence from './receipts';"],
   ['requests', "import { processReceipt } from './unlisted';"],
-  ['requests', "import { other } from '@/lib/identity/provider';"],
-  ['requests', "import * as provider from '@/lib/identity/provider';"],
-  ['requests', "import provider from '@/lib/identity/provider';"],
+  ...['{ other }', '* as provider', 'provider'].map(binding => ['requests', `import ${binding} from '@/lib/identity/provider';`]),
   ['requests', "import { findUserIdsWithVerifiedEmail } from '@/lib/identity/unlisted';"],
   ['requests', "import { processActor } from './unlisted';"],
-  ['receipts', "import { other } from 'node:util';"],
-  ['receipts', "import * as util from 'node:util';"],
-  ['receipts', "import util from 'node:util';"],
+  ...['{ other }', '* as util', 'util'].map(binding => ['receipts', `import ${binding} from 'node:util';`]),
   ['receipts', "import { isDeepStrictEqual } from 'node:unlisted';"],
-  ['receipts', "export { other } from './alias';"],
-  ['receipts', "export * from './alias';"],
-  ['receipts', "export { processActor as other } from './alias';"],
+  ...['{ other }', '*', '{ processActor as other }'].map(binding => ['receipts', `export ${binding} from './alias';`]),
   ['receipts', "export { processActor } from './unlisted';"],
 ])('rejects an unreviewed P3a dependency in %s: %s', (module, statement) => {
   const text = `import * as reviewedHelper from './${module}';\n${readFileSync(path.resolve('src/lib/data-subject-rights/erase.ts'), 'utf8')}`;
@@ -1961,8 +1964,16 @@ it.each([
     .toThrow(new Error('unapproved value import cannot prove the write contract'));
 });
 
+const text = readFileSync(path.resolve('src/lib/data-subject-rights/erase.ts'), 'utf8');
+const requests = readFileSync(path.resolve('src/lib/data-subject-rights/requests.ts'), 'utf8');
+function rejectClaimMutation(before: string, after: string, message: string, module = 'erase') {
+  const original = module === 'erase' ? text : requests;
+  expect(original).toContain(before);
+  const changed = original.replace(before, after);
+  expect(() => assertPrimaryWritePayloads(module === 'erase' ? changed : text,
+    module === 'requests' ? { requests: changed } : {})).toThrow(new Error(message));
+}
 it.each(['remove', 'duplicate'])('requires exactly one admission and claim check: %s', mutation => {
-  const text = readFileSync(path.resolve('src/lib/data-subject-rights/erase.ts'), 'utf8');
   for (const [call, message] of [
     ['await createErasureRequest(db, { ...input, subjectEmail })', 'claim admission must occur exactly once'],
     ['await assertErasureClaim(tx, request)', 'transaction claim check must occur exactly once'],
@@ -1973,8 +1984,6 @@ it.each(['remove', 'duplicate'])('requires exactly one admission and claim check
   }
 });
 it.each(['remove', 'duplicate'])('requires the exact moved claim and retirement write sites: %s', mutation => {
-  const text = readFileSync(path.resolve('src/lib/data-subject-rights/erase.ts'), 'utf8');
-  const requests = readFileSync(path.resolve('src/lib/data-subject-rights/requests.ts'), 'utf8');
   for (const pattern of [
     /await tx\.dataSubjectRequest\.create\([\s\S]*?\}\s*\}\)/,
     /await tx\.dataSubjectRequest\.update\([\s\S]*?\}\s*\}\)/,
@@ -1989,7 +1998,6 @@ it.each(['remove', 'duplicate'])('requires the exact moved claim and retirement 
   }
 });
 it.each(['remove', 'duplicate'])('requires exactly one conditional failure site: %s', mutation => {
-  const text = readFileSync(path.resolve('src/lib/data-subject-rights/erase.ts'), 'utf8');
   const calls = [...text.matchAll(/await db\.dataSubjectRequest\.updateMany\([\s\S]*?\n    \}\);/g)];
   expect(calls).toHaveLength(1);
   const call = calls[0][0];
@@ -1997,7 +2005,6 @@ it.each(['remove', 'duplicate'])('requires exactly one conditional failure site:
     .toThrow(new Error('outer ledger updateMany must occur exactly once'));
 });
 it.each(["status: 'PROCESSING', ", 'activeErasureKey: request.activeErasureKey', 'id: request.id, '])('rejects loss of a terminal claim predicate: %s', predicate => {
-  const text = readFileSync(path.resolve('src/lib/data-subject-rights/erase.ts'), 'utf8');
   const where = "where: { id: request.id, status: 'PROCESSING', activeErasureKey: request.activeErasureKey }";
   expect(text.split(where)).toHaveLength(3);
   for (const site of [text.indexOf(where), text.lastIndexOf(where)]) {
@@ -2007,7 +2014,6 @@ it.each(["status: 'PROCESSING', ", 'activeErasureKey: request.activeErasureKey',
   }
 });
 it.each(['tx.dataSubjectRequest.update', 'db.dataSubjectRequest.updateMany'])('rejects a terminal payload that retains the admitted claim: %s', method => {
-  const text = readFileSync(path.resolve('src/lib/data-subject-rights/erase.ts'), 'utf8');
   const start = text.indexOf(`await ${method}({`);
   expect(start).toBeGreaterThan(-1);
   const tail = text.slice(start);
@@ -2017,7 +2023,6 @@ it.each(['tx.dataSubjectRequest.update', 'db.dataSubjectRequest.updateMany'])('r
     .toThrow(new Error('terminal ledger payload must clear the active claim'));
 });
 it.each(['tx.dataSubjectRequest.update', 'db.dataSubjectRequest.updateMany'])('rejects a terminal write through a shadowed request: %s', method => {
-  const text = readFileSync(path.resolve('src/lib/data-subject-rights/erase.ts'), 'utf8');
   const start = text.indexOf(`await ${method}({`);
   // Match either indentation used by the transaction and catch write sites.
   const call = text.slice(start).match(/^await [\s\S]*?\n\s*\}\);/)?.[0];
@@ -2028,53 +2033,32 @@ it.each(['tx.dataSubjectRequest.update', 'db.dataSubjectRequest.updateMany'])('r
     .toThrow(new Error('terminal ledger write must reference the admitted request binding'));
 });
 it.each(['await db.registration.updateMany({ data: {} });', 'await db.dataSubjectRequest.create({ data: {} });', 'await other(db);'])('rejects an added write or client escape in the moved admission helper: %s', code => {
-  const text = readFileSync(path.resolve('src/lib/data-subject-rights/erase.ts'), 'utf8');
-  const requests = readFileSync(path.resolve('src/lib/data-subject-rights/requests.ts'), 'utf8');
-  expect(requests).toContain('  erasureKeyBytes();');
-  expect(() => assertPrimaryWritePayloads(text, { requests: requests.replace('  erasureKeyBytes();', `${code}\n  erasureKeyBytes();`) }))
-    .toThrow(new Error('claim admission must match its exact reviewed write sites and capability contract'));
+  rejectClaimMutation('  erasureKeyBytes();', `${code}\n  erasureKeyBytes();`, 'claim admission must match its exact reviewed write sites and capability contract', 'requests');
 });
 it('rejects a new inline admission write outside the reviewed helper', () => {
-  const text = readFileSync(path.resolve('src/lib/data-subject-rights/erase.ts'), 'utf8');
   expect(() => assertPrimaryWritePayloads(text.replace('const anonymizedEmail =',
     'await db.dataSubjectRequest.create({ data: {} });\nconst anonymizedEmail =')))
     .toThrow(new Error('outer client only permits explicit ledger writes'));
 });
 it('checks the claim reader as a read-only client capability', () => {
-  const text = readFileSync(path.resolve('src/lib/data-subject-rights/erase.ts'), 'utf8');
-  const requests = readFileSync(path.resolve('src/lib/data-subject-rights/requests.ts'), 'utf8');
   const anchor = '  const row = await db.dataSubjectRequest.findUnique';
-  expect(requests).toContain(anchor);
-  expect(() => assertPrimaryWritePayloads(text, { requests: requests.replace(anchor,
-    `await db.registration.updateMany({ data: {} });\n${anchor}`) }))
-    .toThrow(new Error('read-only helper contains a transaction mutation'));
+  rejectClaimMutation(anchor, `await db.registration.updateMany({ data: {} });\n${anchor}`, 'read-only helper contains a transaction mutation', 'requests');
 });
 
 it.each([
   'createErasureRequest(db, { ...input, subjectEmail })',
   'await createErasureRequest(db, { ...input, subjectEmail }).catch(() => fabricatedRequest)',
-])('requires direct awaited admission to bind request: %s', replacement => {
-  const text = readFileSync(path.resolve('src/lib/data-subject-rights/erase.ts'), 'utf8');
-  const call = 'await createErasureRequest(db, { ...input, subjectEmail })';
-  expect(text).toContain(call);
-  expect(() => assertPrimaryWritePayloads(text.replace(call, replacement)))
-    .toThrow(new Error('claim admission must directly bind the awaited request'));
-});
+])('requires direct awaited admission to bind request: %s', replacement =>
+  rejectClaimMutation('await createErasureRequest(db, { ...input, subjectEmail })', replacement, 'claim admission must directly bind the awaited request'));
 it.each([
   'assertErasureClaim(tx, request);',
   'await assertErasureClaim(tx, request).catch(() => {});',
   'await assertErasureClaim(undefined as never, request);',
   'await assertErasureClaim(tx, fabricatedRequest);',
   'try { await assertErasureClaim(tx, request); } catch {}',
-])('requires an awaited transaction claim barrier: %s', replacement => {
-  const text = readFileSync(path.resolve('src/lib/data-subject-rights/erase.ts'), 'utf8');
-  const call = 'await assertErasureClaim(tx, request);';
-  expect(text).toContain(call);
-  expect(() => assertPrimaryWritePayloads(text.replace(call, replacement)))
-    .toThrow(new Error('claim check must await the admitted request first in its transaction'));
-});
+])('requires an awaited transaction claim barrier: %s', replacement =>
+  rejectClaimMutation('await assertErasureClaim(tx, request);', replacement, 'claim check must await the admitted request first in its transaction'));
 it('rejects moving the claim check after transaction work', () => {
-  const text = readFileSync(path.resolve('src/lib/data-subject-rights/erase.ts'), 'utf8');
   const call = 'await assertErasureClaim(tx, request);';
   const anchor = 'const completedAt = new Date();';
   expect(text).toContain(anchor);
@@ -2087,25 +2071,27 @@ it.each([
   '{ ...otherInput, subjectEmail }',
   '{ subjectEmail }',
   '{ ...input, subjectEmail, ...override }',
-])('requires admission for the original subject and input: %s', replacement => {
-  const text = readFileSync(path.resolve('src/lib/data-subject-rights/erase.ts'), 'utf8');
-  const call = 'createErasureRequest(db, { ...input, subjectEmail })';
-  expect(text).toContain(call);
-  expect(() => assertPrimaryWritePayloads(text.replace(call, `createErasureRequest(db, ${replacement})`)))
-    .toThrow(new Error('claim admission must preserve the original subject and input'));
-});
-it.each(["'victim@example.com'", 'otherInput.subjectEmail'])('rejects substituting the normalized subject source: %s', replacement => {
-  const text = readFileSync(path.resolve('src/lib/data-subject-rights/erase.ts'), 'utf8');
-  const source = 'normalizeSubjectEmail(input.subjectEmail)';
-  expect(text).toContain(source);
-  expect(() => assertPrimaryWritePayloads(text.replace(source, `normalizeSubjectEmail(${replacement})`)))
-    .toThrow(new Error('claim admission must preserve the original subject and input'));
-});
+])('requires admission for the original subject and input: %s', replacement =>
+  rejectClaimMutation('createErasureRequest(db, { ...input, subjectEmail })', `createErasureRequest(db, ${replacement})`, 'claim admission must preserve the original subject and input'));
+it.each(["'victim@example.com'", 'otherInput.subjectEmail'])('rejects substituting the normalized subject source: %s', replacement =>
+  rejectClaimMutation('normalizeSubjectEmail(input.subjectEmail)', `normalizeSubjectEmail(${replacement})`, 'claim admission must preserve the original subject and input'));
 
 it.each(['', ', undefined', ', []', ', otherRequest.verifiedClerkIds', ', request.otherIds'])('requires verified registration ownership from admission: %s', argument => {
-  const text = readFileSync(path.resolve('src/lib/data-subject-rights/erase.ts'), 'utf8');
   const call = 'findSubjectRegistrations(tx, subjectEmail, request.verifiedClerkIds)';
   expect(text.split(call)).toHaveLength(2);
   expect(() => assertPrimaryWritePayloads(text.replace(call, `findSubjectRegistrations(tx, subjectEmail${argument})`)))
     .toThrow(new Error('registration lookup must use the admitted verified account IDs'));
+});
+
+it('rejects a registration lookup for a different subject with the correct account IDs', () => {
+  rejectClaimMutation('findSubjectRegistrations(tx, subjectEmail, request.verifiedClerkIds)',
+    "findSubjectRegistrations(tx, 'other@example.com', request.verifiedClerkIds)", 'registration lookup must use the admitted subject');
+});
+it('rejects moving the claim barrier into a separate read-only transaction', () => {
+  const call = 'await assertErasureClaim(tx, request);';
+  const anchor = 'return await db.$transaction(';
+  expect(text).toContain(call);
+  expect(text).toContain(anchor);
+  const changed = text.replace(call, '').replace(anchor, `await db.$transaction(async (tx) => { ${call} });\n${anchor}`);
+  expect(() => assertPrimaryWritePayloads(changed)).toThrow(new Error('claim barrier and product writes must share a transaction'));
 });

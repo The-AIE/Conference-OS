@@ -414,10 +414,10 @@ export async function eraseDataSubject(
             status: 'COMPLETED',
             completedAt,
             notes: reason === 'UNVERIFIED_LINKED_ACCOUNT_ROWS_RETAINED'
-              ? 'UNVERIFIED_LINKED_ACCOUNT_ROWS_RETAINED: Ask the subject to verify that address on the account that owns the retained rows in the identity provider, then submit the erasure as the operator for a verified address of that account. Retrying the same unverified address returns UNVERIFIED_LINKED_ACCOUNT_ROWS_RETAINED and retains those rows.'
+              ? 'UNVERIFIED_LINKED_ACCOUNT_ROWS_RETAINED: Submit the erasure as the operator for a verified mailbox of the account that owns the retained rows. An anonymized alias cannot be verified; use a real mailbox of that account. If no mailbox is verified, ask the subject to verify one in the identity provider first. Retrying an unverified address or alias retains those rows.'
               : reason === 'UNVERIFIED_LINKED_ACCOUNT_ROWS_RETAINED; UNSUPPORTED_ACCOUNT_ID_ADDRESS_ONLY'
                 ? 'UNVERIFIED_LINKED_ACCOUNT_ROWS_RETAINED; UNSUPPORTED_ACCOUNT_ID_ADDRESS_ONLY: Account-keyed rows cannot be erased through this screen while the account identifier is unsupported. Resubmitting a verified address still retains those rows. Verify the account with the operator; account-wide erasure requires a supported account identifier or provider integration.'
-                : reason === 'UNSUPPORTED_ACCOUNT_ID_ADDRESS_ONLY' ? 'UNSUPPORTED_ACCOUNT_ID_ADDRESS_ONLY: the identity provider returned an unsupported account identifier; verify the account with the operator before retrying.' : (noopSuccess
+                : reason === 'UNSUPPORTED_ACCOUNT_ID_ADDRESS_ONLY' ? 'UNSUPPORTED_ACCOUNT_ID_ADDRESS_ONLY: the identity provider returned an unsupported account identifier; account-wide erasure requires a supported account identifier or provider integration. Resubmitting a verified address with the same unsupported identifier still permits address-only erasure.' : (noopSuccess
               ? 'Erasure completed (no matching records; no-op).'
               : alreadyErased
                 ? 'Erasure completed (already anonymized; idempotent no-op).'

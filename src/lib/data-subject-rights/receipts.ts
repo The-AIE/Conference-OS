@@ -4,9 +4,8 @@
  */
 import { isDeepStrictEqual } from 'node:util';
 import { rewriteReceiptEmails } from './redact';
-import { subjectEmailLookupValues } from './alias';
 import { z } from 'zod';
-import { subjectLedgerKey, processActor } from './alias';
+import { subjectLedgerKey, subjectEmailLookupValues, processActor } from './alias';
 import { DATA_SUBJECT_PROCESS_ACTIONS, ERASURE_PROCESS_ACTION, EXPORT_PROCESS_ACTION, WATCHDOG_PROCESS_ACTION } from './email-lookup';
 export { ERASURE_PROCESS_ACTION, EXPORT_PROCESS_ACTION, WATCHDOG_PROCESS_ACTION };
 // No caller-controlled token can approach the 254-byte indexed token limit.
@@ -62,8 +61,7 @@ export function canonicalReceiptDelta(model: 'AuditLog' | 'DomainEvent', row: Re
   const source = row[field];
   if (!source || typeof source !== 'object' || Array.isArray(source)) return fail();
   const key = subjectLedgerKey(context.subjectEmail);
-  const rewritten = rewriteReceiptEmails(source, context.subjectEmail) as Record<string, unknown>;
-  const evidence = rewritten as Record<string, unknown>;
+  const evidence = rewriteReceiptEmails(source, context.subjectEmail) as Record<string, unknown>;
   const requestId = model === 'AuditLog' ? row.entityId : evidence.requestId;
   if (model === 'AuditLog' && row.entityType !== 'DataSubjectRequest') return fail();
   if (typeof requestId !== 'string' || !context.requestIds.includes(requestId)) return fail();
@@ -92,7 +90,7 @@ export function canonicalReceiptDelta(model: 'AuditLog' | 'DomainEvent', row: Re
     if (evidence.to !== undefined && evidence.to !== 'FAILED') return fail();
     if (evidence.type !== undefined && evidence.type !== 'ERASURE' && evidence.type !== 'EXPORT') return fail();
     const counts = Object.fromEntries(countNames.filter(name => evidence[name] !== undefined).map(name => [name, evidence[name]]));
-    const failed = action === WATCHDOG_PROCESS_ACTION || ['reason', 'detail', 'code'].some(field => Object.hasOwn(evidence, field));
+    const failed = action === WATCHDOG_PROCESS_ACTION || evidence.to === 'FAILED' || ['reason', 'detail', 'code'].some(field => Object.hasOwn(evidence, field));
     canonical = processReceipt({ subjectEmail: context.subjectEmail, requestId,
       status: failed ? 'FAILED' : 'COMPLETED',
       ...(failed ? { reason: action === WATCHDOG_PROCESS_ACTION ? 'ERR_JOB_004' as const : action === ERASURE_PROCESS_ACTION ? 'ERASURE_FAILED' as const : 'EXPORT_FAILED' as const } : {}), counts,
