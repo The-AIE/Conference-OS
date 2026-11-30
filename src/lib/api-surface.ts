@@ -472,8 +472,13 @@ export const API_SURFACE: readonly ApiRouteEntry[] = [
     operations: [
       {
         method: "GET",
-        summary: "OAuth authorization endpoint — redirects through Clerk sign-in, gates on publicMetadata.mcpAdmin, issues a short-lived PKCE authorization code",
-        auth: "none",
+        summary: "OAuth authorization endpoint — Clerk sign-in and mcpAdmin gate, then explicit consent",
+        auth: "clerk_session",
+      },
+      {
+        method: "POST",
+        summary: "Approve or deny MCP OAuth with user-bound, expiring request signature and mcpAdmin recheck",
+        auth: "clerk_session",
       },
     ],
   },

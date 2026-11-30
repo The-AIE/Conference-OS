@@ -13,7 +13,11 @@
  * once, with identical executable printer output and control comments whose
  * text and token attachment are unchanged, including leading and trailing trivia.
  * Imports and `export { ... }` re-exports are not declarations.
- * A declaration that is new, missing, duplicated, or edited is a failure.
+ * A declaration that is new, missing, duplicated, or edited is a failure,
+ * except for the exact before/after pairs in APPROVED_DECLARATION_EDITS.
+ * To record an intentional behavior change, hash normalizeDeclarationText
+ * of the complete old and new declaration with SHA-256, add only that pair,
+ * and add negative tests proving further edits still fail. Never waive a name.
  *
  * Also locks the top-level `if` and call statements (the Clerk init block
  * and `assertClerkProductionKeys()`). Those are not declarations, and a
@@ -25,6 +29,7 @@
  */
 
 import { execFileSync } from "node:child_process";
+import { createHash } from "node:crypto";
 import { readdirSync, readFileSync } from "node:fs";
 import path from "node:path";
 import { fileURLToPath } from "node:url";
@@ -32,6 +37,19 @@ import ts from "typescript";
 import { isMainModule } from "./lib/is-main.mjs";
 import { declarationSourceText, normalizeDeclarationText } from "./source-comment-directive-guard.mjs";
 export { normalizeDeclarationText } from "./source-comment-directive-guard.mjs";
+
+// #518: pass req.nextUrl.pathname alongside nonce to select the standalone
+// consent CSP. These pairs cover the entire declaration, including directives.
+const APPROVED_DECLARATION_EDITS = new Map([
+  ["nextWithCsp", {
+    before: "199d31a9e12439911d45c3b1ac96d6bb0349beddb489af1f54361961bd7d578e",
+    after: "f8f03df4d26ac527d63e99ca932792d5c3960eb7ff96d99b647a9b05ac86eb82",
+  }],
+  ["withCspHeader", {
+    before: "b6f292575de737aa92ae6a285fc609afaf6062c3ebe09a99079418888e41d44c",
+    after: "fcf7ac5660b7b888af446fefc6c36cadf1d2b7f6ad31e58f3d3d010b4e1858d3",
+  }],
+]);
 
 const DECLARATION_KINDS = new Set([
   "function",
@@ -273,7 +291,12 @@ export function evaluateSources(baseSource, afterFiles) {
     const left = normalizeDeclarationText(decl.text);
     const right = normalizeDeclarationText(found.text);
     if (left !== right) {
-      problems.push(`mismatch: ${decl.name} text differs`);
+      const approved = APPROVED_DECLARATION_EDITS.get(decl.name);
+      if (!approved ||
+          createHash("sha256").update(left).digest("hex") !== approved.before ||
+          createHash("sha256").update(right).digest("hex") !== approved.after) {
+        problems.push(`mismatch: ${decl.name} text differs`);
+      }
     }
   }
   for (const name of afterByName.keys()) {
