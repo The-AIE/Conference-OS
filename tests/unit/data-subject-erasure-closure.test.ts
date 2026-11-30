@@ -38,7 +38,7 @@ function guard(files: Record<string, string>) {
     const parent = node.parent;
     if (ts.isParameter(parent) && parent.name === node) return;
     if (ts.isCallExpression(parent) && parent.arguments[0] === node && ts.isIdentifier(parent.expression)) {
-     const helpers = name === "erasure-discovery" ? ["harvestSubjectCoverage", "discoverLedgerIds", "findReceiptIds", "readErasureRows"] : ["runErasureTransaction", "assertErasureClaim", "progressErasureRequest", "inspectErasureObservation", "applyErasureDelta", "rewriteDiscoveredLedger"];
+     const helpers = name === "erasure-discovery" ? ["harvestSubjectCoverage", "discoverLedgerIds", "findReceiptIds", "readErasureRows", "discoverSubjectRows", "readSubjectRows"] : ["runErasureTransaction", "assertErasureClaim", "progressErasureRequest", "inspectErasureObservation", "applyErasureDelta", "rewriteDiscoveredLedger"];
      if (helpers.includes(parent.expression.text) && !parent.arguments.some(ts.isSpreadElement)) return;
     }
     if (!ts.isPropertyAccessExpression(parent) || parent.expression !== node || !ts.isPropertyAccessExpression(parent.parent) || parent.parent.expression !== parent || !ts.isCallExpression(parent.parent.parent) || parent.parent.parent.expression !== parent.parent) throw new Error("Unapproved client reference");
@@ -61,6 +61,12 @@ function guard(files: Record<string, string>) {
  expect(writers.sort()).toEqual(specs.filter(s => s.ownership !== "config" && Object.keys(s.redact).length).map(s => s.model).sort());
 }
 it("guards the closed executor and discovery imports and concrete delegate routes", () => guard(sources()));
+it.each(["discoverSubjectRows", "readSubjectRows"])("admits only the exact shared reader call %s", helper => {
+ const files = sources(); files["erasure-discovery"] += `${helper}(db, input);`;
+ expect(() => guard(files)).not.toThrow();
+ files["erasure-discovery"] += `${helper}Unreviewed(db, input);`;
+ expect(() => guard(files)).toThrow("Unapproved client reference");
+});
 it.each([
  ["erasure-discovery", 'import { applyErasureDelta } from "./erasure-adapters";'],
  ["erasure-pass", 'import { db } from "@/lib/db";'],

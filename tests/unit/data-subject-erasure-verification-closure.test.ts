@@ -10,7 +10,7 @@ const directory = "src/lib/data-subject-rights/";
 // Exact reviewed functions protect the claim, snapshot and terminal transition.
 // Runtime tests independently prove their stored effects; changing a hash needs review.
 const contracts: Record<string, Record<string, string>> = {
- "erasure-discovery": { "discoverErasure": "df90a7ec20dc377fd86761e39ba25d08cfe6a707de66ef11a0c70a18a9ce5d56", "inspectErasureObservation": "af219ca0c54c4cc1a51bc7c224aef4baca85a54a69ed3c3e21f3d6bbb6a937b6", "erasureRowCount": "166dacb1f1ae822a908852e4b249d2e8a153042a1aa29ba962548510b8f54419" },
+ "erasure-discovery": { "discoverSubjectRows": "19de5b32675a518198f9dce82a3f39592f9998dc49fe87b2afcf10552c50b2e1", "readSubjectRows": "454f578e41c6f523a6f74a3cde582a201dfba97319c2e11ffa40192a253f6f31", "discoverErasure": "310b58452cd68aef30c0b07ebe71afd8bc08aaf00c0878d78564c2a1c4b0aaa7", "inspectErasureObservation": "fb63bd034989a610b3acb4348409b0d01b60e19410908223dde03ab1931b1bef", "erasureRowCount": "166dacb1f1ae822a908852e4b249d2e8a153042a1aa29ba962548510b8f54419" },
  "erasure-pass": { "executeErasurePass": "3e9b56c535c0454fc777e97c2fdb6006b4f9094f796f7001418fbb44ae8b8085" },
  "erasure-orchestration": {
   "eraseDataSubject": "ba736bfbe9ce3a5e724a28e100242c54ecd991e69b03b688ff5b6c061358cbca"
@@ -57,9 +57,10 @@ it.each([
  ["erasure-verification", "inspectErasureObservation(tx, observation, true)", "inspectErasureObservation(tx, observation, false)"],
  ["erasure-verification", "ledgers.length !== observation.ledgerIds.length", "false"],
  ["erasure-discovery", "options.sameSnapshot && rows.length !== new Set(candidates).size", "false"],
- ["erasure-discovery", "sameSnapshot && (!observation.discoveredIds", "false && (!observation.discoveredIds"],
+ ["erasure-discovery", "requiredIds && requiredIds[model].some(id => !readIds.has(id))", "false"],
+ ["erasure-discovery", "sameSnapshot ? observation.discoveredIds : undefined", "undefined"],
  ["erasure-discovery", "const discoveredIds = structuredClone(ids)", "const discoveredIds = {}"],
- ["erasure-discovery", 'model === "AuditLog" && id === options.passReceiptId', 'model === "AuditLog"'],
+ ["erasure-discovery", 'model === "AuditLog" && id === passReceiptId', 'model === "AuditLog"'],
  ["erasure-pass", "receiptId: receipt.id", 'receiptId: "unrelated"'],
  ["erasure-orchestration", "pass <= 3", "pass <= 4"],
  ["erasure-orchestration", "if (verification.pending)", "if (false)"],
