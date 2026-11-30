@@ -237,3 +237,14 @@ it('pins the updated catalog explanations for export text and historical bookkee
   expect(KNOWN_LIMITS).toContain('A name is not an identifier. Discovery and erasure do not select a row from a name, and erasure does not replace a name inside free text or JSON. Shared-payload export keeps exact subject identifiers and validated ISO timestamps under date keys; context keys do not authorize arbitrary values. Other payload leaves are masked. Subject-authored text can retain third-party details, including name-only mentions tracked in https://github.com/The-AIE/Conference-OS/issues/421.');
   expect(KNOWN_LIMITS).toContain('Export does not rewrite historical ledger rows. Erasure performs its separately verified ledger cleanup; keyed export requests and audit receipts describe only the current invocation.');
 });
+
+it('attaches the created ledger ID to a sanitized export failure', async () => {
+  const state = database();
+  vi.mocked(findUserIdsWithVerifiedEmail).mockRejectedValueOnce(new Error('bob@example.test private provider error'));
+  const error = await run(state).catch(error => error);
+  expect(error.message).toBe('EXPORT_FAILED');
+  expect(error.requestId).toBe(state.rows('dataSubjectRequest')[0].id);
+  expect(state.rows('dataSubjectRequest')[0].status).toBe('FAILED');
+  expect(JSON.stringify(error)).not.toContain('bob@example.test');
+  expect(error.cause).toBeUndefined();
+});

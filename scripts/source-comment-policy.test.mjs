@@ -256,15 +256,32 @@ test('directive guard preserves text and never reads directive-like string conte
   assert.deepEqual(declarationDirectives('x.ts', 'const text = "// @ts-ignore"; // ordinary reason'), []);
 });
 
-test('only the four exact deferred DSAR comments qualify for the baseline', () => {
-  assert.deepEqual(DSAR_HISTORY_BASELINE.map(({ file, line }) => [file, line]), [
-    ['src/inngest/data-subject-request-watchdog.ts', 6],
-    ['src/inngest/data-subject-request-watchdog.ts', 100],
-    ['src/lib/data-subject-rights/subject.ts', 75],
-    ['src/lib/data-subject-rights/index.ts', 6],
-  ]);
-  for (const entry of DSAR_HISTORY_BASELINE) {
-    assert.equal(isKnownHistoryBaseline(entry.file, entry), true);
+test('retired DSAR comment exceptions never qualify for the baseline', () => {
+  const retired = [
+  {
+    "file": "src/inngest/data-subject-request-watchdog.ts",
+    "line": 6,
+    "text": "/**\n * Stale DataSubjectRequest recovery (#1608).\n *\n * `eraseDataSubject` creates a PROCESSING row, then runs the erasure inside\n * an interactive transaction. A crash (or a thrown error whose FAILED\n * catch-write itself fails) can leave that row PROCESSING forever \u2014 the\n * subject may be fully intact (rolled back) or the catch never ran. This\n * cron finds those rows and transitions them to FAILED so they surface in\n * the existing compliance UI for an admin re-trigger.\n *\n * Never auto-resolves to COMPLETED. A watchdog must not manufacture a\n * success state; only a real completed erasure may claim completion.\n * Re-running erasure after FAILED is safe: skip-if-redacted is idempotent.\n */"
+  },
+  {
+    "file": "src/inngest/data-subject-request-watchdog.ts",
+    "line": 100,
+    "text": "// Round-2 review: the FAILED transition and its audit record must be\n    // one transaction. As separate autocommit writes, an audit-insert\n    // failure after the status flip left a FAILED row whose retry is\n    // filtered out by the PROCESSING predicate \u2014 the promised compliance\n    // record would never be created. Atomic: both persist or neither."
+  },
+  {
+    "file": "src/lib/data-subject-rights/subject.ts",
+    "line": 75,
+    "text": "/**\n * Interactive-transaction budget for one subject's erasure.\n *\n * Prisma's default interactive-transaction `timeout` is 5s. Erasure used to\n * issue one write per row for registrations, registration answers,\n * scholarship applications, virtual registrations, ticket orders, group\n * seats, CFP submissions, speaker comms, volunteer profiles, and volunteer\n * benefit grants. An earlier comment called that \"seven\" loops; that count\n * left out volunteer profiles and grants. Those writes are now one\n * `updateMany` per distinct erasure payload, except volunteer profiles,\n * which stay one `update` per profile because `volunteerProfileErasureUpdate`\n * derives the alias from `profile.id` (known limit: profile writes still\n * grow with the number of live profiles). Serializable isolation, this 30s\n * timeout, and the 10s maxWait are unchanged. Revisit (and escalate to the\n * #1608 1b step-machine) if distinct payload groups, or the volunteer\n * profile count, still exceed the budget.\n */"
+  },
+  {
+    "file": "src/lib/data-subject-rights/index.ts",
+    "line": 6,
+    "text": "/**\n * GDPR/CCPA data-subject rights (#140): export + erase/anonymize.\n *\n * Erasure anonymizes PII in place (no hard deletes) so financial/order\n * referential integrity is preserved. Export is scoped strictly to the\n * subject email and any clerkUserId values found on that subject's rows.\n */"
+  }
+];
+  assert.deepEqual(DSAR_HISTORY_BASELINE, []);
+  for (const entry of retired) {
+    assert.equal(isKnownHistoryBaseline(entry.file, entry), false);
     assert.equal(isKnownHistoryBaseline('src/other.ts', entry), false);
     assert.equal(isKnownHistoryBaseline(entry.file, { ...entry, line: entry.line + 1 }), false);
     assert.equal(isKnownHistoryBaseline(entry.file, { ...entry, text: entry.text + ' changed' }), false);
