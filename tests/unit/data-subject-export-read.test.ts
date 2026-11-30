@@ -101,6 +101,24 @@ it.each([-1, 0, 1])("checks real child creation time against transfer offset %s"
   const result = await collectSubjectExport(state.db, { subjectEmail: email });
   expect(result.models.RegistrationAnswer[0].value).toBe(offset > 0 ? "answer text" : "[redacted]");
 });
+it.each([-1, 0, 1])("inherits registration transfer restrictions through copied CRM ownership at offset %s", async offset => {
+  const state = exportDatabase({ registration: [exportRow("Registration")], crmContact: [exportRow("CrmContact")],
+    crmContactLink: [exportRow("CrmContactLink")], crmContactEnrichment: [exportRow("CrmContactEnrichment")] });
+  state.tables.registration[0].email = foreign;
+  state.tables.registration[0].transferredAt = date;
+  state.tables.crmContact[0].email = foreign;
+  for (const delegate of ["crmContact", "crmContactEnrichment"]) {
+    state.tables[delegate][0].createdAt = new Date(date.getTime() + offset);
+    state.tables[delegate][0].jobTitle = "Private job title";
+  }
+  const before = structuredClone(state.tables);
+  const result = await collectSubjectExport(state.db, { subjectEmail: email });
+  for (const model of ["CrmContact", "CrmContactEnrichment"]) {
+    expect(result.models[model]).toHaveLength(1);
+    expect(result.models[model][0].jobTitle).toBe(offset > 0 ? "Private job title" : "[redacted]");
+  }
+  expect(state.tables).toEqual(before);
+});
 it("empty and coverage-only subjects need no registration", async () => {
   provider.find.mockResolvedValue([]);
   const state = exportDatabase();
