@@ -611,3 +611,5 @@ credentials, change DNS, or suppress a failing check.
   not replace the key with site-admin access as a shortcut.
 - **A data request is ambiguous:** pause destructive work and obtain identity,
   scope, legal, or owner clarification.
+
+Ticket-order erasure redacts only the purchaser or billing contact whose email matches the subject. The other contact and neighbouring orders remain unchanged.

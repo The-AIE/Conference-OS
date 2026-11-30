@@ -663,12 +663,10 @@ function createMockDb(seed: {
     },
     ticketOrder: {
       findMany: vi.fn(async ({ where }: { where?: unknown }) => {
-        const emails = extractEmailCandidates(where);
-        return orders.filter(
-          (r) =>
-            matchesEmailInsensitive(r.purchaserEmail as string, emails) ||
-            matchesEmailInsensitive(r.billingEmail as string, emails)
-        );
+        const filters = (where as { OR?: Array<Record<string, { equals: string }>> })?.OR ?? [];
+        return orders.filter(row => filters.some(filter =>
+          Object.entries(filter).some(([column, value]) =>
+            matchesEmailInsensitive(row[column] as string, [value.equals]))));
       }),
       update: vi.fn(
         async ({
@@ -1810,6 +1808,27 @@ describe('eraseDataSubject crash-resume (#1725)', () => {
     expect(String(db._state.requests[0]?.notes)).toMatch(/no matching records/i);
   });
 
+  it.each([['purchaser', true, false], ['billing', false, true], ['both', true, true], ['neither', false, false]] as const)(
+    'erases only the matching order sides after registration erasure: %s', async (_, purchaser, billing) => {
+      const email = 'ada@example.com';
+      const alias = anonymizeEmail(email);
+      const order = { id: 'order', purchaserEmail: purchaser ? email.toUpperCase() : 'grace@example.com',
+        purchaserFirstName: 'Buyer', purchaserLastName: 'Name', billingEmail: billing ? email : 'finance@example.com',
+        billingContactName: 'Finance', billingCompany: 'Company', billingAddress: '4 Street', taxId: 'TAX-4', amountCents: 300 };
+      const neighbor = { ...order, id: 'neighbor', purchaserEmail: 'other@example.com', billingEmail: 'other@example.com' };
+      const db = createMockDb({ registrations: [makeReg()], orders: [order, neighbor] });
+      const before = structuredClone(db._state.orders);
+      const result = await eraseDataSubject(db, ERASE_INPUT);
+      expect(result.ticketOrdersUpdated).toBe(purchaser || billing ? 1 : 0);
+      expect(db._state.orders).toEqual([{ ...before[0],
+        ...(purchaser ? { purchaserFirstName: REDACTED_NAME, purchaserLastName: REDACTED_NAME, purchaserEmail: alias } : {}),
+        ...(billing ? { billingContactName: REDACTED_NAME, billingCompany: REDACTED_NAME, billingEmail: alias, billingAddress: '[redacted]', taxId: null } : {}),
+      }, before[1]]);
+      const persisted = structuredClone(db._state.orders);
+      expect((await eraseDataSubject(db, ERASE_INPUT)).ticketOrdersUpdated).toBe(0);
+      expect(db._state.orders).toEqual(persisted);
+    });
+
   it('already-erased matching registrations complete without rewriting the anonymized email', async () => {
     const erasedEmail = anonymizeEmail('ada@example.com');
     const db = createMockDb({
@@ -2933,7 +2952,6 @@ describe('eraseDataSubject mixed-subject oracle', () => {
     const workErased = anonymizeEmail('work@other.com');
     const guestErased = anonymizeEmail('guest@example.com');
     const speakerErased = anonymizeEmail('speaker@example.com');
-    const financeErased = anonymizeEmail('finance@corp.com');
     const adaAlias = volunteerErasedAlias('ada@example.com', 'vp_ada');
     const secondAlias = volunteerErasedAlias('ada@example.com', 'vp_second');
     const doneAlias = volunteerErasedAlias('ada@example.com', 'vp_done');
@@ -3101,9 +3119,9 @@ describe('eraseDataSubject mixed-subject oracle', () => {
     });
     expect(byId(db._state.orders, 'ord_split')).toMatchObject({
       purchaserEmail: adaErased,
-      billingEmail: financeErased,
-      billingCompany: REDACTED_NAME,
-      billingContactName: REDACTED_NAME,
+      billingEmail: 'finance@corp.com',
+      billingCompany: 'Finance Co',
+      billingContactName: 'Finance',
       amountCents: 300,
     });
     expect(byId(db._state.orders, 'ord_done')).toMatchObject({
