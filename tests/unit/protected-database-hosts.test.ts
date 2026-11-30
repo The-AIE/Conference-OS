@@ -663,23 +663,31 @@ describe("disposable hosts have no default fingerprint allowlist (#294)", () => 
 });
 
 it.each([
-  ["postgresql://localhost/db", false],
-  ["postgresql://ep-example-nonprod.us-east-1.aws.neon.tech/db", false],
-  ["postgresql://ep-example-staging-pooler.c-11.us-east-1.aws.neon.tech/db", false],
-  ["postgresql://db.example/db?options=project%3Dep-example-preview", false],
-  [`postgresql://${CANONICAL_MARKER}.us-east-1.aws.neon.tech/db`, true],
-  [`postgresql://${DEMO_MARKER}.us-east-1.aws.neon.tech/db`, true],
-  ["postgresql://db.example/db?host=other.example", true],
-  ["postgresql://db.example/db?hostaddr=203.0.113.1", true],
+  ["postgresql://localhost/db", false, false],
+  ["postgresql://ep-example-nonprod.us-east-1.aws.neon.tech/db", false, true],
+  ["postgresql://ep-example-staging-pooler.c-11.us-east-1.aws.neon.tech/db", false, true],
+  ["postgresql://db.example/db?options=project%3Dep-example-preview", false, true],
+  [`postgresql://${CANONICAL_MARKER}.us-east-1.aws.neon.tech/db`, true, true],
+  [`postgresql://${DEMO_MARKER}.us-east-1.aws.neon.tech/db`, true, true],
+  ["postgresql://db.example/db?host=other.example", true, true],
+  ["postgresql://db.example/db?hostaddr=203.0.113.1", true, true],
   [
     "postgresql://ep-example-nonprod.us-east-1.aws.neon.tech/db?hostaddr=ep-example-nonprod.us-east-1.aws.neon.tech",
+    false,
     true,
   ],
-  ["not-a-url", true],
-])("preserves relaxed-mode result for %s (#294)", async (url, refused) => {
+  [
+    "postgresql://ep-example-nonprod.us-east-1.aws.neon.tech/db?hostaddr=db.example.com",
+    false,
+    true,
+  ],
+  ["not-a-url", true, true],
+])("preserves relaxed-mode result for %s (#294)", async (url, refused, strictRefused) => {
   const node = await import("../../scripts/database-env-guard.mjs");
   expect(isProductionDatabaseHost(url as string, { requireProvenSafe: false })).toBe(refused);
   expect(node.isProductionDatabaseHost(url, { requireProvenSafe: false })).toBe(refused);
+  expect(isProductionDatabaseHost(url as string)).toBe(strictRefused);
+  expect(node.isProductionDatabaseHost(url)).toBe(strictRefused);
 });
 
 it.each([
