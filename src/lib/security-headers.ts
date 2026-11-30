@@ -19,7 +19,13 @@ export type SecurityHeader = { key: string; value: string };
 /** Request header middleware sets so Server Components can read the nonce. */
 export const CSP_NONCE_HEADER = "x-nonce";
 
+/** Standalone consent has no scripts; form-action would also block its validated OAuth redirect. */
+export const MCP_OAUTH_CONSENT_CSP =
+  "default-src 'none'; style-src 'unsafe-inline'; base-uri 'none'; frame-ancestors 'none'";
+
 export type ContentSecurityPolicyOptions = {
+  /** Only the exact OAuth consent endpoint uses the standalone, script-free policy. */
+  pathname?: string;
   /**
    * Per-request script nonce (base64). Required for HTML document responses.
    * When present, script-src uses `'nonce-…'` + `'strict-dynamic'` and never
@@ -694,6 +700,8 @@ export function buildContentSecurityPolicy(
   if (!nonce) {
     throw new Error("buildContentSecurityPolicy requires a non-empty nonce");
   }
+
+  if (options.pathname === "/api/oauth/authorize") return MCP_OAUTH_CONSENT_CSP;
 
   // Derive the optional custom Clerk Frontend API host once at module load; malformed or missing
   // configuration adds no source.
