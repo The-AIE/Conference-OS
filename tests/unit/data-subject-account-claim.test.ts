@@ -503,6 +503,8 @@ it('refuses completed watchdog evidence while preserving canonical and legacy fa
   const diff = processReceipt({ subjectEmail: email, requestId: 'request_1', status: 'FAILED', reason: 'ERR_JOB_004' });
   expect(canonicalReceiptDelta('AuditLog', { ...row, diff }, context)).toEqual({});
   expect(canonicalReceiptDelta('AuditLog', { ...row, diff: { from: 'PROCESSING', to: 'FAILED' } }, context)).toEqual({ diff });
+  for (const reason of [undefined, 'ERASURE_FAILED', 'EXPORT_FAILED', 'UNVERIFIED_LINKED_ACCOUNT_ROWS_RETAINED', 'UNSUPPORTED_ACCOUNT_ID_ADDRESS_ONLY', 'UNVERIFIED_LINKED_ACCOUNT_ROWS_RETAINED; UNSUPPORTED_ACCOUNT_ID_ADDRESS_ONLY'])
+    expect(() => canonicalReceiptDelta('AuditLog', { ...row, diff: { ...diff, reason } }, context)).toThrow();
   expect(() => canonicalReceiptDelta('AuditLog', { ...row, diff: processReceipt({ subjectEmail: email, requestId: 'request_1', status: 'COMPLETED' }) }, context)).toThrow();
 });
 it('records address-only refusal discovered during ownership refresh', async () => {

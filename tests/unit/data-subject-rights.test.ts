@@ -1551,6 +1551,7 @@ describe('eraseDataSubject', () => {
       maxWait: ERASE_DATA_SUBJECT_TX_MAX_WAIT_MS,
     });
     expect(statusInsideTx).toBe('COMPLETED');
+    expect(db._state.requests[0]?.activeErasureKey).toBeNull();
     expect(auditCountInsideTx).toBe(1);
     expect(db._lastTx).not.toBe(db);
     const completedOnTx = db._lastTx?.dataSubjectRequest.update.mock.calls.filter(
@@ -1826,6 +1827,8 @@ describe('eraseDataSubject crash-resume (#1725)', () => {
     expect(db._state.requests).toHaveLength(1);
     expect(db._state.requests[0]?.status).toBe('COMPLETED');
     expect(String(db._state.requests[0]?.notes)).toMatch(/no matching records/i);
+    expect(db._state.requests[0]?.activeErasureKey).toBeNull();
+    assertTxOnlyWrites(db, [['dataSubjectRequest', 'update'], ['auditLog', 'create']]);
   });
 
   it.each([null, 'user_unverified'].flatMap(clerkUserId => [false, true].map(noRegistration => ({ clerkUserId, noRegistration }))))('erases live address matches after registration erasure without verified accounts: %s', async ({ clerkUserId, noRegistration }) => {
@@ -3964,4 +3967,14 @@ it.each([{ status: 'FAILED' }, { activeErasureKey: 'changed-claim' }])('rejects 
   expect(db._state.registrations).toEqual(before);
   expect(db._state.requests[0]).toMatchObject({ status: 'FAILED', notes: 'ERASURE_FAILED' });
   expect(db._state.audits).toEqual([]);
+});
+it('uses admitted registration lookup results under another verified mailbox', async () => {
+  const db = createMockDb({ registrations: [makeReg({ email: 'other-mailbox@example.com' }), makeOtherReg()] });
+  const neighbour = structuredClone(db._state.registrations[1]);
+  const result = await eraseDataSubject(db, ERASE_INPUT);
+  expect(result.registrationsUpdated).toBe(1);
+  expect(db._state.registrations[0]).toMatchObject({ email: anonymizeEmail('other-mailbox@example.com'), firstName: REDACTED_NAME, clerkUserId: 'user_subject' });
+  expect(db._state.registrations[1]).toEqual(neighbour);
+  expect(db._state.requests[0]).toMatchObject({ status: 'COMPLETED', activeErasureKey: null });
+  assertTxOnlyWrites(db, [['registration', 'updateMany'], ['dataSubjectRequest', 'update']]);
 });
