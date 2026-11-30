@@ -320,7 +320,7 @@ test("the pre-keyed fixture matches its main-ancestor source including the trans
 // Every other declaration must still equal the pre-PR text, including comments.
 const INTENDED_DECLARATION_CHANGES = {
   // Keyed bookkeeping plus per-side TicketOrder ownership; the other contact is preserved.
-  "erase.ts:eraseDataSubject": "da25e65c4eef4e9324222f9b55319b91db7ca7ade36004e7c0d1dfd631a73aab",
+  "erase.ts:eraseDataSubject": "cd468010d918d843fecd8eb67f7ed7fc52d40ae249d3d91fa7685f3dda0a3aae",
   // Require the key and remove subject data and raw errors from bookkeeping.
   "export.ts:exportDataSubject": "65c3fb4ff29b4ab3242738ca56eb24be1a2eea1ce1ebb44eb8eb4e0c5f4e1ea9",
   // Use the canonical alias module instead of the local unsalted implementation.
@@ -408,6 +408,7 @@ test("the live guard rejects drift in unchanged and intentionally changed declar
     ["subject.ts", "const ERASE_SERIALIZABLE_ATTEMPTS = 3", "const ERASE_SERIALIZABLE_ATTEMPTS = 4"],
     ["export.ts", "Export in progress", "Different export note"],
     ["erase.ts", "purchaserMatches: emails.includes", "purchaserMatches: false && emails.includes"],
+    ["erase.ts", "emails.includes(normalizeSubjectEmail(seat.inviteEmail))", "true"],
   ]) {
     const files = liveFiles().map(file => file.name === fileName ? { ...file, text: file.text.replace(oldText, newText) } : file);
     assert.ok(files.find(file => file.name === fileName).text.includes(newText));

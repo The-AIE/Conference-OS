@@ -2950,7 +2950,6 @@ describe('eraseDataSubject mixed-subject oracle', () => {
   it('redacts a mixed subject to today\'s payloads and is silent on the second pass', async () => {
     const { db, adaErased, mixedCaseErased } = mixedDb();
     const workErased = anonymizeEmail('work@other.com');
-    const guestErased = anonymizeEmail('guest@example.com');
     const speakerErased = anonymizeEmail('speaker@example.com');
     const adaAlias = volunteerErasedAlias('ada@example.com', 'vp_ada');
     const secondAlias = volunteerErasedAlias('ada@example.com', 'vp_second');
@@ -2965,7 +2964,7 @@ describe('eraseDataSubject mixed-subject oracle', () => {
       scholarshipApplicationsUpdated: 2,
       virtualRegistrationsUpdated: 2,
       ticketOrdersUpdated: 4,
-      groupSeatsUpdated: 2,
+      groupSeatsUpdated: 1,
       cfpSubmissionsUpdated: 2,
       speakerCommsUpdated: 3,
       volunteerProfilesUpdated: 2,
@@ -3146,7 +3145,7 @@ describe('eraseDataSubject mixed-subject oracle', () => {
       claimToken: 'claim_ada',
     });
     expect(byId(db._state.seats, 'seat_guest')).toMatchObject({
-      inviteEmail: guestErased,
+      inviteEmail: 'guest@example.com',
       claimToken: 'claim_guest',
     });
     expect(byId(db._state.seats, 'seat_null')).toMatchObject({
@@ -3375,7 +3374,7 @@ describe('eraseDataSubject mixed-subject oracle', () => {
     ]);
     expect(dataFor('ticketOrder', 'ord_blank_company').billingCompany).toBe('');
     expect(dataFor('ticketOrder', 'ord_null_company').billingCompany).toBeNull();
-    expect(groups('groupSeat')).toEqual([['seat_ada'], ['seat_guest']]);
+    expect(groups('groupSeat')).toEqual([['seat_ada']]);
     expect(groups('cfpSubmission')).toEqual([['cfp_ada'], ['cfp_clerk']]);
     expect(groups('speakerComm')).toEqual([
       ['comm_blank_subject'],
@@ -3907,4 +3906,22 @@ describe('DSAR CSV formula injection', () => {
     expect(row.jobTitle).toBe(`'${payload}`);
     expect(row.eventName).toBe(`'${payload}`);
   });
+});
+
+it.each([false, true])('redacts only subject-owned seat invites for live or erased registrations: %s', async erased => {
+  const email = 'ada@example.com';
+  const db = createMockDb({
+    registrations: [makeReg(erased ? registrationErasureUpdate(email) : {}), makeOtherReg()],
+    seats: ['ADA@EXAMPLE.COM', 'Guest@Example.com', null, 'grace@example.com'].map((inviteEmail, i) => ({
+      id: `seat_${i}`, registrationId: i < 3 ? 'reg_subject' : 'reg_other', inviteEmail, claimToken: `claim_${i}`,
+    })),
+  });
+  const before = structuredClone(db._state.seats);
+  const expected = before.map((seat, i) => i === 0 ? { ...seat, inviteEmail: anonymizeEmail(email) } : seat);
+  const first = await eraseDataSubject(db, ERASE_INPUT);
+  expect(first).toMatchObject({ groupSeatsUpdated: 1, alreadyErased: false });
+  expect(db._state.seats).toEqual(expected);
+  const repeat = await eraseDataSubject(db, ERASE_INPUT);
+  expect(repeat).toMatchObject({ groupSeatsUpdated: 0, alreadyErased: true });
+  expect(db._state.seats).toEqual(expected);
 });

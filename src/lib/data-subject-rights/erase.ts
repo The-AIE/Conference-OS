@@ -248,29 +248,6 @@ export async function eraseDataSubject(
             }))
           );
 
-          const seats = await tx.groupSeat.findMany({
-            where: {
-              OR: [
-                ...emails.map((email) => ({
-                  inviteEmail: { equals: email, mode: 'insensitive' as const },
-                })),
-                ...(registrations.length
-                  ? [{ registrationId: { in: registrations.map((r) => r.id) } }]
-                  : []),
-              ],
-            },
-          });
-          const liveSeats = seats.filter(
-            (seat) =>
-              seat.inviteEmail != null && !isAnonymizedEmail(seat.inviteEmail)
-          );
-          groupSeatsUpdated += await writeErasureGroups(
-            (args) => tx.groupSeat.updateMany(args),
-            groupByErasurePayload(liveSeats, (seat) => ({
-              inviteEmail: anonymizeEmail(seat.inviteEmail as string),
-            }))
-          );
-
           const clerkUserIds = [
             ...new Set(
               registrations
@@ -350,6 +327,31 @@ export async function eraseDataSubject(
             }))
           );
         }
+
+        // Invite ownership is independent of registration erasure state.
+        const seats = await tx.groupSeat.findMany({
+          where: {
+            OR: [
+              ...emails.map((email) => ({
+                inviteEmail: { equals: email, mode: 'insensitive' as const },
+              })),
+              ...(registrations.length
+                ? [{ registrationId: { in: registrations.map((r) => r.id) } }]
+                : []),
+            ],
+          },
+        });
+        const liveSeats = seats.filter(
+          (seat) =>
+            seat.inviteEmail != null && !isAnonymizedEmail(seat.inviteEmail) &&
+            emails.includes(normalizeSubjectEmail(seat.inviteEmail))
+        );
+        groupSeatsUpdated += await writeErasureGroups(
+          (args) => tx.groupSeat.updateMany(args),
+          groupByErasurePayload(liveSeats, (seat) => ({
+            inviteEmail: anonymizeEmail(seat.inviteEmail as string),
+          }))
+        );
 
         // Independent of the registration-centric skip above. An already
         // erased registration must not leave a live volunteer profile in place.

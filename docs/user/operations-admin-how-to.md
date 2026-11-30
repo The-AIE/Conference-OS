@@ -613,3 +613,5 @@ credentials, change DNS, or suppress a failing check.
   scope, legal, or owner clarification.
 
 Ticket-order erasure redacts only the purchaser or billing contact whose email matches the subject. The other contact and neighbouring orders remain unchanged.
+
+Group-seat erasure redacts an invite address only when it matches the subject’s address. A seat linked through the subject’s registration can hold someone else’s invite address; that address is preserved, including on repeat erasure.
