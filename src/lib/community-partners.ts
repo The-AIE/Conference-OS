@@ -28,6 +28,7 @@ import {
   type OrgPartnerContactView,
 } from '@/lib/org-partner-contacts';
 import { publicEventSponsorWhere } from '@/lib/public-sponsors';
+import { readPartnerDiscountCodeId } from '@/lib/partner-discount-code';
 
 export type CommunityPartnerRow = {
   /** AffiliateOrganization id — primary handle for quota. */
@@ -44,6 +45,7 @@ export type CommunityPartnerRow = {
   used: number;
   remaining: number;
   notes: string | null;
+  discountCodeId: string | null;
 };
 
 async function ensureCommunityPartnerTier(eventId: string) {
@@ -154,6 +156,7 @@ export async function listCommunityPartners(
       used: usage.used,
       remaining: usage.remaining,
       notes: meta.freeText || null,
+      discountCodeId: readPartnerDiscountCodeId(es?.customBenefits),
     });
   }
   return rows;

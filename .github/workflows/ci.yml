@@ -242,6 +242,31 @@ jobs:
       - run: npx prisma generate
       - name: Integration tests
         run: COS_REQUIRE_POSTGRES=1 npx vitest run --config vitest.integration.config.ts --reporter=verbose
+      - name: DSAR coverage planner proof
+        shell: bash
+        run: |
+          set -euo pipefail
+          proof_dir="$(mktemp -d "${RUNNER_TEMP}/dsar-proof.XXXXXX")"
+          cleanup() {
+            proof_status=$?
+            trap - EXIT
+            if [ -f "${proof_dir}/data/postmaster.pid" ]; then
+              if ! pg_ctl -D "${proof_dir}/data" -m immediate -w stop; then
+                exit 1
+              fi
+            fi
+            rm -rf -- "${proof_dir}" || proof_status=1
+            exit "${proof_status}"
+          }
+          trap cleanup EXIT
+          proof_port="$(node -e 'const s=require("node:net").createServer(); s.listen(0,"127.0.0.1",()=>{console.log(s.address().port);s.close()});')"
+          initdb -D "${proof_dir}/data" --username=dsar_proof --auth=trust --no-locale --encoding=UTF8
+          pg_ctl -D "${proof_dir}/data" -l "${proof_dir}/postgres.log" -o "-h 127.0.0.1 -p ${proof_port} -k ${proof_dir}" -w start
+          createdb -h 127.0.0.1 -p "${proof_port}" -U dsar_proof dsar_coverage_proof
+          DATABASE_URL="$(node -e 'const u=new URL("postgresql://127.0.0.1/dsar_coverage_proof");u.username="dsar_proof";u.port=process.argv[1];console.log(u.href)' "${proof_port}")"
+          export DATABASE_URL
+          npx prisma migrate deploy
+          npx tsx tests/integration/data-subject-coverage.integration.ts
 
   # ---------------------------------------------------------------------------
   # Detect whether this run touches paths that can break build/e2e/Lighthouse.
