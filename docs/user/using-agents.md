@@ -18,6 +18,22 @@ There are two places agents show up:
    site — no setup for them; you edit what it knows in the console
    (Settings → Knowledge Base).
 
+## Approving a connector sign-in
+
+Connecting an MCP client now opens a consent screen after sign-in. Check the
+client name, redirect host, and full redirect URI before choosing **Approve**.
+Client names are supplied by the client and are not verified. Choose **Deny**
+if you did not initiate the connection or do not recognize its destination.
+
+Approval grants Event Administrator access across all events, including expense
+and legal changes. Site administrators also receive site content write access
+when the client exchanges the authorization code. OAuth does not grant system
+administration tools. The screen states these permissions; a requested scope
+such as `mcp` does not reduce them. Consent forms expire after ten minutes; start
+the connection again if the form expires. Forms are also tied to the sign-in
+session that opened them. If you sign out and sign in again, start the connection
+again to get a new form.
+
 ## Organizer skills library
 
 The **organizer skills library** is a set of workflow-shaped `SKILL.md` files
