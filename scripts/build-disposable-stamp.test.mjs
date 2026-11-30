@@ -242,6 +242,10 @@ test("ambiguous database URL TLS inputs fail closed without exposing credentials
     ["repeated sslmode", "postgresql://user:password@database.example/app?sslmode=require&sslmode=verify-full", "sslmode"],
     ["repeated identical sslmode", "postgresql://user:password@database.example/app?sslmode=require&sslmode=require", "sslmode"],
     ["unknown sslmode", "postgresql://user:password@database.example/app?sslmode=allow", "sslmode"],
+    ["unsupported sslnegotiation", "postgresql://user:password@database.example/app?sslnegotiation=prefer", "sslnegotiation"],
+    ["wrong-case sslnegotiation", "postgresql://user:password@database.example/app?sslnegotiation=DIRECT", "sslnegotiation"],
+    ["empty sslnegotiation", "postgresql://user:password@database.example/app?sslnegotiation=", "sslnegotiation"],
+    ["repeated sslnegotiation", "postgresql://user:password@database.example/app?sslnegotiation=direct&sslnegotiation=postgres", "sslnegotiation"],
   ];
 
   for (const [name, databaseUrl, parameter, environment = {}] of cases) {
