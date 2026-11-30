@@ -56,10 +56,11 @@ function provenance(spec: PrimaryModel, row: ErasureRow, read: Read): ExportProv
   if (registration && (!Object.hasOwn(registration.parent, "transferredAt") || registration.parent.transferredAt === undefined)) invalid();
   // Transfer timestamps use the app clock; child creation uses the database clock.
   // Equality is restricted; an explicit post-transfer marker is deferred to #498.
-  const parentTransferredAt = registration?.parent.transferredAt as Date | null | undefined;
+  const inheritedTransfer = parentEvidence.find(item => item?.proof.by === "parent")?.proof.parentTransferredAt;
+  const parentTransferredAt = (registration?.parent.transferredAt ?? inheritedTransfer) as Date | null | undefined;
   const timing = { rowCreatedAt, ...(registration ? { parentTransferredAt } : {}) };
   const matches = (email: PrimaryModel["email"], id: PrimaryModel["id"]) => coverageRowMatches(
-    { ...spec, email, emailList: [], phone: [], id, actor: false }, row, read.context, read.contacts);
+    { ...spec, email, emailList: [], phone: [], id, actor: false }, row, { ...read.context, contactRegistrations: {} }, read.contacts);
   // Log/receipt fields already use strict projection; receipt postfilters cannot prove authorship.
   if (spec.actor) {
     const action = spec.model === "AuditLog" ? row.action : row.name;

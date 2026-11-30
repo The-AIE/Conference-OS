@@ -3,7 +3,7 @@
  * SPDX-License-Identifier: AGPL-3.0-or-later
  */
 import { isDeepStrictEqual } from "node:util";
-import { discoverLedgerIds, subjectLedgerKey, subjectEmailLookupValues } from "./alias";
+import { discoverLedgerIds, subjectLedgerKey } from "./alias";
 import { coverageRowMatches, contactOwnsDependents, harvestSubjectCoverage, subjectCoverageContext, type CoverageContext } from "./coverage";
 import { COVERAGE_MODELS } from "./coverage-models";
 import { PRIMARY_MODELS } from "./primary-models";
@@ -12,8 +12,7 @@ import { canonicalReceiptDelta } from "./receipts";
 import { planErasure, type ErasureDelta } from "./erasure-plan";
 import { readErasureRows, type ErasureRow } from "./erasure-adapters";
 import { VolunteerWaiverErasureManualReviewError, type DataSubjectDb } from "./subject";
-import { readContactRegistrations } from "./copied-identity";
-import { emailValueMatches } from "./redact";
+import { readContactRegistrations, parentIdentityEmail } from "./copied-identity";
 export const ERASURE_POLICIES = Object.freeze([...PRIMARY_MODELS, ...COVERAGE_MODELS].sort((a, b) => a.model.localeCompare(b.model)));
 // These projections contain raw third-party values. Keep them in memory only: never
 // persist, log, or return them as a job step result (P5 / lane 489e).
@@ -56,10 +55,13 @@ export async function discoverSubjectRows(db: DataSubjectDb, input: CoverageCont
   const registrations = await readErasureRows(db, "Registration", subject.registrationIds);
   if (registrations.length !== subject.registrationIds.length) throw new Error("ERASURE_INCOMPLETE_READ");
   subject.registrationEmails = Object.fromEntries(registrations.map(row => [row.id,
-    input.registrationEmails?.[row.id] && emailValueMatches(row.email, subjectEmailLookupValues(subject.subjectEmail))
-      ? input.registrationEmails[row.id] : String(row.email)]));
+    parentIdentityEmail(row.email, input.registrationEmails?.[row.id], subject.subjectEmail)]));
   subject.contactRegistrations = await readContactRegistrations(db, subject.registrationIds, onCandidate);
   subject.cfpIds = primary.idsByDelegate.cfpSubmission ?? [];
+  const submissions = await readErasureRows(db, "CfpSubmission", subject.cfpIds);
+  if (submissions.length !== subject.cfpIds.length) throw new Error("ERASURE_INCOMPLETE_READ");
+  subject.cfpEmails = Object.fromEntries(submissions.map(row => [row.id,
+    parentIdentityEmail(row.email, input.cfpEmails?.[row.id], subject.subjectEmail)]));
   subject.volunteerIds = primary.idsByDelegate.volunteerProfile ?? [];
   const rest = await harvestSubjectCoverage(db, subject, { ...options, models: [...PRIMARY_MODELS.filter(s => s.ownedVia), ...COVERAGE_MODELS] });
   const ids = Object.fromEntries(ERASURE_POLICIES.map(s => [s.model, [...primary.idsByDelegate[s.delegate] ?? [], ...rest.idsByDelegate[s.delegate] ?? []]]));
@@ -68,7 +70,7 @@ export async function discoverSubjectRows(db: DataSubjectDb, input: CoverageCont
 /** Read-only discovery. The pass binds email/account to the claim and re-reads rows;
  * retained projections are trusted in-memory continuity evidence, never external input. */
 export async function discoverErasure(db: DataSubjectDb, input: CoverageContext, retained: readonly RetainedErasureRow[] = [], maxRows = 5000, options: { sameSnapshot?: boolean; passReceiptIds?: readonly string[] } = {}): Promise<ErasureObservation> {
-  const { subject, ids, phoneOnlyRetained, copiedIdentityRetained, onCandidate } = await discoverSubjectRows(db, { ...input, registrationEmails: Object.fromEntries(retained.filter(row => row.model === "Registration" && row.identityEmail).map(row => [row.id, row.identityEmail!])) }, maxRows, options.passReceiptIds);
+  const { subject, ids, phoneOnlyRetained, copiedIdentityRetained, onCandidate } = await discoverSubjectRows(db, { ...input, cfpEmails: Object.fromEntries(retained.filter(row => row.model === "CfpSubmission" && row.identityEmail).map(row => [row.id, row.identityEmail!])), registrationEmails: Object.fromEntries(retained.filter(row => row.model === "Registration" && row.identityEmail).map(row => [row.id, row.identityEmail!])) }, maxRows, options.passReceiptIds);
   const ledgerIds = [...new Set(await discoverLedgerIds(db, subject.subjectEmail))].sort();
   ledgerIds.forEach(id => onCandidate("DataSubjectRequest", id));
   const key = subjectLedgerKey(subject.subjectEmail);
@@ -122,7 +124,9 @@ export async function readSubjectRows(db: DataSubjectDb, observation: Pick<Erasu
     current.set(model, rows);
   }
   const context = { ...observation.subject, phones: [], registrationIds: [] as string[], cfpIds: [] as string[], volunteerIds: [] as string[] };
-  context.registrationEmails = {};
+  const cfpEmails: Record<string, string> = {}, registrationEmails: Record<string, string> = {};
+  context.cfpEmails = cfpEmails;
+  context.registrationEmails = registrationEmails;
   context.contactRegistrations = {};
   const contacts: string[] = [];
   for (const model of roots) {
@@ -132,11 +136,12 @@ export async function readSubjectRows(db: DataSubjectDb, observation: Pick<Erasu
     if (!coverageRowMatches(spec, row, context)) throw new Error("Erasure ownership changed");
     if (model === "Registration") {
       context.registrationIds.push(row.id);
-      context.registrationEmails = { ...context.registrationEmails, [row.id]:
-        observation.subject.registrationEmails?.[row.id] && emailValueMatches(row.email, subjectEmailLookupValues(context.subjectEmail))
-          ? observation.subject.registrationEmails[row.id] : String(row.email) };
+      registrationEmails[row.id] = parentIdentityEmail(row.email, observation.subject.registrationEmails?.[row.id], context.subjectEmail);
     }
-    if (model === "CfpSubmission") context.cfpIds.push(row.id);
+    if (model === "CfpSubmission") {
+      context.cfpIds.push(row.id);
+      cfpEmails[row.id] = parentIdentityEmail(row.email, observation.subject.cfpEmails?.[row.id], context.subjectEmail);
+    }
     if (model === "CrmContact" && contactOwnsDependents(row, context)) contacts.push(row.id);
     if (model === "VolunteerProfile") context.volunteerIds.push(row.id);
   }

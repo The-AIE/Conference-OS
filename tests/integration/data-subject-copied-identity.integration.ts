@@ -40,7 +40,7 @@ describeWithPostgres("copied identity ownership (#489)", getDb => {
       expect(result.status).toBe("COMPLETED");
       expect(result.reason).toBe("COPIED_IDENTITY_ROWS_RETAINED");
       const request = await f.db.dataSubjectRequest.findUniqueOrThrow({ where: { id: result.requestId } });
-      expect(request.notes).toBe("Erasure completed after catalog verification. COPIED_IDENTITY_ROWS_RETAINED: Linked records whose copied email did not match the owned registration were left unchanged and excluded from export. A registration link alone does not prove that these records belong to the subject.");
+      expect(request.notes).toBe("Erasure completed after catalog verification. COPIED_IDENTITY_ROWS_RETAINED: Linked records whose copied email did not match the owned parent were left unchanged and excluded from export. A parent link alone does not prove that these records belong to the subject.");
       const stored = model === "BroadcastRecipient" ? await f.db.broadcastRecipient.findUniqueOrThrow({ where: { id: recipient.id } })
         : model === "CrmContact" ? await f.db.crmContact.findUniqueOrThrow({ where: { id: contact.id } })
           : await f.db.eulaAcceptance.findUniqueOrThrow({ where: { id: acceptance.id } });

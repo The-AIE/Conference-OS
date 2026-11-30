@@ -3,14 +3,21 @@
  * SPDX-License-Identifier: AGPL-3.0-or-later
  */
 
+import type { EraseDataSubjectResult } from "@/lib/data-subject-rights/subject";
+
 /** Success toast copy. Volunteer counters stay visible when registrations are zero. */
 export function erasureSuccessToast(result: {
-  reason?: 'PHONE_ONLY_ROWS_RETAINED' | 'PHONE_ONLY_ROWS_RETAINED; UNVERIFIED_LINKED_ACCOUNT_ROWS_RETAINED' | 'PHONE_ONLY_ROWS_RETAINED; UNSUPPORTED_ACCOUNT_ID_ADDRESS_ONLY' | 'PHONE_ONLY_ROWS_RETAINED; UNVERIFIED_LINKED_ACCOUNT_ROWS_RETAINED; UNSUPPORTED_ACCOUNT_ID_ADDRESS_ONLY' | 'UNVERIFIED_LINKED_ACCOUNT_ROWS_RETAINED' | 'UNSUPPORTED_ACCOUNT_ID_ADDRESS_ONLY' | 'UNVERIFIED_LINKED_ACCOUNT_ROWS_RETAINED; UNSUPPORTED_ACCOUNT_ID_ADDRESS_ONLY';
+  reason?: EraseDataSubjectResult["reason"];
   alreadyErased: boolean;
   registrationsUpdated: number;
   volunteerProfilesUpdated: number;
   volunteerBenefitGrantsUpdated: number;
 }): string {
+  if (result.reason?.endsWith('COPIED_IDENTITY_ROWS_RETAINED')) {
+    const reason = result.reason === 'COPIED_IDENTITY_ROWS_RETAINED' ? undefined
+      : result.reason.slice(0, -'; COPIED_IDENTITY_ROWS_RETAINED'.length) as typeof result.reason;
+    return erasureSuccessToast({ ...result, reason }) + " COPIED_IDENTITY_ROWS_RETAINED: Linked records whose copied email did not match the owned parent were left unchanged and excluded from export. A parent link alone does not prove that these records belong to the subject.";
+  }
   if (result.reason?.startsWith('PHONE_ONLY_ROWS_RETAINED')) {
     const accountReason = result.reason === 'PHONE_ONLY_ROWS_RETAINED; UNVERIFIED_LINKED_ACCOUNT_ROWS_RETAINED' ? 'UNVERIFIED_LINKED_ACCOUNT_ROWS_RETAINED' as const
       : result.reason === 'PHONE_ONLY_ROWS_RETAINED; UNSUPPORTED_ACCOUNT_ID_ADDRESS_ONLY' ? 'UNSUPPORTED_ACCOUNT_ID_ADDRESS_ONLY' as const

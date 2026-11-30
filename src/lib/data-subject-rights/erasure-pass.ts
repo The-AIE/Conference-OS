@@ -34,7 +34,7 @@ export async function executeErasurePass(db: DataSubjectTransactionalDb, observa
       if (Object.keys(delta).length) { rowsUpdated++; counts[model] = (counts[model] ?? 0) + 1; }
       const spec = ERASURE_POLICIES.find(s => s.model === model)!;
       const fields = [...new Set([...Object.keys(spec.redact), ...spec.email ?? [], ...spec.phone ?? [], ...(spec.id ?? []).map(([field]) => field)])];
-      retained.push({ model, id: row.id, ...(model === "Registration" ? { identityEmail: observation.subject.registrationEmails?.[row.id] ?? String(row.email) } : {}), projection: Object.fromEntries(fields.map(field => [field, Object.hasOwn(written, field) ? written[field] : row[field]])) });
+      retained.push({ model, id: row.id, ...(model === "Registration" ? { identityEmail: observation.subject.registrationEmails?.[row.id] ?? String(row.email) } : model === "CfpSubmission" ? { identityEmail: observation.subject.cfpEmails?.[row.id] ?? String(row.email) } : {}), projection: Object.fromEntries(fields.map(field => [field, Object.hasOwn(written, field) ? written[field] : row[field]])) });
     }
     await rewriteDiscoveredLedger(tx, observation.subject.subjectEmail, observation.ledgerIds.filter(id => id !== claim.id));
     await progressErasureRequest(tx, claim, reason ? PHONE_ONLY_RETENTION_NOTE : undefined);

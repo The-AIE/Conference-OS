@@ -71,8 +71,9 @@ export const PRIMARY_MODELS: readonly PrimaryModel[] = [
   },
   {
     delegate: "speakerComm", model: "SpeakerComm", ownership: "owned", exportFields: [], email: ["recipientEmail"],
-    redact: { recipientName: "name", recipientEmail: "alias", body: "text", subject: "text" },
-    mailboxPartitions: [{ email: "recipientEmail", fields: ["recipientName", "recipientEmail", "body", "subject"] }],
+    redact: { recipientName: "name", recipientEmail: "aliasAny", body: "text", subject: "text" },
+    id: [["cfpSubmissionId", "cfp"]], ownedVia: ["cfpSubmissionId"],
+    ownershipJustification: "The communication recipient email must match its owned CFP submission's pre-erasure email.",
   },
   {
     delegate: "volunteerProfile", model: "VolunteerProfile", ownership: "owned", exportFields: [],

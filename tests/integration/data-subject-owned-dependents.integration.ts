@@ -26,6 +26,11 @@ describeWithPostgres("owned dependent erasure (#489)", getDb => {
    const row = await f.db.virtualRegistration.create({ data: { virtualSessionId: session.virtualSession!.id, registrationId: parent.id, email: f.email("alternate"), firstName: "Synthetic Given", lastName: "Synthetic Family", organization: "Synthetic Organization" } });
    const db = f.wrap(f.db), claim = await createErasureRequest(db, f.input(email));
    const subject = subjectCoverageContext({ subjectEmail: email, clerkIds: [account] });
+   const observation = await discoverErasure(db, subject);
+   await f.db.registration.update({ where: { id: parent.id }, data: { email } });
+   await expect(executeErasurePass(db, observation, claim)).rejects.toThrow("Erasure ownership changed");
+   expect(JSON.stringify(await f.db.virtualRegistration.findUniqueOrThrow({ where: { id: row.id } })) === JSON.stringify(row)).toBe(true);
+   await f.db.registration.update({ where: { id: parent.id }, data: { email: row.email } });
    const committed = await executeErasurePass(db, await discoverErasure(db, subject), claim);
    const stored = await f.db.virtualRegistration.findUniqueOrThrow({ where: { id: row.id } });
    // Boolean assertions keep subject values out of failure output.

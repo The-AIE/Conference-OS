@@ -2,18 +2,24 @@
  * Copyright (c) 2026 Mark R. Hinkle
  * SPDX-License-Identifier: AGPL-3.0-or-later
  */
-import { normalizeSubjectEmail } from "./alias";
+import { normalizeSubjectEmail, isAnonymizedEmail, subjectEmailLookupValues } from "./alias";
+import { emailValueMatches } from "./redact";
 import type { DataSubjectDb } from "./subject";
 
 /** These children hold an independent identity; their registration key alone is insufficient. */
 export const COPIED_REGISTRATION_MODELS: ReadonlySet<string> = new Set([
   "VirtualRegistration", "ScholarshipApplication", "SessionSignup", "MediaRegistration", "BroadcastRecipient",
 ]);
-export type RegistrationEmails = Readonly<Record<string, string>>;
+export type ParentEmails = Readonly<Record<string, string>>;
 export type ContactRegistrations = Readonly<Record<string, readonly string[]>>;
 export function copiedEmailMatches(email: unknown, parentEmail: unknown): boolean {
   return typeof email === "string" && typeof parentEmail === "string" &&
     email.trim().length > 0 && normalizeSubjectEmail(email) === normalizeSubjectEmail(parentEmail);
+}
+/** Continuity is valid only after this subject's terminal alias replaces the live parent email. */
+export function parentIdentityEmail(current: unknown, previous: string | undefined, subjectEmail: string): string {
+  if (typeof current !== "string") throw new Error("Invalid parent identity observation");
+  return previous && isAnonymizedEmail(current) && emailValueMatches(current, subjectEmailLookupValues(subjectEmail)) ? previous : current;
 }
 /** Read only registration links; a purchaser contact still needs an email match. */
 export async function readContactRegistrations(db: DataSubjectDb, registrationIds: readonly string[], onCandidate?: (model: string, id: string) => void): Promise<ContactRegistrations> {

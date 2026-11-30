@@ -33,6 +33,9 @@ function assertNoteFormats(module: string, text: string) {
     if (ts.isStringLiteralLike(node)) return [node.text];
     if (ts.isConditionalExpression(node)) return [...formats(node.whenTrue), ...formats(node.whenFalse)];
     if (module === 'erasure-orchestration' && ts.isTemplateExpression(node) && node.getText(source) === '`${notes} ${COPIED_IDENTITY_RETENTION_NOTE}`') {
+      const binding = checker.getSymbolAtLocation(node.templateSpans[1].expression)?.declarations?.[0];
+      const declaration = binding && ts.isImportSpecifier(binding) ? binding.parent.parent.parent : undefined;
+      if (!binding || !ts.isImportSpecifier(binding) || binding.propertyName || !declaration || !ts.isImportDeclaration(declaration) || declaration.moduleSpecifier.getText(source) !== "'./alias'") throw new Error('Unreviewed copied-identity note binding');
       return formats(node.templateSpans[0].expression).map(note => `${note} ${COPIED_IDENTITY_RETENTION_NOTE}`);
     }
     if (ts.isTemplateExpression(node)) return [node.head.text + node.templateSpans.map(span => `0${span.literal.text}`).join('')];
@@ -99,6 +102,7 @@ it.each(['requests', 'alias'])('rejects unguarded note forwarding in %s', module
 
 it('rejects private slots replacing the exact copied-identity retention suffix', () => {
   const text = readFileSync('src/lib/data-subject-rights/erasure-orchestration.ts', 'utf8');
+  expect(() => assertNoteFormats('erasure-orchestration', text.replace("from './alias'", "from './other'"))).toThrow();
   for (const replacement of ['subjectEmail', 'request.subjectEmail']) {
     expect(() => assertNoteFormats('erasure-orchestration', text.replace('${COPIED_IDENTITY_RETENTION_NOTE}', '${' + replacement + '}'))).toThrow();
   }
