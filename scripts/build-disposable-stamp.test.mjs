@@ -36,7 +36,10 @@ function effectiveLedgerConfig(databaseUrl) {
   const client = new pg.Client(pgConfigForDatabaseUrl(databaseUrl, {
     connectionTimeoutMillis: 10_000,
   }));
-  return { host: client.host, ssl: client.ssl, sslnegotiation: client.sslNegotiation };
+  return {
+    database: client.database, host: client.host, port: client.port,
+    ssl: client.ssl, sslnegotiation: client.sslNegotiation, user: client.user,
+  };
 }
 
 function tlsSummary(ssl) {
@@ -62,6 +65,37 @@ test("stamp and ledger preserve TLS negotiation only for TLS connections", async
       assert.equal((await effectiveDefaultStampConfig(url.toString())).sslnegotiation, expected);
     }
   }
+});
+
+test("ambient libpq settings cannot weaken TLS or redirect stamp clients", async (t) => {
+  const names = ["PGSSLNEGOTIATION", "PGSSLMODE", "PGSSLROOTCERT", "PGHOST", "PGHOSTADDR", "PGPORT", "PGDATABASE", "PGUSER", "PGSERVICE", "PGOPTIONS"];
+  const original = Object.fromEntries(names.map((name) => [name, process.env[name]]));
+  t.after(() => names.forEach((name) => original[name] === undefined ? delete process.env[name] : process.env[name] = original[name]));
+
+  await t.test("invalid effective negotiation refuses synchronously", () => {
+    for (const value of ["prefer", "DIRECT", "", "direct"]) {
+      process.env.PGSSLNEGOTIATION = value;
+      assert.throws(
+        () => pgConfigForDatabaseUrl(`postgresql://right@database.example/app?sslmode=${value === "direct" ? "disable" : "verify-full"}`),
+        (error) => error.code === "DATABASE_URL_TLS_AMBIGUOUS" && error.message === "DATABASE_URL TLS policy is ambiguous because of the sslnegotiation parameter. Refusing to connect.",
+      );
+    }
+  });
+
+  await t.test("ambient target and TLS values are pinned", () => {
+  Object.assign(process.env, {
+    PGSSLNEGOTIATION: "postgres", PGSSLMODE: "disable", PGSSLROOTCERT: "/wrong/ca.pem",
+    PGHOST: "wrong.example", PGHOSTADDR: "192.0.2.9", PGPORT: "6543",
+    PGDATABASE: "wrong", PGUSER: "wrong", PGSERVICE: "wrong", PGOPTIONS: "-c search_path=shadow",
+  });
+  const config = effectiveLedgerConfig("postgresql://right@database.example/app?sslmode=verify-full");
+  assert.deepEqual(
+    { host: config.host, port: config.port, database: config.database, user: config.user, ssl: tlsSummary(config.ssl), sslnegotiation: config.sslnegotiation },
+    { host: "database.example", port: 5432, database: "app", user: "right", ssl: { rejectUnauthorized: true, hostnameValidation: true }, sslnegotiation: "postgres" },
+  );
+  const defaults = effectiveLedgerConfig("postgresql://database.example?sslmode=verify-full");
+  assert.deepEqual({ database: defaults.database, user: defaults.user }, { database: pg.defaults.user, user: pg.defaults.user });
+  });
 });
 
 test("stamp reader distinguishes TLS handshake resets through the real Prisma adapter", async (t) => {
