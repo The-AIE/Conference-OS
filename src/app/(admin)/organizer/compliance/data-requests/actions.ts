@@ -6,6 +6,7 @@
 
 import { revalidatePath } from 'next/cache';
 import { requireSiteAdmin } from '@/lib/event-permission';
+import { SubjectExportError } from '@/lib/data-subject-rights/export-error';
 import { prisma } from '@/lib/db';
 import {
   eraseDataSubject,
@@ -25,7 +26,7 @@ export type ExportActionResult =
       csv: string;
       filenameBase: string;
     }
-  | { success: false; error: string };
+  | { success: false; error: string; requestId?: string };
 
 export type EraseActionResult =
   | {
@@ -64,10 +65,12 @@ export async function exportDataSubjectAction(
       csv: result.csv,
       filenameBase: 'dsar-export',
     };
-  } catch {
+  } catch (error) {
+    const requestId = error instanceof SubjectExportError ? error.requestId : undefined;
     return {
       success: false,
-      error: 'Export failed. No artifact was returned.',
+      error: `Export failed. No artifact was returned.${requestId ? ` Request ID: ${requestId}.` : ''}`,
+      ...(requestId ? { requestId } : {}),
     };
   }
 }

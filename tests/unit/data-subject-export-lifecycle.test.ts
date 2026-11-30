@@ -230,3 +230,14 @@ it('documents that email exports exclude phone-only rows even when a matching ph
   expect(withVerifiedPhone.models.Registration).toHaveLength(2);
   expect(withVerifiedPhone.models.ScholarshipApplication).toHaveLength(1);
 });
+
+it('attaches the created ledger ID to a sanitized export failure', async () => {
+  const state = database();
+  vi.mocked(findUserIdsWithVerifiedEmail).mockRejectedValueOnce(new Error('bob@example.test private provider error'));
+  const error = await run(state).catch(error => error);
+  expect(error.message).toBe('EXPORT_FAILED');
+  expect(error.requestId).toBe(state.rows('dataSubjectRequest')[0].id);
+  expect(state.rows('dataSubjectRequest')[0].status).toBe('FAILED');
+  expect(JSON.stringify(error)).not.toContain('bob@example.test');
+  expect(error.cause).toBeUndefined();
+});

@@ -216,12 +216,9 @@ the checkout test to Stripe.
   trailing trivia. The shared normalizer parses once and compares each directive's
   verbatim text, token position and line attachment. Regression and mutation
   coverage lives in `scripts/source-comment-directive-guard.test.mjs`.
-  Four exact DSAR comments are temporarily listed in `DSAR_HISTORY_BASELINE`:
-  `src/inngest/data-subject-request-watchdog.ts:6,100`,
-  `src/lib/data-subject-rights/subject.ts:75`, and
-  `src/lib/data-subject-rights/index.ts:6`. The coordinator's follow-up belongs
-  to the #409 stack; #413 remains open. The exception matches file, line, and
-  complete comment text, so edits or additional history are not exempt.
+  `DSAR_HISTORY_BASELINE` is empty. The four retired DSAR comment exceptions
+  are covered by negative tests that reject restoring their exact text, path,
+  and line or introducing modified history comments. #413 remains open.
 
 ### Where CI runs each layer
 
@@ -487,7 +484,7 @@ once. That coverage landed in #1725.
 ## Subject-export PostgreSQL proof
 
 `COS_REQUIRE_POSTGRES=1 npx vitest run --config vitest.integration.config.ts tests/integration/data-subject-export.test.ts --reporter=verbose`
-runs the public exporter against migrated PostgreSQL with a one-connection application pool and a separate control connection. The existing CI `integration` job discovers this suite; it is not a standalone script excluded from Vitest. The shared harness creates a disposable loopback server without reading ambient database URLs; the suite creates `dsar_coverage_proof` on that server and validates it with `proofTarget` before migration. PostgreSQL 16 binaries must be on `PATH`.
+runs the public exporter against migrated PostgreSQL with a one-connection application pool and a separate control connection. The existing CI `integration` job discovers this suite; it is not a standalone script excluded from Vitest. The shared harness creates a disposable loopback server without reading ambient database URLs; the suite creates `dsar_coverage_proof` on that server and validates it with `proofTarget` before migration. The harness requires `initdb`, `pg_ctl`, and `postgres` on `PATH`; CI installs PostgreSQL 16, but the harness does not enforce a major version.
 
 The database proof covers direct email, verified account, owned-parent, outgoing-edge, ordinary actor and historical receipt paths with synthetic rows. It compares exact per-model counts, JSON/CSV output, stored source rows and new keyed receipts, repeats the export, and commits a transfer plus insertion between snapshot discovery and hydration. It also checks live DSAR index validity/definitions and both natural and forced index plans on an analyzed newsletter table. The unit parity suite exercises all 52 personal model policies; the PostgreSQL proof uses representative models and does not claim every model or database locale was tested. The identity provider is substituted with fixed verified account evidence; provider networking is outside this proof.
 

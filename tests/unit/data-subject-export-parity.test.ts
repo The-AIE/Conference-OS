@@ -21,20 +21,21 @@ beforeEach(() => vi.stubEnv("DATA_SUBJECT_ERASURE_KEY", "71".repeat(32)));
 afterEach(() => { vi.restoreAllMocks(); vi.unstubAllEnvs(); });
 const personal = policies.filter(p => p.ownership === "owned");
 const subject = subjectCoverageContext({ subjectEmail: email, clerkIds: ["user_Ada"] });
-const forbidden = [foreign, "Bob Brown", "2025550198", "+45 20.25.55.01", "2025-55-01 98", "never-export"];
-function seed() {
+const forbidden = [foreign, "Bob", "Brown", "ForeignBillingContact", "user_Bob", "2025550198", "+45 20.25.55.01", "2025-55-01 98", "never-export"];
+function seed(foreignOwner = false) {
   return Object.fromEntries(policies.map(spec => [spec.delegate, [false, true].map(neighbour => {
     const row = { ...fixture(spec.model, neighbour).row, ...exportRow(spec.model, neighbour) };
     if (!neighbour) for (const [field, treatment] of Object.entries(EXPORT_POLICIES.find(p => p.model === spec.model)?.fields ?? {})) {
-      if (typeof treatment !== "object" || !("authored" in treatment) || treatment.authored !== "other") continue;
+      if (typeof treatment !== "object" || !("authored" in treatment) || treatment.authored !== "other" && !(foreignOwner && treatment.ownerEmailField)) continue;
+      if (foreignOwner && treatment.ownerEmailField) row[treatment.ownerEmailField] = foreign;
       row[field] = treatment.kind === "strings" ? forbidden : /^(json|answer)/.test(treatment.kind)
         ? Object.fromEntries(forbidden.map(value => [value, { [value]: value }])) : forbidden.join(" ");
     }
     return row;
   })]));
 }
-async function exported() {
-  const state = database(seed());
+async function exported(foreignOwner = false) {
+  const state = database(seed(foreignOwner));
   const before = policies.map(p => structuredClone(state.rows(p.delegate)));
   const result = await exportDataSubject(state.db, { subjectEmail: email, requestedByClerkId: "user_operator" });
   for (const [i, spec] of policies.entries()) {
@@ -57,6 +58,29 @@ function assertArtifact(result: Awaited<ReturnType<typeof exported>>) {
 }
 it("projects all catalog models without foreign rows, strict-field identifiers or source writes", async () => {
   assertArtifact(await exported());
+});
+it("withholds foreign owner-side fields on included rows across the catalog", async () => {
+  const result = await exported(true);
+  assertArtifact(result);
+  const ownerFields = EXPORT_POLICIES.flatMap(policy => Object.entries(policy.fields).flatMap(([field, treatment]) =>
+    typeof treatment === "object" && "ownerEmailField" in treatment && treatment.ownerEmailField
+      ? [{ model: policy.model, field, owner: treatment.ownerEmailField }] : []));
+  expect(ownerFields.length).toBeGreaterThan(0);
+  for (const { model, field, owner } of ownerFields) {
+    expect(result.bundle.models[model][0][owner], `${model}.${owner}`).toBe("[redacted]");
+    expect(result.bundle.models[model][0][field], `${model}.${field}`).toBe("[redacted]");
+  }
+});
+it("detects a projection that trusts a mismatched owner email", async () => {
+  const original = projection.projectExportRow;
+  vi.spyOn(projection, "projectExportRow").mockImplementation((model, row, ...rest) => {
+    const unsafe = { ...row };
+    for (const treatment of Object.values(EXPORT_POLICIES.find(p => p.model === model)!.fields)) {
+      if (typeof treatment === "object" && "ownerEmailField" in treatment && treatment.ownerEmailField) unsafe[treatment.ownerEmailField] = email;
+    }
+    return original(model, unsafe, ...rest);
+  });
+  await expect(exported(true).then(assertArtifact)).rejects.toThrow();
 });
 it("exposes the declared identity-field exception to universal foreign-identifier exclusion", async () => {
   const state = database({ volunteerProfile: [{ ...exportRow("VolunteerProfile"), name: forbidden.join(" ") }] });
@@ -93,8 +117,15 @@ it("detects an erasure adapter that is listed but never writes", async () => {
   const state = database({ newsletterSubscriber: [fixture("NewsletterSubscriber").row] });
   const claim = { id: "request", subjectEmail: subjectLedgerKey(email), activeErasureKey: accountErasureKey("user_Ada") };
   state.rows("dataSubjectRequest").push({ ...claim, type: "ERASURE", status: "PROCESSING", updatedAt: new Date(), requestedByClerkId: "user_operator" });
-  vi.spyOn(adapters, "applyErasureDelta").mockResolvedValue({});
-  await executeErasurePass(state.db, await discoverErasure(state.db, subject), claim);
+  const before = structuredClone(state.rows("newsletterSubscriber"));
+  // Report a nonempty terminal projection without performing the corresponding write.
+  const adapter = vi.spyOn(adapters, "applyErasureDelta").mockResolvedValue({ email: "erased@example.test" });
+  const pass = await executeErasurePass(state.db, await discoverErasure(state.db, subject), claim);
+  expect(adapter).toHaveBeenCalledWith(expect.anything(), "NewsletterSubscriber", "subject", expect.objectContaining({ email: expect.any(String) }));
+  expect(pass.counts.NewsletterSubscriber).toBe(1);
+  expect(pass.retained[0].projection.email).toBe("erased@example.test");
+  expect(state.calls.filter(c => c.delegate === "newsletterSubscriber" && ["update", "updateMany"].includes(c.method))).toEqual([]);
+  expect(state.rows("newsletterSubscriber")).toEqual(before);
   expect(() => expect(state.rows("newsletterSubscriber")[0]).toEqual({ ...fixture("NewsletterSubscriber").row, ...fixture("NewsletterSubscriber").terminal })).toThrow();
 });
 it("rejects a collector iteration that silently omits a populated model", async () => {

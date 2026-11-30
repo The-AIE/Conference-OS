@@ -74,6 +74,7 @@ export function DataRequestsClient({ requests }: Props) {
       const result = await exportDataSubjectAction(email);
       if (!result.success) {
         toast.error(result.error);
+        router.refresh();
         return;
       }
       downloadText(
@@ -283,6 +284,7 @@ export function DataRequestsClient({ requests }: Props) {
             <table className="min-w-full divide-y divide-gray-700 text-left text-sm">
               <thead className="bg-gray-900/80 text-xs uppercase tracking-wide text-gray-400">
                 <tr>
+                  <th className="px-4 py-3 font-medium">Request ID</th>
                   <th className="px-4 py-3 font-medium">Requested</th>
                   <th className="px-4 py-3 font-medium">Type</th>
                   <th className="px-4 py-3 font-medium">Subject</th>
@@ -294,6 +296,7 @@ export function DataRequestsClient({ requests }: Props) {
               <tbody className="divide-y divide-gray-800 bg-gray-950/40 text-gray-200">
                 {requests.map((row) => (
                   <tr key={row.id}>
+                    <td className="whitespace-nowrap px-4 py-3 font-mono text-xs">{row.id}</td>
                     <td className="whitespace-nowrap px-4 py-3 text-gray-400">
                       {format(new Date(row.requestedAt), 'yyyy-MM-dd HH:mm')}
                     </td>

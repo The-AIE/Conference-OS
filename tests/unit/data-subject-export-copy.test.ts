@@ -15,3 +15,13 @@ it("pins the operator explanation of export scope and authored-content limits", 
   expect(html).not.toContain("Exports never include other subjects");
   expect(html).not.toContain("bundle of all data held");
 });
+
+it("shows the complete request ID beside its ledger status", () => {
+  const html = renderToStaticMarkup(createElement(DataRequestsClient, { requests: [{
+    id: "request_opaque_123", type: "EXPORT", subjectEmail: "keyed-ledger-value", status: "FAILED",
+    requestedByClerkId: null, notes: "EXPORT_FAILED", requestedAt: "2026-01-01T00:00:00.000Z", completedAt: null,
+  }] }));
+  expect(html).toContain(">Request ID</th>");
+  expect(html).toContain(">request_opaque_123</td>");
+  expect(html).toContain(">FAILED</span>");
+});

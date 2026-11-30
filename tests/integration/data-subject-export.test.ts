@@ -11,6 +11,7 @@ import pg from "pg";
 import { describeWithPostgres } from "../helpers/postgres-harness";
 import { proofTarget, runProof } from "./data-subject-proof-helpers";
 import { exportDataSubject } from "@/lib/data-subject-rights/export";
+import * as discovery from "@/lib/data-subject-rights/erasure-discovery";
 import { collectSubjectExport } from "@/lib/data-subject-rights/export-read";
 import { EXPORT_POLICIES } from "@/lib/data-subject-rights/export-fields";
 import { subjectLedgerKey } from "@/lib/data-subject-rights/alias";
@@ -52,7 +53,7 @@ describeWithPostgres("catalog subject export PostgreSQL proof", getDb => {
       await db.userProfile.create({ data: { clerkUserId: "user_SyntheticAda", bio: "Verified account biography" } });
       await db.ticketOrder.create({ data: { requestKey: "synthetic-request", eventId: event.id,
         purchaserFirstName: "Bob", purchaserLastName: "Brown", purchaserEmail: other,
-        billingCompany: foreignText, billingContactName: foreignText, billingEmail: email, billingAddress: foreignText,
+        billingCompany: foreignText, billingContactName: "ForeignBillingContact", billingEmail: email, billingAddress: foreignText,
         amountCents: 100, dueAt: stamp } });
       const group = await db.groupOrder.create({ data: { requestKey: "synthetic-group", eventId: event.id, ticketTypeId: event.ticketTypes[0].id,
         purchaserFirstName: "Bob", purchaserLastName: "Brown", purchaserEmail: other,
@@ -76,7 +77,7 @@ describeWithPostgres("catalog subject export PostgreSQL proof", getDb => {
         await db.domainEvent.create({ data: { actorType: "HUMAN", actorId, name: "ordinary", payload: { [other]: foreignText } } });
       }
       const historical = await db.dataSubjectRequest.create({ data: { type: "EXPORT", status: "COMPLETED", subjectEmail: email } });
-      await db.auditLog.create({ data: { actorType: "HUMAN", actorId: "user_Staff", action: "data_subject.export",
+      await db.auditLog.create({ data: { actorType: "HUMAN", actorId: "user_Staff", action: "data_subject.export", createdAt: stamp,
         entityType: "DataSubjectRequest", entityId: historical.id, diff: { subjectEmail: email, [other]: foreignText } } });
       const tables = ["Registration", "RegistrationAnswer", "DirectoryProfile", "UserProfile", "TicketOrder", "GroupOrder", "GroupSeat",
         "VolunteerProfile", "VolunteerBenefitGrant", "CrmContact", "CrmContactEnrichment", "CrmContactLink", "AttendeeConsent", "CommPreference",
@@ -97,7 +98,9 @@ describeWithPostgres("catalog subject export PostgreSQL proof", getDb => {
       expect(first.bundle.models.TicketOrder[0].billingContactName).toBe("[redacted]");
       expect(JSON.parse(first.json)).toEqual(first.bundle);
       expect(first.csv.split(/\r?\n/)[1]).toContain("row-1");
-      for (const value of [other, "Bob Brown", "+45 20.25.55.01", "user_ForeignAccount"]) {
+      // Only the historical process receipt has this timestamp; count alone cannot prove its inclusion.
+      expect(first.bundle.models.AuditLog.filter(row => row.createdAt === stamp.toISOString())).toHaveLength(1);
+      for (const value of [other, "Bob", "Brown", "ForeignBillingContact", "+45 20.25.55.01", "user_ForeignAccount"]) {
         expect(first.json).not.toContain(value); expect(first.csv).not.toContain(value);
       }
       const second = await exportDataSubject(db, { subjectEmail: email, requestedByClerkId: "user_Operator" });
@@ -127,19 +130,25 @@ describeWithPostgres("catalog subject export PostgreSQL proof", getDb => {
         await control.query('DROP TRIGGER reject_export_receipt ON "AuditLog"');
         await control.query('DROP FUNCTION reject_export_receipt()');
       }], []);
-      // A control connection commits a transfer after the first snapshot read,
-      // before parent hydration. The application adapter still has only one connection.
+      // Commit after all indexed discovery, before the first hydration query.
+      // The application adapter still has only one connection.
       let transferred = false;
-      const intercepted = db.$extends({ query: { $allOperations: async ({ operation, args, query }) => {
-        const result = await query(args);
-        if (!transferred && operation === "$queryRaw") {
-          transferred = true;
+      const discover = discovery.discoverSubjectRows;
+      const barrier = vi.spyOn(discovery, "discoverSubjectRows").mockImplementationOnce(async (...args) => {
+        const observation = await discover(...args);
+        expect(observation.ids.Registration).toContain(registration.id);
+        expect(observation.ids.NewsletterSubscriber).toEqual([]);
+        await control.query('BEGIN');
+        try {
           await control.query('UPDATE "Registration" SET email = $1, "clerkUserId" = NULL, "transferredAt" = now() WHERE id = $2', [other, registration.id]);
           await control.query('INSERT INTO "NewsletterSubscriber" (id, email, source) VALUES ($1, $2, $3)', ["snapshot-insert", email, "proof"]);
-        }
-        return result;
-      } } });
-      const during = await collectSubjectExport(intercepted as unknown as PrismaClient, { subjectEmail: email });
+          await control.query('COMMIT');
+        } catch (error) { await control.query('ROLLBACK'); throw error; }
+        transferred = true;
+        return observation;
+      });
+      const during = await collectSubjectExport(db, { subjectEmail: email });
+      barrier.mockRestore();
       expect(transferred).toBe(true);
       expect(during.models.Registration).toHaveLength(1);
       expect(during.models.RegistrationAnswer[0].value).toEqual(["Synthetic answer"]);
@@ -161,6 +170,6 @@ describeWithPostgres("catalog subject export PostgreSQL proof", getDb => {
         }
         return [];
       } }, "NewsletterSubscriber", "email", [email]);
-    }, [], [() => db.$disconnect(), () => control.end(), async () => { vi.unstubAllEnvs(); }]);
+    }, [], [() => db.$disconnect(), () => control.end(), async () => { vi.restoreAllMocks(); vi.unstubAllEnvs(); }]);
   }, 180_000);
 });

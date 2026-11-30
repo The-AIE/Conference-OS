@@ -7,6 +7,7 @@ vi.mock('next/cache', () => ({ revalidatePath: vi.fn() }));
 vi.mock('@/lib/event-permission', () => ({ requireSiteAdmin: vi.fn(async () => 'user_operator') }));
 vi.mock('@/lib/db', () => ({ prisma: {} }));
 vi.mock('@/lib/data-subject-rights', async original => ({ ...await original<object>(), exportDataSubject: vi.fn() }));
+import { SubjectExportError } from '@/lib/data-subject-rights/export-error';
 import { exportDataSubject } from '@/lib/data-subject-rights';
 import { requireSiteAdmin } from '@/lib/event-permission';
 import { exportDataSubjectAction } from '@/app/(admin)/organizer/compliance/data-requests/actions';
@@ -25,4 +26,17 @@ it('pins validation and refuses export when authorization fails', async () => {
   vi.mocked(requireSiteAdmin).mockRejectedValueOnce(new Error('private role'));
   expect(await exportDataSubjectAction('ada@example.test')).toEqual({ success: false, error: 'Export failed. No artifact was returned.' });
   expect(exportDataSubject).not.toHaveBeenCalled();
+});
+
+it('returns only the opaque request ID and fixed failure copy after a ledgered failure', async () => {
+  vi.mocked(exportDataSubject).mockRejectedValue(new SubjectExportError('request_1'));
+  expect(await exportDataSubjectAction('ada@example.test')).toEqual({
+    success: false, requestId: 'request_1', error: 'Export failed. No artifact was returned. Request ID: request_1.',
+  });
+});
+it('omits the request ID when no ledger row exists and ignores untrusted error properties', async () => {
+  for (const error of [new SubjectExportError(), Object.assign(new Error('private'), { requestId: 'bob@example.test' })]) {
+    vi.mocked(exportDataSubject).mockRejectedValue(error);
+    expect(await exportDataSubjectAction('ada@example.test')).toEqual({ success: false, error: 'Export failed. No artifact was returned.' });
+  }
 });

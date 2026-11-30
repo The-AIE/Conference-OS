@@ -332,7 +332,7 @@ const INTENDED_DECLARATION_CHANGES = {
   // P5 resolves the exact entry bridge to the live catalog orchestration body.
   "erase.ts:eraseDataSubject": ERASURE_ACTIVATION.sha256,
   // PR 3 activates projected exports with atomic completion and no history writes.
-  "export.ts:exportDataSubject": "5b98b889ab1e2ad7f993cfaf3f6a886ec8a892909102e70d0ef5c98817f47189",
+  "export.ts:exportDataSubject": "4fc1136a4580eddc032dbc05c950c4b8515ab071547abf0c283d213d8e43ab8f",
   "export.ts:DataSubjectExportBundle": "611ea31c18a5ea4d4f55ff5054edde286aee612cb7ca3b125fe91f8a72f534af",
   // CSV now consumes sanitized scalars in export-serialize.ts; answers open in projection.
   "export.ts:filterExportRowsToSubject": "3fb35ae8496f332216e74da5503884848cd4989f5dcc4f3cba4496bbdbdc3208",
@@ -446,6 +446,7 @@ test("the live guard rejects drift in unchanged and intentionally changed declar
     ["subject.ts", "const ERASE_DATA_SUBJECT_TX_TIMEOUT_MS = 60_000", "const ERASE_DATA_SUBJECT_TX_TIMEOUT_MS = 30_000"],
     ["erase.ts", "Erasure completed (no matching records; no-op).", "Different erasure note"],
     ["export.ts", "Export in progress", "Different export note"],
+    ["export.ts", "new SubjectExportError(requestId)", "new SubjectExportError(subjectEmail)"],
   ]) {
     const files = liveFiles().map(file => file.name === fileName ? { ...file, text: file.text.replace(oldText, newText) } : file);
     assert.ok(files.find(file => file.name === fileName).text.includes(newText));

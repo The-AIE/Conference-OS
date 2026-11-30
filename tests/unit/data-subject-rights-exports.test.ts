@@ -213,7 +213,7 @@ describe('data-subject-rights public exports', () => {
 
 const SPLIT_DIR = path.resolve('src/lib/data-subject-rights');
 const SPLIT_MODULES = [
-  'alias.ts', 'coverage-models.ts', 'coverage.ts', 'email-identity.ts', 'email-lookup.ts', 'erase.ts', 'erasure-adapters.ts', 'erasure-discovery.ts', 'erasure-orchestration.ts', 'erasure-pass.ts', 'erasure-plan.ts', 'erasure-verification.ts', 'export-fields.ts', 'export-projection.ts', 'export-read.ts', 'export-serialize.ts', 'export.ts', 'index.ts', 'inventory.ts',
+  'alias.ts', 'coverage-models.ts', 'coverage.ts', 'email-identity.ts', 'email-lookup.ts', 'erase.ts', 'erasure-adapters.ts', 'erasure-discovery.ts', 'erasure-orchestration.ts', 'erasure-pass.ts', 'erasure-plan.ts', 'erasure-verification.ts', 'export-error.ts', 'export-fields.ts', 'export-projection.ts', 'export-read.ts', 'export-serialize.ts', 'export.ts', 'index.ts', 'inventory.ts',
   'phone-lookup.ts', 'primary-models.ts', 'receipts.ts', 'redact.ts', 'requests.ts', 'subject.ts', 'volunteers.ts',
 ] as const;
 const MODULE_LINE_CAP = 500;
@@ -237,7 +237,8 @@ const ALLOWED_SIBLINGS: Record<(typeof SPLIT_MODULES)[number], ReadonlySet<strin
   'receipts.ts': new Set(['alias.ts', 'email-lookup.ts', 'redact.ts']),
   'subject.ts': new Set(['email-identity.ts', 'alias.ts']),
   'volunteers.ts': new Set(['subject.ts', 'alias.ts']),
-  'export.ts': new Set(['subject.ts', 'alias.ts', 'receipts.ts', 'export-read.ts', 'export-serialize.ts']),
+  'export-error.ts': new Set(),
+  'export.ts': new Set(['export-error.ts', 'subject.ts', 'alias.ts', 'receipts.ts', 'export-read.ts', 'export-serialize.ts']),
   'export-serialize.ts': new Set(['coverage-models.ts', 'export-fields.ts', 'export-projection.ts', 'inventory.ts', 'export-read.ts', 'export.ts']),
   // P5 public entry delegates only to the reviewed catalog orchestration.
   'erase.ts': new Set(['erasure-orchestration.ts']),
@@ -439,7 +440,7 @@ it.each(['erasure-orchestration.ts', 'erasure-verification.ts'] as const)('%s pe
   expect(() => assertAllowedSiblingEdges(file, "import { value } from './volunteers';")).toThrow();
 });
 
-it.each(['export.ts', 'export-serialize.ts', 'receipts.ts'] as const)('%s rejects unlisted dependencies after export activation', file => {
+it.each(['export.ts', 'export-error.ts', 'export-serialize.ts', 'receipts.ts'] as const)('%s rejects unlisted dependencies after export activation', file => {
   for (const dependency of ALLOWED_SIBLINGS[file]) expect(() => assertAllowedSiblingEdges(file, `import { value } from './${dependency.slice(0, -3)}';`)).not.toThrow();
   expect(() => assertAllowedSiblingEdges(file, "import { value } from './volunteers';")).toThrow();
 });
