@@ -12,6 +12,60 @@ import { evaluateSources } from "./check-middleware-split.mjs";
 
 const root = path.resolve(path.dirname(fileURLToPath(import.meta.url)), "..");
 
+test("only the exact OAuth pathname additions to both CSP declarations are accepted (#518)", () => {
+  // Literal pre-change declarations keep the test valid after #518 merges.
+  const before = `
+const REQUEST_ID_HEADER = "x-request-id";
+function nextWithCsp(req: NextRequest): NextResponse {
+  const nonce = createCspNonce();
+  const csp = buildContentSecurityPolicy({ nonce });
+  const requestId = resolveRequestId(req);
+  const requestHeaders = new Headers(req.headers);
+  requestHeaders.set(CSP_NONCE_HEADER, nonce);
+  // Next reads CSP from the request during render to attach nonces.
+  requestHeaders.set("Content-Security-Policy", csp);
+  requestHeaders.set(REQUEST_ID_HEADER, requestId);
+  // Expose the pathname to server layouts that enforce route-aware access gates.
+  requestHeaders.set("x-pathname", req.nextUrl.pathname);
+
+  const response = NextResponse.next({
+    request: { headers: requestHeaders },
+  });
+  response.headers.set("Content-Security-Policy", csp);
+  return withRequestId(response, requestId);
+}
+
+/** Attach the same CSP policy to redirects / non-next responses. */
+function withCspHeader(response: NextResponse, req: NextRequest): NextResponse {
+  // Prefer reusing a nonce already minted on this request if present.
+  const existing = req.headers.get(CSP_NONCE_HEADER);
+  const nonce = existing && existing.length > 0 ? existing : createCspNonce();
+  response.headers.set(
+    "Content-Security-Policy",
+    buildContentSecurityPolicy({ nonce }),
+  );
+  return withRequestId(response, resolveRequestId(req));
+}
+`;
+  const after = before.replaceAll(
+    "buildContentSecurityPolicy({ nonce })",
+    "buildContentSecurityPolicy({ nonce, pathname: req.nextUrl.pathname })",
+  );
+  assert.notEqual(before, after);
+  const evaluate = (source, base = before) => evaluateSources(base, [{ name: "src/lib/middleware/request-id.ts", source }]);
+  assert.equal(evaluate(after).status, "ok");
+  for (const changed of [
+    after.replaceAll("pathname: req.nextUrl.pathname", "pathname: req.nextUrl.pathname + '/extra'"),
+    after.replaceAll("{ nonce, pathname:", "{ pathname:"),
+    after.replace('requestHeaders.set("x-pathname", req.nextUrl.pathname);', ""),
+    after.replace("return withRequestId(response, resolveRequestId(req));", "return response;"),
+    after.replace('const REQUEST_ID_HEADER = "x-request-id";', 'const REQUEST_ID_HEADER = "x-other-id";'),
+    after + "\nfunction extra() {}\n",
+  ]) assert.equal(evaluate(changed).status, "mismatch", changed);
+  // An exception is a specific before/after pair, never a waiver by declaration name.
+  assert.equal(evaluate(after, before.replace("const nonce = createCspNonce();", 'const nonce = "fixed";')).status, "mismatch");
+});
+
 test("identical declarations pass, including trailing whitespace and CRLF", () => {
   const base = "export function alpha() {\n  return 1;  \r\n}\r\n";
   const after = "export function alpha() {\n  return 1;\n}\n";

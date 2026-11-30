@@ -16,19 +16,23 @@ import {
 const API_KEY_PATTERN = /^cos_[0-9a-f]{48}$/;
 const API_KEY_PREFIX_LENGTH = 12;
 
-export type ApiScope =
-  | "events:read" | "events:write"
-  | "registrations:read" | "registrations:write"
-  | "scholarships:read" | "scholarships:write"
-  | "cfp:read" | "cfp:write"
-  | "sessions:read" | "sessions:write"
-  | "rooms:read" | "rooms:write"
-  | "sponsors:read" | "sponsors:write"
-  | "comms:read" | "comms:write"
-  | "reports:read"
-  | "faq:read" | "faq:write"
-  | "checkin:write"
-  | "mcp";
+/** Runtime list and type share one source so key minting rejects unknown scopes. */
+export const API_SCOPES = [
+  "events:read", "events:write",
+  "registrations:read", "registrations:write",
+  "scholarships:read", "scholarships:write",
+  "cfp:read", "cfp:write",
+  "sessions:read", "sessions:write",
+  "rooms:read", "rooms:write",
+  "sponsors:read", "sponsors:write",
+  "comms:read", "comms:write",
+  "reports:read",
+  "faq:read", "faq:write",
+  "checkin:write", "mcp",
+  // Existing opt-in MCP tool scopes; ordinary role defaults do not grant these.
+  "expenses:write", "legal:write", "homepage:write",
+] as const;
+export type ApiScope = (typeof API_SCOPES)[number];
 
 export interface ApiAuthResult {
   keyId: string;

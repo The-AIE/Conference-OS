@@ -176,75 +176,7 @@ async function findSubjectVolunteerEvidence(
   };
 }
 
-function serializeVolunteerProfile(profile: VolunteerProfileRow) {
-  return {
-    id: profile.id,
-    eventId: profile.eventId,
-    email: profile.email,
-    emailNormalized: profile.emailNormalized,
-    name: profile.name,
-    phone: profile.phone,
-    interests: profile.interests,
-    availability: profile.availability,
-    skills: profile.skills,
-    otherHelp: profile.otherHelp,
-    internalNotes: profile.internalNotes,
-    status: profile.status,
-    statusUpdatedAt: profile.statusUpdatedAt,
-    statusUpdatedById: profile.statusUpdatedById,
-    createdAt: profile.createdAt,
-    updatedAt: profile.updatedAt,
-  };
-}
-
-function serializeVolunteerGrant(grant: VolunteerGrantRow) {
-  return {
-    id: grant.id,
-    profileId: grant.profileId,
-    benefitKey: grant.benefitKey,
-    labelSnapshot: grant.labelSnapshot,
-    conditionsSnapshot: grant.conditionsSnapshot,
-    status: grant.status,
-    fulfilledAt: grant.fulfilledAt,
-    fulfilledById: grant.fulfilledById,
-    createdAt: grant.createdAt,
-    updatedAt: grant.updatedAt,
-  };
-}
-
-/**
- * Subject-owned acceptance fields only. Waiver-version catalog text is not
- * copied, and a version from another event contributes no version number.
- */
-function serializeVolunteerAcceptance(
-  acceptance: VolunteerAcceptanceRow,
-  profileEventId: string | undefined
-) {
-  const versionRow = acceptance.waiverVersion;
-  const version =
-    versionRow &&
-    profileEventId != null &&
-    acceptance.eventId === profileEventId &&
-    versionRow.eventId === acceptance.eventId
-      ? versionRow.version
-      : null;
-  return {
-    id: acceptance.id,
-    eventId: acceptance.eventId,
-    profileId: acceptance.profileId,
-    waiverVersionId: acceptance.waiverVersionId,
-    version,
-    textSnapshot: acceptance.textSnapshot,
-    textSha256: acceptance.textSha256,
-    typedName: acceptance.typedName,
-    acceptedAt: acceptance.acceptedAt,
-  };
-}
-
 export {
   findSubjectVolunteerEvidence,
   findSubjectVolunteerProfiles,
-  serializeVolunteerAcceptance,
-  serializeVolunteerGrant,
-  serializeVolunteerProfile,
 };
