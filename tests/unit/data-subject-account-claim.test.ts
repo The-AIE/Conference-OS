@@ -315,7 +315,7 @@ it.each([false, true])('registration-linked account is erased only with verified
   } else {
     expect(foreign).toEqual(untouched);
     expect(result.reason).toBe('UNVERIFIED_LINKED_ACCOUNT_ROWS_RETAINED');
-    expect(state.rows[0]).toMatchObject({ status: 'COMPLETED', notes: expect.stringContaining(`${result.reason}: Submit the erasure as the operator for an accepted, verified mailbox`) });
+    expect(state.rows[0]).toMatchObject({ status: 'COMPLETED', notes: expect.stringContaining(`${result.reason}: This erasure observed an address-matched registration or CFP submission`) });
     expect(state.receipts.find(row => row.action === 'data_subject.erasure_verified')).toMatchObject({ diff: { status: 'COMPLETED', reason: result.reason } });
   }
 });
@@ -330,12 +330,13 @@ it.each(['registration', 'cfpSubmission', 'alias'].flatMap(link => [email, 'veri
   const unrelated = { ...base, id: 'unrelated', email: 'unrelated@example.com', clerkUserId: 'user_other' };
   const state = catalogState({ registration: [registration, unrelated, ...(link !== 'cfpSubmission' ? [linked] : [])], cfpSubmission: [cfp, ...(link === 'cfpSubmission' ? [linked] : [])] });
   const untouched = structuredClone(unrelated);
-  const instruction = 'Submit the erasure as the operator for an accepted, verified mailbox of the linked account. An anonymized alias cannot be verified; use a real mailbox of that account. If no mailbox is verified, ask the subject to verify one in the identity provider first. If this screen rejects it, try another verified mailbox of the same account; if none is accepted, stop and escalate. Retrying an unverified address or alias leaves any account-keyed rows under other addresses outside scope.';
+  const retryInstruction = 'Submit the erasure as the operator for an accepted, verified mailbox of the linked account. An anonymized alias cannot be verified; use a real mailbox of that account. If no mailbox is verified, ask the subject to verify one in the identity provider first. If this screen rejects it, try another verified mailbox of the same account; if none is accepted, stop and escalate. Retrying an unverified address or alias leaves any account-keyed rows under other addresses outside scope.';
+  const observedInstruction = `This erasure observed an address-matched registration or CFP submission linked to an account not verified for this request. Address-matched data was erased. Account-keyed rows under other addresses, if any, were outside this erasure's scope. ${retryInstruction}`;
   for (let attempt = 0; attempt < 2; attempt++) {
     const result = await eraseDataSubject(state.db, { ...input, subjectEmail: link === 'alias' ? anonymizeEmail(email) : email, confirm: true });
     expect(result.reason).toBe('UNVERIFIED_LINKED_ACCOUNT_ROWS_RETAINED');
-    expect(erasureSuccessToast(result)).toBe(`Erasure completed. UNVERIFIED_LINKED_ACCOUNT_ROWS_RETAINED: linked account rows under other addresses, if any, were outside the erasure scope. ${instruction}`);
-    expect(state.rows[attempt].notes).toBe(`UNVERIFIED_LINKED_ACCOUNT_ROWS_RETAINED: ${instruction}`);
+    expect(erasureSuccessToast(result)).toBe(`Erasure completed. UNVERIFIED_LINKED_ACCOUNT_ROWS_RETAINED: ${observedInstruction}`);
+    expect(state.rows[attempt].notes).toBe(`UNVERIFIED_LINKED_ACCOUNT_ROWS_RETAINED: ${observedInstruction}`);
     expect(isFixedRequestNote(state.rows[attempt].notes as string)).toBe(true);
     expect(linked.email).toBe(anonymizeEmail(email));
     expect(registration).toMatchObject({ email: 'registration@example.com', firstName: 'Ada' });
