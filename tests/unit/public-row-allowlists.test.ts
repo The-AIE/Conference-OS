@@ -92,6 +92,7 @@ it.each([false, true])('virtual page excludes private sentinels in both layouts 
   expect(JSON.stringify(page.props, (key, value) => key === 'type' || key === '_owner' ? undefined : value)).not.toContain('SENTINEL_private_');
   expect(renderToStaticMarkup(page)).not.toContain('SENTINEL_private_');
   expect(renderToStaticMarkup(page)).toContain('Public session');
+  expect(renderToStaticMarkup(page)).not.toContain('https://example.com/public-replay');
   expect(renderToStaticMarkup(page)).toContain('A confirmed event registration is required to join live sessions. Event staff can also join.');
   const query = JSON.stringify(mocks.session.mock.calls[0][0]);
   for (const field of ['hostUrl', 'streamKey', 'youtubeStreamKey', 'joinUrl', 'externalId', 'speakerClerkUserId']) expect(query).not.toContain(field);
@@ -109,4 +110,22 @@ it('v1 detail excludes event and venue sentinels from JSON', async () => {
   expect(body.data.name).toBe('Public conference');
   expect(body.data.venue.name).toBe('Public hall');
   expect(Object.keys(body.data).sort()).toEqual(['id', 'name', 'slug', 'description', 'startDate', 'endDate', 'status', 'totalCapacity', 'eventFormat', 'createdAt', 'venue', 'ticketTypes', 'tracks', 'sessions', 'faqItems'].sort());
+});
+
+it.each([false, true])('virtual page keeps ended-session recordings public (link only: %s)', async linkOnly => {
+  mocks.session.mockImplementation((query: Query) => project({ ...session,
+    startTime: new Date('2020-01-01T12:00:00Z'), endTime: new Date('2020-01-01T13:00:00Z'),
+    event: { ...event, features: { virtual_link_only: linkOnly } },
+  }, query));
+  const page = await VirtualPage({ params });
+  expect(renderToStaticMarkup(page)).toContain('https://example.com/public-replay');
+  expect(renderToStaticMarkup(page)).not.toContain('SENTINEL_private_');
+});
+it.each([false, true])('cancelled sessions withhold recordings even after their end time (link only: %s)', async linkOnly => {
+  mocks.session.mockImplementation((query: Query) => project({ ...session,
+    startTime: new Date('2020-01-01T12:00:00Z'), endTime: new Date('2020-01-01T13:00:00Z'),
+    virtualSession: { ...session.virtualSession, status: 'CANCELLED' },
+    event: { ...event, features: { virtual_link_only: linkOnly } },
+  }, query));
+  expect(renderToStaticMarkup(await VirtualPage({ params }))).not.toContain('https://example.com/public-replay');
 });

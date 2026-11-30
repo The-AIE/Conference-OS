@@ -16,6 +16,7 @@ import { getCurrentUser } from '@/lib/auth';
 import { buildSignInUrl } from '@/lib/auth-redirect';
 import {
   isVirtualLinkOnlyMode,
+  isVirtualSessionPast,
   resolveVirtualLinkOnlyCta,
 } from '@/lib/virtual-link-only';
 
@@ -116,17 +117,21 @@ export default async function VirtualSessionPage({ params }: VirtualSessionPageP
       </div>
     ) : null;
 
+  // Match the legacy client's replay window before crossing the client boundary.
+  const publicLegacyRecording = isVirtualSessionPast({ endTime: session.endTime }) &&
+    session.virtualSession.status !== 'CANCELLED';
   // Serialize dates
   const serializedSession = {
     id: session.id,
     title: session.title,
-    recordingUrl: session.recordingUrl,
+    recordingUrl: publicLegacyRecording ? session.recordingUrl : null,
     event: { name: session.event.name },
     startTime: session.startTime.toISOString(),
     endTime: session.endTime.toISOString(),
     // Guaranteed non-null: the guard above calls notFound() when absent.
     virtualSession: {
       ...session.virtualSession!,
+      recordingUrl: publicLegacyRecording ? session.virtualSession.recordingUrl : null,
     },
   };
 
@@ -247,7 +252,7 @@ export default async function VirtualSessionPage({ params }: VirtualSessionPageP
           <VirtualLinkOnlyClient
             session={{
               provider: session.virtualSession!.provider,
-              recordingUrl: session.virtualSession!.recordingUrl,
+              recordingUrl: linkOnlyCta.kind === 'recording' ? linkOnlyCta.href : null,
               status: session.virtualSession!.status,
               startTime: session.startTime.toISOString(),
               endTime: session.endTime.toISOString(),
