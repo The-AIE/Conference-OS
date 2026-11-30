@@ -1,0 +1,177 @@
+/**
+ * Copyright (c) 2026 Mark R. Hinkle
+ * SPDX-License-Identifier: AGPL-3.0-or-later
+ */
+import { randomBytes } from "node:crypto";
+import { JSDOM } from "jsdom";
+import { NextRequest } from "next/server";
+import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
+
+const mocks = vi.hoisted(() => ({
+  userId: "user_admin", metadata: { mcpAdmin: true } as Record<string, unknown>,
+  client: vi.fn(), createCode: vi.fn(), findCode: vi.fn(), useCode: vi.fn(),
+  createKey: vi.fn(), audit: vi.fn(),
+}));
+vi.mock("@/lib/db", () => ({ prisma: {
+  mcpOAuthClient: { findUnique: mocks.client },
+  mcpOAuthAuthorizationCode: { create: mocks.createCode, findUnique: mocks.findCode, updateMany: mocks.useCode },
+  apiKey: { create: mocks.createKey }, auditLog: { create: mocks.audit },
+  organization: { findFirst: async () => null },
+} }));
+vi.mock("@/lib/auth", async (original) => ({ ...await original<typeof import("@/lib/auth")>(), isClerkConfigured: true }));
+vi.mock("@clerk/nextjs/server", () => ({
+  auth: async () => ({ userId: mocks.userId }),
+  currentUser: async () => ({ id: mocks.userId, publicMetadata: mocks.metadata }),
+}));
+import * as authorize from "@/app/api/oauth/authorize/route";
+import { POST as token } from "@/app/api/oauth/token/route";
+import { pkceS256Challenge } from "@/lib/mcp-oauth";
+
+const endpoint = "https://conference.example/api/oauth/authorize";
+const redirectUri = "https://client.example:8443/callback?existing=1";
+const verifier = randomBytes(32).toString("base64url");
+const params = () => new URLSearchParams({
+  response_type: "code", client_id: "client_one", redirect_uri: redirectUri,
+  code_challenge: pkceS256Challenge(verifier), code_challenge_method: "S256",
+  resource: "https://conference.example/api/mcp", state: "state<&\"", scope: "mcp",
+});
+async function consent(query = params()) {
+  const response = await authorize.GET(new NextRequest(`${endpoint}?${query}`));
+  const html = await response.text();
+  const document = new JSDOM(html).window.document;
+  const body = new URLSearchParams();
+  for (const input of document.querySelectorAll("input")) body.set(input.name, input.value);
+  body.set("decision", "approve");
+  return { response, html, document, body };
+}
+async function post(body: URLSearchParams) {
+  const handler = (authorize as Record<string, unknown>).POST;
+  expect(handler, "authorization requires a POST handler").toBeTypeOf("function");
+  return (handler as (req: NextRequest) => Promise<Response>)(new NextRequest(endpoint, { method: "POST", body }));
+}
+beforeEach(() => {
+  vi.clearAllMocks();
+  vi.stubEnv("NEXTAUTH_SECRET", randomBytes(32).toString("hex"));
+  vi.stubEnv("CLERK_SECRET_KEY", "");
+  mocks.userId = "user_admin"; mocks.metadata = { mcpAdmin: true };
+  mocks.client.mockImplementation(async ({ where }) => ["client_one", "client_two"].includes(where.clientId) ? {
+    clientId: where.clientId, clientName: 'Example <script>alert("x")</script>',
+    redirectUris: [redirectUri, "https://other.example/callback"],
+  } : null);
+  mocks.createCode.mockImplementation(async ({ data }) => {
+    mocks.findCode.mockResolvedValue({ ...data, id: "code_one", usedAt: null });
+    return data;
+  });
+  mocks.useCode.mockResolvedValue({ count: 1 });
+  mocks.createKey.mockResolvedValue({ id: "key_one" });
+});
+afterEach(() => { vi.unstubAllEnvs(); vi.useRealTimers(); });
+
+describe("MCP OAuth consent (#518)", () => {
+  it("GET renders the exact client and redirect with truthful grant text and no code", async () => {
+    const { response, document } = await consent();
+    expect(response.status).toBe(200);
+    expect(response.headers.get("location")).toBeNull();
+    expect(mocks.createCode).not.toHaveBeenCalled();
+    expect(document.body.textContent).toContain('Example <script>alert("x")</script>');
+    expect(document.querySelector("script")).toBeNull();
+    expect(document.body.textContent).toContain("client.example:8443");
+    expect(document.body.textContent).toContain(redirectUri);
+    expect(document.body.textContent).toContain("Event Administrator across all events");
+    expect(document.body.textContent).toContain("mcp, expenses:write, legal:write");
+    expect(document.body.textContent).toContain("homepage:write");
+    expect(document.body.textContent).toContain("site administrator at token exchange");
+    expect(document.body.textContent).toContain("does not grant system administration tools");
+    expect(document.querySelector("form")?.getAttribute("action")).toBe("/api/oauth/authorize");
+    expect(document.querySelector("form")?.method).toBe("post");
+    expect([...document.querySelectorAll("button")].map(b => b.textContent)).toEqual(["Deny", "Approve"]);
+    expect(response.headers.get("content-security-policy")).toContain("frame-ancestors 'none'");
+    expect(response.headers.get("x-frame-options")).toBe("DENY");
+    expect(response.headers.get("cache-control")).toContain("no-store");
+  });
+  it.each(["missing", "wrong"])("refuses %s CSRF without issuing a code", async (kind) => {
+    const body = params(); body.set("decision", "approve");
+    if (kind === "wrong") body.set("csrf_token", "wrong");
+    const response = await post(body);
+    expect(response.status).toBeGreaterThanOrEqual(400);
+    expect(response.headers.get("location")).toBeNull();
+    expect(mocks.createCode).not.toHaveBeenCalled();
+  });
+  it.each([
+    ["client_id", "client_two"], ["redirect_uri", "https://other.example/callback"],
+    ["code_challenge", "x".repeat(43)], ["code_challenge_method", "plain"],
+    ["resource", "https://other.example/api/mcp"], ["state", "other"], ["scope", "other"],
+    ["response_type", "token"],
+  ])("rejects changing %s after consent was rendered", async (field, value) => {
+    const { body } = await consent(); body.set(field, value);
+    const response = await post(body);
+    expect(response.headers.get("location") ?? "").not.toMatch(/[?&]code=/);
+    expect(mocks.createCode).not.toHaveBeenCalled();
+  });
+  it("rejects a form replayed after its ten-minute expiry", async () => {
+    vi.useFakeTimers();
+    const { body } = await consent();
+    vi.advanceTimersByTime(10 * 60_000);
+    expect((await post(body)).status).toBe(403);
+    expect(mocks.createCode).not.toHaveBeenCalled();
+  });
+  it("rejects another signed-in admin using the first user's form", async () => {
+    const { body } = await consent(); mocks.userId = "user_other";
+    expect((await post(body)).status).toBe(403);
+    expect(mocks.createCode).not.toHaveBeenCalled();
+  });
+  it.each(["signed-out", "revoked"])("rechecks %s authentication on POST", async (kind) => {
+    const { body } = await consent();
+    if (kind === "signed-out") mocks.userId = "";
+    else mocks.metadata = { mcpAdmin: false };
+    const response = await post(body);
+    expect(response.status).toBe(kind === "signed-out" ? 401 : 403);
+    expect(mocks.createCode).not.toHaveBeenCalled();
+  });
+  it("Deny returns access_denied and exact state without a code", async () => {
+    const { body } = await consent(); body.set("decision", "deny");
+    const response = await post(body);
+    expect(response.status).toBe(303);
+    const target = new URL(response.headers.get("location")!);
+    expect(target.searchParams.get("error")).toBe("access_denied");
+    expect(target.searchParams.get("state")).toBe(params().get("state"));
+    expect(target.searchParams.has("code")).toBe(false);
+    expect(mocks.createCode).not.toHaveBeenCalled();
+  });
+  it.each(["client_id", "redirect_uri"])("refuses unregistered %s before any redirect on GET and POST", async field => {
+    const query = params(); query.set(field, "https://unregistered.example/");
+    const { response } = await consent(query);
+    expect(response.status).toBe(400);
+    expect(response.headers.get("location")).toBeNull();
+    query.set("decision", "approve"); query.set("csrf_token", "wrong");
+    const denied = await post(query);
+    expect(denied.status).toBe(400);
+    expect(denied.headers.get("location")).toBeNull();
+    expect(mocks.createCode).not.toHaveBeenCalled();
+  });
+  it("completes GET, approval POST and PKCE token exchange with the advertised authority", async () => {
+    const { body } = await consent();
+    const response = await post(body);
+    expect(response.status).toBe(303);
+    const target = new URL(response.headers.get("location")!);
+    const code = target.searchParams.get("code");
+    expect(code).toBeTruthy();
+    expect(target.searchParams.get("state")).toBe(params().get("state"));
+    const exchanged = await token(new NextRequest("https://conference.example/api/oauth/token", {
+      method: "POST", body: new URLSearchParams({ grant_type: "authorization_code", code: code!,
+        client_id: "client_one", redirect_uri: redirectUri, code_verifier: verifier }),
+    }));
+    expect(exchanged.status).toBe(200);
+    const result = await exchanged.json();
+    expect(result.scope).toBe("mcp expenses:write legal:write");
+    expect(result.access_token).toMatch(/^cos_[0-9a-f]{48}$/);
+    expect(mocks.createKey.mock.calls[0][0].data).toMatchObject({
+      scopes: ["mcp", "expenses:write", "legal:write"], mcpRole: "event_admin", eventId: null,
+    });
+  });
+  it("fails closed when signing secrets are missing", async () => {
+    vi.stubEnv("NEXTAUTH_SECRET", "");
+    expect((await consent()).response.status).toBe(500);
+    expect(mocks.createCode).not.toHaveBeenCalled();
+  });
+});
