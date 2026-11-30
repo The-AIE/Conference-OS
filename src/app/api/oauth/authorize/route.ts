@@ -6,6 +6,7 @@
 import type { NextRequest } from "next/server";
 import { NextResponse } from "next/server";
 import { z } from "zod";
+import { MCP_OAUTH_CONSENT_CSP } from "@/lib/security-headers";
 import { buildSignInUrl } from "@/lib/auth-redirect";
 import { isClerkConfigured } from "@/lib/auth";
 import {
@@ -157,7 +158,7 @@ function htmlResponse(html: string, status = 200) {
       "Cache-Control": "no-store",
       // A form-action restriction also blocks the validated external OAuth redirect in Chromium.
       // The form action is fixed on-origin, base URLs and scripts are disabled, and POST verifies HMAC.
-      "Content-Security-Policy": "default-src 'none'; style-src 'unsafe-inline'; base-uri 'none'; frame-ancestors 'none'",
+      "Content-Security-Policy": MCP_OAUTH_CONSENT_CSP,
       "X-Frame-Options": "DENY",
       "Referrer-Policy": "no-referrer",
     },

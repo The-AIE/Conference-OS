@@ -5,6 +5,7 @@
  */
 import { randomBytes } from "node:crypto";
 import { NextRequest } from "next/server";
+import type * as AuthModule from "@/lib/auth";
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 
 const mocks = vi.hoisted(() => ({
@@ -18,7 +19,7 @@ vi.mock("@/lib/db", () => ({ prisma: {
   apiKey: { create: mocks.createKey }, auditLog: { create: mocks.audit },
   organization: { findFirst: async () => null },
 } }));
-vi.mock("@/lib/auth", async (original) => ({ ...await original<typeof import("@/lib/auth")>(), isClerkConfigured: true }));
+vi.mock("@/lib/auth", async (original) => ({ ...await original<typeof AuthModule>(), isClerkConfigured: true }));
 vi.mock("@clerk/nextjs/server", () => ({
   auth: async () => ({ userId: mocks.userId }),
   currentUser: async () => ({ id: mocks.userId, publicMetadata: mocks.metadata }),
