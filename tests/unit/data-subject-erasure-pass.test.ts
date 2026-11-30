@@ -195,6 +195,7 @@ it("missing delegates, unknown observations and malformed rows never mean empty"
  await expect(executeErasurePass(state.db, { ...observation, ids: { Unknown: ["subject"] } }, state.claim)).rejects.toThrow("Unknown erasure model");
  delete state.rows("registration")[0].email;
  await expect(executeErasurePass(state.db, observation, state.claim)).rejects.toThrow("Invalid ownership");
+ state.rows("registration")[0].email = email;
  const missing = { ...state.db, newsletterSubscriber: undefined };
  await expect(discoverErasure(missing as unknown as typeof state.db, subject)).rejects.toThrow("cannot read newsletterSubscriber");
 });

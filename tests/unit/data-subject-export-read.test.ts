@@ -103,7 +103,7 @@ it.each([-1, 0, 1])("checks real child creation time against transfer offset %s"
 });
 it.each([-1, 0, 1])("inherits registration transfer restrictions through copied CRM ownership at offset %s", async offset => {
   const state = exportDatabase({ registration: [exportRow("Registration")], crmContact: [exportRow("CrmContact")],
-    crmContactLink: [exportRow("CrmContactLink")], crmContactEnrichment: [exportRow("CrmContactEnrichment")] });
+    crmContactLink: [{ ...exportRow("CrmContactLink"), subjectId: "subject" }], crmContactEnrichment: [exportRow("CrmContactEnrichment")] });
   state.tables.registration[0].email = foreign;
   state.tables.registration[0].transferredAt = date;
   state.tables.crmContact[0].email = foreign;

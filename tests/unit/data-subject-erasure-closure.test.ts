@@ -8,12 +8,13 @@ import { expect, it } from "vitest";
 import { PRIMARY_MODELS } from "@/lib/data-subject-rights/primary-models";
 import { COVERAGE_MODELS } from "@/lib/data-subject-rights/coverage-models";
 const specs = [...PRIMARY_MODELS, ...COVERAGE_MODELS];
-const sources = () => Object.fromEntries(["erasure-discovery", "erasure-pass", "erasure-adapters", "coverage"].map(name => [name, readFileSync(`src/lib/data-subject-rights/${name}.ts`, "utf8")]));
+const sources = () => Object.fromEntries(["erasure-discovery", "erasure-pass", "erasure-adapters", "coverage", "copied-identity"].map(name => [name, readFileSync(`src/lib/data-subject-rights/${name}.ts`, "utf8")]));
 const imports: Record<string, Record<string, string[]>> = {
- "erasure-discovery": { "node:util": ["isDeepStrictEqual"], "./alias": ["discoverLedgerIds", "subjectLedgerKey"], "./coverage": ["coverageRowMatches", "contactOwnsDependents", "harvestSubjectCoverage", "subjectCoverageContext"], "./coverage-models": ["COVERAGE_MODELS"], "./primary-models": ["PRIMARY_MODELS"], "./email-lookup": ["DATA_SUBJECT_PROCESS_ACTIONS", "findReceiptIds"], "./receipts": ["canonicalReceiptDelta"], "./erasure-plan": ["planErasure"], "./erasure-adapters": ["readErasureRows"], "./subject": ["VolunteerWaiverErasureManualReviewError"] },
+ "copied-identity": { "./alias": ["normalizeSubjectEmail", "isAnonymizedEmail", "subjectEmailLookupValues"], "./redact": ["emailValueMatches"] },
+ "erasure-discovery": { "./copied-identity": ["readContactRegistrations", "parentIdentityEmail"], "node:util": ["isDeepStrictEqual"], "./alias": ["discoverLedgerIds", "subjectLedgerKey"], "./coverage": ["coverageRowMatches", "contactOwnsDependents", "harvestSubjectCoverage", "subjectCoverageContext"], "./coverage-models": ["COVERAGE_MODELS"], "./primary-models": ["PRIMARY_MODELS"], "./email-lookup": ["DATA_SUBJECT_PROCESS_ACTIONS", "findReceiptIds"], "./receipts": ["canonicalReceiptDelta"], "./erasure-plan": ["planErasure"], "./erasure-adapters": ["readErasureRows"], "./subject": ["VolunteerWaiverErasureManualReviewError"] },
  "erasure-pass": { "./alias": ["PHONE_ONLY_RETENTION_NOTE", "accountErasureKey", "isAnonymizedEmail", "rewriteDiscoveredLedger", "subjectLedgerKey"], "./requests": ["assertErasureClaim", "progressErasureRequest"], "./receipts": ["ERASURE_PROCESS_ACTION", "processReceipt"], "./subject": ["runErasureTransaction"], "./erasure-discovery": ["ERASURE_POLICIES", "erasureRowCount", "inspectErasureObservation"], "./erasure-adapters": ["applyErasureDelta"] },
  "erasure-adapters": { "./primary-models": ["PRIMARY_MODELS"], "./coverage-models": ["COVERAGE_MODELS"], "./erasure-plan": ["ERASURE_TOKEN"], "./alias": ["freshErasedCapability"] },
- coverage: { "./alias": ["erasureKeyBytes", "isAnonymizedEmail", "volunteerErasedAlias", "normalizeSubjectEmail", "subjectEmailLookupValues"], "./coverage-models": ["COVERAGE_MODELS"], "./email-lookup": ["DATA_SUBJECT_PROCESS_ACTIONS", "findIdsByLowerEmail", "findIdsByLowerPrefix", "findReceiptIds"], "./redact": ["emailValueMatches", "rewriteReceiptEmails"], "./phone-lookup": ["findIdsByPhone", "phoneValueMatches", "subjectPhoneDigits", "phoneDigitVariants"] },
+ coverage: { "./copied-identity": ["COPIED_REGISTRATION_MODELS", "copiedEmailMatches"], "./alias": ["erasureKeyBytes", "isAnonymizedEmail", "volunteerErasedAlias", "normalizeSubjectEmail", "subjectEmailLookupValues"], "./coverage-models": ["COVERAGE_MODELS"], "./email-lookup": ["DATA_SUBJECT_PROCESS_ACTIONS", "findIdsByLowerEmail", "findIdsByLowerPrefix", "findReceiptIds"], "./redact": ["emailValueMatches", "rewriteReceiptEmails"], "./phone-lookup": ["findIdsByPhone", "phoneValueMatches", "subjectPhoneDigits", "phoneDigitVariants"] },
 };
 function guard(files: Record<string, string>) {
  const readers: string[] = [], writers: string[] = [];
@@ -28,7 +29,7 @@ function guard(files: Record<string, string>) {
    if (ts.isExportDeclaration(node) && node.moduleSpecifier && !node.isTypeOnly) throw new Error("Unapproved re-export");
    if (ts.isIdentifier(node) && ["eval", "Function", "globalThis", "process", "require", "Reflect", "constructor"].includes(node.text)) throw new Error("Ambient capability");
    if (ts.isCallExpression(node) && node.expression.kind === ts.SyntaxKind.ImportKeyword) throw new Error("Dynamic import");
-   if (ts.isPropertyAccessExpression(node) && ["create", "update", "updateMany", "delete", "deleteMany", "upsert", "$executeRaw", "$queryRawUnsafe"].includes(node.name.text) && ["coverage", "erasure-discovery"].includes(name)) throw new Error("Read-only mutation");
+   if (ts.isPropertyAccessExpression(node) && ["create", "update", "updateMany", "delete", "deleteMany", "upsert", "$executeRaw", "$queryRawUnsafe"].includes(node.name.text) && ["coverage", "erasure-discovery", "copied-identity"].includes(name)) throw new Error("Read-only mutation");
    if (name !== "coverage" && ts.isCallExpression(node) && ts.isPropertyAccessExpression(node.expression) &&
        ["findMany", "findUnique", "create", "update", "updateMany", "delete", "deleteMany", "upsert", "$executeRaw"].includes(node.expression.name.text)) {
     const receiver = node.expression.expression;
@@ -38,7 +39,7 @@ function guard(files: Record<string, string>) {
     const parent = node.parent;
     if (ts.isParameter(parent) && parent.name === node) return;
     if (ts.isCallExpression(parent) && parent.arguments[0] === node && ts.isIdentifier(parent.expression)) {
-     const helpers = name === "erasure-discovery" ? ["harvestSubjectCoverage", "discoverLedgerIds", "findReceiptIds", "readErasureRows", "discoverSubjectRows", "readSubjectRows"] : ["runErasureTransaction", "assertErasureClaim", "progressErasureRequest", "inspectErasureObservation", "applyErasureDelta", "rewriteDiscoveredLedger"];
+     const helpers = name === "erasure-discovery" ? ["readContactRegistrations", "harvestSubjectCoverage", "discoverLedgerIds", "findReceiptIds", "readErasureRows", "discoverSubjectRows", "readSubjectRows"] : ["runErasureTransaction", "assertErasureClaim", "progressErasureRequest", "inspectErasureObservation", "applyErasureDelta", "rewriteDiscoveredLedger"];
      if (helpers.includes(parent.expression.text) && !parent.arguments.some(ts.isSpreadElement)) return;
     }
     if (!ts.isPropertyAccessExpression(parent) || parent.expression !== node || !ts.isPropertyAccessExpression(parent.parent) || parent.parent.expression !== parent || !ts.isCallExpression(parent.parent.parent) || parent.parent.parent.expression !== parent.parent) throw new Error("Unapproved client reference");
@@ -50,7 +51,7 @@ function guard(files: Record<string, string>) {
      while (!ts.isCaseClause(container) && container.parent) container = container.parent;
      if (!ts.isCaseClause(container) || !ts.isStringLiteral(container.expression) || container.expression.text !== model) throw new Error("Mismatched adapter");
      (method === "findMany" ? readers : writers).push(model);
-    } else if (!(name === "erasure-discovery" && delegate === "auditLog" && method === "findMany") &&
+    } else if (!(name === "copied-identity" && delegate === "crmContactLink" && method === "findMany") && !(name === "erasure-discovery" && delegate === "auditLog" && method === "findMany") &&
        !(name === "erasure-pass" && ((delegate === "dataSubjectRequest" && method === "update") || (delegate === "auditLog" && method === "create")))) throw new Error("Unapproved client operation");
    }
    ts.forEachChild(node, visit);
@@ -61,7 +62,7 @@ function guard(files: Record<string, string>) {
  expect(writers.sort()).toEqual(specs.filter(s => s.ownership !== "config" && Object.keys(s.redact).length).map(s => s.model).sort());
 }
 it("guards the closed executor and discovery imports and concrete delegate routes", () => guard(sources()));
-it.each(["discoverSubjectRows", "readSubjectRows"])("admits only the exact shared reader call %s", helper => {
+it.each(["discoverSubjectRows", "readSubjectRows", "readContactRegistrations"])("admits only the exact shared reader call %s", helper => {
  const files = sources(); files["erasure-discovery"] += `${helper}(db, input);`;
  expect(() => guard(files)).not.toThrow();
  files["erasure-discovery"] += `${helper}Unreviewed(db, input);`;
@@ -72,6 +73,7 @@ it.each([
  ["erasure-pass", 'import { db } from "@/lib/db";'],
  ["erasure-pass", 'import { FIXED_REQUEST_NOTES } from "./alias";'],
  ["erasure-adapters", 'import { writeFileSync } from "node:fs";'],
+ ["copied-identity", 'import { db } from "@/lib/db";'],
  ["coverage", 'import { rewriteDiscoveredLedger } from "./alias";'],
 ])("rejects a new capability import into %s", (module, statement) => {
  const files = sources(); files[module] += statement; expect(() => guard(files)).toThrow("Unapproved import");
@@ -79,6 +81,8 @@ it.each([
 it.each([
  ["erasure-discovery", 'db.registration.updateMany({data:{}});', "Read-only mutation"],
  ["coverage", 'delegate.deleteMany({});', "Read-only mutation"],
+ ["copied-identity", 'db.crmContactLink.updateMany({});', "Read-only mutation"],
+ ["copied-identity", 'db.registration.findMany({});', "Unapproved client operation"],
  ["erasure-pass", 'const alias = tx;', "Unapproved client reference"],
  ["erasure-pass", 'tx.$executeRaw`DELETE`;', "Unapproved client reference"],
  ["erasure-adapters", 'db[model].updateMany({});', "Unknown database receiver"],
