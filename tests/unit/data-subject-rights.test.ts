@@ -1325,6 +1325,20 @@ it('exports and erases a stored address with a 65-byte local part', async () => 
   expect(db._state.audits.map(row => row.action)).toEqual(['data_subject.export', 'data_subject.erasure']);
 });
 
+it('fails closed without an artifact when provider lookup rejects a 65-byte local part', async () => {
+  const subjectEmail = `${'a'.repeat(65)}@example.com`;
+  vi.mocked(findUserIdsWithVerifiedEmail).mockImplementationOnce(async address => {
+    expect(address).toBe(subjectEmail);
+    throw new Error('provider rejected long local part');
+  });
+  const db = createMockDb({ registrations: [makeReg({ email: subjectEmail }), makeOtherReg()] });
+  const before = structuredClone(db._state.registrations);
+  await expect(exportDataSubject(db, { subjectEmail, requestedByClerkId: 'admin_1' })).rejects.toEqual(new Error('EXPORT_FAILED'));
+  expect(findUserIdsWithVerifiedEmail).toHaveBeenCalledWith(subjectEmail);
+  expect(db._state.requests).toEqual([expect.objectContaining({ subjectEmail: subjectLedgerKey(subjectEmail), status: 'FAILED', notes: 'EXPORT_FAILED' })]);
+  expect(db._state.audits).toEqual([]);
+  expect(db._state.registrations).toEqual(before);
+});
 describe('exportDataSubject', () => {
   it('returns the subject registrations and NOT other subjects', async () => {
     const db = createMockDb({
@@ -1999,6 +2013,8 @@ describe('volunteer data-subject coverage', () => {
         makeVolunteerProfile(),
         makeVolunteerProfile({
           id: 'vp_normalized_only',
+          eventId: 'evt_normalized_only',
+          status: 'DECLINED',
           email: 'old-contact@example.com',
           emailNormalized: 'ada@example.com',
         }),
@@ -2054,6 +2070,7 @@ describe('volunteer data-subject coverage', () => {
       eventId: 'evt_label_only',
     });
 
+    expect(new Set(db._state.volunteerProfiles.map(row => `${row.eventId}:${row.emailNormalized}`)).size).toBe(db._state.volunteerProfiles.length);
     expect(result.alreadyEmpty).toBe(false);
     expect(result.csv).toBe(REGISTRATION_CSV_HEADER);
     expect(result.csv).not.toContain('Ada');
@@ -2070,6 +2087,7 @@ describe('volunteer data-subject coverage', () => {
       'row-3',
     ]);
     expect(profiles.every((profile) => profile.eventId === undefined)).toBe(true);
+    expect(profiles).toContainEqual(expect.objectContaining({ email: '[redacted]', emailNormalized: 'ada@example.com', status: 'DECLINED' }));
     expect(JSON.stringify(bundle.volunteerBenefitGrants)).not.toContain(
       'Volunteer shirt for Ada Lovelace'
     );
@@ -3872,6 +3890,18 @@ async function exportCsvFor(overrides: Record<string, unknown> = {}) {
 }
 
 describe('DSAR CSV formula injection', () => {
+  it.each(['=', '+', '-', '@', '\t', '\r', '＝', '＋', '－', '＠', ' =', ' \t=', ' \r＋', '   ＝'])('neutralizes CSV prefix %j while preserving subject JSON exactly', async prefix => {
+    const payload = `${prefix}subject,"text"`;
+    const db = createMockDb({ registrations: [makeReg({ firstName: payload }), makeOtherReg()] });
+    const result = await exportDataSubject(db, { subjectEmail: 'ada@example.com', requestedByClerkId: 'admin_1' });
+    expect(parseExportCsvRow(result.csv).firstName).toBe(`'${payload}`);
+    expect(JSON.parse(result.json).models.Registration[0].firstName).toBe(payload);
+    expect(JSON.parse(result.json).registrations[0].firstName).toBe(payload);
+    expect(db._state.registrations[0].firstName).toBe(payload);
+    expect(result.json).not.toContain('grace@example.com');
+    expect(result.csv).not.toContain('grace@example.com');
+  });
+
   it('prefixes a firstName starting with =', async () => {
     const payload = '=HYPERLINK("http://evil","click")';
     const csv = await exportCsvFor({ firstName: payload });

@@ -10,7 +10,7 @@ import type { ExportCollection } from './export-read';
 import type { DataSubjectExportBundle } from './export';
 
 export const EXPORT_ARTIFACT_KNOWN_LIMITS = [
-  'JSON contains the complete projected model sections; CSV contains registrations only. Registration answers are in models.RegistrationAnswer. Row ids such as row-1 are export-local handles scoped to each model, not database ids. The compatibility subjectClerkUserIds array and CSV account/event columns are empty. VolunteerWaiverAcceptance signed contents are excluded; the compatibility array is empty.',
+  'JSON contains the complete projected model sections; CSV contains registrations only. CSV prefixes an apostrophe before cells starting with =, +, -, @, their full-width variants, tab or carriage return, or spaces, tabs or carriage returns followed by a formula initiator; this does not alter JSON values. Registration answers are in models.RegistrationAnswer. Row ids such as row-1 are export-local handles scoped to each model, not database ids. The compatibility subjectClerkUserIds array and CSV account/event columns are empty. VolunteerWaiverAcceptance signed contents are excluded; the compatibility array is empty.',
   'Subject-authored fields may contain third-party details supplied by the subject, including name-only mentions tracked in #421. Phone-only rows are excluded before dependent discovery, even when a caller supplies verified phones. Pre-transfer children (including equal timestamps) and unverifiable parent histories restrict authored content. Transfer timestamps use the app clock and creation timestamps use the database clock; an explicit post-transfer marker is pending #498.',
   'Export leaves source rows and historical requests unchanged. New keyed request and audit rows record processing and completion; an unavailable failure write leaves processing for watchdog retirement. Export failure returns no artifact.',
   'The export describes one RepeatableRead snapshot with a 60-second transaction timeout. Later writes require another export. Discovery and hydration reuse the catalog readers; the 5,000-row limit is checked after discovery. Old application workers must be drained before relying on this contract.',
@@ -37,7 +37,7 @@ export function registrationsToCsv(registrations: Record<string, unknown>[]): st
     const raw = value ?? '';
     // Prefix formula-triggering leading characters so Excel/Sheets treat the
     // cell as literal text. Quote-escaping still runs on the prefixed value.
-    const s = /^[=+\-@\t\r]/.test(raw) ? `'${raw}` : raw;
+    const s = /^(?:[=+\-@\t\r＝＋－＠]|[ \t\r]+[=+\-@＝＋－＠])/.test(raw) ? `'${raw}` : raw;
     if (/[",\n\r]/.test(s)) return `"${s.replace(/"/g, '""')}"`;
     return s;
   };

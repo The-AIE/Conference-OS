@@ -7,7 +7,8 @@
  * this module's database client is imported. This file does not read .env.
  *
  * Copy-paste from the repository root, after `npx prisma migrate deploy`
- * against this same URL and with no seed:
+ * against this same URL and with no seed. Set DATA_SUBJECT_ERASURE_KEY and
+ * configure an identity provider before running:
  *
  *   DATABASE_URL=postgresql://volunteer_dev@127.0.0.1:56327/volunteer_privacy_proof \
  *   NODE_OPTIONS=--conditions=react-server \
@@ -129,6 +130,7 @@ async function main(): Promise<void> {
     exportDataSubject,
     volunteerErasedAlias,
   } = await import("../../src/lib/data-subject-rights");
+  const { subjectLedgerKey } = await import("../../src/lib/data-subject-rights/alias");
   const service = await import("../../src/lib/volunteer-program-service");
   console.log("proof client imported");
 
@@ -144,6 +146,31 @@ async function main(): Promise<void> {
   const unrelatedCatalog = `UNRELATED CATALOG WAIVER ${runId}`;
   const acceptanceText = `I accept the volunteer waiver for proof ${runId}.`;
   const acceptanceHash = `hash-${runId}`;
+
+  function assertSubjectProfiles(
+    artifact: Awaited<ReturnType<typeof exportDataSubject>>,
+    expected: Array<{ id: string; email: string; emailNormalized: string; name: string; status: string; createdAt: Date; updatedAt: Date }>,
+  ): void {
+    const profiles = artifact.bundle.models.VolunteerProfile;
+    assert.deepEqual(artifact.bundle.volunteerProfiles, profiles);
+    assert.deepEqual(JSON.parse(artifact.json).models.VolunteerProfile, profiles);
+    assert.deepEqual(
+      profiles.map(({ id, email, emailNormalized, name, status, createdAt, updatedAt }) => ({ id, email, emailNormalized, name, status, createdAt, updatedAt })),
+      [...expected].sort((a, b) => a.id < b.id ? -1 : a.id > b.id ? 1 : 0).map((row, index) => ({
+        id: `row-${index + 1}`, email: row.email.toLowerCase(), emailNormalized: row.emailNormalized.toLowerCase(), name: row.name, status: row.status,
+        createdAt: row.createdAt.toISOString(), updatedAt: row.updatedAt.toISOString(),
+      })),
+    );
+    assert.ok(profiles.every(row => row.eventId === undefined));
+    for (const row of expected) assert.equal(artifact.json.includes(row.id), false);
+    for (const foreign of [graceEmail, "Grace Hopper", "555-0199", "Unrelated subject", "Grace only"]) {
+      assert.equal(artifact.json.includes(foreign), false);
+    }
+    assert.deepEqual(artifact.bundle.volunteerWaiverAcceptances, []);
+    for (const withheld of [acceptanceText, acceptanceHash, catalogText, unrelatedCatalog]) {
+      assert.equal(artifact.json.includes(withheld), false);
+    }
+  }
 
   async function dropFailureHook(): Promise<void> {
     await proof.$executeRawUnsafe(
@@ -193,7 +220,7 @@ async function main(): Promise<void> {
     });
     const ids = events.map((event) => event.id);
     const requests = await proof.dataSubjectRequest.findMany({
-      where: { requestedByClerkId: "proof_admin" },
+      where: { requestedByClerkId: "user_ProofAdmin" },
       select: { id: true },
     });
     const requestIds = requests.map((request) => request.id);
@@ -342,7 +369,7 @@ async function main(): Promise<void> {
     });
     const exported = await exportDataSubject(proof, {
       subjectEmail: `  ${adaEmail.toUpperCase()} `,
-      requestedByClerkId: "proof_admin",
+      requestedByClerkId: "user_ProofAdmin",
       eventId: primary.id,
     });
     assert.equal(exported.alreadyEmpty, false);
@@ -350,21 +377,24 @@ async function main(): Promise<void> {
     assert.equal(exported.csv.includes("Ada"), false);
     assert.equal(exported.csv.includes(adaEmail), false);
     assert.match(exported.csv, /^registrationId,eventSlug,eventName,/);
-    const profileIds = (
-      exported.bundle.volunteerProfiles as Array<{ id: string; eventId: string }>
-    ).map((row) => row.id);
-    assert.deepEqual(profileIds.sort(), [live.id, secondEventProfile.id].sort());
-    assert.equal(exported.json.includes(acceptanceText), true);
-    assert.equal(exported.json.includes(acceptanceHash), true);
+    assertSubjectProfiles(exported, [live, secondEventProfile]);
+    assert.equal(exported.json.includes(acceptanceText), false);
+    assert.equal(exported.json.includes(acceptanceHash), false);
     assert.equal(exported.json.includes("Ada Lovelace"), true);
-    assert.equal(exported.json.includes(`"version": 3`), true);
+    assert.equal(exported.json.includes(`"version": 3`), false);
     assert.equal(exported.json.includes(catalogText), false);
     assert.equal(exported.json.includes(unrelatedCatalog), false);
     assert.equal(exported.json.includes(graceEmail), false);
     assert.equal(exported.json.includes("Grace Hopper"), false);
     assert.equal(exported.json.includes(`Meal for ${graceEmail}`), false);
-    assert.equal(exported.json.includes("Called Tuesday"), true);
-    assert.equal(exported.json.includes(`Shirt for ${adaEmail}`), true);
+    assert.equal(exported.json.includes("Called Tuesday"), false);
+    assert.ok(exported.bundle.models.VolunteerProfile.every(row => row.internalNotes === "[redacted]"));
+    assert.equal(exported.json.includes(`Shirt for ${adaEmail}`), false);
+    assert.deepEqual(exported.bundle.volunteerBenefitGrants, [{
+      id: "row-1", labelSnapshot: "[redacted]", conditionsSnapshot: "[redacted]",
+      status: grant.status, fulfilledAt: grant.fulfilledAt!.toISOString(),
+      createdAt: grant.createdAt.toISOString(), updatedAt: grant.updatedAt.toISOString(),
+    }]);
     const request = await proof.dataSubjectRequest.findUniqueOrThrow({
       where: { id: exported.requestId },
     });
@@ -379,7 +409,7 @@ async function main(): Promise<void> {
     await expectFailure(async () => {
       await eraseDataSubject(proof, {
         subjectEmail: adaEmail,
-        requestedByClerkId: "proof_admin",
+        requestedByClerkId: "user_ProofAdmin",
         eventId: primary.id,
         confirm: true,
       });
@@ -409,7 +439,7 @@ async function main(): Promise<void> {
     assert.equal(refusedAcceptance.waiverVersion.version, 3);
     assert.equal(refusedAcceptance.waiverVersion.text, catalogText);
     const failed = await proof.dataSubjectRequest.findFirstOrThrow({
-      where: { subjectEmail: adaEmail, type: "ERASURE" },
+      where: { subjectEmail: subjectLedgerKey(adaEmail), type: "ERASURE" },
       orderBy: { requestedAt: "desc" },
     });
     assert.equal(failed.status, "FAILED");
@@ -426,15 +456,16 @@ async function main(): Promise<void> {
     assert.equal(graceAfterRefusal.name, "Grace Hopper");
     const stillExports = await exportDataSubject(proof, {
       subjectEmail: adaEmail,
-      requestedByClerkId: "proof_admin",
+      requestedByClerkId: "user_ProofAdmin",
     });
-    assert.equal(stillExports.json.includes(acceptanceText), true);
+    assertSubjectProfiles(stillExports, [live, secondEventProfile]);
+    assert.equal(stillExports.json.includes(acceptanceText), false);
     console.log("proof: waiver refusal leaves evidence");
 
     await proof.volunteerWaiverAcceptance.delete({ where: { id: acceptance.id } });
     const ordinary = await eraseDataSubject(proof, {
       subjectEmail: adaEmail,
-      requestedByClerkId: "proof_admin",
+      requestedByClerkId: "user_ProofAdmin",
       confirm: true,
     });
     assert.equal(ordinary.status, "COMPLETED");
@@ -488,7 +519,7 @@ async function main(): Promise<void> {
     assert.equal(graceUntouched.internalNotes, "Unrelated subject");
     const repeat = await eraseDataSubject(proof, {
       subjectEmail: adaEmail,
-      requestedByClerkId: "proof_admin",
+      requestedByClerkId: "user_ProofAdmin",
       confirm: true,
     });
     assert.equal(repeat.alreadyErased, true);
@@ -501,27 +532,20 @@ async function main(): Promise<void> {
     assert.equal(repeatRow.emailNormalized, liveAlias);
     const byOriginal = await exportDataSubject(proof, {
       subjectEmail: adaEmail,
-      requestedByClerkId: "proof_admin",
+      requestedByClerkId: "user_ProofAdmin",
     });
     const byExact = await exportDataSubject(proof, {
       subjectEmail: liveAlias,
-      requestedByClerkId: "proof_admin",
+      requestedByClerkId: "user_ProofAdmin",
     });
     const byCanonical = await exportDataSubject(proof, {
       subjectEmail: erasedAda,
-      requestedByClerkId: "proof_admin",
+      requestedByClerkId: "user_ProofAdmin",
     });
     assert.equal(byOriginal.alreadyEmpty, false);
-    assert.deepEqual(
-      (byOriginal.bundle.volunteerProfiles as Array<{ id: string }>)
-        .map((row) => row.id)
-        .sort(),
-      [live.id, secondEventProfile.id].sort(),
-    );
-    assert.deepEqual(
-      (byExact.bundle.volunteerProfiles as Array<{ id: string }>).map((row) => row.id),
-      [live.id],
-    );
+    const redactedAlias = (row: typeof anonymized) => ({ ...row, email: "[redacted]", emailNormalized: "[redacted]" });
+    assertSubjectProfiles(byOriginal, [redactedAlias(anonymized), redactedAlias(otherEventProfile)]);
+    assertSubjectProfiles(byExact, [anonymized]);
     assert.equal(byCanonical.alreadyEmpty, true);
     console.log("proof: ordinary erasure and idempotence");
 
@@ -562,7 +586,7 @@ async function main(): Promise<void> {
     });
     const skipped = await eraseDataSubject(proof, {
       subjectEmail: skippedEmail,
-      requestedByClerkId: "proof_admin",
+      requestedByClerkId: "user_ProofAdmin",
       confirm: true,
     });
     assert.equal(skipped.registrationsUpdated, 0);
@@ -612,7 +636,7 @@ async function main(): Promise<void> {
     await expectFailure(async () => {
       await eraseDataSubject(proof, {
         subjectEmail: rollbackEmail,
-        requestedByClerkId: "proof_admin",
+        requestedByClerkId: "user_ProofAdmin",
         confirm: true,
       });
     }, /induced profile failure/);
@@ -628,7 +652,7 @@ async function main(): Promise<void> {
     });
     assert.equal(rolledGrant.labelSnapshot, "Badge for Rollback Volunteer");
     const rolledRequest = await proof.dataSubjectRequest.findFirstOrThrow({
-      where: { subjectEmail: rollbackEmail, type: "ERASURE" },
+      where: { subjectEmail: subjectLedgerKey(rollbackEmail), type: "ERASURE" },
       orderBy: { requestedAt: "desc" },
     });
     assert.equal(rolledRequest.status, "FAILED");
@@ -641,7 +665,7 @@ async function main(): Promise<void> {
     await proof.$executeRawUnsafe(`UPDATE ${FAIL_TABLE} SET armed = FALSE`);
     const retried = await eraseDataSubject(proof, {
       subjectEmail: rollbackEmail,
-      requestedByClerkId: "proof_admin",
+      requestedByClerkId: "user_ProofAdmin",
       confirm: true,
     });
     assert.equal(retried.volunteerProfilesUpdated, 1);
@@ -661,7 +685,7 @@ async function main(): Promise<void> {
     await dropFailureHook();
     console.log("proof: induced rollback then one successful retry");
 
-    const actor = { id: "proof_admin" };
+    const actor = { id: "user_ProofAdmin" };
     const now = new Date("2026-11-05T15:00:00.000Z");
     const programConfig = {
       enabled: true,
@@ -799,7 +823,7 @@ async function main(): Promise<void> {
 
     const secondErase = await eraseDataSubject(proof, {
       subjectEmail: adaEmail,
-      requestedByClerkId: "proof_admin",
+      requestedByClerkId: "user_ProofAdmin",
       confirm: true,
     });
     assert.equal(secondErase.status, "COMPLETED");
@@ -854,37 +878,26 @@ async function main(): Promise<void> {
     assert.equal(graceStill.internalNotes, "Unrelated subject");
     const foundAgain = await exportDataSubject(proof, {
       subjectEmail: adaEmail,
-      requestedByClerkId: "proof_admin",
+      requestedByClerkId: "user_ProofAdmin",
     });
-    assert.deepEqual(
-      (foundAgain.bundle.volunteerProfiles as Array<{ id: string }>)
-        .map((row) => row.id)
-        .sort(),
-      [live.id, secondEventProfile.id, reapplyProfile.id, legacyProfile.id].sort(),
-    );
+    assertSubjectProfiles(foundAgain, [redactedAlias(stableLive), redactedAlias(otherEventProfile), redactedAlias(reapplyRow), legacyRow]);
     assert.equal(foundAgain.json.includes("Decoy Not Subject"), false);
     assert.equal(foundAgain.json.includes(graceEmail), false);
     assert.equal(foundAgain.json.includes("Ada Lovelace"), false);
     assert.equal(foundAgain.json.includes("555-0102"), false);
     const byReapplyAlias = await exportDataSubject(proof, {
       subjectEmail: reapplyAlias,
-      requestedByClerkId: "proof_admin",
+      requestedByClerkId: "user_ProofAdmin",
     });
-    assert.deepEqual(
-      (byReapplyAlias.bundle.volunteerProfiles as Array<{ id: string }>).map((row) => row.id),
-      [reapplyProfile.id],
-    );
+    assertSubjectProfiles(byReapplyAlias, [reapplyRow]);
     const byLegacy = await exportDataSubject(proof, {
       subjectEmail: erasedAda,
-      requestedByClerkId: "proof_admin",
+      requestedByClerkId: "user_ProofAdmin",
     });
-    assert.deepEqual(
-      (byLegacy.bundle.volunteerProfiles as Array<{ id: string }>).map((row) => row.id),
-      [legacyProfile.id],
-    );
+    assertSubjectProfiles(byLegacy, [legacyRow]);
     const third = await eraseDataSubject(proof, {
       subjectEmail: adaEmail,
-      requestedByClerkId: "proof_admin",
+      requestedByClerkId: "user_ProofAdmin",
       confirm: true,
     });
     assert.equal(third.alreadyErased, true);
@@ -992,7 +1005,7 @@ async function main(): Promise<void> {
     await expectFailure(async () => {
       await eraseDataSubject(proof, {
         subjectEmail: waiverEmail,
-        requestedByClerkId: "proof_admin",
+        requestedByClerkId: "user_ProofAdmin",
         confirm: true,
       });
     }, VOLUNTEER_WAIVER_ERASURE_MANUAL_REVIEW_ERROR);
@@ -1014,7 +1027,7 @@ async function main(): Promise<void> {
     });
     assert.equal(waivedGrant.labelSnapshot, "Volunteer shirt");
     const waivedRequest = await proof.dataSubjectRequest.findFirstOrThrow({
-      where: { subjectEmail: waiverEmail, type: "ERASURE" },
+      where: { subjectEmail: subjectLedgerKey(waiverEmail), type: "ERASURE" },
       orderBy: { requestedAt: "desc" },
     });
     assert.equal(waivedRequest.status, "FAILED");

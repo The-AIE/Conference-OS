@@ -639,7 +639,7 @@ The pass accepts at most 5,000 candidate rows, checking the budget during discov
 
 ### Subject export artifacts
 
-JSON format version 2 contains all 52 personal model sections discovered for the fixed subject identity. The legacy top-level arrays are sanitized views of those sections. CSV keeps its header and contains registrations only; event and account columns are blank. Answers are in `models.RegistrationAnswer`. Row handles such as `row-1` are local to a model within the export. The compatibility `subjectClerkUserIds` array is empty.
+JSON format version 2 contains all 52 personal model sections discovered for the fixed subject identity. The legacy top-level arrays are sanitized views of those sections. CSV keeps its header and contains registrations only; event and account columns are blank. CSV prefixes an apostrophe before cells starting with `=`, `+`, `-`, `@`, their full-width variants (`＝`, `＋`, `－`, `＠`), tab or carriage return, or spaces, tabs or carriage returns followed by a formula initiator. This CSV protection does not alter JSON values. Answers are in `models.RegistrationAnswer`. Row handles such as `row-1` are local to a model within the export. The compatibility `subjectClerkUserIds` array is empty.
 
 The collector resolves account ownership through verified provider email evidence; an account id found on an email-matched registration cannot expand export ownership. Source rows and historical requests remain unchanged. Processing starts with a keyed request; completion and its count-only audit evidence commit atomically after serialization. A failure returns no artifact and uses a fixed error. If failure bookkeeping is unavailable, the request remains processing for the watchdog.
 
