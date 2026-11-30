@@ -210,4 +210,44 @@ describe.each(paths)("$name standalone sale window (#523)", ({ run, seats, order
       expect(row.inventoryExpiresAt).toBeInstanceOf(Date);
     }
   });
+
+  it("rejects when the window closes after the action starts but before its transaction", async () => {
+    vi.setSystemTime(ends);
+    const runTransaction = mocks.transaction.getMockImplementation();
+    expect(runTransaction).toBeDefined();
+    mocks.transaction.mockImplementationOnce(async (...args) => {
+      vi.setSystemTime(new Date(ends.getTime() + 1));
+      return runTransaction!(...args);
+    });
+
+    expect(await run()).toEqual({
+      error: "Ticket sales are not open for this ticket type",
+    });
+    expect(committed).toEqual({});
+  });
+
+  it("rechecks the window when a serialization retry starts after closing", async () => {
+    vi.setSystemTime(ends);
+    const runTransaction = mocks.transaction.getMockImplementation();
+    expect(runTransaction).toBeDefined();
+    let attempt = 0;
+    mocks.transaction.mockImplementation(async (...args) => {
+      attempt += 1;
+      const result = await runTransaction!(...args);
+      if (attempt === 1) {
+        committed = {};
+        vi.setSystemTime(new Date(ends.getTime() + 1));
+        throw { code: "P2034" };
+      }
+      return result;
+    });
+
+    const result = run();
+    await vi.advanceTimersByTimeAsync(20);
+    expect(await result).toEqual({
+      error: "Ticket sales are not open for this ticket type",
+    });
+    expect(mocks.transaction).toHaveBeenCalledTimes(2);
+    expect(committed).toEqual({});
+  });
 });
