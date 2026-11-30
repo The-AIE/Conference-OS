@@ -315,7 +315,8 @@ async function findSubjectRegistrations(
     include: registrationInclude(),
   });
 
-  // Erasure supplies verified IDs; export retains its existing registration attribution.
+  // Erasure still uses this helper, and the historical inventory guard retains it;
+  // public export uses the collector.
   const clerkUserIds = verifiedClerkIds ? [...verifiedClerkIds] : [
     ...new Set(
       byEmail
