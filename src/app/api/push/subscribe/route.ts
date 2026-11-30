@@ -18,7 +18,7 @@ import {
 import { prisma } from '@/lib/db';
 import {
   asPushSubscriptionDb,
-  deletePushSubscriptionByEndpoint,
+  deleteOwnedPushSubscription,
   upsertPushSubscription,
 } from '@/lib/push-subscriptions';
 import { isWebPushConfigured } from '@/lib/web-push';
@@ -32,38 +32,73 @@ type Body = {
   endpoint?: string;
   keys?: { p256dh?: string; auth?: string };
   expirationTime?: number | null;
-  email?: string;
-  token?: string;
+  email?: string | null;
+  token?: string | null;
   registrationId?: string | null;
 };
 
 const pushBodySchema = z
   .object({
-    endpoint: z.unknown().optional(),
-    keys: z.unknown().optional(),
-    expirationTime: z.unknown().optional(),
-    email: z.unknown().optional(),
-    token: z.unknown().optional(),
-    registrationId: z.unknown().optional(),
+    endpoint: z.string().optional(),
+    keys: z
+      .object({
+        p256dh: z.string().optional(),
+        auth: z.string().optional(),
+      })
+      .passthrough()
+      .optional(),
+    expirationTime: z.number().nullable().optional(),
+    email: z.string().nullish(),
+    token: z.string().nullish(),
+    registrationId: z.string().nullable().optional(),
   })
   .passthrough();
 
+const deleteBodySchema = z
+  .object({
+    endpoint: z.string().optional(),
+    email: z.string().nullish(),
+    token: z.string().nullish(),
+  })
+  .passthrough();
+
+async function parsePushBody(request: Request): Promise<Body | Response> {
+  return parseBody(pushBodySchema, request);
+}
+
+async function parseDeleteBody(request: Request): Promise<Body | Response> {
+  return parseBody(deleteBodySchema, request);
+}
+
 async function resolveIdentity(input: {
-  email?: string;
-  token?: string;
+  email?: string | null;
+  token?: string | null;
 }): Promise<
-  | { ok: true; email: string; clerkUserId: string | null }
+  | {
+      ok: true;
+      email: string | undefined;
+      clerkUserId: string | null;
+      claimUnlinkedClerkId: boolean;
+    }
   | { ok: false; error: string; status: number }
 > {
   const user = await getCurrentUser();
-  const tokenEmail = input.token
+  const tokenEmailRaw = input.token
     ? verifyPreferenceToken(input.token)?.email
     : null;
+  const tokenEmail = tokenEmailRaw ? normalizeCommEmail(tokenEmailRaw) : null;
 
   if (user?.email && isValidCommEmail(user.email)) {
     const signedIn = normalizeCommEmail(user.email);
     if (tokenEmail) {
-      return { ok: true, email: tokenEmail, clerkUserId: user.id };
+      // A forwarded token authorizes that email. Bind this Clerk id onto an
+      // unlinked row only when the token email is the signed-in account's own.
+      return {
+        ok: true,
+        email: tokenEmail,
+        clerkUserId: user.id,
+        claimUnlinkedClerkId: tokenEmail === signedIn,
+      };
     }
     if (input.email && isValidCommEmail(input.email)) {
       const submitted = normalizeCommEmail(input.email);
@@ -75,11 +110,33 @@ async function resolveIdentity(input: {
         };
       }
     }
-    return { ok: true, email: signedIn, clerkUserId: user.id };
+    return {
+      ok: true,
+      email: signedIn,
+      clerkUserId: user.id,
+      claimUnlinkedClerkId: true,
+    };
   }
 
   if (tokenEmail) {
-    return { ok: true, email: tokenEmail, clerkUserId: null };
+    return {
+      ok: true,
+      email: tokenEmail,
+      clerkUserId: user?.id ?? null,
+      claimUnlinkedClerkId: false,
+    };
+  }
+
+  if (user?.id) {
+    // No verified primary email. Keep the Clerk id so this caller can
+    // refresh and delete rows they already own. Leave email undefined so
+    // it cannot match a null or empty stored email.
+    return {
+      ok: true,
+      email: undefined,
+      clerkUserId: user.id,
+      claimUnlinkedClerkId: false,
+    };
   }
 
   return {
@@ -112,7 +169,7 @@ export async function POST(request: NextRequest) {
       return errorResponse('ERR_AUTH_002', { message: bot.error });
     }
 
-    const parsed = await parseBody(pushBodySchema, request);
+    const parsed = await parsePushBody(request);
     if (parsed instanceof Response) return parsed;
     const body = parsed as Body;
 
@@ -137,6 +194,7 @@ export async function POST(request: NextRequest) {
         expirationTime: body.expirationTime ?? null,
         email: identity.email,
         clerkUserId: identity.clerkUserId,
+        claimUnlinkedClerkId: identity.claimUnlinkedClerkId,
         registrationId: body.registrationId ?? null,
         userAgent: request.headers.get('user-agent'),
       },
@@ -144,11 +202,20 @@ export async function POST(request: NextRequest) {
     );
 
     if (!result.ok) {
+      if ('reason' in result) {
+        if (result.reason === 'persistence_failure') {
+          return errorResponse('ERR_API_004');
+        }
+        return NextResponse.json(
+          { ok: true },
+          { status: 200, headers: { 'Cache-Control': 'no-store' } }
+        );
+      }
       return errorResponse('ERR_API_001', { message: result.error });
     }
 
     return NextResponse.json(
-      { ok: true, id: result.id },
+      { ok: true },
       { status: 200, headers: { 'Cache-Control': 'no-store' } }
     );
   } catch (err) {
@@ -162,7 +229,7 @@ export async function POST(request: NextRequest) {
  */
 export async function DELETE(request: NextRequest) {
   try {
-    const parsed = await parseBody(pushBodySchema, request);
+    const parsed = await parseDeleteBody(request);
     if (parsed instanceof Response) return parsed;
     const body = parsed as Body;
 
@@ -182,29 +249,11 @@ export async function DELETE(request: NextRequest) {
       return errorResponse('ERR_API_001', { message: 'endpoint is required' });
     }
 
-    // DELETE does not run BotID. It resolves identity, then rejects only when a stored email differs
-    // and the stored and resolved Clerk IDs differ. Two null Clerk IDs compare equal, and a missing
-    // stored email skips the rejection, so either case can reach the endpoint-only delete below. A
-    // follow-up tightens ownership matching before deletion.
-    const existing = await prisma.pushSubscription.findUnique({
-      where: { endpoint },
-      select: { email: true, clerkUserId: true },
-    });
-    if (!existing) {
-      return NextResponse.json({ ok: true, removed: 0 });
-    }
-    if (
-      existing.email &&
-      normalizeCommEmail(existing.email) !== identity.email &&
-      existing.clerkUserId !== identity.clerkUserId
-    ) {
-      return errorResponse('ERR_AUTH_002', { message: 'Forbidden' });
-    }
-
-    const removed = await deletePushSubscriptionByEndpoint(
+    const removed = await deleteOwnedPushSubscription(prisma, {
       endpoint,
-      asPushSubscriptionDb(prisma)
-    );
+      email: identity.email,
+      clerkUserId: identity.clerkUserId,
+    });
 
     return NextResponse.json(
       { ok: true, removed },

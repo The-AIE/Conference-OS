@@ -27,7 +27,7 @@ function plainInput(input: ExportCollectionInput): void {
 }
 type Read = Awaited<ReturnType<typeof readSubjectRows>>;
 /** Missing registration parents yield unverified-parent before email or Clerk matches;
- * otherwise derive the strongest matched selector. A phone-only parent never grants authored text.
+ * otherwise derive the strongest matched selector.
  */
 function provenance(spec: PrimaryModel, row: ErasureRow, read: Read): ExportProvenance {
   const rowCreatedAt = row.createdAt as Date | null | undefined;
@@ -47,8 +47,8 @@ function provenance(spec: PrimaryModel, row: ErasureRow, read: Read): ExportProv
   // Equality is restricted; an explicit post-transfer marker is deferred to #498.
   const parentTransferredAt = registration?.parent.transferredAt as Date | null | undefined;
   const timing = { rowCreatedAt, ...(registration ? { parentTransferredAt } : {}) };
-  const matches = (email: PrimaryModel["email"], id: PrimaryModel["id"], phone: PrimaryModel["phone"] = []) => coverageRowMatches(
-    { ...spec, email, emailList: [], phone, id, actor: false }, row, read.context, read.contacts);
+  const matches = (email: PrimaryModel["email"], id: PrimaryModel["id"]) => coverageRowMatches(
+    { ...spec, email, emailList: [], phone: [], id, actor: false }, row, read.context, read.contacts);
   // Log/receipt fields already use strict projection; receipt postfilters cannot prove authorship.
   if (spec.actor) {
     const action = spec.model === "AuditLog" ? row.action : row.name;
@@ -61,17 +61,13 @@ function provenance(spec: PrimaryModel, row: ErasureRow, read: Read): ExportProv
   if (parentEvidence.some(item => item && ["email", "clerk"].includes(item.proof.by))) {
     return { by: "parent", rowCreatedAt, parentTransferredAt: parentTransferredAt ?? null };
   }
-  if ((spec.phone?.length && matches([], [], spec.phone)) || parentEvidence.some(item => item?.proof.by === "phone-only")) {
-    return { by: "phone-only", ...timing };
-  }
   return invalid();
 }
 
 /** Internal read-only collector. verifiedPhones must come from a trusted verification boundary.
  * Input supplies the subject email and caller-verified phones; Clerk account IDs come only from
  * the identity provider before opening the snapshot. Input cannot supply model selection,
- * anchors or projection provenance. Phone-only Registration
- * and ScholarshipApplication rows retain typed scalars but use strict projection for authored fields.
+ * anchors or projection provenance. Phone-only rows are excluded before deriving dependent anchors.
  */
 export async function collectSubjectExport(db: DataSubjectTransactionalDb, input: ExportCollectionInput): Promise<ExportCollection> {
   try {
