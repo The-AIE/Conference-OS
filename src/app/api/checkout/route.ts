@@ -27,7 +27,7 @@ import {
 } from '@/lib/external-ticket';
 import {
   buildConfirmationUrl,
-  verifyConfirmationToken,
+  confirmationTokenProvesRegistration,
 } from '@/lib/confirmation-token';
 import { invalidatePublicTicketRemainingCounts } from '@/lib/public-ticket-remaining-cache';
 
@@ -56,17 +56,6 @@ function isStripeIdempotencyError(error: unknown): boolean {
     candidate.rawType === 'idempotency_error' ||
     candidate.raw?.type === 'idempotency_error'
   );
-}
-
-function requireConfirmationCapability(
-  token: string | null,
-  eventSlug: string,
-  registrationId: string
-): boolean {
-  if (!token) return false;
-  const payload = verifyConfirmationToken(token, eventSlug);
-  if (!payload) return false;
-  return payload.rid === registrationId;
 }
 
 const checkoutQuerySchema = z.object({
@@ -121,12 +110,12 @@ export async function GET(request: NextRequest) {
     if (registration.event.demoMode === true) {
       if (registration.status === 'CONFIRMED') {
         if (
-          !requireConfirmationCapability(token, eventSlug, registration.id)
+          !confirmationTokenProvesRegistration(token, eventSlug, registration.id, undefined, undefined, registration.transferCount)
         ) {
           return fail('ERR_REG_005');
         }
         return NextResponse.redirect(
-          buildConfirmationUrl(eventSlug, registration.id, { baseUrl: appUrl })
+          buildConfirmationUrl(eventSlug, registration.id, { baseUrl: appUrl, transferCount: registration.transferCount })
         );
       }
       return fail(
@@ -150,11 +139,11 @@ export async function GET(request: NextRequest) {
 
     // Already paid/confirmed? Send straight to the confirmation page.
     if (registration.status === 'CONFIRMED') {
-      if (!requireConfirmationCapability(token, eventSlug, registration.id)) {
+      if (!confirmationTokenProvesRegistration(token, eventSlug, registration.id, undefined, undefined, registration.transferCount)) {
         return fail('ERR_REG_005');
       }
       return NextResponse.redirect(
-        buildConfirmationUrl(eventSlug, registration.id, { baseUrl: appUrl })
+        buildConfirmationUrl(eventSlug, registration.id, { baseUrl: appUrl, transferCount: registration.transferCount })
       );
     }
 
@@ -183,12 +172,12 @@ export async function GET(request: NextRequest) {
         existingSession.payment_status === 'paid'
       ) {
         if (
-          !requireConfirmationCapability(token, eventSlug, registration.id)
+          !confirmationTokenProvesRegistration(token, eventSlug, registration.id, undefined, undefined, registration.transferCount)
         ) {
           return fail('ERR_REG_005');
         }
         return NextResponse.redirect(
-          buildConfirmationUrl(eventSlug, registration.id, { baseUrl: appUrl })
+          buildConfirmationUrl(eventSlug, registration.id, { baseUrl: appUrl, transferCount: registration.transferCount })
         );
       }
 
@@ -255,6 +244,7 @@ export async function GET(request: NextRequest) {
       expires_at: Math.floor(checkoutExpiresAt.getTime() / 1000),
       success_url: buildConfirmationUrl(eventSlug, registration.id, {
         baseUrl: appUrl,
+        transferCount: registration.transferCount,
       }),
       cancel_url: `${appUrl}/events/${eventSlug}/register?error=${encodeURIComponent('Checkout was cancelled. Your spot stays held until the checkout timer expires.')}`,
     };
@@ -281,13 +271,14 @@ export async function GET(request: NextRequest) {
           existingSession.payment_status === 'paid'
         ) {
           if (
-            !requireConfirmationCapability(token, eventSlug, registration.id)
+            !confirmationTokenProvesRegistration(token, eventSlug, registration.id, undefined, undefined, registration.transferCount)
           ) {
             return fail('ERR_REG_005');
           }
           return NextResponse.redirect(
             buildConfirmationUrl(eventSlug, registration.id, {
               baseUrl: appUrl,
+              transferCount: registration.transferCount,
             })
           );
         }

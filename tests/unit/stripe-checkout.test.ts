@@ -651,3 +651,21 @@ describe('Stripe checkout confirmation capability (#1904)', () => {
     expect(mocks.sessionCreate).not.toHaveBeenCalled();
   });
 });
+
+
+describe('transferred confirmation capabilities (#526)', () => {
+  it.each([false, true])('rejects stale checkout capabilities for a confirmed ticket (demo=%s)', async (demoMode) => {
+    mocks.registrationFindUnique.mockResolvedValue({ ...pendingRegistration({ status: 'CONFIRMED', demoMode }), transferCount: 1 });
+    const response = await GET(checkoutRequest({ token: matchingToken() }));
+    expectFailClosedToRegister(response.headers.get('location')!);
+    expect(mocks.sessionCreate).not.toHaveBeenCalled();
+  });
+
+  it('preserves the generation in the current holder checkout redirect', async () => {
+    mocks.registrationFindUnique.mockResolvedValue({ ...pendingRegistration({ status: 'CONFIRMED' }), transferCount: 1 });
+    const token = issueConfirmationToken('registration-1', 'my-event', undefined, undefined, undefined, 1)!;
+    const response = await GET(checkoutRequest({ token }));
+    const redirected = new URL(response.headers.get('location')!).searchParams.get('token')!;
+    expect(verifyConfirmationToken(redirected, 'my-event')?.tc).toBe(1);
+  });
+});
