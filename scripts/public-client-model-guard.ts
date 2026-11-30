@@ -1,0 +1,127 @@
+/**
+ * Copyright (c) 2026 Mark R. Hinkle
+ * SPDX-License-Identifier: AGPL-3.0-or-later
+ *
+ * Resolves client prop declarations and component parameters with the project checker.
+ * Follows structural properties, unions, arrays, tuples, promises and index signatures,
+ * including imported aliases and inferred function returns. Rejects a type containing
+ * every private column of a classified model, including optional versions of the row.
+ * Does not prove runtime serialization, detect individual private-field leaks or values
+ * erased to explicit any/unknown. Unresolved names/imports in client modules fail closed;
+ * the separate typecheck gate remains responsible for all other type errors.
+ */
+import { readFileSync } from 'node:fs';
+import { relative, resolve } from 'node:path';
+import ts from 'typescript';
+import { privateColumns } from './public-row-contract';
+
+const configPath = resolve('tsconfig.json');
+const config = ts.readConfigFile(configPath, ts.sys.readFile);
+if (config.error) throw new Error(ts.flattenDiagnosticMessageText(config.error.messageText, '\n'));
+const { options } = ts.parseJsonConfigFileContent(config.config, ts.sys, process.cwd());
+const modelFile = resolve('__public_models.ts');
+const modelSource = Object.keys(privateColumns).map(model => `type ${model} = import('@prisma/client').${model};`).join('\n');
+// Reuse parsed dependency files across fixtures; each Program still resolves its own types.
+const sourceCache = new Map<string, ts.SourceFile>();
+export function createGuard(files: string[], overlays: Record<string, string> = {}) {
+  const virtual = new Map(Object.entries(overlays).map(([file, text]) => [resolve(file), text]));
+  virtual.set(modelFile, modelSource);
+  const host = ts.createCompilerHost(options);
+  const read = host.readFile.bind(host);
+  const exists = host.fileExists.bind(host);
+  host.fileExists = file => virtual.has(resolve(file)) || exists(file);
+  host.readFile = file => virtual.get(resolve(file)) ?? read(file);
+  host.getSourceFile = (file, languageVersion) => {
+    const text = host.readFile(file);
+    if (text === undefined) return undefined;
+    const cached = sourceCache.get(file);
+    if (!virtual.has(resolve(file)) && cached?.text === text) return cached;
+    const source = ts.createSourceFile(file, text, languageVersion, true);
+    if (!virtual.has(resolve(file))) sourceCache.set(file, source);
+    return source;
+  };
+  // Virtual nested fixture directories also participate in TypeScript module resolution.
+  const directoryExists = host.directoryExists?.bind(host);
+  host.directoryExists = dir => [...virtual.keys()].some(file => file.startsWith(resolve(dir) + '/')) || !!directoryExists?.(dir);
+  const program = ts.createProgram([...files.map(file => resolve(file)), modelFile], options, host);
+  const checker = program.getTypeChecker();
+  const modelTypes = new Map(program.getSourceFile(modelFile)!.statements.filter(ts.isTypeAliasDeclaration)
+    .map(node => [node.name.text, checker.getTypeFromTypeNode(node.type)]));
+  function containsRow(type: ts.Type, seen = new Set<ts.Type>()): string | undefined {
+    if (seen.has(type)) return;
+    seen.add(type);
+    if (type.isUnion()) {
+      for (const item of type.types) { const model = containsRow(item, seen); if (model) return model; }
+      return;
+    }
+    if (!(type.flags & (ts.TypeFlags.Object | ts.TypeFlags.Intersection))) return;
+    for (const [model, fields] of Object.entries(privateColumns)) {
+      if (fields.length && fields.every(field => {
+        const property = type.getProperty(field);
+        const expected = modelTypes.get(model)!.getProperty(field);
+        if (!property || !expected) return false;
+        const actualType = checker.getNonNullableType(checker.getTypeOfSymbol(property));
+        const expectedType = checker.getNonNullableType(checker.getTypeOfSymbol(expected));
+        // Query filter objects have the same keys but incompatible column values.
+        return !(actualType.flags & (ts.TypeFlags.Any | ts.TypeFlags.Unknown | ts.TypeFlags.Never)) &&
+          checker.isTypeAssignableTo(actualType, expectedType);
+      })) return model;
+    }
+    const nested = [
+      ...(checker.isArrayType(type) || checker.isTupleType(type) ? checker.getTypeArguments(type as ts.TypeReference) : []),
+      ...checker.getIndexInfosOfType(type).map(info => info.type),
+    ];
+    const promised = checker.getAwaitedType(type);
+    if (promised && promised !== type) nested.push(promised);
+    // Callable values are not serialized rows; do not inspect their implementations here.
+    if (!checker.getSignaturesOfType(type, ts.SignatureKind.Call).length) {
+      nested.push(...type.getProperties().map(property => checker.getTypeOfSymbol(property)));
+    }
+    for (const child of nested) { const model = containsRow(child, seen); if (model) return model; }
+  }
+  const resolvedRows = new Map<ts.Type, string | undefined>();
+  function rowModel(type: ts.Type) {
+    if (resolvedRows.has(type)) return resolvedRows.get(type);
+    const seen = new Set<ts.Type>();
+    const model = containsRow(type, seen);
+    // A complete traversal with no finding proves every visited node safe. For a
+    // positive result only cache the root: unrelated visited siblings may be safe.
+    if (!model) for (const visited of seen) resolvedRows.set(visited, undefined);
+    resolvedRows.set(type, model);
+    return model;
+  }
+  return (file: string): string[] => {
+    const source = program.getSourceFile(resolve(file));
+    if (!source || !source.statements.some(node => ts.isExpressionStatement(node) &&
+      ts.isStringLiteral(node.expression) && node.expression.text === 'use client')) return [];
+    const found = new Set<string>();
+    const inspect = (node: ts.Node) => {
+      const model = rowModel(checker.getTypeAtLocation(node));
+      if (model) found.add(`${relative(process.cwd(), resolve(file))}:${model}`);
+    };
+    function visit(node: ts.Node) {
+      // Also check local DTO declarations: unused unsafe DTOs should not become future props.
+      if (ts.isTypeAliasDeclaration(node) || ts.isInterfaceDeclaration(node) || ts.isClassDeclaration(node)) inspect(node);
+      if (ts.isVariableDeclaration(node) || ts.isExportAssignment(node)) {
+        const type = checker.getTypeAtLocation(ts.isVariableDeclaration(node) ? node.name : node.expression);
+        for (const signature of checker.getSignaturesOfType(type, ts.SignatureKind.Call)) {
+          const parameter = signature.parameters[0];
+          const model = parameter && rowModel(checker.getTypeOfSymbol(parameter));
+          if (model) found.add(`${relative(process.cwd(), resolve(file))}:${model}`);
+        }
+      }
+      if (ts.isFunctionDeclaration(node) || ts.isArrowFunction(node) || ts.isFunctionExpression(node)) {
+        for (const parameter of node.parameters) inspect(parameter);
+      }
+      ts.forEachChild(node, visit);
+    }
+    visit(source);
+    if (program.getSemanticDiagnostics(source).some(error => [2304, 2305, 2307, 2694].includes(error.code))) {
+      found.add(`${relative(process.cwd(), resolve(file))}:unresolved-type`);
+    }
+    return [...found];
+  };
+}
+export function findings(file: string, text = readFileSync(file, 'utf8'), overlays: Record<string, string> = {}) {
+  return createGuard([file], { ...overlays, [file]: text })(file);
+}

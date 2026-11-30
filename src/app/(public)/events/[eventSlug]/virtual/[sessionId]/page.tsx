@@ -130,7 +130,12 @@ export default async function VirtualSessionPage({ params }: VirtualSessionPageP
     endTime: session.endTime.toISOString(),
     // Guaranteed non-null: the guard above calls notFound() when absent.
     virtualSession: {
-      ...session.virtualSession!,
+      id: session.virtualSession.id,
+      provider: session.virtualSession.provider,
+      status: session.virtualSession.status,
+      attendeeCount: session.virtualSession.attendeeCount,
+      peakConcurrent: session.virtualSession.peakConcurrent,
+      avgWatchTime: session.virtualSession.avgWatchTime,
       recordingUrl: publicLegacyRecording ? session.virtualSession.recordingUrl : null,
     },
   };
