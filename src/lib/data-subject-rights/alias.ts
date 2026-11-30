@@ -162,11 +162,6 @@ export function volunteerErasedAlias(subjectEmail: string, profileId: string): s
   return `erased+${hash}.${suffix}@${ERASED_EMAIL_DOMAIN}`;
 }
 
-/** Distinct provenance prevents a phone-only contact from granting enrichment ownership. */
-export function phoneOnlyContactAlias(email: string, id: string): string {
-  return volunteerErasedAlias(email, `phone-only-contact:${id}`);
-}
-
 export function isLedgerKey(value: string): boolean {
   return /^dsr1\.[0-9a-f]{64}$/.test(normalizeSubjectEmail(value));
 }
@@ -203,8 +198,10 @@ export function historicalProcessActor(value: string | null | undefined): string
   catch { return 'unknown'; } // Historical identity is unavailable; do not invent attribution.
 }
 
+export const PHONE_ONLY_RETENTION_NOTE = "PHONE_ONLY_ROWS_RETAINED: Rows matched only by a supplied phone number were left unchanged. If these rows belong to the subject, resubmit with their address after the person verifies it.";
 /** Closed note formats emitted by the ledger writers; numeric slots contain counts only. */
 export const FIXED_REQUEST_NOTES: readonly (string | RegExp)[] = [
+  PHONE_ONLY_RETENTION_NOTE, 'PHONE_ONLY_ROWS_RETAINED',
   'Historical request evidence retained; personal details removed.',
   'UNVERIFIED_LINKED_ACCOUNT_ROWS_RETAINED', 'UNSUPPORTED_ACCOUNT_ID_ADDRESS_ONLY',
   'UNVERIFIED_LINKED_ACCOUNT_ROWS_RETAINED; UNSUPPORTED_ACCOUNT_ID_ADDRESS_ONLY',
@@ -311,7 +308,9 @@ export async function rewriteDiscoveredLedger(
   const plain = normalizeSubjectEmail(email);
   const key = subjectLedgerKey(plain);
   const allowed = new Set(ids);
-  const rows = await readLedger(db, { id: { in: [...allowed] } });
+  const rows: LedgerRow[] = [];
+  const sorted = [...allowed].sort();
+  for (let offset = 0; offset < sorted.length; offset += 100) rows.push(...await readLedger(db, { id: { in: sorted.slice(offset, offset + 100) } }));
   const update = db.dataSubjectRequest.update;
   const kept: LedgerRow[] = [];
   for (let row of rows) {

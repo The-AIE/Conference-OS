@@ -23,7 +23,7 @@ const receiptSchema = z.object({
   status: z.enum(['PROCESSING', 'COMPLETED', 'FAILED']),
   pass: z.number().int().min(1).max(3).optional(),
   counts: z.partialRecord(z.enum(countNames), z.number().int().nonnegative().max(Number.MAX_SAFE_INTEGER)).default({}),
-  reason: z.enum(['ERR_JOB_004', 'ERASURE_FAILED', 'EXPORT_FAILED', 'UNVERIFIED_LINKED_ACCOUNT_ROWS_RETAINED', 'UNSUPPORTED_ACCOUNT_ID_ADDRESS_ONLY', 'UNVERIFIED_LINKED_ACCOUNT_ROWS_RETAINED; UNSUPPORTED_ACCOUNT_ID_ADDRESS_ONLY']).optional(),
+  reason: z.enum(['ERR_JOB_004', 'ERASURE_FAILED', 'EXPORT_FAILED', 'PHONE_ONLY_ROWS_RETAINED', 'UNVERIFIED_LINKED_ACCOUNT_ROWS_RETAINED', 'UNSUPPORTED_ACCOUNT_ID_ADDRESS_ONLY', 'UNVERIFIED_LINKED_ACCOUNT_ROWS_RETAINED; UNSUPPORTED_ACCOUNT_ID_ADDRESS_ONLY']).optional(),
 }).strict().refine(value => value.status === 'PROCESSING' ? value.pass !== undefined : value.pass === undefined);
 type ReceiptInput = Omit<z.input<typeof receiptSchema>, 'subjectKey'> & { subjectEmail: string };
 
@@ -102,7 +102,7 @@ export function canonicalReceiptDelta(model: 'AuditLog' | 'DomainEvent', row: Re
   }
   if (canonical.status === 'FAILED' && canonical.reason !== failureReason) return fail();
   if (canonical.status === 'COMPLETED' && (action === WATCHDOG_PROCESS_ACTION || canonical.reason !== undefined &&
-      (action !== ERASURE_PROCESS_ACTION || !['UNVERIFIED_LINKED_ACCOUNT_ROWS_RETAINED', 'UNSUPPORTED_ACCOUNT_ID_ADDRESS_ONLY', 'UNVERIFIED_LINKED_ACCOUNT_ROWS_RETAINED; UNSUPPORTED_ACCOUNT_ID_ADDRESS_ONLY'].includes(canonical.reason)))) return fail();
+      (action !== ERASURE_PROCESS_ACTION || !['PHONE_ONLY_ROWS_RETAINED', 'UNVERIFIED_LINKED_ACCOUNT_ROWS_RETAINED', 'UNSUPPORTED_ACCOUNT_ID_ADDRESS_ONLY', 'UNVERIFIED_LINKED_ACCOUNT_ROWS_RETAINED; UNSUPPORTED_ACCOUNT_ID_ADDRESS_ONLY'].includes(canonical.reason)))) return fail();
   const delta: Record<string, unknown> = {};
   if (!isDeepStrictEqual(source, canonical)) delta[field] = canonical;
   if (model === 'AuditLog' && row.ip != null) delta.ip = null;
