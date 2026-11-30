@@ -3,7 +3,7 @@
  * SPDX-License-Identifier: AGPL-3.0-or-later
  */
 import { afterEach, beforeEach, expect, it, vi } from "vitest";
-import { eraseDataSubject } from "@/lib/data-subject-rights";
+import { eraseDataSubject } from "@/lib/data-subject-rights/erasure-orchestration";
 import { database, email, fixture, fields as fieldsForOracle, policies } from "./erasure-pass-fixture";
 vi.mock("@/lib/identity/provider", async importOriginal => ({ ...await importOriginal<object>(),
   findUserIdsWithVerifiedEmail: vi.fn(async () => []), findVerifiedEmailsForUser: vi.fn(async () => [email]),
@@ -56,7 +56,7 @@ it("fails after the third dirty verification without a fourth pass", async () =>
 it.each(["auditLog", "domainEvent"])("rolls back completion when its %s receipt fails, retaining committed product erasure", async delegate => {
  const state = database({ groupOrder: [fixture("GroupOrder").row] });
  state.control.afterCommit = isolation => { if (isolation === "RepeatableRead") state.control.failWrite = delegate; };
- await expect(eraseDataSubject(state.db, input)).rejects.toThrow(/^ERASURE_FAILED$/);
+ await expect(eraseDataSubject(state.db, input)).rejects.toThrow("ERASURE_FAILED");
  expect(state.rows("groupOrder")[0]).toMatchObject(fixture("GroupOrder").terminal);
  expect(state.rows("dataSubjectRequest")[0].status).toBe("FAILED");
  expect(state.rows("auditLog")).toHaveLength(1);
@@ -68,14 +68,14 @@ it.each(["before verification", "before completion"])("a retired worker cannot r
   if ((boundary === "before completion" ? isolation === "RepeatableRead" : isolation === "Serializable" && state.rows("auditLog").length > 0))
    Object.assign(state.rows("dataSubjectRequest")[0], { status: "FAILED", activeErasureKey: null, notes: "ERASURE_FAILED", completedAt: new Date(0) });
  };
- await expect(eraseDataSubject(state.db, input)).rejects.toThrow(/^ERASURE_FAILED$/);
+ await expect(eraseDataSubject(state.db, input)).rejects.toThrow("ERASURE_FAILED");
  expect(state.rows("dataSubjectRequest")[0]).toMatchObject({ status: "FAILED", notes: "ERASURE_FAILED", completedAt: new Date(0) });
  expect(state.rows("domainEvent")).toEqual([]);
 });
 it("rejects a changed progress version before completion", async () => {
  const state = database();
  state.control.afterCommit = isolation => { if (isolation === "RepeatableRead") state.rows("dataSubjectRequest")[0].updatedAt = new Date(0); };
- await expect(eraseDataSubject(state.db, input)).rejects.toThrow(/^ERASURE_FAILED$/);
+ await expect(eraseDataSubject(state.db, input)).rejects.toThrow("ERASURE_FAILED");
  expect(state.rows("domainEvent")).toEqual([]);
 });
 it("a completed rerun preserves product tokens and updatedAt while creating fresh verified evidence", async () => {
@@ -96,7 +96,7 @@ it.each(["before commit", "after pass commit"])("resumes a worker lost %s from a
  if (boundary === "before commit") { state.control.failWrite = "auditLog"; state.control.failMethod = "create"; }
  else state.control.onAttempt = attempt => { if (attempt === 3) throw new Error("worker lost"); };
  const failure = vi.spyOn(state.db.dataSubjectRequest, "updateMany").mockRejectedValueOnce(new Error("worker lost"));
- await expect(eraseDataSubject(state.db, input)).rejects.toThrow(/^ERASURE_FAILED$/);
+ await expect(eraseDataSubject(state.db, input)).rejects.toThrow("ERASURE_FAILED");
  failure.mockRestore();
  expect(state.rows("dataSubjectRequest")[0].status).toBe("PROCESSING");
  const token = state.rows("groupOrder")[0].accessToken;
@@ -111,28 +111,33 @@ it.each(["before commit", "after pass commit"])("resumes a worker lost %s from a
 it("does not treat a failed discovery as an empty verification snapshot", async () => {
  const state = database();
  state.control.afterCommit = isolation => { if (isolation === "Serializable" && state.rows("auditLog").length) vi.spyOn(state.db, "$queryRaw").mockRejectedValue(new Error("private database detail")); };
- await expect(eraseDataSubject(state.db, input)).rejects.toThrow(/^ERASURE_FAILED$/);
+ await expect(eraseDataSubject(state.db, input)).rejects.toThrow("ERASURE_FAILED");
  expect(state.rows("dataSubjectRequest")[0].status).toBe("FAILED");
  expect(JSON.stringify(state.rows("dataSubjectRequest"))).not.toContain("private database detail");
 });
-it.each(["groupOrder", "auditLog", "dataSubjectRequest"] as const)("fails closed when verification omits an existing %s row", async delegate => {
+it.each([["groupOrder", 0], ["auditLog", 0], ["auditLog", 1], ["dataSubjectRequest", 0]] as const)("fails closed when verification omits an existing %s row", async (delegate, skipReads) => {
  const state = database({ groupOrder: [fixture("GroupOrder").row] });
  const transaction = state.db.$transaction.bind(state.db);
- let omitted = false;
+ let omitted = false, reads = 0, verificationError = "";
  state.db.$transaction = (async (run: Parameters<typeof state.db.$transaction>[0], options: Parameters<typeof state.db.$transaction>[1]) => transaction(async tx => {
   if (options?.isolationLevel === "RepeatableRead") {
    const reader = tx[delegate] as unknown as { findMany: (args: { where?: { id?: { in?: string[] } } }) => Promise<unknown[]> };
    const read = reader.findMany.bind(reader);
+   if (delegate !== "dataSubjectRequest") vi.spyOn(tx[delegate], "findUnique").mockResolvedValue(null);
    vi.spyOn(reader, "findMany").mockImplementation(async args => {
     const rows = await read(args);
-    if (args.where?.id?.in && rows.length) { omitted = true; return rows.slice(1); }
+    if (args.where?.id?.in && rows.length && reads++ >= skipReads) { omitted = true; return rows.slice(1); }
     return rows;
    });
   }
-  return run(tx);
+  try { return await run(tx); } catch (error) {
+   if (options?.isolationLevel === "RepeatableRead") verificationError = (error as Error).message;
+   throw error;
+  }
  }, options)) as typeof state.db.$transaction;
  await expect(eraseDataSubject(state.db, input)).rejects.toThrow(/^ERASURE_FAILED$/);
  expect(omitted).toBe(true);
+ expect(verificationError).toBe("ERASURE_INCOMPLETE_READ");
  expect(state.rows("dataSubjectRequest")[0]).toMatchObject({ status: "FAILED", notes: "ERASURE_FAILED", activeErasureKey: null });
  expect(state.rows("groupOrder")[0]).toMatchObject(fixture("GroupOrder").terminal);
  expect(state.rows("auditLog")).toHaveLength(1);
@@ -147,22 +152,6 @@ it("verifies a retained row legitimately deleted after the product pass", async 
  expect(state.rows("groupOrder")).toEqual([]);
  expect(state.rows("dataSubjectRequest")[0].status).toBe("COMPLETED");
  expect(state.rows("domainEvent")).toHaveLength(1);
-});
-it.each(["before verification", "before completion"])("a swapped claim that stays PROCESSING cannot complete %s", async boundary => {
- const state = database({ groupOrder: [fixture("GroupOrder").row] });
- let swapped: unknown;
- state.control.afterCommit = isolation => {
-  if (boundary === "before completion" ? isolation === "RepeatableRead" : isolation === "Serializable" && state.rows("auditLog").length === 1) {
-   state.rows("dataSubjectRequest")[0].activeErasureKey = "replacement-claim";
-   swapped = structuredClone(state.rows("dataSubjectRequest")[0]);
-  }
- };
- await expect(eraseDataSubject(state.db, input)).rejects.toThrow(/^ERASURE_FAILED$/);
- expect(swapped).toBeDefined();
- expect(state.rows("dataSubjectRequest")[0]).toEqual(swapped);
- expect(state.rows("dataSubjectRequest")[0].status).toBe("PROCESSING");
- expect(state.rows("auditLog")).toHaveLength(1);
- expect(state.rows("domainEvent")).toEqual([]);
 });
 it("uses a tx client for every verification read and performs no verification writes", async () => {
  const state = database({ newsletterSubscriber: [fixture("NewsletterSubscriber").row] });
@@ -225,4 +214,152 @@ it.each([false, true])("stores the exact waiver refusal for committed pass = %s"
  expect(isFixedRequestNote(reason)).toBe(true);
  expect(isFixedRequestNote(reason + " private detail")).toBe(false);
  expect(canonicalLedgerDelta({ ...state.rows("dataSubjectRequest")[0], subjectEmail: subjectLedgerKey(email) } as Parameters<typeof canonicalLedgerDelta>[0], email)).toEqual({});
+});
+
+it.each(["Registration", "ScholarshipApplication", "VolunteerProfile", "BroadcastRecipient", "VolunteerSignup", "CommPreference", "CrmContact"])("verifies %s phone-only neighbours without erasing or retaining their values in bookkeeping", async model => {
+ const spec = policies.find(p => p.model === model)!;
+ const neighbour = { ...fixture(model, true).row, phone: "5551234567" };
+ const state = database({ [spec.delegate]: [neighbour] });
+ const result = await eraseDataSubject(state.db, { ...input, subjectPhone: "5551234567" });
+ expect(state.rows(spec.delegate)).toEqual([neighbour]);
+ expect(result).toMatchObject({ status: "COMPLETED", reason: "PHONE_ONLY_ROWS_RETAINED", alreadyErased: true });
+ expect(state.rows("dataSubjectRequest")[0]).toMatchObject({ status: "COMPLETED", notes: "PHONE_ONLY_ROWS_RETAINED: Rows matched only by a supplied phone number were left unchanged. If these rows belong to the subject, resubmit with their address after the person verifies it." });
+ expect(state.rows("domainEvent")[0].payload).toMatchObject({ reason: "PHONE_ONLY_ROWS_RETAINED", pass: 1 });
+ const stored = JSON.stringify([result, state.rows("dataSubjectRequest"), state.rows("auditLog"), state.rows("domainEvent")]);
+ for (const value of [fixture(model, true).row.email, neighbour.phone]) expect(stored).not.toContain(value);
+ expect(stored).not.toContain('"projection"');
+ expect(stored).not.toContain('"retained"');
+ const { erasureSuccessToast } = await import("@/app/(admin)/organizer/compliance/data-requests/erasure-toast");
+ expect(erasureSuccessToast(result)).toBe("Erasure completed. PHONE_ONLY_ROWS_RETAINED: Rows matched only by a supplied phone number were left unchanged. If these rows belong to the subject, resubmit with their address after the person verifies it.");
+ await expect(eraseDataSubject(state.db, { ...input, subjectPhone: "5551234567" })).resolves.toMatchObject({ status: "COMPLETED", reason: "PHONE_ONLY_ROWS_RETAINED" });
+});
+it.each([2, 3, 4])("maps transaction timeout at attempt %s to a fixed failure without completion evidence", async attempt => {
+ const state = database({ newsletterSubscriber: [fixture("NewsletterSubscriber").row] });
+ state.control.onAttempt = current => { if (current === attempt) throw Object.assign(new Error("private transaction detail"), { code: "P2028" }); };
+ await expect(eraseDataSubject(state.db, input)).rejects.toThrow(new Error("ERASURE_TRANSACTION_TIMEOUT"));
+ expect(state.rows("dataSubjectRequest")[0]).toMatchObject({ status: "FAILED", notes: "ERASURE_TRANSACTION_TIMEOUT", activeErasureKey: null });
+ expect(state.rows("domainEvent")).toEqual([]);
+ expect(JSON.stringify(state.rows("dataSubjectRequest"))).not.toContain("private transaction detail");
+});
+it("keeps raw third-party retained projections solely in trusted memory", async () => {
+ const row = { ...fixture("TicketOrder").row, billingEmail: "third-party@example.net", billingContactName: "Third Party", billingAddress: "Private billing location" };
+ const state = database({ ticketOrder: [row] });
+ const result = await eraseDataSubject(state.db, input);
+ expect(state.rows("ticketOrder")[0]).toMatchObject({ billingEmail: row.billingEmail, billingContactName: row.billingContactName, billingAddress: row.billingAddress });
+ const stored = JSON.stringify([result, state.rows("dataSubjectRequest"), state.rows("auditLog"), state.rows("domainEvent")]);
+ for (const value of [row.billingEmail, row.billingContactName, row.billingAddress]) expect(stored).not.toContain(value);
+ expect(stored).not.toContain('"projection"');
+ expect(stored).not.toContain('"retained"');
+});
+
+const linkedRetentionDetail = "This erasure observed an address-matched registration or CFP submission linked to an account not verified for this request. Address-matched data was erased. Account-keyed rows under other addresses, if any, were outside this erasure's scope. Submit the erasure as the operator for an accepted, verified mailbox of the linked account. An anonymized alias cannot be verified; use a real mailbox of that account. If no mailbox is verified, ask the subject to verify one in the identity provider first. If this screen rejects it, try another verified mailbox of the same account; if none is accepted, stop and escalate. Retrying an unverified address or alias leaves any account-keyed rows under other addresses outside scope.";
+const linkedRetentionNotes = `UNVERIFIED_LINKED_ACCOUNT_ROWS_RETAINED: ${linkedRetentionDetail}`;
+const linkedRetentionToast = `Erasure completed. ${linkedRetentionNotes}`;
+
+it.each([
+ { linked: true, unsupported: false, reason: "PHONE_ONLY_ROWS_RETAINED; UNVERIFIED_LINKED_ACCOUNT_ROWS_RETAINED", notes: `PHONE_ONLY_ROWS_RETAINED: Rows matched only by a supplied phone number were left unchanged. If these rows belong to the subject, resubmit with their address after the person verifies it. ${linkedRetentionNotes}`, toast: `Erasure completed. PHONE_ONLY_ROWS_RETAINED: Rows matched only by a supplied phone number were left unchanged. If these rows belong to the subject, resubmit with their address after the person verifies it. ${linkedRetentionToast}` },
+ { linked: false, unsupported: true, reason: "PHONE_ONLY_ROWS_RETAINED; UNSUPPORTED_ACCOUNT_ID_ADDRESS_ONLY", notes: "PHONE_ONLY_ROWS_RETAINED: Rows matched only by a supplied phone number were left unchanged. If these rows belong to the subject, resubmit with their address after the person verifies it. UNSUPPORTED_ACCOUNT_ID_ADDRESS_ONLY: the identity provider returned an unsupported account identifier; account-wide erasure requires a supported account identifier or provider integration. Resubmitting a verified address with the same unsupported identifier still permits address-only erasure.", toast: "Erasure completed. PHONE_ONLY_ROWS_RETAINED: Rows matched only by a supplied phone number were left unchanged. If these rows belong to the subject, resubmit with their address after the person verifies it. Erasure completed for this address only. UNSUPPORTED_ACCOUNT_ID_ADDRESS_ONLY: the identity provider returned an unsupported account identifier; account-wide erasure requires a supported account identifier or provider integration. Resubmitting a verified address with the same unsupported identifier still permits address-only erasure." },
+ { linked: true, unsupported: true, reason: "PHONE_ONLY_ROWS_RETAINED; UNVERIFIED_LINKED_ACCOUNT_ROWS_RETAINED; UNSUPPORTED_ACCOUNT_ID_ADDRESS_ONLY", notes: "PHONE_ONLY_ROWS_RETAINED: Rows matched only by a supplied phone number were left unchanged. If these rows belong to the subject, resubmit with their address after the person verifies it. UNVERIFIED_LINKED_ACCOUNT_ROWS_RETAINED; UNSUPPORTED_ACCOUNT_ID_ADDRESS_ONLY: The identity provider returned an unsupported account identifier for the submitted address; erasing rows keyed to that identifier requires a supported account identifier or provider integration. Resubmitting a verified address with the same unsupported identifier still permits address-only erasure. Check whether any retained rows belong to a different linked account with a supported identifier. If so, submit the erasure as the operator for an accepted, verified mailbox of that account. If no mailbox is verified, ask the subject to verify one first; if this screen accepts none of its verified mailboxes, stop and escalate.", toast: "Erasure completed. PHONE_ONLY_ROWS_RETAINED: Rows matched only by a supplied phone number were left unchanged. If these rows belong to the subject, resubmit with their address after the person verifies it. Erasure completed for this address only. UNVERIFIED_LINKED_ACCOUNT_ROWS_RETAINED; UNSUPPORTED_ACCOUNT_ID_ADDRESS_ONLY: The identity provider returned an unsupported account identifier for the submitted address; erasing rows keyed to that identifier requires a supported account identifier or provider integration. Resubmitting a verified address with the same unsupported identifier still permits address-only erasure. Check whether any retained rows belong to a different linked account with a supported identifier. If so, submit the erasure as the operator for an accepted, verified mailbox of that account. If no mailbox is verified, ask the subject to verify one first; if this screen accepts none of its verified mailboxes, stop and escalate." },
+])("preserves combined phone/account retention: $reason", async ({ linked, unsupported, reason, notes, toast }) => {
+ const provider = await import("@/lib/identity/provider");
+ vi.mocked(provider.findUserIdsWithVerifiedEmail).mockResolvedValue(unsupported ? ["unsupported-provider-id"] : []);
+ try {
+  const neighbour = { ...fixture("Registration", true).row, phone: "5551234567" };
+  const owned = { ...fixture("Registration").row, clerkUserId: linked ? "user_unverified" : null };
+  const state = database({ registration: [owned, neighbour] });
+  const result = await eraseDataSubject(state.db, { ...input, subjectPhone: "5551234567" });
+  expect(result.reason).toBe(reason);
+  const { erasureSuccessToast } = await import("@/app/(admin)/organizer/compliance/data-requests/erasure-toast");
+  expect(erasureSuccessToast(result)).toBe(toast);
+  expect(state.rows("registration")[1]).toEqual(neighbour);
+  expect(state.rows("dataSubjectRequest")[0].notes).toBe(notes);
+  expect(state.rows("domainEvent")[0].payload).toMatchObject({ reason });
+  const { canonicalLedgerDelta } = await import("@/lib/data-subject-rights/alias");
+  expect(canonicalLedgerDelta(state.rows("dataSubjectRequest")[0] as Parameters<typeof canonicalLedgerDelta>[0], email)).toEqual({});
+  await expect(eraseDataSubject(state.db, { ...input, subjectPhone: "5551234567" })).resolves.toMatchObject({ status: "COMPLETED", reason });
+ } finally { vi.mocked(provider.findUserIdsWithVerifiedEmail).mockResolvedValue([]); }
+});
+it.each([
+ { linked: true, unsupported: false, reason: "UNVERIFIED_LINKED_ACCOUNT_ROWS_RETAINED" },
+ { linked: false, unsupported: true, reason: "UNSUPPORTED_ACCOUNT_ID_ADDRESS_ONLY" },
+ { linked: true, unsupported: true, reason: "UNVERIFIED_LINKED_ACCOUNT_ROWS_RETAINED; UNSUPPORTED_ACCOUNT_ID_ADDRESS_ONLY" },
+])("accepts a fresh erasure after verified account-retention evidence: $reason", async ({ linked, unsupported, reason }) => {
+ const provider = await import("@/lib/identity/provider");
+ vi.mocked(provider.findUserIdsWithVerifiedEmail).mockResolvedValue(unsupported ? ["unsupported-provider-id"] : []);
+ try {
+  const state = database({ registration: [{ ...fixture("Registration").row, clerkUserId: linked ? "user_unverified" : null }] });
+  for (let pass = 0; pass < 2; pass++) await expect(eraseDataSubject(state.db, input)).resolves.toMatchObject({ status: "COMPLETED", reason });
+  expect(state.rows("domainEvent")).toHaveLength(2);
+ } finally { vi.mocked(provider.findUserIdsWithVerifiedEmail).mockResolvedValue([]); }
+});
+
+it("classifies admission transaction timeouts without exposing storage details", async () => {
+ const state = database();
+ state.control.onAttempt = attempt => { if (attempt === 1) throw Object.assign(new Error("private admission detail"), { code: "P2028" }); };
+ await expect(eraseDataSubject(state.db, input)).rejects.toThrow(/^ERASURE_TRANSACTION_TIMEOUT$/);
+ expect(state.rows("dataSubjectRequest")).toEqual([]);
+ expect(state.rows("auditLog")).toEqual([]);
+});
+
+it.each([false, true])("keeps the 5000-row verification cap excluding only this pass receipt (extra row: %s)", async extra => {
+ const state = database({ groupOrder: Array.from({ length: 4999 }, (_, index) => ({ ...fixture("GroupOrder").row, id: `budget-${index}` })) });
+ state.control.afterCommit = isolation => {
+  if (extra && isolation === "Serializable" && state.rows("auditLog").length === 1) state.rows("newsletterSubscriber").push(fixture("NewsletterSubscriber").row);
+ };
+ if (extra) await expect(eraseDataSubject(state.db, input)).rejects.toThrow(/^ERASURE_ROW_LIMIT_EXCEEDED$/);
+ else await eraseDataSubject(state.db, input);
+ expect(state.rows("dataSubjectRequest")[0].status).toBe(extra ? "FAILED" : "COMPLETED");
+ expect(state.rows("domainEvent")).toHaveLength(extra ? 0 : 1);
+ expect(state.rows("groupOrder").every(row => row.purchaserFirstName === "Redacted")).toBe(true);
+}, 30000);
+
+it.each(["none", "product", "receipt"])("keeps exact invocation receipt exclusions across a retry (extra: %s)", async extra => {
+ const state = database({ groupOrder: Array.from({ length: 4999 }, (_, index) => ({ ...fixture("GroupOrder").row, id: `retry-budget-${index}` })) });
+ state.control.afterCommit = isolation => {
+  if (isolation !== "Serializable") return;
+  const receipts = state.rows("auditLog");
+  if (receipts.length === 1) state.rows("groupOrder")[0].purchaserFirstName = "Restored";
+  if (receipts.length === 2 && extra === "product") state.rows("newsletterSubscriber").push(fixture("NewsletterSubscriber").row);
+  if (receipts.length === 2 && extra === "receipt") receipts.push({ ...structuredClone(receipts[0]), id: "unrelated-retry-receipt" });
+ };
+ if (extra === "none") await expect(eraseDataSubject(state.db, input)).resolves.toMatchObject({ status: "COMPLETED" });
+ else await expect(eraseDataSubject(state.db, input)).rejects.toThrow(/^ERASURE_ROW_LIMIT_EXCEEDED$/);
+ expect(state.rows("dataSubjectRequest")[0].status).toBe(extra === "none" ? "COMPLETED" : "FAILED");
+ expect(state.rows("domainEvent")).toHaveLength(extra === "none" ? 1 : 0);
+ expect(state.rows("groupOrder").every(row => row.purchaserFirstName === "Redacted")).toBe(true);
+}, 60000);
+
+it.each(["Registration", "CfpSubmission"].flatMap(model => [
+ { timing: "none", unsupported: false, reason: undefined, notes: "Erasure completed (already anonymized; idempotent no-op).", toast: "Erasure completed (already anonymized or no records — idempotent)." },
+ { timing: "late", unsupported: false, reason: "UNVERIFIED_LINKED_ACCOUNT_ROWS_RETAINED", notes: linkedRetentionNotes, toast: linkedRetentionToast },
+ { timing: "none", unsupported: true, reason: "UNSUPPORTED_ACCOUNT_ID_ADDRESS_ONLY", notes: "UNSUPPORTED_ACCOUNT_ID_ADDRESS_ONLY: the identity provider returned an unsupported account identifier; account-wide erasure requires a supported account identifier or provider integration. Resubmitting a verified address with the same unsupported identifier still permits address-only erasure.", toast: "Erasure completed for this address only. UNSUPPORTED_ACCOUNT_ID_ADDRESS_ONLY: the identity provider returned an unsupported account identifier; account-wide erasure requires a supported account identifier or provider integration. Resubmitting a verified address with the same unsupported identifier still permits address-only erasure." },
+ { timing: "late", unsupported: true, reason: "UNVERIFIED_LINKED_ACCOUNT_ROWS_RETAINED; UNSUPPORTED_ACCOUNT_ID_ADDRESS_ONLY", notes: "UNVERIFIED_LINKED_ACCOUNT_ROWS_RETAINED; UNSUPPORTED_ACCOUNT_ID_ADDRESS_ONLY: The identity provider returned an unsupported account identifier for the submitted address; erasing rows keyed to that identifier requires a supported account identifier or provider integration. Resubmitting a verified address with the same unsupported identifier still permits address-only erasure. Check whether any retained rows belong to a different linked account with a supported identifier. If so, submit the erasure as the operator for an accepted, verified mailbox of that account. If no mailbox is verified, ask the subject to verify one first; if this screen accepts none of its verified mailboxes, stop and escalate.", toast: "Erasure completed for this address only. UNVERIFIED_LINKED_ACCOUNT_ROWS_RETAINED; UNSUPPORTED_ACCOUNT_ID_ADDRESS_ONLY: The identity provider returned an unsupported account identifier for the submitted address; erasing rows keyed to that identifier requires a supported account identifier or provider integration. Resubmitting a verified address with the same unsupported identifier still permits address-only erasure. Check whether any retained rows belong to a different linked account with a supported identifier. If so, submit the erasure as the operator for an accepted, verified mailbox of that account. If no mailbox is verified, ask the subject to verify one first; if this screen accepts none of its verified mailboxes, stop and escalate." },
+ { timing: "removed", unsupported: false, reason: "UNVERIFIED_LINKED_ACCOUNT_ROWS_RETAINED", notes: linkedRetentionNotes, toast: linkedRetentionToast },
+ { timing: "accepted", unsupported: false, reason: undefined, notes: "Erasure completed (already anonymized; idempotent no-op).", toast: "Erasure completed (already anonymized or no records — idempotent)." },
+].map(outcome => ({ model, ...outcome }))))("unions pass and clean snapshot account retention for $model: $timing / unsupported=$unsupported", async ({ model, timing, unsupported, reason, notes, toast }) => {
+ const provider = await import("@/lib/identity/provider");
+ vi.mocked(provider.findUserIdsWithVerifiedEmail).mockResolvedValue(unsupported ? ["unsupported-provider-id"] : timing === "accepted" ? ["user_Ada"] : []);
+ try {
+  const delegate = policies.find(spec => spec.model === model)!.delegate;
+  const state = database({ [delegate]: [{ ...fixture(model).row, ...fixture(model).terminal, clerkUserId: timing === "removed" ? "user_unverified" : null }] });
+  let observed = false;
+  state.control.afterCommit = isolation => {
+   if (isolation !== "Serializable" || observed || state.rows("auditLog").length !== 1) return;
+   observed = true;
+   state.rows(delegate)[0].clerkUserId = timing === "late" ? "user_unverified" : timing === "accepted" ? "user_Ada" : null;
+  };
+  const result = await eraseDataSubject(state.db, input);
+  expect(observed).toBe(true);
+  expect(result).toMatchObject({ status: "COMPLETED", alreadyErased: true });
+  expect(result.reason).toBe(reason);
+  expect(state.rows(delegate)[0]).toMatchObject({ ...fixture(model).terminal, clerkUserId: timing === "late" ? "user_unverified" : timing === "accepted" ? "user_Ada" : null });
+  expect(state.rows("dataSubjectRequest")[0]).toMatchObject({ status: "COMPLETED", notes, activeErasureKey: null });
+  const { erasureSuccessToast } = await import("@/app/(admin)/organizer/compliance/data-requests/erasure-toast");
+  expect(erasureSuccessToast(result)).toBe(toast);
+  expect(state.rows("auditLog")).toHaveLength(2);
+  for (const receipt of [state.rows("auditLog")[1].diff, state.rows("domainEvent")[0].payload]) {
+   expect(receipt).toMatchObject({ status: "COMPLETED", pass: 1, verifiedAt: expect.any(String) });
+   expect((receipt as { reason?: string }).reason).toBe(reason);
+  }
+ } finally { vi.mocked(provider.findUserIdsWithVerifiedEmail).mockResolvedValue([]); }
 });

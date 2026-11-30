@@ -36,7 +36,7 @@ function withRequestId(response: NextResponse, requestId: string): NextResponse 
  */
 function nextWithCsp(req: NextRequest): NextResponse {
   const nonce = createCspNonce();
-  const csp = buildContentSecurityPolicy({ nonce });
+  const csp = buildContentSecurityPolicy({ nonce, pathname: req.nextUrl.pathname });
   const requestId = resolveRequestId(req);
   const requestHeaders = new Headers(req.headers);
   requestHeaders.set(CSP_NONCE_HEADER, nonce);
@@ -60,7 +60,7 @@ function withCspHeader(response: NextResponse, req: NextRequest): NextResponse {
   const nonce = existing && existing.length > 0 ? existing : createCspNonce();
   response.headers.set(
     "Content-Security-Policy",
-    buildContentSecurityPolicy({ nonce }),
+    buildContentSecurityPolicy({ nonce, pathname: req.nextUrl.pathname }),
   );
   return withRequestId(response, resolveRequestId(req));
 }

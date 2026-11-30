@@ -44,10 +44,12 @@
  * - docs/runbooks/issue-229-neon-marketplace-restrict-and-rotate.md
  */
 
+import { isIP } from "node:net";
 import { parse as parsePgConnectionString } from "pg-connection-string";
 import {
   ALL_PRODUCTION_ENDPOINT_FINGERPRINTS,
   PRODUCTION_DATABASE_HOST_MARKER as DEFAULT_PRODUCTION_DATABASE_HOST_MARKER,
+  isLocalDatabaseHost,
   isProvenSafeDatabaseHost,
   matchesProtectedDatabaseHost,
   normalizeDatabaseHost,
@@ -251,14 +253,14 @@ function normalizeProductionHostGuardOptions(markerOrOptions) {
  *   pinBranch: null demo
  * - parse error after a URL-shaped string
  * - (strict mode, the default) the host cannot be proven non-production
- * - (build-isolation mode) `hostaddr` is present and is neither
- *   loopback nor proven-safe — a numeric TCP override is never an
- *   ephemeral Neon preview endpoint
+ * - (build-isolation mode) `hostaddr` is a non-loopback numeric address —
+ *   a numeric TCP override is never an ephemeral Neon preview endpoint
  *
  * `requireProvenSafe: false` is build-isolation mode: skip only the
  * unknown-host refusal. Production-fingerprint matching, disagreement
- * refusal, parse-error refusal, and unknown-`hostaddr` refusal stay in
- * force. Neon preview-branch endpoints are unknowable by construction,
+ * refusal, parse-error refusal, and numeric-`hostaddr` refusal stay in
+ * force. DNS `hostaddr` values follow the same protected-fingerprint
+ * decision as other DNS hosts. Neon preview-branch endpoints are unknowable by construction,
  * so the build path must not treat "not on the two-entry
  * documented-safe list" as "this is production". That narrowing is
  * the single sanctioned exception in #1470 round 2 and is still
@@ -362,7 +364,10 @@ export function isProductionDatabaseHost(databaseUrl, markerOrOptions) {
     const rawHostaddr = String(targets.hostaddr ?? "").trim();
     if (rawHostaddr) {
       const hostaddrNorm = normalizeDatabaseHost(rawHostaddr);
-      if (hostaddrNorm === null || !isProvenSafeDatabaseHost(rawHostaddr)) {
+      if (
+        hostaddrNorm === null ||
+        (isIP(hostaddrNorm) !== 0 && !isLocalDatabaseHost(rawHostaddr))
+      ) {
         return true;
       }
     }

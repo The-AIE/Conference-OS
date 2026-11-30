@@ -254,7 +254,7 @@ function isSerializationConflict(error: unknown): boolean {
 export type EraseDataSubjectResult = {
   requestId: string;
   status: 'COMPLETED';
-  reason?: 'UNVERIFIED_LINKED_ACCOUNT_ROWS_RETAINED' | 'UNSUPPORTED_ACCOUNT_ID_ADDRESS_ONLY' | 'UNVERIFIED_LINKED_ACCOUNT_ROWS_RETAINED; UNSUPPORTED_ACCOUNT_ID_ADDRESS_ONLY';
+  reason?: 'PHONE_ONLY_ROWS_RETAINED' | 'PHONE_ONLY_ROWS_RETAINED; UNVERIFIED_LINKED_ACCOUNT_ROWS_RETAINED' | 'PHONE_ONLY_ROWS_RETAINED; UNSUPPORTED_ACCOUNT_ID_ADDRESS_ONLY' | 'PHONE_ONLY_ROWS_RETAINED; UNVERIFIED_LINKED_ACCOUNT_ROWS_RETAINED; UNSUPPORTED_ACCOUNT_ID_ADDRESS_ONLY' | 'UNVERIFIED_LINKED_ACCOUNT_ROWS_RETAINED' | 'UNSUPPORTED_ACCOUNT_ID_ADDRESS_ONLY' | 'UNVERIFIED_LINKED_ACCOUNT_ROWS_RETAINED; UNSUPPORTED_ACCOUNT_ID_ADDRESS_ONLY';
   alreadyErased: boolean;
   registrationsUpdated: number;
   scholarshipApplicationsUpdated: number;
@@ -315,7 +315,8 @@ async function findSubjectRegistrations(
     include: registrationInclude(),
   });
 
-  // Erasure supplies verified IDs; export retains its existing registration attribution.
+  // Erasure still uses this helper, and the historical inventory guard retains it;
+  // public export uses the collector.
   const clerkUserIds = verifiedClerkIds ? [...verifiedClerkIds] : [
     ...new Set(
       byEmail

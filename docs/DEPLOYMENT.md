@@ -32,10 +32,10 @@ see [`docs/runbooks/pinned-install-promotion.md`](./runbooks/pinned-install-prom
   comma-separated
   `PROTECTED_DATABASE_HOSTS` env var may only add hosts to that derived
   set; it never replaces it, so omitting a fingerprint cannot unprotect it.
-- **Current Production target is deliberate (#1361, 2026-08-16):**
-  `conference-os-vercel`'s Production `DATABASE_URL` points at the nonprod
-  endpoint (`ep-little-sound-avxpucoh`) so that `main` Integration Preview
-  traffic and Production-env deploys land only in nonprod. The canonical
+- **Production data is persistent:** the database serving the canonical
+  Production environment must remain unstamped, including when it holds demo
+  data. Disposable seeds, purges, and rehearsals use a separate stamped staging
+  database. The canonical
   production database is migrated solely by dispatching
   `.github/workflows/production-migrate.yml` from the default branch. The
   running workflow and apply script are trusted default-branch code; the
@@ -72,6 +72,47 @@ see [`docs/runbooks/pinned-install-promotion.md`](./runbooks/pinned-install-prom
   resource reconnect or rotation.
 - Production's Prisma `_prisma_migrations` table was reconciled with `prisma/migrations/` on 2026-07-22 (issue #89, closed — verified via a rehearsed `migrate resolve --applied` walk on a Neon COW clone of prod first). Schema ships via `prisma migrate deploy` with full migration history. Production apply is the post-release workflow `.github/workflows/production-migrate.yml` (`scripts/apply-production-migrations.mjs`, #1290); the production Vercel build keeps the read-only drift CHECK in `scripts/build.mjs` but does not apply. Preview/Development still apply inside the Vercel build when drift is pending (#678). The historical `db push` apply path was retired and must never be reintroduced.
 
+### DSAR index readiness before the #325 retarget
+
+The controlled apply path in `scripts/apply-production-migrations.mjs` runs
+`scripts/dsar-index-validity.mjs` after `prisma migrate deploy` and before the
+final schema-drift check. It checks every index created in the staged `_dsar_`
+migration directories for presence, `pg_index.indisvalid`, and a normalized
+`pg_get_indexdef` match to the committed definition. A mismatch fails the apply;
+Prisma's schema diff alone does not establish expression-index readiness.
+
+For rehearsal or preview databases that applied earlier versions of
+`20261127191001_dsar_receipt_tokens_1` or
+`20261127191002_dsar_receipt_tokens_2`, check definitions as well as validity.
+Those files were edited in place with `IF NOT EXISTS`, so an existing older
+unconditional receipt index can survive. A failed concurrent build can also
+leave an invalid index that `IF NOT EXISTS` skips.
+
+Repair is an operator action: confirm the target database, schema, index name,
+and intended migration payload; correct the failed-build cause, if any; drop an
+invalid or mismatched index with `DROP INDEX CONCURRENTLY`; then execute its
+exact committed `CREATE INDEX CONCURRENTLY` statement, including the predicate.
+Run each statement outside a transaction on a direct connection. If the index
+is missing, resume at creation. Do not edit committed migrations or mark a
+successfully applied migration rolled back to force replay. Reconcile a failed
+Prisma migration separately and rerun the catalog checker and controlled apply.
+
+The [operations index-repair runbook](./user/operations-admin-how-to.md#recover-a-missing-invalid-or-mismatched-dsar-index)
+provides the SQL example and Prisma-state recovery table. For the #325 handoff,
+record the checkout SHA, migration payload reference, affected index names, and
+checker outcome without connection strings or row data.
+
+### Disposable database safety
+
+Only the local hosts recognized by the guard are safe by default: `localhost`,
+`*.localhost`, `127.0.0.1`, `0.0.0.0`, and IPv6 loopback (`::1` / `[::1]`). No Neon
+endpoint fingerprint or install-map preview entry grants safety. Every other
+disposable database needs a matching database stamp for stamp-aware destructive
+callers; see [stamping](./user/self-hosting.md#seeding-a-database-you-control).
+The stamp cannot override a protected host or an ambiguous connection target.
+The existing per-run force flags remain explicit operator overrides.
+Build isolation still uses the relaxed guard and does not require a stamp.
+
 ### Declared database binding (`EXPECTED_DATABASE_HOST`)
 
 The build-time hardening check `production-database-binding` (issue #1374)
@@ -80,7 +121,7 @@ matches the host this environment *declared* it would use.
 
 - Set `EXPECTED_DATABASE_HOST` in the Vercel project environment variables,
   per environment (Production / Preview / Development). The value is a host
-  marker (substring fingerprint), for example `ep-little-sound-avxpucoh`.
+  marker (substring fingerprint), for example `ep-example-nonprod`.
 - On Production (`VERCEL_ENV=production`) the variable is required. Leaving
   it unset fails the build. That is fail-closed: production cannot be
   vacuously satisfied by omitting the declaration.
@@ -305,12 +346,12 @@ not settled by this rule.
 | Vercel scope | Marketplace resource | Neon project | Pooled endpoint fingerprint |
 |---|---|---|---|
 | Production | `conference-os-demo` | `spring-meadow-12232651` | `ep-divine-mud-aub01pjx` |
-| Preview | `conference-os-demo-staging` | `soft-sunset-92466014` | `ep-autumn-pine-aw2vw5gd` |
+| Preview | `conference-os-demo-staging` | `soft-sunset-92466014` | Operator-managed; verify the current staging binding |
 
 Both resources attach only to `conference-os-demo`. Canonical `DATABASE_URL` is
-the **pooled** hostname (`…-pooler.…`). Neither fingerprint matches canonical
-Production (`ep-noisy-wildflower-amb4t05z`) or the former shared Preview
-endpoint (`ep-bold-base-avsfy12a`). Do not change or disconnect anything on
+the **pooled** hostname (`…-pooler.…`). Verify that both targets remain separate
+from canonical Production (`ep-noisy-wildflower-amb4t05z`) before operating on
+them. Do not change or disconnect anything on
 `conference-os-vercel` as part of demo refreshes.
 
 `DEMO_DATABASE_HOST_MARKER` for the Production-scoped seeder is

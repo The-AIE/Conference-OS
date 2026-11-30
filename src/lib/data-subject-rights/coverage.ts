@@ -4,7 +4,7 @@
  */
 
 import {
-  erasureKeyBytes, isAnonymizedEmail, volunteerErasedAlias, phoneOnlyContactAlias,
+  erasureKeyBytes, isAnonymizedEmail, volunteerErasedAlias,
   normalizeSubjectEmail,
   subjectEmailLookupValues,
 } from './alias';
@@ -44,6 +44,7 @@ type Bag = Record<AnchorName, Set<string>> & {
   emails: string[];
   phones: Set<string>;
   aliasPrefixes: readonly string[];
+  options?: CoverageOptions;
 };
 const ANCHORS: readonly AnchorName[] = [
   'registration',
@@ -56,6 +57,10 @@ const ANCHORS: readonly AnchorName[] = [
   'subject',
 ];
 type CoverageOptions = {
+  /** Erasure requires address/account ownership; export must also exclude phone-only rows. */
+  excludePhoneOnly?: boolean;
+  onPhoneOnly?: () => void;
+  onCandidate?: (model: string, id: string) => void;
   /** Catalog to walk. Defaults to COVERAGE_MODELS. Selection does not depend on its order. */
   models?: readonly CoverageModel[];
   /** Queries in flight, 1–4. Default 1 suits serverless single-connection pools. */
@@ -202,7 +207,6 @@ export function contactOwnsDependents(row: Row, ctx: CoverageContext): boolean {
   return contactMatches(row, bagFrom(ctx), spec);
 }
 function contactMatches(row: Row, bag: Bag, spec: CoverageModel): boolean {
-  if (!isAnonymizedEmail(bag.subjectEmail) && emailValueMatches(row.email, [phoneOnlyContactAlias(bag.subjectEmail, row.id)])) return false;
   return rowMatches({ ...spec, phone: [] }, row, bag);
 }
 function rowMatches(spec: CoverageModel, row: Row, bag: Bag): boolean {
@@ -210,7 +214,7 @@ function rowMatches(spec: CoverageModel, row: Row, bag: Bag): boolean {
   for (const field of spec.email ?? []) {
     if (emailValueMatches(row[field], bag.emails) ||
       (rowAliasField(spec, field) && !isAnonymizedEmail(bag.subjectEmail) &&
-        emailValueMatches(row[field], [volunteerErasedAlias(bag.subjectEmail, row.id), ...(spec.model === 'CrmContact' ? [phoneOnlyContactAlias(bag.subjectEmail, row.id)] : [])]))) return true;
+        emailValueMatches(row[field], [volunteerErasedAlias(bag.subjectEmail, row.id)]))) return true;
   }
   for (const field of spec.phone ?? []) {
     if (phoneValueMatches(row[field], bag.phones)) return true;
@@ -241,6 +245,7 @@ async function readAll(
   retain: (row: Row) => boolean = () => true,
 ): Promise<Row[]> {
   const rows: Row[] = [];
+  const seen = new Set<string>();
   let cursor: string | undefined;
   for (;;) {
     const args: Record<string, unknown> = { orderBy: { id: 'asc' }, take: PAGE };
@@ -253,7 +258,6 @@ async function readAll(
     if (!Array.isArray(page)) {
       throw new Error(`${spec.model} findMany did not return a list; refusing to continue`);
     }
-    const seen = new Set<string>();
     for (const row of page) {
       if (!row || typeof row.id !== 'string' || row.id.length === 0) {
         throw new Error(`${spec.model} row has no id; refusing to continue`);
@@ -331,7 +335,14 @@ async function load(db: object, del: Delegate, spec: CoverageModel, bag: Bag): P
     ? await findReceiptIds(db, spec.model, bag.subjectEmail) : [];
   const phoneIds = phoneResults.some((ids) => ids === null) ? null : [...new Set(phoneResults.flatMap((ids) => ids ?? []))];
   const retain = (row: Row): boolean => {
-    if (rowMatches(spec, row, bag)) return true;
+    bag.options?.onCandidate?.(spec.model, row.id);
+    if (rowMatches(spec, row, bag)) {
+      if (bag.options?.excludePhoneOnly && !rowMatches(spec, row, { ...bag, phones: new Set() })) {
+        bag.options.onPhoneOnly?.();
+        return false;
+      }
+      return true;
+    }
     // Indexed receipt and alias-prefix queries return candidates; exact ownership
     // is established here once. Other selectors must return only subject rows.
     if (isProcessReceipt(spec, row)) return false;
@@ -419,6 +430,7 @@ export async function harvestSubjectCoverage(
   erasureKeyBytes();
   const models = subjectModels(modelsOf(options));
   const bag = bagFrom(ctx);
+  bag.options = options;
   const seen = new Map<string, Set<string>>();
   await discover(db, preflight(db, models), bag, seen, concurrency);
   return snapshotHarvest(bag, seen);

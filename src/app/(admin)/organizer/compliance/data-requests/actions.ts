@@ -6,6 +6,7 @@
 
 import { revalidatePath } from 'next/cache';
 import { requireSiteAdmin } from '@/lib/event-permission';
+import { ExportRowLimitError } from '@/lib/data-subject-rights/export-read';
 import { prisma } from '@/lib/db';
 import {
   eraseDataSubject,
@@ -25,13 +26,13 @@ export type ExportActionResult =
       csv: string;
       filenameBase: string;
     }
-  | { success: false; error: string };
+  | { success: false; error: string; code?: 'EXPORT_ROW_LIMIT_EXCEEDED' };
 
 export type EraseActionResult =
   | {
       success: true;
       requestId: string;
-      reason?: 'UNVERIFIED_LINKED_ACCOUNT_ROWS_RETAINED' | 'UNSUPPORTED_ACCOUNT_ID_ADDRESS_ONLY' | 'UNVERIFIED_LINKED_ACCOUNT_ROWS_RETAINED; UNSUPPORTED_ACCOUNT_ID_ADDRESS_ONLY';
+      reason?: Awaited<ReturnType<typeof eraseDataSubject>>['reason'];
       alreadyErased: boolean;
       anonymizedEmail: string;
       registrationsUpdated: number;
@@ -56,19 +57,22 @@ export async function exportDataSubjectAction(
     });
 
     revalidatePath(COMPLIANCE_PATH);
-    const safe = subjectEmail.replace(/[^a-z0-9._-]+/gi, '_').slice(0, 64);
     return {
       success: true,
       requestId: result.requestId,
       alreadyEmpty: result.alreadyEmpty,
       json: result.json,
       csv: result.csv,
-      filenameBase: `dsar-export-${safe}-${result.requestId.slice(0, 8)}`,
+      filenameBase: 'dsar-export',
     };
-  } catch (err) {
+  } catch (error) {
+    if (error instanceof ExportRowLimitError) return {
+      success: false, code: 'EXPORT_ROW_LIMIT_EXCEEDED',
+      error: 'The export exceeded the 5,000-row limit and nothing was exported; fulfil the request with a database-side extract under the same ownership rules, or contact the maintainers.',
+    };
     return {
       success: false,
-      error: err instanceof Error ? err.message : 'Export failed',
+      error: 'Export failed. No artifact was returned.',
     };
   }
 }

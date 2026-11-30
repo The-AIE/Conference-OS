@@ -5,11 +5,21 @@
 import assert from "node:assert/strict";
 import { randomUUID, createHash } from "node:crypto";
 import { readdirSync, readFileSync } from "node:fs";
-import { execFileSync } from "node:child_process";
 import { PrismaClient, Prisma } from "../../src/generated/prisma/client";
 import { PrismaPg } from "@prisma/adapter-pg";
 import { clerkIdentityProvider } from "../../src/lib/identity/clerk";
-import { proofTarget } from "./data-subject-proof-helpers";
+import { assertHarnessDatabaseUrl, type ThrowawayPostgres } from "../helpers/postgres-harness";
+
+/** Keep assertion diffs and Prisma parameters out of the reporter, including on failure. */
+export function proofCase<Args extends unknown[]>(work: (...args: Args) => Promise<void>) {
+  return async (...args: Args) => {
+    try { await work(...args); }
+    catch (error) {
+      const location = error instanceof Error ? error.stack?.match(/data-subject-concurrency\.integration\.ts:(\d+):(\d+)/) : undefined;
+      throw new Error(location ? `Proof case failed at line ${location[1]}:${location[2]}` : "Proof case failed");
+    }
+  };
+}
 
 export type Call = { tx: boolean; model: string; method: string; args: unknown[]; run: () => Promise<unknown> };
 export type Hooks = {
@@ -30,8 +40,9 @@ export function barrier(parties = 2) {
   };
 }
 
-export function fixture(url: string) {
-  proofTarget(url);
+export function fixture(harness: ThrowawayPostgres) {
+  const url = harness.databaseUrl;
+  assertHarnessDatabaseUrl(url, Number(new URL(url).port));
   const prefix = `ep${randomUUID().replaceAll("-", "")}`;
   type ProofClient = PrismaClient<"query">;
   const clients: ProofClient[] = [];
@@ -160,7 +171,7 @@ export function fixture(url: string) {
     const applied = await db.$queryRaw<Array<{ migration_name: string; checksum: string }>>`SELECT migration_name, checksum FROM _prisma_migrations WHERE finished_at IS NOT NULL AND rolled_back_at IS NULL ORDER BY migration_name`;
     const expected = migrations.map(name => ({ migration_name: name, checksum: createHash("sha256").update(readFileSync(`prisma/migrations/${name}/migration.sql`)).digest("hex") }));
     assert.deepEqual(applied, expected, "All committed migrations must be deployed without drift");
-    return { head: execFileSync("git", ["rev-parse", "HEAD"], { encoding: "utf8" }).trim(), migrations: applied.length,
+    return { migrations: applied.length,
       migrationFingerprint: createHash("sha256").update(JSON.stringify(expected)).digest("hex") };
   }
   return { db, rival, makeClient, wrap, hooks, metrics, verified, emails, id, email, input, seed, registration, preference, cleanup, provenance,

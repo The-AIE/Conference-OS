@@ -11,12 +11,12 @@ const specs = [...PRIMARY_MODELS, ...COVERAGE_MODELS];
 const sources = () => Object.fromEntries(["erasure-discovery", "erasure-pass", "erasure-adapters", "coverage"].map(name => [name, readFileSync(`src/lib/data-subject-rights/${name}.ts`, "utf8")]));
 const imports: Record<string, Record<string, string[]>> = {
  "erasure-discovery": { "node:util": ["isDeepStrictEqual"], "./alias": ["discoverLedgerIds", "subjectLedgerKey"], "./coverage": ["coverageRowMatches", "contactOwnsDependents", "harvestSubjectCoverage", "subjectCoverageContext"], "./coverage-models": ["COVERAGE_MODELS"], "./primary-models": ["PRIMARY_MODELS"], "./email-lookup": ["DATA_SUBJECT_PROCESS_ACTIONS", "findReceiptIds"], "./receipts": ["canonicalReceiptDelta"], "./erasure-plan": ["planErasure"], "./erasure-adapters": ["readErasureRows"], "./subject": ["VolunteerWaiverErasureManualReviewError"] },
- "erasure-pass": { "./alias": ["accountErasureKey", "isAnonymizedEmail", "rewriteDiscoveredLedger", "subjectLedgerKey"], "./requests": ["assertErasureClaim", "progressErasureRequest"], "./receipts": ["ERASURE_PROCESS_ACTION", "processReceipt"], "./subject": ["runErasureTransaction"], "./erasure-discovery": ["ERASURE_POLICIES", "erasureRowCount", "inspectErasureObservation"], "./erasure-adapters": ["applyErasureDelta"] },
- "erasure-adapters": { "./primary-models": ["PRIMARY_MODELS"], "./coverage-models": ["COVERAGE_MODELS"], "@prisma/client": ["Prisma"], "./erasure-plan": ["ERASURE_TOKEN"], "./alias": ["freshErasedCapability"] },
- coverage: { "./alias": ["erasureKeyBytes", "isAnonymizedEmail", "volunteerErasedAlias", "phoneOnlyContactAlias", "normalizeSubjectEmail", "subjectEmailLookupValues"], "./coverage-models": ["COVERAGE_MODELS"], "./email-lookup": ["DATA_SUBJECT_PROCESS_ACTIONS", "findIdsByLowerEmail", "findIdsByLowerPrefix", "findReceiptIds"], "./redact": ["emailValueMatches", "rewriteReceiptEmails"], "./phone-lookup": ["findIdsByPhone", "phoneValueMatches", "subjectPhoneDigits", "phoneDigitVariants"] },
+ "erasure-pass": { "./alias": ["PHONE_ONLY_RETENTION_NOTE", "accountErasureKey", "isAnonymizedEmail", "rewriteDiscoveredLedger", "subjectLedgerKey"], "./requests": ["assertErasureClaim", "progressErasureRequest"], "./receipts": ["ERASURE_PROCESS_ACTION", "processReceipt"], "./subject": ["runErasureTransaction"], "./erasure-discovery": ["ERASURE_POLICIES", "erasureRowCount", "inspectErasureObservation"], "./erasure-adapters": ["applyErasureDelta"] },
+ "erasure-adapters": { "./primary-models": ["PRIMARY_MODELS"], "./coverage-models": ["COVERAGE_MODELS"], "./erasure-plan": ["ERASURE_TOKEN"], "./alias": ["freshErasedCapability"] },
+ coverage: { "./alias": ["erasureKeyBytes", "isAnonymizedEmail", "volunteerErasedAlias", "normalizeSubjectEmail", "subjectEmailLookupValues"], "./coverage-models": ["COVERAGE_MODELS"], "./email-lookup": ["DATA_SUBJECT_PROCESS_ACTIONS", "findIdsByLowerEmail", "findIdsByLowerPrefix", "findReceiptIds"], "./redact": ["emailValueMatches", "rewriteReceiptEmails"], "./phone-lookup": ["findIdsByPhone", "phoneValueMatches", "subjectPhoneDigits", "phoneDigitVariants"] },
 };
 function guard(files: Record<string, string>) {
- const readers: string[] = [], absenceReaders: string[] = [], writers: string[] = [];
+ const readers: string[] = [], writers: string[] = [];
  for (const [name, text] of Object.entries(files)) {
   const file = ts.createSourceFile(name, text, ts.ScriptTarget.Latest, true);
   const visit = (node: ts.Node): void => {
@@ -38,18 +38,18 @@ function guard(files: Record<string, string>) {
     const parent = node.parent;
     if (ts.isParameter(parent) && parent.name === node) return;
     if (ts.isCallExpression(parent) && parent.arguments[0] === node && ts.isIdentifier(parent.expression)) {
-     const helpers = name === "erasure-discovery" ? ["harvestSubjectCoverage", "discoverLedgerIds", "findReceiptIds", "readErasureRows"] : name === "erasure-adapters" ? ["assertErasureRowAbsent"] : ["runErasureTransaction", "assertErasureClaim", "progressErasureRequest", "inspectErasureObservation", "applyErasureDelta", "rewriteDiscoveredLedger"];
+     const helpers = name === "erasure-discovery" ? ["harvestSubjectCoverage", "discoverLedgerIds", "findReceiptIds", "readErasureRows", "discoverSubjectRows", "readSubjectRows"] : ["runErasureTransaction", "assertErasureClaim", "progressErasureRequest", "inspectErasureObservation", "applyErasureDelta", "rewriteDiscoveredLedger"];
      if (helpers.includes(parent.expression.text) && !parent.arguments.some(ts.isSpreadElement)) return;
     }
     if (!ts.isPropertyAccessExpression(parent) || parent.expression !== node || !ts.isPropertyAccessExpression(parent.parent) || parent.parent.expression !== parent || !ts.isCallExpression(parent.parent.parent) || parent.parent.parent.expression !== parent.parent) throw new Error("Unapproved client reference");
     const delegate = parent.name.text, method = parent.parent.name.text;
     if (name === "erasure-adapters") {
      const model = specs.find(s => s.delegate === delegate)?.model ?? ({ dataSubjectRequest: "DataSubjectRequest", volunteerWaiverAcceptance: "VolunteerWaiverAcceptance" } as Record<string, string>)[delegate];
-     if (!model || !["findMany", "findUnique", "updateMany"].includes(method)) throw new Error("Unknown adapter route");
+     if (!model || !["findMany", "updateMany"].includes(method)) throw new Error("Unknown adapter route");
      let container: ts.Node = parent;
      while (!ts.isCaseClause(container) && container.parent) container = container.parent;
      if (!ts.isCaseClause(container) || !ts.isStringLiteral(container.expression) || container.expression.text !== model) throw new Error("Mismatched adapter");
-     (method === "findMany" ? readers : method === "findUnique" ? absenceReaders : writers).push(model);
+     (method === "findMany" ? readers : writers).push(model);
     } else if (!(name === "erasure-discovery" && delegate === "auditLog" && method === "findMany") &&
        !(name === "erasure-pass" && ((delegate === "dataSubjectRequest" && method === "update") || (delegate === "auditLog" && method === "create")))) throw new Error("Unapproved client operation");
    }
@@ -58,13 +58,19 @@ function guard(files: Record<string, string>) {
   visit(file);
  }
  expect(readers.sort()).toEqual([...specs.map(s => s.model), "DataSubjectRequest", "VolunteerWaiverAcceptance"].sort());
- expect(absenceReaders.sort()).toEqual([...specs.map(s => s.model), "DataSubjectRequest", "VolunteerWaiverAcceptance"].sort());
  expect(writers.sort()).toEqual(specs.filter(s => s.ownership !== "config" && Object.keys(s.redact).length).map(s => s.model).sort());
 }
 it("guards the closed executor and discovery imports and concrete delegate routes", () => guard(sources()));
+it.each(["discoverSubjectRows", "readSubjectRows"])("admits only the exact shared reader call %s", helper => {
+ const files = sources(); files["erasure-discovery"] += `${helper}(db, input);`;
+ expect(() => guard(files)).not.toThrow();
+ files["erasure-discovery"] += `${helper}Unreviewed(db, input);`;
+ expect(() => guard(files)).toThrow("Unapproved client reference");
+});
 it.each([
  ["erasure-discovery", 'import { applyErasureDelta } from "./erasure-adapters";'],
  ["erasure-pass", 'import { db } from "@/lib/db";'],
+ ["erasure-pass", 'import { FIXED_REQUEST_NOTES } from "./alias";'],
  ["erasure-adapters", 'import { writeFileSync } from "node:fs";'],
  ["coverage", 'import { rewriteDiscoveredLedger } from "./alias";'],
 ])("rejects a new capability import into %s", (module, statement) => {
@@ -87,10 +93,4 @@ it("rejects omitted and duplicated dispatch branches", () => {
   files["erasure-adapters"] = files["erasure-adapters"].replace(line, duplicate ? `${line}\n${line}` : "");
   expect(() => guard(files)).toThrow();
  }
-});
-
-it.each(["remove", "duplicate"])("rejects an invalid absence-check dispatch: %s", mutation => {
- const files = sources(), line = files["erasure-adapters"].split("\n").find(line => line.includes('case "Registration": row ='))!;
- files["erasure-adapters"] = files["erasure-adapters"].replace(line, mutation === "remove" ? "" : `${line}\n${line}`);
- expect(() => guard(files)).toThrow();
 });

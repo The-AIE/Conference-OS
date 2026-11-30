@@ -10,20 +10,22 @@ const directory = "src/lib/data-subject-rights/";
 // Exact reviewed functions protect the claim, snapshot and terminal transition.
 // Runtime tests independently prove their stored effects; changing a hash needs review.
 const contracts: Record<string, Record<string, string>> = {
+ "erasure-discovery": { "discoverSubjectRows": "9736dfc87810c484be50c8e25209edf3f605b21dad5c716cd40ada9f041bdcbd", "readSubjectRows": "454f578e41c6f523a6f74a3cde582a201dfba97319c2e11ffa40192a253f6f31", "discoverErasure": "54f3bd7f7d5d2069fdaf3c082eb78a646e45f3e849e117ffee9dcd56dbfe4a37", "inspectErasureObservation": "fb63bd034989a610b3acb4348409b0d01b60e19410908223dde03ab1931b1bef", "erasureRowCount": "62a403b15b3b9666194c3503569ace7d171257c368c9e43a17574e33857463bd" },
+ "erasure-pass": { "executeErasurePass": "3e9b56c535c0454fc777e97c2fdb6006b4f9094f796f7001418fbb44ae8b8085" },
  "erasure-orchestration": {
-  "eraseDataSubject": "e95a6027fc2f5990757586971dc897f7a8f1dde4788f8f06a112fb7899f464e2"
+"eraseDataSubject": "65646b8165c6d9ccc9f8901b2c0b7b452fa73307010cd3e3d23db11e33f9a296"
  },
  "erasure-verification": {
-  "verifyErasure": "63278fe62e4128c9d3e4b313ae654cd824ab9a6201badaa46d97178ca323cec1"
+  "verifyErasure": "b27f490289c80c5e62908fb3694139a88d20d43e67c81f7b0fac8e40f463aca3"
  },
  "requests": {
   "assertErasureClaim": "455773c3cecd8f3f2ad95cab5925d36d9df5605a17657f8f997a38945364bb6f",
-  "progressErasureRequest": "5b0d0e27af5a0f05634a1fce2ef72d63c049dbabf69fc664e8a7ae5a36405d33",
+  "progressErasureRequest": "b98c4af523b616448291c53bb75245ecb7aa9ce510c561665177e1db2f2f08ad",
   "completeErasureRequest": "ab1b893cf88a20139e3f678892d002dcdba0b8292ff50aaf2e9830fbb07812ef",
-  "failErasureRequest": "0b5284b586d64518fc84665770edd1ebe8a1ade70793d21d48f2f98ccab58418"
+  "failErasureRequest": "85656fbd6a772f8d485b1239a30a862f53fe6993d44e4e7184498af4153c0f4c"
  },
  "alias": {
-  "canonicalLedgerDelta": "46d74b4c46f25ae5a24a23df1033a9e218a41d4664fbed95a1de23374952b2b5"
+  "canonicalLedgerDelta": "77afee32858a51bf37915045ad3aff57d2e3d813fcf4971d2a06a2ae0ad3031c"
  }
 };
 const imports: Record<string, string[]> = {
@@ -51,9 +53,27 @@ function guard(module: string, text: string) {
 }
 it.each(Object.keys(contracts))("guards reviewed verification transitions in %s", module => guard(module, source(module)));
 it.each([
+ ["erasure-discovery", "throw new SubjectRowLimitError()", 'throw new Error("ERASURE_ROW_LIMIT_EXCEEDED")'],
+ ["erasure-verification", '!observation.subject.clerkIds.includes(String(row.clerkUserId))', "true"],
+ ["erasure-verification", '["Registration", "CfpSubmission"].includes(model)', 'model === "Registration"'],
+ ["erasure-orchestration", "unverifiedAccountRowsRetained ||= verification.unverifiedAccountRowsRetained", "unverifiedAccountRowsRetained = verification.unverifiedAccountRowsRetained"],
+ ["erasure-orchestration", "unverifiedAccountRowsRetained ||= verification.unverifiedAccountRowsRetained", "unverifiedAccountRowsRetained ||= false"],
+ ["erasure-orchestration", "This erasure observed an address-matched registration or CFP submission linked to an account not verified for this request.", "Linked account rows under other addresses were retained."],
+ ["erasure-verification", "sameSnapshot: true", "sameSnapshot: false"],
+ ["erasure-verification", "inspectErasureObservation(tx, observation, true)", "inspectErasureObservation(tx, observation, false)"],
+ ["erasure-verification", "ledgers.length !== observation.ledgerIds.length", "false"],
+ ["erasure-discovery", "options.sameSnapshot && rows.length !== new Set(candidates).size", "false"],
+ ["erasure-discovery", "requiredIds && requiredIds[model].some(id => !readIds.has(id))", "false"],
+ ["erasure-discovery", "sameSnapshot ? observation.discoveredIds : undefined", "undefined"],
+ ["erasure-discovery", "const discoveredIds = structuredClone(ids)", "const discoveredIds = {}"],
+ ["erasure-discovery", 'model === "AuditLog" && passReceiptIds.includes(id)', 'model === "AuditLog"'],
+ ["erasure-orchestration", "passReceiptIds.push(committed.receiptId)", 'passReceiptIds.push("unrelated")'],
+ ["erasure-orchestration", "request, passReceiptIds)", "request, [committed.receiptId])"],
+ ["erasure-discovery", "observation.passReceiptIds?.includes(id)", "true"],
+ ["erasure-pass", "receiptId: receipt.id", 'receiptId: "unrelated"'],
  ["erasure-orchestration", "pass <= 3", "pass <= 4"],
  ["erasure-orchestration", "if (verification.pending)", "if (false)"],
- ["erasure-orchestration", "await verifyErasure(db, subject, committed.retained, request)", "await verifyErasure(db, subject, [], request)"],
+ ["erasure-orchestration", "await verifyErasure(db, subject, committed.retained, request, passReceiptIds)", "await verifyErasure(db, subject, [], request, passReceiptIds)"],
  ["erasure-verification", "Prisma.TransactionIsolationLevel.RepeatableRead", "Prisma.TransactionIsolationLevel.ReadCommitted"],
  ["erasure-verification", "discoverErasure(tx,", "discoverErasure(db,"],
  ["erasure-verification", "ledgerPending || targets.some(target => Object.keys(target.delta).length > 0)", "false"],
@@ -85,4 +105,12 @@ it("rejects a write added inside assertErasureClaim", () => {
  expect(text).toContain(before);
  expect(() => guard("requests", text.replace(before,
   "  await db.dataSubjectRequest.update({ where: { id: claim.id }, data: { status: 'COMPLETED' } });\n" + before))).toThrow();
+});
+it.each([
+ ["phoneOnlyRowsRetained ||= committed.reason", "phoneOnlyRowsRetained &&= committed.reason"],
+ ["verifiedAt: verification.verifiedAt, progress: verification.progress", "...verification"],
+ ["error.code === 'P2028'", "false"],
+])("rejects loss of the P4 safety contract: %s", (before, after) => {
+ const text = source("erasure-orchestration"); expect(text).toContain(before);
+ expect(() => guard("erasure-orchestration", text.replace(before, after))).toThrow();
 });

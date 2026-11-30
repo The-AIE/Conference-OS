@@ -23,6 +23,10 @@ import {
   deleteOrgPartnerContact,
   updateOrgPartnerContact,
 } from '@/lib/org-partner-contacts';
+import {
+  PartnerDiscountLinkError,
+  setPartnerDiscountCode,
+} from '@/lib/partner-discount-code-server';
 
 const log = createLogger("slug-community-partners-actions");
 
@@ -207,5 +211,30 @@ export async function deletePartnerContactAction(
       success: false,
       error: error instanceof Error ? error.message : 'Failed to delete contact',
     };
+  }
+}
+
+export async function setPartnerDiscountCodeAction(
+  slug: string,
+  eventSponsorId: string,
+  discountCodeId: string | null
+): Promise<ActionResult> {
+  try {
+    await requireEventPermission('event:manage', { eventSlug: slug });
+    const event = await resolveEventBySlug(slug);
+    if (!event) return { success: false, error: 'Event not found' };
+    if (!eventSponsorId) {
+      return { success: false, error: 'Community partner not found for this event.' };
+    }
+    await setPartnerDiscountCode(event.id, eventSponsorId, discountCodeId?.trim() || null);
+    refresh(slug);
+    revalidatePath(`/sponsor/${eventSponsorId}`);
+    return { success: true, id: eventSponsorId };
+  } catch (error) {
+    if (error instanceof PartnerDiscountLinkError) {
+      return { success: false, error: error.message };
+    }
+    log.error('setPartnerDiscountCodeAction failed:', error);
+    return { success: false, error: 'Failed to update the partner discount code' };
   }
 }
