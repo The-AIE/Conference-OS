@@ -8,7 +8,7 @@ import { useState, useMemo } from 'react';
 import { useRouter, useSearchParams } from 'next/navigation';
 import Link from 'next/link';
 import { AlertCircle, CheckCircle, Loader } from 'lucide-react';
-import type { Event, TicketType } from '@prisma/client';
+import type { EventStatus } from '@prisma/client';
 import { applyDiscountCents, formatCentsUsd } from '@/lib/ticket-price';
 import {
   validateDiscountCode,
@@ -64,10 +64,29 @@ export function buildPaidCheckoutHref(
   return `/api/checkout?${qs.toString()}`;
 }
 
+export interface RegisterEventDTO {
+  id: string;
+  slug: string;
+  name: string;
+  startDate: Date;
+  endDate: Date;
+  timezone: string;
+  status: EventStatus;
+}
+
+interface RegisterTicketDTO {
+  id: string;
+  name: string;
+  description: string | null;
+  price: number;
+  quantity: number;
+  publishRemainingCount: boolean;
+}
+
 interface RegisterClientProps {
-  event: Event;
+  event: RegisterEventDTO;
   ticketTypes: Array<
-    TicketType & {
+    RegisterTicketDTO & {
       sold: number;
       held: number;
       remaining: number;
