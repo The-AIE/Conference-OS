@@ -187,6 +187,12 @@ repeated or unsupported `sslmode`, unsafe `sslrootcert`, and `ssl`, `sslcert`,
 `sslkey`, or `sslpassword`. Refusals do not log the URL or parameter value, and
 a missing stamp-client dependency also refuses with a sanitized message.
 
+Before connecting, the stamp reader requires an explicit database path and
+consistent URL user and port sources. Missing paths (including `/`), conflicting
+sources, or environment variables supplying missing target fields refuse with
+`DATABASE_URL_TARGET_AMBIGUOUS`. Explicit URL fields take precedence over
+`PGDATABASE`, `PGUSER`, and `PGPORT`, matching the application's `pg` driver.
+
 Other stamp-read failures—including timeouts, post-handshake disconnects, and
 non-TLS connection resets—produce a warning and leave the existing
 schema-diff check to decide whether to proceed. Each read attempt has a

@@ -107,6 +107,12 @@ an `ssl`, `sslcert`, `sslkey`, or `sslpassword` parameter. The refusal never
 logs the connection URL or parameter value. A missing stamp-client dependency
 also refuses the build with a sanitized message.
 
+Before connecting, the stamp reader requires an explicit database path and
+consistent URL user and port sources. Missing paths (including `/`), conflicting
+sources, or environment variables supplying missing target fields refuse with
+`DATABASE_URL_TARGET_AMBIGUOUS`. Explicit URL fields take precedence over
+`PGDATABASE`, `PGUSER`, and `PGPORT`, matching the application's `pg` driver.
+
 Other read errors—including timeouts, post-handshake disconnects, and non-TLS
 connection resets—log a
 `[disposable-stamp] Warning: database-read failure` warning and proceed to the

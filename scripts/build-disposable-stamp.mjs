@@ -3,17 +3,14 @@
  * SPDX-License-Identifier: AGPL-3.0-or-later
  */
 import pg from "pg";
-
 import {
   isDatabaseUrlTargetAmbiguous,
   isDatabaseUrlTlsAmbiguous,
   pgConfigForDatabaseUrl,
 } from "./migration-ledger-renames.mjs";
-
 const stampClientLoadFailureCode = "STAMP_CLIENT_LOAD_FAILED";
 const stampTlsReadFailureCode = "STAMP_TLS_READ_FAILED";
 const stampedDatabaseRefusalCode = "STAMPED_DATABASE_REFUSAL";
-
 export async function createDefaultStampClient(databaseUrl, options = {}) {
   try {
     const stampDatabaseUrl = new URL(databaseUrl);
@@ -56,7 +53,6 @@ export async function createDefaultStampClient(databaseUrl, options = {}) {
     throw error;
   }
 }
-
 // The driver limits cover sockets and SQL; this deadline also covers client
 // initialization and adapters that fail to settle their promises.
 async function withTimeout(operation, milliseconds) {
@@ -72,7 +68,6 @@ async function withTimeout(operation, milliseconds) {
     clearTimeout(timer);
   }
 }
-
 async function disposeClient(client) {
   try {
     // Prisma may wait for an outstanding query during disconnect. Always try
@@ -82,7 +77,6 @@ async function disposeClient(client) {
     console.warn("[disposable-stamp] Warning: database-client cleanup failure.");
   }
 }
-
 function isTlsHandshakeError(error) {
   const candidates = [
     error,
@@ -99,21 +93,7 @@ function isTlsHandshakeError(error) {
       || /^(?:self[- ]signed certificate|certificate (?:has expired|is not yet valid)|(?:TLS|SSL) (?:handshake|connection|error)|(?:Client network socket )?disconnected before secure TLS connection was established|The server does not support SSL connections|There was an error establishing an SSL connection)(?:\b|$)/i.test(message);
   });
 }
-
-/**
- * Unlike the destructive-script reader, deployment must distinguish a missing
- * table from other read errors and refuse even a stamp copied from another URL.
- * @param {string} databaseUrl
- * @param {(url: string) => Promise<{
- *   disposableDatabaseStamp: { findFirst: (args: { select: { id: true } }) => Promise<{ id: string } | null> },
- *   $connect: () => Promise<void>,
- *   $disconnect: () => Promise<void>,
- * }> | {
- *   disposableDatabaseStamp: { findFirst: (args: { select: { id: true } }) => Promise<{ id: string } | null> },
- *   $connect: () => Promise<void>,
- *   $disconnect: () => Promise<void>,
- * }} [createClient]
- */
+// Read the mapped model and refuse any stamp, including one copied from another URL.
 export async function assertProductionDatabaseNotStamped(
   databaseUrl,
   createClient = createDefaultStampClient,
@@ -160,7 +140,6 @@ export async function assertProductionDatabaseNotStamped(
     readFinished = true;
     if (client) await disposeClient(client);
   }
-
   if (stamp !== null) {
     const error = new Error(
       "[disposable-stamp] Refusing build: the production database is stamped disposable. " +
@@ -173,15 +152,12 @@ export async function assertProductionDatabaseNotStamped(
   }
   console.log("[disposable-stamp] Production database has no disposable stamp.");
 }
-
 export function isStampClientLoadFailure(error) {
   return error?.code === stampClientLoadFailureCode;
 }
-
 export function isStampTlsReadFailure(error) {
   return error?.code === stampTlsReadFailureCode;
 }
-
 export function isStampedDatabaseRefusal(error) {
   return error?.code === stampedDatabaseRefusalCode;
 }

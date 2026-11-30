@@ -17,6 +17,7 @@
 
 import { readFileSync } from "node:fs";
 import pg from "pg";
+import { parse as parsePgConnectionString } from "pg-connection-string";
 import { redactDatabaseCredentials } from "./schema-diff-guard.mjs";
 
 /** @type {readonly { from: string, to: string }[]} */
@@ -44,23 +45,9 @@ SET migration_name = $1
 WHERE migration_name = $2`;
 
 const databaseUrlTlsAmbiguousCode = "DATABASE_URL_TLS_AMBIGUOUS";
-const acceptedSslModes = new Set([
-  "disable",
-  "prefer",
-  "require",
-  "verify-ca",
-  "verify-full",
-]);
+const acceptedSslModes = new Set(["disable", "prefer", "require", "verify-ca", "verify-full"]);
 const acceptedSslNegotiations = new Set(["postgres", "direct"]);
-const tlsOverrideParameters = [
-  "sslmode",
-  "ssl",
-  "sslcert",
-  "sslkey",
-  "sslpassword",
-  "sslrootcert",
-  "sslnegotiation",
-];
+const tlsOverrideParameters = ["sslmode", "ssl", "sslcert", "sslkey", "sslpassword", "sslrootcert", "sslnegotiation"];
 
 /**
  * @param {string} parameter
@@ -346,19 +333,34 @@ export function pgConfigForDatabaseUrl(databaseUrl, options = {}) {
   for (const parameter of tlsOverrideParameters) {
     parsed.searchParams.delete(parameter);
   }
-  if (parsed.port === "") parsed.port = "5432";
-  if (parsed.username === "") {
-    if (typeof pg.defaults.user !== "string" || pg.defaults.user.length === 0) {
-      throw Object.assign(
-        new Error("DATABASE_URL target is ambiguous because no default user is available. Refusing to connect."),
-        { code: "DATABASE_URL_TARGET_AMBIGUOUS" },
-      );
+  // The application and PrismaPg use pg-connection-string. Resolve its target once,
+  // after removing TLS parameters that can read files or replace our TLS policy.
+  let target;
+  const refuseTarget = () => Object.assign(new Error(
+    "DATABASE_URL target is ambiguous. Use an explicit database path and consistent URL target fields without environment fallbacks. Refusing to connect.",
+  ), { code: "DATABASE_URL_TARGET_AMBIGUOUS" });
+  try {
+    target = parsePgConnectionString(parsed.toString());
+    if (!target.database || (parsed.protocol !== "postgresql:" && parsed.protocol !== "postgres:")) throw refuseTarget();
+    for (const field of ["user", "port"]) {
+      const values = parsed.searchParams.getAll(field);
+      const authority = field === "user" ? decodeURIComponent(parsed.username) : parsed.port;
+      if (values.length > 1 || (values.length && authority && values[0] !== authority)) throw refuseTarget();
     }
-    parsed.username = pg.defaults.user;
+    // Reject environment fallbacks instead of pinning a different target from the app.
+    for (const field of ["host", "port", "database", "user"]) {
+      if (!target[field] && process.env[`PG${field.toUpperCase()}`]) throw refuseTarget();
+    }
+    target.user ||= pg.defaults.user;
+    target.port ||= String(pg.defaults.port);
+    if (!target.user || !/^\d+$/.test(target.port) || Number(target.port) < 1 || Number(target.port) > 65535) throw refuseTarget();
+  } catch {
+    throw refuseTarget();
   }
-  if ((parsed.pathname === "" || parsed.pathname === "/") && parsed.username !== "") {
-    parsed.pathname = `/${parsed.username}`;
-  }
+  for (const field of ["host", "port", "user"]) parsed.searchParams.delete(field);
+  parsed.port = target.port;
+  parsed.username = encodeURIComponent(target.user);
+
   return {
     ...options, connectionString: parsed.toString(), ssl,
     ...(sslnegotiation !== null ? { sslnegotiation } : {}),

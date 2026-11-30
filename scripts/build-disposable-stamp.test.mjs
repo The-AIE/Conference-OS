@@ -2,7 +2,6 @@
  * Copyright (c) 2026 Mark R. Hinkle
  * SPDX-License-Identifier: AGPL-3.0-or-later
  */
-
 import assert from "node:assert/strict";
 import { mkdtemp, rm, writeFile } from "node:fs/promises";
 import { tmpdir } from "node:os";
@@ -11,7 +10,6 @@ import test from "node:test";
 import pg from "pg";
 import { assertProductionDatabaseNotStamped, createDefaultStampClient } from "./build-disposable-stamp.mjs";
 import { pgConfigForDatabaseUrl } from "./migration-ledger-renames.mjs";
-
 async function effectiveDefaultStampConfig(databaseUrl) {
   const prisma = await createDefaultStampClient(databaseUrl);
   const adapter = await prisma._engineConfig.adapter.connect();
@@ -72,7 +70,7 @@ test("ambient libpq settings cannot weaken TLS or redirect stamp clients", async
     Object.assign(process.env, { PGSSLNEGOTIATION: "postgres", PGSSLMODE: "disable", PGSSLROOTCERT: "/wrong/ca.pem",
       PGHOST: "wrong.example", PGHOSTADDR: "192.0.2.9", PGPORT: "6543", PGDATABASE: "wrong", PGUSER: "wrong",
       PGSERVICE: "wrong", PGOPTIONS: "-c search_path=shadow" });
-    const databaseUrl = "postgresql://right@database.example/app?sslmode=verify-full";
+    const databaseUrl = "postgresql://right@database.example:5432/app?sslmode=verify-full";
     const config = effectiveLedgerConfig(databaseUrl);
     const stamp = await effectiveDefaultStampConfig(databaseUrl);
     const target = { host: "database.example", port: 5432, database: "app", user: "right", ssl: { rejectUnauthorized: true, hostnameValidation: true }, sslnegotiation: "postgres" };
@@ -81,20 +79,12 @@ test("ambient libpq settings cannot weaken TLS or redirect stamp clients", async
     assert.deepEqual(select(stamp), target);
     assert.equal(config.options, "-c search_path=shadow");
     assert.equal(stamp.options, "-c search_path=shadow");
-    const defaults = effectiveLedgerConfig("postgresql://database.example?sslmode=verify-full");
-    assert.deepEqual({ database: defaults.database, user: defaults.user }, { database: pg.defaults.user, user: pg.defaults.user });
-    const stampDefaults = await effectiveDefaultStampConfig("postgresql://database.example?sslmode=verify-full");
-    assert.deepEqual({ database: stampDefaults.database, user: stampDefaults.user }, { database: pg.defaults.user, user: pg.defaults.user });
-    const defaultUser = pg.defaults.user; pg.defaults.user = undefined;
-    try {
-      assert.throws(
-        () => pgConfigForDatabaseUrl("postgresql://database.example?sslmode=verify-full"),
-        (error) => error.code === "DATABASE_URL_TARGET_AMBIGUOUS" && error.message === "DATABASE_URL target is ambiguous because no default user is available. Refusing to connect.",
-      );
-      await assert.rejects(effectiveDefaultStampConfig("postgresql://database.example?sslmode=verify-full"), { code: "DATABASE_URL_TARGET_AMBIGUOUS" });
-    } finally { pg.defaults.user = defaultUser; }
+    for (const url of ["postgresql://database.example?sslmode=verify-full", "postgresql://database.example/app?sslmode=verify-full"]) {
+      assert.throws(() => pgConfigForDatabaseUrl(url), { code: "DATABASE_URL_TARGET_AMBIGUOUS" });
+      await assert.rejects(effectiveDefaultStampConfig(url), { code: "DATABASE_URL_TARGET_AMBIGUOUS" });
+    }
     process.env.PGSSLNEGOTIATION = "invalid";
-    assert.equal(effectiveLedgerConfig("postgresql://right@database.example/app?sslmode=verify-full&sslnegotiation=postgres").sslnegotiation, "postgres");
+    assert.equal(effectiveLedgerConfig("postgresql://right@database.example:5432/app?sslmode=verify-full&sslnegotiation=postgres").sslnegotiation, "postgres");
   });
 });
 test("connection target matches the application or refuses before client loading", async (t) => {
@@ -190,7 +180,6 @@ test("stamp and ledger clients use the effective host and requested TLS policy",
     ["matching query host is accepted", "postgresql://user:password@database.example:5432/app?host=database.example&sslmode=require", "database.example", { rejectUnauthorized: false, hostnameValidation: true }], ["matching query hostaddr is accepted", "postgresql://user:password@127.0.0.1:5432/app?hostaddr=127.0.0.1&sslmode=require", "127.0.0.1", false],
     ["sslnegotiation cannot override disabled TLS", "postgresql://user:password@database.example:5432/app?sslmode=disable&sslnegotiation=direct", "database.example", false], ["URL timeouts cannot override stamp limits", "postgresql://user:password@database.example:5432/app?query_timeout=60000&statement_timeout=60000", "database.example", { rejectUnauthorized: false, hostnameValidation: true }],
   ];
-
   const originalPgHost = process.env.PGHOST;
   const originalPgHostaddr = process.env.PGHOSTADDR;
   delete process.env.PGHOST;
@@ -274,7 +263,6 @@ test("sslrootcert=system keeps the default trust store for verified real pg clie
     assert.equal(client.ssl.ca, undefined);
   }
 });
-
 test("ambiguous database URL TLS inputs fail closed without exposing credentials", async (t) => {
   const cases = [
     ["socket query host", "postgresql://user:password@/app?host=database.example", "host"], ["socket PGHOST", "postgresql://user:password@/app", "PGHOST", { PGHOST: "database.example" }],
@@ -317,7 +305,6 @@ test("ambiguous database URL TLS inputs fail closed without exposing credentials
     });
   }
 });
-
 test("default stamp client reports dependency loading failures without leaking details", async () => {
   await assert.rejects(
     createDefaultStampClient("postgresql://user:secret@localhost:5432/app", {

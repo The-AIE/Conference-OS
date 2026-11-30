@@ -7,15 +7,12 @@ import { runVercelBuild } from "../../scripts/build.mjs";
 import { createDefaultStampClient } from "../../scripts/build-disposable-stamp.mjs";
 import { connectAndApplyLedgerRenames } from "../../scripts/migration-ledger-renames.mjs";
 import type * as LedgerRenames from "../../scripts/migration-ledger-renames.mjs";
-
 vi.mock("../../scripts/migration-ledger-renames.mjs", async (importOriginal) => ({
   ...await importOriginal<typeof LedgerRenames>(),
   connectAndApplyLedgerRenames: vi.fn().mockResolvedValue([]),
 }));
-
 const databaseUrl = "postgresql://stamp_user:stamp_password@localhost:5432/stamp_test";
 const originalExitCode = process.exitCode;
-
 function fixture(rows: object[] = []) {
   const query = vi.fn().mockResolvedValue(rows[0] ?? null);
   const rawQuery = vi.fn().mockResolvedValue([]);
@@ -31,7 +28,6 @@ function fixture(rows: object[] = []) {
   const renameLedger = vi.mocked(connectAndApplyLedgerRenames).mockClear();
   return { query, rawQuery, connect, disconnect, createStampClient, runCommand, renameLedger };
 }
-
 beforeEach(() => {
   process.exitCode = 0;
   vi.stubEnv("VERCEL", "1");
@@ -46,14 +42,12 @@ beforeEach(() => {
   vi.spyOn(console, "warn").mockImplementation(() => {});
   vi.spyOn(console, "error").mockImplementation(() => {});
 });
-
 afterEach(() => {
   process.exitCode = originalExitCode;
   vi.unstubAllEnvs();
   vi.restoreAllMocks();
   vi.useRealTimers();
 });
-
 describe("production disposable-stamp build refusal", () => {
   it.each(["current target", "copied from another database", ""])(
     "exits non-zero before Next.js for a stamp with target %j",
@@ -78,7 +72,6 @@ describe("production disposable-stamp build refusal", () => {
       expect(console.warn).not.toHaveBeenCalled();
     },
   );
-
   it("reads the stamp table without filtering by connection target or row content", async () => {
     const f = fixture();
     await runVercelBuild(f);
@@ -233,7 +226,6 @@ describe("production disposable-stamp build refusal", () => {
     const build = runVercelBuild(f);
     await vi.runAllTimersAsync();
     await build;
-
     expect(f.query).toHaveBeenCalledTimes(4);
     expect(process.exitCode).toBe(0);
     expect(f.runCommand).toHaveBeenCalledWith(
@@ -323,24 +315,23 @@ describe("production disposable-stamp build refusal", () => {
   });
   it("fails closed when DATABASE_URL target defaults are ambiguous", async () => {
     const f = fixture();
-    f.createStampClient.mockRejectedValue(Object.assign(
-      new Error("DATABASE_URL target is ambiguous because no default user is available. Refusing to connect."),
-      { code: "DATABASE_URL_TARGET_AMBIGUOUS" },
-    ));
+    vi.stubEnv("DATABASE_URL", "postgresql://authority@localhost?user=app");
+    const loadPrismaClient = vi.fn();
+    f.createStampClient.mockImplementation((url) => createDefaultStampClient(url, { loadPrismaClient }));
     await runVercelBuild(f);
     expect(process.exitCode).toBe(1);
     expect(f.runCommand).not.toHaveBeenCalled();
     expect(console.warn).not.toHaveBeenCalledWith(expect.stringContaining("database-read failure"));
-    expect(console.error).toHaveBeenCalledWith(expect.stringContaining("target is ambiguous"));
+    expect(console.error).toHaveBeenCalledWith("DATABASE_URL target is ambiguous. Use an explicit database path and consistent URL target fields without environment fallbacks. Refusing to connect.");
+    expect(loadPrismaClient).not.toHaveBeenCalled();
+    expect(f.renameLedger).not.toHaveBeenCalled();
   });
   it("fails closed with a clear message when the default Prisma client cannot load", async () => {
     const f = fixture();
     f.createStampClient.mockImplementation((url) => createDefaultStampClient(url, {
       loadPrismaClient: vi.fn().mockRejectedValue(new Error("tsx missing")),
     }));
-
     await runVercelBuild(f);
-
     expect(process.exitCode).toBe(1);
     expect(f.runCommand).not.toHaveBeenCalled();
     expect(console.warn).not.toHaveBeenCalledWith(expect.stringContaining("database-read failure"));
