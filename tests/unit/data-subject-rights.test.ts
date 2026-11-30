@@ -1983,6 +1983,11 @@ describe('volunteer data-subject coverage', () => {
       volunteerProfiles: [
         makeVolunteerProfile(),
         makeVolunteerProfile({
+          id: 'vp_normalized_only',
+          email: 'old-contact@example.com',
+          emailNormalized: 'ada@example.com',
+        }),
+        makeVolunteerProfile({
           id: 'vp_other_event',
           eventId: 'evt_2',
           email: 'ADA@example.com',
@@ -2047,6 +2052,7 @@ describe('volunteer data-subject coverage', () => {
     expect(profiles.map((profile) => profile.id).sort()).toEqual([
       'row-1',
       'row-2',
+      'row-3',
     ]);
     expect(profiles.every((profile) => profile.eventId === undefined)).toBe(true);
     expect(JSON.stringify(bundle.volunteerBenefitGrants)).not.toContain(
@@ -2068,11 +2074,12 @@ describe('volunteer data-subject coverage', () => {
     expect(result.json).not.toContain('UNRELATED WAIVER VERSION TEXT');
     expect(result.json).not.toContain('Grace Hopper');
     expect(result.json).not.toContain('Grace acceptance snapshot');
-    expect(profiles.map(profile => profile.email)).toEqual(['ada@example.com', 'ada@example.com']);
+    expect(profiles.map(profile => profile.email).sort()).toEqual(['[redacted]', 'ada@example.com', 'ada@example.com']);
+    expect(result.json).not.toContain('old-contact@example.com');
     expect(db._state.requests[0]?.eventId).toBe('evt_label_only');
     expect(db._state.requests[0]?.status).toBe('COMPLETED');
     const diff = db._state.audits[0]?.diff as { modelCounts: Record<string, number> };
-    expect(diff.modelCounts.VolunteerProfile).toBe(2);
+    expect(diff.modelCounts.VolunteerProfile).toBe(3);
     expect(diff.modelCounts.VolunteerBenefitGrant).toBe(1);
     expect(diff.modelCounts).not.toHaveProperty('VolunteerWaiverAcceptance');
   });
@@ -2476,6 +2483,12 @@ describe('volunteer data-subject coverage', () => {
     const db = createMockDb({
       volunteerProfiles: [
         makeVolunteerProfile({
+          id: 'vp_rehashed',
+          email: anonymizeEmail(derived),
+          emailNormalized: anonymizeEmail(derived),
+          name: 'Rehashed Alias',
+        }),
+        makeVolunteerProfile({
           id: 'vp_derived',
           email: derived,
           emailNormalized: derived,
@@ -2516,6 +2529,8 @@ describe('volunteer data-subject coverage', () => {
     expect(
       (exported.bundle.volunteerProfiles as Array<{ id: string }>).map((row) => row.id)
     ).toEqual(['row-1']);
+    expect(exported.json).not.toContain('Rehashed Alias');
+    expect(exported.json).not.toContain(anonymizeEmail(derived));
     expect(exported.json).not.toContain('Still Live Sibling');
     expect(exported.json).not.toContain('Legacy PII');
 
