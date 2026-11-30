@@ -51,6 +51,7 @@ const acceptedSslModes = new Set([
   "verify-ca",
   "verify-full",
 ]);
+const acceptedSslNegotiations = new Set(["postgres", "direct"]);
 const tlsOverrideParameters = [
   "sslmode",
   "ssl",
@@ -141,6 +142,14 @@ function parsedTlsDatabaseUrl(databaseUrl) {
     && !acceptedSslModes.has(sslModes[0].toLowerCase())
   ) {
     throw databaseUrlTlsAmbiguous("sslmode");
+  }
+
+  const sslNegotiations = parsed.searchParams.getAll("sslnegotiation");
+  if (
+    sslNegotiations.length > 1
+    || (sslNegotiations.length === 1 && !acceptedSslNegotiations.has(sslNegotiations[0]))
+  ) {
+    throw databaseUrlTlsAmbiguous("sslnegotiation");
   }
 
   return parsed;
