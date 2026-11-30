@@ -158,7 +158,7 @@ export async function applyEmailVerification(input: {
   token: string;
   eventSlug: string;
   now?: Date;
-}): Promise<{ outcome: VerifyOutcome; registrationId?: string }> {
+}): Promise<{ outcome: VerifyOutcome; registrationId?: string; transferCount?: number | null }> {
   const now = input.now ?? new Date();
   const tokenHash = hashVerifySecret(input.token);
   const registration = await prisma.registration.findFirst({
@@ -169,6 +169,7 @@ export async function applyEmailVerification(input: {
     select: {
       id: true,
       emailVerifyTokenHash: true,
+      transferCount: true,
       emailVerifyExpiresAt: true,
       emailVerifiedAt: true,
     },
@@ -189,7 +190,7 @@ export async function applyEmailVerification(input: {
   });
 
   if (outcome !== 'ok') {
-    return { outcome, registrationId: registration.id };
+    return { outcome, registrationId: registration.id, transferCount: registration.transferCount };
   }
 
   // Single-use: set verifiedAt and clear token in one conditional update
@@ -216,10 +217,11 @@ export async function applyEmailVerification(input: {
     return {
       outcome: latest?.emailVerifiedAt ? 'already_verified' : 'expired',
       registrationId: registration.id,
+      transferCount: registration.transferCount,
     };
   }
 
-  return { outcome: 'ok', registrationId: registration.id };
+  return { outcome: 'ok', registrationId: registration.id, transferCount: registration.transferCount };
 }
 
 export async function applyPhoneVerification(input: {

@@ -4,19 +4,21 @@
  * SPDX-License-Identifier: AGPL-3.0-or-later
  */
 
+import { useEffect, useState } from 'react';
+import { getVirtualSessionJoinUrl } from './join-actions';
 import { format } from 'date-fns';
 import { AlertCircle, ExternalLink, PlayCircle, Share2 } from 'lucide-react';
 import { toast } from 'sonner';
 import {
   getWebinarProviderLabel,
-  type VirtualSessionUrls,
 } from '@/lib/webinar-providers';
 import {
   resolveVirtualLinkOnlyCta,
   type VirtualLinkOnlyCta,
 } from '@/lib/virtual-link-only';
 
-type LinkOnlySession = VirtualSessionUrls & {
+type LinkOnlySession = {
+  provider: string;
   status: string;
   recordingUrl?: string | null;
   startTime: string;
@@ -27,6 +29,8 @@ type LinkOnlySession = VirtualSessionUrls & {
 
 interface VirtualLinkOnlyClientProps {
   session: LinkOnlySession;
+  eventSlug: string;
+  sessionId: string;
   event: {
     endDate: string;
     status: string;
@@ -39,12 +43,25 @@ export default function VirtualLinkOnlyClient({
   session,
   event,
   initialCta,
+  eventSlug,
+  sessionId,
 }: VirtualLinkOnlyClientProps) {
+  const [joinUrl, setJoinUrl] = useState<string | null>(null);
+  const [hasAccess, setHasAccess] = useState(false);
+  useEffect(() => {
+    void getVirtualSessionJoinUrl(eventSlug, sessionId).then(result => {
+      if (result.success) {
+        setHasAccess(true);
+        setJoinUrl(result.joinUrl);
+      }
+    }).catch(() => { /* Fail closed; the registration prompt remains visible. */ });
+  }, [eventSlug, sessionId]);
   const cta =
-    initialCta ??
+    (!hasAccess ? initialCta : undefined) ??
     resolveVirtualLinkOnlyCta({
       session: {
         ...session,
+        joinUrl,
         startTime: session.startTime,
         endTime: session.endTime,
       },
@@ -62,11 +79,16 @@ export default function VirtualLinkOnlyClient({
       <div className="mb-6 rounded-lg border border-nebula-200 bg-nebula-50 px-4 py-3 text-sm text-nebula-900">
         <p className="font-medium">Hosted on {providerLabel}</p>
         <p className="mt-1 text-nebula-800/90">
-          Registration and the live room open on the provider — ConferenceOS
-          does not embed a player for this session.
+          Live access requires a confirmed event registration or staff access.
         </p>
       </div>
 
+      {!hasAccess && cta.kind === 'unavailable' && (
+        <p className="mb-6 text-sm text-gray-700">
+          <a href={`/events/${eventSlug}/register`} className="underline">Register for this event</a>
+          {' and sign in with your registered account to join live sessions.'}
+        </p>
+      )}
       {cta.kind === 'cancelled' && (
         <div className="mb-6 flex gap-3 rounded-lg border border-red-200 bg-red-50 p-4">
           <AlertCircle className="h-5 w-5 flex-shrink-0 text-red-600" />
@@ -86,7 +108,7 @@ export default function VirtualLinkOnlyClient({
         </div>
       )}
 
-      {cta.kind === 'unavailable' && (
+      {cta.kind === 'unavailable' && hasAccess && (
         <div className="mb-6 rounded-lg border border-gray-200 bg-gray-50 p-4">
           <p className="text-sm text-gray-700">
             The registration or join link for {providerLabel} has not been set

@@ -28,6 +28,7 @@ export async function deliverRegistrationRecoveryEmail(
     where: { id: registrationId },
     select: {
       id: true,
+      transferCount: true,
       email: true,
       firstName: true,
       eventId: true,
@@ -54,6 +55,7 @@ export async function deliverRegistrationRecoveryEmail(
     eventName: registration.event.name,
     eventSlug: registration.event.slug,
     registrationId: registration.id,
+    transferCount: registration.transferCount,
     windowStart: Math.floor(now / REGISTRATION_RECOVERY_WINDOW_MS),
   });
   return delivery.sent ? 'sent' : 'failed';
