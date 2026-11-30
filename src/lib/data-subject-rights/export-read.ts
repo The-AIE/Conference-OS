@@ -26,7 +26,9 @@ function plainInput(input: ExportCollectionInput): void {
     (input.verifiedPhones !== undefined && (!Array.isArray(input.verifiedPhones) || input.verifiedPhones.some(phone => typeof phone !== "string")))) invalid();
 }
 type Read = Awaited<ReturnType<typeof readSubjectRows>>;
-/** Derive the strongest matched selector; a phone-only parent never grants authored text. */
+/** Missing registration parents yield unverified-parent before email or Clerk matches;
+ * otherwise derive the strongest matched selector. A phone-only parent never grants authored text.
+ */
 function provenance(spec: PrimaryModel, row: ErasureRow, read: Read): ExportProvenance {
   const rowCreatedAt = row.createdAt as Date | null | undefined;
   const links = (spec.id ?? []).filter(([field, anchor]) => spec.ownedVia?.includes(field) && parents[anchor]);
@@ -66,8 +68,9 @@ function provenance(spec: PrimaryModel, row: ErasureRow, read: Read): ExportProv
 }
 
 /** Internal read-only collector. verifiedPhones must come from a trusted verification boundary.
- * Account IDs are resolved through the shared provider before opening the snapshot; input cannot
- * supply identities, model selection, anchors or projection provenance. Phone-only Registration
+ * Input supplies the subject email and caller-verified phones; Clerk account IDs come only from
+ * the identity provider before opening the snapshot. Input cannot supply model selection,
+ * anchors or projection provenance. Phone-only Registration
  * and ScholarshipApplication rows retain typed scalars but use strict projection for authored fields.
  */
 export async function collectSubjectExport(db: DataSubjectTransactionalDb, input: ExportCollectionInput): Promise<ExportCollection> {

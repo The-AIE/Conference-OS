@@ -44,7 +44,7 @@ function fixture(policy: ExportPolicy): Record<string, unknown> {
 }
 function fixtureProvenance(policy: ExportPolicy): ExportProvenance {
   return Object.values(policy.fields).some(field => field === "email" || field === "email?")
-    ? { by: "email" } : { by: "parent", parentTransferredAt: null };
+    ? { by: "email", rowCreatedAt: date } : { by: "parent", parentTransferredAt: null, rowCreatedAt: date };
 }
 function project(model: string, overrides: Record<string, unknown> = {}, ordinal = 1, provenance?: ExportProvenance) {
   const policy = EXPORT_POLICIES.find(p => p.model === model)!;
@@ -80,7 +80,7 @@ describe("pure catalog export projection", () => {
     }
   });
   it.each(["Event", "Organization", "QueueRoutingRule", "VolunteerWaiverAcceptance", "Sponsor", "__proto__", "Unknown"])(
-    "rejects whole excluded or unknown model %s", model => expect(() => projectExportRow(model, {}, subject, 1, { by: "email" })).toThrow("EXPORT_PROJECTION_INVALID"),
+    "rejects whole excluded or unknown model %s", model => expect(() => projectExportRow(model, {}, subject, 1, { by: "email", rowCreatedAt: date })).toThrow("EXPORT_PROJECTION_INVALID"),
   );
   it("limits linked rows to the explicitly owned columns", () => {
     expect(Object.keys(project("Session", { title: "Bob Brown", speakerBlurb: bob }))).toEqual([
@@ -93,9 +93,9 @@ describe("pure catalog export projection", () => {
     const policy = EXPORT_POLICIES.find(p => p.model === "Registration")!;
     const row = fixture(policy);
     delete row.firstName;
-    expect(() => projectExportRow("Registration", row, subject, 1, { by: "email" })).toThrow("EXPORT_PROJECTION_INVALID");
+    expect(() => projectExportRow("Registration", row, subject, 1, { by: "email", rowCreatedAt: date })).toThrow("EXPORT_PROJECTION_INVALID");
     Object.defineProperty(row, "firstName", { get() { throw new Error("accessor executed"); } });
-    expect(() => projectExportRow("Registration", row, subject, 1, { by: "email" })).toThrow("EXPORT_PROJECTION_INVALID");
+    expect(() => projectExportRow("Registration", row, subject, 1, { by: "email", rowCreatedAt: date })).toThrow("EXPORT_PROJECTION_INVALID");
     for (const ordinal of [0, -1, NaN, Infinity, 1.5]) expect(() => project("Registration", {}, ordinal)).toThrow();
     const fields = { ...policy.fields };
     delete fields.firstName;
@@ -377,12 +377,18 @@ describe("round-four ownership provenance", () => {
     ["BroadcastRecipient", { name: "Bob Brown", error: "Bob's private error" }, { name: "[redacted]", error: "[redacted]" }],
     ["CommPreference", {}, {}],
   ] as const)("masks phone-only ownership in %s", (model, input, expected) => {
-    const output = project(model, { ...input, email: bob, phone: "(415) 628-3471" }, 1, { by: "phone-only" });
+    const output = project(model, { ...input, email: bob, phone: "(415) 628-3471" }, 1, { by: "phone-only", rowCreatedAt: date });
     expect(output).toMatchObject({ ...expected, email: "[redacted]", phone: "14156283471" });
     expect(JSON.stringify(output)).not.toContain("Bob");
   });
-  it.each([undefined, null, new Date("2026-01-01T00:00:00.000Z"), date])("masks pre-transfer children with createdAt %s", rowCreatedAt => {
+  it.each([undefined, null, new Date("2026-01-01T00:00:00.000Z"), date])("rejects missing provenance time or masks pre-transfer children with createdAt %s", rowCreatedAt => {
     const provenance: ExportProvenance = { by: "parent", parentTransferredAt: date, rowCreatedAt };
+    if (rowCreatedAt == null) {
+      for (const model of ["RegistrationAnswer", "DirectoryProfile"]) {
+        expect(() => project(model, {}, 1, provenance)).toThrow(new Error("EXPORT_PROJECTION_INVALID"));
+      }
+      return;
+    }
     expect(project("RegistrationAnswer", { value: "Bob's private answer", ...(rowCreatedAt ? { createdAt: rowCreatedAt } : {}) }, 1, provenance).value).toBe("[redacted]");
     expect(project("DirectoryProfile", { ...(rowCreatedAt ? { createdAt: rowCreatedAt } : {}), fieldVisibility: { bio: true }, bio: "Bob Brown", interests: ["Bob's interests"],
       photoUrl: "Bob's photo", xHandle: "Bob", linkedinUrl: "Bob's LinkedIn", websiteUrl: "Bob's site", githubUrl: "Bob's GitHub" }, 1, provenance))
@@ -390,7 +396,7 @@ describe("round-four ownership provenance", () => {
         interests: ["[redacted]"], photoUrl: "[redacted]", xHandle: "[redacted]", linkedinUrl: "[redacted]", websiteUrl: "[redacted]", githubUrl: "[redacted]" });
   });
   it.each([
-    { by: "clerk" }, { by: "parent", parentTransferredAt: null },
+    { by: "clerk", rowCreatedAt: date }, { by: "parent", parentTransferredAt: null, rowCreatedAt: date },
     { by: "parent", parentTransferredAt: date, rowCreatedAt: new Date("2026-01-03T00:00:00.000Z") },
   ] satisfies ExportProvenance[])("preserves answers for proven current ownership: %j", provenance => {
     expect(project("RegistrationAnswer", { value: "Ada's answer mentions Bob", ...("rowCreatedAt" in provenance ? { createdAt: provenance.rowCreatedAt } : {}) }, 1, provenance).value).toBe("Ada's answer mentions Bob");
@@ -405,8 +411,8 @@ describe("round-four ownership provenance", () => {
   it("decrypts transfer-owned answers before applying the ownership restriction", () => {
     vi.stubEnv("SECRETS_ENCRYPTION_KEY", randomBytes(32).toString("base64"));
     const value = sealJsonField(["Bob Brown", "ada@example.com"], FIELD_AAD.REGISTRATION_ANSWER_SENSITIVE);
-    expect(project("RegistrationAnswer", { value }, 1, { by: "parent", parentTransferredAt: date }).value)
-      .toEqual(["[redacted]", "ada@example.com"]);
+    expect(() => project("RegistrationAnswer", { value }, 1, { by: "parent", parentTransferredAt: date }))
+      .toThrow(new Error("EXPORT_PROJECTION_INVALID"));
     expect(project("RegistrationAnswer", { value }, 1, { by: "parent", parentTransferredAt: date, rowCreatedAt: date }).value)
       .toEqual(["[redacted]", "ada@example.com"]);
     expect(project("RegistrationAnswer", { value, createdAt: new Date(date.getTime() + 1) }, 1, { by: "parent", parentTransferredAt: date, rowCreatedAt: new Date(date.getTime() + 1) }).value)
@@ -440,7 +446,7 @@ describe("round-four scalar regressions", () => {
     const email = "enc:v1:sealed@example.com";
     const identity = { ...subject, emails: [email] };
     const row = { ...fixture(EXPORT_POLICIES.find(p => p.model === "Registration")!), email };
-    expect(() => projectExportRow("Registration", row, identity, 1, { by: "email" })).toThrow("EXPORT_PROJECTION_INVALID");
+    expect(() => projectExportRow("Registration", row, identity, 1, { by: "email", rowCreatedAt: date })).toThrow("EXPORT_PROJECTION_INVALID");
     expect(() => maskExportJson(email, identity)).toThrow("EXPORT_PROJECTION_INVALID");
   });
   it.each(["createdAt", "updatedAt", "timestamp"])("accepts only four-digit-year ISO timestamps in %s", key => {
@@ -459,7 +465,7 @@ describe("round-four fixed phone identity", () => {
   ])("matches the whole national leaf for subject %s", (ownPhone, expected) => {
     const identity = { ...subject, phones: [ownPhone] };
     const row = { ...fixture(EXPORT_POLICIES.find(p => p.model === "CrmContact")!), phone: "(415) 628-3471" };
-    expect(projectExportRow("CrmContact", row, identity, 1, { by: "phone-only" }).phone).toBe(expected);
+    expect(projectExportRow("CrmContact", row, identity, 1, { by: "phone-only", rowCreatedAt: date }).phone).toBe(expected);
     expect(maskExportJson({ "(415) 628-3471": "(415) 628-3471" }, identity)).toEqual({ entries: [
       { key: expected === "[redacted]" ? "_redacted_1" : expected, value: expected },
     ] });
@@ -470,6 +476,11 @@ describe("round-four fixed phone identity", () => {
 describe("thread-round provenance and answer regressions", () => {
   it.each(["email", "clerk", "parent", "phone-only"] as const)("restricts transferred rows for %s provenance", by => {
     for (const rowCreatedAt of [undefined, null, new Date(date.getTime() - 1), date]) {
+      if (rowCreatedAt == null) {
+        expect(() => project("Registration", { firstName: "Bob", organization: "Bob Inc" }, 1,
+          { by, parentTransferredAt: date, rowCreatedAt })).toThrow(new Error("EXPORT_PROJECTION_INVALID"));
+        continue;
+      }
       expect(project("Registration", { firstName: "Bob", organization: "Bob Inc", ...(rowCreatedAt ? { createdAt: rowCreatedAt } : {}) }, 1,
         { by, parentTransferredAt: date, rowCreatedAt })).toMatchObject({ firstName: "[redacted]", organization: "[redacted]" });
     }
@@ -479,12 +490,12 @@ describe("thread-round provenance and answer regressions", () => {
   });
   it.each(EXPORT_POLICIES.filter(policy => !Object.values(policy.fields).some(field => field === "email" || field === "email?")))
     ("rejects email provenance without an email field on $model", policy => {
-      expect(() => projectExportRow(policy.model, fixture(policy), subject, 1, { by: "email" })).toThrow("EXPORT_PROJECTION_INVALID");
+      expect(() => projectExportRow(policy.model, fixture(policy), subject, 1, { by: "email", rowCreatedAt: date })).toThrow("EXPORT_PROJECTION_INVALID");
     });
   it.each(["12345678901234567", "true", "1e999", "null", '"Ada"', '["Ada"]', '{"name":"Ada"}'])
     ("preserves the stored plain answer string %s", value => {
       expect(project("RegistrationAnswer", { value }).value).toBe(value);
-      expect(project("RegistrationAnswer", { value }, 1, { by: "phone-only" }).value).toBe("[redacted]");
+      expect(project("RegistrationAnswer", { value }, 1, { by: "phone-only", rowCreatedAt: date }).value).toBe("[redacted]");
     });
   it("masks whitespace-led leaves and keys without stalling", () => {
     const value = " \t".repeat(32_000) + "x";
@@ -530,7 +541,7 @@ describe("second thread-round regressions", () => {
   it.each(["+14156283471", "1234567890123456"])("supports email-less phone-only identity %s and ignores short phones", ownPhone => {
     const policy = EXPORT_POLICIES.find(p => p.model === "CrmContact")!;
     const identity = { emails: [], phones: ["123", ownPhone], clerkUserIds: [] };
-    expect(projectExportRow("CrmContact", { ...fixture(policy), phone: ownPhone }, identity, 1, { by: "phone-only" }))
+    expect(projectExportRow("CrmContact", { ...fixture(policy), phone: ownPhone }, identity, 1, { by: "phone-only", rowCreatedAt: date }))
       .toMatchObject({ id: "row-1", email: "[redacted]", firstName: "[redacted]", phone: ownPhone.replace("+", "") });
     expect(maskExportJson("123", identity)).toBe("[redacted]");
   });
@@ -556,7 +567,7 @@ describe("stored phone normalization", () => {
     const value = "+1 (415) 628-3471 ext. 23";
     const identity = { ...subject, phones: ["+14156283471 ext. 23"] };
     const policy = EXPORT_POLICIES.find(p => p.model === "CrmContact")!;
-    expect(projectExportRow("CrmContact", { ...fixture(policy), phone: value }, identity, 1, { by: "phone-only" }).phone)
+    expect(projectExportRow("CrmContact", { ...fixture(policy), phone: value }, identity, 1, { by: "phone-only", rowCreatedAt: date }).phone)
       .toBe("1415628347123");
     expect(project("CrmContact", { phone: value }).phone).toBe("[redacted]");
     expect(maskExportJson({ [value]: value }, identity)).toEqual({ entries: [{ key: "_redacted_1", value: "[redacted]" }] });
@@ -568,7 +579,7 @@ it("enforces the per-string limit on canonical phone identifiers", () => {
   const value = "1".repeat(EXPORT_PROJECTION_LIMITS.text + 1);
   const identity = { ...subject, phones: [value] };
   const policy = EXPORT_POLICIES.find(p => p.model === "CrmContact")!;
-  expect(() => projectExportRow("CrmContact", { ...fixture(policy), phone: value }, identity, 1, { by: "phone-only" }))
+  expect(() => projectExportRow("CrmContact", { ...fixture(policy), phone: value }, identity, 1, { by: "phone-only", rowCreatedAt: date }))
     .toThrow("EXPORT_PROJECTION_INVALID");
   expect(() => maskExportJson(value, identity)).toThrow("EXPORT_PROJECTION_INVALID");
 });
@@ -577,6 +588,17 @@ it("rejects creation timestamps forged independently of the source row", () => {
   expect(() => project("RegistrationAnswer", { value: "old owner" }, 1,
     { by: "parent", parentTransferredAt: date, rowCreatedAt: new Date(date.getTime() + 1) })).toThrow("EXPORT_PROJECTION_INVALID");
 });
+it.each(["email", "clerk", "parent", "phone-only", "actor", "receipt", "unverified-parent"] as const)(
+  "rejects missing provenance creation time on a timestamped row for %s", by => {
+    const row = { ...fixture(EXPORT_POLICIES.find(policy => policy.model === "Registration")!), createdAt: date };
+    for (const parentTransferredAt of [null, date]) {
+      for (const timing of [{}, { rowCreatedAt: undefined }, { rowCreatedAt: null }]) {
+        expect(() => projectExportRow("Registration", row, subject, 1, { by, parentTransferredAt, ...timing }))
+          .toThrow(new Error("EXPORT_PROJECTION_INVALID"));
+      }
+    }
+  },
+);
 it.each(["actor", "receipt", "unverified-parent"])("never grants authored prose to %s provenance", by => {
-  expect(project("Registration", { firstName: "foreign name" }, 1, { by } as ExportProvenance).firstName).toBe("[redacted]");
+  expect(project("Registration", { firstName: "foreign name" }, 1, { by, rowCreatedAt: date } as ExportProvenance).firstName).toBe("[redacted]");
 });

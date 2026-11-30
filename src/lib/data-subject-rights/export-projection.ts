@@ -228,8 +228,9 @@ export function projectExportRow(model: string, row: Record<string, unknown>, id
   const fixed = identitySnapshot(identity);
   const props = descriptors(row);
   if (policy.exportFields.some(field => !Object.hasOwn(props, field))) invalid();
-  if (provenance.rowCreatedAt != null && Object.hasOwn(props, "createdAt") &&
-      (!(props.createdAt.value instanceof Date) || props.createdAt.value.getTime() !== provenance.rowCreatedAt.getTime())) invalid();
+  if (Object.hasOwn(props, "createdAt") &&
+      (provenance.rowCreatedAt == null || !(props.createdAt.value instanceof Date) ||
+       props.createdAt.value.getTime() !== provenance.rowCreatedAt.getTime())) invalid();
   const partyMatches = (field: string) => typeof props[field]?.value === "string" &&
     emailValueMatches(normalizeSubjectEmail(props[field]!.value), fixed.emails);
   if (model === "TicketOrder" && !partyMatches("purchaserEmail") && !partyMatches("billingEmail")) invalid();
