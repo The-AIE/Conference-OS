@@ -109,6 +109,15 @@ export function createGuard(files: string[], overlays: Record<string, string> = 
       const model = rowModel(checker.getTypeAtLocation(node));
       if (model) found.add(`${relative(process.cwd(), resolve(file))}:${model}`);
     };
+    function inspectComponent(type: ts.Type) {
+      for (const kind of [ts.SignatureKind.Call, ts.SignatureKind.Construct]) {
+        for (const signature of checker.getSignaturesOfType(type, kind)) {
+          const parameter = signature.parameters[0];
+          const model = parameter && rowModel(checker.getTypeOfSymbol(parameter));
+          if (model) found.add(`${relative(process.cwd(), resolve(file))}:${model}`);
+        }
+      }
+    }
     const inspectedExports = new Set<ts.Symbol>();
     function inspectExport(symbol: ts.Symbol | undefined) {
       if (!symbol || inspectedExports.has(symbol)) return;
@@ -117,15 +126,7 @@ export function createGuard(files: string[], overlays: Record<string, string> = 
       if (symbol.flags & ts.SymbolFlags.Module) {
         for (const exported of checker.getExportsOfModule(symbol)) inspectExport(exported);
       }
-      if (!(symbol.flags & ts.SymbolFlags.Value)) return;
-      const type = checker.getTypeOfSymbol(symbol);
-      for (const kind of [ts.SignatureKind.Call, ts.SignatureKind.Construct]) {
-        for (const signature of checker.getSignaturesOfType(type, kind)) {
-          const parameter = signature.parameters[0];
-          const model = parameter && rowModel(checker.getTypeOfSymbol(parameter));
-          if (model) found.add(`${relative(process.cwd(), resolve(file))}:${model}`);
-        }
-      }
+      if (symbol.flags & ts.SymbolFlags.Value) inspectComponent(checker.getTypeOfSymbol(symbol));
     }
     function visit(node: ts.Node) {
       if (ts.isExportDeclaration(node) && !node.isTypeOnly) {
@@ -144,12 +145,10 @@ export function createGuard(files: string[], overlays: Record<string, string> = 
       // Also check local DTO declarations: unused unsafe DTOs should not become future props.
       if (ts.isTypeAliasDeclaration(node) || ts.isInterfaceDeclaration(node) || ts.isClassDeclaration(node)) inspect(node);
       if (ts.isVariableDeclaration(node) || ts.isExportAssignment(node)) {
-        const type = checker.getTypeAtLocation(ts.isVariableDeclaration(node) ? node.name : node.expression);
-        for (const signature of checker.getSignaturesOfType(type, ts.SignatureKind.Call)) {
-          const parameter = signature.parameters[0];
-          const model = parameter && rowModel(checker.getTypeOfSymbol(parameter));
-          if (model) found.add(`${relative(process.cwd(), resolve(file))}:${model}`);
-        }
+        const value = ts.isVariableDeclaration(node) ? node.name : node.expression;
+        const symbol = checker.getSymbolAtLocation(value);
+        if (symbol) inspectExport(symbol);
+        else inspectComponent(checker.getTypeAtLocation(value));
       }
       if (ts.isFunctionDeclaration(node) || ts.isArrowFunction(node) || ts.isFunctionExpression(node)) {
         for (const parameter of node.parameters) inspect(parameter);
