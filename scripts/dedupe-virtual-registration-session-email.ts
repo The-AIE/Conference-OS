@@ -35,6 +35,7 @@
  * DEDUP_FORCE=1.
  */
 
+import { overriddenByDisposableStamp } from "@/lib/disposable-database-stamp";
 import { createPrismaClient } from "@/lib/prisma-factory";
 import {
   isProductionDatabaseHost,
@@ -59,8 +60,8 @@ export function assertNotProductionDatabase(
 ): void {
   if (isForbiddenProductionHost(databaseUrl, force)) {
     console.error(
-      "\n🛑 Refusing dedupe: DATABASE_URL points at the production Neon host.\n" +
-        "   Point DATABASE_URL at a non-prod branch, or set DEDUP_FORCE=1\n" +
+      "\n🛑 Refusing dedupe: DATABASE_URL is not proven disposable.\n" +
+        "   Use a matching disposable stamp, or set DEDUP_FORCE=1\n" +
         "   only after Mark-authorized Production data mutation (#578).\n",
     );
     exitFn(1);
@@ -244,12 +245,23 @@ function parseArgs(argv: string[]): { apply: boolean } {
   return { apply: argv.includes("--apply") };
 }
 
-async function main(): Promise<void> {
+export async function main(): Promise<void> {
   const { apply } = parseArgs(process.argv.slice(2));
-  assertNotProductionDatabase();
-
-  const prisma = createPrismaClient();
+  let client: ReturnType<typeof createPrismaClient> | undefined;
   try {
+    if (
+      isForbiddenProductionHost(process.env.DATABASE_URL, process.env.DEDUP_FORCE) &&
+      !(await overriddenByDisposableStamp(
+        process.env.DATABASE_URL,
+        () => (client ??= createPrismaClient()),
+        console.log,
+      ))
+    ) {
+      assertNotProductionDatabase();
+      return;
+    }
+
+    const prisma = client ??= createPrismaClient();
     const rows = await prisma.virtualRegistration.findMany({
       select: {
         id: true,
@@ -362,7 +374,7 @@ async function main(): Promise<void> {
       );
     }
   } finally {
-    await prisma.$disconnect();
+    await client?.$disconnect();
   }
 }
 

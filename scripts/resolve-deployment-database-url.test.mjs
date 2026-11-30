@@ -151,7 +151,7 @@ test("isProtectedDatabaseUrl matches config markers", () => {
   const prod =
     "postgresql://u:p@ep-noisy-wildflower-amb4t05z-pooler.us-east-1.aws.neon.tech/db";
   const nonprod =
-    "postgresql://u:p@ep-little-sound-avxpucoh-pooler.us-east-1.aws.neon.tech/db";
+    "postgresql://u:p@ep-example-nonprod-pooler.us-east-1.aws.neon.tech/db";
   assert.equal(isProtectedDatabaseUrl(prod), true);
   assert.equal(isProtectedDatabaseUrl(nonprod), false);
 });
@@ -159,7 +159,7 @@ test("isProtectedDatabaseUrl matches config markers", () => {
 test("isProtectedDatabaseUrl still leaves documented nonprod and loopback unprotected (#1483)", () => {
   assert.equal(
     isProtectedDatabaseUrl(
-      "postgresql://u:p@ep-little-sound-avxpucoh-pooler.us-east-1.aws.neon.tech/db",
+      "postgresql://u:p@ep-example-nonprod-pooler.us-east-1.aws.neon.tech/db",
     ),
     false,
   );
@@ -176,7 +176,7 @@ test("isProtectedDatabaseUrl still leaves documented nonprod and loopback unprot
   // proven-safe: strict mode must refuse it. IDNA-on-allowlist accepted
   // this; the pre-IDNA allowlist does not.
   const fullWidthDotSafe =
-    "postgresql://u:p@ep-little-sound-avxpucoh-pooler．us-east-1．aws．neon．tech/db";
+    "postgresql://u:p@ep-example-nonprod-pooler．us-east-1．aws．neon．tech/db";
   assert.equal(isProtectedDatabaseUrl(fullWidthDotSafe), false);
   assert.equal(isProductionDatabaseHost(fullWidthDotSafe), true);
 });
@@ -193,10 +193,10 @@ test("extractDatabaseHostname follows driver host= precedence (#1470)", () => {
 
 test("isProtectedDatabaseUrl refuses options=endpoint= production behind a safe authority (#1470 round 3)", () => {
   const url =
-    "postgresql://u:p@ep-little-sound-avxpucoh-pooler.us-east-2.aws.neon.tech/db?options=endpoint%3Dep-noisy-wildflower-amb4t05z";
+    "postgresql://u:p@ep-example-nonprod-pooler.us-east-2.aws.neon.tech/db?options=endpoint%3Dep-noisy-wildflower-amb4t05z";
   assert.equal(
     extractDatabaseHostname(url),
-    "ep-little-sound-avxpucoh-pooler.us-east-2.aws.neon.tech",
+    "ep-example-nonprod-pooler.us-east-2.aws.neon.tech",
   );
   assert.equal(isProtectedDatabaseUrl(url), true);
 });
@@ -209,7 +209,7 @@ test("isProtectedDatabaseUrl treats demo production as protected (#1470)", () =>
   const demoHostParam =
     "postgresql://u:p@safe.example/app?host=ep-divine-mud-aub01pjx.us-east-1.aws.neon.tech";
   const demoEndpoint =
-    "postgresql://u:p@ep-little-sound-avxpucoh-pooler.us-east-1.aws.neon.tech/app?options=endpoint%3Dep-divine-mud-aub01pjx";
+    "postgresql://u:p@ep-example-nonprod-pooler.us-east-1.aws.neon.tech/app?options=endpoint%3Dep-divine-mud-aub01pjx";
   assert.equal(isProtectedDatabaseUrl(demo), true);
   assert.equal(isProtectedDatabaseUrl(demoPooler), true);
   assert.equal(isProtectedDatabaseUrl(demoHostParam), true);
@@ -250,7 +250,7 @@ test("isProtectedDatabaseUrl fails closed on garbage-text DATABASE_URL (#1484)",
 test("isProtectedDatabaseUrl still leaves a parseable non-production URL unprotected (#1484)", () => {
   assert.equal(
     isProtectedDatabaseUrl(
-      "postgresql://u:p@ep-little-sound-avxpucoh-pooler.us-east-1.aws.neon.tech/db",
+      "postgresql://u:p@ep-example-nonprod-pooler.us-east-1.aws.neon.tech/db",
     ),
     false,
   );

@@ -19,11 +19,11 @@ import {
 const PROD_URL =
   "postgresql://u:p@ep-noisy-wildflower-amb4t05z-pooler.us-east-2.aws.neon.tech/db";
 const NONPROD_URL =
-  "postgresql://u:p@ep-little-sound-avxpucoh-pooler.us-east-2.aws.neon.tech/db";
+  "postgresql://u:p@localhost/db";
 const DEMO_PROD_URL =
   "postgresql://u:p@ep-divine-mud-aub01pjx-pooler.us-east-2.aws.neon.tech/db";
 const HOST_REDIRECT_URL =
-  "postgresql://u:p@ep-little-sound-avxpucoh-pooler.us-east-2.aws.neon.tech/conferenceos?sslmode=require&host=ep-noisy-wildflower-amb4t05z-pooler.us-east-2.aws.neon.tech";
+  "postgresql://u:p@ep-example-nonprod-pooler.us-east-2.aws.neon.tech/conferenceos?sslmode=require&host=ep-noisy-wildflower-amb4t05z-pooler.us-east-2.aws.neon.tech";
 
 describe("prisma/seed.ts prod-host guard (#1481)", () => {
   it("isForbiddenProductionHost refuses the prod host without SEED_FORCE", () => {

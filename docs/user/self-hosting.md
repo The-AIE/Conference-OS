@@ -79,8 +79,11 @@ Also test these stories against the intended deployment and database:
 ### Seeding a database you control
 
 `npm run seed`, `npm run seed:demo`, and the purge scripts delete data, so they
-refuse any database they cannot prove is disposable. `localhost` counts. Any
-other database counts only after you stamp it:
+refuse any database they cannot prove is disposable. Only local hosts are safe
+by default: `localhost`, `*.localhost`, `127.0.0.1`, `0.0.0.0`, and IPv6 loopback
+(`::1` / `[::1]`). No remote endpoint is safe because of a constant or an
+install-map preview entry. Every other disposable database needs a matching
+stamp, unless the caller's explicit per-run force override is used:
 
 ```bash
 # DATABASE_URL points at a new, empty database you own
@@ -106,6 +109,15 @@ npm run db:stamp-disposable -- --remove  # take the stamp off
   delete everything in it.
 - `SEED_FORCE=1` still overrides every check for one run. Use it only when you
   are certain the target is disposable.
+
+The field-encryption, Slack-webhook-encryption, and site-integration-settings
+backfills, the virtual-registration deduplicator, live external-image ingestion,
+and the rate-limit-key verifier also accept a matching stamp. Missing,
+unreadable, or copied stamps do not authorize work. Their existing overrides
+remain `BACKFILL_FORCE=1`, `DEDUP_FORCE=1`, and `--allow-protected-db`, respectively.
+The rate-limit verifier still requires `RATE_LIMIT_VERIFY_NONPROD=1`, refuses
+production runtimes, and separately requires `RATE_LIMIT_VERIFY_SEEDED_DB=1`
+when Event rows exist; neither flag bypasses its host/stamp guard.
 
 #### Existing fixture databases (operator only)
 
