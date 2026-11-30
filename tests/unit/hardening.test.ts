@@ -230,13 +230,13 @@ describe("hardening registry (#667)", () => {
 
   describe("production-database-binding (#1374)", () => {
     const NONPROD_URL =
-      "postgresql://u:p@ep-little-sound-avxpucoh-pooler.us-east-1.aws.neon.tech/neondb?sslmode=require";
+      "postgresql://u:p@ep-example-nonprod-pooler.us-east-1.aws.neon.tech/neondb?sslmode=require";
     const CANONICAL_PROD_URL =
       "postgresql://u:p@ep-noisy-wildflower-amb4t05z-pooler.us-east-1.aws.neon.tech/neondb?sslmode=require";
     const OVERRIDE_URL =
       "postgresql://u:p@ep-custom-override-host.example.com/db?sslmode=require";
     const NONPROD_HOST =
-      "ep-little-sound-avxpucoh-pooler.us-east-1.aws.neon.tech";
+      "ep-example-nonprod-pooler.us-east-1.aws.neon.tech";
 
     function byId(env: Record<string, string | undefined>) {
       const checks = evaluateBuildHardeningChecks(env);
@@ -267,7 +267,7 @@ describe("hardening registry (#667)", () => {
       const { binding, isolation } = byId({
         VERCEL_ENV: "production",
         DATABASE_URL: NONPROD_URL,
-        EXPECTED_DATABASE_HOST: "ep-little-sound-avxpucoh",
+        EXPECTED_DATABASE_HOST: "ep-example-nonprod",
       });
       expect(binding?.status).toBe("pass");
       expect(isolation?.status).toBe("pass");
@@ -303,7 +303,7 @@ describe("hardening registry (#667)", () => {
     it("production + missing or unparseable DATABASE_URL fails", () => {
       const missing = byId({
         VERCEL_ENV: "production",
-        EXPECTED_DATABASE_HOST: "ep-little-sound-avxpucoh",
+        EXPECTED_DATABASE_HOST: "ep-example-nonprod",
       });
       expect(missing.binding?.status).toBe("fail");
       expect(missing.binding?.severity).toBe("fail");
@@ -313,7 +313,7 @@ describe("hardening registry (#667)", () => {
       const unparseable = byId({
         VERCEL_ENV: "production",
         DATABASE_URL: "not-a-url",
-        EXPECTED_DATABASE_HOST: "ep-little-sound-avxpucoh",
+        EXPECTED_DATABASE_HOST: "ep-example-nonprod",
       });
       expect(unparseable.binding?.status).toBe("fail");
       expect(unparseable.binding?.message).toMatch(/missing or unparseable/i);
@@ -333,7 +333,7 @@ describe("hardening registry (#667)", () => {
       const { binding, isolation } = byId({
         VERCEL_ENV: "preview",
         DATABASE_URL: NONPROD_URL,
-        EXPECTED_DATABASE_HOST: "ep-little-sound-avxpucoh",
+        EXPECTED_DATABASE_HOST: "ep-example-nonprod",
       });
       expect(binding?.status).toBe("pass");
       expect(isolation?.status).toBe("pass");
@@ -382,9 +382,9 @@ describe("hardening registry (#667)", () => {
 
   describe("production-database-binding in-app registry (#1384)", () => {
     const NONPROD_URL =
-      "postgresql://u:p@ep-little-sound-avxpucoh-pooler.us-east-1.aws.neon.tech/neondb?sslmode=require";
+      "postgresql://u:p@ep-example-nonprod-pooler.us-east-1.aws.neon.tech/neondb?sslmode=require";
     const NONPROD_HOST =
-      "ep-little-sound-avxpucoh-pooler.us-east-1.aws.neon.tech";
+      "ep-example-nonprod-pooler.us-east-1.aws.neon.tech";
 
     async function inAppById(env: Record<string, string | undefined>) {
       const report = await runHardeningPass({ env, now: FIXED_NOW });
@@ -400,7 +400,7 @@ describe("hardening registry (#667)", () => {
       const { binding, report } = await inAppById({
         VERCEL_ENV: "production",
         DATABASE_URL: NONPROD_URL,
-        EXPECTED_DATABASE_HOST: "ep-little-sound-avxpucoh",
+        EXPECTED_DATABASE_HOST: "ep-example-nonprod",
         SECRETS_ENCRYPTION_KEY: validKeyB64(),
         NEXT_PUBLIC_CLERK_PUBLISHABLE_KEY: "pk_live_ok",
         CLERK_SECRET_KEY: "sk_live_ok",
@@ -408,7 +408,7 @@ describe("hardening registry (#667)", () => {
       });
       expect(binding?.status).toBe("pass");
       expect(binding?.message).toContain(NONPROD_HOST);
-      expect(binding?.message).toContain("ep-little-sound-avxpucoh");
+      expect(binding?.message).toContain("ep-example-nonprod");
       expect(report.hasFailures).toBe(false);
     });
 

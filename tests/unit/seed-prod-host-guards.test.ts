@@ -82,7 +82,7 @@ const MARKER_ATA = "ep-misty-poetry-awxezivj";
 const PROD_NOISY = `postgresql://user:pass@${MARKER_NOISY}-pooler.us-east-1.aws.neon.tech/neondb?sslmode=require`;
 const ATA_URL = `postgresql://user:pass@${MARKER_ATA}-pooler.c-12.us-east-1.aws.neon.tech/neondb?sslmode=require`;
 const NONPROD_URL =
-  "postgresql://user:pass@ep-little-sound-avxpucoh-pooler.c-11.us-east-1.aws.neon.tech/neondb?sslmode=require";
+  "postgresql://user:pass@localhost/neondb?sslmode=require";
 
 let orgIsForbidden: (
   databaseUrl: string | undefined,
