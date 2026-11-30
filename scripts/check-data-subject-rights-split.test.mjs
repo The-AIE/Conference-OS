@@ -319,16 +319,24 @@ test("the pre-keyed fixture matches its main-ancestor source including the trans
 // Exact replacement digests constrain approved body changes; null means removal.
 // Every other declaration must still equal the pre-PR text, including comments.
 const INTENDED_DECLARATION_CHANGES = {
+  "volunteers.ts:serializeVolunteerAcceptance": null,
+  "volunteers.ts:serializeVolunteerGrant": null,
+  "volunteers.ts:serializeVolunteerProfile": null,
   // P4 uses concrete Prisma delegates for every catalog adapter.
   "subject.ts:DataSubjectDb": "5da2560d2f3a7d55b1585a9e561d75fca96d4b41a3308d4de659515d8ba84707",
-  // Erasure uses verified account IDs; export retains legacy registration attribution.
-  "subject.ts:findSubjectRegistrations": "92851a37702340d85ddb60fc5cb9d8b83a836b7f69b80b55069d33b024dab9a3",
+  // Historical guard still needs this helper; its comment now identifies the active collector.
+  "subject.ts:findSubjectRegistrations": "5b5158e768ed0d44c6e43aa8859adf81e38d673916f0689750b9b32e2bfff62f",
   // M2 exposes the fixed retained-account reason in the operator result.
   "subject.ts:EraseDataSubjectResult": "0e7626cce218eb5d4d44dc4318e3629675f3b4036b5cc4d396a7f5a5e64c426a",
   // P3b checks verified account claims; live address matches and order sides erase independently.
   "erase.ts:eraseDataSubject": "ccb43fde1cb9a375c9c30aaac52d65b4343dc7bd83ee21e829e0e065e4edd39a",
-  // P3b rewrites discovered ledger history and commits export receipts atomically.
-  "export.ts:exportDataSubject": "10d47d24ddc27295f3bf8f25c0560ea8131b13b50d876d2c38578d76a7f64374",
+  // PR 3 activates projected exports with atomic completion and no history writes.
+  "export.ts:exportDataSubject": "7a0e0d599e3974e3183bdeaacb0f7f9905bc73514b9fbbdc2c6ead989dba4dd3",
+  "export.ts:DataSubjectExportBundle": "611ea31c18a5ea4d4f55ff5054edde286aee612cb7ca3b125fe91f8a72f534af",
+  // CSV now consumes sanitized scalars in export-serialize.ts; answers open in projection.
+  "export.ts:filterExportRowsToSubject": "3fb35ae8496f332216e74da5503884848cd4989f5dcc4f3cba4496bbdbdc3208",
+  "export.ts:registrationsToCsv": null,
+  "export.ts:withOpenedRegistrationAnswers": null,
   // Use the canonical alias module instead of the local unsalted implementation.
   "subject.ts:ERASED_EMAIL_DOMAIN": null,
   // P4 gives each subject transaction a 60-second execution budget.
@@ -373,7 +381,7 @@ function assertLiveDeclarations(files) {
     // existing local export bridge; TypeScript validates the imported binding.
     const importedBridges = file.name === "subject.ts" ? ["parseErasedAlias", "subjectErasureHash"] : [];
     assert.deepEqual(parsed.bridgeErrors, importedBridges.map(name => `${file.name} export list names ${name}, which is not declared in that file`), file.name);
-    assert.deepEqual(parsed.bridges, baseline.bridges, file.name);
+    assert.deepEqual(parsed.bridges, baseline.bridges.filter(name => file.name !== 'volunteers.ts' || !["serializeVolunteerProfile","serializeVolunteerGrant","serializeVolunteerAcceptance"].includes(name)), file.name);
     const after = new Map(parsed.declarations.map(item => [item.name, item]));
     for (const before of baseline.declarations) {
       const id = `${file.name}:${before.name}`;
@@ -417,10 +425,29 @@ test("the live guard rejects drift in unchanged and intentionally changed declar
     ["subject.ts", "const ERASE_DATA_SUBJECT_TX_TIMEOUT_MS = 60_000", "const ERASE_DATA_SUBJECT_TX_TIMEOUT_MS = 30_000"],
     ["erase.ts", "Erasure completed (no matching records; no-op).", "Different erasure note"],
     ["export.ts", "Export in progress", "Different export note"],
+    ["export.ts", "EXPORT_ROW_LIMIT_EXCEEDED", "EXPORT_FAILED"],
     ["erase.ts", "purchaserMatches: emails.includes", "purchaserMatches: false && emails.includes"],
   ]) {
     const files = liveFiles().map(file => file.name === fileName ? { ...file, text: file.text.replace(oldText, newText) } : file);
     assert.ok(files.find(file => file.name === fileName).text.includes(newText));
     assert.throws(() => assertLiveDeclarations(files), undefined, fileName);
+  }
+});
+
+test("export activation rejects removed legacy helpers and bundle drift", () => {
+  for (const name of ["registrationsToCsv", "withOpenedRegistrationAnswers"]) {
+    const old = PRE_KEYED.find(file => file.name === "export.ts").declarations.find(item => item.name === name).text;
+    const files = liveFiles().map(file => file.name === "export.ts" ? { ...file, text: file.text + "\n" + old } : file);
+    assert.throws(() => assertLiveDeclarations(files), undefined, name);
+  }
+  const files = liveFiles().map(file => file.name === "export.ts" ? { ...file, text: file.text.replace("formatVersion: 2", "formatVersion: 3") } : file);
+  assert.throws(() => assertLiveDeclarations(files), /DataSubjectExportBundle/);
+});
+
+test("export cleanup rejects restoration of each removed volunteer serializer", () => {
+  for (const [fileName, names] of Object.entries({"volunteers.ts":["serializeVolunteerProfile","serializeVolunteerGrant","serializeVolunteerAcceptance"]})) for (const name of names) {
+    const old = PRE_KEYED.find(file => file.name === fileName).declarations.find(item => item.name === name).text;
+    const files = liveFiles().map(file => file.name === fileName ? { ...file, text: file.text + "\n" + old } : file);
+    assert.throws(() => assertLiveDeclarations(files), undefined, fileName + ":" + name);
   }
 });

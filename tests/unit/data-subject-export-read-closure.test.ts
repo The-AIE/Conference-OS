@@ -10,7 +10,7 @@ const imports: Record<string, readonly string[]> = {
   "@/lib/identity/provider": ["findUserIdsWithVerifiedEmail"],
   "./alias": ["erasureKeyBytes", "isAnonymizedEmail", "isValidSubjectEmail", "normalizeSubjectEmail", "subjectEmailLookupValues"],
   "./coverage": ["coverageRowMatches", "subjectCoverageContext"],
-  "./erasure-discovery": ["discoverSubjectRows", "readSubjectRows", "ERASURE_POLICIES"],
+  "./erasure-discovery": ["discoverSubjectRows", "readSubjectRows", "ERASURE_POLICIES", "SubjectRowLimitError"],
   "./email-lookup": ["DATA_SUBJECT_PROCESS_ACTIONS"],
   "./export-fields": ["EXPORT_POLICIES", "validateExportPolicy"],
   "./export-projection": ["projectExportRow"],

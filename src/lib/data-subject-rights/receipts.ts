@@ -22,12 +22,27 @@ const receiptSchema = z.object({
   subjectKey: z.string().regex(/^dsr1\.[0-9a-f]{64}$/),
   requestId: token,
   status: z.enum(['PROCESSING', 'COMPLETED', 'FAILED']),
+  formatVersion: z.literal(2).optional(),
+  completedAt: z.iso.datetime().optional(),
+  modelCounts: z.record(z.enum([
+    'Registration', 'RegistrationAnswer', 'ScholarshipApplication', 'VirtualRegistration', 'TicketOrder',
+    'GroupSeat', 'CfpSubmission', 'SpeakerComm', 'VolunteerProfile', 'VolunteerBenefitGrant',
+    'GroupOrder', 'SpeakerApplicant', 'SupportChat', 'NewsletterSubscriber', 'BroadcastRecipient',
+    'VolunteerSignup', 'SessionSignup', 'SponsorCompTicket', 'CfpReviewer', 'EulaAcceptance',
+    'BugReport', 'AttendeeConsent', 'CommPreference', 'Invitee', 'CrmContact',
+    'CrmContactEnrichment', 'CrmContactLink', 'PushSubscription', 'EventMember', 'CeProgramRole',
+    'SupportCase', 'SupportCaseParticipant', 'MediaRegistration', 'Lead', 'OrgPartnerContact',
+    'PartnerOnboardingInvite', 'DirectoryProfile', 'DirectoryConnectToken', 'UserProfile', 'CeParticipantProfile',
+    'TermsAcceptance', 'SessionReview', 'EventReview', 'DirectoryConnection', 'MessageBlock',
+    'Session', 'SessionSpeaker', 'UserBadge', 'KarmaLedgerEntry', 'McpOAuthAuthorizationCode',
+    'DomainEvent', 'AuditLog',
+  ]), z.number().int().nonnegative().max(5_000)).optional(),
   verifiedAt: z.iso.datetime().optional(),
   pass: z.number().int().min(1).max(3).optional(),
   counts: z.partialRecord(z.enum(countNames), z.number().int().nonnegative().max(Number.MAX_SAFE_INTEGER)).default({}),
   reason: z.enum(['ERR_JOB_004', 'ERASURE_FAILED', 'ERASURE_TRANSACTION_TIMEOUT', 'ERASURE_VERIFICATION_INCOMPLETE', 'ERASURE_ROW_LIMIT_EXCEEDED', 'EXPORT_FAILED', 'PHONE_ONLY_ROWS_RETAINED', 'PHONE_ONLY_ROWS_RETAINED; UNVERIFIED_LINKED_ACCOUNT_ROWS_RETAINED', 'PHONE_ONLY_ROWS_RETAINED; UNSUPPORTED_ACCOUNT_ID_ADDRESS_ONLY', 'PHONE_ONLY_ROWS_RETAINED; UNVERIFIED_LINKED_ACCOUNT_ROWS_RETAINED; UNSUPPORTED_ACCOUNT_ID_ADDRESS_ONLY', 'UNVERIFIED_LINKED_ACCOUNT_ROWS_RETAINED', 'UNSUPPORTED_ACCOUNT_ID_ADDRESS_ONLY', 'UNVERIFIED_LINKED_ACCOUNT_ROWS_RETAINED; UNSUPPORTED_ACCOUNT_ID_ADDRESS_ONLY']).optional(),
-}).strict().refine(value => value.verifiedAt ? value.status === 'COMPLETED' && value.pass !== undefined : value.status === 'PROCESSING' ? value.pass !== undefined : value.pass === undefined);
-type ReceiptInput = Omit<z.input<typeof receiptSchema>, 'subjectKey'> & { subjectEmail: string };
+}).strict().refine(value => value.formatVersion === undefined ? value.modelCounts === undefined && value.completedAt === undefined : value.status === 'COMPLETED' && value.modelCounts !== undefined && value.completedAt !== undefined).refine(value => value.verifiedAt ? value.status === 'COMPLETED' && value.pass !== undefined : value.status === 'PROCESSING' ? value.pass !== undefined : value.pass === undefined);
+type ReceiptInput = Omit<z.input<typeof receiptSchema>, 'subjectKey' | 'modelCounts'> & { subjectEmail: string; modelCounts?: Record<string, number> };
 
 /** Only enumerated evidence reaches storage; no free text, snapshots or row-id arrays. */
 export function processReceipt(input: ReceiptInput) {

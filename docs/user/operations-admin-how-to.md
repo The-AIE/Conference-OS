@@ -319,8 +319,7 @@ creation dates. It excludes peer identifiers and incoming connections or
 blocks. Erasure preserves those edges so it does not change shared contact
 access or restore unwanted messages. Staff creator, reviewer, approver and
 updater identifiers remain operator audit evidence, separate from subject
-profile data. These are catalog policies in layer 2; their erasure and export
-execution is delivered in layers 3 and 4.
+profile data. Export executes these catalog policies; the internal erasure pass awaits public activation.
 
 Identity verification, legal deadlines, exceptions, and destructive production
 operations remain owner/operator responsibilities. A UI action is not legal
@@ -648,3 +647,15 @@ The internal pass is not yet called by the public erasure entry; P5 owns complet
 `ERASURE_TRANSACTION_TIMEOUT` means the transaction failed closed and committed no pass writes. The operator should investigate database load, then retry from fresh discovery with an active claim; if the timeout repeats, escalate for a smaller scoped processing design. A timeout does not verify completion.
 
 The pass accepts at most 5,000 candidate rows, checking the budget during discovery and again before writes. Event, Organization and QueueRoutingRule are configuration models: they are excluded from discovery, counts and writes, even if their configuration mentions the subject. Any owned volunteer profile with waiver acceptance evidence aborts the entire pass before writes and requires manual review; it does not merely retain the waiver while erasing other rows.
+
+### Subject export artifacts
+
+Exports above the 5,000 discovered-row cap fail closed with `EXPORT_ROW_LIMIT_EXCEEDED`; no partial artifact is returned. The operator receives this message: “The export exceeded the 5,000-row limit and nothing was exported; fulfil the request with a database-side extract under the same ownership rules, or contact the maintainers.” A database-side extract requires authorized database access and the same verified identity, row ownership and field projection rules described below; do not broaden selection to phone-only matches or expose excluded fields. Contact the maintainers if those rules cannot be applied safely. The request is marked FAILED when failure bookkeeping is available; an unavailable failure write leaves it for watchdog retirement.
+
+JSON format version 2 contains all 52 personal model sections discovered for the fixed subject identity. The legacy top-level arrays are sanitized views of those sections. CSV keeps its header and contains registrations only; event and account columns are blank. CSV prefixes an apostrophe before cells starting with `=`, `+`, `-`, `@`, their full-width variants (`＝`, `＋`, `－`, `＠`), tab, carriage return or line feed, or spaces, tabs, carriage returns or line feeds followed by a formula initiator. This CSV protection does not alter JSON values. Answers are in `models.RegistrationAnswer`. Row handles such as `row-1` are local to a model within the export. The compatibility `subjectClerkUserIds` array is empty.
+
+The collector resolves account ownership through verified provider email evidence; an account id found on an email-matched registration cannot expand export ownership. Source rows and historical requests remain unchanged. Processing starts with a keyed request; completion and its count-only audit evidence commit atomically after serialization. A failure returns no artifact and uses a fixed error. If failure bookkeeping is unavailable, the request remains processing for the watchdog.
+
+Subject-authored fields are preserved under the projection policy, including third-party details the subject supplied. Name-only mentions are not detected (tracked in #421). Other text and shared JSON use strict projection, including JSON keys. Phone-only rows are excluded before dependent discovery, even when a caller supplies verified phones. Pre-transfer children, equal transfer/creation timestamps and unverifiable parent histories restrict authored content. App-clock transfer times and database-clock creation times can differ; an explicit post-transfer marker is pending #498. Billing text is available verbatim only to the purchaser; billing-contact-only exports receive strict projection.
+
+Signed VolunteerWaiverAcceptance contents are excluded; the compatibility array is empty. Linked and configuration exclusions are listed in the artifact's `knownLimits`, together with the explicit owned-column exceptions. Sealed answers are opened before projection; a decryption or collection failure aborts export. Downloads use the subject-free filename base `dsar-export`.

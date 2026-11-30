@@ -24,6 +24,10 @@ export type ErasureObservation = {
   retained: readonly RetainedErasureRow[];
 };
 export type ErasureTarget = { model: string; row: ErasureRow; delta: ErasureDelta };
+/** Distinguishes the shared discovery budget from provider or database failures. */
+export class SubjectRowLimitError extends Error {
+  constructor() { super("ERASURE_ROW_LIMIT_EXCEEDED"); }
+}
 const roots = ["Registration", "CfpSubmission", "VolunteerProfile", "CrmContact"];
 function processRow(model: string, row: ErasureRow): boolean {
   return (model === "AuditLog" || model === "DomainEvent") && DATA_SUBJECT_PROCESS_ACTIONS.some(a => a === (model === "AuditLog" ? row.action : row.name));
@@ -41,7 +45,7 @@ export async function discoverSubjectRows(db: DataSubjectDb, input: CoverageCont
   const onCandidate = (model: string, id: string) => {
     if (model === "AuditLog" && passReceiptIds.includes(id)) return;
     candidates.add(`${model}:${id}`);
-    if (candidates.size > maxRows) throw new Error("ERASURE_ROW_LIMIT_EXCEEDED");
+    if (candidates.size > maxRows) throw new SubjectRowLimitError();
   };
   const options = { excludePhoneOnly: true, onPhoneOnly: () => { phoneOnlyRetained = true; }, onCandidate };
   const primary = await harvestSubjectCoverage(db, subject, { ...options, models: PRIMARY_MODELS.filter(s => !s.ownedVia) });

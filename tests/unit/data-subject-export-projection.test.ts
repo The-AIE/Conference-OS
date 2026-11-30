@@ -602,3 +602,18 @@ it.each(["email", "clerk", "parent", "phone-only", "actor", "receipt", "unverifi
 it.each(["actor", "receipt", "unverified-parent"])("never grants authored prose to %s provenance", by => {
   expect(project("Registration", { firstName: "foreign name" }, 1, { by, rowCreatedAt: date } as ExportProvenance).firstName).toBe("[redacted]");
 });
+
+
+it("documents strict transfer projection and rejection of missing or mismatched creation provenance", () => {
+  expect(EXPORT_PROJECTION_KNOWN_LIMITS.join(" ")).toContain("Rows with a createdAt field are rejected if provenance omits its creation time or supplies a different time. Phone-only matches and rows created at or before a parent transfer use the strict allowlist for those fields. Rows without a createdAt field and without provenance creation time also use that strict allowlist after a parent transfer.");
+  for (const rowCreatedAt of [undefined, null, new Date(date.getTime() + 1)]) {
+    expect(() => project("RegistrationAnswer", { value: "private answer" }, 1,
+      { by: "parent", parentTransferredAt: date, rowCreatedAt })).toThrow("EXPORT_PROJECTION_INVALID");
+  }
+  for (const createdAt of [new Date(date.getTime() - 1), date]) {
+    expect(project("RegistrationAnswer", { value: "private answer", createdAt }, 1,
+      { by: "parent", parentTransferredAt: date, rowCreatedAt: createdAt }).value).toBe("[redacted]");
+  }
+  expect(project("RegistrationAnswer", { value: "private answer" }, 1,
+    { by: "phone-only", rowCreatedAt: date }).value).toBe("[redacted]");
+});
