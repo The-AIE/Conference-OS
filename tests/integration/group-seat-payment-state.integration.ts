@@ -35,7 +35,7 @@ vi.mock("@/lib/community-opt-in", () => ({
 vi.mock("@/lib/confirmation-token", () => ({
   issueConfirmationToken: () => "confirmation",
 }));
-import { claimGroupSeat } from "@/app/(public)/events/[eventSlug]/register/group/actions";
+import { claimGroupSeat, updateGroupSeat } from "@/app/(public)/events/[eventSlug]/register/group/actions";
 import { cancelRegistration } from "@/app/(admin)/organizer/events/[slug]/tickets/actions/registrations";
 import {
   handlePaymentLifecycleEvent,
@@ -164,6 +164,54 @@ describeWithPostgres("group seat payment lifecycle (#519)", (getDb) => {
       include: { seats: { include: { registration: true } } },
     });
   }
+
+  it.each(["charge.refunded", "charge.dispute.created"])(
+    "purchaser Restore preserves the revocation created by %s",
+    async (type) => {
+      const f = await fixture();
+      await f.deliver(type);
+      const before = await state(f.order.id);
+      const result = await updateGroupSeat(f.order.accessToken, f.seats[0].id, "restore");
+      expect(result).toEqual({
+        error: "Only an unclaimed reserved seat on an active, paid group order can be restored.",
+      });
+      expect(await state(f.order.id)).toEqual(before);
+      if (type === "charge.refunded") {
+        f.refund.status = "failed";
+        f.setRefunded(false);
+        await f.deliver("refund.failed");
+      } else {
+        f.setDispute("won");
+        await f.deliver("charge.dispute.closed");
+      }
+      const restored = await state(f.order.id);
+      expect(restored.seats.find((seat) => seat.id === f.seats[0].id)?.revokedAt).toBeNull();
+      expect(restored.seats.find((seat) => seat.id === f.seats[0].id)?.registration?.status).toBe("GROUP_RESERVED");
+    },
+  );
+
+  it("purchaser Restore clears an organizer revocation on an active paid reserved seat", async () => {
+    const f = await fixture();
+    await updateGroupSeat(f.order.accessToken, f.seats[0].id, "revoke");
+    expect((await state(f.order.id)).seats.find((seat) => seat.id === f.seats[0].id)?.revokedAt).not.toBeNull();
+    expect(await updateGroupSeat(f.order.accessToken, f.seats[0].id, "restore")).toEqual({ success: true });
+    expect((await state(f.order.id)).seats.find((seat) => seat.id === f.seats[0].id)?.revokedAt).toBeNull();
+  });
+
+  it.each([
+    ["CANCELLED", "PAID"],
+    ["ACTIVE", "PENDING"],
+    ["EXPIRED", "EXPIRED"],
+  ] as const)("purchaser Restore refuses a %s / %s order even with a reserved registration", async (status, paymentStatus) => {
+    const f = await fixture();
+    await updateGroupSeat(f.order.accessToken, f.seats[0].id, "revoke");
+    await db.groupOrder.update({ where: { id: f.order.id }, data: { status, paymentStatus } });
+    const before = await state(f.order.id);
+    expect(await updateGroupSeat(f.order.accessToken, f.seats[0].id, "restore")).toEqual({
+      error: "Only an unclaimed reserved seat on an active, paid group order can be restored.",
+    });
+    expect(await state(f.order.id)).toEqual(before);
+  });
 
   it("refuses claims after a full refund and cancels the order with revoked unclaimed seats", async () => {
     const f = await fixture();
