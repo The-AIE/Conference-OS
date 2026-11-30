@@ -83,7 +83,7 @@ const BATCH_B = "seed-fixture:20260826T000000Z:bbbbbbbb";
 const PROD_URL =
   "postgresql://user:pass@ep-noisy-wildflower-amb4t05z-pooler.us-east-1.aws.neon.tech/neondb?sslmode=require";
 const NONPROD_URL =
-  "postgresql://user:pass@ep-little-sound-avxpucoh-pooler.c-11.us-east-1.aws.neon.tech/neondb?sslmode=require";
+  "postgresql://user:pass@localhost/neondb?sslmode=require";
 // #45: an operator's own dev branch, on no list; only a stamp opens it.
 const UNLISTED_DEV_URL =
   "postgresql://user:pass@ep-quiet-river-a1b2c3d4-pooler.us-east-1.aws.neon.tech/neondb?sslmode=require";

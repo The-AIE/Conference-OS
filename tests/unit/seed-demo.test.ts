@@ -35,11 +35,11 @@ import {
 // Same host fragment prisma/seed.ts refuses (B-5).
 const PROD_URL = `postgresql://user:pass@${PRODUCTION_HOST_MARKER}-pooler.us-east-1.aws.neon.tech/neondb?sslmode=require`;
 const DEV_URL =
-  "postgresql://user:pass@ep-little-sound-avxpucoh-pooler.us-east-1.aws.neon.tech/neondb?sslmode=require";
+  "postgresql://user:pass@localhost/neondb?sslmode=require";
 const DEMO_PROD_URL =
   "postgresql://u:p@ep-divine-mud-aub01pjx-pooler.us-east-2.aws.neon.tech/db";
 const HOST_REDIRECT_URL =
-  "postgresql://u:p@ep-little-sound-avxpucoh-pooler.us-east-2.aws.neon.tech/conferenceos?sslmode=require&host=ep-noisy-wildflower-amb4t05z-pooler.us-east-2.aws.neon.tech";
+  "postgresql://u:p@ep-example-nonprod-pooler.us-east-2.aws.neon.tech/conferenceos?sslmode=require&host=ep-noisy-wildflower-amb4t05z-pooler.us-east-2.aws.neon.tech";
 
 describe("seed-demo prod-host guard (B-5)", () => {
   it("uses the same production host marker as prisma/seed.ts", () => {

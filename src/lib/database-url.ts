@@ -11,6 +11,7 @@
  * Preview/Dev; see the Neon marketplace access-restriction and credential-rotation runbook.
  */
 
+import { isIP } from "node:net";
 import { parse as parsePgConnectionString } from "pg-connection-string";
 import {
   ALL_PRODUCTION_ENDPOINT_FINGERPRINTS,
@@ -211,8 +212,8 @@ function normalizeProductionHostGuardOptions(
 /**
  * Detect production or unproven database targets using driver-aware query and Neon selectors;
  * destructive tooling defaults to strict mode, while requireProvenSafe: false permits unknown
- * preview hosts but still rejects unknown hostaddr overrides. Unset or empty URLs return false,
- * while any present unparseable value, including whitespace-only text, fails closed.
+ * preview hosts but still rejects non-loopback numeric hostaddr overrides. Unset or empty URLs
+ * return false, while any present unparseable value, including whitespace-only text, fails closed.
  */
 export function isProductionDatabaseHost(
   databaseUrl: string | undefined,
@@ -305,7 +306,10 @@ export function isProductionDatabaseHost(
     const rawHostaddr = String(targets.hostaddr ?? "").trim();
     if (rawHostaddr) {
       const hostaddrNorm = normalizeDatabaseHost(rawHostaddr);
-      if (hostaddrNorm === null || !isProvenSafeDatabaseHost(rawHostaddr)) {
+      if (
+        hostaddrNorm === null ||
+        (isIP(hostaddrNorm) !== 0 && !isLocalDatabaseHost(rawHostaddr))
+      ) {
         return true;
       }
     }
