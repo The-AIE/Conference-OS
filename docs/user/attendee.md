@@ -141,3 +141,12 @@ Refund, transfer, accessibility, venue, code-of-conduct, and event-policy
 decisions belong to the organizer. Use contact information on the event site or
 in the confirmation message. Do not send payment details, passwords, or full
 identity documents through an unverified support channel.
+
+### Joining virtual sessions
+
+To open a live virtual session, register for the event and sign in with the
+account linked to your confirmed registration. The session page loads your
+join link after checking that registration; event staff and site administrators
+can also join. An anonymous visit or a standalone webinar signup does not
+unlock the live room. Published recordings remain available after the session
+ends without requiring registration.
