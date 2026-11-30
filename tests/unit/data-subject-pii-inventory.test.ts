@@ -869,6 +869,7 @@ function assertPrimaryWritePayloads(text: string, overrides: Readonly<Record<str
       : delegate === 'auditLog' && method === 'create'
         ? ['actorType', 'actorId', 'action', 'entityType', 'entityId', 'diff'] : undefined;
     if (!ledgerKeys) throw new Error('unsupported primary method or transaction delegate cannot prove the write contract');
+    if (delegate === 'auditLog') productWriteClients.add(symbolOf(receiver)!);
     const payload = writeData(call, delegate);
     if (!ts.isObjectLiteralExpression(payload)) throw new Error('ledger payload must be inline');
     const keys = payload.properties.map(prop => {
@@ -1981,6 +1982,11 @@ function rejectClaimMutation(before: string, after: string, message: string, mod
   const changed = original.replace(before, after);
   rejectClaimSource(changed, message, module);
 }
+function terminalCall(method: string) {
+  const start = text.indexOf(`await ${method}({`);
+  const call = text.slice(start).match(/^await [\s\S]*?\n\s*\}\);/)?.[0];
+  expect(start).toBeGreaterThan(-1); expect(call).toBeDefined(); return call!;
+}
 it.each(['remove', 'duplicate'])('requires exactly one admission and claim check: %s', mutation => {
   for (const [call, message] of [
     ['await createErasureRequest(db, { ...input, subjectEmail })', 'claim admission must occur exactly once'],
@@ -2022,11 +2028,7 @@ it.each(['tx.dataSubjectRequest.update', 'db.dataSubjectRequest.updateMany'])('r
   rejectClaimSource(mutated, 'terminal ledger payload must clear the active claim');
 });
 it.each(['tx.dataSubjectRequest.update', 'db.dataSubjectRequest.updateMany'])('rejects a terminal write through a shadowed request: %s', method => {
-  const start = text.indexOf(`await ${method}({`);
-  // Match either indentation used by the transaction and catch write sites.
-  const call = text.slice(start).match(/^await [\s\S]*?\n\s*\}\);/)?.[0];
-  expect(start).toBeGreaterThan(-1);
-  expect(call).toBeDefined();
+  const call = terminalCall(method);
   const mutated = text.replace(call!, `{ const request = { id: 'other', activeErasureKey: 'other' }; ${call} }`);
   rejectClaimSource(mutated, 'terminal ledger write must reference the admitted request binding');
 });
@@ -2086,7 +2088,11 @@ it('rejects a claim helper that skips ledger validation', () => {
   rejectClaimMutation(helper, 'export async function assertErasureClaim(db, claim) {}', 'claim reader must preserve its reviewed validation contract', 'requests');
 });
 it('rejects moving only completion into a separate transaction', () => {
-  const call = text.match(/await tx\.dataSubjectRequest\.update\([\s\S]*?\n        \}\);/)?.[0];
-  expect(call).toBeDefined();
+  const call = terminalCall('tx.dataSubjectRequest.update');
+  rejectClaimMutation(call!, `await db.$transaction(async (tx) => { ${call} });`, 'claim barrier and product writes must share a transaction');
+});
+
+it('rejects moving only the completion audit into a separate transaction', () => {
+  const call = terminalCall('tx.auditLog.create');
   rejectClaimMutation(call!, `await db.$transaction(async (tx) => { ${call} });`, 'claim barrier and product writes must share a transaction');
 });

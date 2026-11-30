@@ -324,7 +324,7 @@ const INTENDED_DECLARATION_CHANGES = {
   // M2 exposes the fixed retained-account reason in the operator result.
   "subject.ts:EraseDataSubjectResult": "82f571268088a50e8eabbbd7ef0aad2971af12888ac53ba0e1febfe4c78629e8",
   // P3b checks verified account claims; live address matches and order sides erase independently.
-  "erase.ts:eraseDataSubject": "84c3c3c4839e2e5b3be345814dfda49df62b99801c986227d8c77dd4a4ed6dd7",
+  "erase.ts:eraseDataSubject": "ccb43fde1cb9a375c9c30aaac52d65b4343dc7bd83ee21e829e0e065e4edd39a",
   // P3b rewrites discovered ledger history and commits export receipts atomically.
   "export.ts:exportDataSubject": "10d47d24ddc27295f3bf8f25c0560ea8131b13b50d876d2c38578d76a7f64374",
   // Use the canonical alias module instead of the local unsalted implementation.

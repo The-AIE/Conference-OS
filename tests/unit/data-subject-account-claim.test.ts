@@ -122,8 +122,7 @@ it.each([{ owners: [] }, { owners: ['user_one', 'user_two'] }])('handles authori
     await createErasureRequest(state.db, input);
     expect(state.rows[0].activeErasureKey).toBe(subjectLedgerKey(email));
   } else {
-    await expect(createErasureRequest(state.db, input)).rejects.toThrow();
-    expect(state.rows).toEqual([]);
+    await expectRefusal(createErasureRequest(state.db, input), [], 'Ambiguous verified subject ownership');
   }
 });
 it.each(['PROCESSING', 'COMPLETED', 'UNRELATED', 'LEGACY', 'LEGACY_KEYED', 'LEGACY_RELEASED', 'LEGACY_UNRELATED'])('checks an earlier address claim after provider verification changes: %s', async status => {
@@ -171,10 +170,9 @@ it('checks the pre-verification address claim in the admission transaction', asy
     if (args.where.status === 'PROCESSING') checks.push(state.inTransaction());
     return read(args);
   });
-  await expect(createErasureRequest(state.db, { ...input, subjectEmail: 'other@example.com' })).rejects.toThrow('An erasure request is already processing for this subject');
+  await expectRefusal(createErasureRequest(state.db, { ...input, subjectEmail: 'other@example.com' }), 1, 'An erasure request is already processing for this subject');
   expect(checks.length).toBeGreaterThan(0);
   expect(checks.every(Boolean)).toBe(true);
-  expect(state.rows).toHaveLength(1);
 });
 it.each([false, true])('rechecks an account admitted before a delayed address admission: completed=%s', async completed => {
   vi.mocked(findUserIdsWithVerifiedEmail).mockImplementationOnce(async () => {
@@ -189,21 +187,18 @@ it.each([false, true])('rechecks an account admitted before a delayed address ad
     expect(state.rows).toHaveLength(2);
     expect(state.rows[1].activeErasureKey).toBe(accountErasureKey('user_subject'));
   } else {
-    await expect(delayed).rejects.toThrow('An erasure request is already processing for this subject');
-    expect(state.rows).toHaveLength(1);
+    await expectRefusal(delayed, 1, 'An erasure request is already processing for this subject');
     expect(state.rows[0].activeErasureKey).toMatch(/^dsa1\./);
   }
   expect(state.receipts).toEqual([]);
 });
 it('missing key, provider failure and invalid actor write nothing', async () => {
   vi.stubEnv('DATA_SUBJECT_ERASURE_KEY', '');
-  await expect(createErasureRequest(state.db, input)).rejects.toThrow();
-  expect(state.rows).toEqual([]);
+  await expectRefusal(createErasureRequest(state.db, input), [], /DATA_SUBJECT_ERASURE_KEY/);
   vi.unstubAllEnvs();
   vi.mocked(findUserIdsWithVerifiedEmail).mockRejectedValueOnce(new Error('provider unavailable'));
   await expect(createErasureRequest(state.db, input)).rejects.toThrow();
-  await expect(createErasureRequest(state.db, { ...input, requestedByClerkId: email })).rejects.toThrow();
-  expect(state.rows).toEqual([]);
+  await expectRefusal(createErasureRequest(state.db, { ...input, requestedByClerkId: email }), [], 'Invalid process operator identifier');
 });
 it.each([null, '', 'unknown'])('rejects an unavailable actor before new erasure admission: %s', async requestedByClerkId => {
   state.rows.push({ id: 'old', subjectEmail: email, type: 'ERASURE', status: 'PROCESSING', activeErasureKey: null,
@@ -240,8 +235,7 @@ it('housekeeping removes legacy notes and export pointers without renewing progr
   state.rows.push({ id: 'old', subjectEmail: email, type: 'EXPORT', status: 'COMPLETED', updatedAt: stamp, notes: 'Ada Lovelace +15551234567', resultUrl: 'https://example.com/ada@example.com' });
   await rewriteDiscoveredLedger(state.db, email, ['old']);
   expect(state.rows[0]).toMatchObject({ subjectEmail: subjectLedgerKey(email), updatedAt: stamp, resultUrl: null });
-  expect(JSON.stringify(state.rows)).not.toContain('Ada Lovelace');
-  expect(JSON.stringify(state.rows)).not.toContain('+15551234567');
+  for (const value of ['Ada Lovelace', '+15551234567']) expect(JSON.stringify(state.rows)).not.toContain(value);
 });
 it('canonicalizes attributable historical evidence and refuses foreign or unknown shapes', async () => {
   const row = { id: 'audit_1', action: 'data_subject.erasure', actorType: 'HUMAN', actorId: 'user_operator', entityType: 'DataSubjectRequest', entityId: 'request_1', createdAt: new Date(), ip: '127.0.0.1', diff: { subjectEmail: email, registrationsUpdated: 2, detail: { [email]: 'Ada Lovelace +15551234567' } } };
@@ -408,21 +402,21 @@ it('an unexpected historical requester does not block export or stale retirement
   expect(state.rows[0]).toMatchObject({ status: 'FAILED', requestedByClerkId: 'unknown', subjectEmail: subjectLedgerKey(email) });
   expect(state.rows[2].status).toBe('PROCESSING');
 });
-it.each([false, true])('an unsupported provider ID permits address erasure and retains every applicable reason: %s', async linked => {
+it.each([false, true, 'different-account'])('an unsupported provider ID permits address erasure and retains every applicable reason: %s', async linked => {
   vi.mocked(findUserIdsWithVerifiedEmail).mockResolvedValue(['provider_subject']);
   const request = await createErasureRequest(state.db, input);
   expect(request).toMatchObject({ activeErasureKey: subjectLedgerKey(email), verifiedClerkIds: [], accountClaimRefusalReason: 'UNSUPPORTED_ACCOUNT_ID_ADDRESS_ONLY' });
   expect(state.rows[0].notes).toBe('UNSUPPORTED_ACCOUNT_ID_ADDRESS_ONLY');
   const other = ledger();
-  const base = { firstName: 'Ada', lastName: 'Lovelace', clerkUserId: 'provider_subject', answers: [] };
-  const addressRow = { ...base, id: 'address', email, clerkUserId: linked ? 'provider_subject' : null };
+  const base = { firstName: 'Ada', lastName: 'Lovelace', clerkUserId: linked === 'different-account' ? 'user_linked' : 'provider_subject', answers: [] };
+  const addressRow = { ...base, id: 'address', email, clerkUserId: linked ? base.clerkUserId : null };
   const registration = { ...base, id: 'retained_registration', email: 'registration@example.com' };
   const cfp = { ...base, id: 'retained_cfp', email: 'speaker@example.com' };
   const retained = structuredClone([registration, cfp]);
   Object.assign(other.db, emptyProductTables(), { registration: table([addressRow, registration]), cfpSubmission: table([cfp]) });
   const reason = linked ? 'UNVERIFIED_LINKED_ACCOUNT_ROWS_RETAINED; UNSUPPORTED_ACCOUNT_ID_ADDRESS_ONLY' : 'UNSUPPORTED_ACCOUNT_ID_ADDRESS_ONLY';
   const instruction = linked
-    ? 'Account-keyed rows cannot be erased through this screen while the account identifier is unsupported. Resubmitting a verified address still does not select account-keyed rows. Verify the account with the operator; account-wide erasure requires a supported account identifier or provider integration.'
+    ? 'The identity provider returned an unsupported account identifier for the submitted address; erasing rows keyed to that identifier requires a supported account identifier or provider integration. Resubmitting a verified address with the same unsupported identifier still permits address-only erasure. Check whether any retained rows belong to a different linked account with a supported identifier. If so, submit the erasure as the operator for an accepted, verified mailbox of that account. If no mailbox is verified, ask the subject to verify one first; if this screen accepts none of its verified mailboxes, stop and escalate.'
     : 'the identity provider returned an unsupported account identifier; account-wide erasure requires a supported account identifier or provider integration. Resubmitting a verified address with the same unsupported identifier still permits address-only erasure.';
   for (let attempt = 0; attempt < 2; attempt++) {
     // Ownership is provider-verified on both attempts; the unsupported ID is unchanged.
