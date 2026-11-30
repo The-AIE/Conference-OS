@@ -1,0 +1,204 @@
+/**
+ * Copyright (c) 2026 Mark R. Hinkle
+ * SPDX-License-Identifier: AGPL-3.0-or-later
+ */
+import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
+import type { Prisma } from "@prisma/client";
+
+const mocks = vi.hoisted(() => ({
+  transaction: vi.fn(),
+  quote: vi.fn(),
+}));
+
+vi.mock("@/lib/db", () => ({
+  prisma: {
+    $transaction: mocks.transaction,
+    event: { findUnique: vi.fn().mockResolvedValue({ externalTicketUrl: null, name: "Test event" }) },
+    ticketType: { findFirst: mocks.quote },
+    ticketOrder: { findUnique: vi.fn().mockResolvedValue(null) },
+    groupOrder: { findUnique: vi.fn().mockResolvedValue(null) },
+    registration: { findUnique: vi.fn().mockResolvedValue(null) },
+  },
+}));
+vi.mock("next/cache", () => ({ revalidateTag: vi.fn() }));
+vi.mock("next/headers", () => ({ headers: vi.fn().mockResolvedValue(new Headers()) }));
+vi.mock("@/lib/bot-protection", async (importOriginal) => ({
+  ...await importOriginal<typeof import("@/lib/bot-protection")>(),
+  assertNotBot: vi.fn().mockResolvedValue({ ok: true }),
+}));
+vi.mock("@/lib/demo-mode-guard", async (importOriginal) => ({
+  ...await importOriginal<typeof import("@/lib/demo-mode-guard")>(),
+  assertNotDemoEvent: vi.fn().mockResolvedValue(undefined),
+}));
+vi.mock("@/lib/test-mode-server", async (importOriginal) => ({
+  ...await importOriginal<typeof import("@/lib/test-mode-server")>(),
+  getCurrentUserOrTestIdentity: vi.fn().mockResolvedValue(null),
+}));
+vi.mock("@/lib/marketing-attribution-server", async (importOriginal) => ({
+  ...await importOriginal<typeof import("@/lib/marketing-attribution-server")>(),
+  registrationAttributionData: vi.fn().mockResolvedValue({}),
+}));
+vi.mock("@/lib/registration-claim", async (importOriginal) => ({
+  ...await importOriginal<typeof import("@/lib/registration-claim")>(),
+  claimImportedRegistrationsForCurrentUser: vi.fn(),
+}));
+vi.mock("@/lib/registration-verify-server", async (importOriginal) => ({
+  ...await importOriginal<typeof import("@/lib/registration-verify-server")>(),
+  issueAndSendContactVerification: vi.fn(),
+}));
+vi.mock("@/lib/sponsor-consent-server", async (importOriginal) => ({
+  ...await importOriginal<typeof import("@/lib/sponsor-consent-server")>(),
+  captureSponsorConsentAfterRegistration: vi.fn(),
+  loadEventSponsorTierScope: vi.fn().mockResolvedValue("all"),
+  resolveConsentSourceIp: vi.fn().mockResolvedValue(null),
+}));
+vi.mock("@/lib/community-opt-in", async (importOriginal) => ({
+  ...await importOriginal<typeof import("@/lib/community-opt-in")>(),
+  captureCommunityOptInAfterRegistration: vi.fn(),
+}));
+vi.mock("@/lib/crm/contact-spine", async (importOriginal) => ({
+  ...await importOriginal<typeof import("@/lib/crm/contact-spine")>(),
+  linkPublicRegistrationToCrmSafe: vi.fn(),
+  linkGroupOrderRegistrationsToCrmSafe: vi.fn(),
+}));
+
+import { createRegistration, requestInvoiceRegistration } from "@/app/(public)/events/[eventSlug]/register/actions";
+import { createGroupOrder } from "@/app/(public)/events/[eventSlug]/register/group/actions";
+
+const starts = new Date("2026-11-30T12:00:00.000Z");
+const ends = new Date("2026-11-30T13:00:00.000Z");
+const input = {
+  eventId: "event-523",
+  ticketTypeId: "ticket-523",
+  firstName: "Test",
+  lastName: "Buyer",
+  email: "buyer@example.com",
+  termsAccepted: true,
+  termsDocumentUpdatedAt: "template",
+};
+const billing = {
+  requestKey: "sale-window-request-523",
+  billingCompany: "Example company",
+  billingContactName: "Test Buyer",
+  billingEmail: "billing@example.com",
+  billingAddress: "Example address",
+};
+const groupInput = {
+  ...input,
+  ...billing,
+  eventSlug: "test-event",
+  purchaserFirstName: input.firstName,
+  purchaserLastName: input.lastName,
+  purchaserEmail: input.email,
+  quantity: 2,
+  claimExpiryDays: 14,
+};
+
+type Row = Record<string, unknown>;
+type Writes = Record<string, Row[]>;
+let committed: Writes;
+let ticket: Row;
+
+beforeEach(() => {
+  vi.clearAllMocks();
+  vi.useFakeTimers();
+  vi.stubEnv("STRIPE_SECRET_KEY", "configured-for-unit-test");
+  committed = {};
+  ticket = {
+    id: input.ticketTypeId,
+    name: "Early bird",
+    quantity: 20,
+    tierGroup: null,
+    saleStartsAt: starts,
+    saleEndsAt: ends,
+    event: { id: input.eventId, ticketSaleOpen: true, totalCapacity: null },
+  };
+  mocks.quote.mockResolvedValue({ price: 5000, name: "Early bird" });
+  // Run the real inventory wrapper and core against a transaction double. Publish writes only on
+  // callback success so rejected invoice/group orders must also leave no committed order or seat.
+  mocks.transaction.mockImplementation(async (operation: (tx: Prisma.TransactionClient) => Promise<unknown>) => {
+    const pending: Writes = {};
+    const insert = (model: string) => async ({ data }: { data: Row }) => {
+      const rows = pending[model] ??= [];
+      const row = { id: `${model}-${rows.length + 1}`, ...data };
+      rows.push(row);
+      return row;
+    };
+    const tx = {
+      $queryRaw: vi.fn().mockResolvedValue([]),
+      ticketType: { findFirst: vi.fn().mockImplementation(async () => ticket) },
+      registration: {
+        updateMany: vi.fn().mockResolvedValue({ count: 0 }),
+        count: vi.fn().mockImplementation(async () => pending.registration?.length ?? 0),
+        create: insert("registration"),
+      },
+      registrationQuestion: { findMany: vi.fn().mockResolvedValue([]) },
+      organization: { findFirst: vi.fn().mockResolvedValue(null) },
+      termsAcceptance: {
+        create: insert("termsAcceptance"),
+        createMany: async ({ data }: { data: Row[] }) => {
+          pending.termsAcceptance = data;
+          return { count: data.length };
+        },
+      },
+      ticketOrder: {
+        findUnique: vi.fn().mockResolvedValue(null),
+        create: async (args: { data: Row }) => ({
+          ...await insert("ticketOrder")(args),
+          invoice: { accessToken: "invoice-fixture" },
+        }),
+      },
+      groupOrder: {
+        create: insert("groupOrder"),
+        update: vi.fn(),
+      },
+      groupSeat: { create: insert("groupSeat") },
+    };
+    const result = await operation(tx as unknown as Prisma.TransactionClient);
+    committed = pending;
+    return result;
+  });
+});
+
+afterEach(() => {
+  vi.useRealTimers();
+  vi.unstubAllEnvs();
+});
+
+const paths = [
+  { name: "single", seats: 1, orders: 0, groups: 0, run: () => createRegistration(input) },
+  { name: "invoice", seats: 1, orders: 1, groups: 0, run: () => requestInvoiceRegistration({ ...input, ...billing }) },
+  { name: "group card", seats: 2, orders: 0, groups: 1, run: () => createGroupOrder({ ...groupInput, paymentMethod: "STRIPE" }) },
+  { name: "group invoice", seats: 2, orders: 1, groups: 1, run: () => createGroupOrder({ ...groupInput, paymentMethod: "INVOICE" }) },
+];
+
+describe.each(paths)("$name standalone sale window (#523)", ({ run, seats, orders, groups }) => {
+  it.each([
+    ["before", new Date(starts.getTime() - 1)],
+    ["after", new Date(ends.getTime() + 1)],
+  ] as const)("rejects a direct ticket ID %s the window without committing inventory or orders", async (_, now) => {
+    vi.setSystemTime(now);
+    expect(await run()).toEqual({ error: "Ticket sales are not open for this ticket type" });
+    expect(committed).toEqual({});
+  });
+
+  it.each([
+    ["at start", starts],
+    ["during", new Date("2026-11-30T12:30:00.000Z")],
+    ["at end", ends],
+  ] as const)("commits the expected seats and orders %s", async (_, now) => {
+    vi.setSystemTime(now);
+    const result = await run();
+    expect(result.error).toBeUndefined();
+    expect(result.data).toBeDefined();
+    expect(committed.registration).toHaveLength(seats);
+    expect(committed.termsAcceptance).toHaveLength(seats);
+    expect(committed.ticketOrder ?? []).toHaveLength(orders);
+    expect(committed.groupOrder ?? []).toHaveLength(groups);
+    expect(committed.groupSeat ?? []).toHaveLength(groups ? seats : 0);
+    for (const row of committed.registration) {
+      expect(row).toMatchObject({ eventId: input.eventId, ticketTypeId: input.ticketTypeId, status: "PENDING" });
+      expect(row.inventoryExpiresAt).toBeInstanceOf(Date);
+    }
+  });
+});
