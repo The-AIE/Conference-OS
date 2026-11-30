@@ -9,7 +9,6 @@ import {
   buildPublicAnalyticsPlan,
   type AnalyticsSnippet,
   type PublicAnalyticsInput,
-  type PublicAnalyticsPlan,
 } from "@/lib/analytics-tags";
 import { ConsentGatedSnippets } from "@/components/analytics/consent-gated-snippets";
 import { MarketingConsentBanner } from "@/components/analytics/marketing-consent-banner";
@@ -47,16 +46,6 @@ export function publicAnalyticsInputForEvent(
     eventMetaPixelId: vendors.has("meta") ? event.metaPixelId ?? null : null,
     eventLinkedinPartnerId: vendors.has("linkedin") ? eventLinkedin ?? null : null,
   };
-}
-
-export function planHasSnippets(plan: PublicAnalyticsPlan): boolean {
-  return plan.before.length + plan.event.length + plan.after.length > 0;
-}
-
-/** Site-level tags are the before/after buckets. LinkedIn stays on the event bucket. */
-export function siteHasTrackers(env: NodeJS.ProcessEnv = process.env): boolean {
-  const plan = buildPublicAnalyticsPlan(siteAnalyticsEnv(env));
-  return plan.before.length + plan.after.length > 0;
 }
 
 export function AnalyticsSnippets({

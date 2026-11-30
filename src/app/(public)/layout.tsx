@@ -73,7 +73,6 @@ export default async function PublicLayout({
       siteFooterLegal={siteFooterLegal}
       footerBlurb={orgBranding.blurb}
       footerRegionLine={orgBranding.location ?? null}
-      marketingTrackersPresent={true}
       siteChrome={installChrome}
     >
       <SiteAnalytics position="before" />

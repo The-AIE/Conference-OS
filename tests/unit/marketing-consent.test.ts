@@ -11,6 +11,7 @@ import { createRoot } from "react-dom/client";
 import { renderToString } from "react-dom/server";
 import {
   Children,
+  Fragment,
   createElement,
   isValidElement,
   type ComponentType,
@@ -106,7 +107,6 @@ import PublicLayout from "@/app/(public)/layout";
 import { ConsentGatedMarkup, ConsentGatedSnippets } from "@/components/analytics/consent-gated-snippets";
 import { CookiePreferencesButton } from "@/components/analytics/cookie-preferences-button";
 import { MarketingConsentBanner } from "@/components/analytics/marketing-consent-banner";
-import { MarketingTrackersProvider } from "@/components/analytics/marketing-trackers-context";
 import { publicAnalyticsInputForEvent } from "@/components/analytics/site-analytics";
 import {
   buildPublicAnalyticsPlan,
@@ -187,6 +187,7 @@ beforeEach(() => {
 });
 afterEach(() => {
   cleanup();
+  vi.restoreAllMocks();
   vi.unstubAllEnvs();
 });
 
@@ -528,17 +529,29 @@ describe("public layout", () => {
 });
 
 describe("cookie preferences", () => {
-  it("renders nothing unless this page loads trackers", () => {
-    const { container } = render(createElement(CookiePreferencesButton));
-    expect(container.querySelector("button")).toBeNull();
+  it.each(["ignored", "throws"])("dismisses an undecided banner on Decline when cookie writes are %s (#529)", (mode) => {
+    vi.spyOn(document, "cookie", "set").mockImplementation(() => {
+      if (mode === "throws") throw new Error("blocked");
+    });
+    render(createElement(MarketingConsentBanner));
+    fireEvent.click(screen.getByRole("button", { name: "Decline" }));
+    expect(screen.queryByTestId("marketing-consent-banner")).toBeNull();
+    expect(readMarketingConsent()).toBeNull();
+    expect(document.cookie).not.toContain("marketing-consent=");
+    vi.restoreAllMocks();
+  });
+
+  it("renders cookie preferences on every public page (#529)", () => {
+    render(createElement(CookiePreferencesButton));
+    expect(screen.getByRole("button", { name: "Cookie preferences" })).toBeTruthy();
   });
 
   it("reopens the prompt after a choice, showing the current choice", () => {
     writeMarketingConsent("denied");
     render(
       createElement(
-        MarketingTrackersProvider,
-        { present: true },
+        Fragment,
+        null,
         createElement(CookiePreferencesButton),
         createElement(MarketingConsentBanner),
       ),
@@ -558,8 +571,8 @@ describe("cookie preferences", () => {
     writeMarketingConsent("granted");
     render(
       createElement(
-        MarketingTrackersProvider,
-        { present: true },
+        Fragment,
+        null,
         createElement(CookiePreferencesButton),
         createElement(MarketingConsentBanner),
       ),
@@ -586,8 +599,8 @@ describe("cookie preferences", () => {
     });
     render(
       createElement(
-        MarketingTrackersProvider,
-        { present: true },
+        Fragment,
+        null,
         createElement(CookiePreferencesButton),
         createElement(MarketingConsentBanner),
       ),

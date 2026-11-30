@@ -27,7 +27,6 @@ import type { SiteAnnouncementView } from '@/lib/site-announcement';
 import { Menu, X, ChevronDown, Mail, BellPlus } from 'lucide-react';
 import { useParams, usePathname } from 'next/navigation';
 import { AnalyticsTracker } from '@/components/analytics-tracker';
-import { MarketingTrackersProvider } from '@/components/analytics/marketing-trackers-context';
 import { HomepageCampaignPhaseProvider } from './homepage-campaign-phase-client';
 import {
   publicEventNav,
@@ -84,7 +83,6 @@ interface PublicLayoutClientProps {
    * True when the site-level analytics plan has a tracker configured.
    * Event pages OR their own provider when only the event has trackers.
    */
-  marketingTrackersPresent?: boolean;
   /** Install chrome. Omitted uses the neutral product palette. */
   siteChrome?: SiteChromeConfig | null;
 }
@@ -488,7 +486,6 @@ export default function PublicLayoutClient({
   siteFooterLegal = null,
   footerBlurb = null,
   footerRegionLine = null,
-  marketingTrackersPresent = false,
   siteChrome = null,
 }: PublicLayoutClientProps) {
   const installChrome = siteChrome ?? neutralSiteChrome();
@@ -1054,7 +1051,6 @@ export default function PublicLayoutClient({
 
 
   return (
-    <MarketingTrackersProvider present={marketingTrackersPresent}>
     <HomepageCampaignPhaseProvider setPhase={setHomepageCampaignPhase}>
       <div
         className={`public-theme vt-public-shell flex min-h-screen flex-col ${
@@ -1401,6 +1397,5 @@ export default function PublicLayoutClient({
       {!eventSlug ? <ParentSiteFooter isBroadside={isBroadside} columns={siteFooterColumns} legalLinks={siteFooterLegal} blurb={footerBlurb} regionLine={footerRegionLine} chrome={installChrome} /> : null}
       </div>
     </HomepageCampaignPhaseProvider>
-    </MarketingTrackersProvider>
   );
 }

@@ -5,12 +5,9 @@
 "use client";
 
 import { reopenMarketingConsentPrompt } from "@/lib/marketing-consent";
-import { useMarketingTrackersPresent } from "@/components/analytics/marketing-trackers-context";
 
 /** Footer control that lets a visitor change their analytics-cookie choice. */
 export function CookiePreferencesButton({ className }: { className?: string }) {
-  const present = useMarketingTrackersPresent();
-  if (!present) return null;
   return (
     <button
       type="button"

@@ -63,9 +63,16 @@ test("UTM first/last touch survives registration and reports paid revenue", asyn
     await page.goto(
       `/events/${event.slug}?utm_source=newsletter&utm_medium=email&utm_campaign=launch`,
     );
+    await page.getByTestId("marketing-consent-banner").getByRole("button", { name: "Accept", exact: true }).click();
     const firstTrackResponse = await firstTrack;
     expect(firstTrackResponse.status()).toBe(204);
-    expect(firstTrackResponse.headers()["set-cookie"]).toBeUndefined();
+    const firstCookies = await page.context().cookies();
+    expect(firstCookies).toEqual(expect.arrayContaining([
+      expect.objectContaining({ name: "marketing-consent", value: "granted" }),
+      expect.objectContaining({ name: "cos_vid" }),
+      expect.objectContaining({ name: "cos_utm_first" }),
+      expect.objectContaining({ name: "cos_utm_last" }),
+    ]));
 
     const lastTrack = page.waitForResponse(
       (response) =>
@@ -387,3 +394,73 @@ test("UTM first/last touch survives registration and reports paid revenue", asyn
     await prisma.event.delete({ where: { id: event.id } });
   }
 });
+
+for (const choice of ["undecided", "declined"] as const) {
+  test(`registration has no attribution when marketing consent is ${choice}`, async ({ page }, testInfo) => {
+    test.skip(testInfo.project.name !== "desktop-chrome");
+    const databaseHost = process.env.DATABASE_URL ? new URL(process.env.DATABASE_URL).hostname : "";
+    test.skip(!["localhost", "127.0.0.1"].includes(databaseHost), "Attribution E2E mutates only ephemeral local CI database");
+    const unique = nanoid();
+    const registrationEmail = `unattributed-${unique}@example.com`.toLowerCase();
+    const event = await prisma.event.create({
+      data: {
+        name: `No attribution ${unique}`,
+        slug: `no-attribution-${unique}`,
+        startDate: new Date("2027-05-01T13:00:00.000Z"),
+        endDate: new Date("2027-05-01T21:00:00.000Z"),
+        status: "PUBLISHED",
+        visibility: "PRIVATE",
+        ticketSaleOpen: true,
+        totalCapacity: 10,
+        ticketTypes: { create: { name: "Community pass", price: 0, quantity: 10 } },
+      },
+    });
+    const trackingRequests: string[] = [];
+    const browserErrors: string[] = [];
+    page.on("request", (request) => {
+      if (new URL(request.url()).pathname === "/api/track") trackingRequests.push(request.method());
+    });
+    page.on("pageerror", (error) => browserErrors.push(error.message));
+    const campaign = "utm_source=newsletter&utm_medium=email&utm_campaign=launch&gclid=consent-test-google&fbclid=consent-test-meta&msclkid=consent-test-microsoft&gbraid=consent-test-gbraid&wbraid=consent-test-wbraid&keyword=conference";
+    const expectNoTrackingCookies = async () => {
+      const cookies = await page.context().cookies();
+      expect(cookies.filter(({ name }) => ["cos_vid", "cos_utm_first", "cos_utm_last"].includes(name))).toEqual([]);
+    };
+    try {
+      await page.goto(`/events/${event.slug}?${campaign}`);
+      const banner = page.getByTestId("marketing-consent-banner");
+      await expect(banner).toBeVisible();
+      if (choice === "declined") {
+        await banner.getByRole("button", { name: "Decline", exact: true }).click();
+        await expect(banner).toBeHidden();
+      }
+      await expectNoTrackingCookies();
+      await page.goto(`/events/${event.slug}/register?${campaign}`);
+      await page.getByPlaceholder("John", { exact: true }).fill("Una");
+      await page.getByPlaceholder("Doe", { exact: true }).fill("Attributed");
+      await page.getByPlaceholder("john@example.com", { exact: true }).fill(registrationEmail);
+      await page.getByRole("checkbox", { name: /Terms of Service/i }).check();
+      await page.getByRole("button", { name: "Proceed to Checkout" }).click();
+      await expect(page).toHaveURL(/confirmation\?token=/);
+      const registration = await prisma.registration.findFirstOrThrow({
+        where: { eventId: event.id, email: registrationEmail },
+      });
+      expect(registration).toMatchObject({
+        status: "CONFIRMED",
+        attributionVisitorId: null,
+        firstTouchUtmSource: null, firstTouchUtmMedium: null, firstTouchUtmCampaign: null,
+        firstTouchUtmContent: null, firstTouchUtmTerm: null,
+        lastTouchUtmSource: null, lastTouchUtmMedium: null, lastTouchUtmCampaign: null,
+        lastTouchUtmContent: null, lastTouchUtmTerm: null,
+        firstTouchClickIds: null, lastTouchClickIds: null,
+      });
+      // No PageViews means none of the submitted click IDs reached storage.
+      expect(await prisma.pageView.count({ where: { eventId: event.id } })).toBe(0);
+      await expectNoTrackingCookies();
+      expect(trackingRequests).toEqual([]);
+      expect(browserErrors).toEqual([]);
+    } finally {
+      await prisma.event.delete({ where: { id: event.id } });
+    }
+  });
+}

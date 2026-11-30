@@ -178,8 +178,14 @@ only after the visitor accepts optional tracking. Before acceptance it records
 nothing, including aggregate page counts. Registration receives visitor, UTM,
 and click-ID attribution only when consent is still granted. Declining through
 **Cookie preferences** stops tracking and new registration attribution on the
-next request; historical records remain. The choice is stored in a one-year
-`marketing-consent` cookie; old local-storage-only choices must be made again.
+next request; historical records remain. The `marketing-consent` cookie requests a one-year lifetime, but browser
+privacy controls may shorten it. Safari can limit this script-written cookie
+to seven days. After expiry, the banner asks again and attribution stays off
+until acceptance; old local-storage-only choices must also be made again.
+Acceptance captures only the current URL: if a visitor leaves the campaign
+landing page before accepting and the next URL has no campaign parameters,
+the original UTMs and click IDs are lost. No landing parameters are retained
+before consent.
 Referral-link counts and referral credit remain separate from page-view tracking.
 
 Missing provider configuration, blocked tracking, consent choices, and date

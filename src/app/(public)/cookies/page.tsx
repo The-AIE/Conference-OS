@@ -62,7 +62,7 @@ function CookieTemplateFallback() {
         <li>Protecting forms and APIs against cross-site request forgery</li>
         <li>Maintaining shopping-cart or multi-step registration state</li>
         <li>
-          Remembering your choice in the marketing-consent cookie for one year.
+          Remembering your choice in the marketing-consent cookie for up to one year.
           It contains only granted or denied and is sent to this site on each
           request. Local storage also notifies other tabs; it does not authorize
           tracking. A previous local-storage-only choice requires a new choice.
@@ -147,7 +147,10 @@ function CookieTemplateFallback() {
         <li>
           <strong>Persistent cookies</strong> remain until they expire or you
           delete them. The consent preference and first-party visitor cookie last up to one
-          year; first-party UTM cookies last up to 90 days. Third-party cookie
+          year; first-party UTM cookies last up to 90 days. Browsers may shorten
+          these lifetimes. Safari can limit the script-written consent cookie to
+          seven days. When it expires, we ask again and stop tracking and new
+          registration attribution until you accept. Third-party cookie
           durations: <code>[ANALYTICS COOKIE MAX AGE]</code>.
         </li>
       </ul>

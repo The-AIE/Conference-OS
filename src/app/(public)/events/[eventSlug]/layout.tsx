@@ -23,7 +23,6 @@ import {
   publicAnalyticsInputForEvent,
 } from '@/components/analytics/site-analytics';
 import { ConsentGatedMarkup } from '@/components/analytics/consent-gated-snippets';
-import { MarketingTrackersProvider } from '@/components/analytics/marketing-trackers-context';
 import { EventPublicFooter } from '@/components/event-public-footer';
 import { ParentSiteFooter } from '@/components/parent-site-footer';
 import { getEventFooterOverride, getSiteFooterOverride } from '@/lib/nav-items-query';
@@ -186,11 +185,6 @@ export default async function EventPublicLayout({
     customHeadHtml = safe.length > 0 ? safe : null;
   }
   const customHeadParts = splitCustomHeadByConsent(customHeadHtml ?? "");
-  // Banner and footer preferences must see every held source, including a
-  // tracker that exists only in customHeadScripts (no event-plan snippet).
-  const eventHoldsTrackers =
-    eventAnalytics.event.length > 0 || customHeadParts.gated.length > 0;
-
   // Use Lora for Broadside only when the resolved font is the product fallback, geist. An inherited
   // organization font takes precedence just as an event-specific font does.
   const broadsideNeedsLora =
@@ -199,7 +193,6 @@ export default async function EventPublicLayout({
     'https://fonts.googleapis.com/css2?family=Lora:wght@400;500;600;700&display=swap';
 
   return (
-    <MarketingTrackersProvider present={eventHoldsTrackers}>
     <div
       data-event-theme=""
       data-visual-template={visualTemplateDataAttr(visualTemplate)}
@@ -274,6 +267,5 @@ export default async function EventPublicLayout({
         />
       )}
     </div>
-    </MarketingTrackersProvider>
   );
 }

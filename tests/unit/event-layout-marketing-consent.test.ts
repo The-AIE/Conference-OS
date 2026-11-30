@@ -76,7 +76,6 @@ vi.mock("@/components/space-background", () => ({
   SpaceBackground: () => null,
 }));
 
-import { MarketingTrackersProvider } from "@/components/analytics/marketing-trackers-context";
 import { SiteConsentBanner } from "@/components/analytics/site-analytics";
 import EventPublicLayout from "@/app/(public)/events/[eventSlug]/layout";
 import {
@@ -137,7 +136,7 @@ async function renderEventLayout(overrides: Record<string, unknown> = {}) {
     params: Promise.resolve({ eventSlug: "example-conf" }),
   });
   // Compose the consent boundary supplied by the parent public layout.
-  return render(createElement(MarketingTrackersProvider, { present: true }, element, createElement(SiteConsentBanner)));
+  return render(createElement("div", null, element, createElement(SiteConsentBanner)));
 }
 
 beforeEach(() => {
