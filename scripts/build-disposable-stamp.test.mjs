@@ -91,6 +91,7 @@ test("ambient libpq settings cannot weaken TLS or redirect stamp clients", async
         () => pgConfigForDatabaseUrl("postgresql://database.example?sslmode=verify-full"),
         (error) => error.code === "DATABASE_URL_TARGET_AMBIGUOUS" && error.message === "DATABASE_URL target is ambiguous because no default user is available. Refusing to connect.",
       );
+      await assert.rejects(effectiveDefaultStampConfig("postgresql://database.example?sslmode=verify-full"), { code: "DATABASE_URL_TARGET_AMBIGUOUS" });
     } finally { pg.defaults.user = defaultUser; }
     process.env.PGSSLNEGOTIATION = "invalid";
     assert.equal(effectiveLedgerConfig("postgresql://right@database.example/app?sslmode=verify-full&sslnegotiation=postgres").sslnegotiation, "postgres");

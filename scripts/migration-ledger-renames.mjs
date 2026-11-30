@@ -189,6 +189,10 @@ export function isDatabaseUrlTlsAmbiguous(error) {
   );
 }
 
+export function isDatabaseUrlTargetAmbiguous(error) {
+  return error?.code === "DATABASE_URL_TARGET_AMBIGUOUS";
+}
+
 /**
  * One log line per row actually renamed. Logged only after COMMIT, so a
  * later pair that fails closed does not report a rename that was rolled back.

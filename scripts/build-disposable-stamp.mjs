@@ -5,6 +5,7 @@
 import pg from "pg";
 
 import {
+  isDatabaseUrlTargetAmbiguous,
   isDatabaseUrlTlsAmbiguous,
   pgConfigForDatabaseUrl,
 } from "./migration-ledger-renames.mjs";
@@ -46,7 +47,7 @@ export async function createDefaultStampClient(databaseUrl, options = {}) {
     client.$stampTlsHandshakeFailed = () => tlsHandshakeReset;
     return client;
   } catch (cause) {
-    if (isDatabaseUrlTlsAmbiguous(cause)) throw cause;
+    if (isDatabaseUrlTlsAmbiguous(cause) || isDatabaseUrlTargetAmbiguous(cause)) throw cause;
     const error = new Error(
       "[disposable-stamp] Refusing build because the disposable-stamp client could not be loaded. " +
       "Verify Vercel installed project dependencies and npm postinstall generated the Prisma client before the build command.",

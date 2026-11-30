@@ -88,7 +88,6 @@ describe("production disposable-stamp build refusal", () => {
     expect(f.runCommand).toHaveBeenCalledWith(expect.any(String), ["run", "build"], databaseUrl);
     expect(console.log).toHaveBeenCalledWith("[disposable-stamp] Production database has no disposable stamp.");
   });
-
   it("uses the Prisma model instead of the available raw-query client method", async () => {
     const f = fixture([{ id: "stamp" }]);
     await runVercelBuild(f);
@@ -98,7 +97,6 @@ describe("production disposable-stamp build refusal", () => {
     expect(f.disconnect).toHaveBeenCalledOnce();
     expect(f.runCommand).not.toHaveBeenCalled();
   });
-
   it.each([
     { code: "42P01" },
     { code: "P2010", meta: { code: "42P01" } },
@@ -116,7 +114,6 @@ describe("production disposable-stamp build refusal", () => {
     expect(console.error).not.toHaveBeenCalled();
     expect(vi.mocked(console.log).mock.calls.flat().join("\n")).not.toContain("[disposable-stamp]");
   });
-
   it.each([
     Object.assign(new Error(`connection failed: ${databaseUrl}`), { code: "ECONNREFUSED" }),
     Object.assign(new Error("Can't reach database server at ssl-db.example:5432"), { code: "P1001" }),
@@ -137,7 +134,6 @@ describe("production disposable-stamp build refusal", () => {
     );
     expect(JSON.stringify(vi.mocked(console.warn).mock.calls)).not.toContain("stamp_password");
   });
-
   it.each([
     Object.assign(new Error("adapter failure"), { code: "P1011" }),
     Object.assign(new Error("adapter failure"), { cause: { kind: "TlsConnectionError" } }),
@@ -169,7 +165,6 @@ describe("production disposable-stamp build refusal", () => {
     expect(output).not.toContain(error.message);
     expect(output).not.toContain("certificate rejected");
   });
-
   it("fails closed as a TLS error when DATABASE_URL TLS policy is ambiguous", async () => {
     const ambiguousUrl =
       "postgresql://stamp_user:stamp_password@localhost:5432/stamp_test?host=database.example";
@@ -180,9 +175,7 @@ describe("production disposable-stamp build refusal", () => {
     f.createStampClient.mockImplementation((url) => createDefaultStampClient(url, {
       loadPrismaClient,
     }));
-
     await runVercelBuild(f);
-
     expect(process.exitCode).toBe(1);
     expect(f.runCommand).not.toHaveBeenCalled();
     expect(console.warn).not.toHaveBeenCalledWith(expect.stringContaining("database-read failure"));
@@ -193,7 +186,6 @@ describe("production disposable-stamp build refusal", () => {
     expect(output).not.toContain(ambiguousUrl);
     expect(output).not.toContain("stamp_password");
   });
-
   it.each([true, false])("honors the transport TLS phase after Prisma maps a reset: %s", async (handshakeReset) => {
     const f = fixture();
     const client = await f.createStampClient();
@@ -216,18 +208,15 @@ describe("production disposable-stamp build refusal", () => {
       );
     }
   });
-
   it("retries a transient stamp read and refuses when the retry finds a stamp", async () => {
     vi.useFakeTimers();
     const f = fixture();
     f.query
       .mockRejectedValueOnce(Object.assign(new Error("cold database"), { code: "P1001" }))
       .mockResolvedValueOnce({ id: "stamp" });
-
     const build = runVercelBuild(f);
     await vi.runAllTimersAsync();
     await build;
-
     expect(f.query).toHaveBeenCalledTimes(2);
     expect(process.exitCode).toBe(1);
     expect(f.runCommand).not.toHaveBeenCalled();
@@ -235,14 +224,12 @@ describe("production disposable-stamp build refusal", () => {
       "retrying disposable-stamp check",
     ));
   });
-
   it("warns and continues only after persistent transient read failures exhaust retries", async () => {
     vi.useFakeTimers();
     const f = fixture();
     f.query.mockRejectedValue(
       Object.assign(new Error("cold database"), { code: "P1001" }),
     );
-
     const build = runVercelBuild(f);
     await vi.runAllTimersAsync();
     await build;
@@ -258,7 +245,6 @@ describe("production disposable-stamp build refusal", () => {
       "[disposable-stamp] Warning: database-read failure; disposable stamp could not be read. Continuing with the schema-diff check.",
     );
   });
-
   it.each(["connect", "query"] as const)("bounds a never-resolving %s and continues after cleanup", async (operation) => {
     vi.useFakeTimers();
     const f = fixture();
@@ -277,7 +263,6 @@ describe("production disposable-stamp build refusal", () => {
     expect(f.runCommand).toHaveBeenCalledWith(expect.any(String), ["run", "build"], databaseUrl);
     expect(vi.getTimerCount()).toBe(0);
   });
-
   it("disposes a client whose factory resolves after the overall deadline", async () => {
     vi.useFakeTimers();
     const f = fixture();
@@ -298,7 +283,6 @@ describe("production disposable-stamp build refusal", () => {
     expect(f.query).not.toHaveBeenCalled();
     expect(vi.getTimerCount()).toBe(0);
   });
-
   it("does not start a query when connect resolves after its deadline", async () => {
     vi.useFakeTimers();
     const f = fixture();
@@ -313,7 +297,6 @@ describe("production disposable-stamp build refusal", () => {
     expect(f.query).not.toHaveBeenCalled();
     expect(vi.getTimerCount()).toBe(0);
   });
-
   it.each([false, true])("bounds stuck cleanup without suppressing refusal (stamped=%s)", async (stamped) => {
     vi.useFakeTimers();
     const f = fixture(stamped ? [{}] : []);
@@ -330,7 +313,6 @@ describe("production disposable-stamp build refusal", () => {
     else expect(f.runCommand).toHaveBeenCalledWith(expect.any(String), ["run", "build"], databaseUrl);
     expect(vi.getTimerCount()).toBe(0);
   });
-
   it("warns and continues if client creation fails", async () => {
     const f = fixture();
     f.createStampClient.mockRejectedValue(new Error(databaseUrl));
@@ -367,7 +349,6 @@ describe("production disposable-stamp build refusal", () => {
     ));
     expect(JSON.stringify(vi.mocked(console.error).mock.calls)).not.toContain("tsx missing");
   });
-
   it.each([false, true])("cleanup failure cannot suppress a stamp refusal (stamped=%s)", async (stamped) => {
     const f = fixture(stamped ? [{}] : []);
     f.disconnect.mockRejectedValue(new Error(databaseUrl));
@@ -378,7 +359,6 @@ describe("production disposable-stamp build refusal", () => {
     if (stamped) expect(f.runCommand).not.toHaveBeenCalled();
     else expect(f.runCommand).toHaveBeenCalledWith(expect.any(String), ["run", "build"], databaseUrl);
   });
-
   it.each(["preview", "development"])("does not open a stamp client for %s", async (environment) => {
     vi.stubEnv("VERCEL_ENV", environment);
     const f = fixture([{}]);
@@ -387,7 +367,6 @@ describe("production disposable-stamp build refusal", () => {
     expect(f.createStampClient).not.toHaveBeenCalled();
     expect(f.runCommand).toHaveBeenCalledWith(expect.any(String), ["run", "build"], databaseUrl);
   });
-
   it.each([
     [undefined, "production"], ["0", "production"], ["1", undefined],
     ["1", "staging"], ["1", "Production"],
@@ -401,7 +380,6 @@ describe("production disposable-stamp build refusal", () => {
     expect(f.runCommand).not.toHaveBeenCalled();
     expect(console.error).toHaveBeenCalledWith(expect.stringContaining("only inside a recognized Vercel build"));
   });
-
   it.each([undefined, "not a URL"])("validates DATABASE_URL before opening a client: %s", async (url) => {
     vi.stubEnv("DATABASE_URL", url);
     const f = fixture();
@@ -410,7 +388,6 @@ describe("production disposable-stamp build refusal", () => {
     expect(f.createStampClient).not.toHaveBeenCalled();
     expect(f.runCommand).not.toHaveBeenCalled();
   });
-
   it("still refuses a schema-diff failure after a stamp read failure", async () => {
     const f = fixture();
     f.query.mockRejectedValue(new Error("unreadable stamp"));

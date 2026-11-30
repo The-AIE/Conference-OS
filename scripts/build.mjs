@@ -27,7 +27,7 @@ import {
 } from "./migrate-deploy-policy.mjs";
 import { assertBuildHardeningPass } from "./hardening-pass.mjs";
 import { assignNextPublicAppUrl } from "./build-app-url.mjs";
-import { connectAndApplyLedgerRenames } from "./migration-ledger-renames.mjs";
+import { connectAndApplyLedgerRenames, isDatabaseUrlTargetAmbiguous } from "./migration-ledger-renames.mjs";
 import {
   assertProductionDatabaseNotStamped,
   isStampClientLoadFailure,
@@ -217,6 +217,7 @@ async function main({
         isStampClientLoadFailure(error)
         || isStampTlsReadFailure(error)
         || isStampedDatabaseRefusal(error)
+        || isDatabaseUrlTargetAmbiguous(error)
       ) {
         throw error;
       }
