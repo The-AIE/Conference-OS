@@ -54,9 +54,9 @@ it('discovers future models from generated metadata without a public policy entr
   try {
     const sources = {
       'src/shims/prisma-client.ts': readFileSync('src/shims/prisma-client.ts', 'utf8') + '\nexport type FutureBoundaryModel = { futurePrivateValue: string; futureCount: number };',
-      'future-row.tsx': "'use client'; interface Props { row: import('@prisma/client').FutureBoundaryModel }",
-      'future-column.tsx': "'use client'; interface Props { row: Pick<import('@prisma/client').FutureBoundaryModel, 'futureCount'> }",
-      'future-safe.tsx': "'use client'; interface Props { row: { label: string } }",
+      'future-row.tsx': "'use client'; export interface Props { row: import('@prisma/client').FutureBoundaryModel }",
+      'future-column.tsx': "'use client'; export interface Props { row: Pick<import('@prisma/client').FutureBoundaryModel, 'futureCount'> }",
+      'future-safe.tsx': "'use client'; export interface Props { row: { label: string } }",
     };
     const scan = createGuard(Object.keys(sources), sources);
     for (const file of ['future-row.tsx', 'future-column.tsx']) expect(scan(file)).toEqual([`${file}:FutureBoundaryModel`]);
@@ -68,13 +68,26 @@ it('discovers future models from generated metadata without a public policy entr
 
 it('traverses every generic reference including callable containers and accepts public elements', () => {
   const wrappers = ['Map<string, ROW>', 'Map<ROW, string>', 'ReadonlyMap<string, ROW>', 'Set<ROW>', 'ReadonlySet<ROW>',
-    'Record<string, ROW>', 'Promise<ROW>', 'ReadonlyArray<ROW>', 'Box<ROW>', 'Callable<ROW>', 'Map<string, Set<Box<ROW>>>'];
+    'Record<string, ROW>', 'Promise<ROW>', 'ReadonlyArray<ROW>', 'Box<ROW>', 'Callable<ROW>', 'Alias<ROW>', 'Callback<ROW>', 'Map<string, Set<Box<ROW>>>'];
   const sources = Object.fromEntries(wrappers.flatMap((wrapper, index) => ['unsafe', 'safe'].map(mode => [
-    `${mode}-${index}.tsx`, `'use client'; import type { Event } from '@prisma/client'; interface Box<T> { get(): T } interface Callable<T> { (): T } interface Props { rows: ${wrapper.replace('ROW', mode === 'unsafe' ? 'Event' : "Pick<Event, 'id' | 'name'>")} }`,
+    `${mode}-${index}.tsx`, `'use client'; import type { Event } from '@prisma/client'; interface Box<T> { get(): T } interface Callable<T> { (): T } type Alias<T> = { get(): T }; type Callback<T> = () => T; interface Props { rows: ${wrapper.replace('ROW', mode === 'unsafe' ? 'Event' : "Pick<Event, 'id' | 'name'>")} }`,
   ])));
   const scan = createGuard(Object.keys(sources), sources);
   for (const [index, wrapper] of wrappers.entries()) {
     expect(scan(`unsafe-${index}.tsx`), wrapper).toEqual([`unsafe-${index}.tsx:Event`]);
     expect(scan(`safe-${index}.tsx`), wrapper).toEqual([]);
   }
+}, 60_000);
+
+it('denies unlisted model payloads and explicit indexed columns through imported aliases', () => {
+  const sources = {
+    'column-dto.ts': "import type { ApiKey } from '@prisma/client'; export type Column = ApiKey['id']; export interface DTO { value: Column }",
+    'column-client.tsx': "'use client'; import type { DTO } from './column-dto'; interface Props { row: DTO }",
+    'column-direct.tsx': "'use client'; import type { ApiKey } from '@prisma/client'; interface Props { value: ApiKey['keyHash'] }",
+    'column-payload.tsx': "'use client'; import type { Prisma } from '@prisma/client'; interface Props { row: Prisma.ApiKeyGetPayload<{ select: { id: true } }> }",
+    'column-safe.tsx': "'use client'; import type { Event, ApiKey } from '@prisma/client'; interface Props { value: Event['id']; empty: Pick<ApiKey, never> }",
+  };
+  const scan = createGuard(Object.keys(sources), sources);
+  for (const file of ['column-client.tsx', 'column-direct.tsx', 'column-payload.tsx']) expect(scan(file)).toEqual([`${file}:ApiKey`]);
+  expect(scan('column-safe.tsx')).toEqual([]);
 }, 60_000);

@@ -3,30 +3,34 @@
  * SPDX-License-Identifier: AGPL-3.0-or-later
  *
  * Resolves client prop declarations and component parameters with the project checker.
- * Follows structural properties, unions, arrays, tuples, promises and index signatures,
+ * Follows structural properties, unions, generic references and index signatures,
  * including imported aliases, generic constraints/defaults, inferred function returns
  * and value re-exported component signatures. Rejects a type containing
  * every private column of a classified model, including optional versions of the row.
+ * Every generated model without a public policy is denied, including projections of
+ * any of its columns whose generated property declarations survive type resolution.
  * NOT caught: server-parent prop spreads whose extra fields are hidden by a narrower
  * client DTO, and children render-prop callback parameters/returns (callables are skipped).
- * Does not prove runtime serialization, detect individual private-field leaks or values
+ * Does not prove runtime serialization, detect erased scalar origins or isolated private
+ * fields of classified models, or recover values
  * erased to explicit any/unknown. Unresolved names/imports in client modules fail closed;
  * the separate typecheck gate remains responsible for all other type errors.
  */
 import { readFileSync } from 'node:fs';
 import { relative, resolve } from 'node:path';
 import ts from 'typescript';
-import { privateColumns } from './public-row-contract';
+import { Prisma } from '@prisma/client';
+import { privateColumns, publicColumns } from './public-row-contract';
 
 const configPath = resolve('tsconfig.json');
 const config = ts.readConfigFile(configPath, ts.sys.readFile);
 if (config.error) throw new Error(ts.flattenDiagnosticMessageText(config.error.messageText, '\n'));
 const { options } = ts.parseJsonConfigFileContent(config.config, ts.sys, process.cwd());
 const modelFile = resolve('__public_models.ts');
-const modelSource = Object.keys(privateColumns).map(model => `type ${model} = import('@prisma/client').${model};`).join('\n');
 // Reuse parsed dependency files across fixtures; each Program still resolves its own types.
 const sourceCache = new Map<string, ts.SourceFile>();
 export function createGuard(files: string[], overlays: Record<string, string> = {}) {
+  const modelSource = Object.values(Prisma.ModelName).map(model => `type ${model} = import('@prisma/client').${model};`).join('\n');
   const virtual = new Map(Object.entries(overlays).map(([file, text]) => [resolve(file), text]));
   virtual.set(modelFile, modelSource);
   const host = ts.createCompilerHost(options);
@@ -50,6 +54,49 @@ export function createGuard(files: string[], overlays: Record<string, string> = 
   const checker = program.getTypeChecker();
   const modelTypes = new Map(program.getSourceFile(modelFile)!.statements.filter(ts.isTypeAliasDeclaration)
     .map(node => [node.name.text, checker.getTypeFromTypeNode(node.type)]));
+  // Declaration identity distinguishes a selected model column from an unrelated
+  // DTO with common names such as id/name. Pick, Partial and Prisma selects retain it.
+  const deniedDeclarations = new Map<ts.Declaration, string>();
+  const deniedPayloads = new Map<ts.Declaration, string>();
+  for (const [model, type] of modelTypes) {
+    if (Object.hasOwn(publicColumns, model)) continue;
+    for (const property of type.getProperties()) {
+      for (const declaration of property.declarations ?? []) {
+        deniedDeclarations.set(declaration, model);
+        for (const statement of declaration.getSourceFile().statements) {
+          if (ts.isTypeAliasDeclaration(statement) && statement.name.text === `${model}GetPayload`) deniedPayloads.set(statement, model);
+        }
+      }
+    }
+  }
+  function indexedColumn(node: ts.Node, seen = new Set<ts.Node>()): string | undefined {
+    if (seen.has(node)) return;
+    seen.add(node);
+    if (ts.isIndexedAccessTypeNode(node)) {
+      for (const property of checker.getTypeFromTypeNode(node.objectType).getProperties()) {
+        for (const declaration of property.declarations ?? []) {
+          const model = deniedDeclarations.get(declaration);
+          if (model) return model;
+        }
+      }
+    }
+    if (ts.isTypeReferenceNode(node) || (ts.isImportTypeNode(node) && node.qualifier)) {
+      let symbol = checker.getSymbolAtLocation(ts.isTypeReferenceNode(node) ? node.typeName : node.qualifier!);
+      if (symbol && symbol.flags & ts.SymbolFlags.Alias) symbol = checker.getAliasedSymbol(symbol);
+      for (const declaration of symbol?.declarations ?? []) {
+        const payload = deniedPayloads.get(declaration);
+        if (payload && checker.getTypeFromTypeNode(node).getProperties().length) return payload;
+        if (ts.isTypeAliasDeclaration(declaration)) {
+          const model = indexedColumn(declaration.type, seen);
+          if (model) return model;
+        }
+      }
+    }
+    // Only follow the resulting scalar annotation, not inputs to mapped projections.
+    if (ts.isUnionTypeNode(node) || ts.isIntersectionTypeNode(node) || ts.isParenthesizedTypeNode(node)) {
+      return ts.forEachChild(node, child => indexedColumn(child, seen));
+    }
+  }
   function containsRow(type: ts.Type, seen = new Set<ts.Type>()): string | undefined {
     if (seen.has(type)) return;
     seen.add(type);
@@ -65,6 +112,13 @@ export function createGuard(files: string[], overlays: Record<string, string> = 
       return;
     }
     if (!(type.flags & (ts.TypeFlags.Object | ts.TypeFlags.Intersection))) return;
+    for (const property of type.getProperties()) {
+      for (const declaration of property.declarations ?? []) {
+        const model = deniedDeclarations.get(declaration) ??
+          (ts.isPropertySignature(declaration) && declaration.type ? indexedColumn(declaration.type) : undefined);
+        if (model) return model;
+      }
+    }
     for (const [model, fields] of Object.entries(privateColumns)) {
       if (fields.length && fields.every(field => {
         const property = type.getProperty(field);
@@ -78,7 +132,8 @@ export function createGuard(files: string[], overlays: Record<string, string> = 
       })) return model;
     }
     const nested = [
-      ...(checker.isArrayType(type) || checker.isTupleType(type) ? checker.getTypeArguments(type as ts.TypeReference) : []),
+      ...((type as ts.ObjectType).objectFlags & ts.ObjectFlags.Reference ? checker.getTypeArguments(type as ts.TypeReference) : []),
+      ...((type as ts.ObjectType).objectFlags & ts.ObjectFlags.Mapped ? [] : type.aliasTypeArguments ?? []),
       ...checker.getIndexInfosOfType(type).map(info => info.type),
     ];
     const promised = checker.getAwaitedType(type);
@@ -129,6 +184,10 @@ export function createGuard(files: string[], overlays: Record<string, string> = 
       if (symbol.flags & ts.SymbolFlags.Value) inspectComponent(checker.getTypeOfSymbol(symbol));
     }
     function visit(node: ts.Node) {
+      if (ts.isIndexedAccessTypeNode(node) || ts.isTypeReferenceNode(node) || ts.isImportTypeNode(node)) {
+        const model = indexedColumn(node);
+        if (model) found.add(`${relative(process.cwd(), resolve(file))}:${model}`);
+      }
       if (ts.isExportDeclaration(node) && !node.isTypeOnly) {
         if (node.exportClause && ts.isNamedExports(node.exportClause)) {
           for (const exported of node.exportClause.elements) {
