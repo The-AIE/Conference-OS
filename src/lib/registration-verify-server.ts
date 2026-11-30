@@ -4,12 +4,11 @@
  */
 
 import { checkRateLimit } from '@/lib/rate-limit';
+import { logWarn } from '@/lib/logger';
 import { prisma } from '@/lib/db';
 import { isResendConfigured, sendEmail } from '@/lib/resend';
 import { isTwilioConfigured, sendSms } from '@/lib/twilio';
 import {
-  EMAIL_VERIFY_LIFETIME_MS,
-  PHONE_VERIFY_LIFETIME_MS,
   VERIFY_RESEND_COOLDOWN_MS,
   VERIFY_RESEND_DAILY_CAP,
   buildEmailVerifyUrl,
@@ -86,16 +85,20 @@ export async function issueAndSendContactVerification(input: {
   });
   if (!registration) return result;
 
-  // Expiry minus the fixed lifetime is the stored issue time. Compare-and-set
-  // prevents concurrent callers from replacing the same secret and both sending.
-  const reserve = async (channel: 'email' | 'phone', hash: string, expiresAt: Date): Promise<'limited' | 'failed' | null> => {
+  // Reserve cooldown before daily capacity so concurrent losers do not spend it.
+  // Both windows belong to the current holder and use the existing limiter store.
+  const reserve = async (channel: 'email' | 'phone', hash: string, expiresAt: Date): Promise<'limited' | 'failed' | 'already_verified' | 'not_applicable' | null> => {
     const email = channel === 'email';
     const previous = email ? registration.emailVerifyExpiresAt : registration.phoneVerifyExpiresAt;
-    const lifetime = email ? EMAIL_VERIFY_LIFETIME_MS : PHONE_VERIFY_LIFETIME_MS;
-    if (previous && now.getTime() - (previous.getTime() - lifetime) < VERIFY_RESEND_COOLDOWN_MS) return 'limited';
+    const key = `${registration.id}:${registration.transferCount ?? 0}`;
+    const cooldown = await checkRateLimit({
+      bucket: `public:verify-cooldown:${channel}`, key, limit: 1,
+      windowMs: VERIFY_RESEND_COOLDOWN_MS, now: now.getTime(), failOpenOnBackendError: false,
+    });
+    if (!cooldown.allowed) return cooldown.backendError ? 'failed' : 'limited';
     const daily = await checkRateLimit({
       bucket: `public:verify-issuance:${channel}`,
-      key: registration.id,
+      key,
       limit: VERIFY_RESEND_DAILY_CAP,
       windowMs: 24 * 60 * 60 * 1000,
       now: now.getTime(),
@@ -112,7 +115,14 @@ export async function issueAndSendContactVerification(input: {
       data: email ? { emailVerifyTokenHash: hash, emailVerifyExpiresAt: expiresAt }
         : { phoneVerifyCodeHash: hash, phoneVerifyExpiresAt: expiresAt },
     });
-    return updated.count === 1 ? null : 'limited';
+    if (updated.count === 1) return null;
+    const latest = await prisma.registration.findUnique({
+      where: { id: registration.id },
+      select: { transferCount: true, emailVerifiedAt: true, phoneVerifiedAt: true },
+    });
+    if (!latest || latest.transferCount !== registration.transferCount) return 'not_applicable';
+    if (email ? latest.emailVerifiedAt : latest.phoneVerifiedAt) return 'already_verified';
+    return 'limited';
   };
 
   const doEmail = channels === 'email' || channels === 'both';
@@ -185,6 +195,11 @@ export async function issueAndSendContactVerification(input: {
     }
   }
 
+  if (!input.channels && [result.email, result.phone].some(status => status === 'limited' || status === 'failed')) {
+    logWarn('Initial contact verification unavailable', {
+      scope: 'registration-verify', email: result.email, phone: result.phone,
+    });
+  }
   return result;
 }
 

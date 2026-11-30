@@ -57,14 +57,17 @@ or SMS, or submit a phone code. A registration ID alone does not authorize these
 actions. This works while signed out even if you registered with an account.
 The signed confirmation cookie works in the same browser. Signed-in attendees
 must match the registration account or its email using a verified account email.
+If your signed-in account does not match, the confirmation page asks you to sign
+out and reopen the link, or sign in with a matching account, before showing the
+verification and transfer controls.
 A ticket transfer invalidates the previous holder’s confirmation link and cookie.
 Verification status responses mask the email username and show only the last
 four phone digits. Resends are limited to five requests per minute per IP,
-shared between email and SMS. Each registration and channel also requires one
+shared between email and SMS. Each registration, current ticket holder, and channel also requires one
 minute between issuance attempts and allows five attempts in a 24-hour window
 starting with the first attempt. Initial verification issuance counts toward this
-cap; failed or unavailable delivery also consumes an attempt. Concurrent attempts
-may consume capacity even when only one message is sent.
+cap; failed or unavailable delivery also consumes an attempt. Concurrent requests denied by the cooldown do not consume daily capacity.
+A ticket transfer gives the new holder fresh cooldown and daily windows.
 
 ## Transfer a ticket
 

@@ -3,16 +3,20 @@
  * SPDX-License-Identifier: AGPL-3.0-or-later
  */
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
+import type * as Logger from '@/lib/logger';
 import { issueConfirmationToken } from '@/lib/confirmation-token';
 import { EMAIL_VERIFY_LIFETIME_MS, PHONE_VERIFY_LIFETIME_MS, VERIFY_RESEND_COOLDOWN_MS } from '@/lib/registration-verify';
 import { _resetRateLimitForTests, _setRateLimitBackendForTests, _setRateLimitStoreForTests } from '@/lib/rate-limit';
 
 const state = vi.hoisted(() => ({
   ip: '192.0.2.1',
+  race: '',
+  warn: vi.fn(),
   row: {} as Record<string, unknown>,
   writes: 0,
   deliveries: [] as string[],
 }));
+vi.mock('@/lib/logger', async (importOriginal) => ({ ...await importOriginal<typeof Logger>(), logWarn: state.warn }));
 vi.mock('@/lib/auth', () => ({ getCurrentUser: async () => null }));
 vi.mock('next/headers', () => ({
   headers: async () => new Headers({ 'x-forwarded-for': state.ip }),
@@ -34,6 +38,8 @@ vi.mock('@/lib/db', () => ({ prisma: { registration: {
     state.writes++; Object.assign(state.row, data); return state.row;
   },
   updateMany: async ({ where, data }: { where: Record<string, unknown>; data: Record<string, unknown> }) => {
+    if (state.race === 'verified') state.row[data.emailVerifyTokenHash ? 'emailVerifiedAt' : 'phoneVerifiedAt'] = new Date();
+    if (state.race === 'transfer') state.row.transferCount = 1;
     if (!Object.entries(where).every(([key, value]) => {
       const stored = state.row[key];
       return stored instanceof Date && value instanceof Date
@@ -42,6 +48,7 @@ vi.mock('@/lib/db', () => ({ prisma: { registration: {
     state.writes++; Object.assign(state.row, data); return { count: 1 };
   },
 } } }));
+import { issueAndSendContactVerification } from '@/lib/registration-verify-server';
 import { resendContactVerificationAction } from '@/app/(public)/events/[eventSlug]/verify/actions';
 
 let proof: string;
@@ -58,6 +65,7 @@ beforeEach(() => {
   vi.stubEnv('RATE_LIMIT_DISABLED', 'false');
   _resetRateLimitForTests();
   _setRateLimitBackendForTests('memory');
+  state.race = ''; state.warn.mockClear();
   state.ip = '192.0.2.1'; state.writes = 0; state.deliveries = [];
   state.row = {
     id: 'registration', clerkUserId: 'user_owner', transferCount: 0,
@@ -81,21 +89,21 @@ describe.each(['email', 'phone'] as const)('stored resend limits for %s (#527)',
     expect(state.row).toEqual(stored);
     expect(state.deliveries).toEqual([channel]);
     expect(state.writes).toBe(1);
-    vi.advanceTimersByTime(VERIFY_RESEND_COOLDOWN_MS);
+    vi.advanceTimersByTime(VERIFY_RESEND_COOLDOWN_MS + 1);
     expect(await resend(channel)).toEqual(sent(channel));
   });
-  it('honors an already stored expiry after a process-local limiter reset', async () => {
+  it('does not infer cooldown from an expiry issued under a different lifetime', async () => {
     const lifetime = channel === 'email' ? EMAIL_VERIFY_LIFETIME_MS : PHONE_VERIFY_LIFETIME_MS;
-    state.row[channel === 'email' ? 'emailVerifyExpiresAt' : 'phoneVerifyExpiresAt'] = new Date(Date.now() + lifetime);
-    expect(await resend(channel)).toEqual(limited);
-    expect(state.writes).toBe(0);
-    expect(state.deliveries).toEqual([]);
+    state.row[channel === 'email' ? 'emailVerifyExpiresAt' : 'phoneVerifyExpiresAt'] = new Date(Date.now() + lifetime * 2);
+    expect(await resend(channel)).toEqual(sent(channel));
+    expect(state.writes).toBe(1);
+    expect(state.deliveries).toEqual([channel]);
   });
   it('caps five spaced attempts from different addresses for 24 hours', async () => {
     for (let i = 1; i <= 5; i++) {
       state.ip = `192.0.2.${i}`;
       expect(await resend(channel)).toEqual(sent(channel));
-      vi.advanceTimersByTime(VERIFY_RESEND_COOLDOWN_MS);
+      vi.advanceTimersByTime(VERIFY_RESEND_COOLDOWN_MS + 1);
     }
     state.ip = '192.0.2.6';
     const stored = { ...state.row };
@@ -133,4 +141,41 @@ it.each(['email', 'phone'] as const)('reports %s backend failure as unavailable 
   } });
   expect(state.writes).toBe(0);
   expect(state.deliveries).toEqual([]);
+});
+
+it.each(['email', 'phone'] as const)('gives a transferred holder a fresh %s cap', async (channel) => {
+  for (let i = 0; i < 5; i++) {
+    expect(await resend(channel)).toEqual(sent(channel));
+    vi.advanceTimersByTime(VERIFY_RESEND_COOLDOWN_MS + 1);
+  }
+  state.row.transferCount = 1;
+  state.row.emailVerifyExpiresAt = null; state.row.phoneVerifyExpiresAt = null;
+  proof = issueConfirmationToken('registration', 'summit', undefined, undefined, undefined, 1)!;
+  expect(await resend(channel)).toEqual(sent(channel));
+  expect(state.deliveries).toEqual(Array(6).fill(channel));
+});
+it('concurrent cooldown losers do not spend the remaining daily capacity', async () => {
+  await Promise.all([resend('email'), resend('email'), resend('email')]);
+  for (let i = 0; i < 4; i++) {
+    vi.advanceTimersByTime(VERIFY_RESEND_COOLDOWN_MS + 1);
+    expect(await resend('email')).toEqual(sent('email'));
+  }
+  expect(state.deliveries).toEqual(Array(5).fill('email'));
+});
+it.each(['email', 'phone'] as const)('reports %s verification winning the issuance race truthfully', async (channel) => {
+  state.race = 'verified';
+  expect(await resend(channel)).toEqual({ data: { delivery: 'already_verified', message: channel === 'email' ? 'Email is already verified.' : 'Phone is already verified.' } });
+  expect(state.writes).toBe(0); expect(state.deliveries).toEqual([]);
+});
+it('does not report a transferred registration as quota limited', async () => {
+  state.race = 'transfer';
+  expect(await resend('email')).toEqual({ error: 'Verification could not be started for this registration.' });
+  expect(state.writes).toBe(0); expect(state.deliveries).toEqual([]);
+});
+it('records initial issuance failure using only fixed statuses', async () => {
+  _setRateLimitStoreForTests({ hit: async () => { throw new Error('Store unavailable'); } });
+  const result = await issueAndSendContactVerification({ registrationId: 'registration' });
+  expect(result).toEqual({ email: 'failed', phone: 'failed', emailExpiresAt: null, phoneExpiresAt: null });
+  expect(state.warn).toHaveBeenCalledWith('Initial contact verification unavailable', { scope: 'registration-verify', email: 'failed', phone: 'failed' });
+  expect(state.writes).toBe(0); expect(state.deliveries).toEqual([]);
 });

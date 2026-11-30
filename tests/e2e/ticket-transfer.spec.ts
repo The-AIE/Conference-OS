@@ -142,9 +142,10 @@ test('an account holder can verify signed out and resends share durable registra
     // Providers need not be configured: each issuance still stores a secret and consumes capacity.
     for (let i = 1; i <= 5; i++) {
       await page.setExtraHTTPHeaders({ 'x-forwarded-for': `192.0.2.${100 + i}` });
-      if (i > 1) await prisma.registration.update({ where: { id: registration.id }, data: {
-        emailVerifyExpiresAt: new Date(Date.now() + EMAIL_VERIFY_LIFETIME_MS - 61000),
-      } });
+      if (i > 1) await prisma.rateLimitBucket.updateMany({
+        where: { AND: [{ id: { contains: 'public:verify-cooldown:email' } }, { id: { contains: registration.id } }] },
+        data: { resetAt: new Date(Date.now() - 1) },
+      });
       await page.reload();
       await page.getByRole('button', { name: 'Resend verification email' }).click();
       await expect(page.getByText(/^(We sent a new verification link to your email\.|Email verification is temporarily unavailable\. Contact the event organizer if you need help confirming your address\.)$/)).toBeVisible();
@@ -157,12 +158,13 @@ test('an account holder can verify signed out and resends share durable registra
         expect((await prisma.registration.findUniqueOrThrow({ where: { id: registration.id } })).emailVerifyTokenHash).toBe(stored.emailVerifyTokenHash);
       }
     }
-    const buckets = await prisma.rateLimitBucket.findMany({ where: { id: { contains: registration.id } } });
+    const buckets = await prisma.rateLimitBucket.findMany({ where: { AND: [{ id: { contains: 'public:verify-issuance:email' } }, { id: { contains: registration.id } }] } });
     expect(buckets).toHaveLength(1);
     expect(buckets[0].count).toBe(5);
-    await prisma.registration.update({ where: { id: registration.id }, data: {
-      emailVerifyExpiresAt: new Date(Date.now() + EMAIL_VERIFY_LIFETIME_MS - 61000),
-    } });
+    await prisma.rateLimitBucket.updateMany({
+      where: { AND: [{ id: { contains: 'public:verify-cooldown:email' } }, { id: { contains: registration.id } }] },
+      data: { resetAt: new Date(Date.now() - 1) },
+    });
     await page.setExtraHTTPHeaders({ 'x-forwarded-for': '192.0.2.201' });
     await page.reload();
     await page.getByRole('button', { name: 'Resend verification email' }).click();
@@ -174,6 +176,10 @@ test('an account holder can verify signed out and resends share durable registra
     await prisma.registration.update({ where: { id: registration.id }, data: { transferCount: 1 } });
     await page.goto(url);
     await expect(page.getByRole('heading', { name: "We couldn't find this order" })).toBeVisible();
+    const currentProof = issueConfirmationToken(registration.id, event.slug, undefined, undefined, undefined, 1)!;
+    await page.goto(`/events/${event.slug}/confirmation?token=${encodeURIComponent(currentProof)}`);
+    await page.getByRole('button', { name: 'Resend verification email' }).click();
+    await expect(page.getByText(/^(We sent a new verification link to your email\.|Email verification is temporarily unavailable\. Contact the event organizer if you need help confirming your address\.)$/)).toBeVisible();
   } finally {
     await prisma.rateLimitBucket.deleteMany({ where: { id: { contains: registration.id } } });
     await prisma.event.delete({ where: { id: event.id } });

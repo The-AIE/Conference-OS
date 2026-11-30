@@ -15,7 +15,9 @@ import ContactVerification from './contact-verification';
 import { isResendConfigured } from '@/lib/resend';
 import { isTwilioConfigured } from '@/lib/twilio';
 import { verifyConfirmationToken } from '@/lib/confirmation-token';
-import { getCurrentSubject } from '@/lib/auth';
+import { canAccessRegistrationAsOwner } from '@/lib/registration-verify';
+import { actorVerifiedEmails } from '@/lib/identity/verified-emails';
+import { getCurrentUser, getCurrentSubject } from '@/lib/auth';
 import {
   formatEventDateInTimeZone,
   formatTicketRefundTransferDeadline,
@@ -217,6 +219,13 @@ export default async function ConfirmationPage({
       />
     );
   }
+
+  const actor = await getCurrentUser().catch(() => null);
+  const canManage = canAccessRegistrationAsOwner({
+    registrationClerkUserId: registration.clerkUserId, registrationEmail: registration.email,
+    actorClerkUserId: actor?.id ?? null, actorVerifiedEmails: actorVerifiedEmails(actor),
+    hasAnonymousOwnerProof: Boolean(capability),
+  });
 
   const ticketPrice = registration.ticketType.price;
   // Use the shared discount helper to round the recalculated receipt total to cents. Derive savings
@@ -421,7 +430,7 @@ export default async function ConfirmationPage({
           </Link>
         </div>
 
-        <ContactVerification
+        {canManage ? <ContactVerification
           eventSlug={eventSlug}
           registrationId={registration.id}
           confirmationToken={capability ? token?.trim() ?? null : null}
@@ -434,9 +443,13 @@ export default async function ConfirmationPage({
             resendConfigured: isResendConfigured(),
             twilioConfigured: isTwilioConfigured(),
           }}
-        />
+        /> : (
+          <p role="status" className="mt-8 rounded-lg border border-amber-300 bg-amber-50 p-4 text-amber-950">
+            To verify contact details or request a ticket transfer, sign out and reopen this confirmation link, or sign in with the registration account or a verified email that matches the registration.
+          </p>
+        )}
 
-        {transferCutoffLabel && (
+        {canManage && transferCutoffLabel && (
           <RequestTransferLink
             eventSlug={eventSlug}
             registrationId={registration.id}

@@ -4,6 +4,7 @@
  * SPDX-License-Identifier: AGPL-3.0-or-later
  */
 
+import { redactEmail, redactPhone } from '@/lib/logger';
 import { prisma } from '@/lib/db';
 import { readAnonymousOwnerProof } from '@/lib/registration-owner-proof';
 import { actorVerifiedEmails } from '@/lib/identity/verified-emails';
@@ -309,15 +310,10 @@ export async function getContactVerificationStatusAction(input: {
   const { registration } = owned;
   const { isResendConfigured } = await import('@/lib/resend');
   const { isTwilioConfigured } = await import('@/lib/twilio');
-  const phoneDigits = registration.phone?.replace(/\D/g, '') ?? '';
   return {
     data: {
-      email: registration.email.includes('@')
-        ? `${registration.email[0]}***@${registration.email.split('@').pop()}`
-        : '***',
-      phone: registration.phone
-        ? `***${phoneDigits.length > 4 ? phoneDigits.slice(-4) : ''}`
-        : null,
+      email: redactEmail(registration.email),
+      phone: registration.phone ? redactPhone(registration.phone) : null,
       smsConsent: registration.smsConsent === true,
       emailVerified: Boolean(registration.emailVerifiedAt),
       phoneVerified: Boolean(registration.phoneVerifiedAt),

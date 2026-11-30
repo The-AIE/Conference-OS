@@ -131,7 +131,7 @@ describe.each([null, 'anon_attendee'])('anonymous owner proof (#527), owner=%s',
         expect(result).not.toHaveProperty('error');
         if (name === 'status') {
           expect(result).toEqual({ data: {
-            email: 'a***@example.test', phone: '***0127', smsConsent: true,
+            email: '***@example.test', phone: '***-***-0127', smsConsent: true,
             emailVerified: false, phoneVerified: false, emailPending: true, phonePending: true,
             resendConfigured: true, twilioConfigured: true,
           } });
@@ -221,9 +221,9 @@ describe('signed-in ownership and resend throttling (#527)', () => {
     expect(state.writes).toEqual(state.deliveries);
   });
   it.each([
-    { email: 'attendee', phone: '1234', maskedEmail: '***', maskedPhone: '***' },
-    { email: 'a@example.test', phone: null, maskedEmail: 'a***@example.test', maskedPhone: null },
-    { email: 'attendee@example.test', phone: '+1 (555) 555-0127', maskedEmail: 'a***@example.test', maskedPhone: '***0127' },
+    { email: 'attendee', phone: '1234', maskedEmail: '[invalid]', maskedPhone: '***-***-1234' },
+    { email: 'a@example.test', phone: null, maskedEmail: '***@example.test', maskedPhone: null },
+    { email: 'attendee@example.test', phone: '+1 (555) 555-0127', maskedEmail: '***@example.test', maskedPhone: '***-***-0127' },
   ])('masks contact values for $email / $phone', async ({ email, phone, maskedEmail, maskedPhone }) => {
     state.email = email;
     state.phone = phone;
