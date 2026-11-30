@@ -15,10 +15,13 @@
 import { createHash, randomBytes, timingSafeEqual } from "node:crypto";
 import type { ActorType } from "@prisma/client";
 import bcrypt from "bcryptjs";
+import { computeSignature, resolveSigningSecret, verifySignature } from "./hmac-signing-secret";
 import { prisma } from "./db";
 import {
   CLERK_MCP_ADMIN_ROLE,
   CLERK_MCP_ADMIN_SCOPES,
+  MCP_ROLE_LABELS,
+  MCP_SCOPE_HOMEPAGE_WRITE,
   clerkMcpAdminScopes,
   MCP_OAUTH_KEY_NAME_PREFIX,
 } from "./mcp-acl";
@@ -299,6 +302,7 @@ export type AuthorizeValidationFailure = {
 export type AuthorizeValidationSuccess = {
   ok: true;
   clientId: string;
+  clientName: string | null;
   redirectUri: string;
   codeChallenge: string;
   state: string | null;
@@ -396,11 +400,52 @@ export async function validateAuthorizeRequest(
   return {
     ok: true,
     clientId,
+    clientName: client.clientName,
     redirectUri,
     codeChallenge,
     state,
     resource,
   };
+}
+
+/** Authority description shares the role/scope constants used by token minting below. */
+export function mcpOAuthConsentAccess(): string {
+  return `Grant ${MCP_ROLE_LABELS[CLERK_MCP_ADMIN_ROLE]} across all events with scopes: ${CLERK_MCP_ADMIN_SCOPES.join(", ")}. This allows event content changes, including expense and legal changes, and does not grant system administration tools. If your account is a site administrator at token exchange, the token also receives ${MCP_SCOPE_HOMEPAGE_WRITE} for site content changes. The requested scope does not narrow this grant.`;
+}
+
+const CONSENT_TTL_MS = 10 * 60_000;
+
+function consentSecret(): string {
+  // Reuse the deployment secret chain, but fail closed even in development.
+  const secret = resolveSigningSecret(["NEXTAUTH_SECRET", "CLERK_SECRET_KEY"], "");
+  if (!secret) throw new Error("MCP OAuth consent requires a configured signing secret");
+  return secret;
+}
+
+function consentPayload(userId: string, query: AuthorizeQuery, expires: number): string {
+  // Fixed ordering and explicit nulls distinguish absent values from empty strings.
+  return JSON.stringify([
+    "mcp-oauth-consent-v1", userId, expires, query.response_type ?? null,
+    query.client_id ?? null, query.redirect_uri ?? null, query.code_challenge ?? null,
+    query.code_challenge_method ?? null, query.resource ?? null, query.state ?? null,
+    query.scope ?? null,
+  ]);
+}
+
+export function issueMcpOAuthConsent(userId: string, query: AuthorizeQuery): string {
+  const expires = Date.now() + CONSENT_TTL_MS;
+  return `${expires}.${computeSignature(consentPayload(userId, query, expires), consentSecret())}`;
+}
+
+export function verifyMcpOAuthConsent(userId: string, query: AuthorizeQuery, token: string): boolean {
+  const match = /^(\d+)\.([a-f0-9]{64})$/.exec(token);
+  if (!match) return false;
+  const expires = Number(match[1]);
+  const now = Date.now();
+  if (!Number.isSafeInteger(expires) || expires <= now || expires > now + CONSENT_TTL_MS) return false;
+  return verifySignature({
+    payload: consentPayload(userId, query, expires), signature: match[2], secret: consentSecret(),
+  });
 }
 
 /**
