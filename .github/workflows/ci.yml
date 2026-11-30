@@ -266,7 +266,25 @@ jobs:
           DATABASE_URL="$(node -e 'const u=new URL("postgresql://127.0.0.1/dsar_coverage_proof");u.username="dsar_proof";u.port=process.argv[1];console.log(u.href)' "${proof_port}")"
           export DATABASE_URL
           npx prisma migrate deploy
-          npx tsx tests/integration/data-subject-coverage.integration.ts
+          npx tsx tests/integration/data-subject-coverage.integration.ts | tee "${proof_dir}/planner-proof.log"
+          node --conditions=react-server --import tsx tests/integration/data-subject-erasure.integration.ts | tee "${proof_dir}/erasure-proof.jsonl"
+          node - "${proof_dir}/planner-proof.log" "${proof_dir}/erasure-proof.jsonl" <<'PROOF_OUTPUT'
+          const fs = require("node:fs");
+          let planner, rows;
+          try {
+            planner = fs.readFileSync(process.argv[2], "utf8").trim().split(/\r?\n/).filter(Boolean);
+            rows = fs.readFileSync(process.argv[3], "utf8").trim().split(/\r?\n/).filter(Boolean).map(JSON.parse);
+          } catch { process.exit(1); }
+          if (planner.length !== 1 || !/^PASS head=[0-9a-f]{40}: .+$/.test(planner[0])) process.exit(1);
+          if (!rows.every(row => row && typeof row === "object" && !Array.isArray(row))) process.exit(1);
+          const summary = rows.at(-1);
+          const summaries = rows.filter(row => row.proof === "erasure" && "status" in row);
+          const cases = rows.filter(row => typeof row.name === "string" && row.name.length > 0);
+          if (summaries.length !== 1 || summaries[0] !== summary || summary.status !== "PASS" ||
+              !Number.isInteger(summary.cases) || summary.cases < 1 || cases.length !== summary.cases ||
+              new Set(cases.map(row => row.name)).size !== summary.cases ||
+              cases.some(row => row.status !== "PASS") || rows.some(row => row.status === "FAIL")) process.exit(1);
+          PROOF_OUTPUT
 
   # ---------------------------------------------------------------------------
   # Detect whether this run touches paths that can break build/e2e/Lighthouse.
