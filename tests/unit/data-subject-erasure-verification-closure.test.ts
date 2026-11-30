@@ -13,7 +13,7 @@ const contracts: Record<string, Record<string, string>> = {
  "erasure-discovery": { "discoverSubjectRows": "9736dfc87810c484be50c8e25209edf3f605b21dad5c716cd40ada9f041bdcbd", "readSubjectRows": "454f578e41c6f523a6f74a3cde582a201dfba97319c2e11ffa40192a253f6f31", "discoverErasure": "54f3bd7f7d5d2069fdaf3c082eb78a646e45f3e849e117ffee9dcd56dbfe4a37", "inspectErasureObservation": "fb63bd034989a610b3acb4348409b0d01b60e19410908223dde03ab1931b1bef", "erasureRowCount": "62a403b15b3b9666194c3503569ace7d171257c368c9e43a17574e33857463bd" },
  "erasure-pass": { "executeErasurePass": "3e9b56c535c0454fc777e97c2fdb6006b4f9094f796f7001418fbb44ae8b8085" },
  "erasure-orchestration": {
-  "eraseDataSubject": "bd09cd5f2f37d627b4a2cf04a2031c0b2d7a82549b1bd45f78edd4c26ac62c88"
+"eraseDataSubject": "65646b8165c6d9ccc9f8901b2c0b7b452fa73307010cd3e3d23db11e33f9a296"
  },
  "erasure-verification": {
   "verifyErasure": "b27f490289c80c5e62908fb3694139a88d20d43e67c81f7b0fac8e40f463aca3"
@@ -58,6 +58,7 @@ it.each([
  ["erasure-verification", '["Registration", "CfpSubmission"].includes(model)', 'model === "Registration"'],
  ["erasure-orchestration", "unverifiedAccountRowsRetained ||= verification.unverifiedAccountRowsRetained", "unverifiedAccountRowsRetained = verification.unverifiedAccountRowsRetained"],
  ["erasure-orchestration", "unverifiedAccountRowsRetained ||= verification.unverifiedAccountRowsRetained", "unverifiedAccountRowsRetained ||= false"],
+ ["erasure-orchestration", "This erasure observed an address-matched registration or CFP submission linked to an account not verified for this request.", "Linked account rows under other addresses were retained."],
  ["erasure-verification", "sameSnapshot: true", "sameSnapshot: false"],
  ["erasure-verification", "inspectErasureObservation(tx, observation, true)", "inspectErasureObservation(tx, observation, false)"],
  ["erasure-verification", "ledgers.length !== observation.ledgerIds.length", "false"],
