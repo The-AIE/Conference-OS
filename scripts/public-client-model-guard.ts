@@ -26,7 +26,8 @@
  *   aliases, inline Map/Set intersections (M: rejects whole rows in mapped
  *   containers; rejects whole rows in inline intersections). Mapped-source argument
  *   discovery uses TypeScript's internal modifiersType; fixtures pin that behavior.
- * - Unresolved client names/imports fail closed (M: distinguishes public DTOs).
+ * - Unresolved-name/import diagnostics 2304/2305/2307/2694 fail closed
+ *   (M: distinguishes public DTOs); other type errors belong to typecheck.
  * Safe Pick DTOs and Readonly<Pick<...>> remain accepted (M: rejects whole rows in).
  * Known NOT caught: direct method returns on prop objects and children callback
  * parameters/returns without retained generic arguments; origins erased through

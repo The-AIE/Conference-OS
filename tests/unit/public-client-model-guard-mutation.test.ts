@@ -16,7 +16,10 @@ it('distinguishes public DTOs from resolved namespace and throwing-delegate prop
     'throwing.tsx': `'use client'; import { prisma } from '@/lib/db'; export default function Client(props: { nested: Array<{ row: Awaited<ReturnType<typeof prisma.event.findUniqueOrThrow>> }> }) { return null; }`,
     'safe.tsx': `'use client'; import type { Event } from '@prisma/client'; export default function Client(props: { row: Pick<Event, 'id' | 'name'> }) { return null; }`,
     'server.tsx': `import type { Event } from '@prisma/client'; export default function Server(props: { row: Event }) { return null; }`,
-    'unresolved.tsx': `'use client'; interface Props { row: import('@prisma/client').Prisma.Event }`,
+'unresolved.tsx': `'use client'; interface Props { row: import('@prisma/client').Prisma.Event }`,
+'missing-name.tsx': `'use client'; interface Props { row: MissingRow }`,
+'missing-member.tsx': `'use client'; import type { MissingRow } from '@prisma/client'; interface Props { row: MissingRow }`,
+'missing-module.tsx': `'use client'; import type { Row } from './missing-row-module'; interface Props { row: Row }`,
     'constraint.tsx': `'use client'; import type { Event } from '@prisma/client'; export default function Client<T extends Event>(props: { row: T }) { return null; }`,
     'default.tsx': `'use client'; import type { Event } from '@prisma/client'; export default function Client<T = Event>(props: { row: T }) { return null; }`,
     'component.tsx': `import type { Event } from '@prisma/client'; import * as React from 'react'; export default function Client(props: { row: Event }) { return null; } export { Client }; export class ClassClient extends React.Component<{ row: Event }> { render() { return null; } }`,
@@ -30,7 +33,8 @@ it('distinguishes public DTOs from resolved namespace and throwing-delegate prop
   expect(scan('throwing.tsx')).toEqual(['throwing.tsx:Event']);
   expect(scan('safe.tsx')).toEqual([]);
   expect(scan('server.tsx')).toEqual([]);
-  expect(scan('unresolved.tsx')).toEqual(['unresolved.tsx:unresolved-type']);
+expect(scan('unresolved.tsx')).toEqual(['unresolved.tsx:unresolved-type']);
+for (const file of ['missing-name.tsx', 'missing-member.tsx', 'missing-module.tsx']) expect(scan(file)).toEqual([`${file}:unresolved-type`]);
   for (const file of ['constraint', 'default', 'default-export', 'named-export', 'star-export', 'class-default']) {
     expect(scan(`${file}.tsx`)).toEqual([`${file}.tsx:Event`]);
   }
