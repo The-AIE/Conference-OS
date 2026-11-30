@@ -30,7 +30,7 @@
  *      (the ephemeral rehearsal calls this same function, so the preflight stays)
  *   5. prisma migrate diff + inspectSchemaDiff — non-additive fail-closed
  *   6. prisma migrate deploy (with advisory-lock retries)
- *   7. DSAR index validity check, then zero-drift verification (against
+ *   7. DSAR index presence, validity and definition check, then zero-drift verification (against
  *      schema.prisma, or against the staged
  *      migrations directory when the pin is a strict prefix of trusted)
  *

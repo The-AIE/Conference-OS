@@ -213,7 +213,7 @@ describe('data-subject-rights public exports', () => {
 
 const SPLIT_DIR = path.resolve('src/lib/data-subject-rights');
 const SPLIT_MODULES = [
-  'alias.ts', 'coverage-models.ts', 'coverage.ts', 'email-identity.ts', 'email-lookup.ts', 'erase.ts', 'erasure-adapters.ts', 'erasure-discovery.ts', 'erasure-orchestration.ts', 'erasure-pass.ts', 'erasure-plan.ts', 'erasure-verification.ts', 'export-fields.ts', 'export-projection.ts', 'export-read.ts', 'export-serialize.ts', 'export.ts', 'index.ts', 'inventory.ts',
+  'alias.ts', 'coverage-models.ts', 'coverage.ts', 'email-identity.ts', 'email-lookup.ts', 'erase.ts', 'erasure-adapters.ts', 'erasure-discovery.ts', 'erasure-pass.ts', 'erasure-plan.ts', 'export-fields.ts', 'export-projection.ts', 'export-read.ts', 'export-serialize.ts', 'export.ts', 'index.ts', 'inventory.ts',
   'phone-lookup.ts', 'primary-models.ts', 'receipts.ts', 'redact.ts', 'requests.ts', 'subject.ts', 'volunteers.ts',
 ] as const;
 const MODULE_LINE_CAP = 500;
@@ -239,10 +239,7 @@ const ALLOWED_SIBLINGS: Record<(typeof SPLIT_MODULES)[number], ReadonlySet<strin
   'volunteers.ts': new Set(['subject.ts', 'alias.ts']),
   'export.ts': new Set(['subject.ts', 'alias.ts', 'receipts.ts', 'export-read.ts', 'export-serialize.ts']),
   'export-serialize.ts': new Set(['coverage-models.ts', 'export-fields.ts', 'export-projection.ts', 'inventory.ts', 'export-read.ts', 'export.ts']),
-  // P5 public entry delegates only to the reviewed catalog orchestration.
-  'erase.ts': new Set(['erasure-orchestration.ts']),
-  'erasure-orchestration.ts': new Set(['subject.ts', 'alias.ts', 'receipts.ts', 'requests.ts', 'coverage.ts', 'phone-lookup.ts', 'erasure-discovery.ts', 'erasure-pass.ts', 'erasure-verification.ts']),
-  'erasure-verification.ts': new Set(['alias.ts', 'requests.ts', 'erasure-discovery.ts', 'erasure-adapters.ts', 'subject.ts']),
+  'erase.ts': new Set(['subject.ts', 'volunteers.ts', 'alias.ts', 'receipts.ts', 'requests.ts']),
   'export-fields.ts': new Set(['coverage-models.ts']),
   'export-read.ts': new Set(['alias.ts', 'coverage.ts', 'erasure-discovery.ts', 'email-lookup.ts', 'export-fields.ts', 'export-projection.ts', 'subject.ts', 'primary-models.ts', 'erasure-adapters.ts']),
   'export-projection.ts': new Set(['alias.ts', 'redact.ts', 'phone-lookup.ts', 'export-fields.ts']),
@@ -400,18 +397,13 @@ describe('data-subject-rights split layout', () => {
   it.each([
     ['subject.ts', 'alias'], ['volunteers.ts', 'alias'],
     ['export.ts', 'alias'], ['export.ts', 'receipts'],
-    ['erase.ts', 'erasure-orchestration'],
-    ['erasure-orchestration.ts', 'alias'], ['erasure-orchestration.ts', 'receipts'],
+    ['erase.ts', 'alias'], ['erase.ts', 'receipts'],
     ['requests.ts', 'receipts'], ['receipts.ts', 'alias'], ['receipts.ts', 'email-lookup'],
-    ['receipts.ts', 'redact'], ['erasure-orchestration.ts', 'requests'],
+    ['receipts.ts', 'redact'], ['erase.ts', 'requests'],
   ] as const)('%s permits %s while still rejecting an unlisted sibling', (file, permitted) => {
     const source = `import { allowed } from './${permitted}';`;
     expect(() => assertAllowedSiblingEdges(file, source)).not.toThrow();
-    expect(() => assertAllowedSiblingEdges(file, `${source}\nimport { unlisted } from './inventory';`)).toThrow(`${file} -> inventory.ts is not allowed`);
-  });
-
-  it.each(['subject', 'volunteers', 'alias', 'receipts', 'requests'])('rejects former inline erasure dependency %s', module => {
-    expect(() => assertAllowedSiblingEdges('erase.ts', `import { old } from './${module}';`)).toThrow(`erase.ts -> ${module}.ts is not allowed`);
+    expect(() => assertAllowedSiblingEdges(file, `${source}\nimport { unlisted } from './coverage';`)).toThrow(`${file} -> coverage.ts is not allowed`);
   });
 
   it('keeps every module at or under 500 lines and the allowed import edges', () => {
@@ -430,13 +422,6 @@ describe('data-subject-rights split layout', () => {
       assertAllowedSiblingEdges(fileName as keyof typeof ALLOWED_SIBLINGS, text);
     }
   });
-});
-
-it.each(['erasure-orchestration.ts', 'erasure-verification.ts'] as const)('%s permits only its exact verification sibling set', file => {
-  for (const dependency of ALLOWED_SIBLINGS[file]) {
-    expect(() => assertAllowedSiblingEdges(file, `import { value } from './${dependency.slice(0, -3)}';`)).not.toThrow();
-  }
-  expect(() => assertAllowedSiblingEdges(file, "import { value } from './volunteers';")).toThrow();
 });
 
 it.each(['export.ts', 'export-serialize.ts', 'receipts.ts'] as const)('%s rejects unlisted dependencies after export activation', file => {

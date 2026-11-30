@@ -16,7 +16,7 @@ export const fields: Record<string, Record<string, string>> = {
  Registration: { name: "firstName lastName", alias: "email", null: "phone emailVerifyTokenHash emailVerifyExpiresAt phoneVerifyCodeHash phoneVerifyExpiresAt transferTokenHash transferTokenExpiresAt" },
  RegistrationAnswer: { text: "value" },
  ScholarshipApplication: { name: "firstName lastName", alias: "email", null: "phone organization linkedinUrl xHandle referredBy categoryDetail", text: "careerSituation whyAttending" },
- VirtualRegistration: { name: "firstName lastName", alias: "email", null: "organization" },
+ VirtualRegistration: { name: "firstName lastName", row: "email", null: "organization" },
  TicketOrder: { name: "purchaserFirstName purchaserLastName billingCompany billingContactName", alias: "purchaserEmail billingEmail", text: "billingAddress", null: "taxId" },
  GroupSeat: { alias: "inviteEmail" },
  CfpSubmission: { name: "firstName lastName", alias: "email", text: "bio", null: "photoUrl organization jobTitle linkedinUrl xHandle youtubeUrl websiteUrl speakerNotes travelDetails avNeeds shirtSize" },
@@ -26,7 +26,7 @@ export const fields: Record<string, Record<string, string>> = {
  GroupOrder: { name: "purchaserFirstName purchaserLastName", alias: "purchaserEmail", token: "accessToken" },
  SpeakerApplicant: { row: "emailNorm", name: "firstName lastName", null: "organization jobTitle linkedinUrl clerkUserId", text: "notes" },
  SupportChat: { alias: "visitorEmail", name: "visitorName" },
- NewsletterSubscriber: { alias: "email" },
+ NewsletterSubscriber: { row: "email" },
  BroadcastRecipient: { name: "name", row: "email", null: "phone" },
  VolunteerSignup: { name: "name", row: "email", null: "phone clerkUserId", text: "notes" },
  SessionSignup: { name: "name", alias: "email", null: "clerkUserId" },
@@ -36,7 +36,7 @@ export const fields: Record<string, Record<string, string>> = {
  BugReport: { row: "reporterEmail", name: "reporterName", null: "reporterClerkId pageUrl screenshotUrl", json: "pageContext" },
  AttendeeConsent: { alias: "attendeeEmail", null: "clerkUserId sourceIp" },
  CommPreference: { row: "email", null: "phone clerkUserId" },
- Invitee: { alias: "email", name: "name" },
+ Invitee: { row: "email", name: "name" },
  CrmContact: { name: "firstName lastName", row: "email", null: "phone companyName jobTitle", empty: "tags roleHints" },
  CrmContactEnrichment: { null: "companyName jobTitle linkedInUrl companySize industry", json: "raw" },
  CrmContactLink: {},
@@ -44,7 +44,7 @@ export const fields: Record<string, Record<string, string>> = {
  EventMember: { row: "email", null: "userId" },
  CeProgramRole: { row: "email", name: "name", null: "clerkUserId" },
  SupportCase: { alias: "fromEmail", name: "fromName", text: "csatComment", token: "csatToken" },
- SupportCaseParticipant: { alias: "email", name: "name" },
+ SupportCaseParticipant: { row: "email", name: "name" },
  MediaRegistration: { name: "firstName lastName", alias: "email", text: "outlet roleTitle coverageIntent datesAttending reviewNotes", null: "portfolioUrl", token: "accessToken" },
  Lead: { name: "firstName lastName", alias: "email", null: "companyName jobTitle" },
  OrgPartnerContact: { name: "name", alias: "email" },
@@ -100,12 +100,10 @@ export function matches(row: Row, where: unknown): boolean {
 export function database(seed: Record<string, Row[]> = {}) {
  let tables: Record<string, Row[]> = Object.fromEntries([...policies.map(s => s.delegate), "dataSubjectRequest", "volunteerWaiverAcceptance"].map(d => [d, structuredClone(seed[d] ?? [])]));
  const calls: { delegate: string; method: string; args: Record<string, unknown>; transaction: boolean }[] = [];
- let scopedCall = false;
- let inTransaction = false, isolation = "", attempts = 0;
- const control = { failWrite: "", failMethod: "", conflicts: 0, onAttempt: (_attempt: number) => {}, afterCommit: (_isolation: string) => {}, badCount: false };
+ let inTransaction = false, attempts = 0;
+ const control = { failWrite: "", failMethod: "", conflicts: 0, onAttempt: (_attempt: number) => {}, badCount: false };
  const db: Record<string, unknown> = {};
  for (const name of Object.keys(tables)) db[name] = Object.fromEntries(["findMany", "findUnique", "updateMany", "update", "create"].map(method => [method, async (args: Record<string, unknown>) => {
-  if (inTransaction && !scopedCall) throw new Error("root client inside transaction");
   calls.push({ delegate: name, method, args, transaction: inTransaction });
   const rows = tables[name].filter(row => matches(row, args.where));
   if (method === "findMany") {
@@ -114,14 +112,13 @@ export function database(seed: Record<string, Row[]> = {}) {
   }
   if (method === "findUnique") return structuredClone(rows[0] ?? null);
   if (control.failWrite === name && (!control.failMethod || control.failMethod === method)) throw new Error("injected write failure");
-  if (method === "create") { const row = { id: `receipt${tables[name].length}`, createdAt: new Date(), updatedAt: new Date(), resultUrl: null, ...args.data as object }; tables[name].push(row); return structuredClone(row); }
-  for (const row of rows) { if ("updatedAt" in row) row.updatedAt = new Date(); Object.assign(row, structuredClone(args.data)); }
+  if (method === "create") { const row = { id: `receipt${tables[name].length}`, createdAt: new Date(), ...args.data as object }; tables[name].push(row); return structuredClone(row); }
+  for (const row of rows) Object.assign(row, structuredClone(args.data));
   if (method === "update") { if (!rows[0]) throw Object.assign(new Error("missing"), { code: "P2025" }); return structuredClone(rows[0]); }
   return { count: control.badCount ? 0 : rows.length };
  }]));
  db.$queryRaw = async (query: { sql: string; values: unknown[] }) => {
-  if (inTransaction && !scopedCall) throw new Error("root client inside transaction");
-  if (inTransaction && isolation !== "RepeatableRead") throw new Error("identity discovery in transaction");
+  if (inTransaction) throw new Error("identity discovery in transaction");
   const model = /FROM "([^"]+)"/.exec(query.sql)?.[1];
   const name = model === "DataSubjectRequest" ? "dataSubjectRequest" : policies.find(s => s.model === model)!.delegate;
   const column = /(?:lower|regexp_replace)\("([^"]+)"/.exec(query.sql)?.[1] ?? "";
@@ -134,16 +131,11 @@ export function database(seed: Record<string, Row[]> = {}) {
   }).map(row => ({ id: row.id }));
  };
  db.$transaction = async (run: (tx: unknown) => Promise<unknown>, options: unknown) => {
-  isolation = (options as { isolationLevel: string }).isolationLevel;
-  expect(["Serializable", "RepeatableRead"]).toContain(isolation);
-  expect(options).toMatchObject({ timeout: 60000, maxWait: 10000 });
+  expect(options).toMatchObject({ isolationLevel: "Serializable", timeout: 60000, maxWait: 10000 });
   control.onAttempt(++attempts);
   const before = structuredClone(tables); inTransaction = true;
-  const scoped = (fn: (...args: unknown[]) => unknown) => (...args: unknown[]) => { scopedCall = true; try { return fn(...args); } finally { scopedCall = false; } };
-  const tx = Object.fromEntries(Object.entries(db).filter(([name]) => name !== "$transaction").map(([name, delegate]) => [name,
-   typeof delegate === "function" ? scoped(delegate as (...args: unknown[]) => unknown) : Object.fromEntries(Object.entries(delegate as object).map(([method, fn]) => [method, scoped(fn)]))]));
-  try { const result = await run(tx); if (attempts <= control.conflicts) throw new Prisma.PrismaClientKnownRequestError("conflict", { code: "P2034", clientVersion: "test" }); control.afterCommit(isolation); return result; }
+  try { const result = await run(db); if (attempts <= control.conflicts) throw new Prisma.PrismaClientKnownRequestError("conflict", { code: "P2034", clientVersion: "test" }); return result; }
   catch (error) { tables = before; throw error; } finally { inTransaction = false; }
  };
- return { db: db as unknown as DataSubjectTransactionalDb & { $queryRaw: (...args: unknown[]) => Promise<unknown> }, calls, control, rows: (name: string) => tables[name], attempts: () => attempts };
+ return { db: db as unknown as DataSubjectTransactionalDb, calls, control, rows: (name: string) => tables[name], attempts: () => attempts };
 }

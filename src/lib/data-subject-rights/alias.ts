@@ -162,11 +162,6 @@ export function volunteerErasedAlias(subjectEmail: string, profileId: string): s
   return `erased+${hash}.${suffix}@${ERASED_EMAIL_DOMAIN}`;
 }
 
-/** Distinct provenance prevents a phone-only contact from granting enrichment ownership. */
-export function phoneOnlyContactAlias(email: string, id: string): string {
-  return volunteerErasedAlias(email, `phone-only-contact:${id}`);
-}
-
 export function isLedgerKey(value: string): boolean {
   return /^dsr1\.[0-9a-f]{64}$/.test(normalizeSubjectEmail(value));
 }
@@ -203,15 +198,17 @@ export function historicalProcessActor(value: string | null | undefined): string
   catch { return 'unknown'; } // Historical identity is unavailable; do not invent attribution.
 }
 
+export const PHONE_ONLY_RETENTION_NOTE = "PHONE_ONLY_ROWS_RETAINED: Rows matched only by a supplied phone number were left unchanged. If these rows belong to the subject, resubmit with their address after the person verifies it.";
 /** Closed note formats emitted by the ledger writers; numeric slots contain counts only. */
 export const FIXED_REQUEST_NOTES: readonly (string | RegExp)[] = [
+  PHONE_ONLY_RETENTION_NOTE, 'PHONE_ONLY_ROWS_RETAINED',
   'Historical request evidence retained; personal details removed.',
   'UNVERIFIED_LINKED_ACCOUNT_ROWS_RETAINED', 'UNSUPPORTED_ACCOUNT_ID_ADDRESS_ONLY',
   'UNVERIFIED_LINKED_ACCOUNT_ROWS_RETAINED; UNSUPPORTED_ACCOUNT_ID_ADDRESS_ONLY',
-  'UNVERIFIED_LINKED_ACCOUNT_ROWS_RETAINED: Ask the subject to verify that address on the account that owns the retained rows in the identity provider, then submit the erasure as the operator for a verified address of that account. Retrying the same unverified address returns UNVERIFIED_LINKED_ACCOUNT_ROWS_RETAINED and retains those rows.',
-  'UNVERIFIED_LINKED_ACCOUNT_ROWS_RETAINED; UNSUPPORTED_ACCOUNT_ID_ADDRESS_ONLY: Ask the subject to verify that address on the account that owns the retained rows in the identity provider, then submit the erasure as the operator for a verified address of that account. Retrying the same unverified address returns UNVERIFIED_LINKED_ACCOUNT_ROWS_RETAINED and retains those rows.',
+  'UNVERIFIED_LINKED_ACCOUNT_ROWS_RETAINED: Submit the erasure as the operator for an accepted, verified mailbox of the linked account. An anonymized alias cannot be verified; use a real mailbox of that account. If no mailbox is verified, ask the subject to verify one in the identity provider first. If this screen rejects it, try another verified mailbox of the same account; if none is accepted, stop and escalate. Retrying an unverified address or alias leaves any account-keyed rows under other addresses outside scope.',
+  'UNVERIFIED_LINKED_ACCOUNT_ROWS_RETAINED; UNSUPPORTED_ACCOUNT_ID_ADDRESS_ONLY: The identity provider returned an unsupported account identifier for the submitted address; erasing rows keyed to that identifier requires a supported account identifier or provider integration. Resubmitting a verified address with the same unsupported identifier still permits address-only erasure. Check whether any retained rows belong to a different linked account with a supported identifier. If so, submit the erasure as the operator for an accepted, verified mailbox of that account. If no mailbox is verified, ask the subject to verify one first; if this screen accepts none of its verified mailboxes, stop and escalate.',
+  'UNSUPPORTED_ACCOUNT_ID_ADDRESS_ONLY: the identity provider returned an unsupported account identifier; account-wide erasure requires a supported account identifier or provider integration. Resubmitting a verified address with the same unsupported identifier still permits address-only erasure.',
   'Erasure in progress', 'Export in progress', 'Export completed.', 'ERASURE_FAILED', 'EXPORT_FAILED',
-  'ERASURE_VERIFICATION_INCOMPLETE', 'ERASURE_ROW_LIMIT_EXCEEDED', 'Erasure completed after catalog verification.',
   'Volunteer waiver acceptance requires manual review before erasure',
   'Erasure completed (no matching records; no-op).',
   'Erasure completed (already anonymized; idempotent no-op).',
@@ -298,20 +295,6 @@ export async function discoverLedgerIds(db: LedgerDb, email: string): Promise<st
   return rows.map((row) => row.id);
 }
 
-/** The same canonical ledger predicate drives both writes and verification. */
-export function canonicalLedgerDelta(row: LedgerRow, email: string): Record<string, never> | { subjectEmail: string; notes: string; resultUrl: null; requestedByClerkId: string } {
-  assertLedgerRow(row);
-  const key = subjectLedgerKey(email);
-  if (row.subjectEmail !== key && normalizeSubjectEmail(row.subjectEmail) !== normalizeSubjectEmail(email)) throw new Error('DataSubjectRequest ownership changed; refusing rewrite');
-  if (!['ERASURE', 'EXPORT'].includes(row.type) || !['PENDING', 'PROCESSING', 'COMPLETED', 'FAILED'].includes(row.status) ||
-      !(row.updatedAt instanceof Date) || !Number.isFinite(row.updatedAt.getTime())) throw new Error('Invalid historical request evidence');
-  // Active workers own their metadata; unsafe active evidence cannot verify clean.
-  const notes = row.subjectEmail === key && isFixedRequestNote(row.notes) ? row.notes : 'Historical request evidence retained; personal details removed.';
-  const requestedByClerkId = historicalProcessActor(row.requestedByClerkId);
-  if (row.subjectEmail === key && row.notes === notes && row.resultUrl === null && (row.requestedByClerkId ?? 'unknown') === requestedByClerkId) return {};
-  return { subjectEmail: key, notes, resultUrl: null, requestedByClerkId };
-}
-
 /**
  * Key and scrub attributable ledger rows already discovered. Reads and updates by
  * primary key only. Comparison is trimmed and lowercased, so
@@ -325,7 +308,9 @@ export async function rewriteDiscoveredLedger(
   const plain = normalizeSubjectEmail(email);
   const key = subjectLedgerKey(plain);
   const allowed = new Set(ids);
-  const rows = await readLedger(db, { id: { in: [...allowed] } });
+  const rows: LedgerRow[] = [];
+  const sorted = [...allowed].sort();
+  for (let offset = 0; offset < sorted.length; offset += 100) rows.push(...await readLedger(db, { id: { in: sorted.slice(offset, offset + 100) } }));
   const update = db.dataSubjectRequest.update;
   const kept: LedgerRow[] = [];
   for (let row of rows) {
@@ -346,9 +331,14 @@ export async function rewriteDiscoveredLedger(
       }
       // An active worker owns all of its evidence, including its progress clock.
       if (row.status === 'PROCESSING') { kept.push(row); break; }
-      const delta = canonicalLedgerDelta(row, plain);
-      if (!Object.keys(delta).length) { kept.push(row); break; }
-      const { notes, requestedByClerkId } = delta;
+      const notes = row.subjectEmail === key && isFixedRequestNote(row.notes)
+        ? row.notes : 'Historical request evidence retained; personal details removed.';
+      const requestedByClerkId = historicalProcessActor(row.requestedByClerkId);
+      if (row.subjectEmail === key && row.notes === notes && row.resultUrl === null &&
+          row.requestedByClerkId === requestedByClerkId) {
+        kept.push(row);
+        break;
+      }
       if (typeof update !== 'function') {
         throw new Error('duplicate detection cannot rewrite a plaintext ledger row; refusing to continue');
       }

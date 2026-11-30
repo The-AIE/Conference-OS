@@ -44,9 +44,9 @@ function matches(row: Row, where: unknown): boolean {
   });
 }
 export function exportDatabase(seed: Record<string, Row[]> = {}) {
-  const tables = Object.fromEntries([...specs.map(s => s.delegate), "dataSubjectRequest", "volunteerWaiverAcceptance"].map(d => [d, structuredClone(seed[d] ?? [])]));
+  let tables = Object.fromEntries([...specs.map(s => s.delegate), "dataSubjectRequest", "volunteerWaiverAcceptance"].map(d => [d, structuredClone(seed[d] ?? [])]));
   const calls: { delegate: string; args: Record<string, unknown> }[] = [];
-  const control = { beforeRead: (_delegate: string, _args: Record<string, unknown>) => {}, options: undefined as unknown, transactions: 0 };
+  const control = { beforeRead: (_delegate: string, _args: Record<string, unknown>) => {}, options: undefined as unknown, transactions: 0, onAttempt: (_attempt: number) => {}, failWrite: "", failMethod: "" };
   const tx: Record<string, unknown> = {}, root: Record<string, unknown> = {};
   let active = false;
   for (const delegate of Object.keys(tables)) {
@@ -74,9 +74,30 @@ export function exportDatabase(seed: Record<string, Row[]> = {}) {
       return (values as string[]).includes(query.sql.includes("regexp_replace") ? value.replace(/[^0-9]/g, "") : value.toLowerCase());
     }).map(row => ({ id: row.id }));
   };
+  for (const delegate of ["dataSubjectRequest", "auditLog"]) {
+    for (const method of ["create", "update", "updateMany"]) {
+      const write = async (args: { where?: unknown; data: Record<string, unknown> }) => {
+        if (control.failWrite === delegate && (!control.failMethod || control.failMethod === method)) throw new Error("injected write failure");
+        if (method === "create") {
+          const row = { id: `receipt${tables[delegate].length}`, createdAt: new Date(), ...structuredClone(args.data) };
+          tables[delegate].push(row); return structuredClone(row);
+        }
+        const selected = tables[delegate].filter(row => matches(row, args.where));
+        if (method === "update" && !selected.length) throw new Error("missing processing request");
+        selected.forEach(row => Object.assign(row, structuredClone(args.data)));
+        return method === "updateMany" ? { count: selected.length } : structuredClone(selected[0]);
+      };
+      (tx[delegate] as Record<string, unknown>)[method] = write;
+      (root[delegate] as Record<string, unknown>)[method] = async (args: Parameters<typeof write>[0]) => {
+        if (active) throw new Error("root write in transaction");
+        return write(args);
+      };
+    }
+  }
   root.$transaction = async (run: (db: unknown) => Promise<unknown>, options: unknown) => {
-    control.options = options; control.transactions++; active = true;
-    try { return await run(tx); } finally { active = false; }
+    control.options = options; control.transactions++; control.onAttempt(control.transactions);
+    const before = structuredClone(tables); active = true;
+    try { return await run(tx); } catch (error) { tables = before; throw error; } finally { active = false; }
   };
-  return { db: root as unknown as DataSubjectTransactionalDb, tx, tables, calls, control };
+  return { db: root as unknown as DataSubjectTransactionalDb, tx, tables, calls, control, rows: (name: string) => tables[name] };
 }
