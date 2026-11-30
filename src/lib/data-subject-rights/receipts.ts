@@ -8,6 +8,7 @@ import { z } from 'zod';
 import { subjectLedgerKey, subjectEmailLookupValues, processActor } from './alias';
 import { DATA_SUBJECT_PROCESS_ACTIONS, ERASURE_PROCESS_ACTION, EXPORT_PROCESS_ACTION, WATCHDOG_PROCESS_ACTION } from './email-lookup';
 export { ERASURE_PROCESS_ACTION, EXPORT_PROCESS_ACTION, WATCHDOG_PROCESS_ACTION };
+export const ERASURE_VERIFIED_ACTION = DATA_SUBJECT_PROCESS_ACTIONS[3];
 // No caller-controlled token can approach the 254-byte indexed token limit.
 const token = z.string().max(128).regex(/^[a-zA-Z][a-zA-Z0-9_-]*$/);
 const countNames = [
@@ -36,10 +37,11 @@ const receiptSchema = z.object({
     'Session', 'SessionSpeaker', 'UserBadge', 'KarmaLedgerEntry', 'McpOAuthAuthorizationCode',
     'DomainEvent', 'AuditLog',
   ]), z.number().int().nonnegative().max(5_000)).optional(),
+  verifiedAt: z.iso.datetime().optional(),
   pass: z.number().int().min(1).max(3).optional(),
   counts: z.partialRecord(z.enum(countNames), z.number().int().nonnegative().max(Number.MAX_SAFE_INTEGER)).default({}),
-  reason: z.enum(['ERR_JOB_004', 'ERASURE_FAILED', 'EXPORT_FAILED', 'PHONE_ONLY_ROWS_RETAINED', 'UNVERIFIED_LINKED_ACCOUNT_ROWS_RETAINED', 'UNSUPPORTED_ACCOUNT_ID_ADDRESS_ONLY', 'UNVERIFIED_LINKED_ACCOUNT_ROWS_RETAINED; UNSUPPORTED_ACCOUNT_ID_ADDRESS_ONLY']).optional(),
-}).strict().refine(value => value.formatVersion === undefined ? value.modelCounts === undefined && value.completedAt === undefined : value.status === 'COMPLETED' && value.modelCounts !== undefined && value.completedAt !== undefined).refine(value => value.status === 'PROCESSING' ? value.pass !== undefined : value.pass === undefined);
+  reason: z.enum(['ERR_JOB_004', 'ERASURE_FAILED', 'ERASURE_TRANSACTION_TIMEOUT', 'ERASURE_VERIFICATION_INCOMPLETE', 'ERASURE_ROW_LIMIT_EXCEEDED', 'EXPORT_FAILED', 'PHONE_ONLY_ROWS_RETAINED', 'PHONE_ONLY_ROWS_RETAINED; UNVERIFIED_LINKED_ACCOUNT_ROWS_RETAINED', 'PHONE_ONLY_ROWS_RETAINED; UNSUPPORTED_ACCOUNT_ID_ADDRESS_ONLY', 'PHONE_ONLY_ROWS_RETAINED; UNVERIFIED_LINKED_ACCOUNT_ROWS_RETAINED; UNSUPPORTED_ACCOUNT_ID_ADDRESS_ONLY', 'UNVERIFIED_LINKED_ACCOUNT_ROWS_RETAINED', 'UNSUPPORTED_ACCOUNT_ID_ADDRESS_ONLY', 'UNVERIFIED_LINKED_ACCOUNT_ROWS_RETAINED; UNSUPPORTED_ACCOUNT_ID_ADDRESS_ONLY']).optional(),
+}).strict().refine(value => value.formatVersion === undefined ? value.modelCounts === undefined && value.completedAt === undefined : value.status === 'COMPLETED' && value.modelCounts !== undefined && value.completedAt !== undefined).refine(value => value.verifiedAt ? value.status === 'COMPLETED' && value.pass !== undefined : value.status === 'PROCESSING' ? value.pass !== undefined : value.pass === undefined);
 type ReceiptInput = Omit<z.input<typeof receiptSchema>, 'subjectKey' | 'modelCounts'> & { subjectEmail: string; modelCounts?: Record<string, number> };
 
 /** Only enumerated evidence reaches storage; no free text, snapshots or row-id arrays. */
@@ -95,8 +97,10 @@ export function canonicalReceiptDelta(model: 'AuditLog' | 'DomainEvent', row: Re
     else if (value && typeof value === 'object') Object.entries(value).forEach(([name, item]) => { inspect(name); inspect(item); });
   };
   inspect(evidence);
-  const failureReason = action === WATCHDOG_PROCESS_ACTION ? 'ERR_JOB_004' : action === ERASURE_PROCESS_ACTION ? 'ERASURE_FAILED' : 'EXPORT_FAILED';
+  const isErasure = action === ERASURE_PROCESS_ACTION || action === ERASURE_VERIFIED_ACTION;
+  const failureReason = action === WATCHDOG_PROCESS_ACTION ? 'ERR_JOB_004' : isErasure ? 'ERASURE_FAILED' : 'EXPORT_FAILED';
   const safe = receiptSchema.safeParse(evidence);
+  if ((action === ERASURE_VERIFIED_ACTION) !== (safe.success && safe.data.verifiedAt !== undefined)) return fail();
   let canonical: z.output<typeof receiptSchema>;
   if (safe.success) canonical = safe.data;
   else {
@@ -107,7 +111,7 @@ export function canonicalReceiptDelta(model: 'AuditLog' | 'DomainEvent', row: Re
     if (evidence.to !== undefined && evidence.to !== 'FAILED') return fail();
     if (evidence.type !== undefined && evidence.type !== 'ERASURE' && evidence.type !== 'EXPORT') return fail();
     // The watchdog retires both request types; other actions identify one type.
-    if (evidence.type !== undefined && action !== WATCHDOG_PROCESS_ACTION && evidence.type !== (action === ERASURE_PROCESS_ACTION ? 'ERASURE' : 'EXPORT')) return fail();
+    if (evidence.type !== undefined && action !== WATCHDOG_PROCESS_ACTION && evidence.type !== (isErasure ? 'ERASURE' : 'EXPORT')) return fail();
     const counts = Object.fromEntries(countNames.filter(name => evidence[name] !== undefined).map(name => [name, evidence[name]]));
     const failed = action === WATCHDOG_PROCESS_ACTION || evidence.to === 'FAILED' || ['reason', 'detail', 'code'].some(field => Object.hasOwn(evidence, field));
     canonical = processReceipt({ subjectEmail: context.subjectEmail, requestId,
@@ -117,7 +121,7 @@ export function canonicalReceiptDelta(model: 'AuditLog' | 'DomainEvent', row: Re
   }
   if (canonical.status === 'FAILED' && canonical.reason !== failureReason) return fail();
   if (canonical.status === 'COMPLETED' && (action === WATCHDOG_PROCESS_ACTION || canonical.reason !== undefined &&
-      (action !== ERASURE_PROCESS_ACTION || !['PHONE_ONLY_ROWS_RETAINED', 'UNVERIFIED_LINKED_ACCOUNT_ROWS_RETAINED', 'UNSUPPORTED_ACCOUNT_ID_ADDRESS_ONLY', 'UNVERIFIED_LINKED_ACCOUNT_ROWS_RETAINED; UNSUPPORTED_ACCOUNT_ID_ADDRESS_ONLY'].includes(canonical.reason)))) return fail();
+      (!isErasure || !['PHONE_ONLY_ROWS_RETAINED', 'PHONE_ONLY_ROWS_RETAINED; UNVERIFIED_LINKED_ACCOUNT_ROWS_RETAINED', 'PHONE_ONLY_ROWS_RETAINED; UNSUPPORTED_ACCOUNT_ID_ADDRESS_ONLY', 'PHONE_ONLY_ROWS_RETAINED; UNVERIFIED_LINKED_ACCOUNT_ROWS_RETAINED; UNSUPPORTED_ACCOUNT_ID_ADDRESS_ONLY', 'UNVERIFIED_LINKED_ACCOUNT_ROWS_RETAINED', 'UNSUPPORTED_ACCOUNT_ID_ADDRESS_ONLY', 'UNVERIFIED_LINKED_ACCOUNT_ROWS_RETAINED; UNSUPPORTED_ACCOUNT_ID_ADDRESS_ONLY'].includes(canonical.reason)))) return fail();
   const delta: Record<string, unknown> = {};
   if (!isDeepStrictEqual(source, canonical)) delta[field] = canonical;
   if (model === 'AuditLog' && row.ip != null) delta.ip = null;

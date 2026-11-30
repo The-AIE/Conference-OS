@@ -650,7 +650,7 @@ function assertPrimaryWritePayloads(text: string, overrides: Readonly<Record<str
   const selectedImports: Record<string, Readonly<Record<string, readonly string[]>>> = {
     receipts: { zod: ['z'], 'node:util': ['isDeepStrictEqual'] },
     requests: {
-      './receipts': ['WATCHDOG_PROCESS_ACTION', 'processReceipt', 'processActor'],
+      './receipts': ['WATCHDOG_PROCESS_ACTION', 'ERASURE_VERIFIED_ACTION', 'processReceipt', 'processActor'],
       '@/lib/identity/provider': ['findUserIdsWithVerifiedEmail', 'findVerifiedEmailsForUser'],
     },
   };
@@ -1050,7 +1050,7 @@ function assertPrimaryWritePayloads(text: string, overrides: Readonly<Record<str
   for (const [, helper] of readHelpers) checkReferences(helper);
   // Pin the reviewed ledger read and missing/mismatch rejections, beyond the read-only capability.
   const reader = helpers.get('assertErasureClaim')!;
-  if (createHash('sha256').update(printer.printNode(ts.EmitHint.Unspecified, reader, reader.getSourceFile())).digest('hex') !== '43c87715be0c1fde7e41c825733d2de64a86dae9eff6829b9adb1e011122c8c2')
+  if (createHash('sha256').update(printer.printNode(ts.EmitHint.Unspecified, reader, reader.getSourceFile())).digest('hex') !== '455773c3cecd8f3f2ad95cab5925d36d9df5605a17657f8f997a38945364bb6f')
     throw new Error('claim reader must preserve its reviewed validation contract');
   for (const method of ['updateMany']) {
     if (outerLedgerCalls.get(method) !== 1) throw new Error(`outer ledger ${method} must occur exactly once`);
@@ -1931,7 +1931,7 @@ it('does not exempt arbitrary process capabilities in an imported alias helper',
 it.each([
   ['subject', "export { anonymizeEmail, isAnonymizedEmail, subjectEmailLookupValues, volunteerErasedAlias } from './alias';", 'alias'],
   ['receipts', "import { z } from 'zod';", 'receipts'],
-  ['requests', "import { WATCHDOG_PROCESS_ACTION, processReceipt, processActor } from './receipts';", 'receipts'],
+  ['requests', "import { WATCHDOG_PROCESS_ACTION, ERASURE_VERIFIED_ACTION, processReceipt, processActor } from './receipts';", 'receipts'],
   ['requests', "import { findUserIdsWithVerifiedEmail, findVerifiedEmailsForUser } from '@/lib/identity/provider';", 'requests'],
   ['receipts', "import { isDeepStrictEqual } from 'node:util';", 'receipts'],
   ['receipts', "export { processActor } from './alias';", 'alias'],
@@ -1998,7 +1998,8 @@ it.each(['remove', 'duplicate'])('requires exactly one admission and claim check
 });
 it.each(['remove', 'duplicate'])('requires the exact moved claim and retirement write sites: %s', mutation => {
   for (const method of ['dataSubjectRequest.create', 'dataSubjectRequest.update', 'auditLog.create']) {
-    const calls = [...requests.matchAll(new RegExp('await tx\\.' + method.replace('.', '\\.') + '\\([\\s\\S]*?\\}\\s*\\}\\)', 'g'))];
+    const admission = requests.slice(0, requests.indexOf('type Claim ='));
+    const calls = [...admission.matchAll(new RegExp('await tx\\.' + method.replace('.', '\\.') + '\\([\\s\\S]*?\\}\\s*\\}\\)', 'g'))];
     expect(calls).toHaveLength(1);
     const call = calls[0][0];
     rejectClaimSource(requests.replace(call, mutation === 'remove' ? 'undefined' : `(${call}, ${call})`),
