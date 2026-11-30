@@ -208,8 +208,9 @@ export const FIXED_REQUEST_NOTES: readonly (string | RegExp)[] = [
   'Historical request evidence retained; personal details removed.',
   'UNVERIFIED_LINKED_ACCOUNT_ROWS_RETAINED', 'UNSUPPORTED_ACCOUNT_ID_ADDRESS_ONLY',
   'UNVERIFIED_LINKED_ACCOUNT_ROWS_RETAINED; UNSUPPORTED_ACCOUNT_ID_ADDRESS_ONLY',
-  'UNVERIFIED_LINKED_ACCOUNT_ROWS_RETAINED: Ask the subject to verify that address on the account that owns the retained rows in the identity provider, then submit the erasure as the operator for a verified address of that account. Retrying the same unverified address returns UNVERIFIED_LINKED_ACCOUNT_ROWS_RETAINED and retains those rows.',
-  'UNVERIFIED_LINKED_ACCOUNT_ROWS_RETAINED; UNSUPPORTED_ACCOUNT_ID_ADDRESS_ONLY: Ask the subject to verify that address on the account that owns the retained rows in the identity provider, then submit the erasure as the operator for a verified address of that account. Retrying the same unverified address returns UNVERIFIED_LINKED_ACCOUNT_ROWS_RETAINED and retains those rows.',
+  'UNVERIFIED_LINKED_ACCOUNT_ROWS_RETAINED: Submit the erasure as the operator for an accepted, verified mailbox of the linked account. An anonymized alias cannot be verified; use a real mailbox of that account. If no mailbox is verified, ask the subject to verify one in the identity provider first. If this screen rejects it, try another verified mailbox of the same account; if none is accepted, stop and escalate. Retrying an unverified address or alias leaves any account-keyed rows under other addresses outside scope.',
+  'UNVERIFIED_LINKED_ACCOUNT_ROWS_RETAINED; UNSUPPORTED_ACCOUNT_ID_ADDRESS_ONLY: The identity provider returned an unsupported account identifier for the submitted address; erasing rows keyed to that identifier requires a supported account identifier or provider integration. Resubmitting a verified address with the same unsupported identifier still permits address-only erasure. Check whether any retained rows belong to a different linked account with a supported identifier. If so, submit the erasure as the operator for an accepted, verified mailbox of that account. If no mailbox is verified, ask the subject to verify one first; if this screen accepts none of its verified mailboxes, stop and escalate.',
+  'UNSUPPORTED_ACCOUNT_ID_ADDRESS_ONLY: the identity provider returned an unsupported account identifier; account-wide erasure requires a supported account identifier or provider integration. Resubmitting a verified address with the same unsupported identifier still permits address-only erasure.',
   'Erasure in progress', 'Export in progress', 'ERASURE_FAILED', 'EXPORT_FAILED',
   'Volunteer waiver acceptance requires manual review before erasure',
   'Erasure completed (no matching records; no-op).',
@@ -335,7 +336,7 @@ export async function rewriteDiscoveredLedger(
         ? row.notes : 'Historical request evidence retained; personal details removed.';
       const requestedByClerkId = historicalProcessActor(row.requestedByClerkId);
       if (row.subjectEmail === key && row.notes === notes && row.resultUrl === null &&
-          (row.requestedByClerkId ?? 'unknown') === requestedByClerkId) {
+          row.requestedByClerkId === requestedByClerkId) {
         kept.push(row);
         break;
       }

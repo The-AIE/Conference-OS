@@ -337,7 +337,7 @@ function createMockDb(seed: {
     requests: typeof requests;
     audits: typeof audits;
   };
-  let throwNext: { key: string; error: Error; observe?: (t: TableBag) => void } | null = null;
+  let throwNext: { key: string; error: Error | undefined; observe?: (t: TableBag) => void } | null = null;
   const updateById = (rows: Row[], id: string, data: Row) => {
     const idx = rows.findIndex((r) => r.id === id);
     if (idx < 0) throw new Error('not found');
@@ -669,12 +669,10 @@ function createMockDb(seed: {
     },
     ticketOrder: {
       findMany: vi.fn(async ({ where }: { where?: unknown }) => {
-        const emails = extractEmailCandidates(where);
-        return orders.filter(
-          (r) =>
-            matchesEmailInsensitive(r.purchaserEmail as string, emails) ||
-            matchesEmailInsensitive(r.billingEmail as string, emails)
-        );
+        const filters = (where as { OR?: Array<Record<string, { equals: string }>> })?.OR ?? [];
+        return orders.filter(row => filters.some(filter =>
+          Object.entries(filter).some(([column, value]) =>
+            matchesEmailInsensitive(row[column] as string, [value.equals]))));
       }),
       update: vi.fn(
         async ({
@@ -809,7 +807,7 @@ function createMockDb(seed: {
     _lastTx: null as null | Record<string, unknown>,
     _throwNext(
       key: string,
-      error: Error,
+      error: Error | undefined,
       observe?: (tables: TableBag) => void
     ) {
       throwNext = { key, error, observe };
@@ -846,11 +844,12 @@ function createMockDb(seed: {
           const hook = throwNext;
           throwNext = null;
           hook.observe?.(t);
-          throw hook.error;
+          if (hook.error) throw hook.error;
         };
         const wrapUpdate = (key: string, table: Row[]) =>
-          vi.fn(async ({ where, data }: { where: { id: string }; data: Row }) => {
+          vi.fn(async ({ where, data }: { where: { id: string } & Row; data: Row }) => {
             touch(key);
+            if (!table.some(row => Object.entries(where).every(([field, value]) => row[field] === value))) throw { code: 'P2025' };
             return updateById(table, where.id, data);
           });
         const wrapUpdateMany = (key: string, table: Row[]) =>
@@ -1023,7 +1022,7 @@ function createMockDb(seed: {
       _lastTx: Record<string, Record<string, TxSpy>> | null;
       _throwNext: (
         key: string,
-        error: Error,
+        error: Error | undefined,
         observe?: (tables: TableBag) => void
       ) => void;
     };
@@ -1552,6 +1551,7 @@ describe('eraseDataSubject', () => {
       maxWait: ERASE_DATA_SUBJECT_TX_MAX_WAIT_MS,
     });
     expect(statusInsideTx).toBe('COMPLETED');
+    expect(db._state.requests[0]?.activeErasureKey).toBeNull();
     expect(auditCountInsideTx).toBe(1);
     expect(db._lastTx).not.toBe(db);
     const completedOnTx = db._lastTx?.dataSubjectRequest.update.mock.calls.filter(
@@ -1827,6 +1827,8 @@ describe('eraseDataSubject crash-resume (#1725)', () => {
     expect(db._state.requests).toHaveLength(1);
     expect(db._state.requests[0]?.status).toBe('COMPLETED');
     expect(String(db._state.requests[0]?.notes)).toMatch(/no matching records/i);
+    expect(db._state.requests[0]?.activeErasureKey).toBeNull();
+    assertTxOnlyWrites(db, [['dataSubjectRequest', 'update'], ['auditLog', 'create']]);
   });
 
   it.each([null, 'user_unverified'].flatMap(clerkUserId => [false, true].map(noRegistration => ({ clerkUserId, noRegistration }))))('erases live address matches after registration erasure without verified accounts: %s', async ({ clerkUserId, noRegistration }) => {
@@ -1855,6 +1857,27 @@ describe('eraseDataSubject crash-resume (#1725)', () => {
       expect(JSON.stringify(evidence).includes('UNVERIFIED_LINKED_ACCOUNT_ROWS_RETAINED')).toBe(clerkUserId !== null);
     }
   });
+
+  it.each([['purchaser', true, false], ['billing', false, true], ['both', true, true], ['neither', false, false]] as const)(
+    'erases only the matching order sides after registration erasure: %s', async (_, purchaser, billing) => {
+      const email = 'ada@example.com';
+      const alias = anonymizeEmail(email);
+      const order = { id: 'order', purchaserEmail: purchaser ? email.toUpperCase() : 'grace@example.com',
+        purchaserFirstName: 'Buyer', purchaserLastName: 'Name', billingEmail: billing ? email : 'finance@example.com',
+        billingContactName: 'Finance', billingCompany: 'Company', billingAddress: '4 Street', taxId: 'TAX-4', amountCents: 300 };
+      const neighbor = { ...order, id: 'neighbor', purchaserEmail: 'other@example.com', billingEmail: 'other@example.com' };
+      const db = createMockDb({ registrations: [makeReg(registrationErasureUpdate(email))], orders: [order, neighbor] });
+      const before = structuredClone(db._state.orders);
+      const result = await eraseDataSubject(db, ERASE_INPUT);
+      expect(result.ticketOrdersUpdated).toBe(purchaser || billing ? 1 : 0);
+      expect(db._state.orders).toEqual([{ ...before[0],
+        ...(purchaser ? { purchaserFirstName: REDACTED_NAME, purchaserLastName: REDACTED_NAME, purchaserEmail: alias } : {}),
+        ...(billing ? { billingContactName: REDACTED_NAME, billingCompany: REDACTED_NAME, billingEmail: alias, billingAddress: '[redacted]', taxId: null } : {}),
+      }, before[1]]);
+      const persisted = structuredClone(db._state.orders);
+      expect((await eraseDataSubject(db, ERASE_INPUT)).ticketOrdersUpdated).toBe(0);
+      expect(db._state.orders).toEqual(persisted);
+    });
 
   it('already-erased matching registrations complete without rewriting the anonymized email', async () => {
     const erasedEmail = anonymizeEmail('ada@example.com');
@@ -2980,7 +3003,6 @@ describe('eraseDataSubject mixed-subject oracle', () => {
     const workErased = anonymizeEmail('work@other.com');
     const guestErased = anonymizeEmail('guest@example.com');
     const speakerErased = anonymizeEmail('speaker@example.com');
-    const financeErased = anonymizeEmail('finance@corp.com');
     const adaAlias = volunteerErasedAlias('ada@example.com', 'vp_ada');
     const secondAlias = volunteerErasedAlias('ada@example.com', 'vp_second');
     const doneAlias = volunteerErasedAlias('ada@example.com', 'vp_done');
@@ -3148,9 +3170,11 @@ describe('eraseDataSubject mixed-subject oracle', () => {
     });
     expect(byId(db._state.orders, 'ord_split')).toMatchObject({
       purchaserEmail: adaErased,
-      billingEmail: financeErased,
-      billingCompany: REDACTED_NAME,
-      billingContactName: REDACTED_NAME,
+      billingEmail: 'finance@corp.com',
+      billingCompany: 'Finance Co',
+      billingContactName: 'Finance',
+      billingAddress: '4 Street',
+      taxId: 'TAX-4',
       amountCents: 300,
     });
     expect(byId(db._state.orders, 'ord_done')).toMatchObject({
@@ -3933,4 +3957,24 @@ describe('DSAR CSV formula injection', () => {
     expect(row.jobTitle).toBe(`'${payload}`);
     expect(row.eventName).toBe(`'${payload}`);
   });
+});
+
+it.each([{ status: 'FAILED' }, { activeErasureKey: 'changed-claim' }])('rejects completion when its claim changes after the barrier: %s', async changed => {
+  const db = createMockDb({ registrations: [makeReg()] });
+  const before = structuredClone(db._state.registrations);
+  db._throwNext('dataSubjectRequest.update', undefined, tables => Object.assign(tables.requests[0], changed));
+  await expect(eraseDataSubject(db, ERASE_INPUT)).rejects.toMatchObject({ code: 'P2025' });
+  expect(db._state.registrations).toEqual(before);
+  expect(db._state.requests[0]).toMatchObject({ status: 'FAILED', notes: 'ERASURE_FAILED' });
+  expect(db._state.audits).toEqual([]);
+});
+it('uses admitted registration lookup results under another verified mailbox', async () => {
+  const db = createMockDb({ registrations: [makeReg({ email: 'other-mailbox@example.com' }), makeOtherReg()] });
+  const neighbour = structuredClone(db._state.registrations[1]);
+  const result = await eraseDataSubject(db, ERASE_INPUT);
+  expect(result.registrationsUpdated).toBe(1);
+  expect(db._state.registrations[0]).toMatchObject({ email: anonymizeEmail('other-mailbox@example.com'), firstName: REDACTED_NAME, clerkUserId: 'user_subject' });
+  expect(db._state.registrations[1]).toEqual(neighbour);
+  expect(db._state.requests[0]).toMatchObject({ status: 'COMPLETED', activeErasureKey: null });
+  assertTxOnlyWrites(db, [['registration', 'updateMany'], ['dataSubjectRequest', 'update']]);
 });
