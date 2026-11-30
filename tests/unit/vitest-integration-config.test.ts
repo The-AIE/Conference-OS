@@ -31,10 +31,14 @@ describe("vitest integration config", () => {
     expect(includeText).not.toContain("tests/spec");
   });
 
-  it("excludes the standalone proof scripts that exit on import", () => {
+  it("excludes the data-subject proof scripts that exit on import", () => {
     const exclude = integrationConfig.test?.exclude ?? [];
     expect(exclude).toContain("tests/integration/data-subject-coverage.integration.ts");
     expect(exclude).toContain("tests/integration/data-subject-erasure.integration.ts");
+  });
+
+  it("excludes the volunteer proof scripts that exit on import", () => {
+    const exclude = integrationConfig.test?.exclude ?? [];
     expect(exclude).toContain("tests/integration/volunteer-privacy.integration.ts");
     expect(exclude).toContain("tests/integration/volunteer-program.integration.ts");
     expect(exclude).toContain("tests/integration/volunteer-purge.integration.ts");
