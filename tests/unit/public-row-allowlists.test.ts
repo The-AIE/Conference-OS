@@ -67,7 +67,8 @@ const session = {
   ...privateFields('Session', ['speakerClerkUserId', 'recapSummary', 'newsletterSummary', 'recapAiGeneratedAt', 'seedBatch']),
   id: 'session-1', title: 'Public session', description: 'Session description', isPublished: true,
   eventId: event.id, event, startTime: date, endTime: date, createdAt: date,
-  track: null, room: null, speakerName: null,
+  track: { id: 'track-1', name: 'Public track', color: '#123456', ...privateFields('Track', ['seedBatch']) },
+  room: { id: 'room-1', name: 'Public room', ...privateFields('Room', ['notes', 'avEquipment']) }, speakerName: null,
   virtualSession: { ...privateFields('VirtualSession', ['hostUrl', 'streamKey', 'youtubeStreamKey', 'joinUrl', 'externalId', 'streamUrl', 'youtubeVideoId']),
     id: 'virtual-1', provider: 'ZOOM', status: 'SCHEDULED', registrationUrl: null,
     recordingUrl: 'https://example.com/public-replay', createdAt: date, updatedAt: date },
@@ -103,13 +104,42 @@ it('virtual metadata never queries private virtual credentials', async () => {
   expect(mocks.session.mock.calls[0][0].select).not.toHaveProperty('virtualSession');
 });
 it('v1 detail excludes event and venue sentinels from JSON', async () => {
+  mocks.event.mockImplementation((query: Query) => project({ ...event, sessions: [session], tracks: [session.track] }, query));
   const response = await GET(new NextRequest('https://example.com/api/v1/events/test-event'), { params: Promise.resolve({ slug: event.slug }) });
   expect(response.status).toBe(200);
   const body = await response.json();
   expect(JSON.stringify(body)).not.toContain('SENTINEL_private_');
   expect(body.data.name).toBe('Public conference');
   expect(body.data.venue.name).toBe('Public hall');
+  expect(body.data.sessions[0].room).toEqual({ id: 'room-1', name: 'Public room' });
+  expect(body.data.sessions[0].track).toEqual({ id: 'track-1', name: 'Public track' });
   expect(Object.keys(body.data).sort()).toEqual(['id', 'name', 'slug', 'description', 'startDate', 'endDate', 'status', 'totalCapacity', 'eventFormat', 'createdAt', 'venue', 'ticketTypes', 'tracks', 'sessions', 'faqItems'].sort());
+});
+
+it('all three public surfaces explicitly select relation columns', async () => {
+  await RegisterPage({ params });
+  const registration = mocks.event.mock.calls[0][0].select;
+  expect(registration.ticketTypes.select.id).toBe(true);
+  expect(registration.registrationQuestions.select.label).toBe(true);
+  await VirtualPage({ params });
+  const virtual = mocks.session.mock.calls[0][0].select;
+  expect(virtual.event.select.slug).toBe(true);
+  expect(virtual.room).toEqual({ select: { name: true } });
+  expect(virtual.track).toEqual({ select: { name: true, color: true } });
+  expect(virtual.virtualSession).toEqual({ select: {
+    id: true, provider: true, status: true, recordingUrl: true,
+    attendeeCount: true, peakConcurrent: true, avgWatchTime: true,
+  } });
+  await GET(new NextRequest('https://example.com/api/v1/events/test-event'), { params: Promise.resolve({ slug: event.slug }) });
+  const detail = mocks.event.mock.calls[1][0].select;
+  expect(detail.venue).toEqual({ select: {
+    id: true, name: true, address: true, city: true, state: true,
+    zip: true, country: true, website: true, mapUrl: true,
+    parkingInfo: true, accessibilityInfo: true,
+  } });
+  expect(detail.sessions.select.room).toEqual({ select: { id: true, name: true } });
+  expect(detail.sessions.select.track).toEqual({ select: { id: true, name: true } });
+  expect(detail.sessions.select).not.toHaveProperty('virtualSession');
 });
 
 it.each([false, true])('virtual page keeps ended-session recordings public (link only: %s)', async linkOnly => {

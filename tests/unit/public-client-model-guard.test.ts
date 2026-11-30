@@ -8,76 +8,128 @@ import ts from 'typescript';
 import { expect, it } from 'vitest';
 
 const models = new Set(['Event', 'Session', 'VirtualSession', 'Registration', 'Venue', 'TicketType']);
+// Read the schema contract so newly added relations cannot silently act like scalar fields.
+const schemaModels = [...readFileSync('prisma/schema.prisma', 'utf8').matchAll(/^model (\w+) \{([^]*?)^\}/gm)];
+const modelNames = new Set(schemaModels.map(([, name]) => name));
+const relations = new Map(schemaModels.map(([, name, body]) => [name,
+  new Map([...body.matchAll(/^\s*(\w+)\s+(\w+)(?:\[\]|\?)?\s/gm)]
+    .filter(([, , type]) => modelNames.has(type)).map(([, field, type]) => [field, type])),
+]));
+function hasExplicitRelations(model: string, query: ts.TypeNode | undefined): boolean {
+  if (!query || !ts.isTypeLiteralNode(query)) return false;
+  const property = (name: string) => query.members.find(member => member.name &&
+    (ts.isIdentifier(member.name) || ts.isStringLiteral(member.name)) && member.name.text === name);
+  if (property('include')) return false;
+  const select = property('select');
+  if (!select || !ts.isPropertySignature(select) || !select.type || !ts.isTypeLiteralNode(select.type)) return false;
+  return select.type.members.every(member => {
+    if (!ts.isPropertySignature(member) || !member.name || !(ts.isIdentifier(member.name) || ts.isStringLiteral(member.name))) return false;
+    const relatedModel = relations.get(model)?.get(member.name.text);
+    if (!relatedModel || member.type && ts.isLiteralTypeNode(member.type) && member.type.literal.kind === ts.SyntaxKind.FalseKeyword) return true;
+    return hasExplicitRelations(relatedModel, member.type);
+  });
+}
 // Exact path:type-reference entries only; each exception must explain its safe boundary.
 const exceptions: Record<string, string> = {};
 function findings(file: string, text: string, load = (path: string) => existsSync(path) ? readFileSync(path, 'utf8') : undefined): string[] {
   const source = ts.createSourceFile(file, text, ts.ScriptTarget.Latest, true, ts.ScriptKind.TSX);
   if (!source.statements.some(s => ts.isExpressionStatement(s) && ts.isStringLiteral(s.expression) && s.expression.text === 'use client')) return [];
-  const imports = new Map<string, string>();
-  const namespaces = new Set<string>();
-  for (const node of source.statements) {
-    if (!ts.isImportDeclaration(node) || !ts.isStringLiteral(node.moduleSpecifier) || node.moduleSpecifier.text !== '@prisma/client') continue;
-    const bindings = node.importClause?.namedBindings;
-    if (bindings && ts.isNamespaceImport(bindings)) namespaces.add(bindings.name.text);
-    if (bindings && ts.isNamedImports(bindings)) for (const item of bindings.elements) {
-      const name = item.propertyName?.text ?? item.name.text;
-      if (models.has(name)) imports.set(item.name.text, name);
-      if (name === 'Prisma') namespaces.add(item.name.text);
-    }
-  }
   const found: string[] = [];
   const visited = new Set<string>();
-  // Follow imported DTO aliases, but never traverse imported action/function bodies.
-  function inspectImportedType(name: string) {
-    for (const declaration of source.statements) {
-      if (!ts.isImportDeclaration(declaration) || !ts.isStringLiteral(declaration.moduleSpecifier)) continue;
-      const bindings = declaration.importClause?.namedBindings;
-      if (!bindings || !ts.isNamedImports(bindings)) continue;
-      const binding = bindings.elements.find(item => item.name.text === name);
-      if (!binding) continue;
-      const spec = declaration.moduleSpecifier.text;
-      const base = spec.startsWith('.') ? join(dirname(file), spec) : spec.startsWith('@/') ? join('src', spec.slice(2)) : null;
-      if (!base) continue;
-      for (const path of [base + '.ts', base + '.tsx', join(base, 'index.ts')]) {
-        const imported = load(path);
-        if (imported === undefined || visited.has(path + name)) continue;
-        visited.add(path + name);
-        const parsed = ts.createSourceFile(path, imported, ts.ScriptTarget.Latest, true);
-        const target = binding.propertyName?.text ?? binding.name.text;
-        const types = parsed.statements.filter(n => (ts.isTypeAliasDeclaration(n) || ts.isInterfaceDeclaration(n)) && n.name.text === target);
-        const imports = parsed.statements.filter(ts.isImportDeclaration).map(n => n.getText(parsed)).join('\n');
-        for (const type of types) {
-          found.push(...findings(file, `'use client';\n${imports}\n${type.getText(parsed)}`, () => undefined));
+  const sources = new Map<string, ts.SourceFile>([[file, source]]);
+  const bindingsBySource = new Map<ts.SourceFile, { imports: Map<string, string>; namespaces: Set<string> }>();
+  function importedSource(from: ts.SourceFile, spec: string) {
+    const base = spec.startsWith('.') ? join(dirname(from.fileName), spec) : spec.startsWith('@/') ? join('src', spec.slice(2)) : null;
+    if (!base) return;
+    for (const path of [base + '.ts', base + '.tsx', join(base, 'index.ts'), join(base, 'index.tsx')]) {
+      if (sources.has(path)) return sources.get(path);
+      const text = load(path);
+      if (text === undefined) continue;
+      const parsed = ts.createSourceFile(path, text, ts.ScriptTarget.Latest, true, ts.ScriptKind.TSX);
+      sources.set(path, parsed);
+      return parsed;
+    }
+  }
+  // Keep the original declaration context so relative imports and local aliases resolve.
+  // Traverse only referenced types, never imported action/function bodies or unrelated types.
+  function inspectType(context: ts.SourceFile, name: string) {
+    const key = `${context.fileName}:${name}`;
+    if (visited.has(key)) return;
+    visited.add(key);
+    for (const declaration of context.statements) {
+      if ((ts.isTypeAliasDeclaration(declaration) || ts.isInterfaceDeclaration(declaration)) && declaration.name.text === name) {
+        visit(declaration, context);
+      }
+      if (ts.isImportDeclaration(declaration) && ts.isStringLiteral(declaration.moduleSpecifier)) {
+        const bindings = declaration.importClause?.namedBindings;
+        if (!bindings || !ts.isNamedImports(bindings)) continue;
+        const binding = bindings.elements.find(item => item.name.text === name);
+        if (!binding) continue;
+        if (declaration.moduleSpecifier.text === '@prisma/client' && models.has(binding.propertyName?.text ?? name)) {
+          found.push(`${file}:${name}`);
+          continue;
         }
+        const imported = importedSource(context, declaration.moduleSpecifier.text);
+        if (imported) inspectType(imported, binding.propertyName?.text ?? binding.name.text);
+      }
+      if (ts.isExportDeclaration(declaration) && declaration.moduleSpecifier && ts.isStringLiteral(declaration.moduleSpecifier)) {
+        const clause = declaration.exportClause;
+        const binding = clause && ts.isNamedExports(clause) ? clause.elements.find(item => item.name.text === name) : undefined;
+        if (clause && !binding) continue;
+        if (declaration.moduleSpecifier.text === '@prisma/client' && models.has(binding?.propertyName?.text ?? name)) {
+          found.push(`${file}:${name}`);
+          continue;
+        }
+        const imported = importedSource(context, declaration.moduleSpecifier.text);
+        if (imported) inspectType(imported, binding?.propertyName?.text ?? name);
       }
     }
   }
-  function visit(node: ts.Node) {
+  function prismaBindings(context: ts.SourceFile) {
+    const cached = bindingsBySource.get(context);
+    if (cached) return cached;
+    const imports = new Map<string, string>();
+    const namespaces = new Set<string>();
+    for (const declaration of context.statements) {
+      if (!ts.isImportDeclaration(declaration) || !ts.isStringLiteral(declaration.moduleSpecifier) || declaration.moduleSpecifier.text !== '@prisma/client') continue;
+      const bindings = declaration.importClause?.namedBindings;
+      if (bindings && ts.isNamespaceImport(bindings)) namespaces.add(bindings.name.text);
+      if (bindings && ts.isNamedImports(bindings)) for (const item of bindings.elements) {
+        const name = item.propertyName?.text ?? item.name.text;
+        if (models.has(name)) imports.set(item.name.text, name);
+        if (name === 'Prisma') namespaces.add(item.name.text);
+      }
+    }
+    const result = { imports, namespaces };
+    bindingsBySource.set(context, result);
+    return result;
+  }
+  function visit(node: ts.Node, context: ts.SourceFile) {
+    const { imports, namespaces } = prismaBindings(context);
     if (ts.isTypeReferenceNode(node)) {
       const name = node.typeName;
       if (ts.isQualifiedName(name) && ts.isIdentifier(name.left) && namespaces.has(name.left.text) && name.right.text.endsWith('GetPayload') && models.has(name.right.text.replace(/GetPayload$/, ''))) {
-        const query = node.typeArguments?.[0];
-        const selected = query && ts.isTypeLiteralNode(query) && query.members.some(member => member.name?.getText(source) === 'select');
-        if (!selected) found.push(`${file}:${node.getText(source)}`);
+        if (!hasExplicitRelations(name.right.text.replace(/GetPayload$/, ''), node.typeArguments?.[0])) found.push(`${file}:${node.getText(context)}`);
       }
       const model = ts.isIdentifier(name) ? imports.get(name.text)
         : ts.isIdentifier(name.left) && namespaces.has(name.left.text) && models.has(name.right.text) ? name.right.text : undefined;
-      if (!model && ts.isIdentifier(name)) inspectImportedType(name.text);
+      if (!model && ts.isIdentifier(name)) inspectType(context, name.text);
       if (model) {
         const parent = node.parent;
         // An explicit literal Pick is an allowlist; Omit/Partial/arrays/intersections are not.
-        const pick = ts.isTypeReferenceNode(parent) && parent.typeName.getText(source) === 'Pick' && parent.typeArguments?.[0] === node;
+        const pick = ts.isTypeReferenceNode(parent) && parent.typeName.getText(context) === 'Pick' && parent.typeArguments?.[0] === node;
         const keys = pick ? parent.typeArguments?.[1] : undefined;
         const literalKeys = keys && (ts.isLiteralTypeNode(keys) && ts.isStringLiteral(keys.literal) || ts.isUnionTypeNode(keys) && keys.types.every(k => ts.isLiteralTypeNode(k) && ts.isStringLiteral(k.literal)));
-        if (!literalKeys) found.push(`${file}:${node.getText(source)}`);
+        if (!literalKeys) found.push(`${file}:${node.getText(context)}`);
       }
     }
-    if (ts.isImportTypeNode(node) && node.argument.getText(source).includes('@prisma/client') && node.qualifier && models.has(node.qualifier.getText(source))) {
-      found.push(`${file}:${node.getText(source)}`);
+    if (ts.isImportTypeNode(node) && node.argument.getText(context).includes('@prisma/client') && node.qualifier && models.has(node.qualifier.getText(context))) {
+      found.push(`${file}:${node.getText(context)}`);
     }
-    ts.forEachChild(node, visit);
+    if (ts.isExpressionWithTypeArguments(node) && ts.isIdentifier(node.expression)) inspectType(context, node.expression.text);
+    ts.forEachChild(node, child => visit(child, context));
   }
-  visit(source);
+  visit(source, source);
   return [...new Set(found)];
 }
 function files(dir: string): string[] {
@@ -113,9 +165,56 @@ it('rejects whole models hidden behind an imported DTO alias or inline import', 
   expect(findings('fixture.tsx', `'use client'; interface Props { event: import('@prisma/client').Event }`)).toHaveLength(1);
 });
 
+it('follows local aliases, nested properties, transitive imports and re-exports in imported DTOs', () => {
+  const client = `'use client'; import type { UnsafeDTO } from './dto'; interface Props { event: UnsafeDTO }`;
+  for (const declaration of ['Row', '{ event: Row }', '{ events: Row[] }']) {
+    const sources: Record<string, string> = {
+      'dto.ts': `import type { Event } from '@prisma/client'; type Row = Event; export type UnsafeDTO = ${declaration};`,
+    };
+    expect(findings('fixture.tsx', client, path => sources[path])).toEqual(['fixture.tsx:Event']);
+  }
+  const sources: Record<string, string> = {
+    'dto.ts': `import type { Row as LocalRow } from './nested/barrel'; export interface UnsafeDTO { event: LocalRow }`,
+    'nested/barrel.ts': `export { Row } from './row';`,
+    'nested/row.ts': `import type { Event } from '@prisma/client'; export type Row = Event;`,
+  };
+  expect(findings('fixture.tsx', client, path => sources[path])).toEqual(['fixture.tsx:Event']);
+  sources['nested/row.ts'] = `export { Event as Row } from '@prisma/client';`;
+  expect(findings('fixture.tsx', client, path => sources[path])).toEqual(['fixture.tsx:Row']);
+  sources['nested/row.ts'] = `import type { Event } from '@prisma/client'; export interface Row extends Event {}`;
+  expect(findings('fixture.tsx', client, path => sources[path])).toEqual(['fixture.tsx:Event']);
+});
+
+it('terminates cyclic DTO imports while inspecting their model properties and accepts explicit DTOs', () => {
+  const client = `'use client'; import type { DTO } from './dto'; interface Props { event: DTO }`;
+  const sources: Record<string, string> = {
+    'dto.ts': `import type { Other } from './nested/other'; export interface DTO { next?: Other }`,
+    'nested/other.ts': `import type { DTO } from '../dto'; import type { Event } from '@prisma/client'; export interface Other { next?: DTO; event: Event }`,
+  };
+  expect(findings('fixture.tsx', client, path => sources[path])).toEqual(['fixture.tsx:Event']);
+  sources['nested/other.ts'] = `import type { DTO } from '../dto'; import type { Event } from '@prisma/client'; type Unused = Event; export interface Other { next?: DTO; event: Pick<Event, 'id' | 'name'> }`;
+  expect(findings('fixture.tsx', client, path => sources[path])).toEqual([]);
+});
+
 it('rejects Prisma payload types with implicit whole rows and accepts explicit selects', () => {
   const source = (query: string) => `'use client'; import type { Prisma } from '@prisma/client'; type DTO = Prisma.EventGetPayload<${query}>;`;
   expect(findings('fixture.tsx', source('{}'))).toHaveLength(1);
   expect(findings('fixture.tsx', source('{ include: { venue: true } }'))).toHaveLength(1);
   expect(findings('fixture.tsx', source('{ select: { id: true; name: true } }'))).toEqual([]);
+});
+
+it('rejects whole relations at every depth of an explicit Prisma select', () => {
+  const source = (query: string) => `'use client'; import type { Prisma } from '@prisma/client'; type DTO = Prisma.EventGetPayload<${query}>;`;
+  for (const query of [
+    '{ select: { id: true; venue: true } }',
+    '{ select: { venue: { include: { rooms: true } } } }',
+    '{ select: { venue: { select: { id: true; rooms: true } } } }',
+    '{ select: { sessions: { select: { id: true; virtualSession: true } } } }',
+    '{ select: { sessions: { select: { room: true; track: true } } } }',
+  ]) expect(findings('fixture.tsx', source(query))).toHaveLength(1);
+  for (const query of [
+    '{ select: { id: true; features: true; venue: false } }',
+    '{ select: { venue: { select: { name: true; rooms: { select: { name: true } } } } } }',
+    '{ select: { sessions: { select: { virtualSession: { select: { status: true } }; room: { select: { name: true } }; track: { select: { name: true } } } } } }',
+  ]) expect(findings('fixture.tsx', source(query))).toEqual([]);
 });
