@@ -48,7 +48,7 @@ describe('event API schedule gate', () => {
     expect(body.data.sessions).toEqual([]);
     expect(mocks.eventFindUnique).toHaveBeenCalledWith(
       expect.objectContaining({
-        include: expect.objectContaining({
+        select: expect.objectContaining({
           sessions: expect.objectContaining({ where: { isPublished: true } }),
         }),
       })

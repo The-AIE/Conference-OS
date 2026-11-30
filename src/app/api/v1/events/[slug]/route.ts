@@ -39,8 +39,15 @@ export async function GET(
     const { slug } = await params;
     const event = await prisma.event.findUnique({
       where: { slug },
-      include: {
-        venue: true,
+      select: {
+        id: true, name: true, slug: true, description: true,
+        startDate: true, endDate: true, status: true, totalCapacity: true,
+        eventFormat: true, createdAt: true, scheduleStatus: true,
+        venue: { select: {
+          id: true, name: true, address: true, city: true, state: true,
+          zip: true, country: true, website: true, mapUrl: true,
+          parkingInfo: true, accessibilityInfo: true,
+        } },
         ticketTypes: {
           select: {
             id: true,
@@ -87,10 +94,12 @@ export async function GET(
       return apiError("API key is not authorized for this event", 403);
     }
 
-    return apiResponse({
-      ...event,
-      sessions: isSchedulePublished(event.scheduleStatus) ? event.sessions : [],
-    });
+    const { scheduleStatus, ...publicEvent } = event;
+    const response: typeof publicEvent = {
+      ...publicEvent,
+      sessions: isSchedulePublished(scheduleStatus) ? event.sessions : [],
+    };
+    return apiResponse(response);
   } catch (error) {
     if (isNextControlFlowError(error)) throw error;
     log.error("GET /api/v1/events/[slug] error:", error);

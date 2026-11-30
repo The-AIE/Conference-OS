@@ -138,3 +138,12 @@ or authorize contact verification. Confirmation links for tickets that have neve
 been transferred keep their existing expiry. If you receive a transferred ticket,
 use a confirmation link issued for your current registration, rather than a link
 forwarded by the previous holder.
+
+### Joining virtual sessions
+
+To open a live virtual session, register for the event and sign in with the
+account linked to your confirmed registration. The session page loads your
+join link after checking that registration; event staff and site administrators
+can also join. An anonymous visit or a standalone webinar signup does not
+unlock the live room. Published recordings remain available after the session
+ends without requiring registration.
