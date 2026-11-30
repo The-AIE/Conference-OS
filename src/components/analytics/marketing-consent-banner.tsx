@@ -35,7 +35,7 @@ function choose(value: MarketingConsent): void {
  * Asks once whether optional analytics and marketing cookies may run, and
  * again when the visitor opens "Cookie preferences". Fixed-position, so it
  * does not shift the page. It renders only after hydration, and only when a
- * parent decided this install has trackers configured.
+ * parent includes optional tracking (including the first-party tracker).
  */
 export function MarketingConsentBanner() {
   const hydrated = useHydrated();

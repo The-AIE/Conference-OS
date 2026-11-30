@@ -76,6 +76,8 @@ vi.mock("@/components/space-background", () => ({
   SpaceBackground: () => null,
 }));
 
+import { MarketingTrackersProvider } from "@/components/analytics/marketing-trackers-context";
+import { SiteConsentBanner } from "@/components/analytics/site-analytics";
 import EventPublicLayout from "@/app/(public)/events/[eventSlug]/layout";
 import {
   MARKETING_CONSENT_KEY,
@@ -134,13 +136,15 @@ async function renderEventLayout(overrides: Record<string, unknown> = {}) {
     children: "Page body",
     params: Promise.resolve({ eventSlug: "example-conf" }),
   });
-  return render(element);
+  // Compose the consent boundary supplied by the parent public layout.
+  return render(createElement(MarketingTrackersProvider, { present: true }, element, createElement(SiteConsentBanner)));
 }
 
 beforeEach(() => {
   window.localStorage.clear();
   writeMarketingConsent("denied");
   window.localStorage.removeItem(MARKETING_CONSENT_KEY);
+  document.cookie = "marketing-consent=; Max-Age=0; Path=/";
   stubTrackerEnv();
 });
 afterEach(() => {
@@ -154,7 +158,7 @@ describe("event layout consent when the only tracker is custom head", () => {
     const view = await renderEventLayout({
       customHeadScripts: `<script src="https://www.googletagmanager.com/gtag/js?id=${GA}"></script>`,
     });
-    expect(view.getByTestId("marketing-consent-banner")).toBeTruthy();
+    expect(view.getAllByTestId("marketing-consent-banner")).toHaveLength(1);
     expect(view.getByTestId("cookie-preferences-button")).toBeTruthy();
     expect(view.container.querySelector("script")).toBeNull();
     expect(view.container.innerHTML).not.toContain("googletagmanager");
@@ -165,21 +169,21 @@ describe("event layout consent when the only tracker is custom head", () => {
     );
   });
 
-  it("renders no banner when nothing is held", async () => {
+  it("offers first-party consent even when no third-party tracker is held", async () => {
     stubTrackerEnv({ TRACKER_VENDORS: "ga" });
     const empty = await renderEventLayout();
-    expect(empty.queryByTestId("marketing-consent-banner")).toBeNull();
-    expect(empty.queryByTestId("cookie-preferences-button")).toBeNull();
+    expect(empty.getAllByTestId("marketing-consent-banner")).toHaveLength(1);
+    expect(empty.getByTestId("cookie-preferences-button")).toBeTruthy();
     expect(empty.container.querySelector("script")).toBeNull();
     empty.unmount();
 
     const immediateOnly = await renderEventLayout({
       customHeadScripts: '<script src="https://js.stripe.com/v3"></script>',
     });
-    expect(immediateOnly.queryByTestId("marketing-consent-banner")).toBeNull();
+    expect(immediateOnly.getAllByTestId("marketing-consent-banner")).toHaveLength(1);
     expect(
-      immediateOnly.queryByTestId("cookie-preferences-button"),
-    ).toBeNull();
+      immediateOnly.getByTestId("cookie-preferences-button"),
+    ).toBeTruthy();
     expect(
       immediateOnly.container.querySelector("script")?.getAttribute("src"),
     ).toBe("https://js.stripe.com/v3");

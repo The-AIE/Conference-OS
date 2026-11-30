@@ -61,13 +61,15 @@ function CookieTemplateFallback() {
         <li>Protecting forms and APIs against cross-site request forgery</li>
         <li>Maintaining shopping-cart or multi-step registration state</li>
         <li>
-          Remembering a cookie-preference decision in this browser&apos;s local
-          storage (not a cookie sent to the server) so we do not re-prompt every
-          page load when optional analytics are enabled
+          Remembering your choice in the marketing-consent cookie for one year.
+          It contains only granted or denied and is sent to this site on each
+          request. Local storage also notifies other tabs; it does not authorize
+          tracking. A previous local-storage-only choice requires a new choice.
         </li>
         <li>
-          Recording referral or attribution codes required to complete a
-          registration flow you initiated
+          Remembering an inbound referral code in cos_ref for up to 90 days.
+          Referral-link counting and registration referral credit operate
+          separately from optional page-view tracking.
         </li>
       </ul>
 
@@ -79,43 +81,29 @@ function CookieTemplateFallback() {
         you add that capability and update this policy.
       </p>
       <p>
-        Where required, analytics cookies are set only after you opt in (or after
-        another valid lawful basis your counsel approves). You can change your
-        choice at any time (see Section 5).
+        Optional analytics and marketing trackers stay off until you accept.
+        You can change your choice at any time using Cookie preferences.
       </p>
 
       <h2>4. What our analytics actually measure</h2>
       <p>
-        When analytics are enabled, we typically measure aggregate product and
-        marketing performance, such as:
+        Before you accept, the first-party tracker records no page views, even
+        aggregate counts, and sets no visitor or UTM cookies. It stores no click
+        IDs and attaches no visitor, UTM, or click-ID attribution to a registration.
       </p>
-      <ul>
-        <li>Page views, referrers, and navigation paths through the site</li>
-        <li>
-          Which Event pages, speaker profiles, and schedule views are most used
-        </li>
-        <li>
-          Funnel steps for registration (for example, view ticket → start
-          checkout → complete registration), without storing full payment card
-          data in analytics tools
-        </li>
-        <li>
-          Device category, browser family, and approximate geographic region
-          (city/country level, not precise GPS)
-        </li>
-        <li>
-          Campaign performance for links that include UTM parameters (source,
-          medium, campaign)
-        </li>
-        <li>
-          Error rates and performance signals that help us fix broken pages
-        </li>
-      </ul>
       <p>
-        Analytics tools may assign a pseudonymous identifier to your browser so
-        visits can be counted as part of a session. We configure tools to avoid
-        collecting unnecessary free-text fields that might contain personal
-        data. Tool name(s) used in production:{' '}
+        After you accept, the first-party tracker records page paths, external
+        referrers, user agents, UTM campaign fields, and supported advertising
+        click IDs (gclid, gbraid, wbraid, fbclid, msclkid) and keywords. The cos_vid
+        cookie identifies a browser pseudonymously for up to one year;
+        cos_utm_first and cos_utm_last hold campaign attribution for up to 90 days.
+        With consent still granted at registration, the visitor ID and campaign
+        attribution can be linked to that registration, including click IDs from
+        page views for the same event. These records are not anonymous aggregates.
+      </p>
+      <p>
+        Configured third-party analytics and marketing tags also require consent.
+        The operator must disclose the vendors and their collection practices:
         <code>[ANALYTICS PROVIDER(S)]</code>.
       </p>
 
@@ -124,10 +112,9 @@ function CookieTemplateFallback() {
       <ul>
         <li>
           <strong>On-site preference centre:</strong> the Cookie preferences
-          control in the site footer, shown when this install has enabled
-          optional analytics. Open it to allow or refuse those cookies. The
-          choice is stored in this browser. If storage is blocked, it lasts
-          for the current page view only.
+          control in the public site footer. Open it to allow or refuse optional
+          tracking. If your browser cannot save the consent cookie, the prompt
+          stays open and the previous saved choice, if any, still applies.
         </li>
         <li>
           <strong>Browser settings:</strong> most browsers let you block or
@@ -141,11 +128,13 @@ function CookieTemplateFallback() {
         </li>
       </ul>
       <p>
-        Withdrawing analytics consent does not affect essential cookies needed to
-        run the site. Choosing decline after you had accepted reloads the page
-        so the optional tags are left out of the next document. That reload
-        does not delete cookies those tags already set, and it does not erase
-        historical analytics events already collected in aggregate form.
+        Choosing Decline after accepting saves the new choice and reloads the
+        page. On the next request without granted consent, the first-party
+        tracking API records nothing and registration skips attribution.
+        The next public navigation or tracking request expires existing cos_vid,
+        cos_utm_first, and cos_utm_last cookies. Withdrawal does not erase
+        historical page views or registration attribution, or delete cookies
+        previously set by third-party tags. Essential cookies are unaffected.
       </p>
 
       <h2>6. Cookie duration</h2>
@@ -156,8 +145,9 @@ function CookieTemplateFallback() {
         </li>
         <li>
           <strong>Persistent cookies</strong> remain until they expire or you
-          delete them. Preference and analytics identifiers typically last from
-          days to months: <code>[ANALYTICS COOKIE MAX AGE]</code>.
+          delete them. The consent preference and first-party visitor cookie last up to one
+          year; first-party UTM cookies last up to 90 days. Third-party cookie
+          durations: <code>[ANALYTICS COOKIE MAX AGE]</code>.
         </li>
       </ul>
 

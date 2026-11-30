@@ -45,14 +45,12 @@ function request(body: Record<string, unknown>, cookies: string[]) {
 describe("page-view attribution tracking", () => {
   it("records a stored last touch without extending its cookie lifetime", async () => {
     const response = await POST(
-      request(
-        { path: "/events/demo" },
-        [
-          `${ATTRIBUTION_VISITOR_COOKIE}=visitor-1`,
-          `${ATTRIBUTION_FIRST_COOKIE}=${encodeUtmTouch({ source: "newsletter" })}`,
-          `${ATTRIBUTION_LAST_COOKIE}=${encodeUtmTouch({ source: "linkedin", medium: "social" })}`,
-        ],
-      ),
+      request({ path: "/events/demo" }, [
+        "marketing-consent=granted",
+        `${ATTRIBUTION_VISITOR_COOKIE}=visitor-1`,
+        `${ATTRIBUTION_FIRST_COOKIE}=${encodeUtmTouch({ source: "newsletter" })}`,
+        `${ATTRIBUTION_LAST_COOKIE}=${encodeUtmTouch({ source: "linkedin", medium: "social" })}`,
+      ]),
     );
 
     expect(response.status).toBe(204);
@@ -74,6 +72,7 @@ describe("page-view attribution tracking", () => {
           utm: { source: "google", medium: "cpc", campaign: "launch" },
         },
         [
+          "marketing-consent=granted",
           `${ATTRIBUTION_VISITOR_COOKIE}=visitor-1`,
           `${ATTRIBUTION_FIRST_COOKIE}=${encodeUtmTouch({ source: "newsletter" })}`,
         ],
@@ -100,7 +99,10 @@ describe("page-view attribution tracking", () => {
           eventSlug: "demo",
           clickIds: { gclid: "Cjw123", fbclid: "IwAR456", keyword: "ai+conf" },
         },
-        [`${ATTRIBUTION_VISITOR_COOKIE}=visitor-1`],
+        [
+          "marketing-consent=granted",
+          `${ATTRIBUTION_VISITOR_COOKIE}=visitor-1`,
+        ],
       ),
     );
 
@@ -114,5 +116,56 @@ describe("page-view attribution tracking", () => {
         keyword: "ai+conf",
       }),
     });
+  });
+});
+
+describe("first-party tracking consent (#529)", () => {
+  it.each([undefined, "denied", "yes", "GRANTED", ""])(
+    "records nothing and sets no identifier without an explicit grant (%s)",
+    async (choice) => {
+      const response = await POST(
+        request(
+          {
+            path: "/events/demo",
+            eventSlug: "demo",
+            referrer: "https://search.example/",
+            utm: { source: "search" },
+            clickIds: {
+              gclid: "click-test",
+              fbclid: "social-test",
+              msclkid: "search-test",
+            },
+          },
+          choice === undefined ? [] : [`marketing-consent=${choice}`],
+        ),
+      );
+      expect(response.status).toBe(204);
+      expect(response.headers.get("set-cookie")).toBeNull();
+      expect(mocks.pageViewCreate).not.toHaveBeenCalled();
+      expect(mocks.eventFindUnique).not.toHaveBeenCalled();
+    },
+  );
+
+  it("stops on the next request after withdrawal, even with an old visitor cookie", async () => {
+    await POST(
+      request({ path: "/events/demo", clickIds: { gclid: "click-test" } }, [
+        "marketing-consent=granted",
+      ]),
+    );
+    expect(mocks.pageViewCreate).toHaveBeenCalledTimes(1);
+    const response = await POST(
+      request(
+        { path: "/events/demo/register", clickIds: { gclid: "new-click" } },
+        [
+          "marketing-consent=denied",
+          `${ATTRIBUTION_VISITOR_COOKIE}=old-visitor`,
+        ],
+      ),
+    );
+    expect(mocks.pageViewCreate).toHaveBeenCalledTimes(1);
+    expect(response.headers.get("set-cookie")).toContain("cos_vid=;");
+    expect(response.headers.get("set-cookie")).toContain(
+      "Expires=Thu, 01 Jan 1970",
+    );
   });
 });

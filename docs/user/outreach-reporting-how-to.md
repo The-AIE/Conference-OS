@@ -173,6 +173,15 @@ for views per day, popular pages, and referrers.
 _Figure 2 — Readiness and performance signals are operational summaries; each
 must be interpreted in its event and data-source context._
 
+The first-party tracker records page views and campaign/click-ID attribution
+only after the visitor accepts optional tracking. Before acceptance it records
+nothing, including aggregate page counts. Registration receives visitor, UTM,
+and click-ID attribution only when consent is still granted. Declining through
+**Cookie preferences** stops tracking and new registration attribution on the
+next request; historical records remain. The choice is stored in a one-year
+`marketing-consent` cookie; old local-storage-only choices must be made again.
+Referral-link counts and referral credit remain separate from page-view tracking.
+
 Missing provider configuration, blocked tracking, consent choices, and date
 boundaries can make an accurate dashboard incomplete.
 

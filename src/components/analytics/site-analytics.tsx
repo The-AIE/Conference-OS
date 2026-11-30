@@ -70,9 +70,9 @@ export function AnalyticsSnippets({
   return <ConsentGatedSnippets snippets={snippets} nonce={nonce} />;
 }
 
-/** The consent prompt, only when the site-level plan includes a tracker. */
+/** The public layout always includes the first-party tracker. */
 export function SiteConsentBanner() {
-  return siteHasTrackers() ? <MarketingConsentBanner /> : null;
+  return <MarketingConsentBanner />;
 }
 
 export async function SiteAnalytics({

@@ -21,10 +21,8 @@ import {
 import {
   AnalyticsSnippets,
   publicAnalyticsInputForEvent,
-  siteHasTrackers,
 } from '@/components/analytics/site-analytics';
 import { ConsentGatedMarkup } from '@/components/analytics/consent-gated-snippets';
-import { MarketingConsentBanner } from '@/components/analytics/marketing-consent-banner';
 import { MarketingTrackersProvider } from '@/components/analytics/marketing-trackers-context';
 import { EventPublicFooter } from '@/components/event-public-footer';
 import { ParentSiteFooter } from '@/components/parent-site-footer';
@@ -192,7 +190,6 @@ export default async function EventPublicLayout({
   // tracker that exists only in customHeadScripts (no event-plan snippet).
   const eventHoldsTrackers =
     eventAnalytics.event.length > 0 || customHeadParts.gated.length > 0;
-  const eventNeedsConsentBanner = eventHoldsTrackers && !siteHasTrackers();
 
   // Use Lora for Broadside only when the resolved font is the product fallback, geist. An inherited
   // organization font takes precedence just as an event-specific font does.
@@ -216,8 +213,6 @@ export default async function EventPublicLayout({
       {themeCss && <style dangerouslySetInnerHTML={{ __html: themeCss }} />}
 
       <AnalyticsSnippets snippets={eventAnalytics.event} nonce={nonce} />
-      {eventNeedsConsentBanner ? <MarketingConsentBanner /> : null}
-
       {/* Custom snippets for other platforms (admin-provided). Only
           allowlisted <script src> hosts are rendered and nonce-stamped.
           Inline bodies, on*= handlers, javascript: URLs, and unknown hosts

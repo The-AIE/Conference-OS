@@ -182,6 +182,7 @@ beforeEach(() => {
   window.localStorage.clear();
   writeMarketingConsent("denied");
   window.localStorage.removeItem(MARKETING_CONSENT_KEY);
+  document.cookie = "marketing-consent=; Max-Age=0; Path=/";
   stubTrackerEnv();
 });
 afterEach(() => {
@@ -206,7 +207,7 @@ describe("marketing consent store", () => {
     expect(window.localStorage.getItem(MARKETING_CONSENT_KEY)).toBe("granted");
   });
 
-  it("keeps the choice in memory when storage throws, and does not treat that as granted by default", () => {
+  it("keeps the choice in the cookie when localStorage throws, and does not grant by default", () => {
     vi.spyOn(Storage.prototype, "getItem").mockImplementation(() => {
       throw new Error("blocked");
     });
@@ -219,6 +220,7 @@ describe("marketing consent store", () => {
     vi.restoreAllMocks();
     writeMarketingConsent("granted");
     window.localStorage.removeItem(MARKETING_CONSENT_KEY);
+    document.cookie = "marketing-consent=; Max-Age=0; Path=/";
     expect(readMarketingConsent()).toBeNull();
   });
 
@@ -233,6 +235,7 @@ describe("marketing consent store", () => {
     expect(readMarketingConsent()).toBe("denied");
     writeMarketingConsent("granted");
     window.localStorage.removeItem(MARKETING_CONSENT_KEY);
+    document.cookie = "marketing-consent=; Max-Age=0; Path=/";
     expect(readMarketingConsent()).toBeNull();
   });
 
@@ -244,12 +247,17 @@ describe("marketing consent store", () => {
     vi.spyOn(Storage.prototype, "removeItem").mockImplementation(() => {
       throw new Error("blocked");
     });
+    vi.spyOn(document, "cookie", "set").mockImplementation(() => {
+      throw new Error("blocked");
+    });
     writeMarketingConsent("denied");
     expect(readMarketingConsent()).toBe("granted");
     vi.restoreAllMocks();
     window.localStorage.removeItem(MARKETING_CONSENT_KEY);
+    document.cookie = "marketing-consent=; Max-Age=0; Path=/";
     writeMarketingConsent("granted");
     window.localStorage.removeItem(MARKETING_CONSENT_KEY);
+    document.cookie = "marketing-consent=; Max-Age=0; Path=/";
     expect(readMarketingConsent()).toBeNull();
   });
 });
@@ -479,10 +487,10 @@ describe("ConsentGatedSnippets", () => {
 });
 
 describe("public layout", () => {
-  it("renders no banner and no tracker when nothing is configured", async () => {
+  it("offers consent for the first-party tracker without vendor configuration", async () => {
     const view = await renderPublicLayout();
-    expect(view.queryByTestId("marketing-consent-banner")).toBeNull();
-    expect(view.queryByTestId("cookie-preferences-button")).toBeNull();
+    expect(view.getByTestId("marketing-consent-banner")).toBeTruthy();
+    expect(view.getByTestId("cookie-preferences-button")).toBeTruthy();
     expectNoTracker(view.container);
     expect(view.getByText("Page body")).toBeTruthy();
   });
@@ -573,6 +581,9 @@ describe("cookie preferences", () => {
     vi.spyOn(Storage.prototype, "removeItem").mockImplementation(() => {
       throw new Error("blocked");
     });
+    vi.spyOn(document, "cookie", "set").mockImplementation(() => {
+      throw new Error("blocked");
+    });
     render(
       createElement(
         MarketingTrackersProvider,
@@ -589,7 +600,9 @@ describe("cookie preferences", () => {
     vi.restoreAllMocks();
     vi.unstubAllGlobals();
     window.localStorage.removeItem(MARKETING_CONSENT_KEY);
+    document.cookie = "marketing-consent=; Max-Age=0; Path=/";
     writeMarketingConsent("granted");
     window.localStorage.removeItem(MARKETING_CONSENT_KEY);
+    document.cookie = "marketing-consent=; Max-Age=0; Path=/";
   });
 });

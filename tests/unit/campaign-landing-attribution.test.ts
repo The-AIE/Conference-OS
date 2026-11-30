@@ -28,9 +28,8 @@ vi.mock("@/lib/db", () => ({
   },
 }));
 
-const { registrationAttributionData } = await import(
-  "@/lib/marketing-attribution-server"
-);
+const { registrationAttributionData } =
+  await import("@/lib/marketing-attribution-server");
 
 describe("campaign landing click-ID attribution round-trip (#979)", () => {
   beforeEach(() => {
@@ -40,6 +39,7 @@ describe("campaign landing click-ID attribution round-trip (#979)", () => {
   it("copies first/last-touch UTMs and click IDs onto the registration write payload", async () => {
     const visitorId = "visitor-campaign-1";
     mocks.cookieGet.mockImplementation((name: string) => {
+      if (name === "marketing-consent") return { value: "granted" };
       if (name === ATTRIBUTION_VISITOR_COOKIE) return { value: visitorId };
       if (name === ATTRIBUTION_FIRST_COOKIE) {
         return {
@@ -131,6 +131,7 @@ describe("campaign landing click-ID attribution round-trip (#979)", () => {
   it("does not copy event A's click IDs onto a registration for event B", async () => {
     const visitorId = "visitor-shared-cookie";
     mocks.cookieGet.mockImplementation((name: string) => {
+      if (name === "marketing-consent") return { value: "granted" };
       if (name === ATTRIBUTION_VISITOR_COOKIE) return { value: visitorId };
       return undefined;
     });
@@ -157,4 +158,27 @@ describe("campaign landing click-ID attribution round-trip (#979)", () => {
     expect(attribution.firstTouchClickIds).toBeUndefined();
     expect(attribution.lastTouchClickIds).toBeUndefined();
   });
+});
+
+describe("registration attribution consent (#529)", () => {
+  it.each([undefined, "denied", "yes"])(
+    "does not join historic identifiers or submitted UTMs without consent (%s)",
+    async (choice) => {
+      vi.clearAllMocks();
+      mocks.cookieGet.mockImplementation((name: string) => {
+        if (name === "marketing-consent")
+          return choice ? { value: choice } : undefined;
+        if (name === ATTRIBUTION_VISITOR_COOKIE)
+          return { value: "old-visitor" };
+        return { value: encodeUtmTouch({ source: "historic" }) };
+      });
+      mocks.pageViewFindMany.mockResolvedValue([{ gclid: "old-click" }]);
+      const attribution = await registrationAttributionData(
+        { source: "submitted" },
+        "evt_1",
+      );
+      expect(attribution).toEqual({});
+      expect(mocks.pageViewFindMany).not.toHaveBeenCalled();
+    },
+  );
 });

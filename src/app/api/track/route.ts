@@ -7,6 +7,7 @@ import { NextResponse } from 'next/server';
 import { z } from 'zod';
 import { isNextControlFlowError, parseBody } from '@/lib/api-validation';
 import { prisma } from '@/lib/db';
+import { MARKETING_CONSENT_KEY, parseMarketingConsent } from '@/lib/marketing-consent';
 import {
   ATTRIBUTION_COOKIE_MAX_AGE,
   ATTRIBUTION_FIRST_COOKIE,
@@ -59,6 +60,14 @@ function clickIdsFromTrackBody(body: {
 
 export async function POST(request: NextRequest) {
   try {
+    // No cookieless records: deny before reading the body or touching storage.
+    if (parseMarketingConsent(request.cookies.get(MARKETING_CONSENT_KEY)?.value) !== 'granted') {
+      const response = new NextResponse(null, { status: 204 });
+      for (const name of [ATTRIBUTION_VISITOR_COOKIE, ATTRIBUTION_FIRST_COOKIE, ATTRIBUTION_LAST_COOKIE]) {
+        if (request.cookies.has(name)) response.cookies.delete(name);
+      }
+      return response;
+    }
     const ip = clientIpFromRequest(request);
     const rl = await checkRateLimitPreset('public:track', ip, 'publicTrack');
     if (!rl.allowed) {
@@ -104,7 +113,7 @@ export async function POST(request: NextRequest) {
       }
     }
 
-    // Anonymous visitor id via cookie
+    // Pseudonymous visitor id, available only after consent
     const existing = request.cookies.get(ATTRIBUTION_VISITOR_COOKIE)?.value;
     const visitorId = existing || crypto.randomUUID();
     const bodyTouch = normalizeUtmTouch(body.utm);
