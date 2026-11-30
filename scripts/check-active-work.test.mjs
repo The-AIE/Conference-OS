@@ -283,36 +283,291 @@ test("fetchOpenPullRequests authenticates and paginates GitHub REST results", as
   assert.equal(requests[0].options.headers.Authorization, "Bearer test-token");
 });
 
-test("fetchOpenPullRequests waits for a rate limit and then succeeds", async () => {
-  const responses = [
+test("fetchOpenPullRequests follows the page retry state table", async (t) => {
+  const initialNow = 1_784_550_000_000;
+  const resetWithin = "1784550060";
+  const resetBeyond = "1784550361";
+  const resetAfterMixedRetries = "1784550240";
+  const failure = ({
+    status,
+    statusText,
+    remaining = null,
+    reset = null,
+    retryAfter = null,
+    message,
+    reason = null,
+    resetAt = null,
+  }) =>
+    `GitHub open pull request API request failed (${status} ${statusText}); ` +
+    `x-ratelimit-remaining=${remaining ?? "not provided"}; ` +
+    `x-ratelimit-reset=${reset ?? "not provided"}; ` +
+    `retry-after=${retryAfter ?? "not provided"}; ` +
+    `message=${JSON.stringify(message)}.` +
+    (reason ? ` ${reason}` : "") +
+    (resetAt
+      ? ` GitHub API primary rate limit resets at ${resetAt}. Re-run after that time.`
+      : "");
+  const success = () => apiResponse({ body: [pullRequest()] });
+  const serverError = (message = "temporarily unavailable") =>
+    apiResponse({
+      status: 503,
+      statusText: "Service Unavailable",
+      body: { message },
+    });
+  const secondary = (message = "secondary rate limit") =>
+    apiResponse({
+      status: 429,
+      statusText: "Too Many Requests",
+      body: { message },
+    });
+  const primary = (reset, message = "API rate limit exceeded") =>
     apiResponse({
       status: 403,
       statusText: "Forbidden",
-      body: { message: "API rate limit exceeded" },
+      body: { message },
       headers: {
         "x-ratelimit-remaining": "0",
-        "x-ratelimit-reset": "1784550060",
-        "retry-after": "2",
+        "x-ratelimit-reset": reset,
       },
-    }),
-    apiResponse({ body: [pullRequest()] }),
-  ];
-  let now = 1_784_550_000_000;
-  const sleeps = [];
+    });
+  const retryAfter = (seconds, reset = null) =>
+    apiResponse({
+      status: 429,
+      statusText: "Too Many Requests",
+      body: { message: "Please wait before retrying" },
+      headers: {
+        ...(reset === null
+          ? {}
+          : {
+              "x-ratelimit-remaining": "0",
+              "x-ratelimit-reset": reset,
+            }),
+        "retry-after": String(seconds),
+      },
+    });
+  const immediateFailure = (status, statusText, message) =>
+    apiResponse({ status, statusText, body: { message } });
 
-  const result = await fetchOpenPullRequests({
-    repository: "mrhinkle/conference-os",
-    token: "test-token",
-    fetchImpl: async () => responses.shift(),
-    nowImpl: () => now,
-    sleepImpl: async (milliseconds) => {
-      sleeps.push(milliseconds);
-      now += milliseconds;
+  const pageBudget = "Rate limit persisted through the 3-request page attempt budget.";
+  const waitBudget = "Retry would exceed the 5-minute page wait budget.";
+  const serverRetryUsed = "Only one server-error retry is allowed per page request.";
+  const scenarios = [
+    {
+      sequenceLabel: "200",
+      waitsLabel: "none",
+      outcomeLabel: "success",
+      responses: [success()],
+      waits: [],
+      outcome: "success",
     },
-  });
+    {
+      sequenceLabel: "503, 200",
+      waitsLabel: "1 s",
+      outcomeLabel: "success",
+      responses: [serverError(), success()],
+      waits: [1_000],
+      outcome: "success",
+    },
+    {
+      sequenceLabel: "503, 503",
+      waitsLabel: "1 s",
+      outcomeLabel: "fail: one 5xx retry",
+      responses: [serverError("first failure"), serverError("second failure")],
+      waits: [1_000],
+      outcome: failure({
+        status: 503,
+        statusText: "Service Unavailable",
+        message: "second failure",
+        reason: serverRetryUsed,
+      }),
+    },
+    {
+      sequenceLabel: "503, secondary, 200",
+      waitsLabel: "1 s; 60 s",
+      outcomeLabel: "success",
+      responses: [serverError(), secondary(), success()],
+      waits: [1_000, 60_000],
+      outcome: "success",
+    },
+    {
+      sequenceLabel: "secondary, secondary, 200",
+      waitsLabel: "60 s; 120 s",
+      outcomeLabel: "success",
+      responses: [secondary(), secondary(), success()],
+      waits: [60_000, 120_000],
+      outcome: "success",
+    },
+    {
+      sequenceLabel: "Retry-After: 2, 200",
+      waitsLabel: "2 s",
+      outcomeLabel: "success",
+      responses: [retryAfter(2), success()],
+      waits: [2_000],
+      outcome: "success",
+    },
+    {
+      sequenceLabel: "Retry-After: 301",
+      waitsLabel: "none",
+      outcomeLabel: "fail: wait cap + reset guidance",
+      responses: [retryAfter(301, resetWithin)],
+      waits: [],
+      outcome: failure({
+        status: 429,
+        statusText: "Too Many Requests",
+        remaining: "0",
+        reset: resetWithin,
+        retryAfter: "301",
+        message: "Please wait before retrying",
+        reason: waitBudget,
+        resetAt: "2026-07-20T12:21:00.000Z",
+      }),
+    },
+    {
+      sequenceLabel: "primary reset +60 s, 200",
+      waitsLabel: "60 s",
+      outcomeLabel: "success",
+      responses: [primary(resetWithin), success()],
+      waits: [60_000],
+      outcome: "success",
+    },
+    {
+      sequenceLabel: "primary reset +361 s",
+      waitsLabel: "none",
+      outcomeLabel: "fail: wait cap + reset guidance",
+      responses: [primary(resetBeyond, "Please wait before retrying")],
+      waits: [],
+      outcome: failure({
+        status: 403,
+        statusText: "Forbidden",
+        remaining: "0",
+        reset: resetBeyond,
+        message: "Please wait before retrying",
+        reason: waitBudget,
+        resetAt: "2026-07-20T12:26:01.000Z",
+      }),
+    },
+    {
+      sequenceLabel: "secondary, secondary, primary exhausted",
+      waitsLabel: "60 s; 120 s",
+      outcomeLabel: "fail: request cap + reset guidance",
+      responses: [secondary(), secondary(), primary(resetAfterMixedRetries)],
+      waits: [60_000, 120_000],
+      outcome: failure({
+        status: 403,
+        statusText: "Forbidden",
+        remaining: "0",
+        reset: resetAfterMixedRetries,
+        message: "API rate limit exceeded",
+        reason: pageBudget,
+        resetAt: "2026-07-20T12:24:00.000Z",
+      }),
+    },
+    {
+      sequenceLabel: "403 without rate-limit evidence",
+      waitsLabel: "none",
+      outcomeLabel: "fail immediately",
+      responses: [
+        immediateFailure(
+          403,
+          "Forbidden",
+          "Resource not accessible by integration"
+        ),
+      ],
+      waits: [],
+      outcome: failure({
+        status: 403,
+        statusText: "Forbidden",
+        message: "Resource not accessible by integration",
+      }),
+    },
+    {
+      sequenceLabel: "401",
+      waitsLabel: "none",
+      outcomeLabel: "fail immediately",
+      responses: [immediateFailure(401, "Unauthorized", "Bad credentials")],
+      waits: [],
+      outcome: failure({
+        status: 401,
+        statusText: "Unauthorized",
+        message: "Bad credentials",
+      }),
+    },
+    {
+      sequenceLabel: "404",
+      waitsLabel: "none",
+      outcomeLabel: "fail immediately",
+      responses: [immediateFailure(404, "Not Found", "Not Found")],
+      waits: [],
+      outcome: failure({
+        status: 404,
+        statusText: "Not Found",
+        message: "Not Found",
+      }),
+    },
+    {
+      sequenceLabel: "503, Retry-After: 0, secondary",
+      waitsLabel: "1 s; 0 s",
+      outcomeLabel: "fail: shared request cap",
+      responses: [serverError(), retryAfter(0), secondary("mixed limit")],
+      waits: [1_000, 0],
+      outcome: failure({
+        status: 429,
+        statusText: "Too Many Requests",
+        message: "mixed limit",
+        reason: pageBudget,
+      }),
+    },
+  ];
 
-  assert.equal(result.length, 1);
-  assert.deepEqual(sleeps, [2_000]);
+  for (const scenario of scenarios) {
+    await t.test(scenario.sequenceLabel, async () => {
+      const responses = [...scenario.responses];
+      const sleeps = [];
+      let now = initialNow;
+      let requests = 0;
+      const operation = fetchOpenPullRequests({
+        repository: "mrhinkle/conference-os",
+        token: "test-token",
+        fetchImpl: async () => {
+          requests += 1;
+          return responses.shift();
+        },
+        nowImpl: () => now,
+        sleepImpl: async (milliseconds) => {
+          sleeps.push(milliseconds);
+          now += milliseconds;
+        },
+      });
+
+      if (scenario.outcome === "success") {
+        assert.equal((await operation).length, 1);
+      } else {
+        await assert.rejects(operation, (error) => {
+          assert.equal(error.message, scenario.outcome);
+          return true;
+        });
+      }
+      assert.deepEqual(sleeps, scenario.waits);
+      assert.equal(requests, scenario.responses.length);
+    });
+  }
+
+  const source = await readFile(
+    new URL("./check-active-work.mjs", import.meta.url),
+    "utf8"
+  );
+  const documentedTable = source.match(
+    /PAGE RETRY STATE TABLE\n(?<table>[\s\S]*?)\nEND PAGE RETRY STATE TABLE/
+  )?.groups?.table;
+  const expectedTable = [
+    "| Sequence | Exact waits | Outcome |",
+    "| --- | --- | --- |",
+    ...scenarios.map(
+      ({ sequenceLabel, waitsLabel, outcomeLabel }) =>
+        `| ${sequenceLabel} | ${waitsLabel} | ${outcomeLabel} |`
+    ),
+  ].join("\n");
+  assert.equal(documentedTable, expectedTable);
 });
 
 test("fetchOpenPullRequests waits until an exhausted primary limit resets", async () => {
