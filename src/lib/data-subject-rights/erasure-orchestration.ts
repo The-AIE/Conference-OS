@@ -3,7 +3,7 @@
  * SPDX-License-Identifier: AGPL-3.0-or-later
  */
 
-import { erasureKeyBytes } from './alias';
+import { erasureKeyBytes, COPIED_IDENTITY_RETENTION_NOTE } from './alias';
 import { createErasureRequest, completeErasureRequest, failErasureRequest } from './requests';
 import { processReceipt } from './receipts';
 import { subjectCoverageContext } from './coverage';
@@ -33,10 +33,12 @@ export async function eraseDataSubject(db: DataSubjectTransactionalDb, input: {
   const subject = subjectCoverageContext({ subjectEmail, clerkIds: request.verifiedClerkIds, phones: input.subjectPhone ? [input.subjectPhone] : [] });
   const counts: Record<string, number> = {};
   const passReceiptIds: string[] = [];
+  let copiedIdentityRetained = false;
   let rowsUpdated = 0, unverifiedAccountRowsRetained = false, phoneOnlyRowsRetained = false, passCommitted = false;
   try {
     let observation = await discoverErasure(db, subject);
     for (let pass = 1; pass <= 3; pass++) {
+      copiedIdentityRetained ||= observation.copiedIdentityRetained === true;
       const committed = await executeErasurePass(db, observation, request, { pass });
       passCommitted = true;
       passReceiptIds.push(committed.receiptId);
@@ -47,6 +49,7 @@ export async function eraseDataSubject(db: DataSubjectTransactionalDb, input: {
       const verification = await verifyErasure(db, subject, committed.retained, request, passReceiptIds);
       if (verification.pending) { observation = verification.observation; continue; }
       phoneOnlyRowsRetained ||= verification.observation.phoneOnlyRetained === true;
+      copiedIdentityRetained ||= verification.observation.copiedIdentityRetained === true;
       unverifiedAccountRowsRetained ||= verification.unverifiedAccountRowsRetained;
         const accountReason = unverifiedAccountRowsRetained
           ? request.accountClaimRefusalReason
@@ -60,7 +63,7 @@ export async function eraseDataSubject(db: DataSubjectTransactionalDb, input: {
               : 'PHONE_ONLY_ROWS_RETAINED' as const
         : accountReason;
       const result: EraseDataSubjectResult = {
-        requestId: request.id, status: 'COMPLETED', reason, alreadyErased: rowsUpdated === 0,
+        requestId: request.id, status: 'COMPLETED', reason: copiedIdentityRetained ? reason ? `${reason}; COPIED_IDENTITY_ROWS_RETAINED` : "COPIED_IDENTITY_ROWS_RETAINED" : reason, alreadyErased: rowsUpdated === 0,
         registrationsUpdated: counts.Registration ?? 0, scholarshipApplicationsUpdated: counts.ScholarshipApplication ?? 0,
         virtualRegistrationsUpdated: counts.VirtualRegistration ?? 0, ticketOrdersUpdated: counts.TicketOrder ?? 0,
         groupSeatsUpdated: counts.GroupSeat ?? 0, cfpSubmissionsUpdated: counts.CfpSubmission ?? 0,
@@ -80,8 +83,8 @@ export async function eraseDataSubject(db: DataSubjectTransactionalDb, input: {
             : 'Erasure completed after catalog verification.');
       const { requestId, status, registrationsUpdated, scholarshipApplicationsUpdated, virtualRegistrationsUpdated, ticketOrdersUpdated,
         groupSeatsUpdated, cfpSubmissionsUpdated, speakerCommsUpdated, volunteerProfilesUpdated, volunteerBenefitGrantsUpdated } = result;
-      await completeErasureRequest(db, request, { verifiedAt: verification.verifiedAt, progress: verification.progress, pass, notes, requestedByClerkId: input.requestedByClerkId,
-        receipt: processReceipt({ subjectEmail, requestId, status, reason, counts: { rowsUpdated, registrationsUpdated, scholarshipApplicationsUpdated,
+      await completeErasureRequest(db, request, { verifiedAt: verification.verifiedAt, progress: verification.progress, pass, notes: copiedIdentityRetained ? `${notes} ${COPIED_IDENTITY_RETENTION_NOTE}` : notes, requestedByClerkId: input.requestedByClerkId,
+        receipt: processReceipt({ subjectEmail, requestId, status, reason: result.reason, counts: { rowsUpdated, registrationsUpdated, scholarshipApplicationsUpdated,
           virtualRegistrationsUpdated, ticketOrdersUpdated, groupSeatsUpdated, cfpSubmissionsUpdated, speakerCommsUpdated, volunteerProfilesUpdated, volunteerBenefitGrantsUpdated } }),
       });
       return result;

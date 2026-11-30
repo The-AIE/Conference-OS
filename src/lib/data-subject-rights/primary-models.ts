@@ -20,7 +20,7 @@ const redacted = { op: "literal", value: "[redacted]" } as const;
 const blank = { op: "literal", value: "" } as const;
 const pairedAlias = { op: "pairedAlias", fields: ["email", "emailNormalized"] } as const;
 
-/** Pure planning catalog only; the production erase entry does not consume it yet. */
+/** Pure primary-field policies consumed by production erasure planning and verification. */
 export const PRIMARY_MODELS: readonly PrimaryModel[] = [
   {
     delegate: "registration", model: "Registration", ownership: "owned", exportFields: [],
@@ -37,14 +37,16 @@ export const PRIMARY_MODELS: readonly PrimaryModel[] = [
   },
   {
     delegate: "scholarshipApplication", model: "ScholarshipApplication", ownership: "owned", exportFields: [],
-    email: ["email"], phone: ["phone"],
+    email: ["email"], phone: ["phone"], id: [["registrationId", "registration"]], ownedVia: ["registrationId"],
+    ownershipJustification: "The application email must match its owned registration's pre-erasure email.",
     redact: { ...name, email: "aliasAny", phone: "null", organization: "null", linkedinUrl: "null", xHandle: "null",
       referredBy: "null", categoryDetail: "null", careerSituation: "text", whyAttending: "text" },
   },
   {
     delegate: "virtualRegistration", model: "VirtualRegistration", ownership: "owned", exportFields: [], email: ["email"],
     redact: { ...name, email: "aliasRow", organization: "null" },
-    mailboxPartitions: [{ email: "email", fields: ["firstName", "lastName", "email", "organization"] }],
+    id: [["registrationId", "registration"]], ownedVia: ["registrationId"],
+    ownershipJustification: "The virtual attendee email must match its owned registration's pre-erasure email.",
   },
   {
     delegate: "ticketOrder", model: "TicketOrder", ownership: "owned", exportFields: [], email: ["purchaserEmail", "billingEmail"],

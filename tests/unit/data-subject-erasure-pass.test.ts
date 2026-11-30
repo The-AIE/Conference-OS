@@ -32,13 +32,16 @@ it.each(policies.map(s => s.model))("%s stores its complete terminal and preserv
  expect(JSON.stringify(state.rows(spec.delegate)[1])).toBe(bytes);
 });
 
-it("commits one serializable pass and rechecks by ID only before writing", async () => {
+it("commits one serializable pass and rechecks rows and registration contact links before writing", async () => {
  const state = setup(), observation = await discoverErasure(state.db, subject);
  const result = await executeErasurePass(state.db, observation, state.claim);
  expect(result.rowsUpdated).toBe(49);
  const calls = state.calls.filter(c => c.transaction);
  expect(calls[0]).toMatchObject({ delegate: "dataSubjectRequest", method: "findUnique", args: { where: { id: "request" } } });
- for (const call of calls.filter(c => c.method === "findMany")) expect(Object.keys(call.args.where as object)).toEqual(["id"]);
+ for (const call of calls.filter(c => c.method === "findMany")) {
+  if (call.delegate === "crmContactLink" && "subjectKind" in (call.args.where as object)) expect(call.args.where).toEqual({ subjectKind: "REGISTRATION", subjectId: { in: ["subject"] } });
+  else expect(Object.keys(call.args.where as object)).toEqual(["id"]);
+ }
  for (const call of calls.filter(c => c.method === "updateMany")) {
   const spec = policies.find(s => s.delegate === call.delegate)!, row = fixture(spec.model).row;
   const selectors = [...spec.email ?? [], ...(spec.id ?? []).map(([field]) => field), ...(spec.actor ? ["actorId"] : [])];

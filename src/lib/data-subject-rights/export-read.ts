@@ -2,6 +2,7 @@
  * Copyright (c) 2026 Mark R. Hinkle
  * SPDX-License-Identifier: AGPL-3.0-or-later
  */
+import { copiedEmailMatches } from "./copied-identity";
 import { findUserIdsWithVerifiedEmail } from "@/lib/identity/provider";
 import { erasureKeyBytes, isAnonymizedEmail, isValidSubjectEmail, normalizeSubjectEmail, subjectEmailLookupValues } from "./alias";
 import { coverageRowMatches, subjectCoverageContext } from "./coverage";
@@ -36,7 +37,12 @@ type Read = Awaited<ReturnType<typeof readSubjectRows>>;
  */
 function provenance(spec: PrimaryModel, row: ErasureRow, read: Read): ExportProvenance {
   const rowCreatedAt = row.createdAt as Date | null | undefined;
-  const links = (spec.id ?? []).filter(([field, anchor]) => spec.ownedVia?.includes(field) && parents[anchor]);
+  const links = (spec.id ?? []).filter(([field, anchor]) => spec.ownedVia?.includes(field) && parents[anchor] && row[field] !== null);
+  if (spec.model === "CrmContact") {
+    const registrationId = read.context.contactRegistrations?.[row.id]?.find(id => copiedEmailMatches(row.email, read.context.registrationEmails?.[id]));
+    if (registrationId) links.push(["__registration", "registration"]);
+    if (registrationId) row = { ...row, __registration: registrationId };
+  }
   const parentEvidence = links.map(([field, anchor]) => {
     const model = parents[anchor];
     const parent = read.current.get(model)?.find(candidate => candidate.id === row[field]);
@@ -63,7 +69,7 @@ function provenance(spec: PrimaryModel, row: ErasureRow, read: Read): ExportProv
   if (spec.email?.length && matches(spec.email, [])) return { by: "email", ...timing };
   const clerk = spec.id?.filter(([, anchor]) => anchor === "clerk");
   if (clerk?.length && matches([], clerk)) return { by: "clerk", ...timing };
-  if (parentEvidence.some(item => item && ["email", "clerk"].includes(item.proof.by))) {
+  if (parentEvidence.some(item => item && ["email", "clerk", "parent"].includes(item.proof.by))) {
     return { by: "parent", rowCreatedAt, parentTransferredAt: parentTransferredAt ?? null };
   }
   return invalid();

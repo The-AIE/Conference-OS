@@ -1,0 +1,26 @@
+/**
+ * Copyright (c) 2026 Mark R. Hinkle
+ * SPDX-License-Identifier: AGPL-3.0-or-later
+ */
+import { expect, it } from "vitest";
+import { COPIED_IDENTITY_RETENTION_NOTE, isFixedRequestNote } from "@/lib/data-subject-rights/alias";
+import { PII_EXEMPTIONS, PERSON_REFERENCE_EXEMPTIONS } from "@/lib/data-subject-rights/inventory";
+import { copiedEmailMatches } from "@/lib/data-subject-rights/copied-identity";
+
+it("pins the complete copied-identity retention explanation", () => {
+  expect(COPIED_IDENTITY_RETENTION_NOTE).toBe("COPIED_IDENTITY_ROWS_RETAINED: Linked records whose copied email did not match the owned registration were left unchanged and excluded from export. A registration link alone does not prove that these records belong to the subject.");
+  const note = `Erasure completed after catalog verification. ${COPIED_IDENTITY_RETENTION_NOTE}`;
+  expect(isFixedRequestNote(note)).toBe(true);
+  expect(isFixedRequestNote(`${note} private`)).toBe(false);
+  expect(isFixedRequestNote(note.replace("left unchanged", "erased"))).toBe(false);
+});
+it("requires an actual equal copied mailbox, including normalized case", () => {
+  expect(copiedEmailMatches("Form@Example.invalid", "form@example.invalid")).toBe(true);
+  for (const value of [null, undefined, "", " ", "purchaser@example.invalid"]) expect(copiedEmailMatches(value, "form@example.invalid")).toBe(false);
+  expect(copiedEmailMatches("", "")).toBe(false);
+});
+it("declares browser telemetry as shared evidence rather than a person's owned record", () => {
+  expect(PII_EXEMPTIONS.PageView).toContain("Browser-scoped telemetry can span multiple people on a shared device.");
+  expect(PII_EXEMPTIONS.PageView).toContain("erasure and export leave the telemetry unchanged.");
+  expect(PERSON_REFERENCE_EXEMPTIONS["EulaAcceptance.acceptedByClerkId"]).toContain("acceptedByEmail or the verified acceptedByClerkId");
+});

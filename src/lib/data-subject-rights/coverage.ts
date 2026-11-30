@@ -21,10 +21,14 @@ import {
 
 import { findIdsByPhone, phoneValueMatches, subjectPhoneDigits, phoneDigitVariants, type PhoneLookupTable } from './phone-lookup';
 
+import { COPIED_REGISTRATION_MODELS, copiedEmailMatches, type RegistrationEmails, type ContactRegistrations } from "./copied-identity";
+
 const PAGE = 100;
 const RECEIPT_ID_BATCH = 1000;
 
 export type CoverageContext = {
+  registrationEmails?: RegistrationEmails;
+  contactRegistrations?: ContactRegistrations;
   subjectEmail: string;
   registrationIds: readonly string[];
   clerkIds: readonly string[];
@@ -45,6 +49,8 @@ type Bag = Record<AnchorName, Set<string>> & {
   phones: Set<string>;
   aliasPrefixes: readonly string[];
   options?: CoverageOptions;
+  registrationEmails: RegistrationEmails;
+  contactRegistrations: ContactRegistrations;
 };
 const ANCHORS: readonly AnchorName[] = [
   'registration',
@@ -60,6 +66,7 @@ type CoverageOptions = {
   /** Erasure requires address/account ownership; export must also exclude phone-only rows. */
   excludePhoneOnly?: boolean;
   onPhoneOnly?: () => void;
+  onCopiedIdentityMismatch?: () => void;
   onCandidate?: (model: string, id: string) => void;
   /** Catalog to walk. Defaults to COVERAGE_MODELS. Selection does not depend on its order. */
   models?: readonly CoverageModel[];
@@ -80,7 +87,7 @@ function bagFrom(ctx: CoverageContext): Bag {
   const subjectEmail = normalizeSubjectEmail(ctx.subjectEmail);
   const emails = subjectEmailLookupValues(subjectEmail);
   const bag = {
-    subjectEmail,
+    subjectEmail, registrationEmails: ctx.registrationEmails ?? {}, contactRegistrations: ctx.contactRegistrations ?? {},
     aliasPrefixes: Object.freeze(emails.filter(isAnonymizedEmail).map(email => email.slice(0, email.indexOf('@')) + '.')),
     emails, phones: new Set(ctx.phones),
   } as Bag;
@@ -229,8 +236,10 @@ function rowMatches(spec: CoverageModel, row: Row, bag: Bag): boolean {
     if (!recordAnchorApplies(spec, field, anchor)) continue;
     if (typeof row[field] !== 'string' || !bag[anchor].has(row[field])) continue;
     if (kindField && kindValue && row[kindField] !== kindValue) continue;
+    if (anchor === "registration" && COPIED_REGISTRATION_MODELS.has(spec.model) && !copiedEmailMatches(row.email, bag.registrationEmails[String(row[field])])) continue;
     return true;
   }
+  if (spec.model === "CrmContact" && (bag.contactRegistrations[row.id] ?? []).some(id => bag.registration.has(id) && copiedEmailMatches(row.email, bag.registrationEmails[id]))) return true;
   if (spec.actor && actorIsSubject(row.actorId, bag)) return true;
   return false;
 }
@@ -318,6 +327,7 @@ function whereFor(
     if (kindField && kindValue) or.push({ [field]: { in: ids }, [kindField]: kindValue });
     else or.push({ [field]: { in: ids } });
   }
+  if (spec.model === "CrmContact" && Object.keys(bag.contactRegistrations).length) or.push({ id: { in: Object.keys(bag.contactRegistrations) } });
   if (spec.actor) {
     const ids = actorLookupIds(bag);
     if (ids.length > 0) or.push({ actorId: { in: ids } });
@@ -351,6 +361,8 @@ async function load(db: object, del: Delegate, spec: CoverageModel, bag: Bag): P
       bag.aliasPrefixes.some((prefix) =>
         normalizeSubjectEmail(row[field] as string).startsWith(prefix)));
     if (prefixCandidate) return false;
+    if (COPIED_REGISTRATION_MODELS.has(spec.model) && typeof row.registrationId === "string" && bag.registration.has(row.registrationId)) { bag.options?.onCopiedIdentityMismatch?.(); return false; }
+    if (spec.model === "CrmContact" && bag.contactRegistrations[row.id]) { bag.options?.onCopiedIdentityMismatch?.(); return false; }
     throw new Error(`${spec.model} query returned row ${row.id}, which is not this subject`);
   };
   const rows = new Map<string, Row>();

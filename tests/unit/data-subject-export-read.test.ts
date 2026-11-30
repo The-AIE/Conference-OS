@@ -72,14 +72,14 @@ it.each(specs.filter(spec => spec.phone?.length).map(spec => spec.model))("never
   const neighbour = state.tables[spec.delegate][1];
   for (const field of spec.phone ?? []) neighbour[field] = state.tables[spec.delegate][0][field];
   // Include all foreign dependents so a phone-only root cannot silently become an anchor.
-  for (const candidate of specs.filter(candidate => candidate.ownedVia)) {
+  for (const candidate of specs.filter(candidate => candidate.ownedVia && candidate.model !== model)) {
     state.tables[candidate.delegate] = [exportRow(candidate.model, true)];
   }
   const before = structuredClone(state.tables);
   const result = await collectSubjectExport(state.db, { subjectEmail: email, verifiedPhones: ["4156283471"] });
-  expect(result.rowCount).toBe(1);
+  expect(result.rowCount).toBe(spec.ownedVia?.includes("registrationId") ? 2 : 1);
   expect(result.models[model]).toHaveLength(1);
-  for (const candidate of specs.filter(candidate => candidate.ownedVia)) expect(result.models[candidate.model]).toEqual([]);
+  for (const candidate of specs.filter(candidate => candidate.ownedVia && candidate.model !== model)) expect(result.models[candidate.model]).toEqual([]);
   expect(JSON.stringify(result)).not.toContain(foreign);
   expect(JSON.stringify(result)).not.toContain("Bob Brown");
   expect(state.tables).toEqual(before);

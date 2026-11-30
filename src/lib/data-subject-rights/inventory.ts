@@ -201,6 +201,7 @@ function linkedRow(because: string): string {
 }
 
 export const PII_EXEMPTIONS: Readonly<Record<string, string>> = {
+PageView: linkedRow('Browser-scoped telemetry can span multiple people on a shared device. A registration attributionVisitorId does not establish exclusive ownership; erasure and export leave the telemetry unchanged.'),
   TicketInvoice: 'LINKED: invoice sequence and issue metadata belong to retained financial evidence. Its accessToken is a bearer capability retained with that shared invoice, so existing invoice links remain usable after subject erasure. A ticket order can contain different purchaser and billing parties; its relation alone does not establish single-person ownership, and rotating the capability would revoke access for those other parties. The token is excluded from subject export.',
   WebhookSubscription: 'CONFIG: eventNames lists subscribed domain-event types, not personal names; the endpoint and signing secret configure shared delivery and are excluded from subject erasure and export.',
   DirectoryConnection: linkedRow('A directed edge links two people. Only the initiating subject side (source and createdAt) is exported via fromRegistrationId; peer identity and incoming edges are excluded. Erasure preserves the edge because removing it changes shared contact access.'),
@@ -472,7 +473,7 @@ export const PERSON_REFERENCE_EXEMPTIONS: Readonly<Record<string, string>> = {
   "SessionSignup.registrationId": "OWNED/retained-link: the signup retains its attendee registration association after contact erasure; the key is not exported.",
   "SponsorCompTicket.claimedByRegistrationId": "LINKED: the claimant can differ from the ticket invitee; erasing the invitee must not rewrite or export another person’s registration key.",
   "CfpReviewer.invitedByClerkId": "CONFIG/operator-audit: invitedByClerkId identifies the inviting organizer, not the reviewer; retained as invitation provenance.",
-  "EulaAcceptance.acceptedByClerkId": "OWNED/retained-link: the acceptance account link remains legal evidence; this catalog selects by acceptedByEmail and excludes the account id from export.",
+  "EulaAcceptance.acceptedByClerkId": "OWNED/retained-link: the acceptance account link remains legal evidence; this catalog selects by acceptedByEmail or the verified acceptedByClerkId and excludes the account id from export.",
   "DataSubjectRequest.requestedByClerkId": "CONFIG/operator-audit: requestedByClerkId records the operator processing a privacy request, not the subject; retained as process evidence.",
   "Invitee.registrationId": "OWNED/retained-link: the invitation retains its claimed registration association after email erasure; the key is not exported.",
   "PushSubscription.registrationId": "OWNED/retained-link: the subscription retains its registration association after credentials and contact data are cleared; the key is not exported.",
