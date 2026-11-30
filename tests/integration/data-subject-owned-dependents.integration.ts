@@ -5,8 +5,14 @@
 import { expect, it, vi } from "vitest";
 import { describeWithPostgres } from "../helpers/postgres-harness";
 import { fixture } from "./data-subject-erasure-fixture";
-import { eraseDataSubject } from "@/lib/data-subject-rights";
-import { volunteerErasedAlias } from "@/lib/data-subject-rights/alias";
+import { eraseDataSubject, exportDataSubject } from "@/lib/data-subject-rights";
+import { anonymizeEmail, volunteerErasedAlias } from "@/lib/data-subject-rights/alias";
+import { discoverErasure, inspectErasureObservation } from "@/lib/data-subject-rights/erasure-discovery";
+import { readErasureRows } from "@/lib/data-subject-rights/erasure-adapters";
+import { subjectCoverageContext } from "@/lib/data-subject-rights/coverage";
+import { createErasureRequest } from "@/lib/data-subject-rights/requests";
+import { verifyErasure } from "@/lib/data-subject-rights/erasure-verification";
+import { executeErasurePass } from "@/lib/data-subject-rights/erasure-pass";
 
 describeWithPostgres("owned dependent erasure (#489)", getDb => {
  it("erases an alternate mailbox on a virtual registration anchored to a verified subject", async () => {
@@ -22,8 +28,70 @@ describeWithPostgres("owned dependent erasure (#489)", getDb => {
    // Boolean assertions keep subject values out of failure output.
    expect(stored.email === volunteerErasedAlias(email, row.id)).toBe(true);
    expect(stored.firstName === "Redacted" && stored.lastName === "Redacted" && stored.organization === null).toBe(true);
+   const db = f.wrap(f.db), claim = await createErasureRequest(db, f.input(email));
+   const subject = subjectCoverageContext({ subjectEmail: email, clerkIds: [account] });
+   for (const field of ["email", "firstName", "lastName", "organization"]) {
+    await f.db.virtualRegistration.update({ where: { id: row.id }, data: { [field]: row[field as keyof typeof row] } });
+    expect((await verifyErasure(db, subject, [], claim)).pending).toBe(true);
+    await executeErasurePass(db, await discoverErasure(db, subject), claim);
+    expect((await verifyErasure(db, subject, [], claim)).pending).toBe(false);
+   }
   } finally {
    await f.db.virtualRegistration.deleteMany({ where: { virtualSession: { session: { eventId: f.id("event") } } } });
+   await f.cleanup(); await f.close(); vi.unstubAllEnvs();
+  }
+ }, 60_000);
+ it("exports and erases dependent identities through email-owned and verified-account parents while preserving neighbours", async () => {
+  vi.stubEnv("DATA_SUBJECT_ERASURE_KEY", "e".repeat(64));
+  const f = fixture(getDb()), email = f.email("subject"), account = "user_owneddependent";
+  try {
+   await f.seed(); f.verified.set(email, [account]);
+   const session = await f.db.session.create({ data: { eventId: f.id("event"), title: "Proof", startTime: new Date(), endTime: new Date(), virtualSession: { create: { provider: "ZOOM" } } }, include: { virtualSession: true } });
+   const groups = [];
+   for (const owner of ["email", "account", "foreign"]) {
+    const clerkUserId = owner === "account" ? account : "user_unverifieddependent";
+    const parent = await f.registration(owner, owner === "email" ? email : f.email(owner), { clerkUserId });
+    const identity = { email: f.email(`${owner}alternate`), firstName: "Synthetic Given", lastName: "Synthetic Family", organization: "Synthetic Organization" };
+    const linked = { ...identity, eventId: f.id("event"), registrationId: parent.id };
+    const rows = await Promise.all([
+     f.db.virtualRegistration.create({ data: { ...identity, registrationId: parent.id, virtualSessionId: session.virtualSession!.id } }),
+     f.db.scholarshipApplication.create({ data: { ...linked, category: "STUDENT", careerSituation: "Synthetic situation", whyAttending: "Synthetic reason" } }),
+     f.db.sessionSignup.create({ data: { eventId: linked.eventId, registrationId: parent.id, sessionId: session.id, email: identity.email, name: "Synthetic Name" } }),
+     f.db.mediaRegistration.create({ data: { eventId: linked.eventId, registrationId: parent.id, email: identity.email, firstName: identity.firstName, lastName: identity.lastName, outlet: "Synthetic Outlet", roleTitle: "Reporter", coverageIntent: "Synthetic intent", datesAttending: "All" } }),
+     f.db.directoryProfile.create({ data: { eventId: linked.eventId, registrationId: parent.id, bio: "Synthetic bio" } }),
+    ]);
+    groups.push({ owner, rows });
+   }
+   const speaker = await f.db.speakerApplicant.create({ data: { id: f.id("speaker"), emailNorm: f.email("speakeralternate"), clerkUserId: account, firstName: "Synthetic Given", lastName: "Synthetic Family", organization: "Synthetic Organization", firstSeenAt: new Date(), lastSeenAt: new Date() } });
+   const models = ["VirtualRegistration", "ScholarshipApplication", "SessionSignup", "MediaRegistration", "DirectoryProfile"];
+   const db = f.wrap(f.db), subject = subjectCoverageContext({ subjectEmail: email, clerkIds: [account] });
+   const targets = await inspectErasureObservation(db, await discoverErasure(db, subject));
+   for (const { owner, rows } of groups) for (const [index, row] of rows.entries()) {
+    const target = targets.find(t => t.model === models[index] && t.row.id === row.id);
+    expect.soft(Boolean(target && Object.keys(target.delta).length), models[index]).toBe(owner !== "foreign");
+   }
+   const exported = await exportDataSubject(db, f.input(email));
+   for (const model of models) expect.soft(exported.bundle.models[model], model).toHaveLength(2);
+   expect(exported.bundle.models.SpeakerApplicant).toHaveLength(1);
+   expect((await eraseDataSubject(db, f.input(email))).status).toBe("COMPLETED");
+   for (const { owner, rows } of groups) for (const [index, row] of rows.entries()) {
+    const [stored] = await readErasureRows(db, models[index], [row.id]);
+    if (owner === "foreign") expect(JSON.stringify(stored) === JSON.stringify(row)).toBe(true);
+    else if (models[index] === "DirectoryProfile") expect(stored.bio === "[redacted]").toBe(true);
+    else {
+     expect.soft(stored.email === (index === 0 ? volunteerErasedAlias(email, row.id) : anonymizeEmail(email))).toBe(true);
+     expect.soft((index === 2 ? stored.name === "Redacted" : stored.firstName === "Redacted" && stored.lastName === "Redacted")).toBe(true);
+     if ("organization" in stored) expect.soft(stored.organization === null).toBe(true);
+     if ("outlet" in stored) expect.soft(stored.outlet === "[redacted]").toBe(true);
+    }
+   }
+   const stored = await f.db.speakerApplicant.findUniqueOrThrow({ where: { id: speaker.id } });
+   expect(stored.emailNorm === volunteerErasedAlias(email, speaker.id) && stored.firstName === "Redacted" && stored.lastName === "Redacted" && stored.organization === null).toBe(true);
+  } finally {
+   await f.db.virtualRegistration.deleteMany({ where: { virtualSession: { session: { eventId: f.id("event") } } } });
+   await f.db.scholarshipApplication.deleteMany({ where: { eventId: f.id("event") } });
+   await f.db.mediaRegistration.deleteMany({ where: { eventId: f.id("event") } });
+   await f.db.speakerApplicant.deleteMany({ where: { id: f.id("speaker") } });
    await f.cleanup(); await f.close(); vi.unstubAllEnvs();
   }
  }, 60_000);

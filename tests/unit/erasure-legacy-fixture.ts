@@ -16,6 +16,7 @@ export function catalogFixture(client: object, tables: Tables, touch: (key: stri
   const result = (tables[names[delegate]] ?? []) as Row[];
   const model = policies.find(s => s.delegate === delegate)?.model;
   for (const row of result) {
+   if (["scholarshipApplication", "virtualRegistration"].includes(delegate) && !("registrationId" in row)) row.registrationId = null;
    if (model && fields[model]) for (const names of Object.values(fields[model])) for (const field of names.split(" ")) if (!(field in row)) row[field] = null;
    if (delegate === "volunteerProfile") row.waiverAcceptances = tables.volunteerAcceptances.filter(a => a.profileId === row.id).map(a => ({ id: a.id }));
   }
@@ -27,7 +28,7 @@ export function catalogFixture(client: object, tables: Tables, touch: (key: stri
   const original = target.findMany;
   target.findMany = vi.fn(async (args: { where?: Record<string, unknown>; take?: number; cursor?: { id: string }; skip?: number } = {}) => {
    const { where } = args;
-   const generic = !original || where?.id || (Array.isArray(where?.OR) && where.OR.some(part => "id" in part)) || ["auditLog", "domainEvent", "registrationAnswer", "volunteerBenefitGrant", "dataSubjectRequest"].includes(delegate);
+   const generic = !original || where?.id || (Array.isArray(where?.OR) && where.OR.some(part => "id" in part || "registrationId" in part)) || ["auditLog", "domainEvent", "registrationAnswer", "volunteerBenefitGrant", "dataSubjectRequest"].includes(delegate);
    if (!generic) return original(args as never);
    const selected = rows(delegate).filter(row => matches(row, where));
    const start = args.cursor ? selected.findIndex(row => row.id === args.cursor!.id) + (args.skip ?? 0) : 0;

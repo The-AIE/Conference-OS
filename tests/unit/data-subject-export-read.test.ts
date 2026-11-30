@@ -56,6 +56,7 @@ it.each(["provenance", "clerkIds", "verifiedClerkIds", "registrationIds", "model
 it.each(["Registration", "ScholarshipApplication"])("excludes phone-only %s rows", async model => {
   const state = setup(model), delegate = specs.find(s => s.model === model)!.delegate;
   provider.find.mockResolvedValue([]); state.tables[delegate][0].email = foreign;
+  if (model === "ScholarshipApplication") state.tables[delegate][0].registrationId = null;
   const result = await collectSubjectExport(state.db, { subjectEmail: email, verifiedPhones: ["4156283471"] });
   expect(result.models[model]).toEqual([]);
 });
@@ -69,17 +70,18 @@ it("a phone-only parent cannot authorize verbatim answers", async () => {
 });
 it.each(specs.filter(spec => spec.phone?.length).map(spec => spec.model))("never exports a shared-phone %s neighbour or its dependents", async model => {
   const state = setup(model), spec = specs.find(candidate => candidate.model === model)!;
+  if (model === "ScholarshipApplication") state.tables.registration = [];
   const neighbour = state.tables[spec.delegate][1];
   for (const field of spec.phone ?? []) neighbour[field] = state.tables[spec.delegate][0][field];
   // Include all foreign dependents so a phone-only root cannot silently become an anchor.
-  for (const candidate of specs.filter(candidate => candidate.ownedVia)) {
+  for (const candidate of specs.filter(candidate => candidate.ownedVia && candidate.model !== model)) {
     state.tables[candidate.delegate] = [exportRow(candidate.model, true)];
   }
   const before = structuredClone(state.tables);
   const result = await collectSubjectExport(state.db, { subjectEmail: email, verifiedPhones: ["4156283471"] });
   expect(result.rowCount).toBe(1);
   expect(result.models[model]).toHaveLength(1);
-  for (const candidate of specs.filter(candidate => candidate.ownedVia)) expect(result.models[candidate.model]).toEqual([]);
+  for (const candidate of specs.filter(candidate => candidate.ownedVia && candidate.model !== model)) expect(result.models[candidate.model]).toEqual([]);
   expect(JSON.stringify(result)).not.toContain(foreign);
   expect(JSON.stringify(result)).not.toContain("Bob Brown");
   expect(state.tables).toEqual(before);
@@ -212,14 +214,15 @@ it("applies a parent transfer restriction even when a review matches a verified 
   const result = await collectSubjectExport(state.db, { subjectEmail: email });
   expect(result.models.SessionReview[0].comment).toBe("[redacted]");
 });
-it("does not let a shared case or a registration select foreign invitations and virtual rows", async () => {
+it("exports an owned virtual identity without selecting foreign invitations or case participants", async () => {
   const state = setup("Registration");
   state.tables.supportCaseParticipant = [exportRow("SupportCaseParticipant"), { ...exportRow("SupportCaseParticipant", true), caseId: "same-case" }];
   state.tables.virtualRegistration = [{ ...exportRow("VirtualRegistration", true), registrationId: "subject" }];
   state.tables.groupSeat = [{ ...exportRow("GroupSeat", true), registrationId: "subject" }];
   const result = await collectSubjectExport(state.db, { subjectEmail: email });
   expect(result.models.SupportCaseParticipant).toHaveLength(1);
-  expect(result.models.VirtualRegistration).toEqual([]);
+  expect(result.models.VirtualRegistration).toHaveLength(1);
+  expect(result.models.VirtualRegistration[0].firstName).toBe("Bob Brown");
   expect(result.models.GroupSeat).toEqual([]);
 });
 it("retains subject-authored JSON as declared, including third-party details", async () => {
@@ -227,6 +230,13 @@ it("retains subject-authored JSON as declared, including third-party details", a
   state.tables.registrationAnswer[0].value = { [foreign]: "the subject typed Bob Brown" };
   expect((await collectSubjectExport(state.db, { subjectEmail: email })).models.RegistrationAnswer[0].value)
     .toEqual({ [foreign]: "the subject typed Bob Brown" });
+});
+it.each(["VirtualRegistration", "ScholarshipApplication", "SessionSignup", "MediaRegistration"])("exports directly owned %s identity without a registration link", async model => {
+  const state = setup(model), delegate = specs.find(s => s.model === model)!.delegate;
+  state.tables.registration = [];
+  state.tables[delegate][0].registrationId = null;
+  const field = model === "SessionSignup" ? "name" : "firstName";
+  expect((await collectSubjectExport(state.db, { subjectEmail: email })).models[model][0][field]).toBe(state.tables[delegate][0][field]);
 });
 it("rejects caller provenance accessors without executing them", async () => {
   const state = setup(); let reads = 0;

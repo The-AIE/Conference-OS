@@ -3056,7 +3056,7 @@ describe('eraseDataSubject mixed-subject oracle', () => {
       alreadyErased: false,
       registrationsUpdated: 4,
       scholarshipApplicationsUpdated: 3,
-      virtualRegistrationsUpdated: 2,
+      virtualRegistrationsUpdated: 3,
       ticketOrdersUpdated: 5,
       groupSeatsUpdated: 1,
       cfpSubmissionsUpdated: 3,
@@ -3166,7 +3166,7 @@ describe('eraseDataSubject mixed-subject oracle', () => {
       registrationId: 'reg_ada',
       eventId: 'evt_1',
     });
-    expect(byId(db._state.virtuals, 'virt_linked')).toEqual(byId(before.virtuals, 'virt_linked'));
+    expect(byId(db._state.virtuals, 'virt_linked')).toEqual({ ...byId(before.virtuals, 'virt_linked'), firstName: REDACTED_NAME, lastName: REDACTED_NAME, email: volunteerErasedAlias('ada@example.com', 'virt_linked'), organization: null });
     expect(byId(db._state.virtuals, 'virt_done')).toMatchObject({
       email: adaErased,
       organization: null,
@@ -3438,7 +3438,7 @@ describe('eraseDataSubject mixed-subject oracle', () => {
     expect(dataFor('scholarshipApplication', 'sch_mixed').email).toBe(
       anonymizeEmail('ada@example.com')
     );
-    expect(groups('virtualRegistration')).toEqual([['virt_ada'], ['virt_done']]);
+    expect(groups('virtualRegistration')).toEqual([['virt_ada'], ['virt_done'], ['virt_linked']]);
     expect(groups('ticketOrder')).toEqual([
       ['ord_blank_company'],
       ['ord_company'], ['ord_done'],
@@ -3472,7 +3472,7 @@ describe('eraseDataSubject mixed-subject oracle', () => {
     ]);
     expect(db._lastTx?.volunteerProfile.update.mock.calls).toHaveLength(0);
 
-    const banned = ['reg_grace', 'sch_grace', 'virt_grace', 'ord_grace', 'seat_grace', 'cfp_grace', 'comm_grace', 'grant_grace', 'seat_guest', 'virt_linked'];
+    const banned = ['reg_grace', 'sch_grace', 'virt_grace', 'ord_grace', 'seat_grace', 'cfp_grace', 'comm_grace', 'grant_grace', 'seat_guest'];
     const allIds = [
       'registration',
       'scholarshipApplication',

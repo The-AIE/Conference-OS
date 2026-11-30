@@ -234,10 +234,10 @@ describe("exact generic operations", () => {
     const oracle = oracles().find((item) => item.model === model)!;
     expect(plan(primary(model), { id: "row-1", ...oracle.terminal, email: foreign })).toEqual({ email: anonymizeEmail(email) });
   });
-  it("never infers virtual or invitation mailbox ownership from the supplied row proof", () => {
+  it("erases a proven owned virtual identity but requires the invitation mailbox", () => {
     expect(plan(primary("GroupSeat"), { id: "row-1", inviteEmail: foreign, registrationId: "owned" })).toEqual({});
     const oracle = oracles().find((item) => item.model === "VirtualRegistration")!;
-    expect(plan(primary("VirtualRegistration"), { id: "row-1", ...oracle.dirty, email: foreign, registrationId: "owned" })).toEqual({});
+    expect(plan(primary("VirtualRegistration"), { id: "row-1", ...oracle.dirty, email: foreign, registrationId: "owned" })).toEqual(oracle.terminal);
   });
   it("upgrades matching legacy aliases and keeps alias-shaped foreign mailboxes out of side ownership", () => {
     expect(plan(primary("GroupSeat"), { id: "row-1", inviteEmail: legacyAnonymizeEmail(email) })).toEqual({ inviteEmail: anonymizeEmail(email) });

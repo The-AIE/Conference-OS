@@ -685,7 +685,7 @@ Ticket-order erasure redacts only the purchaser or billing contact whose email m
 
 ### Internal catalog erasure pass (P4)
 
-The public erasure entry calls this pass through the catalog orchestrator, which owns completion and post-commit verification. Ownership requires the subject's address (case-insensitive, following the catalog) or a verified account bound to the claim. A supplied phone alone grants no ownership and never selects dependents. Owned rows still have their phone columns cleared.
+The public erasure entry calls this pass through the catalog orchestrator, which owns completion and post-commit verification. Ownership requires the subject's address (case-insensitive, following the catalog) or a verified account bound to the claim. A supplied phone alone grants no ownership and never selects dependents. Owned rows still have their phone columns cleared. Virtual registrations, scholarship applications, session signups, and media registrations also belong to the subject when their registrationId names an owned registration. Their copied identity fields are erased even when their own mailbox differs; export discovers the same rows.
 
 `PHONE_ONLY_ROWS_RETAINED` means discovery found rows matched only by a supplied phone. Those rows were left unchanged while the pass processed owned rows. The pass returns the code and records it in its receipt and fixed request note. If the rows belong to the subject, the operator can resubmit with the address on those rows after the person verifies it.
 

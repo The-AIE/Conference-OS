@@ -107,7 +107,8 @@ export const COVERAGE_MODELS: readonly CoverageModel[] = [
     'SessionSignup',
     { name: 'name', email: 'aliasAny', clerkUserId: 'null' },
     ['email'],
-    [['clerkUserId', 'clerk']],
+    [['clerkUserId', 'clerk'], ['registrationId', 'registration']],
+    { ownedVia: ['registrationId'], ownershipJustification: 'The signup belongs to the subject whose owned Registration its registrationId names.' },
   ),
   model(
     'sponsorCompTicket',
@@ -223,10 +224,12 @@ export const COVERAGE_MODELS: readonly CoverageModel[] = [
     'mediaRegistration',
     'MediaRegistration',
     {
-      firstName: 'name', lastName: 'name', email: 'alias', outlet: 'text', roleTitle: 'text', portfolioUrl: 'null', coverageIntent: 'text', datesAttending: 'text', reviewNotes: 'text',
+      firstName: 'name', lastName: 'name', email: 'aliasAny', outlet: 'text', roleTitle: 'text', portfolioUrl: 'null', coverageIntent: 'text', datesAttending: 'text', reviewNotes: 'text',
       accessToken: 'token',
     },
     ['email'],
+    [['registrationId', 'registration']],
+    { ownedVia: ['registrationId'], ownershipJustification: 'The media applicant is the subject whose owned Registration its registrationId names.' },
   ),
   model(
     'lead',

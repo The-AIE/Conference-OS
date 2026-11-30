@@ -37,14 +37,16 @@ export const PRIMARY_MODELS: readonly PrimaryModel[] = [
   },
   {
     delegate: "scholarshipApplication", model: "ScholarshipApplication", ownership: "owned", exportFields: [],
-    email: ["email"], phone: ["phone"],
+    email: ["email"], phone: ["phone"], id: [["registrationId", "registration"]], ownedVia: ["registrationId"],
+    ownershipJustification: "The application belongs to the subject whose owned Registration its registrationId names.",
     redact: { ...name, email: "aliasAny", phone: "null", organization: "null", linkedinUrl: "null", xHandle: "null",
       referredBy: "null", categoryDetail: "null", careerSituation: "text", whyAttending: "text" },
   },
   {
     delegate: "virtualRegistration", model: "VirtualRegistration", ownership: "owned", exportFields: [], email: ["email"],
     redact: { ...name, email: "aliasRow", organization: "null" },
-    mailboxPartitions: [{ email: "email", fields: ["firstName", "lastName", "email", "organization"] }],
+    id: [["registrationId", "registration"]], ownedVia: ["registrationId"],
+    ownershipJustification: "The virtual attendee is the subject whose owned Registration its registrationId names, including an alternate mailbox.",
   },
   {
     delegate: "ticketOrder", model: "TicketOrder", ownership: "owned", exportFields: [], email: ["purchaserEmail", "billingEmail"],

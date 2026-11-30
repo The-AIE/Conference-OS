@@ -36,7 +36,7 @@ type Read = Awaited<ReturnType<typeof readSubjectRows>>;
  */
 function provenance(spec: PrimaryModel, row: ErasureRow, read: Read): ExportProvenance {
   const rowCreatedAt = row.createdAt as Date | null | undefined;
-  const links = (spec.id ?? []).filter(([field, anchor]) => spec.ownedVia?.includes(field) && parents[anchor]);
+  const links = (spec.id ?? []).filter(([field, anchor]) => spec.ownedVia?.includes(field) && parents[anchor] && row[field] !== null);
   const parentEvidence = links.map(([field, anchor]) => {
     const model = parents[anchor];
     const parent = read.current.get(model)?.find(candidate => candidate.id === row[field]);

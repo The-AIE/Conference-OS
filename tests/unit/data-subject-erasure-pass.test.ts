@@ -75,15 +75,16 @@ it("checks the child's current parent rather than its discovered relationship", 
  await expect(executeErasurePass(state.db, observation, state.claim)).rejects.toThrow("ownership changed");
  expect(state.calls.filter(c => c.transaction && !c.method.startsWith("find"))).toEqual([]);
 });
-it("does not infer a virtual mailbox or invitation from an owned registration", async () => {
+it("erases an owned virtual identity while preserving a foreign invitation", async () => {
  const state = setup();
  state.rows("virtualRegistration")[0].email = "stranger@example.test";
  state.rows("virtualRegistration")[0].registrationId = "subject";
  state.rows("groupSeat")[0].inviteEmail = "stranger@example.test";
  state.rows("groupSeat")[0].registrationId = "subject";
- const before = JSON.stringify([state.rows("virtualRegistration"), state.rows("groupSeat")]);
+ const before = JSON.stringify(state.rows("groupSeat"));
  await executeErasurePass(state.db, await discoverErasure(state.db, subject), state.claim);
- expect(JSON.stringify([state.rows("virtualRegistration"), state.rows("groupSeat")])).toBe(before);
+ expect(state.rows("virtualRegistration")[0]).toMatchObject(fixture("VirtualRegistration").terminal);
+ expect(JSON.stringify(state.rows("groupSeat"))).toBe(before);
 });
 it.each(["purchaser", "billing"])("TicketOrder preserves the entire other side when only %s matches", async side => {
  const state = setup(), row = state.rows("ticketOrder")[0];
