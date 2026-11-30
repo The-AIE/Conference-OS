@@ -43,7 +43,7 @@ const receiptSchema = z.object({
   counts: z.partialRecord(z.enum(countNames), z.number().int().nonnegative().max(Number.MAX_SAFE_INTEGER)).default({}),
   reason: z.enum(['ERR_JOB_004', 'ERASURE_FAILED', 'ERASURE_VERIFICATION_INCOMPLETE', 'ERASURE_ROW_LIMIT_EXCEEDED', 'EXPORT_FAILED', 'UNVERIFIED_LINKED_ACCOUNT_ROWS_RETAINED', 'UNSUPPORTED_ACCOUNT_ID_ADDRESS_ONLY', 'UNVERIFIED_LINKED_ACCOUNT_ROWS_RETAINED; UNSUPPORTED_ACCOUNT_ID_ADDRESS_ONLY']).optional(),
 }).strict().refine(value => value.formatVersion === undefined ? value.modelCounts === undefined && value.completedAt === undefined : value.status === 'COMPLETED' && value.modelCounts !== undefined && value.completedAt !== undefined).refine(value => value.verifiedAt ? value.status === 'COMPLETED' && value.pass !== undefined : value.status === 'PROCESSING' ? value.pass !== undefined : value.pass === undefined);
-type ReceiptInput = Omit<z.input<typeof receiptSchema>, 'subjectKey'> & { subjectEmail: string };
+type ReceiptInput = Omit<z.input<typeof receiptSchema>, 'subjectKey' | 'modelCounts'> & { subjectEmail: string; modelCounts?: Record<string, number> };
 
 /** Only enumerated evidence reaches storage; no free text, snapshots or row-id arrays. */
 export function processReceipt(input: ReceiptInput) {
