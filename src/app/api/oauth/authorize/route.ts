@@ -70,7 +70,7 @@ export async function GET(req: NextRequest) {
     }
 
     const session = await loadClerkSession();
-    if (!session.userId) {
+    if (!session.userId || !session.sessionId) {
       // Preserve the full authorize URL (path + query) across sign-in.
       const returnPath = `${url.pathname}${url.search}`;
       const signIn = buildSignInUrl(returnPath, req.url);
@@ -88,7 +88,7 @@ export async function GET(req: NextRequest) {
       );
     }
 
-    return htmlResponse(consentHtml(validation, query, issueMcpOAuthConsent(session.userId, query)));
+    return htmlResponse(consentHtml(validation, query, issueMcpOAuthConsent(session.userId, session.sessionId, query)));
 
   } catch (err) {
     if (isNextControlFlowError(err)) throw err;
@@ -118,9 +118,9 @@ export async function POST(req: NextRequest) {
     if (!validation.ok) return validationFailure(validation, 303);
     if (!isClerkConfigured) return errorResponse("ERR_AUTH_003");
     const session = await loadClerkSession();
-    if (!session.userId) return errorResponse("ERR_AUTH_001");
+    if (!session.userId || !session.sessionId) return errorResponse("ERR_AUTH_001");
     if (!clerkUserHasMcpAdmin(session.publicMetadata)) return errorResponse("ERR_AUTH_002");
-    if (!verifyMcpOAuthConsent(session.userId, body, body.csrf_token)) {
+    if (!verifyMcpOAuthConsent(session.userId, session.sessionId, body, body.csrf_token)) {
       return errorResponse("ERR_AUTH_002", { message: "Consent expired or invalid. Start connecting again from your MCP client." });
     }
     if (body.decision === "deny") {
@@ -205,19 +205,20 @@ function consentHtml(validation: AuthorizeValidationSuccess, query: AuthorizeQue
 
 async function loadClerkSession(): Promise<{
   userId: string | null;
+  sessionId: string | null;
   publicMetadata: unknown;
 }> {
   try {
     const { auth, currentUser } = await import("@clerk/nextjs/server");
-    const { userId } = await auth();
-    if (!userId) return { userId: null, publicMetadata: null };
+    const { userId, sessionId } = await auth();
+    if (!userId || !sessionId) return { userId: null, sessionId: null, publicMetadata: null };
     const user = await currentUser();
     if (!user || user.id !== userId) {
-      return { userId: null, publicMetadata: null };
+      return { userId: null, sessionId: null, publicMetadata: null };
     }
-    return { userId, publicMetadata: user.publicMetadata };
+    return { userId, sessionId, publicMetadata: user.publicMetadata };
   } catch {
-    return { userId: null, publicMetadata: null };
+    return { userId: null, sessionId: null, publicMetadata: null };
   }
 }
 

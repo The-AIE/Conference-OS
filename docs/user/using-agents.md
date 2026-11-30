@@ -30,7 +30,9 @@ and legal changes. Site administrators also receive site content write access
 when the client exchanges the authorization code. OAuth does not grant system
 administration tools. The screen states these permissions; a requested scope
 such as `mcp` does not reduce them. Consent forms expire after ten minutes; start
-the connection again if the form expires.
+the connection again if the form expires. Forms are also tied to the sign-in
+session that opened them. If you sign out and sign in again, start the connection
+again to get a new form.
 
 ## Organizer skills library
 

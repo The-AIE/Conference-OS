@@ -8,7 +8,8 @@ import { NextRequest } from "next/server";
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 
 const mocks = vi.hoisted(() => ({
-  userId: "user_admin", metadata: { mcpAdmin: true } as Record<string, unknown>,
+  userId: "user_admin", sessionId: "session_original" as string | null | undefined,
+  metadata: { mcpAdmin: true } as Record<string, unknown>,
   client: vi.fn(), createCode: vi.fn(), findCode: vi.fn(), useCode: vi.fn(),
   createKey: vi.fn(), audit: vi.fn(),
 }));
@@ -20,12 +21,12 @@ vi.mock("@/lib/db", () => ({ prisma: {
 } }));
 vi.mock("@/lib/auth", async (original) => ({ ...await original<{ isClerkConfigured: boolean }>(), isClerkConfigured: true }));
 vi.mock("@clerk/nextjs/server", () => ({
-  auth: async () => ({ userId: mocks.userId }),
+  auth: async () => ({ userId: mocks.userId, sessionId: mocks.sessionId }),
   currentUser: async () => ({ id: mocks.userId, publicMetadata: mocks.metadata }),
 }));
 import * as authorize from "@/app/api/oauth/authorize/route";
 import { POST as token } from "@/app/api/oauth/token/route";
-import { pkceS256Challenge } from "@/lib/mcp-oauth";
+import { issueMcpOAuthConsent, pkceS256Challenge, verifyMcpOAuthConsent } from "@/lib/mcp-oauth";
 
 const endpoint = "https://conference.example/api/oauth/authorize";
 const redirectUri = "https://client.example:8443/callback?existing=1";
@@ -54,6 +55,7 @@ beforeEach(() => {
   vi.stubEnv("NEXTAUTH_SECRET", randomBytes(32).toString("hex"));
   vi.stubEnv("CLERK_SECRET_KEY", "");
   mocks.userId = "user_admin"; mocks.metadata = { mcpAdmin: true };
+  mocks.sessionId = "session_original";
   mocks.client.mockImplementation(async ({ where }) => ["client_one", "client_two"].includes(where.clientId) ? {
     clientId: where.clientId, clientName: 'Example <script>alert("x")</script>',
     redirectUris: [redirectUri, "https://other.example/callback"],
@@ -157,6 +159,49 @@ describe("MCP OAuth consent (#518)", () => {
     const { body } = await consent(); mocks.userId = "user_other";
     expect((await post(body)).status).toBe(403);
     expect(mocks.createCode).not.toHaveBeenCalled();
+  });
+  it.each(["approve", "deny"])("rejects %s from a different session of the same admin", async decision => {
+    const { body } = await consent(); body.set("decision", decision);
+    mocks.sessionId = "session_new";
+    // A client-supplied session field must not override Clerk's current session.
+    body.set("sessionId", "session_original");
+    const response = await post(body);
+    expect(response.status).toBe(403);
+    expect(response.headers.get("location")).toBeNull();
+    expect((await response.json()).error).toBe("Consent expired or invalid. Start connecting again from your MCP client.");
+    expect(mocks.createCode).not.toHaveBeenCalled();
+  });
+  it.each([null, undefined, ""])("fails closed on GET and POST with missing session id %s", async sessionId => {
+    const { body } = await consent();
+    mocks.sessionId = sessionId;
+    const response = await post(body);
+    expect(response.status).toBe(401);
+    expect(response.headers.get("location")).toBeNull();
+    const { response: getResponse, document } = await consent();
+    expect(getResponse.status).toBe(307);
+    expect(new URL(getResponse.headers.get("location")!).pathname).toBe("/sign-in");
+    expect(document.querySelector('input[name="csrf_token"]')).toBeNull();
+    expect(mocks.createCode).not.toHaveBeenCalled();
+  });
+  it("allows repeated approvals within the issuing session and expiry window", async () => {
+    const { body } = await consent();
+    const codes = [];
+    for (let attempt = 0; attempt < 2; attempt++) {
+      const response = await post(body);
+      expect(response.status).toBe(303);
+      const code = new URL(response.headers.get("location")!).searchParams.get("code");
+      expect(code).toBeTruthy();
+      codes.push(code);
+    }
+    expect(codes[0]).not.toBe(codes[1]);
+    expect(mocks.createCode).toHaveBeenCalledTimes(2);
+  });
+  it("consent helpers refuse an empty session id even if called outside the route", () => {
+    const query = Object.fromEntries(params());
+    expect(() => issueMcpOAuthConsent(mocks.userId, "", query))
+      .toThrow("MCP OAuth consent requires a Clerk session id");
+    const signed = issueMcpOAuthConsent(mocks.userId, "session_original", query);
+    expect(verifyMcpOAuthConsent(mocks.userId, "", query, signed)).toBe(false);
   });
   it.each(["signed-out", "revoked"])("rechecks %s authentication on POST", async (kind) => {
     const { body } = await consent();

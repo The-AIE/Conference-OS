@@ -422,29 +422,31 @@ function consentSecret(): string {
   return secret;
 }
 
-function consentPayload(userId: string, query: AuthorizeQuery, expires: number): string {
+function consentPayload(userId: string, sessionId: string, query: AuthorizeQuery, expires: number): string {
   // Fixed ordering and explicit nulls distinguish absent values from empty strings.
   return JSON.stringify([
-    "mcp-oauth-consent-v1", userId, expires, query.response_type ?? null,
+    "mcp-oauth-consent-v1", userId, sessionId, expires, query.response_type ?? null,
     query.client_id ?? null, query.redirect_uri ?? null, query.code_challenge ?? null,
     query.code_challenge_method ?? null, query.resource ?? null, query.state ?? null,
     query.scope ?? null,
   ]);
 }
 
-export function issueMcpOAuthConsent(userId: string, query: AuthorizeQuery): string {
+export function issueMcpOAuthConsent(userId: string, sessionId: string, query: AuthorizeQuery): string {
+  if (!sessionId) throw new Error("MCP OAuth consent requires a Clerk session id");
   const expires = Date.now() + CONSENT_TTL_MS;
-  return `${expires}.${computeSignature(consentPayload(userId, query, expires), consentSecret())}`;
+  return `${expires}.${computeSignature(consentPayload(userId, sessionId, query, expires), consentSecret())}`;
 }
 
-export function verifyMcpOAuthConsent(userId: string, query: AuthorizeQuery, token: string): boolean {
+export function verifyMcpOAuthConsent(userId: string, sessionId: string, query: AuthorizeQuery, token: string): boolean {
+  if (!sessionId) return false;
   const match = /^(\d+)\.([a-f0-9]{64})$/.exec(token);
   if (!match) return false;
   const expires = Number(match[1]);
   const now = Date.now();
   if (!Number.isSafeInteger(expires) || expires <= now || expires > now + CONSENT_TTL_MS) return false;
   return verifySignature({
-    payload: consentPayload(userId, query, expires), signature: match[2], secret: consentSecret(),
+    payload: consentPayload(userId, sessionId, query, expires), signature: match[2], secret: consentSecret(),
   });
 }
 
