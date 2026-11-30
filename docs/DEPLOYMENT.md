@@ -32,10 +32,10 @@ see [`docs/runbooks/pinned-install-promotion.md`](./runbooks/pinned-install-prom
   comma-separated
   `PROTECTED_DATABASE_HOSTS` env var may only add hosts to that derived
   set; it never replaces it, so omitting a fingerprint cannot unprotect it.
-- **Current Production target is deliberate (#1361, 2026-08-16):**
-  `conference-os-vercel`'s Production `DATABASE_URL` points at the nonprod
-  endpoint (`ep-little-sound-avxpucoh`) so that `main` Integration Preview
-  traffic and Production-env deploys land only in nonprod. The canonical
+- **Production data is persistent:** the database serving the canonical
+  Production environment must remain unstamped, including when it holds demo
+  data. Disposable seeds, purges, and rehearsals use a separate stamped staging
+  database. The canonical
   production database is migrated solely by dispatching
   `.github/workflows/production-migrate.yml` from the default branch. The
   running workflow and apply script are trusted default-branch code; the
@@ -174,6 +174,18 @@ The [operations index-repair runbook](./user/operations-admin-how-to.md#recover-
 provides the SQL example and Prisma-state recovery table. For the #325 handoff,
 record the checkout SHA, migration payload reference, affected index names, and
 checker outcome without connection strings or row data.
+
+### Disposable database safety
+
+Only the local hosts recognized by the guard are safe by default: `localhost`,
+`*.localhost`, `127.0.0.1`, `0.0.0.0`, and IPv6 loopback (`::1` / `[::1]`). No Neon
+endpoint fingerprint or install-map preview entry grants safety. Every other
+disposable database needs a matching database stamp for stamp-aware destructive
+callers; see [stamping](./user/self-hosting.md#seeding-a-database-you-control).
+The stamp cannot override a protected host or an ambiguous connection target.
+The existing per-run force flags remain explicit operator overrides.
+Build isolation still uses the relaxed guard and does not require a stamp.
+
 ### Declared database binding (`EXPECTED_DATABASE_HOST`)
 
 The build-time hardening check `production-database-binding` (issue #1374)
@@ -182,7 +194,7 @@ matches the host this environment *declared* it would use.
 
 - Set `EXPECTED_DATABASE_HOST` in the Vercel project environment variables,
   per environment (Production / Preview / Development). The value is a host
-  marker (substring fingerprint), for example `ep-little-sound-avxpucoh`.
+  marker (substring fingerprint), for example `ep-example-nonprod`.
 - On Production (`VERCEL_ENV=production`) the variable is required. Leaving
   it unset fails the build. That is fail-closed: production cannot be
   vacuously satisfied by omitting the declaration.
@@ -407,12 +419,12 @@ not settled by this rule.
 | Vercel scope | Marketplace resource | Neon project | Pooled endpoint fingerprint |
 |---|---|---|---|
 | Production | `conference-os-demo` | `spring-meadow-12232651` | `ep-divine-mud-aub01pjx` |
-| Preview | `conference-os-demo-staging` | `soft-sunset-92466014` | `ep-autumn-pine-aw2vw5gd` |
+| Preview | `conference-os-demo-staging` | `soft-sunset-92466014` | Operator-managed; verify the current staging binding |
 
 Both resources attach only to `conference-os-demo`. Canonical `DATABASE_URL` is
-the **pooled** hostname (`…-pooler.…`). Neither fingerprint matches canonical
-Production (`ep-noisy-wildflower-amb4t05z`) or the former shared Preview
-endpoint (`ep-bold-base-avsfy12a`). Do not change or disconnect anything on
+the **pooled** hostname (`…-pooler.…`). Verify that both targets remain separate
+from canonical Production (`ep-noisy-wildflower-amb4t05z`) before operating on
+them. Do not change or disconnect anything on
 `conference-os-vercel` as part of demo refreshes.
 
 `DEMO_DATABASE_HOST_MARKER` for the Production-scoped seeder is
