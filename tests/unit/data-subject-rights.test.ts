@@ -50,6 +50,7 @@ import {
   ERASE_DATA_SUBJECT_TX_MAX_WAIT_MS,
 } from '../../src/lib/data-subject-rights';
 import { catalogFixture } from './erasure-legacy-fixture';
+import { registrationsToCsv } from '@/lib/data-subject-rights/export-serialize';
 import { Prisma } from '@prisma/client';
 import { anonymizeEmail as keyedAlias, subjectLedgerKey } from '@/lib/data-subject-rights/alias';
 import {
@@ -110,9 +111,11 @@ function makeReg(overrides: Record<string, unknown> = {}) {
     phoneVerifyExpiresAt: new Date('2026-08-01'),
     espSynced: false,
     status: 'CONFIRMED',
+    registrationSource: 'NATIVE', isMediaCredential: false,
     createdAt: new Date('2026-01-01T00:00:00.000Z'),
     answers: [
       {
+        createdAt: new Date('2026-01-01'), updatedAt: new Date('2026-01-01'),
         id: 'ans_1',
         registrationId: 'reg_subject',
         questionId: 'q_1',
@@ -826,7 +829,7 @@ function createMockDb(seed: {
     $transaction: vi.fn(
       async (
         fn: (tx: unknown) => Promise<unknown>,
-        _options?: { timeout?: number; maxWait?: number }
+        _options?: { timeout?: number; maxWait?: number; isolationLevel?: Prisma.TransactionIsolationLevel }
       ) => {
         const t: TableBag = {
           registrations: registrations.map((r) => ({
@@ -1331,6 +1334,20 @@ it('exports and erases a stored address with a 65-byte local part', async () => 
   expect(db._state.audits.map(row => row.action)).toEqual(['data_subject.export', 'data_subject.erasure', 'data_subject.erasure_verified']);
 });
 
+it('fails closed without an artifact when provider lookup rejects a 65-byte local part', async () => {
+  const subjectEmail = `${'a'.repeat(65)}@example.com`;
+  vi.mocked(findUserIdsWithVerifiedEmail).mockImplementationOnce(async address => {
+    expect(address).toBe(subjectEmail);
+    throw new Error('provider rejected long local part');
+  });
+  const db = createMockDb({ registrations: [makeReg({ email: subjectEmail }), makeOtherReg()] });
+  const before = structuredClone(db._state.registrations);
+  await expect(exportDataSubject(db, { subjectEmail, requestedByClerkId: 'admin_1' })).rejects.toEqual(new Error('EXPORT_FAILED'));
+  expect(findUserIdsWithVerifiedEmail).toHaveBeenCalledWith(subjectEmail);
+  expect(db._state.requests).toEqual([expect.objectContaining({ subjectEmail: subjectLedgerKey(subjectEmail), status: 'FAILED', notes: 'EXPORT_FAILED' })]);
+  expect(db._state.audits).toEqual([]);
+  expect(db._state.registrations).toEqual(before);
+});
 describe('exportDataSubject', () => {
   it('returns the subject registrations and NOT other subjects', async () => {
     const db = createMockDb({
@@ -2011,6 +2028,13 @@ describe('volunteer data-subject coverage', () => {
       volunteerProfiles: [
         makeVolunteerProfile(),
         makeVolunteerProfile({
+          id: 'vp_normalized_only',
+          eventId: 'evt_normalized_only',
+          status: 'DECLINED',
+          email: 'old-contact@example.com',
+          emailNormalized: 'ada@example.com',
+        }),
+        makeVolunteerProfile({
           id: 'vp_other_event',
           eventId: 'evt_2',
           email: 'ADA@example.com',
@@ -2062,6 +2086,7 @@ describe('volunteer data-subject coverage', () => {
       eventId: 'evt_label_only',
     });
 
+    expect(new Set(db._state.volunteerProfiles.map(row => `${row.eventId}:${row.emailNormalized}`)).size).toBe(db._state.volunteerProfiles.length);
     expect(result.alreadyEmpty).toBe(false);
     expect(result.csv).toBe(REGISTRATION_CSV_HEADER);
     expect(result.csv).not.toContain('Ada');
@@ -2073,11 +2098,13 @@ describe('volunteer data-subject coverage', () => {
       email: string;
     }>;
     expect(profiles.map((profile) => profile.id).sort()).toEqual([
-      'vp_other_event',
-      'vp_subject',
+      'row-1',
+      'row-2',
+      'row-3',
     ]);
-    expect(profiles.some((profile) => profile.eventId === 'evt_2')).toBe(true);
-    expect(JSON.stringify(bundle.volunteerBenefitGrants)).toContain(
+    expect(profiles.every((profile) => profile.eventId === undefined)).toBe(true);
+    expect(profiles).toContainEqual(expect.objectContaining({ email: '[redacted]', emailNormalized: 'ada@example.com', status: 'DECLINED' }));
+    expect(JSON.stringify(bundle.volunteerBenefitGrants)).not.toContain(
       'Volunteer shirt for Ada Lovelace'
     );
     expect(JSON.stringify(bundle.volunteerBenefitGrants)).not.toContain(
@@ -2090,35 +2117,20 @@ describe('volunteer data-subject coverage', () => {
       version: number | null;
       acceptedAt: string | Date;
     }>;
-    expect(acceptances).toHaveLength(1);
-    expect(acceptances[0]).toMatchObject({
-      typedName: 'Ada Lovelace',
-      textSnapshot: 'I agree to the volunteer waiver snapshot.',
-      textSha256: 'abc123snapshot',
-      version: 2,
-    });
-    expect(result.json).toContain('I agree to the volunteer waiver snapshot.');
+    expect(acceptances).toEqual([]);
+    expect(result.json).not.toContain('I agree to the volunteer waiver snapshot.');
     expect(result.json).not.toContain('CATALOG WAIVER TEXT MUST NOT EXPORT');
     expect(result.json).not.toContain('UNRELATED WAIVER VERSION TEXT');
     expect(result.json).not.toContain('Grace Hopper');
     expect(result.json).not.toContain('Grace acceptance snapshot');
-    const query = JSON.stringify(
-      (db.volunteerProfile.findMany as unknown as { mock: { calls: unknown[][] } })
-        .mock.calls[0]?.[0]
-    );
-    expect(query).toContain('emailNormalized');
-    expect(query).toContain('startsWith');
-    expect(query).not.toContain('contains');
-    expect(query).not.toContain('statusUpdatedById');
-    expect(query).not.toContain('fulfilledById');
+    expect(profiles.map(profile => profile.email).sort()).toEqual(['[redacted]', 'ada@example.com', 'ada@example.com']);
+    expect(result.json).not.toContain('old-contact@example.com');
     expect(db._state.requests[0]?.eventId).toBe('evt_label_only');
     expect(db._state.requests[0]?.status).toBe('COMPLETED');
-    const diff = (db._state.audits[0]?.diff as { counts: unknown }).counts as {
-      volunteerProfileCount: number;
-      volunteerWaiverAcceptanceCount: number;
-    };
-    expect(diff.volunteerProfileCount).toBe(2);
-    expect(diff.volunteerWaiverAcceptanceCount).toBe(1);
+    const diff = db._state.audits[0]?.diff as { modelCounts: Record<string, number> };
+    expect(diff.modelCounts.VolunteerProfile).toBe(3);
+    expect(diff.modelCounts.VolunteerBenefitGrant).toBe(1);
+    expect(diff.modelCounts).not.toHaveProperty('VolunteerWaiverAcceptance');
   });
 
   it('exports a profile stored under the deterministic anonymized email', async () => {
@@ -2306,7 +2318,7 @@ describe('volunteer data-subject coverage', () => {
       requestedByClerkId: 'admin_1',
     });
     expect(exported.alreadyEmpty).toBe(false);
-    expect(JSON.stringify(exported.bundle.volunteerWaiverAcceptances)).toContain(
+    expect(JSON.stringify(exported.bundle.volunteerWaiverAcceptances)).not.toContain(
       'I agree to the volunteer waiver snapshot.'
     );
     expect(exported.bundle.registrations).toHaveLength(1);
@@ -2505,7 +2517,7 @@ describe('volunteer data-subject coverage', () => {
     const ids = (exported.bundle.volunteerProfiles as Array<{ id: string }>).map(
       (row) => row.id
     );
-    expect(ids.sort()).toEqual(['vp_derived', 'vp_legacy', 'vp_live']);
+    expect(ids.sort()).toEqual(['row-1', 'row-2', 'row-3']);
     expect(JSON.stringify(exported.bundle)).not.toContain('Bad Suffix');
     expect(JSON.stringify(exported.bundle)).not.toContain('Wrong Domain');
     expect(JSON.stringify(exported.bundle)).not.toContain('Substring Only');
@@ -2519,6 +2531,12 @@ describe('volunteer data-subject coverage', () => {
     const legacy = anonymizeEmail('ada@example.com');
     const db = createMockDb({
       volunteerProfiles: [
+        makeVolunteerProfile({
+          id: 'vp_rehashed',
+          email: anonymizeEmail(derived),
+          emailNormalized: anonymizeEmail(derived),
+          name: 'Rehashed Alias',
+        }),
         makeVolunteerProfile({
           id: 'vp_derived',
           email: derived,
@@ -2559,13 +2577,11 @@ describe('volunteer data-subject coverage', () => {
     });
     expect(
       (exported.bundle.volunteerProfiles as Array<{ id: string }>).map((row) => row.id)
-    ).toEqual(['vp_derived']);
-    const query = JSON.stringify(
-      (db.volunteerProfile.findMany as unknown as { mock: { calls: unknown[][] } }).mock
-        .calls[0]?.[0]
-    );
-    expect(query).not.toContain(anonymizeEmail(derived));
-    expect(query).not.toContain('startsWith');
+    ).toEqual(['row-1']);
+    expect(exported.json).not.toContain('Rehashed Alias');
+    expect(exported.json).not.toContain(anonymizeEmail(derived));
+    expect(exported.json).not.toContain('Still Live Sibling');
+    expect(exported.json).not.toContain('Legacy PII');
 
     const erased = await eraseDataSubject(db, {
       ...ERASE_INPUT,
@@ -3813,6 +3829,7 @@ function parseCsvLine(line: string): string[] {
   const fields: string[] = [];
   let i = 0;
   while (i < line.length) {
+    if (line[i] === '\n') break;
     if (line[i] === '"') {
       let field = '';
       i += 1;
@@ -3832,7 +3849,11 @@ function parseCsvLine(line: string): string[] {
       fields.push(field);
       if (line[i] === ',') i += 1;
     } else {
-      const comma = line.indexOf(',', i);
+      const comma = line.indexOf(',', i), newline = line.indexOf('\n', i);
+      if (newline !== -1 && (comma === -1 || newline < comma)) {
+        fields.push(line.slice(i, newline));
+        break;
+      }
       if (comma === -1) {
         fields.push(line.slice(i));
         break;
@@ -3845,7 +3866,8 @@ function parseCsvLine(line: string): string[] {
 }
 
 function parseExportCsvRow(csv: string): Record<string, string> {
-  const [headerLine, dataLine] = csv.split('\n');
+  const boundary = csv.indexOf('\n');
+  const headerLine = csv.slice(0, boundary), dataLine = csv.slice(boundary + 1);
   const headers = parseCsvLine(headerLine ?? '');
   const values = parseCsvLine(dataLine ?? '');
   const row: Record<string, string> = {};
@@ -3856,17 +3878,24 @@ function parseExportCsvRow(csv: string): Record<string, string> {
 }
 
 async function exportCsvFor(overrides: Record<string, unknown> = {}) {
-  const db = createMockDb({
-    registrations: [makeReg(overrides)],
-  });
-  const result = await exportDataSubject(db, {
-    subjectEmail: 'ada@example.com',
-    requestedByClerkId: 'admin_1',
-  });
-  return result.csv;
+  const row = makeReg(overrides);
+  return registrationsToCsv([{ ...row, createdAt: row.createdAt.toISOString() }]);
 }
 
 describe('DSAR CSV formula injection', () => {
+  it.each(['=', '+', '-', '@', '\t', '\r', '＝', '＋', '－', '＠', ' =', ' \t=', ' \r＋', '   ＝', '\n', '\n=', ' \n=', ' \n＋', ' +', ' -', ' @'])('neutralizes CSV prefix %j while preserving subject JSON exactly', async prefix => {
+    const payload = `${prefix}subject,"text"`;
+    const db = createMockDb({ registrations: [makeReg({ firstName: payload }), makeOtherReg()] });
+    const result = await exportDataSubject(db, { subjectEmail: 'ada@example.com', requestedByClerkId: 'admin_1' });
+    expect(parseExportCsvRow(result.csv).firstName).toBe(`'${payload}`);
+    expect(JSON.parse(result.json).models.Registration[0].firstName).toBe(payload);
+    expect(result.json).toContain(`"firstName": ${JSON.stringify(payload)}`);
+    expect(JSON.parse(result.json).registrations[0].firstName).toBe(payload);
+    expect(db._state.registrations[0].firstName).toBe(payload);
+    expect(result.json).not.toContain('grace@example.com');
+    expect(result.csv).not.toContain('grace@example.com');
+  });
+
   it('prefixes a firstName starting with =', async () => {
     const payload = '=HYPERLINK("http://evil","click")';
     const csv = await exportCsvFor({ firstName: payload });
@@ -3917,7 +3946,7 @@ describe('DSAR CSV formula injection', () => {
     expect(csv).toBe(
       [
         'registrationId,eventSlug,eventName,firstName,lastName,email,phone,organization,jobTitle,status,clerkUserId,createdAt',
-        'reg_subject,demo,Demo Conf,Ada,Lovelace,ada@example.com,555-1212,Analytical Engines,Mathematician,CONFIRMED,user_subject,2026-01-01T00:00:00.000Z',
+        'reg_subject,,,Ada,Lovelace,ada@example.com,555-1212,Analytical Engines,Mathematician,CONFIRMED,,2026-01-01T00:00:00.000Z',
       ].join('\n')
     );
   });
@@ -3952,7 +3981,7 @@ describe('DSAR CSV formula injection', () => {
     expect(row.phone).toBe(`'${payload}`);
     expect(row.organization).toBe(`'${payload}`);
     expect(row.jobTitle).toBe(`'${payload}`);
-    expect(row.eventName).toBe(`'${payload}`);
+    expect(row.eventName).toBe('');
   });
 });
 

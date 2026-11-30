@@ -5,7 +5,7 @@
 import { findUserIdsWithVerifiedEmail } from "@/lib/identity/provider";
 import { erasureKeyBytes, isAnonymizedEmail, isValidSubjectEmail, normalizeSubjectEmail, subjectEmailLookupValues } from "./alias";
 import { coverageRowMatches, subjectCoverageContext } from "./coverage";
-import { discoverSubjectRows, readSubjectRows, ERASURE_POLICIES } from "./erasure-discovery";
+import { discoverSubjectRows, readSubjectRows, ERASURE_POLICIES, SubjectRowLimitError } from "./erasure-discovery";
 import { DATA_SUBJECT_PROCESS_ACTIONS } from "./email-lookup";
 import { EXPORT_POLICIES, validateExportPolicy } from "./export-fields";
 import { projectExportRow, type ExportProvenance } from "./export-projection";
@@ -15,6 +15,11 @@ import type { ErasureRow } from "./erasure-adapters";
 
 export type ExportCollectionInput = { subjectEmail: string; verifiedPhones?: readonly string[] };
 export type ExportCollection = { models: Record<string, Record<string, unknown>[]>; rowCount: number };
+/** Fixed, subject-free outcome; other collection failures stay generic. */
+export class ExportRowLimitError extends Error {
+  constructor() { super("EXPORT_ROW_LIMIT_EXCEEDED"); }
+}
+
 const MAX_ROWS = 5_000;
 const parents: Record<string, string> = { registration: "Registration", cfp: "CfpSubmission", volunteer: "VolunteerProfile", contact: "CrmContact" };
 function invalid(): never { throw new Error("EXPORT_COLLECTION_FAILED"); }
@@ -88,7 +93,7 @@ export async function collectSubjectExport(db: DataSubjectTransactionalDb, input
       const expected = ERASURE_POLICIES.map(spec => spec.model).sort();
       if (Object.keys(observation.ids).sort().join() !== expected.join()) invalid();
       const rowCount = Object.values(observation.ids).reduce((sum, ids) => sum + ids.length, 0);
-      if (rowCount > MAX_ROWS) invalid();
+      if (rowCount > MAX_ROWS) throw new ExportRowLimitError();
       const read = await readSubjectRows(tx, observation);
       const models: ExportCollection["models"] = {};
       for (const policy of EXPORT_POLICIES) {
@@ -104,7 +109,8 @@ export async function collectSubjectExport(db: DataSubjectTransactionalDb, input
       if (Object.values(models).reduce((sum, rows) => sum + rows.length, 0) !== rowCount) invalid();
       return { models, rowCount };
     }, { isolationLevel: "RepeatableRead", timeout: ERASE_DATA_SUBJECT_TX_TIMEOUT_MS, maxWait: ERASE_DATA_SUBJECT_TX_MAX_WAIT_MS });
-  } catch {
+  } catch (error) {
+    if (error instanceof ExportRowLimitError || error instanceof SubjectRowLimitError) throw new ExportRowLimitError();
     // Provider, lookup, decryption and database errors may contain another person's data.
     return invalid();
   }

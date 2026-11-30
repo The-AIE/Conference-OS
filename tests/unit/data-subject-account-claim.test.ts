@@ -4,6 +4,7 @@
  */
 import { afterEach, beforeEach, expect, it, vi } from 'vitest';
 import { database, fields, policies } from './erasure-pass-fixture';
+import { exportDatabase, exportRow, specs } from '../helpers/data-subject-export-db';
 import { Prisma } from '@prisma/client';
 vi.mock('@/lib/identity/provider', () => ({ findUserIdsWithVerifiedEmail: vi.fn(), findVerifiedEmailsForUser: vi.fn() }));
 import { findUserIdsWithVerifiedEmail, findVerifiedEmailsForUser } from '@/lib/identity/provider';
@@ -34,13 +35,13 @@ function ledger() {
       Object.assign(row, { updatedAt: new Date() }, data); return row;
     },
   };
-  const db = { ...emptyProductTables(), dataSubjectRequest, auditLog: { create: async ({ data }: { data: object }) => { receipts.push(data); } },
-    $transaction: (fn: (tx: unknown) => unknown) => {
+  const db = { ...emptyProductTables(), dataSubjectRequest, auditLog: { findMany: async () => [], create: async ({ data }: { data: object }) => { receipts.push(data); } },
+    $transaction: (fn: (tx: unknown) => unknown, options?: { isolationLevel?: string }) => {
       const result = transactions.then(async () => {
         beforeTransaction();
         const snapshot = { rows: structuredClone(rows), receiptCount: receipts.length };
         inTransaction = true;
-        try { return await fn(db); } catch (error) { rows.splice(0, rows.length, ...snapshot.rows); receipts.splice(snapshot.receiptCount); throw error; }
+        try { return await fn(options?.isolationLevel === 'RepeatableRead' ? { ...db, $queryRaw: async () => [] } : db); } catch (error) { rows.splice(0, rows.length, ...snapshot.rows); receipts.splice(snapshot.receiptCount); throw error; }
         finally { inTransaction = false; }
       });
       transactions = result.then(() => {}, () => {});
@@ -284,18 +285,17 @@ it('refuses malformed historical claim evidence before admitting another request
   state.rows.push({ id: 'old', subjectEmail: email, type: 'UNKNOWN', status: 'PROCESSING', updatedAt: new Date(NaN) });
   await expectRefusal(createErasureRequest(state.db, input), 1, /historical/);
 });
-const emptyProductTables = () => Object.fromEntries(['registration', 'registrationAnswer', 'scholarshipApplication', 'virtualRegistration', 'ticketOrder', 'groupSeat', 'cfpSubmission', 'speakerComm', 'volunteerProfile', 'volunteerBenefitGrant', 'volunteerWaiverAcceptance']
-    .map(key => [key, table([])]));
+const emptyProductTables = () => ({ ...Object.fromEntries([...specs.filter(p => p.delegate !== 'auditLog').map(p => p.delegate), 'volunteerWaiverAcceptance'].map(key => [key, table([])])) });
 it('export receipt failure rolls completion back and stores only a fixed failure reason', async () => {
-  Object.assign(state.db, { auditLog: { create: async () => { throw new Error('Ada Lovelace +15551234567'); } } });
-  await expect(exportDataSubject(state.db, input)).rejects.toThrow('Ada Lovelace');
+  Object.assign(state.db, { auditLog: { findMany: async () => [], create: async () => { throw new Error('Ada Lovelace +15551234567'); } } });
+  await expect(exportDataSubject(state.db, input)).rejects.toThrow(/^EXPORT_FAILED$/);
   expect(state.rows[0]).toMatchObject({ status: 'FAILED', notes: 'EXPORT_FAILED' });
   expect(JSON.stringify(state.rows)).not.toContain('Ada Lovelace');
   expect(state.receipts).toEqual([]);
 });
 it('export completion and catch preserve a concurrently retired request', async () => {
   state.before(() => { if (state.rows[0]) Object.assign(state.rows[0], { status: 'FAILED', notes: 'retired', activeErasureKey: null }); });
-  await expect(exportDataSubject(state.db, input)).rejects.toMatchObject({ code: 'P2025' });
+  await expect(exportDataSubject(state.db, input)).rejects.toThrow(/^EXPORT_FAILED$/);
   expect(state.rows[0]).toMatchObject({ status: 'FAILED', notes: 'retired' });
   expect(state.receipts).toEqual([]);
 });
@@ -360,7 +360,7 @@ it('historical ledger housekeeping maps an unknown requester to the canonical un
 it('stale retirement and its receipt roll back together', async () => {
   await admitStaleClaim();
   const before = structuredClone(state.rows);
-  Object.assign(state.db, { auditLog: { create: async () => { throw new Error('receipt unavailable'); } } });
+  Object.assign(state.db, { auditLog: { findMany: async () => [], create: async () => { throw new Error('receipt unavailable'); } } });
   await expectRefusal(createErasureRequest(state.db, { ...input, subjectEmail: 'other@example.com' }), before, 'receipt unavailable');
 });
 it.each([false, true])('canonical ledger housekeeping is a write-free fixed point', async keyed => {
@@ -386,11 +386,11 @@ it('a keyed waiver failure survives export and subsequent stale retirement', asy
   const failed = { id: 'waiver', subjectEmail: subjectLedgerKey(email), type: 'ERASURE', status: 'FAILED', updatedAt: new Date(), notes: 'Volunteer waiver acceptance requires manual review before erasure', resultUrl: null };
   state.rows.push({ ...failed });
   await exportDataSubject(state.db, input);
-  expect(state.rows[0]).toEqual({ ...failed, requestedByClerkId: 'unknown' });
+  expect(state.rows[0]).toEqual(failed);
   await createErasureRequest(state.db, input);
   state.rows[2].updatedAt = new Date(Date.now() - DSAR_STALE_PROCESSING_MS - 1000);
   await createErasureRequest(state.db, input);
-  expect(state.rows[0]).toEqual({ ...failed, requestedByClerkId: 'unknown' });
+  expect(state.rows[0]).toEqual(failed);
   expect(state.rows[2].status).toBe('FAILED');
 });
 it.each([email, 'keyed'])('scrubs free-text email notes for legacy and keyed subjects: %s', async value => {
@@ -464,12 +464,13 @@ it('housekeeping CAS refuses a row that becomes processing without a new timesta
   await rewriteDiscoveredLedger(state.db, email, ['old']);
   expect(state.rows[0]).toMatchObject({ subjectEmail: email, status: 'PROCESSING', notes: email });
 });
-it('export retains its legacy registration-linked attribution until layer 4 PR 2', async () => {
-  const registration = { id: 'reg_1', email, clerkUserId: 'user_subject', firstName: 'Ada', lastName: 'Lovelace', createdAt: new Date('2026-01-01'), answers: [] };
-  const neighbor = { ...registration, id: 'reg_2', email: 'other@example.com' };
-  Object.assign(state.db, { registration: { findMany: async ({ where }: { where: { clerkUserId?: unknown } }) => where.clerkUserId ? [neighbor] : [registration] } });
-  const result = await exportDataSubject(state.db, input);
-  expect(result.bundle.registrations).toEqual([expect.objectContaining({ id: 'reg_1' }), expect.objectContaining({ id: 'reg_2' })]);
+it('export uses verified account attribution after layer 4 activation', async () => {
+  vi.mocked(findUserIdsWithVerifiedEmail).mockResolvedValue([]);
+  const snapshot = exportDatabase({ registration: [{ ...exportRow('Registration'), email, clerkUserId: 'user_subject' },
+    { ...exportRow('Registration', true), clerkUserId: 'user_subject' }] });
+  const result = await exportDataSubject(snapshot.db, input);
+  expect(result.bundle.registrations).toEqual([expect.objectContaining({ id: 'row-1', email })]);
+  expect(result.json).not.toContain('bob@example.test');
 });
 it.each([false, true])('bounds admission serialization retries and scrubs exhausted conflicts: %s', async exhausted => {
   const insert = state.dataSubjectRequest.create;
