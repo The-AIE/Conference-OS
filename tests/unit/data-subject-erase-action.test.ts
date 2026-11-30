@@ -31,6 +31,9 @@ vi.mock('@/lib/data-subject-rights', async () => {
 
 import { eraseDataSubjectAction } from '@/app/(admin)/organizer/compliance/data-requests/actions';
 import { erasureSuccessToast } from '@/app/(admin)/organizer/compliance/data-requests/erasure-toast';
+import { eraseDataSubject as publicErase } from '@/lib/data-subject-rights/erase';
+import { database, email, fixture } from './erasure-pass-fixture';
+vi.mock('@/lib/identity/provider', async original => ({ ...await original<object>(), findUserIdsWithVerifiedEmail: vi.fn(async () => []) }));
 
 describe('erase data-subject action counters', () => {
   beforeEach(() => {
@@ -105,4 +108,33 @@ it('shows the retained-account reason to the operator even on an otherwise empty
   if (!result.success) throw new Error('expected success');
   expect(erasureSuccessToast(result)).toContain('UNVERIFIED_LINKED_ACCOUNT_ROWS_RETAINED');
   expect(erasureSuccessToast(result)).toBe("Erasure completed. UNVERIFIED_LINKED_ACCOUNT_ROWS_RETAINED: This erasure observed an address-matched registration or CFP submission linked to an account not verified for this request. Address-matched data was erased. Account-keyed rows under other addresses, if any, were outside this erasure's scope. Submit the erasure as the operator for an accepted, verified mailbox of the linked account. An anonymized alias cannot be verified; use a real mailbox of that account. If no mailbox is verified, ask the subject to verify one in the identity provider first. If this screen rejects it, try another verified mailbox of the same account; if none is accepted, stop and escalate. Retrying an unverified address or alias leaves any account-keyed rows under other addresses outside scope.");
+});
+
+it.each(['clean', 'dirty', 'timeout'])('the admin action reports the public catalog %s outcome truthfully', async outcome => {
+  mocks.requireAdmin.mockResolvedValue('admin_1');
+  const state = database({ newsletterSubscriber: [fixture('NewsletterSubscriber').row] });
+  let verified = false, inserted = 0;
+  state.control.afterCommit = isolation => {
+    if (isolation === 'RepeatableRead') verified = true;
+    if (outcome === 'dirty' && isolation === 'Serializable' && state.rows('auditLog').length) {
+      state.rows('newsletterSubscriber').push({ ...fixture('NewsletterSubscriber').row, id: `late-${++inserted}` });
+    }
+  };
+  if (outcome === 'timeout') state.control.onAttempt = attempt => {
+    if (attempt === 3) throw Object.assign(new Error('private storage detail'), { code: 'P2028' });
+  };
+  mocks.eraseDataSubject.mockImplementationOnce((_db, input) => publicErase(state.db, input));
+  const result = await eraseDataSubjectAction(email, `ERASE ${email}`);
+  if (outcome === 'clean') {
+    expect(verified).toBe(true);
+    expect(result).toMatchObject({ success: true, alreadyErased: false, requestId: state.rows('dataSubjectRequest')[0].id });
+    expect(state.rows('newsletterSubscriber')[0]).toMatchObject(fixture('NewsletterSubscriber').terminal);
+    expect(state.rows('dataSubjectRequest')[0]).toMatchObject({ status: 'COMPLETED', notes: 'Erasure completed after catalog verification.' });
+    expect(state.rows('domainEvent')[0].payload).toMatchObject({ status: 'COMPLETED', verifiedAt: expect.any(String) });
+  } else {
+    const error = outcome === 'dirty' ? 'ERASURE_VERIFICATION_INCOMPLETE' : 'ERASURE_TRANSACTION_TIMEOUT';
+    expect(result).toEqual({ success: false, error });
+    expect(state.rows('dataSubjectRequest')[0]).toMatchObject({ status: 'FAILED', notes: error, activeErasureKey: null });
+    expect(state.rows('domainEvent')).toEqual([]);
+  }
 });

@@ -107,6 +107,7 @@ export function DataRequestsClient({ requests }: Props) {
       const result = await eraseDataSubjectAction(email, confirmPhrase);
       if (!result.success) {
         toast.error(result.error);
+        router.refresh();
         return;
       }
       setConfirmOpen(false);

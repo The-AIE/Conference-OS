@@ -233,6 +233,9 @@ Pass, verification and completion timeouts report `ERASURE_TRANSACTION_TIMEOUT`
 when failure bookkeeping succeeds; otherwise the public result is `ERASURE_FAILED`.
 Neither outcome establishes completion. Retained projections contain third-party
 data and remain solely in trusted process memory.
+After a failed erasure action, the page refreshes the ledger and keeps the
+confirmation dialog open. Inspect the stored failure note before retrying:
+earlier committed passes may already have changed the subject's data.
 
 Export content itself remains subject data and needs the handling described above.
 
