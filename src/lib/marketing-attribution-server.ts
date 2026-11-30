@@ -24,8 +24,9 @@ export async function registrationAttributionData(
   if (
     parseMarketingConsent(cookieStore.get(MARKETING_CONSENT_KEY)?.value) !==
     "granted"
-  )
+  ) {
     return {};
+  }
 
   const fromCookies = registrationAttributionDataFromCookies(
     (name) => cookieStore.get(name)?.value,

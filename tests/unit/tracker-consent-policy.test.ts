@@ -19,6 +19,7 @@ it.each([
   ["cookies", CookiePolicyPage],
   ["privacy", PrivacyPolicyPage],
 ] as const)("pins the full %s policy template text (#529)", (_name, Page) => {
+  expect(Page().props.fallbackLastUpdated).toBe("2026-11-30");
   const { container } = render(createElement(Page));
   expect(container.textContent?.replace(/\s+/g, " ").trim()).toMatchSnapshot();
 });

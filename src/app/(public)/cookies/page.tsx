@@ -18,6 +18,7 @@ export default function CookiePolicyPage() {
   return (
     <LegalDocumentPage
       docType="COOKIE"
+      fallbackLastUpdated="2026-11-30"
       fallbackTitle="Cookie Policy"
       fallback={<CookieTemplateFallback />}
     />

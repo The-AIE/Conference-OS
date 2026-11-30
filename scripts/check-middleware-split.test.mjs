@@ -234,3 +234,137 @@ test("moved declarations preserve every eslint and TypeScript directive verbatim
     if (directive.includes("reason")) assert.equal(evaluateSources(guarded, [{ name: "part.ts", source: guarded.replace("reason", "changed reason") }]).status, "mismatch", "directive explanation changed");
   }
 });
+
+// Literal declarations keep this exact-pair proof stable after #529 merges.
+test("only the exact consent-gated attribution declaration is accepted (#529)", () => {
+  const before = `function captureMarketingAttribution(req: NextRequest, response: NextResponse) {
+  const currentTouch = utmTouchFromSearchParams(req.nextUrl.searchParams);
+  const refCode = normalizeReferralCode(req.nextUrl.searchParams.get("ref"));
+  // Write attribution cookies only when UTM or referral data is present. Minting cos_vid on bare
+  // event visits would force private/no-store responses and prevent public HTML cache hits.
+  if (!hasUtmTouch(currentTouch) && !refCode) return response;
+
+  const cookieOptions = {
+    httpOnly: true,
+    maxAge: ATTRIBUTION_COOKIE_MAX_AGE,
+    path: "/",
+    sameSite: "lax" as const,
+    secure: req.nextUrl.protocol === "https:",
+  };
+  const visitorId = req.cookies.get(ATTRIBUTION_VISITOR_COOKIE)?.value;
+  if (!visitorId) {
+    response.cookies.set(ATTRIBUTION_VISITOR_COOKIE, crypto.randomUUID(), {
+      ...cookieOptions,
+      maxAge: 365 * 24 * 60 * 60,
+    });
+  }
+
+  if (hasUtmTouch(currentTouch)) {
+    const firstTouch =
+      decodeUtmTouch(req.cookies.get(ATTRIBUTION_FIRST_COOKIE)?.value) ??
+      currentTouch;
+    response.cookies.set(
+      ATTRIBUTION_FIRST_COOKIE,
+      encodeUtmTouch(firstTouch),
+      cookieOptions,
+    );
+    response.cookies.set(
+      ATTRIBUTION_LAST_COOKIE,
+      encodeUtmTouch(currentTouch),
+      cookieOptions,
+    );
+  }
+
+  // Persist inbound referral codes for conversion attribution. Count clicks in page/server helpers
+  // because middleware does not access the database.
+  if (refCode) {
+    response.cookies.set(REFERRAL_COOKIE, refCode, {
+      ...cookieOptions,
+      maxAge: REFERRAL_COOKIE_MAX_AGE,
+    });
+  }
+
+  return response;
+}`;
+  const after = `function captureMarketingAttribution(req: NextRequest, response: NextResponse) {
+  const consentGranted =
+    parseMarketingConsent(req.cookies.get(MARKETING_CONSENT_KEY)?.value) ===
+    "granted";
+  // Clear historic identifiers even on a bare navigation after withdrawal.
+  if (!consentGranted) {
+    for (const name of [
+      ATTRIBUTION_VISITOR_COOKIE,
+      ATTRIBUTION_FIRST_COOKIE,
+      ATTRIBUTION_LAST_COOKIE,
+    ]) {
+      if (req.cookies.has(name)) response.cookies.delete(name);
+    }
+  }
+  const currentTouch = utmTouchFromSearchParams(req.nextUrl.searchParams);
+  const refCode = normalizeReferralCode(req.nextUrl.searchParams.get("ref"));
+  // Write attribution cookies only when UTM or referral data is present. Minting cos_vid on bare
+  // event visits would force private/no-store responses and prevent public HTML cache hits.
+  if (!hasUtmTouch(currentTouch) && !refCode) return response;
+
+  const cookieOptions = {
+    httpOnly: true,
+    maxAge: ATTRIBUTION_COOKIE_MAX_AGE,
+    path: "/",
+    sameSite: "lax" as const,
+    secure: req.nextUrl.protocol === "https:",
+  };
+  if (consentGranted) {
+    const visitorId = req.cookies.get(ATTRIBUTION_VISITOR_COOKIE)?.value;
+    if (!visitorId) {
+      response.cookies.set(ATTRIBUTION_VISITOR_COOKIE, crypto.randomUUID(), {
+        ...cookieOptions,
+        maxAge: 365 * 24 * 60 * 60,
+      });
+    }
+
+    if (hasUtmTouch(currentTouch)) {
+      const firstTouch =
+        decodeUtmTouch(req.cookies.get(ATTRIBUTION_FIRST_COOKIE)?.value) ??
+        currentTouch;
+      response.cookies.set(
+        ATTRIBUTION_FIRST_COOKIE,
+        encodeUtmTouch(firstTouch),
+        cookieOptions,
+      );
+      response.cookies.set(
+        ATTRIBUTION_LAST_COOKIE,
+        encodeUtmTouch(currentTouch),
+        cookieOptions,
+      );
+    }
+  }
+
+  // Persist inbound referral codes for conversion attribution. Count clicks in page/server helpers
+  // because middleware does not access the database.
+  if (refCode) {
+    response.cookies.set(REFERRAL_COOKIE, refCode, {
+      ...cookieOptions,
+      maxAge: REFERRAL_COOKIE_MAX_AGE,
+    });
+  }
+
+  return response;
+}`;
+  const evaluate = (source, base = before) => evaluateSources(base, [{ name: "src/lib/middleware/attribution.ts", source }]);
+  assert.equal(evaluate(after).status, "ok");
+  for (const changed of [
+    after.replace('"granted"', '"denied"'),
+    after.replace('if (!consentGranted)', 'if (consentGranted)'),
+    after.replace('if (consentGranted)', 'if (true)'),
+    after.replace('if (req.cookies.has(name)) response.cookies.delete(name);', ';'),
+    after.replace('365 * 24 * 60 * 60', '366 * 24 * 60 * 60'),
+    after + "\nfunction extra() {}\n",
+    after + "\n" + after,
+  ]) {
+    assert.notEqual(changed, after);
+    assert.equal(evaluate(changed).status, "mismatch", changed);
+  }
+  const wrongBase = before.replace('crypto.randomUUID()', '"fixed"');
+  assert.notEqual(wrongBase, before);
+  assert.equal(evaluate(after, wrongBase).status, "mismatch");
+});

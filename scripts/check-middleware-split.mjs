@@ -41,6 +41,11 @@ export { normalizeDeclarationText } from "./source-comment-directive-guard.mjs";
 // #518: pass req.nextUrl.pathname alongside nonce to select the standalone
 // consent CSP. These pairs cover the entire declaration, including directives.
 const APPROVED_DECLARATION_EDITS = new Map([
+  // #529: require consent before tracking cookies and expire them after withdrawal.
+  ["captureMarketingAttribution", {
+    before: "7ec8af60410c9dd8782c1ccef77e776645c07ee30ce49def211c163da0228499",
+    after: "208d52b834b49509178e8a303c33828667a64f4f97d29268d2fb10794d344be5",
+  }],
   ["nextWithCsp", {
     before: "199d31a9e12439911d45c3b1ac96d6bb0349beddb489af1f54361961bd7d578e",
     after: "f8f03df4d26ac527d63e99ca932792d5c3960eb7ff96d99b647a9b05ac86eb82",

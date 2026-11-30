@@ -18,6 +18,7 @@ export default function PrivacyPolicyPage() {
   return (
     <LegalDocumentPage
       docType="PRIVACY"
+      fallbackLastUpdated="2026-11-30"
       fallbackTitle="Privacy Policy"
       fallback={<PrivacyTemplateFallback />}
     />

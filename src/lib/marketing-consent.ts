@@ -3,8 +3,12 @@
  * SPDX-License-Identifier: AGPL-3.0-or-later
  */
 
-import { MARKETING_CONSENT_KEY, parseMarketingConsent, type MarketingConsent } from "@/lib/marketing-attribution";
-export { MARKETING_CONSENT_KEY, parseMarketingConsent, type MarketingConsent } from "@/lib/marketing-attribution";
+import {
+  MARKETING_CONSENT_KEY,
+  parseMarketingConsent,
+  type MarketingConsent,
+} from "@/lib/marketing-attribution";
+export { MARKETING_CONSENT_KEY, parseMarketingConsent, type MarketingConsent };
 
 /**
  * Optional tracking requires an explicit choice in a first-party cookie.
