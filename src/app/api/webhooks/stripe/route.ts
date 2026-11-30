@@ -822,6 +822,7 @@ export async function POST(request: NextRequest) {
             eventId: string;
             email: string;
             firstName: string;
+            transferCount: number | null;
             lastName: string;
             status: string;
             clerkUserId: string | null;
