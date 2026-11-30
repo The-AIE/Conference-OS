@@ -135,7 +135,8 @@ export async function completeErasureRequest(db: DataSubjectTransactionalDb, cla
 
 /** A retired worker must not overwrite the outcome of its replacement. */
 export async function failErasureRequest(db: DataSubjectDb, claim: Claim, notes: string) {
-  if (!['ERASURE_FAILED', 'ERASURE_VERIFICATION_INCOMPLETE', 'ERASURE_ROW_LIMIT_EXCEEDED', 'Volunteer waiver acceptance requires manual review before erasure'].includes(notes)) throw new Error('Invalid erasure failure note');
+  if (!['ERASURE_FAILED', 'ERASURE_VERIFICATION_INCOMPLETE', 'ERASURE_ROW_LIMIT_EXCEEDED', 'Volunteer waiver acceptance requires manual review before erasure',
+  'A volunteer waiver was found after erasure writes were committed; manual review required; erasure is partially applied.'].includes(notes)) throw new Error('Invalid erasure failure note');
   await db.dataSubjectRequest.updateMany({ where: { id: claim.id, status: 'PROCESSING', activeErasureKey: claim.activeErasureKey },
     data: { status: 'FAILED', activeErasureKey: null, completedAt: new Date(), notes } });
 }

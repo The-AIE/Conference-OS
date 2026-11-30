@@ -151,3 +151,29 @@ it.each(policies.filter(spec => ["Registration", "RegistrationAnswer", "Scholars
  expect(state.rows(delegate)[0][field]).toEqual(fixture(model).terminal[field]);
  expect((await verifyErasure(state.db, subject, repaired.retained, claim)).pending).toBe(false);
 });
+
+it.each([false, true])("stores the exact waiver refusal for committed pass = %s", async committed => {
+ const original = fixture("NewsletterSubscriber").row;
+ const state = database({ newsletterSubscriber: [original] });
+ const addWaiver = () => {
+  state.rows("volunteerProfile").push({ ...fixture("VolunteerProfile").row, waiverAcceptances: [{ id: "waiver" }] });
+  state.rows("volunteerWaiverAcceptance").push({ id: "waiver", profileId: "subject", eventId: "event" });
+ };
+ if (committed) state.control.afterCommit = isolation => {
+  if (isolation === "Serializable" && state.rows("auditLog").length === 1 && !state.rows("volunteerProfile").length) addWaiver();
+ };
+ else addWaiver();
+ const reason = committed
+  ? "A volunteer waiver was found after erasure writes were committed; manual review required; erasure is partially applied."
+  : "Volunteer waiver acceptance requires manual review before erasure";
+ await expect(eraseDataSubject(state.db, input)).rejects.toThrow(reason);
+ expect(state.rows("dataSubjectRequest")[0]).toMatchObject({ status: "FAILED", notes: reason, activeErasureKey: null });
+ expect(state.rows("newsletterSubscriber")[0]).toMatchObject(committed ? fixture("NewsletterSubscriber").terminal : original);
+ expect(state.rows("auditLog")).toHaveLength(committed ? 1 : 0);
+ expect(state.rows("domainEvent")).toEqual([]);
+ expect(state.rows("volunteerWaiverAcceptance")).toEqual([{ id: "waiver", profileId: "subject", eventId: "event" }]);
+ const { isFixedRequestNote, canonicalLedgerDelta, subjectLedgerKey } = await import("@/lib/data-subject-rights/alias");
+ expect(isFixedRequestNote(reason)).toBe(true);
+ expect(isFixedRequestNote(reason + " private detail")).toBe(false);
+ expect(canonicalLedgerDelta({ ...state.rows("dataSubjectRequest")[0], subjectEmail: subjectLedgerKey(email) } as Parameters<typeof canonicalLedgerDelta>[0], email)).toEqual({});
+});
