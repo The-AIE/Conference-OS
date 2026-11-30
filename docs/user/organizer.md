@@ -138,6 +138,23 @@ Discount codes, complimentary tickets, refunds, transfers, inventory changes,
 and payment-provider operations have financial or customer effects. Review the
 event, amount, recipient, and resulting state before confirming them.
 
+The claim page distinguishes revoked invitations, cancelled seats or orders,
+open payment disputes, and orders awaiting payment. It does not offer the claim
+form for an unavailable seat. A disputed seat remains frozen; a won dispute can
+restore it, so check its status before arranging another ticket. Purchaser
+**Restore** only clears a link revocation for a reserved seat on an active,
+paid order. It cannot clear a refund or dispute revocation; the matching payment
+reversal must restore that seat.
+
+Unclaimed group seats can be claimed only while their registrations remain reserved.
+A full seat refund, an open payment dispute, or an organizer cancellation revokes
+that seat's unclaimed link. Cancelling every registration closes the group order;
+a partial group refund leaves unaffected seats available. A won dispute or failed
+refund can restore the affected registration and the link revoked by that payment
+transition. It does not clear an earlier or replacement manual link revocation,
+and a later organizer cancellation takes precedence. Claimed seats retain their
+claimant when a payment transition is reversed.
+
 ## Messaging and integrations
 
 Email, SMS, AI, ESP, Slack, and webinar integrations are optional. Their controls may appear while the corresponding environment variables are unset; an unset integration must degrade safely instead of being presented as active.

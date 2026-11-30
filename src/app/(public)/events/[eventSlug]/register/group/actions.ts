@@ -528,8 +528,8 @@ export async function claimGroupSeat(
       );
       if (!validation.ok) throw new Error(`SEAT:${validation.error}`);
       const clerkUserId = `group_claim_${seat.id}`;
-      await tx.registration.update({
-        where: { id: seat.registrationId },
+      const confirmed = await tx.registration.updateMany({
+        where: { id: seat.registrationId, status: "GROUP_RESERVED" },
         data: {
           firstName,
           lastName,
@@ -538,6 +538,8 @@ export async function claimGroupSeat(
           status: "CONFIRMED",
         },
       });
+      if (confirmed.count !== 1)
+        throw new Error("SEAT:This seat is no longer available to claim");
       if (validation.values.length)
         await tx.registrationAnswer.createMany({
           data: toRegistrationAnswerCreateRows(
@@ -639,20 +641,42 @@ export async function updateGroupSeat(
   if (!order || !seat || seat.claimedAt || order.claimExpiresAt <= new Date())
     return { error: "Seat cannot be changed" };
   if (action === "revoke" || action === "restore") {
+    const restoreError = "This seat cannot be restored by the group purchaser. Contact the event organizer for help.";
+    // Match the current revocation, even if another writer reset payment/registration state.
+    if (action === "restore") {
+      if (!seat.revokedAt || !seat.registrationId) return { error: restoreError };
+      const transition = await prisma.auditLog.findFirst({
+        where: {
+          entityType: "Registration",
+          entityId: seat.registrationId,
+          diff: { path: ["groupSeatRevokedAt"], equals: seat.revokedAt.toISOString() },
+        },
+        select: { id: true },
+      });
+      if (transition) return { error: restoreError };
+    }
     const changed = await prisma.groupSeat.updateMany({
       where: {
         id: seat.id,
         groupOrderId: order.id,
         claimedAt: null,
         ...(action === "restore"
-          ? { revokedAt: { not: null } }
+          ? {
+              revokedAt: seat.revokedAt,
+              registration: { is: { status: "GROUP_RESERVED" } },
+              groupOrder: { is: { status: "ACTIVE", paymentStatus: "PAID" } },
+            }
           : { revokedAt: null }),
       },
       data: { revokedAt: action === "revoke" ? new Date() : null },
     });
     return changed.count === 1
       ? { success: true }
-      : { error: "Seat changed before the request completed" };
+      : {
+          error: action === "restore"
+            ? restoreError
+            : "Seat changed before the request completed",
+        };
   }
   const email = inviteEmail?.trim().toLowerCase();
   if (!email || !EMAIL.test(email) || seat.revokedAt)
