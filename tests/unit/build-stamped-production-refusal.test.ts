@@ -339,7 +339,18 @@ describe("production disposable-stamp build refusal", () => {
     expect(console.warn).toHaveBeenCalledWith(expect.stringContaining("database-read failure"));
     expect(f.runCommand).toHaveBeenCalledWith(expect.any(String), ["run", "build"], databaseUrl);
   });
-
+  it("fails closed when DATABASE_URL target defaults are ambiguous", async () => {
+    const f = fixture();
+    f.createStampClient.mockRejectedValue(Object.assign(
+      new Error("DATABASE_URL target is ambiguous because no default user is available. Refusing to connect."),
+      { code: "DATABASE_URL_TARGET_AMBIGUOUS" },
+    ));
+    await runVercelBuild(f);
+    expect(process.exitCode).toBe(1);
+    expect(f.runCommand).not.toHaveBeenCalled();
+    expect(console.warn).not.toHaveBeenCalledWith(expect.stringContaining("database-read failure"));
+    expect(console.error).toHaveBeenCalledWith(expect.stringContaining("target is ambiguous"));
+  });
   it("fails closed with a clear message when the default Prisma client cannot load", async () => {
     const f = fixture();
     f.createStampClient.mockImplementation((url) => createDefaultStampClient(url, {
