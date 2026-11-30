@@ -177,12 +177,12 @@ schema-diff check to decide whether to proceed. Each read attempt has a
 Prisma `P1001` connection failures use the same bounded retry policy as
 schema-diff reads.
 
-A refusal means that the Production binding or its stamp violates the policy.
-The owner verifies the actual target and its matching `EXPECTED_DATABASE_HOST`.
-If Production points at a disposable target, the owner repoints it to the
-persistent, unstamped served database. If the intended persistent database was
-stamped in error, only the owner may remove that stamp after verifying the
-target and data-safety decision, then redeploy:
+A refusal caused by finding a stamp means that the Production binding or its
+stamp violates the policy. The owner verifies the actual target and its matching
+`EXPECTED_DATABASE_HOST`. If Production points at a disposable target, the
+owner repoints it to the persistent, unstamped served database. If the intended
+persistent database was stamped in error, only the owner may remove that stamp
+after verifying the target and data-safety decision, then redeploy:
 
 ```bash
 DATABASE_URL='<target-database-url>' npm run db:stamp-disposable -- --remove
@@ -191,6 +191,10 @@ DATABASE_URL='<target-database-url>' npm run db:stamp-disposable -- --remove
 Replace the placeholder privately. The build never removes a stamp for you.
 Rollback is the immediate mitigation for a blocked production deployment;
 stamp removal requires owner approval and is not an automatic rollback step.
+
+A TLS, ambiguous-URL, or dependency-load refusal does not establish whether a
+stamp exists. Correct that configuration or dependency failure and rerun the
+build; only the no-stamp log marker records a successful empty read.
 
 ## Authentication and roles
 

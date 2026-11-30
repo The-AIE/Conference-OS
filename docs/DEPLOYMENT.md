@@ -113,13 +113,13 @@ query attempts have 10-second driver limits, with a 15-second deadline for each
 stamp-read attempt and up to one second for cleanup. Transient Prisma `P1001`
 failures use the bounded database retry policy before reaching that warning.
 
-A refusal is evidence that the Production binding or its stamp violates the
-policy; it is not a reason to exempt demo traffic. The owner must verify the
-actual target and its matching `EXPECTED_DATABASE_HOST`. If Production points
-at a disposable target, the owner repoints it to the persistent, unstamped
-served database. If the intended persistent database was stamped in error, only
-the owner may remove that stamp after verifying the target and data-safety
-decision:
+A refusal caused by finding a stamp means that the Production binding or its
+stamp violates the policy; it is not a reason to exempt demo traffic. The owner
+must verify the actual target and its matching `EXPECTED_DATABASE_HOST`. If
+Production points at a disposable target, the owner repoints it to the
+persistent, unstamped served database. If the intended persistent database was
+stamped in error, only the owner may remove that stamp after verifying the
+target and data-safety decision:
 
 ```bash
 DATABASE_URL='<target-database-url>' npm run db:stamp-disposable -- --remove
@@ -132,6 +132,10 @@ data-safety operation, not an automatic rollback step. The owner separately
 provisions or selects the staging target, proves it is not the Production
 binding, applies the required schema, and stamps it before any disposable
 operation.
+
+A TLS, ambiguous-URL, or dependency-load refusal does not establish whether a
+stamp exists. The owner corrects that configuration or dependency failure and
+reruns the build; only the no-stamp log marker records a successful empty read.
 
 This PR remains in draft until the owner verifies the actual Production binding,
 its matching `EXPECTED_DATABASE_HOST`, and the absence of a stamp, and until
