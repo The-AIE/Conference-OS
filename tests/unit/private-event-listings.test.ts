@@ -4,6 +4,7 @@
  */
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
 import { renderToStaticMarkup } from 'react-dom/server';
+import type * as AuthModule from '@/lib/auth';
 
 const db = vi.hoisted(() => ({
   event: { findMany: vi.fn(), findFirst: vi.fn() },
@@ -16,7 +17,7 @@ const db = vi.hoisted(() => ({
 }));
 vi.mock('@/lib/db', () => ({ prisma: db }));
 vi.mock('@/lib/auth', async (importOriginal) => ({
-  ...await importOriginal<typeof import('@/lib/auth')>(),
+  ...await importOriginal<typeof AuthModule>(),
   requireAdminOrDemoSessionForOrganizerHome: async () => ({ mode: 'demo', readOnly: true }),
   requireCheckinAdminOrDemoSession: async () => ({ mode: 'demo', readOnly: true }),
 }));

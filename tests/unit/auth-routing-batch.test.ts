@@ -152,11 +152,19 @@ describe("protected-route invert (#385 #389)", () => {
 });
 
 describe("middleware fail-closed without Clerk (#385 #386)", () => {
-  afterEach(restoreEnv);
+  afterEach(() => {
+    restoreEnv();
+    vi.doUnmock("@/lib/db");
+  });
 
   it("unknown route and /api/health pass through; protected redirects to setup-required", async () => {
     delete process.env.CLERK_SECRET_KEY;
     delete process.env.NEXT_PUBLIC_CLERK_PUBLISHABLE_KEY;
+    vi.doMock("@/lib/db", () => ({
+      prisma: { event: { findUnique: vi.fn().mockResolvedValue({
+        id: "public-event", slug: "ai-space-jam", visibility: "PUBLIC", accessPasswordHash: null,
+      }) } },
+    }));
 
     const { middleware, NextRequest } = await freshMiddleware();
 

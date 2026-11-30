@@ -96,7 +96,7 @@ describe('public preview query shapes (#1698)', () => {
       expect.objectContaining({
         take: PUBLIC_PREVIEW_BUDGETS.pastEvents.fetched,
         orderBy: pastEventsOrderBy(),
-        where: { status: 'COMPLETED' },
+        where: { status: 'COMPLETED', OR: [{ visibility: null }, { visibility: 'PUBLIC' }] },
       })
     );
   });
@@ -623,7 +623,7 @@ describe('public preview query shapes (#1698)', () => {
           isPublished: true,
           speakerName: { not: null },
           speakerPhoto: { not: null },
-          event: { status: 'COMPLETED' },
+          event: { status: 'COMPLETED', OR: [{ visibility: null }, { visibility: 'PUBLIC' }] },
         },
         select: {
           id: true,

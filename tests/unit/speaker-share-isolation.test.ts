@@ -510,6 +510,7 @@ describe('speaker share middleware exposure', () => {
   it('allows only the exact share surfaces while Clerk is unavailable', async () => {
     delete process.env.CLERK_SECRET_KEY;
     delete process.env.NEXT_PUBLIC_CLERK_PUBLISHABLE_KEY;
+    mocks.eventFindUnique.mockResolvedValue(publicEventAccessRow());
     vi.resetModules();
     const [{ default: middleware }, { NextRequest: FreshNextRequest }] = await Promise.all([
       import('../../src/middleware'),

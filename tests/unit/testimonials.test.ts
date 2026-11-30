@@ -225,6 +225,7 @@ describe('testimonials helpers', () => {
       where: {
         status: 'APPROVED',
         isHighlighted: true,
+        event: { OR: [{ visibility: null }, { visibility: 'PUBLIC' }] },
         consentedAt: { not: null },
         eventId: { not: 'current' },
       },

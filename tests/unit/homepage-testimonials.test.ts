@@ -171,6 +171,7 @@ describe("TESTIMONIALS consent-gated loader", () => {
         status: "APPROVED",
         isHighlighted: true,
         consentedAt: { not: null },
+        event: { OR: [{ visibility: null }, { visibility: 'PUBLIC' }] },
       },
       orderBy: [{ orderIndex: "asc" }, { createdAt: "asc" }, { id: "asc" }],
       take: 100,
