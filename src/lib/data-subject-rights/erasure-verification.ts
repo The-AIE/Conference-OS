@@ -16,9 +16,10 @@ export async function verifyErasure(db: DataSubjectTransactionalDb, subject: Era
     const progress = await assertErasureClaim(tx, claim);
     const observation = await discoverErasure(tx, subject, retained, 5000, { sameSnapshot: true, passReceiptIds });
     const targets = await inspectErasureObservation(tx, observation, true);
+    const unverifiedAccountRowsRetained = targets.some(({ model, row }) => ["Registration", "CfpSubmission"].includes(model) && row.clerkUserId && !observation.subject.clerkIds.includes(String(row.clerkUserId)));
     const ledgers = await readErasureRows(tx, "DataSubjectRequest", observation.ledgerIds);
     if (ledgers.length !== observation.ledgerIds.length) throw new Error("ERASURE_INCOMPLETE_READ");
     const ledgerPending = ledgers.some(row => Object.keys(canonicalLedgerDelta(row as Parameters<typeof canonicalLedgerDelta>[0], subject.subjectEmail)).length > 0);
-    return { observation, progress, verifiedAt: new Date(), pending: ledgerPending || targets.some(target => Object.keys(target.delta).length > 0) };
+    return { observation, progress, unverifiedAccountRowsRetained, verifiedAt: new Date(), pending: ledgerPending || targets.some(target => Object.keys(target.delta).length > 0) };
   }, { isolationLevel: Prisma.TransactionIsolationLevel.RepeatableRead, timeout: ERASE_DATA_SUBJECT_TX_TIMEOUT_MS, maxWait: ERASE_DATA_SUBJECT_TX_MAX_WAIT_MS });
 }

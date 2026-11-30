@@ -206,6 +206,10 @@ After a pass commits, it records "A volunteer waiver was found after erasure wri
 Both require manual review and leave the request FAILED, never COMPLETED. The
 second note means committed pass writes remain; failure does not undo them.
 
+The internal path reports account links outside verified ownership if a committed
+pass or its clean verification snapshot observes them, including links added after
+the pass. Completion attests to that snapshot; later changes require a fresh request.
+
 Erasure admission checks provider-verified email ownership and requires a recognized operator ID; unavailable or ambiguous ownership refuses admission.
 An unsupported provider ID permits an address-only claim with `UNSUPPORTED_ACCOUNT_ID_ADDRESS_ONLY`. Verifying the account again does not change its identifier. Work with the operator to arrange a supported account identifier or provider integration before account-wide erasure; a verified-address retry remains address-only while the identifier is unsupported.
 Verified addresses on one account share an active claim. Existing PROCESSING claims for any verified mailbox, including legacy null-key rows, block another mailbox's admission.

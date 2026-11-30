@@ -324,3 +324,38 @@ it.each(["none", "product", "receipt"])("keeps exact invocation receipt exclusio
  expect(state.rows("domainEvent")).toHaveLength(extra === "none" ? 1 : 0);
  expect(state.rows("groupOrder").every(row => row.purchaserFirstName === "Redacted")).toBe(true);
 }, 60000);
+
+it.each(["Registration", "CfpSubmission"].flatMap(model => [
+ { timing: "none", unsupported: false, reason: undefined, notes: "Erasure completed (already anonymized; idempotent no-op).", toast: "Erasure completed (already anonymized or no records — idempotent)." },
+ { timing: "late", unsupported: false, reason: "UNVERIFIED_LINKED_ACCOUNT_ROWS_RETAINED", notes: "UNVERIFIED_LINKED_ACCOUNT_ROWS_RETAINED: Submit the erasure as the operator for an accepted, verified mailbox of the linked account. An anonymized alias cannot be verified; use a real mailbox of that account. If no mailbox is verified, ask the subject to verify one in the identity provider first. If this screen rejects it, try another verified mailbox of the same account; if none is accepted, stop and escalate. Retrying an unverified address or alias leaves any account-keyed rows under other addresses outside scope.", toast: "Erasure completed. UNVERIFIED_LINKED_ACCOUNT_ROWS_RETAINED: linked account rows under other addresses, if any, were outside the erasure scope. Submit the erasure as the operator for an accepted, verified mailbox of the linked account. An anonymized alias cannot be verified; use a real mailbox of that account. If no mailbox is verified, ask the subject to verify one in the identity provider first. If this screen rejects it, try another verified mailbox of the same account; if none is accepted, stop and escalate. Retrying an unverified address or alias leaves any account-keyed rows under other addresses outside scope." },
+ { timing: "none", unsupported: true, reason: "UNSUPPORTED_ACCOUNT_ID_ADDRESS_ONLY", notes: "UNSUPPORTED_ACCOUNT_ID_ADDRESS_ONLY: the identity provider returned an unsupported account identifier; account-wide erasure requires a supported account identifier or provider integration. Resubmitting a verified address with the same unsupported identifier still permits address-only erasure.", toast: "Erasure completed for this address only. UNSUPPORTED_ACCOUNT_ID_ADDRESS_ONLY: the identity provider returned an unsupported account identifier; account-wide erasure requires a supported account identifier or provider integration. Resubmitting a verified address with the same unsupported identifier still permits address-only erasure." },
+ { timing: "late", unsupported: true, reason: "UNVERIFIED_LINKED_ACCOUNT_ROWS_RETAINED; UNSUPPORTED_ACCOUNT_ID_ADDRESS_ONLY", notes: "UNVERIFIED_LINKED_ACCOUNT_ROWS_RETAINED; UNSUPPORTED_ACCOUNT_ID_ADDRESS_ONLY: The identity provider returned an unsupported account identifier for the submitted address; erasing rows keyed to that identifier requires a supported account identifier or provider integration. Resubmitting a verified address with the same unsupported identifier still permits address-only erasure. Check whether any retained rows belong to a different linked account with a supported identifier. If so, submit the erasure as the operator for an accepted, verified mailbox of that account. If no mailbox is verified, ask the subject to verify one first; if this screen accepts none of its verified mailboxes, stop and escalate.", toast: "Erasure completed for this address only. UNVERIFIED_LINKED_ACCOUNT_ROWS_RETAINED; UNSUPPORTED_ACCOUNT_ID_ADDRESS_ONLY: The identity provider returned an unsupported account identifier for the submitted address; erasing rows keyed to that identifier requires a supported account identifier or provider integration. Resubmitting a verified address with the same unsupported identifier still permits address-only erasure. Check whether any retained rows belong to a different linked account with a supported identifier. If so, submit the erasure as the operator for an accepted, verified mailbox of that account. If no mailbox is verified, ask the subject to verify one first; if this screen accepts none of its verified mailboxes, stop and escalate." },
+ { timing: "removed", unsupported: false, reason: "UNVERIFIED_LINKED_ACCOUNT_ROWS_RETAINED", notes: "UNVERIFIED_LINKED_ACCOUNT_ROWS_RETAINED: Submit the erasure as the operator for an accepted, verified mailbox of the linked account. An anonymized alias cannot be verified; use a real mailbox of that account. If no mailbox is verified, ask the subject to verify one in the identity provider first. If this screen rejects it, try another verified mailbox of the same account; if none is accepted, stop and escalate. Retrying an unverified address or alias leaves any account-keyed rows under other addresses outside scope.", toast: "Erasure completed. UNVERIFIED_LINKED_ACCOUNT_ROWS_RETAINED: linked account rows under other addresses, if any, were outside the erasure scope. Submit the erasure as the operator for an accepted, verified mailbox of the linked account. An anonymized alias cannot be verified; use a real mailbox of that account. If no mailbox is verified, ask the subject to verify one in the identity provider first. If this screen rejects it, try another verified mailbox of the same account; if none is accepted, stop and escalate. Retrying an unverified address or alias leaves any account-keyed rows under other addresses outside scope." },
+ { timing: "accepted", unsupported: false, reason: undefined, notes: "Erasure completed (already anonymized; idempotent no-op).", toast: "Erasure completed (already anonymized or no records — idempotent)." },
+].map(outcome => ({ model, ...outcome }))))("unions pass and clean snapshot account retention for $model: $timing / unsupported=$unsupported", async ({ model, timing, unsupported, reason, notes, toast }) => {
+ const provider = await import("@/lib/identity/provider");
+ vi.mocked(provider.findUserIdsWithVerifiedEmail).mockResolvedValue(unsupported ? ["unsupported-provider-id"] : timing === "accepted" ? ["user_Ada"] : []);
+ try {
+  const delegate = policies.find(spec => spec.model === model)!.delegate;
+  const state = database({ [delegate]: [{ ...fixture(model).row, ...fixture(model).terminal, clerkUserId: timing === "removed" ? "user_unverified" : null }] });
+  let observed = false;
+  state.control.afterCommit = isolation => {
+   if (isolation !== "Serializable" || observed || state.rows("auditLog").length !== 1) return;
+   observed = true;
+   state.rows(delegate)[0].clerkUserId = timing === "late" ? "user_unverified" : timing === "accepted" ? "user_Ada" : null;
+  };
+  const result = await eraseDataSubject(state.db, input);
+  expect(observed).toBe(true);
+  expect(result).toMatchObject({ status: "COMPLETED", alreadyErased: true });
+  expect(result.reason).toBe(reason);
+  expect(state.rows(delegate)[0]).toMatchObject({ ...fixture(model).terminal, clerkUserId: timing === "late" ? "user_unverified" : timing === "accepted" ? "user_Ada" : null });
+  expect(state.rows("dataSubjectRequest")[0]).toMatchObject({ status: "COMPLETED", notes, activeErasureKey: null });
+  const { erasureSuccessToast } = await import("@/app/(admin)/organizer/compliance/data-requests/erasure-toast");
+  expect(erasureSuccessToast(result)).toBe(toast);
+  expect(state.rows("auditLog")).toHaveLength(2);
+  for (const receipt of [state.rows("auditLog")[1].diff, state.rows("domainEvent")[0].payload]) {
+   expect(receipt).toMatchObject({ status: "COMPLETED", pass: 1, verifiedAt: expect.any(String) });
+   expect((receipt as { reason?: string }).reason).toBe(reason);
+  }
+ } finally { vi.mocked(provider.findUserIdsWithVerifiedEmail).mockResolvedValue([]); }
+});
