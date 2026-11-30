@@ -20,7 +20,7 @@ const redacted = { op: "literal", value: "[redacted]" } as const;
 const blank = { op: "literal", value: "" } as const;
 const pairedAlias = { op: "pairedAlias", fields: ["email", "emailNormalized"] } as const;
 
-/** Pure planning catalog only; the production erase entry does not consume it yet. */
+/** Pure primary-field policies consumed by production erasure planning and verification. */
 export const PRIMARY_MODELS: readonly PrimaryModel[] = [
   {
     delegate: "registration", model: "Registration", ownership: "owned", exportFields: [],

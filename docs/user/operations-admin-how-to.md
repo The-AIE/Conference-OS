@@ -207,8 +207,9 @@ rows, answers under erased registrations, and attributable historical evidence.
 Completion requires every declared field and receipt to have reached its terminal
 form. A pending snapshot triggers another pass, up to three cycles. A dirty third
 snapshot records `ERASURE_VERIFICATION_INCOMPLETE` and FAILED; earlier committed
-passes remain applied. Missing reads, changed ownership, and lost claims cannot
-produce a successful verification.
+passes remain applied. A short ID read requires a separate primary-key lookup
+confirming each omitted row is gone. An existing omitted row, a failed lookup,
+changed ownership, or a lost claim cannot produce a successful verification.
 
 A separate ledger transaction commits COMPLETED with `data_subject.erasure_verified`
 audit and domain evidence, including the verification time and pass number. Receipt

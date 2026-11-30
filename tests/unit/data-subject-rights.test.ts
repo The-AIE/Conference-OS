@@ -1545,15 +1545,17 @@ describe('eraseDataSubject', () => {
 
   it('commits COMPLETED receipt and audit only after the product pass and verification', async () => {
     const db = createMockDb({ registrations: [makeReg()] });
-    let statusInsideTx: unknown;
-    let auditCountInsideTx = 0;
+    const committed: Array<{ isolationLevel?: string; status: unknown; receiptStatuses: unknown[] }> = [];
     let txOptions: { timeout?: number; maxWait?: number } | undefined;
     const innerTx = vi.mocked(db.$transaction).getMockImplementation()!;
     vi.mocked(db.$transaction).mockImplementation(async (fn, options) => {
       txOptions = options as { timeout?: number; maxWait?: number };
       const result = await innerTx(fn, options);
-      statusInsideTx = db._state.requests[0]?.status;
-      auditCountInsideTx = db._state.audits.length;
+      committed.push({
+        isolationLevel: (options as { isolationLevel?: string })?.isolationLevel,
+        status: db._state.requests[0]?.status,
+        receiptStatuses: db._state.audits.map(row => (row.diff as { status?: string }).status),
+      });
       return result;
     });
 
@@ -1569,8 +1571,15 @@ describe('eraseDataSubject', () => {
       timeout: ERASE_DATA_SUBJECT_TX_TIMEOUT_MS,
       maxWait: ERASE_DATA_SUBJECT_TX_MAX_WAIT_MS,
     });
-    expect(statusInsideTx).toBe('COMPLETED');
-    expect(auditCountInsideTx).toBe(2);
+    expect(committed).toEqual([
+      { isolationLevel: 'Serializable', status: 'PROCESSING', receiptStatuses: [] },
+      { isolationLevel: 'Serializable', status: 'PROCESSING', receiptStatuses: ['PROCESSING'] },
+      { isolationLevel: 'RepeatableRead', status: 'PROCESSING', receiptStatuses: ['PROCESSING'] },
+      { isolationLevel: 'Serializable', status: 'COMPLETED', receiptStatuses: ['PROCESSING', 'COMPLETED'] },
+    ]);
+    expect(db._lastTx?.dataSubjectRequest.update.mock.calls.filter(
+      ([args]) => (args as { data?: { status?: string } }).data?.status === 'COMPLETED'
+    )).toHaveLength(0);
     expect(db._lastTx).not.toBe(db);
     const completedOnTx = db._completionTx?.dataSubjectRequest.update.mock.calls.filter(
       (call) => {
@@ -1617,7 +1626,7 @@ describe('eraseDataSubject', () => {
         requestedByClerkId: 'admin_1',
         confirm: true,
       })
-    ).rejects.toThrow('ERASURE_FAILED');
+    ).rejects.toThrow(/^ERASURE_FAILED$/);
 
     expect(regRedactedWhenLaterStepRan).toBe(true);
     expect(outerClientStillOriginal).toBe(true);
@@ -1645,7 +1654,7 @@ describe('eraseDataSubject', () => {
     expect(db._state.audits).toHaveLength(0);
   });
 
-  it('an audit-insert failure rolls back the COMPLETED receipt and every erasure write', async () => {
+  it('a PROCESSING audit-insert failure rolls back every write in the product pass', async () => {
     const db = createMockDb({ registrations: [makeReg()] });
     db._throwNext('auditLog.create', new Error('audit boom'));
 
@@ -1655,11 +1664,10 @@ describe('eraseDataSubject', () => {
         requestedByClerkId: 'admin_1',
         confirm: true,
       })
-    ).rejects.toThrow('ERASURE_FAILED');
+    ).rejects.toThrow(/^ERASURE_FAILED$/);
 
-    // An attempted COMPLETED receipt must not survive the rollback: the
-    // subject's data is restored and the request lands FAILED, never
-    // COMPLETED-without-audit.
+    // The pass receipt fails before verification or completion can run.
+    // Product data is restored and the handled failure records FAILED.
     const reg = db._state.registrations.find((r) => r.id === 'reg_subject')!;
     expect(reg.email).toBe('ada@example.com');
     expect(db._state.requests[0]?.status).toBe('FAILED');
@@ -2357,7 +2365,7 @@ describe('volunteer data-subject coverage', () => {
       throw conflict;
     });
 
-    await expect(eraseDataSubject(db, ERASE_INPUT)).rejects.toThrow('ERASURE_FAILED');
+    await expect(eraseDataSubject(db, ERASE_INPUT)).rejects.toThrow(/^ERASURE_FAILED$/);
     expect(vi.mocked(db.$transaction).mock.calls).toHaveLength(4); // admission succeeds before erasure conflicts
     expect(db._state.volunteerProfiles[0]?.name).toBe('Ada Lovelace');
     expect(db._state.requests[0]?.status).toBe('FAILED');
@@ -3751,7 +3759,7 @@ describe('eraseDataSubject mixed-subject oracle', () => {
         return fn(tx);
       }, options)
     );
-    await expect(eraseDataSubject(counted, ERASE_INPUT)).rejects.toThrow('ERASURE_FAILED');
+    await expect(eraseDataSubject(counted, ERASE_INPUT)).rejects.toThrow(/^ERASURE_FAILED$/);
     expect(counted._state.registrations.every((row) => row.email === 'ada@example.com')).toBe(true);
     expect(counted._state.requests[0]?.status).toBe('FAILED');
 
