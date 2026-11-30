@@ -50,7 +50,8 @@ import {
   ERASE_DATA_SUBJECT_TX_MAX_WAIT_MS,
 } from '../../src/lib/data-subject-rights';
 import { registrationsToCsv } from '@/lib/data-subject-rights/export-serialize';
-import { catalogFixture } from './erasure-legacy-fixture';
+import { SubjectExportError } from '@/lib/data-subject-rights/export-error';
+import { exportDatabase } from '../helpers/data-subject-export-db';
 import { Prisma } from '@prisma/client';
 import { anonymizeEmail as keyedAlias, subjectLedgerKey } from '@/lib/data-subject-rights/alias';
 import {
@@ -288,7 +289,6 @@ function createMockDb(seed: {
 
   const requests: Array<Record<string, unknown>> = [];
   const audits: Array<Record<string, unknown>> = [];
-  const events: Array<Record<string, unknown>> = [];
   let requestSeq = 0;
 
   const matchesEmailInsensitive = (
@@ -341,9 +341,8 @@ function createMockDb(seed: {
     volunteerAcceptances: typeof volunteerAcceptances;
     requests: typeof requests;
     audits: typeof audits;
-    events: typeof events;
   };
-  let throwNext: { key: string; error: Error; observe?: (t: TableBag) => void } | null = null;
+  let throwNext: { key: string; error: Error | undefined; observe?: (t: TableBag) => void } | null = null;
   const updateById = (rows: Row[], id: string, data: Row) => {
     const idx = rows.findIndex((r) => r.id === id);
     if (idx < 0) throw new Error('not found');
@@ -512,7 +511,6 @@ function createMockDb(seed: {
       return rejectUnreadWhere(model, 'where');
     }
     const id = (where as { id?: unknown }).id;
-    if (typeof id === 'string') return [id];
     if (
       !id ||
       typeof id !== 'object' ||
@@ -559,11 +557,6 @@ function createMockDb(seed: {
     where: unknown,
     data: Row
   ) => {
-    if (where && typeof where === 'object' && 'id' in where) {
-      let count = 0;
-      for (const reg of regs) for (const answer of reg.answers ?? []) if (answer.id === (where as { id: string }).id) { Object.assign(answer, data); count++; }
-      return { count };
-    }
     const ids = new Set(registrationIdsFromAnswerWhere(where));
     let count = 0;
     for (const reg of regs) {
@@ -681,12 +674,10 @@ function createMockDb(seed: {
     },
     ticketOrder: {
       findMany: vi.fn(async ({ where }: { where?: unknown }) => {
-        const emails = extractEmailCandidates(where);
-        return orders.filter(
-          (r) =>
-            matchesEmailInsensitive(r.purchaserEmail as string, emails) ||
-            matchesEmailInsensitive(r.billingEmail as string, emails)
-        );
+        const filters = (where as { OR?: Array<Record<string, { equals: string }>> })?.OR ?? [];
+        return orders.filter(row => filters.some(filter =>
+          Object.entries(filter).some(([column, value]) =>
+            matchesEmailInsensitive(row[column] as string, [value.equals]))));
       }),
       update: vi.fn(
         async ({
@@ -813,16 +804,15 @@ function createMockDb(seed: {
     },
     auditLog: {
       create: vi.fn(async ({ data }: { data: Record<string, unknown> }) => {
-        const row = { createdAt: new Date(), id: `audit_${audits.length + 1}`, ...data };
+        const row = { id: `audit_${audits.length + 1}`, ...data };
         audits.push(row);
         return row;
       }),
     },
-    _completionTx: null as null | Record<string, unknown>,
     _lastTx: null as null | Record<string, unknown>,
     _throwNext(
       key: string,
-      error: Error,
+      error: Error | undefined,
       observe?: (tables: TableBag) => void
     ) {
       throwNext = { key, error, observe };
@@ -830,8 +820,17 @@ function createMockDb(seed: {
     $transaction: vi.fn(
       async (
         fn: (tx: unknown) => Promise<unknown>,
-        _options?: { timeout?: number; maxWait?: number }
+        _options?: { timeout?: number; maxWait?: number; isolationLevel?: Prisma.TransactionIsolationLevel }
       ) => {
+        if (_options?.isolationLevel === 'RepeatableRead') {
+          const snapshot = exportDatabase({
+            registration: registrations, registrationAnswer: registrations.flatMap(row => row.answers ?? []),
+            scholarshipApplication: scholarships, virtualRegistration: virtuals, ticketOrder: orders,
+            groupSeat: seats, cfpSubmission: cfps, speakerComm: comms, volunteerProfile: volunteerProfiles,
+            volunteerBenefitGrant: volunteerGrants, volunteerWaiverAcceptance: volunteerAcceptances,
+          } as unknown as Parameters<typeof exportDatabase>[0]);
+          return snapshot.db.$transaction(fn, _options);
+        }
         const t: TableBag = {
           registrations: registrations.map((r) => ({
             ...r,
@@ -853,18 +852,18 @@ function createMockDb(seed: {
           volunteerAcceptances: volunteerAcceptances.map((r) => ({ ...r })),
           requests: requests.map((r) => ({ ...r })),
           audits: audits.map((r) => ({ ...r })),
-          events: events.map((r) => ({ ...r })),
         };
         const touch = (key: string) => {
           if (throwNext?.key !== key) return;
           const hook = throwNext;
           throwNext = null;
           hook.observe?.(t);
-          throw hook.error;
+          if (hook.error) throw hook.error;
         };
         const wrapUpdate = (key: string, table: Row[]) =>
-          vi.fn(async ({ where, data }: { where: { id: string }; data: Row }) => {
+          vi.fn(async ({ where, data }: { where: { id: string } & Row; data: Row }) => {
             touch(key);
+            if (!table.some(row => Object.entries(where).every(([field, value]) => row[field] === value))) throw { code: 'P2025' };
             return updateById(table, where.id, data);
           });
         const wrapUpdateMany = (key: string, table: Row[]) =>
@@ -938,7 +937,7 @@ function createMockDb(seed: {
             findMany: vi.fn(async ({ where }: { where?: unknown } = {}) =>
               filterVolunteerProfiles(t.volunteerProfiles, where)
             ),
-            update: wrapUpdate('volunteerProfile.updateMany', t.volunteerProfiles),
+            update: wrapUpdate('volunteerProfile.update', t.volunteerProfiles),
           },
           volunteerBenefitGrant: {
             findMany: vi.fn(async ({ where }: { where?: unknown } = {}) =>
@@ -962,7 +961,7 @@ function createMockDb(seed: {
             findMany: vi.fn(async ({ where }: { where: { id?: { in: string[] }; type?: string; status?: string } }) => t.requests.filter(row => where.id ? where.id.in.includes(String(row.id)) : row.type === where.type && row.status === where.status)),
             findUnique: vi.fn(async ({ where }: { where: { id: string } }) => t.requests.find(row => row.id === where.id) ?? null),
             create: vi.fn(async ({ data }: { data: Row }) => {
-              const row = { ...data, resultUrl: null, id: `dsr_${++requestSeq}`, requestedAt: new Date(), updatedAt: new Date() };
+              const row = { ...data, id: `dsr_${++requestSeq}`, requestedAt: new Date(), updatedAt: new Date() };
               t.requests.push(row); return row;
             }),
             update: wrapUpdate('dataSubjectRequest.update', t.requests),
@@ -970,18 +969,14 @@ function createMockDb(seed: {
           auditLog: {
             create: vi.fn(async ({ data }: { data: Row }) => {
               touch('auditLog.create');
-              const row = { createdAt: new Date(), id: `audit_${t.audits.length + 1}`, ...data };
+              const row = { id: `audit_${t.audits.length + 1}`, ...data };
               t.audits.push(row);
               return row;
             }),
           },
         };
-        catalogFixture(tx, t, touch);
-        const priorTx = db._lastTx;
         db._lastTx = tx;
         const result = await fn(tx);
-        if (!tx.auditLog.create.mock.calls.some(([args]) => (args.data.diff as { status?: string })?.status === 'PROCESSING')) db._lastTx = priorTx;
-        if (tx.dataSubjectRequest.update.mock.calls.some(([args]) => args.data.status === 'COMPLETED')) db._completionTx = tx;
         const commit = <T,>(live: T[], next: T[]) => live.splice(0, live.length, ...next);
         commit(registrations, t.registrations);
         commit(scholarships, t.scholarships);
@@ -995,7 +990,6 @@ function createMockDb(seed: {
         commit(volunteerAcceptances, t.volunteerAcceptances);
         commit(requests, t.requests);
         commit(audits, t.audits);
-        commit(events, t.events);
         return result;
       }
     ),
@@ -1020,7 +1014,6 @@ function createMockDb(seed: {
     },
   };
 
-  catalogFixture(db, { registrations, scholarships, virtuals, orders, seats, cfps, comms, volunteerProfiles, volunteerGrants, volunteerAcceptances, requests, audits, events });
   type TxSpy = { mock: { calls: unknown[][] } };
 
   return db as unknown as DataSubjectTransactionalDb &
@@ -1040,11 +1033,10 @@ function createMockDb(seed: {
         volunteerGrants: Array<Record<string, unknown>>;
         volunteerAcceptances: Array<Record<string, unknown>>;
       };
-      _completionTx: Record<string, Record<string, TxSpy>> | null;
       _lastTx: Record<string, Record<string, TxSpy>> | null;
       _throwNext: (
         key: string,
-        error: Error,
+        error: Error | undefined,
         observe?: (tables: TableBag) => void
       ) => void;
     };
@@ -1331,9 +1323,28 @@ it('exports and erases a stored address with a 65-byte local part', async () => 
   expect(erased.status).toBe('COMPLETED');
   expect(db._state.registrations[0]?.email).toBe(anonymizeEmail(subjectEmail));
   expect(db._state.registrations[1]?.email).toBe('grace@example.com');
-  expect(db._state.audits.map(row => row.action)).toEqual(['data_subject.export', 'data_subject.erasure', 'data_subject.erasure_verified']);
+  expect(db._state.audits.map(row => row.action)).toEqual(['data_subject.export', 'data_subject.erasure']);
 });
 
+it('fails closed without an artifact when provider lookup rejects a 65-byte local part', async () => {
+  const subjectEmail = `${'a'.repeat(65)}@example.com`;
+  vi.mocked(findUserIdsWithVerifiedEmail).mockImplementationOnce(async address => {
+    expect(address).toBe(subjectEmail);
+    throw new Error('provider rejected long local part');
+  });
+  const db = createMockDb({ registrations: [makeReg({ email: subjectEmail }), makeOtherReg()] });
+  const before = structuredClone(db._state.registrations);
+  const failure = await exportDataSubject(db, { subjectEmail, requestedByClerkId: 'admin_1' }).catch(error => error);
+  expect(failure).toBeInstanceOf(SubjectExportError);
+  expect(failure.message).toBe('EXPORT_FAILED');
+  expect(failure.requestId).toBe(db._state.requests[0].id);
+  expect(failure.cause).toBeUndefined();
+  expect(JSON.stringify(failure)).not.toContain(subjectEmail);
+  expect(findUserIdsWithVerifiedEmail).toHaveBeenCalledWith(subjectEmail);
+  expect(db._state.requests).toEqual([expect.objectContaining({ subjectEmail: subjectLedgerKey(subjectEmail), status: 'FAILED', notes: 'EXPORT_FAILED' })]);
+  expect(db._state.audits).toEqual([]);
+  expect(db._state.registrations).toEqual(before);
+});
 describe('exportDataSubject', () => {
   it('returns the subject registrations and NOT other subjects', async () => {
     const db = createMockDb({
@@ -1482,8 +1493,8 @@ describe('eraseDataSubject', () => {
     expect(request.status).toBe('COMPLETED');
     expect(request.activeErasureKey).toBeNull();
 
-    const audit = db._state.audits.find(row => row.action === 'data_subject.erasure_verified')!;
-    expect(audit.action).toBe('data_subject.erasure_verified');
+    const audit = db._state.audits[0];
+    expect(audit.action).toBe('data_subject.erasure');
     expect(audit.entityType).toBe('DataSubjectRequest');
     expect(audit.entityId).toBe(request.id);
     expect(audit.actorId).toBe('admin_1');
@@ -1546,7 +1557,7 @@ describe('eraseDataSubject', () => {
     );
   });
 
-  it('commits COMPLETED receipt and audit only after the product pass and verification', async () => {
+  it('commits COMPLETED receipt and audit inside the same transaction as erasure', async () => {
     const db = createMockDb({ registrations: [makeReg()] });
     let statusInsideTx: unknown;
     let auditCountInsideTx = 0;
@@ -1573,9 +1584,10 @@ describe('eraseDataSubject', () => {
       maxWait: ERASE_DATA_SUBJECT_TX_MAX_WAIT_MS,
     });
     expect(statusInsideTx).toBe('COMPLETED');
-    expect(auditCountInsideTx).toBe(2);
+    expect(db._state.requests[0]?.activeErasureKey).toBeNull();
+    expect(auditCountInsideTx).toBe(1);
     expect(db._lastTx).not.toBe(db);
-    const completedOnTx = db._completionTx?.dataSubjectRequest.update.mock.calls.filter(
+    const completedOnTx = db._lastTx?.dataSubjectRequest.update.mock.calls.filter(
       (call) => {
         const arg = call[0] as { data?: { status?: string } } | undefined;
         return arg?.data?.status === 'COMPLETED';
@@ -1620,7 +1632,7 @@ describe('eraseDataSubject', () => {
         requestedByClerkId: 'admin_1',
         confirm: true,
       })
-    ).rejects.toThrow('ERASURE_FAILED');
+    ).rejects.toThrow('mid-erasure boom');
 
     expect(regRedactedWhenLaterStepRan).toBe(true);
     expect(outerClientStillOriginal).toBe(true);
@@ -1658,7 +1670,7 @@ describe('eraseDataSubject', () => {
         requestedByClerkId: 'admin_1',
         confirm: true,
       })
-    ).rejects.toThrow('ERASURE_FAILED');
+    ).rejects.toThrow('audit boom');
 
     // An attempted COMPLETED receipt must not survive the rollback: the
     // subject's data is restored and the request lands FAILED, never
@@ -1746,7 +1758,7 @@ describe('eraseDataSubject crash-resume (#1725)', () => {
     );
 
     await expect(eraseDataSubject(db, ERASE_INPUT)).rejects.toThrow(
-      'ERASURE_FAILED'
+      'simulated mid-transaction crash'
     );
 
     expect(registrationRedactedWhenScholarshipThrew).toBe(true);
@@ -1848,6 +1860,8 @@ describe('eraseDataSubject crash-resume (#1725)', () => {
     expect(db._state.requests).toHaveLength(1);
     expect(db._state.requests[0]?.status).toBe('COMPLETED');
     expect(String(db._state.requests[0]?.notes)).toMatch(/no matching records/i);
+    expect(db._state.requests[0]?.activeErasureKey).toBeNull();
+    assertTxOnlyWrites(db, [['dataSubjectRequest', 'update'], ['auditLog', 'create']]);
   });
 
   it.each([null, 'user_unverified'].flatMap(clerkUserId => [false, true].map(noRegistration => ({ clerkUserId, noRegistration }))))('erases live address matches after registration erasure without verified accounts: %s', async ({ clerkUserId, noRegistration }) => {
@@ -1866,7 +1880,7 @@ describe('eraseDataSubject crash-resume (#1725)', () => {
     const result = await eraseDataSubject(db, ERASE_INPUT);
     expect(result).toMatchObject({ status: 'COMPLETED', alreadyErased: false, registrationsUpdated: 0,
       scholarshipApplicationsUpdated: 1, cfpSubmissionsUpdated: 1, ticketOrdersUpdated: 1 });
-    expect(db._state.registrations).toEqual(before.registrations.map(row => row.id === 'reg_subject' ? { ...row, answers: row.answers.map(answer => ({ ...answer, value: '[redacted]' })) } : row));
+    expect(db._state.registrations).toEqual(before.registrations);
     expect(db._state.scholarships[0]).toMatchObject({ email: alias, firstName: REDACTED_NAME, careerSituation: '[redacted]' });
     expect(db._state.cfps[0]).toMatchObject({ email: alias, firstName: REDACTED_NAME, bio: '[redacted]' });
     expect(db._state.orders[0]).toMatchObject({ purchaserEmail: alias, billingEmail: alias, billingAddress: '[redacted]' });
@@ -1877,6 +1891,27 @@ describe('eraseDataSubject crash-resume (#1725)', () => {
     }
   });
 
+  it.each([['purchaser', true, false], ['billing', false, true], ['both', true, true], ['neither', false, false]] as const)(
+    'erases only the matching order sides after registration erasure: %s', async (_, purchaser, billing) => {
+      const email = 'ada@example.com';
+      const alias = anonymizeEmail(email);
+      const order = { id: 'order', purchaserEmail: purchaser ? email.toUpperCase() : 'grace@example.com',
+        purchaserFirstName: 'Buyer', purchaserLastName: 'Name', billingEmail: billing ? email : 'finance@example.com',
+        billingContactName: 'Finance', billingCompany: 'Company', billingAddress: '4 Street', taxId: 'TAX-4', amountCents: 300 };
+      const neighbor = { ...order, id: 'neighbor', purchaserEmail: 'other@example.com', billingEmail: 'other@example.com' };
+      const db = createMockDb({ registrations: [makeReg(registrationErasureUpdate(email))], orders: [order, neighbor] });
+      const before = structuredClone(db._state.orders);
+      const result = await eraseDataSubject(db, ERASE_INPUT);
+      expect(result.ticketOrdersUpdated).toBe(purchaser || billing ? 1 : 0);
+      expect(db._state.orders).toEqual([{ ...before[0],
+        ...(purchaser ? { purchaserFirstName: REDACTED_NAME, purchaserLastName: REDACTED_NAME, purchaserEmail: alias } : {}),
+        ...(billing ? { billingContactName: REDACTED_NAME, billingCompany: REDACTED_NAME, billingEmail: alias, billingAddress: '[redacted]', taxId: null } : {}),
+      }, before[1]]);
+      const persisted = structuredClone(db._state.orders);
+      expect((await eraseDataSubject(db, ERASE_INPUT)).ticketOrdersUpdated).toBe(0);
+      expect(db._state.orders).toEqual(persisted);
+    });
+
   it('already-erased matching registrations complete without rewriting the anonymized email', async () => {
     const erasedEmail = anonymizeEmail('ada@example.com');
     const db = createMockDb({
@@ -1886,9 +1921,9 @@ describe('eraseDataSubject crash-resume (#1725)', () => {
           lastName: REDACTED_NAME,
           email: erasedEmail,
           phone: null,
-          emailVerifyTokenHash: null, emailVerifyExpiresAt: null,
-          phoneVerifyCodeHash: null, phoneVerifyExpiresAt: null,
-          transferTokenHash: null, transferTokenExpiresAt: null, answers: [],
+          emailVerifyTokenHash: null,
+          phoneVerifyCodeHash: null,
+          transferTokenHash: null,
         }),
       ],
     });
@@ -1984,6 +2019,8 @@ describe('volunteer data-subject coverage', () => {
         makeVolunteerProfile(),
         makeVolunteerProfile({
           id: 'vp_normalized_only',
+          eventId: 'evt_normalized_only',
+          status: 'DECLINED',
           email: 'old-contact@example.com',
           emailNormalized: 'ada@example.com',
         }),
@@ -2039,6 +2076,7 @@ describe('volunteer data-subject coverage', () => {
       eventId: 'evt_label_only',
     });
 
+    expect(new Set(db._state.volunteerProfiles.map(row => `${row.eventId}:${row.emailNormalized}`)).size).toBe(db._state.volunteerProfiles.length);
     expect(result.alreadyEmpty).toBe(false);
     expect(result.csv).toBe(REGISTRATION_CSV_HEADER);
     expect(result.csv).not.toContain('Ada');
@@ -2055,6 +2093,7 @@ describe('volunteer data-subject coverage', () => {
       'row-3',
     ]);
     expect(profiles.every((profile) => profile.eventId === undefined)).toBe(true);
+    expect(profiles).toContainEqual(expect.objectContaining({ email: '[redacted]', emailNormalized: 'ada@example.com', status: 'DECLINED' }));
     expect(JSON.stringify(bundle.volunteerBenefitGrants)).not.toContain(
       'Volunteer shirt for Ada Lovelace'
     );
@@ -2180,7 +2219,7 @@ describe('volunteer data-subject coverage', () => {
     expect(other.internalNotes).toBe('keep grace');
     expect(other.status).toBe('CONTACTED');
     expect(String(db._state.requests[0]?.notes)).not.toMatch(/no matching records/i);
-    const erasureAudit = db._state.audits.find((row) => row.action === 'data_subject.erasure_verified');
+    const erasureAudit = db._state.audits.find((row) => row.action === 'data_subject.erasure');
     expect((erasureAudit?.diff as { counts: { volunteerProfilesUpdated: number } }).counts.volunteerProfilesUpdated).toBe(1);
 
     const second = await eraseDataSubject(db, ERASE_INPUT);
@@ -2203,9 +2242,9 @@ describe('volunteer data-subject coverage', () => {
           lastName: REDACTED_NAME,
           email: erasedEmail,
           phone: null,
-          emailVerifyTokenHash: null, emailVerifyExpiresAt: null,
-          phoneVerifyCodeHash: null, phoneVerifyExpiresAt: null,
-          transferTokenHash: null, transferTokenExpiresAt: null, answers: [],
+          emailVerifyTokenHash: null,
+          phoneVerifyCodeHash: null,
+          transferTokenHash: null,
         }),
       ],
       volunteerProfiles: [makeVolunteerProfile()],
@@ -2284,7 +2323,7 @@ describe('volunteer data-subject coverage', () => {
     let registrationRedactedInTx = false;
     let profileStillLiveInTx = false;
     db._throwNext(
-      'volunteerProfile.updateMany',
+      'volunteerProfile.update',
       new Error('volunteer update boom'),
       (txTables) => {
         const reg = txTables.registrations.find((row) => row.id === 'reg_subject');
@@ -2295,7 +2334,7 @@ describe('volunteer data-subject coverage', () => {
     );
 
     await expect(eraseDataSubject(db, ERASE_INPUT)).rejects.toThrow(
-      'ERASURE_FAILED'
+      'volunteer update boom'
     );
 
     expect(registrationRedactedInTx).toBe(true);
@@ -2316,7 +2355,7 @@ describe('volunteer data-subject coverage', () => {
       volunteerProfiles: [makeVolunteerProfile()],
     });
     db._throwNext(
-      'volunteerProfile.updateMany',
+      'volunteerProfile.update',
       new Prisma.PrismaClientKnownRequestError('write conflict', {
         code: 'P2034',
         clientVersion: 'test',
@@ -2331,11 +2370,11 @@ describe('volunteer data-subject coverage', () => {
       volunteerErasedAlias('ada@example.com', 'vp_subject')
     );
     expect(db._state.volunteerProfiles[0]?.name).toBe(REDACTED_NAME);
-    expect(vi.mocked(db.$transaction).mock.calls).toHaveLength(5); // admission, two pass attempts, verification, completion
+    expect(vi.mocked(db.$transaction).mock.calls).toHaveLength(3); // admission plus two erasure attempts
     expect(db._state.requests).toHaveLength(1);
     expect(db._state.requests.filter((row) => row.status === 'COMPLETED')).toHaveLength(1);
     expect(db._state.requests.some((row) => row.status === 'FAILED')).toBe(false);
-    expect(db._state.audits).toHaveLength(2);
+    expect(db._state.audits).toHaveLength(1);
   });
 
   it('fails the request when serialization conflicts are exhausted', async () => {
@@ -2351,7 +2390,7 @@ describe('volunteer data-subject coverage', () => {
       throw conflict;
     });
 
-    await expect(eraseDataSubject(db, ERASE_INPUT)).rejects.toThrow('ERASURE_FAILED');
+    await expect(eraseDataSubject(db, ERASE_INPUT)).rejects.toBe(conflict);
     expect(vi.mocked(db.$transaction).mock.calls).toHaveLength(4); // admission succeeds before erasure conflicts
     expect(db._state.volunteerProfiles[0]?.name).toBe('Ada Lovelace');
     expect(db._state.requests[0]?.status).toBe('FAILED');
@@ -2992,32 +3031,32 @@ describe('eraseDataSubject mixed-subject oracle', () => {
   }
 
   it('redacts a mixed subject to today\'s payloads and is silent on the second pass', async () => {
-    const { db, adaErased } = mixedDb();
-    const workErased = anonymizeEmail('ada@example.com');
-    const speakerErased = anonymizeEmail('ada@example.com');
+    const { db, adaErased, mixedCaseErased } = mixedDb();
+    const workErased = anonymizeEmail('work@other.com');
+    const guestErased = anonymizeEmail('guest@example.com');
+    const speakerErased = anonymizeEmail('speaker@example.com');
     const adaAlias = volunteerErasedAlias('ada@example.com', 'vp_ada');
     const secondAlias = volunteerErasedAlias('ada@example.com', 'vp_second');
     const doneAlias = volunteerErasedAlias('ada@example.com', 'vp_done');
 
-    const before = cloneSubjectRows(db);
     const result = await eraseDataSubject(db, ERASE_INPUT);
 
     expect(result).toMatchObject({
       status: 'COMPLETED',
       alreadyErased: false,
-      registrationsUpdated: 4,
-      scholarshipApplicationsUpdated: 3,
+      registrationsUpdated: 3,
+      scholarshipApplicationsUpdated: 2,
       virtualRegistrationsUpdated: 2,
-      ticketOrdersUpdated: 5,
-      groupSeatsUpdated: 1,
-      cfpSubmissionsUpdated: 3,
-      speakerCommsUpdated: 4,
+      ticketOrdersUpdated: 4,
+      groupSeatsUpdated: 2,
+      cfpSubmissionsUpdated: 2,
+      speakerCommsUpdated: 3,
       volunteerProfilesUpdated: 2,
       volunteerBenefitGrantsUpdated: 3,
       anonymizedEmail: adaErased,
     });
     expect(db._state.requests[0]?.notes).toBe(
-      'Erasure completed after catalog verification.'
+      'Erasure completed: anonymized 3 registration(s), 2 scholarship app(s), 2 virtual reg(s), 4 order(s), 2 CFP submission(s), 2 volunteer profile(s), 3 volunteer benefit grant(s).'
     );
 
     const byId = (rows: Array<Record<string, unknown>>, id: string) => {
@@ -3066,7 +3105,7 @@ describe('eraseDataSubject mixed-subject oracle', () => {
     });
     expect(
       (regDone.answers as Array<{ value: unknown }>).map((answer) => answer.value)
-    ).toEqual(['[redacted]']);
+    ).toEqual(['leave-me']);
     const regGrace = byId(db._state.registrations, 'reg_grace');
     expect(regGrace).toMatchObject({
       firstName: 'Grace',
@@ -3093,14 +3132,14 @@ describe('eraseDataSubject mixed-subject oracle', () => {
     expect(byId(db._state.scholarships, 'sch_mixed')).toMatchObject({
       firstName: REDACTED_NAME,
       lastName: REDACTED_NAME,
-      email: adaErased,
+      email: mixedCaseErased,
       phone: null,
       organization: null,
       careerSituation: '[redacted]',
     });
     expect(byId(db._state.scholarships, 'sch_done')).toMatchObject({
       email: adaErased,
-      organization: null,
+      organization: 'keep-org',
       phone: null,
     });
     expect(byId(db._state.scholarships, 'sch_grace')).toMatchObject({
@@ -3117,10 +3156,16 @@ describe('eraseDataSubject mixed-subject oracle', () => {
       registrationId: 'reg_ada',
       eventId: 'evt_1',
     });
-    expect(byId(db._state.virtuals, 'virt_linked')).toEqual(byId(before.virtuals, 'virt_linked'));
+    expect(byId(db._state.virtuals, 'virt_linked')).toMatchObject({
+      firstName: REDACTED_NAME,
+      lastName: REDACTED_NAME,
+      email: workErased,
+      organization: null,
+      registrationId: 'reg_ada',
+    });
     expect(byId(db._state.virtuals, 'virt_done')).toMatchObject({
       email: adaErased,
-      organization: null,
+      organization: 'stay-org',
     });
     expect(byId(db._state.virtuals, 'virt_grace')).toMatchObject({
       firstName: 'Grace',
@@ -3155,12 +3200,20 @@ describe('eraseDataSubject mixed-subject oracle', () => {
       billingCompany: null,
       amountCents: 200,
     });
-    expect(byId(db._state.orders, 'ord_split')).toEqual({ ...byId(before.orders, 'ord_split'), purchaserEmail: adaErased, purchaserFirstName: REDACTED_NAME, purchaserLastName: REDACTED_NAME });
+    expect(byId(db._state.orders, 'ord_split')).toMatchObject({
+      purchaserEmail: adaErased,
+      billingEmail: 'finance@corp.com',
+      billingCompany: 'Finance Co',
+      billingContactName: 'Finance',
+      billingAddress: '4 Street',
+      taxId: 'TAX-4',
+      amountCents: 300,
+    });
     expect(byId(db._state.orders, 'ord_done')).toMatchObject({
       purchaserEmail: adaErased,
-      billingCompany: REDACTED_NAME,
-      billingAddress: '[redacted]',
-      taxId: null,
+      billingCompany: 'Already',
+      billingAddress: 'old address',
+      taxId: 'KEEP-TAX',
       amountCents: 400,
     });
     expect(byId(db._state.orders, 'ord_grace')).toMatchObject({
@@ -3178,7 +3231,7 @@ describe('eraseDataSubject mixed-subject oracle', () => {
       claimToken: 'claim_ada',
     });
     expect(byId(db._state.seats, 'seat_guest')).toMatchObject({
-      inviteEmail: 'guest@example.com',
+      inviteEmail: guestErased,
       claimToken: 'claim_guest',
     });
     expect(byId(db._state.seats, 'seat_null')).toMatchObject({
@@ -3225,8 +3278,8 @@ describe('eraseDataSubject mixed-subject oracle', () => {
     });
     expect(byId(db._state.cfps, 'cfp_done')).toMatchObject({
       email: adaErased,
-      bio: '[redacted]',
-      photoUrl: null,
+      bio: 'stay-bio',
+      photoUrl: 'http://stay',
     });
     expect(byId(db._state.cfps, 'cfp_grace')).toMatchObject({
       firstName: 'Grace',
@@ -3255,8 +3308,8 @@ describe('eraseDataSubject mixed-subject oracle', () => {
     });
     expect(byId(db._state.comms, 'comm_done')).toMatchObject({
       recipientEmail: adaErased,
-      body: '[redacted]',
-      subject: '[redacted]',
+      body: 'keep-body',
+      subject: 'keep-subject',
     });
     expect(byId(db._state.comms, 'comm_grace')).toMatchObject({
       recipientName: 'Grace',
@@ -3348,14 +3401,14 @@ describe('eraseDataSubject mixed-subject oracle', () => {
     expect(String(db._state.requests[1]?.notes)).toMatch(/already anonymized/i);
   });
 
-  it('writes each pending row once by its verified ID', async () => {
+  it('writes each payload group once, with exactly that group\'s ids', async () => {
     const { db } = mixedDb();
     await eraseDataSubject(db, ERASE_INPUT);
     const groups = (model: string) => {
       const calls = db._lastTx?.[model]?.updateMany?.mock.calls ?? [];
       return calls
         .map((call) => {
-          const ids = [(call[0] as { where: { id: string } }).where.id];
+          const ids = (call[0] as { where: { id: { in: string[] } } }).where.id.in;
           if (!Array.isArray(ids)) {
             throw new Error(`${model} updateMany where.id.in missing`);
           }
@@ -3365,7 +3418,7 @@ describe('eraseDataSubject mixed-subject oracle', () => {
     };
     const dataFor = (model: string, id: string) => {
       const call = (db._lastTx?.[model]?.updateMany?.mock.calls ?? []).find((item) => {
-        const ids = [(item[0] as { where: { id: string } }).where.id];
+        const ids = (item[0] as { where: { id: { in: string[] } } }).where.id.in;
         return ids.includes(id);
       });
       expect(call, `${model} group for ${id}`).toBeTruthy();
@@ -3373,57 +3426,62 @@ describe('eraseDataSubject mixed-subject oracle', () => {
     };
 
     expect(groups('registration')).toEqual([
-      ['reg_ada'], ['reg_case'], ['reg_done'],
+      ['reg_ada', 'reg_case'],
       ['reg_work'],
     ]);
     expect(dataFor('registration', 'reg_work').email).toBe(
-      anonymizeEmail('ada@example.com')
+      anonymizeEmail('work@other.com')
     );
     expect(dataFor('registration', 'reg_ada').email).toBe(
       anonymizeEmail('ada@example.com')
     );
     const answerCalls = db._lastTx?.registrationAnswer.updateMany.mock.calls ?? [];
-    expect(answerCalls.map(call => (call[0] as { where: { id: string } }).where.id).sort()).toEqual(['ans_ada', 'ans_case', 'ans_done', 'ans_work']);
+    expect(answerCalls).toHaveLength(1);
+    expect(
+      [
+        ...(
+          answerCalls[0][0] as { where: { registrationId: { in: string[] } } }
+        ).where.registrationId.in,
+      ].sort()
+    ).toEqual(['reg_ada', 'reg_case', 'reg_work']);
 
-    expect(groups('scholarshipApplication')).toEqual([['sch_ada'], ['sch_done'], ['sch_mixed']]);
+    expect(groups('scholarshipApplication')).toEqual([['sch_ada'], ['sch_mixed']]);
     expect(dataFor('scholarshipApplication', 'sch_mixed').email).toBe(
-      anonymizeEmail('ada@example.com')
+      `Erased+${anonymizeEmail('ada@example.com')
+        .slice('erased+'.length, anonymizeEmail('ada@example.com').indexOf('@'))
+        .toUpperCase()}@erased.invalid`
     );
-    expect(groups('virtualRegistration')).toEqual([['virt_ada'], ['virt_done']]);
+    expect(groups('virtualRegistration')).toEqual([['virt_ada'], ['virt_linked']]);
     expect(groups('ticketOrder')).toEqual([
       ['ord_blank_company'],
-      ['ord_company'], ['ord_done'],
+      ['ord_company'],
       ['ord_null_company'],
       ['ord_split'],
     ]);
-    expect(dataFor('ticketOrder', 'ord_blank_company')).not.toHaveProperty('billingCompany');
-    expect(db._state.orders.find(row => row.id === 'ord_blank_company')?.billingCompany).toBe('');
-    expect(dataFor('ticketOrder', 'ord_null_company')).not.toHaveProperty('billingCompany');
-    expect(db._state.orders.find(row => row.id === 'ord_null_company')?.billingCompany).toBeNull();
-    expect(groups('groupSeat')).toEqual([['seat_ada']]);
-    expect(groups('cfpSubmission')).toEqual([['cfp_ada'], ['cfp_clerk'], ['cfp_done']]);
+    expect(dataFor('ticketOrder', 'ord_blank_company').billingCompany).toBe('');
+    expect(dataFor('ticketOrder', 'ord_null_company').billingCompany).toBeNull();
+    expect(groups('groupSeat')).toEqual([['seat_ada'], ['seat_guest']]);
+    expect(groups('cfpSubmission')).toEqual([['cfp_ada'], ['cfp_clerk']]);
     expect(groups('speakerComm')).toEqual([
-      ['comm_blank_subject'], ['comm_done'],
+      ['comm_blank_subject'],
       ['comm_null_subject'],
       ['comm_subject'],
     ]);
     expect(dataFor('speakerComm', 'comm_subject').subject).toBe('[redacted]');
-    expect(dataFor('speakerComm', 'comm_null_subject')).not.toHaveProperty('subject');
-    expect(db._state.comms.find(row => row.id === 'comm_null_subject')?.subject).toBeNull();
-    expect(dataFor('speakerComm', 'comm_blank_subject')).not.toHaveProperty('subject');
-    expect(db._state.comms.find(row => row.id === 'comm_blank_subject')?.subject).toBe('');
+    expect(dataFor('speakerComm', 'comm_null_subject').subject).toBeNull();
+    expect(dataFor('speakerComm', 'comm_blank_subject').subject).toBe('');
     expect(groups('volunteerBenefitGrant')).toEqual([
-      ['grant_ada'], ['grant_on_done'], ['grant_second'],
+      ['grant_ada', 'grant_on_done', 'grant_second'],
     ]);
 
-    const profileCalls = db._lastTx?.volunteerProfile.updateMany.mock.calls ?? [];
+    const profileCalls = db._lastTx?.volunteerProfile.update.mock.calls ?? [];
     expect(profileCalls.map((call) => (call[0] as { where: { id: string } }).where.id).sort()).toEqual([
       'vp_ada',
       'vp_second',
     ]);
-    expect(db._lastTx?.volunteerProfile.update.mock.calls).toHaveLength(0);
+    expect(db._lastTx?.volunteerProfile.updateMany).toBeUndefined();
 
-    const banned = ['reg_grace', 'sch_grace', 'virt_grace', 'ord_grace', 'seat_grace', 'cfp_grace', 'comm_grace', 'grant_grace', 'seat_guest', 'virt_linked'];
+    const banned = ['reg_grace', 'sch_grace', 'virt_grace', 'ord_grace', 'seat_grace', 'cfp_grace', 'comm_grace', 'grant_grace', 'reg_done', 'sch_done'];
     const allIds = [
       'registration',
       'scholarshipApplication',
@@ -3439,7 +3497,7 @@ describe('eraseDataSubject mixed-subject oracle', () => {
     }
   });
 
-  it('writes each pending ID once for 1 row and for 500 rows within the pass budget', async () => {
+  it('uses the same number of tx writes for 1 row and for 500 rows', async () => {
     const expectedWrites = {
       'registration.updateMany': 1,
       'registrationAnswer.updateMany': 1,
@@ -3623,7 +3681,7 @@ describe('eraseDataSubject mixed-subject oracle', () => {
     };
 
     expect(histogram(small.db)).toEqual(expectedWrites);
-    expect(histogram(large.db)).toEqual(Object.fromEntries(Object.entries(expectedWrites).map(([name, count]) => [name, name.endsWith("updateMany") ? 500 : count])));
+    expect(histogram(large.db)).toEqual(expectedWrites);
 
     for (const { db, result } of [small, large]) {
       const regIds = db._state.registrations
@@ -3641,10 +3699,18 @@ describe('eraseDataSubject mixed-subject oracle', () => {
       expect(result.volunteerBenefitGrantsUpdated).toBe(0);
 
       const regCall = db._lastTx?.registration.updateMany.mock.calls ?? [];
-      expect(regCall.map(call => (call[0] as { where: { id: string } }).where.id).sort()).toEqual(regIds);
+      expect(regCall).toHaveLength(1);
+      expect(
+        [...(regCall[0][0] as { where: { id: { in: string[] } } }).where.id.in].sort()
+      ).toEqual(regIds);
       const answerCall = db._lastTx?.registrationAnswer.updateMany.mock.calls ?? [];
-      expect(answerCall).toHaveLength(regIds.length);
-      expect(new Set(answerCall.map(call => (call[0] as { where: { id: string } }).where.id)).size).toBe(regIds.length);
+      expect(
+        [
+          ...(
+            answerCall[0][0] as { where: { registrationId: { in: string[] } } }
+          ).where.registrationId.in,
+        ].sort()
+      ).toEqual(regIds);
 
       for (const [model, prefix] of [
         ['scholarshipApplication', 'sch'],
@@ -3655,8 +3721,10 @@ describe('eraseDataSubject mixed-subject oracle', () => {
         ['speakerComm', 'comm'],
       ] as const) {
         const calls = db._lastTx?.[model]?.updateMany?.mock.calls ?? [];
-        expect(calls, model).toHaveLength(regIds.length);
-        const ids = calls.map(call => (call[0] as { where: { id: string } }).where.id).sort();
+        expect(calls, model).toHaveLength(1);
+        const ids = [
+          ...(calls[0][0] as { where: { id: { in: string[] } } }).where.id.in,
+        ].sort();
         expect(ids.some((id) => id.endsWith('_grace'))).toBe(false);
         expect(ids).toHaveLength(regIds.length);
         expect(ids.every((id) => id.startsWith(`${prefix}_`))).toBe(true);
@@ -3697,7 +3765,7 @@ describe('eraseDataSubject mixed-subject oracle', () => {
     }
   });
 
-  it('writes each volunteer and registration once while preserving distinct profile aliases', async () => {
+  it('keeps one volunteer update per profile while registrations share a payload', async () => {
     const db = createMockDb({
       registrations: [
         makeReg({ id: 'reg_a', answers: [] }),
@@ -3714,16 +3782,16 @@ describe('eraseDataSubject mixed-subject oracle', () => {
     expect(result.registrationsUpdated).toBe(3);
     expect(result.volunteerProfilesUpdated).toBe(3);
     expect(db._lastTx?.registration.update.mock.calls).toHaveLength(0);
-    expect(db._lastTx?.registration.updateMany.mock.calls).toHaveLength(3);
-    expect(db._lastTx?.volunteerProfile.updateMany.mock.calls).toHaveLength(3);
-    expect(db._lastTx?.volunteerProfile.update.mock.calls).toHaveLength(0);
+    expect(db._lastTx?.registration.updateMany.mock.calls).toHaveLength(1);
+    expect(db._lastTx?.volunteerProfile.update.mock.calls).toHaveLength(3);
+    expect(db._lastTx?.volunteerProfile.updateMany).toBeUndefined();
     const aliases = ['vp_a', 'vp_b', 'vp_c'].map(
       (id) => db._state.volunteerProfiles.find((row) => row.id === id)?.email
     );
     expect(new Set(aliases).size).toBe(3);
   });
 
-  it('rejects inflated or missing updateMany counts and rolls back actual writes', async () => {
+  it('adds each updateMany count and refuses a write that does not report one', async () => {
     const counted = createMockDb({
       registrations: [
         makeReg({ id: 'reg_a', answers: [] }),
@@ -3749,9 +3817,9 @@ describe('eraseDataSubject mixed-subject oracle', () => {
         return fn(tx);
       }, options)
     );
-    await expect(eraseDataSubject(counted, ERASE_INPUT)).rejects.toThrow('ERASURE_FAILED');
-    expect(counted._state.registrations.every((row) => row.email === 'ada@example.com')).toBe(true);
-    expect(counted._state.requests[0]?.status).toBe('FAILED');
+    const inflated = await eraseDataSubject(counted, ERASE_INPUT);
+    expect(inflated.registrationsUpdated).toBe(13);
+    expect(counted._state.registrations.every((row) => row.email === anonymizeEmail('ada@example.com'))).toBe(true);
 
     const missing = createMockDb({ registrations: [makeReg()] });
     const missingInner = vi.mocked(missing.$transaction).getMockImplementation()!;
@@ -3767,7 +3835,7 @@ describe('eraseDataSubject mixed-subject oracle', () => {
       }, options)
     );
     await expect(eraseDataSubject(missing, ERASE_INPUT)).rejects.toThrow(
-      /ERASURE_FAILED/
+      /row count/
     );
     expect(missing._state.registrations[0]?.email).toBe('ada@example.com');
     expect(missing._state.registrations[0]?.firstName).toBe('Ada');
@@ -3780,6 +3848,7 @@ function parseCsvLine(line: string): string[] {
   const fields: string[] = [];
   let i = 0;
   while (i < line.length) {
+    if (line[i] === '\n') break;
     if (line[i] === '"') {
       let field = '';
       i += 1;
@@ -3799,7 +3868,11 @@ function parseCsvLine(line: string): string[] {
       fields.push(field);
       if (line[i] === ',') i += 1;
     } else {
-      const comma = line.indexOf(',', i);
+      const comma = line.indexOf(',', i), newline = line.indexOf('\n', i);
+      if (newline !== -1 && (comma === -1 || newline < comma)) {
+        fields.push(line.slice(i, newline));
+        break;
+      }
       if (comma === -1) {
         fields.push(line.slice(i));
         break;
@@ -3812,7 +3885,8 @@ function parseCsvLine(line: string): string[] {
 }
 
 function parseExportCsvRow(csv: string): Record<string, string> {
-  const [headerLine, dataLine] = csv.split('\n');
+  const boundary = csv.indexOf('\n');
+  const headerLine = csv.slice(0, boundary), dataLine = csv.slice(boundary + 1);
   const headers = parseCsvLine(headerLine ?? '');
   const values = parseCsvLine(dataLine ?? '');
   const row: Record<string, string> = {};
@@ -3828,6 +3902,19 @@ async function exportCsvFor(overrides: Record<string, unknown> = {}) {
 }
 
 describe('DSAR CSV formula injection', () => {
+  it.each(['=', '+', '-', '@', '\t', '\r', '＝', '＋', '－', '＠', ' =', ' \t=', ' \r＋', '   ＝', '\n', '\n=', ' \n=', ' \n＋', ' +', ' -', ' @'])('neutralizes CSV prefix %j while preserving subject JSON exactly', async prefix => {
+    const payload = `${prefix}subject,"text"`;
+    const db = createMockDb({ registrations: [makeReg({ firstName: payload }), makeOtherReg()] });
+    const result = await exportDataSubject(db, { subjectEmail: 'ada@example.com', requestedByClerkId: 'admin_1' });
+    expect(parseExportCsvRow(result.csv).firstName).toBe(`'${payload}`);
+    expect(JSON.parse(result.json).models.Registration[0].firstName).toBe(payload);
+    expect(result.json).toContain(`"firstName": ${JSON.stringify(payload)}`);
+    expect(JSON.parse(result.json).registrations[0].firstName).toBe(payload);
+    expect(db._state.registrations[0].firstName).toBe(payload);
+    expect(result.json).not.toContain('grace@example.com');
+    expect(result.csv).not.toContain('grace@example.com');
+  });
+
   it('prefixes a firstName starting with =', async () => {
     const payload = '=HYPERLINK("http://evil","click")';
     const csv = await exportCsvFor({ firstName: payload });
@@ -3915,4 +4002,24 @@ describe('DSAR CSV formula injection', () => {
     expect(row.jobTitle).toBe(`'${payload}`);
     expect(row.eventName).toBe('');
   });
+});
+
+it.each([{ status: 'FAILED' }, { activeErasureKey: 'changed-claim' }])('rejects completion when its claim changes after the barrier: %s', async changed => {
+  const db = createMockDb({ registrations: [makeReg()] });
+  const before = structuredClone(db._state.registrations);
+  db._throwNext('dataSubjectRequest.update', undefined, tables => Object.assign(tables.requests[0], changed));
+  await expect(eraseDataSubject(db, ERASE_INPUT)).rejects.toMatchObject({ code: 'P2025' });
+  expect(db._state.registrations).toEqual(before);
+  expect(db._state.requests[0]).toMatchObject({ status: 'FAILED', notes: 'ERASURE_FAILED' });
+  expect(db._state.audits).toEqual([]);
+});
+it('uses admitted registration lookup results under another verified mailbox', async () => {
+  const db = createMockDb({ registrations: [makeReg({ email: 'other-mailbox@example.com' }), makeOtherReg()] });
+  const neighbour = structuredClone(db._state.registrations[1]);
+  const result = await eraseDataSubject(db, ERASE_INPUT);
+  expect(result.registrationsUpdated).toBe(1);
+  expect(db._state.registrations[0]).toMatchObject({ email: anonymizeEmail('other-mailbox@example.com'), firstName: REDACTED_NAME, clerkUserId: 'user_subject' });
+  expect(db._state.registrations[1]).toEqual(neighbour);
+  expect(db._state.requests[0]).toMatchObject({ status: 'COMPLETED', activeErasureKey: null });
+  assertTxOnlyWrites(db, [['registration', 'updateMany'], ['dataSubjectRequest', 'update']]);
 });

@@ -6,8 +6,8 @@
 /**
  * Stale DataSubjectRequest recovery.
  *
- * `eraseDataSubject` creates a PROCESSING row, then commits catalog passes and
- * verifies a fresh snapshot before a separate completion transaction. A crash (or a thrown error whose FAILED
+ * `eraseDataSubject` creates a PROCESSING row, then runs the erasure inside
+ * an interactive transaction. A crash (or a thrown error whose FAILED
  * catch-write itself fails) can leave that row PROCESSING forever — the
  * subject may be fully intact (rolled back) or the catch never ran. This
  * cron finds those rows and transitions them to FAILED so they surface in

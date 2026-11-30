@@ -9,7 +9,7 @@ import { exportDataSubject } from '@/lib/data-subject-rights';
 import { subjectLedgerKey } from '@/lib/data-subject-rights/alias';
 import { sealJsonField, FIELD_AAD } from '@/lib/field-encryption';
 import { randomBytes } from 'node:crypto';
-import { database } from './erasure-pass-fixture';
+import { exportDatabase as database } from '../helpers/data-subject-export-db';
 import { exportRow, email, foreign, date } from '../helpers/data-subject-export-db';
 
 const input = { subjectEmail: email, requestedByClerkId: 'user_operator' };
@@ -147,12 +147,12 @@ it('missing key writes nothing and an empty collection completes with all model 
 it('pins every export-specific known-limit message in the returned artifact', async () => {
   const result = await run(database());
   expect(result.bundle.knownLimits.notes.slice(1)).toEqual([
-  'JSON contains the complete projected model sections; CSV contains registrations only. Registration answers are in models.RegistrationAnswer. Row ids such as row-1 are export-local handles scoped to each model, not database ids. The compatibility subjectClerkUserIds array and CSV account/event columns are empty. VolunteerWaiverAcceptance signed contents are excluded; the compatibility array is empty.',
-  'Subject-authored fields may contain third-party details supplied by the subject, including name-only mentions tracked in #421. Phone-only Registration and ScholarshipApplication matches retain typed scalars but restrict authored fields; phone-only parents do not authorize verbatim answers. Pre-transfer children (including equal timestamps) and unverifiable parent histories restrict authored content. Transfer timestamps use the app clock and creation timestamps use the database clock; an explicit post-transfer marker is pending #498.',
+  'JSON contains the complete projected model sections; CSV contains registrations only. CSV prefixes an apostrophe before cells starting with =, +, -, @, their full-width variants, tab, carriage return or line feed, or spaces, tabs, carriage returns or line feeds followed by a formula initiator; this does not alter JSON values. Registration answers are in models.RegistrationAnswer. Row ids such as row-1 are export-local handles scoped to each model, not database ids. The compatibility subjectClerkUserIds array and CSV account/event columns are empty. VolunteerWaiverAcceptance signed contents are excluded; the compatibility array is empty.',
+  'Subject-authored fields may contain third-party details supplied by the subject, including name-only mentions tracked in #421. Phone-only rows are excluded before dependent discovery, even when a caller supplies verified phones. Pre-transfer children (including equal timestamps) and unverifiable parent histories restrict authored content. Transfer timestamps use the app clock and creation timestamps use the database clock; an explicit post-transfer marker is pending #498.',
   'Export leaves source rows and historical requests unchanged. New keyed request and audit rows record processing and completion; an unavailable failure write leaves processing for watchdog retirement. Export failure returns no artifact.',
-  'The export describes one RepeatableRead snapshot with a 60-second transaction timeout. Later writes require another export. Discovery and hydration reuse the catalog readers; the 5,000-row limit is checked after discovery. Old application workers must be drained before relying on this contract.',
+  'The export describes one RepeatableRead snapshot with a 60-second transaction timeout. Later writes require another export. Discovery and hydration reuse the catalog readers; the 5,000-row limit is checked during discovery and before hydration. Old application workers must be drained before relying on this contract.',
   'The Clerk account and third-party processor copies are outside this database export. Only the requested email and its provider-verified account can identify the subject in this export; phone-only rows are not included in an export requested by email. Names, undisclosed alternate contacts, case membership and staff provenance do not expand discovery. SessionSpeaker without verified account linkage is not selected by name.',
-  'Email lookups assume canonical storage; padded email and database Unicode collation can limit discovery. Email-list selectors use exact normalized has matching. Unicode-only receipt lookup scans only allowlisted process receipts; ordinary logs require an exact subject actor. Keyed-only historical receipts are not newly scanned. Phone lookup uses the shared directional NANP and international-prefix rules, without inferring other country codes or extensions; phone-only CRM matches do not authorize dependent enrichment or links. Shared or recycled phone verification remains the operator responsibility. Export preserves discovered row counts, JSON array lengths and verbatim JSON object structure; non-verbatim JSON objects are re-expressed as { entries: [{ key, value }] } with projected keys and values, and erased values cannot be recovered.',
+  'Email lookups assume canonical storage; padded email and database Unicode collation can limit discovery. Email-list selectors use exact normalized has matching. Unicode-only receipt lookup scans only allowlisted process receipts; ordinary logs require an exact subject actor. Keyed-only historical receipts are not newly scanned. Phone values do not establish export ownership or authorize dependent enrichment or links. Export preserves discovered row counts, JSON array lengths and verbatim JSON object structure; non-verbatim JSON objects are re-expressed as { entries: [{ key, value }] } with projected keys and values, and erased values cannot be recovered.',
 ]);
 });
 
@@ -225,10 +225,17 @@ it('documents that email exports exclude phone-only rows even when a matching ph
   expect(result.bundle.knownLimits.notes.join(' ')).toContain('Only the requested email and its provider-verified account can identify the subject in this export; phone-only rows are not included in an export requested by email.');
   expect(result.bundle.models.Registration).toEqual([expect.objectContaining({ email })]);
   expect(result.bundle.models.ScholarshipApplication).toEqual([]);
-  // Positive control: these same rows are discoverable only with explicit trusted phone evidence.
+  // Even explicit phone evidence cannot include phone-only neighbours or their dependents.
   const withVerifiedPhone = await collectSubjectExport(state.db, { subjectEmail: email, verifiedPhones: [phone] });
-  expect(withVerifiedPhone.models.Registration).toHaveLength(2);
-  expect(withVerifiedPhone.models.ScholarshipApplication).toHaveLength(1);
+  expect(withVerifiedPhone.models.Registration).toEqual([expect.objectContaining({ id: 'row-1', email, phone })]);
+  expect(JSON.stringify(withVerifiedPhone.models)).not.toContain(foreign);
+  expect(withVerifiedPhone.models.ScholarshipApplication).toEqual([]);
+});
+
+it('pins the updated catalog explanations for export text and historical bookkeeping', async () => {
+  const { KNOWN_LIMITS } = await import('@/lib/data-subject-rights/inventory');
+  expect(KNOWN_LIMITS).toContain('A name is not an identifier. Discovery and erasure do not select a row from a name, and erasure does not replace a name inside free text or JSON. Shared-payload export keeps exact subject identifiers and validated ISO timestamps under date keys; context keys do not authorize arbitrary values. Other payload leaves are masked. Subject-authored text can retain third-party details, including name-only mentions tracked in https://github.com/The-AIE/Conference-OS/issues/421.');
+  expect(KNOWN_LIMITS).toContain('Export does not rewrite historical ledger rows. Erasure performs its separately verified ledger cleanup; keyed export requests and audit receipts describe only the current invocation.');
 });
 
 it('attaches the created ledger ID to a sanitized export failure', async () => {

@@ -217,8 +217,9 @@ the checkout test to Stripe.
   verbatim text, token position and line attachment. Regression and mutation
   coverage lives in `scripts/source-comment-directive-guard.test.mjs`.
   `DSAR_HISTORY_BASELINE` is empty. The four retired DSAR comment exceptions
-  are covered by negative tests that reject restoring their exact text, path,
-  and line or introducing modified history comments. #413 remains open.
+  are covered by negative tests that reject exempting their exact text, path,
+  and line. The CLI test also rejects the retired watchdog review narration.
+  Other comments undergo the normal history checks. #413 remains open.
 
 ### Where CI runs each layer
 

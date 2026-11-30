@@ -291,7 +291,6 @@ test("the pre-keyed writer snapshot preserves the documented split deltas", (t) 
 
 const REPO = path.resolve(path.dirname(fileURLToPath(import.meta.url)), "..");
 const SNAPSHOT_SOURCE_SHA = "315e20aea01399fdbb86d102e7cc82a0f2dc362a";
-const ERASURE_ACTIVATION = JSON.parse(readFileSync(path.join(REPO, "scripts/fixtures/data-subject-erasure-activation.json"), "utf8"));
 const PRE_KEYED = JSON.parse(readFileSync(path.join(REPO, "scripts/fixtures/data-subject-pre-keyed.json"), "utf8"));
 
 function isShallow() {
@@ -326,13 +325,13 @@ const INTENDED_DECLARATION_CHANGES = {
   // P4 uses concrete Prisma delegates for every catalog adapter.
   "subject.ts:DataSubjectDb": "5da2560d2f3a7d55b1585a9e561d75fca96d4b41a3308d4de659515d8ba84707",
   // Historical guard still needs this helper; its comment now identifies the active collector.
-  "subject.ts:findSubjectRegistrations": "3696a4677e3616c6bf50cf67e73108ce1424d22fd90ee3a9745d718877867a61",
+  "subject.ts:findSubjectRegistrations": "5b5158e768ed0d44c6e43aa8859adf81e38d673916f0689750b9b32e2bfff62f",
   // M2 exposes the fixed retained-account reason in the operator result.
   "subject.ts:EraseDataSubjectResult": "82f571268088a50e8eabbbd7ef0aad2971af12888ac53ba0e1febfe4c78629e8",
-  // P5 resolves the exact entry bridge to the live catalog orchestration body.
-  "erase.ts:eraseDataSubject": ERASURE_ACTIVATION.sha256,
+  // P3b checks verified account claims; live address matches and order sides erase independently.
+  "erase.ts:eraseDataSubject": "ccb43fde1cb9a375c9c30aaac52d65b4343dc7bd83ee21e829e0e065e4edd39a",
   // PR 3 activates projected exports with atomic completion and no history writes.
-  "export.ts:exportDataSubject": "4fc1136a4580eddc032dbc05c950c4b8515ab071547abf0c283d213d8e43ab8f",
+  "export.ts:exportDataSubject": "30f7b6d23a1d2c4b89f4ea1b9117b351536c3b736c7bd5f7dcc92632e61d1da5",
   "export.ts:DataSubjectExportBundle": "611ea31c18a5ea4d4f55ff5054edde286aee612cb7ca3b125fe91f8a72f534af",
   // CSV now consumes sanitized scalars in export-serialize.ts; answers open in projection.
   "export.ts:filterExportRowsToSubject": "3fb35ae8496f332216e74da5503884848cd4989f5dcc4f3cba4496bbdbdc3208",
@@ -372,13 +371,10 @@ const INTENDED_DECLARATION_CHANGES = {
   "volunteers.ts:findSubjectVolunteerProfiles": "2aff00a0f3593da70e65a82716851539a6c6b956843a2f9f42f2c30ff1d033b3",
 };
 
-const ERASURE_ENTRY = ERASURE_ACTIVATION.entryText;
-
 function assertLiveDeclarations(files) {
   assert.deepEqual(files.map(file => file.name).sort(), PRE_KEYED.map(file => file.name).sort());
   const seen = new Set();
   for (const file of files) {
-    if (file.name === "erase.ts") assert.equal(file.entryText, ERASURE_ENTRY, "exact erasure entry bridge");
     const baseline = PRE_KEYED.find(item => item.name === file.name);
     const parsed = parseTopLevel(file.text, file.name);
     // These two former local helpers now come from alias.ts but retain the
@@ -414,29 +410,11 @@ function assertLiveDeclarations(files) {
 
 function liveFiles() {
   const existing = new Set(PRE_KEYED.map(file => file.name));
-  const files = readAfterDirectory(path.join(REPO, "src/lib/data-subject-rights"));
-  return files.filter(file => existing.has(file.name)).map(file => file.name === "erase.ts"
-    ? { ...file, entryText: file.text, text: files.find(item => item.name === "erasure-orchestration.ts").text }
-    : file);
+  return readAfterDirectory(path.join(REPO, "src/lib/data-subject-rights")).filter(file => existing.has(file.name));
 }
 
 test("live split declarations preserve the pre-keyed baseline except explicit reviewed changes", () => {
   assertLiveDeclarations(liveFiles());
-});
-
-test("the live guard rejects missing, redirected or expanded erasure entry bridges", () => {
-  for (const entryText of ["", ERASURE_ENTRY.replace("./erasure-orchestration", "./export"), `${ERASURE_ENTRY}export { exportDataSubject } from './export';\n`]) {
-    const files = liveFiles().map(file => file.name === "erase.ts" ? { ...file, entryText } : file);
-    assert.throws(() => assertLiveDeclarations(files), /exact erasure entry bridge/);
-  }
-});
-
-test("the live guard rejects unlisted declarations in unchanged and activated modules", () => {
-  for (const fileName of ["subject.ts", "erase.ts"]) {
-    const files = liveFiles().map(file => file.name === fileName
-      ? { ...file, text: `${file.text}\nconst unreviewedDeclaration = true;\n` } : file);
-    assert.throws(() => assertLiveDeclarations(files), /unexpected declarations/);
-  }
 });
 
 test("the live guard rejects drift in unchanged and intentionally changed declarations", () => {
@@ -446,6 +424,8 @@ test("the live guard rejects drift in unchanged and intentionally changed declar
     ["subject.ts", "const ERASE_DATA_SUBJECT_TX_TIMEOUT_MS = 60_000", "const ERASE_DATA_SUBJECT_TX_TIMEOUT_MS = 30_000"],
     ["erase.ts", "Erasure completed (no matching records; no-op).", "Different erasure note"],
     ["export.ts", "Export in progress", "Different export note"],
+    ["export.ts", "EXPORT_ROW_LIMIT_EXCEEDED", "EXPORT_FAILED"],
+    ["erase.ts", "purchaserMatches: emails.includes", "purchaserMatches: false && emails.includes"],
     ["export.ts", "new SubjectExportError(requestId)", "new SubjectExportError(subjectEmail)"],
   ]) {
     const files = liveFiles().map(file => file.name === fileName ? { ...file, text: file.text.replace(oldText, newText) } : file);

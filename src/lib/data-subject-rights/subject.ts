@@ -315,7 +315,8 @@ async function findSubjectRegistrations(
     include: registrationInclude(),
   });
 
-  // Legacy helper retained for the historical inventory guard; public export uses the collector.
+  // Erasure still uses this helper, and the historical inventory guard retains it;
+  // public export uses the collector.
   const clerkUserIds = verifiedClerkIds ? [...verifiedClerkIds] : [
     ...new Set(
       byEmail

@@ -15,7 +15,7 @@ import { executeErasurePass } from "@/lib/data-subject-rights/erasure-pass";
 import { subjectCoverageContext } from "@/lib/data-subject-rights/coverage";
 import { accountErasureKey, subjectLedgerKey } from "@/lib/data-subject-rights/alias";
 import { database, fixture, policies, email, foreign } from "./erasure-pass-fixture";
-import { exportRow } from "../helpers/data-subject-export-db";
+import { exportDatabase, exportRow } from "../helpers/data-subject-export-db";
 vi.mock("@/lib/identity/provider", () => ({ findUserIdsWithVerifiedEmail: async () => ["user_Ada"] }));
 beforeEach(() => vi.stubEnv("DATA_SUBJECT_ERASURE_KEY", "71".repeat(32)));
 afterEach(() => { vi.restoreAllMocks(); vi.unstubAllEnvs(); });
@@ -35,7 +35,7 @@ function seed(foreignOwner = false) {
   })]));
 }
 async function exported(foreignOwner = false) {
-  const state = database(seed(foreignOwner));
+  const state = exportDatabase(seed(foreignOwner));
   const before = policies.map(p => structuredClone(state.rows(p.delegate)));
   const result = await exportDataSubject(state.db, { subjectEmail: email, requestedByClerkId: "user_operator" });
   for (const [i, spec] of policies.entries()) {
@@ -83,7 +83,7 @@ it("detects a projection that trusts a mismatched owner email", async () => {
   await expect(exported(true).then(assertArtifact)).rejects.toThrow();
 });
 it("exposes the declared identity-field exception to universal foreign-identifier exclusion", async () => {
-  const state = database({ volunteerProfile: [{ ...exportRow("VolunteerProfile"), name: forbidden.join(" ") }] });
+  const state = exportDatabase({ volunteerProfile: [{ ...exportRow("VolunteerProfile"), name: forbidden.join(" ") }] });
   const result = await exportDataSubject(state.db, { subjectEmail: email, requestedByClerkId: "user_operator" });
   expect(result.bundle.models.VolunteerProfile[0].name).toBe(forbidden.join(" "));
   expect(result.bundle.knownLimits.notes[0]).toContain("Such content may include third-party details.");
@@ -121,8 +121,8 @@ it("detects an erasure adapter that is listed but never writes", async () => {
   // Report a nonempty terminal projection without performing the corresponding write.
   const adapter = vi.spyOn(adapters, "applyErasureDelta").mockResolvedValue({ email: "erased@example.test" });
   const pass = await executeErasurePass(state.db, await discoverErasure(state.db, subject), claim);
-  expect(adapter).toHaveBeenCalledWith(expect.anything(), "NewsletterSubscriber", "subject", expect.objectContaining({ email: expect.any(String) }));
-  expect(pass.counts.NewsletterSubscriber).toBe(1);
+  expect(adapter).toHaveBeenCalledWith(expect.anything(), "NewsletterSubscriber", expect.objectContaining({ id: "subject" }), expect.objectContaining({ email: expect.any(String) }));
+  expect(pass.rowsUpdated).toBe(1);
   expect(pass.retained[0].projection.email).toBe("erased@example.test");
   expect(state.calls.filter(c => c.delegate === "newsletterSubscriber" && ["update", "updateMany"].includes(c.method))).toEqual([]);
   expect(state.rows("newsletterSubscriber")).toEqual(before);

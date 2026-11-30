@@ -5,8 +5,8 @@
 import { subjectLedgerKey, erasureKeyBytes, normalizeSubjectEmail, isValidSubjectEmail, subjectEmailLookupValues } from './alias';
 import { EXPORT_PROCESS_ACTION, processReceipt, processActor } from './receipts';
 import { runErasureTransaction, type DataSubjectTransactionalDb } from './subject';
+import { collectSubjectExport, ExportRowLimitError } from './export-read';
 import { SubjectExportError } from './export-error';
-import { collectSubjectExport } from './export-read';
 import { serializeSubjectExport } from './export-serialize';
 
 /**
@@ -93,14 +93,16 @@ export async function exportDataSubject(
       } });
     });
     return { requestId, status: 'COMPLETED', alreadyEmpty: collection.rowCount === 0, ...artifact };
-  } catch {
+  } catch (error) {
+    const reason = error instanceof ExportRowLimitError ? 'EXPORT_ROW_LIMIT_EXCEEDED' : 'EXPORT_FAILED';
     if (requestId) {
       try {
         await db.dataSubjectRequest.updateMany({ where: { id: requestId, status: 'PROCESSING' }, data: {
-          activeErasureKey: null, status: 'FAILED', notes: 'EXPORT_FAILED', completedAt: new Date(),
+          activeErasureKey: null, status: 'FAILED', notes: reason, completedAt: new Date(),
         } });
       } catch { /* Leave PROCESSING for the watchdog if failure bookkeeping is unavailable. */ }
     }
+    if (error instanceof ExportRowLimitError) throw new ExportRowLimitError();
     throw new SubjectExportError(requestId);
   }
 }

@@ -23,7 +23,7 @@ import {
   type MessageSafetyDb,
 } from '@/lib/message-safety';
 import { assertClean, ModerationError } from '@/lib/moderation';
-import { sendPushToEmail, type PushSubscriptionDb } from '@/lib/push-subscriptions';
+import { sendPushToEmail, type PushSubscriptionSendDb } from '@/lib/push-subscriptions';
 import { publicAppUrl } from '@/lib/public-app-url';
 import { isResendConfigured, sendEmail } from '@/lib/resend';
 import { isTwilioConfigured, sendSms } from '@/lib/twilio';
@@ -537,7 +537,7 @@ export async function sendPeerMessage(
   db: AttendeeMessageDb,
   prefDb: CommPreferenceDb,
   input: SendPeerMessageInput,
-  pushDb: PushSubscriptionDb
+  pushDb: PushSubscriptionSendDb
 ): Promise<SendPeerMessageResult> {
   let body: string;
   try {
@@ -737,7 +737,7 @@ export type DeliveryAttemptResult = {
  */
 export async function deliverPeerNotification(args: {
   prefDb: CommPreferenceDb;
-  pushDb: PushSubscriptionDb;
+  pushDb: PushSubscriptionSendDb;
   toEmail: string;
   toPhone: string | null;
   smsConsent: boolean | null;

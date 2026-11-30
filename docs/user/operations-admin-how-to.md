@@ -195,49 +195,23 @@ rows. Preserve the key to keep historical aliases discoverable.
 
 The admin data-requests table shows the keyed ledger value (`dsr1.<hex>`) for
 new rows, not an email. Use the request ID to correlate operational evidence.
-Erasure now applies the declared owned-field policies across the coverage catalog.
-Each pass rechecks ownership and volunteer waiver evidence in a Serializable
-transaction before changing product data. Passes have a 60-second timeout,
-three attempts on serialization conflicts, and a default limit of 5,000 discovered
-rows, including ledger rows and receipts. Exceeding that limit fails closed with
-`ERASURE_ROW_LIMIT_EXCEEDED`; an operator must investigate before retrying.
-
-After each committed pass, a read-only RepeatableRead snapshot rediscovers product
-rows, answers under erased registrations, and attributable historical evidence.
-Completion requires every declared field and receipt to have reached its terminal
-form. A pending snapshot triggers another pass, up to three cycles. A dirty third
-snapshot records `ERASURE_VERIFICATION_INCOMPLETE` and FAILED; earlier committed
-passes remain applied. Missing reads, changed ownership, and lost claims cannot
-produce a successful verification.
-
-A separate ledger transaction commits COMPLETED with `data_subject.erasure_verified`
-audit and domain evidence, including the verification time and pass number. Receipt
-failure rolls back completion. This attests the verified snapshot: it does not block
-later product submissions. Retrying performs fresh discovery; a clean rerun leaves
-product aliases, capability tokens and timestamps unchanged while recording a new
-request and receipts. A crash before a pass commit rolls back that pass. A crash
-after it leaves the committed changes for the next authorized retry to verify.
-
-Financial values and relationship links are retained. Orders erase purchaser and
-billing fields independently. Shared and configuration rows remain unchanged except
-for the catalog's explicit owned-column policies. Waiver evidence requires manual
-review. Selector-less rows are checked against committed projections during the run;
-a restart cannot attribute newly reintroduced data on rows whose only selector was
-removed. External processor deletion and name-only matching are outside this path.
+This change covers process evidence and the existing erasure models, not full
+catalog erasure or post-commit verification.
 Export content itself remains subject data and needs the handling described above.
 
 Erasure admission checks provider-verified email ownership and requires a recognized operator ID; unavailable or ambiguous ownership refuses admission.
-An unsupported provider ID permits an address-only claim with `UNSUPPORTED_ACCOUNT_ID_ADDRESS_ONLY`; verify the account before retrying.
+An unsupported provider ID permits an address-only claim with `UNSUPPORTED_ACCOUNT_ID_ADDRESS_ONLY`. Verifying the account again does not change its identifier. Work with the operator to arrange a supported account identifier or provider integration before account-wide erasure; a verified-address retry remains address-only while the identifier is unsupported.
 Verified addresses on one account share an active claim. Existing PROCESSING claims for any verified mailbox, including legacy null-key rows, block another mailbox's admission.
-Ownership refresh, conflict checks, eligible retirement, and insertion share one Serializable transaction with a 60-second timeout; exhausted serialization retries return the fixed active-erasure refusal.
-Claims with no progress for over 15 minutes are eligible for admission or watchdog retirement with failure evidence, which never verifies completion. Drain older erasure/export workers before rollout; their address-only claims cannot enforce account-wide exclusion.
+Ownership refresh, conflict checks, eligible retirement, and insertion share one Serializable transaction with a 30-second timeout; exhausted serialization retries return “Erasure admission is busy. Please try again later.” An active-claim refusal means a conflicting claim was observed. Provider changes after the final ownership refresh are not ordered by PostgreSQL isolation; the real-PostgreSQL interleaving proof remains a layer 3 P6 requirement.
+Claims with no progress for over 15 minutes are eligible for admission or watchdog retirement with failure evidence, which never verifies completion. Pause intake and drain older erasure/export workers before rollout; their address-only claims cannot enforce account-wide exclusion. Before rollback, pause new intake and drain new workers before restoring older writers.
 
 Housekeeping leaves PROCESSING rows unchanged. For other rows it preserves progress timestamps, keys plaintext subjects, and invalidates export pointers without deleting external files; unrecognized historical requester IDs become `unknown`.
 Legacy plaintext notes and notes outside the fixed allowlist become “Historical request evidence retained; personal details removed.” Already-keyed rows preserve known notes, including waiver failures, completion counts, and retirement reasons.
 
-`UNVERIFIED_LINKED_ACCOUNT_ROWS_RETAINED` means an address-matched registration or CFP submission linked to an account not verified for this request. Address-matched data was erased; account-keyed rows under other addresses were retained. The code appears in request notes, the audit receipt, and the completion result.
-Ask the subject to verify that address on the account that owns the retained rows in the identity provider, then submit the erasure as the operator for a verified address of that account. Retrying the same unverified address returns UNVERIFIED_LINKED_ACCOUNT_ROWS_RETAINED and retains those rows. Signing in alone does not establish ownership in this operator flow. With a supported account identifier, the verified retry selects registrations and CFP submissions by that account ID, including rows under other addresses. Verified account IDs also select the catalog's declared account-owned rows. Completion of the address-only request does not claim those retained rows were erased.
-The pass canonicalizes attributable historical process receipts and terminal ledger rows; unknown or ambiguous evidence refuses completion.
+`UNVERIFIED_LINKED_ACCOUNT_ROWS_RETAINED` on its own means an address-matched registration or CFP submission linked to an account not verified for this request. Address-matched data was erased; account-keyed rows under other addresses, if any existed, were outside this erasure's scope. The code does not establish whether such rows exist. It appears in request notes, the audit receipt, and the completion result.
+Submit the erasure as the operator for a mailbox verified for the linked account and accepted by this screen's email validation. Provider verification alone does not guarantee acceptance: a quoted mailbox containing spaces, for example, is rejected. If rejected, try another verified mailbox of the same account; if none passes, stop and escalate to the operator responsible for the provider integration. An anonymized alias cannot be verified; use a real mailbox of that account. If no mailbox is verified, ask the subject to verify one in the identity provider first. Retrying an unverified address or alias leaves any account-keyed rows under other addresses outside scope. Signing in alone does not establish ownership in this operator flow. With a supported account identifier, an accepted verified retry selects registrations and CFP submissions by that account ID, including rows under other addresses. This applies to the existing erasure models, not full catalog erasure. Completion of the address-only request does not claim that any account-keyed rows under other addresses were erased.
+For the combined reason `UNVERIFIED_LINKED_ACCOUNT_ROWS_RETAINED; UNSUPPORTED_ACCOUNT_ID_ADDRESS_ONLY`, rows keyed to the unsupported identifier require a supported account identifier or provider integration. Check whether any retained rows belong to a different linked account with a supported identifier; an accepted, verified mailbox of that account can select those rows. If necessary, ask the subject to verify a mailbox first; if the screen accepts none of that account’s verified mailboxes, stop and escalate.
+Historical receipt canonicalization is available for the forthcoming catalog executor; this intermediate writer does not yet rewrite all historical receipts.
 
 Subject email intake accepts at most 254 UTF-8 bytes in total, including stored
 addresses with more than 64 bytes before `@`. Receipt discovery recognizes email
@@ -334,25 +308,37 @@ creation dates. It excludes peer identifiers and incoming connections or
 blocks. Erasure preserves those edges so it does not change shared contact
 access or restore unwanted messages. Staff creator, reviewer, approver and
 updater identifiers remain operator audit evidence, separate from subject
-profile data. Erasure and export execute these catalog policies.
+profile data. Export executes these catalog policies; the internal erasure pass awaits public activation.
 
 Identity verification, legal deadlines, exceptions, and destructive production
 operations remain owner/operator responsibilities. A UI action is not legal
 advice.
 
-### Recover a missing or invalid DSAR index
+### Recover a missing, invalid, or mismatched DSAR index
 
-The migration runner checks DSAR index presence and `pg_index.indisvalid` through
-`scripts/dsar-index-validity.mjs`. A failed or interrupted concurrent build can
+After `prisma migrate deploy`, the controlled production migration runner checks
+DSAR index presence, `pg_index.indisvalid`, and normalized `pg_get_indexdef`
+definitions against the staged migrations through `scripts/dsar-index-validity.mjs`. A failed or interrupted concurrent build can
 leave an invalid index behind. `CREATE INDEX CONCURRENTLY IF NOT EXISTS` does
 not repair it: PostgreSQL skips the existing name, even when the index is invalid.
 If a recovery stopped after `DROP INDEX CONCURRENTLY` succeeded but before
 `CREATE INDEX CONCURRENTLY` started, the checker reports **missing**, not invalid.
-Both states need repair, even if Prisma already recorded the migration as applied.
+Missing, invalid, and mismatched definitions need repair even if Prisma already
+recorded the migration as applied. These repairs are operator actions; the
+checker reads the catalog and does not drop or rebuild indexes.
+
+For the **#325 retarget handoff**, inspect rehearsal and preview databases that
+may have applied earlier versions of `20261127191001_dsar_receipt_tokens_1` and
+`20261127191002_dsar_receipt_tokens_2`. Those migration files were edited in place
+with `IF NOT EXISTS`; an already-existing unconditional receipt index is not
+replaced by that statement. A valid index can therefore still have the wrong
+expression or lack the committed action predicate. The definition check reports
+that state by index name without printing the stored definition or row data.
 
 Confirm the reported index's schema and name, then use a direct database
 connection and its exact committed definition. Run each statement separately,
-outside a transaction. For example, `20261127132345_dsar_coverage_indexes_1`:
+outside a transaction. This example uses the definition from
+`20261127132345_dsar_coverage_indexes_1` with an explicit `public` schema qualifier:
 
 ```sql
 DROP INDEX CONCURRENTLY IF EXISTS "public"."AttendeeConsent_clerkUserId_idx";
@@ -364,20 +350,32 @@ CREATE INDEX CONCURRENTLY IF NOT EXISTS "AttendeeConsent_clerkUserId_idx"
 | --- | --- |
 | Present but invalid | Fix the cause of the failed build, drop the invalid index concurrently, then execute the exact committed `CREATE INDEX CONCURRENTLY` statement. |
 | Missing, including interruption after the drop | Resume at the exact committed `CREATE INDEX CONCURRENTLY` statement. There is no invalid index left to drop. |
-| Present and valid | No index repair is needed; check Prisma's migration state below. |
+| Present and valid, but definition mismatches | Drop the named index concurrently and recreate it from the exact committed statement, including its expression, collation, and predicate. |
+| Present, valid, and matching | No index repair is needed; check Prisma's migration state below. |
 
 Use the corresponding migration's exact index name and definition for sibling
 coverage, email, phone, and receipt indexes. Reconcile Prisma separately:
 
 | Prisma migration state | Recovery action |
 | --- | --- |
-| Failed | Repair the cause and index as above, then mark only that failed migration rolled back with `npx prisma migrate resolve --rolled-back <migration-directory>` and run `npx prisma migrate deploy`. The committed `IF NOT EXISTS` statement can safely skip the repaired, valid index. |
-| Successfully recorded as applied | Execute the missing index's exact committed creation statement manually (or drop and recreate an invalid index). `migrate deploy` will not replay an applied migration. Do not mark it rolled back or edit its migration record. |
+| Failed | Repair the cause and index as above, then mark only that failed migration rolled back with `npx prisma migrate resolve --rolled-back <migration-directory>` and run `npx prisma migrate deploy`. The committed `IF NOT EXISTS` statement can safely skip the repaired, valid, definition-matching index. |
+| Successfully recorded as applied | Execute the missing index's exact committed creation statement manually (or drop and recreate an invalid or mismatched index). `migrate deploy` will not replay an applied migration. Do not mark it rolled back or edit its migration record. |
 | Not yet recorded | Run `npx prisma migrate deploy` to apply it. The runner checks index presence after migrations have been applied; a missing index fails the run at that point, rather than blocking migration deployment. Restore the missing index using its exact committed creation statement, then retry the runner. |
 
-Retry the normal migration runner so its DSAR presence and validity check passes
-for every expected index. An empty Prisma schema diff alone does not prove
-expression indexes are present or valid.
+Use a checkout whose migration directory matches the intended migration payload.
+With `DATABASE_URL` supplied securely for the target database, the standalone
+read-only check is:
+
+```bash
+node scripts/dsar-index-validity.mjs
+```
+
+A missing, invalid, or mismatched index causes a nonzero exit. Retry the normal
+migration runner after repairing the indexes and reconciling any failed Prisma
+migration. An empty Prisma schema diff alone does not prove expression indexes
+are present, valid, or definition-matching. For #325, retain the checkout SHA,
+migration payload reference, affected index names, and checker outcome in the
+operator handoff; omit connection strings and row data.
 
 
 ## Configure site identity and organization settings
@@ -627,13 +625,27 @@ credentials, change DNS, or suppress a failing check.
 - **A data request is ambiguous:** pause destructive work and obtain identity,
   scope, legal, or owner clarification.
 
+Ticket-order erasure redacts only the purchaser or billing contact whose email matches the subject. The other contact and neighbouring orders remain unchanged.
+
+### Internal catalog erasure pass (P4)
+
+The internal pass is not yet called by the public erasure entry; P5 owns completion and post-commit verification. Ownership requires the subject's address (case-insensitive, following the catalog) or a verified account bound to the claim. A supplied phone alone grants no ownership and never selects dependents. Owned rows still have their phone columns cleared.
+
+`PHONE_ONLY_ROWS_RETAINED` means discovery found rows matched only by a supplied phone. Those rows were left unchanged while the pass processed owned rows. The pass returns the code and records it in its receipt and fixed request note. If the rows belong to the subject, the operator can resubmit with the address on those rows after the person verifies it.
+
+`ERASURE_TRANSACTION_TIMEOUT` means the transaction failed closed and committed no pass writes. The operator should investigate database load, then retry from fresh discovery with an active claim; if the timeout repeats, escalate for a smaller scoped processing design. A timeout does not verify completion.
+
+The pass accepts at most 5,000 candidate rows, checking the budget during discovery and again before writes. Event, Organization and QueueRoutingRule are configuration models: they are excluded from discovery, counts and writes, even if their configuration mentions the subject. Any owned volunteer profile with waiver acceptance evidence aborts the entire pass before writes and requires manual review; it does not merely retain the waiver while erasing other rows.
+
 ### Subject export artifacts
 
-JSON format version 2 contains all 52 personal model sections discovered for the fixed subject identity. The legacy top-level arrays are sanitized views of those sections. CSV keeps its header and contains registrations only; event and account columns are blank. Answers are in `models.RegistrationAnswer`. Row handles such as `row-1` are local to a model within the export. The compatibility `subjectClerkUserIds` array is empty.
+Exports above the 5,000 discovered-row cap fail closed with `EXPORT_ROW_LIMIT_EXCEEDED`; no partial artifact is returned. The operator receives this message: “The export exceeded the 5,000-row limit and nothing was exported; fulfil the request with a database-side extract under the same ownership rules, or contact the maintainers.” A database-side extract requires authorized database access and the same verified identity, row ownership and field projection rules described below; do not broaden selection to phone-only matches or expose excluded fields. Contact the maintainers if those rules cannot be applied safely. The request is marked FAILED when failure bookkeeping is available; an unavailable failure write leaves it for watchdog retirement.
+
+JSON format version 2 contains all 52 personal model sections discovered for the fixed subject identity. The legacy top-level arrays are sanitized views of those sections. CSV keeps its header and contains registrations only; event and account columns are blank. CSV prefixes an apostrophe before cells starting with `=`, `+`, `-`, `@`, their full-width variants (`＝`, `＋`, `－`, `＠`), tab, carriage return or line feed, or spaces, tabs, carriage returns or line feeds followed by a formula initiator. This CSV protection does not alter JSON values. Answers are in `models.RegistrationAnswer`. Row handles such as `row-1` are local to a model within the export. The compatibility `subjectClerkUserIds` array is empty.
 
 The collector resolves account ownership through verified provider email evidence; an account id found on an email-matched registration cannot expand export ownership. Source rows and historical requests remain unchanged. Processing starts with a keyed request; completion and its count-only audit evidence commit atomically after serialization. A failure returns no artifact and uses a fixed error. If failure bookkeeping is unavailable, the request remains processing for the watchdog.
 
-Subject-authored fields are preserved under the projection policy, including third-party details the subject supplied. Name-only mentions are not detected (tracked in #421). Other text and shared JSON use strict projection, including JSON keys. Phone-only Registration and ScholarshipApplication rows retain typed scalars but restrict authored fields; phone-only parents cannot authorize verbatim answers. Pre-transfer children, equal transfer/creation timestamps and unverifiable parent histories restrict authored content. App-clock transfer times and database-clock creation times can differ; an explicit post-transfer marker is pending #498. Billing text is available verbatim only to the purchaser; billing-contact-only exports receive strict projection.
+Subject-authored fields are preserved under the projection policy, including third-party details the subject supplied. Name-only mentions are not detected (tracked in #421). Other text and shared JSON use strict projection, including JSON keys. Phone-only rows are excluded before dependent discovery, even when a caller supplies verified phones. Pre-transfer children, equal transfer/creation timestamps and unverifiable parent histories restrict authored content. App-clock transfer times and database-clock creation times can differ; an explicit post-transfer marker is pending #498. Billing text is available verbatim only to the purchaser; billing-contact-only exports receive strict projection.
 
 Signed VolunteerWaiverAcceptance contents are excluded; the compatibility array is empty. Linked and configuration exclusions are listed in the artifact's `knownLimits`, together with the explicit owned-column exceptions. Sealed answers are opened before projection; a decryption or collection failure aborts export. Downloads use the subject-free filename base `dsar-export`.
 
@@ -648,4 +660,4 @@ To deliver an access request:
 
 An export describes one RepeatableRead database snapshot, not changes committed after its first read. Discovery uses the catalog's indexed selectors; padded stored email addresses can be missed because lookup lowercases without trimming. Phone matching follows the shared supported normalization rules, not arbitrary international-number interpretation. Legacy plaintext receipts may be discovered; keyed-only historical receipts are not generally part of the subject artifact. Export does not rewrite historical plaintext bookkeeping.
 
-Collection is bounded to 5,000 discovered rows. Missing delegates, unverifiable ownership, decryption errors and structured-payload/aggregate limits abort the artifact. Oversized scalar prose can instead be masked under the projection policy. On failure the UI reports **Export failed. No artifact was returned.** If a ledger row was created, the toast appends **Request ID: <id>.** and refreshes the ledger; use that ID to inspect the row’s current status. Failures before ledger creation have no request ID. Investigate provider configuration, encryption-key configuration and any ledger failure status; retry only after addressing the cause. A successful empty export still has the JSON model sections and known limits. Neither an empty result nor a completed receipt proves that excluded or unsupported records do not exist.
+Collection is bounded to 5,000 discovered rows. Missing delegates, unverifiable ownership, decryption errors and structured-payload/aggregate limits abort the artifact. Oversized scalar prose can instead be masked under the projection policy. For failures other than the row-limit outcome described above, the UI reports **Export failed. No artifact was returned.** When the exporter supplies its created ledger ID with that failure, the toast appends **Request ID: <id>.**; use it to inspect the row’s current status. The client refreshes the ledger after every failed action result. Failures before ledger creation, the fixed row-limit outcome and errors from the surrounding action may have no ID in the toast; the ledger displays each stored request ID. Investigate provider configuration, encryption-key configuration and any ledger failure status; retry only after addressing the cause. A successful empty export still has the JSON model sections and known limits. Neither an empty result nor a completed receipt proves that excluded or unsupported records do not exist.

@@ -118,7 +118,22 @@ jobs:
         run: |
           npm run start > /tmp/server.log 2>&1 &
           echo $! > /tmp/server.pid
-          npx wait-on http://localhost:3000
+          deadline=$((SECONDS + 30))
+          while (( SECONDS < deadline )); do
+            if curl --fail --silent --show-error \
+              --connect-timeout 1 --max-time 5 \
+              http://localhost:3000/api/health >/dev/null; then
+              exit 0
+            fi
+            if ! kill -0 "$(cat /tmp/server.pid)" 2>/dev/null; then
+              break
+            fi
+            sleep 1
+          done
+          echo "::error::App did not become healthy on http://localhost:3000/api/health"
+          tail -n 200 /tmp/server.log | \
+            sed -E 's#(sk|pk)_(test|live)_[^[:space:]]+#\1_\2_[REDACTED]#g' || true
+          exit 1
 
       - name: Boot HTTPS terminator
         run: |
@@ -165,7 +180,7 @@ jobs:
           # Do not dump env. Server logs only.
           if [ -f /tmp/server.log ]; then
             # Strip any accidental key-shaped tokens if the app ever logged them.
-            sed -E 's/(sk|pk)_(test|live)_[A-Za-z0-9]+/\1_\2_[REDACTED]/g' /tmp/server.log || true
+            sed -E 's#(sk|pk)_(test|live)_[^[:space:]]+#\1_\2_[REDACTED]#g' /tmp/server.log || true
           fi
           if [ -f /tmp/https-proxy.log ]; then
             cat /tmp/https-proxy.log

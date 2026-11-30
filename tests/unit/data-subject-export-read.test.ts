@@ -53,19 +53,45 @@ it.each(["provenance", "clerkIds", "verifiedClerkIds", "registrationIds", "model
   await expect(collectSubjectExport(state.db, { subjectEmail: email, [key]: { by: "email" } })).rejects.toThrow(/^EXPORT_COLLECTION_FAILED$/);
   expect(state.control.transactions).toBe(0);
 });
-it.each(["Registration", "ScholarshipApplication"])("exports phone-only %s scalars but masks its prose", async model => {
+it.each(["Registration", "ScholarshipApplication"])("excludes phone-only %s rows", async model => {
   const state = setup(model), delegate = specs.find(s => s.model === model)!.delegate;
   provider.find.mockResolvedValue([]); state.tables[delegate][0].email = foreign;
   const result = await collectSubjectExport(state.db, { subjectEmail: email, verifiedPhones: ["4156283471"] });
-  expect(result.models[model][0]).toMatchObject({ firstName: "[redacted]", email: "[redacted]" });
-  expect(result.models[model][0].status).toBe(state.tables[delegate][0].status);
+  expect(result.models[model]).toEqual([]);
 });
 it("a phone-only parent cannot authorize verbatim answers", async () => {
   const state = setup("RegistrationAnswer"); provider.find.mockResolvedValue([]);
   state.tables.registration[0].email = foreign;
   state.tables.registrationAnswer[0].value = "previous owner's answer";
   const result = await collectSubjectExport(state.db, { subjectEmail: email, verifiedPhones: ["4156283471"] });
-  expect(result.models.RegistrationAnswer[0].value).toBe("[redacted]");
+  expect(result.models.Registration).toEqual([]);
+  expect(result.models.RegistrationAnswer).toEqual([]);
+});
+it.each(specs.filter(spec => spec.phone?.length).map(spec => spec.model))("never exports a shared-phone %s neighbour or its dependents", async model => {
+  const state = setup(model), spec = specs.find(candidate => candidate.model === model)!;
+  const neighbour = state.tables[spec.delegate][1];
+  for (const field of spec.phone ?? []) neighbour[field] = state.tables[spec.delegate][0][field];
+  // Include all foreign dependents so a phone-only root cannot silently become an anchor.
+  for (const candidate of specs.filter(candidate => candidate.ownedVia)) {
+    state.tables[candidate.delegate] = [exportRow(candidate.model, true)];
+  }
+  const before = structuredClone(state.tables);
+  const result = await collectSubjectExport(state.db, { subjectEmail: email, verifiedPhones: ["4156283471"] });
+  expect(result.rowCount).toBe(1);
+  expect(result.models[model]).toHaveLength(1);
+  for (const candidate of specs.filter(candidate => candidate.ownedVia)) expect(result.models[candidate.model]).toEqual([]);
+  expect(JSON.stringify(result)).not.toContain(foreign);
+  expect(JSON.stringify(result)).not.toContain("Bob Brown");
+  expect(state.tables).toEqual(before);
+});
+it.each(["email", "clerk", "parent"])("derives %s provenance from the matching selector", async by => {
+  const spy = vi.spyOn(projection, "projectExportRow");
+  const model = by === "parent" ? "RegistrationAnswer" : "Registration", state = setup(model);
+  if (by === "email") provider.find.mockResolvedValue([]);
+  if (by === "clerk") state.tables.registration[0].email = foreign;
+  const result = await collectSubjectExport(state.db, { subjectEmail: email });
+  expect(result.models[model]).toHaveLength(1);
+  expect(spy.mock.calls.find(args => args[0] === model)?.[4].by).toBe(by);
 });
 it.each([-1, 0, 1])("checks real child creation time against transfer offset %s", async offset => {
   const state = setup("RegistrationAnswer");
@@ -101,7 +127,7 @@ it("phone-only CRM hits do not acquire enrichment or link ownership", async () =
   state.tables.crmContact[0].email = foreign;
   state.tables.crmContactLink = [exportRow("CrmContactLink")];
   const result = await collectSubjectExport(state.db, { subjectEmail: email, verifiedPhones: ["4156283471"] });
-  expect(result.models.CrmContact).toHaveLength(1);
+  expect(result.models.CrmContact).toEqual([]);
   expect(result.models.CrmContactEnrichment).toEqual([]);
   expect(result.models.CrmContactLink).toEqual([]);
 });
@@ -132,7 +158,7 @@ it.each(["delegate", "raw", "provider", "ambiguous", "key", "input", "limit"])("
   if (failure === "key") vi.stubEnv("DATA_SUBJECT_ERASURE_KEY", "");
   if (failure === "limit") state.tables.newsletterSubscriber = Array.from({ length: 5001 }, (_, i) => ({ ...exportRow("NewsletterSubscriber"), id: String(i).padStart(5, "0") }));
   const before = structuredClone(state.tables);
-  await expect(collectSubjectExport(state.db, { subjectEmail: failure === "input" ? "invalid" : email })).rejects.toThrow(/^EXPORT_COLLECTION_FAILED$/);
+  await expect(collectSubjectExport(state.db, { subjectEmail: failure === "input" ? "invalid" : email })).rejects.toThrow(failure === "limit" ? /^EXPORT_ROW_LIMIT_EXCEEDED$/ : /^EXPORT_COLLECTION_FAILED$/);
   expect(state.tables).toEqual(before);
 });
 it("waiver evidence is excluded but does not prevent read-only volunteer export", async () => {
@@ -148,7 +174,7 @@ it("derives provenance from the matched selector even when a row contains forged
   provider.find.mockResolvedValue([]);
   const state = setup("Registration");
   Object.assign(state.tables.registration[0], { email: foreign, provenance: { by: "email" }, by: "clerk" });
-  expect((await collectSubjectExport(state.db, { subjectEmail: email, verifiedPhones: ["4156283471"] })).models.Registration[0].firstName).toBe("[redacted]");
+  expect((await collectSubjectExport(state.db, { subjectEmail: email, verifiedPhones: ["4156283471"] })).models.Registration).toEqual([]);
 });
 it.each(["AuditLog", "DomainEvent", "BugReport"])("masks JSON keys and values in %s", async model => {
   const state = setup(model), spec = specs.find(s => s.model === model)!;
