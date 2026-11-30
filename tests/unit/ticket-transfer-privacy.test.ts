@@ -198,7 +198,7 @@ describe('transfer holder privacy', () => {
     for (const proof of ['token', 'cookie']) {
       seam.cookie = proof === 'cookie' ? currentToken : '';
       const request = { eventSlug: input.eventSlug, registrationId: 'reg', confirmationToken: proof === 'token' ? currentToken : undefined };
-      expect((await getContactVerificationStatusAction(request)).data?.email).toBe('new@example.com');
+      expect((await getContactVerificationStatusAction(request)).data?.email).toBe('n***@example.com');
       expect(await resendContactVerificationAction({ ...request, channel: 'email' })).toEqual({ data: { delivery: 'sent', message: 'We sent a new verification link to your email.' } });
     }
     expect(seam.deliveries).toEqual(['email', 'email']);
@@ -219,9 +219,9 @@ describe('transfer holder privacy', () => {
     const page = await ConfirmationPage({ params: Promise.resolve({ eventSlug: input.eventSlug }), searchParams: Promise.resolve({ token }) });
     expect(page.type).not.toHaveProperty('name', 'OrderNotFoundState');
     const request = { eventSlug: input.eventSlug, registrationId: 'reg' };
-    expect((await getContactVerificationStatusAction({ ...request, confirmationToken: token })).data?.email).toBe('old@example.com');
+    expect((await getContactVerificationStatusAction({ ...request, confirmationToken: token })).data?.email).toBe('o***@example.com');
     seam.cookie = token;
-    expect((await getContactVerificationStatusAction(request)).data?.email).toBe('old@example.com');
+    expect((await getContactVerificationStatusAction(request)).data?.email).toBe('o***@example.com');
   });
 
   it('mints a current-generation confirmation link after the new holder verifies their email', async () => {

@@ -8,7 +8,8 @@ import { canAccessRegistrationAsOwner } from '@/lib/registration-verify';
 import { _resetRateLimitForTests, _setRateLimitBackendForTests } from '@/lib/rate-limit';
 
 const state = vi.hoisted(() => ({
-  actor: null as { id: string } | null,
+  actor: null as { id: string; verifiedEmails?: string[] } | null,
+  transferCount: 0,
   cookie: undefined as string | undefined,
   cookieThrows: false,
   owner: 'anon_attendee' as string | null,
@@ -70,6 +71,7 @@ beforeEach(() => {
   vi.stubEnv('RATE_LIMIT_DISABLED', 'true');
   _resetRateLimitForTests();
   state.actor = null;
+  state.transferCount = 0;
   state.owner = 'anon_attendee';
   state.email = 'attendee@example.test';
   state.phone = '+15555550127';
@@ -82,7 +84,7 @@ beforeEach(() => {
     id: base.registrationId, clerkUserId: state.owner,
     email: state.email, phone: state.phone, smsConsent: true,
     emailVerifiedAt: null, phoneVerifiedAt: null,
-    status: 'CONFIRMED', checkInAt: null, transferCount: 0, transferTokenHash: null,
+    status: 'CONFIRMED', checkInAt: null, transferCount: state.transferCount, transferTokenHash: null,
     event: { slug: base.eventSlug, name: 'Summit', ticketTransfersEnabled: true,
       startDate: new Date(Date.now() + 30 * 86400000), timezone: 'UTC' },
   }));
@@ -143,8 +145,36 @@ describe.each([null, 'anon_attendee'])('anonymous owner proof (#527), owner=%s',
 });
 
 describe('signed-in ownership and resend throttling (#527)', () => {
-  it.each(actions)('$name requires sign-in for a Clerk-owned row even with anonymous proof', async ({ run, denied }) => {
+  it.each(actions)('$name accepts a signed-out account holder with token or cookie', async ({ name, run }) => {
     state.owner = 'user_owner';
+    for (const source of ['token', 'cookie']) {
+      state.cookie = source === 'cookie' ? token() : undefined;
+      const result = await run(source === 'token' ? token() : undefined);
+      expect(result).not.toHaveProperty('error');
+    }
+    if (name !== 'status') expect(state.writes).toHaveLength(2);
+  });
+  it.each(actions)('$name rejects proof from before a transfer', async ({ run, denied }) => {
+    state.transferCount = 1;
+    state.cookie = token();
+    expect(await run(token())).toEqual(denied);
+    expect(state.writes).toEqual([]);
+    expect(state.deliveries).toEqual([]);
+  });
+  it.each(actions)('$name accepts current proof after transfer', async ({ name, run }) => {
+    state.transferCount = 1;
+    const proof = issueConfirmationToken(base.registrationId, base.eventSlug, Date.now(), undefined, undefined, 1)!;
+    expect(await run(proof)).not.toHaveProperty('error');
+    if (name !== 'status') expect(state.writes).toHaveLength(1);
+  });
+  it.each(actions)('$name accepts a signed-in verified email match', async ({ name, run }) => {
+    state.owner = 'user_owner';
+    state.actor = { id: 'user_other', verifiedEmails: [' Attendee@Example.test '] };
+    expect(await run()).not.toHaveProperty('error');
+    if (name !== 'status') expect(state.writes).toHaveLength(1);
+  });
+  it.each(actions)('$name rejects a signed-in unrelated account on an anonymous row', async ({ run, denied }) => {
+    state.actor = { id: 'user_other' };
     expect(await run(token())).toEqual(denied);
     expect(state.writes).toEqual([]);
     expect(state.deliveries).toEqual([]);

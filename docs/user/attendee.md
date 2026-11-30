@@ -54,11 +54,17 @@ is not confirmed until ConferenceOS shows a successful result.
 
 Open your signed confirmation link to check verification status, resend an email
 or SMS, or submit a phone code. A registration ID alone does not authorize these
-actions. An anonymous registration can also use its signed confirmation cookie
-in the same browser. Signed-in attendees can manage their own registration.
+actions. This works while signed out even if you registered with an account.
+The signed confirmation cookie works in the same browser. Signed-in attendees
+must match the registration account or its email using a verified account email.
+A ticket transfer invalidates the previous holder’s confirmation link and cookie.
 Verification status responses mask the email username and show only the last
 four phone digits. Resends are limited to five requests per minute per IP,
-shared between email and SMS.
+shared between email and SMS. Each registration and channel also requires one
+minute between issuance attempts and allows five attempts in a 24-hour window
+starting with the first attempt. Initial verification issuance counts toward this
+cap; failed or unavailable delivery also consumes an attempt. Concurrent attempts
+may consume capacity even when only one message is sent.
 
 ## Transfer a ticket
 

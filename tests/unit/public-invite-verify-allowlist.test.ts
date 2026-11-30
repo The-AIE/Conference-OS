@@ -6,8 +6,7 @@
 /**
  * Public invite / verify / reviewer / sponsor-claim actions are intentionally
  * unauthenticated. Each success payload is an allowlist, and registration
- * reads constrain ownership in the query rather than after a hostile row
- * has already been selected.
+ * reads are event-scoped and actions check ownership before returning data or writing.
  */
 
 import { readFileSync } from 'node:fs';
@@ -130,7 +129,7 @@ function ownershipMode(
 function selectRegistration(where: RegistrationWhere | undefined): RegRow | null {
   const clause = where ?? {};
   const mode = ownershipMode(clause);
-  if (mode === 'open') return VICTIM;
+  if (mode === 'open') return ROWS.find((row) => row.id === clause.id) ?? null;
   const actorFromOr = (clause.OR ?? []).find(
     (orClause) =>
       typeof orClause?.clerkUserId === 'string' && orClause.clerkUserId.length > 0
@@ -169,7 +168,7 @@ const mocks = vi.hoisted(() => {
   const order: string[] = [];
   const writes: Array<{ model: string; method: string; args: unknown }> = [];
   const bag: {
-    user: { id: string } | null;
+    user: { id: string; verifiedEmails?: string[] } | null;
     selectedRegistration: RegRow | null;
     lastRegistrationWhere: RegistrationWhere | null;
     confirmCookies: Map<string, string>;
@@ -508,7 +507,6 @@ describe('public verify and invite action allowlists', () => {
     expect(mocks.bag.lastRegistrationWhere).toEqual({
       id: 'reg_phone',
       event: { slug: 'summit' },
-      clerkUserId: 'user_me',
     });
     expect(mocks.bag.selectedRegistration?.email).toBe('victim@example.com');
     expect(mocks.applyPhoneVerification).toHaveBeenCalledTimes(1);
@@ -532,7 +530,7 @@ describe('public verify and invite action allowlists', () => {
       code: '123456',
     });
 
-    expect(mocks.bag.selectedRegistration).toBeNull();
+    expect(mocks.bag.selectedRegistration?.id).toBe(mocks.bag.lastRegistrationWhere?.id);
     expect(mocks.applyPhoneVerification).not.toHaveBeenCalled();
     expect(mocks.writes).toEqual([]);
     expect(result.outcome).toBe('invalid');
@@ -579,9 +577,8 @@ describe('public verify and invite action allowlists', () => {
       expect(mocks.bag.lastRegistrationWhere).toEqual({
         id: 'reg_1',
         event: { slug: 'summit' },
-        clerkUserId: 'user_me',
       });
-      expect(mocks.bag.selectedRegistration).toBeNull();
+      expect(mocks.bag.selectedRegistration?.id).toBe(mocks.bag.lastRegistrationWhere?.id);
       expect(result).toEqual({
         error: 'You can only view verification status for your own registration.',
       });
@@ -589,7 +586,7 @@ describe('public verify and invite action allowlists', () => {
       expect(mocks.writes).toEqual([]);
     });
 
-    it('does not select another person row for an anonymous caller', async () => {
+    it('does not expose another person row to an anonymous caller', async () => {
       mocks.bag.user = null;
 
       const result = await getContactVerificationStatusAction({
@@ -602,9 +599,8 @@ describe('public verify and invite action allowlists', () => {
       expect(mocks.bag.lastRegistrationWhere).toEqual({
         id: 'reg_1',
         event: { slug: 'summit' },
-        OR: [{ clerkUserId: null }, { clerkUserId: { startsWith: 'anon_' } }],
       });
-      expect(mocks.bag.selectedRegistration).toBeNull();
+      expect(mocks.bag.selectedRegistration?.id).toBe(mocks.bag.lastRegistrationWhere?.id);
       expect(result).toEqual({
         error: 'You can only view verification status for your own registration.',
       });
@@ -657,8 +653,8 @@ describe('public verify and invite action allowlists', () => {
       expect(mocks.writes).toEqual([]);
     });
 
-    it('allows a signed-in caller who holds the confirmation token for their anonymous registration', async () => {
-      mocks.bag.user = { id: 'user_me' };
+    it('allows a signed-in verified email owner of an anonymous registration', async () => {
+      mocks.bag.user = { id: 'user_me', verifiedEmails: ['anon@example.com'] };
       const token = issueConfirmationToken('reg_anon', 'summit');
       expect(token).toBeTruthy();
       mocks.bag.confirmCookies.set('cos_confirm_reg_anon', token!);
@@ -671,10 +667,6 @@ describe('public verify and invite action allowlists', () => {
       expect(mocks.bag.lastRegistrationWhere).toEqual({
         id: 'reg_anon',
         event: { slug: 'summit' },
-        OR: [
-          { clerkUserId: 'user_me' },
-          { clerkUserId: { startsWith: 'anon_' } },
-        ],
       });
       expect(mocks.bag.selectedRegistration?.id).toBe('reg_anon');
       expect(result.error).toBeUndefined();
@@ -708,9 +700,8 @@ describe('public verify and invite action allowlists', () => {
     expect(mocks.bag.lastRegistrationWhere).toEqual({
       id: 'reg_anon',
       event: { slug: 'summit' },
-      clerkUserId: 'user_me',
     });
-    expect(mocks.bag.selectedRegistration).toBeNull();
+    expect(mocks.bag.selectedRegistration?.id).toBe(mocks.bag.lastRegistrationWhere?.id);
     expect(mocks.applyPhoneVerification).not.toHaveBeenCalled();
     expect(mocks.writes).toEqual([]);
     expect(result.outcome).toBe('invalid');
@@ -728,9 +719,8 @@ describe('public verify and invite action allowlists', () => {
     expect(mocks.bag.lastRegistrationWhere).toEqual({
       id: 'reg_anon',
       event: { slug: 'summit' },
-      clerkUserId: 'user_me',
     });
-    expect(mocks.bag.selectedRegistration).toBeNull();
+    expect(mocks.bag.selectedRegistration?.id).toBe(mocks.bag.lastRegistrationWhere?.id);
     expect(mocks.applyPhoneVerification).not.toHaveBeenCalled();
     expect(mocks.issueAndSendContactVerification).not.toHaveBeenCalled();
     expect(mocks.writes).toEqual([]);

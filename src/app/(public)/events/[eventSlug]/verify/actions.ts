@@ -5,15 +5,11 @@
  */
 
 import { prisma } from '@/lib/db';
-import { cookies } from 'next/headers';
+import { readAnonymousOwnerProof } from '@/lib/registration-owner-proof';
+import { actorVerifiedEmails } from '@/lib/identity/verified-emails';
 import { getCurrentUser } from '@/lib/auth';
 import { assertNotBot } from '@/lib/bot-protection';
-import {
-  buildConfirmationUrl,
-  confirmationCapabilityCookieName,
-  verifyConfirmationToken,
-  type ConfirmationTokenPayload,
-} from '@/lib/confirmation-token';
+import { buildConfirmationUrl } from '@/lib/confirmation-token';
 import {
   canAccessRegistrationAsOwner,
   verifyOutcomeMessage,
@@ -47,61 +43,15 @@ function validEventSlug(value: string): boolean {
   return typeof value === 'string' && value.trim().length > 0 && value.length <= 2048;
 }
 
-async function readAnonymousOwnerProof(
-  eventSlug: string,
-  registrationId: string,
-  confirmationToken?: string | null
-): Promise<ConfirmationTokenPayload | null> {
-  const supplied = confirmationToken
-    ? verifyConfirmationToken(confirmationToken, eventSlug)
-    : null;
-  if (supplied?.rid === registrationId) return supplied;
-  try {
-    const store = await cookies();
-    const raw = store.get(confirmationCapabilityCookieName(registrationId))?.value;
-    const payload = raw ? verifyConfirmationToken(raw, eventSlug) : null;
-    return payload?.rid === registrationId ? payload : null;
-  } catch {
-    return null;
-  }
-}
-
 async function loadOwnedRegistration(
   eventSlug: string,
   registrationId: string,
   confirmationToken?: string | null
 ) {
   if (!validId(eventSlug) || !validId(registrationId)) return null;
-  // Scope the lookup to eligible owners, then require signed confirmation
-  // proof for anonymous access. A registration id alone is never proof.
   const user = await getCurrentUser().catch(() => null);
-  const actorId = user?.id?.trim() ?? '';
-  const anonymousProof = await readAnonymousOwnerProof(eventSlug, registrationId, confirmationToken);
-  const hasAnonProof = anonymousProof !== null;
   const registration = await prisma.registration.findFirst({
-    where: actorId
-      ? hasAnonProof
-        ? {
-            id: registrationId,
-            event: { slug: eventSlug },
-            OR: [
-              { clerkUserId: actorId },
-              { clerkUserId: { startsWith: 'anon_' } },
-            ],
-          }
-        : {
-            id: registrationId,
-            event: { slug: eventSlug },
-            clerkUserId: actorId,
-          }
-      : {
-          id: registrationId,
-          event: { slug: eventSlug },
-          OR: [
-            { clerkUserId: null },
-            { clerkUserId: { startsWith: 'anon_' } },
-          ],
-        },
+    where: { id: registrationId, event: { slug: eventSlug } },
     select: {
       id: true,
       clerkUserId: true,
@@ -116,25 +66,16 @@ async function loadOwnedRegistration(
     },
   });
   if (!registration) return null;
-  // A transferred ticket cannot fall back to a bare id or an earlier holder's cookie.
-  // Real account ownership remains independent of confirmation capabilities.
-  if (registration.clerkUserId !== actorId) {
-    const count = registration.transferCount ?? 0;
-    if ((hasAnonProof || count > 0) && (!anonymousProof || (anonymousProof.tc ?? 0) !== count)) {
-      return null;
-    }
-  }
-
-  const provenAnonymousOwnerId =
-    hasAnonProof && registration.clerkUserId?.startsWith('anon_')
-      ? registration.clerkUserId
-      : null;
+  const hasAnonProof = await readAnonymousOwnerProof(
+    eventSlug, registrationId, confirmationToken, registration.transferCount
+  );
 
   if (
     !canAccessRegistrationAsOwner({
       registrationClerkUserId: registration.clerkUserId,
       actorClerkUserId: user?.id ?? null,
-      provenAnonymousOwnerId,
+      registrationEmail: registration.email,
+      actorVerifiedEmails: actorVerifiedEmails(user),
       hasAnonymousOwnerProof: hasAnonProof,
     })
   ) {
@@ -289,6 +230,9 @@ export async function resendContactVerificationAction(input: {
   const status =
     input.channel === 'email' ? delivery.email : delivery.phone;
 
+  if (status === 'limited') {
+    return { error: 'Verification resend limit reached. Wait at least one minute between attempts; each channel allows five attempts per 24 hours.' };
+  }
   if (status === 'sent') {
     return {
       data: {
@@ -301,7 +245,7 @@ export async function resendContactVerificationAction(input: {
     };
   }
   if (status === 'skipped_unconfigured' || status === 'failed') {
-    // Tokens/codes were still generated when possible; surface a clear state.
+    // Issuance succeeded, but delivery was unavailable.
     return {
       data: {
         delivery: status,

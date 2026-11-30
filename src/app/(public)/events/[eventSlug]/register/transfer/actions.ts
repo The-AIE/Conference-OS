@@ -10,6 +10,7 @@ import { nanoid } from 'nanoid';
 import { Prisma } from '@prisma/client';
 import { prisma } from '@/lib/db';
 import { getCurrentUser } from '@/lib/auth';
+import { actorVerifiedEmails } from '@/lib/identity/verified-emails';
 import { readAnonymousOwnerProof } from '@/lib/registration-owner-proof';
 import { canAccessRegistrationAsOwner } from '@/lib/registration-verify';
 import { assertNotBot } from '@/lib/bot-protection';
@@ -131,14 +132,14 @@ export async function requestTicketTransferLink(
 
     const user = await getCurrentUser().catch(() => null);
     const hasAnonProof = await readAnonymousOwnerProof(
-      input.eventSlug, input.registrationId, input.confirmationToken
+      input.eventSlug, input.registrationId, input.confirmationToken, registration.transferCount
     );
     if (!canAccessRegistrationAsOwner({
       registrationClerkUserId: registration.clerkUserId,
       actorClerkUserId: user?.id,
       hasAnonymousOwnerProof: hasAnonProof,
-      provenAnonymousOwnerId: hasAnonProof && registration.clerkUserId?.startsWith('anon_')
-        ? registration.clerkUserId : null,
+      registrationEmail: registration.email,
+      actorVerifiedEmails: actorVerifiedEmails(user),
     })) return { data: { message: GENERIC_LINK_MESSAGE } };
 
     // Enforce the same computed one-week deadline shown to attendees. An independently editable cutoff

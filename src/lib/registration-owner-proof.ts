@@ -10,13 +10,17 @@ import { confirmationCapabilityCookieName, confirmationTokenProvesRegistration }
 export async function readAnonymousOwnerProof(
   eventSlug: string,
   registrationId: string,
-  confirmationToken?: string | null
+  confirmationToken?: string | null,
+  transferCount: number | null = 0
 ): Promise<boolean> {
   if (
     confirmationTokenProvesRegistration(
       confirmationToken,
       eventSlug,
-      registrationId
+      registrationId,
+      Date.now(),
+      process.env,
+      transferCount
     )
   ) {
     return true;
@@ -29,7 +33,10 @@ export async function readAnonymousOwnerProof(
     return confirmationTokenProvesRegistration(
       raw,
       eventSlug,
-      registrationId
+      registrationId,
+      Date.now(),
+      process.env,
+      transferCount
     );
   } catch {
     // Fail closed when request cookies cannot be read.
