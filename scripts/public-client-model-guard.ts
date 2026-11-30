@@ -2,19 +2,39 @@
  * Copyright (c) 2026 Mark R. Hinkle
  * SPDX-License-Identifier: AGPL-3.0-or-later
  *
- * Resolves client prop declarations and component parameters with the project checker.
- * Follows structural properties, unions, generic references and index signatures,
- * including imported aliases, generic constraints/defaults, inferred function returns
- * and value re-exported component signatures. Rejects a type containing
- * every private column of a classified model, including optional versions of the row.
- * Every generated model without a public policy is denied, including projections of
- * any of its columns whose generated property declarations survive type resolution.
- * NOT caught: server-parent prop spreads whose extra fields are hidden by a narrower
- * client DTO, and children render-prop callback parameters/returns (callables are skipped).
- * Does not prove runtime serialization, detect erased scalar origins or isolated private
- * fields of classified models, or recover values
- * erased to explicit any/unknown. Unresolved names/imports in client modules fail closed;
- * the separate typecheck gate remains responsible for all other type errors.
+ * Defence in depth for public 'use client' declarations, not a serialization check.
+ * Fixture inventory (files under tests/unit/): G = public-client-model-guard.test.ts;
+ * M = public-client-model-guard-mutation.test.ts. Test-title prefixes below identify
+ * executable examples; this list does not promise arbitrary TypeScript coverage.
+ * Caught shapes:
+ * - Whole classified rows, arrays, Omit/Partial, aliases and namespace inheritance
+ *   (G: rejects whole; rejects namespace; rejects resolved namespace).
+ * - Imported/nested/transitive/cyclic DTOs and re-exports (G: follows local aliases;
+ *   terminates cyclic; follows default named star).
+ * - Prisma payloads/selects with whole nested relations, delegate/Result returns,
+ *   inferred/computed returns and full private-column copies (G: rejects Prisma;
+ *   rejects delegate; rejects whole relations; resolves inferred returns;
+ *   rejects every row-returning).
+ * - Contextual FC/memo/forwardRef/class props and generic bounds/defaults
+ *   (G: resolves contextual; inspects generic constraints).
+ * - Generated unlisted models and surviving selected-column origins, indexed
+ *   columns and payload projections (M: denies every; discovers future; denies unlisted).
+ * - Map/ReadonlyMap, Set/ReadonlySet, Record, Promise, arrays/tuples/unions,
+ *   generic object/method/callable aliases/interfaces (M: traverses every generic;
+ *   rejects whole rows in requested shapes).
+ * - Readonly/Partial/Required/Omit mapped containers, instantiated KeyMap/Bag
+ *   aliases, inline Map/Set intersections (M: rejects whole rows in mapped
+ *   containers; rejects whole rows in inline intersections). Mapped-source argument
+ *   discovery uses TypeScript's internal modifiersType; fixtures pin that behavior.
+ * - Unresolved client names/imports fail closed (M: distinguishes public DTOs).
+ * Safe Pick DTOs and Readonly<Pick<...>> remain accepted (M: rejects whole rows in).
+ * Known NOT caught: direct method returns on prop objects and children callback
+ * parameters/returns without retained generic arguments; origins erased through
+ * any/unknown or casts; runtime-assembled props; server-parent spreads hidden by
+ * narrower DTOs; erased scalar origins and isolated private fields of classified
+ * models. Typecheck handles other type errors. The explicit DTOs and exhaustive
+ * sentinel tests in public-row-allowlists.test.ts for registration, both virtual
+ * layouts and v1 event detail, plus code review, are the controls for these gaps.
  */
 import { readFileSync } from 'node:fs';
 import { relative, resolve } from 'node:path';
@@ -107,9 +127,9 @@ export function createGuard(files: string[], overlays: Record<string, string> = 
       }
       return;
     }
-    if (type.isUnion()) {
+    if (type.isUnionOrIntersection()) {
       for (const item of type.types) { const model = containsRow(item, seen); if (model) return model; }
-      return;
+      if (type.isUnion()) return;
     }
     if (!(type.flags & (ts.TypeFlags.Object | ts.TypeFlags.Intersection))) return;
     for (const property of type.getProperties()) {
@@ -136,6 +156,20 @@ export function createGuard(files: string[], overlays: Record<string, string> = 
       ...((type as ts.ObjectType).objectFlags & ts.ObjectFlags.Mapped ? [] : type.aliasTypeArguments ?? []),
       ...checker.getIndexInfosOfType(type).map(info => info.type),
     ];
+    // getProperties above resolves TypeScript's internal mapped source, including
+    // instantiated aliases (KeyMap<T>). Walk its arguments, not the whole source:
+    // walking Event itself would incorrectly reject Pick<Event, 'id' | 'name'>.
+    const mappedSources = new Set<ts.Type>();
+    let source = type;
+    while ((source as ts.ObjectType).objectFlags & ts.ObjectFlags.Mapped && !mappedSources.has(source)) {
+      mappedSources.add(source);
+      const mappedSource = (source as ts.ObjectType & { modifiersType?: ts.Type }).modifiersType;
+      if (!mappedSource) break;
+      source = mappedSource;
+      source.getProperties();
+      if ((source as ts.ObjectType).objectFlags & ts.ObjectFlags.Reference) nested.push(...checker.getTypeArguments(source as ts.TypeReference));
+      if (!((source as ts.ObjectType).objectFlags & ts.ObjectFlags.Mapped)) nested.push(...source.aliasTypeArguments ?? []);
+    }
     const promised = checker.getAwaitedType(type);
     if (promised && promised !== type) nested.push(promised);
     // Callable values are not serialized rows; do not inspect their implementations here.

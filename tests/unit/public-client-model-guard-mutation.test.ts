@@ -93,16 +93,17 @@ it('denies unlisted model payloads and explicit indexed columns through imported
 }, 60_000);
 
 it.each([
+  ['requested shapes', ['Readonly<ApiKey>', 'Partial<ApiKey>', 'Omit<ApiKey, never>', 'ApiKey & { tag: string }', '{ [K in keyof ApiKey]: ApiKey[K] }', 'Map<string, Event>', 'Set<Registration>', 'Record<string, Venue>', 'Record<string, ApiKey>', 'Promise<Event>', 'ValueBox<Event>', 'ValueAlias<Event>', '[Event, string]', 'Event | null']],
   ['mapped containers', ['Readonly<Map<string, ApiKey>>', 'KeyMap<ApiKey>', 'Partial<Set<Registration>>', 'Bag<Registration>', 'Required<Map<string, Event>>', 'Omit<Map<string, Event>, never>']],
   ['inline intersections', ['Map<string, ApiKey> & { tag: string }', 'Set<Registration> & { tag: string }']],
 ])('rejects whole rows in %s while preserving public projections', (_label, types) => {
   const safe = ["Pick<Event, 'id' | 'name'>", "Readonly<Pick<Event, 'id' | 'name'>>", "Readonly<Map<string, Pick<Event, 'id' | 'name'>>>", "Map<string, Pick<Event, 'id'>> & { tag: string }"];
   const sources = Object.fromEntries([...types, ...safe].map((type, index) => [
-    `wrapped-${index}.tsx`, `'use client'; import type { Event, ApiKey, Registration } from '@prisma/client'; type KeyMap<T> = Readonly<Map<string, T>>; type Bag<T> = Partial<Set<T>>; interface Props { row: ${type} }`,
+    `wrapped-${index}.tsx`, `'use client'; import type { Event, ApiKey, Registration, Venue } from '@prisma/client'; type KeyMap<T> = Readonly<Map<string, T>>; type Bag<T> = Partial<Set<T>>; interface ValueBox<T> { value: T } type ValueAlias<T> = { value: T }; interface Props { row: ${type} }`,
   ]));
   const scan = createGuard(Object.keys(sources), sources);
   for (const [index, type] of [...types, ...safe].entries()) {
     const file = `wrapped-${index}.tsx`;
-    expect(scan(file), type).toEqual(index < types.length ? [`${file}:${type.includes('ApiKey') ? 'ApiKey' : type.includes('Registration') ? 'Registration' : 'Event'}`] : []);
+    expect(scan(file), type).toEqual(index < types.length ? [`${file}:${type.includes('ApiKey') ? 'ApiKey' : type.includes('Registration') ? 'Registration' : type.includes('Venue') ? 'Venue' : 'Event'}`] : []);
   }
 }, 60_000);
