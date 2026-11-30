@@ -274,3 +274,9 @@ describe('home and featured-event surfaces (#1983)', () => {
   });
 });
 
+
+it('does not publish a private featured event campaign on the homepage (#528)', async () => {
+  mocks.findFirst.mockResolvedValue({ id: 'org-1', featuredEventId: 'private-event', featuredEvent: { visibility: 'PRIVATE' } });
+  await resolveHomepageCampaignState();
+  expect(mocks.loadCampaignPhase).toHaveBeenLastCalledWith(expect.objectContaining({ eventId: null }));
+});

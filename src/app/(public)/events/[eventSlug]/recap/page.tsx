@@ -140,6 +140,7 @@ export default async function RecapPage({
 
   const sessionsForClient = filteredSessions.map((s) => ({
     ...s,
+    recapSummary: s.recapPublished ? s.recapSummary : null,
     pullQuotes: s.pullQuotes.map((q) => ({
       id: q.id,
       quoteText: q.quoteText,

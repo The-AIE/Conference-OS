@@ -3,6 +3,7 @@
  * SPDX-License-Identifier: AGPL-3.0-or-later
  */
 import { createLogger } from "@/lib/logger";
+import { PUBLICLY_LISTED_VISIBILITY_WHERE, isPubliclyListedVisibility } from "@/lib/event-access";
 import { prisma } from "@/lib/db";
 import { isSchedulePublished } from "@/lib/schedule-visibility";
 import {
@@ -59,7 +60,7 @@ export async function loadHomepageData() {
         where: {
           isPublished: true,
           speakerCompany: { not: null },
-          event: { OR: [{ scheduleStatus: null }, { scheduleStatus: "PUBLISHED" }] },
+          event: { AND: [PUBLICLY_LISTED_VISIBILITY_WHERE, { OR: [{ scheduleStatus: null }, { scheduleStatus: "PUBLISHED" }] }] },
         },
         select: { speakerCompany: true },
         distinct: ["speakerCompany"],
@@ -126,7 +127,9 @@ export async function loadHomepageData() {
       sponsors: sponsorsPage.items,
       sponsorsTruncated: sponsorsPage.truncated,
       speakerCompanyRows,
-      organization,
+      organization: organization?.featuredEvent && !isPubliclyListedVisibility(organization.featuredEvent.visibility)
+        ? { ...organization, featuredEvent: null }
+        : organization,
       pastEvents: pastEventsPage.items,
       pastEventsPage,
       pastSpeakerSessions,

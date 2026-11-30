@@ -3,6 +3,7 @@
  * SPDX-License-Identifier: AGPL-3.0-or-later
  */
 
+import { PUBLICLY_LISTED_VISIBILITY_WHERE } from "@/lib/event-access";
 import { prisma } from '@/lib/db';
 import type { ReviewStatus } from '@prisma/client';
 
@@ -166,6 +167,7 @@ export async function loadCrossEventHighlightedTestimonials(
     where: {
       status: 'APPROVED',
       isHighlighted: true,
+      event: PUBLICLY_LISTED_VISIBILITY_WHERE,
       consentedAt: { not: null },
       ...(options.excludeEventId
         ? { eventId: { not: options.excludeEventId } }

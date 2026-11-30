@@ -254,3 +254,9 @@ Before announcing the event:
   assignment, and certificate state; a saved field alone cannot complete DNS.
 - **A setting is missing:** confirm the account's event permission and whether
   the feature is applicable to this event type or enabled installation.
+
+Private events are excluded from site-wide speaker directories, homepage event
+and sponsor lists, speaker previews, testimonials, and demo discovery. Selecting
+a private event as the homepage feature does not publish it there. Public quote
+cards require a published quote and session; selected quotes are not public
+previews. Draft recap summaries are withheld from attendee page data.

@@ -3,6 +3,7 @@
  * SPDX-License-Identifier: AGPL-3.0-or-later
  */
 
+import { PUBLICLY_LISTED_VISIBILITY_WHERE } from "@/lib/event-access";
 import { prisma } from "@/lib/db";
 import { isSessionWithinEventWindow } from "@/lib/schedule-editor";
 import {
@@ -196,7 +197,7 @@ export async function fetchAllPublishedSpeakerSessions(): Promise<
       speakerName: { not: null },
       sessionType: { notIn: ["BREAK", "LUNCH", "NETWORKING"] },
       event: {
-        OR: [{ scheduleStatus: null }, { scheduleStatus: "PUBLISHED" }],
+        AND: [PUBLICLY_LISTED_VISIBILITY_WHERE, { OR: [{ scheduleStatus: null }, { scheduleStatus: "PUBLISHED" }] }],
       },
     },
     select: {

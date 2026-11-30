@@ -10,6 +10,7 @@
 
 import type { Prisma } from '@prisma/client';
 import { COMMUNITY_PARTNER_TIER_NAME } from '@/lib/community-partners-core';
+import { PUBLICLY_LISTED_VISIBILITY_WHERE } from '@/lib/event-access';
 import { prisma } from '@/lib/db';
 import {
   MAX_SPEAKER_WALL_LIMIT,
@@ -110,7 +111,7 @@ export function slicePreviewPage<T>(
 }
 
 function publicEventVisibilityWhere(): Prisma.EventWhereInput {
-  return { OR: [{ visibility: null }, { visibility: 'PUBLIC' }] };
+  return PUBLICLY_LISTED_VISIBILITY_WHERE;
 }
 
 /** Prisma fragment matching {@link isCommunityPartnerTier}. */
@@ -155,7 +156,7 @@ export function upcomingEventsWhere(now: Date): Prisma.EventWhereInput {
 }
 
 export function pastEventsWhere(): Prisma.EventWhereInput {
-  return { status: 'COMPLETED' };
+  return { status: 'COMPLETED', ...PUBLICLY_LISTED_VISIBILITY_WHERE };
 }
 
 export function upcomingEventsKeysetWhere(
@@ -328,6 +329,7 @@ export async function loadSitewideSponsorsPreview(): Promise<{
   truncated: boolean;
 }> {
   const fetched = await prisma.sponsor.findMany({
+    where: { events: { some: { event: { status: { in: ['PUBLISHED', 'COMPLETED'] }, ...PUBLICLY_LISTED_VISIBILITY_WHERE } } } },
     select: {
       id: true, companyName: true, logoUrl: true, website: true,
       events: {
@@ -398,7 +400,7 @@ function pastSpeakerSessionsWhere(
     isPublished: true,
     speakerName,
     speakerPhoto: { not: null },
-    event: { status: 'COMPLETED' },
+    event: { status: 'COMPLETED', ...PUBLICLY_LISTED_VISIBILITY_WHERE },
   };
 }
 
@@ -437,7 +439,7 @@ async function loadLinkedAccountsByName(
     where: {
       isPublished: true,
       speakerClerkUserId: { not: null },
-      event: { status: 'COMPLETED' },
+      event: { status: 'COMPLETED', ...PUBLICLY_LISTED_VISIBILITY_WHERE },
     },
     select: { speakerName: true, speakerClerkUserId: true },
     distinct: ['speakerName', 'speakerClerkUserId'],
@@ -857,7 +859,7 @@ export async function loadSpeakerWallSessions(
     ...new Set(curatedNames.filter((name) => name.trim().length > 0)),
   ].slice(0, SPEAKER_WALL_CURATED_NAME_BUDGET);
   const events = await prisma.event.findMany({
-    where: { status: 'COMPLETED' },
+    where: { status: 'COMPLETED', ...PUBLICLY_LISTED_VISIBILITY_WHERE },
     select: { id: true, startDate: true },
     orderBy: [{ startDate: 'desc' }, { id: 'asc' }],
     take: SPEAKER_WALL_EVENT_BUDGET,

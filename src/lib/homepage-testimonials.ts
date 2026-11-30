@@ -10,6 +10,7 @@ import {
   prepareHomepageTestimonials,
   type HomepageTestimonial,
 } from "@/lib/homepage-testimonial-packet";
+import { PUBLICLY_LISTED_VISIBILITY_WHERE } from "@/lib/event-access";
 import { prisma } from "@/lib/db";
 import type {
   SectionData,
@@ -68,9 +69,7 @@ function databaseErrorCode(error: unknown): string | null {
  * The public site has one Organization singleton and Event has no tenant key.
  * A valid singleton id therefore gates the site-wide testimonial read, while
  * consent, moderation status, and the explicit homepage/social-proof feature
- * flag constrain every returned row. The established cross-event social-proof
- * loader also treats isHighlighted as the publication opt-in without filtering
- * Event.visibility, preserving explicitly curated historical testimonials.
+ * flag and public event visibility constrain every returned row.
  */
 export const loadTestimonialsData: SectionDataLoader = async ({ orgId }) => {
   const empty = Object.freeze([]) as readonly HomepageTestimonial[];
@@ -83,6 +82,7 @@ export const loadTestimonialsData: SectionDataLoader = async ({ orgId }) => {
       where: {
         status: "APPROVED",
         isHighlighted: true,
+      event: PUBLICLY_LISTED_VISIBILITY_WHERE,
         consentedAt: { not: null },
       },
       orderBy: [{ orderIndex: "asc" }, { createdAt: "asc" }, { id: "asc" }],

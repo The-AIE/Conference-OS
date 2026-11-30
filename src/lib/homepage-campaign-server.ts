@@ -20,6 +20,7 @@ import {
   type ResolvedSection,
 } from '@/lib/homepage-sections';
 import { splitHomepagePlanBySurface } from '@/lib/homepage-surfaces';
+import { isPubliclyListedVisibility } from '@/lib/event-access';
 import { prisma } from '@/lib/db';
 import { createLogger } from '@/lib/logger';
 
@@ -95,7 +96,7 @@ function effectivePlan(
 
 export async function resolveHomepageCampaignState(): Promise<ResolvedCampaignState> {
   const organization = await prisma.organization
-    .findFirst({ select: { id: true, featuredEventId: true } })
+    .findFirst({ select: { id: true, featuredEventId: true, featuredEvent: { select: { visibility: true } } } })
     .catch((error: unknown) => {
       log.warn('homepage campaign organization load failed; using defaults', {
         code: databaseErrorCode(error),
@@ -103,9 +104,12 @@ export async function resolveHomepageCampaignState(): Promise<ResolvedCampaignSt
       return null;
     });
 
+  const featuredEventId = isPubliclyListedVisibility(organization?.featuredEvent?.visibility)
+    ? organization?.featuredEventId ?? null
+    : null;
   const snapshot = await loadHomepageSectionSnapshot(organization?.id ?? null);
   const phase = await loadCampaignPhase({
-    eventId: organization?.featuredEventId ?? null,
+    eventId: featuredEventId,
     isHomepageAnchorReady: ({ href, phase: candidate }) => {
       // Require phase CTA fragments to exist on both homepage and featured-event surfaces. Without home-
       // rows, both surfaces share the same plan.
@@ -122,7 +126,7 @@ export async function resolveHomepageCampaignState(): Promise<ResolvedCampaignSt
 
   return Object.freeze({
     organizationId: organization?.id ?? null,
-    featuredEventId: organization?.featuredEventId ?? null,
+    featuredEventId: featuredEventId,
     adopted: snapshot.status === 'adopted',
     phase,
     plan: surfaces.home,

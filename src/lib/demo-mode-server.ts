@@ -8,6 +8,7 @@
  * constants, projection, and validation in ./demo-mode instead.
  */
 
+import { PUBLICLY_LISTED_VISIBILITY_WHERE } from "@/lib/event-access";
 import { prisma } from '@/lib/db';
 import { scoreDemoEventSponsorCompleteness } from '@/lib/demo-mode';
 
@@ -28,6 +29,7 @@ export async function getDemoEnabledEvents(): Promise<{
   return prisma.event.findMany({
     where: {
       demoMode: true,
+      ...PUBLICLY_LISTED_VISIBILITY_WHERE,
       status: { in: ['PUBLISHED', 'COMING_SOON'] },
     },
     select: {
