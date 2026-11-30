@@ -331,7 +331,7 @@ export async function rewriteDiscoveredLedger(
         ? row.notes : 'Historical request evidence retained; personal details removed.';
       const requestedByClerkId = historicalProcessActor(row.requestedByClerkId);
       if (row.subjectEmail === key && row.notes === notes && row.resultUrl === null &&
-          (row.requestedByClerkId ?? 'unknown') === requestedByClerkId) {
+          row.requestedByClerkId === requestedByClerkId) {
         kept.push(row);
         break;
       }

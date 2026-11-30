@@ -885,7 +885,9 @@ function assertPrimaryWritePayloads(text: string, overrides: Readonly<Record<str
       const where = args && ts.isObjectLiteralExpression(args) && args.properties.find(
         prop => ts.isPropertyAssignment(prop) && ts.isIdentifier(prop.name) && prop.name.text === 'where',
       );
+      const status = where && ts.isPropertyAssignment(where) && ts.isObjectLiteralExpression(where.initializer) && where.initializer.properties.find(prop => ts.isPropertyAssignment(prop) && ts.isIdentifier(prop.name) && prop.name.text === 'status');
       if (!where || !ts.isPropertyAssignment(where) ||
+          !status || !ts.isPropertyAssignment(status) || !ts.isStringLiteral(status.initializer) || status.initializer.text !== 'PROCESSING' ||
           where.initializer.getText().replace(/\s/g, '') !==
             "{id:request.id,status:'PROCESSING',activeErasureKey:request.activeErasureKey}") {
         throw new Error('terminal ledger write must select the current processing claim');
@@ -1125,7 +1127,7 @@ function assertPrimaryWritePayloads(text: string, overrides: Readonly<Record<str
   if (JSON.stringify([...found.keys()].sort()) !== JSON.stringify([...ERASE_MODELS].sort())) throw new Error('primary write model inventory does not match erase models');
 }
 it('matches every primary write payload and helper to the catalog field lists', () => {
-  assertPrimaryWritePayloads(readFileSync(path.resolve('src/lib/data-subject-rights/erase.ts'), 'utf8'));
+  for (const code of [text, text.replaceAll("status: 'PROCESSING'", "status :\n 'PROCESSING'")]) assertPrimaryWritePayloads(code);
 });
 it.each(['registrationErasureUpdate', 'volunteerProfileErasureUpdate'])('rejects replacing the primary write helper %s', (helper) => {
   const text = readFileSync(path.resolve('src/lib/data-subject-rights/erase.ts'), 'utf8');
@@ -2003,11 +2005,11 @@ it.each(['remove', 'duplicate'])('requires exactly one conditional failure site:
   const call = calls[0][0];
   rejectClaimSource(text.replace(call, mutation === 'remove' ? '' : `${call}\n${call}`), 'outer ledger updateMany must occur exactly once');
 });
-it.each(["status: 'PROCESSING', ", 'activeErasureKey: request.activeErasureKey', 'id: request.id, '])('rejects loss of a terminal claim predicate: %s', predicate => {
+it.each(["status: 'PROCESSING', ", 'activeErasureKey: request.activeErasureKey', 'id: request.id, ', "'PRO CESSING'"])('rejects loss of a terminal claim predicate: %s', predicate => {
   const where = "where: { id: request.id, status: 'PROCESSING', activeErasureKey: request.activeErasureKey }";
   expect(text.split(where)).toHaveLength(3);
   for (const site of [text.indexOf(where), text.lastIndexOf(where)]) {
-    const mutated = text.slice(0, site) + text.slice(site).replace(where, where.replace(predicate, ''));
+    const mutated = text.slice(0, site) + text.slice(site).replace(where, predicate.startsWith("'") ? where.replace("'PROCESSING'", predicate) : where.replace(predicate, ''));
     rejectClaimSource(mutated, 'terminal ledger write must select the current processing claim');
   }
 });

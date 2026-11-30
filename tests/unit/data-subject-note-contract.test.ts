@@ -36,7 +36,7 @@ function assertNoteFormats(module: string, text: string) {
     if (ts.isIdentifier(node)) {
       const symbol = ts.isShorthandPropertyAssignment(node.parent) ? checker.getShorthandAssignmentValueSymbol(node.parent) : checker.getSymbolAtLocation(node);
       const declaration = symbol?.valueDeclaration;
-      if (declaration && ts.isVariableDeclaration(declaration) && declaration.initializer) return formats(declaration.initializer);
+      if (declaration && ts.isVariableDeclaration(declaration) && ts.isVariableDeclarationList(declaration.parent) && (declaration.parent.flags & ts.NodeFlags.Const) && declaration.initializer) return formats(declaration.initializer);
     }
     if (module === 'erase' && node.getText(source) === 'request.accountClaimRefusalReason') return ['UNSUPPORTED_ACCOUNT_ID_ADDRESS_ONLY'];
     // Housekeeping preserves only values already checked against this same set.
@@ -54,6 +54,8 @@ it.each(['notes', "'notes'", '"notes"', "['notes']", '["notes"]'])('rejects priv
   expect(() => assertNoteFormats('requests', `const data = { notes: 'Erasure in progress', ${key}: 'ada@example.com' };`)).toThrow();
 });
 it('resolves each note identifier in its lexical scope', () => {
+  for (const kind of ['let', 'var']) expect(() => assertNoteFormats('requests', `${kind} notes = 'Erasure in progress'; notes = subjectEmail; write({ notes });`)).toThrow();
+  expect(() => assertNoteFormats('requests', `const notes = 'Erasure in progress'; const alias = notes; write({ notes: alias });`)).not.toThrow();
   expect(() => assertNoteFormats('requests', `{ const notes = 'ada@example.com'; write({ notes }); } { const notes = 'Erasure in progress'; write({ notes }); }`)).toThrow();
 });
 it('requires the historical-note allowlist before preserving row.notes', () => {

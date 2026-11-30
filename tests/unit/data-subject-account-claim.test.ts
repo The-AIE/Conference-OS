@@ -205,8 +205,8 @@ it.each([null, '', 'unknown'])('rejects an unavailable actor before new erasure 
   await expect(createErasureRequest(state.db, { ...input, requestedByClerkId })).rejects.toThrow('Invalid process operator identifier');
   expectLedger(before);
 });
-it.each([null, '', 'unknown'])('preserves historical unknown-actor fallback during ledger rewrite: %s', async requestedByClerkId => {
-  state.rows.push({ id: 'old', subjectEmail: email, type: 'ERASURE', status: 'COMPLETED', updatedAt: new Date(), requestedByClerkId });
+it.each([null, '', 'unknown'].flatMap(requestedByClerkId => [false, true].map(keyed => ({ requestedByClerkId, keyed }))))('preserves historical unknown-actor fallback during ledger rewrite: %s', async ({ requestedByClerkId, keyed }) => {
+  state.rows.push({ id: 'old', subjectEmail: keyed ? subjectLedgerKey(email) : email, notes: 'Erasure in progress', resultUrl: null, type: 'ERASURE', status: 'COMPLETED', updatedAt: new Date(), requestedByClerkId });
   await rewriteDiscoveredLedger(state.db, email, ['old']);
   expect(state.rows[0]).toMatchObject({ requestedByClerkId: 'unknown', subjectEmail: subjectLedgerKey(email) });
   await createErasureRequest(state.db, input);
@@ -360,9 +360,10 @@ it('stale retirement and its receipt roll back together', async () => {
   await expect(createErasureRequest(state.db, { ...input, subjectEmail: 'other@example.com' })).rejects.toThrow('receipt unavailable');
   expectLedger(before);
 });
-it('canonical ledger housekeeping is a write-free fixed point', async () => {
-  state.rows.push({ id: 'old', subjectEmail: email, type: 'EXPORT', status: 'COMPLETED', updatedAt: new Date() });
+it.each([false, true])('canonical ledger housekeeping is a write-free fixed point', async keyed => {
+  state.rows.push({ id: 'old', subjectEmail: keyed ? subjectLedgerKey(email) : email, type: 'EXPORT', status: 'COMPLETED', updatedAt: new Date(), notes: 'Erasure in progress', resultUrl: null, requestedByClerkId: null });
   await rewriteDiscoveredLedger(state.db, email, ['old']);
+  expect(state.rows[0].requestedByClerkId).toBe('unknown');
   const update = vi.spyOn(state.dataSubjectRequest, 'update');
   await rewriteDiscoveredLedger(state.db, email, ['old']);
   expect(update).not.toHaveBeenCalled();
@@ -382,11 +383,11 @@ it('a keyed waiver failure survives export and subsequent stale retirement', asy
   const failed = { id: 'waiver', subjectEmail: subjectLedgerKey(email), type: 'ERASURE', status: 'FAILED', updatedAt: new Date(), notes: 'Volunteer waiver acceptance requires manual review before erasure', resultUrl: null };
   state.rows.push({ ...failed });
   await exportDataSubject(state.db, input);
-  expect(state.rows[0]).toEqual(failed);
+  expect(state.rows[0]).toEqual({ ...failed, requestedByClerkId: 'unknown' });
   await createErasureRequest(state.db, input);
   state.rows[2].updatedAt = new Date(Date.now() - DSAR_STALE_PROCESSING_MS - 1000);
   await createErasureRequest(state.db, input);
-  expect(state.rows[0]).toEqual(failed);
+  expect(state.rows[0]).toEqual({ ...failed, requestedByClerkId: 'unknown' });
   expect(state.rows[2].status).toBe('FAILED');
 });
 it.each([email, 'keyed'])('scrubs free-text email notes for legacy and keyed subjects: %s', async value => {
