@@ -181,7 +181,9 @@ and click-ID attribution only when consent is still granted. Declining through
 next request; historical records remain. The `marketing-consent` cookie requests a one-year lifetime, but browser
 privacy controls may shorten it. Safari can limit this script-written cookie
 to seven days. After expiry, the banner asks again and attribution stays off
-until acceptance; old local-storage-only choices must also be made again.
+until acceptance. The next request also clears old visitor/UTM cookies, so
+accepting again starts fresh attribution rather than restoring the old
+90-day window. Old local-storage-only choices must also be made again.
 Acceptance captures only the current URL: if a visitor leaves the campaign
 landing page before accepting and the next URL has no campaign parameters,
 the original UTMs and click IDs are lost. No landing parameters are retained

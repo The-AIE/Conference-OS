@@ -79,10 +79,6 @@ interface PublicLayoutClientProps {
   footerBlurb?: string | null;
   /** Organization.location for the footer region line; blank renders nothing. */
   footerRegionLine?: string | null;
-  /**
-   * True when the site-level analytics plan has a tracker configured.
-   * Event pages OR their own provider when only the event has trackers.
-   */
   /** Install chrome. Omitted uses the neutral product palette. */
   siteChrome?: SiteChromeConfig | null;
 }

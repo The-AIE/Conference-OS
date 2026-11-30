@@ -44,7 +44,7 @@ export function writeMarketingConsent(value: MarketingConsent): void {
     const secure = window.location.protocol === "https:" ? "; Secure" : "";
     document.cookie = `${MARKETING_CONSENT_KEY}=${value}; Path=/; Max-Age=31536000; SameSite=Lax${secure}`;
   } catch {
-    // The banner checks the persisted choice and stays open if it failed.
+    // The banner re-checks persistence; an undecided visitor can still dismiss it with Decline.
   }
   try {
     window.localStorage.setItem(MARKETING_CONSENT_KEY, value);

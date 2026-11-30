@@ -21,9 +21,9 @@ function choose(value: MarketingConsent): boolean {
   const previous = readMarketingConsent();
   writeMarketingConsent(value);
   const now = readMarketingConsent();
+  if (value === "denied" && previous === null && now === null) return true;
   // Storage kept the previous value. Leave the prompt open on that value
   // instead of reloading back into the trackers.
-  if (value === "denied" && previous === null && now === null) return true;
   if (now !== value) {
     reopenMarketingConsentPrompt();
     return false;
@@ -31,7 +31,7 @@ function choose(value: MarketingConsent): boolean {
   // A tracker that already ran cannot be unloaded by unmounting its node.
   // Reload so the next document is built without it.
   if (previous === "granted" && value === "denied") window.location.reload();
-  return true;
+  return false;
 }
 
 /**
@@ -43,11 +43,11 @@ function choose(value: MarketingConsent): boolean {
 export function MarketingConsentBanner() {
   // A blocked cookie must not trap an undecided visitor behind the prompt.
   // This dismisses only the UI; the tracker and server still require the cookie.
-  const [dismissed, setDismissed] = useState(false);
+  const [dismissedWithoutCookie, setDismissedWithoutCookie] = useState(false);
   const hydrated = useHydrated();
   const consent = useMarketingConsent();
   const reopened = useMarketingPromptReopened();
-  if (!hydrated || ((consent !== null || dismissed) && !reopened)) return null;
+  if (!hydrated || ((consent !== null || dismissedWithoutCookie) && !reopened)) return null;
 
   return (
     <section
@@ -72,14 +72,14 @@ export function MarketingConsentBanner() {
       <div className="mt-3 flex flex-wrap gap-2">
         <button
           type="button"
-          onClick={() => setDismissed(choose("granted"))}
+          onClick={() => setDismissedWithoutCookie(choose("granted"))}
           className="min-h-11 rounded-full bg-white px-5 font-medium text-space-900 hover:bg-white/90 focus-visible:outline focus-visible:outline-2 focus-visible:outline-offset-2 focus-visible:outline-white"
         >
           Accept
         </button>
         <button
           type="button"
-          onClick={() => setDismissed(choose("denied"))}
+          onClick={() => setDismissedWithoutCookie(choose("denied"))}
           className="min-h-11 rounded-full border border-white/40 px-5 font-medium text-white hover:bg-white/10 focus-visible:outline focus-visible:outline-2 focus-visible:outline-offset-2 focus-visible:outline-white"
         >
           Decline

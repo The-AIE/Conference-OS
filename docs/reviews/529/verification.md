@@ -1,5 +1,9 @@
 # Issue #529 verification
 
+## Initial implementation evidence
+
+The following initial checks predate fix round 1; current results are below.
+
 Application code revision: `d3be8dbfb87a470edc55bcd719cbdd059b7711b5`.
 The later evidence commit contains only this report and browser screenshots.
 
@@ -86,3 +90,85 @@ check uses the production build without a database or Clerk keys; it verifies
 browser requests, choice persistence, and middleware cookie behavior. Positive
 PageView persistence and registration joins are asserted at their Prisma seam
 in the unit tests, not claimed as live-database checks.
+
+
+## Fix round 1 — 2026-11-30
+
+Merged current `origin/main` before editing. All new commits, including the
+merge, use the configured repository identity, DCO sign-off, and final
+`Agent-Vendor: codex` trailer. No schema, workflow, scanner exception, or
+dependency changed.
+
+### Changes and red-first evidence
+
+- The hosted attribution E2E timed out waiting for `/api/track` before consent.
+  It now clicks **Accept** in the real banner before awaiting tracking and
+  checks the actual consent, visitor, and UTM cookies. Every existing paid
+  revenue assertion remains unchanged.
+- New undecided and declined E2E cases submit campaign parameters and all
+  supported click IDs, complete a free registration, and assert no tracking
+  requests, attribution cookies, PageViews, or registration attribution.
+- Blocked-cookie Decline and unconditional footer preferences assertions
+  failed before the UI changes. An undecided visitor can dismiss the prompt
+  in memory; the authoritative consent read remains null, so tracking stays
+  off. Failed withdrawal of an existing grant still leaves the prompt open.
+- A separate cookie-expiry test failed with the overly broad dismissal state;
+  only a blocked-cookie Decline now dismisses independently of the cookie.
+- All eight new shared-helper assertions failed before implementation. The
+  middleware, route, and registration helper now share `hasMarketingConsent`;
+  both expiration loops share `TRACKING_COOKIE_NAMES`. Route cleanup remains
+  intentional protection for direct handler invocation without middleware.
+- The declaration test failed before updating the exact approved after-hash.
+  Negative cases reject an unconditional gate, omitted cookie cleanup,
+  inverted conditions, changed lifetime, altered baseline, and extra or
+  duplicate declarations. Replacing the hash comparison with a name-only
+  exemption caused the exact-pair test to fail; the guard was restored.
+- Removed the unused tracker-presence context and props. Cookie preferences
+  are always available because public pages always mount the first-party
+  tracker.
+- The complete cookie-policy snapshot failed when the wording changed and
+  was then reviewed and updated. It now says **up to** one year and explicitly
+  describes Safari's possible seven-day cap and renewed consent requirement.
+  The organizer guide also explains that navigating away before accepting
+  loses the original URL's UTMs and click IDs. No pre-consent landing buffer
+  or server-set consent cookie was introduced.
+
+### Clerk error investigation
+
+Hosted run `46503983319`, job `142149421260`, identifies
+`src/app/(public)/partner-onboarding/redeem/redeem-client.tsx` in the throwing
+SSR chunk. `PartnerOnboardingRedeemClient` calls `useUser` even when the
+unconfigured `ClerkProviderWrapper` omits the provider. That client, its page,
+the provider wrapper, and the root layout have no diff against `origin/main`.
+The marketing consent hook uses only its external cookie store and has no
+Clerk dependency. This is an existing partner invitation error, not a tracker
+mounting regression; unrelated auth code was left unchanged.
+
+
+### Fix-round validation
+
+- `npx prisma generate`: passed.
+- `npm run typecheck:ci`: passed on the final source.
+- `NODE_OPTIONS=--max-old-space-size=6144 npm run lint`: passed, zero errors
+  and 133 existing warnings. The first run caught an unawaited React `act`
+  promise in the new test; it was corrected before the passing run.
+- `npx vitest run --maxWorkers=2`: 983 files passed; 16,448 tests passed,
+  15 existing TODOs.
+- `node --test --test-concurrency=2 scripts/*.test.mjs`: 1,861 passed,
+  one skipped, zero failures; every script test file included.
+- `npm run build` with a 6 GiB heap and a migrated, seeded PostgreSQL 16
+  database bound to loopback: passed. No Clerk or mail keys configured.
+- `npx playwright test tests/e2e/marketing-attribution.spec.ts
+  --project=desktop-chrome --workers=1`: all three attribution cases and the
+  setup test passed (4 total, 11.2 seconds), against `next start` on port 3529.
+  These are real database persistence and registration checks, including
+  the original paid revenue assertions. Neither negative case emitted a
+  browser page error.
+- Desktop 1440×1000 and mobile 390×844 screenshots were refreshed from the
+  built `/cookies` page and visually inspected; both show the real banner.
+- Declaration guard: 11 passed; the name-only exemption mutation was killed.
+- DCO is checked with resolved base/head SHAs before each push. The supplied
+  literal `HEAD` argument is rejected by this checker with its usage message.
+
+Hosted checks and independent maintainer/privacy review remain pending; this
+lane does not merge the PR or enable auto-merge.

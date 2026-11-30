@@ -529,6 +529,15 @@ describe("public layout", () => {
 });
 
 describe("cookie preferences", () => {
+  it("asks again when a previously accepted consent cookie disappears (#529)", async () => {
+    render(createElement(MarketingConsentBanner));
+    fireEvent.click(screen.getByRole("button", { name: "Accept" }));
+    expect(screen.queryByTestId("marketing-consent-banner")).toBeNull();
+    document.cookie = "marketing-consent=; Max-Age=0; Path=/";
+    await act(async () => { window.dispatchEvent(new Event("storage")); });
+    expect(screen.getByTestId("marketing-consent-banner")).toBeTruthy();
+  });
+
   it.each(["ignored", "throws"])("dismisses an undecided banner on Decline when cookie writes are %s (#529)", (mode) => {
     vi.spyOn(document, "cookie", "set").mockImplementation(() => {
       if (mode === "throws") throw new Error("blocked");
