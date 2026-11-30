@@ -38,13 +38,13 @@ export async function executeErasurePass(db: DataSubjectTransactionalDb, observa
     }
     await rewriteDiscoveredLedger(tx, observation.subject.subjectEmail, observation.ledgerIds.filter(id => id !== claim.id));
     await progressErasureRequest(tx, claim, reason ? PHONE_ONLY_RETENTION_NOTE : undefined);
-    await tx.auditLog.create({ data: { actorType: "SYSTEM", actorId: "data-subject-erasure", action: ERASURE_PROCESS_ACTION,
+    const receipt = await tx.auditLog.create({ data: { actorType: "SYSTEM", actorId: "data-subject-erasure", action: ERASURE_PROCESS_ACTION,
       entityType: "DataSubjectRequest", entityId: claim.id,
       diff: processReceipt({ subjectEmail: observation.subject.subjectEmail, requestId: claim.id, status: "PROCESSING", pass, ...(reason ? { reason } : {}), counts: { rowsUpdated } }),
     } });
     // Only commit resolves this result. Retained projections include raw third-party
     // values: never persist, log, or return them as a job step result (P5).
-    return { rowsUpdated, retained, counts, unverifiedAccountRowsRetained, ...(reason ? { reason } : {}) };
+    return { receiptId: receipt.id, rowsUpdated, retained, counts, unverifiedAccountRowsRetained, ...(reason ? { reason } : {}) };
   }).catch((error: unknown) => {
     if (error && typeof error === "object" && "code" in error && error.code === "P2028") {
       throw Object.assign(new Error("ERASURE_TRANSACTION_TIMEOUT"), { code: "ERASURE_TRANSACTION_TIMEOUT" });

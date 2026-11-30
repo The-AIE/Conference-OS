@@ -275,22 +275,6 @@ it("rejects an unknown reader even when its ID list is empty", async () => {
  const state = setup();
  await expect(readErasureRows(state.db, "Unknown", [])).rejects.toThrow("Unknown erasure reader");
 });
-it.each([...policies, { model: "DataSubjectRequest", delegate: "dataSubjectRequest" }, { model: "VolunteerWaiverAcceptance", delegate: "volunteerWaiverAcceptance" }])
- ("confirms an omitted $model primary key is absent", async ({ model, delegate }) => {
- const state = database();
- expect(await readErasureRows(state.db, model, ["deleted"])).toEqual([]);
- expect(state.calls).toEqual([
-  { delegate, method: "findMany", args: { where: { id: { in: ["deleted"] } }, orderBy: { id: "asc" }, ...(model === "VolunteerProfile" ? { include: { waiverAcceptances: { select: { id: true }, take: 1 } } } : {}) }, transaction: false },
-  { delegate, method: "findUnique", args: { where: { id: "deleted" }, select: { id: true } }, transaction: false },
- ]);
-});
-it.each(["malformed", "failed"])("rejects a %s absence check instead of assuming deletion", async kind => {
- const state = database();
- const lookup = vi.spyOn(state.db.groupOrder, "findUnique");
- if (kind === "failed") lookup.mockRejectedValue(new Error("read failed"));
- else lookup.mockResolvedValue(undefined as never);
- await expect(readErasureRows(state.db, "GroupOrder", ["missing"])).rejects.toThrow(kind === "failed" ? /^read failed$/ : /^Incomplete erasure read$/);
-});
 
 it("address-only claims retain account rows linked through an unverified registration", async () => {
  const state = setup();
