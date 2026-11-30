@@ -1080,6 +1080,7 @@ function assertPrimaryWritePayloads(text: string, overrides: Readonly<Record<str
       symbolOf(spread.expression) !== symbolOf(eraser.parameters[1]!.name) ||
       !subject || !ts.isShorthandPropertyAssignment(subject) || subject.objectAssignmentInitializer ||
       subject.name.text !== 'subjectEmail' || !subjectBinding || symbolOf(subject.name) !== symbolOf(subjectBinding.name) ||
+      !ts.isVariableDeclarationList(subjectBinding.parent) || !(subjectBinding.parent.flags & ts.NodeFlags.Const) ||
       !normalized || !ts.isCallExpression(normalized) || normalized.arguments.length !== 1 ||
       symbolOf(normalized.expression) !== symbolOf(trusted('email-identity', 'normalizeSubjectEmail').name!) ||
       !subjectSource || !ts.isPropertyAccessExpression(subjectSource) || subjectSource.name.text !== 'subjectEmail' ||
@@ -2056,6 +2057,10 @@ it.each([
   rejectClaimMutation('createErasureRequest(db, { ...input, subjectEmail })', `createErasureRequest(db, ${replacement})`, 'claim admission must preserve the original subject and input'));
 it.each(["'victim@example.com'", 'otherInput.subjectEmail'])('rejects substituting the normalized subject source: %s', replacement =>
   rejectClaimMutation('normalizeSubjectEmail(input.subjectEmail)', `normalizeSubjectEmail(${replacement})`, 'claim admission must preserve the original subject and input'));
+it('rejects reassigning the admitted subject binding', () => {
+  const mutated = text.replace('const subjectEmail =', 'let subjectEmail =').replace('await assertErasureClaim(tx, request);', "await assertErasureClaim(tx, request); subjectEmail = 'other@example.com';");
+  rejectClaimSource(mutated, 'claim admission must preserve the original subject and input');
+});
 it.each(['', ', undefined', ', []', ', otherRequest.verifiedClerkIds', ', request.otherIds'])('requires verified registration ownership from admission: %s', argument => {
   const call = 'findSubjectRegistrations(tx, subjectEmail, request.verifiedClerkIds)';
   expect(text.split(call)).toHaveLength(2);

@@ -79,6 +79,7 @@ export function canonicalReceiptDelta(model: 'AuditLog' | 'DomainEvent', row: Re
     else if (value && typeof value === 'object') Object.entries(value).forEach(([name, item]) => { inspect(name); inspect(item); });
   };
   inspect(evidence);
+  const failureReason = action === WATCHDOG_PROCESS_ACTION ? 'ERR_JOB_004' : action === ERASURE_PROCESS_ACTION ? 'ERASURE_FAILED' : 'EXPORT_FAILED';
   const safe = receiptSchema.safeParse(evidence);
   let canonical: z.output<typeof receiptSchema>;
   if (safe.success) canonical = safe.data;
@@ -89,14 +90,18 @@ export function canonicalReceiptDelta(model: 'AuditLog' | 'DomainEvent', row: Re
     if (evidence.from !== undefined && evidence.from !== 'PROCESSING') return fail();
     if (evidence.to !== undefined && evidence.to !== 'FAILED') return fail();
     if (evidence.type !== undefined && evidence.type !== 'ERASURE' && evidence.type !== 'EXPORT') return fail();
+    // The watchdog retires both request types; other actions identify one type.
+    if (evidence.type !== undefined && action !== WATCHDOG_PROCESS_ACTION && evidence.type !== (action === ERASURE_PROCESS_ACTION ? 'ERASURE' : 'EXPORT')) return fail();
     const counts = Object.fromEntries(countNames.filter(name => evidence[name] !== undefined).map(name => [name, evidence[name]]));
     const failed = action === WATCHDOG_PROCESS_ACTION || evidence.to === 'FAILED' || ['reason', 'detail', 'code'].some(field => Object.hasOwn(evidence, field));
     canonical = processReceipt({ subjectEmail: context.subjectEmail, requestId,
       status: failed ? 'FAILED' : 'COMPLETED',
-      ...(failed ? { reason: action === WATCHDOG_PROCESS_ACTION ? 'ERR_JOB_004' as const : action === ERASURE_PROCESS_ACTION ? 'ERASURE_FAILED' as const : 'EXPORT_FAILED' as const } : {}), counts,
+      ...(failed ? { reason: failureReason } : {}), counts,
     });
   }
-  if (action === WATCHDOG_PROCESS_ACTION && (canonical.status !== 'FAILED' || canonical.reason !== 'ERR_JOB_004')) return fail();
+  if (canonical.status === 'FAILED' && canonical.reason !== failureReason) return fail();
+  if (canonical.status === 'COMPLETED' && (action === WATCHDOG_PROCESS_ACTION || canonical.reason !== undefined &&
+      (action !== ERASURE_PROCESS_ACTION || !['UNVERIFIED_LINKED_ACCOUNT_ROWS_RETAINED', 'UNSUPPORTED_ACCOUNT_ID_ADDRESS_ONLY', 'UNVERIFIED_LINKED_ACCOUNT_ROWS_RETAINED; UNSUPPORTED_ACCOUNT_ID_ADDRESS_ONLY'].includes(canonical.reason)))) return fail();
   const delta: Record<string, unknown> = {};
   if (!isDeepStrictEqual(source, canonical)) delta[field] = canonical;
   if (model === 'AuditLog' && row.ip != null) delta.ip = null;

@@ -308,7 +308,7 @@ it.each([false, true])('registration-linked account is erased only with verified
   } else {
     expect(foreign).toEqual({ id: 'cfp_1', email: 'bob@example.com', clerkUserId: 'user_foreign', firstName: 'Bob', lastName: 'Neighbor' });
     expect(result.reason).toBe('UNVERIFIED_LINKED_ACCOUNT_ROWS_RETAINED');
-    expect(state.rows[0]).toMatchObject({ status: 'COMPLETED', notes: expect.stringContaining(`${result.reason}: Submit the erasure as the operator for a verified mailbox`) });
+    expect(state.rows[0]).toMatchObject({ status: 'COMPLETED', notes: expect.stringContaining(`${result.reason}: Submit the erasure as the operator for an accepted, verified mailbox`) });
     expect(state.receipts[0]).toMatchObject({ diff: { status: 'COMPLETED', reason: result.reason } });
   }
 });
@@ -326,11 +326,11 @@ it.each(['registration', 'cfpSubmission', 'alias'].flatMap(link => [email, 'veri
     registration: table([registration, unrelated, ...(link !== 'cfpSubmission' ? [linked] : [])]),
     cfpSubmission: table([cfp, ...(link === 'cfpSubmission' ? [linked] : [])]),
   });
-  const instruction = 'Submit the erasure as the operator for a verified mailbox of the account that owns the retained rows. An anonymized alias cannot be verified; use a real mailbox of that account. If no mailbox is verified, ask the subject to verify one in the identity provider first. Retrying an unverified address or alias retains those rows.';
+  const instruction = 'Submit the erasure as the operator for an accepted, verified mailbox of the linked account. An anonymized alias cannot be verified; use a real mailbox of that account. If no mailbox is verified, ask the subject to verify one in the identity provider first. If this screen rejects it, try another verified mailbox of the same account; if none is accepted, stop and escalate. Retrying an unverified address or alias leaves any account-keyed rows under other addresses outside scope.';
   for (let attempt = 0; attempt < 2; attempt++) {
     const result = await eraseDataSubject(state.db, { ...input, subjectEmail: link === 'alias' ? anonymizeEmail(email) : email, confirm: true });
     expect(result.reason).toBe('UNVERIFIED_LINKED_ACCOUNT_ROWS_RETAINED');
-    expect(erasureSuccessToast(result)).toBe(`Erasure completed. UNVERIFIED_LINKED_ACCOUNT_ROWS_RETAINED: linked account rows were retained. ${instruction}`);
+    expect(erasureSuccessToast(result)).toBe(`Erasure completed. UNVERIFIED_LINKED_ACCOUNT_ROWS_RETAINED: linked account rows under other addresses, if any, were outside the erasure scope. ${instruction}`);
     expect(state.rows[attempt].notes).toBe(`UNVERIFIED_LINKED_ACCOUNT_ROWS_RETAINED: ${instruction}`);
     expect(isFixedRequestNote(state.rows[attempt].notes as string)).toBe(true);
     expect(linked.email).toBe(anonymizeEmail(email));
@@ -422,7 +422,7 @@ it.each([false, true])('an unsupported provider ID permits address erasure and r
   Object.assign(other.db, emptyProductTables(), { registration: table([addressRow, registration]), cfpSubmission: table([cfp]) });
   const reason = linked ? 'UNVERIFIED_LINKED_ACCOUNT_ROWS_RETAINED; UNSUPPORTED_ACCOUNT_ID_ADDRESS_ONLY' : 'UNSUPPORTED_ACCOUNT_ID_ADDRESS_ONLY';
   const instruction = linked
-    ? 'Account-keyed rows cannot be erased through this screen while the account identifier is unsupported. Resubmitting a verified address still retains those rows. Verify the account with the operator; account-wide erasure requires a supported account identifier or provider integration.'
+    ? 'Account-keyed rows cannot be erased through this screen while the account identifier is unsupported. Resubmitting a verified address still does not select account-keyed rows. Verify the account with the operator; account-wide erasure requires a supported account identifier or provider integration.'
     : 'the identity provider returned an unsupported account identifier; account-wide erasure requires a supported account identifier or provider integration. Resubmitting a verified address with the same unsupported identifier still permits address-only erasure.';
   for (let attempt = 0; attempt < 2; attempt++) {
     // Ownership is provider-verified on both attempts; the unsupported ID is unchanged.
@@ -447,6 +447,10 @@ it.each(['data_subject.erasure', 'data_subject.export'])('legacy %s receipts ret
   }
   const clean = canonicalReceiptDelta('AuditLog', { ...row, diff: { subjectEmail: email } }, context);
   expect(clean).toMatchObject({ diff: { status: 'COMPLETED' } });
+  for (const type of ['ERASURE', 'EXPORT']) {
+    const read = () => canonicalReceiptDelta('AuditLog', { ...row, diff: { subjectEmail: email, type } }, context);
+    if (type === (action === 'data_subject.erasure' ? 'ERASURE' : 'EXPORT')) expect(read()).toEqual(clean); else expect(read).toThrow();
+  }
 });
 it('housekeeping CAS refuses a row that becomes processing without a new timestamp', async () => {
   state.rows.push({ id: 'old', subjectEmail: email, type: 'EXPORT', status: 'COMPLETED', updatedAt: new Date(), notes: email });
@@ -503,9 +507,20 @@ it('refuses completed watchdog evidence while preserving canonical and legacy fa
   const diff = processReceipt({ subjectEmail: email, requestId: 'request_1', status: 'FAILED', reason: 'ERR_JOB_004' });
   expect(canonicalReceiptDelta('AuditLog', { ...row, diff }, context)).toEqual({});
   expect(canonicalReceiptDelta('AuditLog', { ...row, diff: { from: 'PROCESSING', to: 'FAILED' } }, context)).toEqual({ diff });
+  for (const type of ['ERASURE', 'EXPORT']) expect(canonicalReceiptDelta('AuditLog', { ...row, diff: { type, from: 'PROCESSING', to: 'FAILED' } }, context)).toEqual({ diff });
   for (const reason of [undefined, 'ERASURE_FAILED', 'EXPORT_FAILED', 'UNVERIFIED_LINKED_ACCOUNT_ROWS_RETAINED', 'UNSUPPORTED_ACCOUNT_ID_ADDRESS_ONLY', 'UNVERIFIED_LINKED_ACCOUNT_ROWS_RETAINED; UNSUPPORTED_ACCOUNT_ID_ADDRESS_ONLY'])
     expect(() => canonicalReceiptDelta('AuditLog', { ...row, diff: { ...diff, reason } }, context)).toThrow();
   expect(() => canonicalReceiptDelta('AuditLog', { ...row, diff: processReceipt({ subjectEmail: email, requestId: 'request_1', status: 'COMPLETED' }) }, context)).toThrow();
+});
+it.each(['erasure', 'export', 'watchdog_failed'])('canonical %s receipt reasons agree with action and status', action => {
+  const row = { id: 'audit_1', action: `data_subject.${action}`, actorType: 'HUMAN', actorId: 'user_operator', entityType: 'DataSubjectRequest', entityId: 'request_1', createdAt: new Date() };
+  const retained = ['UNVERIFIED_LINKED_ACCOUNT_ROWS_RETAINED', 'UNSUPPORTED_ACCOUNT_ID_ADDRESS_ONLY', 'UNVERIFIED_LINKED_ACCOUNT_ROWS_RETAINED; UNSUPPORTED_ACCOUNT_ID_ADDRESS_ONLY'];
+  for (const status of ['FAILED', 'COMPLETED']) for (const reason of [undefined, 'ERR_JOB_004', 'ERASURE_FAILED', 'EXPORT_FAILED', ...retained]) {
+    const read = () => canonicalReceiptDelta('AuditLog', { ...row, diff: { subjectKey: subjectLedgerKey(email), requestId: 'request_1', status, reason, counts: {} } }, context);
+    const valid = status === 'FAILED' ? reason === ({ erasure: 'ERASURE_FAILED', export: 'EXPORT_FAILED', watchdog_failed: 'ERR_JOB_004' }[action])
+      : action !== 'watchdog_failed' && (reason === undefined || action === 'erasure' && retained.includes(reason));
+    if (valid) expect(read()).toEqual({}); else expect(read).toThrow();
+  }
 });
 it('records address-only refusal discovered during ownership refresh', async () => {
   vi.mocked(findUserIdsWithVerifiedEmail).mockResolvedValueOnce([]).mockResolvedValue(['provider_subject']);
