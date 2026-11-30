@@ -149,27 +149,40 @@ use each exact database recorded in the run log, run
 `npm run db:stamp-disposable -- --remove`, and verify that
 `npm run db:stamp-disposable -- --status` reports `Not stamped` for each one.
 
-Vercel Production builds (`VERCEL=1`, `VERCEL_ENV=production`) refuse any
-`DisposableDatabaseStamp` row before `next build`, even when its target differs
-from the current URL. There is no exemption variable. Preview and Development
-skip the stamp check; local `npm run build` does not run it. No row or a missing
-stamp table permits the build to continue. A TLS or handshake failure, or a
-certificate failure when `sslmode=verify-ca` or `verify-full`, refuses the build
-with `STAMP_TLS_READ_FAILED` before the schema-diff check. Ambiguous connection
-settings also refuse a Vercel Production build with `STAMP_TLS_READ_FAILED`:
-a host override that differs from the URL authority, repeated or unsupported
-`sslmode`, or an `ssl`, `sslcert`, `sslkey`, or `sslpassword` parameter. The
-refusal never logs the URL or parameter value. Other stamp-read
-failures produce a warning and leave the existing schema-diff check to decide
-whether to proceed. This includes a stamp-read
-timeout: each read attempt has a 15-second deadline, followed by up to one
-second for client cleanup. Transient Prisma `P1001` connection failures use the
-same bounded retry policy as schema-diff reads.
+For the canonical project, the database bound to the Vercel **Production**
+environment is persistent and must never be stamped, including when it serves
+demo data. There is no demo exemption. Disposable seeds, purges, and rehearsals
+belong on a separate staging database that is never bound to Production. The
+owner provisions or selects that database, verifies its binding, applies its
+schema, and stamps it before disposable work. This is the required arrangement,
+not a claim that the staging database has already been provisioned or stamped.
 
-For a disposable target, repoint Production to an unstamped database and update
-`EXPECTED_DATABASE_HOST`. If the owner has confirmed that the stamped database
-is the intended production target, remove its stamp against that database and
-redeploy:
+Vercel Production builds (`VERCEL=1`, `VERCEL_ENV=production`) refuse any
+`DisposableDatabaseStamp` row before `next build`, even if its target differs
+from the current URL. There is no exemption variable. Preview and Development
+skip this database read; local `npm run build` does not run it. No row or a
+missing stamp table permits the build to continue. An error that retains a TLS,
+SSL, certificate, secure-connection, or handshake marker refuses the build with
+`STAMP_TLS_READ_FAILED` before the schema-diff check. A connection URL rejected
+as ambiguous by the stamp client's TLS parser fails with the same code. Examples
+include conflicting host sources, malformed or encoded authority hosts,
+repeated or unsupported `sslmode`, unsafe `sslrootcert`, and `ssl`, `sslcert`,
+`sslkey`, or `sslpassword`. Refusals do not log the URL or parameter value, and
+a missing stamp-client dependency also refuses with a sanitized message.
+
+Other stamp-read failures—including timeouts and connection closures or resets
+that do not retain a TLS marker—produce a warning and leave the existing
+schema-diff check to decide whether to proceed. Each read attempt has a
+15-second deadline, followed by up to one second of client cleanup. Transient
+Prisma `P1001` connection failures use the same bounded retry policy as
+schema-diff reads.
+
+A refusal means that the Production binding or its stamp violates the policy.
+The owner verifies the actual target and its matching `EXPECTED_DATABASE_HOST`.
+If Production points at a disposable target, the owner repoints it to the
+persistent, unstamped served database. If the intended persistent database was
+stamped in error, only the owner may remove that stamp after verifying the
+target and data-safety decision, then redeploy:
 
 ```bash
 DATABASE_URL='<target-database-url>' npm run db:stamp-disposable -- --remove

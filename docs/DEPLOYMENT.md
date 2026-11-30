@@ -74,33 +74,52 @@ see [`docs/runbooks/pinned-install-promotion.md`](./runbooks/pinned-install-prom
 
 ### Production refuses disposable databases (#295)
 
+The database bound to the canonical Vercel project's **Production** environment
+is the served database. Under the #325 decision, that database remains
+persistent and must never carry a disposable stamp, including when it serves
+demo data; there is no demo exemption. Seeds, purges, and rehearsals instead
+belong on a separate staging database that is never bound to the Production
+environment. Provisioning or selecting that staging database, verifying its
+binding, and stamping it are owner actions. This describes the required
+arrangement; it does not assert that a staging database has been provisioned or
+stamped.
+
 In a recognized Vercel build, `scripts/build.mjs` checks for a
 `DisposableDatabaseStamp` row when `VERCEL_ENV=production`, after validating
 `DATABASE_URL` and before schema-diff inspection and `next build`. Any row
 refuses the build, including a stamp copied from a different connection target.
-There is no exemption variable. Preview and Development skip this check, and
-local `npm run build` does not run this script. The env-only hardening report
-does not perform this database read.
+There is no exemption variable. Preview and Development skip this database
+read, and local `npm run build` does not run this script. The env-only hardening
+report does not perform the read either.
 
 No row permits the build to continue and logs
 `[disposable-stamp] Production database has no disposable stamp.` A missing
 table (PostgreSQL `42P01`, Prisma `P2021`, or the adapter's
-`TableDoesNotExist` cause) proceeds silently. A TLS or handshake failure, or a
-certificate failure when `sslmode=verify-ca` or `verify-full`, refuses the build
-with `STAMP_TLS_READ_FAILED` before schema-diff inspection. Ambiguous connection
-settings also refuse a Vercel Production build with `STAMP_TLS_READ_FAILED`:
-a host override that differs from the URL authority, repeated or unsupported
-`sslmode`, or an `ssl`, `sslcert`, `sslkey`, or `sslpassword` parameter. The
-refusal never logs the connection URL or parameter value. Other read errors
-log a `[disposable-stamp] Warning: database-read failure` warning and proceed
-to the existing schema-diff check; that check can
-still fail the build. Connection and query attempts have 10-second driver
-limits, with a 15-second deadline for each stamp-read attempt and up to one
-second for cleanup. A timeout follows the warning and continuation behavior.
+`TableDoesNotExist` cause) proceeds silently. An error that retains a TLS, SSL,
+certificate, secure-connection, or handshake marker refuses the build with
+`STAMP_TLS_READ_FAILED` before schema-diff inspection. A connection URL that the
+stamp client's TLS parser rejects as ambiguous fails with the same code. That
+includes conflicting host or host-address sources, malformed or encoded
+authority hosts, repeated or unsupported `sslmode`, unsafe `sslrootcert`, or
+an `ssl`, `sslcert`, `sslkey`, or `sslpassword` parameter. The refusal never
+logs the connection URL or parameter value. A missing stamp-client dependency
+also refuses the build with a sanitized message.
 
-If the target is still disposable, repoint Production to an unstamped database
-and update `EXPECTED_DATABASE_HOST`. Only after the owner confirms that the
-target is intended for production, remove its stamp against that database:
+Other read errors—including timeouts and connection closures or resets that do
+not retain a TLS marker—log a
+`[disposable-stamp] Warning: database-read failure` warning and proceed to the
+existing schema-diff check; that check can still fail the build. Connection and
+query attempts have 10-second driver limits, with a 15-second deadline for each
+stamp-read attempt and up to one second for cleanup. Transient Prisma `P1001`
+failures use the bounded database retry policy before reaching that warning.
+
+A refusal is evidence that the Production binding or its stamp violates the
+policy; it is not a reason to exempt demo traffic. The owner must verify the
+actual target and its matching `EXPECTED_DATABASE_HOST`. If Production points
+at a disposable target, the owner repoints it to the persistent, unstamped
+served database. If the intended persistent database was stamped in error, only
+the owner may remove that stamp after verifying the target and data-safety
+decision:
 
 ```bash
 DATABASE_URL='<target-database-url>' npm run db:stamp-disposable -- --remove
@@ -108,17 +127,19 @@ DATABASE_URL='<target-database-url>' npm run db:stamp-disposable -- --remove
 
 Replace the placeholder privately, then redeploy. The build never removes a
 stamp automatically. If this gate blocks the canonical Production build,
-rollback is the immediate mitigation; removing a stamp is an owner-approved
-data-safety operation, not an automatic rollback step.
+rollback is the immediate mitigation; stamp removal is an owner-approved
+data-safety operation, not an automatic rollback step. The owner separately
+provisions or selects the staging target, proves it is not the Production
+binding, applies the required schema, and stamps it before any disposable
+operation.
 
-The recorded nonproduction binding above must be resolved by the owner before
-merge (#325): retarget `the-aie` / `conference-os-vercel` / **Production** to a
-database that will not be stamped, before stamping the nonproduction database.
-Tier C review must approve the no-exemption rule, exact refusal/warning text,
-and Production database configuration. After release promotion, watch that
-project's Production build for the exact release SHA and the no-stamp log
-marker above. A missing-table or unreadable-table result is not evidence of a
+This PR remains in draft until the owner verifies the actual Production binding,
+its matching `EXPECTED_DATABASE_HOST`, and the absence of a stamp, and until
+current-head technical checks and review pass. After release promotion, watch
+the Production build for the exact release SHA and the no-stamp log marker
+above. A missing-table or unreadable-table result is not evidence of a
 successful no-stamp read.
+
 ### DSAR index readiness before the #325 retarget
 
 The controlled apply path in `scripts/apply-production-migrations.mjs` runs
