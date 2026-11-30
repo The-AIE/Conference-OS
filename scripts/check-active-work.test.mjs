@@ -315,6 +315,32 @@ test("fetchOpenPullRequests waits for a rate limit and then succeeds", async () 
   assert.deepEqual(sleeps, [2_000]);
 });
 
+test("fetchOpenPullRequests stops after three rate-limit attempts", async () => {
+  let requests = 0;
+  const sleeps = [];
+
+  await assert.rejects(
+    fetchOpenPullRequests({
+      repository: "mrhinkle/conference-os",
+      token: "test-token",
+      fetchImpl: async () => {
+        requests += 1;
+        return apiResponse({
+          status: 429,
+          statusText: "Too Many Requests",
+          body: { message: "secondary rate limit" },
+          headers: { "retry-after": "0" },
+        });
+      },
+      sleepImpl: async (milliseconds) => sleeps.push(milliseconds),
+    }),
+    /429 Too Many Requests.*Rate limit persisted after 3 attempts/
+  );
+
+  assert.equal(requests, 3);
+  assert.deepEqual(sleeps, [0, 0]);
+});
+
 test("fetchOpenPullRequests fails when rate-limit reset exceeds the wait cap", async () => {
   const sensitiveToken = "sensitive-value";
   await assert.rejects(
@@ -388,6 +414,27 @@ test("fetchOpenPullRequests retries one server error and then succeeds", async (
 
   assert.equal(result.length, 1);
   assert.deepEqual(sleeps, [1_000]);
+});
+
+test("fetchOpenPullRequests stops after one server-error retry", async () => {
+  let requests = 0;
+  await assert.rejects(
+    fetchOpenPullRequests({
+      repository: "mrhinkle/conference-os",
+      token: "test-token",
+      fetchImpl: async () => {
+        requests += 1;
+        return apiResponse({
+          status: 503,
+          statusText: "Service Unavailable",
+          body: { message: "still unavailable" },
+        });
+      },
+      sleepImpl: async () => {},
+    }),
+    /503 Service Unavailable.*still unavailable/
+  );
+  assert.equal(requests, 2);
 });
 
 test("fetchOpenPullRequests fails closed without an API token", async () => {
