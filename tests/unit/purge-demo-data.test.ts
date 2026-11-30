@@ -59,7 +59,7 @@ const ATA_UNPOOLED = `postgresql://user:pass@${MARKER_ATA}.c-12.us-east-1.aws.ne
 const QUIET_PROJECT_ID_URL = `postgresql://user:pass@ep-${MARKER_QUIET_PROJECT_ID}-pooler.us-east-1.aws.neon.tech/neondb?sslmode=require`;
 
 const NONPROD_URL =
-  "postgresql://user:pass@ep-little-sound-avxpucoh-pooler.c-11.us-east-1.aws.neon.tech/neondb?sslmode=require";
+  "postgresql://user:pass@localhost/neondb?sslmode=require";
 
 /** Host that merely contains a marker as a substring of a longer name. */
 const SUBSTRING_MARKER_URL = `postgresql://user:pass@prefix-${MARKER_NOISY}-suffix.example.com/db`;
@@ -106,7 +106,7 @@ describe("isForbiddenProductionHost — production markers", () => {
 });
 
 describe("isForbiddenProductionHost — non-production hosts", () => {
-  it("returns false for the nonprod little-sound host", () => {
+  it("returns false for a local disposable host", () => {
     expect(isForbiddenProductionHost(NONPROD_URL, undefined)).toBe(false);
     expect(isForbiddenProductionHost(NONPROD_URL, "0")).toBe(false);
     expect(isForbiddenProductionHost(NONPROD_URL, "1")).toBe(false);

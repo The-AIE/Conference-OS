@@ -36,9 +36,9 @@ function emptyDb() {
     $queryRaw: async () => [],
     dataSubjectRequest: {
       findMany: async () => [],
-      findUnique: async ({ where }: { where: { id?: string } }) => where.id ? { id: where.id, ...records[0] } : null,
+      findUnique: async ({ where }: { where: { id?: string } }) => where.id ? { id: where.id, updatedAt: new Date(), ...records[0] } : null,
       updateMany: async ({ data }: { data: object }) => { records.push(data); return { count: 1 }; },
-      create: async ({ data }: { data: object }) => { records.push(data); return { id: 'request_1', ...data }; },
+      create: async ({ data }: { data: object }) => { records.push(data); return { id: 'request_1', updatedAt: new Date(), ...data }; },
       update: async ({ data }: { data: object }) => { records.push(data); return data; },
     },
     auditLog: { findMany: async () => [], create: async ({ data }: { data: object }) => { records.push(data); return data; } },

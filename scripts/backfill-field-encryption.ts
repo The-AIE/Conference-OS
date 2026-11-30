@@ -26,7 +26,7 @@
  *   # Dry-run (default): report what would change; mutate nothing
  *   npx tsx scripts/backfill-field-encryption.ts
  *
- *   # Apply seals (still refuses production host without BACKFILL_FORCE=1)
+ *   # Apply seals (remote targets require a matching stamp or BACKFILL_FORCE=1)
  *   npx tsx scripts/backfill-field-encryption.ts --apply
  *
  *   # Verify sealed values open with the correct AAD (no writes)
@@ -40,6 +40,7 @@
  */
 
 import type { PrismaClient } from '@prisma/client';
+import { overriddenByDisposableStamp } from "@/lib/disposable-database-stamp";
 import { createPrismaClient } from "@/lib/prisma-factory";
 import {
   FIELD_AAD,
@@ -196,8 +197,8 @@ export function assertNotProductionDatabase(
 ): void {
   if (isForbiddenProductionHost(databaseUrl, force)) {
     console.error(
-      '\n🛑 Refusing backfill: DATABASE_URL points at the production Neon host.\n' +
-        '   Point DATABASE_URL at a non-prod branch, or set BACKFILL_FORCE=1\n' +
+      '\n🛑 Refusing backfill: DATABASE_URL is not proven disposable.\n' +
+        '   Use a matching disposable stamp, or set BACKFILL_FORCE=1\n' +
         '   only after an explicit ops decision (key match verified).\n' +
         '   See docs/runbooks/pii-field-encryption-backfill.md\n'
     );
@@ -558,7 +559,7 @@ Options:
 Environment:
   SECRETS_ENCRYPTION_KEY   Required (base64 of 32 bytes)
   DATABASE_URL             Target database (operator-provided)
-  BACKFILL_FORCE=1         Required to point at production Neon host
+  BACKFILL_FORCE=1         Single-run override for protected or unstamped remote targets
 
 See docs/runbooks/pii-field-encryption-backfill.md
 `);
@@ -697,55 +698,58 @@ export async function main(
   }
 
   const { apply, verify, batchSize } = parseArgs(argv);
-  if (
-    isForbiddenProductionHost(
-      process.env.DATABASE_URL,
-      process.env.BACKFILL_FORCE
-    )
-  ) {
-    assertNotProductionDatabase();
-    return 1;
-  }
-
-  if (!isSecretsEncryptionConfigured()) {
-    console.error(
-      'SECRETS_ENCRYPTION_KEY is not set or invalid. Generate with:\n' +
-        '  openssl rand -base64 32\n' +
-        'and export the SAME key already used by the app before running.\n' +
-        'Refusing to continue (would never write plaintext as "sealed").'
-    );
-    return 1;
-  }
-
-  if (!process.env.DATABASE_URL?.trim()) {
-    console.error(
-      'DATABASE_URL is not set. This script needs a database only when the\n' +
-        'operator runs it deliberately. Unit tests cover pure plan/verify logic\n' +
-        'without a live database.'
-    );
-    return 1;
-  }
-
-  if (apply && verify) {
-    console.error(
-      'Pass either --apply or --verify, not both. Run --verify after --apply.'
-    );
-    return 1;
-  }
-
-  const mode = apply ? 'APPLY' : verify ? 'VERIFY' : 'DRY-RUN';
-  console.log(
-    `\nbackfill-field-encryption [${mode}] batchSize=${batchSize}\n` +
-      `Targets: ${BACKFILL_TARGETS.length} columns (wired field-encryption columns)\n`
-  );
-
-  // Catalog integrity check before any I/O.
-  for (const target of BACKFILL_TARGETS) {
-    resolveTargetAad(target);
-  }
-
-  const prisma = createPrismaClient();
+  let client: ReturnType<typeof createPrismaClient> | undefined;
   try {
+    if (
+      isForbiddenProductionHost(process.env.DATABASE_URL, process.env.BACKFILL_FORCE) &&
+      !(await overriddenByDisposableStamp(
+        process.env.DATABASE_URL,
+        () => (client ??= createPrismaClient()),
+        console.log,
+      ))
+    ) {
+      assertNotProductionDatabase();
+      return 1;
+    }
+
+    if (!isSecretsEncryptionConfigured()) {
+      console.error(
+        'SECRETS_ENCRYPTION_KEY is not set or invalid. Generate with:\n' +
+          '  openssl rand -base64 32\n' +
+          'and export the SAME key already used by the app before running.\n' +
+          'Refusing to continue (would never write plaintext as "sealed").'
+      );
+      return 1;
+    }
+
+    if (!process.env.DATABASE_URL?.trim()) {
+      console.error(
+        'DATABASE_URL is not set. This script needs a database only when the\n' +
+          'operator runs it deliberately. Unit tests cover pure plan/verify logic\n' +
+          'without a live database.'
+      );
+      return 1;
+    }
+
+    if (apply && verify) {
+      console.error(
+        'Pass either --apply or --verify, not both. Run --verify after --apply.'
+      );
+      return 1;
+    }
+
+    const mode = apply ? 'APPLY' : verify ? 'VERIFY' : 'DRY-RUN';
+    console.log(
+      `\nbackfill-field-encryption [${mode}] batchSize=${batchSize}\n` +
+        `Targets: ${BACKFILL_TARGETS.length} columns (wired field-encryption columns)\n`
+    );
+
+    // Catalog integrity check before any I/O.
+    for (const target of BACKFILL_TARGETS) {
+      resolveTargetAad(target);
+    }
+
+    const prisma = client ??= createPrismaClient();
     if (verify) {
       let totalFail = 0;
       for (const target of BACKFILL_TARGETS) {
@@ -801,7 +805,7 @@ export async function main(
     }
     return 0;
   } finally {
-    await prisma.$disconnect();
+    await client?.$disconnect();
   }
 }
 
