@@ -86,6 +86,18 @@ it("erases an owned virtual identity while preserving a foreign invitation", asy
  expect(state.rows("virtualRegistration")[0]).toMatchObject(fixture("VirtualRegistration").terminal);
  expect(JSON.stringify(state.rows("groupSeat"))).toBe(before);
 });
+it.each(["VirtualRegistration", "ScholarshipApplication", "SessionSignup", "MediaRegistration"])("refuses %s after its owned registration link changes", async model => {
+ const state = setup(model), spec = policies.find(s => s.model === model)!;
+ const row = state.rows(spec.delegate)[0];
+ row.email = "alternate@example.test";
+ if ("clerkUserId" in row) row.clerkUserId = null;
+ const observation = await discoverErasure(state.db, subject);
+ expect(observation.ids[model]).toEqual(["subject"]);
+ row.registrationId = "neighbor";
+ const before = structuredClone(state.rows(spec.delegate));
+ await expect(executeErasurePass(state.db, observation, state.claim)).rejects.toThrow("ownership changed");
+ expect(state.rows(spec.delegate)).toEqual(before);
+});
 it.each(["purchaser", "billing"])("TicketOrder preserves the entire other side when only %s matches", async side => {
  const state = setup(), row = state.rows("ticketOrder")[0];
  row[side === "purchaser" ? "billingEmail" : "purchaserEmail"] = "stranger@example.test";
