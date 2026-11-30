@@ -11,10 +11,10 @@ import { ERASE_DATA_SUBJECT_TX_MAX_WAIT_MS, ERASE_DATA_SUBJECT_TX_TIMEOUT_MS, ty
 
 /** Discovery, ownership checks and exact pending decisions share one read snapshot. */
 export async function verifyErasure(db: DataSubjectTransactionalDb, subject: ErasureObservation["subject"],
-  retained: readonly RetainedErasureRow[], claim: { id: string; subjectEmail: string; activeErasureKey: string | null }, passReceiptId?: string) {
+  retained: readonly RetainedErasureRow[], claim: { id: string; subjectEmail: string; activeErasureKey: string | null }, passReceiptIds: readonly string[] = []) {
   return db.$transaction(async tx => {
     const progress = await assertErasureClaim(tx, claim);
-    const observation = await discoverErasure(tx, subject, retained, 5000, { sameSnapshot: true, passReceiptId });
+    const observation = await discoverErasure(tx, subject, retained, 5000, { sameSnapshot: true, passReceiptIds });
     const targets = await inspectErasureObservation(tx, observation, true);
     const ledgers = await readErasureRows(tx, "DataSubjectRequest", observation.ledgerIds);
     if (ledgers.length !== observation.ledgerIds.length) throw new Error("ERASURE_INCOMPLETE_READ");

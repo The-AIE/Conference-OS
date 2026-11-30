@@ -308,3 +308,19 @@ it.each([false, true])("keeps the 5000-row verification cap excluding only this 
  expect(state.rows("domainEvent")).toHaveLength(extra ? 0 : 1);
  expect(state.rows("groupOrder").every(row => row.purchaserFirstName === "Redacted")).toBe(true);
 }, 30000);
+
+it.each(["none", "product", "receipt"])("keeps exact invocation receipt exclusions across a retry (extra: %s)", async extra => {
+ const state = database({ groupOrder: Array.from({ length: 4999 }, (_, index) => ({ ...fixture("GroupOrder").row, id: `retry-budget-${index}` })) });
+ state.control.afterCommit = isolation => {
+  if (isolation !== "Serializable") return;
+  const receipts = state.rows("auditLog");
+  if (receipts.length === 1) state.rows("groupOrder")[0].purchaserFirstName = "Restored";
+  if (receipts.length === 2 && extra === "product") state.rows("newsletterSubscriber").push(fixture("NewsletterSubscriber").row);
+  if (receipts.length === 2 && extra === "receipt") receipts.push({ ...structuredClone(receipts[0]), id: "unrelated-retry-receipt" });
+ };
+ if (extra === "none") await expect(eraseDataSubject(state.db, input)).resolves.toMatchObject({ status: "COMPLETED" });
+ else await expect(eraseDataSubject(state.db, input)).rejects.toThrow(/^ERASURE_ROW_LIMIT_EXCEEDED$/);
+ expect(state.rows("dataSubjectRequest")[0].status).toBe(extra === "none" ? "COMPLETED" : "FAILED");
+ expect(state.rows("domainEvent")).toHaveLength(extra === "none" ? 1 : 0);
+ expect(state.rows("groupOrder").every(row => row.purchaserFirstName === "Redacted")).toBe(true);
+}, 60000);
