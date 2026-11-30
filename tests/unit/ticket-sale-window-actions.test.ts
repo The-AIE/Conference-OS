@@ -4,6 +4,15 @@
  */
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 import type { Prisma } from "@prisma/client";
+import type * as BotProtection from "@/lib/bot-protection";
+import type * as DemoModeGuard from "@/lib/demo-mode-guard";
+import type * as TestModeServer from "@/lib/test-mode-server";
+import type * as MarketingAttributionServer from "@/lib/marketing-attribution-server";
+import type * as RegistrationClaim from "@/lib/registration-claim";
+import type * as RegistrationVerifyServer from "@/lib/registration-verify-server";
+import type * as SponsorConsentServer from "@/lib/sponsor-consent-server";
+import type * as CommunityOptIn from "@/lib/community-opt-in";
+import type * as CrmContactSpine from "@/lib/crm/contact-spine";
 
 const mocks = vi.hoisted(() => ({
   transaction: vi.fn(),
@@ -23,41 +32,41 @@ vi.mock("@/lib/db", () => ({
 vi.mock("next/cache", () => ({ revalidateTag: vi.fn() }));
 vi.mock("next/headers", () => ({ headers: vi.fn().mockResolvedValue(new Headers()) }));
 vi.mock("@/lib/bot-protection", async (importOriginal) => ({
-  ...await importOriginal<typeof import("@/lib/bot-protection")>(),
+  ...await importOriginal<typeof BotProtection>(),
   assertNotBot: vi.fn().mockResolvedValue({ ok: true }),
 }));
 vi.mock("@/lib/demo-mode-guard", async (importOriginal) => ({
-  ...await importOriginal<typeof import("@/lib/demo-mode-guard")>(),
+  ...await importOriginal<typeof DemoModeGuard>(),
   assertNotDemoEvent: vi.fn().mockResolvedValue(undefined),
 }));
 vi.mock("@/lib/test-mode-server", async (importOriginal) => ({
-  ...await importOriginal<typeof import("@/lib/test-mode-server")>(),
+  ...await importOriginal<typeof TestModeServer>(),
   getCurrentUserOrTestIdentity: vi.fn().mockResolvedValue(null),
 }));
 vi.mock("@/lib/marketing-attribution-server", async (importOriginal) => ({
-  ...await importOriginal<typeof import("@/lib/marketing-attribution-server")>(),
+  ...await importOriginal<typeof MarketingAttributionServer>(),
   registrationAttributionData: vi.fn().mockResolvedValue({}),
 }));
 vi.mock("@/lib/registration-claim", async (importOriginal) => ({
-  ...await importOriginal<typeof import("@/lib/registration-claim")>(),
+  ...await importOriginal<typeof RegistrationClaim>(),
   claimImportedRegistrationsForCurrentUser: vi.fn(),
 }));
 vi.mock("@/lib/registration-verify-server", async (importOriginal) => ({
-  ...await importOriginal<typeof import("@/lib/registration-verify-server")>(),
+  ...await importOriginal<typeof RegistrationVerifyServer>(),
   issueAndSendContactVerification: vi.fn(),
 }));
 vi.mock("@/lib/sponsor-consent-server", async (importOriginal) => ({
-  ...await importOriginal<typeof import("@/lib/sponsor-consent-server")>(),
+  ...await importOriginal<typeof SponsorConsentServer>(),
   captureSponsorConsentAfterRegistration: vi.fn(),
   loadEventSponsorTierScope: vi.fn().mockResolvedValue("all"),
   resolveConsentSourceIp: vi.fn().mockResolvedValue(null),
 }));
 vi.mock("@/lib/community-opt-in", async (importOriginal) => ({
-  ...await importOriginal<typeof import("@/lib/community-opt-in")>(),
+  ...await importOriginal<typeof CommunityOptIn>(),
   captureCommunityOptInAfterRegistration: vi.fn(),
 }));
 vi.mock("@/lib/crm/contact-spine", async (importOriginal) => ({
-  ...await importOriginal<typeof import("@/lib/crm/contact-spine")>(),
+  ...await importOriginal<typeof CrmContactSpine>(),
   linkPublicRegistrationToCrmSafe: vi.fn(),
   linkGroupOrderRegistrationsToCrmSafe: vi.fn(),
 }));
