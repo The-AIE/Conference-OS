@@ -448,3 +448,13 @@ test("the live guard rejects drift in unchanged and intentionally changed declar
     assert.throws(() => assertLiveDeclarations(files), undefined, fileName);
   }
 });
+
+// The activated entry must keep both the committed-pass and clean-snapshot signals.
+test("the live guard rejects loss of verification account-retention evidence", () => {
+  const before = "unverifiedAccountRowsRetained ||= verification.unverifiedAccountRowsRetained";
+  for (const after of ["unverifiedAccountRowsRetained ||= false", "unverifiedAccountRowsRetained = verification.unverifiedAccountRowsRetained"]) {
+    const files = liveFiles().map(file => file.name === "erase.ts" ? { ...file, text: file.text.replace(before, after) } : file);
+    assert.ok(files.find(file => file.name === "erase.ts").text.includes(after));
+    assert.throws(() => assertLiveDeclarations(files), /erase.ts:eraseDataSubject/);
+  }
+});

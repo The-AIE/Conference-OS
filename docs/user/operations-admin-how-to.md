@@ -207,9 +207,10 @@ rows, answers under erased registrations, and attributable historical evidence.
 Completion requires every declared field and receipt to have reached its terminal
 form. A pending snapshot triggers another pass, up to three cycles. A dirty third
 snapshot records `ERASURE_VERIFICATION_INCOMPLETE` and FAILED; earlier committed
-passes remain applied. A short ID read requires a separate primary-key lookup
-confirming each omitted row is gone. An existing omitted row, a failed lookup,
-changed ownership, or a lost claim cannot produce a successful verification.
+passes remain applied. Every ID freshly discovered in the verification snapshot
+must be returned by its read. Rows retained only from earlier passes may have been
+deleted. An omitted freshly discovered row, a failed read, changed ownership, or
+a lost claim cannot produce a successful verification.
 
 A separate ledger transaction commits COMPLETED with `data_subject.erasure_verified`
 audit and domain evidence, including the verification time and pass number. Receipt
@@ -240,6 +241,10 @@ commits, it records "Volunteer waiver acceptance requires manual review before e
 After a pass commits, it records "A volunteer waiver was found after erasure writes were committed; manual review required; erasure is partially applied."
 Both require manual review and leave the request FAILED, never COMPLETED. The
 second note means committed pass writes remain; failure does not undo them.
+
+The catalog orchestrator reports account links outside verified ownership if a committed
+pass or its clean verification snapshot observes them, including links added after
+the pass. Completion attests to that snapshot; later changes require a fresh request.
 
 Erasure admission checks provider-verified email ownership and requires a recognized operator ID; unavailable or ambiguous ownership refuses admission.
 An unsupported provider ID permits an address-only claim with `UNSUPPORTED_ACCOUNT_ID_ADDRESS_ONLY`. Verifying the account again does not change its identifier. Work with the operator to arrange a supported account identifier or provider integration before account-wide erasure; a verified-address retry remains address-only while the identifier is unsupported.

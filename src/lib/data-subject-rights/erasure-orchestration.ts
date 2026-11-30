@@ -47,6 +47,7 @@ export async function eraseDataSubject(db: DataSubjectTransactionalDb, input: {
       const verification = await verifyErasure(db, subject, committed.retained, request, passReceiptIds);
       if (verification.pending) { observation = verification.observation; continue; }
       phoneOnlyRowsRetained ||= verification.observation.phoneOnlyRetained === true;
+      unverifiedAccountRowsRetained ||= verification.unverifiedAccountRowsRetained;
         const accountReason = unverifiedAccountRowsRetained
           ? request.accountClaimRefusalReason
             ? 'UNVERIFIED_LINKED_ACCOUNT_ROWS_RETAINED; UNSUPPORTED_ACCOUNT_ID_ADDRESS_ONLY' as const
