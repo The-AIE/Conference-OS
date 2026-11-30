@@ -25,13 +25,19 @@ const ALLOWED_ISOLATION = new Map([
   ["dedicated worktree", "dedicated worktree"],
   ["isolated hosted checkout", "isolated hosted checkout"],
 ]);
+const MAX_PRIMARY_RESET_HORIZON_MS = 24 * 60 * 60 * 1000;
 const MAX_PAGE_RETRY_WAIT_MS = 5 * 60 * 1000;
 const MAX_PAGE_REQUEST_ATTEMPTS = 3;
 const SECONDARY_RATE_LIMIT_RETRY_MS = 60 * 1000;
 const SERVER_ERROR_RETRY_MS = 1000;
 
 function resetGuidance(classification) {
-  if (!Number.isFinite(classification.resetAt)) return "";
+  if (
+    classification.kind !== "primary" ||
+    !Number.isFinite(classification.resetAt)
+  ) {
+    return "";
+  }
   return (
     ` GitHub API primary rate limit resets at ${new Date(classification.resetAt).toISOString()}.` +
     " Re-run after that time."
@@ -51,9 +57,20 @@ function terminalMessage(classification, reason = "") {
 }
 
 function parsedResetAt(details) {
-  if (details.reset === null) return null;
-  const resetAt = Number(details.reset) * 1000;
-  return Number.isFinite(resetAt) ? resetAt : null;
+  if (typeof details.reset !== "string") return null;
+  const reset = details.reset.trim();
+  if (!/^\d+$/.test(reset)) return null;
+  const seconds = Number(reset);
+  const resetAt = seconds * 1000;
+  return seconds > 0 && Number.isSafeInteger(resetAt) ? resetAt : null;
+}
+
+function isResetInRange(resetAt, nowMs) {
+  return (
+    Number.isFinite(resetAt) &&
+    resetAt > nowMs &&
+    resetAt - nowMs <= MAX_PRIMARY_RESET_HORIZON_MS
+  );
 }
 
 /** Classify a normalized response without reading clocks or mutating retry state. */
@@ -143,6 +160,20 @@ export function next(state, classification) {
     };
   }
 
+  if (
+    classification.kind === "primary" &&
+    !isResetInRange(classification.resetAt, state.nowMs)
+  ) {
+    return {
+      action: "fail",
+      message: terminalMessage(
+        { ...classification, resetAt: null },
+        "GitHub API primary rate limit is exhausted, but the x-ratelimit-reset header is missing or invalid; it must be one Unix timestamp in the future and no more than 24 hours away. Re-run after the quota resets."
+      ),
+      state,
+    };
+  }
+
   if (retriesUsed >= MAX_PAGE_REQUEST_ATTEMPTS - 1) {
     return {
       action: "fail",
@@ -158,17 +189,7 @@ export function next(state, classification) {
   if (classification.kind === "retry-after") {
     waitMs = classification.waitMs;
   } else if (classification.kind === "primary") {
-    if (!Number.isFinite(classification.resetAt)) {
-      return {
-        action: "fail",
-        message: terminalMessage(
-          classification,
-          "GitHub API primary rate limit is exhausted, but GitHub did not provide a valid reset time. Re-run after the quota resets."
-        ),
-        state,
-      };
-    }
-    waitMs = Math.max(0, classification.resetAt - state.nowMs);
+    waitMs = classification.resetAt - state.nowMs;
   } else {
     waitMs =
       SECONDARY_RATE_LIMIT_RETRY_MS * 2 ** state.secondaryBackoffStep;
@@ -503,6 +524,7 @@ PAGE RETRY STATE TABLE
 | primary reset +60 s, 200 | 60 s | success |
 | primary reset +361 s | none | fail: wait cap + reset guidance |
 | secondary, secondary, primary exhausted | 60 s; 120 s | fail: request cap + reset guidance |
+| secondary, secondary, primary reset empty | 60 s; 120 s | fail: invalid reset header |
 | 403 without rate-limit evidence | none | fail immediately |
 | 401 with rate-limit headers | none | fail immediately without reset guidance |
 | 404 | none | fail immediately |

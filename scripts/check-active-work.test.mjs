@@ -599,6 +599,22 @@ test("fetchOpenPullRequests follows the page retry state table", async (t) => {
       }),
     },
     {
+      sequenceLabel: "secondary, secondary, primary reset empty",
+      waitsLabel: "60 s; 120 s",
+      outcomeLabel: "fail: invalid reset header",
+      responses: [secondary(), secondary(), primary("")],
+      waits: [60_000, 120_000],
+      outcome: failure({
+        status: 403,
+        statusText: "Forbidden",
+        remaining: "0",
+        reset: "",
+        message: "API rate limit exceeded",
+        reason:
+          "GitHub API primary rate limit is exhausted, but the x-ratelimit-reset header is missing or invalid; it must be one Unix timestamp in the future and no more than 24 hours away. Re-run after the quota resets.",
+      }),
+    },
+    {
       sequenceLabel: "403 without rate-limit evidence",
       waitsLabel: "none",
       outcomeLabel: "fail immediately",
@@ -952,9 +968,7 @@ test("fetchOpenPullRequests table-pins terminal rate-limit guidance", async (t) 
         "GitHub open pull request API request failed (429 Too Many Requests); " +
         `x-ratelimit-remaining=0; x-ratelimit-reset=${reset}; ` +
         'retry-after=301; message="API rate limit exceeded". ' +
-        "Retry would exceed the 5-minute page wait budget. " +
-        `GitHub API primary rate limit resets at ${resetAt}. ` +
-        "Re-run after that time.",
+        "Retry would exceed the 5-minute page wait budget.",
       sleeps: [],
     },
   ];
