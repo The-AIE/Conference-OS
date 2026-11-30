@@ -186,6 +186,7 @@ it('follows default named star and transitive component value re-exports', () =>
     "export { ClassClient } from './component';",
     "export { MemoClient } from './component';",
     "export * as Components from './component';",
+    "import { ClassClient } from './component'; export default ClassClient;",
   ];
   const sources: Record<string, string> = {
     'component.tsx': `import type { Event } from '@prisma/client'; import * as React from 'react'; export default function Client<T extends Event>(props: { row: T }) { return null; } export function Named(props: { row: Event }) { return null; } export class ClassClient extends React.Component<{ row: Event }> { render() { return null; } } export const MemoClient = React.memo(Named);`,
