@@ -7,14 +7,14 @@
 /**
  * Parser-based check for the middleware split.
  *
- * Compares top-level declarations in the base `src/middleware.ts` and its split modules
+ * Compares top-level declarations in the merge-base `src/middleware.ts`
  * with the declarations now living in `src/middleware.ts` and
  * `src/lib/middleware/*.ts`. Each base declaration must appear exactly
  * once, with identical executable printer output and control comments whose
  * text and token attachment are unchanged, including leading and trailing trivia.
  * Imports and `export { ... }` re-exports are not declarations.
  * A declaration that is new, missing, duplicated, or edited is a failure,
- * except for exact before/after pairs and required exact additions below.
+ * except for the exact before/after pairs in APPROVED_DECLARATION_EDITS.
  * To record an intentional behavior change, hash normalizeDeclarationText
  * of the complete old and new declaration with SHA-256, add only that pair,
  * and add negative tests proving further edits still fail. Never waive a name.
@@ -48,28 +48,6 @@ const APPROVED_DECLARATION_EDITS = new Map([
   ["withCspHeader", {
     before: "b6f292575de737aa92ae6a285fc609afaf6062c3ebe09a99079418888e41d44c",
     after: "fcf7ac5660b7b888af446fefc6c36cadf1d2b7f6ad31e58f3d3d010b4e1858d3",
-  }],
-  // #528: gate event requests and mapped domains before rendering; use Node and
-  // explicitly match every event child path, including file-like routes.
-  ["middleware", {
-    before: "01bb5533792e81f7c8ab56f71198f462e48e1df28edf07e29eb2c5141c0c14d1",
-    after: "17928dbda9dd29cfc2628779485794a998790ae8be0f8a67965652b3bb4efdd1",
-  }],
-  ["config", {
-    before: "6531aeaa6cc8c0170c9305cec8470e70c20b24d0e633339686ff84681b18043b",
-    after: "b39f6926be23987d1631b0898ba5898dce859305d0f470b6b1d553e1cefbce19",
-  }],
-  ["rewriteCustomDomainHost", {
-    before: "014d226f08feaacf8d3697f93f0e87c1cca56c3901ebd628d48f83433fd44c37",
-    after: "f58f209f915fd0e141589c3c844f6f27810bb331d3326b6749fbcb8ad5ed481e",
-  }],
-]);
-
-const APPROVED_DECLARATION_ADDITIONS = new Map([
-  ["enforceEventAccess", {
-    file: "src/lib/middleware/event-access.ts",
-    kind: "function",
-    after: "4f169c1ebb200c09e0eac1afbbbae47c364b555ce568b3a37166a98f125020ad",
   }],
 ]);
 
@@ -243,7 +221,7 @@ export function evaluateSources(baseSource, afterFiles) {
     };
   }
 
-  /** @type {{ name: string, kind: string, text: string, file: string }[]} */
+  /** @type {{ name: string, kind: string, text: string }[]} */
   const afterDecls = [];
   /** @type {{ name: string, text: string }[]} */
   const afterAnchored = [];
@@ -256,7 +234,7 @@ export function evaluateSources(baseSource, afterFiles) {
         baseCount: base.declarations.length,
       };
     }
-    afterDecls.push(...parsed.declarations.map((decl) => ({ ...decl, file: file.name })));
+    afterDecls.push(...parsed.declarations);
     afterAnchored.push(...parsed.anchored);
   }
   if (afterDecls.length === 0) {
@@ -269,7 +247,7 @@ export function evaluateSources(baseSource, afterFiles) {
 
   /** @type {string[]} */
   const problems = [];
-  /** @type {Map<string, { kind: string, text: string, file: string, count: number }>} */
+  /** @type {Map<string, { kind: string, text: string, count: number }>} */
   const afterByName = new Map();
   for (const decl of afterDecls) {
     const prev = afterByName.get(decl.name);
@@ -277,7 +255,6 @@ export function evaluateSources(baseSource, afterFiles) {
       afterByName.set(decl.name, {
         kind: decl.kind,
         text: decl.text,
-        file: decl.file,
         count: 1,
       });
       continue;
@@ -323,23 +300,8 @@ export function evaluateSources(baseSource, afterFiles) {
     }
   }
   for (const name of afterByName.keys()) {
-    if (!baseNames.has(name) && !APPROVED_DECLARATION_ADDITIONS.has(name)) {
+    if (!baseNames.has(name)) {
       problems.push(`mismatch: ${name} is new`);
-    }
-  }
-  // Require additions for the real middleware baseline, including after merge.
-  // Small synthetic fixtures remain useful for exercising the general sensor.
-  if (baseNames.has("middleware")) {
-    for (const [name, approved] of APPROVED_DECLARATION_ADDITIONS) {
-      const found = afterByName.get(name);
-      if (!found || found.file !== approved.file || found.kind !== approved.kind ||
-          createHash("sha256").update(normalizeDeclarationText(found.text)).digest("hex") !== approved.after) {
-        problems.push(`mismatch: ${name} required exact addition differs`);
-      }
-    }
-  } else {
-    for (const name of APPROVED_DECLARATION_ADDITIONS.keys()) {
-      if (afterByName.has(name) && !baseNames.has(name)) problems.push(`mismatch: ${name} is new`);
     }
   }
 
@@ -451,7 +413,9 @@ function loadAfterFiles() {
 function main() {
   let result;
   try {
-    // --base <sha> pins the comparison; repository tests resolve origin/main.
+    // --base <sha> pins the comparison (the committed repository test pins the
+    // commit the split was cut from); without it, use the merge-base, which is
+    // right only while a split PR is open.
     const baseFlag = process.argv.indexOf("--base");
     const baseSha =
       baseFlag !== -1
@@ -460,10 +424,7 @@ function main() {
     if (!/^[0-9a-f]{40}$/.test(baseSha)) {
       throw new Error(`base sha is not a full sha: ${JSON.stringify(baseSha)}`);
     }
-    const baseModules = git(["ls-tree", "-r", "--name-only", baseSha, "src/lib/middleware"])
-      .trim().split("\n").filter((name) => name.endsWith(".ts"));
-    const baseSource = ["src/middleware.ts", ...baseModules]
-      .map((name) => git(["show", `${baseSha}:${name}`])).join("\n");
+    const baseSource = git(["show", `${baseSha}:src/middleware.ts`]);
     if (!baseSource.trim()) {
       throw new Error("base src/middleware.ts blob is empty");
     }

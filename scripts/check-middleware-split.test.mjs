@@ -4,8 +4,7 @@
  */
 
 import assert from "node:assert/strict";
-import { execFileSync, spawnSync } from "node:child_process";
-import { readFileSync, readdirSync } from "node:fs";
+import { spawnSync } from "node:child_process";
 import path from "node:path";
 import { fileURLToPath } from "node:url";
 import test from "node:test";
@@ -199,11 +198,12 @@ if (isClerkConfigured) {
   assert.ok(edited.problems.some((problem) => problem.includes("if:isClerkConfigured")));
 });
 
-// The review base includes the middleware's already-split modules.
-const BASE_SHA = execFileSync("git", ["rev-parse", "origin/main"], { cwd: root, encoding: "utf8" }).trim();
+// The commit the middleware split (#373 / PR #376) was cut from. Pinned: after
+// the split merged, a later merge-base holds the split file itself.
+const SPLIT_BASE_SHA = "1e56d65c66771cd54ace8c60b6816838ffbd5c77";
 
-test("the repo tree matches origin/main middleware declarations plus exact approved edits", () => {
-  const result = spawnSync(process.execPath, ["scripts/check-middleware-split.mjs", "--base", BASE_SHA], {
+test("the repo tree matches the pre-split middleware declarations", () => {
+  const result = spawnSync(process.execPath, ["scripts/check-middleware-split.mjs", "--base", SPLIT_BASE_SHA], {
     cwd: root,
     encoding: "utf8",
   });
@@ -221,36 +221,6 @@ test("the repo tree matches origin/main middleware declarations plus exact appro
     .filter((line) => line && line !== "ok" && !line.startsWith("base-declarations:"));
   assert.equal(names.length, count);
   assert.equal(new Set(names).size, count);
-});
-
-test("event access accepts only the exact declaration changes and required addition (#528)", () => {
-  const basePaths = ["src/middleware.ts", ...execFileSync("git", ["ls-tree", "-r", "--name-only", "origin/main", "src/lib/middleware"], { cwd: root, encoding: "utf8" }).trim().split("\n").filter((name) => name.endsWith(".ts"))];
-  const base = basePaths.map((name) => execFileSync("git", ["show", `origin/main:${name}`], { cwd: root, encoding: "utf8" })).join("\n");
-  const files = ["src/middleware.ts", ...readdirSync(path.join(root, "src/lib/middleware")).filter((name) => name.endsWith(".ts")).map((name) => `src/lib/middleware/${name}`)]
-    .map((name) => ({ name, source: readFileSync(path.join(root, name), "utf8") }));
-  assert.equal(evaluateSources(base, files).status, "ok");
-  assert.equal(evaluateSources(files.map((file) => file.source).join("\n"), files).status, "ok", "post-merge baseline");
-  for (const [name, before, after] of [
-    ["src/middleware.ts", "if (eventAccessResponse) return withCspHeader(eventAccessResponse, req);", "if (false) return withCspHeader(eventAccessResponse, req);"],
-    ["src/middleware.ts", 'runtime: "nodejs"', 'runtime: "edge"'],
-    ["src/middleware.ts", '"/events/:path*",', ""],
-    ["src/lib/middleware/custom-domain.ts", "if (accessResponse) return withCspHeader(accessResponse, req);", "if (false) return withCspHeader(accessResponse, req);"],
-    ["src/lib/middleware/event-access.ts", "if (access.ok) return null;", "return null;"],
-    ["src/lib/middleware/event-access.ts", "export async function enforceEventAccess(req: NextRequest, pathname = req.nextUrl.pathname) {", "export const enforceEventAccess = async (req: NextRequest, pathname = req.nextUrl.pathname) => {"],
-  ]) {
-    const file = files.find((file) => file.name === name);
-    assert.ok(file.source.includes(before), before);
-    const changed = files.map((file) => file.name === name ? { ...file, source: file.source.replace(before, after) } : file);
-    assert.equal(evaluateSources(base, changed).status, "mismatch", before);
-  }
-  assert.equal(evaluateSources(base, files.filter((file) => !file.name.endsWith("/event-access.ts"))).status, "mismatch");
-  const addition = files.find((file) => file.name.endsWith("/event-access.ts"));
-  assert.equal(evaluateSources(base, files.map((file) => file === addition ? { ...file, name: "moved.ts" } : file)).status, "mismatch");
-  assert.equal(evaluateSources(base, [...files, addition]).status, "mismatch");
-  assert.equal(evaluateSources(base, files.map((file) => file === addition ? { ...file, source: file.source.replace("function enforceEventAccess", "function renamedEventAccess") } : file)).status, "mismatch");
-  assert.equal(evaluateSources(base, [...files, { name: "extra.ts", source: "function extra() {}" }]).status, "mismatch");
-  assert.ok(base.includes("await handleEmbedRoute(req)"));
-  assert.equal(evaluateSources(base.replace("await handleEmbedRoute(req)", "await handleEmbedRoute(other)"), files).status, "mismatch");
 });
 
 

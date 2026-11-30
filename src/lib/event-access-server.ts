@@ -4,8 +4,7 @@
  */
 
 import 'server-only';
-import { cookies } from 'next/headers';
-import { clientIpFromHeaders } from '@/lib/rate-limit';
+import { cookies, headers } from 'next/headers';
 import {
   eventAccessCookieName,
   eventAccessCookieOptions,
@@ -27,11 +26,10 @@ async function readEventAccessCookie(
 
 /** True when the request already holds a valid unlock for this slug. */
 export async function visitorHasEventAccess(
-  eventSlug: string,
-  passwordHash: string
+  eventSlug: string
 ): Promise<boolean> {
   const token = await readEventAccessCookie(eventSlug);
-  return hasValidEventAccessCookie(token, eventSlug, passwordHash);
+  return hasValidEventAccessCookie(token, eventSlug);
 }
 
 /**
@@ -55,9 +53,9 @@ export async function resolveEventAccessGate(input: {
 }
 
 /** Issue the unlock cookie after a successful password check. */
-export async function setEventAccessCookie(eventSlug: string, passwordHash: string): Promise<void> {
+export async function setEventAccessCookie(eventSlug: string): Promise<void> {
   const store = await cookies();
-  const token = issueEventAccessToken(eventSlug, passwordHash);
+  const token = issueEventAccessToken(eventSlug);
   store.set(
     eventAccessCookieName(eventSlug),
     token,
@@ -65,7 +63,32 @@ export async function setEventAccessCookie(eventSlug: string, passwordHash: stri
   );
 }
 
-/** Use the shared platform-aware address resolver for password-attempt buckets. */
+/**
+ * Best-effort client IP for rate-limit keying (x-forwarded-for / x-real-ip).
+ */
 export async function clientIpForEventAccess(): Promise<string> {
-  return clientIpFromHeaders();
+  const h = await headers();
+  const fwd = h.get('x-forwarded-for');
+  if (fwd) {
+    const first = fwd.split(',')[0]?.trim();
+    if (first) return first;
+  }
+  return h.get('x-real-ip')?.trim() || 'unknown';
+}
+
+/**
+ * Detect the access-prompt path so the layout does not redirect-loop.
+ * Prefer middleware-injected `x-pathname`; fall back to next-url header.
+ */
+export async function isEventAccessPath(eventSlug: string): Promise<boolean> {
+  const h = await headers();
+  const pathname =
+    h.get('x-pathname')?.trim() ||
+    h.get('x-invoke-path')?.trim() ||
+    h.get('next-url')?.trim() ||
+    '';
+  if (!pathname) return false;
+  // Match /events/{slug}/access and optional trailing slash / query is not in path.
+  const prefix = `/events/${eventSlug}/access`;
+  return pathname === prefix || pathname.startsWith(`${prefix}/`);
 }

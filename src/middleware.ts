@@ -3,7 +3,6 @@
  * SPDX-License-Identifier: AGPL-3.0-or-later
  */
 
-import { enforceEventAccess } from "@/lib/middleware/event-access";
 import { NextResponse } from "next/server";
 import type { NextRequest } from "next/server";
 import type { ClerkMiddlewareAuth } from "@clerk/nextjs/server";
@@ -129,9 +128,6 @@ export default async function middleware(req: NextRequest) {
     return withCspHeader(NextResponse.redirect(normalizedUrl), req);
   }
 
-  const eventAccessResponse = await enforceEventAccess(req);
-  if (eventAccessResponse) return withCspHeader(eventAccessResponse, req);
-
   // Handle embed framing before Clerk so unauthenticated embeds can work.
   const embedResponse = await handleEmbedRoute(req);
   if (embedResponse) {
@@ -188,9 +184,7 @@ export default async function middleware(req: NextRequest) {
 }
 
 export const config = {
-  runtime: "nodejs",
   matcher: [
-    "/events/:path*",
     "/((?!_next|[^?]*\\.(?:html?|css|js(?!on)|jpe?g|webp|png|gif|svg|ttf|woff2?|ico|csv|docx?|xlsx?|zip|webmanifest)).*)",
     "/(api|trpc)(.*)",
   ],
