@@ -315,6 +315,105 @@ test("fetchOpenPullRequests waits for a rate limit and then succeeds", async () 
   assert.deepEqual(sleeps, [2_000]);
 });
 
+test("fetchOpenPullRequests waits until an exhausted primary limit resets", async () => {
+  const responses = [
+    apiResponse({
+      status: 403,
+      statusText: "Forbidden",
+      body: { message: "API rate limit exceeded" },
+      headers: {
+        "x-ratelimit-remaining": "0",
+        "x-ratelimit-reset": "1784550060",
+      },
+    }),
+    apiResponse({ body: [pullRequest()] }),
+  ];
+  let now = 1_784_550_000_000;
+  const sleeps = [];
+
+  const result = await fetchOpenPullRequests({
+    repository: "mrhinkle/conference-os",
+    token: "test-token",
+    fetchImpl: async () => responses.shift(),
+    nowImpl: () => now,
+    sleepImpl: async (milliseconds) => {
+      sleeps.push(milliseconds);
+      now += milliseconds;
+    },
+  });
+
+  assert.equal(result.length, 1);
+  assert.deepEqual(sleeps, [60_000]);
+});
+
+test("fetchOpenPullRequests backs off secondary limits despite a primary reset", async () => {
+  const responses = [
+    apiResponse({
+      status: 403,
+      statusText: "Forbidden",
+      body: { message: "You have exceeded a secondary rate limit." },
+      headers: {
+        "x-ratelimit-remaining": "100",
+        "x-ratelimit-reset": "1784551800",
+      },
+    }),
+    apiResponse({
+      status: 403,
+      statusText: "Forbidden",
+      body: { message: "You have exceeded a secondary rate limit." },
+      headers: {
+        "x-ratelimit-remaining": "100",
+        "x-ratelimit-reset": "1784551800",
+      },
+    }),
+    apiResponse({ body: [pullRequest()] }),
+  ];
+  let now = 1_784_550_000_000;
+  const sleeps = [];
+
+  const result = await fetchOpenPullRequests({
+    repository: "mrhinkle/conference-os",
+    token: "test-token",
+    fetchImpl: async () => responses.shift(),
+    nowImpl: () => now,
+    sleepImpl: async (milliseconds) => {
+      sleeps.push(milliseconds);
+      now += milliseconds;
+    },
+  });
+
+  assert.equal(result.length, 1);
+  assert.deepEqual(sleeps, [60_000, 120_000]);
+});
+
+test("fetchOpenPullRequests backs off secondary limits without a reset header", async () => {
+  const responses = [
+    apiResponse({
+      status: 403,
+      statusText: "Forbidden",
+      body: { message: "Abuse detection mechanism triggered" },
+      headers: { "x-ratelimit-remaining": "100" },
+    }),
+    apiResponse({ body: [pullRequest()] }),
+  ];
+  let now = 1_784_550_000_000;
+  const sleeps = [];
+
+  const result = await fetchOpenPullRequests({
+    repository: "mrhinkle/conference-os",
+    token: "test-token",
+    fetchImpl: async () => responses.shift(),
+    nowImpl: () => now,
+    sleepImpl: async (milliseconds) => {
+      sleeps.push(milliseconds);
+      now += milliseconds;
+    },
+  });
+
+  assert.equal(result.length, 1);
+  assert.deepEqual(sleeps, [60_000]);
+});
+
 test("fetchOpenPullRequests stops after three rate-limit attempts", async () => {
   let requests = 0;
   const sleeps = [];
@@ -361,12 +460,15 @@ test("fetchOpenPullRequests fails when rate-limit reset exceeds the wait cap", a
       sleepImpl: async () => assert.fail("must not wait past the cap"),
     }),
     (error) => {
-      assert.match(error.message, /429 Too Many Requests/);
-      assert.match(error.message, /x-ratelimit-remaining=0/);
-      assert.match(error.message, /x-ratelimit-reset=1784550361/);
-      assert.match(error.message, /retry-after=not provided/);
-      assert.match(error.message, /message="Please wait before retrying"/);
-      assert.match(error.message, /5-minute total cap/);
+      assert.equal(
+        error.message,
+        "GitHub open pull request API request failed (429 Too Many Requests); " +
+          "x-ratelimit-remaining=0; x-ratelimit-reset=1784550361; " +
+          'retry-after=not provided; message="Please wait before retrying". ' +
+          "GitHub API primary rate limit is exhausted and resets at " +
+          "2026-07-20T12:26:01.000Z, beyond the 5-minute retry cap. " +
+          "Rerun this check after that time."
+      );
       assert.doesNotMatch(error.message, new RegExp(sensitiveToken));
       return true;
     }
