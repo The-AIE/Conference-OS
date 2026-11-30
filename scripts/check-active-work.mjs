@@ -25,8 +25,8 @@ const ALLOWED_ISOLATION = new Map([
   ["dedicated worktree", "dedicated worktree"],
   ["isolated hosted checkout", "isolated hosted checkout"],
 ]);
-const MAX_RETRY_WAIT_MS = 5 * 60 * 1000;
-const MAX_RATE_LIMIT_ATTEMPTS = 3;
+const MAX_PAGE_RETRY_WAIT_MS = 5 * 60 * 1000;
+const MAX_PAGE_REQUEST_ATTEMPTS = 3;
 const SECONDARY_RATE_LIMIT_RETRY_MS = 60 * 1000;
 const SERVER_ERROR_RETRY_MS = 1000;
 
@@ -287,8 +287,7 @@ export async function fetchOpenPullRequests({
     throw new Error("The active-work API retry clock and sleep must be functions.");
   }
 
-  const startedAt = Number(nowImpl());
-  if (!Number.isFinite(startedAt)) {
+  if (!Number.isFinite(Number(nowImpl()))) {
     throw new Error("The active-work API retry clock returned an invalid time.");
   }
 
@@ -315,7 +314,7 @@ export async function fetchOpenPullRequests({
     `retry-after=${details.retryAfter ?? "not provided"}; ` +
     `message=${JSON.stringify(details.message ?? "not provided")}.`;
   const rateLimitKind = (response, details) => {
-    if (response.status !== 403 && response.status !== 429) return false;
+    if (response.status !== 403 && response.status !== 429) return null;
     if (details.retryAfter !== null) return "retry-after";
     if (details.remaining === "0") return "primary";
     if (
@@ -342,68 +341,85 @@ export async function fetchOpenPullRequests({
     }
     return SECONDARY_RATE_LIMIT_RETRY_MS * 2 ** (attempt - 1);
   };
-  const waitToRetry = async (delay, failure, kind, details) => {
-    const elapsed = Number(nowImpl()) - startedAt;
-    if (kind === "primary" && !Number.isFinite(delay)) {
-      throw new Error(
-        `${failure} GitHub API primary rate limit is exhausted, but GitHub did not provide a valid reset time. Rerun after the quota resets.`
-      );
+  const primaryResetGuidance = (details) => {
+    if (details.remaining !== "0" || details.reset === null) return "";
+    const resetAt = new Date(Number(details.reset) * 1000);
+    if (!Number.isFinite(resetAt.getTime())) return "";
+    return (
+      ` GitHub API primary rate limit resets at ${resetAt.toISOString()}.` +
+      " Re-run after that time."
+    );
+  };
+  const rateLimitError = (failure, reason, details) =>
+    new Error(`${failure} ${reason}${primaryResetGuidance(details)}`);
+  const classifyResponse = async (response, attempt) => {
+    if (response.ok) return { type: "success", response };
+
+    const details = await errorDetails(response);
+    const failure = describeFailure(response, details);
+    const limitKind = rateLimitKind(response, details);
+    if (limitKind) {
+      const delay = rateLimitDelay(details, attempt, limitKind);
+      if (limitKind === "primary" && !Number.isFinite(delay)) {
+        return {
+          type: "fatal",
+          error: new Error(
+            `${failure} GitHub API primary rate limit is exhausted, but GitHub did not provide a valid reset time. Re-run after the quota resets.`
+          ),
+        };
+      }
+      return { type: "retryable", delay, details, failure, rateLimited: true };
     }
-    if (
-      kind === "primary" &&
-      Number.isFinite(elapsed) &&
-      elapsed >= 0 &&
-      elapsed + delay > MAX_RETRY_WAIT_MS
-    ) {
-      const resetAt = new Date(Number(details.reset) * 1000).toISOString();
-      throw new Error(
-        `${failure} GitHub API primary rate limit is exhausted and resets at ${resetAt}, beyond the 5-minute retry cap. Rerun this check after that time.`
-      );
+    if (response.status >= 500) {
+      return {
+        type: "retryable",
+        delay: SERVER_ERROR_RETRY_MS,
+        details,
+        failure,
+        rateLimited: false,
+      };
     }
-    if (
-      !Number.isFinite(delay) ||
-      !Number.isFinite(elapsed) ||
-      elapsed < 0 ||
-      delay < 0 ||
-      elapsed + delay > MAX_RETRY_WAIT_MS
-    ) {
-      throw new Error(`${failure} Retry would exceed the 5-minute total cap.`);
-    }
-    await sleepImpl(delay);
+    return { type: "fatal", error: new Error(failure) };
   };
 
   const requestPage = async (url, options) => {
-    let rateLimitAttempts = 0;
-    let serverErrorRetried = false;
-    while (true) {
+    // Each page gets one shared budget: at most three total HTTP requests and
+    // at most five minutes of accumulated retry waits, regardless of cause.
+    let waitedMilliseconds = 0;
+    for (let attempt = 1; attempt <= MAX_PAGE_REQUEST_ATTEMPTS; attempt += 1) {
       const response = await fetchImpl(url, options);
-      if (response.ok) return response;
+      const result = await classifyResponse(response, attempt);
+      if (result.type === "success") return result.response;
+      if (result.type === "fatal") throw result.error;
 
-      const details = await errorDetails(response);
-      const failure = describeFailure(response, details);
-      const limitKind = rateLimitKind(response, details);
-      if (limitKind) {
-        rateLimitAttempts += 1;
-        if (rateLimitAttempts >= MAX_RATE_LIMIT_ATTEMPTS) {
-          throw new Error(
-            `${failure} Rate limit persisted after ${MAX_RATE_LIMIT_ATTEMPTS} attempts.`
+      if (attempt === MAX_PAGE_REQUEST_ATTEMPTS) {
+        if (result.rateLimited) {
+          throw rateLimitError(
+            result.failure,
+            `Rate limit persisted through the ${MAX_PAGE_REQUEST_ATTEMPTS}-request page attempt budget.`,
+            result.details
           );
         }
-        await waitToRetry(
-          rateLimitDelay(details, rateLimitAttempts, limitKind),
-          failure,
-          limitKind,
-          details
+        throw new Error(
+          `${result.failure} Retryable failure persisted through the ${MAX_PAGE_REQUEST_ATTEMPTS}-request page attempt budget.`
         );
-        continue;
       }
-      if (response.status >= 500 && !serverErrorRetried) {
-        serverErrorRetried = true;
-        await waitToRetry(SERVER_ERROR_RETRY_MS, failure);
-        continue;
+
+      if (
+        !Number.isFinite(result.delay) ||
+        result.delay < 0 ||
+        waitedMilliseconds + result.delay > MAX_PAGE_RETRY_WAIT_MS
+      ) {
+        const reason = "Retry would exceed the 5-minute page wait budget.";
+        if (result.rateLimited) {
+          throw rateLimitError(result.failure, reason, result.details);
+        }
+        throw new Error(`${result.failure} ${reason}`);
       }
-      throw new Error(failure);
+      await sleepImpl(result.delay);
+      waitedMilliseconds += result.delay;
     }
+    throw new Error("GitHub open pull request API retry loop ended unexpectedly.");
   };
 
   const pullRequests = [];

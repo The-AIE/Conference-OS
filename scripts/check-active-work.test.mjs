@@ -414,6 +414,163 @@ test("fetchOpenPullRequests backs off secondary limits without a reset header", 
   assert.deepEqual(sleeps, [60_000]);
 });
 
+test("fetchOpenPullRequests shares one attempt budget across retry causes", async () => {
+  const responses = [
+    apiResponse({
+      status: 503,
+      statusText: "Service Unavailable",
+      body: { message: "temporarily unavailable" },
+    }),
+    apiResponse({
+      status: 429,
+      statusText: "Too Many Requests",
+      body: { message: "secondary rate limit" },
+      headers: { "retry-after": "0" },
+    }),
+    apiResponse({ body: [pullRequest()] }),
+  ];
+  const sleeps = [];
+  let requests = 0;
+
+  const result = await fetchOpenPullRequests({
+    repository: "mrhinkle/conference-os",
+    token: "test-token",
+    fetchImpl: async () => {
+      requests += 1;
+      return responses.shift();
+    },
+    sleepImpl: async (milliseconds) => sleeps.push(milliseconds),
+  });
+
+  assert.equal(result.length, 1);
+  assert.equal(requests, 3);
+  assert.deepEqual(sleeps, [1_000, 0]);
+});
+
+test("fetchOpenPullRequests exhausts its attempt budget through mixed retries", async () => {
+  const responses = [
+    apiResponse({
+      status: 503,
+      statusText: "Service Unavailable",
+      body: { message: "first server failure" },
+    }),
+    apiResponse({
+      status: 429,
+      statusText: "Too Many Requests",
+      body: { message: "secondary rate limit" },
+      headers: { "retry-after": "0" },
+    }),
+    apiResponse({
+      status: 503,
+      statusText: "Service Unavailable",
+      body: { message: "last server failure" },
+    }),
+  ];
+  const sleeps = [];
+  let requests = 0;
+
+  await assert.rejects(
+    fetchOpenPullRequests({
+      repository: "mrhinkle/conference-os",
+      token: "test-token",
+      fetchImpl: async () => {
+        requests += 1;
+        return responses.shift();
+      },
+      sleepImpl: async (milliseconds) => sleeps.push(milliseconds),
+    }),
+    /503 Service Unavailable.*last server failure.*3-request page attempt budget/
+  );
+
+  assert.equal(requests, 3);
+  assert.deepEqual(sleeps, [1_000, 0]);
+});
+
+test("fetchOpenPullRequests table-pins terminal rate-limit guidance", async (t) => {
+  const reset = "1784550060";
+  const resetAt = "2026-07-20T12:21:00.000Z";
+  const scenarios = [
+    {
+      name: "429, 5xx, then exhausted primary quota",
+      responses: [
+        apiResponse({
+          status: 429,
+          statusText: "Too Many Requests",
+          body: { message: "secondary rate limit" },
+          headers: { "retry-after": "0" },
+        }),
+        apiResponse({
+          status: 503,
+          statusText: "Service Unavailable",
+          body: { message: "temporarily unavailable" },
+        }),
+        apiResponse({
+          status: 429,
+          statusText: "Too Many Requests",
+          body: { message: "API rate limit exceeded" },
+          headers: {
+            "x-ratelimit-remaining": "0",
+            "x-ratelimit-reset": reset,
+          },
+        }),
+      ],
+      expected:
+        "GitHub open pull request API request failed (429 Too Many Requests); " +
+        `x-ratelimit-remaining=0; x-ratelimit-reset=${reset}; ` +
+        'retry-after=not provided; message="API rate limit exceeded". ' +
+        "Rate limit persisted through the 3-request page attempt budget. " +
+        `GitHub API primary rate limit resets at ${resetAt}. ` +
+        "Re-run after that time.",
+      sleeps: [0, 1_000],
+    },
+    {
+      name: "retry-after exceeds page wait budget while primary quota is exhausted",
+      responses: [
+        apiResponse({
+          status: 429,
+          statusText: "Too Many Requests",
+          body: { message: "API rate limit exceeded" },
+          headers: {
+            "x-ratelimit-remaining": "0",
+            "x-ratelimit-reset": reset,
+            "retry-after": "301",
+          },
+        }),
+      ],
+      expected:
+        "GitHub open pull request API request failed (429 Too Many Requests); " +
+        `x-ratelimit-remaining=0; x-ratelimit-reset=${reset}; ` +
+        'retry-after=301; message="API rate limit exceeded". ' +
+        "Retry would exceed the 5-minute page wait budget. " +
+        `GitHub API primary rate limit resets at ${resetAt}. ` +
+        "Re-run after that time.",
+      sleeps: [],
+    },
+  ];
+
+  for (const scenario of scenarios) {
+    await t.test(scenario.name, async () => {
+      const responses = [...scenario.responses];
+      const sleeps = [];
+
+      await assert.rejects(
+        fetchOpenPullRequests({
+          repository: "mrhinkle/conference-os",
+          token: "test-token",
+          fetchImpl: async () => responses.shift(),
+          nowImpl: () => 1_784_550_000_000,
+          sleepImpl: async (milliseconds) => sleeps.push(milliseconds),
+        }),
+        (error) => {
+          assert.equal(error.message, scenario.expected);
+          return true;
+        }
+      );
+      assert.deepEqual(sleeps, scenario.sleeps);
+    });
+  }
+});
+
 test("fetchOpenPullRequests stops after three rate-limit attempts", async () => {
   let requests = 0;
   const sleeps = [];
@@ -433,7 +590,7 @@ test("fetchOpenPullRequests stops after three rate-limit attempts", async () => 
       },
       sleepImpl: async (milliseconds) => sleeps.push(milliseconds),
     }),
-    /429 Too Many Requests.*Rate limit persisted after 3 attempts/
+    /429 Too Many Requests.*3-request page attempt budget/
   );
 
   assert.equal(requests, 3);
@@ -465,9 +622,9 @@ test("fetchOpenPullRequests fails when rate-limit reset exceeds the wait cap", a
         "GitHub open pull request API request failed (429 Too Many Requests); " +
           "x-ratelimit-remaining=0; x-ratelimit-reset=1784550361; " +
           'retry-after=not provided; message="Please wait before retrying". ' +
-          "GitHub API primary rate limit is exhausted and resets at " +
-          "2026-07-20T12:26:01.000Z, beyond the 5-minute retry cap. " +
-          "Rerun this check after that time."
+          "Retry would exceed the 5-minute page wait budget. " +
+          "GitHub API primary rate limit resets at 2026-07-20T12:26:01.000Z. " +
+          "Re-run after that time."
       );
       assert.doesNotMatch(error.message, new RegExp(sensitiveToken));
       return true;
@@ -518,7 +675,7 @@ test("fetchOpenPullRequests retries one server error and then succeeds", async (
   assert.deepEqual(sleeps, [1_000]);
 });
 
-test("fetchOpenPullRequests stops after one server-error retry", async () => {
+test("fetchOpenPullRequests stops after three server-error attempts", async () => {
   let requests = 0;
   await assert.rejects(
     fetchOpenPullRequests({
@@ -536,7 +693,7 @@ test("fetchOpenPullRequests stops after one server-error retry", async () => {
     }),
     /503 Service Unavailable.*still unavailable/
   );
-  assert.equal(requests, 2);
+  assert.equal(requests, 3);
 });
 
 test("fetchOpenPullRequests fails closed without an API token", async () => {
