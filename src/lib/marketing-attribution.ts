@@ -3,6 +3,16 @@
  * SPDX-License-Identifier: AGPL-3.0-or-later
  */
 
+// Shared pure consent contract for browser tracking, middleware, and registration.
+export const MARKETING_CONSENT_KEY = "marketing-consent";
+export type MarketingConsent = "granted" | "denied";
+
+export function parseMarketingConsent(
+  raw: string | null | undefined,
+): MarketingConsent | null {
+  return raw === "granted" || raw === "denied" ? raw : null;
+}
+
 export const ATTRIBUTION_FIRST_COOKIE = "cos_utm_first";
 export const ATTRIBUTION_LAST_COOKIE = "cos_utm_last";
 export const ATTRIBUTION_VISITOR_COOKIE = "cos_vid";

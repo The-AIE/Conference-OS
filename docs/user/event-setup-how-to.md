@@ -209,6 +209,11 @@ recipient, provider mode, and result before confirming them.
 ConferenceOS supplies a publishing surface, not legal advice. Do not describe
 placeholder or unfinished policy controls as complete.
 
+The built-in privacy and cookie templates describe consent-gated first-party
+tracking. Published organization overrides take precedence over these templates;
+review and republish any override that still describes local-storage-only
+consent, pre-consent tracking, or anonymous-only analytics.
+
 ## Add tracking, domains, embeds, and integrations safely
 
 - **Tracking & Pixels** stores approved measurement identifiers and custom

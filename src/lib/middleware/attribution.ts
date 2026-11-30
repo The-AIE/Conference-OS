@@ -7,8 +7,6 @@ import type { NextRequest, NextResponse } from "next/server";
 import {
   MARKETING_CONSENT_KEY,
   parseMarketingConsent,
-} from "@/lib/marketing-consent";
-import {
   ATTRIBUTION_COOKIE_MAX_AGE,
   ATTRIBUTION_FIRST_COOKIE,
   ATTRIBUTION_LAST_COOKIE,

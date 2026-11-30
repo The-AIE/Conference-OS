@@ -3,6 +3,9 @@
  * SPDX-License-Identifier: AGPL-3.0-or-later
  */
 
+import { MARKETING_CONSENT_KEY, parseMarketingConsent, type MarketingConsent } from "@/lib/marketing-attribution";
+export { MARKETING_CONSENT_KEY, parseMarketingConsent, type MarketingConsent } from "@/lib/marketing-attribution";
+
 /**
  * Optional tracking requires an explicit choice in a first-party cookie.
  * The cookie contains only granted/denied, never a visitor identifier. It is
@@ -10,18 +13,9 @@
  * are not migrated: visitors must choose again. localStorage only notifies
  * other tabs; a blocked localStorage write cannot prevent withdrawal.
  */
-export const MARKETING_CONSENT_KEY = "marketing-consent";
 export const MARKETING_CONSENT_EVENT = "marketing-consent-change";
 
-export type MarketingConsent = "granted" | "denied";
-
 let promptReopened = false;
-
-export function parseMarketingConsent(
-  raw: string | null | undefined,
-): MarketingConsent | null {
-  return raw === "granted" || raw === "denied" ? raw : null;
-}
 
 export function readMarketingConsent(): MarketingConsent | null {
   if (typeof document === "undefined") return null;

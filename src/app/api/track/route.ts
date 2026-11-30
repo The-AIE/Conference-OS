@@ -7,8 +7,9 @@ import { NextResponse } from 'next/server';
 import { z } from 'zod';
 import { isNextControlFlowError, parseBody } from '@/lib/api-validation';
 import { prisma } from '@/lib/db';
-import { MARKETING_CONSENT_KEY, parseMarketingConsent } from '@/lib/marketing-consent';
 import {
+  MARKETING_CONSENT_KEY,
+  parseMarketingConsent,
   ATTRIBUTION_COOKIE_MAX_AGE,
   ATTRIBUTION_FIRST_COOKIE,
   ATTRIBUTION_LAST_COOKIE,

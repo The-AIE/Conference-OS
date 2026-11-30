@@ -9,8 +9,6 @@ import { prisma } from "@/lib/db";
 import {
   MARKETING_CONSENT_KEY,
   parseMarketingConsent,
-} from "@/lib/marketing-consent";
-import {
   mergeClickIdsOntoAttribution,
   registrationAttributionDataFromCookies,
   type RegistrationAttributionData,
