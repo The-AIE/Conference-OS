@@ -528,8 +528,8 @@ export async function claimGroupSeat(
       );
       if (!validation.ok) throw new Error(`SEAT:${validation.error}`);
       const clerkUserId = `group_claim_${seat.id}`;
-      await tx.registration.update({
-        where: { id: seat.registrationId },
+      const confirmed = await tx.registration.updateMany({
+        where: { id: seat.registrationId, status: "GROUP_RESERVED" },
         data: {
           firstName,
           lastName,
@@ -538,6 +538,8 @@ export async function claimGroupSeat(
           status: "CONFIRMED",
         },
       });
+      if (confirmed.count !== 1)
+        throw new Error("SEAT:This seat is no longer available to claim");
       if (validation.values.length)
         await tx.registrationAnswer.createMany({
           data: toRegistrationAnswerCreateRows(

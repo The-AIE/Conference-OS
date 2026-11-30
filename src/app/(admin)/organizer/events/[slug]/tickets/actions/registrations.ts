@@ -5,6 +5,7 @@
  * SPDX-License-Identifier: AGPL-3.0-or-later
  */
 import { prisma } from "@/lib/db";
+import { syncGroupSeatStatus } from "@/lib/registrations/group-seat-state";
 import { requireEventPermission, requireSiteAdmin } from "@/lib/event-permission";
 import { revalidatePath } from "next/cache";
 import type { Prisma, RegistrationStatus } from "@prisma/client";
@@ -66,42 +67,30 @@ export async function cancelRegistration(registrationId: string) {
   try {
     const actorId = await requireSiteAdmin();
 
-    const registration = await prisma.registration.findUnique({
-      where: { id: registrationId },
-    });
-
-    if (!registration) {
-      return { error: 'Registration not found' };
-    }
-
-    const updated = await prisma.registration.update({
-      where: { id: registrationId },
-      data: {
-        status: 'CANCELLED',
-      },
-      include: {
-        ticketType: true,
-        discountCode: true,
-      },
-    });
-
-    await prisma.auditLog.create({
-      data: {
-        actorType: 'HUMAN',
-        actorId,
-        action: 'registration.cancel',
-        entityType: 'Registration',
-        entityId: registrationId,
-        diff: {
-          previousStatus: registration.status,
-          status: 'CANCELLED',
-          eventId: registration.eventId,
-          ticketTypeId: registration.ticketTypeId,
+    const updated = await runInventoryTransaction(async (tx) => {
+      const registration = await tx.registration.findUnique({ where: { id: registrationId } });
+      if (!registration) return null;
+      const cancelled = await tx.registration.update({
+        where: { id: registrationId }, data: { status: 'CANCELLED' },
+        include: { ticketType: true, discountCode: true },
+      });
+      const groupEvidence = await syncGroupSeatStatus(tx, registrationId, 'CANCELLED');
+      await tx.auditLog.create({
+        data: {
+          actorType: 'HUMAN', actorId, action: 'registration.cancel',
+          entityType: 'Registration', entityId: registrationId,
+          diff: {
+            previousStatus: registration.status, status: 'CANCELLED',
+            eventId: registration.eventId, ticketTypeId: registration.ticketTypeId,
+            ...groupEvidence,
+          } as Prisma.InputJsonValue,
         },
-      },
+      });
+      return cancelled;
     });
+    if (!updated) return { error: 'Registration not found' };
 
-    await revalidateEventTickets(registration.eventId);
+    await revalidateEventTickets(updated.eventId);
     invalidatePublicTicketRemainingCounts();
     return { data: updated };
   } catch (error) {
