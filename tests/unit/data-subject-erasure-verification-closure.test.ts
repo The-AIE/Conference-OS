@@ -10,11 +10,13 @@ const directory = "src/lib/data-subject-rights/";
 // Exact reviewed functions protect the claim, snapshot and terminal transition.
 // Runtime tests independently prove their stored effects; changing a hash needs review.
 const contracts: Record<string, Record<string, string>> = {
+ "erasure-discovery": { "discoverErasure": "df90a7ec20dc377fd86761e39ba25d08cfe6a707de66ef11a0c70a18a9ce5d56", "inspectErasureObservation": "af219ca0c54c4cc1a51bc7c224aef4baca85a54a69ed3c3e21f3d6bbb6a937b6", "erasureRowCount": "166dacb1f1ae822a908852e4b249d2e8a153042a1aa29ba962548510b8f54419" },
+ "erasure-pass": { "executeErasurePass": "3e9b56c535c0454fc777e97c2fdb6006b4f9094f796f7001418fbb44ae8b8085" },
  "erasure-orchestration": {
-  "eraseDataSubject": "02d5ca1c678debe9c5516df35a1ed18e690252890e6892c31e255c7961b27143"
+  "eraseDataSubject": "ba736bfbe9ce3a5e724a28e100242c54ecd991e69b03b688ff5b6c061358cbca"
  },
  "erasure-verification": {
-  "verifyErasure": "63278fe62e4128c9d3e4b313ae654cd824ab9a6201badaa46d97178ca323cec1"
+  "verifyErasure": "09d1326861ebaaebef066225f5c15f17232e8e165bde0cd442a34c6d59764b3e"
  },
  "requests": {
   "assertErasureClaim": "455773c3cecd8f3f2ad95cab5925d36d9df5605a17657f8f997a38945364bb6f",
@@ -51,9 +53,17 @@ function guard(module: string, text: string) {
 }
 it.each(Object.keys(contracts))("guards reviewed verification transitions in %s", module => guard(module, source(module)));
 it.each([
+ ["erasure-verification", "sameSnapshot: true", "sameSnapshot: false"],
+ ["erasure-verification", "inspectErasureObservation(tx, observation, true)", "inspectErasureObservation(tx, observation, false)"],
+ ["erasure-verification", "ledgers.length !== observation.ledgerIds.length", "false"],
+ ["erasure-discovery", "options.sameSnapshot && rows.length !== new Set(candidates).size", "false"],
+ ["erasure-discovery", "sameSnapshot && (!observation.discoveredIds", "false && (!observation.discoveredIds"],
+ ["erasure-discovery", "const discoveredIds = structuredClone(ids)", "const discoveredIds = {}"],
+ ["erasure-discovery", 'model === "AuditLog" && id === options.passReceiptId', 'model === "AuditLog"'],
+ ["erasure-pass", "receiptId: receipt.id", 'receiptId: "unrelated"'],
  ["erasure-orchestration", "pass <= 3", "pass <= 4"],
  ["erasure-orchestration", "if (verification.pending)", "if (false)"],
- ["erasure-orchestration", "await verifyErasure(db, subject, committed.retained, request)", "await verifyErasure(db, subject, [], request)"],
+ ["erasure-orchestration", "await verifyErasure(db, subject, committed.retained, request, committed.receiptId)", "await verifyErasure(db, subject, [], request, committed.receiptId)"],
  ["erasure-verification", "Prisma.TransactionIsolationLevel.RepeatableRead", "Prisma.TransactionIsolationLevel.ReadCommitted"],
  ["erasure-verification", "discoverErasure(tx,", "discoverErasure(db,"],
  ["erasure-verification", "ledgerPending || targets.some(target => Object.keys(target.delta).length > 0)", "false"],

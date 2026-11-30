@@ -18,6 +18,8 @@ export const ERASURE_POLICIES = Object.freeze([...PRIMARY_MODELS, ...COVERAGE_MO
 export type RetainedErasureRow = { model: string; id: string; projection: Readonly<Record<string, unknown>> };
 export type ErasureObservation = {
   phoneOnlyRetained?: boolean;
+  passReceiptId?: string;
+  discoveredIds?: Readonly<Record<string, readonly string[]>>;
   subject: CoverageContext; ids: Readonly<Record<string, readonly string[]>>; ledgerIds: readonly string[];
   retained: readonly RetainedErasureRow[];
 };
@@ -32,27 +34,23 @@ function freeze<T>(value: T): T {
 }
 /** Read-only discovery. The pass binds email/account to the claim and re-reads rows;
  * retained projections are trusted in-memory continuity evidence, never external input. */
-export async function discoverErasure(db: DataSubjectDb, input: CoverageContext, retained: readonly RetainedErasureRow[] = [], maxRows = 5000): Promise<ErasureObservation> {
+export async function discoverErasure(db: DataSubjectDb, input: CoverageContext, retained: readonly RetainedErasureRow[] = [], maxRows = 5000, options: { sameSnapshot?: boolean; passReceiptId?: string } = {}): Promise<ErasureObservation> {
   const subject = subjectCoverageContext({ subjectEmail: input.subjectEmail, phones: input.phones, clerkIds: input.clerkIds });
   if (!Number.isSafeInteger(maxRows) || maxRows < 1 || maxRows > 5000) throw new Error("Invalid erasure pass budget");
   let phoneOnlyRetained = false;
   const candidates = new Set<string>();
   const onCandidate = (model: string, id: string) => {
+    if (model === "AuditLog" && id === options.passReceiptId) return;
     candidates.add(`${model}:${id}`);
     if (candidates.size > maxRows) throw new Error("ERASURE_ROW_LIMIT_EXCEEDED");
   };
-  const options = { excludePhoneOnly: true, onPhoneOnly: () => { phoneOnlyRetained = true; }, onCandidate };
-  const primary = await harvestSubjectCoverage(db, subject, { ...options, models: PRIMARY_MODELS.filter(s => !s.ownedVia) });
+  const coverageOptions = { excludePhoneOnly: true, onPhoneOnly: () => { phoneOnlyRetained = true; }, onCandidate };
+  const primary = await harvestSubjectCoverage(db, subject, { ...coverageOptions, models: PRIMARY_MODELS.filter(s => !s.ownedVia) });
   subject.registrationIds = primary.idsByDelegate.registration ?? [];
   subject.cfpIds = primary.idsByDelegate.cfpSubmission ?? [];
   subject.volunteerIds = primary.idsByDelegate.volunteerProfile ?? [];
-  const rest = await harvestSubjectCoverage(db, subject, { ...options, models: [...PRIMARY_MODELS.filter(s => s.ownedVia), ...COVERAGE_MODELS] });
+  const rest = await harvestSubjectCoverage(db, subject, { ...coverageOptions, models: [...PRIMARY_MODELS.filter(s => s.ownedVia), ...COVERAGE_MODELS] });
   const ids = Object.fromEntries(ERASURE_POLICIES.map(s => [s.model, [...primary.idsByDelegate[s.delegate] ?? [], ...rest.idsByDelegate[s.delegate] ?? []]]));
-  for (const row of retained) {
-    if (!ERASURE_POLICIES.some(s => s.model === row.model)) throw new Error("Unknown retained erasure model");
-    onCandidate(row.model, row.id);
-    ids[row.model].push(row.id);
-  }
   const ledgerIds = [...new Set(await discoverLedgerIds(db, subject.subjectEmail))].sort();
   ledgerIds.forEach(id => onCandidate("DataSubjectRequest", id));
   const key = subjectLedgerKey(subject.subjectEmail);
@@ -71,7 +69,9 @@ export async function discoverErasure(db: DataSubjectDb, input: CoverageContext,
       }
     }
     candidates.forEach(id => onCandidate(model, id));
-    for (const row of await readErasureRows(db, model, candidates)) {
+    const rows = await readErasureRows(db, model, candidates);
+    if (options.sameSnapshot && rows.length !== new Set(candidates).size) throw new Error("ERASURE_INCOMPLETE_READ");
+    for (const row of rows) {
       const payload = row[model === "AuditLog" ? "diff" : "payload"] as Record<string, unknown> | null;
       if (!processRow(model, row)) throw new Error("Invalid receipt candidate");
       if (ledgerIds.includes(String(model === "AuditLog" ? row.entityId : payload?.requestId)) || payload?.subjectKey === key) {
@@ -80,17 +80,28 @@ export async function discoverErasure(db: DataSubjectDb, input: CoverageContext,
       }
     }
   }
-  return freeze(structuredClone({ phoneOnlyRetained, subject, ids: Object.fromEntries(Object.entries(ids).map(([model, values]) => [model, [...new Set(values)].sort()])), ledgerIds, retained }));
+  // Only IDs discovered in this snapshot must survive its re-read. Earlier retained rows may be deleted.
+  const discoveredIds = structuredClone(ids);
+  for (const row of retained) {
+    if (!ERASURE_POLICIES.some(s => s.model === row.model)) throw new Error("Unknown retained erasure model");
+    onCandidate(row.model, row.id);
+    ids[row.model].push(row.id);
+  }
+  return freeze(structuredClone({ phoneOnlyRetained, passReceiptId: options.passReceiptId, discoveredIds, subject, ids: Object.fromEntries(Object.entries(ids).map(([model, values]) => [model, [...new Set(values)].sort()])), ledgerIds, retained }));
 }
 export function erasureRowCount(observation: ErasureObservation): number {
-  return observation.ledgerIds.length + Object.values(observation.ids).reduce((sum, ids) => sum + ids.length, 0);
+  return observation.ledgerIds.length + Object.values(observation.ids).reduce((sum, ids) => sum + ids.length, 0)
+    - (observation.passReceiptId && observation.ids.AuditLog?.includes(observation.passReceiptId) ? 1 : 0);
 }
 /** ID-only reads with the same exact ownership predicate used by discovery. */
-export async function inspectErasureObservation(db: DataSubjectDb, observation: ErasureObservation): Promise<ErasureTarget[]> {
+export async function inspectErasureObservation(db: DataSubjectDb, observation: ErasureObservation, sameSnapshot = false): Promise<ErasureTarget[]> {
   const current = new Map<string, ErasureRow[]>();
   for (const model of Object.keys(observation.ids).sort()) {
     if (!ERASURE_POLICIES.some(s => s.model === model)) throw new Error("Unknown erasure model");
-    current.set(model, await readErasureRows(db, model, observation.ids[model]));
+    const rows = await readErasureRows(db, model, observation.ids[model]);
+    const readIds = new Set(rows.map(row => row.id));
+    if (sameSnapshot && (!observation.discoveredIds || observation.discoveredIds[model].some(id => !readIds.has(id)))) throw new Error("ERASURE_INCOMPLETE_READ");
+    current.set(model, rows);
   }
   const context = { ...observation.subject, phones: [], registrationIds: [] as string[], cfpIds: [] as string[], volunteerIds: [] as string[] };
   const contacts: string[] = [];

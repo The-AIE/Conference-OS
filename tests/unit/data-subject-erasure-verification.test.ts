@@ -115,6 +115,44 @@ it("does not treat a failed discovery as an empty verification snapshot", async 
  expect(state.rows("dataSubjectRequest")[0].status).toBe("FAILED");
  expect(JSON.stringify(state.rows("dataSubjectRequest"))).not.toContain("private database detail");
 });
+it.each([["groupOrder", 0], ["auditLog", 0], ["auditLog", 1], ["dataSubjectRequest", 0]] as const)("fails closed when verification omits an existing %s row", async (delegate, skipReads) => {
+ const state = database({ groupOrder: [fixture("GroupOrder").row] });
+ const transaction = state.db.$transaction.bind(state.db);
+ let omitted = false, reads = 0, verificationError = "";
+ state.db.$transaction = (async (run: Parameters<typeof state.db.$transaction>[0], options: Parameters<typeof state.db.$transaction>[1]) => transaction(async tx => {
+  if (options?.isolationLevel === "RepeatableRead") {
+   const reader = tx[delegate] as unknown as { findMany: (args: { where?: { id?: { in?: string[] } } }) => Promise<unknown[]> };
+   const read = reader.findMany.bind(reader);
+   if (delegate !== "dataSubjectRequest") vi.spyOn(tx[delegate], "findUnique").mockResolvedValue(null);
+   vi.spyOn(reader, "findMany").mockImplementation(async args => {
+    const rows = await read(args);
+    if (args.where?.id?.in && rows.length && reads++ >= skipReads) { omitted = true; return rows.slice(1); }
+    return rows;
+   });
+  }
+  try { return await run(tx); } catch (error) {
+   if (options?.isolationLevel === "RepeatableRead") verificationError = (error as Error).message;
+   throw error;
+  }
+ }, options)) as typeof state.db.$transaction;
+ await expect(eraseDataSubject(state.db, input)).rejects.toThrow(/^ERASURE_FAILED$/);
+ expect(omitted).toBe(true);
+ expect(verificationError).toBe("ERASURE_INCOMPLETE_READ");
+ expect(state.rows("dataSubjectRequest")[0]).toMatchObject({ status: "FAILED", notes: "ERASURE_FAILED", activeErasureKey: null });
+ expect(state.rows("groupOrder")[0]).toMatchObject(fixture("GroupOrder").terminal);
+ expect(state.rows("auditLog")).toHaveLength(1);
+ expect(state.rows("domainEvent")).toEqual([]);
+});
+it("verifies a retained row legitimately deleted after the product pass", async () => {
+ const state = database({ groupOrder: [fixture("GroupOrder").row] });
+ state.control.afterCommit = isolation => {
+  if (isolation === "Serializable" && state.rows("auditLog").length === 1) state.rows("groupOrder").splice(0);
+ };
+ await eraseDataSubject(state.db, input);
+ expect(state.rows("groupOrder")).toEqual([]);
+ expect(state.rows("dataSubjectRequest")[0].status).toBe("COMPLETED");
+ expect(state.rows("domainEvent")).toHaveLength(1);
+});
 it("uses a tx client for every verification read and performs no verification writes", async () => {
  const state = database({ newsletterSubscriber: [fixture("NewsletterSubscriber").row] });
  const transaction = state.db.$transaction.bind(state.db);
@@ -250,3 +288,23 @@ it.each([
   expect(state.rows("domainEvent")).toHaveLength(2);
  } finally { vi.mocked(provider.findUserIdsWithVerifiedEmail).mockResolvedValue([]); }
 });
+
+it("classifies admission transaction timeouts without exposing storage details", async () => {
+ const state = database();
+ state.control.onAttempt = attempt => { if (attempt === 1) throw Object.assign(new Error("private admission detail"), { code: "P2028" }); };
+ await expect(eraseDataSubject(state.db, input)).rejects.toThrow(/^ERASURE_TRANSACTION_TIMEOUT$/);
+ expect(state.rows("dataSubjectRequest")).toEqual([]);
+ expect(state.rows("auditLog")).toEqual([]);
+});
+
+it.each([false, true])("keeps the 5000-row verification cap excluding only this pass receipt (extra row: %s)", async extra => {
+ const state = database({ groupOrder: Array.from({ length: 4999 }, (_, index) => ({ ...fixture("GroupOrder").row, id: `budget-${index}` })) });
+ state.control.afterCommit = isolation => {
+  if (extra && isolation === "Serializable" && state.rows("auditLog").length === 1) state.rows("newsletterSubscriber").push(fixture("NewsletterSubscriber").row);
+ };
+ if (extra) await expect(eraseDataSubject(state.db, input)).rejects.toThrow(/^ERASURE_ROW_LIMIT_EXCEEDED$/);
+ else await eraseDataSubject(state.db, input);
+ expect(state.rows("dataSubjectRequest")[0].status).toBe(extra ? "FAILED" : "COMPLETED");
+ expect(state.rows("domainEvent")).toHaveLength(extra ? 0 : 1);
+ expect(state.rows("groupOrder").every(row => row.purchaserFirstName === "Redacted")).toBe(true);
+}, 30000);

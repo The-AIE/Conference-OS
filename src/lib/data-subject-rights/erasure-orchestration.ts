@@ -26,6 +26,7 @@ export async function eraseDataSubject(db: DataSubjectTransactionalDb, input: {
   let request: Awaited<ReturnType<typeof createErasureRequest>>;
   try { request = await createErasureRequest(db, { ...input, subjectEmail }); }
   catch (error) {
+    if (error && typeof error === 'object' && 'code' in error && error.code === 'P2028') throw new Error('ERASURE_TRANSACTION_TIMEOUT');
     const safe = ['An erasure request is already processing for this subject', 'Invalid process operator identifier', 'Invalid verified subject ownership', 'Ambiguous verified subject ownership'];
     throw new Error(error instanceof Error && safe.includes(error.message) ? error.message : 'ERASURE_FAILED');
   }
@@ -41,7 +42,7 @@ export async function eraseDataSubject(db: DataSubjectTransactionalDb, input: {
       rowsUpdated += committed.rowsUpdated;
       unverifiedAccountRowsRetained ||= committed.unverifiedAccountRowsRetained;
       for (const [model, count] of Object.entries(committed.counts)) counts[model] = (counts[model] ?? 0) + count;
-      const verification = await verifyErasure(db, subject, committed.retained, request);
+      const verification = await verifyErasure(db, subject, committed.retained, request, committed.receiptId);
       if (verification.pending) { observation = verification.observation; continue; }
       phoneOnlyRowsRetained ||= verification.observation.phoneOnlyRetained === true;
         const accountReason = unverifiedAccountRowsRetained
