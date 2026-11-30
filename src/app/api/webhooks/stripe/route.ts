@@ -822,6 +822,7 @@ export async function POST(request: NextRequest) {
             eventId: string;
             email: string;
             firstName: string;
+            transferCount: number | null;
             lastName: string;
             status: string;
             clerkUserId: string | null;
@@ -838,6 +839,7 @@ export async function POST(request: NextRequest) {
                 eventId: true,
                 email: true,
                 firstName: true,
+                transferCount: true,
                 lastName: true,
                 status: true,
                 clerkUserId: true,
@@ -917,6 +919,7 @@ export async function POST(request: NextRequest) {
                 eventTimezone: reg.event.timezone,
                 eventSlug: reg.event.slug,
                 registrationId: reg.id,
+                transferCount: reg.transferCount,
                 ticketName: reg.ticketType.name,
               });
             }
