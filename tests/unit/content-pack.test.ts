@@ -786,33 +786,16 @@ describe('content pack boot', () => {
   });
 });
 
-describe('content pack owner inventory', () => {
-  it('stores org-marks SOURCES.md under docs instead of the served assets directory', () => {
-    const doc = readFileSync(join(process.cwd(), 'docs/content-pack.md'), 'utf8');
-    const publicStart = doc.indexOf('Public assets (');
-    const docsStart = doc.indexOf('\nDocs (', publicStart);
-    const docsEnd = doc.indexOf('\n## ', docsStart);
-    expect(publicStart).toBeGreaterThan(-1);
-    expect(docsStart).toBeGreaterThan(publicStart);
-    expect(docsEnd).toBeGreaterThan(docsStart);
-    const publicSection = doc.slice(publicStart, docsStart).trim();
-    const docsSection = doc.slice(docsStart, docsEnd).trim();
-    const bullets = (section: string) => section.split('\n').filter((line) => line.startsWith('- `'));
-    const publicCount = Number(/^Public assets \((\d+)\):/.exec(publicSection)?.[1]);
-    const docsCount = Number(/^Docs \((\d+)\):/.exec(docsSection)?.[1]);
-    const publicBullets = bullets(publicSection);
-    const docsBullets = bullets(docsSection);
-    expect(publicBullets).toHaveLength(publicCount);
-    expect(docsBullets).toHaveLength(docsCount);
-    expect(publicBullets.some((line) => line.includes('SOURCES.md'))).toBe(false);
-    expect(doc).toContain('/brand/allthingsai-horizontal.png');
-    expect(doc).toContain('/content-pack/brand/allthingsai-horizontal.png');
-    expect(doc).toMatch(/before deleting the original files/);
-    expect(
-      docsBullets.some(
-        (line) => line.includes('public/org-marks/SOURCES.md') && line.includes('store under `docs/`'),
-      ),
-    ).toBe(true);
+describe('content pack documentation boundary', () => {
+  it('keeps fictional install notes outside the served asset tree', () => {
+    const notes = readFileSync(join(EXAMPLE, 'docs/README.md'), 'utf8');
+    expect(notes).toContain('does not serve it');
+
+    const deps = { env: env({ CONTENT_PACK_DIR: EXAMPLE }) };
+    const pack = loadContentPack(deps);
+    expect(pack.id).toBe('example-install');
+    expect(readContentPackAsset(['docs', 'README.md'], deps)).toBeNull();
+    expect(readContentPackAsset(['mark.svg'], deps)?.headers['Content-Type']).toBe('image/svg+xml');
   });
 });
 

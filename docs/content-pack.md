@@ -158,11 +158,9 @@ a successful load as a byte-for-byte copy of the file.
 A known type with no parser is kept as opaque JSON. The public homepage does
 not read this file. See Known limits.
 
-The ATA homepage file `config/homepage/all-things-ai.json` (ATA `5c02f03`)
-does not load as a pack homepage today. Its hidden `tickets` section has an
-empty config, and its hidden `watch` (`SESSION_LIBRARY`) section does too.
-The owner supplies a valid config, or removes the section, in the private
-repo. The other parsed sections in that file match their parsers.
+Homepage section files are validated even when a section is hidden. Parsed
+section types still require their documented fields; remove an unused section
+instead of supplying an empty configuration.
 
 ## Site chrome
 
@@ -188,8 +186,7 @@ inside an SVG is still served with the product policy.
 Served extensions: `svg`, `png`, `jpg`, `jpeg`, `webp`, `gif`, `ico`,
 `woff2`, `txt`, `pdf`, `mp4`, `webm`. `js`, `html`, `css`, `json`, and `sh`
 are not served. A file of an unserved type under the assets directory fails
-the pack. The cap is 32 MiB, which covers the ATA sizzle video and rejects
-anything larger.
+the pack. The cap is 32 MiB; anything larger is rejected.
 
 A symlink to a served file inside the pack is allowed. A symlink whose
 canonical path is under `docs/` fails the pack and is not served. The same
@@ -233,288 +230,25 @@ The script does not print a success line after that failure. Node boot calls
 `NEXT_RUNTIME` is `nodejs`, before Sentry setup. An unset directory is
 success.
 
-## Owner steps
+## Deployment
 
-These are not done by this pull request. The private repository does not
-exist yet, and this repository has no token.
+Keep content in a separate directory and make that directory available to both the build and the Node.js runtime. Set `CONTENT_PACK_DIR` to the directory; do not set `CONTENT_PACK_GIT_URL`. If the pack declares `siteChrome`, leave `SITE_CHROME_CONFIG` unset.
 
-1. Create the private repository `The-AIE/ata-install-content`.
-2. Put the ATA files listed below into that repository using this directory
-   layout. Convert the prospectus and homepage into the JSON this parser
-   accepts. Put `src/lib/ata-2027-playbook.json` under `docs/` so its table
-   headers are not interpreted. Do not commit a token.
-3. Create a read-only deploy token for that repository. Add the token only
-   to the ATA Vercel project.
-4. In the ATA deploy, check out one pinned commit into a directory and set
-   `CONTENT_PACK_DIR` to that directory. Do not set `CONTENT_PACK_GIT_URL`.
-   If the pack includes site chrome, do not also set `SITE_CHROME_CONFIG`.
-5. Update references that still use the old public URLs. A file that moves
-   from `public/brand/allthingsai-horizontal.png` to
-   `assets/brand/allthingsai-horizontal.png` is served at
-   `/content-pack/brand/allthingsai-horizontal.png`, not at
-   `/brand/allthingsai-horizontal.png`. Check the deployed asset URLs
-   before deleting the original files.
-6. Publish the 2027 prospectus only when Mark wants it public. Until then,
-   omit that event from `prospectus`, or set its document `pdf` to
-   `withheld` so an editorial page can go live without database prices or
-   the PDF. Set `pdf` to `database` only to publish the price grid and the
-   PDF. An unset `CONTENT_PACK_DIR` withholds commercial terms for every
-   event.
+Treat the content directory as a versioned deployment input. Rehearse and promote the application commit and content revision together so a rollback can restore the same pair. Store access credentials in the deployment platform, never in the pack or this repository.
 
-## Files that move to the private repository
-
-Counted on 2026-11-25 from ATA `5c02f03` against this worktree. The #379
-inventory prose said 116 docs and 51 public assets. The recount finds 117
-docs paths and 64 public paths that exist only in ATA. Of the public paths,
-50 are new served assets, 8 are brand files this repository once
-contained (`ata-only-known`), `public/org-marks/SOURCES.md` is an install
-note stored under `docs/` (Markdown is not a served type), and 5 are
-Next.js starter SVGs that do not move. The class in parentheses is the
-#379 inventory class (`ata-only-new` or `ata-only-known`).
-
-Source files, converted into pack JSON or stored under `docs/`. Not copied
-by this pull request:
-
-- `src/components/prospectus/atai-2027-prospectus.tsx`
-- `src/components/prospectus/atai-2027-prospectus.module.css`
-- `src/components/prospectus/atai-2027-content.ts`
-- `src/lib/ata-2027-playbook.json` (store under `docs/`; do not parse it)
-- `src/lib/atai-2027-public-content.ts`
-- `config/homepage/all-things-ai.json` (reshape the two hidden sections
-  described above)
-
-Public assets (58):
-
-- `public/2027/prospectus-web/ada-badge.webp` (ata-only-new)
-- `public/2027/prospectus-web/adam-sullivan.webp` (ata-only-new)
-- `public/2027/prospectus-web/chris-heivly.webp` (ata-only-new)
-- `public/2027/prospectus-web/cover.webp` (ata-only-new)
-- `public/2027/prospectus-web/david-winter.webp` (ata-only-new)
-- `public/2027/prospectus-web/erkang-zheng.webp` (ata-only-new)
-- `public/2027/prospectus-web/igor-jablokov.webp` (ata-only-new)
-- `public/2027/prospectus-web/james-kaplan.webp` (ata-only-new)
-- `public/2027/prospectus-web/victoria-vojnovich.webp` (ata-only-new)
-- `public/2027/prospectus-web/whurley.webp` (ata-only-new)
-- `public/brand/allthingsai-favicon.svg` (ata-only-known)
-- `public/brand/allthingsai-horizontal.png` (ata-only-known)
-- `public/brand/atai-favicon-v1/apple-touch-icon.png` (ata-only-known)
-- `public/brand/atai-favicon-v1/favicon-16x16.png` (ata-only-known)
-- `public/brand/atai-favicon-v1/favicon-32x32.png` (ata-only-known)
-- `public/brand/atai-favicon-v1/favicon.ico` (ata-only-known)
-- `public/brand/atai-favicon-v1/favicon.svg` (ata-only-known)
-- `public/brand/atai-navigation-sky-v2.svg` (ata-only-known)
-- `public/events/all-things-ai-2026/photos/ballroom-packed.webp` (ata-only-new)
-- `public/events/all-things-ai-2026/photos/breakout-standing-room.webp` (ata-only-new)
-- `public/events/all-things-ai-2026/photos/hallway-conversation.webp` (ata-only-new)
-- `public/events/all-things-ai-2026/photos/hallway-track.webp` (ata-only-new)
-- `public/events/all-things-ai-2026/photos/keynote-ballroom.webp` (ata-only-new)
-- `public/events/all-things-ai-2026/photos/luis-packed-session.webp` (ata-only-new)
-- `public/events/all-things-ai-2026/photos/welcome-sign.webp` (ata-only-new)
-- `public/events/all-things-ai-2027/photos/downtown-raleigh-outdoor-stage.webp` (ata-only-new)
-- `public/events/all-things-ai-2027/photos/downtown-raleigh-skyline-dusk.webp` (ata-only-new)
-- `public/events/all-things-ai-2027/photos/downtown-raleigh-train-sunset.webp` (ata-only-new)
-- `public/events/all-things-ai-2027/photos/downtown-raleigh-welcome-mural.webp` (ata-only-new)
-- `public/events/all-things-ai-2027/photos/raleigh-convention-center-night.webp` (ata-only-new)
-- `public/events/all-things-ai-2027/photos/raleigh-room-to-grow.webp` (ata-only-new)
-- `public/events/all-things-ai-2027/sizzle-poster.jpg` (ata-only-new)
-- `public/events/all-things-ai-2027/sizzle.mp4` (ata-only-new)
-- `public/org-marks/advanceautoparts.com.svg` (ata-only-new)
-- `public/org-marks/amgen.com.svg` (ata-only-new)
-- `public/org-marks/bandwidth.com.svg` (ata-only-new)
-- `public/org-marks/basf.com.svg` (ata-only-new)
-- `public/org-marks/db.com.svg` (ata-only-new)
-- `public/org-marks/dukehealth.org.svg` (ata-only-new)
-- `public/org-marks/epicgames.com.svg` (ata-only-new)
-- `public/org-marks/fidelity.com.svg` (ata-only-new)
-- `public/org-marks/fujifilmdiosynth.com.svg` (ata-only-new)
-- `public/org-marks/ibm.com.svg` (ata-only-new)
-- `public/org-marks/iqvia.com.svg` (ata-only-new)
-- `public/org-marks/labcorp.com.svg` (ata-only-new)
-- `public/org-marks/lenovo.com.svg` (ata-only-new)
-- `public/org-marks/martinmarietta.com.svg` (ata-only-new)
-- `public/org-marks/metlife.com.svg` (ata-only-new)
-- `public/org-marks/ncsecu.org.svg` (ata-only-new)
-- `public/org-marks/redhat.com.svg` (ata-only-new)
-- `public/org-marks/syngenta.com.svg` (ata-only-new)
-- `public/org-marks/unchealth.org.svg` (ata-only-new)
-- `public/org-marks/wakemed.org.svg` (ata-only-new)
-- `public/org-marks/wolfspeed.com.svg` (ata-only-new)
-- `public/sponsors/allthingsopen.svg` (ata-only-new)
-- `public/sponsors/seed/anthropic.svg` (ata-only-new)
-- `public/sponsors/seed/databricks.svg` (ata-only-new)
-- `public/sponsors/seed/openai.svg` (ata-only-new)
-
-Docs (118):
-
-- `docs/CODEX-HANDOFF.md` (ata-only-new)
-- `docs/LAUNCH-CHECKLIST.md` (ata-only-known)
-- `docs/active-work.md` (ata-only-new)
-- `docs/agent-harness.md` (ata-only-new)
-- `docs/agent-reference.md` (ata-only-new)
-- `docs/archive/2026-07-27/2026-07-bigger-stuff.md` (ata-only-known)
-- `docs/archive/2026-07-27/agent-wave-1.md` (ata-only-new)
-- `docs/archive/2026-07-27/handoff-2026-07-23-grok-fanout.md` (ata-only-new)
-- `docs/archive/2026-07-30/active-work-mutex-retired.md` (ata-only-new)
-- `docs/ata-config-todo.md` (ata-only-new)
-- `docs/ata/README.md` (ata-only-new)
-- `docs/ata/brief/.gitignore` (ata-only-new)
-- `docs/ata/brief/README.md` (ata-only-new)
-- `docs/ata/brief/build/build.sh` (ata-only-new)
-- `docs/ata/brief/build/build_report.py` (ata-only-new)
-- `docs/ata/brief/build/report.css` (ata-only-new)
-- `docs/ata/brief/data/freepaid.csv` (ata-only-new)
-- `docs/ata/brief/data/zip-counts.csv` (ata-only-new)
-- `docs/ata/brief/data/zip_places.csv` (ata-only-new)
-- `docs/ata/brief/dist/All-Things-AI-Raleigh-Economic-Development-Brief.pdf` (ata-only-new)
-- `docs/ata/brief/images/ballroom.jpg` (ata-only-new)
-- `docs/ata/brief/images/breakout.jpg` (ata-only-new)
-- `docs/ata/brief/images/builders.jpg` (ata-only-new)
-- `docs/ata/brief/images/durhammayor.jpg` (ata-only-new)
-- `docs/ata/brief/images/hallway.jpg` (ata-only-new)
-- `docs/ata/brief/images/keynote-crowd.jpg` (ata-only-new)
-- `docs/ata/brief/images/logos/p-aitinkerers.png` (ata-only-new)
-- `docs/ata/brief/images/logos/p-ato.png` (ata-only-new)
-- `docs/ata/brief/images/logos/p-au.png` (ata-only-new)
-- `docs/ata/brief/images/logos/p-cbhe.png` (ata-only-new)
-- `docs/ata/brief/images/logos/p-ced.png` (ata-only-new)
-- `docs/ata/brief/images/logos/p-cnm.png` (ata-only-new)
-- `docs/ata/brief/images/logos/p-codethedream.png` (ata-only-new)
-- `docs/ata/brief/images/logos/p-cwit.png` (ata-only-new)
-- `docs/ata/brief/images/logos/p-cyber.png` (ata-only-new)
-- `docs/ata/brief/images/logos/p-districtc.png` (ata-only-new)
-- `docs/ata/brief/images/logos/p-dukeie.png` (ata-only-new)
-- `docs/ata/brief/images/logos/p-echo.png` (ata-only-new)
-- `docs/ata/brief/images/logos/p-emilyk.png` (ata-only-new)
-- `docs/ata/brief/images/logos/p-girlscouts.png` (ata-only-new)
-- `docs/ata/brief/images/logos/p-hispanic.png` (ata-only-new)
-- `docs/ata/brief/images/logos/p-innovatecarolina.png` (ata-only-new)
-- `docs/ata/brief/images/logos/p-jobworks.png` (ata-only-new)
-- `docs/ata/brief/images/logos/p-leadershiptri.png` (ata-only-new)
-- `docs/ata/brief/images/logos/p-lfaidata.png` (ata-only-new)
-- `docs/ata/brief/images/logos/p-loadingdock.png` (ata-only-new)
-- `docs/ata/brief/images/logos/p-ncbiotech.png` (ata-only-new)
-- `docs/ata/brief/images/logos/p-ncidea.png` (ata-only-new)
-- `docs/ata/brief/images/logos/p-ncstateentre.png` (ata-only-new)
-- `docs/ata/brief/images/logos/p-npower.png` (ata-only-new)
-- `docs/ata/brief/images/logos/p-oin.png` (ata-only-new)
-- `docs/ata/brief/images/logos/p-raleighfounded.png` (ata-only-new)
-- `docs/ata/brief/images/logos/p-revtech.png` (ata-only-new)
-- `docs/ata/brief/images/logos/p-riot.png` (ata-only-new)
-- `docs/ata/brief/images/logos/p-sbtdc.png` (ata-only-new)
-- `docs/ata/brief/images/logos/p-sim.png` (ata-only-new)
-- `docs/ata/brief/images/logos/p-startupweek.png` (ata-only-new)
-- `docs/ata/brief/images/logos/p-twstem.png` (ata-only-new)
-- `docs/ata/brief/images/logos/p-veterans.png` (ata-only-new)
-- `docs/ata/brief/images/logos/p-womeninbio.png` (ata-only-new)
-- `docs/ata/brief/images/logos/s-acorn.png` (ata-only-new)
-- `docs/ata/brief/images/logos/s-alpha.png` (ata-only-new)
-- `docs/ata/brief/images/logos/s-atolio.png` (ata-only-new)
-- `docs/ata/brief/images/logos/s-auth0.png` (ata-only-new)
-- `docs/ata/brief/images/logos/s-aws.png` (ata-only-new)
-- `docs/ata/brief/images/logos/s-coginiti.png` (ata-only-new)
-- `docs/ata/brief/images/logos/s-couchbase.png` (ata-only-new)
-- `docs/ata/brief/images/logos/s-crosscomm.png` (ata-only-new)
-- `docs/ata/brief/images/logos/s-duke.png` (ata-only-new)
-- `docs/ata/brief/images/logos/s-elastic.png` (ata-only-new)
-- `docs/ata/brief/images/logos/s-flox.png` (ata-only-new)
-- `docs/ata/brief/images/logos/s-gitbutler.png` (ata-only-new)
-- `docs/ata/brief/images/logos/s-gitlab.png` (ata-only-new)
-- `docs/ata/brief/images/logos/s-glean.png` (ata-only-new)
-- `docs/ata/brief/images/logos/s-ibm.png` (ata-only-new)
-- `docs/ata/brief/images/logos/s-infinitered.png` (ata-only-new)
-- `docs/ata/brief/images/logos/s-make.png` (ata-only-new)
-- `docs/ata/brief/images/logos/s-mlh.png` (ata-only-new)
-- `docs/ata/brief/images/logos/s-ncstate.png` (ata-only-new)
-- `docs/ata/brief/images/logos/s-neo4j.png` (ata-only-new)
-- `docs/ata/brief/images/logos/s-newstack.png` (ata-only-new)
-- `docs/ata/brief/images/logos/s-obot.png` (ata-only-new)
-- `docs/ata/brief/images/logos/s-redhat.png` (ata-only-new)
-- `docs/ata/brief/images/logos/s-scaledagile.png` (ata-only-new)
-- `docs/ata/brief/images/logos/s-stacklok.png` (ata-only-new)
-- `docs/ata/brief/images/logos/s-tidb.png` (ata-only-new)
-- `docs/ata/brief/images/logos/s-torc.png` (ata-only-new)
-- `docs/ata/brief/images/logos/s-unicorniq.png` (ata-only-new)
-- `docs/ata/brief/images/logos/s-vonage.png` (ata-only-new)
-- `docs/ata/brief/images/organizers.jpg` (ata-only-new)
-- `docs/ata/brief/images/raleigh.jpg` (ata-only-new)
-- `docs/ata/brief/images/training.jpg` (ata-only-new)
-- `docs/ata/brief/images/whurley.jpg` (ata-only-new)
-- `docs/ata/brief/manuscript.md` (ata-only-new)
-- `docs/ata/legal-docs-todo.md` (ata-only-new)
-- `docs/ata/legal/code-of-conduct.md` (ata-only-new)
-- `docs/ata/legal/environmental-policy.md` (ata-only-new)
-- `docs/ata/legal/privacy-policy.md` (ata-only-new)
-- `docs/ata/legal/terms-and-conditions.md` (ata-only-new)
-- `docs/ata/media-import-todo.md` (ata-only-new)
-- `docs/concurrent-agents.md` (ata-only-new)
-- `docs/events/ata-2027/nonprofit-letter.html` (ata-only-new)
-- `docs/events/ata-2027/organizer-plan.html` (ata-only-new)
-- `docs/events/ata-2027/sponsorship-prospectus.html` (ata-only-new)
-- `docs/fleet-board.md` (ata-only-new)
-- `docs/fleet-memory.md` (ata-only-new)
-- `docs/handoff-claude-merge-2026-07-26.md` (ata-only-new)
-- `docs/ip-hardening-briefing.md` (ata-only-new)
-- `docs/process/fleet-doctrine-2026-08-10.md` (ata-only-new)
-- `docs/process/outcome-ledger.jsonl` (ata-only-new)
-- `docs/process/workflows/multi-lens-review.workflow.js` (ata-only-new)
-- `docs/runbooks/agent-efficiency.md` (ata-only-new)
-- `docs/runbooks/agent-qa-playbook.md` (ata-only-new)
-- `docs/runbooks/ata-2026-recording-import.md` (ata-only-known)
-- `docs/runbooks/ata-archive-export.md` (ata-only-known)
-- `docs/runbooks/merge-cadence.md` (ata-only-new)
-- `docs/runbooks/three-role-pr-workflow.md` (ata-only-new)
-- `public/org-marks/SOURCES.md` (ata-only-new; store under `docs/`, not `assets/`)
-
-## What does not move
-
-Seed and import JSON is already in the production database. Delete it from
-the ATA tree later; do not port it. This pull request does not delete it.
-
-- `prisma/import-data/ata-2026-recordings.json`
-- `prisma/seed-data/ata-2025-import.json`
-- `prisma/seed-data/talk-speakers-2025.json`
-- `prisma/seed-data/wp-schedule-2025.json`
-- `prisma/seed-data/sessions-2026.json` (ATA's bytes differ; this repo's copy stays)
-- `prisma/seed-data/speakers-2026.json` (ATA's bytes differ; this repo's copy stays)
-
-Working files, not ported: `STATE.md`, `MEMORY.md`, `SPEC.md`,
-`spec-review.log`, `output/`.
-
-Next.js starter SVGs that happen to be absent from this tree and are not
-ATA content: `public/file.svg`, `public/globe.svg`, `public/next.svg`,
-`public/vercel.svg`, `public/window.svg`.
-
-ATA code that is a product delta (analytics consent, scholarship, migration
-tooling) is other phase-2 work. It is not a content pack.
+Asset references change when a file moves into the pack: `assets/brand/logo.svg` is served as `/content-pack/brand/logo.svg`. Verify those URLs before removing an install's previous asset location.
 
 ## Known limits
 
-- The homepage file is validated and stored on the pack object.
-  `src/app/(public)/page.tsx` still reads database homepage rows. Pack
-  homepage content is not what the public homepage renders.
-- `docs/` is not imported. A playbook under `docs/` is not a product
-  playbook.
-- There is no editorial PDF generator. `pdf: "withheld"`, or no prospectus
-  entry, is a short HTML 410, and the public page does not show database
-  prices. `pdf: "database"` publishes the database price grid and the PDF.
-- The generic prospectus is semantic HTML. The ATA CSS module and icon map
-  are not ported.
-- An asset larger than 32 MiB fails the pack.
+- The homepage file is validated and stored on the pack object, but `src/app/(public)/page.tsx` still reads database homepage rows. Pack homepage content is not rendered there.
+- `docs/` is neither parsed nor served. Keep install notes there only when the deployment process needs them.
+- There is no editorial PDF generator. `pdf: "withheld"`, or no prospectus entry, keeps database prices out of the public prospectus routes. `pdf: "database"` publishes the database price grid and PDF.
+- The generic prospectus is semantic HTML; install-specific component code and styles are not loaded from a pack.
+- Assets larger than 32 MiB fail validation.
 - Edge middleware does not read the pack.
-- `.git/` is ignored. `README.md` and `.gitignore` at the pack root are
-  allowed and are not parsed.
 - Site-chrome image paths are not existence-checked.
-- `MANIFESTO` fills defaults. `HERO` can drop a bad slide. A successful
-  load of those sections is not a byte-for-byte copy.
-- A known homepage type with no parser is opaque JSON, and it is still not
-  applied to the live homepage.
-- This repository does not fetch a private git URL. A checkout of a pinned
-  commit is an owner deploy step. An untested fetch would be a fail-open.
-- `next.config.ts` traces the product favicon only. A dynamic
-  `CONTENT_PACK_DIR` may be missing from a traced server bundle. The deploy
-  has to make that directory available to the server the same way
-  `SITE_CHROME_CONFIG` is available.
-- The route table and the permission matrix are built in code. The pack
-  tests assert the live functions while `CONTENT_PACK_DIR` points at a pack
-  that asks for `ALLOWALL` in an unparsed doc. They do not re-import those
-  modules after changing the environment inside the test process.
+- `MANIFESTO` fills defaults and `HERO` may drop an unusable slide, so a successful load is not necessarily byte-for-byte equivalent to the source JSON.
+- A known homepage type without a parser remains opaque JSON and is not applied to the public homepage.
+- This repository does not fetch a Git URL. The deployment must make the pinned directory available to the server runtime.
+- `next.config.ts` traces only the product favicon. A dynamic content directory must be included in the deployed server bundle by the hosting setup.
+- Routes and permissions are defined in application code and cannot be changed by pack files.
