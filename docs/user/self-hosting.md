@@ -16,8 +16,9 @@ The bootstrap contract requires:
 Protected pages require valid Clerk configuration. In production,
 `SECRETS_ENCRYPTION_KEY` is also a hard boot requirement, as is a shared signing
 secret (`NEXTAUTH_SECRET` or `CLERK_SECRET_KEY`). Production includes any runtime
-with `NODE_ENV=production`, `VERCEL_ENV=production`, or
-`NEXT_PUBLIC_APP_ENV=production`, including self-hosted `next start`. Generate
+with `VERCEL_ENV=production` or `NEXT_PUBLIC_APP_ENV=production`, and
+`NODE_ENV=production` outside Vercel `preview` and `development`, including
+self-hosted `next start`. Generate
 the encryption key with `openssl rand -base64 32`, and generate a separate random
 signing secret. Preserve the encryption key with your recoverable backups.
 Missing or invalid encryption material stops boot and sensitive writes; missing
@@ -29,9 +30,10 @@ For local development only, the explicit opt-out is `NODE_ENV=development npm ru
 with neither deployment environment marked production. It permits missing encryption
 keys and development signing values. Never use that mode for a hosted installation.
 `ALLOW_MISSING_SECRETS_ENCRYPTION_KEY=1` cannot bypass production validation.
-Local production builds and previews also need keys when `NODE_ENV=production`;
-use disposable random keys for disposable data, and keep them consistent between
-build and start. Existing ciphertext needs its original key. See the
+Local production builds also need keys when `NODE_ENV=production`.
+Vercel `preview` and `development` retain optional keys even when
+`NODE_ENV=production`, unless `NEXT_PUBLIC_APP_ENV=production`. Use disposable
+random keys for disposable data, and keep them consistent between build and start. Existing ciphertext needs its original key. See the
 [answer re-seal procedure](../runbooks/field-encryption.md#registration-answer-row-binding-534)
 for upgrading older answers without a schema change.
 

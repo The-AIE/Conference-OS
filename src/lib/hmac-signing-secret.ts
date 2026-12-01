@@ -6,7 +6,7 @@
 /**
  * Resolve signing keys in preference order, allowing a public development fallback only outside
  * production auth environments and otherwise failing closed. Determine production through
- * NODE_ENV, VERCEL_ENV, or NEXT_PUBLIC_APP_ENV, and never expose secret values in
+ * the shared secrets environment predicate, and never expose secret values in
  * errors or logs.
  */
 

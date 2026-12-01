@@ -2,12 +2,13 @@
  * Copyright (c) 2026 Mark R. Hinkle
  * SPDX-License-Identifier: AGPL-3.0-or-later
  */
-import { randomUUID } from 'node:crypto';
+import { randomBytes, randomUUID } from 'node:crypto';
 import { afterAll, beforeAll, expect, it, vi } from 'vitest';
 import type { PrismaClient } from '@prisma/client';
 import { describeWithPostgres } from '../helpers/postgres-harness';
 import { planImport, applyImport } from '@/lib/eventbrite/load';
 import { createPrismaWriter } from '@/lib/eventbrite/write';
+import { sealRegistrationAnswerValue, openRegistrationAnswerValue } from '@/lib/registration-answer-encryption';
 import { hashTransferToken } from '@/lib/ticket-transfer';
 
 const seam = vi.hoisted(() => ({ client: undefined as PrismaClient | undefined }));
@@ -21,6 +22,7 @@ describeWithPostgres('ticket transfer privacy', (getDb) => {
   beforeAll(() => {
     db = getDb().client;
     seam.client = db;
+    vi.stubEnv('SECRETS_ENCRYPTION_KEY', randomBytes(32).toString('base64'));
     vi.stubEnv('NEXT_PUBLIC_APP_URL', 'https://example.com');
   });
   afterAll(() => { vi.unstubAllEnvs(); });
@@ -96,6 +98,23 @@ describeWithPostgres('ticket transfer privacy', (getDb) => {
     expect(await transferTicket(request)).toEqual({ data: { completed: true } });
     expect(await db.registrationAnswer.findMany({ where: { registrationId: registration.id } })).toMatchObject([{ value: 'New dietary answer' }]);
     expect(await db.directoryProfile.findUnique({ where: { registrationId: registration.id } })).toMatchObject({ bio: 'New biography' });
+  });
+
+  it('clears row-bound answers on transfer while other registrations remain decryptable (#534)', async () => {
+    const { registration, other, event, token } = await fixture();
+    const question = event.registrationQuestions[0];
+    for (const holder of [registration, other]) {
+      const value = sealRegistrationAnswerValue('Private dietary answer', question.label, {
+        registrationId: holder.id, questionId: question.id,
+      });
+      expect(value).toMatch(/^enc:v1:row:/);
+      await db.registrationAnswer.updateMany({ where: { registrationId: holder.id }, data: { value } });
+    }
+    expect(await transferTicket({ eventSlug: event.slug, token, firstName: 'New', lastName: 'Holder', email: 'new@example.com' }))
+      .toEqual({ data: { completed: true } });
+    expect(await db.registrationAnswer.findMany({ where: { registrationId: registration.id } })).toEqual([]);
+    const retained = await db.registrationAnswer.findFirstOrThrow({ where: { registrationId: other.id } });
+    expect(openRegistrationAnswerValue(retained.value, { ...retained, question })).toBe('Private dietary answer');
   });
 
   it('deduplicates the original Eventbrite attendee after transfer without adding a row or increasing sold', async () => {

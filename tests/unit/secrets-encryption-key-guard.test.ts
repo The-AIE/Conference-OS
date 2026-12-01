@@ -117,3 +117,18 @@ it('the build guard rejects the same production environments as the runtime guar
   }
   expect(() => scriptGuard.assertSecretsEncryptionKey({ NODE_ENV: 'development' })).not.toThrow();
 });
+
+
+it('preserves exact Vercel non-production environments without weakening production (#534)', () => {
+  for (const guard of [scriptGuard, { isProductionSecretsEnvironment, validateSecretsEncryptionKey }]) {
+    for (const VERCEL_ENV of ['preview', 'development']) {
+      const env = { NODE_ENV: 'production', VERCEL_ENV };
+      expect(guard.isProductionSecretsEnvironment(env)).toBe(false);
+      expect(guard.validateSecretsEncryptionKey(env)).toBeNull();
+      expect(guard.validateSecretsEncryptionKey({ ...env, NEXT_PUBLIC_APP_ENV: 'production' })).toMatch(/SECRETS_ENCRYPTION_KEY/);
+    }
+    for (const VERCEL_ENV of [undefined, '', 'unknown', 'production']) {
+      expect(guard.validateSecretsEncryptionKey({ NODE_ENV: 'production', VERCEL_ENV })).toMatch(/SECRETS_ENCRYPTION_KEY/);
+    }
+  }
+});

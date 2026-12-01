@@ -32,6 +32,7 @@ import {
 } from '../src/lib/database-url';
 import { safeGaMeasurementId, safeLinkedinPartnerId, safeMetaPixelId } from '../src/lib/analytics-ids';
 import { parseMetaCapiGatewayHosts } from '../src/lib/meta-capi-gateway';
+import { isProductionSecretsEnvironment } from '../src/lib/secrets-encryption-key-guard';
 import { erasureKeyRejection } from '../src/lib/data-subject-rights/alias';
 
 type Level = 'required' | 'required-prod' | 'feature';
@@ -45,9 +46,7 @@ interface Check {
 
 const PLACEHOLDER = /placeholder|changeme|xxx|your[-_]/i;
 const isProd = process.argv.includes('--prod')
-  || process.env.NODE_ENV === 'production'
-  || process.env.VERCEL_ENV === 'production'
-  || process.env.NEXT_PUBLIC_APP_ENV === 'production';
+  || isProductionSecretsEnvironment();
 const isStaging = !isProd && (
   process.argv.includes('--staging')
   || process.env.NEXT_PUBLIC_APP_ENV === 'staging'

@@ -361,3 +361,10 @@ describe("verifySignature (#1329, Batch D)", () => {
     ).toBe(false);
   });
 });
+
+
+it('permits preview signing fallback but production app markers still reject it (#534)', () => {
+  const env = { NODE_ENV: 'production', VERCEL_ENV: 'preview' };
+  expect(resolveSigningSecret([...KEYS], DEV_FALLBACK, env)).toBe(DEV_FALLBACK);
+  expect(() => resolveSigningSecret([...KEYS], DEV_FALLBACK, { ...env, NEXT_PUBLIC_APP_ENV: 'production' })).toThrow(/PRIMARY_SECRET/);
+});

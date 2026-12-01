@@ -27,7 +27,7 @@ export const UNTRUSTED_CIPHERTEXT_INPUT = /^enc:v1:/;
 
 /**
  * Explicit local/dev escape hatch for Lead PII writes when the key is missing.
- * Honored only when NODE_ENV, VERCEL_ENV, and NEXT_PUBLIC_APP_ENV are all non-production.
+ * Honored only outside production as defined by isProductionSecretsEnvironment.
  * ALLOW_MISSING_SECRETS_ENCRYPTION_KEY does not bypass production validation.
  */
 export const ALLOW_PLAINTEXT_PII_DEV = "ALLOW_PLAINTEXT_PII_DEV";

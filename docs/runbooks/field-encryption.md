@@ -33,15 +33,17 @@ Required in production via `scripts/bootstrap.ts`. Optional in local/dev for
 OAuth tokens / webhooks / contract URLs: those writers store plaintext when
 the key is unset. **Lead contact PII writes fail closed** (throw) when the
 key is missing, unless the explicit local/dev flag
-`ALLOW_PLAINTEXT_PII_DEV=1` is set and none of `VERCEL_ENV`, `NEXT_PUBLIC_APP_ENV`, or `NODE_ENV`
-is `production`. Do not reuse
+`ALLOW_PLAINTEXT_PII_DEV=1` is set and the production predicate below is false. Do not reuse
 `ALLOW_MISSING_SECRETS_ENCRYPTION_KEY`; it no longer bypasses production validation. Never set `ALLOW_PLAINTEXT_PII_DEV` in any production config; the
 flag is ignored when a production predicate holds.
 
 Production builds and boot hard-assert the key via
 `scripts/secrets-encryption-key-guard.mjs` (and its TypeScript twin wired into
 `instrumentation.ts`) so encryption cannot silently fall back to plaintext
-when `NODE_ENV`, `VERCEL_ENV`, or `NEXT_PUBLIC_APP_ENV` is `production` (#534).
+when `VERCEL_ENV` or `NEXT_PUBLIC_APP_ENV` is `production`, or when
+`NODE_ENV=production` outside the exact Vercel `preview` and `development`
+environments (#534). Those Vercel environments retain optional keys even with
+`NODE_ENV=production`, unless `NEXT_PUBLIC_APP_ENV=production`.
 There is no production missing-key bypass. For local development only,
 `NODE_ENV=development npm run dev` may omit the key when neither deployment
 environment is marked production.
@@ -62,13 +64,20 @@ enc:v1:<base64url(iv || ciphertext || authTag)>
 Shared with `src/lib/secrets-encryption.ts`. Field catalog and JSON helpers
 live in `src/lib/field-encryption.ts`.
 
-## Dual-read / dual-write
+## Reads and plaintext writes
 
-| Stored value | Read | Write (key set) |
+The generic secret helpers treat every write argument as plaintext:
+
+| Value | Read with `openSecret` | Write with `sealSecret` (key set) |
 |---|---|---|
-| `enc:v1:…` | Decrypt with AAD | Re-seal under AAD |
-| Legacy plaintext | Pass through | Seal on next write |
+| `enc:v1:…` | Decrypt with AAD | Encrypt the literal string; do not pass stored ciphertext |
+| Legacy plaintext | Pass through | Encrypt plaintext |
 | `''` / `null` | As-is | As-is (never sealed) |
+
+To re-seal trusted stored ciphertext, use `resealSecret` with its existing AAD.
+Registration answers use their specialized helpers: native answer writes reject
+`enc:v1:` input, and trusted maintenance uses `resealRegistrationAnswerValue`
+with the persisted question classification and row IDs (see below).
 
 Empty string is intentionally never sealed so disconnect paths that clear
 `accessToken` keep working with simple truthiness checks.

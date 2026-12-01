@@ -12,7 +12,7 @@ export const KEY_LENGTH = 32;
  * @returns {boolean}
  */
 export function isProductionSecretsEnvironment(env = process.env) {
-  if (env.NODE_ENV === "production") return true;
+  if (env.NODE_ENV === "production" && env.VERCEL_ENV !== "preview" && env.VERCEL_ENV !== "development") return true;
   return (
     env.VERCEL_ENV === "production" ||
     env.NEXT_PUBLIC_APP_ENV === "production"

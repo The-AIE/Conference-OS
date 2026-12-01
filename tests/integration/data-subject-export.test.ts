@@ -16,6 +16,7 @@ import { collectSubjectExport } from "@/lib/data-subject-rights/export-read";
 import { EXPORT_POLICIES } from "@/lib/data-subject-rights/export-fields";
 import { subjectLedgerKey } from "@/lib/data-subject-rights/alias";
 import { findIdsByLowerEmail } from "@/lib/data-subject-rights/email-lookup";
+import { sealRegistrationAnswerValue } from "@/lib/registration-answer-encryption";
 import { sealJsonField, FIELD_AAD } from "@/lib/field-encryption";
 import { verifyDsarIndexes } from "../../scripts/dsar-index-validity.mjs";
 vi.mock("@/lib/identity/provider", () => ({ findUserIdsWithVerifiedEmail: async () => ["user_SyntheticAda"] }));
@@ -40,7 +41,7 @@ describeWithPostgres("catalog subject export PostgreSQL proof", getDb => {
       const organization = await db.organization.create({ data: { name: "Synthetic organization" } });
       const event = await db.event.create({ data: { name: "Synthetic event", slug: "export-proof", startDate: stamp, endDate: stamp,
         ticketTypes: { create: { name: "Pass", price: 100, quantity: 50 } },
-        registrationQuestions: { create: { label: "Answer", type: "TEXT", displayOrder: 0 } },
+        registrationQuestions: { create: { label: "Dietary requirements", type: "TEXT", displayOrder: 0 } },
       }, include: { ticketTypes: true, registrationQuestions: true } });
       const registration = await db.registration.create({ data: { eventId: event.id, ticketTypeId: event.ticketTypes[0].id,
         firstName: "Ada", lastName: "Synthetic", email, clerkUserId: "user_ForeignAccount",
@@ -130,6 +131,15 @@ describeWithPostgres("catalog subject export PostgreSQL proof", getDb => {
         await control.query('DROP TRIGGER reject_export_receipt ON "AuditLog"');
         await control.query('DROP FUNCTION reject_export_receipt()');
       }], []);
+      // Exercise row-bound ciphertext in the same one-connection export path as the legacy fixture.
+      const question = event.registrationQuestions[0];
+      const rowBound = sealRegistrationAnswerValue(["Synthetic answer"], question.label, {
+        registrationId: registration.id, questionId: question.id,
+      });
+      expect(rowBound).toMatch(/^enc:v1:row:/);
+      await db.registrationAnswer.updateMany({ where: { registrationId: registration.id }, data: { value: rowBound } });
+      const rowBoundExport = await collectSubjectExport(db, { subjectEmail: email });
+      expect(rowBoundExport.models.RegistrationAnswer[0].value).toEqual(["Synthetic answer"]);
       // Commit after all indexed discovery, before the first hydration query.
       // The application adapter still has only one connection.
       let transferred = false;

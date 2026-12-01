@@ -135,3 +135,16 @@ describe("secrets-encryption-key-guard (#637)", () => {
     assert.equal(decodeSecretsEncryptionKeyBytes(key).ok, true);
   });
 });
+
+
+it('preserves exact Vercel non-production environments without weakening production (#534)', () => {
+  for (const VERCEL_ENV of ['preview', 'development']) {
+    const env = { NODE_ENV: 'production', VERCEL_ENV };
+    assert.equal(isProductionSecretsEnvironment(env), false);
+    assert.equal(validateSecretsEncryptionKey(env), null);
+    assert.match(validateSecretsEncryptionKey({ ...env, NEXT_PUBLIC_APP_ENV: 'production' }), /SECRETS_ENCRYPTION_KEY/);
+  }
+  for (const VERCEL_ENV of [undefined, '', 'unknown', 'production']) {
+    assert.match(validateSecretsEncryptionKey({ NODE_ENV: 'production', VERCEL_ENV }), /SECRETS_ENCRYPTION_KEY/);
+  }
+});

@@ -22,10 +22,10 @@ export type SecretsEncryptionKeyDecodeResult =
 type EnvLike = NodeJS.ProcessEnv | Record<string, string | undefined>;
 
 /**
- * True when NODE_ENV, VERCEL_ENV, or NEXT_PUBLIC_APP_ENV is production.
+ * True for production deployment markers or a production Node runtime outside Vercel preview/development.
  */
 export function isProductionSecretsEnvironment(env: EnvLike = process.env): boolean {
-  if (env.NODE_ENV === "production") return true;
+  if (env.NODE_ENV === "production" && env.VERCEL_ENV !== "preview" && env.VERCEL_ENV !== "development") return true;
   return (
     env.VERCEL_ENV === "production" ||
     env.NEXT_PUBLIC_APP_ENV === "production"

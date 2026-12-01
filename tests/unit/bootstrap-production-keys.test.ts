@@ -296,3 +296,12 @@ describe('bootstrap production key validation', () => {
     expect(output).not.toContain('Clerk not fully configured');
   });
 });
+
+
+it('uses the shared production predicate for Vercel preview and self-hosted builds (#534)', () => {
+  const preview = { NODE_ENV: 'production', VERCEL_ENV: 'preview' };
+  expect(runDoctor([], preview)).not.toContain('mode: PRODUCTION');
+  expect(runDoctor([], { NODE_ENV: 'production' })).toContain('mode: PRODUCTION');
+  expect(runDoctor([], { ...preview, NEXT_PUBLIC_APP_ENV: 'production' })).toContain('mode: PRODUCTION');
+  expect(runDoctor(['--prod'], preview)).toContain('mode: PRODUCTION');
+});
