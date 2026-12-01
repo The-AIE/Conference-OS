@@ -30,12 +30,12 @@ import {
 } from "@/lib/support/defaults";
 import { normalizeEmail } from "@/lib/support/parse";
 
-const HELIOS_EMAIL = "sol@helios-dynamics.demo";
+const HELIOS_EMAIL = "sol@helios-dynamics.example.invalid";
 const HELIOS_NAME = "Sol Helios";
 const HELIOS_COMPANY = "Helios Dynamics";
 const HELIOS_SUBJECT = "Booth placement question for AI Space Jam";
 const HELIOS_INBOUND_MID = "seed-1798-asj-helios-booth@ai-space-jam.demo";
-const ASJ_SUPPORT_EMAIL = "sponsors@ai-space-jam.demo";
+const ASJ_SUPPORT_EMAIL = "sponsors@ai-space-jam.example.invalid";
 
 const DEORBIT_EMAIL = "hello@deorbit-systems.demo";
 const DEORBIT_NAME = "Kai Morrow";
