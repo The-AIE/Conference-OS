@@ -3,6 +3,7 @@
  * SPDX-License-Identifier: AGPL-3.0-or-later
  */
 import { afterEach, beforeEach, expect, it, vi } from 'vitest';
+import { database, fields, policies } from './erasure-pass-fixture';
 import { exportDatabase, exportRow, specs } from '../helpers/data-subject-export-db';
 import { Prisma } from '@prisma/client';
 vi.mock('@/lib/identity/provider', () => ({ findUserIdsWithVerifiedEmail: vi.fn(), findVerifiedEmailsForUser: vi.fn() }));
@@ -47,6 +48,15 @@ function ledger() {
       return result;
     } };
   return { db: db as unknown as DataSubjectTransactionalDb, dataSubjectRequest, rows, receipts, inTransaction: () => inTransaction, before: (fn: () => void) => { beforeTransaction = fn; } };
+}
+function catalogState(seed: Record<string, Array<Record<string, unknown> & { id: string }>> = {}) {
+  const state = database();
+  for (const [delegate, rows] of Object.entries(seed)) {
+    const model = policies.find(spec => spec.delegate === delegate)!.model;
+    for (const row of rows) for (const names of Object.values(fields[model])) for (const name of names.split(' ')) if (!(name in row)) row[name] = null;
+    state.rows(delegate).push(...rows);
+  }
+  return { ...state, rows: state.rows('dataSubjectRequest'), receipts: state.rows('auditLog') };
 }
 const matches = (row: Record<string, unknown>, where: Record<string, unknown>): boolean => Object.entries(where).every(([key, value]) => {
   if (key === 'AND') return (value as Record<string, unknown>[]).every(item => matches(row, item));
@@ -251,9 +261,10 @@ it('canonicalizes attributable historical evidence and refuses foreign or unknow
   expect(() => canonicalReceiptDelta('AuditLog', { ...row, actorId: email }, context)).toThrow();
 });
 it('a retired worker neither writes product rows nor replaces retirement evidence in catch', async () => {
+  const state = catalogState();
   const retiredAt = new Date('2026-02-02T00:00:00Z');
-  state.before(() => { if (state.rows[0]) Object.assign(state.rows[0], { status: 'FAILED', activeErasureKey: null, updatedAt: retiredAt, notes: 'retirement evidence' }); });
-  await expect(eraseDataSubject(state.db, { ...input, confirm: true })).rejects.toThrow(/claim/);
+  state.control.onAttempt = () => { if (state.rows[0]) Object.assign(state.rows[0], { status: 'FAILED', activeErasureKey: null, updatedAt: retiredAt, notes: 'retirement evidence' }); };
+  await expect(eraseDataSubject(state.db, { ...input, confirm: true })).rejects.toEqual(new Error('ERASURE_FAILED'));
   expect(state.rows[0]).toMatchObject({ status: 'FAILED', activeErasureKey: null, updatedAt: retiredAt, notes: 'retirement evidence' });
   expect(state.receipts).toEqual([]);
 });
@@ -293,18 +304,19 @@ it.each([false, true])('registration-linked account is erased only with verified
   const registration = { id: 'reg_1', email, clerkUserId: 'user_foreign', firstName: 'Ada', lastName: 'Lovelace', phone: null, emailVerifyTokenHash: null, phoneVerifyCodeHash: null, answers: [] };
   const neighbor = { ...registration, id: 'reg_neighbor', email: 'bob@example.com' };
   const foreign = { id: 'cfp_1', email: 'bob@example.com', clerkUserId: 'user_foreign', firstName: 'Bob', lastName: 'Neighbor' };
-  Object.assign(state.db, { registration: table([registration, neighbor]), cfpSubmission: table([foreign]) });
+  const state = catalogState({ registration: [registration, neighbor], cfpSubmission: [foreign] });
+  const untouched = structuredClone(foreign);
   const result = await eraseDataSubject(state.db, { ...input, confirm: true });
   expect(result).toMatchObject({ registrationsUpdated: verified ? 2 : 1, cfpSubmissionsUpdated: verified ? 1 : 0, status: 'COMPLETED' });
-  expect(neighbor.email).toBe(verified ? anonymizeEmail('bob@example.com') : 'bob@example.com');
+  expect(neighbor.email).toBe(verified ? anonymizeEmail(email) : 'bob@example.com');
   if (verified) {
     expect(foreign.firstName).toBe('Redacted');
     expect(result.reason).toBeUndefined();
   } else {
-    expect(foreign).toEqual({ id: 'cfp_1', email: 'bob@example.com', clerkUserId: 'user_foreign', firstName: 'Bob', lastName: 'Neighbor' });
+    expect(foreign).toEqual(untouched);
     expect(result.reason).toBe('UNVERIFIED_LINKED_ACCOUNT_ROWS_RETAINED');
-    expect(state.rows[0]).toMatchObject({ status: 'COMPLETED', notes: expect.stringContaining(`${result.reason}: Submit the erasure as the operator for an accepted, verified mailbox`) });
-    expect(state.receipts[0]).toMatchObject({ diff: { status: 'COMPLETED', reason: result.reason } });
+    expect(state.rows[0]).toMatchObject({ status: 'COMPLETED', notes: expect.stringContaining(`${result.reason}: This erasure observed an address-matched registration or CFP submission`) });
+    expect(state.receipts.find(row => row.action === 'data_subject.erasure_verified')).toMatchObject({ diff: { status: 'COMPLETED', reason: result.reason } });
   }
 });
 it.each(['registration', 'cfpSubmission', 'alias'].flatMap(link => [email, 'verified@example.com'].map(retryAddress => ({ link, retryAddress }))))('retention instructions erase the linked account rows after provider verification: $link / $retryAddress', async ({ link, retryAddress }) => {
@@ -316,18 +328,15 @@ it.each(['registration', 'cfpSubmission', 'alias'].flatMap(link => [email, 'veri
   const registration = { ...base, id: 'retained_registration', email: 'registration@example.com', clerkUserId: 'user_subject' };
   const cfp = { ...base, id: 'retained_cfp', email: 'speaker@example.com', clerkUserId: 'user_subject' };
   const unrelated = { ...base, id: 'unrelated', email: 'unrelated@example.com', clerkUserId: 'user_other' };
+  const state = catalogState({ registration: [registration, unrelated, ...(link !== 'cfpSubmission' ? [linked] : [])], cfpSubmission: [cfp, ...(link === 'cfpSubmission' ? [linked] : [])] });
   const untouched = structuredClone(unrelated);
-  Object.assign(state.db, {
-    registration: table([registration, unrelated, ...(link !== 'cfpSubmission' ? [linked] : [])]),
-    cfpSubmission: table([cfp, ...(link === 'cfpSubmission' ? [linked] : [])]),
-  });
   const retryInstruction = 'Submit the erasure as the operator for an accepted, verified mailbox of the linked account. An anonymized alias cannot be verified; use a real mailbox of that account. If no mailbox is verified, ask the subject to verify one in the identity provider first. If this screen rejects it, try another verified mailbox of the same account; if none is accepted, stop and escalate. Retrying an unverified address or alias leaves any account-keyed rows under other addresses outside scope.';
   const observedInstruction = `This erasure observed an address-matched registration or CFP submission linked to an account not verified for this request. Address-matched data was erased. Account-keyed rows under other addresses, if any, were outside this erasure's scope. ${retryInstruction}`;
   for (let attempt = 0; attempt < 2; attempt++) {
     const result = await eraseDataSubject(state.db, { ...input, subjectEmail: link === 'alias' ? anonymizeEmail(email) : email, confirm: true });
     expect(result.reason).toBe('UNVERIFIED_LINKED_ACCOUNT_ROWS_RETAINED');
     expect(erasureSuccessToast(result)).toBe(`Erasure completed. UNVERIFIED_LINKED_ACCOUNT_ROWS_RETAINED: ${observedInstruction}`);
-    expect(state.rows[attempt].notes).toBe(`UNVERIFIED_LINKED_ACCOUNT_ROWS_RETAINED: ${retryInstruction}`);
+    expect(state.rows[attempt].notes).toBe(`UNVERIFIED_LINKED_ACCOUNT_ROWS_RETAINED: ${observedInstruction}`);
     expect(isFixedRequestNote(state.rows[attempt].notes as string)).toBe(true);
     expect(linked.email).toBe(anonymizeEmail(email));
     expect(registration).toMatchObject({ email: 'registration@example.com', firstName: 'Ada' });
@@ -338,8 +347,8 @@ it.each(['registration', 'cfpSubmission', 'alias'].flatMap(link => [email, 'veri
   const result = await eraseDataSubject(state.db, { ...input, subjectEmail: retryAddress, confirm: true });
   expect(result).toMatchObject({ status: 'COMPLETED', registrationsUpdated: 1, cfpSubmissionsUpdated: 1 });
   expect(result.reason).toBeUndefined();
-  expect(registration).toMatchObject({ email: anonymizeEmail('registration@example.com'), firstName: 'Redacted', lastName: 'Redacted' });
-  expect(cfp).toMatchObject({ email: anonymizeEmail('speaker@example.com'), firstName: 'Redacted', lastName: 'Redacted' });
+  expect(registration).toMatchObject({ email: anonymizeEmail(retryAddress), firstName: 'Redacted', lastName: 'Redacted' });
+  expect(cfp).toMatchObject({ email: anonymizeEmail(retryAddress), firstName: 'Redacted', lastName: 'Redacted' });
   expect(unrelated).toEqual(untouched);
   expect(state.rows[2]).toMatchObject({ status: 'COMPLETED', activeErasureKey: null, requestedByClerkId: input.requestedByClerkId });
   expect(erasureSuccessToast(result)).not.toContain('retained');
@@ -408,13 +417,12 @@ it.each([false, true, 'different-account'])('an unsupported provider ID permits 
   const request = await createErasureRequest(state.db, input);
   expect(request).toMatchObject({ activeErasureKey: subjectLedgerKey(email), verifiedClerkIds: [], accountClaimRefusalReason: 'UNSUPPORTED_ACCOUNT_ID_ADDRESS_ONLY' });
   expect(state.rows[0].notes).toBe('UNSUPPORTED_ACCOUNT_ID_ADDRESS_ONLY');
-  const other = ledger();
   const base = { firstName: 'Ada', lastName: 'Lovelace', clerkUserId: linked === 'different-account' ? 'user_linked' : 'provider_subject', answers: [] };
   const addressRow = { ...base, id: 'address', email, clerkUserId: linked ? base.clerkUserId : null };
   const registration = { ...base, id: 'retained_registration', email: 'registration@example.com' };
   const cfp = { ...base, id: 'retained_cfp', email: 'speaker@example.com' };
+  const other = catalogState({ registration: [addressRow, registration], cfpSubmission: [cfp] });
   const retained = structuredClone([registration, cfp]);
-  Object.assign(other.db, emptyProductTables(), { registration: table([addressRow, registration]), cfpSubmission: table([cfp]) });
   const reason = linked ? 'UNVERIFIED_LINKED_ACCOUNT_ROWS_RETAINED; UNSUPPORTED_ACCOUNT_ID_ADDRESS_ONLY' : 'UNSUPPORTED_ACCOUNT_ID_ADDRESS_ONLY';
   const instruction = linked
     ? 'The identity provider returned an unsupported account identifier for the submitted address; erasing rows keyed to that identifier requires a supported account identifier or provider integration. Resubmitting a verified address with the same unsupported identifier still permits address-only erasure. Check whether any retained rows belong to a different linked account with a supported identifier. If so, submit the erasure as the operator for an accepted, verified mailbox of that account. If no mailbox is verified, ask the subject to verify one first; if this screen accepts none of its verified mailboxes, stop and escalate.'
@@ -426,7 +434,7 @@ it.each([false, true, 'different-account'])('an unsupported provider ID permits 
     expect(erasureSuccessToast(result)).toBe(`Erasure completed for this address only. ${reason}: ${instruction}`);
     expect(other.rows[attempt]).toMatchObject({ status: 'COMPLETED', notes: `${reason}: ${instruction}` });
     expect(isFixedRequestNote(other.rows[attempt].notes as string)).toBe(true);
-    expect(other.receipts[attempt]).toMatchObject({ diff: { status: 'COMPLETED', reason } });
+    expect(other.receipts.filter(row => row.action === 'data_subject.erasure_verified')[attempt]).toMatchObject({ diff: { status: 'COMPLETED', reason } });
     expect(addressRow).toMatchObject({ email: anonymizeEmail(email), firstName: 'Redacted', lastName: 'Redacted' });
     expect([registration, cfp]).toEqual(retained);
   }

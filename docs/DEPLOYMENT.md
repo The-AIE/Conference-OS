@@ -72,6 +72,120 @@ see [`docs/runbooks/pinned-install-promotion.md`](./runbooks/pinned-install-prom
   resource reconnect or rotation.
 - Production's Prisma `_prisma_migrations` table was reconciled with `prisma/migrations/` on 2026-07-22 (issue #89, closed — verified via a rehearsed `migrate resolve --applied` walk on a Neon COW clone of prod first). Schema ships via `prisma migrate deploy` with full migration history. Production apply is the post-release workflow `.github/workflows/production-migrate.yml` (`scripts/apply-production-migrations.mjs`, #1290); the production Vercel build keeps the read-only drift CHECK in `scripts/build.mjs` but does not apply. Preview/Development still apply inside the Vercel build when drift is pending (#678). The historical `db push` apply path was retired and must never be reintroduced.
 
+### Production refuses disposable databases (#295)
+
+The database bound to the canonical Vercel project's **Production** environment
+is the served database. Under the #325 decision, that database remains
+persistent and must never carry a disposable stamp, including when it serves
+demo data; there is no demo exemption. Seeds, purges, and rehearsals instead
+belong on a separate staging database that is never bound to Production.
+That database was provisioned and stamped by the owner on 2026-11-30, with its
+schema applied. The owner confirmed that it is not the Production binding and
+that the served database remains unstamped (PR #497, owner coordination note).
+No environment variable was changed. Reverify the target and its separation
+from Production before disposable work.
+
+In a recognized Vercel build, `scripts/build.mjs` checks for a
+`DisposableDatabaseStamp` row when `VERCEL_ENV=production`, after validating
+`DATABASE_URL` and before schema-diff inspection and `next build`. Any row
+refuses the build, including a stamp copied from a different connection target.
+There is no exemption variable. Preview and Development skip this database
+read, and local `npm run build` does not run this script. The env-only hardening
+report does not perform the read either.
+
+The shared migration-ledger TLS parser also validates URLs in Preview and
+Development. In every environment, both `pgConfigForDatabaseUrl` and
+`sslForDatabaseUrl` accept only `disable`, `prefer`, `require`, `verify-ca`, and
+`verify-full` when `sslmode` is supplied; `allow` and `no-verify` now refuse with
+`DATABASE_URL_TLS_AMBIGUOUS`. Omitted modes remain supported outside the production
+stamp guard. Both helpers reject malformed URLs instead of returning a non-TLS
+configuration. The DSAR index verifier also refuses malformed URLs before opening
+a client when its migration prefix contains DSAR indexes; older prefixes without
+those indexes return before URL validation. Production's stricter requirements
+below remain additional constraints. Explicit `prefer`, `require`, and `verify-full`
+ledger connections verify certificates, including on loopback; DNS targets also
+verify hostnames.
+With no mode supplied, loopback connections remain non-TLS and remote ledger
+connections use TLS without certificate verification.
+
+The production rule has three outcomes: a successful read with no stamp proceeds;
+a successful read with any stamp refuses; every other outcome refuses with a
+fixed, secret-free failure code. There is no warning-and-continue path and no
+stamp-read retry. A missing stamp table always refuses, including on an empty
+database. Apply the committed stamp-table migration through the appropriate
+migration workflow before building; catalog emptiness is not a stamp read.
+
+Production requires an explicit database path and authority user, consistent
+host/user sources and an authority port (or the default 5432). A query port must
+equal that authority/default port. The public schema and explicit
+`sslmode=verify-full` are required. Weaker or omitted TLS modes refuse, including
+`require` and `verify-ca`. Certificate-chain and
+hostname checks also apply to `localhost`. IP-literal Production hosts refuse
+with `STAMP_TLS_READ_FAILED` because the application driver does not verify
+their identity consistently with the stamp reader and Prisma CLI. Use a DNS
+hostname covered by the certificate. A private CA file must contain exactly one
+valid, nonempty PEM certificate; certificate bundles refuse with the fixed
+`STAMP_TLS_READ_FAILED` code before schema work because the stamp client and
+Prisma CLI do not consume bundles consistently. Production refuses
+`sslrootcert=system` with
+`STAMP_TLS_READ_FAILED`; omit `sslrootcert` to use each client's default trust
+store. TLS negotiation must be omitted or `sslnegotiation=postgres`; `direct`
+refuses with the same code because Prisma CLI does not support it.
+Unsupported or repeated URL parameters refuse. Ambient `PG*` variables and
+`NODE_TLS_REJECT_UNAUTHORIZED=0` refuse so the stamp reader cannot silently check
+a different target or trust policy from the application and migrations. Accepted
+connection targets use the application's `pg` parser. Reserved escapes in the
+database path (such as `%2F`) and multi-segment paths refuse because application
+and migration parsers can disagree; ordinary encoded spaces remain supported.
+For production schema commands only, the build translates `verify-full` into
+Prisma CLI's `sslmode=require&sslaccept=strict` and maps a validated
+single-certificate private `sslrootcert` file to its `sslcert` parameter. This
+prevents plaintext fallback and verifies
+both the certificate chain and hostname. The application retains the original
+URL. Accepted TLS parameters are `sslmode=verify-full`, an optional private
+`sslrootcert` file, and optional `sslnegotiation=postgres`.
+
+Failures report only fixed codes: `STAMP_CONNECTION_FAILED`, `STAMP_TIMEOUT`,
+`STAMP_AUTH_FAILED`, `STAMP_PERMISSION_DENIED`, `STAMP_TLS_READ_FAILED`,
+`STAMP_PARAMETER_UNSUPPORTED`, `DATABASE_URL_TARGET_AMBIGUOUS`,
+`STAMP_TABLE_MISSING`, `STAMP_CLIENT_LOAD_FAILED`, or `STAMP_READ_FAILED`.
+A found stamp reports `STAMPED_DATABASE_REFUSAL`. Connection refusal, reset or
+clean closure at any stage, authentication, permission, certificate, and unknown
+read failures all stop before schema work. The attempt has 10-second driver
+limits and a 15-second overall deadline, followed by at most one second of
+cleanup. Only a conclusive unstamped result logs
+`[disposable-stamp] Production database has no disposable stamp.`
+
+A refusal caused by finding a stamp means that the Production binding or its
+stamp violates the policy; it is not a reason to exempt demo traffic. The owner
+must verify the actual target and its matching `EXPECTED_DATABASE_HOST`. If
+Production points at a disposable target, the owner repoints it to the
+persistent, unstamped served database. If the intended persistent database was
+stamped in error, only the owner may remove that stamp after verifying the
+target and data-safety decision:
+
+```bash
+DATABASE_URL='<target-database-url>' npm run db:stamp-disposable -- --remove
+```
+
+Replace the placeholder privately, then redeploy. The build never removes a
+stamp automatically. If this gate blocks the canonical Production build,
+rollback is the immediate mitigation; stamp removal is an owner-approved
+data-safety operation, not an automatic rollback step. Before disposable work,
+the owner must reverify the staging target and its separation from Production.
+
+Any refusal other than `STAMPED_DATABASE_REFUSAL` leaves stamp status unknown.
+Correct the reported failure and rerun the build; only the no-stamp log marker
+records a successful read with no stamp row.
+
+The owner's 2026-11-30 note records the Production binding, its matching
+`EXPECTED_DATABASE_HOST`, and absence of a stamp. The owner released the hold
+on 2026-11-30; current-head checks and independent review remain required.
+After release promotion, watch
+the Production build for the exact release SHA and the no-stamp log marker
+above. A missing table alone or an unreadable table is not evidence of an
+unstamped database.
+
 ### DSAR index readiness before the #325 retarget
 
 The controlled apply path in `scripts/apply-production-migrations.mjs` runs
