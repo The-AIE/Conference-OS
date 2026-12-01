@@ -3,11 +3,15 @@
  * SPDX-License-Identifier: AGPL-3.0-or-later
  */
 
+import { attendeeStatusCases, matchesRegistrationWhere } from '../fixtures/active-attendee';
 import { describe, expect, it, vi } from 'vitest';
 import {
   canContactDirectoryProfile,
   defaultFieldVisibility,
   directoryListingWhere,
+  directoryMessageExchangeSelect,
+  DIRECTORY_CONTACT_POLICY_LABELS,
+  DIRECTORY_CONTACT_POLICY_DESCRIPTIONS,
   evaluateContactPolicy,
   listPublicDirectoryCards,
   mergeFieldVisibility,
@@ -34,7 +38,7 @@ const registration: RegistrationDirectorySource = {
   lastName: 'Lovelace',
   organization: 'Analytical Engines',
   jobTitle: 'Mathematician',
-  avatarUrl: 'https://cdn.example.com/ada-reg.png',
+  avatarUrl: 'https://utfs.io/f/ada-reg.png',
   xHandle: 'ada_reg',
   linkedinUrl: 'https://linkedin.com/in/ada',
 };
@@ -51,10 +55,10 @@ function makeProfile(
     contactPolicy: 'NOBODY',
     bio: 'First programmer.',
     interests: ['math', 'poetry'],
-    photoUrl: 'https://cdn.example.com/ada.png',
+    photoUrl: 'https://utfs.io/f/ada.png',
     xHandle: 'adalovelace',
     linkedinUrl: 'https://linkedin.com/in/ada',
-    websiteUrl: 'https://ada.dev',
+    websiteUrl: 'https://ada.dev/',
     githubUrl: 'https://github.com/ada',
     ...overrides,
   };
@@ -147,11 +151,11 @@ describe('visibility matrix projection', () => {
       makeProfile({
         visible: true,
         fieldVisibility: { ...defaultFieldVisibility(), photo: true },
-        photoUrl: 'https://cdn.example.com/ada.png',
+        photoUrl: 'https://utfs.io/f/ada.png',
       }),
       registration
     );
-    expect(withProfilePhoto!.photoUrl).toBe('https://cdn.example.com/ada.png');
+    expect(withProfilePhoto!.photoUrl).toBe('https://utfs.io/f/ada.png');
 
     const withRegAvatar = projectPublicDirectoryCard(
       makeProfile({
@@ -161,7 +165,7 @@ describe('visibility matrix projection', () => {
       }),
       registration
     );
-    expect(withRegAvatar!.photoUrl).toBe('https://cdn.example.com/ada-reg.png');
+    expect(withRegAvatar!.photoUrl).toBe('https://utfs.io/f/ada-reg.png');
 
     const withOauth = projectPublicDirectoryCard(
       makeProfile({
@@ -170,9 +174,9 @@ describe('visibility matrix projection', () => {
         photoUrl: null,
       }),
       { ...registration, avatarUrl: null },
-      { oauthAvatarUrl: 'https://img.clerk.com/ada' }
+      { oauthAvatarUrl: 'https://avatars.ufs.sh/f/ada' }
     );
-    expect(withOauth!.photoUrl).toBe('https://img.clerk.com/ada');
+    expect(withOauth!.photoUrl).toBe('https://avatars.ufs.sh/f/ada');
   });
 
   it('socials projection never includes email or phone', () => {
@@ -186,7 +190,7 @@ describe('visibility matrix projection', () => {
     expect(card!.socials).toEqual({
       xHandle: 'adalovelace',
       linkedinUrl: 'https://linkedin.com/in/ada',
-      websiteUrl: 'https://ada.dev',
+      websiteUrl: 'https://ada.dev/',
       githubUrl: 'https://github.com/ada',
     });
     expect(card).not.toHaveProperty('email');
@@ -232,13 +236,13 @@ describe('contact policy', () => {
     expect(
       canContactDirectoryProfile(
         { visible: true, contactPolicy: 'MUTUAL_ONLY' },
-        { areMutual: false }
+        { hasPriorExchange: false }
       )
     ).toBe(false);
     expect(
       canContactDirectoryProfile(
         { visible: true, contactPolicy: 'MUTUAL_ONLY' },
-        { areMutual: true }
+        { hasPriorExchange: true }
       )
     ).toBe(true);
   });
@@ -258,6 +262,7 @@ describe('directoryListingWhere', () => {
     expect(directoryListingWhere('evt_1')).toEqual({
       eventId: 'evt_1',
       visible: true,
+      registration: { eventId: 'evt_1', status: { in: ['CONFIRMED', 'CHECKED_IN'] } },
     });
   });
 });
@@ -389,5 +394,111 @@ describe('feature flag attendee_directory', () => {
     expect(
       mergeEventFeatures({ attendee_directory: false }, { attendee_directory: true })
     ).toEqual({ attendee_directory: true });
+  });
+});
+
+
+describe('registration-filtered directory listings (#530)', () => {
+  it('excludes cancelled, refunded, and pending rows before pagination', async () => {
+    const db: DirectoryProfileDb = {
+      registration: { findFirst: vi.fn() },
+      directoryProfile: {
+        findUnique: vi.fn(), upsert: vi.fn(),
+        findMany: vi.fn(async ({ where }) => ['CONFIRMED', 'CANCELLED', 'REFUNDED', 'PENDING'].filter(status => {
+          return matchesRegistrationWhere({ eventId: 'evt_1', status }, where.registration as Record<string, unknown>);
+        }).map(status => ({ ...makeProfile({ id: status, visible: true }), registration }))),
+      },
+    };
+    expect((await listPublicDirectoryCards('evt_1', db)).map(card => card.profileId)).toEqual(['CONFIRMED']);
+  });
+});
+
+
+describe('directory URL privacy (#530)', () => {
+  it.each(['photoUrl', 'linkedinUrl', 'websiteUrl', 'githubUrl'] as const)('requires HTTPS for %s', (field) => {
+    for (const value of ['http://example.com/a', 'javascript:alert(1)', 'data:text/html,hello', '//example.com/a', 'not-a-url']) {
+      expect(sanitizeDirectoryUpdate({ [field]: value }).data).toEqual({});
+      expect(sanitizeDirectoryUpdate({ [field]: value }).error).toBe(`${field} must be a valid HTTPS URL${field === 'photoUrl' ? ' on an allowed upload host' : ''}.`);
+    }
+    expect(sanitizeDirectoryUpdate({ [field]: '   ' }).data).toEqual({ [field]: null });
+    expect(sanitizeDirectoryUpdate({ [field]: null }).data).toEqual({ [field]: null });
+  });
+
+  it.each(['https://example.com/a', 'https://utfs.io.attacker.example/a', 'https://fakeufs.sh/a', 'https://utfs.io@attacker.example/a', 'https://user@utfs.io/a'])(
+    'rejects photo host spoofing or credentials: %s', (photoUrl) => {
+      expect(sanitizeDirectoryUpdate({ photoUrl })).toEqual({ data: {}, error: 'photoUrl must be a valid HTTPS URL on an allowed upload host.' });
+    }
+  );
+
+  it.each(['https://utfs.io/f/avatar', 'https://app.ufs.sh/f/avatar', 'https://files.uploadthing.com/avatar'])(
+    'accepts allowlisted photo URL %s', (photoUrl) => {
+      expect(sanitizeDirectoryUpdate({ photoUrl: `  ${photoUrl}  ` })).toEqual({ data: { photoUrl } });
+    }
+  );
+
+  it('normalizes HTTPS social links', () => {
+    expect(sanitizeDirectoryUpdate({ websiteUrl: '  https://example.com  ', linkedinUrl: 'https://linkedin.com/in/person', githubUrl: 'https://github.com/person' })).toEqual({
+      data: { websiteUrl: 'https://example.com/', linkedinUrl: 'https://linkedin.com/in/person', githubUrl: 'https://github.com/person' },
+    });
+  });
+
+  it('suppresses unsafe legacy URLs including registration fallbacks in public cards', () => {
+    const card = projectPublicDirectoryCard(makeProfile({
+      visible: true,
+      fieldVisibility: { ...defaultFieldVisibility(), photo: true, socials: true },
+      photoUrl: 'https://tracking.example/avatar', linkedinUrl: 'javascript:alert(1)',
+      websiteUrl: 'http://example.com', githubUrl: 'data:text/html,hello',
+    }), { ...registration, avatarUrl: 'https://tracking.example/fallback', linkedinUrl: 'javascript:alert(2)' }, { oauthAvatarUrl: 'http://example.com/avatar' });
+    expect(card?.photoUrl).toBeNull();
+    expect(card?.socials).toEqual({ xHandle: 'adalovelace', linkedinUrl: null, websiteUrl: null, githubUrl: null });
+  });
+});
+
+
+it('describes the strict two-way messaging policy in full (#530)', () => {
+  expect(DIRECTORY_CONTACT_POLICY_LABELS.MUTUAL_ONLY).toBe('Existing two-way conversations only');
+  expect(DIRECTORY_CONTACT_POLICY_DESCRIPTIONS.MUTUAL_ONLY).toBe('Only people with whom you have already exchanged messages in both directions may message you. Connecting alone does not grant messaging access.');
+});
+
+
+it('bounds both exchange directions to qualifying messages for this event and viewer (#530)', () => {
+  expect(directoryMessageExchangeSelect('event', 'viewer')).toEqual({
+    messagesSent: {
+      where: { eventId: 'event', toRegistrationId: 'viewer', status: { in: ['PENDING', 'DELIVERED'] } },
+      select: { id: true }, take: 1,
+    },
+    messagesReceived: {
+      where: { eventId: 'event', fromRegistrationId: 'viewer', status: { in: ['PENDING', 'DELIVERED'] } },
+      select: { id: true }, take: 1,
+    },
+  });
+  expect(directoryMessageExchangeSelect('event')).toEqual({});
+  for (const messagesReceived of [[], [{ id: 'reply' }]]) {
+    const card = projectPublicDirectoryCard(makeProfile({ visible: true, contactPolicy: 'MUTUAL_ONLY' }), {
+      ...registration, messagesSent: [{ id: 'sent' }], messagesReceived,
+    });
+    expect(card?.contactAllowed).toBe(messagesReceived.length > 0);
+  }
+});
+
+describe('active attendee listing matrix (#530)', () => {
+  it.each(Object.entries(attendeeStatusCases))('%s listing eligibility is %s', async (status, allowed) => {
+    const row = { ...registration, status };
+    const db: DirectoryProfileDb = {
+      registration: { findFirst: vi.fn() },
+      directoryProfile: {
+        findUnique: vi.fn(), upsert: vi.fn(),
+        findMany: vi.fn(async ({ where }) => matchesRegistrationWhere(row, where.registration as Record<string, unknown>)
+          ? [{ ...makeProfile({ visible: true }), registration: row }] : []),
+      },
+    };
+    expect((await listPublicDirectoryCards('evt_1', db)).map(card => card.profileId)).toEqual(allowed ? ['dp_1'] : []);
+  });
+
+  it('pins the two-way message denial reason', () => {
+    expect(evaluateContactPolicy({ visible: true, contactPolicy: 'MUTUAL_ONLY' })).toEqual({
+      allowed: false,
+      reason: 'This attendee only accepts messages after both of you have sent a message to each other.',
+    });
   });
 });

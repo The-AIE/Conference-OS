@@ -4,6 +4,7 @@
  */
 export const dynamic = 'force-dynamic';
 
+import { ACTIVE_ATTENDEE_STATUSES } from '@/lib/registrations/active-attendee';
 import Link from 'next/link';
 import { notFound, redirect } from 'next/navigation';
 import { getCurrentUser, requireAuth } from '@/lib/auth';
@@ -70,7 +71,7 @@ export default async function DirectorySettingsPage({
     where: {
       eventId: event.id,
       clerkUserId: userId,
-      status: 'CONFIRMED',
+      status: { in: ACTIVE_ATTENDEE_STATUSES },
     },
     select: { id: true },
     orderBy: { createdAt: 'desc' },
