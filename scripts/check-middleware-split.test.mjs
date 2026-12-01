@@ -238,6 +238,7 @@ test("event access accepts only the exact declaration changes and required addit
     ["src/middleware.ts", 'runtime: "nodejs"', 'runtime: "edge"'],
     ["src/middleware.ts", '"/events/:path*",', ''],
     ["src/lib/middleware/custom-domain.ts", "if (accessResponse) return withCspHeader(accessResponse, req);", "if (false) return withCspHeader(accessResponse, req);"],
+    ...[["if (!slug) return withCspHeader(new NextResponse(null, { status: 404, headers: { 'Cache-Control': 'private, no-store' } }), req);", "if (!slug) return null;"], ["status: 404", "status: 200"], ["'private, no-store'", "'public, max-age=60'"]].map(([before, after]) => ["src/lib/middleware/custom-domain.ts", before, after]),
     ["src/lib/middleware/event-access.ts", "req.headers.set('x-event-shell', 'full')", "req.headers.set('x-event-shell', 'minimal')"],
     ["src/lib/middleware/event-access.ts", "const capability = await hasEventTicketAccess(req, slug, pathname)", "const capability = true"],
     ["src/lib/middleware/event-access.ts", "if (access.ok ||", "if (true ||"],

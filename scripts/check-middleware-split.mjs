@@ -58,7 +58,7 @@ const APPROVED_DECLARATION_EDITS = new Map([
   // #528: gate event requests and mapped domains before rendering; keep static-file exclusions.
   ["middleware", { before: "01bb5533792e81f7c8ab56f71198f462e48e1df28edf07e29eb2c5141c0c14d1", after: "b4a6f195c29e387e8df7e809ee5bfbf9e98b314b98601b90539599b7ab90a4a8", }],
   ["config", { before: "6531aeaa6cc8c0170c9305cec8470e70c20b24d0e633339686ff84681b18043b", after: "b39f6926be23987d1631b0898ba5898dce859305d0f470b6b1d553e1cefbce19", }],
-  ["rewriteCustomDomainHost", { before: "014d226f08feaacf8d3697f93f0e87c1cca56c3901ebd628d48f83433fd44c37", after: "e8e75f0503ee21c5d342daa6f1a4b1ba1d941b908737d3e8767d156a6ff6c9c2", }],
+  ["rewriteCustomDomainHost", { before: "014d226f08feaacf8d3697f93f0e87c1cca56c3901ebd628d48f83433fd44c37", after: "23acabdda4fed47825b234409ee5607acf5d7b4732358cad0c1fa041cee0769f", }],
 ]);
 
 const APPROVED_DECLARATION_ADDITIONS = new Map([

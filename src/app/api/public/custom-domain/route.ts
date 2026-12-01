@@ -27,6 +27,7 @@ export const dynamic = "force-dynamic";
  */
 export async function GET(request: NextRequest) {
   try {
+    const unavailable = new NextResponse(null, { status: 404, headers: { 'Cache-Control': 'private, no-store' } });
     const parsed = parseQuery(customDomainQuerySchema, request);
     if (parsed instanceof Response) return parsed;
     const hostParam =
@@ -36,20 +37,12 @@ export async function GET(request: NextRequest) {
     const host = normalizeHostHeader(hostParam);
 
     if (!host || isPlatformHost(host)) {
-      return NextResponse.json(
-        { slug: null, host },
-        {
-          status: 404,
-          headers: {
-            "Cache-Control": "public, s-maxage=30, stale-while-revalidate=60",
-          },
-        },
-      );
+      return unavailable;
     }
 
     const domain = normalizeCustomDomain(host);
     if (!domain) {
-      return NextResponse.json({ slug: null, host }, { status: 404 });
+      return unavailable;
     }
 
     const event = await prisma.event.findUnique({
@@ -58,19 +51,11 @@ export async function GET(request: NextRequest) {
     });
 
     if (!event) {
-      return NextResponse.json(
-        { slug: null, host: domain },
-        {
-          status: 404,
-          headers: {
-            "Cache-Control": "public, s-maxage=30, stale-while-revalidate=60",
-          },
-        },
-      );
+      return unavailable;
     }
 
     const access = await requirePublicEventAccess(request, event.slug);
-    if (!access.ok) return access.response;
+    if (!access.ok) return access.response.status === 404 ? unavailable : access.response;
     return NextResponse.json(
       { slug: event.slug, host: domain, status: event.status },
       {

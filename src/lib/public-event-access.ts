@@ -72,7 +72,7 @@ export async function resolvePublicEventAccess(
   if (published && (event.visibility == null || event.visibility === 'PUBLIC')) {
     return { ok: true, event };
   }
-  if (event.accessPasswordHash && hasValidEventAccessCookie(
+  if (published && event.accessPasswordHash && hasValidEventAccessCookie(
     cookieToken, event.slug, event.accessPasswordHash, options.now
   )) return { ok: true, event };
 

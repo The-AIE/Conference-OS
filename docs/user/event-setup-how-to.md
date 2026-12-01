@@ -60,9 +60,9 @@ Do not use **Published** as a substitute for completing the readiness work.
 Publishing changes public visibility; it does not validate prices, inventory,
 policy content, links, provider configuration, or schedule quality.
 
-General event pages, downloads, APIs and share images require a published/completed public event, a valid event unlock cookie, or event staff access. Shipped static assets remain public.
+General event pages, downloads, APIs and share images require a published/completed public event, a valid event unlock cookie on a published/completed event, or event staff access. Shipped static assets remain public.
 
-Draft events and private events without passwords have no anonymous access page. Published password prompts show only “Private event”, password instructions, an “Access password” field and “Continue”; no event branding, social links, content, custom markup or trackers appear.
+Draft events and private events without passwords have no anonymous access page. Without staff or capability access, unmapped custom domains and domains bound to unpublished or private-without-password events return the same empty, non-cacheable 404. Published password prompts show only “Private event”, password instructions, an “Access password” field and “Continue”; no event branding, social links, content, custom markup or trackers appear.
 
 Issued capabilities authorize only their named resource, independently of event publication; they do not unlock neighboring pages or add the general event shell, custom head markup, or trackers. Ordinary public group registration without an order token keeps the complete event shell. Leaving a minimal capability or unlock shell reloads the document so subsequent schedule navigation has the theme, footer, consent controls, toasts and error boundary. Checks differ by capability. In particular, shared-report and group-order management links do **not** expire. The table describes bearer access; signed-in owner/staff paths have separate authorization.
 
@@ -86,7 +86,7 @@ Issued capabilities authorize only their named resource, independently of event 
 
 Unsubscribe links and signed webhooks retain their separate checks.
 
-Without staff access or a current unlock, unpublished events refuse anonymous registration, group claims without an invitation token, volunteer interest, public pages (including save-the-date and notify), and demo previews. Media, media-partner and scholarship confirmation pages have application IDs or delivery flags, not bearer-token authorization, and also stay closed.
+Without staff access, unpublished events refuse anonymous registration, group claims without an invitation token, volunteer interest, public pages (including save-the-date and notify), and demo previews, even with a previously issued password unlock. Media, media-partner and scholarship confirmation pages have application IDs or delivery flags, not bearer-token authorization, and also stay closed.
 
 Changing the event password invalidates earlier unlock cookies. When rate limiting is enabled, the form allows ten attempts per event/client address in fifteen minutes (shared database buckets in production; in-memory buckets locally, in tests and previews). Configure `EVENT_ACCESS_SECRET` (or `NEXTAUTH_SECRET` / `CLERK_SECRET_KEY`) outside development.
 

@@ -42,7 +42,7 @@ async function rewriteCustomDomainHost(
 
   try {
     const slug = await resolveEventAccessReference('domain', host);
-    if (!slug) return null;
+    if (!slug) return withCspHeader(new NextResponse(null, { status: 404, headers: { 'Cache-Control': 'private, no-store' } }), req);
 
     const mapped = mapCustomDomainPath(pathname, slug);
     const accessResponse = await enforceEventAccess(req, mapped);
