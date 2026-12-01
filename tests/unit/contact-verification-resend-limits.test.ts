@@ -11,13 +11,15 @@ import { _resetRateLimitForTests, _setRateLimitBackendForTests, _setRateLimitSto
 const state = vi.hoisted(() => ({
   ip: '192.0.2.1',
   race: '',
+  actor: null as { id: string; verifiedEmails?: string[] } | null,
+  beforeIssue: undefined as (() => void) | undefined,
   warn: vi.fn(),
   row: {} as Record<string, unknown>,
   writes: 0,
   deliveries: [] as string[],
 }));
 vi.mock('@/lib/logger', async (importOriginal) => ({ ...await importOriginal<typeof Logger>(), logWarn: state.warn }));
-vi.mock('@/lib/auth', () => ({ getCurrentUser: async () => null }));
+vi.mock('@/lib/auth', () => ({ getCurrentUser: async () => state.actor }));
 vi.mock('next/headers', () => ({
   headers: async () => new Headers({ 'x-forwarded-for': state.ip }),
   cookies: async () => ({ get: () => undefined }),
@@ -33,7 +35,11 @@ vi.mock('@/lib/twilio', () => ({
 }));
 vi.mock('@/lib/db', () => ({ prisma: { registration: {
   findFirst: async () => ({ ...state.row }),
-  findUnique: async () => ({ ...state.row }),
+  findUnique: async () => {
+    state.beforeIssue?.();
+    state.beforeIssue = undefined;
+    return { ...state.row };
+  },
   update: async ({ data }: { data: Record<string, unknown> }) => {
     state.writes++; Object.assign(state.row, data); return state.row;
   },
@@ -66,6 +72,7 @@ beforeEach(() => {
   _resetRateLimitForTests();
   _setRateLimitBackendForTests('memory');
   state.race = ''; state.warn.mockClear();
+  state.actor = null; state.beforeIssue = undefined;
   state.ip = '192.0.2.1'; state.writes = 0; state.deliveries = [];
   state.row = {
     id: 'registration', clerkUserId: 'user_owner', transferCount: 0,
@@ -79,6 +86,37 @@ beforeEach(() => {
 afterEach(() => { vi.useRealTimers(); vi.unstubAllEnvs(); _resetRateLimitForTests(); });
 
 describe.each(['email', 'phone'] as const)('stored resend limits for %s (#527)', (channel) => {
+  it.each(['signed token', 'matching account', 'verified email'])('rejects a transfer between %s authorization and issuance without spending recipient capacity', async (caller) => {
+    // The old holder proves ownership of this registration at generation zero.
+    if (caller === 'matching account') state.actor = { id: 'user_owner' };
+    if (caller === 'verified email') state.actor = { id: 'user_email', verifiedEmails: ['attendee@example.test'] };
+    if (caller !== 'signed token') proof = '';
+    let successor: Record<string, unknown> = {};
+    state.beforeIssue = () => {
+      // Transfer commits after loadOwnedRegistration, before the issuance read.
+      Object.assign(state.row, {
+        transferCount: 1, clerkUserId: 'user_recipient',
+        email: 'recipient@example.test', phone: '+15555550128',
+        emailVerifyTokenHash: 'recipient-email-digest', phoneVerifyCodeHash: 'recipient-phone-digest',
+      });
+      successor = { ...state.row };
+    };
+    expect(await resend(channel)).toEqual({ error: 'Verification could not be started for this registration.' });
+    expect(state.row).toEqual(successor);
+    expect(state.writes).toBe(0);
+    expect(state.deliveries).toEqual([]);
+
+    // The recipient can immediately use all five attempts; neither window was spent.
+    state.actor = null;
+    proof = issueConfirmationToken('registration', 'summit', undefined, undefined, undefined, 1)!;
+    for (let i = 0; i < 5; i++) {
+      state.ip = `192.0.2.${i + 2}`;
+      expect(await resend(channel)).toEqual(sent(channel));
+      vi.advanceTimersByTime(VERIFY_RESEND_COOLDOWN_MS + 1);
+    }
+    expect(state.writes).toBe(5);
+    expect(state.deliveries).toEqual(Array(5).fill(channel));
+  });
   it('rejects several addresses during the cooldown without writing or delivering', async () => {
     expect(await resend(channel)).toEqual(sent(channel));
     const stored = { ...state.row };

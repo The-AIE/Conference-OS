@@ -227,6 +227,7 @@ export async function resendContactVerificationAction(input: {
   const delivery = await issueAndSendContactVerification({
     registrationId: registration.id,
     channels: input.channel,
+    expectedTransferCount: registration.transferCount ?? 0,
   });
   const status =
     input.channel === 'email' ? delivery.email : delivery.phone;

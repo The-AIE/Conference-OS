@@ -57,6 +57,8 @@ export async function issueAndSendContactVerification(input: {
   registrationId: string;
   /** When email, only re-issue email. When 'phone', only phone. Default both. */
   channels?: 'email' | 'phone' | 'both';
+  /** Holder generation authorized by the resend action; omitted for initial issuance. */
+  expectedTransferCount?: number;
   now?: Date;
 }): Promise<IssueContactVerificationResult> {
   const now = input.now ?? new Date();
@@ -84,6 +86,8 @@ export async function issueAndSendContactVerification(input: {
     },
   });
   if (!registration) return result;
+  if (input.expectedTransferCount !== undefined &&
+      (registration.transferCount ?? 0) !== input.expectedTransferCount) return result;
 
   // Reserve cooldown before daily capacity so concurrent losers do not spend it.
   // Both windows belong to the current holder and use the existing limiter store.
