@@ -527,8 +527,8 @@ export async function createRegistration(
       }
     }
 
-    // Store contact verification tokens even when delivery providers are unconfigured. Verification
-    // send failures must not invalidate completed registration.
+    // Attempt contact verification; the service records unavailable issuance without identifiers.
+    // Verification failures must not invalidate completed registration.
     try {
       await issueAndSendContactVerification({
         registrationId: registration.id,
