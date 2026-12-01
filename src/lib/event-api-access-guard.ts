@@ -54,9 +54,9 @@ export const EVENT_API_ACCESS_EXCEPTIONS: Record<string, string> = Object.fromEn
     'src/app/api/v1/events/[slug]/stats/route.ts', 'src/app/api/v1/events/route.ts', ],
 }).flatMap(([reason, paths]) => paths.map((path) => [path, reason])));
 export function eventApiAccessViolations(sources: Record<string, string>, exceptions = EVENT_API_ACCESS_EXCEPTIONS, middleware = EVENT_API_MIDDLEWARE_ROUTES): string[] {
-  return Object.keys(sources).filter((path) => !(sourceHasMarker(sources[path], { text: 'requirePublicEventAccess', call: true }) ||
-    Object.hasOwn(exceptions, path) || Object.hasOwn(middleware, path)));
+  return Object.keys(sources).filter((path) => { if (sourceHasMarker(sources[path], { text: 'requirePublicEventAccess', call: true }) ||
+    Object.hasOwn(exceptions, path) || Object.hasOwn(middleware, path)) return false; return true; });
 }
 export function eventCapabilityAccessViolations(sources: Record<string, string>): string[] {
-  return EVENT_CAPABILITY_ROUTES.filter(([, file, check]) => !sourceHasMarker(sources[file] ?? '', { text: check, call: true })).map(([, file]) => file);
+  return EVENT_CAPABILITY_ROUTES.filter(([, file, check]) => { if (sourceHasMarker(sources[file] ?? '', { text: check, call: true })) return false; return true; }).map(([, file]) => file);
 }
