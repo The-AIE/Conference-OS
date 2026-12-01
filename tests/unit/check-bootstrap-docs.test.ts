@@ -174,3 +174,20 @@ describe("findBootstrapDocDrift", () => {
     expect(report).not.toMatch(/sk_live_|sk_test_|whsec_|password|secret_value/i);
   });
 });
+
+it('recognizes the exact optional and production-secret catalog levels (#534)', () => {
+  expect(parseBootstrapCatalog(`
+    { key: 'NEXTAUTH_SECRET', level: 'optional' },
+    { key: 'SECRETS_ENCRYPTION_KEY', level: 'required-secrets' },
+    { key: 'UNKNOWN_LEVEL_KEY', level: 'arbitrary' },
+  `)).toEqual([
+    { key: 'NEXTAUTH_SECRET', level: 'optional' },
+    { key: 'SECRETS_ENCRYPTION_KEY', level: 'required-secrets' },
+  ]);
+});
+it('still rejects missing production-secret documentation (#534)', () => {
+  const input = { catalog: [{ key: 'SECRETS_ENCRYPTION_KEY', level: 'required-secrets' }],
+    envKeys: [{ key: 'SECRETS_ENCRYPTION_KEY', unregistered: false }], runbookText: '' };
+  expect(findBootstrapDocDrift(input).missingFromRunbook).toEqual(['SECRETS_ENCRYPTION_KEY']);
+  expect(isDriftFree(findBootstrapDocDrift({ ...input, runbookText: 'SECRETS_ENCRYPTION_KEY' }))).toBe(true);
+});

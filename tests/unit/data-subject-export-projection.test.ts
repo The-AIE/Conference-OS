@@ -48,7 +48,7 @@ function fixtureProvenance(policy: ExportPolicy): ExportProvenance {
 }
 function project(model: string, overrides: Record<string, unknown> = {}, ordinal = 1, provenance?: ExportProvenance) {
   const policy = EXPORT_POLICIES.find(p => p.model === model)!;
-  return projectExportRow(model, { ...fixture(policy), ...overrides }, subject, ordinal, provenance ?? fixtureProvenance(policy));
+  return projectExportRow(model, { ...fixture(policy), registrationId: "subject", questionId: "diet", question: { label: "Dietary needs" }, ...overrides }, subject, ordinal, provenance ?? fixtureProvenance(policy));
 }
 afterEach(() => vi.unstubAllEnvs());
 
@@ -229,6 +229,11 @@ describe("shared JSON keys and leaves", () => {
     expect(project("CfpSubmission", { bio: "a".repeat(EXPORT_PROJECTION_LIMITS.text) }).bio).toHaveLength(EXPORT_PROJECTION_LIMITS.text);
     expect(project("CfpSubmission", { bio: "a".repeat(EXPORT_PROJECTION_LIMITS.text + 1) }).bio).toBe("[redacted]");
     expect(maskExportJson({ ["a".repeat(EXPORT_PROJECTION_LIMITS.text + 1)]: null }, subject)).toEqual({ entries: [{ key: "_redacted_1", value: "[redacted]" }] });
+  });
+  it.each(['Preferences', ''])('opens authenticated sealed answers after a label change: %s (#534)', label => {
+    vi.stubEnv('SECRETS_ENCRYPTION_KEY', randomBytes(32).toString('base64'));
+    const value = sealJsonField('private answer', FIELD_AAD.REGISTRATION_ANSWER_SENSITIVE);
+    expect(project('RegistrationAnswer', { value, question: { label } }).value).toBe('private answer');
   });
   it("decrypts answers before projection and never emits ciphertext or decryption errors", () => {
     vi.stubEnv("SECRETS_ENCRYPTION_KEY", randomBytes(32).toString("base64"));
