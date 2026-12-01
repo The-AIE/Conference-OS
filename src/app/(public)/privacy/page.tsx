@@ -18,7 +18,7 @@ export default function PrivacyPolicyPage() {
   return (
     <LegalDocumentPage
       docType="PRIVACY"
-      fallbackLastUpdated="2026-11-30"
+      fallbackLastUpdated="2026-12-01"
       fallbackTitle="Privacy Policy"
       fallback={<PrivacyTemplateFallback />}
     />
@@ -107,8 +107,8 @@ function PrivacyTemplateFallback() {
         agents, campaign fields, advertising click IDs, and keywords. If consent
         is still granted at registration, visitor and campaign attribution,
         including click IDs from the same event, can be joined to the registration.
-        Declining stops tracking and new registration attribution on the next
-        request; it does not erase previously collected records. Use Cookie
+        When your browser saves your declined choice, tracking and new registration
+        attribution stop on the next request; it does not erase previously collected records. Use Cookie
         preferences in the public footer to change your choice, and see the
         Cookie Policy for cookie durations and removal.
       </p>

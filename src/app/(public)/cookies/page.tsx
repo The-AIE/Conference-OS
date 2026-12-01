@@ -18,7 +18,7 @@ export default function CookiePolicyPage() {
   return (
     <LegalDocumentPage
       docType="COOKIE"
-      fallbackLastUpdated="2026-11-30"
+      fallbackLastUpdated="2026-12-01"
       fallbackTitle="Cookie Policy"
       fallback={<CookieTemplateFallback />}
     />
@@ -132,8 +132,7 @@ function CookieTemplateFallback() {
         </li>
       </ul>
       <p>
-        Choosing Decline after accepting saves the new choice and reloads the
-        page. On the next request without granted consent, the first-party
+        When your browser saves Decline after you accepted, the page reloads. On the next request without granted consent, the first-party
         tracking API records nothing and registration skips attribution.
         The next public navigation or tracking request expires existing cos_vid,
         cos_utm_first, and cos_utm_last cookies. Withdrawal does not erase
