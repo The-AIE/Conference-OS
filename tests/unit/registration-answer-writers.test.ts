@@ -7,13 +7,12 @@ import { execFileSync } from 'node:child_process';
 import { readFileSync } from 'node:fs';
 import ts from 'typescript';
 import { expect, it } from 'vitest';
-// Exact calls: submission writes use toRegistrationAnswerCreateRows; two DSR writes only redact.
+// Exact calls: submission writes use toRegistrationAnswerCreateRows; the DSR write only redacts.
 const allowed: string[] = [
   'src/app/(public)/events/[eventSlug]/invite/actions.ts:7d5f8491e73b21b5b2fe1f25b69a1b767038c9f451c6511235a7e7cba8e1daec',
   'src/app/(public)/events/[eventSlug]/register/actions.ts:7d5f8491e73b21b5b2fe1f25b69a1b767038c9f451c6511235a7e7cba8e1daec',
   'src/app/(public)/events/[eventSlug]/register/actions.ts:7d5f8491e73b21b5b2fe1f25b69a1b767038c9f451c6511235a7e7cba8e1daec',
   'src/app/(public)/events/[eventSlug]/register/group/actions.ts:6264a71e1a3bbffd3631843173665fb39626aa783bd3b88071d788882d58e387',
-  'src/lib/data-subject-rights/erase.ts:f9f90794de4f8b5c9e1ab4e413e2936cf25d4a56fc3fb301008bf00b5cb8f674',
   'src/lib/data-subject-rights/erasure-adapters.ts:e614984dc413688cb676ddbf8302338ebe790035c9669dd6c859aae1e5b19656',
   'src/lib/eventbrite/write.ts:056cf101b5e4836461c3a7cd621f51e83aab84988a78bc0f62d9f85dd01de12f',
   'src/lib/services/sponsorship.ts:7d5f8491e73b21b5b2fe1f25b69a1b767038c9f451c6511235a7e7cba8e1daec',
@@ -40,12 +39,13 @@ it('allows only the reviewed answer write entries (#534)', () => {
     .flatMap(f => writers(f, readFileSync(f, 'utf8'))).sort()).toEqual([...allowed].sort());
 });
 it.each([
+  'db.registrationAnswer.updateMany({data:{value: "[redacted]"}})',
   'db.registrationAnswer.create({data:{value: input}})',
   'db.registrationAnswer["upsert"]({create:{value: input}})',
   'db["registrationAnswer"].create({data:{value: input}})',
   'db.registration.create({data:{answers:{create:{value: input}}}})',
 ])('detects a new or altered writer: %s (#534)', source => {
-  const entries = writers('src/lib/eventbrite/write.ts', source);
+  const entries = writers(source.includes('updateMany') ? 'src/lib/data-subject-rights/erase.ts' : 'src/lib/eventbrite/write.ts', source);
   expect(entries).toHaveLength(1);
   expect(allowed).not.toContain(entries[0]);
 });
