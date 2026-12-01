@@ -4,6 +4,9 @@
  */
 import { test } from 'node:test';
 import assert from 'node:assert/strict';
+import { mkdtempSync, mkdirSync, writeFileSync, symlinkSync, rmSync } from 'node:fs';
+import { join, relative } from 'node:path';
+import { tmpdir } from 'node:os';
 import { EVENT_READER_EXCEPTIONS, unguardedEventReads, listingPredicateSpreads, inspectPublicEventSource, scanPublicEventFiles, publicEventSourcePaths } from './public-event-listing-guard.mjs';
 
 const page = 'src/app/(public)/new-index/page.tsx';
@@ -66,4 +69,15 @@ test('reads files once and bounds traversal, enumeration and aggregate findings 
   const collision = 'const where = {...publicEventListingWhere(), AND: []}';
   assert.deepEqual(scanPublicEventFiles(['src/lib/unrelated.ts'], () => collision).spreads, ['src/lib/unrelated.ts:1']);
   assert.throws(() => listingPredicateSpreads(page, (collision + ';').repeat(101)), /finding limit/);
+});
+test('streams TypeScript files in nested directories without following symlinks (#528)', { timeout: 30_000 }, () => {
+  const root = mkdtempSync(join(tmpdir(), 'public-event-guard-'));
+  try {
+    mkdirSync(join(root, 'nested'));
+    for (const path of ['reader.ts', 'component.tsx', 'ignored.js', 'nested/reader.ts']) writeFileSync(join(root, path), '');
+    symlinkSync(root, join(root, 'nested/loop'));
+    let files;
+    assert.doesNotThrow(() => { files = [...publicEventSourcePaths(root)].map((path) => relative(root, path)).sort(); });
+    assert.deepEqual(files, ['component.tsx', 'nested/reader.ts', 'reader.ts']);
+  } finally { rmSync(root, { recursive: true, force: true }); }
 });
