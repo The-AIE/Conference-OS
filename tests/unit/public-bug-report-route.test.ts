@@ -9,7 +9,7 @@
  * Each guard below is asserted by an effect (status + zero writes), so
  * deleting that guard makes the test fail.
  */
-import { afterAll, beforeEach, describe, expect, it, vi } from 'vitest';
+import { afterEach, afterAll, beforeEach, describe, expect, it, vi } from 'vitest';
 
 const _prevRateLimitDisabled = process.env.RATE_LIMIT_DISABLED;
 process.env.RATE_LIMIT_DISABLED = 'false';
@@ -95,6 +95,8 @@ function makeRequest(
 
 describe('POST /api/public/bug-reports (#2341)', () => {
   beforeEach(() => {
+    vi.stubEnv('VERCEL', '');
+    vi.stubEnv('TRUSTED_PROXY_HOPS', '1');
     _resetRateLimitForTests();
     mocks.bugReportCreate.mockReset();
     mocks.bugReportCreate.mockResolvedValue({ id: 'bug-anon-1' });
@@ -723,3 +725,5 @@ describe('POST /api/public/bug-reports (#2341)', () => {
     expect(data.type).toBe('BUG');
   });
 });
+
+afterEach(() => vi.unstubAllEnvs());

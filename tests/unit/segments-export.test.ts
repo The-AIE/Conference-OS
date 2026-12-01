@@ -3,7 +3,7 @@
  * SPDX-License-Identifier: AGPL-3.0-or-later
  */
 
-import { beforeEach, describe, expect, it, vi } from "vitest";
+import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 import { NextRequest } from "next/server";
 import {
   exportSegmentMembership,
@@ -339,4 +339,25 @@ describe("segment export route authorization", () => {
     const body = new TextDecoder().decode(bytes.subarray(3));
     expect(body).toContain("First Name,Last Name,Email");
   });
+
+  it("stores only the trusted address in the export audit row", async () => {
+    vi.stubEnv('VERCEL', '');
+    vi.stubEnv('TRUSTED_PROXY_HOPS', '1');
+    const rows: Record<string, unknown>[] = [];
+    dbMocks.auditLogCreate.mockImplementation(async ({ data }) => {
+      rows.push(data); return { id: 'audit' };
+    });
+    for (const prefix of ['203.0.113.5', '203.0.113.6']) {
+      const response = await GET(new NextRequest(
+        'https://example.test/organizer/events/ai-summit/segments/export?segmentId=seg_1',
+        { headers: { 'x-forwarded-for': `${prefix}, 198.51.100.7`, 'x-real-ip': prefix,
+          'x-vercel-forwarded-for': prefix, 'cf-connecting-ip': prefix } },
+      ), { params: Promise.resolve({ slug: 'ai-summit' }) });
+      expect(response.status).toBe(200);
+    }
+    expect(rows.map((row) => row.ip)).toEqual(['198.51.100.7', '198.51.100.7']);
+  });
+
 });
+
+afterEach(() => vi.unstubAllEnvs());

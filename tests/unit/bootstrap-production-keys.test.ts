@@ -7,7 +7,6 @@ import path from 'node:path';
 import { describe, expect, it } from 'vitest';
 
 const repoRoot = path.resolve(__dirname, '../..');
-const tsxCli = path.join(repoRoot, 'node_modules/tsx/dist/cli.mjs');
 
 function runDoctorResult(
   args: string[],
@@ -15,7 +14,7 @@ function runDoctorResult(
 ) {
   const result = spawnSync(
     process.execPath,
-    [tsxCli, 'scripts/bootstrap.ts', ...args],
+    ['--import', 'tsx', 'scripts/bootstrap.ts', ...args],
     {
       cwd: repoRoot,
       encoding: 'utf8',
@@ -294,5 +293,16 @@ describe('bootstrap production key validation', () => {
     });
 
     expect(output).not.toContain('Clerk not fully configured');
+  });
+});
+
+describe('bootstrap trusted proxy configuration (#533)', () => {
+  it.each(['0', '1', '2'])('accepts an exact trusted hop count %s', (value) => {
+    expectStatus(runDoctor([], { TRUSTED_PROXY_HOPS: value }), 'TRUSTED_PROXY_HOPS', '✓');
+  });
+  it.each(['-1', '1.5', 'abc', '01', '99999999999999999'])('reports invalid trusted hop count %s', (value) => {
+    const output = runDoctor([], { TRUSTED_PROXY_HOPS: value });
+    expectStatus(output, 'TRUSTED_PROXY_HOPS', '△ check');
+    expect(output).toContain('must be a nonnegative safe integer');
   });
 });

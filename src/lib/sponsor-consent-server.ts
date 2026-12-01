@@ -3,6 +3,8 @@
  * SPDX-License-Identifier: AGPL-3.0-or-later
  */
 
+import { trustedClientAddress } from '@/lib/client-address';
+
 /**
  * Server-only helpers for sponsor consent: request IP + best-effort capture
  * after registration so a consent write never fails the ticket purchase.
@@ -20,17 +22,11 @@ import {
 
 const log = createLogger("lib-sponsor-consent-server");
 
-/** Best-effort client IP from proxy headers. */
+/** Client address from the shared trusted-proxy resolver. */
 export async function resolveConsentSourceIp(): Promise<string | undefined> {
   try {
     const requestHeaders = await headers();
-    const forwarded = requestHeaders
-      .get('x-forwarded-for')
-      ?.split(',')[0]
-      ?.trim();
-    if (forwarded) return forwarded;
-    const realIp = requestHeaders.get('x-real-ip')?.trim();
-    if (realIp) return realIp;
+    return trustedClientAddress({ headers: requestHeaders }) ?? undefined;
   } catch {
     // headers() unavailable outside a request context (e.g. some tests).
   }

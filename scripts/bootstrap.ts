@@ -151,6 +151,10 @@ const CHECKS: Check[] = [
     } },
   { key: 'NEXT_PUBLIC_APP_URL', level: 'required', hint: 'Canonical deployment URL, no trailing slash.',
     validate: v => v.startsWith('http') && !v.endsWith('/') ? null : 'must start with http(s) and have no trailing slash' },
+  { key: 'TRUSTED_PROXY_HOPS', level: 'feature', feature: 'Trusted reverse proxy',
+    hint: 'Exact trusted proxy count; isolate the origin. 0 ignores forwarding headers outside Vercel. See docs/user/self-hosting.md.',
+    validate: v => /^(0|[1-9]\d*)$/.test(v) && Number.isSafeInteger(Number(v)) ? null : 'must be a nonnegative safe integer' },
+
   { key: 'NEXT_PUBLIC_CLERK_PUBLISHABLE_KEY', level: 'required-prod', hint: 'Clerk dashboard → API Keys. Without configured keys, protected routes fail closed to /setup-required.',
     validate: v => validateKeyPrefix(v, 'pk_', 'pk_live_') },
   { key: 'CLERK_SECRET_KEY', level: 'required-prod', hint: 'Clerk dashboard → API Keys.',

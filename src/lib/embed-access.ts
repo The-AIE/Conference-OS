@@ -9,6 +9,8 @@
  * only one exists and accepting either when both exist.
  */
 
+import { trustedClientAddress } from '@/lib/client-address';
+
 export type EmbedAccessInput = {
   enabled: boolean;
   allowedDomains: string[];
@@ -234,20 +236,9 @@ export function hostFromOriginOrReferer(
   return null;
 }
 
-/**
- * Best-effort client IP from common proxy headers (first hop).
- */
+/** Header adapter for the shared trusted address resolver (Edge-compatible). */
 export function clientIpFromHeaders(headers: {
   get(name: string): string | null;
 }): string | null {
-  const forwarded = headers.get("x-forwarded-for");
-  if (forwarded) {
-    const first = forwarded.split(",")[0]?.trim();
-    if (first) return first;
-  }
-  const realIp = headers.get("x-real-ip")?.trim();
-  if (realIp) return realIp;
-  const cf = headers.get("cf-connecting-ip")?.trim();
-  if (cf) return cf;
-  return null;
+  return trustedClientAddress({ headers });
 }

@@ -3,6 +3,8 @@
  * SPDX-License-Identifier: AGPL-3.0-or-later
  */
 
+import { trustedClientAddress } from '@/lib/client-address';
+
 /**
  * Guardrails for the AI support agent.
  *
@@ -155,9 +157,7 @@ export function rateLimit(key: string, now: number): ScreenResult {
   return { ok: true };
 }
 
-/** Extract a best-effort client IP for rate-limit keying. */
+/** Use the same trusted address as the durable limiter. */
 export function clientKey(request: Request, eventId: string): string {
-  const fwd = request.headers.get("x-forwarded-for");
-  const ip = fwd ? fwd.split(",")[0].trim() : request.headers.get("x-real-ip") || "unknown";
-  return `${eventId}:${ip}`;
+  return `${eventId}:${trustedClientAddress(request) ?? 'unknown'}`;
 }
