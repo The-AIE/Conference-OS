@@ -4,7 +4,7 @@
  */
 import assert from "node:assert/strict";
 import { execFileSync, spawnSync } from "node:child_process";
-import { cpSync, existsSync, mkdirSync, mkdtempSync, readFileSync, rmSync, writeFileSync } from "node:fs";
+import { cpSync, existsSync, mkdirSync, mkdtempSync, readFileSync, readdirSync, rmSync, symlinkSync, writeFileSync } from "node:fs";
 import net from "node:net";
 import { tmpdir } from "node:os";
 import path from "node:path";
@@ -311,9 +311,36 @@ test("verifyFull uses the same DNS and IP identity policy", () => {
   }
 });
 
-test("Prisma subprocesses receive verified TLS and intact credentials", (t) => {
-  const dir = mkdtempSync(path.resolve(".audit/prisma-tls-"));
+function maintenanceTestDirectory(t, prefix) {
+  // Own the parent as well as the fixture; never depend on or remove shared .audit.
+  const parent = mkdtempSync(path.resolve(".maintenance-tls-"));
+  t.after(() => rmSync(parent, { recursive: true, force: true }));
+  return mkdtempSync(path.join(parent, prefix));
+}
+
+test("maintenance subprocess tests pass without a pre-existing audit directory", (t) => {
+  const dir = mkdtempSync(path.resolve(".maintenance-tls-regression-"));
   t.after(() => rmSync(dir, { recursive: true, force: true }));
+  symlinkSync(path.resolve("scripts"), path.join(dir, "scripts"), "dir");
+  assert.equal(existsSync(path.join(dir, ".audit")), false);
+  const names = [
+    "Prisma subprocesses receive verified TLS and intact credentials",
+    "maintenance policy imports without dependencies from a non-repository cwd",
+  ];
+  const env = { ...process.env };
+  delete env.NODE_TEST_CONTEXT;
+  const result = spawnSync(process.execPath, ["--test", "--test-reporter=tap",
+    `--test-name-pattern=^(${names.join("|")})$`,
+    path.resolve("scripts/maintenance-database-tls.test.mjs")], { cwd: dir, env, encoding: "utf8" });
+  assert.equal(result.status, 0, result.stdout + result.stderr);
+  for (const name of names) assert.ok(result.stdout.includes(` ${name}\n`), name);
+  assert.match(result.stdout, /# pass 2\n/);
+  assert.equal(existsSync(path.join(dir, ".audit")), false);
+  assert.deepEqual(readdirSync(dir), ["scripts"]);
+});
+
+test("Prisma subprocesses receive verified TLS and intact credentials", (t) => {
+  const dir = maintenanceTestDirectory(t, "prisma-tls-");
   const ca = path.join(dir, "root.pem"); writeFileSync(ca, rootCertificates[0]);
   for (const host of ["database.example", "203.0.113.5", "[2001:db8::5]"]) {
     for (const query of ["", "sslmode=verify-full", `sslmode=verify-full&sslrootcert=${encodeURIComponent(ca)}`]) {
@@ -354,8 +381,7 @@ test("connection diagnostics preserve only safe classifications and sanitized ca
 });
 
 test("maintenance policy imports without dependencies from a non-repository cwd", (t) => {
-  const dir = mkdtempSync(path.resolve(".audit/import-tls-"));
-  t.after(() => rmSync(dir, { recursive: true, force: true }));
+  const dir = maintenanceTestDirectory(t, "import-tls-");
   mkdirSync(path.join(dir, "node_modules/pg"), { recursive: true });
   writeFileSync(path.join(dir, "package.json"), "{}");
   writeFileSync(path.join(dir, "node_modules/pg/index.js"), 'throw new Error("unexpected cwd driver");');
