@@ -39,13 +39,16 @@ Conference OS integrates with several services. Here's every account organized b
 |---------|---------|---------|------------|------|
 | **[Neon](https://neon.tech)** | PostgreSQL database hosting (all environments) | neon.tech | Yes | Free → paid tiers |
 
-Only `DATABASE_URL` and `NEXT_PUBLIC_APP_URL` are level `required` to boot
-(`.env.example` lines 20–32; `scripts/bootstrap.ts` CHECKS for those keys at
-level `required`). The services below are account-backed `required-prod` items —
+Local development requires `DATABASE_URL` and `NEXT_PUBLIC_APP_URL`. Production builds and runtime also require `SECRETS_ENCRYPTION_KEY` (base64 of 32 random bytes) and `NEXTAUTH_SECRET` or `CLERK_SECRET_KEY`.
+The encryption requirement applies to `VERCEL_ENV=production`, `NEXT_PUBLIC_APP_ENV=production`, and `NODE_ENV=production` except exact Vercel `preview`/`development` unless the app marker is production. Unknown/empty markers do not exempt production Node; no missing-key bypass exists. Preserve existing encryption keys.
+Doctor retains deployment-based provider key checks and database isolation; Node production adds only encryption/signing requirements.
+
+The services below are account-backed `required-prod` items —
 the app process can start without them locally, but authenticated work, payments,
 and transactional email will not function until configured. Full `required-prod`
-also includes self-generated secrets (`CRON_SECRET`, `SECRETS_ENCRYPTION_KEY`)
-listed later (`scripts/bootstrap.ts` levels `required-prod`).
+also includes the self-generated `CRON_SECRET`. `SECRETS_ENCRYPTION_KEY` is
+listed later at bootstrap level `required-secrets`, which is enforced whenever
+the production-secrets predicate holds.
 
 | Service | Purpose | Sign Up | Free Tier? | Cost |
 |---------|---------|---------|------------|------|
@@ -198,7 +201,10 @@ any authenticated surface. In practice you want these locally.
 | `NEXT_PUBLIC_CLERK_PUBLISHABLE_KEY` | Clerk | Dashboard > API Keys > Publishable key (`pk_test_` outside production) |
 | `CLERK_SECRET_KEY` | Clerk | Dashboard > API Keys > Secret keys (`sk_test_` outside production) |
 
-### Required in production only (level `required-prod`)
+### Production requirements (including level `required-prod`)
+
+Production and preview boot require `NEXTAUTH_SECRET` or `CLERK_SECRET_KEY`. Generate a separate random signing value with `openssl rand -base64 32` when Clerk is absent. Disposable CI jobs must retain generated encryption/signing material across build and start; #567 supplies them to `ci.yml` and `clerk-authz-matrix.yml`.
+The registry marks `NEXTAUTH_SECRET`, `CONFIRMATION_TOKEN_SECRET`, and `EVENT_ACCESS_SECRET` optional. The latter two override NEXTAUTH_SECRET, then CLERK_SECRET_KEY. `COMM_PREFERENCE_TOKEN_SECRET` is an unregistered optional override falling back only to CLERK_SECRET_KEY; without either, preference-token issuance is disabled.
 
 Not needed for local development. `npm run bootstrap -- --prod` enforces all of
 these, including live-mode key prefixes.

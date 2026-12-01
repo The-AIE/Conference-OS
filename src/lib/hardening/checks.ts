@@ -25,7 +25,6 @@ import {
   validateClerkProductionKeys,
 } from "@/lib/clerk-production-keys";
 import {
-  decodeSecretsEncryptionKeyBytes,
   isProductionSecretsEnvironment,
   validateSecretsEncryptionKey,
 } from "@/lib/secrets-encryption-key-guard";
@@ -430,7 +429,6 @@ function checkSecretsEncryptionKey(
         "Generate: openssl rand -base64 32",
         "Set SECRETS_ENCRYPTION_KEY in the Production environment scope only (and any other true production deploys).",
         "Redeploy Production.",
-        "Do not leave ALLOW_MISSING_SECRETS_ENCRYPTION_KEY=1 on a real production deploy.",
       ],
       console: "Vercel → Project → Settings → Environment Variables (Production)",
       permission: "Project Developer or higher",
@@ -448,39 +446,10 @@ function checkSecretsEncryptionKey(
     );
   }
 
-  const missingKeyOverride = envFlag(
-    ctx.env,
-    "ALLOW_MISSING_SECRETS_ENCRYPTION_KEY",
-  );
-  if (missingKeyOverride) {
-    const decoded = decodeSecretsEncryptionKeyBytes(
-      ctx.env.SECRETS_ENCRYPTION_KEY,
-    );
-    if (!decoded.ok) {
-      return baseResult(
-        meta,
-        "warn",
-        "ALLOW_MISSING_SECRETS_ENCRYPTION_KEY=1 is set and SECRETS_ENCRYPTION_KEY is missing or invalid — production hard-assert suppressed.",
-      );
-    }
-  }
-
   // forceProduction for CLI: overwrite VERCEL_ENV so pure guards do not no-op
   // when the real bag is preview/dev (see envForProductionGate).
   const error = validateSecretsEncryptionKey(envForProductionGate(ctx));
   if (!error) {
-    // The key is valid *right now*, but a live break-glass flag means a
-    // future bad rotation would fail silently instead of hard-asserting.
-    // A stale escape hatch is itself the risk — warn even though nothing
-    // is broken yet.
-    if (missingKeyOverride) {
-      return baseResult(
-        meta,
-        "warn",
-        "SECRETS_ENCRYPTION_KEY is currently valid, but ALLOW_MISSING_SECRETS_ENCRYPTION_KEY=1 " +
-          "is still set — remove it so a future bad rotation fails closed instead of silently.",
-      );
-    }
     return baseResult(
       meta,
       "pass",

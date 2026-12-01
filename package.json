@@ -32,7 +32,7 @@
     "install:promote": "node scripts/promote-install.mjs",
     "harden": "tsx scripts/harden.ts",
     "import:past-events": "node scripts/import-past-events.mjs",
-    "import:eventbrite": "tsx scripts/import-eventbrite-attendees.ts",
+    "import:eventbrite": "node --conditions=react-server --import tsx scripts/import-eventbrite-attendees.ts",
     "test": "vitest run",
     "test:watch": "vitest",
     "test:coverage": "vitest run --coverage",
