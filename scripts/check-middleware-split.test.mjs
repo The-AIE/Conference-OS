@@ -369,7 +369,8 @@ test("only the exact consent-gated attribution declaration is accepted (#529)", 
 
 test("mutation proof recognizes only the exact middleware declaration guard path (#529)", () => {
   assert.equal(isGuardSensorFile("scripts/check-middleware-split.mjs"), true);
-  for (const path of ["scripts/check-middleware-split.test.mjs", "scripts/check-middleware-split-extra.mjs", "src/lib/check-middleware-split.mjs"]) {
+  assert.equal(isGuardSensorFile("src/lib/marketing-attribution.ts"), true);
+  for (const path of ["scripts/check-middleware-split.test.mjs", "scripts/check-middleware-split-extra.mjs", "src/lib/check-middleware-split.mjs", "src/lib/marketing-attribution-extra.ts", "src/lib/marketing-attribution.test.ts"]) {
     assert.equal(isGuardSensorFile(path), false, path);
   }
 });
