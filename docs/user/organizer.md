@@ -124,7 +124,8 @@ an EventSponsor relationship.
 ## Registration and event day
 
 - Registrations are managed inside the event workspace. Capacity and ticket availability must be checked before changing inventory.
-- Ticket sale windows are optional. A missing start makes a ticket available as soon as event sales are open; a missing end leaves it available until another availability rule closes it.
+- Ticket sale windows are optional. A missing start makes a ticket available as soon as event sales are open; a missing end leaves it available until another availability rule closes it. For standalone tickets, the server checks both dates when reserving a single ticket, group order, or invoice order, including requests from an older page. The start and end instants are inclusive. Administrative registrations, comp grants, scholarship approvals, and transfers do not gain a public sale-window restriction.
+- Closing a ticket sale window does not shorten an existing checkout session. A reservation created inside the window can still open Stripe checkout after sales end if its original checkout expiry is at least 30 minutes away; an already-open session remains usable until its checkout expiry. Expired holds cannot start checkout.
 - Stripe checkout is available only when valid Stripe configuration is present. Do not advertise live payments on an installation that still uses test or placeholder keys.
 - Use **Check-in** for attendee lookup and QR scanning. The checked-in state is the attendance record used by attendance-dependent features.
 - Use reports and exports only for the event you are operating, and handle attendee data according to your privacy and retention policy.
