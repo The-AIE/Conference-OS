@@ -2,6 +2,7 @@
  * Copyright (c) 2026 Mark R. Hinkle
  * SPDX-License-Identifier: AGPL-3.0-or-later
  */
+import { readFileSync } from 'node:fs';
 import { describe, expect, it } from 'vitest';
 import {
   isPlaceholderEmail,
@@ -42,4 +43,12 @@ describe('placeholder-contact', () => {
       'https://mars-colonization.demo'
     );
   });
+});
+
+it('intentionally omits the reserved Orbital Summit contact from public prospectus and PDF CTAs', () => {
+  const source = readFileSync('scripts/seed-orbital-summit-2026.ts', 'utf8');
+  const contact = source.match(/supportEmail: "([^"]+)"/)?.[1];
+  expect(contact).toBe('sponsors@orbital-summit.example.invalid');
+  expect(publicContactEmail(contact)).toBeNull();
+  expect(readFileSync('docs/user/event-setup-how-to.md', 'utf8')).toContain('Orbital Summit uses a reserved fictional support email. Public prospectus pages and PDFs intentionally omit its contact email and contact CTA; configure a real organizer contact before using these surfaces for a live event.');
 });

@@ -570,7 +570,7 @@ export async function seedExampleArchive2026(
   };
 }
 
-export async function seedDatabase(prisma: PrismaClient) {
+async function seedDatabaseContents(prisma: PrismaClient) {
   const seedBatch = makeSeedBatch('seed');
   console.log('🌱 Seeding Example Conf sample data (2026 archive + 2027 upcoming)...');
 
@@ -1338,11 +1338,11 @@ export async function seedDatabase(prisma: PrismaClient) {
   );
 }
 
-async function main() {
+export async function seedDatabase() {
   const prisma = createPrismaClient();
-  await assertSeedTargetAllowed(prisma as unknown as DisposableStampClient);
   try {
-    await seedDatabase(prisma);
+    await assertSeedTargetAllowed(prisma as unknown as DisposableStampClient);
+    await seedDatabaseContents(prisma);
   } finally {
     await prisma.$disconnect();
   }
@@ -1370,7 +1370,7 @@ async function seedOrbitalBoothLayouts(
 
   const specs: Spec[] = [
     {
-      name: 'Starlight Loft',
+      name: 'Illustrative Starlight Loft',
       floorPlanUrl: urls.loftFloorPlanUrl,
       displayOrder: 0,
       prefix: 'B',
@@ -1378,7 +1378,7 @@ async function seedOrbitalBoothLayouts(
       cols: 10,
     },
     {
-      name: 'Comet Plaza',
+      name: 'Illustrative Comet Plaza',
       floorPlanUrl: urls.plazaFloorPlanUrl,
       displayOrder: 1,
       prefix: 'M',
@@ -1465,7 +1465,7 @@ const isDirectRun =
   /(?:^|[\\/])prisma[\\/]seed\.(ts|js)$/.test(process.argv[1]);
 
 if (isDirectRun) {
-  main().catch((e) => {
+  seedDatabase().catch((e) => {
     console.error('Seed failed:', e);
     process.exit(1);
   });

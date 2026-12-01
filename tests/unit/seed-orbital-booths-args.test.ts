@@ -480,6 +480,7 @@ describe('seed-orbital-booths disposable stamp (#293)', () => {
     expect(result.code).toBe(1);
     expect(result.logs).toContain(PROCEEDING);
     expect(result.errors).toContain('B-101');
+    expect(result.errors).toBe('Refusing CSV layout with foreign booths (including B-101/M-101 bootstrap inventory).');
     expect(result.calls.layoutCreates).toBe(0);
     expect(result.calls.venueBoothCreates).toBe(0);
     expect(result.calls.disconnects).toBe(1);

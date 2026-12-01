@@ -98,13 +98,26 @@ function unsafeLinks(value) {
   return /(^|\.)(example\.(com|org)|invalid)$/.test(new URL(value).hostname) ? [] : [value];
 }
 
+function seedSources() {
+  return ['prisma/seed.ts', ...globSync(['scripts/seed*.ts', 'scripts/lib/seed*.ts'], { cwd: root })];
+}
+
+function unsafeSeedContacts(source, file) {
+  // Exact read-only legacy cleanup identity, never a newly written contact.
+  if (file === 'scripts/lib/seed-sponsors-inbox.ts') {
+    source = source.replace('where: { messageId: { in: [SEED_UNROUTED_MESSAGE_ID, "seed-1798-unrouted-needs-event@conferenceos.demo"] } },', '');
+  }
+  return [...source.matchAll(/[a-z0-9._%+-]+@(?:[a-z0-9-]+\.)+demo\b/gi)].map((match) => match[0]);
+}
+
 test('demo chrome and seed links use reserved example domains', () => {
   assert.deepEqual(unsafeLinks(example), []);
   for (const file of globSync('prisma/seed-data/*.json', { cwd: root })) {
     assert.deepEqual(unsafeLinks(JSON.parse(readFileSync(resolve(root, file), 'utf8'))), [], file);
   }
-  for (const file of ['prisma/seed.ts', ...globSync('scripts/seed*.ts', { cwd: root })]) {
+  for (const file of seedSources()) {
     const source = readFileSync(resolve(root, file), 'utf8');
+    assert.deepEqual(unsafeSeedContacts(source, file), [], file);
     const links = [...source.matchAll(/(?:\w*Url|website|href):\s*["'](https?:\/\/[^"']+)/g)].map((m) => m[1]);
     assert.deepEqual(unsafeLinks(links), [], file);
   }
@@ -115,4 +128,25 @@ test('footer keeps its original responsive space backgrounds', () => {
   assert.deepEqual(example.footer.backgroundImage, {
     mobileWebp: '/hero-space-bg-mobile.webp', desktopWebp: '/hero-space-bg.webp', fallback: '/hero-space-bg-opt.webp',
   });
+});
+
+
+test('demo seed guard rejects .demo email and Message-ID hosts in both seed directories', () => {
+  for (const file of ['scripts/seed-example.ts', 'scripts/lib/seed-example.ts']) {
+    assert.ok(seedSources().includes('scripts/lib/seed-sponsors-inbox.ts'));
+    for (const source of ['contactEmail: "person@fixture.demo"', 'supportEmail: "person@fixture.demo"', 'email: "person@fixture.demo"', 'const INBOUND_MID = "message@fixture.demo"']) {
+      assert.deepEqual(unsafeSeedContacts(source, file), ['person@fixture.demo'].map((value) => source.includes('message@') ? 'message@fixture.demo' : value));
+    }
+  }
+  assert.deepEqual(unsafeLinks('https://fixture.demo'), ['https://fixture.demo']);
+  assert.deepEqual(unsafeSeedContacts('email: "seed-1798-unrouted-needs-event@conferenceos.demo"', 'scripts/lib/seed-sponsors-inbox.ts'), ['seed-1798-unrouted-needs-event@conferenceos.demo']);
+});
+
+test('owned demo venue creation and reuse write neutral state and postal code', () => {
+  const source = readFileSync(resolve(root, 'scripts/seed-demo.ts'), 'utf8');
+  const venue = source.slice(source.indexOf('async function resolveDemoVenue'), source.indexOf('// ─── Seed body'));
+  assert.doesNotMatch(venue, /state: "NC"|zip: "27601"/);
+  assert.match(venue, /prisma\.venue\.update/);
+  assert.match(venue, /state: "EX"/);
+  assert.match(venue, /zip: "00000"/);
 });

@@ -428,8 +428,8 @@ export function PlaceTriangleMap({
                 </text>
               ))}
             </g>
-            {/* After the lights, so the RTP light (a few units away) cannot cover the diamond. */}
-            <g data-place-hub style={{ transformBox: 'fill-box', transformOrigin: 'center' }}>
+            {/* Decorative hub never intercepts town clicks. */}
+            <g data-place-hub pointerEvents="none" style={{ transformBox: 'fill-box', transformOrigin: 'center' }}>
               <rect
                 x={hub.x - 7}
                 y={hub.y - 7}
@@ -440,8 +440,9 @@ export function PlaceTriangleMap({
               />
             </g>
             <text
+              pointerEvents="none"
               x={hub.x}
-              y={hub.y + 30}
+              y={hub.y - 20}
               textAnchor="middle"
               className="fill-[#ef8b39] text-[14px] uppercase tracking-[0.14em]"
             >

@@ -489,7 +489,21 @@ describe('place map marks', () => {
 });
 
 it('marks a neutral regional hub instead of claiming a fictional venue at a real building', () => {
-  expect(REGIONAL_HUB).toEqual({ label: 'Regional hub', lat: 35.8956, lng: -78.8642 });
+  expect(REGIONAL_HUB).toEqual({ label: 'Regional hub', lat: 35.95, lng: -78.76 });
   const html = renderToStaticMarkup(renderPlace({} as HomeRenderContext, CONFIG) as never);
   expect(hostFrom(html).textContent).toContain('Regional hub');
+});
+
+it('keeps the hub clear of every town hit target and lets RTP receive pointer clicks', () => {
+  const hub = project(REGIONAL_HUB.lat, REGIONAL_HUB.lng);
+  for (const town of TRIANGLE_TOWNS) {
+    const point = project(town.lat, town.lng);
+    expect(Math.hypot(hub.x - point.x, hub.y - point.y)).toBeGreaterThan(7 * Math.SQRT2 + LIGHT_HIT_RADIUS + 4);
+  }
+  const { container } = render(createElement(PlaceTriangleMap, { sectors: SECTORS }));
+  expect(container.querySelector('[data-place-hub]')?.getAttribute('pointer-events')).toBe('none');
+  expect(container.querySelector('[data-place-hub] + text')?.getAttribute('pointer-events')).toBe('none');
+  fireEvent.click(container.querySelector('[data-place-light="rtp"] circle[fill="transparent"]')!);
+  expect((container.querySelector('[data-place-town="rtp"]') as HTMLDetailsElement).open).toBe(true);
+  expect(container.querySelector('[data-place-light="rtp"]')?.getAttribute('data-selected')).toBe('true');
 });

@@ -141,10 +141,13 @@ Mission Assembly Hall in Example City. The original Orbital SVG maps and
 changes; `--apply` writes them after the script checks the database and venue.
 For the main seed, use `--event-slug=example-conf-2027`. Imports use separate
 **CSV Comet Plaza** and **CSV Starlight Loft** layouts and preserve the main seed's
-sample booths. Space Jam creates its own event booth inventory during its seed.
+sample booths, whose layouts are named **Illustrative Comet Plaza** and **Illustrative Starlight Loft**. Legacy CSV layout names are reused and renamed only after collision checks. An older bootstrap sharing those names requires manual reconciliation. Space Jam creates its own event booth inventory during its seed.
 Use venue-approved plans and inventory for a real event. The community Triangle
-map's orange diamond marks the mean of Raleigh, Durham and Chapel Hill town
-centers, labelled **Regional hub**.
+map's orange diamond is an illustrative **Regional hub**, offset from town markers so their click targets remain clear.
+
+Space Jam refreshes its known legacy venue and offsite contact details in place. It removes a duplicate legacy hall only when its six seed rooms and venue have no references; unrelated operator venues remain unchanged.
+
+Orbital Summit uses a reserved fictional support email. Public prospectus pages and PDFs intentionally omit its contact email and contact CTA; configure a real organizer contact before using these surfaces for a live event.
 
 Use **Venues** in the sitewide organizer navigation for reusable physical
 locations that can support multiple events.

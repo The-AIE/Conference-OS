@@ -306,7 +306,7 @@ async function upsertSponsorDealContactLink(
  */
 export async function seedUnroutedNeedsEventEmail(prisma: SeedPrisma): Promise<void> {
   await prisma.unroutedInboundEmail.deleteMany({
-    where: { messageId: SEED_UNROUTED_MESSAGE_ID },
+    where: { messageId: { in: [SEED_UNROUTED_MESSAGE_ID, "seed-1798-unrouted-needs-event@conferenceos.demo"] } },
   });
 
   const rawPayload = {

@@ -66,10 +66,10 @@ export function eventSlugFromArgv(argv: readonly string[]): string {
   return eventSlug;
 }
 
-/** CSV layouts stay separate from the main seed's illustrative B/M booth sets. */
-const FLOOR_LAYOUTS: Record<number, { name: string; floorPlanUrl: string }> = {
-  1: { name: 'CSV Comet Plaza', floorPlanUrl: '/venues/orbital-assembly-hall/plaza.svg' },
-  2: { name: 'CSV Starlight Loft', floorPlanUrl: '/venues/orbital-assembly-hall/loft.svg' },
+/** Legacy CSV names remain identity aliases; the bootstrap has its own names. */
+const FLOOR_LAYOUTS: Record<number, { name: string; legacyName: string; floorPlanUrl: string }> = {
+  1: { name: 'CSV Comet Plaza', legacyName: 'Comet Plaza', floorPlanUrl: '/venues/orbital-assembly-hall/plaza.svg' },
+  2: { name: 'CSV Starlight Loft', legacyName: 'Starlight Loft', floorPlanUrl: '/venues/orbital-assembly-hall/loft.svg' },
 };
 
 function jsonWrite(value: unknown): Prisma.InputJsonValue | typeof Prisma.JsonNull {
@@ -221,6 +221,28 @@ export async function runSeedOrbitalBooths(
     log(`Event: ${event.name} (${event.id}) — venue: ${venue.name} (${venue.id})`);
     log('');
 
+    // Check both identities on every floor before writing anything. A renamed
+    // layout must never hide a collision on the historical name.
+    const resolvedLayouts = new Map<number, Awaited<ReturnType<typeof prisma.venueBoothLayout.findFirst>>>();
+    for (const [floor, floorRows] of byFloor) {
+      const spec = FLOOR_LAYOUTS[floor]!;
+      const current = await prisma.venueBoothLayout.findFirst({ where: { venueId: venue.id, name: spec.name } });
+      const legacy = await prisma.venueBoothLayout.findFirst({ where: { venueId: venue.id, name: spec.legacyName } });
+      if (current && legacy && current.id !== legacy.id) {
+        error('Refusing ambiguous current and legacy CSV layouts; reconcile them before importing.');
+        return 1;
+      }
+      const layout = legacy ?? current;
+      if (layout) {
+        const booths = await prisma.venueBooth.findMany({ where: { layoutId: layout.id }, select: { boothNumber: true } });
+        if (booths.some((booth) => !floorRows.some((row) => row.boothNumber === booth.boothNumber))) {
+          error('Refusing CSV layout with foreign booths (including B-101/M-101 bootstrap inventory).');
+          return 1;
+        }
+      }
+      resolvedLayouts.set(floor, layout);
+    }
+
     let layoutsCreated = 0;
     let layoutsReused = 0;
     let venueBoothsCreated = 0;
@@ -239,9 +261,7 @@ export async function runSeedOrbitalBooths(
         `Floor ${floor} -> layout "${layoutSpec.name}" (${activeOnFloor} active, ${retiredOnFloor} retired)`
       );
 
-      let layout = await prisma.venueBoothLayout.findFirst({
-        where: { venueId: venue.id, name: layoutSpec.name },
-      });
+      let layout = resolvedLayouts.get(floor) ?? null;
       if (layout) {
         layoutsReused += 1;
         log(`  Layout "${layout.name}" already exists (${layout.id}) — reusing, not overwriting.`);
@@ -265,6 +285,9 @@ export async function runSeedOrbitalBooths(
               '— resolve the collision manually (e.g. remove the placeholder rows) before re-running.'
           );
           return 1;
+        }
+        if (apply && layout.name === layoutSpec.legacyName) {
+          layout = await prisma.venueBoothLayout.update({ where: { id: layout.id }, data: { name: layoutSpec.name } });
         }
       } else {
         layoutsCreated += 1;

@@ -33,8 +33,8 @@ export const TRIANGLE_TOWNS = [
 
 export type TriangleTownKey = (typeof TRIANGLE_TOWNS)[number]['key'];
 
-/** Mean of the three Triangle town centers: a neutral hub, not a venue address. */
-export const REGIONAL_HUB = { label: 'Regional hub', lat: 35.8956, lng: -78.8642 } as const;
+/** Illustrative regional hub, offset from town markers; not a venue address. */
+export const REGIONAL_HUB = { label: 'Regional hub', lat: 35.95, lng: -78.76 } as const;
 
 const BOUNDS = { minLat: 35.61, maxLat: 36.04, minLng: -79.12, maxLng: -78.4 } as const;
 const PADDING = 36;

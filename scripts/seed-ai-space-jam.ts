@@ -3856,13 +3856,50 @@ async function resolveVenue(prisma: PrismaClient): Promise<{
   id: string;
   name: string;
 }> {
-  const existing = await prisma.venue.findFirst({
-    where: { name: "Mission Assembly Hall" },
+  // The six room names and seed Wi-Fi marker identify the old owned fixture.
+  // Shared/operator venues and rooms referenced by another event are excluded.
+  const roomNames = ["Main Stage — Mission Deck", "Breakout A — Agentic Ops",
+    "Breakout B — Logistics Bay", "Breakout C — Concierge Lounge",
+    "Workshop Lab — Agent Garage", "Keynote Overflow"];
+  const legacy = await prisma.venue.findMany({
+    where: {
+      name: "Orbital Assembly Hall", wifiNetwork: "AI-Space-Jam-Demo",
+      events: { every: { slug: EVENT_SLUG } }, boothLayouts: { none: {} },
+      rooms: { some: {}, every: { name: { in: roomNames },
+        sessions: { every: { event: { slug: EVENT_SLUG } } },
+        tracks: { every: { event: { slug: EVENT_SLUG } } } } },
+    },
+    include: { rooms: true, events: { select: { slug: true } } },
+  });
+  const ownedLegacy = legacy.filter((venue) => venue.rooms.length === roomNames.length &&
+    new Set(venue.rooms.map((room) => room.name)).size === roomNames.length);
+  const current = await prisma.venue.findFirst({
+    where: { name: "Mission Assembly Hall", wifiNetwork: "AI-Space-Jam-Demo" },
     select: { id: true, name: true },
   });
+  const existing = current ?? ownedLegacy[0];
   if (existing) {
-    console.log(`   reusing venue: ${existing.name} (${existing.id})`);
-    return existing;
+    const updated = await prisma.venue.update({
+      where: { id: existing.id },
+      data: { name: "Mission Assembly Hall", address: "1 Agent Concourse",
+        city: "Example City", state: "EX", zip: "00000", country: "US",
+        website: "https://mission-assembly-hall.example.invalid" },
+      select: { id: true, name: true },
+    });
+    // Clean up an orphan left by the former create-on-rename path only when
+    // neither its venue nor any room has acquired an operator reference.
+    for (const orphan of ownedLegacy.filter((venue) => venue.id !== existing.id && !venue.events.length)) {
+      await prisma.$transaction(async (tx) => {
+        const safe = await tx.venue.findFirst({ where: { id: orphan.id,
+          events: { none: {} }, boothLayouts: { none: {} },
+          rooms: { every: { sessions: { none: {} }, tracks: { none: {} }, name: { in: roomNames } } },
+        } });
+        if (!safe) return;
+        await tx.room.deleteMany({ where: { venueId: safe.id } });
+        await tx.venue.delete({ where: { id: safe.id } });
+      });
+    }
+    return updated;
   }
 
   const created = await prisma.venue.create({
@@ -3933,12 +3970,18 @@ async function resolveOffsiteVenue(prisma: PrismaClient): Promise<{
   name: string;
 }> {
   const existing = await prisma.venue.findFirst({
-    where: { name: "The Heart of Gold" },
+    where: { name: "The Heart of Gold", address: "42 Improbability Drive", wifiNetwork: "HeartOfGold-Guest" },
     select: { id: true, name: true },
   });
   if (existing) {
     console.log(`   reusing offsite venue: ${existing.name} (${existing.id})`);
-    return existing;
+    return prisma.venue.update({
+      where: { id: existing.id },
+      data: { address: "42 Improbability Drive", city: "Example City", state: "EX", zip: "00000",
+        country: "US", website: "https://heart-of-gold.example.invalid", mapUrl: "https://maps.example.invalid/heart-of-gold",
+        emergencyContact: "Reception desk, +1 202 555 0142 (answers on the second ring, always)" },
+      select: { id: true, name: true },
+    });
   }
 
   const created = await prisma.venue.create({
@@ -4260,8 +4303,11 @@ async function clearEventProductionHub(
 
 // ─── Main ──────────────────────────────────────────────────
 
-/** Database writes shared by the guarded CLI and disposable integration tests. */
-export async function seedAiSpaceJamDatabase(prisma: PrismaClient) {
+/** Guarded CLI and exported entry point; always constructs its own client. */
+export async function seedAiSpaceJamDatabase() {
+  assertAiSpaceJamSeedTarget();
+  const prisma = createPrismaClient();
+  try {
     // ── HARD SAFETY: only ever operate on slug ai-space-jam ──
     const seedBatch = makeSeedBatch("seed-ai-space-jam");
 
@@ -6094,13 +6140,6 @@ export async function seedAiSpaceJamDatabase(prisma: PrismaClient) {
       `   media partner applications: ${MEDIA_PARTNER_APPLICATIONS.length}`
     );
     console.log("════════════════════════════════════════\n");
-}
-
-async function main() {
-  assertAiSpaceJamSeedTarget();
-  const prisma = createPrismaClient();
-  try {
-    await seedAiSpaceJamDatabase(prisma);
   } finally {
     await prisma.$disconnect();
   }
@@ -6110,7 +6149,7 @@ async function main() {
 const isDirectRun = isMainModule(import.meta.url);
 
 if (isDirectRun) {
-  main().catch((err: unknown) => {
+  seedAiSpaceJamDatabase().catch((err: unknown) => {
     console.error("\n💥 Seed failed:", err);
     process.exit(1);
   });
