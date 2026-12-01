@@ -21,10 +21,16 @@ import {
 
 import { findIdsByPhone, phoneValueMatches, subjectPhoneDigits, phoneDigitVariants, type PhoneLookupTable } from './phone-lookup';
 
-const PAGE = 100;
+import { COPIED_REGISTRATION_MODELS, copiedEmailMatches, type ParentEmails, type ContactRegistrations } from "./copied-identity";
+
+import { readAll } from "./paged-scan";
 const RECEIPT_ID_BATCH = 1000;
 
 export type CoverageContext = {
+  contactEmails?: ParentEmails;
+  cfpEmails?: ParentEmails;
+  registrationEmails?: ParentEmails;
+  contactRegistrations?: ContactRegistrations;
   subjectEmail: string;
   registrationIds: readonly string[];
   clerkIds: readonly string[];
@@ -45,6 +51,9 @@ type Bag = Record<AnchorName, Set<string>> & {
   phones: Set<string>;
   aliasPrefixes: readonly string[];
   options?: CoverageOptions;
+  cfpEmails: ParentEmails;
+  registrationEmails: ParentEmails;
+  contactRegistrations: ContactRegistrations;
 };
 const ANCHORS: readonly AnchorName[] = [
   'registration',
@@ -60,7 +69,9 @@ type CoverageOptions = {
   /** Erasure requires address/account ownership; export must also exclude phone-only rows. */
   excludePhoneOnly?: boolean;
   onPhoneOnly?: () => void;
+  onCopiedIdentityMismatch?: () => void;
   onCandidate?: (model: string, id: string) => void;
+  onOwnedRow?: (model: string, row: Row) => void;
   /** Catalog to walk. Defaults to COVERAGE_MODELS. Selection does not depend on its order. */
   models?: readonly CoverageModel[];
   /** Queries in flight, 1–4. Default 1 suits serverless single-connection pools. */
@@ -80,7 +91,7 @@ function bagFrom(ctx: CoverageContext): Bag {
   const subjectEmail = normalizeSubjectEmail(ctx.subjectEmail);
   const emails = subjectEmailLookupValues(subjectEmail);
   const bag = {
-    subjectEmail,
+    subjectEmail, cfpEmails: ctx.cfpEmails ?? {}, registrationEmails: ctx.registrationEmails ?? {}, contactRegistrations: ctx.contactRegistrations ?? {},
     aliasPrefixes: Object.freeze(emails.filter(isAnonymizedEmail).map(email => email.slice(0, email.indexOf('@')) + '.')),
     emails, phones: new Set(ctx.phones),
   } as Bag;
@@ -229,8 +240,11 @@ function rowMatches(spec: CoverageModel, row: Row, bag: Bag): boolean {
     if (!recordAnchorApplies(spec, field, anchor)) continue;
     if (typeof row[field] !== 'string' || !bag[anchor].has(row[field])) continue;
     if (kindField && kindValue && row[kindField] !== kindValue) continue;
+    if (anchor === "cfp" && spec.model === "SpeakerComm" && !copiedEmailMatches(row.recipientEmail, bag.cfpEmails[String(row[field])], row.id)) continue;
+    if (anchor === "registration" && COPIED_REGISTRATION_MODELS.has(spec.model) && !copiedEmailMatches(row.email, bag.registrationEmails[String(row[field])], row.id)) continue;
     return true;
   }
+  if (spec.model === "CrmContact" && (bag.contactRegistrations[row.id] ?? []).some(id => bag.registration.has(id) && copiedEmailMatches(row.email, bag.registrationEmails[id], row.id))) return true;
   if (spec.actor && actorIsSubject(row.actorId, bag)) return true;
   return false;
 }
@@ -239,42 +253,6 @@ function actorIsSubject(actorId: unknown, bag: Bag): boolean {
   if (typeof actorId !== 'string' || actorId.length === 0) return false;
   if (bag.clerk.has(actorId)) return true;
   return emailValueMatches(actorId, bag.emails);
-}
-async function readAll(
-  del: Delegate, spec: CoverageModel, where: Record<string, unknown> | undefined,
-  retain: (row: Row) => boolean = () => true,
-): Promise<Row[]> {
-  const rows: Row[] = [];
-  const seen = new Set<string>();
-  let cursor: string | undefined;
-  for (;;) {
-    const args: Record<string, unknown> = { orderBy: { id: 'asc' }, take: PAGE };
-    if (where) args.where = where;
-    if (cursor) {
-      args.cursor = { id: cursor };
-      args.skip = 1;
-    }
-    const page = await del.findMany(args);
-    if (!Array.isArray(page)) {
-      throw new Error(`${spec.model} findMany did not return a list; refusing to continue`);
-    }
-    for (const row of page) {
-      if (!row || typeof row.id !== 'string' || row.id.length === 0) {
-        throw new Error(`${spec.model} row has no id; refusing to continue`);
-      }
-      if (seen.has(row.id) || row.id === cursor) {
-        throw new Error(`${spec.model} repeated id ${row.id}; refusing to continue`);
-      }
-      seen.add(row.id);
-      if (retain(row)) rows.push(row);
-    }
-    if (page.length < PAGE) return rows;
-    const last = page[page.length - 1];
-    if (!last || last.id === cursor) {
-      throw new Error(`${spec.model} cursor did not advance; refusing to continue`);
-    }
-    cursor = last.id;
-  }
 }
 async function matchedEmailIds(
   db: object, spec: CoverageModel, bag: Bag,
@@ -318,6 +296,7 @@ function whereFor(
     if (kindField && kindValue) or.push({ [field]: { in: ids }, [kindField]: kindValue });
     else or.push({ [field]: { in: ids } });
   }
+  if (spec.model === "CrmContact" && Object.keys(bag.contactRegistrations).length) or.push({ id: { in: Object.keys(bag.contactRegistrations) } });
   if (spec.actor) {
     const ids = actorLookupIds(bag);
     if (ids.length > 0) or.push({ actorId: { in: ids } });
@@ -346,6 +325,9 @@ async function load(db: object, del: Delegate, spec: CoverageModel, bag: Bag): P
     // Indexed receipt and alias-prefix queries return candidates; exact ownership
     // is established here once. Other selectors must return only subject rows.
     if (isProcessReceipt(spec, row)) return false;
+    if (spec.model === "SpeakerComm" && typeof row.cfpSubmissionId === "string" && bag.cfp.has(row.cfpSubmissionId)) { bag.options?.onCopiedIdentityMismatch?.(); return false; }
+    if (COPIED_REGISTRATION_MODELS.has(spec.model) && typeof row.registrationId === "string" && bag.registration.has(row.registrationId)) { bag.options?.onCopiedIdentityMismatch?.(); return false; }
+    if (spec.model === "CrmContact" && bag.contactRegistrations[row.id]) { bag.options?.onCopiedIdentityMismatch?.(); return false; }
     const prefixCandidate = (spec.email ?? []).some((field) =>
       rowAliasField(spec, field) && typeof row[field] === 'string' &&
       bag.aliasPrefixes.some((prefix) =>
@@ -401,7 +383,7 @@ async function discover(
         const rows = await load(db, del, spec, bag);
         const ids = seen.get(spec.delegate) ?? new Set<string>();
         if (!seen.has(spec.delegate)) seen.set(spec.delegate, ids);
-        for (const row of rows) ids.add(row.id);
+        for (const row of rows) { ids.add(row.id); bag.options?.onOwnedRow?.(spec.model, row); }
       } catch (error) {
         if (!aborted) failure = error;
         aborted = true;
