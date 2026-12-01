@@ -191,6 +191,16 @@ describe('verifyEventAccessPasswordAction public allowlist', () => {
     expect(writes()).toEqual([]);
   });
 
+  it('returns a safe error when unlock cookie issuance is unavailable (#528)', async () => {
+    state.setEventAccessCookie.mockRejectedValue(new Error('signing configuration unavailable'));
+    const { result, logged } = await withConsole(() => verifyEventAccessPasswordAction({
+      eventSlug: SLUG, password: 'correct-horse',
+    }));
+    expect(result).toEqual({ ok: false, error: 'Event access is temporarily unavailable. Please try again later.' });
+    expect(logged).toBe('');
+    expect(writes()).toEqual([]);
+  });
+
   it('is marked public for the access page shared password and checkEventAccessRateLimit', () => {
     const source = readFileSync(
       join(process.cwd(), 'src/app/(public)/events/[eventSlug]/access/actions.ts'),

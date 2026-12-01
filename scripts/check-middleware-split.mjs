@@ -50,14 +50,14 @@ const APPROVED_DECLARATION_EDITS = new Map([
     after: "fcf7ac5660b7b888af446fefc6c36cadf1d2b7f6ad31e58f3d3d010b4e1858d3",
   }],
   // #528: gate event requests and mapped domains before rendering; use Node and
-  // explicitly match every event child path, including file-like routes.
+  // retain static-file exclusions while gating generated event routes.
   ["middleware", {
     before: "01bb5533792e81f7c8ab56f71198f462e48e1df28edf07e29eb2c5141c0c14d1",
     after: "17928dbda9dd29cfc2628779485794a998790ae8be0f8a67965652b3bb4efdd1",
   }],
   ["config", {
     before: "6531aeaa6cc8c0170c9305cec8470e70c20b24d0e633339686ff84681b18043b",
-    after: "b39f6926be23987d1631b0898ba5898dce859305d0f470b6b1d553e1cefbce19",
+    after: "cfc4b581c204d93f1d2c02d04781855ffcb6e9a3b6d195302ffecd2b287a9890",
   }],
   ["rewriteCustomDomainHost", {
     before: "014d226f08feaacf8d3697f93f0e87c1cca56c3901ebd628d48f83433fd44c37",
@@ -69,7 +69,7 @@ const APPROVED_DECLARATION_ADDITIONS = new Map([
   ["enforceEventAccess", {
     file: "src/lib/middleware/event-access.ts",
     kind: "function",
-    after: "4f169c1ebb200c09e0eac1afbbbae47c364b555ce568b3a37166a98f125020ad",
+    after: "4a05c8d59efc5e37f71ab4ece22e489c483c41ae252d4f4d5c7ad64f2d53ab9c",
   }],
 ]);
 

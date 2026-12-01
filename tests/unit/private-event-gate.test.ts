@@ -15,7 +15,7 @@ import { eventAccessCookieName, evaluateEventAccessGate, issueEventAccessToken }
 import { clientIpForEventAccess } from '@/lib/event-access-server';
 
 beforeEach(() => {
-  mocks.findUnique.mockResolvedValue({ id: 'gated', slug: 'gated', visibility: 'PRIVATE', accessPasswordHash: 'current-hash' });
+  mocks.findUnique.mockResolvedValue({ id: 'gated', slug: 'gated', status: 'PUBLISHED', visibility: 'PRIVATE', accessPasswordHash: 'current-hash' });
 });
 afterEach(() => { vi.unstubAllEnvs(); vi.unstubAllGlobals(); });
 it.each(['/events/gated/schedule', '/events/gated/new-child', '/events/gated/export.csv'])('gates %s before rendering even with spoofed navigation headers', async (path) => {
@@ -51,10 +51,10 @@ it('fails closed when the event lookup fails', async () => {
   expect(res.status).toBe(503);
   expect(await res.text()).toBe('');
 });
-it('allows public and unlisted events without a password', async () => {
+it('allows published public events and denies private events without a password', async () => {
   for (const visibility of [null, 'PUBLIC', 'PRIVATE']) {
-    mocks.findUnique.mockResolvedValue({ id: 'open', slug: 'open', visibility, accessPasswordHash: null });
-    expect((await middleware(new NextRequest('http://localhost/events/open/schedule'))).status).toBe(200);
+    mocks.findUnique.mockResolvedValue({ id: 'open', slug: 'open', status: 'PUBLISHED', visibility, accessPasswordHash: null });
+    expect((await middleware(new NextRequest('http://localhost/events/open/schedule'))).status).toBe(visibility === 'PRIVATE' ? 404 : 200);
   }
 });
 
@@ -68,7 +68,7 @@ it('covers every event page and route, including future additions, in the middle
   vi.stubEnv('EVENT_ACCESS_SECRET', 'unit-signing-key');
   const token = issueEventAccessToken('gated', 'current-hash');
   expect(childPaths.length).toBeGreaterThan(0);
-  for (const path of [...childPaths, '/events/gated/future/export.csv']) {
+  for (const path of [...childPaths, '/events/gated/future/export']) {
     expect(unstable_doesMiddlewareMatch({ config, nextConfig: {}, url: path }), path).toBe(true);
     expect((await middleware(new NextRequest(`http://localhost${path}`))).status, path).toBe(307);
     const request = new NextRequest(`http://localhost${path}`, {

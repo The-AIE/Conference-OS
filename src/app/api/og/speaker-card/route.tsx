@@ -145,7 +145,7 @@ export async function GET(req: NextRequest) {
   const dataUrl = new URL('/api/public/session-card-data', configuredOrigin);
   dataUrl.searchParams.set('eventSlug', eventSlug);
   dataUrl.searchParams.set('sessionId', sessionId);
-  const apiRes = await fetch(dataUrl, { cache: 'no-store' });
+  const apiRes = await fetch(dataUrl, { cache: 'no-store', headers: { cookie: req.headers.get('cookie') ?? '' } });
 
   interface SessionCardData {
     speakerName: string | null;
@@ -481,6 +481,7 @@ export async function GET(req: NextRequest) {
     {
       width: CARD_W,
       height: CARD_H,
+      headers: { 'Cache-Control': 'private, no-store' },
       ...(fonts.length ? { fonts } : {}),
     }
   );

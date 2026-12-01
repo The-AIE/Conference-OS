@@ -49,7 +49,7 @@ export async function GET(request: NextRequest) {
     return NextResponse.json(body, {
       // Bound organizer-controlled ticket and CFP state staleness to five seconds. Omit
       // stale-while-revalidate because it would allow responses older than max-age while a refresh runs.
-      headers: { 'Cache-Control': 'public, max-age=5' },
+      headers: { 'Cache-Control': 'private, no-store' },
     });
   } catch (err) {
     if (isNextControlFlowError(err)) throw err;

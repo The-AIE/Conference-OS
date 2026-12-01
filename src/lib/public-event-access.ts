@@ -6,23 +6,26 @@
 /**
  * Centralized public-event access guard for pages, API routes, and actions.
  *
- * Password-gated private events require a valid cos_evt_access_* cookie.
- * Without it, public content APIs must fail closed the same way request middleware does.
+ * Published public events, event-bound unlocks, and event staff may read content.
+ * Other requests fail closed in both middleware and route handlers.
  */
 
 import type { NextRequest } from 'next/server';
 import { NextResponse } from 'next/server';
 import { prisma } from '@/lib/db';
+import { getEventMemberAccess } from '@/lib/event-member';
+import { getIdentityProvider } from '@/lib/identity/provider';
 import {
   eventAccessCookieName,
   eventNeedsPasswordGate,
-  evaluateEventAccessGate,
+  hasValidEventAccessCookie,
   type EventVisibilityValue,
 } from '@/lib/event-access';
 
 export type PublicEventAccessRow = {
   id: string;
   slug: string;
+  status: string;
   visibility: EventVisibilityValue;
   accessPasswordHash: string | null;
 };
@@ -38,13 +41,14 @@ export type PublicEventAccessResult =
 export async function resolvePublicEventAccess(
   slug: string,
   cookieToken: string | undefined | null,
-  options: { isAccessPath?: boolean; now?: number } = {}
+  options: { now?: number; request?: NextRequest } = {}
 ): Promise<PublicEventAccessResult> {
   const event = await prisma.event.findUnique({
     where: { slug },
     select: {
       id: true,
       slug: true,
+      status: true,
       visibility: true,
       accessPasswordHash: true,
     },
@@ -54,21 +58,26 @@ export async function resolvePublicEventAccess(
     return { ok: false, status: 404, error: 'Event not found' };
   }
 
-  const gate = evaluateEventAccessGate({
-    visibility: event.visibility,
-    accessPasswordHash: event.accessPasswordHash,
-    cookieToken,
-    eventSlug: event.slug,
-    isAccessPath: options.isAccessPath,
-    now: options.now,
-  });
+  const published = event.status === 'PUBLISHED' || event.status === 'COMPLETED';
+  if (published && (event.visibility == null || event.visibility === 'PUBLIC')) {
+    return { ok: true, event };
+  }
+  if (event.accessPasswordHash && hasValidEventAccessCookie(
+    cookieToken, event.slug, event.accessPasswordHash, options.now
+  )) return { ok: true, event };
 
-  if (!gate.allowed) {
-    return {
-      ok: false,
-      status: 401,
-      error: 'This event requires an access password',
-    };
+  // Middleware has no App Router headers context. Authenticate its actual request,
+  // then reuse the canonical membership resolver and verified Clerk actor mapping.
+  const resolveIdentity = options.request ? async () => {
+    const provider = getIdentityProvider();
+    return provider.resolveRequestActor
+      ? provider.resolveRequestActor(options.request!)
+      : { status: 'unconfigured' as const };
+  } : undefined;
+  if (!await getEventMemberAccess(event.id, resolveIdentity)) {
+    return eventNeedsPasswordGate(event.visibility, event.accessPasswordHash)
+      ? { ok: false, status: 401, error: 'This event requires an access password' }
+      : { ok: false, status: 404, error: 'Event not found' };
   }
 
   return { ok: true, event };
@@ -94,13 +103,13 @@ export async function requirePublicEventAccess(
   | { ok: false; response: NextResponse }
 > {
   const token = eventAccessTokenFromRequest(req, slug);
-  const result = await resolvePublicEventAccess(slug, token);
+  const result = await resolvePublicEventAccess(slug, token, { request: req });
   if (!result.ok) {
     return {
       ok: false,
       response: NextResponse.json(
         { error: result.error },
-        { status: result.status }
+        { status: result.status, headers: { 'Cache-Control': 'private, no-store' } }
       ),
     };
   }

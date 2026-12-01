@@ -34,3 +34,12 @@ test('private content never enters HTML or direct child RSC responses (#528)', a
     }
   } finally { await prisma.event.delete({ where: { id: event.id } }); }
 });
+
+test('public event assets load without an event lookup or unlock (#528)', async ({ request }) => {
+  for (const asset of ['logo.svg', 'feature.webp', 'sizzle-poster.jpg']) {
+    const response = await request.get(`/events/ai-space-jam/${asset}`, { maxRedirects: 0 });
+    expect(response.status()).toBe(200);
+    expect(response.headers()['content-type']).toMatch(/^image\//);
+    expect((await response.body()).length).toBeGreaterThan(0);
+  }
+});

@@ -15,13 +15,11 @@ import { CACHEABLE_EVENT_BANNER_DATA_URI } from "@/lib/event-card-presentation";
  * not an allowlisted data URI are 404. A database error is not caught, so
  * it is not turned into a 200 or a 404. The route does not fetch remote URLs.
  *
- * Limit: cache-control is five minutes with no stale-while-revalidate window.
- * A banner can keep being served that long after the event is made private
- * or unpublished, because the visibility check runs only on a cache miss.
+ * Event access is checked on every request; banner bytes are not shared-cacheable.
  * Limit: the bytes are not sniffed. The stored type must match the allowlist;
  * the decoded payload is whatever was saved under that type.
  */
-const BANNER_CACHE_CONTROL = "public, max-age=300, s-maxage=300";
+const BANNER_CACHE_CONTROL = "private, no-store";
 
 export async function GET(
   _request: Request,

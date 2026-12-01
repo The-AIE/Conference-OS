@@ -92,6 +92,10 @@ export async function verifyEventAccessPasswordAction(input: {
     return { ok: false, error: 'Incorrect password.' };
   }
 
-  await setEventAccessCookie(eventSlug, event.accessPasswordHash!);
+  try {
+    await setEventAccessCookie(eventSlug, event.accessPasswordHash!);
+  } catch {
+    return { ok: false, error: 'Event access is temporarily unavailable. Please try again later.' };
+  }
   return { ok: true, redirectTo: safeNextPath(eventSlug, input.nextPath) };
 }

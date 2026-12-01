@@ -47,7 +47,7 @@ export async function GET(req: NextRequest) {
   const dataUrl = new URL('/api/public/quote-card-data', configuredOrigin);
   dataUrl.searchParams.set('eventSlug', eventSlug);
   dataUrl.searchParams.set('quoteId', quoteId);
-  const apiRes = await fetch(dataUrl, { cache: 'no-store' });
+  const apiRes = await fetch(dataUrl, { cache: 'no-store', headers: { cookie: req.headers.get('cookie') ?? '' } });
 
   interface QuoteCardData {
     quoteText: string;
@@ -260,6 +260,7 @@ export async function GET(req: NextRequest) {
     {
       width: 1200,
       height: 630,
+      headers: { 'Cache-Control': 'private, no-store' },
     },
   );
 }
