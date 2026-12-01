@@ -160,7 +160,7 @@ with a confirmed or checked-in registration for that event, event owners and adm
 and site administrators. Signing up for an account or another event is insufficient.
 Only visible profiles attached to confirmed or checked-in registrations appear.
 Checking in preserves directory, profile settings, QR connection, and messaging access.
-Pending, unclaimed group-reserved, cancelled (including refunded), and disputed
+Pending, unclaimed group-reserved, cancelled (including fully refunded), and disputed
 registrations cannot appear or send or receive new peer messages.
 Ticket transfer removes the former holder's profile and messaging history; the
 former holder loses directory access unless they have another confirmed or checked-in registration

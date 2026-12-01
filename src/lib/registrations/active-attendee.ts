@@ -6,7 +6,7 @@
 import type { RegistrationStatus } from '@prisma/client';
 
 // Attendee participation differs from inventory: disputed tickets hold a seat
-// but cannot participate. Refunds/expired holds become CANCELLED; transfers
+// but cannot participate. Full refunds/expired holds become CANCELLED; transfers
 // change ownership, which callers must scope along with the event.
 const participationByStatus = {
   PENDING: false,

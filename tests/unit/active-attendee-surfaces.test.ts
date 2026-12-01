@@ -3,6 +3,7 @@
  * SPDX-License-Identifier: AGPL-3.0-or-later
  */
 
+import type * as DirectoryProfileModule from '@/lib/directory-profile';
 import { RegistrationStatus } from '@prisma/client';
 import { beforeEach, expect, it, vi } from 'vitest';
 import { renderToStaticMarkup } from 'react-dom/server';
@@ -30,7 +31,7 @@ vi.mock('@/lib/db', () => ({ prisma: {
 vi.mock('@/lib/qr-svg', () => ({ qrCodeSvg: () => '<svg></svg>' }));
 vi.mock('@/lib/rate-limit', () => ({ assertPublicActionRateLimit: async () => ({ ok: true }) }));
 vi.mock('@/lib/directory-profile', async (original) => ({
-  ...await original<typeof import('@/lib/directory-profile')>(),
+  ...await original<typeof DirectoryProfileModule>(),
   getOrCreateDirectoryOwnerView: async () => ({ visible: true }),
   upsertDirectoryProfile: mocks.save,
 }));
