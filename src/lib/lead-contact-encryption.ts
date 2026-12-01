@@ -6,7 +6,7 @@ import "server-only";
 
 /**
  * Normalize lead contact input before encryptField, which always treats it as plaintext; sealField
- * or sealSecret would interpret enc:v1: input and create a cross-tenant decryption oracle. Bind
+ * and sealSecret now both treat caller input literally. Bind
  * AES-256-GCM authenticated data to both field and EventSponsor ID, with no field-only or event-ID
  * fallback.
  */
@@ -21,9 +21,6 @@ import {
   openField,
 } from "@/lib/field-encryption";
 import { isProductionSecretsEnvironment } from "@/lib/secrets-encryption-key-guard";
-
-/** Submitted contact values matching this must be rejected at the API boundary. */
-export const UNTRUSTED_CIPHERTEXT_INPUT = /^enc:v1:/;
 
 /**
  * Explicit local/dev escape hatch for Lead PII writes when the key is missing.
@@ -51,8 +48,8 @@ const LEAD_CONTACT_FIELD_NAMES = [
 export function isUntrustedCiphertextInput(value: unknown): boolean {
   if (typeof value !== "string") return false;
   return (
-    UNTRUSTED_CIPHERTEXT_INPUT.test(value) ||
-    UNTRUSTED_CIPHERTEXT_INPUT.test(value.trim())
+    isEncryptedSecret(value) ||
+    isEncryptedSecret(value.trim())
   );
 }
 

@@ -31,7 +31,7 @@ openssl rand -base64 32
 
 Required in production via `scripts/bootstrap.ts`. Optional in local/dev for
 OAuth tokens / webhooks / contract URLs: those writers store plaintext when
-the key is unset or malformed. **Lead contact PII writes fail closed** (throw) when the
+the key is unset. Configured keys must be valid in every environment. **Lead contact PII writes fail closed** (throw) when the
 key is missing, unless the explicit local/dev flag
 `ALLOW_PLAINTEXT_PII_DEV=1` is set and the production predicate below is false. Do not reuse
 `ALLOW_MISSING_SECRETS_ENCRYPTION_KEY`; it no longer bypasses production validation. Never set `ALLOW_PLAINTEXT_PII_DEV` in any production config; the
@@ -74,10 +74,9 @@ The generic field helpers treat non-empty write arguments as plaintext:
 | Legacy plaintext | Pass through | Encrypt plaintext |
 | `''` / `null` | As-is | As-is (never sealed) |
 
-To re-seal trusted stored ciphertext, use `resealSecret` with its existing AAD.
-Registration answers use their specialized helpers: native answer writes reject
-`enc:v1:` input, and trusted maintenance uses `resealRegistrationAnswerValue`
-with the persisted question classification and row IDs (see below).
+Registration answers use specialized helpers: native answer writes reject the
+reserved ciphertext marker, and reads authenticate persisted ciphertext. There
+is no general-purpose re-sealing export or registration row-binding backfill.
 
 `sealField` leaves empty strings unsealed so disconnect paths that clear
 `accessToken` keep working with simple truthiness checks.
@@ -229,47 +228,30 @@ JSON field seal/open.
 
 New sensitive answers use `enc:v1:row:<payload>`; the AES-GCM AAD includes
 `RegistrationAnswer.value.sensitive` and a JSON tuple of registration and question
-IDs. Reads of this format never retry with the old field-only AAD. Existing
-`enc:v1:<payload>` answers remain readable under the old AAD. Only questions
-classified sensitive are decrypted. Changing a sensitive question's label to a
-non-sensitive label stops decryption and makes sealed values unreadable; missing
-labels also fail closed. Preserve the sensitive classification during maintenance.
-Ciphertext is never passed through as an answer merely because its label changed.
-Malformed sensitive cells appear blank in answer reports and are omitted from the
-special-needs roster; other rows still work. Data-subject exports fail closed on
-unreadable ciphertext, including sealed answers whose labels are no longer sensitive.
-Each omitted report cell emits only the fixed warning
-`Registration answer unreadable; report cell omitted.` with no answer, identifier,
-or exception detail. ESP mapping drops inactive questions' answers before building
-source data; custom-question mappings remain disabled by consent policy.
-New normalized answers beginning with `enc:v1:` are rejected by shared field
-validation with `Registration answers must not begin with enc:v1:.`; persistence
-also checks the prefix as defense in depth.
+IDs. Reads of this format never retry with the old field-only AAD. Reads use the
+stored marker, independent of mutable question labels, so renaming a question
+does not break authenticated answers or data-subject exports. Classification at
+write time still determines which new answers are encrypted.
 
-`sealSecret` now treats every input as literal plaintext. Maintenance code that
-intentionally opens trusted ciphertext must use `resealSecret(stored, oldAad, newAad)`
-explicitly. It uses the currently configured key; it does not rotate keys by itself.
+Malformed ciphertext cells display `[unreadable answer — contact organizer]` in
+answer reports and the special-needs roster. Missing or invalid encryption keys
+fail the report; authentication failures also fail the report because a rotated
+key cannot be distinguished from tampering. No per-cell warning or private value
+is logged. Data-subject exports reject any unreadable ciphertext. ESP sync does
+not fetch or decrypt registration answers while question mapping is disabled.
 
-### Re-seal existing registration answers without a schema change
+Shared registration validation rejects normalized reserved-marker input using
+`Enter a valid answer for “<question label>”`; persistence checks the same shared
+client-safe marker as defense in depth. `sealSecret` encrypts caller input as
+literal plaintext, including strings that look like ciphertext.
 
-An operator must retain a recoverable backup and the existing encryption key,
-then run a maintenance job with that key. Do not change the key for this operation.
-Read answers with `registrationId`, `questionId`, and `question.label`; select only
-sensitive questions using `isSensitiveRegistrationQuestionLabel`. For each answer:
+### Existing registration ciphertext
 
-1. Call `resealRegistrationAnswerValue(row.value, row)` from
-   `src/lib/registration-answer-encryption.ts` (server-only; a standalone TS job
-   needs the `react-server` Node condition).
-2. Check that `openRegistrationAnswerValue(newValue, row)` equals the opened old
-   value before writing. Process bounded batches and verify a dry run first.
-3. Inside a transaction, use that transaction's `registrationAnswer.updateMany`
-   with `where: { id: row.id, value: { equals: row.value } }` and
-   `data: { value: newValue }`. A zero count means the row changed; re-read it.
-4. Stop and investigate any decrypt or shape failure without logging answers,
-   ciphertext, keys, or subject identifiers. Check completion by aggregate counts.
-
-The helper accepts legacy plaintext, field-bound ciphertext, and already row-bound
-ciphertext. It rejects reserved-prefix plaintext and unexpected value shapes.
-Until the old ciphertext is re-sealed, it still has its original field-only binding;
-the new write path rejects its submission as an answer. No data backfill is run by
-the application at boot, and this change does not require a Prisma migration.
+Legacy `enc:v1:<payload>` answers remain readable with their original field-only
+AAD. They are **not row-bound** and can still authenticate after a database-level
+copy between answer rows. This PR does not claim to retrofit row binding: it
+removes unused re-sealing exports and does not ship or run a backfill. A separately
+reviewed maintenance operation must migrate existing data before the compatibility
+reader can be removed. Preserve the existing key and recoverable backups; changing
+the key alone makes existing ciphertext unreadable. No Prisma migration is needed
+for new row-bound writes.

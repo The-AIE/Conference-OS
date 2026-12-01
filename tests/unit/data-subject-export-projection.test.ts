@@ -230,10 +230,10 @@ describe("shared JSON keys and leaves", () => {
     expect(project("CfpSubmission", { bio: "a".repeat(EXPORT_PROJECTION_LIMITS.text + 1) }).bio).toBe("[redacted]");
     expect(maskExportJson({ ["a".repeat(EXPORT_PROJECTION_LIMITS.text + 1)]: null }, subject)).toEqual({ entries: [{ key: "_redacted_1", value: "[redacted]" }] });
   });
-  it.each(['Preferences', ''])('refuses sealed answers with a non-sensitive or missing label: %s (#534)', label => {
+  it.each(['Preferences', ''])('opens authenticated sealed answers after a label change: %s (#534)', label => {
     vi.stubEnv('SECRETS_ENCRYPTION_KEY', randomBytes(32).toString('base64'));
     const value = sealJsonField('private answer', FIELD_AAD.REGISTRATION_ANSWER_SENSITIVE);
-    expect(() => project('RegistrationAnswer', { value, question: { label } })).toThrow('EXPORT_PROJECTION_INVALID');
+    expect(project('RegistrationAnswer', { value, question: { label } }).value).toBe('private answer');
   });
   it("decrypts answers before projection and never emits ciphertext or decryption errors", () => {
     vi.stubEnv("SECRETS_ENCRYPTION_KEY", randomBytes(32).toString("base64"));

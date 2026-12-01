@@ -252,7 +252,7 @@ describe("syncRegistration — field mapping (#80)", () => {
     expect(addContactArg.customFields).toBeUndefined();
   });
 
-  it("only queries active questions, so deactivating a question also stops its mapping from syncing (#80 code review)", async () => {
+  it("excludes question mappings without querying answers or question labels (#80 code review)", async () => {
     mocks.providerGetContact.mockResolvedValue(null);
     // The question still exists but is deactivated — findMany with the
     // real { active: true } filter would return [], simulated here.
@@ -267,11 +267,7 @@ describe("syncRegistration — field mapping (#80)", () => {
 
     await syncRegistration("reg_1");
 
-    expect(mocks.registrationQuestionFindMany).toHaveBeenCalledWith(
-      expect.objectContaining({
-        where: expect.objectContaining({ active: true }),
-      }),
-    );
+    expect(mocks.registrationQuestionFindMany).not.toHaveBeenCalled();
     const addContactArg = mocks.providerAddContact.mock.calls[0][0];
     expect(addContactArg.customFields).toBeUndefined();
   });
@@ -359,6 +355,7 @@ it('syncs mapped ticket fields despite malformed answer ciphertext (#534)', asyn
     { id: 'r1', source: 'ticketTypeName', target: 'ticket_tier', transform: 'copy' },
   ] } });
   expect((await syncRegistration('reg_1')).success).toBe(true);
+  expect(mocks.buildSourceData.mock.calls[0][0].answers).toEqual([]);
   expect(mocks.providerAddContact.mock.calls[0][0].customFields).toEqual({ ticket_tier: 'General' });
 });
 
@@ -370,6 +367,7 @@ it('drops deactivated sealed answers before building ESP source data (#534)', as
     { id: 'r1', source: 'ticketTypeName', target: 'ticket_tier', transform: 'copy' },
   ] } });
   expect((await syncRegistration('reg_1')).success).toBe(true);
+  expect(mocks.buildSourceData.mock.calls[0][0].answers).toEqual([]);
   expect(mocks.buildSourceData.mock.calls[0][0].answers).toEqual([]);
   expect(mocks.providerAddContact.mock.calls[0][0].customFields).toEqual({ ticket_tier: 'General' });
 });

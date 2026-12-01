@@ -12,14 +12,12 @@ import {
   applyFieldMapping,
   buildSourceData,
   buildSourceFieldCatalog,
-  CUSTOM_QUESTION_MAPPING_ENABLED,
   parseStoredFieldMappings,
 } from "@/lib/esp/field-mapping";
 import {
   reconstructSignupRoutingConfig,
   registrationSignupFlowTags,
 } from "@/lib/esp/signup-routing";
-import { openRegistrationAnswerForReport } from "@/lib/registration-answer-encryption";
 import {
   resolveEspBinding,
   type SiteEspBinding,
@@ -48,33 +46,14 @@ async function resolveMappedCustomFields(
     return undefined;
   }
 
-  // Match the editor's active-question catalog so deactivated questions cannot remain eligible only
-  // in the runtime path. The permanent question-mapping policy below still excludes their answers.
-  const questions = await prisma.registrationQuestion.findMany({
-    where: { eventId: registration.eventId, active: true },
-    select: { id: true, label: true },
-  });
-  // Keep question mapping permanently disabled under the consent policy documented by
-  // CUSTOM_QUESTION_MAPPING_ENABLED in field-mapping.ts.
-  const catalog = buildSourceFieldCatalog(
-    CUSTOM_QUESTION_MAPPING_ENABLED ? questions : [],
-  );
+  // Question mappings are disabled by the consent policy; do not fetch or open their answers.
+  const catalog = buildSourceFieldCatalog([]);
   const allowedSourceKeys = new Set(catalog.map((f) => f.key));
 
   const mappings = parseStoredFieldMappings(rawMappings, allowedSourceKeys);
   if (mappings.length === 0) return undefined;
 
-  const questionById = new Map(questions.map(question => [question.id, question]));
-  const sourceData = buildSourceData({
-    ...registration,
-    answers: registration.answers.filter(answer => questionById.has(answer.questionId)).map((answer) => ({
-      ...answer,
-      value: openRegistrationAnswerForReport(answer.value, {
-        registrationId: registration.id, questionId: answer.questionId,
-        question: { label: questionById.get(answer.questionId)?.label ?? "" },
-      }),
-    })),
-  });
+  const sourceData = buildSourceData({ ...registration, answers: [] });
   const customFields = applyFieldMapping(sourceData, mappings);
   return Object.keys(customFields).length > 0 ? customFields : undefined;
 }
@@ -117,17 +96,8 @@ export async function syncRegistration(
         jobTitle: true,
         espSynced: true,
         checkInAt: true,
-        answers: {
-          select: { questionId: true, value: true },
-        },
         event: {
-          select: {
-            id: true,
-            slug: true,
-            espProvider: true,
-            espListId: true,
-            espEnabled: true,
-          },
+          select: { id: true, slug: true, espProvider: true, espListId: true, espEnabled: true },
         },
         ticketType: {
           select: {
@@ -207,7 +177,7 @@ export async function syncRegistration(
           id: registration.id,
           ticketType: registration.ticketType,
           checkInAt: registration.checkInAt,
-          answers: registration.answers,
+          answers: [],
         },
       );
 

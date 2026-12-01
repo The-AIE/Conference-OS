@@ -80,6 +80,11 @@ fi
 
 cd "$(git rev-parse --show-toplevel)"
 
+# Disposable harness keys persist through both builds and server starts; never print them.
+SECRETS_ENCRYPTION_KEY=$(openssl rand -base64 32)
+NEXTAUTH_SECRET=$(openssl rand -base64 32)
+export SECRETS_ENCRYPTION_KEY NEXTAUTH_SECRET
+
 CURRENT_REF=$(git symbolic-ref --short -q HEAD || git rev-parse HEAD)
 PARENT=${PARENT_REF:-$(git merge-base HEAD origin/main)}
 LANE=$(git rev-parse HEAD)
@@ -97,7 +102,7 @@ trap restore EXIT
 snap() {
   git checkout -q "$1"
   env -u DATABASE_URL npm run build
-  env -u DATABASE_URL npx next start -p "$3" &
+  setsid env -u DATABASE_URL node node_modules/next/dist/bin/next start -p "$3" &
   PID=$!
   for i in $(seq 1 60); do
     curl -sf -o /dev/null "http://localhost:$3/" && break

@@ -11,57 +11,34 @@
  * configured; field-encryption shares the same key and format.
  */
 
-import { isProductionSecretsEnvironment } from '@/lib/secrets-encryption-key-guard';
+import { decodeSecretsEncryptionKey, KEY_LENGTH, isProductionSecretsEnvironment } from '@/lib/secrets-encryption-key-guard';
 
 import { createCipheriv, createDecipheriv, randomBytes, timingSafeEqual } from 'node:crypto';
 
-export const SECRETS_ENCRYPTION_PREFIX = 'enc:v1:';
+import { SECRETS_ENCRYPTION_PREFIX, isEncryptedSecret } from '@/lib/ciphertext-format';
+export { SECRETS_ENCRYPTION_PREFIX, isEncryptedSecret };
 const ALGORITHM = 'aes-256-gcm';
 const IV_LENGTH = 12;
 const AUTH_TAG_LENGTH = 16;
-const KEY_LENGTH = 32;
 
 export class SecretsEncryptionError extends Error {
-  constructor(message: string) {
+  constructor(message: string, readonly reason?: "malformed") {
     super(message);
     this.name = 'SecretsEncryptionError';
   }
 }
 
-function trimKeyEnv(): string {
-  return process.env.SECRETS_ENCRYPTION_KEY?.trim() ?? '';
-}
-
-/**
- * Decode and validate SECRETS_ENCRYPTION_KEY. Accepts standard or URL-safe
- * base64. Returns null when unset (non-prod local convenience).
- */
+/** Validate configured keys identically in every environment; unset remains optional outside production. */
 export function resolveSecretsEncryptionKey(): Buffer | null {
-  const raw = trimKeyEnv();
-  if (!raw) return null;
-  if (isProductionSecretsEnvironment() && !/^[A-Za-z0-9+/_-]+=*$/.test(raw)) {
+  const decoded = decodeSecretsEncryptionKey(process.env.SECRETS_ENCRYPTION_KEY);
+  if (decoded.ok) return decoded.key;
+  if (decoded.reason === 'missing') return null;
+  if (decoded.reason === 'invalid_base64') {
     throw new SecretsEncryptionError('SECRETS_ENCRYPTION_KEY is not valid base64');
   }
-
-  let key: Buffer;
-  try {
-    // Prefer standard base64 (openssl rand -base64 32). Fall back to base64url.
-    key = Buffer.from(raw, 'base64');
-    if (key.length !== KEY_LENGTH) {
-      key = Buffer.from(raw, 'base64url');
-    }
-  } catch {
-    throw new SecretsEncryptionError(
-      'SECRETS_ENCRYPTION_KEY is not valid base64'
-    );
-  }
-
-  if (key.length !== KEY_LENGTH) {
-    throw new SecretsEncryptionError(
-      `SECRETS_ENCRYPTION_KEY must decode to ${KEY_LENGTH} bytes (got ${key.length}); generate with: openssl rand -base64 32`
-    );
-  }
-  return key;
+  throw new SecretsEncryptionError(
+    `SECRETS_ENCRYPTION_KEY must decode to ${KEY_LENGTH} bytes (got ${decoded.byteLength ?? 0}); generate with: openssl rand -base64 32`
+  );
 }
 
 export function isSecretsEncryptionConfigured(): boolean {
@@ -70,10 +47,6 @@ export function isSecretsEncryptionConfigured(): boolean {
   } catch {
     return false;
   }
-}
-
-export function isEncryptedSecret(value: string | null | undefined): boolean {
-  return typeof value === 'string' && value.startsWith(SECRETS_ENCRYPTION_PREFIX);
 }
 
 function aadBuffer(aad?: string): Buffer | undefined {
@@ -138,11 +111,11 @@ export function decryptSecret(sealed: string, aad?: string): string {
   try {
     packed = Buffer.from(packedB64, 'base64url');
   } catch {
-    throw new SecretsEncryptionError('Ciphertext is not valid base64url');
+    throw new SecretsEncryptionError('Ciphertext is not valid base64url', 'malformed');
   }
 
   if (packed.length < IV_LENGTH + AUTH_TAG_LENGTH + 1) {
-    throw new SecretsEncryptionError('Ciphertext blob is too short');
+    throw new SecretsEncryptionError('Ciphertext blob is too short', 'malformed');
   }
 
   const iv = packed.subarray(0, IV_LENGTH);
@@ -187,20 +160,13 @@ export function openSecret(
 
 /**
  * Seal a secret for persistence. When the key is configured, always encrypts.
- * When unset or invalid outside production, stores plaintext for compatibility.
+ * When unset outside production, stores plaintext for compatibility.
  * Production writes refuse missing or invalid keys even when startup was skipped.
  *
  * Caller input is always plaintext, including strings that resemble ciphertext.
  */
 export function sealSecret(plaintext: string, aad?: string): string {
-  let key: Buffer | null;
-  try {
-    key = resolveSecretsEncryptionKey();
-  } catch (error) {
-    if (isProductionSecretsEnvironment()) throw error;
-    // Preserve the non-production plaintext fallback for invalid configuration.
-    return plaintext;
-  }
+  const key = resolveSecretsEncryptionKey();
   if (!key) {
     if (isProductionSecretsEnvironment()) {
       throw new SecretsEncryptionError('SECRETS_ENCRYPTION_KEY is not set; cannot encrypt integration secrets');
@@ -208,11 +174,6 @@ export function sealSecret(plaintext: string, aad?: string): string {
     return plaintext;
   }
   return encryptWithKey(plaintext, key, aad);
-}
-
-/** Explicit maintenance operation on trusted stored ciphertext; never use on request input. */
-export function resealSecret(stored: string, sourceAad?: string, targetAad = sourceAad): string {
-  return encryptSecret(decryptSecret(stored, sourceAad), targetAad);
 }
 
 /**

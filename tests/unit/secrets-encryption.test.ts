@@ -16,7 +16,7 @@ import {
   openSecret,
   sealSecret,
   secretsEqual,
-  resealSecret,
+  resolveSecretsEncryptionKey,
 } from '@/lib/secrets-encryption';
 
 const PLAIN_WEBHOOK =
@@ -54,7 +54,7 @@ describe('secrets-encryption', () => {
   it('explicitly re-seals trusted stored ciphertext under new AAD (#534)', () => {
     setTestKey();
     const stored = encryptSecret('private value', 'old-field');
-    const resealed = resealSecret(stored, 'old-field', 'new-field');
+    const resealed = encryptSecret(decryptSecret(stored, 'old-field'), 'new-field');
     expect(openSecret(resealed, 'new-field')).toBe('private value');
     expect(() => openSecret(resealed, 'old-field')).toThrow();
   });
@@ -176,12 +176,12 @@ describe('sealSecret key resolution (#534)', () => {
     } finally { from.mockRestore(); }
     expect(openSecret(sealed!)).toBe('private value');
   });
-  it.each(['preview', 'development'])('preserves malformed-key plaintext fallback in Vercel %s', deployment => {
+  it.each(['preview', 'development'])('rejects malformed keys consistently in Vercel %s', deployment => {
     vi.stubEnv('NODE_ENV', 'production');
     vi.stubEnv('VERCEL_ENV', deployment);
     vi.stubEnv('NEXT_PUBLIC_APP_ENV', '');
     vi.stubEnv('SECRETS_ENCRYPTION_KEY', 'short');
-    expect(sealSecret('literal input')).toBe('literal input');
+    expect(() => sealSecret('literal input')).toThrow(SecretsEncryptionError);
   });
   it('throws a typed missing-key error in self-hosted production', () => {
     vi.stubEnv('NODE_ENV', 'production');
@@ -196,4 +196,11 @@ describe('sealSecret key resolution (#534)', () => {
     vi.stubEnv('SECRETS_ENCRYPTION_KEY', randomBytes(32).toString('base64') + '!');
     expect(() => sealSecret('private value')).toThrow(SecretsEncryptionError);
   });
+});
+
+it.each(['preview', 'development', 'production'])('rejects non-base64 key characters in %s (#534)', deployment => {
+  vi.stubEnv('VERCEL_ENV', deployment);
+  vi.stubEnv('SECRETS_ENCRYPTION_KEY', randomBytes(32).toString('base64') + '!');
+  try { expect(() => resolveSecretsEncryptionKey()).toThrow(SecretsEncryptionError); }
+  finally { vi.unstubAllEnvs(); }
 });

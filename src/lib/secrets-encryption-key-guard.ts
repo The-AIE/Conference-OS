@@ -32,14 +32,10 @@ export function isProductionSecretsEnvironment(env: EnvLike = process.env): bool
   );
 }
 
-/**
- * Decode and length-check SECRETS_ENCRYPTION_KEY without returning key material.
- * Prefers standard base64 (openssl rand -base64 32), falls back to base64url
- * — same order as resolveSecretsEncryptionKey in secrets-encryption.ts.
- */
-export function decodeSecretsEncryptionKeyBytes(
+/** Decode a configured key once; callers must never log the returned bytes. */
+export function decodeSecretsEncryptionKey(
   raw: string | undefined | null,
-): SecretsEncryptionKeyDecodeResult {
+): { ok: true; key: Buffer } | Exclude<SecretsEncryptionKeyDecodeResult, { ok: true }> {
   if (raw == null || !String(raw).trim()) {
     return { ok: false, reason: "missing" };
   }
@@ -62,7 +58,7 @@ export function decodeSecretsEncryptionKeyBytes(
   }
 
   if (key.length === KEY_LENGTH) {
-    return { ok: true, byteLength: KEY_LENGTH };
+    return { ok: true, key };
   }
 
   if (key.length === 0) {
@@ -70,6 +66,12 @@ export function decodeSecretsEncryptionKeyBytes(
   }
 
   return { ok: false, reason: "wrong_length", byteLength: key.length };
+}
+
+/** Validate key material without returning it to diagnostics callers. */
+export function decodeSecretsEncryptionKeyBytes(raw: string | undefined | null): SecretsEncryptionKeyDecodeResult {
+  const decoded = decodeSecretsEncryptionKey(raw);
+  return decoded.ok ? { ok: true, byteLength: KEY_LENGTH } : decoded;
 }
 
 /**

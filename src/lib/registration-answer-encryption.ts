@@ -9,8 +9,6 @@ import "server-only";
  * client-safe classification rules.
  */
 
-import { logWarn } from "@/lib/logger";
-
 import {
   FIELD_AAD,
   isEncryptedSecret,
@@ -60,14 +58,8 @@ function answerAad(context: Pick<RegistrationAnswerContext, "registrationId" | "
   return `${FIELD_AAD.REGISTRATION_ANSWER_SENSITIVE}:${JSON.stringify([context.registrationId, context.questionId])}`;
 }
 
-/** Only classified sensitive answers may be decrypted. */
+/** Open trusted persisted ciphertext independently of mutable question labels. */
 export function openRegistrationAnswerValue(stored: unknown, context: RegistrationAnswerContext): unknown {
-  if (!isSensitiveRegistrationQuestionLabel(context.question.label)) {
-    if (typeof stored === "string" && isEncryptedSecret(stored)) {
-      throw new SecretsEncryptionError("Encrypted registration answer requires a sensitive question label.");
-    }
-    return stored;
-  }
   if (typeof stored === "string" && stored.startsWith(ROW_PREFIX)) {
     return openJsonField(SECRETS_ENCRYPTION_PREFIX + stored.slice(ROW_PREFIX.length), answerAad(context));
   }
@@ -75,24 +67,15 @@ export function openRegistrationAnswerValue(stored: unknown, context: Registrati
   return openJsonField(stored, FIELD_AAD.REGISTRATION_ANSWER_SENSITIVE);
 }
 
-/** Isolate a corrupt sensitive cell so reports and sync can process other rows. */
+/** Mark malformed cells; fail the report on key or authentication errors. */
 export function openRegistrationAnswerForReport(stored: unknown, context: RegistrationAnswerContext): unknown {
   try {
     return openRegistrationAnswerValue(stored, context);
-  } catch {
-    // Fixed diagnostic only: no answer, subject identifiers, or exception details.
-    logWarn("Registration answer unreadable; report cell omitted.");
-    return null;
+  } catch (error) {
+    // Authentication failures cannot distinguish rotation from tampering: stop the run.
+    if (!(error instanceof SecretsEncryptionError) || error.reason !== "malformed") throw error;
+    return "[unreadable answer — contact organizer]";
   }
-}
-
-/** Re-seal a trusted persisted answer with row-bound AAD; never call with request input. */
-export function resealRegistrationAnswerValue(stored: unknown, context: RegistrationAnswerContext): string | RegistrationAnswerValue {
-  const opened = openRegistrationAnswerValue(stored, context);
-  if (!(typeof opened === "string" || (Array.isArray(opened) && opened.every(v => typeof v === "string")))) {
-    throw new SecretsEncryptionError("Stored registration answer is not a string or string array.");
-  }
-  return sealRegistrationAnswerValue(opened, context.question.label, context);
 }
 
 /**

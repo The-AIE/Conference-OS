@@ -18,7 +18,8 @@ Protected pages require valid Clerk configuration. In production,
 secret (`NEXTAUTH_SECRET` or `CLERK_SECRET_KEY`). Production includes any runtime
 with `VERCEL_ENV=production` or `NEXT_PUBLIC_APP_ENV=production`, and
 `NODE_ENV=production` outside Vercel `preview` and `development`, including
-self-hosted `next start`. Generate
+self-hosted `next start`. The app refuses to start in production without a valid
+`SECRETS_ENCRYPTION_KEY` and either `NEXTAUTH_SECRET` or `CLERK_SECRET_KEY`. Generate
 the encryption key with `openssl rand -base64 32`, and generate a separate random
 signing secret. Preserve the encryption key with your recoverable backups.
 Missing or invalid encryption material stops boot and sensitive writes; missing
@@ -27,14 +28,15 @@ signing values are never used in production. `CONFIRMATION_TOKEN_SECRET` and
 `EVENT_ACCESS_SECRET` optionally override the shared secret for those features.
 
 For local development only, the explicit opt-out is `NODE_ENV=development npm run dev`
-with neither deployment environment marked production. It permits missing or malformed encryption
-keys (plaintext writes through `sealSecret`) and development signing values. Never use that mode for a hosted installation.
+with neither deployment environment marked production. It permits missing encryption
+keys (plaintext writes through `sealSecret`) and development signing values.
+Configured encryption keys must always be valid. Never use that mode for a hosted installation.
 `ALLOW_MISSING_SECRETS_ENCRYPTION_KEY=1` cannot bypass production validation.
 Local production builds also need keys when `NODE_ENV=production`.
 Vercel `preview` and `development` retain optional keys even when
 `NODE_ENV=production`, unless `NEXT_PUBLIC_APP_ENV=production`. Use disposable
 random keys for disposable data, and keep them consistent between build and start. Existing ciphertext needs its original key. See the
-[answer re-seal procedure](../runbooks/field-encryption.md#registration-answer-row-binding-534)
+[legacy answer limitations](../runbooks/field-encryption.md#registration-answer-row-binding-534)
 for upgrading older answers without a schema change.
 
  Stripe, Resend,

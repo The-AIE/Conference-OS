@@ -16,11 +16,9 @@ import {
   openRegistrationAnswerValue,
   sealRegistrationAnswerValue,
   toRegistrationAnswerCreateRows,
-  resealRegistrationAnswerValue,
   openRegistrationAnswerForReport,
 } from '@/lib/registration-answer-encryption';
 
-import * as logger from '@/lib/logger';
 
 const context = { registrationId: 'reg_1', questionId: 'q_diet', question: { label: 'Dietary needs' } };
 
@@ -59,9 +57,10 @@ describe('registration answer encryption (#95)', () => {
     setTestKey();
     const legacy = sealJsonField('legacy answer', FIELD_AAD.REGISTRATION_ANSWER_SENSITIVE);
     expect(openRegistrationAnswerValue(legacy, context)).toBe('legacy answer');
-    const migrated = resealRegistrationAnswerValue(legacy, context);
+    const migrated = sealRegistrationAnswerValue(openRegistrationAnswerValue(legacy, context) as string, context.question.label, context);
     expect(openRegistrationAnswerValue(migrated, context)).toBe('legacy answer');
     expect(() => openRegistrationAnswerValue(migrated, { ...context, questionId: 'other' })).toThrow();
+
   });
 
   it('classifies dietary and accessibility labels as sensitive, not t-shirt', () => {
@@ -150,8 +149,8 @@ describe('registration answer encryption (#95)', () => {
 
 describe('reserved answer prefix (#534)', () => {
   const context = { registrationId: 'reg_1', questionId: 'q_1', question: { label: 'T-shirt size' } };
-  it('never decrypts a non-sensitive answer with an encryption prefix', () => {
-    expect(() => openRegistrationAnswerValue('enc:v1:AAAA', context)).toThrow('Encrypted registration answer requires a sensitive question label.');
+  it('rejects unauthenticated ciphertext under a non-sensitive label', () => {
+    expect(() => openRegistrationAnswerValue('enc:v1:AAAA', context)).toThrow();
   });
   it.each(['Dietary requirements', 'T-shirt size'])('rejects reserved-prefix input for %s', label => {
     expect(() => toRegistrationAnswerCreateRows('reg_1', [{ questionId: 'q_1', value: 'enc:v1:AAAA' }], [{ id: 'q_1', label }]))
@@ -159,17 +158,26 @@ describe('reserved answer prefix (#534)', () => {
   });
 });
 
-it.each(['Preferences', ''])('fails closed after a sealed question label becomes %s (#534)', label => {
+it.each(['Preferences', ''])('reads authenticated answers after a question label becomes %s (#534)', label => {
   vi.stubEnv('SECRETS_ENCRYPTION_KEY', randomBytes(32).toString('base64'));
   const stored = sealRegistrationAnswerValue('private answer', context.question.label, context);
   const renamed = { ...context, question: { label } };
-  expect(() => openRegistrationAnswerValue(stored, renamed)).toThrow('Encrypted registration answer requires a sensitive question label.');
-  expect(openRegistrationAnswerForReport(stored, renamed)).toBeNull();
+  expect(openRegistrationAnswerValue(stored, renamed)).toBe('private answer');
+  expect(openRegistrationAnswerForReport(stored, renamed)).toBe('private answer');
+  const legacy = sealJsonField('legacy answer', FIELD_AAD.REGISTRATION_ANSWER_SENSITIVE);
+  expect(openRegistrationAnswerValue(legacy, renamed)).toBe('legacy answer');
 });
-it('emits only a fixed diagnostic for unreadable report cells (#534)', () => {
-  const warn = vi.spyOn(logger, 'logWarn').mockImplementation(() => {});
-  try {
-    expect(openRegistrationAnswerForReport('enc:v1:AAAA', context)).toBeNull();
-    expect(warn.mock.calls).toEqual([['Registration answer unreadable; report cell omitted.']]);
-  } finally { warn.mockRestore(); }
+it('marks malformed report cells without logging private data (#534)', () => {
+  vi.stubEnv('SECRETS_ENCRYPTION_KEY', randomBytes(32).toString('base64'));
+  expect(openRegistrationAnswerForReport('enc:v1:AAAA', context)).toBe('[unreadable answer — contact organizer]');
+});
+it.each(['', 'short'])('refuses unreadable report configuration: %s (#534)', key => {
+  vi.stubEnv('SECRETS_ENCRYPTION_KEY', key);
+  expect(() => openRegistrationAnswerForReport('enc:v1:AAAA', context)).toThrow(/SECRETS_ENCRYPTION_KEY/);
+});
+it('fails the report when authentication fails, including a rotated key (#534)', () => {
+  vi.stubEnv('SECRETS_ENCRYPTION_KEY', randomBytes(32).toString('base64'));
+  const stored = sealRegistrationAnswerValue('private answer', context.question.label, context);
+  vi.stubEnv('SECRETS_ENCRYPTION_KEY', randomBytes(32).toString('base64'));
+  expect(() => openRegistrationAnswerForReport(stored, context)).toThrow(/decrypt/);
 });

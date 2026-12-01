@@ -35,7 +35,7 @@ import { parseMetaCapiGatewayHosts } from '../src/lib/meta-capi-gateway';
 import { isProductionSecretsEnvironment, validateSecretsEncryptionKey } from '../src/lib/secrets-encryption-key-guard';
 import { erasureKeyRejection } from '../src/lib/data-subject-rights/alias';
 
-type Level = 'required' | 'required-prod' | 'feature';
+type Level = 'required' | 'required-prod' | 'required-secrets' | 'feature' | 'optional';
 interface Check {
   key: string;
   level: Level;
@@ -171,11 +171,11 @@ const CHECKS: Check[] = [
     hint: 'Receiving domain (e.g. support.example.com) for default queue addresses; MX must point at Resend (#877).' },
   { key: 'CRON_SECRET', level: 'required-prod', hint: 'openssl rand -hex 32 — protects cron endpoints.',
     validate: v => v.length >= 32 ? null : 'use at least 32 chars' },
-  { key: 'NEXTAUTH_SECRET', level: 'feature', feature: 'Shared capability signing', hint: 'openssl rand -base64 32. Production boot requires this or CLERK_SECRET_KEY; public development fallbacks are refused.' },
-  { key: 'CONFIRMATION_TOKEN_SECRET', level: 'feature', feature: 'Confirmation capability signing', hint: 'Optional override; otherwise NEXTAUTH_SECRET or CLERK_SECRET_KEY.' },
-  { key: 'EVENT_ACCESS_SECRET', level: 'feature', feature: 'Private event access signing', hint: 'Optional override; otherwise NEXTAUTH_SECRET or CLERK_SECRET_KEY.' },
+  { key: 'NEXTAUTH_SECRET', level: 'optional', hint: 'openssl rand -base64 32. Production boot requires this or CLERK_SECRET_KEY; public development fallbacks are refused.' },
+  { key: 'CONFIRMATION_TOKEN_SECRET', level: 'optional', hint: 'Optional override; otherwise NEXTAUTH_SECRET or CLERK_SECRET_KEY.' },
+  { key: 'EVENT_ACCESS_SECRET', level: 'optional', hint: 'Optional override; otherwise NEXTAUTH_SECRET or CLERK_SECRET_KEY.' },
 
-  { key: 'SECRETS_ENCRYPTION_KEY', level: 'required-prod', hint: 'openssl rand -base64 32 — encrypts integration secrets + sensitive fields at rest (#502/#95).',
+  { key: 'SECRETS_ENCRYPTION_KEY', level: 'required-secrets', hint: 'openssl rand -base64 32 — encrypts integration secrets + sensitive fields at rest (#502/#95).',
     validate: v => requiresSecrets ? validateSecretsEncryptionKey({ VERCEL_ENV: 'production', SECRETS_ENCRYPTION_KEY: v }) : null },
   { key: 'DATA_SUBJECT_ERASURE_KEY', level: 'feature', feature: 'Data-subject erasure and export',
     hint: 'openssl rand -hex 32. REQUIRED for erasure and export; unset or invalid means both fail closed before writing. App boot remains available. Watchdog skips legacy plaintext rows with ERASURE_KEY_UNAVAILABLE and continues keyed rows. Keyed HMAC for erased mailboxes and the ledger reference (#409). Use at least 32 decoded bytes: 64 hex characters (complete byte pairs), or 32 UTF-8 bytes for a non-hex key.',
@@ -232,9 +232,8 @@ const featureGaps = new Map<string, string[]>();
 
 for (const c of CHECKS) {
   const raw = process.env[c.key];
-  const treatRequired = c.key === 'SECRETS_ENCRYPTION_KEY' ? requiresSecrets
-    : c.key === 'NEXTAUTH_SECRET' ? requiresSecrets && !process.env.CLERK_SECRET_KEY?.trim()
-    : c.level === 'required' || (c.level === 'required-prod' && isProd);
+  const treatRequired = c.level === 'required' || (c.level === 'required-prod' && isProd)
+    || (c.level === 'required-secrets' && requiresSecrets);
   let status: string;
   let note = '';
 
@@ -249,7 +248,7 @@ for (const c of CHECKS) {
   }
 
   if (!raw || raw.trim() === '') {
-    status = treatRequired ? '✗ MISSING' : c.level === 'feature' ? '○ unset' : '△ unset (ok outside prod)';
+    status = treatRequired ? '✗ MISSING' : (c.level === 'feature' || c.level === 'optional') ? '○ unset' : '△ unset (ok outside prod)';
     if (treatRequired) missingRequired++;
     if (c.level === 'feature' && c.feature) {
       featureGaps.set(c.feature, [...(featureGaps.get(c.feature) ?? []), c.key]);
@@ -275,6 +274,11 @@ for (const c of CHECKS) {
     }
   }
   rows.push(`${pad(status, 15)} ${pad(c.key, 36)} ${note}`);
+}
+
+if (requiresSecrets && !process.env.NEXTAUTH_SECRET?.trim() && !process.env.CLERK_SECRET_KEY?.trim()) {
+  missingRequired++;
+  rows.push('✗ MISSING       Shared capability signing: set NEXTAUTH_SECRET or CLERK_SECRET_KEY.');
 }
 
 console.log(`\nConference OS bootstrap doctor — mode: ${isProd ? 'PRODUCTION' : isStaging ? 'STAGING' : 'development'}\n`);

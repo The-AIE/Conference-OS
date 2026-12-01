@@ -24,7 +24,7 @@ it('refuses production plaintext writes even when startup was skipped (#534)', (
 });
 it('refuses production boot without a shared signing secret (#534)', async () => {
   vi.stubEnv('SECRETS_ENCRYPTION_KEY', randomBytes(32).toString('base64'));
-  await expect(register()).rejects.toThrow(/Missing required HMAC signing secret/);
+  await expect(register()).rejects.toThrow(/Set NEXTAUTH_SECRET or CLERK_SECRET_KEY/);
 });
 it('confirmation and event-access cannot issue built-in-secret capabilities in self-hosted production (#534)', () => {
   expect(() => issueConfirmationToken('registration', 'event', 1, 100, { NODE_ENV: 'production' })).toThrow(/CONFIRMATION_TOKEN_SECRET/);
@@ -35,4 +35,8 @@ it('boots self-hosted production with separate encryption and signing material (
   vi.stubEnv('SECRETS_ENCRYPTION_KEY', randomBytes(32).toString('base64'));
   vi.stubEnv('NEXTAUTH_SECRET', randomBytes(32).toString('base64'));
   await expect(register()).resolves.toBeUndefined();
+});
+
+it('names all missing production boot variables in one value-free message (#534)', async () => {
+  await expect(register()).rejects.toThrow(new Error('Production boot configuration invalid. Set SECRETS_ENCRYPTION_KEY to the base64 encoding of 32 random bytes. Set NEXTAUTH_SECRET or CLERK_SECRET_KEY.'));
 });

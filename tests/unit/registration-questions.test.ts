@@ -100,9 +100,9 @@ describe('registration question validation', () => {
 
 it.each(['enc:v1:AAAA', '  enc:v1:AAAA  ', '\u0000enc:v1:AAAA'])('rejects normalized reserved text through field validation: %s (#534)', value => {
   expect(validateRegistrationAnswers([question({ type: 'TEXT', options: [] })], 'ticket', { q1: value }))
-    .toEqual({ ok: false, error: 'Registration answers must not begin with enc:v1:.' });
+    .toEqual({ ok: false, error: 'Enter a valid answer for “Operating system”' });
 });
 it('rejects a reserved multiselect option through field validation (#534)', () => {
   expect(validateRegistrationAnswers([question({ type: 'MULTISELECT', options: ['enc:v1:AAAA'] })], 'ticket', { q1: ['enc:v1:AAAA'] }))
-    .toEqual({ ok: false, error: 'Registration answers must not begin with enc:v1:.' });
+    .toEqual({ ok: false, error: 'Enter a valid answer for “Operating system”' });
 });
