@@ -74,7 +74,7 @@ function assertNoteFormats(module: string, text: string) {
   for (const note of notes) expect(isFixedRequestNote(note), `${file}: ${note}`).toBe(true);
 }
 it.each(['alias', 'requests', 'erase', 'erasure-orchestration', 'export', 'watchdog'])('enumerates every %s ledger note format', module =>
-  assertNoteFormats(module, readFileSync(module === 'watchdog' ? 'src/inngest/data-subject-request-watchdog.ts' : `src/lib/data-subject-rights/${module}.ts`, 'utf8')));
+  assertNoteFormats(module, readFileSync(module === 'watchdog' ? 'src/inngest/data-subject-request-watchdog.ts' : module === 'erase' ? 'tests/fixtures/data-subject-legacy-erasure.txt' : `src/lib/data-subject-rights/${module}.ts`, 'utf8')));
 it.each(['notes', "'notes'", '"notes"', "['notes']", '["notes"]'])('rejects private text in the %s property', key => {
   expect(() => assertNoteFormats('requests', `const data = { notes: 'Erasure in progress', ${key}: 'ada@example.com' };`)).toThrow();
 });

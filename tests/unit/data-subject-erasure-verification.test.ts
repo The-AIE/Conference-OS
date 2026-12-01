@@ -3,7 +3,7 @@
  * SPDX-License-Identifier: AGPL-3.0-or-later
  */
 import { afterEach, beforeEach, expect, it, vi } from "vitest";
-import { eraseDataSubject } from "@/lib/data-subject-rights/erasure-orchestration";
+import { eraseDataSubject } from "@/lib/data-subject-rights";
 import { database, email, fixture, fields as fieldsForOracle, policies } from "./erasure-pass-fixture";
 vi.mock("@/lib/identity/provider", async importOriginal => ({ ...await importOriginal<object>(),
   findUserIdsWithVerifiedEmail: vi.fn(async () => []), findVerifiedEmailsForUser: vi.fn(async () => [email]),
@@ -56,7 +56,7 @@ it("fails after the third dirty verification without a fourth pass", async () =>
 it.each(["auditLog", "domainEvent"])("rolls back completion when its %s receipt fails, retaining committed product erasure", async delegate => {
  const state = database({ groupOrder: [fixture("GroupOrder").row] });
  state.control.afterCommit = isolation => { if (isolation === "RepeatableRead") state.control.failWrite = delegate; };
- await expect(eraseDataSubject(state.db, input)).rejects.toThrow("ERASURE_FAILED");
+ await expect(eraseDataSubject(state.db, input)).rejects.toThrow(/^ERASURE_FAILED$/);
  expect(state.rows("groupOrder")[0]).toMatchObject(fixture("GroupOrder").terminal);
  expect(state.rows("dataSubjectRequest")[0].status).toBe("FAILED");
  expect(state.rows("auditLog")).toHaveLength(1);
@@ -68,14 +68,14 @@ it.each(["before verification", "before completion"])("a retired worker cannot r
   if ((boundary === "before completion" ? isolation === "RepeatableRead" : isolation === "Serializable" && state.rows("auditLog").length > 0))
    Object.assign(state.rows("dataSubjectRequest")[0], { status: "FAILED", activeErasureKey: null, notes: "ERASURE_FAILED", completedAt: new Date(0) });
  };
- await expect(eraseDataSubject(state.db, input)).rejects.toThrow("ERASURE_FAILED");
+ await expect(eraseDataSubject(state.db, input)).rejects.toThrow(/^ERASURE_FAILED$/);
  expect(state.rows("dataSubjectRequest")[0]).toMatchObject({ status: "FAILED", notes: "ERASURE_FAILED", completedAt: new Date(0) });
  expect(state.rows("domainEvent")).toEqual([]);
 });
 it("rejects a changed progress version before completion", async () => {
  const state = database();
  state.control.afterCommit = isolation => { if (isolation === "RepeatableRead") state.rows("dataSubjectRequest")[0].updatedAt = new Date(0); };
- await expect(eraseDataSubject(state.db, input)).rejects.toThrow("ERASURE_FAILED");
+ await expect(eraseDataSubject(state.db, input)).rejects.toThrow(/^ERASURE_FAILED$/);
  expect(state.rows("domainEvent")).toEqual([]);
 });
 it("a completed rerun preserves product tokens and updatedAt while creating fresh verified evidence", async () => {
@@ -96,7 +96,7 @@ it.each(["before commit", "after pass commit"])("resumes a worker lost %s from a
  if (boundary === "before commit") { state.control.failWrite = "auditLog"; state.control.failMethod = "create"; }
  else state.control.onAttempt = attempt => { if (attempt === 3) throw new Error("worker lost"); };
  const failure = vi.spyOn(state.db.dataSubjectRequest, "updateMany").mockRejectedValueOnce(new Error("worker lost"));
- await expect(eraseDataSubject(state.db, input)).rejects.toThrow("ERASURE_FAILED");
+ await expect(eraseDataSubject(state.db, input)).rejects.toThrow(/^ERASURE_FAILED$/);
  failure.mockRestore();
  expect(state.rows("dataSubjectRequest")[0].status).toBe("PROCESSING");
  const token = state.rows("groupOrder")[0].accessToken;
@@ -111,7 +111,7 @@ it.each(["before commit", "after pass commit"])("resumes a worker lost %s from a
 it("does not treat a failed discovery as an empty verification snapshot", async () => {
  const state = database();
  state.control.afterCommit = isolation => { if (isolation === "Serializable" && state.rows("auditLog").length) vi.spyOn(state.db, "$queryRaw").mockRejectedValue(new Error("private database detail")); };
- await expect(eraseDataSubject(state.db, input)).rejects.toThrow("ERASURE_FAILED");
+ await expect(eraseDataSubject(state.db, input)).rejects.toThrow(/^ERASURE_FAILED$/);
  expect(state.rows("dataSubjectRequest")[0].status).toBe("FAILED");
  expect(JSON.stringify(state.rows("dataSubjectRequest"))).not.toContain("private database detail");
 });
@@ -152,6 +152,22 @@ it("verifies a retained row legitimately deleted after the product pass", async 
  expect(state.rows("groupOrder")).toEqual([]);
  expect(state.rows("dataSubjectRequest")[0].status).toBe("COMPLETED");
  expect(state.rows("domainEvent")).toHaveLength(1);
+});
+it.each(["before verification", "before completion"])("a swapped claim that stays PROCESSING cannot complete %s", async boundary => {
+ const state = database({ groupOrder: [fixture("GroupOrder").row] });
+ let swapped: unknown;
+ state.control.afterCommit = isolation => {
+  if (boundary === "before completion" ? isolation === "RepeatableRead" : isolation === "Serializable" && state.rows("auditLog").length === 1) {
+   state.rows("dataSubjectRequest")[0].activeErasureKey = "replacement-claim";
+   swapped = structuredClone(state.rows("dataSubjectRequest")[0]);
+  }
+ };
+ await expect(eraseDataSubject(state.db, input)).rejects.toThrow(/^ERASURE_FAILED$/);
+ expect(swapped).toBeDefined();
+ expect(state.rows("dataSubjectRequest")[0]).toEqual(swapped);
+ expect(state.rows("dataSubjectRequest")[0].status).toBe("PROCESSING");
+ expect(state.rows("auditLog")).toHaveLength(1);
+ expect(state.rows("domainEvent")).toEqual([]);
 });
 it("uses a tx client for every verification read and performs no verification writes", async () => {
  const state = database({ newsletterSubscriber: [fixture("NewsletterSubscriber").row] });
