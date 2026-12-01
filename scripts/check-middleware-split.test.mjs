@@ -238,6 +238,8 @@ test("event access accepts only the exact declaration changes and required addit
     ["src/middleware.ts", 'runtime: "nodejs"', 'runtime: "edge"'],
     ["src/middleware.ts", '"/events/:path*",', ''],
     ["src/lib/middleware/custom-domain.ts", "if (accessResponse) return withCspHeader(accessResponse, req);", "if (false) return withCspHeader(accessResponse, req);"],
+    ["src/lib/middleware/event-access.ts", "req.headers.set('x-event-shell', 'full')", "req.headers.set('x-event-shell', 'minimal')"],
+    ["src/lib/middleware/event-access.ts", "const capability = await hasEventTicketAccess(req, slug, pathname)", "const capability = true"],
     ["src/lib/middleware/event-access.ts", "if (access.ok ||", "if (true ||"],
     ["src/lib/middleware/event-access.ts", "export async function enforceEventAccess(req: NextRequest, pathname = req.nextUrl.pathname) {", "export const enforceEventAccess = async (req: NextRequest, pathname = req.nextUrl.pathname) => {"],
   ]) {

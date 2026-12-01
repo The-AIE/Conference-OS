@@ -62,7 +62,7 @@ const APPROVED_DECLARATION_EDITS = new Map([
 ]);
 
 const APPROVED_DECLARATION_ADDITIONS = new Map([
-  ["enforceEventAccess", { file: "src/lib/middleware/event-access.ts", kind: "function", after: "3cbdd354421eb8d37355fcbf88d300873d47a8bf3859d1892165279f308816db",
+  ["enforceEventAccess", { file: "src/lib/middleware/event-access.ts", kind: "function", after: "ee0c9a68f8750358fb5d56ece08b11ef2044aa60092998faa20755b9fe5dbec7",
   }],
 ]);
 

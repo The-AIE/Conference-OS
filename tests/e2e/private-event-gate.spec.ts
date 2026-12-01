@@ -2,10 +2,8 @@
  * Copyright (c) 2026 Mark R. Hinkle
  * SPDX-License-Identifier: AGPL-3.0-or-later
  */
-import { expect, test as base } from '@playwright/test';
-import { spawn } from 'node:child_process';
-import { randomUUID } from 'node:crypto';
-import { createPrismaClient } from '@/lib/prisma-factory';
+import { expect, test as base } from '@playwright/test'; import { spawn } from 'node:child_process';
+import { randomUUID } from 'node:crypto'; import { createPrismaClient } from '@/lib/prisma-factory';
 import bcrypt from 'bcryptjs';
 // CI's shared server lacks a signing secret; use the same build with a fresh secret confined to this child.
 const test = base.extend({ baseURL: [async ({}, provide) => {
@@ -57,10 +55,17 @@ test('private content never enters HTML or direct child RSC responses (#528)', a
       const body = await response.text(); for (const copy of ['Private event', 'Enter the access password shared with you to continue.']) expect(body).toContain(copy);
       for (const privateItem of ['Private probe', 'Hidden description', 'hidden-logo', 'hidden-social', 'hidden-head', 'G-PRIVATEPROBE', sentinel, 'Probe speaker', 'Hidden sponsor']) expect(body).not.toContain(privateItem);
     }
-    await page.goto(`/events/${slug}/access?next=/events/${slug}/schedule`); expect(await page.locator('body').innerText()).toBe('Private event\n\nEnter the access password shared with you to continue.\n\nAccess password\nContinue');
-    if (['desktop-chrome', 'mobile'].includes(testInfo.project.name)) await page.screenshot({ path: `docs/screenshots/issue-528-${testInfo.project.name === 'mobile' ? 'mobile' : 'desktop'}.png`, fullPage: true });
+    await page.goto(`/events/${slug}/access?next=/events/${slug}/register/group`); expect(await page.locator('body').innerText()).toBe('Private event\n\nEnter the access password shared with you to continue.\n\nAccess password\nContinue');
+    if (['desktop-chrome', 'mobile'].includes(testInfo.project.name)) await page.screenshot({ path: `.audit/round8/locked-${testInfo.project.name === 'mobile' ? 'mobile' : 'desktop'}.png`, fullPage: true });
     await expect(page.getByPlaceholder('Enter password')).toBeVisible(); await page.getByLabel('Access password').fill(password);
-    await page.getByRole('button', { name: 'Continue', exact: true }).click(); await page.waitForURL((url) => url.pathname === `/events/${slug}/schedule`);
+    await page.getByRole('button', { name: 'Continue', exact: true }).click(); await page.waitForURL((url) => url.pathname === `/events/${slug}/register/group`);
+    await expect(page.locator('[data-event-theme]')).toBeVisible();
+    await page.evaluate(() => { Object.assign(window, { shellNavigationProbe: true }); });
+    await page.getByRole('link', { name: 'Schedule', exact: true }).first().click(); await page.waitForURL((url) => url.pathname === `/events/${slug}/schedule`);
+    await expect(page.locator('[data-event-theme]')).toBeVisible(); await expect(page.getByRole('contentinfo')).toBeVisible();
+    await expect(page.getByTestId('cookie-preferences-button')).toBeVisible(); await expect(page.getByRole('region', { name: 'Notifications alt+T' })).toBeAttached();
+    expect(await page.evaluate(() => Reflect.get(window, 'shellNavigationProbe'))).toBe(true);
+    if (['desktop-chrome', 'mobile'].includes(testInfo.project.name)) await page.screenshot({ path: `.audit/round8/shell-${testInfo.project.name}.png`, fullPage: true });
     const unlocked = await page.evaluate(async (url) => {
       const response = await fetch(url); return { status: response.status, body: await response.text() };
     }, `/api/public/session-card-data?eventSlug=${slug}&sessionId=${event.sessions[0].id}`);
@@ -87,6 +92,11 @@ test('private content never enters HTML or direct child RSC responses (#528)', a
     const report = await prisma.promoterReport.create({ data: { eventId: event.id, promoterName: 'Fixture', promoterEmail: 'report@example.invalid', reportType: 'REGISTRATION_SUMMARY', reportData: { metric: 'Capability-only report payload' } } });
     expect((await request.get(`/reports/${report.token}`)).status()).toBe(200); await page.goto(`/reports/${report.token}`); await expect(page.getByText('Capability-only report payload')).toBeVisible();
     await expect(page.getByRole('button', { name: 'Print report' })).toBeVisible();
+    await expect(page.locator('[data-event-theme]')).toHaveCount(0); await expect(page.getByRole('contentinfo')).toHaveCount(0);
+    await prisma.event.update({ where: { id: event.id }, data: { status: 'PUBLISHED', visibility: 'PUBLIC', ticketSaleOpen: true, ticketTypes: { create: { name: 'Group pass', price: 0, quantity: 2 } } } });
+    await page.goto(`/events/${slug}/register/group`); await expect(page.getByPlaceholder('Purchaser first name')).toBeVisible();
+    await expect(page.locator('[data-event-theme]')).toBeVisible(); await expect(page.getByRole('contentinfo')).toBeVisible();
+    await expect(page.getByTestId('cookie-preferences-button')).toBeVisible(); await expect(page.getByRole('region', { name: 'Notifications alt+T' })).toBeAttached();
   } finally { await prisma.event.delete({ where: { id: event.id } }); await prisma.sponsor.delete({ where: { id: sponsor.id } }); }
 });
 test('public event assets load without an event lookup or unlock (#528)', async ({ request }) => {

@@ -82,7 +82,7 @@ vi.mock("@/components/sticky-countdown-bar", () => ({
 vi.mock("@/components/qa-walkthrough-panel", () => ({
   QaWalkthroughPanel: () => null,
 }));
-vi.mock("sonner", () => ({ Toaster: () => null }));
+vi.mock("sonner", () => ({ Toaster: () => createElement("div", { "data-toasts": "1" }) }));
 // Suspense needs a real child; keep it simple for static markup.
 vi.mock("react", async () => {
   const actual = (await vi.importActual("react")) as typeof React;
@@ -109,7 +109,7 @@ async function renderRootLayout(children: ReactNode = "page") {
 
 describe("root layout Clerk nonce plumbing (#1166)", () => {
   it.each(['/events/gated/confirmation', '/events/gated/access', '/reports/issued'])('keeps Clerk context on client navigation from %s without loading private chrome (#528)', async (pathname) => {
-    mocks.headersGet.mockImplementation((name: string) => name === 'x-pathname' ? pathname : name === CSP_NONCE_HEADER ? 'navigation-nonce' : null);
+    mocks.headersGet.mockImplementation((name: string) => name === 'x-event-shell' ? 'minimal' : name === 'x-pathname' ? pathname : name === CSP_NONCE_HEADER ? 'navigation-nonce' : null);
     function Schedule() { const { isSignedIn } = useUser(); return createElement('p', null, `Schedule: ${isSignedIn ? 'signed in' : 'signed out'}`); }
     function Navigation() {
       const [schedule, navigate] = useState(false);
@@ -176,4 +176,10 @@ describe("root layout Clerk nonce plumbing (#1166)", () => {
     expect(mocks.clerkWrapperProps[0].nonce).toBeUndefined();
     expect(mocks.clerkWrapperProps[0]).not.toHaveProperty("nonce");
   });
+});
+
+it('ordinary group registration retains the root error boundary and toasts (#528)', async () => {
+  mocks.headersGet.mockImplementation((name: string) => name === 'x-pathname' ? '/events/gated/register/group' : null);
+  const html = await renderRootLayout();
+  expect(html).toContain('data-error-boundary="1"'); expect(html).toContain('data-toasts="1"');
 });

@@ -35,7 +35,7 @@ import {
   CSP_NONCE_HEADER,
   sanitizeAndNonceCustomHeadScripts,
 } from '@/lib/security-headers';
-import { eventTicketPath, eventCapabilityRoute, isEventAccessPath, isPrivateVisibility, isPubliclyListedVisibility } from '@/lib/event-access';
+import { isPrivateVisibility, isPubliclyListedVisibility } from '@/lib/event-access';
 import { buildEventSegmentIcons } from '@/lib/event-favicon';
 import { withLegacySiteIcon } from '@/lib/site-favicon';
 import { buildPublicAnalyticsPlan } from '@/lib/analytics-tags';
@@ -56,8 +56,7 @@ export async function generateMetadata({
   params: Promise<{ eventSlug: string }>;
 }): Promise<Metadata> {
   const { eventSlug } = await params;
-  const pathname = (await headers()).get('x-pathname') ?? '';
-  if (isEventAccessPath(pathname, eventSlug) || eventTicketPath(pathname, eventSlug) || eventCapabilityRoute(pathname)) return { robots: { index: false, follow: false }, icons: {} };
+  if ((await headers()).get('x-event-shell') === 'minimal') return { robots: { index: false, follow: false }, icons: {} };
   // Validate the slug for every brand before any lookup.
   const eventIcons = buildEventSegmentIcons(eventSlug);
   const event = await prisma.event.findUnique({
@@ -81,8 +80,7 @@ export default async function EventPublicLayout({
   params,
 }: EventPublicLayoutProps) {
   const { eventSlug } = await params;
-  const pathname = (await headers()).get('x-pathname') ?? '';
-  if (isEventAccessPath(pathname, eventSlug) || eventTicketPath(pathname, eventSlug) || eventCapabilityRoute(pathname)) return <>{children}</>;
+  if ((await headers()).get('x-event-shell') === 'minimal') return <>{children}</>;
 
   const event = await prisma.event.findUnique({
     where: { slug: eventSlug },

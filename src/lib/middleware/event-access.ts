@@ -8,6 +8,8 @@ import { resolvePublicEventAccess, resolveEventAccessReference, hasEventTicketAc
 export { resolveEventAccessReference };
 /** Run before any event render, including RSC navigation and custom-domain rewrites. */
 export async function enforceEventAccess(req: NextRequest, pathname = req.nextUrl.pathname) {
+  // Overwrite client input before forwarding a shell decision to server layouts.
+  req.headers.set('x-event-shell', 'full');
   // Only files shipped in public/events bypass publication; suffixes never exempt dynamic pages.
   if ([
     '/events/ai-space-jam/feature.webp', '/events/ai-space-jam/keynotes/capt-solara-mink-mission-control.mp4',
@@ -35,8 +37,10 @@ export async function enforceEventAccess(req: NextRequest, pathname = req.nextUr
     if (!slug) return new NextResponse(null, { status: 404, headers: { 'Cache-Control': 'private, no-store' } });
     const access = await resolvePublicEventAccess(slug, req.cookies.get(eventAccessCookieName(slug))?.value, { request: req });
     if (access.ok && match && isEventAccessPath(pathname, match[1]) && !['PUBLISHED', 'COMPLETED'].includes(access.event.status)) return new NextResponse(null, { status: 404, headers: { 'Cache-Control': 'private, no-store' } });
+    const capability = await hasEventTicketAccess(req, slug, pathname);
+    if (capability || (match && isEventAccessPath(pathname, match[1]))) req.headers.set('x-event-shell', 'minimal');
     if (access.ok || (access.status === 401 && match && isEventAccessPath(pathname, match[1]))) return null;
-    if (await hasEventTicketAccess(req, slug, pathname)) return null;
+    if (capability) return null;
     const response = pathname.startsWith('/api/') || access.status === 404 ? new NextResponse(null, { status: access.status })
       : NextResponse.redirect(new URL(`/events/${encodeURIComponent(slug)}/access`, req.url));
     response.headers.set('Cache-Control', 'private, no-store');

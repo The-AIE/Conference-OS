@@ -64,7 +64,7 @@ General event pages, downloads, APIs and share images require a published/comple
 
 Draft events and private events without passwords have no anonymous access page. Published password prompts show only “Private event”, password instructions, an “Access password” field and “Continue”; no event branding, social links, content, custom markup or trackers appear.
 
-Issued capabilities authorize only their named resource, independently of event publication; they do not unlock neighboring pages or add the general event shell, custom head markup, or trackers. Checks differ by capability. In particular, shared-report and group-order management links do **not** expire. The table describes bearer access; signed-in owner/staff paths have separate authorization.
+Issued capabilities authorize only their named resource, independently of event publication; they do not unlock neighboring pages or add the general event shell, custom head markup, or trackers. Ordinary public group registration without an order token keeps the complete event shell. Leaving a minimal capability or unlock shell reloads the document so subsequent schedule navigation has the theme, footer, consent controls, toasts and error boundary. Checks differ by capability. In particular, shared-report and group-order management links do **not** expire. The table describes bearer access; signed-in owner/staff paths have separate authorization.
 
 | Capability | Token type | Checks actually performed (source file:line) | What it shows |
 | --- | --- | --- | --- |

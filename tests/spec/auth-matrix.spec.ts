@@ -126,7 +126,7 @@ describe('fail-closed authentication (BACKLOG B-1)', () => {
     // Public event requests now resolve visibility before reaching Clerk routing.
     // Include the public event whose unknown icon path is tested below.
     vi.doMock('@/lib/db', () => ({
-      prisma: { event: { findUnique: vi.fn(async ({ where }: { where: { slug: string } }) =>
+      prisma: { groupSeat: { findUnique: vi.fn(async () => null) }, event: { findUnique: vi.fn(async ({ where }: { where: { slug: string } }) =>
         ['test-event', 'x'].includes(where.slug)
           ? { id: where.slug, slug: where.slug, status: 'PUBLISHED', visibility: 'PUBLIC', accessPasswordHash: null }
           : null,

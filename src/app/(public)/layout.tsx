@@ -3,7 +3,6 @@
  * SPDX-License-Identifier: AGPL-3.0-or-later
  */
 
-import { eventTicketPath, eventCapabilityRoute, isEventAccessPath } from '@/lib/event-access';
 import type { ReactNode } from 'react';
 import { eventAccessCookieName } from '@/lib/event-access';
 import { resolvePublicEventAccess } from '@/lib/public-event-access';
@@ -41,7 +40,7 @@ export default async function PublicLayout({
     h.get('next-url')?.trim() ||
     '';
   let eventSlug = eventSlugFromPathname(pathname);
-  if (eventCapabilityRoute(pathname) || (eventSlug && (isEventAccessPath(pathname, eventSlug) || eventTicketPath(pathname, eventSlug)))) return <>{children}</>;
+  if (h.get('x-event-shell') === 'minimal') return <>{children}</>;
   if (eventSlug) {
     const store = await cookies();
     const access = await resolvePublicEventAccess(eventSlug, store.get(eventAccessCookieName(eventSlug))?.value);
