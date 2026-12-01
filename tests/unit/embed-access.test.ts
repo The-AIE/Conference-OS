@@ -3,7 +3,7 @@
  * SPDX-License-Identifier: AGPL-3.0-or-later
  */
 
-import { describe, expect, it } from "vitest";
+import { afterEach, vi, describe, expect, it } from "vitest";
 import {
   buildFrameAncestorsCsp,
   clientIpFromHeaders,
@@ -206,6 +206,8 @@ describe("header helpers", () => {
   });
 
   it("reads client IP from forwarded headers", () => {
+    vi.stubEnv("VERCEL", "");
+    vi.stubEnv("TRUSTED_PROXY_HOPS", "2");
     const headers = {
       get(name: string) {
         if (name === "x-forwarded-for") return "203.0.113.9, 10.0.0.1";
@@ -215,3 +217,5 @@ describe("header helpers", () => {
     expect(clientIpFromHeaders(headers)).toBe("203.0.113.9");
   });
 });
+
+afterEach(() => vi.unstubAllEnvs());
