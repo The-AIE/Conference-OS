@@ -3,10 +3,10 @@
  * SPDX-License-Identifier: AGPL-3.0-or-later
  */
 
+import { parseMarketingConsent } from "@/lib/marketing-consent-contract";
 import type { NextRequest, NextResponse } from "next/server";
 import {
-  hasMarketingConsent,
-  TRACKING_COOKIE_NAMES,
+  expireTrackingCookies,
   ATTRIBUTION_COOKIE_MAX_AGE,
   ATTRIBUTION_FIRST_COOKIE,
   ATTRIBUTION_LAST_COOKIE,
@@ -23,14 +23,9 @@ import {
 } from "@/lib/referral-core";
 
 function captureMarketingAttribution(req: NextRequest, response: NextResponse) {
-  const consentGranted =
-    hasMarketingConsent(req.headers.get("cookie"));
+  const consent = parseMarketingConsent(req.headers.get("cookie"));
   // Clear historic identifiers even on a bare navigation after withdrawal.
-  if (!consentGranted) {
-    for (const name of TRACKING_COOKIE_NAMES) {
-      if (req.cookies.has(name)) response.cookies.delete(name);
-    }
-  }
+  if (consent === "denied") expireTrackingCookies(req, response);
   const currentTouch = utmTouchFromSearchParams(req.nextUrl.searchParams);
   const refCode = normalizeReferralCode(req.nextUrl.searchParams.get("ref"));
   // Write attribution cookies only when UTM or referral data is present. Minting cos_vid on bare
@@ -44,7 +39,7 @@ function captureMarketingAttribution(req: NextRequest, response: NextResponse) {
     sameSite: "lax" as const,
     secure: req.nextUrl.protocol === "https:",
   };
-  if (consentGranted) {
+  if (consent === "granted") {
     const visitorId = req.cookies.get(ATTRIBUTION_VISITOR_COOKIE)?.value;
     if (!visitorId) {
       response.cookies.set(ATTRIBUTION_VISITOR_COOKIE, crypto.randomUUID(), {

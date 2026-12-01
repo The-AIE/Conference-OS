@@ -3,6 +3,7 @@
  * SPDX-License-Identifier: AGPL-3.0-or-later
  */
 
+import { PRIVACY_POLICY_LAST_UPDATED } from '@/lib/privacy-policy-revision';
 import type { Metadata } from 'next';
 import { LegalDocumentPage } from '../_components/legal-document-page';
 
@@ -18,7 +19,7 @@ export default function CookiePolicyPage() {
   return (
     <LegalDocumentPage
       docType="COOKIE"
-      fallbackLastUpdated="2026-12-01"
+      fallbackLastUpdated={PRIVACY_POLICY_LAST_UPDATED}
       fallbackTitle="Cookie Policy"
       fallback={<CookieTemplateFallback />}
     />
@@ -134,8 +135,9 @@ function CookieTemplateFallback() {
       <p>
         When your browser saves Decline after you accepted, the page reloads. On the next request without granted consent, the first-party
         tracking API records nothing and registration skips attribution.
-        The next public navigation or tracking request expires existing cos_vid,
-        cos_utm_first, and cos_utm_last cookies. Withdrawal does not erase
+        With a saved Decline, the next normal public page navigation or tracking API
+        request expires existing cos_vid, cos_utm_first, and cos_utm_last cookies.
+        Embedded schedules and some redirects defer this cleanup. Withdrawal does not erase
         historical page views or registration attribution, or delete cookies
         previously set by third-party tags. Essential cookies are unaffected.
       </p>
@@ -151,8 +153,12 @@ function CookieTemplateFallback() {
           delete them. The consent preference and first-party visitor cookie last up to one
           year; first-party UTM cookies last up to 90 days. Browsers may shorten
           these lifetimes. Safari can limit the script-written consent cookie to
-          seven days. When it expires, we ask again and stop tracking and new
-          registration attribution until you accept. Third-party cookie
+          seven days. After expiry, the server stops recording page views and new
+          registration attribution until you accept. We ask again on the next page
+          load or when you open Cookie preferences. Already-loaded third-party
+          scripts may continue until the page reloads. Existing visitor and UTM cookies
+          remain dormant until they expire or you decline; accepting again can reuse
+          them within their remaining lifetime. Third-party cookie
           durations: <code>[ANALYTICS COOKIE MAX AGE]</code>.
         </li>
       </ul>

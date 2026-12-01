@@ -161,7 +161,7 @@ async function renderPublicLayout(): Promise<ReturnType<typeof render>> {
   );
   const resolved = await Promise.all(
     kids.map(async (kid) => {
-      if (!isValidElement(kid) || typeof kid.type !== "function") return kid;
+      if (!isValidElement(kid) || typeof kid.type !== "function" || kid.type.constructor.name !== "AsyncFunction") return kid;
       const out = (kid.type as (props: unknown) => unknown)(kid.props);
       return out instanceof Promise ? await out : out;
     }),
@@ -192,9 +192,67 @@ afterEach(() => {
 });
 
 describe("marketing consent store", () => {
-  it.each(["%67ranted", "granted%20", "granted; marketing-consent=denied", "denied; marketing-consent=granted", "granted; marketing-consent=granted", "granted; marketing-consent", '"granted"'])('rejects ambiguous raw browser consent %s (#529)', (value) => {
+  it.each(["%67ranted", "granted%20", "granted; marketing-consent=denied", "denied; marketing-consent=granted", "granted; marketing-consent", '"granted"'])('rejects ambiguous raw browser consent %s (#529)', (value) => {
     vi.spyOn(document, "cookie", "get").mockReturnValue(`marketing-consent=${value}`);
     expect(readMarketingConsent()).not.toBe("granted");
+  });
+
+  it("notifies for repeated choices even within the same millisecond (#529)", () => {
+    vi.spyOn(Date, "now").mockReturnValue(1000);
+    window.localStorage.setItem(MARKETING_CONSENT_KEY, "granted");
+    writeMarketingConsent("granted");
+    expect(window.localStorage.getItem(MARKETING_CONSENT_KEY)).toBe("granted:1000");
+    writeMarketingConsent("granted");
+    expect(window.localStorage.getItem(MARKETING_CONSENT_KEY)).toBe("granted:1001");
+  });
+
+  it("receives cross-tab broadcasts and reads the cookie instead of the message (#529)", () => {
+    const channels = new Set<EventTarget>();
+    class Channel extends EventTarget {
+      constructor() { super(); channels.add(this); }
+      postMessage(data: string) { for (const peer of channels) if (peer !== this) peer.dispatchEvent(new MessageEvent("message", { data })); }
+      close() { channels.delete(this); }
+    }
+    vi.stubGlobal("BroadcastChannel", Channel);
+    const view = render(createElement(MarketingConsentBanner));
+    const peer = new Channel();
+    document.cookie = "marketing-consent=granted; Path=/";
+    act(() => peer.postMessage("denied"));
+    expect(screen.queryByTestId("marketing-consent-banner")).toBeNull();
+    document.cookie = "marketing-consent=; Max-Age=0; Path=/";
+    act(() => peer.postMessage("granted"));
+    expect(screen.getByTestId("marketing-consent-banner")).toBeTruthy();
+    view.unmount(); peer.close();
+    expect(channels.size).toBe(0);
+    vi.unstubAllGlobals();
+  });
+
+  it("removes scoped grants on Decline so losing the root choice cannot restore consent (#529)", () => {
+    window.history.replaceState({}, "", "/events/demo");
+    try {
+      document.cookie = "marketing-consent=granted; Path=/events";
+      writeMarketingConsent("denied");
+      expect(readMarketingConsent()).toBe("denied");
+      document.cookie = "marketing-consent=; Max-Age=0; Path=/";
+      expect(readMarketingConsent()).toBeNull();
+    } finally {
+      document.cookie = "marketing-consent=; Max-Age=0; Path=/events";
+      window.history.replaceState({}, "", "/");
+    }
+  });
+
+  it.each(["granted", "denied"] as const)("recovers a path-scoped collision when choosing %s (#529)", (choice) => {
+    window.history.replaceState({}, "", "/events/demo");
+    try {
+      document.cookie = "marketing-consent=unknown; Path=/events";
+      render(createElement(MarketingConsentBanner));
+      fireEvent.click(screen.getByRole("button", { name: choice === "granted" ? "Accept" : "Decline" }));
+      expect(readMarketingConsent()).toBe(choice);
+      expect(screen.queryByTestId("marketing-consent-banner")).toBeNull();
+    } finally {
+      document.cookie = "marketing-consent=; Max-Age=0; Path=/events";
+      window.history.replaceState({}, "", "/");
+    }
   });
 
   it("only accepts granted or denied", () => {
@@ -210,7 +268,7 @@ describe("marketing consent store", () => {
     expect(readMarketingConsent()).toBeNull();
     writeMarketingConsent("granted");
     expect(readMarketingConsent()).toBe("granted");
-    expect(window.localStorage.getItem(MARKETING_CONSENT_KEY)).toBe("granted");
+    expect(window.localStorage.getItem(MARKETING_CONSENT_KEY)).toMatch(/^granted:\d+$/);
   });
 
   it("keeps the choice in the cookie when localStorage throws, and does not grant by default", () => {
@@ -534,6 +592,13 @@ describe("public layout", () => {
 });
 
 describe("cookie preferences", () => {
+  it("pins the complete banner text (#529)", () => {
+    render(createElement(MarketingConsentBanner));
+    expect(screen.getByTestId("marketing-consent-banner").textContent).toBe(
+      "Optional analytics and marketing cookies measure how this site is used. They stay off until you accept, and the site works the same either way. See our cookie policy.AcceptDecline",
+    );
+  });
+
   it.each([null, "denied"] as const)("keeps the prompt open when Accept cannot replace %s (#529)", (previous) => {
     if (previous) writeMarketingConsent(previous);
     vi.spyOn(document, "cookie", "set").mockImplementation(() => {});

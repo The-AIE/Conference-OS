@@ -120,7 +120,7 @@ describe("page-view attribution tracking", () => {
 });
 
 describe("first-party tracking consent (#529)", () => {
-  it.each([undefined, "denied", "yes", "GRANTED", "", "%67ranted", "granted%20", "granted; marketing-consent=denied", "denied; marketing-consent=granted", "granted; marketing-consent=granted", "granted; marketing-consent", '"granted"'])(
+  it.each([undefined, "denied", "yes", "GRANTED", "", "%67ranted", "granted%20", "granted; marketing-consent=denied", "denied; marketing-consent=granted", "granted; marketing-consent", '"granted"'])(
     "records nothing and sets no identifier without an explicit grant (%s)",
     async (choice) => {
       const response = await POST(
@@ -146,6 +146,14 @@ describe("first-party tracking consent (#529)", () => {
     },
   );
 
+  it("preserves dormant attribution without reading a tracking body while undecided", async () => {
+    const req = request({ path: "/events/demo" }, ["cos_vid=old", "cos_utm_first=old", "cos_utm_last=old"]);
+    const body = vi.spyOn(req, "json");
+    const response = await POST(req);
+    expect(response.headers.get("set-cookie")).toBeNull();
+    expect(body).not.toHaveBeenCalled();
+    expect(mocks.pageViewCreate).not.toHaveBeenCalled();
+  });
   it("stops on the next request after withdrawal, even with an old visitor cookie", async () => {
     await POST(
       request({ path: "/events/demo", clickIds: { gclid: "click-test" } }, [

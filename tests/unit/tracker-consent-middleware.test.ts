@@ -12,7 +12,7 @@ import {
 } from "@/lib/marketing-attribution";
 
 describe("middleware attribution consent (#529)", () => {
-  it.each([undefined, "denied", "invalid", "%67ranted", "granted%20", "granted; marketing-consent=denied", "denied; marketing-consent=granted", "granted; marketing-consent=granted", "granted; marketing-consent", '"granted"'])(
+  it.each([undefined, "denied", "invalid", "%67ranted", "granted%20", "granted; marketing-consent=denied", "denied; marketing-consent=granted", "granted; marketing-consent", '"granted"'])(
     "does not mint attribution cookies without consent (%s)",
     (choice) => {
       const request = new NextRequest(
@@ -34,6 +34,12 @@ describe("middleware attribution consent (#529)", () => {
       }
     },
   );
+  it.each(["", "marketing-consent=unknown; "])("preserves dormant attribution while undecided (%s)", (prefix) => {
+    const response = captureMarketingAttribution(new NextRequest("https://conference.example/?utm_source=new", {
+      headers: { cookie: `${prefix}cos_vid=old; cos_utm_first=old; cos_utm_last=old` },
+    }), NextResponse.next());
+    expect(response.headers.get("set-cookie")).toBeNull();
+  });
   it("expires old attribution cookies on the first navigation after withdrawal", () => {
     const response = captureMarketingAttribution(
       new NextRequest("https://conference.example/events/demo", {
@@ -44,10 +50,10 @@ describe("middleware attribution consent (#529)", () => {
       }),
       NextResponse.next(),
     );
-    expect(response.cookies.get(ATTRIBUTION_VISITOR_COOKIE)?.value).toBe("");
-    expect(response.cookies.get(ATTRIBUTION_VISITOR_COOKIE)?.expires).toEqual(
-      new Date(0),
-    );
+    for (const name of [ATTRIBUTION_VISITOR_COOKIE, ATTRIBUTION_FIRST_COOKIE, ATTRIBUTION_LAST_COOKIE]) {
+      expect(response.cookies.get(name)?.value).toBe("");
+      expect(response.cookies.get(name)?.expires).toEqual(new Date(0));
+    }
   });
   it("captures a consented landing touch", () => {
     const response = captureMarketingAttribution(

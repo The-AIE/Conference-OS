@@ -3,6 +3,7 @@
  * SPDX-License-Identifier: AGPL-3.0-or-later
  */
 
+import { PRIVACY_POLICY_LAST_UPDATED } from '@/lib/privacy-policy-revision';
 import type { Metadata } from 'next';
 import { LegalDocumentPage } from '../_components/legal-document-page';
 
@@ -18,7 +19,7 @@ export default function PrivacyPolicyPage() {
   return (
     <LegalDocumentPage
       docType="PRIVACY"
-      fallbackLastUpdated="2026-12-01"
+      fallbackLastUpdated={PRIVACY_POLICY_LAST_UPDATED}
       fallbackTitle="Privacy Policy"
       fallback={<PrivacyTemplateFallback />}
     />

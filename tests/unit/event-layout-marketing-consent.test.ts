@@ -76,7 +76,7 @@ vi.mock("@/components/space-background", () => ({
   SpaceBackground: () => null,
 }));
 
-import { SiteConsentBanner } from "@/components/analytics/site-analytics";
+import { MarketingConsentBanner } from "@/components/analytics/marketing-consent-banner";
 import EventPublicLayout from "@/app/(public)/events/[eventSlug]/layout";
 import {
   MARKETING_CONSENT_KEY,
@@ -136,7 +136,7 @@ async function renderEventLayout(overrides: Record<string, unknown> = {}) {
     params: Promise.resolve({ eventSlug: "example-conf" }),
   });
   // Compose the consent boundary supplied by the parent public layout.
-  return render(createElement("div", null, element, createElement(SiteConsentBanner)));
+  return render(createElement("div", null, element, createElement(MarketingConsentBanner)));
 }
 
 beforeEach(() => {
@@ -166,6 +166,16 @@ describe("event layout consent when the only tracker is custom head", () => {
     expect(view.container.querySelector("script")?.getAttribute("src")).toContain(
       GA,
     );
+  });
+
+  it.each(["script.js", "speed-insights/script.js"])("holds Vercel %s custom-head instrumentation until consent (#529)", async (kind) => {
+    const src = `https://va.vercel-scripts.com/v1/${kind}`;
+    const view = await renderEventLayout({ customHeadScripts: `<script src="${src}"></script>` });
+    expect(view.container.querySelector("script")).toBeNull();
+    act(() => writeMarketingConsent("granted"));
+    expect(view.container.querySelector("script")?.src).toBe(src);
+    act(() => writeMarketingConsent("denied"));
+    expect(view.container.querySelector("script")).toBeNull();
   });
 
   it("offers first-party consent even when no third-party tracker is held", async () => {

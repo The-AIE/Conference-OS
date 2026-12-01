@@ -3,23 +3,6 @@
  * SPDX-License-Identifier: AGPL-3.0-or-later
  */
 
-// Shared pure consent contract for browser tracking, middleware, and registration.
-export const MARKETING_CONSENT_KEY = "marketing-consent";
-export type MarketingConsent = "granted" | "denied";
-
-export function parseMarketingConsent(
-  raw: string | null | undefined,
-): MarketingConsent | null {
-  // Read the raw Cookie header/document.cookie: decoding or collapsing duplicates
-  // can turn a non-choice into a grant. Whitespace after a value is not a grant.
-  const entries = (raw ?? "").split(";").map((part) => part.trimStart())
-    .filter((part) => part.split("=", 1)[0].trim() === MARKETING_CONSENT_KEY);
-  if (entries.length !== 1) return null;
-  if (entries[0] === `${MARKETING_CONSENT_KEY}=granted`) return "granted";
-  if (entries[0] === `${MARKETING_CONSENT_KEY}=denied`) return "denied";
-  return null;
-}
-
 export const ATTRIBUTION_FIRST_COOKIE = "cos_utm_first";
 export const ATTRIBUTION_LAST_COOKIE = "cos_utm_last";
 export const ATTRIBUTION_VISITOR_COOKIE = "cos_vid";
@@ -29,10 +12,14 @@ export const TRACKING_COOKIE_NAMES = [
   ATTRIBUTION_LAST_COOKIE,
 ] as const;
 
-export function hasMarketingConsent(
-  rawCookieHeader: string | null | undefined,
-): boolean {
-  return parseMarketingConsent(rawCookieHeader) === "granted";
+/** Expire only cookies present on the request; shared by middleware and direct tracking. */
+export function expireTrackingCookies(
+  req: { cookies: { has(name: string): boolean } },
+  res: { cookies: { delete(name: string): unknown } },
+): void {
+  for (const name of TRACKING_COOKIE_NAMES) {
+    if (req.cookies.has(name)) res.cookies.delete(name);
+  }
 }
 
 export const ATTRIBUTION_COOKIE_MAX_AGE = 90 * 24 * 60 * 60;

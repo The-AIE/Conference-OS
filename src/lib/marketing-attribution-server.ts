@@ -2,12 +2,12 @@
  * Copyright (c) 2026 Mark R. Hinkle
  * SPDX-License-Identifier: AGPL-3.0-or-later
  */
+import { hasMarketingConsent } from "@/lib/marketing-consent-contract";
 import "server-only";
 
 import { cookies, headers } from "next/headers";
 import { prisma } from "@/lib/db";
 import {
-  hasMarketingConsent,
   mergeClickIdsOntoAttribution,
   registrationAttributionDataFromCookies,
   type RegistrationAttributionData,

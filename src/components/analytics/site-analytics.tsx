@@ -11,7 +11,6 @@ import {
   type PublicAnalyticsInput,
 } from "@/lib/analytics-tags";
 import { ConsentGatedSnippets } from "@/components/analytics/consent-gated-snippets";
-import { MarketingConsentBanner } from "@/components/analytics/marketing-consent-banner";
 import { configuredTrackerVendors } from "@/lib/tracker-hosts";
 
 /** Server-only. Read per request; not inlined at build. */
@@ -57,11 +56,6 @@ export function AnalyticsSnippets({
 }) {
   if (snippets.length === 0) return null;
   return <ConsentGatedSnippets snippets={snippets} nonce={nonce} />;
-}
-
-/** The public layout always includes the first-party tracker. */
-export function SiteConsentBanner() {
-  return <MarketingConsentBanner />;
 }
 
 export async function SiteAnalytics({

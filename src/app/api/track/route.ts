@@ -2,14 +2,14 @@
  * Copyright (c) 2026 Mark R. Hinkle
  * SPDX-License-Identifier: AGPL-3.0-or-later
  */
+import { parseMarketingConsent } from "@/lib/marketing-consent-contract";
 import type { NextRequest } from 'next/server';
 import { NextResponse } from 'next/server';
 import { z } from 'zod';
 import { isNextControlFlowError, parseBody } from '@/lib/api-validation';
 import { prisma } from '@/lib/db';
 import {
-  hasMarketingConsent,
-  TRACKING_COOKIE_NAMES,
+  expireTrackingCookies,
   ATTRIBUTION_COOKIE_MAX_AGE,
   ATTRIBUTION_FIRST_COOKIE,
   ATTRIBUTION_LAST_COOKIE,
@@ -62,12 +62,11 @@ function clickIdsFromTrackBody(body: {
 export async function POST(request: NextRequest) {
   try {
     // No cookieless records: deny before reading the body or touching storage.
-    if (!hasMarketingConsent(request.headers.get("cookie"))) {
+    const consent = parseMarketingConsent(request.headers.get("cookie"));
+    if (consent !== "granted") {
       const response = new NextResponse(null, { status: 204 });
       // Keep the route safe when called directly, independently of middleware.
-      for (const name of TRACKING_COOKIE_NAMES) {
-        if (request.cookies.has(name)) response.cookies.delete(name);
-      }
+      if (consent === "denied") expireTrackingCookies(request, response);
       return response;
     }
     const ip = clientIpFromRequest(request);

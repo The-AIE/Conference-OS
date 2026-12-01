@@ -178,12 +178,15 @@ only after the visitor accepts optional tracking. Before acceptance it records
 nothing, including aggregate page counts. Registration receives visitor, UTM,
 and click-ID attribution only when consent is still granted. Declining through
 **Cookie preferences** stops tracking and new registration attribution on the
-next request; historical records remain. The `marketing-consent` cookie requests a one-year lifetime, but browser
+next request when the browser saves the choice; historical records remain.
+The `marketing-consent` cookie requests a one-year lifetime, but browser
 privacy controls may shorten it. Safari can limit this script-written cookie
-to seven days. After expiry, the banner asks again and attribution stays off
-until acceptance. The next request also clears old visitor/UTM cookies, so
-accepting again starts fresh attribution rather than restoring the old
-90-day window. Old local-storage-only choices must also be made again.
+to seven days. After expiry, the server stops new page-view recording and
+registration attribution until acceptance. The banner asks again on the next
+page load or when Cookie preferences is opened; already-loaded third-party
+scripts may continue until reload. Existing visitor/UTM cookies remain dormant until their own
+expiry or an explicit decline. Accepting again can reuse them within their
+remaining lifetime. Old local-storage-only choices must also be made again.
 Acceptance captures only the current URL: if a visitor leaves the campaign
 landing page before accepting and the next URL has no campaign parameters,
 the original UTMs and click IDs are lost. No landing parameters are retained
@@ -250,9 +253,11 @@ operation never occurred when that feature has not yet emitted a unified event.
 - **A shared report returns an error:** verify the complete token, revocation,
   report availability, and event; do not guess or alter the token.
 
-Consent is read consistently from the raw cookie on the browser and server. Only a
-single `marketing-consent=granted` cookie enables tracking; encoded, duplicate,
-malformed, unknown, absent, and declined choices do not. If a browser cannot save
-a choice, its previous saved choice still applies. With no saved choice, Decline
+The browser reads `document.cookie`; the server reads the raw Cookie header.
+Both use the same parser.
+Tracking requires every `marketing-consent` value to be exactly `granted`.
+Any exact `denied` wins; encoded, malformed, unknown, or absent choices do not
+grant consent. The banner clears conflicting visible domain/path copies when
+needed to save a new choice. If a browser cannot save a choice, its previous saved choice still applies. With no saved choice, Decline
 dismisses the prompt for the mounted page while tracking remains off; Accept
 leaves it open. A failed change of a saved choice also leaves the prompt open.

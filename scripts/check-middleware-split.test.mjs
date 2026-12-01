@@ -288,14 +288,9 @@ test("only the exact consent-gated attribution declaration is accepted (#529)", 
   return response;
 }`;
   const after = `function captureMarketingAttribution(req: NextRequest, response: NextResponse) {
-  const consentGranted =
-    hasMarketingConsent(req.headers.get("cookie"));
+  const consent = parseMarketingConsent(req.headers.get("cookie"));
   // Clear historic identifiers even on a bare navigation after withdrawal.
-  if (!consentGranted) {
-    for (const name of TRACKING_COOKIE_NAMES) {
-      if (req.cookies.has(name)) response.cookies.delete(name);
-    }
-  }
+  if (consent === "denied") expireTrackingCookies(req, response);
   const currentTouch = utmTouchFromSearchParams(req.nextUrl.searchParams);
   const refCode = normalizeReferralCode(req.nextUrl.searchParams.get("ref"));
   // Write attribution cookies only when UTM or referral data is present. Minting cos_vid on bare
@@ -309,7 +304,7 @@ test("only the exact consent-gated attribution declaration is accepted (#529)", 
     sameSite: "lax" as const,
     secure: req.nextUrl.protocol === "https:",
   };
-  if (consentGranted) {
+  if (consent === "granted") {
     const visitorId = req.cookies.get(ATTRIBUTION_VISITOR_COOKIE)?.value;
     if (!visitorId) {
       response.cookies.set(ATTRIBUTION_VISITOR_COOKIE, crypto.randomUUID(), {
@@ -349,12 +344,11 @@ test("only the exact consent-gated attribution declaration is accepted (#529)", 
   const evaluate = (source, base = before) => evaluateSources(base, [{ name: "src/lib/middleware/attribution.ts", source }]);
   assert.equal(evaluate(after).status, "ok");
   for (const changed of [
-    after.replace('hasMarketingConsent(req.headers.get("cookie"))', "true"),
+    after.replace('parseMarketingConsent(req.headers.get("cookie"))', '"granted"'),
     after.replace('req.headers.get("cookie")', '(name) => req.cookies.get(name)?.value'),
-    after.replace("TRACKING_COOKIE_NAMES", "[]"),
-    after.replace('if (!consentGranted)', 'if (consentGranted)'),
-    after.replace('if (consentGranted)', 'if (true)'),
-    after.replace('if (req.cookies.has(name)) response.cookies.delete(name);', ';'),
+    after.replace("expireTrackingCookies(req, response)", "void 0"),
+    after.replace('consent === "denied"', 'consent !== "granted"'),
+    after.replace('if (consent === "granted")', 'if (true)'),
     after.replace('365 * 24 * 60 * 60', '366 * 24 * 60 * 60'),
     after + "\nfunction extra() {}\n",
     after + "\n" + after,
@@ -369,8 +363,8 @@ test("only the exact consent-gated attribution declaration is accepted (#529)", 
 
 test("mutation proof recognizes only the exact middleware declaration guard path (#529)", () => {
   assert.equal(isGuardSensorFile("scripts/check-middleware-split.mjs"), true);
-  assert.equal(isGuardSensorFile("src/lib/marketing-attribution.ts"), true);
-  for (const path of ["scripts/check-middleware-split.test.mjs", "scripts/check-middleware-split-extra.mjs", "src/lib/check-middleware-split.mjs", "src/lib/marketing-attribution-extra.ts", "src/lib/marketing-attribution.test.ts"]) {
+  assert.equal(isGuardSensorFile("src/lib/marketing-consent-contract.ts"), true);
+  for (const path of ["scripts/check-middleware-split.test.mjs", "scripts/check-middleware-split-extra.mjs", "src/lib/check-middleware-split.mjs", "src/lib/marketing-attribution.ts", "src/lib/marketing-consent.ts", "src/lib/marketing-consent-contract-extra.ts", "src/lib/marketing-consent-contract.test.ts", "src/lib/marketing-attribution-extra.ts", "src/lib/marketing-attribution.test.ts"]) {
     assert.equal(isGuardSensorFile(path), false, path);
   }
 });

@@ -7,15 +7,15 @@ import {
   MARKETING_CONSENT_KEY,
   parseMarketingConsent,
   type MarketingConsent,
-} from "@/lib/marketing-attribution";
+} from "@/lib/marketing-consent-contract";
 export { MARKETING_CONSENT_KEY, parseMarketingConsent, type MarketingConsent };
 
 /**
  * Optional tracking requires an explicit choice in a first-party cookie.
  * The cookie contains only granted/denied, never a visitor identifier. It is
  * readable by the server on the very next request. Legacy localStorage grants
- * are not migrated: visitors must choose again. localStorage only notifies
- * other tabs; a blocked localStorage write cannot prevent withdrawal.
+ * are not migrated: visitors must choose again. BroadcastChannel and storage
+ * only notify other tabs; blocked notifications cannot prevent withdrawal.
  */
 export const MARKETING_CONSENT_EVENT = "marketing-consent-change";
 
@@ -36,12 +36,39 @@ export function writeMarketingConsent(value: MarketingConsent): void {
   promptReopened = false;
   try {
     const secure = window.location.protocol === "https:" ? "; Secure" : "";
-    document.cookie = `${MARKETING_CONSENT_KEY}=${value}; Path=/; Max-Age=31536000; SameSite=Lax${secure}`;
+    const choiceCookie = `${MARKETING_CONSENT_KEY}=${value}; Path=/; Max-Age=31536000; SameSite=Lax${secure}`;
+    document.cookie = choiceCookie;
+    const copies = document.cookie.split(";").filter((part) => part.split("=", 1)[0].trim() === MARKETING_CONSENT_KEY).length;
+    if (copies > 1 || readMarketingConsent() !== value) {
+      // Cookie headers omit scope. Remove visible collisions at each possible
+      // ancestor domain/path, then keep one host-only root preference.
+      const { hostname, pathname } = window.location;
+      const domains = ["", ...hostname.split(".").map((_, i, parts) => `; Domain=${parts.slice(i).join(".")}`)];
+      const paths = new Set(["/", pathname]);
+      for (let i = 1; i < pathname.length; i++) {
+        if (pathname[i] === "/") {
+          paths.add(pathname.slice(0, i));
+          paths.add(pathname.slice(0, i + 1));
+        }
+      }
+      for (const domain of domains) for (const path of paths) {
+        document.cookie = `${MARKETING_CONSENT_KEY}=; Max-Age=0; Path=${path}${domain}${secure}`;
+      }
+      document.cookie = choiceCookie;
+    }
   } catch {
     // The banner re-checks persistence; an undecided visitor can still dismiss it with Decline.
   }
   try {
-    window.localStorage.setItem(MARKETING_CONSENT_KEY, value);
+    const channel = new BroadcastChannel(MARKETING_CONSENT_EVENT);
+    channel.postMessage(value);
+    channel.close();
+  } catch {
+    // Storage below also signals tabs when BroadcastChannel is unavailable.
+  }
+  try {
+    const previous = Number(window.localStorage.getItem(MARKETING_CONSENT_KEY)?.split(":")[1]) || 0;
+    window.localStorage.setItem(MARKETING_CONSENT_KEY, `${value}:${Math.max(Date.now(), previous + 1)}`);
   } catch {
     // Drop a stale notification value when possible. The cookie is authoritative.
     try {
@@ -66,9 +93,17 @@ export function reopenMarketingConsentPrompt(): void {
 }
 
 export function subscribeMarketingConsent(onChange: () => void): () => void {
+  let channel: BroadcastChannel | undefined;
+  try {
+    channel = new BroadcastChannel(MARKETING_CONSENT_EVENT);
+    channel.addEventListener("message", onChange);
+  } catch {
+    // Storage events are the fallback; neither channel supplies consent itself.
+  }
   window.addEventListener(MARKETING_CONSENT_EVENT, onChange);
   window.addEventListener("storage", onChange);
   return () => {
+    channel?.close();
     window.removeEventListener(MARKETING_CONSENT_EVENT, onChange);
     window.removeEventListener("storage", onChange);
   };

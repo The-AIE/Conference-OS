@@ -2,12 +2,11 @@
  * Copyright (c) 2026 Mark R. Hinkle
  * SPDX-License-Identifier: AGPL-3.0-or-later
  */
+import { hasMarketingConsent, parseMarketingConsent } from "@/lib/marketing-consent-contract";
 import { execFileSync } from "node:child_process";
 import { describe, expect, it } from "vitest";
 import { NextResponse } from "next/server";
 import {
-  hasMarketingConsent,
-  parseMarketingConsent,
   TRACKING_COOKIE_NAMES,
   ATTRIBUTION_FIRST_COOKIE,
   ATTRIBUTION_COOKIE_MAX_LENGTH,
@@ -189,7 +188,10 @@ it.each([
   ["marketing-consent=granted", "granted"],
   ["marketing-consent=denied", "denied"],
   ["marketing-consent=unknown", null],
-  ["marketing-consent=granted; marketing-consent=denied", null],
+  ["marketing-consent=granted; marketing-consent=denied", "denied"],
+  ["marketing-consent=denied; marketing-consent=granted", "denied"],
+  ["marketing-consent=unknown; marketing-consent=denied", "denied"],
+  ["marketing-consent=granted; marketing-consent=granted", "granted"],
 ] as const)("preserves the banner choice for raw cookie %s (#529)", (header, expected) => {
   expect(parseMarketingConsent(header)).toBe(expected);
 });

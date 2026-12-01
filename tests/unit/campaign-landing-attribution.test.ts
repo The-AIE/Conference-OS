@@ -164,7 +164,7 @@ describe("campaign landing click-ID attribution round-trip (#979)", () => {
 });
 
 describe("registration attribution consent (#529)", () => {
-  it.each([undefined, "denied", "yes", "%67ranted", "granted%20", "granted; marketing-consent=denied", "denied; marketing-consent=granted", "granted; marketing-consent=granted", "granted; marketing-consent", '"granted"'])(
+  it.each([undefined, "denied", "yes", "%67ranted", "granted%20", "granted; marketing-consent=denied", "denied; marketing-consent=granted", "granted; marketing-consent", '"granted"'])(
     "does not join historic identifiers or submitted UTMs without consent (%s)",
     async (choice) => {
       vi.clearAllMocks();
