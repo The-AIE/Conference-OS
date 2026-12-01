@@ -11,7 +11,7 @@ import type {
 import {
   applyFieldMapping,
   buildSourceData,
-  buildSourceFieldCatalog,
+  STATIC_SOURCE_FIELDS,
   parseStoredFieldMappings,
 } from "@/lib/esp/field-mapping";
 import {
@@ -30,25 +30,21 @@ const FIELD_MAPPING_INTEGRATION_ID = "beehiiv";
  * Resolve extra Beehiiv fields from event mappings. Return undefined when none apply so callers
  * leave customFields unset for events that have not opted in.
  */
-async function resolveMappedCustomFields(
+function resolveMappedCustomFields(
   config: unknown,
   registration: {
-    eventId: string;
-    id: string;
     ticketType: { name: string };
     checkInAt: Date | null;
-    answers: readonly { questionId: string; value: unknown }[];
   },
-): Promise<Record<string, string> | undefined> {
+): Record<string, string> | undefined {
   const rawMappings = (config as Record<string, unknown> | null)
     ?.fieldMappings;
   if (!Array.isArray(rawMappings) || rawMappings.length === 0) {
     return undefined;
   }
 
-  // Question mappings are disabled by the consent policy; do not fetch or open their answers.
-  const catalog = buildSourceFieldCatalog([]);
-  const allowedSourceKeys = new Set(catalog.map((f) => f.key));
+  // This runtime supports only static sources; question-answer disclosure is not supported.
+  const allowedSourceKeys = new Set(STATIC_SOURCE_FIELDS.map((f) => f.key));
 
   const mappings = parseStoredFieldMappings(rawMappings, allowedSourceKeys);
   if (mappings.length === 0) return undefined;
@@ -170,14 +166,11 @@ export async function syncRegistration(
         select: { config: true },
       });
 
-      mappedCustomFields = await resolveMappedCustomFields(
+      mappedCustomFields = resolveMappedCustomFields(
         integration?.config,
         {
-          eventId: registration.event.id,
-          id: registration.id,
           ticketType: registration.ticketType,
           checkInAt: registration.checkInAt,
-          answers: [],
         },
       );
 

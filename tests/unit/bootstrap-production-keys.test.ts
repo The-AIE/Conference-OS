@@ -334,3 +334,6 @@ it('does not report optional signing overrides as disabled features with Clerk f
   }
   expect(output).not.toContain('✗ MISSING       Shared capability signing');
 });
+it.each(['development', 'preview'])('rejects configured malformed keys in %s doctor (#534)', VERCEL_ENV => {
+  expectStatus(runDoctor([], { VERCEL_ENV, SECRETS_ENCRYPTION_KEY: 'short' }), 'SECRETS_ENCRYPTION_KEY', '✗ INVALID');
+});

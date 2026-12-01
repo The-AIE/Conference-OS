@@ -23,7 +23,7 @@ export async function register(): Promise<void> {
       errors.push('Set NEXTAUTH_SECRET or CLERK_SECRET_KEY.');
     }
   }
-  if (errors.length) throw new Error(`Production boot configuration invalid. ${errors.join(' ')}`);
+  if (errors.length) throw new Error(`Boot configuration invalid. ${errors.join(' ')}`);
 
   // Content packs are Node-only; Edge middleware does not read them.
   if (process.env.NEXT_RUNTIME === "nodejs") {

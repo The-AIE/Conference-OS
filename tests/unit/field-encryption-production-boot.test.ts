@@ -38,5 +38,11 @@ it('boots self-hosted production with separate encryption and signing material (
 });
 
 it('names all missing production boot variables in one value-free message (#534)', async () => {
-  await expect(register()).rejects.toThrow(new Error('Production boot configuration invalid. Set SECRETS_ENCRYPTION_KEY to the base64 encoding of 32 random bytes. Set NEXTAUTH_SECRET or CLERK_SECRET_KEY.'));
+  await expect(register()).rejects.toThrow(new Error('Boot configuration invalid. Set SECRETS_ENCRYPTION_KEY to the base64 encoding of 32 random bytes. Set NEXTAUTH_SECRET or CLERK_SECRET_KEY.'));
+});
+it.each(['development', 'preview'])('rejects configured malformed keys at %s boot (#534)', async VERCEL_ENV => {
+  vi.stubEnv('VERCEL_ENV', VERCEL_ENV);
+  vi.stubEnv('SECRETS_ENCRYPTION_KEY', 'short');
+  await expect(register()).rejects.toThrow(/SECRETS_ENCRYPTION_KEY/);
+  expect(() => sealSecret('private value')).toThrow(/SECRETS_ENCRYPTION_KEY/);
 });

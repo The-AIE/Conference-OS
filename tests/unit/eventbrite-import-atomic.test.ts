@@ -13,10 +13,11 @@
  * `createPrismaWriter` makes the rollback test go red (non-vacuity).
  */
 
+import { spawnSync } from 'node:child_process';
 import { readFileSync } from "node:fs";
 import { resolve } from "node:path";
 import type { PrismaClient } from "@prisma/client";
-import { describe, expect, it } from "vitest";
+import { afterEach, describe, expect, it, vi } from "vitest";
 import {
   applyImport,
   createPrismaWriter,
@@ -24,6 +25,10 @@ import {
   planImport,
   type EventbriteAttendee,
 } from "../../src/lib/eventbrite";
+
+import { randomBytes } from 'node:crypto';
+import { openRegistrationAnswerValue } from '@/lib/registration-answer-encryption';
+afterEach(() => vi.unstubAllEnvs());
 
 type RegistrationRow = {
   id: string;
@@ -411,4 +416,29 @@ describe("eventbrite per-attendee write atomicity (#1446)", () => {
     expect(src).not.toMatch(/prisma\.registrationAnswer/);
     expect(src).not.toMatch(/prisma\.ticketType\.update/);
   });
+});
+
+it('seals imported sensitive answers on both upsert branches (#534)', async () => {
+  vi.stubEnv('SECRETS_ENCRYPTION_KEY', randomBytes(32).toString('base64'));
+  const { prisma, store } = createHarness();
+  const input = writeInput({ ...RAW, answers: [{ question: 'Dietary needs', answer: 'vegan' }, { question: 'Dietary needs', answer: 'kosher' }] });
+  input.questionIdsByLabel = new Map([['dietary needs', 'q-diet']]);
+  await createPrismaWriter(prisma).createRegistration(input);
+  expect(store.answers).toHaveLength(1);
+  expect(store.answers[0].value).toMatch(/^enc:v1:row:/);
+  expect(openRegistrationAnswerValue(store.answers[0].value, store.answers[0])).toBe('kosher');
+});
+it.each(['Dietary needs', 'T-shirt size'])('rolls back reserved-prefix import for %s (#534)', async label => {
+  const { prisma, store } = createHarness();
+  const input = writeInput({ ...RAW, answers: [{ question: label, answer: 'enc:v1:' + 'A'.repeat(60) }] });
+  input.questionIdsByLabel = new Map([[label.toLowerCase(), 'q-1']]);
+  await expect(createPrismaWriter(prisma).createRegistration(input)).rejects.toThrow('Registration answers must not begin with enc:v1:.');
+  expect(store.answers).toEqual([]);
+  expect(store.registrations).toEqual([]);
+});
+
+it('loads the Eventbrite CLI with the server-only encryption helper (#534)', () => {
+  const run = spawnSync('npm', ['run', 'import:eventbrite', '--', '--help'], { encoding: 'utf8', timeout: 15000 });
+  expect(run.status).toBe(0);
+  expect(run.stderr).toContain('npm run import:eventbrite -- --event');
 });

@@ -19,6 +19,11 @@ export function isProductionSecretsEnvironment(env = process.env) {
   );
 }
 
+/** @param {NodeJS.ProcessEnv | Record<string, string | undefined>} [env] */
+export function requiresSecretsEncryptionKey(env = process.env) {
+  return isProductionSecretsEnvironment(env) || Boolean(env.SECRETS_ENCRYPTION_KEY?.trim());
+}
+
 /**
  * Decode and length-check SECRETS_ENCRYPTION_KEY without returning key material.
  * Prefers standard base64 (openssl rand -base64 32), falls back to base64url
@@ -68,7 +73,7 @@ export function decodeSecretsEncryptionKeyBytes(raw) {
  * @returns {string | null} error message or null when OK
  */
 export function validateSecretsEncryptionKey(env = process.env) {
-  if (!isProductionSecretsEnvironment(env)) {
+  if (!requiresSecretsEncryptionKey(env)) {
     return null;
   }
 
@@ -104,7 +109,7 @@ export function validateSecretsEncryptionKey(env = process.env) {
 
 /**
  * Throw when production would run without a valid SECRETS_ENCRYPTION_KEY.
- * No-ops outside production.
+ * Configured keys are validated in every environment.
  *
  * @param {NodeJS.ProcessEnv | Record<string, string | undefined>} [env]
  */

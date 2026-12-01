@@ -102,7 +102,10 @@ trap restore EXIT
 snap() {
   git checkout -q "$1"
   env -u DATABASE_URL npm run build
-  setsid env -u DATABASE_URL node node_modules/next/dist/bin/next start -p "$3" &
+  # util-linux setsid is optional; env preserves the direct child launch on macOS.
+  local launcher=env
+  if command -v setsid >/dev/null 2>&1; then launcher=setsid; fi
+  "$launcher" env -u DATABASE_URL node node_modules/next/dist/bin/next start -p "$3" &
   PID=$!
   for i in $(seq 1 60); do
     curl -sf -o /dev/null "http://localhost:$3/" && break

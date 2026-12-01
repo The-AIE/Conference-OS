@@ -132,3 +132,9 @@ it('preserves exact Vercel non-production environments without weakening product
     }
   }
 });
+
+it('both guards reject configured invalid keys outside production (#534)', () => {
+  for (const VERCEL_ENV of ['development', 'preview']) for (const guard of [scriptGuard, { validateSecretsEncryptionKey }]) {
+    expect(guard.validateSecretsEncryptionKey({ VERCEL_ENV, SECRETS_ENCRYPTION_KEY: 'short' })).toMatch(/32 bytes/);
+  }
+});

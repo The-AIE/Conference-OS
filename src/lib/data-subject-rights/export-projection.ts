@@ -153,7 +153,7 @@ export function maskExportJson(value: unknown, identity: ExportIdentity): unknow
   return jsonValue(value, identitySnapshot(identity), budget());
 }
 
-function fieldValue(value: unknown, treatment: FieldTreatment, identity: ExportIdentity, rowNumber: number, limits: Budget, row: Record<string, unknown>): unknown {
+function fieldValue(value: unknown, treatment: FieldTreatment, identity: ExportIdentity, rowNumber: number, limits: Budget): unknown {
   const type = typeof treatment === "string" ? treatment : "kind" in treatment ? treatment.kind : "enum";
   const nullable = type.endsWith("?") || (typeof treatment === "object" && "values" in treatment && treatment.nullable);
   const kind = type.replace(/\?$/, "");
@@ -161,14 +161,7 @@ function fieldValue(value: unknown, treatment: FieldTreatment, identity: ExportI
   if (value === null && nullable) return kind === "json" && !emitVerbatim ? REDACTED : null;
   if (kind === "answer") {
     if (value === undefined) invalid();
-    let opened: unknown;
-    try { opened = isSealedJsonField(value) ? openRegistrationAnswerValue(value, {
-      registrationId: String(row.registrationId ?? ""), questionId: String(row.questionId ?? ""),
-      question: { label: typeof (row.question as { label?: unknown } | undefined)?.label === "string"
-        ? (row.question as { label: string }).label : "" },
-    }) : value; }
-    catch { return invalid(); } // Decryption details must never reach an artifact or receipt.
-    return jsonValue(opened, identity, limits, 0, undefined, emitVerbatim);
+    return jsonValue(value, identity, limits, 0, undefined, emitVerbatim);
   }
   if (kind === "json" || kind === "strings") {
     if (kind === "strings") {
@@ -245,6 +238,11 @@ export function projectExportRow(model: string, row: Record<string, unknown>, id
     const authored = typeof declared === "object" && "authored" in declared;
     const treatment = authored && (restricted || (declared.ownerEmailField !== undefined && !partyMatches(declared.ownerEmailField)))
       ? { ...declared, authored: "other" as const } : declared;
-    return [field, fieldValue(props[field]!.value, treatment, fixed, rowNumber, limits, row)];
+    let value = props[field]!.value;
+    if (model === 'RegistrationAnswer' && field === 'value' && isSealedJsonField(value)) {
+      try { value = openRegistrationAnswerValue(value, { registrationId: String(row.registrationId ?? ''), questionId: String(row.questionId ?? '') }); }
+      catch { return invalid(); } // Decryption details must never reach an artifact or receipt.
+    }
+    return [field, fieldValue(value, treatment, fixed, rowNumber, limits)];
   }));
 }

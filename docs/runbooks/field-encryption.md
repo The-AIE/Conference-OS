@@ -44,6 +44,7 @@ when `VERCEL_ENV` or `NEXT_PUBLIC_APP_ENV` is `production`, or when
 `NODE_ENV=production` outside the exact Vercel `preview` and `development`
 environments (#534). Those Vercel environments retain optional keys even with
 `NODE_ENV=production`, unless `NEXT_PUBLIC_APP_ENV=production`.
+Configured keys are validated by doctor, build, boot and writes in every environment.
 There is no production missing-key bypass. For local development only,
 `NODE_ENV=development npm run dev` may omit the key when neither deployment
 environment is marked production.
@@ -94,7 +95,7 @@ is no general-purpose re-sealing export or registration row-binding backfill.
 | `GoogleAdsConnection.refreshToken` | `FIELD_AAD.GOOGLE_ADS_REFRESH_TOKEN` | same |
 | `SlackIntegration.webhookUrl` | `SECRET_AAD.SLACK_WEBHOOK_URL` | #502 (`secrets-encryption`) |
 | `DiscordIntegration.webhookUrl` | `SECRET_AAD.DISCORD_WEBHOOK_URL` | #502 / Discord integration |
-| `RegistrationAnswer.value` (dietary / accessibility labels) | `FIELD_AAD.REGISTRATION_ANSWER_SENSITIVE` | `registration-answer-encryption.ts` seals/opens (`sealRegistrationAnswerValue` / `openRegistrationAnswerValue`); `registration-questions.ts` classifies labels; dual-read in reports, special-needs roster, and DSR export. ESP sync does not fetch registration answers while question mapping is disabled. |
+| `RegistrationAnswer.value` (dietary / accessibility labels) | `FIELD_AAD.REGISTRATION_ANSWER_SENSITIVE` | `registration-answer-encryption.ts` seals/opens (`sealRegistrationAnswerValue` / `openRegistrationAnswerValue`); `registration-questions.ts` classifies labels; dual-read in reports, special-needs roster, and DSR export. ESP sync supports only static ticket/check-in sources and does not fetch registration answers. |
 | `EventSponsor.contractUrl` | `FIELD_AAD.EVENT_SPONSOR_CONTRACT_URL` | `event-sponsor-contract-encryption.ts` + sponsorship service choke-points (`setEventSponsorContractUrl` / `getEventSponsorWithContractUrl`); public booth strips the field |
 | `SiteIntegrationSettings.webinarApiKey` | `FIELD_AAD.SITE_WEBINAR_API_KEY` | `site-integration-settings-encryption.ts` + `site-integration-settings.ts` choke-points; site-admin ESP form shows last-4 only |
 | `Lead.firstName` | `FIELD_AAD.LEAD_FIRST_NAME` bound as `` `${LEAD_FIRST_NAME}:${eventSponsorId}` `` | `lead-contact-encryption.ts` + `booth-lead-capture.ts` write choke-point (`encryptField` after normalize; never `sealSecret` re-encrypt). Capture API rejects submitted `enc:v1:` contact fields. Dual-read in `leadPublicFields`, `getLeadForEventSponsor`. |
@@ -233,12 +234,15 @@ stored marker, independent of mutable question labels, so renaming a question
 does not break authenticated answers or data-subject exports. Classification at
 write time still determines which new answers are encrypted.
 
-Malformed ciphertext cells display `[unreadable answer — contact organizer]` in
+Noncanonical base64url or payloads shorter than the 12-byte nonce plus 16-byte tag
+are not our wire format. These malformed ciphertext cells display `[unreadable answer — contact organizer]` in
 answer reports and the special-needs roster. Missing or invalid encryption keys
 fail the report; authentication failures also fail the report because a rotated
-key cannot be distinguished from tampering. No per-cell warning or private value
-is logged. Data-subject exports reject any unreadable ciphertext. ESP sync does
-not fetch or decrypt registration answers while question mapping is disabled.
+key cannot be distinguished from truncation, bit flips or wrong row binding.
+Those failures are classified as authentication failures with the configured key;
+missing/invalid key configuration is a separate error class. No per-cell warning or private value
+is logged. Data-subject exports reject any unreadable ciphertext. ESP sync supports only static ticket/check-in sources; it does not fetch or decrypt
+registration answers.
 
 Shared registration validation rejects normalized reserved-marker input using
 `Enter a valid answer for “<question label>”`; persistence checks the same shared

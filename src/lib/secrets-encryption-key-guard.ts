@@ -32,6 +32,11 @@ export function isProductionSecretsEnvironment(env: EnvLike = process.env): bool
   );
 }
 
+/** Production requires encryption; a configured key must also be valid in every environment. */
+export function requiresSecretsEncryptionKey(env: EnvLike = process.env): boolean {
+  return isProductionSecretsEnvironment(env) || Boolean(env.SECRETS_ENCRYPTION_KEY?.trim());
+}
+
 /** Decode a configured key once; callers must never log the returned bytes. */
 export function decodeSecretsEncryptionKey(
   raw: string | undefined | null,
@@ -76,12 +81,12 @@ export function decodeSecretsEncryptionKeyBytes(raw: string | undefined | null):
 
 /**
  * Returns an error message when production would run without a valid key,
- * or null when OK. No-ops outside production.
+ * or null when OK. Configured keys are validated in every environment.
  */
 export function validateSecretsEncryptionKey(
   env: EnvLike = process.env,
 ): string | null {
-  if (!isProductionSecretsEnvironment(env)) {
+  if (!requiresSecretsEncryptionKey(env)) {
     return null;
   }
 
@@ -117,7 +122,7 @@ export function validateSecretsEncryptionKey(
 
 /**
  * Throw when production would run without a valid SECRETS_ENCRYPTION_KEY.
- * No-ops outside production.
+ * Configured keys are validated in every environment.
  */
 export function assertSecretsEncryptionKey(env: EnvLike = process.env): void {
   const error = validateSecretsEncryptionKey(env);

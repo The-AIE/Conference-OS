@@ -19,7 +19,6 @@ import {
   openRegistrationAnswerForReport,
 } from '@/lib/registration-answer-encryption';
 
-
 const context = { registrationId: 'reg_1', questionId: 'q_diet', question: { label: 'Dietary needs' } };
 
 function setTestKey(bytes = randomBytes(32)): void {
@@ -60,7 +59,6 @@ describe('registration answer encryption (#95)', () => {
     const migrated = sealRegistrationAnswerValue(openRegistrationAnswerValue(legacy, context) as string, context.question.label, context);
     expect(openRegistrationAnswerValue(migrated, context)).toBe('legacy answer');
     expect(() => openRegistrationAnswerValue(migrated, { ...context, questionId: 'other' })).toThrow();
-
   });
 
   it('classifies dietary and accessibility labels as sensitive, not t-shirt', () => {
@@ -146,7 +144,6 @@ describe('registration answer encryption (#95)', () => {
   });
 });
 
-
 describe('reserved answer prefix (#534)', () => {
   const context = { registrationId: 'reg_1', questionId: 'q_1', question: { label: 'T-shirt size' } };
   it('rejects unauthenticated ciphertext under a non-sensitive label', () => {
@@ -180,4 +177,20 @@ it('fails the report when authentication fails, including a rotated key (#534)',
   const stored = sealRegistrationAnswerValue('private answer', context.question.label, context);
   vi.stubEnv('SECRETS_ENCRYPTION_KEY', randomBytes(32).toString('base64'));
   expect(() => openRegistrationAnswerForReport(stored, context)).toThrow(/decrypt/);
+});
+it.each(['truncated', 'bit-flipped', 'wrong key', 'wrong row'])('classifies %s as authentication failure (#534)', kind => {
+  vi.stubEnv('SECRETS_ENCRYPTION_KEY', randomBytes(32).toString('base64'));
+  const prefix = 'enc:v1:row:';
+  const sealed = sealRegistrationAnswerValue('private answer long enough for truncation', context.question.label, context) as string;
+  let bytes = Buffer.from(sealed.slice(prefix.length), 'base64url');
+  if (kind === 'truncated') bytes = bytes.subarray(0, bytes.length - 3);
+  if (kind === 'bit-flipped') bytes[12] ^= 1;
+  if (kind === 'wrong key') vi.stubEnv('SECRETS_ENCRYPTION_KEY', randomBytes(32).toString('base64'));
+  const row = kind === 'wrong row' ? { ...context, registrationId: 'other' } : context;
+  expect(() => openRegistrationAnswerForReport(prefix + bytes.toString('base64url'), row)).toThrow(expect.objectContaining({ reason: 'authentication' }));
+});
+it('rejects noncanonical encoding as malformed even at normal blob length (#534)', () => {
+  vi.stubEnv('SECRETS_ENCRYPTION_KEY', randomBytes(32).toString('base64'));
+  const stored = sealRegistrationAnswerValue('private answer', context.question.label, context) as string;
+  expect(openRegistrationAnswerForReport(stored + '!', context)).toBe('[unreadable answer — contact organizer]');
 });

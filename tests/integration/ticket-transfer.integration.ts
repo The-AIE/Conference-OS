@@ -114,7 +114,7 @@ describeWithPostgres('ticket transfer privacy', (getDb) => {
       .toEqual({ data: { completed: true } });
     expect(await db.registrationAnswer.findMany({ where: { registrationId: registration.id } })).toEqual([]);
     const retained = await db.registrationAnswer.findFirstOrThrow({ where: { registrationId: other.id } });
-    expect(openRegistrationAnswerValue(retained.value, { ...retained, question })).toBe('Private dietary answer');
+    expect(openRegistrationAnswerValue(retained.value, retained)).toBe('Private dietary answer');
   });
 
   it('deduplicates the original Eventbrite attendee after transfer without adding a row or increasing sold', async () => {

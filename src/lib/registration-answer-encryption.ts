@@ -30,7 +30,7 @@ import {
 export function sealRegistrationAnswerValue(
   value: RegistrationAnswerValue,
   questionLabel: string,
-  context: Pick<RegistrationAnswerContext, "registrationId" | "questionId">
+  context: RegistrationAnswerContext
 ): string | RegistrationAnswerValue {
   if ((Array.isArray(value) ? value : [value]).some(isEncryptedSecret)) {
     throw new SecretsEncryptionError("Registration answers must not begin with enc:v1:.");
@@ -46,12 +46,11 @@ export function sealRegistrationAnswerValue(
 export type RegistrationAnswerContext = {
   registrationId: string;
   questionId: string;
-  question: { label: string };
 };
 
 // The explicit row marker prevents trying legacy AAD after a row-bound authentication failure.
 const ROW_PREFIX = `${SECRETS_ENCRYPTION_PREFIX}row:`;
-function answerAad(context: Pick<RegistrationAnswerContext, "registrationId" | "questionId">): string {
+function answerAad(context: RegistrationAnswerContext): string {
   if (!context.registrationId || !context.questionId) {
     throw new SecretsEncryptionError("Registration answer encryption requires registration and question ids.");
   }

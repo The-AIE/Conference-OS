@@ -32,7 +32,7 @@ import {
 } from '../src/lib/database-url';
 import { safeGaMeasurementId, safeLinkedinPartnerId, safeMetaPixelId } from '../src/lib/analytics-ids';
 import { parseMetaCapiGatewayHosts } from '../src/lib/meta-capi-gateway';
-import { isProductionSecretsEnvironment, validateSecretsEncryptionKey } from '../src/lib/secrets-encryption-key-guard';
+import { isProductionSecretsEnvironment, requiresSecretsEncryptionKey, validateSecretsEncryptionKey } from '../src/lib/secrets-encryption-key-guard';
 import { erasureKeyRejection } from '../src/lib/data-subject-rights/alias';
 
 type Level = 'required' | 'required-prod' | 'required-secrets' | 'feature' | 'optional';
@@ -176,7 +176,7 @@ const CHECKS: Check[] = [
   { key: 'EVENT_ACCESS_SECRET', level: 'optional', hint: 'Optional override; otherwise NEXTAUTH_SECRET or CLERK_SECRET_KEY.' },
 
   { key: 'SECRETS_ENCRYPTION_KEY', level: 'required-secrets', hint: 'openssl rand -base64 32 — encrypts integration secrets + sensitive fields at rest (#502/#95).',
-    validate: v => requiresSecrets ? validateSecretsEncryptionKey({ VERCEL_ENV: 'production', SECRETS_ENCRYPTION_KEY: v }) : null },
+    validate: v => validateSecretsEncryptionKey({ ...process.env, SECRETS_ENCRYPTION_KEY: v }) },
   { key: 'DATA_SUBJECT_ERASURE_KEY', level: 'feature', feature: 'Data-subject erasure and export',
     hint: 'openssl rand -hex 32. REQUIRED for erasure and export; unset or invalid means both fail closed before writing. App boot remains available. Watchdog skips legacy plaintext rows with ERASURE_KEY_UNAVAILABLE and continues keyed rows. Keyed HMAC for erased mailboxes and the ledger reference (#409). Use at least 32 decoded bytes: 64 hex characters (complete byte pairs), or 32 UTF-8 bytes for a non-hex key.',
     validate: (value) => {
@@ -233,7 +233,7 @@ const featureGaps = new Map<string, string[]>();
 for (const c of CHECKS) {
   const raw = process.env[c.key];
   const treatRequired = c.level === 'required' || (c.level === 'required-prod' && isProd)
-    || (c.level === 'required-secrets' && requiresSecrets);
+    || (c.level === 'required-secrets' && (requiresSecrets || requiresSecretsEncryptionKey()));
   let status: string;
   let note = '';
 

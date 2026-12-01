@@ -11,7 +11,7 @@
  * configured; field-encryption shares the same key and format.
  */
 
-import { decodeSecretsEncryptionKey, KEY_LENGTH, isProductionSecretsEnvironment } from '@/lib/secrets-encryption-key-guard';
+import { decodeSecretsEncryptionKey, KEY_LENGTH, requiresSecretsEncryptionKey } from '@/lib/secrets-encryption-key-guard';
 
 import { createCipheriv, createDecipheriv, randomBytes, timingSafeEqual } from 'node:crypto';
 
@@ -22,7 +22,7 @@ const IV_LENGTH = 12;
 const AUTH_TAG_LENGTH = 16;
 
 export class SecretsEncryptionError extends Error {
-  constructor(message: string, readonly reason?: "malformed") {
+  constructor(message: string, readonly reason?: "malformed" | "authentication" | "key") {
     super(message);
     this.name = 'SecretsEncryptionError';
   }
@@ -34,10 +34,10 @@ export function resolveSecretsEncryptionKey(): Buffer | null {
   if (decoded.ok) return decoded.key;
   if (decoded.reason === 'missing') return null;
   if (decoded.reason === 'invalid_base64') {
-    throw new SecretsEncryptionError('SECRETS_ENCRYPTION_KEY is not valid base64');
+    throw new SecretsEncryptionError('SECRETS_ENCRYPTION_KEY is not valid base64', 'key');
   }
   throw new SecretsEncryptionError(
-    `SECRETS_ENCRYPTION_KEY must decode to ${KEY_LENGTH} bytes (got ${decoded.byteLength ?? 0}); generate with: openssl rand -base64 32`
+    `SECRETS_ENCRYPTION_KEY must decode to ${KEY_LENGTH} bytes (got ${decoded.byteLength ?? 0}); generate with: openssl rand -base64 32`, 'key'
   );
 }
 
@@ -102,19 +102,17 @@ export function decryptSecret(sealed: string, aad?: string): string {
   const key = resolveSecretsEncryptionKey();
   if (!key) {
     throw new SecretsEncryptionError(
-      'SECRETS_ENCRYPTION_KEY is not set; cannot decrypt integration secrets'
+      'SECRETS_ENCRYPTION_KEY is not set; cannot decrypt integration secrets', 'key'
     );
   }
 
   const packedB64 = sealed.slice(SECRETS_ENCRYPTION_PREFIX.length);
-  let packed: Buffer;
-  try {
-    packed = Buffer.from(packedB64, 'base64url');
-  } catch {
+  const packed = Buffer.from(packedB64, 'base64url');
+  // Our encoder emits canonical unpadded base64url; Buffer.from alone accepts junk.
+  if (packed.toString('base64url') !== packedB64) {
     throw new SecretsEncryptionError('Ciphertext is not valid base64url', 'malformed');
   }
-
-  if (packed.length < IV_LENGTH + AUTH_TAG_LENGTH + 1) {
+  if (packed.length < IV_LENGTH + AUTH_TAG_LENGTH) {
     throw new SecretsEncryptionError('Ciphertext blob is too short', 'malformed');
   }
 
@@ -137,7 +135,7 @@ export function decryptSecret(sealed: string, aad?: string): string {
   } catch (error) {
     if (error instanceof SecretsEncryptionError) throw error;
     throw new SecretsEncryptionError(
-      'Failed to decrypt secret (wrong key, tampered ciphertext, or AAD mismatch)'
+      'Failed to decrypt secret (wrong key, tampered ciphertext, or AAD mismatch)', 'authentication'
     );
   }
 }
@@ -168,7 +166,7 @@ export function openSecret(
 export function sealSecret(plaintext: string, aad?: string): string {
   const key = resolveSecretsEncryptionKey();
   if (!key) {
-    if (isProductionSecretsEnvironment()) {
+    if (requiresSecretsEncryptionKey()) {
       throw new SecretsEncryptionError('SECRETS_ENCRYPTION_KEY is not set; cannot encrypt integration secrets');
     }
     return plaintext;
