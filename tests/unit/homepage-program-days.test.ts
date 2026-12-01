@@ -2,6 +2,8 @@
  * Copyright (c) 2026 Mark R. Hinkle
  * SPDX-License-Identifier: AGPL-3.0-or-later
  */
+import { publicEventListingWhere } from '@/lib/public-event-listing';
+
 
 import { readFileSync } from 'node:fs';
 import { join } from 'node:path';
@@ -344,7 +346,7 @@ describe('PROGRAM_DAYS loader and registry integration', () => {
 
     expect(mocks.eventFindUnique).toHaveBeenCalledTimes(1);
     expect(mocks.eventFindUnique).toHaveBeenCalledWith({
-      where: { id: 'featured-event' },
+      where: { ...publicEventListingWhere(), id: 'featured-event' },
       select: {
         timezone: true,
         eventDays: {

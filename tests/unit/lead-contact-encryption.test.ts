@@ -233,6 +233,15 @@ describe("lead contact field encryption (#1120)", () => {
   });
 
   describe("module (mirrors event-sponsor-contract-encryption)", () => {
+    it("uses fresh encryption randomness for repeated contact values (#528)", () => {
+      setTestKey();
+      const first = sealLeadFirstName(CONTACT.firstName, SPONSOR_ID);
+      const second = sealLeadFirstName(CONTACT.firstName, SPONSOR_ID);
+      expect(first).not.toBe(second);
+      expect(openLeadFirstName(first, SPONSOR_ID)).toBe(CONTACT.firstName);
+      expect(openLeadFirstName(second, SPONSOR_ID)).toBe(CONTACT.firstName);
+    });
+
     it("seals each field under its own AAD and dual-reads them open", () => {
       setTestKey();
       const sealed = sealLeadContactFields({ ...CONTACT }, SPONSOR_ID);

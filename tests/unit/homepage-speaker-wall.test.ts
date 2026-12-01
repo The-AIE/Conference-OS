@@ -2,6 +2,8 @@
  * Copyright (c) 2026 Mark R. Hinkle
  * SPDX-License-Identifier: AGPL-3.0-or-later
  */
+import { publicEventListingWhere } from '@/lib/public-event-listing';
+
 
 import { createElement, type ReactElement } from 'react';
 import { renderToStaticMarkup } from 'react-dom/server';
@@ -210,7 +212,7 @@ describe('SPEAKERS wall data selection', () => {
       [2025, ['Zoe Zed', 'Alpha One']],
     ]);
     expect(mocks.eventFindMany).toHaveBeenCalledWith(
-      expect.objectContaining({ where: { status: 'COMPLETED', OR: [{ visibility: null }, { visibility: 'PUBLIC' }] } }),
+      expect.objectContaining({ where: { status: 'COMPLETED', ...publicEventListingWhere() } }),
     );
     const calls = mocks.sessionFindMany.mock.calls.map(([args]) => args);
     expect(calls).toHaveLength(4);
@@ -222,7 +224,7 @@ describe('SPEAKERS wall data selection', () => {
             eventId: { in: ['e26'] },
             speakerName: { in: ['Zoe Zed'] },
             speakerPhoto: { not: null },
-            event: { status: 'COMPLETED', OR: [{ visibility: null }, { visibility: 'PUBLIC' }] },
+            event: { status: 'COMPLETED', ...publicEventListingWhere() },
           }),
         }),
         expect.objectContaining({

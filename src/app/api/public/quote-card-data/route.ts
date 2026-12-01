@@ -20,7 +20,7 @@ const quoteCardQuerySchema = z.object({
 /**
  * GET /api/public/quote-card-data?eventSlug=<slug>&quoteId=<id>
  *
- * Lightweight public endpoint for the edge OG route (/api/og/quote-card).
+ * Lightweight public endpoint for the OG image route (/api/og/quote-card).
  * Returns PUBLISHED quotes only — candidates and selected quotes stay private until
  * an organizer promotes them (review-before-publish).
  */

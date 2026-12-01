@@ -2,6 +2,8 @@
  * Copyright (c) 2026 Mark R. Hinkle
  * SPDX-License-Identifier: AGPL-3.0-or-later
  */
+import { publicEventListingWhere } from '@/lib/public-event-listing';
+
 
 /**
  * Require termsAccepted to be strictly true on every public purchase and insert the immutable
@@ -82,7 +84,7 @@ type TermsSnapshotClient = {
   };
   event?: {
     findUnique: (args: {
-      where: { id: string };
+      where: Prisma.EventWhereUniqueInput;
       select: { startDate: true; timezone: true };
     }) => Promise<{ startDate: Date; timezone: string } | null>;
   };
@@ -113,7 +115,7 @@ async function featuredEventDeadlineLabel(
 ): Promise<string | null> {
   if (!featuredEventId || !db.event?.findUnique) return null;
   const event = await db.event.findUnique({
-    where: { id: featuredEventId },
+    where: { ...publicEventListingWhere(), id: featuredEventId },
     select: { startDate: true, timezone: true },
   });
   if (!event) return null;

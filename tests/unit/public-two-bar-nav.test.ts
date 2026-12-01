@@ -2,6 +2,8 @@
  * Copyright (c) 2026 Mark R. Hinkle
  * SPDX-License-Identifier: AGPL-3.0-or-later
  */
+import { publicEventListingWhere } from '@/lib/public-event-listing';
+
 
 /**
  * #1983 "Two bars, one family": the brand payload's parent-site and events-bar
@@ -250,7 +252,7 @@ describe('Past events menu query (#1983)', () => {
       status: { in: ['PUBLISHED', 'COMPLETED'] },
       eventType: 'CONFERENCE',
       endDate: { lt: now },
-      OR: [{ visibility: null }, { visibility: 'PUBLIC' }],
+      ...publicEventListingWhere(),
       id: { not: 'evt_2027' },
     });
     expect(pastEventsNavWhere(now, null)).not.toHaveProperty('id');

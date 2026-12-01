@@ -12,6 +12,7 @@ const page = 'src/app/(public)/new-index/page.tsx';
 const unsafe = 'prisma.event.findMany({ where: { status: "PUBLISHED" } });';
 test('rejects every unfiltered Event read and nested featured lookup independently', () => {
   assert.deepEqual(unguardedEventReads(page, unsafe), [1]);
+  assert.deepEqual(unguardedEventReads(page, 'const output = {featuredEvent: null};'), []);
   assert.deepEqual(unguardedEventReads(page, 'prisma.organization.findFirst({include:{featuredEvent:true}})'), [1]);
   assert.deepEqual(unguardedEventReads(page, 'prisma.event.findFirst({where: publicEventListingWhere()});\n' + unsafe), [2]);
   assert.deepEqual(unguardedEventReads(page, '// publicEventListingWhere()\n' + unsafe), [2]);
@@ -33,7 +34,13 @@ test('site-wide public pages and APIs use the shared listing predicate for Event
       return entry.isDirectory() ? walk(child) : /\.tsx?$/.test(child) ? [child] : [];
     });
   }
-  const failures = ['src/app/(public)', 'src/app/api/public'].flatMap(walk).flatMap((path) =>
+  const readers = ['src/app/(public)', 'src/app/api/public'].flatMap(walk).concat([
+    'src/lib/terms-acceptance.ts', 'src/lib/legal-documents-db.ts', 'src/lib/homepage-data.ts',
+    'src/lib/homepage-campaign-server.ts', 'src/lib/public-ticket-remaining.ts',
+    'src/components/homepage/tickets.tsx', 'src/components/homepage/program-days.tsx',
+    'src/components/homepage/session-library-config.ts',
+  ]);
+  const failures = readers.flatMap((path) =>
     unguardedEventReads(path, readFileSync(path, 'utf8')).map((line) => `${path}:${line}`));
   assert.deepEqual(failures, []);
 });

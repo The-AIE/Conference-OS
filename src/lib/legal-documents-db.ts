@@ -111,8 +111,8 @@ export async function getFeaturedEventRefundDeadlineLabel(): Promise<
     const organization = await getOrganization();
     if (!organization?.featuredEventId) return null;
 
-    const event = await prisma.event.findFirst({
-      where: { id: organization.featuredEventId, ...publicEventListingWhere() },
+    const event = await prisma.event.findUnique({
+      where: { ...publicEventListingWhere(), id: organization.featuredEventId },
       select: { startDate: true, timezone: true },
     });
     if (!event) return null;

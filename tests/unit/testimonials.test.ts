@@ -2,6 +2,8 @@
  * Copyright (c) 2026 Mark R. Hinkle
  * SPDX-License-Identifier: AGPL-3.0-or-later
  */
+import { publicEventListingWhere } from '@/lib/public-event-listing';
+
 
 import { readdirSync, readFileSync } from 'node:fs';
 import { join, relative } from 'node:path';
@@ -225,7 +227,7 @@ describe('testimonials helpers', () => {
       where: {
         status: 'APPROVED',
         isHighlighted: true,
-        event: { OR: [{ visibility: null }, { visibility: 'PUBLIC' }] },
+        event: { ...publicEventListingWhere() },
         consentedAt: { not: null },
         eventId: { not: 'current' },
       },

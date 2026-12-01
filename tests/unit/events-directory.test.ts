@@ -1,4 +1,6 @@
 /** @vitest-environment jsdom */
+import { publicEventListingWhere } from '@/lib/public-event-listing';
+
 
 /**
  * Copyright (c) 2026 Mark R. Hinkle
@@ -452,7 +454,7 @@ describe('separate upcoming and past directories (#2167)', () => {
     expect(html).not.toContain('completed-future-event');
     expect(html).not.toContain('Archive');
     expect(mocks.eventFindMany).toHaveBeenCalledWith(expect.objectContaining({ where: expect.objectContaining({
-      status: 'PUBLISHED', endDate: { gte: now }, OR: [{ visibility: null }, { visibility: 'PUBLIC' }],
+      status: 'PUBLISHED', endDate: { gte: now }, ...publicEventListingWhere(),
     }) }));
   });
 
@@ -467,7 +469,7 @@ describe('separate upcoming and past directories (#2167)', () => {
     expect(html).not.toContain('Upcoming events');
     expect(mocks.fetchDisplayMeetupEvents).not.toHaveBeenCalled();
     expect(mocks.eventFindMany).toHaveBeenCalledWith(expect.objectContaining({ where: expect.objectContaining({
-      OR: [{ visibility: null }, { visibility: 'PUBLIC' }],
+      ...publicEventListingWhere(),
       AND: [{ OR: [{ status: 'COMPLETED' }, { status: 'PUBLISHED', endDate: { lt: now } }] }],
     }) }));
   });

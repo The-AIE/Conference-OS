@@ -84,7 +84,7 @@ describe('GET /api/public/brand cache headers (#784 follow-up)', () => {
     mocks.eventFindUnique.mockResolvedValue(null);
     const response = await GET(makeRequest(' missing '));
     expect(response.status).toBe(404);
-    expect(await response.json()).toMatchObject({ code: 'ERR_API_002' });
+    expect(await response.json()).toEqual({ error: 'Not found', code: 'ERR_API_002' });
     expect(mocks.eventFindUnique.mock.calls.at(-1)?.[0].where.slug).toBe('missing');
   });
 

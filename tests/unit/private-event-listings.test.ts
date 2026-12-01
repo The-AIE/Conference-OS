@@ -6,7 +6,8 @@ import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
 import { renderToStaticMarkup } from 'react-dom/server';
 
 const db = vi.hoisted(() => ({
-  event: { findMany: vi.fn(), findFirst: vi.fn() },
+  event: { findMany: vi.fn(), findFirst: vi.fn(), findUnique: vi.fn() },
+  organizationLegalDocument: { findUnique: vi.fn() },
   session: { findMany: vi.fn() },
   sponsor: { findMany: vi.fn() },
   organization: { findFirst: vi.fn() },
@@ -25,6 +26,7 @@ import DemoCheckinPage from '@/app/(public)/checkin/page';
 import { sponsorsInboxEventAccessWhere } from '@/lib/support/unrouted-inbound';
 import { publicEventListingWhere } from '@/lib/public-event-listing';
 import sitemap from '@/app/sitemap';
+import { getTermsDocumentUpdatedAtForForm, resolveTermsSnapshot } from '@/lib/terms-acceptance';
 import { getFeaturedEventRefundDeadlineLabel } from '@/lib/legal-documents-db';
 import { GET as llmsFull } from '@/app/llms-full.txt/route';
 import { GET as nextEvent } from '@/app/api/public/next-event/route';
@@ -75,6 +77,7 @@ beforeEach(() => {
   vi.clearAllMocks();
   db.event.findMany.mockImplementation(async ({ where }) => events.filter((e) => matches(e, where)));
   db.event.findFirst.mockResolvedValue(null);
+  db.organizationLegalDocument.findUnique.mockResolvedValue({ body: 'Transfers close on {{REFUND_DEADLINE}}.', isPublished: true, updatedAt: new Date('2026-01-01') });
   db.session.findMany.mockImplementation(async ({ where }) => sessions.filter((s) => matches(s, where)));
   db.organization.findFirst.mockResolvedValue(null);
   db.post.findMany.mockResolvedValue([]);
@@ -92,16 +95,20 @@ describe('private events stay out of site-wide listings (#528)', () => {
     }
   });
   it.each(events)('filters featured and legal event $id with status $status', async (event) => {
-    db.organization.findFirst.mockImplementation(async (args) => ({ featuredEventId: event.id, featuredEvent: matches(event, args?.include?.featuredEvent?.where) ? event : null }));
+    db.organization.findFirst.mockImplementation(async (args) => ({ id: 'organization', featuredEventId: event.id, featuredEvent: matches(event, args?.include?.featuredEvent?.where) ? event : null }));
     db.event.findFirst.mockImplementation(async ({ where }) => where.id && matches(event, where) ? event : null);
     const data = await loadHomepageData();
+    db.event.findUnique.mockImplementation(async ({ where }) => matches(event, where) ? event : null);
     const deadline = await getFeaturedEventRefundDeadlineLabel();
+    const terms = await resolveTermsSnapshot(db, await getTermsDocumentUpdatedAtForForm(db));
     if (event.id === 'event-0' || event.id === 'event-1') {
       expect(data.organization?.featuredEventId).toBe(event.id);
-      expect(deadline).not.toBeNull();
+      expect(deadline).toBe('December 25, 2025');
+      expect(terms.contentSnapshot).toBe('Transfers close on December 25, 2025.');
     } else {
       expect(data.organization?.featuredEventId).toBeNull();
       expect(deadline).toBeNull();
+      expect(terms.contentSnapshot).toBe('Transfers close on one week before the event start date.');
     }
   });
   it('keeps private events out of sitemap URLs while retaining public speakers and sessions links', async () => {
@@ -199,7 +206,7 @@ describe('private events stay out of site-wide listings (#528)', () => {
   it('excludes sponsors associated only with private events', async () => {
     db.sponsor.findMany.mockImplementation(async ({ where }) => events.map((event, i) => ({
       id: `sponsor-${i}`, companyName: `Company ${i}`, logoUrl: '/logo.png', events: [{ event }],
-    })).filter((s) => matches(s, where)));
+    })).concat([{ id: 'orphan', companyName: 'No event', logoUrl: '/logo.png', events: [] }]).filter((s) => matches(s, where)));
     expect((await loadSitewideSponsorsPreview()).items.map((s) => s.id)).toEqual(['sponsor-0', 'sponsor-1']);
   });
   it('excludes private speaker companies and a curated private featured event', async () => {

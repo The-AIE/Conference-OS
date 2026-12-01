@@ -30,7 +30,9 @@ export function unguardedEventReads(path, source) {
       && /^(findMany|findFirst|findUnique|count|aggregate|groupBy)(OrThrow)?$/.test(node.expression.name.text)
       && ts.isPropertyAccessExpression(node.expression.expression)
       && node.expression.expression.name.text === 'event';
-    const featuredRead = ts.isPropertyAssignment(node) && node.name.getText(file) === 'featuredEvent';
+    const featuredRead = ts.isPropertyAssignment(node) && node.name.getText(file) === 'featuredEvent'
+      && ts.isPropertyAssignment(node.parent.parent)
+      && ['select', 'include'].includes(node.parent.parent.name.getText(file));
     if ((eventRead || featuredRead) && !hasListingCall(node)) {
       failures.push(file.getLineAndCharacterOfPosition(node.getStart(file)).line + 1);
     }

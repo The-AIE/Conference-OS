@@ -64,6 +64,17 @@ it.each([null, 'PUBLIC', 'PRIVATE'])('About and family navigation respect featur
     expect(family?.featured?.event.name).toBe(event.name);
   }
 });
+it.each(['DRAFT', 'COMING_SOON', 'CANCELLED'])('About and family navigation omit unpublished featured status %s (#528)', async (status) => {
+  const featured = { ...event, visibility: 'PUBLIC', status };
+  db.organization.findFirst.mockImplementation(async ({ select }) => ({
+    name: 'Organization', parentSiteUrl: 'https://parent.example', featuredEventId: event.id,
+    featuredEvent: matches(featured, select.featuredEvent.where) ? featured : null,
+  }));
+  db.event.findUnique.mockResolvedValue(featured);
+  expect(renderToStaticMarkup(await AboutPage())).not.toContain(event.name);
+  expect((await getPublicFamilyNav())?.featured).toBeNull();
+});
+
 it('denies private event brand data without an unlock (#528)', async () => {
   const response = await brand(new NextRequest('http://localhost/api/public/brand?slug=hidden-event'));
   expect(response.status).toBe(401);

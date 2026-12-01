@@ -2,6 +2,8 @@
  * Copyright (c) 2026 Mark R. Hinkle
  * SPDX-License-Identifier: AGPL-3.0-or-later
  */
+import { publicEventListingWhere } from '@/lib/public-event-listing';
+
 
 import { createElement, Fragment } from "react";
 import { renderToStaticMarkup } from "react-dom/server";
@@ -289,10 +291,7 @@ describe("loadNextUpData", () => {
     const query = mocks.eventFindFirst.mock.calls[0][0];
     expect(query.where.status).toBe("PUBLISHED");
     expect(query.where.endDate.gte).toBeInstanceOf(Date);
-    expect(query.where.OR).toEqual([
-      { visibility: null },
-      { visibility: "PUBLIC" },
-    ]);
+    expect(query.where.AND).toEqual(publicEventListingWhere().AND);
     expect(query.orderBy).toEqual([{ startDate: "asc" }, { id: "asc" }]);
   });
 

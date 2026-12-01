@@ -2,6 +2,8 @@
  * Copyright (c) 2026 Mark R. Hinkle
  * SPDX-License-Identifier: AGPL-3.0-or-later
  */
+import { publicEventListingWhere } from '@/lib/public-event-listing';
+
 
 import { createElement } from 'react';
 import { renderToStaticMarkup } from 'react-dom/server';
@@ -59,14 +61,14 @@ describe('All events — Sponsors inbox (#1745)', () => {
       expect.objectContaining({
         where: {
           queue: { slug: 'sponsors' },
-          event: { demoMode: true, OR: [{ visibility: null }, { visibility: 'PUBLIC' }] },
+          event: { demoMode: true, ...publicEventListingWhere() },
         },
       }),
     );
     expect(mocks.unroutedFindMany).not.toHaveBeenCalled();
     expect(mocks.eventFindMany).toHaveBeenCalledWith(
       expect.objectContaining({
-        where: { demoMode: true, OR: [{ visibility: null }, { visibility: 'PUBLIC' }] },
+        where: { demoMode: true, ...publicEventListingWhere() },
       }),
     );
     expect(html).toContain('Demo Mode');

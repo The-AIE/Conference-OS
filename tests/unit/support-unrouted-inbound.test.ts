@@ -2,6 +2,8 @@
  * Copyright (c) 2026 Mark R. Hinkle
  * SPDX-License-Identifier: AGPL-3.0-or-later
  */
+import { publicEventListingWhere } from '@/lib/public-event-listing';
+
 
 import { beforeEach, describe, expect, it, vi } from 'vitest';
 
@@ -298,11 +300,11 @@ describe('resolveUnroutedInboundToEvent (#1745)', () => {
 
 describe('sponsors inbox demo-mode filter (#1745)', () => {
   it('mirrors events/page.tsx: demo sessions only see demoMode events', () => {
-    expect(sponsorsInboxEventAccessWhere(true)).toEqual({ demoMode: true, OR: [{ visibility: null }, { visibility: 'PUBLIC' }] });
+    expect(sponsorsInboxEventAccessWhere(true)).toEqual({ demoMode: true, ...publicEventListingWhere() });
     expect(sponsorsInboxEventAccessWhere(false)).toBeUndefined();
     expect(allEventsSponsorsCaseWhere(true)).toEqual({
       queue: { slug: 'sponsors' },
-      event: { demoMode: true, OR: [{ visibility: null }, { visibility: 'PUBLIC' }] },
+      event: { demoMode: true, ...publicEventListingWhere() },
     });
     expect(allEventsSponsorsCaseWhere(false)).toEqual({
       queue: { slug: 'sponsors' },

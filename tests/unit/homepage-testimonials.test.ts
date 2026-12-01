@@ -2,6 +2,8 @@
  * Copyright (c) 2026 Mark R. Hinkle
  * SPDX-License-Identifier: AGPL-3.0-or-later
  */
+import { publicEventListingWhere } from '@/lib/public-event-listing';
+
 
 import { readFileSync } from "node:fs";
 import { join } from "node:path";
@@ -171,7 +173,7 @@ describe("TESTIMONIALS consent-gated loader", () => {
         status: "APPROVED",
         isHighlighted: true,
         consentedAt: { not: null },
-        event: { OR: [{ visibility: null }, { visibility: 'PUBLIC' }] },
+        event: { ...publicEventListingWhere() },
       },
       orderBy: [{ orderIndex: "asc" }, { createdAt: "asc" }, { id: "asc" }],
       take: 100,
