@@ -16,6 +16,8 @@ see [`docs/runbooks/pinned-install-promotion.md`](./runbooks/pinned-install-prom
   `release`. Other branches/PRs build previews.
 - Holds the full production secret set: unprefixed `DATABASE_URL` + Production-scoped Neon Marketplace sidecars (`POSTGRES_*` / `PG*` / `NEON_PROJECT_ID`; historical docs said `conferenceos_*`), Clerk, Stripe, Anthropic, Resend.
 
+Preview and Production both require `NEXTAUTH_SECRET` or `CLERK_SECRET_KEY` in their environment scope; Node boot refuses missing signing material. Public signing fallbacks are available only locally in development/test or with `VERCEL_ENV=development` (unless the app marker is production). Preview encryption keys remain optional unless `NEXT_PUBLIC_APP_ENV=production`; see [key rules](runbooks/field-encryption.md#key-material).
+
 ## Production database: Neon endpoint `ep-noisy-wildflower-amb4t05z` (db `neondb`)
 
 - This is the **canonical** shared production Neon endpoint (`neondb`). It is

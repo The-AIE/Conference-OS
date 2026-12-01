@@ -82,3 +82,10 @@ describe("hardening-pass.mjs build registry (#667)", () => {
     assert.equal(report.hasFailures, false);
   });
 });
+
+
+it('build hardening fails production with an obsolete missing-key override (#534)', () => {
+  const env = { NODE_ENV: 'production', ALLOW_MISSING_SECRETS_ENCRYPTION_KEY: '1' };
+  assert.equal(evaluateBuildHardeningChecks(env).find(c => c.id === 'secrets-encryption-key').status, 'fail');
+  assert.throws(() => assertBuildHardeningPass(env, { warn: () => {}, log: () => {} }), /SECRETS_ENCRYPTION_KEY/);
+});
