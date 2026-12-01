@@ -1,6 +1,6 @@
 # Issue #529 verification
 
-Round 4 supersedes the earlier review summaries in this file's history.
+Round 5 supersedes the earlier review summaries in this file's history.
 The PR body and coordinator result file record the final head and gate results.
 
 | Review concern | Implementation and regression coverage |
@@ -10,7 +10,7 @@ The PR body and coordinator result file record the final head and gate results.
 | Ancestor-cookie deletion | Removed collision cleanup; browser test preserves the old generic cookie. |
 | Other tabs after withdrawal | Banner observes granted-to-denied transitions and reloads. Browser unit test exercises a remote notification. |
 | Referral attribution | Consent gates referral writes, reads, and counting; withdrawal also expires both referral cookies. |
-| Operational portals | Shared pathname predicate excludes all seven route families; browser tests cover each family and child paths. |
+| Operational portals | Shared pathname predicate excludes all seven route families plus event reviewer queues/invitations; rendered tests cover roots, children, scripts, and zero tracking POSTs. |
 | Notification channels | One shared channel with subscriber fanout; closes on pagehide/unsubscribe, reopens on pageshow. |
 | Duplicate UTM writer | Tracking API owns UTM writes; middleware only expires declined cookies. |
 | Removed assertion | E2E explicitly expects first/last UTM Set-Cookie on landing POST; bare subsequent POST remains cookie-free in route tests. |

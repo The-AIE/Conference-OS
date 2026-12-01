@@ -185,7 +185,7 @@ to seven days. After expiry, the server stops new page-view recording and
 registration attribution until acceptance. The banner asks again on the next
 page load or when Cookie preferences is opened; already-loaded third-party
 scripts may continue until reload. Existing visitor/UTM cookies remain dormant until their own
-expiry or an explicit decline. Accepting from an undecided or declined state sets the host-only boolean
+expiry, an explicit decline, or a fresh acceptance. Accepting from an undecided or declined state sets the host-only boolean
 `__Host-cos_consent_reset` flag. The next accepted tracking POST mints a fresh
 visitor ID, drops old UTM/referral cookies, and removes the flag. Until then,
 registration ignores stored attribution. Legacy `marketing-consent` and
@@ -200,7 +200,7 @@ Referral-cookie attribution and referral click counting also require consent.
 when notified of withdrawal; if both browser notification channels are blocked,
 those tabs need a manual reload to stop already-loaded third-party tags.
 Operational check-in, dashboard, speaker, sponsor, reviewer, promoter, and report
-routes do not load optional trackers or show the banner.
+routes, including event reviewer queues and invitations, do not load optional trackers or show the banner.
 
 Missing provider configuration, blocked tracking, consent choices, and date
 boundaries can make an accurate dashboard incomplete.

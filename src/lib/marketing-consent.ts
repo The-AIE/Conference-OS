@@ -115,5 +115,5 @@ export function subscribeMarketingConsent(onChange: () => void): () => void {
 
 /** Operational portals do not load optional trackers or the consent overlay. */
 export function isMarketingTrackingPath(pathname: string | null): boolean {
-  return !!pathname && !/^\/(checkin|dashboard|speaker|sponsor|reviewer|promoter|reports)(?:\/|$)/.test(pathname);
+  return !!pathname && !/^\/(checkin|dashboard|speaker|sponsor|reviewer|promoter|reports|events\/[^/]+\/reviewer(?:-invite)?)(?:\/|$)/.test(pathname);
 }

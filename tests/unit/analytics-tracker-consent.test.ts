@@ -84,9 +84,19 @@ describe("browser tracking consent (#529)", () => {
   });
 });
 
-it.each(["checkin", "dashboard", "speaker", "sponsor", "reviewer", "promoter", "reports"])("never posts tracking from /%s (#529)", (family) => {
+it.each(["checkin", "dashboard", "speaker", "sponsor", "reviewer", "promoter", "reports", "events/demo/reviewer", "events/demo/reviewer-invite"])("never posts tracking from /%s (#529)", (family) => {
   writeMarketingConsent("granted");
-  navigation.path = `/${family}/demo`;
+  for (const suffix of ["", "/demo"]) {
+    navigation.path = `/${family}${suffix}`;
+    const view = render(createElement(AnalyticsTracker));
+    expect(fetchMock).not.toHaveBeenCalled();
+    view.unmount();
+  }
+});
+
+it.each(["/events/demo", "/events/demo/reviewer-guide", "/events/reviewer", "/reviewers"])("still tracks public /reviewer lookalike %s (#529)", (path) => {
+  writeMarketingConsent("granted");
+  navigation.path = path;
   render(createElement(AnalyticsTracker));
-  expect(fetchMock).not.toHaveBeenCalled();
+  expect(JSON.parse(fetchMock.mock.calls[0][1].body).path).toBe(path);
 });

@@ -566,7 +566,7 @@ describe("ConsentGatedSnippets", () => {
 });
 
 describe("public layout", () => {
-  it.each(["checkin", "dashboard", "speaker", "sponsor", "reviewer", "promoter", "reports"])("omits optional tracking and the banner throughout /%s (#529)", async (family) => {
+  it.each(["checkin", "dashboard", "speaker", "sponsor", "reviewer", "promoter", "reports", "events/demo/reviewer", "events/demo/reviewer-invite"])("omits optional tracking and the banner throughout /%s (#529)", async (family) => {
     stubTrackerEnv({ SITE_GA_MEASUREMENT_ID: GA });
     for (const suffix of ["", "/demo"]) {
       navigation.path = `/${family}${suffix}`;
@@ -575,6 +575,9 @@ describe("public layout", () => {
       expect(view.queryByTestId("cookie-preferences-button")).toBeNull();
       act(() => writeMarketingConsent("granted"));
       expectNoTracker(view.container);
+      const markup = render(createElement(ConsentGatedMarkup, { html: '<script src="https://va.vercel-scripts.com/v1/script.js"></script>' }));
+      expectNoTracker(markup.container);
+      markup.unmount();
       view.unmount();
     }
   });
