@@ -551,3 +551,11 @@ describe("hardening registry (#667)", () => {
     });
   });
 });
+
+
+it('hardening reports a production failure even with the obsolete missing-key override (#534)', async () => {
+  const report = await runHardeningPass({ env: { NODE_ENV: 'production', ALLOW_MISSING_SECRETS_ENCRYPTION_KEY: '1' } });
+  const check = report.checks.find(c => c.id === 'secrets-encryption-key');
+  expect(check?.status).toBe('fail');
+  expect(() => assertHardeningReport(report)).toThrow(/SECRETS_ENCRYPTION_KEY/);
+});
