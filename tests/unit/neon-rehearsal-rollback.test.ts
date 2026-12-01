@@ -555,7 +555,7 @@ DELETE FROM "_prisma_migrations" WHERE migration_name = 'x';
     it("disables SSL on localhost and requires it otherwise", () => {
       expect(sslForUrl("postgresql://u:p@localhost:5432/db")).toBe(false);
       expect(sslForUrl("postgresql://u:p@ep-x.neon.tech/db")).toEqual({
-        rejectUnauthorized: false,
+        rejectUnauthorized: true,
       });
     });
 

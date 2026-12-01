@@ -179,7 +179,14 @@ test("explicit ledger TLS modes retain application certificate verification incl
       const ledger = new pg.Client(pgConfigForDatabaseUrl(url));
       assert.notEqual(application.ssl, false);
       assert.notEqual(application.ssl.rejectUnauthorized, false);
-      assert.deepEqual(ledger.ssl, { rejectUnauthorized: true });
+      assert.deepEqual(ledger.ssl, {
+        rejectUnauthorized: true,
+        ...(["127.0.0.1", "[::1]"].includes(host) ? { checkServerIdentity: ledger.ssl.checkServerIdentity } : {}),
+      });
+      if (["127.0.0.1", "[::1]"].includes(host)) {
+        assert.equal(ledger.ssl.checkServerIdentity("localhost", { subjectaltname: `IP Address:${host.replace(/[\[\]]/g, "")}` }), undefined);
+        assert.equal(ledger.ssl.checkServerIdentity("localhost", { subjectaltname: "DNS:localhost" }).code, "ERR_TLS_CERT_ALTNAME_INVALID");
+      }
     }
 });
 test("stamp reader refuses transport failures through the real Prisma adapter", async (t) => {

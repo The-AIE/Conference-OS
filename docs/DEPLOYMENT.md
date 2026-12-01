@@ -105,8 +105,38 @@ those indexes return before URL validation. Production's stricter requirements
 below remain additional constraints. Explicit `prefer`, `require`, and `verify-full`
 ledger connections verify certificates, including on loopback; DNS targets also
 verify hostnames.
-With no mode supplied, loopback connections remain non-TLS and remote ledger
-connections use TLS without certificate verification.
+Both maintenance clients (migration ledger and rehearsal rollback) use the same
+TLS policy. With no `sslmode`, `localhost`, `127.0.0.1`, and `::1` use no TLS
+for local development; all other hosts verify the certificate chain and the
+URL hostname (or IP address). Explicit `prefer`, `require`, and `verify-full`
+always require verified TLS, even on loopback; `prefer` does not fall back to
+plaintext. `verify-ca` verifies the chain only, so use `verify-full` to authenticate
+the intended server. `disable` explicitly disables TLS; use it only for a trusted
+local development connection. URL TLS parameters are removed before passing the
+resolved policy to `pg`, preventing the driver from overriding it.
+
+For a private CA, provision a readable PEM CA file on the operator's machine,
+then set `sslmode=verify-full` and `sslrootcert` to its absolute, URL-encoded path
+in the maintenance connection URL. The server certificate must cover the URL's
+DNS name or IP address. `sslrootcert` is accepted only with `verify-full` or
+`verify-ca`; omit it for Node's default trust store. The maintenance clients also
+accept `sslrootcert=system` as the default Node trust store (not a request to load
+OS roots). This differs from the production stamp guard's rejection below.
+`sslnegotiation=postgres` (the default) and `direct` are supported by these `pg`
+clients; direct negotiation requires a server that supports it and cannot be
+combined with `sslmode=disable`. `PGSSLNEGOTIATION` supplies the negotiation mode
+only when the URL omits it. `PGSSLMODE` does not override this explicit policy.
+The `ssl`, `sslcert`, `sslkey`, and `sslpassword` URL parameters are rejected;
+these maintenance clients do not support client-certificate authentication.
+
+These settings describe the two Node `pg` maintenance clients. Prisma CLI
+commands invoked during migration or rollback have their own TLS parser. For
+private-CA staging rehearsals, retain `sslmode=verify-full&sslrootcert` for the
+Node clients and use a separate Prisma config with `sslmode=require`,
+`sslaccept=strict`, and `sslcert` pointing to the same CA file for Prisma CLI
+commands. Do not reuse `sslcert` in the Node clients' URL. Production builds use
+the stricter, single-certificate policy and CLI translation described below.
+
 
 The production rule has three outcomes: a successful read with no stamp proceeds;
 a successful read with any stamp refuses; every other outcome refuses with a

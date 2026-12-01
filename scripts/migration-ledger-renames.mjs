@@ -15,9 +15,14 @@
  * the old names.
  */
 
-import { readFileSync } from "node:fs";
 import pg from "pg";
-import { parse as parsePgConnectionString } from "pg-connection-string";
+import { pgConfigForDatabaseUrl } from "./neon-rehearsal-rollback.mjs";
+export {
+  pgConfigForDatabaseUrl,
+  sslForDatabaseUrl,
+  isDatabaseUrlTlsAmbiguous,
+  isDatabaseUrlTargetAmbiguous,
+} from "./neon-rehearsal-rollback.mjs";
 import { redactDatabaseCredentials } from "./schema-diff-guard.mjs";
 
 /** @type {readonly { from: string, to: string }[]} */
@@ -43,142 +48,6 @@ FOR UPDATE`;
 const RENAME_SQL = `UPDATE "_prisma_migrations"
 SET migration_name = $1
 WHERE migration_name = $2`;
-
-const databaseUrlTlsAmbiguousCode = "DATABASE_URL_TLS_AMBIGUOUS";
-const acceptedSslModes = new Set(["disable", "prefer", "require", "verify-ca", "verify-full"]);
-const acceptedSslNegotiations = new Set(["postgres", "direct"]);
-const tlsOverrideParameters = ["sslmode", "ssl", "sslcert", "sslkey", "sslpassword", "sslrootcert", "sslnegotiation"];
-
-/**
- * @param {string} parameter
- * @returns {Error & { code: string }}
- */
-function databaseUrlTlsAmbiguous(parameter) {
-  return Object.assign(
-    new Error(
-      `DATABASE_URL TLS policy is ambiguous because of the ${parameter} parameter. Refusing to connect.`,
-    ),
-    { code: databaseUrlTlsAmbiguousCode },
-  );
-}
-
-/**
- * @param {string} host
- * @returns {string}
- */
-function normalizedHost(host) {
-  return host.replace(/^\[|\]$/g, "").toLowerCase();
-}
-
-/**
- * @param {string} databaseUrl
- * @returns {URL}
- */
-function parsedTlsDatabaseUrl(databaseUrl) {
-  let parsed;
-  try {
-    parsed = new URL(databaseUrl);
-  } catch {
-    const query = databaseUrl.includes("?")
-      ? new URLSearchParams(databaseUrl.slice(databaseUrl.indexOf("?") + 1))
-      : new URLSearchParams();
-    if (query.has("host")) throw databaseUrlTlsAmbiguous("host");
-    if (query.has("hostaddr")) throw databaseUrlTlsAmbiguous("hostaddr");
-    if (Object.hasOwn(process.env, "PGHOST")) throw databaseUrlTlsAmbiguous("PGHOST");
-    if (Object.hasOwn(process.env, "PGHOSTADDR")) throw databaseUrlTlsAmbiguous("PGHOSTADDR");
-    throw databaseUrlTlsAmbiguous("hostname");
-  }
-
-  let decodedAuthorityHostname;
-  try {
-    decodedAuthorityHostname = decodeURIComponent(parsed.hostname);
-  } catch {
-    throw databaseUrlTlsAmbiguous("hostname");
-  }
-  if (decodedAuthorityHostname !== parsed.hostname) {
-    throw databaseUrlTlsAmbiguous("hostname");
-  }
-
-  const authorityHost = normalizedHost(parsed.hostname);
-  if (authorityHost.length === 0) {
-    if (parsed.searchParams.has("host")) throw databaseUrlTlsAmbiguous("host");
-    if (parsed.searchParams.has("hostaddr")) throw databaseUrlTlsAmbiguous("hostaddr");
-    if (Object.hasOwn(process.env, "PGHOST")) throw databaseUrlTlsAmbiguous("PGHOST");
-    if (Object.hasOwn(process.env, "PGHOSTADDR")) throw databaseUrlTlsAmbiguous("PGHOSTADDR");
-    throw databaseUrlTlsAmbiguous("hostname");
-  }
-
-  for (const parameter of ["host", "hostaddr"]) {
-    if (
-      parsed.searchParams
-        .getAll(parameter)
-        .some((queryHost) => queryHost !== authorityHost)
-    ) {
-      throw databaseUrlTlsAmbiguous(parameter);
-    }
-  }
-
-  for (const parameter of ["ssl", "sslcert", "sslkey", "sslpassword"]) {
-    if (parsed.searchParams.has(parameter)) throw databaseUrlTlsAmbiguous(parameter);
-  }
-
-  const sslModes = parsed.searchParams.getAll("sslmode");
-  if (sslModes.length > 1) throw databaseUrlTlsAmbiguous("sslmode");
-  if (
-    sslModes.length === 1
-    && !acceptedSslModes.has(sslModes[0].toLowerCase())
-  ) {
-    throw databaseUrlTlsAmbiguous("sslmode");
-  }
-
-  const sslNegotiations = parsed.searchParams.getAll("sslnegotiation");
-  if (
-    sslNegotiations.length > 1
-    || (sslNegotiations.length === 1 && !acceptedSslNegotiations.has(sslNegotiations[0]))
-  ) {
-    throw databaseUrlTlsAmbiguous("sslnegotiation");
-  }
-
-  return parsed;
-}
-
-/**
- * @param {URL} parsed
- * @returns {false | import("node:tls").ConnectionOptions}
- */
-function sslForParsedDatabaseUrl(parsed) {
-  const host = normalizedHost(parsed.hostname);
-  const sslmode = parsed.searchParams.get("sslmode")?.toLowerCase();
-  if (!sslmode && (host === "localhost" || host === "127.0.0.1" || host === "::1")) {
-    return false;
-  }
-  if (sslmode === "disable") return false;
-  if (sslmode === "verify-ca") {
-    return {
-      rejectUnauthorized: true,
-      checkServerIdentity: () => undefined,
-    };
-  }
-  if (["prefer", "require", "verify-full"].includes(sslmode)) return { rejectUnauthorized: true };
-  return { rejectUnauthorized: false };
-}
-
-/**
- * @param {unknown} error
- * @returns {boolean}
- */
-export function isDatabaseUrlTlsAmbiguous(error) {
-  return (
-    typeof error === "object"
-    && error !== null
-    && "code" in error
-    && error.code === databaseUrlTlsAmbiguousCode
-  );
-}
-
-export function isDatabaseUrlTargetAmbiguous(error) {
-  return error?.code === "DATABASE_URL_TARGET_AMBIGUOUS";
-}
 
 /**
  * One log line per row actually renamed. Logged only after COMMIT, so a
@@ -279,96 +148,6 @@ export async function applyLedgerRenames(client, options = {}) {
 }
 
 /**
- * Omitted modes keep loopback non-TLS and remote TLS without verification.
- * Explicit prefer/require/verify-full verify certificates and DNS hostnames,
- * like the application parser; verify-ca verifies only the certificate chain.
- *
- * @param {string} databaseUrl
- * @returns {false | import("node:tls").ConnectionOptions}
- */
-export function sslForDatabaseUrl(databaseUrl) {
-  return sslForParsedDatabaseUrl(parsedTlsDatabaseUrl(databaseUrl));
-}
-
-/**
- * Build a pg configuration whose explicit TLS policy cannot be replaced when
- * pg 8 parses sslmode from the connection string after the other options.
- *
- * @param {string} databaseUrl
- * @param {import("pg").ClientConfig} [options]
- * @param {{ verifyFull?: boolean }} [policy]
- * @returns {import("pg").ClientConfig & { connectionString: string }}
- */
-export function pgConfigForDatabaseUrl(databaseUrl, options = {}, policy = {}) {
-  const parsed = parsedTlsDatabaseUrl(databaseUrl);
-  const ssl = policy.verifyFull ? { rejectUnauthorized: true } : sslForParsedDatabaseUrl(parsed);
-  const sslrootcerts = parsed.searchParams.getAll("sslrootcert");
-  if (sslrootcerts.length > 1) throw databaseUrlTlsAmbiguous("sslrootcert");
-  if (sslrootcerts.length === 1) {
-    const sslmode = parsed.searchParams.get("sslmode")?.toLowerCase();
-    if (
-      ssl === false
-      || (sslmode !== "verify-ca" && sslmode !== "verify-full")
-    ) {
-      throw databaseUrlTlsAmbiguous("sslrootcert");
-    }
-    if (sslrootcerts[0] !== "system") {
-      try {
-        ssl.ca = readFileSync(sslrootcerts[0], "utf8");
-      } catch {
-        throw databaseUrlTlsAmbiguous("sslrootcert");
-      }
-    }
-  }
-  const urlSslNegotiation = parsed.searchParams.get("sslnegotiation");
-  const sslnegotiation = urlSslNegotiation
-    ?? (Object.hasOwn(process.env, "PGSSLNEGOTIATION")
-      ? process.env.PGSSLNEGOTIATION
-      : null);
-  if (
-    (sslnegotiation !== null && !acceptedSslNegotiations.has(sslnegotiation))
-    || (sslnegotiation === "direct" && ssl === false)
-  ) {
-    throw databaseUrlTlsAmbiguous("sslnegotiation");
-  }
-  for (const parameter of tlsOverrideParameters) {
-    parsed.searchParams.delete(parameter);
-  }
-  // The application and PrismaPg use pg-connection-string. Resolve its target once,
-  // after removing TLS parameters that can read files or replace our TLS policy.
-  let target;
-  const refuseTarget = () => Object.assign(new Error(
-    "DATABASE_URL target is ambiguous. Use an explicit database path and consistent URL target fields without environment fallbacks. Refusing to connect.",
-  ), { code: "DATABASE_URL_TARGET_AMBIGUOUS" });
-  try {
-    target = parsePgConnectionString(parsed.toString());
-    if (!target.database || (parsed.protocol !== "postgresql:" && parsed.protocol !== "postgres:")) throw refuseTarget();
-    for (const field of ["user", "port"]) {
-      const values = parsed.searchParams.getAll(field);
-      const authority = field === "user" ? decodeURIComponent(parsed.username) : parsed.port;
-      if (values.length > 1 || (values.length && authority && values[0] !== authority)) throw refuseTarget();
-    }
-    // Reject environment fallbacks instead of pinning a different target from the app.
-    for (const field of ["host", "port", "database", "user"]) {
-      if (!target[field] && process.env[`PG${field.toUpperCase()}`]) throw refuseTarget();
-    }
-    target.user ||= pg.defaults.user;
-    target.port ||= String(pg.defaults.port);
-    if (!target.user || !/^\d+$/.test(target.port) || Number(target.port) < 1 || Number(target.port) > 65535) throw refuseTarget();
-  } catch {
-    throw refuseTarget();
-  }
-  for (const field of ["host", "port", "user"]) parsed.searchParams.delete(field);
-  parsed.port = target.port;
-  parsed.username = encodeURIComponent(target.user);
-
-  return {
-    ...options, connectionString: parsed.toString(), ssl,
-    ...(sslnegotiation !== null ? { sslnegotiation } : {}),
-  };
-}
-
-/**
  * @param {string} databaseUrl
  * @param {{
  *   log?: (line: string) => void,
@@ -389,7 +168,12 @@ export async function connectAndApplyLedgerRenames(databaseUrl, options = {}) {
     connectionTimeoutMillis: 10_000,
   }));
   try {
-    await client.connect();
+    try {
+      await client.connect();
+    } catch {
+      // TLS errors can include hostnames, certificate subjects and peer material.
+      throw new Error("Database maintenance connection failed; check connectivity and TLS configuration.");
+    }
     return await applyLedgerRenames(client, options);
   } catch (error) {
     throw new Error(
