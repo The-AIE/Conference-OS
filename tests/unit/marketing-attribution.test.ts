@@ -7,6 +7,7 @@ import { describe, expect, it } from "vitest";
 import { NextResponse } from "next/server";
 import {
   hasMarketingConsent,
+  parseMarketingConsent,
   TRACKING_COOKIE_NAMES,
   ATTRIBUTION_FIRST_COOKIE,
   ATTRIBUTION_COOKIE_MAX_LENGTH,
@@ -182,4 +183,13 @@ it.each([
 
 it("preserves exact declaration and mutation-subject entries (#529)", () => {
   expect(execFileSync(process.execPath, ["--test", "scripts/check-middleware-split.test.mjs"], { encoding: "utf8" })).toContain("# fail 0");
+});
+
+it.each([
+  ["marketing-consent=granted", "granted"],
+  ["marketing-consent=denied", "denied"],
+  ["marketing-consent=unknown", null],
+  ["marketing-consent=granted; marketing-consent=denied", null],
+] as const)("preserves the banner choice for raw cookie %s (#529)", (header, expected) => {
+  expect(parseMarketingConsent(header)).toBe(expected);
 });
