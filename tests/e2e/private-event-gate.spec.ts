@@ -7,12 +7,9 @@ import { spawn } from 'node:child_process';
 import { randomUUID } from 'node:crypto';
 import { createPrismaClient } from '@/lib/prisma-factory';
 import bcrypt from 'bcryptjs';
-// CI's shared server has no event signing secret. Exercise real cookie issuance
-// using the same production build with a fresh secret confined to this child.
+// CI's shared server lacks a signing secret; use the same build with a fresh secret confined to this child.
 const test = base.extend({ baseURL: async ({}, provide) => {
-  const server = spawn(process.execPath, ['node_modules/next/dist/bin/next', 'start', '--port', '0'], {
-    env: { ...process.env, EVENT_ACCESS_SECRET: randomUUID() }, stdio: ['ignore', 'pipe', 'ignore'],
-  });
+  const server = spawn(process.execPath, ['node_modules/next/dist/bin/next', 'start', '--port', '0'], { env: { ...process.env, EVENT_ACCESS_SECRET: randomUUID() }, stdio: ['ignore', 'pipe', 'ignore'] });
   try {
     const url = await new Promise<string>((resolve, reject) => {
       const timeout = setTimeout(() => reject(new Error('Private-event test server startup timed out')), 10_000);
@@ -26,7 +23,8 @@ const test = base.extend({ baseURL: async ({}, provide) => {
       server.once('error', reject);
       server.once('exit', () => reject(new Error('Private-event test server exited before startup')));
     });
-    await expect.poll(async () => (await fetch(url)).status).toBe(200);
+    // Readiness must not wait for the unrelated homepage's cold database/render work.
+    await expect.poll(async () => (await fetch(`${url}/api/health`)).status).toBe(200);
     await provide(url);
   } finally {
     if (server.exitCode === null) {
@@ -39,9 +37,7 @@ const test = base.extend({ baseURL: async ({}, provide) => {
 const prisma = createPrismaClient();
 test.afterAll(async () => { await prisma.$disconnect(); });
 test('private content never enters HTML or direct child RSC responses (#528)', async ({ request, page }, testInfo) => {
-  const password = randomUUID();
-  const slug = `private-probe-${randomUUID()}`;
-  const sentinel = `Unlisted session ${randomUUID()}`;
+  const password = randomUUID(); const slug = `private-probe-${randomUUID()}`; const sentinel = `Unlisted session ${randomUUID()}`;
   const event = await prisma.event.create({ data: {
     name: 'Private probe', description: 'Hidden description', logoUrl: '/hidden-logo.svg', xHandle: 'hidden-social', customHeadScripts: '<meta name="hidden-head" content="private">', gaMeasurementId: 'G-PRIVATEPROBE', slug, visibility: 'PRIVATE', accessPasswordHash: await bcrypt.hash(password, 10),
     status: 'PUBLISHED', scheduleStatus: 'PUBLISHED',
@@ -61,15 +57,10 @@ test('private content never enters HTML or direct child RSC responses (#528)', a
       `/api/og/speaker-card?eventSlug=${slug}&sessionId=probe`,
       `/api/events/${slug}/tickets/validate-discount?code=probe`,
     ]) {
-      const response = await request.get(path, { maxRedirects: 0 });
-      expect(response.status(), path).toBe(401);
-      expect(await response.text()).not.toContain(sentinel);
-      expect(response.headers()['cache-control']).toBe('private, no-store');
+      const response = await request.get(path, { maxRedirects: 0 }); expect(response.status(), path).toBe(401); expect(await response.text()).not.toContain(sentinel); expect(response.headers()['cache-control']).toBe('private, no-store');
     }
     for (const headers of [{}, { RSC: '1' }] as Record<string, string>[]) {
-      const response = await request.get(`/events/${slug}/access`, { headers });
-      expect(response.status()).toBe(200);
-      expect(response.headers()['content-type']).toContain(headers.RSC ? 'text/x-component' : 'text/html');
+      const response = await request.get(`/events/${slug}/access`, { headers }); expect(response.status()).toBe(200); expect(response.headers()['content-type']).toContain(headers.RSC ? 'text/x-component' : 'text/html');
       const body = await response.text();
       for (const copy of ['Private event', 'Enter the access password shared with you to continue.']) expect(body).toContain(copy);
       for (const privateItem of ['Private probe', 'Hidden description', 'hidden-logo', 'hidden-social', 'hidden-head', 'G-PRIVATEPROBE', sentinel, 'Probe speaker', 'Hidden sponsor']) expect(body).not.toContain(privateItem);
@@ -85,14 +76,12 @@ test('private content never enters HTML or direct child RSC responses (#528)', a
       const response = await fetch(url);
       return { status: response.status, body: await response.text() };
     }, `/api/public/session-card-data?eventSlug=${slug}&sessionId=${event.sessions[0].id}`);
-    expect(unlocked.status).toBe(200);
-    expect(JSON.parse(unlocked.body).title).toBe(sentinel);
+    expect(unlocked.status).toBe(200); expect(JSON.parse(unlocked.body).title).toBe(sentinel);
     const scenarios: Record<string, string>[] = [{}, { RSC: '1', 'next-url': `/events/${slug}/access`, 'x-pathname': `/events/${slug}/access`, 'x-invoke-path': `/events/${slug}/access` }];
     for (const headers of scenarios) {
       let url = `/events/${slug}/schedule`;
       let response = await request.get(url, { headers, maxRedirects: 0 });
-      // Next 16 normalizes the RSC cache key before rendering. Follow only that
-      // normalization, never the access redirect whose body we are testing.
+      // Follow only Next's RSC cache-key normalization, never the access redirect under test.
       for (let i = 0; i < 3 && response.headers().location?.includes('_rsc='); i++) {
         url = response.headers().location;
         response = await request.get(url, { headers, maxRedirects: 0 });
@@ -105,19 +94,20 @@ test('private content never enters HTML or direct child RSC responses (#528)', a
       await prisma.event.update({ where: { id: event.id }, data });
       for (const headers of [{}, { RSC: '1' }] as Record<string, string>[]) for (const client of [request, page.request]) {
         for (const path of [`/events/${slug}/access`, `/events/missing-${slug}/access`]) {
-          const response = await client.get(path, { headers });
-          expect([response.status(), await response.text()]).toEqual([404, '']);
+          const response = await client.get(path, { headers }); expect([response.status(), await response.text()]).toEqual([404, '']);
         }
       }
     }
+    await prisma.event.update({ where: { id: event.id }, data: { status: 'DRAFT' } });
+    const report = await prisma.promoterReport.create({ data: { eventId: event.id, promoterName: 'Fixture', promoterEmail: 'report@example.invalid', reportType: 'REGISTRATION_SUMMARY', reportData: { metric: 'Capability-only report payload' } } });
+    expect((await request.get(`/reports/${report.token}`)).status()).toBe(200);
+    await page.goto(`/reports/${report.token}`); await expect(page.getByText('Capability-only report payload')).toBeVisible();
+    await expect(page.getByRole('button', { name: 'Print report' })).toBeVisible();
   } finally { await prisma.event.delete({ where: { id: event.id } }); await prisma.sponsor.delete({ where: { id: sponsor.id } }); }
 });
-
 test('public event assets load without an event lookup or unlock (#528)', async ({ request }) => {
   for (const asset of ['logo.svg', 'feature.webp', 'sizzle-poster.jpg']) {
     const response = await request.get(`/events/ai-space-jam/${asset}`, { maxRedirects: 0 });
-    expect(response.status()).toBe(200);
-    expect(response.headers()['content-type']).toMatch(/^image\//);
-    expect((await response.body()).length).toBeGreaterThan(0);
+    expect(response.status()).toBe(200); expect(response.headers()['content-type']).toMatch(/^image\//); expect((await response.body()).length).toBeGreaterThan(0);
   }
 });

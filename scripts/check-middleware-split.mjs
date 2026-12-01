@@ -41,10 +41,7 @@ export { normalizeDeclarationText } from "./source-comment-directive-guard.mjs";
 // #518: pass req.nextUrl.pathname alongside nonce to select the standalone
 // consent CSP. These pairs cover the entire declaration, including directives.
 const APPROVED_DECLARATION_EDITS = new Map([
-  ["if:isClerkConfigured", {
-    before: "d4beac48df61a7529a1d81a6a4f93b6bc4e3842293eedf3a3ae457298047fa95",
-    after: "7a9a427b0b072a5c5246b42e1fb83235d3822f5134c005e3aebb91f199b5402c",
-  }],
+  ["if:isClerkConfigured", { before: "d4beac48df61a7529a1d81a6a4f93b6bc4e3842293eedf3a3ae457298047fa95", after: "7a9a427b0b072a5c5246b42e1fb83235d3822f5134c005e3aebb91f199b5402c", }],
   ["nextWithCsp", {
     before: "199d31a9e12439911d45c3b1ac96d6bb0349beddb489af1f54361961bd7d578e",
     after: "f8f03df4d26ac527d63e99ca932792d5c3960eb7ff96d99b647a9b05ac86eb82",
@@ -53,27 +50,14 @@ const APPROVED_DECLARATION_EDITS = new Map([
     before: "b6f292575de737aa92ae6a285fc609afaf6062c3ebe09a99079418888e41d44c",
     after: "fcf7ac5660b7b888af446fefc6c36cadf1d2b7f6ad31e58f3d3d010b4e1858d3",
   }],
-  // #528: gate event requests and mapped domains before rendering; use Node and
-  // retain static-file exclusions while gating generated event routes.
-  ["middleware", {
-    before: "01bb5533792e81f7c8ab56f71198f462e48e1df28edf07e29eb2c5141c0c14d1",
-    after: "b4a6f195c29e387e8df7e809ee5bfbf9e98b314b98601b90539599b7ab90a4a8",
-  }],
-  ["config", {
-    before: "6531aeaa6cc8c0170c9305cec8470e70c20b24d0e633339686ff84681b18043b",
-    after: "b39f6926be23987d1631b0898ba5898dce859305d0f470b6b1d553e1cefbce19",
-  }],
-  ["rewriteCustomDomainHost", {
-    before: "014d226f08feaacf8d3697f93f0e87c1cca56c3901ebd628d48f83433fd44c37",
-    after: "e8e75f0503ee21c5d342daa6f1a4b1ba1d941b908737d3e8767d156a6ff6c9c2",
-  }],
+  // #528: gate event requests and mapped domains before rendering; keep static-file exclusions.
+  ["middleware", { before: "01bb5533792e81f7c8ab56f71198f462e48e1df28edf07e29eb2c5141c0c14d1", after: "b4a6f195c29e387e8df7e809ee5bfbf9e98b314b98601b90539599b7ab90a4a8", }],
+  ["config", { before: "6531aeaa6cc8c0170c9305cec8470e70c20b24d0e633339686ff84681b18043b", after: "b39f6926be23987d1631b0898ba5898dce859305d0f470b6b1d553e1cefbce19", }],
+  ["rewriteCustomDomainHost", { before: "014d226f08feaacf8d3697f93f0e87c1cca56c3901ebd628d48f83433fd44c37", after: "e8e75f0503ee21c5d342daa6f1a4b1ba1d941b908737d3e8767d156a6ff6c9c2", }],
 ]);
 
 const APPROVED_DECLARATION_ADDITIONS = new Map([
-  ["enforceEventAccess", {
-    file: "src/lib/middleware/event-access.ts",
-    kind: "function",
-    after: "bc6e8cfc4451f31a9ce53a4d07a4a7aa8b5b5f581ebe6fbf9fe82877182d3b63",
+  ["enforceEventAccess", { file: "src/lib/middleware/event-access.ts", kind: "function", after: "3cbdd354421eb8d37355fcbf88d300873d47a8bf3859d1892165279f308816db",
   }],
 ]);
 
@@ -470,10 +454,8 @@ function main() {
     if (!/^[0-9a-f]{40}$/.test(baseSha)) {
       throw new Error(`base sha is not a full sha: ${JSON.stringify(baseSha)}`);
     }
-    const baseModules = git(["ls-tree", "-r", "--name-only", baseSha, "src/lib/middleware"])
-      .trim().split("\n").filter((name) => name.endsWith(".ts"));
-    const baseSource = ["src/middleware.ts", ...baseModules]
-      .map((name) => git(["show", `${baseSha}:${name}`])).join("\n");
+    const baseModules = git(["ls-tree", "-r", "--name-only", baseSha, "src/lib/middleware"]).trim().split("\n").filter((name) => name.endsWith(".ts"));
+    const baseSource = ["src/middleware.ts", ...baseModules].map((name) => git(["show", `${baseSha}:${name}`])).join("\n");
     if (!baseSource.trim()) {
       throw new Error("base src/middleware.ts blob is empty");
     }

@@ -26,8 +26,6 @@ the event, reporting period, report type, promo codes, and recipient.
 
 ## Open a shared report
 
-Shared report tokens do not bypass the [event access rules](./event-setup-how-to.md).
-
 A shared report uses a route such as `/reports/<report-token>`. The token grants
 access without an organizer sign-in, so the complete URL is a bearer
 credential.

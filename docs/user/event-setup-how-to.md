@@ -33,8 +33,8 @@ dates, timezone, event type, format, and whether a venue already exists.
    short, stable slug; changing it later changes the public route.
 4. Add the description, start date, and end date.
 5. Choose the event type and **In person**, **Virtual**, or **Hybrid** format.
-6. Keep the status at **Draft** while setup is incomplete. Use **Coming Soon**
-   only when the public preview is intentional.
+6. Keep the status at **Draft** while setup is incomplete. **Coming Soon**
+   also stays closed to anonymous visitors; publish to open public pages.
 7. Select an existing venue if appropriate, then create the event.
 8. Confirm that the workspace header shows the correct event before continuing.
 
@@ -60,11 +60,13 @@ Do not use **Published** as a substitute for completing the readiness work.
 Publishing changes public visibility; it does not validate prices, inventory,
 policy content, links, provider configuration, or schedule quality.
 
-Event pages, downloads, APIs, share images, embeds and shared reports require a published/completed public event, a valid event unlock cookie, or event staff access. Embed restrictions and report tokens remain additional requirements. Shipped static assets remain public.
+General event pages, downloads, APIs and share images require a published/completed public event, a valid event unlock cookie, or event staff access. Shipped static assets remain public.
 
 Draft events and private events without passwords have no anonymous access page. Published password prompts show only “Private event”, password instructions, an “Access password” field and “Continue”; no event branding, social links, content, custom markup or trackers appear.
 
-Valid issued confirmation, verification and ticket-transfer links still work after returning to draft, with ticket details only. Without staff access or a current unlock, new registration, group claims and volunteer interest remain closed. Unsubscribe links and signed webhooks still work.
+Issued invitation, sponsor-comp, group-order management, group-seat invitation, reviewer, media-resource, directory-connect, confirmation, verification, transfer, embed and report capabilities work in every event status. They authorize only their specific page or resource, with no general event branding or tracking. Expiry, revocation, event scope, embed restrictions and schedule publication checks still apply. Unsubscribe links and signed webhooks are unchanged.
+
+Without staff access or a current unlock, unpublished events refuse anonymous registration, group claims without an invitation token, volunteer interest, public pages (including save-the-date and notify), and demo previews. Media, media-partner and scholarship confirmation pages have application IDs or delivery flags, not bearer-token authorization, and also stay closed.
 
 Changing the event password invalidates earlier unlock cookies. When rate limiting is enabled, the form allows ten attempts per event/client address in fifteen minutes (shared database buckets in production; in-memory buckets locally, in tests and previews). Configure `EVENT_ACCESS_SECRET` (or `NEXTAUTH_SECRET` / `CLERK_SECRET_KEY`) outside development.
 

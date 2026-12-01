@@ -10,6 +10,13 @@
  * Other requests fail closed in both middleware and route handlers.
  */
 
+import { hashInviteClaimToken, isInviteClaimTokenShape, inviteClaimUnavailableReason } from '@/lib/invite-lists';
+import { findCompTicketByClaimToken } from '@/lib/services/sponsorship-read';
+import { compClaimUnavailableReason } from '@/lib/sponsor-comp-tickets';
+import { verifyCfpReviewerInviteToken, cfpReviewerInviteUnavailableReason, verifyCfpReviewerSessionToken, CFP_REVIEWER_SESSION_COOKIE } from '@/lib/cfp-reviewer-invite';
+import { groupSeatClaimUnavailable } from '@/lib/registrations/group-seat-claim-state';
+import { resolveMediaResourcesAccess } from '@/lib/media-resources-server';
+import { resolveDirectoryConnectToken, type DirectoryConnectDb } from '@/lib/directory-connect';
 import { verifyConfirmationToken } from '@/lib/confirmation-token';
 import { hashVerifySecret, isEmailVerifyTokenShape } from '@/lib/registration-verify';
 import { hashTransferToken, isTransferTokenShape } from '@/lib/ticket-transfer';
@@ -19,7 +26,7 @@ import { prisma } from '@/lib/db';
 import { getEventMemberAccess } from '@/lib/event-member';
 import { getIdentityProvider } from '@/lib/identity/provider';
 import {
-  eventAccessCookieName, eventTicketPath,
+  eventAccessCookieName, eventTicketPath, eventCapabilityRoute,
   eventNeedsPasswordGate,
   hasValidEventAccessCookie,
   type EventVisibilityValue,
@@ -139,10 +146,51 @@ export async function resolveEventAccessReference(kind: 'embed' | 'report' | 'do
   return record?.event.slug;
 }
 
-/** A ticket capability authorizes its exact service page, never the event's content. */
+/** A bearer capability authorizes only its exact service page, independently of publication. */
 export async function hasEventTicketAccess(req: NextRequest, slug: string, pathname: string): Promise<boolean> {
+  if (!['GET', 'HEAD', 'POST'].includes(req.method)) return false;
+  const route = eventCapabilityRoute(pathname);
+  if (route) {
+    const token = decodeURIComponent(new RegExp(`^${route[0]}/?$`).exec(pathname)![1] ?? '');
+    switch (route[2]) {
+      case 'prisma.groupOrder.findFirst': return !!req.nextUrl.searchParams.get('order') && !!await prisma.groupOrder.findFirst({ where: { accessToken: req.nextUrl.searchParams.get('order')!, event: { slug } }, select: { id: true } });
+      case 'getEventCfpReviewerAccess': {
+        const proof = verifyCfpReviewerSessionToken(req.cookies.get(CFP_REVIEWER_SESSION_COOKIE)?.value ?? '');
+        const row = proof && await prisma.cfpReviewer.findFirst({ where: { id: proof.rid, eventId: proof.eid, status: { not: 'REMOVED' }, event: { slug } }, select: { eventId: true, event: { select: { slug: true } } } });
+        return !!row && row.event.slug === slug && row.eventId === proof.eid;
+      }
+      case 'hashInviteClaimToken': {
+        if (!isInviteClaimTokenShape(token)) return false;
+        const row = await prisma.invitee.findUnique({ where: { claimTokenHash: hashInviteClaimToken(token) }, include: { inviteList: { include: { event: { select: { slug: true } } } } } });
+        return !!row && !inviteClaimUnavailableReason({ ...row, eventSlug: row.inviteList.event.slug, expectedEventSlug: slug });
+      }
+      case 'findCompTicketByClaimToken': {
+        const row = await findCompTicketByClaimToken(token);
+        return !!row && !compClaimUnavailableReason({ ...row, eventSlug: row.event.slug, expectedEventSlug: slug });
+      }
+      case 'verifyCfpReviewerInviteToken': {
+        const proof = verifyCfpReviewerInviteToken(token);
+        const row = proof && await prisma.cfpReviewer.findUnique({ where: { id: proof.rid }, include: { event: { select: { slug: true } } } });
+        return !!row && row.event.slug === slug && !cfpReviewerInviteUnavailableReason({ ...row, expectedEventId: proof.eid, payloadJti: proof.jti });
+      }
+      case 'prisma.groupSeat.findUnique': {
+        const row = await prisma.groupSeat.findUnique({ where: { claimToken: token }, include: { registration: true, groupOrder: { include: { event: { select: { slug: true } } } } } });
+        return !!row && row.groupOrder.event.slug === slug && !groupSeatClaimUnavailable(row);
+      }
+      case 'resolveMediaResourcesAccess': return (await resolveMediaResourcesAccess({ eventSlug: slug, accessToken: token })).ok;
+      case 'resolveDirectoryConnectToken': {
+        const event = await prisma.event.findUnique({ where: { slug }, select: { id: true } });
+        return !!event && (await resolveDirectoryConnectToken(prisma as unknown as DirectoryConnectDb, { eventId: event.id, rawToken: token, projectCard: false })).ok;
+      }
+      case 'prisma.embedConfig.findUnique': {
+        const row = await prisma.embedConfig.findUnique({ where: { token }, select: { enabled: true, kind: true, event: { select: { slug: true } } } });
+        return !!row?.enabled && row.kind === 'SCHEDULE' && row.event.slug === slug;
+      }
+      case 'prisma.promoterReport.findUnique': return await resolveEventAccessReference('report', token) === slug;
+    }
+  }
   const path = eventTicketPath(pathname, slug);
-  if (!path || !['GET', 'HEAD', 'POST'].includes(req.method)) return false;
+  if (!path) return false;
   const token = path.split('/')[2] ?? req.nextUrl.searchParams.get('token') ?? '';
   const event = { slug };
   if (path === 'confirmation') {

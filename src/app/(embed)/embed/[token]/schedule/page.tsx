@@ -71,8 +71,7 @@ export default async function EmbedSchedulePage({
     notFound();
   }
 
-  // Middleware checks event access before page content or metadata. The embed
-  // capability and origin/IP allowlist impose additional restrictions here.
+  // The bearer token authorizes this schedule; origin/IP and schedule publication still apply.
 
   const headerStore = await headers();
   const requestHost = hostFromOriginOrReferer(

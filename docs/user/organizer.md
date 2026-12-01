@@ -87,7 +87,7 @@ and the separately managed registration action are outside this link list.
   for delivery).
 - Reviewer score aggregates on the CFP detail panel exclude anyone who self-recused for a conflict of interest. The same panel lists active COI recusals (reviewer id + optional reason) so you can reassign or clear a mistaken recusal. Clearing a recusal is organizer-only and should include a short audit note when useful.
 - Build the schedule under **Schedule**, assigning sessions to rooms and times.
-- Keep the schedule in draft while it is incomplete. Public schedule pages show a coming-soon state until the schedule is published. That state links to the save-the-date signup while the event is `COMING_SOON` or `PUBLISHED`.
+- Keep the schedule in draft while it is incomplete. Public schedule pages show a coming-soon state until the schedule is published. That state links to save-the-date while the event is `COMING_SOON` or `PUBLISHED`; anonymous visitors need a published public event to open either page.
 - Check the public schedule and speaker pages after publication.
 
 ![ConferenceOS organizer schedule](../../public/help/images/1.0/organizer-schedule.jpg)
@@ -236,8 +236,6 @@ questions. See the [staff guide](./staff.md) and
 [volunteer guide](./volunteer.md).
 
 ## Shared reports
-
-Shared report tokens do not bypass the [event access rules](./event-setup-how-to.md).
 
 A tokenized report link grants access to the report without an organizer sign-in. Treat the URL like a bearer credential: share it only with the intended recipient, do not place it in public channels, and revoke or replace the link if it is exposed. The report remains scoped to the event that created it.
 

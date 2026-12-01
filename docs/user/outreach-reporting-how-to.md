@@ -192,8 +192,6 @@ export, so include an as-of time when decisions depend on it.
 
 ## Share a tokenized report safely
 
-Shared report tokens do not bypass the [event access rules](./event-setup-how-to.md).
-
 A route such as `/reports/<report-token>` grants access without an organizer
 sign-in. The complete URL is a bearer credential.
 

@@ -76,6 +76,23 @@ export function isEventAccessPath(pathname: string, eventSlug: string): boolean 
   return pathname === `/events/${eventSlug}/access` || pathname === `/events/${eventSlug}/access/`;
 }
 
+// Exact bearer routes and the token checks their handlers already perform (#528).
+export const EVENT_CAPABILITY_ROUTES = [
+  ['/events/[^/]+/register/group', '(public)/events/[eventSlug]/register/group/page.tsx', 'prisma.groupOrder.findFirst'],
+  ['/events/[^/]+/reviewer', '(public)/events/[eventSlug]/reviewer/page.tsx', 'getEventCfpReviewerAccess'],
+  ['/events/[^/]+/invite/([^/]+)', '(public)/events/[eventSlug]/invite/[claimToken]/page.tsx', 'hashInviteClaimToken'],
+  ['/events/[^/]+/sponsor-claim/([^/]+)', '(public)/events/[eventSlug]/sponsor-claim/[claimToken]/page.tsx', 'findCompTicketByClaimToken'],
+  ['/events/[^/]+/reviewer-invite/([^/]+)', '(public)/events/[eventSlug]/reviewer-invite/[token]/page.tsx', 'verifyCfpReviewerInviteToken'],
+  ['/events/[^/]+/register/group/claim/([^/]+)', '(public)/events/[eventSlug]/register/group/claim/[claimToken]/page.tsx', 'prisma.groupSeat.findUnique'],
+  ['/events/[^/]+/media/resources/([^/]+)', '(public)/events/[eventSlug]/media/resources/[accessToken]/page.tsx', 'resolveMediaResourcesAccess'],
+  ['/api/events/[^/]+/media/resources/([^/]+)/download', 'api/events/[eventSlug]/media/resources/[accessToken]/download/route.ts', 'resolveMediaResourcesAccess'],
+  ['/events/[^/]+/connect/([^/]+)', '(public)/events/[eventSlug]/connect/[token]/page.tsx', 'resolveDirectoryConnectToken'],
+  ['/embed/([^/]+)/schedule', '(embed)/embed/[token]/schedule/page.tsx', 'prisma.embedConfig.findUnique'],
+  ['/reports/([^/]+)', '(public)/reports/[token]/page.tsx', 'prisma.promoterReport.findUnique'],
+] as const;
+export function eventCapabilityRoute(pathname: string) {
+  return EVENT_CAPABILITY_ROUTES.find(([pattern]) => new RegExp(`^${pattern}/?$`).test(pathname));
+}
 /** Exact ticket service pages retain their own capability checks and use no event chrome. */
 export function eventTicketPath(pathname: string, slug: string): string | null {
   const path = pathname.startsWith(`/events/${slug}/`) ? pathname.slice(`/events/${slug}/`.length).replace(/\/$/, '') : '';

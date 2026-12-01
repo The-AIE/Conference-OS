@@ -6,7 +6,6 @@ import { NextResponse, type NextRequest } from 'next/server';
 import { eventAccessCookieName, isEventAccessPath } from '@/lib/event-access';
 import { resolvePublicEventAccess, resolveEventAccessReference, hasEventTicketAccess } from '@/lib/public-event-access';
 export { resolveEventAccessReference };
-
 /** Run before any event render, including RSC navigation and custom-domain rewrites. */
 export async function enforceEventAccess(req: NextRequest, pathname = req.nextUrl.pathname) {
   // Only files shipped in public/events bypass publication; suffixes never exempt dynamic pages.
@@ -29,21 +28,16 @@ export async function enforceEventAccess(req: NextRequest, pathname = req.nextUr
   const rawSlug = match?.[1] ?? (queryKey ? req.nextUrl.searchParams.get(queryKey) : null);
   const embed = /^\/embed\/([^/]+)\/schedule\/?$/.exec(pathname);
   const report = /^\/reports\/([^/]+)\/?$/.exec(pathname);
-  if (!rawSlug && !embed && !report) return null;
+  if (!rawSlug && !embed && !report) return /^\/(embed|reports)(?:\/|$)/.test(pathname) ? new NextResponse(null, { status: 404, headers: { 'Cache-Control': 'private, no-store' } }) : null;
   try {
     const slug = rawSlug ? (match ? decodeURIComponent(rawSlug) : rawSlug)
       : await resolveEventAccessReference(embed ? 'embed' : 'report', decodeURIComponent((embed ?? report)![1]));
     if (!slug) return new NextResponse(null, { status: 404, headers: { 'Cache-Control': 'private, no-store' } });
     const access = await resolvePublicEventAccess(slug, req.cookies.get(eventAccessCookieName(slug))?.value, { request: req });
-    if (access.ok && match && isEventAccessPath(pathname, match[1]) && !['PUBLISHED', 'COMPLETED'].includes(access.event.status)) {
-      return new NextResponse(null, { status: 404, headers: { 'Cache-Control': 'private, no-store' } });
-    }
+    if (access.ok && match && isEventAccessPath(pathname, match[1]) && !['PUBLISHED', 'COMPLETED'].includes(access.event.status)) return new NextResponse(null, { status: 404, headers: { 'Cache-Control': 'private, no-store' } });
     if (access.ok || (access.status === 401 && match && isEventAccessPath(pathname, match[1]))) return null;
     if (await hasEventTicketAccess(req, slug, pathname)) return null;
-    const response = pathname.startsWith('/api/')
-      ? new NextResponse(null, { status: access.status })
-      : access.status === 404
-      ? new NextResponse(null, { status: 404 })
+    const response = pathname.startsWith('/api/') || access.status === 404 ? new NextResponse(null, { status: access.status })
       : NextResponse.redirect(new URL(`/events/${encodeURIComponent(slug)}/access`, req.url));
     response.headers.set('Cache-Control', 'private, no-store');
     return response;
