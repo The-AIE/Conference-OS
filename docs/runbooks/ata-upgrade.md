@@ -68,9 +68,19 @@ operator process after evidence is captured.
 
 ## 3. Rehearsal cleanup and CLI fallback
 
-After every rehearsal, record sanitized evidence and delete the temporary
-deployment and database branch. For delayed webhooks use the script's CLI path;
-never change build rules or promote it. Unknown or protected hosts stop lookup.
+Use [tenant upgrade pipeline §1](./tenant-upgrade-pipeline.md#1-resolve-a-deployments-database_url)
+for credential resolution. It handles sensitive Production pull, sensitive
+Preview pull, and CLI deploy with no branch env override:
+
+```bash
+node scripts/resolve-deployment-database-url.mjs --project <vercel-project> --target production
+node scripts/resolve-deployment-database-url.mjs --project <vercel-project> --branch <git-branch> --target preview
+vercel deploy --yes --scope <team-scope>
+```
+
+The final command is the delayed-webhook workaround. Never change build rules
+or promote that Preview. Afterward, record sanitized evidence and delete the
+temporary deployment and database branch. Unknown or protected hosts stop lookup.
 
 ## 4. Promote
 

@@ -92,8 +92,7 @@ Rules:
    git. At most record a short prefix fingerprint (`pk_live_…` / first 8
    visible chars after the prefix) in the evidence table.
 4. Preview and Development keep **development** keys (`pk_test_` / `sk_test_`)
-   from a separate Clerk development instance (see Preview auth notes in
-   `docs/DEPLOYMENT.md`).
+from a separate Clerk development instance; see [Preview authentication](../DEPLOYMENT.md#preview-authentication).
 
 ---
 

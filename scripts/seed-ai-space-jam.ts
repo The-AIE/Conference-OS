@@ -110,7 +110,7 @@ export function validateAiSpaceJamSeedTarget(
 
   const marker = expectedDemoHostMarker?.trim().toLowerCase();
   if (!marker) {
-    return `${DEMO_DATABASE_HOST_MARKER_ENV} is not set; use the dedicated demo endpoint fingerprint from docs/DEPLOYMENT.md`;
+    return `${DEMO_DATABASE_HOST_MARKER_ENV} is not set; read it from the demo install's neon.production.endpointFingerprint in the operator-supplied private install map`;
   }
   if (!/^ep-[a-z0-9-]+$/.test(marker)) {
     return `${DEMO_DATABASE_HOST_MARKER_ENV} must be an endpoint fingerprint such as ep-example (not a URL or connection string)`;

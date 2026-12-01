@@ -88,6 +88,7 @@ pass with zero new failures.
 
 ```bash
 npx prisma generate
+npm run docs:check
 npm run typecheck:ci                                  # tsc --noEmit with a larger heap
 NODE_OPTIONS=--max-old-space-size=6144 npm run lint   # eslint .
 npm test                                              # vitest run (tests/unit + tests/spec)

@@ -415,78 +415,77 @@ function checkLinks(root, file, text) {
       try {
         targetText = readFileSync(resolve(fromDir, classified.file), 'utf8');
       } catch (error) {
-        violations.push(
-          violation('missing-doc', file, line, `cannot read ${classified.file}: ${error.code || error.message}`)
-        );
+        violations.push(violation('missing-doc', file, line, `cannot read ${classified.file}: ${error.code || error.message}`));
         continue;
       }
       const slug = githubSlug(classified.anchor);
-      if (!slug || !headingSlugs(targetText).has(slug)) {
-        violations.push(
-          violation('missing-doc-section', file, line, `${classified.file} is missing heading #${classified.anchor}`)
-        );
-      }
+      if (!slug || !headingSlugs(targetText).has(slug)) violations.push(violation('missing-doc-section', file, line, `${classified.file} is missing heading #${classified.anchor}`));
     }
   }
   return violations;
 }
 
 function markdownFilesUnder(root, rel = '', filePattern = /\.md$/) {
-  const dir = join(root, rel);
   const files = [];
-  for (const entry of readdirSync(dir, { withFileTypes: true })) {
+  for (const entry of readdirSync(join(root, rel), { withFileTypes: true })) {
     const child = rel ? `${rel}/${entry.name}` : entry.name;
-    if (entry.isDirectory()) {
-      files.push(...markdownFilesUnder(root, child, filePattern));
-    } else if (entry.isFile() && filePattern.test(entry.name)) {
-      files.push(child);
-    }
+    if (entry.isDirectory()) files.push(...markdownFilesUnder(root, child, filePattern));
+    else if (entry.isFile() && filePattern.test(entry.name)) files.push(child);
   }
   return files;
 }
 
 export function checkRepositoryMarkdownLinks(root) {
   const rootFiles = readdirSync(root, { withFileTypes: true })
-    .filter(
-      (entry) =>
-        entry.isFile() &&
-        entry.name.endsWith('.md') &&
-        !FRONT_DOOR_FILES.includes(entry.name)
-    )
+    .filter((entry) => entry.isFile() && entry.name.endsWith('.md') && !FRONT_DOOR_FILES.includes(entry.name))
     .map((entry) => entry.name);
   const docsDir = join(root, 'docs');
-  const docsFiles = existsSync(docsDir) && statSync(docsDir).isDirectory()
-    ? markdownFilesUnder(root, 'docs')
-    : [];
+  const docsFiles = existsSync(docsDir) && statSync(docsDir).isDirectory() ? markdownFilesUnder(root, 'docs') : [];
   const violations = [];
   for (const file of [...rootFiles, ...docsFiles].sort()) {
     let text;
     try {
       text = readFileSync(join(root, file), 'utf8');
     } catch (error) {
-      violations.push(
-        violation('missing-doc', file, 1, `cannot read ${file}: ${error.code || error.message}`)
-      );
+      violations.push(violation('missing-doc', file, 1, `cannot read ${file}: ${error.code || error.message}`));
       continue;
     }
     const openFence = unclosedFenceLine(text);
-    if (openFence !== 0) {
-      violations.push(
-        violation(
-          'unclosed-fence',
-          file,
-          openFence,
-          'a code fence is still open at end of file; links after it were not evaluated'
-        )
-      );
-    }
+    if (openFence) violations.push(violation('unclosed-fence', file, openFence, 'a code fence is still open at end of file; links after it were not evaluated'));
     violations.push(...checkLinks(root, file, text));
-    if (CITED_PATH_FILES.has(file)) {
-      violations.push(...checkExactRepoCitations(root, file, text));
-    }
+    if (CITED_PATH_FILES.has(file)) violations.push(...checkExactRepoCitations(root, file, text));
   }
-  violations.push(...checkSourceRunbookCitations(root));
+  violations.push(...checkSourceRunbookCitations(root), ...checkOperationalDocContracts(root));
   return { ok: violations.length === 0, violations };
+}
+
+function checkOperationalDocContracts(root) {
+  const violations = [];
+  const requireAll = (file, phrases, code) => {
+    if (!existsSync(join(root, file))) return;
+    const text = readFileSync(join(root, file), 'utf8').replace(/\s+/g, ' ');
+    if (phrases.some((phrase) => !text.includes(phrase.replace(/\s+/g, ' ')))) violations.push(violation(code, file, 1, 'required operational wording is incomplete'));
+  };
+  requireAll('docs/DEPLOYMENT.md', ['Every deployed environment, including Vercel Preview, refuses to start without signing material.', 'Public fallbacks are limited to local development/test or `VERCEL_ENV=development` unless `NEXT_PUBLIC_APP_ENV=production`.', 'Production requires a valid `SECRETS_ENCRYPTION_KEY`.'], 'missing-deployment-runtime-contract');
+  requireAll('GETTING_STARTED.md', ['Install-map production databases are not migrated during Vercel builds', 'reviewed production migration workflow'], 'missing-build-migration-refusal');
+  const marker = "demo install's `neon.production.endpointFingerprint` in the operator-supplied private install map";
+  requireAll('docs/DEPLOYMENT.md', [marker], 'inconsistent-demo-marker-source');
+  requireAll('docs/runbooks/demo-refresh.md', [marker], 'inconsistent-demo-marker-source');
+  requireAll('scripts/seed-ai-space-jam.ts', [marker.replaceAll('`', '')], 'inconsistent-demo-marker-source');
+  const ataFile = 'docs/runbooks/ata-upgrade.md';
+  if (existsSync(join(root, ataFile))) {
+    const text = readFileSync(join(root, ataFile), 'utf8');
+    const start = text.search(/^## 3\./m);
+    const tail = start < 0 ? '' : text.slice(start);
+    const end = tail.slice(1).search(/^## /m);
+    const section = (end < 0 ? tail : tail.slice(0, end + 1)).replace(/\s+/g, ' ');
+    const required = [
+      'sensitive Production pull', 'sensitive Preview pull', 'CLI deploy with no branch env override', 'node scripts/resolve-deployment-database-url.mjs --project <vercel-project> --target production', 'node scripts/resolve-deployment-database-url.mjs --project <vercel-project> --branch <git-branch> --target preview', 'vercel deploy --yes --scope <team-scope>',
+    ];
+    if (required.some((phrase) => !section.includes(phrase))) violations.push(violation('incomplete-ata-fallback-procedure', ataFile, 1, 'section 3 lacks a required failure mode or CLI command'));
+  }
+  requireAll('AGENTS.md', ['npm run docs:check'], 'missing-docs-gate');
+  return violations;
 }
 
 function checkExactRepoCitations(root, file, text) {
@@ -496,53 +495,32 @@ function checkExactRepoCitations(root, file, text) {
   for (const span of inlineCodeSpans(text)) {
     const path = span.content.trim().replace(/:\d+(?::\d+)?$/, '').replace(/\/$/, '');
     const first = path.split('/')[0];
-    if (
-      !path.includes('/') ||
-      !topLevel.has(first) ||
-      /[<>{}*?…]/.test(path)
-    ) {
-      continue;
-    }
+    if (!path.includes('/') || !topLevel.has(first) || /[<>{}*?…]/.test(path)) continue;
     const resolved = resolveRepoPath(root, root, path);
-    if (!resolved.ok) {
-      violations.push(
-        violation('missing-repo-path', file, lineAt(text, span.index), `${path} (${resolved.detail})`)
-      );
-    }
+    if (!resolved.ok) violations.push(violation('missing-repo-path', file, lineAt(text, span.index), `${path} (${resolved.detail})`));
   }
   return violations;
 }
 
 function checkSourceRunbookCitations(root) {
   const violations = [];
-  const sourceFiles = ['src', 'scripts'].flatMap((dir) =>
-    existsSync(join(root, dir))
-      ? markdownFilesUnder(root, dir, /^(?!.*\.test\.).*\.(?:ts|tsx|mjs|js)$/)
-      : []
-  ).filter((file) => !file.startsWith('src/generated/'));
+  const sourceFiles = ['src', 'scripts']
+    .flatMap((dir) => existsSync(join(root, dir)) ? markdownFilesUnder(root, dir, /^(?!.*\.test\.).*\.(?:ts|tsx|mjs|js)$/) : [])
+    .filter((file) => !file.startsWith('src/generated/'));
   for (const file of sourceFiles) {
     const text = readFileSync(join(root, file), 'utf8');
     for (const [index, sourceLine] of text.split('\n').entries()) {
       for (const match of sourceLine.matchAll(/\brunbook\s*:\s*["'](docs\/[^"'#]+\.md)(?:#([^"']+))?["']/g)) {
         const resolved = resolveRepoPath(root, root, match[1]);
-        if (!resolved.ok) {
-          violations.push(violation('missing-repo-path', file, index + 1, match[1]));
-        } else if (match[2]) {
+        if (!resolved.ok) violations.push(violation('missing-repo-path', file, index + 1, match[1]));
+        else if (match[2]) {
           const target = readFileSync(join(root, match[1]), 'utf8');
-          if (!headingSlugs(target).has(githubSlug(match[2]))) {
-            violations.push(
-              violation('missing-doc-section', file, index + 1, `${match[1]} is missing heading #${match[2]}`)
-            );
-          }
+          if (!headingSlugs(target).has(githubSlug(match[2]))) violations.push(violation('missing-doc-section', file, index + 1, `${match[1]} is missing heading #${match[2]}`));
         }
       }
       for (const match of sourceLine.matchAll(/((?:docs\/runbooks\/)?[\w-]+\.md)\s+§(\d+)/g)) {
-        const candidates = match[1].startsWith('docs/')
-          ? [match[1]]
-          : [`docs/runbooks/${match[1]}`, `docs/${match[1]}`, match[1]];
-        const runbook = candidates.find(
-          (candidate) => resolveRepoPath(root, root, candidate).ok
-        ) ?? candidates[0];
+        const candidates = match[1].startsWith('docs/') ? [match[1]] : [`docs/runbooks/${match[1]}`, `docs/${match[1]}`, match[1]];
+        const runbook = candidates.find((candidate) => resolveRepoPath(root, root, candidate).ok) ?? candidates[0];
         const resolved = resolveRepoPath(root, root, runbook);
         if (!resolved.ok) {
           violations.push(violation('missing-repo-path', file, index + 1, runbook));
@@ -550,11 +528,7 @@ function checkSourceRunbookCitations(root) {
         }
         const target = readFileSync(join(root, runbook), 'utf8');
         const heading = new RegExp(`^##[ \\t]+${match[2]}(?:\\.|[ \\t])`, 'm');
-        if (!heading.test(target)) {
-          violations.push(
-            violation('missing-doc-section', file, index + 1, `${runbook} is missing heading §${match[2]}`)
-          );
-        }
+        if (!heading.test(target)) violations.push(violation('missing-doc-section', file, index + 1, `${runbook} is missing heading §${match[2]}`));
       }
     }
   }

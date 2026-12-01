@@ -13,11 +13,10 @@ contract is [`.env.example`](../.env.example), backed by
 
 ## Runtime requirements
 
-Local development requires `DATABASE_URL` and `NEXT_PUBLIC_APP_URL`. Preview
-and production also require signing material through `NEXTAUTH_SECRET` or
-`CLERK_SECRET_KEY`; production-mode boot fails closed without it. Preview
-encryption keys remain optional unless `NEXT_PUBLIC_APP_ENV=production`; see
-the [field-encryption key rules](./runbooks/field-encryption.md#key-material).
+Local development requires `DATABASE_URL` and `NEXT_PUBLIC_APP_URL`. Every
+deployed environment, including Vercel Preview, refuses to start without signing material.
+Public fallbacks are limited to local development/test or `VERCEL_ENV=development` unless `NEXT_PUBLIC_APP_ENV=production`.
+Production requires a valid `SECRETS_ENCRYPTION_KEY`. See the [field-encryption key rules](./runbooks/field-encryption.md#key-material).
 Optional integrations are enabled only when their documented variables are
 present. The application must still start when an optional provider is not
 configured.
@@ -59,8 +58,9 @@ stamp. See the source and tests for the exact policy:
   resolved `DATABASE_URL` hostname must contain this non-URL fingerprint.
 - `PROTECTED_DATABASE_HOSTS`: optional additions to the derived production
   fingerprints; it cannot remove a derived fingerprint.
-- `DEMO_DATABASE_HOST_MARKER`: the verified demo endpoint fingerprint supplied
-  at runtime to `scripts/seed-ai-space-jam.ts`, never a committed host or URL.
+- `DEMO_DATABASE_HOST_MARKER`: read it from the demo install's
+  `neon.production.endpointFingerprint` in the operator-supplied private install
+  map, then supply it to `scripts/seed-ai-space-jam.ts`; never commit a host or URL.
 
 If the binding blocks deployment, verify the environment and resolved URL, then
 correct the mismatch; never weaken the check or copy Production to nonproduction.
@@ -94,6 +94,11 @@ inventory of a maintainer's hosted services.
 For pinned installations, use
 [`runbooks/pinned-install-promotion.md`](./runbooks/pinned-install-promotion.md)
 and [`runbooks/tenant-upgrade-pipeline.md`](./runbooks/tenant-upgrade-pipeline.md).
+
+## Preview authentication
+
+Preview and Development use Clerk development keys from the same development
+instance. Never copy Production Clerk keys into either environment.
 
 ## Ignored-build consistency markers
 

@@ -454,9 +454,9 @@ not build against them. Scheduled work has no route under `/api/comms/`.
 3. Add all environment variables from `.env` to Vercel project settings
 4. Set up your custom domain
 5. Configure Stripe webhook for your production URL
-6. Vercel builds via `scripts/build.mjs`, which applies committed Prisma
-   migrations with `migrate deploy` before `next build`. Scheduled work runs on
-   Inngest, not Vercel cron.
+6. Vercel builds via `scripts/build.mjs`. Install-map production databases are
+   not migrated during Vercel builds; use the reviewed production migration
+   workflow in [docs/RELEASING.md](docs/RELEASING.md). Scheduled work runs on Inngest, not Vercel cron.
 
 See [docs/DEPLOYMENT.md](docs/DEPLOYMENT.md) and
 [docs/runbooks/production-setup.md](docs/runbooks/production-setup.md) for the

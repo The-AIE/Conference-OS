@@ -65,6 +65,11 @@ function cleanup(root) {
   rmSync(root, { recursive: true, force: true });
 }
 
+function inFixture(overrides, check) {
+  const root = writeFixture(overrides);
+  try { return check(root); } finally { cleanup(root); }
+}
+
 test('a readable fixture with a real quickstart command passes', () => {
   const root = writeFixture();
   try {
@@ -96,58 +101,75 @@ test('a missing relative link fails, and the markdown still parses', () => {
 });
 
 test('a missing relative link in a nested documentation file fails', () => {
-  const root = writeFixture({
+  inFixture({
     'docs/guides/setup.md': '# Setup\n\n[Missing](../missing.md)\n',
+  }, (root) => {
+    const findings = checkRepositoryMarkdownLinks(root).violations;
+    assert.ok(findings.some((item) => item.code === 'broken-relative-link' && item.file === 'docs/guides/setup.md'), JSON.stringify(findings));
   });
-  try {
-    const result = checkRepositoryMarkdownLinks(root);
-    assert.equal(result.ok, false);
-    assert.ok(
-      result.violations.some(
-        (item) =>
-          item.code === 'broken-relative-link' &&
-          item.file === 'docs/guides/setup.md'
-      ),
-      JSON.stringify(result.violations)
-    );
-  } finally {
-    cleanup(root);
-  }
 });
 
 test('a backticked missing path in a nested documentation file fails', () => {
-  const root = writeFixture({
+  inFixture({
     'DOCUMENTATION.md': '# Reference\n\nSee `scripts/does-not-exist.mjs`.\n',
     'scripts/existing.mjs': '// fixture\n',
-  });
-  try {
+  }, (root) => {
     const result = checkRepositoryMarkdownLinks(root);
-    assert.equal(result.ok, false);
     assert.ok(codes(result).includes('missing-repo-path'), JSON.stringify(result.violations));
-  } finally {
-    cleanup(root);
-  }
+  });
 });
 
 test('a cross-file heading and a source runbook citation must exist', () => {
-  const root = writeFixture({
+  inFixture({
     'docs/runbook.md': '# Runbook\n\n## Existing step\n',
     'docs/guide.md': '[Missing step](./runbook.md#missing-step)\n',
-    'src/check.ts':
-      'export const check = { runbook: "docs/runbook.md#missing-step" };\n' +
-      '// docs/runbooks/runbook.md §9\n',
+    'src/check.ts': 'export const check = { runbook: "docs/runbook.md#missing-step" };\n// docs/runbooks/runbook.md §9\n',
     'docs/runbooks/runbook.md': '# Runbook\n\n## 1. Existing step\n',
+  }, (root) => {
+    const findings = checkRepositoryMarkdownLinks(root).violations;
+    assert.equal(findings.filter((item) => item.detail.includes('missing heading')).length, 3, JSON.stringify(findings));
   });
-  try {
-    const result = checkRepositoryMarkdownLinks(root);
-    assert.equal(result.ok, false);
-    assert.equal(
-      result.violations.filter((item) => item.detail.includes('missing heading')).length,
-      3,
-      JSON.stringify(result.violations)
-    );
-  } finally {
-    cleanup(root);
+});
+
+test('deployment safety prose is pinned against exact negative mutations', () => {
+  const files = {
+    'docs/DEPLOYMENT.md': [
+      'Every deployed environment, including Vercel Preview, refuses to start without signing material.',
+      'Public fallbacks are limited to local development/test or `VERCEL_ENV=development` unless `NEXT_PUBLIC_APP_ENV=production`.',
+      'Production requires a valid `SECRETS_ENCRYPTION_KEY`.',
+      'Read `DEMO_DATABASE_HOST_MARKER` from the demo install\'s `neon.production.endpointFingerprint` in the operator-supplied private install map.',
+    ].join('\n'),
+    'GETTING_STARTED.md': 'Install-map production databases are not migrated during Vercel builds; use the reviewed production migration workflow.\n',
+    'docs/runbooks/demo-refresh.md': 'Read `DEMO_DATABASE_HOST_MARKER` from the demo install\'s `neon.production.endpointFingerprint` in the operator-supplied private install map.\n',
+    'scripts/seed-ai-space-jam.ts': 'Read DEMO_DATABASE_HOST_MARKER from the demo install\'s neon.production.endpointFingerprint in the operator-supplied private install map.\n',
+  };
+  const mutations = [
+    ['docs/DEPLOYMENT.md', 'including Vercel Preview', 'missing-deployment-runtime-contract'],
+    ['docs/DEPLOYMENT.md', 'Production requires a valid `SECRETS_ENCRYPTION_KEY`.', 'missing-deployment-runtime-contract'],
+    ['GETTING_STARTED.md', 'not migrated during Vercel builds', 'missing-build-migration-refusal'],
+    ['docs/DEPLOYMENT.md', 'operator-supplied private install map', 'inconsistent-demo-marker-source'],
+    ['docs/runbooks/demo-refresh.md', 'operator-supplied private install map', 'inconsistent-demo-marker-source'],
+    ['scripts/seed-ai-space-jam.ts', 'operator-supplied private install map', 'inconsistent-demo-marker-source'],
+  ];
+  for (const [file, phrase, code] of mutations) {
+    inFixture({ ...files, [file]: files[file].replace(phrase, '') }, (root) => {
+      assert.ok(codes(checkRepositoryMarkdownLinks(root)).includes(code), `${file}: ${phrase}`);
+    });
+  }
+});
+
+test('ATA section 3 pins all credential failures and CLI fallback commands', () => {
+  const required = [
+    'sensitive Production pull', 'sensitive Preview pull', 'CLI deploy with no branch env override',
+    'node scripts/resolve-deployment-database-url.mjs --project <vercel-project> --target production',
+    'node scripts/resolve-deployment-database-url.mjs --project <vercel-project> --branch <git-branch> --target preview',
+    'vercel deploy --yes --scope <team-scope>',
+  ];
+  const valid = `# ATA\n\n## 3. Rehearsal cleanup and CLI fallback\n\n${required.join('\n')}\n`;
+  for (const phrase of required) {
+    inFixture({ 'docs/runbooks/ata-upgrade.md': valid.replace(phrase, '') }, (root) => {
+      assert.ok(codes(checkRepositoryMarkdownLinks(root)).includes('incomplete-ata-fallback-procedure'), phrase);
+    });
   }
 });
 
@@ -234,46 +256,28 @@ test('a broken link inside a fence is not a link; the same link outside is', () 
 
 test('an indented fenced example is not parsed as a link', () => {
   const readme = `# Hi\n\n    \`\`\`md\n    [Example](./no-such-file.md)\n    \`\`\`\n\n${QUICK}`;
-  const root = writeFixture({
+  inFixture({
     'README.md': readme,
     'docs/tabbed.md': '\t```md\n\t[Example](./no-such-file.md)\n\t```\n',
-  });
-  try {
+  }, (root) => {
     const result = checkRepositoryMarkdownLinks(root);
     assert.equal(result.ok, true, JSON.stringify(result.violations));
-  } finally {
-    cleanup(root);
-  }
+  });
 });
 
 test('the repository pass leaves front-door files to the richer front-door pass', () => {
-  const root = writeFixture({ 'README.md': `# Hi\n\n${QUICK}\n\`\`\`md\n` });
-  try {
+  inFixture({ 'README.md': `# Hi\n\n${QUICK}\n\`\`\`md\n` }, (root) => {
     assert.equal(codes(checkFrontDoorDocs(root)).filter((code) => code === 'unclosed-fence').length, 1);
-    assert.equal(
-      checkRepositoryMarkdownLinks(root).violations.some((item) => item.file === 'README.md'),
-      false
-    );
-  } finally {
-    cleanup(root);
-  }
+    assert.equal(checkRepositoryMarkdownLinks(root).violations.some((item) => item.file === 'README.md'), false);
+  });
 });
 
 test('an unreadable nested Markdown file is a finding instead of an exception', () => {
-  const root = writeFixture({ 'docs/unreadable.md': '# Unreadable\n' });
-  chmodSync(join(root, 'docs/unreadable.md'), 0o000);
-  try {
+  inFixture({ 'docs/unreadable.md': '# Unreadable\n' }, (root) => {
+    chmodSync(join(root, 'docs/unreadable.md'), 0o000);
     const result = checkRepositoryMarkdownLinks(root);
-    assert.equal(result.ok, false);
-    assert.ok(
-      result.violations.some(
-        (item) => item.code === 'missing-doc' && item.file === 'docs/unreadable.md'
-      ),
-      JSON.stringify(result.violations)
-    );
-  } finally {
-    cleanup(root);
-  }
+    assert.ok(result.violations.some((item) => item.code === 'missing-doc' && item.file === 'docs/unreadable.md'), JSON.stringify(result.violations));
+  });
 });
 
 test('an unclosed fence fails instead of hiding a broken link', () => {

@@ -995,7 +995,7 @@ The event settings page (`/admin/events/[slug]/settings`) provides 10 tabs:
 
 ## 5. Public Pages
 
-All public pages are under `src/app/(public)/events/[eventSlug]/` and require no authentication.
+The event-slug public pages below live under `src/app/(public)/events/[eventSlug]/`; some flows require a session, and other public-route-group pages live elsewhere.
 
 | Page | Path | Description |
 |---|---|---|
