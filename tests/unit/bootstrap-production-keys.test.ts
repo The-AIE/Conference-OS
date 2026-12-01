@@ -298,10 +298,30 @@ describe('bootstrap production key validation', () => {
 });
 
 
-it('uses the shared production predicate for Vercel preview and self-hosted builds (#534)', () => {
+it('keeps doctor deployment mode separate from secret requirements (#534)', () => {
   const preview = { NODE_ENV: 'production', VERCEL_ENV: 'preview' };
   expect(runDoctor([], preview)).not.toContain('mode: PRODUCTION');
-  expect(runDoctor([], { NODE_ENV: 'production' })).toContain('mode: PRODUCTION');
+  const selfHosted = runDoctor([], { NODE_ENV: 'production' });
+  expect(selfHosted).toContain('mode: development');
+  expectStatus(selfHosted, 'SECRETS_ENCRYPTION_KEY', '✗ MISSING');
+  expectStatus(selfHosted, 'NEXTAUTH_SECRET', '✗ MISSING');
   expect(runDoctor([], { ...preview, NEXT_PUBLIC_APP_ENV: 'production' })).toContain('mode: PRODUCTION');
   expect(runDoctor(['--prod'], preview)).toContain('mode: PRODUCTION');
+});
+
+it('keeps staging and test provider keys in a production Node runtime (#534)', () => {
+  const output = runDoctor([], { NODE_ENV: 'production', NEXT_PUBLIC_APP_ENV: 'staging',
+    NEXT_PUBLIC_CLERK_PUBLISHABLE_KEY: 'pk_test_unit_value', CLERK_SECRET_KEY: 'sk_test_unit_value',
+    STRIPE_SECRET_KEY: 'sk_test_unit_value', NEXT_PUBLIC_STRIPE_PUBLISHABLE_KEY: 'pk_test_unit_value' });
+  expect(output).toContain('mode: STAGING');
+  for (const key of ['NEXT_PUBLIC_CLERK_PUBLISHABLE_KEY', 'CLERK_SECRET_KEY', 'STRIPE_SECRET_KEY', 'NEXT_PUBLIC_STRIPE_PUBLISHABLE_KEY']) expectStatus(output, key, '✓');
+  expectStatus(output, 'SECRETS_ENCRYPTION_KEY', '✗ MISSING');
+  expectStatus(output, 'NEXTAUTH_SECRET', '○ unset');
+  const live = runDoctor([], { NODE_ENV: 'production', NEXT_PUBLIC_APP_ENV: 'staging', ...liveKeys });
+  expectStatus(live, 'STRIPE_SECRET_KEY', '✗ INVALID');
+  expectStatus(live, 'NEXT_PUBLIC_STRIPE_PUBLISHABLE_KEY', '✗ INVALID');
+});
+it('rejects malformed encryption material in self-hosted production doctor (#534)', () => {
+  const output = runDoctor([], { NODE_ENV: 'production', SECRETS_ENCRYPTION_KEY: 'short' });
+  expectStatus(output, 'SECRETS_ENCRYPTION_KEY', '✗ INVALID');
 });

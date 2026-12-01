@@ -9,6 +9,8 @@ import "server-only";
  * client-safe classification rules.
  */
 
+import { logWarn } from "@/lib/logger";
+
 import {
   FIELD_AAD,
   isEncryptedSecret,
@@ -60,7 +62,12 @@ function answerAad(context: Pick<RegistrationAnswerContext, "registrationId" | "
 
 /** Only classified sensitive answers may be decrypted. */
 export function openRegistrationAnswerValue(stored: unknown, context: RegistrationAnswerContext): unknown {
-  if (!isSensitiveRegistrationQuestionLabel(context.question.label)) return stored;
+  if (!isSensitiveRegistrationQuestionLabel(context.question.label)) {
+    if (typeof stored === "string" && isEncryptedSecret(stored)) {
+      throw new SecretsEncryptionError("Encrypted registration answer requires a sensitive question label.");
+    }
+    return stored;
+  }
   if (typeof stored === "string" && stored.startsWith(ROW_PREFIX)) {
     return openJsonField(SECRETS_ENCRYPTION_PREFIX + stored.slice(ROW_PREFIX.length), answerAad(context));
   }
@@ -73,7 +80,8 @@ export function openRegistrationAnswerForReport(stored: unknown, context: Regist
   try {
     return openRegistrationAnswerValue(stored, context);
   } catch {
-    // Fail closed for this cell: never emit ciphertext or decryption details.
+    // Fixed diagnostic only: no answer, subject identifiers, or exception details.
+    logWarn("Registration answer unreadable; report cell omitted.");
     return null;
   }
 }

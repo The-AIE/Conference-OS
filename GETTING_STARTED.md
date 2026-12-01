@@ -39,9 +39,19 @@ Conference OS integrates with several services. Here's every account organized b
 |---------|---------|---------|------------|------|
 | **[Neon](https://neon.tech)** | PostgreSQL database hosting (all environments) | neon.tech | Yes | Free → paid tiers |
 
-Only `DATABASE_URL` and `NEXT_PUBLIC_APP_URL` are level `required` to boot
-(`.env.example` lines 20–32; `scripts/bootstrap.ts` CHECKS for those keys at
-level `required`). The services below are account-backed `required-prod` items —
+Local development requires `DATABASE_URL` and `NEXT_PUBLIC_APP_URL`.
+Production builds and runtime additionally require `SECRETS_ENCRYPTION_KEY`
+(base64 encoding of 32 random bytes) and shared signing material in
+`NEXTAUTH_SECRET` or `CLERK_SECRET_KEY`. This applies to `VERCEL_ENV=production`,
+`NEXT_PUBLIC_APP_ENV=production`, and self-hosted `NODE_ENV=production` with no
+Vercel marker. Exact Vercel `preview` and `development` retain optional keys even
+with `NODE_ENV=production`, unless `NEXT_PUBLIC_APP_ENV=production`. Unknown or
+empty Vercel markers do not exempt production Node. No production missing-key
+bypass exists. Preserve existing encryption keys to read existing ciphertext.
+The doctor retains deployment-based Stripe/Clerk key checks and database
+isolation; the Node runtime alone only adds encryption/signing requirements.
+
+The services below are account-backed `required-prod` items —
 the app process can start without them locally, but authenticated work, payments,
 and transactional email will not function until configured. Full `required-prod`
 also includes self-generated secrets (`CRON_SECRET`, `SECRETS_ENCRYPTION_KEY`)
@@ -198,7 +208,14 @@ any authenticated surface. In practice you want these locally.
 | `NEXT_PUBLIC_CLERK_PUBLISHABLE_KEY` | Clerk | Dashboard > API Keys > Publishable key (`pk_test_` outside production) |
 | `CLERK_SECRET_KEY` | Clerk | Dashboard > API Keys > Secret keys (`sk_test_` outside production) |
 
-### Required in production only (level `required-prod`)
+### Production requirements (including level `required-prod`)
+
+Production boot also requires `NEXTAUTH_SECRET` or `CLERK_SECRET_KEY` for shared
+signing. Generate a separate random `NEXTAUTH_SECRET` with `openssl rand -base64 32`
+when Clerk is absent. In disposable CI databases, generate encryption and signing
+material once per job and preserve both across build and start. The workflow owner
+must supply them to both the `ci.yml` build-e2e jobs and `clerk-authz-matrix.yml`;
+repository secrets are not automatically injected into job environments.
 
 Not needed for local development. `npm run bootstrap -- --prod` enforces all of
 these, including live-mode key prefixes.

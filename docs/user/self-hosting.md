@@ -27,8 +27,8 @@ signing values are never used in production. `CONFIRMATION_TOKEN_SECRET` and
 `EVENT_ACCESS_SECRET` optionally override the shared secret for those features.
 
 For local development only, the explicit opt-out is `NODE_ENV=development npm run dev`
-with neither deployment environment marked production. It permits missing encryption
-keys and development signing values. Never use that mode for a hosted installation.
+with neither deployment environment marked production. It permits missing or malformed encryption
+keys (plaintext writes through `sealSecret`) and development signing values. Never use that mode for a hosted installation.
 `ALLOW_MISSING_SECRETS_ENCRYPTION_KEY=1` cannot bypass production validation.
 Local production builds also need keys when `NODE_ENV=production`.
 Vercel `preview` and `development` retain optional keys even when

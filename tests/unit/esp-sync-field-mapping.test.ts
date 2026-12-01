@@ -19,6 +19,7 @@ const mocks = vi.hoisted(() => ({
   providerAddContact: vi.fn(),
   providerUpdateContact: vi.fn(),
   resolveEspBinding: vi.fn(),
+  buildSourceData: vi.fn(),
 }));
 
 vi.mock("@/lib/db", () => ({
@@ -54,6 +55,11 @@ vi.mock("@/lib/esp/index", () => ({
 vi.mock("@/lib/site-integration-settings", () => ({
   resolveEspBinding: mocks.resolveEspBinding,
 }));
+
+vi.mock('@/lib/esp/field-mapping', async importOriginal => {
+  const actual = await importOriginal<typeof import('@/lib/esp/field-mapping')>();
+  return { ...actual, buildSourceData: mocks.buildSourceData.mockImplementation(actual.buildSourceData) };
+});
 
 // syncRegistration / bulkSyncEvent imported after the mocks above are registered.
 import { bulkSyncEvent, syncRegistration } from "../../src/lib/esp/sync";
@@ -352,5 +358,17 @@ it('syncs mapped ticket fields despite malformed answer ciphertext (#534)', asyn
     { id: 'r1', source: 'ticketTypeName', target: 'ticket_tier', transform: 'copy' },
   ] } });
   expect((await syncRegistration('reg_1')).success).toBe(true);
+  expect(mocks.providerAddContact.mock.calls[0][0].customFields).toEqual({ ticket_tier: 'General' });
+});
+
+it('drops deactivated sealed answers before building ESP source data (#534)', async () => {
+  mocks.providerGetContact.mockResolvedValue(null);
+  mocks.registrationFindUnique.mockResolvedValue({ ...BASE_REGISTRATION, answers: [{ questionId: 'inactive', value: 'enc:v1:AAAA' }] });
+  mocks.registrationQuestionFindMany.mockResolvedValue([]);
+  mocks.eventIntegrationFindUnique.mockResolvedValue({ config: { fieldMappings: [
+    { id: 'r1', source: 'ticketTypeName', target: 'ticket_tier', transform: 'copy' },
+  ] } });
+  expect((await syncRegistration('reg_1')).success).toBe(true);
+  expect(mocks.buildSourceData.mock.calls[0][0].answers).toEqual([]);
   expect(mocks.providerAddContact.mock.calls[0][0].customFields).toEqual({ ticket_tier: 'General' });
 });

@@ -64,13 +64,14 @@ async function resolveMappedCustomFields(
   const mappings = parseStoredFieldMappings(rawMappings, allowedSourceKeys);
   if (mappings.length === 0) return undefined;
 
+  const questionById = new Map(questions.map(question => [question.id, question]));
   const sourceData = buildSourceData({
     ...registration,
-    answers: registration.answers.map((answer) => ({
+    answers: registration.answers.filter(answer => questionById.has(answer.questionId)).map((answer) => ({
       ...answer,
       value: openRegistrationAnswerForReport(answer.value, {
         registrationId: registration.id, questionId: answer.questionId,
-        question: { label: questions.find(q => q.id === answer.questionId)?.label ?? "" },
+        question: { label: questionById.get(answer.questionId)?.label ?? "" },
       }),
     })),
   });

@@ -31,7 +31,7 @@ openssl rand -base64 32
 
 Required in production via `scripts/bootstrap.ts`. Optional in local/dev for
 OAuth tokens / webhooks / contract URLs: those writers store plaintext when
-the key is unset. **Lead contact PII writes fail closed** (throw) when the
+the key is unset or malformed. **Lead contact PII writes fail closed** (throw) when the
 key is missing, unless the explicit local/dev flag
 `ALLOW_PLAINTEXT_PII_DEV=1` is set and the production predicate below is false. Do not reuse
 `ALLOW_MISSING_SECRETS_ENCRYPTION_KEY`; it no longer bypasses production validation. Never set `ALLOW_PLAINTEXT_PII_DEV` in any production config; the
@@ -133,8 +133,6 @@ import {
   FIELD_AAD,
   sealField,
   openField,
-  sealJsonField,
-  openJsonField,
 } from '@/lib/field-encryption';
 
 // String columns
@@ -157,9 +155,14 @@ import {
 const sealedContact = sealLeadContactFields(normalizedContact, eventSponsorId);
 const liveLead = withOpenedLeadContactFields(row, eventSponsorId);
 
-// Json columns (dietary answers, license id maps)
-const sealedJson = sealJsonField(answerValue, FIELD_AAD.REGISTRATION_ANSWER_SENSITIVE);
-const opened = openJsonField(row.value, FIELD_AAD.REGISTRATION_ANSWER_SENSITIVE);
+// Registration answers in a Json column
+import { sealRegistrationAnswerValue, openRegistrationAnswerValue } from '@/lib/registration-answer-encryption';
+
+// Registration answers require row binding; use their dedicated helper.
+const sealedJson = sealRegistrationAnswerValue(answerValue, question.label, {
+  registrationId, questionId: question.id,
+});
+const opened = openRegistrationAnswerValue(row.value, row);
 ```
 
 Rules:
@@ -229,10 +232,19 @@ New sensitive answers use `enc:v1:row:<payload>`; the AES-GCM AAD includes
 IDs. Reads of this format never retry with the old field-only AAD. Existing
 `enc:v1:<payload>` answers remain readable under the old AAD. Only questions
 classified sensitive are decrypted. Changing a sensitive question's label to a
-non-sensitive label stops decryption; preserve that classification during maintenance.
+non-sensitive label stops decryption and makes sealed values unreadable; missing
+labels also fail closed. Preserve the sensitive classification during maintenance.
+Ciphertext is never passed through as an answer merely because its label changed.
 Malformed sensitive cells appear blank in answer reports and are omitted from the
 special-needs roster; other rows still work. Data-subject exports fail closed on
-corrupt sensitive ciphertext. New answers beginning with `enc:v1:` are rejected.
+unreadable ciphertext, including sealed answers whose labels are no longer sensitive.
+Each omitted report cell emits only the fixed warning
+`Registration answer unreadable; report cell omitted.` with no answer, identifier,
+or exception detail. ESP mapping drops inactive questions' answers before building
+source data; custom-question mappings remain disabled by consent policy.
+New normalized answers beginning with `enc:v1:` are rejected by shared field
+validation with `Registration answers must not begin with enc:v1:.`; persistence
+also checks the prefix as defense in depth.
 
 `sealSecret` now treats every input as literal plaintext. Maintenance code that
 intentionally opens trusted ciphertext must use `resealSecret(stored, oldAad, newAad)`

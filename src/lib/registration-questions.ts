@@ -140,9 +140,13 @@ export function validateRegistrationAnswers(
     if (!isValidValue(question, value!)) {
       return { ok: false, error: `Enter a valid answer for “${question.label}”` };
     }
+    const normalized = normalizeRegistrationAnswerValue(question, value!);
+    if ((Array.isArray(normalized) ? normalized : [normalized]).some(entry => entry.startsWith('enc:v1:'))) {
+      return { ok: false, error: 'Registration answers must not begin with enc:v1:.' };
+    }
     values.push({
       questionId: question.id,
-      value: normalizeRegistrationAnswerValue(question, value!),
+      value: normalized,
     });
   }
   return { ok: true, values };

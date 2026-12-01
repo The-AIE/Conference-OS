@@ -3,7 +3,7 @@
  * SPDX-License-Identifier: AGPL-3.0-or-later
  */
 
-import { afterEach, beforeEach, describe, expect, it } from 'vitest';
+import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
 import { randomBytes } from 'node:crypto';
 import {
   SECRETS_ENCRYPTION_PREFIX,
@@ -17,13 +17,18 @@ import {
   sealRegistrationAnswerValue,
   toRegistrationAnswerCreateRows,
   resealRegistrationAnswerValue,
+  openRegistrationAnswerForReport,
 } from '@/lib/registration-answer-encryption';
+
+import * as logger from '@/lib/logger';
 
 const context = { registrationId: 'reg_1', questionId: 'q_diet', question: { label: 'Dietary needs' } };
 
 function setTestKey(bytes = randomBytes(32)): void {
   process.env.SECRETS_ENCRYPTION_KEY = bytes.toString('base64');
 }
+
+afterEach(() => vi.unstubAllEnvs());
 
 describe('registration answer encryption (#95)', () => {
   const original = process.env.SECRETS_ENCRYPTION_KEY;
@@ -146,10 +151,25 @@ describe('registration answer encryption (#95)', () => {
 describe('reserved answer prefix (#534)', () => {
   const context = { registrationId: 'reg_1', questionId: 'q_1', question: { label: 'T-shirt size' } };
   it('never decrypts a non-sensitive answer with an encryption prefix', () => {
-    expect(openRegistrationAnswerValue('enc:v1:AAAA', context)).toBe('enc:v1:AAAA');
+    expect(() => openRegistrationAnswerValue('enc:v1:AAAA', context)).toThrow('Encrypted registration answer requires a sensitive question label.');
   });
   it.each(['Dietary requirements', 'T-shirt size'])('rejects reserved-prefix input for %s', label => {
     expect(() => toRegistrationAnswerCreateRows('reg_1', [{ questionId: 'q_1', value: 'enc:v1:AAAA' }], [{ id: 'q_1', label }]))
       .toThrow('Registration answers must not begin with enc:v1:.');
   });
+});
+
+it.each(['Preferences', ''])('fails closed after a sealed question label becomes %s (#534)', label => {
+  vi.stubEnv('SECRETS_ENCRYPTION_KEY', randomBytes(32).toString('base64'));
+  const stored = sealRegistrationAnswerValue('private answer', context.question.label, context);
+  const renamed = { ...context, question: { label } };
+  expect(() => openRegistrationAnswerValue(stored, renamed)).toThrow('Encrypted registration answer requires a sensitive question label.');
+  expect(openRegistrationAnswerForReport(stored, renamed)).toBeNull();
+});
+it('emits only a fixed diagnostic for unreadable report cells (#534)', () => {
+  const warn = vi.spyOn(logger, 'logWarn').mockImplementation(() => {});
+  try {
+    expect(openRegistrationAnswerForReport('enc:v1:AAAA', context)).toBeNull();
+    expect(warn.mock.calls).toEqual([['Registration answer unreadable; report cell omitted.']]);
+  } finally { warn.mockRestore(); }
 });

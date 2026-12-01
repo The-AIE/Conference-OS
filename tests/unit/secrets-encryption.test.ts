@@ -3,7 +3,7 @@
  * SPDX-License-Identifier: AGPL-3.0-or-later
  */
 
-import { afterEach, beforeEach, describe, expect, it } from 'vitest';
+import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
 import { randomBytes } from 'node:crypto';
 import {
   SECRETS_ENCRYPTION_PREFIX,
@@ -160,5 +160,40 @@ describe('secrets-encryption', () => {
 
   it('throws when encrypting without a key', () => {
     expect(() => encryptSecret('secret')).toThrow(/not set/);
+  });
+});
+
+describe('sealSecret key resolution (#534)', () => {
+  afterEach(() => vi.unstubAllEnvs());
+  it('resolves a configured key once per write', () => {
+    const raw = randomBytes(32).toString('base64');
+    vi.stubEnv('SECRETS_ENCRYPTION_KEY', raw);
+    const from = vi.spyOn(Buffer, 'from');
+    let sealed: string;
+    try {
+      sealed = sealSecret('private value');
+      expect(from.mock.calls.filter(args => args[0] === raw)).toHaveLength(1);
+    } finally { from.mockRestore(); }
+    expect(openSecret(sealed!)).toBe('private value');
+  });
+  it.each(['preview', 'development'])('preserves malformed-key plaintext fallback in Vercel %s', deployment => {
+    vi.stubEnv('NODE_ENV', 'production');
+    vi.stubEnv('VERCEL_ENV', deployment);
+    vi.stubEnv('NEXT_PUBLIC_APP_ENV', '');
+    vi.stubEnv('SECRETS_ENCRYPTION_KEY', 'short');
+    expect(sealSecret('literal input')).toBe('literal input');
+  });
+  it('throws a typed missing-key error in self-hosted production', () => {
+    vi.stubEnv('NODE_ENV', 'production');
+    vi.stubEnv('VERCEL_ENV', '');
+    vi.stubEnv('SECRETS_ENCRYPTION_KEY', '');
+    expect(() => sealSecret('private value')).toThrow(SecretsEncryptionError);
+    expect(() => sealSecret('private value')).toThrow('SECRETS_ENCRYPTION_KEY is not set; cannot encrypt integration secrets');
+  });
+  it('rejects a malformed production key even if permissive base64 decoding would accept it', () => {
+    vi.stubEnv('NODE_ENV', 'production');
+    vi.stubEnv('VERCEL_ENV', '');
+    vi.stubEnv('SECRETS_ENCRYPTION_KEY', randomBytes(32).toString('base64') + '!');
+    expect(() => sealSecret('private value')).toThrow(SecretsEncryptionError);
   });
 });

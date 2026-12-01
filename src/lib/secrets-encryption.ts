@@ -11,7 +11,7 @@
  * configured; field-encryption shares the same key and format.
  */
 
-import { assertSecretsEncryptionKey } from '@/lib/secrets-encryption-key-guard';
+import { isProductionSecretsEnvironment } from '@/lib/secrets-encryption-key-guard';
 
 import { createCipheriv, createDecipheriv, randomBytes, timingSafeEqual } from 'node:crypto';
 
@@ -39,6 +39,9 @@ function trimKeyEnv(): string {
 export function resolveSecretsEncryptionKey(): Buffer | null {
   const raw = trimKeyEnv();
   if (!raw) return null;
+  if (isProductionSecretsEnvironment() && !/^[A-Za-z0-9+/_-]+=*$/.test(raw)) {
+    throw new SecretsEncryptionError('SECRETS_ENCRYPTION_KEY is not valid base64');
+  }
 
   let key: Buffer;
   try {
@@ -92,6 +95,10 @@ export function encryptSecret(plaintext: string, aad?: string): string {
     );
   }
 
+  return encryptWithKey(plaintext, key, aad);
+}
+
+function encryptWithKey(plaintext: string, key: Buffer, aad?: string): string {
   const iv = randomBytes(IV_LENGTH);
   const cipher = createCipheriv(ALGORITHM, key, iv, {
     authTagLength: AUTH_TAG_LENGTH,
@@ -180,17 +187,27 @@ export function openSecret(
 
 /**
  * Seal a secret for persistence. When the key is configured, always encrypts.
- * When unset (local/dev), stores plaintext so non-prod still works; production
- * bootstrap requires the key so this branch should not ship live.
+ * When unset or invalid outside production, stores plaintext for compatibility.
+ * Production writes refuse missing or invalid keys even when startup was skipped.
  *
  * Caller input is always plaintext, including strings that resemble ciphertext.
  */
 export function sealSecret(plaintext: string, aad?: string): string {
-  assertSecretsEncryptionKey();
-  if (!resolveSecretsEncryptionKey()) {
+  let key: Buffer | null;
+  try {
+    key = resolveSecretsEncryptionKey();
+  } catch (error) {
+    if (isProductionSecretsEnvironment()) throw error;
+    // Preserve the non-production plaintext fallback for invalid configuration.
     return plaintext;
   }
-  return encryptSecret(plaintext, aad);
+  if (!key) {
+    if (isProductionSecretsEnvironment()) {
+      throw new SecretsEncryptionError('SECRETS_ENCRYPTION_KEY is not set; cannot encrypt integration secrets');
+    }
+    return plaintext;
+  }
+  return encryptWithKey(plaintext, key, aad);
 }
 
 /** Explicit maintenance operation on trusted stored ciphertext; never use on request input. */
