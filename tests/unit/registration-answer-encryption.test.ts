@@ -195,7 +195,6 @@ it('rejects noncanonical encoding as malformed even at normal blob length (#534)
   const stored = sealRegistrationAnswerValue('private answer', context.question.label, context) as { sealed: string };
   expect(openRegistrationAnswerForReport({ sealed: stored.sealed + '!' }, context)).toBe('[unreadable answer — contact organizer]');
 });
-
 it.each(['T-shirt size', 'Meal choice', 'Dietary needs', 'Accessibility needs', ''])('authenticates writer formats and preserves legacy prefix text after relabeling to %s (#534)', label => {
   vi.stubEnv('SECRETS_ENCRYPTION_KEY', randomBytes(32).toString('base64'));
   const renamed = { ...context, question: { label } };

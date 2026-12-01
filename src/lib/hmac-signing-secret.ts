@@ -6,7 +6,7 @@
 /**
  * Resolve signing keys in preference order, allowing a public development fallback only outside
  * production auth environments and otherwise failing closed. Determine production through
- * the shared secrets environment predicate, and never expose secret values in
+ * the shared secrets predicate (Vercel preview/development retain public fallbacks), never exposing values in
  * errors or logs.
  */
 
