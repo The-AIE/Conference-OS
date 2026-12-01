@@ -200,7 +200,7 @@ Referral-cookie attribution and referral click counting also require consent.
 when notified of withdrawal; if both browser notification channels are blocked,
 those tabs need a manual reload to stop already-loaded third-party tags.
 Operational check-in, dashboard, speaker, sponsor, reviewer, promoter, and report
-routes, including event reviewer queues and invitations, do not load optional trackers or show the banner.
+routes, including event reviewer queues and invitations, do not load optional trackers or show the banner on canonical or custom domains. This follows the rendered route, regardless of URL prefixes or trailing slashes.
 
 Missing provider configuration, blocked tracking, consent choices, and date
 boundaries can make an accurate dashboard incomplete.

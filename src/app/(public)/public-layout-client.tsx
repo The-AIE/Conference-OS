@@ -27,6 +27,7 @@ import type { SiteAnnouncementView } from '@/lib/site-announcement';
 import { Menu, X, ChevronDown, Mail, BellPlus } from 'lucide-react';
 import { useParams, usePathname } from 'next/navigation';
 import { AnalyticsTracker } from '@/components/analytics-tracker';
+import { MarketingTrackersProvider } from '@/components/analytics/marketing-trackers-context';
 import { HomepageCampaignPhaseProvider } from './homepage-campaign-phase-client';
 import {
   publicEventNav,
@@ -1047,6 +1048,7 @@ export default function PublicLayoutClient({
 
 
   return (
+    <MarketingTrackersProvider>
     <HomepageCampaignPhaseProvider setPhase={setHomepageCampaignPhase}>
       <div
         className={`public-theme vt-public-shell flex min-h-screen flex-col ${
@@ -1393,5 +1395,6 @@ export default function PublicLayoutClient({
       {!eventSlug ? <ParentSiteFooter isBroadside={isBroadside} columns={siteFooterColumns} legalLinks={siteFooterLegal} blurb={footerBlurb} regionLine={footerRegionLine} chrome={installChrome} /> : null}
       </div>
     </HomepageCampaignPhaseProvider>
+    </MarketingTrackersProvider>
   );
 }

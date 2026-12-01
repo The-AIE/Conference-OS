@@ -6,8 +6,7 @@
 
 import { useEffect, useRef } from "react";
 import Script from "next/script";
-import { usePathname } from "next/navigation";
-import { isMarketingTrackingPath } from "@/lib/marketing-consent";
+import { useMarketingTrackersPresent } from "./marketing-trackers-context";
 import type { AnalyticsSnippet } from "@/lib/analytics-tags";
 import { useMarketingConsent } from "@/lib/hooks/use-marketing-consent";
 import { mountTrackerScripts } from "@/lib/mount-tracker-scripts";
@@ -25,8 +24,8 @@ export function ConsentGatedSnippets({
   nonce?: string;
 }) {
   const consent = useMarketingConsent();
-  const pathname = usePathname();
-  if (!isMarketingTrackingPath(pathname) || consent !== "granted") return null;
+  const trackingAllowed = useMarketingTrackersPresent();
+  if (!trackingAllowed || consent !== "granted") return null;
   return snippets.map((snippet) => (
     <Script
       key={snippet.id}
@@ -49,9 +48,9 @@ export function ConsentGatedSnippets({
  */
 export function ConsentGatedMarkup({ html }: { html: string }) {
   const consent = useMarketingConsent();
-  const pathname = usePathname();
+  const trackingAllowed = useMarketingTrackersPresent();
   const hostRef = useRef<HTMLDivElement>(null);
-  const granted = isMarketingTrackingPath(pathname) && consent === "granted" && html.trim().length > 0;
+  const granted = trackingAllowed && consent === "granted" && html.trim().length > 0;
 
   useEffect(() => {
     const host = hostRef.current;

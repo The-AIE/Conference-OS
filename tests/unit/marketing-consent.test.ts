@@ -6,7 +6,7 @@
  */
 
 import { createRequire } from "node:module";
-import { act, cleanup, fireEvent, render, screen } from "@testing-library/react";
+import { act, cleanup, fireEvent, render as renderComponent, screen } from "@testing-library/react";
 import { createRoot } from "react-dom/client";
 import { renderToString } from "react-dom/server";
 import {
@@ -41,8 +41,9 @@ vi.mock("next/headers", () => ({
   }),
 }));
 
-const navigation = vi.hoisted(() => ({ path: "/" }));
+const navigation = vi.hoisted(() => ({ path: "/", route: "/" }));
 vi.mock("next/navigation", () => ({
+  useSelectedLayoutSegments: () => navigation.route.split("/").filter(Boolean),
   useParams: () => ({}),
   usePathname: () => navigation.path,
   useRouter: () => ({ push: vi.fn(), refresh: vi.fn() }),
@@ -105,6 +106,8 @@ vi.mock("@/lib/organization-root-branding", () => ({
 }));
 
 import PublicLayout from "@/app/(public)/layout";
+import { MarketingTrackersProvider } from "@/components/analytics/marketing-trackers-context";
+import { mapCustomDomainPath } from "@/lib/custom-domain-core";
 import { ConsentGatedMarkup, ConsentGatedSnippets } from "@/components/analytics/consent-gated-snippets";
 import { CookiePreferencesButton } from "@/components/analytics/cookie-preferences-button";
 import { MarketingConsentBanner } from "@/components/analytics/marketing-consent-banner";
@@ -124,6 +127,7 @@ import { configuredTrackerVendors, splitCustomHeadByConsent } from "@/lib/tracke
 import { DEFAULT_VISUAL_TEMPLATE } from "@/lib/visual-templates";
 
 const GA = "G-TEST1234";
+const render = (ui: ReactNode) => renderComponent(ui, { wrapper: MarketingTrackersProvider });
 const PIXEL = "123456789012";
 const LINKEDIN = "1234567";
 const TRACKER_ENV = [
@@ -182,6 +186,7 @@ async function renderPublicLayout(): Promise<ReturnType<typeof render>> {
 
 beforeEach(() => {
   navigation.path = "/";
+  navigation.route = "/";
   window.localStorage.clear();
   writeMarketingConsent("denied");
   window.localStorage.removeItem(MARKETING_CONSENT_KEY);
@@ -490,7 +495,7 @@ describe("custom head tracker scripts", () => {
     ].join("");
     try {
       await act(async () => {
-        root.render(createElement(ConsentGatedMarkup, { html }));
+        root.render(createElement(MarketingTrackersProvider, null, createElement(ConsentGatedMarkup, { html })));
       });
       expect(urls).toEqual([]);
       await act(async () => {
@@ -566,10 +571,12 @@ describe("ConsentGatedSnippets", () => {
 });
 
 describe("public layout", () => {
-  it.each(["checkin", "dashboard", "speaker", "sponsor", "reviewer", "promoter", "reports", "events/demo/reviewer", "events/demo/reviewer-invite"])("omits optional tracking and the banner throughout /%s (#529)", async (family) => {
+  it.each(["checkin", "dashboard", "speaker", "sponsor", "reviewer", "reviewer-invite", "promoter", "reports", "events/demo/reviewer", "events/demo/reviewer-invite"])("omits optional tracking and the banner throughout /%s (#529)", async (family) => {
     stubTrackerEnv({ SITE_GA_MEASUREMENT_ID: GA });
-    for (const suffix of ["", "/demo"]) {
-      navigation.path = `/${family}${suffix}`;
+    for (const custom of [false, true]) for (const prefix of ["", "/fr/base"]) for (const suffix of ["", "/", "/demo"]) {
+      navigation.route = custom ? mapCustomDomainPath(`/${family}${suffix}`, "demo") : `/${family}${suffix}`;
+      navigation.path = `${prefix}/${family}${suffix}`;
+      document.cookie = "__Host-cos_consent=; Max-Age=0; Secure; Path=/";
       const view = await renderPublicLayout();
       expect(view.queryByTestId("marketing-consent-banner")).toBeNull();
       expect(view.queryByTestId("cookie-preferences-button")).toBeNull();

@@ -112,8 +112,3 @@ export function subscribeMarketingConsent(onChange: () => void): () => void {
     window.removeEventListener("pageshow", resume);
   };
 }
-
-/** Operational portals do not load optional trackers or the consent overlay. */
-export function isMarketingTrackingPath(pathname: string | null): boolean {
-  return !!pathname && !/^\/(checkin|dashboard|speaker|sponsor|reviewer|promoter|reports|events\/[^/]+\/reviewer(?:-invite)?)(?:\/|$)/.test(pathname);
-}

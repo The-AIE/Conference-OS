@@ -4,13 +4,13 @@
  */
 "use client";
 
-import { usePathname } from "next/navigation";
-import { isMarketingTrackingPath, reopenMarketingConsentPrompt } from "@/lib/marketing-consent";
+import { useMarketingTrackersPresent } from "./marketing-trackers-context";
+import { reopenMarketingConsentPrompt } from "@/lib/marketing-consent";
 
 /** Footer control that lets a visitor change their analytics-cookie choice. */
 export function CookiePreferencesButton({ className }: { className?: string }) {
-  const pathname = usePathname();
-  if (!isMarketingTrackingPath(pathname)) return null;
+  const trackingAllowed = useMarketingTrackersPresent();
+  if (!trackingAllowed) return null;
   return (
     <button
       type="button"

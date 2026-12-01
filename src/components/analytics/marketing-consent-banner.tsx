@@ -5,14 +5,13 @@
 "use client";
 
 import { useEffect, useRef, useState } from "react";
-import { usePathname } from "next/navigation";
+import { useMarketingTrackersPresent } from "./marketing-trackers-context";
 import {
   useHydrated,
   useMarketingConsent,
   useMarketingPromptReopened,
 } from "@/lib/hooks/use-marketing-consent";
 import {
-  isMarketingTrackingPath,
   readMarketingConsent,
   reopenMarketingConsentPrompt,
   writeMarketingConsent,
@@ -28,7 +27,6 @@ function choose(value: MarketingConsent): boolean {
   // instead of reloading back into the trackers.
   if (now !== value) {
     reopenMarketingConsentPrompt();
-    return false;
   }
   return false;
 }
@@ -46,14 +44,14 @@ export function MarketingConsentBanner() {
   const hydrated = useHydrated();
   const consent = useMarketingConsent();
   const reopened = useMarketingPromptReopened();
-  const pathname = usePathname();
+  const trackingAllowed = useMarketingTrackersPresent();
   const previous = useRef(consent);
   useEffect(() => {
     // Includes notifications from other tabs: removing a node cannot stop a running tag.
     if (previous.current === "granted" && consent === "denied") window.location.reload();
     previous.current = consent;
   }, [consent]);
-  if (!isMarketingTrackingPath(pathname)) return null;
+  if (!trackingAllowed) return null;
   if (!hydrated || ((consent !== null || dismissedWithoutCookie) && !reopened)) return null;
 
   return (

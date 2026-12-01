@@ -33,6 +33,7 @@ vi.mock("next/headers", () => ({
 }));
 
 vi.mock("next/navigation", () => ({
+  useSelectedLayoutSegments: () => ["events", "demo"],
   usePathname: () => "/events/demo",
   redirect: (url: string) => {
     throw new Error(`redirect:${url}`);
@@ -78,6 +79,7 @@ vi.mock("@/components/space-background", () => ({
 }));
 
 import { MarketingConsentBanner } from "@/components/analytics/marketing-consent-banner";
+import { MarketingTrackersProvider } from "@/components/analytics/marketing-trackers-context";
 import EventPublicLayout from "@/app/(public)/events/[eventSlug]/layout";
 import {
   MARKETING_CONSENT_KEY,
@@ -137,7 +139,7 @@ async function renderEventLayout(overrides: Record<string, unknown> = {}) {
     params: Promise.resolve({ eventSlug: "example-conf" }),
   });
   // Compose the consent boundary supplied by the parent public layout.
-  return render(createElement("div", null, element, createElement(MarketingConsentBanner)));
+  return render(createElement(MarketingTrackersProvider, null, element, createElement(MarketingConsentBanner)));
 }
 
 beforeEach(() => {
