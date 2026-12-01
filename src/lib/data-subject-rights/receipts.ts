@@ -2,6 +2,7 @@
  * Copyright (c) 2026 Mark R. Hinkle
  * SPDX-License-Identifier: AGPL-3.0-or-later
  */
+import { isRetentionReason, type RetentionReason } from "./retention";
 import { isDeepStrictEqual } from 'node:util';
 import { rewriteReceiptEmails } from './redact';
 import { z } from 'zod';
@@ -40,7 +41,7 @@ const receiptSchema = z.object({
   verifiedAt: z.iso.datetime().optional(),
   pass: z.number().int().min(1).max(3).optional(),
   counts: z.partialRecord(z.enum(countNames), z.number().int().nonnegative().max(Number.MAX_SAFE_INTEGER)).default({}),
-  reason: z.enum(['ERR_JOB_004', 'ERASURE_FAILED', 'ERASURE_TRANSACTION_TIMEOUT', 'ERASURE_VERIFICATION_INCOMPLETE', 'ERASURE_ROW_LIMIT_EXCEEDED', 'EXPORT_FAILED', 'PHONE_ONLY_ROWS_RETAINED', 'PHONE_ONLY_ROWS_RETAINED; UNVERIFIED_LINKED_ACCOUNT_ROWS_RETAINED', 'PHONE_ONLY_ROWS_RETAINED; UNSUPPORTED_ACCOUNT_ID_ADDRESS_ONLY', 'PHONE_ONLY_ROWS_RETAINED; UNVERIFIED_LINKED_ACCOUNT_ROWS_RETAINED; UNSUPPORTED_ACCOUNT_ID_ADDRESS_ONLY', 'UNVERIFIED_LINKED_ACCOUNT_ROWS_RETAINED', 'UNSUPPORTED_ACCOUNT_ID_ADDRESS_ONLY', 'UNVERIFIED_LINKED_ACCOUNT_ROWS_RETAINED; UNSUPPORTED_ACCOUNT_ID_ADDRESS_ONLY']).optional(),
+  reason: z.union([z.enum(['ERR_JOB_004', 'ERASURE_FAILED', 'ERASURE_TRANSACTION_TIMEOUT', 'ERASURE_VERIFICATION_INCOMPLETE', 'ERASURE_ROW_LIMIT_EXCEEDED', 'EXPORT_FAILED']), z.custom<RetentionReason>(isRetentionReason)]).optional(),
 }).strict().refine(value => value.formatVersion === undefined ? value.modelCounts === undefined && value.completedAt === undefined : value.status === 'COMPLETED' && value.modelCounts !== undefined && value.completedAt !== undefined).refine(value => value.verifiedAt ? value.status === 'COMPLETED' && value.pass !== undefined : value.status === 'PROCESSING' ? value.pass !== undefined : value.pass === undefined);
 type ReceiptInput = Omit<z.input<typeof receiptSchema>, 'subjectKey' | 'modelCounts'> & { subjectEmail: string; modelCounts?: Record<string, number> };
 
@@ -121,7 +122,7 @@ export function canonicalReceiptDelta(model: 'AuditLog' | 'DomainEvent', row: Re
   }
   if (canonical.status === 'FAILED' && canonical.reason !== failureReason) return fail();
   if (canonical.status === 'COMPLETED' && (action === WATCHDOG_PROCESS_ACTION || canonical.reason !== undefined &&
-      (!isErasure || !['PHONE_ONLY_ROWS_RETAINED', 'PHONE_ONLY_ROWS_RETAINED; UNVERIFIED_LINKED_ACCOUNT_ROWS_RETAINED', 'PHONE_ONLY_ROWS_RETAINED; UNSUPPORTED_ACCOUNT_ID_ADDRESS_ONLY', 'PHONE_ONLY_ROWS_RETAINED; UNVERIFIED_LINKED_ACCOUNT_ROWS_RETAINED; UNSUPPORTED_ACCOUNT_ID_ADDRESS_ONLY', 'UNVERIFIED_LINKED_ACCOUNT_ROWS_RETAINED', 'UNSUPPORTED_ACCOUNT_ID_ADDRESS_ONLY', 'UNVERIFIED_LINKED_ACCOUNT_ROWS_RETAINED; UNSUPPORTED_ACCOUNT_ID_ADDRESS_ONLY'].includes(canonical.reason)))) return fail();
+      (!isErasure || !isRetentionReason(canonical.reason)))) return fail();
   const delta: Record<string, unknown> = {};
   if (!isDeepStrictEqual(source, canonical)) delta[field] = canonical;
   if (model === 'AuditLog' && row.ip != null) delta.ip = null;

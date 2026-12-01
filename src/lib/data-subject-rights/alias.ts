@@ -154,7 +154,13 @@ const VOLUNTEER_ALIAS_SUFFIX_LENGTH = 16;
  * stored mailbox, including an unsalted one.
  */
 export function volunteerErasedAlias(subjectEmail: string, profileId: string): string {
-  const hash = subjectErasureHash(subjectEmail);
+  return derivedErasedAlias(anonymizeEmail(subjectEmail), profileId);
+}
+/** Exact per-row alias from an already owned parent's keyed mailbox. */
+export function derivedErasedAlias(parentEmail: string, profileId: string): string {
+  const parsed = parseErasedAlias(parentEmail);
+  if (parsed?.kind !== 'keyed') throw new Error('Invalid parent alias');
+  const hash = parsed.hash;
   const suffix = keyedHex('volunteer-profile', profileId).slice(
     0,
     VOLUNTEER_ALIAS_SUFFIX_LENGTH,
@@ -198,22 +204,16 @@ export function historicalProcessActor(value: string | null | undefined): string
   catch { return 'unknown'; } // Historical identity is unavailable; do not invent attribution.
 }
 
-export const PHONE_ONLY_RETENTION_NOTE = "PHONE_ONLY_ROWS_RETAINED: Rows matched only by a supplied phone number were left unchanged. If these rows belong to the subject, resubmit with their address after the person verifies it.";
-/** Closed note formats emitted by the ledger writers; numeric slots contain counts only. */
+export { COPIED_IDENTITY_RETENTION_NOTE, PHONE_ONLY_RETENTION_NOTE } from "./retention";
+import { COPIED_IDENTITY_RETENTION_NOTE, RETENTION_REASONS, retentionNote } from "./retention";
+
 export const FIXED_REQUEST_NOTES: readonly (string | RegExp)[] = [
-  'PHONE_ONLY_ROWS_RETAINED: Rows matched only by a supplied phone number were left unchanged. If these rows belong to the subject, resubmit with their address after the person verifies it. UNVERIFIED_LINKED_ACCOUNT_ROWS_RETAINED: Submit the erasure as the operator for an accepted, verified mailbox of the linked account. An anonymized alias cannot be verified; use a real mailbox of that account. If no mailbox is verified, ask the subject to verify one in the identity provider first. If this screen rejects it, try another verified mailbox of the same account; if none is accepted, stop and escalate. Retrying an unverified address or alias leaves any account-keyed rows under other addresses outside scope.',
-  "PHONE_ONLY_ROWS_RETAINED: Rows matched only by a supplied phone number were left unchanged. If these rows belong to the subject, resubmit with their address after the person verifies it. UNVERIFIED_LINKED_ACCOUNT_ROWS_RETAINED: This erasure observed an address-matched registration or CFP submission linked to an account not verified for this request. Address-matched data was erased. Account-keyed rows under other addresses, if any, were outside this erasure's scope. Submit the erasure as the operator for an accepted, verified mailbox of the linked account. An anonymized alias cannot be verified; use a real mailbox of that account. If no mailbox is verified, ask the subject to verify one in the identity provider first. If this screen rejects it, try another verified mailbox of the same account; if none is accepted, stop and escalate. Retrying an unverified address or alias leaves any account-keyed rows under other addresses outside scope.",
-  'PHONE_ONLY_ROWS_RETAINED: Rows matched only by a supplied phone number were left unchanged. If these rows belong to the subject, resubmit with their address after the person verifies it. UNSUPPORTED_ACCOUNT_ID_ADDRESS_ONLY: the identity provider returned an unsupported account identifier; account-wide erasure requires a supported account identifier or provider integration. Resubmitting a verified address with the same unsupported identifier still permits address-only erasure.',
-  'PHONE_ONLY_ROWS_RETAINED: Rows matched only by a supplied phone number were left unchanged. If these rows belong to the subject, resubmit with their address after the person verifies it. UNVERIFIED_LINKED_ACCOUNT_ROWS_RETAINED; UNSUPPORTED_ACCOUNT_ID_ADDRESS_ONLY: The identity provider returned an unsupported account identifier for the submitted address; erasing rows keyed to that identifier requires a supported account identifier or provider integration. Resubmitting a verified address with the same unsupported identifier still permits address-only erasure. Check whether any retained rows belong to a different linked account with a supported identifier. If so, submit the erasure as the operator for an accepted, verified mailbox of that account. If no mailbox is verified, ask the subject to verify one first; if this screen accepts none of its verified mailboxes, stop and escalate.',
+  ...RETENTION_REASONS, ...RETENTION_REASONS.map(reason => retentionNote(reason)),
+
+  retentionNote("PHONE_ONLY_ROWS_RETAINED") + " UNVERIFIED_LINKED_ACCOUNT_ROWS_RETAINED: Submit the erasure as the operator for an accepted, verified mailbox of the linked account. An anonymized alias cannot be verified; use a real mailbox of that account. If no mailbox is verified, ask the subject to verify one in the identity provider first. If this screen rejects it, try another verified mailbox of the same account; if none is accepted, stop and escalate. Retrying an unverified address or alias leaves any account-keyed rows under other addresses outside scope.",
   'ERASURE_TRANSACTION_TIMEOUT',
-  PHONE_ONLY_RETENTION_NOTE, 'PHONE_ONLY_ROWS_RETAINED',
   'Historical request evidence retained; personal details removed.',
-  'UNVERIFIED_LINKED_ACCOUNT_ROWS_RETAINED', 'UNSUPPORTED_ACCOUNT_ID_ADDRESS_ONLY',
-  'UNVERIFIED_LINKED_ACCOUNT_ROWS_RETAINED; UNSUPPORTED_ACCOUNT_ID_ADDRESS_ONLY',
   'UNVERIFIED_LINKED_ACCOUNT_ROWS_RETAINED: Submit the erasure as the operator for an accepted, verified mailbox of the linked account. An anonymized alias cannot be verified; use a real mailbox of that account. If no mailbox is verified, ask the subject to verify one in the identity provider first. If this screen rejects it, try another verified mailbox of the same account; if none is accepted, stop and escalate. Retrying an unverified address or alias leaves any account-keyed rows under other addresses outside scope.',
-  "UNVERIFIED_LINKED_ACCOUNT_ROWS_RETAINED: This erasure observed an address-matched registration or CFP submission linked to an account not verified for this request. Address-matched data was erased. Account-keyed rows under other addresses, if any, were outside this erasure's scope. Submit the erasure as the operator for an accepted, verified mailbox of the linked account. An anonymized alias cannot be verified; use a real mailbox of that account. If no mailbox is verified, ask the subject to verify one in the identity provider first. If this screen rejects it, try another verified mailbox of the same account; if none is accepted, stop and escalate. Retrying an unverified address or alias leaves any account-keyed rows under other addresses outside scope.",
-  'UNVERIFIED_LINKED_ACCOUNT_ROWS_RETAINED; UNSUPPORTED_ACCOUNT_ID_ADDRESS_ONLY: The identity provider returned an unsupported account identifier for the submitted address; erasing rows keyed to that identifier requires a supported account identifier or provider integration. Resubmitting a verified address with the same unsupported identifier still permits address-only erasure. Check whether any retained rows belong to a different linked account with a supported identifier. If so, submit the erasure as the operator for an accepted, verified mailbox of that account. If no mailbox is verified, ask the subject to verify one first; if this screen accepts none of its verified mailboxes, stop and escalate.',
-  'UNSUPPORTED_ACCOUNT_ID_ADDRESS_ONLY: the identity provider returned an unsupported account identifier; account-wide erasure requires a supported account identifier or provider integration. Resubmitting a verified address with the same unsupported identifier still permits address-only erasure.',
   'Erasure in progress', 'Export in progress', 'Export completed.', 'ERASURE_FAILED', 'EXPORT_FAILED', 'EXPORT_ROW_LIMIT_EXCEEDED',
   'ERASURE_VERIFICATION_INCOMPLETE', 'ERASURE_ROW_LIMIT_EXCEEDED', 'Erasure completed after catalog verification.',
   'Volunteer waiver acceptance requires manual review before erasure',
@@ -227,8 +227,10 @@ export const FIXED_REQUEST_NOTES: readonly (string | RegExp)[] = [
 ];
 
 export function isFixedRequestNote(value: string | null | undefined): value is string {
-  return typeof value === 'string' && FIXED_REQUEST_NOTES.some(note =>
-    typeof note === 'string' ? value === note : note.test(value));
+  if (typeof value !== 'string') return false;
+  const base = value.endsWith(` ${COPIED_IDENTITY_RETENTION_NOTE}`) ? value.slice(0, -COPIED_IDENTITY_RETENTION_NOTE.length - 1) : value;
+  return value === COPIED_IDENTITY_RETENTION_NOTE || FIXED_REQUEST_NOTES.some(note =>
+    typeof note === 'string' ? base === note : base === value && note.test(base));
 }
 
 type LedgerRow = {

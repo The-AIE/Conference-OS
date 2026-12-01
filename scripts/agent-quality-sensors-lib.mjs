@@ -735,18 +735,19 @@ function isUnderPrefix(path, prefix) {
   return path === prefix || path.startsWith(`${prefix}/`);
 }
 
-// Fires for (1) the explicit enforcement-chain paths in
-// MUTATION_PROOF_ENFORCEMENT_PATHS (checked first, so listed test files
-// still fire) and (2) source files under scripts/ and src/lib/ whose
+// Fires for the exact privacy verification guard below, plus (1) the
+// explicit MUTATION_PROOF_ENFORCEMENT_PATHS (before test exclusion, so
+// listed tests still fire) and (2) source files under scripts/ and src/lib/ whose
 // basename matches GUARD_SENSOR_BASENAME. isTestFile() then excludes
 // ordinary tests from (2); that exclusion is correct and must stay —
 // being in the enforcement list is not the same as being a named proof.
-// Logic moved into a file matching neither is invisible to this check.
+// Logic moved into a file matching none of these rules is invisible here.
 // Example: src/server/auth-guard.ts will silently not fire. Do not widen
 // the directories or the basename regex — that is a deliberate scope
 // choice.
 export function isGuardSensorFile(path) {
   const normalized = normalizeRepoPath(path);
+  if (normalized === "tests/unit/data-subject-erasure-verification-closure.test.ts") return true;
   if (MUTATION_PROOF_ENFORCEMENT_PATHS.has(normalized)) return true;
   if (!SOURCE_EXTENSION.test(normalized)) return false;
   if (isTestFile(normalized)) return false;
