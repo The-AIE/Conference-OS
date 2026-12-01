@@ -143,3 +143,19 @@ it('rechecks capacity before confirming a legacy invoice past the one-hour ceili
   expect(registration.status).toBe('PENDING');
   expect(invoice.status).toBe('OUTSTANDING');
 });
+
+it.each(['PENDING', 'CANCELLED'])('refuses a late %s invoice when the released discount use was reassigned (#524)', async status => {
+  const registration = { id: 'reg', status, ticketTypeId: 'ticket', discountCodeId: 'discount',
+    createdAt: new Date(0), inventoryExpiresAt: new Date(0), ticketType: { quantity: 10, name: 'General' } };
+  const invoice = { id: 'invoice', status: 'OUTSTANDING', ticketOrderId: 'order',
+    ticketOrder: { event: { slug: 'summit', totalCapacity: 10 }, registrations: [registration] } };
+  mocks.runInventoryTransaction.mockImplementation(async operation => operation({
+    ticketInvoice: { findFirst: async () => invoice, update: async ({ data }: { data: object }) => Object.assign(invoice, data) },
+    discountCode: { findFirst: async () => ({ id: 'discount', eventId: 'event-1', code: 'LAST', maxUses: 1, expiresAt: null }) },
+    registration: { count: async () => 1, update: async ({ data }: { data: object }) => Object.assign(registration, data), updateMany: async () => ({ count: 0 }) },
+    ticketOrder: { update: async () => ({}) }, groupOrder: { updateMany: async () => ({ count: 0 }) },
+  }));
+  expect(await markInvoicePaid('invoice', 'event-1')).toEqual({ error: 'This discount code has reached its usage limit' });
+  expect(registration.status).toBe(status);
+  expect(invoice.status).toBe('OUTSTANDING');
+});

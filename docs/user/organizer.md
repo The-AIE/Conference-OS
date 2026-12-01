@@ -284,3 +284,12 @@ from in-app **promotion playbooks** (paid-ad asset packs).
   dry-run and require your explicit confirm.
 - Capability is whatever `tools/list` returns for your principal — see
   [using-agents.md](./using-agents.md) and [MCP-RBAC.md](../MCP-RBAC.md).
+
+
+### Payment after a seat hold expires
+
+A captured group card payment is settled as a whole order. If all seats and any discount uses are still available, the order is reinstated. Otherwise the order is cancelled and a full refund is requested. A cancelled order does not mean that the refund has succeeded: the organizer activity records whether it succeeded, is pending, or failed and needs manual reconciliation. Contact the organizer before paying again. Duplicate payment deliveries do not create duplicate refunds.
+
+Opening a new group card checkout requires at least 32 minutes left on the hold (Stripe requires 30 minutes, plus a transport margin). An existing open checkout can be reopened until the hold expires; refusing a new checkout does not release a valid hold.
+
+For invoices, the organizer's **Mark paid** action rechecks released seats and discount uses. If either is unavailable, it leaves the invoice outstanding and explains why. This action records payment; it does not charge or refund a bank transfer. Reconcile any money received outside ConferenceOS before retrying.

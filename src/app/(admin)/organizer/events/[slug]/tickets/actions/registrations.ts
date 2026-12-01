@@ -4,6 +4,7 @@
  * Copyright (c) 2026 Mark R. Hinkle
  * SPDX-License-Identifier: AGPL-3.0-or-later
  */
+import { assertDiscountUsable, DiscountNotUsableError } from '@/lib/discount-usage';
 import { prisma } from "@/lib/db";
 import { syncGroupSeatStatus } from "@/lib/registrations/group-seat-state";
 import { requireEventPermission, requireSiteAdmin } from "@/lib/event-permission";
@@ -132,6 +133,7 @@ export async function markInvoicePaid(invoiceId: string, eventId: string) {
           registration.status === 'CANCELLED' ||
           (registration.status === 'PENDING' && !hasActiveInventoryReservation(registration, now));
         if (reservationExpired) {
+          await assertDiscountUsable(tx, { eventId, discountCodeId: registration.discountCodeId, now });
           const [ticketOccupied, eventOccupied] = await Promise.all([
             tx.registration.count({
               where: {
@@ -203,7 +205,7 @@ export async function markInvoicePaid(invoiceId: string, eventId: string) {
     revalidatePath(`/organizer/events/${result.slug}/tickets`);
     return { data: result };
   } catch (error) {
-    if (error instanceof TicketInventoryError) return { error: error.message };
+    if (error instanceof TicketInventoryError || error instanceof DiscountNotUsableError) return { error: error.message };
     return { error: error instanceof Error ? error.message : 'Failed to mark invoice paid' };
   }
 }

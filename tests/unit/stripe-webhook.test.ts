@@ -27,6 +27,7 @@ const mocks = vi.hoisted(() => ({
   activityOutcomes: [] as ('real' | 'reject' | 'throw')[],
   pendingRefundUpsert: vi.fn(),
   pendingRefundFindUnique: vi.fn(),
+  pendingRefundFindFirst: vi.fn(),
   pendingRefundUpdateMany: vi.fn(),
   domainEventFindUnique: vi.fn(),
   domainEventUpdate: vi.fn(),
@@ -44,6 +45,7 @@ vi.mock('@/lib/db', () => ({
     // resolve to 'succeeded' synchronously.
     pendingRefund: {
       upsert: mocks.pendingRefundUpsert,
+      findFirst: mocks.pendingRefundFindFirst,
       findUnique: mocks.pendingRefundFindUnique,
       updateMany: mocks.pendingRefundUpdateMany,
     },
@@ -534,6 +536,7 @@ function groupOrderForSeats(seats: MemoryRow[], totalCapacity: number | null): M
         id: row.id,
         status: row.status,
         ticketTypeId: row.ticketTypeId,
+        discountCodeId: row.discountCodeId,
         createdAt: row.createdAt,
         inventoryExpiresAt: row.inventoryExpiresAt,
         ticketType: row.ticketType,
@@ -1126,7 +1129,71 @@ describe('Stripe inventory webhook', () => {
     for (let retry = 0; retry < 2; retry++) expect((await POST(webhookRequest())).status).toBe(200);
     expect(pendingRefundRows).toEqual([expect.objectContaining({ stripeRefundId: 're_cleanup', status: 'FAILED', subjectId: 'group-order-1' })]);
     expect(mem.groupOrders?.[0]?.status).toBe('CANCELLED');
-    expect(rejectedDurableRows()[0]?.summary).toBe('Captured payment not confirmed — group order cancelled, refund FAILED (manual reconciliation required)');
+    expect((rejectedDurableRows()[0]?.payload as MemoryRow).summary).toBe('Captured payment not confirmed: group order is CANCELLED (REFUND FAILED — manual reconciliation required)');
+  });
+
+  it('refunds a captured group payment without reinstating an organizer-revoked seat (#524)', async () => {
+    const seat = { ...expiredGroupSeat('seat-1', 'ticket-1', 1), status: 'CANCELLED' };
+    const order = groupOrderForSeats([seat], 1);
+    order.seats = [{ registration: seat, revokedAt: new Date() }];
+    const mem = createInventoryMemory({ registrations: [seat], groupOrders: [order] });
+    mocks.transaction.mockImplementation(mem.transaction);
+    mocks.constructEvent.mockReturnValue(completedGroupEvent());
+    expect((await POST(webhookRequest())).status).toBe(200);
+    expect(mem.registrations[0]?.status).toBe('CANCELLED');
+    expect(mem.groupOrders?.[0]?.status).toBe('CANCELLED');
+    expect(mocks.refundsCreate).toHaveBeenCalledTimes(1);
+  });
+
+  it('refunds an expired single-card hold when its discount use was reassigned (#524)', async () => {
+    const registration = pendingRegistration({ createdAt: new Date(0), inventoryExpiresAt: new Date(0), discountCodeId: 'discount', ticketType: { quantity: 10 }, event: { totalCapacity: 10 } });
+    const mem = createInventoryMemory({ registrations: [registration, { id: 'other', status: 'CONFIRMED', eventId: 'event-1', ticketTypeId: 'ticket-1', discountCodeId: 'discount' }] });
+    mocks.transaction.mockImplementation((operation, options) => mem.transaction(tx => operation(Object.assign(tx, {
+      discountCode: { findFirst: async () => ({ id: 'discount', eventId: 'event-1', code: 'LAST', maxUses: 1, expiresAt: null }) },
+    })), options));
+    mocks.constructEvent.mockReturnValue(completedEvent());
+    expect((await POST(webhookRequest())).status).toBe(200);
+    expect(mem.registrations[0]?.status).toBe('CANCELLED');
+    expect(mocks.refundsCreate).toHaveBeenCalledTimes(1);
+    expect(rejectedActivities()[0]?.fields).toMatchObject({ reason: 'discount_unavailable' });
+  });
+
+  it('refunds all group seats when only one discount use remains (#524)', async () => {
+    const seats = ['seat-1', 'seat-2'].map(id => ({ ...expiredGroupSeat(id, 'ticket-1', 2), status: 'CANCELLED', discountCodeId: 'discount' }));
+    const mem = createInventoryMemory({ registrations: seats, groupOrders: [groupOrderForSeats(seats, 2)] });
+    mocks.transaction.mockImplementation((operation, options) => mem.transaction(tx => operation(Object.assign(tx, {
+      discountCode: { findFirst: async () => ({ id: 'discount', eventId: 'event-1', code: 'LAST', maxUses: 1, expiresAt: null }) },
+    })), options));
+    mocks.constructEvent.mockReturnValue(completedGroupEvent());
+    expect((await POST(webhookRequest())).status).toBe(200);
+    expect(mem.registrations.map(row => row.status)).toEqual(['CANCELLED', 'CANCELLED']);
+    expect(mem.groupOrders?.[0]?.status).toBe('CANCELLED');
+    expect(mocks.refundsCreate).toHaveBeenCalledTimes(1);
+    expect(rejectedActivities()[0]?.fields).toMatchObject({ reason: 'discount_unavailable' });
+  });
+
+  it('does not call Stripe again after a durable successful group refund (#524)', async () => {
+    const seat = { ...expiredGroupSeat('seat-1', 'ticket-1', 0), status: 'CANCELLED' };
+    const mem = createInventoryMemory({ registrations: [seat], groupOrders: [groupOrderForSeats([seat], 0)] });
+    mocks.transaction.mockImplementation(mem.transaction);
+    mocks.constructEvent.mockReturnValue(completedGroupEvent());
+    expect((await POST(webhookRequest())).status).toBe(200);
+    mocks.domainEventFindUnique.mockResolvedValue(rejectedDurableRows()[0]);
+    expect((await POST(webhookRequest())).status).toBe(200);
+    expect(mocks.refundsCreate).toHaveBeenCalledTimes(1);
+    expect((rejectedDurableRows()[0]?.payload as MemoryRow).summary).toBe('Captured payment not confirmed: group order is CANCELLED (refunded)');
+  });
+
+  it('records a durable failed refund attempt when the provider throws before returning an ID (#524)', async () => {
+    const seat = { ...expiredGroupSeat('seat-1', 'ticket-1', 0), status: 'CANCELLED' };
+    const mem = createInventoryMemory({ registrations: [seat], groupOrders: [groupOrderForSeats([seat], 0)] });
+    mocks.transaction.mockImplementation(mem.transaction);
+    mocks.constructEvent.mockReturnValue(completedGroupEvent());
+    mocks.refundsCreate.mockRejectedValueOnce(new Error('synthetic unavailable'));
+    expect((await POST(webhookRequest())).status).toBe(200);
+    expect(pendingRefundRows).toEqual([expect.objectContaining({ status: 'FAILED', subjectId: 'group-order-1', lastError: 'Refund creation could not be confirmed. Retry the original payment webhook with the same refund idempotency key; manual reconciliation is required until resolved.' })]);
+    expect((await POST(webhookRequest())).status).toBe(200);
+    expect(pendingRefundRows).toEqual([expect.objectContaining({ stripeRefundId: 're_test_1', status: 'SUCCEEDED', lastError: null })]);
   });
 
   it('refunds a legacy group payment after the one-hour ceiling when inventory was reassigned (#524)', async () => {

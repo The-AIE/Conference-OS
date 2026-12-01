@@ -42,6 +42,7 @@ import {
   rejectedRefundScope,
   refundCapturedPayment,
 } from '@/lib/payments/rejected-payment-refund';
+import { assertDiscountUsable, DiscountNotUsableError } from '@/lib/discount-usage';
 import { invalidatePublicTicketRemainingCounts } from '@/lib/public-ticket-remaining-cache';
 
 const log = createLogger('stripe-webhook');
@@ -150,6 +151,7 @@ async function confirmPaidRegistration(session: Stripe.Checkout.Session) {
         paidAmountCents: true,
         stripeCheckoutSessionId: true,
         ticketTypeId: true,
+        discountCodeId: true,
         createdAt: true,
         inventoryExpiresAt: true,
         ticketType: { select: { quantity: true } },
@@ -284,6 +286,13 @@ async function confirmPaidRegistration(session: Stripe.Checkout.Session) {
     // transaction before turning that expired row into a sold seat.
     const now = new Date();
     if (!hasActiveInventoryReservation(registration, now)) {
+      let discountUnavailable = false;
+      try {
+        await assertDiscountUsable(tx, { eventId, discountCodeId: registration.discountCodeId, now });
+      } catch (error) {
+        if (!(error instanceof DiscountNotUsableError)) throw error;
+        discountUnavailable = true;
+      }
       const [ticketOccupied, eventOccupied] = await Promise.all([
         tx.registration.count({
           where: occupyingInventoryWhere(
@@ -302,7 +311,7 @@ async function confirmPaidRegistration(session: Stripe.Checkout.Session) {
       ]);
 
       if (
-        ticketOccupied >= registration.ticketType.quantity ||
+        discountUnavailable || ticketOccupied >= registration.ticketType.quantity ||
         (registration.event.totalCapacity != null &&
           eventOccupied >= registration.event.totalCapacity)
       ) {
@@ -321,7 +330,7 @@ async function confirmPaidRegistration(session: Stripe.Checkout.Session) {
           registration: updated,
           newlyConfirmed: false,
           demoModeRejected: true as const,
-          rejectReason: 'inventory_reassigned' as const,
+          rejectReason: discountUnavailable ? 'discount_unavailable' as const : 'inventory_reassigned' as const,
           rejectedPayment: {
             sessionPaymentIntentId: stripePaymentId,
             sessionPaidAmountCents: paidAmount,
@@ -362,11 +371,13 @@ async function confirmPaidGroupOrder(session: Stripe.Checkout.Session) {
         event: { select: { totalCapacity: true, demoMode: true } },
         seats: {
           select: {
+            revokedAt: true,
             registration: {
               select: {
                 id: true,
                 status: true,
                 ticketTypeId: true,
+                discountCodeId: true,
                 inventoryExpiresAt: true,
                 createdAt: true,
                 ticketType: { select: { name: true, quantity: true } },
@@ -463,8 +474,15 @@ async function confirmPaidGroupOrder(session: Stripe.Checkout.Session) {
     for (const seat of order.seats) {
       const registration = seat.registration;
       if (!registration) throw new Error('Group seat has no inventory registration');
-      if (registration.status !== 'PENDING') throw new Error('Group seat is no longer awaiting payment');
-      if (!hasActiveInventoryReservation(registration, now)) {
+      if (registration.status !== 'PENDING' && registration.status !== 'CANCELLED') throw new Error('Group seat is no longer awaiting payment');
+      if (seat.revokedAt || !hasActiveInventoryReservation(registration, now)) {
+        let discountUnavailable = false;
+        try {
+          await assertDiscountUsable(tx, { eventId, discountCodeId: registration.discountCodeId, now });
+        } catch (error) {
+          if (!(error instanceof DiscountNotUsableError)) throw error;
+          discountUnavailable = true;
+        }
         const [ticketOccupied, eventOccupied] = await Promise.all([
           tx.registration.count({ where: { ...occupyingInventoryWhere({ ticketTypeId: registration.ticketTypeId }, now), id: { not: registration.id } } }),
           order.event.totalCapacity == null ? Promise.resolve(0) : tx.registration.count({ where: { ...occupyingInventoryWhere({ eventId }, now), id: { not: registration.id } } }),
@@ -473,7 +491,7 @@ async function confirmPaidGroupOrder(session: Stripe.Checkout.Session) {
         const eventFull =
           order.event.totalCapacity != null &&
           eventOccupied >= order.event.totalCapacity;
-        if (ticketSoldOut || eventFull) {
+        if (seat.revokedAt || discountUnavailable || ticketSoldOut || eventFull) {
           // Cancel every seat, including those reserved earlier in this transaction, and refund the captured
           // group payment. A later delivery must not confirm the rejected order merely because a seat becomes
           // free.
@@ -501,7 +519,7 @@ async function confirmPaidGroupOrder(session: Stripe.Checkout.Session) {
             order: updated,
             newlyConfirmed: false,
             demoModeRejected: true as const,
-            rejectReason: 'inventory_reassigned' as const,
+            rejectReason: seat.revokedAt ? 'already_cancelled' as const : discountUnavailable ? 'discount_unavailable' as const : 'inventory_reassigned' as const,
             rejectedPayment: {
               sessionPaymentIntentId: stripePaymentId,
               refundScope: rejectedRefundScope(rowScope, true, stripePaymentId),

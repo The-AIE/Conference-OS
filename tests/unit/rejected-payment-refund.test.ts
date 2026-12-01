@@ -14,12 +14,15 @@ const mocks = vi.hoisted(() => ({
   refundsCreate: vi.fn(),
   refundsRetrieve: vi.fn(),
   pendingRefundUpsert: vi.fn(),
+  pendingRefundUpdateMany: vi.fn(),
 }));
 
 vi.mock('@/lib/db', () => ({
   prisma: {
+    domainEvent: { findUnique: async () => null },
     pendingRefund: {
       upsert: mocks.pendingRefundUpsert,
+      updateMany: mocks.pendingRefundUpdateMany,
     },
   },
 }));
@@ -52,6 +55,11 @@ function paidSession(): Stripe.Checkout.Session {
 beforeEach(() => {
   vi.clearAllMocks();
   pendingRefundRows.length = 0;
+  mocks.pendingRefundUpdateMany.mockImplementation(async ({ where, data }: { where: MemoryRow; data: MemoryRow }) => {
+    const matches = pendingRefundRows.filter(row => row.stripeRefundId === where.stripeRefundId && row.status === where.status);
+    for (const row of matches) Object.assign(row, data);
+    return { count: matches.length };
+  });
   mocks.refundsCreate.mockResolvedValue({ id: 're_test_1', status: 'succeeded' });
   mocks.refundsRetrieve.mockResolvedValue({ id: 're_test_1', status: 'pending' });
   mocks.pendingRefundUpsert.mockImplementation(
@@ -96,7 +104,7 @@ describe('refundCapturedPayment', () => {
     expect(pendingRefundRows).toEqual([]);
   });
 
-  it('returns failed and writes no PendingRefund row when refunds.create throws', async () => {
+  it('returns failed and persists a reconciliation marker when refunds.create throws', async () => {
     mocks.refundsCreate.mockRejectedValue(new Error('stripe unavailable'));
 
     const outcome = await refundCapturedPayment(
@@ -106,8 +114,12 @@ describe('refundCapturedPayment', () => {
     );
 
     expect(outcome).toBe('failed');
-    expect(mocks.pendingRefundUpsert).not.toHaveBeenCalled();
-    expect(pendingRefundRows).toEqual([]);
+    expect(mocks.pendingRefundUpsert).toHaveBeenCalledTimes(1);
+    expect(pendingRefundRows).toEqual([{
+      stripeRefundId: 'uncreated:registration-1', paymentIntentId: 'pi_test_1',
+      subjectKind: 'REGISTRATION', subjectId: 'registration-1', eventId: 'event-1', status: 'FAILED',
+      lastError: 'Refund creation could not be confirmed. Retry the original payment webhook with the same refund idempotency key; manual reconciliation is required until resolved.',
+    }]);
   });
 
   it('writes a PENDING PendingRefund when Stripe returns pending', async () => {

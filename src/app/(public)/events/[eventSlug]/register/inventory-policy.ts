@@ -8,3 +8,13 @@ export const UNPAID_ORDER_HOLD_MINUTES = 60;
 export const UNPAID_ORDER_HOLD_MS = UNPAID_ORDER_HOLD_MINUTES * 60 * 1000;
 export const UNPAID_ORDER_HOLD_NOTICE =
   `Unpaid invoice and group orders hold seats for up to ${UNPAID_ORDER_HOLD_MINUTES} minutes. Invoice payment terms do not extend the hold. After it expires, ticket confirmation depends on availability.`;
+
+export const LEGACY_PENDING_HOLD_MS = 45 * 60 * 1000;
+export function inventoryHoldCutoffs(now: Date) {
+  return {
+    unpaidHoldCutoff: new Date(now.getTime() - UNPAID_ORDER_HOLD_MS),
+    legacyHoldCutoff: new Date(now.getTime() - LEGACY_PENDING_HOLD_MS),
+  };
+}
+export const CANCELLED_GROUP_PAYMENT_NOTICE =
+  "This group order is cancelled and its seats are not confirmed. If you paid, contact the organizer to check whether your refund has succeeded, is pending, or needs manual reconciliation.";

@@ -48,6 +48,11 @@ const originalStripeKey = process.env.STRIPE_SECRET_KEY;
 
 beforeEach(() => {
   vi.clearAllMocks();
+  mocks.groupOrderUpdateMany.mockResolvedValue({ count: 1 });
+  mocks.transaction.mockImplementation(async work => typeof work === 'function' ? work({
+    groupOrder: { updateMany: mocks.groupOrderUpdateMany },
+    registration: { updateMany: mocks.registrationUpdateMany },
+  }) : Promise.all(work));
   process.env.STRIPE_SECRET_KEY = "sk_test_group";
 });
 
@@ -482,4 +487,22 @@ it('refuses a too-short new checkout without cancelling a valid hold (#524)', as
   expect(mocks.registrationUpdateMany).not.toHaveBeenCalled();
   expect(mocks.groupOrderUpdate).not.toHaveBeenCalled();
   expect(mocks.sessionCreate).not.toHaveBeenCalled();
+});
+
+it('expires an open Stripe session when the group hold has actually expired (#524)', async () => {
+  const order = pendingGroupOrder({ stripeCheckoutSessionId: 'cs_old' });
+  for (const seat of order.seats) seat.registration.createdAt = new Date(0);
+  mocks.groupOrderFindUnique.mockResolvedValue(order);
+  mocks.sessionRetrieve.mockResolvedValue({ status: 'open' });
+  mocks.sessionExpire.mockResolvedValue({});
+  expect(new URL((await GET(checkoutRequest())).headers.get('location')!).searchParams.get('error')).toBe('The group seat hold expired; create a new order');
+  expect(mocks.sessionExpire).toHaveBeenCalledWith('cs_old');
+});
+it('does not cancel seats when payment wins the checkout-expiry race (#524)', async () => {
+  const order = pendingGroupOrder();
+  for (const seat of order.seats) seat.registration.createdAt = new Date(0);
+  mocks.groupOrderFindUnique.mockResolvedValue(order);
+  mocks.groupOrderUpdateMany.mockResolvedValue({ count: 0 });
+  await GET(checkoutRequest());
+  expect(mocks.registrationUpdateMany).not.toHaveBeenCalled();
 });
