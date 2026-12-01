@@ -25,6 +25,7 @@ function publicEventAccessRow(slug = 'event-one') {
   return {
     id: `evt-${slug}`,
     slug,
+    status: 'PUBLISHED',
     visibility: 'PUBLIC' as const,
     accessPasswordHash: null,
   };

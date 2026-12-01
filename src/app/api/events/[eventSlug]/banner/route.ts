@@ -8,7 +8,7 @@ import { CACHEABLE_EVENT_BANNER_DATA_URI } from "@/lib/event-card-presentation";
 /**
  * Some events store their banner as a base64 `data:` URI. Inlined into an
  * img src, that cover ships inside the page HTML on every view. This serves
- * the same bytes as a normal, cacheable image.
+ * the same bytes as a separate image response.
  *
  * Only events the public directory lists are served: published or completed,
  * and not a private (unlisted) event. A missing event and a banner that is

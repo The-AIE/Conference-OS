@@ -163,7 +163,7 @@ export const ROUTE_AUTH_INVENTORY: Record<string, RouteAuthGuardType> = {
   "src/app/api/public/brand/route.ts": "public",
   "src/app/api/public/bug-reports/route.ts": "public",
   "src/app/api/public/contact/route.ts": "public",
-  "src/app/api/public/custom-domain/route.ts": "public",
+  "src/app/api/public/custom-domain/route.ts": "event_password",
   "src/app/api/public/embed-access/route.ts": "capability_token",
   "src/app/api/public/next-event/route.ts": "public",
   "src/app/api/public/not-found/route.ts": "public",

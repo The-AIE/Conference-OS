@@ -71,8 +71,8 @@ export default async function EmbedSchedulePage({
     notFound();
   }
 
-  // Treat an enabled EmbedConfig with a nonempty allowlist as the organizer's explicit permission to
-  // embed a private event. Disabled configurations and empty allowlists fail closed.
+  // Middleware checks event access before page content or metadata. The embed
+  // capability and origin/IP allowlist impose additional restrictions here.
 
   const headerStore = await headers();
   const requestHost = hostFromOriginOrReferer(

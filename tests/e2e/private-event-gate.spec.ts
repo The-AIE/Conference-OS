@@ -18,6 +18,19 @@ test('private content never enters HTML or direct child RSC responses (#528)', a
       startTime: new Date('2026-01-02T10:00:00Z'), endTime: new Date('2026-01-02T11:00:00Z') } },
   } });
   try {
+    for (const path of [
+      `/api/public/quote-card-data?eventSlug=${slug}&quoteId=probe`,
+      `/api/public/session-card-data?eventSlug=${slug}&sessionId=probe`,
+      `/api/public/brand?slug=${slug}`,
+      `/api/og/quote-card?eventSlug=${slug}&quoteId=probe`,
+      `/api/og/speaker-card?eventSlug=${slug}&sessionId=probe`,
+      `/api/events/${slug}/tickets/validate-discount?code=probe`,
+    ]) {
+      const response = await request.get(path, { maxRedirects: 0 });
+      expect(response.status(), path).toBe(401);
+      expect(await response.text()).not.toContain(sentinel);
+      expect(response.headers()['cache-control']).toBe('private, no-store');
+    }
     const scenarios: Record<string, string>[] = [{}, { RSC: '1', 'next-url': `/events/${slug}/access`, 'x-pathname': `/events/${slug}/access`, 'x-invoke-path': `/events/${slug}/access` }];
     for (const headers of scenarios) {
       let url = `/events/${slug}/schedule`;

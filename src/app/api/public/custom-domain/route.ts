@@ -3,7 +3,7 @@
  * SPDX-License-Identifier: AGPL-3.0-or-later
  */
 
-import { NextResponse } from "next/server";
+import { NextResponse, type NextRequest } from "next/server";
 import { z } from "zod";
 import { isNextControlFlowError, parseQuery } from "@/lib/api-validation";
 import {
@@ -11,6 +11,7 @@ import {
   normalizeCustomDomain,
   normalizeHostHeader,
 } from "@/lib/custom-domain-core";
+import { requirePublicEventAccess } from '@/lib/public-event-access';
 import { prisma } from "@/lib/db";
 import { errorResponseFromUnknown } from "@/lib/errors";
 
@@ -21,10 +22,10 @@ const customDomainQuerySchema = z.object({
 export const dynamic = "force-dynamic";
 
 /**
- * Resolve a custom Host header to an event slug for middleware rewrites through a briefly cacheable
- * public lookup. Return 404 when no mapping exists.
+ * Resolve a custom Host header to an event slug for middleware rewrites for authorized callers through a
+ * non-cacheable lookup. Return 404 when no mapping exists.
  */
-export async function GET(request: Request) {
+export async function GET(request: NextRequest) {
   try {
     const parsed = parseQuery(customDomainQuerySchema, request);
     if (parsed instanceof Response) return parsed;
@@ -68,11 +69,13 @@ export async function GET(request: Request) {
       );
     }
 
+    const access = await requirePublicEventAccess(request, event.slug);
+    if (!access.ok) return access.response;
     return NextResponse.json(
       { slug: event.slug, host: domain, status: event.status },
       {
         headers: {
-          "Cache-Control": "public, s-maxage=60, stale-while-revalidate=300",
+          "Cache-Control": "private, no-store",
         },
       },
     );

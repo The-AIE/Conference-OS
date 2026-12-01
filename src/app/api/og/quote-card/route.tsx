@@ -47,7 +47,12 @@ export async function GET(req: NextRequest) {
   const dataUrl = new URL('/api/public/quote-card-data', configuredOrigin);
   dataUrl.searchParams.set('eventSlug', eventSlug);
   dataUrl.searchParams.set('quoteId', quoteId);
-  const apiRes = await fetch(dataUrl, { cache: 'no-store', headers: { cookie: req.headers.get('cookie') ?? '' } });
+  // The configured first-party origin needs only the event unlock and Clerk session.
+  // Do not forward unrelated cookies from a custom event domain.
+  const cookie = [`cos_evt_access_${eventSlug}`, '__session']
+    .map((name) => req.cookies.get(name)).filter((value) => value !== undefined)
+    .map(({ name, value }) => `${name}=${value}`).join('; ');
+  const apiRes = await fetch(dataUrl, { cache: 'no-store', headers: { cookie } });
 
   interface QuoteCardData {
     quoteText: string;

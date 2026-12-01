@@ -63,7 +63,9 @@ policy content, links, provider configuration, or schedule quality.
 Event pages, downloads, event-scoped APIs, and generated share images require a
 published or completed public event, a valid event unlock cookie, or event staff
 access. Private events without a password and unpublished events require staff
-access unless the visitor holds a valid unlock. Static assets remain public. Changing the event password invalidates earlier unlock cookies. The
+access unless the visitor holds a valid unlock. Schedule embeds, shared promoter reports, and demo previews use the same event
+access rule. Embed domain/IP restrictions and report tokens remain additional
+requirements. Static assets remain public. Changing the event password invalidates earlier unlock cookies. The
 access form allows ten attempts per event and client address in fifteen minutes
 when rate limiting is enabled. Production defaults to shared database buckets;
 local, test, and preview environments default to in-memory buckets.

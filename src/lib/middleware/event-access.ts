@@ -4,13 +4,17 @@
  */
 import { NextResponse, type NextRequest } from 'next/server';
 import { eventAccessCookieName, isEventAccessPath } from '@/lib/event-access';
-import { resolvePublicEventAccess } from '@/lib/public-event-access';
+import { resolvePublicEventAccess, resolveEventAccessReference } from '@/lib/public-event-access';
+
+export { resolveEventAccessReference };
 
 /** Run before any event render, including RSC navigation and custom-domain rewrites. */
 export async function enforceEventAccess(req: NextRequest, pathname = req.nextUrl.pathname) {
   const match = /^\/(?:api\/)?events\/([^/]+)(?:\/|$)/.exec(pathname);
   const queryKey = ({
+    '/demo-preview': 'event',
     '/api/checkout': 'eventSlug',
+    '/api/checkout/group': 'eventSlug',
     '/api/public/brand': 'slug',
     '/api/public/quote-card-data': 'eventSlug',
     '/api/public/session-card-data': 'eventSlug',
@@ -18,9 +22,13 @@ export async function enforceEventAccess(req: NextRequest, pathname = req.nextUr
     '/api/og/speaker-card': 'eventSlug',
   } as Record<string, string>)[pathname.replace(/\/$/, '')];
   const rawSlug = match?.[1] ?? (queryKey ? req.nextUrl.searchParams.get(queryKey) : null);
-  if (!rawSlug) return null;
+  const embed = /^\/embed\/([^/]+)\/schedule\/?$/.exec(pathname);
+  const report = /^\/reports\/([^/]+)\/?$/.exec(pathname);
+  if (!rawSlug && !embed && !report) return null;
   try {
-    const slug = match ? decodeURIComponent(rawSlug) : rawSlug;
+    const slug = rawSlug ? (match ? decodeURIComponent(rawSlug) : rawSlug)
+      : await resolveEventAccessReference(embed ? 'embed' : 'report', decodeURIComponent((embed ?? report)![1]));
+    if (!slug) return new NextResponse(null, { status: 404, headers: { 'Cache-Control': 'private, no-store' } });
     if (match && isEventAccessPath(pathname, match[1])) return null;
     const access = await resolvePublicEventAccess(slug, req.cookies.get(eventAccessCookieName(slug))?.value, { request: req });
     if (access.ok) return null;

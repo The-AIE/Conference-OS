@@ -162,7 +162,7 @@ describe("middleware fail-closed without Clerk (#385 #386)", () => {
     delete process.env.NEXT_PUBLIC_CLERK_PUBLISHABLE_KEY;
     vi.doMock("@/lib/db", () => ({
       prisma: { event: { findUnique: vi.fn().mockResolvedValue({
-        id: "public-event", slug: "ai-space-jam", visibility: "PUBLIC", accessPasswordHash: null,
+        id: "public-event", slug: "ai-space-jam", status: "PUBLISHED", visibility: "PUBLIC", accessPasswordHash: null,
       }) } },
     }));
 

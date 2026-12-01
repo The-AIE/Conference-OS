@@ -92,7 +92,6 @@ it('rejects stale and forged cookies at the middleware boundary (#528)', async (
   }
 });
 it('gates custom-domain rewrites without caching the access redirect (#528)', async () => {
-  vi.stubGlobal('fetch', vi.fn(async () => Response.json({ slug: 'gated' })));
   for (const path of ['/', '/schedule']) {
     const response = await middleware(new NextRequest(`https://private.example${path}`, {
       headers: { host: 'private.example' },

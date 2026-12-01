@@ -61,7 +61,7 @@ const APPROVED_DECLARATION_EDITS = new Map([
   }],
   ["rewriteCustomDomainHost", {
     before: "014d226f08feaacf8d3697f93f0e87c1cca56c3901ebd628d48f83433fd44c37",
-    after: "f58f209f915fd0e141589c3c844f6f27810bb331d3326b6749fbcb8ad5ed481e",
+    after: "e8e75f0503ee21c5d342daa6f1a4b1ba1d941b908737d3e8767d156a6ff6c9c2",
   }],
 ]);
 
@@ -69,7 +69,7 @@ const APPROVED_DECLARATION_ADDITIONS = new Map([
   ["enforceEventAccess", {
     file: "src/lib/middleware/event-access.ts",
     kind: "function",
-    after: "4a05c8d59efc5e37f71ab4ece22e489c483c41ae252d4f4d5c7ad64f2d53ab9c",
+    after: "e1701d105e98119224a8fa439cddcdab1fabeec70af69a220ed720b8cb88c665",
   }],
 ]);
 

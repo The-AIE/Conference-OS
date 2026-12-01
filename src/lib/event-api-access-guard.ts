@@ -5,17 +5,25 @@
 import { sourceHasMarker } from '@/lib/route-auth-inventory';
 
 // Exact routes only. New handlers must call the shared access check or be reviewed here.
+// Each entry is exercised against middleware by the inventory test.
+export const EVENT_API_MIDDLEWARE_ROUTES: Record<string, string> = {
+  "src/app/api/checkout/group/route.ts": "/api/checkout/group?eventSlug=gated",
+  "src/app/api/checkout/route.ts": "/api/checkout?eventSlug=gated",
+  "src/app/api/events/[eventSlug]/banner/route.ts": "/api/events/gated/banner",
+  "src/app/api/events/[eventSlug]/media/resources/[accessToken]/download/route.ts": "/api/events/gated/media/resources/resource/download",
+  "src/app/api/events/[eventSlug]/notify/route.ts": "/api/events/gated/notify",
+  "src/app/api/events/[eventSlug]/tickets/validate-discount/route.ts": "/api/events/gated/tickets/validate-discount",
+  "src/app/api/og/quote-card/route.tsx": "/api/og/quote-card?eventSlug=gated",
+  "src/app/api/og/speaker-card/route.tsx": "/api/og/speaker-card?eventSlug=gated",
+  "src/app/api/public/brand/route.ts": "/api/public/brand?slug=gated",
+  "src/app/api/public/quote-card-data/route.ts": "/api/public/quote-card-data?eventSlug=gated",
+};
+
 export const EVENT_API_ACCESS_EXCEPTIONS: Record<string, string> = {
   "src/app/api/admin/reviews/[id]/route.ts": "Authenticated admin route; no anonymous content.",
   "src/app/api/admin/sessions/[sessionId]/suggest-images/route.ts": "Authenticated admin route; no anonymous content.",
   "src/app/api/booth/leads/route.ts": "Booth staff capability authorizes lead ingestion; no anonymous event content.",
-  "src/app/api/checkout/group/route.ts": "Group order capability authorizes this checkout.",
-  "src/app/api/checkout/route.ts": "Middleware resolves eventSlug; registration ownership is additionally checked by the handler.",
   "src/app/api/docs/route.ts": "Static API documentation; no event records.",
-  "src/app/api/events/[eventSlug]/banner/route.ts": "Middleware resolves the path slug before returning banner bytes.",
-  "src/app/api/events/[eventSlug]/media/resources/[accessToken]/download/route.ts": "Middleware resolves the path slug; the handler additionally validates the resource capability.",
-  "src/app/api/events/[eventSlug]/notify/route.ts": "Middleware resolves the path slug before interest writes.",
-  "src/app/api/events/[eventSlug]/tickets/validate-discount/route.ts": "Middleware resolves the path slug before discount data.",
   "src/app/api/health/rate-limit/route.ts": "Service health only; no event records.",
   "src/app/api/health/route.ts": "Service health only; no event records.",
   "src/app/api/inbound-email/route.ts": "Signature-verified provider webhook.",
@@ -37,18 +45,13 @@ export const EVENT_API_ACCESS_EXCEPTIONS: Record<string, string> = {
   "src/app/api/oauth/authorize/route.ts": "Authenticated consent flow; no anonymous event content.",
   "src/app/api/oauth/register/route.ts": "OAuth client registration; no event content.",
   "src/app/api/oauth/token/route.ts": "OAuth credential exchange; no event content.",
-  "src/app/api/og/quote-card/route.tsx": "Middleware resolves eventSlug; data lookup also binds quoteId to that event.",
-  "src/app/api/og/speaker-card/route.tsx": "Middleware resolves eventSlug; data lookup also binds sessionId to that event.",
   "src/app/api/profile/meetup/route.ts": "Authenticated user profile only.",
   "src/app/api/profile/route.ts": "Authenticated user profile only.",
-  "src/app/api/public/brand/route.ts": "Middleware resolves slug when present; omitted slug returns organization branding only.",
   "src/app/api/public/bug-reports/route.ts": "Write-only bug report intake; no event content is returned.",
   "src/app/api/public/contact/route.ts": "Write-only featured-event support intake; no event content is returned.",
-  "src/app/api/public/custom-domain/route.ts": "Routing bootstrap returns host/slug/status only; mapped content is gated separately.",
   "src/app/api/public/embed-access/route.ts": "Embed capability returns framing policy only, not event content.",
   "src/app/api/public/next-event/route.ts": "Site-wide listing takes no event identifier; publication/visibility filtering belongs to #560.",
   "src/app/api/public/not-found/route.ts": "Write-only missing-page telemetry; no event content is returned.",
-  "src/app/api/public/quote-card-data/route.ts": "Middleware resolves eventSlug; query binds quoteId to that event.",
   "src/app/api/public/report-problem/route.ts": "Write-only problem intake; no event content is returned.",
   "src/app/api/push/subscribe/route.ts": "Signed-in identity or preference capability authorizes subscription management.",
   "src/app/api/push/vapid-key/route.ts": "Public push configuration; no event records.",
@@ -70,9 +73,9 @@ export const EVENT_API_ACCESS_EXCEPTIONS: Record<string, string> = {
   "src/app/api/webhooks/twilio/sms/route.ts": "Signature-verified provider webhook.",
 };
 
-export function eventApiAccessViolations(sources: Record<string, string>, exceptions = EVENT_API_ACCESS_EXCEPTIONS): string[] {
+export function eventApiAccessViolations(sources: Record<string, string>, exceptions = EVENT_API_ACCESS_EXCEPTIONS, middleware = EVENT_API_MIDDLEWARE_ROUTES): string[] {
   return Object.keys(sources).filter((path) =>
     !sourceHasMarker(sources[path], { text: 'requirePublicEventAccess', call: true }) &&
-    !Object.hasOwn(exceptions, path)
+    !Object.hasOwn(exceptions, path) && !Object.hasOwn(middleware, path)
   );
 }

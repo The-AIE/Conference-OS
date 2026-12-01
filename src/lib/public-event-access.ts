@@ -123,3 +123,15 @@ export function publicEventNeedsUnlock(
 ): boolean {
   return eventNeedsPasswordGate(visibility, accessPasswordHash);
 }
+
+/** Resolve event ownership without returning event content to a visitor. */
+export async function resolveEventAccessReference(kind: 'embed' | 'report' | 'domain', value: string) {
+  if (kind === 'domain') {
+    return (await prisma.event.findUnique({ where: { customDomain: value }, select: { slug: true } }))?.slug;
+  }
+  const select = { event: { select: { slug: true } } };
+  const record = kind === 'embed'
+    ? await prisma.embedConfig.findUnique({ where: { token: value }, select })
+    : await prisma.promoterReport.findUnique({ where: { token: value }, select });
+  return record?.event.slug;
+}

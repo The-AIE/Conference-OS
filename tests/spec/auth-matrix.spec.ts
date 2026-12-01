@@ -128,7 +128,7 @@ describe('fail-closed authentication (BACKLOG B-1)', () => {
     vi.doMock('@/lib/db', () => ({
       prisma: { event: { findUnique: vi.fn(async ({ where }: { where: { slug: string } }) =>
         ['test-event', 'x'].includes(where.slug)
-          ? { id: where.slug, slug: where.slug, visibility: 'PUBLIC', accessPasswordHash: null }
+          ? { id: where.slug, slug: where.slug, status: 'PUBLISHED', visibility: 'PUBLIC', accessPasswordHash: null }
           : null,
       ) } },
     }));

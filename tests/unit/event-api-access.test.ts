@@ -6,12 +6,13 @@ import { beforeEach, expect, it, vi } from 'vitest';
 import { NextRequest } from 'next/server';
 import { unstable_doesMiddlewareMatch } from 'next/experimental/testing/server';
 const mocks = vi.hoisted(() => ({ event: vi.fn(), staff: vi.fn() }));
-vi.mock('@/lib/db', () => ({ prisma: { event: { findUnique: mocks.event } } }));
+vi.mock('@/lib/db', () => ({ prisma: { event: { findUnique: mocks.event }, embedConfig: { findUnique: async () => ({ event: { slug: 'gated' } }) }, promoterReport: { findUnique: async () => ({ event: { slug: 'gated' } }) } } }));
 vi.mock('@/lib/event-member', () => ({ getEventMemberAccess: mocks.staff }));
 import middleware, { config } from '@/middleware';
 import { resolvePublicEventAccess } from '@/lib/public-event-access';
 import { eventAccessCookieName, issueEventAccessToken } from '@/lib/event-access';
 const paths = [
+  "/api/checkout/group?eventSlug=gated&order=group",
   "/api/checkout?eventSlug=gated&registrationId=registration",
   '/api/public/quote-card-data?eventSlug=gated&quoteId=quote',
   '/api/public/session-card-data?eventSlug=gated&sessionId=session',
@@ -59,4 +60,39 @@ it('still matches generated event documents and icons (#528)', () => {
   for (const path of ['calendar.ics', 'sponsors/prospectus/pdf', 'icon/dark', 'apple-icon']) {
     expect(unstable_doesMiddlewareMatch({ config, nextConfig: {}, url: `/events/gated/${path}` })).toBe(true);
   }
+});
+it('rejects forged, rotated, and other-event cookies on API requests (#528)', async () => {
+  for (const token of ['forged.cookie', issueEventAccessToken('gated', 'old-hash'), issueEventAccessToken('other-event', 'current-hash')]) {
+    const response = await middleware(new NextRequest('https://conference.example/api/public/brand?slug=gated', {
+      headers: { cookie: `${eventAccessCookieName('gated')}=${token}` },
+    }));
+    expect(response.status).toBe(401);
+  }
+});
+it('uses the first decoded query value just like parseQuery and rejects lookup failures (#528)', async () => {
+  await middleware(new NextRequest('https://conference.example/api/public/brand?slug=%67ated&slug=other'));
+  expect(mocks.event.mock.calls.at(-1)?.[0].where).toEqual({ slug: 'gated' });
+  mocks.event.mockRejectedValue(new Error('unavailable'));
+  const response = await middleware(new NextRequest('https://conference.example/api/public/brand?slug=gated'));
+  expect(response.status).toBe(503);
+  expect(await response.text()).toBe('');
+});
+
+it('gates a schedule embed capability before page content or metadata (#528)', async () => {
+  const response = await middleware(new NextRequest('https://conference.example/embed/fixture-capability/schedule'));
+  expect(response.status).toBe(307);
+  expect(response.headers.get('location')).toContain('/events/gated/access');
+});
+
+it.each(['/reports/fixture-capability', '/demo-preview?event=gated'])('gates other event content at %s (#528)', async (path) => {
+  const response = await middleware(new NextRequest(`https://conference.example${path}`));
+  expect(response.status).toBe(307);
+  expect(response.headers.get('location')).toContain('/events/gated/access');
+});
+it('denies private custom-domain metadata from the public API (#528)', async () => {
+  const { GET } = await import('@/app/api/public/custom-domain/route');
+  const response = await GET(new NextRequest('https://conference.example/api/public/custom-domain?host=private.example'));
+  expect(response.status).toBe(401);
+  expect(await response.text()).not.toContain('PUBLISHED');
+  expect(response.headers.get('cache-control')).toBe('private, no-store');
 });

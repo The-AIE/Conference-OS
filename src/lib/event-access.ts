@@ -4,8 +4,8 @@
  */
 
 /**
- * Leave PUBLIC or null visibility listed and ungated, and make PRIVATE events unlisted but
- * link-accessible unless a password is configured. Password-protected events use bcrypt hashes and
+ * Password primitives only; public-event-access.ts also checks publication and staff access.
+ * Password-protected events use bcrypt hashes and
  * short-lived event-slug-scoped httpOnly cookies signed with HMAC-SHA256, base64url encoding, and
  * timing-safe verification.
  */

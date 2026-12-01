@@ -26,9 +26,9 @@ it.each([quote, speaker])('passes request credentials only to the configured car
   vi.stubEnv('NEXT_PUBLIC_APP_URL', 'https://conference.example');
   const fetch = vi.fn().mockResolvedValue(Response.json({ eventSlug: 'gated', eventName: 'Event', title: 'Session', sessionTitle: 'Session', quoteText: 'Quote', speakerName: 'Speaker' }));
   vi.stubGlobal('fetch', fetch);
-  const response = await handler(new NextRequest('https://spoofed.example/api/og/card?eventSlug=gated&quoteId=quote&sessionId=session', { headers: { cookie: 'cos_evt_access_gated=fixture' } }));
+  const response = await handler(new NextRequest('https://spoofed.example/api/og/card?eventSlug=gated&quoteId=quote&sessionId=session', { headers: { cookie: 'unrelated=private; cos_evt_access_gated=fixture; __session=staff-session' } }));
   expect(response.status).toBe(200);
   expect(response.headers.get('cache-control')).toBe('private, no-store');
   expect(String(fetch.mock.calls[0][0])).toMatch(/^https:\/\/conference\.example\/api\/public\//);
-  expect(fetch.mock.calls[0][1]).toMatchObject({ cache: 'no-store', headers: { cookie: 'cos_evt_access_gated=fixture' } });
+  expect(fetch.mock.calls[0][1]).toMatchObject({ cache: 'no-store', headers: { cookie: 'cos_evt_access_gated=fixture; __session=staff-session' } });
 });
