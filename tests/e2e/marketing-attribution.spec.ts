@@ -20,8 +20,7 @@ test.afterAll(async () => prisma.$disconnect());
 
 test("UTM first/last touch survives registration and reports paid revenue", async ({
   page,
-}, testInfo) => {
-  test.skip(testInfo.project.name !== "desktop-chrome");
+}) => {
   const databaseUrl = process.env.DATABASE_URL;
   const databaseHost = databaseUrl ? new URL(databaseUrl).hostname : "";
   test.skip(
@@ -38,8 +37,6 @@ test("UTM first/last touch survives registration and reports paid revenue", asyn
       startDate: new Date("2027-05-01T13:00:00.000Z"),
       endDate: new Date("2027-05-01T21:00:00.000Z"),
       status: "PUBLISHED",
-      // Public journeys require a published, public event. The crawler rechecks
-      // disappeared fixture links against refreshed sources before reporting them.
       visibility: "PUBLIC",
       ticketSaleOpen: true,
       totalCapacity: 20,
@@ -399,8 +396,7 @@ test("UTM first/last touch survives registration and reports paid revenue", asyn
 });
 
 for (const choice of ["undecided", "declined"] as const) {
-  test(`registration has no attribution when marketing consent is ${choice}`, async ({ page }, testInfo) => {
-    test.skip(testInfo.project.name !== "desktop-chrome");
+  test(`registration has no attribution when marketing consent is ${choice}`, async ({ page }) => {
     const databaseHost = process.env.DATABASE_URL ? new URL(process.env.DATABASE_URL).hostname : "";
     test.skip(!["localhost", "127.0.0.1"].includes(databaseHost), "Attribution E2E mutates only ephemeral local CI database");
     const unique = nanoid();
@@ -412,7 +408,7 @@ for (const choice of ["undecided", "declined"] as const) {
         startDate: new Date("2027-05-01T13:00:00.000Z"),
         endDate: new Date("2027-05-01T21:00:00.000Z"),
         status: "PUBLISHED",
-        visibility: "PRIVATE",
+        visibility: "PUBLIC",
         ticketSaleOpen: true,
         totalCapacity: 10,
         ticketTypes: { create: { name: "Community pass", price: 0, quantity: 10 } },
@@ -442,6 +438,8 @@ for (const choice of ["undecided", "declined"] as const) {
       await page.getByPlaceholder("John", { exact: true }).fill("Una");
       await page.getByPlaceholder("Doe", { exact: true }).fill("Attributed");
       await page.getByPlaceholder("john@example.com", { exact: true }).fill(registrationEmail);
+      // Use the keyboard while the undecided consent banner occupies mobile space.
+      await page.getByRole("checkbox", { name: /Terms of Service/i }).press("Space");
       await page.getByRole("checkbox", { name: /Terms of Service/i }).check();
       await page.getByRole("button", { name: "Proceed to Checkout" }).click();
       await expect(page).toHaveURL(/confirmation\?token=/);
