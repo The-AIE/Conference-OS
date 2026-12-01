@@ -12,20 +12,25 @@ import { afterEach, describe, expect, it, vi } from 'vitest';
 import { ParentSiteFooter } from '@/components/parent-site-footer';
 
 const legal = vi.hoisted(() => ({
+  slug: '',
+  access: vi.fn(),
+  brand: vi.fn(async (eventSlug: string) => ({ eventSlug })),
   product: [{ href: '/terms', label: 'Terms of Service' }],
   saved: null as { href: string; label: string }[] | null,
 }));
 
+vi.mock('@/lib/public-event-access', () => ({ resolvePublicEventAccess: legal.access }));
 vi.mock('next/headers', () => ({
+  cookies: async () => ({ get: () => undefined }),
   headers: async () => ({
     get: (name: string) => (name === 'x-pathname' ? '/' : null),
   }),
 }));
 
 vi.mock('@/lib/public-brand', () => ({
-  eventSlugFromPathname: () => '',
+  eventSlugFromPathname: () => legal.slug,
   emptyPublicBrand: (eventSlug: string) => ({ eventSlug }),
-  getPublicBrand: async () => ({ eventSlug: '' }),
+  getPublicBrand: legal.brand,
 }));
 
 vi.mock('@/lib/homepage-campaign-server', () => ({
@@ -77,8 +82,18 @@ function writeChrome(value: unknown): string {
 describe('public layout legal links follow the footer variant', () => {
   const previous = process.env.SITE_CHROME_CONFIG;
 
+  it('does not serialize an inaccessible event brand into the SSR shell (#528)', async () => {
+    legal.slug = 'private-event';
+    legal.access.mockResolvedValue({ ok: false, status: 401 });
+    const layout = await PublicLayout({ children: null });
+    expect(layout.props.initialBrand).toEqual({ eventSlug: '' });
+    expect(legal.brand).toHaveBeenCalledWith('', expect.anything());
+  });
+
   afterEach(() => {
     legal.saved = null;
+    legal.slug = '';
+    legal.brand.mockClear();
     if (previous === undefined) delete process.env.SITE_CHROME_CONFIG;
     else process.env.SITE_CHROME_CONFIG = previous;
   });
@@ -97,6 +112,8 @@ describe('public layout legal links follow the footer variant', () => {
   it('uses footer.defaultLegal for a brand footer when no SITE legal rows are saved', async () => {
     process.env.SITE_CHROME_CONFIG = writeChrome(BRAND);
     legal.saved = null;
+    legal.slug = '';
+    legal.brand.mockClear();
     const element = await PublicLayout({ children: 'Page' });
     expect(element.props.siteFooterLegal).toBeNull();
     const html = await footerHtml();
@@ -132,6 +149,8 @@ describe('public layout legal links follow the footer variant', () => {
   it('keeps the product legal list when the footer variant is product', async () => {
     process.env.SITE_CHROME_CONFIG = writeChrome({ presentation: 'compact' });
     legal.saved = null;
+    legal.slug = '';
+    legal.brand.mockClear();
     const element = await PublicLayout({ children: 'Page' });
     expect(element.props.siteFooterLegal).toEqual(legal.product);
     const html = await footerHtml();

@@ -2,6 +2,8 @@
  * Copyright (c) 2026 Mark R. Hinkle
  * SPDX-License-Identifier: AGPL-3.0-or-later
  */
+import { publicEventListingWhere } from '@/lib/public-event-listing';
+
 
 import type { ReactElement } from 'react';
 import { renderToStaticMarkup } from 'react-dom/server';
@@ -229,7 +231,7 @@ describe('TRACK_RECORD loader', () => {
     expect(result).toEqual({});
     expect(EVENTS).toHaveBeenCalledWith(
       expect.objectContaining({
-        where: expect.objectContaining({ eventType: 'CONFERENCE', status: { in: ['PUBLISHED', 'COMPLETED'] } }),
+        where: { AND: [publicEventListingWhere(), expect.objectContaining({ eventType: 'CONFERENCE', status: { in: ['PUBLISHED', 'COMPLETED'] } })] },
       }),
     );
   });
@@ -239,7 +241,7 @@ describe('TRACK_RECORD loader', () => {
     await loadTrackRecordData(ARGS);
     expect(EVENTS).toHaveBeenCalledWith(
       expect.objectContaining({
-        where: expect.objectContaining({ OR: [{ visibility: null }, { visibility: 'PUBLIC' }] }),
+        where: { AND: expect.arrayContaining([publicEventListingWhere()]) },
       }),
     );
   });

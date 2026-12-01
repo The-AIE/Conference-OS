@@ -254,3 +254,21 @@ Before announcing the event:
   assignment, and certificate state; a saved field alone cannot complete DNS.
 - **A setting is missing:** confirm the account's event permission and whether
   the feature is applicable to this event type or enabled installation.
+
+Private events are excluded from site-wide speaker directories, homepage event
+and sponsor lists, speaker previews, testimonials, and demo discovery. Selecting
+a private event as the homepage feature does not publish it there, on About, or
+in the shared featured-event navigation. Private events cannot be opened as
+anonymous demo previews. Public quote
+cards require a published quote and session; selected quotes are not public
+previews. Draft recap summaries are withheld from attendee page data.
+
+Site-wide discovery requires both public visibility (including legacy blank
+visibility) and a Published or Completed status. Draft, Coming Soon, Cancelled,
+and private events do not contribute event details, speakers, testimonials,
+sponsor logos, or featured-event content. Sponsors with no eligible event are
+also omitted. Site-wide legal pages use the featured event's refund date only
+when that event meets the same rule; otherwise they use the generic deadline.
+The organizer's quote-card preview and download controls appear only after both
+the quote and its session are published. Password-protected cards require an
+unlocked browser; an unlocked request forwards only that event's access cookie.

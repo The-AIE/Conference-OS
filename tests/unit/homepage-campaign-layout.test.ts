@@ -12,7 +12,12 @@ const mocks = vi.hoisted(() => ({
   getPublicSiteAnnouncement: vi.fn(async (): Promise<unknown> => null),
 }));
 
+vi.mock('@/lib/public-event-access', async (importOriginal) => ({
+  ...await importOriginal<typeof import('@/lib/public-event-access')>(),
+  resolvePublicEventAccess: async () => ({ ok: true }),
+}));
 vi.mock('next/headers', () => ({
+  cookies: async () => ({ get: () => undefined }),
   headers: async () => ({
     get: (name: string) => (name === 'x-pathname' ? mocks.pathname : null),
   }),

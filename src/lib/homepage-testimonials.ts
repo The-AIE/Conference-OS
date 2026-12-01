@@ -2,6 +2,8 @@
  * Copyright (c) 2026 Mark R. Hinkle
  * SPDX-License-Identifier: AGPL-3.0-or-later
  */
+import { publicEventListingWhere } from '@/lib/public-event-listing';
+
 
 import "server-only";
 
@@ -68,9 +70,7 @@ function databaseErrorCode(error: unknown): string | null {
  * The public site has one Organization singleton and Event has no tenant key.
  * A valid singleton id therefore gates the site-wide testimonial read, while
  * consent, moderation status, and the explicit homepage/social-proof feature
- * flag constrain every returned row. The established cross-event social-proof
- * loader also treats isHighlighted as the publication opt-in without filtering
- * Event.visibility, preserving explicitly curated historical testimonials.
+ * flag and public event visibility constrain every returned row.
  */
 export const loadTestimonialsData: SectionDataLoader = async ({ orgId }) => {
   const empty = Object.freeze([]) as readonly HomepageTestimonial[];
@@ -83,6 +83,7 @@ export const loadTestimonialsData: SectionDataLoader = async ({ orgId }) => {
       where: {
         status: "APPROVED",
         isHighlighted: true,
+        event: publicEventListingWhere(),
         consentedAt: { not: null },
       },
       orderBy: [{ orderIndex: "asc" }, { createdAt: "asc" }, { id: "asc" }],

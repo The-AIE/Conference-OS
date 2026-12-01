@@ -238,7 +238,7 @@ const manualSchema = z.object({
   speakerName: z.string().max(120).optional(),
 });
 
-/** Add a single manual quote as SELECTED (ready for card download). */
+/** Add a single manual quote as SELECTED for organizer review. */
 export async function createManualPullQuote(input: z.infer<typeof manualSchema>) {
   const parsed = manualSchema.safeParse(input);
   if (!parsed.success) {
