@@ -11,7 +11,8 @@ import { assertNotBot } from '@/lib/bot-protection';
 import {
   buildConfirmationUrl,
   confirmationCapabilityCookieName,
-  confirmationTokenProvesRegistration,
+  verifyConfirmationToken,
+  type ConfirmationTokenPayload,
 } from '@/lib/confirmation-token';
 import {
   canAccessRegistrationAsOwner,
@@ -50,28 +51,18 @@ async function readAnonymousOwnerProof(
   eventSlug: string,
   registrationId: string,
   confirmationToken?: string | null
-): Promise<boolean> {
-  if (
-    confirmationTokenProvesRegistration(
-      confirmationToken,
-      eventSlug,
-      registrationId
-    )
-  ) {
-    return true;
-  }
+): Promise<ConfirmationTokenPayload | null> {
+  const supplied = confirmationToken
+    ? verifyConfirmationToken(confirmationToken, eventSlug)
+    : null;
+  if (supplied?.rid === registrationId) return supplied;
   try {
     const store = await cookies();
-    const raw = store.get(
-      confirmationCapabilityCookieName(registrationId)
-    )?.value;
-    return confirmationTokenProvesRegistration(
-      raw,
-      eventSlug,
-      registrationId
-    );
+    const raw = store.get(confirmationCapabilityCookieName(registrationId))?.value;
+    const payload = raw ? verifyConfirmationToken(raw, eventSlug) : null;
+    return payload?.rid === registrationId ? payload : null;
   } catch {
-    return false;
+    return null;
   }
 }
 
@@ -86,13 +77,8 @@ async function loadOwnedRegistration(
   // holds HMAC proof of that registration (confirmation cookie or token).
   const user = await getCurrentUser().catch(() => null);
   const actorId = user?.id?.trim() ?? '';
-  const hasAnonProof = actorId
-    ? await readAnonymousOwnerProof(
-        eventSlug,
-        registrationId,
-        confirmationToken
-      )
-    : false;
+  const anonymousProof = await readAnonymousOwnerProof(eventSlug, registrationId, confirmationToken);
+  const hasAnonProof = anonymousProof !== null;
   const registration = await prisma.registration.findFirst({
     where: actorId
       ? hasAnonProof
@@ -120,6 +106,7 @@ async function loadOwnedRegistration(
     select: {
       id: true,
       clerkUserId: true,
+      transferCount: true,
       email: true,
       phone: true,
       smsConsent: true,
@@ -130,6 +117,14 @@ async function loadOwnedRegistration(
     },
   });
   if (!registration) return null;
+  // A transferred ticket cannot fall back to a bare id or an earlier holder's cookie.
+  // Real account ownership remains independent of confirmation capabilities.
+  if (registration.clerkUserId !== actorId) {
+    const count = registration.transferCount ?? 0;
+    if ((hasAnonProof || count > 0) && (!anonymousProof || (anonymousProof.tc ?? 0) !== count)) {
+      return null;
+    }
+  }
 
   const provenAnonymousOwnerId =
     hasAnonProof && registration.clerkUserId?.startsWith('anon_')
@@ -187,7 +182,7 @@ export async function verifyEmailTokenAction(input: {
   const confirmationUrl =
     result.registrationId &&
     (result.outcome === 'ok' || result.outcome === 'already_verified')
-      ? buildConfirmationUrl(input.eventSlug, result.registrationId)
+      ? buildConfirmationUrl(input.eventSlug, result.registrationId, { transferCount: result.transferCount })
       : undefined;
   return {
     outcome: result.outcome,
