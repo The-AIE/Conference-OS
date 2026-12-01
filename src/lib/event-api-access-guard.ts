@@ -74,8 +74,9 @@ export const EVENT_API_ACCESS_EXCEPTIONS: Record<string, string> = {
 };
 
 export function eventApiAccessViolations(sources: Record<string, string>, exceptions = EVENT_API_ACCESS_EXCEPTIONS, middleware = EVENT_API_MIDDLEWARE_ROUTES): string[] {
-  return Object.keys(sources).filter((path) =>
-    !sourceHasMarker(sources[path], { text: 'requirePublicEventAccess', call: true }) &&
-    !Object.hasOwn(exceptions, path) && !Object.hasOwn(middleware, path)
-  );
+  return Object.keys(sources).filter((path) => {
+    if (sourceHasMarker(sources[path], { text: 'requirePublicEventAccess', call: true }) ||
+        Object.hasOwn(exceptions, path) || Object.hasOwn(middleware, path)) return false;
+    return true;
+  });
 }

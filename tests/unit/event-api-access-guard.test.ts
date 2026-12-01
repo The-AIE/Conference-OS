@@ -30,6 +30,8 @@ it('rejects new event-slug and owned-record handlers without an actual gate call
   expect(eventApiAccessViolations({ 'src/app/api/new/route.ts': 'await requirePublicEventAccess(req, slug)' })).toEqual([]);
 });
 it('exceptions apply to exact paths only, and deleting a gate fails (#528)', () => {
+  const unregistered = 'src/app/api/new/route.ts';
+  expect(eventApiAccessViolations({ [unregistered]: 'return event;' }, Object.create({ [unregistered]: 'inherited exception' }))).toEqual([unregistered]);
   const existing = 'src/app/api/public/session-card-data/route.ts';
   expect(eventApiAccessViolations({ [existing]: sources[existing].replace('await requirePublicEventAccess(req, eventSlug)', 'undefined') })).toEqual([existing]);
   for (const path of Object.keys(EVENT_API_ACCESS_EXCEPTIONS)) {
