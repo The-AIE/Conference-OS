@@ -20,13 +20,11 @@ import {
 } from '@/lib/registration-answer-encryption';
 
 const context = { registrationId: 'reg_1', questionId: 'q_diet', question: { label: 'Dietary needs' } };
-
 function setTestKey(bytes = randomBytes(32)): void {
   process.env.SECRETS_ENCRYPTION_KEY = bytes.toString('base64');
 }
 
 afterEach(() => vi.unstubAllEnvs());
-
 describe('registration answer encryption (#95)', () => {
   const original = process.env.SECRETS_ENCRYPTION_KEY;
 
@@ -51,7 +49,6 @@ describe('registration answer encryption (#95)', () => {
     expect(() => openRegistrationAnswerValue(row!.value, { ...context, registrationId: 'reg_other' })).toThrow();
     expect(() => openRegistrationAnswerValue(row!.value, { ...context, questionId: 'q_other' })).toThrow();
   });
-
   it('reads legacy field-bound ciphertext and explicitly re-seals it to its row (#534)', () => {
     setTestKey();
     const legacy = sealJsonField('legacy answer', FIELD_AAD.REGISTRATION_ANSWER_SENSITIVE);
@@ -60,7 +57,6 @@ describe('registration answer encryption (#95)', () => {
     expect(openRegistrationAnswerValue(migrated, context)).toBe('legacy answer');
     expect(() => openRegistrationAnswerValue(migrated, { ...context, questionId: 'other' })).toThrow();
   });
-
   it('classifies dietary and accessibility labels as sensitive, not t-shirt', () => {
     expect(isSensitiveRegistrationQuestionLabel('Dietary preferences')).toBe(
       true
@@ -144,7 +140,6 @@ describe('registration answer encryption (#95)', () => {
     expect(openRegistrationAnswerValue(sealed, context)).toBe('kosher meals');
   });
 });
-
 describe('reserved answer prefix (#534)', () => {
   const context = { registrationId: 'reg_1', questionId: 'q_1', question: { label: 'T-shirt size' } };
   it('rejects unauthenticated ciphertext under a non-sensitive label', () => {
@@ -155,7 +150,6 @@ describe('reserved answer prefix (#534)', () => {
       .toThrow('Registration answers must not begin with enc:v1:.');
   });
 });
-
 it.each(['Preferences', ''])('reads authenticated answers after a question label becomes %s (#534)', label => {
   vi.stubEnv('SECRETS_ENCRYPTION_KEY', randomBytes(32).toString('base64'));
   const stored = sealRegistrationAnswerValue('private answer', context.question.label, context);
@@ -207,7 +201,6 @@ it.each(['T-shirt size', 'Meal choice', 'Dietary needs', 'Accessibility needs', 
     expect(openRegistrationAnswerForReport(stored, renamed)).toBe('legacy answer');
   }
 });
-
 it('preserves legacy prefix text without encryption configuration (#534)', () => {
   vi.stubEnv('SECRETS_ENCRYPTION_KEY', '');
   for (const value of ['enc:v1:literal', 'enc:v1:row:literal']) expect(openRegistrationAnswerValue(value, context)).toBe(value);

@@ -4,10 +4,9 @@
  */
 
 /**
- * Resolve signing keys in preference order, allowing a public development fallback only outside
- * production auth environments and otherwise failing closed. Determine production through
- * the shared secrets predicate (Vercel preview/development retain public fallbacks), never exposing values in
- * errors or logs.
+ * Resolve signing keys in preference order, allowing a public development fallback only in
+ * local development/test, failing closed in deployed environments (including preview).
+ * Errors and logs never expose secret values.
  */
 
 import { createHmac, timingSafeEqual } from "node:crypto";
@@ -21,10 +20,10 @@ export type SigningSecretEnv = Readonly<Record<string, string | undefined>>;
  * Resolve an HMAC signing secret from an ordered list of env keys.
  *
  * @param envKeys - Preferred env var names, first match wins (trimmed, non-empty).
- * @param devFallback - Public literal for local/dev only; never used in prod auth env.
+ * @param devFallback - Public literal for local/dev only; never used in deployed environments.
  * @param env - Env bag (defaults to process.env).
  * @returns The resolved secret string.
- * @throws When no key is set and `isProductionSecretsEnvironment(env)` is true.
+ * @throws When no key is set and `requiresSigningSecret(env)` is true.
  */
 export function resolveSigningSecret(
   envKeys: string[],
@@ -36,7 +35,7 @@ export function resolveSigningSecret(
     if (value) return value;
   }
 
-  if (isProductionSecretsEnvironment(env)) {
+  if (requiresSigningSecret(env)) {
     const primary = envKeys[0] ?? "(none)";
     const fallbacks = envKeys.slice(1);
     const fallbackNote =
@@ -47,11 +46,16 @@ export function resolveSigningSecret(
     // secrets — only env key *names* so operators know what to configure.
     throw new Error(
       `Missing required HMAC signing secret: ${primary}${fallbackNote}. ` +
-        `Set one of these env vars in production; public dev fallbacks must not be used.`,
+        `Set one of these env vars in deployed environments; public dev fallbacks must not be used.`,
     );
   }
 
   return devFallback;
+}
+
+/** Public fallback keys are confined to local development/test and Vercel development. */
+export function requiresSigningSecret(env: SigningSecretEnv = process.env): boolean {
+  return isProductionSecretsEnvironment(env) || Boolean(env.VERCEL_ENV && env.VERCEL_ENV !== "development");
 }
 
 /** Require a shared signing secret at boot; feature-specific overrides remain optional. */

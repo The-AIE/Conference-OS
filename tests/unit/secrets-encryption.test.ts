@@ -50,7 +50,6 @@ describe('secrets-encryption', () => {
     expect(openSecret(written, SECRET_AAD.SLACK_WEBHOOK_URL)).toBe(stolen);
     expect(openSecret(sealSecret('enc:v1:AAAA', 'other'), 'other')).toBe('enc:v1:AAAA');
   });
-
   it('explicitly re-seals trusted stored ciphertext under new AAD (#534)', () => {
     setTestKey();
     const stored = encryptSecret('private value', 'old-field');
@@ -58,7 +57,6 @@ describe('secrets-encryption', () => {
     expect(openSecret(resealed, 'new-field')).toBe('private value');
     expect(() => openSecret(resealed, 'old-field')).toThrow();
   });
-
   it('reports configured only when a valid 32-byte key is set', () => {
     expect(isSecretsEncryptionConfigured()).toBe(false);
     setTestKey();
@@ -162,7 +160,6 @@ describe('secrets-encryption', () => {
     expect(() => encryptSecret('secret')).toThrow(/not set/);
   });
 });
-
 describe('sealSecret key resolution (#534)', () => {
   afterEach(() => vi.unstubAllEnvs());
   it('resolves a configured key once per write', () => {
@@ -197,7 +194,6 @@ describe('sealSecret key resolution (#534)', () => {
     expect(() => sealSecret('private value')).toThrow(SecretsEncryptionError);
   });
 });
-
 it.each(['preview', 'development', 'production'])('rejects non-base64 key characters in %s (#534)', deployment => {
   vi.stubEnv('VERCEL_ENV', deployment);
   vi.stubEnv('SECRETS_ENCRYPTION_KEY', randomBytes(32).toString('base64') + '!');

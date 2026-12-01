@@ -40,7 +40,7 @@ Conference OS integrates with several services. Here's every account organized b
 | **[Neon](https://neon.tech)** | PostgreSQL database hosting (all environments) | neon.tech | Yes | Free → paid tiers |
 
 Local development requires `DATABASE_URL` and `NEXT_PUBLIC_APP_URL`. Production builds and runtime also require `SECRETS_ENCRYPTION_KEY` (base64 of 32 random bytes) and `NEXTAUTH_SECRET` or `CLERK_SECRET_KEY`.
-This applies to `VERCEL_ENV=production`, `NEXT_PUBLIC_APP_ENV=production`, and `NODE_ENV=production` except exact Vercel `preview`/`development` unless the app marker is production. Unknown/empty markers do not exempt production Node; no missing-key bypass exists. Preserve existing encryption keys.
+The encryption requirement applies to `VERCEL_ENV=production`, `NEXT_PUBLIC_APP_ENV=production`, and `NODE_ENV=production` except exact Vercel `preview`/`development` unless the app marker is production. Unknown/empty markers do not exempt production Node; no missing-key bypass exists. Preserve existing encryption keys.
 Doctor retains deployment-based provider key checks and database isolation; Node production adds only encryption/signing requirements.
 
 The services below are account-backed `required-prod` items —
@@ -203,7 +203,7 @@ any authenticated surface. In practice you want these locally.
 
 ### Production requirements (including level `required-prod`)
 
-Production boot requires `NEXTAUTH_SECRET` or `CLERK_SECRET_KEY`. Generate a separate random signing value with `openssl rand -base64 32` when Clerk is absent. Disposable CI jobs must retain generated encryption/signing material across build and start; #567 supplies them to `ci.yml` and `clerk-authz-matrix.yml`.
+Production and preview boot require `NEXTAUTH_SECRET` or `CLERK_SECRET_KEY`. Generate a separate random signing value with `openssl rand -base64 32` when Clerk is absent. Disposable CI jobs must retain generated encryption/signing material across build and start; #567 supplies them to `ci.yml` and `clerk-authz-matrix.yml`.
 The registry marks `NEXTAUTH_SECRET`, `CONFIRMATION_TOKEN_SECRET`, and `EVENT_ACCESS_SECRET` optional. The latter two override NEXTAUTH_SECRET, then CLERK_SECRET_KEY. `COMM_PREFERENCE_TOKEN_SECRET` is an unregistered optional override falling back only to CLERK_SECRET_KEY; without either, preference-token issuance is disabled.
 
 Not needed for local development. `npm run bootstrap -- --prod` enforces all of

@@ -15,6 +15,8 @@ import { signLinkedInOAuthState } from '@/lib/promotions/channels/linkedin/oauth
 import { signMetaOAuthState } from '@/lib/promotions/channels/meta/oauth';
 import { buildCustomDomainVerificationToken } from '@/lib/custom-domain';
 import { issueMcpOAuthConsent, verifyMcpOAuthConsent } from '@/lib/mcp-oauth';
+import { register } from '../../instrumentation';
+vi.mock('@/lib/content-pack-load', () => ({ assertContentPackLoads: vi.fn() }));
 import { assertSigningSecrets, resolveSigningSecret } from '@/lib/hmac-signing-secret';
 const shared = ['NEXTAUTH_SECRET', 'CLERK_SECRET_KEY'];
 const reviewer = { reviewerId: 'reviewer', eventId: 'event' };
@@ -38,9 +40,9 @@ const environments: NodeJS.ProcessEnv[] = [
   { NODE_ENV: 'production', VERCEL_ENV: 'preview', NEXT_PUBLIC_APP_ENV: 'production' },
 ];
 afterEach(() => vi.unstubAllEnvs());
-it.each(chains)('%s uses the ordered secret chain in every environment (#534)', (name, keys, fallback, issue) => {
+it.each(chains)('%s uses the ordered secret chain in every environment (#534)', async (name, keys, fallback, issue) => {
   for (const [index, env] of environments.entries()) {
-    const production = [0, 1, 6].includes(index);
+    const production = [0, 1, 2, 6].includes(index);
     for (let start = 0; start <= keys.length; start++) {
       const configured = Object.fromEntries(keys.map((key, i) => [key, i < start ? ' ' : randomBytes(32).toString('base64url')]));
       const input = { ...env, ...configured };
@@ -53,6 +55,12 @@ it.each(chains)('%s uses the ordered secret chain in every environment (#534)', 
     }
     if (production) expect(() => assertSigningSecrets(env)).toThrow('NEXTAUTH_SECRET');
     else expect(() => assertSigningSecrets(env)).not.toThrow();
+    for (const key of ['NODE_ENV', 'VERCEL_ENV', 'NEXT_PUBLIC_APP_ENV', ...shared, 'SECRETS_ENCRYPTION_KEY', 'SENTRY_DSN', 'NEXT_PUBLIC_SENTRY_DSN']) vi.stubEnv(key, env[key] ?? '');
+    vi.stubEnv('NEXT_RUNTIME', 'nodejs'); vi.stubEnv('SECRETS_ENCRYPTION_KEY', index === 2 ? '' : randomBytes(32).toString('base64'));
+    if (production) await expect(register()).rejects.toThrow(new Error('Boot configuration invalid. Set NEXTAUTH_SECRET or CLERK_SECRET_KEY.'));
+    else await expect(register()).resolves.toBeUndefined();
+    vi.stubEnv('CLERK_SECRET_KEY', randomBytes(32).toString('base64url'));
+    await expect(register()).resolves.toBeUndefined();
     expect(resolveSigningSecret(keys, fallback, { ...env, [keys[0]]: 'configured' })).toBe('configured');
   }
 });

@@ -32,6 +32,7 @@ import {
 } from '../src/lib/database-url';
 import { safeGaMeasurementId, safeLinkedinPartnerId, safeMetaPixelId } from '../src/lib/analytics-ids';
 import { parseMetaCapiGatewayHosts } from '../src/lib/meta-capi-gateway';
+import { requiresSigningSecret } from '../src/lib/hmac-signing-secret';
 import { isProductionSecretsEnvironment, requiresSecretsEncryptionKey, validateSecretsEncryptionKey } from '../src/lib/secrets-encryption-key-guard';
 import { erasureKeyRejection } from '../src/lib/data-subject-rights/alias';
 
@@ -276,7 +277,7 @@ for (const c of CHECKS) {
   rows.push(`${pad(status, 15)} ${pad(c.key, 36)} ${note}`);
 }
 
-if (requiresSecrets && !process.env.NEXTAUTH_SECRET?.trim() && !process.env.CLERK_SECRET_KEY?.trim()) {
+if ((process.argv.includes('--prod') || requiresSigningSecret()) && !process.env.NEXTAUTH_SECRET?.trim() && !process.env.CLERK_SECRET_KEY?.trim()) {
   missingRequired++;
   rows.push('✗ MISSING       Shared capability signing: set NEXTAUTH_SECRET or CLERK_SECRET_KEY.');
 }

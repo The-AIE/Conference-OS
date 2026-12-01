@@ -296,11 +296,10 @@ describe('bootstrap production key validation', () => {
     expect(output).not.toContain('Clerk not fully configured');
   });
 });
-
-
 it('keeps doctor deployment mode separate from secret requirements (#534)', () => {
   const preview = { NODE_ENV: 'production', VERCEL_ENV: 'preview' };
   expect(runDoctor([], preview)).not.toContain('mode: PRODUCTION');
+  expectStatus(runDoctor([], preview), 'Shared capability signing', '✗ MISSING');
   const selfHosted = runDoctor([], { NODE_ENV: 'production' });
   expect(selfHosted).toContain('mode: development');
   expectStatus(selfHosted, 'SECRETS_ENCRYPTION_KEY', '✗ MISSING');
@@ -308,7 +307,6 @@ it('keeps doctor deployment mode separate from secret requirements (#534)', () =
   expect(runDoctor([], { ...preview, NEXT_PUBLIC_APP_ENV: 'production' })).toContain('mode: PRODUCTION');
   expect(runDoctor(['--prod'], preview)).toContain('mode: PRODUCTION');
 });
-
 it('keeps staging and test provider keys in a production Node runtime (#534)', () => {
   const output = runDoctor([], { NODE_ENV: 'production', NEXT_PUBLIC_APP_ENV: 'staging',
     NEXT_PUBLIC_CLERK_PUBLISHABLE_KEY: 'pk_test_unit_value', CLERK_SECRET_KEY: 'sk_test_unit_value',
@@ -325,7 +323,6 @@ it('rejects malformed encryption material in self-hosted production doctor (#534
   const output = runDoctor([], { NODE_ENV: 'production', SECRETS_ENCRYPTION_KEY: 'short' });
   expectStatus(output, 'SECRETS_ENCRYPTION_KEY', '✗ INVALID');
 });
-
 it('does not report optional signing overrides as disabled features with Clerk fallback (#534)', () => {
   const output = runDoctor([], { NODE_ENV: 'production', CLERK_SECRET_KEY: 'sk_test_unit_value' });
   const disabled = output.split('Features currently disabled')[1] ?? '';

@@ -95,8 +95,6 @@ describe("secrets-encryption-key-guard (#637)", () => {
     );
   });
 });
-
-
 it('pins the missing-key operator message and rejects all production bypasses (#534)', () => {
   const expected = 'Production refuses unset SECRETS_ENCRYPTION_KEY so PII encryption cannot silently fall back to plaintext (issue #637). Set it to the base64 encoding of 32 random bytes (openssl rand -base64 32). For local development only, use NODE_ENV=development with npm run dev. Production has no missing-key bypass.';
   for (const marker of ['NODE_ENV', 'VERCEL_ENV', 'NEXT_PUBLIC_APP_ENV']) {
@@ -104,8 +102,6 @@ it('pins the missing-key operator message and rejects all production bypasses (#
   }
   expect(validateSecretsEncryptionKey({ NODE_ENV: 'development' })).toBeNull();
 });
-
-
 it('the build guard rejects the same production environments as the runtime guard (#534)', () => {
   for (const marker of ['NODE_ENV', 'VERCEL_ENV', 'NEXT_PUBLIC_APP_ENV']) {
     const missing = { [marker]: 'production', ALLOW_MISSING_SECRETS_ENCRYPTION_KEY: '1' };
@@ -117,8 +113,6 @@ it('the build guard rejects the same production environments as the runtime guar
   }
   expect(() => scriptGuard.assertSecretsEncryptionKey({ NODE_ENV: 'development' })).not.toThrow();
 });
-
-
 it('preserves exact Vercel non-production environments without weakening production (#534)', () => {
   for (const guard of [scriptGuard, { isProductionSecretsEnvironment, validateSecretsEncryptionKey }]) {
     for (const VERCEL_ENV of ['preview', 'development']) {
@@ -132,7 +126,6 @@ it('preserves exact Vercel non-production environments without weakening product
     }
   }
 });
-
 it('both guards reject configured invalid keys outside production (#534)', () => {
   for (const VERCEL_ENV of ['development', 'preview']) for (const guard of [scriptGuard, { validateSecretsEncryptionKey }]) {
     expect(guard.validateSecretsEncryptionKey({ VERCEL_ENV, SECRETS_ENCRYPTION_KEY: 'short' })).toMatch(/32 bytes/);

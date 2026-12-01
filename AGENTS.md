@@ -49,8 +49,8 @@ npm run seed                # optional: sample data (destructive, see below)
 - **Database.** Local development requires `DATABASE_URL` and `NEXT_PUBLIC_APP_URL`.
   Production builds and runtime additionally require `SECRETS_ENCRYPTION_KEY`
   and a shared signing secret (`NEXTAUTH_SECRET` or `CLERK_SECRET_KEY`). This
-  includes self-hosted `NODE_ENV=production`; exact Vercel `preview` and
-  `development` keep optional keys unless `NEXT_PUBLIC_APP_ENV=production`.
+  includes self-hosted `NODE_ENV=production`. Preview requires the same signing configuration;
+  preview/development encryption keys stay optional unless `NEXT_PUBLIC_APP_ENV=production`.
   Any Postgres works: a local Postgres 16 (CI uses
   `postgresql://postgres:postgres@localhost:5432/cos_ci`) or a Neon branch.
   Point it at a database you can throw away.
