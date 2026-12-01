@@ -408,19 +408,17 @@ describe('DirectoryConnection mutual', () => {
     expect(second.ok && second.mutual).toBe(true);
   });
 
-  it('MUTUAL_ONLY messaging allows mutual directory connection', () => {
+  it('MUTUAL_ONLY messaging requires a message exchange even after connecting', () => {
     expect(
       evaluateContactPolicy({
         policy: 'MUTUAL_ONLY',
         hasPriorExchange: false,
-        areMutual: false,
       }).allowed
     ).toBe(false);
     expect(
       evaluateContactPolicy({
         policy: 'MUTUAL_ONLY',
-        hasPriorExchange: false,
-        areMutual: true,
+        hasPriorExchange: true,
       }).allowed
     ).toBe(true);
   });

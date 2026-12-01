@@ -3,6 +3,8 @@
  * SPDX-License-Identifier: AGPL-3.0-or-later
  */
 
+import { attendeeStatusCases, matchesRegistrationWhere } from '../fixtures/active-attendee';
+import type * as EventMemberModule from '@/lib/event-member';
 import {
   isValidElement,
   type ReactElement,
@@ -20,6 +22,7 @@ const TOTAL_VISIBLE = 7;
 
 const mocks = vi.hoisted(() => ({
   browseDirectory: vi.fn(),
+  getEventMemberAccess: vi.fn(async () => null),
   eventFindUnique: vi.fn(),
   registrationFindFirst: vi.fn(),
   redirect: vi.fn((url: string) => {
@@ -28,6 +31,11 @@ const mocks = vi.hoisted(() => ({
   notFound: vi.fn(() => {
     throw new Error('NOT_FOUND');
   }),
+}));
+
+vi.mock('@/lib/event-member', async (importOriginal) => ({
+  ...await importOriginal<typeof EventMemberModule>(),
+  getEventMemberAccess: mocks.getEventMemberAccess,
 }));
 
 vi.mock('next/navigation', () => ({
@@ -191,6 +199,27 @@ describe('attendee directory page sign-in gate', () => {
       `REDIRECT:/auth-retry?returnPath=${encodeURIComponent('/events/nebula-summit/directory?q=navy')}`
     );
     expect(mocks.browseDirectory).not.toHaveBeenCalled();
+  });
+
+  it('denies a signed-in account without an event registration before browsing', async () => {
+    setIdentityProviderForTests(testProvider({ subject: 'user_viewer' }));
+    await expect(AttendeeDirectoryBrowsePage(pageProps())).rejects.toThrow('NOT_FOUND');
+    expect(mocks.browseDirectory).not.toHaveBeenCalled();
+  });
+
+  it.each(Object.entries(attendeeStatusCases))('%s page eligibility is %s', async (status, allowed) => {
+    setIdentityProviderForTests(testProvider({ subject: 'user_viewer' }));
+    const row = { id: 'reg_viewer', eventId: 'evt_1', clerkUserId: 'user_viewer', status };
+    mocks.registrationFindFirst.mockImplementation(async ({ where }) =>
+      matchesRegistrationWhere(row, where) ? row : null);
+    if (allowed) {
+      const client = findDirectoryClient(await AttendeeDirectoryBrowsePage(pageProps()));
+      expect(client?.props.viewerIsRegistrant).toBe(true);
+      expect(client?.props.cards[0]?.displayName).toBe(PROFILE_NAME);
+    } else {
+      await expect(AttendeeDirectoryBrowsePage(pageProps())).rejects.toThrow('NOT_FOUND');
+      expect(mocks.browseDirectory).not.toHaveBeenCalled();
+    }
   });
 
   it('generateMetadata contains no profile value or count', async () => {
