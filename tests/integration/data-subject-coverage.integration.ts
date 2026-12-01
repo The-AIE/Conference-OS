@@ -27,7 +27,6 @@ const sql = new pg.Client({ connectionString: url });
 const email = 'synthetic-ada@example.invalid';
 async function main() {
   await sql.connect();
-  await verifyDsarIndexes(url, 'prisma/migrations');
   // Validate the live catalog after the entire migration history, not historical
   // CREATE statements which might be undone by a subsequent DROP INDEX.
   const indexes = await sql.query<{ table: string; expressions: string[] }>(`
@@ -38,21 +37,44 @@ async function main() {
     WHERE ns.nspname = 'public' AND i.indisvalid AND i.indpred IS NULL`);
   const leading = (table: string, expression: string) => indexes.rows.some(row =>
     row.table === table && row.expressions[0]?.replace(/::text/g, '') === expression);
+  const missingIndexes: string[] = [];
+  // VirtualRegistration is a primary model, outside COVERAGE_MODELS, but its
+  // registration-parent discovery needs the same leading index (#556).
+  const parentLookups = [
+    ['BroadcastRecipient', 'registrationId'],
+    ['EulaAcceptance', 'acceptedByClerkId'],
+    ['VirtualRegistration', 'registrationId'],
+  ] as const;
   for (const spec of COVERAGE_MODELS.filter(s => s.ownership === 'owned')) {
     for (const field of [...(spec.id ?? []).map(([field]) => field), ...(spec.actor ? ['actorId'] : [])]) {
-      assert.ok(leading(spec.model, /[A-Z]/.test(field) ? `"${field}"` : field), `${spec.model}.${field} needs a live leading index`);
+      if (!leading(spec.model, /[A-Z]/.test(field) ? `"${field}"` : field)) {
+        missingIndexes.push(`${spec.model}.${field} needs a live leading index`);
+      }
     }
   }
   for (const [table, columns] of Object.entries(EMAIL_COLUMNS)) for (const column of columns) {
     const field = /[A-Z]/.test(column) ? `"${column}"` : column;
-    assert.ok(leading(table, `lower(${field})`), `${table}.${column} needs a live email index`);
+    if (!leading(table, `lower(${field})`)) missingIndexes.push(`${table}.${column} needs a live email index`);
   }
   for (const [table, columns] of Object.entries(PHONE_COLUMNS)) for (const column of columns) {
     const field = /[A-Z]/.test(column) ? `"${column}"` : column;
-    assert.ok(leading(table, `regexp_replace(${field}, '[^0-9]', '', 'g')`), `${table}.${column} needs a live phone index`);
+    if (!leading(table, `regexp_replace(${field}, '[^0-9]', '', 'g')`)) missingIndexes.push(`${table}.${column} needs a live phone index`);
   }
+  if (!leading('VirtualRegistration', '"registrationId"')) {
+    missingIndexes.push('VirtualRegistration.registrationId needs a live leading index');
+  }
+  assert.deepEqual(missingIndexes, [], `Missing DSAR lookup indexes:\n${missingIndexes.join('\n')}`);
+  await verifyDsarIndexes(url, 'prisma/migrations');
   await sql.query('SET enable_seqscan = off');
   await sql.query('SET plan_cache_mode = force_generic_plan');
+  for (const [table, field] of parentLookups) {
+    // The IN predicate matches erasure/export discovery by owned parent IDs.
+    // Identifiers come only from the fixed list above; values stay bound.
+    await sql.query(`PREPARE parent_lookup (text[]) AS SELECT id FROM "${table}" WHERE "${field}" = ANY($1)`);
+    const plan = await sql.query("EXPLAIN (FORMAT JSON) EXECUTE parent_lookup (ARRAY['synthetic-parent']::text[])");
+    await sql.query('DEALLOCATE parent_lookup');
+    assert.match(JSON.stringify(plan.rows), new RegExp(`${table}_${field}_idx`));
+  }
   for (const table of ['AuditLog', 'DomainEvent'] as const) {
     await findReceiptIds({ $queryRaw: async (query: { text: string; values: unknown[] }) => {
       await sql.query(`PREPARE receipt_lookup (text, text[]) AS ${query.text}`);
@@ -201,7 +223,7 @@ async function main() {
   await db.domainEvent.create({ data: { id: 'fix4-unicode', actorType: 'SYSTEM', actorId: 'staff', name: 'data_subject.export', payload: { note: `请联系${unicodeEmail}。` } } });
   const unicodeHarvest = await harvestSubjectCoverage(db, subjectCoverageContext({ subjectEmail: unicodeEmail }), { models });
   assert.deepEqual(unicodeHarvest.idsByDelegate.domainEvent, ['fix4-unicode']);
-  console.log(`PASS head=${execFileSync('git', ['rev-parse', 'HEAD'], { encoding: 'utf8' }).trim()}: directional NANP national/explicit-+1/encoded-plus and repeated-00 discovery, bare 11-digit isolation; ASCII whitespace and NBSP/U+FEFF/U+2003 encoded-plus JS/SQL parity; 29 index plans (receipt generic plans use partial GIN); receipt and ordinary 10KB token writes; 65-byte local-part erasure/export receipt writes and ASCII-I lookup; 254-byte mailboxes with all JSON control escapes and literal escape prefixes; all selector indexes survive replay; nested/key/control-character and Unicode receipts; neighbor and token-collision exclusion; stored rows unchanged.`);
+  console.log(`PASS head=${execFileSync('git', ['rev-parse', 'HEAD'], { encoding: 'utf8' }).trim()}: directional NANP national/explicit-+1/encoded-plus and repeated-00 discovery, bare 11-digit isolation; ASCII whitespace and NBSP/U+FEFF/U+2003 encoded-plus JS/SQL parity; 32 index plans (three parent lookups and receipt lookups use generic plans; receipts use partial GIN); receipt and ordinary 10KB token writes; 65-byte local-part erasure/export receipt writes and ASCII-I lookup; 254-byte mailboxes with all JSON control escapes and literal escape prefixes; all selector indexes survive replay; nested/key/control-character and Unicode receipts; neighbor and token-collision exclusion; stored rows unchanged.`);
 }
 runProof(main, [
   () => db.commPreference.deleteMany({ where: { id: { startsWith: 'fix4-phone-' } } }),

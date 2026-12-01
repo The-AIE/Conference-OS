@@ -1818,6 +1818,7 @@ model VirtualRegistration {
 
   /// #578: one registrant per session+email (auto-enroll + Beehiiv reconcile concurrency).
   @@unique([virtualSessionId, email])
+  @@index([registrationId])
 }
 
 enum VirtualSessionStatus {
@@ -2164,6 +2165,7 @@ model BroadcastRecipient {
   createdAt      DateTime         @default(now())
 
   @@unique([broadcastId, registrationId, channel])
+  @@index([registrationId])
   @@index([broadcastId])
   // #449 B29: fan-out / status rollups during send and retries.
   @@index([broadcastId, status])
@@ -2842,6 +2844,7 @@ model EulaAcceptance {
   createdAt         DateTime @default(now())
 
   @@index([version])
+  @@index([acceptedByClerkId])
 }
 
 /// #140: GDPR/CCPA data-subject request (export or erasure/anonymization) with
