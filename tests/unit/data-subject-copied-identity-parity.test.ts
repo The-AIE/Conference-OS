@@ -5,6 +5,7 @@
 import { afterEach, beforeEach, expect, it, vi } from "vitest";
 import { exportDataSubject } from "@/lib/data-subject-rights";
 import { eraseDataSubject } from "@/lib/data-subject-rights/erasure-orchestration";
+import { volunteerErasedAlias } from "@/lib/data-subject-rights/alias";
 import { database, email, fixture, policies } from "./erasure-pass-fixture";
 import { exportDatabase, exportRow } from "../helpers/data-subject-export-db";
 vi.mock("@/lib/identity/provider", async importOriginal => ({ ...await importOriginal<object>(),
@@ -41,4 +42,35 @@ it.each(["VirtualRegistration", "ScholarshipApplication", "SessionSignup", "Medi
    expect(row.email).not.toBe(rows.find(before => before.id === row.id)!.email);
   }
  }
+});
+it.each([
+ ["VirtualRegistration", true], ["VirtualRegistration", false],
+ ["BroadcastRecipient", true], ["BroadcastRecipient", false],
+ ["CrmContact", true], ["CrmContact", false],
+] as const)("wrong-row alias for %s reports retention only with an owned parent: %s", async (model, ownedParent) => {
+ const spec = policies.find(policy => policy.model === model)!;
+ const parent = { ...fixture("Registration").row, ...exportRow("Registration"), id: "parent" };
+ const copy = { ...fixture(model).row, ...exportRow(model), id: "copy-row",
+  email: volunteerErasedAlias(email, "different-row"), clerkUserId: null,
+  ...(model === "CrmContact" ? {} : { registrationId: ownedParent ? parent.id : "foreign" }),
+ };
+ const seed = { registration: [parent], [spec.delegate]: [copy],
+  crmContactLink: model === "CrmContact" && ownedParent
+   ? [{ id: "link", contactId: copy.id, subjectId: parent.id, subjectKind: "REGISTRATION" }] : [],
+ };
+ const exported = exportDatabase(seed);
+ const bundle = (await exportDataSubject(exported.db, input)).bundle;
+ expect(bundle.models[model] ?? []).toEqual([]);
+ expect(exported.rows(spec.delegate)).toEqual([copy]);
+ const erased = database(seed);
+ const result = await eraseDataSubject(erased.db, input);
+ expect(result.status).toBe("COMPLETED");
+ expect(erased.rows(spec.delegate)).toEqual([copy]);
+ expect(erased.rows("crmContactLink")).toEqual(seed.crmContactLink);
+ expect(result.reason).toBe(ownedParent ? "COPIED_IDENTITY_ROWS_RETAINED" : undefined);
+ expect(erased.rows("dataSubjectRequest")[0].notes).toBe(ownedParent
+  ? "Erasure completed after catalog verification. COPIED_IDENTITY_ROWS_RETAINED: Linked records whose copied email did not match the owned parent were left unchanged and excluded from export. A parent link alone does not prove that these records belong to the subject."
+  : "Erasure completed after catalog verification.");
+ expect(erased.rows("auditLog").at(-1)!.diff).toMatchObject({ status: "COMPLETED" });
+ expect((erased.rows("auditLog").at(-1)!.diff as Record<string, unknown>).reason).toBe(result.reason);
 });

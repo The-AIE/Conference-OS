@@ -325,14 +325,14 @@ async function load(db: object, del: Delegate, spec: CoverageModel, bag: Bag): P
     // Indexed receipt and alias-prefix queries return candidates; exact ownership
     // is established here once. Other selectors must return only subject rows.
     if (isProcessReceipt(spec, row)) return false;
+    if (spec.model === "SpeakerComm" && typeof row.cfpSubmissionId === "string" && bag.cfp.has(row.cfpSubmissionId)) { bag.options?.onCopiedIdentityMismatch?.(); return false; }
+    if (COPIED_REGISTRATION_MODELS.has(spec.model) && typeof row.registrationId === "string" && bag.registration.has(row.registrationId)) { bag.options?.onCopiedIdentityMismatch?.(); return false; }
+    if (spec.model === "CrmContact" && bag.contactRegistrations[row.id]) { bag.options?.onCopiedIdentityMismatch?.(); return false; }
     const prefixCandidate = (spec.email ?? []).some((field) =>
       rowAliasField(spec, field) && typeof row[field] === 'string' &&
       bag.aliasPrefixes.some((prefix) =>
         normalizeSubjectEmail(row[field] as string).startsWith(prefix)));
     if (prefixCandidate) return false;
-    if (spec.model === "SpeakerComm" && typeof row.cfpSubmissionId === "string" && bag.cfp.has(row.cfpSubmissionId)) { bag.options?.onCopiedIdentityMismatch?.(); return false; }
-    if (COPIED_REGISTRATION_MODELS.has(spec.model) && typeof row.registrationId === "string" && bag.registration.has(row.registrationId)) { bag.options?.onCopiedIdentityMismatch?.(); return false; }
-    if (spec.model === "CrmContact" && bag.contactRegistrations[row.id]) { bag.options?.onCopiedIdentityMismatch?.(); return false; }
     throw new Error(`${spec.model} query returned row ${row.id}, which is not this subject`);
   };
   const rows = new Map<string, Row>();
