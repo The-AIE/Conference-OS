@@ -639,8 +639,9 @@ function assertPrimaryWritePayloads(text: string, overrides: Readonly<Record<str
     erase: ['@prisma/client', './subject', './volunteers', './alias', './receipts', './requests'],
     subject: ['node:crypto', '@prisma/client', './email-identity', './alias', './receipts', './requests'],
     volunteers: ['./subject', './alias', './receipts', './requests'],
-    alias: ['node:crypto', './email-identity', './email-lookup'],
-    receipts: ['@prisma/client', './alias', './email-lookup', './redact', 'zod', 'node:util'],
+    alias: ['node:crypto', './email-identity', './email-lookup', './retention'],
+    retention: [],
+    receipts: ['@prisma/client', './alias', './email-lookup', './redact', 'zod', 'node:util', './retention'],
     requests: ['./alias', './subject', './receipts', '@/lib/identity/provider'],
     'email-lookup': ['@prisma/client', './email-identity'],
     redact: ['./alias', './phone-lookup'],
@@ -648,7 +649,8 @@ function assertPrimaryWritePayloads(text: string, overrides: Readonly<Record<str
     'email-identity': [],
   };
   const selectedImports: Record<string, Readonly<Record<string, readonly string[]>>> = {
-    receipts: { zod: ['z'], 'node:util': ['isDeepStrictEqual'] },
+    alias: { './retention': ['COPIED_IDENTITY_RETENTION_NOTE', 'RETENTION_REASONS', 'retentionNote'] },
+    receipts: { './retention': ['isRetentionReason'], zod: ['z'], 'node:util': ['isDeepStrictEqual'] },
     requests: {
       './receipts': ['WATCHDOG_PROCESS_ACTION', 'ERASURE_VERIFIED_ACTION', 'processReceipt', 'processActor'],
       '@/lib/identity/provider': ['findUserIdsWithVerifiedEmail', 'findVerifiedEmailsForUser'],
@@ -659,7 +661,7 @@ function assertPrimaryWritePayloads(text: string, overrides: Readonly<Record<str
       './email-identity': ['normalizeSubjectEmail', 'isValidSubjectEmail'],
       './alias': ['anonymizeEmail', 'isAnonymizedEmail', 'subjectEmailLookupValues', 'volunteerErasedAlias'],
     },
-    alias: { './email-identity': ['normalizeSubjectEmail', 'isValidSubjectEmail'] },
+    alias: { './email-identity': ['normalizeSubjectEmail', 'isValidSubjectEmail'], './retention': ['COPIED_IDENTITY_RETENTION_NOTE', 'PHONE_ONLY_RETENTION_NOTE'] },
     receipts: { './alias': ['processActor'] },
   };
   const includeDependency = (specifier: string) => {
@@ -2096,4 +2098,14 @@ it('rejects moving only completion into a separate transaction', () => {
 it('rejects moving only the completion audit into a separate transaction', () => {
   const call = terminalCall('tx.auditLog.create');
   rejectClaimMutation(call!, `await db.$transaction(async (tx) => { ${call} });`, 'claim barrier and product writes must share a transaction');
+});
+
+it('rejects unreviewed retained-reason imports and re-exports', () => {
+  const text = readFileSync('src/lib/data-subject-rights/erase.ts', 'utf8');
+  for (const moduleName of ['alias', 'receipts']) {
+    const source = readFileSync(`src/lib/data-subject-rights/${moduleName}.ts`, 'utf8');
+    for (const statement of ['import { unreviewed } from "./retention";', 'export { unreviewed } from "./retention";']) {
+      expect(() => assertPrimaryWritePayloads(text, { [moduleName]: source + statement })).toThrow('unapproved value import');
+    }
+  }
 });

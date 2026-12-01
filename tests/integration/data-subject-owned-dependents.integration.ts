@@ -56,10 +56,10 @@ describeWithPostgres("owned dependent erasure (#489)", getDb => {
    await f.seed(); f.verified.set(email, [account]);
    const session = await f.db.session.create({ data: { eventId: f.id("event"), title: "Proof", startTime: new Date(), endTime: new Date(), virtualSession: { create: { provider: "ZOOM" } } }, include: { virtualSession: true } });
    const groups = [];
-   for (const owner of ["email", "account", "foreign", "mismatched"]) {
+   for (const owner of ["email", "account", "foreign", "mismatched", "direct"]) {
     const clerkUserId = ["account", "mismatched"].includes(owner) ? account : "user_unverifieddependent";
     const parent = await f.registration(owner, owner === "email" ? email : f.email(owner), { clerkUserId });
-    const identity = { email: owner === "mismatched" ? f.email("previousholder") : parent.email, firstName: `Synthetic ${owner}`, lastName: "Synthetic Family", organization: "Synthetic Organization" };
+    const identity = { email: owner === "direct" ? email.toUpperCase() : owner === "mismatched" ? f.email("previousholder") : parent.email, firstName: `Synthetic ${owner}`, lastName: "Synthetic Family", organization: "Synthetic Organization" };
     const linked = { ...identity, eventId: f.id("event"), registrationId: parent.id };
     const rows = await Promise.all([
      f.db.virtualRegistration.create({ data: { ...identity, registrationId: parent.id, virtualSessionId: session.virtualSession!.id } }),
@@ -77,18 +77,18 @@ describeWithPostgres("owned dependent erasure (#489)", getDb => {
    const targets = await inspectErasureObservation(db, await discoverErasure(db, subject));
    for (const { owner, rows } of groups) for (const [index, row] of rows.entries()) {
     const target = targets.find(t => t.model === models[index] && t.row.id === row.id);
-    expect.soft(Boolean(target && Object.keys(target.delta).length), models[index]).toBe(owner !== "foreign" && (owner !== "mismatched" || index === 4));
+    expect.soft(Boolean(target && Object.keys(target.delta).length), models[index]).toBe(owner !== "foreign" && (owner !== "mismatched" || index === 4) && (owner !== "direct" || index !== 4));
    }
    const exported = await exportDataSubject(db, f.input(email));
    for (const model of models) {
     const field = model === "DirectoryProfile" ? "bio" : model === "SessionSignup" ? "name" : "firstName";
-    expect(exported.bundle.models[model].map(row => row[field]).sort()).toEqual(model === "DirectoryProfile" ? ["Synthetic account", "Synthetic email", "Synthetic mismatched"] : ["Synthetic account", "Synthetic email"]);
+    expect(exported.bundle.models[model].map(row => row[field]).sort()).toEqual(model === "DirectoryProfile" ? ["Synthetic account", "Synthetic email", "Synthetic mismatched"] : ["Synthetic account", "Synthetic direct", "Synthetic email"]);
    }
    expect(exported.bundle.models.SpeakerApplicant.map(row => row.firstName)).toEqual(["Synthetic Given"]);
    expect((await eraseDataSubject(db, f.input(email))).status).toBe("COMPLETED");
    for (const { owner, rows } of groups) for (const [index, row] of rows.entries()) {
     const [stored] = await readErasureRows(db, models[index], [row.id]);
-    if (owner === "foreign" || (owner === "mismatched" && index !== 4)) expect(JSON.stringify(stored) === JSON.stringify(row)).toBe(true);
+    if (owner === "foreign" || (owner === "mismatched" && index !== 4) || (owner === "direct" && index === 4)) expect(JSON.stringify(stored) === JSON.stringify(row)).toBe(true);
     else if (models[index] === "DirectoryProfile") expect(stored.bio === "[redacted]").toBe(true);
     else {
      expect.soft(stored.email === (index === 0 ? volunteerErasedAlias(email, row.id) : anonymizeEmail(email))).toBe(true);

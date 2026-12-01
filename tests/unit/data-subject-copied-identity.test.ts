@@ -3,8 +3,8 @@
  * SPDX-License-Identifier: AGPL-3.0-or-later
  */
 import { erasureSuccessToast } from "@/app/(admin)/organizer/compliance/data-requests/erasure-toast";
-import { expect, it } from "vitest";
-import { COPIED_IDENTITY_RETENTION_NOTE, isFixedRequestNote } from "@/lib/data-subject-rights/alias";
+import { expect, it, vi } from "vitest";
+import { COPIED_IDENTITY_RETENTION_NOTE, isFixedRequestNote, anonymizeEmail, volunteerErasedAlias } from "@/lib/data-subject-rights/alias";
 import { PII_EXEMPTIONS, PERSON_REFERENCE_EXEMPTIONS } from "@/lib/data-subject-rights/inventory";
 import { copiedEmailMatches } from "@/lib/data-subject-rights/copied-identity";
 
@@ -30,4 +30,16 @@ it("pins the full copied-identity success toast without losing other retention r
   const result = { alreadyErased: false, registrationsUpdated: 1, volunteerProfilesUpdated: 0, volunteerBenefitGrantsUpdated: 0 };
   expect(erasureSuccessToast({ ...result, reason: "COPIED_IDENTITY_ROWS_RETAINED" })).toBe("Erasure completed. 1 registration(s), 0 volunteer profile(s), 0 volunteer benefit grant(s) anonymized. COPIED_IDENTITY_ROWS_RETAINED: Linked records whose copied email did not match the owned parent were left unchanged and excluded from export. A parent link alone does not prove that these records belong to the subject.");
   expect(erasureSuccessToast({ ...result, reason: "PHONE_ONLY_ROWS_RETAINED; COPIED_IDENTITY_ROWS_RETAINED" })).toBe("Erasure completed. PHONE_ONLY_ROWS_RETAINED: Rows matched only by a supplied phone number were left unchanged. If these rows belong to the subject, resubmit with their address after the person verifies it. COPIED_IDENTITY_ROWS_RETAINED: Linked records whose copied email did not match the owned parent were left unchanged and excluded from export. A parent link alone does not prove that these records belong to the subject.");
+});
+
+it("requires exact prior parent and per-row aliases without expanding another identity", () => {
+  vi.stubEnv("DATA_SUBJECT_ERASURE_KEY", "e".repeat(64));
+  try {
+    const email = "copy@example.invalid", parent = anonymizeEmail(email);
+    expect(copiedEmailMatches(email, parent, "row")).toBe(true);
+    expect(copiedEmailMatches(volunteerErasedAlias(email, "row"), parent, "row")).toBe(true);
+    expect(copiedEmailMatches(volunteerErasedAlias(email, "other"), parent, "row")).toBe(false);
+    expect(copiedEmailMatches("other@example.invalid", parent, "row")).toBe(false);
+    expect(copiedEmailMatches(anonymizeEmail("other@example.invalid"), parent, "row")).toBe(false);
+  } finally { vi.unstubAllEnvs(); }
 });

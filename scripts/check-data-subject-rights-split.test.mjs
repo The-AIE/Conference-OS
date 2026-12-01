@@ -326,8 +326,8 @@ const INTENDED_DECLARATION_CHANGES = {
   "subject.ts:DataSubjectDb": "5da2560d2f3a7d55b1585a9e561d75fca96d4b41a3308d4de659515d8ba84707",
   // Historical guard still needs this helper; its comment now identifies the active collector.
   "subject.ts:findSubjectRegistrations": "5b5158e768ed0d44c6e43aa8859adf81e38d673916f0689750b9b32e2bfff62f",
-  // M2 exposes the fixed retained-account reason in the operator result.
-  "subject.ts:EraseDataSubjectResult": "58a252b4bb26a705367ffd124a20ab1a4089abd3d5a92e995697d38d847912bf",
+  // Retained reasons reference independently validated codes in the operator result.
+  "subject.ts:EraseDataSubjectResult": "9e7060963856a02bc75da974dff244587814da27484938faa5d4d8baa7a30178",
   // P3b checks verified account claims; live address matches and order sides erase independently.
   "erase.ts:eraseDataSubject": "ccb43fde1cb9a375c9c30aaac52d65b4343dc7bd83ee21e829e0e065e4edd39a",
   // PR 3 activates projected exports with atomic completion and no history writes.
@@ -419,8 +419,8 @@ test("live split declarations preserve the pre-keyed baseline except explicit re
 
 test("the live guard rejects drift in unchanged and intentionally changed declarations", () => {
   for (const [fileName, oldText, newText] of [
-    ["subject.ts", "reason?: 'PHONE_ONLY_ROWS_RETAINED'", "reason?: 'UNREVIEWED_RETAINED_CODE'"],
-    ["subject.ts", "'COPIED_IDENTITY_ROWS_RETAINED'", "'UNREVIEWED_COPIED_REASON'"],
+    ["subject.ts", 'reason?: RetentionReason', "reason?: 'UNREVIEWED_RETAINED_CODE'"],
+    ["subject.ts", 'reason?: RetentionReason', 'reason?: UnreviewedReason'],
     ["subject.ts", "const ERASE_SERIALIZABLE_ATTEMPTS = 3", "const ERASE_SERIALIZABLE_ATTEMPTS = 4"],
     ["subject.ts", "  | 'newsletterSubscriber'", "  | 'sponsor'"],
     ["subject.ts", "const ERASE_DATA_SUBJECT_TX_TIMEOUT_MS = 60_000", "const ERASE_DATA_SUBJECT_TX_TIMEOUT_MS = 30_000"],

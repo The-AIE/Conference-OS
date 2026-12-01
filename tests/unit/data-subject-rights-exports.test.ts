@@ -214,35 +214,37 @@ describe('data-subject-rights public exports', () => {
 const SPLIT_DIR = path.resolve('src/lib/data-subject-rights');
 const SPLIT_MODULES = [
   'alias.ts', 'copied-identity.ts', 'coverage-models.ts', 'coverage.ts', 'email-identity.ts', 'email-lookup.ts', 'erase.ts', 'erasure-adapters.ts', 'erasure-discovery.ts', 'erasure-orchestration.ts', 'erasure-pass.ts', 'erasure-plan.ts', 'erasure-verification.ts', 'export-error.ts', 'export-fields.ts', 'export-projection.ts', 'export-read.ts', 'export-serialize.ts', 'export.ts', 'index.ts', 'inventory.ts',
-  'phone-lookup.ts', 'primary-models.ts', 'receipts.ts', 'redact.ts', 'requests.ts', 'subject.ts', 'volunteers.ts',
+  'paged-scan.ts', 'phone-lookup.ts', 'primary-models.ts', 'receipts.ts', 'redact.ts', 'requests.ts', 'retention.ts', 'subject.ts', 'volunteers.ts',
 ] as const;
 const MODULE_LINE_CAP = 500;
 
 /** Sibling a file may name. index is the barrel; erase and export stay apart. */
 const ALLOWED_SIBLINGS: Record<(typeof SPLIT_MODULES)[number], ReadonlySet<string>> = {
-  'copied-identity.ts': new Set(['alias.ts', 'redact.ts', 'subject.ts']),
-  'alias.ts': new Set(['email-lookup.ts', 'email-identity.ts']),
+  'paged-scan.ts': new Set(),
+  'retention.ts': new Set(),
+  'copied-identity.ts': new Set(['paged-scan.ts', 'alias.ts', 'redact.ts', 'subject.ts']),
+  'alias.ts': new Set(['retention.ts', 'email-lookup.ts', 'email-identity.ts']),
   'coverage-models.ts': new Set(['inventory.ts']),
-  'coverage.ts': new Set(['copied-identity.ts', 'primary-models.ts', 'alias.ts', 'coverage-models.ts', 'inventory.ts', 'email-lookup.ts', 'redact.ts', 'phone-lookup.ts']),
+  'coverage.ts': new Set(['paged-scan.ts', 'copied-identity.ts', 'primary-models.ts', 'alias.ts', 'coverage-models.ts', 'inventory.ts', 'email-lookup.ts', 'redact.ts', 'phone-lookup.ts']),
   'inventory.ts': new Set(),
   'email-identity.ts': new Set(),
   'email-lookup.ts': new Set(['email-identity.ts']),
   'erasure-adapters.ts': new Set(['primary-models.ts', 'coverage-models.ts', 'subject.ts', 'erasure-plan.ts', 'alias.ts']),
-  'erasure-discovery.ts': new Set(['copied-identity.ts', 'alias.ts', 'coverage.ts', 'coverage-models.ts', 'primary-models.ts', 'email-lookup.ts', 'receipts.ts', 'erasure-plan.ts', 'erasure-adapters.ts', 'subject.ts']),
+  'erasure-discovery.ts': new Set(['paged-scan.ts', 'copied-identity.ts', 'alias.ts', 'coverage.ts', 'coverage-models.ts', 'primary-models.ts', 'email-lookup.ts', 'receipts.ts', 'erasure-plan.ts', 'erasure-adapters.ts', 'subject.ts']),
   'erasure-pass.ts': new Set(['alias.ts', 'requests.ts', 'receipts.ts', 'subject.ts', 'erasure-discovery.ts', 'erasure-adapters.ts']),
-  'erasure-plan.ts': new Set(['alias.ts', 'coverage.ts', 'coverage-models.ts', 'primary-models.ts', 'redact.ts', 'subject.ts']),
+  'erasure-plan.ts': new Set(['copied-identity.ts', 'alias.ts', 'coverage.ts', 'coverage-models.ts', 'primary-models.ts', 'redact.ts', 'subject.ts']),
   'primary-models.ts': new Set(['inventory.ts']),
   'phone-lookup.ts': new Set(),
   'redact.ts': new Set(['alias.ts', 'phone-lookup.ts']),
   'requests.ts': new Set(['alias.ts', 'subject.ts', 'receipts.ts']),
-  'receipts.ts': new Set(['alias.ts', 'email-lookup.ts', 'redact.ts']),
-  'subject.ts': new Set(['email-identity.ts', 'alias.ts']),
+  'receipts.ts': new Set(['retention.ts', 'alias.ts', 'email-lookup.ts', 'redact.ts']),
+  'subject.ts': new Set(['retention.ts', 'email-identity.ts', 'alias.ts']),
   'volunteers.ts': new Set(['subject.ts', 'alias.ts']),
   'export-error.ts': new Set(),
   'export.ts': new Set(['export-error.ts', 'subject.ts', 'alias.ts', 'receipts.ts', 'export-read.ts', 'export-serialize.ts']),
   'export-serialize.ts': new Set(['coverage-models.ts', 'export-fields.ts', 'export-projection.ts', 'inventory.ts', 'export-read.ts', 'export.ts']),
   'erase.ts': new Set(['subject.ts', 'volunteers.ts', 'alias.ts', 'receipts.ts', 'requests.ts']),
-  'erasure-orchestration.ts': new Set(['subject.ts', 'alias.ts', 'receipts.ts', 'requests.ts', 'coverage.ts', 'phone-lookup.ts', 'erasure-discovery.ts', 'erasure-pass.ts', 'erasure-verification.ts']),
+  'erasure-orchestration.ts': new Set(['retention.ts', 'subject.ts', 'alias.ts', 'receipts.ts', 'requests.ts', 'coverage.ts', 'phone-lookup.ts', 'erasure-discovery.ts', 'erasure-pass.ts', 'erasure-verification.ts']),
   'erasure-verification.ts': new Set(['alias.ts', 'requests.ts', 'erasure-discovery.ts', 'erasure-adapters.ts', 'subject.ts']),
   'export-fields.ts': new Set(['coverage-models.ts']),
   'export-read.ts': new Set(['copied-identity.ts', 'alias.ts', 'coverage.ts', 'erasure-discovery.ts', 'email-lookup.ts', 'export-fields.ts', 'export-projection.ts', 'subject.ts', 'primary-models.ts', 'erasure-adapters.ts']),
@@ -439,4 +441,8 @@ it.each(['erasure-orchestration.ts', 'erasure-verification.ts'] as const)('%s pe
 it.each(['export.ts', 'export-error.ts', 'export-serialize.ts', 'receipts.ts'] as const)('%s rejects unlisted dependencies after export activation', file => {
   for (const dependency of ALLOWED_SIBLINGS[file]) expect(() => assertAllowedSiblingEdges(file, `import { value } from './${dependency.slice(0, -3)}';`)).not.toThrow();
   expect(() => assertAllowedSiblingEdges(file, "import { value } from './volunteers';")).toThrow();
+});
+
+it.each(['retention.ts', 'paged-scan.ts'])('keeps the pure helper %s free of sibling capabilities', file => {
+  expect(() => assertAllowedSiblingEdges(file as keyof typeof ALLOWED_SIBLINGS, "import { erase } from './erase';")).toThrow('is not allowed');
 });

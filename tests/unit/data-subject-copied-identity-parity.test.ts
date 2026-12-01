@@ -13,9 +13,9 @@ vi.mock("@/lib/identity/provider", async importOriginal => ({ ...await importOri
 beforeEach(() => vi.stubEnv("DATA_SUBJECT_ERASURE_KEY", "71".repeat(32)));
 afterEach(() => vi.unstubAllEnvs());
 const input = { subjectEmail: email, requestedByClerkId: "admin", confirm: true as const };
-it.each(["VirtualRegistration", "ScholarshipApplication", "SessionSignup", "MediaRegistration"])("export and erasure cover the same registration-owned rows for %s", async model => {
+it.each(["VirtualRegistration", "ScholarshipApplication", "SessionSignup", "MediaRegistration", "BroadcastRecipient"])("export and erasure cover the same registration-owned rows for %s", async model => {
  const spec = policies.find(policy => policy.model === model)!;
- const name = model === "SessionSignup" ? "name" : "firstName";
+ const name = ["SessionSignup", "BroadcastRecipient"].includes(model) ? "name" : "firstName";
  const parents = ["email", "account", "foreign"].map(owner => ({
   ...fixture("Registration", owner === "foreign").row, ...exportRow("Registration", owner === "foreign"), id: owner,
   email: owner === "email" ? email : `${owner}@example.test`, clerkUserId: owner === "account" ? "user_Ada" : null,
@@ -23,7 +23,7 @@ it.each(["VirtualRegistration", "ScholarshipApplication", "SessionSignup", "Medi
  const rows = ["email", "account", "direct", "foreign"].map(owner => ({
   ...fixture(model, owner === "foreign").row, ...exportRow(model, owner === "foreign"), id: owner,
   email: ["direct", "email"].includes(owner) ? email : `${owner}@example.test`, clerkUserId: null,
-  registrationId: owner === "direct" ? null : owner, [name]: `Synthetic ${owner}`,
+  registrationId: owner === "direct" ? "foreign" : owner, [name]: `Synthetic ${owner}`,
  }));
  const seed = { registration: parents, [spec.delegate]: rows };
  const exported = exportDatabase(seed);
