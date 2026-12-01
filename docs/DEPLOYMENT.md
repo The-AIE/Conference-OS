@@ -96,15 +96,13 @@ report does not perform the read either.
 The production rule has three outcomes: a successful read with no stamp proceeds;
 a successful read with any stamp refuses; every other outcome refuses with a
 fixed, secret-free failure code. There is no warning-and-continue path and no
-stamp-read retry. A missing stamp table counts as fresh only when a catalog query
-confirms there are **no user tables in any non-system schema**. This includes
-ordinary, partitioned, and foreign tables, even tables the build role cannot
-select. A migration ledger or any other user table disproves freshness; a failed
-catalog query also refuses. Existing installations missing the stamp table must
-repair their schema before building.
+stamp-read retry. A missing stamp table always refuses, including on an empty
+database. Apply the committed stamp-table migration through the appropriate
+migration workflow before building; catalog emptiness is not a stamp read.
 
-Production requires an explicit database path and user, consistent host/user/port
-sources, the public schema, and explicit `sslmode=verify-full`. Weaker or omitted
+Production requires an explicit database path and authority user, consistent
+host/user sources and an authority port (or the default 5432). A query port must
+equal that authority/default port. It requires the public schema, and explicit `sslmode=verify-full`. Weaker or omitted
 TLS modes refuse, including `require` and `verify-ca`. Certificate-chain and
 hostname checks also apply to loopback hosts. Private CA files must contain valid,
 nonempty PEM certificates; `sslrootcert=system` selects the default trust store.
@@ -114,6 +112,11 @@ a different target or trust policy from the application and migrations. Accepted
 connection targets use the application's `pg` parser. Reserved escapes in the
 database path (such as `%2F`) and multi-segment paths refuse because application
 and migration parsers can disagree; ordinary encoded spaces remain supported.
+For production schema commands only, the build translates `verify-full` into
+Prisma CLI's `sslmode=require&sslaccept=strict` and maps a private `sslrootcert`
+file to its `sslcert` parameter. This prevents plaintext fallback and verifies
+both the certificate chain and hostname. The application retains the original
+URL; `sslrootcert=system` uses each client's default trust store.
 
 Failures report only fixed codes: `STAMP_CONNECTION_FAILED`, `STAMP_TIMEOUT`,
 `STAMP_AUTH_FAILED`, `STAMP_PERMISSION_DENIED`, `STAMP_TLS_READ_FAILED`,
@@ -146,15 +149,15 @@ the owner must reverify the staging target and its separation from Production.
 
 Any refusal other than `STAMPED_DATABASE_REFUSAL` leaves stamp status unknown.
 Correct the reported failure and rerun the build; only the no-stamp log marker
-records a conclusive unstamped result (including a proven fresh database).
+records a successful read with no stamp row.
 
 The owner's 2026-11-30 note records the Production binding, its matching
-`EXPECTED_DATABASE_HOST`, and absence of a stamp. This PR remains in draft until
-the merge captain accepts that evidence and current-head checks and review pass.
+`EXPECTED_DATABASE_HOST`, and absence of a stamp. The owner released the hold
+on 2026-11-30; current-head checks and independent review remain required.
 After release promotion, watch
 the Production build for the exact release SHA and the no-stamp log marker
 above. A missing table alone or an unreadable table is not evidence of an
-unstamped database; the fresh-database exception requires a successful catalog check.
+unstamped database.
 
 ### DSAR index readiness before the #325 retarget
 

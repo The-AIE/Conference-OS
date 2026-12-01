@@ -2,9 +2,11 @@
  * Copyright (c) 2026 Mark R. Hinkle
  * SPDX-License-Identifier: AGPL-3.0-or-later
  */
+import { execFileSync } from "node:child_process";
+import { readFileSync } from "node:fs";
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 import { runVercelBuild } from "../../scripts/build.mjs";
-import { createDefaultStampClient } from "../../scripts/build-disposable-stamp-guard.mjs";
+import { createDefaultStampClient, productionPrismaDatabaseUrl } from "../../scripts/build-disposable-stamp-guard.mjs";
 import { connectAndApplyLedgerRenames } from "../../scripts/migration-ledger-renames.mjs";
 import type * as LedgerRenames from "../../scripts/migration-ledger-renames.mjs";
 vi.mock("../../scripts/migration-ledger-renames.mjs", async (importOriginal) => ({
@@ -43,11 +45,44 @@ afterEach(() => {
 function refused(f: ReturnType<typeof fixture>, code: string) {
   expect(process.exitCode).toBe(1);
   expect(f.runCommand).not.toHaveBeenCalled(); expect(f.renameLedger).not.toHaveBeenCalled();
-  expect(console.error).toHaveBeenCalledWith(expect.stringContaining(code));
+  const messages: Record<string, string> = {
+    STAMPED_DATABASE_REFUSAL: "Production database is stamped disposable. After owner approval, remove its stamp with DATABASE_URL=<target-database-url> npm run db:stamp-disposable -- --remove, or repoint Production to an unstamped database.",
+    STAMP_CONNECTION_FAILED: "Database connection failed or closed.",
+    STAMP_TIMEOUT: "Stamp read deadline or database timeout exceeded.",
+    STAMP_AUTH_FAILED: "Database authentication failed.",
+    STAMP_PERMISSION_DENIED: "Database permission denied.",
+    STAMP_TLS_READ_FAILED: "TLS certificate verification or configuration failed; require sslmode=verify-full.",
+    STAMP_TABLE_MISSING: "Stamp table is missing; apply its migration before building.",
+    STAMP_CLIENT_LOAD_FAILED: "Disposable-stamp client could not be loaded.",
+    STAMP_READ_FAILED: "Stamp read did not establish whether a stamp exists.",
+  };
+  expect(console.error).toHaveBeenCalledWith(`[disposable-stamp] ${code}: Refusing build. ${messages[code]}`);
   expect(console.warn).not.toHaveBeenCalled();
   expect(JSON.stringify(vi.mocked(console.error).mock.calls)).not.toContain(databaseUrl);
 }
 describe("production disposable-stamp build refusal", () => {
+  it("enumerates every production stamp reader and assertion caller", () => {
+    const paths = execFileSync("git", ["ls-files", "scripts", "src"], { encoding: "utf8" }).trim().split("\n")
+      .filter((path) => /\.(mjs|ts|tsx)$/.test(path) && !path.includes(".test."));
+    for (const name of ["readProductionDatabaseStamp", "assertProductionDatabaseNotStamped"]) {
+      const callers = paths.filter((path) => readFileSync(path, "utf8").includes(name));
+      expect(callers).toEqual(name === "readProductionDatabaseStamp"
+        ? ["scripts/build-disposable-stamp-guard.mjs"]
+        : ["scripts/build-disposable-stamp-guard.mjs", "scripts/build.mjs"]);
+    }
+  });
+  it("passes strict TLS only to every Prisma command and preserves the application URL", async () => {
+    const f = fixture();
+    f.runCommand.mockResolvedValueOnce({ code: 0, stdout: 'CREATE TABLE "tls_probe" (id INTEGER);', stderr: "" });
+    await runVercelBuild(f);
+    expect(process.exitCode).toBe(0);
+    const calls = f.runCommand.mock.calls as unknown as [string, string[], string][];
+    expect(calls.map(([, args]) => args.slice(0, 2))).toEqual([
+      ["migrate", "diff"], ["migrate", "deploy"], ["migrate", "diff"], ["run", "build"],
+    ]);
+    for (const [, args, url] of calls) expect(url).toBe(args[0] === "migrate" ? productionPrismaDatabaseUrl(databaseUrl) : databaseUrl);
+    expect(process.env.DATABASE_URL).toBe(databaseUrl);
+  });
   it.each([
     ["unstamped", null, 0], ["stamped", { id: "stamp", target: "copied target" }, 1],
   ])("successful read: %s", async (_name, row, exit) => {
@@ -55,7 +90,10 @@ describe("production disposable-stamp build refusal", () => {
     expect(process.exitCode).toBe(exit); expect(f.disconnect).toHaveBeenCalledOnce();
     expect(f.query).toHaveBeenCalledWith({ select: { id: true } }); expect(f.rawQuery).not.toHaveBeenCalled();
     if (exit) refused(f, "STAMPED_DATABASE_REFUSAL");
-    else expect(f.runCommand).toHaveBeenCalledWith(expect.any(String), ["run", "build"], databaseUrl);
+    else {
+      expect(f.runCommand).toHaveBeenCalledWith(expect.any(String), ["run", "build"], databaseUrl);
+      expect(console.log).toHaveBeenCalledWith("[disposable-stamp] Production database has no disposable stamp.");
+    }
   });
   it.each([
     ["connection refused", { code: "ECONNREFUSED" }, "STAMP_CONNECTION_FAILED"],
@@ -79,27 +117,17 @@ describe("production disposable-stamp build refusal", () => {
   it.each([
     { code: "42P01" }, { code: "P2021" }, { code: "P2010", meta: { code: "42P01" } },
     { meta: { driverAdapterError: { cause: { kind: "TableDoesNotExist" } } } },
-  ])("permits missing stamp table only with a proven empty catalog: %j", async (error) => {
-    for (const empty of [true, false, undefined]) {
-      process.exitCode = 0;
-      const f = fixture(); f.query.mockRejectedValue(error); f.rawQuery.mockResolvedValue([{ empty }]);
-      await runVercelBuild(f);
-      expect(f.rawQuery).toHaveBeenCalledOnce();
-      // pg_class includes inaccessible tables; information_schema would hide them.
-      const sql = f.rawQuery.mock.calls[0][0].join("");
-      expect(sql).toContain("pg_catalog.pg_class"); expect(sql).toContain("pg_catalog.pg_namespace");
-      expect(sql).toContain("'r', 'p', 'f'");
-      if (empty === true) expect(f.runCommand).toHaveBeenCalledWith(expect.any(String), ["run", "build"], databaseUrl);
-      else refused(f, "STAMP_TABLE_MISSING");
-    }
+  ])("refuses missing stamp table even on an empty database: %j", async (error) => {
+    const f = fixture(); f.query.mockRejectedValue(error); f.rawQuery.mockResolvedValue([{ empty: true }]);
+    await runVercelBuild(f); refused(f, "STAMP_TABLE_MISSING");
+    expect(f.rawQuery).not.toHaveBeenCalled();
   });
-  it("refuses a failed freshness check", async () => {
-    const f = fixture(); f.query.mockRejectedValue({ code: "42P01" }); f.rawQuery.mockRejectedValue({ code: "42501" });
-    await runVercelBuild(f); refused(f, "STAMP_PERMISSION_DENIED");
+  it.each([undefined, false, 0, "", "unexpected"])("refuses malformed successful reads: %j", async (value) => {
+    const f = fixture(); f.query.mockResolvedValue(value);
+    await runVercelBuild(f); refused(f, "STAMP_READ_FAILED");
   });
-  it.each(["connect", "query", "rawQuery", "createStampClient"] as const)("bounds never-resolving %s and refuses", async (operation) => {
+  it.each(["connect", "query", "createStampClient"] as const)("bounds never-resolving %s and refuses", async (operation) => {
     vi.useFakeTimers(); const f = fixture();
-    if (operation === "rawQuery") f.query.mockRejectedValue({ code: "42P01" });
     f[operation].mockImplementation(() => new Promise(() => {}));
     let finished = false; const build = runVercelBuild(f).then(() => { finished = true; });
     await vi.advanceTimersByTimeAsync(14_999); expect(finished).toBe(false);

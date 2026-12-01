@@ -30,6 +30,7 @@ import { assignNextPublicAppUrl } from "./build-app-url.mjs";
 import { connectAndApplyLedgerRenames } from "./migration-ledger-renames.mjs";
 import {
   assertProductionDatabaseNotStamped,
+  productionPrismaDatabaseUrl,
 } from "./build-disposable-stamp-guard.mjs";
 
 /**
@@ -78,7 +79,7 @@ function run(command, args, databaseUrl) {
   return new Promise((resolve, reject) => {
     const child = spawn(command, args, {
       cwd: repositoryRoot,
-      env: process.env,
+      env: { ...process.env, DATABASE_URL: databaseUrl },
       stdio: ["ignore", "pipe", "pipe"],
     });
     let stdout = "";
@@ -225,7 +226,9 @@ async function main({
     `[schema] Scanned ${migrationInspection.scanned.length} migration(s); no destructive SQL.`
   );
 
-  const diffResult = await readSchemaDiff(databaseUrl, runCommand);
+  const prismaDatabaseUrl = vercelEnvironment === "production"
+    ? productionPrismaDatabaseUrl(databaseUrl) : databaseUrl;
+  const diffResult = await readSchemaDiff(prismaDatabaseUrl, runCommand);
   const inspection = inspectSchemaDiff(diffResult.stdout);
 
   if (!inspection.safe) {
@@ -311,7 +314,7 @@ async function main({
     await connectAndApplyLedgerRenames(databaseUrl);
 
     const deployResult = await retryTransientDatabaseOperation(
-      () => runCommand(prismaExecutable, ["migrate", "deploy"], databaseUrl),
+      () => runCommand(prismaExecutable, ["migrate", "deploy"], prismaDatabaseUrl),
       {
         delaysMs: MIGRATE_DEPLOY_RETRY_DELAYS_MS,
         onRetry: ({ nextAttempt, maxAttempts, delayMs, error }) => {
@@ -324,7 +327,7 @@ async function main({
     printCommandOutput(deployResult);
 
     const verification = inspectSchemaDiff(
-      (await readSchemaDiff(databaseUrl, runCommand)).stdout
+      (await readSchemaDiff(prismaDatabaseUrl, runCommand)).stdout
     );
     if (verification.approved.length > 0 || verification.rejected.length > 0) {
       throw new Error(

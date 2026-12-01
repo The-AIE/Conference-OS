@@ -16,7 +16,7 @@ const messages = {
   STAMP_TLS_READ_FAILED: "TLS certificate verification or configuration failed; require sslmode=verify-full.",
   STAMP_PARAMETER_UNSUPPORTED: "Unsupported or repeated connection parameter.",
   DATABASE_URL_TARGET_AMBIGUOUS: "Database target or environment overrides are ambiguous.",
-  STAMP_TABLE_MISSING: "Stamp table is missing and the database is not proven empty.",
+  STAMP_TABLE_MISSING: "Stamp table is missing; apply its migration before building.",
   STAMP_CLIENT_LOAD_FAILED: "Disposable-stamp client could not be loaded.",
   STAMP_READ_FAILED: "Stamp read did not establish whether a stamp exists.",
 };
@@ -58,7 +58,8 @@ export async function createDefaultStampClient(databaseUrl, options = {}) {
       // pg uses decodeURI, Prisma CLI decodes reserved escapes as well. Never
       // stamp one database and let migrations inspect another encoded name.
       if (parsed.pathname.slice(1).includes("/") || decodeURI(parsed.pathname) !== decodeURIComponent(parsed.pathname)
-        || (!parsed.username && !parsed.searchParams.get("user"))) throw refusal("DATABASE_URL_TARGET_AMBIGUOUS");
+        || !parsed.username
+        || (parsed.searchParams.has("port") && parsed.searchParams.get("port") !== (parsed.port || "5432"))) throw refusal("DATABASE_URL_TARGET_AMBIGUOUS");
     } catch { throw refusal("DATABASE_URL_TARGET_AMBIGUOUS"); }
     if (parsed.searchParams.has("schema") && parsed.searchParams.get("schema") !== "public") throw refusal("DATABASE_URL_TARGET_AMBIGUOUS");
     if (parsed.searchParams.get("sslmode") !== "verify-full") throw refusal("STAMP_TLS_READ_FAILED");
@@ -97,9 +98,9 @@ async function disposeClient(client) {
   catch { /* Cleanup cannot change a completed read or suppress its refusal. */ }
 }
 
-// Only a conclusive no-stamp result permits production. All other outcomes
-// refuse here, before schema-diff, ledger work, or Next.js can run.
-export async function assertProductionDatabaseNotStamped(databaseUrl, createClient = createDefaultStampClient) {
+// The sole reader returns three states. Only findFirst returning null can
+// produce unstamped; missing tables and all other failures remain unknown.
+export async function readProductionDatabaseStamp(databaseUrl, createClient = createDefaultStampClient) {
   let client;
   let finished = false;
   try {
@@ -109,26 +110,30 @@ export async function assertProductionDatabaseNotStamped(databaseUrl, createClie
       client = created;
       await client.$connect();
       if (finished) return;
-      try {
-        return await client.disposableDatabaseStamp.findFirst({ select: { id: true } });
-      } catch (error) {
-        if (!missingTable(error)) throw error;
-        if (finished) return;
-        // pg_class sees tables even without SELECT privileges. Any user table,
-        // including a migration ledger in any schema, disproves freshness.
-        const rows = await client.$queryRaw`SELECT NOT EXISTS (
-          SELECT 1 FROM pg_catalog.pg_class c
-          JOIN pg_catalog.pg_namespace n ON n.oid = c.relnamespace
-          WHERE c.relkind IN ('r', 'p', 'f')
-            AND n.nspname <> 'information_schema'
-            AND n.nspname !~ '^pg_'
-        ) AS empty`;
-        if (rows.length === 1 && rows[0].empty === true) return null;
-        throw refusal("STAMP_TABLE_MISSING");
-      }
+      return await client.disposableDatabaseStamp.findFirst({ select: { id: true } });
     })(), 15_000);
-    if (stamp !== null) throw refusal(stamp && typeof stamp === "object" ? "STAMPED_DATABASE_REFUSAL" : "STAMP_READ_FAILED");
-    console.log("[disposable-stamp] Production database has no disposable stamp.");
-  } catch (error) { throw refusal(failureCode(error)); }
-  finally { finished = true; if (client) await disposeClient(client); }
+    if (stamp === null) return { state: "unstamped" };
+    if (stamp && typeof stamp === "object") return { state: "stamped", code: "STAMPED_DATABASE_REFUSAL" };
+    return { state: "unknown", code: "STAMP_READ_FAILED" };
+  } catch (error) {
+    return { state: "unknown", code: missingTable(error) ? "STAMP_TABLE_MISSING" : failureCode(error) };
+  } finally { finished = true; if (client) await disposeClient(client); }
+}
+
+export async function assertProductionDatabaseNotStamped(databaseUrl, createClient = createDefaultStampClient) {
+  const result = await readProductionDatabaseStamp(databaseUrl, createClient);
+  if (result.state !== "unstamped") throw refusal(result.code);
+  console.log("[disposable-stamp] Production database has no disposable stamp.");
+}
+
+// Quaint uses require + strict for verified TLS and sslcert for a root CA.
+// Call only after the production gate validated the original application URL.
+export function productionPrismaDatabaseUrl(databaseUrl) {
+  const parsed = new URL(databaseUrl);
+  parsed.searchParams.set("sslmode", "require");
+  parsed.searchParams.set("sslaccept", "strict");
+  const ca = parsed.searchParams.get("sslrootcert");
+  parsed.searchParams.delete("sslrootcert");
+  if (ca && ca !== "system") parsed.searchParams.set("sslcert", ca);
+  return parsed.toString();
 }

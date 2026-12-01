@@ -13,8 +13,12 @@ import { assertProductionDatabaseNotStamped, createDefaultStampClient } from "./
 import { pgConfigForDatabaseUrl } from "./migration-ledger-renames.mjs";
 const envNames = ["PGSSLNEGOTIATION", "PGSSLMODE", "PGSSLROOTCERT", "PGHOST", "PGHOSTADDR", "PGPORT", "PGDATABASE", "PGUSER", "PGSERVICE", "PGOPTIONS", "NODE_TLS_REJECT_UNAUTHORIZED"];
 let original;
-beforeEach(() => { original = { ...process.env }; envNames.forEach((name) => delete process.env[name]); });
-afterEach(() => { envNames.forEach((name) => original[name] === undefined ? delete process.env[name] : process.env[name] = original[name]); });
+const isAmbient = (name) => name.startsWith("PG") || envNames.includes(name);
+beforeEach(() => { original = { ...process.env }; Object.keys(process.env).filter(isAmbient).forEach((name) => delete process.env[name]); });
+afterEach(() => {
+  Object.keys(process.env).filter(isAmbient).forEach((name) => delete process.env[name]);
+  Object.keys(original).filter(isAmbient).forEach((name) => { process.env[name] = original[name]; });
+});
 async function effectiveDefaultStampConfig(databaseUrl) {
   const prisma = await createDefaultStampClient(databaseUrl);
   const adapter = await prisma._engineConfig.adapter.connect();
@@ -32,13 +36,16 @@ test("connection target matches the application or refuses before client loading
     ["absent path", "reader@database.example", false], ["root path", "reader@database.example/", false],
     ["conflicting users", "authority@database.example/app?user=app", false],
     ["matching users", "reader@database.example/app?user=reader", true],
-    ["query user only", "database.example/app?user=reader", true],
+    ["query user only", "database.example/app?user=reader", false],
     ["encoded names", "read%20role@database.example/app%20data?user=read%20role", true],
     ["encoded slash differs across drivers", "reader@database.example/app%2Fpart", false],
     ["encoded question mark differs across drivers", "reader@database.example/app%3Fpart", false],
     ["encoded hash differs across drivers", "reader@database.example/app%23part", false],
     ["multi-segment database path", "reader@database.example/app/part", false],
     ["literal encoded slash name", "reader@database.example/app%252Fpart", true],
+    ["query port only", "reader@database.example/app?port=6543", false],
+    ["default query port", "reader@database.example/app?port=5432", true],
+    ["matching explicit port", "reader@database.example:6543/app?port=6543", true],
     ["conflicting ports", "reader@database.example:5432/app?port=6543", false],
     ["repeated users", "reader@database.example/app?user=other&user=reader", false],
   ]) await t.test(name, async () => {
