@@ -25,6 +25,7 @@ const mocks = vi.hoisted(() => ({
   // Per-test script for the route's imported recordActivity. Empty means the
   // real durable writer. 'reject' and 'throw' return before any DomainEvent insert.
   activityOutcomes: [] as ('real' | 'reject' | 'throw')[],
+  pendingRefundDeleteMany: vi.fn().mockResolvedValue({ count: 0 }),
   pendingRefundUpsert: vi.fn(),
   pendingRefundFindUnique: vi.fn(),
   pendingRefundFindFirst: vi.fn(),
@@ -44,8 +45,7 @@ vi.mock('@/lib/db', () => ({
     // #1584: persistPendingRefund upserts here whenever a refund doesn't
     // resolve to 'succeeded' synchronously.
     pendingRefund: {
-      upsert: mocks.pendingRefundUpsert,
-      findFirst: mocks.pendingRefundFindFirst,
+      findFirst: mocks.pendingRefundFindFirst, upsert: mocks.pendingRefundUpsert, deleteMany: mocks.pendingRefundDeleteMany,
       findUnique: mocks.pendingRefundFindUnique,
       updateMany: mocks.pendingRefundUpdateMany,
     },
@@ -268,6 +268,7 @@ function createInventoryMemory(seed: {
       },
       groupOrder: groupOrderClient(),
       pendingRefund: {
+        findFirst: mocks.pendingRefundFindFirst, upsert: mocks.pendingRefundUpsert, deleteMany: mocks.pendingRefundDeleteMany,
         findUnique: mocks.pendingRefundFindUnique,
         updateMany: mocks.pendingRefundUpdateMany,
       },
@@ -336,6 +337,11 @@ beforeEach(() => {
   // tests reflect realistic no-op behavior; the dedicated race tests below
   // override this per-case to prove the fix actually closes the race.
   mocks.refundsRetrieve.mockResolvedValue({ status: 'pending' });
+  mocks.pendingRefundDeleteMany.mockImplementation(async ({ where }: { where: MemoryRow }) => {
+    const index = pendingRefundRows.findIndex(row => row.stripeRefundId === where.stripeRefundId);
+    if (index >= 0) pendingRefundRows.splice(index, 1);
+    return { count: index >= 0 ? 1 : 0 };
+  });
   mocks.pendingRefundFindUnique.mockImplementation(async (query: { where?: { stripeRefundId?: string } }) => {
     const id = query?.where?.stripeRefundId;
     const row = pendingRefundRows.find((item) => item.stripeRefundId === id);
@@ -406,6 +412,7 @@ beforeEach(() => {
           updateMany: mocks.groupOrderUpdateMany,
         },
         pendingRefund: {
+          findFirst: mocks.pendingRefundFindFirst, upsert: mocks.pendingRefundUpsert, deleteMany: mocks.pendingRefundDeleteMany,
           findUnique: mocks.pendingRefundFindUnique,
           updateMany: mocks.pendingRefundUpdateMany,
         },
@@ -2688,6 +2695,7 @@ function createContendedIdentityMemory(seed: { registrations?: MemoryRow[]; grou
         },
       },
       pendingRefund: {
+        findFirst: mocks.pendingRefundFindFirst, upsert: mocks.pendingRefundUpsert, deleteMany: mocks.pendingRefundDeleteMany,
         findUnique: mocks.pendingRefundFindUnique,
         updateMany: mocks.pendingRefundUpdateMany,
       },
@@ -2737,7 +2745,7 @@ describe('Stripe webhook preserves a rejected payment identity', () => {
         stripePaymentId: firstPi,
         paidAmountCents: 12000,
       });
-      expect(mem.isolationLevels).toEqual(['Serializable', 'Serializable']);
+      expect(mem.isolationLevels).toEqual(['Serializable', 'Serializable', 'Serializable', 'Serializable']);
     }
   });
 
@@ -2750,7 +2758,7 @@ describe('Stripe webhook preserves a rejected payment identity', () => {
         mocks.constructEvent.mockReset();
         const mem = createInventoryMemory({
           registrations: [],
-          groupOrders: [terminalGroupOrder(status)],
+          groupOrders: [{ ...terminalGroupOrder(status), ...(status === 'EXPIRED' ? { stripePaymentId: firstPi } : {}) }],
         });
         mocks.transaction.mockImplementation(mem.transaction);
         mocks.constructEvent.mockReturnValueOnce(groupCompleted(firstPi, 24000, 'cs_group_first'));
@@ -2768,7 +2776,7 @@ describe('Stripe webhook preserves a rejected payment identity', () => {
           unitPriceCents: 12000,
         });
         expect(stored).not.toHaveProperty('paidAmountCents');
-        expect(mem.isolationLevels).toEqual(['Serializable', 'Serializable']);
+        expect(mem.isolationLevels).toEqual(['Serializable', 'Serializable', 'Serializable', 'Serializable']);
       }
     }
   });
@@ -3086,7 +3094,7 @@ describe('Stripe webhook preserves a rejected payment identity', () => {
   it('keeps the legacy group-order refund and activity keys when the same PaymentIntent is retried', async () => {
     const mem = createInventoryMemory({
       registrations: [],
-      groupOrders: [terminalGroupOrder('EXPIRED')],
+      groupOrders: [{ ...terminalGroupOrder('EXPIRED'), stripePaymentId: 'pi_group_same' }],
     });
     mocks.transaction.mockImplementation(mem.transaction);
     mocks.constructEvent.mockReturnValueOnce(groupCompleted('pi_group_same', 24000, 'cs_group_same_1'));
@@ -3134,7 +3142,7 @@ describe('Stripe webhook preserves a rejected payment identity', () => {
 
       expect(left.status).toBe(200);
       expect(right.status).toBe(200);
-      expect(mem.isolationLevels).toEqual(['Serializable', 'Serializable']);
+      expect(mem.isolationLevels).toEqual(['Serializable', 'Serializable', 'Serializable', 'Serializable']);
       expect(mem.identityClaims).toHaveLength(2);
       const wins = mem.identityClaims.filter((claim) => claim.count === 1);
       const losses = mem.identityClaims.filter((claim) => claim.count === 0);
@@ -3201,7 +3209,7 @@ describe('Stripe webhook preserves a rejected payment identity', () => {
 
       expect(left.status).toBe(200);
       expect(right.status).toBe(200);
-      expect(mem.isolationLevels).toEqual(['Serializable', 'Serializable']);
+      expect(mem.isolationLevels).toEqual(['Serializable', 'Serializable', 'Serializable', 'Serializable']);
       const registrationClaims = mem.identityClaims.filter((claim) => claim.model === 'registration');
       const groupClaims = mem.identityClaims.filter((claim) => claim.model === 'groupOrder');
       expect(registrationClaims).toHaveLength(0);

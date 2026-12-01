@@ -130,7 +130,9 @@ export async function cleanupExpiredPendingRegistrationsWithClient(
   now: Date = new Date()
 ): Promise<number> {
   const result = await tx.registration.updateMany({
-    where: expiredPendingWhere(scope, now),
+    // Expired single-card PENDING rows are non-occupying but recoverable.
+    // CANCELLED remains reserved for explicit/demo cancellation.
+    where: { ...expiredPendingWhere(scope, now), NOT: { ticketOrderId: null, groupSeat: null } },
     data: { status: 'CANCELLED' },
   });
   return result.count;

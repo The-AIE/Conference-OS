@@ -3,6 +3,7 @@
  * SPDX-License-Identifier: AGPL-3.0-or-later
  */
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
+import { readFileSync } from "node:fs";
 import { NextRequest } from "next/server";
 
 const mocks = vi.hoisted(() => ({
@@ -550,4 +551,21 @@ it.each([-1, 0, 1])('never submits a new session near Stripe minimum at offset %
   await GET(checkoutRequest());
   expect(mocks.sessionCreate).not.toHaveBeenCalled();
   expect(mocks.groupOrderUpdateMany).not.toHaveBeenCalled();
+});
+
+it.each([31, 32])('pins documented new-session threshold at %i minutes (#524)', async minutes => {
+  vi.useFakeTimers(); vi.setSystemTime(new Date('2026-12-01T12:00:00Z'));
+  try {
+    expect(readFileSync('docs/user/organizer.md', 'utf8')).toContain('A new group checkout requires at least 32 minutes remaining; an already-open session remains usable until its checkout expiry.');
+    const order = pendingGroupOrder();
+    for (const seat of order.seats) seat.registration.inventoryExpiresAt = new Date(Date.now() + minutes * 60_000);
+    mocks.groupOrderFindUnique.mockResolvedValue(order);
+    mocks.sessionCreate.mockResolvedValue({ id: 'cs_threshold', url: 'https://checkout.stripe.com/threshold' });
+    const response = await GET(checkoutRequest());
+    expect(mocks.sessionCreate).toHaveBeenCalledTimes(minutes === 32 ? 1 : 0);
+    if (minutes === 32) expect(mocks.sessionCreate).toHaveBeenCalledWith(expect.objectContaining({ line_items: [expect.objectContaining({ price_data: expect.objectContaining({ unit_amount: 10000 }), quantity: 3 })] }), expect.anything());
+    expect(response.status).toBe(307);
+    if (minutes === 31) expect(mocks.registrationUpdateMany).not.toHaveBeenCalled();
+    else expect(mocks.registrationUpdateMany).toHaveBeenCalledWith({ where: { groupSeat: { groupOrderId: order.id }, status: 'PENDING' }, data: { stripeCheckoutSessionId: 'cs_threshold' } });
+  } finally { vi.useRealTimers(); }
 });

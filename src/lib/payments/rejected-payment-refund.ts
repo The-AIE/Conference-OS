@@ -3,6 +3,7 @@
  * SPDX-License-Identifier: AGPL-3.0-or-later
  */
 import type Stripe from 'stripe';
+import { runInventoryTransactionWithClient } from '@/app/(public)/events/[eventSlug]/register/inventory-core';
 import { reconcileActivityRow } from '@/lib/activity-write-server';
 import { ACTIVITY_EVENT_NAMES, activityRowId, capturedPaymentRejectedSummary } from '@/lib/activity-write';
 import { prisma } from '@/lib/db';
@@ -53,6 +54,7 @@ export type RefundOutcome = 'succeeded' | 'pending' | 'failed';
 /** Identify the registration and payment involved in reject-and-refund reconciliation. */
 export type RefundReconciliationSubject = {
   kind: 'REGISTRATION' | 'GROUP_ORDER';
+  reason?: string;
   id: string;
   eventId: string;
 };
@@ -179,22 +181,53 @@ export async function refundCapturedPayment(
     where: { id: activityRowId(subject.eventId, ACTIVITY_EVENT_NAMES.registrationCapturedPaymentRejected, activityKey) }, select: { payload: true },
   });
   const payload = prior?.payload;
-  if (payload && typeof payload === 'object' && !Array.isArray(payload) && payload.refundStatus === 'succeeded') return 'succeeded';
-  const reconcileOutcome = async (outcome: RefundOutcome) => {
+  // Serialize only local reconciliation, never the provider call. A successful
+  // response dominates an overlapping transport failure, even on the first delivery.
+  const reconcileOutcome = (outcome: RefundOutcome, refund?: Stripe.Refund, attempt = 0): Promise<RefundOutcome> => runInventoryTransactionWithClient(prisma, async tx => {
+    const id = activityRowId(subject.eventId, ACTIVITY_EVENT_NAMES.registrationCapturedPaymentRejected, activityKey);
+    const marker = `uncreated:${idempotencyScope}`;
+    const current = await tx.domainEvent.findUnique({ where: { id }, select: { payload: true } });
+    const known = await tx.pendingRefund.findFirst({ where: { subjectKind: subject.kind, subjectId: subject.id, paymentIntentId: paymentIntent, NOT: { stripeRefundId: marker } } });
+    const currentPayload = current?.payload;
+    if ((currentPayload && typeof currentPayload === 'object' && !Array.isArray(currentPayload) && currentPayload.refundStatus === 'succeeded') || known?.status === 'SUCCEEDED') outcome = 'succeeded';
+    else if (known && (!refund || (known.status === 'FAILED' && outcome !== 'succeeded'))) outcome = known.status === 'PENDING' ? 'pending' : 'failed';
+    const failedAttempt = await tx.pendingRefund.findUnique({ where: { stripeRefundId: marker } });
+    if (refund && failedAttempt && !known) await tx.pendingRefund.upsert({
+      where: { stripeRefundId: refund.id }, update: {},
+      create: { stripeRefundId: refund.id, paymentIntentId: paymentIntent, subjectKind: subject.kind, subjectId: subject.id, eventId: subject.eventId, status: outcome === 'succeeded' ? 'SUCCEEDED' : outcome === 'pending' ? 'PENDING' : 'FAILED', lastError: refund.failure_reason ?? null, resolvedAt: outcome === 'succeeded' ? new Date() : null },
+    });
+    if (refund || known || outcome === 'succeeded') {
+      await tx.pendingRefund.deleteMany({ where: { stripeRefundId: marker } });
+      if (outcome === 'succeeded' && refund) await tx.pendingRefund.updateMany({ where: { stripeRefundId: refund.id }, data: { status: 'SUCCEEDED', lastError: null, resolvedAt: new Date() } });
+    } else await tx.pendingRefund.upsert({
+      where: { stripeRefundId: marker }, update: {},
+      create: { stripeRefundId: marker, paymentIntentId: paymentIntent, subjectKind: subject.kind, subjectId: subject.id, eventId: subject.eventId, status: 'FAILED', lastError: 'Refund creation could not be confirmed. Retry the original payment webhook with the same refund idempotency key; manual reconciliation is required until resolved.' },
+    });
     await reconcileActivityRow({
-      id: activityRowId(subject.eventId, ACTIVITY_EVENT_NAMES.registrationCapturedPaymentRejected, activityKey),
-      eventId: subject.eventId, name: ACTIVITY_EVENT_NAMES.registrationCapturedPaymentRejected,
+      id, eventId: subject.eventId, name: ACTIVITY_EVENT_NAMES.registrationCapturedPaymentRejected,
       actorType: 'SYSTEM', dispatchedAt: new Date(),
-      payload: { code: outcome === 'failed' ? 'ERR_PAY_LOG_CAPTURED_PAYMENT_REFUND_FAILED' : 'ERR_PAY_LOG_CAPTURED_PAYMENT_REJECTED', refundStatus: outcome, summary: capturedPaymentRejectedSummary(subject.kind === 'GROUP_ORDER' ? 'group order' : 'registration', outcome) },
-    }, prisma);
-  };
-  if (prior && await prisma.pendingRefund.findFirst({
-    where: { subjectKind: subject.kind, subjectId: subject.id, paymentIntentId: paymentIntent, status: 'SUCCEEDED' },
-    select: { id: true },
-  })) {
-    await reconcileOutcome('succeeded');
-    return 'succeeded';
-  }
+      payload: {
+        idempotencyKey: activityKey, eventId: subject.eventId,
+        ...(subject.reason ? { reason: subject.reason } : {}),
+        ...(subject.kind === 'REGISTRATION' ? { registrationId: subject.id, paidAmountCents: session.amount_total } : { groupOrderId: subject.id }),
+        subjectKind: subject.kind === 'GROUP_ORDER' ? 'group_order' : 'registration', subjectId: subject.id,
+        stripePaymentId: paymentIntent, sessionId: session.id,
+        ...(currentPayload && typeof currentPayload === 'object' && !Array.isArray(currentPayload) ? currentPayload : {}),
+        code: outcome === 'failed' ? 'ERR_PAY_LOG_CAPTURED_PAYMENT_REFUND_FAILED' : 'ERR_PAY_LOG_CAPTURED_PAYMENT_REJECTED',
+        refundStatus: outcome, summary: capturedPaymentRejectedSummary(subject.kind === 'GROUP_ORDER' ? 'group order' : 'registration', outcome),
+      },
+    }, tx);
+    return outcome;
+  }).catch((error: unknown) => {
+    // A competing insert can report P2002 instead of a serialization conflict.
+    // Retry the whole local transaction; an aborted transaction cannot recover.
+    if (attempt < 2 && typeof error === 'object' && error !== null && 'code' in error && error.code === 'P2002') return reconcileOutcome(outcome, refund, attempt + 1);
+    throw error;
+  });
+  if (payload && typeof payload === 'object' && !Array.isArray(payload) && payload.refundStatus === 'succeeded') return reconcileOutcome('succeeded');
+  if (await prisma.pendingRefund.findFirst({
+    where: { subjectKind: subject.kind, subjectId: subject.id, paymentIntentId: paymentIntent, status: 'SUCCEEDED' }, select: { id: true },
+  })) return reconcileOutcome('succeeded');
   let refundReturned = false;
   try {
     const refund = await stripe.refunds.create(
@@ -202,17 +235,6 @@ export async function refundCapturedPayment(
       { idempotencyKey: `conference-os-refund-${idempotencyScope}` }
     );
     refundReturned = true;
-    // A previous request may have failed before Stripe returned a refund ID.
-    // Replace its explicit unresolved-attempt marker with the provider's real ID.
-    await prisma.pendingRefund.updateMany({
-      where: { stripeRefundId: `uncreated:${idempotencyScope}`, status: 'FAILED' },
-      data: {
-        stripeRefundId: refund.id,
-        status: refund.status === 'succeeded' ? 'SUCCEEDED' : refund.status === 'failed' || refund.status === 'canceled' ? 'FAILED' : 'PENDING',
-        lastError: refund.failure_reason ?? null,
-        resolvedAt: refund.status === 'succeeded' ? new Date() : null,
-      },
-    });
     // Stripe Refund.status: succeeded | pending | requires_action | failed |
     // canceled. Only failed/canceled means the money did NOT start coming back.
     if (refund.status === 'failed' || refund.status === 'canceled') {
@@ -230,8 +252,7 @@ export async function refundCapturedPayment(
         status: 'FAILED',
         lastError: refund.failure_reason ?? null,
       });
-      if (prior) await reconcileOutcome('failed');
-      return 'failed';
+      return reconcileOutcome('failed', refund);
     }
     const outcome: RefundOutcome =
       refund.status === 'succeeded' ? 'succeeded' : 'pending';
@@ -253,12 +274,10 @@ export async function refundCapturedPayment(
       });
       const resolvedOutcome = await closeOutIfAlreadyResolved(refund);
       if (resolvedOutcome) {
-        if (prior) await reconcileOutcome(resolvedOutcome);
-        return resolvedOutcome;
+        return reconcileOutcome(resolvedOutcome, refund);
       }
     }
-    if (prior) await reconcileOutcome(outcome);
-    return outcome;
+    return reconcileOutcome(outcome, refund);
   } catch (err) {
     // A persistence failure after a provider response must retry; it must not
     // be recorded as a failed refund creation or overwrite the known outcome.
@@ -268,17 +287,6 @@ export async function refundCapturedPayment(
       sessionId: session.id,
       paymentIntent,
     });
-    // There is no Stripe ID yet. Keep a clearly named attempt marker in the
-    // existing manual-reconciliation queue, never a fabricated successful refund.
-    // Replaying this payment uses the same Stripe idempotency key and replaces
-    // the marker once Stripe returns the real ID.
-    await persistPendingRefund({
-      stripeRefundId: `uncreated:${idempotencyScope}`,
-      paymentIntentId: paymentIntent,
-      subject,
-      status: 'FAILED',
-      lastError: 'Refund creation could not be confirmed. Retry the original payment webhook with the same refund idempotency key; manual reconciliation is required until resolved.',
-    });
-    return 'failed';
+    return reconcileOutcome('failed');
   }
 }

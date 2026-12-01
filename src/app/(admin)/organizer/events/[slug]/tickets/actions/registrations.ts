@@ -110,7 +110,7 @@ export async function markInvoicePaid(invoiceId: string, eventId: string) {
           ticketOrder: {
             include: {
               event: { select: { slug: true, totalCapacity: true } },
-              registrations: { include: { ticketType: true } },
+              registrations: { include: { ticketType: true, groupSeat: { select: { revokedAt: true } } } },
             },
           },
         },
@@ -129,6 +129,7 @@ export async function markInvoicePaid(invoiceId: string, eventId: string) {
 
       const now = new Date();
       for (const registration of invoice.ticketOrder.registrations) {
+        if (registration.groupSeat?.revokedAt) throw new Error('An invoice seat has been revoked');
         const reservationExpired =
           registration.status === 'CANCELLED' ||
           (registration.status === 'PENDING' && !hasActiveInventoryReservation(registration, now));

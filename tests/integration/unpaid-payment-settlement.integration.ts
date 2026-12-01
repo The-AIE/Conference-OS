@@ -12,7 +12,9 @@ import { createRegistrationInInventoryTransaction, cleanupExpiredPendingRegistra
 const seam = vi.hoisted(() => ({
   client: undefined as PrismaClient | undefined,
   barrier: undefined as ((tx: Prisma.TransactionClient) => Promise<void>) | undefined,
+  refundGate: undefined as (() => Promise<void>) | undefined,
   refundStatus: 'succeeded',
+  refundKeys: new Set<string>(),
   refundCalls: 0,
   throwRefund: false,
   expireSession: undefined as (() => Promise<void>) | undefined,
@@ -24,7 +26,8 @@ vi.mock('@/lib/stripe', () => ({ stripe: {
   webhooks: { constructEvent: (body: string) => JSON.parse(body) },
   refunds: {
     create: async (_params: unknown, options: { idempotencyKey: string }) => {
-      seam.refundCalls++;
+      seam.refundCalls++; seam.refundKeys.add(options.idempotencyKey);
+      await seam.refundGate?.();
       if (seam.throwRefund) { seam.throwRefund = false; throw new Error('synthetic outage'); }
       // Simulate the provider's durable idempotency contract, never its network.
       if (!seam.refunds.has(options.idempotencyKey)) seam.refunds.set(options.idempotencyKey, { id: `re_${randomUUID()}`, status: seam.refundStatus });
@@ -51,10 +54,11 @@ import { expiredTicketHolds } from '@/inngest/expired-ticket-holds';
 import { createPrismaPaymentStateStore } from '@/lib/registration-payment-state';
 import { GET } from '@/app/api/checkout/group/route';
 import { POST } from '@/app/api/webhooks/stripe/route';
+import { updateDemoMode } from '@/app/(admin)/organizer/events/[slug]/settings/actions/lifecycle';
 import { markInvoicePaid } from '@/app/(admin)/organizer/events/[slug]/tickets/actions/registrations';
 
 describeWithPostgres('late captured payment settlement (#524)', getDb => {
-  beforeEach(() => { seam.client = getDb().client; seam.barrier = undefined; seam.refundStatus = 'succeeded'; seam.refunds.clear(); seam.refundCalls = 0; seam.throwRefund = false; seam.expireSession = undefined; process.env.STRIPE_SECRET_KEY = 'synthetic'; process.env.STRIPE_WEBHOOK_SECRET = 'synthetic'; });
+  beforeEach(() => { seam.refundKeys.clear(); seam.refundGate = undefined; seam.client = getDb().client; seam.barrier = undefined; seam.refundStatus = 'succeeded'; seam.refunds.clear(); seam.refundCalls = 0; seam.throwRefund = false; seam.expireSession = undefined; process.env.STRIPE_SECRET_KEY = 'synthetic'; process.env.STRIPE_WEBHOOK_SECRET = 'synthetic'; });
   async function fixture(capacity = 2, invoice = false, discounted = false) {
     const db = getDb().client;
     const now = new Date();
@@ -144,6 +148,7 @@ describeWithPostgres('late captured payment settlement (#524)', getDb => {
     expect(await f.db.pendingRefund.findMany({ where: { subjectId: f.order.id } })).toEqual([expect.objectContaining({ status: 'SUCCEEDED', lastError: null })]);
     const activity = await f.db.domainEvent.findFirstOrThrow({ where: { eventId: f.event.id } });
     expect((activity.payload as Record<string, unknown>).summary).toBe('Captured payment not confirmed: group order is CANCELLED (refunded)');
+    expect(activity.payload).toMatchObject({ reason: 'inventory_reassigned' });
   });
   it('updates the full organizer summary when an uncertain refund attempt becomes pending', async () => {
     const f = await fixture(1);
@@ -301,6 +306,124 @@ describeWithPostgres('late captured payment settlement (#524)', getDb => {
     seam.expireSession = async () => { expect((await f.webhook()).status).toBe(200); throw new Error('Session already completed'); };
     await GET(new NextRequest(`http://localhost/api/checkout/group?order=${f.order.accessToken}&eventSlug=${f.event.slug}`));
     await assertSettlement(f, true);
+  });
+
+  it.each(['available', 'capacity', 'discount', 'demo', 'organizer'])('settles swept single-card holds: %s (#524)', async scenario => {
+    const f = await fixture(2, false, true);
+    const seats = await f.db.registration.findMany({ where: { eventId: f.event.id } });
+    await f.db.groupSeat.deleteMany({ where: { groupOrderId: f.order.id } });
+    await f.db.registration.delete({ where: { id: seats[1].id } });
+    if (scenario === 'demo') {
+      await f.db.registration.update({ where: { id: seats[0].id }, data: { stripeCheckoutSessionId: 'cs_single' } });
+      await updateDemoMode(f.event.id, true);
+      await f.db.event.update({ where: { id: f.event.id }, data: { demoMode: false } });
+    }
+    if (scenario === 'organizer') await f.db.registration.update({ where: { id: seats[0].id }, data: { status: 'CANCELLED' } });
+    type Sweep = { fn: (context: { step: { run: (id: string, work: () => Promise<unknown>) => Promise<unknown> } }) => Promise<unknown> };
+    await (expiredTicketHolds as unknown as Sweep).fn({ step: { run: async (_id, work) => work() } });
+    if (scenario === 'capacity' || scenario === 'discount') await f.db.registration.create({ data: { eventId: f.event.id, ticketTypeId: seats[0].ticketTypeId, firstName: 'Next', lastName: 'Buyer', email: 'next@example.com', status: 'CONFIRMED', discountCodeId: scenario === 'discount' ? seats[0].discountCodeId : null } });
+    if (scenario === 'capacity') await f.db.event.update({ where: { id: f.event.id }, data: { totalCapacity: 1 } });
+    for (let retry = 0; retry < 2; retry++) expect((await POST(new NextRequest('http://localhost/api/webhooks/stripe', { method: 'POST', headers: { 'stripe-signature': 'synthetic' }, body: JSON.stringify({ type: 'checkout.session.completed', data: { object: { id: 'cs_single', payment_intent: 'pi_single', payment_status: 'paid', amount_total: 1000, metadata: { registrationId: seats[0].id, eventId: f.event.id } } } }) }))).status).toBe(200);
+    expect(await f.db.registration.findUnique({ where: { id: seats[0].id } })).toMatchObject({ status: scenario === 'available' ? 'CONFIRMED' : 'CANCELLED' });
+    expect(seam.refundCalls).toBe(scenario === 'available' ? 0 : 1);
+  });
+  it('fails the entire invoice closed for a revoked required seat (#524)', async () => {
+    const f = await fixture(2, true);
+    await cleanupExpiredPendingRegistrationsWithClient(f.db, { eventId: f.event.id });
+    const seat = await f.db.groupSeat.findFirstOrThrow({ where: { groupOrderId: f.order.id } });
+    const revokedAt = new Date();
+    await f.db.groupSeat.update({ where: { id: seat.id }, data: { revokedAt } });
+    expect(await markInvoicePaid(f.ticketOrder!.invoice!.id, f.event.id)).toEqual({ error: 'An invoice seat has been revoked' });
+    expect(await f.db.ticketInvoice.findUnique({ where: { id: f.ticketOrder!.invoice!.id } })).toMatchObject({ status: 'OUTSTANDING' });
+    expect(await f.db.registration.count({ where: { eventId: f.event.id, status: 'CANCELLED' } })).toBe(2);
+    expect(await f.db.groupSeat.findUnique({ where: { id: seat.id } })).toMatchObject({ revokedAt });
+  });
+  it.each(['available', 'full', 'partial', 'revoked'])('settles reachable checkout EXPIRED state: %s (#524)', async scenario => {
+    const f = await fixture(scenario === 'partial' ? 1 : 2);
+    await GET(new NextRequest(`http://localhost/api/checkout/group?order=${f.order.accessToken}&eventSlug=${f.event.slug}`));
+    expect(await f.db.groupOrder.findUnique({ where: { id: f.order.id } })).toMatchObject({ status: 'EXPIRED' });
+    if (scenario === 'full') await f.db.event.update({ where: { id: f.event.id }, data: { totalCapacity: 0 } });
+    if (scenario === 'revoked') await f.db.groupSeat.updateMany({ where: { groupOrderId: f.order.id }, data: { revokedAt: new Date() } });
+    for (let retry = 0; retry < 2; retry++) expect((await f.webhook()).status).toBe(200);
+    await assertSettlement(f, scenario === 'available');
+    expect(seam.refundCalls).toBe(scenario === 'available' ? 0 : 1);
+    if (scenario !== 'available') expect(await f.db.registration.count({ where: { eventId: f.event.id, stripePaymentId: { not: null } } })).toBe(0);
+  });
+
+  it.each(['pending', 'failed', 'succeeded'])('reconciles existing provider %s rows and legacy failed markers (#524)', async status => {
+    const f = await fixture(1);
+    seam.refundStatus = status;
+    const id = `re_${randomUUID()}`;
+    seam.refunds.set(`conference-os-refund-group-order-${f.order.id}`, { id, status });
+    const data = { paymentIntentId: `pi_${f.order.id}`, subjectKind: 'GROUP_ORDER' as const, subjectId: f.order.id, eventId: f.event.id };
+    await f.db.pendingRefund.createMany({ data: [{ ...data, stripeRefundId: id, status: status === 'succeeded' ? 'SUCCEEDED' : status === 'pending' ? 'PENDING' : 'FAILED' }, { ...data, stripeRefundId: `uncreated:group-order-${f.order.id}`, status: 'FAILED' }] });
+    expect((await f.webhook()).status).toBe(200);
+    seam.throwRefund = true;
+    expect((await f.webhook()).status).toBe(200);
+    expect(await f.db.pendingRefund.count({ where: { subjectId: f.order.id, stripeRefundId: { startsWith: 'uncreated:' } } })).toBe(0);
+    const responses = await Promise.all([f.webhook(), f.webhook()]);
+    expect(responses.map(response => response.status)).toEqual([200, 200]);
+    expect(await f.db.pendingRefund.findMany({ where: { subjectId: f.order.id } })).toEqual([expect.objectContaining({ stripeRefundId: id, status: status.toUpperCase() })]);
+    expect(seam.refunds.size).toBe(1);
+  });
+  it.each([false, true])('converges overlapping failed and successful deliveries; failure last=%s (#524)', async failureLast => {
+    const f = await fixture(1);
+    let entered!: () => void, release!: () => void;
+    const firstEntered = new Promise<void>(resolve => { entered = resolve; });
+    const gate = new Promise<void>(resolve => { release = resolve; });
+    let calls = 0;
+    seam.refundGate = async () => {
+      if (++calls === 1) { entered(); await gate; if (failureLast) throw new Error('synthetic outage'); }
+      else if (!failureLast) throw new Error('synthetic outage');
+    };
+    const first = f.webhook();
+    await firstEntered;
+    const second = await f.webhook();
+    release();
+    expect([(await first).status, second.status]).toEqual([200, 200]);
+    expect([...seam.refundKeys]).toEqual([`conference-os-refund-group-order-${f.order.id}`]);
+    const activity = await f.db.domainEvent.findFirstOrThrow({ where: { eventId: f.event.id } });
+    expect(activity.payload).toMatchObject({ subjectKind: 'group_order', subjectId: f.order.id, refundStatus: 'succeeded', summary: 'Captured payment not confirmed: group order is CANCELLED (refunded)' });
+    expect(await f.db.pendingRefund.count({ where: { subjectId: f.order.id, stripeRefundId: { startsWith: 'uncreated:' } } })).toBe(0);
+  });
+
+  it.each(['pending', 'failed', 'succeeded'].flatMap(status => [false, true].map(known => ({ status, known }))))('serializes concurrent marker reconciliation for $status; known=$known (#524)', async ({ status, known }) => {
+    const f = await fixture(1);
+    seam.throwRefund = true;
+    expect((await f.webhook()).status).toBe(200);
+    seam.refundStatus = status;
+    const id = `re_${randomUUID()}`;
+    seam.refunds.set(`conference-os-refund-group-order-${f.order.id}`, { id, status });
+    if (known) await f.db.pendingRefund.create({ data: { stripeRefundId: id, paymentIntentId: `pi_${f.order.id}`, subjectKind: 'GROUP_ORDER', subjectId: f.order.id, eventId: f.event.id, status: status === 'succeeded' ? 'SUCCEEDED' : status === 'pending' ? 'PENDING' : 'FAILED' } });
+    let arrivals = 0, release!: () => void;
+    const gate = new Promise<void>(resolve => { release = resolve; });
+    seam.client = f.db.$extends({ query: { pendingRefund: { findUnique: async ({ args, query }) => {
+      const row = await query(args);
+      if (args.where.stripeRefundId?.startsWith('uncreated:') && ++arrivals <= 2) { if (arrivals === 2) release(); await gate; }
+      return row;
+    } } } }) as unknown as PrismaClient;
+    expect((await Promise.all([f.webhook(), f.webhook()])).map(response => response.status)).toEqual([200, 200]);
+    expect(await f.db.pendingRefund.findMany({ where: { subjectId: f.order.id } })).toEqual([expect.objectContaining({ stripeRefundId: [...seam.refunds.values()][0].id, status: status.toUpperCase() })]);
+    expect(seam.refunds.size).toBe(1);
+  });
+
+  it('retries a real refund insert racing the reconciliation snapshot (#524)', async () => {
+    const f = await fixture(1);
+    seam.throwRefund = true;
+    expect((await f.webhook()).status).toBe(200);
+    let observed!: () => void, release!: () => void, paused = false;
+    const read = new Promise<void>(resolve => { observed = resolve; });
+    const gate = new Promise<void>(resolve => { release = resolve; });
+    seam.client = f.db.$extends({ query: { pendingRefund: { findUnique: async ({ args, query }) => {
+      const row = await query(args);
+      if (!paused && args.where.stripeRefundId?.startsWith('uncreated:')) { paused = true; observed(); await gate; }
+      return row;
+    } } } }) as unknown as PrismaClient;
+    const delivery = f.webhook(); await read;
+    await f.db.pendingRefund.create({ data: { stripeRefundId: [...seam.refunds.values()][0].id, paymentIntentId: `pi_${f.order.id}`, subjectKind: 'GROUP_ORDER', subjectId: f.order.id, eventId: f.event.id, status: 'SUCCEEDED' } });
+    release(); expect((await delivery).status).toBe(200);
+    expect(await f.db.pendingRefund.findMany({ where: { subjectId: f.order.id } })).toEqual([expect.objectContaining({ status: 'SUCCEEDED' })]);
+    expect(seam.refundCalls).toBe(2);
   });
 
 });

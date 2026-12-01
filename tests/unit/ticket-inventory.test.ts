@@ -46,6 +46,7 @@ type InventoryRow = {
   firstName?: string;
   lastName?: string;
   email?: string;
+  ticketOrderId?: string;
 };
 
 function matchesWhere(
@@ -53,6 +54,7 @@ function matchesWhere(
   where: Record<string, unknown>,
 ): boolean {
   return Object.entries(where).every(([key, predicate]) => {
+    if (key === 'NOT') return !matchesWhere(record, predicate as Record<string, unknown>);
     if (key === 'OR' && Array.isArray(predicate)) {
       return predicate.some((clause) =>
         matchesWhere(record, clause as Record<string, unknown>),
@@ -110,6 +112,7 @@ function inventoryRow(
     id,
     eventId: 'event-1',
     ticketTypeId: 'general',
+    ticketOrderId: 'invoice-order',
     status: 'PENDING',
     inventoryExpiresAt: null,
     createdAt: new Date('2026-07-19T03:00:00.000Z'),
@@ -298,6 +301,7 @@ describe('ticket inventory timing', () => {
       where: {
         eventId: 'event-1',
         status: 'PENDING',
+        NOT: { ticketOrderId: null, groupSeat: null },
         OR: [
           { inventoryExpiresAt: { lte: now } },
           { createdAt: { lte: new Date('2026-07-19T03:00:00.000Z') } },

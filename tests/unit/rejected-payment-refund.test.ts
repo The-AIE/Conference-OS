@@ -3,6 +3,7 @@
  * SPDX-License-Identifier: AGPL-3.0-or-later
  */
 import { beforeEach, describe, expect, it, vi } from 'vitest';
+import { prisma } from '@/lib/db';
 import type Stripe from 'stripe';
 import { refundCapturedPayment } from '@/lib/payments/rejected-payment-refund';
 import type {
@@ -19,8 +20,10 @@ const mocks = vi.hoisted(() => ({
 
 vi.mock('@/lib/db', () => ({
   prisma: {
-    domainEvent: { findUnique: async () => null },
+    $transaction: async (work: (tx: unknown) => Promise<unknown>) => work(prisma),
+    domainEvent: { findUnique: async () => null, createMany: async () => ({ count: 1 }) },
     pendingRefund: {
+      findFirst: async () => null, findUnique: async () => null, deleteMany: async () => ({ count: 0 }),
       upsert: mocks.pendingRefundUpsert,
       updateMany: mocks.pendingRefundUpdateMany,
     },

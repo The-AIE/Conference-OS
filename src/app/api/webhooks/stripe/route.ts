@@ -392,10 +392,11 @@ async function confirmPaidGroupOrder(session: Stripe.Checkout.Session) {
       if (order.stripePaymentId !== stripePaymentId) throw new Error('Group order was paid by a different payment');
       return { order, newlyConfirmed: false };
     }
-    // Keep CANCELLED or EXPIRED group orders terminal and return a captured-payment rejection so the
+    // Keep explicitly CANCELLED group orders terminal and return a captured-payment rejection so the
     // handler refunds the charge. Check independently of current demoMode, which may change between
-    // cancellation and webhook delivery.
-    if (order.status === 'CANCELLED' || order.status === 'EXPIRED') {
+    // cancellation and webhook delivery. An EXPIRED order with a stored payment
+    // also remains terminal: an earlier handler already rejected that capture.
+    if (order.status === 'CANCELLED' || (order.status === 'EXPIRED' && order.stripePaymentId != null)) {
       // Cancel any remaining PENDING seats on a terminal order so a rejected payment cannot leave
       // inventory reserved.
       await tx.registration.updateMany({
@@ -449,7 +450,7 @@ async function confirmPaidGroupOrder(session: Stripe.Checkout.Session) {
     // PENDING seats, record the captured PaymentIntent, and let the handler
     // refund. Gated on current demoMode (only a live demo event refuses a fresh
     // PENDING purchase).
-    if (order.event.demoMode === true && order.status === 'PENDING') {
+    if (order.event.demoMode === true && (order.status === 'PENDING' || order.status === 'EXPIRED')) {
       await tx.registration.updateMany({
         where: { groupSeat: { groupOrderId: order.id }, status: 'PENDING' },
         data: { status: 'CANCELLED' },
@@ -465,7 +466,7 @@ async function confirmPaidGroupOrder(session: Stripe.Checkout.Session) {
         rejectReason: 'demo_mode' as const,
       };
     }
-    if (order.status !== 'PENDING' || (order.stripeCheckoutSessionId && order.stripeCheckoutSessionId !== session.id)) throw new Error('Group order cannot be confirmed');
+    if ((order.status !== 'PENDING' && order.status !== 'EXPIRED') || (order.stripeCheckoutSessionId && order.stripeCheckoutSessionId !== session.id)) throw new Error('Group order cannot be confirmed');
     const now = new Date();
     // Seats already moved to GROUP_RESERVED in this transaction. A later seat
     // that is sold out must cancel these too: returning a reject commits, and
@@ -612,6 +613,7 @@ export async function POST(request: NextRequest) {
             rejectedPayment?.refundScope ?? `group-order-${confirmation.order.id}`,
             {
               kind: 'GROUP_ORDER',
+              reason: confirmation.rejectReason,
               id: confirmation.order.id,
               eventId: confirmation.order.eventId,
             }
@@ -736,6 +738,7 @@ export async function POST(request: NextRequest) {
               `registration-${confirmation.registration.id}`,
             {
               kind: 'REGISTRATION',
+              reason: confirmation.rejectReason,
               id: confirmation.registration.id,
               eventId: confirmation.registration.eventId,
             }
