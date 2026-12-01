@@ -20,14 +20,12 @@ These are the **selection, coordination, arrangement, and structure/sequence/org
 
 Implementation code was produced with AI assistance **under Mark R. Hinkle's direction and review**. Consistent with U.S. Copyright Office guidance, AI-generated portions are disclaimed as to independent authorship; the protectable human authorship lies in the architecture, the selection/arrangement, and the human-authored and human-edited material.
 
-## Contemporaneous evidence
+## Repository record
 
-The dated record of these decisions lives in:
-
-- `docs/BACKLOG.md` — the decisions log (owner decisions, dated).
-- `docs/architecture-notes.md`, `docs/marketing-site-and-profiles-spec.md`, `docs/schema-delta.md` — owner-directed specifications.
-- The dated feature backlog and GitHub issues (#1–#105).
-- Git history — commits authored by Mark Hinkle, with AI assistance transparently disclosed via `Co-Authored-By` trailers (which supports honest AI-disclosure at copyright registration).
+Git history records the authors and sign-offs for each contribution. Current
+architecture, product behavior, and contribution rules are documented in
+`ARCHITECTURE.md`, `docs/user/`, `AGENTS.md`, and `CONTRIBUTING.md`; executable
+code and tests take precedence over prose.
 
 ## Ownership & licensing
 
