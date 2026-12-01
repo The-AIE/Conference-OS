@@ -4,6 +4,7 @@
  */
 "use client";
 
+import { UNPAID_ORDER_HOLD_NOTICE } from "../inventory-policy";
 import { useState } from "react";
 import Link from "next/link";
 import { useRouter } from "next/navigation";
@@ -228,6 +229,7 @@ export default function GroupRegistrationClient({
         attendee.
       </p>
       <StripeTestCardHelp />
+      <p className="text-sm text-gray-600">{UNPAID_ORDER_HOLD_NOTICE}</p>
       <form
         className="mt-8 space-y-4 rounded border bg-white p-6"
         onSubmit={async (e) => {

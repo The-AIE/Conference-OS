@@ -88,18 +88,21 @@ function pendingGroupOrder(
     seats: [
       {
         registration: {
+          createdAt: new Date(),
           inventoryExpiresAt: new Date(Date.now() + 60 * 60 * 1000),
           status: "PENDING",
         },
       },
       {
         registration: {
+          createdAt: new Date(),
           inventoryExpiresAt: new Date(Date.now() + 60 * 60 * 1000),
           status: "PENDING",
         },
       },
       {
         registration: {
+          createdAt: new Date(),
           inventoryExpiresAt: new Date(Date.now() + 60 * 60 * 1000),
           status: "PENDING",
         },
@@ -441,5 +444,21 @@ describe("Group Stripe checkout concurrent session link (#1905)", () => {
     expect(updateArg.where.OR).toHaveLength(2);
     expect(updateArg.where.id).toBe("group-order-1");
     expect(updateArg.where.status).toBe("PENDING");
+  });
+});
+
+
+it("rejects a legacy group checkout past the one-hour ceiling (#524)", async () => {
+  const order = pendingGroupOrder();
+  for (const seat of order.seats) {
+    seat.registration.createdAt = new Date(Date.now() - 60 * 60 * 1000);
+    seat.registration.inventoryExpiresAt = new Date(Date.now() + 24 * 60 * 60 * 1000);
+  }
+  mocks.groupOrderFindUnique.mockResolvedValue(order);
+  const response = await GET(checkoutRequest());
+  expect(new URL(response.headers.get("location")!).searchParams.get("error")).toBe("The group seat hold expired; create a new order");
+  expect(mocks.sessionCreate).not.toHaveBeenCalled();
+  expect(mocks.registrationUpdateMany).toHaveBeenCalledWith({
+    where: { groupSeat: { groupOrderId: order.id }, status: "PENDING" }, data: { status: "CANCELLED" },
   });
 });

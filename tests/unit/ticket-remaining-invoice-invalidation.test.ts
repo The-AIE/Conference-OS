@@ -30,11 +30,11 @@ vi.mock('@/lib/event-permission', () => ({
 vi.mock('@/lib/db', () => ({ prisma: {} }));
 vi.mock('@/lib/stripe', () => ({ getStripe: vi.fn() }));
 vi.mock('next/cache', () => ({ revalidatePath: mocks.revalidatePath }));
-vi.mock('@/app/(public)/events/[eventSlug]/register/inventory', () => ({
+vi.mock('@/app/(public)/events/[eventSlug]/register/inventory', async (importOriginal) => ({
+  ...(await importOriginal<typeof import('@/app/(public)/events/[eventSlug]/register/inventory')>()),
   cleanupExpiredPendingRegistrations: vi.fn(),
   occupyingInventoryWhere: vi.fn(),
   runInventoryTransaction: mocks.runInventoryTransaction,
-  TicketInventoryError: class TicketInventoryError extends Error {},
 }));
 vi.mock('@/lib/integrations/slack-notifications', () => ({
   notifySlackRegistrationConfirmed: mocks.notifySlack,
@@ -112,4 +112,34 @@ describe('invoice-paid remaining-count invalidation (#1832)', () => {
     });
     expect(mocks.invalidate).not.toHaveBeenCalled();
   });
+});
+
+it('rechecks capacity before confirming a legacy invoice past the one-hour ceiling (#524)', async () => {
+  const now = Date.now();
+  const registration = {
+    id: 'registration-524', status: 'PENDING', ticketTypeId: 'ticket-524',
+    createdAt: new Date(now - 60 * 60 * 1000),
+    inventoryExpiresAt: new Date(now + 30 * 24 * 60 * 60 * 1000),
+    ticketType: { name: 'General', quantity: 1 },
+  };
+  const invoice = {
+    id: 'invoice-524', ticketOrderId: 'order-524', status: 'OUTSTANDING',
+    ticketOrder: { event: { slug: 'summit', totalCapacity: null }, registrations: [registration] },
+  };
+  mocks.runInventoryTransaction.mockImplementation(async operation => operation({
+    ticketInvoice: {
+      findFirst: async () => invoice,
+      update: async ({ data }: { data: { status: string } }) => Object.assign(invoice, data),
+    },
+    registration: {
+      count: async () => 1, // The released seat has already been sold to someone else.
+      update: async ({ data }: { data: { status: string } }) => Object.assign(registration, data),
+      updateMany: async () => ({ count: 0 }),
+    },
+    ticketOrder: { update: async () => ({}) },
+    groupOrder: { updateMany: async () => ({ count: 0 }) },
+  }));
+  expect(await markInvoicePaid(invoice.id, 'event-1')).toEqual({ error: '"General" is sold out' });
+  expect(registration.status).toBe('PENDING');
+  expect(invoice.status).toBe('OUTSTANDING');
 });

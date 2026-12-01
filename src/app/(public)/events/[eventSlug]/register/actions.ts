@@ -4,6 +4,7 @@
  * SPDX-License-Identifier: AGPL-3.0-or-later
  */
 
+import { UNPAID_ORDER_HOLD_MS } from './inventory-policy';
 import { createLogger } from "@/lib/logger";
 import { applyDiscountCents } from '@/lib/ticket-price';
 import { prisma } from '@/lib/db';
@@ -740,6 +741,7 @@ export async function requestInvoiceRegistration(
     const termsRequestMeta = await resolveTermsRequestMeta();
 
     const create = () => runInventoryTransaction(async (tx) => {
+      const now = new Date();
       // Recheck requestKey replay inside the transaction before duplicate-registration detection. A
       // concurrent retry may have committed since the earlier lookup.
       const replay = await findInvoiceReplay(tx, input.requestKey, input.eventId);
@@ -819,7 +821,7 @@ export async function requestInvoiceRegistration(
           ...identity,
           ...attribution,
           status: 'PENDING',
-          inventoryExpiresAt: dueAt,
+          inventoryExpiresAt: new Date(now.getTime() + UNPAID_ORDER_HOLD_MS),
         },
       });
       if (validation.values.length > 0) {

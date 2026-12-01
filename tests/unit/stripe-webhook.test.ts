@@ -489,6 +489,7 @@ function pendingGroupOrder(overrides: Record<string, unknown> = {}) {
           id: 'registration-1',
           status: 'PENDING',
           ticketTypeId: 'ticket-1',
+          createdAt: new Date(),
           inventoryExpiresAt: new Date(Date.now() + 10 * 60 * 1000),
           ticketType: { name: 'General', quantity: 10 },
         },
@@ -498,6 +499,7 @@ function pendingGroupOrder(overrides: Record<string, unknown> = {}) {
           id: 'registration-2',
           status: 'PENDING',
           ticketTypeId: 'ticket-1',
+          createdAt: new Date(),
           inventoryExpiresAt: new Date(Date.now() + 10 * 60 * 1000),
           ticketType: { name: 'General', quantity: 10 },
         },
@@ -532,6 +534,7 @@ function groupOrderForSeats(seats: MemoryRow[], totalCapacity: number | null): M
         id: row.id,
         status: row.status,
         ticketTypeId: row.ticketTypeId,
+        createdAt: row.createdAt,
         inventoryExpiresAt: row.inventoryExpiresAt,
         ticketType: row.ticketType,
       },
@@ -1057,6 +1060,55 @@ describe('Stripe inventory webhook', () => {
 
   it('refunds a group order when an expired seat finds the event full', async () => {
     const seat = expiredGroupSeat('seat-1', 'ticket-1', 50);
+    const mem = createInventoryMemory({
+      registrations: [
+        seat,
+        {
+          id: 'occupant-1',
+          eventId: 'event-1',
+          status: 'CONFIRMED',
+          ticketTypeId: 'ticket-other',
+          createdAt: new Date(Date.now() - 60_000),
+          inventoryExpiresAt: null,
+        },
+      ],
+      groupOrders: [groupOrderForSeats([seat], 1)],
+    });
+    mocks.transaction.mockImplementation(mem.transaction);
+    mocks.constructEvent.mockReturnValue(completedGroupEvent());
+
+    const response = await POST(webhookRequest());
+
+    expect(response.status).toBe(200);
+    expect(mem.groupOrders?.[0]).toMatchObject({
+      status: 'CANCELLED',
+      stripePaymentId: 'pi_group_1',
+    });
+    expect(mem.registrations[0]?.status).toBe('CANCELLED');
+    expect(mem.registrations[1]?.status).toBe('CONFIRMED');
+    expect(refundCalls()).toEqual([
+      { paymentIntent: 'pi_group_1', idempotencyKey: LEGACY_GROUP_REFUND_KEY },
+    ]);
+    expect(rejectedActivities()[0]?.fields).toMatchObject({
+      reason: 'inventory_reassigned',
+      groupOrderId: 'group-order-1',
+    });
+
+    const replay = await POST(webhookRequest());
+
+    expect(replay.status).toBe(200);
+    expect(mem.groupOrders?.[0]?.status).toBe('CANCELLED');
+    expect(mem.groupOrders?.[0]?.paymentStatus).not.toBe('PAID');
+    expect(new Set(refundCalls().map((call) => call.idempotencyKey))).toEqual(
+      new Set([LEGACY_GROUP_REFUND_KEY])
+    );
+    expect(rejectedDurableRows()).toHaveLength(1);
+  });
+
+  it('refunds a legacy group payment after the one-hour ceiling when inventory was reassigned (#524)', async () => {
+    const seat = expiredGroupSeat('seat-1', 'ticket-1', 50);
+    seat.createdAt = new Date(Date.now() - 60 * 60 * 1000);
+    seat.inventoryExpiresAt = new Date(Date.now() + 24 * 60 * 60 * 1000);
     const mem = createInventoryMemory({
       registrations: [
         seat,

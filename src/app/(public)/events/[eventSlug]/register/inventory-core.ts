@@ -10,6 +10,8 @@ import {
   type TierProgressionRule,
 } from '@/lib/ticket-tiers';
 
+import { UNPAID_ORDER_HOLD_MS } from './inventory-policy';
+
 const CHECKOUT_MINIMUM_LIFETIME_MS = 32 * 60 * 1000;
 const CHECKOUT_EXPIRY_BUCKET_MS = 5 * 60 * 1000;
 const WEBHOOK_GRACE_MS = 10 * 60 * 1000;
@@ -65,10 +67,11 @@ export function effectiveInventoryExpiresAt(registration: {
   createdAt: Date;
   inventoryExpiresAt: Date | null;
 }): Date {
-  return (
-    registration.inventoryExpiresAt ??
-    new Date(registration.createdAt.getTime() + LEGACY_PENDING_HOLD_MS)
-  );
+  const createdAt = registration.createdAt.getTime();
+  return new Date(Math.min(
+    registration.inventoryExpiresAt?.getTime() ?? createdAt + LEGACY_PENDING_HOLD_MS,
+    createdAt + UNPAID_ORDER_HOLD_MS,
+  ));
 }
 
 export function hasActiveInventoryReservation(
@@ -88,6 +91,7 @@ export function hasActiveInventoryReservation(
 export function activePendingWhere(now: Date): Prisma.RegistrationWhereInput {
   return {
     status: 'PENDING',
+    createdAt: { gt: new Date(now.getTime() - UNPAID_ORDER_HOLD_MS) },
     OR: [
       { inventoryExpiresAt: { gt: now } },
       {
@@ -120,6 +124,7 @@ export function expiredPendingWhere(
     status: 'PENDING',
     OR: [
       { inventoryExpiresAt: { lte: now } },
+      { createdAt: { lte: new Date(now.getTime() - UNPAID_ORDER_HOLD_MS) } },
       {
         inventoryExpiresAt: null,
         createdAt: { lte: new Date(now.getTime() - LEGACY_PENDING_HOLD_MS) },
@@ -405,8 +410,10 @@ export async function createRegistrationInInventoryTransaction(
       ...input.data,
       inventoryExpiresAt:
         status === 'PENDING'
-          ? (input.data.inventoryExpiresAt ??
-            inventoryReservationExpiresAt(now))
+          ? new Date(Math.min(
+              new Date(input.data.inventoryExpiresAt ?? inventoryReservationExpiresAt(now)).getTime(),
+              now.getTime() + UNPAID_ORDER_HOLD_MS,
+            ))
           : null,
     },
   });

@@ -300,6 +300,7 @@ describe('ticket inventory timing', () => {
         status: 'PENDING',
         OR: [
           { inventoryExpiresAt: { lte: now } },
+          { createdAt: { lte: new Date('2026-07-19T03:00:00.000Z') } },
           {
             inventoryExpiresAt: null,
             createdAt: { lte: legacyCutoff },
@@ -409,6 +410,7 @@ describe('derived inventory counts', () => {
             eventId: 'event-1',
             ticketTypeId: { in: ['general', 'vip'] },
             status: 'PENDING',
+            createdAt: { gt: new Date('2026-07-19T03:00:00.000Z') },
             OR: [
               { inventoryExpiresAt: { gt: now } },
               {
@@ -862,5 +864,30 @@ describe('standalone sale windows (#523)', () => {
     expect(create).toHaveBeenCalledWith({ data: {
       ...pendingAda, status: 'CONFIRMED', inventoryExpiresAt: null,
     } });
+  });
+});
+
+
+describe("bounded pending holds (#524)", () => {
+  it("releases legacy long invoice and group holds at one hour, retains fresh and paid seats, and is idempotent", async () => {
+    const now = new Date("2026-07-19T04:00:00.000Z");
+    const deadline = new Date(now.getTime() + 30 * 24 * 60 * 60 * 1000);
+    const rows = [
+      inventoryRow("invoice", { inventoryExpiresAt: deadline }),
+      inventoryRow("group", { inventoryExpiresAt: deadline }),
+      inventoryRow("fresh", { createdAt: new Date(now.getTime() - 60 * 60 * 1000 + 1), inventoryExpiresAt: deadline }),
+      ...["CONFIRMED", "CHECKED_IN", "GROUP_RESERVED", "DISPUTED"].map(status => inventoryRow(status, { status, inventoryExpiresAt: deadline })),
+    ];
+    db.updateMany.mockImplementation(async ({ where, data }) => {
+      let count = 0;
+      for (const row of rows) {
+        if (matchesWhere(row, where)) { Object.assign(row, data); count++; }
+      }
+      return { count };
+    });
+    expect(rows.filter(row => matchesWhere(row, occupyingInventoryWhere({}, now))).map(row => row.id)).toEqual(["fresh", "CONFIRMED", "CHECKED_IN", "GROUP_RESERVED", "DISPUTED"]);
+    await expect(cleanupExpiredPendingRegistrations({}, now)).resolves.toBe(2);
+    await expect(cleanupExpiredPendingRegistrations({}, now)).resolves.toBe(0);
+    expect(rows.map(row => row.status)).toEqual(["CANCELLED", "CANCELLED", "PENDING", "CONFIRMED", "CHECKED_IN", "GROUP_RESERVED", "DISPUTED"]);
   });
 });

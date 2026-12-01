@@ -2,6 +2,7 @@
  * Copyright (c) 2026 Mark R. Hinkle
  * SPDX-License-Identifier: AGPL-3.0-or-later
  */
+import { UNPAID_ORDER_HOLD_MS } from "@/app/(public)/events/[eventSlug]/register/inventory-policy";
 import {
   Prisma,
   type PrismaClient,
@@ -381,6 +382,7 @@ export async function getDiscountCodePageWithClient(
   const orderBy = discountCodeOrder(query);
   // Mirrors inventory-core's compatibility window for pre-expiry-column
   // PENDING registrations without relying on mutable ticket pricing.
+  const unpaidHoldCutoff = new Date(now.getTime() - UNPAID_ORDER_HOLD_MS);
   const legacyHoldCutoff = new Date(now.getTime() - 45 * 60 * 1000);
 
   const rawRows = await client.$queryRaw<DiscountCodeRawRow[]>(Prisma.sql`
@@ -445,6 +447,7 @@ export async function getDiscountCodePageWithClient(
       WHERE r."eventId" = ${eventId}
         AND r."discountCodeId" IS NOT NULL
         AND r.status::text = 'PENDING'
+        AND r."createdAt" > ${unpaidHoldCutoff}
         AND (
           r."inventoryExpiresAt" > ${now}
           OR (

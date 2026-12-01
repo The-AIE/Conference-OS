@@ -10,7 +10,7 @@ import { requireEventPermission, requireSiteAdmin } from "@/lib/event-permission
 import { revalidatePath } from "next/cache";
 import type { Prisma, RegistrationStatus } from "@prisma/client";
 import { getStripe } from "@/lib/stripe";
-import { cleanupExpiredPendingRegistrations, occupyingInventoryWhere, runInventoryTransaction, TicketInventoryError } from "@/app/(public)/events/[eventSlug]/register/inventory";
+import { hasActiveInventoryReservation, cleanupExpiredPendingRegistrations, occupyingInventoryWhere, runInventoryTransaction, TicketInventoryError } from "@/app/(public)/events/[eventSlug]/register/inventory";
 import { notifySlackRegistrationConfirmed } from "@/lib/integrations/slack-notifications";
 import { notifyDiscordRegistrationConfirmed } from "@/lib/integrations/discord-notifications";
 import { log, revalidateEventTickets } from "./_shared";
@@ -130,7 +130,7 @@ export async function markInvoicePaid(invoiceId: string, eventId: string) {
       for (const registration of invoice.ticketOrder.registrations) {
         const reservationExpired =
           registration.status === 'CANCELLED' ||
-          (registration.inventoryExpiresAt != null && registration.inventoryExpiresAt <= now);
+          (registration.status === 'PENDING' && !hasActiveInventoryReservation(registration, now));
         if (reservationExpired) {
           const [ticketOccupied, eventOccupied] = await Promise.all([
             tx.registration.count({

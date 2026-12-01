@@ -4,6 +4,7 @@
  */
 "use server";
 
+import { UNPAID_ORDER_HOLD_MS } from "../inventory-policy";
 import { createLogger } from "@/lib/logger";
 import { nanoid } from "nanoid";
 import { Prisma } from "@prisma/client";
@@ -255,12 +256,11 @@ export async function createGroupOrder(input: CreateGroupOrderInput) {
     const claimExpiresAt = new Date(
       now.getTime() + input.claimExpiryDays * DAY,
     );
-    const inventoryExpiresAt =
-      input.paymentMethod === "INVOICE"
-        ? new Date(now.getTime() + 30 * DAY)
-        : new Date(now.getTime() + DAY);
+    const dueAt = new Date(now.getTime() + 30 * DAY);
 
     const result = await runInventoryTransaction(async (tx) => {
+      const now = new Date();
+      const inventoryExpiresAt = new Date(now.getTime() + UNPAID_ORDER_HOLD_MS);
       // Reject the entire order before inserts if occupied uses plus seat quantity exceeds maxUses. Each
       // registration write also repeats the discount-cap check.
       if (codeText) {
@@ -320,14 +320,14 @@ export async function createGroupOrder(input: CreateGroupOrderInput) {
             billingAddress: input.billingAddress!.trim(),
             purchaseOrderNumber: input.purchaseOrderNumber?.trim() || null,
             amountCents,
-            dueAt: inventoryExpiresAt,
+            dueAt,
             invoice: {
               create: {
                 number: invoiceNumber,
                 // Generate a cryptographically random URL secret rather than relying on the cuid() default.
                 accessToken: generateAccessToken(),
                 amountCents,
-                dueAt: inventoryExpiresAt,
+                dueAt,
               },
             },
           },

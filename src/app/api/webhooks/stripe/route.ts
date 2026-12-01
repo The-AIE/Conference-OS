@@ -368,6 +368,7 @@ async function confirmPaidGroupOrder(session: Stripe.Checkout.Session) {
                 status: true,
                 ticketTypeId: true,
                 inventoryExpiresAt: true,
+                createdAt: true,
                 ticketType: { select: { name: true, quantity: true } },
               },
             },
@@ -463,7 +464,7 @@ async function confirmPaidGroupOrder(session: Stripe.Checkout.Session) {
       const registration = seat.registration;
       if (!registration) throw new Error('Group seat has no inventory registration');
       if (registration.status !== 'PENDING') throw new Error('Group seat is no longer awaiting payment');
-      if (!registration.inventoryExpiresAt || registration.inventoryExpiresAt <= now) {
+      if (!hasActiveInventoryReservation(registration, now)) {
         const [ticketOccupied, eventOccupied] = await Promise.all([
           tx.registration.count({ where: { ...occupyingInventoryWhere({ ticketTypeId: registration.ticketTypeId }, now), id: { not: registration.id } } }),
           order.event.totalCapacity == null ? Promise.resolve(0) : tx.registration.count({ where: { ...occupyingInventoryWhere({ eventId }, now), id: { not: registration.id } } }),

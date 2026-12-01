@@ -2,6 +2,7 @@
  * Copyright (c) 2026 Mark R. Hinkle
  * SPDX-License-Identifier: AGPL-3.0-or-later
  */
+import { effectiveInventoryExpiresAt } from "@/app/(public)/events/[eventSlug]/register/inventory-core";
 import { createLogger } from "@/lib/logger";
 import type { NextRequest } from "next/server";
 import { NextResponse } from "next/server";
@@ -60,7 +61,7 @@ export async function GET(request: NextRequest) {
         seats: {
           select: {
             registration: {
-              select: { inventoryExpiresAt: true, status: true },
+              select: { inventoryExpiresAt: true, createdAt: true, status: true },
             },
           },
         },
@@ -103,7 +104,7 @@ export async function GET(request: NextRequest) {
       return fail("This group order can no longer be paid");
     const reservationDeadline = order.seats.reduce<Date | null>(
       (earliest, seat) => {
-        const deadline = seat.registration?.inventoryExpiresAt ?? null;
+        const deadline = seat.registration ? effectiveInventoryExpiresAt(seat.registration) : null;
         return !deadline || (earliest && earliest <= deadline)
           ? earliest
           : deadline;
