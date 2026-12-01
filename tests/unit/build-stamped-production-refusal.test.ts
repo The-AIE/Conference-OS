@@ -2,13 +2,17 @@
  * Copyright (c) 2026 Mark R. Hinkle
  * SPDX-License-Identifier: AGPL-3.0-or-later
  */
-import { execFileSync } from "node:child_process";
+import { execFileSync, spawn } from "node:child_process";
+import { EventEmitter } from "node:events";
 import { readFileSync } from "node:fs";
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 import { runVercelBuild } from "../../scripts/build.mjs";
 import { createDefaultStampClient, productionPrismaDatabaseUrl } from "../../scripts/build-disposable-stamp-guard.mjs";
 import { connectAndApplyLedgerRenames } from "../../scripts/migration-ledger-renames.mjs";
 import type * as LedgerRenames from "../../scripts/migration-ledger-renames.mjs";
+vi.mock("node:child_process", async (importOriginal) => ({
+  ...await importOriginal<typeof import("node:child_process")>(), spawn: vi.fn(),
+}));
 vi.mock("../../scripts/migration-ledger-renames.mjs", async (importOriginal) => ({
   ...await importOriginal<typeof LedgerRenames>(),
   connectAndApplyLedgerRenames: vi.fn().mockResolvedValue([]),
@@ -62,14 +66,30 @@ function refused(f: ReturnType<typeof fixture>, code: string) {
 }
 describe("production disposable-stamp build refusal", () => {
   it("enumerates every production stamp reader and assertion caller", () => {
-    const paths = execFileSync("git", ["ls-files", "scripts", "src"], { encoding: "utf8" }).trim().split("\n")
-      .filter((path) => /\.(mjs|ts|tsx)$/.test(path) && !path.includes(".test."));
+    const paths = execFileSync("git", ["ls-files"], { encoding: "utf8" }).trim().split("\n")
+      .filter((path) => /\.[cm]?[jt]sx?$/.test(path) && !/\.(test|spec)\./.test(path) && !path.startsWith("tests/"));
     for (const name of ["readProductionDatabaseStamp", "assertProductionDatabaseNotStamped"]) {
       const callers = paths.filter((path) => readFileSync(path, "utf8").includes(name));
       expect(callers).toEqual(name === "readProductionDatabaseStamp"
         ? ["scripts/build-disposable-stamp-guard.mjs"]
         : ["scripts/build-disposable-stamp-guard.mjs", "scripts/build.mjs"]);
     }
+  });
+  it("sets strict TLS in the actual Prisma child environment only", async () => {
+    const spawned: { args: readonly string[]; env: NodeJS.ProcessEnv }[] = [];
+    vi.mocked(spawn).mockImplementation((_command, args, options) => {
+      spawned.push({ args: args as readonly string[], env: options!.env! });
+      const child = Object.assign(new EventEmitter(), { stdout: new EventEmitter(), stderr: new EventEmitter() });
+      queueMicrotask(() => child.emit("close", 0));
+      return child as unknown as ReturnType<typeof spawn>;
+    });
+    const f = fixture();
+    await runVercelBuild({ createStampClient: f.createStampClient });
+    expect(process.exitCode).toBe(0);
+    expect(spawned.map(({ args }) => args.slice(0, 2))).toEqual([["migrate", "diff"], ["run", "build"]]);
+    expect(spawned[0].env.DATABASE_URL).toBe(productionPrismaDatabaseUrl(databaseUrl));
+    expect(spawned[1].env.DATABASE_URL).toBe(databaseUrl);
+    expect(process.env.DATABASE_URL).toBe(databaseUrl);
   });
   it("passes strict TLS only to every Prisma command and preserves the application URL", async () => {
     const f = fixture();

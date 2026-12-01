@@ -102,8 +102,9 @@ migration workflow before building; catalog emptiness is not a stamp read.
 
 Production requires an explicit database path and authority user, consistent
 host/user sources and an authority port (or the default 5432). A query port must
-equal that authority/default port. It requires the public schema, and explicit `sslmode=verify-full`. Weaker or omitted
-TLS modes refuse, including `require` and `verify-ca`. Certificate-chain and
+equal that authority/default port. The public schema and explicit
+`sslmode=verify-full` are required. Weaker or omitted TLS modes refuse, including
+`require` and `verify-ca`. Certificate-chain and
 hostname checks also apply to loopback hosts. Private CA files must contain valid,
 nonempty PEM certificates; `sslrootcert=system` selects the default trust store.
 Unsupported or repeated URL parameters refuse. Ambient `PG*` variables and
