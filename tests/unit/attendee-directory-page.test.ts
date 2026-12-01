@@ -3,6 +3,7 @@
  * SPDX-License-Identifier: AGPL-3.0-or-later
  */
 
+import type * as EventMemberModule from '@/lib/event-member';
 import {
   isValidElement,
   type ReactElement,
@@ -32,7 +33,7 @@ const mocks = vi.hoisted(() => ({
 }));
 
 vi.mock('@/lib/event-member', async (importOriginal) => ({
-  ...await importOriginal<typeof import('@/lib/event-member')>(),
+  ...await importOriginal<typeof EventMemberModule>(),
   getEventMemberAccess: mocks.getEventMemberAccess,
 }));
 

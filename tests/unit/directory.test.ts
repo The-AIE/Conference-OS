@@ -3,11 +3,12 @@
  * SPDX-License-Identifier: AGPL-3.0-or-later
  */
 
+import type * as EventMemberModule from '@/lib/event-member';
 import { describe, expect, it, vi } from 'vitest';
 import { getEventMemberAccess } from '@/lib/event-member';
 
 vi.mock('@/lib/event-member', async (importOriginal) => ({
-  ...await importOriginal<typeof import('@/lib/event-member')>(),
+  ...await importOriginal<typeof EventMemberModule>(),
   getEventMemberAccess: vi.fn(async () => null),
 }));
 import {
