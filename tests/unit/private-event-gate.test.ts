@@ -156,7 +156,7 @@ it.each(['/embed/fixture-capability/schedule', '/reports/fixture-capability', '/
   const response = await middleware(new NextRequest(`https://conference.example${path}`));
   if (path.startsWith('/demo-preview')) {
     expect(response.status).toBe(200);
-    await expect(DemoPreviewPage({ searchParams: Promise.resolve({ event: 'gated' }) })).rejects.toThrow('/events/gated/access');
+    await expect(DemoPreviewPage({ searchParams: Promise.resolve({ event: 'gated' }) })).rejects.toThrow('/sign-in?redirect_url=%2Forganizer%2Fevents%2Fgated');
   } else {
     expect(response.status).toBe(404); expect(await response.text()).toBe('');
   }
@@ -213,7 +213,7 @@ import { GET as quote } from '@/app/api/og/quote-card/route';
 import { GET as speaker } from '@/app/api/og/speaker-card/route';
 it('does not share-cache event branding or generated banner bytes (#528)', async () => {
   mocks.brand.mockResolvedValue({ eventSlug: 'gated', name: 'Confidential' }); mocks.banner.mockResolvedValue({ bannerUrl: 'data:image/png;base64,aW1hZ2U=' });
-  const req = requestFor('/api/public/brand?slug=gated'); expect((await brand(req)).headers.get('cache-control')).toBe('private, no-store'); expect((await banner(req, { params: Promise.resolve({ eventSlug: 'gated' }) })).headers.get('cache-control')).toBe('private, no-store');
+  const req = requestFor('/api/public/brand?slug=gated', { headers: { cookie: `${eventAccessCookieName('gated')}=${issueEventAccessToken('gated', 'current-hash')}` } }); expect((await brand(req)).headers.get('cache-control')).toBe('private, no-store'); expect((await banner(req, { params: Promise.resolve({ eventSlug: 'gated' }) })).headers.get('cache-control')).toBe('private, no-store');
 });
 function mockCardFetch() { const fetch = vi.fn().mockResolvedValue(Response.json({ eventSlug: 'gated', eventName: 'Event', title: 'Session', sessionTitle: 'Session', quoteText: 'Quote', speakerName: 'Speaker' })); vi.stubGlobal('fetch', fetch); return fetch; }
 it.each([quote, speaker])('passes request credentials only to the configured card-data origin and prevents shared caching (#528)', async (handler) => {

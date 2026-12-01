@@ -140,6 +140,7 @@ export function trackerCspSources(
 }
 
 const TRACKER_SCRIPT_HOSTS = new Set([
+  "va.vercel-scripts.com",
   "www.googletagmanager.com",
   "www.google-analytics.com",
   "connect.facebook.net",

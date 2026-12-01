@@ -2,6 +2,8 @@
  * Copyright (c) 2026 Mark R. Hinkle
  * SPDX-License-Identifier: AGPL-3.0-or-later
  */
+import { publicEventListingWhere } from '@/lib/public-event-listing';
+
 import type { MetadataRoute } from "next";
 import { prisma } from "@/lib/db";
 import { isSchedulePublished } from "@/lib/schedule-visibility";
@@ -29,13 +31,7 @@ export default async function sitemap(): Promise<MetadataRoute.Sitemap> {
   try {
     // Published and past events and their public subpages
     const events = await prisma.event.findMany({
-      where: {
-        // COMPLETED events are the public past-event archives (talks, speakers,
-        // sponsors); they stay indexable.
-        status: { in: ["PUBLISHED", "COMPLETED"] },
-        // Exclude private events from the public sitemap to preserve their unlisted status.
-        OR: [{ visibility: null }, { visibility: "PUBLIC" }],
-      },
+      where: { AND: [publicEventListingWhere(), { status: { in: ["PUBLISHED", "COMPLETED"] } }] },
       select: {
         slug: true,
         updatedAt: true,

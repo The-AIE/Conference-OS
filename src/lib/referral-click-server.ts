@@ -6,7 +6,8 @@
 import { createLogger } from "@/lib/logger";
 import 'server-only';
 
-import { cookies } from 'next/headers';
+import { cookies, headers } from 'next/headers';
+import { hasMarketingConsent, MARKETING_CONSENT_RESET_KEY } from '@/lib/marketing-consent-contract';
 import { getCurrentSubject } from '@/lib/auth';
 import {
   normalizeReferralCode,
@@ -32,7 +33,9 @@ export async function captureReferralClickFromRequest(input?: {
     const rawParam = Array.isArray(input?.refParam)
       ? input?.refParam[0]
       : input?.refParam;
+    if (!hasMarketingConsent((await headers()).get("cookie"))) return;
     const cookieStore = await cookies();
+    if (cookieStore.get(MARKETING_CONSENT_RESET_KEY)) return;
     const fromParam = normalizeReferralCode(rawParam ?? null);
     const fromCookie = normalizeReferralCode(
       cookieStore.get(REFERRAL_COOKIE)?.value
@@ -40,8 +43,7 @@ export async function captureReferralClickFromRequest(input?: {
     const code = fromParam ?? fromCookie;
     if (!code) return;
 
-    // Ensure attribution cookie is set for later conversion (pages without
-    // middleware path coverage still get the code).
+    // Preserve the consented referral for later conversion when cookies are writable.
     cookieStore.set(REFERRAL_COOKIE, code, {
       httpOnly: true,
       maxAge: REFERRAL_COOKIE_MAX_AGE,
@@ -84,7 +86,9 @@ export async function captureReferralClickFromRequest(input?: {
 /** Read the inbound referral code cookie (for conversion attribution). */
 export async function readReferralCookieCode(): Promise<string | null> {
   try {
+    if (!hasMarketingConsent((await headers()).get("cookie"))) return null;
     const cookieStore = await cookies();
+    if (cookieStore.get(MARKETING_CONSENT_RESET_KEY)) return null;
     return normalizeReferralCode(cookieStore.get(REFERRAL_COOKIE)?.value);
   } catch {
     return null;

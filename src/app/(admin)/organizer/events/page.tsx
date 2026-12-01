@@ -2,6 +2,8 @@
  * Copyright (c) 2026 Mark R. Hinkle
  * SPDX-License-Identifier: AGPL-3.0-or-later
  */
+import { publicEventListingWhere } from '@/lib/public-event-listing';
+
 export const dynamic = 'force-dynamic';
 
 import { requireAdminOrDemoSessionForOrganizerHome } from '@/lib/auth';
@@ -37,7 +39,7 @@ export default async function EventsPage() {
   const demoOnly = access.mode === 'demo';
 
   const events = await prisma.event.findMany({
-    where: demoOnly ? { demoMode: true } : undefined,
+    where: demoOnly ? { AND: [publicEventListingWhere(), { demoMode: true }] } : undefined,
     orderBy: { createdAt: 'desc' },
     select: {
       name: true,

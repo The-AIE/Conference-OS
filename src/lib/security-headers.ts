@@ -47,8 +47,9 @@ function isIPv4Literal(host: string): boolean {
 
 /**
  * Hosts allowed to load scripts (fallback for browsers without strict-dynamic).
- * Tracker hosts are not in this list. They are added by effectiveScriptSrcHosts
- * only for vendors the install has configured.
+ * Vendor-configured tracker hosts are added by effectiveScriptSrcHosts.
+ * The base list also allows Vercel instrumentation; its custom-head scripts
+ * are held until consent by tracker-hosts.ts.
  */
 const SCRIPT_SRC_BEFORE_TRACKERS = [
   "https://*.clerk.accounts.dev",

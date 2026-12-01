@@ -48,7 +48,7 @@ function makeRequest(slug?: string) {
 }
 
 describe('GET /api/public/brand cache headers (#784 follow-up)', () => {
-  it('keeps event-slug branding private and uncached after an access check', async () => {
+  it('does not cache the event-slug branch across visibility or password changes', async () => {
     mocks.eventFindUnique.mockResolvedValue({
       id: 'evt_1',
       name: 'Test Event',
@@ -66,7 +66,6 @@ describe('GET /api/public/brand cache headers (#784 follow-up)', () => {
     const response = await GET(makeRequest('test-event'));
     const cacheControl = response.headers.get('Cache-Control');
 
-    // Event branding can follow a password unlock; shared caches must not retain it.
     expect(cacheControl).toBe('private, no-store');
 
     const body = await response.json();
@@ -76,6 +75,17 @@ describe('GET /api/public/brand cache headers (#784 follow-up)', () => {
       external: true,
       label: 'Register',
     });
+  });
+
+  it('normalizes whitespace and keeps unknown-slug registry errors (#528)', async () => {
+    mocks.organizationFindFirst.mockResolvedValue({ name: 'Organization' });
+    mocks.getSiteHeaderNav.mockResolvedValue([]);
+    expect((await GET(makeRequest('  '))).status).toBe(200);
+    mocks.eventFindUnique.mockResolvedValue(null);
+    const response = await GET(makeRequest(' missing '));
+    expect(response.status).toBe(404);
+    expect(await response.json()).toEqual({ error: 'Not found', code: 'ERR_API_002' });
+    expect(mocks.eventFindUnique.mock.calls.at(-1)?.[0].where.slug).toBe('missing');
   });
 
   it('still allows the site-level (no-slug) branch its longer cache', async () => {

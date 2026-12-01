@@ -7,6 +7,7 @@ import { z } from 'zod';
 import { isNextControlFlowError, parseQuery } from '@/lib/api-validation';
 import { errorResponse, errorResponseFromUnknown } from '@/lib/errors';
 import { getPublicBrand } from '@/lib/public-brand';
+import { requirePublicEventAccess } from '@/lib/public-event-access';
 
 const brandQuerySchema = z.object({
   slug: z.string().optional(),
@@ -16,7 +17,7 @@ export async function GET(request: NextRequest) {
   try {
     const parsed = parseQuery(brandQuerySchema, request);
     if (parsed instanceof Response) return parsed;
-    const slug = parsed.slug;
+    const slug = parsed.slug?.trim();
 
     // With no slug, use the Organization singleton brand so non-event pages reflect the logo configured
     // at /organizer/organization.
@@ -38,6 +39,9 @@ export async function GET(request: NextRequest) {
       });
     }
 
+    const access = await requirePublicEventAccess(request, slug);
+    if (!access.ok) return errorResponse(access.response.status === 404 ? 'ERR_API_002' : 'ERR_AUTH_001');
+
     const brand = await getPublicBrand(slug);
     if (!brand) {
       return errorResponse('ERR_API_002', { message: 'Not found' });
@@ -47,8 +51,7 @@ export async function GET(request: NextRequest) {
     void _eventSlug;
 
     return NextResponse.json(body, {
-      // Bound organizer-controlled ticket and CFP state staleness to five seconds. Omit
-      // stale-while-revalidate because it would allow responses older than max-age while a refresh runs.
+      // Visibility and password changes must take effect on the next request.
       headers: { 'Cache-Control': 'private, no-store' },
     });
   } catch (err) {

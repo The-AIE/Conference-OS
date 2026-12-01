@@ -2,6 +2,8 @@
  * Copyright (c) 2026 Mark R. Hinkle
  * SPDX-License-Identifier: AGPL-3.0-or-later
  */
+import { publicEventListingWhere } from '@/lib/public-event-listing';
+
 import { prisma } from "@/lib/db";
 import { CACHEABLE_EVENT_BANNER_DATA_URI } from "@/lib/event-card-presentation";
 
@@ -30,7 +32,7 @@ export async function GET(
     where: {
       slug: eventSlug,
       status: { in: ["PUBLISHED", "COMPLETED"] },
-      OR: [{ visibility: null }, { visibility: "PUBLIC" }],
+      ...publicEventListingWhere(),
     },
     select: { bannerUrl: true },
   });

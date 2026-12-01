@@ -3,70 +3,65 @@
  * SPDX-License-Identifier: AGPL-3.0-or-later
  */
 
-/**
- * Visitor consent for analytics and marketing trackers. Snippets load only
- * after "granted". "denied" and "no choice yet" load nothing.
- *
- * The choice lives in localStorage (this device only; it is never sent to
- * the server). When storage is blocked, the choice lasts for the current
- * page view, in memory.
- *
- * Known limit: declining after a tracker has already executed removes the
- * React nodes on the next render and reloads the document from the banner.
- * The reload is what drops a script the browser has already run. Unmounting
- * the node does not delete cookies that script already set.
- *
- * If localStorage rejects the new value, the write deletes the previous
- * entry so a reload cannot keep treating it as granted. When the delete
- * also fails and the old "granted" value is still readable, the choice does
- * not change and the banner must not reload (a reload would load trackers
- * again). A denial kept only in memory does not survive a later reload; the
- * next document starts undecided and loads no trackers.
- */
+import {
+  MARKETING_CONSENT_KEY,
+  MARKETING_CONSENT_RESET_KEY,
+  parseMarketingConsent,
+  type MarketingConsent,
+} from "@/lib/marketing-consent-contract";
+export { MARKETING_CONSENT_KEY, parseMarketingConsent, type MarketingConsent };
 
-export const MARKETING_CONSENT_KEY = "marketing-consent";
+/**
+ * Optional tracking requires an explicit choice in a first-party cookie.
+ * The cookie contains only granted/denied, never a visitor identifier. It is
+ * readable by the server on the very next request. Legacy localStorage grants
+ * are not migrated: visitors must choose again. BroadcastChannel and storage
+ * only notify other tabs; the cookie still governs first-party collection.
+ */
 export const MARKETING_CONSENT_EVENT = "marketing-consent-change";
 
-export type MarketingConsent = "granted" | "denied";
-
-let memoryChoice: MarketingConsent | null = null;
 let promptReopened = false;
 
-export function parseMarketingConsent(
-  raw: string | null | undefined,
-): MarketingConsent | null {
-  return raw === "granted" || raw === "denied" ? raw : null;
-}
-
 export function readMarketingConsent(): MarketingConsent | null {
-  if (typeof window === "undefined") return null;
+  if (typeof document === "undefined") return null;
   try {
-    const stored = parseMarketingConsent(
-      window.localStorage.getItem(MARKETING_CONSENT_KEY),
-    );
-    if (stored) return stored;
+    return parseMarketingConsent(document.cookie);
   } catch {
-    // Storage blocked: fall through to the in-memory choice.
+    // Fail closed when browser cookie access is blocked.
+    return null;
   }
-  return memoryChoice;
 }
 
 export function writeMarketingConsent(value: MarketingConsent): void {
   if (typeof window === "undefined") return;
   promptReopened = false;
   try {
-    window.localStorage.setItem(MARKETING_CONSENT_KEY, value);
-    memoryChoice = null;
+    // The old generic cookie is ignored and left untouched. Secure + Path=/
+    // without Domain lets browsers enforce the __Host- scope.
+    if (value === "granted" && readMarketingConsent() !== "granted") {
+      document.cookie = `${MARKETING_CONSENT_RESET_KEY}=1; Secure; Path=/; Max-Age=31536000; SameSite=Lax`;
+      if (!document.cookie.split("; ").includes(`${MARKETING_CONSENT_RESET_KEY}=1`)) return;
+    }
+    document.cookie = `${MARKETING_CONSENT_KEY}=${value}; Secure; Path=/; Max-Age=31536000; SameSite=Lax`;
   } catch {
-    // Storage blocked the new value. Drop a previous grant when we can, so
-    // a reload cannot keep it. If the delete also throws, a still-readable
-    // stored value wins in readMarketingConsent.
-    memoryChoice = value;
+    // The banner re-checks persistence; an undecided visitor can still dismiss it with Decline.
+  }
+  try {
+    openChannel();
+    channel?.postMessage(value);
+    if (listeners.size === 0) closeChannel();
+  } catch {
+    // Storage below also signals tabs when BroadcastChannel is unavailable.
+  }
+  try {
+    const previous = Number(window.localStorage.getItem(MARKETING_CONSENT_KEY)?.split(":")[1]) || 0;
+    window.localStorage.setItem(MARKETING_CONSENT_KEY, `${value}:${Math.max(Date.now(), previous + 1)}`);
+  } catch {
+    // Drop a stale notification value when possible. The cookie is authoritative.
     try {
       window.localStorage.removeItem(MARKETING_CONSENT_KEY);
     } catch {
-      // Both writes failed. memoryChoice applies only when getItem throws
-      // or returns empty.
+      // Blocked localStorage cannot prevent a cookie-based withdrawal.
     }
   }
   window.dispatchEvent(new Event(MARKETING_CONSENT_EVENT));
@@ -84,11 +79,36 @@ export function reopenMarketingConsentPrompt(): void {
   window.dispatchEvent(new Event(MARKETING_CONSENT_EVENT));
 }
 
+const listeners = new Set<() => void>();
+let channel: BroadcastChannel | undefined;
+const notify = () => { for (const listener of listeners) listener(); };
+function openChannel() {
+  if (channel) return;
+  try {
+    channel = new BroadcastChannel(MARKETING_CONSENT_EVENT);
+    channel.addEventListener("message", notify);
+  } catch {
+    // Storage events also notify; neither channel supplies consent itself.
+  }
+}
+function closeChannel() { channel?.close(); channel = undefined; }
+function resume() { openChannel(); notify(); }
 export function subscribeMarketingConsent(onChange: () => void): () => void {
-  window.addEventListener(MARKETING_CONSENT_EVENT, onChange);
-  window.addEventListener("storage", onChange);
+  listeners.add(onChange);
+  if (listeners.size === 1) {
+    openChannel();
+    window.addEventListener(MARKETING_CONSENT_EVENT, notify);
+    window.addEventListener("storage", notify);
+    window.addEventListener("pagehide", closeChannel);
+    window.addEventListener("pageshow", resume);
+  }
   return () => {
-    window.removeEventListener(MARKETING_CONSENT_EVENT, onChange);
-    window.removeEventListener("storage", onChange);
+    listeners.delete(onChange);
+    if (listeners.size) return;
+    closeChannel();
+    window.removeEventListener(MARKETING_CONSENT_EVENT, notify);
+    window.removeEventListener("storage", notify);
+    window.removeEventListener("pagehide", closeChannel);
+    window.removeEventListener("pageshow", resume);
   };
 }

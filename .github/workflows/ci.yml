@@ -381,6 +381,8 @@ jobs:
         with: { node-version: 22, cache: npm }
       - run: npm ci
       - run: npx prisma generate
+      - name: Generate ephemeral app keys
+        run: scripts/ci-ephemeral-app-keys.sh SECRETS_ENCRYPTION_KEY NEXTAUTH_SECRET
       - run: npx prisma migrate deploy   # baseline landed in S-3; CI's postgres is always fresh
       - name: Verify migration replay matches Prisma schema
         run: npx prisma migrate diff --from-config-datasource --to-schema prisma/schema.prisma --exit-code

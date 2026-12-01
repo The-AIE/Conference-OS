@@ -5,7 +5,9 @@
 
 import { eventTicketPath, eventCapabilityRoute, isEventAccessPath } from '@/lib/event-access';
 import type { ReactNode } from 'react';
-import { headers } from 'next/headers';
+import { eventAccessCookieName } from '@/lib/event-access';
+import { resolvePublicEventAccess } from '@/lib/public-event-access';
+import { cookies, headers } from 'next/headers';
 import {
   emptyPublicBrand,
   eventSlugFromPathname,
@@ -13,7 +15,8 @@ import {
   getPublicFamilyNav,
 } from '@/lib/public-brand';
 import { loadHomepageCampaignState } from '@/lib/homepage-campaign-server';
-import { SiteAnalytics, SiteConsentBanner, siteHasTrackers } from '@/components/analytics/site-analytics';
+import { MarketingConsentBanner } from '@/components/analytics/marketing-consent-banner';
+import { SiteAnalytics } from '@/components/analytics/site-analytics';
 import { getPublicSiteAnnouncement } from '@/lib/site-announcement-public';
 import { getSiteFooterOverride } from '@/lib/nav-items-query';
 import { getCachedOrgRootBranding } from '@/lib/organization-root-branding';
@@ -37,8 +40,13 @@ export default async function PublicLayout({
     h.get('x-invoke-path')?.trim() ||
     h.get('next-url')?.trim() ||
     '';
-  const eventSlug = eventSlugFromPathname(pathname);
+  let eventSlug = eventSlugFromPathname(pathname);
   if (eventCapabilityRoute(pathname) || (eventSlug && (isEventAccessPath(pathname, eventSlug) || eventTicketPath(pathname, eventSlug)))) return <>{children}</>;
+  if (eventSlug) {
+    const store = await cookies();
+    const access = await resolvePublicEventAccess(eventSlug, store.get(eventAccessCookieName(eventSlug))?.value);
+    if (!access.ok) eventSlug = '';
+  }
   const isHomepage = pathname === '/';
   const installChrome = loadSiteChrome();
   // Hide the SSR ticket CTA when the viewer already holds a seat. Keep the public JSON brand API
@@ -75,13 +83,12 @@ export default async function PublicLayout({
       siteFooterLegal={siteFooterLegal}
       footerBlurb={orgBranding.blurb}
       footerRegionLine={orgBranding.location ?? null}
-      marketingTrackersPresent={siteHasTrackers()}
       siteChrome={installChrome}
     >
       <SiteAnalytics position="before" />
       {children}
       <SiteAnalytics position="after" />
-      <SiteConsentBanner />
+      <MarketingConsentBanner />
     </PublicLayoutClient>
   );
 }

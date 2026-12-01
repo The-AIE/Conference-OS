@@ -9,6 +9,7 @@
  */
 
 import { redirect } from "next/navigation";
+import { isPubliclyListedVisibility, type EventVisibilityValue } from "@/lib/event-access";
 import type { EventMemberRole } from "@prisma/client";
 import { prisma } from "@/lib/db";
 import {
@@ -277,11 +278,11 @@ export async function requireEventWorkspaceAccess(
   }
 
   // Resolve event for membership + demo.
-  let event: { id: string; demoMode: boolean | null } | null = null;
+  let event: { id: string; demoMode: boolean | null; visibility: EventVisibilityValue } | null = null;
   try {
     event = await prisma.event.findUnique({
       where: { slug: eventSlug },
-      select: { id: true, demoMode: true },
+      select: { id: true, demoMode: true, visibility: true },
     });
   } catch {
     event = null;
@@ -328,7 +329,7 @@ export async function requireEventWorkspaceAccess(
 
   // Require explicit demo cookie opt-in as well as database demoMode. Send cold visitors to the
   // interstitial rather than granting access from the event flag alone.
-  if (event?.demoMode === true) {
+  if (event?.demoMode === true && isPubliclyListedVisibility(event.visibility)) {
     let sessionActive = false;
     try {
       const { readDemoSessionCookies } = await import(
@@ -408,9 +409,9 @@ export async function requireEventScopedPageAccess(
   try {
     const event = await prisma.event.findUnique({
       where: { id: eventId },
-      select: { demoMode: true },
+      select: { demoMode: true, visibility: true },
     });
-    if (event?.demoMode === true) {
+    if (event?.demoMode === true && isPubliclyListedVisibility(event.visibility)) {
       demoModeConfirmed = true;
       const { readDemoSessionCookies } = await import(
         "@/lib/demo-mode-session-server"
@@ -442,9 +443,9 @@ export async function hasDemoPreviewViewAccess(eventId: string): Promise<boolean
   try {
     const event = await prisma.event.findUnique({
       where: { id: eventId },
-      select: { demoMode: true },
+      select: { demoMode: true, visibility: true },
     });
-    if (event?.demoMode !== true) return false;
+    if (event?.demoMode !== true || !isPubliclyListedVisibility(event.visibility)) return false;
     const { readDemoSessionCookies } = await import(
       "@/lib/demo-mode-session-server"
     );

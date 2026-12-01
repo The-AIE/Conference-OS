@@ -4,6 +4,8 @@
  * Copyright (c) 2026 Mark R. Hinkle
  * SPDX-License-Identifier: AGPL-3.0-or-later
  */
+import { publicEventListingWhere } from '@/lib/public-event-listing';
+
 import { Prisma, type EventVisibility } from "@prisma/client";
 import { requireEventPermission } from "@/lib/event-permission";
 import { prisma } from "@/lib/db";
@@ -313,7 +315,7 @@ export async function updateDemoMode(eventId: string, demoMode: boolean) {
           shouldClear = true;
         } else if (!sessionSlug) {
           const remaining = await prisma.event.findFirst({
-            where: { demoMode: true },
+            where: { AND: [publicEventListingWhere(), { demoMode: true }] },
             select: { id: true },
           });
           shouldClear = remaining == null;

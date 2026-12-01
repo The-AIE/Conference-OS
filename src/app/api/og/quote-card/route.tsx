@@ -2,6 +2,7 @@
  * Copyright (c) 2026 Mark R. Hinkle
  * SPDX-License-Identifier: AGPL-3.0-or-later
  */
+import { eventAccessCookieName } from '@/lib/event-access';
 import { ImageResponse } from 'next/og';
 import type { NextRequest } from 'next/server';
 import {
@@ -13,7 +14,8 @@ import {
   speakerInitials,
 } from '@/lib/speaker-share';
 
-export const runtime = 'edge';
+// The canonical event-cookie helper uses Node cryptography.
+export const runtime = 'nodejs';
 
 /** Launchpad / product defaults when event theme is unset. */
 const DEFAULT_PRIMARY = '#307fe2';
@@ -49,7 +51,7 @@ export async function GET(req: NextRequest) {
   dataUrl.searchParams.set('quoteId', quoteId);
   // The configured first-party origin needs only the event unlock and Clerk session.
   // Do not forward unrelated cookies from a custom event domain.
-  const cookie = dataUrl.protocol !== 'https:' ? '' : [`cos_evt_access_${eventSlug}`, '__session']
+  const cookie = dataUrl.protocol !== 'https:' ? '' : [eventAccessCookieName(eventSlug), '__session']
     .map((name) => req.cookies.get(name)).filter((value) => value !== undefined)
     .map(({ name, value }) => `${name}=${value}`).join('; ');
   const apiRes = await fetch(dataUrl, { cache: 'no-store', headers: { cookie } });
@@ -69,7 +71,8 @@ export async function GET(req: NextRequest) {
 
   if (!apiRes.ok) {
     return new Response('Quote card data unavailable', {
-      status: apiRes.status === 404 ? 404 : 502,
+      status: [401, 404].includes(apiRes.status) ? apiRes.status : 502,
+      headers: { 'Cache-Control': 'private, no-store' },
     });
   }
 

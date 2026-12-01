@@ -10,6 +10,7 @@ import { cookies } from 'next/headers';
 import { eventAccessCookieName } from '@/lib/event-access';
 import { resolvePublicEventAccess } from '@/lib/public-event-access';
 import { prisma } from '@/lib/db';
+import { isPubliclyListedVisibility } from '@/lib/event-access';
 import { buildSignInUrl } from '@/lib/auth-redirect';
 import {
   DEMO_PREVIEW_INTERSTITIAL_PATH,
@@ -45,6 +46,7 @@ export default async function DemoPreviewPage({
       name: true,
       slug: true,
       demoMode: true,
+      visibility: true,
     },
   });
 
@@ -58,7 +60,7 @@ export default async function DemoPreviewPage({
     : `/organizer/events/${slug}`;
 
   // Non-demo events keep the Clerk gate — send cold visitors to sign-in.
-  if (event.demoMode !== true) {
+  if (event.demoMode !== true || !isPubliclyListedVisibility(event.visibility)) {
     redirect(buildSignInUrl(nextPath));
   }
 
