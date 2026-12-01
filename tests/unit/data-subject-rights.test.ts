@@ -969,6 +969,8 @@ function createMockDb(seed: {
             }),
             update: wrapUpdate('dataSubjectRequest.update', t.requests),
           },
+          // Install catalog writes against this transaction's event snapshot.
+          domainEvent: {},
           auditLog: {
             create: vi.fn(async ({ data }: { data: Row }) => {
               touch('auditLog.create');
@@ -1010,6 +1012,7 @@ function createMockDb(seed: {
       },
       requests,
       audits,
+      events,
       scholarships,
       virtuals,
       orders,
@@ -1032,6 +1035,7 @@ function createMockDb(seed: {
         setRegistrations: (next: ReturnType<typeof makeReg>[]) => void;
         requests: Array<Record<string, unknown>>;
         audits: Array<Record<string, unknown>>;
+        events: Array<Record<string, unknown>>;
         scholarships: Array<Record<string, unknown>>;
         virtuals: Array<Record<string, unknown>>;
         orders: Array<Record<string, unknown>>;
@@ -1625,8 +1629,28 @@ describe('eraseDataSubject', () => {
       ['dataSubjectRequest', 'update'],
       ['auditLog', 'create'],
     ]);
+    expect(db._state.events).toHaveLength(1);
+    expect(db._state.events[0]?.name).toBe('data_subject.erasure_verified');
+    expect(db._state.events[0]?.payload).toEqual(db._state.audits[1]?.diff);
     expect(db._state.requests[0]?.status).toBe('COMPLETED');
     expect(db._state.audits[0]?.action).toBe('data_subject.erasure');
+  });
+
+  it('rolls back completion evidence when the transaction fails after domain event creation', async () => {
+    const db = createMockDb({ registrations: [makeReg()] });
+    const innerTx = vi.mocked(db.$transaction).getMockImplementation()!;
+    let reached = false;
+    vi.mocked(db.$transaction).mockImplementation((fn, options) => innerTx(async tx => {
+      const result = await fn(tx);
+      const rows = await tx.domainEvent.findMany({ where: { name: 'data_subject.erasure_verified' } });
+      if (rows.length) { reached = true; throw new Error('Synthetic failure after evidence'); }
+      return result;
+    }, options));
+    await expect(eraseDataSubject(db, { subjectEmail: 'ada@example.com', requestedByClerkId: 'admin_1', confirm: true })).rejects.toThrow('ERASURE_FAILED');
+    expect(reached).toBe(true);
+    expect(db._state.events).toEqual([]);
+    expect(db._state.audits.filter(row => row.action === 'data_subject.erasure_verified')).toEqual([]);
+    expect(db._state.requests[0]?.status).toBe('FAILED');
   });
 
   it('rolls back the already-applied registration redaction when a LATER erasure step throws', async () => {
